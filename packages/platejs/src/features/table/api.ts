@@ -35,6 +35,7 @@ import {
 import { serializeTable, type TableFormat } from './serialize.internal';
 import {
   createTableNode,
+  readStoredTableWidths,
   resolveSchemaTableTypes,
   TableMap,
 } from './table-map';
@@ -57,11 +58,34 @@ import {
   type TableSelection,
   type TableSortOptions,
 } from './types';
-import type { InsertTableInput, InsertTableOptions } from './update-axis';
 import {
-  createTableUpdate,
+  deleteColumnTx,
+  deleteRowTx,
+  insertColumnTx,
+  insertRowTx,
+  type InsertTableInput,
+  type InsertTableOptions,
+  removeTx,
+} from './update-axis';
+import { clearCellsTx, mergeTx, splitTx } from './update-cells';
+import type { TableUpdateCtx } from './update-context';
+import {
+  distributeColumnsTx,
+  duplicateColumnTx,
+  duplicateRowTx,
+  insertTableTx,
+  moveAxisTx,
+  resizeTableTx,
+  selectTx,
+  setCellBackgroundTx,
+  setCellVerticalAlignTx,
+  setStyleTx,
+  sortColumnTx,
   type TableSelectOptions,
   type TableSetStyleOptions,
+  toggleBordersTx,
+  toggleHeaderTx,
+  writeBordersTx,
 } from './update-style';
 
 const TABLE_CONFIG_GETTERS =
@@ -97,42 +121,26 @@ export function resolveTableConfig(
     : raw;
 }
 
-const resolveTableTxEditor = (tx: Transaction): Editor | undefined =>
+export const resolveTableTxEditor = (tx: Transaction): Editor | undefined =>
   (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
   (getTxDraft(tx)?.params.editor as Editor | undefined);
 
-function runTableUpdate(
+function runTableTx(
   target: Editor | Transaction,
-  op: (actions: ReturnType<typeof createTableUpdate>) => boolean
+  op: (u: TableUpdateCtx) => boolean
 ): boolean {
   if (!('tx' in target)) {
-    const editor = resolveTableTxEditor(target);
-    if (!editor) return false;
-    return op(
-      createTableUpdate({
-        editor,
-        options: resolveTableConfig(editor),
-        tx: target,
-      })
-    );
+    const ed = resolveTableTxEditor(target);
+    return ed ? op({ config: resolveTableConfig(ed), ed, tx: target }) : false;
   }
   let result = false;
   const commit = target.tx((tx) => {
-    result = op(
-      createTableUpdate({
-        editor: target,
-        options: resolveTableConfig(target),
-        tx,
-      })
-    );
+    result = op({ config: resolveTableConfig(target), ed: target, tx });
   });
-  if (
-    commit === null &&
+  return commit === null &&
     EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
-  ) {
-    return false;
-  }
-  return result;
+    ? false
+    : result;
 }
 
 /** Reads resolved border visibility states across the targeted table selection in `editor`. */
@@ -178,8 +186,8 @@ export const tableCanMoveRow = (
 /** Returns whether the current multi-cell selection in `editor` can be merged. */
 export const tableCanMerge = (editor: Editor): boolean => {
   if (editor.state.readOnly) return false;
-  const selection = readTableSelectionInfo(editor);
-  return !!selection?.rectangular && selection.cells.length > 1;
+  const sel = readTableSelectionInfo(editor);
+  return !!sel?.rectangular && sel.cells.length > 1;
 };
 
 /** Returns whether the targeted table cell or selection in `editor` can be split. */
@@ -202,12 +210,8 @@ export const tableColumnWidths = (
   editor: Editor,
   table: TableElement
 ): number[] => {
-  const config = resolveTableConfig(editor);
-  return tableWidths(
-    table,
-    config.minColumnWidth ?? 48,
-    config.defaultTableWidth
-  );
+  const cfg = resolveTableConfig(editor);
+  return tableWidths(table, cfg.minColumnWidth ?? 48, cfg.defaultTableWidth);
 };
 
 /** Reads header status (`true`, `false`, `'mixed'`, or `null`) for the targeted table scope in `editor`. */
@@ -232,8 +236,8 @@ export const tableCreateResize = (
   if (isTableGridLocked(table)) {
     throw new RangeError('Resolve the pending table change before resizing');
   }
-  const config = resolveTableConfig(editor);
-  const min = config.minColumnWidth ?? 48;
+  const cfg = resolveTableConfig(editor);
+  const min = cfg.minColumnWidth ?? 48;
   const { rowIndex, height, colIndex } = target;
   if (rowIndex !== undefined) {
     checkIndex('row', rowIndex, table.children.length);
@@ -242,16 +246,16 @@ export const tableCreateResize = (
       if (!Number.isFinite(delta)) {
         throw new TypeError('Resize delta must be finite');
       }
-      return { rowIndex, height: Math.max(1, height + delta) };
+      return { height: Math.max(1, height + delta), rowIndex };
     };
   }
   const widths =
-    target.widths ?? tableWidths(table, min, config.defaultTableWidth);
+    target.widths ?? tableWidths(table, min, cfg.defaultTableWidth);
   if (target.widths) {
     if (widths.length !== TableMap.get(table).width) {
       throw new TypeError('Expected one width per table column.');
     }
-    for (const width of widths) checkSize('column width', width);
+    for (const w of widths) checkSize('column width', w);
   }
   checkIndex('column', colIndex, widths.length);
   const left = widths[colIndex];
@@ -272,10 +276,10 @@ export const tableCreateResize = (
     if (right !== undefined) {
       columns.push({ colIndex: colIndex + 1, width: right - movement });
     }
-    if (target.widths && !table.columnWidths && !table.colSizes) {
-      for (const [index, width] of widths.entries()) {
-        if (index !== colIndex && index !== colIndex + 1) {
-          columns.push({ colIndex: index, width });
+    if (target.widths && !readStoredTableWidths(table)) {
+      for (const [i, w] of widths.entries()) {
+        if (i !== colIndex && i !== colIndex + 1) {
+          columns.push({ colIndex: i, width: w });
         }
       }
     }
@@ -321,40 +325,40 @@ export const tableSelection = (
 export const tableClearCells = (
   target: Editor | Transaction,
   options?: Readonly<{ at?: unknown }>
-): boolean => runTableUpdate(target, (u) => u.clearCells(options));
+): boolean => runTableTx(target, (u) => clearCellsTx(u, options));
 
 /** Distributes table columns to equal widths across `width` or clears explicit widths in `target`. */
 export const tableDistributeColumns = (
   target: Editor | Transaction,
   options?: Readonly<{ at?: unknown; width?: number | null }>
-): boolean => runTableUpdate(target, (u) => u.distributeColumns(options));
+): boolean => runTableTx(target, (u) => distributeColumnsTx(u, options));
 
 /** Duplicates the targeted table column in `target`. */
 export const tableDuplicateColumn = (
   target: Editor | Transaction,
   tablePathOrOptions?: Path | TableAxisCommandOptions
 ): boolean =>
-  runTableUpdate(target, (u) => u.duplicateColumn(tablePathOrOptions));
+  runTableTx(target, (u) => duplicateColumnTx(u, tablePathOrOptions));
 
 /** Duplicates the targeted table row in `target`. */
 export const tableDuplicateRow = (
   target: Editor | Transaction,
   tablePathOrOptions?: Path | TableAxisCommandOptions
-): boolean => runTableUpdate(target, (u) => u.duplicateRow(tablePathOrOptions));
+): boolean => runTableTx(target, (u) => duplicateRowTx(u, tablePathOrOptions));
 
 /** Inserts a new table block at the selection or placement options in `target`. */
 export const tableInsert = (
   target: Editor | Transaction,
   input?: InsertTableInput,
   opts?: InsertTableOptions
-): boolean => runTableUpdate(target, (u) => u.insert(input, opts));
+): boolean => runTableTx(target, (u) => insertTableTx(u, input, opts));
 
 /** Inserts or upserts a table block at the selection or placement options in `target`. */
 export const tableUpsert = (
   target: Editor | Transaction,
   input?: InsertTableInput,
   opts?: InsertTableOptions
-): boolean => runTableUpdate(target, (u) => u.upsert(input, opts));
+): boolean => runTableTx(target, (u) => insertTableTx(u, input, opts));
 
 /** Inserts a new table block at top-level child `index` with `rows` by `cols` dimensions in `target`. */
 export const tableInsertTable = (
@@ -365,18 +369,18 @@ export const tableInsertTable = (
 ): boolean => {
   if (!Number.isSafeInteger(index) || index < 0) return false;
   if (!('tx' in target)) {
-    const editor = resolveTableTxEditor(target);
     const types = resolveSchemaTableTypes(
-      target.schema ?? editor?.state?.schema
+      target.schema ?? resolveTableTxEditor(target)?.state?.schema
     );
     nodesInsert(target, [createTableNode(rows, cols, types)], { at: [index] });
     return true;
   }
   const types = resolveSchemaTableTypes(target.state?.schema);
-  const committed = target.tx((tx) => {
-    nodesInsert(tx, [createTableNode(rows, cols, types)], { at: [index] });
-  });
-  return committed !== null;
+  return (
+    target.tx((tx) =>
+      nodesInsert(tx, [createTableNode(rows, cols, types)], { at: [index] })
+    ) !== null
+  );
 };
 
 /** Inserts a column into the targeted table in `target`. */
@@ -385,7 +389,7 @@ export const tableInsertColumn = (
   tablePathOrOptions?: Path | TableAxisCommandOptions,
   index?: number
 ): boolean =>
-  runTableUpdate(target, (u) => u.insertColumn(tablePathOrOptions, index));
+  runTableTx(target, (u) => insertColumnTx(u, tablePathOrOptions, index));
 
 /** Inserts a row into the targeted table in `target`. */
 export const tableInsertRow = (
@@ -393,7 +397,7 @@ export const tableInsertRow = (
   tablePathOrOptions?: Path | TableAxisCommandOptions,
   index?: number
 ): boolean =>
-  runTableUpdate(target, (u) => u.insertRow(tablePathOrOptions, index));
+  runTableTx(target, (u) => insertRowTx(u, tablePathOrOptions, index));
 
 /** Merges the selected or targeted rectangular range of table cells in `target`. */
 export const tableMerge = (
@@ -404,27 +408,27 @@ export const tableMerge = (
   endRow?: number,
   endCol?: number
 ): boolean =>
-  runTableUpdate(target, (u) =>
-    u.merge(tablePathOrOptions, startRow, startCol, endRow, endCol)
+  runTableTx(target, (u) =>
+    mergeTx(u, tablePathOrOptions, startRow, startCol, endRow, endCol)
   );
 
 /** Moves a table column to an adjacent or explicit destination index in `target`. */
 export const tableMoveColumn = (
   target: Editor | Transaction,
   options: TableMoveOptions
-): boolean => runTableUpdate(target, (u) => u.moveColumn(options));
+): boolean => runTableTx(target, (u) => moveAxisTx(u, 'column', options));
 
 /** Moves a table row to an adjacent or explicit destination index in `target`. */
 export const tableMoveRow = (
   target: Editor | Transaction,
   options: TableMoveOptions
-): boolean => runTableUpdate(target, (u) => u.moveRow(options));
+): boolean => runTableTx(target, (u) => moveAxisTx(u, 'row', options));
 
 /** Removes the targeted or active table block in `target`. */
 export const tableRemove = (
   target: Editor | Transaction,
   options?: Path | Readonly<{ at?: ElementNode | Path }>
-): boolean => runTableUpdate(target, (u) => u.remove(options));
+): boolean => runTableTx(target, (u) => removeTx(u, options));
 
 /** Removes a column from the targeted table in `target`. */
 export const tableRemoveColumn = (
@@ -432,7 +436,7 @@ export const tableRemoveColumn = (
   tablePathOrOptions?: Path | TableAxisCommandOptions,
   index?: number
 ): boolean =>
-  runTableUpdate(target, (u) => u.removeColumn(tablePathOrOptions, index));
+  runTableTx(target, (u) => deleteColumnTx(u, tablePathOrOptions, index));
 
 /** Removes a row from the targeted table in `target`. */
 export const tableRemoveRow = (
@@ -440,13 +444,13 @@ export const tableRemoveRow = (
   tablePathOrOptions?: Path | TableAxisCommandOptions,
   index?: number
 ): boolean =>
-  runTableUpdate(target, (u) => u.removeRow(tablePathOrOptions, index));
+  runTableTx(target, (u) => deleteRowTx(u, tablePathOrOptions, index));
 
 /** Applies a column width or row height resize update to a table in `target`. */
 export const tableResize = (
   target: Editor | Transaction,
   input: TableResize & { readonly at?: unknown }
-): boolean => runTableUpdate(target, (u) => u.resize(input));
+): boolean => runTableTx(target, (u) => resizeTableTx(u, input));
 
 /** Sets a rectangular cell, row, column, or whole-table selection in `target`. */
 export const tableSelect = (
@@ -460,20 +464,20 @@ export const tableSelect = (
   ) {
     throw new Error('Cannot update a read-only editor view.');
   }
-  return runTableUpdate(target, (u) => u.select(options));
+  return runTableTx(target, (u) => selectTx(u, options));
 };
 
 /** Writes border styling onto targeted table cells in `target`. */
 export const tableSetBorders = (
   target: Editor | Transaction,
   options: BorderOptions
-): boolean => runTableUpdate(target, (u) => u.setBorders(options));
+): boolean => runTableTx(target, (u) => writeBordersTx(u, options, false));
 
 /** Sets or clears background color on targeted table cells in `target`. */
 export const tableSetCellBackground = (
   target: Editor | Transaction,
   options: Readonly<{ at?: unknown; color: string | null }>
-): boolean => runTableUpdate(target, (u) => u.setCellBackground(options));
+): boolean => runTableTx(target, (u) => setCellBackgroundTx(u, options));
 
 /** Sets or clears vertical alignment on targeted table cells in `target`. */
 export const tableSetCellVerticalAlign = (
@@ -482,19 +486,19 @@ export const tableSetCellVerticalAlign = (
     at?: unknown;
     verticalAlign: TableCellVerticalAlign | null;
   }>
-): boolean => runTableUpdate(target, (u) => u.setCellVerticalAlign(options));
+): boolean => runTableTx(target, (u) => setCellVerticalAlignTx(u, options));
 
 /** Updates table presentation properties (borderStyle, density, layout, striped, sticky) in `target`. */
 export const tableSetStyle = (
   target: Editor | Transaction,
   options: TableSetStyleOptions
-): boolean => runTableUpdate(target, (u) => u.setStyle(options));
+): boolean => runTableTx(target, (u) => setStyleTx(u, options));
 
 /** Sorts sortable table rows by column index and direction in `target`. */
 export const tableSortColumn = (
   target: Editor | Transaction,
   options: TableSortOptions
-): boolean => runTableUpdate(target, (u) => u.sortColumn(options));
+): boolean => runTableTx(target, (u) => sortColumnTx(u, options));
 
 /** Splits a spanned table cell or subdivides a single cell in `target`. */
 export const tableSplit = (
@@ -503,8 +507,8 @@ export const tableSplit = (
   explicitRowIndex?: number,
   explicitCellIndex?: number
 ): boolean =>
-  runTableUpdate(target, (u) =>
-    u.split(tablePathOrOptions, explicitRowIndex, explicitCellIndex)
+  runTableTx(target, (u) =>
+    splitTx(u, tablePathOrOptions, explicitRowIndex, explicitCellIndex)
   );
 
 /** Toggles visibility of a border edge or group on targeted table cells in `target`. */
@@ -514,10 +518,10 @@ export const tableToggleBorders = (
     at?: unknown;
     border: BorderDirection | 'none' | 'outer';
   }>
-): boolean => runTableUpdate(target, (u) => u.toggleBorders(options));
+): boolean => runTableTx(target, (u) => toggleBordersTx(u, options));
 
 /** Toggles header flag on targeted table row, column, or cell scope in `target`. */
 export const tableToggleHeader = (
   target: Editor | Transaction,
   options?: HeaderOptions & { readonly header?: boolean }
-): boolean => runTableUpdate(target, (u) => u.toggleHeader(options));
+): boolean => runTableTx(target, (u) => toggleHeaderTx(u, options));

@@ -1,18 +1,18 @@
 import {
+  blockCount,
   type Descendant,
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
+  nodesInsert,
+  nodesReplaceChildren,
   type Path,
   pathCompare,
   pathEquals,
   type Point,
-  type Transaction,
   textDeleteAt,
-  blockCount,
-  nodesInsert,
-  nodesReplaceChildren,
+  type Transaction,
 } from '../../core';
 import { inputStages } from '../../core/input-stages';
 import type { FeatureStage } from '../../dom/input/features';
@@ -28,34 +28,19 @@ import {
   tryPasteTableRectangle,
   tryToggleTableMultiCellMark,
 } from './input-clipboard.internal';
+import { isCellElement } from './table-map';
 
-function findEnclosingGridPath(
-  getCurNode: (path: Path) => Descendant | null,
+function findEnclosingPath(
+  read: (path: Path) => Descendant | null,
   path: Path,
   match: (el: ElementNode) => boolean
 ): Path | null {
   for (let len = path.length - 1; len >= 1; len -= 1) {
     const prefix = path.slice(0, len);
-    const node = getCurNode(prefix);
-    if (node && isElementNode(node) && match(node)) return prefix;
+    const node = read(prefix);
+    if (isElementNode(node) && match(node)) return prefix;
   }
   return null;
-}
-
-function collectTableCellPaths(
-  node: Descendant,
-  prefix: Path,
-  isCell: (el: ElementNode) => boolean,
-  out: Path[]
-): void {
-  if (!isElementNode(node)) return;
-  if (isCell(node)) {
-    out.push(prefix);
-    return;
-  }
-  for (let i = 0; i < node.children.length; i += 1) {
-    collectTableCellPaths(node.children[i], [...prefix, i], isCell, out);
-  }
 }
 
 function clearCellContents(
@@ -67,26 +52,26 @@ function clearCellContents(
   defaultParagraphType = 'paragraph'
 ): void {
   const cellNode = getNodeAtDoc(tx.getValue(), cellPath, root);
-  if (!cellNode || !isElementNode(cellNode) || cellNode.children.length === 0) {
-    return;
-  }
-  const hasBlockChildren = cellNode.children.some(
-    (c) => isElementNode(c) && !isInlineTypeName(c.type, isInline)
-  );
-  if (hasBlockChildren) {
+  if (!isElementNode(cellNode) || !cellNode.children.length) return;
+  if (
+    cellNode.children.some(
+      (c) => isElementNode(c) && !isInlineTypeName(c.type, isInline)
+    )
+  ) {
     nodesReplaceChildren(tx, [], {
       at: cellPath,
       count: cellNode.children.length,
       index: 0,
       root,
     });
-    const afterCell = getNodeAtDoc(tx.getValue(), cellPath, root);
-    const insertAt =
-      afterCell && isElementNode(afterCell) ? afterCell.children.length : 0;
+    const after = getNodeAtDoc(tx.getValue(), cellPath, root);
     nodesInsert(
       tx,
       [{ children: [{ text: '' }], type: defaultParagraphType }],
-      { at: [...cellPath, insertAt], root }
+      {
+        at: [...cellPath, isElementNode(after) ? after.children.length : 0],
+        root,
+      }
     );
     return;
   }
@@ -100,14 +85,14 @@ function clearCellContents(
   }
   const firstLeafPath = [...cellPath, 0];
   const firstLeaf = getNodeAtDoc(tx.getValue(), firstLeafPath, root);
-  if (firstLeaf && isTextNode(firstLeaf) && firstLeaf.text.length > 0) {
+  if (isTextNode(firstLeaf) && firstLeaf.text.length > 0) {
     textDeleteAt(
       tx,
       { offset: 0, path: firstLeafPath },
       firstLeaf.text.length,
       root
     );
-  } else if (firstLeaf && isElementNode(firstLeaf)) {
+  } else if (isElementNode(firstLeaf)) {
     nodesReplaceChildren(tx, [], { at: cellPath, count: 1, index: 0, root });
     nodesInsert(tx, [{ text: '' }], { at: [...cellPath, 0], root });
   }
@@ -119,280 +104,178 @@ function deleteSelectedTableRange(
   to: Point,
   mode: 'delete' | 'replace',
   {
-    root,
+    comparePoints,
     editor,
+    erase,
     findFirstLeafPath,
     findLastLeafPoint,
     getBlockElement,
-    comparePoints,
     isInlineTypeName,
-    erase,
+    root,
   }: TableDeleteContext
 ): Point | null {
   const { schema } = editor.state;
-  const isInlinePred = schema.isInline;
+  const isInlinePred = (type: string) => schema.isInline(type);
   const isCell = (el: ElementNode) =>
-    schema.element(el.type)?.structure?.role === 'cell' ||
-    ['tableCell', 'tableHeader', 'td', 'th', 'table-cell'].includes(el.type);
+    schema.element(el.type)?.structure?.role === 'cell' || isCellElement(el);
   const isGrid = (el: ElementNode) =>
     schema.element(el.type)?.structure?.role === 'grid' || el.type === 'table';
-  const defaultParagraphType =
+  const defPara =
     schema.element('p') && !schema.element('paragraph') ? 'p' : 'paragraph';
-  const getCurNode = (path: Path) => getNodeAtDoc(tx.getValue(), path, root);
-  const fromCellPath = findEnclosingGridPath(getCurNode, from.path, isCell);
-  const toCellPath = findEnclosingGridPath(getCurNode, to.path, isCell);
-  if (!fromCellPath && !toCellPath) return null;
-  if (fromCellPath && toCellPath && pathEquals(fromCellPath, toCellPath)) {
-    return null;
-  }
+  const read = (p: Path) => getNodeAtDoc(tx.getValue(), p, root);
 
-  const findPrevSiblingPoint = (path: Path): Point | null => {
-    let cur = path;
-    while (cur.length > 0) {
-      const idx = cur.at(-1) ?? 0;
-      if (idx > 0) {
-        const prevPath = [...cur.slice(0, -1), idx - 1];
-        const prevNode = getCurNode(prevPath);
-        if (prevNode) return findLastLeafPoint(prevNode, prevPath);
-      }
-      cur = cur.slice(0, -1);
-    }
-    return null;
-  };
-  const findNextSiblingPoint = (path: Path): Point | null => {
-    let cur = path;
-    while (cur.length > 0) {
-      const parentPath = cur.slice(0, -1);
-      const siblings =
-        parentPath.length === 0
-          ? tx.children(root)
-          : (() => {
-              const parent = getCurNode(parentPath);
-              return parent && isElementNode(parent) ? parent.children : [];
-            })();
-      const idx = cur.at(-1) ?? 0;
-      if (idx + 1 < siblings.length) {
-        const nextPath = [...parentPath, idx + 1];
-        const nextNode = siblings[idx + 1];
-        if (nextNode && isElementNode(nextNode)) {
-          return {
-            offset: 0,
-            path: findFirstLeafPath(nextNode.children, nextPath),
-          };
-        }
-        return { offset: 0, path: nextPath };
-      }
-      cur = parentPath;
-    }
-    return null;
-  };
-
-  if (!fromCellPath && toCellPath) {
-    const toTablePath = findEnclosingGridPath(getCurNode, toCellPath, isGrid);
-    const tableNode = toTablePath ? getCurNode(toTablePath) : null;
-    if (!toTablePath || !tableNode || !isElementNode(tableNode)) return null;
-    const allCells: Path[] = [];
-    collectTableCellPaths(tableNode, toTablePath, isCell, allCells);
-    const endIdx = allCells.findIndex((p) => pathEquals(p, toCellPath));
-    if (endIdx === -1) return null;
-    for (let i = endIdx; i >= 0; i -= 1) {
-      const cellPath = allCells[i];
-      if (!cellPath) continue;
-      const cellNode = getCurNode(cellPath);
-      if (!cellNode || !isElementNode(cellNode)) continue;
-      const cellEnd = findLastLeafPoint(cellNode, cellPath);
-      if (i < endIdx || comparePoints(to, cellEnd) >= 0) {
-        clearCellContents(
-          tx,
-          cellPath,
-          root,
-          isInlineTypeName,
-          isInlinePred,
-          defaultParagraphType
-        );
-      } else {
-        const cellStart: Point = {
-          offset: 0,
-          path: findFirstLeafPath(cellNode.children, cellPath),
-        };
-        if (comparePoints(cellStart, to) < 0) {
-          erase(tx, { anchor: cellStart, focus: to, kind: 'text' }, mode);
-        }
-      }
-    }
-    const prevEnd = findPrevSiblingPoint(toTablePath);
-    if (prevEnd && comparePoints(from, prevEnd) < 0) {
-      return erase(tx, { anchor: from, focus: prevEnd, kind: 'text' }, mode);
-    }
-    return from;
-  }
-
-  if (fromCellPath && !toCellPath) {
-    const fromTablePath = findEnclosingGridPath(
-      getCurNode,
-      fromCellPath,
-      isGrid
-    );
-    const tableNode = fromTablePath ? getCurNode(fromTablePath) : null;
-    if (!fromTablePath || !tableNode || !isElementNode(tableNode)) return null;
-    const allCells: Path[] = [];
-    collectTableCellPaths(tableNode, fromTablePath, isCell, allCells);
-    const startIdx = allCells.findIndex((p) => pathEquals(p, fromCellPath));
-    if (startIdx === -1) return null;
-    const nextStart = findNextSiblingPoint(fromTablePath);
-    if (nextStart && comparePoints(nextStart, to) < 0) {
-      erase(tx, { anchor: nextStart, focus: to, kind: 'text' }, mode);
-    }
-    let landing: Point = from;
-    for (let i = allCells.length - 1; i >= startIdx; i -= 1) {
-      const cellPath = allCells[i];
-      if (!cellPath) continue;
-      const cellNode = getCurNode(cellPath);
-      if (!cellNode || !isElementNode(cellNode)) continue;
-      const cellStart: Point = {
-        offset: 0,
-        path: findFirstLeafPath(cellNode.children, cellPath),
-      };
-      if (i > startIdx || comparePoints(from, cellStart) <= 0) {
-        clearCellContents(
-          tx,
-          cellPath,
-          root,
-          isInlineTypeName,
-          isInlinePred,
-          defaultParagraphType
-        );
-        if (i === startIdx) {
-          const clearedCell = getCurNode(cellPath);
-          if (clearedCell && isElementNode(clearedCell)) {
-            landing = {
-              offset: 0,
-              path: findFirstLeafPath(clearedCell.children, cellPath),
-            };
-          }
-        }
-      } else {
-        const cellEnd = findLastLeafPoint(cellNode, cellPath);
-        if (comparePoints(from, cellEnd) < 0) {
-          landing = erase(
-            tx,
-            { anchor: from, focus: cellEnd, kind: 'text' },
-            mode
-          );
-        }
-      }
-    }
-    return landing;
-  }
-
-  if (!fromCellPath || !toCellPath) return null;
-  const fromTablePath = findEnclosingGridPath(getCurNode, fromCellPath, isGrid);
-  const toTablePath = findEnclosingGridPath(getCurNode, toCellPath, isGrid);
+  const fromCell = findEnclosingPath(read, from.path, isCell);
+  const toCell = findEnclosingPath(read, to.path, isCell);
   if (
-    !fromTablePath ||
-    !toTablePath ||
-    !pathEquals(fromTablePath, toTablePath)
+    (!fromCell && !toCell) ||
+    (fromCell && toCell && pathEquals(fromCell, toCell))
   ) {
     return null;
   }
-  const tableNode = getCurNode(fromTablePath);
-  if (!tableNode || !isElementNode(tableNode)) return null;
-  const allCells: Path[] = [];
-  collectTableCellPaths(tableNode, fromTablePath, isCell, allCells);
-  const startIdx = allCells.findIndex((p) => pathEquals(p, fromCellPath));
-  const endIdx = allCells.findIndex((p) => pathEquals(p, toCellPath));
-  if (startIdx === -1 || endIdx < startIdx) return null;
+  const fromTable = fromCell ? findEnclosingPath(read, fromCell, isGrid) : null;
+  const toTable = toCell ? findEnclosingPath(read, toCell, isGrid) : null;
+  const tablePath = fromTable ?? toTable;
+  if (!tablePath || (fromTable && toTable && !pathEquals(fromTable, toTable))) {
+    return null;
+  }
+  const tableNode = read(tablePath);
+  if (!isElementNode(tableNode)) return null;
 
-  const isCellCovered = (idx: number, cellPath: Path): boolean => {
-    if (mode === 'replace') return true;
-    if (idx > startIdx && idx < endIdx) return true;
-    const cellNode = getCurNode(cellPath);
-    if (!cellNode || !isElementNode(cellNode)) return false;
-    if (idx === startIdx) {
-      const cellStart: Point = {
-        offset: 0,
-        path: findFirstLeafPath(cellNode.children, cellPath),
-      };
-      return comparePoints(from, cellStart) <= 0;
-    }
-    if (idx === endIdx) {
-      const cellEnd = findLastLeafPoint(cellNode, cellPath);
-      return comparePoints(to, cellEnd) >= 0;
-    }
-    return false;
+  const allCells: Path[] = [];
+  const collectCells = (node: Descendant, prefix: Path) => {
+    if (!isElementNode(node)) return;
+    if (isCell(node)) allCells.push(prefix);
+    else node.children.forEach((c, i) => collectCells(c, [...prefix, i]));
   };
-  const endCovered = isCellCovered(endIdx, toCellPath);
+  collectCells(tableNode, tablePath);
+
+  const startIdx = fromCell
+    ? allCells.findIndex((p) => pathEquals(p, fromCell))
+    : 0;
+  const endIdx = toCell
+    ? allCells.findIndex((p) => pathEquals(p, toCell))
+    : allCells.length - 1;
+  if (startIdx < 0 || endIdx < startIdx) return null;
+
+  const clearCell = (p: Path) =>
+    clearCellContents(tx, p, root, isInlineTypeName, isInlinePred, defPara);
+  const cellStartPt = (node: ElementNode, p: Path): Point => ({
+    offset: 0,
+    path: findFirstLeafPath(node.children, p),
+  });
+  const siblingPoint = (path: Path, dir: -1 | 1): Point | null => {
+    for (let cur = path; cur.length > 0; cur = cur.slice(0, -1)) {
+      const parentPath = cur.slice(0, -1);
+      const idx = cur.at(-1) ?? 0;
+      if (dir === -1) {
+        if (idx > 0) {
+          const prevPath = [...parentPath, idx - 1];
+          const prev = read(prevPath);
+          if (prev) return findLastLeafPoint(prev, prevPath);
+        }
+      } else {
+        const parent = parentPath.length ? read(parentPath) : null;
+        const siblings = parentPath.length
+          ? isElementNode(parent)
+            ? parent.children
+            : []
+          : tx.children(root);
+        if (idx + 1 < siblings.length) {
+          const nextPath = [...parentPath, idx + 1];
+          const next = siblings[idx + 1];
+          return isElementNode(next)
+            ? cellStartPt(next, nextPath)
+            : { offset: 0, path: nextPath };
+        }
+      }
+    }
+    return null;
+  };
+
+  if (fromCell && !toCell) {
+    const nextStart = siblingPoint(tablePath, 1);
+    if (nextStart && comparePoints(nextStart, to) < 0) {
+      erase(tx, { anchor: nextStart, focus: to, kind: 'text' }, mode);
+    }
+  }
+
+  let landing = from;
+  let endCovered = false;
   for (let i = endIdx; i >= startIdx; i -= 1) {
     const cellPath = allCells[i];
-    if (!cellPath) continue;
-    if (isCellCovered(i, cellPath)) {
-      clearCellContents(
-        tx,
-        cellPath,
-        root,
-        isInlineTypeName,
-        isInlinePred,
-        defaultParagraphType
-      );
-      continue;
-    }
-    const cellNode = getCurNode(cellPath);
-    if (!cellNode || !isElementNode(cellNode)) continue;
-    if (i === endIdx) {
-      const cellStart: Point = {
-        offset: 0,
-        path: findFirstLeafPath(cellNode.children, cellPath),
-      };
-      if (comparePoints(cellStart, to) < 0) {
-        erase(tx, { anchor: cellStart, focus: to, kind: 'text' }, mode);
+    const node = read(cellPath);
+    if (!isElementNode(node)) continue;
+    const isStart = Boolean(fromCell) && i === startIdx;
+    const isEnd = Boolean(toCell) && i === endIdx;
+    const full =
+      (fromCell && toCell && mode === 'replace') ||
+      (!isStart && !isEnd) ||
+      (isStart && comparePoints(from, cellStartPt(node, cellPath)) <= 0) ||
+      (isEnd && comparePoints(to, findLastLeafPoint(node, cellPath)) >= 0);
+    if (isEnd && full) endCovered = true;
+    if (full) {
+      clearCell(cellPath);
+      if (isStart && !toCell) {
+        const cleared = read(cellPath);
+        if (isElementNode(cleared)) landing = cellStartPt(cleared, cellPath);
       }
-    } else if (i === startIdx) {
-      const cellEnd = findLastLeafPoint(cellNode, cellPath);
-      if (comparePoints(from, cellEnd) < 0) {
-        erase(tx, { anchor: from, focus: cellEnd, kind: 'text' }, mode);
+    } else if (isEnd) {
+      const start = cellStartPt(node, cellPath);
+      if (comparePoints(start, to) < 0) {
+        erase(tx, { anchor: start, focus: to, kind: 'text' }, mode);
+      }
+    } else if (isStart) {
+      const end = findLastLeafPoint(node, cellPath);
+      if (comparePoints(from, end) < 0) {
+        landing = erase(tx, { anchor: from, focus: end, kind: 'text' }, mode);
       }
     }
   }
-  const scheduleTableRepaint = () => {
-    if (!getBlockElement) return;
-    const tableBlockIdx = fromTablePath[0];
-    let done = false;
-    const unsub = editor.subscribe(() => {
-      if (done) return;
-      done = true;
-      unsub();
-      const b = getBlockElement(tableBlockIdx);
-      const t = b?.tagName === 'TABLE' ? b : b?.querySelector('table');
-      if (!t) return;
-      const d = t.style.display;
-      t.style.display = d === 'inline-table' ? 'table' : 'inline-table';
-      void t.offsetHeight;
-      t.style.display = d;
-    });
-  };
+
+  if (!fromCell) {
+    const prevEnd = siblingPoint(tablePath, -1);
+    return prevEnd && comparePoints(from, prevEnd) < 0
+      ? erase(tx, { anchor: from, focus: prevEnd, kind: 'text' }, mode)
+      : from;
+  }
+  if (!toCell) return landing;
+
   if (endCovered || mode === 'replace') {
-    const endCell = getCurNode(toCellPath);
-    if (endCell && isElementNode(endCell) && endCell.children.length > 0) {
-      const isTextOnlyEndCell = endCell.children.every(
+    const endCell = read(toCell);
+    if (isElementNode(endCell) && endCell.children.length > 0) {
+      const isTextOnly = endCell.children.every(
         (c) =>
           isTextNode(c) ||
           (isElementNode(c) && isInlineTypeName(c.type, isInlinePred))
       );
-      scheduleTableRepaint();
-      if (mode === 'delete' && isTextOnlyEndCell) return from;
+      if (getBlockElement) {
+        let done = false;
+        const unsub = editor.subscribe(() => {
+          if (done) return;
+          done = true;
+          unsub();
+          const b = getBlockElement(tablePath[0]);
+          const t = b?.tagName === 'TABLE' ? b : b?.querySelector('table');
+          if (!t) return;
+          const d = t.style.display;
+          t.style.display = d === 'inline-table' ? 'table' : 'inline-table';
+          void t.offsetHeight;
+          t.style.display = d;
+        });
+      }
+      if (mode === 'delete' && isTextOnly) return from;
       const lastIdx = endCell.children.length - 1;
       const lastChild = endCell.children[lastIdx];
-      return {
-        offset: 0,
-        path:
-          lastChild && isElementNode(lastChild)
-            ? findFirstLeafPath(lastChild.children, [...toCellPath, lastIdx])
-            : [...toCellPath, lastIdx],
-      };
+      return isElementNode(lastChild)
+        ? cellStartPt(lastChild, [...toCell, lastIdx])
+        : { offset: 0, path: [...toCell, lastIdx] };
     }
   }
   return from;
 }
+
+const SIDE_IGNORE_SELECTOR =
+  'table, button, input, textarea, select, [role="button"], [role="menuitem"], [data-toolbar], [data-table-overlay], [data-table-resize-handle], [data-table-column-handle], [data-table-row-handle-slot], [data-table-extend-bar]';
 
 function handleTableSidePaddingPointerDown(
   ctx: InputPointerDragContext,
@@ -401,119 +284,104 @@ function handleTableSidePaddingPointerDown(
 ): boolean {
   const { compLease, editable, foreignSurfaces, inEditable, isSetRoot } = ctx;
   const view = editable.ownerDocument.defaultView;
-  if (!view) return false;
   if (
-    !(
-      mouseEv.detail === 1 &&
-      !mouseEv.shiftKey &&
-      !mouseEv.ctrlKey &&
-      !mouseEv.metaKey &&
-      !mouseEv.altKey &&
-      !ctx.isReadOnly() &&
-      !isSetRoot() &&
-      !compLease.active &&
-      event.target instanceof view.HTMLElement &&
-      (event.target === editable ||
-        (inEditable(event.target) &&
-          !foreignSurfaces.contains(event.target) &&
-          !ctx.isInsideNestedEditorRoot(editable, event.target) &&
-          !event.target.closest(
-            'table, button, input, textarea, select, [role="button"], [role="menuitem"], [data-toolbar], [data-table-overlay], [data-table-resize-handle], [data-table-column-handle], [data-table-row-handle-slot], [data-table-extend-bar]'
-          )))
-    )
+    !view ||
+    mouseEv.detail !== 1 ||
+    mouseEv.shiftKey ||
+    mouseEv.ctrlKey ||
+    mouseEv.metaKey ||
+    mouseEv.altKey ||
+    ctx.isReadOnly() ||
+    isSetRoot() ||
+    compLease.active ||
+    !(event.target instanceof view.HTMLElement) ||
+    (event.target !== editable &&
+      (!inEditable(event.target) ||
+        foreignSurfaces.contains(event.target) ||
+        ctx.isInsideNestedEditorRoot(editable, event.target) ||
+        Boolean(event.target.closest(SIDE_IGNORE_SELECTOR))))
   ) {
     return false;
   }
-  let sideTableBlockEl: EditorDomElement | null = null;
-  if (event.target === ctx.editable) {
-    const hintIdx = ctx.getSelectionHintIdx();
-    for (const kid of Array.from(ctx.editable.children)) {
+
+  let sideBlock: EditorDomElement | null = null;
+  const hintIdx = ctx.getSelectionHintIdx();
+  const tryBlock = (el: Element) => {
+    const cand = ctx.findEnclosingBlockEl(editable, el, hintIdx);
+    if (!cand || typeof cand.__edBlockIdx !== 'number') return null;
+    const node = ctx.getBlock(cand.__edBlockIdx);
+    return node && ctx.isTableGridNode(node) ? cand : null;
+  };
+  if (event.target === editable) {
+    for (const kid of Array.from(editable.children)) {
       if (ctx.isForeign(kid)) continue;
       const targetKid =
         ctx.getAttr(kid, 'data-virtual-slot') === 'true' &&
         typeof (kid as EditorDomElement).__edBlockIdx !== 'number'
           ? kid.firstElementChild
           : kid;
-      if (!targetKid) continue;
-      const cand = ctx.findEnclosingBlockEl(ctx.editable, targetKid, hintIdx);
-      if (!cand || typeof cand.__edBlockIdx !== 'number') continue;
-      const candNode = ctx.getBlock(cand.__edBlockIdx);
-      if (!candNode || !ctx.isTableGridNode(candNode)) continue;
+      const cand = targetKid ? tryBlock(targetKid) : null;
+      if (!cand) continue;
       const r = cand.getBoundingClientRect();
       if (
         (r.width > 0 || r.height > 0) &&
         mouseEv.clientY >= r.top - 4 &&
         mouseEv.clientY <= r.bottom + 4
       ) {
-        sideTableBlockEl = cand;
+        sideBlock = cand;
         break;
       }
     }
-  } else if (event.target instanceof view.Node) {
-    const cand = ctx.findEnclosingBlockEl(
-      ctx.editable,
-      event.target,
-      ctx.getSelectionHintIdx()
-    );
-    if (cand && typeof cand.__edBlockIdx === 'number') {
-      const candNode = ctx.getBlock(cand.__edBlockIdx);
-      if (candNode && ctx.isTableGridNode(candNode)) {
-        sideTableBlockEl = cand;
-      }
-    }
+  } else {
+    sideBlock = tryBlock(event.target);
   }
-  if (!sideTableBlockEl || typeof sideTableBlockEl.__edBlockIdx !== 'number') {
-    return false;
-  }
-  const tableIdx = sideTableBlockEl.__edBlockIdx;
+  if (!sideBlock || typeof sideBlock.__edBlockIdx !== 'number') return false;
+
+  const tableIdx = sideBlock.__edBlockIdx;
   const tableNode = ctx.getBlock(tableIdx);
   const tableEl =
-    sideTableBlockEl.tagName === 'TABLE'
-      ? sideTableBlockEl
-      : sideTableBlockEl.querySelector('table');
-  if (!tableNode || !isElementNode(tableNode) || !tableEl) return false;
-  const tableRect = tableEl.getBoundingClientRect();
-  const isLeftSide = mouseEv.clientX < tableRect.left;
-  const isRightSide = mouseEv.clientX > tableRect.right;
+    sideBlock.tagName === 'TABLE'
+      ? sideBlock
+      : sideBlock.querySelector('table');
+  if (!isElementNode(tableNode) || !tableEl) return false;
+  const tr = tableEl.getBoundingClientRect();
+  const isLeft = mouseEv.clientX < tr.left;
   if (
-    !(tableRect.width > 0 && tableRect.height > 0) ||
-    (!isLeftSide && !isRightSide) ||
-    mouseEv.clientY < tableRect.top - 4 ||
-    mouseEv.clientY > tableRect.bottom + 4
+    !(tr.width > 0 && tr.height > 0) ||
+    (!isLeft && mouseEv.clientX <= tr.right) ||
+    mouseEv.clientY < tr.top - 4 ||
+    mouseEv.clientY > tr.bottom + 4
   ) {
     return false;
   }
   const trEls = Array.from(tableEl.querySelectorAll('tr')).filter(
-    (tr) => tr.closest('table') === tableEl
+    (el) => el.closest('table') === tableEl
   );
   let bestRowIdx = -1;
-  let bestRowDist = Number.POSITIVE_INFINITY;
-  for (let rIdx = 0; rIdx < trEls.length; rIdx += 1) {
-    const trRect = trEls[rIdx].getBoundingClientRect();
-    if (trRect.height === 0 && trRect.width === 0) continue;
-    if (mouseEv.clientY >= trRect.top && mouseEv.clientY <= trRect.bottom) {
-      bestRowIdx = rIdx;
+  let bestDist = Infinity;
+  for (let r = 0; r < trEls.length; r += 1) {
+    const rect = trEls[r].getBoundingClientRect();
+    if (!rect.height && !rect.width) continue;
+    if (mouseEv.clientY >= rect.top && mouseEv.clientY <= rect.bottom) {
+      bestRowIdx = r;
       break;
     }
     const dist =
-      mouseEv.clientY < trRect.top
-        ? trRect.top - mouseEv.clientY
-        : mouseEv.clientY - trRect.bottom;
-    if (dist < bestRowDist) {
-      bestRowDist = dist;
-      bestRowIdx = rIdx;
+      mouseEv.clientY < rect.top
+        ? rect.top - mouseEv.clientY
+        : mouseEv.clientY - rect.bottom;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestRowIdx = r;
     }
   }
-  if (bestRowIdx < 0 || bestRowIdx >= tableNode.children.length) return false;
   const rowNode = tableNode.children[bestRowIdx];
-  if (!rowNode || !isElementNode(rowNode) || rowNode.children.length === 0) {
-    return false;
-  }
-  const cellIdx = isLeftSide ? 0 : rowNode.children.length - 1;
+  if (!isElementNode(rowNode) || !rowNode.children.length) return false;
+  const cellIdx = isLeft ? 0 : rowNode.children.length - 1;
   const cellNode = rowNode.children[cellIdx];
-  const cellPath: Path = [tableIdx, bestRowIdx, cellIdx];
   if (!cellNode) return false;
-  const targetPt: Point = isLeftSide
+  const cellPath: Path = [tableIdx, bestRowIdx, cellIdx];
+  const targetPt: Point = isLeft
     ? isElementNode(cellNode)
       ? { offset: 0, path: ctx.findFirstLeafPath(cellNode.children, cellPath) }
       : { offset: 0, path: cellPath }
@@ -521,15 +389,13 @@ function handleTableSidePaddingPointerDown(
   ctx.ps.pointerDownInEditable = true;
   ctx.ps.pendingKeyNavClamp = null;
   ctx.ps.focusNonTextGuardUntil = 0;
-  // native-override: clicking table cell padding snaps caret into clicked cell in model instead of wrong edge
+  // native-override: place caret in the edge table cell when clicking side padding
   mouseEv.preventDefault();
-  ctx.editor.tx(
-    (tx) => {
-      ctx.commitCollapsedSelection(tx, targetPt);
-    },
-    { origin: 'dom:padding-click', save: false }
-  );
-  ctx.editable.focus({ preventScroll: true });
+  ctx.editor.tx((tx) => ctx.commitCollapsedSelection(tx, targetPt), {
+    origin: 'dom:padding-click',
+    save: false,
+  });
+  editable.focus({ preventScroll: true });
   ctx.syncSelectionToDOM(undefined, true);
   return true;
 }
@@ -550,119 +416,104 @@ function handleTableKeyDown(
   const isCell =
     ctx.isTableCellNode ??
     ((node: Descendant | null) =>
-      !!node &&
-      isElementNode(node) &&
-      [
-        'tableCell',
-        'tableHeader',
-        'tableHeaderCell',
-        'td',
-        'th',
-        'table-cell',
-      ].includes(node.type));
+      isCellElement(node) ||
+      (isElementNode(node) && node.type === 'tableHeaderCell'));
   const cellAt =
     ctx.findEnclosingTableCellPath ??
-    ((path: Path) => findEnclosingGridPath(ctx.readNode, path, isCell));
+    ((path: Path) => findEnclosingPath(ctx.readNode, path, isCell));
+
   if (event.key === 'Enter') {
     const focus = ctx.getActiveSelection()?.focus;
     const path = focus && cellAt(focus.path);
     if (path && path.length + 1 === focus.path.length) {
-      // native-override: flat cells have no paragraph to split.
+      // native-override: prevent Enter from splitting a text-only table cell
       event.preventDefault();
       return true;
     }
+    return false;
   }
+  const sel = ctx.getActiveSelection();
   if (event.key === 'ArrowDown') {
-    const sel = ctx.getActiveSelection();
-    if (sel && ctx.isCollapsedSelection(sel)) {
-      const tablePath = ctx.findEnclosingTablePath
-        ? ctx.findEnclosingTablePath(sel.anchor.path)
-        : findEnclosingGridPath(
-            ctx.readNode,
-            sel.anchor.path,
-            (node) => node.type === 'table'
-          );
-      if (
-        tablePath &&
-        tablePath.length === 1 &&
-        tablePath[0] === blockCount(ctx.editor, ctx.root) - 1
-      ) {
-        const tableNode = ctx.readNode(tablePath);
-        const cellPath = cellAt(sel.anchor.path);
-        if (
-          tableNode &&
-          isElementNode(tableNode) &&
-          cellPath &&
-          cellPath.length >= 2 &&
-          cellPath[1] === tableNode.children.length - 1
-        ) {
-          const leaf = ctx.readNode(sel.anchor.path);
-          if (!leaf || !isTextNode(leaf) || !leaf.text.includes('\n')) {
-            // native-override: prevent browser ArrowDown from escaping last table row when cell has single visual line
-            event.preventDefault();
-            return true;
-          }
-        }
-      }
+    if (!sel || !ctx.isCollapsedSelection(sel)) return false;
+    const tablePath = ctx.findEnclosingTablePath
+      ? ctx.findEnclosingTablePath(sel.anchor.path)
+      : findEnclosingPath(
+          ctx.readNode,
+          sel.anchor.path,
+          (n) => n.type === 'table'
+        );
+    const tableNode =
+      tablePath?.length === 1 &&
+      tablePath[0] === blockCount(ctx.editor, ctx.root) - 1
+        ? ctx.readNode(tablePath)
+        : null;
+    const cellPath = isElementNode(tableNode) ? cellAt(sel.anchor.path) : null;
+    const leaf =
+      isElementNode(tableNode) &&
+      cellPath &&
+      cellPath[1] === tableNode.children.length - 1
+        ? ctx.readNode(sel.anchor.path)
+        : undefined;
+    if (
+      leaf !== undefined &&
+      (!isTextNode(leaf) || !leaf.text.includes('\n'))
+    ) {
+      // native-override: keep ArrowDown inside the final table row at document end
+      event.preventDefault();
+      return true;
     }
     return false;
   }
-  if (event.key === 'ArrowLeft' && !ctx.isReadOnly()) {
-    const sel = ctx.getActiveSelection();
+  if (
+    event.key === 'ArrowLeft' &&
+    !ctx.isReadOnly() &&
+    sel &&
+    sel.anchor.offset === 0 &&
+    sel.focus.offset === 0 &&
+    pathCompare(sel.anchor.path, sel.focus.path) === 0
+  ) {
+    const cellPath = cellAt(sel.anchor.path);
     if (
-      sel &&
-      sel.anchor.offset === 0 &&
-      pathCompare(sel.anchor.path, sel.focus.path) === 0 &&
-      sel.anchor.offset === sel.focus.offset
+      cellPath &&
+      cellPath.length >= 3 &&
+      sel.anchor.path.length === cellPath.length + 1 &&
+      sel.anchor.path[cellPath.length] === 0
     ) {
-      const cellPath = cellAt(sel.anchor.path);
+      const rowPath = cellPath.slice(0, -1);
+      const cellIdx = cellPath.at(-1) ?? 0;
+      let prevCellPath: Path | null =
+        cellIdx > 0 ? [...rowPath, cellIdx - 1] : null;
+      if (!prevCellPath && (rowPath.at(-1) ?? 0) > 0) {
+        const prevRowPath = [
+          ...rowPath.slice(0, -1),
+          (rowPath.at(-1) ?? 1) - 1,
+        ];
+        const prevRow = ctx.readNode(prevRowPath);
+        if (isElementNode(prevRow) && prevRow.children.length > 0) {
+          prevCellPath = [...prevRowPath, prevRow.children.length - 1];
+        }
+      }
+      const prevCell = prevCellPath ? ctx.readNode(prevCellPath) : null;
       if (
-        cellPath &&
-        cellPath.length >= 3 &&
-        sel.anchor.path.length === cellPath.length + 1 &&
-        sel.anchor.path[cellPath.length] === 0
+        prevCellPath &&
+        isElementNode(prevCell) &&
+        isCell(prevCell) &&
+        prevCell.children.length === 1 &&
+        isTextNode(prevCell.children[0]) &&
+        prevCell.children[0].text.length === 0
       ) {
-        const rowPath = cellPath.slice(0, -1);
-        const cellIdx = cellPath.at(-1) ?? 0;
-        let prevCellPath: Path | null = null;
-        if (cellIdx > 0) {
-          prevCellPath = [...rowPath, cellIdx - 1];
-        } else {
-          const rowIdx = rowPath.at(-1) ?? 0;
-          if (rowIdx > 0) {
-            const prevRowPath = [...rowPath.slice(0, -1), rowIdx - 1];
-            const prevRow = ctx.readNode(prevRowPath);
-            if (
-              prevRow &&
-              isElementNode(prevRow) &&
-              prevRow.children.length > 0
-            ) {
-              prevCellPath = [...prevRowPath, prevRow.children.length - 1];
-            }
-          }
-        }
-        const prevCell = prevCellPath ? ctx.readNode(prevCellPath) : null;
-        if (
-          prevCellPath &&
-          prevCell &&
-          isElementNode(prevCell) &&
-          isCell(prevCell) &&
-          prevCell.children.length === 1 &&
-          isTextNode(prevCell.children[0]) &&
-          prevCell.children[0].text.length === 0
-        ) {
-          // native-override: place caret directly into empty previous table cell in model instead of browser skip
-          event.preventDefault();
-          const targetPt: Point = { offset: 0, path: [...prevCellPath, 0] };
-          ctx.editor.tx(
-            (tx) => {
-              ctx.commitCollapsedSelection(tx, targetPt);
-            },
-            { origin: 'input:arrowLeftEmptyCell', save: false }
-          );
-          ctx.syncSelectionToDOM();
-          return true;
-        }
+        // native-override: move caret cleanly into an adjacent empty text-only cell
+        event.preventDefault();
+        ctx.editor.tx(
+          (tx) =>
+            ctx.commitCollapsedSelection(tx, {
+              offset: 0,
+              path: [...prevCellPath, 0],
+            }),
+          { origin: 'input:arrowLeftEmptyCell', save: false }
+        );
+        ctx.syncSelectionToDOM();
+        return true;
       }
     }
   }
@@ -672,21 +523,21 @@ function handleTableKeyDown(
 /** Adds table keyboard, pointer and clipboard handling to a custom grid plugin. */
 export function tableInputSlots() {
   return inputStages<FeatureStage>(
-    { table: 'deleteSelectedTableRange', intent: deleteSelectedTableRange },
-    { table: 'extractTableCopySlice', intent: extractTableCopySlice },
-    { table: 'handleTableKeyDown', intent: handleTableKeyDown },
+    { intent: deleteSelectedTableRange, table: 'deleteSelectedTableRange' },
+    { intent: extractTableCopySlice, table: 'extractTableCopySlice' },
+    { intent: handleTableKeyDown, table: 'handleTableKeyDown' },
     {
-      table: 'handleTableSidePaddingPointerDown',
       intent: handleTableSidePaddingPointerDown,
+      table: 'handleTableSidePaddingPointerDown',
     },
     {
-      table: 'serializeTableClipboardHtml',
       intent: serializeTableClipboardHtml,
+      table: 'serializeTableClipboardHtml',
     },
-    { table: 'tryPasteTableRectangle', intent: tryPasteTableRectangle },
+    { intent: tryPasteTableRectangle, table: 'tryPasteTableRectangle' },
     {
-      table: 'tryToggleTableMultiCellMark',
       intent: tryToggleTableMultiCellMark,
+      table: 'tryToggleTableMultiCellMark',
     }
   );
 }

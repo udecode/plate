@@ -32,13 +32,12 @@ import {
   aroundTableInsertData,
   aroundTableReplaceSlice,
 } from './clipboard-paste';
-import { handleTableTxCommand } from './grid-ops.internal';
 import { tableInputSlots } from './input';
 import { readTableSelectionInfo } from './queries-selection';
 import {
-  TableRowPlugin,
   repairTableGrid,
   replaceGridSlice,
+  TableRowPlugin,
   tableSliceExportHook,
   vetoTableTransfer,
 } from './repair';
@@ -62,11 +61,9 @@ export const TablePlugin =
                 validate: (value: unknown) =>
                   Array.isArray(value) &&
                   value.every(
-                    (width) =>
-                      width === null ||
-                      (typeof width === 'number' &&
-                        Number.isFinite(width) &&
-                        width > 0)
+                    (w) =>
+                      w === null ||
+                      (typeof w === 'number' && Number.isFinite(w) && w > 0)
                   ),
               },
             },
@@ -74,8 +71,7 @@ export const TablePlugin =
               placement: 'element',
               value: {
                 kind: 'number',
-                validate: (value: number) =>
-                  Number.isFinite(value) && value >= 0,
+                validate: (v: number) => Number.isFinite(v) && v >= 0,
               },
             },
           },
@@ -98,10 +94,9 @@ export const TablePlugin =
           const st = getPluginStore<TablePluginOptions>(editor, 'table');
           return registerTableConfigGetter(editor, () => {
             const stateOpts = st.get();
-            if (stateOpts && typeof stateOpts === 'object') {
-              return { ...options, ...stateOpts };
-            }
-            return options;
+            return stateOpts && typeof stateOpts === 'object'
+              ? { ...options, ...stateOpts }
+              : options;
           });
         },
       }),
@@ -147,8 +142,7 @@ export const TablePlugin =
         Boolean(aroundTableInsertBreak({ input, next, tx }))
       ),
       override(InsertText, ({ input, next, tx }) => {
-        const editor = resolveEditorFromTarget(tx);
-        const handled = insertCellText(editor, tx, input);
+        const handled = insertCellText(resolveEditorFromTarget(tx), tx, input);
         return handled !== undefined ? handled : next();
       }),
       override(InsertData, ({ input, next, tx }) => {
@@ -167,6 +161,7 @@ export const TablePlugin =
         const editor = resolveEditorFromTarget(tx);
         return Boolean(
           aroundTableReplaceSlice({
+            activeTx: tx,
             config: resolveTableConfig(editor),
             editor,
             input,
@@ -175,21 +170,12 @@ export const TablePlugin =
           })
         );
       }),
-      override(
-        ReplaceSlice,
-        ({ input, next, tx }) => {
-          const handled = handleTableTxCommand(tx, 'replaceSlice', input);
-          return handled !== undefined ? handled : next();
-        },
-        { precedence: 'low' }
-      ),
-      override(DeleteSlice, ({ input, next, tx }) => {
-        const editor = resolveEditorFromTarget(tx);
-        return Boolean(
+      override(DeleteSlice, ({ input, next, tx }) =>
+        Boolean(
           aroundTableDelete({
             activeTx: tx,
             command: 'deleteSlice',
-            editor,
+            editor: resolveEditorFromTarget(tx),
             input: input as {
               readonly at?: Selection & { readonly kind?: string };
               readonly direction?: string;
@@ -197,23 +183,14 @@ export const TablePlugin =
             next,
             runTx: (fn) => fn(tx),
           })
-        );
-      }),
-      override(
-        DeleteSlice,
-        ({ input, next, tx }) => {
-          const handled = handleTableTxCommand(tx, 'deleteSlice', input);
-          return handled !== undefined ? handled : next();
-        },
-        { precedence: 'low' }
+        )
       ),
-      override(Delete, ({ input, next, tx }) => {
-        const editor = resolveEditorFromTarget(tx);
-        return Boolean(
+      override(Delete, ({ input, next, tx }) =>
+        Boolean(
           aroundTableDelete({
             activeTx: tx,
             command: 'delete',
-            editor,
+            editor: resolveEditorFromTarget(tx),
             input: input as {
               readonly at?: Selection & { readonly kind?: string };
               readonly direction?: string;
@@ -221,15 +198,7 @@ export const TablePlugin =
             next,
             runTx: (fn) => fn(tx),
           })
-        );
-      }),
-      override(
-        Delete,
-        ({ input, next, tx }) => {
-          const handled = handleTableTxCommand(tx, 'delete', input);
-          return handled !== undefined ? handled : next();
-        },
-        { precedence: 'low' }
+        )
       ),
     ],
     key: 'table',

@@ -10,6 +10,7 @@ import {
   tableResize,
 } from '../../../features/table';
 import { isTableGridLocked } from '../../../features/table/presentation.internal';
+import { readStoredTableWidths } from '../../../features/table/table-map';
 import {
   useEditorReadOnly,
   useEditorSelector,
@@ -29,16 +30,15 @@ import {
 import type { ResizeHandle, TableResizeOptions } from './types';
 
 /** Previews a pointer resize and commits the last position in one undo step. */
-export function useTableResize(options: TableResizeOptions) {
-  return useResizeGesture(options);
-}
+export const useTableResize = (options: TableResizeOptions) =>
+  useResizeGesture(options);
 
 export function useResizeGesture({
   containerRef,
   element,
-  tableRef,
   onResize,
   onResizeEnd,
+  tableRef,
 }: Omit<TableResizeOptions, 'element'> & { element: TableElement | null }) {
   const editor = useOptionalEditor();
   const readOnly = useEditorReadOnly();
@@ -55,6 +55,7 @@ export function useResizeGesture({
     () => () => cancel.current?.(),
     [editor, key, readOnly, intent, tableRef]
   );
+
   return useCallback(
     (event: React.PointerEvent<HTMLElement>, handle: ResizeHandle) => {
       const table = tableRef.current;
@@ -94,19 +95,19 @@ export function useResizeGesture({
         ? Math.max(1, Math.round(rawHeight / scale.y))
         : 0;
       if (isRow && !height) return false;
-      const storedWidths = current.columnWidths ?? current.colSizes;
-      const measuredWidths = !isRow
-        ? measureTableWidths(table, TableMap.get(current).width)
-        : null;
-      const widths = measuredWidths
-        ? measuredWidths.map((width, index) => {
-            const explicit = storedWidths?.[index];
-            return typeof explicit === 'number' &&
-              Number.isFinite(explicit) &&
-              explicit > 0
-              ? Math.max(1, Math.round(explicit))
-              : Math.max(1, Math.round(width));
-          })
+
+      const storedWidths = readStoredTableWidths(current);
+      const widths = !isRow
+        ? (measureTableWidths(table, TableMap.get(current).width)?.map(
+            (width, i) => {
+              const explicit = storedWidths?.[i];
+              return typeof explicit === 'number' &&
+                Number.isFinite(explicit) &&
+                explicit > 0
+                ? Math.max(1, Math.round(explicit))
+                : Math.max(1, Math.round(width));
+            }
+          ) ?? null)
         : null;
       const resize = tableCreateResize(
         editor,
@@ -117,7 +118,7 @@ export function useResizeGesture({
       );
       const rtl = !isRow && isRtlDomElement(table);
       const start = isRow ? event.clientY : event.clientX;
-      const value = (ev: PointerEvent): TableResize => {
+      const computeValue = (ev: PointerEvent): TableResize => {
         const delta = Math.round(
           (((isRow ? ev.clientY : ev.clientX) - start) /
             (isRow ? scale.y : scale.x)) *
@@ -128,8 +129,7 @@ export function useResizeGesture({
           const used = new Set(next.columns.map((c) => c.colIndex));
           return {
             columns: [
-              next.columns[0],
-              ...next.columns.slice(1),
+              ...next.columns,
               ...widths.flatMap((width, colIndex) =>
                 used.has(colIndex) ? [] : [{ colIndex, width }]
               ),
@@ -146,9 +146,10 @@ export function useResizeGesture({
         !readAuthoredViewState(editor).authoredPreview;
       const { pointerId } = event;
       const move = (ev: PointerEvent) => {
-        if (ev.pointerId !== pointerId) return;
-        if (valid()) onResize(value(ev));
-        else finish();
+        if (ev.pointerId === pointerId) {
+          if (valid()) onResize(computeValue(ev));
+          else finish();
+        }
       };
       const end = (ev: PointerEvent) => {
         if (ev.pointerId === pointerId) {
@@ -158,7 +159,7 @@ export function useResizeGesture({
       const blur = () => finish();
       const escape = (ev: KeyboardEvent) => {
         if (ev.key !== 'Escape') return;
-        // native-override: cancel the active drag before Escape closes the surrounding UI.
+        // native-override: Escape cancels an active table resize drag gesture
         ev.preventDefault();
         ev.stopPropagation();
         finish();
@@ -172,7 +173,7 @@ export function useResizeGesture({
         cancel.current = null;
         try {
           if (ev && valid() && (isRow ? ev.clientY : ev.clientX) !== start) {
-            tableResize(editor, { at: path, ...value(ev) });
+            tableResize(editor, { at: path, ...computeValue(ev) });
           }
         } finally {
           onResizeEnd();
@@ -185,7 +186,7 @@ export function useResizeGesture({
       win.addEventListener('pointercancel', end);
       win.addEventListener('blur', blur);
       win.addEventListener('keydown', escape, true);
-      // native-override: dragging a resize handle must not move the text selection.
+      // native-override: prevent native text selection while dragging a table resize handle
       event.preventDefault();
       event.stopPropagation();
       return true;

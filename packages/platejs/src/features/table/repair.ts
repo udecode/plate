@@ -8,6 +8,7 @@ import {
   type ElementNode,
   isElementNode,
   isTextNode,
+  nodeGet,
   type NodeKey,
   nodeSchema,
   nodesGet,
@@ -26,11 +27,11 @@ import { defineBuiltinPlugin } from '../../core/plugin';
 import { createDefaultChildForElement, isInline } from '../../core/repair';
 import { mintRawPath } from '../../core/scope-coords';
 import { gridPaths } from '../../core/selected-cells';
+import { getTxDraft } from '../../core/tx-internal';
 import { getDefaultBlockType, getNode } from '../../core/tx-operations';
 import type { TxDraft } from '../../core/tx-types';
 import { isDeletedTableRow, isTableGridLocked } from './presentation.internal';
 import { readTableSelectionInfo } from './queries-selection';
-import { getTableSpanIndex } from './span-index.internal';
 import {
   createEmptyCell,
   getColSpan,
@@ -50,29 +51,29 @@ const spanProperty = {
   placement: 'element',
   value: {
     kind: 'number',
-    validate: (value: unknown) =>
-      typeof value === 'number' && Number.isSafeInteger(value) && value > 0,
+    validate: (v: unknown) =>
+      typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
   },
 };
 
-function validTableBorders(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return Object.entries(value).every(([side, border]) => {
-    if (
-      !['top', 'right', 'bottom', 'left'].includes(side) ||
-      !border ||
-      typeof border !== 'object' ||
-      Array.isArray(border)
-    ) {
-      return false;
-    }
-    return Object.entries(border).every(([key, v]) =>
-      key === 'width'
-        ? typeof v === 'number' && Number.isFinite(v) && v >= 0
-        : (key === 'style' || key === 'color') && typeof v === 'string'
-    );
-  });
-}
+const validTableBorders = (value: unknown) =>
+  Boolean(
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([side, border]) =>
+        ['top', 'right', 'bottom', 'left'].includes(side) &&
+        border &&
+        typeof border === 'object' &&
+        !Array.isArray(border) &&
+        Object.entries(border).every(([k, v]) =>
+          k === 'width'
+            ? typeof v === 'number' && Number.isFinite(v) && v >= 0
+            : (k === 'style' || k === 'color') && typeof v === 'string'
+        )
+    )
+  );
 
 /** Headless plugin defining table data and header cell nodes. */
 export const TableCellPlugin =
@@ -139,8 +140,6 @@ export const TableRowPlugin =
     requires: [TableCellPlugin],
   });
 
-const isCellNode = (node: unknown): boolean => isCellElement(node);
-
 const isTableContainerNode = (node: unknown): node is ElementNode =>
   isElementNode(node) &&
   (node.type === 'table' ||
@@ -148,116 +147,123 @@ const isTableContainerNode = (node: unknown): node is ElementNode =>
     node.type === 'thead' ||
     node.type === 'tfoot');
 
-const isTextContainerNode = (editor: Editor, parent: ElementNode): boolean => {
-  const { schema } = editor.state;
-  if (schema.isInline(parent.type)) return true;
-  const info = schema.element(parent.type) as
-    | { readonly groups?: readonly string[] }
-    | undefined;
-  return (
-    info?.groups?.includes('textBlock') === true ||
-    parent.type === 'paragraph' ||
-    parent.type === 'p'
-  );
-};
-
-function collectOrphanInlineReplacements(
+function repairOrphanTableNode(
   editor: Editor,
-  parentType: string,
-  nodes: readonly Descendant[],
-  out: Descendant[]
+  tx: Transaction,
+  node: ElementNode,
+  parent: ElementNode | null,
+  path: Path,
+  root?: string
 ) {
-  for (const child of nodes) {
-    if (isTextNode(child)) {
-      if (child.text.length > 0) out.push(child);
-    } else if (isElementNode(child)) {
-      if (
-        editor.state.schema.isInline(child.type) &&
-        editor.state.schema.canPlace([child], { parentType })
-      ) {
-        out.push(child);
-      } else {
-        collectOrphanInlineReplacements(
-          editor,
-          parentType,
-          child.children,
-          out
-        );
-      }
-    }
-  }
-}
-
-function collectOrphanBlockReplacements(
-  editor: Editor,
-  nodes: readonly Descendant[],
-  out: Descendant[]
-) {
-  let inlineRun: Descendant[] = [];
-  const flushInlines = () => {
-    if (!inlineRun.length) return;
-    out.push({ children: inlineRun, type: 'paragraph' });
-    inlineRun = [];
-  };
-  for (const child of nodes) {
-    if (isTableRowNode(child) || isCellNode(child)) {
-      flushInlines();
-      collectOrphanBlockReplacements(
-        editor,
-        (child as ElementNode).children,
-        out
-      );
-    } else if (
-      isTextNode(child) ||
-      (isElementNode(child) && editor.state.schema.isInline(child.type))
-    ) {
-      if (!isTextNode(child) || child.text.length > 0) {
-        inlineRun.push(child);
-      }
-    } else {
-      flushInlines();
-      out.push(child);
-    }
-  }
-  flushInlines();
-}
-
-function repairOrphanTableNode({
-  editor,
-  node,
-  parent,
-  path,
-  root,
-  tx,
-}: {
-  editor: Editor;
-  node: ElementNode;
-  parent: ElementNode | null;
-  path: Path;
-  root?: string;
-  tx: Transaction;
-}) {
   const index = path.at(-1);
   if (index === undefined) return;
   const parentPath = path.slice(0, -1);
-  const replacements: Descendant[] = [];
-  if (parent && isTextContainerNode(editor, parent)) {
-    collectOrphanInlineReplacements(
-      editor,
-      parent.type,
-      node.children,
-      replacements
-    );
+  const { schema } = editor.state;
+  const info = parent
+    ? (schema.element(parent.type) as
+        | { readonly groups?: readonly string[] }
+        | undefined)
+    : undefined;
+  const inlineParent = Boolean(
+    parent &&
+    (schema.isInline(parent.type) ||
+      info?.groups?.includes('textBlock') ||
+      parent.type === 'paragraph' ||
+      parent.type === 'p')
+  );
+  const out: Descendant[] = [];
+  if (inlineParent && parent) {
+    const collectInline = (nodes: readonly Descendant[]) => {
+      for (const child of nodes) {
+        if (isTextNode(child)) {
+          if (child.text.length > 0) out.push(child);
+        } else if (isElementNode(child)) {
+          if (
+            schema.isInline(child.type) &&
+            schema.canPlace([child], { parentType: parent.type })
+          ) {
+            out.push(child);
+          } else {
+            collectInline(child.children);
+          }
+        }
+      }
+    };
+    collectInline(node.children);
   } else {
-    collectOrphanBlockReplacements(editor, node.children, replacements);
+    const collectBlocks = (nodes: readonly Descendant[]) => {
+      let inlines: Descendant[] = [];
+      const flush = () => {
+        if (inlines.length) {
+          out.push({ children: inlines, type: 'paragraph' });
+          inlines = [];
+        }
+      };
+      for (const child of nodes) {
+        if (isTableRowNode(child) || isCellElement(child)) {
+          flush();
+          collectBlocks(child.children);
+        } else if (
+          isTextNode(child) ||
+          (isElementNode(child) && schema.isInline(child.type))
+        ) {
+          if (!isTextNode(child) || child.text.length > 0) inlines.push(child);
+        } else {
+          flush();
+          out.push(child);
+        }
+      }
+      flush();
+    };
+    collectBlocks(node.children);
   }
   nodesReplaceChildren(tx, [], { at: parentPath, count: 1, index, root });
-  if (replacements.length > 0) {
-    nodesInsert(tx, cloneValue(replacements), {
-      at: [...parentPath, index],
-      root,
-    });
+  if (out.length) {
+    nodesInsert(tx, cloneValue(out), { at: [...parentPath, index], root });
   }
+}
+
+const VERIFIED_CLEAN_TABLES = new WeakSet<ElementNode>();
+
+function txMayAffectTableGrid(tx: Transaction, tablePath: Path): boolean {
+  const steps = getTxDraft(tx)?.recordedSteps;
+  if (!steps?.length) return true;
+  const tableDepth = tablePath.length;
+  for (const step of steps) {
+    if (
+      step.kind === 'spliceText' ||
+      step.kind === 'setLeafMarks' ||
+      step.kind === 'setSelection' ||
+      step.kind === 'recordOp' ||
+      step.kind === 'setMeta'
+    ) {
+      continue;
+    }
+    if (step.kind === 'setProps') {
+      if (step.path.length > tableDepth + 2) continue;
+      if (step.path.length === tableDepth + 2) {
+        const next = step.next as Record<string, unknown>;
+        if (
+          !('colSpan' in next) &&
+          !('rowSpan' in next) &&
+          !('authored' in next)
+        ) {
+          continue;
+        }
+      }
+      return true;
+    }
+    if (
+      (step.kind === 'spliceChildren' ||
+        step.kind === 'splitNode' ||
+        step.kind === 'joinNodes') &&
+      step.path.length >= tableDepth + 2
+    ) {
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 export function repairTableGrid({
@@ -274,73 +280,68 @@ export function repairTableGrid({
   tx: Transaction;
 }) {
   if (!isElementNode(node)) return;
-  if (isTableRowNode(node)) {
+  if (isTableRowNode(node) || isCellElement(node)) {
     const parent =
       path.length > 1
         ? (nodesGet(tx, path.slice(0, -1), root)?.[0] ?? null)
         : null;
-    if (!isTableContainerNode(parent)) {
-      repairOrphanTableNode({
-        editor,
-        node,
-        parent: isElementNode(parent) ? parent : null,
-        path,
-        root,
-        tx,
-      });
+    if (isTableRowNode(node)) {
+      if (!isTableContainerNode(parent)) {
+        repairOrphanTableNode(
+          editor,
+          tx,
+          node,
+          isElementNode(parent) ? parent : null,
+          path,
+          root
+        );
+      }
+      return;
     }
-    return;
-  }
-  if (isCellNode(node)) {
-    const parent =
-      path.length > 1
-        ? (nodesGet(tx, path.slice(0, -1), root)?.[0] ?? null)
-        : null;
     if (isTableRowNode(parent)) return;
     if (isTableContainerNode(parent)) {
-      const rowType =
-        node.type === 'td' || node.type === 'th' ? 'tr' : 'tableRow';
       nodesReplace(
         tx,
-        { children: [cloneValue(node)], type: rowType },
         {
-          at: path,
-          root,
-        }
+          children: [cloneValue(node)],
+          type: node.type === 'td' || node.type === 'th' ? 'tr' : 'tableRow',
+        },
+        { at: path, root }
       );
       return;
     }
-    repairOrphanTableNode({
+    repairOrphanTableNode(
       editor,
-      node,
-      parent: isElementNode(parent) ? parent : null,
-      path,
-      root,
       tx,
-    });
+      node,
+      isElementNode(parent) ? parent : null,
+      path,
+      root
+    );
     return;
   }
-  if (node.type !== 'table' || isTableGridLocked(node as TableElement, true)) {
-    return;
+  if (node.type !== 'table') return;
+  if (!txMayAffectTableGrid(tx, path)) {
+    const prev = nodeGet(editor, path, root);
+    if (isElementNode(prev) && VERIFIED_CLEAN_TABLES.has(prev)) {
+      VERIFIED_CLEAN_TABLES.add(node);
+      return;
+    }
   }
+  if (isTableGridLocked(node as TableElement, true)) return;
   const rows = node.children;
-  if (
-    !rows.length ||
-    !rows.every(
-      (row): row is ElementNode => isElementNode(row) && isTableRowNode(row)
-    )
-  ) {
-    return;
-  }
+  if (!rows.length || !rows.every(isTableRowNode)) return;
   const map = TableMap.get(node);
   if (
     !map.width ||
     (!map.hasSpans && map.cellCount === map.width * map.height)
   ) {
+    if (map.width > 0) VERIFIED_CLEAN_TABLES.add(node);
     return;
   }
   const { cellType } = inferTableRowAndCellTypes(node);
   let ordinal = 0;
+  let repaired = false;
   for (const [rowIndex, row] of rows.entries()) {
     if (!row.children.every(isCellElement)) return;
     if (isDeletedTableRow(row)) {
@@ -350,14 +351,15 @@ export function repairTableGrid({
     const rowPath = [...path, rowIndex];
     for (const [cellIndex, cell] of row.children.entries()) {
       if (map.cellRows[ordinal] !== rowIndex) return;
-      const colSpan = map.cellColSpans[ordinal];
-      const rowSpan = map.cellRowSpans[ordinal];
-      if (getColSpan(cell) !== colSpan || getRowSpan(cell) !== rowSpan) {
+      const cs = map.cellColSpans[ordinal];
+      const rs = map.cellRowSpans[ordinal];
+      if (getColSpan(cell) !== cs || getRowSpan(cell) !== rs) {
+        repaired = true;
         nodesSet(
           tx,
           {
-            colSpan: colSpan > 1 ? colSpan : undefined,
-            rowSpan: rowSpan > 1 ? rowSpan : undefined,
+            colSpan: cs > 1 ? cs : undefined,
+            rowSpan: rs > 1 ? rs : undefined,
           },
           { at: [...rowPath, cellIndex], root }
         );
@@ -365,10 +367,11 @@ export function repairTableGrid({
       ordinal += 1;
     }
     let missing = 0;
-    for (let col = 0; col < map.width; col++) {
+    for (let col = 0; col < map.width; col += 1) {
       if (map.ordinalAt(rowIndex, col) < 0) missing += 1;
     }
     if (missing) {
+      repaired = true;
       nodesInsert(
         tx,
         Array.from({ length: missing }, () => createEmptyCell('', cellType)),
@@ -376,6 +379,7 @@ export function repairTableGrid({
       );
     }
   }
+  if (!repaired) VERIFIED_CLEAN_TABLES.add(node);
 }
 
 /** Replaces each cell in a grid selection with fitted slice nodes or a default cell child. */
@@ -389,7 +393,6 @@ export function replaceGridSlice(
 ): boolean {
   const cellPaths = gridPaths(targetSel);
   if (!cellPaths.length) return false;
-  const schema = draft.activeSchema;
   for (const cellPath of cellPaths) {
     const cell = getNode(draft, mintRawPath(cellPath), selRoot);
     if (!isElementNode(cell)) continue;
@@ -397,7 +400,7 @@ export function replaceGridSlice(
     const defType = isElementNode(defChild)
       ? defChild.type
       : getDefaultBlockType(draft);
-    const blocks = fitNodesToParent(schema, nodes, cell.type, {
+    const blocks = fitNodesToParent(draft.activeSchema, nodes, cell.type, {
       coalesceInline,
       createWrapper: (_t, children) => [{ children, type: defType }],
       isInline: (n) => isInline(draft, n),
@@ -422,22 +425,24 @@ export const tableSliceExportHook: ReadHookFn<
     selection?.kind === 'text' &&
     selection.anchor.path[0] !== selection.focus.path[0]
   ) {
-    const content = base.content.map((block, index) => {
-      if (!isElementNode(block) || block.type !== 'table') return block;
-      const table = block as TableElement;
-      if (!table.columnWidths && !table.colSizes) return block;
-      const widths = TableMap.get(table).width;
-      const start = index === 0 ? -widths : 0;
-      const end = index === base.content.length - 1 ? widths : undefined;
-      return {
-        ...table,
-        ...(table.columnWidths && {
-          columnWidths: table.columnWidths.slice(start, end),
-        }),
-        ...(table.colSizes && { colSizes: table.colSizes.slice(start, end) }),
-      };
-    });
-    return { ...base, content };
+    return {
+      ...base,
+      content: base.content.map((block, index) => {
+        if (!isElementNode(block) || block.type !== 'table') return block;
+        const t = block as TableElement;
+        if (!t.columnWidths && !t.colSizes) return block;
+        const w = TableMap.get(t).width;
+        const start = index === 0 ? -w : 0;
+        const end = index === base.content.length - 1 ? w : undefined;
+        return {
+          ...t,
+          ...(t.columnWidths && {
+            columnWidths: t.columnWidths.slice(start, end),
+          }),
+          ...(t.colSizes && { colSizes: t.colSizes.slice(start, end) }),
+        };
+      }),
+    };
   }
   if (!view?.rectangular || !base.content.length) return base;
   const projected = base.content[0];
@@ -445,37 +450,32 @@ export const tableSliceExportHook: ReadHookFn<
     isElementNode(projected) && projected.type === 'table' ? projected : null;
   if (view.cells.length === 1 && selection?.kind === 'text' && projectedTable) {
     const row = projectedTable.children[0];
-    const cell = row && isElementNode(row) ? row.children[0] : null;
-    if (
-      cell &&
-      isElementNode(cell) &&
-      isCellElement(cell) &&
-      cell.children.length > 1
-    ) {
+    const cell = isElementNode(row) ? row.children[0] : null;
+    if (isCellElement(cell) && cell.children.length > 1) {
       return {
         ...base,
         content: cell.children,
-        openStart: Math.max(0, base.openStart - 3),
         openEnd: Math.max(0, base.openEnd - 3),
+        openStart: Math.max(0, base.openStart - 3),
       };
     }
   }
   if (view.cells.length < 2 && selection?.kind !== 'grid') return base;
   const [table] = view.table;
   const { minCol, maxCol, minRow, maxRow } = view.bounds;
-  const selected = new Set(view.cells.map(([cell]) => cell));
-  const rows = table.children.slice(minRow, maxRow + 1).map((row) => {
-    if (!isElementNode(row)) return row;
-    return {
-      ...row,
-      children: row.children.filter((cell) =>
-        selected.has(cell as TableCellElement)
-      ),
-    };
-  });
-  const copied = {
+  const selected = new Set(view.cells.map(([c]) => c));
+  const copied: Record<string, unknown> = {
     ...(projectedTable ?? table),
-    children: rows,
+    children: table.children.slice(minRow, maxRow + 1).map((row) =>
+      isElementNode(row)
+        ? {
+            ...row,
+            children: row.children.filter((c) =>
+              selected.has(c as TableCellElement)
+            ),
+          }
+        : row
+    ),
     ...(table.columnWidths
       ? { columnWidths: table.columnWidths.slice(minCol, maxCol + 1) }
       : {}),
@@ -483,31 +483,30 @@ export const tableSliceExportHook: ReadHookFn<
       ? { colSizes: table.colSizes.slice(minCol, maxCol + 1) }
       : {}),
   };
-  const copiedRec = copied as Record<string, unknown>;
-  const filteredAuthored = Array.isArray(copiedRec.authored)
-    ? copiedRec.authored.filter(
-        (entry) =>
-          !(
-            entry &&
-            typeof entry === 'object' &&
-            (entry as Record<string, unknown>).kind === 'format' &&
-            ((entry as Record<string, unknown>).key === 'columnWidths' ||
-              (entry as Record<string, unknown>).key === 'colSizes')
-          )
-      )
-    : undefined;
-  const projectInput =
-    filteredAuthored !== undefined
-      ? filteredAuthored.length > 0
-        ? { ...copied, authored: filteredAuthored }
-        : (Object.fromEntries(
-            Object.entries(copiedRec).filter(([k]) => k !== 'authored')
-          ) as typeof copied)
-      : copied;
+  let projectInput = copied;
+  if (Array.isArray(copied.authored)) {
+    const filtered = copied.authored.filter(
+      (e) =>
+        !(
+          e &&
+          typeof e === 'object' &&
+          (e as Record<string, unknown>).kind === 'format' &&
+          ((e as Record<string, unknown>).key === 'columnWidths' ||
+            (e as Record<string, unknown>).key === 'colSizes')
+        )
+    );
+    projectInput = filtered.length
+      ? { ...copied, authored: filtered }
+      : Object.fromEntries(
+          Object.entries(copied).filter(([k]) => k !== 'authored')
+        );
+  }
   const authored = editor.getPort(AuthoredPolicyPort);
-  const content = authored?.project({ children: [projectInput] }, 'proposed')
-    .children ?? [copied];
-  return { ...base, content, openStart: 0, openEnd: 0 };
+  const content = authored?.project(
+    { children: [projectInput as ElementNode] },
+    'proposed'
+  ).children ?? [copied as ElementNode];
+  return { ...base, content, openEnd: 0, openStart: 0 };
 };
 
 export function vetoTableTransfer({
@@ -539,7 +538,7 @@ export function vetoTableTransfer({
     relation !== 'document' ||
     edge === 'inside' ||
     !isTableRowNode(target) ||
-    !nodes.every((node, i) => isTableRowNode(node) && parentKeys[i] === parent)
+    !nodes.every((n, i) => isTableRowNode(n) && parentKeys[i] === parent)
   ) {
     return true;
   }
@@ -552,13 +551,24 @@ export function vetoTableTransfer({
   ) {
     return true;
   }
-  const { rowIndex, spannedRows, spannedGaps } = getTableSpanIndex(
-    table,
-    from.state.version
-  );
-  return (
-    spannedGaps.has(row + (edge === 'after' ? 1 : 0)) ||
-    (intent === 'move' &&
-      nodes.some((node) => spannedRows.has(rowIndex.get(node) ?? -1)))
-  );
+  const map = TableMap.get(table);
+  if (!map.hasSpans) return false;
+  const gap = row + (edge === 'after' ? 1 : 0);
+  const movedRows =
+    intent === 'move'
+      ? new Set(nodes.map((n) => table.children.indexOf(n)))
+      : null;
+  for (let ord = 0; ord < map.cellCount; ord += 1) {
+    const rs = map.cellRowSpans[ord];
+    if (rs <= 1) continue;
+    const r0 = map.cellRows[ord];
+    const r1 = r0 + rs;
+    if (r0 < gap && r1 > gap) return true;
+    if (movedRows) {
+      for (let r = r0; r < r1; r += 1) {
+        if (movedRows.has(r)) return true;
+      }
+    }
+  }
+  return false;
 }

@@ -2,11 +2,18 @@ import {
   type Editor,
   LockPolicyPort,
   type Path,
+  pathEquals,
+  rangeIsCollapsed,
   selectionGet,
+  selectionRoot,
 } from '../../core';
 import { resolveBorderTargetScope } from './borders';
 import { isTableGridLocked } from './presentation.internal';
-import { readTableCellInfo, resolveTableEntryForTarget } from './queries-cell';
+import {
+  findTableAndCellInEditor,
+  readTableCellInfo,
+  resolveTableEntryForTarget,
+} from './queries-cell';
 import { readTableSelectionInfo } from './queries-selection';
 import {
   getColSpan,
@@ -29,38 +36,33 @@ export function computeTableLockState(
 ): TableLockState {
   const lockPort = editor.getPort(LockPolicyPort);
   if (!lockPort) return UNLOCKED_TABLE_LOCK_STATE;
-
-  const tableSel = readTableSelectionInfo(editor);
   const sel = selectionGet(editor);
-  const selRoot =
-    sel && 'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
+  const selRoot = selectionRoot(sel) ?? undefined;
 
   let targetTable: TableElement | null = null;
   let tablePath: Path | null = null;
-  let root: string | undefined = tableSel?.root ?? selRoot;
+  let root: string | undefined = selRoot;
+  let tableSel: ReturnType<typeof readTableSelectionInfo> = null;
 
   if (options?.at !== undefined) {
-    const resolved = resolveTableEntryForTarget(editor, options.at, selRoot);
-    if (resolved) {
-      [targetTable, tablePath, root] = resolved;
-    }
-  } else if (tableSel) {
-    [targetTable, tablePath] = tableSel.table;
-    ({ root } = tableSel);
+    const res = resolveTableEntryForTarget(editor, options.at, selRoot);
+    if (res) [targetTable, tablePath, root] = res;
+  } else if (sel?.kind === 'text' && rangeIsCollapsed(sel)) {
+    const found = findTableAndCellInEditor(editor, sel.anchor.path, selRoot);
+    if (found) ({ table: targetTable, tablePath } = found);
   } else {
-    const cellInfo = readTableCellInfo(editor);
-    if (cellInfo) {
-      const resolved = resolveTableEntryForTarget(
-        editor,
-        cellInfo.entry[1],
-        cellInfo.root
-      );
-      if (resolved) {
-        [targetTable, tablePath, root] = resolved;
-      }
+    tableSel = readTableSelectionInfo(editor, sel);
+    if (tableSel) {
+      [targetTable, tablePath] = tableSel.table;
+      ({ root } = tableSel);
+    } else {
+      const ci = readTableCellInfo(editor);
+      const res = ci
+        ? resolveTableEntryForTarget(editor, ci.entry[1], ci.root)
+        : null;
+      if (res) [targetTable, tablePath, root] = res;
     }
   }
-
   if (!targetTable || !tablePath) return UNLOCKED_TABLE_LOCK_STATE;
 
   const docRoot = root === 'main' ? undefined : root;
@@ -68,250 +70,197 @@ export function computeTableLockState(
   const tableContainsLocked =
     tableLocked ||
     lockPort.isPathLocked(tablePath, docRoot, { includeDescendants: true });
-
   if (!tableContainsLocked) return UNLOCKED_TABLE_LOCK_STATE;
 
+  tableSel ??= readTableSelectionInfo(editor, sel);
   const map = TableMap.get(targetTable);
   const rows = getTableRows(targetTable);
-  const rowCount = map.height;
-  const colCount = map.width;
-
-  const rowLockedAt = (rowIndex: number): boolean =>
-    tableLocked || lockPort.isPathLocked([...tablePath, rowIndex], docRoot);
-  const rowContainsLockedAt = (rowIndex: number): boolean =>
+  const rowLockedAt = (r: number) =>
+    tableLocked || lockPort.isPathLocked([...tablePath, r], docRoot);
+  const rowContainsLockedAt = (r: number) =>
     tableLocked ||
-    lockPort.isPathLocked([...tablePath, rowIndex], docRoot, {
+    lockPort.isPathLocked([...tablePath, r], docRoot, {
       includeDescendants: true,
     });
   const anyRowLocked = tableLocked || rows.some((_, r) => rowLockedAt(r));
 
-  type CellLockMeta = Readonly<{
+  type CellMeta = Readonly<{
     col: number;
     colSpan: number;
     containsLocked: boolean;
     isLocked: boolean;
-    pathKey: string;
     row: number;
     rowSpan: number;
   }>;
-
-  const allCells: CellLockMeta[] = [];
-  const byPathKey = new Map<string, CellLockMeta>();
-  const rowCounts = new Map<number, number>();
-  for (let ord = 0; ord < map.cellCount; ord += 1) {
-    const r = map.cellRows[ord];
-    const physCol = rowCounts.get(r) ?? 0;
-    rowCounts.set(r, physCol + 1);
-    const cellPath = [...tablePath, r, physCol];
-    const pathKey = cellPath.join(',');
-    const isLocked = tableLocked || lockPort.isPathLocked(cellPath, docRoot);
-    const containsLocked =
-      isLocked ||
-      lockPort.isPathLocked(cellPath, docRoot, { includeDescendants: true });
-    const meta: CellLockMeta = {
-      col: map.cellCols[ord],
-      colSpan: map.cellColSpans[ord],
-      containsLocked,
-      isLocked,
-      pathKey,
-      row: r,
-      rowSpan: map.cellRowSpans[ord],
-    };
-    allCells.push(meta);
-    byPathKey.set(pathKey, meta);
-  }
-
-  const sameTableSelection =
-    tableSel !== null &&
-    tableSel.table[1].length === tablePath.length &&
-    tableSel.table[1].every((seg, idx) => seg === tablePath[idx]);
-  const selectedCellMeta: CellLockMeta[] = [];
-  if (sameTableSelection) {
-    for (const [, cellPath] of tableSel.cells) {
-      const meta = byPathKey.get(cellPath.join(','));
-      if (meta) selectedCellMeta.push(meta);
+  const allCells: CellMeta[] = Array.from(
+    { length: map.cellCount },
+    (_, ord) => {
+      const r = map.cellRows[ord];
+      const cellPath = [...tablePath, r, map.cellPhysCols[ord]];
+      const isLocked = tableLocked || lockPort.isPathLocked(cellPath, docRoot);
+      return {
+        col: map.cellCols[ord],
+        colSpan: map.cellColSpans[ord],
+        containsLocked:
+          isLocked ||
+          lockPort.isPathLocked(cellPath, docRoot, {
+            includeDescendants: true,
+          }),
+        isLocked,
+        row: r,
+        rowSpan: map.cellRowSpans[ord],
+      };
     }
-  } else {
-    const cellInfo = readTableCellInfo(editor);
-    if (cellInfo) {
-      const meta = byPathKey.get(cellInfo.entry[1].join(','));
-      if (meta) selectedCellMeta.push(meta);
-    }
-  }
-
-  const hasSelected = selectedCellMeta.length > 0;
-  const cellFormatLocked = selectedCellMeta.some((cell) => cell.isLocked);
-  const selectionContentLocked = selectedCellMeta.some(
-    (cell) => cell.containsLocked
   );
 
-  let minRow = Number.POSITIVE_INFINITY;
-  let maxRow = Number.NEGATIVE_INFINITY;
-  let minCol = Number.POSITIVE_INFINITY;
-  let maxCol = Number.NEGATIVE_INFINITY;
-  const selectedRows = new Set<number>();
-  const selectedCols = new Set<number>();
-  for (const cell of selectedCellMeta) {
-    minRow = Math.min(minRow, cell.row);
-    maxRow = Math.max(maxRow, cell.row + cell.rowSpan - 1);
-    minCol = Math.min(minCol, cell.col);
-    maxCol = Math.max(maxCol, cell.col + cell.colSpan - 1);
-    for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
-      selectedRows.add(r);
-    }
-    for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
-      selectedCols.add(c);
-    }
+  const selected: CellMeta[] = [];
+  const pushCell = (p: Path) => {
+    const ord = map.ordinalAtPhysical(
+      p[tablePath.length] ?? -1,
+      p[tablePath.length + 1] ?? -1
+    );
+    if (ord >= 0) selected.push(allCells[ord]);
+  };
+  if (tableSel && pathEquals(tableSel.table[1], tablePath)) {
+    for (const [, p] of tableSel.cells) pushCell(p);
+  } else {
+    const ci = readTableCellInfo(editor);
+    if (ci) pushCell(ci.entry[1]);
   }
 
-  const rowBoundaryCrossesLockedSpan = (boundaryRow: number) =>
+  const hasSel = selected.length > 0;
+  const cellFormatLocked = selected.some((c) => c.isLocked);
+  const selectionContentLocked = selected.some((c) => c.containsLocked);
+  let minRow = Infinity;
+  let maxRow = -Infinity;
+  let minCol = Infinity;
+  let maxCol = -Infinity;
+  const selRows = new Set<number>();
+  const selCols = new Set<number>();
+  for (const c of selected) {
+    minRow = Math.min(minRow, c.row);
+    maxRow = Math.max(maxRow, c.row + c.rowSpan - 1);
+    minCol = Math.min(minCol, c.col);
+    maxCol = Math.max(maxCol, c.col + c.colSpan - 1);
+    for (let r = c.row; r < c.row + c.rowSpan; r += 1) selRows.add(r);
+    for (let { col } = c; col < c.col + c.colSpan; col += 1) selCols.add(col);
+  }
+
+  const rowCrosses = (b: number) =>
     tableLocked ||
-    allCells.some(
-      (cell) =>
-        cell.isLocked &&
-        cell.row < boundaryRow &&
-        cell.row + cell.rowSpan - 1 >= boundaryRow
-    );
-  const colBoundaryCrossesLockedSpan = (boundaryCol: number) =>
+    allCells.some((c) => c.isLocked && c.row < b && c.row + c.rowSpan > b);
+  const colCrosses = (b: number) =>
     anyRowLocked ||
-    allCells.some(
-      (cell) =>
-        cell.isLocked &&
-        cell.col < boundaryCol &&
-        cell.col + cell.colSpan - 1 >= boundaryCol
-    );
+    allCells.some((c) => c.isLocked && c.col < b && c.col + c.colSpan > b);
 
-  const rowInsertBeforeLocked = hasSelected
-    ? minRow === 0
-      ? tableLocked
-      : rowBoundaryCrossesLockedSpan(minRow)
-    : tableLocked;
-  const rowInsertAfterLocked = hasSelected
-    ? maxRow + 1 >= rowCount
-      ? tableLocked
-      : rowBoundaryCrossesLockedSpan(maxRow + 1)
-    : tableLocked;
-  const rowDeleteLocked =
-    tableLocked ||
-    (hasSelected && selectedRows.size >= rowCount && tableContainsLocked) ||
-    [...selectedRows].some((r) => rowContainsLockedAt(r));
-
-  const columnInsertLocked = anyRowLocked;
-  const columnInsertBeforeLocked = hasSelected
-    ? minCol === 0
-      ? anyRowLocked
-      : colBoundaryCrossesLockedSpan(minCol)
-    : anyRowLocked;
-  const columnInsertAfterLocked = hasSelected
-    ? maxCol + 1 >= colCount
-      ? anyRowLocked
-      : colBoundaryCrossesLockedSpan(maxCol + 1)
-    : anyRowLocked;
-  const columnDeleteLocked =
-    tableLocked ||
-    (hasSelected && selectedCols.size >= colCount && tableContainsLocked) ||
-    allCells.some((cell) => {
-      if (!cell.containsLocked) return false;
-      for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
-        if (selectedCols.has(c)) return true;
-      }
-      return false;
-    });
-
-  let leadingHeaderRows = 0;
+  let leadingHeaders = 0;
   while (
-    leadingHeaderRows < rows.length &&
-    isHeaderRowNode(rows[leadingHeaderRows])
+    leadingHeaders < rows.length &&
+    isHeaderRowNode(rows[leadingHeaders])
   ) {
-    leadingHeaderRows += 1;
+    leadingHeaders += 1;
   }
-  const sortLocked =
-    tableLocked ||
-    rows
-      .slice(leadingHeaderRows)
-      .some((_, idx) => rowContainsLockedAt(leadingHeaderRows + idx));
 
   const borderTopLocked =
     cellFormatLocked ||
-    (hasSelected &&
+    (hasSel &&
       minRow > 0 &&
       allCells.some(
-        (cell) =>
-          cell.isLocked &&
-          cell.row + cell.rowSpan === minRow &&
-          cell.col <= maxCol &&
-          cell.col + cell.colSpan - 1 >= minCol
+        (c) =>
+          c.isLocked &&
+          c.row + c.rowSpan === minRow &&
+          c.col <= maxCol &&
+          c.col + c.colSpan - 1 >= minCol
       ));
   const borderLeftLocked =
     cellFormatLocked ||
-    (hasSelected &&
+    (hasSel &&
       minCol > 0 &&
       allCells.some(
-        (cell) =>
-          cell.isLocked &&
-          cell.col + cell.colSpan === minCol &&
-          cell.row <= maxRow &&
-          cell.row + cell.rowSpan - 1 >= minRow
+        (c) =>
+          c.isLocked &&
+          c.col + c.colSpan === minCol &&
+          c.row <= maxRow &&
+          c.row + c.rowSpan - 1 >= minRow
       ));
-  const unmergeLocked =
-    tableLocked ||
-    selectedCellMeta.some((cell) => {
-      if (cell.colSpan === 1 && cell.rowSpan === 1) return false;
-      if (cell.isLocked) return true;
-      for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
-        if (rowLockedAt(r)) return true;
-      }
-      return false;
-    });
-  const splitCellRowsLocked =
-    tableLocked ||
-    cellFormatLocked ||
-    (hasSelected &&
-      allCells.some(
-        (cell) =>
-          cell.isLocked &&
-          cell.row <= minRow &&
-          cell.row + cell.rowSpan - 1 >= minRow
-      ));
-  const splitCellColumnsLocked =
-    tableLocked ||
-    cellFormatLocked ||
-    (hasSelected &&
-      (rowLockedAt(minRow) ||
-        allCells.some(
-          (cell) =>
-            cell.isLocked &&
-            cell.col <= minCol &&
-            cell.col + cell.colSpan - 1 >= minCol
-        )));
-
-  const borderRightLocked = cellFormatLocked;
-  const borderBottomLocked = cellFormatLocked;
   const borderNoneLocked = borderTopLocked || borderLeftLocked;
-  const borderOuterLocked = borderTopLocked || borderLeftLocked;
 
   return {
-    borderBottomLocked,
+    borderBottomLocked: cellFormatLocked,
     borderLeftLocked,
     borderNoneLocked,
-    borderOuterLocked,
-    borderRightLocked,
+    borderOuterLocked: borderNoneLocked,
+    borderRightLocked: cellFormatLocked,
     borderTopLocked,
     cellFormatLocked,
-    columnDeleteLocked,
-    columnInsertAfterLocked,
-    columnInsertBeforeLocked,
-    columnInsertLocked,
-    rowDeleteLocked,
-    rowInsertAfterLocked,
-    rowInsertBeforeLocked,
+    columnDeleteLocked:
+      tableLocked ||
+      (hasSel && selCols.size >= map.width && tableContainsLocked) ||
+      allCells.some((c) => {
+        if (!c.containsLocked) return false;
+        for (let { col } = c; col < c.col + c.colSpan; col += 1) {
+          if (selCols.has(col)) return true;
+        }
+        return false;
+      }),
+    columnInsertAfterLocked: hasSel
+      ? maxCol + 1 >= map.width
+        ? anyRowLocked
+        : colCrosses(maxCol + 1)
+      : anyRowLocked,
+    columnInsertBeforeLocked: hasSel
+      ? minCol === 0
+        ? anyRowLocked
+        : colCrosses(minCol)
+      : anyRowLocked,
+    columnInsertLocked: anyRowLocked,
+    rowDeleteLocked:
+      tableLocked ||
+      (hasSel && selRows.size >= map.height && tableContainsLocked) ||
+      [...selRows].some(rowContainsLockedAt),
+    rowInsertAfterLocked: hasSel
+      ? maxRow + 1 >= map.height
+        ? tableLocked
+        : rowCrosses(maxRow + 1)
+      : tableLocked,
+    rowInsertBeforeLocked: hasSel
+      ? minRow === 0
+        ? tableLocked
+        : rowCrosses(minRow)
+      : tableLocked,
     selectionContentLocked,
-    sortLocked,
-    splitCellColumnsLocked,
-    splitCellRowsLocked,
+    sortLocked:
+      tableLocked ||
+      rows
+        .slice(leadingHeaders)
+        .some((_, i) => rowContainsLockedAt(leadingHeaders + i)),
+    splitCellColumnsLocked:
+      tableLocked ||
+      cellFormatLocked ||
+      (hasSel &&
+        (rowLockedAt(minRow) ||
+          allCells.some(
+            (c) => c.isLocked && c.col <= minCol && c.col + c.colSpan > minCol
+          ))),
+    splitCellRowsLocked:
+      tableLocked ||
+      cellFormatLocked ||
+      (hasSel &&
+        allCells.some(
+          (c) => c.isLocked && c.row <= minRow && c.row + c.rowSpan > minRow
+        )),
     tableContainsLocked,
     tableLocked,
-    unmergeLocked,
+    unmergeLocked:
+      tableLocked ||
+      selected.some((c) => {
+        if (c.colSpan === 1 && c.rowSpan === 1) return false;
+        if (c.isLocked) return true;
+        for (let r = c.row; r < c.row + c.rowSpan; r += 1) {
+          if (rowLockedAt(r)) return true;
+        }
+        return false;
+      }),
   };
 }
 
@@ -332,13 +281,8 @@ export function canSplitTableCells(
   editor: Editor,
   options?: Readonly<{ at?: unknown; columns?: number; rows?: number }>
 ): boolean {
-  const hasSubdivision =
-    options?.rows !== undefined || options?.columns !== undefined;
-  const scope = resolveBorderTargetScope(editor, options?.at);
-  if (!scope || isTableGridLocked(scope.table)) return false;
-  const cells = scope.cells.map(({ cell }) => cell);
-  if (cells.length === 0) return false;
-  if (hasSubdivision) {
+  const hasSub = options?.rows !== undefined || options?.columns !== undefined;
+  if (hasSub) {
     const subRows = subdivisionSize(options?.rows);
     const subCols = subdivisionSize(options?.columns);
     if (
@@ -347,11 +291,28 @@ export function canSplitTableCells(
     ) {
       return false;
     }
-    return (
-      cells.length === 1 &&
-      getColSpan(cells[0]) === 1 &&
-      getRowSpan(cells[0]) === 1
-    );
   }
-  return cells.some((c) => getColSpan(c) > 1 || getRowSpan(c) > 1);
+  if (options?.at === undefined) {
+    const sel = selectionGet(editor);
+    if (sel?.kind === 'text' && rangeIsCollapsed(sel)) {
+      const found = findTableAndCellInEditor(
+        editor,
+        sel.anchor.path,
+        selectionRoot(sel) ?? undefined
+      );
+      if (!found || isTableGridLocked(found.table)) return false;
+      const single =
+        getColSpan(found.cell) === 1 && getRowSpan(found.cell) === 1;
+      return hasSub ? single : !single;
+    }
+  }
+  const scope = resolveBorderTargetScope(editor, options?.at);
+  if (!scope?.cells.length || isTableGridLocked(scope.table)) return false;
+  return hasSub
+    ? scope.cells.length === 1 &&
+        getColSpan(scope.cells[0].cell) === 1 &&
+        getRowSpan(scope.cells[0].cell) === 1
+    : scope.cells.some(
+        ({ cell }) => getColSpan(cell) > 1 || getRowSpan(cell) > 1
+      );
 }

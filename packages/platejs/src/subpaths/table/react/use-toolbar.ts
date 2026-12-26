@@ -9,22 +9,15 @@ import {
 
 import {
   type Editor,
-  getPlainText,
   hasPlugin,
   isElementNode,
   type NodeKey,
-  getEditableElement,
-  nodeGet,
-  nodeKey,
   nodesGet,
-  selectionGet,
 } from '../../../core';
-import { TABLE_ROW_TYPES } from '../../../core/selected-cells';
 import {
-  type TableElement,
-  TableMap,
   tableCanSplit,
   tableLockState,
+  tableSerialize,
   UNLOCKED_TABLE_LOCK_STATE,
 } from '../../../features/table';
 import { isTableGridLocked } from '../../../features/table/presentation.internal';
@@ -34,6 +27,9 @@ import {
   useOptionalEditor,
 } from '../../../react/primitives';
 import {
+  findTableHostFromEl,
+  getEditorEditable,
+  getLogicalFirstRowColumnCount,
   readActiveTableSelection,
   readAuthoredViewState,
   resolveTableDomNode,
@@ -50,54 +46,11 @@ import type {
   TableToolbarStateOptions,
 } from './types';
 
-const TABLE_TOOLBAR_MENU_SELECTOR =
+const MENU_SELECTOR =
   '[role="menu"], [role="listbox"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]';
-
-const TABLE_INTERACTIVE_CHROME_SELECTOR =
+const CHROME_SELECTOR =
   '[data-table-row-handle-slot="true"], [data-table-column-handle="true"], [data-table-overlay="true"], [data-table-extend-bar]';
-
-const TABLE_DISMISSAL_MODIFIER_KEYS = new Set([
-  'Alt',
-  'Control',
-  'Meta',
-  'Shift',
-]);
-
-function serializeTable(
-  table: TableElement,
-  format: 'csv' | 'markdown'
-): string {
-  const rows: string[][] = [];
-  for (const child of table.children) {
-    if (!isElementNode(child) || !TABLE_ROW_TYPES.has(child.type)) continue;
-    const rowCells: string[] = [];
-    for (const cell of child.children) {
-      rowCells.push(getPlainText([cell]).replace(/\r?\n/g, ' ').trim());
-    }
-    rows.push(rowCells);
-  }
-  if (rows.length === 0) return '';
-  if (format === 'csv') {
-    return rows
-      .map((row) =>
-        row
-          .map((cell) =>
-            /[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell
-          )
-          .join(',')
-      )
-      .join('\n');
-  }
-  const width = Math.max(...rows.map((r) => r.length), 1);
-  const pad = (row: string[]) =>
-    Array.from({ length: width }, (_, i) =>
-      (row[i] ?? '').replaceAll('|', '\\|')
-    );
-  const header = `| ${pad(rows[0]).join(' | ')} |`;
-  const sep = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`;
-  const body = rows.slice(1).map((r) => `| ${pad(r).join(' | ')} |`);
-  return [header, sep, ...body].join('\n');
-}
+const MODIFIER_KEYS = new Set(['Alt', 'Control', 'Meta', 'Shift']);
 
 type ActiveTableToolbar = {
   barRef: React.RefObject<HTMLDivElement | null>;
@@ -105,8 +58,7 @@ type ActiveTableToolbar = {
   ownedOverlayOpen: boolean;
   tableNodeKey: TableNodeKey;
 };
-
-type TableToolbarDismissalStore = {
+type DismissalStore = {
   activeToolbars: Set<ActiveTableToolbar>;
   detach: (() => void) | null;
   dismissedTableKey: TableNodeKey | null;
@@ -114,15 +66,9 @@ type TableToolbarDismissalStore = {
   pendingKeyboardEntry: boolean;
 };
 
-const tableToolbarDismissals = new WeakMap<
-  Editor,
-  TableToolbarDismissalStore
->();
-
-const getTableToolbarDismissalStore = (
-  editor: Editor
-): TableToolbarDismissalStore => {
-  let store = tableToolbarDismissals.get(editor);
+const DISMISSALS = new WeakMap<Editor, DismissalStore>();
+const getDismissalStore = (editor: Editor): DismissalStore => {
+  let store = DISMISSALS.get(editor);
   if (!store) {
     store = {
       activeToolbars: new Set(),
@@ -131,24 +77,9 @@ const getTableToolbarDismissalStore = (
       listeners: new Set(),
       pendingKeyboardEntry: false,
     };
-    tableToolbarDismissals.set(editor, store);
+    DISMISSALS.set(editor, store);
   }
   return store;
-};
-
-const resolveTableHostElement = (
-  editor: Editor,
-  tableNodeKey: TableNodeKey
-): HTMLElement | null => {
-  const entry = nodesGet(editor, tableNodeKey as NodeKey);
-  const tableNode =
-    entry && isElementNode(entry[0]) && entry[0].type === 'table'
-      ? entry[0]
-      : null;
-  if (!tableNode) return null;
-  const editable =
-    (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
-  return resolveTableDomNode(editor, editable, tableNodeKey, tableNode);
 };
 
 const isInsideTableTarget = (
@@ -156,112 +87,82 @@ const isInsideTableTarget = (
   tableNodeKey: TableNodeKey,
   target: Element
 ): boolean => {
-  const tableHostEl = resolveTableHostElement(editor, tableNodeKey);
-  if (!tableHostEl?.contains(target)) return false;
-  const tableEl =
-    tableHostEl.tagName === 'TABLE'
-      ? tableHostEl
-      : tableHostEl.querySelector('table');
-  return (
-    Boolean(tableEl?.contains(target)) ||
-    Boolean(target.closest(TABLE_INTERACTIVE_CHROME_SELECTOR))
+  const entry = nodesGet(editor, tableNodeKey as NodeKey);
+  const tableNode =
+    entry && isElementNode(entry[0]) && entry[0].type === 'table'
+      ? entry[0]
+      : null;
+  if (!tableNode) return false;
+  const hostEl = resolveTableDomNode(
+    editor,
+    getEditorEditable(editor),
+    tableNodeKey,
+    tableNode
   );
+  if (!hostEl?.contains(target)) return false;
+  const tableEl =
+    hostEl.tagName === 'TABLE' ? hostEl : hostEl.querySelector('table');
+  return Boolean(tableEl?.contains(target) || target.closest(CHROME_SELECTOR));
 };
 
 const resolveInsideTableKey = (
   editor: Editor,
   target: Element
 ): TableNodeKey | null => {
-  const editable =
-    (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
+  const editable = getEditorEditable(editor);
   if (!editable?.contains(target)) return null;
-
-  const wrapperEl = target.closest('[data-table-wrapper="true"]');
-  if (wrapperEl && editable.contains(wrapperEl)) {
-    const tableKey = wrapperEl
-      .closest('[data-editor-node-key]')
-      ?.getAttribute('data-editor-node-key') as NodeKey | null;
-    if (tableKey && isInsideTableTarget(editor, tableKey, target)) {
-      return tableKey;
-    }
+  const host = findTableHostFromEl(target);
+  if (
+    host &&
+    editable.contains(host.wrapperEl) &&
+    isInsideTableTarget(editor, host.rawKey, target)
+  ) {
+    return host.rawKey;
   }
-
-  let cur: Element | null = target;
-  while (cur && editable.contains(cur)) {
+  for (
+    let cur: Element | null = target;
+    cur && editable.contains(cur);
+    cur = cur.parentElement
+  ) {
     const key = cur.getAttribute('data-editor-node-key');
-    if (key) {
-      const entry = nodesGet(editor, key);
-      if (entry && isElementNode(entry[0]) && entry[0].type === 'table') {
-        return isInsideTableTarget(editor, key, target) ? key : null;
-      }
-    }
-    cur = cur.parentElement;
-  }
-
-  return null;
-};
-
-const getSelectionTableKey = (editor: Editor): TableNodeKey | null => {
-  const tableSel = readActiveTableSelection(editor);
-  if (tableSel?.tableKey) return tableSel.tableKey;
-  const sel = selectionGet(editor);
-  if (!sel) return null;
-  const root =
-    'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
-  const candidatePath =
-    sel.kind === 'grid'
-      ? sel.tablePath
-      : sel.kind === 'text'
-        ? sel.anchor.path
-        : sel.kind === 'node' && sel.paths.length > 0
-          ? sel.paths[0]
-          : null;
-  if (!candidatePath) return null;
-  for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
-    const prefix = candidatePath.slice(0, depth);
-    const node = nodeGet(editor, prefix, root);
-    if (node && isElementNode(node) && node.type === 'table') {
-      return nodeKey(editor, node, root);
+    if (!key) continue;
+    const entry = nodesGet(editor, key);
+    if (entry && isElementNode(entry[0]) && entry[0].type === 'table') {
+      return isInsideTableTarget(editor, key, target) ? key : null;
     }
   }
   return null;
 };
+
+const getSelectionTableKey = (editor: Editor): TableNodeKey | null =>
+  resolveTableLocation(editor)?.tableKey ?? null;
 
 export const setDismissedTableToolbar = (
   editor: Editor,
   tableNodeKey: TableNodeKey | null
 ) => {
-  const store = getTableToolbarDismissalStore(editor);
-  if (tableNodeKey !== null) {
-    store.pendingKeyboardEntry = false;
-  }
+  const store = getDismissalStore(editor);
+  if (tableNodeKey !== null) store.pendingKeyboardEntry = false;
   if (store.dismissedTableKey === tableNodeKey) {
-    syncTableToolbarDismissalListeners(editor, store);
+    syncDismissalListeners(editor, store);
     return;
   }
   store.dismissedTableKey = tableNodeKey;
-  syncTableToolbarDismissalListeners(editor, store);
-  for (const listener of store.listeners) {
-    listener();
-  }
+  syncDismissalListeners(editor, store);
+  for (const fn of store.listeners) fn();
 };
 
-function syncTableToolbarDismissalListeners(
-  editor: Editor,
-  store: TableToolbarDismissalStore
-) {
-  const needed =
-    store.listeners.size > 0 ||
-    store.activeToolbars.size > 0 ||
-    store.dismissedTableKey !== null;
-
-  if (!needed) {
+function syncDismissalListeners(editor: Editor, store: DismissalStore) {
+  if (
+    !store.listeners.size &&
+    !store.activeToolbars.size &&
+    store.dismissedTableKey === null
+  ) {
     store.detach?.();
     store.detach = null;
     store.pendingKeyboardEntry = false;
     return;
   }
-
   if (store.detach) return;
 
   let activeBarDoc: Document | null = null;
@@ -271,88 +172,61 @@ function syncTableToolbarDismissalListeners(
       break;
     }
   }
-
-  const editableEl =
-    (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
   const doc =
     activeBarDoc ??
-    editableEl?.ownerDocument ??
+    getEditorEditable(editor)?.ownerDocument ??
     (typeof document === 'undefined' ? null : document);
   if (!doc) return;
-
   const win = doc.defaultView;
-  const listenerTarget = win ?? doc;
+  const target = win ?? doc;
 
   const onPointerDown = (event: Event) => {
-    const pointerEvent = event as PointerEvent;
-    if (pointerEvent.button !== 0 || pointerEvent.ctrlKey) return;
-
-    const editable =
-      (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
+    const pe = event as PointerEvent;
+    if (pe.button !== 0 || pe.ctrlKey) return;
+    const editable = getEditorEditable(editor);
     if (editable && !editable.isConnected) {
       setDismissedTableToolbar(editor, null);
       return;
     }
-
     const NodeCtor = win?.Node ?? Node;
     const ElementCtor = win?.Element ?? Element;
     const targetNode = event.target instanceof NodeCtor ? event.target : null;
     if (!targetNode) return;
-
     const targetEl =
       targetNode instanceof ElementCtor ? targetNode : targetNode.parentElement;
-
     for (const active of store.activeToolbars) {
       if (
         active.barRef.current?.contains(targetNode) ||
         ((active.ownedOverlayOpen || active.handleMenuOpen) &&
-          Boolean(targetEl?.closest(TABLE_TOOLBAR_MENU_SELECTOR)))
+          Boolean(targetEl?.closest(MENU_SELECTOR)))
       ) {
         return;
       }
     }
-
     store.pendingKeyboardEntry = false;
-
-    const pressedTableKey = targetEl
-      ? resolveInsideTableKey(editor, targetEl)
-      : null;
-
-    if (pressedTableKey) {
+    if (targetEl && resolveInsideTableKey(editor, targetEl)) {
       setDismissedTableToolbar(editor, null);
       return;
     }
-
-    const activeTableKey =
+    const activeKey =
       store.dismissedTableKey ??
       getSelectionTableKey(editor) ??
       store.activeToolbars.values().next().value?.tableNodeKey ??
       null;
-
-    if (activeTableKey) {
-      setDismissedTableToolbar(editor, activeTableKey);
-    }
+    if (activeKey) setDismissedTableToolbar(editor, activeKey);
   };
 
   const onKeyDown = (event: Event) => {
-    const keyEvent = event as KeyboardEvent;
+    const ke = event as KeyboardEvent;
     if (store.dismissedTableKey === null) return;
-
-    const editable =
-      (getEditableElement(editor) as HTMLElement | null | undefined) ?? null;
+    const editable = getEditorEditable(editor);
     if (editable && !editable.isConnected) {
       setDismissedTableToolbar(editor, null);
       return;
     }
-
-    if (
-      keyEvent.isComposing ||
-      keyEvent.key === 'Escape' ||
-      TABLE_DISMISSAL_MODIFIER_KEYS.has(keyEvent.key)
-    ) {
+    if (ke.isComposing || ke.key === 'Escape' || MODIFIER_KEYS.has(ke.key)) {
       return;
     }
-
     if (getSelectionTableKey(editor) !== store.dismissedTableKey) {
       store.pendingKeyboardEntry = true;
     }
@@ -361,48 +235,42 @@ function syncTableToolbarDismissalListeners(
   const stopCommit = editor.subscribeCommit((commit) => {
     const key = store.dismissedTableKey;
     if (key === null) return;
-
     const entry = nodesGet(editor, key as NodeKey);
     const liveTable =
-      entry && isElementNode(entry[0]) && entry[0].type === 'table'
-        ? entry[0]
-        : null;
-
+      entry && isElementNode(entry[0]) && entry[0].type === 'table';
     const rawTags = commit.meta?.tags;
-    const isValueReplace =
+    const isReplace =
       commit.meta?.origin === 'value:replace' ||
       rawTags === 'replace' ||
       rawTags === 'value:replace' ||
       (Array.isArray(rawTags) &&
         (rawTags.includes('replace') || rawTags.includes('value:replace')));
-    const selectionTableKey = getSelectionTableKey(editor);
-    const isDomSelection =
+    const selKey = getSelectionTableKey(editor);
+    const isDomSel =
       commit.meta?.origin === 'dom:selection' ||
       commit.meta?.origin === 'dom:padding-click';
-    const programmaticTableEntry =
+    const programmaticEntry =
       Boolean(commit.selectionChanged) &&
-      !isDomSelection &&
-      selectionTableKey !== null &&
-      (selectionTableKey !== key || !commit.docChanged);
-
+      !isDomSel &&
+      selKey !== null &&
+      (selKey !== key || !commit.docChanged);
     if (
       commit.sessionSwapped ||
-      isValueReplace ||
+      isReplace ||
       !liveTable ||
-      (store.pendingKeyboardEntry && selectionTableKey === key) ||
-      programmaticTableEntry
+      (store.pendingKeyboardEntry && selKey === key) ||
+      programmaticEntry
     ) {
       store.pendingKeyboardEntry = false;
       setDismissedTableToolbar(editor, null);
     }
   });
 
-  listenerTarget.addEventListener('pointerdown', onPointerDown, true);
-  listenerTarget.addEventListener('keydown', onKeyDown, true);
-
+  target.addEventListener('pointerdown', onPointerDown, true);
+  target.addEventListener('keydown', onKeyDown, true);
   store.detach = () => {
-    listenerTarget.removeEventListener('pointerdown', onPointerDown, true);
-    listenerTarget.removeEventListener('keydown', onKeyDown, true);
+    target.removeEventListener('pointerdown', onPointerDown, true);
+    target.removeEventListener('keydown', onKeyDown, true);
     stopCommit();
   };
 }
@@ -412,61 +280,44 @@ export function useTableToolbarDismissal(
   tableNodeKey: TableNodeKey
 ): TableToolbarDismissalState {
   const editor = useOptionalEditor();
-  const [fallbackDismissedKey, setFallbackDismissedKey] =
-    useState<TableNodeKey | null>(null);
-
-  const subscribeDismissed = useCallback(
+  const [fallbackKey, setFallbackKey] = useState<TableNodeKey | null>(null);
+  const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!editor) return () => {};
-      const store = getTableToolbarDismissalStore(editor);
+      const store = getDismissalStore(editor);
       store.listeners.add(onStoreChange);
-      syncTableToolbarDismissalListeners(editor, store);
+      syncDismissalListeners(editor, store);
       return () => {
         store.listeners.delete(onStoreChange);
-        syncTableToolbarDismissalListeners(editor, store);
+        syncDismissalListeners(editor, store);
       };
     },
     [editor]
   );
-
   const storeDismissed = useSyncExternalStore(
-    subscribeDismissed,
+    subscribe,
     () =>
       editor
-        ? getTableToolbarDismissalStore(editor).dismissedTableKey ===
-          tableNodeKey
+        ? getDismissalStore(editor).dismissedTableKey === tableNodeKey
         : false,
     () => false
   );
-
-  const dismissed = editor
-    ? storeDismissed
-    : fallbackDismissedKey === tableNodeKey;
-
   const dismiss = useCallback(() => {
-    if (editor) {
-      setDismissedTableToolbar(editor, tableNodeKey);
-    } else {
-      setFallbackDismissedKey(tableNodeKey);
-    }
+    if (editor) setDismissedTableToolbar(editor, tableNodeKey);
+    else setFallbackKey(tableNodeKey);
   }, [editor, tableNodeKey]);
-
   const isInsideTarget = useCallback(
-    (target: Element) => {
-      if (editor) {
-        return isInsideTableTarget(editor, tableNodeKey, target);
-      }
-      const tableMatch = target.closest(
-        `[data-table-key="${String(tableNodeKey)}"], table`
-      );
-      return tableMatch !== null;
-    },
+    (target: Element) =>
+      editor
+        ? isInsideTableTarget(editor, tableNodeKey, target)
+        : target.closest(
+            `[data-table-key="${String(tableNodeKey)}"], table`
+          ) !== null,
     [editor, tableNodeKey]
   );
-
   return {
     dismiss,
-    dismissed,
+    dismissed: editor ? storeDismissed : fallbackKey === tableNodeKey,
     isInsideTarget,
   };
 }
@@ -485,10 +336,9 @@ export function useTableFloatingToolbar(
     selectedCellCount,
     tableNodeKey,
   } = options;
-
   useEffect(() => {
     if (!editor || !barRef) return undefined;
-    const store = getTableToolbarDismissalStore(editor);
+    const store = getDismissalStore(editor);
     const entry: ActiveTableToolbar = {
       barRef,
       handleMenuOpen,
@@ -496,10 +346,10 @@ export function useTableFloatingToolbar(
       tableNodeKey,
     };
     store.activeToolbars.add(entry);
-    syncTableToolbarDismissalListeners(editor, store);
+    syncDismissalListeners(editor, store);
     return () => {
       store.activeToolbars.delete(entry);
-      syncTableToolbarDismissalListeners(editor, store);
+      syncDismissalListeners(editor, store);
     };
   }, [barRef, editor, handleMenuOpen, ownedOverlayOpen, tableNodeKey]);
 
@@ -523,10 +373,15 @@ export function useTableFloatingToolbar(
   }, [pending]);
   return {
     isOpen,
-    singleCell,
     showContent: isOpen && (singleCell || ready === pending),
+    singleCell,
   };
 }
+
+const readDocRtl = () =>
+  typeof document !== 'undefined' &&
+  (document.documentElement.dir || document.body?.dir || '').toLowerCase() ===
+    'rtl';
 
 /** Computes enabled commands, alignment, and formatting state for a table toolbar. */
 export function useTableToolbarState(
@@ -535,30 +390,19 @@ export function useTableToolbarState(
   const editor = useOptionalEditor();
   const readOnly = useEditorReadOnly();
   const [copied, setCopied] = useState<'csv' | 'markdown' | null>(null);
-  const [rtl, setRtl] = useState(() => {
-    if (typeof document === 'undefined') return false;
-    const dir = document.documentElement.dir || document.body?.dir || '';
-    return dir.toLowerCase() === 'rtl';
-  });
-
+  const [rtl, setRtl] = useState(readDocRtl);
   const { tableNodeKey } = options;
-  const toolbarVersion = useTableCommitVersion(editor, [
+  const version = useTableCommitVersion(editor, [
     'selection',
     'structure',
     'properties',
     'replace',
   ]);
   const location = useMemo(() => {
-    void toolbarVersion;
+    void version;
     return editor ? resolveTableLocation(editor, tableNodeKey) : null;
-  }, [editor, tableNodeKey, toolbarVersion]);
-
-  const refreshRtl = useCallback(() => {
-    if (typeof document !== 'undefined') {
-      const dir = document.documentElement.dir || document.body?.dir || '';
-      setRtl(dir.toLowerCase() === 'rtl');
-    }
-  }, []);
+  }, [editor, tableNodeKey, version]);
+  const refreshRtl = useCallback(() => setRtl(readDocRtl()), []);
 
   const element = location?.element ?? null;
   const isFloatingMode = options.singleCell !== undefined;
@@ -569,28 +413,23 @@ export function useTableToolbarState(
     gridLocked: tableGridLocked,
     lockState,
   } = useEditorSelector(
-    (innerEditor) => {
-      const viewState = readAuthoredViewState(innerEditor);
-      const liveTable =
-        resolveTableLocation(innerEditor, tableNodeKey)?.element ?? null;
-      const hasTable = hasPlugin(innerEditor, 'table');
-      const nextLockState = hasTable
-        ? tableLockState(
-            innerEditor,
-            isFloatingMode && liveTable ? { at: liveTable } : undefined
-          )
-        : UNLOCKED_TABLE_LOCK_STATE;
-      const nextCanSubdivide =
-        !hasTable || options.singleCell === false
-          ? false
-          : tableCanSplit(innerEditor, { columns: 2 });
-      const nextCanUnmerge = hasTable ? tableCanSplit(innerEditor) : false;
+    (ed) => {
+      const liveTable = resolveTableLocation(ed, tableNodeKey)?.element ?? null;
+      const hasTable = hasPlugin(ed, 'table');
       return {
-        authoredPreview: viewState.authoredPreview,
-        canSubdivideSelection: nextCanSubdivide,
-        canUnmergeSelection: nextCanUnmerge,
+        authoredPreview: readAuthoredViewState(ed).authoredPreview,
+        canSubdivideSelection:
+          hasTable && options.singleCell !== false
+            ? tableCanSplit(ed, { columns: 2 })
+            : false,
+        canUnmergeSelection: hasTable ? tableCanSplit(ed) : false,
         gridLocked: isTableGridLocked(liveTable),
-        lockState: nextLockState,
+        lockState: hasTable
+          ? tableLockState(
+              ed,
+              isFloatingMode && liveTable ? { at: liveTable } : undefined
+            )
+          : UNLOCKED_TABLE_LOCK_STATE,
       };
     },
     {
@@ -609,10 +448,9 @@ export function useTableToolbarState(
         tableLockStateEqual(a.lockState, b.lockState),
     }
   );
-  const map = useMemo(
-    () => (element ? TableMap.get(element) : null),
-    [element]
-  );
+
+  const rowCount = element?.children.length ?? 0;
+  const colCount = element ? getLogicalFirstRowColumnCount(element) : 0;
   const tableSelected = location !== null;
   const isDisabled = readOnly || authoredPreview;
   const effectiveGridLocked = readOnly || tableGridLocked;
@@ -626,49 +464,37 @@ export function useTableToolbarState(
   const mergeGate = isFloatingMode
     ? !options.singleCell && !isDisabled && tableSelected
     : canMutateTable;
-  const unmergeGate = isFloatingMode
-    ? !isDisabled && tableSelected
-    : canMutateTable;
-  const canDeleteRow =
-    axisGate && (map?.height ?? 0) > 1 && !lockState.rowDeleteLocked;
-  const canDeleteCol =
-    axisGate && (map?.width ?? 0) > 1 && !lockState.columnDeleteLocked;
-  const canSort =
-    canMutateTable && (map?.height ?? 0) > 1 && !lockState.sortLocked;
   const canSplitRows =
     splitGate && canSubdivideSelection && !lockState.splitCellRowsLocked;
   const canSplitColumns =
     splitGate && canSubdivideSelection && !lockState.splitCellColumnsLocked;
-  const canSplitCell = canSplitRows || canSplitColumns;
 
   const copy = useCallback(
     (format: 'csv' | 'markdown') => {
-      if (element) {
-        const serialized = serializeTable(element, format);
-        if (
-          serialized &&
-          typeof navigator !== 'undefined' &&
-          navigator.clipboard?.writeText
-        ) {
-          void navigator.clipboard.writeText(serialized);
+      if (editor && element) {
+        const serialized = tableSerialize(editor, {
+          at: element,
+          format,
+        })?.replaceAll('\r\n', '\n');
+        if (serialized && typeof navigator !== 'undefined') {
+          void navigator.clipboard?.writeText?.(serialized);
         }
       }
       setCopied(format);
     },
-    [element]
+    [editor, element]
   );
 
   const runSingleCellAction = useCallback(
     (action: () => void) => {
       if (
-        isDisabled ||
-        !tableSelected ||
-        !editor ||
-        (readActiveTableSelection(editor)?.cells.length ?? 0) !== 1
+        !isDisabled &&
+        tableSelected &&
+        editor &&
+        (readActiveTableSelection(editor)?.cells.length ?? 0) === 1
       ) {
-        return;
+        action();
       }
-      action();
     },
     [editor, isDisabled, tableSelected]
   );
@@ -676,8 +502,8 @@ export function useTableToolbarState(
   return {
     authoredPreview,
     canAlignCell: canMutateTable && !lockState.cellFormatLocked,
-    canDeleteCol,
-    canDeleteRow,
+    canDeleteCol: axisGate && colCount > 1 && !lockState.columnDeleteLocked,
+    canDeleteRow: axisGate && rowCount > 1 && !lockState.rowDeleteLocked,
     canDeleteTable: axisGate && !lockState.tableContainsLocked,
     canFormatCell:
       !effectiveGridLocked && !isDisabled && !lockState.cellFormatLocked,
@@ -687,12 +513,12 @@ export function useTableToolbarState(
     canInsertRowBefore: axisGate && !lockState.rowInsertBeforeLocked,
     canMerge: mergeGate && !lockState.selectionContentLocked,
     canMutateTable,
-    canSort,
-    canSplitCell,
+    canSort: canMutateTable && rowCount > 1 && !lockState.sortLocked,
+    canSplitCell: canSplitRows || canSplitColumns,
     canSplitColumns,
     canSplitRows,
     canStyleTable: canMutateTable && !lockState.tableLocked,
-    canUnmerge: unmergeGate && canUnmergeSelection && !lockState.unmergeLocked,
+    canUnmerge: axisGate && canUnmergeSelection && !lockState.unmergeLocked,
     copied,
     copy,
     element,

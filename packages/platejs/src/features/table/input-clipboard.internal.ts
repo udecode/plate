@@ -5,127 +5,51 @@ import {
   hasPlugin,
   isElementNode,
   isTextNode,
-  type Path,
-  pathEquals,
-  type Selection,
-  type TextNode,
-  nodeGet,
-  selectionGet,
-  valueGet,
   nodesInsert,
   nodesReplaceChildren,
   nodesSet,
+  type Path,
+  pathEquals,
+  type Selection,
+  selectionGet,
+  type TextNode,
+  valueGet,
 } from '../../core';
 import { isUnsafeCssValue, serializeStyle } from '../../core/render-spec';
 import { escapeHtmlAttr } from '../../core/render-values';
 import type { TableClipboardCtx } from '../../dom/input/table-types';
 import { serializeAttrs } from '../../html/core-html';
+import { readTableSelectionInfo } from './queries-selection';
+import {
+  buildTableWidthPatch,
+  getTableRows,
+  inferTableRowAndCellTypes,
+  readStoredTableWidths,
+} from './table-map';
 
 function resolveSelectedTableCells(
   ctx: TableClipboardCtx,
   rawSel: Selection | null,
   targetRoot: string | undefined = ctx.root
-): {
-  readonly cellPaths: readonly Path[];
-  readonly maxCol: number;
-  readonly maxRow: number;
-  readonly minCol: number;
-  readonly minRow: number;
-  readonly tableNode: ElementNode;
-  readonly tablePath: Path;
-} | null {
-  if (!rawSel) return null;
-  const rawSelRoot =
-    'root' in rawSel && typeof rawSel.root === 'string'
-      ? rawSel.root === 'main'
-        ? undefined
-        : rawSel.root
+) {
+  if (!rawSel || (rawSel.kind !== 'grid' && rawSel.kind !== 'node')) {
+    return null;
+  }
+  const selRoot =
+    'root' in rawSel &&
+    typeof rawSel.root === 'string' &&
+    rawSel.root !== 'main'
+      ? rawSel.root
       : undefined;
-  if (rawSelRoot !== targetRoot) return null;
-  const readNodeAt = (p: Path) => nodeGet(ctx.editor, p, targetRoot);
-
-  let tablePath: Path | null = null;
-  let candidatePaths: readonly Path[] = [];
-
-  if (rawSel.kind === 'grid') {
-    ({ tablePath } = rawSel);
-    const explicitPaths =
-      'paths' in rawSel &&
-      Array.isArray((rawSel as { readonly paths?: unknown }).paths)
-        ? ((rawSel as { readonly paths: readonly Path[] }).paths ?? [])
-        : [];
-    if (explicitPaths.length > 0) {
-      candidatePaths = explicitPaths;
-    } else {
-      const minR = Math.min(rawSel.anchorCell[0], rawSel.focusCell[0]);
-      const maxR = Math.max(rawSel.anchorCell[0], rawSel.focusCell[0]);
-      const minC = Math.min(rawSel.anchorCell[1], rawSel.focusCell[1]);
-      const maxC = Math.max(rawSel.anchorCell[1], rawSel.focusCell[1]);
-      const derived: Path[] = [];
-      for (let r = minR; r <= maxR; r += 1) {
-        for (let c = minC; c <= maxC; c += 1) {
-          derived.push([...tablePath, r, c]);
-        }
-      }
-      candidatePaths = derived;
-    }
-  } else if (rawSel.kind === 'node' && rawSel.paths.length > 0) {
-    const first = rawSel.paths[0];
-    if (first.length < 3) return null;
-    const firstNode = readNodeAt(first);
-    if (!ctx.isTableCellNode(firstNode)) return null;
-    const commonTablePath = first.slice(0, -2);
-    const tbl = readNodeAt(commonTablePath);
-    if (!tbl || !isElementNode(tbl) || !ctx.isTableGridNode(tbl)) return null;
-    for (const p of rawSel.paths) {
-      if (p.length !== commonTablePath.length + 2) return null;
-      for (let d = 0; d < commonTablePath.length; d += 1) {
-        if (p[d] !== commonTablePath[d]) return null;
-      }
-      if (!ctx.isTableCellNode(readNodeAt(p))) return null;
-    }
-    tablePath = commonTablePath;
-    candidatePaths = rawSel.paths;
-  } else {
-    return null;
-  }
-
-  if (!tablePath || candidatePaths.length === 0) return null;
-  const tableNode = readNodeAt(tablePath);
-  if (
-    !tableNode ||
-    !isElementNode(tableNode) ||
-    !ctx.isTableGridNode(tableNode)
-  ) {
-    return null;
-  }
-
-  const depth = tablePath.length;
-  let minRow = Number.POSITIVE_INFINITY;
-  let maxRow = Number.NEGATIVE_INFINITY;
-  let minCol = Number.POSITIVE_INFINITY;
-  let maxCol = Number.NEGATIVE_INFINITY;
-  const validPaths: Path[] = [];
-  for (const p of candidatePaths) {
-    if (p.length !== depth + 2) continue;
-    const r = p[depth];
-    const c = p[depth + 1];
-    if (typeof r !== 'number' || typeof c !== 'number') continue;
-    if (r < minRow) minRow = r;
-    if (r > maxRow) maxRow = r;
-    if (c < minCol) minCol = c;
-    if (c > maxCol) maxCol = c;
-    validPaths.push(p);
-  }
-  if (validPaths.length === 0 || !Number.isFinite(minRow)) return null;
+  if (selRoot !== targetRoot) return null;
+  const view = readTableSelectionInfo(ctx.editor, rawSel);
+  if (!view?.cells.length || !ctx.isTableGridNode(view.table[0])) return null;
   return {
-    cellPaths: validPaths,
-    maxCol,
-    maxRow,
-    minCol,
-    minRow,
-    tableNode,
-    tablePath,
+    cellPaths: view.cells.map(([, p]) => p),
+    minCol: view.bounds.minCol,
+    minRow: view.bounds.minRow,
+    tableNode: view.table[0],
+    tablePath: view.table[1],
   };
 }
 
@@ -136,32 +60,27 @@ export function tryToggleTableMultiCellMark(
 ): boolean {
   const tableSel = resolveSelectedTableCells(ctx, rawSel, ctx.root);
   if (!tableSel || !rawSel || ctx.isReadOnly()) return false;
-  const leafEntries: Array<{ readonly leaf: TextNode; readonly path: Path }> =
-    [];
-  const collectCellLeaves = (node: Descendant, path: Path) => {
-    if (isTextNode(node)) {
-      leafEntries.push({ leaf: node, path });
-      return;
-    }
-    if (!isElementNode(node) || ctx.isVoidBlock(node)) return;
-    for (let i = 0; i < node.children.length; i += 1) {
-      collectCellLeaves(node.children[i], [...path, i]);
+  const leaves: Array<{ readonly leaf: TextNode; readonly path: Path }> = [];
+  const walk = (node: Descendant, path: Path) => {
+    if (isTextNode(node)) leaves.push({ leaf: node, path });
+    else if (isElementNode(node) && !ctx.isVoidBlock(node)) {
+      node.children.forEach((c, i) => walk(c, [...path, i]));
     }
   };
-  for (const cellPath of tableSel.cellPaths) {
-    const cellNode = ctx.readNode(cellPath);
-    if (cellNode) collectCellLeaves(cellNode, cellPath);
+  for (const p of tableSel.cellPaths) {
+    const cell = ctx.readNode(p);
+    if (cell) walk(cell, p);
   }
-  if (leafEntries.length === 0) return false;
-  const nonEmptyLeaves = leafEntries.filter(
-    (item) => item.leaf.text.length > 0
-  );
-  const checkLeaves = nonEmptyLeaves.length > 0 ? nonEmptyLeaves : leafEntries;
-  const allActive = checkLeaves.every((item) => Boolean(item.leaf[markKey]));
-  const nextVal = allActive ? undefined : true;
+  if (!leaves.length) return false;
+  const nonEmpty = leaves.filter((item) => item.leaf.text.length > 0);
+  const nextVal = (nonEmpty.length ? nonEmpty : leaves).every((item) =>
+    Boolean(item.leaf[markKey])
+  )
+    ? undefined
+    : true;
   ctx.editor.tx(
     (tx) => {
-      for (const item of leafEntries) {
+      for (const item of leaves) {
         tx.setLeafMarks(item.path, { [markKey]: nextVal }, ctx.root);
       }
       tx.setSelection(rawSel);
@@ -185,35 +104,19 @@ export function tryPasteTableRectangle(
   if (!isElementNode(pastedTable) || !ctx.isTableGridNode(pastedTable)) {
     return false;
   }
-  const pastedRows: ElementNode[] = [];
-  for (const child of pastedTable.children) {
-    if (!isElementNode(child)) continue;
-    if (ctx.isTableRowNode(child)) {
-      pastedRows.push(child);
-    } else if (
-      child.type === 'tbody' ||
-      child.type === 'thead' ||
-      child.type === 'tfoot'
-    ) {
-      for (const sub of child.children) {
-        if (isElementNode(sub) && ctx.isTableRowNode(sub)) {
-          pastedRows.push(sub);
-        }
-      }
-    }
-  }
-  if (pastedRows.length === 0) return false;
-  const pasteColCount = pastedRows.reduce(
+  const pastedRows = getTableRows(pastedTable).filter((r) =>
+    ctx.isTableRowNode(r)
+  );
+  const pasteCols = pastedRows.reduce(
     (max, row) => Math.max(max, row.children.length),
     0
   );
-  if (pasteColCount === 0) return false;
+  if (!pastedRows.length || !pasteCols) return false;
 
   const rawSel = selectionGet(ctx.editor);
   let targetTablePath: Path | null = null;
   let anchorRow = 0;
   let anchorCol = 0;
-
   const tableSel = resolveSelectedTableCells(ctx, rawSel, ctx.root);
   if (tableSel) {
     targetTablePath = tableSel.tablePath;
@@ -221,66 +124,43 @@ export function tryPasteTableRectangle(
     anchorCol = tableSel.minCol;
   } else if (rawSel?.kind === 'text') {
     const activeSel = ctx.getActiveSelection();
-    if (!activeSel) return false;
-    const anchorCellPath = ctx.findEnclosingTableCellPath(
-      activeSel.anchor.path
-    );
-    if (!anchorCellPath) return false;
-    const anchorTablePath = ctx.findEnclosingTablePath(anchorCellPath);
-    if (
-      !anchorTablePath ||
-      anchorCellPath.length !== anchorTablePath.length + 2
-    ) {
+    const aCell = activeSel
+      ? ctx.findEnclosingTableCellPath(activeSel.anchor.path)
+      : null;
+    const aTable = aCell ? ctx.findEnclosingTablePath(aCell) : null;
+    if (!activeSel || !aCell || !aTable || aCell.length !== aTable.length + 2) {
       return false;
     }
+    anchorRow = aCell[aTable.length];
+    anchorCol = aCell[aTable.length + 1];
     if (!ctx.isCollapsedSelection(activeSel)) {
-      const focusCellPath = ctx.findEnclosingTableCellPath(
-        activeSel.focus.path
-      );
-      const focusTablePath = focusCellPath
-        ? ctx.findEnclosingTablePath(focusCellPath)
-        : null;
+      const fCell = ctx.findEnclosingTableCellPath(activeSel.focus.path);
+      const fTable = fCell ? ctx.findEnclosingTablePath(fCell) : null;
       if (
-        !focusCellPath ||
-        !focusTablePath ||
-        !pathEquals(anchorTablePath, focusTablePath) ||
-        focusCellPath.length !== anchorTablePath.length + 2
+        !fCell ||
+        !fTable ||
+        !pathEquals(aTable, fTable) ||
+        fCell.length !== aTable.length + 2
       ) {
         return false;
       }
-      anchorRow = Math.min(
-        anchorCellPath[anchorTablePath.length],
-        focusCellPath[anchorTablePath.length]
-      );
-      anchorCol = Math.min(
-        anchorCellPath[anchorTablePath.length + 1],
-        focusCellPath[anchorTablePath.length + 1]
-      );
-    } else {
-      anchorRow = anchorCellPath[anchorTablePath.length];
-      anchorCol = anchorCellPath[anchorTablePath.length + 1];
+      anchorRow = Math.min(anchorRow, fCell[aTable.length]);
+      anchorCol = Math.min(anchorCol, fCell[aTable.length + 1]);
     }
-    targetTablePath = anchorTablePath;
+    targetTablePath = aTable;
   } else {
     return false;
   }
 
   const targetTable = ctx.readNode(targetTablePath);
-  if (
-    !targetTable ||
-    !isElementNode(targetTable) ||
-    !ctx.isTableGridNode(targetTable)
-  ) {
+  if (!isElementNode(targetTable) || !ctx.isTableGridNode(targetTable)) {
     return false;
   }
-
   const anchorRowNode = targetTable.children[anchorRow];
-  const targetCell =
-    anchorRowNode && isElementNode(anchorRowNode)
-      ? anchorRowNode.children[anchorCol]
-      : null;
+  const targetCell = isElementNode(anchorRowNode)
+    ? anchorRowNode.children[anchorCol]
+    : null;
   if (
-    targetCell &&
     isElementNode(targetCell) &&
     ctx.isTextOnlyCellNode(targetCell) &&
     (pastedRows.length === 1 || !hasPlugin(ctx.editor, 'table'))
@@ -289,23 +169,18 @@ export function tryPasteTableRectangle(
   }
 
   const existingRows = targetTable.children;
-  const existingRowCount = existingRows.length;
-  const existingColCount = existingRows.reduce(
+  const existingCols = existingRows.reduce(
     (max, row) =>
       isElementNode(row) && ctx.isTableRowNode(row)
         ? Math.max(max, row.children.length)
         : max,
     0
   );
-  const firstRow = existingRows.find(
-    (row): row is ElementNode => isElementNode(row) && ctx.isTableRowNode(row)
-  );
+  const { cellType: inferredCell, rowType } =
+    inferTableRowAndCellTypes(targetTable);
   const lastRow = [...existingRows]
     .reverse()
-    .find(
-      (row): row is ElementNode => isElementNode(row) && ctx.isTableRowNode(row)
-    );
-  const rowType = firstRow?.type ?? 'tr';
+    .find((r): r is ElementNode => isElementNode(r) && ctx.isTableRowNode(r));
   const sampleCell = lastRow?.children.find(
     (c): c is ElementNode => isElementNode(c) && ctx.isTableCellNode(c)
   );
@@ -315,42 +190,38 @@ export function tryPasteTableRectangle(
       : sampleCell?.type === 'tableHeader' ||
           sampleCell?.type === 'tableHeaderCell'
         ? 'tableCell'
-        : (sampleCell?.type ?? (rowType === 'tableRow' ? 'tableCell' : 'td'));
-  const defaultParagraphType = ctx.getDefaultParagraphType();
-  const makeEmptyCell = (cellType: string, isHeader = false): ElementNode => ({
-    children: [{ children: [{ text: '' }], type: defaultParagraphType }],
-    ...(isHeader ? { header: true } : {}),
-    type: cellType,
+        : (sampleCell?.type ?? inferredCell);
+  const defPara = ctx.getDefaultParagraphType();
+  const makeCell = (type: string, header = false): ElementNode => ({
+    children: [{ children: [{ text: '' }], type: defPara }],
+    ...(header ? { header: true } : {}),
+    type,
   });
-  const clonePastedNode = (node: Descendant): Descendant => {
-    const stripped = ctx.stripReviewMarks(node);
-    if (isTextNode(stripped)) return { ...stripped };
+  const cloneNode = (node: Descendant): Descendant => {
+    const s = ctx.stripReviewMarks(node);
+    if (isTextNode(s)) return { ...s };
     const next: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(stripped)) {
-      if (k === 'id' || k === 'children') continue;
-      next[k] = v;
+    for (const [k, v] of Object.entries(s)) {
+      if (k !== 'id' && k !== 'children') next[k] = v;
     }
-    next.children = stripped.children.map(clonePastedNode);
+    next.children = s.children.map(cloneNode);
     return next as unknown as ElementNode;
   };
 
   const neededRows = anchorRow + pastedRows.length;
-  const neededCols = anchorCol + pasteColCount;
-  const finalColCount = Math.max(existingColCount, neededCols);
-  const tablePathFinal = targetTablePath;
-
+  const finalCols = Math.max(existingCols, anchorCol + pasteCols);
   let applied = false;
   const committed = ctx.editor.tx(
     (tx) => {
-      if (finalColCount > existingColCount) {
-        for (let r = 0; r < existingRowCount; r += 1) {
+      if (finalCols > existingCols) {
+        for (let r = 0; r < existingRows.length; r += 1) {
           const row = existingRows[r];
           if (!isElementNode(row) || !ctx.isTableRowNode(row)) continue;
-          const missing = finalColCount - row.children.length;
+          const missing = finalCols - row.children.length;
           if (missing <= 0) continue;
           const lastCell = row.children.at(-1);
           const rowCellType =
-            lastCell && isElementNode(lastCell) && ctx.isTableCellNode(lastCell)
+            isElementNode(lastCell) && ctx.isTableCellNode(lastCell)
               ? lastCell.type
               : defaultCellType;
           const allHeaders =
@@ -363,103 +234,86 @@ export function tryPasteTableRectangle(
           nodesInsert(
             tx,
             Array.from({ length: missing }, () =>
-              makeEmptyCell(rowCellType, allHeaders)
+              makeCell(rowCellType, allHeaders)
             ),
-            { at: [...tablePathFinal, r, row.children.length], root: ctx.root }
+            { at: [...targetTablePath, r, row.children.length], root: ctx.root }
           );
         }
-        const tableRec = targetTable as Record<string, unknown>;
-        const extendWidths = (arr: readonly unknown[]): unknown[] => {
-          const copy = [...arr];
-          let fallback = 120;
-          for (let i = arr.length - 1; i >= 0; i -= 1) {
-            const w = arr[i];
-            if (typeof w === 'number' && Number.isFinite(w) && w >= 48) {
-              fallback = w;
-              break;
-            }
-          }
-          while (copy.length < finalColCount) copy.push(fallback);
-          return copy;
-        };
-        const widthPatch: Record<string, unknown> = {};
-        if (Array.isArray(tableRec.columnWidths)) {
-          widthPatch.columnWidths = extendWidths(tableRec.columnWidths);
-        }
-        if (Array.isArray(tableRec.colSizes)) {
-          widthPatch.colSizes = extendWidths(tableRec.colSizes);
-        }
-        if (Object.keys(widthPatch).length > 0) {
-          nodesSet(tx, widthPatch, { at: tablePathFinal, root: ctx.root });
+        const stored = readStoredTableWidths(targetTable);
+        if (stored) {
+          const fallback =
+            [...stored]
+              .reverse()
+              .find(
+                (w): w is number =>
+                  typeof w === 'number' && Number.isFinite(w) && w >= 48
+              ) ?? 120;
+          nodesSet(
+            tx,
+            buildTableWidthPatch(targetTable, [
+              ...stored,
+              ...Array.from(
+                { length: Math.max(0, finalCols - stored.length) },
+                () => fallback
+              ),
+            ]),
+            { at: targetTablePath, root: ctx.root }
+          );
         }
       }
-      if (neededRows > existingRowCount) {
-        const missingRows = neededRows - existingRowCount;
-        const newRows: ElementNode[] = Array.from(
-          { length: missingRows },
-          () => ({
-            children: Array.from({ length: finalColCount }, () =>
-              makeEmptyCell(defaultCellType)
+      if (neededRows > existingRows.length) {
+        nodesInsert(
+          tx,
+          Array.from({ length: neededRows - existingRows.length }, () => ({
+            children: Array.from({ length: finalCols }, () =>
+              makeCell(defaultCellType)
             ),
             type: rowType,
-          })
+          })),
+          { at: [...targetTablePath, existingRows.length], root: ctx.root }
         );
-        nodesInsert(tx, newRows, {
-          at: [...tablePathFinal, existingRowCount],
-          root: ctx.root,
-        });
       }
       const pastedPaths: Path[] = [];
       for (let dr = 0; dr < pastedRows.length; dr += 1) {
-        const srcRow = pastedRows[dr];
-        for (let dc = 0; dc < srcRow.children.length; dc += 1) {
-          const srcCell = srcRow.children[dc];
-          const targetCellPath: Path = [
-            ...tablePathFinal,
+        for (let dc = 0; dc < pastedRows[dr].children.length; dc += 1) {
+          const srcCell = pastedRows[dr].children[dc];
+          const cellPath: Path = [
+            ...targetTablePath,
             anchorRow + dr,
             anchorCol + dc,
           ];
-          const liveCell = getNodeAtDoc(
-            tx.getValue(),
-            targetCellPath,
-            ctx.root
-          );
-          if (!liveCell || !isElementNode(liveCell)) continue;
+          const liveCell = getNodeAtDoc(tx.getValue(), cellPath, ctx.root);
+          if (!isElementNode(liveCell)) continue;
           const nextChildren: Descendant[] =
             isElementNode(srcCell) && srcCell.children.length > 0
-              ? srcCell.children.map(clonePastedNode)
-              : [
-                  {
-                    children: [{ text: '' }],
-                    type: defaultParagraphType,
-                  },
-                ];
+              ? srcCell.children.map(cloneNode)
+              : [{ children: [{ text: '' }], type: defPara }];
           if (liveCell.children.length > 0) {
             nodesReplaceChildren(tx, [], {
-              at: targetCellPath,
+              at: cellPath,
               count: liveCell.children.length,
               index: 0,
               root: ctx.root,
             });
           }
           nodesInsert(tx, nextChildren, {
-            at: [...targetCellPath, 0],
+            at: [...cellPath, 0],
             root: ctx.root,
           });
-          pastedPaths.push(targetCellPath);
+          pastedPaths.push(cellPath);
         }
       }
-      if (pastedPaths.length > 0) {
+      if (pastedPaths.length) {
         const endRow = anchorRow + pastedRows.length - 1;
-        const endCol = anchorCol + pasteColCount - 1;
+        const endCol = anchorCol + pasteCols - 1;
         tx.setSelection({
           anchorCell: [anchorRow, anchorCol],
-          anchorPath: [...tablePathFinal, anchorRow, anchorCol],
+          anchorPath: [...targetTablePath, anchorRow, anchorCol],
           focusCell: [endRow, endCol],
-          focusPath: [...tablePathFinal, endRow, endCol],
+          focusPath: [...targetTablePath, endRow, endCol],
           kind: 'grid',
           paths: pastedPaths,
-          tablePath: tablePathFinal,
+          tablePath: targetTablePath,
           ...(ctx.root !== undefined ? { root: ctx.root } : {}),
         } as unknown as Selection);
         applied = true;
@@ -471,11 +325,8 @@ export function tryPasteTableRectangle(
       tags: ['paste', 'semantic-command'],
     }
   );
-  if (committed !== null || applied) {
-    if (committed !== null) ctx.syncSelectionToDOM();
-    return true;
-  }
-  return false;
+  if (committed !== null) ctx.syncSelectionToDOM();
+  return committed !== null || applied;
 }
 
 export function extractTableCopySlice(
@@ -491,31 +342,22 @@ export function extractTableCopySlice(
     const r = p[depth];
     const c = p[depth + 1];
     if (typeof r !== 'number' || typeof c !== 'number') continue;
-    let colSet = colsByRow.get(r);
-    if (!colSet) {
-      colSet = new Set<number>();
-      colsByRow.set(r, colSet);
-    }
-    colSet.add(c);
+    let set = colsByRow.get(r);
+    if (!set) colsByRow.set(r, (set = new Set()));
+    set.add(c);
   }
-  const sortedRowIndices = Array.from(colsByRow.keys()).sort((a, b) => a - b);
   const slicedRows: ElementNode[] = [];
-  for (const r of sortedRowIndices) {
+  for (const r of Array.from(colsByRow.keys()).sort((a, b) => a - b)) {
     const rowNode = tableSel.tableNode.children[r];
-    if (!rowNode || !isElementNode(rowNode)) continue;
-    const sortedColIndices = Array.from(colsByRow.get(r) ?? []).sort(
-      (a, b) => a - b
-    );
-    const slicedCells: Descendant[] = [];
-    for (const c of sortedColIndices) {
-      const cellNode = rowNode.children[c];
-      if (cellNode) slicedCells.push(ctx.stripReviewMarks(cellNode));
-    }
-    if (slicedCells.length > 0) {
-      slicedRows.push({ ...rowNode, children: slicedCells });
-    }
+    if (!isElementNode(rowNode)) continue;
+    const cells = Array.from(colsByRow.get(r) ?? [])
+      .sort((a, b) => a - b)
+      .map((c) => rowNode.children[c])
+      .filter((c): c is Descendant => Boolean(c))
+      .map((c) => ctx.stripReviewMarks(c));
+    if (cells.length) slicedRows.push({ ...rowNode, children: cells });
   }
-  if (slicedRows.length === 0) return null;
+  if (!slicedRows.length) return null;
   const slicedTable: ElementNode = {
     ...tableSel.tableNode,
     children: slicedRows,
@@ -532,31 +374,6 @@ export function extractTableCopySlice(
   };
 }
 
-function serializeTableBorderStyles(
-  borders: unknown
-): Readonly<Record<string, string>> {
-  const styles: Record<string, string> = {};
-  if (!borders || typeof borders !== 'object') return styles;
-  for (const side of ['top', 'right', 'bottom', 'left'] as const) {
-    const b = (borders as Record<string, unknown>)[side] as
-      | {
-          readonly color?: string;
-          readonly style?: string;
-          readonly width?: number;
-        }
-      | undefined;
-    if (!b || typeof b !== 'object') continue;
-    const width = typeof b.width === 'number' ? `${b.width}px` : '1px';
-    const style = typeof b.style === 'string' ? b.style : 'solid';
-    const color = typeof b.color === 'string' ? b.color : 'currentColor';
-    const val = `${width} ${style} ${color}`;
-    if (!isUnsafeCssValue(val)) {
-      styles[`border-${side}`] = val;
-    }
-  }
-  return styles;
-}
-
 export function serializeTableClipboardHtml(
   el: ElementNode,
   path: Path,
@@ -569,41 +386,43 @@ export function serializeTableClipboardHtml(
       styles['margin-left'] = `${el.marginLeft}px`;
     }
     const styleStr = serializeStyle(styles);
-    const tableAttrs = styleStr ? ` style="${escapeHtmlAttr(styleStr)}"` : '';
-    let colgroup = '';
-    if (Array.isArray(el.columnWidths) && el.columnWidths.length > 0) {
-      const cols = (el.columnWidths as readonly unknown[])
-        .map((w) =>
-          typeof w === 'number' && Number.isFinite(w) && w > 0
-            ? `<col style="width: ${w}px" />`
-            : '<col />'
-        )
-        .join('');
-      colgroup = `<colgroup>${cols}</colgroup>`;
-    }
-    return `<table${tableAttrs}>${colgroup}<tbody>${renderChildren(el.children, path)}</tbody></table>`;
+    const colgroup =
+      Array.isArray(el.columnWidths) && el.columnWidths.length > 0
+        ? `<colgroup>${(el.columnWidths as readonly unknown[])
+            .map((w) =>
+              typeof w === 'number' && Number.isFinite(w) && w > 0
+                ? `<col style="width: ${w}px" />`
+                : '<col />'
+            )
+            .join('')}</colgroup>`
+        : '';
+    return `<table${styleStr ? ` style="${escapeHtmlAttr(styleStr)}"` : ''}>${colgroup}<tbody>${renderChildren(el.children, path)}</tbody></table>`;
   }
   if (type === 'tableRow' || type === 'tr') {
-    const styles: Record<string, string | number> = {};
-    if (typeof el.height === 'number' && Number.isFinite(el.height)) {
-      styles.height = `${el.height}px`;
-    }
-    const styleStr = serializeStyle(styles);
-    const trAttrs = styleStr ? ` style="${escapeHtmlAttr(styleStr)}"` : '';
-    return `<tr${trAttrs}>${renderChildren(el.children, path)}</tr>`;
+    const styleStr =
+      typeof el.height === 'number' && Number.isFinite(el.height)
+        ? serializeStyle({ height: `${el.height}px` })
+        : '';
+    return `<tr${styleStr ? ` style="${escapeHtmlAttr(styleStr)}"` : ''}>${renderChildren(el.children, path)}</tr>`;
   }
   if (type === 'tableCell' || type === 'td' || type === 'th') {
     const tag = type === 'th' || el.header === true ? 'th' : 'td';
-    const styles: Record<string, string | number> = {
-      ...serializeTableBorderStyles(el.borders),
-    };
+    const styles: Record<string, string | number> = {};
+    if (el.borders && typeof el.borders === 'object') {
+      for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+        const b = (el.borders as Record<string, Record<string, unknown>>)[side];
+        if (!b || typeof b !== 'object') continue;
+        const val = `${typeof b.width === 'number' ? `${b.width}px` : '1px'} ${typeof b.style === 'string' ? b.style : 'solid'} ${typeof b.color === 'string' ? b.color : 'currentColor'}`;
+        if (!isUnsafeCssValue(val)) styles[`border-${side}`] = val;
+      }
+    }
     if (
       typeof el.backgroundColor === 'string' &&
       !isUnsafeCssValue(el.backgroundColor)
     ) {
       styles['background-color'] = el.backgroundColor;
     }
-    const attrs: Record<string, string | undefined> = {
+    return `<${tag}${serializeAttrs({
       colspan:
         typeof el.colSpan === 'number' && el.colSpan > 1
           ? String(el.colSpan)
@@ -613,8 +432,7 @@ export function serializeTableClipboardHtml(
           ? String(el.rowSpan)
           : undefined,
       style: serializeStyle(styles) || undefined,
-    };
-    return `<${tag}${serializeAttrs(attrs)}>${renderChildren(el.children, path)}</${tag}>`;
+    })}>${renderChildren(el.children, path)}</${tag}>`;
   }
   return null;
 }

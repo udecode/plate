@@ -2,18 +2,15 @@ import {
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
-  type Path,
-  selectionSetNodes,
   nodesInsert,
+  nodesReplaceChildren,
   nodesSet,
+  type Path,
+  selectionGrid,
+  selectionSetNodes,
+  type Transaction,
 } from '../../core';
 import { clearTableCellsInTx } from './cell-ops';
-import {
-  buildTableSlotGrid,
-  expandUncrossedTableRect,
-  type TableSlotRect,
-} from './grid-layout.internal';
-import { applySlotMergeInTx } from './grid-ops.internal';
 import { subdivisionSize } from './lock';
 import {
   computeEqualTableColumnWidths,
@@ -23,20 +20,128 @@ import {
 import { tableWidths } from './queries-cell';
 import { readTableSelectionInfo, tableSelectionAt } from './queries-selection';
 import {
+  buildRowsFromSlots,
+  buildTableWidthPatch,
   createEmptyCell,
   getColSpan,
   getRowSpan,
   inferTableRowAndCellTypes,
   isTableRowNode,
   MAX_TABLE_GRID_CELLS,
+  readPositiveTableWidths,
+  readStoredTableWidths,
   TableMap,
 } from './table-map';
-import type { TableCellElement, TableElement } from './types';
+import type { TableCellElement, TableElement, TableRect } from './types';
 import {
   getSelectionRoot,
   resolveTxGridContext,
   type TableUpdateCtx,
 } from './update-context';
+
+export function hasDefaultCellContent(cell: ElementNode) {
+  const block = cell.children[0];
+  return (
+    cell.children.length === 1 &&
+    isElementNode(block) &&
+    block.type === 'paragraph' &&
+    Object.keys(block).every(
+      (k) => k === 'type' || k === 'id' || k === 'children'
+    ) &&
+    block.children.every((c) => c.text === '' && Object.keys(c).length === 1)
+  );
+}
+
+function applyMergeInTx(
+  tx: Transaction,
+  table: ElementNode,
+  tablePath: Path,
+  rect: TableRect,
+  root?: string
+): boolean {
+  const map = TableMap.get(table);
+  if (
+    !map.width ||
+    rect.startRow < 0 ||
+    rect.startCol < 0 ||
+    rect.endRow > map.height ||
+    rect.endCol > map.width ||
+    rect.endRow <= rect.startRow ||
+    rect.endCol <= rect.startCol
+  ) {
+    return false;
+  }
+  const coveredOrds: number[] = [];
+  map.forEachCellInRect(rect, (ord, r) => {
+    if (
+      map.cellCols[ord] + map.cellColSpans[ord] <= rect.endCol &&
+      r + map.cellRowSpans[ord] <= rect.endRow
+    ) {
+      coveredOrds.push(ord);
+    }
+  });
+  if (coveredOrds.length < 2) return false;
+
+  const keepOrd = coveredOrds[0];
+  const keepNode = map.cellNode(table, keepOrd);
+  if (!keepNode) return false;
+  const mergedChildren = coveredOrds.flatMap((ord) => {
+    const node = map.cellNode(table, ord);
+    return !node || hasDefaultCellContent(node) ? [] : node.children;
+  });
+  const mergedCell: ElementNode = {
+    ...keepNode,
+    children: mergedChildren.length
+      ? mergedChildren
+      : [{ children: [{ text: '' }], type: 'paragraph' }],
+  };
+  const nextSlots = Array.from({ length: map.height }, (_, r) =>
+    Array.from({ length: map.width }, (__, c) =>
+      r >= rect.startRow &&
+      r < rect.endRow &&
+      c >= rect.startCol &&
+      c < rect.endCol
+        ? keepOrd
+        : map.grid[r * map.width + c]
+    )
+  );
+  const { cellType } = inferTableRowAndCellTypes(table);
+  const nextRows = buildRowsFromSlots(table, nextSlots, (id) =>
+    id === keepOrd
+      ? mergedCell
+      : ((id >= 0 ? map.cellNode(table, id) : null) ??
+        createEmptyCell('', cellType))
+  );
+  nodesReplaceChildren(tx, nextRows.slice(rect.startRow, rect.endRow), {
+    at: tablePath,
+    count: rect.endRow - rect.startRow,
+    index: rect.startRow,
+    root,
+  });
+
+  // Suggested merges retain the replaced rows ahead of the live band.
+  const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
+  if (!isElementNode(updated) || updated === table) return false;
+  const retained = updated.children.length - table.children.length;
+  const keepCellIdx = nextRows[rect.startRow]?.children.findIndex(
+    (child) => isElementNode(child) && child.children === mergedCell.children
+  );
+  const targetCellPath: Path = [
+    ...tablePath,
+    rect.startRow + retained,
+    keepCellIdx !== undefined && keepCellIdx >= 0
+      ? keepCellIdx
+      : map.cellPhysCols[keepOrd],
+  ];
+  tx.setSelection(
+    selectionGrid({
+      anchorCellPath: targetCellPath,
+      focusCellPath: targetCellPath,
+      root,
+    })
+  );
+  return true;
+}
 
 export function mergeTx(
   u: TableUpdateCtx,
@@ -56,25 +161,21 @@ export function mergeTx(
   ) {
     const root = getSelectionRoot(u);
     const candidate = getNodeAtDoc(tx.getValue(), tablePathOrOptions, root);
-    if (!candidate || !isElementNode(candidate)) return false;
-    const grid = buildTableSlotGrid(candidate);
-    if (!grid) return false;
-    const aId = grid.slots[startRow]?.[startCol];
-    const fId = grid.slots[endRow - 1]?.[endCol - 1];
-    const rect: TableSlotRect =
-      aId !== undefined && aId >= 0 && fId !== undefined && fId >= 0
-        ? expandUncrossedTableRect(grid, grid.cells[aId], grid.cells[fId])
-        : { c0: startCol, c1: endCol, r0: startRow, r1: endRow };
-    return applySlotMergeInTx(tx, candidate, tablePathOrOptions, rect, root);
+    if (!isElementNode(candidate)) return false;
+    const map = TableMap.get(candidate);
+    if (!map.width) return false;
+    const aOrd = map.ordinalAt(startRow, startCol);
+    const fOrd = map.ordinalAt(endRow - 1, endCol - 1);
+    const rect: TableRect =
+      aOrd >= 0 && fOrd >= 0
+        ? map.expandCellPair(aOrd, fOrd)
+        : { endCol, endRow, startCol, startRow };
+    return applyMergeInTx(tx, candidate, tablePathOrOptions, rect, root);
   }
-  const ctxInfo = resolveTxGridContext(u, tablePathOrOptions);
-  if (!ctxInfo?.rect) return false;
-  return applySlotMergeInTx(
-    tx,
-    ctxInfo.table,
-    ctxInfo.tablePath,
-    ctxInfo.rect,
-    ctxInfo.root
+  const ctx = resolveTxGridContext(u, tablePathOrOptions);
+  return (
+    !!ctx?.rect &&
+    applyMergeInTx(tx, ctx.table, ctx.tablePath, ctx.rect, ctx.root)
   );
 }
 
@@ -101,7 +202,7 @@ export function splitTx(
     rowIndex = explicitRowIndex;
     cellIndex = explicitCellIndex;
   } else {
-    const opts: Readonly<Record<string, unknown>> | undefined =
+    const opts =
       tablePathOrOptions && !Array.isArray(tablePathOrOptions)
         ? (tablePathOrOptions as Readonly<Record<string, unknown>>)
         : undefined;
@@ -109,22 +210,23 @@ export function splitTx(
     hasSubdivision = opts?.columns !== undefined || opts?.rows !== undefined;
     subCols = subdivisionSize(opts?.columns);
     subRows = subdivisionSize(opts?.rows);
-    const context = resolveTxGridContext(u, opts);
-    if (!context?.anchorCell) return false;
+    const ctx = resolveTxGridContext(u, opts);
+    if (!ctx || ctx.anchorOrd < 0) return false;
+    const { anchorOrd, map } = ctx;
     if (
       hasSubdivision &&
       ((subCols === 1 && subRows === 1) ||
-        context.isMultiCell ||
-        context.anchorCell.cs !== 1 ||
-        context.anchorCell.rs !== 1 ||
-        (context.grid.w + subCols - 1) * (context.grid.h + subRows - 1) >
+        ctx.isMultiCell ||
+        map.cellColSpans[anchorOrd] !== 1 ||
+        map.cellRowSpans[anchorOrd] !== 1 ||
+        (map.width + subCols - 1) * (map.height + subRows - 1) >
           MAX_TABLE_GRID_CELLS)
     ) {
       return false;
     }
-    ({ tablePath, root } = context);
-    rowIndex = context.anchorCell.rowIdx;
-    cellIndex = context.anchorCell.cellIdx;
+    ({ tablePath, root } = ctx);
+    rowIndex = map.cellRows[anchorOrd];
+    cellIndex = map.cellPhysCols[anchorOrd];
   }
   if (
     !Number.isSafeInteger(rowIndex) ||
@@ -135,24 +237,15 @@ export function splitTx(
     return false;
   }
   const table = getNodeAtDoc(tx.getValue(), tablePath, root);
-  if (!table || !isElementNode(table)) return false;
+  if (!isElementNode(table)) return false;
   const originRow = table.children[rowIndex];
-  if (!originRow || !isElementNode(originRow)) return false;
-  const cell = originRow.children[cellIndex];
-  if (!cell || !isElementNode(cell)) return false;
+  const cell = isElementNode(originRow) ? originRow.children[cellIndex] : null;
+  if (!isElementNode(originRow) || !isElementNode(cell)) return false;
   const cs = getColSpan(cell);
   const rs = getRowSpan(cell);
   const map = TableMap.get(table);
-  let targetCol = cellIndex;
-  let seenInOriginRow = 0;
-  for (let ord = 0; ord < map.cellCount; ord += 1) {
-    if (map.cellRows[ord] !== rowIndex) continue;
-    if (seenInOriginRow === cellIndex) {
-      targetCol = map.cellCols[ord];
-      break;
-    }
-    seenInOriginRow += 1;
-  }
+  const selfOrd = map.ordinalAtPhysical(rowIndex, cellIndex);
+  const targetCol = selfOrd >= 0 ? map.cellCols[selfOrd] : cellIndex;
 
   if (hasSubdivision && cs === 1 && rs === 1) {
     const isHeaderCell =
@@ -168,56 +261,39 @@ export function splitTx(
 
     if (subCols > 1) {
       const tableEl = table as TableElement;
-      const stored = tableEl.columnWidths ?? tableEl.colSizes;
-      const hasStored =
-        Array.isArray(stored) &&
-        stored.length >= map.width &&
-        stored
-          .slice(0, map.width)
-          .every((w) => typeof w === 'number' && Number.isFinite(w) && w > 0);
-      let baseWidths: number[] | null = null;
-      if (hasStored && stored) {
-        baseWidths = stored.slice(0, map.width) as number[];
-      } else {
-        const measured = measureDomTableWidthsFromEditor(
-          ed,
-          table,
-          tablePath,
-          map.width
-        );
-        if (measured) {
-          baseWidths = roundMeasuredTableColumnWidths(measured, stored);
-        } else if (config.defaultTableWidth) {
-          baseWidths = tableWidths(
-            tableEl,
-            config.minColumnWidth ?? 48,
-            config.defaultTableWidth
-          );
-        }
-      }
+      const stored = readStoredTableWidths(tableEl);
+      const pos = readPositiveTableWidths(tableEl);
+      const measured =
+        !pos || pos.length < map.width
+          ? measureDomTableWidthsFromEditor(ed, table, tablePath, map.width)
+          : null;
+      const baseWidths =
+        pos && pos.length >= map.width
+          ? pos.slice(0, map.width)
+          : measured
+            ? roundMeasuredTableColumnWidths(measured, stored ?? undefined)
+            : config.defaultTableWidth
+              ? tableWidths(
+                  tableEl,
+                  config.minColumnWidth ?? 48,
+                  config.defaultTableWidth
+                )
+              : null;
       if (baseWidths && targetCol < baseWidths.length) {
-        const splitWidths = computeEqualTableColumnWidths(
-          subCols,
-          baseWidths[targetCol],
-          1
-        );
         const nextWidths = [...baseWidths];
-        nextWidths.splice(targetCol, 1, ...splitWidths);
-        nodesSet(
-          tx,
-          {
-            colSizes: nextWidths,
-            columnWidths: nextWidths,
-          },
-          { at: tablePath, root }
+        nextWidths.splice(
+          targetCol,
+          1,
+          ...computeEqualTableColumnWidths(subCols, baseWidths[targetCol], 1)
         );
+        nodesSet(tx, buildTableWidthPatch(table, nextWidths), {
+          at: tablePath,
+          root,
+        });
       }
-
-      // Update cells in every row: split cell gets extra sibling cells;
-      // other rows increment colSpan on the cell covering targetCol.
       for (let r = 0; r < table.children.length; r += 1) {
         const rowNode = table.children[r];
-        if (!isElementNode(rowNode) || !isTableRowNode(rowNode)) continue;
+        if (!isTableRowNode(rowNode)) continue;
         if (r === rowIndex) {
           nodesInsert(tx, Array.from({ length: subCols - 1 }, makeNewCell), {
             at: [
@@ -229,71 +305,78 @@ export function splitTx(
           });
           continue;
         }
-        let physIdx = 0;
-        for (let ord = 0; ord < map.cellCount; ord += 1) {
-          if (map.cellRows[ord] !== r) continue;
+        for (
+          let ord = map.rowStartOrds[r];
+          ord < map.rowStartOrds[r + 1];
+          ord += 1
+        ) {
           const cStart = map.cellCols[ord];
           const cSpan = map.cellColSpans[ord];
           if (cStart <= targetCol && targetCol < cStart + cSpan) {
             nodesSet(
               tx,
               { colSpan: cSpan + subCols - 1 },
-              { at: [...tablePath, r, physIdx], root }
+              { at: [...tablePath, r, map.cellPhysCols[ord]], root }
             );
             break;
           }
-          physIdx += 1;
         }
       }
     }
 
     if (subRows > 1) {
-      // Expand rowSpan on every cell covering rowIndex except the split cell itself.
       for (let r = 0; r <= rowIndex; r += 1) {
-        const rowNode = table.children[r];
-        if (!isElementNode(rowNode) || !isTableRowNode(rowNode)) continue;
-        let physIdx = 0;
-        for (let ord = 0; ord < map.cellCount; ord += 1) {
-          if (map.cellRows[ord] !== r) continue;
+        if (!isTableRowNode(table.children[r])) continue;
+        for (
+          let ord = map.rowStartOrds[r];
+          ord < map.rowStartOrds[r + 1];
+          ord += 1
+        ) {
+          const physIdx = map.cellPhysCols[ord];
           const rSpan = map.cellRowSpans[ord];
-          const isSelf = r === rowIndex && physIdx === cellIndex;
-          if (!isSelf && r <= rowIndex && rowIndex < r + rSpan) {
-            const targetPhysIdx =
-              r === rowIndex && subCols > 1 && physIdx > cellIndex
-                ? physIdx + subCols - 1
-                : physIdx;
-            nodesSet(
-              tx,
-              { rowSpan: rSpan + subRows - 1 },
-              { at: [...tablePath, r, targetPhysIdx], root }
-            );
+          if (
+            (r === rowIndex && physIdx === cellIndex) ||
+            r > rowIndex ||
+            rowIndex >= r + rSpan
+          ) {
+            continue;
           }
-          physIdx += 1;
+          const targetPhysIdx =
+            r === rowIndex && subCols > 1 && physIdx > cellIndex
+              ? physIdx + subCols - 1
+              : physIdx;
+          nodesSet(
+            tx,
+            { rowSpan: rSpan + subRows - 1 },
+            { at: [...tablePath, r, targetPhysIdx], root }
+          );
         }
       }
-      const newRows: ElementNode[] = Array.from(
-        { length: subRows - 1 },
-        () => ({
+      nodesInsert(
+        tx,
+        Array.from({ length: subRows - 1 }, () => ({
           children: Array.from({ length: subCols }, makeNewCell),
           type: originRow.type,
-        })
+        })),
+        { at: [...tablePath, rowIndex + 1], root }
       );
-      nodesInsert(tx, newRows, { at: [...tablePath, rowIndex + 1], root });
     }
-
     return true;
   }
 
-  if (
+  const plainOpts =
+    tablePathOrOptions &&
+    !Array.isArray(tablePathOrOptions) &&
+    typeof tablePathOrOptions === 'object'
+      ? (tablePathOrOptions as Readonly<Record<string, unknown>>)
+      : null;
+  const isPlainSplitCall =
     tablePathOrOptions === undefined ||
-    (!Array.isArray(tablePathOrOptions) &&
-      typeof tablePathOrOptions === 'object' &&
-      tablePathOrOptions !== null &&
-      (tablePathOrOptions as { readonly rows?: number }).rows === undefined &&
-      (tablePathOrOptions as { readonly columns?: number }).columns ===
-        undefined &&
-      (tablePathOrOptions as { readonly at?: unknown }).at === undefined)
-  ) {
+    (plainOpts !== null &&
+      plainOpts.rows === undefined &&
+      plainOpts.columns === undefined &&
+      plainOpts.at === undefined);
+  if (isPlainSplitCall) {
     const tableSel = readTableSelectionInfo(ed);
     if (tableSel && tableSel.cells.length > 1) {
       const [, selTablePath] = tableSel.table;
@@ -304,7 +387,7 @@ export function splitTx(
           rowIndex: p[selTablePath.length] ?? 0,
         }))
         .sort((a, b) => b.rowIndex - a.rowIndex || b.cellIndex - a.cellIndex);
-      if (mergedCells.length === 0) return false;
+      if (!mergedCells.length) return false;
       let didSplit = false;
       for (const target of mergedCells) {
         if (splitTx(u, selTablePath, target.rowIndex, target.cellIndex)) {
@@ -317,15 +400,19 @@ export function splitTx(
           selTablePath,
           tableSel.root
         );
-        const grid = isElementNode(updated) && buildTableSlotGrid(updated);
-        if (grid) {
+        const nextMap = isElementNode(updated) ? TableMap.get(updated) : null;
+        if (nextMap?.width) {
           const { minRow, maxRow, minCol, maxCol } = tableSel.bounds;
-          const paths = grid.cells
-            .filter(
-              ({ r, c }) =>
-                r >= minRow && r <= maxRow && c >= minCol && c <= maxCol
-            )
-            .map(({ rowIdx, cellIdx }) => [...selTablePath, rowIdx, cellIdx]);
+          const paths: Path[] = [];
+          nextMap.forEachCellInRect(
+            {
+              endCol: maxCol + 1,
+              endRow: maxRow + 1,
+              startCol: minCol,
+              startRow: minRow,
+            },
+            (_, r, physCol) => paths.push([...selTablePath, r, physCol])
+          );
           selectionSetNodes(tx, paths, { root: tableSel.root });
         }
       }
@@ -334,7 +421,6 @@ export function splitTx(
   }
 
   if (cs <= 1 && rs <= 1) return false;
-
   const { cellType } = inferTableRowAndCellTypes(table);
   const endRow = Math.min(table.children.length, rowIndex + rs);
   nodesSet(
@@ -368,30 +454,31 @@ export function splitTx(
   }
   for (let r = rowIndex + 1; r < endRow; r += 1) {
     const spannedRow = table.children[r];
-    if (!spannedRow || !isElementNode(spannedRow)) continue;
-    let physicalColIndex = 0;
-    for (let ord = 0; ord < map.cellCount; ord += 1) {
-      if (map.cellRows[ord] === r && map.cellCols[ord] < targetCol) {
-        physicalColIndex += 1;
-      }
+    if (!isElementNode(spannedRow)) continue;
+    let physCol = 0;
+    for (
+      let ord = map.rowStartOrds[r];
+      ord < map.rowStartOrds[r + 1];
+      ord += 1
+    ) {
+      if (map.cellCols[ord] < targetCol) physCol += 1;
+      else break;
     }
-    const clampedInsertIndex = Math.min(
-      physicalColIndex,
-      spannedRow.children.length
-    );
     const rowCellType = spannedRow.type === 'tableRow' ? 'tableCell' : cellType;
     nodesInsert(
       tx,
       Array.from({ length: cs }, () => createEmptyCell('', rowCellType)),
-      { at: [...tablePath, r, clampedInsertIndex], root }
+      {
+        at: [...tablePath, r, Math.min(physCol, spannedRow.children.length)],
+        root,
+      }
     );
   }
   return true;
 }
 
-export function clearCellsTx(
+export const clearCellsTx = (
   u: TableUpdateCtx,
   options?: Readonly<{ at?: unknown }>
-): boolean {
-  return clearTableCellsInTx(u.tx, u.ed, tableSelectionAt(u.ed, options?.at));
-}
+): boolean =>
+  clearTableCellsInTx(u.tx, u.ed, tableSelectionAt(u.ed, options?.at));

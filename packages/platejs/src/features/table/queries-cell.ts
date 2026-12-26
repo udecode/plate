@@ -3,17 +3,13 @@ import {
   type Editor,
   isElementNode,
   LockPolicyPort,
-  type Path,
-  type Transaction,
-  nodeText,
   nodeGet,
-  nodesGet,
-  selectionGet,
-  valueGet,
   nodesMove,
+  nodeText,
+  type Path,
+  selectionGet,
+  type Transaction,
 } from '../../core';
-import { compileTableGrid } from './grid-cache.internal';
-import { buildTableSlotGrid } from './grid-layout.internal';
 import { computeEqualTableColumnWidths } from './measure';
 import {
   getPendingColumnWidthsBefore,
@@ -25,6 +21,7 @@ import {
   getTableRows,
   isCellElement,
   isHeaderRowNode,
+  readStoredTableWidths,
   TableMap,
 } from './table-map';
 import type {
@@ -35,17 +32,12 @@ import type {
   TableElement,
   TableSortDirection,
 } from './types';
+import {
+  resolveTableEntryForTarget,
+  resolveTableTarget,
+} from './update-context';
 
-function defaultBorderVisible(
-  borderStyle: TableBorderStyle | undefined,
-  direction: BorderDirection
-): boolean {
-  if (borderStyle === 'none') return false;
-  if (borderStyle === 'horizontal') {
-    return direction === 'top' || direction === 'bottom';
-  }
-  return true;
-}
+export { resolveTableEntryForTarget, resolveTableTarget };
 
 export function isCellBorderEdgeVisible(
   cell: TableCellElement,
@@ -53,10 +45,11 @@ export function isCellBorderEdgeVisible(
   borderStyle: TableBorderStyle | undefined
 ): boolean {
   const explicit = cell.borders?.[direction];
-  if (explicit && typeof explicit.width === 'number') {
-    return explicit.width > 0;
-  }
-  return defaultBorderVisible(borderStyle, direction);
+  if (explicit && typeof explicit.width === 'number') return explicit.width > 0;
+  if (borderStyle === 'none') return false;
+  return borderStyle === 'horizontal'
+    ? direction === 'top' || direction === 'bottom'
+    : true;
 }
 
 export function checkIndex(
@@ -88,17 +81,15 @@ export function tableWidths(
     (isElementNode(table.children[0]) ? table.children[0].children.length : 0);
   const pending = getPendingColumnWidthsBefore(table, count);
   const widths =
-    pending?.length === count
-      ? pending
-      : (table.columnWidths ?? table.colSizes);
+    pending?.length === count ? pending : readStoredTableWidths(table);
   const fallback =
     total && count
       ? computeEqualTableColumnWidths(count, total, minimum)
       : null;
   return Array.from({ length: count }, (_, i) => {
-    const width = widths?.[i];
-    return typeof width === 'number' && Number.isFinite(width) && width > 0
-      ? width
+    const w = widths?.[i];
+    return typeof w === 'number' && Number.isFinite(w) && w > 0
+      ? w
       : (fallback?.[i] ?? minimum);
   });
 }
@@ -107,85 +98,22 @@ export function findTableAndCellInEditor(
   editor: Editor,
   path: Path,
   root?: string
-): {
-  readonly cell: TableCellElement;
-  readonly cellPath: Path;
-  readonly colIdx: number;
-  readonly rowIdx: number;
-  readonly table: TableElement;
-  readonly tablePath: Path;
-} | null {
-  for (let depth = path.length; depth >= 1; depth -= 1) {
+) {
+  for (let depth = path.length; depth >= 3; depth -= 1) {
     const prefix = path.slice(0, depth);
     const node = nodeGet(editor, prefix, root);
-    if (node && isElementNode(node) && isCellElement(node)) {
-      if (depth < 3) return null;
-      const tablePath = prefix.slice(0, depth - 2);
-      const tableNode = nodeGet(editor, tablePath, root);
-      if (
-        !tableNode ||
-        !isElementNode(tableNode) ||
-        tableNode.type !== 'table'
-      ) {
-        return null;
-      }
-      return {
-        cell: node as TableCellElement,
-        cellPath: prefix,
-        colIdx: prefix[depth - 1],
-        rowIdx: prefix[depth - 2],
-        table: tableNode as TableElement,
-        tablePath,
-      };
-    }
-  }
-  return null;
-}
-
-export function resolveTableTarget(
-  editor: Editor,
-  at: unknown,
-  fallback?: string
-) {
-  if (Array.isArray(at)) return { path: at as Path, root: fallback };
-  if (!at) return null;
-  const target =
-    typeof at === 'object' && 'id' in at && !('children' in at) ? at.id : at;
-  if (typeof target !== 'string' && !isElementNode(target)) return null;
-  const current = fallback ?? editor.state.root ?? 'main';
-  const find = (root: string) => {
-    const entry = nodesGet(editor, target, root);
-    return entry
-      ? {
-          path: entry[1],
-          root: root === 'main' && !editor.state.root ? undefined : root,
-        }
-      : null;
-  };
-  const direct = find(current);
-  if (direct) return direct;
-  for (const root of ['main', ...Object.keys(valueGet(editor).roots ?? {})]) {
-    if (root === current) continue;
-    const match = find(root);
-    if (match) return match;
-  }
-  return null;
-}
-
-export function resolveTableEntryForTarget(
-  editor: Editor,
-  at: unknown,
-  fallback?: string
-): readonly [TableElement, Path, string | undefined] | null {
-  const target = resolveTableTarget(editor, at, fallback);
-  if (!target) return null;
-  const { path: candidatePath, root } = target;
-  for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
-    const prefix = candidatePath.slice(0, depth);
-    const node = nodeGet(editor, prefix, root);
-    if (node && isElementNode(node) && node.type === 'table') {
-      return [node as TableElement, prefix, root];
-    }
+    if (!isCellElement(node)) continue;
+    const tablePath = prefix.slice(0, depth - 2);
+    const tableNode = nodeGet(editor, tablePath, root);
+    if (!isElementNode(tableNode) || tableNode.type !== 'table') return null;
+    return {
+      cell: node,
+      cellPath: prefix,
+      colIdx: prefix[depth - 1],
+      rowIdx: prefix[depth - 2],
+      table: tableNode as TableElement,
+      tablePath,
+    };
   }
   return null;
 }
@@ -207,29 +135,38 @@ export function sortableRows(
   ) {
     return null;
   }
-  const grid = buildTableSlotGrid(table);
+  const map = TableMap.get(table);
   if (
-    !grid ||
+    !map.width ||
     typeof colIndex !== 'number' ||
     !Number.isSafeInteger(colIndex) ||
     colIndex < 0 ||
-    colIndex >= grid.w
+    colIndex >= map.width
   ) {
     return null;
   }
   let first = 0;
-  while (first < grid.h && isHeaderRowNode(table.children[first])) first += 1;
-  if (
-    grid.h - first < 2 ||
-    grid.cells.some((cell) => cell.rs > 1 && cell.r + cell.rs > first)
-  ) {
-    return null;
+  while (first < map.height && isHeaderRowNode(table.children[first])) {
+    first += 1;
+  }
+  if (map.height - first < 2) return null;
+  if (map.hasSpans) {
+    for (let ord = 0; ord < map.cellCount; ord += 1) {
+      if (
+        map.cellRowSpans[ord] > 1 &&
+        map.cellRows[ord] + map.cellRowSpans[ord] > first
+      ) {
+        return null;
+      }
+    }
   }
   const rows = [];
-  for (let index = first; index < grid.h; index++) {
-    const cell = grid.cells[grid.slots[index][colIndex]];
-    if (!cell || cell.cs !== 1) return null;
-    rows.push({ index, text: nodeText(cell.node).trim() });
+  for (let index = first; index < map.height; index += 1) {
+    const ord = map.ordinalAt(index, colIndex);
+    const cellNode =
+      ord >= 0 && map.cellColSpans[ord] === 1 ? map.cellNode(table, ord) : null;
+    if (!cellNode) return null;
+    rows.push({ index, text: nodeText(cellNode).trim() });
   }
   return rows;
 }
@@ -246,17 +183,16 @@ export function sortTableRows(
     ...row,
     numeric: /^([+-]?\d+(?:\.\d+)?)\s*(.*)$/.exec(row.text),
   }));
-  // Choose a comparator for the entire column so mixed units stay transitive.
   const unit = keys.find((row) => row.text)?.numeric?.[2];
   const numeric =
     unit !== undefined &&
     keys.every((row) => !row.text || row.numeric?.[2] === unit);
   keys.sort((a, b) => {
     if (!a.text || !b.text) return Number(!a.text) - Number(!b.text);
-    const comparison = numeric
+    const cmp = numeric
       ? Number(a.numeric?.[1]) - Number(b.numeric?.[1])
       : a.text.localeCompare(b.text);
-    return direction === 'desc' ? -comparison : comparison;
+    return direction === 'desc' ? -cmp : cmp;
   });
   const first = order[0];
   let changed = false;
@@ -265,11 +201,10 @@ export function sortTableRows(
     const from = order.indexOf(index, to + 1);
     nodesMove(tx, {
       at: [...path, first + from],
-      to: [...path, first + to],
       root,
+      to: [...path, first + to],
     });
-    order.splice(from, 1);
-    order.splice(to, 0, index);
+    order.splice(to, 0, order.splice(from, 1)[0]);
     changed = true;
   }
   return changed;
@@ -282,7 +217,6 @@ export function readTableCellInfo(
   const sel = selectionGet(editor);
   let root: string | undefined =
     sel && 'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
-  let path: Path | null = null;
   let rawTarget = target;
   if (
     target &&
@@ -292,10 +226,9 @@ export function readTableCellInfo(
   ) {
     const obj = target as Readonly<{ at?: unknown; root?: unknown }>;
     rawTarget = obj.at;
-    if (typeof obj.root === 'string') {
-      ({ root } = obj);
-    }
+    if (typeof obj.root === 'string') ({ root } = obj);
   }
+  let path: Path | null = null;
   if (rawTarget !== undefined) {
     const match = resolveTableTarget(editor, rawTarget, root);
     if (!match) return null;
@@ -307,64 +240,58 @@ export function readTableCellInfo(
   } else if (sel?.kind === 'grid') {
     path = [...sel.tablePath, sel.anchorCell[0], sel.anchorCell[1]];
   }
-  if (!path) return null;
-  const found = findTableAndCellInEditor(editor, path, root);
+  const found = path ? findTableAndCellInEditor(editor, path, root) : null;
   if (!found) return null;
 
-  const grid = compileTableGrid(found.table, editor.state.version);
-  const logicalCol =
-    grid?.byPhysical.get(`${found.rowIdx}:${found.colIdx}`)?.c ?? found.colIdx;
+  const map = TableMap.get(found.table);
+  const ord = map.ordinalAtPhysical(found.rowIdx, found.colIdx);
+  const logicalCol = ord >= 0 ? map.cellCols[ord] : found.colIdx;
   const colSpan = getColSpan(found.cell);
   const rowSpan = getRowSpan(found.cell);
-  const { borderStyle } = found.table;
   const resolveBorder = (dir: BorderDirection) => {
     const explicit = found.cell.borders?.[dir];
-    const visible = isCellBorderEdgeVisible(found.cell, dir, borderStyle);
-    if (!visible) {
-      return {
-        color: explicit?.color ?? 'currentColor',
-        style: explicit?.style ?? 'none',
-        width: 0,
-      };
-    }
+    const visible = isCellBorderEdgeVisible(
+      found.cell,
+      dir,
+      found.table.borderStyle
+    );
     return {
       color: explicit?.color ?? 'currentColor',
-      style: explicit?.style ?? 'solid',
-      width:
-        typeof explicit?.width === 'number' && explicit.width > 0
+      style: explicit?.style ?? (visible ? 'solid' : 'none'),
+      width: visible
+        ? typeof explicit?.width === 'number' && explicit.width > 0
           ? explicit.width
-          : 1,
+          : 1
+        : 0,
     };
   };
 
-  const rows = getTableRows(found.table);
-  const rowNode = rows[found.rowIdx];
-  const rawHeight =
+  const rowNode = getTableRows(found.table)[found.rowIdx];
+  const minHeight =
+    rowSpan === 1 &&
     rowNode &&
     typeof rowNode.height === 'number' &&
     Number.isFinite(rowNode.height) &&
     rowNode.height > 0
       ? rowNode.height
       : undefined;
-  const minHeight = rowSpan === 1 ? rawHeight : undefined;
 
   let width = 0;
-  const pending = getPendingColumnWidthsBefore(found.table, grid?.w ?? 0);
+  const pending = getPendingColumnWidthsBefore(found.table, map.width);
   const colWidths =
-    pending?.length === grid?.w && pending ? pending : found.table.columnWidths;
+    pending?.length === map.width ? pending : found.table.columnWidths;
   if (Array.isArray(colWidths) && colWidths.length >= logicalCol + colSpan) {
     let total = 0;
-    let allFinite = true;
+    let ok = true;
     for (let c = logicalCol; c < logicalCol + colSpan; c += 1) {
       const w = colWidths[c];
-      if (typeof w === 'number' && Number.isFinite(w) && w > 0) {
-        total += w;
-      } else {
-        allFinite = false;
+      if (typeof w === 'number' && Number.isFinite(w) && w > 0) total += w;
+      else {
+        ok = false;
         break;
       }
     }
-    if (allFinite) width = total;
+    if (ok) width = total;
   }
 
   return {
@@ -380,9 +307,6 @@ export function readTableCellInfo(
     ...(root && root !== 'main' ? { root } : {}),
     row: found.rowIdx,
     rowSpan,
-    size: {
-      ...(minHeight !== undefined ? { minHeight } : {}),
-      width,
-    },
+    size: { ...(minHeight !== undefined ? { minHeight } : {}), width },
   };
 }

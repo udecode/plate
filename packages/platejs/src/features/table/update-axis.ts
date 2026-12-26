@@ -3,51 +3,52 @@ import {
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
-  LockPolicyPort,
+  nodesInsert,
+  nodesMove,
+  nodesReplaceChildren,
+  nodesSet,
   type Path,
-  type Transaction,
-  blocksInsert,
-  nodesBlock,
   pointsEnd,
   pointsStart,
   selectionGet,
-  selectionSet,
-  nodesInsert,
-  nodesReplaceChildren,
-  nodesSet,
+  type Transaction,
 } from '../../core';
-import { getEditorViewAuthored } from '../../core/scope';
 import {
-  buildTableSlotGrid,
-  type TableSlotCell,
-  type TableSlotGrid,
-} from './grid-layout.internal';
+  denseCowTablePilotBoundary,
+  planColumnDelete,
+  planColumnInsert,
+} from './axis-plan.internal';
+import { isDeletedTableRow } from './presentation.internal';
 import {
-  applySlotDuplicateColumnInTx,
-  applySlotDuplicateRowInTx,
-  applySlotInsertColumnInTx,
-  applySlotInsertRowInTx,
-  applySlotMoveColumnInTx,
-  applySlotMoveRowInTx,
-  applySlotRemoveColumnsInTx,
-  applySlotRemoveRowsInTx,
+  buildRowsFromSlots,
+  buildTableWidthPatch,
+  createEmptyCell,
+  inferTableRowAndCellTypes,
+  readPositiveTableWidths,
+  readStoredTableWidths,
   removeTableCellInTx,
-} from './grid-ops.internal';
-import { isDeletedTableRow, isTableGridLocked } from './presentation.internal';
-import { resolveTableTarget } from './queries-cell';
-import { clampDim, createEmptyRow, resolveSchemaTableTypes } from './table-map';
-import type {
-  TableAxisCommandOptions,
-  TableElement,
-  TableMoveOptions,
-} from './types';
+  replaceTableRowsInTx,
+  TableMap,
+} from './table-map';
+import type { TableAxisCommandOptions } from './types';
 import {
-  getSelectionRoot,
-  resolvePathOrNode,
   resolveTablePathForTx,
   resolveTxGridContext,
   type TableUpdateCtx,
 } from './update-context';
+
+const setTextSelection = (
+  tx: Transaction,
+  anchor: { readonly offset: number; readonly path: Path },
+  focus: { readonly offset: number; readonly path: Path },
+  root?: string
+) =>
+  tx.setSelection({
+    anchor: { offset: anchor.offset, path: anchor.path },
+    focus: { offset: focus.offset, path: focus.path },
+    kind: 'text',
+    ...(root ? { root } : {}),
+  });
 
 const isPathInTable = (tablePath: Path, p: Path): boolean =>
   p.length >= tablePath.length && tablePath.every((seg, i) => p[i] === seg);
@@ -55,28 +56,25 @@ const isPathInTable = (tablePath: Path, p: Path): boolean =>
 const isSelectionInTable = (
   tablePath: Path,
   sel: ReturnType<Transaction['selection']>
-): boolean => {
-  if (!sel) return false;
-  if (sel.kind === 'grid') return isPathInTable(tablePath, sel.tablePath);
-  if (sel.kind === 'text') {
-    return (
-      isPathInTable(tablePath, sel.anchor.path) ||
-      isPathInTable(tablePath, sel.focus.path)
-    );
-  }
-  if (sel.kind === 'node') {
-    return sel.paths.some((p) => isPathInTable(tablePath, p));
-  }
-  return false;
-};
+): boolean =>
+  Boolean(
+    sel &&
+    (sel.kind === 'grid'
+      ? isPathInTable(tablePath, sel.tablePath)
+      : sel.kind === 'text'
+        ? isPathInTable(tablePath, sel.anchor.path) ||
+          isPathInTable(tablePath, sel.focus.path)
+        : sel.kind === 'node' &&
+          sel.paths.some((p) => isPathInTable(tablePath, p)))
+  );
 
-const isGridSelectionStale = (
+function isGridSelectionStale(
   tx: Transaction,
   tablePath: Path,
   root: string | undefined,
   sel: ReturnType<Transaction['selection']>,
-  remaining: TableSlotGrid
-): boolean => {
+  remaining: TableMap
+): boolean {
   if (!sel || sel.kind !== 'grid' || !isPathInTable(tablePath, sel.tablePath)) {
     return false;
   }
@@ -84,112 +82,144 @@ const isGridSelectionStale = (
   const [fr, fc] = sel.focusCell;
   if (
     ar < 0 ||
-    ar >= remaining.h ||
+    ar >= remaining.height ||
     ac < 0 ||
-    ac >= remaining.w ||
+    ac >= remaining.width ||
     fr < 0 ||
-    fr >= remaining.h ||
+    fr >= remaining.height ||
     fc < 0 ||
-    fc >= remaining.w
+    fc >= remaining.width
   ) {
     return true;
   }
   const doc = tx.getValue();
-  if (sel.anchorCellPath && !getNodeAtDoc(doc, sel.anchorCellPath, root)) {
-    return true;
-  }
-  if (sel.focusCellPath && !getNodeAtDoc(doc, sel.focusCellPath, root)) {
-    return true;
-  }
-  return false;
-};
+  return Boolean(
+    (sel.anchorCellPath && !getNodeAtDoc(doc, sel.anchorCellPath, root)) ||
+    (sel.focusCellPath && !getNodeAtDoc(doc, sel.focusCellPath, root))
+  );
+}
 
-const resolveSurvivingCellPoint = (
+function resolveSurvivingCellPoint(
   tx: Transaction,
   tablePath: Path,
   root: string | undefined,
-  remaining: TableSlotGrid,
+  remaining: TableMap,
   targetRow: number,
   targetCol: number,
   edge: 'start' | 'end'
-) => {
-  if (remaining.h === 0 || remaining.w === 0) return null;
-  const r = Math.max(0, Math.min(targetRow, remaining.h - 1));
-  const c = Math.max(0, Math.min(targetCol, remaining.w - 1));
-  const cellId = remaining.slots[r]?.[c];
-  const cell =
-    (cellId !== undefined && cellId >= 0 ? remaining.cells[cellId] : null) ??
-    remaining.cells[0];
-  if (!cell) return null;
-  const target = [...tablePath, cell.rowIdx, cell.cellIdx];
+) {
+  if (!remaining.height || !remaining.width) return null;
+  let ord = remaining.ordinalAt(
+    Math.max(0, Math.min(targetRow, remaining.height - 1)),
+    Math.max(0, Math.min(targetCol, remaining.width - 1))
+  );
+  if (ord < 0) ord = remaining.cellCount > 0 ? 0 : -1;
+  if (ord < 0) return null;
+  const target = [
+    ...tablePath,
+    remaining.cellRows[ord],
+    remaining.cellPhysCols[ord],
+  ];
   return edge === 'end'
     ? pointsEnd(tx, target, root)
     : pointsStart(tx, target, root);
-};
+}
+
+const mapHasHoles = (map: TableMap): boolean =>
+  (map.hasSpans || map.cellCount !== map.height * map.width) &&
+  map.grid.includes(-1);
+
+function rebuildFromSlots(
+  tx: Transaction,
+  tablePath: Path,
+  table: ElementNode,
+  map: TableMap,
+  nextSlots: ReadonlyArray<readonly number[]>,
+  root: string | undefined,
+  widths?: ReadonlyArray<number | null> | null,
+  newCells?: readonly ElementNode[]
+) {
+  const { cellType } = inferTableRowAndCellTypes(table);
+  const nextRows = buildRowsFromSlots(table, nextSlots, (id) =>
+    id >= 0
+      ? (map.cellNode(table, id) ?? createEmptyCell('', cellType))
+      : (newCells?.[-id - 1] ?? createEmptyCell('', cellType))
+  );
+  replaceTableRowsInTx(tx, tablePath, table, nextRows, root, widths);
+}
+
+function restoreInsertedSelection(
+  tx: Transaction,
+  tablePath: Path,
+  root: string | undefined,
+  row: number,
+  col: number
+) {
+  const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
+  const nextMap = isElementNode(updated)
+    ? (denseCowTablePilotBoundary.mapOf(updated) as TableMap)
+    : null;
+  const point =
+    nextMap && nextMap.width > 0
+      ? resolveSurvivingCellPoint(
+          tx,
+          tablePath,
+          root,
+          nextMap,
+          row,
+          col,
+          'start'
+        )
+      : pointsStart(tx, [...tablePath, row, col], root);
+  if (point) setTextSelection(tx, point, point, root);
+}
 
 export function removeTx(
   u: TableUpdateCtx,
   options?: Path | Readonly<{ at?: ElementNode | Path }>
 ): boolean {
   const { tx, ed } = u;
-  const root = getSelectionRoot(u);
-  let candidatePath: Path | null = null;
-  if (Array.isArray(options)) {
-    candidatePath = options;
-  } else if (options && typeof options === 'object' && 'at' in options) {
-    const atTarget = (options as Readonly<{ at?: ElementNode | Path }>).at;
-    candidatePath = resolvePathOrNode(ed, atTarget, root);
-  }
-  if (!candidatePath) {
-    const sel = tx.selection() ?? selectionGet(ed);
-    if (sel?.kind === 'grid') {
-      candidatePath = sel.tablePath;
-    } else if (sel?.kind === 'text') {
-      candidatePath = sel.anchor.path;
-    } else if (sel?.kind === 'node' && sel.paths.length > 0) {
-      candidatePath = sel.paths[0];
-    }
-  }
-  if (!candidatePath || candidatePath.length === 0) return false;
-  const docVal = tx.getValue();
-  let tablePath: Path | null = null;
-  for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
-    const prefix = candidatePath.slice(0, depth);
-    const node = getNodeAtDoc(docVal, prefix, root);
-    if (node && isElementNode(node) && node.type === 'table') {
-      tablePath = prefix;
-      break;
-    }
-  }
-  if (!tablePath || tablePath.length === 0) return false;
+  const atArg = Array.isArray(options)
+    ? options
+    : options && typeof options === 'object' && 'at' in options
+      ? (options as Readonly<{ at?: ElementNode | Path }>).at
+      : undefined;
+  const resolved = resolveTablePathForTx(u, atArg);
+  if (!resolved || !resolved.path.length) return false;
+  const { path: tablePath, root } = resolved;
   const parentPath = tablePath.slice(0, -1);
   const idx = tablePath.at(-1);
   if (idx === undefined) return false;
   const prevSel = tx.selection() ?? selectionGet(ed);
   const prevSelInTable =
     prevSel === null || isSelectionInTable(tablePath, prevSel);
-  const readParentChildrenCount = (doc: typeof docVal): number => {
-    if (parentPath.length === 0) {
+
+  const countChildren = (doc: ReturnType<Transaction['getValue']>): number => {
+    if (!parentPath.length) {
       return root && root !== 'main'
         ? doc.roots && Object.hasOwn(doc.roots, root)
           ? doc.roots[root].length
           : 0
         : doc.children.length;
     }
-    const parentNode = getNodeAtDoc(doc, parentPath, root);
-    return parentNode && isElementNode(parentNode)
-      ? parentNode.children.length
-      : 0;
+    const parent = getNodeAtDoc(doc, parentPath, root);
+    return isElementNode(parent) ? parent.children.length : 0;
   };
-  const beforeLen = readParentChildrenCount(docVal);
+  const beforeLen = countChildren(tx.getValue());
   nodesReplaceChildren(tx, [], { at: parentPath, count: 1, index: idx, root });
-  if (parentPath.length === 0 && readParentChildrenCount(tx.getValue()) === 0) {
-    nodesInsert(tx, [{ type: 'paragraph', children: [{ text: '' }] }], {
-      at: [0],
-      root,
-    });
+  if (!parentPath.length && countChildren(tx.getValue()) === 0) {
+    nodesReplaceChildren(
+      tx,
+      [{ children: [{ text: '' }], type: 'paragraph' }],
+      {
+        at: [],
+        count: 0,
+        index: 0,
+        root,
+      }
+    );
   }
-  const afterLen = readParentChildrenCount(tx.getValue());
+  const afterLen = countChildren(tx.getValue());
   if (afterLen < beforeLen && (prevSelInTable || tx.selection() === null)) {
     const nextPt =
       idx < afterLen
@@ -197,14 +227,7 @@ export function removeTx(
         : idx > 0
           ? pointsEnd(tx, [...parentPath, idx - 1], root)
           : null;
-    if (nextPt) {
-      tx.setSelection({
-        anchor: { offset: nextPt.offset, path: nextPt.path },
-        focus: { offset: nextPt.offset, path: nextPt.path },
-        kind: 'text',
-        ...(root ? { root } : {}),
-      });
-    }
+    if (nextPt) setTextSelection(tx, nextPt, nextPt, root);
   }
   return true;
 }
@@ -218,130 +241,80 @@ export function deleteColumnTx(
   const ctxInfo = resolveTxGridContext(u, tablePathOrOptions, index);
   if (!ctxInfo) return false;
   const {
-    anchorCell,
+    anchorOrd,
     explicitIndex,
-    grid,
     isMultiCell,
+    map,
     rect,
     root,
     table,
     tablePath,
   } = ctxInfo;
-  let c0: number;
-  let c1: number;
+
+  let c0 = 0;
+  let c1 = 1;
   if (explicitIndex !== undefined) {
     if (
       !Number.isSafeInteger(explicitIndex) ||
       explicitIndex < 0 ||
-      explicitIndex >= grid.w
+      explicitIndex >= map.width
     ) {
       return false;
     }
     c0 = explicitIndex;
     c1 = explicitIndex + 1;
   } else if (isMultiCell && rect) {
-    if (rect.r0 !== 0 || rect.r1 !== grid.h) {
-      return false;
-    }
-    ({ c0, c1 } = rect);
-  } else if (anchorCell) {
-    c0 = anchorCell.c;
-    c1 = anchorCell.c + anchorCell.cs;
-  } else {
-    c0 = 0;
-    c1 = 1;
+    if (rect.startRow !== 0 || rect.endRow !== map.height) return false;
+    c0 = rect.startCol;
+    c1 = rect.endCol;
+  } else if (anchorOrd >= 0) {
+    c0 = map.cellCols[anchorOrd];
+    c1 = c0 + map.cellColSpans[anchorOrd];
   }
-  if (c0 === 0 && c1 === grid.w) {
-    return removeTx(u, tablePath);
-  }
+  if (c0 === 0 && c1 === map.width) return removeTx(u, tablePath);
+
   const selection = tx.selection();
   const hadSelectionInTable = isSelectionInTable(tablePath, selection);
-  const cellsByRow = new Map<number, TableSlotCell[]>();
-  for (const cell of grid.cells) {
-    const list = cellsByRow.get(cell.rowIdx);
-    if (list) list.push(cell);
-    else cellsByRow.set(cell.rowIdx, [cell]);
-  }
-  let canMutateSurgically = true;
-  for (const [rowIdx, rowCells] of cellsByRow) {
-    const rowNode = table.children[rowIdx];
-    if (!rowNode || !isElementNode(rowNode)) {
-      canMutateSurgically = false;
-      break;
-    }
-    let remaining = rowNode.children.length;
-    for (const cell of rowCells) {
-      const overlap = Math.max(
-        0,
-        Math.min(cell.c + cell.cs, c1) - Math.max(cell.c, c0)
-      );
-      if (overlap === cell.cs) remaining -= 1;
-    }
-    if (remaining <= 0) {
-      canMutateSurgically = false;
-      break;
-    }
-  }
-  if (!canMutateSurgically) {
-    const removed = applySlotRemoveColumnsInTx(
-      tx,
-      table,
-      tablePath,
-      c0,
-      c1,
-      root,
-      () => removeTx(u, tablePath)
-    );
-    if (!removed) return false;
+  const plan = planColumnDelete(map, table, c0, c1);
+  const posWidths = readPositiveTableWidths(table, map.width);
+  const nextWidths = posWidths
+    ? posWidths.filter((_, c) => c < c0 || c >= c1)
+    : null;
+
+  if (!plan.surgical) {
+    const nextSlots = Array.from({ length: map.height }, (_, r) => {
+      const row: number[] = [];
+      for (let c = 0; c < map.width; c += 1) {
+        if (c < c0 || c >= c1) row.push(map.grid[r * map.width + c]);
+      }
+      return row;
+    });
+    rebuildFromSlots(tx, tablePath, table, map, nextSlots, root, nextWidths);
   } else {
-    for (const [rowIdx, rowCells] of cellsByRow) {
-      const sortedDesc = [...rowCells].sort((a, b) => b.cellIdx - a.cellIdx);
-      const rowPath = [...tablePath, rowIdx];
-      for (const cell of sortedDesc) {
-        const overlap = Math.max(
-          0,
-          Math.min(cell.c + cell.cs, c1) - Math.max(cell.c, c0)
+    for (const op of plan.ops) {
+      const rowPath = [...tablePath, op.row];
+      if (op.kind === 'remove') {
+        removeTableCellInTx(tx, rowPath, op.physCol, root);
+      } else {
+        nodesSet(
+          tx,
+          { colSpan: op.colSpan },
+          { at: [...rowPath, op.physCol], root }
         );
-        if (overlap <= 0) continue;
-        if (overlap === cell.cs) {
-          removeTableCellInTx(tx, rowPath, cell.cellIdx, root);
-        } else {
-          const nextColSpan = cell.cs - overlap;
-          nodesSet(
-            tx,
-            { colSpan: nextColSpan > 1 ? nextColSpan : undefined },
-            { at: [...rowPath, cell.cellIdx], root }
-          );
-        }
       }
     }
-    const rec = table as Readonly<Record<string, unknown>>;
-    const rawWidths = Array.isArray(rec.columnWidths)
-      ? rec.columnWidths
-      : Array.isArray(rec.colSizes)
-        ? rec.colSizes
-        : null;
-    if (
-      rawWidths &&
-      rawWidths.length === grid.w &&
-      rawWidths.every(
-        (item) => typeof item === 'number' && Number.isFinite(item) && item > 0
-      )
-    ) {
-      const nextWidths = (rawWidths as number[]).filter(
-        (_, c) => c < c0 || c >= c1
-      );
-      nodesSet(
-        tx,
-        { colSizes: nextWidths, columnWidths: nextWidths },
-        { at: tablePath, root }
-      );
+    if (nextWidths) {
+      nodesSet(tx, buildTableWidthPatch(table, nextWidths), {
+        at: tablePath,
+        root,
+      });
     }
   }
-  if (c1 - c0 < grid.w && hadSelectionInTable) {
+
+  if (c1 - c0 < map.width && hadSelectionInTable) {
     const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
-    const remaining = isElementNode(updated) && buildTableSlotGrid(updated);
-    if (remaining) {
+    const remaining = isElementNode(updated) ? TableMap.get(updated) : null;
+    if (remaining && remaining.width > 0) {
       const nextSel = tx.selection();
       const gridBandHit =
         selection?.kind === 'grid' &&
@@ -359,8 +332,8 @@ export function deleteColumnTx(
         isGridSelectionStale(tx, tablePath, root, nextSel, remaining) ||
         keepMultiCellText
       ) {
-        const targetCol = Math.min(c0, remaining.w - 1);
-        const edge = c0 >= remaining.w ? 'end' : 'start';
+        const targetCol = Math.min(c0, remaining.width - 1);
+        const edge = c0 >= remaining.width ? 'end' : 'start';
         if (keepMultiCellText) {
           const anchor = resolveSurvivingCellPoint(
             tx,
@@ -380,16 +353,17 @@ export function deleteColumnTx(
             targetCol,
             edge
           );
-          if (anchor && focus) selectionSet(tx, { anchor, focus });
+          if (anchor && focus) setTextSelection(tx, anchor, focus, root);
         } else {
           const targetRow =
-            anchorCell?.r ??
-            (selection?.kind === 'grid'
-              ? selection.anchorCell[0]
-              : selection?.kind === 'text'
-                ? (selection.anchor.path[tablePath.length] ?? 0)
-                : 0);
-          const point = resolveSurvivingCellPoint(
+            anchorOrd >= 0
+              ? map.cellRows[anchorOrd]
+              : selection?.kind === 'grid'
+                ? selection.anchorCell[0]
+                : selection?.kind === 'text'
+                  ? (selection.anchor.path[tablePath.length] ?? 0)
+                  : 0;
+          const pt = resolveSurvivingCellPoint(
             tx,
             tablePath,
             root,
@@ -398,10 +372,115 @@ export function deleteColumnTx(
             targetCol,
             edge
           );
-          if (point) selectionSet(tx, point);
+          if (pt) setTextSelection(tx, pt, pt, root);
         }
       }
     }
+  }
+  return true;
+}
+
+export function insertColumnTx(
+  u: TableUpdateCtx,
+  tablePathOrOptions?: Path | TableAxisCommandOptions,
+  index?: number
+): boolean {
+  const { tx, config } = u;
+  const ctxInfo = resolveTxGridContext(u, tablePathOrOptions, index);
+  if (!ctxInfo) return false;
+  const { anchorOrd, explicitIndex, map, opts, root, table, tablePath } =
+    ctxInfo;
+  const targetCol =
+    explicitIndex !== undefined
+      ? explicitIndex
+      : anchorOrd >= 0
+        ? map.cellCols[anchorOrd] +
+          (opts?.before ? 0 : map.cellColSpans[anchorOrd])
+        : 0;
+  if (!Number.isSafeInteger(targetCol) || targetCol < 0) return false;
+
+  const clamped = Math.max(0, Math.min(targetCol, map.width));
+  const { cellType } = inferTableRowAndCellTypes(table);
+  const stored = readStoredTableWidths(table);
+  let nextWidths: Array<number | null> | null = null;
+  if (stored) {
+    nextWidths = Array.from({ length: map.width }, (_, i) => {
+      const w = stored[i];
+      return typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : null;
+    });
+    nextWidths.splice(
+      clamped,
+      0,
+      nextWidths[Math.min(clamped, map.width - 1)] ?? null
+    );
+    const total = config.defaultTableWidth;
+    if (total && total > 0 && nextWidths.some((w) => w !== null)) {
+      const min = config.minColumnWidth ?? 48;
+      const resolved = nextWidths.map((w) => w ?? total / (map.width + 1));
+      const sum = resolved.reduce((a, b) => a + b, 0);
+      if (sum > total) {
+        nextWidths = resolved.map((w) =>
+          Math.max(min, Math.floor((w * total) / sum))
+        );
+      }
+    }
+  }
+
+  if (mapHasHoles(map)) {
+    const nextSlots = Array.from({ length: map.height }, (_, r) => {
+      const left =
+        clamped > 0 && clamped < map.width
+          ? map.grid[r * map.width + clamped - 1]
+          : -1;
+      const inserted =
+        left >= 0 && left === map.grid[r * map.width + clamped] ? left : -1 - r;
+      const row = new Array<number>(map.width + 1);
+      for (let c = 0; c < clamped; c += 1) row[c] = map.grid[r * map.width + c];
+      row[clamped] = inserted;
+      for (let c = clamped; c < map.width; c += 1) {
+        row[c + 1] = map.grid[r * map.width + c];
+      }
+      return row;
+    });
+    rebuildFromSlots(tx, tablePath, table, map, nextSlots, root, nextWidths);
+  } else {
+    for (const op of planColumnInsert(map, clamped)) {
+      if (op.kind === 'insert') {
+        nodesReplaceChildren(tx, [createEmptyCell('', cellType)], {
+          at: [...tablePath, op.row],
+          count: 0,
+          index: op.physCol,
+          root,
+        });
+      } else {
+        nodesSet(
+          tx,
+          { colSpan: op.colSpan },
+          { at: [...tablePath, op.row, op.physCol], root }
+        );
+      }
+    }
+    if (nextWidths) {
+      nodesSet(tx, buildTableWidthPatch(table, nextWidths), {
+        at: tablePath,
+        root,
+      });
+    }
+  }
+
+  if (
+    opts?.select ||
+    (anchorOrd >= 0 &&
+      (!tx.selection() ||
+        (map.hasSpans && !opts?.at && explicitIndex === undefined)))
+  ) {
+    restoreInsertedSelection(
+      tx,
+      tablePath,
+      root,
+      anchorOrd >= 0 ? map.cellRows[anchorOrd] : 0,
+      clamped
+    );
   }
   return true;
 }
@@ -415,22 +494,23 @@ export function deleteRowTx(
   const ctxInfo = resolveTxGridContext(u, tablePathOrOptions, index);
   if (!ctxInfo) return false;
   const {
-    anchorCell,
+    anchorOrd,
     explicitIndex,
-    grid,
     isMultiCell,
+    map,
     rect,
     root,
     table,
     tablePath,
   } = ctxInfo;
-  let r0: number;
-  let r1: number;
+
+  let r0 = 0;
+  let r1 = 1;
   if (explicitIndex !== undefined) {
     if (
       !Number.isSafeInteger(explicitIndex) ||
       explicitIndex < 0 ||
-      explicitIndex >= grid.h
+      explicitIndex >= map.height
     ) {
       return false;
     }
@@ -440,18 +520,17 @@ export function deleteRowTx(
     const at = ctxInfo.opts?.at;
     const textRange =
       at && typeof at === 'object' && 'anchor' in at && 'focus' in at;
-    if (!textRange && (rect.c0 !== 0 || rect.c1 !== grid.w)) {
+    if (!textRange && (rect.startCol !== 0 || rect.endCol !== map.width)) {
       return false;
     }
-    ({ r0, r1 } = rect);
+    r0 = rect.startRow;
+    r1 = rect.endRow;
     if (
       textRange &&
       r0 === 0 &&
-      r1 === grid.h &&
+      r1 === map.height &&
       table.children.some(isDeletedTableRow)
     ) {
-      // Keep the targeted rows visible to the review guard before the
-      // whole-table shortcut can turn the range into a table removal.
       nodesReplaceChildren(tx, [], {
         at: tablePath,
         count: r1 - r0,
@@ -460,13 +539,13 @@ export function deleteRowTx(
       });
       return true;
     }
-  } else if (anchorCell) {
-    r0 = anchorCell.r;
-    r1 = anchorCell.r + anchorCell.rs;
-  } else {
-    r0 = 0;
-    r1 = 1;
+  } else if (anchorOrd >= 0) {
+    r0 = map.cellRows[anchorOrd];
+    r1 = r0 + map.cellRowSpans[anchorOrd];
   }
+  if (r0 < 0 || r1 > map.height || r0 >= r1) return false;
+  if (r0 === 0 && r1 === map.height) return removeTx(u, tablePath);
+
   const selection = tx.selection();
   const hadSelectionInTable = isSelectionInTable(tablePath, selection);
   const collapse =
@@ -474,20 +553,62 @@ export function deleteRowTx(
     explicitIndex === undefined &&
     isMultiCell &&
     selection?.kind === 'text';
-  const removed = applySlotRemoveRowsInTx(
-    tx,
-    table,
-    tablePath,
-    r0,
-    r1,
-    root,
-    () => removeTx(u, tablePath),
-    ed.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting'
-  );
-  if (removed && hadSelectionInTable && r1 - r0 < grid.h) {
+  const suggesting = ed.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting';
+
+  if (!suggesting || !map.hasSpans) {
+    if (map.hasSpans) {
+      const shifted: number[] = [];
+      const nextRowOrds: number[] = [];
+      for (let ord = 0; ord < map.cellCount; ord += 1) {
+        const cr = map.cellRows[ord];
+        const rs = map.cellRowSpans[ord];
+        if (cr === r1) nextRowOrds.push(ord);
+        const overlap = Math.min(cr + rs, r1) - Math.max(cr, r0);
+        if (overlap <= 0 || overlap === rs) continue;
+        const span = rs - overlap;
+        nodesSet(
+          tx,
+          { rowSpan: span > 1 ? span : undefined },
+          { at: [...tablePath, cr, map.cellPhysCols[ord]], root }
+        );
+        if (cr >= r0) shifted.push(ord);
+      }
+      shifted.sort((a, b) => map.cellCols[b] - map.cellCols[a]);
+      let insert = nextRowOrds.length;
+      for (const ord of shifted) {
+        const col = map.cellCols[ord];
+        while (insert > 0 && map.cellCols[nextRowOrds[insert - 1]] > col) {
+          insert -= 1;
+        }
+        nodesMove(tx, {
+          at: [...tablePath, map.cellRows[ord], map.cellPhysCols[ord]],
+          to: [...tablePath, r1, insert],
+          root,
+        });
+      }
+    }
+    nodesReplaceChildren(tx, [], {
+      at: tablePath,
+      count: r1 - r0,
+      index: r0,
+      root,
+    });
+  } else {
+    const nextSlots: number[][] = [];
+    for (let r = 0; r < map.height; r += 1) {
+      if (r < r0 || r >= r1) {
+        nextSlots.push(
+          Array.from(map.grid.subarray(r * map.width, (r + 1) * map.width))
+        );
+      }
+    }
+    rebuildFromSlots(tx, tablePath, table, map, nextSlots, root);
+  }
+
+  if (hadSelectionInTable && r1 - r0 < map.height) {
     const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
-    const remaining = isElementNode(updated) && buildTableSlotGrid(updated);
-    if (remaining) {
+    const remaining = isElementNode(updated) ? TableMap.get(updated) : null;
+    if (remaining && remaining.width > 0) {
       const nextSel = tx.selection();
       const gridBandHit =
         selection?.kind === 'grid' &&
@@ -500,73 +621,24 @@ export function deleteRowTx(
         gridBandHit ||
         isGridSelectionStale(tx, tablePath, root, nextSel, remaining)
       ) {
-        const targetRow = r1 === grid.h ? r0 - 1 : r0;
-        const targetCol =
-          anchorCell?.c ??
-          (selection?.kind === 'grid' ? selection.anchorCell[1] : 0);
-        const point = resolveSurvivingCellPoint(
+        const pt = resolveSurvivingCellPoint(
           tx,
           tablePath,
           root,
           remaining,
-          targetRow,
-          targetCol,
-          r1 === grid.h ? 'end' : 'start'
+          r1 === map.height ? r0 - 1 : r0,
+          anchorOrd >= 0
+            ? map.cellCols[anchorOrd]
+            : selection?.kind === 'grid'
+              ? selection.anchorCell[1]
+              : 0,
+          r1 === map.height ? 'end' : 'start'
         );
-        if (point) selectionSet(tx, point);
+        if (pt) setTextSelection(tx, pt, pt, root);
       }
     }
   }
-  return removed;
-}
-
-export function insertColumnTx(
-  u: TableUpdateCtx,
-  tablePathOrOptions?: Path | TableAxisCommandOptions,
-  index?: number
-): boolean {
-  const { tx, config } = u;
-  const ctxInfo = resolveTxGridContext(u, tablePathOrOptions, index);
-  if (!ctxInfo) return false;
-  const { anchorCell, explicitIndex, opts, root, table, tablePath } = ctxInfo;
-  const targetCol =
-    explicitIndex !== undefined
-      ? explicitIndex
-      : anchorCell
-        ? opts?.before
-          ? anchorCell.c
-          : anchorCell.c + anchorCell.cs
-        : 0;
-  if (!Number.isSafeInteger(targetCol) || targetCol < 0) return false;
-  const inserted = applySlotInsertColumnInTx(
-    tx,
-    table,
-    tablePath,
-    targetCol,
-    root,
-    config
-  );
-  if (inserted && (opts?.select || (anchorCell && !tx.selection()))) {
-    const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
-    const nextGrid = isElementNode(updated) && buildTableSlotGrid(updated);
-    const point = nextGrid
-      ? resolveSurvivingCellPoint(
-          tx,
-          tablePath,
-          root,
-          nextGrid,
-          anchorCell?.r ?? 0,
-          targetCol,
-          'start'
-        )
-      : pointsStart(
-          tx,
-          [...tablePath, anchorCell?.rowIdx ?? 0, targetCol],
-          root
-        );
-    if (point) selectionSet(tx, point);
-  }
-  return inserted;
+  return true;
 }
 
 export function insertRowTx(
@@ -577,166 +649,97 @@ export function insertRowTx(
   const { tx } = u;
   const ctxInfo = resolveTxGridContext(u, tablePathOrOptions, index);
   if (!ctxInfo) return false;
-  const { anchorCell, explicitIndex, opts, root, table, tablePath } = ctxInfo;
+  const { anchorOrd, explicitIndex, map, opts, root, table, tablePath } =
+    ctxInfo;
   const at = opts?.at;
-  const row =
+  const rowFromAt =
     Array.isArray(at) && at.length === tablePath.length + 1
       ? at[tablePath.length]
       : undefined;
   const targetRow =
-    row !== undefined && explicitIndex === undefined
-      ? row + (opts?.before ? 0 : 1)
+    rowFromAt !== undefined && explicitIndex === undefined
+      ? rowFromAt + (opts?.before ? 0 : 1)
       : explicitIndex !== undefined
         ? explicitIndex
-        : anchorCell
-          ? opts?.before
-            ? anchorCell.r
-            : anchorCell.r + anchorCell.rs
+        : anchorOrd >= 0
+          ? map.cellRows[anchorOrd] +
+            (opts?.before ? 0 : map.cellRowSpans[anchorOrd])
           : 0;
   if (!Number.isSafeInteger(targetRow) || targetRow < 0) return false;
-  const inserted = applySlotInsertRowInTx(
-    tx,
-    table,
-    tablePath,
-    targetRow,
-    root
-  );
-  if (inserted && (opts?.select || (anchorCell && !tx.selection()))) {
-    const updated = getNodeAtDoc(tx.getValue(), tablePath, root);
-    const nextGrid = isElementNode(updated) && buildTableSlotGrid(updated);
-    const point = nextGrid
-      ? resolveSurvivingCellPoint(
-          tx,
-          tablePath,
-          root,
-          nextGrid,
-          targetRow,
-          0,
-          'start'
-        )
-      : pointsStart(tx, [...tablePath, targetRow, 0], root);
-    if (point) selectionSet(tx, point);
-  }
-  return inserted;
-}
 
-export function duplicateRowTx(
-  u: TableUpdateCtx,
-  tablePathOrOptions?: Path | TableAxisCommandOptions
-): boolean {
-  const { tx, ed } = u;
-  const ctxInfo = resolveTxGridContext(u, tablePathOrOptions);
-  if (!ctxInfo || isTableGridLocked(ctxInfo.table as TableElement)) {
-    return false;
-  }
-  const { table, tablePath, grid, root, opts } = ctxInfo;
-  const row =
-    Array.isArray(opts?.at) && opts.at.length === tablePath.length + 1
-      ? opts.at[tablePath.length]
-      : ctxInfo.explicitIndex;
-  const anchor =
-    row === undefined ? ctxInfo.anchorCell : grid.byPhysical.get(`${row}:0`);
-  if (!anchor) return false;
-  const inserted = applySlotDuplicateRowInTx(
-    ed,
-    tx,
-    table,
-    tablePath,
-    anchor,
-    root
-  );
-  if (inserted && opts?.select) {
-    const point = pointsStart(
+  const clamped = Math.max(0, Math.min(targetRow, map.height));
+  const { cellType, rowType } = inferTableRowAndCellTypes(table);
+  const isHeaderCol = (col: number): boolean => {
+    if (clamped === 0) {
+      const ord = map.ordinalAt(0, col);
+      return ord >= 0 && map.cellNode(table, ord)?.header === true;
+    }
+    if (map.height <= 1) return false;
+    for (let r = 0; r < map.height; r += 1) {
+      const ord = map.ordinalAt(r, col);
+      if (ord < 0 || map.cellNode(table, ord)?.header !== true) return false;
+    }
+    return true;
+  };
+
+  if (mapHasHoles(map)) {
+    const newCells: ElementNode[] = [];
+    const insertedRow = Array.from({ length: map.width }, (_, c) => {
+      const above = clamped > 0 ? map.ordinalAt(clamped - 1, c) : -1;
+      const below = clamped < map.height ? map.ordinalAt(clamped, c) : -1;
+      return above >= 0 && above === below
+        ? above
+        : -newCells.push(createEmptyCell('', cellType, isHeaderCol(c)));
+    });
+    const nextSlots: number[][] = [];
+    for (let r = 0; r < map.height; r += 1) {
+      if (r === clamped) nextSlots.push(insertedRow);
+      nextSlots.push(
+        Array.from(map.grid.subarray(r * map.width, (r + 1) * map.width))
+      );
+    }
+    if (clamped === map.height) nextSlots.push(insertedRow);
+    rebuildFromSlots(
       tx,
-      [...tablePath, anchor.r + anchor.rs, 0],
-      root
+      tablePath,
+      table,
+      map,
+      nextSlots,
+      root,
+      null,
+      newCells
     );
-    if (point) selectionSet(tx, point);
+  } else {
+    const crossing = new Set<number>();
+    const newRowCells: ElementNode[] = [];
+    for (let c = 0; c < map.width; c += 1) {
+      const above = clamped > 0 ? map.ordinalAt(clamped - 1, c) : -1;
+      const below = clamped < map.height ? map.ordinalAt(clamped, c) : -1;
+      if (above >= 0 && above === below) crossing.add(above);
+      else newRowCells.push(createEmptyCell('', cellType, isHeaderCol(c)));
+    }
+    for (const ord of crossing) {
+      nodesSet(
+        tx,
+        { rowSpan: map.cellRowSpans[ord] + 1 },
+        { at: [...tablePath, map.cellRows[ord], map.cellPhysCols[ord]], root }
+      );
+    }
+    nodesInsert(tx, [{ children: newRowCells, type: rowType }], {
+      at: [...tablePath, clamped],
+      root,
+    });
   }
-  return inserted;
-}
 
-export function duplicateColumnTx(
-  u: TableUpdateCtx,
-  tablePathOrOptions?: Path | TableAxisCommandOptions
-): boolean {
-  const { tx, ed } = u;
-  const ctxInfo = resolveTxGridContext(u, tablePathOrOptions);
   if (
-    !ctxInfo?.anchorCell ||
-    isTableGridLocked(ctxInfo.table as TableElement)
+    opts?.select ||
+    (anchorOrd >= 0 &&
+      (!tx.selection() ||
+        (map.hasSpans && !opts?.at && explicitIndex === undefined)))
   ) {
-    return false;
+    restoreInsertedSelection(tx, tablePath, root, clamped, 0);
   }
-  return applySlotDuplicateColumnInTx(
-    ed,
-    tx,
-    ctxInfo.table,
-    ctxInfo.tablePath,
-    ctxInfo.anchorCell,
-    ctxInfo.root
-  );
-}
-
-export function moveAxis(
-  u: TableUpdateCtx,
-  axis: 'column' | 'row',
-  options: TableMoveOptions
-): boolean {
-  const { tx, ed } = u;
-  const valid = (index: number) => Number.isSafeInteger(index) && index >= 0;
-  if (
-    (options.from !== undefined && !valid(options.from)) ||
-    (options.to !== 'previous' && options.to !== 'next' && !valid(options.to))
-  ) {
-    throw new TypeError('Invalid table move index or direction.');
-  }
-  const context = resolveTxGridContext(u, options);
-  const viewAuthored = getEditorViewAuthored(ed);
-  const authoredPort = ed.getPort(AuthoredPolicyPort) as
-    | { readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw' }
-    | undefined;
-  const authoredViewMode = authoredPort?.getViewMode?.() ?? 'raw';
-  const inAuthoredPreview = Boolean(
-    (viewAuthored && 'preview' in viewAuthored && viewAuthored.preview) ||
-    (!viewAuthored &&
-      (authoredViewMode === 'accepted' || authoredViewMode === 'proposed'))
-  );
-  if (
-    !context ||
-    ed.state.readOnly ||
-    inAuthoredPreview ||
-    isTableGridLocked(context.table as TableElement)
-  ) {
-    return false;
-  }
-  const { anchorCell, rect, table, tablePath, root } = context;
-  if (ed.getPort(LockPolicyPort)?.isPathLocked(tablePath, root)) {
-    return false;
-  }
-  const row = axis === 'row';
-  if (
-    options.from === undefined &&
-    rect &&
-    (row ? rect.r1 - rect.r0 : rect.c1 - rect.c0) > 1
-  ) {
-    return false;
-  }
-  const source = row ? anchorCell?.r : anchorCell?.c;
-  const direct = row
-    ? resolveTableTarget(ed, options.at, root)?.path
-    : undefined;
-  const from =
-    options.from ??
-    source ??
-    (direct?.length === tablePath.length + 1 ? direct.at(-1) : undefined);
-  if (from === undefined) return false;
-  const to =
-    typeof options.to === 'number'
-      ? options.to
-      : from + (options.to === 'next' ? 1 : -1);
-  const move = row ? applySlotMoveRowInTx : applySlotMoveColumnInTx;
-  return move(tx, table, tablePath, from, to, root);
+  return true;
 }
 
 /** Dimensions and header options when inserting a new table block. */
@@ -759,48 +762,3 @@ export type InsertTableOptions = {
   readonly root?: string;
   readonly select?: boolean;
 };
-
-export function insertTableTx(
-  u: TableUpdateCtx,
-  input?: InsertTableInput,
-  opts?: InsertTableOptions
-): boolean {
-  const { tx, ed } = u;
-  const rows = clampDim(input?.rowCount ?? input?.rows ?? 2, 2);
-  const cols = clampDim(
-    input?.colCount ?? input?.cols ?? input?.columns ?? 2,
-    2
-  );
-  const types = resolveSchemaTableTypes(tx.schema ?? ed.state?.schema);
-  const tableRows: ElementNode[] = Array.from({ length: rows }, (_, r) =>
-    r === 0 && input?.header
-      ? createEmptyRow(cols, {
-          cellType: types.headerCellType,
-          header: true,
-          rowType: types.rowType,
-        })
-      : createEmptyRow(cols, {
-          cellType: types.cellType,
-          rowType: types.rowType,
-        })
-  );
-  const tableNode: ElementNode = {
-    children: tableRows,
-    type: 'table',
-  };
-  const currentBlock =
-    !opts?.after && !opts?.before && !opts?.at
-      ? (resolveTablePathForTx(u)?.path ?? nodesBlock(tx)?.[1])
-      : undefined;
-  const inserted = blocksInsert(tx, tableNode, {
-    ...(currentBlock ? { after: currentBlock } : {}),
-    replaceEmpty: true,
-    ...opts,
-  });
-  if (inserted === false || inserted === undefined) return false;
-  if (opts?.select && Array.isArray(inserted)) {
-    const pt = pointsStart(tx, [...(inserted as Path), 0, 0, 0], opts.root);
-    if (pt) selectionSet(tx, pt);
-  }
-  return true;
-}

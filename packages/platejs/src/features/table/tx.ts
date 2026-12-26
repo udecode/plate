@@ -1,19 +1,18 @@
 import { definePlugin, hasPlugin } from '../../core';
-import type { Editor } from '../../core/editor-types';
 import { getTxDraft } from '../../core/tx';
-import { TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import { assertOpen } from '../../core/tx-operations';
 import type { Transaction } from '../../core/tx-types';
 import type { Path, Point, Selection } from '../../core/types';
-import { resolveTableConfig, tableResize, tableSetCellBackground } from './api';
-import type { TableAxisCommandOptions, TableResize } from './types';
 import {
-  deleteColumnTx,
-  deleteRowTx,
-  insertColumnTx,
-  insertRowTx,
-} from './update-axis';
-import type { TableUpdateCtx } from './update-context';
+  resolveTableTxEditor,
+  tableInsertColumn,
+  tableInsertRow,
+  tableRemoveColumn,
+  tableRemoveRow,
+  tableResize,
+  tableSetCellBackground,
+} from './api';
+import type { TableAxisCommandOptions, TableResize } from './types';
 
 type TableAxisOpts = {
   readonly at?: Path | Point | Selection | null;
@@ -25,65 +24,45 @@ type TableAxisOpts = {
 /** Binds row, column and cell commands to the current transaction. */
 export function tableCommands(tx: Transaction) {
   const draft = getTxDraft(tx);
-  const resolveEditor = (): Editor | undefined =>
-    (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
-    (draft.params.editor as Editor | undefined);
-
-  const runAxis =
+  const bindAxis =
     (
       fn: (
-        u: TableUpdateCtx,
-        tablePathOrOptions?: Path | TableAxisCommandOptions,
+        target: Transaction,
+        opts?: Path | TableAxisCommandOptions,
         index?: number
       ) => boolean
     ) =>
-    (
-      tablePathOrOpts?: Path | TableAxisOpts,
-      explicitIndex?: number
-    ): boolean => {
-      const ed = resolveEditor();
-      if (!ed) return false;
-      return fn(
-        { config: resolveTableConfig(ed), ed, tx },
-        tablePathOrOpts as Path | TableAxisCommandOptions | undefined,
-        explicitIndex
-      );
-    };
-
-  const removeColumn = runAxis(deleteColumnTx);
-  const removeRow = runAxis(deleteRowTx);
-  const runTableCommand = (
-    command: 'resize' | 'setCellBackground',
-    input: unknown
-  ): boolean => {
+    (opts?: Path | TableAxisOpts, index?: number) =>
+      fn(tx, opts as Path | TableAxisCommandOptions | undefined, index);
+  const runGuarded = (fn: () => boolean) => {
     assertOpen(draft);
-    const editor = resolveEditor();
-    if (!editor || !hasPlugin(editor, 'table')) return false;
-    return command === 'resize'
-      ? tableResize(tx, input as TableResize & { readonly at?: unknown })
-      : tableSetCellBackground(
-          tx,
-          input as Readonly<{ at?: unknown; color: string | null }>
-        );
+    const ed = resolveTableTxEditor(tx);
+    return Boolean(ed && hasPlugin(ed, 'table') && fn());
   };
-
+  const removeColumn = bindAxis(tableRemoveColumn);
+  const removeRow = bindAxis(tableRemoveRow);
   return {
     deleteColumn: removeColumn,
     deleteRow: removeRow,
-    insertColumn: runAxis(insertColumnTx),
-    insertRow: runAxis(insertRowTx),
+    insertColumn: bindAxis(tableInsertColumn),
+    insertRow: bindAxis(tableInsertRow),
     removeColumn,
     removeRow,
-    resize: (input: unknown) => runTableCommand('resize', input),
+    resize: (input: unknown) =>
+      runGuarded(() =>
+        tableResize(tx, input as TableResize & { readonly at?: unknown })
+      ),
     setCellBackground: (input: unknown) =>
-      runTableCommand('setCellBackground', input),
+      runGuarded(() =>
+        tableSetCellBackground(
+          tx,
+          input as Readonly<{ at?: unknown; color: string | null }>
+        )
+      ),
   };
 }
 
 /** Adds the table command domain marker plugin. */
 export const TableTx =
   /*#__PURE__*/
-  definePlugin({
-    build: () => [],
-    key: '__tableTx',
-  });
+  definePlugin({ build: () => [], key: '__tableTx' });

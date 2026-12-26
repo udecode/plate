@@ -8,16 +8,17 @@ import {
 
 import {
   AuthoredPolicyPort,
-  type Editor,
-  isElementNode,
-  type NodeKey,
-  type Path,
-  type Selection,
   childrenGet,
+  type Editor,
+  getEditableElement,
+  isElementNode,
   nodeGet,
+  type NodeKey,
   nodeKey as plateNodeKey,
   nodesGet,
+  type Path,
   resolveDOMNode,
+  type Selection,
   selectionGet,
 } from '../../../core';
 import { getEditorViewAuthored } from '../../../core/scope';
@@ -32,46 +33,29 @@ import {
   tableSelection,
 } from '../../../features/table';
 import { getPendingColumnWidthsBefore } from '../../../features/table/presentation.internal';
+import { readStoredTableWidths } from '../../../features/table/table-map';
 import type { ResolvedTableLocation, TableNodeKey } from './types';
 
 export const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-export function isRtlDomElement(el: HTMLElement | null | undefined): boolean {
-  if (!el) return false;
-  return (
-    el.ownerDocument?.defaultView?.getComputedStyle?.(el)?.direction === 'rtl'
+export const getEditorEditable = (editor: Editor): HTMLElement | null =>
+  getEditableElement(editor) ?? null;
+
+export const isRtlDomElement = (el: HTMLElement | null | undefined): boolean =>
+  Boolean(
+    el?.ownerDocument?.defaultView?.getComputedStyle?.(el)?.direction === 'rtl'
   );
-}
 
 export function tableLockStateEqual(
   a: TableLockState,
   b: TableLockState
 ): boolean {
   if (a === b) return true;
-  return (
-    a.borderBottomLocked === b.borderBottomLocked &&
-    a.borderLeftLocked === b.borderLeftLocked &&
-    a.borderNoneLocked === b.borderNoneLocked &&
-    a.borderOuterLocked === b.borderOuterLocked &&
-    a.borderRightLocked === b.borderRightLocked &&
-    a.borderTopLocked === b.borderTopLocked &&
-    a.cellFormatLocked === b.cellFormatLocked &&
-    a.columnDeleteLocked === b.columnDeleteLocked &&
-    a.columnInsertAfterLocked === b.columnInsertAfterLocked &&
-    a.columnInsertBeforeLocked === b.columnInsertBeforeLocked &&
-    a.columnInsertLocked === b.columnInsertLocked &&
-    a.rowDeleteLocked === b.rowDeleteLocked &&
-    a.rowInsertAfterLocked === b.rowInsertAfterLocked &&
-    a.rowInsertBeforeLocked === b.rowInsertBeforeLocked &&
-    a.selectionContentLocked === b.selectionContentLocked &&
-    a.sortLocked === b.sortLocked &&
-    a.splitCellColumnsLocked === b.splitCellColumnsLocked &&
-    a.splitCellRowsLocked === b.splitCellRowsLocked &&
-    a.tableContainsLocked === b.tableContainsLocked &&
-    a.tableLocked === b.tableLocked &&
-    a.unmergeLocked === b.unmergeLocked
-  );
+  for (const key of Object.keys(a) as Array<keyof TableLockState>) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
 }
 
 export const observeTableElementResize = (
@@ -89,16 +73,33 @@ export function readActiveTableSelection(
   }
 }
 
-export function buildPhysicalToOrdinalMap(map: TableMap): Map<string, number> {
-  const byPhysical = new Map<string, number>();
-  const rowCounts = new Map<number, number>();
-  for (let ord = 0; ord < map.cellCount; ord += 1) {
-    const r = map.cellRows[ord];
-    const physCol = rowCounts.get(r) ?? 0;
-    rowCounts.set(r, physCol + 1);
-    byPhysical.set(`${r}:${physCol}`, ord);
+export function findTableHostFromEl(el: Element) {
+  const wrapperEl = el.closest<HTMLDivElement>('[data-table-wrapper="true"]');
+  const hostEl =
+    wrapperEl?.closest<HTMLElement>('[data-editor-node-key]') ??
+    wrapperEl?.closest<HTMLElement>('[data-widget-key]') ??
+    null;
+  const rawKey = (hostEl?.getAttribute('data-editor-node-key') ??
+    hostEl?.getAttribute('data-widget-key')) as NodeKey | null;
+  return wrapperEl && rawKey ? { hostEl, rawKey, wrapperEl } : null;
+}
+
+export function resolveSelectionAnchorFocusPaths(
+  editor: Editor,
+  view: TableSelection
+): readonly [Path, Path] | null {
+  let anchorPath: Path | null = null;
+  let focusPath: Path | null = null;
+  for (const [cell, cellPath] of view.cells) {
+    const k =
+      plateNodeKey(editor, cell, view.root) ??
+      plateNodeKey(editor, cellPath, view.root);
+    if (k === view.anchor) anchorPath = cellPath;
+    if (k === view.focus) focusPath = cellPath;
   }
-  return byPhysical;
+  anchorPath ??= view.cells[0]?.[1] ?? null;
+  focusPath ??= view.cells.at(-1)?.[1] ?? anchorPath;
+  return anchorPath && focusPath ? [anchorPath, focusPath] : null;
 }
 
 export function expandRectangularCellPaths(
@@ -110,92 +111,15 @@ export function expandRectangularCellPaths(
   c2: number
 ): Path[] {
   const map = TableMap.get(table);
-  if (map.cellCount === 0) return [];
-  if (!map.hasSpans) {
-    const minRow = Math.max(0, Math.min(r1, r2));
-    const maxRow = Math.min(table.children.length - 1, Math.max(r1, r2));
-    const minCol = Math.max(0, Math.min(c1, c2));
-    const maxCol = Math.max(c1, c2);
-    const paths: Path[] = [];
-    for (let r = minRow; r <= maxRow; r += 1) {
-      const row = table.children[r];
-      if (!row || !isElementNode(row)) continue;
-      const endCol = Math.min(row.children.length - 1, maxCol);
-      for (let c = minCol; c <= endCol; c += 1) {
-        paths.push([...tablePath, r, c]);
-      }
-    }
-    return paths;
-  }
-
-  const byPhysical = buildPhysicalToOrdinalMap(map);
-  const ordToPhysical = new Map<number, readonly [number, number]>();
-  for (const [key, ord] of byPhysical) {
-    const sep = key.indexOf(':');
-    ordToPhysical.set(ord, [
-      Number(key.slice(0, sep)),
-      Number(key.slice(sep + 1)),
-    ]);
-  }
-  const ord1 = byPhysical.get(`${r1}:${c1}`);
-  const ord2 = byPhysical.get(`${r2}:${c2}`);
-  if (ord1 === undefined || ord2 === undefined) return [];
-
-  let minRow = Math.min(map.cellRows[ord1], map.cellRows[ord2]);
-  let maxRow = Math.max(
-    map.cellRows[ord1] + map.cellRowSpans[ord1] - 1,
-    map.cellRows[ord2] + map.cellRowSpans[ord2] - 1
+  if (!map.cellCount) return [];
+  const ord1 = map.ordinalAtPhysical(r1, c1);
+  const ord2 = map.ordinalAtPhysical(r2, c2);
+  if (ord1 < 0 || ord2 < 0) return [];
+  const paths: Path[] = [];
+  map.forEachCellInRect(map.expandCellPair(ord1, ord2), (_, r, physCol) =>
+    paths.push([...tablePath, r, physCol])
   );
-  let minCol = Math.min(map.cellCols[ord1], map.cellCols[ord2]);
-  let maxCol = Math.max(
-    map.cellCols[ord1] + map.cellColSpans[ord1] - 1,
-    map.cellCols[ord2] + map.cellColSpans[ord2] - 1
-  );
-
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (let r = minRow; r <= maxRow; r += 1) {
-      for (let c = minCol; c <= maxCol; c += 1) {
-        const ord = map.ordinalAt(r, c);
-        if (ord < 0) continue;
-        const sr = map.cellRows[ord];
-        const er = sr + map.cellRowSpans[ord] - 1;
-        const sc = map.cellCols[ord];
-        const ec = sc + map.cellColSpans[ord] - 1;
-        if (sr < minRow) {
-          minRow = sr;
-          expanded = true;
-        }
-        if (er > maxRow) {
-          maxRow = er;
-          expanded = true;
-        }
-        if (sc < minCol) {
-          minCol = sc;
-          expanded = true;
-        }
-        if (ec > maxCol) {
-          maxCol = ec;
-          expanded = true;
-        }
-      }
-    }
-  }
-
-  const seen = new Set<number>();
-  const coords: Array<readonly [number, number]> = [];
-  for (let r = minRow; r <= maxRow; r += 1) {
-    for (let c = minCol; c <= maxCol; c += 1) {
-      const ord = map.ordinalAt(r, c);
-      if (ord < 0 || seen.has(ord)) continue;
-      seen.add(ord);
-      const phys = ordToPhysical.get(ord);
-      if (phys) coords.push(phys);
-    }
-  }
-  coords.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  return coords.map(([r, c]) => [...tablePath, r, c]);
+  return paths;
 }
 
 export function collectAllTableCellPaths(
@@ -205,11 +129,9 @@ export function collectAllTableCellPaths(
   const paths: Path[] = [];
   for (let r = 0; r < table.children.length; r += 1) {
     const row = table.children[r];
-    if (!row || !isElementNode(row)) continue;
+    if (!isElementNode(row)) continue;
     for (let c = 0; c < row.children.length; c += 1) {
-      if (isElementNode(row.children[c])) {
-        paths.push([...tablePath, r, c]);
-      }
+      if (isElementNode(row.children[c])) paths.push([...tablePath, r, c]);
     }
   }
   return paths;
@@ -224,17 +146,13 @@ export function clearNativeSelectionPreservingFocus(
     editable.focus({ preventScroll: true });
   }
   const domSel = doc.defaultView?.getSelection();
-  if (domSel && domSel.rangeCount > 0) {
-    clearDOMSelection(domSel);
-  }
+  if (domSel && domSel.rangeCount > 0) clearDOMSelection(domSel);
 }
 
-export function escapeTableAttrValue(value: string): string {
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    return CSS.escape(value);
-  }
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
-}
+export const escapeTableAttrValue = (value: string): string =>
+  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(value)
+    : value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 
 export function resolveTableDomNode(
   editor: Editor,
@@ -246,7 +164,6 @@ export function resolveTableDomNode(
     (node ? resolveDOMNode(editor, node) : null) ??
     resolveDOMNode(editor, nodeKey) ??
     null;
-  // While a cell portal remounts, the DOM resolver can return its table widget.
   if (
     resolved instanceof HTMLElement &&
     resolved.isConnected &&
@@ -255,14 +172,11 @@ export function resolveTableDomNode(
   ) {
     return resolved;
   }
-  if (editable) {
-    const escaped = escapeTableAttrValue(String(nodeKey));
-    const found = editable.querySelector<HTMLElement>(
-      `[data-editor-node-key="${escaped}"]`
-    );
-    if (found) return found;
-  }
-  return null;
+  return (
+    editable?.querySelector<HTMLElement>(
+      `[data-editor-node-key="${escapeTableAttrValue(String(nodeKey))}"]`
+    ) ?? null
+  );
 }
 
 export function buildGridSelection(
@@ -273,19 +187,11 @@ export function buildGridSelection(
   root?: string
 ): Selection {
   const depth = tablePath.length;
-  const anchorCell: readonly [number, number] = [
-    anchorPath[depth] ?? 0,
-    anchorPath[depth + 1] ?? 0,
-  ];
-  const focusCell: readonly [number, number] = [
-    focusPath[depth] ?? 0,
-    focusPath[depth + 1] ?? 0,
-  ];
   return {
-    anchorCell,
+    anchorCell: [anchorPath[depth] ?? 0, anchorPath[depth + 1] ?? 0] as const,
     anchorCellPath: anchorPath,
     anchorPath,
-    focusCell,
+    focusCell: [focusPath[depth] ?? 0, focusPath[depth + 1] ?? 0] as const,
     focusCellPath: focusPath,
     focusPath,
     kind: 'grid',
@@ -295,61 +201,54 @@ export function buildGridSelection(
   } as unknown as Selection;
 }
 
-export function readAuthoredViewState(editor: Editor | null | undefined): {
-  readonly authoredPreview: boolean;
-  readonly previewMode: string | null;
-  readonly suggesting: boolean;
-} {
-  if (!editor) {
-    return { authoredPreview: false, previewMode: null, suggesting: false };
-  }
+const DEFAULT_AUTHORED_VIEW = {
+  authoredPreview: false,
+  previewMode: null,
+  suggesting: false,
+} as const;
+
+export function readAuthoredViewState(editor: Editor | null | undefined) {
+  if (!editor) return DEFAULT_AUTHORED_VIEW;
   try {
-    const authoredPort = editor.getPort(AuthoredPolicyPort) as
+    const port = editor.getPort(AuthoredPolicyPort) as
       | {
           readonly getMode: () => 'editing' | 'suggesting';
           readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
         }
       | undefined;
     const viewAuthored = getEditorViewAuthored(editor);
-    if (!authoredPort && !viewAuthored) {
-      return { authoredPreview: false, previewMode: null, suggesting: false };
-    }
-    const authoredView =
+    if (!port && !viewAuthored) return DEFAULT_AUTHORED_VIEW;
+    const vm = port?.getViewMode?.() ?? 'raw';
+    const av =
       viewAuthored ??
-      (() => {
-        const vm = authoredPort?.getViewMode?.() ?? 'raw';
-        if (vm === 'accepted' || vm === 'proposed') return { preview: vm };
-        const mode = authoredPort?.getMode() ?? 'editing';
-        return mode === 'suggesting'
-          ? { intent: 'propose' }
-          : { intent: 'edit' };
-      })();
-    const previewVal =
-      'preview' in authoredView
-        ? (authoredView as { readonly preview?: unknown }).preview
+      (vm === 'accepted' || vm === 'proposed'
+        ? { preview: vm }
+        : { intent: port?.getMode() === 'suggesting' ? 'propose' : 'edit' });
+    const rawPreview =
+      'preview' in av
+        ? (av as { readonly preview?: unknown }).preview
         : undefined;
     const previewMode =
-      typeof previewVal === 'string' && previewVal.length > 0
-        ? previewVal
+      typeof rawPreview === 'string' && rawPreview.length > 0
+        ? rawPreview
         : null;
-    const authoredPreview = previewMode !== null;
-    const intentVal =
-      !authoredPreview && 'intent' in authoredView
-        ? (authoredView as { readonly intent?: unknown }).intent
+    const intent =
+      previewMode === null && 'intent' in av
+        ? (av as { readonly intent?: unknown }).intent
         : undefined;
     return {
-      authoredPreview,
+      authoredPreview: previewMode !== null,
       previewMode,
-      suggesting: intentVal === 'propose',
+      suggesting: intent === 'propose',
     };
   } catch {
-    return { authoredPreview: false, previewMode: null, suggesting: false };
+    return DEFAULT_AUTHORED_VIEW;
   }
 }
 
 export function getLogicalFirstRowColumnCount(element: TableElement): number {
   const firstRow = element.children[0];
-  if (!firstRow || !isElementNode(firstRow)) return 0;
+  if (!isElementNode(firstRow)) return 0;
   let count = 0;
   for (const cell of firstRow.children) {
     if (!isElementNode(cell)) continue;
@@ -366,134 +265,93 @@ export function resolveDisplayTableColumnWidths(
   previewModeOverride?: string | null
 ): readonly number[] | undefined {
   if (!element) return undefined;
-  const stored = element.columnWidths ?? element.colSizes;
-  const renderedColumnCount =
+  const stored = readStoredTableWidths(element);
+  const cols =
     getLogicalFirstRowColumnCount(element) || TableMap.get(element).width;
   const previewMode =
     previewModeOverride !== undefined
       ? previewModeOverride
       : readAuthoredViewState(editor).previewMode;
   if (previewMode !== 'accepted') {
-    const beforeWidths = getPendingColumnWidthsBefore(
-      element,
-      renderedColumnCount
-    );
+    const before = getPendingColumnWidthsBefore(element, cols);
     if (
-      beforeWidths &&
-      (renderedColumnCount <= 0 ||
-        beforeWidths.length === renderedColumnCount) &&
-      (!stored ||
-        stored.length < renderedColumnCount ||
-        beforeWidths.length === renderedColumnCount)
+      before &&
+      (cols <= 0 || before.length === cols) &&
+      (!stored || stored.length < cols || before.length === cols)
     ) {
-      return beforeWidths;
+      return before;
     }
   }
-  return stored?.every((width): width is number => width !== null)
-    ? stored
-    : undefined;
+  return stored?.every((w): w is number => w !== null) ? stored : undefined;
 }
 
-export function sameWidthArrays(
+export const sameWidthArrays = (
   left: readonly number[] | undefined,
   right: readonly number[] | undefined
-): boolean {
-  if (left === right) return true;
-  if (!left || !right || left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-}
-
-function sameTableOwnPropsExceptChildren(
-  left: Record<string, unknown>,
-  right: Record<string, unknown>
-): boolean {
-  let leftCount = 0;
-  for (const key in left) {
-    if (key === 'children' || !Object.hasOwn(left, key)) continue;
-    leftCount += 1;
-    if (!Object.hasOwn(right, key)) return false;
-    const lv = left[key];
-    const rv = right[key];
-    if (lv !== rv) {
-      if (
-        Array.isArray(lv) &&
-        Array.isArray(rv) &&
-        lv.length === rv.length &&
-        lv.every((v, i) => v === rv[i])
-      ) {
-        continue;
-      }
-      return false;
-    }
-  }
-  let rightCount = 0;
-  for (const key in right) {
-    if (key === 'children' || !Object.hasOwn(right, key)) continue;
-    rightCount += 1;
-    if (rightCount > leftCount) return false;
-  }
-  return leftCount === rightCount;
-}
+): boolean =>
+  left === right ||
+  Boolean(
+    left &&
+    right &&
+    left.length === right.length &&
+    left.every((v, i) => v === right[i])
+  );
 
 export function sameTableSummary(
   left: TableElement | null | undefined,
   right: TableElement | null | undefined
 ): boolean {
   if (left === right) return true;
-  if (!left || !right) return false;
-  if (left.children.length !== right.children.length) return false;
-  if (!sameTableOwnPropsExceptChildren(left, right)) {
+  if (!left || !right || left.children.length !== right.children.length) {
     return false;
   }
-  for (let r = 0; r < left.children.length; r += 1) {
-    const leftRow = left.children[r];
-    const rightRow = right.children[r];
-    if (leftRow === rightRow) continue;
-    if (!isElementNode(leftRow) || !isElementNode(rightRow)) return false;
-    if (leftRow.children.length !== rightRow.children.length) return false;
+  const lk = Object.keys(left).filter((k) => k !== 'children');
+  const rk = Object.keys(right).filter((k) => k !== 'children');
+  if (lk.length !== rk.length) return false;
+  for (const key of lk) {
+    const lv = (left as Record<string, unknown>)[key];
+    const rv = (right as Record<string, unknown>)[key];
+    if (lv === rv) continue;
     if (
-      (leftRow as { readonly authored?: unknown }).authored !==
-      (rightRow as { readonly authored?: unknown }).authored
+      !Array.isArray(lv) ||
+      !Array.isArray(rv) ||
+      lv.length !== rv.length ||
+      !lv.every((v, i) => v === rv[i])
     ) {
       return false;
     }
-    for (let c = 0; c < leftRow.children.length; c += 1) {
-      const leftCell = leftRow.children[c];
-      const rightCell = rightRow.children[c];
-      if (leftCell === rightCell) continue;
-      if (!isElementNode(leftCell) || !isElementNode(rightCell)) return false;
+  }
+  for (let r = 0; r < left.children.length; r += 1) {
+    const lr = left.children[r];
+    const rr = right.children[r];
+    if (lr === rr) continue;
+    if (
+      !isElementNode(lr) ||
+      !isElementNode(rr) ||
+      lr.children.length !== rr.children.length ||
+      (lr as { readonly authored?: unknown }).authored !==
+        (rr as { readonly authored?: unknown }).authored
+    ) {
+      return false;
+    }
+    for (let c = 0; c < lr.children.length; c += 1) {
+      const lc = lr.children[c];
+      const rc = rr.children[c];
+      if (lc === rc) continue;
       if (
-        leftCell.type !== rightCell.type ||
-        (leftCell as TableCellElement).colSpan !==
-          (rightCell as TableCellElement).colSpan ||
-        (leftCell as TableCellElement).rowSpan !==
-          (rightCell as TableCellElement).rowSpan ||
-        (leftCell as { readonly authored?: unknown }).authored !==
-          (rightCell as { readonly authored?: unknown }).authored
+        !isElementNode(lc) ||
+        !isElementNode(rc) ||
+        lc.type !== rc.type ||
+        (lc as TableCellElement).colSpan !== (rc as TableCellElement).colSpan ||
+        (lc as TableCellElement).rowSpan !== (rc as TableCellElement).rowSpan ||
+        (lc as { readonly authored?: unknown }).authored !==
+          (rc as { readonly authored?: unknown }).authored
       ) {
         return false;
       }
     }
   }
   return true;
-}
-
-function getSelectionPrimaryPath(editor: Editor): Path | null {
-  const sel = selectionGet(editor);
-  if (!sel) return null;
-  if ('anchor' in sel && sel.anchor && Array.isArray(sel.anchor.path)) {
-    return sel.anchor.path;
-  }
-  if ('paths' in sel && Array.isArray(sel.paths) && sel.paths.length > 0) {
-    return sel.paths[0];
-  }
-  if (sel.kind === 'grid') {
-    return [...sel.tablePath, sel.anchorCell[0], sel.anchorCell[1]];
-  }
-  return null;
 }
 
 export function findTablePathByKeyOrElement(
@@ -507,6 +365,8 @@ export function findTablePathByKeyOrElement(
       return [entry[0] as TableElement, entry[1]];
     }
   }
+  const keyStr =
+    targetKey !== undefined && targetKey !== null ? String(targetKey) : null;
   const walk = (
     nodes: readonly unknown[],
     prefix: Path
@@ -515,17 +375,14 @@ export function findTablePathByKeyOrElement(
       const node = nodes[i];
       if (!isElementNode(node)) continue;
       const path = [...prefix, i];
-      if (node.type === 'table') {
-        const key = plateNodeKey(editor, path);
-        if (
-          (targetElement && node === targetElement) ||
-          (targetKey !== undefined &&
-            targetKey !== null &&
-            (String(key) === String(targetKey) ||
-              (typeof node.id === 'string' && node.id === String(targetKey))))
-        ) {
-          return [node as TableElement, path];
-        }
+      if (
+        node.type === 'table' &&
+        ((targetElement && node === targetElement) ||
+          (keyStr !== null &&
+            (String(plateNodeKey(editor, path)) === keyStr ||
+              (typeof node.id === 'string' && node.id === keyStr))))
+      ) {
+        return [node as TableElement, path];
       }
       const nested = walk(node.children, path);
       if (nested) return nested;
@@ -540,32 +397,38 @@ export function resolveTableLocation(
   tableNodeKey?: TableNodeKey | null,
   elementHint?: TableElement | null
 ): ResolvedTableLocation | null {
-  const selPath = getSelectionPrimaryPath(editor);
+  const sel = selectionGet(editor);
+  const selPath = !sel
+    ? null
+    : 'anchor' in sel && Array.isArray(sel.anchor?.path)
+      ? sel.anchor.path
+      : 'paths' in sel && Array.isArray(sel.paths) && sel.paths.length > 0
+        ? sel.paths[0]
+        : sel.kind === 'grid'
+          ? [...sel.tablePath, sel.anchorCell[0], sel.anchorCell[1]]
+          : null;
+
   let tableEntry: readonly [TableElement, Path] | null = null;
   let rowIndex = 0;
   let colIndex = 0;
-
   if (selPath) {
     for (let depth = selPath.length; depth >= 1; depth -= 1) {
       const prefix = selPath.slice(0, depth);
       const node = nodeGet(editor, prefix);
-      if (node && isElementNode(node) && node.type === 'table') {
-        const key = plateNodeKey(editor, prefix);
-        if (
-          tableNodeKey === undefined ||
-          tableNodeKey === null ||
-          String(key) === String(tableNodeKey) ||
-          (typeof node.id === 'string' && node.id === String(tableNodeKey))
-        ) {
-          tableEntry = [node as TableElement, prefix];
-          if (selPath.length > depth) rowIndex = selPath[depth];
-          if (selPath.length > depth + 1) colIndex = selPath[depth + 1];
-          break;
-        }
+      if (!isElementNode(node) || node.type !== 'table') continue;
+      const key = plateNodeKey(editor, prefix);
+      if (
+        tableNodeKey == null ||
+        String(key) === String(tableNodeKey) ||
+        (typeof node.id === 'string' && node.id === String(tableNodeKey))
+      ) {
+        tableEntry = [node as TableElement, prefix];
+        if (selPath.length > depth) rowIndex = selPath[depth];
+        if (selPath.length > depth + 1) colIndex = selPath[depth + 1];
+        break;
       }
     }
   }
-
   if (!tableEntry && (tableNodeKey !== undefined || elementHint)) {
     tableEntry = findTablePathByKeyOrElement(editor, tableNodeKey, elementHint);
   }
@@ -573,13 +436,11 @@ export function resolveTableLocation(
 
   const [element, tablePath] = tableEntry;
   const rowNode = element.children[rowIndex];
-  const cellNode =
-    rowNode && isElementNode(rowNode) ? rowNode.children[colIndex] : undefined;
+  const cellNode = isElementNode(rowNode) ? rowNode.children[colIndex] : null;
   return {
-    cellElement:
-      cellNode && isElementNode(cellNode)
-        ? (cellNode as TableCellElement)
-        : null,
+    cellElement: isElementNode(cellNode)
+      ? (cellNode as TableCellElement)
+      : null,
     colIndex,
     element,
     rowIndex,
@@ -592,54 +453,10 @@ export function getRowEntriesFromMap(
   element: TableElement,
   tablePath: Path,
   rowIndex: number
-): Array<{
-  readonly col: number;
-  readonly colSpan: number;
-  readonly path: Path;
-  readonly physCol: number;
-  readonly physRow: number;
-  readonly row: number;
-  readonly rowSpan: number;
-}> {
+) {
   const map = TableMap.get(element);
   if (rowIndex < 0 || rowIndex >= map.height) return [];
-
-  const physByOrd = new Map<number, readonly [number, number]>();
-  let ord = 0;
-  for (let r = 0; r < element.children.length; r += 1) {
-    const row = element.children[r];
-    if (!isElementNode(row)) continue;
-    for (let c = 0; c < row.children.length; c += 1) {
-      const cell = row.children[c];
-      if (!isElementNode(cell)) continue;
-      physByOrd.set(ord, [r, c]);
-      ord += 1;
-    }
-  }
-
-  let startRow = rowIndex;
-  let endRow = rowIndex;
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (let r = startRow; r <= endRow; r += 1) {
-      for (let c = 0; c < map.width; c += 1) {
-        const cellOrd = map.grid[r * map.width + c];
-        if (cellOrd === undefined || cellOrd < 0) continue;
-        const cellStart = map.cellRows[cellOrd] ?? r;
-        const cellEnd = cellStart + (map.cellRowSpans[cellOrd] ?? 1) - 1;
-        if (cellStart < startRow) {
-          startRow = cellStart;
-          expanded = true;
-        }
-        if (cellEnd > endRow) {
-          endRow = cellEnd;
-          expanded = true;
-        }
-      }
-    }
-  }
-
+  const rect = map.expandRect(rowIndex, 0, rowIndex + 1, map.width);
   const seen = new Set<number>();
   const out: Array<{
     readonly col: number;
@@ -650,22 +467,21 @@ export function getRowEntriesFromMap(
     readonly row: number;
     readonly rowSpan: number;
   }> = [];
-
-  for (let r = startRow; r <= endRow; r += 1) {
+  for (let r = rect.startRow; r < rect.endRow; r += 1) {
     for (let c = 0; c < map.width; c += 1) {
-      const cellOrd = map.grid[r * map.width + c];
-      if (cellOrd === undefined || cellOrd < 0 || seen.has(cellOrd)) continue;
-      seen.add(cellOrd);
-      const phys = physByOrd.get(cellOrd);
-      if (!phys) continue;
+      const ord = map.ordinalAt(r, c);
+      if (ord < 0 || seen.has(ord)) continue;
+      seen.add(ord);
+      const physRow = map.cellRows[ord];
+      const physCol = map.cellPhysCols[ord];
       out.push({
-        col: map.cellCols[cellOrd] ?? c,
-        colSpan: map.cellColSpans[cellOrd] ?? 1,
-        path: [...tablePath, phys[0], phys[1]],
-        physCol: phys[1],
-        physRow: phys[0],
-        row: map.cellRows[cellOrd] ?? r,
-        rowSpan: map.cellRowSpans[cellOrd] ?? 1,
+        col: map.cellCols[ord],
+        colSpan: map.cellColSpans[ord],
+        path: [...tablePath, physRow, physCol],
+        physCol,
+        physRow,
+        row: physRow,
+        rowSpan: map.cellRowSpans[ord],
       });
     }
   }
@@ -683,20 +499,21 @@ export function useTableCommitVersion(
   useIsomorphicLayoutEffect(() => {
     kindsRef.current = kinds;
   }, [kinds]);
-
   const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!editor) return NOOP_UNSUB;
-      return editor.subscribeCommit(({ changed }) => {
-        if (changed.hasAny(...kindsRef.current)) {
-          versionRef.current += 1;
-          onStoreChange();
-        }
-      });
-    },
+    (onStoreChange: () => void) =>
+      editor
+        ? editor.subscribeCommit(({ changed }) => {
+            if (changed.hasAny(...kindsRef.current)) {
+              versionRef.current += 1;
+              onStoreChange();
+            }
+          })
+        : NOOP_UNSUB,
     [editor]
   );
-
-  const getSnapshot = () => versionRef.current;
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(
+    subscribe,
+    () => versionRef.current,
+    () => versionRef.current
+  );
 }

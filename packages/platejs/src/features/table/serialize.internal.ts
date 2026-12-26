@@ -4,7 +4,7 @@ import {
   isElementNode,
   nodesIsContent,
 } from '../../core';
-import { buildTableSlotGrid } from './grid-layout.internal';
+import { TableMap } from './table-map';
 import type { TableSelection } from './types';
 
 export type TableFormat = 'csv' | 'markdown' | 'tsv';
@@ -29,18 +29,18 @@ export function serializeTable(
   }
   if (!view?.rectangular) return null;
   const [table] = view.table;
-  const grid = buildTableSlotGrid(table);
-  if (!grid) return null;
+  const map = TableMap.get(table);
+  if (map.width === 0) return null;
   const { minRow, maxRow, minCol, maxCol } =
     explicit || view.cells.length > 1
       ? view.bounds
-      : { minRow: 0, maxRow: grid.h - 1, minCol: 0, maxCol: grid.w - 1 };
+      : { maxCol: map.width - 1, maxRow: map.height - 1, minCol: 0, minRow: 0 };
   const isContent = (node: Descendant) => nodesIsContent(editor, node);
   const text = (node: Descendant): string =>
     isElementNode(node)
       ? node.children.filter(isContent).map(text).join('')
       : node.text;
-  const rows = [];
+  const rows: number[] = [];
   for (let r = minRow; r <= maxRow; r += 1) {
     if (isContent(table.children[r])) rows.push(r);
   }
@@ -48,8 +48,8 @@ export function serializeTable(
   for (let c = minCol; c <= maxCol; c += 1) {
     if (
       rows.some((r) => {
-        const cell = grid.cells[grid.slots[r][c]];
-        return cell && isContent(cell.node);
+        const cell = map.cellNode(table, map.ordinalAt(r, c));
+        return cell && isContent(cell);
       })
     ) {
       columns.push(c);
@@ -59,11 +59,13 @@ export function serializeTable(
   const alignments = columns.map(() => new Set<unknown>());
   const values = rows.map((r) =>
     columns.map((c, i) => {
-      const cell = grid.cells[grid.slots[r][c]];
-      if (!cell || cell.r !== r || cell.c !== c || !isContent(cell.node)) {
+      const ord = map.ordinalAt(r, c);
+      if (ord < 0 || map.cellRows[ord] !== r || map.cellCols[ord] !== c) {
         return '';
       }
-      const blocks = cell.node.children.filter(isContent);
+      const cell = map.cellNode(table, ord);
+      if (!cell || !isContent(cell)) return '';
+      const blocks = cell.children.filter(isContent);
       if (format === 'markdown') {
         for (const block of blocks) {
           if (isElementNode(block)) alignments[i].add(block.textAlign);

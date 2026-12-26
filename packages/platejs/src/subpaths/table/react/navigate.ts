@@ -1,16 +1,14 @@
 import {
   type Editor,
-  getPlainText,
+  getEditableElement,
   isElementNode,
+  nodeGet,
   type Path,
   pathEquals,
   pointEquals,
-  rangeIsCollapsed,
-  getEditableElement,
-  nodeGet,
-  nodeKey,
   pointsEnd,
   pointsStart,
+  rangeIsCollapsed,
   rangesGet,
   resolveDOMNode,
   resolveDOMRange,
@@ -25,7 +23,9 @@ import {
   tableCell,
   tableClearCells,
   tableInsertRow,
+  tableSerialize,
 } from '../../../features/table';
+import { findTableAndCellInEditor } from '../../../features/table/queries-cell';
 import {
   buildGridSelection,
   clearNativeSelectionPreservingFocus,
@@ -33,6 +33,7 @@ import {
   getRowEntriesFromMap,
   readActiveTableSelection,
   readAuthoredViewState,
+  resolveSelectionAnchorFocusPaths,
 } from './dom-utils';
 
 function selectTableCells(
@@ -60,66 +61,34 @@ export function selectAllInTable(editor: Editor): boolean {
     'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
 
   if (sel.kind === 'text') {
-    const anchorPath = sel.anchor.path;
-    const focusPath = sel.focus.path;
-    let cellPath: Path | null = null;
-    let tablePath: Path | null = null;
-    for (let depth = anchorPath.length; depth >= 3; depth -= 1) {
-      const prefix = anchorPath.slice(0, depth);
-      const node = nodeGet(editor, prefix, root);
-      if (
-        node &&
-        isElementNode(node) &&
-        (node.type === 'td' ||
-          node.type === 'th' ||
-          node.type === 'tableCell' ||
-          node.type === 'tableHeader')
-      ) {
-        const parentTablePath = prefix.slice(0, -2);
-        const tableNode = nodeGet(editor, parentTablePath, root);
-        if (
-          tableNode &&
-          isElementNode(tableNode) &&
-          tableNode.type === 'table'
-        ) {
-          cellPath = prefix;
-          tablePath = parentTablePath;
-        }
-        break;
-      }
-    }
-    if (!cellPath || !tablePath) return false;
-    const tableNode = nodeGet(editor, tablePath, root);
-    if (!tableNode || !isElementNode(tableNode)) return false;
-
+    const found = findTableAndCellInEditor(editor, sel.anchor.path, root);
+    if (!found) return false;
     const sameCell =
-      focusPath.length >= cellPath.length &&
-      cellPath.every((seg, idx) => focusPath[idx] === seg);
-
+      sel.focus.path.length >= found.cellPath.length &&
+      found.cellPath.every((seg, idx) => sel.focus.path[idx] === seg);
     if (sameCell) {
-      const cellStart = pointsStart(editor, cellPath, root);
-      const cellEnd = pointsEnd(editor, cellPath, root);
-      if (cellStart && cellEnd) {
-        const isFullCell =
-          (pointEquals(sel.anchor, cellStart) &&
-            pointEquals(sel.focus, cellEnd)) ||
-          (pointEquals(sel.anchor, cellEnd) &&
-            pointEquals(sel.focus, cellStart));
-        if (!isFullCell) {
-          editor.tx((tx) => {
-            tx.setSelection({
-              anchor: cellStart,
-              focus: cellEnd,
-              kind: 'text',
-              ...(root ? { root } : {}),
-            });
-          });
-          return true;
-        }
+      const start = pointsStart(editor, found.cellPath, root);
+      const end = pointsEnd(editor, found.cellPath, root);
+      if (
+        start &&
+        end &&
+        !(
+          (pointEquals(sel.anchor, start) && pointEquals(sel.focus, end)) ||
+          (pointEquals(sel.anchor, end) && pointEquals(sel.focus, start))
+        )
+      ) {
+        editor.tx((tx) =>
+          tx.setSelection({
+            anchor: start,
+            focus: end,
+            kind: 'text',
+            ...(root ? { root } : {}),
+          })
+        );
+        return true;
       }
     }
-
-    return selectTableCells(editor, tableNode as TableElement, tablePath, root);
+    return selectTableCells(editor, found.table, found.tablePath, root);
   }
 
   const tableSel = readActiveTableSelection(editor);
@@ -128,10 +97,10 @@ export function selectAllInTable(editor: Editor): boolean {
   if (tableSel.cells.length < TableMap.get(table).cellCount) {
     return selectTableCells(editor, table, path, root);
   }
-  for (let depth = path.length - 1; depth > 0; depth--) {
+  for (let depth = path.length - 1; depth > 0; depth -= 1) {
     const parent = path.slice(0, depth);
     const node = nodeGet(editor, parent, root);
-    if (node && isElementNode(node) && node.type === 'table') {
+    if (isElementNode(node) && node.type === 'table') {
       return selectTableCells(editor, node as TableElement, parent, root);
     }
   }
@@ -139,23 +108,20 @@ export function selectAllInTable(editor: Editor): boolean {
   const focus = pointsEnd(editor, [], root);
   if (!anchor || !focus) return false;
   if (!editor.state.readOnly) {
-    editor.update((tx) => {
+    editor.update((tx) =>
       selectionSet(tx, {
         anchor,
         focus,
         kind: 'text',
         ...(root ? { root } : {}),
-      });
-    });
+      })
+    );
   }
   return true;
 }
 
-export function isImeProcessKey(event: object) {
-  return (
-    Reflect.get(event, 'keyCode') === 229 || Reflect.get(event, 'which') === 229
-  );
-}
+export const isImeProcessKey = (event: object) =>
+  Reflect.get(event, 'keyCode') === 229 || Reflect.get(event, 'which') === 229;
 
 export function navigateTable(
   editor: Editor,
@@ -164,7 +130,7 @@ export function navigateTable(
 ) {
   const selection = selectionGet(editor);
   const view = readActiveTableSelection(editor);
-  if (!selection || !view || !view.cells.length) return undefined;
+  if (!selection || !view?.cells.length) return undefined;
   const [table, path] = view.table;
   const { root, cells } = view;
   if (
@@ -173,43 +139,35 @@ export function navigateTable(
   ) {
     return undefined;
   }
-  const anchor =
-    cells.find(([node]) => nodeKey(editor, node, root) === view.anchor)?.[1] ??
-    cells[0][1];
-  const focus =
-    cells.find(([node]) => nodeKey(editor, node, root) === view.focus)?.[1] ??
-    cells.at(-1)?.[1] ??
-    anchor;
+  const pair = resolveSelectionAnchorFocusPaths(editor, view);
+  if (!pair) return undefined;
+  const [anchor, focus] = pair;
   const pick = selection.kind === 'grid' || selection.kind === 'node';
+
   const move = (target: Path, end = false) => {
-    const point = end
+    const pt = end
       ? pointsEnd(editor, target, root)
       : pointsStart(editor, target, root);
-    if (!point) return false;
+    if (!pt) return false;
     editor.tx(
       (tx) =>
         tx.setSelection({
-          anchor: point,
-          focus: point,
+          anchor: pt,
+          focus: pt,
           kind: 'text',
           ...(root ? { root } : {}),
         }),
       { save: false }
     );
     const editable = getEditableElement(editor, root);
-    const domSelection = editable?.ownerDocument.defaultView?.getSelection();
-    if (
-      domSelection?.anchorNode &&
-      editable?.contains(domSelection.anchorNode)
-    ) {
-      const range = resolveDOMRange(editor, {
-        anchor: point,
-        focus: point,
-      });
-      if (range) writeDOMSelectionRange(domSelection, range);
+    const domSel = editable?.ownerDocument.defaultView?.getSelection();
+    if (domSel?.anchorNode && editable?.contains(domSel.anchorNode)) {
+      const range = resolveDOMRange(editor, { anchor: pt, focus: pt });
+      if (range) writeDOMSelectionRange(domSel, range);
     }
     return true;
   };
+
   if (isImeProcessKey(event)) {
     if (pick || cells.length > 1) move(focus, true);
     return false;
@@ -240,6 +198,7 @@ export function navigateTable(
     return move(cells.at(-1)?.[1] ?? focus, true);
   }
   if (key !== 'ArrowUp' && key !== 'ArrowDown') return undefined;
+
   const up = key === 'ArrowUp';
   let x: number | undefined;
   if (!pick) {
@@ -255,41 +214,45 @@ export function navigateTable(
     }
     const caret = Array.from(
       resolveDOMRange(editor, selection)?.getClientRects?.() ?? []
-    ).findLast((rect) => rect.height > 0);
+    ).findLast((r) => r.height > 0);
     const block = rangesGet(editor, point.path.slice(0, -1));
     const rects = Array.from<DOMRect>(
       block ? (resolveDOMRange(editor, block)?.getClientRects?.() ?? []) : []
-    ).filter((rect) => rect.height > 0);
+    ).filter((r) => r.height > 0);
     if (caret && rects.length) {
       if (
         up
-          ? caret.top > Math.min(...rects.map((rect) => rect.top)) + 1
-          : caret.bottom < Math.max(...rects.map((rect) => rect.bottom)) - 1
+          ? caret.top > Math.min(...rects.map((r) => r.top)) + 1
+          : caret.bottom < Math.max(...rects.map((r) => r.bottom)) - 1
       ) {
         return undefined;
       }
-    } else if (!pointEquals(point, edge)) return undefined;
+    } else if (!pointEquals(point, edge)) {
+      return undefined;
+    }
     x = caret?.left;
   }
+
   const cell = tableCell(editor, anchor);
   if (!cell) return undefined;
-  const targetRow = cell.row + (up ? -1 : cell.rowSpan);
-  const entries = getRowEntriesFromMap(table, path, targetRow);
+  const entries = getRowEntriesFromMap(
+    table,
+    path,
+    cell.row + (up ? -1 : cell.rowSpan)
+  );
   if (!entries.length) {
     const index = (path.at(-1) ?? 0) + (up ? -1 : 1);
     const outside = [...path.slice(0, -1), index];
-    if (index >= 0 && nodeGet(editor, outside, root)) {
-      return move(outside, up);
-    }
+    if (index >= 0 && nodeGet(editor, outside, root)) return move(outside, up);
     return pick && move(anchor, !up);
   }
   const hit =
     cell.colSpan > 1 && x !== undefined
-      ? entries.find((entry) => {
-          const node = nodeGet(editor, entry.path, root);
+      ? entries.find((e) => {
+          const node = nodeGet(editor, e.path, root);
           const rect =
             node && resolveDOMNode(editor, node)?.getBoundingClientRect();
-          return rect && x !== undefined && rect.left <= x && rect.right >= x;
+          return rect && rect.left <= x && rect.right >= x;
         })
       : null;
   const target =
@@ -306,16 +269,13 @@ export function writeSelectedCells({
   event: ClipboardEvent;
 }) {
   if (event.defaultPrevented || !event.clipboardData) return undefined;
-  const selection = selectionGet(editor);
-  if (selection?.kind !== 'grid' && selection?.kind !== 'node') {
-    return undefined;
-  }
+  const sel = selectionGet(editor);
+  if (sel?.kind !== 'grid' && sel?.kind !== 'node') return undefined;
   const view = readActiveTableSelection(editor);
   if (
-    !view ||
-    !view.cells.length ||
-    (selection.kind === 'node' &&
-      selection.paths.some((p) => p.length !== view.table[1].length + 2))
+    !view?.cells.length ||
+    (sel.kind === 'node' &&
+      sel.paths.some((p) => p.length !== view.table[1].length + 2))
   ) {
     return undefined;
   }
@@ -327,32 +287,9 @@ export function writeSelectedCells({
   ) {
     return true;
   }
-  const { minRow, maxRow, minCol, maxCol } = view.bounds;
-  const map = TableMap.get(view.table[0]);
-  const allCells = view.table[0].children.flatMap((row) =>
-    isElementNode(row) ? row.children : []
-  );
-  const lines: string[] = [];
-  for (let r = minRow; r <= maxRow; r++) {
-    const fields: string[] = [];
-    for (let c = minCol; c <= maxCol; c++) {
-      const ordinal = map.ordinalAt(r, c);
-      const cell =
-        ordinal >= 0 &&
-        map.cellRows[ordinal] === r &&
-        map.cellCols[ordinal] === c
-          ? allCells[ordinal]
-          : null;
-      const text =
-        cell && isElementNode(cell) ? getPlainText(cell.children) : '';
-      fields.push(
-        /^"|[\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
-      );
-    }
-    lines.push(fields.join('\t'));
-  }
+  const tsv = tableSerialize(editor, { at: sel, format: 'tsv' }) ?? '';
   writeClipboardSelection(editor, event.clipboardData);
-  event.clipboardData.setData('text/plain', `${lines.join('\n')}\n`);
+  event.clipboardData.setData('text/plain', tsv);
   if (cut) tableClearCells(editor);
   return true;
 }

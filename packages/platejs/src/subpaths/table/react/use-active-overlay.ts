@@ -6,20 +6,20 @@ import {
   useState,
 } from 'react';
 
-import type { Editor, NodeKey } from '../../../core';
 import {
-  getEditableElement,
+  type Editor,
   getEditorRootElement,
   hasPlugin,
+  type NodeKey,
   nodeKey,
   nodesGet,
   pointsStart,
+  rangeIsCollapsed,
   selectionGet,
 } from '../../../core';
 import {
   resolveTableConfig,
   type TableElement,
-  tableColumnWidths,
   tableSelection,
 } from '../../../features/table';
 import {
@@ -28,7 +28,9 @@ import {
   useOptionalEditor,
 } from '../../../react/primitives';
 import {
+  findTableHostFromEl,
   findTablePathByKeyOrElement,
+  getEditorEditable,
   getLogicalFirstRowColumnCount,
   readAuthoredViewState,
   resolveDisplayTableColumnWidths,
@@ -42,7 +44,7 @@ import {
   notifyAllPassiveTableDomMounts,
   subscribeAnyPassiveTableDomMount,
   subscribePassiveTableRemount,
-  syncPassiveTableColumnWidths,
+  syncPassiveTableWidthsIfNeeded,
   usePassiveTableDom,
 } from './passive-table';
 import type {
@@ -60,47 +62,42 @@ type HoveredTableSnapshot = Readonly<{
 }>;
 
 function selectActiveTableOverlaySummary(ed: Editor) {
-  const nextAuthoredPreview = readAuthoredViewState(ed).authoredPreview;
-
-  let nextDefaultWidth: number | null = null;
+  const { authoredPreview } = readAuthoredViewState(ed);
+  let defaultTableWidth: number | null = null;
   try {
     const raw = hasPlugin(ed, 'table')
       ? resolveTableConfig(ed).defaultTableWidth
       : undefined;
-    nextDefaultWidth = typeof raw === 'number' ? raw : null;
+    defaultTableWidth = typeof raw === 'number' ? raw : null;
   } catch {
-    nextDefaultWidth = null;
+    // TablePlugin may be absent when overlay mounts.
   }
 
   const loc = resolveTableLocation(ed);
-  if (!loc || !loc.tableKey) {
+  if (!loc?.tableKey) {
     return {
-      authoredPreview: nextAuthoredPreview,
-      defaultTableWidth: nextDefaultWidth,
+      authoredPreview,
+      defaultTableWidth,
       selectedCellCount: 0,
       selectedTableKey: null as NodeKey | null,
     };
   }
-
-  let cellCount = 1;
+  let selectedCellCount = 1;
   const sel = selectionGet(ed);
   if (sel && 'paths' in sel && Array.isArray(sel.paths)) {
-    cellCount = sel.paths.length;
-  } else {
+    selectedCellCount = sel.paths.length;
+  } else if (!(sel?.kind === 'text' && rangeIsCollapsed(sel))) {
     try {
       const tableSel = tableSelection(ed);
-      if (tableSel?.cells && tableSel.cells.length > 0) {
-        cellCount = tableSel.cells.length;
-      }
+      if (tableSel?.cells.length) selectedCellCount = tableSel.cells.length;
     } catch {
-      // Keep default count of 1.
+      // Fallback to single-cell count when selection is detached.
     }
   }
-
   return {
-    authoredPreview: nextAuthoredPreview,
-    defaultTableWidth: nextDefaultWidth,
-    selectedCellCount: cellCount,
+    authoredPreview,
+    defaultTableWidth,
+    selectedCellCount,
     selectedTableKey: loc.tableKey,
   };
 }
@@ -114,13 +111,10 @@ function useSyncPassiveTables(
   useLayoutEffect(() => {
     if (!editor) return undefined;
     const root =
-      editableRoot ??
-      getEditorRootElement(editor) ??
-      getEditableElement(editor) ??
-      null;
+      editableRoot ?? getEditorRootElement(editor) ?? getEditorEditable(editor);
     if (!root) return undefined;
 
-    const syncedTableState = new WeakMap<
+    const synced = new WeakMap<
       HTMLTableElement,
       Readonly<{
         authoredPreview: boolean;
@@ -134,126 +128,77 @@ function useSyncPassiveTables(
     >();
 
     const syncTables = (force = false) => {
-      const liveTables = root.getElementsByTagName('table');
-      if (liveTables.length === 0) return;
-
-      const hasTablePlugin = hasPlugin(editor, 'table');
-
-      for (const tableEl of liveTables) {
+      for (const tableEl of root.getElementsByTagName('table')) {
         if (tableEl.getAttribute('data-table-passive') !== 'true') continue;
-        const wrapperEl = tableEl.closest<HTMLDivElement>(
-          '[data-table-wrapper="true"]'
-        );
-        const hostEl =
-          wrapperEl?.closest<HTMLElement>('[data-editor-node-key]') ??
-          wrapperEl?.closest<HTMLElement>('[data-widget-key]');
-        const tableNodeKey = (hostEl?.getAttribute('data-editor-node-key') ??
-          hostEl?.getAttribute('data-widget-key')) as NodeKey | null;
-        if (!wrapperEl || !tableNodeKey) continue;
-
-        const element = findTablePathByKeyOrElement(editor, tableNodeKey)?.[0];
-        if (!element) continue;
+        const host = findTableHostFromEl(tableEl);
+        const element = host
+          ? findTablePathByKeyOrElement(editor, host.rawKey)?.[0]
+          : null;
+        if (!host || !element) continue;
 
         const displayWidths = resolveDisplayTableColumnWidths(element, editor);
-        const prevSynced = syncedTableState.get(tableEl);
+        const prev = synced.get(tableEl);
         if (
           !force &&
-          prevSynced &&
-          prevSynced.element === element &&
-          prevSynced.authoredPreview === authoredPreview &&
-          prevSynced.defaultTableWidth === defaultTableWidth &&
-          prevSynced.wrapperEl === wrapperEl
+          prev?.element === element &&
+          prev.authoredPreview === authoredPreview &&
+          prev.defaultTableWidth === defaultTableWidth &&
+          prev.wrapperEl === host.wrapperEl
         ) {
           continue;
         }
-
         const colCount = getLogicalFirstRowColumnCount(element);
-        if (
-          !force &&
-          prevSynced &&
-          sameWidthArrays(prevSynced.columnWidths, displayWidths) &&
-          prevSynced.authoredPreview === authoredPreview &&
-          prevSynced.colCount === colCount &&
-          prevSynced.layout === element.layout &&
-          prevSynced.defaultTableWidth === defaultTableWidth &&
-          prevSynced.wrapperEl === wrapperEl
-        ) {
-          syncedTableState.set(tableEl, { ...prevSynced, element });
-          continue;
-        }
-
-        const hasStoredWidths = Boolean(
-          displayWidths?.some((width) => typeof width === 'number' && width > 0)
-        );
-        const hasExistingColgroup = Boolean(
-          tableEl.querySelector(
-            ':scope > colgroup[data-table-passive-colgroup="true"]'
-          )
-        );
-        if (
-          !hasStoredWidths &&
-          defaultTableWidth === null &&
-          !hasExistingColgroup &&
-          !element.layout
-        ) {
-          syncedTableState.set(tableEl, {
-            authoredPreview,
-            colCount,
-            columnWidths: displayWidths,
-            defaultTableWidth,
-            element,
-            layout: element.layout,
-            wrapperEl,
-          });
-          continue;
-        }
-
-        const resolvedWidths =
-          displayWidths && displayWidths.length > 0
-            ? displayWidths
-            : hasTablePlugin
-              ? tableColumnWidths(editor, element)
-              : [];
-        syncPassiveTableColumnWidths(
-          tableEl,
-          wrapperEl,
-          element,
-          resolvedWidths,
-          defaultTableWidth,
-          undefined,
-          editor
-        );
-        syncedTableState.set(tableEl, {
+        const nextState = {
           authoredPreview,
           colCount,
           columnWidths: displayWidths,
           defaultTableWidth,
           element,
           layout: element.layout,
-          wrapperEl,
-        });
+          wrapperEl: host.wrapperEl,
+        };
+        if (
+          !force &&
+          prev &&
+          sameWidthArrays(prev.columnWidths, displayWidths) &&
+          prev.authoredPreview === authoredPreview &&
+          prev.colCount === colCount &&
+          prev.layout === element.layout &&
+          prev.defaultTableWidth === defaultTableWidth &&
+          prev.wrapperEl === host.wrapperEl
+        ) {
+          synced.set(tableEl, nextState);
+          continue;
+        }
+        syncPassiveTableWidthsIfNeeded(
+          editor,
+          tableEl,
+          host.wrapperEl,
+          element,
+          defaultTableWidth,
+          displayWidths
+        );
+        synced.set(tableEl, nextState);
       }
     };
 
     syncTables();
     const stopCommit = editor.subscribeCommit(({ changed }) => {
       if (
-        !changed.has('document') ||
-        (!changed.has('structure') && !changed.has('properties'))
+        changed.has('document') &&
+        (changed.has('structure') || changed.has('properties'))
       ) {
-        return;
+        syncTables();
       }
-      syncTables();
     });
-    const stopRemount = subscribePassiveTableRemount(editor, (force) => {
-      syncTables(force);
-    });
+    const stopRemount = subscribePassiveTableRemount(editor, (force) =>
+      syncTables(force)
+    );
     const onPagedRemount = () => {
       syncTables(true);
       notifyAllPassiveTableDomMounts(editor);
     };
     root.addEventListener('editor-dom-freeze-change', onPagedRemount);
-
     return () => {
       stopCommit();
       stopRemount();
@@ -265,26 +210,21 @@ function useSyncPassiveTables(
 function useHoveredTableTracker(
   editor: Editor | null,
   editableRoot: HTMLElement | null
-): {
-  readonly hovered: HoveredTableSnapshot | null;
-  readonly resetBusy: () => void;
-  readonly setBusy: (busy: boolean) => void;
-} {
+) {
   const [hovered, setHovered] = useState<HoveredTableSnapshot | null>(null);
-  const hoverClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
   const clearWhenIdleRef = useRef(false);
   const hoveredRef = useRef(hovered);
-
   useIsomorphicLayoutEffect(() => {
     hoveredRef.current = hovered;
   }, [hovered]);
 
   const cancelHoverClear = useCallback(() => {
     clearWhenIdleRef.current = false;
-    if (hoverClearTimerRef.current !== null) {
-      clearTimeout(hoverClearTimerRef.current);
-      hoverClearTimerRef.current = null;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
   }, []);
 
@@ -293,14 +233,11 @@ function useHoveredTableTracker(
       clearWhenIdleRef.current = true;
       return;
     }
-    if (hoverClearTimerRef.current !== null) return;
-    hoverClearTimerRef.current = setTimeout(() => {
-      hoverClearTimerRef.current = null;
-      if (busyRef.current) {
-        clearWhenIdleRef.current = true;
-        return;
-      }
-      setHovered((prev) => (prev === null ? prev : null));
+    if (timerRef.current !== null) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      if (busyRef.current) clearWhenIdleRef.current = true;
+      else setHovered((prev) => (prev === null ? prev : null));
     }, 200);
   }, []);
 
@@ -322,31 +259,19 @@ function useHoveredTableTracker(
   useEffect(() => {
     if (!editor) return undefined;
     const root =
-      editableRoot ??
-      getEditorRootElement(editor) ??
-      getEditableElement(editor) ??
-      null;
+      editableRoot ?? getEditorRootElement(editor) ?? getEditorEditable(editor);
     if (!root) return undefined;
 
-    const activateHoveredTable = (
+    const activate = (
       tableEl: HTMLTableElement,
       target: Element,
       initialPointer: TableOverlayInitialPointer
     ) => {
-      const wrapperEl = tableEl.closest<HTMLDivElement>(
-        '[data-table-wrapper="true"]'
-      );
-      const hostEl =
-        wrapperEl?.closest<HTMLElement>('[data-editor-node-key]') ??
-        wrapperEl?.closest<HTMLElement>('[data-widget-key]');
-      const rawKey =
-        hostEl?.getAttribute('data-editor-node-key') ??
-        hostEl?.getAttribute('data-widget-key');
-      if (!wrapperEl || !rawKey) return;
-      const resolvedEntry = findTablePathByKeyOrElement(editor, rawKey);
+      const host = findTableHostFromEl(tableEl);
+      if (!host) return;
+      const entry = findTablePathByKeyOrElement(editor, host.rawKey);
       const tableNodeKey =
-        (resolvedEntry ? nodeKey(editor, resolvedEntry[1]) : null) ?? rawKey;
-
+        (entry ? nodeKey(editor, entry[1]) : null) ?? host.rawKey;
       cancelHoverClear();
       const rowEl = target.closest<HTMLTableRowElement>(
         'tr[data-editor-node-key], tr[data-node-key]'
@@ -359,7 +284,7 @@ function useHoveredTableTracker(
       setHovered((prev) =>
         prev?.tableNodeKey === tableNodeKey &&
         prev.tableEl === tableEl &&
-        prev.wrapperEl === wrapperEl &&
+        prev.wrapperEl === host.wrapperEl &&
         prev.initialHoveredRowKey === initialHoveredRowKey
           ? prev
           : {
@@ -367,7 +292,7 @@ function useHoveredTableTracker(
               initialPointer,
               tableEl,
               tableNodeKey,
-              wrapperEl,
+              wrapperEl: host.wrapperEl,
             }
       );
     };
@@ -375,26 +300,21 @@ function useHoveredTableTracker(
     const handlePointerOver = (event: PointerEvent) => {
       const { target } = event;
       if (!(target instanceof Element)) return;
+      const wrapper = target.closest<HTMLDivElement>(
+        '[data-table-wrapper="true"]'
+      );
       const tableEl =
         target.closest<HTMLTableElement>('table[data-table-passive="true"]') ??
-        target
-          .closest<HTMLDivElement>('[data-table-wrapper="true"]')
-          ?.querySelector<HTMLTableElement>(
-            ':scope > table[data-table-passive="true"]'
-          ) ??
-        target
-          .closest<HTMLDivElement>('[data-table-wrapper="true"]')
-          ?.querySelector<HTMLTableElement>(':scope > table') ??
+        wrapper?.querySelector<HTMLTableElement>(
+          ':scope > table[data-table-passive="true"]'
+        ) ??
+        wrapper?.querySelector<HTMLTableElement>(':scope > table') ??
         null;
-
       if (!tableEl || !root.contains(tableEl)) {
-        if (event.buttons === 0 && hoveredRef.current !== null) {
-          scheduleHoverClear();
-        }
+        if (event.buttons === 0 && hoveredRef.current) scheduleHoverClear();
         return;
       }
-
-      activateHoveredTable(tableEl, target, {
+      activate(tableEl, target, {
         buttons: event.buttons,
         clientX: event.clientX,
         clientY: event.clientY,
@@ -408,8 +328,7 @@ function useHoveredTableTracker(
       if (!(target instanceof Element)) return;
       const cur = hoveredRef.current;
       if (
-        cur &&
-        cur.tableEl.isConnected &&
+        cur?.tableEl.isConnected &&
         cur.wrapperEl.isConnected &&
         (cur.tableEl.contains(target) || cur.wrapperEl.contains(target))
       ) {
@@ -440,9 +359,13 @@ function useHoveredTableTracker(
         }
         return;
       }
-      if (event.button !== 0 || event.ctrlKey) return;
-      if (!target.closest('table[data-table-passive="true"]')) return;
-
+      if (
+        event.button !== 0 ||
+        event.ctrlKey ||
+        !target.closest('table[data-table-passive="true"]')
+      ) {
+        return;
+      }
       const sel = selectionGet(editor);
       if (
         sel &&
@@ -450,27 +373,26 @@ function useHoveredTableTracker(
         Array.isArray(sel.paths) &&
         sel.paths.length > 1
       ) {
-        const cellEl = target.closest<HTMLTableCellElement>(
-          'td[data-editor-node-key], th[data-editor-node-key]'
-        );
-        const cellKey = cellEl?.getAttribute(
-          'data-editor-node-key'
-        ) as NodeKey | null;
+        const cellKey = target
+          .closest<HTMLTableCellElement>(
+            'td[data-editor-node-key], th[data-editor-node-key]'
+          )
+          ?.getAttribute('data-editor-node-key') as NodeKey | null;
         const cellPath =
           (cellKey ? nodesGet(editor, cellKey)?.[1] : undefined) ??
           sel.paths[0];
-        const point = cellPath ? pointsStart(editor, cellPath) : null;
-        if (point) {
-          editor.tx((tx) => {
-            tx.setSelection({ anchor: point, focus: point, kind: 'text' });
-          });
+        const pt = cellPath ? pointsStart(editor, cellPath) : null;
+        if (pt) {
+          editor.tx((tx) =>
+            tx.setSelection({ anchor: pt, focus: pt, kind: 'text' })
+          );
         }
       }
     };
 
     const seedHoveredTable = () => {
       try {
-        const seededTable =
+        const seeded =
           root.querySelector<HTMLTableElement>(
             'table[data-table-passive="true"]:hover'
           ) ??
@@ -480,38 +402,35 @@ function useHoveredTableTracker(
               ':scope > table[data-table-passive="true"]'
             ) ??
           null;
-        if (seededTable && root.contains(seededTable)) {
-          const seededRow = seededTable.querySelector<HTMLTableRowElement>(
-            'tr[data-editor-node-key]:hover, tr[data-node-key]:hover'
-          );
-          const seededTarget = seededRow ?? seededTable;
-          const seededRect = seededTarget.getBoundingClientRect();
-          activateHoveredTable(seededTable, seededTarget, {
+        if (seeded && root.contains(seeded)) {
+          const target =
+            seeded.querySelector<HTMLTableRowElement>(
+              'tr[data-editor-node-key]:hover, tr[data-node-key]:hover'
+            ) ?? seeded;
+          const r = target.getBoundingClientRect();
+          activate(seeded, target, {
             buttons: 0,
-            clientX: seededRect.left + seededRect.width / 2,
-            clientY: seededRect.top + seededRect.height / 2,
+            clientX: r.left + r.width / 2,
+            clientY: r.top + r.height / 2,
             pointerType: 'mouse',
-            target: seededTarget,
+            target,
           });
         }
       } catch {
-        // Ignore environments without :hover selector support.
+        // Environments like jsdom may reject :hover selector queries.
       }
     };
 
     seedHoveredTable();
-    const stopRemount = subscribePassiveTableRemount(editor, () => {
-      seedHoveredTable();
-    });
-    const stopDomMount = subscribeAnyPassiveTableDomMount(editor, () => {
-      seedHoveredTable();
-    });
-
+    const stopRemount = subscribePassiveTableRemount(editor, seedHoveredTable);
+    const stopDomMount = subscribeAnyPassiveTableDomMount(
+      editor,
+      seedHoveredTable
+    );
     root.addEventListener('pointerover', handlePointerOver, { passive: true });
     root.addEventListener('pointermove', handlePointerMove, { passive: true });
     root.addEventListener('pointerleave', handlePointerLeave);
     root.addEventListener('mousedown', handleMouseDown);
-
     return () => {
       cancelHoverClear();
       stopRemount();
@@ -530,7 +449,6 @@ function useHoveredTableTracker(
 export function useTableActiveOverlay(): TableActiveOverlayState {
   const editor = useOptionalEditor();
   const editableRoot = useEditorEditableElement();
-
   const {
     authoredPreview,
     defaultTableWidth,
@@ -538,18 +456,17 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
     selectedTableKey,
   } = useEditorSelector(selectActiveTableOverlaySummary, {
     dependsOn: ['selection', 'structure', 'authored', 'configuration'],
-    equalityFn: (left, right) =>
-      left.authoredPreview === right.authoredPreview &&
-      left.defaultTableWidth === right.defaultTableWidth &&
-      left.selectedCellCount === right.selectedCellCount &&
-      left.selectedTableKey === right.selectedTableKey,
+    equalityFn: (a, b) =>
+      a.authoredPreview === b.authoredPreview &&
+      a.defaultTableWidth === b.defaultTableWidth &&
+      a.selectedCellCount === b.selectedCellCount &&
+      a.selectedTableKey === b.selectedTableKey,
   });
 
   const { hovered, resetBusy, setBusy } = useHoveredTableTracker(
     editor,
     editableRoot
   );
-
   const selectedLive = usePassiveTableDom(
     editor,
     selectedTableKey,
@@ -560,7 +477,6 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
     hovered?.tableNodeKey ?? null,
     editableRoot
   );
-
   useSyncPassiveTables(
     editor,
     editableRoot,
@@ -570,31 +486,22 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
 
   const resolvedHoveredDom =
     hoveredDom ??
-    (hovered && hovered.tableEl.isConnected && hovered.wrapperEl.isConnected
+    (hovered?.tableEl.isConnected && hovered.wrapperEl.isConnected
       ? {
           tableEl: hovered.tableEl,
           tableNodeKey: hovered.tableNodeKey,
           wrapperEl: hovered.wrapperEl,
         }
       : null);
-
   const activeDom =
     hovered && resolvedHoveredDom
       ? {
           initialHoveredRowKey: hovered.initialHoveredRowKey,
           initialPointer: hovered.initialPointer,
-          tableEl: resolvedHoveredDom.tableEl,
-          tableNodeKey: resolvedHoveredDom.tableNodeKey,
-          wrapperEl: resolvedHoveredDom.wrapperEl,
+          ...resolvedHoveredDom,
         }
       : selectedLive
-        ? {
-            initialHoveredRowKey: null,
-            initialPointer: null,
-            tableEl: selectedLive.tableEl,
-            tableNodeKey: selectedLive.tableNodeKey,
-            wrapperEl: selectedLive.wrapperEl,
-          }
+        ? { initialHoveredRowKey: null, initialPointer: null, ...selectedLive }
         : null;
 
   const activeTableKey = activeDom?.tableNodeKey ?? null;
@@ -603,40 +510,33 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
     'properties',
     'replace',
   ]);
+  void tableDocVersion;
   const nextActiveElement =
     editor && activeTableKey
       ? (findTablePathByKeyOrElement(editor, activeTableKey)?.[0] ?? null)
       : null;
-  void tableDocVersion;
   const [stableActiveElement, setStableActiveElement] =
     useState<TableElement | null>(nextActiveElement);
   const sameActive = sameTableSummary(stableActiveElement, nextActiveElement);
-  if (!sameActive) {
-    setStableActiveElement(nextActiveElement);
-  }
+  if (!sameActive) setStableActiveElement(nextActiveElement);
   const activeElement = sameActive ? stableActiveElement : nextActiveElement;
-
   const active: TableOverlayTarget | null =
     activeDom && activeElement
       ? { ...activeDom, element: activeElement }
       : null;
 
-  useEffect(() => {
-    resetBusy();
-  }, [activeTableKey, resetBusy]);
-
-  const separateSelectedToolbar =
-    selectedLive &&
-    String(active?.tableNodeKey ?? '') !== String(selectedLive.tableNodeKey)
-      ? selectedLive
-      : null;
+  useEffect(() => resetBusy(), [activeTableKey, resetBusy]);
 
   return {
     active,
     authoredPreview,
     selectedCellCount,
     selectedTableKey,
-    separateSelectedToolbar,
+    separateSelectedToolbar:
+      selectedLive &&
+      String(active?.tableNodeKey ?? '') !== String(selectedLive.tableNodeKey)
+        ? selectedLive
+        : null,
     setBusy,
   };
 }
