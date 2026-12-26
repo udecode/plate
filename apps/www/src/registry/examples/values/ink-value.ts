@@ -72,13 +72,13 @@ export const INITIAL_INK_DEMO_STATE: SavedInkDemoState = {
   comments: { anchors: {}, threads: [] },
   document: [
     {
-      ...para('Afternoon light on Piazza Lazzarini'),
+      ...para('Afternoon light on Via Teatro Ristori'),
       level: 2,
       type: 'heading',
     },
-    para('Teatro Rossini, Pesaro · Mei Tanaka · Draft 3'),
+    para('Teatro Ristori, Verona · Mei Tanaka · Draft 3'),
     para(
-      'By four in the afternoon the sun clears the rooftops and lands square on the ochre facade of Teatro Rossini. The side street stays in shadow, so the theater seems to glow from inside, a stage lit before the curtain rises.'
+      'By four in the afternoon the sun clears the rooftops and lands square on the limestone facade of Teatro Ristori. The side street stays in shadow, so the theater seems to glow from inside, a stage lit before the curtain rises.'
     ),
     {
       children: [
@@ -112,7 +112,7 @@ export const INITIAL_INK_DEMO_MESSAGES: UIMessage[] = [
     id: 'ink-demo-msg-user',
     parts: [
       {
-        text: 'Review my redlines on the Teatro Rossini opener.',
+        text: 'Review my redlines on the Teatro Ristori opener.',
         type: 'text',
       },
     ],
@@ -122,7 +122,7 @@ export const INITIAL_INK_DEMO_MESSAGES: UIMessage[] = [
     id: 'ink-demo-msg-assistant',
     parts: [
       {
-        text: 'Swapped "rises" for "lifts" as a pending suggestion in paragraph 1 to sharpen the opener. Click the suggestion in the draft to accept or reject it, or draw more notes and press Send.',
+        text: 'Swapped "rises" for "lifts" as a pending suggestion in paragraph 1 to sharpen the opener. Click Done, then click the suggestion in the draft to accept or reject it, or draw more notes and press Send.',
         type: 'text',
       },
     ],
@@ -600,7 +600,7 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
     brush,
     editor,
     samples: underlineSamples(),
-    text: 'ochre facade of Teatro Rossini',
+    text: 'limestone facade of Teatro Ristori',
   });
 
   addSeededPhraseMark({
@@ -876,6 +876,7 @@ export const useInkDemoReflow = ({
     INK_DEMO_COLUMN.default
   );
   const columnWidthRef = React.useRef(columnWidth);
+  const manualWidthRef = React.useRef(false);
   const [resizing, setResizing] = React.useState(false);
   const reducedMotion = React.useSyncExternalStore(
     subscribeReducedMotion,
@@ -921,10 +922,23 @@ export const useInkDemoReflow = ({
   }, [autoReflow, frameRef, inView, playing, seeded]);
 
   const pause = React.useCallback(() => setAutoReflow('idle'), []);
-  const toggle = React.useCallback(
-    () => setAutoReflow((value) => (value === 'idle' ? 'play' : 'idle')),
-    []
-  );
+  const restore = React.useCallback(() => {
+    setAutoReflow('idle');
+    if (!manualWidthRef.current) {
+      setColumnWidth(INK_DEMO_COLUMN.default);
+    }
+  }, []);
+  const toggle = React.useCallback(() => {
+    setAutoReflow((value) => {
+      if (value === 'idle') {
+        manualWidthRef.current = false;
+
+        return 'play';
+      }
+
+      return 'idle';
+    });
+  }, []);
   const markSeeded = React.useCallback(() => setSeeded(true), []);
 
   const handleProps = {
@@ -941,10 +955,12 @@ export const useInkDemoReflow = ({
 
       if (next === null) return;
       event.preventDefault();
+      manualWidthRef.current = true;
       pause();
       setColumnWidth(next);
     },
     onPointerDown: (event: React.PointerEvent) => {
+      manualWidthRef.current = true;
       pause();
       setResizing(true);
       startInkColumnDrag({
@@ -959,7 +975,15 @@ export const useInkDemoReflow = ({
     tabIndex: 0,
   };
 
-  return { columnWidth, handleProps, markSeeded, pause, playing, toggle };
+  return {
+    columnWidth,
+    handleProps,
+    markSeeded,
+    pause,
+    playing,
+    restore,
+    toggle,
+  };
 };
 
 export const useInkDemoChat = <T extends { id: number }>(

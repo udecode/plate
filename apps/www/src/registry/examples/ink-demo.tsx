@@ -125,6 +125,36 @@ function InkDemoHint({ hidden }: { hidden: boolean }) {
   );
 }
 
+function InkDemoResizeHandle({
+  handleProps,
+}: {
+  handleProps: ReturnType<typeof useInkDemoReflow>['handleProps'];
+}) {
+  const marking = useViewStore(InkPlugin, (s) => s.tool !== null);
+
+  return (
+    <div
+      {...handleProps}
+      className={
+        marking
+          ? 'group/handle absolute top-0 right-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] bottom-24 z-20 flex w-6 translate-x-1/2 cursor-ew-resize touch-none items-center justify-center data-[state=resizing]:select-none max-[539px]:hidden'
+          : 'group/handle absolute inset-y-0 right-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] z-20 flex w-6 translate-x-1/2 cursor-ew-resize touch-none items-center justify-center data-[state=resizing]:select-none max-[539px]:hidden'
+      }
+    >
+      <span
+        aria-hidden="true"
+        className={
+          marking
+            ? 'pointer-events-none absolute top-[calc(50%+3rem)] flex h-7 w-2.5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background/95 shadow-xs transition-colors group-hover/handle:border-foreground/40 group-data-[state=resizing]/handle:border-foreground/50'
+            : 'pointer-events-none absolute top-1/2 flex h-7 w-2.5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background/95 shadow-xs transition-colors group-hover/handle:border-foreground/40 group-data-[state=resizing]/handle:border-foreground/50'
+        }
+      >
+        <span className="h-3 w-0.5 rounded-full bg-muted-foreground/60" />
+      </span>
+    </div>
+  );
+}
+
 export default function InkDemo() {
   const [resetKey, setResetKey] = React.useState(0);
   const saved = useSavedInkDemo();
@@ -167,7 +197,7 @@ function InkDemoEditor({
     rootRef,
     seededInitially: !isDefaultDraft,
   });
-  const chat = useInkDemoChat<AgentChatInkRequest>(reflow.pause);
+  const chat = useInkDemoChat<AgentChatInkRequest>(reflow.restore);
 
   const reflowLabel = reflow.playing ? 'Pause auto-reflow' : 'Play auto-reflow';
   const chatLabel = chat.open ? 'Close agent chat' : 'Open agent chat';
@@ -244,6 +274,7 @@ function InkDemoEditor({
                 className="gap-1.5 px-2 text-xs font-medium"
                 data-slot="agent-chat-toggle"
                 onClick={chat.toggle}
+                pressed={chat.open}
                 tooltip={chatLabel}
               >
                 <PanelRightIcon />
@@ -272,33 +303,26 @@ function InkDemoEditor({
             }
           >
             <EditorFrame
-              className="min-h-0 min-w-0 flex-1 max-[539px]:[&_[data-discussion-block-trigger]]:ms-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:gap-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:px-0.5! min-[540px]:[&_[data-discussion-block-trigger]]:translate-x-4 [&_[data-slot=discussion-block]]:flex [&_[data-slot=discussion-block]]:flex-row [&_div:has(>[data-discussion-block-trigger])]:relative [&_div:has(>[data-discussion-block-trigger])]:mb-0 [&_div:has(>[data-discussion-block-trigger])]:size-0"
+              className="group/frame min-h-0 min-w-0 flex-1 max-[539px]:[&_[data-discussion-block-trigger]]:ms-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:gap-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:px-0.5! min-[540px]:[&_[data-discussion-block-trigger]]:translate-x-4 [&_[data-slot=discussion-block]]:flex [&_[data-slot=discussion-block]]:flex-row [&_div:has(>[data-discussion-block-trigger])]:relative [&_div:has(>[data-discussion-block-trigger])]:mb-0 [&_div:has(>[data-discussion-block-trigger])]:size-0"
               ref={frameRef}
             >
-              <EditorContainer className="bg-background">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] border-s border-dashed border-border/75 max-[539px]:hidden"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] border-s border-dashed border-border/75 transition-colors group-has-[[data-slot=ink-demo-resize-handle]:hover]/frame:border-foreground/45 group-has-[[data-slot=ink-demo-resize-handle][data-state=resizing]]/frame:border-foreground/55 max-[539px]:hidden"
+              />
+              <EditorContainer className="bg-transparent">
                 <Editor
-                  aria-label="Teatro Rossini dispatch draft"
+                  aria-label="Teatro Ristori dispatch draft"
                   className="w-full ps-7 pe-11 pt-14 pb-28 text-[17px] leading-[1.8] min-[540px]:px-[max(4.5rem,calc(50%-var(--ink-col)/2))] [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
                   variant="none"
                 />
               </EditorContainer>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] z-10 border-s border-dashed border-border/75 max-[539px]:hidden"
-              />
-              <div
-                {...reflow.handleProps}
-                className="group/handle absolute inset-y-0 right-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] z-20 flex w-6 translate-x-1/2 cursor-ew-resize touch-none items-center justify-center data-[state=resizing]:select-none max-[539px]:hidden"
-              >
-                <div className="h-full border-s border-dashed border-border/75 transition-colors group-hover/handle:border-foreground/45 group-data-[state=resizing]/handle:border-foreground/55" />
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 flex h-7 w-2.5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background/95 shadow-xs transition-colors group-hover/handle:border-foreground/40 group-data-[state=resizing]/handle:border-foreground/50"
-                >
-                  <span className="h-3 w-0.5 rounded-full bg-muted-foreground/60" />
-                </span>
-              </div>
-              <InkDemoHint hidden={interacted} />
+              <InkDemoResizeHandle handleProps={reflow.handleProps} />
+              <InkDemoHint hidden={interacted || chat.open} />
             </EditorFrame>
             {(chat.open || chat.pending.length > 0) && (
               <AgentChat

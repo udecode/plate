@@ -42,7 +42,7 @@ const SUBFRAME_DIVIDER_COLOR = '#e5e7eb';
 const SUBFRAME_DIVIDER_PX = 1;
 const WIDTH_BUCKET_EPSILON = 2;
 const COPY_STYLE_PROPS =
-  'border-bottom-style border-bottom-width border-left-style border-left-width border-right-style border-right-width border-top-style border-top-width box-sizing direction display font-family font-size font-stretch font-style font-variant font-weight hyphens letter-spacing line-break line-height overflow-wrap padding-bottom padding-left padding-right padding-top tab-size text-align text-indent text-transform text-wrap vertical-align white-space word-break word-spacing'.split(
+  'background-color border-bottom-style border-bottom-width border-left-style border-left-width border-radius border-right-style border-right-width border-top-style border-top-width box-sizing color direction display font-family font-size font-stretch font-style font-variant font-weight hyphens letter-spacing line-break line-height overflow-wrap padding-bottom padding-left padding-right padding-top tab-size text-align text-decoration-color text-indent text-transform text-wrap vertical-align white-space word-break word-spacing'.split(
     ' '
   );
 const MARGIN_STYLE_PROPS = [
@@ -60,14 +60,25 @@ type DrawableMark = Readonly<{
   outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }>;
 
+type AuthoredVisual = Readonly<{
+  bg?: string;
+  color?: string;
+  kind: AuthoredVisualKind;
+  lineColor?: string;
+}>;
+
 type DrawableRun = Readonly<{
-  authoredKind?: AuthoredVisualKind;
+  authored?: AuthoredVisual;
+  bg?: string;
+  borderRadius?: number;
+  color?: string;
   font: string;
   height: number;
   isVoid: boolean;
   left: number;
   letterSpacing: string;
   text: string;
+  textOffsetX?: number;
   top: number;
   width: number;
   wordSpacing: string;
@@ -140,11 +151,25 @@ const voidLiveOf = (
   );
 };
 
-const authoredKindOf = (
+const isTransparentColor = (value: string | undefined | null) => {
+  if (!value) return true;
+  const trimmed = value.trim().toLowerCase();
+
+  return (
+    trimmed === '' ||
+    trimmed === 'transparent' ||
+    trimmed === 'rgba(0, 0, 0, 0)' ||
+    /\/\s*0(?:\.0+)?\s*\)$/.test(trimmed)
+  );
+};
+
+const authoredVisualOf = (
   start: Node | null,
-  stopAt: Element
-): AuthoredVisualKind | undefined => {
-  let found: AuthoredVisualKind | undefined;
+  stopAt: Element,
+  win: Window | null
+): AuthoredVisual | undefined => {
+  let foundEl: Element | null = null;
+  let foundKind: AuthoredVisualKind | undefined;
 
   for (
     let cur: Element | null =
@@ -157,13 +182,56 @@ const authoredKindOf = (
     if (raw) {
       const tokens = raw.split(/\s+/);
 
-      if (tokens.includes('delete')) return 'delete';
-      if (tokens.includes('insert')) found = 'insert';
+      if (tokens.includes('delete')) {
+        foundEl = cur;
+        foundKind = 'delete';
+        break;
+      }
+      if (tokens.includes('insert') && !foundEl) {
+        foundEl = cur;
+        foundKind = 'insert';
+      }
     }
     if (cur === stopAt) break;
   }
 
-  return found;
+  if (!foundKind) return undefined;
+
+  const computed = foundEl ? win?.getComputedStyle(foundEl) : null;
+  const color =
+    computed?.color && !isTransparentColor(computed.color)
+      ? computed.color
+      : undefined;
+  const bg =
+    computed?.backgroundColor && !isTransparentColor(computed.backgroundColor)
+      ? computed.backgroundColor
+      : undefined;
+  const lineColor =
+    computed?.textDecorationColor &&
+    !isTransparentColor(computed.textDecorationColor)
+      ? computed.textDecorationColor
+      : color;
+
+  return {
+    ...(bg ? { bg } : {}),
+    ...(color ? { color } : {}),
+    kind: foundKind,
+    ...(lineColor ? { lineColor } : {}),
+  };
+};
+
+const firstVisibleTextNodeOf = (root: Element): Text | null => {
+  for (const child of root.childNodes) {
+    if (child.nodeType === 3) {
+      if ((child.textContent ?? '').trim().length > 0) return child as Text;
+    } else if (child instanceof Element) {
+      const nested = firstVisibleTextNodeOf(child);
+
+      if (nested) return nested;
+    }
+  }
+
+  return null;
 };
 
 const textStyleOf = (element: Element, view: Window | null) => {
@@ -702,11 +770,18 @@ const capturePassage = (
       text: string,
       isVoid: boolean,
       style: ReturnType<typeof textStyleOf>,
-      authoredKind?: AuthoredVisualKind
+      authored?: AuthoredVisual,
+      extra?: Readonly<{
+        bg?: string;
+        borderRadius?: number;
+        color?: string;
+        textOffsetX?: number;
+      }>
     ) => {
       includeBox(box.left, box.top, box.width, box.height);
       runs.push({
-        ...(authoredKind ? { authoredKind } : {}),
+        ...(authored ? { authored } : {}),
+        ...extra,
         ...box,
         ...style,
         isVoid,
@@ -723,20 +798,69 @@ const capturePassage = (
       if (span.end <= passageStart || span.start >= passageEnd) continue;
       if (span.piece instanceof Element) {
         const visible = (span.piece.textContent ?? '').trim();
+        const textNode = firstVisibleTextNodeOf(span.piece);
+        const labelEl = textNode?.parentElement ?? span.piece;
+        const labelRect = labelEl.getBoundingClientRect();
+        const pillRect =
+          labelRect.width > 0 && labelRect.height > 0
+            ? labelRect
+            : span.piece.getBoundingClientRect();
+        const pillBox = inkBoxIn(pillRect, measureOrigin);
+        const labelComputed = win?.getComputedStyle(labelEl);
+        let textOffsetX = 0;
+
+        if (textNode) {
+          range.selectNodeContents(textNode);
+          const textRect = range.getBoundingClientRect();
+
+          if (textRect.width > 0) {
+            const textBox = inkBoxIn(textRect, measureOrigin);
+
+            textOffsetX = Math.max(
+              0,
+              Math.min(pillBox.width, textBox.left - pillBox.left)
+            );
+          }
+        }
+        if (textOffsetX === 0 && labelComputed) {
+          const padLeft = Number.parseFloat(labelComputed.paddingLeft);
+
+          if (Number.isFinite(padLeft) && padLeft > 0) textOffsetX = padLeft;
+        }
+        const radius = labelComputed
+          ? Number.parseFloat(labelComputed.borderRadius)
+          : Number.NaN;
+        const bg =
+          labelComputed?.backgroundColor &&
+          !isTransparentColor(labelComputed.backgroundColor)
+            ? labelComputed.backgroundColor
+            : undefined;
+        const color =
+          labelComputed?.color && !isTransparentColor(labelComputed.color)
+            ? labelComputed.color
+            : undefined;
 
         voids[span.start] = visible;
         pushRun(
-          inkBoxIn(span.piece.getBoundingClientRect(), measureOrigin),
+          pillBox,
           visible,
           true,
-          textStyleOf(span.piece, win),
-          authoredKindOf(span.piece, measureEl)
+          textStyleOf(labelEl, win),
+          authoredVisualOf(labelEl, measureEl, win),
+          {
+            ...(bg ? { bg } : {}),
+            ...(Number.isFinite(radius) && radius > 0
+              ? { borderRadius: radius }
+              : {}),
+            ...(color ? { color } : {}),
+            ...(textOffsetX > 0 ? { textOffsetX } : {}),
+          }
         );
         continue;
       }
       const { node } = span.piece;
       const style = textStyleOf(node.parentElement ?? measureEl, win);
-      const authoredKind = authoredKindOf(node, measureEl);
+      const authored = authoredVisualOf(node, measureEl, win);
 
       for (const [lineIndex, line] of lines.entries()) {
         const from = Math.max(
@@ -757,7 +881,7 @@ const capturePassage = (
           text,
           false,
           style,
-          authoredKind
+          authored
         );
       }
     }
@@ -1087,14 +1211,34 @@ const drawCapturedPassage = (
       for (const run of frame.runs) {
         const x = run.left - frame.cropLeft;
         const y = run.top - frame.cropTop + yOffset;
-        const colors = run.authoredKind
-          ? INK_AUTHORED_COLORS[run.authoredKind]
+        const fallbackColors = run.authored
+          ? INK_AUTHORED_COLORS[run.authored.kind]
           : null;
-        const textColor = colors?.text ?? INK_TEXT_COLOR;
+        const fillRounded = (
+          bx: number,
+          by: number,
+          bw: number,
+          bh: number,
+          radius: number
+        ) => {
+          if (radius > 0 && typeof onText.ctx.roundRect === 'function') {
+            onText.ctx.beginPath();
+            onText.ctx.roundRect(bx, by, bw, bh, radius);
+            onText.ctx.fill();
+          } else {
+            onText.ctx.fillRect(bx, by, bw, bh);
+          }
+        };
 
         if (run.isVoid) {
-          onText.ctx.fillStyle = colors?.bg ?? INK_VOID_PILL_COLOR;
-          onText.ctx.fillRect(x, y, run.width, run.height);
+          onText.ctx.fillStyle = fallbackColors?.bg ?? INK_VOID_PILL_COLOR;
+          if (run.authored?.bg) onText.ctx.fillStyle = run.authored.bg;
+          else if (run.bg) onText.ctx.fillStyle = run.bg;
+          fillRounded(x, y, run.width, run.height, run.borderRadius ?? 4);
+        } else if (run.authored?.bg) {
+          onText.ctx.fillStyle = fallbackColors?.bg ?? 'transparent';
+          onText.ctx.fillStyle = run.authored.bg;
+          fillRounded(x, y, run.width, run.height, 3);
         }
         onText.ctx.font = run.font;
         if ('letterSpacing' in onText.ctx) {
@@ -1103,17 +1247,26 @@ const drawCapturedPassage = (
         if ('wordSpacing' in onText.ctx) {
           onTextSpacing.wordSpacing = run.wordSpacing;
         }
-        onText.ctx.fillStyle = textColor;
-        onText.ctx.fillText(run.text, x, y + run.height / 2);
+        onText.ctx.fillStyle = fallbackColors?.text ?? INK_TEXT_COLOR;
+        if (run.authored?.color) onText.ctx.fillStyle = run.authored.color;
+        else if (run.color) onText.ctx.fillStyle = run.color;
+        onText.ctx.fillText(
+          run.text,
+          x + (run.textOffsetX ?? 0),
+          y + run.height / 2
+        );
 
-        if (run.authoredKind) {
+        if (run.authored) {
           const lineY =
-            run.authoredKind === 'delete'
+            run.authored.kind === 'delete'
               ? y + run.height / 2
               : y + Math.max(1, run.height - 2);
 
           onText.ctx.save();
-          onText.ctx.strokeStyle = textColor;
+          onText.ctx.strokeStyle = fallbackColors?.text ?? INK_TEXT_COLOR;
+          if (run.authored.lineColor) {
+            onText.ctx.strokeStyle = run.authored.lineColor;
+          }
           onText.ctx.lineWidth = 1.5;
           onText.ctx.beginPath();
           onText.ctx.moveTo(x, lineY);

@@ -248,15 +248,12 @@ async function runInkReviewRequest({
     };
   });
 
-  const allMarkIds = [
-    ...new Set(passageSummaries.flatMap((item) => item.markIds)),
-  ];
   const totalErased = erasedMarks.reduce(
     (sum, item) => sum + item.markIds.length,
     0
   );
   const visibleLines = [
-    `Review my handwritten ink (${allMarkIds.length} mark${allMarkIds.length === 1 ? '' : 's'} across ${passageSummaries.length} passage${passageSummaries.length === 1 ? '' : 's'}).`,
+    `Review my handwritten ink across ${passageSummaries.length} passage${passageSummaries.length === 1 ? '' : 's'}.`,
     ...(totalErased > 0
       ? [
           `${totalErased} earlier mark${totalErased === 1 ? '' : 's'} were erased since the last round.`,

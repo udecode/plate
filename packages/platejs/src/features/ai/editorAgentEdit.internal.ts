@@ -1293,11 +1293,16 @@ const applyPreparedEditItem = (
           'end'
         );
         if (!startPoint || !endPoint) continue;
-        if (span.to > span.from) {
+        if (span.to > span.from && span.text) {
+          textInsert(tx, span.text, { at: endPoint });
           textDelete(tx, { at: { anchor: startPoint, focus: endPoint } });
-        }
-        if (span.text) {
-          textInsert(tx, span.text, { at: startPoint });
+        } else {
+          if (span.to > span.from) {
+            textDelete(tx, { at: { anchor: startPoint, focus: endPoint } });
+          }
+          if (span.text) {
+            textInsert(tx, span.text, { at: startPoint });
+          }
         }
       }
     }

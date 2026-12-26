@@ -301,13 +301,19 @@ export function AgentMessage({
           : []
       )
       .join('');
-    const images = message.parts.filter(
+    const allImages = message.parts.filter(
       (part): part is FileUIPart =>
         part.type === 'file' &&
         typeof part.mediaType === 'string' &&
         part.mediaType.startsWith('image/') &&
         typeof part.url === 'string'
     );
+    const hasInkOnText =
+      hasInkContext &&
+      allImages.some((part) => part.filename?.endsWith('-ink-on-text.png'));
+    const images = hasInkOnText
+      ? allImages.filter((part) => !part.filename?.endsWith('-ink-alone.png'))
+      : allImages;
 
     return (
       <Message align="end">
