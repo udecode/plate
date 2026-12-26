@@ -128,6 +128,11 @@ export function RecordsPortalsPanel() {
   const persona =
     PORTAL_PERSONAS.find((item) => item.actor.id === actorId) ??
     PORTAL_PERSONAS[0];
+  const suggestedPersona =
+    portal.kind === 'approval-dashboard'
+      ? (PORTAL_PERSONAS.find((item) => item.actor.role === 'approver') ??
+        PORTAL_PERSONAS[0])
+      : PORTAL_PERSONAS[0];
   const edited = workspace !== PORTAL_WORKSPACE;
 
   return (
@@ -201,6 +206,21 @@ export function RecordsPortalsPanel() {
           <DatabasePortalView
             key={`${portal.id}:${persona.actor.id}`}
             actor={persona.actor}
+            emptyAction={
+              suggestedPersona &&
+              suggestedPersona.actor.id !== persona.actor.id ? (
+                <Button
+                  className="mt-1 h-7 px-2.5 text-xs"
+                  data-portal-switch-persona={suggestedPersona.actor.id}
+                  size="sm"
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setActorId(suggestedPersona.actor.id)}
+                >
+                  View as {suggestedPersona.label}
+                </Button>
+              ) : undefined
+            }
             portal={portal}
             wirePayloadOpen={wirePayloadOpen}
             workspace={workspace}

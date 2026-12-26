@@ -378,11 +378,12 @@ function RowActions({
   );
 }
 
-function EmptyRows() {
+function EmptyRows({ action }: { action?: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-1.5 px-6 py-10 text-center text-xs text-muted-foreground">
+    <div className="flex flex-col items-center gap-2 px-6 py-10 text-center text-xs text-muted-foreground">
       <EyeOffIcon className="size-4" />
-      No rows are shared with this person.
+      <span>No rows are shared with this person.</span>
+      {action}
     </div>
   );
 }
@@ -397,11 +398,13 @@ function portalColWidthPx(column: PortalProjectedColumn, index: number) {
 }
 
 function RecordPortalTable({
+  emptyAction,
   onAction,
   onEdit,
   projection,
   revision,
 }: {
+  emptyAction?: React.ReactNode;
   onAction: (rowId: string, actionId: string) => void;
   onEdit: (
     row: PortalProjectedRow,
@@ -411,7 +414,7 @@ function RecordPortalTable({
   projection: PortalProjectionResult;
   revision: number;
 }) {
-  if (projection.rows.length === 0) return <EmptyRows />;
+  if (projection.rows.length === 0) return <EmptyRows action={emptyAction} />;
   const editableIds = new Set(
     projection.rows.flatMap((row) => row.editableColumns)
   );
@@ -557,13 +560,15 @@ function RecordPortalTable({
 }
 
 function ApprovalCards({
+  emptyAction,
   onAction,
   projection,
 }: {
+  emptyAction?: React.ReactNode;
   onAction: (rowId: string, actionId: string) => void;
   projection: PortalProjectionResult;
 }) {
-  if (projection.rows.length === 0) return <EmptyRows />;
+  if (projection.rows.length === 0) return <EmptyRows action={emptyAction} />;
   const [titleColumn, ...rest] = projection.columns;
   const pillColumns = rest.filter((column) => column.kind === 'select');
   const detailColumns = rest.filter((column) => column.kind !== 'select');
@@ -587,21 +592,31 @@ function ApprovalCards({
               ))}
             </div>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs @lg:grid-cols-3 @3xl:grid-cols-4">
-              {detailColumns.map((column) => (
-                <div
-                  key={column.id}
-                  className="min-w-0"
-                  data-portal-cell={column.id}
-                >
-                  <dt className="text-muted-foreground">{column.name}</dt>
-                  <dd className="truncate">
-                    <PortalCell column={column} row={row} />
-                  </dd>
-                </div>
-              ))}
+              {detailColumns.map((column) => {
+                const isWideText =
+                  column.kind === 'text' &&
+                  /\b(?:note|notes|description|summary|comment)\b/iu.test(
+                    `${column.id} ${column.name}`
+                  );
+                return (
+                  <div
+                    key={column.id}
+                    className={cn(
+                      'min-w-0',
+                      isWideText && 'col-span-2 @lg:col-span-2 @3xl:col-span-3'
+                    )}
+                    data-portal-cell={column.id}
+                  >
+                    <dt className="text-muted-foreground">{column.name}</dt>
+                    <dd className={isWideText ? 'break-words' : 'truncate'}>
+                      <PortalCell column={column} row={row} />
+                    </dd>
+                  </div>
+                );
+              })}
             </dl>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 @2xl:w-52 @2xl:justify-end">
             {row.availableActionIds.length === 0 && (
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 <LockIcon className="size-3" />
@@ -726,21 +741,48 @@ export function PortalViewAsBar({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-border px-2"
-            data-portal-row-scope={diagnostics.rowOwnerBypass ? 'all' : 'own'}
-          >
-            {diagnostics.rowOwnerBypass ? (
-              <LockIcon className="size-3 text-muted-foreground" />
-            ) : (
-              <UsersIcon className="size-3 text-muted-foreground" />
-            )}
-            {diagnostics.rowOwnerBypass || !portal.rowOwnerColumns?.length
-              ? 'All rows'
-              : diagnostics.actorRowOwnerIdentity
-                ? `Rows owned by ${diagnostics.actorRowOwnerIdentity}`
-                : 'No owner match'}
-          </span>
+          {(() => {
+            const isApproverRestricted =
+              portal.kind === 'approval-dashboard' &&
+              !diagnostics.rowOwnerBypass &&
+              diagnostics.visibleRowCount === 0 &&
+              diagnostics.totalSourceRows > 0;
+            const isCreateOnlyIntake =
+              portal.kind === 'intake-form' &&
+              diagnostics.visibleRowCount === 0;
+            const scopeLabel = isApproverRestricted
+              ? 'Approvers & admins only'
+              : isCreateOnlyIntake
+                ? 'Create-only form'
+                : diagnostics.rowOwnerBypass || !portal.rowOwnerColumns?.length
+                  ? 'All rows'
+                  : diagnostics.actorRowOwnerIdentity
+                    ? `Rows owned by ${diagnostics.actorRowOwnerIdentity}`
+                    : 'No owner match';
+            return (
+              <span
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-border px-2"
+                data-portal-row-scope={
+                  isApproverRestricted
+                    ? 'restricted'
+                    : isCreateOnlyIntake
+                      ? 'create-only'
+                      : diagnostics.rowOwnerBypass
+                        ? 'all'
+                        : 'own'
+                }
+              >
+                {diagnostics.rowOwnerBypass ||
+                isApproverRestricted ||
+                isCreateOnlyIntake ? (
+                  <LockIcon className="size-3 text-muted-foreground" />
+                ) : (
+                  <UsersIcon className="size-3 text-muted-foreground" />
+                )}
+                {scopeLabel}
+              </span>
+            );
+          })()}
           <span className="inline-flex h-6 items-center rounded-md border border-border px-2 tabular-nums">
             {diagnostics.visibleRowCount} of {diagnostics.totalSourceRows} rows
           </span>
@@ -1021,6 +1063,7 @@ export function PortalIntakeForm({
 export function DatabasePortalView({
   actor,
   className,
+  emptyAction,
   onWorkspaceChange,
   portal,
   wirePayloadOpen = false,
@@ -1028,6 +1071,7 @@ export function DatabasePortalView({
 }: {
   actor: PortalActor;
   className?: string;
+  emptyAction?: React.ReactNode;
   onWorkspaceChange?: (next: RelationalWorkspaceInput) => void;
   portal: PortalDefinition;
   wirePayloadOpen?: boolean;
@@ -1088,9 +1132,14 @@ export function DatabasePortalView({
           onWorkspaceChange={onWorkspaceChange}
         />
       ) : projection.kind === 'approval-dashboard' ? (
-        <ApprovalCards projection={projection} onAction={runAction} />
+        <ApprovalCards
+          emptyAction={emptyAction}
+          projection={projection}
+          onAction={runAction}
+        />
       ) : (
         <RecordPortalTable
+          emptyAction={emptyAction}
           projection={projection}
           revision={revision}
           onAction={runAction}

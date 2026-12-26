@@ -72,6 +72,8 @@ import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   type CalendarRecordCreateDraft,
+  getRecordsStatusTone,
+  RECORDS_STATUS_COLUMN_RE,
   RecordsCalendarView,
   RecordsChartView,
   RecordsGalleryView,
@@ -152,22 +154,6 @@ function formatSummaryDisplay(value: FormulaScalar, currency = false): string {
     : formatFormulaScalar(value);
   if (!formatted) return '-';
   return formatLedgerDisplayValue(formatted, currency);
-}
-
-const RECORDS_STATUS_COLUMN_RE = /\b(?:status|stage)\b/iu;
-
-function getRecordsStatusTone(value: string): string {
-  const lower = value.trim().toLowerCase();
-  if (/^(?:done|won|approved|offer|completed|closed won)$/u.test(lower)) {
-    return 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300';
-  }
-  if (/^(?:in progress|proposal|onsite|active)$/u.test(lower)) {
-    return 'bg-sky-500/12 text-sky-700 dark:text-sky-300';
-  }
-  if (/^(?:review|screen|pending)$/u.test(lower)) {
-    return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
-  }
-  return 'bg-muted text-muted-foreground';
 }
 
 function formatRecordsQueryCell(

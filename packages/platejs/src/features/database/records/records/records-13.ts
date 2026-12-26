@@ -171,14 +171,10 @@ export function firstPresentField(
 }
 
 export function resolveRowLabel(row: BasesEvaluatedRow): string {
-  const nameVal =
-    readProjectedRowField(row, 'file.name') ??
-    readProjectedRowField(row, 'title') ??
-    readProjectedRowField(row, 'name') ??
-    readProjectedRowField(row, 'task') ??
-    readProjectedRowField(row, 'item');
-  const formatted = formatFormulaScalar(nameVal);
-  if (formatted) return formatted;
+  for (const field of ['title', 'name', 'task', 'item', 'file.name'] as const) {
+    const formatted = formatFormulaScalar(readProjectedRowField(row, field));
+    if (formatted) return formatted;
+  }
   for (const val of Object.values(row.values)) {
     const text = formatFormulaScalar(val);
     if (text) return text;

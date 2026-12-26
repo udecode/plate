@@ -527,7 +527,7 @@ export function LinkedViewElement(
               </label>
             )}
 
-            {resolved.activeTab.viewType !== 'dashboard' &&
+            {resolved.activeTab.viewType === 'table' &&
               autofillButtons.map(({ column, sourceId, staleCount }, idx) => {
                 const btnKey = `${sourceId}:${column.id}`;
                 const isRunning = ctx?.runningColumnKey === btnKey;

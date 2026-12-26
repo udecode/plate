@@ -206,7 +206,7 @@ function RowAutomationsDemoWorkbench({
                       currencyColumnIdx === 1 &&
                         '[&_:is(th,td):nth-child(2)]:w-24 [&_:is(th,td):nth-child(2)]:text-right [&_:is(th,td):nth-child(2)]:whitespace-nowrap [&_td:nth-child(2)]:tabular-nums',
                       currencyColumnIdx === 2 &&
-                        '[&_:is(th,td):nth-child(2)]:w-36 [&_:is(th,td):nth-child(3)]:w-24 [&_:is(th,td):nth-child(3)]:text-right [&_:is(th,td):nth-child(3)]:whitespace-nowrap [&_td:nth-child(3)]:tabular-nums',
+                        '[&_:is(th,td):first-child]:w-[7.5rem] [&_:is(th,td):nth-child(2)]:w-44 [&_td:nth-child(2)]:whitespace-nowrap [&_:is(th,td):nth-child(3)]:w-28 [&_:is(th,td):nth-child(3)]:text-right [&_:is(th,td):nth-child(3)]:whitespace-nowrap [&_td:nth-child(3)]:tabular-nums',
                       statusColumnIdx === 2 &&
                         '[&_:is(th,td):nth-child(3)]:w-32',
                       statusColumnIdx === 3 &&

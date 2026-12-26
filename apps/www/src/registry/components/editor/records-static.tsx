@@ -327,6 +327,12 @@ export function RecordsChartSvg({
       : {}),
   });
 
+  const isStackedDonut = projection.chartType === 'donut' && width < 440;
+  const donutLegendRows = Math.min(entries.length, 8);
+  const svgHeight = isStackedDonut
+    ? 176 + Math.max(1, donutLegendRows) * 20 + 12
+    : height;
+
   let body: React.ReactNode;
   if (entries.length === 0) {
     body = (
@@ -346,9 +352,10 @@ export function RecordsChartSvg({
       (acc, entry) => acc + entry.scaled,
       BigInt(0)
     );
-    const cx = coord(height / 2);
-    const cy = coord(height / 2);
-    const outer = height / 2 - 12;
+    const donutDiameter = isStackedDonut ? 160 : height;
+    const cx = coord(isStackedDonut ? width / 2 : donutDiameter / 2);
+    const cy = coord(donutDiameter / 2);
+    const outer = donutDiameter / 2 - 12;
     const inner = outer * 0.6;
     const ring = outer - inner;
     let angle = -Math.PI / 2;
@@ -437,14 +444,23 @@ export function RecordsChartSvg({
             x={cx}
             y={cy + 5}
           >
-            {formatRoundedDecimal(projection.totalValue.value, 2)}
+            {format
+              ? formatCalloutValue(
+                  scalarToScaled(projection.totalValue) ?? BigInt(0),
+                  format
+                )
+              : formatRoundedDecimal(projection.totalValue.value, 2)}
           </text>
         )}
         <g fill="currentColor" fontSize={12}>
           {entries.slice(0, 8).map((entry, row) => (
             <g
               key={entry.bucket.key}
-              transform={`translate(${coord(height + 16)} ${coord(28 + row * 24)})`}
+              transform={
+                isStackedDonut
+                  ? `translate(16 ${coord(184 + row * 20)})`
+                  : `translate(${coord(height + 16)} ${coord(28 + row * 24)})`
+              }
             >
               <rect
                 fill={RECORDS_CHART_PALETTE[entry.index % 8]}
@@ -454,7 +470,10 @@ export function RecordsChartSvg({
                 y={-9}
               />
               <text className="tabular-nums" x={16}>
-                {entry.bucket.label.slice(0, 24)} · {entry.bucket.display}
+                {entry.bucket.label.slice(0, 24)} ·{' '}
+                {format
+                  ? formatCalloutValue(entry.scaled, format)
+                  : entry.bucket.display}
                 {entry.bucket.sharePercent === null
                   ? ''
                   : ` (${entry.bucket.sharePercent}%)`}
@@ -708,6 +727,7 @@ export function RecordsChartSvg({
           {entries.map((entry, i) => {
             const isHighlightedLabel =
               Boolean(highlightLabel) && entry.bucket.label === highlightLabel;
+            const maxChars = Math.max(6, Math.min(14, Math.floor(step / 6.5)));
             return (
               <text
                 key={entry.bucket.key}
@@ -716,8 +736,8 @@ export function RecordsChartSvg({
                 x={xOf(i)}
                 y={height - 12}
               >
-                {entry.bucket.label.length > 14
-                  ? `${entry.bucket.label.slice(0, 13)}…`
+                {entry.bucket.label.length > maxChars
+                  ? `${entry.bucket.label.slice(0, maxChars - 1)}…`
                   : entry.bucket.label}
               </text>
             );
@@ -734,7 +754,7 @@ export function RecordsChartSvg({
       data-records-chart-svg={projection.chartType}
       fontFamily="ui-sans-serif, system-ui, sans-serif"
       role={interactive ? 'group' : 'img'}
-      viewBox={`0 0 ${width} ${height}`}
+      viewBox={`0 0 ${width} ${svgHeight}`}
     >
       <title>{label}</title>
       <desc>
@@ -749,13 +769,21 @@ export function RecordsChartSvg({
 /** Semantic table for a records export grid; numeric columns align end. */
 export function RecordsDataTable({
   className,
+  onScroll,
+  scrollRef,
   table,
 }: {
   table: RecordsExportTable;
   className?: string;
+  onScroll?: React.UIEventHandler<HTMLDivElement>;
+  scrollRef?: React.Ref<HTMLDivElement>;
 }) {
   return (
-    <div className={cn('overflow-x-auto', className)}>
+    <div
+      ref={scrollRef}
+      className={cn('overflow-x-auto', className)}
+      onScroll={onScroll}
+    >
       <table
         className="w-full border-collapse text-left text-xs"
         data-records-data-table="true"

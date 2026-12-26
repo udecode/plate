@@ -48,6 +48,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { isInertRemoteMedia } from './inert-remote-media';
 import {
@@ -83,13 +84,83 @@ const MONTHS = [
   'Dec',
 ] as const;
 const SERIES_CLASSES = [
-  'bg-blue-700',
-  'bg-fuchsia-700',
-  'bg-emerald-700',
-  'bg-amber-700',
-  'bg-cyan-700',
-  'bg-slate-700',
+  'bg-violet-600 dark:bg-violet-500',
+  'bg-cyan-600 dark:bg-cyan-500',
+  'bg-indigo-600 dark:bg-indigo-500',
+  'bg-teal-600 dark:bg-teal-500',
+  'bg-blue-600 dark:bg-blue-500',
+  'bg-slate-600 dark:bg-slate-500',
 ] as const;
+
+type SemanticStatusTone =
+  | 'done'
+  | 'in-progress'
+  | 'planned'
+  | 'review'
+  | 'risk';
+
+function classifyRecordsStatusTone(value: string): SemanticStatusTone | null {
+  const lower = value.trim().toLowerCase();
+  if (/^(?:done|won|approved|offer|completed|closed won)$/u.test(lower)) {
+    return 'done';
+  }
+  if (/^(?:in progress|proposal|onsite|active)$/u.test(lower)) {
+    return 'in-progress';
+  }
+  if (/^(?:review|screen|pending|pending review)$/u.test(lower)) {
+    return 'review';
+  }
+  if (/^(?:planned|backlog|draft|todo|discovery|intake)$/u.test(lower)) {
+    return 'planned';
+  }
+  if (/^(?:blocked|at risk|overdue|failed|rejected)$/u.test(lower)) {
+    return 'risk';
+  }
+  return null;
+}
+
+const STATUS_BADGE_CLASSES: Readonly<Record<SemanticStatusTone, string>> = {
+  done: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+  'in-progress': 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
+  planned: 'bg-muted text-muted-foreground',
+  review: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  risk: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+};
+
+const STATUS_SOLID_CLASSES: Readonly<Record<SemanticStatusTone, string>> = {
+  done: 'bg-emerald-600 dark:bg-emerald-500',
+  'in-progress': 'bg-sky-600 dark:bg-sky-500',
+  planned: 'bg-slate-500 dark:bg-slate-400',
+  review: 'bg-amber-600 dark:bg-amber-500',
+  risk: 'bg-rose-600 dark:bg-rose-500',
+};
+
+const STATUS_CALENDAR_CLASSES: Readonly<Record<SemanticStatusTone, string>> = {
+  done: 'border-emerald-600 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
+  'in-progress':
+    'border-sky-600 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
+  planned:
+    'border-slate-500 bg-slate-500/12 dark:border-slate-400 dark:bg-slate-400/20',
+  review:
+    'border-amber-600 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
+  risk: 'border-rose-600 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
+};
+
+export const RECORDS_STATUS_COLUMN_RE = /\b(?:status|stage)\b/iu;
+
+export function getRecordsStatusTone(value: string): string {
+  const tone = classifyRecordsStatusTone(value);
+  return tone ? STATUS_BADGE_CLASSES[tone] : 'bg-muted text-muted-foreground';
+}
+
+function getTimelineSeriesClass(
+  colorKey: string | null | undefined,
+  fallbackIdx: number
+): string {
+  const tone = colorKey ? classifyRecordsStatusTone(colorKey) : null;
+  if (tone) return STATUS_SOLID_CLASSES[tone];
+  return SERIES_CLASSES[Math.max(0, fallbackIdx) % SERIES_CLASSES.length];
+}
 const AGG_OPTIONS: ReadonlyArray<readonly [LedgerSummaryKind, string]> = [
   ['sum', 'Sum'],
   ['avg', 'Avg'],
@@ -206,8 +277,16 @@ function UnscheduledTray({
       <span className="font-medium text-muted-foreground">
         Unscheduled ({rows.length})
       </span>
-      {rows.map((row) =>
-        onSelectRow ? (
+      {rows.map((row) => {
+        const displayLabel =
+          formatFormulaScalar(
+            row.values.title ??
+              row.values.name ??
+              row.values.task ??
+              row.values.item ??
+              null
+          ) || row.file.name;
+        return onSelectRow ? (
           <button
             key={row.id}
             className="max-w-48 truncate rounded border border-dashed border-border bg-background px-1.5 py-0.5 text-foreground transition-colors hover:border-foreground/40 hover:bg-accent"
@@ -215,17 +294,17 @@ function UnscheduledTray({
             type="button"
             onClick={() => onSelectRow(row.id)}
           >
-            {row.file.name}
+            {displayLabel}
           </button>
         ) : (
           <span
             key={row.id}
             className="max-w-48 truncate rounded border border-dashed border-border bg-background px-1.5 py-0.5 text-foreground"
           >
-            {row.file.name}
+            {displayLabel}
           </span>
-        )
-      )}
+        );
+      })}
     </div>
   );
 }
@@ -326,8 +405,12 @@ export function RecordsTimelineView({
   const isNarrowViewport = useNarrowViewport();
   const [zoomOverride, setZoomOverride] =
     React.useState<TimelineZoomScale | null>(null);
-  const zoom: TimelineZoomScale =
-    zoomOverride ?? config?.zoom ?? (isNarrowViewport ? 'month' : 'week');
+  const defaultZoom: TimelineZoomScale =
+    isNarrowViewport &&
+    (!config?.zoom || config.zoom === 'day' || config.zoom === 'week')
+      ? 'month'
+      : (config?.zoom ?? 'week');
+  const zoom: TimelineZoomScale = zoomOverride ?? defaultZoom;
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [shiftDays, setShiftDays] = React.useState(0);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
@@ -406,8 +489,12 @@ export function RecordsTimelineView({
     const contentRight = Math.max(lastBarRight, todayX ?? lastBarRight);
     if (contentRight - firstBarX + 24 <= trackViewport) {
       el.scrollLeft = Math.max(0, firstBarX - 12);
-    } else if (todayX !== null) {
-      el.scrollLeft = Math.max(0, todayX - trackViewport * 0.75);
+    } else if (
+      todayX !== null &&
+      todayX >= firstBarX &&
+      todayX <= lastBarRight
+    ) {
+      el.scrollLeft = Math.max(0, todayX - trackViewport * 0.5);
     } else {
       el.scrollLeft = Math.max(0, firstBarX - 12);
     }
@@ -577,7 +664,7 @@ export function RecordsTimelineView({
                 <span
                   className={cn(
                     'size-2 rounded-full',
-                    SERIES_CLASSES[idx % SERIES_CLASSES.length]
+                    getTimelineSeriesClass(key, idx)
                   )}
                 />
                 {key}
@@ -698,8 +785,7 @@ export function RecordsTimelineView({
               {placed.map(({ end, index, item, shifted, start }) => {
                 const top = index * TIMELINE_ROW_H;
                 const colorIdx = colorKeys.indexOf(item.colorKey ?? '');
-                const color =
-                  SERIES_CLASSES[Math.max(0, colorIdx) % SERIES_CLASSES.length];
+                const color = getTimelineSeriesClass(item.colorKey, colorIdx);
                 const selected = !readOnly && item.id === activeId;
                 const description = `${item.label}, ${item.isMilestone ? `milestone on ${formatIsoDate(start)}` : `${formatIsoDate(start)} to ${formatIsoDate(end)}`}${critical.has(item.id) ? ', critical path' : ''}`;
                 return (
@@ -855,7 +941,9 @@ const CALENDAR_SPAN_TONES = [
   'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
 ] as const;
 
-function calendarSpanTone(id: string): string {
+function calendarSpanTone(id: string, statusValue?: string | null): string {
+  const semantic = statusValue ? classifyRecordsStatusTone(statusValue) : null;
+  if (semantic) return STATUS_CALENDAR_CLASSES[semantic];
   let hash = 0;
   for (let i = 0; i < id.length; i += 1) {
     hash = (hash * 31 + id.charCodeAt(i)) | 0;
@@ -1195,6 +1283,29 @@ export function RecordsCalendarView({
         >
           {title}
         </h4>
+        {canCreate && (
+          <Button
+            aria-label="Add event"
+            className="ml-auto h-7 gap-1 px-2 text-xs sm:hidden"
+            data-calendar-add-toolbar="true"
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={() => {
+              const targetIso =
+                focusedDay ??
+                (today && dayByIso.has(today) ? today : null) ??
+                projection.weeks
+                  .flatMap((week) => week.days)
+                  .find((day) => day.inCurrentMonth)?.date ??
+                projection.anchorDate;
+              focusCalendarDay(targetIso, true);
+            }}
+          >
+            <PlusIcon className="size-3.5" />
+            Add
+          </Button>
+        )}
       </ViewToolbar>
 
       {selectedRow && (
@@ -1421,10 +1532,13 @@ export function RecordsCalendarView({
       )}
 
       <div className="overflow-x-auto">
-        <div className="min-w-[36rem]">
+        <div className="w-full">
           <div className="grid grid-cols-7 border-b border-border bg-muted/30 text-xs font-medium text-muted-foreground">
             {weekdays.map((day) => (
-              <div key={day} className="px-2 py-1">
+              <div
+                key={day}
+                className="px-1 py-1 text-center sm:px-2 sm:text-left"
+              >
                 {day}
               </div>
             ))}
@@ -1452,7 +1566,7 @@ export function RecordsCalendarView({
                         key={day.date}
                         aria-label={day.date}
                         className={cn(
-                          'group/day cursor-pointer border-r border-border transition-colors last:border-r-0 hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+                          'group/day relative cursor-pointer border-r border-border transition-colors last:border-r-0 hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
                           !day.inCurrentMonth && 'bg-muted/40',
                           isFocused &&
                             'bg-primary/5 ring-1 ring-primary/40 ring-inset',
@@ -1508,7 +1622,7 @@ export function RecordsCalendarView({
                           if (droppedId) rescheduleEvent(droppedId, day.date);
                         }}
                       >
-                        <div className="flex items-center justify-between p-1">
+                        <div className="flex items-center p-1">
                           <span
                             className={cn(
                               'inline-flex size-5 items-center justify-center rounded-full text-xs tabular-nums',
@@ -1521,36 +1635,43 @@ export function RecordsCalendarView({
                           >
                             {day.dayOfMonth}
                           </span>
-                          {canCreate && (
-                            <button
-                              aria-label={`Add event on ${day.date}`}
-                              className={cn(
-                                'inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover/day:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100',
-                                isFocused && 'opacity-100'
-                              )}
-                              data-calendar-add={day.date}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                focusCalendarDay(day.date, true);
-                              }}
-                            >
-                              <PlusIcon className="size-3" />
-                            </button>
-                          )}
                         </div>
+                        {canCreate && (
+                          <button
+                            aria-label={`Add event on ${day.date}`}
+                            className={cn(
+                              'absolute top-1 right-1 z-20 hidden size-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 sm:inline-flex',
+                              isFocused
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover/day:opacity-100'
+                            )}
+                            data-calendar-add={day.date}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              focusCalendarDay(day.date, true);
+                            }}
+                          >
+                            <PlusIcon className="size-3" />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
                   {lanes.placed.map(({ lane, span }) => {
                     const selected = selectedEventId === span.id;
+                    const spanStatus = statusField
+                      ? formatFormulaScalar(
+                          span.row.values[statusField] ?? null
+                        )
+                      : null;
                     return (
                       <button
                         key={span.id}
                         aria-pressed={selected}
                         className={cn(
-                          'relative z-10 mx-1 my-0.5 cursor-pointer truncate rounded-r rounded-l-none border-l-2 px-1.5 text-left text-xs leading-5 font-medium text-foreground transition-shadow hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                          calendarSpanTone(span.id),
+                          'relative z-10 mx-0.5 my-0.5 cursor-pointer truncate rounded-r rounded-l-none border-l-2 px-1 text-left text-[11px] leading-5 font-medium text-foreground transition-shadow hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:mx-1 sm:px-1.5 sm:text-xs',
+                          calendarSpanTone(span.id, spanStatus),
                           span.continuesBefore &&
                             'ml-0 rounded-l-none border-l-0',
                           span.continuesAfter && 'mr-0 rounded-r-none',
@@ -1825,13 +1946,26 @@ export function RecordsGalleryView({
                       const isCurrency = currencyFields
                         ? currencyFields.has(field.key)
                         : isCurrencyLedgerColumn(fieldLabel);
+                      const isStatus =
+                        RECORDS_STATUS_COLUMN_RE.test(fieldLabel);
                       return (
                         <React.Fragment key={field.key}>
                           <dt className="text-muted-foreground">
                             {fieldLabel}
                           </dt>
                           <dd className="truncate text-right text-foreground tabular-nums">
-                            {formatLedgerDisplayValue(field.value, isCurrency)}
+                            {isStatus ? (
+                              <span
+                                className={cn(
+                                  'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
+                                  getRecordsStatusTone(field.value)
+                                )}
+                              >
+                                {field.value}
+                              </span>
+                            ) : (
+                              formatLedgerDisplayValue(field.value, isCurrency)
+                            )}
                           </dd>
                         </React.Fragment>
                       );
@@ -1944,6 +2078,33 @@ export function RecordsPivotView({
   const [layoutOverride, setLayoutOverride] =
     React.useState<PivotLayout | null>(null);
   const [dropZone, setDropZone] = React.useState<PivotZone | null>(null);
+  const pivotScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const [showPivotRightFade, setShowPivotRightFade] = React.useState(false);
+
+  const syncPivotRightFade = React.useCallback(() => {
+    const el = pivotScrollRef.current;
+    if (!el) {
+      setShowPivotRightFade(false);
+      return;
+    }
+    setShowPivotRightFade(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+
+  React.useEffect(() => {
+    syncPivotRightFade();
+    const el = pivotScrollRef.current;
+    if (!el) return undefined;
+    const stopContainer = observeResize(el, syncPivotRightFade);
+    const tableEl =
+      el.firstElementChild instanceof HTMLElement ? el.firstElementChild : null;
+    const stopTable = tableEl
+      ? observeResize(tableEl, syncPivotRightFade)
+      : null;
+    return () => {
+      stopContainer();
+      stopTable?.();
+    };
+  }, [layoutOverride, syncPivotRightFade]);
   const inferred = React.useMemo(
     () =>
       config ??
@@ -2162,7 +2323,20 @@ export function RecordsPivotView({
           or column field to narrow it.
         </div>
       ) : table ? (
-        <RecordsDataTable className="max-h-[28rem]" table={table} />
+        <div className="relative">
+          <RecordsDataTable
+            className="max-h-[28rem]"
+            scrollRef={pivotScrollRef}
+            table={table}
+            onScroll={syncPivotRightFade}
+          />
+          {showPivotRightFade && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-linear-to-l from-card via-card/85 to-transparent"
+            />
+          )}
+        </div>
       ) : (
         <DatavizEmpty>Drag a field into Rows to build the matrix</DatavizEmpty>
       )}
@@ -2198,6 +2372,23 @@ export function RecordsChartView({
   );
   const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
   const [showDataTable, setShowDataTable] = React.useState(false);
+  const chartWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const [chartWidth, setChartWidth] = React.useState<number | undefined>(
+    undefined
+  );
+
+  React.useEffect(() => {
+    const el = chartWrapRef.current;
+    if (!el) return undefined;
+    const sync = () => {
+      const next = Math.round(el.clientWidth);
+      if (next > 0) {
+        setChartWidth(Math.max(280, Math.min(960, next)));
+      }
+    };
+    sync();
+    return observeResize(el, sync);
+  }, []);
   const base = React.useMemo(
     () =>
       config ??
@@ -2369,7 +2560,7 @@ export function RecordsChartView({
           <button
             aria-expanded={showDataTable}
             className={cn(
-              'inline-flex h-6 shrink-0 items-center rounded px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+              'inline-flex h-6 shrink-0 items-center rounded border border-border bg-background px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
               showDataTable && 'bg-secondary text-foreground'
             )}
             type="button"
@@ -2378,13 +2569,17 @@ export function RecordsChartView({
             Chart data
           </button>
         </div>
-        <RecordsChartSvg
-          activeIndex={activeIndex}
-          className="max-h-80"
-          format={valueIsCurrency ? 'currency' : undefined}
-          projection={projection}
-          onSelectIndex={setActiveIndex}
-        />
+        <div ref={chartWrapRef}>
+          <RecordsChartSvg
+            activeIndex={activeIndex}
+            className="max-h-80"
+            format={valueIsCurrency ? 'currency' : undefined}
+            height={chartWidth !== undefined && chartWidth < 440 ? 220 : 260}
+            projection={projection}
+            width={chartWidth}
+            onSelectIndex={setActiveIndex}
+          />
+        </div>
         {chartTable && (
           <div className="mt-3 overflow-hidden rounded-md border border-border">
             <RecordsDataTable table={chartTable} />
