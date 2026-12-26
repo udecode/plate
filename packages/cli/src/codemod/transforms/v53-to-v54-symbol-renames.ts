@@ -391,10 +391,6 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetModule: 'platejs/test',
     targetName: 'jsx',
   },
-  '@platejs/test-utils#jsx': {
-    targetModule: 'platejs/test',
-    targetName: 'jsx',
-  },
   '@platejs/test-utils#jsxt': {
     targetModule: 'platejs/test',
     targetName: 'jsx',

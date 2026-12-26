@@ -72,18 +72,22 @@ export const composeText = async (
 
   const client = await page.context().newCDPSession(page);
 
-  for (const text of steps) {
-    await client.send('Input.imeSetComposition', {
-      selectionStart: text.length,
-      selectionEnd: text.length,
-      text,
-    });
-  }
+  try {
+    for (const text of steps) {
+      await client.send('Input.imeSetComposition', {
+        selectionStart: text.length,
+        selectionEnd: text.length,
+        text,
+      });
+    }
 
-  await beforeCommit?.();
-  await client.send('Input.insertText', {
-    text: committedText,
-  });
+    await beforeCommit?.();
+    await client.send('Input.insertText', {
+      text: committedText,
+    });
+  } finally {
+    await client.detach().catch(() => {});
+  }
 };
 
 export const composeTextDirect = async (page: Page, committedText: string) => {

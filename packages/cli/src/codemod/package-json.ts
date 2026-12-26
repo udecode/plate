@@ -185,6 +185,12 @@ const isPreV54VersionSpec = (spec: string) => {
   return match ? Number(match[1]) < 54 : false;
 };
 
+const hasPreV54PlaywrightDep = (pkg: PackageJsonDoc): boolean =>
+  DEP_SECTIONS.some((section) => {
+    const current = pkg[section]?.['@platejs/playwright'];
+    return typeof current === 'string' && isPreV54VersionSpec(current);
+  });
+
 const bumpPreV54PlaywrightDeps = (
   pkg: PackageJsonDoc,
   targetSpec: string
@@ -378,6 +384,7 @@ const updateOwningPackageJsonForV54 = (
     : undefined;
   const shouldEnsurePlatejs =
     removedPackages.length > 0 ||
+    hasPreV54PlaywrightDep(pkg) ||
     hasPlatejsReference(packageRoot, transformedContents);
 
   let addedPlatejs = false;
@@ -411,7 +418,15 @@ const updateOwningPackageJsonForV54 = (
     }
   }
 
-  if (residualPackages.size === 0 && legacyUdecodePackages.length === 0) {
+  const platejsRemainsPreV54 =
+    Boolean(existingPlatejsSpec) &&
+    isPreV54VersionSpec(existingPlatejsSpec ?? '') &&
+    !addedPlatejs;
+  if (
+    residualPackages.size === 0 &&
+    legacyUdecodePackages.length === 0 &&
+    !platejsRemainsPreV54
+  ) {
     bumpedPlaywright = bumpPreV54PlaywrightDeps(pkg, targetSpec);
   }
 

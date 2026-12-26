@@ -92,6 +92,32 @@ export const rewriteExportAllDeclaration = (
       diagnostics,
       todoInsertions
     );
+    return;
+  }
+  if (
+    mod.startsWith('@platejs/playwright/') &&
+    mod !== '@platejs/playwright/package.json'
+  ) {
+    const reason =
+      'v54 @platejs/playwright publishes only the root entry "@platejs/playwright" (with `browserHandle` from "platejs/test").';
+    diagnostics.push(
+      makeDiagnostic(
+        filePath,
+        stmt,
+        'manual',
+        'v54-removed-export',
+        `"${mod}" subpath was removed in v54.`,
+        reason
+      )
+    );
+    const todo = buildTodoCommentEdit(
+      source,
+      getNodeStart(stmt),
+      false,
+      'v54-removed-export',
+      `${mod}: ${reason}`
+    );
+    if (todo) todoInsertions.push(todo);
   }
 };
 
@@ -185,6 +211,7 @@ export const rewriteExportNamedDeclaration = (
   const declKind = stmt.exportKind === 'type' ? 'type' : 'value';
   const grouped = new Map<string, SpecifierEntry[]>();
   const kept: SpecifierEntry[] = [];
+  let hasUnreportedKept = false;
   let changedAny = false;
 
   for (const spec of specifiers) {
@@ -289,6 +316,7 @@ export const rewriteExportNamedDeclaration = (
     }
 
     kept.push({ importKind: kind, importedName, localName: exportedName });
+    hasUnreportedKept = true;
   }
 
   if (changedAny && grouped.size > 0) {
@@ -307,7 +335,9 @@ export const rewriteExportNamedDeclaration = (
     });
   }
 
-  if (isLegacy && kept.length > 0) {
+  const suppressManualPackage =
+    Boolean(V53_TO_V54_MODULE_MAP[mod]) && !hasUnreportedKept;
+  if (isLegacy && kept.length > 0 && !suppressManualPackage) {
     const manualReason =
       V53_TO_V54_MANUAL_MODULES[mod] ??
       `Legacy package "${mod}" has no direct v54 subpath.`;
@@ -337,6 +367,8 @@ export const rewriteExportDeclaration = (
     typeof stmt.source.value === 'string' &&
     (isLegacyScopedSpecifier(stmt.source.value) ||
       isLegacyUdecodePlateSpecifier(stmt.source.value) ||
+      stmt.source.value === '@platejs/playwright' ||
+      stmt.source.value.startsWith('@platejs/playwright/') ||
       stmt.source.value === 'platejs' ||
       stmt.source.value.startsWith('platejs/'));
 

@@ -208,6 +208,29 @@ export const runPass1 = (
               namespaceImports.set(String((spec.local as AstNode).name), mod);
               continue;
             }
+            if (spec.type === 'ImportDefaultSpecifier') {
+              const reason =
+                'v54 @platejs/playwright has no default export; import createBrowserEditorHarness, test, and expect as named exports from "@platejs/playwright".';
+              diagnostics.push(
+                makeDiagnostic(
+                  filePath,
+                  spec,
+                  'manual',
+                  'v54-removed-export',
+                  'Default import from "@platejs/playwright" is not supported in v54.',
+                  reason
+                )
+              );
+              const todo = buildTodoCommentEdit(
+                source,
+                getNodeStart(stmt),
+                false,
+                'v54-removed-export',
+                `default: ${reason}`
+              );
+              if (todo) todoInsertions.push(todo);
+              continue;
+            }
             if (spec.type !== 'ImportSpecifier') continue;
             const importedName = getImportedName(spec.imported as AstNode);
             if (!V54_PLAYWRIGHT_PUBLIC_EXPORTS.has(importedName)) {
@@ -330,11 +353,13 @@ export const runPass1 = (
       }
 
       const keptSpecifiers: SpecifierEntry[] = [];
+      let hasUnreportedKept = false;
       let defaultLocal: string | undefined;
 
       for (const spec of specifiers) {
         if (spec.type === 'ImportDefaultSpecifier') {
           defaultLocal = String((spec.local as AstNode).name);
+          hasUnreportedKept = true;
           continue;
         }
         if (spec.type !== 'ImportSpecifier') continue;
@@ -472,6 +497,7 @@ export const runPass1 = (
         }
 
         keptSpecifiers.push({ importKind: specKind, importedName, localName });
+        hasUnreportedKept = true;
       }
 
       if (isPlateDirect) {
@@ -490,19 +516,6 @@ export const runPass1 = (
           start: getNodeStart(stmt),
         });
       } else {
-        const manualReason =
-          V53_TO_V54_MANUAL_MODULES[mod] ??
-          `Legacy package "${mod}" has no direct v54 subpath; replace with the equivalent platejs subpath or copied @plate/* UI kit.`;
-        diagnostics.push(
-          makeDiagnostic(
-            filePath,
-            stmt,
-            'manual',
-            'v53-manual-package',
-            `Manual migration required for "${mod}".`,
-            manualReason
-          )
-        );
         if (keptSpecifiers.length < specifiers.length) {
           edits.push({
             end: getNodeEnd(stmt),
@@ -512,14 +525,31 @@ export const runPass1 = (
             start: getNodeStart(stmt),
           });
         }
-        const todo = buildTodoCommentEdit(
-          source,
-          getNodeStart(stmt),
-          false,
-          'v53-manual-package',
-          `${mod}: ${manualReason}`
-        );
-        if (todo) todoInsertions.push(todo);
+        const suppressManualPackage =
+          Boolean(V53_TO_V54_MODULE_MAP[mod]) && !hasUnreportedKept;
+        if (!suppressManualPackage) {
+          const manualReason =
+            V53_TO_V54_MANUAL_MODULES[mod] ??
+            `Legacy package "${mod}" has no direct v54 subpath; replace with the equivalent platejs subpath or copied @plate/* UI kit.`;
+          diagnostics.push(
+            makeDiagnostic(
+              filePath,
+              stmt,
+              'manual',
+              'v53-manual-package',
+              `Manual migration required for "${mod}".`,
+              manualReason
+            )
+          );
+          const todo = buildTodoCommentEdit(
+            source,
+            getNodeStart(stmt),
+            false,
+            'v53-manual-package',
+            `${mod}: ${manualReason}`
+          );
+          if (todo) todoInsertions.push(todo);
+        }
       }
       continue;
     }

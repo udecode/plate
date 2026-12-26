@@ -154,7 +154,11 @@ export function collectPackagePublicExports({
 
 export function collectWorkspacePlateExportsWithMeta(
   repoRoot,
-  { disableFastBarrel = false, targetSpecifiers } = {}
+  {
+    disableFastBarrel = false,
+    targetPackages = ['platejs'],
+    targetSpecifiers,
+  } = {}
 ) {
   const packagesDir = path.join(repoRoot, 'packages');
   const packageDirectories = readdirSync(packagesDir, { withFileTypes: true })
@@ -180,7 +184,7 @@ export function collectWorkspacePlateExportsWithMeta(
       disableFastBarrel,
       packageDirectories,
       read,
-      targetPackages: ['platejs'],
+      targetPackages,
       targetSpecifiers,
     }),
     readFiles: readFiles.sort((a, b) => a.localeCompare(b)),
