@@ -52,6 +52,7 @@ export {
   newPrivateFiles,
   privatePaths,
   repoFiles,
+  repoFilesAsync,
   trackedFiles,
   untrackedFiles,
   worktreeTrackedAndUntracked,

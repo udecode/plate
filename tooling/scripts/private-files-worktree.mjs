@@ -10,8 +10,10 @@ import {
   ignoredPaths,
   isSplit,
   must,
+  mustAsync,
   PRIVATE_LIST,
   privateMust,
+  privateMustAsync,
   withList,
 } from './private-files-git.mjs';
 
@@ -252,6 +254,75 @@ export const repoFiles = (root, { pathspecs = [], untracked = false } = {}) => {
   return {
     private: [...hidden, ...newPrivate],
     public: [...listed.filter((file) => !hidden.has(file)), ...newPublic],
+  };
+};
+
+export const repoFilesAsync = async (
+  root,
+  { pathspecs = [], untracked = false } = {}
+) => {
+  const scope = ['--', ...pathspecs];
+  const hasList = existsSync(path.join(root, PRIVATE_LIST));
+  const split = isSplit(root);
+  const pubPromise = untracked
+    ? mustAsync(root, [
+        ...withList(root),
+        'ls-files',
+        '-z',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '-t',
+        ...scope,
+      ]).then(splitTaggedFiles)
+    : mustAsync(root, ['ls-files', '-z', ...scope]).then((out) => ({
+        cached: entries(out),
+        others: [],
+      }));
+
+  if (split) {
+    if (untracked && hasList) {
+      const [pub, priv] = await Promise.all([
+        pubPromise,
+        privateMustAsync(root, [
+          'ls-files',
+          '-z',
+          '--cached',
+          '--others',
+          '--exclude-standard',
+          '-t',
+          ...scope,
+        ]).then(splitTaggedFiles),
+      ]);
+      const newPrivate = filterNewPrivateCandidates(
+        root,
+        priv.others,
+        new Set(pub.cached)
+      );
+      return {
+        private: [...priv.cached, ...newPrivate],
+        public: [...pub.cached, ...pub.others],
+      };
+    }
+    const [pub, privCached] = await Promise.all([
+      pubPromise,
+      privateMustAsync(root, ['ls-files', '-z', ...scope]).then(entries),
+    ]);
+    return {
+      private: privCached,
+      public: [...pub.cached, ...pub.others],
+    };
+  }
+
+  const pub = await pubPromise;
+  const newPrivate = untracked ? newPrivateFiles(root, pathspecs) : [];
+  if (!hasList) {
+    return { private: newPrivate, public: [...pub.cached, ...pub.others] };
+  }
+  const hidden = new Set(listedPublic(root, pathspecs));
+  return {
+    private: [...hidden, ...newPrivate],
+    public: [...pub.cached.filter((file) => !hidden.has(file)), ...pub.others],
   };
 };
 

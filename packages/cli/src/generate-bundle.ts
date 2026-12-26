@@ -243,11 +243,197 @@ const evaluateEditor = (bundlePath: string, resultPath: string, cwd: string) =>
     );
   });
 
+let directBunEvaluationEnabled = false;
+let emptyStylesBunPluginRegistered = false;
+
+/**
+ * Enable direct in-process Bun module evaluation for one-shot CLI invocations,
+ * avoiding a multi-megabyte esbuild bundle + child process spawn.
+ *
+ * @internal
+ */
+export const enableDirectBunEvaluation = () => {
+  directBunEvaluationEnabled = true;
+};
+
+const SCHEMA_FIELDS = new Set([
+  'id',
+  'overrides',
+  'properties',
+  'root',
+  'unknown',
+  'version',
+]);
+
+const looksLikeApplicationSchema = (
+  value: unknown
+): value is Record<string, unknown> => {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value);
+
+  if (
+    keys.length === 0 ||
+    keys.some((key) => !SCHEMA_FIELDS.has(key)) ||
+    (value.id === undefined) !== (value.version === undefined) ||
+    (value.id !== undefined &&
+      (typeof value.id !== 'string' ||
+        value.id.length === 0 ||
+        typeof value.version !== 'number')) ||
+    (value.overrides !== undefined && !Array.isArray(value.overrides)) ||
+    (value.properties !== undefined &&
+      (!isRecord(value.properties) ||
+        Object.values(value.properties).some(
+          (property) => !isRecord(property)
+        ))) ||
+    (value.root !== undefined &&
+      value.root !== null &&
+      (!isRecord(value.root) ||
+        !isRecord(value.root.allowed) ||
+        typeof value.root.allowed.kind !== 'string')) ||
+    (value.unknown !== undefined &&
+      value.unknown !== 'preserve' &&
+      value.unknown !== 'reject')
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+const readEditorDirectWithBun = async (
+  entryPath: string
+): Promise<EvaluatedEditorContract | null> => {
+  if (typeof Bun === 'undefined') return null;
+
+  if (!emptyStylesBunPluginRegistered) {
+    emptyStylesBunPluginRegistered = true;
+    Bun.plugin({
+      name: 'plate-cli-empty-styles',
+      setup(pluginBuild) {
+        pluginBuild.onLoad({ filter: /\.(?:css|less|s[ac]ss)$/ }, () => ({
+          contents: 'export default {};',
+          loader: 'js',
+        }));
+      },
+    });
+  }
+
+  let editorModule: Record<string, unknown>;
+  let compilerModule: {
+    compileEditor: (options: {
+      plugins: readonly unknown[];
+      schema?: unknown;
+    }) => {
+      bindings: readonly CompiledPluginBinding[];
+      schema: EditorSchemaContract;
+    };
+    isNominalPluginDescriptor: (value: unknown) => boolean;
+  };
+  let plateModule: {
+    schema: {
+      handle: {
+        property: (authored: Record<string, unknown>) => { id: string };
+      };
+    };
+  };
+
+  try {
+    const entryDir = dirname(entryPath);
+    const compilerResolved = Bun.resolveSync('platejs/compiler', entryDir);
+    const plateResolved = Bun.resolveSync('platejs', entryDir);
+    [editorModule, compilerModule, plateModule] = await Promise.all([
+      import(pathToFileURL(entryPath).href) as Promise<Record<string, unknown>>,
+      import(pathToFileURL(compilerResolved).href) as Promise<
+        typeof compilerModule
+      >,
+      import(pathToFileURL(plateResolved).href) as Promise<typeof plateModule>,
+    ]);
+  } catch {
+    // Fall back to esbuild + isolated worker for non-standard module graphs.
+    return null;
+  }
+
+  const entryLabel = `Plate editor entry "${entryPath}"`;
+  const exports = Object.entries(editorModule);
+  const formatCandidates = (
+    candidates: ReadonlyArray<readonly [string, unknown]>
+  ) =>
+    candidates.length === 0
+      ? ''
+      : ` candidates (${candidates.map(([name]) => name).join(', ')})`;
+  const pluginCandidates = exports.filter(
+    ([, value]) =>
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every(compilerModule.isNominalPluginDescriptor)
+  );
+
+  if (pluginCandidates.length !== 1) {
+    throw new TypeError(
+      `${entryLabel} must export exactly one Plate plugin tuple; found ${pluginCandidates.length}${formatCandidates(pluginCandidates)}.`
+    );
+  }
+
+  const [pluginExportName, plugins] = pluginCandidates[0] as [
+    string,
+    readonly unknown[],
+  ];
+  const schemaCandidates = exports.filter(([, value]) =>
+    looksLikeApplicationSchema(value)
+  );
+
+  if (schemaCandidates.length > 1) {
+    throw new TypeError(
+      `${entryLabel} must export at most one Plate application schema; found ${schemaCandidates.length}${formatCandidates(schemaCandidates)}.`
+    );
+  }
+
+  const schemaExportName = schemaCandidates[0]?.[0];
+  const applicationSchema = schemaCandidates[0]?.[1] as
+    | {
+        id?: string;
+        properties?: Record<string, Record<string, unknown>>;
+      }
+    | undefined;
+  const { bindings, schema } = compilerModule.compileEditor({
+    plugins,
+    schema: applicationSchema,
+  });
+
+  return {
+    applicationName: applicationSchema?.id ?? 'editor',
+    applicationProperties: Object.entries(
+      applicationSchema?.properties ?? {}
+    ).map(([localId, property]) => {
+      const authored = {
+        ...property,
+        ...('key' in property ? {} : { key: localId }),
+      };
+
+      return {
+        id: plateModule.schema.handle.property(authored).id,
+        key: String(authored.key),
+        localId,
+      };
+    }),
+    bindings,
+    pluginExportName,
+    schema,
+    ...(schemaExportName ? { schemaExportName } : {}),
+  };
+};
+
 export const readEditor = async (
   entryPath: string,
   cwd: string,
   configPath?: string | null
 ): Promise<EvaluatedEditorContract> => {
+  if (directBunEvaluationEnabled) {
+    const direct = await readEditorDirectWithBun(entryPath);
+
+    if (direct) return direct;
+  }
+
   const result = await bundleEditor(entryPath, configPath);
   const output = result.outputFiles?.[0];
 

@@ -10,6 +10,7 @@ import {
 } from './store-fs.mjs';
 
 export const createQuestionRecorder = ({
+  cachedStat,
   fromRelative,
   isFile,
   loadTypeScript,
@@ -19,6 +20,7 @@ export const createQuestionRecorder = ({
 }) => {
   const texts = new Map();
   const realDirectories = new Map();
+  const getStat = cachedStat ?? statOf;
   // fs.realpathSync, sharing each directory's real path across files.
   const realpath = (file) => {
     const parent = path.dirname(file);
@@ -34,10 +36,10 @@ export const createQuestionRecorder = ({
   // Each file system question resolution asks, answered as TypeScript's
   // system host or this module's own read answers it.
   const questions = {
-    directory: (file) => statOf(file)?.isDirectory() ?? false,
-    exists: (file) => fs.existsSync(file),
-    file: (file) => statOf(file)?.isFile() ?? false,
-    isFile,
+    directory: (file) => getStat(file)?.isDirectory() ?? false,
+    exists: (file) => Boolean(getStat(file)),
+    file: (file) => getStat(file)?.isFile() ?? false,
+    isFile: cachedStat ? (file) => getStat(file)?.isFile() ?? false : isFile,
     nativeRealpath,
     read: (file) => {
       let bytes;
@@ -59,7 +61,7 @@ export const createQuestionRecorder = ({
     if (!answers.has(key)) answers.set(key, questions[kind](file));
     return answers.get(key);
   };
-  const askNew = (kind, file) => ask(JSON.stringify([kind, file]), kind, file);
+  const askNew = (kind, file) => ask(`${kind}\0${file}`, kind, file);
 
   let host;
   const recordingHost = () => {
@@ -121,7 +123,7 @@ export const createQuestionRecorder = ({
         if (isValidSharedQuestion(question)) {
           const [kind, relFile, expected] = question;
           const absFile = fromRelative(relFile);
-          const key = JSON.stringify([kind, absFile]);
+          const key = `${kind}\0${absFile}`;
           try {
             const actual = ask(key, kind, absFile);
             if (PATH_ANSWER_KINDS.has(kind)) {
@@ -153,7 +155,7 @@ export const createQuestionRecorder = ({
         const question = storedLocalQuestions[index];
         if (Array.isArray(question) && Object.hasOwn(questions, question[0])) {
           const [kind, file, answer] = question;
-          const key = JSON.stringify([kind, file]);
+          const key = `${kind}\0${file}`;
           try {
             if (typeof file === 'string' && ask(key, kind, file) === answer) {
               localHolding[index] = key;
@@ -170,7 +172,9 @@ export const createQuestionRecorder = ({
   const toSharedQuestions = (questionKeys) => {
     const tuples = [];
     for (const questionKey of questionKeys) {
-      const [kind, file] = JSON.parse(questionKey);
+      const sep = questionKey.indexOf('\0');
+      const kind = questionKey.slice(0, sep);
+      const file = questionKey.slice(sep + 1);
       const relFile = toRelative(file);
       if (relFile === null) return null;
       const answer = answers.get(questionKey);

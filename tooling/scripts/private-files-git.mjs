@@ -1,7 +1,7 @@
 // Core git subprocess primitives, split-repo constants, and pure-FS ref/config
 // readers shared across private-files submodules.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import {
   constants,
   copyFileSync,
@@ -37,24 +37,52 @@ export const withRunEnv = (extraEnv, fn) =>
   extraEnv ? runEnvStore.run(extraEnv, fn) : fn();
 export { inherited };
 
-export const run = (cwd, args, { env, input } = {}) => {
+const resolveRunEnv = (env) => {
   const scopedEnv = runEnvStore.getStore();
-  let merged = inherited;
-  if (scopedEnv || env) {
-    merged = { ...inherited, ...scopedEnv, ...env };
-    delete merged.GIT_LITERAL_PATHSPECS;
-  }
-  return spawnSync('git', args, {
+  if (!scopedEnv && !env) return inherited;
+  const merged = { ...inherited, ...scopedEnv, ...env };
+  delete merged.GIT_LITERAL_PATHSPECS;
+  return merged;
+};
+
+export const run = (cwd, args, { env, input } = {}) =>
+  spawnSync('git', args, {
     cwd,
     encoding: 'utf-8',
-    env: merged,
+    env: resolveRunEnv(env),
     input,
     maxBuffer: 1024 * 1024 * 256,
   });
-};
+
+export const runAsync = (cwd, args, { env } = {}) =>
+  new Promise((resolve) => {
+    execFile(
+      'git',
+      args,
+      {
+        cwd,
+        encoding: 'utf-8',
+        env: resolveRunEnv(env),
+        maxBuffer: 1024 * 1024 * 256,
+      },
+      (error, stdout, stderr) => {
+        const status =
+          error && typeof error.code === 'number' ? error.code : error ? 1 : 0;
+        resolve({ status, stderr: stderr ?? '', stdout: stdout ?? '' });
+      }
+    );
+  });
 
 export const must = (cwd, args, options) => {
   const result = run(cwd, args, options);
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
+  }
+  return result.stdout;
+};
+
+export const mustAsync = async (cwd, args, options) => {
+  const result = await runAsync(cwd, args, options);
   if (result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
   }
@@ -99,6 +127,24 @@ export const privateGit = (root, args, options) =>
 
 export const privateMust = (root, args, options) => {
   const result = privateGit(root, args, options);
+  if (result.status !== 0) {
+    throw new Error(
+      `private git ${args.join(' ')} failed: ${result.stderr.trim()}`
+    );
+  }
+  return result.stdout;
+};
+
+export const privateMustAsync = async (root, args, options) => {
+  const result = await runAsync(
+    root,
+    [
+      `--git-dir=${path.join(root, PRIVATE_DIR)}`,
+      `--work-tree=${root}`,
+      ...args,
+    ],
+    options
+  );
   if (result.status !== 0) {
     throw new Error(
       `private git ${args.join(' ')} failed: ${result.stderr.trim()}`

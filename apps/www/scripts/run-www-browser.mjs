@@ -430,6 +430,7 @@ try {
   const [serverResult, poolResult] = await Promise.all([
     startManagedWwwServer({
       appRoot,
+      deferReadyWait: isProdServerMode,
       distDirName: managedDistDirName,
       env: process.env,
       mode: serverMode,
@@ -464,13 +465,36 @@ try {
     exitSignal = result.signal;
     exitCode = result.code;
   } else {
-    const result = await runPlaywright({
-      ...process.env,
-      ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
-      PLATE_WWW_PREWARMED: '1',
-      PLATE_WWW_SERVER_VERIFIED: '1',
-      PLAYWRIGHT_BASE_URL: managedServer.baseURL,
+    const prewarmAbort = new AbortController();
+    const onOuterAbort = () => prewarmAbort.abort();
+    abortController.signal.addEventListener('abort', onOuterAbort, {
+      once: true,
     });
+    if (isProdServerMode && prewarmTargetRoutes.length > 0) {
+      // Warm dynamic prod SSR routes in the background while Playwright boots
+      // its CLI and worker processes so initial page.goto() hits warm SSR modules.
+      void prewarmRoutes(
+        managedServer.baseURL,
+        prewarmTargetRoutes,
+        Date.now() + SERVER_START_TIMEOUT_MS,
+        prewarmAbort.signal
+      ).catch(() => {});
+    }
+    let result;
+    try {
+      result = await runPlaywright({
+        ...process.env,
+        ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+        PLATE_WWW_PREWARMED: '1',
+        ...(isProdServerMode
+          ? { PLATE_WWW_SERVER_STARTING: '1' }
+          : { PLATE_WWW_SERVER_VERIFIED: '1' }),
+        PLAYWRIGHT_BASE_URL: managedServer.baseURL,
+      });
+    } finally {
+      prewarmAbort.abort();
+      abortController.signal.removeEventListener('abort', onOuterAbort);
+    }
 
     exitSignal = terminatingSignal ?? result.signal;
     exitCode = result.code ?? 1;

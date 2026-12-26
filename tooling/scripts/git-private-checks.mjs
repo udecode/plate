@@ -17,7 +17,8 @@ import {
   privateGit,
   privateMust,
   privatePaths,
-  repoFiles,
+  repoFilesAsync,
+  resolveGitCommonDirFs,
   run,
   UPSTREAM,
 } from './private-files.mjs';
@@ -192,35 +193,55 @@ export const unsaved = (root) => {
  */
 export const crossingImports = async (root, only) => {
   if (!existsSync(path.join(root, PRIVATE_LIST))) return [];
-  const graph = await import('./import-graph.mjs');
-  const files = repoFiles(root, { untracked: true });
-  const hidden = new Set(files.private);
   const real = realpathSync(root);
-  const { moduleSpecifiers, resolveImport, save } = only
-    ? { ...graph, save: () => {} }
-    : graph.storedGraph(
-        path.join(
-          must(root, [
-            'rev-parse',
-            '--path-format=absolute',
-            '--git-common-dir',
-          ]).trim(),
-          'plate-imports'
-        ),
-        real
-      );
+  const realPrefix = real.endsWith(path.sep) ? real : `${real}${path.sep}`;
+  const isWin32 = process.platform === 'win32';
+  const commonDir = only
+    ? null
+    : (resolveGitCommonDirFs(root) ??
+      must(root, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ]).trim());
+  // Overlap async public+private git ls-files with loading import-graph and its
+  // stored resolution cache on the main thread.
+  const [files, graphOps] = await Promise.all([
+    repoFilesAsync(root, { untracked: true }),
+    import('./import-graph.mjs').then((graph) =>
+      only
+        ? { ...graph, save: () => {} }
+        : graph.storedGraph(path.join(commonDir, 'plate-imports'), real)
+    ),
+  ]);
+  const hidden = new Set(files.private);
+  const { moduleSpecifiers, resolveImport, save } = graphOps;
   const crossings = [];
   for (const file of files.public) {
     if (only && !only.has(file)) continue;
-    if (!CODE.test(file) || !existsSync(path.join(real, file))) continue;
+    if (!CODE.test(file)) continue;
     const absolute = path.join(real, file);
-    for (const specifier of moduleSpecifiers(absolute)) {
+    let specifiers;
+    try {
+      specifiers = moduleSpecifiers(absolute);
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue;
+      throw error;
+    }
+    for (const specifier of specifiers) {
       if (UNIT_TEST_RUNNER.test(specifier) && !AGENT_TOOLING.test(file)) {
         crossings.push(`${file} imports the test runner ${specifier}`);
         continue;
       }
+      if (specifier.startsWith('node:') || specifier.startsWith('bun:')) {
+        continue;
+      }
       const hit = resolveImport(absolute, specifier);
-      const target = hit && path.relative(real, hit);
+      if (!hit) continue;
+      const target =
+        !isWin32 && hit.startsWith(realPrefix)
+          ? hit.slice(realPrefix.length)
+          : path.relative(real, hit);
       if (target && hidden.has(target)) {
         crossings.push(`${file} imports ${target}`);
       }

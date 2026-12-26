@@ -57,19 +57,43 @@ export const openStoredGraph = (
     : resolvedRoot;
   const rootBases =
     realRoot === resolvedRoot ? [realRoot] : [realRoot, resolvedRoot];
+  const rootPrefixes = rootBases.map((base) =>
+    base.endsWith(path.sep) ? base : `${base}${path.sep}`
+  );
+  const isWin32 = process.platform === 'win32';
   const toRelative = (filePath) => {
-    const normalized = path.resolve(filePath);
-    for (const base of rootBases) {
-      if (normalized === base) return '';
-      const prefix = base.endsWith(path.sep) ? base : `${base}${path.sep}`;
+    const normalized =
+      !isWin32 &&
+      filePath.startsWith(rootPrefixes[0]) &&
+      !filePath.includes('/..') &&
+      !filePath.includes('/./')
+        ? filePath
+        : path.resolve(filePath);
+    for (let i = 0; i < rootBases.length; i += 1) {
+      if (normalized === rootBases[i]) return '';
+      const prefix = rootPrefixes[i];
       if (normalized.startsWith(prefix)) {
-        return toPosixPath(normalized.slice(prefix.length));
+        const sliced = normalized.slice(prefix.length);
+        return isWin32 ? toPosixPath(sliced) : sliced;
       }
     }
     return null;
   };
+  const relDirCache = new Map();
+  const toRelativeDir = (dirPath) => {
+    let rel = relDirCache.get(dirPath);
+    if (rel === undefined) {
+      rel = toRelative(dirPath);
+      relDirCache.set(dirPath, rel);
+    }
+    return rel;
+  };
   const fromRelative = (rel) =>
-    rel === '' ? realRoot : path.join(realRoot, ...rel.split('/'));
+    rel === ''
+      ? realRoot
+      : isWin32
+        ? path.join(realRoot, ...rel.split('/'))
+        : `${rootPrefixes[0]}${rel}`;
 
   const checkoutKey = scope ? `${realRoot}\0${scope}` : realRoot;
   const checkoutFile = path.join(store, `checkout-${sha1(checkoutKey)}.json`);
@@ -91,12 +115,35 @@ export const openStoredGraph = (
       (Object.hasOwn(storedSpecifiers, key) ? storedSpecifiers[key] : null);
     return isSpecifierEntry(entry) ? entry : undefined;
   };
+  const statCache = new Map();
+  const cachedBigStat = (filePath) => {
+    let st = statCache.get(filePath);
+    if (st === undefined) {
+      try {
+        st =
+          fs.statSync(filePath, { bigint: true, throwIfNoEntry: false }) ??
+          null;
+      } catch {
+        st = null;
+      }
+      statCache.set(filePath, st);
+    }
+    return st;
+  };
+
   const parsedEntries = new Map();
   const entryOf = (filename) => {
     const cached = parsedEntries.get(filename);
     if (cached) return cached;
     if (!parsesAsModule(filename)) return [[], [], []];
-    const stat = fs.statSync(filename, { bigint: true });
+    const stat = cachedBigStat(filename);
+    if (!stat) {
+      const error = new Error(
+        `ENOENT: no such file or directory, stat '${filename}'`
+      );
+      error.code = 'ENOENT';
+      throw error;
+    }
     const stamp = stampOf(stat);
     const fileKey = toRelative(filename) ?? filename;
     const kept = Object.hasOwn(storedFiles, fileKey)
@@ -130,6 +177,7 @@ export const openStoredGraph = (
   const effectsOf = (filename) => entryOf(filename)[2];
 
   const recorder = createQuestionRecorder({
+    cachedStat: cachedBigStat,
     fromRelative,
     isFile,
     loadTypeScript,
@@ -161,7 +209,7 @@ export const openStoredGraph = (
     const absKey = `${fromDir}\0${specifier}`;
     if (resolvedCache.has(absKey)) return resolvedCache.get(absKey);
 
-    const relDir = toRelative(fromDir);
+    const relDir = toRelativeDir(fromDir);
     const relKey = relDir === null ? null : `${relDir}\0${specifier}`;
     if (relKey !== null) {
       const kept = storedSharedResolutions.get(relKey);
@@ -169,7 +217,7 @@ export const openStoredGraph = (
       if (kept?.indexes.length > 0 && kept.indexes.every(sharedHolds)) {
         const result = kept.result === null ? null : fromRelative(kept.result);
         sharedResolutions.set(relKey, {
-          questions: kept.indexes.map((index) => storedSharedQuestions[index]),
+          indexes: kept.indexes,
           result: kept.result,
         });
         resolvedCache.set(absKey, result);
@@ -251,7 +299,19 @@ export const openStoredGraph = (
             merged.push([key, { questions: entryQuestions, result }]);
           }
         }
-        for (const entry of sharedResolutions) merged.push(entry);
+        for (const [key, entry] of sharedResolutions) {
+          merged.push([
+            key,
+            entry.questions
+              ? entry
+              : {
+                  questions: entry.indexes.map(
+                    (index) => storedSharedQuestions[index]
+                  ),
+                  result: entry.result,
+                },
+          ]);
+        }
         writeAtomically(
           resolutionsFile,
           JSON.stringify(
@@ -268,10 +328,14 @@ export const openStoredGraph = (
           ([key, { asked: questionKeys, result }]) => [
             key,
             {
-              questions: questionKeys.map((question) => [
-                ...JSON.parse(question),
-                recorder.getAnswer(question),
-              ]),
+              questions: questionKeys.map((question) => {
+                const sep = question.indexOf('\0');
+                return [
+                  question.slice(0, sep),
+                  question.slice(sep + 1),
+                  recorder.getAnswer(question),
+                ];
+              }),
               result,
             },
           ]

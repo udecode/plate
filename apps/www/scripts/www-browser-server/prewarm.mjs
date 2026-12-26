@@ -50,6 +50,34 @@ export const requestReady = (url, timeoutMs, signal) =>
     request.once('error', (error) => finish(reject, error));
   });
 
+export const waitForReadyEndpoint = async (
+  url,
+  timeoutMs = 60_000,
+  intervalMs = 15
+) => {
+  const deadline = Date.now() + timeoutMs;
+  let lastResponse = null;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const response = await requestReady(url, deadline - Date.now());
+      if (response.statusCode === 200) {
+        return response;
+      }
+      lastResponse = response;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, intervalMs);
+    });
+  }
+  if (lastResponse) return lastResponse;
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Timed out waiting for ${url}`);
+};
+
 export const readWarmState = (statePath) => {
   if (!statePath || !existsSync(statePath)) return new Set();
   try {

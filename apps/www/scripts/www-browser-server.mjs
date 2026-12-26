@@ -52,6 +52,7 @@ const LOCAL_URL_PATTERN = /^\s*-\s*Local:\s*(https?:\/\/\S+)\s*$/;
 
 export const startManagedWwwServer = async ({
   appRoot,
+  deferReadyWait = false,
   distDirName = null,
   env = process.env,
   mode = 'dev',
@@ -273,6 +274,18 @@ export const startManagedWwwServer = async ({
 
   const baseURL = firstEvent.url;
   const readyURL = new URL('/api/plite/ready', baseURL);
+
+  if (deferReadyWait && isProdMode && prewarmTargetRoutes.length === 0) {
+    return {
+      baseURL,
+      child,
+      close: async () => {
+        stopping = true;
+        await stopServer(child);
+      },
+      mode,
+    };
+  }
 
   while (Date.now() < deadline) {
     if (signal?.aborted || serverExited) break;
