@@ -486,7 +486,7 @@ function applyPostRemoveDonations(
   }
 
   // Donate the removed first block's id to a surviving replacement paragraph
-  // inserted for a full-container delete (mirroring plitejs donateReservedIds).
+  // inserted for a full-container delete (mirroring core donateReservedIds).
   for (const donation of donatedFirstIds.values()) {
     const curDoc = tx.getValue();
     const siblings =

@@ -5,7 +5,7 @@ import { SiteHeader } from '@/components/site-header';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { getDocsNavSidebar } from '@/lib/docs-page-tree';
 
-const isPliteMode = process.env.PLATE_WWW_PLITE === '1';
+const isEditorShellMode = process.env.PLATE_WWW_PLITE === '1';
 
 export default function DocsLayout({ children }: ({
   children: React.ReactNode;
@@ -14,7 +14,7 @@ export default function DocsLayout({ children }: ({
 
   return (
     <>
-      {isPliteMode && (
+      {isEditorShellMode && (
         <Suspense fallback={null}>
           <SiteHeader />
         </Suspense>

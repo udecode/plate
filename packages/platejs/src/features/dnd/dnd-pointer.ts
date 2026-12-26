@@ -111,8 +111,6 @@ function mountPointer(m: PointerMount): Transfer {
     ps,
     getAttr,
     FORM_TAGS: FORM_CONTROL_TAGS,
-    // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
-    LEGACY_PL_FRAGMENT_MIME: 'application/x-plite-fragment',
     applyClampedSelection: (a, b) => {
       editor.tx((tx) => tx.setSelection(m.range(a, b)), {
         origin: 'dom:selection',
@@ -382,10 +380,7 @@ function createInputPointerDragController(
   );
   const hasCustomDragPayload = (dt: DataTransfer | null | undefined): boolean =>
     Boolean(
-      dt?.types &&
-      Array.from(dt.types).some(
-        (t) => !STANDARD_DRAG_TYPES.has(t) && t !== ctx.LEGACY_PL_FRAGMENT_MIME
-      )
+      dt?.types && Array.from(dt.types).some((t) => !STANDARD_DRAG_TYPES.has(t))
     );
 
   const allowCopyMove = (event: DragEvent) => {

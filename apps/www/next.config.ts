@@ -540,6 +540,14 @@ const nextConfig = (_phase: string) => {
           destination: '/cn/llms/:section',
           source: '/cn/llms-:section(agents|pro).txt',
         },
+        ...(isDev || isLocalBrowserProd
+          ? [
+              {
+                destination: '/api/ready',
+                source: '/api/plite/ready',
+              },
+            ]
+          : []),
       ];
     },
   };

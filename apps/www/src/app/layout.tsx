@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 
 import '@/app/globals.css';
 
-const isPliteMode = process.env.PLATE_WWW_PLITE === '1';
+const isEditorShellMode = process.env.PLATE_WWW_PLITE === '1';
 const isBrowserHandleEnabled =
   process.env.NEXT_PUBLIC_PLATE_BROWSER_HANDLE === '1';
 
@@ -150,7 +150,7 @@ export default function RootLayout({
           </NuqsAdapter>
         )}
 
-        {!isPliteMode && <TailwindIndicator />}
+        {!isEditorShellMode && <TailwindIndicator />}
 
         <Toaster />
         {driveDirectory() && (

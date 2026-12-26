@@ -311,7 +311,7 @@ function getPagerIndex(
 
   indexMap = new Map();
   // Fumadocs' findNeighbour flattens nested root folders into the main
-  // root's page list, so /docs/api/react-hooks would page into Plite.
+  // root's page list, so /docs/api/react-hooks would page across nested doc roots.
   const sequences = [
     ...getNestedRoots(tree.children).map((folder) =>
       flattenRootPages(folder.children)

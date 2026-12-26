@@ -91,7 +91,7 @@ export function createMenuAndLinkChecks(
           ) {
             violations.push({
               file: normalized,
-              fix: 'Never persist ephemeral Plite NodeKey values in # anchor URLs; use a persisted bookmark slug or durable non-fill element id.',
+              fix: 'Never persist ephemeral editor NodeKey values in # anchor URLs; use a persisted bookmark slug or durable non-fill element id.',
               invariant: 'link-no-ephemeral-nodekey-url',
               line: lineOf(sourceFile, span.expression),
             });

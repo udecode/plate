@@ -471,7 +471,7 @@ const canonicalReserveJsonKey = (value: unknown): string => {
   return `${typeof value}:${JSON.stringify(value)}`;
 };
 
-// Matches plitejs `hashSchemaIdentityString` (FNV-1a 64-bit) so stripped
+// Matches core `hashSchemaIdentityString` (FNV-1a 64-bit) so stripped
 // `built: true` authored-reserves keep valid content-hashed record IDs.
 const hashReserveNodeKey = (value: string): string => {
   let high = 0xcb_f2_9c_e4;

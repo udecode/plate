@@ -39,7 +39,7 @@ export type InkLayerOrigin = Readonly<{
 
 /**
  * Resolve `layer`'s padding-box viewport origin, axis-aligned CSS scale, and
- * unscaled size in a single `getBoundingClientRect()` read via Plite's shared
+ * unscaled size in a single `getBoundingClientRect()` read via the shared
  * `readContainerFrame`. Returns `null` under non-axis-aligned or zero-scale transforms.
  */
 export const inkLayerOriginOf = (

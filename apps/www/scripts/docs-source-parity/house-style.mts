@@ -309,7 +309,7 @@ export async function checkPlateDocsHouseStyle(
 
   if (process.argv.includes('--audit')) {
     console.info(
-      `[plate-docs audit] 0 hard blockers (${previewsWithCaption} captioned previews, 0 legacy <API*> EN files, 0 raw JSX leaks, 0 orphan EN Plate/Plite pages; advisory: ${fenceCommentFiles} files with // lines in ts/tsx fences)`
+      `[plate-docs audit] 0 hard blockers (${previewsWithCaption} captioned previews, 0 legacy <API*> EN files, 0 raw JSX leaks, 0 orphan EN Plate pages; advisory: ${fenceCommentFiles} files with // lines in ts/tsx fences)`
     );
   }
 }

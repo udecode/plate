@@ -273,7 +273,7 @@ export const startManagedWwwServer = async ({
   }
 
   const baseURL = firstEvent.url;
-  const readyURL = new URL('/api/plite/ready', baseURL);
+  const readyURL = new URL('/api/ready', baseURL);
 
   if (deferReadyWait && isProdMode && prewarmTargetRoutes.length === 0) {
     return {
@@ -300,12 +300,14 @@ export const startManagedWwwServer = async ({
       if (response.statusCode === 200) {
         const payload = JSON.parse(response.body);
         const validMode = isProdMode
-          ? payload.mode === 'prod' && payload.plite && payload.dynamicDocs
-          : payload.plite && payload.devSource && payload.dynamicDocs;
+          ? payload.mode === 'prod' &&
+            payload.editorShell &&
+            payload.dynamicDocs
+          : payload.editorShell && payload.devSource && payload.dynamicDocs;
 
         if (!validMode) {
           throw new Error(
-            `Managed www server at ${baseURL} is not in Plite ${mode} mode: ${JSON.stringify(payload)}`
+            `Managed www server at ${baseURL} is not in editor-shell ${mode} mode: ${JSON.stringify(payload)}`
           );
         }
 
@@ -385,7 +387,7 @@ export const startManagedWwwServer = async ({
   if (signal?.aborted) return null;
   if (serverExited) {
     throw formatStartupError(
-      serverExitReason ?? `${serverLabel} exited before /api/plite/ready`
+      serverExitReason ?? `${serverLabel} exited before /api/ready`
     );
   }
 

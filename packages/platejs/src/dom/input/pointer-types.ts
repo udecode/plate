@@ -15,7 +15,6 @@ export interface InputPointerState {
 
 export interface InputPointerDragContext extends PointerMount {
   readonly FORM_TAGS: ReadonlySet<string>;
-  readonly LEGACY_PL_FRAGMENT_MIME: string;
   readonly applyClampedSelection: (anchor: Point, focus: Point) => void;
   readonly clearProgrammaticExportGuard: () => void;
   readonly getAttr: (el: Element, name: string) => string | null;

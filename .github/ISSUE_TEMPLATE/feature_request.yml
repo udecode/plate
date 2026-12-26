@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a new Plate or Plite capability.
+description: Propose a new Plate capability.
 type: Feature
 body:
   - type: markdown
@@ -23,8 +23,8 @@ body:
       label: Owner surface
       description: Choose the owner that best matches the request.
       options:
-        - Plite substrate
-        - Plate framework or plugin
+        - Plate core engine
+        - Plate plugins or React components
         - Docs, examples, templates, or registry
         - Unsure
     validations:
@@ -33,7 +33,7 @@ body:
     id: vision_fit
     attributes:
       label: Vision fit
-      description: Does this fit Plate/Plite's current direction?
+      description: Does this fit Plate's current direction?
       options:
         - Yes
         - Unsure
@@ -67,7 +67,7 @@ body:
     attributes:
       label: What would make this not worth doing?
       description: Name the tradeoff, complexity, compatibility cost, or product boundary that should make maintainers reject or defer this.
-      placeholder: Not worth it if it requires putting product-specific UX into Plite core.
+      placeholder: Not worth it if it requires putting product-specific UX into Plate core.
     validations:
       required: true
   - type: textarea

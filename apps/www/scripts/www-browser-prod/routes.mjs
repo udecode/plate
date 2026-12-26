@@ -30,7 +30,7 @@ export const WWW_BROWSER_PROD_BUILD_PATHS = [
   'app/api/ai/copilot/route.ts',
   'app/api/create/theme/route.ts',
   'app/api/files/route.ts',
-  'app/api/plite/ready/route.ts',
+  'app/api/ready/route.ts',
   'app/api/registry-source/[name]/route.ts',
   'app/api/docs-sidebar/route.ts',
   'app/api/search/route.ts',

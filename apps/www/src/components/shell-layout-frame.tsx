@@ -14,7 +14,7 @@ function isDesignerPathname(pathname: string | null) {
 export function DesignerRouteSync({
   targetSlot = 'layout',
 }: {
-  targetSlot?: 'layout' | 'plite-layout';
+  targetSlot?: 'layout' | 'editor-layout';
 }) {
   const pathname = usePathname();
 
