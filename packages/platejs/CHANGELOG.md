@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.177
+
+### Patch Changes
+
+- [`d6345d8`](https://github.com/udecode/plate/commit/d6345d86cef04cef706f238eec6640a8131a8aa1) by [@zbeyens](https://github.com/zbeyens) – Remove unused `deserializeMarkdown`, standalone `createMarkdownStream`, and 1-argument `serializeMarkdown(nodes)` overload from `platejs/markdown`; pass `{ plugins }` or an `Editor` instance to `parseMarkdown` and `serializeMarkdown`.
+
+- [`962617e`](https://github.com/udecode/plate/commit/962617e68d60a1f737a0482f448d7a6ead314932) by [@zbeyens](https://github.com/zbeyens) – Preserve exact comment anchor ranges across text-node merges during `migrateDocument` and `migrateV54`, and implement `SyncStorage` on `postgresStorage()` so it plugs directly into `createSyncServer({ storage })`.
+
 ## 54.0.0-beta.176
 
 ### Patch Changes
