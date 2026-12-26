@@ -128,6 +128,7 @@ export interface StarterInkStroke {
   readonly id: string;
   readonly label?: string;
   readonly points: ReadonlyArray<{ readonly x: number; readonly y: number }>;
+  readonly targetText?: string;
 }
 
 /** Passage text and freehand strokes rendered by the starter ink artifact. */

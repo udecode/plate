@@ -391,6 +391,7 @@ const LAUNCH_INK: StarterInkPayload = {
         { x: 318, y: 99 },
         { x: 348, y: 100 },
       ],
+      targetText: 'sales can request 25% with VP sign-off',
     },
     {
       color: '#e11d48',
@@ -402,6 +403,7 @@ const LAUNCH_INK: StarterInkPayload = {
         { x: 246, y: 254.5 },
         { x: 306, y: 253 },
       ],
+      targetText: 'crosses 120% twice in one quarter',
     },
   ],
 };

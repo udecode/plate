@@ -118,6 +118,7 @@ import {
   UserDirectoryProvider,
   useUserDirectory,
 } from '@/registry/components/editor/user-directory';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { AgentStarterQuestionnaireCard } from './agent-starter-questionnaire';
 
@@ -331,6 +332,9 @@ const readInk = (payload: string): StarterInkPayload => {
               id: stroke.id,
               ...(typeof stroke.label === 'string'
                 ? { label: stroke.label }
+                : {}),
+              ...(typeof stroke.targetText === 'string' && stroke.targetText
+                ? { targetText: stroke.targetText }
                 : {}),
               points: stroke.points.flatMap((point) =>
                 isRecord(point)
@@ -749,7 +753,7 @@ function DocPane({
             preferredChangeId={preferredChangeId}
           />
           <SuggestionReviewBar
-            className="min-h-10 md:min-h-10 md:py-1"
+            className="min-h-12 py-0 md:min-h-10 md:py-1"
             showViewToggle={false}
           />
           <EditorContainer className="min-h-0 flex-1">
@@ -794,13 +798,13 @@ function BoardPane({
       className="flex h-full min-h-0 flex-col"
       data-slot="agent-starter-board"
     >
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3 md:h-10">
         <span className="text-sm font-medium">{board.frameTitle}</span>
         <span className="text-xs text-muted-foreground">
           {board.cards.length} cards
         </span>
         <Button
-          className="ms-auto h-7 gap-1 px-2 text-xs"
+          className="ms-auto h-8 gap-1 px-2.5 text-xs md:h-7 md:px-2"
           size="sm"
           variant="outline"
           onClick={() => {
@@ -942,6 +946,83 @@ function BoardPane({
   );
 }
 
+type InkLineRect = {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+};
+
+type InkSegment =
+  | { key: string; stroke?: undefined; text: string }
+  | { key: string; stroke: StarterInkStroke; text: string };
+
+const splitParagraphByInkTargets = (
+  paragraph: string,
+  strokes: readonly StarterInkStroke[]
+): InkSegment[] => {
+  const targeted = strokes.filter(
+    (stroke): stroke is StarterInkStroke & { targetText: string } =>
+      Boolean(stroke.targetText)
+  );
+  if (targeted.length === 0) {
+    return [{ key: 'plain-0', text: paragraph }];
+  }
+
+  const segments: InkSegment[] = [];
+  let cursor = 0;
+
+  while (cursor < paragraph.length) {
+    let bestIndex = -1;
+    let bestStroke: (StarterInkStroke & { targetText: string }) | null = null;
+
+    for (const stroke of targeted) {
+      const found = paragraph.indexOf(stroke.targetText, cursor);
+      if (found === -1) continue;
+      if (bestIndex === -1 || found < bestIndex) {
+        bestIndex = found;
+        bestStroke = stroke;
+      }
+    }
+
+    if (!bestStroke || bestIndex === -1) {
+      segments.push({
+        key: `plain-${cursor}`,
+        text: paragraph.slice(cursor),
+      });
+      break;
+    }
+
+    if (bestIndex > cursor) {
+      segments.push({
+        key: `plain-${cursor}`,
+        text: paragraph.slice(cursor, bestIndex),
+      });
+    }
+
+    segments.push({
+      key: `target-${bestStroke.id}-${bestIndex}`,
+      stroke: bestStroke,
+      text: bestStroke.targetText,
+    });
+    cursor = bestIndex + bestStroke.targetText.length;
+  }
+
+  return segments;
+};
+
+const inkUnderlinePoints = (rect: InkLineRect) => {
+  const y = rect.bottom + 1.5;
+  const width = rect.right - rect.left;
+
+  return [
+    `${rect.left.toFixed(1)},${(y + 0.6).toFixed(1)}`,
+    `${(rect.left + width * 0.28).toFixed(1)},${(y - 0.8).toFixed(1)}`,
+    `${(rect.left + width * 0.64).toFixed(1)},${(y + 0.9).toFixed(1)}`,
+    `${rect.right.toFixed(1)},${(y - 0.3).toFixed(1)}`,
+  ].join(' ');
+};
+
 function InkPane({
   artifact,
   onCommit,
@@ -952,16 +1033,65 @@ function InkPane({
   onSteer: (ink: StarterInkPayload) => void;
 }) {
   const ink = readInk(artifact.payload);
+  const cardRef = React.useRef<HTMLDivElement>(null);
   const [strokeDraft, setStrokeDraft] = React.useState<StarterInkStroke | null>(
     null
   );
+  const [layout, setLayout] = React.useState<{
+    height: number;
+    rects: Record<string, InkLineRect[]>;
+    width: number;
+  } | null>(null);
 
   const save = (strokes: readonly StarterInkStroke[], label: string) =>
     onCommit(JSON.stringify({ ...ink, strokes }), label);
 
+  React.useEffect(() => {
+    const card = cardRef.current;
+    if (!card) return undefined;
+
+    const measure = () => {
+      const cardRect = card.getBoundingClientRect();
+      if (cardRect.width <= 0 || cardRect.height <= 0) return;
+
+      const rects: Record<string, InkLineRect[]> = {};
+      for (const el of card.querySelectorAll<HTMLElement>(
+        '[data-ink-target]'
+      )) {
+        const id = el.dataset.inkTarget;
+        if (!id) continue;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const lines = [...range.getClientRects()]
+          .filter((rect) => rect.width > 1 && rect.height > 1)
+          .map((rect) => ({
+            bottom: rect.bottom - cardRect.top,
+            left: rect.left - cardRect.left,
+            right: rect.right - cardRect.left,
+            top: rect.top - cardRect.top,
+          }));
+        if (lines.length > 0) {
+          rects[id] = lines;
+        }
+      }
+
+      setLayout({
+        height: cardRect.height,
+        rects,
+        width: cardRect.width,
+      });
+    };
+
+    measure();
+
+    return observeResize(card, measure);
+  }, [artifact.payload]);
+
+  const allStrokes = [...ink.strokes, ...(strokeDraft ? [strokeDraft] : [])];
+
   return (
     <div className="flex h-full min-h-0 flex-col" data-slot="agent-starter-ink">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3 md:h-10">
         <span className="min-w-0 truncate text-sm font-medium">
           Mark up the passage
         </span>
@@ -970,7 +1100,7 @@ function InkPane({
         </span>
         <Button
           aria-label="Clear ink marks"
-          className="ms-auto h-7 shrink-0 gap-1 px-2 text-xs"
+          className="ms-auto h-8 shrink-0 gap-1 px-2 text-xs md:h-7"
           disabled={ink.strokes.length === 0}
           size="sm"
           variant="ghost"
@@ -980,7 +1110,7 @@ function InkPane({
           <span className="sr-only sm:not-sr-only">Clear</span>
         </Button>
         <Button
-          className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+          className="h-8 shrink-0 gap-1 px-2.5 text-xs whitespace-nowrap md:h-7 md:px-2"
           disabled={ink.strokes.length === 0}
           size="sm"
           variant="outline"
@@ -990,20 +1120,46 @@ function InkPane({
           Steer with Ink
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto px-6 py-8">
-        {/* Type sizes in container units so the passage wraps the same at any
-            width and strokes saved in view-box space stay on their words. */}
-        <div className="@container relative mx-auto aspect-4/3 w-full max-w-[720px] rounded-xl border bg-background shadow-xs">
-          <div className="absolute inset-0 flex flex-col gap-[4cqw] p-[5.5cqw] font-serif text-[3cqw] leading-[2.3] text-foreground/90 select-none">
+      <div className="min-h-0 flex-1 overflow-auto p-4 sm:px-6 sm:py-8">
+        <div
+          ref={cardRef}
+          className="relative mx-auto w-full max-w-[720px] rounded-xl border bg-background px-5 py-6 shadow-xs sm:px-10 sm:py-9"
+        >
+          <div className="flex flex-col gap-6 font-serif text-[16px] leading-[2.35] text-foreground/90 select-none sm:gap-7 sm:text-[20px] sm:leading-[2.3]">
             {ink.passage.split('\n\n').map((paragraph) => (
-              <p key={paragraph}>{paragraph}</p>
+              <p key={paragraph}>
+                {splitParagraphByInkTargets(paragraph, ink.strokes).map(
+                  (segment) =>
+                    segment.stroke ? (
+                      <span
+                        key={segment.key}
+                        className={
+                          layout?.rects[segment.stroke.id]
+                            ? undefined
+                            : 'underline decoration-rose-500/75 decoration-2 underline-offset-4'
+                        }
+                        data-ink-target={segment.stroke.id}
+                      >
+                        {segment.text}
+                      </span>
+                    ) : (
+                      <React.Fragment key={segment.key}>
+                        {segment.text}
+                      </React.Fragment>
+                    )
+                )}
+              </p>
             ))}
           </div>
           <svg
             aria-label="Ink canvas"
             className="absolute inset-0 size-full cursor-crosshair touch-none"
             role="img"
-            viewBox={`0 0 ${INK_VIEW.width} ${INK_VIEW.height}`}
+            viewBox={
+              layout
+                ? `0 0 ${layout.width} ${layout.height}`
+                : `0 0 ${INK_VIEW.width} ${INK_VIEW.height}`
+            }
             onPointerDown={(event) => {
               event.currentTarget.setPointerCapture(event.pointerId);
               setStrokeDraft({
@@ -1027,35 +1183,97 @@ function InkPane({
               }
             }}
           >
-            {[...ink.strokes, ...(strokeDraft ? [strokeDraft] : [])].map(
-              (stroke) => (
+            {allStrokes.map((stroke) => {
+              const targetLines = layout?.rects[stroke.id];
+              if (targetLines && targetLines.length > 0) {
+                return (
+                  <g key={stroke.id}>
+                    {targetLines.map((rect, index) => (
+                      <polyline
+                        key={`${stroke.id}-line-${index}`}
+                        fill="none"
+                        points={inkUnderlinePoints(rect)}
+                        stroke={stroke.color}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeOpacity={0.8}
+                        strokeWidth={3.5}
+                      />
+                    ))}
+                  </g>
+                );
+              }
+              if (stroke.targetText) return null;
+
+              const scaleX = layout ? layout.width / INK_VIEW.width : 1;
+              const scaleY = layout ? layout.height / INK_VIEW.height : 1;
+
+              return (
                 <g key={stroke.id}>
                   <polyline
                     fill="none"
                     points={stroke.points
-                      .map((point) => `${point.x},${point.y}`)
+                      .map(
+                        (point) =>
+                          `${(point.x * scaleX).toFixed(1)},${(point.y * scaleY).toFixed(1)}`
+                      )
                       .join(' ')}
                     stroke={stroke.color}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     strokeOpacity={0.75}
-                    strokeWidth={3}
+                    strokeWidth={3.5}
                   />
                   {stroke.label && stroke.points[0] ? (
                     <text
-                      className="fill-rose-600 stroke-background font-sans text-[8px] font-semibold [paint-order:stroke] dark:fill-rose-400"
+                      className="fill-rose-600 stroke-background font-sans text-xs font-semibold [paint-order:stroke] dark:fill-rose-400"
                       strokeLinejoin="round"
                       strokeWidth={3}
-                      x={stroke.points[0].x}
-                      y={Math.max(...stroke.points.map((point) => point.y)) + 9}
+                      x={stroke.points[0].x * scaleX}
+                      y={
+                        Math.max(...stroke.points.map((point) => point.y)) *
+                          scaleY +
+                        15
+                      }
                     >
                       {stroke.label}
                     </text>
                   ) : null}
                 </g>
-              )
-            )}
+              );
+            })}
           </svg>
+          {layout
+            ? ink.strokes.map((stroke) => {
+                const lines = layout.rects[stroke.id];
+                const lastLine = lines?.at(-1);
+                if (!stroke.label || !lastLine) return null;
+                const alignRight = lastLine.left > layout.width - 156;
+
+                return (
+                  <span
+                    key={`${stroke.id}-note`}
+                    className="pointer-events-none absolute font-sans text-xs leading-none font-semibold whitespace-nowrap text-rose-600 dark:text-rose-400"
+                    style={
+                      alignRight
+                        ? {
+                            right: Math.max(
+                              16,
+                              Math.round(layout.width - lastLine.right)
+                            ),
+                            top: Math.round(lastLine.bottom + 4),
+                          }
+                        : {
+                            left: Math.max(16, Math.round(lastLine.left)),
+                            top: Math.round(lastLine.bottom + 4),
+                          }
+                    }
+                  >
+                    {stroke.label}
+                  </span>
+                );
+              })
+            : null}
         </div>
       </div>
     </div>
@@ -1114,7 +1332,7 @@ function TablePane({
       className="flex h-full min-h-0 flex-col"
       data-slot="agent-starter-table"
     >
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3 md:h-10">
         <span className="text-sm font-medium">Q1 → Q2 metrics</span>
         <span className="text-xs text-muted-foreground">
           {table.rows.length} {table.rows.length === 1 ? 'metric' : 'metrics'}
@@ -1128,7 +1346,7 @@ function TablePane({
             <button
               key={view}
               aria-checked={activeView === view}
-              className="inline-flex h-6 items-center gap-1 rounded-[5px] px-2 text-xs text-muted-foreground transition-colors aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs"
+              className="inline-flex h-7 items-center gap-1 rounded-[5px] px-2 text-xs text-muted-foreground transition-colors aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs md:h-6"
               role="radio"
               type="button"
               onClick={() => setActiveView(view)}
@@ -1439,6 +1657,12 @@ export function AgentStarterWorkspace({
   const [mobilePane, setMobilePane] = React.useState<'chat' | 'workbench'>(
     'workbench'
   );
+  const [workbenchUpdated, setWorkbenchUpdated] = React.useState(false);
+  const mobilePaneRef = React.useRef(mobilePane);
+
+  React.useEffect(() => {
+    mobilePaneRef.current = mobilePane;
+  }, [mobilePane]);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [docEpoch, setDocEpoch] = React.useState(0);
   const [focusChangeId, setFocusChangeId] = React.useState<string | null>(null);
@@ -1685,6 +1909,9 @@ export function AgentStarterWorkspace({
     if (targetArtifact.kind === 'doc') {
       setFocusChangeId(update.focusChangeId ?? null);
       setDocEpoch((prev) => prev + 1);
+    }
+    if (mobilePaneRef.current !== 'workbench') {
+      setWorkbenchUpdated(true);
     }
   };
 
@@ -2575,12 +2802,23 @@ export function AgentStarterWorkspace({
               aria-pressed={mobilePane === pane}
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
               type="button"
-              onClick={() => setMobilePane(pane)}
+              onClick={() => {
+                setMobilePane(pane);
+                if (pane === 'workbench') setWorkbenchUpdated(false);
+              }}
             >
               {pane === 'workbench' ? (
                 <>
                   <FileTextIcon className="size-4" />
                   Workbench
+                  {workbenchUpdated && mobilePane !== 'workbench' ? (
+                    <Badge
+                      className="h-5 px-1.5 text-[11px]"
+                      data-slot="agent-starter-workbench-cue"
+                    >
+                      Updated
+                    </Badge>
+                  ) : null}
                 </>
               ) : (
                 <>
