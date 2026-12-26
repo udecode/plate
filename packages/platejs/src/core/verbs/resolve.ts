@@ -1780,7 +1780,8 @@ export const nodesSplit = (
       | Path
       | Pt
       | Sel
-      | { readonly anchor: Pt; readonly focus: Pt; readonly root?: string };
+      | { readonly anchor: Pt; readonly focus: Pt; readonly root?: string }
+      | null;
     readonly match?: (node: any, path: Path) => boolean;
     readonly position?: number;
     readonly props?: RO<Rec>;
