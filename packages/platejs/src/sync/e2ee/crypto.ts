@@ -6,13 +6,7 @@ import {
   UTF8_ENCODER,
 } from './utf8';
 
-export {
-  cmpStr,
-  createAsyncQueue,
-  encodeInjectiveFields,
-  UTF8_DECODER,
-  UTF8_ENCODER,
-};
+export { cmpStr, createAsyncQueue, encodeInjectiveFields };
 
 interface AsyncE2EECipher {
   readonly decrypt: (ciphertext: string, aad: string) => Promise<string>;

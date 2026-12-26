@@ -9,7 +9,6 @@ import type {
   SyncPluginOptions,
   SyncRoomEvent,
   SyncStatus,
-  WireEnvelopeV4,
 } from '.';
 import {
   type CapabilitySlot,
@@ -33,10 +32,9 @@ import {
   EMPTY_SYNC_KEPT,
   type ExtendedSyncTransport,
   type InternalKeptEntry,
-  isTransientRejection,
-  isWireEnvelopeV4,
   notifyAll,
 } from './sync-hub-presence.internal';
+import { createHubTransportBridge } from './sync-hub-transport.internal';
 
 const SYNC_REACT_OPTIONS_CAPABILITY_ID = Symbol.for(
   'platejs.vnext.sync.react.options'
@@ -124,25 +122,6 @@ export function createEditorSyncEntry(
     readonly resolve: () => void;
   }>();
   let disposed = false;
-  let flushEpoch = 0;
-  let inFlightEpoch: number | null = null;
-  let awaitingHeadKey: string | null = null;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let consecutiveTransientFailures = 0;
-
-  const clearRetryTimer = () => {
-    if (retryTimer !== null) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-  };
-
-  const bumpFlushEpoch = () => {
-    flushEpoch += 1;
-    inFlightEpoch = null;
-    awaitingHeadKey = null;
-    clearRetryTimer();
-  };
 
   const getTransport = (): ExtendedSyncTransport | undefined =>
     resolveSyncOptions(editor, explicitOptions).transport;
@@ -155,10 +134,6 @@ export function createEditorSyncEntry(
     return syncEntryOpts?.transport === transport;
   };
 
-  let transportEnvelopeUnsub: (() => void) | null = null;
-  let transportEventUnsub: (() => void) | null = null;
-  let transportPresenceUnsub: (() => void) | null = null;
-  let transportStatusUnsub: (() => void) | null = null;
   let ctrlEventUnsub: (() => void) | null = null;
   let ctrlStatusUnsub: (() => void) | null = null;
   let ctrlKeptUnsub: (() => void) | null = null;
@@ -298,228 +273,31 @@ export function createEditorSyncEntry(
     recordPendingSnapshots,
   } = createPendingConflictTracker({ editor, pushKeptItem });
 
-  const handleInboundEnvelope = (raw: unknown) => {
-    if (disposed) return;
-    if (presence.handlePresenceFrame(raw)) return;
-    if (!isWireEnvelopeV4(raw)) return;
-    const ctrl = getController();
-    if (!ctrl) return;
-    try {
-      const isPendingOwn = ctrl
-        .getPendingOutbound()
-        .some(
-          (pending) =>
-            pending.actorId === raw.actorId &&
-            pending.clientSeq === raw.clientSeq
-        );
-      if (isPendingOwn) {
-        ctrl.acknowledgeServerEnvelope(raw);
-      } else {
-        ctrl.applyRemoteEnvelope(raw);
-      }
-    } catch {
-      // Ignore malformed/duplicate server envelopes while keeping status fresh.
-    }
-    detectWipedPendingConflicts(ctrl);
-    recordPendingSnapshots(ctrl);
-    const nextHead = ctrl.getPendingOutbound()[0];
-    const nextKey = nextHead
-      ? `${nextHead.actorId}:${nextHead.clientSeq}`
-      : null;
-    if (awaitingHeadKey !== null && nextKey !== awaitingHeadKey) {
-      awaitingHeadKey = null;
-    }
-    refreshStatus();
-    if (nextKey !== null && nextKey !== awaitingHeadKey) {
-      flushOutboundToTransport();
-    }
-  };
-
-  const scheduleTransientRetry = (explicitDelayMs?: number) => {
-    if (disposed || connection === 'offline' || connection === 'stopped') {
-      return;
-    }
-    clearRetryTimer();
-    const delayMs =
-      explicitDelayMs !== undefined &&
-      Number.isFinite(explicitDelayMs) &&
-      explicitDelayMs >= 0
-        ? Math.min(30_000, Math.max(1, Math.floor(explicitDelayMs)))
-        : Math.min(5000, 50 * 2 ** Math.min(consecutiveTransientFailures, 6));
-    consecutiveTransientFailures += 1;
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      if (disposed || connection === 'offline' || connection === 'stopped') {
-        return;
-      }
-      flushOutboundToTransport();
-    }, delayMs);
-  };
-
-  const flushOutboundToTransport = () => {
-    if (controllerOwnsTransport()) return;
-    if (
-      disposed ||
-      inFlightEpoch === flushEpoch ||
-      retryTimer !== null ||
-      connection !== 'connected'
-    ) {
-      return;
-    }
-    const transport = getTransport();
-    const ctrl = getController();
-    if (!transport || typeof transport.send !== 'function' || !ctrl) return;
-
-    const head = ctrl.getPendingOutbound()[0];
-    if (!head) {
-      awaitingHeadKey = null;
-      return;
-    }
-
-    const key = `${head.actorId}:${head.clientSeq}`;
-    if (awaitingHeadKey === key) return;
-
-    const originatingCtrl = ctrl;
-    const sendEpoch = flushEpoch;
-    inFlightEpoch = sendEpoch;
-
-    Promise.resolve(transport.send(head))
-      .then((response) => {
-        if (disposed || sendEpoch !== flushEpoch) return;
-        inFlightEpoch = null;
-        const currentCtrl = getController();
-        if (!currentCtrl || currentCtrl !== originatingCtrl) return;
-        const ackEnv = (target: WireEnvelopeV4) => {
-          try {
-            currentCtrl.acknowledgeServerEnvelope(target);
-          } catch {
-            // Ignore already-acknowledged envelope.
-          }
-        };
-        let scheduledRetry = false;
-        if (isWireEnvelopeV4(response)) {
-          consecutiveTransientFailures = 0;
-          ackEnv(response);
-        } else if (typeof response === 'object' && response !== null) {
-          const rec = response as Record<string, unknown>;
-          if (
-            rec.accepted === false ||
-            rec.refused === true ||
-            rec.kept === true
-          ) {
-            if (isTransientRejection(rec)) {
-              const explicitRetry =
-                typeof rec.retryAfterMs === 'number' &&
-                Number.isFinite(rec.retryAfterMs)
-                  ? rec.retryAfterMs
-                  : undefined;
-              refreshStatus();
-              scheduleTransientRetry(explicitRetry);
-              scheduledRetry = true;
-            } else {
-              consecutiveTransientFailures = 0;
-              handlePermanentRejection(head, rec, currentCtrl, key);
-            }
-          } else if (isWireEnvelopeV4(rec.committed)) {
-            consecutiveTransientFailures = 0;
-            ackEnv(rec.committed);
-          } else if (isWireEnvelopeV4(rec.envelope)) {
-            consecutiveTransientFailures = 0;
-            ackEnv(rec.envelope);
-          } else if (rec.accepted === true || rec.ok === true) {
-            consecutiveTransientFailures = 0;
-            ackEnv({
-              actorId: head.actorId,
-              baseRevision: head.baseRevision,
-              clientSeq: head.clientSeq,
-              ...(typeof rec.revision === 'number'
-                ? { revision: rec.revision }
-                : {}),
-              steps: [],
-              timestamp: head.timestamp,
-              version: 4,
-            });
-          }
-        }
-        refreshStatus();
-        if (!scheduledRetry) {
-          const nextHead = currentCtrl.getPendingOutbound()[0];
-          const nextKey = nextHead
-            ? `${nextHead.actorId}:${nextHead.clientSeq}`
-            : null;
-          if (nextKey === key) {
-            awaitingHeadKey = key;
-          } else {
-            awaitingHeadKey = null;
-            if (nextKey !== null) {
-              flushOutboundToTransport();
-            }
-          }
-        }
-      })
-      .catch(() => {
-        if (disposed || sendEpoch !== flushEpoch) return;
-        inFlightEpoch = null;
-        awaitingHeadKey = null;
-        if (getController() !== originatingCtrl) return;
-        refreshStatus();
-        scheduleTransientRetry();
-      });
-  };
-
-  const attachTransportSubscriptions = () => {
-    const transport = getTransport();
-    if (!transport) return;
-    if (!transportEnvelopeUnsub && typeof transport.onEnvelope === 'function') {
-      transportEnvelopeUnsub = transport.onEnvelope((env) => {
-        handleInboundEnvelope(env);
-      });
-    }
-    if (
-      !controllerOwnsTransport() &&
-      !transportEventUnsub &&
-      typeof transport.onEvent === 'function'
-    ) {
-      transportEventUnsub = transport.onEvent((event) => {
-        if (!disposed) emitEvent(event);
-      });
-    }
-    if (!transportPresenceUnsub && typeof transport.onPresence === 'function') {
-      transportPresenceUnsub = transport.onPresence((frame) => {
-        presence.handlePresenceFrame(frame);
-      });
-    }
-    if (
-      !transportStatusUnsub &&
-      typeof transport.subscribeStatus === 'function'
-    ) {
-      transportStatusUnsub = transport.subscribeStatus(() => {
-        const tStatus = transport.getStatus?.();
-        if (tStatus) {
-          ({ connection } = tStatus);
-        }
-        if (connection === 'offline' || connection === 'stopped') {
-          presence.clearRemotePresence();
-        }
-        refreshStatus();
-        if (connection === 'connected') {
-          flushOutboundToTransport();
-          presence.republishLocalPresence();
-        }
-      });
-    }
-  };
-
-  const detachTransportSubscriptions = () => {
-    transportEnvelopeUnsub?.();
-    transportEnvelopeUnsub = null;
-    transportEventUnsub?.();
-    transportEventUnsub = null;
-    transportPresenceUnsub?.();
-    transportPresenceUnsub = null;
-    transportStatusUnsub?.();
-    transportStatusUnsub = null;
-  };
+  const {
+    attachTransportSubscriptions,
+    bumpFlushEpoch,
+    clearAwaitingHead,
+    detachTransportSubscriptions,
+    flushOutboundToTransport,
+    resetTransientFailures,
+  } = createHubTransportBridge({
+    clearRemotePresence: presence.clearRemotePresence,
+    controllerOwnsTransport,
+    detectWipedPendingConflicts,
+    emitEvent,
+    getConnection: () => connection,
+    getController,
+    getTransport,
+    handlePermanentRejection,
+    handlePresenceFrame: presence.handlePresenceFrame,
+    isDisposed: () => disposed,
+    recordPendingSnapshots,
+    refreshStatus,
+    republishLocalPresence: presence.republishLocalPresence,
+    setConnection: (next) => {
+      connection = next;
+    },
+  });
 
   const attachCtrlSubscriptions = (ctrl: SyncControllerApi | null) => {
     ctrlEventUnsub?.();
@@ -559,7 +337,7 @@ export function createEditorSyncEntry(
     boundCtrl = nextCtrl;
     attachCtrlSubscriptions(boundCtrl);
     bumpFlushEpoch();
-    consecutiveTransientFailures = 0;
+    resetTransientFailures();
     if (fallbackKeptEntries.length > 0) {
       fallbackKeptEntries.length = 0;
     }
@@ -648,7 +426,7 @@ export function createEditorSyncEntry(
     const ctrl = getController();
     const transport = getTransport();
     hub.desiredConnected = true;
-    awaitingHeadKey = null;
+    clearAwaitingHead();
     boundTransport = transport;
     attachTransportSubscriptions();
     if (ctrl) ctrl.setOnline(true);
@@ -665,7 +443,7 @@ export function createEditorSyncEntry(
     hub.desiredConnected = false;
     connection = 'offline';
     bumpFlushEpoch();
-    consecutiveTransientFailures = 0;
+    resetTransientFailures();
     detachTransportSubscriptions();
     presence.clearRemotePresence();
     if (ctrl) ctrl.setOnline(false);
@@ -683,7 +461,7 @@ export function createEditorSyncEntry(
     const transport = getTransport();
     hub.desiredConnected = true;
     bumpFlushEpoch();
-    consecutiveTransientFailures = 0;
+    resetTransientFailures();
     boundTransport = transport;
     if (connectingFirst) {
       connection = 'connecting';

@@ -5,10 +5,9 @@ import {
   sameValue,
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
-import type { SyncTransport } from '../compat-contracts';
+import type { SyncTransport } from '../contracts';
 import type { PersistedClientSyncState } from '../index';
-import { isEncryptedEnvelope, type WireEnvelopeV4 } from '../wire';
-import { LOCAL_SYNC_INTERNAL_PORT, type LocalSyncApi } from './contracts';
+import { isEncryptedEnvelope } from '../wire';
 import {
   diffDocumentsToSteps,
   type EgWalkerBaseAnchor,
@@ -17,33 +16,10 @@ import {
   type EgWalkerMergeResult,
   type SerializedEgWalkerDag,
 } from './eg-walker';
+import { LOCAL_SYNC_INTERNAL_PORT } from './plugin';
+import type { LocalSyncApi } from './types';
 
 export type { CausalAuthorityResolution } from '../e2ee/authority-dag';
-export {
-  type ColdMergeStrategy,
-  createLocalOplog,
-  type CreateLocalOplogOptions,
-  type Frontiers,
-  LOCAL_SYNC_INTERNAL_PORT,
-  type LocalE2eeConfig,
-  type LocalOplog,
-  type LocalSyncApi,
-  type LocalSyncConflict,
-  LocalSyncError,
-  LocalSyncPlugin,
-  type LocalSyncPluginOptions,
-  type LocalSyncStatus,
-  type MergeEpochsOptions,
-  type OpId,
-  type OplogCompactOptions,
-  type OplogCompactResult,
-  type OplogExportMode,
-  type OplogImportOptions,
-  type OplogImportResult,
-  type OplogSignaturePolicy,
-  type OpSpan,
-  type PeerId,
-} from './contracts';
 export type { AeadEnvelopePayload } from '../e2ee/crypto';
 export type {
   BlindRelay,
@@ -81,6 +57,20 @@ export type {
   VerifyKeyEpochGraphResult,
   VersionVector,
 } from '../e2ee/e2ee';
+export type {
+  E2eeMemberRole,
+  EpochMembershipOp,
+  RatchetConflictResolution,
+  RatchetEpochLike,
+  RatchetEpochMember,
+  RatchetInternalNode,
+  RatchetMemberInput,
+  RatchetPathCiphertext,
+  RatchetPathEntry,
+  RatchetTreeUpdatePayload,
+  ReconstructedRatchetTree,
+} from '../e2ee/ratchet-geometry';
+export * from '../mesh';
 export {
   type EgWalkerBaseAnchor,
   type EgWalkerBranchOptions,
@@ -97,26 +87,36 @@ export {
   replayEgWalkerDag,
   type SerializedEgWalkerDag,
 } from './eg-walker';
-export type {
-  E2eeMemberRole,
-  EpochMembershipOp,
-  RatchetConflictResolution,
-  RatchetEpochLike,
-  RatchetEpochMember,
-  RatchetInternalNode,
-  RatchetMemberInput,
-  RatchetPathCiphertext,
-  RatchetPathEntry,
-  RatchetTreeUpdatePayload,
-  ReconstructedRatchetTree,
-} from '../e2ee/ratchet-geometry';
-export * from '../mesh';
+export { createLocalOplog } from './oplog';
+export { LOCAL_SYNC_INTERNAL_PORT, LocalSyncPlugin } from './plugin';
 export {
   coordinatedStorageAdapter,
   type CoordinatedStorageAdapterOptions,
   indexedDbStorageAdapter,
   memoryStorageAdapter,
 } from './storage-adapters';
+export {
+  type ColdMergeStrategy,
+  type CreateLocalOplogOptions,
+  type Frontiers,
+  type LocalE2eeConfig,
+  type LocalOplog,
+  type LocalSyncApi,
+  type LocalSyncConflict,
+  LocalSyncError,
+  type LocalSyncPluginOptions,
+  type LocalSyncStatus,
+  type MergeEpochsOptions,
+  type OpId,
+  type OplogCompactOptions,
+  type OplogCompactResult,
+  type OplogExportMode,
+  type OplogImportOptions,
+  type OplogImportResult,
+  type OplogSignaturePolicy,
+  type OpSpan,
+  type PeerId,
+} from './types';
 
 const requireLocalSyncPort = (editor: Editor): LocalSyncApi => {
   const port = editor.getPort(LOCAL_SYNC_INTERNAL_PORT);
@@ -322,15 +322,6 @@ export function createWebLocks(
     holdIfFree: (name) =>
       held.has(name) ? Promise.resolve(null) : acquireNow(name),
   });
-}
-
-/** In-process publish-subscribe channel for exchanging wire envelopes within a room. */
-export interface LocalSyncChannel {
-  readonly close: () => void;
-  readonly post: (envelope: WireEnvelopeV4) => void;
-  readonly subscribe: (
-    listener: (envelope: WireEnvelopeV4) => void
-  ) => () => void;
 }
 
 /** Storage adapter contract compatible with IndexedDB, SQLite, OPFS, and memory KV backends. */

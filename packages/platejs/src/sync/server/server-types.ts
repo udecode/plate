@@ -8,19 +8,24 @@ import type {
 } from '../../core';
 import { isObj, nonEmptyString } from '../../core/plugin-utils';
 import { isNonNegativeSafeInt } from '../../core/step-validate';
-import type { SyncTokenResult } from '../compat-contracts';
+import type { SyncTokenResult } from '../contracts';
 import type { WireEnvelopeV4 } from '../wire';
 import type { PresencePayload } from './presence';
-import type { SyncAdmitResult, SyncServerRoom } from './room';
-import type {
-  ServerAdmissionResult,
-  SyncAccess,
-  SyncAdmitCallOptions,
-  SyncGrant,
-  SyncLensContext,
-  SyncRequest,
-  SyncServerRoomOptions,
+import type { SyncServerRoom } from './room';
+import {
+  isThenable,
+  isValidAccess,
+  type ServerAdmissionResult,
+  type SyncAccess,
+  type SyncAdmitCallOptions,
+  type SyncAdmitResult,
+  type SyncGrant,
+  type SyncLensContext,
+  type SyncRequest,
+  type SyncServerRoomOptions,
 } from './types';
+
+export { isThenable, isValidAccess };
 
 /** Maximum number of delegated actor entries permitted on a sync grant. */
 export const SYNC_MAX_DELEGATED_ACTORS = 64;
@@ -500,12 +505,6 @@ export type RoomPresenceEntry = Readonly<{
   readonly sender?: { lens: EditorLensPort | null };
 }>;
 
-export const isValidAccess = (value: unknown): value is SyncAccess =>
-  value === 'edit' || value === 'read' || value === 'suggest';
-
-export const isPosInt = (value: unknown): value is number =>
-  Number.isSafeInteger(value) && (value as number) > 0;
-
 export const isExpiredTimestamp = (
   expiresAt: unknown,
   now = Date.now()
@@ -529,18 +528,6 @@ export function tryOr<T>(fn: () => T, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-export function createSerialQueue(): <T>(fn: () => Promise<T>) => Promise<T> {
-  let queue: Promise<unknown> = Promise.resolve();
-  return <T>(fn: () => Promise<T>): Promise<T> => {
-    const task = queue.then(fn);
-    queue = task.then(
-      () => undefined,
-      () => undefined
-    );
-    return task;
-  };
 }
 
 export function refusedResult(
@@ -704,14 +691,6 @@ export function parseSubmitFrame(
 
 export const nonNegSafeInt = (v: unknown): number | null =>
   isNonNegativeSafeInt(v) ? v : null;
-
-export function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as { then?: unknown }).then === 'function'
-  );
-}
 
 export function isValidGrant(grant: unknown): grant is SyncGrant {
   return (

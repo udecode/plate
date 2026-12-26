@@ -1,4 +1,5 @@
 import type { StorageAdapter, StorageChunk, StorageKey } from '../e2ee/e2ee';
+import { createAsyncQueue } from '../e2ee/utf8';
 
 const keyStr = (k: StorageKey): string => JSON.stringify([...k]);
 const isPrefix = (p: StorageKey, full: StorageKey): boolean =>
@@ -282,15 +283,7 @@ export function coordinatedStorageAdapter(
   let inner: Promise<StorageAdapter> | StorageAdapter | null = opener
     ? null
     : (innerOrOptions as StorageAdapter);
-  let tail: Promise<unknown> = Promise.resolve();
-  const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
-    const task = tail.then(fn);
-    tail = task.then(
-      () => undefined,
-      () => undefined
-    );
-    return task;
-  };
+  const enqueue = createAsyncQueue();
   const run = <R>(fn: (s: StorageAdapter) => Promise<R>): Promise<R> =>
     enqueue(() => {
       if (inner === null) {

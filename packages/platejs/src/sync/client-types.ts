@@ -8,17 +8,16 @@ import {
   type SessionHost,
   type Step,
 } from '../core';
-import {
-  matchesDelegatedActorList as matchDelegated,
-  type SyncKeptItem,
-  type SyncPendingWireBinding,
-  type SyncPresenceMeta,
-  type SyncRemoteCursor,
-  type SyncRoomEvent,
-  type SyncStatus,
-  type SyncTokenResult,
-  type SyncTransport,
-} from './compat-contracts';
+import type {
+  SyncKeptItem,
+  SyncPendingWireBinding,
+  SyncPresenceMeta,
+  SyncRemoteCursor,
+  SyncRoomEvent,
+  SyncStatus,
+  SyncTokenResult,
+  SyncTransport,
+} from './contracts';
 import type {
   EgWalkerMergeOptions,
   EgWalkerMergeResult,
@@ -326,13 +325,6 @@ export function asBinaryStorage(raw: unknown): BinarySyncStorageLike | null {
     return candidate as unknown as BinarySyncStorageLike;
   }
   return null;
-}
-
-export function matchesDelegatedActorList(
-  delegated: SyncPluginOptions['delegatedActors'],
-  actorId: string
-): boolean {
-  return matchDelegated(delegated, actorId, 1);
 }
 
 export function resolveEffectiveActorAccess(

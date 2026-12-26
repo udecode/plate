@@ -9,9 +9,9 @@ import {
   isNonNegativeSafeInt,
   isSafeNonEmptyKey,
 } from '../../core/step-validate';
-import { SYNC_MAX_PRESENCE_META_BYTES } from '../compat-contracts';
-import { utf8ByteLength } from '../e2ee/blind-relay-core';
-import { getRootBlocks } from './room';
+import { SYNC_MAX_PRESENCE_META_BYTES } from '../contracts';
+import { utf8ByteLength } from '../e2ee/utf8';
+import { getRootBlocks } from './room-guards';
 import { tryOr } from './server-types';
 
 const MAX_PRESENCE_BYTES = 8192;

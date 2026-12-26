@@ -12,7 +12,6 @@ import type {
   SyncRoomEvent,
   SyncStatus,
   SyncTransport,
-  WireEnvelopeV4,
 } from '.';
 import type { Step } from '../core';
 
@@ -121,16 +120,6 @@ export type ExtendedSyncTransport = SyncTransport & {
 export interface InternalKeptEntry {
   readonly item: SyncKeptItem;
   readonly steps?: readonly Step[];
-}
-
-export function isWireEnvelopeV4(value: unknown): value is WireEnvelopeV4 {
-  if (typeof value !== 'object' || value === null) return false;
-  const rec = value as Record<string, unknown>;
-  return (
-    rec.version === 4 &&
-    typeof rec.actorId === 'string' &&
-    typeof rec.clientSeq === 'number'
-  );
 }
 
 export function notifyAll(set: Set<() => void>): void {

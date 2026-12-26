@@ -104,20 +104,6 @@ export function diffMarkRecords(
   return mods;
 }
 
-/** Inverts a list of mark modifications by swapping `rem` and `add`. */
-export function invertMarkModifications(
-  mods: readonly MarkModification[]
-): readonly MarkModification[] {
-  return mods.map((m) => ({
-    add: m.rem,
-    hasAdd: m.hasRem,
-    hasRem: m.hasAdd,
-    key: m.key,
-    rem: m.add,
-    ...(m.set ? { set: true } : {}),
-  }));
-}
-
 /** Composes two sequential mark modification lists into one minimal disjoint list. */
 export function composeMarkModifications(
   a: readonly MarkModification[],

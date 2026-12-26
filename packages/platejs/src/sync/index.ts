@@ -1,4 +1,28 @@
-export * from './api';
+export {
+  hasSync,
+  type ResolvedSyncApi,
+  SyncApiPort,
+  SyncApiResolverPort,
+  syncDecide,
+  syncDisconnect,
+  syncGetCommittedLog,
+  syncGetKeptItems,
+  syncGetPendingOutbound,
+  syncGetPersistedState,
+  syncKept,
+  syncRecover,
+  syncRemoteCursor,
+  syncRemoteCursors,
+  syncResolveKept,
+  syncRestart,
+  syncSetOnline,
+  syncSetPresenceMeta,
+  syncStatus,
+  syncSubscribeEvent,
+  syncSubscribeKept,
+  syncSubscribeStatus,
+  syncWhenSynced,
+} from './api';
 export {
   type PersistedClientSyncState,
   SYNC_CAPABILITY_ID,
@@ -7,14 +31,83 @@ export {
   type SyncPluginOptions,
   type SyncState,
 } from './client-types';
-export * from './compat-contracts';
-export type { StorageAdapter, StorageKey } from './e2ee/e2ee';
+export {
+  isSyncRefusal,
+  type KeptReason,
+  matchesDelegatedActorList,
+  SYNC_MAX_PRESENCE_META_BYTES,
+  type SyncAccess,
+  type SyncApi,
+  type SyncConnectionState,
+  type SyncKeptAction,
+  type SyncKeptItem,
+  type SyncKeptRefusal,
+  type SyncKeptResult,
+  type SyncLeaseReservation,
+  type SyncPendingWireBinding,
+  type SyncPresenceMeta,
+  type SyncPresencePointer,
+  type SyncPresenceViewport,
+  type SyncRefusal,
+  type SyncRemoteCursor,
+  type SyncRemotePointer,
+  type SyncRemoteRecordSelection,
+  type SyncRemoteReservation,
+  type SyncRemoteViewport,
+  type SyncRoomEvent,
+  type SyncStatus,
+  type SyncStoppedReason,
+  type SyncTokenResult,
+  type SyncTransport,
+  type SyncTransportConnectOptions,
+  type SyncWireRecordSelection,
+} from './contracts';
+export type { StorageAdapter, StorageKey } from './e2ee/types';
 export {
   coordinatedStorageAdapter,
   type CoordinatedStorageAdapterOptions,
   indexedDbStorageAdapter,
   memoryStorageAdapter,
 } from './local/storage-adapters';
-export * from './ot';
+export {
+  createMultiTabCoordinator,
+  type MultiTabCoordinator,
+} from './multi-tab';
+export {
+  appendComposedSteps,
+  buildDocumentDiffSteps,
+  composeMarkModifications,
+  composeStepLists,
+  diffMarkRecords,
+  type MarkModification,
+  markModificationsToPatch,
+  type SymmetricCorrectionFn,
+  transformMarkModifications,
+  transformStepLists,
+} from './ot';
 export { createSyncCapability, sync, SyncPlugin } from './plugin';
-export * from './wire';
+export { webSocketTransport } from './websocket-transport';
+export type {
+  WebSocketConstructorLike,
+  WebSocketLike,
+  WebSocketTransportOptions,
+} from './websocket-wire';
+export {
+  type AsyncE2EECipher,
+  type Descendant,
+  deserializeWireEnvelope,
+  type E2EECipher,
+  EG_WALKER_CTOR,
+  isEncryptedEnvelope,
+  isValidWireSteps,
+  isWireEnvelopeV4,
+  packWireV4,
+  packWireV4Async,
+  type Path,
+  serializeWireEnvelope,
+  unpackWireV4,
+  unpackWireV4Async,
+  validateWireSteps,
+  wireAad,
+  type WireEnvelopeV4,
+} from './wire';

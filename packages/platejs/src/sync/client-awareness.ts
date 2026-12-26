@@ -23,7 +23,7 @@ import type {
   SyncPresenceMeta,
   SyncRemoteCursor,
   SyncStatus,
-} from './compat-contracts';
+} from './contracts';
 import {
   clipKeptPreview,
   extractStepsText,

@@ -25,14 +25,12 @@ import {
 } from '../../core/plugin-utils';
 import type { WireEnvelopeV4 } from '../wire';
 import { resolveDelegatedActorGrant } from './audit';
-import {
-  bindServerDigitizations,
-  isTrustedSyncRoomGrant,
-  type SyncServerRoom,
-  trustSyncRoomGrant,
-} from './room';
+import type { SyncServerRoom } from './room';
+import { isTrustedSyncRoomGrant, trustSyncRoomGrant } from './room-guards';
+import { bindServerDigitizations } from './room-suggest';
+import { unifyLensResolver } from './server-lens-policy';
+import { composeLockPolicyAdmitHook } from './server-lock-policy';
 import { createPeerRegistry } from './server-peers';
-import { composeLockPolicyAdmitHook, unifyLensResolver } from './server-policy';
 import { attachSocketConnection } from './server-socket';
 import { createRoomStore, digestDocumentValue } from './server-storage';
 import {
@@ -58,7 +56,7 @@ import type {
   SyncServerRoomOptions,
 } from './types';
 
-export type { SyncAdmitResult } from './room';
+export type { SyncAdmitResult } from './types';
 export { loopbackTransport } from './server-loopback';
 export { parseSyncUpgradeProtocol } from './server-socket';
 export {

@@ -10,11 +10,11 @@ import { isObj, isString, nonEmptyString } from '../../core/plugin-utils';
 import type { WireEnvelopeV4 } from '../wire';
 import { resolveDelegatedActorGrant } from './audit';
 import type { SyncServerRoom } from './room';
-import type { PeerRegistry } from './server-peers';
 import {
   liftProjectedStepsToCanonical,
   resolvePeerLens,
-} from './server-policy';
+} from './server-lens-policy';
+import type { PeerRegistry } from './server-peers';
 import type { RoomStore } from './server-storage';
 import {
   analyzeCatchup,

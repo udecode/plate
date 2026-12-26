@@ -17,7 +17,7 @@ import {
   envelopeKey,
   type SyncRuntimeContext,
 } from './client-types';
-import type { SyncConnectionState, SyncStatus } from './compat-contracts';
+import type { SyncConnectionState, SyncStatus } from './contracts';
 import { isEncryptedEnvelope, type WireEnvelopeV4 } from './wire';
 
 function canDrainNow(ctx: SyncRuntimeContext): boolean {

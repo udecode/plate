@@ -12,7 +12,7 @@ import type {
   SyncRemoteCursor,
   SyncRoomEvent,
   SyncStatus,
-} from './compat-contracts';
+} from './contracts';
 import type { WireEnvelopeV4 } from './wire';
 
 /** Combined sync controller/react API surface resolved per editor or view. */

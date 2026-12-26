@@ -16,7 +16,7 @@ import type {
   SyncTokenResult,
   SyncTransport,
   SyncTransportConnectOptions,
-} from '../compat-contracts';
+} from '../contracts';
 import type { WireEnvelopeV4 } from '../wire';
 import {
   isThenable,

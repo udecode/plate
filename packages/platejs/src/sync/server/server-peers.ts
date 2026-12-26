@@ -7,19 +7,20 @@ import {
   isString,
   nonEmptyString,
 } from '../../core/plugin-utils';
-import type { SyncRoomEvent } from '../compat-contracts';
+import type { SyncRoomEvent } from '../contracts';
 import type { WireEnvelopeV4 } from '../wire';
 import {
   parsePresence,
   type PresencePayload,
   projectPresenceSelection,
 } from './presence';
-import { isTrustedSyncRoomGrant, type SyncServerRoom } from './room';
+import type { SyncServerRoom } from './room';
+import { isTrustedSyncRoomGrant } from './room-guards';
 import {
   createPresenceViewProjector,
   projectEnvelopeForPeer,
   resolvePeerLens,
-} from './server-policy';
+} from './server-lens-policy';
 import type { RoomStore } from './server-storage';
 import {
   formatLeavePresenceFrame,

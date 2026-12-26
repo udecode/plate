@@ -50,7 +50,6 @@ import {
   envelopeKey,
   isReadOnlyAccess,
   isSyncIdle,
-  matchesDelegatedActorList,
   resolveEffectiveActorAccess,
   SYNC_CAPABILITY_ID,
   SYNC_INTERNAL_PORT,
@@ -60,7 +59,11 @@ import {
   type SyncRuntimeContext,
   type SyncState,
 } from './client-types';
-import type { SyncKeptItem, SyncPresenceMeta } from './compat-contracts';
+import {
+  matchesDelegatedActorList,
+  type SyncKeptItem,
+  type SyncPresenceMeta,
+} from './contracts';
 import { UTF8_DECODER, UTF8_ENCODER } from './e2ee/utf8';
 import { appendComposedSteps, transformStepLists } from './ot';
 import { isEncryptedEnvelope, packWireV4, type WireEnvelopeV4 } from './wire';

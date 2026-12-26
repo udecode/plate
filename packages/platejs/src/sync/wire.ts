@@ -70,6 +70,17 @@ export function validateWireSteps(steps: unknown): readonly Step[] {
   return steps as readonly Step[];
 }
 
+/** Returns true when `value` has the minimal v4 sync wire envelope shape. */
+export function isWireEnvelopeV4(value: unknown): value is WireEnvelopeV4 {
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    rec.version === 4 &&
+    typeof rec.actorId === 'string' &&
+    typeof rec.clientSeq === 'number'
+  );
+}
+
 /** Returns true when a wire envelope carries an encrypted payload. */
 export function isEncryptedEnvelope(envelope: WireEnvelopeV4): boolean {
   return (

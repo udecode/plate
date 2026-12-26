@@ -1,4 +1,4 @@
-import { createAsyncQueue, UTF8_DECODER, UTF8_ENCODER } from './crypto';
+import { createAsyncQueue } from './crypto';
 import {
   type EncryptedEnvelope,
   type EnvelopeAuditMetadata,
@@ -8,7 +8,13 @@ import {
   verifyEnvelopeAuthAndAccess,
   verifyKeyEpochGraph,
 } from './e2ee';
-import { cloneValue, sameValue } from './utf8';
+import {
+  cloneValue,
+  decodeUtf8,
+  sameValue,
+  UTF8_ENCODER,
+  utf8ByteLength,
+} from './utf8';
 
 const DEFAULT_MAX_BYTES = 1024 * 1024;
 const PREFIX = 'blind-relay';
@@ -31,10 +37,6 @@ const ENV_KEYS = [
   'writerDeviceId',
 ] as const;
 
-export const decodeUtf8 = (bytes: Uint8Array): string =>
-  UTF8_DECODER.decode(bytes);
-export const utf8ByteLength = (text: string): number =>
-  UTF8_ENCODER.encode(text).byteLength;
 export const pad12 = (n: number): string => String(n).padStart(12, '0');
 export const parseTailIndex = (key: readonly string[]): number => {
   const n = Number.parseInt(key.at(-1) ?? '', 10);

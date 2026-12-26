@@ -112,6 +112,11 @@ export interface ServerAdmissionResult {
   readonly status?: 'accepted' | 'refused' | 'satisfied';
 }
 
+/** Room admission result extended with whether the envelope was deduplicated. */
+export type SyncAdmitResult = ServerAdmissionResult & {
+  readonly deduplicated?: boolean;
+};
+
 /** Serializable snapshot of a server sync room value, revision, and log. */
 export interface PersistedSyncRoomState {
   readonly log: readonly WireEnvelopeV4[];
@@ -138,4 +143,18 @@ export interface SyncServerRoomOptions {
   readonly maxLogSize?: number;
   readonly mode?: 'auto' | 'e2ee' | 'plaintext';
   readonly room?: string;
+}
+
+export const isValidAccess = (value: unknown): value is SyncAccess =>
+  value === 'edit' || value === 'read' || value === 'suggest';
+
+export const isPosInt = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) > 0;
+
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function') &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
 }

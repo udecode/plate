@@ -23,6 +23,7 @@ import {
   signEd25519,
   toBase64Url,
 } from '../e2ee/crypto';
+import { UTF8_ENCODER } from '../e2ee/utf8';
 import type { WireEnvelopeV4 } from '../wire';
 import { canonicalAuditChange } from './audit';
 import { SyncServerRoom } from './room';
@@ -253,9 +254,9 @@ export function memoryStorage(): SyncStorage {
 export async function digestDocumentValue(doc: DocumentValue): Promise<string> {
   const serialized = JSON.stringify(doc);
   const subtle = globalThis.crypto?.subtle;
-  if (subtle && typeof TextEncoder === 'function') {
+  if (subtle) {
     const hash = new Uint8Array(
-      await subtle.digest('SHA-256', new TextEncoder().encode(serialized))
+      await subtle.digest('SHA-256', UTF8_ENCODER.encode(serialized))
     );
     return Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('');
   }

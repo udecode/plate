@@ -19,6 +19,12 @@ export const UTF8_DECODER =
   /*#__PURE__*/
   new TextDecoder();
 
+export const decodeUtf8 = (bytes: Uint8Array): string =>
+  UTF8_DECODER.decode(bytes);
+
+export const utf8ByteLength = (text: string): number =>
+  UTF8_ENCODER.encode(text).byteLength;
+
 export const cmpStr = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
 
