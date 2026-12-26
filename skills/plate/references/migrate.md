@@ -20,7 +20,7 @@ Use `--no-install` if `postinstall` needs env vars, install `platejs@beta` if re
 
 ## 3. Migrate stored v53 documents
 
-- **Documents:** `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` + `migrateDocument` (`platejs/migrations`) or `npx @platejs/cli@beta migrate run`. Pass `unknown: 'reject'` (named schemas default to `'preserve'`) to fail closed. Use headless `platejs/*` plugins (not `*-static.tsx` with `katex.min.css`) in Node (`tsx`).
+- **Documents:** `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` + `migrateDocument` (`platejs/migrations`) or `npx @platejs/cli@beta migrate run`; pass `output.document` to `useCreateEditor({ initialValue })`. Use headless `platejs/*` plugins in Node (`tsx`); for aligned media pass `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'media_embed', 'file'] })`.
 - **Comments:** `extractLegacyCommentRanges` (`platejs/migrations`) -> pass ranges to `migrateDocument` -> persist `migrated.anchors`.
 - **Suggestions:** include `AuthoredPlugin` (`platejs/authored`).
 - **Yjs (`@slate-yjs/core`):** decode snapshots to Slate JSON, run `migrateV54`, seed `platejs/sync`.
@@ -29,5 +29,5 @@ Use `--no-install` if `postinstall` needs env vars, install `platejs@beta` if re
 
 Sync JSON importers in `platejs/migrations` (`lossPolicy: 'reject' | 'allow'`, returns `{ ok: true, document, diagnostics } | { ok: false, diagnostics }`):
 
-- `importTiptap`, `importProseMirror`, `importLexical`, `importBlockNote`, `importQuillDelta`, `importEditorJs`, `importSlate`, and `detectDocumentFormat` (`null` for Tiptap, ProseMirror, Slate). Pipe imported docs through `defineDocumentMigrations` (`unknown: 'reject'`) + `migrateDocument` to stamp your versioned schema envelope.
-- Markdown / HTML: `parseMarkdown` (`platejs/markdown`) or `htmlDeserialize` (`platejs/html`; `parseHtml` from `platejs/html/server` in Node).
+- `importTiptap`, `importProseMirror`, `importLexical`, `importBlockNote`, `importQuillDelta`, `importEditorJs`, `importSlate`, and `detectDocumentFormat` (`null` for Tiptap/ProseMirror/Slate). Pipe imported docs through `defineDocumentMigrations` (`unknown: 'reject'`) + `migrateDocument` for a versioned schema envelope.
+- Markdown / HTML: `parseMarkdown` (`platejs/markdown`) or `htmlDeserialize` (`platejs/html`; `parseHtml` in `platejs/html/server`).

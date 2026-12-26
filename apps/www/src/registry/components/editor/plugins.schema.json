@@ -1727,6 +1727,7 @@
             "element:lineHeight@0feeb349e1d34cc0",
             "element:listRestart@db6b7d96f88cf10e",
             "element:listStart@9d2d9630c5dceb79",
+            "element:marginLeft@da82a82a76b6f0f1",
             "element:pageBreakAfter@fb6602396ce6cfb1",
             "element:pageBreakBefore@fd3b66216c72475c",
             "element:spaceAfter@56c6c02ae5046981",
@@ -1748,6 +1749,7 @@
           "element:lineHeight@0feeb349e1d34cc0",
           "element:listRestart@db6b7d96f88cf10e",
           "element:listStart@9d2d9630c5dceb79",
+          "element:marginLeft@da82a82a76b6f0f1",
           "element:pageBreakAfter@fb6602396ce6cfb1",
           "element:pageBreakBefore@fd3b66216c72475c",
           "element:spaceAfter@56c6c02ae5046981",
@@ -2317,6 +2319,24 @@
         "exclusiveGroupIds": [],
         "id": "element:columnWidths@ee103944498d7d99",
         "key": "columnWidths",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:marginLeft@da82a82a76b6f0f1",
+        "key": "marginLeft",
         "lifecycle": {},
         "owner": "table",
         "placement": "element",

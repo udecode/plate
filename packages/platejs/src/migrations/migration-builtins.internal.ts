@@ -1510,6 +1510,14 @@ export const BUILTIN_PLUGIN_METADATA: Readonly<
           placement: 'element',
           targetTypes: 'self',
         },
+        {
+          key: 'marginLeft',
+          kind: 'number',
+          placement: 'element',
+          targetTypes: 'self',
+          validate: (value: unknown) =>
+            typeof value === 'number' && Number.isFinite(value) && value >= 0,
+        },
       ],
       type: 'table',
     },

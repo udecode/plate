@@ -109,9 +109,9 @@ export const V53_TO_V54_MANUAL_MODULES: Readonly<Record<string, string>> = {
   '@platejs/cursor':
     'Remote cursor overlays moved to `platejs/sync/react` (`useSyncRemoteCursor*`) and `@plate/remote-cursor-overlay`.',
   '@platejs/dnd':
-    'Drag and drop moved to copied UI; run `npx shadcn@latest add @plate/dnd` and install `DndKit`.',
+    'Import `DndPlugin` from `platejs/dnd` (or `platejs/dnd/react`) and install `@plate/dnd` (`npx shadcn@latest add @plate/dnd`) for drag handles and `DndKit`.',
   '@platejs/docx-io':
-    'Import `importDocx` from `platejs/docx` and `exportDocx` from `platejs/docx`.',
+    'Import `importDocx` and `exportDocx` from `platejs/docx` (and install `@plate/docx-export` for UI export helpers); `DocxExportPlugin` was removed.',
   '@platejs/emoji':
     'Emoji moved to copied UI; run `npx shadcn@latest add @plate/emoji`.',
   '@platejs/emoji/react':

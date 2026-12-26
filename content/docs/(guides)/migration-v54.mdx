@@ -328,14 +328,14 @@ Plate v54 derives a document schema from your installed plugins. By default, mig
 | `type: 'inline_equation'` | `type: 'inlineEquation'` | Owned by `InlineEquationPlugin` |
 | `type: 'img'` / `'media_embed'` + `caption` prop | `type: 'image'` / `'mediaEmbed'` with caption inline nodes in `children` | Renames `initialWidth`/`initialHeight` to `naturalWidth`/`naturalHeight` |
 | `type: 'tr'`, `'td'`, `'th'`, `colSizes`, `background` | `type: 'tableRow'`, `'tableCell'` (`header: true` for headers), `columnWidths`, `backgroundColor` | Row `size` to `height`; border `size` to `width` |
-| `align` on blocks | `textAlign` | Owned by `TextAlignPlugin` |
+| `align` on blocks | `textAlign` | Owned by `TextAlignPlugin` (bare `TextAlignPlugin` targets `paragraph` and `heading`; if v53 docs align images, embeds, videos, or files, configure `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'media_embed', 'file'] })` or reuse copied `alignConfig` from `components/editor/align-config.ts`) |
 | `listStyleType` (`'disc'`, `'decimal'`, `'todo'`) | `listType` (`'bulleted'`, `'numbered'`, `'task'`) + `listId` | Owned by `ListPlugin` |
 | `subscript: true` / `superscript: true` | `script: 'sub'` / `script: 'sup'` | Owned by `ScriptPlugin` |
 | `suggestion_*` text marks | Native `AuthoredPlugin` review state | Requires `AuthoredPlugin` in migration target plugins |
 
 ### Standard load-boundary named-schema flow
 
-Define one named migration target with `defineDocumentMigrations`, run `migrateDocument(stored, { migrations, source: 53 })` when loading unversioned v53 rows, and persist the versioned envelope returned by `persistedGet(editor)` (checking stored payloads with `isPersistedDocument`). In offline Node.js (`tsx`) migration scripts, import headless plugins from `platejs/*` rather than `*-static.tsx` UI kits, which import browser stylesheets such as `katex.min.css`.
+Define one named migration target with `defineDocumentMigrations`, run `migrateDocument(stored, { migrations, source: 53 })` when loading unversioned v53 rows, and persist the versioned envelope returned by `persistedGet(editor)` (checking stored payloads with `isPersistedDocument`). `migrateDocument` returns `{ output }` where `output` is a `PersistedDocument` (`{ document, schema, selection? }`): pass `output.document` to `useCreateEditor({ initialValue })` and save `output` back to storage. In offline Node.js (`tsx`) migration scripts, import headless plugins from `platejs/*` rather than `*-static.tsx` UI kits, which import browser stylesheets such as `katex.min.css`. If your stored v53 documents align media (`<himg align>`, `<hmediaembed align>`), pass `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'media_embed', 'file'] })` so `textAlign` targets media elements too.
 
 ```ts title="src/editor/migrations.ts"
 import {
@@ -510,8 +510,8 @@ export function extractPlainText(document: EditorDocumentValue): string {
 | --- | --- | --- |
 | Plain text | `platejs` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
 | Markdown | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown`, `serializeMarkdown`, `markdownSerialize`, `markdownDeserialize`, `useMarkdownSpanSession` |
-| HTML (browser) | `platejs/html` | `HtmlPlugin`, `parseHtml`, `serializeHtml`, `htmlParse`, `htmlSerialize` |
-| HTML (Node.js / server) | `platejs/html/server` | `HtmlPlugin`, `parseHtml`, `parseHtmlWithDiagnostics`, `serializeHtml` |
+| HTML (browser) | `platejs/html` | `HtmlPlugin`, `parseHtml`, `serializeHtml(document, { plugins })` (detached `DocumentValue`), `htmlParse(editor, html)`, `htmlSerialize(editor, opts)` (live `Editor`); all return `{ ok, data } \| { ok: false, diagnostics }` |
+| HTML (Node.js / server) | `platejs/html/server` | `HtmlPlugin`, `parseHtml`, `parseHtmlWithDiagnostics`, `serializeHtml(document, { plugins })` |
 | Static React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml`, `serializeToHtml` |
 | DOCX paste / import / export | `platejs/docx/paste`, `platejs/docx` | `WordPastePlugin`, `importDocx`, `exportDocx` |
 

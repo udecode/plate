@@ -70,6 +70,14 @@ export const TablePlugin =
                   ),
               },
             },
+            marginLeft: {
+              placement: 'element',
+              value: {
+                kind: 'number',
+                validate: (value: number) =>
+                  Number.isFinite(value) && value >= 0,
+              },
+            },
           },
           structure: { kind: 'grid', role: 'grid' },
           type: 'table',

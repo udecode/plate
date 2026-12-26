@@ -38,6 +38,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
   reactRenderFacet,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
@@ -118,7 +119,7 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
       : null;
   });
 
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const root = editableRef.current;
     if (!root) return undefined;
 
@@ -157,6 +158,7 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
     <style
       data-editor-suggestion-active={activeId ?? undefined}
       data-editor-suggestion-colors=""
+      suppressHydrationWarning
     >
       {rules.join('')}
     </style>

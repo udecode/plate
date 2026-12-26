@@ -493,6 +493,7 @@ export interface TableElement extends ElementNode {
   readonly lineHeight?: number;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly marginLeft?: number;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
   readonly spaceAfter?: number;
