@@ -1,5 +1,12 @@
 # @platejs/cli
 
+## 54.0.0-beta.181
+
+### Patch Changes
+
+- [`3b73e7a`](https://github.com/udecode/plate/commit/3b73e7a2373aa8f3b82be4b2feaad11618b115bb) by [@zbeyens](https://github.com/zbeyens) –
+  - Update v53-to-v54 migration codemod and generator targets to emit curated `platejs` and `platejs/labs/*` subpaths
+
 ## 54.0.0-beta.180
 
 ## 54.0.0-beta.179
