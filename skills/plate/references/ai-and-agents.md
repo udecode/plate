@@ -1,6 +1,6 @@
 # Connecting runtime AI agents and WebMCP
 
-Read `node_modules/platejs/dist/docs/ai.md`, `ai-agents.md`, `copilot.md`, `prompt-editor.md`, and `live-block.md` first.
+Read `dist/docs/ai.md`, `ai-agents.md`, `copilot.md`, `prompt-editor.md`, and `live-block.md` first.
 
 ## Granular `platejs/ai` subpath router
 
@@ -18,12 +18,12 @@ Read `node_modules/platejs/dist/docs/ai.md`, `ai-agents.md`, `copilot.md`, `prom
 ## Streaming drafts and WebMCP
 
 - **Reviewable drafts:** apply edits as `AuthoredPlugin` proposals (`agent.executeSync('editor_edit', ...)`) or stage via `createBranch(confinedView)` + `agent.commitBranch(...)`.
-- **Zero-pollution streaming:** use `CopilotPlugin` or `openSpeculativeLane` (`platejs`) + `useSpeculativeLanes` (`platejs/react`) so previews stay out of history and CRDT oplogs until `promote()`.
-- **WebMCP:** expose structured tools via `useWebMCP` (`platejs/ai/react`) or `registerEditorTools` (`platejs/ai`), confined to `'suggest'`.
+- **Zero-pollution streaming:** use `CopilotPlugin` or `openSpeculativeLane` (`platejs`) + `useSpeculativeLanes` (`platejs/react`) so previews stay out of history/CRDT oplogs until `promote()`.
+- **WebMCP:** expose tools via `useWebMCP` (`platejs/ai/react`) or `registerEditorTools` (`platejs/ai`), confined to `'suggest'`.
 
 ## Anti-traps
 
-- **Build schemas server-side:** generate tools via `getEditorTools(agent)` and validate with `parseEditorEdits`; never trust client schemas or prompts.
-- **Confine context with lenses:** pass an `EditorLens` (`defineLens` / `composeLenses`) so private blocks never enter model context.
-- **Keep AI SDKs in app routes:** `platejs` stays vendor-neutral; store provider SDKs and keys in app code.
-- **Verify in a real browser:** test streaming abort, undo/redo, and accept/reject transitions.
+- **Build schemas server-side:** `getEditorTools(agent)` + `parseEditorEdits`; never trust client schemas or prompts.
+- **Confine context with lenses:** pass `EditorLens` (`defineLens` / `composeLenses`) so private blocks never enter model context.
+- **Keep AI SDKs in app routes:** `platejs` stays vendor-neutral; keep provider SDKs and keys in app code.
+- **Verify in a real browser:** test streaming abort, undo/redo, and accept/reject.

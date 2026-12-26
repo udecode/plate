@@ -1,6 +1,6 @@
 # Sync, offline E2EE, and workspaces
 
-Pick the narrowest layer needed. Docs: `node_modules/platejs/dist/docs/`.
+Pick the narrowest layer needed. Docs: `dist/docs/`.
 
 ## Decision tree
 
@@ -24,9 +24,9 @@ Pick the narrowest layer needed. Docs: `node_modules/platejs/dist/docs/`.
 
 ## Anti-traps
 
-- **Hydrate before writes, flush before destroy:** `await localSyncWhenReady(editor)` and `await localSyncFlush(editor)` from `platejs/sync`.
-- **Match comment storage mode:** default is `'external'`; set `storage: 'crdt'` on both client `CommentsPlugin` and server `CommentsPlugin`.
-- **Clean up resources:** `branch.destroy()` in `finally`, `detach()` + `await store.close()` on query stores, and binaries `> 64 KB` in `createBlobStore` (`blob:<sha256>`).
+- **Hydrate before writes, flush before destroy:** `await localSyncWhenReady(editor)` and `await localSyncFlush(editor)` (`platejs/sync`).
+- **Match comment storage:** default `'external'`; set `storage: 'crdt'` on client and server `CommentsPlugin`.
+- **Clean up:** `branch.destroy()` in `finally`, `detach()` + `await store.close()` on query stores, binaries `> 64 KB` in `createBlobStore` (`blob:<sha256>`).
 - **Prevent LRU eviction:** wrap in `<WorkspaceProvider>` and bind via `useDocHandle` (`maxOpenDocs` default `64`).
-- **Use native pointers:** `setPresencePointer` / `useSyncRemotePointer*`, not presence `meta`.
-- **Fail closed on CloudSafe:** set `blockPrivateOnTransport: true`; pass uncloned receipts to `assertCloudSafeReceipt`.
+- **Native pointers:** `setPresencePointer` / `useSyncRemotePointer*`, not presence `meta`.
+- **Fail closed on CloudSafe:** `blockPrivateOnTransport: true`; pass uncloned receipts to `assertCloudSafeReceipt`.
