@@ -170,6 +170,7 @@
     "fix-react-plugin-slot-precedence",
     "fix-safari-decorator-selection-paint",
     "fix-safari-node-selection-ime",
+    "fix-scroll-target-subpixel",
     "fix-single-block-enter-and-paste",
     "fix-soft-keyboard-reveal-desktop-scroll",
     "fix-suggestion-container-join",
