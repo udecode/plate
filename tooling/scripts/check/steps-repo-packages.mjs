@@ -58,19 +58,36 @@ export const steps = [
   },
   {
     name: 'public-types',
+    land: true,
     cores: 4,
     reads: ['packages/platejs/dist'],
     private: true,
     run: 'pnpm plite:public-types',
-    fix: 'Fix public declaration leaks or TypeScript 5 consumer errors and rerun pnpm plite:public-types',
+    fix: 'Fix packed platejs declaration leaks, TypeScript 5 consumer errors, browser budgets, or conditional #imports and rerun pnpm plite:public-types',
     invariant:
-      'Built platejs declarations emit cleanly without private paths and compile under TypeScript 5.',
+      'Built and packed platejs declarations emit cleanly without private or unexported symbols, compile under TypeScript 5, import in Node ESM, meet packed browser budgets, and resolve all conditional #imports.',
     affected: (files) =>
-      source(files) ||
-      touches(
-        'tooling/scripts/ensure-platejs-dist.mjs',
-        'tooling/scripts/check-declaration-consumer.mjs'
-      )(files),
+      files.some(
+        (file) =>
+          (file.startsWith('packages/platejs/src/') && !TEST.test(file)) ||
+          file === 'packages/platejs/package.json' ||
+          file === 'packages/platejs/tsconfig.json' ||
+          file === 'packages/platejs/LICENSE' ||
+          file === 'packages/platejs/README.md' ||
+          file === 'packages/platejs/THIRD_PARTY_NOTICES.md' ||
+          file === 'packages/platejs/scripts/build-vnext.mjs' ||
+          file === 'packages/platejs/scripts/build-initializers.mjs' ||
+          file === 'packages/platejs/scripts/subpath-source-map.json' ||
+          file === 'packages/platejs/scripts/platform-source-map.json' ||
+          file === 'tooling/scripts/ensure-platejs-dist.mjs' ||
+          file === 'tooling/scripts/check-declaration-consumer.mjs' ||
+          file === 'tooling/scripts/check-declaration-consumer.helpers.mjs' ||
+          file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
+          file.startsWith('tooling/scripts/consumer-bundle/') ||
+          file === 'tooling/scripts/vnext-esbuild.mjs' ||
+          file.startsWith('tooling/scripts/vnext-esbuild/') ||
+          file === 'tooling/scripts/vnext-ratchet.json'
+      ),
     ignoredReads: ['packages/platejs/dist/'],
     key: [],
     filesOnly: true,

@@ -358,6 +358,15 @@ export function detectStaleDist(
       [path.join(resolvedRoot, 'packages/platejs/src')],
       [
         path.join(resolvedRoot, 'packages/platejs/package.json'),
+        path.join(resolvedRoot, 'packages/platejs/scripts/build-vnext.mjs'),
+        path.join(
+          resolvedRoot,
+          'packages/platejs/scripts/build-initializers.mjs'
+        ),
+        path.join(
+          resolvedRoot,
+          'packages/platejs/scripts/platform-source-map.json'
+        ),
         path.join(
           resolvedRoot,
           'packages/platejs/scripts/subpath-source-map.json'
