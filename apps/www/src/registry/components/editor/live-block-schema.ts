@@ -615,8 +615,10 @@ export const insertLiveBlock = (
 
     if (options?.replace && options.at) {
       nodesReplace(tx, [node], { at: options.at });
-    } else {
+    } else if (options?.at) {
       nodesInsert(tx, [node], { at: targetPath });
+    } else {
+      nodesInsert(tx, [node], { at: targetPath, root: 'main' });
     }
     if (stateMode === 'document') {
       recordSet(tx, liveBlockDocStateSet, blockId, { $v: 1 });

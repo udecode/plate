@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-live-explainer-board-image-upload",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-26-live-explainer-board-image-upload.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-26",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Enable image upload on live explainer architecture board",
+  "targets": [
+    {
+      "name": "live-explainer-demo",
+      "files": ["apps/www/src/registry/examples/live-explainer-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-schema.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-live-explainer-enable-image-upload-architecture-52880ca8",
+      "kind": "fix",
+      "summary": "Enable browser image uploads on the Architecture board so its Image toolbar action works on desktop and mobile, and target the `main` document root when `insertLiveBlock` appends without an explicit path so inserting a live block while a board shape is selected no longer throws.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["live-explainer-demo", "live-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-live-explainer-board-image-upload",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

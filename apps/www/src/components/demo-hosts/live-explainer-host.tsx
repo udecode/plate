@@ -136,7 +136,7 @@ function InsertBlockPopover() {
 
       if (next && index !== -1) {
         editor.update({ history: 'merge' }, (tx) =>
-          nodesSet(tx, { spec: next }, { at: [index] })
+          nodesSet(tx, { spec: next }, { at: [index], root: 'main' })
         );
       }
       if (lines.length === 0) {

@@ -17,7 +17,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import { BoardKit } from '@/registry/components/editor/board';
+import { BoardImageKit, BoardKit } from '@/registry/components/editor/board';
 import {
   Editor,
   EditorContainer,
@@ -28,7 +28,10 @@ import {
   LIVE_BLOCK_TYPE,
   type LiveBlockSpec,
 } from '@/registry/components/editor/live-block-schema';
+import { MediaKit } from '@/registry/components/editor/media';
 import { LedgerTableKit } from '@/registry/components/editor/records';
+import { UploadKit } from '@/registry/components/editor/upload';
+import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 
 const p = (text: string) => ({ children: [{ text }], type: 'paragraph' });
 
@@ -368,12 +371,18 @@ export function ExplainerToolbar({
   );
 }
 
-const EXPLAINER_PLUGINS = [
+const EXPLAINER_BASE_PLUGINS = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
+  ...MediaKit,
+  ...UploadKit,
+];
+
+const EXPLAINER_TAIL_PLUGINS = [
   ...LedgerTableKit,
   ...LiveBlockKit,
   ...BoardKit,
+  ...BoardImageKit,
 ];
 
 export function DataExplainerPanel({
@@ -390,10 +399,17 @@ export function DataExplainerPanel({
   const [localReader, setLocalReader] = React.useState(false);
   const reader = controlledReader ?? localReader;
   const setReader = onReaderChange ?? setLocalReader;
+  const [browserUploads] = React.useState(createBrowserUploadKit);
   const editor = useCreateEditor({
     initialValue: EXPLAINER_INITIAL_VALUE,
-    plugins: EXPLAINER_PLUGINS,
+    plugins: [
+      ...EXPLAINER_BASE_PLUGINS,
+      ...browserUploads.plugins,
+      ...EXPLAINER_TAIL_PLUGINS,
+    ],
   });
+
+  React.useEffect(() => browserUploads.dispose, [browserUploads]);
 
   React.useLayoutEffect(() => {
     if (
