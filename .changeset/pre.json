@@ -12,6 +12,7 @@
     "agent-bridge-confinement-and-hooks",
     "agent-image-attachments",
     "agent-rooms-trace",
+    "agent-starter-ink-target-text",
     "ai-agent-held-split-leaf-replace",
     "ai-demo-responder-and-workspace-export",
     "ai-draft-trim-trailing-empty-paragraphs",

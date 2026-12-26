@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.169
+
+### Patch Changes
+
+- [`ff14d1c`](https://github.com/udecode/plate/commit/ff14d1c1edd5e1e1e332293effddeadc6aebec23) by [@zbeyens](https://github.com/zbeyens) – Add optional `targetText` phrase anchoring to `StarterInkStroke`
+
 ## 54.0.0-beta.168
 
 ### Patch Changes
