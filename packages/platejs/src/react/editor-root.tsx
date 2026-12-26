@@ -5,7 +5,6 @@ import {
   type ReactElement,
   type ReactNode,
   useContext,
-  useEffect,
   useInsertionEffect,
   useMemo,
   useRef,
@@ -349,15 +348,16 @@ function LeanEditorRoot(
   } = authored ?? {};
   const proposeOnly = Boolean(rawProposeOnly || mode === 'propose-only');
   const isLensed = Boolean(lens && lens !== 'allow-all');
-  const view = useMemo(
-    () =>
-      createView(
-        editor,
-        buildViewScope(editor, { authored, lens, readOnly, root })
-      ),
+  const view = useMemo(() => {
+    const next = createView(
+      editor,
+      buildViewScope(editor, { authored, lens, readOnly, root })
+    );
+    const internals = EDITOR_INTERNALS.get(next);
+    if (internals) internals.reactViewHost = EditorRootContentHost;
+    return next;
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- intent and preview sync in place via setEditorViewAuthored
-    [editor, root, lens, authorId, mode, proposeOnly, readOnly]
-  );
+  }, [editor, root, lens, authorId, mode, proposeOnly, readOnly]);
   useInsertionEffect(() => {
     reviveEditorView(view);
     return () => EDITOR_INTERNALS.get(view)?.retireView?.();
@@ -419,7 +419,7 @@ function LeanEditorRoot(
     [cbRef, hasObs, isLensed, root, view]
   );
   const isNested = Boolean(nested);
-  useEffect(
+  useIsomorphicLayoutEffect(
     () =>
       isNested && parentEditor && parentEditor !== view
         ? bindNestedExitKeys(view, parentEditor, nestedRef, parentElCtxRef)
@@ -430,9 +430,11 @@ function LeanEditorRoot(
     () => createEditorPresentationStore(root || isLensed ? view : editor),
     [editor, isLensed, root, view]
   );
-  const viewInternals = EDITOR_INTERNALS.get(view);
-  if (viewInternals) viewInternals.reactViewHost = EditorRootContentHost;
-  bindEditorPresentation(view, store);
+  useIsomorphicLayoutEffect(
+    () =>
+      bindEditorPresentation(view, store, !root && !isLensed ? editor : null),
+    [editor, isLensed, root, store, view]
+  );
   const rootContext = useMemo(
     () => ({
       authored,

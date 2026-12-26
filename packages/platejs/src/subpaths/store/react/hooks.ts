@@ -190,6 +190,18 @@ function usePluginOrViewStoreImpl<T>(
     [isViewSelectorOnly, kind, pluginHandle, pluginStore, targetEditor]
   );
 
+  const getStoreStamp = useMemo(
+    () =>
+      !isViewSelectorOnly && pluginStore
+        ? typeof pluginStore.snapshot === 'function'
+          ? () => pluginStore.snapshot()
+          : typeof pluginStore.get === 'function'
+            ? () => pluginStore.get()
+            : undefined
+        : undefined,
+    [isViewSelectorOnly, pluginStore]
+  );
+
   return useCachedExternalStore(
     subscribe,
     (): T => {
@@ -241,7 +253,7 @@ function usePluginOrViewStoreImpl<T>(
     eq,
     pluginStore,
     named && args.length ? undefined : keyOrSelector,
-    pluginStore?.snapshot
+    getStoreStamp
   );
 }
 

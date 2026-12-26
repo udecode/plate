@@ -2,6 +2,7 @@ import { getNodeAt } from './clone';
 import {
   getDocRootNodes,
   getRawSession,
+  unwrapParentEditor,
   unwrapProjectionOrigin,
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
@@ -90,13 +91,8 @@ function canonicalView(view: Editor): Editor {
   return cur;
 }
 
-function unwrapRootEditor(view: Editor): Editor {
-  let cur = canonicalView(view) as Editor & { readonly editor?: Editor };
-  while (cur.editor && cur.editor !== cur) {
-    cur = canonicalView(cur.editor);
-  }
-  return cur;
-}
+const unwrapRootEditor = (view: Editor): Editor =>
+  canonicalView(unwrapParentEditor(canonicalView(view)));
 
 const getViewRootKey = (canonical: Editor): string =>
   VIEW_ROOTS.get(canonical) ??

@@ -7,7 +7,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import { nodeKey, selectionGet } from '../../../core';
+import { type NodeKey, nodeKey, selectionGet } from '../../../core';
 import type { PageLayoutSnapshot } from '../../../pagination';
 import { createPortal } from '../../../react/pagination-bridge';
 import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
@@ -49,17 +49,39 @@ export function usePageBox(options?: UsePageBoxOptions): PageBox | null {
   const pageTarget = options?.pageIndex ?? 'visible';
   const explicitPageIndex =
     typeof pageTarget === 'number' ? pageTarget : undefined;
-  const selection =
-    enabled && pageTarget === 'active'
-      ? editor
-        ? selectionGet(editor)
-        : undefined
-      : null;
-  const topIndex = selection?.focus?.path?.[0];
-  const activeBlockKey =
-    typeof topIndex === 'number' && editor
+  const trackActiveSelection =
+    enabled && pageTarget === 'active' && editor !== null;
+  const subscribeActiveBlock = useCallback(
+    (onStoreChange: () => void) =>
+      trackActiveSelection && editor
+        ? editor.subscribe((commit) => {
+            if (
+              commit.selectionChanged ||
+              commit.docChanged ||
+              commit.sessionSwapped
+            ) {
+              onStoreChange();
+            }
+          })
+        : NOOP,
+    [editor, trackActiveSelection]
+  );
+  const getActiveBlockKey = useCallback((): NodeKey | null => {
+    if (!trackActiveSelection || !editor) return null;
+    const selection = selectionGet(editor);
+    const topIndex =
+      selection?.kind === 'node'
+        ? selection.paths[0]?.[0]
+        : selection?.focus?.path?.[0];
+    return typeof topIndex === 'number'
       ? (nodeKey(editor, [topIndex]) ?? null)
       : null;
+  }, [editor, trackActiveSelection]);
+  const activeBlockKey = useSyncExternalStore(
+    subscribeActiveBlock,
+    getActiveBlockKey,
+    GET_NULL
+  );
   const activeLocation = usePageOfBlock(
     enabled && pageTarget === 'active' ? activeBlockKey : null,
     resolvedEditableRef

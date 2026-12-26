@@ -4771,6 +4771,7 @@
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
         "source-hash:partition:testing",
+        "source-hash:partition:workspace-react",
         "source-hash:test-harness",
         "source-hash:test-inputs:react-core"
       ],
