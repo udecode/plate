@@ -57,13 +57,7 @@ export function NestedContentRootSlot({
     return () => rootView.destroy();
   }, [rootView]);
   const presentationStore = useEditorPresentation();
-  useLayoutEffect(
-    () =>
-      presentationStore
-        ? bindEditorPresentation(rootView, presentationStore)
-        : undefined,
-    [presentationStore, rootView]
-  );
+  if (presentationStore) bindEditorPresentation(rootView, presentationStore);
   const editableRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!presentationStore || !rootKey) return undefined;

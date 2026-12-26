@@ -20,11 +20,7 @@ import {
 import { NOOP, useStore } from './dom-state';
 import type { EditorRootProps } from './editor-root';
 import type { RenderUnknownElementRenderer } from './element';
-import {
-  notifySetSafe,
-  type PlateViewProps,
-  subscribeSet,
-} from './plate-view-shared';
+import { type PlateViewProps, subscribeSet } from './plate-view-shared';
 import type { Editor } from './types';
 
 export interface EditorControllerEntry {
@@ -58,7 +54,7 @@ function createEditorControllerStore() {
     const next = picked?.widgetOwner ?? picked?.editor ?? null;
     if (next === cached) return;
     cached = next;
-    notifySetSafe(listeners);
+    for (const fn of listeners) fn();
   };
 
   const store = {

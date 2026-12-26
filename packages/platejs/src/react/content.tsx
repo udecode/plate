@@ -4,7 +4,9 @@ import React, {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useId,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +21,7 @@ import {
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../core/edit-only';
+import { reviveEditorView } from '../core/view-local-ports';
 import type { MountedEditorHandle } from '../dom';
 import {
   bindEditorPresentation,
@@ -62,7 +65,6 @@ import {
   normalizeRoot as normRoot,
   type PlateViewProps,
   setLastFocusedModelEditor,
-  syncAttr,
 } from './plate-view-shared';
 import { reactRenderFacet } from './react-facets';
 import { selectLastTextPoint } from './trailing-block';
@@ -142,60 +144,60 @@ function EditorContentSurface({
   const store = useEditorPresentation();
   const areaId = useId();
   const leanEntryRef = useRef<EditorPresentationStandaloneEntry | null>(null);
-  const leanMeta =
-    !area && meta && !meta.ContentHost && !meta.nested ? meta : null;
-  const initView = leanMeta?.initialView ?? null;
-  const rootKey = resolvedRoot ?? 'main';
-  const auth = rootCtx?.authored;
-  const initFree = Boolean(
-    initView &&
-    initView === parentEd &&
-    normParentRoot === resolvedRoot &&
-    (!initialAreaOwner.has(initView) ||
-      initialAreaOwner.get(initView) === areaId)
+  const useLeanHost = Boolean(
+    !area && meta && !meta.ContentHost && !meta.nested
   );
-  const [secView, setSecView] = useState<readonly [string, CoreEditor] | null>(
-    null
-  );
-  const leanAreaEditor = leanMeta
-    ? initFree
-      ? initView
-      : secView?.[0] === rootKey
-        ? secView[1]
-        : null
-    : null;
-  useIsomorphicLayoutEffect(() => {
-    const src = leanMeta?.source ?? parentEd;
-    if (!leanMeta || !src) return undefined;
-    if (initFree && initView) {
-      initialAreaOwner.set(initView, areaId);
+  const leanAreaEditor = useMemo(() => {
+    const src = useLeanHost ? (meta?.source ?? parentEd) : null;
+    if (!src || !meta) return null;
+    const init = meta.initialView;
+    if (
+      init === parentEd &&
+      normParentRoot === resolvedRoot &&
+      (!initialAreaOwner.has(init) || initialAreaOwner.get(init) === areaId)
+    ) {
+      initialAreaOwner.set(init, areaId);
+      return init;
+    }
+    return meta.createView(src, {
+      authored: rootCtx?.authored,
+      root: resolvedRoot ?? 'main',
+    });
+  }, [
+    areaId,
+    meta,
+    normParentRoot,
+    parentEd,
+    resolvedRoot,
+    rootCtx?.authored,
+    useLeanHost,
+  ]);
+  useInsertionEffect(() => {
+    if (!leanAreaEditor || !meta) return undefined;
+    if (leanAreaEditor === meta.initialView) {
       return () => {
-        if (initialAreaOwner.get(initView) === areaId) {
-          initialAreaOwner.delete(initView);
+        if (initialAreaOwner.get(leanAreaEditor) === areaId) {
+          initialAreaOwner.delete(leanAreaEditor);
         }
       };
     }
-    const next = leanMeta.createView(src, { authored: auth, root: rootKey });
-    setSecView([rootKey, next]);
-    return () => EDITOR_INTERNALS.get(next)?.retireView?.();
-  }, [areaId, auth, initFree, initView, leanMeta, parentEd, rootKey]);
+    if (leanAreaEditor !== parentEd) reviveEditorView(leanAreaEditor);
+    return () => EDITOR_INTERNALS.get(leanAreaEditor)?.retireView?.();
+  }, [areaId, leanAreaEditor, meta, parentEd]);
   const editor = isAreaOverride
     ? optEd
     : (area?.areaEditor ?? leanAreaEditor ?? parentEd);
   const modelEd = editor ? unwrapModelEditor(editor) : null;
+  if (useLeanHost && editor && store) bindEditorPresentation(editor, store);
   useIsomorphicLayoutEffect(() => {
-    if (!leanMeta || !editor || !store) return undefined;
-    const unbind = bindEditorPresentation(editor, store);
-    const reg = elRef.current
-      ? store.registerStandalone(editor, rootKey)
-      : null;
-    if (reg) leanEntryRef.current = reg.entry;
+    if (!useLeanHost || !editor || !store || !elRef.current) return undefined;
+    const reg = store.registerStandalone(editor, resolvedRoot ?? 'main');
+    leanEntryRef.current = reg.entry;
     return () => {
-      if (leanEntryRef.current === reg?.entry) leanEntryRef.current = null;
-      reg?.unregister();
-      unbind();
+      if (leanEntryRef.current === reg.entry) leanEntryRef.current = null;
+      reg.unregister();
     };
-  }, [editor, leanMeta, mountSeq, rootKey, store]);
+  }, [editor, mountSeq, resolvedRoot, store, useLeanHost]);
 
   const ctrlTarget = meta?.nested ? null : editor;
   const ctrlEntry = useMemo(
@@ -207,11 +209,11 @@ function EditorContentSurface({
     [ctrl, ctrlTarget]
   );
   useIsomorphicLayoutEffect(
-    () => (ctrlEntry ? ctrl?.attachRoot(ctrlEntry) : undefined),
+    () => (ctrl && ctrlEntry ? ctrl.attachRoot(ctrlEntry) : undefined),
     [ctrl, ctrlEntry]
   );
   useIsomorphicLayoutEffect(() => {
-    if (ctrlEntry) ctrl?.setPrimary(ctrlEntry, isPrimary);
+    if (ctrl && ctrlEntry) ctrl.setPrimary(ctrlEntry, isPrimary);
   }, [ctrl, ctrlEntry, isPrimary]);
 
   const modelScroll = useDomRuntimeValue(modelEd, pickScroll);
@@ -286,7 +288,7 @@ function EditorContentSurface({
         handlersRef,
         onInteract:
           area?.onInteract ??
-          (leanMeta
+          (useLeanHost
             ? () =>
                 leanEntryRef.current &&
                 store?.markStandaloneUsed(leanEntryRef.current)
@@ -300,9 +302,9 @@ function EditorContentSurface({
       editor,
       getWidgetOwner,
       handlersRef,
-      leanMeta,
       pointer,
       store,
+      useLeanHost,
     ]
   );
 
@@ -350,40 +352,41 @@ function EditorContentSurface({
         for (const t of new Set(targets)) {
           if (!t) continue;
           const rt = getOrCreateDomRuntime(t);
-          if (dom || rt.editableElement === prev) {
-            if (dom) {
-              if (isDomElementEditorFocused(dom)) rt.focused = true;
-            } else {
-              if (
-                prev &&
-                rt.focused &&
-                getLastFocusedModelEditor(prev.ownerDocument) ===
-                  unwrapModelEditor(t)
-              ) {
-                setLastFocusedModelEditor(null, prev.ownerDocument);
-              }
-              rt.composing = false;
-              rt.focused = false;
-            }
-            const overlayTarget = dom ?? prev;
-            if (overlayTarget && (!dom || rt.overlayOpen)) {
-              syncAttr(
-                overlayTarget,
-                'data-editor-overlay-open',
-                dom ? 'true' : null
-              );
-            }
-            rt.editableElement = dom;
-            rt.rootElement = dom;
-            rt.editableRef.current = dom;
-            rt.scrollElement = dom
-              ? (scrollContainer ??
+          if (dom) {
+            Object.assign(rt, {
+              editableElement: dom,
+              rootElement: dom,
+              scrollElement:
+                scrollContainer ??
                 (rt.explicitScrollElement !== prev
                   ? rt.explicitScrollElement
                   : null) ??
                 (rt.scrollElement !== prev ? rt.scrollElement : null) ??
-                findScrollContainer(dom))
-              : null;
+                findScrollContainer(dom),
+            });
+            rt.editableRef.current = dom;
+            if (rt.overlayOpen) {
+              dom.setAttribute('data-editor-overlay-open', 'true');
+            }
+            if (isDomElementEditorFocused(dom)) rt.focused = true;
+          } else if (rt.editableElement === prev) {
+            prev?.removeAttribute('data-editor-overlay-open');
+            if (
+              prev &&
+              rt.focused &&
+              getLastFocusedModelEditor(prev.ownerDocument) ===
+                unwrapModelEditor(t)
+            ) {
+              setLastFocusedModelEditor(null, prev.ownerDocument);
+            }
+            Object.assign(rt, {
+              composing: false,
+              editableElement: null,
+              focused: false,
+              rootElement: null,
+              scrollElement: null,
+            });
+            rt.editableRef.current = null;
           }
           notifyDomRuntime(t);
         }
@@ -411,7 +414,7 @@ function EditorContentSurface({
   }, [editor, resolvedRoot]);
 
   const hasReplay = typeof onHistoryReplay === 'function';
-  useIsomorphicLayoutEffect(() => {
+  useEffect(() => {
     if (!editor || !hasReplay) return undefined;
     const emit = (ev: ContentHistoryReplayEvent) =>
       handlersRef.current.onHistoryReplay?.(ev);
@@ -514,16 +517,14 @@ function EditorContentSurface({
       );
     }
   }
-  return leanMeta && !isAreaOverride && !leanAreaEditor
-    ? (null as unknown as ReactElement)
-    : wrapProviders(
-        [
-          [FollowCaretContext.Provider, false],
-          leanAreaEditor && [EditorContext.Provider, leanAreaEditor],
-          leanAreaEditor && [EditableRefContext.Provider, elRef],
-        ],
-        contentNode
-      );
+  return wrapProviders(
+    [
+      [FollowCaretContext.Provider, false],
+      leanAreaEditor && [EditorContext.Provider, leanAreaEditor],
+      leanAreaEditor && [EditableRefContext.Provider, elRef],
+    ],
+    contentNode
+  );
 }
 
 /** Scoped editable host mounted automatically by `<PlateView>` inside `<EditorRoot>`. */

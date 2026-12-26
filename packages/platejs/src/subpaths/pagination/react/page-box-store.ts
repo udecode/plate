@@ -9,12 +9,9 @@ import {
   type PageBoxSubscriber,
   type PageBoxSyncReason,
 } from './page-box-geometry';
-import { createSharedPaginationResizeHandle } from './resize-pool';
 import type { PageBox } from './types';
 
 export { isSamePageBox, type PageBoxSubscriber };
-
-type SharedResizeHandle = ReturnType<typeof createSharedPaginationResizeHandle>;
 
 export type HostPageBoxStore = {
   cachedLayoutRef: PageLayoutSnapshot | null;
@@ -28,7 +25,7 @@ export type HostPageBoxStore = {
   observedMutationTargets: Set<HTMLElement>;
   observedResizeTargets: Set<HTMLElement>;
   observedSurfacesContainer: HTMLElement | null;
-  resizeHandle: SharedResizeHandle | null;
+  resizeObserver: ResizeObserver | null;
   subscribers: Set<PageBoxSubscriber>;
   sync: (reason: PageBoxSyncReason) => void;
 };
@@ -42,19 +39,19 @@ const reconcilePageBoxResizeTargets = (
   store: HostPageBoxStore,
   desired: ReadonlySet<HTMLElement>
 ) => {
-  const handle = store.resizeHandle;
-  if (!handle) return;
+  const observer = store.resizeObserver;
+  if (!observer) return;
 
   for (const existing of store.observedResizeTargets) {
     if (!desired.has(existing)) {
-      handle.untrack(existing);
+      observer.unobserve(existing);
       store.observedResizeTargets.delete(existing);
     }
   }
 
   for (const target of desired) {
     if (!store.observedResizeTargets.has(target)) {
-      handle.track(target);
+      observer.observe(target);
       store.observedResizeTargets.add(target);
     }
   }
@@ -119,6 +116,9 @@ const createHostPageBoxStore = (
   const shadowRoot =
     view && rootNode instanceof view.ShadowRoot ? rootNode : null;
 
+  const ResizeObserverConstructor =
+    view?.ResizeObserver ??
+    (typeof ResizeObserver === 'function' ? ResizeObserver : null);
   const MutationObserverConstructor =
     view?.MutationObserver ??
     (typeof MutationObserver === 'function' ? MutationObserver : null);
@@ -135,7 +135,7 @@ const createHostPageBoxStore = (
     observedMutationTargets: new Set(),
     observedResizeTargets: new Set(),
     observedSurfacesContainer: null,
-    resizeHandle: null,
+    resizeObserver: null,
     subscribers: new Set(),
     sync: () => {},
   };
@@ -243,34 +243,14 @@ const createHostPageBoxStore = (
 
   store.sync = sync;
 
-  const NodeCtor = view?.Node ?? (typeof Node === 'function' ? Node : null);
-  const isRelevantScrollTarget = (target: EventTarget | null): boolean => {
-    if (
-      !target ||
-      target === view ||
-      target === doc ||
-      target === shadowRoot ||
-      target === doc.documentElement ||
-      target === doc.body ||
-      target === editable
-    ) {
-      return true;
-    }
-    if (NodeCtor && target instanceof NodeCtor) {
-      return target.contains(editable);
-    }
-    return false;
-  };
-
   const onResize = () => sync('resize');
-  const onScroll = (event: Event) => {
-    if (!isRelevantScrollTarget(event.target)) return;
-    sync('scroll');
-  };
+  const onScroll = () => sync('scroll');
   const onMutation = () => sync('mutation');
   const onTransition = () => sync('transition');
 
-  store.resizeHandle = createSharedPaginationResizeHandle(onResize);
+  store.resizeObserver = ResizeObserverConstructor
+    ? new ResizeObserverConstructor(onResize)
+    : null;
   store.mutationObserver = MutationObserverConstructor
     ? new MutationObserverConstructor(onMutation)
     : null;
@@ -291,8 +271,8 @@ const createHostPageBoxStore = (
   });
 
   store.cleanup = () => {
-    store.resizeHandle?.disconnect();
-    store.resizeHandle = null;
+    store.resizeObserver?.disconnect();
+    store.resizeObserver = null;
     store.observedResizeTargets.clear();
     store.mutationObserver?.disconnect();
     store.mutationObserver = null;

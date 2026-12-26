@@ -23,6 +23,10 @@ import {
 export {
   isTransclusionEditorMutable,
   stripTransclusionRoots,
+  SyncedRootCache,
+  type SyncedRootCacheEntry,
+  type SyncedRootReconciliation,
+  type SyncedRootSnapshot,
   type TransclusionNodeConfig,
 };
 

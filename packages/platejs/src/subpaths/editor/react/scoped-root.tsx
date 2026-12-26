@@ -406,10 +406,7 @@ function ScopedContentHost({
   }, [areaEditor, ro]);
 
   const effEd = areaEditor ?? parentEd;
-  useIsomorphicLayoutEffect(
-    () => (effEd && store ? bindEditorPresentation(effEd, store) : undefined),
-    [effEd, store]
-  );
+  if (effEd && store) bindEditorPresentation(effEd, store);
   useIsomorphicLayoutEffect(() => {
     if (isNested || !effEd || !store || !elRef.current) return undefined;
     const reg = store.registerStandalone(effEd, resolvedRoot ?? 'main');
@@ -539,13 +536,7 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
           root: root ?? editor.state.root ?? 'main',
         })
       : null;
-    if (view) {
-      if (readOnly === true) setEditorViewing(view, true);
-      const effInternals = EDITOR_INTERNALS.get(view);
-      if (effInternals && editorRootHostRef.current) {
-        effInternals.reactViewHost = editorRootHostRef.current;
-      }
-    }
+    if (view && readOnly === true) setEditorViewing(view, true);
     return { generation, key: scopeKey, view };
   };
   const [scope, setScope] = useState(() => createScope(0));
@@ -566,13 +557,13 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     () => createEditorPresentationStore(caretSource),
     [caretSource]
   );
-  useIsomorphicLayoutEffect(
-    () =>
-      effEd
-        ? bindEditorPresentation(effEd, store, !root && !lens ? editor : null)
-        : undefined,
-    [editor, effEd, lens, root, store]
-  );
+  if (effEd) {
+    const effInternals = EDITOR_INTERNALS.get(effEd);
+    if (effInternals && editorRootHostRef.current) {
+      effInternals.reactViewHost = editorRootHostRef.current;
+    }
+    bindEditorPresentation(effEd, store);
+  }
   const isNested = Boolean(nested);
   const meta = useMemo<EditorControllerRootMeta | null>(
     () =>

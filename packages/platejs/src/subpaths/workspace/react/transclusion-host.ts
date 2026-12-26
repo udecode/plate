@@ -8,11 +8,11 @@ import {
 
 import { persistedGet } from '../../../core';
 import type { Editor, PersistedDocument, Value } from '../../root';
-import type { SyncedRootCache } from '../synced-root-cache';
 import {
   createWorkspaceTransclusionHost,
   isTransclusionEditorMutable,
   stripTransclusionRoots,
+  type SyncedRootCache,
   type TransclusionNodeConfig,
   type WorkspaceTransclusionContextPatch,
   type WorkspaceTransclusionHostEntry,
