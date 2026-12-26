@@ -140,7 +140,7 @@ export function PromptCiteElement(props: EditorElementProps<PromptCiteNode>) {
     <EditorElement
       {...props}
       as="span"
-      className="group/selected mx-0.5 inline-block max-w-[min(18rem,calc(100%-0.25rem))] align-baseline"
+      className="group/selected inline-block max-w-[min(18rem,100%)] align-baseline"
     >
       <PromptCiteChipShell
         ref={setChipElement}

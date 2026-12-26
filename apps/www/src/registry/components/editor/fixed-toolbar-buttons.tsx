@@ -173,8 +173,8 @@ export function FixedToolbarButtons({
             <ClearFormattingToolbarButton />
             <FormatPainterToolbarButton />
 
-            <NumberedListToolbarButton />
             <BulletedListToolbarButton />
+            <NumberedListToolbarButton />
             <TodoListToolbarButton />
             <DetailsToolbarButton />
           </ToolbarGroup>

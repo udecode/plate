@@ -9,7 +9,7 @@ import {
   PlusIcon,
   ZapIcon,
 } from 'lucide-react';
-import type { PromptEditorItem } from 'platejs/ai/prompt';
+import { parsePromptMessage, type PromptEditorItem } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import {
@@ -77,6 +77,15 @@ const createMessageId = (prefix: 'a' | 'u') => {
   return `${prefix}-${nextMessageSeq}`;
 };
 
+const NARROW_QUERY = '(max-width: 639px)';
+
+const subscribeNarrow = (onChange: () => void) => {
+  const query = window.matchMedia(NARROW_QUERY);
+  query.addEventListener('change', onChange);
+
+  return () => query.removeEventListener('change', onChange);
+};
+
 export function PromptComposer({
   className,
   commands = DEFAULT_COMMANDS,
@@ -88,6 +97,7 @@ export function PromptComposer({
   initialMessages = DEFAULT_MESSAGES,
   initialValue = DEFAULT_INITIAL_VALUE,
   items,
+  mobilePlaceholder = 'Ask anything, @ for context',
   onSubmitPrompt,
   placeholder = 'Ask anything... Type @ for context, / for commands, Shift+Enter for newline',
   skills = DEFAULT_SKILLS,
@@ -110,6 +120,7 @@ export function PromptComposer({
   initialValue?: string;
   /** Flat grouped `@` context items (used by default when `sources` is omitted). */
   items?: readonly PromptEditorItem[];
+  mobilePlaceholder?: string;
   onSubmitPrompt?: (payload: {
     files: readonly File[];
     text: string;
@@ -120,6 +131,11 @@ export function PromptComposer({
   sources?: readonly PromptContextSource[];
   suggestions?: readonly PromptSuggestion[];
 }) {
+  const narrow = React.useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(NARROW_QUERY).matches,
+    () => false
+  );
   const resolvedItems = sources ? items : (items ?? DEFAULT_ITEMS);
   const hasMentionContext =
     (resolvedItems?.length ?? 0) > 0 || (sources?.length ?? 0) > 0;
@@ -212,9 +228,9 @@ export function PromptComposer({
   });
 
   const hasContext = contextItems.length > 0;
-  const sentUserMessages = messages
-    .slice(initialMessages.length)
-    .filter((message) => message.role === 'user');
+  const hasActiveSkill = parsePromptMessage(composer.draft).some(
+    (part) => part.type === 'mention' && part.kind === 'skill'
+  );
   const activeContextItems = resolveActiveContextItems({
     contextItems,
     draftFiles: composer.files,
@@ -222,7 +238,6 @@ export function PromptComposer({
     initialFiles,
     initialValue,
     items: resolvedItems,
-    sentMessages: sentUserMessages,
     sources,
   });
 
@@ -294,7 +309,7 @@ export function PromptComposer({
                 items={resolvedItems}
                 markdownReveal
                 menuPlacement="top"
-                placeholder={placeholder}
+                placeholder={narrow ? mobilePlaceholder : placeholder}
                 skills={skills}
                 sources={sources}
               />
@@ -382,7 +397,11 @@ export function PromptComposer({
                   </DropdownMenu>
                   {hasContext ? (
                     <button
-                      aria-label={`Show context (${activeContextItems.length})`}
+                      aria-label={
+                        activeContextItems.length > 0
+                          ? `Show context (${activeContextItems.length})`
+                          : 'Show context'
+                      }
                       className={cn(
                         'extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:h-9 max-sm:px-3 pointer-coarse:h-9 pointer-coarse:px-3',
                         contextOpen && 'lg:hidden'
@@ -399,9 +418,11 @@ export function PromptComposer({
                     >
                       <FileTextIcon className="size-3.5 text-muted-foreground" />
                       Context
-                      <span className="text-muted-foreground tabular-nums">
-                        {activeContextItems.length}
-                      </span>
+                      {activeContextItems.length > 0 ? (
+                        <span className="text-muted-foreground tabular-nums">
+                          {activeContextItems.length}
+                        </span>
+                      ) : null}
                     </button>
                   ) : null}
                 </div>
@@ -440,6 +461,7 @@ export function PromptComposer({
           contextOpen={contextOpen}
           contextSheetOpen={contextSheetOpen}
           contextTitle={contextTitle}
+          hasActiveSkill={hasActiveSkill}
           items={activeContextItems}
           onCloseDesktop={() => setContextOpen(false)}
           onSheetOpenChange={setContextSheetOpen}

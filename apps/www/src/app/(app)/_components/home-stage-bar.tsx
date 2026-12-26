@@ -64,7 +64,7 @@ export function StageBar({
 
   return (
     <header
-      className="flex h-11 items-center gap-2 border-b bg-background px-2 sm:px-2.5"
+      className="flex h-11 items-center gap-2 border-b bg-background px-2"
       data-slot="home-stage-bar"
     >
       <Button

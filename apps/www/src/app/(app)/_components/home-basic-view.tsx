@@ -158,7 +158,7 @@ function MatterRecord({
     <div
       ref={scrollRef}
       className={cn(
-        'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-4 pt-3 pb-5',
+        'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-3 pt-3 pb-5 sm:px-4',
         canScrollDown &&
           '[mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)]'
       )}
@@ -229,7 +229,7 @@ export function HomeBasicView() {
     >
       <div className="relative grid size-full grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_16rem] lg:gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <section className={cn(BASIC_CARD, view !== 'form' && 'max-lg:hidden')}>
-          <header className="flex h-10 shrink-0 items-center border-b px-3.5 sm:px-4">
+          <header className="flex h-10 shrink-0 items-center border-b px-3 sm:px-4">
             <PanelLabel>New matter</PanelLabel>
           </header>
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_92%,transparent_100%)] p-3 pb-6 sm:p-4 lg:overflow-hidden lg:[mask-image:none]">
@@ -339,11 +339,11 @@ export function HomeBasicView() {
         </div>
 
         <section className={cn(BASIC_CARD, view === 'form' && 'max-lg:hidden')}>
-          <header className="flex h-10 shrink-0 items-center border-b px-3.5 sm:px-4">
+          <header className="flex h-10 shrink-0 items-center border-b px-3 sm:px-4">
             <PanelLabel>Matter record</PanelLabel>
           </header>
           <MatterRecord fields={fields} value={value} />
-          <footer className="flex shrink-0 items-center gap-1.5 border-t bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+          <footer className="flex shrink-0 items-center gap-1.5 border-t bg-muted/30 px-3 py-2 text-xs text-muted-foreground sm:px-4">
             <span
               aria-hidden
               className="size-1.5 rounded-full bg-emerald-500"

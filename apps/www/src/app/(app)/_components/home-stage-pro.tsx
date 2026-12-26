@@ -49,6 +49,21 @@ export const PRO_BRIDGES: Partial<Record<HomeAppId, ProBridge>> = {
     },
     target: 'space',
   },
+  paged: {
+    copy: {
+      cn: {
+        cta: '体验 Paper',
+        prompt: '需要分页修订、DOCX 往返与 PDF 导出？',
+        shortPrompt: '分页修订、DOCX 往返与 PDF？',
+      },
+      en: {
+        cta: 'Try Paper',
+        prompt: 'Need tracked redlines, DOCX round-trip, and PDF export?',
+        shortPrompt: 'Redlines, round-trip & PDF?',
+      },
+    },
+    target: 'paper',
+  },
   prompt: {
     copy: {
       cn: {
@@ -82,7 +97,7 @@ export function ProBridgeBar({
 
   return (
     <div
-      className="flex h-9 items-center justify-between gap-2 border-t bg-muted/30 px-2.5 sm:px-3"
+      className="flex h-9 items-center justify-between gap-2 border-t bg-muted/30 px-3"
       data-pro-target={bridge.target}
       data-slot="home-pro-bridge"
     >

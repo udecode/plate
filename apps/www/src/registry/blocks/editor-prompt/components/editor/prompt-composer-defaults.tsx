@@ -228,7 +228,8 @@ export const DEFAULT_CONTEXT_ITEMS: readonly PromptContextItem[] = [
 export const DEFAULT_CONTEXT_FOOTER = (
   <p className="text-xs leading-5 text-pretty text-muted-foreground">
     <span className="font-mono text-foreground">$review</span> runs your own
-    review skill. Type @ for files, / for commands, or paste a long log to
-    attach it.
+    review skill. Type <span className="font-mono text-foreground">@</span> for
+    files, <span className="font-mono text-foreground">/</span> for commands, or
+    paste a long log to attach it.
   </p>
 );

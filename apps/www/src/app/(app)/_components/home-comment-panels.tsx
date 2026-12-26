@@ -103,7 +103,7 @@ export function RedlineMessage({
             {status === 'pending' ? (
               <>
                 <Button
-                  className="h-7 shrink-0 gap-1"
+                  className="h-7 shrink-0 gap-1 text-xs"
                   size="sm"
                   onClick={() => onChange('accepted')}
                 >
@@ -111,7 +111,7 @@ export function RedlineMessage({
                   Accept
                 </Button>
                 <Button
-                  className="h-7 shrink-0"
+                  className="h-7 shrink-0 text-xs"
                   size="sm"
                   variant="ghost"
                   onClick={() => onChange('dismissed')}
@@ -140,7 +140,7 @@ export function RedlineMessage({
                   )}
                 </span>
                 <Button
-                  className="ms-auto h-7 shrink-0 gap-1"
+                  className="ms-auto h-7 shrink-0 gap-1 text-xs"
                   size="sm"
                   variant="ghost"
                   onClick={() => onChange('pending')}
@@ -266,7 +266,7 @@ export function MsaDocument({
           </div>
         ))}
       </div>
-      <footer className="flex items-center gap-2 border-t bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
+      <footer className="flex items-center gap-2 border-t bg-muted/30 px-5 py-2.5 text-xs text-muted-foreground">
         <span className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-foreground">
           <span
             className={cn(

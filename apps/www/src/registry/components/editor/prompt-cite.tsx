@@ -233,6 +233,13 @@ export function PromptCiteCommentPopover({
 
 const flatText = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+const trimTrailingPartialWord = (text: string) => {
+  const flat = flatText(text);
+  if (!flat || /[.!?…"')\]]$/.test(flat)) return flat;
+  const lastSpace = flat.lastIndexOf(' ');
+  return lastSpace > 0 ? flat.slice(0, lastSpace) : flat;
+};
+
 /** A cited passage rendered inside a sent user message, with optional jump-back and comment. */
 export function PromptCiteEmbed({
   cite,
@@ -244,15 +251,19 @@ export function PromptCiteEmbed({
   onJump?: (cite: PromptCite) => void;
 }) {
   const wholeSource = cite.prefix === '' && cite.suffix === '';
+  const prefixText = cite.prefix ? flatText(cite.prefix) : '';
+  const suffixText = cite.suffix ? trimTrailingPartialWord(cite.suffix) : '';
+  const prefixGap = /\s$/.test(cite.prefix) ? ' ' : '';
+  const suffixGap = /^\s/.test(cite.suffix) ? ' ' : '';
   const body = wholeSource ? (
     flatText(cite.text)
   ) : (
     <>
-      {cite.prefix ? `…${flatText(cite.prefix)} ` : null}
+      {prefixText ? `…${prefixText}${prefixGap}` : null}
       <mark className="rounded-sm bg-foreground/12 px-0.5 text-foreground">
         {flatText(cite.text)}
       </mark>
-      {cite.suffix ? ` ${flatText(cite.suffix)}…` : null}
+      {suffixText ? `${suffixGap}${suffixText}…` : null}
     </>
   );
 

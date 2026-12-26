@@ -54,7 +54,14 @@ export const homePagedValue: EditorDocumentValue = {
       '1.1 Scope.',
       'Provider will deliver the hosted contract-intelligence services described in each Order Form, including clause extraction, page layout, and export to Word and PDF.'
     ),
+    p(
+      text('[Sections 2–7 intentionally omitted in excerpt.]', { italic: true })
+    ),
     h('8. Limitation of Liability', 2, { keepWithNext: true }),
+    clause(
+      '8.1 Excluded damages.',
+      'Neither party is liable for indirect, incidental, or consequential damages, or for lost profits or revenue.'
+    ),
     clause('8.2 Liability cap.', `${HOME_MSA.cap.lead}${HOME_MSA.cap.after}.`),
     clause(
       '8.3 Excluded claims.',
@@ -76,6 +83,11 @@ export const homePagedValue: EditorDocumentValue = {
     clause(
       '9.4 Breach notice.',
       'Provider will notify Customer without undue delay, and in any event within seventy-two (72) hours, after becoming aware of a Security Incident affecting Customer Data.'
+    ),
+    p(
+      text('[Sections 10–11 intentionally omitted in excerpt.]', {
+        italic: true,
+      })
     ),
     h('12. Term and Renewal', 2, { keepWithNext: true }),
     clause(

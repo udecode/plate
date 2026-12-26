@@ -210,9 +210,20 @@ export function PromptMessageContent({
 
   const renderedParts = parts.map((part, index) => {
     if (part.type === 'text') {
+      let segment = part.text;
+      if (citeVariant === 'embed') {
+        if (parts[index - 1]?.type === 'cite') {
+          segment = segment.replace(/^[ \t]+/, '');
+        }
+        if (parts[index + 1]?.type === 'cite') {
+          segment = segment.replace(/[ \t]+$/, '');
+        }
+      }
+      if (!segment) return null;
+
       return (
-        <React.Fragment key={nextPartKey(`text:${part.text}`)}>
-          {renderText ? renderText(part.text, index) : part.text}
+        <React.Fragment key={nextPartKey(`text:${segment}`)}>
+          {renderText ? renderText(segment, index) : segment}
         </React.Fragment>
       );
     }

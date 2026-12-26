@@ -530,7 +530,7 @@ function MarkdownSplitHeader({ lineCount }: { lineCount: number }) {
   const { words } = useDocumentStats();
 
   return (
-    <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/30 px-4 py-1.5 text-xs font-medium text-muted-foreground">
+    <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/30 px-5 py-1.5 text-xs font-medium text-muted-foreground">
       <span>
         Markdown <span className="font-mono">.md</span>
       </span>

@@ -26,10 +26,7 @@ import {
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import type { PromptContextSource } from '@/registry/components/editor/prompt-editor';
 
-import type {
-  PromptChatMessage,
-  PromptContextItem,
-} from './prompt-composer-defaults';
+import type { PromptContextItem } from './prompt-composer-defaults';
 
 function renderContextIcon(icon: PromptContextItem['icon']) {
   if (icon === 'code') {
@@ -56,7 +53,6 @@ export function resolveActiveContextItems({
   initialFiles,
   initialValue,
   items,
-  sentMessages,
   sources,
 }: {
   contextItems: readonly PromptContextItem[];
@@ -65,7 +61,6 @@ export function resolveActiveContextItems({
   initialFiles: readonly File[];
   initialValue: string;
   items?: readonly PromptEditorItem[];
-  sentMessages: readonly PromptChatMessage[];
   sources?: readonly PromptContextSource[];
 }): readonly PromptContextItem[] {
   if (contextItems.length === 0) return [];
@@ -83,38 +78,30 @@ export function resolveActiveContextItems({
   const initialHasCite = initialParts.some((part) => part.type === 'cite');
   const initialFileNames = new Set(initialFiles.map((file) => file.name));
 
-  const activeTexts = [draftText, ...sentMessages.map((msg) => msg.text)];
   const activeMentionMap = new Map<
     string,
     { label: string; ref: string; title: string }
   >();
-  let activeHasCite = false;
+  const activeCites: string[] = [];
 
-  for (const currentText of activeTexts) {
-    for (const part of parsePromptMessage(currentText)) {
-      if (part.type === 'cite') {
-        activeHasCite = true;
-      } else if (part.type === 'mention' && part.kind !== 'skill') {
-        const label = part.label || part.ref;
-        const title = `${promptChipPrefix(part.kind)}${label}`;
-        if (!activeMentionMap.has(title)) {
-          activeMentionMap.set(title, { label, ref: part.ref, title });
-        }
+  for (const part of parsePromptMessage(draftText)) {
+    if (part.type === 'cite') {
+      activeCites.push(part.cite.text);
+    } else if (part.type === 'mention' && part.kind !== 'skill') {
+      const label = part.label || part.ref;
+      const title = `${promptChipPrefix(part.kind)}${label}`;
+      if (!activeMentionMap.has(title)) {
+        activeMentionMap.set(title, { label, ref: part.ref, title });
       }
     }
   }
+
+  const activeHasCite = activeCites.length > 0;
 
   const activeFilesMap = new Map<string, { name: string; size?: number }>();
   for (const file of draftFiles) {
     if (!activeFilesMap.has(file.name)) {
       activeFilesMap.set(file.name, { name: file.name, size: file.size });
-    }
-  }
-  for (const msg of sentMessages) {
-    for (const filename of msg.attachments ?? []) {
-      if (!activeFilesMap.has(filename)) {
-        activeFilesMap.set(filename, { name: filename });
-      }
     }
   }
 
@@ -132,6 +119,15 @@ export function resolveActiveContextItems({
 
   const coveredTitles = new Set(keptItems.map((item) => item.title));
   const dynamicItems: PromptContextItem[] = [];
+
+  if (activeHasCite && !keptItems.some((item) => item.icon === 'quote')) {
+    dynamicItems.push({
+      content: activeCites[0],
+      icon: 'quote',
+      id: 'cite:draft',
+      title: 'Cited reply',
+    });
+  }
 
   for (const mention of activeMentionMap.values()) {
     if (coveredTitles.has(mention.title)) continue;
@@ -224,6 +220,7 @@ export function PromptContextPanels({
   contextOpen,
   contextSheetOpen,
   contextTitle,
+  hasActiveSkill = true,
   items,
   onCloseDesktop,
   onSheetOpenChange,
@@ -232,20 +229,40 @@ export function PromptContextPanels({
   contextOpen: boolean;
   contextSheetOpen: boolean;
   contextTitle: string;
+  hasActiveSkill?: boolean;
   items: readonly PromptContextItem[];
   onCloseDesktop: () => void;
   onSheetOpenChange: (open: boolean) => void;
 }) {
+  const footer = hasActiveSkill ? (
+    contextFooter
+  ) : (
+    <p className="text-xs leading-5 text-pretty text-muted-foreground">
+      Type <span className="font-mono text-foreground">@</span> for files,{' '}
+      <span className="font-mono text-foreground">/</span> for commands,{' '}
+      <span className="font-mono text-foreground">$</span> for skills, or paste
+      a long log to attach it.
+    </p>
+  );
+
   const cards = (
     <>
       {items.length > 0 ? (
-        items.map((item) => <ContextCard key={item.id} item={item} />)
+        <>
+          {items.map((item) => (
+            <ContextCard key={item.id} item={item} />
+          ))}
+          {footer}
+        </>
       ) : (
-        <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
-          No files or quotes in context yet.
+        <p className="rounded-lg border border-dashed px-3 py-2.5 text-xs leading-5 text-pretty text-muted-foreground">
+          No files or quotes in context. Type{' '}
+          <span className="font-mono text-foreground">@</span> for files,{' '}
+          <span className="font-mono text-foreground">/</span> for commands,{' '}
+          <span className="font-mono text-foreground">$</span> for skills, or
+          attach a file.
         </p>
       )}
-      {contextFooter}
     </>
   );
 
@@ -280,7 +297,7 @@ export function PromptContextPanels({
           showCloseButton={false}
           side="bottom"
         >
-          <SheetHeader className="flex-row items-center justify-between border-b px-4 py-2.5">
+          <SheetHeader className="flex-row items-center justify-between border-b px-3.5 py-2.5">
             <SheetTitle className="text-sm">{contextTitle}</SheetTitle>
             <SheetDescription className="sr-only">
               Files, citations, and attachments the prompt will send.
