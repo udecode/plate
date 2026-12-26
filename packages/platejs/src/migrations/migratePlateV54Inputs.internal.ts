@@ -5,8 +5,6 @@ import {
   type Path,
   type Point,
   isElementNode,
-  isNodeSelection,
-  isRange,
   isTextNode,
   nodeText,
 } from '../core';
@@ -14,9 +12,9 @@ import type { DocumentMigrationContext } from './document-migrations';
 import type { AuthoredMark } from './documentMigrationAuthored.internal';
 import { resolveV54BuiltIns } from './migratePlateV54BuiltIns.internal';
 import {
-  createRangeMapper,
+  createStageMapping,
+  isRecord,
   mapDocumentRoots,
-  mapNodeSelectionPaths,
   pathKey,
   type PlateV54StageResult,
   type PointEdge,
@@ -25,7 +23,7 @@ import {
 import {
   migratePlateV54DrawingCodeText,
   migratePlateV54ReplacementText,
-} from './migratePlateV54Suggestions.internal';
+} from './migratePlateV54SuggestionData.internal';
 import { V53_FIRST_PARTY_IDENTITIES } from './v53-manifest.internal';
 
 const LEGACY_INPUT_TRIGGERS: ReadonlyMap<string, string> = new Map(
@@ -58,9 +56,7 @@ const shown = (value: unknown, fallback: string): string => {
 const drawingData = (drawing: ElementNode): Record<string, unknown> => {
   const { data } = drawing;
 
-  return typeof data === 'object' && data !== null && !Array.isArray(data)
-    ? (data as Record<string, unknown>)
-    : {};
+  return isRecord(data) ? data : {};
 };
 
 const hasContent = (input: ElementNode) =>
@@ -339,21 +335,6 @@ export const migratePlateV54Inputs = ({
 
   return {
     document: migratedDocument,
-    mapRange: createRangeMapper(mapPoint),
-    mapSelection: (selection) => {
-      if (!selection) return selection;
-      if (isRange(selection)) {
-        return {
-          ...selection,
-          anchor: mapPoint(selection.anchor, 'caret'),
-          focus: mapPoint(selection.focus, 'caret'),
-        };
-      }
-      if (isNodeSelection(selection)) {
-        return mapNodeSelectionPaths(selection, mapElementPath);
-      }
-
-      return selection;
-    },
+    ...createStageMapping(mapPoint, mapElementPath),
   };
 };

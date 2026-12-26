@@ -1,5 +1,15 @@
-import { type Descendant, type ElementNode, isTextNode } from '../core';
+import {
+  type Descendant,
+  type ElementNode,
+  type Path,
+  isElementNode,
+  isTextNode,
+  pathEquals,
+} from '../core';
+import type { AstChildItem } from './migratePlateV54Callout.internal';
 import type { NodeContext } from './migratePlateV54Ownership.internal';
+import { pathKey } from './migratePlateV54Stage.internal';
+import type { Value } from './migration-schema.internal';
 
 const DETAILS_STYLE_PROPERTIES = new Set([
   'checked',
@@ -10,7 +20,7 @@ const DETAILS_STYLE_PROPERTIES = new Set([
   'listType',
 ]);
 
-export const legacyToggleDepth = (element: ElementNode, location: string) => {
+const legacyToggleDepth = (element: ElementNode, location: string) => {
   const rawIndent = element.indent;
 
   if (
@@ -27,7 +37,7 @@ export const legacyToggleDepth = (element: ElementNode, location: string) => {
   return element.listType === undefined || indent <= 0 ? indent : indent - 1;
 };
 
-export const consumeLegacyEnclosureDepth = (
+const consumeLegacyEnclosureDepth = (
   input: Descendant,
   location: string
 ): Descendant => {
@@ -60,7 +70,7 @@ export const consumeLegacyEnclosureDepth = (
   };
 };
 
-export const splitLegacyToggleProperties = (
+const splitLegacyToggleProperties = (
   input: ElementNode,
   location: string,
   context: NodeContext,
@@ -117,4 +127,137 @@ export const splitLegacyToggleProperties = (
   }
 
   return { detailsProperties, summaryProperties };
+};
+
+export const migrateLegacyToggleRun = ({
+  child,
+  context,
+  detailsSummaryType,
+  detailsType,
+  elementTargets,
+  index,
+  item,
+  items,
+  migrateChildren,
+  normalizeElementProperties,
+  ownsProperty,
+  rootKey,
+  toPath,
+}: Readonly<{
+  child: ElementNode;
+  context: NodeContext;
+  detailsSummaryType: string | undefined;
+  detailsType: string | undefined;
+  elementTargets: Map<string, Path | null>;
+  index: number;
+  item: AstChildItem;
+  items: readonly AstChildItem[];
+  migrateChildren: (
+    items: readonly AstChildItem[],
+    original: Value | null,
+    toParent: Path,
+    toStart: number,
+    context: NodeContext
+  ) => Value;
+  normalizeElementProperties: (
+    input: ElementNode,
+    location: string,
+    context: NodeContext
+  ) => Descendant;
+  ownsProperty: (type: string, key: string, ctx: NodeContext) => boolean;
+  rootKey: string;
+  toPath: Path;
+}>): Readonly<{ element: Descendant; lastIndex: number }> => {
+  const depth = legacyToggleDepth(child, item.location);
+  let end = index + 1;
+
+  for (; end < items.length; end++) {
+    const candidate = items[end];
+
+    if (!candidate) break;
+    if (!isElementNode(candidate.node)) {
+      throw new Error(
+        `Plate v54 migration cannot group legacy Toggle at ${item.location}: sibling ${candidate.location} is not an element.`
+      );
+    }
+    if (legacyToggleDepth(candidate.node, candidate.location) <= depth) {
+      break;
+    }
+  }
+
+  const { detailsProperties, summaryProperties } = splitLegacyToggleProperties(
+    child,
+    item.location,
+    context,
+    detailsType,
+    detailsSummaryType,
+    ownsProperty
+  );
+
+  if (!detailsType || !detailsSummaryType) {
+    throw new Error(
+      `Plate v54 migration cannot convert legacy Toggle at ${item.location}: Details and DetailsSummary must be installed.`
+    );
+  }
+
+  if (!pathEquals(item.from, toPath)) {
+    elementTargets.set(pathKey(rootKey, item.from), toPath);
+  }
+
+  const summaryPath = [...toPath, 0];
+  const summaryLocation = `${item.location}.children.0`;
+  const summaryContext = {
+    ancestors: [detailsType, ...context.ancestors],
+    root: context.root,
+  };
+  const summaryChildren = migrateChildren(
+    child.children.map((summaryChild, summaryIndex) => ({
+      from: [...item.from, summaryIndex],
+      location: `${summaryLocation}.children.${summaryIndex}`,
+      node: summaryChild,
+    })),
+    null,
+    summaryPath,
+    0,
+    {
+      ancestors: [detailsSummaryType, detailsType, ...context.ancestors],
+      root: context.root,
+    }
+  );
+  const summary = normalizeElementProperties(
+    {
+      ...summaryProperties,
+      children: summaryChildren,
+      type: detailsSummaryType,
+    },
+    summaryLocation,
+    summaryContext
+  );
+  const bodyItems: AstChildItem[] = items
+    .slice(index + 1, end)
+    .map((candidate, offset) => ({
+      from: candidate.from,
+      location: `${item.location}.children.${1 + offset}`,
+      node: consumeLegacyEnclosureDepth(candidate.node, candidate.location),
+    }));
+  const migratedBody = migrateChildren(
+    bodyItems,
+    null,
+    toPath,
+    1,
+    summaryContext
+  );
+
+  return {
+    element: normalizeElementProperties(
+      {
+        ...detailsProperties,
+        children: [summary, ...migratedBody],
+        type: detailsType,
+      },
+      item.location,
+      context
+    ),
+    lastIndex: end - 1,
+  };
 };

@@ -1,6 +1,7 @@
 import {
   type Descendant,
   type DocumentValue,
+  MAIN_ROOT_KEY,
   type Path,
   type Point,
   type Range,
@@ -16,16 +17,26 @@ import {
   selectionRoot,
 } from '../core';
 import {
-  assertDetachedSelectionSupported,
-  type CompiledMigrationSchema,
+  buildCommentRootStream,
+  type CommentAnchor,
+  type CommentRootStream,
+  encodeCommentAnchorFromStream,
+} from '../interchange/comment-anchor.internal';
+import {
+  fingerprintEditorDocumentValue,
   isTextSelection,
-  mapDetachedSelectionThroughChange,
   type MigrationStepSelection,
   readDocumentRange,
+  readDocumentRootChildren,
   snapshotEditorJsonValue,
-  type StructuralDocumentChange,
   toTextSelection,
-} from './migration-schema.internal';
+} from './migration-envelope.internal';
+import type { CompiledMigrationSchema } from './migration-schema-types.internal';
+import {
+  assertDetachedSelectionSupported,
+  mapDetachedSelectionThroughChange,
+  type StructuralDocumentChange,
+} from './migration-selection-map.internal';
 
 export const textAt = (children: readonly Descendant[], path: Path) => {
   let node: Descendant | undefined;
@@ -196,14 +207,10 @@ const readRange = (value: unknown, label: string): Range | null => {
 };
 
 const rootHolding = (document: DocumentValue, range: Range) => {
-  const root = selectionRoot(range);
-  const roots = document.roots ?? {};
-  const children =
-    root === undefined
-      ? document.children
-      : Object.hasOwn(roots, root)
-        ? roots[root]
-        : undefined;
+  const children = readDocumentRootChildren(
+    document,
+    selectionRoot(range) ?? MAIN_ROOT_KEY
+  );
 
   return children &&
     isTextPoint(children, range.anchor) &&
@@ -391,4 +398,58 @@ export const resolveSelection = (
   const point = edgePoint(document.children, selection);
 
   return point ? toTextSelection({ anchor: point, focus: point }) : null;
+};
+
+export const streamForDocumentRoot = (
+  document: DocumentValue,
+  schema: CompiledMigrationSchema,
+  root: string | undefined,
+  cache: Map<string, CommentRootStream | null>
+): CommentRootStream | null => {
+  const key = root ?? MAIN_ROOT_KEY;
+
+  if (cache.has(key)) return cache.get(key) ?? null;
+  const children = readDocumentRootChildren(document, key);
+  const stream = children
+    ? buildCommentRootStream(children, {
+        isInline: (el) => schema.isInline(el),
+        isOpaqueUnknown: (el) => schema.isOpaqueUnknownElement(el),
+        isVoid: (el) => schema.isVoid(el),
+      })
+    : null;
+
+  cache.set(key, stream);
+
+  return stream;
+};
+
+export const encodeMigratedAnchors = (
+  document: DocumentValue,
+  schema: CompiledMigrationSchema,
+  commentIds: readonly string[],
+  mappedRanges: ReadonlyArray<Range | null> | undefined,
+  preservedUnresolved: ReadonlyMap<string, CommentAnchor>
+): Readonly<Record<string, CommentAnchor | null>> => {
+  // Null prototype keeps thread ids such as "__proto__" as own keys.
+  const out: Record<string, CommentAnchor | null> = Object.create(null);
+  const revision = fingerprintEditorDocumentValue(document);
+  const streams = new Map<string, CommentRootStream | null>();
+
+  commentIds.forEach((id, index) => {
+    const mapped = mappedRanges?.[index] ?? null;
+
+    if (!mapped) {
+      out[id] = preservedUnresolved.get(id) ?? null;
+
+      return;
+    }
+    const root = selectionRoot(mapped);
+    const stream = streamForDocumentRoot(document, schema, root, streams);
+
+    out[id] = stream
+      ? encodeCommentAnchorFromStream(stream, mapped, { revision, root })
+      : null;
+  });
+
+  return Object.freeze(out);
 };

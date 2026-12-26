@@ -12,7 +12,14 @@ import {
   createPropertyOwnership,
   type NodeContext,
 } from './migratePlateV54Ownership.internal';
-import { deriveDocumentValue, type Value } from './migration-schema.internal';
+import {
+  normalizeListIndent,
+  normalizeListStyle,
+} from './migratePlateV54ProfileList.internal';
+import {
+  forEachDocumentRoot,
+  mapDocumentRoots,
+} from './migratePlateV54Stage.internal';
 
 const LIST_TYPES = new Set<unknown>(['bulleted', 'numbered', 'task']);
 const LIST_FORMAT_KEYS = new Set(['indent', 'listStyle', 'listType']);
@@ -78,15 +85,6 @@ const listRelevantMarkOf = (element: ElementNode): AuthoredMark | undefined =>
     (mark) => mark.kind === 'insert' || mark.kind === 'delete'
   );
 
-const normalizeIndent = (value: unknown) =>
-  typeof value === 'number' ? value : 1;
-
-const normalizeStyle = (listType: unknown, listStyle: unknown) =>
-  (listType === 'numbered' && listStyle === 'decimal') ||
-  (listType === 'bulleted' && listStyle === 'disc')
-    ? undefined
-    : listStyle;
-
 const listIdOf = (element: ElementNode) =>
   typeof element.listId === 'string' ? element.listId : undefined;
 
@@ -119,10 +117,9 @@ export const assignPlateV54ListIdentity = (
   const headingType = elementType('heading');
   const usedIds = new Set<string>();
 
-  collectListIds(document.children, usedIds);
-  for (const rootChildren of Object.values(document.roots ?? {})) {
+  forEachDocumentRoot(document, (rootChildren) => {
     collectListIds(rootChildren, usedIds);
-  }
+  });
 
   let nextCounter = 0;
   const allocateListId = () => {
@@ -141,8 +138,8 @@ export const assignPlateV54ListIdentity = (
 
   const sameRun = (previous: ListItemView, item: ListItemView) =>
     previous.listType === item.listType &&
-    normalizeStyle(previous.listType, previous.listStyle) ===
-      normalizeStyle(item.listType, item.listStyle) &&
+    normalizeListStyle(previous.listType, previous.listStyle) ===
+      normalizeListStyle(item.listType, item.listStyle) &&
     (previous.node.type === headingType) === (item.node.type === headingType);
 
   const collectRuns = (items: readonly ListItemView[]): ElementNode[][] => {
@@ -190,7 +187,7 @@ export const assignPlateV54ListIdentity = (
         const listType = baselinePropOf(node, 'listType');
 
         baselineViews.push({
-          indent: normalizeIndent(baselinePropOf(node, 'indent')),
+          indent: normalizeListIndent(baselinePropOf(node, 'indent')),
           isList: ownsListId && LIST_TYPES.has(listType),
           listStyle: baselinePropOf(node, 'listStyle'),
           listType,
@@ -200,7 +197,7 @@ export const assignPlateV54ListIdentity = (
 
       if (!isPendingDeletedBlock(node)) {
         proposedViews.push({
-          indent: normalizeIndent(node.indent),
+          indent: normalizeListIndent(node.indent),
           isList: ownsListId && LIST_TYPES.has(node.listType),
           listStyle: node.listStyle,
           listType: node.listType,
@@ -349,32 +346,10 @@ export const assignPlateV54ListIdentity = (
     return changed ? next : children;
   };
 
-  const children = migrateChildren(document.children, {
-    ancestors: [],
-    root: null,
-  });
-  let { roots } = document;
-
-  if (roots) {
-    let changed = false;
-    const next: Record<string, Value> = {};
-
-    for (const [root, rootChildren] of Object.entries(roots)) {
-      next[root] = migrateChildren(rootChildren, {
-        ancestors: [],
-        root: root === MAIN_ROOT_KEY ? null : root,
-      });
-      if (next[root] !== rootChildren) changed = true;
-    }
-    if (changed) roots = next;
-  }
-
-  if (children === document.children && roots === document.roots) {
-    return document;
-  }
-
-  return deriveDocumentValue(document, {
-    children,
-    ...(roots ? { roots } : {}),
-  });
+  return mapDocumentRoots(document, (rootChildren, root) =>
+    migrateChildren(rootChildren, {
+      ancestors: [],
+      root: root === MAIN_ROOT_KEY ? null : root,
+    })
+  );
 };

@@ -5,8 +5,6 @@ import {
   type Point,
   type TextNode,
   isElementNode,
-  isNodeSelection,
-  isRange,
   isTextNode,
   nodeText,
   pathIsAncestor,
@@ -16,13 +14,12 @@ import type { AuthoredMark } from './documentMigrationAuthored.internal';
 import { isDeclaredMigrationTextProperty } from './documentMigrationTarget.internal';
 import { resolveV54BuiltIns } from './migratePlateV54BuiltIns.internal';
 import {
-  createRangeMapper,
+  createStageMapping,
   mapDocumentRoots,
-  mapNodeSelectionPaths,
   pathKey,
   type PlateV54StageResult,
 } from './migratePlateV54Stage.internal';
-import { migratePlateV54ReplacementText } from './migratePlateV54Suggestions.internal';
+import { migratePlateV54ReplacementText } from './migratePlateV54SuggestionData.internal';
 
 type TextPointMapping = Readonly<{ offset: number; path: Path }>;
 
@@ -243,27 +240,12 @@ export const migratePlateV54CodeBlocks = ({
 
   return {
     document: migrated,
-    mapRange: createRangeMapper(mapPoint),
-    mapSelection: (selection) => {
-      if (!selection) return selection;
-      if (isRange(selection)) {
-        return {
-          ...selection,
-          anchor: mapPoint(selection.anchor),
-          focus: mapPoint(selection.focus),
-        };
-      }
-      if (isNodeSelection(selection)) {
-        return mapNodeSelectionPaths(selection, (root, source) => {
-          const blocks = flattenedBlocks.get(root);
+    ...createStageMapping(mapPoint, (root, source) => {
+      const blocks = flattenedBlocks.get(root);
 
-          return blocks?.some((blockPath) => pathIsAncestor(blockPath, source))
-            ? null
-            : source;
-        });
-      }
-
-      return selection;
-    },
+      return blocks?.some((blockPath) => pathIsAncestor(blockPath, source))
+        ? null
+        : source;
+    }),
   };
 };

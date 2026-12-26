@@ -18,5 +18,5 @@ export type {
   ImportExternalDocumentOptions,
   ImportExternalDocumentResult,
   ImportLossPolicy,
-} from './import-pipeline.internal';
+} from './import-types.internal';
 export * from './migrate-v54';

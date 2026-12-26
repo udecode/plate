@@ -1,20 +1,20 @@
-import type { Descendant } from '../core/types';
+import { convertCollapsibleChildren } from './import-collapsible.internal';
 import {
-  type ImportExternalDocumentOptions,
-  type ImportExternalDocumentResult,
   createImportedElement,
   createMentionOrFallback,
-  isRecord,
-  readArrayField,
-  readBooleanField,
   readOptionalStringField,
   readPositiveWidth,
   readStringField,
   recordDiagnostic,
+  warnNonEmptyChildren,
   warnUnknownKeys,
   withDepth,
-} from './import-pipeline.internal';
+} from './import-core.internal';
 import { importPmDocument, readPmAttrs } from './import-pm-shared.internal';
+import type {
+  ImportExternalDocumentOptions,
+  ImportExternalDocumentResult,
+} from './import-types.internal';
 
 /** Import a Tiptap JSON document (`{ type: 'doc', content }`) into canonical Plate v54 format. */
 export function importTiptap(
@@ -34,15 +34,10 @@ export function importTiptap(
       convertNodes,
       convertNode
     ) => {
+      const contentPath = `${nodePath}.content`;
+
       if (sourceType === 'mention') {
-        if (rawChildren.length > 0) {
-          recordDiagnostic(
-            state,
-            'dropped-property',
-            `${nodePath}.content`,
-            sourceType
-          );
-        }
+        warnNonEmptyChildren(state, rawChildren, contentPath, sourceType);
         const attrs = readPmAttrs(
           state,
           rawNode,
@@ -82,14 +77,7 @@ export function importTiptap(
         sourceType === 'mathematics' ||
         sourceType === 'blockMath'
       ) {
-        if (rawChildren.length > 0) {
-          recordDiagnostic(
-            state,
-            'dropped-property',
-            `${nodePath}.content`,
-            sourceType
-          );
-        }
+        warnNonEmptyChildren(state, rawChildren, contentPath, sourceType);
         const attrs = readPmAttrs(
           state,
           rawNode,
@@ -115,14 +103,7 @@ export function importTiptap(
       }
 
       if (sourceType === 'youtube') {
-        if (rawChildren.length > 0) {
-          recordDiagnostic(
-            state,
-            'dropped-property',
-            `${nodePath}.content`,
-            sourceType
-          );
-        }
+        warnNonEmptyChildren(state, rawChildren, contentPath, sourceType);
         const attrs = readPmAttrs(
           state,
           rawNode,
@@ -161,88 +142,33 @@ export function importTiptap(
 
       if (sourceType === 'details') {
         const attrs = readPmAttrs(state, rawNode, nodePath, sourceType, 'open');
-        const summaryChildren: Descendant[] = [];
-        const bodyChildren: Descendant[] = [];
-
-        withDepth(state, nodePath, sourceType, () => {
-          for (
-            let childIndex = 0;
-            childIndex < rawChildren.length;
-            childIndex += 1
-          ) {
-            const child = rawChildren[childIndex];
-            const childPath = `${nodePath}.content[${childIndex}]`;
-            if (!isRecord(child)) {
-              recordDiagnostic(state, 'unsupported-node', childPath, 'unknown');
-              continue;
-            }
-            if (child.type === 'detailsSummary') {
+        return convertCollapsibleChildren(
+          state,
+          nodePath,
+          sourceType,
+          rawChildren,
+          {
+            checkPart: (child, childPath, partType) => {
               warnUnknownKeys(
                 state,
                 child,
                 childPath,
-                'detailsSummary',
+                partType,
                 'attrs content type'
               );
-              readPmAttrs(state, child, childPath, 'detailsSummary', '');
-              const summaryRaw = readArrayField(
-                state,
-                child.content,
-                `${childPath}.content`,
-                'detailsSummary'
-              );
-              summaryChildren.push(
-                ...convertNodes(summaryRaw, `${childPath}.content`, 0, true)
-              );
-            } else if (child.type === 'detailsContent') {
-              warnUnknownKeys(
-                state,
-                child,
-                childPath,
-                'detailsContent',
-                'attrs content type'
-              );
-              readPmAttrs(state, child, childPath, 'detailsContent', '');
-              const bodyRaw = readArrayField(
-                state,
-                child.content,
-                `${childPath}.content`,
-                'detailsContent'
-              );
-              bodyChildren.push(
-                ...convertNodes(bodyRaw, `${childPath}.content`, 0)
-              );
-            } else {
-              bodyChildren.push(...convertNode(child, childPath, 0));
-            }
-          }
-        });
-
-        return [
-          createImportedElement(
-            sourceType,
-            nodePath,
-            sourceType,
-            {
-              open: readBooleanField(
-                state,
-                attrs.open,
-                `${nodePath}.attrs.open`,
-                sourceType
-              ),
+              readPmAttrs(state, child, childPath, partType, '');
             },
-            [
-              createImportedElement(
-                'summary',
-                nodePath,
-                'detailsSummary',
-                undefined,
-                summaryChildren
-              ),
-              ...bodyChildren,
-            ]
-          ),
-        ];
+            childKey: 'content',
+            contentType: 'detailsContent',
+            convertBody: (raw, path) => convertNodes(raw, path, 0),
+            convertFallback: (child, childPath) =>
+              convertNode(child, childPath, 0),
+            convertSummary: (raw, path) => convertNodes(raw, path, 0, true),
+            open: attrs.open,
+            openPath: `${nodePath}.attrs.open`,
+            summaryType: 'detailsSummary',
+          }
+        );
       }
 
       if (sourceType === 'callout') {
@@ -274,7 +200,7 @@ export function importTiptap(
               ),
             },
             withDepth(state, nodePath, sourceType, () =>
-              convertNodes(rawChildren, `${nodePath}.content`, 0)
+              convertNodes(rawChildren, contentPath, 0)
             ),
             { backgroundColor: 'attrs.backgroundColor' }
           ),

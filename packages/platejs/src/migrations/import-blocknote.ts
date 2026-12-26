@@ -1,88 +1,353 @@
 import type { Descendant } from '../core/types';
 import {
-  IMPORT_META,
-  type ImportExternalDocumentOptions,
-  type ImportExternalDocumentResult,
-  type UnknownRecord,
+  applyBlockTextColor,
+  checkBlockNoteProps,
+  convertBlockNoteTable,
+  hasNonEmptyContent,
+  readBlockColor,
+  readBlockTextAlign,
+  warnDroppedIndent,
+  type BlockNoteConvertInline,
+} from './import-blocknote-table.internal';
+import {
   acceptsIndent,
-  applyCustomNodeMapper,
   createFallbackBlocks,
   createImportedElement,
   createMentionOrFallback,
+  dropProp,
   extractPlainText,
-  incrementNodeCount,
-  isElementNode,
   isRecord,
   isTextNode,
+  mapIndexedNodes,
   readArrayField,
   readBooleanField,
-  readColumnWidths,
+  readFirstOptionalString,
   readOptionalStringField,
   readPositiveWidth,
   readSpanOrStart,
   readStringField,
-  readTextMarks,
   recordDiagnostic,
-  runImportPipeline,
   warnUnknownKeys,
   withDepth,
-} from './import-pipeline.internal';
+} from './import-core.internal';
+import { dispatchTypedNode } from './import-custom-mappers.internal';
+import { readTextMarks } from './import-marks.internal';
+import { runImportPipeline } from './import-pipeline.internal';
+import type {
+  ImportExternalDocumentOptions,
+  ImportExternalDocumentResult,
+  ImportState,
+  UnknownRecord,
+} from './import-types.internal';
+
+type S = ImportState;
+type R = UnknownRecord;
 
 const BLOCKNOTE_CSS_MAP: Readonly<Record<string, string>> = {
   backgroundColor: 'backgroundColor',
   textColor: 'color',
 };
 
+const BLOCKNOTE_LIST_MAP: Readonly<
+  Record<string, Readonly<{ extraKey: string; listType: string }>>
+> = {
+  bulletListItem: { extraKey: '', listType: 'bulleted' },
+  checkListItem: { extraKey: ' checked', listType: 'task' },
+  numberedListItem: { extraKey: ' start', listType: 'numbered' },
+};
+
 const TEXT_BLOCK_BASE_KEYS = 'backgroundColor textAlignment textColor';
 const MEDIA_BLOCK_KEYS =
   'backgroundColor caption name previewWidth showPreview textAlignment url';
+const MEDIA_BLOCK_RE = /^(?:audio|file|image|video)$/u;
 
-const applyBlockTextColor = (
-  nodes: readonly Descendant[],
-  color: unknown,
-  path: string,
-  sourceType: string
+const convertInlineItem = (
+  s: S,
+  item: R,
+  p: string,
+  t: string,
+  convertInline: BlockNoteConvertInline
 ): Descendant[] => {
-  if (!color || color === 'default') return [...nodes];
-  if (nodes.length === 0) {
+  if (t === 'text') {
+    warnUnknownKeys(s, item, p, t, 'styles text type');
+    if (item.styles != null && !isRecord(item.styles)) {
+      dropProp(s, `${p}.styles`, t);
+    }
     return [
       {
-        [IMPORT_META]: [path, sourceType],
-        color,
-        text: '',
-      } as unknown as Descendant,
+        ...(isRecord(item.styles)
+          ? readTextMarks(
+              s,
+              item.styles,
+              `${p}.styles`,
+              BLOCKNOTE_CSS_MAP,
+              true
+            )
+          : undefined),
+        text: readStringField(s, item.text, `${p}.text`, t),
+      },
     ];
   }
-  return nodes.map((node) => {
-    if (isTextNode(node)) {
-      return node.color === undefined ? { ...node, color } : node;
+  if (t === 'link') {
+    warnUnknownKeys(s, item, p, t, 'content href type');
+    return [
+      createImportedElement(
+        t,
+        p,
+        t,
+        { url: item.href },
+        withDepth(s, p, t, () =>
+          convertInline(item.content, `${p}.content`, t)
+        ),
+        { url: 'href' }
+      ),
+    ];
+  }
+  if (t === 'mention') {
+    warnUnknownKeys(s, item, p, t, 'props type');
+    if (item.props != null && !isRecord(item.props)) {
+      dropProp(s, `${p}.props`, t);
     }
-    if (isElementNode(node)) {
-      return {
-        ...node,
-        children: applyBlockTextColor(node.children, color, path, sourceType),
-      };
+    const props = isRecord(item.props) ? item.props : {};
+    warnUnknownKeys(s, props, `${p}.props`, t, 'id label user');
+    const label = readOptionalStringField(
+      s,
+      props.label,
+      `${p}.props.label`,
+      t
+    );
+    const ref =
+      readFirstOptionalString(s, props, `${p}.props`, t, 'user', 'id') ?? label;
+    return createMentionOrFallback(s, p, t, ref, label);
+  }
+  if (hasNonEmptyContent(item.content)) {
+    const inner = withDepth(s, p, t, () =>
+      convertInline(item.content, `${p}.content`, t)
+    );
+    recordDiagnostic(s, 'fallback-block', p, t);
+    return inner;
+  }
+  recordDiagnostic(s, 'unsupported-node', p, t);
+  return [];
+};
+
+const convertBuiltInBlock = (
+  s: S,
+  raw: R,
+  p: string,
+  t: string,
+  depth: number,
+  convertInline: BlockNoteConvertInline,
+  convertBlocks: (rawBlocks: unknown, path: string, d: number) => Descendant[]
+): Descendant[] => {
+  warnUnknownKeys(s, raw, p, t, 'children content id props type');
+  const { id } = raw;
+  if (raw.props != null && !isRecord(raw.props)) dropProp(s, `${p}.props`, t);
+  const rawChildren = readArrayField(s, raw.children, `${p}.children`, t);
+  const props = isRecord(raw.props) ? raw.props : {};
+  const convertNested = (d: number) =>
+    rawChildren.length > 0
+      ? withDepth(s, p, t, () => convertBlocks(rawChildren, `${p}.children`, d))
+      : [];
+  const optStr = (k: string) =>
+    readOptionalStringField(s, props[k], `${p}.props.${k}`, t);
+  const bool = (k: string) =>
+    readBooleanField(s, props[k], `${p}.props.${k}`, t);
+  const coloredInline = () =>
+    applyBlockTextColor(
+      convertInline(raw.content, `${p}.content`, t),
+      readBlockColor(props, 'textColor'),
+      `${p}.props`,
+      t
+    );
+
+  const listSpec = Object.hasOwn(BLOCKNOTE_LIST_MAP, t)
+    ? BLOCKNOTE_LIST_MAP[t]
+    : undefined;
+
+  if (t === 'paragraph' || t === 'heading' || listSpec !== undefined) {
+    const extraKey =
+      t === 'heading' ? ' isToggleable level' : (listSpec?.extraKey ?? '');
+    checkBlockNoteProps(s, props, p, t, `${TEXT_BLOCK_BASE_KEYS}${extraKey}`, {
+      dropBg: true,
+    });
+    const inlineChildren = coloredInline();
+
+    if (t === 'heading') {
+      const level = props.level ?? 1;
+      if (bool('isToggleable') === true) {
+        warnDroppedIndent(s, depth, p, t, 'details');
+        if (readBlockTextAlign(props) !== undefined) {
+          dropProp(s, `${p}.props.textAlignment`, t);
+        }
+        return [
+          createImportedElement('details', p, t, { id }, [
+            createImportedElement(
+              'summary',
+              p,
+              t,
+              {
+                level:
+                  typeof level === 'number' && level >= 1 && level <= 6
+                    ? level
+                    : 1,
+              },
+              inlineChildren
+            ),
+            ...convertNested(0),
+          ]),
+        ];
+      }
+      warnDroppedIndent(s, depth, p, t, 'heading');
+      return [
+        createImportedElement(
+          t,
+          p,
+          t,
+          { id, level, textAlign: readBlockTextAlign(props) },
+          inlineChildren,
+          {
+            level: 'props.level',
+            textAlign: 'props.textAlignment',
+          }
+        ),
+        ...convertNested(depth),
+      ];
     }
-    return node;
-  });
-};
 
-const readBlockColor = (props: UnknownRecord, key: string): unknown => {
-  const value = props[key];
-  return value == null || value === '' || value === 'default'
-    ? undefined
-    : value;
-};
+    const checked =
+      t === 'checkListItem' ? (bool('checked') ?? false) : undefined;
+    const blockProps = listSpec
+      ? {
+          checked,
+          id,
+          indent: depth + 1,
+          listStart:
+            t === 'numberedListItem'
+              ? readSpanOrStart(s, props.start, `${p}.props.start`, t)
+              : undefined,
+          listType: listSpec.listType,
+          textAlign: readBlockTextAlign(props),
+        }
+      : {
+          id,
+          indent: depth || undefined,
+          textAlign: readBlockTextAlign(props),
+        };
+    return [
+      createImportedElement('paragraph', p, t, blockProps, inlineChildren, {
+        textAlign: 'props.textAlignment',
+      }),
+      ...convertNested(depth + 1),
+    ];
+  }
 
-const readBlockTextAlign = (props: UnknownRecord): unknown => {
-  const value = props.textAlignment;
-  return value == null || value === '' || value === 'left' ? undefined : value;
-};
+  if (t === 'toggleListItem' || t === 'quote') {
+    const isQuote = t === 'quote';
+    checkBlockNoteProps(s, props, p, t, TEXT_BLOCK_BASE_KEYS, {
+      dropBg: true,
+      dropTextAlign: !isQuote,
+      indentDepth: depth,
+      plateType: isQuote ? 'blockquote' : 'details',
+    });
+    return [
+      createImportedElement(isQuote ? 'blockquote' : 'details', p, t, { id }, [
+        createImportedElement(
+          isQuote ? 'paragraph' : 'summary',
+          p,
+          t,
+          isQuote ? { textAlign: readBlockTextAlign(props) } : undefined,
+          coloredInline(),
+          isQuote ? { textAlign: 'props.textAlignment' } : undefined
+        ),
+        ...convertNested(0),
+      ]),
+    ];
+  }
 
-const hasNonEmptyContent = (content: unknown): boolean =>
-  (typeof content === 'string' && content.length > 0) ||
-  (Array.isArray(content) && content.length > 0) ||
-  isRecord(content);
+  if (t === 'codeBlock') {
+    checkBlockNoteProps(s, props, p, t, 'language', {
+      indentDepth: depth,
+      plateType: 'codeBlock',
+    });
+    const inline = convertInline(raw.content, `${p}.content`, t);
+    if (inline.some((n) => isTextNode(n) && Object.keys(n).length > 1)) {
+      recordDiagnostic(s, 'dropped-mark', `${p}.content`, t);
+    }
+    return [
+      createImportedElement(t, p, t, { id, language: optStr('language') }, [
+        { text: extractPlainText(inline, s) },
+      ]),
+      ...convertNested(depth),
+    ];
+  }
+
+  if (t === 'divider') {
+    checkBlockNoteProps(s, props, p, t, '', {
+      indentDepth: depth,
+      plateType: 'horizontalRule',
+    });
+    return [
+      createImportedElement('horizontalRule', p, t, { id }),
+      ...convertNested(depth),
+    ];
+  }
+
+  if (t === 'table') {
+    return [
+      convertBlockNoteTable(s, raw, props, p, t, depth, convertInline),
+      ...convertNested(depth),
+    ];
+  }
+
+  if (MEDIA_BLOCK_RE.test(t)) {
+    checkBlockNoteProps(s, props, p, t, MEDIA_BLOCK_KEYS, {
+      dropBg: true,
+      dropTextAlign: true,
+      indentDepth: depth,
+      plateType: t,
+    });
+    if (props.showPreview != null && props.showPreview !== true) {
+      dropProp(s, `${p}.props.showPreview`, t);
+    }
+    const name = optStr('name');
+    if (name !== undefined && (t === 'video' || t === 'audio')) {
+      dropProp(s, `${p}.props.name`, t);
+    }
+    const caption = readStringField(s, props.caption, `${p}.props.caption`, t);
+    return [
+      createImportedElement(
+        t,
+        p,
+        t,
+        {
+          alt: t === 'image' ? name : undefined,
+          id,
+          indent: depth > 0 && acceptsIndent(s, t) ? depth : undefined,
+          name: t === 'file' ? name : undefined,
+          url: props.url,
+          width: readPositiveWidth(
+            s,
+            props.previewWidth,
+            `${p}.props.previewWidth`,
+            t
+          ),
+        },
+        [{ text: caption }],
+        { url: 'props.url' }
+      ),
+      ...convertNested(depth),
+    ];
+  }
+
+  return createFallbackBlocks(
+    s,
+    t,
+    p,
+    [...convertInline(raw.content, `${p}.content`, t), ...convertNested(depth)],
+    id
+  );
+};
 
 /** Import a BlockNote JSON `Block[]` document into canonical Plate v54 format. */
 export function importBlockNote(
@@ -95,945 +360,70 @@ export function importBlockNote(
     options,
     Array.isArray(input),
     (state) => {
-      const warnDroppedBackgroundColor = (
-        props: UnknownRecord,
-        blockPath: string,
-        sourceType: string
-      ) => {
-        if (readBlockColor(props, 'backgroundColor') !== undefined) {
-          recordDiagnostic(
-            state,
-            'dropped-property',
-            `${blockPath}.props.backgroundColor`,
-            sourceType
-          );
-        }
-      };
-
-      const warnDroppedTextAlignment = (
-        props: UnknownRecord,
-        blockPath: string,
-        sourceType: string
-      ) => {
-        if (readBlockTextAlign(props) !== undefined) {
-          recordDiagnostic(
-            state,
-            'dropped-property',
-            `${blockPath}.props.textAlignment`,
-            sourceType
-          );
-        }
-      };
-
-      const warnDroppedIndent = (
-        indentDepth: number,
-        blockPath: string,
-        sourceType: string,
-        plateType: string
-      ) => {
-        if (indentDepth > 0 && !acceptsIndent(state, plateType)) {
-          recordDiagnostic(
-            state,
-            'dropped-property',
-            blockPath,
-            sourceType,
-            'lossy',
-            'indent'
-          );
-        }
-      };
-
-      const convertInlineContent = (
-        raw: unknown,
-        path: string,
+      const convertInline: BlockNoteConvertInline = (
+        raw,
+        path,
         sourceType = 'blocknote'
-      ): Descendant[] => {
+      ) => {
         if (typeof raw === 'string') return [{ text: raw }];
         if (raw == null) return [];
         if (!Array.isArray(raw)) {
-          recordDiagnostic(state, 'dropped-property', path, sourceType);
+          dropProp(state, path, sourceType);
           return [];
         }
-        const converted: Descendant[] = [];
-
-        for (let index = 0; index < raw.length; index += 1) {
-          const item = raw[index];
-          const itemPath = `${path}[${index}]`;
-          if (typeof item === 'string') {
-            converted.push({ text: item });
-            continue;
-          }
-          if (!isRecord(item) || typeof item.type !== 'string') {
-            recordDiagnostic(state, 'unsupported-node', itemPath, 'unknown');
-            continue;
-          }
-          const itemType = item.type;
-          incrementNodeCount(state, itemPath, itemType);
-          const customNodes = applyCustomNodeMapper(
-            state,
-            itemType,
-            item,
-            itemPath,
-            hasNonEmptyContent(item.content),
-            (nodes) =>
-              withDepth(state, itemPath, itemType, () =>
-                convertInlineContent(nodes, `${itemPath}.content`, itemType)
-              ),
-            true
-          );
-          if (customNodes) {
-            converted.push(...customNodes);
-            continue;
-          }
-
-          if (itemType === 'text') {
-            warnUnknownKeys(
-              state,
-              item,
-              itemPath,
-              itemType,
-              'styles text type'
-            );
-            if (item.styles != null && !isRecord(item.styles)) {
-              recordDiagnostic(
+        return mapIndexedNodes(raw, path, (itemInput, ip) =>
+          typeof itemInput === 'string'
+            ? [{ text: itemInput }]
+            : dispatchTypedNode(
                 state,
-                'dropped-property',
-                `${itemPath}.styles`,
-                itemType
-              );
-            }
-            converted.push({
-              ...(isRecord(item.styles)
-                ? readTextMarks(
-                    state,
-                    item.styles,
-                    `${itemPath}.styles`,
-                    BLOCKNOTE_CSS_MAP,
-                    true
-                  )
-                : undefined),
-              text: readStringField(
-                state,
-                item.text,
-                `${itemPath}.text`,
-                itemType
-              ),
-            });
-          } else if (itemType === 'link') {
-            warnUnknownKeys(
-              state,
-              item,
-              itemPath,
-              itemType,
-              'content href type'
-            );
-            converted.push(
-              createImportedElement(
-                itemType,
-                itemPath,
-                itemType,
-                { url: item.href },
-                withDepth(state, itemPath, itemType, () =>
-                  convertInlineContent(
-                    item.content,
-                    `${itemPath}.content`,
-                    itemType
-                  )
-                ),
-                { url: 'href' }
+                itemInput,
+                ip,
+                (nodes, _rec, it) =>
+                  withDepth(state, ip, it, () =>
+                    convertInline(nodes, `${ip}.content`, it)
+                  ),
+                (item, it) =>
+                  convertInlineItem(state, item, ip, it, convertInline),
+                { inlineContext: true }
               )
-            );
-          } else if (itemType === 'mention') {
-            warnUnknownKeys(state, item, itemPath, itemType, 'props type');
-            if (item.props != null && !isRecord(item.props)) {
-              recordDiagnostic(
-                state,
-                'dropped-property',
-                `${itemPath}.props`,
-                itemType
-              );
-            }
-            const props = isRecord(item.props) ? item.props : {};
-            warnUnknownKeys(
-              state,
-              props,
-              `${itemPath}.props`,
-              itemType,
-              'id label user'
-            );
-            const label = readOptionalStringField(
-              state,
-              props.label,
-              `${itemPath}.props.label`,
-              itemType
-            );
-            const ref =
-              readOptionalStringField(
-                state,
-                props.user,
-                `${itemPath}.props.user`,
-                itemType
-              ) ??
-              readOptionalStringField(
-                state,
-                props.id,
-                `${itemPath}.props.id`,
-                itemType
-              ) ??
-              label;
-            converted.push(
-              ...createMentionOrFallback(state, itemPath, itemType, ref, label)
-            );
-          } else if (hasNonEmptyContent(item.content)) {
-            converted.push(
-              ...withDepth(state, itemPath, itemType, () =>
-                convertInlineContent(
-                  item.content,
-                  `${itemPath}.content`,
-                  itemType
-                )
-              )
-            );
-            recordDiagnostic(state, 'fallback-block', itemPath, itemType);
-          } else {
-            recordDiagnostic(state, 'unsupported-node', itemPath, itemType);
-          }
-        }
-
-        return converted;
+        );
       };
 
       const convertBlocks = (
         rawBlocks: unknown,
         path: string,
-        indentDepth: number
-      ): Descendant[] => {
-        if (!Array.isArray(rawBlocks)) return [];
-        const converted: Descendant[] = [];
-
-        for (let index = 0; index < rawBlocks.length; index += 1) {
-          const rawBlock = rawBlocks[index];
-          const blockPath = `${path}[${index}]`;
-          if (!isRecord(rawBlock) || typeof rawBlock.type !== 'string') {
-            recordDiagnostic(state, 'unsupported-node', blockPath, 'unknown');
-            continue;
-          }
-          const sourceType = rawBlock.type;
-          incrementNodeCount(state, blockPath, sourceType);
-
-          const rawChildren = Array.isArray(rawBlock.children)
-            ? rawBlock.children
-            : [];
-          const hasAnyChildren =
-            rawChildren.length > 0 || hasNonEmptyContent(rawBlock.content);
-          const customNodes = applyCustomNodeMapper(
+        depth: number
+      ): Descendant[] =>
+        mapIndexedNodes(rawBlocks, path, (rawBlockInput, bp) =>
+          dispatchTypedNode(
             state,
-            sourceType,
-            rawBlock,
-            blockPath,
-            hasAnyChildren,
-            (nodes) =>
-              withDepth(state, blockPath, sourceType, () => {
+            rawBlockInput,
+            bp,
+            (nodes, rawBlock, t) =>
+              withDepth(state, bp, t, () => {
                 const isInlineList =
                   nodes === rawBlock.content ||
                   nodes.some(
-                    (entry) =>
-                      typeof entry === 'string' ||
-                      (isRecord(entry) && !Array.isArray(entry.children))
+                    (e) =>
+                      typeof e === 'string' ||
+                      (isRecord(e) && !Array.isArray(e.children))
                   );
                 return isInlineList
-                  ? convertInlineContent(nodes, `${blockPath}.content`)
-                  : convertBlocks(
-                      nodes,
-                      `${blockPath}.children`,
-                      indentDepth + 1
-                    );
-              })
-          );
-          if (customNodes) {
-            converted.push(...customNodes);
-            continue;
-          }
-
-          warnUnknownKeys(
-            state,
-            rawBlock,
-            blockPath,
-            sourceType,
-            'children content id props type'
-          );
-
-          const { id } = rawBlock;
-          if (rawBlock.props != null && !isRecord(rawBlock.props)) {
-            recordDiagnostic(
-              state,
-              'dropped-property',
-              `${blockPath}.props`,
-              sourceType
-            );
-          }
-          readArrayField(
-            state,
-            rawBlock.children,
-            `${blockPath}.children`,
-            sourceType
-          );
-          const props = isRecord(rawBlock.props) ? rawBlock.props : {};
-          const convertNested = (nextDepth: number) =>
-            rawChildren.length > 0
-              ? withDepth(state, blockPath, sourceType, () =>
-                  convertBlocks(rawChildren, `${blockPath}.children`, nextDepth)
-                )
-              : [];
-
-          if (
-            sourceType === 'paragraph' ||
-            sourceType === 'heading' ||
-            sourceType === 'bulletListItem' ||
-            sourceType === 'numberedListItem' ||
-            sourceType === 'checkListItem'
-          ) {
-            const extraKey =
-              sourceType === 'heading'
-                ? ' isToggleable level'
-                : sourceType === 'numberedListItem'
-                  ? ' start'
-                  : sourceType === 'checkListItem'
-                    ? ' checked'
-                    : '';
-            warnUnknownKeys(
-              state,
-              props,
-              `${blockPath}.props`,
-              sourceType,
-              `${TEXT_BLOCK_BASE_KEYS}${extraKey}`
-            );
-            warnDroppedBackgroundColor(props, blockPath, sourceType);
-
-            const inlineChildren = applyBlockTextColor(
-              convertInlineContent(
-                rawBlock.content,
-                `${blockPath}.content`,
-                sourceType
-              ),
-              readBlockColor(props, 'textColor'),
-              `${blockPath}.props`,
-              sourceType
-            );
-
-            if (sourceType === 'heading') {
-              const level = props.level ?? 1;
-              const isToggleable = readBooleanField(
-                state,
-                props.isToggleable,
-                `${blockPath}.props.isToggleable`,
-                sourceType
-              );
-              if (isToggleable === true) {
-                warnDroppedIndent(
-                  indentDepth,
-                  blockPath,
-                  sourceType,
-                  'details'
-                );
-                warnDroppedTextAlignment(props, blockPath, sourceType);
-                converted.push(
-                  createImportedElement(
-                    'details',
-                    blockPath,
-                    sourceType,
-                    { id },
-                    [
-                      createImportedElement(
-                        'summary',
-                        blockPath,
-                        sourceType,
-                        {
-                          level:
-                            typeof level === 'number' &&
-                            level >= 1 &&
-                            level <= 6
-                              ? level
-                              : 1,
-                        },
-                        inlineChildren
-                      ),
-                      ...convertNested(0),
-                    ]
-                  )
-                );
-              } else {
-                warnDroppedIndent(
-                  indentDepth,
-                  blockPath,
-                  sourceType,
-                  'heading'
-                );
-                converted.push(
-                  createImportedElement(
-                    sourceType,
-                    blockPath,
-                    sourceType,
-                    { id, level, textAlign: readBlockTextAlign(props) },
-                    inlineChildren,
-                    { level: 'props.level', textAlign: 'props.textAlignment' }
-                  ),
-                  ...convertNested(indentDepth)
-                );
-              }
-            } else {
-              const checkedVal =
-                sourceType === 'checkListItem'
-                  ? (readBooleanField(
-                      state,
-                      props.checked,
-                      `${blockPath}.props.checked`,
-                      sourceType
-                    ) ?? false)
-                  : undefined;
-              converted.push(
-                createImportedElement(
-                  'paragraph',
-                  blockPath,
-                  sourceType,
-                  sourceType === 'paragraph'
-                    ? {
-                        id,
-                        indent: indentDepth || undefined,
-                        textAlign: readBlockTextAlign(props),
-                      }
-                    : {
-                        checked: checkedVal,
-                        id,
-                        indent: indentDepth + 1,
-                        listStart:
-                          sourceType === 'numberedListItem'
-                            ? readSpanOrStart(
-                                state,
-                                props.start,
-                                `${blockPath}.props.start`,
-                                sourceType
-                              )
-                            : undefined,
-                        listType:
-                          sourceType === 'numberedListItem'
-                            ? 'numbered'
-                            : sourceType === 'checkListItem'
-                              ? 'task'
-                              : 'bulleted',
-                        textAlign: readBlockTextAlign(props),
-                      },
-                  inlineChildren,
-                  { textAlign: 'props.textAlignment' }
-                ),
-                ...convertNested(indentDepth + 1)
-              );
-            }
-          } else if (
-            sourceType === 'toggleListItem' ||
-            sourceType === 'quote'
-          ) {
-            warnUnknownKeys(
-              state,
-              props,
-              `${blockPath}.props`,
-              sourceType,
-              TEXT_BLOCK_BASE_KEYS
-            );
-            warnDroppedBackgroundColor(props, blockPath, sourceType);
-
-            const isQuote = sourceType === 'quote';
-            warnDroppedIndent(
-              indentDepth,
-              blockPath,
-              sourceType,
-              isQuote ? 'blockquote' : 'details'
-            );
-            if (!isQuote) {
-              warnDroppedTextAlignment(props, blockPath, sourceType);
-            }
-
-            const inlineChildren = applyBlockTextColor(
-              convertInlineContent(
-                rawBlock.content,
-                `${blockPath}.content`,
-                sourceType
-              ),
-              readBlockColor(props, 'textColor'),
-              `${blockPath}.props`,
-              sourceType
-            );
-            converted.push(
-              createImportedElement(
-                isQuote ? 'blockquote' : 'details',
-                blockPath,
-                sourceType,
-                { id },
-                [
-                  createImportedElement(
-                    isQuote ? 'paragraph' : 'summary',
-                    blockPath,
-                    sourceType,
-                    isQuote
-                      ? { textAlign: readBlockTextAlign(props) }
-                      : undefined,
-                    inlineChildren,
-                    isQuote ? { textAlign: 'props.textAlignment' } : undefined
-                  ),
-                  ...convertNested(0),
-                ]
-              )
-            );
-          } else if (sourceType === 'codeBlock') {
-            warnUnknownKeys(
-              state,
-              props,
-              `${blockPath}.props`,
-              sourceType,
-              'language'
-            );
-            warnDroppedIndent(indentDepth, blockPath, sourceType, 'codeBlock');
-            const inlineChildren = convertInlineContent(
-              rawBlock.content,
-              `${blockPath}.content`,
-              sourceType
-            );
-            if (
-              inlineChildren.some(
-                (node) => isTextNode(node) && Object.keys(node).length > 1
-              )
-            ) {
-              recordDiagnostic(
-                state,
-                'dropped-mark',
-                `${blockPath}.content`,
-                sourceType
-              );
-            }
-            converted.push(
-              createImportedElement(
-                sourceType,
-                blockPath,
-                sourceType,
-                {
-                  id,
-                  language: readOptionalStringField(
-                    state,
-                    props.language,
-                    `${blockPath}.props.language`,
-                    sourceType
-                  ),
-                },
-                [{ text: extractPlainText(inlineChildren, state) }]
-              ),
-              ...convertNested(indentDepth)
-            );
-          } else if (sourceType === 'divider') {
-            warnUnknownKeys(state, props, `${blockPath}.props`, sourceType, '');
-            warnDroppedIndent(
-              indentDepth,
-              blockPath,
-              sourceType,
-              'horizontalRule'
-            );
-            converted.push(
-              createImportedElement('horizontalRule', blockPath, sourceType, {
-                id,
+                  ? convertInline(nodes, `${bp}.content`)
+                  : convertBlocks(nodes, `${bp}.children`, depth + 1);
               }),
-              ...convertNested(indentDepth)
-            );
-          } else if (sourceType === 'table') {
-            warnUnknownKeys(
-              state,
-              props,
-              `${blockPath}.props`,
-              sourceType,
-              'backgroundColor textColor'
-            );
-            warnDroppedBackgroundColor(props, blockPath, sourceType);
-            if (readBlockColor(props, 'textColor') !== undefined) {
-              recordDiagnostic(
+            (rawBlock, t) =>
+              convertBuiltInBlock(
                 state,
-                'dropped-property',
-                `${blockPath}.props.textColor`,
-                sourceType
-              );
-            }
-            warnDroppedIndent(indentDepth, blockPath, sourceType, 'table');
-            converted.push(
-              withDepth(state, blockPath, sourceType, () => {
-                const { content } = rawBlock;
-                if (!isRecord(content) || !Array.isArray(content.rows)) {
-                  recordDiagnostic(
-                    state,
-                    'unsupported-node',
-                    `${blockPath}.content`,
-                    sourceType
-                  );
-                  return createImportedElement(
-                    sourceType,
-                    blockPath,
-                    sourceType,
-                    { id },
-                    [
-                      createImportedElement(
-                        'tableRow',
-                        blockPath,
-                        'tableRow',
-                        undefined,
-                        [
-                          createImportedElement(
-                            'tableCell',
-                            blockPath,
-                            'tableCell'
-                          ),
-                        ]
-                      ),
-                    ]
-                  );
-                }
-                warnUnknownKeys(
-                  state,
-                  content,
-                  `${blockPath}.content`,
-                  sourceType,
-                  'columnWidths headerCols headerRows rows type'
-                );
-                const headerRows =
-                  typeof content.headerRows === 'number' &&
-                  Number.isSafeInteger(content.headerRows) &&
-                  content.headerRows >= 0
-                    ? content.headerRows
-                    : 0;
-                if (
-                  content.headerRows != null &&
-                  !(
-                    typeof content.headerRows === 'number' &&
-                    Number.isSafeInteger(content.headerRows) &&
-                    content.headerRows >= 0
-                  )
-                ) {
-                  recordDiagnostic(
-                    state,
-                    'dropped-property',
-                    `${blockPath}.content.headerRows`,
-                    sourceType
-                  );
-                }
-                const headerCols =
-                  typeof content.headerCols === 'number' &&
-                  Number.isSafeInteger(content.headerCols) &&
-                  content.headerCols >= 0
-                    ? content.headerCols
-                    : 0;
-                if (
-                  content.headerCols != null &&
-                  !(
-                    typeof content.headerCols === 'number' &&
-                    Number.isSafeInteger(content.headerCols) &&
-                    content.headerCols >= 0
-                  )
-                ) {
-                  recordDiagnostic(
-                    state,
-                    'dropped-property',
-                    `${blockPath}.content.headerCols`,
-                    sourceType
-                  );
-                }
-
-                return createImportedElement(
-                  sourceType,
-                  blockPath,
-                  sourceType,
-                  {
-                    columnWidths: readColumnWidths(
-                      state,
-                      content.columnWidths,
-                      `${blockPath}.content.columnWidths`,
-                      sourceType
-                    ),
-                    id,
-                  },
-                  content.rows.flatMap((rawRow, rowIndex) => {
-                    const rowPath = `${blockPath}.content.rows[${rowIndex}]`;
-                    if (!isRecord(rawRow) || !Array.isArray(rawRow.cells)) {
-                      recordDiagnostic(
-                        state,
-                        'unsupported-node',
-                        rowPath,
-                        'tableRow'
-                      );
-                      return [];
-                    }
-                    incrementNodeCount(state, rowPath, 'tableRow');
-                    const customRow = applyCustomNodeMapper(
-                      state,
-                      'tableRow',
-                      rawRow,
-                      rowPath,
-                      rawRow.cells.length > 0,
-                      (nodes) =>
-                        withDepth(state, rowPath, 'tableRow', () =>
-                          convertInlineContent(
-                            nodes,
-                            `${rowPath}.cells`,
-                            'tableRow'
-                          )
-                        )
-                    );
-                    if (customRow) return customRow;
-                    warnUnknownKeys(
-                      state,
-                      rawRow,
-                      rowPath,
-                      'tableRow',
-                      'cells'
-                    );
-
-                    return [
-                      createImportedElement(
-                        'tableRow',
-                        rowPath,
-                        'tableRow',
-                        undefined,
-                        rawRow.cells.flatMap((rawCell, cellIndex) => {
-                          const cellPath = `${rowPath}.cells[${cellIndex}]`;
-                          incrementNodeCount(state, cellPath, 'tableCell');
-                          if (isRecord(rawCell)) {
-                            const cellType =
-                              typeof rawCell.type === 'string'
-                                ? rawCell.type
-                                : 'tableCell';
-                            const customCell = applyCustomNodeMapper(
-                              state,
-                              cellType,
-                              rawCell,
-                              cellPath,
-                              hasNonEmptyContent(rawCell.content),
-                              (nodes) =>
-                                withDepth(state, cellPath, cellType, () =>
-                                  convertInlineContent(
-                                    nodes,
-                                    `${cellPath}.content`,
-                                    cellType
-                                  )
-                                )
-                            );
-                            if (customCell) return customCell;
-                            warnUnknownKeys(
-                              state,
-                              rawCell,
-                              cellPath,
-                              cellType,
-                              'content props type'
-                            );
-                          }
-                          const cellProps =
-                            isRecord(rawCell) && isRecord(rawCell.props)
-                              ? rawCell.props
-                              : {};
-                          if (
-                            isRecord(rawCell) &&
-                            rawCell.props != null &&
-                            !isRecord(rawCell.props)
-                          ) {
-                            recordDiagnostic(
-                              state,
-                              'dropped-property',
-                              `${cellPath}.props`,
-                              'tableCell'
-                            );
-                          }
-                          if (isRecord(rawCell) && isRecord(rawCell.props)) {
-                            warnUnknownKeys(
-                              state,
-                              cellProps,
-                              `${cellPath}.props`,
-                              'tableCell',
-                              'backgroundColor colspan rowspan textAlignment textColor'
-                            );
-                          }
-                          const cellInline = Array.isArray(rawCell)
-                            ? convertInlineContent(
-                                rawCell,
-                                cellPath,
-                                'tableCell'
-                              )
-                            : isRecord(rawCell)
-                              ? convertInlineContent(
-                                  rawCell.content,
-                                  `${cellPath}.content`,
-                                  'tableCell'
-                                )
-                              : (() => {
-                                  recordDiagnostic(
-                                    state,
-                                    'unsupported-node',
-                                    cellPath,
-                                    'tableCell'
-                                  );
-                                  return [{ text: '' }];
-                                })();
-                          return [
-                            createImportedElement(
-                              'tableCell',
-                              cellPath,
-                              'tableCell',
-                              {
-                                backgroundColor: readBlockColor(
-                                  cellProps,
-                                  'backgroundColor'
-                                ),
-                                colSpan: readSpanOrStart(
-                                  state,
-                                  cellProps.colspan,
-                                  `${cellPath}.props.colspan`,
-                                  'tableCell'
-                                ),
-                                header:
-                                  rowIndex < headerRows ||
-                                  cellIndex < headerCols
-                                    ? true
-                                    : undefined,
-                                rowSpan: readSpanOrStart(
-                                  state,
-                                  cellProps.rowspan,
-                                  `${cellPath}.props.rowspan`,
-                                  'tableCell'
-                                ),
-                              },
-                              [
-                                createImportedElement(
-                                  'paragraph',
-                                  cellPath,
-                                  'tableCell',
-                                  { textAlign: readBlockTextAlign(cellProps) },
-                                  applyBlockTextColor(
-                                    cellInline,
-                                    readBlockColor(cellProps, 'textColor'),
-                                    `${cellPath}.props`,
-                                    'tableCell'
-                                  ),
-                                  { textAlign: 'props.textAlignment' }
-                                ),
-                              ],
-                              { backgroundColor: 'props.backgroundColor' }
-                            ),
-                          ];
-                        })
-                      ),
-                    ];
-                  })
-                );
-              }),
-              ...convertNested(indentDepth)
-            );
-          } else if (
-            sourceType === 'image' ||
-            sourceType === 'video' ||
-            sourceType === 'audio' ||
-            sourceType === 'file'
-          ) {
-            warnUnknownKeys(
-              state,
-              props,
-              `${blockPath}.props`,
-              sourceType,
-              MEDIA_BLOCK_KEYS
-            );
-            warnDroppedBackgroundColor(props, blockPath, sourceType);
-            warnDroppedTextAlignment(props, blockPath, sourceType);
-            if (props.showPreview != null && props.showPreview !== true) {
-              recordDiagnostic(
-                state,
-                'dropped-property',
-                `${blockPath}.props.showPreview`,
-                sourceType
-              );
-            }
-
-            const name = readOptionalStringField(
-              state,
-              props.name,
-              `${blockPath}.props.name`,
-              sourceType
-            );
-            if (
-              name !== undefined &&
-              (sourceType === 'video' || sourceType === 'audio')
-            ) {
-              recordDiagnostic(
-                state,
-                'dropped-property',
-                `${blockPath}.props.name`,
-                sourceType
-              );
-            }
-            const captionText = readStringField(
-              state,
-              props.caption,
-              `${blockPath}.props.caption`,
-              sourceType
-            );
-            const canIndentMedia =
-              indentDepth > 0 && acceptsIndent(state, sourceType);
-            if (indentDepth > 0 && !canIndentMedia) {
-              recordDiagnostic(
-                state,
-                'dropped-property',
-                blockPath,
-                sourceType,
-                'lossy',
-                'indent'
-              );
-            }
-
-            converted.push(
-              createImportedElement(
-                sourceType,
-                blockPath,
-                sourceType,
-                {
-                  alt: sourceType === 'image' ? name : undefined,
-                  id,
-                  indent: canIndentMedia ? indentDepth : undefined,
-                  name: sourceType === 'file' ? name : undefined,
-                  url: props.url,
-                  width: readPositiveWidth(
-                    state,
-                    props.previewWidth,
-                    `${blockPath}.props.previewWidth`,
-                    sourceType
-                  ),
-                },
-                [{ text: captionText }],
-                { url: 'props.url' }
-              ),
-              ...convertNested(indentDepth)
-            );
-          } else {
-            converted.push(
-              ...createFallbackBlocks(
-                state,
-                sourceType,
-                blockPath,
-                [
-                  ...convertInlineContent(
-                    rawBlock.content,
-                    `${blockPath}.content`,
-                    sourceType
-                  ),
-                  ...convertNested(indentDepth),
-                ],
-                id
+                rawBlock,
+                bp,
+                t,
+                depth,
+                convertInline,
+                convertBlocks
               )
-            );
-          }
-        }
-
-        return converted;
-      };
+          )
+        );
 
       return convertBlocks(input, '$', 0);
     }

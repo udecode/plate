@@ -6,8 +6,6 @@ import {
   type Path,
   type Point,
   type TextNode,
-  isNodeSelection,
-  isRange,
   isTextNode,
 } from '../core';
 import {
@@ -20,13 +18,15 @@ import type { DocumentMigrationContext } from './document-migrations';
 import { resolveV54BuiltIns } from './migratePlateV54BuiltIns.internal';
 import {
   adjacentTextPoint,
-  createRangeMapper,
+  createStageMapping,
+  isRecord,
   mapDocumentRoots,
-  mapNodeSelectionPaths,
   pathKey,
   type PlateV54StageResult,
   type PointEdge,
   type ReplacementPoint,
+  resolveTargetMapPath,
+  withoutKeys,
 } from './migratePlateV54Stage.internal';
 import { readDocumentRootChildren } from './migration-schema.internal';
 
@@ -47,16 +47,15 @@ const sanitizeElementStyle = (element: ElementNode): ElementNode => {
     const clean = sanitizeInterchangeStyleString(raw);
 
     if (clean === raw) return element;
-    const { style: _style, ...rest } = element;
+    const rest = withoutKeys(element, ['style']);
 
     return clean.length > 0 ? { ...rest, style: clean } : rest;
   }
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const rec = raw as Record<string, unknown>;
+  if (isRecord(raw)) {
     let changed = false;
     const cleanStyle: Record<string, unknown> = {};
 
-    for (const [sk, sv] of Object.entries(rec)) {
+    for (const [sk, sv] of Object.entries(raw)) {
       if (
         !isSafeObjectKey(sk) ||
         isForbiddenCssProperty(sk) ||
@@ -68,7 +67,7 @@ const sanitizeElementStyle = (element: ElementNode): ElementNode => {
       cleanStyle[sk] = sv;
     }
     if (!changed) return element;
-    const { style: _style, ...rest } = element;
+    const rest = withoutKeys(element, ['style']);
 
     return Object.keys(cleanStyle).length > 0
       ? { ...rest, style: cleanStyle }
@@ -308,9 +307,7 @@ export const migratePlateV54Urls = ({
 
     if (record) elementTargets.set(pathKey(root, from), to);
     if (mediaTypes.has(element.type) && rejects(element, 'sourceUrl')) {
-      const { sourceUrl: _sourceUrl, ...withoutSourceUrl } = element;
-
-      return [withoutSourceUrl];
+      return [withoutKeys(element, ['sourceUrl'])];
     }
 
     const urlProperty = conversionTarget.schema.property({
@@ -320,9 +317,7 @@ export const migratePlateV54Urls = ({
     });
 
     if (urlProperty && !urlProperty.value.required && rejects(element, 'url')) {
-      const { url: _url, ...withoutUrl } = element;
-
-      return [withoutUrl];
+      return [withoutKeys(element, ['url'])];
     }
 
     return [element];
@@ -415,26 +410,8 @@ export const migratePlateV54Urls = ({
 
   return {
     document: migratedDocument,
-    mapRange: createRangeMapper(mapPoint),
-    mapSelection: (selection) => {
-      if (!selection) return selection;
-      if (isRange(selection)) {
-        const anchor = mapPoint(selection.anchor, 'caret');
-        const focus = mapPoint(selection.focus, 'caret');
-
-        return anchor && focus ? { ...selection, anchor, focus } : null;
-      }
-      if (isNodeSelection(selection)) {
-        return mapNodeSelectionPaths(selection, (root, source) => {
-          const key = pathKey(root, source);
-
-          return elementTargets.has(key)
-            ? (elementTargets.get(key) ?? null)
-            : source;
-        });
-      }
-
-      return selection;
-    },
+    ...createStageMapping(mapPoint, (root, source) =>
+      resolveTargetMapPath(elementTargets, root, source)
+    ),
   };
 };

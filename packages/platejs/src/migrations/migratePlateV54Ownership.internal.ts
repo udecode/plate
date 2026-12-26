@@ -1,3 +1,4 @@
+import type { ElementNode } from '../core';
 import type { DocumentMigrationTarget } from './document-migrations';
 import type { CompiledMigrationProperty } from './migration-schema.internal';
 
@@ -39,5 +40,34 @@ export const createPropertyOwnership = (target: DocumentMigrationTarget) => {
       key: string,
       parentContext: NodeContext
     ) => currentProperty(parentType, key, parentContext, 'text') !== null,
+    renameElementProperty: (
+      element: ElementNode,
+      from: string,
+      to: string,
+      location: string,
+      context: NodeContext
+    ): ElementNode => {
+      if (
+        !Object.hasOwn(element, from) ||
+        currentProperty(element.type, from, context, 'element') !== null
+      ) {
+        return element;
+      }
+      if (Object.hasOwn(element, to)) {
+        throw new Error(
+          `Plate v53 migration collision at ${location}: properties "${from}" and "${to}" are both present.`
+        );
+      }
+
+      const next: Record<string, unknown> = { ...element };
+      const value = next[from];
+
+      delete next[from];
+      next[to] = value;
+
+      return next as ElementNode;
+    },
   };
 };
+
+export type PropertyOwnership = ReturnType<typeof createPropertyOwnership>;

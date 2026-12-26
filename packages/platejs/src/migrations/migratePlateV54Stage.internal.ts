@@ -8,6 +8,8 @@ import {
   type Range,
   type Selection,
   isElementNode,
+  isNodeSelection,
+  isRange,
   isTextNode,
   pathCompare,
   pathEquals,
@@ -30,6 +32,47 @@ export type PlateV54StageResult = Readonly<{
 
 export const pathKey = (root: string, path: readonly number[]) =>
   `${root}:${path.join('.')}`;
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
+export const formatMigrationValue = (value: unknown): string =>
+  typeof value === 'string' ? value : (JSON.stringify(value) ?? 'unknown');
+
+export const withoutKeys = <T extends Readonly<Record<string, unknown>>>(
+  properties: T,
+  keys: readonly string[]
+): T => {
+  if (!keys.some((key) => Object.hasOwn(properties, key))) return properties;
+  const next: Record<string, unknown> = { ...properties };
+
+  for (const key of keys) delete next[key];
+
+  return next as T;
+};
+
+export const forEachDocumentRoot = (
+  document: DocumentValue,
+  visit: (children: Value, root: string) => void
+): void => {
+  visit(document.children, MAIN_ROOT_KEY);
+  for (const [root, children] of Object.entries(document.roots ?? {})) {
+    visit(children, root);
+  }
+};
+
+export const resolveTargetMapPath = (
+  targets: ReadonlyMap<string, Path | null>,
+  root: string,
+  source: Path
+): Path | null => {
+  const key = pathKey(root, source);
+
+  return targets.has(key) ? (targets.get(key) ?? null) : source;
+};
 
 export const edgeTextPoint = (
   children: readonly Descendant[],
@@ -182,7 +225,7 @@ export const mapDocumentRoots = (
     : deriveDocumentValue(document, { children, ...(roots ? { roots } : {}) });
 };
 
-export const createRangeMapper =
+const createRangeMapper =
   (mapPoint: (point: Point, edge: PointEdge) => Point | null) =>
   (range: Range): Range | null => {
     const backward = rangeIsBackward(range);
@@ -192,7 +235,7 @@ export const createRangeMapper =
     return anchor && focus ? { anchor, focus } : null;
   };
 
-export const mapNodeSelectionPaths = (
+const mapNodeSelectionPaths = (
   selection: NodeSelection,
   resolvePath: (root: string, path: Path) => Path | null
 ): Selection | null => {
@@ -255,3 +298,36 @@ export const mapNodeSelectionPaths = (
     ...rootOptions,
   };
 };
+
+export const createStageMapping = (
+  mapPoint: (point: Point, edge: PointEdge) => Point | null,
+  resolveNodePath?: (root: string, path: Path) => Path | null
+): Pick<Required<PlateV54StageResult>, 'mapRange' | 'mapSelection'> => ({
+  mapRange: createRangeMapper(mapPoint),
+  mapSelection: (selection) => {
+    if (!selection) return selection;
+    if (isRange(selection)) {
+      const anchor = mapPoint(selection.anchor, 'caret');
+      const focus = mapPoint(selection.focus, 'caret');
+
+      if (!anchor || !focus) return null;
+      if (
+        anchor.root === selection.anchor.root &&
+        focus.root === selection.focus.root &&
+        pathEquals(anchor.path, selection.anchor.path) &&
+        anchor.offset === selection.anchor.offset &&
+        pathEquals(focus.path, selection.focus.path) &&
+        focus.offset === selection.focus.offset
+      ) {
+        return selection;
+      }
+
+      return { ...selection, anchor, focus };
+    }
+    if (resolveNodePath && isNodeSelection(selection)) {
+      return mapNodeSelectionPaths(selection, resolveNodePath);
+    }
+
+    return selection;
+  },
+});

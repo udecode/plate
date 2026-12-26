@@ -1,4 +1,9 @@
-import { type DocumentValue, type Selection, isTextNode } from '../core';
+import {
+  type DocumentValue,
+  MAIN_ROOT_KEY,
+  type Selection,
+  isTextNode,
+} from '../core';
 import type {
   DocumentMigrationContext,
   DocumentMigrationTarget,
@@ -10,14 +15,11 @@ import {
 } from './migratePlateV54Ownership.internal';
 import {
   isRecord,
-  LEGACY_SUGGESTION_PREFIX,
-} from './migratePlateV54Suggestions.internal';
-import {
-  deriveDocumentValue,
-  isTextSelection,
-  readNamedRootChildren,
-  type Value,
-} from './migration-schema.internal';
+  mapDocumentRoots,
+  withoutKeys,
+} from './migratePlateV54Stage.internal';
+import { LEGACY_SUGGESTION_PREFIX } from './migratePlateV54SuggestionData.internal';
+import { isTextSelection } from './migration-schema.internal';
 import { V53_RETIRED_TEXT_MARKS } from './v53-manifest.internal';
 
 const undeclaredRetiredMarks = (target: DocumentMigrationTarget): string[] => {
@@ -49,18 +51,6 @@ const changedByLegacyUpdate = (
         (changed) => isRecord(changed) && Object.hasOwn(changed, key)
       )
   );
-
-const withoutKeys = <T extends Readonly<Record<string, unknown>>>(
-  properties: T,
-  keys: readonly string[]
-): T => {
-  if (!keys.some((key) => Object.hasOwn(properties, key))) return properties;
-  const next: Record<string, unknown> = { ...properties };
-
-  for (const key of keys) delete next[key];
-
-  return next as T;
-};
 
 const V53_NODE_LISTS = ['caption', 'children'] as const;
 
@@ -114,34 +104,12 @@ export const migratePlateV54RetiredMarks = ({
       ? { ...record, ...Object.fromEntries(changed) }
       : record;
   };
-  const children = migrateList(document.children, {
-    ancestors: [],
-    root: null,
-  });
-  const roots = document.roots
-    ? Object.fromEntries(
-        Object.entries(document.roots).map(([root, rootChildren]) => [
-          root,
-          migrateList(rootChildren, { ancestors: [], root }) as Value,
-        ])
-      )
-    : undefined;
-
-  if (
-    children === document.children &&
-    (!roots ||
-      Object.entries(roots).every(
-        ([root, rootChildren]) =>
-          rootChildren === readNamedRootChildren(document.roots, root)
-      ))
-  ) {
-    return document;
-  }
-
-  return deriveDocumentValue(document, {
-    children,
-    ...(roots ? { roots } : {}),
-  });
+  return mapDocumentRoots(document, (rootChildren, root) =>
+    migrateList(rootChildren, {
+      ancestors: [],
+      root: root === MAIN_ROOT_KEY ? null : root,
+    })
+  );
 };
 
 export const retainedSelectionMarks = (
