@@ -58,6 +58,9 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
             return Object.freeze({
               definitionKey,
               id: fn.id != null ? String(fn.id) : definitionKey,
+              ...(fn.originTextOffset !== undefined
+                ? { originOffset: fn.originTextOffset }
+                : {}),
             });
           })
         );
@@ -70,9 +73,26 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
     }
   } else if (Array.isArray(rec.blocks)) {
     for (const b of rec.blocks as NonNullable<PageFlowSnapshot['blocks']>) {
+      const bk = String(b.blockKey);
+      if (b.flow) {
+        blockHints.set(bk, {
+          ...(b.flow.breakAfter !== undefined
+            ? { pageBreakAfter: b.flow.breakAfter }
+            : {}),
+          ...(b.flow.breakBefore !== undefined
+            ? { pageBreakBefore: b.flow.breakBefore }
+            : {}),
+          ...(b.flow.keepTogether !== undefined
+            ? { keepLinesTogether: b.flow.keepTogether }
+            : {}),
+          ...(b.flow.keepWithNext !== undefined
+            ? { keepWithNext: b.flow.keepWithNext }
+            : {}),
+        });
+      }
       if (!b.citations?.length) continue;
       blockFootnotes.set(
-        String(b.blockKey),
+        bk,
         b.citations.map((c) => {
           const definitionKey = String(c.definitionKey);
           footnoteDefinitionKeys.add(definitionKey);
@@ -129,6 +149,7 @@ export function extractDirtyTopLevelIndicesFromCommit(
 ): readonly number[] | null {
   if (!commit.steps?.length) return null;
   const dirty = new Set<number>();
+  const targetRoot = viewRoot || 'main';
   for (const step of commit.steps) {
     if (
       step.kind === 'setSelection' ||
@@ -137,28 +158,32 @@ export function extractDirtyTopLevelIndicesFromCommit(
     ) {
       continue;
     }
-    if ('root' in step && step.root !== undefined && step.root !== viewRoot) {
-      continue;
-    }
-    if (
-      step.kind === 'spliceText' ||
-      step.kind === 'setLeafMarks' ||
-      step.kind === 'setProps' ||
-      step.kind === 'spliceChildren'
-    ) {
-      if (step.path.length < 1) return null;
-      dirty.add(step.path[0]);
-    } else if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
-      if (step.path.length < 2) return null;
-      dirty.add(step.path[0]);
-    } else if (step.kind === 'moveNode') {
-      const fr = step.fromRoot ?? viewRoot;
-      const tr = step.toRoot ?? viewRoot;
-      if (fr !== viewRoot && tr !== viewRoot) continue;
+    if (step.kind === 'moveNode') {
+      const fr = step.fromRoot ?? 'main';
+      const tr = step.toRoot ?? 'main';
+      if (fr !== targetRoot && tr !== targetRoot) continue;
       if (step.from.length < 2 || step.to.length < 2) return null;
-      if (fr === viewRoot) dirty.add(step.from[0]);
-      if (tr === viewRoot) dirty.add(step.to[0]);
-    } else return null;
+      if (fr === targetRoot) dirty.add(step.from[0]);
+      if (tr === targetRoot) dirty.add(step.to[0]);
+    } else {
+      const stepRoot =
+        'root' in step && step.root !== undefined ? step.root : 'main';
+      if (stepRoot !== targetRoot) {
+        continue;
+      }
+      if (
+        step.kind === 'spliceText' ||
+        step.kind === 'setLeafMarks' ||
+        step.kind === 'setProps' ||
+        step.kind === 'spliceChildren'
+      ) {
+        if (step.path.length < 1) return null;
+        dirty.add(step.path[0]);
+      } else if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
+        if (step.path.length < 2) return null;
+        dirty.add(step.path[0]);
+      } else return null;
+    }
     if (dirty.size > MAX_INCREMENTAL_DIRTY_INDICES) return null;
   }
   return Array.from(dirty).sort((a, b) => a - b);

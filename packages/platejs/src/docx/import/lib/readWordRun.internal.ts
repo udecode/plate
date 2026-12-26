@@ -368,6 +368,11 @@ export const extractRunContent = (
         isWordElement(child, 'br') &&
         wordAttr(child, 'type')?.trim().toLowerCase() === 'page'
       ) {
+        flushRunText();
+        activeFieldTarget(out, fieldState).push({
+          kind: 'pageBreak',
+          revisions: currentRevisions(ctx),
+        });
         continue;
       }
       runText += '\n';

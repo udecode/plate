@@ -747,7 +747,8 @@ export const toDocxImportInlines = (
       inline.kind === 'commentStart' ||
       inline.kind === 'commentEnd' ||
       inline.kind === 'commentRef' ||
-      inline.kind === 'inlineImageBlock'
+      inline.kind === 'inlineImageBlock' ||
+      inline.kind === 'pageBreak'
     ) {
       continue;
     }

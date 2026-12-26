@@ -110,6 +110,10 @@ export type WordInlineNode =
       revisions: readonly ActiveWordRevision[];
     }>
   | Readonly<{
+      kind: 'pageBreak';
+      revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
       id: string;
       kind: 'commentStart';
       revisions: readonly ActiveWordRevision[];

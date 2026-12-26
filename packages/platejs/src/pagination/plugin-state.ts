@@ -90,15 +90,11 @@ export function paginationGetPage(editor: Editor): PageSettings {
 }
 /** Validates and stores document page settings on `editor`. */
 export function paginationSetPage(editor: Editor, page: PageSettings): void {
+  if (editor.state.readOnly) return;
   const validated = pageSettingsCodec.decode(page);
-  const encoded = pageSettingsCodec.encode(validated);
   editor.update((tx) => {
     tx.setField(paginationPageField, validated);
-    tx.setRecord('shared-state', PAGE_SETTINGS_FIELD_KEY, { value: encoded });
   });
-  if (hasPlugin(editor, 'pagination')) {
-    getPaginationStore(editor).set('page', validated);
-  }
 }
 /** Returns the configured vertical gap (in px) between rendered pages on `editor`. */
 export const paginationGetPageGap = (editor: Editor): number =>

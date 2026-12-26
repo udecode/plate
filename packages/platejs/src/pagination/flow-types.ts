@@ -143,6 +143,7 @@ export type NormalizedFlowCitation = Readonly<{
   definitionKey: string;
   height?: number;
   id: string;
+  originOffset?: number;
 }>;
 export type NormalizedFlowSnapshot = Readonly<{
   blockFootnotes: ReadonlyMap<string, readonly NormalizedFlowCitation[]>;

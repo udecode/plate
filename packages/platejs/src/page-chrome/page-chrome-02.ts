@@ -230,16 +230,32 @@ export function resolvePageHeaderFooterRoots(
 
   const pick = (
     secRoots?: PageStoryRoots,
-    docRoots?: PageStoryRoots
-  ): string | undefined =>
-    (secRoots && Object.hasOwn(secRoots, slot) ? secRoots[slot] : undefined) ??
-    secRoots?.default ??
-    (docRoots && Object.hasOwn(docRoots, slot) ? docRoots[slot] : undefined) ??
-    docRoots?.default;
+    docRoots?: PageStoryRoots,
+    linkToPrevious?: boolean
+  ): string | undefined => {
+    const fromSec =
+      (secRoots && Object.hasOwn(secRoots, slot)
+        ? secRoots[slot]
+        : undefined) ?? secRoots?.default;
+    if (fromSec !== undefined || linkToPrevious === false) return fromSec;
+    return (
+      (docRoots && Object.hasOwn(docRoots, slot)
+        ? docRoots[slot]
+        : undefined) ?? docRoots?.default
+    );
+  };
 
   return {
-    footerRoot: pick(section?.footerRoots, pageSettings.footerRoots),
-    headerRoot: pick(section?.headerRoots, pageSettings.headerRoots),
+    footerRoot: pick(
+      section?.footerRoots,
+      pageSettings.footerRoots,
+      section?.linkFooterToPrevious
+    ),
+    headerRoot: pick(
+      section?.headerRoots,
+      pageSettings.headerRoots,
+      section?.linkHeaderToPrevious
+    ),
     slot,
   };
 }

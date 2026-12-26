@@ -190,9 +190,9 @@ export const pageFlowPageBreakAfter = (editor: Editor): boolean =>
 export const pageFlowPageBreakBefore = (editor: Editor): boolean =>
   Boolean(readActivePageFlowBlock(editor)?.pageBreakBefore);
 
-/** Returns whether `widowControl` is enabled on the current block of `editor`. */
+/** Returns whether `widowControl` is enabled on the current block of `editor` (defaults to `true`). */
 export const pageFlowWidowControl = (editor: Editor): boolean =>
-  Boolean(readActivePageFlowBlock(editor)?.widowControl);
+  readActivePageFlowBlock(editor)?.widowControl !== false;
 
 /** Core plugin for pagination flow properties such as keep-with-next and page breaks. */
 export const PageFlowPlugin =

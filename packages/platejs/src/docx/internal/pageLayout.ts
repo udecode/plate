@@ -262,16 +262,27 @@ export const collectPageLayoutStoryRoots = (
 
 const marginsToTwips = (
   margins: PageMargins,
-  fallback: ResolvedDocxMarginsTwips
+  fallback: ResolvedDocxMarginsTwips,
+  headerMarginPx?: number,
+  footerMarginPx?: number
 ): ResolvedDocxMarginsTwips => {
+  const header =
+    headerMarginPx !== undefined
+      ? Math.round(headerMarginPx * PX_TO_TWIPS)
+      : fallback.header;
+  const footer =
+    footerMarginPx !== undefined
+      ? Math.round(footerMarginPx * PX_TO_TWIPS)
+      : fallback.footer;
+
   if (typeof margins === 'number') {
     const twips = Math.round(margins * PX_TO_TWIPS);
 
     return {
       bottom: twips,
-      footer: fallback.footer,
+      footer,
       gutter: fallback.gutter,
-      header: fallback.header,
+      header,
       left: twips,
       right: twips,
       top: twips,
@@ -280,13 +291,29 @@ const marginsToTwips = (
 
   return {
     bottom: Math.round(margins.bottom * PX_TO_TWIPS),
-    footer: fallback.footer,
+    footer,
     gutter: fallback.gutter,
-    header: fallback.header,
+    header,
     left: Math.round(margins.left * PX_TO_TWIPS),
     right: Math.round(margins.right * PX_TO_TWIPS),
     top: Math.round(margins.top * PX_TO_TWIPS),
   };
+};
+
+const PRESET_TWIPS: Readonly<
+  Record<PagePreset, Readonly<{ height: number; width: number }>>
+> = {
+  a3: { height: 23_811, width: 16_838 },
+  a4: { height: 16_838, width: 11_906 },
+  a5: { height: 11_906, width: 8391 },
+  b4: { height: 20_013, width: 14_173 },
+  b5: { height: 14_173, width: 9978 },
+  executive: { height: 15_120, width: 10_440 },
+  folio: { height: 18_720, width: 12_240 },
+  legal: { height: 20_160, width: 12_240 },
+  letter: { height: 15_840, width: 12_240 },
+  statement: { height: 12_240, width: 7920 },
+  tabloid: { height: 24_480, width: 15_840 },
 };
 
 const sizeToTwips = (
@@ -294,16 +321,15 @@ const sizeToTwips = (
   size: PageSizePx | undefined,
   orientation: PageOrientation
 ): Readonly<{ height: number; width: number }> => {
+  const presetDims = Object.hasOwn(PRESET_TWIPS, preset)
+    ? PRESET_TWIPS[preset]
+    : PRESET_TWIPS.letter;
   const baseWidthTwips = size
     ? Math.round(size.widthPx * PX_TO_TWIPS)
-    : preset === 'a4'
-      ? 11_906
-      : 12_240;
+    : presetDims.width;
   const baseHeightTwips = size
     ? Math.round(size.heightPx * PX_TO_TWIPS)
-    : preset === 'a4'
-      ? 16_838
-      : 15_840;
+    : presetDims.height;
 
   if (orientation === 'landscape' && baseHeightTwips > baseWidthTwips) {
     return { height: baseWidthTwips, width: baseHeightTwips };
@@ -333,7 +359,13 @@ export const resolveDocxSectionsFromPageSettings = (
       ? { height: overrides.pageHeight, width: overrides.pageWidth }
       : sizeToTwips(settings.preset, settings.size, baseOrientation);
   const baseMargins =
-    overrides.margins ?? marginsToTwips(settings.margins, fallbackMargins);
+    overrides.margins ??
+    marginsToTwips(
+      settings.margins,
+      fallbackMargins,
+      settings.headerMarginPx,
+      settings.footerMarginPx
+    );
 
   const rawSections = settings.sections;
 
@@ -355,6 +387,9 @@ export const resolveDocxSectionsFromPageSettings = (
     ];
   }
 
+  let prevHeaderRoots: PageSettings['headerRoots'] = settings.headerRoots;
+  let prevFooterRoots: PageSettings['footerRoots'] = settings.footerRoots;
+
   return rawSections.map((section, index) => {
     const orientation = section.orientation ?? baseOrientation;
     const preset = section.preset ?? settings.preset;
@@ -375,15 +410,36 @@ export const resolveDocxSectionsFromPageSettings = (
                 }
             : sizeToTwips(preset, settings.size, orientation)
           : baseDims;
+    const secHeaderMarginPx = section.headerMarginPx ?? settings.headerMarginPx;
+    const secFooterMarginPx = section.footerMarginPx ?? settings.footerMarginPx;
     const margins =
-      section.margins !== undefined
-        ? marginsToTwips(section.margins, fallbackMargins)
+      section.margins !== undefined ||
+      section.headerMarginPx !== undefined ||
+      section.footerMarginPx !== undefined
+        ? marginsToTwips(
+            section.margins ?? settings.margins,
+            fallbackMargins,
+            secHeaderMarginPx,
+            secFooterMarginPx
+          )
         : baseMargins;
     const columns = section.columns ?? settings.columns;
     const differentFirstPage =
       section.differentFirstPage ?? settings.differentFirstPage;
-    const headerRoots = section.headerRoots ?? settings.headerRoots;
-    const footerRoots = section.footerRoots ?? settings.footerRoots;
+    const headerRoots =
+      index === 0
+        ? (section.headerRoots ?? settings.headerRoots)
+        : section.linkHeaderToPrevious === false
+          ? section.headerRoots
+          : (section.headerRoots ?? prevHeaderRoots);
+    const footerRoots =
+      index === 0
+        ? (section.footerRoots ?? settings.footerRoots)
+        : section.linkFooterToPrevious === false
+          ? section.footerRoots
+          : (section.footerRoots ?? prevFooterRoots);
+    prevHeaderRoots = headerRoots;
+    prevFooterRoots = footerRoots;
     const pageNumbering = section.pageNumbering ?? settings.pageNumbering;
     const isLast = index === rawSections.length - 1;
 

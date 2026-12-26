@@ -83,26 +83,7 @@ export const readSingleParagraph = (
   leadingUserBookmark?: string
 ): WordBlockNode[] => {
   const resolved = ctx.styles.resolveParagraph(pPr, listItem !== undefined);
-  const hasTrailingPageBreak = (() => {
-    const kids = xmlChildElements(paragraph).filter(
-      (c) =>
-        !isWordElement(c, 'pPr') &&
-        !isWordElement(c, 'bookmarkStart') &&
-        !isWordElement(c, 'bookmarkEnd') &&
-        !isWordElement(c, 'proofErr')
-    );
-    const last = kids.at(-1);
-    if (!last || !isWordElement(last, 'r')) return false;
-    return xmlChildElements(last).some(
-      (c) =>
-        isWordElement(c, 'br') &&
-        wordAttr(c, 'type')?.trim().toLowerCase() === 'page'
-    );
-  })();
-  const baseFlowProps = readParagraphFlowProps(pPr);
-  const flowProps = hasTrailingPageBreak
-    ? { ...baseFlowProps, pageBreakAfter: true }
-    : baseFlowProps;
+  const flowProps = readParagraphFlowProps(pPr);
   const hasFlowProps = Object.keys(flowProps).length > 0;
   const paragraphBookmark =
     findParagraphUserBookmark(ctx, paragraph) ?? leadingUserBookmark;
@@ -361,8 +342,7 @@ export const readSingleParagraph = (
       revisions.length === 0 &&
       (!bindings || bindings.length === 0) &&
       paragraphBookmark === undefined &&
-      flowProps.pageBreakBefore !== true &&
-      !hasTrailingPageBreak
+      flowProps.pageBreakBefore !== true
     ) {
       if (resolved.align !== undefined) {
         dropProperty(ctx, 'alignment');
@@ -597,11 +577,11 @@ export const readSingleParagraph = (
       return paragraphBlock;
     };
 
-    const hasInlineImage = inlines.some(
-      (item) => item.kind === 'inlineImageBlock'
+    const hasInlineImageOrPageBreak = inlines.some(
+      (item) => item.kind === 'inlineImageBlock' || item.kind === 'pageBreak'
     );
 
-    if (!hasInlineImage) {
+    if (!hasInlineImageOrPageBreak) {
       const single = buildTextBlock(inlines, props, bindings);
 
       if (
@@ -622,10 +602,49 @@ export const readSingleParagraph = (
       return [single];
     }
 
-    // Split mixed text + image paragraphs into ordered blocks, attaching
-    // list membership (`props.list`) only to the first emitted block.
+    // Split mixed text + image + inline page-break paragraphs into ordered
+    // blocks, attaching list membership (`props.list`) only to the first block.
     const emitted: WordBlockNode[] = [];
     let currentText: WordInlineNode[] = [];
+    let pendingPageBreakBefore = false;
+    const withPageBreakProps = (
+      base: DocxImportBlockProps | undefined,
+      breakBefore: boolean,
+      breakAfter = false
+    ): DocxImportBlockProps | undefined => {
+      if (!breakBefore && !breakAfter) return base;
+      return {
+        ...base,
+        ...(breakBefore ? { pageBreakBefore: true } : {}),
+        ...(breakAfter ? { pageBreakAfter: true } : {}),
+      };
+    };
+    const attachTrailingPageBreak = (block: WordBlockNode): WordBlockNode => {
+      if (block.kind === 'blockquote' && block.children.length > 0) {
+        const lastIdx = block.children.length - 1;
+        const lastChild = block.children[lastIdx];
+        if (lastChild.kind === 'paragraph') {
+          const nextChildren = block.children.slice();
+          nextChildren[lastIdx] = {
+            ...lastChild,
+            props: withPageBreakProps(lastChild.props, false, true),
+          };
+          return { ...block, children: nextChildren };
+        }
+      }
+      if (
+        block.kind === 'paragraph' ||
+        block.kind === 'heading' ||
+        block.kind === 'codeBlock' ||
+        block.kind === 'blockImage'
+      ) {
+        return {
+          ...block,
+          props: withPageBreakProps(block.props, false, true),
+        };
+      }
+      return block;
+    };
     const hasVisibleInlines = (items: readonly WordInlineNode[]) =>
       items.some(
         (item) =>
@@ -637,11 +656,16 @@ export const readSingleParagraph = (
     const flushTextSegment = (isTrailing = false) => {
       if (!hasVisibleInlines(currentText)) return;
       const isFirst = emitted.length === 0;
+      const segProps = withPageBreakProps(
+        isFirst ? props : nonListProps,
+        pendingPageBreakBefore
+      );
+      pendingPageBreakBefore = false;
 
       emitted.push(
         buildTextBlock(
           currentText,
-          isFirst ? props : nonListProps,
+          segProps,
           bindings,
           isTrailing ? paragraphBreak : undefined
         )
@@ -663,13 +687,20 @@ export const readSingleParagraph = (
     };
 
     for (const item of inlines) {
-      if (item.kind === 'inlineImageBlock') {
+      if (item.kind === 'pageBreak') {
+        flushTextSegment();
+        pendingPageBreakBefore = true;
+      } else if (item.kind === 'inlineImageBlock') {
         flushTextSegment();
         const leadingComments = drainCommentMarkers();
         const isFirstOrAfterDeleted = emitted.every((b) =>
           b.revisions.some((r) => r.mode === 'delete')
         );
-        const imgProps = isFirstOrAfterDeleted ? props : nonListProps;
+        const imgProps = withPageBreakProps(
+          isFirstOrAfterDeleted ? props : nonListProps,
+          pendingPageBreakBefore
+        );
+        pendingPageBreakBefore = false;
         const imgRevisions = item.revisions;
 
         emitted.push({
@@ -693,6 +724,22 @@ export const readSingleParagraph = (
       }
     }
     flushTextSegment(true);
+    if (pendingPageBreakBefore) {
+      const prevBlock = emitted.at(-1);
+      if (prevBlock) {
+        emitted[emitted.length - 1] = attachTrailingPageBreak(prevBlock);
+      } else {
+        emitted.push(
+          buildTextBlock(
+            currentText,
+            withPageBreakProps(props, false, true),
+            bindings
+          )
+        );
+        currentText = [];
+      }
+      pendingPageBreakBefore = false;
+    }
     const lastEmitted = emitted.at(-1);
 
     if (

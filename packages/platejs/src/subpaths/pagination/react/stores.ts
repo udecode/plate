@@ -2,11 +2,14 @@ import { createContext } from 'react';
 
 import {
   normalizePageMargins,
+  type PageColumns,
   type PageLayoutSnapshot,
   type PageMargins,
+  type PageNumbering,
   type PagePlacedFootnote,
   type PageRect,
   type PageSettings,
+  type PageStoryRoots,
 } from '../../../pagination';
 import {
   ALL_REF_WATCHERS,
@@ -48,6 +51,46 @@ const sameMargins = (
   );
 };
 
+const sameStoryRoots = (
+  a: PageStoryRoots | undefined,
+  b: PageStoryRoots | undefined
+): boolean =>
+  a === b ||
+  Boolean(
+    a &&
+    b &&
+    a.default === b.default &&
+    a.first === b.first &&
+    a.even === b.even
+  );
+
+const sameColumns = (
+  a: PageColumns | undefined,
+  b: PageColumns | undefined
+): boolean =>
+  a === b ||
+  Boolean(
+    a &&
+    b &&
+    a.count === b.count &&
+    a.fill === b.fill &&
+    a.spacePx === b.spacePx &&
+    a.separator === b.separator
+  );
+
+const sameNumbering = (
+  a: PageNumbering | undefined,
+  b: PageNumbering | undefined
+): boolean =>
+  a === b ||
+  Boolean(
+    a &&
+    b &&
+    a.position === b.position &&
+    a.showOnFirstPage === b.showOnFirstPage &&
+    a.startAt === b.startAt
+  );
+
 export function samePageSettings(
   l: PageSettings | null | undefined,
   r: PageSettings | null | undefined
@@ -60,16 +103,15 @@ export function samePageSettings(
     l.orientation !== r.orientation ||
     l.differentFirstPage !== r.differentFirstPage ||
     l.differentOddEven !== r.differentOddEven ||
+    l.headerMarginPx !== r.headerMarginPx ||
+    l.footerMarginPx !== r.footerMarginPx ||
     !sameMargins(l.margins, r.margins) ||
     l.size?.widthPx !== r.size?.widthPx ||
     l.size?.heightPx !== r.size?.heightPx ||
-    l.columns?.count !== r.columns?.count ||
-    l.columns?.fill !== r.columns?.fill ||
-    l.columns?.spacePx !== r.columns?.spacePx ||
-    l.columns?.separator !== r.columns?.separator ||
-    l.pageNumbering?.position !== r.pageNumbering?.position ||
-    l.pageNumbering?.showOnFirstPage !== r.pageNumbering?.showOnFirstPage ||
-    l.pageNumbering?.startAt !== r.pageNumbering?.startAt
+    !sameColumns(l.columns, r.columns) ||
+    !sameNumbering(l.pageNumbering, r.pageNumbering) ||
+    !sameStoryRoots(l.headerRoots, r.headerRoots) ||
+    !sameStoryRoots(l.footerRoots, r.footerRoots)
   ) {
     return false;
   }
@@ -85,9 +127,18 @@ export function samePageSettings(
         a.breakType !== b.breakType ||
         a.preset !== b.preset ||
         a.orientation !== b.orientation ||
+        a.differentFirstPage !== b.differentFirstPage ||
+        a.headerMarginPx !== b.headerMarginPx ||
+        a.footerMarginPx !== b.footerMarginPx ||
+        a.linkHeaderToPrevious !== b.linkHeaderToPrevious ||
+        a.linkFooterToPrevious !== b.linkFooterToPrevious ||
         !sameMargins(a.margins, b.margins) ||
         a.size?.widthPx !== b.size?.widthPx ||
-        a.size?.heightPx !== b.size?.heightPx
+        a.size?.heightPx !== b.size?.heightPx ||
+        !sameColumns(a.columns, b.columns) ||
+        !sameNumbering(a.pageNumbering, b.pageNumbering) ||
+        !sameStoryRoots(a.headerRoots, b.headerRoots) ||
+        !sameStoryRoots(a.footerRoots, b.footerRoots)
       ) {
         return false;
       }
@@ -151,7 +202,32 @@ export function samePageLayoutSnapshot(
       sameRect(lp.contentRect, rp.contentRect) &&
       sameRect(lp.bodyRect, rp.bodyRect) &&
       sameRect(lp.footnoteRect, rp.footnoteRect) &&
-      sameNotes(lp.footnotes, rp.footnotes)
+      sameNotes(lp.footnotes, rp.footnotes) &&
+      (lp.columns?.length ?? 0) === (rp.columns?.length ?? 0) &&
+      (lp.columns === rp.columns ||
+        !lp.columns ||
+        lp.columns.every((c, ci) => {
+          const rc = rp.columns?.[ci];
+          return (
+            rc !== undefined &&
+            c.bandIndex === rc.bandIndex &&
+            c.columnIndex === rc.columnIndex &&
+            sameRect(c.rect, rc.rect)
+          );
+        })) &&
+      (lp.columnSeparators?.length ?? 0) ===
+        (rp.columnSeparators?.length ?? 0) &&
+      (lp.columnSeparators === rp.columnSeparators ||
+        !lp.columnSeparators ||
+        lp.columnSeparators.every((s, si) => {
+          const rs = rp.columnSeparators?.[si];
+          return (
+            rs !== undefined &&
+            s.x === rs.x &&
+            s.top === rs.top &&
+            s.height === rs.height
+          );
+        }))
     );
   });
 }

@@ -220,8 +220,10 @@ export function compilePageChromePrintHtml(
     const sec = sections[s];
     if (!sec) continue;
     const preset = sec.preset ?? pageSettings.preset ?? 'letter';
-    const orientation =
+    const rawOrientation =
       sec.orientation ?? pageSettings.orientation ?? 'portrait';
+    const orientation =
+      rawOrientation === 'landscape' ? 'landscape' : 'portrait';
     const secSize = sec.size ?? pageSettings.size;
     const sizeDecl =
       secSize || !CSS_NAMED_PRESETS.has(preset)
@@ -604,7 +606,9 @@ export function compilePageChromeToTypst(
     const sec = sections[s];
     if (!sec) continue;
     const rawPreset = sec.preset ?? pageSettings.preset ?? 'letter';
-    const preset = TYPST_PAPER_MAP[rawPreset] ?? 'us-letter';
+    const preset = Object.hasOwn(TYPST_PAPER_MAP, rawPreset)
+      ? TYPST_PAPER_MAP[rawPreset]
+      : 'us-letter';
     const flipped =
       (sec.orientation ?? pageSettings.orientation) === 'landscape';
     const secSize = sec.size ?? pageSettings.size;
@@ -879,7 +883,8 @@ export function compilePageChromeBrowserPrintCss(
   const settings = options.pageSettings ?? DEFAULT_PAGE_SETTINGS;
   const roots = options.roots ?? {};
   const m = normalizeCssMargins(settings.margins);
-  const orientation = settings.orientation ?? 'portrait';
+  const orientation =
+    settings.orientation === 'landscape' ? 'landscape' : 'portrait';
   const cssNamedPresets = new Set([
     'a3',
     'a4',
@@ -894,10 +899,12 @@ export function compilePageChromeBrowserPrintCss(
     orient: string,
     hasExplicitSize: boolean,
     metrics: ReturnType<typeof resolvePageMetrics>
-  ) =>
-    hasExplicitSize || !preset || !cssNamedPresets.has(preset)
+  ) => {
+    const safeOrient = orient === 'landscape' ? 'landscape' : 'portrait';
+    return hasExplicitSize || !preset || !cssNamedPresets.has(preset)
       ? `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`
-      : `${preset === 'a4' ? 'A4' : preset} ${orient}`;
+      : `${preset === 'a4' ? 'A4' : preset} ${safeOrient}`;
+  };
   const sizeDecl = formatPageSize(
     settings.preset,
     orientation,
@@ -940,20 +947,31 @@ export function compilePageChromeBrowserPrintCss(
     }${defaultFooterBox ? ` ${defaultFooterBox}` : ''} }`,
   ];
   if (settings.sections && settings.sections.length > 1) {
+    let activePageName = 'editor-sec-0';
     for (let s = 0; s < settings.sections.length; s += 1) {
       const sec = settings.sections[s];
       if (!sec) continue;
+      if (s > 0 && sec.breakType === 'continuous') {
+        rules.push(
+          `[data-editor-page-section="${s}"] { page: ${activePageName}; }`
+        );
+        continue;
+      }
       const sm = normalizeCssMargins(sec.margins ?? settings.margins);
-      const secOrient = sec.orientation ?? orientation;
+      const secOrient =
+        (sec.orientation ?? orientation) === 'landscape'
+          ? 'landscape'
+          : 'portrait';
       const secSizeDecl = formatPageSize(
         sec.preset ?? settings.preset,
         secOrient,
         Boolean(sec.size ?? settings.size),
         resolveSectionPageMetrics(settings, sec)
       );
+      activePageName = `editor-sec-${s}`;
       rules.push(
-        `@page editor-sec-${s} { size: ${secSizeDecl}; margin: ${sm.top}px ${sm.right}px ${sm.bottom}px ${sm.left}px; }`,
-        `[data-editor-page-section="${s}"] { page: editor-sec-${s}; }`
+        `@page ${activePageName} { size: ${secSizeDecl}; margin: ${sm.top}px ${sm.right}px ${sm.bottom}px ${sm.left}px; }`,
+        `[data-editor-page-section="${s}"] { page: ${activePageName}; }`
       );
     }
   }
@@ -1048,7 +1066,7 @@ export function compilePageChromeBrowserPrintCss(
       const secStartAt = settings.sections[s]?.pageNumbering?.startAt;
       if (secStartAt !== undefined) {
         rules.push(
-          `[data-section-index="${s}"], [data-section-break-index="${s}"] { counter-reset: page ${secStartAt - 1}; }`
+          `[data-editor-page-section="${s}"], [data-section-index="${s}"], [data-section-break-index="${s}"] { counter-reset: page ${secStartAt - 1}; }`
         );
       }
     }

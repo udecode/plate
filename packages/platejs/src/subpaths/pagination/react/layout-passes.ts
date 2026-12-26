@@ -1323,6 +1323,9 @@ export function runUnifiedLayoutPass(
               Object.freeze({
                 height: defHeights.get(c.definitionKey) ?? c.height ?? 24,
                 id: c.id,
+                ...(c.originOffset !== undefined
+                  ? { originOffset: c.originOffset }
+                  : {}),
               })
             ),
           }

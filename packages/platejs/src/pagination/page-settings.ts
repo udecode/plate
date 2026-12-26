@@ -753,7 +753,8 @@ export const projectPageSections = (
   const mergeSec = (
     cur?: PageSectionOverride | null,
     afterBlockIndex?: number,
-    isFollow?: boolean
+    isFollow?: boolean,
+    prev?: PageSectionSettings
   ): PageSectionSettings => {
     const inhNum = base.pageNumbering
       ? {
@@ -769,14 +770,16 @@ export const projectPageSections = (
     const diffFirst = cur?.differentFirstPage ?? base.differentFirstPage;
     const linkHeader = cur?.linkHeaderToPrevious;
     const linkFooter = cur?.linkFooterToPrevious;
+    const prevFooterRoots = isFollow ? prev?.footerRoots : base.footerRoots;
+    const prevHeaderRoots = isFollow ? prev?.headerRoots : base.headerRoots;
     const fRoots =
       linkFooter === false
         ? cur?.footerRoots
-        : (cur?.footerRoots ?? base.footerRoots);
+        : (cur?.footerRoots ?? prevFooterRoots);
     const hRoots =
       linkHeader === false
         ? cur?.headerRoots
-        : (cur?.headerRoots ?? base.headerRoots);
+        : (cur?.headerRoots ?? prevHeaderRoots);
     const headerMarginPx = cur?.headerMarginPx ?? base.headerMarginPx;
     const footerMarginPx = cur?.footerMarginPx ?? base.footerMarginPx;
     const orient = cur?.orientation ?? base.orientation;
@@ -803,10 +806,12 @@ export const projectPageSections = (
   if (breaks.length === 0) {
     return base.sections?.length ? base.sections : [mergeSec()];
   }
-  return [
+  const out: PageSectionSettings[] = [
     mergeSec(undefined, breaks[0].blockIndex, false),
-    ...breaks.map((b, i) =>
-      mergeSec(b.override, breaks[i + 1]?.blockIndex, true)
-    ),
   ];
+  for (let i = 0; i < breaks.length; i += 1) {
+    const b = breaks[i];
+    out.push(mergeSec(b.override, breaks[i + 1]?.blockIndex, true, out.at(-1)));
+  }
+  return out;
 };
