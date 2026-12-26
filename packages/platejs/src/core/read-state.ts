@@ -28,6 +28,7 @@ export interface ReadState {
     readonly combine: (values: readonly any[]) => Out;
   }) => Out;
   readonly getField?: <T>(field: { readonly initial: () => T }) => T;
+  readonly getLiveNodeByKey?: (key: NodeKey) => object | undefined;
   readonly getNodeKey?: (node: object) => NodeKey;
   readonly isProjected: boolean;
   readonly plugins: CompiledPlugins;

@@ -1,42 +1,22 @@
 import { getSurfaceClipboard } from './clipboard';
-import {
-  type Command,
-  COMMAND_NORMALIZE,
-  type CommandOverrideMap,
-  defineCommand,
-  normalizeInsertData,
-  runCommand,
-} from './command';
+import * as Cmd from './command';
+import type { Command, CommandOverrideMap } from './command';
 import { EDITOR_INTERNALS, getSurfaceRuntime } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { facet } from './facet';
 import { inputRuleFacet } from './facets';
-import {
-  armRevert,
-  dispatchInput,
-  isInputRuleActive,
-  revertInput,
-  runKitInputRules,
-} from './input-rules';
+import * as IR from './input-rules';
 import { findInTxDraft } from './node-index';
 import { BUILTIN_CMD, BUILTIN_CMD_RUNNER } from './plugin-core';
-import { isObj, isString } from './plugin-utils';
+import * as U from './plugin-utils';
 import { pluginElementType } from './queries/editor';
 import { getTxScope, RAW_ROOT_PATH } from './scope-coords';
-import {
-  explicitRootOf,
-  resolveSelectionRoot,
-  trySelectionRoot,
-} from './selection-root';
+import * as SR from './selection-root';
 import { normalizeRoot } from './step-validate';
 import { pointEquals, type Range } from './tree';
-import { isPointLike, isRangeExpanded, isRangeLike } from './tx-delete';
+import * as TD from './tx-delete';
 import { getTxDraft, TX_SURFACE_EDITOR } from './tx-internal';
-import {
-  findEdgeTextPoint,
-  getRootChildren,
-  isSetContentRoot,
-} from './tx-operations';
+import * as TO from './tx-operations';
 import type { Transaction, TxDraft } from './tx-types';
 import { optRoot } from './tx-utils';
 import type { Descendant, NodeKey, Path, Point, Selection } from './types';
@@ -54,6 +34,8 @@ import { nodesSet } from './verbs/set';
 import { sliceDelete, sliceReplace } from './verbs/slice';
 import { textInsert } from './verbs/text';
 
+export { normalizeInsertData } from './command';
+
 /** Target location accepted by built-in text, slice, break, and node commands. */
 export type CommandLocation =
   | Descendant
@@ -64,21 +46,20 @@ export type CommandLocation =
   | Selection
   | string
   | null;
-
-/** Input payload for the built-in overridable `InsertText` command. */
-export interface InsertTextInput {
+interface RootAt {
   readonly at?: CommandLocation;
   readonly root?: string;
+}
+/** Input payload for the built-in overridable `InsertText` command. */
+export interface InsertTextInput extends RootAt {
   readonly text: string;
 }
-
 /** Input payload for the built-in overridable `InsertBreak` command. */
 export interface InsertBreakInput {
   readonly at?: Path | Point | Selection | null;
   readonly root?: string;
   readonly splitReset?: { readonly unset?: readonly string[] };
 }
-
 /** Minimal clipboard/transfer payload accepted by the built-in overridable `InsertData` command. */
 export interface InsertDataInput {
   readonly files?: unknown;
@@ -87,33 +68,23 @@ export interface InsertDataInput {
   readonly text?: string;
   readonly types?: readonly string[];
 }
-
 /** Input payload for the built-in overridable `Delete` command. */
-export interface DeleteInput {
-  readonly at?: CommandLocation;
+export interface DeleteInput extends RootAt {
   readonly direction?: 'backward' | 'forward';
   readonly distance?: number;
   readonly length?: number;
   readonly offset?: number;
   readonly reverse?: boolean;
-  readonly root?: string;
   readonly unit?: 'block' | 'character' | 'line' | 'word';
 }
-
 /** Input payload for the built-in overridable `DeleteSlice` command. */
-export interface DeleteSliceInput {
-  readonly at?: CommandLocation;
+export interface DeleteSliceInput extends RootAt {
   readonly direction?: 'backward' | 'forward';
-  readonly root?: string;
 }
-
 /** Input payload for the built-in overridable `ReplaceSlice` command. */
-export interface ReplaceSliceInput {
-  readonly at?: CommandLocation;
-  readonly root?: string;
+export interface ReplaceSliceInput extends RootAt {
   readonly slice: unknown;
 }
-
 /** Input payload for the built-in overridable `MoveSelection` command. */
 export interface MoveSelectionInput {
   readonly distance?: number;
@@ -121,62 +92,65 @@ export interface MoveSelectionInput {
   readonly reverse?: boolean;
   readonly unit?: 'character' | 'line' | 'offset' | 'word';
 }
-
 /** Input payload for the built-in overridable `ToggleMark` command. */
 export interface ToggleMarkInput {
   readonly key: string;
   readonly value?: unknown;
 }
-
 /** Input payload for the built-in overridable `InitializeSelection` command. */
 export type InitializeSelectionInput = Selection | null;
-
 /** Shared target and filter options for overridable node mutation commands. */
-export interface NodeCommandOptions {
-  readonly at?: CommandLocation;
+export interface NodeCommandOptions extends RootAt {
   readonly match?: (node: Descendant, path: Path) => boolean;
   readonly mode?: 'all' | 'highest' | 'lowest';
-  readonly root?: string;
   readonly select?: boolean;
   readonly split?: unknown;
   readonly type?: unknown;
   readonly voids?: boolean;
   readonly [key: string]: unknown;
 }
-
 /** Input payload for the built-in overridable `InsertNodes` command. */
 export interface InsertNodesInput {
   readonly nodes: Descendant | readonly Descendant[];
   readonly options?: NodeCommandOptions;
 }
-
 /** Input payload for the built-in overridable `SetNodes` command. */
 export interface SetNodesInput {
   readonly options?: NodeCommandOptions;
   readonly props: Readonly<Record<string, unknown>>;
 }
-
 /** Input payload for the built-in overridable `RemoveNodes` command. */
 export interface RemoveNodesInput {
   readonly options?: NodeCommandOptions;
 }
 
-const BLOCKED_CMD = Symbol('blockedCmd');
+type Tx = Transaction;
+type Rec = Record<string, unknown>;
+const { isArray } = Array;
+const { freeze, keys } = Object;
+const BLOCKED = Symbol('blockedCmd');
+const CRLF_RE = /\r\n?/g;
 
-const txEditor = (tx: Transaction, d = getTxDraft(tx)): Editor | undefined =>
+const txEditor = (tx: Tx, d = getTxDraft(tx)): Editor | undefined =>
   getTxScope(tx)?.txEditor ??
   (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
   (d?.params.editor as Editor | undefined);
 
-const lowerTextCmdInput = (
+const txSurface = (tx: Tx) => {
+  const ed = txEditor(tx);
+  const rt = getSurfaceRuntime(ed);
+  return ed && rt ? ({ ed, rt } as const) : undefined;
+};
+
+const lowerText = (
   ed: Editor,
-  tx: Transaction,
+  tx: Tx,
   raw: unknown,
   name?: string
 ): unknown => {
   const scope = getTxScope(tx);
   const sr = scope?.defaultRoot ?? ed.state.root;
-  if (isObj(raw) && raw.at !== undefined) {
+  if (U.isObj(raw) && raw.at !== undefined) {
     const { at } = raw;
     if (
       name === 'delete' &&
@@ -184,14 +158,13 @@ const lowerTextCmdInput = (
       raw.offset === undefined &&
       raw.length === undefined &&
       (raw.direction !== undefined || raw.reverse !== undefined) &&
-      isRangeLike(at)
+      TD.isRangeLike(at)
     ) {
       const sel = tx.selection();
-      const atRoot = trySelectionRoot(at);
+      const atR = SR.trySelectionRoot(at);
       if (
         sel?.kind === 'text' &&
-        (atRoot === undefined ||
-          normalizeRoot(atRoot) === normalizeRoot(sel.root)) &&
+        (atR === undefined || normalizeRoot(atR) === normalizeRoot(sel.root)) &&
         pointEquals(at.anchor, sel.anchor) &&
         pointEquals(at.focus, sel.focus)
       ) {
@@ -199,156 +172,139 @@ const lowerTextCmdInput = (
         return rest;
       }
     }
-    if (Array.isArray(at) || isRangeLike(at) || isPointLike(at)) return raw;
-    if (!isObj(at) && !isString(at)) return BLOCKED_CMD;
+    if (isArray(at) || TD.isRangeLike(at) || TD.isPointLike(at)) return raw;
+    if (!U.isObj(at) && !U.isString(at)) return BLOCKED;
     const r =
-      explicitRootOf(raw) ??
-      explicitRootOf(at) ??
-      trySelectionRoot(at as any) ??
+      SR.explicitRootOf(raw) ??
+      SR.getRootOpt(at) ??
       (sr === 'main' ? undefined : sr);
     const hit = scope?.isProjected
       ? scope.findViewEntry(at, r, true)
       : findInTxDraft(getTxDraft(tx), at, r);
-    if (!hit) return BLOCKED_CMD;
-    const path = 'entry' in hit ? hit.entry[1] : hit[1];
-    const effRoot = 'entry' in hit ? (hit.root ?? r) : hit[2];
+    if (!hit) return BLOCKED;
+    const eff = 'entry' in hit ? (hit.root ?? r) : hit[2];
     return {
       ...raw,
-      at: path,
-      ...optRoot(effRoot === 'main' ? undefined : effRoot),
+      at: 'entry' in hit ? hit.entry[1] : hit[1],
+      ...optRoot(eff === 'main' ? undefined : eff),
     };
   }
   const isView = Boolean(
     EDITOR_INTERNALS.get(ed)?.getViewScopeChain?.()?.length
   );
-  const sel = isView || (sr && sr !== 'main') ? tx.selection() : 0;
-  return sel === 0 ||
-    (sel && (resolveSelectionRoot(sel) ?? 'main') === (sr ?? 'main'))
+  if (!isView && (!sr || sr === 'main')) return raw;
+  const sel = tx.selection();
+  return sel && (SR.resolveSelectionRoot(sel) ?? 'main') === (sr ?? 'main')
     ? raw
-    : BLOCKED_CMD;
+    : BLOCKED;
 };
 
-const lowerNodeCmdInput = (ed: Editor, tx: Transaction, raw: any) => {
+const lowerNode = (ed: Editor, tx: Tx, raw: any) => {
   const o = { ...raw?.options };
   const r = getTxScope(tx)?.defaultRoot ?? ed.state.root;
   const res = (t: any) =>
-    isObj(t) && isString(t.key)
+    U.isObj(t) && U.isString(t.key)
       ? (pluginElementType(ed, t as { readonly key: string }) ?? t.key)
       : t;
-  if (
-    r &&
-    r !== 'main' &&
-    !o.root &&
-    !explicitRootOf(o.at) &&
-    !trySelectionRoot(o.at)
-  ) {
-    o.root = r;
-  }
+  if (r && r !== 'main' && !o.root && !SR.getRootOpt(o.at)) o.root = r;
   if (o.type !== undefined) o.type = res(o.type);
-  if (isObj(o.split) && 'type' in o.split) {
+  if (U.isObj(o.split) && 'type' in o.split) {
     o.split = { ...o.split, type: res(o.split.type) };
   }
   return { ...raw, options: o };
 };
 
-const runBuiltinTxCommand = <In, Out>(
-  targetTx: Transaction,
+const runBuiltin = <I, O>(
+  tx0: Tx,
   d: TxDraft,
-  command: Command<In, Out>,
-  raw: In,
-  ov: CommandOverrideMap | undefined
-): Out => {
-  const name = (command as { readonly [BUILTIN_CMD]?: string })[BUILTIN_CMD];
-  const ed = name ? txEditor(targetTx, d) : undefined;
-  if (!name || !ed) {
-    return runCommand(targetTx, command, raw, ov);
-  }
-  const surfaceRt = getSurfaceRuntime(ed);
-  const rt = name !== 'toggleMark' ? surfaceRt : undefined;
-  const normalizedRaw =
+  cmd: Command<I, O>,
+  raw: I,
+  ov?: CommandOverrideMap
+): O => {
+  const name = (cmd as { readonly [BUILTIN_CMD]?: string })[BUILTIN_CMD];
+  const ed = name ? txEditor(tx0, d) : undefined;
+  if (!name || !ed) return Cmd.runCommand(tx0, cmd, raw, ov);
+  const rt = name !== 'toggleMark' ? getSurfaceRuntime(ed) : undefined;
+  const norm =
     name === 'insertText' || name === 'delete'
-      ? lowerTextCmdInput(ed, targetTx, raw, name)
+      ? lowerText(ed, tx0, raw, name)
       : name.endsWith('Nodes')
-        ? lowerNodeCmdInput(ed, targetTx, raw)
+        ? lowerNode(ed, tx0, raw)
         : raw;
-  if (normalizedRaw === BLOCKED_CMD) {
-    return false as Out;
-  }
-  const isSemantic = name !== 'moveSelection' && name !== 'initializeSelection';
-  if (isSemantic) targetTx.tags.add('semantic-command');
+  if (norm === BLOCKED) return false as O;
+  const sem = name !== 'moveSelection' && name !== 'initializeSelection';
+  if (sem) tx0.tags.add('semantic-command');
+  const rec = U.isObj(norm) ? norm : undefined;
   if (
     rt &&
     name === 'delete' &&
-    (normalizedRaw as Record<string, unknown> | undefined)?.at === undefined &&
-    (normalizedRaw as Record<string, unknown> | undefined)?.direction ===
-      'backward' &&
-    revertInput(rt, targetTx)
+    rec?.at === undefined &&
+    rec?.direction === 'backward' &&
+    IR.revertInput(rt, tx0)
   ) {
-    return true as Out;
+    return true as O;
   }
   const wasSealed = d.sealed;
-  const runBase = (v: unknown, tx = targetTx): Out => {
-    if (tx === targetTx && d.sealed && !wasSealed) {
-      let out = false as Out;
+  const go = (v: unknown, tx = tx0): O => {
+    if (tx === tx0 && d.sealed && !wasSealed) {
+      let out = false as O;
       ed.tx((t) => {
-        if (isSemantic) t.tags.add('semantic-command');
-        out = runBase(v, t);
+        if (sem) t.tags.add('semantic-command');
+        out = go(v, t);
       });
       return out;
     }
-    return runCommand(
+    return Cmd.runCommand(
       tx,
-      command,
-      (name === 'insertText' && typeof v === 'string'
+      cmd,
+      (name === 'insertText' && U.isString(v)
         ? { ...(raw as any), text: v }
-        : v) as In,
+        : v) as I,
       ov
     );
   };
-  return runBase(normalizedRaw);
+  return go(norm);
 };
 
-const builtinCmd = <In, Out>(
+const mkCmd = <I, O>(
   name: string,
-  run: (tx: Transaction, input: In) => Out,
-  normalize?: (next: In, prev: In) => In
-): Command<In, Out> =>
-  Object.freeze({
+  run: (tx: Tx, i: I) => O,
+  norm?: (n: I, p: I) => I
+): Command<I, O> =>
+  freeze({
     [BUILTIN_CMD]: name,
-    [BUILTIN_CMD_RUNNER]: runBuiltinTxCommand,
-    ...(normalize ? { [COMMAND_NORMALIZE]: normalize } : {}),
+    [BUILTIN_CMD_RUNNER]: runBuiltin,
+    ...(norm ? { [Cmd.COMMAND_NORMALIZE]: norm } : {}),
     name,
     run,
   });
-
-const boolCmd = <In>(
-  name: string,
-  fn: (tx: Transaction, input: In) => void
-): Command<In> =>
-  builtinCmd(name, (tx, input) => {
-    fn(tx, input);
+const boolCmd = <I>(name: string, fn: (tx: Tx, i: I) => void) =>
+  mkCmd<I, boolean>(name, (tx, i) => {
+    fn(tx, i);
     return true;
   });
-
-const CRLF_RE = /\r\n?/g;
-
-const txSurface = (tx: Transaction) => {
-  const ed = txEditor(tx);
-  const rt = getSurfaceRuntime(ed);
-  return ed && rt ? ({ ed, rt } as const) : undefined;
+const noopCmd = <I = void>(name: string) =>
+  Cmd.defineCommand<I>(name, () => false);
+const ruleCtx = (tx: Tx) => {
+  const c = txSurface(tx);
+  return c &&
+    facet(c.ed, inputRuleFacet).length > 0 &&
+    !IR.isInputRuleActive(c.ed)
+    ? c
+    : undefined;
 };
 
 /** Shared plain-text paste insertion (line-splitting, marks, and root handling) used by `InsertData` and `clipboard.insertData`. */
 export function insertPlainPasteText(
-  tx: Transaction,
+  tx: Tx,
   text: string,
   scopedRoot?: string,
-  marks?: Readonly<Record<string, unknown>> | null
+  marks?: Readonly<Rec> | null
 ): boolean {
   const sel = tx.selection();
   const draft = getTxDraft(tx);
-  const normRoot = normalizeRoot(scopedRoot);
-  const isSet = isSetContentRoot(draft, normRoot);
+  const nr = normalizeRoot(scopedRoot);
+  const isSet = TO.isSetContentRoot(draft, nr);
   if (!text || sel?.kind === 'node' || (sel?.kind !== 'text' && isSet)) {
     return false;
   }
@@ -356,21 +312,21 @@ export function insertPlainPasteText(
   const lines = text.replace(CRLF_RE, '\n').split('\n');
   tx.tags.add('paste');
   if (!sel && lines.length === 1) {
-    const at = findEdgeTextPoint(draft, RAW_ROOT_PATH, true, normRoot);
+    const at = TO.findEdgeTextPoint(draft, RAW_ROOT_PATH, true, nr);
     if (at) {
-      textInsert(tx, lines[0], { at, ...optRoot(normRoot) });
+      textInsert(tx, lines[0], { at, ...optRoot(nr) });
       return true;
     }
   }
   if (sel?.kind === 'text') {
-    if (isRangeExpanded(sel.anchor, sel.focus)) sliceDelete(tx);
+    if (TD.isRangeExpanded(sel.anchor, sel.focus)) sliceDelete(tx);
     const cur = tx.selection();
     if (cur?.kind === 'text') {
-      const rootOpts = optRoot(cur.root ?? normRoot);
+      const ro = optRoot(cur.root ?? nr);
       lines.forEach((line, idx) => {
-        if (idx) breakInsert(tx, rootOpts);
+        if (idx) breakInsert(tx, ro);
         if (m !== null) tx.setStoredMarks(m);
-        if (line) textInsert(tx, line, rootOpts);
+        if (line) textInsert(tx, line, ro);
       });
       return true;
     }
@@ -382,42 +338,37 @@ export function insertPlainPasteText(
       children: [{ ...m, text: line }],
       type: 'paragraph',
     })),
-    { at: [getRootChildren(draft, normRoot).length], root: normRoot }
+    {
+      at: [TO.getRootChildren(draft, nr).length],
+      root: nr,
+    }
   );
   return true;
 }
 
-const activeRuleCtx = (tx: Transaction) => {
-  const c = txSurface(tx);
-  return c && facet(c.ed, inputRuleFacet).length > 0 && !isInputRuleActive(c.ed)
-    ? c
-    : undefined;
-};
-
 /** Built-in overridable command for text insertion. */
-export const InsertText: Command<InsertTextInput> =
+export const InsertText =
   /*#__PURE__*/
-  boolCmd('insertText', (tx, i) => {
+  boolCmd<InsertTextInput>('insertText', (tx, i) => {
     const opts =
-      i.at !== undefined || i.root !== undefined || Object.keys(i).length > 1
+      i.at !== undefined || i.root !== undefined || keys(i).length > 1
         ? i
         : undefined;
-    const ctx = activeRuleCtx(tx);
+    const ctx = ruleCtx(tx);
     if (!ctx) {
       textInsert(tx, i.text, opts, undefined, i.root);
       return;
     }
-    const { ed, rt } = ctx;
-    const first = tx.steps.length === 0;
-    dispatchInput(
-      rt,
+    const first = !tx.steps.length;
+    IR.dispatchInput(
+      ctx.rt,
       tx,
       'insertText',
       i.text,
       (rep) => {
         textInsert(
           tx,
-          isString(rep) ? rep : i.text,
+          U.isString(rep) ? rep : i.text,
           rep !== undefined ? undefined : opts,
           undefined,
           i.root
@@ -426,26 +377,26 @@ export const InsertText: Command<InsertTextInput> =
         if (sel?.kind !== 'text' || i.at !== undefined || rep !== undefined) {
           return;
         }
-        const caretRoot = sel.root ?? resolveSelectionRoot(sel);
+        const cr = sel.root ?? SR.resolveSelectionRoot(sel);
         if (
           i.root !== undefined &&
-          normalizeRoot(i.root) !== normalizeRoot(caretRoot)
+          normalizeRoot(i.root) !== normalizeRoot(cr)
         ) {
           return;
         }
         const start = tx.steps.length;
         if (
-          runKitInputRules(
-            ed,
+          IR.runKitInputRules(
+            ctx.ed,
             'insert',
             sel.focus,
-            caretRoot ?? i.root,
+            cr ?? i.root,
             undefined,
             tx
           ) &&
           first
         ) {
-          armRevert(rt, tx, start);
+          IR.armRevert(ctx.rt, tx, start);
         }
       },
       undefined,
@@ -455,12 +406,12 @@ export const InsertText: Command<InsertTextInput> =
   });
 
 /** Built-in overridable command for inserting a block/line break. */
-export const InsertBreak: Command<InsertBreakInput | undefined> =
+export const InsertBreak =
   /*#__PURE__*/
-  boolCmd('insertBreak', (tx, i) => {
-    const ctx = activeRuleCtx(tx);
+  boolCmd<InsertBreakInput | undefined>('insertBreak', (tx, i) => {
+    const ctx = ruleCtx(tx);
     if (ctx) {
-      dispatchInput(
+      IR.dispatchInput(
         ctx.rt,
         tx,
         'insertBreak',
@@ -473,127 +424,120 @@ export const InsertBreak: Command<InsertBreakInput | undefined> =
     } else breakInsert(tx, i);
   });
 
-export { normalizeInsertData };
-
 /** Built-in overridable command for inserting pasted/dropped transfer data. */
-export const InsertData: Command<InsertDataInput> =
+export const InsertData =
   /*#__PURE__*/
-  builtinCmd(
+  mkCmd<InsertDataInput, boolean>(
     'insertData',
     (tx, i) => {
-      const obj = isObj(i) ? i : undefined;
-      const getData =
-        typeof obj?.getData === 'function'
-          ? (obj.getData as (type: string) => unknown)
-          : undefined;
+      const obj = U.isObj(i) ? i : undefined;
+      const getData = U.isFunction(obj?.getData)
+        ? (obj.getData as (t: string) => unknown)
+        : undefined;
       if (getData) {
-        const ctx = txSurface(tx);
-        const cb = ctx ? getSurfaceClipboard(ctx.ed) : undefined;
+        const s = txSurface(tx);
+        const cb = s ? getSurfaceClipboard(s.ed) : undefined;
         if (cb) {
           tx.tags.add('paste');
           return Boolean(cb.insertData(obj));
         }
       }
       const plain = getData ? getData.call(obj, 'text/plain') : obj?.text;
-      return isString(plain) && plain.length > 0
+      return U.isString(plain) && plain.length > 0
         ? insertPlainPasteText(
             tx,
             plain,
-            isString(obj?.root) ? obj.root : undefined
+            U.isString(obj?.root) ? obj.root : undefined
           )
         : false;
     },
-    normalizeInsertData
+    Cmd.normalizeInsertData
   );
 
 /** Built-in overridable command for text/character/word/line deletion. */
-export const Delete: Command<DeleteInput | undefined> =
+export const Delete =
   /*#__PURE__*/
-  boolCmd('delete', (tx, i) => {
+  boolCmd<DeleteInput | undefined>('delete', (tx, i) => {
     if (!i || i.at === undefined) {
       const sel =
         i?.direction === undefined && i?.reverse === undefined
           ? tx.selection()
           : null;
-      if (!(sel?.kind === 'text' && isRangeExpanded(sel.anchor, sel.focus))) {
+      if (
+        !(sel?.kind === 'text' && TD.isRangeExpanded(sel.anchor, sel.focus))
+      ) {
         (i?.direction === 'forward' || i?.reverse === false
           ? textDeleteForward
           : textDeleteBackward)(tx, i as any);
         return;
       }
     } else if (
-      Array.isArray(i.at) &&
+      isArray(i.at) &&
       (i.offset !== undefined || i.length !== undefined)
     ) {
       textDelete(tx, i.at, i.offset, i.length, i.root);
       return;
     }
-    textDelete(
-      tx,
-      (i?.direction !== undefined && i.reverse === undefined
+    const arg =
+      i?.direction !== undefined && i.reverse === undefined
         ? { ...i, reverse: i.direction === 'backward' }
-        : i) as Record<string, unknown> | undefined,
-      undefined,
-      undefined,
-      i?.root
-    );
+        : i;
+    textDelete(tx, arg as Rec | undefined, undefined, undefined, i?.root);
   });
 
 /** Built-in overridable command for deleting the selected slice. */
-export const DeleteSlice: Command<DeleteSliceInput | undefined> =
+export const DeleteSlice =
   /*#__PURE__*/
-  boolCmd('deleteSlice', (tx, i) =>
-    sliceDelete(tx, i as Record<string, unknown> | undefined)
+  boolCmd<DeleteSliceInput | undefined>('deleteSlice', (tx, i) =>
+    sliceDelete(tx, i as Rec | undefined)
   );
-
 /** Built-in overridable command for replacing the active selection with a content slice. */
-export const ReplaceSlice: Command<ReplaceSliceInput> =
+export const ReplaceSlice =
   /*#__PURE__*/
-  builtinCmd('replaceSlice', (tx, i) =>
-    sliceReplace(tx, i.slice, i as unknown as Record<string, unknown>)
+  mkCmd<ReplaceSliceInput, boolean>('replaceSlice', (tx, i) =>
+    sliceReplace(tx, i.slice, i as unknown as Rec)
   );
-
 /** Built-in overridable command for moving the text selection. */
-export const MoveSelection: Command<MoveSelectionInput | undefined> =
+export const MoveSelection =
   /*#__PURE__*/
-  boolCmd('moveSelection', selectionMove);
-
+  boolCmd<MoveSelectionInput | undefined>('moveSelection', selectionMove);
 /** Built-in overridable command for toggling a leaf mark. */
-export const ToggleMark: Command<ToggleMarkInput> =
+export const ToggleMark =
   /*#__PURE__*/
-  boolCmd('toggleMark', (tx, i) => toggleMark(tx, i.key, i.value));
-
+  boolCmd<ToggleMarkInput>('toggleMark', (tx, i) =>
+    toggleMark(tx, i.key, i.value)
+  );
 /** Built-in overridable command for initializing selection on editor boot. */
-export const InitializeSelection: Command<InitializeSelectionInput> =
+export const InitializeSelection =
   /*#__PURE__*/
-  boolCmd('initializeSelection', selectionSet);
-
+  boolCmd<InitializeSelectionInput>('initializeSelection', selectionSet);
 /** Built-in overridable command for inserting nodes through plugin middleware. */
-export const InsertNodes: Command<InsertNodesInput> =
+export const InsertNodes =
   /*#__PURE__*/
-  boolCmd('insertNodes', (tx, i) => nodesInsert(tx, i.nodes, i.options));
-
+  boolCmd<InsertNodesInput>('insertNodes', (tx, i) =>
+    nodesInsert(tx, i.nodes, i.options)
+  );
 /** Built-in overridable command for setting node properties through plugin middleware. */
-export const SetNodes: Command<SetNodesInput> =
+export const SetNodes =
   /*#__PURE__*/
-  boolCmd('setNodes', (tx, i) => nodesSet(tx, i.props, i.options as any));
-
+  boolCmd<SetNodesInput>('setNodes', (tx, i) =>
+    nodesSet(tx, i.props, i.options as any)
+  );
 /** Built-in overridable command for removing nodes through plugin middleware. */
-export const RemoveNodes: Command<RemoveNodesInput | undefined> =
+export const RemoveNodes =
   /*#__PURE__*/
-  boolCmd('removeNodes', (tx, i) => nodesRemove(tx, i?.options));
-
+  boolCmd<RemoveNodesInput | undefined>('removeNodes', (tx, i) =>
+    nodesRemove(tx, i?.options)
+  );
 /** Overridable command token toggling blockquote wrapping around selected blocks. */
-export const BlockquoteToggle: Command =
+export const BlockquoteToggle =
   /*#__PURE__*/
-  defineCommand('blockquote.toggle', () => false);
-
+  noopCmd('blockquote.toggle');
 /** Overridable command token toggling selected blocks between code blocks and paragraphs. */
-export const CodeBlockToggle: Command =
+export const CodeBlockToggle =
   /*#__PURE__*/
-  defineCommand('codeBlock.toggle', () => false);
-
+  noopCmd('codeBlock.toggle');
 /** Overridable command token applying list type, indent, style, or checked state to targeted blocks. */
-export const ListSet: Command<any> =
+export const ListSet =
   /*#__PURE__*/
-  defineCommand<any>('list.set', () => false);
+  noopCmd<any>('list.set');

@@ -22,169 +22,139 @@ import {
   type Path,
 } from './types';
 
-const parentOf = (path: Path) => path.slice(0, -1);
-
+const parentOf = (p: Path) => p.slice(0, -1);
+export const isInline = (d: TxDraft, n: unknown): n is ElementNode =>
+  isElementNode(n) && d.activeSchema.isInline(n.type);
 export const createDefaultChildForElement = (
-  draft: TxDraft,
+  d: TxDraft,
   parentType: string
 ): Descendant => {
-  const c = draft.activeSchema.createDefaultChild(parentType) as
+  const c = d.activeSchema.createDefaultChild(parentType) as
     | Descendant
     | undefined;
   return c && (isTextNode(c) || isElementNode(c)) ? c : { text: '' };
 };
 
-export const repairEmptyElements = (draft: TxDraft): void => {
-  const targets = new Map<
-    string,
-    readonly [Path, string | undefined, boolean]
-  >();
-  const steps = draft.recordedSteps;
+export const repairEmptyElements = (d: TxDraft): void => {
+  const tgts = new Map<string, readonly [Path, string | undefined, boolean]>();
+  const steps = d.recordedSteps;
   for (let i = 0; i < steps.length; i += 1) {
-    const step = steps[i];
-    const moved = step.kind === 'moveNode';
-    if (!moved && (step.kind !== 'spliceChildren' || !step.removed.length)) {
-      continue;
-    }
-    const path = moved ? parentOf(step.from) : step.path;
-    if (!path.length) continue;
-    const origRoot = normalizeRoot(moved ? step.fromRoot : step.root);
-    const forceSel =
-      draft.pendingEmptyRepairForceSel?.has(scopedPathKey(origRoot, path)) ??
-      false;
-    const mapped: [Path, string | undefined] = [path, origRoot];
+    const s = steps[i];
+    const mv = s.kind === 'moveNode';
+    if (!mv && (s.kind !== 'spliceChildren' || !s.removed.length)) continue;
+    const p = mv ? parentOf(s.from) : s.path;
+    if (!p.length) continue;
+    const r = normalizeRoot(mv ? s.fromRoot : s.root);
+    const fs = d.pendingEmptyRepairForceSel?.has(scopedPathKey(r, p)) ?? false;
+    const m: [Path, string | undefined] = [p, r];
     let ok = true;
     for (let j = i + 1; ok && j < steps.length; j += 1) {
-      ok = advanceTarget(mapped, steps[j]);
+      ok = advanceTarget(m, steps[j]);
     }
-    if (!ok || !mapped[0].length) continue;
-    const key = scopedPathKey(mapped[1], mapped[0]);
-    if (!targets.has(key)) targets.set(key, [mapped[0], mapped[1], forceSel]);
+    if (ok && m[0].length) {
+      const k = scopedPathKey(m[1], m[0]);
+      if (!tgts.has(k)) tgts.set(k, [m[0], m[1], fs]);
+    }
   }
-  draft.pendingEmptyRepairForceSel?.clear();
-  for (const [parentPath, root, forceSel] of targets.values()) {
-    const rp = mintRawPath(parentPath);
-    const normRoot = normalizeRoot(root);
-    const parent = getNode(draft, rp, normRoot);
+  d.pendingEmptyRepairForceSel?.clear();
+  for (const [pp, root, fs] of tgts.values()) {
+    const rp = mintRawPath(pp);
+    const nr = normalizeRoot(root);
+    const par = getNode(d, rp, nr);
     if (
-      !isElementNode(parent) ||
-      draft.activeSchema.isVoid(parent.type) ||
-      draft.activeSchema.nodes.get(parent.type)?.contentMin === 0 ||
-      parent.children.length
+      !isElementNode(par) ||
+      d.activeSchema.isVoid(par.type) ||
+      d.activeSchema.nodes.get(par.type)?.contentMin === 0 ||
+      par.children.length
     ) {
       continue;
     }
-    insertNodes(
-      draft,
-      rp,
-      0,
-      [createDefaultChildForElement(draft, parent.type)],
-      normRoot
-    );
-    if (forceSel || draft.curSel === null) {
-      const childPath = rawChild(rp, 0);
+    insertNodes(d, rp, 0, [createDefaultChildForElement(d, par.type)], nr);
+    if (fs || d.curSel === null) {
+      const cp = rawChild(rp, 0);
       setCollapsedSelection(
-        draft,
-        findEdgeTextPoint(draft, childPath, false, normRoot) ?? {
-          offset: 0,
-          path: childPath,
-        },
-        normRoot
+        d,
+        findEdgeTextPoint(d, cp, false, nr) ?? { offset: 0, path: cp },
+        nr
       );
     }
   }
 };
 
-export const isInline = (draft: TxDraft, node: unknown): node is ElementNode =>
-  isElementNode(node) && draft.activeSchema.isInline(node.type);
-
-export const repairInlineBoundaries = (draft: TxDraft): void => {
-  if (!draft.recordedSteps.length) return;
-  type InlineTarget = [path: Path, root: string | undefined, recurse: boolean];
-  const targets: InlineTarget[] = [];
-  const push = (path: Path, root: string | undefined, recurse = false) =>
-    targets.push([path, normalizeRoot(root), recurse]);
-  for (const step of draft.recordedSteps) {
-    mapDirtyTargetsAcrossStep(targets, step, false);
-    if (step.kind === 'spliceChildren') {
-      if (step.path.length) push(step.path, step.root);
-      step.insert.forEach((ins, j) => {
-        if (isElementNode(ins) && !draft.activeSchema.isVoid(ins.type)) {
-          push([...step.path, step.index + j], step.root, true);
+export const repairInlineBoundaries = (d: TxDraft): void => {
+  if (!d.recordedSteps.length) return;
+  type Tgt = [Path, string | undefined, boolean];
+  const tgts: Tgt[] = [];
+  const push = (p: Path, r: string | undefined, rec = false) =>
+    tgts.push([p, normalizeRoot(r), rec]);
+  for (const s of d.recordedSteps) {
+    mapDirtyTargetsAcrossStep(tgts, s, false);
+    if (s.kind === 'spliceChildren') {
+      if (s.path.length) push(s.path, s.root);
+      s.insert.forEach((x, j) => {
+        if (isElementNode(x) && !d.activeSchema.isVoid(x.type)) {
+          push([...s.path, s.index + j], s.root, true);
         }
       });
-    } else if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
-      const { path, root } = step;
-      const split = step.kind === 'splitNode';
-      const parent = parentOf(path);
-      if (path.length > 1) push(parent, root);
-      if (split) push(path, root);
-      const idx = path.at(-1);
-      if (idx !== undefined && (split || idx > 0)) {
-        push([...parent, idx + (split ? 1 : -1)], root);
+    } else if (s.kind === 'splitNode' || s.kind === 'joinNodes') {
+      const sp = s.kind === 'splitNode';
+      const par = parentOf(s.path);
+      const i = s.path.at(-1);
+      if (s.path.length > 1) push(par, s.root);
+      if (sp) push(s.path, s.root);
+      if (i !== undefined && (sp || i > 0)) {
+        push([...par, i + (sp ? 1 : -1)], s.root);
       }
-    } else if (step.kind === 'moveNode') {
-      if (step.from.length > 1) push(parentOf(step.from), step.fromRoot);
-      if (step.to.length > 1) push(parentOf(step.to), step.toRoot);
-      push(step.to, step.toRoot, true);
-    } else if (step.kind === 'rootOp' && step.op === 'create') {
-      push([], step.root, true);
+    } else if (s.kind === 'moveNode') {
+      if (s.from.length > 1) push(parentOf(s.from), s.fromRoot);
+      if (s.to.length > 1) push(parentOf(s.to), s.toRoot);
+      push(s.to, s.toRoot, true);
+    } else if (s.kind === 'rootOp' && s.op === 'create') {
+      push([], s.root, true);
     }
   }
-  const byKey = new Map<string, InlineTarget>();
-  for (const t of targets) {
-    const key = scopedPathKey(t[1], t[0]);
-    if (!byKey.get(key)?.[2]) byKey.set(key, t);
+  const byK = new Map<string, Tgt>();
+  for (const t of tgts) {
+    const k = scopedPathKey(t[1], t[0]);
+    if (!byK.get(k)?.[2]) byK.set(k, t);
   }
-  const repairNode = (
-    path: RawPath,
-    normRoot: string | undefined,
-    recurse: boolean
-  ): void => {
-    const live = path.length ? getNode(draft, path, normRoot) : null;
+  const go = (p: RawPath, nr: string | undefined, rec: boolean): void => {
+    const live = p.length ? getNode(d, p, nr) : null;
     if (
-      path.length &&
-      (!isElementNode(live) || draft.activeSchema.isVoid(live.type))
+      p.length &&
+      (!isElementNode(live) || d.activeSchema.isVoid(live.type))
     ) {
       return;
     }
-    const initial = isElementNode(live)
-      ? live.children
-      : getRootChildren(draft, normRoot);
-    if (recurse) {
-      initial.forEach((child, i) => {
-        if (isElementNode(child) && !draft.activeSchema.isVoid(child.type)) {
-          repairNode(rawChild(path, i), normRoot, true);
+    const init = isElementNode(live) ? live.children : getRootChildren(d, nr);
+    if (rec) {
+      init.forEach((c, i) => {
+        if (isElementNode(c) && !d.activeSchema.isVoid(c.type)) {
+          go(rawChild(p, i), nr, true);
         }
       });
     }
-    if (!path.length || !initial.length) return;
-    const children = recurse ? childrenAt(draft, path, normRoot) : initial;
-    for (let i = children.length - 1; i >= 0; i -= 1) {
-      if (!isInline(draft, children[i])) continue;
-      if (i === children.length - 1) {
-        insertNodes(draft, path, i + 1, [{ text: '' }], normRoot);
-      }
-      if (!isTextNode(children[i - 1])) {
-        insertNodes(draft, path, i, [{ text: '' }], normRoot);
-      }
+    if (!p.length || !init.length) return;
+    const ch = rec ? childrenAt(d, p, nr) : init;
+    for (let i = ch.length - 1; i >= 0; i -= 1) {
+      if (!isInline(d, ch[i])) continue;
+      if (i === ch.length - 1) insertNodes(d, p, i + 1, [{ text: '' }], nr);
+      if (!isTextNode(ch[i - 1])) insertNodes(d, p, i, [{ text: '' }], nr);
     }
   };
-  for (const t of [...byKey.values()].sort(
-    (a, b) => b[0].length - a[0].length
-  )) {
-    repairNode(mintRawPath(t[0]), normalizeRoot(t[1]), t[2]);
+  for (const t of [...byK.values()].sort((a, b) => b[0].length - a[0].length)) {
+    go(mintRawPath(t[0]), normalizeRoot(t[1]), t[2]);
   }
 };
 
-const TABLE_LOCKED_RE =
+const TBL_RE =
   /^(?:grid|t[dh]|tr|table(?:_grid|-(?:cell|header|row)|(?:Cell|Header(?:Cell)?|Row))?)$/;
 
-export const repairRootPrefix = (draft: TxDraft): void => {
-  const constraint = draft.activeSchema.rootConstraint;
+export const repairRootPrefix = (d: TxDraft): void => {
+  const con = d.activeSchema.rootConstraint;
   if (
-    !constraint?.prefix.length ||
-    !draft.recordedSteps.some(
+    !con?.prefix.length ||
+    !d.recordedSteps.some(
       (s) =>
         !/^(?:recordOp|setLeafMarks|setMeta|setSelection|spliceText)$/.test(
           s.kind ?? ''
@@ -194,40 +164,37 @@ export const repairRootPrefix = (draft: TxDraft): void => {
   ) {
     return;
   }
-  const makeBlock = (
+  const mk = (
     type: string,
     props?: Readonly<Record<string, unknown>>
   ): ElementNode => ({
     ...(props ? cloneValue(props) : {}),
-    children: [createDefaultChildForElement(draft, type)],
+    children: [createDefaultChildForElement(d, type)],
     type,
   });
-  const beforeChunks = getDocMainChunks(draft.params.beforeValue);
-  const getVacatedId = (slotIdx: number): string | undefined => {
-    const prev = chunkedGet(beforeChunks, slotIdx);
-    if (!isElementNode(prev) || !isString(prev.id) || !prev.id) {
-      return undefined;
+  const bef = getDocMainChunks(d.params.beforeValue);
+  const vacId = (idx: number): string | undefined => {
+    const p = chunkedGet(bef, idx);
+    if (!isElementNode(p) || !isString(p.id) || !p.id) return undefined;
+    const cur = getDocMainChunks(d.curValue);
+    for (let j = 0; j < cur.length; j += 1) {
+      const n = chunkedGet(cur, j);
+      if (isElementNode(n) && n.id === p.id) return undefined;
     }
-    const curChunks = getDocMainChunks(draft.curValue);
-    for (let j = 0; j < curChunks.length; j += 1) {
-      const n = chunkedGet(curChunks, j);
-      if (isElementNode(n) && n.id === prev.id) return undefined;
-    }
-    return prev.id;
+    return p.id;
   };
-  const locked = (type: string) =>
-    draft.activeSchema.isVoid(type) || TABLE_LOCKED_RE.test(type);
-  constraint.prefix.forEach((slot, i) => {
+  const lock = (t: string) => d.activeSchema.isVoid(t) || TBL_RE.test(t);
+  con.prefix.forEach((slot, i) => {
     if (!slot) return;
-    const child = chunkedGet(getDocMainChunks(draft.curValue), i);
+    const ch = chunkedGet(getDocMainChunks(d.curValue), i);
     if (
-      isElementNode(child) &&
-      child.type === slot.type &&
-      !Object.entries(slot.properties).some(([k, v]) => !Object.is(child[k], v))
+      isElementNode(ch) &&
+      ch.type === slot.type &&
+      !Object.entries(slot.properties).some(([k, v]) => !Object.is(ch[k], v))
     ) {
       return;
     }
-    const removed = draft.recordedSteps.some(
+    const rem = d.recordedSteps.some(
       (s) =>
         s.kind === 'spliceChildren' &&
         !s.path.length &&
@@ -235,36 +202,32 @@ export const repairRootPrefix = (draft: TxDraft): void => {
         s.index <= i &&
         s.removed.length > s.insert.length
     );
-    const vacatedId = getVacatedId(i);
+    const vid = vacId(i);
     if (
-      !removed &&
-      vacatedId === undefined &&
-      isElementNode(child) &&
-      !locked(child.type) &&
-      !locked(slot.type)
+      !rem &&
+      vid === undefined &&
+      isElementNode(ch) &&
+      !lock(ch.type) &&
+      !lock(slot.type)
     ) {
-      draft.txHandle.setNodeProps([i], { ...slot.properties, type: slot.type });
+      d.txHandle.setNodeProps([i], { ...slot.properties, type: slot.type });
     } else {
-      draft.txHandle.insertNodes([], i, [
-        makeBlock(
+      d.txHandle.insertNodes([], i, [
+        mk(
           slot.type,
-          vacatedId !== undefined
-            ? { ...slot.properties, id: vacatedId }
-            : slot.properties
+          vid !== undefined ? { ...slot.properties, id: vid } : slot.properties
         ),
       ]);
     }
   });
-  const targetLen = constraint.prefix.length + constraint.remainderMin;
-  const curLen = getDocMainChunks(draft.curValue).length;
-  if (constraint.remainderMin > 0 && curLen < targetLen) {
-    const def = constraint.remainderDefault ?? { type: 'paragraph' };
-    draft.txHandle.insertNodes(
+  const tgt = con.prefix.length + con.remainderMin;
+  const len = getDocMainChunks(d.curValue).length;
+  if (con.remainderMin > 0 && len < tgt) {
+    const def = con.remainderDefault ?? { type: 'paragraph' };
+    d.txHandle.insertNodes(
       [],
-      curLen,
-      Array.from({ length: targetLen - curLen }, () =>
-        makeBlock(def.type, def.properties)
-      )
+      len,
+      Array.from({ length: tgt - len }, () => mk(def.type, def.properties))
     );
   }
 };

@@ -9,11 +9,25 @@ import type {
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
+export {
+  getPlainText,
+  getProjectedCoalescedLeaves,
+  getProjectedLeafSources,
+  getProjectedMaskLayers,
+  getProjectedMaskSegments,
+  getProjectedNodeOrigin,
+  type ProjectedMaskSegment,
+  recordProjectedCoalescedLeaves,
+  recordProjectedMaskSegments,
+  recordProjectedNodeOrigin,
+  walkProjectedOriginChain,
+} from './clone-extra';
+
 const {
   entries: objEntries,
   freeze,
   fromEntries,
-  getPrototypeOf,
+  getPrototypeOf: protoOf,
   hasOwn,
   keys: objKeys,
 } = Object;
@@ -26,193 +40,143 @@ export const UNSAFE_OBJECT_KEYS: ReadonlySet<string> =
   );
 
 /** Returns true when a key is safe to assign on a plain object. */
-export function isSafeObjectKey(key: string): boolean {
-  return !UNSAFE_OBJECT_KEYS.has(key);
-}
-
+export const isSafeObjectKey = (k: string) => !UNSAFE_OBJECT_KEYS.has(k);
 /** Throws when a dynamic object key is a prototype pollution vector. */
-export function assertSafeObjectKey(key: string, label = 'key'): void {
-  if (UNSAFE_OBJECT_KEYS.has(key)) {
-    failErr(`Unsafe ${label} "${key}" is forbidden`);
-  }
+export function assertSafeObjectKey(k: string, label = 'key'): void {
+  if (UNSAFE_OBJECT_KEYS.has(k)) failErr(`Unsafe ${label} "${k}" is forbidden`);
 }
-
 /** Creates a null-prototype dictionary immune to Object.prototype lookups. */
-export function createNullProtoRecord<T>(): Record<string, T> {
-  return Object.create(null) as Record<string, T>;
-}
-
+export const createNullProtoRecord = <T>(): Record<string, T> =>
+  Object.create(null);
 export const getOwn = <T>(
   rec: Readonly<Record<string, T>> | undefined,
-  key: string
-): T | undefined => (rec && hasOwn(rec, key) ? rec[key] : undefined);
+  k: string
+): T | undefined => (rec && hasOwn(rec, k) ? rec[k] : undefined);
 
-const objectTag = (value: object) => Object.prototype.toString.call(value);
+const tagOf = (v: object) => Object.prototype.toString.call(v);
 
-function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
-  const name = objectTag(view).slice(8, -1);
-  const proto =
+function cloneView(v: ArrayBufferView): ArrayBufferView {
+  const name = tagOf(v).slice(8, -1);
+  const p =
     name === 'DataView'
       ? DataView.prototype
-      : (getPrototypeOf(Uint8Array.prototype) as object);
-  const read = <K extends keyof ArrayBufferView>(key: K): ArrayBufferView[K] =>
-    Object.getOwnPropertyDescriptor(proto, key)?.get?.call(view) ?? view[key];
-  const byteOffset = read('byteOffset');
-  const sliced = read('buffer').slice(
-    byteOffset,
-    byteOffset + read('byteLength')
-  );
-  const NodeBuffer = (
-    globalThis as {
-      Buffer?: {
-        from: (buf: ArrayBufferLike) => ArrayBufferView;
-        isBuffer: (v: unknown) => boolean;
-      };
-    }
-  ).Buffer;
-  if (NodeBuffer?.isBuffer(view)) return NodeBuffer.from(sliced);
-  if (name === 'DataView') return new DataView(sliced);
-  const ctor = (getPrototypeOf(view) as { constructor?: unknown } | null)
-    ?.constructor;
+      : (protoOf(Uint8Array.prototype) as object);
+  const r = <K extends keyof ArrayBufferView>(k: K): ArrayBufferView[K] =>
+    Object.getOwnPropertyDescriptor(p, k)?.get?.call(v) ?? v[k];
+  const off = r('byteOffset');
+  const buf = r('buffer').slice(off, off + r('byteLength'));
+  const B = (globalThis as any).Buffer;
+  if (B?.isBuffer(v)) return B.from(buf);
+  if (name === 'DataView') return new DataView(buf);
+  const C = (protoOf(v) as { constructor?: unknown } | null)?.constructor;
   return new (
-    typeof ctor === 'function' && ctor.name === name
-      ? (ctor as new (b: ArrayBufferLike) => ArrayBufferView)
+    typeof C === 'function' && C.name === name
+      ? (C as new (b: ArrayBufferLike) => ArrayBufferView)
       : Uint8Array
-  )(sliced);
+  )(buf);
 }
 
-function cloneInternal<T>(
-  value: T,
+function cloneRec<T>(
+  v: T,
   seen: WeakMap<object, unknown>,
-  state?: 'draft' | 'snapshot'
+  st?: 'draft' | 'snapshot'
 ): T {
-  if (value === null || typeof value !== 'object') return value;
-  const obj = value as object;
-  if (seen.has(obj)) return seen.get(obj) as T;
-
-  if (value instanceof Date) return new Date(value) as unknown as T;
-  if (value instanceof RegExp) {
-    return new RegExp(value.source, value.flags) as unknown as T;
-  }
-  if (value instanceof ArrayBuffer) {
-    return value.slice(0) as unknown as T;
-  }
-  if (ArrayBuffer.isView(value)) {
-    return cloneArrayBufferView(value) as unknown as T;
-  }
-  if (value instanceof Set) {
+  if (v === null || typeof v !== 'object') return v;
+  const o = v as object;
+  if (seen.has(o)) return seen.get(o) as T;
+  if (v instanceof Date) return new Date(v) as unknown as T;
+  if (v instanceof RegExp) return new RegExp(v.source, v.flags) as unknown as T;
+  if (v instanceof ArrayBuffer) return v.slice(0) as unknown as T;
+  if (ArrayBuffer.isView(v)) return cloneView(v) as unknown as T;
+  if (v instanceof Set) {
     const out = new Set<unknown>();
-    seen.set(obj, out);
-    for (const item of value) out.add(cloneInternal(item, seen, state));
+    seen.set(o, out);
+    for (const x of v) out.add(cloneRec(x, seen, st));
     return out as unknown as T;
   }
-  if (value instanceof Map) {
+  if (v instanceof Map) {
     const out = new Map<unknown, unknown>();
-    seen.set(obj, out);
-    for (const [k, v] of value) {
-      out.set(cloneInternal(k, seen, state), cloneInternal(v, seen, state));
+    seen.set(o, out);
+    for (const [k, x] of v) {
+      out.set(cloneRec(k, seen, st), cloneRec(x, seen, st));
     }
     return out as unknown as T;
   }
-  if (Array.isArray(value)) {
-    const out = new Array<unknown>(value.length);
-    seen.set(obj, out);
-    for (let i = 0; i < value.length; i += 1) {
-      out[i] = cloneInternal(value[i], seen, state);
-    }
-    return (state === 'snapshot' ? freeze(out) : out) as unknown as T;
+  if (Array.isArray(v)) {
+    const out = new Array<unknown>(v.length);
+    seen.set(o, out);
+    for (let i = 0; i < v.length; i += 1) out[i] = cloneRec(v[i], seen, st);
+    return (st === 'snapshot' ? freeze(out) : out) as unknown as T;
   }
-  const src = value as Record<string, unknown>;
-  const proto = getPrototypeOf(src);
-  const isNullProto = proto === null;
-  if (state && !isNullProto && proto !== Object.prototype) return value;
-  const dst: Record<string, unknown> = isNullProto
-    ? createNullProtoRecord()
-    : {};
-  seen.set(obj, dst);
-  for (const key of objKeys(src)) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-      continue;
-    }
-    if (!state && !isNullProto && !isSafeObjectKey(key)) continue;
-    dst[key] = cloneInternal(src[key], seen, state);
+  const src = v as Record<string, unknown>;
+  const pr = protoOf(src);
+  const np = pr === null;
+  if (st && !np && pr !== Object.prototype) return v;
+  const dst: Record<string, unknown> = np ? createNullProtoRecord() : {};
+  seen.set(o, dst);
+  for (const k of objKeys(src)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (!st && !np && !isSafeObjectKey(k)) continue;
+    dst[k] = cloneRec(src[k], seen, st);
   }
-  return (state === 'snapshot' ? freeze(dst) : dst) as T;
+  return (st === 'snapshot' ? freeze(dst) : dst) as T;
 }
 
-// Hermes-safe deep value clone preserving Date, RegExp, Set, Map, ArrayBuffer, typed arrays, null-proto, and cycles.
 /** Deeply clones document values and built-in collections without mutating inputs. */
-export function cloneValue<T>(value: T): T {
-  return value === null || typeof value !== 'object'
-    ? value
-    : cloneInternal(value, new WeakMap<object, unknown>());
-}
+export const cloneValue = <T>(v: T): T =>
+  v === null || typeof v !== 'object' ? v : cloneRec(v, new WeakMap());
 
-// Record IDs are opaque data, including names inherited from Object.prototype.
-// Keep property filtering for collection names and for fields inside each record.
 type Records = NonNullable<DocumentValue['records']>;
-export function cloneRecordSet(rows: Records[string]): Records[string] {
-  return (
-    rows &&
-    fromEntries(objEntries(rows).map(([id, row]) => [id, cloneValue(row)]))
-  );
-}
-
+export const cloneRecordSet = (rows: Records[string]): Records[string] =>
+  rows && fromEntries(objEntries(rows).map(([id, r]) => [id, cloneValue(r)]));
 export function cloneRecords(records: Records) {
-  const copy = createNullProtoRecord<(typeof records)[string]>();
-  for (const [name, rows] of objEntries(records)) {
-    if (isSafeObjectKey(name)) copy[name] = cloneRecordSet(rows);
+  const copy = createNullProtoRecord<Records[string]>();
+  for (const [n, r] of objEntries(records)) {
+    if (isSafeObjectKey(n)) copy[n] = cloneRecordSet(r);
   }
   return copy;
 }
-
 export function cloneDocument(doc: DocumentValue): DocumentValue {
   if (!doc.records) return cloneValue(doc);
   const { records, ...body } = doc;
   return { ...cloneValue(body), records: cloneRecords(records) };
 }
-
-/** Preserve opaque plugin handles while copying mutable state containers. */
-export function cloneStateValue<T>(value: T, mode: 'draft' | 'snapshot'): T {
-  return cloneInternal(value, new WeakMap(), mode);
-}
+export const cloneStateValue = <T>(v: T, mode: 'draft' | 'snapshot'): T =>
+  cloneRec(v, new WeakMap(), mode);
 
 function sameBytes(a: ArrayBufferView, b: ArrayBufferView): boolean {
-  if (a.byteLength !== b.byteLength || objectTag(a) !== objectTag(b)) {
-    return false;
-  }
+  if (a.byteLength !== b.byteLength || tagOf(a) !== tagOf(b)) return false;
   const ua = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
   const ub = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
   return ua.every((v, i) => v === ub[i]);
 }
 
-function sameUnordered<T>(
-  left: Iterable<T>,
-  right: T[],
-  equal: (item: T, other: T) => boolean
+function sameBag<T>(
+  l: Iterable<T>,
+  r: T[],
+  eq: (a: T, b: T) => boolean
 ): boolean {
-  const matched = new Array<boolean>(right.length).fill(false);
-  for (const item of left) {
+  const m = new Array<boolean>(r.length).fill(false);
+  for (const x of l) {
     let i = 0;
-    while (i < right.length && (matched[i] || !equal(item, right[i]))) i += 1;
-    if (i === right.length) return false;
-    matched[i] = true;
+    while (i < r.length && (m[i] || !eq(x, r[i]))) i += 1;
+    if (i === r.length) return false;
+    m[i] = true;
   }
   return true;
 }
 
-function sameInternal(
+function sameRec(
   a: unknown,
   b: unknown,
   seen: WeakMap<object, Set<object>>
 ): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  const pairSet = getOrInit(seen, a, () => new Set());
-  if (pairSet.has(b)) return true;
-  pairSet.add(b);
-
-  if (objectTag(a) !== objectTag(b)) return false;
+  const ps = getOrInit(seen, a, () => new Set());
+  if (ps.has(b)) return true;
+  ps.add(b);
+  if (tagOf(a) !== tagOf(b)) return false;
   if (a instanceof Date) return Object.is(a.getTime(), (b as Date).getTime());
   if (a instanceof RegExp) {
     return a.source === (b as RegExp).source && a.flags === (b as RegExp).flags;
@@ -224,117 +188,93 @@ function sameInternal(
   if (a instanceof Set) {
     const sb = b as Set<unknown>;
     return (
-      a.size === sb.size &&
-      sameUnordered(a, [...sb], (x, y) => sameInternal(x, y, seen))
+      a.size === sb.size && sameBag(a, [...sb], (x, y) => sameRec(x, y, seen))
     );
   }
   if (a instanceof Map) {
     const mb = b as Map<unknown, unknown>;
     return (
       a.size === mb.size &&
-      sameUnordered(
+      sameBag(
         a,
         [...mb.entries()],
-        ([k, v], o) =>
-          sameInternal(k, o[0], seen) && sameInternal(v, o[1], seen)
+        ([k, v], o) => sameRec(k, o[0], seen) && sameRec(v, o[1], seen)
       )
     );
   }
   if (Array.isArray(a)) {
     const ab = b as unknown[];
-    return (
-      a.length === ab.length && a.every((x, i) => sameInternal(x, ab[i], seen))
-    );
+    return a.length === ab.length && a.every((x, i) => sameRec(x, ab[i], seen));
   }
-  const aRec = a as Record<string, unknown>;
-  const bRec = b as Record<string, unknown>;
-  const aKeys = objKeys(aRec);
+  const ar = a as Record<string, unknown>;
+  const br = b as Record<string, unknown>;
+  const ak = objKeys(ar);
   return (
-    aKeys.length === objKeys(bRec).length &&
-    aKeys.every((k) => hasOwn(bRec, k) && sameInternal(aRec[k], bRec[k], seen))
+    ak.length === objKeys(br).length &&
+    ak.every((k) => hasOwn(br, k) && sameRec(ar[k], br[k], seen))
   );
 }
 
 /** Performs deep structural value equality across document nodes and collections. */
-export function sameValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  return sameInternal(a, b, new WeakMap<object, Set<object>>());
-}
-
-/** Returns true when two node paths have identical indices. */
-export function pathEquals(a: Path, b: Path): boolean {
-  return a.length === b.length && pathStartsWith(a, b);
-}
-
-const cmpNum = (a: number, b: number): -1 | 0 | 1 =>
-  a < b ? -1 : a > b ? 1 : 0;
-
-/** Compares two node paths lexicographically (-1, 0, or 1). */
-export function pathCompare(a: Path, b: Path): -1 | 0 | 1 {
-  const min = Math.min(a.length, b.length);
-  for (let i = 0; i < min; i += 1) {
-    if (a[i] !== b[i]) return cmpNum(a[i], b[i]);
-  }
-  return cmpNum(a.length, b.length);
-}
-
-export function comparePoints(
-  a: { readonly offset: number; readonly path: Path },
-  b: { readonly offset: number; readonly path: Path }
-): -1 | 0 | 1 {
-  return pathCompare(a.path, b.path) || cmpNum(a.offset, b.offset);
-}
-
-/** Returns true when the first path is a strict ancestor of the second. */
-export function pathIsAncestor(ancestor: Path, descendant: Path): boolean {
-  return (
-    ancestor.length < descendant.length && pathStartsWith(descendant, ancestor)
-  );
-}
+export const sameValue = (a: unknown, b: unknown): boolean =>
+  Object.is(a, b) || sameRec(a, b, new WeakMap());
 
 /** Returns true when a path begins with the given prefix. */
-export function pathStartsWith(path: Path, prefix: Path): boolean {
-  return prefix.length <= path.length && prefix.every((v, i) => path[i] === v);
+export const pathStartsWith = (p: Path, pre: Path): boolean =>
+  pre.length <= p.length && pre.every((v, i) => p[i] === v);
+/** Returns true when two node paths have identical indices. */
+export const pathEquals = (a: Path, b: Path): boolean =>
+  a.length === b.length && pathStartsWith(a, b);
+const cmp = (a: number, b: number): -1 | 0 | 1 => (a < b ? -1 : a > b ? 1 : 0);
+/** Compares two node paths lexicographically (-1, 0, or 1). */
+export function pathCompare(a: Path, b: Path): -1 | 0 | 1 {
+  for (let i = 0, n = Math.min(a.length, b.length); i < n; i += 1) {
+    if (a[i] !== b[i]) return cmp(a[i], b[i]);
+  }
+  return cmp(a.length, b.length);
 }
+export const comparePoints = (
+  a: { readonly offset: number; readonly path: Path },
+  b: { readonly offset: number; readonly path: Path }
+): -1 | 0 | 1 => pathCompare(a.path, b.path) || cmp(a.offset, b.offset);
+/** Returns true when the first path is a strict ancestor of the second. */
+export const pathIsAncestor = (anc: Path, desc: Path): boolean =>
+  anc.length < desc.length && pathStartsWith(desc, anc);
 
 /** Returns the Descendant node at a path within a node list, or null if absent. */
 export function getNodeAt(
   children: readonly Descendant[],
   path: Path
 ): Descendant | null {
-  let current: Descendant | undefined;
-  let nodes = children;
+  let cur: Descendant | undefined;
+  let list = children;
   for (let i = 0; i < path.length; i += 1) {
-    const index = path[i];
-    if (!Number.isInteger(index) || index < 0 || index >= nodes.length) {
-      return null;
-    }
-    current = nodes[index];
+    const idx = path[i];
+    if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) return null;
+    cur = list[idx];
     if (i + 1 < path.length) {
-      if (!isElementNode(current)) return null;
-      nodes = current.children;
+      if (!isElementNode(cur)) return null;
+      list = cur.children;
     }
   }
-  return current ?? null;
+  return cur ?? null;
 }
-
 /** Returns the ElementNode at a path, or null when missing or not an element. */
-export function getElementAt(
-  children: readonly Descendant[],
-  path: Path
-): ElementNode | null {
-  const node = getNodeAt(children, path);
-  return node && isElementNode(node) ? node : null;
-}
-
+export const getElementAt = (
+  c: readonly Descendant[],
+  p: Path
+): ElementNode | null => {
+  const n = getNodeAt(c, p);
+  return n && isElementNode(n) ? n : null;
+};
 /** Returns the TextNode at a path, or null when missing or not a text leaf. */
-export function getTextAt(
-  children: readonly Descendant[],
-  path: Path
-): TextNode | null {
-  const node = getNodeAt(children, path);
-  return node && isTextNode(node) ? node : null;
-}
+export const getTextAt = (
+  c: readonly Descendant[],
+  p: Path
+): TextNode | null => {
+  const n = getNodeAt(c, p);
+  return n && isTextNode(n) ? n : null;
+};
 
 /** Validates a JSON-like value graph has only safe keys and bounded nesting depth. */
 export function assertSafeValueGraph(
@@ -342,190 +282,37 @@ export function assertSafeValueGraph(
   maxDepth = 32,
   label = 'value'
 ): void {
-  const walk = (cur: unknown, depth: number): void => {
-    if (depth > maxDepth) {
+  const walk = (cur: unknown, d: number): void => {
+    if (d > maxDepth) {
       failErr(`Invalid ${label}: nesting depth exceeds ${maxDepth}`);
     }
     if (!isObj(cur)) return;
     if (Array.isArray(cur)) {
-      for (const item of cur) walk(item, depth + 1);
+      for (const x of cur) walk(x, d + 1);
       return;
     }
-    const proto = getPrototypeOf(cur) as unknown;
-    if (proto !== Object.prototype && proto !== null) {
+    const p = protoOf(cur) as unknown;
+    if (p !== Object.prototype && p !== null) {
       failErr(`Invalid ${label}: non-plain object value is forbidden`);
     }
-    for (const key of objKeys(cur)) {
-      if (!isSafeObjectKey(key)) {
-        failErr(`Forbidden unsafe key "${key}" in ${label}`);
+    for (const k of objKeys(cur)) {
+      if (!isSafeObjectKey(k)) {
+        failErr(`Forbidden unsafe key "${k}" in ${label}`);
       }
-      walk(cur[key], depth + 1);
+      walk(cur[k], d + 1);
     }
   };
   walk(value, 0);
 }
 
-const projectedNodeOrigins =
-  /*#__PURE__*/
-  new WeakMap<object, object>();
-
-const projectedMaskLayers =
-  /*#__PURE__*/
-  new WeakMap<object, ReadonlyArray<readonly ProjectedMaskSegment[]>>();
-
-/** Records that a projected node clone originated from `rawNode` so NodeKeys stay stable. */
-export function recordProjectedNodeOrigin(
-  projectedNode: object,
-  rawNode: object
-): void {
-  if (projectedNode === rawNode) return;
-  const rootOrigin = projectedNodeOrigins.get(rawNode) ?? rawNode;
-  projectedNodeOrigins.set(projectedNode, rootOrigin);
-  const prevLayers = projectedMaskLayers.get(rawNode);
-  if (prevLayers && !projectedMaskLayers.has(projectedNode)) {
-    projectedMaskLayers.set(projectedNode, prevLayers);
-  }
-}
-
-/** Returns the original raw node recorded for a projected node clone, if any. */
-export function getProjectedNodeOrigin(
-  projectedNode: object
-): object | undefined {
-  return projectedNodeOrigins.get(projectedNode);
-}
-
-/** Walks a projected node's origin chain until `visit` returns a defined value or the chain ends. */
-export function walkProjectedOriginChain<T>(
-  node: unknown,
-  visit: (cur: object) => T | undefined
-): T | undefined {
-  const seen = new WeakSet<object>();
-  for (
-    let cur: unknown = node;
-    cur && typeof cur === 'object' && !seen.has(cur);
-  ) {
-    seen.add(cur);
-    const hit = visit(cur);
-    if (hit !== undefined) return hit;
-    const origin = projectedNodeOrigins.get(cur);
-    if (!origin || origin === cur) break;
-    cur = origin;
-  }
-  return undefined;
-}
-
-/** Returns the ordered raw TextNode sources behind a projected text leaf. */
-export const getProjectedLeafSources = (leaf: TextNode): readonly TextNode[] =>
-  projectedCoalescedLeaves.get(leaf) ?? [
-    (projectedNodeOrigins.get(leaf) ?? leaf) as TextNode,
-  ];
-
-const projectedCoalescedLeaves =
-  /*#__PURE__*/
-  new WeakMap<TextNode, readonly TextNode[]>();
-
-/** Maps a single masked span inside a projected TextNode back to its raw TextNode offsets. */
-export interface ProjectedMaskSegment {
-  readonly projEnd: number;
-  readonly projStart: number;
-  readonly rawEnd: number;
-  readonly rawStart: number;
-}
-
-/** Records ordered, disjoint mask offset mappings on a lens-masked TextNode (stacking across composed lenses). */
-export function recordProjectedMaskSegments(
-  projected: TextNode,
-  segments: readonly ProjectedMaskSegment[],
-  sourceNode?: object
-): void {
-  if (segments.length === 0) return;
-  const prevLayers =
-    (sourceNode !== undefined && sourceNode !== projected
-      ? projectedMaskLayers.get(sourceNode)
-      : undefined) ?? projectedMaskLayers.get(projected);
-  projectedMaskLayers.set(
-    projected,
-    prevLayers ? [segments, ...prevLayers] : [segments]
-  );
-}
-
-/** Returns the outermost recorded mask offset mappings on a lens-masked TextNode, if any. */
-export function getProjectedMaskSegments(
-  projected: TextNode
-): readonly ProjectedMaskSegment[] | undefined {
-  return projectedMaskLayers.get(projected)?.[0];
-}
-
-/** Returns stacked mask offset layers (outermost to innermost) on a lens-masked TextNode, if any. */
-export function getProjectedMaskLayers(
-  projected: TextNode
-): ReadonlyArray<readonly ProjectedMaskSegment[]> | undefined {
-  return projectedMaskLayers.get(projected);
-}
-
-/** Records the ordered raw TextNode sources coalesced into a projected TextNode. */
-export function recordProjectedCoalescedLeaves(
-  projected: TextNode,
-  sources: readonly TextNode[]
-): void {
-  if (sources.length === 0) return;
-  projectedCoalescedLeaves.set(projected, sources);
-}
-
-/** Returns the ordered raw TextNode sources coalesced into a projected TextNode, if any. */
-export function getProjectedCoalescedLeaves(
-  projected: TextNode
-): readonly TextNode[] | undefined {
-  return projectedCoalescedLeaves.get(projected);
-}
-
-const INLINE_TEXT_ELEMENT_TYPES =
-  /*#__PURE__*/
-  words(
-    'a abbr badge cite code comment comment_anchor date em footnote inline_equation kbd link mark mention span strong sub sup tag'
-  );
-
-function getPlainTextInternal(
-  nodes: readonly Descendant[],
-  seen: WeakSet<object>
-): string {
-  const hasInlineSibling = nodes.some(isTextNode);
-  let out = '';
-  for (let i = 0; i < nodes.length; i += 1) {
-    const n = nodes[i];
-    if (isTextNode(n)) {
-      out += n.text;
-    } else if (isElementNode(n)) {
-      if (seen.has(n)) continue;
-      seen.add(n);
-      const isInlineEl =
-        hasInlineSibling || INLINE_TEXT_ELEMENT_TYPES.has(n.type);
-      if (!isInlineEl && i > 0 && out.length > 0 && !out.endsWith('\n')) {
-        out += '\n';
-      }
-      out += getPlainTextInternal(n.children, seen);
-      seen.delete(n);
-    }
-  }
-  return out;
-}
-
-/** Extracts newline-delimited plain text from a list of descendant nodes. */
-export function getPlainText(nodes: readonly Descendant[]): string {
-  return getPlainTextInternal(nodes, new WeakSet<object>());
-}
-
-/** Returns true when two text leaves have identical non-undefined mark entries. */
 export function hasSameLeafMarks(a: Descendant, b: Descendant): boolean {
   if (!isTextNode(a) || !isTextNode(b)) return false;
-  let aCount = 0;
+  let n = 0;
   for (const k of objKeys(a)) {
     if (k === 'text' || a[k] === undefined) continue;
-    aCount += 1;
+    n += 1;
     if (!hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
   }
-  for (const k of objKeys(b)) {
-    if (k !== 'text' && b[k] !== undefined) aCount -= 1;
-  }
-  return aCount === 0;
+  for (const k of objKeys(b)) if (k !== 'text' && b[k] !== undefined) n -= 1;
+  return n === 0;
 }

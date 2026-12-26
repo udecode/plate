@@ -1,15 +1,12 @@
 import {
   getElementAt,
   getNodeAt,
-  getOwn,
   getProjectedCoalescedLeaves,
   getProjectedMaskLayers,
   getProjectedNodeOrigin,
-  isSafeObjectKey,
   pathCompare,
   pathEquals,
   pathStartsWith,
-  type ProjectedMaskSegment,
 } from './clone';
 import {
   EDITOR_INTERNALS,
@@ -23,7 +20,6 @@ import {
 import type { Editor } from './editor-types';
 import { isFunction, isPlainObj as isRec, isString } from './plugin-utils';
 import {
-  attachTxScope,
   mintRawPath,
   mintRawPoint,
   type RawOpts,
@@ -31,21 +27,26 @@ import {
   type RawPoint,
   type TxScopeResolver,
 } from './scope-coords';
-import { VIEW_LENS_ERROR_FACTORIES } from './scope-root';
+import {
+  finalizeScopedTx,
+  makeLensError,
+  readDocRecord,
+  VIEW_LENS_ERROR_FACTORIES,
+} from './scope-root';
 import {
   findMatchingBlockIndex,
   type KeySession,
-  matchesOriginOrKey,
+  makeNodeMatcher,
+  mapMaskLayers,
+  nodeKeyOf,
   walkList,
 } from './scope-selection';
 import { getRootOpt } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import type { Range } from './tree';
-import { bindTxRun, buildTxReadState } from './tx';
 import { isPointLike, isRangeLike } from './tx-delete';
-import { getTxDraft, TX_DRAFT } from './tx-internal';
-import type { RecordCollectionRef, Transaction } from './tx-types';
-import { optRoot, readRecordSafe, resolveCollectionKey } from './tx-utils';
+import type { Transaction } from './tx-types';
+import { optRoot } from './tx-utils';
 import {
   type Descendant,
   type DocumentValue,
@@ -62,17 +63,21 @@ import {
 
 type OptRec = Record<string, unknown>;
 type NodeTarget = Path | Descendant | NodeKey | string | number;
-
-const docChildren = (
-  doc: Pick<DocumentValue, 'children' | 'roots'>,
-  root?: string
-): readonly Descendant[] => getDocRootNodes(doc, normalizeRoot(root));
-
 type RawToProjIndex = {
   readonly byKey: Map<NodeKey, readonly [Descendant, Path]>;
   readonly byNode: WeakMap<object, readonly [Descendant, Path]>;
   readonly byPath: Map<string, readonly [Descendant, Path]>;
 };
+
+const kidsAt = (list: readonly Descendant[], p: Path) =>
+  p.length ? getElementAt(list, p)?.children : list;
+const sameRoot = (a: string | undefined, b: string | undefined) =>
+  b === undefined || b === 'main' ? a === undefined || a === 'main' : a === b;
+const isIdRef = (v: unknown) =>
+  isString(v) ||
+  typeof v === 'number' ||
+  (isRec(v) && isString(v.id) && !('children' in v));
+const prevPath = (p: Path) => [...p.slice(0, -1), (p.at(-1) ?? 1) - 1];
 
 export function wrapProjectedTransaction(
   rawTx: Transaction,
@@ -82,88 +87,73 @@ export function wrapProjectedTransaction(
   projectView: (
     raw: DocumentValue,
     sel: Selection | null,
-    storedMarks: Readonly<OptRec> | null
+    marks: Readonly<OptRec> | null
   ) => ReadView,
   session: KeySession,
   txEditor?: Editor
 ): Transaction {
-  const rawViewRoot = txEditor
-    ? EDITOR_INTERNALS.get(txEditor)?.getViewFlags().root
-    : undefined;
-  const defaultRoot =
-    isString(rawViewRoot) && rawViewRoot && rawViewRoot !== 'main'
-      ? rawViewRoot
-      : undefined;
-  const effViewRoot = (root?: string): string => root ?? defaultRoot ?? 'main';
-  const resolveRoot = (root?: string): string | undefined => {
-    const r = effViewRoot(root);
-    return r === 'main' ? undefined : r;
+  const internals = txEditor ? EDITOR_INTERNALS.get(txEditor) : undefined;
+  const vr0 = internals?.getViewFlags().root;
+  const defaultRoot = isString(vr0) && vr0 && vr0 !== 'main' ? vr0 : undefined;
+  const effRoot = (r?: string) => r ?? defaultRoot ?? 'main';
+  const resRoot = (r?: string) => {
+    const v = effRoot(r);
+    return v === 'main' ? undefined : v;
   };
-
-  let cachedRaw: DocumentValue | null = null;
-  let cachedSel: Selection | null | undefined;
-  let cachedMarks: Readonly<OptRec> | null | undefined;
-  let cachedView: ReadView | null = null;
-  let cachedDoc: DocumentValue | null = null;
-  let cachedRawToProj: Map<string, RawToProjIndex> | null = null;
-
-  const getProjView = (): ReadView => {
-    const raw = getRawValue();
-    const sel = getRawSel();
-    const marks = getRawStoredMarks();
+  let cache: {
+    doc?: DocumentValue;
+    marks: Readonly<OptRec> | null;
+    raw: DocumentValue;
+    rawToProj?: Map<string, RawToProjIndex>;
+    sel: Selection | null;
+    view: ReadView;
+  } | null = null;
+  const getCache = () => {
+    const [raw, sel, marks] = [getRawValue(), getRawSel(), getRawStoredMarks()];
     if (
-      raw === cachedRaw &&
-      sel === cachedSel &&
-      marks === cachedMarks &&
-      cachedView
+      !cache ||
+      cache.raw !== raw ||
+      cache.sel !== sel ||
+      cache.marks !== marks
     ) {
-      return cachedView;
+      cache = { marks, raw, sel, view: projectView(raw, sel, marks) };
     }
-    cachedRaw = raw;
-    cachedSel = sel;
-    cachedMarks = marks;
-    cachedView = projectView(raw, sel, marks);
-    cachedDoc = null;
-    cachedRawToProj = null;
-    return cachedView;
+    return cache;
   };
-  const getProjDoc = (): DocumentValue => {
-    const view = getProjView();
-    return (cachedDoc ??= viewToDocumentValue(view));
+  const getProjDoc = () => {
+    const c = getCache();
+    c.doc ??= viewToDocumentValue(c.view);
+    return c.doc;
   };
-  const getProjChildren = (r?: string) =>
-    docChildren(getProjDoc(), resolveRoot(r));
-  const getRawChildren = (r?: string) =>
-    docChildren(getRawValue(), resolveRoot(r));
+  const projKids = (r?: string) =>
+    getDocRootNodes(getProjDoc(), normalizeRoot(resRoot(r)));
+  const rawKids = (r?: string) =>
+    getDocRootNodes(getRawValue(), normalizeRoot(resRoot(r)));
 
-  const scopes = txEditor
-    ? EDITOR_INTERNALS.get(txEditor)?.getViewScopeChain?.()
-    : undefined;
+  const scopes = internals?.getViewScopeChain?.();
   const hasLens = Boolean(scopes?.some((s) => Boolean(s.lens)));
   const blockParent = scopes?.find((s) => s.lens?.blockParent)?.lens
     ?.blockParent;
-  const createLensError = txEditor
-    ? VIEW_LENS_ERROR_FACTORIES.get(txEditor)
-    : undefined;
-  const lensErr = (msg: string, code?: string) =>
-    createLensError
-      ? createLensError(msg, code)
-      : Object.assign(new Error(msg), code ? { code } : undefined);
-  const failOutOfView = (): never => {
-    throw lensErr(
+  const errFn = txEditor ? VIEW_LENS_ERROR_FACTORIES.get(txEditor) : undefined;
+  const fail = (m: string, c: string): never => {
+    throw makeLensError(m, c, errFn);
+  };
+  const failOut = () =>
+    fail(
       'Target is outside the projected view.',
       blockParent ? 'lens-outside-subtree' : 'lens-hidden-node'
     );
-  };
-  const failDeniedRoot = (): never => {
-    throw lensErr('Target root is denied by this lens.', 'lens-root-denied');
-  };
-  const parentPath = (root?: string): Path => {
-    const effRoot = resolveRoot(root);
-    if (!blockParent || effRoot) return [];
-    const index = blockParent(getRawChildren());
-    if (index < 0) failOutOfView();
-    return [index];
+  const failRoot = () =>
+    fail('Target root is denied by this lens.', 'lens-root-denied');
+  const failMask = () =>
+    fail(
+      'Cannot edit inside a masked text span through this lens.',
+      'LENS_MASKED_TEXT_WRITE'
+    );
+  const parentPath = (r?: string): Path => {
+    if (!blockParent || resRoot(r)) return [];
+    const i = blockParent(rawKids());
+    return i < 0 ? failOut() : [i];
   };
   const hasInsertProjection = Boolean(
     blockParent || scopes?.some((s) => s.lens?.prepareInsert)
@@ -175,266 +165,152 @@ export function wrapProjectedTransaction(
     }
     return next;
   };
-
-  const isRootDenied = (root?: string): boolean => {
-    const effRoot = resolveRoot(root);
-    if (effRoot === undefined) return false;
-    const projDoc = getProjDoc();
-    if (projDoc.roots && Object.hasOwn(projDoc.roots, effRoot)) return false;
-    const rawRoots = getRawValue().roots;
-    return Boolean(hasLens || (rawRoots && Object.hasOwn(rawRoots, effRoot)));
+  const isRootDenied = (r?: string) => {
+    const er = resRoot(r);
+    if (er === undefined) return false;
+    const pRoots = getProjDoc().roots;
+    if (pRoots && Object.hasOwn(pRoots, er)) return false;
+    const rRoots = getRawValue().roots;
+    return Boolean(hasLens || (rRoots && Object.hasOwn(rRoots, er)));
   };
 
-  const kidsAt = (list: readonly Descendant[], p: Path) =>
-    p.length ? getElementAt(list, p)?.children : list;
-
-  const tryMapPathToRaw = (path: Path, root?: string): RawPath | null => {
+  const tryMapPath = (path: Path, r?: string): RawPath | null => {
     if (!path.length) return mintRawPath(path);
-    if (isRootDenied(root)) return null;
-    const rawRoot = getRawChildren(root);
-    let rawList: readonly Descendant[] = rawRoot;
-    const mapped: number[] = [];
-    if (blockParent && !resolveRoot(root)) {
-      const pIdx = blockParent(rawRoot);
-      const host = pIdx >= 0 ? rawRoot[pIdx] : undefined;
+    if (isRootDenied(r)) return null;
+    const rRoot = rawKids(r);
+    let rl: readonly Descendant[] = rRoot;
+    const out: number[] = [];
+    if (blockParent && !resRoot(r)) {
+      const pi = blockParent(rRoot);
+      const host = pi >= 0 ? rRoot[pi] : undefined;
       if (!host || !isElementNode(host)) return null;
-      mapped.push(pIdx);
-      rawList = host.children;
+      out.push(pi);
+      rl = host.children;
     }
-    let projList: readonly Descendant[] = getProjChildren(root);
+    let pl = projKids(r);
     for (let d = 0; d < path.length; d += 1) {
       const seg = path[d];
-      const projNode =
-        Number.isInteger(seg) && seg >= 0 ? projList[seg] : undefined;
-      let rawIdx = projNode
-        ? findMatchingBlockIndex(projNode, rawList, session)
-        : -1;
-      if (rawIdx < 0 && projNode && isTextNode(projNode)) {
-        const c0 = getProjectedCoalescedLeaves(projNode)?.[0];
-        if (c0) rawIdx = findMatchingBlockIndex(c0, rawList, session);
+      const pn = Number.isInteger(seg) && seg >= 0 ? pl[seg] : undefined;
+      let ri = pn ? findMatchingBlockIndex(pn, rl, session) : -1;
+      if (ri < 0 && pn && isTextNode(pn)) {
+        const c0 = getProjectedCoalescedLeaves(pn)?.[0];
+        if (c0) ri = findMatchingBlockIndex(c0, rl, session);
       }
-      if (rawIdx < 0) {
-        return !hasLens && d > 0
-          ? mintRawPath([...mapped, ...path.slice(d)])
-          : null;
-      }
-      mapped.push(rawIdx);
+      const rest = (k: number) =>
+        !hasLens && d > 0 ? mintRawPath([...out, ...path.slice(k)]) : null;
+      if (ri < 0) return rest(d);
+      out.push(ri);
       if (d + 1 < path.length) {
-        const rawNode = rawList[rawIdx];
-        if (!isElementNode(projNode) || !isElementNode(rawNode)) {
-          return !hasLens && d > 0
-            ? mintRawPath([...mapped, ...path.slice(d + 1)])
-            : null;
-        }
-        projList = projNode.children;
-        rawList = rawNode.children;
+        const rn = rl[ri];
+        if (!isElementNode(pn) || !isElementNode(rn)) return rest(d + 1);
+        pl = pn.children;
+        rl = rn.children;
       }
     }
-    return mintRawPath(mapped);
+    return mintRawPath(out);
   };
+  const mapPath = (p: Path, r?: string) =>
+    isRootDenied(r) ? failRoot() : (tryMapPath(p, r) ?? failOut());
 
-  const mapPathToRaw = (path: Path, root?: string): RawPath =>
-    isRootDenied(root)
-      ? failDeniedRoot()
-      : (tryMapPathToRaw(path, root) ?? failOutOfView());
-
-  const mapInsertIdxInLists = (
-    index: number,
-    projKids: readonly Descendant[],
-    rawKids: readonly Descendant[]
-  ): number => {
-    if (!Number.isInteger(index) || index < 0 || index > projKids.length) {
-      failOutOfView();
-    }
-    if (index > 0) {
-      const prevNode = projKids[index - 1];
-      const target =
-        (isTextNode(prevNode)
-          ? getProjectedCoalescedLeaves(prevNode)?.at(-1)
-          : undefined) ?? prevNode;
-      const prev = findMatchingBlockIndex(target, rawKids, session);
-      return prev !== -1 ? prev + 1 : failOutOfView();
-    }
-    if (projKids.length > 0) {
-      const ri = findMatchingBlockIndex(projKids[0], rawKids, session);
-      return ri !== -1 ? ri : failOutOfView();
-    }
-    return rawKids.length;
-  };
-
-  const mapInsertPathToRaw = (path: Path, root?: string): RawPath => {
+  const mapInsertPath = (path: Path, r?: string): RawPath => {
     if (!path.length) return mintRawPath(path);
-    if (isRootDenied(root)) failDeniedRoot();
-    const viewParent = path.slice(0, -1);
-    const rawParent = viewParent.length
-      ? mapPathToRaw(viewParent, root)
-      : parentPath(root);
-    const projKids = kidsAt(getProjChildren(root), viewParent);
-    const rawKids = kidsAt(getRawChildren(root), rawParent);
-    if (!projKids || !rawKids) return failOutOfView();
-    return mintRawPath([
-      ...rawParent,
-      mapInsertIdxInLists(path.at(-1) ?? 0, projKids, rawKids),
-    ]);
+    if (isRootDenied(r)) failRoot();
+    const vp = path.slice(0, -1);
+    const rp = vp.length ? mapPath(vp, r) : parentPath(r);
+    const [pk, rk] = [kidsAt(projKids(r), vp), kidsAt(rawKids(r), rp)];
+    const idx = path.at(-1) ?? 0;
+    if (!pk || !rk || !Number.isInteger(idx) || idx < 0 || idx > pk.length) {
+      return failOut();
+    }
+    const ref = idx > 0 ? pk[idx - 1] : pk[0];
+    if (!ref) return mintRawPath([...rp, rk.length]);
+    const t =
+      (idx > 0 &&
+        isTextNode(ref) &&
+        getProjectedCoalescedLeaves(ref)?.at(-1)) ||
+      ref;
+    const found = findMatchingBlockIndex(t, rk, session);
+    if (found === -1) failOut();
+    return mintRawPath([...rp, found + (idx > 0 ? 1 : 0)]);
   };
 
-  const mapMovePathsToRaw = (
+  const mapMovePaths = (
     from: Path,
     to: Path,
     fromRoot?: string,
     toRoot?: string,
-    postRemoval = false
+    post = false
   ): readonly [RawPath, RawPath] => {
-    const fr = effViewRoot(fromRoot);
-    const tr = effViewRoot(toRoot);
-    const rawFrom = mapPathToRaw(from, fr);
-    if (isRootDenied(tr)) failDeniedRoot();
-    if (fr === tr && from.length > 0) {
-      const fromParent = from.slice(0, -1);
-      const fromIdx = from.at(-1) ?? 0;
-      const toParent = to.slice(0, -1);
-      if (from.length === to.length && pathEquals(fromParent, toParent)) {
-        const viewToIdx = to.at(-1) ?? 0;
-        const projSiblings =
-          kidsAt(getProjChildren(fr), fromParent) ?? EMPTY_CHILDREN;
-        if (
-          !Number.isInteger(viewToIdx) ||
-          viewToIdx < 0 ||
-          viewToIdx >= projSiblings.length
-        ) {
-          failOutOfView();
-        }
-        if (fromIdx === viewToIdx) return [rawFrom, rawFrom];
-        const rawFromParent = rawFrom.slice(0, -1);
-        const rawFromIdx = rawFrom.at(-1) ?? 0;
-        const rawSiblings =
-          kidsAt(getRawChildren(fr), rawFromParent) ?? EMPTY_CHILDREN;
-        const rem = projSiblings.filter((_, i) => i !== fromIdx);
-        const after = (node: Descendant): number => {
-          const ri = findMatchingBlockIndex(node, rawSiblings, session);
-          if (ri < 0) failOutOfView();
-          return ri < rawFromIdx ? ri : ri - 1;
-        };
-        const rawToIdx =
-          viewToIdx === 0
-            ? rem.length > 0
-              ? after(rem[0])
-              : 0
-            : after(rem[viewToIdx - 1]) + 1;
-        return [rawFrom, mintRawPath([...rawFromParent, rawToIdx])];
-      }
-      if (
-        postRemoval &&
-        to.length > from.length &&
-        pathStartsWith(toParent, fromParent) &&
-        toParent[fromParent.length] >= fromIdx
-      ) {
-        const preTo = [...to];
-        preTo[fromParent.length] += 1;
-        const preRawTo = mapInsertPathToRaw(preTo, tr);
-        const rawFromParent = rawFrom.slice(0, -1);
-        const rawFromIdx = rawFrom.at(-1) ?? 0;
-        if (
-          preRawTo.length > rawFrom.length &&
-          pathStartsWith(preRawTo, rawFromParent) &&
-          rawFromIdx < preRawTo[rawFromParent.length]
-        ) {
-          const postRawTo = [...preRawTo];
-          postRawTo[rawFromParent.length] -= 1;
-          return [rawFrom, mintRawPath(postRawTo)];
-        }
-        return [rawFrom, preRawTo];
-      }
+    const [fr, tr] = [effRoot(fromRoot), effRoot(toRoot)];
+    const rawFrom = mapPath(from, fr);
+    if (isRootDenied(tr)) failRoot();
+    if (fr !== tr || !from.length) return [rawFrom, mapInsertPath(to, tr)];
+    const [fp, fi, tp] = [from.slice(0, -1), from.at(-1) ?? 0, to.slice(0, -1)];
+    const [rfp, rfi] = [rawFrom.slice(0, -1), rawFrom.at(-1) ?? 0];
+    if (from.length === to.length && pathEquals(fp, tp)) {
+      const ti = to.at(-1) ?? 0;
+      const pSib = kidsAt(projKids(fr), fp) ?? EMPTY_CHILDREN;
+      if (!Number.isInteger(ti) || ti < 0 || ti >= pSib.length) failOut();
+      if (fi === ti) return [rawFrom, rawFrom];
+      const rSib = kidsAt(rawKids(fr), rfp) ?? EMPTY_CHILDREN;
+      const rem = pSib.filter((_, i) => i !== fi);
+      const after = (n: Descendant) => {
+        const ri = findMatchingBlockIndex(n, rSib, session);
+        return ri < 0 ? failOut() : ri < rfi ? ri : ri - 1;
+      };
+      const rti = ti ? after(rem[ti - 1]) + 1 : rem.length ? after(rem[0]) : 0;
+      return [rawFrom, mintRawPath([...rfp, rti])];
     }
-    return [rawFrom, mapInsertPathToRaw(to, tr)];
-  };
-
-  const failMasked = (): never => {
-    throw lensErr(
-      'Cannot edit inside a masked text span through this lens.',
-      'LENS_MASKED_TEXT_WRITE'
-    );
-  };
-  const liftWithSegments = (
-    segments: readonly ProjectedMaskSegment[],
-    offset: number,
-    deleteLen: number,
-    forWrite: boolean,
-    biasEnd = false
-  ): number => {
-    let delta = 0;
-    for (const seg of segments) {
-      const zero = seg.projStart === seg.projEnd;
-      if (
-        forWrite &&
-        (deleteLen > 0
-          ? zero
-            ? offset <= seg.projStart && offset + deleteLen > seg.projStart
-            : offset < seg.projEnd && offset + deleteLen > seg.projStart
-          : !zero && offset > seg.projStart && offset < seg.projEnd)
-      ) {
-        failMasked();
-      }
-      if (
-        !forWrite &&
-        !zero &&
-        offset > seg.projStart &&
-        offset < seg.projEnd
-      ) {
-        return biasEnd ? seg.rawEnd : seg.rawStart;
-      }
-      if (offset >= seg.projEnd) {
-        delta += seg.rawEnd - seg.rawStart - (seg.projEnd - seg.projStart);
-      }
-    }
-    return Math.max(0, offset + delta);
-  };
-
-  const liftLayers = (
-    layers: ReadonlyArray<readonly ProjectedMaskSegment[]>,
-    offset: number,
-    deleteLen: number,
-    forWrite: boolean,
-    biasEnd: boolean
-  ) => {
-    let cur = offset;
-    for (const segs of layers) {
-      cur = liftWithSegments(segs, cur, deleteLen, forWrite, biasEnd);
-    }
-    return cur;
-  };
-
-  const liftOffsetToRaw = (
-    projPath: Path,
-    rawPath: Path,
-    offset: number,
-    root?: string,
-    deleteLen = 0,
-    forWrite = true,
-    biasEnd = false
-  ): number => {
-    const projLeaf = getNodeAt(getProjChildren(root), projPath);
-    const rawLeaf = getNodeAt(getRawChildren(root), rawPath);
     if (
-      !isTextNode(projLeaf) ||
-      !isTextNode(rawLeaf) ||
-      getProjectedCoalescedLeaves(projLeaf) !== undefined
+      post &&
+      to.length > from.length &&
+      pathStartsWith(tp, fp) &&
+      tp[fp.length] >= fi
     ) {
-      return offset;
+      const preTo = [...to];
+      preTo[fp.length] += 1;
+      const pre = mapInsertPath(preTo, tr);
+      if (
+        pre.length > rawFrom.length &&
+        pathStartsWith(pre, rfp) &&
+        rfi < pre[rfp.length]
+      ) {
+        const adj = [...pre];
+        adj[rfp.length] -= 1;
+        return [rawFrom, mintRawPath(adj)];
+      }
+      return [rawFrom, pre];
     }
-    const layers = getProjectedMaskLayers(projLeaf);
+    return [rawFrom, mapInsertPath(to, tr)];
+  };
+
+  const liftOffset = (
+    pp: Path,
+    rp: Path,
+    off: number,
+    r?: string,
+    del = 0,
+    write = true,
+    biasEnd = false
+  ): number => {
+    const [pl, rl] = [getNodeAt(projKids(r), pp), getNodeAt(rawKids(r), rp)];
+    if (!isTextNode(pl) || !isTextNode(rl) || getProjectedCoalescedLeaves(pl)) {
+      return off;
+    }
+    const layers = getProjectedMaskLayers(pl);
     if (layers?.length) {
-      return liftLayers(layers, offset, deleteLen, forWrite, biasEnd);
+      return mapMaskLayers(layers, off, true, {
+        biasEnd,
+        del,
+        onMask: write ? failMask : undefined,
+      });
     }
-    if (!hasLens || projLeaf.text === rawLeaf.text) {
-      return offset;
-    }
-    const c = rawLeaf.text;
-    const p = projLeaf.text;
+    if (!hasLens || pl.text === rl.text) return off;
+    const [c, p] = [rl.text, pl.text];
     const min = Math.min(c.length, p.length);
     let pref = 0;
-    while (pref < min && c.charCodeAt(pref) === p.charCodeAt(pref)) pref += 1;
     let suff = 0;
+    while (pref < min && c.charCodeAt(pref) === p.charCodeAt(pref)) pref += 1;
     while (
       suff < min - pref &&
       c.charCodeAt(c.length - 1 - suff) === p.charCodeAt(p.length - 1 - suff)
@@ -442,256 +318,164 @@ export function wrapProjectedTransaction(
       suff += 1;
     }
     const pEnd = p.length - suff;
-    if (
-      forWrite &&
-      (deleteLen > 0
-        ? offset < pEnd && offset + deleteLen > pref
-        : offset > pref && offset < pEnd)
-    ) {
-      failMasked();
-    }
-    return offset <= pref
-      ? offset
-      : offset < pEnd
-        ? biasEnd
-          ? c.length - suff
-          : pref
-        : Math.max(0, offset + c.length - p.length);
+    const bad =
+      del > 0 ? off < pEnd && off + del > pref : off > pref && off < pEnd;
+    if (write && bad) failMask();
+    if (off <= pref) return off;
+    if (off < pEnd) return biasEnd ? c.length - suff : pref;
+    return Math.max(0, off + c.length - p.length);
   };
 
-  const findRawLeafPath = (
+  const findRawLeaf = (
     target: TextNode,
-    projBlockIdx: number,
-    root?: string
+    bIdx: number,
+    r?: string
   ): RawPath | null => {
-    const targetOrigin = unwrapProjectionOrigin(target);
-    const targetKey = session.hasNodeKey(target)
-      ? session.getNodeKey(target)
-      : session.hasNodeKey(targetOrigin)
-        ? session.getNodeKey(targetOrigin)
-        : undefined;
-    const walk = (
-      list: readonly Descendant[],
-      prefix: Path
-    ): RawPath | null => {
+    const match = makeNodeMatcher(target, session);
+    const scan = (list: readonly Descendant[], pre: Path) => {
       for (const [n, p] of walkList(list)) {
-        if (
-          isTextNode(n) &&
-          matchesOriginOrKey(n, target, targetOrigin, targetKey, session)
-        ) {
-          return mintRawPath([...prefix, ...p]);
-        }
+        if (isTextNode(n) && match(n)) return mintRawPath([...pre, ...p]);
       }
       return null;
     };
-    const rawChildren = getRawChildren(root);
-    const pIdx = parentPath(root)[0];
-    const rawIdx = blockParent
-      ? pIdx
-      : findMatchingBlockIndex(
-          getProjChildren(root)[projBlockIdx],
-          kidsAt(rawChildren, pIdx === undefined ? [] : [pIdx]) ?? rawChildren,
-          session
-        );
-    const block = rawIdx >= 0 ? rawChildren[rawIdx] : undefined;
-    if (block) {
-      if (isElementNode(block)) {
-        const hit = walk(block.children, [rawIdx]);
-        if (hit) return hit;
-      } else if (
-        isTextNode(block) &&
-        matchesOriginOrKey(block, target, targetOrigin, targetKey, session)
-      ) {
-        return mintRawPath([rawIdx]);
-      }
-    }
-    return walk(rawChildren, []);
+    const rk = rawKids(r);
+    const ri = blockParent
+      ? parentPath(r)[0]
+      : findMatchingBlockIndex(projKids(r)[bIdx], rk, session);
+    const blk = ri >= 0 ? rk[ri] : undefined;
+    if (blk && isElementNode(blk)) {
+      const hit = scan(blk.children, [ri]);
+      if (hit) return hit;
+    } else if (blk && isTextNode(blk) && match(blk)) return mintRawPath([ri]);
+    return scan(rk, []);
   };
-
-  const mapLeafOrNodePathToRaw = (path: Path, root?: string): RawPath => {
-    const projNode = getNodeAt(getProjChildren(root), path);
-    if (isTextNode(projNode)) {
-      const leafPath = findRawLeafPath(projNode, path[0] ?? 0, root);
-      if (leafPath) return leafPath;
-    }
-    return mapPathToRaw(path, root);
+  const mapLeafPath = (p: Path, r?: string) => {
+    const pn = getNodeAt(projKids(r), p);
+    return (isTextNode(pn) && findRawLeaf(pn, p[0] ?? 0, r)) || mapPath(p, r);
   };
 
   const mapPt = (
     pt: Point,
-    root?: string,
-    deleteLen = 0,
-    forWrite = true,
+    r?: string,
+    del = 0,
+    write = true,
     biasEnd = false
   ): RawPoint => {
-    const projLeaf = getNodeAt(getProjChildren(root), pt.path);
-    const sources = isTextNode(projLeaf)
-      ? getProjectedCoalescedLeaves(projLeaf)
-      : undefined;
-    const maskLayers = isTextNode(projLeaf)
-      ? getProjectedMaskLayers(projLeaf)
-      : undefined;
-    if (hasLens && sources && maskLayers?.length && forWrite) {
-      failMasked();
-    }
-    const lastSrc = sources?.at(-1);
-    if (sources && lastSrc) {
-      let rem = Math.max(0, pt.offset);
-      if (maskLayers?.length) {
-        rem = liftLayers(maskLayers, rem, deleteLen, false, biasEnd);
-      }
-      let targetSrc = lastSrc;
-      let targetOff = lastSrc.text.length;
-      for (const src of sources) {
-        if (deleteLen > 0 ? rem < src.text.length : rem <= src.text.length) {
-          targetSrc = src;
-          targetOff = rem;
+    const pl = getNodeAt(projKids(r), pt.path);
+    const srcs = isTextNode(pl) ? getProjectedCoalescedLeaves(pl) : undefined;
+    const masks = isTextNode(pl) ? getProjectedMaskLayers(pl) : undefined;
+    if (hasLens && srcs && masks?.length && write) failMask();
+    const lastSrc = srcs?.at(-1);
+    if (srcs && lastSrc) {
+      const start = Math.max(0, pt.offset);
+      let rem = masks?.length
+        ? mapMaskLayers(masks, start, true, { biasEnd, del })
+        : start;
+      let tSrc = lastSrc;
+      let tOff = lastSrc.text.length;
+      for (const src of srcs) {
+        if (del > 0 ? rem < src.text.length : rem <= src.text.length) {
+          tSrc = src;
+          tOff = rem;
           break;
         }
         rem -= src.text.length;
       }
-      targetOff = Math.max(0, Math.min(targetOff, targetSrc.text.length));
-      if (
-        hasLens &&
-        forWrite &&
-        deleteLen > 0 &&
-        targetSrc !== lastSrc &&
-        targetOff + deleteLen > targetSrc.text.length
-      ) {
-        failOutOfView();
-      }
-      const rawLeafPath = findRawLeafPath(targetSrc, pt.path[0] ?? 0, root);
-      if (rawLeafPath) {
-        return mintRawPoint({ ...pt, offset: targetOff, path: rawLeafPath });
-      }
+      tOff = Math.max(0, Math.min(tOff, tSrc.text.length));
+      const over = tSrc !== lastSrc && tOff + del > tSrc.text.length;
+      if (hasLens && write && del > 0 && over) failOut();
+      const lp = findRawLeaf(tSrc, pt.path[0] ?? 0, r);
+      if (lp) return mintRawPoint({ ...pt, offset: tOff, path: lp });
     }
-    const rawPath = mapLeafOrNodePathToRaw(pt.path, root);
-    return mintRawPoint({
-      ...pt,
-      offset: liftOffsetToRaw(
-        pt.path,
-        rawPath,
-        pt.offset,
-        root,
-        deleteLen,
-        forWrite,
-        biasEnd
-      ),
-      path: rawPath,
-    });
+    const rp = mapLeafPath(pt.path, r);
+    const offset = liftOffset(pt.path, rp, pt.offset, r, del, write, biasEnd);
+    return mintRawPoint({ ...pt, offset, path: rp });
+  };
+  const mapTextPt = (path: Path, offset: number, r?: string, del = 0) => {
+    const vr = effRoot(r);
+    return mapPt({ offset, path, ...optRoot(resRoot(vr)) }, vr, del);
   };
 
-  const mapTextPoint = (
-    path: Path,
-    offset: number,
-    root?: string,
-    deleteLen = 0
-  ): RawPoint => {
-    const vr = effViewRoot(root);
-    return mapPt({ offset, path, ...optRoot(resolveRoot(vr)) }, vr, deleteLen);
-  };
-
-  const mapRangePts = (rng: Range, r?: string, forWrite = true) => {
+  const mapRangePts = (rng: Range, r?: string, write = true) => {
     const cmp = pathCompare(rng.anchor.path, rng.focus.path);
-    if (forWrite) {
-      const checkMask = (p: Path, off: number, len: number) =>
-        liftOffsetToRaw(p, mapLeafOrNodePathToRaw(p, r), off, r, len);
+    if (write) {
+      const chk = (p: Path, o: number, l: number) =>
+        liftOffset(p, mapLeafPath(p, r), o, r, l);
       if (cmp === 0 && rng.anchor.offset !== rng.focus.offset) {
-        checkMask(
-          rng.anchor.path,
-          Math.min(rng.anchor.offset, rng.focus.offset),
-          Math.abs(rng.focus.offset - rng.anchor.offset)
-        );
+        const [a, f] = [rng.anchor.offset, rng.focus.offset];
+        chk(rng.anchor.path, Math.min(a, f), Math.abs(f - a));
       } else if (cmp !== 0) {
-        const [startPt, endPt] =
+        const [s, e] =
           cmp < 0 ? [rng.anchor, rng.focus] : [rng.focus, rng.anchor];
-        const projKids = getProjChildren(r);
-        const startLeaf = getNodeAt(projKids, startPt.path);
-        if (isTextNode(startLeaf) && startPt.offset < startLeaf.text.length) {
-          checkMask(
-            startPt.path,
-            startPt.offset,
-            startLeaf.text.length - startPt.offset
-          );
+        const pk = projKids(r);
+        const [sl, el] = [getNodeAt(pk, s.path), getNodeAt(pk, e.path)];
+        if (isTextNode(sl) && s.offset < sl.text.length) {
+          chk(s.path, s.offset, sl.text.length - s.offset);
         }
-        const endLeaf = getNodeAt(projKids, endPt.path);
-        if (isTextNode(endLeaf) && endPt.offset > 0) {
-          checkMask(endPt.path, 0, endPt.offset);
-        }
-        for (const [n, p] of walkList(projKids)) {
-          if (
-            isTextNode(n) &&
-            pathCompare(p, startPt.path) > 0 &&
-            pathCompare(p, endPt.path) < 0 &&
-            getProjectedMaskLayers(n)?.length
-          ) {
-            failMasked();
+        if (isTextNode(el) && e.offset > 0) chk(e.path, 0, e.offset);
+        for (const [n, p] of walkList(pk)) {
+          if (!isTextNode(n) || !getProjectedMaskLayers(n)?.length) continue;
+          if (pathCompare(p, s.path) > 0 && pathCompare(p, e.path) < 0) {
+            failMask();
           }
         }
       }
     }
-    const backward =
-      cmp > 0 || (cmp === 0 && rng.anchor.offset > rng.focus.offset);
-    const nonCollapsed = cmp !== 0 || rng.anchor.offset !== rng.focus.offset;
-    const anchor = mapPt(rng.anchor, r, 0, forWrite, nonCollapsed && backward);
-    const focus = mapPt(rng.focus, r, 0, forWrite, nonCollapsed && !backward);
-    if (
-      forWrite &&
-      hasLens &&
-      cmp === 0 &&
-      !pathEquals(anchor.path, focus.path)
-    ) {
-      failOutOfView();
+    const back = cmp > 0 || (cmp === 0 && rng.anchor.offset > rng.focus.offset);
+    const nonCol = cmp !== 0 || rng.anchor.offset !== rng.focus.offset;
+    const anchor = mapPt(rng.anchor, r, 0, write, nonCol && back);
+    const focus = mapPt(rng.focus, r, 0, write, nonCol && !back);
+    if (write && hasLens && cmp === 0 && !pathEquals(anchor.path, focus.path)) {
+      failOut();
     }
-    return { ...rng, anchor, focus, ...optRoot(resolveRoot(r)) };
+    return { ...rng, anchor, focus, ...optRoot(resRoot(r)) };
   };
 
-  const mapSelectionToRaw = (
+  const mapSelection = (
     sel: Selection | null,
-    forWrite = false
+    write = false,
+    rootOv?: string
   ): Selection | null => {
     if (!sel || sel.kind === 'record') return sel;
     const rec = sel as unknown as OptRec;
-    const vr = effViewRoot(getRootOpt(rec));
-    const r = resolveRoot(vr);
+    const vr = effRoot(getRootOpt(rec) ?? rootOv);
+    const r = resRoot(vr);
     if (sel.kind === 'text' || isRangeLike(rec)) {
-      return {
-        ...rec,
-        ...mapRangePts(sel as unknown as Range, vr, forWrite),
-      };
+      return { ...rec, ...mapRangePts(sel as unknown as Range, vr, write) };
     }
     if (isPointLike(rec)) {
-      return mapPt(rec, vr, 0, forWrite) as unknown as Selection;
+      return mapPt(rec, vr, 0, write) as unknown as Selection;
     }
     if (sel.kind === 'multi-range') {
       return {
         ...sel,
-        ranges: sel.ranges.map((rng) => mapRangePts(rng, vr, forWrite)),
+        ranges: sel.ranges.map((rng) => mapRangePts(rng, vr, write)),
         ...optRoot(r),
       };
     }
     if (sel.kind === 'node') {
-      const nsel = sel as unknown as OptRec & {
+      const ns = sel as unknown as OptRec & {
         readonly anchorPath?: Path;
         readonly focusPath?: Path;
-        readonly kind: 'node';
         readonly paths: readonly Path[];
       };
-      return {
-        ...nsel,
-        ...(Array.isArray(nsel.anchorPath) && {
-          anchorPath: mapPathToRaw(nsel.anchorPath, vr),
-        }),
-        ...(Array.isArray(nsel.focusPath) && {
-          focusPath: mapPathToRaw(nsel.focusPath, vr),
-        }),
-        paths: nsel.paths.map((p) => mapPathToRaw(p, vr)),
+      const out: OptRec = {
+        ...ns,
+        paths: ns.paths.map((p) => mapPath(p, vr)),
         ...optRoot(r),
       };
+      if (Array.isArray(ns.anchorPath)) {
+        out.anchorPath = mapPath(ns.anchorPath, vr);
+      }
+      if (Array.isArray(ns.focusPath)) {
+        out.focusPath = mapPath(ns.focusPath, vr);
+      }
+      return out as unknown as Selection;
     }
-    return sel.kind === 'grid'
-      ? { ...sel, tablePath: mapPathToRaw(sel.tablePath, vr), ...optRoot(r) }
-      : sel;
+    if (sel.kind === 'grid') {
+      return { ...sel, tablePath: mapPath(sel.tablePath, vr), ...optRoot(r) };
+    }
+    return sel;
   };
 
   const findEntry = (
@@ -700,432 +484,304 @@ export function wrapProjectedTransaction(
     matchOrigin: boolean
   ): readonly [Descendant, Path, string | undefined] | undefined => {
     const isKey = isString(target) || typeof target === 'number';
-    const keyStr = isKey ? String(target) : '';
+    const ks = isKey ? String(target) : '';
     const origin =
       !isKey && matchOrigin ? unwrapProjectionOrigin(target) : null;
-    const vr = root !== undefined ? effViewRoot(root) : defaultRoot;
-    const hasKey = (n: object) =>
-      session.hasNodeKey(n) && String(session.getNodeKey(n)) === keyStr;
-    const rootsToSearch =
+    const vr = root !== undefined ? effRoot(root) : defaultRoot;
+    const hasK = (n: object) => {
+      const k = nodeKeyOf(session, n);
+      return k !== undefined && String(k) === ks;
+    };
+    const roots =
       vr === undefined
         ? ['main', ...Object.keys(getProjDoc().roots ?? EMPTY_ROOTS)]
         : [vr];
-    for (const r of rootsToSearch) {
+    for (const r of roots) {
       if (r !== 'main' && isRootDenied(r)) continue;
-      for (const [n, p] of walkList(getProjChildren(r))) {
+      for (const [n, p] of walkList(projKids(r))) {
         const orig = matchOrigin ? unwrapProjectionOrigin(n) : n;
-        if (
-          isKey
-            ? hasKey(n) ||
-              (isElementNode(n) && n.id === keyStr) ||
-              (matchOrigin && orig !== n && hasKey(orig))
-            : n === target || (matchOrigin && orig === origin)
-        ) {
-          return [n, p, r] as const;
-        }
+        const hit = isKey
+          ? hasK(n) ||
+            (isElementNode(n) && n.id === ks) ||
+            (matchOrigin && orig !== n && hasK(orig))
+          : n === target || (matchOrigin && orig === origin);
+        if (hit) return [n, p, r] as const;
       }
     }
     return undefined;
   };
-
-  const toRawHit = (
-    hit: readonly [Descendant, Path, string | undefined]
-  ): { readonly path: RawPath; readonly root?: string } => ({
-    path: mapPathToRaw(hit[1], hit[2]),
+  const toRawHit = (hit: readonly [Descendant, Path, string | undefined]) => ({
+    path: mapPath(hit[1], hit[2]),
     ...optRoot(hit[2] === 'main' && !defaultRoot ? undefined : hit[2]),
   });
-
-  const resolveProjectedIdToRaw = (idOrKey: string | number, root?: string) => {
-    const hit = findEntry(idOrKey, root, true);
+  const resolveId = (idOrKey: string | number, r?: string) => {
+    const hit = findEntry(idOrKey, r, true);
     if (hit) return toRawHit(hit);
-    if (hasLens || blockParent) failOutOfView();
+    if (hasLens || blockParent) failOut();
     return null;
   };
 
-  const findRawTargetForNode = (node: unknown, root?: string) => {
-    const hit = findEntry(node as NodeTarget, root, false);
-    return hit ? toRawHit(hit) : undefined;
-  };
-
-  const findRawPathForNode = (node: unknown, root?: string) =>
-    findRawTargetForNode(node, root)?.path;
-
-  const getRawToProjIndex = (root?: string): RawToProjIndex => {
-    getProjView();
-    const effRoot = effViewRoot(root);
-    cachedRawToProj ??= new Map();
-    const existing = cachedRawToProj.get(effRoot);
+  const getIndex = (r?: string): RawToProjIndex => {
+    const c = getCache();
+    const er = effRoot(r);
+    c.rawToProj ??= new Map();
+    const existing = c.rawToProj.get(er);
     if (existing) return existing;
-
-    const byNode = new WeakMap<object, readonly [Descendant, Path]>();
-    const byKey = new Map<NodeKey, readonly [Descendant, Path]>();
-    const byPath = new Map<string, readonly [Descendant, Path]>();
-    const index: RawToProjIndex = { byKey, byNode, byPath };
-    cachedRawToProj.set(effRoot, index);
-
-    if (isRootDenied(effRoot)) return index;
-    const rawRoot = getRawChildren(effRoot);
-    const bindRaw = (node: object, entry: readonly [Descendant, Path]) => {
-      byNode.set(node, entry);
-      if (session.hasNodeKey(node)) byKey.set(session.getNodeKey(node), entry);
+    const idx: RawToProjIndex = {
+      byKey: new Map(),
+      byNode: new WeakMap(),
+      byPath: new Map(),
     };
-    for (const [n, p] of walkList(getProjChildren(effRoot))) {
-      const entry: readonly [Descendant, Path] = [n, p];
+    c.rawToProj.set(er, idx);
+    if (isRootDenied(er)) return idx;
+    const rRoot = rawKids(er);
+    const bind = (n: object, e: readonly [Descendant, Path]) => {
+      idx.byNode.set(n, e);
+      const k = nodeKeyOf(session, n);
+      if (k !== undefined) idx.byKey.set(k, e);
+    };
+    for (const [n, p] of walkList(projKids(er))) {
+      const e: readonly [Descendant, Path] = [n, p];
+      const seen = new WeakSet<object>();
       for (
-        let cur: unknown = n, seen = new WeakSet<object>();
+        let cur: unknown = n;
         isRec(cur) && !seen.has(cur);
         cur = getProjectedNodeOrigin(cur)
       ) {
         seen.add(cur);
-        bindRaw(cur, entry);
+        bind(cur, e);
       }
       if (isTextNode(n)) {
         for (const src of getProjectedCoalescedLeaves(n) ?? []) {
-          bindRaw(src, entry);
-          bindRaw(unwrapProjectionOrigin(src), entry);
+          bind(src, e);
+          bind(unwrapProjectionOrigin(src), e);
         }
       }
-      const rp = tryMapPathToRaw(p, effRoot);
-      if (rp) {
-        byPath.set(rp.join(','), entry);
-        const rn = getNodeAt(rawRoot, rp);
-        if (rn) bindRaw(rn, entry);
-      }
+      const rp = tryMapPath(p, er);
+      if (!rp) continue;
+      idx.byPath.set(rp.join(','), e);
+      const rn = getNodeAt(rRoot, rp);
+      if (rn) bind(rn, e);
     }
-    return index;
+    return idx;
   };
 
-  const assertSubtreeFullyVisible = (rawPath: RawPath, root?: string): void => {
+  const assertSubtreeFullyVisible = (rawPath: RawPath, r?: string): void => {
     if (!hasLens) return;
-    if (isRootDenied(root)) failDeniedRoot();
-    const pPrefix = parentPath(root);
+    if (isRootDenied(r)) failRoot();
+    const pre = parentPath(r);
     if (
-      pPrefix.length &&
-      (!pathStartsWith(rawPath, pPrefix) || rawPath.length <= pPrefix.length)
+      pre.length &&
+      (!pathStartsWith(rawPath, pre) || rawPath.length <= pre.length)
     ) {
-      failOutOfView();
+      failOut();
     }
-    const rawNode = getNodeAt(getRawChildren(root), rawPath);
-    if (!rawNode) return failOutOfView();
-    const idx = getRawToProjIndex(root);
-    const projHit =
-      idx.byPath.get(rawPath.join(',')) ?? idx.byNode.get(rawNode);
-    if (!projHit) return failOutOfView();
-    const verifyVisible = (rNode: Descendant, pNode: Descendant): void => {
-      if (isElementNode(rNode)) {
-        if (
-          !isElementNode(pNode) ||
-          rNode.children.length !== pNode.children.length
-        ) {
-          return failOutOfView();
+    const rawNode = getNodeAt(rawKids(r), rawPath);
+    if (!rawNode) return failOut();
+    const idx = getIndex(r);
+    const hit = idx.byPath.get(rawPath.join(',')) ?? idx.byNode.get(rawNode);
+    if (!hit) return failOut();
+    const verify = (rn: Descendant, pn: Descendant): void => {
+      if (isElementNode(rn)) {
+        if (!isElementNode(pn) || rn.children.length !== pn.children.length) {
+          return failOut();
         }
-        for (let i = 0; i < rNode.children.length; i += 1) {
-          verifyVisible(rNode.children[i], pNode.children[i]);
+        for (let i = 0; i < rn.children.length; i += 1) {
+          verify(rn.children[i], pn.children[i]);
         }
-      } else if (isTextNode(rNode)) {
-        if (!isTextNode(pNode)) return failOutOfView();
-        if (
-          getProjectedMaskLayers(pNode)?.length ||
-          rNode.text !== pNode.text
-        ) {
-          return failMasked();
+      } else if (isTextNode(rn)) {
+        if (!isTextNode(pn)) return failOut();
+        if (getProjectedMaskLayers(pn)?.length || rn.text !== pn.text) {
+          failMask();
         }
       }
     };
-    verifyVisible(rawNode, projHit[0]);
+    verify(rawNode, hit[0]);
   };
 
-  const wrapMatch = (
-    matchFn: (node: Descendant, path: Path) => boolean,
-    root?: string
-  ): ((node: Descendant, path: Path) => boolean) => {
-    const effRoot = effViewRoot(root);
-    return (rawNode, rawPath) => {
-      const idx = getRawToProjIndex(effRoot);
-      const hit =
-        idx.byNode.get(rawNode) ??
-        (session.hasNodeKey(rawNode)
-          ? idx.byKey.get(session.getNodeKey(rawNode))
-          : undefined) ??
-        (rawPath.length ? idx.byPath.get(rawPath.join(',')) : undefined);
-      return hit ? matchFn(hit[0], hit[1]) : false;
-    };
-  };
-
-  const mapIdTarget = (at: unknown, r?: string) =>
-    isString(at) || typeof at === 'number'
-      ? resolveProjectedIdToRaw(at, r)
-      : isRec(at) && isString(at.id) && !('children' in at)
-        ? resolveProjectedIdToRaw(at.id, isString(at.root) ? at.root : r)
-        : undefined;
-
-  const mapAtToRaw = (
-    at: unknown,
-    root?: string,
-    insertRoot = false
-  ): unknown => {
+  const mapAt = (at: unknown, r?: string, ins = false): unknown => {
     if (at == null) return at;
     if (Array.isArray(at)) {
-      return insertRoot
-        ? mapInsertPathToRaw(at as Path, root)
-        : mapPathToRaw(at as Path, root);
+      return ins ? mapInsertPath(at as Path, r) : mapPath(at as Path, r);
     }
-    const idHit = mapIdTarget(at, root);
-    if (idHit !== undefined) {
-      return idHit ? (idHit.root !== undefined ? idHit : idHit.path) : at;
+    if (isIdRef(at)) {
+      const hit = isRec(at)
+        ? resolveId(at.id as string, isString(at.root) ? at.root : r)
+        : resolveId(at as string | number, r);
+      return hit ? (hit.root !== undefined ? hit : hit.path) : at;
     }
     if (!isRec(at)) return at;
-    const explicitR = getRootOpt(at) ?? root;
-    const vr = effViewRoot(explicitR);
-    const r = resolveRoot(vr);
-    if (isRangeLike(at)) return mapRangePts(at, vr, true);
-    if (isPointLike(at)) return mapPt(at, vr, 0, true);
-    if (at.kind === 'node' || at.kind === 'multi-range' || at.kind === 'grid') {
-      return mapSelectionToRaw(
-        (r !== undefined && at.root === undefined
-          ? { ...at, root: r }
-          : at) as unknown as Selection,
-        true
-      );
-    }
+    const isSel =
+      isRangeLike(at) ||
+      isPointLike(at) ||
+      at.kind === 'node' ||
+      at.kind === 'multi-range' ||
+      at.kind === 'grid';
+    if (isSel) return mapSelection(at as unknown as Selection, true, r);
+    const expR = getRootOpt(at) ?? r;
+    const vr = effRoot(expR);
     if (Array.isArray(at.path)) {
-      return { ...at, path: mapPathToRaw(at.path as Path, vr), ...optRoot(r) };
+      return {
+        ...at,
+        path: mapPath(at.path as Path, vr),
+        ...optRoot(resRoot(vr)),
+      };
     }
-    const found = findRawTargetForNode(at, explicitR);
-    if (found) return found.root !== undefined ? found : found.path;
-    if (hasLens || blockParent || 'children' in at || 'text' in at) {
-      failOutOfView();
+    const hit = findEntry(at as NodeTarget, expR, false);
+    if (hit) {
+      const raw = toRawHit(hit);
+      return raw.root !== undefined ? raw : raw.path;
     }
+    if (hasLens || blockParent || 'children' in at || 'text' in at) failOut();
     return at;
   };
 
-  const unpackMappedTarget = (
-    next: OptRec,
-    key: 'at' | 'after' | 'before',
-    mapped: unknown,
-    explicitRoot?: string
-  ): OptRec =>
-    isRec(mapped) &&
-    Array.isArray(mapped.path) &&
-    !isPointLike(mapped) &&
-    !isRangeLike(mapped) &&
-    isString(mapped.root) &&
-    (explicitRoot === undefined || mapped.root === explicitRoot)
-      ? {
-          ...next,
-          [key]: mapped.path,
-          ...(explicitRoot === undefined && { root: mapped.root }),
-        }
-      : { ...next, [key]: mapped };
-
   const mapOpts = <T extends OptRec | undefined>(
     opts: T,
-    insertRoot = false
+    ins = false
   ): RawOpts<T> => {
     if (!opts) {
       return (defaultRoot ? { root: defaultRoot } : opts) as RawOpts<T>;
     }
-    const explicitOptRoot = isString(opts.root) ? opts.root : undefined;
-    const explicitAtRoot = getRootOpt(opts.at);
-    const effOptRoot = explicitOptRoot ?? explicitAtRoot;
-    const vr = effViewRoot(effOptRoot);
-    const r = resolveRoot(vr);
-    let next: OptRec =
-      explicitOptRoot === undefined && r !== undefined
-        ? { ...opts, root: r }
-        : opts;
-    if (opts.at !== undefined) {
-      const fromR = isString(opts.fromRoot) ? opts.fromRoot : effOptRoot;
-      const idHit = mapIdTarget(opts.at, fromR);
-      if (idHit !== undefined) {
-        if (idHit) {
-          next = {
-            ...next,
-            at: idHit.path,
-            ...(idHit.root !== undefined &&
-              opts.root === undefined && { root: idHit.root }),
-          };
-        }
-      } else {
-        next = unpackMappedTarget(
-          next,
-          'at',
-          mapAtToRaw(opts.at, fromR, insertRoot),
-          explicitOptRoot
-        );
-      }
-    }
-    for (const k of ['after', 'before'] as const) {
-      if (opts[k] !== undefined) {
-        next = unpackMappedTarget(
-          next,
-          k,
-          mapAtToRaw(opts[k], explicitOptRoot),
-          explicitOptRoot
-        );
-      }
+    const expR = isString(opts.root) ? opts.root : undefined;
+    const atR = getRootOpt(opts.at);
+    const effOptR = expR ?? atR;
+    const vr = effRoot(effOptR);
+    const r = resRoot(vr);
+    const next: OptRec = { ...opts };
+    if (expR === undefined && r !== undefined) next.root = r;
+    for (const k of ['at', 'after', 'before'] as const) {
+      const v = opts[k];
+      if (v === undefined) continue;
+      const srcR =
+        k === 'at' ? (isString(opts.fromRoot) ? opts.fromRoot : effOptR) : expR;
+      const m = mapAt(v, srcR, k === 'at' && ins);
+      const isHit =
+        isRec(m) &&
+        Array.isArray(m.path) &&
+        !isPointLike(m) &&
+        !isRangeLike(m) &&
+        isString(m.root);
+      if (
+        isHit &&
+        (expR === undefined || m.root === expR || (k === 'at' && isIdRef(v)))
+      ) {
+        next[k] = m.path;
+        if (expR === undefined) next.root = m.root;
+      } else next[k] = m;
     }
     if (Array.isArray(opts.to)) {
-      next = {
-        ...next,
-        to: mapAtToRaw(
-          opts.to,
-          effViewRoot(isString(opts.toRoot) ? opts.toRoot : vr),
-          true
-        ),
-      };
+      const tr = effRoot(isString(opts.toRoot) ? opts.toRoot : vr);
+      next.to = mapAt(opts.to, tr, true);
     }
     if (isFunction(opts.match)) {
-      next = {
-        ...next,
-        match: wrapMatch(
-          opts.match as (node: Descendant, path: Path) => boolean,
-          effViewRoot(isString(next.root) ? next.root : (explicitAtRoot ?? vr))
-        ),
+      const matchFn = opts.match as (node: Descendant, path: Path) => boolean;
+      const mr = effRoot(isString(next.root) ? next.root : (atR ?? vr));
+      next.match = (rn: Descendant, rp: Path) => {
+        const idx = getIndex(mr);
+        const k = nodeKeyOf(session, rn);
+        const hit =
+          idx.byNode.get(rn) ??
+          (k !== undefined ? idx.byKey.get(k) : undefined) ??
+          (rp.length ? idx.byPath.get(rp.join(',')) : undefined);
+        return hit ? matchFn(hit[0], hit[1]) : false;
       };
     }
     return next as RawOpts<T>;
   };
 
-  const readRecord = (col: RecordCollectionRef, id?: string) => {
-    const key = resolveCollectionKey(col);
-    if (!isSafeObjectKey(key)) return undefined;
-    const { records } = getProjDoc();
-    return id === undefined
-      ? getOwn(records, key)
-      : readRecordSafe(records, key, id);
+  const prevAdj = (vp: Path, rp: Path, r?: string) => {
+    const [vi, ri] = [vp.at(-1) ?? 0, rp.at(-1) ?? 0];
+    return vi > 0 && ri > 0 && tryMapPath(prevPath(vp), r)?.at(-1) === ri - 1;
   };
-
-  const canJoinAt = (viewPath: Path, root?: string): boolean => {
-    const viewIdx = viewPath.at(-1) ?? 0;
-    if (!viewPath.length || viewIdx <= 0) return false;
-    const vr = effViewRoot(root);
-    const rawPath = tryMapPathToRaw(viewPath, vr);
-    const rawIdx = rawPath?.at(-1) ?? 0;
-    return (
-      Boolean(rawPath && rawIdx > 0) &&
-      tryMapPathToRaw([...viewPath.slice(0, -1), viewIdx - 1], vr)?.at(-1) ===
-        rawIdx - 1
-    );
-  };
-
-  const mapJoinPathToRaw = (viewPath: Path, r?: string): RawPath | null => {
-    const rawPath = mapPathToRaw(viewPath, r);
-    const rawIdx = rawPath.at(-1) ?? 0;
-    if (rawIdx <= 0) return null;
-    const viewIdx = viewPath.at(-1) ?? 0;
-    if (
-      viewIdx <= 0 ||
-      tryMapPathToRaw([...viewPath.slice(0, -1), viewIdx - 1], r)?.at(-1) !==
-        rawIdx - 1
-    ) {
-      throw lensErr(
-        'Cannot join into a hidden sibling.',
-        'lens-hidden-block-write'
-      );
+  const mapJoinPath = (vp: Path, r?: string) => {
+    const rp = mapPath(vp, r);
+    if ((rp.at(-1) ?? 0) <= 0) return null;
+    if (!prevAdj(vp, rp, r)) {
+      fail('Cannot join into a hidden sibling.', 'lens-hidden-block-write');
     }
-    return rawPath;
+    return rp;
   };
-
-  const mapSplitTarget = (path: Path, position: number, r?: string) => {
-    const projNode = getNodeAt(getProjChildren(r), path);
-    if (isTextNode(projNode)) {
-      const pt = mapTextPoint(path, position, r, 0);
+  const mapSplit = (path: Path, pos: number, r?: string) => {
+    if (isTextNode(getNodeAt(projKids(r), path))) {
+      const pt = mapTextPt(path, pos, r, 0);
       return [pt.path, pt.offset] as const;
     }
-    const mapped = mapInsertPathToRaw([...path, position], r);
-    return [mapped.slice(0, -1), mapped.at(-1) ?? 0] as const;
+    const m = mapInsertPath([...path, pos], r);
+    return [m.slice(0, -1), m.at(-1) ?? 0] as const;
   };
-
-  const resolver: TxScopeResolver = {
-    assertSubtreeFullyVisible,
-    canJoinAt,
-    defaultRoot,
-    findRawPathForNode,
-    findViewEntry: (target, root, matchOrigin) => {
-      const hit = findEntry(target as NodeTarget, root, matchOrigin);
-      return hit
-        ? ([hit[0], hit[1], hit[2] === 'main' ? undefined : hit[2]] as const)
-        : undefined;
-    },
-    getViewChildren: getProjChildren,
-    getViewDoc: getProjDoc,
-    getViewSelection: () => getProjView().selection,
-    getViewStoredMarks: () => getProjView().storedMarks,
-    hasInsertProjection,
-    isProjected: true,
-    prepareInsertBlock: prepareBlock,
-    readViewRecord: readRecord,
-    resolveRoot,
-    toRawAt: mapAtToRaw,
-    toRawLeafPath: mapLeafOrNodePathToRaw,
-    toRawMovePaths: mapMovePathsToRaw,
-    toRawOpts: mapOpts,
-    toRawPath: (path, use, root) =>
-      use === 'insert'
-        ? mapInsertPathToRaw(path, root)
-        : mapPathToRaw(path, root),
-    toRawPoint: mapPt,
-    toRawSelection: mapSelectionToRaw,
-    toRawTextPoint: mapTextPoint,
-    txEditor,
+  const mapSpan = (p: Path, i: number, n: number, vr: string) => {
+    const rps = Array.from({ length: n }, (_, k) => mapPath([...p, i + k], vr));
+    return [rps[0].slice(0, -1), rps.map((x) => x.at(-1) ?? 0)] as const;
   };
-
-  const insertNodes = (
-    path: Path,
-    index: number,
-    list: readonly Descendant[],
-    root?: string
-  ) => {
-    const vr = effViewRoot(root);
-    const nodes =
-      !path.length && hasInsertProjection ? list.map(prepareBlock) : list;
-    const mapped = mapInsertPathToRaw([...path, index], vr);
-    rawTx.insertNodes(
-      mapped.slice(0, -1),
-      mapped.at(-1) ?? 0,
-      nodes,
-      resolveRoot(vr)
-    );
-  };
-
-  const mapArg0 = (p: Path, root: string | undefined, leaf = false) =>
-    Array.isArray(p)
-      ? leaf
-        ? mapLeafOrNodePathToRaw(p, root)
-        : mapPathToRaw(p, root)
-      : p;
-
-  const sameRoot = (raw: string | undefined, resolved: string | undefined) =>
-    resolved === undefined || resolved === 'main'
-      ? raw === undefined || raw === 'main'
-      : raw === resolved;
-
-  const removeDescIndices = (parent: Path, indices: number[], r?: string) => {
+  const removeDesc = (parent: Path, indices: number[], r?: string) => {
     const sorted = Array.from(new Set(indices)).sort((a, b) => b - a);
     for (const ri of sorted) rawTx.removeNodes(parent, ri, 1, r);
     return sorted;
   };
+  const mapArg0 = (p: Path, r: string | undefined, leaf = false) =>
+    Array.isArray(p) ? (leaf ? mapLeafPath(p, r) : mapPath(p, r)) : p;
 
-  const scopedTx: Transaction = {
-    get '~state'() {
-      return buildTxReadState(scopedTx);
+  const resolver: TxScopeResolver = {
+    assertSubtreeFullyVisible,
+    canJoinAt: (vp, r) => {
+      const vr = effRoot(r);
+      const rp = vp.length ? tryMapPath(vp, vr) : null;
+      return Boolean(rp && prevAdj(vp, rp, vr));
     },
-    children: (root?: string) => getProjChildren(root),
-    createRoot: (name, children) => rawTx.createRoot(name, children),
-    deleteRecord: (col, id) => rawTx.deleteRecord(col, id),
-    deleteRoot: (name) => rawTx.deleteRoot(name),
-    deleteText: (path: Path, offset: number, length: number, root?: string) => {
-      const pt = mapTextPoint(path, offset, root, length);
-      rawTx.deleteText(pt.path, pt.offset, length, resolveRoot(root));
+    defaultRoot,
+    findRawPathForNode: (node, r) => {
+      const hit = findEntry(node as NodeTarget, r, false);
+      return hit ? toRawHit(hit).path : undefined;
     },
-    emit: (effect, value) => rawTx.emit(effect, value),
-    getField: (field) => rawTx.getField(field),
+    findViewEntry: (t, r, m) => {
+      const hit = findEntry(t as NodeTarget, r, m);
+      return hit
+        ? ([hit[0], hit[1], hit[2] === 'main' ? undefined : hit[2]] as const)
+        : undefined;
+    },
+    getViewChildren: projKids,
+    getViewDoc: getProjDoc,
+    getViewSelection: () => getCache().view.selection,
+    getViewStoredMarks: () => getCache().view.storedMarks,
+    hasInsertProjection,
+    isProjected: true,
+    prepareInsertBlock: prepareBlock,
+    readViewRecord: (col, id) => readDocRecord(getProjDoc(), col, id),
+    resolveRoot: resRoot,
+    toRawAt: mapAt,
+    toRawLeafPath: mapLeafPath,
+    toRawMovePaths: mapMovePaths,
+    toRawOpts: mapOpts,
+    toRawPath: (p, u, r) =>
+      u === 'insert' ? mapInsertPath(p, r) : mapPath(p, r),
+    toRawPoint: mapPt,
+    toRawSelection: mapSelection,
+    toRawTextPoint: mapTextPt,
+    txEditor,
+  };
+
+  const overrides: OptRec = {
+    children: (r?: string) => projKids(r),
+    deleteText: (p: Path, off: number, len: number, r?: string) => {
+      const pt = mapTextPt(p, off, r, len);
+      rawTx.deleteText(pt.path, pt.offset, len, resRoot(r));
+    },
     getValue: getProjDoc,
-    history: rawTx.history,
-    insertNode: (path: Path, node: Descendant, r?: string) =>
-      rawTx.insertNode(mapArg0(path, r), node, resolveRoot(r)),
-    insertNodes,
+    insertNode: (p: Path, n: Descendant, r?: string) =>
+      rawTx.insertNode(mapArg0(p, r), n, resRoot(r)),
+    insertNodes: (
+      p: Path,
+      idx: number,
+      list: readonly Descendant[],
+      r?: string
+    ) => {
+      const vr = effRoot(r);
+      const m = mapInsertPath([...p, idx], vr);
+      const ns =
+        !p.length && hasInsertProjection ? list.map(prepareBlock) : list;
+      rawTx.insertNodes(m.slice(0, -1), m.at(-1) ?? 0, ns, resRoot(vr));
+    },
     insertText: (
       a: Path | string,
       b?: number | OptRec,
@@ -1133,217 +789,154 @@ export function wrapProjectedTransaction(
       r?: string
     ) => {
       if (isString(a)) {
-        (rawTx.insertText as (...x: unknown[]) => void)(
+        (rawTx.insertText as (...x: unknown[]) => void).call(
+          rawTx,
           a,
           mapOpts(isRec(b) ? b : undefined)
         );
         return;
       }
-      const pt = mapTextPoint(a, typeof b === 'number' ? b : 0, r, 0);
-      rawTx.insertText(pt.path, pt.offset, c as string, resolveRoot(r));
+      const pt = mapTextPt(a, typeof b === 'number' ? b : 0, r, 0);
+      rawTx.insertText(pt.path, pt.offset, c as string, resRoot(r));
     },
-    joinNodes: (path: Path, root?: string) => {
-      const vr = effViewRoot(root);
-      const rawPath = mapJoinPathToRaw(path, vr);
-      if (rawPath) rawTx.joinNodes(rawPath, resolveRoot(vr));
+    joinNodes: (p: Path, r?: string) => {
+      const vr = effRoot(r);
+      const rp = mapJoinPath(p, vr);
+      if (rp) rawTx.joinNodes(rp, resRoot(vr));
     },
-    key: (node) => rawTx.key(node),
     moveNode: (from: Path, to: Path, fr?: string, tr?: string) => {
-      const [rawFrom, rawTo] = mapMovePathsToRaw(from, to, fr, tr, true);
-      rawTx.moveNode(rawFrom, rawTo, resolveRoot(fr), resolveRoot(tr));
+      const [rf, rt] = mapMovePaths(from, to, fr, tr, true);
+      rawTx.moveNode(rf, rt, resRoot(fr), resRoot(tr));
     },
     pushStep: (step: Step) => {
-      const emit = (same: boolean, mapped: Step) => {
-        rawTx.pushStep(same ? step : mapped);
+      const stepRec = step as unknown as OptRec;
+      const emit = (patch: OptRec, withRoot = true) => {
+        const r = withRoot
+          ? resRoot('root' in step ? step.root : undefined)
+          : undefined;
+        const same =
+          (!withRoot || sameRoot(stepRec.root as string | undefined, r)) &&
+          Object.entries(patch).every(([k, v]) => {
+            if (k === 'fromRoot' || k === 'toRoot') {
+              return sameRoot(
+                stepRec[k] as string | undefined,
+                v as string | undefined
+              );
+            }
+            if (k === 'path' || k === 'from' || k === 'to') {
+              return pathEquals(v as Path, stepRec[k] as Path);
+            }
+            return v === stepRec[k];
+          });
+        rawTx.pushStep(
+          same ? step : { ...step, ...patch, ...(withRoot && optRoot(r)) }
+        );
       };
       if (step.kind === 'moveNode') {
-        const [frv, trv] = [
-          effViewRoot(step.fromRoot),
-          effViewRoot(step.toRoot),
-        ];
-        const [fr, tr] = [resolveRoot(frv), resolveRoot(trv)];
-        const [from, to] = mapMovePathsToRaw(
-          step.from,
-          step.to,
-          frv,
-          trv,
-          true
-        );
-        emit(
-          sameRoot(step.fromRoot, fr) &&
-            sameRoot(step.toRoot, tr) &&
-            pathEquals(from, step.from) &&
-            pathEquals(to, step.to),
-          {
-            ...step,
-            from,
-            ...(fr !== undefined && { fromRoot: fr }),
-            to,
-            ...(tr !== undefined && { toRoot: tr }),
-          }
-        );
-      } else if (step.kind === 'setSelection') {
-        const next = mapSelectionToRaw(step.next, false);
-        const prev = mapSelectionToRaw(step.prev, false);
-        emit(next === step.next && prev === step.prev, {
-          ...step,
-          next,
-          prev,
-        });
-      } else {
-        const vr =
-          'root' in step ? effViewRoot(step.root) : (defaultRoot ?? 'main');
-        const r = resolveRoot(vr);
-        const emitRoot = (same: boolean, patch: OptRec) => {
-          emit(sameRoot('root' in step ? step.root : undefined, r) && same, {
-            ...step,
-            ...patch,
-            ...optRoot(r),
-          });
-        };
-        if (step.kind === 'spliceText') {
-          const pt = mapTextPoint(
-            step.path,
-            step.offset,
-            vr,
-            step.removed.length
-          );
-          emitRoot(
-            pt.offset === step.offset && pathEquals(pt.path, step.path),
-            {
-              offset: pt.offset,
-              path: pt.path,
-            }
-          );
-        } else if (step.kind === 'spliceChildren') {
-          const ins =
-            !step.path.length && hasInsertProjection
-              ? step.insert.map(prepareBlock)
-              : step.insert;
-          if (!step.removed.length) {
-            const mapped = mapInsertPathToRaw([...step.path, step.index], vr);
-            const path = mapped.slice(0, -1);
-            const index = mapped.at(-1) ?? 0;
-            emitRoot(
-              index === step.index &&
-                ins === step.insert &&
-                pathEquals(path, step.path),
-              { index, insert: ins, path }
-            );
-          } else {
-            const rawChildrenPaths = step.removed.map((_, k) =>
-              mapPathToRaw([...step.path, step.index + k], vr)
-            );
-            const rawParent = rawChildrenPaths[0].slice(0, -1);
-            const rawIndices = rawChildrenPaths.map((p) => p.at(-1) ?? 0);
-            if (
-              rawIndices.every((ri, k) => k === 0 || ri === rawIndices[0] + k)
-            ) {
-              emitRoot(
-                rawIndices[0] === step.index &&
-                  ins === step.insert &&
-                  pathEquals(rawParent, step.path),
-                { index: rawIndices[0], insert: ins, path: rawParent }
-              );
-            } else {
-              const sorted = removeDescIndices(rawParent, rawIndices, r);
-              if (ins.length) {
-                rawTx.insertNodes(rawParent, sorted.at(-1) ?? 0, ins, r);
-              }
-            }
-          }
-        } else if (step.kind === 'splitNode') {
-          const [path, position] = mapSplitTarget(step.path, step.position, vr);
-          emitRoot(position === step.position && pathEquals(path, step.path), {
-            path,
-            position,
-          });
-        } else if (step.kind === 'joinNodes') {
-          const rawPath = mapJoinPathToRaw(step.path, vr);
-          if (!rawPath) return;
-          const prevView = [
-            ...step.path.slice(0, -1),
-            (step.path.at(-1) ?? 1) - 1,
-          ];
-          const prevRaw = [...rawPath.slice(0, -1), (rawPath.at(-1) ?? 1) - 1];
-          const prevRawNode = getNodeAt(getRawChildren(vr), prevRaw);
-          const prevProjNode = getNodeAt(getProjChildren(vr), prevView);
-          const position = isElementNode(prevRawNode)
-            ? isElementNode(prevProjNode) &&
-              step.position === prevProjNode.children.length
-              ? prevRawNode.children.length
-              : (mapInsertPathToRaw([...prevView, step.position], vr).at(-1) ??
-                step.position)
-            : isTextNode(prevRawNode)
-              ? liftOffsetToRaw(prevView, prevRaw, step.position, vr, 0)
-              : step.position;
-          emitRoot(
-            position === step.position && pathEquals(rawPath, step.path),
-            {
-              path: rawPath,
-              position,
-            }
-          );
-        } else if ('path' in step && Array.isArray(step.path)) {
-          const path =
-            step.kind === 'setLeafMarks'
-              ? mapLeafOrNodePathToRaw(step.path, vr)
-              : mapPathToRaw(step.path, vr);
-          emitRoot(pathEquals(path, step.path), { path });
-        } else {
-          rawTx.pushStep(step);
-        }
+        const [frv, trv] = [effRoot(step.fromRoot), effRoot(step.toRoot)];
+        const [fr, tr] = [resRoot(frv), resRoot(trv)];
+        const [from, to] = mapMovePaths(step.from, step.to, frv, trv, true);
+        const patch: OptRec = { from, to };
+        if (fr !== undefined) patch.fromRoot = fr;
+        if (tr !== undefined) patch.toRoot = tr;
+        emit(patch, false);
+        return;
       }
+      if (step.kind === 'setSelection') {
+        emit(
+          {
+            next: mapSelection(step.next, false),
+            prev: mapSelection(step.prev, false),
+          },
+          false
+        );
+        return;
+      }
+      const vr = 'root' in step ? effRoot(step.root) : (defaultRoot ?? 'main');
+      const r = resRoot(vr);
+      if (step.kind === 'spliceText') {
+        const pt = mapTextPt(step.path, step.offset, vr, step.removed.length);
+        emit({ offset: pt.offset, path: pt.path });
+      } else if (step.kind === 'spliceChildren') {
+        const ins =
+          !step.path.length && hasInsertProjection
+            ? step.insert.map(prepareBlock)
+            : step.insert;
+        if (!step.removed.length) {
+          const m = mapInsertPath([...step.path, step.index], vr);
+          emit({ index: m.at(-1) ?? 0, insert: ins, path: m.slice(0, -1) });
+        } else {
+          const [rParent, rIdxs] = mapSpan(
+            step.path,
+            step.index,
+            step.removed.length,
+            vr
+          );
+          if (rIdxs.every((ri, k) => k === 0 || ri === rIdxs[0] + k)) {
+            emit({ index: rIdxs[0], insert: ins, path: rParent });
+          } else {
+            const sorted = removeDesc(rParent, rIdxs, r);
+            if (ins.length) {
+              rawTx.insertNodes(rParent, sorted.at(-1) ?? 0, ins, r);
+            }
+          }
+        }
+      } else if (step.kind === 'splitNode') {
+        const [path, position] = mapSplit(step.path, step.position, vr);
+        emit({ path, position });
+      } else if (step.kind === 'joinNodes') {
+        const rp = mapJoinPath(step.path, vr);
+        if (!rp) return;
+        const [pv, pr] = [prevPath(step.path), prevPath(rp)];
+        const [prn, ppn] = [
+          getNodeAt(rawKids(vr), pr),
+          getNodeAt(projKids(vr), pv),
+        ];
+        let { position } = step;
+        if (isElementNode(prn)) {
+          position =
+            isElementNode(ppn) && step.position === ppn.children.length
+              ? prn.children.length
+              : (mapInsertPath([...pv, step.position], vr).at(-1) ??
+                step.position);
+        } else if (isTextNode(prn)) {
+          position = liftOffset(pv, pr, step.position, vr, 0);
+        }
+        emit({ path: rp, position });
+      } else if ('path' in step && Array.isArray(step.path)) {
+        const path =
+          step.kind === 'setLeafMarks'
+            ? mapLeafPath(step.path, vr)
+            : mapPath(step.path, vr);
+        emit({ path });
+      } else rawTx.pushStep(step);
     },
-    removeNodes: (path: Path, index: number, count: number, root?: string) => {
+    removeNodes: (p: Path, idx: number, count: number, r?: string) => {
       if (count <= 0) return;
-      const vr = effViewRoot(root);
-      const rawPaths = Array.from({ length: count }, (_, k) =>
-        mapPathToRaw([...path, index + k], vr)
-      );
-      removeDescIndices(
-        rawPaths[0].slice(0, -1),
-        rawPaths.map((p) => p.at(-1) ?? 0),
-        resolveRoot(vr)
-      );
+      const vr = effRoot(r);
+      const [parent, idxs] = mapSpan(p, idx, count, vr);
+      removeDesc(parent, idxs, resRoot(vr));
     },
-    run: null as unknown as Transaction['run'],
-    schema: rawTx.schema,
     selection: () =>
-      getProjView().selection as ReturnType<Transaction['selection']>,
-    setField: (field, value) => rawTx.setField(field, value),
-    setLeafMarks: (path, marks, r) =>
-      rawTx.setLeafMarks(mapArg0(path, r, true), marks, resolveRoot(r)),
-    setMeta: (patch) => rawTx.setMeta(patch),
-    setNodeProps: (path, props, r) =>
-      rawTx.setNodeProps(mapArg0(path, r), props, resolveRoot(r)),
-    setRecord: (col, id, val) => rawTx.setRecord(col, id, val),
-    setSelection: (sel: Selection | null) => {
-      rawTx.setSelection(mapSelectionToRaw(sel, false));
+      getCache().view.selection as ReturnType<Transaction['selection']>,
+    setLeafMarks: (p: Path, m: Readonly<OptRec>, r?: string) =>
+      rawTx.setLeafMarks(mapArg0(p, r, true), m, resRoot(r)),
+    setNodeProps: (p: Path, props: Readonly<OptRec>, r?: string) =>
+      rawTx.setNodeProps(mapArg0(p, r), props, resRoot(r)),
+    setSelection: (sel: Selection | null) =>
+      rawTx.setSelection(mapSelection(sel, false)),
+    splitLeaf: (p: Path, pos: number, r?: string) => {
+      const pt = mapTextPt(p, pos, r, 0);
+      rawTx.splitLeaf(pt.path, pt.offset, resRoot(r));
     },
-    setStoredMarks: (marks) => rawTx.setStoredMarks(marks),
-    splitLeaf: (path: Path, position: number, root?: string) => {
-      const pt = mapTextPoint(path, position, root, 0);
-      rawTx.splitLeaf(pt.path, pt.offset, resolveRoot(root));
+    splitNode: (p: Path, pos: number, props?: Readonly<OptRec>, r?: string) => {
+      const vr = effRoot(r);
+      const [rp, rPos] = mapSplit(p, pos, vr);
+      rawTx.splitNode(rp, rPos, props, resRoot(vr));
     },
-    splitNode: (
-      path: Path,
-      position: number,
-      props?: Readonly<OptRec>,
-      root?: string
-    ) => {
-      const vr = effViewRoot(root);
-      const [rawPath, rawPos] = mapSplitTarget(path, position, vr);
-      rawTx.splitNode(rawPath, rawPos, props, resolveRoot(vr));
-    },
-    steps: EMPTY_STEPS,
-    tags: rawTx.tags,
   };
-  Object.defineProperty(scopedTx, TX_DRAFT, { value: getTxDraft(rawTx) });
-  Object.defineProperty(scopedTx, 'run', {
-    configurable: true,
-    value: bindTxRun(rawTx, scopedTx),
+
+  return finalizeScopedTx(rawTx, overrides, resolver, {
+    steps: { configurable: true, enumerable: true, value: EMPTY_STEPS },
   });
-  attachTxScope(scopedTx, resolver);
-  return scopedTx;
 }

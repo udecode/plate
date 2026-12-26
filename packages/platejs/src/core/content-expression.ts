@@ -7,83 +7,71 @@ export interface ParsedContentRule {
   readonly max?: number;
   readonly min?: number;
 }
-
 export function parseContentExpression(content: string): ParsedContentRule {
-  const trimmed = content.trim();
+  const s = content.trim();
   const explicitTokens = new Set<string>();
   let allowBlocks = false;
   let allowInline = false;
   let allowText = false;
   let firstConcreteToken: string | null = null;
-  let min: number | undefined;
-  let max: number | undefined;
-
-  const rangeMatch = /\{\s*(\d+)\s*(?:,\s*(\d*)\s*)?\}\s*$/.exec(trimmed);
-  if (rangeMatch) {
-    min = Number(rangeMatch[1]);
-    if (rangeMatch[2] === undefined) {
-      max = min;
-    } else if (rangeMatch[2].length > 0) {
-      max = Number(rangeMatch[2]);
-    }
-  }
-
-  if (trimmed && trimmed !== 'none') {
-    for (const tok of trimmed
+  const m = /\{\s*(\d+)\s*(?:,\s*(\d*)\s*)?\}\s*$/.exec(s);
+  const min = m ? Number(m[1]) : undefined;
+  const max = m
+    ? m[2] === undefined
+      ? min
+      : m[2]
+        ? Number(m[2])
+        : undefined
+    : undefined;
+  if (s && s !== 'none') {
+    const clean = s
       .replaceAll(/[()|+?*]/g, ' ')
-      .replaceAll(/\{\s*\d+\s*(?:,\s*\d*\s*)?\}/g, ' ')
-      .split(/\s+/)) {
-      if (!tok) continue;
-      if (tok === 'text') allowText = true;
-      else if (tok === 'inline') {
+      .replaceAll(/\{\s*\d+\s*(?:,\s*\d*\s*)?\}/g, ' ');
+    for (const t of clean.split(/\s+/)) {
+      if (!t) continue;
+      if (t === 'text') allowText = true;
+      else if (t === 'inline') {
         allowInline = true;
         allowText = true;
-      } else if (tok === 'block') allowBlocks = true;
+      } else if (t === 'block') allowBlocks = true;
       else {
-        explicitTokens.add(tok);
-        firstConcreteToken ??= tok;
+        explicitTokens.add(t);
+        firstConcreteToken ??= t;
       }
     }
   }
-
   return {
     allowBlocks,
     allowInline,
     allowText,
     explicitTokens,
     firstConcreteToken,
-    ...(max !== undefined ? { max } : {}),
-    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined && { max }),
+    ...(min !== undefined && { min }),
   };
 }
-
 export const extractExcludedContentTypes = (spec: unknown): Set<string> => {
-  const excluded = new Set<string>();
-  const walk = (rule: unknown, negated: boolean): void => {
+  const out = new Set<string>();
+  const walk = (rule: unknown, neg: boolean): void => {
     if (!rule || typeof rule !== 'object') return;
     const r = rule as Record<string, unknown>;
     if (r.allowed !== undefined) {
-      walk(r.allowed, negated);
+      walk(r.allowed, neg);
       return;
     }
-    const { kind, rules, types } = r;
-    if (!negated) {
-      if (kind === 'not') walk(r.rule, true);
-      else if (kind === 'all' && Array.isArray(rules)) {
-        for (const sub of rules) walk(sub, false);
+    const { kind: k, rules, types } = r;
+    if (!neg) {
+      if (k === 'not') walk(r.rule, true);
+      else if (k === 'all' && Array.isArray(rules)) {
+        for (const s of rules) walk(s, false);
       }
-      return;
-    }
-    if (kind === 'type' && typeof r.type === 'string') excluded.add(r.type);
-    else if (
-      (kind === 'types' || kind === 'elements') &&
-      Array.isArray(types)
-    ) {
-      for (const t of types) if (typeof t === 'string') excluded.add(t);
-    } else if ((kind === 'any' || kind === 'all') && Array.isArray(rules)) {
-      for (const sub of rules) walk(sub, true);
+    } else if (k === 'type' && typeof r.type === 'string') out.add(r.type);
+    else if ((k === 'types' || k === 'elements') && Array.isArray(types)) {
+      for (const t of types) if (typeof t === 'string') out.add(t);
+    } else if ((k === 'any' || k === 'all') && Array.isArray(rules)) {
+      for (const s of rules) walk(s, true);
     }
   };
   walk(spec, false);
-  return excluded;
+  return out;
 };

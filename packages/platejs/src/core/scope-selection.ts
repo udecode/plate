@@ -4,6 +4,7 @@ import {
   getProjectedCoalescedLeaves,
   getProjectedMaskLayers,
   isSafeObjectKey,
+  type ProjectedMaskSegment,
 } from './clone';
 import { EMPTY_CHILDREN, unwrapProjectionOrigin } from './commit-pipeline';
 import { findEdgeTextPointIn, walkNodeEntries } from './node-query';
@@ -20,23 +21,23 @@ import {
   type Point,
   type ReadView,
   type Selection,
-  type TextNode,
 } from './types';
 
 export type KeySession = Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>;
 
-const clampOffset = (off: number, len: number): number =>
-  Math.max(0, Math.min(off, len));
-
-const rootBlocksOf = (
+const clamp = (off: number, len: number) => Math.max(0, Math.min(off, len));
+const rootBlocks = (
   doc: Pick<DocumentValue, 'children' | 'roots'>,
-  selRoot: string
-): readonly Descendant[] | null =>
-  selRoot === 'main'
+  r: string
+) =>
+  r === 'main'
     ? doc.children
-    : isSafeObjectKey(selRoot)
-      ? (readRootSafe(doc.roots, selRoot) ?? null)
+    : isSafeObjectKey(r)
+      ? (readRootSafe(doc.roots, r) ?? null)
       : null;
+
+export const nodeKeyOf = (s: KeySession | undefined, n: object) =>
+  s?.hasNodeKey(n) ? s.getNodeKey(n) : undefined;
 
 export const walkList = (
   list: readonly Descendant[],
@@ -49,64 +50,65 @@ export const walkList = (
     { match }
   );
 
-export const matchesOriginOrKey = (
-  node: Descendant,
-  target: Descendant,
-  origin: object,
-  key: NodeKey | undefined,
-  session?: KeySession
-): boolean =>
-  node === target ||
-  node === origin ||
-  unwrapProjectionOrigin(node) === origin ||
-  (key !== undefined &&
-    Boolean(session?.hasNodeKey(node)) &&
-    session?.getNodeKey(node) === key);
+const matchesOriginOrKey = (
+  n: Descendant,
+  t: Descendant,
+  o: object,
+  k: NodeKey | undefined,
+  s?: KeySession
+) =>
+  n === t ||
+  n === o ||
+  unwrapProjectionOrigin(n) === o ||
+  (k !== undefined && nodeKeyOf(s, n) === k);
 
-const applyMaskLayers = (
+export const makeNodeMatcher = (target: Descendant, s?: KeySession) => {
+  const o = unwrapProjectionOrigin(target);
+  const k = nodeKeyOf(s, target) ?? nodeKeyOf(s, o);
+  return (cand: Descendant) => matchesOriginOrKey(cand, target, o, k, s);
+};
+
+export function mapMaskLayers(
+  layers: ReadonlyArray<readonly ProjectedMaskSegment[]>,
   offset: number,
-  layers: ReadonlyArray<
-    ReadonlyArray<{
-      readonly projEnd: number;
-      readonly projStart: number;
-      readonly rawEnd: number;
-      readonly rawStart: number;
-    }>
-  >,
-  toRaw: boolean
-): number => {
-  let off = offset;
-  for (
-    let i = toRaw ? 0 : layers.length - 1;
-    toRaw ? i < layers.length : i >= 0;
-    i += toRaw ? 1 : -1
-  ) {
-    let delta = 0;
-    for (const seg of layers[i] ?? []) {
-      const [s, e, dst, dEnd] = toRaw
-        ? [seg.projStart, seg.projEnd, seg.rawStart, seg.rawEnd]
-        : [seg.rawStart, seg.rawEnd, seg.projStart, seg.projEnd];
-      if (off < s) break;
-      if (off < e) {
-        off = dst;
-        delta = 0;
-        break;
-      }
-      delta += dEnd - dst - (e - s);
-    }
-    off += delta;
+  toRaw: boolean,
+  opts?: {
+    readonly biasEnd?: boolean;
+    readonly del?: number;
+    readonly onMask?: () => never;
   }
-  return off;
-};
-
-const makeNodeMatcher = (target: Descendant, session?: KeySession) => {
-  const origin = unwrapProjectionOrigin(target);
-  const key = session?.hasNodeKey(target)
-    ? session.getNodeKey(target)
-    : undefined;
-  return (cand: Descendant) =>
-    matchesOriginOrKey(cand, target, origin, key, session);
-};
+): number {
+  let cur = offset;
+  const del = opts?.del ?? 0;
+  const onMask = opts?.onMask;
+  for (const segs of toRaw ? layers : [...layers].reverse()) {
+    let delta = 0;
+    let hit: number | undefined;
+    for (const s of segs) {
+      const [a, b, c, d] = toRaw
+        ? [s.projStart, s.projEnd, s.rawStart, s.rawEnd]
+        : [s.rawStart, s.rawEnd, s.projStart, s.projEnd];
+      const zero = a === b;
+      const blocked =
+        del > 0
+          ? zero
+            ? cur <= a && cur + del > a
+            : cur < b && cur + del > a
+          : !zero && cur > a && cur < b;
+      if (onMask && blocked) onMask();
+      if (!onMask) {
+        if (cur < a && !opts) break;
+        if (!zero && (opts ? cur > a && cur < b : cur < b)) {
+          hit = opts?.biasEnd ? d : c;
+          break;
+        }
+      }
+      if (cur >= b) delta += d - c - (b - a);
+    }
+    cur = hit ?? (opts ? Math.max(0, cur + delta) : cur + delta);
+  }
+  return cur;
+}
 
 export function findMatchingBlockIndex(
   target: Descendant | undefined,
@@ -132,90 +134,81 @@ export function projectSelectionForLens(
     const ids = col
       ? rawSel.ids.filter((id) => getOwn(col, id) !== undefined)
       : [];
-    return !ids.length
-      ? null
-      : ids.length === rawSel.ids.length
-        ? rawSel
-        : { ...rawSel, ids };
+    if (!ids.length) return null;
+    return ids.length === rawSel.ids.length ? rawSel : { ...rawSel, ids };
   }
-  const selRoot = rawSel.root ?? 'main';
-  const rawBlocks = rootBlocksOf(rawView, selRoot) ?? EMPTY_CHILDREN;
-  const projBlocks = rootBlocksOf(projDoc, selRoot);
-  if (!projBlocks) return null;
-
+  const sr = rawSel.root ?? 'main';
+  const rb = rootBlocks(rawView, sr) ?? EMPTY_CHILDREN;
+  const pb = rootBlocks(projDoc, sr);
+  if (!pb) return null;
   const mapPath = (path: Path): Path | null => {
     const depth = parent === undefined ? 0 : 1;
+    if (path.length <= depth) return null;
     if (
-      path.length <= depth ||
-      (parent !== undefined &&
-        (selRoot !== 'main' || path[0] !== parent || parent < 0))
+      parent !== undefined &&
+      (sr !== 'main' || path[0] !== parent || parent < 0)
     ) {
       return null;
     }
-    let rawList =
+    let rl =
       parent === undefined
-        ? rawBlocks
-        : isElementNode(rawBlocks[parent])
-          ? rawBlocks[parent].children
+        ? rb
+        : isElementNode(rb[parent])
+          ? rb[parent].children
           : EMPTY_CHILDREN;
-    let projList = projBlocks;
-    const mapped: number[] = [];
+    let pl = pb;
+    const out: number[] = [];
     for (let d = depth; d < path.length; d += 1) {
       const seg = path[d];
-      const rawNode = Number.isInteger(seg) ? rawList[seg] : undefined;
-      if (!rawNode) return null;
-      let pIdx = findMatchingBlockIndex(rawNode, projList, session);
-      if (pIdx < 0 && isTextNode(rawNode)) {
-        const matchRaw = makeNodeMatcher(rawNode, session);
-        pIdx = projList.findIndex(
+      const rn = Number.isInteger(seg) ? rl[seg] : undefined;
+      if (!rn) return null;
+      let idx = findMatchingBlockIndex(rn, pl, session);
+      if (idx < 0 && isTextNode(rn)) {
+        const m = makeNodeMatcher(rn, session);
+        idx = pl.findIndex(
           (c) =>
-            isTextNode(c) &&
-            Boolean(getProjectedCoalescedLeaves(c)?.some(matchRaw))
+            isTextNode(c) && Boolean(getProjectedCoalescedLeaves(c)?.some(m))
         );
-        if (pIdx < 0 && projList.length) {
-          pIdx = Math.min(seg, projList.length - 1);
-        }
+        if (idx < 0 && pl.length) idx = Math.min(seg, pl.length - 1);
       }
-      if (pIdx < 0) return null;
-      mapped.push(pIdx);
+      if (idx < 0) return null;
+      out.push(idx);
       if (d + 1 < path.length) {
-        const projNode = projList[pIdx];
-        if (!isElementNode(rawNode) || !isElementNode(projNode)) return null;
-        rawList = rawNode.children;
-        projList = projNode.children;
+        const pn = pl[idx];
+        if (!isElementNode(rn) || !isElementNode(pn)) return null;
+        rl = rn.children;
+        pl = pn.children;
       }
     }
-    return mapped;
+    return out;
   };
   const clampPt = (pt: Point, path: Path): Point => {
-    const cur = getNodeAt(projBlocks, path);
+    const cur = getNodeAt(pb, path);
     if (!isTextNode(cur)) return { ...pt, offset: cur ? pt.offset : 0, path };
     let off = pt.offset;
-    const srcs = getProjectedCoalescedLeaves(cur);
-    const masks = getProjectedMaskLayers(cur);
-    const rawLeaf =
-      srcs?.length || masks?.length ? getNodeAt(rawBlocks, pt.path) : null;
-    const parentMasks = isTextNode(rawLeaf)
-      ? getProjectedMaskLayers(rawLeaf)
-      : undefined;
-    if (parentMasks?.length) off = applyMaskLayers(off, parentMasks, true);
-    if (srcs?.length && isTextNode(rawLeaf)) {
-      const matchRaw = makeNodeMatcher(rawLeaf, session);
+    const [srcs, masks] = [
+      getProjectedCoalescedLeaves(cur),
+      getProjectedMaskLayers(cur),
+    ];
+    const rl = srcs?.length || masks?.length ? getNodeAt(rb, pt.path) : null;
+    const pm = isTextNode(rl) ? getProjectedMaskLayers(rl) : undefined;
+    if (pm?.length) off = mapMaskLayers(pm, off, true);
+    if (srcs?.length && isTextNode(rl)) {
+      const m = makeNodeMatcher(rl, session);
       let cum = 0;
       for (const s of srcs) {
-        if (matchRaw(s)) {
+        if (m(s)) {
           off += cum;
           break;
         }
         cum += s.text.length;
       }
     }
-    if (masks?.length) off = applyMaskLayers(off, masks, false);
-    return { ...pt, offset: clampOffset(off, cur.text.length), path };
+    if (masks?.length) off = mapMaskLayers(masks, off, false);
+    return { ...pt, offset: clamp(off, cur.text.length), path };
   };
   const mapRange = <T extends Range>(r: T): T | null => {
-    const a = mapPath(r.anchor.path);
-    const f = mapPath(r.focus.path);
+    const [a, f] = [mapPath(r.anchor.path), mapPath(r.focus.path)];
     return a && f
       ? { ...r, anchor: clampPt(r.anchor, a), focus: clampPt(r.focus, f) }
       : null;
@@ -237,59 +230,6 @@ export function projectSelectionForLens(
   return ranges.length ? { ...rawSel, ranges } : null;
 }
 
-/** Maps a raw canonical text point into a projected tree (accounting for coalesced leaves). */
-function mapRawPointToProjectedTree(
-  rawBlocks: readonly Descendant[] | null,
-  projBlocks: readonly Descendant[],
-  pt: Point
-): Point | null {
-  const rawLeaf = rawBlocks?.length ? getNodeAt(rawBlocks, pt.path) : null;
-  if (isTextNode(rawLeaf)) {
-    const rawOrigin = unwrapProjectionOrigin(rawLeaf);
-    const matches = (c: TextNode) =>
-      c === rawLeaf ||
-      c === rawOrigin ||
-      unwrapProjectionOrigin(c) === rawOrigin;
-    for (const [n, p] of walkList(projBlocks)) {
-      if (!isTextNode(n)) continue;
-      const sources = getProjectedCoalescedLeaves(n);
-      if (sources?.length) {
-        let cum = 0;
-        for (const src of sources) {
-          if (matches(src)) {
-            return {
-              ...pt,
-              offset: clampOffset(cum + pt.offset, n.text.length),
-              path: p,
-            };
-          }
-          cum += src.text.length;
-        }
-      } else if (matches(n)) {
-        return {
-          ...pt,
-          offset: clampOffset(pt.offset, n.text.length),
-          path: p,
-        };
-      }
-    }
-  }
-  if (!projBlocks.length) return null;
-  const direct = getNodeAt(projBlocks, pt.path);
-  if (isTextNode(direct)) {
-    return { ...pt, offset: clampOffset(pt.offset, direct.text.length) };
-  }
-  const edge = findEdgeTextPointIn(
-    (p) => getNodeAt(projBlocks, p),
-    () => projBlocks,
-    [clampOffset(pt.path[0] ?? 0, projBlocks.length - 1)],
-    true
-  );
-  return edge
-    ? { ...pt, offset: clampOffset(pt.offset, edge.offset), path: edge.path }
-    : null;
-}
-
 /** Clamps a text selection so its anchor and focus stay valid inside a projected document. */
 export function clampSelectionForDoc(
   sel: Selection | null,
@@ -297,11 +237,44 @@ export function clampSelectionForDoc(
   rawDoc?: DocumentValue
 ): Selection | null {
   if (!sel || sel.kind !== 'text') return sel;
-  const selRoot = sel.root ?? 'main';
-  const blocks = rootBlocksOf(doc, selRoot);
+  const sr = sel.root ?? 'main';
+  const blocks = rootBlocks(doc, sr);
   if (!blocks?.length) return null;
-  const rawBlocks = rawDoc ? rootBlocksOf(rawDoc, selRoot) : null;
-  const anchor = mapRawPointToProjectedTree(rawBlocks, blocks, sel.anchor);
-  const focus = mapRawPointToProjectedTree(rawBlocks, blocks, sel.focus);
+  const rb = rawDoc ? rootBlocks(rawDoc, sr) : null;
+  const mapPt = (pt: Point): Point | null => {
+    const rl = rb?.length ? getNodeAt(rb, pt.path) : null;
+    if (isTextNode(rl)) {
+      const m = makeNodeMatcher(rl);
+      for (const [n, p] of walkList(blocks)) {
+        if (!isTextNode(n)) continue;
+        const srcs = getProjectedCoalescedLeaves(n);
+        let cum = 0;
+        for (const src of srcs?.length ? srcs : [n]) {
+          if (m(src)) {
+            return {
+              ...pt,
+              offset: clamp(cum + pt.offset, n.text.length),
+              path: p,
+            };
+          }
+          cum += src.text.length;
+        }
+      }
+    }
+    const direct = getNodeAt(blocks, pt.path);
+    if (isTextNode(direct)) {
+      return { ...pt, offset: clamp(pt.offset, direct.text.length) };
+    }
+    const edge = findEdgeTextPointIn(
+      (p) => getNodeAt(blocks, p),
+      () => blocks,
+      [clamp(pt.path[0] ?? 0, blocks.length - 1)],
+      true
+    );
+    return edge
+      ? { ...pt, offset: clamp(pt.offset, edge.offset), path: edge.path }
+      : null;
+  };
+  const [anchor, focus] = [mapPt(sel.anchor), mapPt(sel.focus)];
   return anchor && focus ? { ...sel, anchor, focus } : null;
 }

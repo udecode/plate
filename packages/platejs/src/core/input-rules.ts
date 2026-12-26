@@ -1,6 +1,9 @@
 import { pathCompare, sameValue } from './clone';
-import type { EditorSurfaceRuntime } from './commit-pipeline';
-import { inputSteps, pendingInputCommits } from './commit-pipeline';
+import {
+  type EditorSurfaceRuntime,
+  inputSteps,
+  pendingInputCommits,
+} from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { facet } from './facet';
 import {
@@ -15,79 +18,72 @@ import { normalizeRoot } from './step-validate';
 import { getNodeAtDoc, invertStep } from './steps';
 import type { Range } from './tree';
 import { createTransactionHandle, type Transaction } from './tx';
-import {
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type Path,
-  type Point,
-  type Step,
-} from './types';
+import type * as T from './types';
+import { isElementNode, isTextNode } from './types';
 
 type Clipboard = {
+  readonly getData?: (t: string) => string;
   readonly types?: readonly string[];
-  readonly getData?: (type: string) => string;
 };
-type InputTarget = 'insertText' | 'insertData' | 'insertBreak';
-
+type InputTarget = 'insertBreak' | 'insertData' | 'insertText';
 export const hasInputRuleVeto = (
   editor: Editor,
   target: string | Readonly<Record<string, unknown>> | null | undefined
-): boolean =>
-  !!target &&
-  ((!isString(target) && Boolean(target.code || target.kbd)) ||
-    facet(editor, contributionFacet).some((item) => {
-      if (item.id !== 'input-rules.veto' || !isObj(item.value)) return false;
-      const v = item.value as {
+): boolean => {
+  if (!target) return false;
+  return (
+    (!isString(target) && Boolean(target.code || target.kbd)) ||
+    facet(editor, contributionFacet).some((it) => {
+      if (it.id !== 'input-rules.veto' || !isObj(it.value)) return false;
+      const v = it.value as {
         readonly element?: string;
         readonly mark?: string;
       };
       return Boolean(
         isString(target) ? v.element === target : v.mark && target[v.mark]
       );
-    }));
-
-function isVetoedInputAncestor(
+    })
+  );
+};
+function isVetoedAncestor(
   editor: Editor,
   doc: ReturnType<Transaction['getValue']>,
-  path: Path,
+  path: T.Path,
   root?: string,
   legacyCode = false
 ): boolean {
   const { schema } = editor.state;
-  for (let i = path.length - 1; i > 0; i--) {
+  for (let i = path.length - 1; i > 0; i -= 1) {
     const anc = getNodeAtDoc(doc, path.slice(0, i), root);
     if (!anc || !isElementNode(anc)) continue;
     const t = anc.type;
     if (
       schema.getElementSlicePolicy?.(t)?.plainText ||
-      (legacyCode && /^code_?(?:block|line)$/i.test(t)) ||
       hasInputRuleVeto(editor, t)
     ) {
       return true;
     }
+    if (legacyCode && /^code_?(?:block|line)$/i.test(t)) return true;
   }
   return false;
 }
-
 export function inputContext(
   editor: Editor,
   tx: Transaction,
   text: string,
   data?: Clipboard
 ) {
-  const selection = tx.selection();
-  const point =
-    selection?.kind === 'text' ? selection.focus : { path: [0, 0], offset: 0 };
-  const root = selection?.root ?? point.root;
+  const sel = tx.selection();
+  const point = sel?.kind === 'text' ? sel.focus : { offset: 0, path: [0, 0] };
+  const root = sel?.root ?? point.root;
   const doc = tx.getValue();
   const path = point.path.slice(0, -1);
   const parent = getNodeAtDoc(doc, path, root);
   const index = point.path.at(-1) ?? 0;
   const block = parent && isElementNode(parent) ? parent : undefined;
-  const leafAt = (position: number) => {
-    const child = block?.children[position];
-    return child && isTextNode(child) ? child : undefined;
+  const leafAt = (pos: number) => {
+    const ch = block?.children[pos];
+    return ch && isTextNode(ch) ? ch : undefined;
   };
   const node = leafAt(index);
   let cached: { range: Range; text: string } | undefined;
@@ -102,27 +98,24 @@ export function inputContext(
       first -= 1;
     }
     return (cached = {
+      range: { anchor: { offset: 0, path: [...path, first] }, focus: point },
       text: before,
-      range: { anchor: { path: [...path, first], offset: 0 }, focus: point },
     });
   };
   const isCollapsed =
-    !selection ||
-    (selection.kind === 'text' && sameValue(selection.anchor, selection.focus));
+    !sel || (sel.kind === 'text' && sameValue(sel.anchor, sel.focus));
   return {
     data,
     editor,
-    point,
-    selection,
-    text,
-    isCollapsed,
-    getBlockEntry: (): readonly [ElementNode, Path] | undefined =>
+    getBlockEntry: (): readonly [T.ElementNode, T.Path] | undefined =>
       block ? [block, path] : undefined,
     getBlockStartRange: () => start().range,
     getBlockStartText: () => start().text,
     getCharAfter: () => node?.text[point.offset],
     getCharBefore: () => node?.text[point.offset - 1],
-    pointAt: (offset: number): Point => {
+    isCollapsed,
+    point,
+    pointAt: (offset: number): T.Point => {
       let i = index;
       let pos = point.offset - start().text.length + offset;
       while (pos < 0 && i > 0) {
@@ -131,37 +124,35 @@ export function inputContext(
         if (!prev) break;
         pos += prev.text.length;
       }
-      return { ...point, path: [...path, i], offset: pos };
+      return { ...point, offset: pos, path: [...path, i] };
     },
+    selection: sel,
+    text,
     vetoed: (
       target?: InputTarget,
       marks?: Readonly<Record<string, unknown>> | null
     ) =>
-      isVetoedInputAncestor(editor, doc, point.path, root) ||
+      isVetoedAncestor(editor, doc, point.path, root) ||
       (target !== 'insertData' &&
         isCollapsed &&
         hasInputRuleVeto(editor, marks ?? node)),
   };
 }
-
-const ACTIVE_INPUT_RULE_EDITORS =
+const ACTIVE =
   /*#__PURE__*/
   new WeakSet<object>();
-
 function runKitInputRules(
   editor: Editor,
   trigger: 'insert' | 'paste',
-  point: Point,
+  point: T.Point,
   root?: string,
   overrideText?: string,
   tx?: Transaction
 ): boolean {
   const rules = facet(editor, inputRuleFacet);
-  if (!rules.length || ACTIVE_INPUT_RULE_EDITORS.has(editor)) return false;
+  if (!rules.length || ACTIVE.has(editor)) return false;
   const doc = tx ? tx.getValue() : valueGet(editor);
-  if (isVetoedInputAncestor(editor, doc, point.path, root, true)) {
-    return false;
-  }
+  if (isVetoedAncestor(editor, doc, point.path, root, true)) return false;
   const isPaste = trigger === 'paste';
   let textToMatch: string;
   if (isPaste) {
@@ -174,51 +165,94 @@ function runKitInputRules(
     }
     textToMatch = leaf.text.slice(0, point.offset);
   }
-  ACTIVE_INPUT_RULE_EDITORS.add(editor);
+  ACTIVE.add(editor);
   try {
-    let inlineContext: ReturnType<typeof inputContext> | undefined;
-    for (const rule of rules) {
-      if (!rule || !(rule.match instanceof RegExp) || !isFunction(rule.run)) {
-        continue;
-      }
-      const on = (rule as { readonly on?: string }).on ?? 'insert';
-      if (isPaste ? on !== 'paste' : on !== 'insert' && on !== 'type') {
-        continue;
-      }
+    let inlineCtx: ReturnType<typeof inputContext> | undefined;
+    for (const r of rules) {
+      if (!r || !(r.match instanceof RegExp) || !isFunction(r.run)) continue;
+      const on = (r as { readonly on?: string }).on ?? 'insert';
+      if (isPaste ? on !== 'paste' : on !== 'insert' && on !== 'type') continue;
       const ctx =
-        tx && rule.inline
-          ? (inlineContext ??= inputContext(editor, tx, ''))
+        tx && r.inline
+          ? (inlineCtx ??= inputContext(editor, tx, ''))
           : undefined;
-      const match = (ctx?.getBlockStartText() ?? textToMatch).match(rule.match);
-      if (match) {
-        const n = tx?.steps.length;
-        if (
-          rule.run(editor, match, root ? { ...point, root } : point, ctx) ||
-          (tx && tx.steps.length !== n)
-        ) {
-          return true;
-        }
+      const m = (ctx?.getBlockStartText() ?? textToMatch).match(r.match);
+      if (!m) continue;
+      const n = tx?.steps.length;
+      const pt = root ? { ...point, root } : point;
+      if (r.run(editor, m, pt, ctx) || (tx && tx.steps.length !== n)) {
+        return true;
       }
     }
     return false;
   } finally {
-    ACTIVE_INPUT_RULE_EDITORS.delete(editor);
+    ACTIVE.delete(editor);
   }
 }
-
-function syncOnly(
-  value: unknown,
-  message: string,
-  report: (error: unknown) => void
-) {
-  if (isObj(value) && isFunction(value.then)) {
+function syncOnly(v: unknown, msg: string, report: (err: unknown) => void) {
+  if (isObj(v) && isFunction(v.then)) {
     void Promise.resolve()
-      .then(() => value)
+      .then(() => v)
       .catch(report);
-    throw new Error(message);
+    throw new Error(msg);
   }
 }
-
+const matchesTrigger = (tr: PluginInputRule['trigger'], text: string) =>
+  !tr ||
+  (tr instanceof RegExp
+    ? tr.test(text)
+    : isString(tr)
+      ? tr === text
+      : tr.includes(text));
+function runTakingRule(
+  editor: Editor,
+  tx: Transaction,
+  ctx0: ReturnType<typeof inputContext>,
+  marks: Readonly<Record<string, unknown>>,
+  rule: PluginInputRule,
+  match: unknown,
+  proceed: (replacement?: unknown) => void
+) {
+  const draft = createTransactionHandle({
+    beforeSel: ctx0.selection,
+    beforeStoredMarks: marks,
+    beforeValue: tx.getValue(),
+    editor,
+    onReplaceNode: () => {},
+    plugins: editor.state.plugins,
+    schema: editor.state.schema,
+  });
+  let declined = false;
+  let continued = false;
+  let input: unknown;
+  try {
+    rule.apply?.(
+      {
+        ...ctx0,
+        decline: () => {
+          declined = true;
+        },
+        next: (v?: unknown) => {
+          continued = true;
+          input = v;
+        },
+        plugin: rule.plugin,
+        tx: draft.txHandle,
+      },
+      match
+    );
+    if (!declined) {
+      for (const s of draft.recordedSteps) tx.pushStep(s);
+      if (draft.curStoredMarks !== marks) {
+        tx.setStoredMarks(draft.curStoredMarks);
+      }
+    }
+  } finally {
+    draft.sealed = true;
+  }
+  if (declined) proceed();
+  else if (continued) proceed(input);
+}
 function dispatchInput(
   rt: EditorSurfaceRuntime,
   tx: Transaction,
@@ -235,56 +269,41 @@ function dispatchInput(
     proceed();
     return;
   }
-  const context = inputContext(editor, tx, text, data);
+  const ctx0 = inputContext(editor, tx, text, data);
   const marks = marksGet(editor);
-  const caretRoot = normalizeRoot(
-    context.selection?.root ?? context.point.root
-  );
-  const explicitAtRoot =
-    at !== undefined && isObj(at) && isString((at as { root?: unknown }).root)
+  const caretRoot = normalizeRoot(ctx0.selection?.root ?? ctx0.point.root);
+  const atRoot =
+    isObj(at) && isString((at as { root?: unknown }).root)
       ? (at as { root: string }).root
       : undefined;
-  const effTargetRoot = normalizeRoot(explicitAtRoot ?? targetRoot);
-  const rootMismatch =
+  const badRoot =
     (at !== undefined || targetRoot !== undefined) &&
-    effTargetRoot !== caretRoot;
-  if (
-    rootMismatch ||
-    (at !== undefined &&
-      (context.selection?.kind !== 'text' ||
-        !isObj(at) ||
-        !Array.isArray(at.path) ||
-        pathCompare(at.path, context.point.path) !== 0 ||
-        at.offset !== context.point.offset)) ||
-    context.vetoed(target, marks)
-  ) {
+    normalizeRoot(atRoot ?? targetRoot) !== caretRoot;
+  const badAt =
+    at !== undefined &&
+    (ctx0.selection?.kind !== 'text' ||
+      !isObj(at) ||
+      !Array.isArray(at.path) ||
+      pathCompare(at.path, ctx0.point.path) !== 0 ||
+      at.offset !== ctx0.point.offset);
+  if (badRoot || badAt || ctx0.vetoed(target, marks)) {
     proceed();
     return;
   }
   const report = (pluginName?: string) => (cause: unknown) =>
     rt.getSession().getActiveHost()?.reportError?.({ cause, pluginName });
-  let follow: { rule: PluginInputRule; match: unknown } | undefined;
-  let taking: { rule: PluginInputRule; match: unknown } | undefined;
+  let follow: { match: unknown; rule: PluginInputRule } | undefined;
+  let taking: { match: unknown; rule: PluginInputRule } | undefined;
   for (const rule of rules) {
     if (rule.target !== target || (rule.followUp ? follow : taking)) continue;
-    const { trigger } = rule;
-    if (
-      trigger &&
-      !(trigger instanceof RegExp
-        ? trigger.test(text)
-        : isString(trigger)
-          ? trigger === text
-          : trigger.includes(text))
-    ) {
-      continue;
-    }
+    if (!matchesTrigger(rule.trigger, text)) continue;
     if (
       rule.mimeTypes &&
       !rule.mimeTypes.some((m) => data?.types?.includes(m))
     ) {
       continue;
     }
-    const ctx = { ...context, plugin: rule.plugin };
+    const ctx = { ...ctx0, plugin: rule.plugin };
     if (rule.enabled && !rule.enabled(ctx)) continue;
     const match = rule.resolve ? rule.resolve(ctx) : true;
     if (rule.followUp) {
@@ -295,73 +314,46 @@ function dispatchInput(
       );
     }
     if (match == null || match === false) continue;
-    if (rule.followUp) follow = { rule, match };
-    else if (rule.apply) taking = { rule, match };
+    if (rule.followUp) follow = { match, rule };
+    else if (rule.apply) taking = { match, rule };
   }
   const steps = inputSteps.get(rt.getSession()) ?? (() => tx.steps);
   const start = steps().length;
   if (taking) {
-    const { rule, match } = taking;
-    const draft = createTransactionHandle({
-      beforeSel: context.selection,
-      beforeStoredMarks: marks,
-      beforeValue: tx.getValue(),
+    runTakingRule(
       editor,
-      onReplaceNode: () => {},
-      plugins: editor.state.plugins,
-      schema: editor.state.schema,
-    });
-    let declined = false;
-    let continued = false;
-    let input: unknown;
-    try {
-      rule.apply?.(
-        {
-          ...context,
-          plugin: rule.plugin,
-          tx: draft.txHandle,
-          decline: () => {
-            declined = true;
-          },
-          next: (value?: unknown) => {
-            continued = true;
-            input = value;
-          },
-        },
-        match
-      );
-      if (!declined) {
-        for (const step of draft.recordedSteps) tx.pushStep(step);
-        if (draft.curStoredMarks !== marks) {
-          tx.setStoredMarks(draft.curStoredMarks);
-        }
-      }
-    } finally {
-      draft.sealed = true;
-    }
-    if (declined) proceed();
-    else if (continued) proceed(input);
+      tx,
+      ctx0,
+      marks ?? {},
+      taking.rule,
+      taking.match,
+      proceed
+    );
   } else proceed();
   if (!follow) return;
-  const { rule, match } = follow;
-  const root = rt.scopedRoot ?? context.selection?.root;
+  const { match, rule } = follow;
+  const root = rt.scopedRoot ?? ctx0.selection?.root;
   const change = steps()
     .slice(start)
     .find((s) => s.kind !== 'setSelection' && 'path' in s && s.root === root);
   if (!change) return;
   pendingInputCommits.set(change, (commit) => {
-    const histOpts = editor.state.plugins.pluginOptions.get('history') as
+    const hist = editor.state.plugins.pluginOptions.get('history') as
       | { readonly enabled?: boolean }
       | undefined;
     if (
       rt.isWriteBlocked() ||
       rt.isDestroyed() ||
       !rt.getHistoryPort() ||
-      histOpts?.enabled === false ||
+      hist?.enabled === false
+    ) {
+      return;
+    }
+    if (sameValue(commit.before, commit.after)) return;
+    if (
       commit.tags.some((t) =>
         /^(?:collaboration|replace-range|skip-collab|history-skip)$/.test(t)
-      ) ||
-      sameValue(commit.before, commit.after)
+      )
     ) {
       return;
     }
@@ -381,10 +373,9 @@ function dispatchInput(
     }
   });
 }
-
 const revert =
   /*#__PURE__*/
-  new WeakMap<Editor, { steps: readonly Step[]; version: number }>();
+  new WeakMap<Editor, { steps: readonly T.Step[]; version: number }>();
 function armRevert(rt: EditorSurfaceRuntime, tx: Transaction, start: number) {
   const steps = tx.steps.slice(start);
   if (steps.length) {
@@ -392,10 +383,9 @@ function armRevert(rt: EditorSurfaceRuntime, tx: Transaction, start: number) {
   }
 }
 function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
-  const editor = rt.getEditor();
-  const saved = revert.get(editor);
+  const saved = revert.get(rt.getEditor());
   if (!saved) return false;
-  revert.delete(editor);
+  revert.delete(rt.getEditor());
   if (saved.version !== rt.getSession().version || tx.steps.length) {
     return false;
   }
@@ -406,13 +396,10 @@ function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
   ) {
     return false;
   }
-  for (let i = saved.steps.length - 1; i >= 0; i--) {
+  for (let i = saved.steps.length - 1; i >= 0; i -= 1) {
     tx.pushStep(invertStep(saved.steps[i]));
   }
   return true;
 }
-
-export const isInputRuleActive = (editor: Editor) =>
-  ACTIVE_INPUT_RULE_EDITORS.has(editor);
-
+export const isInputRuleActive = (editor: Editor) => ACTIVE.has(editor);
 export { armRevert, dispatchInput, revertInput, runKitInputRules };

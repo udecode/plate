@@ -1,327 +1,293 @@
-import { cloneValue, pathCompare, pathStartsWith } from './clone';
-import { asObject, isObj, isString, nonEmptyString } from './plugin-utils';
+import {
+  cloneValue,
+  pathCompare as cmpP,
+  pathStartsWith as startsP,
+} from './clone';
+import * as U from './plugin-utils';
 import type { CompiledSchema } from './schema';
+import { nodeText } from './tree';
 import { findInListDir, isRangeLike } from './tx-delete';
 import { optRoot } from './tx-utils';
 import {
   type Descendant,
   type ElementNode,
-  isElementNode,
-  isTextNode,
+  isElementNode as isEl,
+  isTextNode as isTxt,
   type Path,
   type Point,
   type TextNode,
 } from './types';
 
-export const collectNodeText = (node: Descendant | null | undefined): string =>
-  !node
-    ? ''
-    : isElementNode(node)
-      ? node.children.map(collectNodeText).join('')
-      : node.text;
+type N = Descendant;
+type E = ElementNode;
+type Txt = TextNode;
+type P = Path;
+type Pt = Point;
+type GetNode = (p: P, r?: string) => N | null;
+type Bounds = readonly [P, P] | null;
+const { isArray } = Array;
 
-export function queryBounds(at: unknown): readonly [Path, Path] | null {
+export const collectNodeText = (n: N | null | undefined): string =>
+  n ? nodeText(n) : '';
+
+export function queryBounds(at: unknown): Bounds {
   if (isRangeLike(at)) {
-    const a = at.anchor.path;
-    const b = at.focus.path;
-    return pathCompare(a, b) <= 0 ? [a, b] : [b, a];
+    const { path: a } = at.anchor;
+    const { path: b } = at.focus;
+    return cmpP(a, b) <= 0 ? [a, b] : [b, a];
   }
-  return isObj(at) && 'path' in at && Array.isArray(at.path)
-    ? [at.path, at.path]
-    : null;
+  return U.isObj(at) && isArray(at.path) ? [at.path, at.path] : null;
 }
 
-export const intersectsRange = (
-  path: Path,
-  bounds: readonly [Path, Path] | null
-): boolean =>
-  !bounds ||
-  pathStartsWith(bounds[0], path) ||
-  (pathCompare(bounds[0], path) <= 0 && pathCompare(path, bounds[1]) <= 0);
+export const intersectsRange = (p: P, b: Bounds): boolean =>
+  !b || startsP(b[0], p) || (cmpP(b[0], p) <= 0 && cmpP(p, b[1]) <= 0);
 
 export function extractFilterNodeTypes(
-  typeSpec: unknown
+  spec: unknown
 ): ReadonlySet<string> | null {
-  if (typeSpec == null) return null;
+  if (spec == null) return null;
   const out = new Set<string>();
-  for (const item of Array.isArray(typeSpec) ? typeSpec : [typeSpec]) {
-    if (isString(item)) out.add(item);
-    else if (isObj(item)) {
-      const rec = item;
-      const h = asObject(rec.handle) ?? asObject(rec.base);
-      const s = asObject(h?.spec) ?? asObject(rec.spec);
-      const resolved =
-        nonEmptyString(
-          (asObject(rec.schema) ?? asObject(h?.schema) ?? asObject(s?.schema))
-            ?.type
-        ) ??
-        nonEmptyString(
-          (asObject(rec.node) ?? asObject(h?.node) ?? asObject(s?.node))?.type
-        ) ??
-        nonEmptyString(h?.key) ??
-        nonEmptyString(rec.key) ??
-        nonEmptyString(h?.name) ??
-        nonEmptyString(rec.name);
-      if (resolved) out.add(resolved);
+  for (const x of isArray(spec) ? spec : [spec]) {
+    if (U.isString(x)) out.add(x);
+    else if (U.isObj(x)) {
+      const h = U.asObject(x.handle) ?? U.asObject(x.base);
+      const s = U.asObject(h?.spec) ?? U.asObject(x.spec);
+      const bag = (k: 'node' | 'schema') =>
+        (U.asObject(x[k]) ?? U.asObject(h?.[k]) ?? U.asObject(s?.[k]))?.type;
+      const t =
+        U.nonEmptyString(bag('schema')) ??
+        U.nonEmptyString(bag('node')) ??
+        U.nonEmptyString(h?.key ?? x.key ?? h?.name ?? x.name);
+      if (t) out.add(t);
     }
   }
   return out;
 }
 
 export function findAncestor(
-  getNode: (path: Path, root?: string) => Descendant | null,
-  path: Path,
+  get: GetNode,
+  path: P,
   root: string | undefined,
   types: ReadonlySet<string> | null,
-  match?: (node: ElementNode, path: Path) => boolean,
+  match?: (n: E, p: P) => boolean,
   start = path.length - 1,
   min = 1
 ) {
-  for (let len = start; len >= min; len--) {
+  for (let len = start; len >= min; len -= 1) {
     const at = path.slice(0, len);
-    const node = getNode(at, root);
-    if (
-      isElementNode(node) &&
-      (!types || types.has(node.type)) &&
-      (!match || match(node, at))
-    ) {
-      return [node, at] as const;
+    const n = get(at, root);
+    if (isEl(n) && (!types || types.has(n.type)) && (!match || match(n, at))) {
+      return [n, at] as const;
     }
   }
   return undefined;
 }
 
 export const enclosingBlockPath = (
-  getNode: (path: Path, root?: string) => Descendant | null,
-  schema: CompiledSchema,
-  leafPath: Path,
-  root?: string
-): Path =>
+  get: GetNode,
+  s: CompiledSchema,
+  leaf: P,
+  r?: string
+): P =>
   findAncestor(
-    getNode,
-    leafPath,
-    root,
+    get,
+    leaf,
+    r,
     null,
-    (n) => !schema.isInline(n.type),
-    leafPath.length - 1,
+    (n) => !s.isInline(n.type),
+    leaf.length - 1,
     2
-  )?.[1] ?? leafPath.slice(0, 1);
+  )?.[1] ?? leaf.slice(0, 1);
 
 export const isEmptyNode = (
-  node: Descendant | null | undefined,
-  isVoid: (node: ElementNode) => boolean
+  n: N | null | undefined,
+  isVoid: (n: E) => boolean
 ): boolean =>
-  isTextNode(node)
-    ? !node.text
-    : isElementNode(node) &&
-      !isVoid(node) &&
-      node.children.every((c) => isEmptyNode(c, isVoid));
+  isTxt(n)
+    ? !n.text
+    : isEl(n) && !isVoid(n) && n.children.every((c) => isEmptyNode(c, isVoid));
 
 export function findEdgeTextPointIn(
-  getNode: (path: Path, root?: string) => Descendant | null,
-  getRootChildren: (root?: string) => readonly Descendant[],
-  targetPath: Path,
-  isLast: boolean,
+  get: GetNode,
+  getRoot: (r?: string) => readonly N[],
+  target: P,
+  last: boolean,
   root?: string,
-  skipVoid?: (node: ElementNode) => boolean,
-  pointRoot: string | null | undefined = root
-): Point | null {
-  const walkList = (list: readonly Descendant[], pre: Path): Point | null =>
-    findInListDir(list, isLast, (node, i) => walkNode(node, [...pre, i]));
-  const walkNode = (node: Descendant, path: Path): Point | null =>
-    isTextNode(node)
+  skipVoid?: (n: E) => boolean,
+  ptRoot: string | null | undefined = root
+): Pt | null {
+  const walkList = (list: readonly N[], pre: P): Pt | null =>
+    findInListDir(list, last, (n, i) => walk(n, [...pre, i]));
+  const walk = (n: N, path: P): Pt | null =>
+    isTxt(n)
       ? {
-          offset: isLast ? node.text.length : 0,
+          offset: last ? n.text.length : 0,
           path,
-          ...optRoot(pointRoot ?? undefined),
+          ...optRoot(ptRoot ?? undefined),
         }
-      : skipVoid?.(node)
+      : skipVoid?.(n)
         ? null
-        : walkList(node.children, path);
-  if (!targetPath.length) return walkList(getRootChildren(root), []);
-  const target = getNode(targetPath, root);
-  return target ? walkNode(target, targetPath) : null;
+        : walkList(n.children, path);
+  if (!target.length) return walkList(getRoot(root), []);
+  const node = get(target, root);
+  return node ? walk(node, target) : null;
 }
 
+type WalkOpts = {
+  readonly bounds?: Bounds;
+  readonly match?: (n: N, p: P) => boolean;
+  readonly onVisit?: (chk: boolean) => void;
+  readonly scopePath?: P | null;
+  readonly types?: ReadonlySet<string> | null;
+};
+
 export function* walkNodeEntries(
-  getNodeAtPath: (path: Path) => Descendant | null,
-  blockCount: number,
-  getBlockAt: (index: number) => Descendant | undefined,
-  opts?: {
-    readonly bounds?: readonly [Path, Path] | null;
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly onVisit?: (checkRange: boolean) => void;
-    readonly scopePath?: Path | null;
-    readonly types?: ReadonlySet<string> | null;
-  }
-): IterableIterator<readonly [Descendant, Path]> {
+  getAt: (p: P) => N | null,
+  count: number,
+  getBlock: (i: number) => N | undefined,
+  o?: WalkOpts
+): IterableIterator<readonly [N, P]> {
   const {
     bounds = null,
     match,
     onVisit,
     scopePath = null,
     types = null,
-  } = opts ?? {};
-  function* visit(
-    item: Descendant,
-    p: Path,
-    checkRange: boolean
-  ): IterableIterator<readonly [Descendant, Path]> {
-    onVisit?.(checkRange);
+  } = o ?? {};
+  function* visit(n: N, p: P, chk: boolean): IterableIterator<readonly [N, P]> {
+    onVisit?.(chk);
     if (
-      checkRange &&
+      chk &&
       bounds &&
       !intersectsRange(p, bounds) &&
-      !pathStartsWith(p, bounds[1])
+      !startsP(p, bounds[1])
     ) {
       return;
     }
-    if (
-      (!types || (isElementNode(item) && types.has(item.type))) &&
-      (!match || match(item, p))
-    ) {
-      yield [item, p] as const;
+    if ((!types || (isEl(n) && types.has(n.type))) && (!match || match(n, p))) {
+      yield [n, p] as const;
     }
     if (
-      isElementNode(item) &&
+      isEl(n) &&
       !(
-        checkRange &&
+        chk &&
         bounds &&
         p.length >= bounds[1].length &&
-        pathCompare(p, bounds[1]) >= 0
+        cmpP(p, bounds[1]) >= 0
       )
     ) {
-      for (let i = 0; i < item.children.length; i += 1) {
-        yield* visit(item.children[i], [...p, i], checkRange);
+      for (let i = 0; i < n.children.length; i += 1) {
+        yield* visit(n.children[i], [...p, i], chk);
       }
     }
   }
   if (scopePath?.length) {
-    const target = getNodeAtPath(scopePath);
-    if (target) yield* visit(target, [...scopePath], false);
+    const t = getAt(scopePath);
+    if (t) yield* visit(t, [...scopePath], false);
     return;
   }
   const from = bounds?.[0].length ? Math.max(0, bounds[0][0]) : 0;
-  const to = bounds?.[1].length
-    ? Math.min(blockCount - 1, bounds[1][0])
-    : blockCount - 1;
+  const to = bounds?.[1].length ? Math.min(count - 1, bounds[1][0]) : count - 1;
   for (let i = from; i <= to; i += 1) {
-    const blk = getBlockAt(i);
-    if (blk) yield* visit(blk, [i], Boolean(bounds));
+    const b = getBlock(i);
+    if (b) yield* visit(b, [i], Boolean(bounds));
   }
 }
 
+type StepOpts = {
+  readonly advanceAcrossLeaves: boolean;
+  readonly clampAtBoundary?: boolean;
+  readonly enclosingBlock: (p: P) => P;
+  readonly findNextLeaf: (p: P) => readonly [Txt, P, boolean] | null;
+  readonly getNode: (p: P) => N | null;
+  readonly stepOffset: (t: string, off: number) => number;
+};
+
 export function stepTextPoint(
-  origin: Point,
-  distance: number,
-  reverse: boolean,
-  opts: {
-    readonly advanceAcrossLeaves: boolean;
-    readonly clampAtBoundary?: boolean;
-    readonly enclosingBlock: (path: Path) => Path;
-    readonly findNextLeaf: (
-      path: Path
-    ) => readonly [TextNode, Path, boolean] | null;
-    readonly getNode: (path: Path) => Descendant | null;
-    readonly stepOffset: (text: string, offset: number) => number;
-  }
-): Point | null {
-  let cur: Point = { offset: origin.offset, path: origin.path };
-  for (let s = 0; s < distance; s += 1) {
-    const leaf = opts.getNode(cur.path);
-    if (!isTextNode(leaf)) return opts.clampAtBoundary ? cur : null;
-    if (reverse ? cur.offset > 0 : cur.offset < leaf.text.length) {
-      cur = { offset: opts.stepOffset(leaf.text, cur.offset), path: cur.path };
+  origin: Pt,
+  dist: number,
+  rev: boolean,
+  o: StepOpts
+): Pt | null {
+  let cur: Pt = { offset: origin.offset, path: origin.path };
+  for (let s = 0; s < dist; s += 1) {
+    const leaf = o.getNode(cur.path);
+    if (!isTxt(leaf)) return o.clampAtBoundary ? cur : null;
+    if (rev ? cur.offset > 0 : cur.offset < leaf.text.length) {
+      cur = { offset: o.stepOffset(leaf.text, cur.offset), path: cur.path };
       continue;
     }
-    const adj = opts.findNextLeaf(cur.path);
-    if (!adj) return opts.clampAtBoundary ? cur : null;
-    const [adjLeaf, adjPath, crossed] = adj;
-    const edge = reverse ? adjLeaf.text.length : 0;
-    const sameBlock =
-      opts.advanceAcrossLeaves &&
+    const adj = o.findNextLeaf(cur.path);
+    if (!adj) return o.clampAtBoundary ? cur : null;
+    const [aLeaf, aPath, crossed] = adj;
+    const edge = rev ? aLeaf.text.length : 0;
+    const same =
+      o.advanceAcrossLeaves &&
       !crossed &&
-      adjLeaf.text.length > 0 &&
-      pathCompare(
-        opts.enclosingBlock(cur.path),
-        opts.enclosingBlock(adjPath)
-      ) === 0;
-    cur = {
-      offset: sameBlock ? opts.stepOffset(adjLeaf.text, edge) : edge,
-      path: adjPath,
-    };
+      aLeaf.text.length > 0 &&
+      !cmpP(o.enclosingBlock(cur.path), o.enclosingBlock(aPath));
+    cur = { offset: same ? o.stepOffset(aLeaf.text, edge) : edge, path: aPath };
   }
   return cur;
 }
 
+type FitOpts = {
+  readonly coalesceInline?: (l: readonly N[]) => N[];
+  readonly createWrapper?: (t: string, ch: N[]) => readonly N[];
+  readonly isInline?: (n: E) => boolean;
+  readonly recurseAllowed?: boolean;
+};
+
 export function fitNodesToParent(
-  schema: CompiledSchema,
-  nodes: readonly Descendant[],
+  s: CompiledSchema,
+  nodes: readonly N[],
   parentType: string,
-  opts?: {
-    readonly coalesceInline?: (list: readonly Descendant[]) => Descendant[];
-    readonly createWrapper?: (
-      target: string,
-      children: Descendant[]
-    ) => readonly Descendant[];
-    readonly isInline?: (node: ElementNode) => boolean;
-    readonly recurseAllowed?: boolean;
-  }
-): Descendant[] {
-  const recurse = opts?.recurseAllowed !== false;
-  const checkInline =
-    opts?.isInline ?? ((n: ElementNode) => schema.isInline(n.type));
-  const fit = (list: readonly Descendant[], target: string): Descendant[] => {
-    const out: Descendant[] = [];
-    const pending: Descendant[] = [];
+  o?: FitOpts
+): N[] {
+  const rec = o?.recurseAllowed !== false;
+  const isInl = o?.isInline ?? ((n: E) => s.isInline(n.type));
+  const fit = (list: readonly N[], target: string): N[] => {
+    const out: N[] = [];
+    const pend: N[] = [];
     const flush = () => {
-      if (!pending.length) return;
-      const items = opts?.coalesceInline
-        ? opts.coalesceInline(pending.splice(0))
-        : pending.splice(0);
-      if (opts?.createWrapper) {
-        out.push(...opts.createWrapper(target, items));
+      if (!pend.length) return;
+      const items = o?.coalesceInline
+        ? o.coalesceInline(pend.splice(0))
+        : pend.splice(0);
+      if (o?.createWrapper) {
+        out.push(...o.createWrapper(target, items));
         return;
       }
-      const w = schema.createDefaultChild(target);
-      out.push(
-        ...(isElementNode(w) ? [{ ...cloneValue(w), children: items }] : items)
-      );
+      const w = s.createDefaultChild(target);
+      out.push(...(isEl(w) ? [{ ...cloneValue(w), children: items }] : items));
     };
-    const allowsText =
-      !opts?.createWrapper && schema.allowsElementType(target, 'text');
-    const expectsBlock =
-      Boolean(opts?.createWrapper) ||
-      (!allowsText && schema.isBlockContent(target));
+    const allowTxt = !o?.createWrapper && s.allowsElementType(target, 'text');
+    const expBlk =
+      Boolean(o?.createWrapper) || (!allowTxt && s.isBlockContent(target));
     for (const n of list) {
-      const leaf = isTextNode(n);
-      const allow = leaf
-        ? allowsText
-        : schema.allowsElementType(target, n.type);
-      if (leaf || checkInline(n)) {
-        const copy = leaf
-          ? cloneValue(n)
-          : recurse
-            ? { ...cloneValue(n), children: fit(n.children, n.type) }
-            : cloneValue(n);
-        if (!opts?.createWrapper && allow) out.push(copy);
-        else if (expectsBlock) pending.push(copy);
+      const leaf = isTxt(n);
+      const allow = leaf ? allowTxt : s.allowsElementType(target, n.type);
+      if (leaf || isInl(n)) {
+        const c =
+          leaf || !rec
+            ? cloneValue(n)
+            : { ...cloneValue(n), children: fit(n.children, n.type) };
+        if (!o?.createWrapper && allow) out.push(c);
+        else if (expBlk) pend.push(c);
       } else {
         flush();
         if (allow) {
           out.push(
-            recurse
+            rec
               ? {
                   ...cloneValue(n),
-                  children: schema.isVoid(n.type)
+                  children: s.isVoid(n.type)
                     ? cloneValue(n.children)
                     : fit(n.children, n.type),
                 }
               : cloneValue(n)
           );
-        } else {
-          out.push(...fit(n.children, target));
-        }
+        } else out.push(...fit(n.children, target));
       }
     }
     flush();
@@ -331,25 +297,25 @@ export function fitNodesToParent(
 }
 
 export function findFirstRangeLeaf(
-  entries: Iterable<readonly [Descendant, Path]>,
-  start: Point,
-  end: Point,
-  accept?: (node: TextNode, path: Path) => boolean
-): TextNode | null {
-  for (const [node, path] of entries) {
-    if (!isTextNode(node)) continue;
-    const cmpS = pathCompare(path, start.path);
-    const cmpE = pathCompare(path, end.path);
+  entries: Iterable<readonly [N, P]>,
+  start: Pt,
+  end: Pt,
+  accept?: (n: Txt, p: P) => boolean
+): Txt | null {
+  for (const [n, p] of entries) {
+    if (!isTxt(n)) continue;
+    const cs = cmpP(p, start.path);
+    const ce = cmpP(p, end.path);
     if (
-      cmpS < 0 ||
-      cmpE > 0 ||
-      (cmpS === 0 && node.text.length && start.offset >= node.text.length) ||
-      (cmpE === 0 && !end.offset) ||
-      (accept && !accept(node, path))
+      cs < 0 ||
+      ce > 0 ||
+      (!cs && n.text.length && start.offset >= n.text.length) ||
+      (!ce && !end.offset) ||
+      (accept && !accept(n, p))
     ) {
       continue;
     }
-    return node;
+    return n;
   }
   return null;
 }

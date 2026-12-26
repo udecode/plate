@@ -12,14 +12,8 @@ import type {
   EditorAdmissionCheck,
 } from './editor-types';
 import type { CompiledPlugins } from './plugin-core';
-import { getOrInit, isObj, nonEmptyString } from './plugin-utils';
-import {
-  AuthoredPolicyPort,
-  type CapabilitySlot,
-  HOOK_PROJECT_READ,
-  type PortToken,
-} from './ports';
-import { valueGet } from './queries/roots';
+import { isObj, nonEmptyString } from './plugin-utils';
+import type { CapabilitySlot } from './ports';
 import type { CompiledSchema } from './schema';
 import {
   DESTROYED_DOC_VALUE,
@@ -36,7 +30,6 @@ import type {
   CommitMeta,
   Descendant,
   DocumentValue,
-  ElementNode,
   NodeKey,
   Path,
   ReadView,
@@ -45,7 +38,100 @@ import type {
 } from './types';
 import { isElementNode } from './types';
 
+export { runReadProjectionCaps } from './capability-runtime';
+export { findElement } from './schema';
+export { DESTROYED_DOC_VALUE };
+export {
+  type EditorSurfaceRuntime,
+  getSurfaceRuntime,
+  SURFACE_RUNTIMES,
+} from './surface-runtime';
+
+export const AUTHORED_CAPABILITY_ID =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.authored');
+
 const { entries: objEntries, freeze, hasOwn, keys: objKeys } = Object;
+const hasK = (o: object | undefined) => Boolean(o && objKeys(o).length);
+
+export function viewToDocumentValue(v: ReadView): DocumentValue {
+  const d: Record<string, unknown> = { children: v.children };
+  if (hasK(v.roots)) d.roots = v.roots;
+  if (hasK(v.records)) d.records = v.records;
+  if (hasK(v.meta)) {
+    d.meta = v.meta;
+    Object.defineProperty(d, 'metadata', {
+      configurable: true,
+      enumerable: false,
+      value: v.meta,
+      writable: false,
+    });
+  }
+  return d as unknown as DocumentValue;
+}
+
+const idOf = (n: Descendant) =>
+  nonEmptyString((n as { readonly id?: unknown }).id) ?? null;
+
+function presKeys(
+  raw: readonly Descendant[],
+  proj: readonly Descendant[],
+  copy: (a: object, b: object) => void
+): void {
+  if (raw === proj) return;
+  const rSet = new Set<object>(raw);
+  const byId = new Map<string, Descendant>();
+  for (const r of raw) {
+    const id = idOf(r);
+    if (id && !byId.has(id)) byId.set(id, r);
+  }
+  const cl = new Set<object>();
+  const same = raw.length === proj.length;
+  const ok = (a: Descendant, b: Descendant) =>
+    !cl.has(a) &&
+    isElementNode(a) === isElementNode(b) &&
+    (!isElementNode(a) || a.type === b.type);
+  for (let i = 0; i < proj.length; i += 1) {
+    const p = proj[i];
+    if (rSet.has(p)) {
+      cl.add(p);
+      continue;
+    }
+    const o = getProjectedNodeOrigin(p);
+    const pid = idOf(p);
+    const bid = pid ? byId.get(pid) : undefined;
+    let m: Descendant | undefined =
+      o && rSet.has(o) && !cl.has(o)
+        ? (o as Descendant)
+        : bid && ok(bid, p)
+          ? bid
+          : undefined;
+    if (!m && same) {
+      const r = raw[i];
+      const rid = idOf(r);
+      if ((!rid || !pid || rid === pid) && ok(r, p)) m = r;
+    }
+    if (!m) continue;
+    cl.add(m);
+    copy(m, p);
+    if (isElementNode(m) && isElementNode(p)) {
+      presKeys(m.children, p.children, copy);
+    }
+  }
+}
+
+export function preserveDocProjectedNodeKeys(
+  raw: DocumentValue,
+  view: ReadView,
+  copy: (a: object, b: object) => void
+): void {
+  presKeys(raw.children, view.children, copy);
+  if (raw.roots && view.roots) {
+    for (const [k, ch] of objEntries(view.roots)) {
+      if (Object.hasOwn(raw.roots, k)) presKeys(raw.roots[k], ch, copy);
+    }
+  }
+}
 export const EMPTY_CHILDREN: readonly Descendant[] =
   /*#__PURE__*/
   freeze([]);
@@ -68,44 +154,25 @@ export const DESTROYED_READ_VIEW: ReadView =
     selection: null,
     storedMarks: null,
   });
-export { DESTROYED_DOC_VALUE };
-export const AUTHORED_CAPABILITY_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.authored');
 
-export const hasActiveReadProjection = (
-  capabilities: ReadonlyArray<CapabilitySlot<any, any>>,
-  hookMask: number,
-  getPort: <T>(token: PortToken<T>) => T | undefined
-): boolean =>
-  (hookMask & HOOK_PROJECT_READ) !== 0 &&
-  capabilities.some(
-    (cap) =>
-      (cap.hookMask & HOOK_PROJECT_READ) !== 0 &&
-      (cap.id !== AUTHORED_CAPABILITY_ID ||
-        (
-          getPort(AuthoredPolicyPort) as
-            | { readonly getViewMode?: () => string }
-            | undefined
-        )?.getViewMode?.() !== 'raw')
-  );
-
-const unwrapChain = <T extends object>(
+const unwrap = <T extends object>(
   start: T,
-  step: (cur: T) => T | undefined
+  step: (c: T) => T | undefined
 ): T => {
   let cur = start;
   for (let i = 0; i < 16; i += 1) {
-    const next = step(cur);
-    if (!next || next === cur) break;
-    cur = next;
+    const nx = step(cur);
+    if (!nx || nx === cur) break;
+    cur = nx;
   }
   return cur;
 };
 
-export function unwrapParentEditor(ed: Editor): Editor {
-  return unwrapChain(ed, (c) => EDITOR_INTERNALS.get(c)?.parentEditor);
-}
+export const unwrapParentEditor = (ed: Editor): Editor =>
+  unwrap(ed, (c) => EDITOR_INTERNALS.get(c)?.parentEditor);
+
+export const unwrapProjectionOrigin = (node: object): object =>
+  unwrap(node, getProjectedNodeOrigin);
 
 interface EditorViewStatePatch {
   readonly focused?: boolean;
@@ -124,6 +191,16 @@ export interface TxProjectorContext {
   readonly wrap: ProjectedTxWrapper;
 }
 
+export type ProjectedTxWrapper = (
+  rawTx: Transaction,
+  getRawValue: () => DocumentValue,
+  getRawSel: () => Selection | null,
+  getRawStoredMarks: () => Readonly<Record<string, unknown>> | null,
+  projectView: TxProjectorContext['projectView'],
+  session: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>,
+  txEditor?: Editor
+) => Transaction;
+
 export interface EditorInternalControls {
   readonly activeEffectCount?: () => number | undefined;
   readonly admissionChecks: Set<EditorAdmissionCheck>;
@@ -132,6 +209,9 @@ export interface EditorInternalControls {
   readonly getActiveProjectionMode?: () => 'accepted' | 'proposed' | undefined;
   readonly getActiveTransaction?: () => Transaction | null;
   readonly getCapabilities?: () => ReadonlyArray<CapabilitySlot<any, any>>;
+  readonly getCapRuntime?: () =>
+    | import('./capability-runtime').CapabilityRuntime
+    | undefined;
   readonly getHookMask?: () => number;
   readonly getLastRefusal?: () => unknown;
   readonly getPlugins: () => CompiledPlugins;
@@ -181,30 +261,19 @@ export interface EditorInternalControls {
   readonly subscribeViewState: (listener: () => void) => () => void;
 }
 
-/** Sessions whose caller handles admission refusals through updateResult. */
 export const resultSessions =
   /*#__PURE__*/
   new WeakSet<object>();
-
 export const localAnnotationChecks =
   /*#__PURE__*/
   new WeakMap<Editor, (draft: CommitDraft) => boolean>();
-
-export {
-  type EditorSurfaceRuntime,
-  getSurfaceRuntime,
-  SURFACE_RUNTIMES,
-} from './surface-runtime';
-
 export const EDITOR_INTERNALS =
   /*#__PURE__*/
   new WeakMap<Editor, EditorInternalControls>();
-
-const readOnlyBypass =
+const roBypass =
   /*#__PURE__*/
   new WeakSet<object>();
 
-/** Executes `fn` with an unforgeable internal readOnly bypass bound to `target`'s session. */
 export function runWithInternalReadOnlyBypass<T>(
   target: Editor | InternalSession,
   fn: () => T
@@ -212,40 +281,23 @@ export function runWithInternalReadOnlyBypass<T>(
   const key: object = isDocumentSession(target)
     ? target
     : (EDITOR_INTERNALS.get(target)?.getRawSession() ?? target);
-  if (readOnlyBypass.has(key)) return fn();
-  readOnlyBypass.add(key);
+  if (roBypass.has(key)) return fn();
+  roBypass.add(key);
   try {
     return fn();
   } finally {
-    readOnlyBypass.delete(key);
+    roBypass.delete(key);
   }
 }
-
-export const isInternalReadOnlyBypassActive = (session: InternalSession) =>
-  readOnlyBypass.has(session);
-
-const defineMetadataProp = (
-  target: Record<string, unknown>,
-  value: Readonly<Record<string, unknown>>
-) =>
-  Object.defineProperty(target, 'metadata', {
-    configurable: true,
-    enumerable: false,
-    value,
-    writable: false,
-  });
-
-const hasKeys = (obj: object | undefined) =>
-  Boolean(obj && objKeys(obj).length);
+export const isInternalReadOnlyBypassActive = (s: InternalSession) =>
+  roBypass.has(s);
 
 export const scopedPathKey = (root: string | undefined, path: Path): string =>
   `${root ?? ''}:${path.join(',')}`;
-
 export const nextSiblingPath = (path: Path, delta = 1): Path => [
   ...path.slice(0, -1),
   (path.at(-1) ?? 0) + delta,
 ];
-
 export const getDocRootNodes = (
   doc: Pick<DocumentValue, 'children' | 'roots'>,
   root: string | undefined
@@ -258,78 +310,68 @@ export const getDocRootNodes = (
 
 export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
   const { meta } = doc;
-  if (!meta || !hasKeys(meta) || hasOwn(doc, 'metadata')) return doc;
-  const wrapped: Record<string, unknown> = { meta };
-  Object.defineProperty(wrapped, 'children', {
+  if (!meta || !objKeys(meta).length || hasOwn(doc, 'metadata')) return doc;
+  const w: Record<string, unknown> = { meta };
+  Object.defineProperty(w, 'children', {
     configurable: true,
     enumerable: true,
     get: snapshotReader(() => doc.children),
   });
-  if (doc.roots !== undefined) wrapped.roots = doc.roots;
-  if (doc.records !== undefined) wrapped.records = doc.records;
-  defineMetadataProp(wrapped, meta);
-  return wrapped as unknown as DocumentValue;
-}
-
-export function viewToDocumentValue(v: ReadView): DocumentValue {
-  const doc: Record<string, unknown> = { children: v.children };
-  if (hasKeys(v.roots)) doc.roots = v.roots;
-  if (hasKeys(v.records)) doc.records = v.records;
-  if (hasKeys(v.meta)) {
-    doc.meta = v.meta;
-    defineMetadataProp(doc, v.meta);
-  }
-  return doc as unknown as DocumentValue;
+  if (doc.roots !== undefined) w.roots = doc.roots;
+  if (doc.records !== undefined) w.records = doc.records;
+  Object.defineProperty(w, 'metadata', {
+    configurable: true,
+    enumerable: false,
+    value: meta,
+    writable: false,
+  });
+  return w as unknown as DocumentValue;
 }
 
 export function mapInitialTrees(
-  initial: DocumentValue | readonly Descendant[],
-  transform: (nodes: readonly Descendant[]) => readonly Descendant[],
-  skipInvalidRoots = false
+  init: DocumentValue | readonly Descendant[],
+  fn: (nodes: readonly Descendant[]) => readonly Descendant[],
+  skipBad = false
 ): DocumentValue | readonly Descendant[] {
-  if (Array.isArray(initial)) return transform(initial);
-  if (!isObj(initial) || !('children' in initial)) return initial;
-  const doc = initial as DocumentValue;
-  const children = transform(doc.children);
+  if (Array.isArray(init)) return fn(init);
+  if (!isObj(init) || !('children' in init)) return init;
+  const doc = init as DocumentValue;
+  const ch = fn(doc.children);
   let roots: Record<string, readonly Descendant[]> | undefined;
   if (isObj(doc.roots)) {
-    for (const [k, list] of objEntries(doc.roots)) {
-      if (skipInvalidRoots && !Array.isArray(list)) continue;
-      const next = transform(list);
-      if (next !== list) (roots ??= { ...doc.roots })[k] = next;
+    for (const [k, l] of objEntries(doc.roots)) {
+      if (skipBad && !Array.isArray(l)) continue;
+      const nx = fn(l);
+      if (nx !== l) (roots ??= { ...doc.roots })[k] = nx;
     }
   }
-  return children === doc.children && !roots
+  return ch === doc.children && !roots
     ? doc
-    : { ...doc, children, ...(roots && { roots }) };
+    : { ...doc, children: ch, ...(roots && { roots }) };
 }
 
-export { findElement } from './schema';
-
-export function visitRootRefs(
+function visitRootRefs(
   nodes: readonly Descendant[],
   visit: RootVisitor,
   owner?: string,
-  includeContentRoots = false,
-  prefix: Path = []
+  incContent = false,
+  pre: Path = []
 ): boolean {
   for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isElementNode(node)) continue;
-    const path = [...prefix, i];
-    for (const refs of includeContentRoots
-      ? [node.childRoots, node.contentRoots]
-      : [node.childRoots]) {
+    const n = nodes[i];
+    if (!isElementNode(n)) continue;
+    const p = [...pre, i];
+    for (const refs of incContent
+      ? [n.childRoots, n.contentRoots]
+      : [n.childRoots]) {
       if (!isObj(refs)) continue;
-      for (const [slot, ref] of objEntries(refs)) {
-        if (typeof ref === 'string' && visit(ref, node, slot, owner, path)) {
-          return true;
-        }
+      for (const [sl, ref] of objEntries(refs)) {
+        if (typeof ref === 'string' && visit(ref, n, sl, owner, p)) return true;
       }
     }
     if (
-      node.children.length &&
-      visitRootRefs(node.children, visit, owner, includeContentRoots, path)
+      n.children.length &&
+      visitRootRefs(n.children, visit, owner, incContent, p)
     ) {
       return true;
     }
@@ -341,15 +383,13 @@ export const visitAllRootRefs = (
   nodes: readonly Descendant[],
   roots: Readonly<Record<string, unknown>> | undefined,
   visit: RootVisitor,
-  includeContentRoots = false
+  incContent = false
 ): boolean =>
-  visitRootRefs(nodes, visit, undefined, includeContentRoots) ||
+  visitRootRefs(nodes, visit, undefined, incContent) ||
   Boolean(
     roots &&
     objEntries(roots).some(
-      ([name, list]) =>
-        Array.isArray(list) &&
-        visitRootRefs(list, visit, name, includeContentRoots)
+      ([nm, l]) => Array.isArray(l) && visitRootRefs(l, visit, nm, incContent)
     )
   );
 
@@ -358,256 +398,96 @@ export function findRootOwner(
   rootName: string
 ): { ownerType: string; slot: string } | null {
   let found: { ownerType: string; slot: string } | null = null;
-  visitAllRootRefs(doc.children, doc.roots, (ref, node, slot, owner) => {
+  visitAllRootRefs(doc.children, doc.roots, (ref, n, slot, owner) => {
     if (owner === rootName || ref !== rootName) return false;
-    found = { ownerType: node.type, slot };
+    found = { ownerType: n.type, slot };
     return true;
   });
   return found;
 }
 
 type DirtyTarget = [path: Path, root: string | undefined, subtree: boolean];
-
 export function mapDirtyTargetsAcrossStep(
   dirty: DirtyTarget[],
   step: Step,
-  splitTarget = true
+  splitT = true
 ): boolean {
+  const k = step.kind;
   if (
     !dirty.length ||
-    (step.kind !== 'spliceChildren' &&
-      step.kind !== 'splitNode' &&
-      step.kind !== 'joinNodes' &&
-      step.kind !== 'moveNode' &&
-      step.kind !== 'rootOp')
+    (k !== 'spliceChildren' &&
+      k !== 'splitNode' &&
+      k !== 'joinNodes' &&
+      k !== 'moveNode' &&
+      k !== 'rootOp')
   ) {
     return false;
   }
-  let moved = false;
-  for (let i = dirty.length - 1; i >= 0; i--) {
+  let mv = false;
+  for (let i = dirty.length - 1; i >= 0; i -= 1) {
     const t = dirty[i];
     if (
-      step.kind === 'moveNode' &&
+      k === 'moveNode' &&
       t[2] &&
       t[1] === step.fromRoot &&
       pathStartsWith(step.from, t[0])
     ) {
-      moved = true;
+      mv = true;
     }
     if (!t[0].length) {
-      if (step.kind === 'rootOp' && step.root === t[1]) dirty.splice(i, 1);
+      if (k === 'rootOp' && step.root === t[1]) dirty.splice(i, 1);
     } else if (
-      splitTarget &&
-      step.kind === 'splitNode' &&
+      splitT &&
+      k === 'splitNode' &&
       step.root === t[1] &&
       pathEquals(t[0], step.path)
     ) {
       dirty.push([nextSiblingPath(step.path), t[1], t[2]]);
-    } else if (!advanceTarget(t, step)) {
-      dirty.splice(i, 1);
-    }
+    } else if (!advanceTarget(t, step)) dirty.splice(i, 1);
   }
-  return moved;
+  return mv;
 }
 
-/** Per-session live recorded steps accessor for input rules. */
 export const inputSteps =
   /*#__PURE__*/
   new WeakMap<object, () => readonly Step[]>();
-
-/** Pending post-commit follow-up callbacks registered by input rules on paste steps. */
 export const pendingInputCommits =
   /*#__PURE__*/
   new WeakMap<Step, (commit: Commit) => void>();
 
-export function isMeaningfulDocStep(step: Step): boolean {
-  if (step.kind === 'setSelection') return false;
+export function isMeaningfulDocStep(s: Step): boolean {
+  if (s.kind === 'setSelection') return false;
   if (
-    step.kind === 'setProps' ||
-    step.kind === 'setLeafMarks' ||
-    step.kind === 'setMeta'
+    s.kind === 'setProps' ||
+    s.kind === 'setLeafMarks' ||
+    s.kind === 'setMeta'
   ) {
     return (
-      objKeys(step.next).some((k) => !sameValue(step.prev[k], step.next[k])) ||
-      objKeys(step.prev).some(
-        (k) => !hasOwn(step.next, k) && step.prev[k] !== undefined
-      )
+      objKeys(s.next).some((k) => !sameValue(s.prev[k], s.next[k])) ||
+      objKeys(s.prev).some((k) => !hasOwn(s.next, k) && s.prev[k] !== undefined)
     );
   }
   return (
-    step.kind !== 'spliceText' ||
-    Boolean(step.insert.length || step.removed.length)
+    s.kind !== 'spliceText' || Boolean(s.insert.length || s.removed.length)
   );
 }
 
-const getNodeId = (node: Descendant) =>
-  nonEmptyString((node as { readonly id?: unknown }).id) ?? null;
-
-function preserveProjectedNodeKeys(
-  rawList: readonly Descendant[],
-  projList: readonly Descendant[],
-  preserve: (prev: object, next: object) => void
-): void {
-  if (rawList === projList) return;
-  const rawSet = new Set<object>(rawList);
-  const rawById = new Map<string, Descendant>();
-  for (const r of rawList) {
-    const rid = getNodeId(r);
-    if (rid && !rawById.has(rid)) rawById.set(rid, r);
-  }
-  const claimed = new Set<object>();
-  const sameLen = rawList.length === projList.length;
-  const compat = (a: Descendant, b: Descendant) =>
-    !claimed.has(a) &&
-    isElementNode(a) === isElementNode(b) &&
-    (!isElementNode(a) || a.type === (b as ElementNode).type);
-
-  for (let i = 0; i < projList.length; i++) {
-    const p = projList[i];
-    if (rawSet.has(p)) {
-      claimed.add(p);
-      continue;
-    }
-    const origin = getProjectedNodeOrigin(p);
-    const pid = getNodeId(p);
-    const byId = pid ? rawById.get(pid) : undefined;
-    let matched: Descendant | undefined =
-      origin && rawSet.has(origin) && !claimed.has(origin)
-        ? (origin as Descendant)
-        : byId && compat(byId, p)
-          ? byId
-          : undefined;
-    if (!matched && sameLen) {
-      const r = rawList[i];
-      const rid = getNodeId(r);
-      if ((!rid || !pid || rid === pid) && compat(r, p)) matched = r;
-    }
-    if (!matched) continue;
-    claimed.add(matched);
-    preserve(matched, p);
-    if (isElementNode(matched) && isElementNode(p)) {
-      preserveProjectedNodeKeys(matched.children, p.children, preserve);
-    }
-  }
-}
-
-const isProjectCap = (
-  cap: CapabilitySlot<any, any>,
-  skip?: ReadonlySet<symbol>
-) => (cap.hookMask & HOOK_PROJECT_READ) !== 0 && !skip?.has(cap.id);
-
-const activeProjectReadCaps =
-  /*#__PURE__*/
-  new WeakMap<InternalSession, Set<symbol>>();
-
-export function runReadProjectionCaps(
-  session: InternalSession,
-  view: ReadView,
-  caps: ReadonlyArray<CapabilitySlot<any, any>>,
-  skipCapIds?: ReadonlySet<symbol>
-): ReadView {
-  if (!isDocumentSession(session)) return view;
-  const active = getOrInit(
-    activeProjectReadCaps,
-    session,
-    () => new Set<symbol>()
-  );
-  let cur = view;
-  for (const cap of caps) {
-    if (active.has(cap.id) || !isProjectCap(cap, skipCapIds)) continue;
-    const inst = session.capabilityInstances.get(cap.id);
-    if (!inst?.projectRead) continue;
-    active.add(cap.id);
-    try {
-      cur = inst.projectRead(cur);
-    } finally {
-      active.delete(cap.id);
-    }
-  }
-  return cur;
-}
-
-export function preserveDocProjectedNodeKeys(
-  rawValue: DocumentValue,
-  view: ReadView,
-  copyNodeKey: (prev: object, next: object) => void
-): void {
-  preserveProjectedNodeKeys(rawValue.children, view.children, copyNodeKey);
-  if (rawValue.roots && view.roots) {
-    for (const [rKey, children] of objEntries(view.roots)) {
-      if (Object.hasOwn(rawValue.roots, rKey)) {
-        preserveProjectedNodeKeys(rawValue.roots[rKey], children, copyNodeKey);
-      }
-    }
-  }
-}
-
-export function projectSessionReadView(
-  session: InternalSession,
-  rawValue: DocumentValue,
-  caps: ReadonlyArray<CapabilitySlot<any, any>>,
-  hookMask: number,
-  skipCapIds?: ReadonlySet<symbol>
-): ReadView {
-  const baseView = {
-    meta: rawValue.meta ?? EMPTY_META,
-    records: rawValue.records ?? EMPTY_RECORDS,
-    roots: rawValue.roots ?? EMPTY_ROOTS,
-    selection: session.selection,
-    storedMarks: session.storedMarks,
-  };
-  if (
-    (hookMask & HOOK_PROJECT_READ) === 0 ||
-    !caps.some((c) => isProjectCap(c, skipCapIds))
-  ) {
-    return Object.defineProperty(baseView as ReadView, 'children', {
-      configurable: true,
-      enumerable: true,
-      get: () => rawValue.children,
-    });
-  }
-  const view = runReadProjectionCaps(
-    session,
-    { ...baseView, children: rawValue.children },
-    caps,
-    skipCapIds
-  );
-  preserveDocProjectedNodeKeys(rawValue, view, session.copyNodeKey);
-  return view;
-}
-
-export function unwrapProjectionOrigin(node: object): object {
-  return unwrapChain(node, getProjectedNodeOrigin);
-}
-
-export type ProjectedTxWrapper = (
-  rawTx: Transaction,
-  getRawValue: () => DocumentValue,
-  getRawSel: () => Selection | null,
-  getRawStoredMarks: () => Readonly<Record<string, unknown>> | null,
-  projectView: TxProjectorContext['projectView'],
-  session: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>,
-  txEditor?: Editor
-) => Transaction;
-
-const CAPTURED_STEP_NODE_KEYS =
+const STEP_KEYS =
   /*#__PURE__*/
   new WeakMap<Step, readonly [object, number, ReadonlySet<NodeKey>]>();
 
-function addStepNodeKeys(
+function addKeys(
   step: Step,
   doc: DocumentValue,
-  getKey: (node: object) => NodeKey,
+  getK: (n: object) => NodeKey,
   out: Set<NodeKey>,
   tail?: readonly Step[]
 ): void {
-  const add = (path: Path, root?: string) => {
-    const target: [Path, string | undefined] = [path, root];
-    if (tail && !tail.every((next) => advanceTarget(target, next))) return;
-    const node = target[0].length
-      ? getNodeAtDoc(doc, target[0], target[1])
-      : null;
-    if (node) out.add(getKey(node));
+  const add = (p: Path, r?: string) => {
+    const t: [Path, string | undefined] = [p, r];
+    if (tail && !tail.every((nx) => advanceTarget(t, nx))) return;
+    const n = t[0].length ? getNodeAtDoc(doc, t[0], t[1]) : null;
+    if (n) out.add(getK(n));
   };
   if (step.kind === 'moveNode') add(step.to, step.toRoot);
   else if (step.kind === 'spliceChildren') {
@@ -625,7 +505,6 @@ function addStepNodeKeys(
   }
 }
 
-/** Records affected NodeKeys for a step immediately after it applies in a transaction draft. */
 export function captureStepNodeKeys(draft: TxDraft, step: Step): void {
   const { getNodeKey, onReplaceNode, session } = draft.params;
   if (
@@ -636,77 +515,57 @@ export function captureStepNodeKeys(draft: TxDraft, step: Step): void {
   ) {
     return;
   }
-  const keys = new Set<NodeKey>();
-  addStepNodeKeys(step, draft.curValue, getNodeKey, keys);
-  if (keys.size) {
-    CAPTURED_STEP_NODE_KEYS.set(step, [session, session.version, keys]);
-  }
+  const ks = new Set<NodeKey>();
+  addKeys(step, draft.curValue, getNodeKey, ks);
+  if (ks.size) STEP_KEYS.set(step, [session, session.version, ks]);
 }
 
 export function collectChangedNodeKeys(
   session: InternalSession,
   steps: readonly Step[],
-  afterValue: DocumentValue
+  after: DocumentValue
 ): NodeKey[] {
   if (!steps.length) return [];
   const seen = new Set<NodeKey>();
-  const baseVersion = session.version - 1;
+  const bv = session.version - 1;
   for (let i = 0; i < steps.length; i += 1) {
-    const step = steps[i];
-    if (!isMeaningfulDocStep(step)) continue;
-    const captured = CAPTURED_STEP_NODE_KEYS.get(step);
-    if (captured && captured[0] === session && captured[1] === baseVersion) {
-      for (const key of captured[2]) seen.add(key);
+    const s = steps[i];
+    if (!isMeaningfulDocStep(s)) continue;
+    const cap = STEP_KEYS.get(s);
+    if (cap && cap[0] === session && cap[1] === bv) {
+      for (const k of cap[2]) seen.add(k);
     } else {
-      addStepNodeKeys(
-        step,
-        afterValue,
-        session.getNodeKey,
-        seen,
-        steps.slice(i + 1)
-      );
+      addKeys(s, after, (n) => session.getNodeKey(n), seen, steps.slice(i + 1));
     }
   }
   return [...seen];
 }
 
-/** Returns the true raw canonical document value, unwrapping any EditorView facade (closed when destroyed). */
 export function getRawDocumentValue(editor: Editor): DocumentValue {
   const c = walkProto(EDITOR_INTERNALS, editor);
   return c
     ? c.isDestroyed()
       ? DESTROYED_DOC_VALUE
       : c.getRawSession().valueRef
-    : valueGet(editor);
+    : editor['~state'].doc;
 }
-
-/** Returns the true underlying session object, unwrapping any EditorView facade. */
-export function getRawSession(editor: Editor): object {
-  return (
-    walkProto(EDITOR_INTERNALS, editor)?.getRawSession() ?? editor.getSession()
-  );
-}
+export const getRawSession = (editor: Editor): object =>
+  walkProto(EDITOR_INTERNALS, editor)?.getRawSession() ?? editor.getSession();
 
 export interface BranchSourceMeta {
   readonly isProjectedView: boolean;
   readonly sourceSessionId: string;
 }
-
-const BRANCH_SOURCE_META =
+const BRANCH_META =
   /*#__PURE__*/
   new WeakMap<Editor, BranchSourceMeta>();
-
-export const setBranchSourceMeta = (
-  branch: Editor,
-  meta: BranchSourceMeta
-): void => {
-  BRANCH_SOURCE_META.set(branch, meta);
+export const setBranchSourceMeta = (b: Editor, m: BranchSourceMeta): void => {
+  BRANCH_META.set(b, m);
 };
-export const getBranchSourceMeta = (
-  branch: Editor
-): BranchSourceMeta | undefined => BRANCH_SOURCE_META.get(branch);
-export const clearBranchSourceMeta = (branch: Editor): void => {
-  BRANCH_SOURCE_META.delete(branch);
+export const getBranchSourceMeta = (b: Editor): BranchSourceMeta | undefined =>
+  BRANCH_META.get(b);
+export const clearBranchSourceMeta = (b: Editor): void => {
+  BRANCH_META.delete(b);
 };
 
 export const SPECULATIVE_TX_HOOKS =
@@ -724,3 +583,10 @@ export const SPECULATIVE_TX_HOOKS =
       onSwap: (editor: Editor) => void;
     }>
   >();
+
+export const VIEW_CARET_HOOKS: {
+  onCommit?: (rootEditor: Editor, commit: Commit) => void;
+  onPlace?: (editor: Editor, selection: Selection) => void;
+  unregister?: (rootEd: Editor, view: Editor) => void;
+  withActor?: <T>(view: Editor, fn: () => T) => T;
+} = {};

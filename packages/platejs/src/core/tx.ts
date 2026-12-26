@@ -39,7 +39,7 @@ import {
 import { setSelection } from './tx-selection';
 import type { Transaction, TxDraft, TxOptions } from './tx-types';
 import { copyOwnSafeProps, parentAndIndex } from './tx-utils';
-import { type Descendant, isElementNode, isTextNode } from './types';
+import { type Descendant, isElementNode, isTextNode, type Path } from './types';
 
 export type { Transaction } from './tx-types';
 export { dedupeNodeSelectionPaths } from './tx-utils';
@@ -64,19 +64,318 @@ type BuiltinCmdRunner = <In, Out>(
   ov: TxOptions['plugins']['commandOverrides'] | undefined
 ) => Out;
 
+const execCmd = <In, Out>(
+  targetTx: Transaction,
+  d: TxDraft,
+  command: Command<In, Out>,
+  raw: In
+): Out => {
+  const runner = (
+    command as { readonly [BUILTIN_CMD_RUNNER]?: BuiltinCmdRunner }
+  )[BUILTIN_CMD_RUNNER];
+  return runner
+    ? runner(targetTx, d, command, raw, d.params.plugins.commandOverrides)
+    : command.run(targetTx, raw);
+};
+
 export const bindTxRun =
   (rawTx: Transaction, targetTx: Transaction) =>
-  <In, Out>(command: Command<In, Out>, ...input: unknown[]): Out => {
-    const d = getTxDraft(rawTx);
-    const ov = d.params.plugins.commandOverrides;
-    const raw = input[0] as In;
-    const runner = (
-      command as { readonly [BUILTIN_CMD_RUNNER]?: BuiltinCmdRunner }
-    )[BUILTIN_CMD_RUNNER];
-    return runner
-      ? runner(targetTx, d, command, raw, ov)
-      : command.run(targetTx, raw);
+  <In, Out>(command: Command<In, Out>, ...input: unknown[]): Out =>
+    execCmd(targetTx, getTxDraft(rawTx), command, input[0] as In);
+
+class TxHistoryApi {
+  private readonly _d: TxDraft;
+  constructor(d: TxDraft) {
+    this._d = d;
+  }
+  isolate() {
+    this._d.mergeFlag = false;
+    (this._d.txTags ??= new Set()).add('history-isolate');
+  }
+  merge() {
+    this._d.mergeFlag = true;
+  }
+  newBatch(fn?: () => void) {
+    this._d.mergeFlag = false;
+    fn?.();
+  }
+  restore(snapshot: unknown) {
+    assertOpen(this._d);
+    return (
+      (this._d.params.editor as Editor | undefined)
+        ?.getPort(HistoryReplayPort)
+        ?.restore?.(snapshot) ?? false
+    );
+  }
+  skip(fn?: () => void) {
+    this._d.saveFlag = false;
+    fn?.();
+  }
+  withoutMerging(fn?: () => void) {
+    this.newBatch(fn);
+  }
+  withoutSaving(fn?: () => void) {
+    this.skip(fn);
+  }
+}
+
+const BIND_KEYS =
+  'deleteRecord deleteText insertNodes insertText joinNodes removeNodes setLeafMarks setNodeProps setRecord setSelection setStoredMarks splitLeaf splitNode'.split(
+    ' '
+  );
+
+/** Binds Transaction mutators onto the instance when an interceptor captures detached originals. */
+export function bindTxForInterceptors(tx: Transaction): void {
+  const rec = tx as unknown as Record<string, unknown>;
+  for (const k of BIND_KEYS) {
+    if (isFunction(rec[k])) {
+      rec[k] = (rec[k] as (...args: unknown[]) => unknown).bind(tx);
+    }
+  }
+}
+
+/** Class-based Transaction handle eliminating per-transaction closures. */
+class CoreTransaction implements Transaction {
+  readonly [TX_DRAFT]: TxDraft;
+  readonly schema: TxDraft['activeSchema'];
+  private _history?: Transaction['history'];
+  private _tags?: Transaction['tags'];
+
+  constructor(draft: TxDraft) {
+    this[TX_DRAFT] = draft;
+    this.schema = draft.activeSchema;
+  }
+
+  get '~state'(): ReadState {
+    return buildTxReadState(this, this[TX_DRAFT]);
+  }
+  get steps() {
+    return Object.freeze(this[TX_DRAFT].recordedSteps.slice());
+  }
+  get history(): Transaction['history'] {
+    return (this._history ??= new TxHistoryApi(
+      this[TX_DRAFT]
+    ) as unknown as Transaction['history']);
+  }
+  set history(v: Transaction['history']) {
+    this._history = v;
+  }
+  get tags(): Transaction['tags'] {
+    if (!this._tags) {
+      const d = this[TX_DRAFT];
+      this._tags = {
+        add: (tag: string) => {
+          assertOpen(d);
+          (d.txTags ??= new Set()).add(tag);
+          if (tag === 'history-skip') d.saveFlag = false;
+        },
+        has: (tag: string) => d.txTags?.has(tag) ?? false,
+      };
+    }
+    return this._tags;
+  }
+  set tags(v: Transaction['tags']) {
+    this._tags = v;
+  }
+
+  children(root?: string) {
+    return getRootChildren(this[TX_DRAFT], root);
+  }
+  createRoot(name: string, children?: readonly Descendant[]) {
+    createRoot(this[TX_DRAFT], name, children);
+  }
+  deleteRecord(collection: string, id: string) {
+    deleteRecord(this[TX_DRAFT], collection, id);
+  }
+  deleteRoot(name: string) {
+    deleteRoot(this[TX_DRAFT], name);
+  }
+  deleteText(path: Path, offset: number, length: number, root?: string) {
+    if (length <= 0) return;
+    const d = this[TX_DRAFT];
+    const nr = normalizeRoot(root);
+    const rp = mintRawPath(path);
+    const leaf = getNode(d, rp, nr);
+    if (!isTextNode(leaf)) failErr(`Expected text at [${path.join(',')}]`);
+    const rem = leaf.text.slice(offset, offset + length);
+    if (rem) spliceText(d, rp, offset, '', nr, rem);
+  }
+  emit<T>(type: unknown, value: T) {
+    const d = this[TX_DRAFT];
+    assertOpen(d);
+    (d.emittedEffects ??= []).push({ type, value });
+  }
+  getField = <T>(field: TxStateField<T>): T => {
+    const d = this[TX_DRAFT];
+    const key = persistedFieldKey(field);
+    if (key) {
+      return readPersistedStateField(d.curValue, key, field, 'transaction');
+    }
+    return d.stagedFields?.has(field)
+      ? (d.stagedFields.get(field) as T)
+      : d.params.stateFields?.has(field)
+        ? (d.params.stateFields.get(field) as T)
+        : field.initial();
   };
+  getValue() {
+    return this[TX_DRAFT].curValue;
+  }
+  insertNode(path: Path, node: Descendant, root?: string) {
+    const [pp, idx] = parentAndIndex(path);
+    this.insertNodes(pp, idx, [node], root);
+  }
+  insertNodes(
+    path: Path,
+    index: number,
+    nodes: readonly Descendant[],
+    root?: string
+  ) {
+    insertNodes(this[TX_DRAFT], mintRawPath(path), index, nodes, root);
+  }
+  insertText(path: Path, offset: number, text: string, root?: string) {
+    if (text) {
+      spliceText(
+        this[TX_DRAFT],
+        mintRawPath(path),
+        offset,
+        text,
+        normalizeRoot(root)
+      );
+    }
+  }
+  joinNodes(path: Path, root?: string) {
+    const idx = path.at(-1);
+    if (idx === undefined || idx <= 0) return;
+    const d = this[TX_DRAFT];
+    const nr = normalizeRoot(root);
+    const rp = mintRawPath(path);
+    const pp = rawChild(rawParent(rp), idx - 1);
+    const prevNode = getNode(d, pp, nr);
+    const curNode = getNode(d, rp, nr);
+    if (!prevNode || !curNode) return;
+    const pushJoin = (p: RawPath, pos: number, src: Descendant, ex: string) =>
+      pushRootStep(
+        d,
+        {
+          kind: 'joinNodes',
+          path: p,
+          position: pos,
+          prevProps: copyOwnSafeProps(src, ex),
+        },
+        nr
+      );
+    if (isElementNode(curNode)) {
+      const pos = isElementNode(prevNode) ? prevNode.children.length : 0;
+      pushJoin(rp, pos, curNode, 'children');
+      if (pos > 0) {
+        const m = getNode(d, pp, nr);
+        if (isElementNode(m)) {
+          const l = m.children[pos - 1];
+          const r = m.children[pos];
+          if (
+            l &&
+            r &&
+            isTextNode(l) &&
+            isTextNode(r) &&
+            hasSameLeafMarks(l, r) &&
+            !d.txTags?.has('defer-composition-merge')
+          ) {
+            pushJoin(rawChild(pp, pos), l.text.length, r, 'text');
+          }
+        }
+      }
+    } else if (isTextNode(prevNode) && isTextNode(curNode)) {
+      pushJoin(rp, prevNode.text.length, curNode, 'text');
+    }
+  }
+  key(node?: unknown) {
+    const d = this[TX_DRAFT];
+    const target = Array.isArray(node) ? getNode(d, mintRawPath(node)) : node;
+    return target && typeof target === 'object' && d.params.getNodeKey
+      ? d.params.getNodeKey(target)
+      : '';
+  }
+  moveNode(from: Path, to: Path, fromRoot?: string, toRoot?: string) {
+    moveNode(
+      this[TX_DRAFT],
+      mintRawPath(from),
+      mintRawPath(to),
+      fromRoot,
+      toRoot
+    );
+  }
+  pushStep = ((step: Parameters<Transaction['pushStep']>[0]) => {
+    pushStep(this[TX_DRAFT], step as any);
+  }) as Transaction['pushStep'];
+  removeNodes(path: Path, index: number, count: number, root?: string) {
+    removeNodes(this[TX_DRAFT], mintRawPath(path), index, count, root);
+  }
+  run<In, Out>(command: Command<In, Out>, ...input: unknown[]): Out {
+    return execCmd(this, this[TX_DRAFT], command, input[0] as In);
+  }
+  selection() {
+    return this[TX_DRAFT].curSel as ReturnType<Transaction['selection']>;
+  }
+  setField<T>(field: TxStateField<T>, value: T) {
+    const d = this[TX_DRAFT];
+    assertOpen(d);
+    const key = persistedFieldKey(field);
+    if (key) {
+      const encoded = isFunction(field.persist?.encode)
+        ? field.persist.encode(value)
+        : value;
+      if (field.collab === 'shared') {
+        this.setRecord('shared-state', key, { value: encoded });
+      } else {
+        this.setMeta({
+          [key]: isNumber(field.persist?.version)
+            ? { value: encoded, version: field.persist.version }
+            : { value: encoded },
+        });
+      }
+      return;
+    }
+    (d.stagedFields ??= new Map()).set(field, value);
+    if (field.key) this.emit({ key: `state:${field.key}` }, value);
+  }
+  setLeafMarks(
+    path: Path,
+    marks: Readonly<Record<string, unknown>>,
+    root?: string
+  ) {
+    setLeafMarks(this[TX_DRAFT], mintRawPath(path), marks, root);
+  }
+  setMeta(patch: Readonly<Record<string, unknown>>) {
+    setMeta(this[TX_DRAFT], patch);
+  }
+  setNodeProps(
+    path: Path,
+    props: Readonly<Record<string, unknown>>,
+    root?: string
+  ) {
+    setNodeProps(this[TX_DRAFT], mintRawPath(path), props, root);
+  }
+  setRecord(collection: string, id: string, value: unknown) {
+    setRecord(this[TX_DRAFT], collection, id, value);
+  }
+  setSelection(selection: Parameters<Transaction['setSelection']>[0]) {
+    setSelection(this[TX_DRAFT], selection);
+  }
+  setStoredMarks(marks: Readonly<Record<string, unknown>> | null) {
+    setStoredMarks(this[TX_DRAFT], marks);
+  }
+  splitLeaf(path: Path, position: number, root?: string) {
+    splitLeaf(this[TX_DRAFT], mintRawPath(path), position, root);
+  }
+  splitNode(
+    path: Path,
+    position: number,
+    props?: Readonly<Record<string, unknown>>,
+    root?: string
+  ) {
+    splitNode(this[TX_DRAFT], mintRawPath(path), position, props, root);
+  }
+}
 
 export function createTransactionHandle(params: TxOptions): TxDraft {
   countWork('tx.build');
@@ -91,222 +390,10 @@ export function createTransactionHandle(params: TxOptions): TxDraft {
     sealed: false,
     txHandle: null as unknown as Transaction,
   };
-
-  const emit = <T>(type: unknown, value: T) => {
-    assertOpen(draft);
-    (draft.emittedEffects ??= []).push({ type, value });
-  };
-
-  const noMerge = (fn?: () => void) => {
-    draft.mergeFlag = false;
-    fn?.();
-  };
-  const noSave = (fn?: () => void) => {
-    draft.saveFlag = false;
-    fn?.();
-  };
-
-  const bind = <F extends (d: TxDraft, ...args: any[]) => any>(fn: F) =>
-    fn.bind(null, draft) as F extends (d: TxDraft, ...args: infer A) => infer R
-      ? (...args: A) => R
-      : never;
-  const boundPushStep = bind(pushStep) as Transaction['pushStep'];
-  draft.basePushStep = boundPushStep;
-
-  const deleteText: Transaction['deleteText'] = (
-    path,
-    offset,
-    length,
-    root
-  ) => {
-    if (length <= 0) return;
-    const normRoot = normalizeRoot(root);
-    const rawPath = mintRawPath(path);
-    const leaf = getNode(draft, rawPath, normRoot);
-    if (!isTextNode(leaf)) {
-      failErr(`Expected text at [${path.join(',')}]`);
-    }
-    const removed = leaf.text.slice(offset, offset + length);
-    if (removed) spliceText(draft, rawPath, offset, '', normRoot, removed);
-  };
-
-  const joinNodes: Transaction['joinNodes'] = (path, root) => {
-    const idx = path.at(-1);
-    if (idx === undefined || idx <= 0) return;
-    const normRoot = normalizeRoot(root);
-    const rawPath = mintRawPath(path);
-    const prevPath = rawChild(rawParent(rawPath), idx - 1);
-    const prevNode = getNode(draft, prevPath, normRoot);
-    const curNode = getNode(draft, rawPath, normRoot);
-    if (!prevNode || !curNode) return;
-    const pushJoin = (
-      p: RawPath,
-      position: number,
-      src: Descendant,
-      exclude: string
-    ) =>
-      pushRootStep(
-        draft,
-        {
-          kind: 'joinNodes',
-          path: p,
-          position,
-          prevProps: copyOwnSafeProps(src, exclude),
-        },
-        normRoot
-      );
-    if (isElementNode(curNode)) {
-      const pos = isElementNode(prevNode) ? prevNode.children.length : 0;
-      pushJoin(rawPath, pos, curNode, 'children');
-      if (pos > 0) {
-        const merged = getNode(draft, prevPath, normRoot);
-        if (isElementNode(merged)) {
-          const left = merged.children[pos - 1];
-          const right = merged.children[pos];
-          if (
-            left &&
-            right &&
-            isTextNode(left) &&
-            isTextNode(right) &&
-            hasSameLeafMarks(left, right) &&
-            !draft.txTags?.has('defer-composition-merge')
-          ) {
-            pushJoin(rawChild(prevPath, pos), left.text.length, right, 'text');
-          }
-        }
-      }
-    } else if (isTextNode(prevNode) && isTextNode(curNode)) {
-      pushJoin(rawPath, prevNode.text.length, curNode, 'text');
-    }
-  };
-
-  const draftOperations: TxDraft['operations'] = {
-    deleteText,
-    insertNodes: bind(insertNodes) as Transaction['insertNodes'],
-    joinNodes,
-    removeNodes: bind(removeNodes) as Transaction['removeNodes'],
-    schema: draft.activeSchema,
-  };
-  (draft as { operations: TxDraft['operations'] }).operations = draftOperations;
-
-  const txHandle: Transaction = {
-    ...draftOperations,
-    get '~state'(): ReadState {
-      return buildTxReadState(txHandle, draft);
-    },
-    children: bind(getRootChildren),
-    createRoot: bind(createRoot),
-    deleteRecord: bind(deleteRecord),
-    deleteRoot: bind(deleteRoot),
-    emit,
-    getField: <T>(field: TxStateField<T>): T => {
-      const key = persistedFieldKey(field);
-      if (key) {
-        return readPersistedStateField(
-          draft.curValue,
-          key,
-          field,
-          'transaction'
-        );
-      }
-      return draft.stagedFields?.has(field)
-        ? (draft.stagedFields.get(field) as T)
-        : params.stateFields?.has(field)
-          ? (params.stateFields.get(field) as T)
-          : field.initial();
-    },
-    getValue: () => draft.curValue,
-    history: {
-      isolate: () => {
-        draft.mergeFlag = false;
-        (draft.txTags ??= new Set<string>()).add('history-isolate');
-      },
-      merge: () => {
-        draft.mergeFlag = true;
-      },
-      newBatch: noMerge,
-      restore: (snapshot) => {
-        assertOpen(draft);
-        return (
-          (params.editor as Editor | undefined)
-            ?.getPort(HistoryReplayPort)
-            ?.restore?.(snapshot) ?? false
-        );
-      },
-      skip: noSave,
-      withoutMerging: noMerge,
-      withoutSaving: noSave,
-    },
-    insertNode: (path, node, root) => {
-      const [parentPath, index] = parentAndIndex(path);
-      txHandle.insertNodes(parentPath, index, [node], root);
-    },
-    insertText: (path, offset, text, root) => {
-      if (text) {
-        spliceText(draft, mintRawPath(path), offset, text, normalizeRoot(root));
-      }
-    },
-    key: (node?: unknown) => {
-      const target = Array.isArray(node)
-        ? getNode(draft, mintRawPath(node))
-        : node;
-      return target && typeof target === 'object' && params.getNodeKey
-        ? params.getNodeKey(target)
-        : '';
-    },
-    moveNode: bind(moveNode) as Transaction['moveNode'],
-    pushStep: boundPushStep,
-    run: null as unknown as Transaction['run'],
-    selection: () => draft.curSel as ReturnType<Transaction['selection']>,
-    setField: <T>(field: TxStateField<T>, value: T) => {
-      assertOpen(draft);
-      const key = persistedFieldKey(field);
-      if (key) {
-        const encoded = isFunction(field.persist?.encode)
-          ? field.persist.encode(value)
-          : value;
-        if (field.collab === 'shared') {
-          txHandle.setRecord('shared-state', key, { value: encoded });
-        } else {
-          txHandle.setMeta({
-            [key]: isNumber(field.persist?.version)
-              ? { value: encoded, version: field.persist.version }
-              : { value: encoded },
-          });
-        }
-        return;
-      }
-      (draft.stagedFields ??= new Map<object, unknown>()).set(field, value);
-      if (field.key) emit({ key: `state:${field.key}` }, value);
-    },
-    setLeafMarks: bind(setLeafMarks) as Transaction['setLeafMarks'],
-    setMeta: bind(setMeta),
-    setNodeProps: bind(setNodeProps) as Transaction['setNodeProps'],
-    setRecord: bind(setRecord),
-    setSelection: bind(setSelection),
-    setStoredMarks: bind(setStoredMarks),
-    splitLeaf: bind(splitLeaf) as Transaction['splitLeaf'],
-    splitNode: bind(splitNode) as Transaction['splitNode'],
-    get steps() {
-      return Object.freeze(draft.recordedSteps.slice());
-    },
-    tags: {
-      add: (tag: string) => {
-        assertOpen(draft);
-        (draft.txTags ??= new Set<string>()).add(tag);
-        if (tag === 'history-skip') draft.saveFlag = false;
-      },
-      has: (tag: string) => draft.txTags?.has(tag) ?? false,
-    },
-  };
-
-  Object.defineProperty(txHandle, TX_DRAFT, { value: draft });
-  Object.defineProperty(txHandle, 'run', {
-    configurable: true,
-    value: bindTxRun(txHandle, txHandle),
-  });
+  const txHandle = new CoreTransaction(draft);
+  draft.basePushStep = txHandle.pushStep;
+  (draft as { operations: TxDraft['operations'] }).operations = txHandle;
   (draft as { txHandle: Transaction }).txHandle = txHandle;
-
   return draft;
 }
 
@@ -340,9 +427,10 @@ export function buildTxReadState(
     destroyed: false,
     doc: scope ? scope.getViewDoc() : draft.curValue,
     docVersion: ver?.docVersion ?? 0,
-    ...(editor ? { editor } : {}),
+    ...(editor && { editor }),
     getFacet: params.plugins.getFacet,
     getField: tx.getField,
+    getLiveNodeByKey: ver ? (k) => ver.getLiveNodeByKey?.(k) : undefined,
     getNodeKey: params.getNodeKey,
     isProjected: Boolean(scope?.isProjected),
     plugins: params.plugins,

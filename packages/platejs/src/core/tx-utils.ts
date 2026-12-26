@@ -1,7 +1,7 @@
 import {
-  getOwn,
   assertSafeObjectKey,
   cloneValue,
+  getOwn,
   hasSameLeafMarks,
   isSafeObjectKey,
   pathCompare,
@@ -24,9 +24,9 @@ import {
   type Selection,
 } from './types';
 
-export { EMPTY_META } from './commit-pipeline';
+export { EMPTY_META, visitAllRootRefs } from './commit-pipeline';
 
-let splitPersistedIdCounter = 0;
+let splitIdSeq = 0;
 
 export const setContentRootsCache =
   /*#__PURE__*/
@@ -34,8 +34,8 @@ export const setContentRootsCache =
 
 function allocateSplitId(): string {
   countWork('id.generatorDraw');
-  splitPersistedIdCounter += 1;
-  return `el_${globalThis.crypto?.randomUUID?.().slice(-12) ?? Math.random().toString(36).slice(2, 10)}_${splitPersistedIdCounter.toString(36)}`;
+  splitIdSeq += 1;
+  return `el_${globalThis.crypto?.randomUUID?.().slice(-12) ?? Math.random().toString(36).slice(2, 10)}_${splitIdSeq.toString(36)}`;
 }
 
 export function dedupeNodeSelectionPaths(paths: readonly Path[]): Path[] {
@@ -43,66 +43,62 @@ export function dedupeNodeSelectionPaths(paths: readonly Path[]): Path[] {
     .filter((p): p is Path => Array.isArray(p) && p.length > 0)
     .map((p) => p.slice())
     .sort(pathCompare);
-  const deduped: Path[] = [];
+  const out: Path[] = [];
   for (const p of sorted) {
-    const prev = deduped.at(-1);
-    if (prev && pathStartsWith(p, prev)) continue;
-    deduped.push(p);
+    const prev = out.at(-1);
+    if (!prev || !pathStartsWith(p, prev)) out.push(p);
   }
-  return deduped;
+  return out;
 }
 
 export function normalizeSelectionInput(
   selection: Selection | null
 ): Selection | null {
   if (!selection) return null;
-  let cloned = cloneValue(selection) as unknown as Record<string, unknown>;
-  if (!isString(cloned.kind)) {
+  let cl = cloneValue(selection) as unknown as Record<string, unknown>;
+  if (!isString(cl.kind)) {
     if (
-      Array.isArray(cloned.path) &&
-      isNumber(cloned.offset) &&
-      !cloned.anchor &&
-      !cloned.focus
+      Array.isArray(cl.path) &&
+      isNumber(cl.offset) &&
+      !cl.anchor &&
+      !cl.focus
     ) {
-      const anchor = { offset: cloned.offset, path: cloned.path as Path };
-      cloned = {
-        anchor,
-        focus: { ...anchor, path: anchor.path.slice() },
+      const a = { offset: cl.offset, path: cl.path as Path };
+      cl = {
+        anchor: a,
+        focus: { ...a, path: a.path.slice() },
         kind: 'text',
-        root: cloned.root,
+        root: cl.root,
       };
     } else if (
-      cloned.anchor &&
-      cloned.focus &&
-      (cloned.type === undefined || cloned.type === 'text')
+      cl.anchor &&
+      cl.focus &&
+      (cl.type === undefined || cl.type === 'text')
     ) {
-      delete cloned.type;
-      cloned.kind = 'text';
+      delete cl.type;
+      cl.kind = 'text';
     }
   }
-  if (cloned.kind === 'text') {
-    const a = cloned.anchor as Record<string, unknown> | undefined;
-    const f = cloned.focus as Record<string, unknown> | undefined;
-    const normRoot =
-      normalizeSelectionRoot(cloned.root) ??
+  if (cl.kind === 'text') {
+    const a = cl.anchor as Record<string, unknown> | undefined;
+    const f = cl.focus as Record<string, unknown> | undefined;
+    const nr =
+      normalizeSelectionRoot(cl.root) ??
       normalizeSelectionRoot(a?.root) ??
       normalizeSelectionRoot(f?.root);
-    for (const pt of [cloned, a, f]) {
+    for (const pt of [cl, a, f]) {
       if (!pt) continue;
-      if (normRoot) pt.root = normRoot;
+      if (nr) pt.root = nr;
       else delete pt.root;
     }
-  } else if (cloned.root === 'main' || cloned.root === '') {
-    delete cloned.root;
+  } else if (cl.root === 'main' || cl.root === '') {
+    delete cl.root;
   }
-  return cloned as unknown as Selection;
+  return cl as unknown as Selection;
 }
 
-export function resolveCollectionKey(collection: RecordCollectionRef): string {
-  return isString(collection)
-    ? collection
-    : String(collection?.key ?? collection?.name ?? '');
-}
+export const resolveCollectionKey = (c: RecordCollectionRef): string =>
+  isString(c) ? c : String(c?.key ?? c?.name ?? '');
 
 export function copyOwnSafeProps(
   source: object,
@@ -111,9 +107,7 @@ export function copyOwnSafeProps(
   const rec = source as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(rec)) {
-    if (k !== excludeKey && isSafeObjectKey(k)) {
-      out[k] = cloneValue(rec[k]);
-    }
+    if (k !== excludeKey && isSafeObjectKey(k)) out[k] = cloneValue(rec[k]);
   }
   return out;
 }
@@ -142,11 +136,7 @@ export function diffObjectPatch(
   patch: Readonly<Record<string, unknown>>,
   keyLabel: string,
   allowKey?: (key: string, value: unknown) => boolean
-): {
-  readonly hasChanges: boolean;
-  readonly next: Record<string, unknown>;
-  readonly prev: Record<string, unknown>;
-} {
+) {
   const prev: Record<string, unknown> = {};
   const next: Record<string, unknown> = {};
   let hasChanges = false;
@@ -164,24 +154,22 @@ export function buildSplitBlockProps(
   node: ElementNode | null,
   props?: Readonly<Record<string, unknown>>
 ): Record<string, unknown> {
-  const blockProps = node ? copyOwnSafeProps(node, 'children') : {};
+  const bp = node ? copyOwnSafeProps(node, 'children') : {};
   if (node?.listType) {
-    delete blockProps.listStart;
-    delete blockProps.listRestart;
+    delete bp.listStart;
+    delete bp.listRestart;
   }
-  if (isString(blockProps.id) && (!props || !Object.hasOwn(props, 'id'))) {
-    blockProps.id = allocateSplitId();
+  if (isString(bp.id) && (!props || !Object.hasOwn(props, 'id'))) {
+    bp.id = allocateSplitId();
   }
-  if (props) Object.assign(blockProps, cloneValue(props));
-  return blockProps;
+  if (props) Object.assign(bp, cloneValue(props));
+  return bp;
 }
 
 export const extractLeafMarks = (source: Readonly<Record<string, unknown>>) => {
   const marks: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (key !== 'text' && value != null && value !== false) {
-      marks[key] = value;
-    }
+  for (const [k, v] of Object.entries(source)) {
+    if (k !== 'text' && v != null && v !== false) marks[k] = v;
   }
   return marks;
 };
@@ -218,24 +206,21 @@ export function insertTextLeaf(
     };
   };
   if (marks !== null) {
-    const nextMarks = extractLeafMarks(marks);
-    const node = { ...nextMarks, text };
+    const nm = extractLeafMarks(marks);
+    const node = { ...nm, text };
     const same = hasSameLeafMarks(leaf, node);
     if (!leaf.text || same) {
       if (!same) {
-        const patch: Record<string, unknown> = { ...nextMarks };
+        const patch: Record<string, unknown> = { ...nm };
         for (const k in leaf) {
-          if (k !== 'text' && !Object.hasOwn(nextMarks, k)) {
-            patch[k] = undefined;
-          }
+          if (k !== 'text' && !Object.hasOwn(nm, k)) patch[k] = undefined;
         }
         tx.setLeafMarks(pt.path, patch, root);
       }
       const at = leaf.text ? off : 0;
       tx.insertText(pt.path, at, text, root);
       return {
-        keepMarks:
-          atEnd && Object.keys(nextMarks).some(nonInc) ? nextMarks : null,
+        keepMarks: atEnd && Object.keys(nm).some(nonInc) ? nm : null,
         point: { offset: at + text.length, path: pt.path },
       };
     }
@@ -273,13 +258,10 @@ export function insertTextLeaf(
 
 export const optRoot = (root?: string): { readonly root?: string } =>
   root !== undefined ? { root } : {};
-
 export const parentAndIndex = (path: Path): readonly [Path, number] => [
   path.slice(0, -1),
   path.at(-1) ?? 0,
 ];
-
-export { visitAllRootRefs, visitRootRefs } from './commit-pipeline';
 
 export function reserveRootKey(
   used: Set<string>,
@@ -287,14 +269,14 @@ export function reserveRootKey(
   firstSuffix = 2,
   reserved?: Set<string>
 ): string {
-  let suffix = firstSuffix;
-  let key = `${prefix}:${suffix}`;
-  while (used.has(key) || reserved?.has(key)) {
-    suffix += 1;
-    key = `${prefix}:${suffix}`;
+  let s = firstSuffix;
+  let k = `${prefix}:${s}`;
+  while (used.has(k) || reserved?.has(k)) {
+    s += 1;
+    k = `${prefix}:${s}`;
   }
-  used.add(key);
-  return key;
+  used.add(k);
+  return k;
 }
 
 export function isUnknownPreserveSchema(schema: CompiledSchema): boolean {
@@ -328,9 +310,7 @@ export function diffRecordMaps<V>(
 ): void {
   const p = prev ?? {};
   const n = next ?? {};
-  for (const k of Object.keys(p)) {
-    if (!Object.hasOwn(n, k)) onDelete(k);
-  }
+  for (const k of Object.keys(p)) if (!Object.hasOwn(n, k)) onDelete(k);
   for (const k of Object.keys(n)) {
     if (!Object.hasOwn(p, k) || !sameValue(p[k], n[k])) onSet(k, n[k]);
   }

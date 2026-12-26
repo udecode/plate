@@ -85,6 +85,11 @@ export const mapSelectionBookmark = (
   _steps: readonly Step[]
 ): SelectionBookmark | null => bookmark;
 
+export {
+  ChunkedAnchorStore,
+  createChunkedRangeSet,
+} from './storage/chunked-range-set';
+
 /** Converts a SelectionBookmark back into an editor Selection. */
 export const resolveSelectionBookmark = (
   _editor: Editor,

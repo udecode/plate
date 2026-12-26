@@ -5,12 +5,13 @@ import type {
   CommandPluginNode,
 } from './command';
 import type { Editor } from './editor-types';
-import type {
-  Facet,
-  FacetPluginNode,
-  Plugin,
-  PluginNode,
-  Precedence,
+import {
+  type Facet,
+  type FacetPluginNode,
+  getFacetSlotCount,
+  type Plugin,
+  type PluginNode,
+  type Precedence,
 } from './facet';
 import {
   componentFacet,
@@ -135,10 +136,13 @@ interface ConfiguredPluginNode<
   readonly options: Partial<O>;
 }
 
-const { freeze } = Object;
+const { freeze, hasOwn } = Object;
+const UNSET = Symbol('platejs.facetSlotUnset');
+const EMPTY_ARR: readonly never[] =
+  /*#__PURE__*/
+  freeze([]);
 const isPlainObj = (v: unknown): v is Record<string, unknown> =>
   isPlainRecord(v) && !Object.getOwnPropertySymbols(v).length;
-
 const VALID_SPEC_KEYS = /^(?:build|conflicts|key|options|requires)$/;
 const VALID_CFG_EXTRAS =
   /^(?:component|enabled|initialState|initialViewState|renderStatic|type)$/;
@@ -151,7 +155,7 @@ const assertKeys = (
   extra?: unknown
 ) => {
   for (const k of Object.keys(obj)) {
-    if (!re.test(k) && !(isObj(extra) && Object.hasOwn(extra, k))) {
+    if (!re.test(k) && !(isObj(extra) && hasOwn(extra, k))) {
       failType(`Unknown ${kind} "${k}" for "${owner}"`);
     }
   }
@@ -165,22 +169,14 @@ function createPluginDef<O extends object>(
     failType('definePlugin requires key');
   }
   assertKeys(spec, VALID_SPEC_KEYS, 'plugin spec key (use build())', spec.key);
-  if (typeof spec.build !== 'function') {
-    failType('definePlugin requires build()');
-  }
-  const typedSpec = spec as unknown as PluginSpec<O>;
+  if (!isFn(spec.build)) failType('definePlugin requires build()');
+  const s = spec as unknown as PluginSpec<O>;
   const def: PluginDefinitionNode<O> = freeze({
     ...(builtin && { [BUILTIN_PLUGIN]: true }),
     [PLUGIN_NODE]: 'definition' as const,
     configure: (options: MergeConfigureOptions<O>): PluginNode => {
       if (!isPlainObj(options)) failType('.configure() requires an object');
-      assertKeys(
-        options,
-        VALID_CFG_EXTRAS,
-        'option',
-        def.key,
-        typedSpec.options
-      );
+      assertKeys(options, VALID_CFG_EXTRAS, 'option', def.key, s.options);
       return freeze({
         [PLUGIN_NODE]: 'configured' as const,
         definition: def,
@@ -188,11 +184,9 @@ function createPluginDef<O extends object>(
         options: { ...(options as Partial<O>) },
       } satisfies ConfiguredPluginNode<O>);
     },
-    ...(typedSpec.options !== undefined && {
-      defaultOptions: typedSpec.options,
-    }),
-    key: typedSpec.key,
-    spec: typedSpec,
+    ...(s.options !== undefined && { defaultOptions: s.options }),
+    key: s.key,
+    spec: s,
   });
   return def;
 }
@@ -235,12 +229,14 @@ export const defineBuiltinPlugin: typeof definePlugin = (spec) =>
   createPluginDef(spec, true) as any;
 
 type Ranked<T> = readonly [number, number, T];
-const sortBucket = <T>(list?: Array<Ranked<T>>): T[] =>
-  list ? list.sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((e) => e[2]) : [];
-
 const rankTable = <K, T>(src: Map<K, Array<Ranked<T>>>) => {
   const out = new Map<K, readonly T[]>();
-  for (const [k, list] of src) out.set(k, freeze(sortBucket(list)));
+  for (const [k, list] of src) {
+    out.set(
+      k,
+      freeze(list.sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((e) => e[2]))
+    );
+  }
   return out;
 };
 
@@ -252,7 +248,7 @@ const sameOpts = (
   const ka = Reflect.ownKeys(a);
   return (
     ka.length === Reflect.ownKeys(b).length &&
-    ka.every((k) => Object.hasOwn(b, k) && eq(a[k], b[k]))
+    ka.every((k) => hasOwn(b, k) && eq(a[k], b[k]))
   );
 };
 
@@ -282,7 +278,7 @@ const mergeOpts = (
   }
 };
 
-/** Compiles a tree of plugins into precedence-ordered facet and command override tables. */
+/** Compiles a tree of plugins into precedence-ordered flat-slot facet and command tables. */
 export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   if (!plugins.length) return EMPTY_COMPILED_PLUGINS;
   let activeOpts = new Map<string, Record<PropertyKey, unknown>>();
@@ -303,11 +299,11 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   const builtinCmds = new Map<string, Command<any, any>>();
   let order = 0;
 
-  const registerInto = (
+  const reg = (
     node: PluginNode,
     optsMap: Map<string, Record<PropertyKey, unknown>>,
     defsMap?: Map<string, PluginDefinitionNode<any>>,
-    onCollision?: (key: string) => void
+    onCol?: (key: string) => void
   ): PluginDefinitionNode<any> | null => {
     const kind = node[PLUGIN_NODE];
     if (kind !== 'definition' && kind !== 'configured') return null;
@@ -320,23 +316,21 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       : undefined;
     const prevDef = defsMap?.get(def.key);
     if (prevDef && prevDef !== def) {
-      onCollision?.(def.key);
+      onCol?.(def.key);
       return prevDef;
     }
-    const existingOpts = optsMap.get(def.key);
-    if (existingOpts) {
+    const existing = optsMap.get(def.key);
+    if (existing) {
       defsMap?.set(def.key, def);
-      if (isCfg) mergeOpts(existingOpts, patch);
-      const defEnabled = def.spec.options?.enabled;
+      if (isCfg) mergeOpts(existing, patch);
+      const de = def.spec.options?.enabled;
       if (
-        existingOpts.enabled === false &&
-        defEnabled !== false &&
+        existing.enabled === false &&
+        de !== false &&
         (!isCfg ||
-          (patch &&
-            Object.hasOwn(patch, 'enabled') &&
-            patch.enabled === undefined))
+          (patch && hasOwn(patch, 'enabled') && patch.enabled === undefined))
       ) {
-        existingOpts.enabled = defEnabled ?? true;
+        existing.enabled = de ?? true;
       }
       return def;
     }
@@ -348,8 +342,8 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     }
     visiting.push(def.key);
     try {
-      for (const req of def.spec.requires ?? []) {
-        walkPlugins(req, (n) => registerInto(n, optsMap, defsMap, onCollision));
+      for (const req of def.spec.requires ?? EMPTY_ARR) {
+        walkPlugins(req, (n) => reg(n, optsMap, defsMap, onCol));
       }
       const options: Record<PropertyKey, unknown> = { ...def.spec.options };
       mergeOpts(options, patch);
@@ -360,6 +354,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     }
     return def;
   };
+
   const push = <K, V>(
     map: Map<K, Array<Ranked<V>>>,
     k: K,
@@ -367,19 +362,22 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     p: Precedence = 'default'
   ) => {
     order += 1;
-    getOrInit(map, k, () => []).push([PRECEDENCE_RANK[p] ?? 2, order, v]);
+    return getOrInit(map, k, () => []).push([
+      PRECEDENCE_RANK[p] ?? 2,
+      order,
+      v,
+    ]);
   };
 
-  for (const plugin of plugins) {
-    walkPlugins(plugin, (n) => registerInto(n, activeOpts));
-  }
+  for (const p of plugins) walkPlugins(p, (n) => reg(n, activeOpts));
   const initCount = activeOpts.size;
 
   let passDefs!: Map<string, PluginDefinitionNode<any>>;
   let passOpts!: Map<string, Record<PropertyKey, unknown>>;
-  let passCollision = '';
+  let passCol = '';
   let passOrder!: string[];
-  let structStableStreak = 0;
+  let streak = 0;
+
   for (let pass = 0; ; pass += 1) {
     facets.clear();
     cmds.clear();
@@ -389,52 +387,48 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     passOpts = new Map();
     const built = new Set<string>();
     passOrder = [];
-    passCollision = '';
-    const noteCollision = (key: string) => {
-      passCollision ||= key;
-    };
-    let currentKey: string | undefined;
+    passCol = '';
+    let curKey: string | undefined;
+
     const emit = (node: PluginNode) => {
       const kind = node[PLUGIN_NODE];
       if (kind === 'facet') {
         const f = node as FacetPluginNode;
         const val =
           f.facet.name === 'platejs:dataTransferFormat' &&
-          currentKey &&
+          curKey &&
           isObj(f.value)
-            ? own({ ...f.value }, currentKey)
-            : f.facet.name === 'platejs:domLeafSpec' &&
-                currentKey &&
-                isFn(f.value)
+            ? own({ ...f.value }, curKey)
+            : f.facet.name === 'platejs:domLeafSpec' && curKey && isFn(f.value)
               ? own(
-                  (...a: any[]) => (f.value as (...x: any[]) => any)(...a),
-                  currentKey
+                  (...a: any[]) =>
+                    (f.value as (...args: any[]) => unknown)(...a),
+                  curKey
                 )
               : f.value;
         push(facets, f.facet, val, f.precedence);
       } else if (kind === 'command') {
         const c = node as CommandPluginNode;
         push(cmds, c.command, c.handler, c.precedence);
-        const builtinName = (
-          c.command as unknown as Record<symbol, string | undefined>
-        )[BUILTIN_CMD];
-        if (builtinName) builtinCmds.set(builtinName, c.command);
+        const bn = (c.command as unknown as Record<symbol, string | undefined>)[
+          BUILTIN_CMD
+        ];
+        if (bn) builtinCmds.set(bn, c.command);
       } else {
-        const def = registerInto(node, passOpts, passDefs, noteCollision);
+        const def = reg(node, passOpts, passDefs, (k) => {
+          passCol ||= k;
+        });
         if (!def || built.has(def.key)) return;
         built.add(def.key);
-        const optsForBuild =
-          activeOpts.get(def.key) ?? passOpts.get(def.key) ?? {};
-        if (optsForBuild.enabled === false) return;
-        for (const req of def.spec.requires ?? []) walkPlugins(req, emit);
+        const opts = activeOpts.get(def.key) ?? passOpts.get(def.key) ?? {};
+        if (opts.enabled === false) return;
+        for (const req of def.spec.requires ?? EMPTY_ARR) {
+          walkPlugins(req, emit);
+        }
         passOrder.push(def.key);
         let cached = buildCache.get(def.key);
-        if (
-          !cached ||
-          cached.def !== def ||
-          !sameOpts(cached.opts, optsForBuild)
-        ) {
-          const frozen = freeze({ ...optsForBuild });
+        if (!cached || cached.def !== def || !sameOpts(cached.opts, opts)) {
+          const frozen = freeze({ ...opts });
           const items = def.spec.build({ options: frozen });
           if (!Array.isArray(items)) {
             failType(`Plugin "${def.key}" build() must return an array.`);
@@ -442,16 +436,16 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
           cached = { def, items, opts: frozen };
           buildCache.set(def.key, cached);
         }
-        const prevKey = currentKey;
-        currentKey = def.key;
+        const prevKey = curKey;
+        curKey = def.key;
         try {
           for (const item of cached.items) walkPlugins(item, emit);
         } finally {
-          currentKey = prevKey;
+          curKey = prevKey;
         }
         const { component, initialState, initialViewState, renderStatic } =
-          optsForBuild;
-        const type = isString(optsForBuild.type) ? optsForBuild.type : def.key;
+          opts;
+        const type = isString(opts.type) ? opts.type : def.key;
         if (component != null) {
           push(
             facets,
@@ -464,11 +458,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
           push(
             facets,
             renderStaticFacet,
-            {
-              options: optsForBuild,
-              render: renderStatic,
-              type,
-            },
+            { options: opts, render: renderStatic, type },
             'low'
           );
         }
@@ -486,31 +476,33 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
         }
       }
     };
-    for (const plugin of plugins) walkPlugins(plugin, emit);
-    let exactConverged = true;
-    let dataConverged = true;
+
+    for (const p of plugins) walkPlugins(p, emit);
+    let exact = true;
+    let data = true;
     for (const key of built) {
-      const target = passOpts.get(key);
-      const cached = buildCache.get(key);
-      if (target && cached && !sameOpts(cached.opts, target)) {
-        exactConverged = false;
-        if (!sameOpts(cached.opts, target, sameValue)) {
-          dataConverged = false;
+      const tgt = passOpts.get(key);
+      const c = buildCache.get(key);
+      if (tgt && c && !sameOpts(c.opts, tgt)) {
+        exact = false;
+        if (!sameOpts(c.opts, tgt, sameValue)) {
+          data = false;
           break;
         }
       }
     }
-    if (exactConverged) break;
-    structStableStreak = dataConverged ? structStableStreak + 1 : 0;
+    if (exact) break;
+    streak = data ? streak + 1 : 0;
     if (pass >= Math.max(initCount, passDefs.size, 1) + 2) {
-      if (dataConverged && structStableStreak >= 2) break;
+      if (data && streak >= 2) break;
       failErr('Circular late plugin configuration did not converge.');
     }
     activeOpts = passOpts;
   }
-  if (passCollision) failErr(`Plugin key collision "${passCollision}".`);
-  const disabledPluginKeys: string[] = [];
-  const activeKeySet = new Set<string>();
+
+  if (passCol) failErr(`Plugin key collision "${passCol}".`);
+  const disabled: string[] = [];
+  const activeKeys = new Set<string>();
   const pluginOptions = new Map<string, Readonly<Record<string, unknown>>>();
   for (const [key] of passDefs) {
     const opts = passOpts.get(key) ?? {};
@@ -518,68 +510,90 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       if (key === 'debug' || key === 'html') {
         failType(`Cannot disable required plugin ${key}`);
       }
-      disabledPluginKeys.push(key);
+      disabled.push(key);
     } else {
-      activeKeySet.add(key);
+      activeKeys.add(key);
       pluginOptions.set(key, freeze({ ...opts }));
     }
   }
   for (const [key, def] of passDefs) {
-    if (!activeKeySet.has(key)) continue;
-    for (const req of def.spec.requires ?? []) {
+    if (!activeKeys.has(key)) continue;
+    for (const req of def.spec.requires ?? EMPTY_ARR) {
       walkPlugins(req, (n) => {
         const rk = (n as { readonly key?: string }).key;
-        if (rk && !activeKeySet.has(rk)) {
+        if (rk && !activeKeys.has(rk)) {
           failErr(`Plugin "${key}" requires disabled plugin "${rk}".`);
         }
       });
     }
-    for (const c of def.spec.conflicts ?? []) {
-      if (activeKeySet.has(c.key)) {
+    for (const c of def.spec.conflicts ?? EMPTY_ARR) {
+      if (activeKeys.has(c.key)) {
         failErr(`Plugin "${key}" conflicts with "${c.key}".`);
       }
     }
   }
 
   const facetValues = rankTable(facets);
-  const cache = new Map<object, unknown>();
+  const slots = new Array<unknown>(getFacetSlotCount()).fill(UNSET);
+  let extraCache: Map<object, unknown> | undefined;
+
+  const combineFacet = (
+    token: {
+      readonly combine: (
+        values: readonly any[],
+        compiled?: CompiledPlugins
+      ) => any;
+    },
+    vals: readonly any[]
+  ) =>
+    (token as unknown) === keymapFacet
+      ? compileKeymap(vals as readonly KeymapEntry[])
+      : token.combine(vals, compiled);
+
   const compiled: CompiledPlugins = freeze({
     ...(builtinCmds.size && { builtinCommands: builtinCmds }),
     commandOverrides: rankTable(cmds),
-    ...(disabledPluginKeys.length && {
-      disabledPluginKeys: freeze(disabledPluginKeys),
-    }),
+    ...(disabled.length && { disabledPluginKeys: freeze(disabled) }),
     facetValues,
     getFacet: <Out>(token: {
       readonly combine: (
         values: readonly any[],
         compiled?: CompiledPlugins
       ) => Out;
-    }) =>
-      getOrInit(cache, token, () => {
-        const vals = facetValues.get(token as Facet<any, any>) ?? [];
-        return (token as unknown) === keymapFacet
-          ? compileKeymap(vals as readonly KeymapEntry[])
-          : token.combine(vals, compiled);
-      }) as Out,
+      readonly id?: number;
+    }) => {
+      const { id } = token;
+      if (id !== undefined) {
+        if (id < slots.length && slots[id] !== UNSET) return slots[id] as Out;
+        return (slots[id] = combineFacet(
+          token,
+          facetValues.get(token as Facet<any, any>) ?? EMPTY_ARR
+        )) as Out;
+      }
+      return getOrInit((extraCache ??= new Map()), token, () =>
+        combineFacet(
+          token,
+          facetValues.get(token as Facet<any, any>) ?? EMPTY_ARR
+        )
+      ) as Out;
+    },
     pluginDefs: passDefs,
-    pluginKeys: activeKeySet,
+    pluginKeys: activeKeys,
     pluginOptions,
     pluginOrder: freeze(passOrder),
     rawPlugins: freeze(plugins.slice()),
   });
-  for (const [token, values] of facetValues) token.validate?.(values, compiled);
   if (facetValues.has(keymapFacet)) compiled.getFacet(keymapFacet);
+  for (const [token, values] of facetValues) token.validate?.(values, compiled);
   return compiled;
 }
 
 /** Replaces the active plugins on `editor`, recompiling all facets and command overrides. */
 export function setPlugins(editor: Editor, plugins: readonly Plugin[]): void {
-  const compiled = compilePlugins(plugins);
   (
     editor as unknown as Record<
       symbol,
       ((next: CompiledPlugins) => void) | undefined
     >
-  )[SET_PLUGINS_SYMBOL]?.(compiled);
+  )[SET_PLUGINS_SYMBOL]?.(compilePlugins(plugins));
 }

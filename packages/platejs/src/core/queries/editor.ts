@@ -11,13 +11,9 @@ import {
   type PluginShortcutSpec,
   schemaFacet,
 } from '../facets';
-import {
-  historyBlocked,
-  historyRegister,
-  runHistoryMeta,
-} from '../history-effects';
+import { historyBlocked } from '../history-effects';
 import { setPlugins } from '../plugin';
-import { getOrInit, isFunction, isObj, isString } from '../plugin-utils';
+import * as U from '../plugin-utils';
 import { countWork, ReactInputPort } from '../ports';
 import { type Reader, readStateOf } from '../read-state';
 import type { SchemaIdentity } from '../schema';
@@ -28,114 +24,103 @@ import {
   getSurfaceRuntime,
   writableSurface,
 } from '../surface-runtime';
-import {
-  collectContributions,
-  evaluateTransferPlan,
-  getSurfaceNodeLookup,
-  resolveTransferNodes,
-} from '../transfer-plan';
+import * as TP from '../transfer-plan';
 import { getTxDraft, TX_DRAFT } from '../tx-internal';
 import type { Transaction } from '../tx-types';
-import {
-  type Commit,
-  type CommitMeta,
-  type Descendant,
-  type DocumentValue,
-  type ElementNode,
-  type HistoryReadSnapshot,
-  type HistoryResult,
-  isElementNode,
-  type NodeKey,
-  type Path,
-  type Selection,
-} from '../types';
-import { nodesEntries } from './nodes';
-import { valueGet } from './roots';
-import { selectionGet } from './selection-basic';
+import * as T from '../types';
+import { nodesEntries, selectionGet, valueGet } from './nodes';
 
-export { historyRegister, runHistoryMeta };
+export { historyRegister, runHistoryMeta } from '../history-effects';
 
+type Ed = Editor;
+type R = Reader;
+type Tx = Transaction;
+type Rec = Record<string, unknown>;
+type KeySpec = string | { readonly key: string };
+type CacheEntry = readonly [number, number, unknown, unknown];
+type ArgCache = [
+  WeakMap<object, CacheEntry>,
+  Map<unknown, CacheEntry>,
+  number,
+  number,
+];
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- dynamic plugin options bag default
+type DynOpts = Readonly<Record<string, any>>;
+type Shortcut = Omit<PluginShortcutSpec, 'keys'> & {
+  readonly keys?: string | readonly string[];
+};
+const { isArray } = Array;
+const { entries, freeze, hasOwn, keys } = Object;
 const NOOP = () => {};
-
-const historySourceOf = (editor: Editor, rt = getSurfaceRuntime(editor)) =>
-  getEditorHistoryCoordinator(editor) ?? rt?.getHistoryPort();
+const INDEX_CACHES = new WeakMap<
+  EditorSurfaceRuntime,
+  WeakMap<object, Map<object, ArgCache>>
+>();
+const historyOf = (e: Ed, rt = getSurfaceRuntime(e)) =>
+  getEditorHistoryCoordinator(e) ?? rt?.getHistoryPort();
 
 /** Runs a dry-run transaction against `editor` and discards all writes. */
-export function canUpdate<T>(
-  editor: Reader,
-  fn: (tx: Transaction) => T
-): [T] extends [void] ? Commit | boolean | null : T {
-  const rt = getSurfaceRuntime(editor);
-  const target = EDITOR_INTERNALS.has(editor as Editor)
-    ? (editor as Editor)
-    : rt?.getEditor();
-  const controls = target ? EDITOR_INTERNALS.get(target) : undefined;
-  if (!target || !controls || rt?.isDestroyed()) {
+export function canUpdate<X>(
+  ed: R,
+  fn: (tx: Tx) => X
+): [X] extends [void] ? T.Commit | boolean | null : X {
+  const rt = getSurfaceRuntime(ed);
+  const t = EDITOR_INTERNALS.has(ed as Ed) ? (ed as Ed) : rt?.getEditor();
+  const c = t ? EDITOR_INTERNALS.get(t) : undefined;
+  if (!t || !c || rt?.isDestroyed()) {
     throw new Error('Cannot read a destroyed editor');
   }
-  return controls.runReadTransaction(target, fn) as [T] extends [void]
-    ? Commit | boolean | null
-    : T;
+  return c.runReadTransaction(t, fn) as [X] extends [void]
+    ? T.Commit | boolean | null
+    : X;
 }
-
 /** Dry-runs a command on `editor` and returns true when it succeeds without refusal. */
 export function canCommand<In, Out>(
-  editor: Editor,
-  command: Command<In, Out>,
+  e: Ed,
+  cmd: Command<In, Out>,
   ...input: [In] extends [void]
     ? []
     : undefined extends In
       ? [input?: In]
       : [input: In]
 ): boolean {
-  const rt = getSurfaceRuntime(editor);
-  if (!rt || rt.isWriteBlocked()) return false;
+  if (!writableSurface(e)) return false;
   let ok = false;
-  const commit = canUpdate(editor, (tx) => {
-    const res = (tx.run as (c: Command<In, Out>, i?: In) => Out)(
-      command,
-      input[0]
-    );
-    ok = res !== false;
+  const c = canUpdate(e, (tx) => {
+    ok =
+      (tx.run as (c: Command<In, Out>, i?: In) => Out)(cmd, input[0]) !== false;
   });
-  return Boolean(ok && commit !== null);
+  return Boolean(ok && c !== null);
 }
-
 /** Runs an update transaction on `editor` and returns an `EditorUpdateResult`. */
-export function updateResult<T = void>(
-  editor: Editor,
-  metaOrFn: CommitMeta | ((tx: Transaction) => T),
-  maybeFn?: (tx: Transaction) => T
-): EditorUpdateResult<T> {
-  const rt = getSurfaceRuntime(editor);
+export function updateResult<X = void>(
+  e: Ed,
+  metaOrFn: T.CommitMeta | ((tx: Tx) => X),
+  maybeFn?: (tx: Tx) => X
+): EditorUpdateResult<X> {
+  const rt = getSurfaceRuntime(e);
   if (!rt || rt.isWriteBlocked()) {
     return {
       reason: !rt || rt.isDestroyed() ? 'destroyed' : 'read-only',
       status: 'refused',
     };
   }
-  let val!: T;
-  const run = typeof metaOrFn === 'function' ? metaOrFn : maybeFn;
-  if (!run) {
-    return { reason: 'policy', status: 'refused' };
-  }
-  const session = rt.getSession();
-  const nested = resultSessions.has(session);
-  resultSessions.add(session);
-  const wrap = (tx: Transaction) => {
+  const run = U.isFunction(metaOrFn) ? metaOrFn : maybeFn;
+  if (!run) return { reason: 'policy', status: 'refused' };
+  let val!: X;
+  const s = rt.getSession();
+  const nested = resultSessions.has(s);
+  resultSessions.add(s);
+  const wrap = (tx: Tx) => {
     val = run(tx);
   };
   let commit: unknown = null;
   try {
-    commit = isFunction(metaOrFn)
-      ? editor.update(wrap)
-      : editor.update(metaOrFn, wrap);
+    commit = U.isFunction(metaOrFn) ? e.update(wrap) : e.update(metaOrFn, wrap);
   } finally {
-    if (!nested) resultSessions.delete(session);
+    if (!nested) resultSessions.delete(s);
   }
-  if (commit != null) {
-    return { status: 'committed', value: val };
-  }
+  if (commit != null) return { status: 'committed', value: val };
   const refusal = rt.getLastRefusal?.();
   return {
     ...(refusal !== undefined ? { refusal } : {}),
@@ -143,80 +128,61 @@ export function updateResult<T = void>(
     value: val,
   };
 }
-
 /** Returns the most recent committed transaction on `editor`, or `null`. */
-export const lastCommitGet = (editor: Editor): Commit | null =>
-  getSurfaceRuntime(editor)?.getLastCommit() ?? null;
-
+export const lastCommitGet = (e: Ed): T.Commit | null =>
+  getSurfaceRuntime(e)?.getLastCommit() ?? null;
 /** Returns true when `editor` is backed by a projected view or lens. */
-export const isEditorProjected = (editor: Editor): boolean =>
-  Boolean(
-    getSurfaceRuntime(editor)?.isProjected() ?? readStateOf(editor).isProjected
-  );
-
+export const isEditorProjected = (e: Ed): boolean =>
+  Boolean(getSurfaceRuntime(e)?.isProjected() ?? readStateOf(e).isProjected);
 /** Returns a persisted document envelope `{ document, schema, selection? }` for `editor`. */
 export const persistedGet = (
-  editor: Editor,
-  options?: { readonly selection?: boolean }
+  e: Ed,
+  o?: { readonly selection?: boolean }
 ): {
-  readonly document: DocumentValue & {
+  readonly document: T.DocumentValue & {
     readonly children: ReadonlyArray<
-      ElementNode & { readonly children: readonly any[] }
+      T.ElementNode & { readonly children: readonly any[] }
     >;
   };
   readonly schema: SchemaIdentity;
-  readonly selection?: Selection | null;
+  readonly selection?: T.Selection | null;
 } => ({
-  document: valueGet(editor),
-  schema: editor.state.schema.identity(),
-  ...(options?.selection ? { selection: selectionGet(editor) } : {}),
+  document: valueGet(e),
+  schema: e.state.schema.identity(),
+  ...(o?.selection ? { selection: selectionGet(e) } : {}),
 });
-
 /** Returns the underlying main-root `ChunkedList` when available on `editor`. */
 export const chunksGet = (
-  editor: Editor,
+  e: Ed,
   root?: string
-): ChunkedList<Descendant> | null =>
-  readStateOf(editor).getChunks?.(root === 'main' ? undefined : root) ?? null;
-
-type IndexCacheEntry = readonly [number, number, unknown, unknown];
-type IndexArgCache = [
-  WeakMap<object, IndexCacheEntry>,
-  Map<unknown, IndexCacheEntry>,
-  number,
-  number,
-];
-const INDEX_CACHES =
-  /*#__PURE__*/
-  new WeakMap<
-    EditorSurfaceRuntime,
-    WeakMap<object, Map<object, IndexArgCache>>
-  >();
-
+): ChunkedList<T.Descendant> | null =>
+  readStateOf(e).getChunks?.(root === 'main' ? undefined : root) ?? null;
 /** Reads a memoized derived index value from `editor`. */
-export function indexGet<T>(
-  editor: Editor,
-  index: {
-    readonly compute?: (ctx: Editor, arg?: any) => T;
-    readonly equals?: (a: T, b: T) => boolean;
+export function indexGet<X>(
+  e: Ed,
+  idx: {
+    readonly compute?: (ctx: Ed, arg?: any) => X;
+    readonly equals?: (a: X, b: X) => boolean;
   },
   arg?: unknown
-): T {
-  if (!isFunction(index?.compute)) return undefined as T;
-  const rt = getSurfaceRuntime(editor);
-  if (!rt) return index.compute(editor, arg);
+): X {
+  if (!U.isFunction(idx?.compute)) return undefined as X;
+  const rt = getSurfaceRuntime(e);
+  if (!rt) return idx.compute(e, arg);
   const s = rt.getSession();
-  const a = getOrInit(
-    getOrInit(
-      getOrInit(INDEX_CACHES, rt, () => new WeakMap()),
-      s,
-      () => new Map()
-    ),
-    index,
-    (): IndexArgCache => [new WeakMap(), new Map(), s.version, s.readEpoch]
+  const bySess = U.getOrInit(
+    U.getOrInit(INDEX_CACHES, rt, () => new WeakMap()),
+    s,
+    () => new Map()
   );
-  const cache = isObj(arg) || isFunction(arg) ? a[0] : a[1];
-  const prev = cache.get(arg);
+  const a = U.getOrInit(bySess, idx, (): ArgCache => [
+    new WeakMap(),
+    new Map(),
+    s.version,
+    s.readEpoch,
+  ]);
+  const isWk = U.isObj(arg) || U.isFunction(arg);
+  const prev = isWk ? a[0].get(arg) : a[1].get(arg);
   const pv = rt.isProjected() ? rt.getProjectedRead() : undefined;
   if (
     prev &&
@@ -224,53 +190,51 @@ export function indexGet<T>(
     prev[1] === s.readEpoch &&
     (!pv || prev[2] === pv)
   ) {
-    return prev[3] as T;
+    return prev[3] as X;
   }
   if (a[2] !== s.version || a[3] !== s.readEpoch) {
     a[1].clear();
     a[2] = s.version;
     a[3] = s.readEpoch;
   }
-  const next = index.compute(editor, arg);
+  const next = idx.compute(e, arg);
   const val =
-    prev && isFunction(index.equals) && index.equals(prev[3] as T, next)
-      ? (prev[3] as T)
+    prev && U.isFunction(idx.equals) && idx.equals(prev[3] as X, next)
+      ? (prev[3] as X)
       : next;
-  if (cache === a[1] && !a[1].has(arg) && a[1].size >= 256) {
+  if (!isWk && !a[1].has(arg) && a[1].size >= 256) {
     a[1].delete(a[1].keys().next().value);
   }
-  cache.set(arg, [s.version, s.readEpoch, pv, val]);
+  const entry = [s.version, s.readEpoch, pv, val] as const;
+  if (isWk) a[0].set(arg, entry);
+  else a[1].set(arg, entry);
   return val;
 }
-
 /** Finds the unique node holding `property === value` on an editor or transaction. */
 export function uniqueHolder(
-  reader: Reader,
-  property: string,
-  value: unknown,
-  opts?: { readonly root?: string }
-): Readonly<{ key: NodeKey; path: Path; root: string }> | null {
-  if (value === undefined) return null;
-  const rootsFor = (allRoots: Readonly<Record<string, unknown>>) =>
-    opts?.root !== undefined
-      ? [normRoot(opts.root)]
-      : [undefined, ...Object.keys(allRoots)];
-  const hit = (key: NodeKey, path: Path, root: string) =>
-    Object.freeze({ key, path, root });
-  if (TX_DRAFT in reader) {
-    const tx = reader as unknown as Transaction;
-    const draft = getTxDraft(tx);
-    for (const r of rootsFor(draft.curValue.roots ?? {})) {
-      const root = r ?? 'main';
-      for (const [node, path] of nodesEntries(tx, { root })) {
+  r: R,
+  prop: string,
+  val: unknown,
+  o?: { readonly root?: string }
+): Readonly<{ key: T.NodeKey; path: T.Path; root: string }> | null {
+  if (val === undefined) return null;
+  const rootsFor = (all: Readonly<Rec>) =>
+    o?.root !== undefined ? [normRoot(o.root)] : [undefined, ...keys(all)];
+  const hit = (key: T.NodeKey, path: T.Path, root: string) =>
+    freeze({ key, path, root });
+  if (TX_DRAFT in r) {
+    const tx = r as unknown as Tx;
+    const d = getTxDraft(tx);
+    for (const rt of rootsFor(d.curValue.roots ?? {})) {
+      const root = rt ?? 'main';
+      for (const [n, path] of nodesEntries(tx, { root })) {
         if (
-          isElementNode(node) &&
-          Object.hasOwn(node, property) &&
-          sameValue((node as Record<string, unknown>)[property], value)
+          T.isElementNode(n) &&
+          hasOwn(n, prop) &&
+          sameValue((n as Rec)[prop], val)
         ) {
           return hit(
-            draft.params.getNodeKey?.(node) ??
-              (isString(node.id) ? node.id : ''),
+            d.params.getNodeKey?.(n) ?? (U.isString(n.id) ? n.id : ''),
             path,
             root
           );
@@ -280,288 +244,212 @@ export function uniqueHolder(
     return null;
   }
   countWork('unique.holderQuery');
-  const ed = reader as Editor;
+  const ed = r as Ed;
   const rt = getSurfaceRuntime(ed);
-  const lookup = getSurfaceNodeLookup(ed);
+  const lookup = TP.getSurfaceNodeLookup(ed);
   if (!rt || !lookup || rt.isDestroyed()) return null;
-  const session = rt.getSession();
-  for (const r of rootsFor(rt.getProjectedRead().roots)) {
-    const root = r ?? 'main';
-    const propMap = lookup.ensurePropMap(
-      lookup.getRootNodeLookupIndex(root, session),
-      property
-    );
-    let match = propMap.get(value);
-    if (!match && isObj(value)) {
-      for (const [cand, entry] of propMap) {
-        if (sameValue(cand, value)) {
-          match = entry;
+  const s = rt.getSession();
+  for (const rn of rootsFor(rt.getProjectedRead().roots)) {
+    const root = rn ?? 'main';
+    const map = lookup.getPropMap(root, s, prop);
+    let m = map.get(val);
+    if (!m && U.isObj(val)) {
+      for (const [k, e] of map) {
+        if (sameValue(k, val)) {
+          m = e;
           break;
         }
       }
     }
-    if (match) return hit(session.getNodeKey(match[0]), match[1], root);
+    if (m) return hit(s.getNodeKey(m[0]), m[1], root);
   }
   return null;
 }
-
 /** Evaluates whether a node or text transfer plan is admitted by `editor`. */
 export const transferCheck = (
-  editor: Editor,
+  e: Ed,
   input?: unknown,
-  options?: { readonly intent?: 'copy' | 'move' }
+  o?: { readonly intent?: 'copy' | 'move' }
 ): {
   readonly admitted: boolean;
   readonly reason?: string;
   readonly to?: unknown;
 } => {
-  const rt = getSurfaceRuntime(editor);
-  if (!rt || rt.isWriteBlocked()) {
-    return { admitted: false, reason: 'read-only-target' };
-  }
+  const rt = writableSurface(e);
+  if (!rt) return { admitted: false, reason: 'read-only-target' };
   if (input == null) return { admitted: true };
-  for (const accept of collectContributions<any>(editor, 'transfer.accept')) {
-    if (isFunction(accept?.check)) {
-      const res = accept.check(editor, input, options);
-      if (res !== undefined) return res;
-    }
+  for (const a of TP.collectContributions<any>(e, 'transfer.accept')) {
+    const res = U.isFunction(a?.check) ? a.check(e, input, o) : undefined;
+    if (res !== undefined) return res;
   }
-  const p = evaluateTransferPlan(rt, editor, input, options?.intent);
+  const p = TP.evaluateTransferPlan(rt, e, input, o?.intent);
   return p.admitted
     ? { admitted: true, to: p.text ? { point: p.text.point } : p.targetEdge }
     : { admitted: false, reason: p.reason };
 };
-
 /** Resolves the draggable/transferable node keys for `options` (or selection) in `editor`. */
-export const transferNodes = (
-  editor: Editor,
-  options?: Record<string, unknown>
-): readonly NodeKey[] => {
-  let keys = resolveTransferNodes(editor, options);
-  for (const accept of collectContributions<any>(editor, 'transfer.accept')) {
-    if (isFunction(accept?.nodes)) {
-      const next = accept.nodes(editor, options, keys);
-      if (Array.isArray(next)) keys = next;
-    }
+export const transferNodes = (e: Ed, o?: Rec): readonly T.NodeKey[] => {
+  let ks = TP.resolveTransferNodes(e, o);
+  for (const a of TP.collectContributions<any>(e, 'transfer.accept')) {
+    const next = U.isFunction(a?.nodes) ? a.nodes(e, o, ks) : null;
+    if (isArray(next)) ks = next;
   }
-  return keys;
+  return ks;
 };
-
 /** Returns true when a history controller is active on `editor`. */
-export const hasHistory = (editor: Editor): boolean =>
-  Boolean(historySourceOf(editor));
-
-const canReplayHistory = (
-  editor: Editor,
-  key: 'canRedo' | 'canUndo'
-): boolean => {
-  const rt = writableSurface(editor);
-  return Boolean(rt && historySourceOf(editor, rt)?.[key]?.());
+export const hasHistory = (e: Ed): boolean => Boolean(historyOf(e));
+const canReplay = (e: Ed, k: 'canRedo' | 'canUndo') => {
+  const rt = writableSurface(e);
+  return Boolean(rt && historyOf(e, rt)?.[k]?.());
 };
-
-const replayHistory = (
-  editor: Editor,
+const replay = (
+  e: Ed,
   dir: 'redo' | 'undo',
-  options?: Readonly<Record<string, unknown>>
-): HistoryResult => {
-  const rt = writableSurface(editor);
-  if (!rt) return historyBlocked(getSurfaceRuntime(editor));
-  const c = options === undefined && getEditorHistoryCoordinator(editor);
-  if (c) return c[dir]() as HistoryResult;
+  o?: Readonly<Rec>
+): T.HistoryResult => {
+  const rt = writableSurface(e);
+  if (!rt) return historyBlocked(getSurfaceRuntime(e));
+  const c = o === undefined && getEditorHistoryCoordinator(e);
+  if (c) return c[dir]() as T.HistoryResult;
   const p = rt.getHistoryPort();
   return (
-    p?.[`${dir}Result`]?.(options) ?? {
-      status: p?.[dir](options) ? 'applied' : 'empty',
-    }
+    p?.[`${dir}Result`]?.(o) ?? { status: p?.[dir](o) ? 'applied' : 'empty' }
   );
 };
-
 /** Returns true when `editor` has an undo entry available. */
-export const canUndo = (editor: Editor): boolean =>
-  canReplayHistory(editor, 'canUndo');
-
+export const canUndo = (e: Ed): boolean => canReplay(e, 'canUndo');
 /** Returns true when `editor` has a redo entry available. */
-export const canRedo = (editor: Editor): boolean =>
-  canReplayHistory(editor, 'canRedo');
-
+export const canRedo = (e: Ed): boolean => canReplay(e, 'canRedo');
 /** Returns the pending async history replay direction (`'undo' | 'redo' | null`). */
-export const historyPending = (editor: Editor): 'redo' | 'undo' | null =>
-  historySourceOf(editor)?.pending?.() ?? null;
-
+export const historyPending = (e: Ed): 'redo' | 'undo' | null =>
+  historyOf(e)?.pending?.() ?? null;
 /** Returns the history snapshot for `editor`. */
-export const historySnapshot = (editor: Editor): HistoryReadSnapshot =>
-  getSurfaceRuntime(editor)?.getHistoryPort()?.getSnapshot?.() ?? {
-    pending: () => historyPending(editor),
+export const historySnapshot = (e: Ed): T.HistoryReadSnapshot =>
+  getSurfaceRuntime(e)?.getHistoryPort()?.getSnapshot?.() ?? {
+    pending: () => historyPending(e),
     redos: [],
     undos: [],
   };
-
 /** Runs undo on `editor`. */
-export const undo = (
-  editor: Editor,
-  options?: Readonly<Record<string, unknown>>
-): HistoryResult => replayHistory(editor, 'undo', options);
-
+export const undo = (e: Ed, o?: Readonly<Rec>): T.HistoryResult =>
+  replay(e, 'undo', o);
 /** Runs redo on `editor`. */
-export const redo = (
-  editor: Editor,
-  options?: Readonly<Record<string, unknown>>
-): HistoryResult => replayHistory(editor, 'redo', options);
-
+export const redo = (e: Ed, o?: Readonly<Rec>): T.HistoryResult =>
+  replay(e, 'redo', o);
 /** Reconfigures an installed plugin compartment or replaces plugins on `editor`. */
 export const reconfigurePlugins = (
-  editor: Editor,
+  e: Ed,
   slotOrPlugins: unknown,
   next?: unknown
 ): void => {
-  const rt = getSurfaceRuntime(editor);
-  if (!rt || rt.isWriteBlocked()) return;
-  if (Array.isArray(slotOrPlugins) && next === undefined) {
-    setPlugins(editor, slotOrPlugins as readonly Plugin[]);
+  if (!writableSurface(e)) return;
+  if (isArray(slotOrPlugins) && next === undefined) {
+    setPlugins(e, slotOrPlugins as readonly Plugin[]);
     return;
   }
-  const slotKey = isString(slotOrPlugins)
+  const slot = U.isString(slotOrPlugins)
     ? slotOrPlugins
-    : isObj(slotOrPlugins) && isString(slotOrPlugins.key)
+    : U.isObj(slotOrPlugins) && U.isString(slotOrPlugins.key)
       ? slotOrPlugins.key
-      : undefined;
-  if (!slotKey || next === undefined) return;
-  const targetKey = slotKey.startsWith('compartment:')
-    ? slotKey
-    : `compartment:${slotKey}`;
-  const current = editor.state.plugins.rawPlugins;
-  const replacement =
-    isObj(slotOrPlugins) && isFunction(slotOrPlugins.of)
+      : '';
+  if (!slot || next === undefined) return;
+  const target = slot.startsWith('compartment:') ? slot : `compartment:${slot}`;
+  const rep =
+    U.isObj(slotOrPlugins) && U.isFunction(slotOrPlugins.of)
       ? (slotOrPlugins.of as (v: unknown) => Plugin)(next)
       : (next as Plugin);
-  let replaced = false;
-  const updated = current.map((p: Plugin) => {
-    const k = isObj(p) && isString(p.key) ? p.key : undefined;
-    if (k === targetKey || k === slotKey) {
-      replaced = true;
-      return replacement;
+  let found = false;
+  const updated = e.state.plugins.rawPlugins.map((p: Plugin) => {
+    const k = U.isObj(p) && U.isString(p.key) ? p.key : undefined;
+    if (k === target || k === slot) {
+      found = true;
+      return rep;
     }
     return p;
   });
-  setPlugins(editor, replaced ? updated : [...updated, replacement]);
+  setPlugins(e, found ? updated : [...updated, rep]);
 };
-
-const pluginsOfReader = (reader: Reader) => {
-  if (TX_DRAFT in reader) {
-    return getTxDraft(reader as unknown as Transaction)?.params.plugins;
-  }
-  return readStateOf(reader).plugins;
-};
-
-const pluginKeyOf = (k: string | { readonly key: string }) =>
-  isString(k) ? k : isObj(k) && isString(k.key) ? k.key : '';
-
+const pluginsOf = (r: R) =>
+  TX_DRAFT in r
+    ? getTxDraft(r as unknown as Tx)?.params.plugins
+    : readStateOf(r).plugins;
+const keyOf = (k: KeySpec) =>
+  U.isString(k) ? k : U.isObj(k) && U.isString(k.key) ? k.key : '';
 /** Returns true when a plugin key or handle is installed on `reader`'s editor. */
-export const hasPlugin = (
-  reader: Reader,
-  keyOrPlugin: string | { readonly key: string }
-): boolean => {
-  const key = pluginKeyOf(keyOrPlugin);
-  return Boolean(key && pluginsOfReader(reader)?.pluginKeys.has(key));
-};
-
-// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- dynamic plugin options bag default
-type DynamicPluginOptions = Readonly<Record<string, any>>;
-
+export const hasPlugin = (r: R, k: KeySpec): boolean =>
+  Boolean(keyOf(k) && pluginsOf(r)?.pluginKeys.has(keyOf(k)));
 /** Returns the merged options for an installed plugin on `reader`, if any. */
-export const pluginOptions = <TOpts = DynamicPluginOptions>(
-  reader: Reader,
-  keyOrPlugin: string | { readonly key: string }
-): TOpts | undefined => {
-  const key = pluginKeyOf(keyOrPlugin);
-  return key
-    ? (pluginsOfReader(reader)?.pluginOptions.get(key) as TOpts | undefined)
+export const pluginOptions = <TOpts = DynOpts>(
+  r: R,
+  k: KeySpec
+): TOpts | undefined =>
+  keyOf(k)
+    ? (pluginsOf(r)?.pluginOptions.get(keyOf(k)) as TOpts | undefined)
     : undefined;
-};
-
 /** Returns the schema element type registered for `keyOrPlugin`, falling back to its key. */
 export const pluginElementType = (
-  reader: Reader,
-  keyOrPlugin: string | { readonly key: string; readonly type?: string }
+  r: R,
+  kp: string | { readonly key: string; readonly type?: string }
 ): string => {
-  const key = pluginKeyOf(keyOrPlugin);
-  if (!key) return '';
-  const { schema } = readStateOf(reader);
-  const schemaType =
-    schema.element(keyOrPlugin as any)?.type ?? schema.element(key)?.type;
-  if (isString(schemaType)) return schemaType;
-  if (!isString(keyOrPlugin) && isString(keyOrPlugin.type)) {
-    return keyOrPlugin.type;
-  }
-  const opts = pluginOptions<{ readonly type?: string }>(reader, key);
-  if (isString(opts?.type)) return opts.type;
-  let matched: string | undefined;
-  for (const c of pluginsOfReader(reader)?.getFacet(schemaFacet) ?? []) {
+  const k = keyOf(kp);
+  if (!k) return '';
+  const { schema } = readStateOf(r);
+  const direct =
+    schema.element(kp as any)?.type ??
+    schema.element(k)?.type ??
+    (!U.isString(kp) ? kp.type : undefined) ??
+    pluginOptions<{ readonly type?: string }>(r, k)?.type;
+  if (U.isString(direct)) return direct;
+  let matched = '';
+  for (const c of pluginsOf(r)?.getFacet(schemaFacet) ?? []) {
+    if (!('pluginKey' in c) || c.pluginKey !== k) continue;
     const t =
-      c.kind === 'node' && c.pluginKey === key
+      c.kind === 'node'
         ? c.node.type
-        : c.kind === 'raw' &&
-            c.pluginKey === key &&
-            isObj(c.schema) &&
-            isObj(c.schema.element)
+        : c.kind === 'raw' && U.isObj(c.schema) && U.isObj(c.schema.element)
           ? c.schema.element.type
           : undefined;
-    if (isString(t)) matched = t;
+    if (U.isString(t)) matched = t;
   }
-  return matched || key;
+  return matched || k;
 };
-
-/** Resolved shortcut specification returned by `pluginShortcuts` (with cleared bindings omitted). */
-type ResolvedPluginShortcutSpec = Omit<PluginShortcutSpec, 'keys'> & {
-  readonly keys?: string | readonly string[];
-};
-
 /** Returns the resolved named shortcut specs declared by `keyOrPlugin` on `reader`. */
 export const pluginShortcuts = (
-  reader: Reader,
-  keyOrPlugin: string | { readonly key: string }
-): Readonly<Record<string, ResolvedPluginShortcutSpec>> => {
-  const key = pluginKeyOf(keyOrPlugin);
-  if (!key) return {};
-  const entries = (pluginsOfReader(reader)?.facetValues.get(keymapFacet) ??
+  r: R,
+  kp: KeySpec
+): Readonly<Record<string, Shortcut>> => {
+  const k = keyOf(kp);
+  if (!k) return {};
+  const list = (pluginsOf(r)?.facetValues.get(keymapFacet) ??
     []) as readonly KeymapEntry[];
-  const merged: Record<string, ResolvedPluginShortcutSpec> = {};
-  for (const entry of entries) {
-    if (entry.pluginKey !== key || !isPlainRecord(entry.shortcuts)) continue;
-    for (const [name, raw] of Object.entries(entry.shortcuts)) {
+  const out: Record<string, Shortcut> = {};
+  for (const e of list) {
+    if (e.pluginKey !== k || !isPlainRecord(e.shortcuts)) continue;
+    for (const [name, raw] of entries(e.shortcuts)) {
       if (raw === undefined) continue;
-      if (raw === null) {
-        delete merged[name];
-      } else if (isFunction(raw)) {
-        merged[name] = { handler: raw, keys: name };
-      } else {
-        const prev = merged[name];
-        const { keys, ...rest } = raw;
-        if (keys === null) delete merged[name];
+      if (raw === null) delete out[name];
+      else if (U.isFunction(raw)) out[name] = { handler: raw, keys: name };
+      else {
+        const { keys: ks, ...rest } = raw;
+        if (ks === null) delete out[name];
         else {
-          const nextSpec: ResolvedPluginShortcutSpec = {
+          const nxt: Shortcut = {
             ...rest,
-            ...(keys !== undefined ? { keys } : {}),
+            ...(ks !== undefined ? { keys: ks } : {}),
           };
-          merged[name] = prev ? { ...prev, ...nextSpec } : nextSpec;
+          out[name] = out[name] ? { ...out[name], ...nxt } : nxt;
         }
       }
     }
   }
-  return merged;
+  return out;
 };
-
 /** Flushes pending React input settlement on `editor`, if mounted. */
-export const settleInput = (editor: Editor): void => {
-  editor.getPort(ReactInputPort)?.settleInput?.();
+export const settleInput = (e: Ed): void => {
+  e.getPort(ReactInputPort)?.settleInput?.();
 };
-
 /** Subscribes to typed-text notifications from the React input layer on `editor`. */
 export const subscribeTypedText = (
-  editor: Editor,
-  listener: (payload: {
-    readonly range?: unknown;
-    readonly text: string;
-  }) => void
-): (() => void) =>
-  editor.getPort(ReactInputPort)?.subscribeTypedText?.(listener) ?? NOOP;
+  e: Ed,
+  fn: (p: { readonly range?: unknown; readonly text: string }) => void
+): (() => void) => e.getPort(ReactInputPort)?.subscribeTypedText?.(fn) ?? NOOP;

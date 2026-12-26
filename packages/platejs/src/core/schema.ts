@@ -1,8 +1,8 @@
 import {
-  hasSameLeafMarks,
   cloneValue,
   comparePoints,
   getNodeAt,
+  hasSameLeafMarks,
   pathEquals,
 } from './clone';
 import {
@@ -14,7 +14,6 @@ import {
   isString,
   nonEmptyString,
 } from './plugin-utils';
-import { fnv1a64Hex } from './schema-targets';
 import { isNonNegativeSafeInt } from './step-validate';
 import type {
   Descendant,
@@ -26,6 +25,18 @@ import type {
 import { isElementNode, isTextNode } from './types';
 
 export { compileSchema } from './validate';
+
+const FNV_OFFSET = 0xcb_f2_9c_e4_84_22_23_25n;
+const FNV_PRIME = 0x1_00_00_00_01_b3n;
+const FNV_MASK = 0xff_ff_ff_ff_ff_ff_ff_ffn;
+
+function fnv1a64Hex(input: string): string {
+  let h = FNV_OFFSET;
+  for (let i = 0; i < input.length; i += 1) {
+    h = ((h ^ BigInt(input.charCodeAt(i))) * FNV_PRIME) & FNV_MASK;
+  }
+  return h.toString(16).padStart(16, '0');
+}
 
 /** Error thrown when a document or plugin violates schema validation rules. */
 export class EditorSchemaValidationError extends Error {
@@ -195,6 +206,11 @@ export interface CompiledSchema {
   readonly rootConstraint?: CompiledRootConstraint;
   readonly rootMax?: number;
   readonly rootMin?: number;
+  readonly settleSetRootSelection?: (
+    draft: import('./tx-types').TxDraft,
+    next: import('./types').Selection | null,
+    prev: import('./types').Selection | null
+  ) => import('./types').Selection | null;
   readonly validateRecord?: (collection: string, value: unknown) => void;
   readonly validateNodeProps?: (
     node: ElementNode,
@@ -211,7 +227,7 @@ export const fnv1a64SchemaHex = (input: string) =>
 export const isNamedSchemaConfig = (
   config?: SchemaIdentityConfig
 ): config is SchemaIdentityConfig & { id: string } =>
-  isObj(config) && !!nonEmptyString(config.id);
+  isObj(config) && Boolean(nonEmptyString(config.id));
 export const schemaVersion = (config: SchemaIdentityConfig) =>
   typeof config.version === 'number' ? config.version : 1;
 
@@ -250,9 +266,7 @@ export function validateRecordSets(
 ) {
   if (!records || !validate) return;
   for (const [col, rows] of Object.entries(records)) {
-    if (!isPlainObj(rows)) {
-      schemaError('Expected record set.');
-    }
+    if (!isPlainObj(rows)) schemaError('Expected record set.');
     for (const row of Object.values(rows)) validate(col, row);
   }
 }
@@ -266,7 +280,6 @@ export type StorageContractBuilder = (
 export const STORAGE_CONTRACT_BUILDER =
   /*#__PURE__*/
   Symbol('platejs.storageContract');
-
 export const ROOT_PREFIX_REPAIR =
   /*#__PURE__*/
   Symbol('platejs.rootPrefixRepair');
@@ -279,10 +292,48 @@ export interface InlineRepairHooks {
 export const INLINE_REPAIR_HOOKS =
   /*#__PURE__*/
   Symbol('platejs.inlineRepairHooks');
-
 export const EXCLUDED_CONTENT_TYPES =
   /*#__PURE__*/
   Symbol('platejs.excludedContentTypes');
+export const SCHEMA_DSL_HOOK =
+  /*#__PURE__*/
+  Symbol('platejs.schemaDsl');
+
+export interface SchemaBorderResult {
+  readonly aliases: ReadonlyMap<string, string>;
+  readonly fillMissingContentRoots?: (
+    doc: DocumentValue | readonly Descendant[],
+    schema: CompiledSchema
+  ) => DocumentValue | readonly Descendant[];
+  readonly normalizeInitialRecords?: (
+    doc: DocumentValue,
+    unknownRecords?: 'omit' | 'reject'
+  ) => DocumentValue;
+  readonly schema: CompiledSchema;
+  readonly schemaConfig?: SchemaIdentityConfig;
+  readonly validateCommitSteps?: (
+    afterValue: DocumentValue,
+    steps: ReadonlyArray<import('./types').Step>,
+    origin: string | undefined,
+    isHistoryReplay: boolean,
+    isTrustedRemote: boolean
+  ) => Error | null;
+  readonly validateStepsProps?: (
+    steps: ReadonlyArray<import('./types').Step>,
+    afterValue: DocumentValue,
+    report?: (property: string) => void
+  ) => boolean;
+}
+
+export interface SchemaDslHook {
+  readonly compile: (
+    items: ReadonlyArray<import('./facets').SchemaContribution>,
+    explicitSchema?: SchemaIdentityConfig,
+    pluginKeys?: ReadonlySet<string>,
+    pluginOptions?: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+    pluginDefs?: ReadonlyMap<string, unknown>
+  ) => SchemaBorderResult;
+}
 
 /** Extracted document fragment with open start and end depths for clipboard ops. */
 export interface Slice {
@@ -297,38 +348,38 @@ function sliceNodesRange(
   from: Point | null,
   to: Point | null
 ): Descendant[] {
-  const startIdx = from ? from.path[depth] : 0;
-  const endIdx = to ? to.path[depth] : nodes.length - 1;
-  if (startIdx === undefined || endIdx === undefined) return [];
+  const s = from ? from.path[depth] : 0;
+  const e = to ? to.path[depth] : nodes.length - 1;
+  if (s === undefined || e === undefined) return [];
   const out: Descendant[] = [];
   for (
-    let i = Math.max(0, startIdx), hi = Math.min(nodes.length - 1, endIdx);
+    let i = Math.max(0, s), hi = Math.min(nodes.length - 1, e);
     i <= hi;
     i += 1
   ) {
-    const node = nodes[i];
-    const nextDepth = depth + 1;
-    const isStart = from !== null && i === startIdx;
-    const isEnd = to !== null && i === endIdx;
-    if (isTextNode(node)) {
+    const n = nodes[i];
+    const nd = depth + 1;
+    const isS = from !== null && i === s;
+    const isE = to !== null && i === e;
+    if (isTextNode(n)) {
       out.push({
-        ...cloneValue(node),
-        text: node.text.slice(
-          isStart && from.path.length === nextDepth ? from.offset : 0,
-          isEnd && to.path.length === nextDepth ? to.offset : node.text.length
+        ...cloneValue(n),
+        text: n.text.slice(
+          isS && from.path.length === nd ? from.offset : 0,
+          isE && to.path.length === nd ? to.offset : n.text.length
         ),
       });
-    } else if (!isStart && !isEnd) {
-      out.push(cloneValue(node));
+    } else if (!isS && !isE) {
+      out.push(cloneValue(n));
     } else {
       const sliced = sliceNodesRange(
-        node.children,
-        nextDepth,
-        isStart && from.path.length > nextDepth ? from : null,
-        isEnd && to.path.length > nextDepth ? to : null
+        n.children,
+        nd,
+        isS && from.path.length > nd ? from : null,
+        isE && to.path.length > nd ? to : null
       );
       out.push({
-        ...cloneValue(node),
+        ...cloneValue(n),
         children: sliced.length ? sliced : [{ text: '' }],
       });
     }
@@ -336,7 +387,7 @@ function sliceNodesRange(
   return out;
 }
 
-function getPreserveContextBarrierDepth(
+function barrierDepth(
   children: readonly Descendant[],
   path: Path,
   schema: CompiledSchema
@@ -366,14 +417,12 @@ export function extractSlice(
   if (pathEquals(from.path, to.path)) {
     const leaf = getNodeAt(children, from.path);
     if (isTextNode(leaf)) {
-      const barrier = schema
-        ? getPreserveContextBarrierDepth(children, from.path, schema)
-        : null;
-      if (barrier !== null) {
+      const b = schema ? barrierDepth(children, from.path, schema) : null;
+      if (b !== null) {
         return {
           fragment: sliceNodesRange(children, 0, from, to),
-          openEnd: barrier,
-          openStart: barrier,
+          openEnd: b,
+          openStart: b,
         };
       }
       let sliced: Descendant = {
@@ -400,13 +449,11 @@ export function extractSlice(
   ) {
     lca += 1;
   }
-  const openDepth = (path: Path) => {
-    const depth = Math.max(0, path.length - lca - 1);
+  const openDepth = (p: Path) => {
+    const d = Math.max(0, p.length - lca - 1);
     return Math.min(
-      depth,
-      (schema
-        ? getPreserveContextBarrierDepth(children, path, schema)
-        : null) ?? depth
+      d,
+      (schema ? barrierDepth(children, p, schema) : null) ?? d
     );
   };
   return {
@@ -427,44 +474,35 @@ export function normalizeElementChildren(
   let out: Descendant[] | undefined;
   let needText = false;
   for (let i = 0; i < nodes.length; i += 1) {
-    const child = nodes[i];
-    if (!child) {
+    const ch = nodes[i];
+    if (!ch) {
       out ??= nodes.slice(0, i);
       continue;
     }
     const prev = out ? out.at(-1) : nodes[i - 1];
-    if (isElementNode(child)) {
-      const inline = Boolean(schema?.isInline(child.type));
-      if ((needText || inline) && !isTextNode(prev)) {
+    if (isElementNode(ch)) {
+      const inl = Boolean(schema?.isInline(ch.type));
+      if ((needText || inl) && !isTextNode(prev)) {
         (out ??= nodes.slice(0, i)).push({ text: '' });
       }
-      needText = inline;
-      const { children } = child;
-      const nextChildren = schema?.isVoid(child.type)
+      needText = inl;
+      const { children } = ch;
+      const nc = schema?.isVoid(ch.type)
         ? preserveEmpty || (children.length === 1 && isTextNode(children[0]))
           ? children
           : [{ text: '' }]
         : preserveEmpty && !children.length
           ? children
           : normalizeElementChildren(children, schema, preserveEmpty);
-      const next =
-        nextChildren === children
-          ? child
-          : { ...child, children: nextChildren };
-      if (next !== child) out ??= nodes.slice(0, i);
-      out?.push(next);
+      const nx = nc === children ? ch : { ...ch, children: nc };
+      if (nx !== ch) out ??= nodes.slice(0, i);
+      out?.push(nx);
     } else {
       needText = false;
-      if (
-        isTextNode(child) &&
-        isTextNode(prev) &&
-        hasSameLeafMarks(prev, child)
-      ) {
+      if (isTextNode(ch) && isTextNode(prev) && hasSameLeafMarks(prev, ch)) {
         out ??= nodes.slice(0, i);
-        out[out.length - 1] = { ...prev, text: prev.text + child.text };
-      } else {
-        out?.push(child);
-      }
+        out[out.length - 1] = { ...prev, text: prev.text + ch.text };
+      } else out?.push(ch);
     }
   }
   if (needText) (out ??= nodes.slice()).push({ text: '' });
@@ -472,17 +510,14 @@ export function normalizeElementChildren(
   return !preserveEmpty && !res.length ? [{ text: '' }] : res;
 }
 
-// Ensures every element recursively has at least one child leaf and inline/void invariants hold.
 /** Ensures elements maintain non-empty leaves and inline boundary text nodes. */
-export function normalizeChildren(
+export const normalizeChildren = (
   children: readonly Descendant[],
   schema?: CompiledSchema
-): Descendant[] {
-  if (children.length === 0) {
-    return [{ children: [{ text: '' }], type: 'paragraph' }];
-  }
-  return normalizeElementChildren(children, schema);
-}
+): Descendant[] =>
+  children.length
+    ? normalizeElementChildren(children, schema)
+    : [{ children: [{ text: '' }], type: 'paragraph' }];
 
 /** Recursively fills missing element properties that have explicit schema defaults. */
 export function applyTreePropertyDefaults(
@@ -506,12 +541,10 @@ export function clampPathToVoid(
   path: Path,
   schema: CompiledSchema
 ): Path {
-  for (let depth = 1; depth <= path.length; depth += 1) {
-    const sub = path.slice(0, depth);
-    const node = getNodeAt(children, sub);
-    if (node && isElementNode(node) && schema.isVoid(node.type)) {
-      return [...sub, 0];
-    }
+  for (let d = 1; d <= path.length; d += 1) {
+    const sub = path.slice(0, d);
+    const n = getNodeAt(children, sub);
+    if (n && isElementNode(n) && schema.isVoid(n.type)) return [...sub, 0];
   }
   return path;
 }
@@ -520,14 +553,11 @@ export function findElement<T>(
   nodes: readonly Descendant[],
   visit: (node: ElementNode) => T | null
 ): T | null {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    const match = visit(node);
-    if (match !== null) return match;
-    if (node.children.length) {
-      const nested = findElement(node.children, visit);
-      if (nested !== null) return nested;
-    }
+  for (const n of nodes) {
+    if (!isElementNode(n)) continue;
+    const hit =
+      visit(n) ?? (n.children.length ? findElement(n.children, visit) : null);
+    if (hit !== null) return hit;
   }
   return null;
 }
@@ -589,11 +619,11 @@ export function mapElements(
   transform: (node: ElementNode) => ElementNode
 ): readonly Descendant[] {
   let out: Descendant[] | undefined;
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    if (!isElementNode(node)) continue;
-    const next = transform(node);
-    if (next !== node) (out ??= nodes.slice())[i] = next;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (!isElementNode(n)) continue;
+    const nx = transform(n);
+    if (nx !== n) (out ??= nodes.slice())[i] = nx;
   }
   return out ?? nodes;
 }

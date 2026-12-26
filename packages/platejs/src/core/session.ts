@@ -1,6 +1,8 @@
+import type { CapabilityRuntime } from './capability-runtime';
 import {
   chunkedFromArray,
   createChunkedDocValue,
+  getDocMainChunks,
   getRootChunks,
   isOwnedSequence,
 } from './chunk-list';
@@ -20,143 +22,30 @@ import {
   type SessionHost,
 } from './ports';
 import type { SchemaIdentity } from './schema';
-import { isCrossRootMovedPath } from './step-mapping';
+import type { NodeLiveTracker } from './steps';
 import {
-  applyStep,
-  invertSteps,
-  mapPath,
-  mapPoint,
-  mapSelection,
-  type NodeLiveTracker,
-} from './steps';
-import { bindHostToSession } from './trusted-remote';
+  type AnchorHandle,
+  AnchorRegistry,
+  type RangeAnchorHandle,
+} from './storage/anchor-store';
 import {
   type Descendant,
   type DocumentValue,
   isElementNode,
   type NodeKey,
-  type Point,
   type Selection,
   type Step,
 } from './types';
 
-/** Live document point anchor that tracks edits across commits. */
-export interface AnchorHandle {
-  readonly destroy: () => void;
-  readonly id: number;
-  readonly read: () => Point | null;
-  readonly root?: string;
-}
+export { sessionSteps } from './steps';
+export { type AnchorHandle, AnchorRegistry, type RangeAnchorHandle };
 
-/** Live document range anchor tracking anchor and focus points across edits. */
-export interface RangeAnchorHandle {
-  readonly destroy: () => void;
-  readonly id: number;
-  readonly read: () => { readonly anchor: Point; readonly focus: Point } | null;
-  readonly root?: string;
-}
-
-interface AnchorEntry {
-  anchor: Point | null;
-  focus: Point | null | undefined;
-  root?: string;
-}
-
-const invalidateAnchor = (e: AnchorEntry) => {
-  e.anchor = null;
-  e.focus = null;
-};
-
-/** Session-owned registry updating point and range anchors on commit. */
-export class AnchorRegistry {
-  private nextId = 1;
-  private readonly entries = new Map<number, AnchorEntry>();
-
-  private register<T>(
-    anchor: Point,
-    focus: Point | null | undefined,
-    root: string | undefined,
-    read: (entry: AnchorEntry) => T
-  ) {
-    const id = this.nextId;
-    this.nextId += 1;
-    const entry: AnchorEntry = {
-      anchor: cloneValue(anchor),
-      focus: focus && cloneValue(focus),
-      root,
-    };
-    this.entries.set(id, entry);
-    return {
-      destroy: () => {
-        invalidateAnchor(entry);
-        this.entries.delete(id);
-      },
-      id,
-      read: () => read(entry),
-      get root() {
-        return entry.root;
-      },
-    };
-  }
-
-  createPoint(point: Point, root?: string): AnchorHandle {
-    return this.register(point, undefined, root, (e) =>
-      e.anchor ? cloneValue(e.anchor) : null
-    );
-  }
-
-  createRange(anchor: Point, focus: Point, root?: string): RangeAnchorHandle {
-    return this.register(anchor, focus ?? null, root, (e) =>
-      e.anchor && e.focus
-        ? { anchor: cloneValue(e.anchor), focus: cloneValue(e.focus) }
-        : null
-    );
-  }
-
-  mapSteps(steps: readonly Step[]): void {
-    if (!this.entries.size) return;
-    for (const step of steps) {
-      for (const [id, e] of this.entries) {
-        const { anchor, focus, root } = e;
-        const moved = anchor
-          ? isCrossRootMovedPath(anchor.path, step, root)
-          : false;
-        if (
-          anchor &&
-          focus !== null &&
-          (!focus || moved === isCrossRootMovedPath(focus.path, step, root)) &&
-          (e.anchor = mapPoint(anchor, step, root)) &&
-          (!focus || (e.focus = mapPoint(focus, step, root)) !== null)
-        ) {
-          if (moved && step.kind === 'moveNode') e.root = step.toRoot;
-          continue;
-        }
-        invalidateAnchor(e);
-        this.entries.delete(id);
-      }
-    }
-  }
-
-  clear(): void {
-    for (const e of this.entries.values()) invalidateAnchor(e);
-    this.entries.clear();
-  }
-}
-
-export const sessionSteps = {
-  applyStep,
-  invertSteps,
-  mapPath,
-  mapPoint,
-  mapSelection,
-};
-
-let globalSessionCounter = 0;
-let globalNodeCounter = 0;
-let elementIdSeq = 0;
+let seqSession = 0;
+let seqNode = 0;
+let seqEl = 0;
 
 const { entries: objEntries, freeze, keys: objKeys } = Object;
-const allocateNodeKey = (): NodeKey => String((globalNodeCounter += 1));
+const nextKey = (): NodeKey => String((seqNode += 1));
 const SESSION_BRAND = Symbol('platejs.vnext.documentSession');
 
 /** Opaque resumable document session owning value, anchors, and capabilities. */
@@ -176,16 +65,18 @@ export interface StagedNodeTracker extends NodeLiveTracker {
 
 const EMPTY_CHILDREN: readonly Descendant[] =
   /*#__PURE__*/
-  Object.freeze([]);
+  freeze([]);
 export const DESTROYED_DOC_VALUE: DocumentValue =
   /*#__PURE__*/
-  Object.freeze({ children: EMPTY_CHILDREN });
+  freeze({
+    children: EMPTY_CHILDREN,
+  });
 
 export const bestEffort = (fn: () => void) => {
   try {
     fn();
   } catch {
-    // isolate rollback / cleanup errors
+    // Isolate best-effort teardown errors.
   }
 };
 
@@ -231,23 +122,37 @@ export interface InternalSession extends DocumentSession {
   docVersion: number;
   epochValue: number;
   readonly getActiveHost: () => InternalSessionHost | null;
+  readonly getLiveNodeByKey?: (key: NodeKey) => object | undefined;
   readonly getNodeKey: (node: object) => NodeKey;
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
   readonly hasNodeKey: (node: object) => boolean;
+  readonly host: InternalSessionHost | null;
   readonly invalidateRead: () => void;
+  readonly mapAnchorSteps?: (steps: readonly Step[]) => void;
   readonly mountCapabilities: (
     slots: readonly CapabilitySlot[],
     host: InternalSessionHost,
-    replaceExisting?: boolean
+    replaceExisting?: boolean,
+    capRun?: CapabilityRuntime
   ) => void;
   readonly ports: Map<symbol, unknown>;
   readEpoch: number;
+  readonly regOwnedPort: <T>(owner: symbol, t: PortToken<T>, impl: T) => void;
   readonly registerPort: <T>(token: PortToken<T>, impl: T) => void;
   readonly removeCapability: (capId: symbol) => void;
   readonly replacePort: <T>(token: PortToken<T>, impl: T) => void;
+  readonly restoreOwnedPorts: (
+    owner: symbol,
+    saved: ReadonlyArray<readonly [symbol, unknown]>
+  ) => void;
   readonly resume: (
     slots: readonly CapabilitySlot[],
-    host: InternalSessionHost
+    host: InternalSessionHost,
+    capRun?: CapabilityRuntime
+  ) => void;
+  readonly rmOwnedPorts: (
+    owner: symbol,
+    saved?: Array<readonly [symbol, unknown]>
   ) => void;
   selection: Selection | null;
   selectionVersion: number;
@@ -258,14 +163,11 @@ export interface InternalSession extends DocumentSession {
   version: number;
 }
 
-/** Allocates a unique persistent editor element node id deterministically (SSR / Next.js Cache Components safe). */
+/** Allocates a unique persistent editor element node id deterministically (SSR safe). */
 export const allocateElementId = (): string =>
-  `el_t${(elementIdSeq += 1).toString(36)}`;
+  `el_t${(seqEl += 1).toString(36)}`;
 
-function cloneDocNodesFast(
-  nodes: readonly Descendant[],
-  liveNodes?: WeakSet<object>
-): Descendant[] {
+function cloneFast(nodes: readonly Descendant[]): Descendant[] {
   const len = nodes.length;
   countWork('session.cloneNode', len);
   const out = new Array<Descendant>(len);
@@ -278,24 +180,20 @@ function cloneDocNodesFast(
           ? { text: n.text }
           : (cloneValue(n) as unknown as Descendant);
     } else if (Array.isArray(n.children)) {
-      const kids = cloneDocNodesFast(
-        n.children as readonly Descendant[],
-        liveNodes
-      );
+      const kids = cloneFast(n.children as readonly Descendant[]);
       const keys = objKeys(n);
       if (keys.length === 2 && isString(n.type)) {
         cloned = { children: kids, type: n.type };
       } else {
         const copy: Record<string, unknown> = {};
-        for (const key of keys) {
-          if (isSafeObjectKey(key)) {
-            copy[key] = key === 'children' ? kids : cloneValue(n[key]);
+        for (const k of keys) {
+          if (isSafeObjectKey(k)) {
+            copy[k] = k === 'children' ? kids : cloneValue(n[k]);
           }
         }
         cloned = copy as unknown as Descendant;
       }
     } else cloned = cloneValue(n) as unknown as Descendant;
-    liveNodes?.add(cloned);
     out[i] = freeze(cloned);
   }
   return out;
@@ -303,367 +201,384 @@ function cloneDocNodesFast(
 
 /** Normalizes an initial block array, DocumentValue, or PersistedDocument into a valid root value. */
 export function normalizeInitialValue(
-  initial: DocumentValue | readonly Descendant[],
-  liveNodes?: WeakSet<object>
+  initial: DocumentValue | readonly Descendant[]
 ): DocumentValue {
   const rec = isPlainObj(initial) ? initial : null;
-  const unwrapped =
+  const u =
     rec && !Array.isArray(rec.children) && isPlainObj(rec.document)
       ? (rec.document as unknown as DocumentValue)
       : initial;
-  if (!isPlainObj(unwrapped)) {
+  if (!isPlainObj(u)) {
     const nodes =
-      Array.isArray(unwrapped) && unwrapped.length
-        ? unwrapped
+      Array.isArray(u) && u.length
+        ? u
         : [{ children: [{ text: '' }], type: 'paragraph' }];
-    return createChunkedDocValue(
-      chunkedFromArray(cloneDocNodesFast(nodes, liveNodes))
-    );
+    return createChunkedDocValue(chunkedFromArray(cloneFast(nodes)));
   }
-  const v = unwrapped as DocumentValue & {
+  const v = u as DocumentValue & {
     readonly metadata?: Readonly<Record<string, unknown>>;
   };
-  const kids = cloneDocNodesFast(
-    Array.isArray(v.children) ? v.children : [],
-    liveNodes
-  );
-  let clonedRoots: Record<string, readonly Descendant[]> | undefined;
+  let roots: Record<string, readonly Descendant[]> | undefined;
   if (isObj(v.roots)) {
-    clonedRoots = {};
+    roots = {};
     for (const [rk, rv] of objEntries(v.roots)) {
       if (!isSafeObjectKey(rk) || rk === 'main' || !Array.isArray(rv)) continue;
-      const children = cloneDocNodesFast(rv, liveNodes);
-      getRootChunks(children);
-      clonedRoots[rk] = children;
+      const ch = cloneFast(rv);
+      getRootChunks(ch);
+      roots[rk] = ch;
     }
   }
   const metaVal = v.meta ?? (isObj(v.metadata) ? v.metadata : undefined);
   return createChunkedDocValue(
-    chunkedFromArray(kids),
-    clonedRoots,
+    chunkedFromArray(cloneFast(Array.isArray(v.children) ? v.children : [])),
+    roots,
     v.records ? cloneRecords(v.records) : undefined,
     metaVal ? cloneValue(metaVal) : undefined
   );
 }
 
-const trackTree = (visit: (node: object) => void) => {
-  const walk = (node: Descendant): void => {
-    visit(node);
-    if (isElementNode(node)) {
-      for (const child of node.children) walk(child);
+const walkTree = (fn: (n: object) => void) => {
+  const w = (n: Descendant): void => {
+    fn(n);
+    if (isElementNode(n)) {
+      for (const child of n.children) w(child);
     }
   };
-  return walk;
+  return w;
 };
 
+function inCurrentDoc(s: CoreSession, node: object): boolean {
+  if (s._dn?.has(node)) return false;
+  if (s._ln?.has(node)) return true;
+  const doc = s.valueRef;
+  const check = (tr: ReturnType<typeof getDocMainChunks>) => {
+    tr.ensureIndexed();
+    if (tr.locateObject(node) === null) return false;
+    (s._ln ??= new WeakSet()).add(node);
+    return true;
+  };
+  if (check(getDocMainChunks(doc))) return true;
+  if (doc.roots) {
+    for (const list of Object.values(doc.roots)) {
+      if (check(getRootChunks(list))) return true;
+    }
+  }
+  return false;
+}
+
+const bump = (s: CoreSession) => {
+  s.epochValue += 1;
+  s.readEpoch += 1;
+};
+
+const assertAvail = (s: CoreSession, host: InternalSessionHost) => {
+  if (s._h !== null && s._h !== host && !s.detached && !s.destroyed) {
+    failErr(
+      `DocumentSession "${s.id}" is already attached to another editor; detach() it first`
+    );
+  }
+};
+
+function regPort<T>(
+  s: CoreSession,
+  owner: symbol | null,
+  token: PortToken<T>,
+  impl: T
+): void {
+  const { ports } = s;
+  if (ports.has(token.id)) {
+    failErr(
+      `Port "${token.description}" is already registered on session "${s.id}"`
+    );
+  }
+  ports.set(token.id, impl);
+  if (owner !== null) (s._po ??= new Map()).set(token.id, owner);
+}
+
+function rmOwnedPorts(
+  s: CoreSession,
+  owner: symbol,
+  saved?: Array<readonly [symbol, unknown]>
+): void {
+  if (!s._po?.size) return;
+  for (const [pid, ow] of s._po) {
+    if (ow === owner) {
+      saved?.push([pid, s._p?.get(pid)]);
+      s._po.delete(pid);
+      s._p?.delete(pid);
+    }
+  }
+}
+
+const runHook = (
+  s: CoreSession,
+  name: 'onDestroy' | 'onDetach' | 'onResume'
+) => {
+  if (s._c?.size) {
+    runCollectingFirstError(s._c.values(), (inst) => inst[name]?.(), true);
+  }
+};
+
+function makeStagedTracker(s: CoreSession): StagedNodeTracker {
+  const sk = new Map<object, NodeKey>();
+  const sl = new Map<object, boolean>();
+  const so = new Map<NodeKey, object | null>();
+  const keyOf = (n: object) => sk.get(n) ?? s._nk?.get(n);
+  const ownerOf = (k: NodeKey) => (so.has(k) ? so.get(k) : s._ko?.get(k));
+  const stage = (n: object, live: boolean) => {
+    sl.set(n, live);
+    const k = keyOf(n);
+    if (k !== undefined && (live || ownerOf(k) === n)) {
+      so.set(k, live ? n : null);
+    }
+  };
+  const unmark = (n: object) => stage(n, false);
+  return {
+    commit: () => {
+      if (sk.size) {
+        s._nk ??= new WeakMap();
+        for (const [n, k] of sk) s._nk.set(n, k);
+      }
+      if (sl.size) {
+        s._ln ??= new WeakSet();
+        s._dn ??= new WeakSet();
+        for (const [n, live] of sl) {
+          (live ? s._ln : s._dn).add(n);
+          (live ? s._dn : s._ln).delete(n);
+        }
+      }
+      if (so.size) {
+        s._ko ??= new Map();
+        for (const [k, o] of so) {
+          if (o) s._ko.set(k, o);
+          else s._ko.delete(k);
+        }
+      }
+    },
+    getNodeKey: (n) => {
+      let k = keyOf(n);
+      if (k === undefined) {
+        if (s._ln?.has(n)) return s.getNodeKey(n);
+        k = nextKey();
+        sk.set(n, k);
+      }
+      if (sl.get(n) === true && ownerOf(k) === undefined) so.set(k, n);
+      return k;
+    },
+    hasNodeKey: (n) => sk.has(n) || Boolean(s._nk?.has(n)),
+    isLiveNode: (n) => {
+      const st = sl.get(n);
+      if (st !== undefined) return st;
+      if (inCurrentDoc(s, n)) return true;
+      const k = keyOf(n);
+      const o = k !== undefined ? ownerOf(k) : undefined;
+      return Boolean(o && o !== n && inCurrentDoc(s, o));
+    },
+    markLiveTree: walkTree((n) => stage(n, true)),
+    preserveNodeKey: (a, b) => {
+      if (a === b) return;
+      const k = sk.get(a) ?? s.getNodeKey(a);
+      sk.set(b, k);
+      sl.set(a, false);
+      sl.set(b, true);
+      so.set(k, b);
+    },
+    unmarkLiveTree: walkTree(unmark),
+    unmarkNode: unmark,
+  };
+}
+
+class CoreSession implements InternalSession {
+  readonly [SESSION_BRAND] = true as const;
+  readonly id: string;
+  destroyed = false;
+  detached = false;
+  docVersion = 0;
+  epochValue = 1;
+  readEpoch = 0;
+  selection: Selection | null = null;
+  selectionVersion = 0;
+  storedMarks: Readonly<Record<string, unknown>> | null = null;
+  valueRef: DocumentValue;
+  version = 0;
+  _h: InternalSessionHost | null = null;
+  _a?: AnchorRegistry;
+  _c?: Map<symbol, CapabilityInstance<unknown>>;
+  _p?: Map<symbol, unknown>;
+  _po?: Map<symbol, symbol>;
+  _sf?: Map<object, unknown>;
+  _nk?: WeakMap<object, NodeKey>;
+  _ln?: WeakSet<object>;
+  _dn?: WeakSet<object>;
+  _ko?: Map<NodeKey, object>;
+
+  constructor(initial: DocumentValue | readonly Descendant[], id?: string) {
+    this.id = id ?? `session_${(seqSession += 1)}`;
+    this.valueRef =
+      Array.isArray(initial) && initial.length > 0 && isOwnedSequence(initial)
+        ? createChunkedDocValue(chunkedFromArray(initial))
+        : normalizeInitialValue(initial);
+  }
+  get epoch() {
+    return this.epochValue;
+  }
+  get host() {
+    return this._h;
+  }
+  get anchors() {
+    return (this._a ??= new AnchorRegistry());
+  }
+  get capabilityInstances() {
+    return (this._c ??= new Map());
+  }
+  get ports() {
+    return (this._p ??= new Map());
+  }
+  get stateFields() {
+    return (this._sf ??= new Map());
+  }
+  mapAnchorSteps(steps: readonly Step[]) {
+    this._a?.mapSteps(steps);
+  }
+  value() {
+    return this.valueRef;
+  }
+  getActiveHost() {
+    return this._h;
+  }
+  invalidateRead() {
+    this.readEpoch += 1;
+  }
+  getNodeKey(node: object): NodeKey {
+    const k = getOrInit((this._nk ??= new WeakMap()), node, nextKey);
+    if (!this._dn?.has(node)) {
+      this._ko ??= new Map();
+      if (!this._ko.has(k)) this._ko.set(k, node);
+    }
+    return k;
+  }
+  hasNodeKey(node: object) {
+    return Boolean(this._nk?.has(node));
+  }
+  getLiveNodeByKey(key: NodeKey) {
+    return this._ko?.get(key);
+  }
+  copyNodeKey(prev: object, next: object) {
+    if (prev !== next) {
+      (this._nk ??= new WeakMap()).set(next, this.getNodeKey(prev));
+    }
+  }
+  createStagedTracker() {
+    return makeStagedTracker(this);
+  }
+  getPort<T>(t: PortToken<T>) {
+    return this._p?.get(t.id) as T | undefined;
+  }
+  registerPort<T>(t: PortToken<T>, impl: T) {
+    regPort(this, null, t, impl);
+  }
+  regOwnedPort<T>(owner: symbol, t: PortToken<T>, impl: T) {
+    regPort(this, owner, t, impl);
+  }
+  rmOwnedPorts(owner: symbol, saved?: Array<readonly [symbol, unknown]>) {
+    rmOwnedPorts(this, owner, saved);
+  }
+  restoreOwnedPorts(
+    owner: symbol,
+    saved: ReadonlyArray<readonly [symbol, unknown]>
+  ) {
+    for (const [pid, impl] of saved) {
+      this.ports.set(pid, impl);
+      (this._po ??= new Map()).set(pid, owner);
+    }
+  }
+  replacePort<T>(t: PortToken<T>, impl: T) {
+    this.ports.set(t.id, impl);
+    this._po?.delete(t.id);
+  }
+  unregisterPort<T>(t: PortToken<T>, exp?: T) {
+    if (this._p && (exp === undefined || this._p.get(t.id) === exp)) {
+      this._p.delete(t.id);
+      this._po?.delete(t.id);
+    }
+  }
+  mountCapabilities(
+    slots: readonly CapabilitySlot[],
+    host: InternalSessionHost,
+    rep = false,
+    capRun?: CapabilityRuntime
+  ) {
+    assertAvail(this, host);
+    this._h = host;
+    if (slots.length) capRun?.mountSessionCapabilities(this, slots, rep);
+  }
+  removeCapability(id: symbol) {
+    const inst = this._c?.get(id);
+    this._c?.delete(id);
+    rmOwnedPorts(this, id);
+    bestEffort(() => inst?.onDestroy?.());
+  }
+  detach() {
+    if (this.detached || this.destroyed) return;
+    this.detached = true;
+    bump(this);
+    try {
+      runHook(this, 'onDetach');
+    } finally {
+      this._h = null;
+    }
+  }
+  resume(
+    slots: readonly CapabilitySlot[],
+    host: InternalSessionHost,
+    capRun?: CapabilityRuntime
+  ) {
+    if (this.destroyed) {
+      failErr(`Cannot resume destroyed DocumentSession "${this.id}"`);
+    }
+    assertAvail(this, host);
+    const ph = this._h;
+    const pd = this.detached;
+    this._h = host;
+    this.detached = false;
+    bump(this);
+    try {
+      if (slots.length) capRun?.mountSessionCapabilities(this, slots, false);
+      runHook(this, 'onResume');
+    } catch (error) {
+      this._h = ph;
+      this.detached = pd;
+      bump(this);
+      throw error;
+    }
+  }
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.detached = true;
+    bump(this);
+    try {
+      runHook(this, 'onDestroy');
+    } finally {
+      this._h = null;
+      this.valueRef = DESTROYED_DOC_VALUE;
+      this.selection = null;
+      this.storedMarks = null;
+      this._c?.clear();
+      this._sf?.clear();
+      this._p?.clear();
+      this._po?.clear();
+      this._ko?.clear();
+      this._a?.clear();
+    }
+  }
+}
+
 /** Creates a resumable DocumentSession initialized from a document value. */
-export function createDocumentSession(
+export const createDocumentSession = (
   initial: DocumentValue | readonly Descendant[],
   options?: { readonly id?: string }
-): DocumentSession {
-  const id = options?.id ?? `session_${(globalSessionCounter += 1)}`;
-  const anchors = new AnchorRegistry();
-  const nodeToKey = new WeakMap<object, NodeKey>();
-  const liveNodes = new WeakSet<object>();
-  const liveKeyOwners = new Map<NodeKey, object>();
-  const portOwners = new Map<symbol, symbol>();
-  let activeHost: InternalSessionHost | null = null;
-
-  const getNodeKey = (node: object): NodeKey => {
-    const key = getOrInit(nodeToKey, node, allocateNodeKey);
-    if (liveNodes.has(node) && !liveKeyOwners.has(key)) {
-      liveKeyOwners.set(key, node);
-    }
-    return key;
-  };
-  const copyNodeKey = (prevNode: object, nextNode: object): void => {
-    if (prevNode !== nextNode) nodeToKey.set(nextNode, getNodeKey(prevNode));
-  };
-
-  const createStagedTracker = (): StagedNodeTracker => {
-    const stagedKeys = new Map<object, NodeKey>();
-    const stagedLiveness = new Map<object, boolean>();
-    const stagedKeyOwners = new Map<NodeKey, object | null>();
-    const resolveKey = (n: object) => stagedKeys.get(n) ?? nodeToKey.get(n);
-    const ownerOf = (k: NodeKey) =>
-      stagedKeyOwners.has(k) ? stagedKeyOwners.get(k) : liveKeyOwners.get(k);
-    const stageLive = (node: object, live: boolean) => {
-      stagedLiveness.set(node, live);
-      const key = resolveKey(node);
-      if (key !== undefined && (live || ownerOf(key) === node)) {
-        stagedKeyOwners.set(key, live ? node : null);
-      }
-    };
-    const stageUnmark = (node: object) => stageLive(node, false);
-    return {
-      commit: () => {
-        for (const [n, k] of stagedKeys) nodeToKey.set(n, k);
-        for (const [n, live] of stagedLiveness) {
-          if (live) liveNodes.add(n);
-          else liveNodes.delete(n);
-        }
-        for (const [k, owner] of stagedKeyOwners) {
-          if (owner) liveKeyOwners.set(k, owner);
-          else liveKeyOwners.delete(k);
-        }
-      },
-      getNodeKey: (node) =>
-        resolveKey(node) ??
-        (liveNodes.has(node)
-          ? getNodeKey(node)
-          : getOrInit(stagedKeys, node, allocateNodeKey)),
-      hasNodeKey: (node) => stagedKeys.has(node) || nodeToKey.has(node),
-      isLiveNode: (node) => {
-        if (stagedLiveness.get(node) ?? liveNodes.has(node)) return true;
-        const key = resolveKey(node);
-        return key !== undefined && Boolean(ownerOf(key));
-      },
-      markLiveTree: trackTree((n) => stageLive(n, true)),
-      preserveNodeKey: (prevNode, nextNode) => {
-        if (prevNode === nextNode) return;
-        const key = stagedKeys.get(prevNode) ?? getNodeKey(prevNode);
-        stagedKeys.set(nextNode, key);
-        stagedLiveness.set(prevNode, false);
-        stagedLiveness.set(nextNode, true);
-        stagedKeyOwners.set(key, nextNode);
-      },
-      unmarkLiveTree: trackTree(stageUnmark),
-      unmarkNode: stageUnmark,
-    };
-  };
-
-  const shared =
-    Array.isArray(initial) && initial.length && isOwnedSequence(initial);
-  const initialValue = shared
-    ? createChunkedDocValue(chunkedFromArray(initial))
-    : normalizeInitialValue(initial, liveNodes);
-  if (shared) {
-    const markLive = trackTree((n) => liveNodes.add(n));
-    for (const node of initialValue.children) markLive(node);
-  }
-
-  const runLifecycleHook = (
-    hookName: 'onDestroy' | 'onDetach' | 'onResume'
-  ): void => {
-    runCollectingFirstError(
-      session.capabilityInstances.values(),
-      (inst) => inst[hookName]?.(),
-      true
-    );
-  };
-  const registerOwnedPort = <T>(
-    ownerId: symbol | null,
-    token: PortToken<T>,
-    impl: T
-  ): void => {
-    if (session.ports.has(token.id)) {
-      failErr(
-        `Port "${token.description}" is already registered on session "${id}"`
-      );
-    }
-    session.ports.set(token.id, impl);
-    if (ownerId !== null) portOwners.set(token.id, ownerId);
-  };
-  const removeOwnedPorts = (
-    ownerId: symbol,
-    saved?: Array<readonly [symbol, unknown]>
-  ): void => {
-    for (const [portId, owner] of portOwners) {
-      if (owner === ownerId) {
-        saved?.push([portId, session.ports.get(portId)]);
-        portOwners.delete(portId);
-        session.ports.delete(portId);
-      }
-    }
-  };
-  const createSlotHost = (ownerId: symbol): SessionHost => {
-    const slotHost: SessionHost & {
-      readonly getSchemaIdentity?: () => SchemaIdentity | undefined;
-    } = {
-      applySteps: (steps, meta) =>
-        session.detached || !activeHost
-          ? null
-          : activeHost.applySteps(steps, meta),
-      canMutate: () => !session.detached && (activeHost?.canMutate?.() ?? true),
-      emitEffectCommit: (payload) => {
-        if (!session.detached) activeHost?.emitEffectCommit?.(payload);
-      },
-      getEditor: () => activeHost?.getEditor?.(),
-      getPort: session.getPort,
-      getSchemaIdentity: () => activeHost?.getSchemaIdentity?.(),
-      getSelection: () => session.selection,
-      getValue: () => session.valueRef,
-      invalidateRead: () => {
-        session.invalidateRead();
-        activeHost?.invalidateRead?.();
-      },
-      isDryRun: () => activeHost?.isDryRun?.() ?? false,
-      isInTransaction: () => Boolean(activeHost?.isInTransaction?.()),
-      projectOtherReadCaps: (view, skipCapId) =>
-        activeHost?.projectOtherReadCaps?.(view, skipCapId) ?? view,
-      registerPort: (token, impl) => registerOwnedPort(ownerId, token, impl),
-      reportError: (error) => activeHost?.reportError?.(error),
-      steps: sessionSteps,
-      get userId() {
-        return activeHost?.userId;
-      },
-    };
-    bindHostToSession(slotHost, session);
-    return slotHost;
-  };
-  const advanceEpoch = () => {
-    session.epochValue += 1;
-    session.readEpoch += 1;
-  };
-  const destroyInst = (inst?: CapabilityInstance<unknown>) =>
-    bestEffort(() => inst?.onDestroy?.());
-  const assertAvailable = (host: InternalSessionHost) => {
-    if (
-      activeHost !== null &&
-      activeHost !== host &&
-      !session.detached &&
-      !session.destroyed
-    ) {
-      failErr(
-        `DocumentSession "${id}" is already attached to another editor; detach() it first`
-      );
-    }
-  };
-
-  const session: InternalSession = {
-    [SESSION_BRAND]: true,
-    anchors,
-    capabilityInstances: new Map(),
-    copyNodeKey,
-    createStagedTracker,
-    destroy: () => {
-      if (session.destroyed) return;
-      session.destroyed = true;
-      session.detached = true;
-      advanceEpoch();
-      try {
-        runLifecycleHook('onDestroy');
-      } finally {
-        activeHost = null;
-        session.valueRef = DESTROYED_DOC_VALUE;
-        session.selection = null;
-        session.storedMarks = null;
-        for (const c of [
-          session.capabilityInstances,
-          session.stateFields,
-          session.ports,
-          portOwners,
-          liveKeyOwners,
-          anchors,
-        ]) {
-          c.clear();
-        }
-      }
-    },
-    destroyed: false,
-    detach: () => {
-      if (session.detached || session.destroyed) return;
-      session.detached = true;
-      advanceEpoch();
-      try {
-        runLifecycleHook('onDetach');
-      } finally {
-        activeHost = null;
-      }
-    },
-    detached: false,
-    docVersion: 0,
-    get epoch() {
-      return session.epochValue;
-    },
-    epochValue: 1,
-    getActiveHost: () => activeHost,
-    getNodeKey,
-    getPort: <T>(token: PortToken<T>) =>
-      session.ports.get(token.id) as T | undefined,
-    hasNodeKey: (node) => nodeToKey.has(node),
-    id,
-    invalidateRead: () => {
-      session.readEpoch += 1;
-    },
-    mountCapabilities: (slots, host, replaceExisting = false) => {
-      assertAvailable(host);
-      activeHost = host;
-      for (const slot of slots) {
-        if (!replaceExisting && session.capabilityInstances.has(slot.id)) {
-          continue;
-        }
-        const prev = session.capabilityInstances.get(slot.id);
-        const savedPorts: Array<readonly [symbol, unknown]> = [];
-        if (prev && replaceExisting) removeOwnedPorts(slot.id, savedPorts);
-        let inst: CapabilityInstance<unknown>;
-        try {
-          inst = slot.createSessionState(createSlotHost(slot.id));
-        } catch (error) {
-          removeOwnedPorts(slot.id);
-          for (const [portId, impl] of savedPorts) {
-            session.ports.set(portId, impl);
-            portOwners.set(portId, slot.id);
-          }
-          throw error;
-        }
-        session.capabilityInstances.set(slot.id, inst);
-        if (prev && replaceExisting) destroyInst(prev);
-      }
-    },
-    ports: new Map(),
-    readEpoch: 0,
-    registerPort: <T>(token: PortToken<T>, impl: T) =>
-      registerOwnedPort(null, token, impl),
-    removeCapability: (capId: symbol) => {
-      const inst = session.capabilityInstances.get(capId);
-      session.capabilityInstances.delete(capId);
-      removeOwnedPorts(capId);
-      destroyInst(inst);
-    },
-    replacePort: <T>(token: PortToken<T>, impl: T) => {
-      session.ports.set(token.id, impl);
-      portOwners.delete(token.id);
-    },
-    resume: (slots, host) => {
-      if (session.destroyed) {
-        failErr(`Cannot resume destroyed DocumentSession "${id}"`);
-      }
-      assertAvailable(host);
-      const prevHost = activeHost;
-      const prevDetached = session.detached;
-      activeHost = host;
-      session.detached = false;
-      advanceEpoch();
-      try {
-        session.mountCapabilities(slots, host);
-        runLifecycleHook('onResume');
-      } catch (error) {
-        activeHost = prevHost;
-        session.detached = prevDetached;
-        advanceEpoch();
-        throw error;
-      }
-    },
-    selection: null,
-    selectionVersion: 0,
-    stateFields: new Map(),
-    storedMarks: null,
-    unregisterPort: <T>(token: PortToken<T>, expectedImpl?: T) => {
-      if (
-        expectedImpl === undefined ||
-        session.ports.get(token.id) === expectedImpl
-      ) {
-        session.ports.delete(token.id);
-        portOwners.delete(token.id);
-      }
-    },
-    value: () => session.valueRef,
-    valueRef: initialValue,
-    version: 0,
-  };
-  return session;
-}
+): DocumentSession => new CoreSession(initial, options?.id);
 
 /** Type guard identifying a genuine DocumentSession instance. */
 export const isDocumentSession = (value: unknown): value is InternalSession =>

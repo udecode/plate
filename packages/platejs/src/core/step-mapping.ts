@@ -3,17 +3,16 @@ import { isNonNegativeSafeInt } from './step-validate';
 import type { Path, Point, Selection, Step } from './types';
 
 function shiftSibling(path: Path, at: Path, delta: -1 | 1): Path {
-  if (!at.length) return path;
-  const parent = at.slice(0, -1);
-  const depth = parent.length;
+  const d = at.length - 1;
   if (
-    !pathIsAncestor(parent, path) ||
-    !(delta < 0 ? path[depth] > at[depth] : path[depth] >= at[depth])
+    d < 0 ||
+    !pathIsAncestor(at.slice(0, d), path) ||
+    !(delta < 0 ? path[d] > at[d] : path[d] >= at[d])
   ) {
     return path;
   }
   const next = path.slice();
-  next[depth] += delta;
+  next[d] += delta;
   return next;
 }
 
@@ -21,97 +20,88 @@ function shiftSibling(path: Path, at: Path, delta: -1 | 1): Path {
 export function mapPath(path: Path, step: Step, root?: string): Path | null {
   switch (step.kind) {
     case 'rootOp': {
-      if (
-        step.root === root &&
+      return step.root === root &&
         (step.op === 'delete' || step.op === 'create')
-      ) {
-        return null;
-      }
-      return path;
+        ? null
+        : path;
     }
-
     case 'spliceChildren': {
-      if (step.root !== root) return path;
-      if (!isNonNegativeSafeInt(step.index)) return path;
       const pLen = step.path.length;
-      if (!pathIsAncestor(step.path, path)) return path;
-      const idx = path[pLen];
-      const removedLen = step.removed.length;
-      const insertLen = step.insert.length;
-      if (idx < step.index) return path;
-      if (idx < step.index + removedLen) {
-        return null;
+      if (
+        step.root !== root ||
+        !isNonNegativeSafeInt(step.index) ||
+        !pathIsAncestor(step.path, path)
+      ) {
+        return path;
       }
+      const idx = path[pLen];
+      if (idx < step.index) return path;
+      if (idx < step.index + step.removed.length) return null;
       const next = path.slice();
-      next[pLen] = idx - removedLen + insertLen;
+      next[pLen] = idx - step.removed.length + step.insert.length;
       return next;
     }
-
     case 'moveNode': {
-      // Moved node or its descendants follow the move directly (including cross-root moves).
       if (step.fromRoot === root && pathStartsWith(path, step.from)) {
         return path.length === step.from.length
           ? step.to.slice()
           : [...step.to, ...path.slice(step.from.length)];
       }
-
-      const afterRemoval =
+      const mid =
         step.fromRoot === root ? shiftSibling(path, step.from, -1) : path;
-      return step.toRoot === root
-        ? shiftSibling(afterRemoval, step.to, 1)
-        : afterRemoval;
+      return step.toRoot === root ? shiftSibling(mid, step.to, 1) : mid;
     }
-
     case 'splitNode':
     case 'joinNodes': {
-      if (step.root !== root) return path;
-      if (!isNonNegativeSafeInt(step.position)) {
+      const pLen = step.path.length - 1;
+      if (
+        step.root !== root ||
+        !isNonNegativeSafeInt(step.position) ||
+        pLen < 0 ||
+        !pathIsAncestor(step.path.slice(0, pLen), path)
+      ) {
         return path;
       }
-      const parentLen = step.path.length - 1;
-      if (parentLen < 0 || !pathIsAncestor(step.path.slice(0, -1), path)) {
+      const sp = step.kind === 'splitNode';
+      const idx = step.path[pLen];
+      const cur = path[pLen];
+      const same = cur === idx;
+      if (
+        !(
+          cur > idx ||
+          (same &&
+            (!sp ||
+              (path.length > step.path.length &&
+                path[step.path.length] >= step.position)))
+        )
+      ) {
         return path;
       }
-      const split = step.kind === 'splitNode';
-      const index = step.path[parentLen];
-      const current = path[parentLen];
-      const sameNode = current === index;
-      const shifts =
-        current > index ||
-        (sameNode &&
-          (!split ||
-            (path.length > step.path.length &&
-              path[step.path.length] >= step.position)));
-      if (!shifts) return path;
       const next = path.slice();
-      next[parentLen] += split ? 1 : -1;
-      if (sameNode && next.length > step.path.length) {
-        next[step.path.length] += split ? -step.position : step.position;
+      next[pLen] += sp ? 1 : -1;
+      if (same && next.length > step.path.length) {
+        next[step.path.length] += sp ? -step.position : step.position;
       }
       return next;
     }
-
     default: {
       return path;
     }
   }
 }
 
-export function normalizeMappedRoot(root: unknown): string | undefined {
-  return typeof root === 'string' && root.length > 0 && root !== 'main'
+export const normalizeMappedRoot = (root: unknown): string | undefined =>
+  typeof root === 'string' && root.length > 0 && root !== 'main'
     ? root
     : undefined;
-}
 
-function withMappedPointRoot(point: Point, root: string | undefined): Point {
-  const cur = normalizeMappedRoot(point.root);
-  if (root === cur && (root !== undefined || !('root' in point))) {
-    return point;
-  }
-  return root !== undefined
-    ? { offset: point.offset, path: point.path, root }
-    : { offset: point.offset, path: point.path };
-}
+const withMappedPointRoot = (point: Point, root?: string): Point =>
+  root === normalizeMappedRoot(point.root) &&
+  (root !== undefined || !('root' in point))
+    ? point
+    : root !== undefined
+      ? { offset: point.offset, path: point.path, root }
+      : { offset: point.offset, path: point.path };
 
 export function mapSpliceOffset(
   offset: number,
@@ -132,32 +122,36 @@ export function mapPoint(
   root?: string,
   assoc: -1 | 1 = 1
 ): Point | null {
-  const pointRoot = normalizeMappedRoot(point.root);
-  const rootProp = pointRoot ? { root: pointRoot } : {};
+  const pr = normalizeMappedRoot(point.root);
+  const rp = pr ? { root: pr } : {};
   if (step.kind === 'spliceText') {
-    if (step.root !== root || !pathEquals(point.path, step.path)) return point;
-    if (!isNonNegativeSafeInt(step.offset)) return point;
-    const nextOffset = mapSpliceOffset(
+    if (
+      step.root !== root ||
+      !pathEquals(point.path, step.path) ||
+      !isNonNegativeSafeInt(step.offset)
+    ) {
+      return point;
+    }
+    const nx = mapSpliceOffset(
       point.offset,
       step.offset,
       step.removed.length,
       step.insert.length,
       assoc
     );
-    return nextOffset === point.offset
+    return nx === point.offset
       ? point
-      : { offset: nextOffset, path: point.path, ...rootProp };
+      : { offset: nx, path: point.path, ...rp };
   }
-
   if (
     (step.kind === 'splitNode' || step.kind === 'joinNodes') &&
     step.root === root &&
     pathEquals(point.path, step.path)
   ) {
     if (!isNonNegativeSafeInt(step.position)) return point;
-    const split = step.kind === 'splitNode';
+    const sp = step.kind === 'splitNode';
     if (
-      split &&
+      sp &&
       !(
         point.offset > step.position ||
         (assoc === 1 && point.offset === step.position)
@@ -166,134 +160,108 @@ export function mapPoint(
       return point;
     }
     const nextPath = point.path.slice();
-    nextPath[nextPath.length - 1] += split ? 1 : -1;
+    nextPath[nextPath.length - 1] += sp ? 1 : -1;
     return {
-      offset: split
-        ? point.offset - step.position
-        : point.offset + step.position,
+      offset: sp ? point.offset - step.position : point.offset + step.position,
       path: nextPath,
-      ...rootProp,
+      ...rp,
     };
   }
-
   const nextPath = mapPath(point.path, step, root);
-  if (!nextPath) return null;
-  if (nextPath === point.path) return point;
-  return { offset: point.offset, path: nextPath, ...rootProp };
+  return !nextPath
+    ? null
+    : nextPath === point.path
+      ? point
+      : { offset: point.offset, path: nextPath, ...rp };
 }
 
-export function isCrossRootMovedPath(
+export const isCrossRootMovedPath = (
   path: Path,
   step: Step,
   root?: string
-): boolean {
-  return (
-    step.kind === 'moveNode' &&
-    step.fromRoot === root &&
-    step.fromRoot !== step.toRoot &&
-    pathStartsWith(path, step.from)
-  );
-}
+): boolean =>
+  step.kind === 'moveNode' &&
+  step.fromRoot === root &&
+  step.fromRoot !== step.toRoot &&
+  pathStartsWith(path, step.from);
 
-/** Maps a structured Selection forward across a canonical Step, preserving object identity when unchanged. */
+/** Maps a structured Selection forward across a canonical Step, preserving identity when unchanged. */
 export function mapSelection(
-  selection: Selection | null,
+  sel: Selection | null,
   step: Step,
   assoc: -1 | 1 = 1
 ): Selection | null {
-  if (!selection) return null;
   if (
+    !sel ||
     step.kind === 'setSelection' ||
     step.kind === 'setMeta' ||
     step.kind === 'recordOp' ||
     step.kind === 'setProps' ||
     step.kind === 'setLeafMarks'
   ) {
-    return selection;
+    return sel;
   }
   if (
     step.kind === 'rootOp' &&
     (step.op === 'delete' || step.op === 'create') &&
-    selection.kind !== 'record' &&
-    selection.root === step.root
+    sel.kind !== 'record' &&
+    sel.root === step.root
   ) {
     return null;
   }
-  if (selection.kind === 'text') {
-    const anchorMovedCross = isCrossRootMovedPath(
-      selection.anchor.path,
-      step,
-      selection.root
+  if (sel.kind === 'text') {
+    const aCross = isCrossRootMovedPath(sel.anchor.path, step, sel.root);
+    const fCross = isCrossRootMovedPath(sel.focus.path, step, sel.root);
+    const a = mapPoint(sel.anchor, step, sel.root, assoc);
+    const f = mapPoint(sel.focus, step, sel.root, assoc);
+    if (!a || !f || aCross !== fCross) return null;
+    const nr = normalizeMappedRoot(
+      aCross && step.kind === 'moveNode' ? step.toRoot : sel.root
     );
-    const focusMovedCross = isCrossRootMovedPath(
-      selection.focus.path,
-      step,
-      selection.root
-    );
-    const anchor = mapPoint(selection.anchor, step, selection.root, assoc);
-    const focus = mapPoint(selection.focus, step, selection.root, assoc);
-    if (!anchor || !focus || anchorMovedCross !== focusMovedCross) return null;
-    const nextRoot = normalizeMappedRoot(
-      anchorMovedCross && step.kind === 'moveNode'
-        ? step.toRoot
-        : selection.root
-    );
-    const syncedAnchor = withMappedPointRoot(anchor, nextRoot);
-    const syncedFocus = withMappedPointRoot(focus, nextRoot);
-    if (
-      syncedAnchor === selection.anchor &&
-      syncedFocus === selection.focus &&
-      nextRoot === selection.root
-    ) {
-      return selection;
-    }
-    return {
-      anchor: syncedAnchor,
-      focus: syncedFocus,
-      kind: 'text',
-      ...(nextRoot !== undefined ? { root: nextRoot } : {}),
-    };
+    const sa = withMappedPointRoot(a, nr);
+    const sf = withMappedPointRoot(f, nr);
+    return sa === sel.anchor && sf === sel.focus && nr === sel.root
+      ? sel
+      : {
+          anchor: sa,
+          focus: sf,
+          kind: 'text',
+          ...(nr !== undefined && { root: nr }),
+        };
   }
-  if (selection.kind === 'multi-range' || selection.kind === 'node') {
-    let changed = false;
-    const mapList = <T>(
-      items: readonly T[],
-      fn: (item: T) => T | null
-    ): T[] | null => {
+  if (sel.kind === 'multi-range' || sel.kind === 'node') {
+    let ch = false;
+    const mapList = <T>(items: readonly T[], fn: (x: T) => T | null) => {
       const out: T[] = [];
-      for (const item of items) {
-        const next = fn(item);
-        if (next !== item) changed = true;
-        if (next) out.push(next);
+      for (const x of items) {
+        const nx = fn(x);
+        if (nx !== x) ch = true;
+        if (nx) out.push(nx);
       }
       return out.length ? out : null;
     };
-    if (selection.kind === 'node') {
-      const paths = mapList(selection.paths, (p) =>
-        mapPath(p, step, selection.root ?? undefined)
+    if (sel.kind === 'node') {
+      const paths = mapList(sel.paths, (p) =>
+        mapPath(p, step, sel.root ?? undefined)
       );
-      return !paths ? null : changed ? { ...selection, paths } : selection;
+      return !paths ? null : ch ? { ...sel, paths } : sel;
     }
-    const ranges = mapList(selection.ranges, (r) => {
-      const anchor = mapPoint(r.anchor, step, selection.root, assoc);
-      const focus = mapPoint(r.focus, step, selection.root, assoc);
-      return !anchor || !focus
+    const ranges = mapList(sel.ranges, (r) => {
+      const a = mapPoint(r.anchor, step, sel.root, assoc);
+      const f = mapPoint(r.focus, step, sel.root, assoc);
+      return !a || !f
         ? null
-        : anchor === r.anchor && focus === r.focus
+        : a === r.anchor && f === r.focus
           ? r
-          : { anchor, focus };
+          : { anchor: a, focus: f };
     });
-    return !ranges ? null : changed ? { ...selection, ranges } : selection;
+    return !ranges ? null : ch ? { ...sel, ranges } : sel;
   }
-  if (selection.kind === 'grid') {
-    const tablePath = mapPath(selection.tablePath, step, selection.root);
-    return !tablePath
-      ? null
-      : tablePath === selection.tablePath
-        ? selection
-        : { ...selection, tablePath };
+  if (sel.kind === 'grid') {
+    const tp = mapPath(sel.tablePath, step, sel.root);
+    return !tp ? null : tp === sel.tablePath ? sel : { ...sel, tablePath: tp };
   }
-  return selection;
+  return sel;
 }
 
 /** Text splice operation tuple used by TP-1 operational transformation. */
@@ -314,89 +282,64 @@ export interface SpliceIntervalOp {
 
 /** Complete TP-1 OT transform for concurrent 1D interval splices across all 6 overlap geometries. */
 export function transformSpliceInterval(
-  aOffset: number,
-  aRemove: number,
-  aInsert: number,
-  bOffset: number,
-  bRemove: number,
-  bInsert: number,
-  aWinsTie: boolean,
-  baseRemovedOffset = 0
+  aStart: number,
+  aRem: number,
+  aIns: number,
+  bStart: number,
+  bRem: number,
+  bIns: number,
+  aWins: boolean,
+  baseOff = 0
 ): SpliceIntervalOp[] {
-  const aStart = aOffset;
-  const aEnd = aOffset + aRemove;
-  const bStart = bOffset;
-  const bEnd = bOffset + bRemove;
-
-  const splice = (
+  const aEnd = aStart + aRem;
+  const bEnd = bStart + bRem;
+  const mk = (
     offset: number,
     removeCount: number,
-    insertCount = aInsert,
-    removedOffset = baseRemovedOffset
+    insertCount = aIns,
+    removedOffset = baseOff
   ): SpliceIntervalOp => ({ insertCount, offset, removeCount, removedOffset });
-
-  if (
-    bEnd < aStart ||
-    (bEnd === aStart &&
-      (bRemove > 0 || aRemove > 0 || (bRemove === 0 && !aWinsTie)))
-  ) {
-    return [splice(aStart - bRemove + bInsert, aRemove)];
+  if (bEnd < aStart || (bEnd === aStart && (bRem > 0 || aRem > 0 || !aWins))) {
+    return [mk(aStart - bRem + bIns, aRem)];
   }
-  if (
-    aEnd < bStart ||
-    (aEnd === bStart &&
-      (aRemove > 0 || bRemove > 0 || (aRemove === 0 && aWinsTie)))
-  ) {
-    return [splice(aStart, aRemove)];
+  if (aEnd < bStart || (aEnd === bStart && (aRem > 0 || bRem > 0 || aWins))) {
+    return [mk(aStart, aRem)];
   }
-
   if (aStart >= bStart && aEnd <= bEnd) {
-    return aInsert === 0
-      ? []
-      : [splice(aWinsTie ? bStart : bStart + bInsert, 0)];
+    return aIns ? [mk(aWins ? bStart : bStart + bIns, 0)] : [];
   }
-
-  const rightRemovedOffset = baseRemovedOffset + (bEnd - aStart);
+  const rOff = baseOff + (bEnd - aStart);
   if (aStart <= bStart && aEnd >= bEnd) {
-    const leftLen = bStart - aStart;
-    const rightLen = aEnd - bEnd;
     const ops: SpliceIntervalOp[] = [];
-    const leftInsert = aWinsTie ? aInsert : 0;
-    const rightInsert = aWinsTie ? 0 : aInsert;
-    if (leftLen > 0 || leftInsert > 0) {
-      ops.push(splice(aStart, leftLen, leftInsert));
+    const lIns = aWins ? aIns : 0;
+    const rIns = aWins ? 0 : aIns;
+    if (bStart - aStart > 0 || lIns > 0) {
+      ops.push(mk(aStart, bStart - aStart, lIns));
     }
-    if (rightLen > 0 || rightInsert > 0) {
-      ops.push(
-        splice(
-          aStart + leftInsert + bInsert,
-          rightLen,
-          rightInsert,
-          rightRemovedOffset
-        )
-      );
+    if (aEnd - bEnd > 0 || rIns > 0) {
+      ops.push(mk(aStart + lIns + bIns, aEnd - bEnd, rIns, rOff));
     }
     return ops;
   }
   return aStart < bStart
-    ? [splice(aStart, bStart - aStart)]
-    : [splice(bStart + bInsert, aEnd - bEnd, aInsert, rightRemovedOffset)];
+    ? [mk(aStart, bStart - aStart)]
+    : [mk(bStart + bIns, aEnd - bEnd, aIns, rOff)];
 }
 
 /** Transforms a concurrent text splice against another preserving TP-1 convergence. */
-export function transformTextSplice(
+export const transformTextSplice = (
   a: TextSpliceOp,
   b: TextSpliceOp,
-  aWinsTie: boolean
-): TextSpliceOp[] {
-  return transformSpliceInterval(
+  aWins: boolean
+): TextSpliceOp[] =>
+  transformSpliceInterval(
     a.offset,
     a.remove,
     a.insert.length,
     b.offset,
     b.remove,
     b.insert.length,
-    aWinsTie,
+    aWins,
     a.removedOffset ?? 0
   ).map((op) => ({
     insert: op.insertCount > 0 ? a.insert : '',
@@ -404,7 +347,6 @@ export function transformTextSplice(
     remove: op.removeCount,
     removedOffset: op.removedOffset,
   }));
-}
 
 /** Advance a queued repair or correction target in place. A removed target cannot be visited. */
 export function advanceTarget(

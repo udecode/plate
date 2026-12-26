@@ -11,85 +11,64 @@ const FORBIDDEN_KEYS =
 const LIVE_DOC_GETTERS =
   /*#__PURE__*/
   new Set(['children', 'meta', 'records', 'roots']);
-
-const hasAccessor = (obj: object, key: PropertyKey) => {
-  const d = Object.getOwnPropertyDescriptor(obj, key);
+const hasAccessor = (o: object, k: PropertyKey) => {
+  const d = Object.getOwnPropertyDescriptor(o, k);
   return Boolean(d && !('value' in d));
 };
-
-const hasBadKey = (obj: object, allowed?: ReadonlySet<string>) =>
-  Object.hasOwn(obj, '__proto__') ||
-  Object.keys(obj).some(
-    (k) => FORBIDDEN_KEYS.has(k) || (!allowed?.has(k) && hasAccessor(obj, k))
+const hasBadKey = (o: object, allowed?: ReadonlySet<string>) =>
+  Object.hasOwn(o, '__proto__') ||
+  Object.keys(o).some(
+    (k) => FORBIDDEN_KEYS.has(k) || (!allowed?.has(k) && hasAccessor(o, k))
   );
-
 const isDataRec = (v: unknown): v is Record<string, unknown> =>
   isPlainRecord(v) && !hasBadKey(v);
-
 const isPath = (v: unknown) =>
   Array.isArray(v) && v.every(isNonNegativeSafeInt);
-
 const isPoint = (v: unknown) =>
   isDataRec(v) && isPath(v.path) && isNonNegativeSafeInt(v.offset);
 
-function isSafeJson(v: unknown, depth = 0): boolean {
-  if (depth > 64) return false;
-  if (v === null || typeof v === 'boolean' || typeof v === 'string') {
-    return true;
-  }
-  if (typeof v === 'number') return Number.isFinite(v);
-  if (Array.isArray(v)) {
-    return v.every(
-      (item, i) => !hasAccessor(v, i) && isSafeJson(item, depth + 1)
-    );
-  }
-  return (
-    isDataRec(v) &&
-    Object.values(v).every(
-      (val) => val === undefined || isSafeJson(val, depth + 1)
-    )
-  );
-}
+const isSafeJson = (v: unknown, d = 0): boolean =>
+  d <= 64 &&
+  (v === null ||
+    typeof v === 'boolean' ||
+    typeof v === 'string' ||
+    (typeof v === 'number'
+      ? Number.isFinite(v)
+      : Array.isArray(v)
+        ? v.every((x, i) => !hasAccessor(v, i) && isSafeJson(x, d + 1))
+        : isDataRec(v) &&
+          Object.values(v).every(
+            (x) => x === undefined || isSafeJson(x, d + 1)
+          )));
 
-function isNodeList(nodes: unknown, depth = 0): boolean {
-  return (
-    Array.isArray(nodes) &&
-    depth <= 64 &&
-    nodes.every(
-      (node, i) =>
-        !hasAccessor(nodes, i) &&
-        isDataRec(node) &&
-        (typeof node.text === 'string' ||
-          (typeof node.type === 'string' &&
-            isNodeList(node.children, depth + 1)))
-    )
+const isNodeList = (nodes: unknown, d = 0): boolean =>
+  Array.isArray(nodes) &&
+  d <= 64 &&
+  nodes.every(
+    (n, i) =>
+      !hasAccessor(nodes, i) &&
+      isDataRec(n) &&
+      (typeof n.text === 'string' ||
+        (typeof n.type === 'string' && isNodeList(n.children, d + 1)))
   );
-}
 
-function isSelection(sel: unknown): boolean {
-  if (sel == null) return true;
-  if (!isDataRec(sel)) return false;
-  if (sel.kind === 'text') {
-    return (
-      isPoint(sel.anchor) &&
-      isPoint(sel.focus) &&
-      (sel.marks == null ||
-        (isDataRec(sel.marks) &&
-          Object.values(sel.marks).every(
-            (v) => v !== undefined && isSafeJson(v)
-          )))
-    );
-  }
-  if (sel.kind === 'node') {
-    return Array.isArray(sel.paths) && sel.paths.every(isPath);
-  }
-  return (
-    sel.kind === 'grid' &&
-    Array.isArray(sel.tablePath) &&
-    Array.isArray(sel.anchorCell) &&
-    Array.isArray(sel.focusCell)
-  );
-}
+const isSelection = (sel: unknown): boolean =>
+  sel == null ||
+  (isDataRec(sel) &&
+    (sel.kind === 'text'
+      ? isPoint(sel.anchor) &&
+        isPoint(sel.focus) &&
+        (sel.marks == null ||
+          (isDataRec(sel.marks) &&
+            Object.values(sel.marks).every(
+              (v) => v !== undefined && isSafeJson(v)
+            )))
+      : sel.kind === 'node'
+        ? Array.isArray(sel.paths) && sel.paths.every(isPath)
+        : sel.kind === 'grid' &&
+          Array.isArray(sel.tablePath) &&
+          Array.isArray(sel.anchorCell) &&
+          Array.isArray(sel.focusCell)));
 
 const isRecords = (records: unknown) =>
   records === undefined ||
@@ -112,16 +91,14 @@ const isRoots = (roots: unknown) =>
     !Object.hasOwn(roots, 'main') &&
     Object.values(roots).every((nodes) => isNodeList(nodes)));
 
-export function hasDocumentEnvelope(
-  value: unknown
-): value is PersistedDocument {
-  if (!isDataRec(value) || !isPlainRecord(value.document)) return false;
-  const doc = value.document;
+export function hasDocumentEnvelope(v: unknown): v is PersistedDocument {
+  if (!isDataRec(v) || !isPlainRecord(v.document)) return false;
+  const { document: doc } = v;
   return (
     !hasBadKey(doc, LIVE_DOC_GETTERS) &&
-    isDataRec(value.schema) &&
-    isStoredSchemaIdentity(value.schema) &&
-    isSelection(value.selection) &&
+    isDataRec(v.schema) &&
+    isStoredSchemaIdentity(v.schema) &&
+    isSelection(v.selection) &&
     isNodeList(doc.children) &&
     (doc.meta === undefined ||
       (isPlainRecord(doc.meta) && isSafeJson(doc.meta))) &&
@@ -131,12 +108,10 @@ export function hasDocumentEnvelope(
 }
 
 /** Check the document envelope and its shared state before loading a persisted snapshot. */
-export function isPersistedDocument(
-  value: unknown
-): value is PersistedDocument {
-  if (!hasDocumentEnvelope(value)) return false;
+export function isPersistedDocument(v: unknown): v is PersistedDocument {
+  if (!hasDocumentEnvelope(v)) return false;
   try {
-    validateSharedStateRecords(value.document.records);
+    validateSharedStateRecords(v.document.records);
     return true;
   } catch {
     return false;

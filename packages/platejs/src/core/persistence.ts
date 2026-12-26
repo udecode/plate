@@ -4,16 +4,16 @@ import type { SchemaIdentity } from './schema';
 import { isPlainRecord } from './step-validate';
 import type { DocumentValue } from './types';
 
-export function persistedFieldKey(field: {
+export const persistedFieldKey = (field: {
+  readonly collab?: string;
+  readonly initial?: () => unknown;
   readonly key?: string;
   readonly persist?: unknown;
-  readonly collab?: string;
-}) {
-  return isString(field.key) &&
-    (field.persist !== undefined || field.collab === 'shared')
+}) =>
+  isString(field.key) &&
+  (field.persist !== undefined || field.collab === 'shared')
     ? field.key
     : undefined;
-}
 
 export function readPersistedStateField<T>(
   doc: Pick<DocumentValue, 'meta' | 'records'>,
@@ -58,18 +58,16 @@ export function validateSharedStateRecords(records: unknown): void {
     const entries = records[name];
     if (!isPlainRecord(entries)) failErr(`Invalid records["${name}"] map.`);
     for (const [key, entry] of Object.entries(entries)) {
-      if (!isPlainRecord(entry)) {
-        failErr(`Invalid records["${name}"]["${key}"] entry.`);
-      }
       if (
-        name === 'shared-state'
+        !isPlainRecord(entry) ||
+        (name === 'shared-state'
           ? 'encoded' in entry ||
             !Object.hasOwn(entry, 'value') ||
             ('writeId' in entry && !isWriteId(entry.writeId))
           : !isWriteId(entry.baseWriteId) ||
             ('fields' in entry &&
               (!isPlainRecord(entry.fields) ||
-                !Object.values(entry.fields).every(isWriteId)))
+                !Object.values(entry.fields).every(isWriteId))))
       ) {
         failErr(`Malformed records["${name}"]["${key}"].`);
       }
@@ -77,21 +75,47 @@ export function validateSharedStateRecords(records: unknown): void {
   }
 }
 
-export function isStoredSchemaIdentity(
-  value: unknown
-): value is SchemaIdentity {
-  return (
-    isPlainRecord(value) &&
-    isString(value.fingerprint) &&
-    Boolean(value.fingerprint) &&
-    (value.kind === 'derived' ||
-      value.kind === 'anonymous' ||
-      (value.kind === 'named' &&
-        isString(value.id) &&
-        Boolean(value.id) &&
-        Number.isSafeInteger(value.version) &&
-        (value.version as number) >= 1))
+export const isStoredSchemaIdentity = (v: unknown): v is SchemaIdentity =>
+  isPlainRecord(v) &&
+  isString(v.fingerprint) &&
+  Boolean(v.fingerprint) &&
+  (v.kind === 'derived' ||
+    v.kind === 'anonymous' ||
+    (v.kind === 'named' &&
+      isString(v.id) &&
+      Boolean(v.id) &&
+      Number.isSafeInteger(v.version) &&
+      (v.version as number) >= 1));
+
+export const DEFAULT_RECORD_SETS: ReadonlySet<string> =
+  /*#__PURE__*/
+  new Set(['record-meta', 'shared-state']);
+
+export function normalizeInitialRecords(
+  doc: DocumentValue,
+  exact: ReadonlySet<string>,
+  prefixes: readonly string[],
+  unknownRecords?: 'omit' | 'reject'
+): DocumentValue {
+  const { records } = doc;
+  const ks = isObj(records) ? Object.keys(records) : [];
+  if (!ks.length || (!unknownRecords && exact.size <= 2 && !prefixes.length)) {
+    return doc;
+  }
+  const bad = ks.filter(
+    (n) => !exact.has(n) && !prefixes.some((p) => n.startsWith(p))
   );
+  if (!bad.length) return doc;
+  if (unknownRecords !== 'omit') {
+    failErr(`Undeclared record set "${bad[0]}" in editor schema.`);
+  }
+  if (bad.length === ks.length) {
+    const { records: _d, ...rest } = doc;
+    return rest;
+  }
+  const kept = { ...records };
+  for (const n of bad) delete kept[n];
+  return { ...doc, records: kept };
 }
 
 export function assertEnvelopeSchema(

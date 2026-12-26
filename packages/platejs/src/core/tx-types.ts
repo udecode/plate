@@ -160,6 +160,7 @@ export type TxOptions = {
   readonly schema: CompiledSchema;
   readonly session?: {
     readonly docVersion: number;
+    readonly getLiveNodeByKey?: (key: NodeKey) => object | undefined;
     readonly selectionVersion: number;
     readonly version: number;
   };

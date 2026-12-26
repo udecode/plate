@@ -39,6 +39,7 @@ import type { Transaction } from './tx-types';
 import type { DocumentValue, Point, Step } from './types';
 
 const { freeze } = Object;
+const NOOP = () => {};
 let branchCounter = 0;
 
 /** Creates an isolated, independent branch editor preserving state/guards without double-projection or activate() side effects. */
@@ -50,11 +51,10 @@ export function createCoreBranch(
   let destroyed = false;
   const srcEd = isString(editorOrId) ? undefined : editorOrId;
   const opts = asObject(valueOrOptions);
+  const optId = isString(opts?.id) && opts.id ? opts.id : undefined;
   const id = isString(editorOrId)
     ? editorOrId
-    : isString(opts?.id) && opts.id
-      ? opts.id
-      : `branch_${editorOrId.id}_${branchCounter}`;
+    : (optId ?? `branch_${editorOrId.id}_${branchCounter}`);
   const src = srcEd ? EDITOR_INTERNALS.get(srcEd) : undefined;
   const root = srcEd
     ? EDITOR_INTERNALS.get(src?.parentEditor ?? srcEd)
@@ -64,7 +64,7 @@ export function createCoreBranch(
   const isProj = Boolean(
     src?.isView && scope.some((s) => s.lens || s.projectionMode)
   );
-  const rawSession = src?.getRawSession();
+  const rawS = src?.getRawSession();
   const explicit =
     opts && Array.isArray(opts.children)
       ? (opts as unknown as DocumentValue)
@@ -72,14 +72,12 @@ export function createCoreBranch(
   if (srcEd && explicit) {
     validateRecordSets(explicit.records, srcEd.state.schema.validateRecord);
   }
-  const val = srcEd
-    ? cloneDocument(
-        explicit ??
-          (isProj || !rawSession ? valueGet(srcEd) : rawSession.valueRef)
-      )
-    : explicit
-      ? cloneDocument(explicit)
-      : { children: [] };
+  const srcVal = !srcEd
+    ? { children: [] }
+    : isProj || !rawS
+      ? valueGet(srcEd)
+      : rawS.valueRef;
+  const val = cloneDocument(explicit ?? srcVal);
   const branchPlugins: Plugin[] = [];
   const guards: EditorAdmissionCheck[] = [];
   const rawPlugins = srcEd
@@ -87,63 +85,60 @@ export function createCoreBranch(
         .rawPlugins
     : [];
   for (const p of rawPlugins) {
-    if (p && typeof p === 'object' && 'key' in p && p.key === 'sync') continue;
+    if (asObject(p)?.key === 'sync') continue;
     const caps = isProj ? compilePlugins([p]).getFacet(capabilityFacet) : [];
-    if (caps.some((c) => (c.hookMask & HOOK_PROJECT_READ) !== 0)) {
-      if (rawSession && !caps.some((c) => c.id === AUTHORED_CAPABILITY_ID)) {
-        for (const c of caps) {
-          const g =
-            (c.hookMask & HOOK_BEFORE_COMMIT) !== 0
-              ? rawSession.capabilityInstances.get(c.id)?.beforeCommit
-              : undefined;
-          if (g) guards.push(g);
-        }
-      }
+    if (!caps.some((c) => (c.hookMask & HOOK_PROJECT_READ) !== 0)) {
+      branchPlugins.push(p);
       continue;
     }
-    branchPlugins.push(p);
+    if (!rawS || caps.some((c) => c.id === AUTHORED_CAPABILITY_ID)) continue;
+    for (const c of caps) {
+      const g =
+        (c.hookMask & HOOK_BEFORE_COMMIT) !== 0
+          ? rawS.capabilityInstances.get(c.id)?.beforeCommit
+          : undefined;
+      if (g) guards.push(g);
+    }
   }
-  const branchSession = createDocumentSession(val, {
+  const branchS = createDocumentSession(val, {
     id: `${id}_session`,
   }) as InternalSession;
   if (!val.children?.length) {
-    branchSession.valueRef = createChunkedDocValue(
+    branchS.valueRef = createChunkedDocValue(
       chunkedFromArray([]),
       val.roots && cloneValue(val.roots),
       val.records && cloneRecords(val.records),
       val.meta && cloneValue(val.meta)
     );
   }
-  if (srcEd && rawSession) {
-    Object.assign(branchSession, {
-      docVersion: rawSession.docVersion,
-      selection: cloneValue(
-        isProj ? selectionGet(srcEd) : rawSession.selection
-      ),
-      storedMarks: cloneValue(rawSession.storedMarks),
-      version: rawSession.version,
+  if (srcEd && rawS) {
+    Object.assign(branchS, {
+      docVersion: rawS.docVersion,
+      selection: cloneValue(isProj ? selectionGet(srcEd) : rawS.selection),
+      storedMarks: cloneValue(rawS.storedMarks),
+      version: rawS.version,
     });
-    for (const [f, v] of rawSession.stateFields) {
-      branchSession.stateFields.set(f, cloneValue(v));
+    for (const [f, v] of rawS.stateFields) {
+      branchS.stateFields.set(f, cloneValue(v));
     }
   }
-  const branchEditor = createEditor({
+  const branchEd = createEditor({
     elementIdServices: src?.idService ?? root?.idService,
     id,
     plugins: branchPlugins,
-    session: branchSession,
+    session: branchS,
     skipPluginActivation: Boolean(srcEd),
     userId: isString(opts?.userId) ? opts.userId : srcEd?.userId,
   });
   if (srcEd) {
-    copyPluginStores(srcEd, branchEditor);
-    if (!explicit && rawSession) {
-      setBranchSourceMeta(branchEditor, {
+    copyPluginStores(srcEd, branchEd);
+    if (!explicit && rawS) {
+      setBranchSourceMeta(branchEd, {
         isProjectedView: isProj,
-        sourceSessionId: rawSession.id,
+        sourceSessionId: rawS.id,
       });
     }
-    const dst = EDITOR_INTERNALS.get(branchEditor);
+    const dst = EDITOR_INTERNALS.get(branchEd);
     if (dst) {
       for (const c of root?.admissionChecks ?? []) dst.admissionChecks.add(c);
       if (src && src !== root) {
@@ -157,22 +152,22 @@ export function createCoreBranch(
       lenses.some((l) => l.readOnly) ||
       opts?.readOnly === true
     ) {
-      setEditorReadOnly(branchEditor, true);
+      setEditorReadOnly(branchEd, true);
     }
   }
-  const baseDestroy = branchEditor.destroy;
-  Object.assign(branchEditor, {
+  const baseDestroy = branchEd.destroy;
+  Object.assign(branchEd, {
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
-      clearBranchSourceMeta(branchEditor);
-      baseDestroy();
+      clearBranchSourceMeta(branchEd);
+      baseDestroy.call(branchEd);
     },
   });
-  return Object.defineProperty(branchEditor, 'value', {
+  return Object.defineProperty(branchEd, 'value', {
     configurable: true,
     enumerable: true,
-    get: () => (destroyed ? { children: [] } : valueGet(branchEditor)),
+    get: () => (destroyed ? { children: [] } : valueGet(branchEd)),
   }) as unknown as EditorBranch;
 }
 
@@ -212,13 +207,12 @@ const EMPTY_LANES = EMPTY_CHILDREN as unknown as readonly Snap[];
 const LANE_TX_FIELD = { initial: () => 0, name: 'speculative.tx' };
 let laneSeq = 0;
 let laneTxSeq = 0;
-const isDocStep = (s: Step): boolean =>
+
+const isDocStep = (s: Step) =>
   s.kind !== 'setSelection' && s.kind !== 'setMeta' && s.kind !== 'recordOp';
-const runOps = (fns: ReadonlyArray<() => Notifier | null>): Notifier[] =>
-  fns.map((f) => f()).filter(Boolean) as Notifier[];
-const retireAll = (entries: Iterable<LaneEntry>): Notifier[] =>
+const retireAll = (entries: Iterable<LaneEntry>) =>
   [...entries].map((e) => e.retire()).filter(Boolean) as Notifier[];
-const clearPending = (reg: LaneReg, t: number): PendingTx | undefined => {
+const clearPending = (reg: LaneReg, t: number) => {
   const p = reg.pending.get(t);
   reg.pending.delete(t);
   if (reg.activeToken === t) reg.activeToken = null;
@@ -248,13 +242,10 @@ const remapAnchor = (
   }
   const from = mp(a.from);
   const to = from && mp(a.to);
-  return !from || !to
-    ? null
-    : from === a.from && to === a.to
-      ? a
-      : freeze({ ...a, from, to });
+  if (!from || !to) return null;
+  return from === a.from && to === a.to ? a : freeze({ ...a, from, to });
 };
-const ownerSubs = (reg: LaneReg): Notifier[] => {
+const ownerSubs = (reg: LaneReg) => {
   const out: Notifier[] = [];
   for (const o of reg.owners) {
     if (EDITOR_INTERNALS.get(o)?.isDestroyed()) reg.owners.delete(o);
@@ -266,7 +257,7 @@ const getLaneReg = (editor: Editor): LaneReg => {
   const owner = unwrapParentEditor(editor);
   const raw = getRawSession(owner) as InternalSession;
   const reg = getOrInit(SESSION_REGS, raw, () => {
-    const created: LaneReg = {
+    const c: LaneReg = {
       activeToken: null,
       cached: EMPTY_LANES,
       lanes: new Map(),
@@ -277,46 +268,46 @@ const getLaneReg = (editor: Editor): LaneReg => {
       captureCommitToken: () => {
         const t =
           (raw.stateFields.get(LANE_TX_FIELD) as number | undefined) ?? 0;
-        const p = t ? created.pending.get(t) : undefined;
+        const p = t ? c.pending.get(t) : undefined;
         if (!p || p.captured) return 0;
         p.captured = true;
-        if (created.activeToken === t) created.activeToken = null;
+        if (c.activeToken === t) c.activeToken = null;
         return t;
       },
       onAbort: () => {
-        if (created.activeToken === null) return;
-        const p = clearPending(created, created.activeToken);
+        if (c.activeToken === null) return;
+        const p = clearPending(c, c.activeToken);
         const ns = p ? retireAll(p.opening.values()) : [];
         if (ns.length) runCollectingFirstError(ns, (fn) => fn());
       },
       onCommit: (token, commit) => {
-        const p = token ? clearPending(created, token) : undefined;
-        const ns = p ? runOps(p.ops) : [];
-        const docSteps = commit?.steps.filter(isDocStep);
-        if (docSteps?.length && created.lanes.size) {
-          for (const e of [...created.lanes.values()]) {
+        const p = token ? clearPending(c, token) : undefined;
+        const ns = p
+          ? (p.ops.map((f) => f()).filter(Boolean) as Notifier[])
+          : [];
+        const ds = commit?.steps.filter(isDocStep);
+        if (ds?.length && c.lanes.size) {
+          for (const e of [...c.lanes.values()]) {
             const n =
-              !p?.drafts.has(e.lane) && e.onDocSteps
-                ? e.onDocSteps(docSteps)
-                : null;
+              !p?.drafts.has(e.lane) && e.onDocSteps ? e.onDocSteps(ds) : null;
             if (n) ns.push(n);
           }
         }
         if (!ns.length) return undefined;
-        created.cached = null;
-        return [...ownerSubs(created), ...ns];
+        c.cached = null;
+        return [...ownerSubs(c), ...ns];
       },
-      onDestroy: (ed) => void created.owners.delete(unwrapParentEditor(ed)),
+      onDestroy: (ed) => void c.owners.delete(unwrapParentEditor(ed)),
       onSwap: (swapped) => {
-        const departing = unwrapParentEditor(swapped);
-        created.owners.add(departing);
-        created.pending.clear();
-        created.activeToken = null;
-        const ns = retireAll(created.lanes.values());
-        created.lanes.clear();
-        created.cached = EMPTY_LANES;
-        const subs = ownerSubs(created);
-        created.owners.delete(departing);
+        const dep = unwrapParentEditor(swapped);
+        c.owners.add(dep);
+        c.pending.clear();
+        c.activeToken = null;
+        const ns = retireAll(c.lanes.values());
+        c.lanes.clear();
+        c.cached = EMPTY_LANES;
+        const subs = ownerSubs(c);
+        c.owners.delete(dep);
         try {
           runCollectingFirstError([...subs, ...ns], (fn) => fn());
         } catch {
@@ -324,7 +315,7 @@ const getLaneReg = (editor: Editor): LaneReg => {
         }
       },
     });
-    return created;
+    return c;
   });
   reg.owners.add(owner);
   return reg;
@@ -353,17 +344,14 @@ export function openSpeculativeLane<
     : isString(opts?.id)
       ? opts.id
       : `speculative-${(laneSeq += 1)}`;
-  const rawAnchor = opts?.anchor as SpeculativeLaneAnchor | undefined;
-  let anchor = rawAnchor && freeze({ ...rawAnchor });
-  if (rawAnchor?.kind === 'point') {
-    const root = rawAnchor.root ?? editor.state.root ?? 'main';
+  const rawA = opts?.anchor as SpeculativeLaneAnchor | undefined;
+  let anchor = rawA && freeze({ ...rawA });
+  if (rawA?.kind === 'point') {
+    const root = rawA.root ?? editor.state.root ?? 'main';
     const nr = root === 'main' ? undefined : root;
-    const blk = nodeGet(editor, rawAnchor.at.path.slice(0, 1), nr);
-    anchor = freeze({
-      ...rawAnchor,
-      nodeKey: rawAnchor.nodeKey ?? (blk ? nodeKey(editor, blk, nr) : null),
-      root,
-    });
+    const blk = nodeGet(editor, rawA.at.path.slice(0, 1), nr);
+    const nk = rawA.nodeKey ?? (blk ? nodeKey(editor, blk, nr) : null);
+    anchor = freeze({ ...rawA, nodeKey: nk, root });
   }
   let cur: Snap<TTail, TMeta> = freeze({
     active: true,
@@ -382,10 +370,10 @@ export function openSpeculativeLane<
       throw new Error('SpeculativeLane tx belongs to a different session.');
     }
   };
-  const pendingOf = (tx?: Transaction) =>
+  const pend = (tx?: Transaction) =>
     reg.pending.get(tx?.getField(LANE_TX_FIELD) ?? 0);
   const read = (tx?: Transaction): Snap<TTail, TMeta> =>
-    (pendingOf(tx)?.drafts.get(lane) as Snap<TTail, TMeta> | undefined) ?? cur;
+    (pend(tx)?.drafts.get(lane) as Snap<TTail, TMeta> | undefined) ?? cur;
   const notify: Notifier = () =>
     runCollectingFirstError([...subs], (cb) => cb(cur));
   const drop = () => {
@@ -405,15 +393,14 @@ export function openSpeculativeLane<
   ) => {
     if (!tx) {
       const n = apply();
-      if (n) {
-        reg.cached = null;
-        runCollectingFirstError([...ownerSubs(reg), n], (fn) => fn());
-      }
+      if (!n) return;
+      reg.cached = null;
+      runCollectingFirstError([...ownerSubs(reg), n], (fn) => fn());
       return;
     }
     checkTx(tx);
-    let p = pendingOf(tx);
     let t = tx.getField(LANE_TX_FIELD);
+    let p = reg.pending.get(t);
     if (!p || p.captured) {
       laneTxSeq += 1;
       t = laneTxSeq;
@@ -461,10 +448,10 @@ export function openSpeculativeLane<
       : conflict === 'remap'
         ? (steps) => {
             if (cur.status !== 'active' || !cur.anchor) return null;
-            const nextAnchor = remapAnchor(cur.anchor, steps);
-            if (nextAnchor === cur.anchor) return null;
-            if (!nextAnchor) return retire(true);
-            cur = freeze({ ...cur, anchor: nextAnchor });
+            const nextA = remapAnchor(cur.anchor, steps);
+            if (nextA === cur.anchor) return null;
+            if (!nextA) return retire(true);
+            cur = freeze({ ...cur, anchor: nextA });
             return notify;
           }
         : null;
@@ -474,13 +461,11 @@ export function openSpeculativeLane<
     promote: (o) => {
       checkTx(o.tx);
       const b = read(o.tx);
-      const inTx = pendingOf(o.tx)?.opening.get(id)?.lane;
-      if (
-        b.status !== 'active' ||
-        (inTx ? inTx !== lane : reg.lanes.get(id)?.lane !== lane)
-      ) {
-        return { status: 'aborted' as const };
-      }
+      const inTx = pend(o.tx)?.opening.get(id)?.lane;
+      const alive =
+        b.status === 'active' &&
+        (inTx ? inTx === lane : reg.lanes.get(id)?.lane === lane);
+      if (!alive) return { status: 'aborted' as const };
       if (o.history === 'new-batch') {
         o.tx.tags.add('history-push');
         o.tx.tags.add('history-isolate');
@@ -511,22 +496,17 @@ export function openSpeculativeLane<
     },
   };
   const entry: LaneEntry = { lane, onDocSteps, retire };
-  stage(
-    opts?.tx as Transaction | undefined,
-    cur,
-    () => {
-      const prev = reg.lanes.get(id);
-      const prevN = prev && prev.lane !== lane ? prev.retire() : null;
-      reg.lanes.set(id, entry);
-      return prevN
-        ? () => {
-            prevN();
-            notify();
-          }
-        : notify;
-    },
-    entry
-  );
+  const open = () => {
+    const prev = reg.lanes.get(id);
+    const prevN = prev && prev.lane !== lane ? prev.retire() : null;
+    reg.lanes.set(id, entry);
+    if (!prevN) return notify;
+    return () => {
+      prevN();
+      notify();
+    };
+  };
+  stage(opts?.tx as Transaction | undefined, cur, open, entry);
   return lane;
 }
 
@@ -537,7 +517,6 @@ type SpecDecoCfg<W, T> = {
   readonly render?: (s: Snap<T>) => W;
   readonly [k: string]: unknown;
 };
-
 const regOf = (editor?: Editor) =>
   editor && SESSION_REGS.get(getRawSession(unwrapParentEditor(editor)));
 
@@ -573,7 +552,7 @@ export function createSpeculativeDecorationSource<TWidget = any, TTail = any>(
           ...(render && { widget: render(s) }),
         };
       });
-  return Object.assign((ctx?: { readonly editor?: Editor }) => read(ctx), {
+  return Object.assign(read, {
     getDecorations: read,
     id: cfg && isString(cfg.id) ? cfg.id : fixed?.snapshot().id,
     observe: (ctx: {
@@ -584,9 +563,9 @@ export function createSpeculativeDecorationSource<TWidget = any, TTail = any>(
         ? fixed.subscribe(ctx.refresh)
         : ctx.editor
           ? subscribeSpeculativeLanes(ctx.editor, ctx.refresh)
-          : () => {},
+          : NOOP,
     read,
-    subscribe: (fn: Notifier) => (fixed ? fixed.subscribe(fn) : () => {}),
+    subscribe: (fn: Notifier) => (fixed ? fixed.subscribe(fn) : NOOP),
   });
 }
 

@@ -1,11 +1,5 @@
 import { pathEquals, sameValue } from './clone';
-import {
-  getDocRootNodes,
-  isMeaningfulDocStep,
-  mapDirtyTargetsAcrossStep,
-  nextSiblingPath,
-  scopedPathKey,
-} from './commit-pipeline';
+import * as CP from './commit-pipeline';
 import type { Editor } from './editor-types';
 import type { CorrectionEntry } from './facets';
 import { advanceTarget } from './step-mapping';
@@ -22,157 +16,150 @@ import {
 type ScopedPath = [path: Path, root: string | undefined];
 type DirtyTarget = [path: Path, root: string | undefined, subtree: boolean];
 
-function collectDirtyTargetsFromSteps(
+function collectDirtyTargets(
   steps: readonly Step[],
-  startIndex: number,
-  endIndex: number
+  start: number,
+  end: number
 ): DirtyTarget[] {
   const dirty: DirtyTarget[] = [];
-  const add = (path: Path, root: string | undefined, subtree = false) =>
-    dirty.push([path, root, subtree]);
-  const addNeighbors = (
-    idx: number,
-    right: number,
-    root: string | undefined
-  ) => {
-    if (idx > 0) add([idx - 1], root);
-    add([right], root);
+  const add = (p: Path, r: string | undefined, sub = false) =>
+    dirty.push([p, r, sub]);
+  const addNbrs = (idx: number, right: number, r: string | undefined) => {
+    if (idx > 0) add([idx - 1], r);
+    add([right], r);
   };
-  for (let i = startIndex; i < endIndex; i++) {
+  for (let i = start; i < end; i++) {
     const s = steps[i];
-    if (!isMeaningfulDocStep(s)) continue;
+    if (!CP.isMeaningfulDocStep(s)) continue;
     if (s.kind === 'moveNode') {
       if (s.from.length > 1) add(s.from.slice(0, -1), s.fromRoot);
       else if (s.from.length === 1) {
-        addNeighbors(s.from[0], s.from[0] + 1, s.fromRoot);
+        addNbrs(s.from[0], s.from[0] + 1, s.fromRoot);
       }
     }
-    const movedSub = mapDirtyTargetsAcrossStep(dirty, s);
-    switch (s.kind) {
-      case 'spliceText':
-      case 'setLeafMarks': {
-        add(s.path, s.root);
-        break;
+    const movedSub = CP.mapDirtyTargetsAcrossStep(dirty, s);
+    const k = s.kind;
+    if (k === 'spliceText' || k === 'setLeafMarks') add(s.path, s.root);
+    else if (k === 'setProps') {
+      add(s.path, s.root, !sameValue(s.prev.type, s.next.type));
+    } else if (k === 'spliceChildren') {
+      if (s.path.length) add(s.path, s.root);
+      else if (s.removed.length || s.insert.length) {
+        addNbrs(s.index, s.index + s.insert.length, s.root);
       }
-      case 'setProps': {
-        add(s.path, s.root, !sameValue(s.prev.type, s.next.type));
-        break;
+      for (let j = 0; j < s.insert.length; j++) {
+        add([...s.path, s.index + j], s.root, true);
       }
-      case 'spliceChildren': {
-        if (s.path.length) add(s.path, s.root);
-        else if (s.removed.length || s.insert.length) {
-          addNeighbors(s.index, s.index + s.insert.length, s.root);
-        }
-        for (let j = 0; j < s.insert.length; j++) {
-          add([...s.path, s.index + j], s.root, true);
-        }
-        break;
-      }
-      case 'splitNode': {
-        add(s.path, s.root);
-        add(
-          nextSiblingPath(s.path),
-          s.root,
-          Boolean(s.props && 'type' in s.props)
-        );
-        break;
-      }
-      case 'joinNodes': {
-        add(
-          [...s.path.slice(0, -1), Math.max(0, (s.path.at(-1) ?? 1) - 1)],
-          s.root,
-          true
-        );
-        break;
-      }
-      case 'moveNode': {
-        const movedParent =
-          s.fromRoot !== s.toRoot ||
-          !pathEquals(s.from.slice(0, -1), s.to.slice(0, -1));
-        add(s.to, s.toRoot, movedSub || movedParent);
-        if (s.to.length === 1) {
-          addNeighbors(s.to[0], s.to[0] + 1, s.toRoot);
-        }
-        break;
-      }
-      case 'rootOp': {
-        if (s.op === 'create') add([], s.root, true);
-        break;
-      }
-      default: {
-        break;
-      }
-    }
+    } else if (k === 'splitNode') {
+      add(s.path, s.root);
+      add(
+        CP.nextSiblingPath(s.path),
+        s.root,
+        Boolean(s.props && 'type' in s.props)
+      );
+    } else if (k === 'joinNodes') {
+      add(
+        [...s.path.slice(0, -1), Math.max(0, (s.path.at(-1) ?? 1) - 1)],
+        s.root,
+        true
+      );
+    } else if (k === 'moveNode') {
+      const movedP =
+        s.fromRoot !== s.toRoot ||
+        !pathEquals(s.from.slice(0, -1), s.to.slice(0, -1));
+      add(s.to, s.toRoot, movedSub || movedP);
+      if (s.to.length === 1) addNbrs(s.to[0], s.to[0] + 1, s.toRoot);
+    } else if (k === 'rootOp' && s.op === 'create') add([], s.root, true);
   }
   return dirty;
 }
-
-function buildCorrectionQueue(
-  docValue: DocumentValue,
+function buildQueue(
+  doc: DocumentValue,
   targets: readonly DirtyTarget[],
   limit: number
 ): Array<ScopedPath | null> {
   const queue: Array<ScopedPath | null> = [];
   const queued = new Set<string>();
-  const enqueue = (path: Path, root: string | undefined) => {
-    if (queue.length >= limit || !path.length) return;
-    const key = scopedPathKey(root, path);
-    if (!queued.has(key)) {
-      queued.add(key);
-      queue.push([path, root]);
+  const enqueue = (p: Path, r: string | undefined) => {
+    if (queue.length >= limit || !p.length) return;
+    const k = CP.scopedPathKey(r, p);
+    if (!queued.has(k)) {
+      queued.add(k);
+      queue.push([p, r]);
     }
   };
-  const walk = (node: Descendant, path: Path, root: string | undefined) => {
+  const walk = (n: Descendant, p: Path, r: string | undefined) => {
     if (queue.length >= limit) return;
-    enqueue(path, root);
-    if (isElementNode(node)) {
-      for (let i = 0; i < node.children.length && queue.length < limit; i++) {
-        walk(node.children[i], [...path, i], root);
+    enqueue(p, r);
+    if (isElementNode(n)) {
+      for (let i = 0; i < n.children.length && queue.length < limit; i++) {
+        walk(n.children[i], [...p, i], r);
       }
     }
   };
-  for (const [path, root, subtree] of targets) {
+  for (const [p, r, sub] of targets) {
     if (queue.length >= limit) break;
-    if (!path.length) {
-      if (subtree) {
-        const list = getDocRootNodes(docValue, root);
+    if (!p.length) {
+      if (sub) {
+        const list = CP.getDocRootNodes(doc, r);
         for (let i = 0; i < list.length && queue.length < limit; i++) {
-          walk(list[i], [i], root);
+          walk(list[i], [i], r);
         }
       }
       continue;
     }
-    for (let len = 1; len < path.length; len++) {
-      enqueue(path.slice(0, len), root);
-    }
-    const node = getNodeAtDoc(docValue, path, root);
-    if (node) {
-      if (subtree) walk(node, path, root);
-      else enqueue(path, root);
+    for (let len = 1; len < p.length; len++) enqueue(p.slice(0, len), r);
+    const n = getNodeAtDoc(doc, p, r);
+    if (n) {
+      if (sub) walk(n, p, r);
+      else enqueue(p, r);
     }
   }
   return queue;
 }
-
+function advanceQueue(
+  steps: readonly Step[],
+  from: number,
+  q: number,
+  queue: Array<ScopedPath | null>,
+  visited: ScopedPath[],
+  visitedKeys: Set<string>
+) {
+  for (let s = from; s < steps.length; s++) {
+    const st = steps[s];
+    for (let v = visited.length - 1; v >= 0; v--) {
+      if (!advanceTarget(visited[v], st)) visited.splice(v, 1);
+    }
+    for (let r = q; r < queue.length; r++) {
+      const it = queue[r];
+      if (it && !advanceTarget(it, st)) queue[r] = null;
+    }
+    if (st.kind === 'splitNode') {
+      queue.push([CP.nextSiblingPath(st.path), st.root]);
+    } else if (st.kind === 'spliceChildren') {
+      for (let j = 0; j < st.insert.length; j++) {
+        queue.push([[...st.path, st.index + j], st.root]);
+      }
+    }
+  }
+  visitedKeys.clear();
+  for (const [vp, vr] of visited) visitedKeys.add(CP.scopedPathKey(vr, vp));
+}
 export function runCorrections(
   runner: TxDraft,
   editor: Editor,
   corrections: readonly CorrectionEntry[],
   forceFullRepair = false
 ): void {
-  const allSteps = runner.recordedSteps;
-  const hasMeaningful = (from: number) => {
-    for (let i = from; i < allSteps.length; i++) {
-      if (isMeaningfulDocStep(allSteps[i])) return true;
-    }
-    return false;
-  };
+  const steps = runner.recordedSteps;
+  const hasMeaningful = (from: number) =>
+    steps.slice(from).some(CP.isMeaningfulDocStep);
   if (!corrections.length || (!forceFullRepair && !hasMeaningful(0))) return;
   const MAX_VISITS = 4096;
-  let dirtyStepStart = 0;
+  let dirtyStart = 0;
   for (let pass = 0; pass < 32; pass++) {
-    const stepsBeforePass = allSteps.length;
-    const dirtyTargets: DirtyTarget[] =
+    const beforePass = steps.length;
+    const dirty: DirtyTarget[] =
       pass === 0 && forceFullRepair
         ? [
             [[], undefined, true],
@@ -180,85 +167,57 @@ export function runCorrections(
               (r): DirtyTarget => [[], r, true]
             ),
           ]
-        : collectDirtyTargetsFromSteps(
-            allSteps,
-            dirtyStepStart,
-            stepsBeforePass
-          );
-    dirtyStepStart = stepsBeforePass;
+        : collectDirtyTargets(steps, dirtyStart, beforePass);
+    dirtyStart = beforePass;
     for (const entry of corrections) {
-      const stepsBeforeEntry = allSteps.length;
-      if (dirtyTargets.length) {
-        const queue = buildCorrectionQueue(
-          runner.curValue,
-          dirtyTargets,
-          MAX_VISITS
-        );
+      const beforeEntry = steps.length;
+      if (dirty.length) {
+        const queue = buildQueue(runner.curValue, dirty, MAX_VISITS);
         const visited: ScopedPath[] = [];
         const visitedKeys = new Set<string>();
-        let stepCursor = allSteps.length;
+        let cursor = steps.length;
         for (
-          let qIdx = 0, visits = 0;
-          qIdx < queue.length && visits < MAX_VISITS;
-          qIdx++
+          let q = 0, visits = 0;
+          q < queue.length && visits < MAX_VISITS;
+          q++
         ) {
-          if (allSteps.length > stepCursor) {
-            for (let sIdx = stepCursor; sIdx < allSteps.length; sIdx++) {
-              const st = allSteps[sIdx];
-              for (let v = visited.length - 1; v >= 0; v--) {
-                if (!advanceTarget(visited[v], st)) visited.splice(v, 1);
-              }
-              for (let r = qIdx; r < queue.length; r++) {
-                const item = queue[r];
-                if (item && !advanceTarget(item, st)) queue[r] = null;
-              }
-              if (st.kind === 'splitNode') {
-                queue.push([nextSiblingPath(st.path), st.root]);
-              } else if (st.kind === 'spliceChildren') {
-                for (let j = 0; j < st.insert.length; j++) {
-                  queue.push([[...st.path, st.index + j], st.root]);
-                }
-              }
-            }
-            visitedKeys.clear();
-            for (const [vp, vr] of visited) {
-              visitedKeys.add(scopedPathKey(vr, vp));
-            }
-            stepCursor = allSteps.length;
+          if (steps.length > cursor) {
+            advanceQueue(steps, cursor, q, queue, visited, visitedKeys);
+            cursor = steps.length;
           }
-          const curItem = queue[qIdx];
-          if (!curItem) continue;
-          const [curPath, curRoot] = curItem;
-          const curKey = scopedPathKey(curRoot, curPath);
-          if (visitedKeys.has(curKey)) continue;
-          const liveNode = getNodeAtDoc(runner.curValue, curPath, curRoot);
-          if (!liveNode) continue;
-          visitedKeys.add(curKey);
-          visited.push(curItem);
+          const cur = queue[q];
+          if (!cur) continue;
+          const [p, r] = cur;
+          const key = CP.scopedPathKey(r, p);
+          if (visitedKeys.has(key)) continue;
+          const live = getNodeAtDoc(runner.curValue, p, r);
+          if (!live) continue;
+          visitedKeys.add(key);
+          visited.push(cur);
           visits += 1;
           entry.correct({
             editor,
-            entry: [liveNode, curPath],
-            node: liveNode,
-            path: curPath,
-            ...(curRoot !== undefined ? { root: curRoot } : {}),
+            entry: [live, p],
+            node: live,
+            path: p,
+            ...(r !== undefined && { root: r }),
             tx: runner.txHandle,
           });
         }
       }
-      if (allSteps.length > stepsBeforeEntry && dirtyTargets.length) {
-        for (let sIdx = stepsBeforeEntry; sIdx < allSteps.length; sIdx++) {
-          const st = allSteps[sIdx];
+      if (steps.length > beforeEntry && dirty.length) {
+        for (let s = beforeEntry; s < steps.length; s++) {
+          const st = steps[s];
           if (
-            isMeaningfulDocStep(st) &&
-            mapDirtyTargetsAcrossStep(dirtyTargets, st) &&
+            CP.isMeaningfulDocStep(st) &&
+            CP.mapDirtyTargetsAcrossStep(dirty, st) &&
             st.kind === 'moveNode'
           ) {
-            dirtyTargets.push([st.to, st.toRoot, true]);
+            dirty.push([st.to, st.toRoot, true]);
           }
         }
       }
     }
-    if (!hasMeaningful(stepsBeforePass)) break;
+    if (!hasMeaningful(beforePass)) break;
   }
 }

@@ -5,6 +5,11 @@ export const FACET_RUNNER =
   /*#__PURE__*/
   Symbol('platejs.facetRunner');
 
+let nextFacetSlot = 0;
+
+/** Returns total allocated facet slots for dense array sizing. */
+export const getFacetSlotCount = (): number => nextFacetSlot;
+
 /** Ordering tier for facet values and command overrides (`highest > high > default > low > lowest`). */
 export type Precedence = 'default' | 'high' | 'highest' | 'low' | 'lowest';
 
@@ -20,6 +25,7 @@ export type Plugin = PluginNode | readonly Plugin[];
 /** Typed facet token combining zero or more plugin contributions into one value. */
 export interface Facet<In, Out = readonly In[]> {
   readonly combine: (values: readonly In[], compiled?: CompiledPlugins) => Out;
+  readonly id?: number;
   readonly name: string;
   readonly validate?: (values: readonly In[], compiled: unknown) => void;
 }
@@ -38,14 +44,21 @@ function defaultCombine<In, Out>(values: readonly In[]): Out {
   return Object.freeze(values.slice()) as unknown as Out;
 }
 
-/** Defines a typed facet token. When `combine` is omitted, values collect into a frozen array. */
+/** Defines a typed facet token with a dense flat-slot index. */
 export function defineFacet<In, Out = readonly In[]>(
   name: string,
   combine?: (values: readonly In[], compiled?: CompiledPlugins) => Out,
   validate?: (values: readonly In[], compiled: unknown) => void
 ): Facet<In, Out> {
   if (!name) throw new Error('Empty facet name.');
-  return Object.freeze({ combine: combine ?? defaultCombine, name, validate });
+  const id = nextFacetSlot;
+  nextFacetSlot += 1;
+  return Object.freeze({
+    combine: combine ?? defaultCombine,
+    id,
+    name,
+    validate,
+  });
 }
 
 export function defineRunnerFacet<In, Out = readonly In[]>(
@@ -53,9 +66,12 @@ export function defineRunnerFacet<In, Out = readonly In[]>(
   runner: (...args: any[]) => unknown,
   combine?: (values: readonly In[], compiled?: CompiledPlugins) => Out
 ): Facet<In, Out> {
+  const id = nextFacetSlot;
+  nextFacetSlot += 1;
   return Object.freeze({
     [FACET_RUNNER]: runner,
     combine: combine ?? defaultCombine,
+    id,
     name,
   });
 }

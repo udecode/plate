@@ -1,250 +1,207 @@
 import type { PluginNode, Precedence } from './facet';
 import { BUILTIN_CMD_RUNNER, PLUGIN_NODE } from './plugin-core';
-import { failErr, failType, getOrInit, isObj, isString } from './plugin-utils';
+import * as U from './plugin-utils';
 import { getTxDraft } from './tx-internal';
 import type { Transaction } from './tx-types';
 import { optRoot } from './tx-utils';
 
+const { freeze } = Object;
+type Tx = Transaction;
+
 /** Maximum nested `tx.run` command invocation depth before aborting with an error naming the command. */
 export const MAX_CMD_DEPTH = 32;
-
-/** Internal symbol attaching an optional per-hop input normalizer to a `Command`. */
 export const COMMAND_NORMALIZE = Symbol('commandNormalize');
-
 /** Overridable command token identified by reference (`name` is for diagnostics only). */
 export interface Command<In = void, Out = boolean> {
   readonly name: string;
-  readonly run: (tx: Transaction, input: In) => Out;
+  readonly run: (tx: Tx, input: In) => Out;
 }
-
 /** Context supplied to a `Command` override handler. */
 export interface CommandOverrideContext<In, Out> {
   readonly input: In;
   readonly next: (input?: In) => Out;
-  readonly tx: Transaction;
+  readonly tx: Tx;
 }
-
 /** Handler that wraps a `Command` execution in the precedence-ordered override chain. */
 export type CommandOverrideHandler<In, Out> = (
   ctx: CommandOverrideContext<In, Out>
 ) => Out;
-
 export interface CommandPluginNode<In = any, Out = any> extends PluginNode {
   readonly [PLUGIN_NODE]: 'command';
   readonly command: Command<In, Out>;
   readonly handler: CommandOverrideHandler<In, Out>;
   readonly precedence: Precedence;
 }
-
 export type CommandOverrideMap = ReadonlyMap<
   Command<any, any>,
   ReadonlyArray<CommandOverrideHandler<any, any>>
 >;
 
-const runDefinedCommand = <In, Out>(
-  tx: Transaction,
-  _draft: unknown,
-  command: Command<In, Out>,
-  raw: In,
-  ov: CommandOverrideMap | undefined
-): Out => runCommand(tx, command, raw, ov);
+const runDef = <I, O>(
+  tx: Tx,
+  _d: unknown,
+  c: Command<I, O>,
+  raw: I,
+  ov?: CommandOverrideMap
+): O => runCommand(tx, c, raw, ov);
+const stateOf = (tx: Tx) => {
+  const d = getTxDraft(tx);
+  return d ? (d.cmdState ??= { active: new Map(), depth: 0 }) : undefined;
+};
 
 /** Defines an overridable command token executed via `tx.run(command, ...input)`. */
 export function defineCommand<In = void, Out = boolean>(
   name: string,
-  run: (tx: Transaction, input: In) => Out
+  run: (tx: Tx, input: In) => Out
 ): Command<In, Out> {
-  if (!name) failErr('Command name cannot be empty.');
-  return Object.freeze({
-    [BUILTIN_CMD_RUNNER]: runDefinedCommand,
-    name,
-    run,
-  });
+  if (!name) U.failErr('Command name cannot be empty.');
+  return freeze({ [BUILTIN_CMD_RUNNER]: runDef, name, run });
 }
 
 /** Registers an override handler for `command` at the given precedence (`default` when omitted). */
 export function override<In, Out>(
   command: Command<In, Out>,
   handler: CommandOverrideHandler<In, Out>,
-  options?: { readonly precedence?: Precedence }
+  o?: { readonly precedence?: Precedence }
 ): PluginNode {
-  if (typeof handler !== 'function') {
-    failType('override() requires a handler function.');
+  if (!U.isFunction(handler)) {
+    U.failType('override() requires a handler function.');
   }
-  return Object.freeze({
+  return freeze({
     [PLUGIN_NODE]: 'command' as const,
     command,
     handler,
-    precedence: options?.precedence ?? 'default',
+    precedence: o?.precedence ?? 'default',
   } satisfies CommandPluginNode<In, Out>);
 }
 
-/** Returns true when `overrides` has at least one registered handler for `command`. */
 export const hasCommandOverrides = (
-  overrides: CommandOverrideMap | undefined,
-  command: Command<any, any>
-): boolean => Boolean(overrides?.get(command)?.length);
+  ov: CommandOverrideMap | undefined,
+  c: Command<any, any>
+) => Boolean(ov?.get(c)?.length);
 
-/**
- * Runs `command` through its precedence-ordered override chain using `baseRun` as the terminal
- * implementation. Enforces `MAX_CMD_DEPTH` and non-reentrant override dispatch.
- */
 export function runCommandWithBase<In, Out>(
-  tx: Transaction,
-  command: Command<In, Out>,
+  tx: Tx,
+  cmd: Command<In, Out>,
   input: In,
-  overrides: CommandOverrideMap | undefined,
-  baseRun: (tx: Transaction, input: In) => Out
+  ov: CommandOverrideMap | undefined,
+  baseRun: (tx: Tx, input: In) => Out
 ): Out {
   const draft = getTxDraft(tx);
-  const state = draft
-    ? (draft.cmdState ??= { active: new Map(), depth: 0 })
-    : undefined;
-  if (state && state.depth >= MAX_CMD_DEPTH) {
-    failErr(
-      `Command "${command.name}" exceeded maximum command depth (${MAX_CMD_DEPTH}).`
+  const st = stateOf(tx);
+  if (st && st.depth >= MAX_CMD_DEPTH) {
+    U.failErr(
+      `Command "${cmd.name}" exceeded maximum command depth (${MAX_CMD_DEPTH}).`
     );
   }
-  if (state) state.depth += 1;
-  const handlers = overrides?.get(command);
+  if (st) st.depth += 1;
+  const hs = ov?.get(cmd);
   const wasSealed = draft?.sealed ?? false;
   try {
-    if (!handlers?.length) {
-      return baseRun(tx, input);
-    }
+    if (!hs?.length) return baseRun(tx, input);
     const norm = (
-      command as { readonly [COMMAND_NORMALIZE]?: (n: In, p: In) => In }
+      cmd as { readonly [COMMAND_NORMALIZE]?: (n: In, p: In) => In }
     )[COMMAND_NORMALIZE];
-    const getActive = (s: typeof state) =>
-      s ? getOrInit(s.active, command, () => new Set()) : undefined;
-    const dispatch = (
-      curTx: Transaction,
-      idx: number,
-      cur: In,
-      activeSet: Set<unknown> | undefined
-    ): Out => {
-      let nextIdx = idx;
-      while (nextIdx < handlers.length && activeSet?.has(handlers[nextIdx])) {
-        nextIdx += 1;
-      }
-      if (nextIdx >= handlers.length) {
-        if (!activeSet) return baseRun(curTx, cur);
-        const added: unknown[] = [];
-        for (const h of handlers) {
-          if (!activeSet.has(h)) {
-            activeSet.add(h);
-            added.push(h);
-          }
-        }
+    const actOf = (s: typeof st) =>
+      s ? U.getOrInit(s.active, cmd, () => new Set()) : undefined;
+    const go = (t: Tx, idx: number, cur: In, act?: Set<unknown>): Out => {
+      let i = idx;
+      while (i < hs.length && act?.has(hs[i])) i += 1;
+      if (i >= hs.length) {
+        if (!act) return baseRun(t, cur);
+        const add = hs.filter((h) => !act.has(h));
+        add.forEach((h) => act.add(h));
         try {
-          return baseRun(curTx, cur);
+          return baseRun(t, cur);
         } finally {
-          for (const h of added) activeSet.delete(h);
+          add.forEach((h) => act.delete(h));
         }
       }
-      const handler = handlers[nextIdx];
-      activeSet?.add(handler);
+      const h = hs[i];
+      act?.add(h);
       try {
-        return handler({
+        return h({
           input: cur,
           next: (...a: [input?: In]) => {
-            const nextInput = a.length
+            const nxt = a.length
               ? norm
                 ? norm(a[0] as In, cur)
                 : (a[0] as In)
               : cur;
-            const curDraft = getTxDraft(curTx);
-            if (curDraft?.sealed && !wasSealed) {
-              const ed = curDraft.params.editor as
-                | { tx: (fn: (t: Transaction) => void) => unknown }
-                | undefined;
-              if (ed) {
-                let out = false as Out;
-                ed.tx((freshTx) => {
-                  const fd = getTxDraft(freshTx);
-                  const fs = fd
-                    ? (fd.cmdState ??= { active: new Map(), depth: 0 })
-                    : undefined;
-                  out = dispatch(
-                    freshTx,
-                    nextIdx + 1,
-                    nextInput,
-                    getActive(fs)
-                  );
-                });
-                return out;
-              }
+            const cd = getTxDraft(t);
+            const ed =
+              cd?.sealed && !wasSealed
+                ? (cd.params.editor as
+                    | { tx: (f: (x: Tx) => void) => unknown }
+                    | undefined)
+                : undefined;
+            if (ed) {
+              let out = false as Out;
+              ed.tx((ft) => {
+                out = go(ft, i + 1, nxt, actOf(stateOf(ft)));
+              });
+              return out;
             }
-            activeSet?.delete(handler);
+            act?.delete(h);
             try {
-              return dispatch(curTx, nextIdx + 1, nextInput, activeSet);
+              return go(t, i + 1, nxt, act);
             } finally {
-              activeSet?.add(handler);
+              act?.add(h);
             }
           },
-          tx: curTx,
+          tx: t,
         });
       } finally {
-        activeSet?.delete(handler);
+        act?.delete(h);
       }
     };
-    return dispatch(tx, 0, input, getActive(state));
+    return go(tx, 0, input, actOf(st));
   } finally {
-    if (state) {
-      state.depth -= 1;
-      if (state.active.get(command)?.size === 0) {
-        state.active.delete(command);
-      }
+    if (st) {
+      st.depth -= 1;
+      if (!st.active.get(cmd)?.size) st.active.delete(cmd);
     }
   }
 }
 
-/** Runs `command` through its override chain with `command.run` as the terminal implementation. */
 export const runCommand = <In, Out>(
-  tx: Transaction,
-  command: Command<In, Out>,
+  tx: Tx,
+  c: Command<In, Out>,
   input: In,
-  overrides?: CommandOverrideMap
-): Out => runCommandWithBase(tx, command, input, overrides, command.run);
+  ov?: CommandOverrideMap
+): Out => runCommandWithBase(tx, c, input, ov, c.run);
 
-const EMPTY_INSERT_DATA =
+const EMPTY_DATA =
   /*#__PURE__*/
-  Object.freeze({
-    files: [],
-    getData: () => '',
-    types: [],
-  });
+  Object.freeze({ files: [], getData: () => '', types: [] });
 
 /** Normalizes a rewritten `InsertDataInput` (`getData` or plain `{ text }`) into a `DataTransfer`-like object. */
-export function normalizeInsertData<T>(resolved: unknown, prev: T): T {
-  if (resolved === prev) return prev;
-  if (isObj(resolved)) {
-    const prevObj = isObj(prev);
-    const hasGetData = typeof resolved.getData === 'function';
-    const hasText = 'text' in resolved;
-    if (
-      hasGetData &&
-      resolved.getData !== (prevObj ? prev.getData : undefined) &&
-      (!hasText || (prevObj && 'text' in prev && resolved.text === prev.text))
-    ) {
-      if (!hasText) return resolved as T;
-      const copy = { ...resolved };
-      delete copy.text;
-      return copy as T;
-    }
-    if (hasText) {
-      const txt = resolved.text;
-      return (isString(txt)
-        ? {
-            files: [],
-            getData: (t: string) => (t === 'text/plain' ? txt : ''),
-            ...optRoot(isString(resolved.root) ? resolved.root : undefined),
-            text: txt,
-            types: txt ? ['text/plain'] : [],
-          }
-        : EMPTY_INSERT_DATA) as unknown as T;
-    }
-    if (hasGetData) return resolved as T;
+export function normalizeInsertData<T>(res: unknown, prev: T): T {
+  if (res === prev) return prev;
+  if (!U.isObj(res)) return EMPTY_DATA as unknown as T;
+  const pObj = U.isObj(prev);
+  const hasGet = U.isFunction(res.getData);
+  const hasTxt = 'text' in res;
+  if (
+    hasGet &&
+    res.getData !== (pObj ? prev.getData : undefined) &&
+    (!hasTxt || (pObj && 'text' in prev && res.text === prev.text))
+  ) {
+    if (!hasTxt) return res as T;
+    const { text: _t, ...rest } = res;
+    return rest as T;
   }
-  return EMPTY_INSERT_DATA as unknown as T;
+  if (hasTxt) {
+    const txt = res.text;
+    return (U.isString(txt)
+      ? {
+          files: [],
+          getData: (t: string) => (t === 'text/plain' ? txt : ''),
+          ...optRoot(U.isString(res.root) ? res.root : undefined),
+          text: txt,
+          types: txt ? ['text/plain'] : [],
+        }
+      : EMPTY_DATA) as unknown as T;
+  }
+  return (hasGet ? res : EMPTY_DATA) as T;
 }

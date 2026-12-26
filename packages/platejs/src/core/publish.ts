@@ -10,10 +10,12 @@ import type {
   CommitChangedSet,
   CommitMeta,
   DocumentValue,
+  Selection,
   Step,
 } from './types';
 
-const STEP_CHANGE_KINDS: Readonly<Record<string, string>> = {
+const { freeze } = Object;
+const STEP_KINDS: Readonly<Record<string, string>> = {
   recordOp: 'records',
   rootOp: 'structure root-order',
   setLeafMarks: 'marks properties',
@@ -22,33 +24,25 @@ const STEP_CHANGE_KINDS: Readonly<Record<string, string>> = {
   setSelection: '',
   spliceText: 'text',
 };
-
-const EMPTY_ROOT_SET: ReadonlySet<string> =
+const EMPTY_ROOTS: ReadonlySet<string> =
   /*#__PURE__*/
-  Object.freeze(new Set<string>());
-
+  freeze(new Set<string>());
 export const EMPTY_STRING_LIST: readonly string[] =
   EMPTY_CHILDREN as readonly never[];
-
 export const SEMANTIC_COMMAND_META: CommitMeta =
   /*#__PURE__*/
-  Object.freeze({
+  freeze({
     tags: ['semantic-command'],
   });
-
-const HISTORY_POLICY_TAGS: Readonly<Record<string, string>> = {
+const HIST_TAGS: Readonly<Record<string, string>> = {
   isolate: 'history-isolate',
   merge: 'history-merge',
   'new-batch': 'history-push',
   skip: 'history-skip',
 };
+const nRoot = (r?: string): string | null => normalizeRoot(r) ?? null;
 
-const normCommitRoot = (root?: string): string | null =>
-  normalizeRoot(root) ?? null;
-
-export function collectDirtyStateKeys(
-  steps: readonly Step[]
-): readonly string[] {
+function collectDirtyStateKeys(steps: readonly Step[]): readonly string[] {
   const keys = new Set<string>();
   for (const s of steps) {
     if (
@@ -58,90 +52,117 @@ export function collectDirtyStateKeys(
       keys.add(s.id);
     }
   }
-  return keys.size ? Object.freeze([...keys]) : EMPTY_STRING_LIST;
+  return keys.size ? freeze([...keys]) : EMPTY_STRING_LIST;
 }
 
 export function resolveCommitTags(
   meta: CommitMeta,
   tags: readonly string[],
-  isHistoryReplay: boolean
+  isHist: boolean
 ): readonly string[] {
-  const rawHistory = (meta as { readonly history?: unknown }).history;
-  const historyPolicyTag = isString(rawHistory)
-    ? getOwn(HISTORY_POLICY_TAGS, rawHistory)
-    : undefined;
-  if (!historyPolicyTag) return tags;
-  const next = new Set(tags);
-  if (!isHistoryReplay) {
-    for (const p of Object.values(HISTORY_POLICY_TAGS)) next.delete(p);
-  }
-  next.add(historyPolicyTag);
-  return [...next];
+  const raw = (meta as { readonly history?: unknown }).history;
+  const tag = isString(raw) ? getOwn(HIST_TAGS, raw) : undefined;
+  if (!tag) return tags;
+  const nx = new Set(tags);
+  if (!isHist) for (const p of Object.values(HIST_TAGS)) nx.delete(p);
+  nx.add(tag);
+  return [...nx];
 }
 
-export function buildCommitSummary(
+export interface CommitSummaryFlags {
+  readonly afterValue?: DocumentValue;
+  readonly hasFieldUpdates?: boolean;
+  readonly replaced?: boolean;
+  readonly session?: InternalSession;
+  readonly storedMarksChanged?: boolean;
+}
+
+export function buildCommit(
+  doc: DocumentValue,
+  selection: Selection | null,
+  version: number,
+  metaOrOrigin: string | CommitMeta,
+  ov: Partial<Commit> = {},
+  flags?: CommitSummaryFlags
+): Commit {
+  const {
+    docChanged = false,
+    selectionChanged = false,
+    steps = EMPTY_CHILDREN as unknown as readonly Step[],
+  } = ov;
+  const dirtyStateKeys = ov.dirtyStateKeys ?? collectDirtyStateKeys(steps);
+  return {
+    after: doc,
+    before: doc,
+    ...buildCommitSummary(steps, dirtyStateKeys, ov, flags),
+    dirtyStateKeys,
+    docChanged,
+    effects: EMPTY_CHILDREN as readonly never[],
+    meta: isString(metaOrOrigin)
+      ? { origin: metaOrOrigin, save: false }
+      : metaOrOrigin,
+    selectionAfter: selection,
+    selectionBefore: selection,
+    selectionChanged,
+    steps,
+    tags: EMPTY_STRING_LIST,
+    version,
+    ...ov,
+  };
+}
+
+function buildCommitSummary(
   steps: readonly Step[],
   dirtyStateKeys: readonly string[],
-  overrides: Partial<Commit>,
-  flags?: {
-    readonly afterValue?: DocumentValue;
-    readonly hasFieldUpdates?: boolean;
-    readonly replaced?: boolean;
-    readonly session?: InternalSession;
-    readonly storedMarksChanged?: boolean;
-  }
+  ov: Partial<Commit>,
+  flags?: CommitSummaryFlags
 ): { readonly changed: CommitChangedSet; readonly changes: Commit['changes'] } {
   const {
     docChanged = false,
     kitChanged,
     selectionChanged = false,
     sessionSwapped,
-  } = overrides;
-  const nodeKeys = Object.freeze(
+  } = ov;
+  const nodeKeys = freeze(
     docChanged && flags?.session && flags?.afterValue
       ? collectChangedNodeKeys(flags.session, steps, flags.afterValue)
       : []
   );
   const kinds = new Set<string>();
-  const hasState = Boolean(dirtyStateKeys.length || flags?.hasFieldUpdates);
+  const hasSt = Boolean(dirtyStateKeys.length || flags?.hasFieldUpdates);
   const stored = flags?.storedMarksChanged;
   const rep = flags?.replaced;
   if (docChanged) kinds.add('document');
   if (selectionChanged) kinds.add('selection');
   if (stored) kinds.add('marks');
-  if (hasState) kinds.add('state');
+  if (hasSt) kinds.add('state');
   if (kitChanged) kinds.add('configuration');
   if (sessionSwapped || rep) kinds.add('replace');
-  if (docChanged || selectionChanged || stored || hasState || rep) {
+  if (docChanged || selectionChanged || stored || hasSt || rep) {
     kinds.add('snapshot');
   }
-  const createRoots = new Set<string>();
-  const deleteRoots = new Set<string>();
+  const cr = new Set<string>();
+  const dl = new Set<string>();
   for (const s of steps) {
-    const mapped = getOwn(STEP_CHANGE_KINDS, s.kind) ?? 'structure';
-    if (mapped) for (const k of mapped.split(' ')) kinds.add(k);
+    const m = getOwn(STEP_KINDS, s.kind) ?? 'structure';
+    if (m) for (const k of m.split(' ')) kinds.add(k);
     if (s.kind === 'rootOp' && s.root) {
-      const [removeFrom, addTo] =
-        s.op === 'create'
-          ? [deleteRoots, createRoots]
-          : [createRoots, deleteRoots];
-      if (!removeFrom.delete(s.root)) addTo.add(s.root);
+      const [f, t] = s.op === 'create' ? [dl, cr] : [cr, dl];
+      if (!f.delete(s.root)) t.add(s.root);
     }
   }
   return {
     changed: {
       anchors: () => [],
       document: docChanged,
-      has: (kind: string, root?: string) => {
-        if (!kinds.has(kind)) return false;
-        if (root === undefined) return true;
-        const target = normCommitRoot(root);
+      has: (k: string, r?: string) => {
+        if (!kinds.has(k)) return false;
+        if (r === undefined) return true;
+        const tgt = nRoot(r);
         return steps.some((s) =>
           s.kind === 'moveNode'
-            ? normCommitRoot(s.fromRoot) === target ||
-              normCommitRoot(s.toRoot) === target
-            : ('path' in s || s.kind === 'rootOp') &&
-              normCommitRoot(s.root) === target
+            ? nRoot(s.fromRoot) === tgt || nRoot(s.toRoot) === tgt
+            : ('path' in s || s.kind === 'rootOp') && nRoot(s.root) === tgt
         );
       },
       hasAny: (...ks: string[]) => ks.some((k) => kinds.has(k)),
@@ -149,16 +170,16 @@ export function buildCommitSummary(
       selection: selectionChanged,
     },
     changes: {
-      createRoots: createRoots.size ? createRoots : EMPTY_ROOT_SET,
-      deleteRoots: deleteRoots.size ? deleteRoots : EMPTY_ROOT_SET,
-      empty: !docChanged && !createRoots.size && !deleteRoots.size,
+      createRoots: cr.size ? cr : EMPTY_ROOTS,
+      deleteRoots: dl.size ? dl : EMPTY_ROOTS,
+      empty: !docChanged && !cr.size && !dl.size,
       iterChangedRanges: (
         visit: (
-          root: string | null,
-          fromA: number,
-          toA: number,
-          fromB: number,
-          toB: number
+          r: string | null,
+          a0: number,
+          a1: number,
+          b0: number,
+          b1: number
         ) => void
       ) => {
         for (const s of steps) {
@@ -166,11 +187,11 @@ export function buildCommitSummary(
           if (k === 'moveNode') {
             const f = s.from[0] ?? 0;
             const t = s.to[0] ?? 0;
-            visit(normCommitRoot(s.fromRoot), f, f + 1, f, f);
-            visit(normCommitRoot(s.toRoot), t, t, t, t + 1);
+            visit(nRoot(s.fromRoot), f, f + 1, f, f);
+            visit(nRoot(s.toRoot), t, t, t, t + 1);
             continue;
           }
-          const r = normCommitRoot('root' in s ? s.root : undefined);
+          const r = nRoot('root' in s ? s.root : undefined);
           if (k === 'spliceText' || k === 'spliceChildren') {
             const i = k === 'spliceText' ? s.offset : s.index;
             visit(r, i, i + s.removed.length, i, i + s.insert.length);
@@ -183,21 +204,54 @@ export function buildCommitSummary(
       },
       steps,
       toJSON: () =>
-        Object.freeze({
-          empty: !docChanged,
-          steps: cloneValue(steps),
-          version: 4,
-        }),
+        freeze({ empty: !docChanged, steps: cloneValue(steps), version: 4 }),
     } as Commit['changes'],
   };
 }
 
 export const isRefusalError = (
-  error: unknown
-): error is Error & { readonly refusal: unknown } =>
-  error instanceof Error &&
-  error.name === 'EditorRefusalError' &&
-  'refusal' in error;
+  er: unknown
+): er is Error & { readonly refusal: unknown } =>
+  er instanceof Error && er.name === 'EditorRefusalError' && 'refusal' in er;
+
+export function runEditorUpdate(
+  a: ((tx: Transaction, ctx: UpdateContext) => unknown) | CommitMeta,
+  b:
+    | ((tx: Transaction, ctx: UpdateContext) => unknown)
+    | CommitMeta
+    | undefined,
+  runTx: Editor['tx'],
+  isBlockedOrRefused: () => boolean,
+  before?: () => boolean,
+  catchRefusal = false
+): unknown {
+  const f1 = isFunction(a);
+  const fn = f1 ? a : isFunction(b) ? b : undefined;
+  if (!fn || before?.() === false) return null;
+  let res: unknown;
+  let cbs: Array<(c: Commit) => void> | undefined;
+  try {
+    const c = runTx(
+      (t) => {
+        res = fn(t, { afterCommit: (cb) => (cbs ??= []).push(cb) });
+      },
+      (f1 ? b : a) as CommitMeta | undefined
+    );
+    if (c && cbs) for (const cb of cbs) cb(c);
+    return c === null
+      ? isBlockedOrRefused()
+        ? res !== undefined
+          ? undefined
+          : null
+        : (res ?? null)
+      : res !== undefined
+        ? res
+        : c;
+  } catch (error) {
+    if (catchRefusal && isRefusalError(error)) return undefined;
+    throw error;
+  }
+}
 
 export function createEditorUpdate(
   runTx: Editor['tx'],
@@ -206,40 +260,15 @@ export function createEditorUpdate(
   catchRefusal = false
 ): Editor['update'] {
   return ((
-    fnOrMeta: ((tx: Transaction, ctx: UpdateContext) => unknown) | CommitMeta,
-    maybeFnOrMeta?:
-      | ((tx: Transaction, ctx: UpdateContext) => unknown)
-      | CommitMeta
-  ): unknown => {
-    const fnFirst = isFunction(fnOrMeta);
-    const fn = fnFirst
-      ? fnOrMeta
-      : isFunction(maybeFnOrMeta)
-        ? maybeFnOrMeta
-        : undefined;
-    if (!fn || before?.() === false) return null;
-    const extra = fnFirst
-      ? (maybeFnOrMeta as CommitMeta | undefined)
-      : fnOrMeta;
-    let result: unknown;
-    let cbs: Array<(commit: Commit) => void> | undefined;
-    try {
-      const commit = runTx((t) => {
-        result = fn(t, { afterCommit: (cb) => (cbs ??= []).push(cb) });
-      }, extra);
-      if (commit && cbs) for (const cb of cbs) cb(commit);
-      return commit === null
-        ? isBlockedOrRefused()
-          ? result !== undefined
-            ? undefined
-            : null
-          : (result ?? null)
-        : result !== undefined
-          ? result
-          : commit;
-    } catch (error) {
-      if (catchRefusal && isRefusalError(error)) return undefined;
-      throw error;
-    }
-  }) as Editor['update'];
+    a: ((tx: Transaction, ctx: UpdateContext) => unknown) | CommitMeta,
+    b?: ((tx: Transaction, ctx: UpdateContext) => unknown) | CommitMeta
+  ) =>
+    runEditorUpdate(
+      a,
+      b,
+      runTx,
+      isBlockedOrRefused,
+      before,
+      catchRefusal
+    )) as Editor['update'];
 }

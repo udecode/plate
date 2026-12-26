@@ -34,32 +34,31 @@ export function normalizeShortcutCombo(
   combo: string,
   pluginKey = '<unknown>'
 ): string {
-  const fail = (msg: string) => failType(`Plugin "${pluginKey}" ${msg}`);
-  if (!isString(combo) || !combo) fail('empty shortcut');
+  const bad = (m: string) => failType(`Plugin "${pluginKey}" ${m}`);
+  if (!isString(combo) || !combo) bad('empty shortcut');
   const parts =
     combo === '+'
       ? ['+']
       : combo.endsWith('++')
         ? [...combo.slice(0, -2).split('+'), '+']
         : combo.split('+');
-  const rawKey = parts.pop() ?? '';
-  const low = rawKey === ' ' ? rawKey : rawKey.trim().toLowerCase();
+  const raw = parts.pop() ?? '';
+  const low = raw === ' ' ? raw : raw.trim().toLowerCase();
   const mods = new Set<string>();
-  for (const raw of parts) {
-    const mod = SHORT_MODS[raw.trim().toLowerCase()];
+  for (const r of parts) {
+    const mod = SHORT_MODS[r.trim().toLowerCase()];
     if (!mod || mods.has(mod)) {
-      fail(`${mod ? 'Duplicate' : 'Unknown'} modifier "${raw}" in "${combo}"`);
+      bad(`${mod ? 'Duplicate' : 'Unknown'} modifier "${r}" in "${combo}"`);
     }
     mods.add(mod);
   }
-  if (!low || SHORT_MODS[low]) fail(`malformed shortcut "${combo}"`);
+  if (!low || SHORT_MODS[low]) bad(`malformed shortcut "${combo}"`);
   return [
     ...MOD_ORDER.filter((m) => mods.has(m)),
     SHORT_KEY_ALIASES[low] ?? low,
   ].join('+');
 }
 
-/** Compiles merged, precedence-ordered shortcut entries into a frozen read-only lookup map. */
 export function compileKeymap(
   entries: readonly KeymapEntry[]
 ): ReadonlyMap<string, readonly CompiledShortcutEntry[]> {
@@ -71,30 +70,30 @@ export function compileKeymap(
       pluginKey,
       (): Record<string, PluginShortcutBinding> => ({})
     );
-    for (const [rawKey, raw] of objEntries(shortcuts)) {
+    for (const [rk, raw] of objEntries(shortcuts)) {
       if (raw === undefined) continue;
       if (raw === null) {
         try {
-          delete dst[normalizeShortcutCombo(rawKey, pluginKey)];
+          delete dst[normalizeShortcutCombo(rk, pluginKey)];
         } catch {
-          // Raw key may be a named alias.
+          // Ignore invalid shortcut keys during null-removal cleanup.
         }
-        dst[rawKey] = null;
+        dst[rk] = null;
         continue;
       }
       const isFn = isFunction(raw);
       const b = isFn ? { handler: raw } : raw;
-      const label = `"${pluginKey}.${rawKey}"`;
-      if (!isPlainRecord(b)) failType(`Invalid shortcut ${label}`);
+      const lbl = `"${pluginKey}.${rk}"`;
+      if (!isPlainRecord(b)) failType(`Invalid shortcut ${lbl}`);
       for (const k of objKeys(b)) {
         if (!VALID_SPEC.test(k)) {
-          failType(`Unknown shortcut key "${k}" on ${label}`);
+          failType(`Unknown shortcut key "${k}" on ${lbl}`);
         }
       }
       if ('readOnly' in b && typeof b.readOnly !== 'boolean') {
-        failType(`Invalid readOnly on ${label}`);
+        failType(`Invalid readOnly on ${lbl}`);
       }
-      const prev = hasOwn(dst, rawKey) ? dst[rawKey] : undefined;
+      const prev = hasOwn(dst, rk) ? dst[rk] : undefined;
       const named =
         !isFn && isPlainRecord(prev) && 'keys' in prev ? prev : undefined;
       if (!isFn && ('keys' in b || named)) {
@@ -105,12 +104,12 @@ export function compileKeymap(
           !isFunction(b.handler)
         ) {
           failType(
-            `Shortcut ${label} cannot set \`readOnly: true\` on an update command.`
+            `Shortcut ${lbl} cannot set \`readOnly: true\` on an update command.`
           );
         }
-        if (b.keys === null) delete dst[rawKey];
+        if (b.keys === null) delete dst[rk];
         else {
-          dst[rawKey] = named
+          dst[rk] = named
             ? {
                 ...named,
                 ...(isFunction(b.handler) &&
@@ -119,12 +118,12 @@ export function compileKeymap(
               }
             : { ...b };
         }
-      } else dst[normalizeShortcutCombo(rawKey, pluginKey)] = b;
+      } else dst[normalizeShortcutCombo(rk, pluginKey)] = b;
     }
   }
   const out = new Map<string, CompiledShortcutEntry[]>();
   for (const [pluginKey, map] of byPlugin) {
-    for (const [rawKey, b] of objEntries(map)) {
+    for (const [rk, b] of objEntries(map)) {
       if (
         !b ||
         isFunction(b) ||
@@ -135,7 +134,7 @@ export function compileKeymap(
       }
       for (const k of Array.isArray(b.keys)
         ? b.keys
-        : [asString(b.keys) ?? rawKey]) {
+        : [asString(b.keys) ?? rk]) {
         if (!isString(k)) continue;
         getOrInit(out, normalizeShortcutCombo(k, pluginKey), () => []).push(
           freeze({
@@ -160,9 +159,7 @@ export function compileKeymap(
     Symbol.iterator,
     ...'entries forEach get has keys values'.split(' '),
   ]) {
-    ro[m] = (out as unknown as Record<PropertyKey, (...a: any[]) => any>)[
-      m
-    ].bind(out);
+    ro[m] = (out as any)[m].bind(out);
   }
   return freeze(ro) as unknown as ReadonlyMap<
     string,

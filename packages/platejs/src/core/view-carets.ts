@@ -4,16 +4,18 @@ import {
   getRawSession,
   unwrapParentEditor,
   unwrapProjectionOrigin,
+  VIEW_CARET_HOOKS,
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { getOrInit, isFunction } from './plugin-utils';
 import { childrenGet, valueGet } from './queries/roots';
 import { selectionGet } from './queries/selection';
+import { type KeySession, nodeKeyOf, walkList } from './scope-selection';
 import { trySelectionRoot } from './selection-root';
 import type { InternalSession } from './session';
 import {
   mapSpliceOffset,
-  normalizeMappedRoot as normalizeBookmarkRoot,
+  normalizeMappedRoot as normRoot,
 } from './step-mapping';
 import { applyStep, getNodeAtDoc } from './steps';
 import { clampLeafOffset } from './tx-delete';
@@ -22,7 +24,6 @@ import {
   type Commit,
   type Descendant,
   type DocumentValue,
-  isElementNode,
   isTextNode,
   type NodeKey,
   type Path,
@@ -30,472 +31,344 @@ import {
   type TextNode,
 } from './types';
 
-interface KeyedPoint {
-  key: NodeKey;
-  offset: number;
-}
-type KeyedSelection =
-  | {
-      readonly anchor: KeyedPoint;
-      readonly focus: KeyedPoint;
-      readonly kind: 'text';
-    }
-  | Readonly<{ readonly kind: 'raw'; readonly selection: Selection }>;
-interface ViewCaretBookmark {
-  generation: number;
-  readonly root: string | undefined;
-  selection: KeyedSelection;
-}
-interface CaretState {
-  readonly bookmarks: Map<Editor, ViewCaretBookmark>;
-  generation: number;
-  readonly mountedViews: Set<Editor>;
+type KeyedPt = { key: NodeKey; offset: number };
+type KeyedSel =
+  | { readonly anchor: KeyedPt; readonly focus: KeyedPt; readonly kind: 'text' }
+  | { readonly kind: 'raw'; readonly selection: Selection };
+type Bookmark = { gen: number; readonly root?: string; sel: KeyedSel };
+type CaretState = {
+  readonly bookmarks: Map<Editor, Bookmark>;
+  gen: number;
+  readonly mounted: Set<Editor>;
   owner: Editor | null;
-}
-interface CaretBook {
-  readonly buckets: Map<string, CaretState>;
-  readonly commit: typeof updateViewCarets;
-  readonly place: typeof getActiveViewCaretActor;
-  readonly unregister: typeof unregisterMountedView;
-}
-type KeyLookupSession = Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>;
+};
+type EdSlot = {
+  actors?: Editor[];
+  alias?: Editor;
+  books?: Map<string, CaretState>;
+  root?: string;
+};
 
-const CARET_BOOKS =
+const ED =
   /*#__PURE__*/
-  new WeakMap<Editor, CaretBook>();
-const VIEW_ROOTS =
-  /*#__PURE__*/
-  new WeakMap<Editor, string>();
-const VIEW_ALIASES =
-  /*#__PURE__*/
-  new WeakMap<Editor, Editor>();
-const ACTIVE_ACTORS =
-  /*#__PURE__*/
-  new WeakMap<Editor, Editor[]>();
+  new WeakMap<Editor, EdSlot>();
 const PLACEMENTS =
   /*#__PURE__*/
   new WeakMap<Selection, Editor>();
 
-/** Links an aliased view editor so its caret state tracks a target editor. */
-export function aliasViewCaret(alias: Editor, target: Editor): void {
-  if (alias !== target) VIEW_ALIASES.set(alias, target);
-}
-
-function canonicalView(view: Editor): Editor {
-  let cur = view;
-  for (let hops = 0; hops < 16; hops += 1) {
-    const next = VIEW_ALIASES.get(cur);
-    if (!next || next === cur) break;
-    cur = next;
-  }
-  return cur;
-}
-
-const unwrapRootEditor = (view: Editor): Editor =>
-  canonicalView(unwrapParentEditor(canonicalView(view)));
-
-const getViewRootKey = (canonical: Editor): string =>
-  VIEW_ROOTS.get(canonical) ??
-  normalizeBookmarkRoot(canonical.state?.root) ??
-  'main';
-
-const resolveView = (view: Editor, explicitRoot?: string) => {
-  const canonical = canonicalView(view);
-  const rootEditor = unwrapRootEditor(canonical);
-  const rootKey =
-    explicitRoot !== undefined
-      ? (normalizeBookmarkRoot(explicitRoot) ?? 'main')
-      : getViewRootKey(canonical);
-  return { canonical, rootEditor, rootKey };
+const initCaretHooks = () => {
+  VIEW_CARET_HOOKS.onCommit = onViewCaretCommit;
+  VIEW_CARET_HOOKS.onPlace = recordViewPlacement;
+  VIEW_CARET_HOOKS.unregister = unregisterViewIfTracked;
+  VIEW_CARET_HOOKS.withActor = withViewCaretActor;
 };
 
-const getCaretState = (rootEditor: Editor, rootKey: string) =>
-  CARET_BOOKS.get(rootEditor)?.buckets.get(rootKey);
+const slot = (ed: Editor): EdSlot => {
+  initCaretHooks();
+  return getOrInit(ED, ed, (): EdSlot => ({}));
+};
 
-const getOrCreateCaretState = (
-  rootEditor: Editor,
-  rootKey: string
-): CaretState => {
-  const { buckets } = getOrInit(CARET_BOOKS, rootEditor, () => ({
-    buckets: new Map(),
-    commit: updateViewCarets,
-    place: getActiveViewCaretActor,
-    unregister: unregisterMountedView,
-  }));
-  return getOrInit(buckets, rootKey, () => ({
+/** Links an aliased view editor so its caret state tracks a target editor. */
+export function aliasViewCaret(alias: Editor, target: Editor): void {
+  if (alias !== target) slot(alias).alias = target;
+}
+
+const canon = (view: Editor): Editor => {
+  let cur = view;
+  for (let i = 0; i < 16; i += 1) {
+    const n = ED.get(cur)?.alias;
+    if (!n || n === cur) break;
+    cur = n;
+  }
+  return cur;
+};
+const rootOf = (v: Editor) => canon(unwrapParentEditor(canon(v)));
+const resolve = (v: Editor, expRoot?: string) => {
+  const c = canon(v);
+  const r = rootOf(c);
+  const rk =
+    expRoot !== undefined
+      ? normRoot(expRoot)
+      : (ED.get(c)?.root ?? normRoot(c.state?.root));
+  const k = rk ?? 'main';
+  return [c, ED.get(r)?.books?.get(k), r, k] as const;
+};
+const getOrCreate = (r: Editor, k: string): CaretState => {
+  const rs = slot(r);
+  rs.books ??= new Map();
+  return getOrInit(rs.books, k, () => ({
     bookmarks: new Map(),
-    generation: 0,
-    mountedViews: new Set(),
+    gen: 0,
+    mounted: new Set(),
     owner: null,
   }));
 };
-
-const getSelectionRootKey = (sel: Selection): string =>
-  normalizeBookmarkRoot('root' in sel ? sel.root : undefined) ??
-  normalizeBookmarkRoot(trySelectionRoot(sel)) ??
+const selRootKey = (s: Selection) =>
+  normRoot('root' in s ? s.root : undefined) ??
+  normRoot(trySelectionRoot(s)) ??
   'main';
-
-const getSessionForKeyLookup = (editor: Editor): KeyLookupSession | null => {
-  const raw = getRawSession(editor) as Partial<InternalSession> | null;
+const lookupSess = (ed: Editor): KeySession | null => {
+  const raw = getRawSession(ed) as Partial<InternalSession> | null;
   return raw && isFunction(raw.getNodeKey) && isFunction(raw.hasNodeKey)
-    ? (raw as KeyLookupSession)
+    ? (raw as KeySession)
     : null;
 };
-
-function toKeyedSelection(
-  rootEditor: Editor,
-  sel: Selection,
-  doc: DocumentValue
-): {
-  readonly root: string | undefined;
-  readonly selection: KeyedSelection;
-} | null {
-  if (sel.kind !== 'text') {
-    return {
-      root: 'root' in sel ? normalizeBookmarkRoot(sel.root) : undefined,
-      selection: { kind: 'raw', selection: sel },
-    };
-  }
-  const session = getSessionForKeyLookup(rootEditor);
-  if (!session) return null;
-  const root =
-    normalizeBookmarkRoot(sel.root) ??
-    normalizeBookmarkRoot(trySelectionRoot(sel));
-  const nodes = getDocRootNodes(doc, root);
-  const anchorNode = getNodeAt(nodes, sel.anchor.path);
-  const focusNode = getNodeAt(nodes, sel.focus.path);
-  if (!isTextNode(anchorNode) || !isTextNode(focusNode)) return null;
-  const keyed = (node: TextNode, offset: number): KeyedPoint => ({
-    key: session.getNodeKey(
-      session.hasNodeKey(node) ? node : unwrapProjectionOrigin(node)
-    ),
-    offset: clampLeafOffset(offset, node),
-  });
-  return {
-    root,
-    selection: {
-      anchor: keyed(anchorNode, sel.anchor.offset),
-      focus: keyed(focusNode, sel.focus.offset),
-      kind: 'text',
-    },
-  };
-}
-
-function findLeafByKey(
-  children: readonly Descendant[],
-  session: KeyLookupSession,
-  targetKey: NodeKey,
-  prefix: Path = []
-): { readonly node: Descendant; readonly path: Path } | null {
-  for (let i = 0; i < children.length; i += 1) {
-    const node = children[i];
-    const path = [...prefix, i];
-    const origin = unwrapProjectionOrigin(node);
-    if (
-      (session.hasNodeKey(node) && session.getNodeKey(node) === targetKey) ||
-      (origin !== node &&
-        session.hasNodeKey(origin) &&
-        session.getNodeKey(origin) === targetKey)
-    ) {
+const findLeaf = (kids: readonly Descendant[], s: KeySession, k: NodeKey) => {
+  for (const [node, path] of walkList(kids)) {
+    const o = unwrapProjectionOrigin(node);
+    if (nodeKeyOf(s, node) === k || (o !== node && nodeKeyOf(s, o) === k)) {
       return { node, path };
-    }
-    if (isElementNode(node)) {
-      const hit = findLeafByKey(node.children, session, targetKey, path);
-      if (hit) return hit;
     }
   }
   return null;
-}
+};
 
-function parkSelectionForView(
-  state: CaretState,
-  rootEditor: Editor,
+function parkSel(
+  st: CaretState,
+  rootEd: Editor,
   view: Editor,
   sel: Selection,
   doc: DocumentValue,
-  generation: number
-): void {
-  const keyed = toKeyedSelection(rootEditor, sel, doc);
-  if (keyed) state.bookmarks.set(view, { generation, ...keyed });
+  gen: number
+) {
+  if (sel.kind !== 'text') {
+    const root = 'root' in sel ? normRoot(sel.root) : undefined;
+    st.bookmarks.set(view, { gen, root, sel: { kind: 'raw', selection: sel } });
+    return;
+  }
+  const s = lookupSess(rootEd);
+  if (!s) return;
+  const root = normRoot(sel.root) ?? normRoot(trySelectionRoot(sel));
+  const nodes = getDocRootNodes(doc, root);
+  const a = getNodeAt(nodes, sel.anchor.path);
+  const f = getNodeAt(nodes, sel.focus.path);
+  if (!isTextNode(a) || !isTextNode(f)) return;
+  const mk = (n: TextNode, off: number): KeyedPt => ({
+    key: s.getNodeKey(s.hasNodeKey(n) ? n : unwrapProjectionOrigin(n)),
+    offset: clampLeafOffset(off, n),
+  });
+  st.bookmarks.set(view, {
+    gen,
+    root,
+    sel: {
+      anchor: mk(a, sel.anchor.offset),
+      focus: mk(f, sel.focus.offset),
+      kind: 'text',
+    },
+  });
 }
 
-function updateBookmarks(
-  buckets: Map<string, CaretState>,
-  root: string | undefined,
-  from: NodeKey,
-  update: (point: KeyedPoint) => void
+function takeOwnership(
+  st: CaretState,
+  rootEd: Editor,
+  actor: Editor,
+  rKey: string | undefined,
+  prev: Selection | null,
+  before?: DocumentValue
 ) {
-  const stepRoot = normalizeBookmarkRoot(root);
-  for (const state of buckets.values()) {
-    for (const bookmark of state.bookmarks.values()) {
-      const { selection } = bookmark;
-      if (selection.kind !== 'text' || bookmark.root !== stepRoot) continue;
-      if (selection.anchor.key === from) update(selection.anchor);
-      if (selection.focus.key === from) update(selection.focus);
-    }
+  if (st.owner && st.owner !== actor && prev && selRootKey(prev) === rKey) {
+    parkSel(st, rootEd, st.owner, prev, before ?? valueGet(rootEd), st.gen);
   }
+  st.owner = actor;
+  st.bookmarks.delete(actor);
+  st.gen += 1;
 }
+
+const detach = (st: CaretState, v: Editor) => {
+  st.mounted.delete(v);
+  st.bookmarks.delete(v);
+  if (st.owner === v) st.owner = st.mounted.values().next().value ?? null;
+};
+
+const unregister = (v: Editor) => {
+  const [c, st, r, k] = resolve(v);
+  if (st) {
+    detach(st, c);
+    if (!st.mounted.size && !st.bookmarks.size) ED.get(r)?.books?.delete(k);
+  }
+  const cs = ED.get(c);
+  if (cs) cs.root = undefined;
+};
 
 /** Runs `fn` while attributing any commits on `view`'s root editor to `view`. */
-export function withViewCaretActor<T>(view: Editor, fn: () => T): T {
-  const canonical = canonicalView(view);
-  const root = unwrapRootEditor(canonical);
-  const stack = getOrInit(ACTIVE_ACTORS, root, () => []);
-  stack.push(canonical);
+function withViewCaretActor<T>(view: Editor, fn: () => T): T {
+  const c = canon(view);
+  const rs = slot(rootOf(c));
+  rs.actors ??= [];
+  rs.actors.push(c);
   try {
     return fn();
   } finally {
-    stack.pop();
-    if (!stack.length) ACTIVE_ACTORS.delete(root);
+    rs.actors.pop();
+    if (!rs.actors.length) rs.actors = undefined;
   }
 }
 
 export function getActiveViewCaretActor(editor: Editor): Editor {
-  const root = unwrapRootEditor(editor);
-  return ACTIVE_ACTORS.get(root)?.at(-1) ?? root;
+  const r = rootOf(editor);
+  return ED.get(r)?.actors?.at(-1) ?? r;
 }
 
 // The nested view's actor stack unwinds before the outer transaction publishes.
-export function recordViewPlacement(
-  editor: Editor,
-  selection: Selection
-): void {
-  const book = CARET_BOOKS.get(editor);
-  if (book) PLACEMENTS.set(selection, book.place(editor));
+function recordViewPlacement(editor: Editor, selection: Selection): void {
+  if (ED.get(editor)?.books) {
+    PLACEMENTS.set(selection, getActiveViewCaretActor(editor));
+  }
 }
 
 export function holdsDraftCaret(view: Editor, selection: Selection): boolean {
-  const actor = PLACEMENTS.get(selection);
-  return actor ? actor === canonicalView(view) : holdsViewCaret(view);
+  const a = PLACEMENTS.get(selection);
+  return a ? a === canon(view) : holdsViewCaret(view);
 }
 
 /** Internal commit hook invoked by `core/editor.ts` on every published commit. */
-export function onViewCaretCommit(rootEditor: Editor, commit: Commit): void {
-  const book = CARET_BOOKS.get(rootEditor);
-  if (book?.buckets.size) book.commit(rootEditor, commit, book.buckets);
-}
+function onViewCaretCommit(rootEditor: Editor, commit: Commit): void {
+  const buckets = ED.get(rootEditor)?.books;
+  if (!buckets?.size) return;
+  const states = [...buckets.values()];
+  if (!states.some((st) => st.mounted.size || st.bookmarks.size)) return;
 
-function updateViewCarets(
-  rootEditor: Editor,
-  commit: Commit,
-  buckets: Map<string, CaretState>
-): void {
-  let hasMounted = false;
-  let hasBookmarks = false;
-  for (const state of buckets.values()) {
-    if (state.mountedViews.size) hasMounted = true;
-    if (state.bookmarks.size) hasBookmarks = true;
-  }
-  if (!hasMounted && !hasBookmarks) return;
-
-  if (commit.docChanged && hasBookmarks && commit.steps.length) {
-    const session = getSessionForKeyLookup(rootEditor);
-    if (session) {
-      let stepDoc = commit.before;
-      const multi = commit.steps.length > 1;
-      for (const step of commit.steps) {
-        if (step.kind === 'spliceText' || step.kind === 'splitNode') {
-          const leaf = getNodeAtDoc(stepDoc, step.path, step.root);
-          if (step.kind === 'splitNode') {
-            stepDoc = multi ? applyStep(stepDoc, step) : commit.after;
-          }
-          if (isTextNode(leaf) && session.hasNodeKey(leaf)) {
-            const key = session.getNodeKey(leaf);
-            if (step.kind === 'spliceText') {
-              const { insert, offset, removed } = step;
-              updateBookmarks(buckets, step.root, key, (pt) => {
-                pt.offset = mapSpliceOffset(
-                  pt.offset,
-                  offset,
-                  removed.length,
-                  insert.length
-                );
-              });
-            } else {
-              const right = getNodeAtDoc(
-                stepDoc,
-                [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
-                step.root
-              );
-              if (isTextNode(right) && session.hasNodeKey(right)) {
-                const rightKey = session.getNodeKey(right);
-                updateBookmarks(buckets, step.root, key, (pt) => {
-                  if (pt.offset > step.position) {
-                    pt.key = rightKey;
-                    pt.offset -= step.position;
-                  }
-                });
-              }
-            }
-          }
-          if (step.kind === 'splitNode') continue;
-        } else if (step.kind === 'joinNodes') {
-          const index = step.path.at(-1) ?? 0;
-          if (index > 0) {
-            const left = getNodeAtDoc(
-              stepDoc,
-              [...step.path.slice(0, -1), index - 1],
-              step.root
-            );
-            const right = getNodeAtDoc(stepDoc, step.path, step.root);
-            if (
-              isTextNode(left) &&
-              isTextNode(right) &&
-              session.hasNodeKey(left) &&
-              session.hasNodeKey(right)
-            ) {
-              const leftKey = session.getNodeKey(left);
-              updateBookmarks(
-                buckets,
-                step.root,
-                session.getNodeKey(right),
-                (pt) => {
-                  pt.key = leftKey;
-                  pt.offset += step.position;
-                }
-              );
-            }
-          }
+  const hasBm = states.some((st) => st.bookmarks.size);
+  const s =
+    commit.docChanged && commit.steps.length && hasBm
+      ? lookupSess(rootEditor)
+      : null;
+  if (s) {
+    let doc = commit.before;
+    const multi = commit.steps.length > 1;
+    const tk = (p: Path, r?: string) => {
+      const n = getNodeAtDoc(doc, p, r);
+      return isTextNode(n) ? nodeKeyOf(s, n) : undefined;
+    };
+    const sib = (p: Path, d: number) => [
+      ...p.slice(0, -1),
+      (p.at(-1) ?? 0) + d,
+    ];
+    const upd = (
+      r: string | undefined,
+      from: NodeKey,
+      fn: (pt: KeyedPt) => void
+    ) => {
+      const sr = normRoot(r);
+      for (const st of states) {
+        for (const bm of st.bookmarks.values()) {
+          if (bm.sel.kind !== 'text' || bm.root !== sr) continue;
+          if (bm.sel.anchor.key === from) fn(bm.sel.anchor);
+          if (bm.sel.focus.key === from) fn(bm.sel.focus);
         }
-        if (multi && step.kind !== 'setSelection') {
-          try {
-            stepDoc = applyStep(stepDoc, step);
-          } catch {
-            stepDoc = commit.after;
-          }
+      }
+    };
+    for (const step of commit.steps) {
+      if (step.kind === 'spliceText') {
+        const k = tk(step.path, step.root);
+        const { insert, offset, removed } = step;
+        if (k !== undefined) {
+          upd(step.root, k, (pt) => {
+            pt.offset = mapSpliceOffset(
+              pt.offset,
+              offset,
+              removed.length,
+              insert.length
+            );
+          });
+        }
+      } else if (step.kind === 'splitNode') {
+        const k = tk(step.path, step.root);
+        doc = multi ? applyStep(doc, step) : commit.after;
+        const rk =
+          k !== undefined ? tk(sib(step.path, 1), step.root) : undefined;
+        if (k !== undefined && rk !== undefined) {
+          upd(step.root, k, (pt) => {
+            if (pt.offset > step.position) {
+              pt.key = rk;
+              pt.offset -= step.position;
+            }
+          });
+        }
+        continue;
+      } else if (step.kind === 'joinNodes') {
+        const idx = step.path.at(-1) ?? 0;
+        const lk = idx > 0 ? tk(sib(step.path, -1), step.root) : undefined;
+        const rk = lk !== undefined ? tk(step.path, step.root) : undefined;
+        if (lk !== undefined && rk !== undefined) {
+          upd(step.root, rk, (pt) => {
+            pt.key = lk;
+            pt.offset += step.position;
+          });
+        }
+      }
+      if (multi && step.kind !== 'setSelection') {
+        try {
+          doc = applyStep(doc, step);
+        } catch {
+          doc = commit.after;
         }
       }
     }
   }
 
-  const rawMeta = commit.meta as Record<string, unknown>;
-  if (
+  const m = commit.meta as Record<string, unknown>;
+  const skip =
     !commit.selectionChanged ||
-    rawMeta.skipViewCaret === true ||
-    rawMeta.withoutPlacement === true ||
-    commit.tags.includes('without-placement')
-  ) {
-    return;
-  }
+    m.skipViewCaret === true ||
+    m.withoutPlacement === true;
+  if (skip || commit.tags.includes('without-placement')) return;
+  const sa = commit.selectionAfter;
   const actor =
-    (commit.selectionAfter && PLACEMENTS.get(commit.selectionAfter)) ??
-    getActiveViewCaretActor(rootEditor);
-  if (commit.selectionAfter) PLACEMENTS.delete(commit.selectionAfter);
-  const actorRootKey = VIEW_ROOTS.get(actor);
-  if (actor === rootEditor && commit.selectionAfter) {
-    const bucket = buckets.get(getSelectionRootKey(commit.selectionAfter));
-    if (bucket) bucket.owner = null;
+    (sa && PLACEMENTS.get(sa)) ?? getActiveViewCaretActor(rootEditor);
+  if (sa) PLACEMENTS.delete(sa);
+  const ark = ED.get(actor)?.root;
+  if (actor === rootEditor && sa) {
+    const b = buckets.get(selRootKey(sa));
+    if (b) b.owner = null;
   }
-  const state =
-    actorRootKey !== undefined ? buckets.get(actorRootKey) : undefined;
-  if (state?.mountedViews.has(actor)) {
+  const st = ark !== undefined ? buckets.get(ark) : undefined;
+  if (st?.mounted.has(actor)) {
     takeOwnership(
-      state,
+      st,
       rootEditor,
       actor,
-      actorRootKey,
+      ark,
       commit.selectionBefore,
       commit.before
     );
   }
 }
 
-function takeOwnership(
-  state: CaretState,
-  rootEditor: Editor,
-  actor: Editor,
-  rootKey: string | undefined,
-  previous: Selection | null,
-  before?: DocumentValue
-) {
-  if (
-    state.owner &&
-    state.owner !== actor &&
-    previous &&
-    getSelectionRootKey(previous) === rootKey
-  ) {
-    parkSelectionForView(
-      state,
-      rootEditor,
-      state.owner,
-      previous,
-      before ?? valueGet(rootEditor),
-      state.generation
-    );
-  }
-  state.owner = actor;
-  state.bookmarks.delete(actor);
-  state.generation += 1;
-}
-
-function detachView(state: CaretState, view: Editor) {
-  state.mountedViews.delete(view);
-  state.bookmarks.delete(view);
-  if (state.owner === view) {
-    state.owner = state.mountedViews.values().next().value ?? null;
-  }
-}
-
-function unregisterMountedView(view: Editor): void {
-  const { canonical, rootEditor, rootKey } = resolveView(view);
-  const state = getCaretState(rootEditor, rootKey);
-  if (state) {
-    detachView(state, canonical);
-    if (!state.mountedViews.size && !state.bookmarks.size) {
-      CARET_BOOKS.get(rootEditor)?.buckets.delete(rootKey);
-    }
-  }
-  VIEW_ROOTS.delete(canonical);
-}
-
-export function unregisterViewIfTracked(rootEd: Editor, view: Editor): void {
-  CARET_BOOKS.get(rootEd)?.unregister(view);
+function unregisterViewIfTracked(rootEd: Editor, view: Editor): void {
+  if (ED.get(rootEd)?.books) unregister(view);
 }
 
 /** Registers a mounted view in its session's caret book; returns an unregister cleanup. */
 export function registerMountedView(view: Editor, root?: string): () => void {
-  const { canonical, rootEditor, rootKey } = resolveView(
-    view,
-    root ?? canonicalView(view)?.state.root
-  );
-  const prevRootKey = VIEW_ROOTS.get(canonical);
-  if (prevRootKey !== undefined && prevRootKey !== rootKey) {
-    const prevState = getCaretState(rootEditor, prevRootKey);
-    if (prevState) detachView(prevState, canonical);
+  const [c, , r, k] = resolve(view, root ?? canon(view)?.state.root);
+  const cs = slot(c);
+  if (cs.root !== undefined && cs.root !== k) {
+    const ps = ED.get(r)?.books?.get(cs.root);
+    if (ps) detach(ps, c);
   }
-  VIEW_ROOTS.set(canonical, rootKey);
-  const state = getOrCreateCaretState(rootEditor, rootKey);
-  state.mountedViews.add(canonical);
-  state.owner ??= canonical;
-  return () => unregisterMountedView(canonical);
+  cs.root = k;
+  const st = getOrCreate(r, k);
+  st.mounted.add(c);
+  st.owner ??= c;
+  return () => unregister(c);
 }
 
 /** Returns true when at least one other mounted view shares `view`'s session root. */
 export function hasPeerViews(view: Editor): boolean {
-  const { canonical, rootEditor, rootKey } = resolveView(view);
-  const state = getCaretState(rootEditor, rootKey);
-  return Boolean(
-    state &&
-    state.mountedViews.size > (state.mountedViews.has(canonical) ? 1 : 0)
-  );
+  const [c, st] = resolve(view);
+  return Boolean(st && st.mounted.size > (st.mounted.has(c) ? 1 : 0));
 }
 
 /** Returns true when `view` currently owns the shared live caret (or has no peers). */
 export function holdsViewCaret(view: Editor): boolean {
-  const { canonical, rootEditor, rootKey } = resolveView(view);
-  const state = getCaretState(rootEditor, rootKey);
-  return (
-    !state ||
-    state.mountedViews.size <= 1 ||
-    state.owner === null ||
-    state.owner === canonical
-  );
+  const [c, st] = resolve(view);
+  return !st || st.mounted.size <= 1 || st.owner === null || st.owner === c;
 }
 
 /** Returns the monotonic placement generation for `view`'s session root. */
 export function getViewPlacementGeneration(view: Editor): number {
-  const { rootEditor, rootKey } = resolveView(view);
-  return getCaretState(rootEditor, rootKey)?.generation ?? 0;
+  return resolve(view)[1]?.gen ?? 0;
 }
 
 /** Returns true when a placement occurred on `view`'s session root since `gen`. */
@@ -504,34 +377,28 @@ export const wasViewPlacedSince = (view: Editor, gen: number): boolean =>
 
 /** Resolves `view`'s parked bookmark against the current live document, or null if absent/deleted. */
 export function resolveParkedViewCaret(view: Editor): Selection | null {
-  const { canonical, rootEditor, rootKey } = resolveView(view);
-  const bookmark = getCaretState(rootEditor, rootKey)?.bookmarks.get(canonical);
-  if (!bookmark) return null;
-  if (bookmark.selection.kind === 'raw') return bookmark.selection.selection;
-  const session = getSessionForKeyLookup(rootEditor);
-  if (!session) return null;
-  const children = childrenGet(canonical, bookmark.root);
-  const { anchor, focus } = bookmark.selection;
-  const anchorHit = findLeafByKey(children, session, anchor.key);
-  const focusHit =
-    focus.key === anchor.key
-      ? anchorHit
-      : findLeafByKey(children, session, focus.key);
-  if (!isTextNode(anchorHit?.node) || !isTextNode(focusHit?.node)) return null;
-  const rootProp = optRoot(bookmark.root);
+  const [c, st, r] = resolve(view);
+  const bm = st?.bookmarks.get(c);
+  if (!bm) return null;
+  if (bm.sel.kind === 'raw') return bm.sel.selection;
+  const s = lookupSess(r);
+  if (!s) return null;
+  const kids = childrenGet(c, bm.root);
+  const { anchor, focus } = bm.sel;
+  const a = findLeaf(kids, s, anchor.key);
+  const f = focus.key === anchor.key ? a : findLeaf(kids, s, focus.key);
+  if (!isTextNode(a?.node) || !isTextNode(f?.node)) return null;
+  const rp = optRoot(bm.root);
+  const pt = (p: KeyedPt, node: TextNode, path: Path) => ({
+    offset: clampLeafOffset(p.offset, node),
+    path,
+    ...rp,
+  });
   return {
-    anchor: {
-      offset: clampLeafOffset(anchor.offset, anchorHit.node),
-      path: anchorHit.path,
-      ...rootProp,
-    },
-    focus: {
-      offset: clampLeafOffset(focus.offset, focusHit.node),
-      path: focusHit.path,
-      ...rootProp,
-    },
+    anchor: pt(anchor, a.node, a.path),
+    focus: pt(focus, f.node, f.path),
     kind: 'text',
-    ...rootProp,
+    ...rp,
   };
 }
 
@@ -541,15 +408,8 @@ export function keepViewBookmark(
   sel: Selection,
   receipt: number
 ): void {
-  const { canonical, rootEditor, rootKey } = resolveView(view);
-  parkSelectionForView(
-    getOrCreateCaretState(rootEditor, rootKey),
-    rootEditor,
-    canonical,
-    sel,
-    valueGet(canonical),
-    receipt
-  );
+  const [c, , r, k] = resolve(view);
+  parkSel(getOrCreate(r, k), r, c, sel, valueGet(c), receipt);
 }
 
 /** Claims caret ownership for `view`, parking the previous owner and committing `sel`. */
@@ -558,14 +418,8 @@ export function claimViewCaret(
   sel: Selection,
   opts?: { readonly origin?: string }
 ): void {
-  const { canonical, rootEditor, rootKey } = resolveView(view);
-  takeOwnership(
-    getOrCreateCaretState(rootEditor, rootKey),
-    rootEditor,
-    canonical,
-    rootKey,
-    selectionGet(rootEditor)
-  );
+  const [c, , r, k] = resolve(view);
+  takeOwnership(getOrCreate(r, k), r, c, k, selectionGet(r));
   view.tx((tx) => tx.setSelection(sel), {
     origin: opts?.origin ?? 'view-caret:claim',
     save: false,

@@ -1,4 +1,5 @@
 import type { Editor } from './editor';
+import { getSurfaceRuntime } from './surface-runtime';
 
 const noop = () => {};
 
@@ -27,8 +28,19 @@ export function bindHistoryCoordinator(
   editor: Editor,
   binding: HistoryCoordinatorBinding | null
 ): () => void {
-  const state = HISTORY_COORDINATORS.get(editor);
-  if (!state) return noop;
+  let state = HISTORY_COORDINATORS.get(editor);
+  if (!state) {
+    const controls = getSurfaceRuntime(editor);
+    if (!controls) return noop;
+    state = {
+      invalidate: () => {
+        if (!controls.isDestroyed()) {
+          controls.getSession().getActiveHost()?.invalidateRead?.();
+        }
+      },
+    };
+    HISTORY_COORDINATORS.set(editor, state);
+  }
   const setBinding = (next: HistoryCoordinatorBinding | null) => {
     state.detach?.();
     state.binding = next;

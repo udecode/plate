@@ -1,22 +1,20 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
 import {
-  getOwn,
   assertSafeObjectKey,
   cloneValue,
+  getOwn,
   hasSameLeafMarks,
   isSafeObjectKey,
   sameValue,
 } from './clone';
-import { captureStepNodeKeys, getDocRootNodes } from './commit-pipeline';
+import {
+  captureStepNodeKeys,
+  getDocRootNodes,
+  VIEW_CARET_HOOKS,
+} from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { findEdgeTextPointIn } from './node-query';
-import {
-  asObject,
-  failErr,
-  failType,
-  getOrInit,
-  isString,
-} from './plugin-utils';
+import { asObject, failErr, failType, isString } from './plugin-utils';
 import { countWork } from './ports';
 import { isInline } from './repair';
 import { applyTreePropertyDefaults, schemaError } from './schema';
@@ -29,92 +27,63 @@ import {
   type RawPoint,
   type RawStep,
 } from './scope-coords';
-import { explicitRootOf } from './selection-root';
+import { explicitRootOf, resolveSelectionRoot } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import { applyStep, getNodeAtDoc, mapSelection } from './steps';
 import { INVALID_ROOT, isRangeLike } from './tx-delete';
 import type { RecordCollectionRef, TxDraft } from './tx-types';
 import {
-  EMPTY_META,
-  setContentRootsCache,
-  resolveCollectionKey,
-  copyOwnSafeProps,
-  readRootSafe,
-  readRecordSafe,
-  diffObjectPatch,
   buildSplitBlockProps,
-  visitRootRefs,
-  visitAllRootRefs,
-  isUnknownPreserveSchema,
+  copyOwnSafeProps,
+  diffObjectPatch,
+  EMPTY_META,
   findLockedUnknownChildRootNode,
+  isUnknownPreserveSchema,
+  readRecordSafe,
+  readRootSafe,
+  resolveCollectionKey,
 } from './tx-utils';
 import {
   type Descendant,
   type ElementNode,
-  type Point,
-  type Step,
   isElementNode,
   isTextNode,
+  type Step,
 } from './types';
-import { recordViewPlacement } from './view-carets';
 
-const { hasOwn, keys: objKeys } = Object;
-const rootSlot = (
-  schema: TxDraft['activeSchema'],
-  elType: string,
-  slot: string
-) => asObject(getOwn(schema.getElementContentRoots(elType), slot));
+export { isSetContentRoot, isSetRootInDoc } from './set-root-storage';
+
+const { entries: objEntries, hasOwn, keys: objKeys } = Object;
 
 export const isSharedChildRootSlot = (
   draft: TxDraft,
   elType: string,
   slot: string
-) => rootSlot(draft.activeSchema, elType, slot)?.ownership === 'shared';
+) =>
+  asObject(getOwn(draft.activeSchema.getElementContentRoots(elType), slot))
+    ?.ownership === 'shared';
 
-export const isSetRootInDoc = (
-  schema: TxDraft['activeSchema'],
-  doc: Pick<TxDraft['curValue'], 'children' | 'roots'>,
-  rootName: string | undefined
-): boolean => {
-  if (
-    !rootName ||
-    rootName === 'main' ||
-    !doc.roots ||
-    !hasOwn(doc.roots, rootName)
-  ) {
-    return false;
-  }
-  const bySchema = getOrInit(
-    setContentRootsCache,
-    doc as TxDraft['curValue'],
-    () => new WeakMap()
-  );
-  const found = getOrInit(bySchema, schema, () => {
-    const set = new Set<string>();
-    visitAllRootRefs(doc.children, doc.roots, (ref, node, slot) => {
-      if (
-        ref &&
-        asObject(rootSlot(schema, node.type, slot)?.structure)?.kind === 'set'
-      ) {
-        set.add(ref);
+const walkChildRefs = (
+  nodes: readonly Descendant[],
+  visit: (ref: string, node: ElementNode, slot: string) => void
+): void => {
+  for (const n of nodes) {
+    if (!isElementNode(n)) continue;
+    if (n.childRoots) {
+      for (const [slot, ref] of objEntries(n.childRoots)) {
+        if (isString(ref)) visit(ref, n, slot);
       }
-    });
-    return set;
-  });
-  return found.has(rootName);
+    }
+    if (n.children.length) walkChildRefs(n.children, visit);
+  }
 };
-
-export const isSetContentRoot = (
-  draft: TxDraft,
-  rootName: string | undefined
-): boolean => isSetRootInDoc(draft.activeSchema, draft.curValue, rootName);
 
 export const collectExclusiveChildRoots = (
   draft: TxDraft,
   nodes: readonly Descendant[],
   out: Set<string>
-): void => {
-  visitRootRefs(nodes, (ref, node, slot) => {
+): void =>
+  walkChildRefs(nodes, (ref, node, slot) => {
     if (
       isSafeObjectKey(ref) &&
       !isSharedChildRootSlot(draft, node.type, slot)
@@ -122,41 +91,36 @@ export const collectExclusiveChildRoots = (
       out.add(ref);
     }
   });
-};
 
 export const gcOrphanedChildRoots = (draft: TxDraft): void => {
   while (draft.removedChildRootCandidates?.size && draft.curValue.roots) {
-    const candidates = draft.removedChildRootCandidates;
-    const referenced = new Set<string>();
-    visitAllRootRefs(
-      draft.curValue.children,
-      draft.curValue.roots,
-      (ref, _node, _slot, owner) => {
-        if (ref !== owner) referenced.add(ref);
-      }
-    );
-    const toDelete: string[] = [];
-    for (const candidate of candidates) {
-      if (!hasOwn(draft.curValue.roots, candidate)) {
-        candidates.delete(candidate);
-      } else if (!referenced.has(candidate)) {
-        toDelete.push(candidate);
+    const cands = draft.removedChildRootCandidates;
+    const refs = new Set<string>();
+    walkChildRefs(draft.curValue.children, (r) => refs.add(r));
+    for (const [owner, list] of objEntries(draft.curValue.roots)) {
+      if (Array.isArray(list)) {
+        walkChildRefs(list, (r) => {
+          if (r !== owner) refs.add(r);
+        });
       }
     }
-    if (!toDelete.length) break;
-    for (const rootName of toDelete) {
-      const prevNodes = readRootSafe(draft.curValue.roots, rootName);
-      if (prevNodes) collectExclusiveChildRoots(draft, prevNodes, candidates);
-      candidates.delete(rootName);
-      deleteRoot(draft, rootName);
+    const del: string[] = [];
+    for (const c of cands) {
+      if (!hasOwn(draft.curValue.roots, c)) cands.delete(c);
+      else if (!refs.has(c)) del.push(c);
+    }
+    if (!del.length) break;
+    for (const rn of del) {
+      const prev = readRootSafe(draft.curValue.roots, rn);
+      if (prev) collectExclusiveChildRoots(draft, prev, cands);
+      cands.delete(rn);
+      deleteRoot(draft, rn);
     }
   }
 };
 
 export const assertOpen = (draft: TxDraft) => {
-  if (draft.sealed) {
-    failErr('Transaction handle cannot be used after commit');
-  }
+  if (draft.sealed) failErr('Transaction handle cannot be used after commit');
 };
 
 export const getNode = (
@@ -187,42 +151,29 @@ export const getDefaultBlockType = (draft: TxDraft) =>
     ? 'paragraph'
     : 'p';
 
-const readPointRoot = (pt: Point) => pt.root;
-
-const resolveRangeRoot = (
-  range: {
-    readonly anchor: Point;
-    readonly focus: Point;
-    readonly root?: string;
-  },
-  rawOptRoot?: string
-): string | undefined | typeof INVALID_ROOT => {
-  const optVal = normalizeRoot(rawOptRoot);
-  const outerVal = normalizeRoot(range.root);
-  const fallback = range.root !== undefined ? outerVal : optVal;
-  const aRoot = readPointRoot(range.anchor);
-  const fRoot = readPointRoot(range.focus);
-  const effAnchor = aRoot !== undefined ? normalizeRoot(aRoot) : fallback;
-  const effFocus = fRoot !== undefined ? normalizeRoot(fRoot) : fallback;
-  return effAnchor !== effFocus ||
-    (range.root !== undefined && effAnchor !== outerVal) ||
-    (rawOptRoot !== undefined && effAnchor !== optVal)
-    ? INVALID_ROOT
-    : effAnchor;
-};
-
 export const resolveTxTarget = (
   draft: TxDraft,
   rawOptRoot?: string,
   rawAt?: unknown
 ): string | undefined | typeof INVALID_ROOT => {
-  if (isRangeLike(rawAt)) return resolveRangeRoot(rawAt, rawOptRoot);
   const optVal = normalizeRoot(rawOptRoot);
-  const requestedRoot = Array.isArray(rawAt)
-    ? undefined
-    : explicitRootOf(rawAt);
-  if (requestedRoot !== undefined) {
-    const atRoot = normalizeRoot(requestedRoot);
+  if (isRangeLike(rawAt)) {
+    const outerVal = normalizeRoot(rawAt.root);
+    let rangeRoot: string | undefined;
+    try {
+      rangeRoot = normalizeRoot(resolveSelectionRoot(rawAt));
+    } catch {
+      return INVALID_ROOT;
+    }
+    const eff = rangeRoot ?? outerVal ?? optVal;
+    return (rawAt.root !== undefined && eff !== outerVal) ||
+      (rawOptRoot !== undefined && eff !== optVal)
+      ? INVALID_ROOT
+      : eff;
+  }
+  const reqRoot = Array.isArray(rawAt) ? undefined : explicitRootOf(rawAt);
+  if (reqRoot !== undefined) {
+    const atRoot = normalizeRoot(reqRoot);
     return rawOptRoot !== undefined && optVal !== atRoot
       ? INVALID_ROOT
       : atRoot;
@@ -265,16 +216,10 @@ export const cloneInsertedNodes = (
   nodes: readonly Descendant[]
 ): Descendant[] =>
   nodes.map((node) => {
-    // A detached node retains its key when moved to another root in this transaction.
-    const tracker = draft.params.onReplaceNode;
-    if (
-      typeof tracker === 'object' &&
-      tracker.hasNodeKey(node) &&
-      !tracker.isLiveNode(node)
-    ) {
+    const tr = draft.params.onReplaceNode;
+    if (typeof tr === 'object' && tr.hasNodeKey(node) && !tr.isLiveNode(node)) {
       return node;
     }
-    // Clone each occurrence independently so repeated input nodes get distinct keys.
     if (!isElementNode(node)) return cloneValue(node);
     const { children, ...props } = node;
     return {
@@ -288,7 +233,7 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
   if (step.kind === 'recordOp') {
     draft.activeSchema.validateRecord?.(step.collection, step.next);
   }
-  let effectiveStep: Step = step;
+  let eff: Step = step;
   if (draft.activeSchema.hasPropertyDefaults) {
     const list =
       step.kind === 'spliceChildren' && step.insert.length
@@ -297,42 +242,38 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
           ? step.next
           : null;
     if (list) {
-      const defaulted = applyTreePropertyDefaults(list, draft.activeSchema);
-      if (defaulted !== list) {
-        effectiveStep =
+      const def = applyTreePropertyDefaults(list, draft.activeSchema);
+      if (def !== list) {
+        eff =
           step.kind === 'spliceChildren'
-            ? { ...step, insert: defaulted }
-            : ({ ...step, next: defaulted } as Step);
+            ? { ...step, insert: def }
+            : ({ ...step, next: def } as Step);
       }
     }
   }
   if (draft.params.ids && !draft.replacing) {
-    effectiveStep = draft.params.ids.prepare(draft.curValue, effectiveStep);
+    eff = draft.params.ids.prepare(draft.curValue, eff);
   }
-  if (effectiveStep.kind === 'setSelection') {
-    draft.curSel = effectiveStep.next;
+  if (eff.kind === 'setSelection') {
+    draft.curSel = eff.next;
     if (draft.curSel && draft.params.editor) {
-      recordViewPlacement(draft.params.editor as Editor, draft.curSel);
+      VIEW_CARET_HOOKS.onPlace?.(draft.params.editor as Editor, draft.curSel);
     }
   } else {
     const prevValue = draft.curValue;
-    draft.curValue = applyStep(
-      prevValue,
-      effectiveStep,
-      draft.params.onReplaceNode
-    );
-    captureStepNodeKeys(draft, effectiveStep);
-    draft.curSel = mapSelection(draft.curSel, effectiveStep);
+    draft.curValue = applyStep(prevValue, eff, draft.params.onReplaceNode);
+    captureStepNodeKeys(draft, eff);
+    draft.curSel = mapSelection(draft.curSel, eff);
     if (draft.txNodeIndex?.size) {
       draft.patchTxNodeIndex?.(
         draft.txNodeIndex,
         prevValue,
         draft.curValue,
-        effectiveStep
+        eff
       );
     }
   }
-  draft.recordedSteps.push(effectiveStep);
+  draft.recordedSteps.push(eff);
   countWork('tx.step');
 };
 
@@ -340,12 +281,11 @@ export const pushRootStep = (
   draft: TxDraft,
   step: RawStep,
   normRoot?: string
-) => {
+) =>
   pushStep(
     draft,
     (normRoot !== undefined ? { ...step, root: normRoot } : step) as RawStep
   );
-};
 
 export const spliceText = (
   draft: TxDraft,
@@ -364,10 +304,7 @@ export const spliceText = (
 export const getRecordCollection = (
   draft: TxDraft,
   collection: RecordCollectionRef
-) => {
-  const key = resolveCollectionKey(collection);
-  return getOwn(draft.curValue.records, key);
-};
+) => getOwn(draft.curValue.records, resolveCollectionKey(collection));
 
 export const canInsertNodesAt = (
   draft: TxDraft,
@@ -375,11 +312,9 @@ export const canInsertNodesAt = (
   nodes: readonly Descendant[],
   root?: string
 ): boolean => {
-  const normRoot = normalizeRoot(root);
-  const parent = path.length ? getNode(draft, path, normRoot) : null;
-  if (path.length ? !isElementNode(parent) : normRoot !== undefined) {
-    return true;
-  }
+  const nr = normalizeRoot(root);
+  const parent = path.length ? getNode(draft, path, nr) : null;
+  if (path.length ? !isElementNode(parent) : nr !== undefined) return true;
   const type = isElementNode(parent) ? parent.type : 'root';
   for (const n of nodes) {
     if (
@@ -391,7 +326,7 @@ export const canInsertNodesAt = (
     if (!path.length && draft.activeSchema.hasNamedRoots) {
       failType(`Element ${n.type} is not allowed in the document root.`);
     }
-    if (normRoot && n.childRoots) {
+    if (nr && n.childRoots) {
       schemaError(`Element "${type}" cannot contain "${n.type}".`);
     }
     return false;
@@ -406,9 +341,9 @@ export const insertNodes = (
   nodes: readonly Descendant[],
   root?: string
 ) => {
-  if (nodes.length === 0) return;
-  const normRoot = normalizeRoot(root);
-  if (!canInsertNodesAt(draft, path, nodes, normRoot)) return;
+  if (!nodes.length) return;
+  const nr = normalizeRoot(root);
+  if (!canInsertNodesAt(draft, path, nodes, nr)) return;
   pushRootStep(
     draft,
     {
@@ -418,7 +353,7 @@ export const insertNodes = (
       path,
       removed: [],
     },
-    normRoot
+    nr
   );
 };
 
@@ -430,42 +365,42 @@ export const removeNodes = (
   root?: string
 ) => {
   if (count <= 0) return;
-  const normRoot = normalizeRoot(root);
+  const nr = normalizeRoot(root);
   let removed: Descendant[];
-  if (path.length === 0 && normRoot === undefined) {
+  if (!path.length && nr === undefined) {
     const chunks = getDocMainChunks(draft.curValue);
-    const end = Math.min(chunks.length, index + count);
     removed = [];
-    for (let i = Math.max(0, index); i < end; i += 1) {
+    for (
+      let i = Math.max(0, index), end = Math.min(chunks.length, index + count);
+      i < end;
+      i += 1
+    ) {
       const item = chunkedGet(chunks, i);
       if (item) removed.push(item);
     }
   } else {
     const parentChildren =
-      path.length === 0 && normRoot !== undefined
-        ? readRootSafe(draft.curValue.roots, normRoot)
-        : (getNode(draft, path, normRoot) as ElementNode | null)?.children;
+      !path.length && nr !== undefined
+        ? readRootSafe(draft.curValue.roots, nr)
+        : (getNode(draft, path, nr) as ElementNode | null)?.children;
     if (!parentChildren) return;
     removed = parentChildren.slice(index, index + count);
   }
-  if (removed.length === 0) return;
+  if (!removed.length) return;
   if (isUnknownPreserveSchema(draft.activeSchema)) {
     const locked = findLockedUnknownChildRootNode(removed, draft.activeSchema);
-    if (locked) {
-      failErr(`Cannot delete preserved unknown "${locked.type}"`);
-    }
+    if (locked) failErr(`Cannot delete preserved unknown "${locked.type}"`);
   }
-  // Preserve live node refs inside removed so invertStep + applyStep restores NodeKeys on undo.
   pushRootStep(
     draft,
     { index, insert: [], kind: 'spliceChildren', path, removed },
-    normRoot
+    nr
   );
   if (draft.curValue.roots) {
     collectExclusiveChildRoots(
       draft,
       removed,
-      (draft.removedChildRootCandidates ??= new Set<string>())
+      (draft.removedChildRootCandidates ??= new Set())
     );
   }
 };
@@ -476,24 +411,23 @@ export const setNodeProps = (
   props: Readonly<Record<string, unknown>>,
   root?: string
 ) => {
-  const normRoot = normalizeRoot(root);
-  const node = getNode(draft, path, normRoot);
+  const nr = normalizeRoot(root);
+  const node = getNode(draft, path, nr);
   if (!node) return;
-  let effectiveProps = props;
+  let eff = props;
   if (
     isElementNode(node) &&
     isString(props.type) &&
-    props.type.length > 0 &&
+    props.type &&
     props.type !== node.type
   ) {
-    const parentNode =
-      path.length > 1 ? getNode(draft, rawParent(path), normRoot) : null;
+    const parent = path.length > 1 ? getNode(draft, rawParent(path), nr) : null;
     if (
       (path.length === 1 &&
-        normRoot === undefined &&
+        nr === undefined &&
         !draft.activeSchema.allowsElementType('root', props.type)) ||
-      (isElementNode(parentNode) &&
-        !draft.activeSchema.allowsElementType(parentNode.type, props.type))
+      (isElementNode(parent) &&
+        !draft.activeSchema.allowsElementType(parent.type, props.type))
     ) {
       return;
     }
@@ -501,54 +435,48 @@ export const setNodeProps = (
       draft.activeSchema.hasPropertyDefaults &&
       draft.activeSchema.applyNodePropertyDefaults
     ) {
-      const candidate = { ...node, ...props };
-      const defaulted = draft.activeSchema.applyNodePropertyDefaults(candidate);
-      if (defaulted !== candidate) {
-        const mergedProps: Record<string, unknown> = { ...props };
-        const defRec: Readonly<Record<string, unknown>> = defaulted;
+      const cand = { ...node, ...props };
+      const def = draft.activeSchema.applyNodePropertyDefaults(cand);
+      if (def !== cand) {
+        const merged: Record<string, unknown> = { ...props };
+        const defRec: Readonly<Record<string, unknown>> = def;
         for (const k of objKeys(defRec)) {
-          if (k !== 'children' && k !== 'type' && !hasOwn(candidate, k)) {
-            mergedProps[k] = defRec[k];
+          if (k !== 'children' && k !== 'type' && !hasOwn(cand, k)) {
+            merged[k] = defRec[k];
           }
         }
-        effectiveProps = mergedProps;
+        eff = merged;
       }
     }
   }
   const diff = diffObjectPatch(
     node,
-    effectiveProps,
+    eff,
     'node prop key',
     (k, v) =>
       k !== 'children' &&
       k !== 'text' &&
-      (k !== 'type' || (isElementNode(node) && isString(v) && v.length > 0))
+      (k !== 'type' || (isElementNode(node) && isString(v) && Boolean(v)))
   );
   if (!diff.hasChanges) return;
-  // Validate the final draft at admission. Only a lossy clone can hide a
-  // malformed property, such as a nested key stripped from an action payload.
-  const lostProperty = (key: string) =>
-    !sameValue(effectiveProps[key], diff.next[key]);
+  const lost = (k: string) => !sameValue(eff[k], diff.next[k]);
   if (
     draft.activeSchema.hasPropertyValidators &&
     isElementNode(node) &&
-    objKeys(diff.next).some(lostProperty)
+    objKeys(diff.next).some(lost)
   ) {
-    draft.activeSchema.validateNodeProps?.(
-      { ...node, ...effectiveProps },
-      (key) => {
-        if (hasOwn(diff.next, key) && lostProperty(key)) {
-          schemaError(
-            `Editor element property "${key}" fails custom property validation.`
-          );
-        }
+    draft.activeSchema.validateNodeProps?.({ ...node, ...eff }, (k) => {
+      if (hasOwn(diff.next, k) && lost(k)) {
+        schemaError(
+          `Editor element property "${k}" fails custom property validation.`
+        );
       }
-    );
+    });
   }
   pushRootStep(
     draft,
     { kind: 'setProps', next: diff.next, path, prev: diff.prev },
-    normRoot
+    nr
   );
 };
 
@@ -579,7 +507,7 @@ export const createRoot = (
     kind: 'rootOp',
     next: cloneInsertedNodes(draft, children),
     op: 'create',
-    ...(prev !== undefined ? { prev: cloneValue(prev) } : {}),
+    ...(prev !== undefined && { prev: cloneValue(prev) }),
     root: name,
   });
 };
@@ -589,8 +517,9 @@ export const deleteRecord = (draft: TxDraft, collection: string, id: string) =>
 
 export const deleteRoot = (draft: TxDraft, name: string) => {
   const prev = readRootSafe(draft.curValue.roots, name);
-  if (prev === undefined) return;
-  pushStep(draft, { kind: 'rootOp', op: 'delete', prev, root: name });
+  if (prev !== undefined) {
+    pushStep(draft, { kind: 'rootOp', op: 'delete', prev, root: name });
+  }
 };
 
 export const setLeafMarks = (
@@ -599,8 +528,8 @@ export const setLeafMarks = (
   marks: Readonly<Record<string, unknown>>,
   root?: string
 ) => {
-  const normRoot = normalizeRoot(root);
-  const leaf = getNode(draft, path, normRoot);
+  const nr = normalizeRoot(root);
+  const leaf = getNode(draft, path, nr);
   if (!isTextNode(leaf)) return;
   const diff = diffObjectPatch(
     leaf,
@@ -608,12 +537,13 @@ export const setLeafMarks = (
     'mark key',
     (k) => k !== 'children' && k !== 'text' && k !== 'type'
   );
-  if (!diff.hasChanges) return;
-  pushRootStep(
-    draft,
-    { kind: 'setLeafMarks', next: diff.next, path, prev: diff.prev },
-    normRoot
-  );
+  if (diff.hasChanges) {
+    pushRootStep(
+      draft,
+      { kind: 'setLeafMarks', next: diff.next, path, prev: diff.prev },
+      nr
+    );
+  }
 };
 
 export const setRecord = (
@@ -647,19 +577,20 @@ export const splitLeaf = (
   position: number,
   root?: string
 ) => {
-  const normRoot = normalizeRoot(root);
-  const node = getNode(draft, path, normRoot);
-  if (!isTextNode(node)) return;
-  pushRootStep(
-    draft,
-    {
-      kind: 'splitNode',
-      path,
-      position,
-      props: copyOwnSafeProps(node, 'text'),
-    },
-    normRoot
-  );
+  const nr = normalizeRoot(root);
+  const node = getNode(draft, path, nr);
+  if (isTextNode(node)) {
+    pushRootStep(
+      draft,
+      {
+        kind: 'splitNode',
+        path,
+        position,
+        props: copyOwnSafeProps(node, 'text'),
+      },
+      nr
+    );
+  }
 };
 
 export const moveNode = (
@@ -669,14 +600,14 @@ export const moveNode = (
   fromRoot?: string,
   toRoot?: string
 ) => {
-  const normFrom = normalizeRoot(fromRoot);
-  const normTo = normalizeRoot(toRoot);
+  const nf = normalizeRoot(fromRoot);
+  const nt = normalizeRoot(toRoot);
   pushStep(draft, {
     from,
-    ...(normFrom !== undefined ? { fromRoot: normFrom } : {}),
+    ...(nf !== undefined && { fromRoot: nf }),
     kind: 'moveNode',
     to,
-    ...(normTo !== undefined ? { toRoot: normTo } : {}),
+    ...(nt !== undefined && { toRoot: nt }),
   });
 };
 
@@ -687,38 +618,38 @@ export const splitNode = (
   props?: Readonly<Record<string, unknown>>,
   root?: string
 ) => {
-  const normRoot = normalizeRoot(root);
-  const node = getNode(draft, path, normRoot);
+  const nr = normalizeRoot(root);
+  const node = getNode(draft, path, nr);
   if (!node) return;
-  let targetPath: RawPath = path;
-  let targetPos = position;
-  let targetNode: ElementNode | null = isElementNode(node) ? node : null;
+  let tPath: RawPath = path;
+  let tPos = position;
+  let tNode: ElementNode | null = isElementNode(node) ? node : null;
   if (isTextNode(node)) {
-    splitLeaf(draft, path, position, normRoot);
+    splitLeaf(draft, path, position, nr);
     if (path.length < 2) return;
-    const [blockPath, idx] = rawParentAndIndex(path);
-    const blockNode = getNode(draft, blockPath, normRoot);
-    targetPath = blockPath;
-    targetPos = idx + 1;
-    targetNode = isElementNode(blockNode) ? blockNode : null;
+    const [bp, idx] = rawParentAndIndex(path);
+    const bn = getNode(draft, bp, nr);
+    tPath = bp;
+    tPos = idx + 1;
+    tNode = isElementNode(bn) ? bn : null;
   }
   pushRootStep(
     draft,
     {
       kind: 'splitNode',
-      path: targetPath,
-      position: targetPos,
-      props: buildSplitBlockProps(targetNode, props),
+      path: tPath,
+      position: tPos,
+      props: buildSplitBlockProps(tNode, props),
     },
-    normRoot
+    nr
   );
-  const rightPath = rawChild(
-    rawParent(targetPath),
-    (targetPath.at(-1) ?? 0) + 1
-  );
-  if (!targetNode || targetNode.children.length > 2) {
-    pruneRedundantEmptyLeaves(draft, targetPath, normRoot);
-    pruneRedundantEmptyLeaves(draft, rightPath, normRoot);
+  if (!tNode || tNode.children.length > 2) {
+    pruneRedundantEmptyLeaves(draft, tPath, nr);
+    pruneRedundantEmptyLeaves(
+      draft,
+      rawChild(rawParent(tPath), (tPath.at(-1) ?? 0) + 1),
+      nr
+    );
   }
 };
 
@@ -731,8 +662,8 @@ export const mergeTextAt = (
   raw = false
 ): number | undefined => {
   if (rightIdx <= 0) return undefined;
-  const normRoot = normalizeRoot(root);
-  const parent = getNode(draft, parentPath, normRoot);
+  const nr = normalizeRoot(root);
+  const parent = getNode(draft, parentPath, nr);
   if (!isElementNode(parent) || rightIdx >= parent.children.length) {
     return undefined;
   }
@@ -742,9 +673,9 @@ export const mergeTextAt = (
   if (!raw || !draft.txHandle.tags.has?.('defer-composition-merge')) {
     const ops = raw ? draft.operations : draft.txHandle;
     if (removeEmptyRight && !right.text.length) {
-      ops.removeNodes(parentPath, rightIdx, 1, normRoot);
+      ops.removeNodes(parentPath, rightIdx, 1, nr);
     } else if (hasSameLeafMarks(left, right)) {
-      ops.joinNodes(rawChild(parentPath, rightIdx), normRoot);
+      ops.joinNodes(rawChild(parentPath, rightIdx), nr);
     }
   }
   return left.text.length;
@@ -756,11 +687,7 @@ export const isRedundantEmptyLeaf = (
   isInlineChild: (node: Descendant | undefined, index: number) => boolean
 ): boolean => {
   const child = parent.children[idx];
-  if (
-    !isTextNode(child) ||
-    child.text.length > 0 ||
-    parent.children.length <= 1
-  ) {
+  if (!isTextNode(child) || child.text.length || parent.children.length <= 1) {
     return false;
   }
   const prev = parent.children[idx - 1];
@@ -776,14 +703,14 @@ const pruneRedundantEmptyLeaves = (
   blockPath: RawPath,
   root?: string
 ): void => {
-  const normRoot = normalizeRoot(root);
-  let block = getNode(draft, blockPath, normRoot);
+  const nr = normalizeRoot(root);
+  let block = getNode(draft, blockPath, nr);
   if (!isElementNode(block) || block.children.length <= 1) return;
   for (let i = block.children.length - 1; i >= 0; i -= 1) {
     if (!isElementNode(block) || block.children.length <= 1) break;
     if (isRedundantEmptyLeaf(block, i, (n) => isInline(draft, n))) {
-      removeNodes(draft, blockPath, i, 1, normRoot);
-      block = getNode(draft, blockPath, normRoot);
+      removeNodes(draft, blockPath, i, 1, nr);
+      block = getNode(draft, blockPath, nr);
     }
   }
 };
