@@ -14,13 +14,13 @@ export function isComposingKeyEvent(
     | undefined,
   composing = false
 ): boolean {
-  if (!event) return Boolean(composing);
   return Boolean(
-    event.isComposing ||
-    event.nativeEvent?.isComposing ||
-    event.key === 'Process' ||
-    Reflect.get(event, 'keyCode') === 229 ||
-    event.nativeEvent?.keyCode === 229 ||
-    composing
+    composing ||
+    (event &&
+      (event.isComposing ||
+        event.nativeEvent?.isComposing ||
+        event.key === 'Process' ||
+        Reflect.get(event, 'keyCode') === 229 ||
+        event.nativeEvent?.keyCode === 229))
   );
 }

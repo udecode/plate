@@ -12,16 +12,16 @@ import {
 import { getActiveElement, usesAppleDOMHotkeys } from './platform';
 
 export type { HotkeyEventLike, HotkeyPlatform };
-/** Single keyboard shortcut string or list of equivalent shortcut strings. */
+/** Normalized hotkey string or list of hotkey strings. */
 export type HotkeySpec = string | readonly string[];
-/** Options customizing platform and modifier matching for hotkey checks. */
+/** Options controlling hotkey matching behavior and platform mapping. */
 export interface HotkeyMatchOptions {
   readonly ignoreModifiers?: boolean;
   readonly platform?: HotkeyPlatform;
 }
-/** Predicate testing whether a keyboard event matches a compiled hotkey. */
+/** Predicate returning whether a keyboard event matches a hotkey specification. */
 export type HotkeyMatcher = (event: HotkeyEventLike) => boolean;
-/** Target node key and edge describing where a dragged block would drop. */
+/** Target block key and drop-edge orientation resolved during DOM drag-and-drop. */
 export type DOMDropEdge = Readonly<{
   axis?: 'x' | 'y';
   edge: 'after' | 'before' | 'bottom' | 'left' | 'right' | 'top';
@@ -33,28 +33,33 @@ export {
   usesAppleDOMHotkeys,
 } from './platform';
 
-const buildNamed = (list: string): Readonly<Record<string, string>> => {
-  const out: Record<string, string> = {};
-  for (const k of list.split(' ')) out[k.toLowerCase()] = k;
-  return out;
+const ARIA_NAMED: Readonly<Record<string, string>> = {
+  arrowdown: 'ArrowDown',
+  arrowleft: 'ArrowLeft',
+  arrowright: 'ArrowRight',
+  arrowup: 'ArrowUp',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  end: 'End',
+  enter: 'Enter',
+  escape: 'Escape',
+  home: 'Home',
+  insert: 'Insert',
+  pagedown: 'PageDown',
+  pageup: 'PageUp',
+  space: 'Space',
+  tab: 'Tab',
 };
-
-const ARIA_NAMED_KEYS =
-  /*#__PURE__*/
-  buildNamed(
-    'ArrowDown ArrowLeft ArrowRight ArrowUp Backspace Delete End Enter Escape Home Insert PageDown PageUp Space Tab'
-  );
-const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
 
 function formatAriaKeyPart(part: string): string {
   if (part === ' ') return 'Space';
   const trimmed = part.trim();
   const mapped =
     SHORT_KEY_ALIASES[trimmed.toLowerCase()] ?? trimmed.toLowerCase();
-  if (Object.hasOwn(ARIA_NAMED_KEYS, mapped)) return ARIA_NAMED_KEYS[mapped];
+  if (Object.hasOwn(ARIA_NAMED, mapped)) return ARIA_NAMED[mapped];
   const stripped = stripKeyPrefix(mapped);
   if (stripped) return stripped.toUpperCase();
-  if (FUNCTION_KEY_RE.test(mapped)) return mapped.toUpperCase();
+  if (/^f(?:[1-9]|1\d|2[0-4])$/.test(mapped)) return mapped.toUpperCase();
   return mapped.length === 1 ? mapped.toUpperCase() : trimmed;
 }
 
@@ -84,9 +89,13 @@ function parseHotkeyCombo(spec: string, platform: HotkeyPlatform) {
     const opt = raw.endsWith('?') && raw.length > 1;
     const mod = SHORT_MODS[(opt ? raw.slice(0, -1) : raw).toLowerCase()];
     if (mod) {
-      const slot =
-        mod === 'Mod' ? (platform === 'apple' ? 'Meta' : 'Ctrl') : mod;
-      mods[slot as keyof typeof mods] = opt ? 'any' : true;
+      mods[
+        (mod === 'Mod'
+          ? platform === 'apple'
+            ? 'Meta'
+            : 'Ctrl'
+          : mod) as keyof typeof mods
+      ] = opt ? 'any' : true;
     }
   }
   return { ...mods, key: parts.at(-1) ?? '' };
@@ -96,42 +105,39 @@ function matchesSingleHotkey(
   spec: string,
   event: HotkeyEventLike,
   platform: HotkeyPlatform,
-  ignoreModifiers = false
+  ignore = false
 ): boolean {
-  const parsed = parseHotkeyCombo(spec, platform);
-  if (!parsed) return false;
+  const p = parseHotkeyCombo(spec, platform);
   if (
-    !ignoreModifiers &&
-    (isAltGraphEvent(event) ||
-      (parsed.Alt !== 'any' && Boolean(event.altKey) !== parsed.Alt) ||
-      (parsed.Ctrl !== 'any' && Boolean(event.ctrlKey) !== parsed.Ctrl) ||
-      (parsed.Meta !== 'any' && Boolean(event.metaKey) !== parsed.Meta) ||
-      (parsed.Shift !== 'any' && Boolean(event.shiftKey) !== parsed.Shift))
+    !p ||
+    (!ignore &&
+      (isAltGraphEvent(event) ||
+        (p.Alt !== 'any' && Boolean(event.altKey) !== p.Alt) ||
+        (p.Ctrl !== 'any' && Boolean(event.ctrlKey) !== p.Ctrl) ||
+        (p.Meta !== 'any' && Boolean(event.metaKey) !== p.Meta) ||
+        (p.Shift !== 'any' && Boolean(event.shiftKey) !== p.Shift)))
   ) {
     return false;
   }
-  const specKey = normalizeSpecKey(parsed.key);
+  const specKey = normalizeSpecKey(p.key);
   return Boolean(
     specKey &&
-    eventHotkeyKeys(event, platform === 'apple', !ignoreModifiers).includes(
-      specKey
-    )
+    eventHotkeyKeys(event, platform === 'apple', !ignore).includes(specKey)
   );
 }
 
-const isHotkeyEventLike = (value: unknown): value is HotkeyEventLike =>
-  isObj(value) && isString((value as { key?: unknown }).key);
+const isEventLike = (v: unknown): v is HotkeyEventLike =>
+  isObj(v) && isString((v as { key?: unknown }).key);
 
-const matchHotkeySpec = (
+const matchSpec = (
   spec: HotkeySpec,
   event: HotkeyEventLike,
-  options?: HotkeyMatchOptions
+  opts?: HotkeyMatchOptions
 ): boolean => {
   const platform =
-    options?.platform ?? (usesAppleDOMHotkeys(event) ? 'apple' : 'standard');
-  const ignore = options?.ignoreModifiers === true;
+    opts?.platform ?? (usesAppleDOMHotkeys(event) ? 'apple' : 'standard');
   return (isString(spec) ? [spec] : spec).some((item) =>
-    matchesSingleHotkey(item, event, platform, ignore)
+    matchesSingleHotkey(item, event, platform, opts?.ignoreModifiers === true)
   );
 };
 
@@ -152,21 +158,14 @@ export function isHotkey(
 ): HotkeyMatcher;
 export function isHotkey(
   spec: HotkeySpec,
-  eventOrOptions?: HotkeyEventLike | HotkeyMatchOptions,
-  optionsOrEvent?: HotkeyEventLike | HotkeyMatchOptions
+  a?: HotkeyEventLike | HotkeyMatchOptions,
+  b?: HotkeyEventLike | HotkeyMatchOptions
 ): boolean | HotkeyMatcher {
-  if (isHotkeyEventLike(eventOrOptions)) {
-    return matchHotkeySpec(
-      spec,
-      eventOrOptions,
-      optionsOrEvent as HotkeyMatchOptions | undefined
-    );
+  if (isEventLike(a)) {
+    return matchSpec(spec, a, b as HotkeyMatchOptions | undefined);
   }
-  if (isHotkeyEventLike(optionsOrEvent)) {
-    return matchHotkeySpec(spec, optionsOrEvent, eventOrOptions);
-  }
-  return (event: HotkeyEventLike) =>
-    matchHotkeySpec(spec, event, eventOrOptions);
+  if (isEventLike(b)) return matchSpec(spec, b, a);
+  return (event: HotkeyEventLike) => matchSpec(spec, event, a);
 }
 
 /** Formats one or more hotkey specs into an ARIA `aria-keyshortcuts` attribute string. */
@@ -179,23 +178,23 @@ export function ariaKeyShortcuts(
     options?.platform ?? (usesAppleDOMHotkeys() ? 'apple' : 'standard');
   const seen = new Set<string>();
   for (const combo of isString(spec) ? [spec] : spec) {
-    const parsed = parseHotkeyCombo(combo, platform);
-    if (!parsed) continue;
-    let keyPart = formatAriaKeyPart(parsed.key);
+    const p = parseHotkeyCombo(combo, platform);
+    if (!p) continue;
+    let keyPart = formatAriaKeyPart(p.key);
     if (!keyPart) continue;
-    if (parsed.Shift) {
-      if (keyPart === '<') keyPart = ',';
-      else if (keyPart === '>') keyPart = '.';
+    if (p.Shift) {
+      keyPart = keyPart === '<' ? ',' : keyPart === '>' ? '.' : keyPart;
     }
-    const parts: string[] = [];
-    if (parsed.Ctrl === true) parts.push('Control');
-    if (parsed.Alt === true) parts.push('Alt');
-    if (parsed.Shift === true) parts.push('Shift');
-    if (parsed.Meta === true) parts.push('Meta');
-    parts.push(keyPart);
+    const parts = [
+      ...(p.Ctrl === true ? ['Control'] : []),
+      ...(p.Alt === true ? ['Alt'] : []),
+      ...(p.Shift === true ? ['Shift'] : []),
+      ...(p.Meta === true ? ['Meta'] : []),
+      keyPart,
+    ];
     seen.add(parts.join('+'));
   }
-  return seen.size > 0 ? [...seen].join(' ') : undefined;
+  return seen.size ? [...seen].join(' ') : undefined;
 }
 
 /** Low-level DOM editing command helpers bound to the active document. */
@@ -204,11 +203,8 @@ export const domCommands = {
     const active = getActiveElement();
     (target ?? (active instanceof HTMLElement ? active : null))?.blur();
   },
-  focus: (target: HTMLElement | null | undefined): boolean => {
-    if (!target) return false;
-    target.focus({ preventScroll: false });
-    return true;
-  },
+  focus: (target: HTMLElement | null | undefined): boolean =>
+    Boolean(target && (target.focus({ preventScroll: false }), true)),
   insertData: 'insertData',
   scrollIntoView: (
     target: Element | null | undefined,

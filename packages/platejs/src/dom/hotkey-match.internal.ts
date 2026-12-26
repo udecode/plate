@@ -1,8 +1,7 @@
 import { SHORT_KEY_ALIASES } from '../core/keymap-compile';
 
-/** Operating system family used to interpret modifier keys in hotkey specs. */
+/** Target platform category used when resolving `mod` hotkey modifiers. */
 export type HotkeyPlatform = 'apple' | 'other' | 'standard';
-
 /** Minimal keyboard event shape accepted by hotkey matching helpers. */
 export interface HotkeyEventLike {
   readonly altKey?: boolean;
@@ -15,12 +14,10 @@ export interface HotkeyEventLike {
 }
 
 const KEY_OR_DIGIT = /^(?:key([a-z])|digit([0-9]))$/;
-
 export const stripKeyPrefix = (low: string) => {
   const m = KEY_OR_DIGIT.exec(low);
   return m ? (m[1] ?? m[2]) : null;
 };
-
 export const isAltGraphEvent = (e: HotkeyEventLike): boolean =>
   Boolean(
     e.ctrlKey && e.altKey && !e.metaKey && e.getModifierState?.('AltGraph')
@@ -29,12 +26,11 @@ export const isAltGraphEvent = (e: HotkeyEventLike): boolean =>
 export function normalizeSpecKey(token: string): string {
   if (token === ' ') return ' ';
   const low = token.trim().toLowerCase();
-  const folded = low === 'i\u0307' ? 'i' : low;
-  const mapped = SHORT_KEY_ALIASES[folded];
-  return folded === 'space' || mapped === 'space' ? ' ' : (mapped ?? folded);
+  const f = low === 'i\u0307' ? 'i' : low;
+  const m = SHORT_KEY_ALIASES[f];
+  return f === 'space' || m === 'space' ? ' ' : (m ?? f);
 }
 
-/** Ordered key tokens an event matches: exact key/code first, layout fallbacks second. */
 export function eventHotkeyKeys(
   e: HotkeyEventLike,
   apple: boolean,
@@ -55,9 +51,8 @@ export function eventHotkeyKeys(
         keys.push(m[1]);
       }
     }
-  } else if (isDigit) {
-    keys.push(`digit${norm}`);
-  } else if (norm.length === 1 && norm >= 'a' && norm <= 'z') {
+  } else if (isDigit) keys.push(`digit${norm}`);
+  else if (norm.length === 1 && norm >= 'a' && norm <= 'z') {
     keys.push(`key${norm}`);
   }
   return keys;

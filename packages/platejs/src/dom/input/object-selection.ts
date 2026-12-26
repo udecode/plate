@@ -1,9 +1,8 @@
 import { type Descendant, type Editor, isElementNode } from '../../core';
 import { asObject } from '../../core/plugin-utils';
 
-export function isSetSlot(spec: unknown) {
-  return asObject(asObject(spec)?.structure)?.kind === 'set';
-}
+export const isSetSlot = (spec: unknown) =>
+  asObject(asObject(spec)?.structure)?.kind === 'set';
 
 export function isObjectBlock(
   editor: Editor,
@@ -12,8 +11,7 @@ export function isObjectBlock(
   const { plugins, schema } = editor.state;
   if (!isElementNode(node) || schema.isInline(node)) return false;
   const isVoid = schema.isVoid(node) || node.type === 'hr';
-  const roots = node.childRoots;
-  if (roots && Object.keys(roots).length) {
+  if (node.childRoots && Object.keys(node.childRoots).length) {
     return (
       isVoid &&
       (plugins.pluginKeys.has('blockSelection') ||

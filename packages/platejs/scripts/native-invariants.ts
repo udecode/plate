@@ -18,12 +18,17 @@ import {
   definePlugin,
   type Descendant,
   DOMHostPort,
+  inputRuleFacet,
   nodeKey,
+  override,
   type Path,
   type Point,
   provide,
   type TextSelection,
 } from '../src/core';
+import { InsertText } from '../src/core/commands';
+import { capabilityFacet } from '../src/core/facets';
+import { HOOK_BEFORE_COMMIT } from '../src/core/ports';
 import {
   preserveRuntimeStyles,
   type RuntimeStyleLayer,
@@ -36,6 +41,7 @@ import {
   isEditableFocusedElement,
 } from '../src/dom/editing-host';
 import { createForeignSurfaceRegistry } from '../src/dom/foreign-surface';
+import { getDocumentHostDispatcher } from '../src/dom/host/dispatcher';
 import {
   createCompositionLease,
   mapCompositionCommit,
@@ -1295,6 +1301,737 @@ runCase('structural-ast-guards', () => {
       );
     }
   );
+});
+
+runCase('host-dispatcher-and-witness', () => {
+  withHappyDom((win, doc) => {
+    const trackListeners = (target: EventTarget) => {
+      const live = new Set<string>();
+      const ids = new WeakMap<object, number>();
+      let seq = 0;
+      const keyOf = (
+        type: string,
+        fn: EventListenerOrEventListenerObject | null,
+        opts?: boolean | AddEventListenerOptions
+      ) => {
+        const cap = typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+        let id = 0;
+        if (fn && (typeof fn === 'object' || typeof fn === 'function')) {
+          const prev = ids.get(fn);
+          if (prev) id = prev;
+          else {
+            seq += 1;
+            ids.set(fn, seq);
+            id = seq;
+          }
+        }
+        return `${type}:${cap ? 1 : 0}:${id}`;
+      };
+      const origAdd = target.addEventListener.bind(target);
+      const origRem = target.removeEventListener.bind(target);
+      target.addEventListener = (type, fn, opts) => {
+        if (fn) live.add(keyOf(type, fn, opts));
+        origAdd(type, fn, opts);
+      };
+      target.removeEventListener = (type, fn, opts) => {
+        if (fn) live.delete(keyOf(type, fn, opts));
+        origRem(type, fn, opts);
+      };
+      return {
+        count: () => live.size,
+        restore: () => {
+          target.addEventListener = origAdd;
+          target.removeEventListener = origRem;
+        },
+      };
+    };
+
+    const docTrack = trackListeners(doc);
+    const winTrack = trackListeners(win);
+    const count = isLight ? 40 : 300;
+    const mounted: Array<{
+      ed: ReturnType<typeof createEditor>;
+      host: HTMLElement;
+      view: ReturnType<typeof mountEditor>;
+    }> = [];
+    const disp = getDocumentHostDispatcher(doc);
+    try {
+      for (let i = 0; i < count; i += 1) {
+        const ed = createEditor({
+          plugins: [ParagraphPlugin],
+          value: { children: [p(`cell ${i}`)] },
+        });
+        const host = doc.createElement('div');
+        doc.body.appendChild(host);
+        const view = mountEditor(host, ed);
+        mounted.push({ ed, host, view });
+      }
+      assert.equal(
+        disp.targetCount(),
+        count,
+        '[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] dispatcher must track every mounted editor'
+      );
+      assert.ok(
+        docTrack.count() <= 12,
+        `[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] expected <=12 doc listeners across ${count} editors, got ${docTrack.count()}`
+      );
+      assert.equal(
+        winTrack.count(),
+        0,
+        '[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] idle editors must attach 0 window listeners at mount'
+      );
+      for (let i = 0; i < Math.min(5, count); i += 1) {
+        mounted[i].view.dom.dispatchEvent(
+          new win.PointerEvent('pointerdown', {
+            bubbles: true,
+            button: 0,
+            pointerType: 'mouse',
+          })
+        );
+      }
+      assert.ok(
+        winTrack.count() <= 3,
+        `[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] waking multiple editors must share O(1) window listeners, got ${winTrack.count()}`
+      );
+    } finally {
+      for (const item of mounted) {
+        item.view.destroy();
+        item.host.remove();
+        item.ed.destroy();
+      }
+    }
+    assert.equal(
+      disp.targetCount(),
+      0,
+      '[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] all editors unmounted must drop targetCount to 0'
+    );
+    assert.equal(
+      docTrack.count(),
+      0,
+      '[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] all editors unmounted must leak 0 document listeners'
+    );
+    assert.equal(
+      winTrack.count(),
+      0,
+      '[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] all editors unmounted must leak 0 window listeners'
+    );
+    docTrack.restore();
+    winTrack.restore();
+
+    assertCalibration(
+      'host-dispatcher:leaked-listener-mutant',
+      'LAW-HOST-DISPATCHER-CAP-AND-CLEANUP',
+      () => {
+        const probe = trackListeners(doc);
+        try {
+          const noop = () => {};
+          doc.addEventListener('selectionchange', noop);
+          assert.equal(
+            probe.count(),
+            0,
+            '[LAW-HOST-DISPATCHER-CAP-AND-CLEANUP] expected leak detection'
+          );
+          doc.removeEventListener('selectionchange', noop);
+        } finally {
+          probe.restore();
+        }
+      }
+    );
+
+    // First-event synchronous delivery without prior focus.
+    const checkFirstEvents = (dropFirstClick: boolean) => {
+      // 1. First semantic click on unwoken editor
+      let clicks = 0;
+      const ed1 = createEditor({
+        plugins: [ParagraphPlugin],
+        value: { children: [p('comment target')] },
+      });
+      const host1 = doc.createElement('div');
+      doc.body.appendChild(host1);
+      const view1 = mountEditor(host1, ed1, {
+        onSemanticClick: () => {
+          if (!dropFirstClick) clicks += 1;
+        },
+      });
+      try {
+        const mark = doc.createElement('span');
+        mark.setAttribute('data-comment-id', 'c-1');
+        view1.getBlockElement(0)?.appendChild(mark);
+        mark.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+        assert.equal(
+          clicks,
+          1,
+          '[LAW-HOST-FIRST-EVENT-SYNC] first click on unwoken editor must fire once'
+        );
+      } finally {
+        view1.destroy();
+        host1.remove();
+        ed1.destroy();
+      }
+
+      // 2. First unfocused block drag/drop on unwoken editor
+      const ed2 = createEditor({
+        plugins: [ParagraphPlugin],
+        value: { children: [p('first'), p('second')] },
+      });
+      const host2 = doc.createElement('div');
+      doc.body.appendChild(host2);
+      const view2 = mountEditor(host2, ed2);
+      try {
+        const b0 = view2.getBlockElement(0);
+        const b1 = view2.getBlockElement(1);
+        assert.ok(b0 && b1);
+        b1.dispatchEvent(new win.Event('dragstart', { bubbles: true }));
+        const over = new win.Event('dragover', {
+          bubbles: true,
+          cancelable: true,
+        });
+        b0.dispatchEvent(over);
+        assert.equal(
+          over.defaultPrevented,
+          true,
+          '[LAW-HOST-FIRST-EVENT-SYNC] first unfocused dragover must be accepted'
+        );
+        b0.dispatchEvent(
+          new win.Event('drop', { bubbles: true, cancelable: true })
+        );
+        assert.equal(
+          (childrenGet(ed2)[0] as { children: Array<{ text: string }> })
+            .children[0].text,
+          'second',
+          '[LAW-HOST-FIRST-EVENT-SYNC] first unfocused drop must reorder block once'
+        );
+      } finally {
+        view2.destroy();
+        host2.remove();
+        ed2.destroy();
+      }
+
+      // 3. First keydown (Mod+A select all) on unwoken editor
+      const ed3 = createEditor({
+        plugins: [ParagraphPlugin],
+        value: { children: [p('alpha'), p('omega')] },
+      });
+      const host3 = doc.createElement('div');
+      doc.body.appendChild(host3);
+      const view3 = mountEditor(host3, ed3);
+      try {
+        view3.dom.dispatchEvent(
+          new win.KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            key: 'a',
+          })
+        );
+        const s3 = ed3.state.selection;
+        assert.equal(
+          s3?.kind,
+          'text',
+          '[LAW-HOST-FIRST-EVENT-SYNC] first Mod+A keydown must set text selection'
+        );
+        assert.deepEqual(
+          [s3.anchor.path, s3.focus.path],
+          [
+            [0, 0],
+            [1, 0],
+          ],
+          '[LAW-HOST-FIRST-EVENT-SYNC] first Mod+A keydown must select full document'
+        );
+      } finally {
+        view3.destroy();
+        host3.remove();
+        ed3.destroy();
+      }
+
+      // 4. First spellcheck insertReplacementText on unwoken editor
+      const ed4 = createEditor({
+        plugins: [ParagraphPlugin],
+        value: { children: [p('teh')] },
+      });
+      ed4.tx(
+        (tx) =>
+          tx.setSelection({
+            anchor: { offset: 0, path: [0, 0] },
+            focus: { offset: 3, path: [0, 0] },
+            kind: 'text',
+          }),
+        { save: false }
+      );
+      const host4 = doc.createElement('div');
+      doc.body.appendChild(host4);
+      const view4 = mountEditor(host4, ed4);
+      try {
+        const bi = new win.InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          data: 'the',
+          inputType: 'insertReplacementText',
+        });
+        view4.dom.dispatchEvent(bi);
+        assert.equal(
+          (childrenGet(ed4)[0] as { children: Array<{ text: string }> })
+            .children[0].text,
+          'the',
+          '[LAW-HOST-FIRST-EVENT-SYNC] first spellcheck replacement must apply synchronously'
+        );
+      } finally {
+        view4.destroy();
+        host4.remove();
+        ed4.destroy();
+      }
+
+      // 5. First IME composition on unwoken editor
+      const ed5 = createEditor({
+        plugins: [ParagraphPlugin],
+        value: { children: [p('hi')] },
+      });
+      ed5.tx(
+        (tx) =>
+          tx.setSelection({
+            anchor: { offset: 2, path: [0, 0] },
+            focus: { offset: 2, path: [0, 0] },
+            kind: 'text',
+          }),
+        { save: false }
+      );
+      const host5 = doc.createElement('div');
+      doc.body.appendChild(host5);
+      const view5 = mountEditor(host5, ed5);
+      try {
+        view5.dom.dispatchEvent(new win.Event('compositionstart'));
+        const compUpd = new win.Event('compositionupdate', { bubbles: true });
+        Object.defineProperty(compUpd, 'data', { value: '漢' });
+        view5.dom.dispatchEvent(compUpd);
+        const compEnd = new win.Event('compositionend', { bubbles: true });
+        Object.defineProperty(compEnd, 'data', { value: '漢' });
+        view5.dom.dispatchEvent(compEnd);
+        assert.equal(
+          (childrenGet(ed5)[0] as { children: Array<{ text: string }> })
+            .children[0].text,
+          'hi漢',
+          '[LAW-HOST-FIRST-EVENT-SYNC] first IME composition on unwoken editor must commit once'
+        );
+      } finally {
+        view5.destroy();
+        host5.remove();
+        ed5.destroy();
+      }
+
+      // 6. First readOnly document Mod+A and copy on unwoken editor
+      const ed6 = createEditor({
+        plugins: [ParagraphPlugin],
+        value: { children: [p('readonly copy')] },
+      });
+      const host6 = doc.createElement('div');
+      doc.body.appendChild(host6);
+      const view6 = mountEditor(host6, ed6, { readOnly: true });
+      try {
+        const blk6 = view6.getBlockElement(0);
+        const tn6 = blk6?.firstChild?.firstChild ?? blk6?.firstChild;
+        assert.ok(tn6 && tn6.nodeType === 3);
+        const domSel = doc.getSelection();
+        assert.ok(domSel);
+        domSel.setBaseAndExtent(tn6, 0, tn6, 8);
+        doc.dispatchEvent(
+          new win.KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            key: 'a',
+          })
+        );
+        assert.equal(
+          ed6.state.selection?.kind,
+          'text',
+          '[LAW-HOST-FIRST-EVENT-SYNC] first readOnly doc Mod+A must wake and select all'
+        );
+        const copied = new Map<string, string>();
+        const copyEv = new win.Event('copy', {
+          bubbles: true,
+          cancelable: true,
+        });
+        Object.defineProperty(copyEv, 'clipboardData', {
+          value: {
+            getData: (k: string) => copied.get(k) ?? '',
+            setData: (k: string, v: string) => {
+              copied.set(k, v);
+            },
+          },
+        });
+        view6.dom.dispatchEvent(copyEv);
+        assert.equal(
+          copied.get('text/plain'),
+          'readonly copy',
+          '[LAW-HOST-FIRST-EVENT-SYNC] first readOnly copy must populate clipboard'
+        );
+      } finally {
+        view6.destroy();
+        host6.remove();
+        ed6.destroy();
+      }
+    };
+    checkFirstEvents(false);
+    assertCalibration(
+      'host-first-event:dropped-first-click-mutant',
+      'LAW-HOST-FIRST-EVENT-SYNC',
+      () => checkFirstEvents(true)
+    );
+
+    // Quill-style plain-text witness fast lane + veto + mismatch/override repair.
+    const makeTrustedInput = (
+      type: 'beforeinput' | 'input',
+      data: string,
+      tn?: Text,
+      off?: number
+    ) => {
+      const ev = new win.InputEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        data,
+        inputType: 'insertText',
+      });
+      Object.defineProperty(ev, 'isTrusted', {
+        configurable: true,
+        value: true,
+      });
+      if (tn !== undefined && off !== undefined) {
+        (
+          ev as unknown as { getTargetRanges: () => unknown[] }
+        ).getTargetRanges = () => [
+          {
+            collapsed: true,
+            endContainer: tn,
+            endOffset: off,
+            startContainer: tn,
+            startOffset: off,
+          },
+        ];
+      }
+      return ev;
+    };
+
+    const findTextNode = (rootEl: Node): Text | null => {
+      if (rootEl.nodeType === 3) return rootEl as Text;
+      for (let c = rootEl.firstChild; c; c = c.nextSibling) {
+        const hit = findTextNode(c);
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    let reachedWitnessPreserve = false;
+    let reachedWitnessVeto = false;
+    let reachedWitnessMismatchRepair = false;
+    let reachedWitnessOverrideReject = false;
+    let reachedWitnessOverrideTransform = false;
+
+    const verifyWitnessPreserve = (breakTextIdentity: boolean) => {
+      const ed = createEditor({
+        plugins: [ParagraphPlugin],
+        value: { children: [p('hello')] },
+      });
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const view = mountEditor(host, ed);
+      try {
+        view.dom.focus();
+        ed.tx(
+          (tx) =>
+            tx.setSelection({
+              anchor: { offset: 5, path: [0, 0] },
+              focus: { offset: 5, path: [0, 0] },
+              kind: 'text',
+            }),
+          { save: false }
+        );
+        const blkEl = view.getBlockElement(0);
+        assert.ok(blkEl);
+        const tnBefore = findTextNode(blkEl);
+        assert.ok(tnBefore);
+        const bi = makeTrustedInput('beforeinput', '!', tnBefore, 5);
+        view.dom.dispatchEvent(bi);
+        assert.equal(
+          bi.defaultPrevented,
+          false,
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] plain ASCII insert must arm witness without preventDefault'
+        );
+        tnBefore.data = 'hello!';
+        doc.getSelection()?.setBaseAndExtent(tnBefore, 6, tnBefore, 6);
+        view.dom.dispatchEvent(makeTrustedInput('input', '!'));
+        if (breakTextIdentity && tnBefore.parentNode) {
+          tnBefore.parentNode.replaceChild(
+            doc.createTextNode('hello!'),
+            tnBefore
+          );
+        }
+        const tnAfter = findTextNode(blkEl);
+        assert.equal(
+          tnAfter,
+          tnBefore,
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] witness fast lane must preserve exact Text DOM node'
+        );
+        assert.equal(
+          (childrenGet(ed)[0] as { children: Array<{ text: string }> })
+            .children[0].text,
+          'hello!',
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] witness commit must update model text'
+        );
+        assert.equal(
+          ed.state.selection?.kind === 'text'
+            ? ed.state.selection.focus.offset
+            : -1,
+          6,
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] witness commit must advance model caret'
+        );
+        if (!breakTextIdentity) reachedWitnessPreserve = true;
+
+        // Mismatch repair: browser mutates unexpectedly during armed witness.
+        const bi2 = makeTrustedInput('beforeinput', '?', tnBefore, 6);
+        view.dom.dispatchEvent(bi2);
+        assert.equal(bi2.defaultPrevented, false);
+        tnBefore.data = 'hello!CORRUPT';
+        doc.getSelection()?.setBaseAndExtent(tnBefore, 13, tnBefore, 13);
+        view.dom.dispatchEvent(makeTrustedInput('input', '?'));
+        assert.equal(
+          (childrenGet(ed)[0] as { children: Array<{ text: string }> })
+            .children[0].text,
+          'hello!?',
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] mismatched DOM mutation must fall back cleanly to model insert'
+        );
+        assert.equal(
+          findTextNode(blkEl)?.data,
+          'hello!?',
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] mismatched DOM mutation must repair DOM before paint'
+        );
+        if (!breakTextIdentity) reachedWitnessMismatchRepair = true;
+
+        // Stored marks must bypass witness via preventDefault.
+        ed.tx((tx) => tx.setStoredMarks({ bold: true }), { save: false });
+        const tnMarked = findTextNode(blkEl);
+        assert.ok(tnMarked);
+        const biMark = makeTrustedInput('beforeinput', 'b', tnMarked, 7);
+        view.dom.dispatchEvent(biMark);
+        assert.equal(
+          biMark.defaultPrevented,
+          true,
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] active stored marks must bypass witness'
+        );
+        ed.tx((tx) => tx.setStoredMarks(null), { save: false });
+      } finally {
+        view.destroy();
+        host.remove();
+        ed.destroy();
+      }
+    };
+
+    verifyWitnessPreserve(false);
+    assertCalibration(
+      'witness:replaced-text-node-mutant',
+      'LAW-WITNESS-PLAIN-TEXT-AND-VETO',
+      () => verifyWitnessPreserve(true)
+    );
+
+    // beforeCommit veto capability must bypass witness via preventDefault.
+    const vetoPlugin = definePlugin({
+      build: () => [
+        provide(capabilityFacet, {
+          createSessionState: () => ({
+            beforeCommit: (draft) =>
+              draft.steps.some((s) => s.kind !== 'setSelection')
+                ? { allow: false as const, reason: 'veto' }
+                : { allow: true as const },
+            state: null,
+          }),
+          hookMask: HOOK_BEFORE_COMMIT,
+          id: Symbol('testWitnessVeto'),
+        }),
+      ],
+      key: 'testWitnessVeto',
+    });
+    const vetoEd = createEditor({
+      plugins: [ParagraphPlugin, vetoPlugin],
+      value: { children: [p('hi')] },
+    });
+    const vetoHost = doc.createElement('div');
+    doc.body.appendChild(vetoHost);
+    const vetoView = mountEditor(vetoHost, vetoEd);
+    try {
+      vetoView.dom.focus();
+      vetoEd.tx(
+        (tx) =>
+          tx.setSelection({
+            anchor: { offset: 2, path: [0, 0] },
+            focus: { offset: 2, path: [0, 0] },
+            kind: 'text',
+          }),
+        { save: false }
+      );
+      assert.equal(vetoEd.state.selection?.kind, 'text');
+      const vetoBlk = vetoView.getBlockElement(0);
+      assert.ok(vetoBlk);
+      const tnVeto = findTextNode(vetoBlk);
+      assert.ok(tnVeto);
+      const biVeto = makeTrustedInput('beforeinput', 'z', tnVeto, 2);
+      vetoView.dom.dispatchEvent(biVeto);
+      assert.equal(
+        biVeto.defaultPrevented,
+        true,
+        '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] beforeCommit capability must bypass witness'
+      );
+      assert.equal(
+        (childrenGet(vetoEd)[0] as { children: Array<{ text: string }> })
+          .children[0].text,
+        'hi',
+        '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] vetoed insert must leave model unchanged'
+      );
+      reachedWitnessVeto = true;
+    } finally {
+      vetoView.destroy();
+      vetoHost.remove();
+      vetoEd.destroy();
+    }
+
+    // InputRule trigger bypasses witness.
+    const rulePlugin = definePlugin({
+      build: () => [
+        provide(inputRuleFacet, {
+          dispatch: () => {},
+          target: 'insertText',
+          trigger: ' ',
+        } as unknown as Parameters<typeof provide<typeof inputRuleFacet>>[1]),
+      ],
+      key: 'testWitnessRule',
+    });
+    const ruleEd = createEditor({
+      plugins: [ParagraphPlugin, rulePlugin],
+      value: { children: [p('hi')] },
+    });
+    const ruleHost = doc.createElement('div');
+    doc.body.appendChild(ruleHost);
+    const ruleView = mountEditor(ruleHost, ruleEd);
+    try {
+      ruleView.dom.focus();
+      ruleEd.tx(
+        (tx) =>
+          tx.setSelection({
+            anchor: { offset: 2, path: [0, 0] },
+            focus: { offset: 2, path: [0, 0] },
+            kind: 'text',
+          }),
+        { save: false }
+      );
+      const ruleBlk = ruleView.getBlockElement(0);
+      assert.ok(ruleBlk);
+      const tn = findTextNode(ruleBlk);
+      assert.ok(tn);
+      const biSpace = makeTrustedInput('beforeinput', ' ', tn, 2);
+      ruleView.dom.dispatchEvent(biSpace);
+      assert.equal(
+        biSpace.defaultPrevented,
+        true,
+        '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] matching inputRule trigger must bypass witness'
+      );
+    } finally {
+      ruleView.destroy();
+      ruleHost.remove();
+      ruleEd.destroy();
+    }
+
+    // InsertText command override: reject repairs DOM; transform reconciles DOM.
+    let mode: 'pass' | 'reject' | 'transform' = 'reject';
+    const overridePlugin = definePlugin({
+      build: () => [
+        override(InsertText, ({ input, next }) => {
+          if (mode === 'reject') return false;
+          if (mode === 'transform') {
+            return next({ ...input, text: `${input.text}${input.text}` });
+          }
+          return next();
+        }),
+      ],
+      key: 'testWitnessOverride',
+    });
+    const ovEd = createEditor({
+      plugins: [ParagraphPlugin, overridePlugin],
+      value: { children: [p('hi')] },
+    });
+    const ovHost = doc.createElement('div');
+    doc.body.appendChild(ovHost);
+    const ovView = mountEditor(ovHost, ovEd);
+    try {
+      ovView.dom.focus();
+      ovEd.tx(
+        (tx) =>
+          tx.setSelection({
+            anchor: { offset: 2, path: [0, 0] },
+            focus: { offset: 2, path: [0, 0] },
+            kind: 'text',
+          }),
+        { save: false }
+      );
+      const blk = ovView.getBlockElement(0);
+      assert.ok(blk);
+      const tn0 = findTextNode(blk);
+      assert.ok(tn0);
+      const biRej = makeTrustedInput('beforeinput', 'x', tn0, 2);
+      ovView.dom.dispatchEvent(biRej);
+      assert.equal(biRej.defaultPrevented, false);
+      tn0.data = 'hix';
+      doc.getSelection()?.setBaseAndExtent(tn0, 3, tn0, 3);
+      ovView.dom.dispatchEvent(makeTrustedInput('input', 'x'));
+      assert.equal(
+        (childrenGet(ovEd)[0] as { children: Array<{ text: string }> })
+          .children[0].text,
+        'hi',
+        '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] rejected InsertText override must keep model unchanged'
+      );
+      assert.equal(
+        findTextNode(blk)?.data,
+        'hi',
+        '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] rejected InsertText override must repair DOM back to model'
+      );
+      reachedWitnessOverrideReject = true;
+
+      mode = 'transform';
+      const tn1 = findTextNode(blk);
+      assert.ok(tn1);
+      const biTr = makeTrustedInput('beforeinput', 'y', tn1, 2);
+      ovView.dom.dispatchEvent(biTr);
+      assert.equal(biTr.defaultPrevented, false);
+      tn1.data = 'hiy';
+      doc.getSelection()?.setBaseAndExtent(tn1, 3, tn1, 3);
+      ovView.dom.dispatchEvent(makeTrustedInput('input', 'y'));
+      assert.equal(
+        (childrenGet(ovEd)[0] as { children: Array<{ text: string }> })
+          .children[0].text,
+        'hiyy',
+        '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] transforming InsertText override must commit transformed text'
+      );
+      assert.equal(
+        findTextNode(blk)?.data,
+        'hiyy',
+        '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] transforming InsertText override must reconcile DOM'
+      );
+      reachedWitnessOverrideTransform = true;
+    } finally {
+      ovView.destroy();
+      ovHost.remove();
+      ovEd.destroy();
+    }
+
+    assertReached('witness:preserve-text-node', reachedWitnessPreserve);
+    assertReached('witness:veto-bypass', reachedWitnessVeto);
+    assertReached('witness:mismatch-repair', reachedWitnessMismatchRepair);
+    assertReached(
+      'witness:override-reject-repair',
+      reachedWitnessOverrideReject
+    );
+    assertReached(
+      'witness:override-transform-reconcile',
+      reachedWitnessOverrideTransform
+    );
+  });
 });
 
 assert.ok(

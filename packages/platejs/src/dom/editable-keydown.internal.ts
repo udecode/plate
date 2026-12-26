@@ -4,7 +4,9 @@ import { runShortcut } from './input/shortcuts';
 
 type KeyDownHandler = (event: KeyboardEvent, composing: boolean) => void;
 
-const handlers = new WeakMap<HTMLElement, KeyDownHandler>();
+const handlers =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, KeyDownHandler>();
 
 export function registerEditableKeyDownHandler(
   editable: HTMLElement,

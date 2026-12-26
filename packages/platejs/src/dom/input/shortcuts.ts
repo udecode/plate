@@ -12,20 +12,6 @@ import { eventHotkeyKeys, isAltGraphEvent } from '../hotkey-match.internal';
 import { usesAppleDOMHotkeys } from '../platform';
 import { historyKey } from './android';
 
-const blocksEdits = (editor: Editor) => {
-  const view = EDITOR_INTERNALS.get(editor);
-  return (
-    editor.state.readOnly ||
-    !!view?.getActiveProjectionMode?.() ||
-    view
-      ?.getViewScopeChain?.()
-      .some(
-        ({ lens }) =>
-          asObject(asObject(lens?.definition)?.blocks)?.readOnly === true
-      )
-  );
-};
-
 export function runShortcut(
   editor: Editor,
   editable: HTMLElement,
@@ -37,10 +23,15 @@ export function runShortcut(
   const { altKey, ctrlKey, metaKey, shiftKey } = event;
   const apple = usesAppleDOMHotkeys(editable.ownerDocument);
   const extra = (altKey ? 'Alt+' : '') + (shiftKey ? 'Shift+' : '');
-  const heads: string[] = [];
-  if (apple && metaKey) heads.push(`Mod+${ctrlKey ? 'Ctrl+' : ''}`);
-  else if (!apple && ctrlKey) heads.push(`Mod+${metaKey ? 'Meta+' : ''}`);
-  heads.push((metaKey ? 'Meta+' : '') + (ctrlKey ? 'Ctrl+' : ''));
+  const heads = [
+    ...(apple && metaKey
+      ? [`Mod+${ctrlKey ? 'Ctrl+' : ''}`]
+      : !apple && ctrlKey
+        ? [`Mod+${metaKey ? 'Meta+' : ''}`]
+        : []),
+    (metaKey ? 'Meta+' : '') + (ctrlKey ? 'Ctrl+' : ''),
+  ];
+  let blocked: boolean | undefined;
   let seen: Set<PluginShortcutHandler> | undefined;
   for (const key of eventHotkeyKeys(event, apple)) {
     for (const head of heads) {
@@ -49,10 +40,28 @@ export function runShortcut(
       for (const { handler, pluginKey, readOnly: viewer } of bindings) {
         if (
           (pluginKey === 'history' && historyKey(event) !== undefined) ||
-          seen?.has(handler) ||
-          (!viewer && (readOnly || blocksEdits(editor)))
+          seen?.has(handler)
         ) {
           continue;
+        }
+        if (!viewer) {
+          if (blocked === undefined) {
+            const view = EDITOR_INTERNALS.get(editor);
+            blocked =
+              readOnly ||
+              editor.state.readOnly ||
+              !!view?.getActiveProjectionMode?.() ||
+              Boolean(
+                view
+                  ?.getViewScopeChain?.()
+                  .some(
+                    ({ lens }) =>
+                      asObject(asObject(lens?.definition)?.blocks)?.readOnly ===
+                      true
+                  )
+              );
+          }
+          if (blocked) continue;
         }
         const store = getPluginStore(editor, pluginKey);
         if (

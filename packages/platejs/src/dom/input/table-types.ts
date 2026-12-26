@@ -21,15 +21,15 @@ export type TableClipboardCtx = InputClipboardContext &
 export interface TableKeydownCtx {
   readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
   readonly editor: Editor;
+  readonly findEnclosingTableCellPath?: (path: Path) => Path | null;
+  readonly findEnclosingTablePath?: (path: Path) => Path | null;
   readonly getActiveSelection: () => TextSelection | null;
   readonly isCollapsedSelection: (sel: TextSelection) => boolean;
   readonly isReadOnly: () => boolean;
+  readonly isTableCellNode?: (node: Descendant | null) => boolean;
   readonly readNode: (path: Path) => Descendant | null;
   readonly root: string | undefined;
   readonly syncSelectionToDOM: () => void;
-  readonly isTableCellNode?: (node: Descendant | null) => boolean;
-  readonly findEnclosingTableCellPath?: (path: Path) => Path | null;
-  readonly findEnclosingTablePath?: (path: Path) => Path | null;
 }
 
 interface TableBlockElLike {
@@ -40,8 +40,8 @@ interface TableBlockElLike {
 }
 
 export interface TableDeleteContext {
+  readonly comparePoints: (a: Point, b: Point) => number;
   readonly editor: Editor;
-  readonly root?: string;
   readonly erase: (
     tx: Transaction,
     sel: TextSelection,
@@ -52,13 +52,14 @@ export interface TableDeleteContext {
     prefix: Path
   ) => Path;
   readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
-  readonly comparePoints: (a: Point, b: Point) => number;
+  readonly getBlockElement?: (index: number) => TableBlockElLike | null;
   readonly isInlineTypeName: (
     t: string,
     pred?: (t: string) => boolean
   ) => boolean;
-  readonly getBlockElement?: (index: number) => TableBlockElLike | null;
+  readonly root?: string;
 }
+
 export interface TableHandlers {
   readonly deleteSelectedTableRange: (
     tx: Transaction,

@@ -1,13 +1,13 @@
 import {
   type Descendant,
   type Editor,
-  type Transaction,
-  type Selection,
-  type TextSelection,
+  isElementNode,
+  isTextNode,
   type Path,
   type Point,
-  isTextNode,
-  isElementNode,
+  type Selection,
+  type TextSelection,
+  type Transaction,
 } from '../core';
 import { comparePoints, hasSameLeafMarks } from '../core/clone';
 import { nextSiblingPath } from '../core/commit-pipeline';
@@ -19,6 +19,22 @@ import { isRangeExpanded, orderRangePoints } from '../core/tx-delete';
 import { getAttr, hasAttr, isNode } from './dom-tree';
 import { FORM_CONTROL_TAGS as FORM_TAGS } from './editing-host';
 import type { EditorDomElement } from './types';
+
+export {
+  comparePoints,
+  graphemeStep as codePointStep,
+  hasSameLeafMarks as sameTextLeafMarks,
+  nextSiblingPath,
+};
+export const selectionRoot = (selection: Selection | null) =>
+  normalizeRoot(explicitRootOf(selection));
+export const orderedSelectionPoints = ({
+  anchor,
+  focus,
+}: TextSelection): [Point, Point] =>
+  orderRangePoints(anchor, focus) as [Point, Point];
+export const isCollapsedSelection = (sel: TextSelection): boolean =>
+  !isRangeExpanded(sel.anchor, sel.focus);
 
 export function nodeFocusTarget(editable: HTMLElement, target: unknown) {
   const node = isFunction(target)
@@ -35,9 +51,9 @@ export function nodeFocusTarget(editable: HTMLElement, target: unknown) {
 
 export function stripReviewMarks(node: Descendant): Descendant {
   const out = { ...node };
-  for (const key in out) {
-    if (out[key] === undefined || /^authored$|^suggestion(_|$)/.test(key)) {
-      delete out[key];
+  for (const k in out) {
+    if (out[k] === undefined || /^authored$|^suggestion(_|$)/.test(k)) {
+      delete out[k];
     }
   }
   if (!isTextNode(out)) {
@@ -47,40 +63,18 @@ export function stripReviewMarks(node: Descendant): Descendant {
   return out;
 }
 
-export function moveCaret(
+export const moveCaret = (
   ctx: {
     readonly editor: Editor;
     readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
   },
   point: Point,
   origin = 'dom:selection'
-) {
-  ctx.editor.tx(
-    (tx) => {
-      ctx.commitCollapsedSelection(tx, point);
-    },
-    { origin, save: false }
-  );
-}
-
-export { nextSiblingPath };
-export const selectionRoot = (selection: Selection | null) =>
-  normalizeRoot(explicitRootOf(selection));
-
-export { comparePoints };
-
-export const orderedSelectionPoints = ({
-  anchor,
-  focus,
-}: TextSelection): [Point, Point] =>
-  orderRangePoints(anchor, focus) as [Point, Point];
-
-export const isCollapsedSelection = (sel: TextSelection): boolean =>
-  !isRangeExpanded(sel.anchor, sel.focus);
-
-export { graphemeStep as codePointStep };
-
-export { hasSameLeafMarks as sameTextLeafMarks };
+) =>
+  ctx.editor.tx((tx) => ctx.commitCollapsedSelection(tx, point), {
+    origin,
+    save: false,
+  });
 
 export function findFirstLeafPath(
   children: readonly Descendant[],
@@ -99,10 +93,7 @@ export function findFirstLeafPath(
 export const firstLeafPoint = (
   children: readonly Descendant[],
   prefix: Path = []
-): Point => ({
-  offset: 0,
-  path: findFirstLeafPath(children, prefix),
-});
+): Point => ({ offset: 0, path: findFirstLeafPath(children, prefix) });
 
 export const lineBounds = (
   text: string,
@@ -117,26 +108,27 @@ export const lineBounds = (
 
 export function findLastLeafPoint(node: Descendant, prefix: Path): Point {
   if (isTextNode(node)) return { offset: node.text.length, path: prefix };
-  if (node.children.length === 0) return { offset: 0, path: [...prefix, 0] };
-  const lastIdx = node.children.length - 1;
-  return findLastLeafPoint(node.children[lastIdx], [...prefix, lastIdx]);
+  if (!node.children.length) return { offset: 0, path: [...prefix, 0] };
+  const last = node.children.length - 1;
+  return findLastLeafPoint(node.children[last], [...prefix, last]);
 }
+
+const isVSlot = (e: Element) => getAttr(e, 'data-virtual-slot') === 'true';
 
 export function findEnclosingBlockEl(
   editable: HTMLElement,
   node: Node | null,
   hintIdx?: number
 ): EditorDomElement | null {
-  const isVSlot = (e: Element) => getAttr(e, 'data-virtual-slot') === 'true';
   let cur: Node | null = node;
-  let directChild: EditorDomElement | null = null;
+  let direct: EditorDomElement | null = null;
   while (cur && cur !== editable) {
     const parent = cur.parentNode;
     if (cur.nodeType === 1) {
       const el = cur as EditorDomElement;
       const idx = el.__edBlockIdx;
       if (parent === editable) {
-        directChild = el;
+        direct = el;
         if (
           typeof idx === 'number' &&
           (editable.children[idx] === el || isVSlot(el))
@@ -154,34 +146,22 @@ export function findEnclosingBlockEl(
     }
     cur = parent;
   }
-  if (!directChild) return null;
+  if (!direct) return null;
   const kids = editable.children;
-  const hit = (idx: number) => {
-    directChild.__edBlockIdx = idx;
-    return directChild;
+  const hit = (i: number) => {
+    direct.__edBlockIdx = i;
+    return direct;
   };
-  if (typeof hintIdx === 'number') {
-    for (const c of [hintIdx, hintIdx - 1, hintIdx + 1]) {
-      if (kids[c] === directChild) return hit(c);
+  if (hintIdx != null) {
+    for (let d = -1; d <= 1; d += 1) {
+      if (kids[hintIdx + d] === direct) return hit(hintIdx + d);
     }
   }
-  for (const dir of [1, -1] as const) {
-    const nextSib = (e: Element) =>
-      dir === 1 ? e.previousElementSibling : e.nextElementSibling;
-    let sib = nextSib(directChild);
-    for (let step = 1; step <= 8 && sib; step += 1) {
-      const idx: number | undefined = (sib as EditorDomElement).__edBlockIdx;
-      const t: number = typeof idx === 'number' ? idx + dir * step : -1;
-      if (kids[t] === directChild) return hit(t);
-      sib = nextSib(sib);
-    }
-  }
-  // Bidirectional scan from both ends so end-of-10k-block lookups hit in O(1)
-  for (let lo = 0, hi = kids.length - 1; lo <= hi; lo += 1, hi -= 1) {
-    if (kids[lo] === directChild) return hit(lo);
-    if (kids[hi] === directChild) return hit(hi);
-  }
-  return null;
+  const prevIdx = (direct.previousElementSibling as EditorDomElement | null)
+    ?.__edBlockIdx;
+  if (prevIdx != null && kids[prevIdx + 1] === direct) return hit(prevIdx + 1);
+  const idx = Array.prototype.indexOf.call(kids, direct);
+  return idx >= 0 ? hit(idx) : null;
 }
 
 export const isInlineTypeName = (
@@ -199,16 +179,16 @@ export function isInsideNestedEditorRoot(
   target: EventTarget | null
 ): HTMLElement | null {
   for (
-    let cur: Node | null = isNode(target) ? target : null;
-    cur && cur !== editable;
-    cur = cur.parentNode
+    let c: Node | null = isNode(target) ? target : null;
+    c && c !== editable;
+    c = c.parentNode
   ) {
     if (
-      cur.nodeType === 1 &&
-      (hasAttr(cur as Element, 'data-editor-root') ||
-        getAttr(cur as Element, 'data-editor') === 'true')
+      c.nodeType === 1 &&
+      (hasAttr(c as Element, 'data-editor-root') ||
+        getAttr(c as Element, 'data-editor') === 'true')
     ) {
-      return cur as HTMLElement;
+      return c as HTMLElement;
     }
   }
   return null;
@@ -217,8 +197,15 @@ export function isInsideNestedEditorRoot(
 export function isInteractiveExternalTarget(
   target: EventTarget | null
 ): boolean {
-  let cur: Node | null = target instanceof Node ? target : null;
-  while (cur) {
+  for (
+    let cur: Node | null = target instanceof Node ? target : null;
+    cur;
+    cur =
+      cur.parentNode ??
+      (typeof ShadowRoot !== 'undefined' && cur instanceof ShadowRoot
+        ? cur.host
+        : null)
+  ) {
     if (cur.nodeType === 1) {
       const el = cur as HTMLElement;
       const tag = el.tagName;
@@ -238,11 +225,6 @@ export function isInteractiveExternalTarget(
         return true;
       }
     }
-    cur =
-      cur.parentNode ??
-      (typeof ShadowRoot !== 'undefined' && cur instanceof ShadowRoot
-        ? cur.host
-        : null);
   }
   return false;
 }

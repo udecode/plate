@@ -7,19 +7,15 @@ export { isComposingKeyEvent } from './composing-key';
 /** Tag forbidding adjacent text-leaf merges into/out of an actively composing node (GAP-02). */
 export const DEFER_COMPOSITION_MERGE_TAG = 'defer-composition-merge';
 
-/** Explicit IME lifecycle phase ensuring composition, node-IME, and rejected states never overlap. */
-type ImePhase = 'idle' | 'node' | 'rejected' | 'text';
-
 /** Active IME composition lease state tracked across beforeinput and composition events. */
 export interface CompositionLeaseState {
   active: boolean;
   blockIndex: number;
   parentPath: Path | null;
-  phase: ImePhase;
+  phase: 'idle' | 'node' | 'rejected' | 'text';
   startPoint: Point | null;
 }
 
-/** Creates an idle composition lease. */
 export const createCompositionLease = (): CompositionLeaseState => ({
   active: false,
   blockIndex: -1,
@@ -28,7 +24,6 @@ export const createCompositionLease = (): CompositionLeaseState => ({
   startPoint: null,
 });
 
-/** Updates the active composition pin on `slotView`. */
 export const syncCompositionPin = (
   slotView: MountedBlockSlotView,
   target = -1
@@ -37,7 +32,6 @@ export const syncCompositionPin = (
   if (target >= 0) slotView.pinBlock?.(target, 'composition');
 };
 
-/** Transitions `lease` between idle and active text/node composition and syncs its block pin. */
 export function setCompositionLease(
   lease: CompositionLeaseState,
   slotView: MountedBlockSlotView,
@@ -54,7 +48,6 @@ export function setCompositionLease(
   syncCompositionPin(slotView, lease.blockIndex);
 }
 
-/** Maps active composition points and parent path across a committed step batch (keeping the block pinned even if only its text leaf is deleted). */
 export function mapCompositionCommit(
   lease: CompositionLeaseState,
   pending: TextSelection | null,
@@ -63,7 +56,7 @@ export function mapCompositionCommit(
   range: (a: Point, f?: Point) => TextSelection
 ): TextSelection | null {
   if (!lease.active || !lease.parentPath) return pending;
-  let nextPending = pending;
+  let next = pending;
   for (const step of commit.steps) {
     const mapped = lease.startPoint && mapPoint(lease.startPoint, step, root);
     lease.startPoint = mapped;
@@ -71,10 +64,10 @@ export function mapCompositionCommit(
       ? mapped.path.slice(0, -1)
       : lease.parentPath && mapPath(lease.parentPath, step, root);
     lease.blockIndex = lease.parentPath?.[0] ?? -1;
-    if (nextPending) {
-      const a = mapPoint(nextPending.anchor, step, root);
-      nextPending = a && mapped ? range(a, mapped) : null;
+    if (next) {
+      const a = mapPoint(next.anchor, step, root);
+      next = a && mapped ? range(a, mapped) : null;
     }
   }
-  return nextPending;
+  return next;
 }

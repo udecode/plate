@@ -23,59 +23,59 @@ import type {
 
 /** The editor owns the selection and transaction even when a plugin owns the transfer. */
 export interface TransferMount {
-  readonly editable: HTMLElement;
-  readonly editor: Editor;
-  readonly slotView: MountedBlockSlotView;
-  readonly foreignSurfaces: ForeignSurfaceRegistry;
-  readonly root: string | undefined;
-  readonly inEditable: (node: Node) => boolean;
-  readonly getActiveSelection: () => TextSelection | null;
-  readonly isDestroyed: () => boolean;
-  readonly isReadOnly: () => boolean;
-  readonly runInputRules: (
-    caretAfter: Point,
-    trigger?: 'beforeInsert' | 'break' | 'insert' | 'paste',
-    overrideText?: string
-  ) => boolean;
+  readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
+  readonly compLease: { readonly active: boolean };
   readonly deleteSelectionInTx: (
     tx: Transaction,
     sel: TextSelection,
     mode?: 'delete' | 'replace'
   ) => Point;
-  readonly syncSelectionToDOM: (
-    track?: DOMSyncTrack,
-    forceResetRanges?: boolean,
-    overrideSel?: TextSelection | null
-  ) => void;
-  readonly readNode: (path: Path) => Descendant | null;
-  readonly commitCollapsedSelection: (tx: Transaction, pt: Point) => void;
-  readonly isSchemaInline: (type: string) => boolean;
-  readonly isForeign: (target: EventTarget | null) => boolean;
+  edit: (sel: TextSelection, text: string, origin: string) => boolean;
+  readonly editable: HTMLElement;
+  readonly editor: Editor;
+  readonly foreignSurfaces: ForeignSurfaceRegistry;
+  readonly getActiveSelection: () => TextSelection | null;
+  readonly getSelectionClaims: () => ViewSelectionClaims | null;
+  readonly inEditable: (node: Node) => boolean;
   readonly isCollapsedSelection: typeof isCollapsedSelection;
+  readonly isDestroyed: () => boolean;
+  readonly isForeign: (target: EventTarget | null) => boolean;
+  readonly isReadOnly: () => boolean;
+  readonly isSchemaInline: (type: string) => boolean;
+  readonly onSelectionChange: (rawEvent?: Event) => void;
   readonly options: MountOptions & {
     readonly dragSession?: {
       readonly handleDragStart: (event: DragEvent) => void;
       readonly resetDrag: () => void;
     };
   };
-  readonly compLease: { readonly active: boolean };
-  readonly getSelectionClaims: () => ViewSelectionClaims | null;
-  readonly onSelectionChange: (rawEvent?: Event) => void;
+  range: (a: Point, b?: Point) => TextSelection;
+  readonly readNode: (path: Path) => Descendant | null;
+  readonly root: string | undefined;
+  readonly runInputRules: (
+    caretAfter: Point,
+    trigger?: 'beforeInsert' | 'break' | 'insert' | 'paste',
+    overrideText?: string
+  ) => boolean;
   readonly setCachedDomSel: (
     aNode: Node | null,
     aOff: number,
     fNode: Node | null,
     fOff: number
   ) => void;
+  readonly slotView: MountedBlockSlotView;
+  readonly syncSelectionToDOM: (
+    track?: DOMSyncTrack,
+    forceResetRanges?: boolean,
+    overrideSel?: TextSelection | null
+  ) => void;
   readonly takePlainPasteShortcut: () => boolean;
-  edit: (sel: TextSelection, text: string, origin: string) => boolean;
-  range: (a: Point, b?: Point) => TextSelection;
 }
 
 export interface Transfer {
-  readonly listeners: readonly Listener[];
   destroy(): void;
   isPointerPressed(): boolean;
+  readonly listeners: readonly Listener[];
   onBeforePaste?(): void;
   onSessionSwapped(): void;
 }
