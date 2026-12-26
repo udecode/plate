@@ -1790,6 +1790,9 @@ class CoreEditor
   isDestroyed() {
     return (this._f & (F_DYING | F_DEAD)) !== 0 || this._s.destroyed;
   }
+  isDead() {
+    return isDead(this);
+  }
   isDryRun() {
     return this._dd > 0;
   }

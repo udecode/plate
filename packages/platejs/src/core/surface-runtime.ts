@@ -26,6 +26,7 @@ export interface EditorSurfaceRuntime {
     readonly merge?: boolean;
     readonly save?: boolean;
   }>;
+  readonly isDead?: () => boolean;
   readonly isDestroyed: () => boolean;
   readonly isFocused: () => boolean;
   readonly isProjected: () => boolean;

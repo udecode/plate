@@ -12,6 +12,7 @@ import {
   type CompiledSchema,
   type CompiledSchemaIdentity,
   computeSchemaFingerprint,
+  contentExpression,
   EditorSchemaValidationError,
   findElement,
   fnv1a64SchemaHex,
@@ -52,12 +53,23 @@ const probeDsl = (v: unknown): SchemaDslHook | undefined => {
   return undefined;
 };
 
+const pVal = (r: Record<string, unknown>) =>
+  r.placement === 'element' || r.placement === 'text'
+    ? (U.asObject(r.value) ?? r)
+    : r;
+
+const exprRule = (raw: unknown): ParsedContentRule | null => {
+  const e = U.isString(raw)
+    ? raw
+    : U.isObj(raw) && !U.asArr(raw.prefix).length
+      ? contentExpression(U.asObject(raw.allowed) ?? raw)
+      : undefined;
+  return e === undefined ? null : parseContentExpression(e);
+};
+
 function checkVal(raw: unknown, v: unknown): boolean {
   if (!U.isObj(raw)) return true;
-  const d =
-    raw.placement === 'element' || raw.placement === 'text'
-      ? (U.asObject(raw.value) ?? raw)
-      : raw;
+  const d = pVal(raw);
   const o = U.asObject(d.opts) ?? d;
   if (v === undefined) return !(o.required === true || d.required === true);
   const k = d.kind;
@@ -203,8 +215,9 @@ export function compileBorderSchema(
     );
   };
 
+  const rootRule = exprRule(explicit?.root);
   const allows = (p: string, c: string): boolean => {
-    if (p === 'root') return !struct.has(c);
+    if (p === 'root') return rootRule ? matchR(rootRule, c) : !struct.has(c);
     const d = map.get(p);
     if (!d) return true;
     if (d.void === true || d.excludedChildren?.includes(c)) return false;
@@ -295,12 +308,15 @@ export function compileBorderSchema(
   };
 
   const hasPV = props.size > 0;
-  const valProps = (n: ElementNode, rep?: (p: string) => void): boolean => {
+  const valProps = (
+    n: ElementNode,
+    rep?: (p: string, kind?: string) => void
+  ): boolean => {
     const pm = props.get(n.type);
     if (!pm) return true;
     for (const [k, d] of entries(pm)) {
       if (!checkVal(d, getOwn(n, k))) {
-        rep?.(k);
+        rep?.(k, U.isObj(d) ? U.asString(pVal(d).kind) : undefined);
         return false;
       }
     }
@@ -363,12 +379,11 @@ export function compileBorderSchema(
           schemaError(`Root cannot contain "${type}".`);
         }
         if (hasPV) {
-          let bad: string | undefined;
-          if (!valProps(n, (p) => (bad = p))) {
+          valProps(n, (p, k) =>
             schemaError(
-              `Editor element property "${bad}" fails custom property validation.`
-            );
-          }
+              `Editor element property "${p}" fails custom property validation.${k ? ` Expected ${k}.` : ''}`
+            )
+          );
         }
         const pre = d?.contentPrefix ?? [];
         const r = rules.get(type);

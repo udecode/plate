@@ -1774,11 +1774,17 @@ export const nodesRemove = (
 /** Splits matching nodes at the target location or current selection in a transaction. */
 export const nodesSplit = (
   tx: Tx,
-  opts?: AnyAtRoot & {
+  opts?: {
     readonly always?: boolean;
+    readonly at?:
+      | Path
+      | Pt
+      | Sel
+      | { readonly anchor: Pt; readonly focus: Pt; readonly root?: string };
     readonly match?: (node: any, path: Path) => boolean;
     readonly position?: number;
     readonly props?: RO<Rec>;
+    readonly root?: string;
   }
 ) => {
   const [d, s] = [getTxDraft(tx), getTxScope(tx)];

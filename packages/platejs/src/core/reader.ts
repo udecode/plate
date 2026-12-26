@@ -41,6 +41,9 @@ export interface ReaderCacheEntry {
   snapshot?: EditorState;
 }
 
+const dead = (s: EditorSurfaceRuntime) =>
+  s.isDead ? s.isDead() : s.isDestroyed();
+
 export function readSurfaceField<F = unknown>(
   surface: EditorSurfaceRuntime,
   session: InternalSession | null | undefined,
@@ -54,7 +57,7 @@ export function readSurfaceField<F = unknown>(
     };
   }
 ): F {
-  if (surface.isDestroyed()) return field.initial();
+  if (dead(surface)) return field.initial();
   const key = persistedFieldKey(field);
   if (key) {
     return readPersistedStateField(
@@ -75,7 +78,7 @@ export const readSurfaceChunks = (
 ): ChunkedList<Descendant> | null => {
   const tr = root ?? surface.rootName();
   const s =
-    surface.isDestroyed() ||
+    dead(surface) ||
     surface.isProjected() ||
     (tr !== undefined && tr !== 'main')
       ? null
@@ -94,7 +97,7 @@ export function resolveReaderEntry(
   getSelection?: () => Selection | null,
   findNodeEntry?: ReadState['findNodeEntry']
 ): ReaderCacheEntry {
-  const destroyed = surface.isDestroyed();
+  const destroyed = dead(surface);
   const isProjected = !destroyed && surface.isProjected();
   const ls = destroyed ? null : session;
   const readOnly = surface.isReadOnly();

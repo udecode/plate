@@ -33,6 +33,8 @@ import { nodesEntries, selectionGet, valueGet } from './nodes';
 export { historyRegister, runHistoryMeta } from '../history-effects';
 
 type Ed = Editor;
+const dead = (rt: EditorSurfaceRuntime | null | undefined) =>
+  Boolean(rt && (rt.isDead ? rt.isDead() : rt.isDestroyed()));
 type R = Reader;
 type Tx = Transaction;
 type Rec = Record<string, unknown>;
@@ -67,7 +69,7 @@ export function canUpdate<X>(
   const rt = getSurfaceRuntime(ed);
   const t = EDITOR_INTERNALS.has(ed as Ed) ? (ed as Ed) : rt?.getEditor();
   const c = t ? EDITOR_INTERNALS.get(t) : undefined;
-  if (!t || !c || rt?.isDestroyed()) {
+  if (!t || !c || dead(rt)) {
     throw new Error('Cannot read a destroyed editor');
   }
   return c.runReadTransaction(t, fn) as [X] extends [void]
@@ -101,7 +103,7 @@ export function updateResult<X = void>(
   const rt = getSurfaceRuntime(e);
   if (!rt || rt.isWriteBlocked()) {
     return {
-      reason: !rt || rt.isDestroyed() ? 'destroyed' : 'read-only',
+      reason: !rt || dead(rt) ? 'destroyed' : 'read-only',
       status: 'refused',
     };
   }
@@ -247,7 +249,7 @@ export function uniqueHolder(
   const ed = r as Ed;
   const rt = getSurfaceRuntime(ed);
   const lookup = TP.getSurfaceNodeLookup(ed);
-  if (!rt || !lookup || rt.isDestroyed()) return null;
+  if (!rt || !lookup || dead(rt)) return null;
   const s = rt.getSession();
   for (const rn of rootsFor(rt.getProjectedRead().roots)) {
     const root = rn ?? 'main';
