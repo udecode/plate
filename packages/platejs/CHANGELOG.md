@@ -1,5 +1,27 @@
 # platejs
 
+## 54.0.0-beta.181
+
+### Patch Changes
+
+- [`84edcc8`](https://github.com/udecode/plate/commit/84edcc848e1cd3cf32770dfc1fa2dba40c299239) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Sanitize page `orientation` in print HTML/CSS compilation, guard Typst preset lookups with `Object.hasOwn`, and honor `continuous` section breaks and `[data-editor-page-section]` page-number resets in print CSS
+  - Fix `linkHeaderToPrevious` / `linkFooterToPrevious` inheritance and unlinked suppression across `projectPageSections`, `resolvePageHeaderFooterRoots`, and DOCX export, export all 11 paper presets and header/footer margins to OOXML twips, and preserve leading, mid-paragraph, and trailing `<w:br w:type="page"/>` breaks on DOCX import
+  - Default `pageFlowWidowControl` to `true`, preserve `originTextOffset` and `b.flow` hints in `resolveFlowSource`, default omitted commit `step.root` to `'main'`, compare full page/section/column fields in pagination snapshot equality, and keep `paginationSetPage` undoable and `readOnly`-safe
+  - Fix pinned-header oversized `cantSplit` table row overflow, continuation-page table footnote leakage, `Δp != 0` checkpoint `cellSplits` and `sectionPageIndex` shifts, `keepWithNext` before explicit breaks, and multi-column footnote definition suppression; switch footnote checkpoints to O(1) prefix counts, add scalar `syntheticLineHeight` uniform line grids, unbiased height calibration, bounded `stopAfterBlockIndex`, lazy O(1) introspector, and zero-copy dense `BlockPlacer`
+
+- [`3d067ee`](https://github.com/udecode/plate/commit/3d067eefa159e9564c1a2261169eb24574e29eb5) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `platejs` root runtime `dependencies` (inline WebCrypto `nanoid`; move `fractional-indexing`, `parse5`, `perfect-freehand`, and `unified` to optional `peerDependencies`)
+  - Split local oplog, Eg-walker, and mesh helpers out of `platejs/sync` into `platejs/sync/local`, and move E2EE runtime helpers to `platejs/e2ee-vault`
+  - Decouple `platejs/ai` from `perfect-freehand` via `INK_AGENT_PORT`, harden base64url/UTF-8 E2EE validation, and expose headless `decide`, `disconnect`, `recover`, and `restart` on `SyncPlugin`
+
+- [`3b73e7a`](https://github.com/udecode/plate/commit/3b73e7a2373aa8f3b82be4b2feaad11618b115bb) by [@zbeyens](https://github.com/zbeyens) –
+  - Curate `platejs` exports into 48 stable subpaths and 38 `platejs/labs/*` subpaths while keeping `platejs/database`, `platejs/lock`, and `platejs/diff` stable
+  - Fold 18 thin feature subpaths into `platejs`, `platejs/react`, `platejs/markdown`, and `platejs/authored`
+  - Update `platejs` package metadata and README for the curated v54 entrypoints
+
 ## 54.0.0-beta.180
 
 ### Patch Changes
