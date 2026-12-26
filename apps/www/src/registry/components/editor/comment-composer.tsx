@@ -61,7 +61,12 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 
 import { Editor, EditorContainer } from './editor';
-import { getUserInitials, useUser, useUserDirectory } from './user-directory';
+import {
+  getAuthorAvatarStyle,
+  getUserInitials,
+  useUser,
+  useUserDirectory,
+} from './user-directory';
 
 function CommentLinkElement(props: EditorElementProps<typeof LinkPlugin>) {
   const href = getLinkHref(props.element.url);
@@ -854,7 +859,13 @@ export function CommentInput({
                   alt={currentUser?.name}
                   src={currentUser?.avatarUrl}
                 />
-                <AvatarFallback className="text-xs font-medium">
+                <AvatarFallback
+                  className="text-xs font-medium"
+                  style={getAuthorAvatarStyle(
+                    hostEditor.userId,
+                    hostEditor.userId
+                  )}
+                >
                   {variant === 'inline'
                     ? getUserInitials(currentUser?.name).slice(0, 1)
                     : getUserInitials(currentUser?.name)}
@@ -996,7 +1007,13 @@ export function CommentInput({
                                 alt={user.name}
                                 src={user.avatarUrl}
                               />
-                              <AvatarFallback className="text-xs font-medium">
+                              <AvatarFallback
+                                className="text-xs font-medium"
+                                style={getAuthorAvatarStyle(
+                                  user.id,
+                                  hostEditor.userId
+                                )}
+                              >
                                 {getUserInitials(user.name).slice(0, 1)}
                               </AvatarFallback>
                             </Avatar>

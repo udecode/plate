@@ -1,5 +1,6 @@
 'use client';
 
+import { suggestionColorOf } from 'platejs/authored';
 import * as React from 'react';
 
 export type UserProfile = Readonly<{
@@ -97,3 +98,23 @@ export const useUser = (
 ): UserProfile | undefined =>
   useUserDirectory().getUser(id) ??
   (id && Object.hasOwn(AI_AUTHORS, id) ? AI_AUTHORS[id] : undefined);
+
+/** Per-author avatar tint and ink from the shared `--editor-suggestion-*` palette. */
+export function getAuthorAvatarStyle(
+  authorId: string | null | undefined,
+  currentUserId?: string
+): React.CSSProperties | undefined {
+  if (!authorId) return undefined;
+  const slot =
+    authorId === 'ai'
+      ? 6
+      : authorId.startsWith('agent:')
+        ? 0
+        : suggestionColorOf(authorId, { userId: currentUserId });
+  const token = `var(--editor-suggestion-${slot + 1}, var(--foreground))`;
+
+  return {
+    backgroundColor: `color-mix(in oklab, ${token} 18%, transparent)`,
+    color: token,
+  };
+}

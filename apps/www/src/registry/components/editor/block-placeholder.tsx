@@ -13,7 +13,7 @@ export const BlockPlaceholderKit = [
   BlockPlaceholderPlugin.configure({
     initialState: {
       className:
-        'relative before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
+        'relative before:pointer-events-none before:absolute before:text-muted-foreground before:content-[attr(placeholder)] print:before:hidden',
       placeholder: ({
         editor,
         node,

@@ -20,7 +20,6 @@ import {
   authoredGroupDetails,
   authoredGroupMembers,
   authoredGroupOf,
-  suggestionColorOf,
 } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
@@ -47,6 +46,7 @@ import {
 } from '@/registry/components/editor/discussion-store';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
+  getAuthorAvatarStyle,
   getUserInitials,
   isAIAuthorId,
   useUser,
@@ -409,13 +409,7 @@ export function SuggestionDiscussionCard({
     relatedDenied: syncDecideDenied && !canRejectRelated,
   });
 
-  const avatarColorSlot =
-    group.authorId === 'ai'
-      ? 6
-      : group.authorId.startsWith('agent:')
-        ? 0
-        : suggestionColorOf(group.authorId, { userId: editor.userId });
-  const avatarColorToken = `var(--editor-suggestion-${avatarColorSlot + 1})`;
+  const avatarStyle = getAuthorAvatarStyle(group.authorId, editor.userId);
 
   return (
     <article className="relative" data-suggestion-review={group.id}>
@@ -435,10 +429,7 @@ export function SuggestionDiscussionCard({
               <AvatarImage alt={user?.name} src={user?.avatarUrl} />
               <AvatarFallback
                 className="text-xs font-medium"
-                style={{
-                  backgroundColor: `color-mix(in oklab, ${avatarColorToken} 18%, transparent)`,
-                  color: avatarColorToken,
-                }}
+                style={avatarStyle}
               >
                 {getUserInitials(user?.name).slice(0, 1)}
               </AvatarFallback>
