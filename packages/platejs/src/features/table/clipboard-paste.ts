@@ -43,12 +43,12 @@ import {
   prepareTablePaste,
 } from './paste-plan.internal';
 import { isTableGridLocked } from './presentation.internal';
-import { findTableAndCellInEditor } from './queries-cell';
 import { readTableSelectionInfo } from './queries-selection';
 import {
   buildRowsFromSlots,
   createEmptyCell,
   inferTableRowAndCellTypes,
+  isCellElement,
   MAX_TABLE_GRID_CELLS,
   readPositiveTableWidths,
   replaceTableRowsInTx,
@@ -658,21 +658,6 @@ export function aroundTableDelete({
   const activeSel = input?.at ?? activeTx?.selection() ?? undefined;
   const view = deleteCellSelection(editor, activeSel);
   if (!view && activeTx && command === 'delete' && input?.at === undefined) {
-    if (activeSel?.kind === 'text' && rangeIsCollapsed(activeSel)) {
-      const root = selectionRoot(activeSel) ?? undefined;
-      const found = findTableAndCellInEditor(
-        editor,
-        activeSel.anchor.path,
-        root
-      );
-      if (found) {
-        const edge =
-          input?.direction === 'forward'
-            ? pointsEnd(activeTx, found.cellPath, root)
-            : pointsStart(activeTx, found.cellPath, root);
-        if (edge && pointEquals(edge, activeSel.anchor)) return true;
-      }
-    }
     return (
       deleteBesideTable(editor, activeTx, input?.direction === 'forward') ??
       next()
@@ -694,4 +679,37 @@ export function aroundTableDelete({
     );
     return true;
   });
+}
+
+export function guardTableCellEdgeDelete({
+  activeTx,
+  input,
+  next,
+}: {
+  readonly activeTx: Transaction;
+  readonly input?: {
+    readonly at?: Selection & { readonly kind?: string };
+    readonly direction?: string;
+    readonly reverse?: boolean;
+  };
+  readonly next: () => unknown;
+}) {
+  if (input?.at !== undefined) return next();
+  const sel = activeTx.selection();
+  if (sel?.kind !== 'text' || !rangeIsCollapsed(sel)) return next();
+  const root = selectionRoot(sel) ?? undefined;
+  const doc = activeTx.getValue();
+  for (let depth = sel.anchor.path.length; depth >= 3; depth -= 1) {
+    const cellPath = sel.anchor.path.slice(0, depth);
+    if (!isCellElement(getNodeAtDoc(doc, cellPath, root))) continue;
+    const tableNode = getNodeAtDoc(doc, cellPath.slice(0, depth - 2), root);
+    if (!isElementNode(tableNode) || tableNode.type !== 'table') return next();
+    const edge =
+      input?.direction === 'forward' || input?.reverse === false
+        ? pointsEnd(activeTx, cellPath, root)
+        : pointsStart(activeTx, cellPath, root);
+    if (edge && pointEquals(edge, sel.anchor)) return true;
+    return next();
+  }
+  return next();
 }

@@ -31,6 +31,7 @@ import {
   aroundTableInsertBreak,
   aroundTableInsertData,
   aroundTableReplaceSlice,
+  guardTableCellEdgeDelete,
 } from './clipboard-paste';
 import { tableInputSlots } from './input';
 import { readTableSelectionInfo } from './queries-selection';
@@ -199,6 +200,22 @@ export const TablePlugin =
             runTx: (fn) => fn(tx),
           })
         )
+      ),
+      override(
+        Delete,
+        ({ input, next, tx }) =>
+          Boolean(
+            guardTableCellEdgeDelete({
+              activeTx: tx,
+              input: input as {
+                readonly at?: Selection & { readonly kind?: string };
+                readonly direction?: string;
+                readonly reverse?: boolean;
+              },
+              next,
+            })
+          ),
+        { precedence: 'low' }
       ),
     ],
     key: 'table',
