@@ -1,5 +1,7 @@
 import type { SortedResult } from 'fumadocs-core/search';
 
+import { PRO_TEMPLATES } from '@/app/(app)/account/account-catalog';
+import { BLOCK_TAB_LABELS, BLOCKS } from '@/app/(app)/blocks/blocks-catalog';
 import {
   type DocsCategory,
   getLocalizedNavTitle,
@@ -19,6 +21,7 @@ import {
 import type { NavItemWithChildren, SidebarNavItem } from '@/types/nav';
 
 const WHITESPACE_REGEX = /\s+/;
+const TOKEN_SPLIT_REGEX = /[^a-z0-9\u4E00-\u9FFF]+/u;
 
 const REGISTRY_NAME_ALIASES: Record<string, string> = {
   'collaboration-example': 'collaboration-demo',
@@ -149,18 +152,111 @@ export function buildCommandDocGroups(
     });
 }
 
+export function matchesCommandFilter(
+  value: string,
+  searchValue: string,
+  keywords?: string[]
+): number {
+  const terms = searchValue
+    .trim()
+    .toLowerCase()
+    .split(WHITESPACE_REGEX)
+    .filter(Boolean);
+
+  if (terms.length === 0) return 1;
+
+  const valueLower = value.toLowerCase();
+  const haystack = keywords?.length
+    ? `${valueLower} ${keywords.join(' ').toLowerCase()}`
+    : valueLower;
+
+  if (!terms.every((term) => haystack.includes(term))) {
+    return 0;
+  }
+
+  if (terms.every((term) => valueLower.includes(term))) {
+    const tokens = valueLower.split(TOKEN_SPLIT_REGEX).filter(Boolean);
+    if (terms.every((term) => tokens.some((token) => token.startsWith(term)))) {
+      return 1;
+    }
+
+    return 0.75;
+  }
+
+  return 0.5;
+}
+
+export function buildCommandBlockItems(locale: 'cn' | 'en'): CommandDocItem[] {
+  const blockItems: CommandDocItem[] = BLOCKS.map((block) => ({
+    cue: BLOCK_TAB_LABELS[block.category][locale],
+    href: `/blocks/${block.slug}`,
+    key: `/blocks/${block.slug}:${block.title}`,
+    keywords: [
+      block.slug,
+      block.slug.replaceAll('-', ' '),
+      block.description,
+      block.tier,
+      block.proPack ?? '',
+      BLOCK_TAB_LABELS[block.category].en,
+      BLOCK_TAB_LABELS[block.category].cn,
+      'block',
+      'blocks',
+      'demo',
+      '区块',
+    ].filter(Boolean),
+    title: block.title,
+    value: `${block.title} (${block.slug})`,
+  }));
+
+  const templateItems: CommandDocItem[] = PRO_TEMPLATES.map((template) => ({
+    cue: BLOCK_TAB_LABELS.templates[locale],
+    href: '/blocks?tab=templates',
+    key: `/blocks?tab=templates:${template.name}`,
+    keywords: [
+      template.name,
+      template.description,
+      'pro',
+      'template',
+      'templates',
+      BLOCK_TAB_LABELS.templates.en,
+      BLOCK_TAB_LABELS.templates.cn,
+      'block',
+      'blocks',
+      '区块',
+    ].filter(Boolean),
+    title: template.title,
+    value: `${template.title} (template-${template.name})`,
+  }));
+
+  return [...blockItems, ...templateItems];
+}
+
 export function getCommandCopyInfo(
   href: string | undefined,
   isPlateDocsHref: (href: string) => boolean,
   registrySet: ReadonlySet<string>
 ) {
-  if (!href || !isPlateDocsHref(href) || registrySet.size === 0) {
+  if (!href || registrySet.size === 0) {
     return undefined;
   }
 
-  const slug = normalizeDocsHref(href.split('#')[0].split('?')[0])
-    .split('/')
-    .findLast(Boolean);
+  const cleanHref = href.split('#')[0].split('?')[0];
+
+  if (cleanHref.startsWith('/blocks/')) {
+    const slug = cleanHref.slice('/blocks/'.length).split('/')[0];
+    if (!slug || !registrySet.has(slug)) return undefined;
+
+    return {
+      copyLabel: getRegistryInstallCommand(slug),
+      copyPayload: getRegistryClipboardInstallCommand(slug),
+    };
+  }
+
+  if (!isPlateDocsHref(href)) {
+    return undefined;
+  }
+
+  const slug = normalizeDocsHref(cleanHref).split('/').findLast(Boolean);
 
   if (!slug) return undefined;
 

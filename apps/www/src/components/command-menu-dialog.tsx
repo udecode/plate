@@ -8,6 +8,7 @@ import type { Dialog as DialogPrimitive } from 'radix-ui';
 import * as React from 'react';
 
 import {
+  BlocksGroup,
   commandMenuI18n,
   CommandMenuFooter,
   type CommandMeta,
@@ -41,10 +42,12 @@ import { Spinner } from '@/components/ui/spinner';
 import { useLocale } from '@/hooks/useLocale';
 import { useAccountSession } from '@/lib/account-session';
 import {
+  buildCommandBlockItems,
   buildCommandDocGroups,
   getCommandCopyInfo,
   getCommandMenuSearchState,
   groupCommandSearchResults,
+  matchesCommandFilter,
 } from '@/lib/command-menu-search';
 import { getActiveDocMarkdown } from '@/lib/docs-active-markdown';
 import { isAbsoluteHref, normalizeDocsHref } from '@/lib/docs-nav-helpers';
@@ -175,6 +178,11 @@ export function CommandMenuDialog({
     [locale, sidebarNav]
   );
 
+  const blockItems = React.useMemo(
+    () => buildCommandBlockItems(locale),
+    [locale]
+  );
+
   const pageTitleByHref = React.useMemo(() => {
     const map = new Map<string, string>();
     for (const group of docGroups) {
@@ -221,6 +229,13 @@ export function CommandMenuDialog({
       }
     }
 
+    for (const item of blockItems) {
+      map.set(normalizeValueKey(item.value), {
+        actionLabel: content.goToPage,
+        ...getCommandCopyInfo(item.href, isPlateDocsHref, registrySet),
+      });
+    }
+
     for (const theme of THEME_ITEMS) {
       map.set(normalizeValueKey(content[theme.id]), {
         actionLabel: content.runCommand,
@@ -239,6 +254,7 @@ export function CommandMenuDialog({
 
     return map;
   }, [
+    blockItems,
     content,
     docGroups,
     docsSearch,
@@ -251,11 +267,7 @@ export function CommandMenuDialog({
 
   const commandFilter = React.useCallback(
     (value: string, searchValue: string, keywords?: string[]) =>
-      `${value} ${keywords?.join(' ') ?? ''}`
-        .toLowerCase()
-        .includes(searchValue.toLowerCase())
-        ? 1
-        : 0,
+      matchesCommandFilter(value, searchValue, keywords),
     []
   );
 
@@ -325,6 +337,11 @@ export function CommandMenuDialog({
             />
             <DocGroups
               groups={docGroups.filter((group) => !group.isApi)}
+              onNavigate={runNavigate}
+            />
+            <BlocksGroup
+              items={blockItems}
+              locale={locale}
               onNavigate={runNavigate}
             />
             <ThemeGroup

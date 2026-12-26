@@ -266,8 +266,9 @@ function solveWithLazyLineProbing(params: {
       overscanY
     : Number.POSITIVE_INFINITY;
 
+  const effectiveMaxRounds = windowProbing ? Math.max(maxRounds, 8) : maxRounds;
   const attempted = new Set<number>();
-  for (let round = 0; round < maxRounds; round += 1) {
+  for (let round = 0; round < effectiveMaxRounds; round += 1) {
     const toProbe: number[] = [];
     const placements = state.solverResult?.placements ?? [];
     for (let i = 0; i < items.length; i += 1) {

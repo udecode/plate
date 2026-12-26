@@ -9,6 +9,7 @@ import {
   CornerDownLeft,
   FileText,
   Laptop,
+  LayoutGrid,
   Moon,
   SunMedium,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import { CommandGroup, CommandItem } from '@/components/ui/command';
 import { getAccountNavLabel } from '@/lib/account-session';
 import type {
   CommandDocGroup,
+  CommandDocItem,
   groupCommandSearchResults,
 } from '@/lib/command-menu-search';
 import { getLocalizedNavTitle } from '@/lib/docs-nav-helpers';
@@ -64,6 +66,7 @@ export const THEME_ITEMS = [
 export const commandMenuI18n = {
   cn: {
     apiReference: 'API 参考',
+    blocks: '区块与演示',
     close: '关闭',
     copyCurrentPage: '复制当前页为 Markdown',
     currentPage: '当前页面',
@@ -84,6 +87,7 @@ export const commandMenuI18n = {
   },
   en: {
     apiReference: 'API Reference',
+    blocks: 'Blocks & Demos',
     close: 'Close',
     copyCurrentPage: 'Copy current page as Markdown',
     currentPage: 'Current Page',
@@ -234,6 +238,39 @@ export function DocGroups({
       ))}
     </CommandGroup>
   ));
+}
+
+export function BlocksGroup({
+  items,
+  locale,
+  onNavigate,
+}: {
+  items: CommandDocItem[];
+  locale: CommandMenuLocale;
+  onNavigate: (href: string) => void;
+}) {
+  return (
+    <CommandGroup
+      heading={commandMenuI18n[locale].blocks}
+      className={GROUP_CLASSNAME}
+    >
+      {items.map((item) => (
+        <CommandItem
+          key={item.key}
+          className={ITEM_CLASSNAME}
+          keywords={item.keywords}
+          value={item.value}
+          onSelect={() => onNavigate(item.href)}
+        >
+          <LayoutGrid className="mx-px size-3.5!" />
+          <span className="truncate">{item.title}</span>
+          {item.cue ? (
+            <span className={ITEM_CUE_CLASSNAME}>{item.cue}</span>
+          ) : null}
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  );
 }
 
 export function ThemeGroup({
