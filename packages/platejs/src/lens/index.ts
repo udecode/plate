@@ -603,6 +603,9 @@ function projectRecordsWithDef(
     const defaultAccess = definition.records.defaultAccess ?? 'deny';
     cur = filterRecords((col) => {
       const handle = setMap.get(col);
+      if (!handle && (col === 'shared-state' || col === 'v4.registers')) {
+        return (_id, val) => [true, val];
+      }
       if (!handle && defaultAccess === 'deny') return null;
       return (id, val) => {
         if (handle?.spec.where) {
@@ -636,6 +639,21 @@ function projectRecordsWithDef(
         return [true, val];
       };
     });
+  }
+  if (
+    definition.stateFields === 'deny' ||
+    Array.isArray(definition.stateFields)
+  ) {
+    const allowed = Array.isArray(definition.stateFields)
+      ? new Set(definition.stateFields)
+      : null;
+    cur = filterRecords((col) =>
+      col === 'shared-state' || col === 'v4.registers'
+        ? allowed
+          ? (id, val) => [allowed.has(id), val]
+          : null
+        : (_id, val) => [true, val]
+    );
   }
   return typeof definition.projectRecords === 'function'
     ? definition.projectRecords(cur)

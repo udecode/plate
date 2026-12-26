@@ -1,7 +1,11 @@
-import { hasSameLeafMarks } from './clone';
+import { cloneValue, hasSameLeafMarks, sameValue } from './clone';
 import type { Command } from './command';
 import type { Editor } from './editor-types';
-import { persistedFieldKey, readPersistedStateField } from './persistence';
+import {
+  IGNORED_HISTORY_STEPS,
+  persistedFieldKey,
+  readPersistedStateField,
+} from './persistence';
 import { BUILTIN_CMD_RUNNER } from './plugin-core';
 import { failErr, isFunction, isNumber } from './plugin-utils';
 import { countWork, HistoryReplayPort } from './ports';
@@ -47,6 +51,7 @@ export { getTxDraft };
 
 type TxStateField<T> = {
   readonly collab?: string;
+  readonly history?: 'ignore' | 'push';
   readonly initial: () => T;
   readonly key?: string;
   readonly persist?: {
@@ -208,13 +213,11 @@ class CoreTransaction implements Transaction {
   getField = <T>(field: TxStateField<T>): T => {
     const d = this[TX_DRAFT];
     const key = persistedFieldKey(field);
-    if (key) {
-      return readPersistedStateField(d.curValue, key, field, 'transaction');
-    }
+    if (key) return readPersistedStateField(d.curValue, key, field);
     return d.stagedFields?.has(field)
-      ? (d.stagedFields.get(field) as T)
+      ? cloneValue(d.stagedFields.get(field) as T)
       : d.params.stateFields?.has(field)
-        ? (d.params.stateFields.get(field) as T)
+        ? cloneValue(d.params.stateFields.get(field) as T)
         : field.initial();
   };
   getValue() {
@@ -321,22 +324,54 @@ class CoreTransaction implements Transaction {
     assertOpen(d);
     const key = persistedFieldKey(field);
     if (key) {
-      const encoded = isFunction(field.persist?.encode)
+      try {
+        const cur = readPersistedStateField(d.curValue, key, field);
+        if (sameValue(cur, value)) return;
+      } catch {
+        // Allow overwriting malformed or version-mismatched persisted entries.
+      }
+      const enc = isFunction(field.persist?.encode)
         ? field.persist.encode(value)
         : value;
+      const ver = field.persist?.version;
+      const before = d.recordedSteps.length;
       if (field.collab === 'shared') {
-        this.setRecord('shared-state', key, { value: encoded });
+        this.setRecord('shared-state', key, {
+          value: isNumber(ver) ? { value: enc, version: ver } : enc,
+        });
       } else {
         this.setMeta({
-          [key]: isNumber(field.persist?.version)
-            ? { value: encoded, version: field.persist.version }
-            : { value: encoded },
+          [key]: isNumber(ver) ? { value: enc, version: ver } : { value: enc },
         });
+      }
+      if (field.history === 'ignore' && d.recordedSteps.length > before) {
+        const s = d.recordedSteps.at(-1);
+        if (s) IGNORED_HISTORY_STEPS.add(s);
       }
       return;
     }
-    (d.stagedFields ??= new Map()).set(field, value);
-    if (field.key) this.emit({ key: `state:${field.key}` }, value);
+    const base = d.params.stateFields?.has(field)
+      ? d.params.stateFields.get(field)
+      : field.initial();
+    const prev = d.stagedFields?.has(field) ? d.stagedFields.get(field) : base;
+    if (sameValue(prev, value)) return;
+    const fxKey = field.key ? `state:${field.key}` : undefined;
+    if (sameValue(base, value)) {
+      d.stagedFields?.delete(field);
+      if (field.key) d.dirtyFieldKeys?.delete(field.key);
+      if (fxKey && d.emittedEffects) {
+        d.emittedEffects = d.emittedEffects.filter(
+          (e) => (e.type as { key?: unknown } | null)?.key !== fxKey
+        );
+      }
+      return;
+    }
+    const iso = cloneValue(value);
+    (d.stagedFields ??= new Map()).set(field, iso);
+    if (field.key) {
+      (d.dirtyFieldKeys ??= new Set()).add(field.key);
+      this.emit({ key: fxKey }, cloneValue(iso));
+    }
   }
   setLeafMarks(
     path: Path,

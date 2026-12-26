@@ -178,6 +178,7 @@ export interface TxDraft {
   curSel: Selection | null;
   curStoredMarks: TxOptions['beforeStoredMarks'];
   curValue: DocumentValue;
+  dirtyFieldKeys?: Set<string>;
   emittedEffects?: Array<{ readonly type: unknown; readonly value: unknown }>;
   hasInterceptors?: boolean;
   mergeFlag?: boolean;

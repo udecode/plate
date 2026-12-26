@@ -797,7 +797,8 @@ function commitSteps(
   bpTx?: Transaction,
   xTags?: Set<string>,
   replaced = false,
-  pureRep = false
+  pureRep = false,
+  dirtyFieldKeys?: readonly string[]
 ): Commit | null {
   const { _r: r } = e;
   const owned = () => isOwned(e, s) && e._s === s;
@@ -923,6 +924,7 @@ function commitSteps(
     },
     {
       afterValue: av,
+      dirtyFieldKeys,
       hasFieldUpdates: fldCh,
       replaced: valRep,
       session: s,
@@ -1295,7 +1297,8 @@ function execTx(
         bpTx,
         xTags,
         runner.valueReplaced,
-        pureRep
+        pureRep,
+        runner.dirtyFieldKeys ? [...runner.dirtyFieldKeys] : undefined
       );
     },
     () => {

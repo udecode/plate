@@ -31,6 +31,7 @@ export interface EditorSurfaceRuntime {
   readonly isFocused: () => boolean;
   readonly isProjected: () => boolean;
   readonly isReadOnly: () => boolean;
+  readonly isStateFieldAllowed?: (key: string | undefined) => boolean;
   readonly isViewing: () => boolean;
   readonly isWriteBlocked: () => boolean;
   readonly rootName: () => string | undefined;

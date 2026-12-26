@@ -11,67 +11,23 @@ export function definePluginCompartment<const TKey extends string>(
     input: TInput
   ) => PluginCompartmentValue<TKey, TInput>;
 }> {
-  if (!key) {
-    throw new Error('Editor plugin compartment key cannot be empty.');
-  }
+  if (!key) throw new Error('Editor plugin compartment key cannot be empty.');
   const cache = new WeakMap<object, PluginCompartmentValue<TKey, any>>();
-  const compartmentKey = `compartment:${key}` as const;
-
+  const cKey = `compartment:${key}` as const;
   return Object.freeze({
     key,
-    of<const TInput = Plugin>(
-      input: TInput
-    ): PluginCompartmentValue<TKey, TInput> {
-      if (typeof input === 'object' && input !== null) {
-        const cached = cache.get(input);
-        if (cached) return cached as PluginCompartmentValue<TKey, TInput>;
-      }
-      const descriptor = definePlugin({
-        key: compartmentKey,
+    of<const TInput = Plugin>(input: TInput) {
+      const obj = typeof input === 'object' && input !== null ? input : null;
+      const hit = obj && cache.get(obj);
+      if (hit) return hit as PluginCompartmentValue<TKey, TInput>;
+      const desc = definePlugin({
+        key: cKey,
         options: { input },
         build: ({ options }) =>
           options.input ? [options.input as Plugin] : [],
       }) as unknown as PluginCompartmentValue<TKey, TInput>;
-      if (typeof input === 'object' && input !== null) {
-        cache.set(input, descriptor);
-      }
-      return descriptor;
+      if (obj) cache.set(obj, desc);
+      return desc;
     },
   });
-}
-
-/** Priority tier for static and dynamic facet slot contributions. */
-export type FacetPrecedence = 'default' | 'fallback' | 'high' | 'low';
-
-/** Lightweight facet slot token supporting static values and compartment reconfiguration. */
-export interface FacetSlot<TIn, TOut = readonly TIn[]> {
-  readonly combine: (values: readonly TIn[]) => TOut;
-  readonly key: string;
-  readonly of: (
-    value: TIn,
-    prec?: FacetPrecedence
-  ) => Readonly<{
-    readonly facet: FacetSlot<TIn, TOut>;
-    readonly prec: FacetPrecedence;
-    readonly value: TIn;
-  }>;
-  readonly static: boolean;
-}
-
-/** Defines a typed static or dynamic facet slot for plugin configuration. */
-export function defineFacetSlot<TIn, TOut = readonly TIn[]>(spec: {
-  readonly combine?: (values: readonly TIn[]) => TOut;
-  readonly key: string;
-  readonly static?: boolean;
-}): FacetSlot<TIn, TOut> {
-  const combine =
-    spec.combine ?? ((values: readonly TIn[]) => values as unknown as TOut);
-  const slot: FacetSlot<TIn, TOut> = Object.freeze({
-    combine,
-    key: spec.key,
-    of: (value: TIn, prec: FacetPrecedence = 'default') =>
-      Object.freeze({ facet: slot, prec, value }),
-    static: spec.static ?? false,
-  });
-  return slot;
 }

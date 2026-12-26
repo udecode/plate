@@ -1,30 +1,20 @@
-type ExtraRec = { readonly [key: string]: unknown };
+type EffectSpec<TPayload> = {
+  readonly history?: any;
+  readonly invert?: (step: TPayload) => TPayload;
+  readonly key: string;
+  readonly [key: string]: unknown;
+};
 
 /** Typed token identifying a custom transaction effect and its history behavior. */
 export interface EditorEffectType<
   TPayload = any,
   _TResult = any,
-> extends ExtraRec {
+> extends EffectSpec<TPayload> {
   readonly __payload?: TPayload;
-  readonly history?: any;
-  readonly invert?: (step: TPayload) => TPayload;
-  readonly key: string;
   readonly name: string;
 }
 
-type EffectSpec<TPayload> = ExtraRec & {
-  readonly history?: any;
-  readonly invert?: (step: TPayload) => TPayload;
-  readonly key: string;
-};
-
 /** Creates a named or configured EditorEffectType token. */
-export function defineEffect<TPayload = any>(
-  name: string
-): EditorEffectType<TPayload>;
-export function defineEffect<TPayload = any>(
-  spec: EffectSpec<TPayload>
-): EditorEffectType<TPayload>;
 export function defineEffect<TPayload = any>(
   nameOrSpec: string | EffectSpec<TPayload>
 ): EditorEffectType<TPayload> {

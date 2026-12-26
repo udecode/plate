@@ -19,6 +19,10 @@ import {
 } from '../core/commit-pipeline';
 import type { Editor } from '../core/editor-types';
 import {
+  persistedFieldKey,
+  readPersistedStateField,
+} from '../core/persistence';
+import {
   isFunction,
   isPlainObj as isRec,
   isString,
@@ -39,6 +43,7 @@ import {
 } from '../core/scope-root';
 import { getRootOpt } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
+import { getSurfaceRuntime } from '../core/surface-runtime';
 import type { Range } from '../core/tree';
 import { isPointLike, isRangeLike } from '../core/tx-delete';
 import type { Transaction } from '../core/tx-types';
@@ -765,11 +770,21 @@ export function wrapProjectedTransaction(
     txEditor,
   };
 
+  const fieldOk = (k?: string) =>
+    !txEditor ||
+    getSurfaceRuntime(txEditor)?.isStateFieldAllowed?.(k) !== false;
   const overrides: OptRec = {
     children: (r?: string) => projKids(r),
     deleteText: (p: Path, off: number, len: number, r?: string) => {
       const pt = mapTextPt(p, off, r, len);
       rawTx.deleteText(pt.path, pt.offset, len, resRoot(r));
+    },
+    getField: <T>(f: { initial: () => T; key?: string }): T => {
+      if (!fieldOk(f.key)) return f.initial();
+      const key = persistedFieldKey(f);
+      return key
+        ? readPersistedStateField(getProjDoc(), key, f)
+        : rawTx.getField(f);
     },
     getValue: getProjDoc,
     insertNode: (p: Path, n: Descendant, r?: string) =>
@@ -923,6 +938,17 @@ export function wrapProjectedTransaction(
     },
     selection: () =>
       getCache().view.selection as ReturnType<Transaction['selection']>,
+    setField: <T>(f: { initial: () => T; key?: string }, value: T) => {
+      if (!fieldOk(f.key)) {
+        fail(
+          `State field "${f.key ?? ''}" write denied by lens.`,
+          f.key
+            ? `lens-state-field-denied:${f.key}`
+            : 'lens-state-fields-denied'
+        );
+      }
+      rawTx.setField(f, value);
+    },
     setLeafMarks: (p: Path, m: Readonly<OptRec>, r?: string) =>
       rawTx.setLeafMarks(mapArg0(p, r, true), m, resRoot(r)),
     setNodeProps: (p: Path, props: Readonly<OptRec>, r?: string) =>

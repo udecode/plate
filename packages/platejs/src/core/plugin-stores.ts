@@ -76,7 +76,6 @@ type DynamicPluginRecord = Record<string, any>;
 const VIEW_PLUGIN_STORES =
   /*#__PURE__*/
   new WeakMap<object, Map<string, StateStore<OptRec>>>();
-
 const STATIC_STORE_OWNERS =
   /*#__PURE__*/
   new WeakMap<object, Editor>();
@@ -93,10 +92,8 @@ const initObj = (raw: unknown, arg?: unknown): OptRec => {
   const v = isFunction(raw) ? raw(arg) : raw;
   return isObj(v) ? v : {};
 };
-
-const keyOf = (keyOrHandle: string | { readonly key: string }): string =>
-  isString(keyOrHandle) ? keyOrHandle : keyOrHandle.key;
-
+const keyOf = (p: string | { readonly key: string }) =>
+  isString(p) ? p : p.key;
 const rootOf = (editor: Editor): Editor => {
   const owner =
     EDITOR_INTERNALS.get(editor)?.parentEditor ??
@@ -104,7 +101,6 @@ const rootOf = (editor: Editor): Editor => {
     (editor as unknown as { '~state'?: { editor?: Editor } })['~state']?.editor;
   return owner && owner !== editor ? rootOf(owner) : editor;
 };
-
 const initialFor = (
   owner: Editor,
   key: string,
@@ -116,7 +112,6 @@ const initialFor = (
     ...initObj(opts?.[field], opts),
   };
 };
-
 const readStore = <T extends object>(
   bag: WeakMap<object, Map<string, StateStore<OptRec>>>,
   owner: Editor,
@@ -168,9 +163,7 @@ export function copyPluginStores(source: Editor, target: Editor): void {
 /** Resets all per-editor plugin stores to their initial values (e.g. after session swap). */
 export function resetPluginStores(editor: Editor): void {
   const owner = rootOf(editor);
-  const map = EDITOR_PLUGIN_STORES.get(owner);
-  if (!map) return;
-  for (const [key, store] of map) {
+  for (const [key, store] of EDITOR_PLUGIN_STORES.get(owner) ?? []) {
     store.set(initialFor(owner, key, 'initialState'));
   }
 }

@@ -129,11 +129,6 @@ export type EditorSnapshot<V = Value> = Readonly<{
   readonly version?: number;
 }>;
 
-/** Transaction instance or builder callback used to construct editor mutations. */
-export type EditorTransactionSpecBuilder<TEditor = Editor> =
-  | Transaction
-  | ((tx: Transaction, editor: TEditor) => void);
-
 /** Inferred top-level element list type for an editor plugin tuple. */
 export type EditorValueFromPlugins<
   _TPlugins extends readonly unknown[] = readonly unknown[],
@@ -523,24 +518,6 @@ export interface EditorStateField<T = unknown> {
     readonly encode: (value: T) => unknown;
     readonly version: number;
   };
-}
-
-/** Read-only query API for inspecting structured record collections in editor state. */
-export interface EditorStateRecordsApi {
-  readonly entries: (collection: any) => ReadonlyArray<readonly [string, any]>;
-  readonly get: (collection: any, id?: string) => any;
-  readonly list: (collection: any) => readonly any[];
-}
-
-/** Mutable API for creating, patching, and deleting records inside a transaction. */
-export interface EditorTransactionRecordsApi {
-  readonly delete: (collection: any, id: string) => void;
-  readonly drop: (collection: any, id: string) => void;
-  readonly entries: (collection: any) => ReadonlyArray<readonly [string, any]>;
-  readonly get: (collection: any, id?: string) => any;
-  readonly patch: (collection: any, id: string, patch?: any) => void;
-  readonly put: (collection: any, id: string, value?: any) => void;
-  readonly set: (collection: any, id: string, value?: any) => void;
 }
 
 /** Category of conflict detected when merging a document branch. */

@@ -226,7 +226,7 @@ Install `AuthoredPlugin` from `platejs/authored` to share History with review pr
 
 ### Controlled previews
 
-Register a local `defineStateField` with `history: "ignore"` in your plugin's `stateFields`, clear it on cancel, and clear it alongside the real document edit in one update on accept:
+Define a local `defineStateField` with `history: "ignore"`, clear it on cancel, and clear it alongside the real document edit in one update on accept:
 
 ```typescript
 import {

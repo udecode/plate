@@ -333,6 +333,7 @@ function normalizeLensOption(rawLens: unknown): NormalizedLens | undefined {
     readOnly: ro,
   };
   if (typeof r.capabilityId === 'symbol') out.capabilityId = r.capabilityId;
+  if (isObj(r.definition)) out.definition = r.definition;
   for (const k of LENS_OPT_FNS) if (isFn(r[k])) out[k] = r[k];
   return out as unknown as NormalizedLens;
 }
@@ -670,6 +671,19 @@ export function createView(
     ];
     return rv;
   };
+  const fieldRestr = lenses.some(
+    (l) =>
+      l.definition?.stateFields === 'deny' ||
+      Array.isArray(l.definition?.stateFields)
+  );
+  const isStateFieldAllowed = (key: string | undefined): boolean =>
+    lenses.every((l) => {
+      const sf = l.definition?.stateFields;
+      return (
+        sf !== 'deny' &&
+        (!Array.isArray(sf) || Boolean(key && sf.includes(key)))
+      );
+    });
   const sanitizeCommit = (commit: Commit | null): Commit | null => {
     const raw = commit && hasActiveProj() ? rawSess() : undefined;
     if (!commit || !raw) return commit;
@@ -684,6 +698,13 @@ export function createView(
       ...commit,
       after: viewToDocumentValue(a),
       before: viewToDocumentValue(b),
+      ...(fieldRestr && {
+        dirtyStateKeys: commit.dirtyStateKeys.filter(isStateFieldAllowed),
+        effects: commit.effects.filter((ef) => {
+          const k = isRec(ef.type) && isString(ef.type.key) ? ef.type.key : '';
+          return !k.startsWith('state:') || isStateFieldAllowed(k.slice(6));
+        }),
+      }),
       selectionAfter: a.selection,
       selectionBefore: b.selection,
       steps: EMPTY_STEPS,
@@ -963,6 +984,7 @@ export function createView(
     }),
     getViewScopeChain: () => scopeChain,
     isDestroyed: isDead,
+    ...(lenses.length ? { isStateFieldAllowed } : {}),
     isDryRun: () => Boolean(rootCtl?.isDryRun()),
     isFocused: () => {
       if (isDead()) return false;

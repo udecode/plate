@@ -8,6 +8,7 @@ import {
 import { pathEquals, pathStartsWith } from '../core/clone';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import type { Editor } from '../core/editor-types';
+import { IGNORED_HISTORY_STEPS } from '../core/persistence';
 import {
   AuthoredPolicyPort,
   type CapabilitySlot,
@@ -367,7 +368,12 @@ function linearHistory(
             | Record<string, { readonly history?: string }>
             | undefined;
           const steps = commit.steps.filter((s) => {
-            if (s.kind === 'setSelection') return false;
+            if (
+              s.kind === 'setSelection' ||
+              (meta.save !== true && IGNORED_HISTORY_STEPS.has(s))
+            ) {
+              return false;
+            }
             if (s.kind !== 'recordOp') return true;
             if (
               s.collection === 'ink-rounds' ||

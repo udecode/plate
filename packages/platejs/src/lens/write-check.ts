@@ -701,24 +701,16 @@ function checkRecordStep(
     : null;
 }
 
-function checkStateFieldsStep(
+function checkStateFieldKeys(
   definition: LensDefinition<any>,
-  step: Extract<Step, { readonly kind: 'setMeta' }>,
+  keys: readonly string[],
   lensName: string
 ): CommitAdmission | null {
-  if (!definition.stateFields || definition.stateFields === 'allow') {
-    return null;
-  }
-  if (!Array.isArray(definition.stateFields)) {
-    return deny('lens-state-fields-denied', lensName);
-  }
-  const allowed = new Set(definition.stateFields);
-  for (const key of [...Object.keys(step.prev), ...Object.keys(step.next)]) {
-    if (!allowed.has(key)) {
-      return deny('lens-state-field-denied', lensName, key);
-    }
-  }
-  return null;
+  const sf = definition.stateFields;
+  if (!sf || sf === 'allow') return null;
+  if (!Array.isArray(sf)) return deny('lens-state-fields-denied', lensName);
+  const bad = keys.find((k) => !sf.includes(k));
+  return bad ? deny('lens-state-field-denied', lensName, bad) : null;
 }
 
 /**
@@ -869,17 +861,36 @@ export function evaluateLensWriteAdmission(params: {
     const preparedCur = prepareDoc(curDoc);
 
     if (step.kind === 'setMeta' || step.kind === 'recordOp') {
-      const denied =
+      const isShared =
+        step.kind === 'recordOp' &&
+        (step.collection === 'shared-state' ||
+          step.collection === 'v4.registers');
+      let denied =
         step.kind === 'setMeta'
-          ? checkStateFieldsStep(definition, step, lensName)
-          : checkRecordStep(
+          ? checkStateFieldKeys(
               definition,
-              setMap,
-              curDoc,
-              step,
-              lensName,
-              preparedCur
-            );
+              [...Object.keys(step.prev), ...Object.keys(step.next)],
+              lensName
+            )
+          : isShared
+            ? checkStateFieldKeys(definition, [step.id], lensName)
+            : null;
+      if (
+        !denied &&
+        step.kind === 'recordOp' &&
+        (!isShared ||
+          setMap.has(step.collection) ||
+          typeof definition.records === 'function')
+      ) {
+        denied = checkRecordStep(
+          definition,
+          setMap,
+          curDoc,
+          step,
+          lensName,
+          preparedCur
+        );
+      }
       if (denied) return denied;
       const next = tryApply(curDoc, step);
       if (!next) return fail('lens-step-apply-failed');

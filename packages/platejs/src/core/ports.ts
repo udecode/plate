@@ -522,6 +522,7 @@ export interface EditorLensPort {
   readonly createLensError?: (message: string, code?: string) => Error;
   readonly definition?: {
     readonly allowWrite?: (draft: CommitDraft) => CommitAdmission;
+    readonly stateFields?: 'allow' | 'deny' | readonly string[];
   };
   readonly name: string;
   readonly projectValue: (value: DocumentValue) => DocumentValue;

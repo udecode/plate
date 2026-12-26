@@ -3,6 +3,7 @@ import {
   getDocMainChunks,
   snapshotDocument,
 } from './chunk-list';
+import { cloneValue } from './clone';
 import { DESTROYED_DOC_VALUE, DESTROYED_READ_VIEW } from './commit-pipeline';
 import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { type CompiledPlugins, SET_PLUGINS_SYMBOL } from './plugin-core';
@@ -54,21 +55,22 @@ export function readSurfaceField<F = unknown>(
     readonly persist?: {
       readonly decode?: (raw: unknown) => F;
       readonly encode?: (value: F) => unknown;
+      readonly version?: number;
     };
   }
 ): F {
   if (dead(surface)) return field.initial();
+  if (surface.isStateFieldAllowed && !surface.isStateFieldAllowed(field.key)) {
+    return field.initial();
+  }
   const key = persistedFieldKey(field);
   if (key) {
-    return readPersistedStateField(
-      surface.getProjectedRead(),
-      key,
-      field,
-      'read'
-    );
+    return readPersistedStateField(surface.getProjectedRead(), key, field);
   }
   const fields = session?.stateFields;
-  return fields?.has(field) ? (fields.get(field) as F) : field.initial();
+  return fields?.has(field)
+    ? cloneValue(fields.get(field) as F)
+    : field.initial();
 }
 
 export const readSurfaceChunks = (

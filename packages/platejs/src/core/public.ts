@@ -110,12 +110,7 @@ export {
   OverridePlugin,
 } from './command-plugins';
 export * from './commands';
-export {
-  defineFacetSlot,
-  definePluginCompartment,
-  type FacetPrecedence,
-  type FacetSlot,
-} from './compartment';
+export { definePluginCompartment } from './compartment';
 export {
   debugError,
   debugGetScrubber,

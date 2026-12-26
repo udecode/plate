@@ -1,6 +1,10 @@
 import { valueGet } from '../core';
 import { isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
+import {
+  persistedFieldKey,
+  readPersistedStateField,
+} from '../core/persistence';
 import { registerStaticStoreOwner } from '../core/plugin-stores';
 import { createEditorState, type ReadState } from '../core/reader';
 import {
@@ -176,7 +180,6 @@ export function createStaticReadEditor(
   owner?: Editor
 ): Editor {
   const effectiveKit = kit ?? EMPTY_STATIC_KIT;
-  const recordsMap = doc.records ?? {};
   const readChildrenForRoot = (root?: string): readonly Descendant[] =>
     root !== undefined && root !== 'main'
       ? root.length > 0 &&
@@ -203,30 +206,8 @@ export function createStaticReadEditor(
   const resolveStaticKey = (target: unknown, root?: string) =>
     nodeKey(Array.isArray(target) ? readNodeAt(target as Path, root) : target);
   const getField: NonNullable<ReadState['getField']> = (field) => {
-    const f = field as {
-      key?: string;
-      initial: () => unknown;
-      persist?: { decode?: (raw: unknown) => unknown };
-    };
-    if (f.key) {
-      for (const name of ['shared-state', 'v4.registers']) {
-        const bucket = recordsMap[name];
-        if (!bucket || !Object.hasOwn(bucket, f.key)) continue;
-        const record = bucket[f.key];
-        if (!record || typeof record !== 'object' || !('value' in record)) {
-          continue;
-        }
-        const { value } = record;
-        const raw =
-          value && typeof value === 'object' && 'value' in value
-            ? value.value
-            : value;
-        return (f.persist?.decode ? f.persist.decode(raw) : raw) as ReturnType<
-          typeof field.initial
-        >;
-      }
-    }
-    return f.initial() as ReturnType<typeof field.initial>;
+    const key = persistedFieldKey(field);
+    return key ? readPersistedStateField(doc, key, field) : field.initial();
   };
   const readEditorObj: Record<string, unknown> = {
     destroy: () => {},

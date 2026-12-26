@@ -42,14 +42,21 @@ const HIST_TAGS: Readonly<Record<string, string>> = {
 };
 const nRoot = (r?: string): string | null => normalizeRoot(r) ?? null;
 
-function collectDirtyStateKeys(steps: readonly Step[]): readonly string[] {
-  const keys = new Set<string>();
+function collectDirtyStateKeys(
+  steps: readonly Step[],
+  extra?: readonly string[]
+): readonly string[] {
+  const keys = new Set<string>(extra);
   for (const s of steps) {
     if (
       s.kind === 'recordOp' &&
       (s.collection === 'shared-state' || s.collection === 'v4.registers')
     ) {
       keys.add(s.id);
+    } else if (s.kind === 'setMeta') {
+      for (const k of [...Object.keys(s.prev), ...Object.keys(s.next)]) {
+        keys.add(k);
+      }
     }
   }
   return keys.size ? freeze([...keys]) : EMPTY_STRING_LIST;
@@ -71,6 +78,7 @@ export function resolveCommitTags(
 
 export interface CommitSummaryFlags {
   readonly afterValue?: DocumentValue;
+  readonly dirtyFieldKeys?: readonly string[];
   readonly hasFieldUpdates?: boolean;
   readonly replaced?: boolean;
   readonly session?: InternalSession;
@@ -90,7 +98,8 @@ export function buildCommit(
     selectionChanged = false,
     steps = EMPTY_CHILDREN as unknown as readonly Step[],
   } = ov;
-  const dirtyStateKeys = ov.dirtyStateKeys ?? collectDirtyStateKeys(steps);
+  const dirtyStateKeys =
+    ov.dirtyStateKeys ?? collectDirtyStateKeys(steps, flags?.dirtyFieldKeys);
   return {
     after: doc,
     before: doc,

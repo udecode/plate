@@ -220,7 +220,7 @@ should persist with the document.
 ## Persistent and local fields
 
 Omit `persist` for local runtime fields. Plate keeps the value available
-through `state.getField(field)` and omits it from `valueGet(editor)`.
+through `fieldGet(editor, field)` and omits it from `valueGet(editor)`.
 
 ```tsx
 const sidePanel = defineStateField({
@@ -250,22 +250,20 @@ const commit = lastCommitGet(editor);
 ```
 
 Every shared field change lists its key in `commit.dirtyStateKeys`, including
-writes from `tx.setField`, `tx.value.replace`, history undo/redo, and remote
-sync updates. Values read from `getField` are isolated from live editor state,
+writes from `tx.setField`, `valueReplace`, history undo/redo, and remote
+sync updates. Values read from `fieldGet` are isolated from live editor state,
 so mutating a returned `Date`, `Map`, `Set`, or typed array never corrupts the
 editor.
 
 Set a shared field with `tx.setField`, and collaborators and late joiners
-receive its value. `defineStateField` rejects a shared field that defines
-`reduce`, because the room never receives a reduced value. Only a local field
-may compute its value from other effects. Use a deterministic `initial` value
+receive its value. Use a deterministic `initial` value
 on shared fields so fresh and reopened documents match before the first write.
 Keep a large shared value in the app or collaboration service, and store only
 its id in a field.
 
-Within one transaction, if `compare` treats the final value as equal to the
-baseline value, Plate emits no register step and keeps the baseline bytes. When
-a remote peer's write arrives, Plate adopts the room's canonical register bytes.
+Within one transaction, if the final value equals the baseline value, Plate
+emits no register step and keeps the baseline bytes. When a remote peer's write
+arrives, Plate adopts the room's canonical register bytes.
 
 ## Comments
 

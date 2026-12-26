@@ -22,6 +22,7 @@ import {
   isEditorLike,
   isObj,
   NOOP,
+  ReactUpdatePolicy,
   subscribeDomRuntime,
 } from '../../../react/dom-state';
 import {
@@ -319,7 +320,13 @@ export function useStateFieldValue<T>(
   field: EditorStateField<T> | { readonly initial: () => T },
   options?: UseStateFieldValueOptions<T>
 ): T {
-  return useEditorSelector((ed) => fieldGet(ed, field), options);
+  return useEditorSelector((ed) => fieldGet(ed, field), {
+    ...options,
+    dependsOn:
+      'key' in field && typeof field.key === 'string' && field.key
+        ? [field]
+        : ['state', 'configuration', 'replace'],
+  });
 }
 
 /** Returns a stable setter callback for updating an EditorStateField in a transaction. */
@@ -328,17 +335,31 @@ export function useSetStateField<T>(
 ): StateFieldSetter<T> {
   const editor = useEditor();
   return useCallback(
-    (value: T | ((previous: T) => T), _policy?: Record<string, unknown>) => {
+    (value: T | ((previous: T) => T), policy?: Record<string, unknown>) => {
       if (editor.state.readOnly || isEditorViewing(editor)) {
         throw new Error('Cannot set a field in a read-only editor.');
       }
-      editor.tx((tx) => {
-        const next =
-          typeof value === 'function'
-            ? (value as (prev: T) => T)(fieldGet(editor, field))
-            : value;
-        tx.setField(field, next);
-      });
+      const raw = policy?.tags;
+      const extra =
+        typeof raw === 'string'
+          ? [raw]
+          : Array.isArray(raw)
+            ? raw.filter((t): t is string => typeof t === 'string')
+            : [];
+      const tags = [
+        ...new Set([...ReactUpdatePolicy.preserveSelection.tags, ...extra]),
+      ];
+      editor.tx(
+        (tx) => {
+          tx.setField(
+            field,
+            typeof value === 'function'
+              ? (value as (prev: T) => T)(tx.getField(field))
+              : value
+          );
+        },
+        { skipViewCaret: true, ...policy, tags }
+      );
     },
     [editor, field]
   );

@@ -35,6 +35,7 @@ import {
   type Step,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { IGNORED_HISTORY_STEPS } from '../core/persistence';
 import {
   asObject,
   asString,
@@ -1558,7 +1559,12 @@ export function createBaseHistoryCapability(
           const { origin, merge } = meta;
           let schemaRecords: Record<string, unknown> | null | undefined;
           const docSteps = steps.filter((step) => {
-            if (step.kind === 'setSelection') return false;
+            if (
+              step.kind === 'setSelection' ||
+              (meta.save !== true && IGNORED_HISTORY_STEPS.has(step))
+            ) {
+              return false;
+            }
             if (step.kind !== 'recordOp') return true;
             if (
               step.collection === 'ink-rounds' ||

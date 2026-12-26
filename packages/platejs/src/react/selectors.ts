@@ -151,8 +151,9 @@ type ParsedDeps = readonly [
   dom: boolean,
   view: boolean,
   commits: boolean,
+  stateFieldKeys: readonly string[],
 ];
-const DEFAULT_DEPS: ParsedDeps = [[], true, [], false, true, true, true];
+const DEFAULT_DEPS: ParsedDeps = [[], true, [], false, true, true, true, []];
 
 function parseDependsOn(dependsOn: unknown): ParsedDeps {
   if (dependsOn === undefined) return DEFAULT_DEPS;
@@ -160,6 +161,7 @@ function parseDependsOn(dependsOn: unknown): ParsedDeps {
   if (!items.length) failType('Expected at least one selector dependency.');
   const kinds: string[] = [];
   const keys: unknown[] = [];
+  const stateFieldKeys: string[] = [];
   let [all, authored, dom, view, commits] = [false, false, false, false, false];
   for (const item of items) {
     if (typeof item === 'string') {
@@ -175,18 +177,23 @@ function parseDependsOn(dependsOn: unknown): ParsedDeps {
         if (item.nodeKey == null) failType('Expected a node key.');
         keys.push(item.nodeKey);
       } else if ('recordSet' in item) kinds.push('records');
-      else if (!('index' in item) && typeof item.key === 'string') {
-        kinds.push('state', 'records');
+      else if (
+        !('index' in item) &&
+        typeof item.key === 'string' &&
+        item.key.length > 0 &&
+        typeof (item as { readonly initial?: unknown }).initial === 'function'
+      ) {
+        stateFieldKeys.push(item.key);
       } else all = true;
       commits = true;
     }
   }
-  return [kinds, all, keys, authored, dom, view, commits];
+  return [kinds, all, keys, authored, dom, view, commits, stateFieldKeys];
 }
 
 function commitMatches(
   c: Commit,
-  [kinds, all, keys, authored, , view]: ParsedDeps
+  [kinds, all, keys, authored, , view, , stateFieldKeys]: ParsedDeps
 ): boolean {
   if (all || c.sessionSwapped) return true;
   const inv = c.meta?.origin === 'read:invalidate';
@@ -198,6 +205,11 @@ function commitMatches(
         c.changed?.hasAny?.('records', 'state', 'configuration', 'replace'))) ||
     (view &&
       (inv || c.changed?.hasAny?.('state', 'configuration', 'replace'))) ||
+    (stateFieldKeys.length > 0 &&
+      (inv ||
+        c.changed?.hasAny?.('configuration', 'replace') ||
+        (c.dirtyStateKeys?.length > 0 &&
+          stateFieldKeys.some((k) => c.dirtyStateKeys.includes(k))))) ||
     (kinds.length && c.changed?.hasAny?.(...kinds))
   ) {
     return true;
@@ -325,6 +337,7 @@ export function useEditorSelector<T>(
     parsed[3],
     parsed[5],
     parsed[4],
+    parsed[7],
   ]);
   const subscribe = useCallback(
     (fn: () => void) => subscribeChannels(target, depsRef, fn),
