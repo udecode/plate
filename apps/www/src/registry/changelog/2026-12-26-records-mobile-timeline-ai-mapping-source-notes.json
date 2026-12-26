@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-records-mobile-timeline-ai-mapping-source-notes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-26-records-mobile-timeline-ai-mapping-source-notes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-26",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish Records mobile Timeline, AI Views pinning, Column mapping stacking, and Source notes highlighting",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-autofill-views",
+      "files": [
+        "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
+        "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "apps/www/src/registry/components/editor/records-autofill-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-tableio",
+      "files": [
+        "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "apps/www/src/registry/components/editor/records-tableio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-records-polish-mobile-timeline-ai-c53c5657",
+      "kind": "fix",
+      "summary": "Open narrow mobile timelines in Month scale with all bars and Today in view while keeping the Task column pinned across horizontal scroll, fit Pivot aggregation controls to content, add dynamic right-edge overflow fades and pinned row IDs with uniform row tints to AI Views and relational tables, stack Column mapping controls on mobile, and scroll and highlight the linked query row when editing source notes.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "records",
+        "records-autofill-views",
+        "records-tableio",
+        "records-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-records-mobile-timeline-ai-mapping-source-notes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

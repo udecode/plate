@@ -111,6 +111,25 @@ function useLocalToday(): string | null {
   return React.useSyncExternalStore(subscribeNever, readLocalToday, () => null);
 }
 
+const subscribeNarrowViewport = (onChange: () => void) => {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+  const media = window.matchMedia('(max-width: 639px)');
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+};
+
+const readNarrowViewport = () =>
+  typeof window !== 'undefined' &&
+  Boolean(window.matchMedia?.('(max-width: 639px)').matches);
+
+function useNarrowViewport(): boolean {
+  return React.useSyncExternalStore(
+    subscribeNarrowViewport,
+    readNarrowViewport,
+    () => false
+  );
+}
+
 const shortDate = (iso: string) => {
   const [, m, d] = iso.split('-');
   return `${MONTHS[Number(m) - 1] ?? m} ${Number(d)}`;
@@ -130,7 +149,7 @@ function Segmented<T extends string>({
   return (
     <div
       aria-label={label}
-      className="inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5"
+      className="inline-flex w-fit items-center rounded-md border border-border bg-muted/40 p-0.5"
       role="group"
     >
       {options.map(([option, text]) => (
@@ -304,11 +323,14 @@ export function RecordsTimelineView({
   readOnly?: boolean;
 }) {
   const today = useLocalToday();
-  const [zoom, setZoom] = React.useState<TimelineZoomScale>(
-    config?.zoom ?? 'week'
-  );
+  const isNarrowViewport = useNarrowViewport();
+  const [zoomOverride, setZoomOverride] =
+    React.useState<TimelineZoomScale | null>(null);
+  const zoom: TimelineZoomScale =
+    zoomOverride ?? config?.zoom ?? (isNarrowViewport ? 'month' : 'week');
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [shiftDays, setShiftDays] = React.useState(0);
+  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const effectiveConfig = React.useMemo(
     () => ({ ...config, today: config?.today ?? today ?? undefined, zoom }),
     [config, today, zoom]
@@ -330,7 +352,68 @@ export function RecordsTimelineView({
     [activeId, effectiveConfig, previewShift, rows]
   );
 
-  if (projection.items.length === 0) {
+  const hasItems = projection.items.length > 0;
+  const placed = React.useMemo(
+    () =>
+      projection.items.map((item, index) => {
+        const shift = cascade?.shifts[item.id];
+        return {
+          end: (shift && parseIsoDate(shift.endDate)) ?? item.endDay,
+          index,
+          item,
+          shifted: shift !== undefined,
+          start: (shift && parseIsoDate(shift.startDate)) ?? item.startDay,
+        };
+      }),
+    [cascade, projection.items]
+  );
+  const pxPerDay = ZOOM_PX[zoom];
+  const padDays = ZOOM_PAD_DAYS[zoom];
+  const rangeStart = hasItems
+    ? Math.min(
+        ...placed.map((entry) => Math.min(entry.start, entry.item.startDay))
+      ) - padDays
+    : 0;
+  const dataEnd = hasItems
+    ? Math.max(
+        ...placed.map((entry) => Math.max(entry.end, entry.item.endDay))
+      ) + padDays
+    : 0;
+  const minSpanDays = Math.ceil(880 / pxPerDay);
+  const rangeEnd = Math.max(dataEnd, rangeStart + minSpanDays - 1);
+  const width = (rangeEnd - rangeStart + 1) * pxPerDay;
+  const xOf = (day: number) => (day - rangeStart) * pxPerDay;
+  const { todayDay } = projection;
+  const showToday =
+    hasItems &&
+    todayDay !== null &&
+    todayDay >= rangeStart &&
+    todayDay <= rangeEnd;
+  const todayX = showToday ? xOf(todayDay) + pxPerDay / 2 : null;
+  const firstBarX = hasItems
+    ? xOf(Math.min(...placed.map((entry) => entry.start)))
+    : 0;
+  const lastBarRight = hasItems
+    ? xOf(Math.max(...placed.map((entry) => entry.end)) + 1)
+    : 0;
+
+  React.useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || !hasItems || el.clientWidth <= 0) return;
+    if (el.scrollWidth <= el.clientWidth) return;
+    const taskColWidth = el.clientWidth < 640 ? 116 : 176;
+    const trackViewport = Math.max(80, el.clientWidth - taskColWidth);
+    const contentRight = Math.max(lastBarRight, todayX ?? lastBarRight);
+    if (contentRight - firstBarX + 24 <= trackViewport) {
+      el.scrollLeft = Math.max(0, firstBarX - 12);
+    } else if (todayX !== null) {
+      el.scrollLeft = Math.max(0, todayX - trackViewport * 0.75);
+    } else {
+      el.scrollLeft = Math.max(0, firstBarX - 12);
+    }
+  }, [firstBarX, hasItems, lastBarRight, todayX, zoom]);
+
+  if (!hasItems) {
     return (
       <div data-records-timeline="true">
         <DatavizEmpty>
@@ -343,31 +426,8 @@ export function RecordsTimelineView({
     );
   }
 
-  const placed = projection.items.map((item, index) => {
-    const shift = cascade?.shifts[item.id];
-    return {
-      end: (shift && parseIsoDate(shift.endDate)) ?? item.endDay,
-      index,
-      item,
-      shifted: shift !== undefined,
-      start: (shift && parseIsoDate(shift.startDate)) ?? item.startDay,
-    };
-  });
   const byId = new Map(placed.map((entry) => [entry.item.id, entry]));
-  const pxPerDay = ZOOM_PX[zoom];
-  const padDays = ZOOM_PAD_DAYS[zoom];
-  const rangeStart =
-    Math.min(
-      ...placed.map((entry) => Math.min(entry.start, entry.item.startDay))
-    ) - padDays;
-  const dataEnd =
-    Math.max(...placed.map((entry) => Math.max(entry.end, entry.item.endDay))) +
-    padDays;
-  const minSpanDays = Math.ceil(880 / pxPerDay);
-  const rangeEnd = Math.max(dataEnd, rangeStart + minSpanDays - 1);
-  const width = (rangeEnd - rangeStart + 1) * pxPerDay;
   const height = placed.length * TIMELINE_ROW_H;
-  const xOf = (day: number) => (day - rangeStart) * pxPerDay;
   const ticks: Array<{ day: number; text: string }> = [];
   for (let day = rangeStart; day <= rangeEnd; day += 1) {
     const text = timelineTick(day, zoom);
@@ -380,10 +440,6 @@ export function RecordsTimelineView({
     projection.violations.map((v) => `${v.fromId}>${v.toId}`)
   );
   const critical = new Set(projection.criticalRowIds);
-  const { todayDay } = projection;
-  const showToday =
-    todayDay !== null && todayDay >= rangeStart && todayDay <= rangeEnd;
-  const todayX = showToday ? xOf(todayDay) + pxPerDay / 2 : null;
   const activeEntry = activeId ? byId.get(activeId) : undefined;
   const movedCount = cascade ? Object.keys(cascade.shifts).length : 0;
 
@@ -428,7 +484,7 @@ export function RecordsTimelineView({
           label="Timeline zoom"
           options={ZOOM_OPTIONS}
           value={zoom}
-          onChange={setZoom}
+          onChange={setZoomOverride}
         />
         {critical.size > 0 && (
           <span
@@ -531,13 +587,14 @@ export function RecordsTimelineView({
         )}
       </ViewToolbar>
 
-      <div className="overflow-x-auto">
+      <div ref={scrollContainerRef} className="overflow-x-auto">
         <div
-          className="grid"
-          style={{
-            gridTemplateColumns: `11rem minmax(${width}px, 1fr)`,
-            minWidth: '100%',
-          }}
+          className="grid w-max min-w-full grid-cols-[7.25rem_minmax(var(--timeline-w),1fr)] sm:grid-cols-[11rem_minmax(var(--timeline-w),1fr)]"
+          style={
+            {
+              '--timeline-w': `${width}px`,
+            } as React.CSSProperties
+          }
         >
           <div className="sticky left-0 z-20 border-r border-border bg-card">
             <div

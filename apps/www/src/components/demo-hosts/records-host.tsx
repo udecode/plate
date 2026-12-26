@@ -34,6 +34,7 @@ import {
   TABLEIO_WORKBOOK_NAME,
   TABLEIO_WORKSPACE,
 } from '@/registry/examples/values/tableio-presets';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { RecordsAutomationsPanel } from './records-automations-panel';
 import { RecordsPortalsPanel } from './records-portals-panel';
@@ -140,16 +141,40 @@ export default function RecordsHost({
   defaultTab?: RecordsTab;
 } = {}) {
   const [activeTab, setActiveTab] = React.useState<RecordsTab>(defaultTab);
+  const tablistRef = React.useRef<HTMLDivElement | null>(null);
+  const [showTabRightFade, setShowTabRightFade] = React.useState(false);
+
+  const syncTabRightFade = React.useCallback(() => {
+    const el = tablistRef.current;
+    if (!el) {
+      setShowTabRightFade(false);
+      return;
+    }
+    setShowTabRightFade(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+
+  React.useEffect(() => {
+    syncTabRightFade();
+    const el = tablistRef.current;
+    if (!el) return undefined;
+    return observeResize(el, syncTabRightFade);
+  }, [syncTabRightFade]);
 
   return (
     <div className="@container w-full" data-slot="records-demo">
       <div className="mx-auto w-full max-w-6xl p-4">
-        <div className="overflow-hidden rounded-lg border border-border bg-background">
+        <div className="overflow-clip rounded-lg border border-border bg-background">
           <div className="border-b bg-muted/40 px-3 py-1.5">
             <div
+              ref={tablistRef}
               aria-label="Records capabilities"
-              className="flex [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] pr-6 sm:[mask-image:none] sm:pr-0 [&::-webkit-scrollbar]:hidden"
+              className={`flex [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden ${
+                showTabRightFade
+                  ? '[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none]'
+                  : ''
+              }`}
               role="tablist"
+              onScroll={syncTabRightFade}
             >
               {TABS.map((tab) => {
                 const selected = activeTab === tab.id;

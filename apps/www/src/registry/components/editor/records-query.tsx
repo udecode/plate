@@ -68,6 +68,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   type CalendarRecordCreateDraft,
@@ -248,6 +249,8 @@ export function RecordsQueryElement(
     usePluginStore(RecordsQueryPlugin, 'records') ?? EMPTY_RECORDS;
   const currentRecord =
     usePluginStore(RecordsQueryPlugin, 'currentRecord') ?? null;
+  const highlightedRecordId =
+    usePluginStore(RecordsQueryPlugin, 'highlightedRecordId') ?? null;
   const source = props.element.source ?? '';
 
   const parsed = React.useMemo(() => parseBasesQuerySpec(source), [source]);
@@ -1256,54 +1259,64 @@ export function RecordsQueryElement(
                         </td>
                       </tr>
                     ) : (
-                      result.rows.map((row) => (
-                        <tr
-                          key={row.id}
-                          className="border-b border-border last:border-b-0 hover:bg-muted/20"
-                        >
-                          {result.columns.map((col, idx) => {
-                            const colLabel = readColumnLabel(
-                              result.columnLabels,
-                              col
-                            );
-                            const value = readRecordValue(row.values, col);
-                            const isNumeric =
-                              typeof value === 'number' ||
-                              isDecimalValue(value);
-                            const formatted = formatRecordsQueryCell(
-                              value,
-                              colLabel
-                            );
-                            const isStatus =
-                              RECORDS_STATUS_COLUMN_RE.test(colLabel) &&
-                              typeof value === 'string' &&
-                              formatted.length > 0;
-                            return (
-                              <td
-                                key={col}
-                                className={cn(
-                                  'px-3 py-2 whitespace-nowrap',
-                                  idx === 0 && 'font-medium text-foreground',
-                                  isNumeric && 'text-right tabular-nums'
-                                )}
-                              >
-                                {isStatus ? (
-                                  <span
-                                    className={cn(
-                                      'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
-                                      getRecordsStatusTone(formatted)
-                                    )}
-                                  >
-                                    {formatted}
-                                  </span>
-                                ) : (
-                                  formatted
-                                )}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))
+                      result.rows.map((row) => {
+                        const isHighlighted = highlightedRecordId === row.id;
+                        return (
+                          <tr
+                            key={row.id}
+                            className={cn(
+                              'border-b border-border transition-colors last:border-b-0',
+                              isHighlighted
+                                ? 'bg-primary/[0.06] shadow-[inset_3px_0_0_var(--color-primary)]'
+                                : 'hover:bg-muted/20'
+                            )}
+                            data-highlighted={isHighlighted || undefined}
+                            data-record-id={row.id}
+                          >
+                            {result.columns.map((col, idx) => {
+                              const colLabel = readColumnLabel(
+                                result.columnLabels,
+                                col
+                              );
+                              const value = readRecordValue(row.values, col);
+                              const isNumeric =
+                                typeof value === 'number' ||
+                                isDecimalValue(value);
+                              const formatted = formatRecordsQueryCell(
+                                value,
+                                colLabel
+                              );
+                              const isStatus =
+                                RECORDS_STATUS_COLUMN_RE.test(colLabel) &&
+                                typeof value === 'string' &&
+                                formatted.length > 0;
+                              return (
+                                <td
+                                  key={col}
+                                  className={cn(
+                                    'px-3 py-2 whitespace-nowrap',
+                                    idx === 0 && 'font-medium text-foreground',
+                                    isNumeric && 'text-right tabular-nums'
+                                  )}
+                                >
+                                  {isStatus ? (
+                                    <span
+                                      className={cn(
+                                        'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
+                                        getRecordsStatusTone(formatted)
+                                      )}
+                                    >
+                                      {formatted}
+                                    </span>
+                                  ) : (
+                                    formatted
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                   {result.columns.length > 0 && (
@@ -1571,6 +1584,31 @@ export function RelationalWorkspaceView({
   );
   const [copiedCsv, setCopiedCsv] = React.useState(false);
   const copyTimerRef = React.useRef<number | null>(null);
+  const tableScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const [showTableRightFade, setShowTableRightFade] = React.useState(false);
+
+  const syncTableRightFade = React.useCallback(() => {
+    const el = tableScrollRef.current;
+    if (!el) {
+      setShowTableRightFade(false);
+      return;
+    }
+    setShowTableRightFade(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+
+  React.useEffect(() => {
+    const el = tableScrollRef.current;
+    if (!el) return undefined;
+    const stopScroller = observeResize(el, syncTableRightFade);
+    const content = el.firstElementChild;
+    const stopContent = content
+      ? observeResize(content, syncTableRightFade)
+      : undefined;
+    return () => {
+      stopScroller();
+      stopContent?.();
+    };
+  }, [syncTableRightFade]);
 
   React.useEffect(
     () => () => {
@@ -1865,7 +1903,11 @@ export function RelationalWorkspaceView({
       </div>
       {table && (
         <div className="relative" role="tabpanel">
-          <div className="overflow-x-auto">
+          <div
+            ref={tableScrollRef}
+            className="overflow-x-auto"
+            onScroll={syncTableRightFade}
+          >
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-muted-foreground">
@@ -1950,10 +1992,12 @@ export function RelationalWorkspaceView({
               </tbody>
             </table>
           </div>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-linear-to-l from-card via-card/85 to-transparent sm:hidden"
-          />
+          {showTableRightFade && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-linear-to-l from-card via-card/85 to-transparent"
+            />
+          )}
         </div>
       )}
     </div>

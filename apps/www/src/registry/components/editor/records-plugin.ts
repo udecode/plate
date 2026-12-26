@@ -41,6 +41,7 @@ export const RECORDS_QUERY_TYPE = 'recordsQuery' as const;
 
 export type RecordsQueryPluginState = Readonly<{
   currentRecord: WorkspaceRecord | null;
+  highlightedRecordId?: string | null;
   onRecordsChange?: ((records: readonly WorkspaceRecord[]) => void) | null;
   records: readonly WorkspaceRecord[];
 }>;
@@ -388,6 +389,7 @@ export const BaseRecordsQueryPlugin = definePlugin({
     provide(pluginStoreFacet, {
       initialState: {
         currentRecord: null as WorkspaceRecord | null,
+        highlightedRecordId: null as string | null,
         onRecordsChange: null as
           | ((records: readonly WorkspaceRecord[]) => void)
           | null,

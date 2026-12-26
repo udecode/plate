@@ -45,6 +45,8 @@ function RecordsWorkbench({
   const [selectedNoteIdx, setSelectedNoteIdx] = React.useState(0);
   const [showSourceNotes, setShowSourceNotes] = React.useState(false);
   const [workspace, setWorkspace] = React.useState(INITIAL_RELATIONAL_ACCOUNTS);
+  const workbenchRef = React.useRef<HTMLDivElement | null>(null);
+  const sourceNotesRef = React.useRef<HTMLElement | null>(null);
 
   const records = React.useMemo(
     () =>
@@ -59,6 +61,27 @@ function RecordsWorkbench({
       ),
     [notes]
   );
+
+  const activeNote = notes[selectedNoteIdx] ?? notes[0] ?? preset.notes[0];
+  const activeNoteId = activeNote.path
+    .replace(/^.*\//, '')
+    .replace(/\.md$/, '');
+  const linkedHeading = React.useMemo(() => {
+    for (let i = preset.document.length - 1; i >= 0; i -= 1) {
+      const block = preset.document[i] as {
+        children?: Array<{ text?: string }>;
+        type?: string;
+      };
+      if (block.type === 'heading') {
+        const text = block.children
+          ?.map((child) => child.text ?? '')
+          .join('')
+          .trim();
+        if (text) return text;
+      }
+    }
+    return 'Linked table';
+  }, [preset.document]);
 
   const editor = useCreateEditor({
     initialValue: [...preset.document, createRecordsQueryNode(preset.query)],
@@ -79,12 +102,31 @@ function RecordsWorkbench({
 
   React.useEffect(() => {
     getPluginStore(editor, RecordsQueryPlugin).set({
+      highlightedRecordId: showSourceNotes ? activeNoteId : null,
       onRecordsChange: handleRecordsChange,
       records,
     });
-  }, [editor, handleRecordsChange, records]);
+  }, [activeNoteId, editor, handleRecordsChange, records, showSourceNotes]);
 
-  const activeNote = notes[selectedNoteIdx] ?? notes[0] ?? preset.notes[0];
+  React.useEffect(() => {
+    if (!showSourceNotes) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const reducedMotion = window.matchMedia(
+        '(prefers-reduced-motion: reduce)'
+      ).matches;
+      const behavior: ScrollBehavior = reducedMotion ? 'auto' : 'smooth';
+      const root = workbenchRef.current;
+      const queryEl = root?.querySelector<HTMLElement>(
+        '[data-records-query-view]'
+      );
+      if (window.innerWidth >= 1024 && queryEl) {
+        queryEl.scrollIntoView({ behavior, block: 'center' });
+      } else {
+        sourceNotesRef.current?.scrollIntoView({ behavior, block: 'nearest' });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showSourceNotes]);
 
   const updateActiveNote = (nextMarkdown: string) => {
     setNotes((prev) =>
@@ -124,6 +166,7 @@ function RecordsWorkbench({
       </div>
 
       <div
+        ref={workbenchRef}
         className={
           showSourceNotes
             ? 'grid @5xl:grid-cols-[minmax(0,1fr)_320px]'
@@ -132,7 +175,7 @@ function RecordsWorkbench({
       >
         <div className="min-w-0">
           <EditorRoot editor={editor}>
-            <EditorFrame>
+            <EditorFrame className="h-auto max-h-none">
               <EditorContainer variant="default">
                 <Editor
                   className={
@@ -148,7 +191,11 @@ function RecordsWorkbench({
           </EditorRoot>
           <section
             aria-label="Accounts and deals"
-            className="px-4 pb-6 sm:px-8 sm:pb-8"
+            className={
+              showSourceNotes
+                ? 'px-4 pb-6 sm:px-5 sm:pb-8'
+                : 'px-4 pb-6 sm:px-8 sm:pb-8'
+            }
             data-slot="records-relations"
           >
             <h3 className="mb-3 font-heading text-xl font-semibold tracking-tight text-foreground">
@@ -163,59 +210,67 @@ function RecordsWorkbench({
 
         {showSourceNotes && (
           <aside
+            ref={sourceNotesRef}
             aria-label="Source notes"
-            className="flex w-full shrink-0 flex-col gap-3 border-t border-border bg-muted/20 p-3 @5xl:border-t-0 @5xl:border-l"
+            className="order-first w-full shrink-0 border-b border-border bg-muted/20 p-3 @5xl:order-none @5xl:border-b-0 @5xl:border-l"
             data-slot="records-source-notes"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground">
-                Source notes
-              </span>
-              <div className="flex items-center gap-1">
-                <Button
-                  className="h-7 px-2 text-xs"
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setNotes(preset.notes)}
-                >
-                  <RotateCcwIcon className="size-3.5" />
-                  Reset
-                </Button>
-                <Button
-                  aria-label="Close source notes"
-                  className="size-7 p-0"
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setShowSourceNotes(false)}
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
+            <div className="flex flex-col gap-3 @5xl:sticky @5xl:top-16">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-foreground">
+                    Source notes
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Updates {linkedHeading} live
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    className="h-7 px-2 text-xs"
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setNotes(preset.notes)}
+                  >
+                    <RotateCcwIcon className="size-3.5" />
+                    Reset
+                  </Button>
+                  <Button
+                    aria-label="Close source notes"
+                    className="size-7 p-0"
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setShowSourceNotes(false)}
+                  >
+                    <XIcon className="size-3.5" />
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            <div className="flex flex-wrap gap-1">
-              {notes.map((note, idx) => (
-                <Button
-                  key={note.path}
-                  className="h-7 px-2 text-xs"
-                  size="sm"
-                  type="button"
-                  variant={idx === selectedNoteIdx ? 'secondary' : 'outline'}
-                  onClick={() => setSelectedNoteIdx(idx)}
-                >
-                  {note.label}
-                </Button>
-              ))}
-            </div>
+              <div className="flex flex-wrap gap-1">
+                {notes.map((note, idx) => (
+                  <Button
+                    key={note.path}
+                    className="h-7 px-2 text-xs"
+                    size="sm"
+                    type="button"
+                    variant={idx === selectedNoteIdx ? 'secondary' : 'outline'}
+                    onClick={() => setSelectedNoteIdx(idx)}
+                  >
+                    {note.label}
+                  </Button>
+                ))}
+              </div>
 
-            <Textarea
-              aria-label="Workspace note frontmatter"
-              className="min-h-64 bg-background font-mono text-xs"
-              value={activeNote.markdown}
-              onChange={(e) => updateActiveNote(e.target.value)}
-            />
+              <Textarea
+                aria-label="Workspace note frontmatter"
+                className="min-h-64 bg-background font-mono text-xs"
+                value={activeNote.markdown}
+                onChange={(e) => updateActiveNote(e.target.value)}
+              />
+            </div>
           </aside>
         )}
       </div>
@@ -245,7 +300,7 @@ export default function RecordsDemo() {
   return (
     <div className="@container w-full" data-slot="records-demo">
       <div className="mx-auto w-full max-w-6xl p-4">
-        <div className="overflow-hidden rounded-lg border border-border bg-background">
+        <div className="overflow-clip rounded-lg border border-border bg-background">
           <RecordsLedgerPanel />
         </div>
       </div>

@@ -33,6 +33,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   BaseLinkedViewPlugin,
@@ -290,6 +291,19 @@ const ROW_TINT: Record<ConditionalColorToken, string> = {
   red: 'bg-red-500/10',
 };
 
+const ROW_TINT_SOLID: Record<ConditionalColorToken, string> = {
+  amber:
+    'bg-[color-mix(in_oklab,var(--color-amber-500)_10%,var(--color-background))]',
+  blue: 'bg-[color-mix(in_oklab,var(--color-blue-500)_10%,var(--color-background))]',
+  gray: 'bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-background))]',
+  green:
+    'bg-[color-mix(in_oklab,var(--color-emerald-500)_10%,var(--color-background))]',
+  pink: 'bg-[color-mix(in_oklab,var(--color-pink-500)_10%,var(--color-background))]',
+  purple:
+    'bg-[color-mix(in_oklab,var(--color-purple-500)_10%,var(--color-background))]',
+  red: 'bg-[color-mix(in_oklab,var(--color-red-500)_10%,var(--color-background))]',
+};
+
 const CELL_BADGE: Record<ConditionalColorToken, string> = {
   amber: 'bg-amber-500/15 text-amber-800 dark:text-amber-200',
   blue: 'bg-blue-500/15 text-blue-800 dark:text-blue-200',
@@ -330,6 +344,64 @@ export function LinkedViewElement(
   const [search, setSearch] = React.useState('');
   const [selectedPin, setSelectedPin] = React.useState<MapPinProjection | null>(
     null
+  );
+  const tableScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const [showTableLeftFade, setShowTableLeftFade] = React.useState(false);
+  const [showTableRightFade, setShowTableRightFade] = React.useState(false);
+
+  const syncTableRightFade = React.useCallback(() => {
+    const el = tableScrollRef.current;
+    if (!el) {
+      setShowTableLeftFade(false);
+      setShowTableRightFade(false);
+      return;
+    }
+    setShowTableLeftFade(el.scrollLeft > 4);
+    setShowTableRightFade(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+
+  React.useEffect(() => {
+    syncTableRightFade();
+    const el = tableScrollRef.current;
+    if (!el) return undefined;
+    return observeResize(el, syncTableRightFade);
+  }, [activeTabId, syncTableRightFade]);
+
+  const handleRunAutofill = React.useCallback(
+    async (sourceId: string, column: AutofillColumnSpec) => {
+      await ctx?.onRunAutofill?.(sourceId, column);
+      requestAnimationFrame(() => {
+        const container = tableScrollRef.current;
+        if (!container || container.scrollWidth <= container.clientWidth) {
+          syncTableRightFade();
+          return;
+        }
+        const th = container.querySelector<HTMLElement>(
+          `th[data-column-id="${CSS.escape(column.id)}"]`
+        );
+        if (!th) return;
+        const maxScrollLeft = Math.max(
+          0,
+          container.scrollWidth - container.clientWidth
+        );
+        const stickyWidth =
+          container.querySelector<HTMLElement>('th[data-sticky-col="true"]')
+            ?.offsetWidth ?? 0;
+        const targetLeft = Math.min(
+          maxScrollLeft,
+          Math.max(0, th.offsetLeft - stickyWidth)
+        );
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        container.scrollTo({
+          behavior: reducedMotion ? 'auto' : 'smooth',
+          left: targetLeft,
+        });
+        syncTableRightFade();
+      });
+    },
+    [ctx, syncTableRightFade]
   );
 
   const sources = ctx?.sources ?? EMPTY_DATA_SOURCES;
@@ -383,6 +455,7 @@ export function LinkedViewElement(
   }
 
   const primarySourceId = resolved.sourcesUsed[0]?.id;
+  const firstStaleIdx = autofillButtons.findIndex((btn) => btn.staleCount > 0);
 
   return (
     <EditorElement {...props}>
@@ -455,41 +528,32 @@ export function LinkedViewElement(
             )}
 
             {resolved.activeTab.viewType !== 'dashboard' &&
-              (() => {
-                const firstStaleIdx = autofillButtons.findIndex(
-                  (btn) => btn.staleCount > 0
+              autofillButtons.map(({ column, sourceId, staleCount }, idx) => {
+                const btnKey = `${sourceId}:${column.id}`;
+                const isRunning = ctx?.runningColumnKey === btnKey;
+                const isPrimary = staleCount > 0 && idx === firstStaleIdx;
+                return (
+                  <Button
+                    className="h-7 gap-1 px-2 text-xs"
+                    data-autofill-column={column.id}
+                    data-stale-count={staleCount}
+                    disabled={isRunning || staleCount === 0}
+                    key={btnKey}
+                    size="sm"
+                    type="button"
+                    variant={isPrimary ? 'default' : 'outline'}
+                    onClick={() => void handleRunAutofill(sourceId, column)}
+                  >
+                    {isRunning ? (
+                      <RefreshCwIcon className="size-3 animate-spin" />
+                    ) : (
+                      <PlateAiIcon className="size-3" />
+                    )}
+                    {column.name}
+                    {staleCount > 0 ? ` (${staleCount})` : ' · Fresh'}
+                  </Button>
                 );
-                return autofillButtons.map(
-                  ({ column, sourceId, staleCount }, idx) => {
-                    const btnKey = `${sourceId}:${column.id}`;
-                    const isRunning = ctx?.runningColumnKey === btnKey;
-                    const isPrimary = staleCount > 0 && idx === firstStaleIdx;
-                    return (
-                      <Button
-                        className="h-7 gap-1 px-2 text-xs"
-                        data-autofill-column={column.id}
-                        data-stale-count={staleCount}
-                        disabled={isRunning || staleCount === 0}
-                        key={btnKey}
-                        size="sm"
-                        type="button"
-                        variant={isPrimary ? 'default' : 'outline'}
-                        onClick={() =>
-                          void ctx?.onRunAutofill?.(sourceId, column)
-                        }
-                      >
-                        {isRunning ? (
-                          <RefreshCwIcon className="size-3 animate-spin" />
-                        ) : (
-                          <PlateAiIcon className="size-3" />
-                        )}
-                        {column.name}
-                        {staleCount > 0 ? ` (${staleCount})` : ' · Fresh'}
-                      </Button>
-                    );
-                  }
-                );
-              })()}
+              })}
 
             {primarySourceId &&
               ctx?.onAddRow &&
@@ -712,186 +776,215 @@ export function LinkedViewElement(
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto" data-slot="linked-view-table">
-              <table className="w-full min-w-[52rem] table-fixed border-collapse text-left text-xs">
-                <colgroup>
-                  {resolved.sourcesUsed.length > 1 && <col className="w-28" />}
-                  {resolved.columns.map((col) => {
-                    const widthClass =
-                      col.kind === 'auto-id'
-                        ? 'w-[84px]'
-                        : col.kind === 'select'
-                          ? 'w-[100px]'
-                          : col.kind === 'number'
-                            ? 'w-[84px]'
-                            : col.kind === 'ai-autofill'
-                              ? 'w-[168px]'
-                              : col.id === 'notes'
-                                ? 'w-[216px]'
-                                : 'w-[134px]';
-                    return <col className={widthClass} key={col.id} />;
-                  })}
-                </colgroup>
-                <thead>
-                  <tr className="border-b border-border text-muted-foreground">
+            <div className="relative">
+              <div
+                ref={tableScrollRef}
+                className="overflow-x-auto"
+                data-slot="linked-view-table"
+                onScroll={syncTableRightFade}
+              >
+                <table className="w-full min-w-[52rem] table-fixed border-collapse text-left text-xs">
+                  <colgroup>
                     {resolved.sourcesUsed.length > 1 && (
-                      <th className="px-2 py-1.5 align-middle font-medium">
-                        <span className="flex h-4 items-center leading-4">
-                          Source
-                        </span>
-                      </th>
+                      <col className="w-28" />
                     )}
-                    {resolved.columns.map((col) => (
-                      <th
-                        className={`px-2 py-1.5 align-middle font-medium whitespace-nowrap ${col.kind === 'number' ? 'text-right' : ''}`}
-                        key={col.id}
-                      >
-                        <span
-                          className={`flex h-4 items-center gap-1 leading-4 ${col.kind === 'number' ? 'justify-end' : ''}`}
-                        >
-                          {col.kind === 'ai-autofill' && (
-                            <PlateAiIcon className="size-3 shrink-0 text-foreground" />
-                          )}
-                          {col.name}
-                        </span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {resolved.rows.map((row) => (
-                    <tr
-                      className={`border-b border-border/60 last:border-b-0 ${row.color.rowColor ? ROW_TINT[row.color.rowColor] : ''}`}
-                      data-row-color={row.color.rowColor ?? undefined}
-                      data-row-id={row.rowId}
-                      key={row.rowKey}
-                    >
+                    {resolved.columns.map((col) => {
+                      const widthClass =
+                        col.kind === 'auto-id'
+                          ? 'w-[84px]'
+                          : col.kind === 'select'
+                            ? 'w-[100px]'
+                            : col.kind === 'number'
+                              ? 'w-[84px]'
+                              : col.kind === 'ai-autofill'
+                                ? 'w-[168px]'
+                                : col.id === 'notes'
+                                  ? 'w-[216px]'
+                                  : 'w-[134px]';
+                      return <col className={widthClass} key={col.id} />;
+                    })}
+                  </colgroup>
+                  <thead>
+                    <tr className="border-b border-border text-muted-foreground">
                       {resolved.sourcesUsed.length > 1 && (
-                        <td className="px-2 py-2 align-top leading-5">
-                          <span className="inline-flex h-5 items-center rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
-                            {row.sourceName}
+                        <th className="px-2 py-1.5 align-middle font-medium">
+                          <span className="flex h-4 items-center leading-4">
+                            Source
                           </span>
-                        </td>
+                        </th>
                       )}
-                      {resolved.columns.map((col) => {
-                        const rawVal = row.cells[col.id];
-                        const display =
-                          typeof rawVal === 'number'
-                            ? formatLinkedNumeric(rawVal, col.name)
-                            : formatCellDisplay(rawVal);
-                        const cellColor = row.color.cellColors[col.id];
-                        const autofillState =
-                          col.kind === 'ai-autofill' && col.autofill
-                            ? classifyAutofillRowState(
-                                col.autofill,
-                                row.cells,
-                                row.autofillMeta?.[col.id]
-                              )
-                            : null;
+                      {resolved.columns.map((col) => (
+                        <th
+                          className={`px-2 py-1.5 align-middle font-medium whitespace-nowrap ${
+                            col.kind === 'number' ? 'text-right' : ''
+                          } ${
+                            col.kind === 'auto-id'
+                              ? `sticky left-0 z-10 bg-background ${showTableLeftFade ? 'border-r border-border/60' : ''}`
+                              : ''
+                          }`}
+                          data-column-id={col.id}
+                          data-sticky-col={
+                            col.kind === 'auto-id' ? 'true' : undefined
+                          }
+                          key={col.id}
+                        >
+                          <span
+                            className={`flex h-4 items-center gap-1 leading-4 ${col.kind === 'number' ? 'justify-end' : ''}`}
+                          >
+                            {col.kind === 'ai-autofill' && (
+                              <PlateAiIcon className="size-3 shrink-0 text-foreground" />
+                            )}
+                            {col.name}
+                          </span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {resolved.rows.map((row) => (
+                      <tr
+                        className={`border-b border-border/60 last:border-b-0 ${row.color.rowColor ? ROW_TINT_SOLID[row.color.rowColor] : ''}`}
+                        data-row-color={row.color.rowColor ?? undefined}
+                        data-row-id={row.rowId}
+                        key={row.rowKey}
+                      >
+                        {resolved.sourcesUsed.length > 1 && (
+                          <td className="px-2 py-2 align-top leading-5">
+                            <span className="inline-flex h-5 items-center rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                              {row.sourceName}
+                            </span>
+                          </td>
+                        )}
+                        {resolved.columns.map((col) => {
+                          const rawVal = row.cells[col.id];
+                          const display =
+                            typeof rawVal === 'number'
+                              ? formatLinkedNumeric(rawVal, col.name)
+                              : formatCellDisplay(rawVal);
+                          const cellColor = row.color.cellColors[col.id];
+                          const autofillState =
+                            col.kind === 'ai-autofill' && col.autofill
+                              ? classifyAutofillRowState(
+                                  col.autofill,
+                                  row.cells,
+                                  row.autofillMeta?.[col.id]
+                                )
+                              : null;
 
-                        if (col.kind === 'auto-id') {
-                          return (
-                            <td
-                              className="px-2 py-2 align-top font-mono text-[11px] leading-5"
-                              key={col.id}
-                            >
-                              <span className="inline-flex h-5 items-center rounded border border-border bg-muted/50 px-1.5 whitespace-nowrap">
-                                {display}
-                              </span>
-                            </td>
-                          );
-                        }
+                          if (col.kind === 'auto-id') {
+                            return (
+                              <td
+                                className={`sticky left-0 z-10 px-2 py-2 align-top font-mono text-[11px] leading-5 ${
+                                  row.color.rowColor
+                                    ? ROW_TINT_SOLID[row.color.rowColor]
+                                    : 'bg-background'
+                                } ${showTableLeftFade ? 'border-r border-border/60' : ''}`}
+                                key={col.id}
+                              >
+                                <span className="inline-flex h-5 items-center rounded border border-border bg-muted/50 px-1.5 whitespace-nowrap">
+                                  {display}
+                                </span>
+                              </td>
+                            );
+                          }
 
-                        if (col.kind === 'ai-autofill') {
-                          return (
-                            <td
-                              className="px-2 py-2 align-top leading-5"
-                              data-autofill-state={autofillState ?? undefined}
-                              key={col.id}
-                            >
-                              <div className="flex items-start justify-between gap-1.5">
-                                <span className="text-foreground">
-                                  {display || (
-                                    <span className="text-muted-foreground/60">
-                                      —
+                          if (col.kind === 'ai-autofill') {
+                            return (
+                              <td
+                                className="px-2 py-2 align-top leading-5"
+                                data-autofill-state={autofillState ?? undefined}
+                                key={col.id}
+                              >
+                                <div className="flex items-start justify-between gap-1.5">
+                                  <span className="text-foreground">
+                                    {display || (
+                                      <span className="text-muted-foreground/60">
+                                        —
+                                      </span>
+                                    )}
+                                  </span>
+                                  {autofillState === 'stale' && (
+                                    <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200">
+                                      stale
                                     </span>
                                   )}
+                                </div>
+                              </td>
+                            );
+                          }
+
+                          if (
+                            col.kind === 'text' &&
+                            ctx?.onCellChange &&
+                            !row.locked &&
+                            col.id === 'notes'
+                          ) {
+                            return (
+                              <td
+                                className="px-2 py-2 align-top leading-5"
+                                key={col.id}
+                              >
+                                <textarea
+                                  aria-label={`${col.name} for ${row.rowId}`}
+                                  className="-mx-1 block [field-sizing:content] w-[calc(100%+0.5rem)] resize-none overflow-hidden rounded border-0 bg-transparent px-1 py-0 text-xs leading-5 text-foreground ring-1 ring-transparent ring-inset hover:ring-border focus:bg-background focus:ring-ring focus:outline-none"
+                                  rows={1}
+                                  value={display}
+                                  onChange={(e) =>
+                                    ctx.onCellChange?.(
+                                      row.sourceId,
+                                      row.rowId,
+                                      col.id,
+                                      e.target.value
+                                    )
+                                  }
+                                />
+                              </td>
+                            );
+                          }
+
+                          if (col.kind === 'select' && display) {
+                            return (
+                              <td
+                                className="px-2 py-2 align-top leading-5 whitespace-nowrap"
+                                key={col.id}
+                              >
+                                <span
+                                  className={`inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap ${cellColor ? CELL_BADGE[cellColor] : getLinkedStageTone(display)}`}
+                                >
+                                  {display}
                                 </span>
-                                {autofillState === 'stale' && (
-                                  <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200">
-                                    stale
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                          );
-                        }
+                              </td>
+                            );
+                          }
 
-                        if (
-                          col.kind === 'text' &&
-                          ctx?.onCellChange &&
-                          !row.locked &&
-                          col.id === 'notes'
-                        ) {
                           return (
                             <td
-                              className="px-2 py-2 align-top leading-5"
+                              className={`px-2 py-2 align-top leading-5 whitespace-nowrap ${col.kind === 'number' ? 'text-right tabular-nums' : 'truncate'}`}
                               key={col.id}
                             >
-                              <textarea
-                                aria-label={`${col.name} for ${row.rowId}`}
-                                className="-mx-1 block [field-sizing:content] w-[calc(100%+0.5rem)] resize-none overflow-hidden rounded border-0 bg-transparent px-1 py-0 text-xs leading-5 text-foreground ring-1 ring-transparent ring-inset hover:ring-border focus:bg-background focus:ring-ring focus:outline-none"
-                                rows={1}
-                                value={display}
-                                onChange={(e) =>
-                                  ctx.onCellChange?.(
-                                    row.sourceId,
-                                    row.rowId,
-                                    col.id,
-                                    e.target.value
-                                  )
-                                }
-                              />
+                              {cellColor ? (
+                                <span
+                                  className={`inline-flex h-5 items-center rounded px-1.5 font-medium whitespace-nowrap ${col.kind === 'number' ? '-mr-1.5' : ''} ${CELL_BADGE[cellColor]}`}
+                                >
+                                  {display}
+                                </span>
+                              ) : (
+                                display
+                              )}
                             </td>
                           );
-                        }
-
-                        if (col.kind === 'select' && display) {
-                          return (
-                            <td
-                              className="px-2 py-2 align-top leading-5 whitespace-nowrap"
-                              key={col.id}
-                            >
-                              <span
-                                className={`inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap ${cellColor ? CELL_BADGE[cellColor] : getLinkedStageTone(display)}`}
-                              >
-                                {display}
-                              </span>
-                            </td>
-                          );
-                        }
-
-                        return (
-                          <td
-                            className={`px-2 py-2 align-top leading-5 whitespace-nowrap ${col.kind === 'number' ? 'text-right tabular-nums' : 'truncate'}`}
-                            key={col.id}
-                          >
-                            {cellColor ? (
-                              <span
-                                className={`inline-flex h-5 items-center rounded px-1.5 font-medium whitespace-nowrap ${col.kind === 'number' ? '-mr-1.5' : ''} ${CELL_BADGE[cellColor]}`}
-                              >
-                                {display}
-                              </span>
-                            ) : (
-                              display
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {showTableRightFade && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-background via-background/85 to-transparent"
+                />
+              )}
             </div>
           )}
         </div>
