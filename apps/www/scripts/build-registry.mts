@@ -57,6 +57,7 @@ import { materializeRegistryStyles } from './registry-style-materializer.mts';
 import {
   findUnnormalizedRegistryImports,
   loadRegistryStyleMaps,
+  validateServedRegistryImportClosure,
 } from './registry-style-transform.mts';
 import { openRegistryTransformCache } from './registry-transform-cache.mts';
 import {
@@ -72,7 +73,7 @@ const sourceRoot = path.join(root, 'src/registry');
 const sha256 = (value: string | Buffer) =>
   createHash('sha256').update(value).digest('hex');
 
-const REGISTRY_INPUT_SCHEMA_VERSION = 2;
+const REGISTRY_INPUT_SCHEMA_VERSION = 3;
 
 async function computeRegistryInputSha256({
   servedRegistries,
@@ -290,25 +291,26 @@ async function validateStagedGeneration(stageDir: string) {
     throw new Error('Registry manifest does not contain every style.');
   }
 
+  const canonicalPayloadsByName = new Map<string, RegistryPayload>();
   for (const fileName of publicFiles) {
     if (fileName === 'registry.json') continue;
     const item = JSON.parse(
       await readFile(path.join(stage.publicDir, fileName), 'utf-8')
     ) as RegistryPayload;
-    for (const file of item.files ?? []) {
-      if (
-        typeof file.content !== 'string' ||
-        !/\.[cm]?[jt]sx?$/.test(file.path)
-      ) {
-        continue;
-      }
-      const leaks = findUnnormalizedRegistryImports(file.content, file.path);
-      if (leaks.length > 0) {
-        throw new Error(
-          `Served registry payload ${fileName} (${file.path}) still contains unnormalized @/registry/* imports: ${leaks.join(', ')}`
-        );
-      }
-    }
+    canonicalPayloadsByName.set(fileName.slice(0, -'.json'.length), item);
+  }
+
+  const canonicalClosureViolations = validateServedRegistryImportClosure({
+    payloadsByName: canonicalPayloadsByName,
+    style: PLATE_DEFAULT_REGISTRY_STYLE,
+  });
+  if (canonicalClosureViolations.length > 0) {
+    throw new Error(
+      [
+        `Served registry closure validation failed for ${PLATE_DEFAULT_REGISTRY_STYLE}:`,
+        ...canonicalClosureViolations.slice(0, 20),
+      ].join('\n')
+    );
   }
 
   for (const combination of manifest.combinations) {
@@ -339,6 +341,37 @@ async function validateStagedGeneration(stageDir: string) {
           );
         }
       }
+    }
+  }
+
+  for (const closureStyle of ['new-york', 'base-nova', 'radix-nova'] as const) {
+    const styledPayloadsByName = new Map<string, RegistryPayload>();
+    for (const itemName of canonicalPayloadsByName.keys()) {
+      const response = await createRegistryResponse({
+        directory: 'r',
+        fileName: `${itemName}.json`,
+        origin: 'https://platejs.org',
+        root: stageDir,
+        style: closureStyle,
+      });
+      if (!response) {
+        throw new Error(
+          `Registry closure validation missing ${closureStyle}/${itemName}.json`
+        );
+      }
+      styledPayloadsByName.set(itemName, response);
+    }
+    const styledViolations = validateServedRegistryImportClosure({
+      payloadsByName: styledPayloadsByName,
+      style: closureStyle,
+    });
+    if (styledViolations.length > 0) {
+      throw new Error(
+        [
+          `Served registry closure validation failed for ${closureStyle}:`,
+          ...styledViolations.slice(0, 20),
+        ].join('\n')
+      );
     }
   }
 

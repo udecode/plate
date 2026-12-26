@@ -10,21 +10,68 @@ import {
   PLATE_REGISTRY_STYLE_NAMES,
   type PlateRegistryStyleName,
 } from '@/lib/plate-registry-styles';
+import { ICON_PLACEHOLDER_MODULE } from '@/lib/registry-icon-placeholder';
+import type { RegistryPayload } from '@/lib/registry-payload';
 
+import {
+  isImportableRegistrySource,
+  parseModuleImports,
+} from './registry-imports.mts';
 import { SHADCN_INSTALL_MARKERS } from './vendored-shadcn.mts';
 
-const { transformAsChild } = (await import(
-  pathToFileURL(
-    createRequire(import.meta.resolve('shadcn')).resolve(
-      '@shadcn/registry/internal/transformers/transform-aschild'
-    )
-  ).href
-)) as {
-  transformAsChild: (
-    code: string,
-    opts: { config: { style: string }; filename: string; raw: string }
-  ) => string | Promise<string>;
-};
+const shadcnRequire = createRequire(import.meta.resolve('shadcn'));
+
+const [{ transformAsChild }, { transformImport }, { resolveFilePath }] =
+  (await Promise.all([
+    import(
+      pathToFileURL(
+        shadcnRequire.resolve(
+          '@shadcn/registry/internal/transformers/transform-aschild'
+        )
+      ).href
+    ),
+    import(
+      pathToFileURL(
+        shadcnRequire.resolve(
+          '@shadcn/registry/internal/transformers/transform-import'
+        )
+      ).href
+    ),
+    import(
+      pathToFileURL(
+        shadcnRequire.resolve('@shadcn/registry/internal/resolve-file-path')
+      ).href
+    ),
+  ])) as [
+    {
+      transformAsChild: (
+        code: string,
+        opts: { config: { style: string }; filename: string; raw: string }
+      ) => string | Promise<string>;
+    },
+    {
+      transformImport: (
+        code: string,
+        opts: {
+          config: VirtualShadcnConfig;
+          filename: string;
+          isRemote?: boolean;
+        }
+      ) => string;
+    },
+    {
+      resolveFilePath: (
+        file: { path: string; target?: string; type: string },
+        config: VirtualShadcnConfig,
+        opts: {
+          commonRoot?: string;
+          fileIndex?: number;
+          framework?: string;
+          isSrcDir?: boolean;
+        }
+      ) => string;
+    },
+  ];
 
 export type RegistryStyleMaps = Record<
   PlateRegistryStyleName,
@@ -330,10 +377,8 @@ const REGISTRY_IMPORT_REWRITES: ReadonlyArray<
   [/^@\/registry\/components\//, '@/components/'],
   [/^@\/registry\/bases\/[^/]+\/ui\//, '@/components/ui/'],
   [/^@\/registry\/blocks\/[^/]+\/components\//, '@/components/'],
+  [/^@\/registry\/examples\//, '@/components/'],
 ];
-
-const UNNORMALIZED_REGISTRY_IMPORT_RE =
-  /^@\/registry\/(?:hooks|lib|components|bases|blocks)\//;
 
 function rewriteServedRegistrySpecifier(specifier: string): string {
   for (const [pattern, replacement] of REGISTRY_IMPORT_REWRITES) {
@@ -382,6 +427,11 @@ function collectModuleSpecifierLiterals(source: string, filename: string) {
   for (const node of sf.getDescendants()) {
     if (Node.isImportDeclaration(node) || Node.isExportDeclaration(node)) {
       record(node.getModuleSpecifier());
+    } else if (Node.isImportEqualsDeclaration(node)) {
+      const ref = node.getModuleReference();
+      if (Node.isExternalModuleReference(ref)) {
+        record(ref.getExpression());
+      }
     } else if (
       Node.isCallExpression(node) &&
       node.getExpression().getKind() === SyntaxKind.ImportKeyword
@@ -399,11 +449,11 @@ function collectModuleSpecifierLiterals(source: string, filename: string) {
 }
 
 /**
- * Rewrite Plate's monorepo-internal `@/registry/{hooks,lib,components,bases/.../ui,blocks/.../components}/*`
+ * Rewrite Plate's monorepo-internal `@/registry/{hooks,lib,components,bases/.../ui,blocks/.../components,examples}/*`
  * module specifiers to canonical `@/{hooks,lib,components}/*` consumer aliases before publishing JSON payloads.
  * Upstream `@shadcn/registry`'s `transformImport` requires 3+ segments (`@/registry/<style>/hooks/...`) to match
  * its hooks/lib regexes and otherwise rewrites 2-segment `@/registry/hooks/*` and `@/registry/lib/*` to
- * `@/components/*`, breaking installs whenever `tsconfig.json` has another alias before `@/*`.
+ * `@/components/*`, breaking installs whenever `tsconfig.json` has another alias before `@/*` or omits hooks/lib aliases.
  */
 export function normalizeServedRegistryImports(
   source: string,
@@ -439,9 +489,441 @@ export function findUnnormalizedRegistryImports(
 
   const found: string[] = [];
   for (const literal of collectModuleSpecifierLiterals(source, filename)) {
-    if (UNNORMALIZED_REGISTRY_IMPORT_RE.test(literal.value)) {
+    if (literal.value.startsWith('@/registry/')) {
       found.push(literal.value);
     }
   }
   return found;
+}
+
+export type VirtualShadcnConfig = {
+  aliases: {
+    components: string;
+    hooks?: string;
+    lib?: string;
+    ui?: string;
+    utils?: string;
+  };
+  resolvedPaths: {
+    components: string;
+    cwd: string;
+    hooks: string;
+    lib: string;
+    ui: string;
+    utils: string;
+  };
+  rsc: boolean;
+  style: string;
+  tsx: boolean;
+};
+
+export type VirtualShadcnAliasProfile = {
+  config: VirtualShadcnConfig;
+  name: string;
+};
+
+const VIRTUAL_APP_CWD = '/virtual-app';
+const VIRTUAL_SOURCE_EXTENSIONS = [
+  '',
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '/index.ts',
+  '/index.tsx',
+] as const;
+
+export function createVirtualShadcnAliasProfiles(
+  style: string
+): readonly VirtualShadcnAliasProfile[] {
+  return [
+    {
+      config: {
+        aliases: {
+          components: '@/components',
+          hooks: '@/hooks',
+          lib: '@/lib',
+          ui: '@/components/ui',
+          utils: '@/lib/utils',
+        },
+        resolvedPaths: {
+          components: `${VIRTUAL_APP_CWD}/src/components`,
+          cwd: VIRTUAL_APP_CWD,
+          hooks: `${VIRTUAL_APP_CWD}/src/hooks`,
+          lib: `${VIRTUAL_APP_CWD}/src/lib`,
+          ui: `${VIRTUAL_APP_CWD}/src/components/ui`,
+          utils: `${VIRTUAL_APP_CWD}/src/lib/utils`,
+        },
+        rsc: true,
+        style,
+        tsx: true,
+      },
+      name: 'standard',
+    },
+    {
+      config: {
+        aliases: {
+          components: '@/components',
+          ui: '@/components/ui',
+          utils: '@/lib/utils',
+        },
+        resolvedPaths: {
+          components: `${VIRTUAL_APP_CWD}/src/components`,
+          cwd: VIRTUAL_APP_CWD,
+          hooks: `${VIRTUAL_APP_CWD}/src/hooks`,
+          lib: `${VIRTUAL_APP_CWD}/src/lib`,
+          ui: `${VIRTUAL_APP_CWD}/src/components/ui`,
+          utils: `${VIRTUAL_APP_CWD}/src/lib/utils`,
+        },
+        rsc: true,
+        style,
+        tsx: true,
+      },
+      name: 'minimal-no-hooks-lib',
+    },
+    {
+      config: {
+        aliases: {
+          components: '~/ui-comps',
+          hooks: '~/my-hooks',
+          lib: '~/my-lib',
+          ui: '~/primitives',
+          utils: '~/my-lib/cn',
+        },
+        resolvedPaths: {
+          components: `${VIRTUAL_APP_CWD}/src/ui-comps`,
+          cwd: VIRTUAL_APP_CWD,
+          hooks: `${VIRTUAL_APP_CWD}/src/my-hooks`,
+          lib: `${VIRTUAL_APP_CWD}/src/my-lib`,
+          ui: `${VIRTUAL_APP_CWD}/src/primitives`,
+          utils: `${VIRTUAL_APP_CWD}/src/my-lib/cn`,
+        },
+        rsc: true,
+        style,
+        tsx: true,
+      },
+      name: 'custom-tilde-aliases',
+    },
+  ];
+}
+
+function extractClosureDependency(
+  dependency: string,
+  payloadsByName: ReadonlyMap<string, RegistryPayload>
+): { kind: 'plate' | 'shadcn'; name: string } | null {
+  if (dependency.startsWith('@plate/')) {
+    return { kind: 'plate', name: dependency.slice('@plate/'.length) };
+  }
+  if (dependency.startsWith('@shadcn/')) {
+    return { kind: 'shadcn', name: dependency.slice('@shadcn/'.length) };
+  }
+  if (/^https?:\/\//.test(dependency)) {
+    const fileName = new URL(dependency).pathname.split('/').at(-1);
+    const name = fileName?.endsWith('.json')
+      ? fileName.slice(0, -'.json'.length)
+      : null;
+    if (name && payloadsByName.has(name)) {
+      return { kind: 'plate', name };
+    }
+    return null;
+  }
+  if (/^[a-z0-9-]+$/.test(dependency)) {
+    return { kind: 'shadcn', name: dependency };
+  }
+  return null;
+}
+
+function resolveVirtualImportTarget(
+  specifier: string,
+  fromAbsPath: string,
+  config: VirtualShadcnConfig
+): string | null {
+  if (specifier.startsWith('.')) {
+    return path.posix.normalize(
+      path.posix.join(path.posix.dirname(fromAbsPath), specifier)
+    );
+  }
+
+  const aliasEntries: Array<readonly [string, string]> = [];
+  if (config.aliases.utils) {
+    aliasEntries.push([config.aliases.utils, config.resolvedPaths.utils]);
+  }
+  if (config.aliases.ui) {
+    aliasEntries.push([config.aliases.ui, config.resolvedPaths.ui]);
+  }
+  if (config.aliases.components) {
+    aliasEntries.push([
+      config.aliases.components,
+      config.resolvedPaths.components,
+    ]);
+  }
+  if (config.aliases.hooks) {
+    aliasEntries.push([config.aliases.hooks, config.resolvedPaths.hooks]);
+  }
+  if (config.aliases.lib) {
+    aliasEntries.push([config.aliases.lib, config.resolvedPaths.lib]);
+  }
+  const rootPrefix = config.aliases.components.split('/')[0];
+  if (rootPrefix) {
+    aliasEntries.push([rootPrefix, `${VIRTUAL_APP_CWD}/src`]);
+  }
+  aliasEntries.sort((left, right) => right[0].length - left[0].length);
+
+  for (const [alias, targetDir] of aliasEntries) {
+    if (specifier === alias) return targetDir;
+    if (specifier.startsWith(`${alias}/`)) {
+      return path.posix.normalize(
+        path.posix.join(targetDir, specifier.slice(alias.length + 1))
+      );
+    }
+  }
+
+  return null;
+}
+
+function transformSpecifiersWithShadcn(
+  specifiers: Iterable<string>,
+  config: VirtualShadcnConfig
+): Map<string, string> {
+  const unique = [...new Set(specifiers)];
+  const mapping = new Map<string, string>();
+  if (unique.length === 0) return mapping;
+
+  const syntheticSource = unique
+    .map((specifier, index) =>
+      specifier === '@/lib/utils' || specifier.endsWith('/lib/utils')
+        ? `import { cn as _cn${index} } from ${JSON.stringify(specifier)};`
+        : `import * as _m${index} from ${JSON.stringify(specifier)};`
+    )
+    .join('\n');
+
+  const transformed = transformImport(syntheticSource, {
+    config,
+    filename: 'closure-check.tsx',
+    isRemote: false,
+  });
+  const lines = transformed.split('\n');
+
+  for (let index = 0; index < unique.length; index++) {
+    const line = lines[index] ?? '';
+    const match = /\bfrom\s+(['"])([^'"]+)\1;?\s*$/.exec(line);
+    mapping.set(unique[index], match?.[2] ?? unique[index]);
+  }
+
+  return mapping;
+}
+
+/**
+ * Verify that every served registry payload has zero `@/registry/*` leaks and
+ * that every internal module specifier transformed by `@shadcn/registry`'s real
+ * `transformImport` resolves to a real target file installed within the item's
+ * transitive `registryDependencies` closure.
+ */
+export function validateServedRegistryImportClosure({
+  payloadsByName,
+  profiles,
+  style,
+}: {
+  payloadsByName: ReadonlyMap<string, RegistryPayload>;
+  profiles?: readonly VirtualShadcnAliasProfile[];
+  style: string;
+}): string[] {
+  const activeProfiles = profiles ?? createVirtualShadcnAliasProfiles(style);
+  const violations: string[] = [];
+  const rawSpecifiersByFileKey = new Map<string, string[]>();
+  const transformableSpecifiers = new Set<string>();
+
+  for (const [itemName, payload] of payloadsByName) {
+    for (const file of payload.files ?? []) {
+      if (
+        typeof file.content !== 'string' ||
+        !isImportableRegistrySource(file.path)
+      ) {
+        continue;
+      }
+      const key = `${file.path}\0${file.content}`;
+      let specifiers = rawSpecifiersByFileKey.get(key);
+      if (!specifiers) {
+        specifiers = parseModuleImports(file.content, {
+          filePath: file.path,
+        }).map((entry) => entry.specifier);
+        rawSpecifiersByFileKey.set(key, specifiers);
+      }
+
+      const leaks = specifiers.filter((specifier) =>
+        specifier.startsWith('@/registry/')
+      );
+      if (leaks.length > 0) {
+        violations.push(
+          `${style} ${itemName}:${file.path} leaks unnormalized @/registry/* specifier(s): ${leaks.join(', ')}`
+        );
+      }
+
+      if (file.type !== 'registry:file' && file.type !== 'registry:item') {
+        for (const specifier of specifiers) {
+          if (
+            specifier.startsWith('@/') ||
+            specifier.startsWith('~/') ||
+            specifier.startsWith('#')
+          ) {
+            transformableSpecifiers.add(specifier);
+          }
+        }
+      }
+    }
+  }
+
+  const closureItemsByName = new Map<
+    string,
+    { plateItems: Set<string>; shadcnUi: Set<string> }
+  >();
+  const getClosure = (rootName: string) => {
+    const cached = closureItemsByName.get(rootName);
+    if (cached) return cached;
+
+    const plateItems = new Set<string>();
+    const shadcnUi = new Set<string>();
+    const queue = [rootName];
+
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (!current || plateItems.has(current)) continue;
+      plateItems.add(current);
+
+      const currentPayload = payloadsByName.get(current);
+      if (!currentPayload) continue;
+
+      for (const dep of currentPayload.registryDependencies ?? []) {
+        const target = extractClosureDependency(dep, payloadsByName);
+        if (!target) continue;
+        if (target.kind === 'plate') {
+          if (!plateItems.has(target.name)) queue.push(target.name);
+        } else {
+          shadcnUi.add(target.name);
+        }
+      }
+    }
+
+    const result = { plateItems, shadcnUi };
+    closureItemsByName.set(rootName, result);
+    return result;
+  };
+
+  for (const profile of activeProfiles) {
+    const { config } = profile;
+    const transformedMap = transformSpecifiersWithShadcn(
+      transformableSpecifiers,
+      config
+    );
+    const isStandardLibDir =
+      config.resolvedPaths.lib === `${VIRTUAL_APP_CWD}/src/lib`;
+
+    const resolvedFilesByItem = new Map<string, string[]>();
+    for (const [itemName, payload] of payloadsByName) {
+      const destinations: string[] = [];
+      for (const file of payload.files ?? []) {
+        const dest = resolveFilePath(
+          {
+            path: file.path,
+            target: typeof file.target === 'string' ? file.target : undefined,
+            type: file.type,
+          },
+          config,
+          { framework: 'next-app', isSrcDir: true }
+        );
+        if (dest) destinations.push(dest);
+      }
+      resolvedFilesByItem.set(itemName, destinations);
+    }
+
+    for (const [itemName, payload] of payloadsByName) {
+      const files = payload.files ?? [];
+      if (files.length === 0) continue;
+
+      const closure = getClosure(itemName);
+      const installedFiles = new Set<string>([
+        `${config.resolvedPaths.utils}.ts`,
+      ]);
+      for (const depName of closure.plateItems) {
+        for (const dest of resolvedFilesByItem.get(depName) ?? []) {
+          installedFiles.add(dest);
+        }
+      }
+      for (const uiName of closure.shadcnUi) {
+        installedFiles.add(
+          path.posix.join(config.resolvedPaths.ui, `${uiName}.tsx`)
+        );
+      }
+
+      for (const file of files) {
+        if (
+          typeof file.content !== 'string' ||
+          !isImportableRegistrySource(file.path)
+        ) {
+          continue;
+        }
+        const dest = resolveFilePath(
+          {
+            path: file.path,
+            target: typeof file.target === 'string' ? file.target : undefined,
+            type: file.type,
+          },
+          config,
+          { framework: 'next-app', isSrcDir: true }
+        );
+        if (!dest) continue;
+
+        const bypassTransform =
+          file.type === 'registry:file' || file.type === 'registry:item';
+        const rawSpecifiers =
+          rawSpecifiersByFileKey.get(`${file.path}\0${file.content}`) ?? [];
+
+        for (const rawSpecifier of rawSpecifiers) {
+          if (rawSpecifier === ICON_PLACEHOLDER_MODULE) continue;
+          const specifier = bypassTransform
+            ? rawSpecifier
+            : (transformedMap.get(rawSpecifier) ?? rawSpecifier);
+
+          if (
+            !specifier.startsWith('.') &&
+            !specifier.startsWith('@/') &&
+            !specifier.startsWith('~/') &&
+            !specifier.startsWith('#')
+          ) {
+            continue;
+          }
+          // shadcn CLI skips transformImport on registry:file/registry:item, so
+          // relative cross-folder imports like ../../../lib/files assume the
+          // standard src/lib layout rather than custom lib alias directories.
+          if (
+            bypassTransform &&
+            specifier.startsWith('.') &&
+            !isStandardLibDir
+          ) {
+            continue;
+          }
+
+          const resolvedBase = resolveVirtualImportTarget(
+            specifier,
+            dest,
+            config
+          );
+          if (!resolvedBase) continue;
+
+          const found = VIRTUAL_SOURCE_EXTENSIONS.some((ext) =>
+            installedFiles.has(`${resolvedBase}${ext}`)
+          );
+          if (!found) {
+            violations.push(
+              `${style} [${profile.name}] ${itemName}:${file.path} -> ${rawSpecifier} => ${specifier} (resolved ${resolvedBase}, missing from installed dependency closure)`
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return violations;
 }

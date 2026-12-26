@@ -21,27 +21,35 @@ import {
 const REGISTRY_HOMEPAGE = 'https://platejs.org';
 const EDITOR_COMPONENT_PATH_SEGMENT = 'components/editor/';
 const EDITOR_COMPONENT_TARGET_PREFIX = '@components/editor/';
+const EXAMPLE_PATH_PREFIX = 'examples/';
+const EXAMPLE_TARGET_PREFIX = '@components/';
 
 export { PLATE_DEFAULT_REGISTRY_BASE, PLATE_REGISTRY_BASES };
 export type { PlateRegistryBase };
 
-function getEditorComponentTarget(filePath: string) {
+function getDefaultComponentTarget(filePath: string) {
   const segmentIndex = filePath.indexOf(EDITOR_COMPONENT_PATH_SEGMENT);
 
-  if (segmentIndex === -1) return null;
+  if (segmentIndex !== -1) {
+    return `${EDITOR_COMPONENT_TARGET_PREFIX}${filePath.slice(
+      segmentIndex + EDITOR_COMPONENT_PATH_SEGMENT.length
+    )}`;
+  }
 
-  return `${EDITOR_COMPONENT_TARGET_PREFIX}${filePath.slice(
-    segmentIndex + EDITOR_COMPONENT_PATH_SEGMENT.length
-  )}`;
+  if (filePath.startsWith(EXAMPLE_PATH_PREFIX)) {
+    return `${EXAMPLE_TARGET_PREFIX}${filePath.slice(EXAMPLE_PATH_PREFIX.length)}`;
+  }
+
+  return null;
 }
 
-function withEditorComponentTargets(
+function withDefaultComponentTargets(
   items: Registry['items']
 ): Registry['items'] {
   return items.map((item) => ({
     ...item,
     files: item.files?.map((file) => {
-      const target = getEditorComponentTarget(file.path);
+      const target = getDefaultComponentTarget(file.path);
 
       if (file.target || !target) {
         return file;
@@ -113,7 +121,7 @@ export function createPlateRegistryItems({
   base?: PlateRegistryBase;
 } = {}): Registry['items'] {
   return withEditorBase(
-    withEditorComponentTargets([
+    withDefaultComponentTargets([
       ...registryInit,
       ...registryEditor,
       ...registryComponents,

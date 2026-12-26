@@ -15,6 +15,9 @@ const SHADCN_TRANSFORMED_CODE_EXT_REGEX = /\.(?:[cm]?[jt]sx?)$/i;
 const LEADING_WHITESPACE_CHAR_REGEX = /[\s\u0085\u200B]/;
 const LINE_BREAK_CHAR_REGEX = /[\n\r\u2028\u2029]/;
 
+const ALIAS_IMPORT_REGEX =
+  /(['"])@\/(?:((?:registry\/)?lib\/utils)(?=\1)|((?:registry\/bases\/[^/'"]+\/ui|components\/ui)\/)|((?:registry\/(?:blocks\/[^/'"]+\/)?components|registry\/examples|components)\/)|((?:registry\/)?lib\/)|((?:registry\/)?hooks\/))/g;
+
 export function transformRegistryFileContent(
   rawContent: string,
   componentsConfig: ComponentsJson | null,
@@ -29,27 +32,29 @@ export function transformRegistryFileContent(
   const aliases = preResolvedAliases ?? resolveAliases(componentsConfig);
   const iconLibrary = componentsConfig?.iconLibrary ?? 'lucide';
 
-  let out = rawContent;
-  out = out.replaceAll(
-    /(['"])@\/registry\/components\/editor\//g,
-    `$1${aliases.componentsImport}/editor/`
-  );
-  out = out.replaceAll(
-    /(['"])@\/registry\/bases\/[^/'"]+\/ui\//g,
-    `$1${aliases.uiImport}/`
-  );
-  out = out.replaceAll(/(['"])@\/components\/ui\//g, `$1${aliases.uiImport}/`);
-  out = out.replaceAll(/(['"])@\/registry\/lib\//g, `$1${aliases.libImport}/`);
-  out = out.replaceAll(
-    /(['"])@\/registry\/hooks\//g,
-    `$1${aliases.hooksImport}/`
-  );
-  out = out.replaceAll(
-    /(\bfrom\s+)(['"])@\/(?:registry\/)?lib\/utils\2/g,
-    `$1$2${aliases.utilsImport}$2`
-  );
+  // Transform icon placeholders first so '@/components/icon-placeholder' is
+  // removed before custom component aliases rewrite '@/components/*' imports.
+  const withIcons = transformIcons(rawContent, iconLibrary);
 
-  return transformIcons(out, iconLibrary);
+  return withIcons.replaceAll(
+    ALIAS_IMPORT_REGEX,
+    (
+      match,
+      quote: string,
+      utilsMatch: string | undefined,
+      uiMatch: string | undefined,
+      componentsMatch: string | undefined,
+      libMatch: string | undefined,
+      hooksMatch: string | undefined
+    ) => {
+      if (utilsMatch) return `${quote}${aliases.utilsImport}`;
+      if (uiMatch) return `${quote}${aliases.uiImport}/`;
+      if (componentsMatch) return `${quote}${aliases.componentsImport}/`;
+      if (libMatch) return `${quote}${aliases.libImport}/`;
+      if (hooksMatch) return `${quote}${aliases.hooksImport}/`;
+      return match;
+    }
+  );
 }
 
 function stripLeadingJsTsTrivia(content: string): string {
