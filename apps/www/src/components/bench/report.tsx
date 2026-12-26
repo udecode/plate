@@ -6,8 +6,9 @@ import {
 } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { siteConfig } from '@/config/site';
 import { getBenchmark } from '@/lib/bench/loader';
 import { methodFields, warning } from '@/lib/bench/results';
@@ -50,14 +51,14 @@ export function reportMetadata(
 }
 
 export function ReportPage({
-  actions,
+  secondaryAction,
   section,
   title,
   heading,
   description,
   children,
 }: {
-  actions?: ReactNode;
+  secondaryAction?: ReactElement;
   section: Section;
   title: string;
   heading?: ReactNode;
@@ -103,9 +104,14 @@ export function ReportPage({
         <p className="mt-3 max-w-2xl text-base leading-relaxed text-pretty text-muted-foreground">
           {description}
         </p>
-        {actions && (
+        {secondaryAction && (
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
-            {actions}
+            <Button asChild className="shadow-none" size="sm">
+              <Link href="/docs/installation">Get started</Link>
+            </Button>
+            <Button asChild className="shadow-none" size="sm" variant="outline">
+              {secondaryAction}
+            </Button>
           </div>
         )}
         {message && (

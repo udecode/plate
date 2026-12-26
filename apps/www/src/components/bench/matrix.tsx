@@ -7,9 +7,10 @@ import { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import {
   checkpoints,
+  formatLaneLabel,
   formatValue,
   matrixRows,
-  metrics,
+  recordedMetrics,
 } from '@/lib/bench/results';
 import type { Benchmark, Measurement } from '@/lib/bench/schema';
 
@@ -38,6 +39,8 @@ export function Matrix({
 }) {
   const [filter, setFilter] = useState('');
   const query = filter.trim().toLowerCase();
+  const crossSuite = suites.length > 1;
+  const metrics = recordedMetrics(suites.flatMap((suite) => suite.lanes));
   const rows = matrixRows(suites, surfaces).filter(
     ({ suite, lane, surface }) => {
       if (!query) return true;
@@ -45,6 +48,7 @@ export function Matrix({
         `${suite.id}:${lane.id}`,
         suite.label,
         lane.label,
+        formatLaneLabel(lane.label),
         surface.id,
         surface.label,
         surface.group,
@@ -120,17 +124,23 @@ export function Matrix({
                 >
                   <th
                     scope="row"
-                    className="text-left font-medium max-md:col-span-2"
+                    className="text-left font-medium text-pretty max-md:col-span-2 md:min-w-52 md:whitespace-normal"
                   >
-                    <Link
-                      className="hover:underline"
-                      href={`/bench/${suite.id}`}
-                    >
-                      {lane.label}
-                    </Link>
-                    <span className="text-xs font-normal text-muted-foreground max-md:ml-2 md:block">
-                      {suite.label}
-                    </span>
+                    {crossSuite ? (
+                      <>
+                        <Link
+                          className="hover:underline"
+                          href={`/bench/${suite.id}`}
+                        >
+                          {formatLaneLabel(lane.label)}
+                        </Link>
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          {suite.label}
+                        </span>
+                      </>
+                    ) : (
+                      formatLaneLabel(lane.label)
+                    )}
                   </th>
                   <td className="text-left max-md:col-span-2">
                     {surface.label}{' '}
@@ -176,14 +186,14 @@ export function AllResults(props: Parameters<typeof Matrix>[0]) {
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="rounded-lg border p-5"
+      className="rounded-lg border px-5 text-sm"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer font-medium">
-        Full cross-suite matrix
+      <summary className="cursor-pointer py-4 font-medium">
+        All results across suites
       </summary>
       {open && (
-        <div className="mt-5">
+        <div className="pb-5">
           <Matrix {...props} />
         </div>
       )}

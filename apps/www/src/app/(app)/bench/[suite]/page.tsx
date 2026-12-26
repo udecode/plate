@@ -4,7 +4,7 @@ import { Downloads } from '@/components/bench/benchmarks';
 import { Matrix } from '@/components/bench/matrix';
 import { ReportPage, reportMetadata } from '@/components/bench/report';
 import { getBenchmark } from '@/lib/bench/loader';
-import { metrics } from '@/lib/bench/results';
+import { recordedMetrics } from '@/lib/bench/results';
 
 type Props = { params: Promise<{ suite: string }> };
 
@@ -42,7 +42,7 @@ export default async function SuitePage(props: Props) {
         versions={provenance.versions}
       />
       <dl className="grid gap-5 text-sm sm:grid-cols-3">
-        {metrics.map((metric) => (
+        {recordedMetrics(suite.lanes).map((metric) => (
           <div key={metric.id}>
             <dt className="font-medium">{metric.label}</dt>
             <dd className="mt-1 text-pretty text-muted-foreground">

@@ -67,6 +67,14 @@ export const metrics = [
 
 export type Metric = (typeof metrics)[number];
 
+export function recordedMetrics(lanes: Lane[]) {
+  return metrics.filter((metric) =>
+    lanes.some((lane) =>
+      Object.values(lane.results).some((row) => row[metric.id] != null)
+    )
+  );
+}
+
 const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
 export function formatValue(value: number, unit: Metric['unit'] = 'B') {
@@ -93,6 +101,17 @@ export function rank(
     .sort((a, b) =>
       metric.higherIsBetter ? b.value - a.value : a.value - b.value
     );
+}
+
+/** Picks the opening workload by spread, not by hand, so the default favors no editor. */
+export function widestLane(suite: Suite) {
+  const spread = (lane: Lane) => {
+    const values = Object.values(lane.results).map((row) => row.frameMs);
+    return Math.max(...values) - Math.min(...values);
+  };
+  return suite.lanes.reduce((widest, lane) =>
+    spread(lane) > spread(widest) ? lane : widest
+  );
 }
 
 export const groups = ['React', 'Vanilla'] as const;

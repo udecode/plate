@@ -3,7 +3,7 @@ title: Pro Installation
 description: Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.
 ---
 
-Install `@plate-pro/*` modules and Pro skills directly into your repository using your organization API key from [/account](/account). No private `.npmrc` registry is required.
+Install `@plate-pro/*` source packs and Pro skills directly into your repository using your organization API key from [/account](/account). No private `.npmrc` registry is required.
 
 ## Prerequisites
 
@@ -28,7 +28,7 @@ curl -sS -H "Authorization: Bearer $PLATE_API_KEY" https://api.platejs.org/whoam
 
 ## 2. Configure `components.json`
 
-Configure `iconLibrary`, `@plate`, and `@plate-pro` in `components.json` (add `@plate-business` as well if your organization holds a Business plan). Styled `@plate` registry items use `iconLibrary` (`lucide`, `tabler`, `hugeicons`, `phosphor`, or `remixicon`) to transform icon imports during `shadcn add`, and `@plate-pro/*` modules pull their MIT `@plate/*` dependencies from `@plate`:
+Configure `iconLibrary`, `@plate`, and `@plate-pro` in `components.json` (add `@plate-business` as well if your organization holds a Business plan). Styled `@plate` registry items use `iconLibrary` (`lucide`, `tabler`, `hugeicons`, `phosphor`, or `remixicon`) to transform icon imports during `shadcn add`, and `@plate-pro/*` source packs pull their MIT `@plate/*` dependencies from `@plate`:
 
 ```json title="components.json"
 {
@@ -53,25 +53,25 @@ Configure `iconLibrary`, `@plate`, and `@plate-pro` in `components.json` (add `@
 
 Keep `"@plate"` pointed at `https://beta.platejs.org/r/{style}/{name}.json` so `{style}` matches your `components.json` style (`ui-sdk-*`, `base-*`, or `radix-*`). Without `iconLibrary`, styled `@plate/*` components leave untransformed `@/components/icon-placeholder` imports.
 
-## 3. Install `@plate-pro/*` modules
+## 3. Install `@plate-pro/*` source packs
 
-Export `PLATE_API_KEY` in your shell and add any module from the [Plate Pro catalog](/docs/pro):
+Export `PLATE_API_KEY` in your shell and add any source pack from the [Plate Pro catalog](/docs/pro):
 
 ```bash
 npx shadcn@latest add @plate-pro/collab-do
 ```
 
-Multiple modules can be added in one command:
+Add several source packs in one command:
 
 ```bash
 npx shadcn@latest add @plate-pro/collab-do @plate-pro/doc-share @plate-pro/governance
 ```
 
-Each module copies owned TypeScript files and any required MIT `@plate/*` registry dependencies straight into your project.
+Each source pack copies owned TypeScript files and any required MIT `@plate/*` registry dependencies straight into your project.
 
-## 4. Upgrade customized modules with 3-way `plate sync`
+## 4. Upgrade customized source packs with 3-way `plate sync`
 
-Because modules install as source files you own and edit, use `@platejs/cli sync` to merge upstream updates across releases without overwriting local edits:
+Because source packs install as files you own and edit, use `@platejs/cli sync` to merge upstream updates across releases without overwriting local edits:
 
 ```bash
 npx @platejs/cli@beta sync @plate-pro/collab-do

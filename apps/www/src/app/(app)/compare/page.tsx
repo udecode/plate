@@ -23,6 +23,7 @@ export default function ComparePage() {
         </>
       }
       description={description}
+      secondaryAction={<Link href="/bench">View benchmarks</Link>}
     >
       <Comparison peers={peers} />
       <section>

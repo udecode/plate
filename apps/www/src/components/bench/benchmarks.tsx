@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 import { getBenchmark } from '@/lib/bench/loader';
-import { formatValue, peerWins } from '@/lib/bench/results';
+import { formatLaneLabel, formatValue, peerWins } from '@/lib/bench/results';
 import type { Suite } from '@/lib/bench/schema';
 
 export function Summary() {
@@ -22,11 +22,11 @@ export function Summary() {
     },
   ];
   return (
-    <dl className="grid grid-cols-[1fr_auto_1fr_1fr] border-y py-3 sm:grid-cols-4 sm:py-4">
+    <dl className="grid grid-cols-4 border-y py-3 sm:py-4">
       {stats.map(({ label, value }) => (
         <div
           key={label}
-          className="flex flex-col-reverse gap-0.5 border-l px-2 first:border-0 first:pl-0 last:pr-0 sm:pl-5"
+          className="flex flex-col-reverse gap-0.5 border-l pl-2 first:border-0 first:pl-0 sm:pl-5"
         >
           <dt className="text-xs text-muted-foreground sm:text-sm">{label}</dt>
           <dd className="text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
@@ -43,25 +43,37 @@ export function PeerWins() {
   const wins = peerWins(report);
   return (
     <section>
-      <h2 className="text-xl font-semibold tracking-tight">Where peers win</h2>
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 className="text-xl font-semibold tracking-tight">
+          Where peers win
+        </h2>
+        <span className="text-sm text-muted-foreground tabular-nums">
+          {wins.length} {wins.length === 1 ? 'result' : 'results'}
+        </span>
+      </div>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
         {report.provenance.draft ? 'In this sample, the' : 'The'} fastest peer
         reached the second frame before every Plate configuration in its group
         on these workloads. Small differences can fall within run-to-run
         variation.
       </p>
-      <ul className="mt-4 max-h-80 divide-y overflow-auto border-y">
+      <ul className="mt-4 max-h-84 scroll-fade-b divide-y overflow-auto border-y">
         {wins.map(({ suite, lane, group, best, plate }) => (
           <li
             key={`${suite.id}:${lane.id}:${group}`}
             className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm tabular-nums"
           >
-            <Link
-              href={`/bench/${suite.id}`}
-              className="font-medium hover:underline"
-            >
-              {suite.label} · {lane.label} · {group}
-            </Link>
+            <div>
+              <Link
+                href={`/bench/${suite.id}`}
+                className="font-medium hover:underline"
+              >
+                {formatLaneLabel(lane.label)}
+              </Link>
+              <span className="block text-xs text-muted-foreground">
+                {suite.label} · {group}
+              </span>
+            </div>
             <span>
               {best.surface.label} {formatValue(best.value, 'ms')}{' '}
               <span className="text-muted-foreground">

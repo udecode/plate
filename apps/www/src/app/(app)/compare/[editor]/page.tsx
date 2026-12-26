@@ -4,7 +4,6 @@ import { notFound } from 'next/navigation';
 
 import { Comparison, PeerResults } from '@/components/bench/comparison';
 import { ReportPage, reportMetadata } from '@/components/bench/report';
-import { Button } from '@/components/ui/button';
 import { getBenchmark } from '@/lib/bench/loader';
 
 type Props = { params: Promise<{ editor: string }> };
@@ -49,17 +48,10 @@ export default async function EditorPage(props: Props) {
       section="compare"
       title={`Plate vs ${peer.name}`}
       description={peer.tradeoff}
-      actions={
-        <>
-          <Button asChild className="shadow-none" size="sm">
-            <Link href="/docs/installation">Get started</Link>
-          </Button>
-          <Button asChild className="shadow-none" size="sm" variant="outline">
-            <Link href={migrateHref}>
-              {hasGuide ? `Migrate from ${peer.name}` : 'Migration guides'}
-            </Link>
-          </Button>
-        </>
+      secondaryAction={
+        <Link href={migrateHref}>
+          {hasGuide ? `Migrate from ${peer.name}` : 'Migration guides'}
+        </Link>
       }
     >
       <Comparison peers={[peer]} />
