@@ -12,6 +12,7 @@ import {
 import {
   createView,
   type Range,
+  selectionGet,
   selectionRoot,
   getEditableElement,
   revealEditorTarget,
@@ -73,6 +74,7 @@ import {
   decideSuggestionBatch,
   decideSuggestionGroup,
   EMPTY_CONFLICT_AUTHORS,
+  escapeSuggestionCssString,
   firstSuggestionGroupRange,
   formatConflictAuthorsLabel,
   formatSuggestionAppliedMessage,
@@ -296,6 +298,56 @@ const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
 
 const revealInDetails = (view: Editor | null | undefined, range: Range) =>
   Boolean(view ? revealEditorTarget(view, range) : undefined);
+
+const isSuggestionGroupVisibleInViewport = ({
+  barEl,
+  editor,
+  groupId,
+  range,
+}: {
+  barEl: HTMLDivElement | null;
+  editor: Editor;
+  groupId: string;
+  range: Range | null;
+}): boolean => {
+  if (typeof window === 'undefined') return true;
+  const matchRoot = range ? selectionRoot(range) : undefined;
+  const editable = getEditableElement(editor, matchRoot);
+  if (!editable) return true;
+  const escaped = escapeSuggestionCssString(groupId);
+  const nodes = editable.querySelectorAll(
+    `[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`
+  );
+  if (nodes.length === 0) return true;
+  const rects = [...nodes]
+    .map((node) => node.getBoundingClientRect())
+    .filter((rect) => rect.width > 0 || rect.height > 0);
+  if (rects.length === 0) return true;
+  const win = editable.ownerDocument.defaultView ?? window;
+  let visTop = barEl ? Math.max(0, barEl.getBoundingClientRect().bottom) : 0;
+  let visBottom = win.innerHeight;
+  let parent = editable.parentElement;
+  while (parent) {
+    const style = win.getComputedStyle(parent);
+    if (
+      style.overflowY === 'auto' ||
+      style.overflowY === 'scroll' ||
+      style.overflowY === 'hidden' ||
+      style.overflowY === 'clip'
+    ) {
+      const parentRect = parent.getBoundingClientRect();
+      if (parentRect.height > 0) {
+        visTop = Math.max(visTop, parentRect.top);
+        visBottom = Math.min(visBottom, parentRect.bottom);
+      }
+    }
+    parent = parent.parentElement;
+  }
+  if (visBottom <= visTop) return true;
+  return rects.some(
+    (rect) => rect.bottom > visTop + 4 && rect.top < visBottom - 4
+  );
+};
 
 const scrollGroupRangeIntoView = ({
   areas,
@@ -848,10 +900,73 @@ function SuggestionReviewBarContent({
     : allGroups;
 
   const { activeId, setActiveId } = useActiveAuthored();
+  const caretGroupKey = useEditorSelector(
+    (current) => {
+      if (isPreview) return null;
+      const sel = selectionGet(current);
+      if (!sel || !('anchor' in sel)) return null;
+      const direct = authoredGroups(current, { at: sel })[0] ?? null;
+      if (direct) return `${direct.id}:${direct.revision}`;
+      if (sel.anchor.offset > 0) {
+        const prev =
+          authoredGroups(current, {
+            at: { ...sel.anchor, offset: sel.anchor.offset - 1 },
+          })[0] ?? null;
+        if (prev) return `${prev.id}:${prev.revision}`;
+      }
+      return null;
+    },
+    { dependsOn: ['selection', 'document', 'authored'] }
+  );
+  const caretGroupId = caretGroupKey
+    ? caretGroupKey.slice(0, caretGroupKey.lastIndexOf(':'))
+    : null;
   const activeIndex = activeId
     ? groups.findIndex((group) => group.id === activeId)
     : -1;
   const [lastIndex, setLastIndex] = React.useState(0);
+  const [handledCaretGroupKey, setHandledCaretGroupKey] = React.useState<
+    string | null
+  >(caretGroupKey);
+
+  if (caretGroupKey !== handledCaretGroupKey) {
+    setHandledCaretGroupKey(caretGroupKey);
+    if (caretGroupId && !isPreview) {
+      const liveIndex = allGroups.findIndex(
+        (group) => group.id === caretGroupId
+      );
+      if (liveIndex !== -1) {
+        if (authorFilter && allGroups[liveIndex]?.authorId !== authorFilter) {
+          setSelectedAuthor(null);
+        }
+        if (lastIndex !== liveIndex) {
+          setLastIndex(liveIndex);
+        }
+      }
+    }
+  }
+
+  const lastCaretGroupKeyRef = React.useRef<string | null>(caretGroupKey);
+
+  React.useEffect(() => {
+    if (caretGroupKey === lastCaretGroupKeyRef.current) return;
+    lastCaretGroupKeyRef.current = caretGroupKey;
+    if (!caretGroupId || isPreview) return;
+    if (
+      activeId &&
+      activeId !== caretGroupId &&
+      allGroups.some((group) => group.id === caretGroupId)
+    ) {
+      setActiveId(null);
+    }
+  }, [
+    activeId,
+    allGroups,
+    caretGroupId,
+    caretGroupKey,
+    isPreview,
+    setActiveId,
+  ]);
   const [handledFocusGroupId, setHandledFocusGroupId] = React.useState<
     string | null
   >(null);
@@ -1054,6 +1169,22 @@ function SuggestionReviewBarContent({
     if (!activeGroup || readOnly || isPreview) return;
     if (action === 'accept' && !canAccept) return;
     if (action === 'reject' && !canReject) return;
+    if (related.length === 0) {
+      const targetRange = firstSuggestionGroupRange(editor, activeGroup.id);
+      if (
+        !isSuggestionGroupVisibleInViewport({
+          barEl: barRef.current,
+          editor,
+          groupId: activeGroup.id,
+          range: targetRange,
+        })
+      ) {
+        setOutcomeState(null);
+        setActiveId(activeGroup.id);
+        scrollToGroup(activeGroup.id);
+        return;
+      }
+    }
     const previousIndex = Math.max(0, effectiveIndex);
     const conflictAuthorById =
       action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
