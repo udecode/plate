@@ -2,78 +2,39 @@
 
 import { cn } from 'cn';
 import {
-  AlignCenterIcon,
-  AlignJustifyIcon,
-  AlignLeftIcon,
-  AlignRightIcon,
-  AlignVerticalJustifyCenterIcon,
-  ArrowDown,
-  ArrowDownAZIcon,
-  ArrowDownToLineIcon,
-  ArrowDownZAIcon,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  ArrowUpToLineIcon,
-  BetweenVerticalEndIcon,
-  BetweenVerticalStartIcon,
-  BoldIcon,
-  CheckIcon,
-  ClipboardCopyIcon,
-  Columns3Icon,
-  CombineIcon,
-  CopyIcon,
-  EraserIcon,
-  Grid2X2Icon,
-  GripHorizontal,
-  GripVertical,
-  ItalicIcon,
-  LockIcon,
-  LockOpenIcon,
-  MinusIcon,
-  PaintBucketIcon,
-  PinIcon,
-  PlusIcon,
-  Rows3Icon,
-  SlidersHorizontalIcon,
-  SquareSplitHorizontalIcon,
-  TableIcon,
-  Trash2Icon,
-  UnderlineIcon,
-  UngroupIcon,
-  XIcon,
-} from 'lucide-react';
-import {
+  AuthoredPolicyPort,
+  LockPolicyPort,
+  type ElementNode,
   type NodeKey,
-  isElementNode,
+  facet,
   focusEditor,
   getEditorRootElement,
-  selectionGet,
-  selectionNodeEntries,
+  hasEditorDrag,
   hasPlugin,
+  isElementNode,
+  nodesBlocks,
+  nodesSet,
   pluginShortcuts,
   provide,
+  resolveDOMNode,
+  selectionGet,
+  selectionNodeEntries,
+  selectionRoot,
   slotFacet,
+  startEditorDrag,
 } from 'platejs';
 import {
-  AuthoredPlugin,
-  authoredView as plateAuthoredView,
-} from 'platejs/authored';
-import {
-  LockPlugin as CoreLockPlugin,
   isLocked as plateIsLocked,
   isOwnLocked,
   lockNodes,
   unlockNodes,
 } from 'platejs/lock';
-import { LockPlugin } from 'platejs/lock/react';
 import {
   BoldPlugin,
   type Editor,
   type EditorElementProps,
   EditorElement,
   ItalicPlugin,
-  TextAlignPlugin,
   UnderlinePlugin,
   useComposedRef,
   useEditor,
@@ -86,8 +47,6 @@ import {
   underlineToggle,
   boldIsActive,
   italicIsActive,
-  textAlignClear,
-  textAlignSet,
   underlineIsActive,
   nodeView,
 } from 'platejs/react';
@@ -129,47 +88,1444 @@ import {
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
-import { Button, buttonVariants } from '@/components/ui/button';
-import { startBlockDrag } from '@/registry/components/editor/dnd';
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuPortal,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/registry/components/editor/dropdown-menu';
-import {
-  FloatingPopover,
-  FloatingPopoverAnchor,
-  FloatingPopoverContent,
-} from '@/registry/components/editor/floating-popover';
-import {
-  Toolbar,
-  ToolbarButton,
+  TOOLBAR_DISABLED_CLASS,
   ToolbarGroup,
   ToolbarMenuGroup,
-} from '@/registry/components/editor/toolbar';
-import {
+  ToolbarOverlayProvider,
+  resolveOverlayPortalContainer,
   useCoarsePointer,
   useFloatingToolbarVisibility,
+  useToolbarOverlayButtonProps,
+  useToolbarOverlayHold,
 } from '@/registry/components/editor/toolbar-overlay';
 import { useHorizontalScrollFades } from '@/registry/hooks/use-horizontal-scroll-fades';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import { createSharedResizeObserver } from '@/registry/lib/resize-observer';
 
-import {
-  ColorDropdownMenuItems,
-  DEFAULT_BACKGROUND_COLORS,
-} from './font-color-toolbar-button';
+type TableGlyphNode = readonly [
+  tag: 'circle' | 'line' | 'path' | 'rect',
+  attrs: Readonly<Record<string, string>>,
+];
+
+const TABLE_GLYPHS = {
+  AlignCenter: [
+    ['path', { d: 'M17 12H7' }],
+    ['path', { d: 'M19 18H5' }],
+    ['path', { d: 'M21 6H3' }],
+  ],
+  AlignJustify: [
+    ['path', { d: 'M3 12h18' }],
+    ['path', { d: 'M3 18h18' }],
+    ['path', { d: 'M3 6h18' }],
+  ],
+  AlignLeft: [
+    ['path', { d: 'M15 12H3' }],
+    ['path', { d: 'M17 18H3' }],
+    ['path', { d: 'M21 6H3' }],
+  ],
+  AlignRight: [
+    ['path', { d: 'M21 12H9' }],
+    ['path', { d: 'M21 18H7' }],
+    ['path', { d: 'M21 6H3' }],
+  ],
+  AlignVerticalJustifyCenter: [
+    ['rect', { height: '6', rx: '2', width: '14', x: '5', y: '16' }],
+    ['rect', { height: '6', rx: '2', width: '10', x: '7', y: '2' }],
+    ['path', { d: 'M2 12h20' }],
+  ],
+  ArrowDown: [
+    ['path', { d: 'M12 5v14' }],
+    ['path', { d: 'm19 12-7 7-7-7' }],
+  ],
+  ArrowDownAZ: [
+    ['path', { d: 'm3 16 4 4 4-4' }],
+    ['path', { d: 'M7 20V4' }],
+    ['path', { d: 'M20 8h-5' }],
+    ['path', { d: 'M15 10V6.5a2.5 2.5 0 0 1 5 0V10' }],
+    ['path', { d: 'M15 14h5l-5 6h5' }],
+  ],
+  ArrowDownToLine: [
+    ['path', { d: 'M12 17V3' }],
+    ['path', { d: 'm6 11 6 6 6-6' }],
+    ['path', { d: 'M19 21H5' }],
+  ],
+  ArrowDownZA: [
+    ['path', { d: 'm3 16 4 4 4-4' }],
+    ['path', { d: 'M7 4v16' }],
+    ['path', { d: 'M15 4h5l-5 6h5' }],
+    ['path', { d: 'M15 20v-3.5a2.5 2.5 0 0 1 5 0V20' }],
+    ['path', { d: 'M20 18h-5' }],
+  ],
+  ArrowLeft: [
+    ['path', { d: 'm12 19-7-7 7-7' }],
+    ['path', { d: 'M19 12H5' }],
+  ],
+  ArrowRight: [
+    ['path', { d: 'M5 12h14' }],
+    ['path', { d: 'm12 5 7 7-7 7' }],
+  ],
+  ArrowUp: [
+    ['path', { d: 'm5 12 7-7 7 7' }],
+    ['path', { d: 'M12 19V5' }],
+  ],
+  ArrowUpToLine: [
+    ['path', { d: 'M5 3h14' }],
+    ['path', { d: 'm18 13-6-6-6 6' }],
+    ['path', { d: 'M12 7v14' }],
+  ],
+  BetweenVerticalEnd: [
+    ['rect', { height: '13', rx: '1', width: '7', x: '3', y: '3' }],
+    ['path', { d: 'm9 22 3-3 3 3' }],
+    ['rect', { height: '13', rx: '1', width: '7', x: '14', y: '3' }],
+  ],
+  BetweenVerticalStart: [
+    ['rect', { height: '13', rx: '1', width: '7', x: '3', y: '8' }],
+    ['path', { d: 'm15 2-3 3-3-3' }],
+    ['rect', { height: '13', rx: '1', width: '7', x: '14', y: '8' }],
+  ],
+  Bold: [
+    [
+      'path',
+      {
+        d: 'M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8',
+      },
+    ],
+  ],
+  Check: [['path', { d: 'M20 6 9 17l-5-5' }]],
+  ChevronDown: [['path', { d: 'm6 9 6 6 6-6' }]],
+  ChevronRight: [['path', { d: 'm9 18 6-6-6-6' }]],
+  ClipboardCopy: [
+    ['rect', { height: '4', rx: '1', ry: '1', width: '8', x: '8', y: '2' }],
+    [
+      'path',
+      {
+        d: 'M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
+      },
+    ],
+    ['path', { d: 'M16 4h2a2 2 0 0 1 2 2v4' }],
+    ['path', { d: 'M21 14H11' }],
+    ['path', { d: 'm15 10-4 4 4 4' }],
+  ],
+  Columns3: [
+    ['rect', { height: '18', rx: '2', width: '18', x: '3', y: '3' }],
+    ['path', { d: 'M9 3v18' }],
+    ['path', { d: 'M15 3v18' }],
+  ],
+  Combine: [
+    ['path', { d: 'M10 18H5a3 3 0 0 1-3-3v-1' }],
+    ['path', { d: 'M14 2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2' }],
+    ['path', { d: 'M20 2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2' }],
+    ['path', { d: 'm7 21 3-3-3-3' }],
+    ['rect', { height: '8', rx: '2', width: '8', x: '14', y: '14' }],
+    ['rect', { height: '8', rx: '2', width: '8', x: '2', y: '2' }],
+  ],
+  Copy: [
+    ['rect', { height: '14', rx: '2', ry: '2', width: '14', x: '8', y: '8' }],
+    [
+      'path',
+      {
+        d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2',
+      },
+    ],
+  ],
+  Eraser: [
+    [
+      'path',
+      {
+        d: 'M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21',
+      },
+    ],
+    ['path', { d: 'm5.082 11.09 8.828 8.828' }],
+  ],
+  Grid2x2: [
+    ['path', { d: 'M12 3v18' }],
+    ['path', { d: 'M3 12h18' }],
+    ['rect', { height: '18', rx: '2', width: '18', x: '3', y: '3' }],
+  ],
+  GripHorizontal: [
+    ['circle', { cx: '12', cy: '9', r: '1' }],
+    ['circle', { cx: '19', cy: '9', r: '1' }],
+    ['circle', { cx: '5', cy: '9', r: '1' }],
+    ['circle', { cx: '12', cy: '15', r: '1' }],
+    ['circle', { cx: '19', cy: '15', r: '1' }],
+    ['circle', { cx: '5', cy: '15', r: '1' }],
+  ],
+  GripVertical: [
+    ['circle', { cx: '9', cy: '12', r: '1' }],
+    ['circle', { cx: '9', cy: '5', r: '1' }],
+    ['circle', { cx: '9', cy: '19', r: '1' }],
+    ['circle', { cx: '15', cy: '12', r: '1' }],
+    ['circle', { cx: '15', cy: '5', r: '1' }],
+    ['circle', { cx: '15', cy: '19', r: '1' }],
+  ],
+  Italic: [
+    ['line', { x1: '19', x2: '10', y1: '4', y2: '4' }],
+    ['line', { x1: '14', x2: '5', y1: '20', y2: '20' }],
+    ['line', { x1: '15', x2: '9', y1: '4', y2: '20' }],
+  ],
+  Lock: [
+    ['rect', { height: '11', rx: '2', ry: '2', width: '18', x: '3', y: '11' }],
+    ['path', { d: 'M7 11V7a5 5 0 0 1 10 0v4' }],
+  ],
+  LockOpen: [
+    ['rect', { height: '11', rx: '2', ry: '2', width: '18', x: '3', y: '11' }],
+    ['path', { d: 'M7 11V7a5 5 0 0 1 9.9-1' }],
+  ],
+  Minus: [['path', { d: 'M5 12h14' }]],
+  PaintBucket: [
+    [
+      'path',
+      {
+        d: 'm19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z',
+      },
+    ],
+    ['path', { d: 'm5 2 5 5' }],
+    ['path', { d: 'M2 13h15' }],
+    [
+      'path',
+      {
+        d: 'M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z',
+      },
+    ],
+  ],
+  Pin: [
+    ['path', { d: 'M12 17v5' }],
+    [
+      'path',
+      {
+        d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
+      },
+    ],
+  ],
+  Plus: [
+    ['path', { d: 'M5 12h14' }],
+    ['path', { d: 'M12 5v14' }],
+  ],
+  Rows3: [
+    ['rect', { height: '18', rx: '2', width: '18', x: '3', y: '3' }],
+    ['path', { d: 'M21 9H3' }],
+    ['path', { d: 'M21 15H3' }],
+  ],
+  SlidersHorizontal: [
+    ['line', { x1: '21', x2: '14', y1: '4', y2: '4' }],
+    ['line', { x1: '10', x2: '3', y1: '4', y2: '4' }],
+    ['line', { x1: '21', x2: '12', y1: '12', y2: '12' }],
+    ['line', { x1: '8', x2: '3', y1: '12', y2: '12' }],
+    ['line', { x1: '21', x2: '16', y1: '20', y2: '20' }],
+    ['line', { x1: '12', x2: '3', y1: '20', y2: '20' }],
+    ['line', { x1: '14', x2: '14', y1: '2', y2: '6' }],
+    ['line', { x1: '8', x2: '8', y1: '10', y2: '14' }],
+    ['line', { x1: '16', x2: '16', y1: '18', y2: '22' }],
+  ],
+  SquareSplitHorizontal: [
+    ['path', { d: 'M8 19H5c-1 0-2-1-2-2V7c0-1 1-2 2-2h3' }],
+    ['path', { d: 'M16 5h3c1 0 2 1 2 2v10c0 1-1 2-2 2h-3' }],
+    ['line', { x1: '12', x2: '12', y1: '4', y2: '20' }],
+  ],
+  Table: [
+    ['path', { d: 'M12 3v18' }],
+    ['rect', { height: '18', rx: '2', width: '18', x: '3', y: '3' }],
+    ['path', { d: 'M3 9h18' }],
+    ['path', { d: 'M3 15h18' }],
+  ],
+  Trash2: [
+    ['path', { d: 'M3 6h18' }],
+    ['path', { d: 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6' }],
+    ['path', { d: 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2' }],
+    ['line', { x1: '10', x2: '10', y1: '11', y2: '17' }],
+    ['line', { x1: '14', x2: '14', y1: '11', y2: '17' }],
+  ],
+  Underline: [
+    ['path', { d: 'M6 4v6a6 6 0 0 0 12 0V4' }],
+    ['line', { x1: '4', x2: '20', y1: '20', y2: '20' }],
+  ],
+  Ungroup: [
+    ['rect', { height: '6', rx: '1', width: '8', x: '5', y: '4' }],
+    ['rect', { height: '6', rx: '1', width: '8', x: '11', y: '14' }],
+  ],
+  X: [
+    ['path', { d: 'M18 6 6 18' }],
+    ['path', { d: 'm6 6 12 12' }],
+  ],
+} as const satisfies Record<string, readonly TableGlyphNode[]>;
+
+type TableGlyphName = keyof typeof TABLE_GLYPHS;
+
+function makeTableGlyph(name: TableGlyphName) {
+  return function TableGlyph({
+    className,
+    ...props
+  }: React.SVGProps<SVGSVGElement>) {
+    return (
+      <svg
+        aria-hidden="true"
+        className={cn('size-4 shrink-0', className)}
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+        viewBox="0 0 24 24"
+        width="24"
+        {...props}
+      >
+        {TABLE_GLYPHS[name].map(([tag, attrs], index) =>
+          React.createElement(tag, { key: index, ...attrs })
+        )}
+      </svg>
+    );
+  };
+}
+
+const AlignCenterIcon = makeTableGlyph('AlignCenter');
+const AlignJustifyIcon = makeTableGlyph('AlignJustify');
+const AlignLeftIcon = makeTableGlyph('AlignLeft');
+const AlignRightIcon = makeTableGlyph('AlignRight');
+const AlignVerticalJustifyCenterIcon = makeTableGlyph(
+  'AlignVerticalJustifyCenter'
+);
+const ArrowDown = makeTableGlyph('ArrowDown');
+const ArrowDownAZIcon = makeTableGlyph('ArrowDownAZ');
+const ArrowDownToLineIcon = makeTableGlyph('ArrowDownToLine');
+const ArrowDownZAIcon = makeTableGlyph('ArrowDownZA');
+const ArrowLeft = makeTableGlyph('ArrowLeft');
+const ArrowRight = makeTableGlyph('ArrowRight');
+const ArrowUp = makeTableGlyph('ArrowUp');
+const ArrowUpToLineIcon = makeTableGlyph('ArrowUpToLine');
+const BetweenVerticalEndIcon = makeTableGlyph('BetweenVerticalEnd');
+const BetweenVerticalStartIcon = makeTableGlyph('BetweenVerticalStart');
+const BoldIcon = makeTableGlyph('Bold');
+const CheckIcon = makeTableGlyph('Check');
+const ChevronDownIcon = makeTableGlyph('ChevronDown');
+const ChevronRightIcon = makeTableGlyph('ChevronRight');
+const ClipboardCopyIcon = makeTableGlyph('ClipboardCopy');
+const Columns3Icon = makeTableGlyph('Columns3');
+const CombineIcon = makeTableGlyph('Combine');
+const CopyIcon = makeTableGlyph('Copy');
+const EraserIcon = makeTableGlyph('Eraser');
+const Grid2X2Icon = makeTableGlyph('Grid2x2');
+const GripHorizontal = makeTableGlyph('GripHorizontal');
+const GripVertical = makeTableGlyph('GripVertical');
+const ItalicIcon = makeTableGlyph('Italic');
+const LockIcon = makeTableGlyph('Lock');
+const LockOpenIcon = makeTableGlyph('LockOpen');
+const MinusIcon = makeTableGlyph('Minus');
+const PaintBucketIcon = makeTableGlyph('PaintBucket');
+const PinIcon = makeTableGlyph('Pin');
+const PlusIcon = makeTableGlyph('Plus');
+const Rows3Icon = makeTableGlyph('Rows3');
+const SlidersHorizontalIcon = makeTableGlyph('SlidersHorizontal');
+const SquareSplitHorizontalIcon = makeTableGlyph('SquareSplitHorizontal');
+const TableIcon = makeTableGlyph('Table');
+const Trash2Icon = makeTableGlyph('Trash2');
+const UnderlineIcon = makeTableGlyph('Underline');
+const UngroupIcon = makeTableGlyph('Ungroup');
+const XIcon = makeTableGlyph('X');
+
+const TABLE_OUTLINE_HANDLE_BASE_CLASS =
+  "inline-flex shrink-0 items-center justify-center rounded-md border border-input bg-background text-sm font-medium whitespace-nowrap shadow-xs transition-colors outline-none select-none hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+
+const TABLE_STEPPER_BUTTON_CLASS =
+  "extend-touch-target inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-input bg-background text-sm font-medium whitespace-nowrap shadow-xs transition-colors outline-none select-none hover:bg-accent hover:text-accent-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
+
+const TABLE_PRIMARY_BUTTON_CLASS =
+  'inline-flex h-7 w-full shrink-0 cursor-pointer items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground whitespace-nowrap shadow-xs transition-colors outline-none select-none hover:bg-primary/90 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50';
+
+const TABLE_TOGGLE_BASE_CLASS =
+  "inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md bg-transparent px-1.5 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+
+const TABLE_MENU_ITEM_CLASS =
+  "relative flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm outline-none select-none hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+
+const DEFAULT_BACKGROUND_COLORS = [
+  { isBrightColor: true, name: 'gray', value: 'rgba(140, 140, 140, 0.3)' },
+  { isBrightColor: true, name: 'red', value: 'rgba(239, 68, 68, 0.3)' },
+  { isBrightColor: true, name: 'orange', value: 'rgba(249, 115, 22, 0.3)' },
+  { isBrightColor: true, name: 'yellow', value: 'rgba(250, 204, 21, 0.3)' },
+  { isBrightColor: true, name: 'green', value: 'rgba(34, 197, 94, 0.3)' },
+  { isBrightColor: true, name: 'teal', value: 'rgba(20, 184, 166, 0.3)' },
+  { isBrightColor: true, name: 'blue', value: 'rgba(59, 130, 246, 0.3)' },
+  { isBrightColor: true, name: 'indigo', value: 'rgba(99, 102, 241, 0.3)' },
+  { isBrightColor: true, name: 'purple', value: 'rgba(168, 85, 247, 0.3)' },
+  { isBrightColor: true, name: 'pink', value: 'rgba(236, 72, 153, 0.3)' },
+] as const;
+
+type FloatingPopoverContextValue = {
+  anchor: Element | null;
+  isInside?: (target: Element) => boolean;
+  open: boolean;
+  setAnchor: (el: Element | null) => void;
+  setFloatingElement: (el: HTMLDivElement | null) => void;
+  setOnFinalFocus: (cb: ((event: Event) => void) | undefined) => void;
+  setOpen: (open: boolean) => void;
+};
+
+const openTablePopoverStack: symbol[] = [];
+
+const FloatingPopoverContext =
+  React.createContext<FloatingPopoverContextValue | null>(null);
+
+function FloatingPopover({
+  children,
+  defaultOpen = false,
+  isInside,
+  onOpenChange,
+  open: openProp,
+}: {
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+  isInside?: (target: Element) => boolean;
+  modal?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  open?: boolean;
+}) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
+  const [anchor, setAnchor] = React.useState<Element | null>(null);
+  const floatingRef = React.useRef<HTMLDivElement | null>(null);
+  const onFinalFocusRef = React.useRef<((event: Event) => void) | undefined>(
+    undefined
+  );
+  const wasOpenRef = React.useRef(false);
+  const controlled = openProp !== undefined;
+  const open = openProp ?? uncontrolledOpen;
+  const liveRef = React.useRef({ controlled, isInside, onOpenChange });
+
+  React.useInsertionEffect(() => {
+    liveRef.current = { controlled, isInside, onOpenChange };
+  });
+
+  const setOpen = React.useCallback((next: boolean) => {
+    if (!liveRef.current.controlled) setUncontrolledOpen(next);
+    liveRef.current.onOpenChange?.(next);
+  }, []);
+  const setFloatingElement = React.useCallback((el: HTMLDivElement | null) => {
+    floatingRef.current = el;
+  }, []);
+  const setOnFinalFocus = React.useCallback(
+    (cb: ((event: Event) => void) | undefined) => {
+      onFinalFocusRef.current = cb;
+    },
+    []
+  );
+
+  React.useEffect(() => {
+    if (!open) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        const onFinalFocus = onFinalFocusRef.current;
+        if (onFinalFocus) {
+          const event = new Event('closeAutoFocus', { cancelable: true });
+          onFinalFocus(event);
+        }
+      }
+      return undefined;
+    }
+
+    wasOpenRef.current = true;
+    const doc =
+      floatingRef.current?.ownerDocument ??
+      anchor?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+    if (!doc) return undefined;
+
+    const token = Symbol('table-popover');
+    openTablePopoverStack.push(token);
+
+    const close = () => {
+      if (!liveRef.current.controlled) setUncontrolledOpen(false);
+      liveRef.current.onOpenChange?.(false);
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (floatingRef.current?.contains(target)) return;
+      if (anchor?.contains(target)) return;
+      const targetEl =
+        target.nodeType === 1 ? (target as Element) : target.parentElement;
+      if (targetEl?.closest('[data-table-popover-menu="true"]')) return;
+      if (targetEl && liveRef.current.isInside?.(targetEl)) return;
+      close();
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (openTablePopoverStack.at(-1) !== token) return;
+      event.preventDefault();
+      close();
+    };
+
+    const win = doc.defaultView ?? doc;
+    doc.addEventListener('pointerdown', onPointerDown);
+    win.addEventListener('keydown', onKeyDown as EventListener);
+
+    return () => {
+      const index = openTablePopoverStack.lastIndexOf(token);
+      if (index !== -1) openTablePopoverStack.splice(index, 1);
+      doc.removeEventListener('pointerdown', onPointerDown);
+      win.removeEventListener('keydown', onKeyDown as EventListener);
+    };
+  }, [anchor, open]);
+
+  const value = React.useMemo<FloatingPopoverContextValue>(
+    () => ({
+      anchor,
+      isInside,
+      open,
+      setAnchor,
+      setFloatingElement,
+      setOnFinalFocus,
+      setOpen,
+    }),
+    [anchor, isInside, open, setFloatingElement, setOnFinalFocus, setOpen]
+  );
+
+  return (
+    <FloatingPopoverContext.Provider value={value}>
+      {children}
+    </FloatingPopoverContext.Provider>
+  );
+}
+
+function FloatingPopoverAnchor({
+  element,
+}: {
+  element: React.ReactElement | Element | null;
+}) {
+  const ctx = React.useContext(FloatingPopoverContext);
+  const reactEl = React.isValidElement(element)
+    ? (element as React.ReactElement<{ ref?: React.Ref<Element> }>)
+    : null;
+  const ref = useComposedRef(reactEl?.props.ref, ctx?.setAnchor);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!ctx || React.isValidElement(element)) return undefined;
+    ctx.setAnchor(element);
+    return () => ctx.setAnchor(null);
+  }, [ctx, element]);
+
+  return reactEl ? React.cloneElement(reactEl, { ref }) : null;
+}
+
+const POPOVER_EDGE_PAD = 8;
+
+function computeTablePopoverPosition({
+  align,
+  anchorRect,
+  boundaryRect,
+  collisionBehavior,
+  floatHeight,
+  floatWidth,
+  side,
+  sideOffset,
+  vh,
+  vw,
+}: {
+  align: 'center' | 'end' | 'start';
+  anchorRect: DOMRect | DOMRectReadOnly;
+  boundaryRect: DOMRect | DOMRectReadOnly | null;
+  collisionBehavior: 'dock' | 'flip';
+  floatHeight: number;
+  floatWidth: number;
+  side: 'bottom' | 'left' | 'right' | 'top';
+  sideOffset: number;
+  vh: number;
+  vw: number;
+}) {
+  let placedSide = side;
+  let x = POPOVER_EDGE_PAD;
+  let y = POPOVER_EDGE_PAD;
+
+  if (side === 'bottom' || side === 'top') {
+    const minX = boundaryRect
+      ? Math.max(POPOVER_EDGE_PAD, boundaryRect.left + POPOVER_EDGE_PAD)
+      : POPOVER_EDGE_PAD;
+    const maxX = boundaryRect
+      ? Math.min(vw - POPOVER_EDGE_PAD, boundaryRect.right - POPOVER_EDGE_PAD)
+      : vw - POPOVER_EDGE_PAD;
+    const rawX =
+      align === 'start'
+        ? anchorRect.left
+        : align === 'end'
+          ? anchorRect.right - floatWidth
+          : anchorRect.left + (anchorRect.width - floatWidth) / 2;
+    x = Math.min(Math.max(rawX, minX), Math.max(minX, maxX - floatWidth));
+
+    const bottomY = anchorRect.bottom + sideOffset;
+    const topY = anchorRect.top - sideOffset - floatHeight;
+
+    if (side === 'bottom') {
+      if (
+        collisionBehavior === 'flip' &&
+        floatHeight > 0 &&
+        bottomY + floatHeight > vh - POPOVER_EDGE_PAD &&
+        topY >= POPOVER_EDGE_PAD
+      ) {
+        placedSide = 'top';
+        y = topY;
+      } else {
+        y = Math.min(
+          Math.max(bottomY, POPOVER_EDGE_PAD),
+          Math.max(POPOVER_EDGE_PAD, vh - POPOVER_EDGE_PAD - floatHeight)
+        );
+      }
+    } else if (
+      collisionBehavior === 'flip' &&
+      floatHeight > 0 &&
+      topY < POPOVER_EDGE_PAD &&
+      bottomY + floatHeight <= vh - POPOVER_EDGE_PAD
+    ) {
+      placedSide = 'bottom';
+      y = bottomY;
+    } else {
+      y = Math.min(
+        Math.max(topY, POPOVER_EDGE_PAD),
+        Math.max(POPOVER_EDGE_PAD, vh - POPOVER_EDGE_PAD - floatHeight)
+      );
+    }
+  } else {
+    const rightX = anchorRect.right + sideOffset;
+    const leftX = anchorRect.left - sideOffset - floatWidth;
+
+    if (side === 'right') {
+      if (
+        collisionBehavior === 'flip' &&
+        floatWidth > 0 &&
+        rightX + floatWidth > vw - POPOVER_EDGE_PAD &&
+        leftX >= POPOVER_EDGE_PAD
+      ) {
+        placedSide = 'left';
+        x = leftX;
+      } else {
+        x = Math.min(
+          Math.max(rightX, POPOVER_EDGE_PAD),
+          Math.max(POPOVER_EDGE_PAD, vw - POPOVER_EDGE_PAD - floatWidth)
+        );
+      }
+    } else if (
+      collisionBehavior === 'flip' &&
+      floatWidth > 0 &&
+      leftX < POPOVER_EDGE_PAD &&
+      rightX + floatWidth <= vw - POPOVER_EDGE_PAD
+    ) {
+      placedSide = 'right';
+      x = rightX;
+    } else {
+      x = Math.min(
+        Math.max(leftX, POPOVER_EDGE_PAD),
+        Math.max(POPOVER_EDGE_PAD, vw - POPOVER_EDGE_PAD - floatWidth)
+      );
+    }
+
+    const rawY =
+      align === 'start'
+        ? anchorRect.top
+        : align === 'end'
+          ? anchorRect.bottom - floatHeight
+          : anchorRect.top + (anchorRect.height - floatHeight) / 2;
+    y = Math.min(
+      Math.max(rawY, POPOVER_EDGE_PAD),
+      Math.max(POPOVER_EDGE_PAD, vh - POPOVER_EDGE_PAD - floatHeight)
+    );
+  }
+
+  return { placedSide, x: Math.round(x), y: Math.round(y) };
+}
+
+function FloatingPopoverContent({
+  align = 'center',
+  autoFocus = true,
+  boundary,
+  children,
+  className,
+  collisionBehavior = 'flip',
+  onFinalFocus,
+  side = 'bottom',
+  sideOffset = 4,
+  style,
+  ...props
+}: Omit<React.ComponentProps<'div'>, 'onAbort'> & {
+  align?: 'center' | 'end' | 'start';
+  autoFocus?: boolean;
+  boundary?: Element | null;
+  collisionBehavior?: 'dock' | 'flip';
+  onFinalFocus?: (event: Event) => void;
+  side?: 'bottom' | 'left' | 'right' | 'top';
+  sideOffset?: number;
+}) {
+  const ctx = React.useContext(FloatingPopoverContext);
+  const wrapperRef = React.useRef<HTMLDivElement | null>(null);
+  const [placedSide, setPlacedSide] = React.useState(side);
+  const [portalRoot, setPortalRoot] = React.useState<
+    Element | DocumentFragment | null
+  >(null);
+
+  React.useInsertionEffect(() => {
+    ctx?.setOnFinalFocus(onFinalFocus);
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    if (!ctx?.open) {
+      setPortalRoot(null);
+      return;
+    }
+    const root =
+      resolveOverlayPortalContainer(ctx.anchor) ??
+      (typeof document === 'undefined' ? null : document.body);
+    setPortalRoot(root);
+  }, [ctx?.anchor, ctx?.open]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!ctx?.open || !portalRoot) return undefined;
+    const wrapper = wrapperRef.current;
+    const { anchor, setFloatingElement } = ctx;
+    if (!wrapper || !anchor) return undefined;
+
+    setFloatingElement(wrapper);
+    const doc = anchor.ownerDocument;
+    const win = doc.defaultView;
+
+    const update = () => {
+      if (!wrapper.isConnected || !anchor.isConnected) return;
+      const anchorRect = anchor.getBoundingClientRect();
+      const wrapRect = wrapper.getBoundingClientRect();
+      const floatWidth = wrapRect.width || wrapper.offsetWidth;
+      const floatHeight = wrapRect.height || wrapper.offsetHeight;
+      const vw = doc.documentElement.clientWidth || win?.innerWidth || 1024;
+      const vh = doc.documentElement.clientHeight || win?.innerHeight || 768;
+      const boundaryRect = boundary?.isConnected
+        ? boundary.getBoundingClientRect()
+        : null;
+      const pos = computeTablePopoverPosition({
+        align,
+        anchorRect,
+        boundaryRect,
+        collisionBehavior,
+        floatHeight,
+        floatWidth,
+        side,
+        sideOffset,
+        vh,
+        vw,
+      });
+      wrapper.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0)`;
+      if (boundaryRect) {
+        wrapper.style.setProperty(
+          '--floating-popover-boundary-width',
+          `${Math.max(0, Math.round(boundaryRect.width))}px`
+        );
+      }
+      setPlacedSide((prev) =>
+        prev === pos.placedSide ? prev : pos.placedSide
+      );
+    };
+
+    update();
+
+    const observer = createSharedResizeObserver(update);
+    observer?.observe(anchor);
+    observer?.observe(wrapper);
+    win?.addEventListener('resize', update);
+    doc.addEventListener('scroll', update, { capture: true, passive: true });
+
+    return () => {
+      observer?.disconnect();
+      win?.removeEventListener('resize', update);
+      doc.removeEventListener('scroll', update, { capture: true });
+      setFloatingElement(null);
+    };
+  }, [align, boundary, collisionBehavior, ctx, portalRoot, side, sideOffset]);
+
+  React.useEffect(() => {
+    if (!autoFocus || !ctx?.open || !portalRoot || !wrapperRef.current) return;
+    const first = wrapperRef.current.querySelector<HTMLElement>(
+      '[role^="menuitem"]:not([disabled]), button:not([disabled])'
+    );
+    first?.focus({ preventScroll: true });
+  }, [autoFocus, ctx?.open, portalRoot]);
+
+  if (!ctx?.open || !portalRoot) return null;
+
+  return createPortal(
+    <div
+      ref={wrapperRef}
+      data-slot="floating-popover"
+      data-table-popover-menu={props.role === 'menu' ? 'true' : undefined}
+      style={{
+        left: 0,
+        position: 'fixed',
+        top: 0,
+        zIndex: 50,
+      }}
+    >
+      <div
+        className={className}
+        data-align={align}
+        data-side={placedSide}
+        style={style}
+        {...props}
+      >
+        {children}
+      </div>
+    </div>,
+    portalRoot
+  );
+}
+
+type TableMenuContextValue = {
+  close: () => void;
+  closeAll: () => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+};
+
+const TableMenuContext = React.createContext<TableMenuContextValue | null>(
+  null
+);
+
+const TableRadioGroupContext = React.createContext<{
+  onValueChange?: (value: string) => void;
+  value?: string;
+} | null>(null);
+
+function Toolbar({
+  className,
+  onOverlayOpenChange,
+  ref,
+  ...props
+}: React.ComponentProps<'div'> & {
+  onOverlayOpenChange?: (open: boolean) => void;
+}) {
+  const [element, setElement] = React.useState<HTMLDivElement | null>(null);
+  const rootRef = useComposedRef(ref, setElement);
+
+  return (
+    <ToolbarOverlayProvider
+      element={element}
+      onOpenChange={onOverlayOpenChange}
+    >
+      <div
+        ref={rootRef}
+        aria-orientation="horizontal"
+        className={cn('relative flex select-none items-center', className)}
+        role="toolbar"
+        {...props}
+      />
+    </ToolbarOverlayProvider>
+  );
+}
+
+function ToolbarButton({
+  children,
+  className,
+  isDropdown,
+  onKeyDown,
+  onMouseDown,
+  onPointerCancel,
+  onPointerDown,
+  pressed,
+  tooltip,
+  ...props
+}: React.ComponentProps<'button'> & {
+  isDropdown?: boolean;
+  pressed?: boolean;
+  tooltip?: React.ReactNode;
+}) {
+  const overlayButtonProps = useToolbarOverlayButtonProps({
+    'aria-expanded': props['aria-expanded'],
+    'aria-haspopup': props['aria-haspopup'],
+    disabled: props.disabled,
+    onKeyDown,
+    onMouseDown,
+    onPointerCancel,
+    onPointerDown,
+  });
+
+  return (
+    <button
+      aria-label={typeof tooltip === 'string' ? tooltip : undefined}
+      aria-pressed={pressed}
+      className={cn(
+        TABLE_TOGGLE_BASE_CLASS,
+        TOOLBAR_DISABLED_CLASS,
+        isDropdown && 'justify-between gap-1 pe-1',
+        className
+      )}
+      data-state={pressed === undefined ? undefined : pressed ? 'on' : 'off'}
+      title={typeof tooltip === 'string' ? tooltip : undefined}
+      type="button"
+      {...props}
+      {...overlayButtonProps}
+    >
+      {isDropdown ? (
+        <>
+          <div className="flex flex-1 items-center gap-2 whitespace-nowrap">
+            {children}
+          </div>
+          <ChevronDownIcon
+            className="size-3.5 text-muted-foreground"
+            data-icon=""
+          />
+        </>
+      ) : (
+        children
+      )}
+    </button>
+  );
+}
+
+function DropdownMenu({
+  children,
+  defaultOpen = false,
+  onOpenChange,
+  open: openProp,
+}: {
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+  modal?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  open?: boolean;
+}) {
+  const parentMenu = React.useContext(TableMenuContext);
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
+  const controlled = openProp !== undefined;
+  const open = openProp ?? uncontrolledOpen;
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      if (!controlled) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlled, onOpenChange]
+  );
+
+  useToolbarOverlayHold(open);
+
+  const value = React.useMemo<TableMenuContextValue>(
+    () => ({
+      close: () => setOpen(false),
+      closeAll: () => {
+        setOpen(false);
+        parentMenu?.closeAll();
+      },
+      open,
+      setOpen,
+    }),
+    [open, parentMenu, setOpen]
+  );
+
+  return (
+    <TableMenuContext.Provider value={value}>
+      <FloatingPopover modal={false} open={open} onOpenChange={setOpen}>
+        {children}
+      </FloatingPopover>
+    </TableMenuContext.Provider>
+  );
+}
+
+function DropdownMenuTrigger({
+  children,
+  tabIndex,
+}: {
+  children: React.ReactElement;
+  tabIndex?: number;
+}) {
+  const menu = React.useContext(TableMenuContext);
+  const child = children as React.ReactElement<{
+    'aria-expanded'?: boolean;
+    'aria-haspopup'?: React.AriaAttributes['aria-haspopup'];
+    'data-slot'?: string;
+    'data-state'?: string;
+    onClick?: React.MouseEventHandler;
+    onKeyDown?: React.KeyboardEventHandler;
+    tabIndex?: number;
+  }>;
+
+  const element = React.cloneElement(child, {
+    'aria-expanded': menu?.open,
+    'aria-haspopup': 'menu',
+    'data-slot': 'dropdown-menu-trigger',
+    'data-state': menu?.open ? 'open' : 'closed',
+    ...(tabIndex !== undefined ? { tabIndex } : {}),
+    ...(tabIndex !== -1
+      ? {
+          onClick: (event: React.MouseEvent) => {
+            child.props.onClick?.(event);
+            if (!event.defaultPrevented) {
+              menu?.setOpen(!menu.open);
+            }
+          },
+          onKeyDown: (event: React.KeyboardEvent) => {
+            child.props.onKeyDown?.(event);
+            if (!event.defaultPrevented && event.key === 'ArrowDown') {
+              event.preventDefault();
+              menu?.setOpen(true);
+            }
+          },
+        }
+      : {}),
+  });
+
+  return <FloatingPopoverAnchor element={element} />;
+}
+
+function DropdownMenuPortal({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
+}
+
+function moveTableMenuFocus(
+  container: HTMLElement,
+  step: -1 | 1 | 'end' | 'start'
+) {
+  const items = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      '[role^="menuitem"]:not([disabled]):not([aria-disabled="true"])'
+    )
+  );
+
+  if (items.length === 0) return;
+
+  if (step === 'start') {
+    items[0]?.focus({ preventScroll: true });
+    return;
+  }
+  if (step === 'end') {
+    items.at(-1)?.focus({ preventScroll: true });
+    return;
+  }
+
+  const active = container.ownerDocument.activeElement as HTMLElement | null;
+  const currentIndex = active ? items.indexOf(active) : -1;
+  const nextIndex =
+    currentIndex === -1
+      ? step > 0
+        ? 0
+        : items.length - 1
+      : (currentIndex + step + items.length) % items.length;
+
+  items[nextIndex]?.focus({ preventScroll: true });
+}
+
+function DropdownMenuContent({
+  align = 'start',
+  children,
+  className,
+  onFinalFocus,
+  onKeyDown,
+  onMouseDown,
+  side = 'bottom',
+  sideOffset = 4,
+  ...props
+}: Omit<React.ComponentProps<typeof FloatingPopoverContent>, 'children'> & {
+  children?: React.ReactNode;
+}) {
+  const menu = React.useContext(TableMenuContext);
+
+  if (!menu?.open) return null;
+
+  return (
+    <FloatingPopoverContent
+      align={align}
+      className={cn(
+        'z-50 max-h-[min(var(--available-height,320px),70dvh)] min-w-[8rem] overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
+        className
+      )}
+      data-slot="dropdown-menu-content"
+      role="menu"
+      side={side}
+      sideOffset={sideOffset}
+      onFinalFocus={onFinalFocus}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (event.defaultPrevented) return;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          moveTableMenuFocus(event.currentTarget, 1);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          moveTableMenuFocus(event.currentTarget, -1);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          moveTableMenuFocus(event.currentTarget, 'start');
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          moveTableMenuFocus(event.currentTarget, 'end');
+        }
+      }}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        onMouseDown?.(event);
+      }}
+      {...props}
+    >
+      {children}
+    </FloatingPopoverContent>
+  );
+}
+
+function DropdownMenuGroup({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className} data-slot="dropdown-menu-group" role="group">
+      {children}
+    </div>
+  );
+}
+
+function DropdownMenuLabel({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'px-2 py-1.5 text-xs font-medium text-muted-foreground',
+        className
+      )}
+      data-slot="dropdown-menu-label"
+    >
+      {children}
+    </div>
+  );
+}
+
+function DropdownMenuSeparator({ className }: { className?: string }) {
+  return (
+    <hr
+      className={cn('-mx-1 my-1 border-0 border-t border-border', className)}
+      data-slot="dropdown-menu-separator"
+    />
+  );
+}
+
+function DropdownMenuItem({
+  children,
+  className,
+  disabled,
+  finalFocus,
+  onClick,
+  onSelect,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  disabled?: boolean;
+  finalFocus?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onSelect?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const menu = React.useContext(TableMenuContext);
+
+  return (
+    <button
+      aria-disabled={disabled || undefined}
+      className={cn(TABLE_MENU_ITEM_CLASS, className)}
+      data-disabled={disabled ? '' : undefined}
+      data-slot="dropdown-menu-item"
+      disabled={disabled}
+      role="menuitem"
+      type="button"
+      onClick={(event) => {
+        if (disabled) return;
+        onSelect?.(event);
+        onClick?.(event);
+        if (!event.defaultPrevented) {
+          menu?.closeAll();
+          finalFocus?.();
+        }
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function DropdownMenuCheckboxItem({
+  checked,
+  children,
+  className,
+  disabled,
+  onCheckedChange,
+}: {
+  checked?: boolean;
+  children: React.ReactNode;
+  className?: string;
+  disabled?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+}) {
+  const menu = React.useContext(TableMenuContext);
+
+  return (
+    <button
+      aria-checked={Boolean(checked)}
+      aria-disabled={disabled || undefined}
+      className={cn(TABLE_MENU_ITEM_CLASS, 'ps-8', className)}
+      data-disabled={disabled ? '' : undefined}
+      data-slot="dropdown-menu-checkbox-item"
+      disabled={disabled}
+      role="menuitemcheckbox"
+      type="button"
+      onClick={() => {
+        if (disabled) return;
+        onCheckedChange?.(!checked);
+        menu?.closeAll();
+      }}
+    >
+      <span className="pointer-events-none absolute start-2 flex size-3.5 items-center justify-center">
+        {checked && <CheckIcon className="size-3.5" />}
+      </span>
+      {children}
+    </button>
+  );
+}
+
+function DropdownMenuRadioGroup({
+  children,
+  onValueChange,
+  value,
+}: {
+  children: React.ReactNode;
+  onValueChange?: (value: string) => void;
+  value?: string;
+}) {
+  const ctx = React.useMemo(
+    () => ({ onValueChange, value }),
+    [onValueChange, value]
+  );
+
+  return (
+    <TableRadioGroupContext.Provider value={ctx}>
+      <div data-slot="dropdown-menu-radio-group" role="group">
+        {children}
+      </div>
+    </TableRadioGroupContext.Provider>
+  );
+}
+
+function DropdownMenuRadioItem({
+  children,
+  className,
+  disabled,
+  value,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  disabled?: boolean;
+  value: string;
+}) {
+  const group = React.useContext(TableRadioGroupContext);
+  const menu = React.useContext(TableMenuContext);
+  const selected = group?.value === value;
+
+  return (
+    <button
+      aria-checked={selected}
+      aria-disabled={disabled || undefined}
+      className={cn(TABLE_MENU_ITEM_CLASS, 'ps-8', className)}
+      data-disabled={disabled ? '' : undefined}
+      data-slot="dropdown-menu-radio-item"
+      disabled={disabled}
+      role="menuitemradio"
+      type="button"
+      onClick={() => {
+        if (disabled) return;
+        group?.onValueChange?.(value);
+        menu?.closeAll();
+      }}
+    >
+      <span className="pointer-events-none absolute start-2 flex size-3.5 items-center justify-center">
+        {selected && <span className="size-1.5 rounded-full bg-current" />}
+      </span>
+      {children}
+    </button>
+  );
+}
+
+function DropdownMenuSub({ children }: { children: React.ReactNode }) {
+  return <DropdownMenu modal={false}>{children}</DropdownMenu>;
+}
+
+function DropdownMenuSubTrigger({
+  children,
+  className,
+  disabled,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  disabled?: boolean;
+}) {
+  const menu = React.useContext(TableMenuContext);
+
+  return (
+    <DropdownMenuTrigger>
+      <button
+        aria-disabled={disabled || undefined}
+        className={cn(TABLE_MENU_ITEM_CLASS, className)}
+        data-disabled={disabled ? '' : undefined}
+        data-slot="dropdown-menu-sub-trigger"
+        disabled={disabled}
+        role="menuitem"
+        type="button"
+        onKeyDown={(event) => {
+          if (!disabled && event.key === 'ArrowRight') {
+            event.preventDefault();
+            menu?.setOpen(true);
+          }
+        }}
+        onMouseEnter={() => {
+          if (!disabled) menu?.setOpen(true);
+        }}
+      >
+        {children}
+        <ChevronRightIcon className="ms-auto size-4" />
+      </button>
+    </DropdownMenuTrigger>
+  );
+}
+
+function DropdownMenuSubContent({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <DropdownMenuContent
+      align="start"
+      className={className}
+      side="right"
+      sideOffset={4}
+    >
+      {children}
+    </DropdownMenuContent>
+  );
+}
+
+function ColorDropdownMenuItems({
+  className,
+  colors,
+  updateColor,
+}: {
+  colors: ReadonlyArray<{
+    readonly isBrightColor: boolean;
+    readonly name: string;
+    readonly value: string;
+  }>;
+  updateColor: (color: string) => void;
+  className?: string;
+}) {
+  const menu = React.useContext(TableMenuContext);
+
+  return (
+    <div
+      aria-label="Colors"
+      className={cn(
+        'grid grid-cols-5 place-items-center gap-1.5 py-1',
+        className
+      )}
+      data-slot="color-picker-swatches"
+      role="group"
+    >
+      {colors.map(({ name, value }) => (
+        <button
+          key={`${name}-${value}`}
+          aria-label={name}
+          className="size-6 cursor-pointer rounded-md border border-foreground/15 transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          role="menuitem"
+          style={{ backgroundColor: value }}
+          title={name}
+          type="button"
+          onClick={() => {
+            updateColor(value);
+            menu?.closeAll();
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+type TableSlotExtensionEntry = Readonly<{
+  allowWrite?: (tableKey: NodeKey) => boolean;
+  kind?: string;
+  render?: (ctx: {
+    readonly element?: ElementNode;
+    readonly event?: React.DragEvent;
+    readonly readOnly: boolean;
+    readonly tableKey: NodeKey;
+  }) => unknown;
+}>;
+
+function readTableSlotExtensions(
+  editor: Editor,
+  slotName: 'table.authored' | 'table.dnd' | 'table.lock' | 'table.toolbar'
+): readonly TableSlotExtensionEntry[] {
+  const entries = facet(editor, slotFacet).get(slotName);
+  if (!entries || entries.length === 0) return [];
+  const extensions: TableSlotExtensionEntry[] = [];
+  for (const entry of entries) {
+    if (entry.component && typeof entry.component === 'object') {
+      extensions.push(entry.component);
+    }
+  }
+  return extensions;
+}
+
+function startTableRowDrag(
+  editor: Editor,
+  event: React.DragEvent,
+  element: ElementNode
+) {
+  for (const ext of readTableSlotExtensions(editor, 'table.dnd')) {
+    if (typeof ext.render === 'function') {
+      const handled = ext.render({
+        element,
+        event,
+        readOnly: editor.state.readOnly,
+        tableKey: editor.key(element),
+      });
+      if (handled !== false) return;
+    }
+  }
+
+  if (!hasEditorDrag(editor)) return;
+
+  const drag = startEditorDrag(editor, event.nativeEvent, {
+    node: element,
+  }) as {
+    readonly origin: { readonly x: number; readonly y: number };
+    readonly previews: readonly HTMLElement[];
+  } | null;
+
+  if (!drag) {
+    event.preventDefault();
+    return;
+  }
+
+  const doc = event.currentTarget.ownerDocument;
+  const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
+  const image = doc.createElement('div');
+  image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
+  image.className = 'flow-root opacity-50';
+  image.append(...drag.previews.slice(0, 3));
+  doc.body.append(image);
+  event.dataTransfer?.setDragImage(image, drag.origin.x, drag.origin.y);
+  const view = doc.defaultView;
+  if (view) {
+    view.requestAnimationFrame(() => image.remove());
+  } else {
+    image.remove();
+  }
+}
 
 /**
  * Turns off the generic column sort and CSV copy for tables whose host owns
@@ -214,7 +1570,7 @@ const ROW_NO_CONTROLS_CLASS =
 const ROW_HANDLE_SLOT_STYLE: React.CSSProperties = { visibility: 'hidden' };
 
 const ROW_DRAG_HANDLE_CLASS = cn(
-  buttonVariants({ variant: 'outline' }),
+  TABLE_OUTLINE_HANDLE_BASE_CLASS,
   '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle pointer-events-none opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 aria-expanded:pointer-events-auto md:[@media(hover:hover)]:pointer-events-auto',
   'aria-expanded:border-editor-primary! aria-expanded:bg-editor-primary! aria-expanded:text-primary-foreground! aria-expanded:opacity-100 aria-expanded:hover:bg-editor-primary! aria-expanded:hover:text-primary-foreground!',
   'data-[table-row-selected=true]:border-editor-primary! data-[table-row-selected=true]:bg-editor-primary! data-[table-row-selected=true]:text-primary-foreground! data-[table-row-selected=true]:opacity-100 data-[table-row-selected=true]:hover:bg-editor-primary! data-[table-row-selected=true]:hover:text-primary-foreground!',
@@ -418,12 +1774,29 @@ const ALIGN_ITEMS = [
   { icon: <AlignJustifyIcon />, label: 'Justify', value: 'justify' },
 ] as const;
 
+function setTableSelectionTextAlign(editor: Editor, align: string | undefined) {
+  const sel = selectionGet(editor);
+  if (!sel) return;
+  const root = selectionRoot(sel);
+  const lockPort = editor.getPort(LockPolicyPort);
+  const props =
+    align === undefined
+      ? { align: undefined, textAlign: undefined }
+      : { textAlign: align };
+  editor.update((tx) => {
+    for (const [, path] of nodesBlocks(tx, { at: sel, mode: 'lowest', root })) {
+      if (lockPort?.isPathLocked(path, root)) continue;
+      nodesSet(tx, props, { at: path, root });
+    }
+  });
+}
+
 function TableMultiCellFormattingGroup() {
   const editor = useEditor();
   const hasBold = hasPlugin(editor, BoldPlugin);
   const hasItalic = hasPlugin(editor, ItalicPlugin);
   const hasUnderline = hasPlugin(editor, UnderlinePlugin);
-  const hasAlign = hasPlugin(editor, TextAlignPlugin);
+  const hasAlign = hasPlugin(editor, 'textAlign');
   const { boldActive, italicActive, underlineActive } = useEditorSelector(
     (innerEditor) => ({
       boldActive:
@@ -515,14 +1888,14 @@ function TableMultiCellFormattingGroup() {
                 value={typeof alignValue === 'string' ? alignValue : ''}
                 onValueChange={(nextValue) => {
                   if (nextValue === 'default') {
-                    textAlignClear(editor);
+                    setTableSelectionTextAlign(editor, undefined);
                     return;
                   }
                   const match = ALIGN_ITEMS.find(
                     (item) => item.value === nextValue
                   );
 
-                  if (match) textAlignSet(editor, match.value);
+                  if (match) setTableSelectionTextAlign(editor, match.value);
                 }}
               >
                 <DropdownMenuRadioItem value="default">
@@ -545,15 +1918,15 @@ function TableMultiCellFormattingGroup() {
 
 function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
   const editor = useEditor();
-  const lockKeys = hasPlugin(editor, LockPlugin)
-    ? pluginShortcuts(editor, LockPlugin).toggle?.keys
+  const lockKeys = hasPlugin(editor, 'lock')
+    ? pluginShortcuts(editor, 'lock').toggle?.keys
     : undefined;
   const snapshot = useEditorSelector(
     (current) => {
       const selection = tableSelection(current);
 
       if (
-        !hasPlugin(current, CoreLockPlugin) ||
+        !hasPlugin(current, 'lock') ||
         !selection ||
         selection.tableKey !== tableNodeKey ||
         selection.cells.length === 0
@@ -582,11 +1955,9 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
           inheritedCount += 1;
         }
       }
-      const authoredView = hasPlugin(current, AuthoredPlugin)
-        ? plateAuthoredView(current)
+      const authoredIntent = hasPlugin(current, 'authored')
+        ? (current.getPort(AuthoredPolicyPort)?.getMode?.() ?? null)
         : null;
-      const authoredIntent =
-        authoredView && 'intent' in authoredView ? authoredView.intent : null;
 
       if (eligibleKeys.length === 0) {
         return {
@@ -724,10 +2095,8 @@ function TableFloatingToolbarContent({
 
   return (
     <FloatingPopoverContent
+      autoFocus={false}
       className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
-      onInitialFocus={(e) => {
-        e.preventDefault();
-      }}
       contentEditable={false}
       sideOffset={8}
       {...props}
@@ -926,8 +2295,21 @@ function TableFloatingToolbarContent({
             )}
 
           <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
-            {hasPlugin(editor, CoreLockPlugin) && !toolbar.isDisabled && (
+            {hasPlugin(editor, 'lock') && !toolbar.isDisabled && (
               <TableCellLockButton tableNodeKey={tableNodeKey} />
+            )}
+            {readTableSlotExtensions(editor, 'table.toolbar').map(
+              (ext, index) =>
+                typeof ext.render === 'function' ? (
+                  <React.Fragment key={index}>
+                    {
+                      ext.render({
+                        readOnly: editor.state.readOnly,
+                        tableKey: tableNodeKey,
+                      }) as React.ReactNode
+                    }
+                  </React.Fragment>
+                ) : null
             )}
             <TableOptionsDropdownMenu
               copied={toolbar.copied}
@@ -979,27 +2361,39 @@ export function TableSplitCellPicker({
 
   return (
     <>
-      <DropdownMenuGroup>
-        <DropdownMenuItem
+      <div role="group">
+        <button
+          aria-disabled={columnsLocked || undefined}
+          className={TABLE_MENU_ITEM_CLASS}
           disabled={columnsLocked}
-          onSelect={() => split.applySplit(1, 2)}
+          role="menuitem"
+          type="button"
+          onClick={() => split.applySplit(1, 2)}
         >
           2 columns
-        </DropdownMenuItem>
-        <DropdownMenuItem
+        </button>
+        <button
+          aria-disabled={rowsLocked || undefined}
+          className={TABLE_MENU_ITEM_CLASS}
           disabled={rowsLocked}
-          onSelect={() => split.applySplit(2, 1)}
+          role="menuitem"
+          type="button"
+          onClick={() => split.applySplit(2, 1)}
         >
           2 rows
-        </DropdownMenuItem>
-        <DropdownMenuItem
+        </button>
+        <button
+          aria-disabled={rowsLocked || columnsLocked || undefined}
+          className={TABLE_MENU_ITEM_CLASS}
           disabled={rowsLocked || columnsLocked}
-          onSelect={() => split.applySplit(2, 2)}
+          role="menuitem"
+          type="button"
+          onClick={() => split.applySplit(2, 2)}
         >
           2 × 2
-        </DropdownMenuItem>
-      </DropdownMenuGroup>
-      <DropdownMenuSeparator />
+        </button>
+      </div>
+      <hr className="-mx-1 my-1 border-0 border-t border-border" />
       <div
         aria-label="Custom split dimensions"
         className="flex flex-col gap-2 p-2 [@media(pointer:coarse)]:gap-4"
@@ -1008,18 +2402,16 @@ export function TableSplitCellPicker({
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground">Rows</span>
           <div className="flex items-center gap-1">
-            <Button
+            <button
               aria-label="Decrease rows"
-              className="extend-touch-target"
+              className={TABLE_STEPPER_BUTTON_CLASS}
               disabled={!split.canDecreaseRows}
-              size="icon-xs"
               type="button"
-              variant="outline"
               onClick={split.decreaseRows}
               onKeyDown={stopMenuKeyDown}
             >
               <MinusIcon />
-            </Button>
+            </button>
             <span
               aria-live="polite"
               className="w-5 text-center text-xs tabular-nums"
@@ -1027,35 +2419,31 @@ export function TableSplitCellPicker({
             >
               {split.rows}
             </span>
-            <Button
+            <button
               aria-label="Increase rows"
-              className="extend-touch-target"
+              className={TABLE_STEPPER_BUTTON_CLASS}
               disabled={!split.canIncreaseRows}
-              size="icon-xs"
               type="button"
-              variant="outline"
               onClick={split.increaseRows}
               onKeyDown={stopMenuKeyDown}
             >
               <PlusIcon />
-            </Button>
+            </button>
           </div>
         </div>
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground">Columns</span>
           <div className="flex items-center gap-1">
-            <Button
+            <button
               aria-label="Decrease columns"
-              className="extend-touch-target"
+              className={TABLE_STEPPER_BUTTON_CLASS}
               disabled={!split.canDecreaseColumns}
-              size="icon-xs"
               type="button"
-              variant="outline"
               onClick={split.decreaseColumns}
               onKeyDown={stopMenuKeyDown}
             >
               <MinusIcon />
-            </Button>
+            </button>
             <span
               aria-live="polite"
               className="w-5 text-center text-xs tabular-nums"
@@ -1063,30 +2451,27 @@ export function TableSplitCellPicker({
             >
               {split.columns}
             </span>
-            <Button
+            <button
               aria-label="Increase columns"
-              className="extend-touch-target"
+              className={TABLE_STEPPER_BUTTON_CLASS}
               disabled={!split.canIncreaseColumns}
-              size="icon-xs"
               type="button"
-              variant="outline"
               onClick={split.increaseColumns}
               onKeyDown={stopMenuKeyDown}
             >
               <PlusIcon />
-            </Button>
+            </button>
           </div>
         </div>
-        <Button
-          className="h-7 w-full text-xs"
+        <button
+          className={TABLE_PRIMARY_BUTTON_CLASS}
           disabled={!split.canApply}
-          size="sm"
           type="button"
           onClick={() => split.applySplit()}
           onKeyDown={stopMenuKeyDown}
         >
           Split cell
-        </Button>
+        </button>
       </div>
     </>
   );
@@ -2266,7 +3651,7 @@ function ActiveTableSurfaceView({
               data-table-column-handle="true"
               type="button"
               className={cn(
-                buttonVariants({ variant: 'outline' }),
+                TABLE_OUTLINE_HANDLE_BASE_CLASS,
                 'absolute inset-0 h-4 w-6 p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
                 'cursor-grab touch-none active:cursor-grabbing',
                 'opacity-0 transition-[opacity,background-color,border-color,color] duration-100 hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 aria-expanded:pointer-events-auto',
@@ -2457,15 +3842,18 @@ function ActiveTableSurfaceView({
               openRowMenu(event.currentTarget);
             }}
             onDragStart={(event) => {
-              const authoredView = hasPlugin(editor, AuthoredPlugin)
-                ? plateAuthoredView(editor)
-                : null;
+              const authoredViewMode = hasPlugin(editor, 'authored')
+                ? (editor.getPort(AuthoredPolicyPort)?.getViewMode?.() ?? 'raw')
+                : 'raw';
 
-              if (authoredView !== null && 'preview' in authoredView) {
+              if (
+                authoredViewMode === 'accepted' ||
+                authoredViewMode === 'proposed'
+              ) {
                 event.preventDefault();
                 return;
               }
-              startBlockDrag(editor, event, activeRowElement);
+              startTableRowDrag(editor, event, activeRowElement);
             }}
           >
             {ROW_DRAG_HANDLE_ICON}

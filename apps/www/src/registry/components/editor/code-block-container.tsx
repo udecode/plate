@@ -14,6 +14,7 @@ import {
   WrapTextIcon,
 } from 'lucide-react';
 import {
+  AuthoredPolicyPort,
   CodeBlockRules,
   type ElementNode,
   isElementNode,
@@ -30,10 +31,6 @@ import {
   pluginElementType,
   keymap,
 } from 'platejs';
-import {
-  AuthoredPlugin,
-  authoredView as plateAuthoredView,
-} from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   CodeBlockPlugin,
@@ -108,7 +105,7 @@ type CodeBlockContainerProps = {
 };
 
 const hasAuthoredPlugin = (editor: Editor): boolean =>
-  hasPlugin(editor, AuthoredPlugin);
+  hasPlugin(editor, 'authored');
 
 export function CodeBlockContainer(props: CodeBlockContainerProps) {
   const [authoredInstalled] = React.useState(() =>
@@ -414,9 +411,9 @@ const canEditCodeBlock = (
   path?: readonly number[] | null
 ) => {
   if (editor.state.readOnly) return false;
-  if (!hasPlugin(editor, AuthoredPlugin)) return true;
-  const authoredView = plateAuthoredView(editor);
-  if (authoredView && 'preview' in authoredView) return false;
+  if (!hasPlugin(editor, 'authored')) return true;
+  const viewMode = editor.getPort(AuthoredPolicyPort)?.getViewMode?.() ?? 'raw';
+  if (viewMode === 'accepted' || viewMode === 'proposed') return false;
 
   const resolvedPath = path ?? nodesPath(editor, element);
   if (!resolvedPath) return false;
