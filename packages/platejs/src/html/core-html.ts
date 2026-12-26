@@ -64,10 +64,8 @@ export {
   type ResolvedSanitizedAttrs,
   SAFE_HTML_TAGS,
   sanitizeSrcset,
-  sanitizeStyleString,
   sanitizeTag,
   sanitizeUrl,
-  serializeStyle,
   URL_ATTRS,
   VOID_TAGS,
 } from '../core/render-spec';

@@ -48,7 +48,7 @@ const MAX_NESTING_DEPTH = 256;
 const MAX_TABLE_SPAN = 1000;
 
 /** Descriptor for matching and decoding/encoding an HTML element or mark codec. */
-export interface HtmlCodecDescriptor {
+interface HtmlCodecDescriptor {
   readonly __isMark?: boolean;
   readonly __key?: string;
   readonly decode?: (ctx: Record<string, unknown>) => unknown;

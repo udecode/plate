@@ -1,7 +1,6 @@
 import {
   type Descendant,
   type Editor,
-  type ElementNode,
   type Path,
   HtmlCodecPort,
   isElementNode,
@@ -10,7 +9,6 @@ import {
 import { escapeHtmlAttr } from '../core/render-values';
 import { renderBasicNodeToHtml } from '../html/core-html';
 import { sanitizeHtmlFragment } from '../html/static-html';
-import { toTrustedHtml } from './trusted-html';
 
 export { encodeEditorFragment } from '../core/transfer-formats';
 
@@ -19,40 +17,6 @@ export function isClipboardNode(
   target: EventTarget | null
 ): target is Node {
   return !!doc.defaultView && target instanceof doc.defaultView.Node;
-}
-
-export function parseClipboardHtmlDoc(
-  doc: Document,
-  html: string
-): Document | null {
-  const docCtor = doc.defaultView?.Document;
-  if (typeof docCtor?.parseHTMLUnsafe === 'function') {
-    return docCtor.parseHTMLUnsafe(toTrustedHtml(html, doc.defaultView));
-  }
-  const inertDoc = doc.implementation?.createHTMLDocument?.('');
-  if (!inertDoc) return null;
-  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  inertDoc.body.innerHTML = toTrustedHtml(
-    bodyMatch ? bodyMatch[1] : html.replace(/<meta\b[^>]*>/gi, ''),
-    doc.defaultView
-  );
-  return inertDoc;
-}
-
-export function renderClipboardElement(
-  editor: Editor,
-  el: ElementNode,
-  path: Path
-): string {
-  return renderBasicNodeToHtml(
-    el,
-    path,
-    false,
-    editor.state.plugins,
-    sanitizeHtmlFragment,
-    false,
-    editor.state.schema
-  ).replaceAll('\uFEFF', '');
 }
 
 /**

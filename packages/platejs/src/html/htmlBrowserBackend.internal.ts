@@ -48,9 +48,9 @@ import type {
 } from './htmlParserBackend.types.internal';
 import {
   htmlTreeLocation,
+  sanitizeHtmlDom,
   unsafeContentDiagnostic,
-} from './htmlRules.internal';
-import { sanitizeHtmlDom } from './htmlSafety';
+} from './htmlSafety';
 import type {
   HtmlDiagnostic,
   HtmlErrorDiagnostic,

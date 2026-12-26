@@ -109,7 +109,7 @@ function findHtmlCommentEnd(html: string, start: number): number {
 }
 
 /** Visits every attribute occurrence in an HTML tag attribute slice in source order. */
-export function forEachHtmlAttr(
+function forEachHtmlAttr(
   raw: string,
   onAttr: (name: string, value: string) => boolean | void
 ): void {
