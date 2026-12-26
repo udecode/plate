@@ -253,6 +253,8 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   'platejs#TextApi':
     '"TextApi" was removed in v54; use standalone helpers from platejs (isTextNode, isTextList, textEquals, textMatches).',
   'platejs#composeRefs': V53_COMPOSE_REFS_MESSAGE,
+  'platejs#getEditorDOMFromHtmlString':
+    '"getEditorDOMFromHtmlString" was removed in v54; use parseHtml(html, { plugins }) or htmlParse(editor, html) from platejs/html.',
   'platejs#getPluginByType':
     '"getPluginByType" was removed in v54; inspect plugins or use canonical element type strings directly.',
   'platejs#getPluginType':
@@ -327,6 +329,8 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
     '"useValueVersion" was removed in v54; subscribe to derived state with useEditorSelector(editor => ...) from platejs/react.',
   'platejs/react#withHOC':
     '"withHOC" was removed in v54; wrap components explicitly in JSX or provide React context from a wrapper component instead.',
+  'platejs/static#getEditorDOMFromHtmlString':
+    '"getEditorDOMFromHtmlString" was removed in v54; use parseHtml(html, { plugins }) or htmlParse(editor, html) from platejs/html.',
   'platejs/sync#YjsConfig': V53_YJS_CONFIG_MESSAGE,
   'platejs/sync/react#YjsConfig': V53_YJS_CONFIG_MESSAGE,
   'platejs/table#BaseTableCellHeaderPlugin': V53_TABLE_HEADER_PLUGIN_MESSAGE,

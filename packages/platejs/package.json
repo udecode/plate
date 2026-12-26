@@ -726,6 +726,7 @@
     "test:partition:footnote-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote-react",
     "test:partition:format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs format-blocks",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs history",
+    "test:partition:hyperscript": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs hyperscript",
     "test:partition:ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink",
     "test:partition:ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink-react",
     "test:partition:lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lens",

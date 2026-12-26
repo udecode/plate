@@ -325,6 +325,7 @@ const DEFAULT_CREATORS: HyperscriptCreators = {
   element: createElement,
   focus: createFocus,
   fragment: createFragment,
+  htext: createText,
   selection: createSelection,
   text: createText,
 };

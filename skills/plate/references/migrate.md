@@ -20,7 +20,7 @@ Use `--no-install` if `postinstall` needs env vars, install `platejs@beta` if re
 
 ## 3. Migrate stored v53 documents
 
-- **Documents:** `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` + `migrateDocument` (`platejs/migrations`) or `npx @platejs/cli@beta migrate run`; pass `output.document` to `useCreateEditor({ initialValue })`. Use headless `platejs/*` plugins in Node (`tsx`); for aligned media pass `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'media_embed', 'file'] })`.
+- **Documents:** `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` + `migrateDocument` (`platejs/migrations`) or `npx @platejs/cli@beta migrate run`; pass `output.document` to `useCreateEditor({ initialValue })`. Use headless `platejs/*` plugins in Node (`tsx`); for aligned media pass `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'mediaEmbed', 'file'] })`.
 - **Comments:** `extractLegacyCommentRanges` (`platejs/migrations`) -> pass ranges to `migrateDocument` -> persist `migrated.anchors`.
 - **Suggestions:** include `AuthoredPlugin` (`platejs/authored`).
 - **Yjs (`@slate-yjs/core`):** decode snapshots to Slate JSON, run `migrateV54`, seed `platejs/sync`.

@@ -327,6 +327,13 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'exportDocx',
   },
   '@platejs/docx-io#importDocx': {
+    diagnostic: {
+      code: 'v53-docx-import',
+      hint: 'v54 importDocx(arrayBuffer, { plugins }) returns Promise<DocxImportResult> ({ ok, document, diagnostics }) instead of taking (editor, arrayBuffer).',
+      kind: 'warning',
+      message:
+        'Moved importDocx from @platejs/docx-io to platejs/docx; check v54 arguments and return shape.',
+    },
     targetModule: 'platejs/docx',
     targetName: 'importDocx',
   },
@@ -381,6 +388,13 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'AuthoredReactPlugin',
   },
   '@platejs/test-utils#jsx': {
+    diagnostic: {
+      code: 'v53-hyperscript-jsx',
+      hint: 'Default platejs/hyperscript jsx has no v53 h* element shorthands (hp, hh1..hh6, ha, himg, htable, htr, htd, hth, hcodeblock, hcodeline, hcallout). Convert JSX fixtures to plain JSON or register tags with createHyperscript({ elements, creators }).',
+      kind: 'manual',
+      message:
+        'Rewrote @platejs/test-utils jsx to platejs/hyperscript; v53 h* element shorthands are not built in.',
+    },
     targetModule: 'platejs/hyperscript',
     targetName: 'jsx',
   },
