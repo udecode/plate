@@ -523,7 +523,14 @@ export const contentChromeAdapter = [
 ] as const satisfies EditableChromeAdapter;
 
 export const editableChromeAdapter: EditableChromeAdapter = [
-  ...contentChromeAdapter,
+  attachEmptyDocInsert,
+  cleanupActivity,
+  defaultRenderPlaceholder,
+  isSingleEmptyDefaultBlock,
+  registerMountedRootEditable,
+  resolveScrollContainer,
+  reviveEditorView,
+  ChromeSync,
   PlaceholderPortalWrapper,
   notifyRootFocusListeners,
   observePrintMedia,

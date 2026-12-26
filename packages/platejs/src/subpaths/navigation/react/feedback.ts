@@ -253,7 +253,10 @@ const NAV_FEEDBACK_CAP_ID =
 const NAV_FEEDBACK_PORT =
   /*#__PURE__*/
   createPortToken<{
-    readonly trackRoot: (root: HTMLElement) => void;
+    readonly trackRoot: (
+      root: HTMLElement,
+      cleanup: (ownerPort?: unknown) => void
+    ) => void;
     readonly untrackRoot: (root: HTMLElement) => void;
   }>('navigation_feedback');
 
@@ -401,7 +404,20 @@ export function navigationFeedbackFlashTarget(
 
   restoreNavigationFeedback(feedback);
   feedback.owner = editor;
-  editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
+  editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root, (ownerPort) => {
+    const active = NAV_FEEDBACK_BY_ROOT.get(root);
+    if (
+      active &&
+      (!root.isConnected ||
+        active.owner === null ||
+        ownerPort === undefined ||
+        active.owner.getPort(NAV_FEEDBACK_PORT) === ownerPort)
+    ) {
+      restoreNavigationFeedback(active);
+      NAV_FEEDBACK_BY_ROOT.delete(root);
+      NAV_CLEANUP_BY_ROOT.delete(root);
+    }
+  });
   feedback.pulse += 1;
   const { pulse } = feedback;
   feedback.targetKey = trackKey;
@@ -498,46 +514,37 @@ const BaseNavigationFeedbackPlugin =
       }),
       provide(capabilityFacet, {
         createSessionState: (host) => {
-          const activeRoots = new Set<HTMLElement>();
+          const activeRoots = new Map<
+            HTMLElement,
+            (ownerPort?: unknown) => void
+          >();
           const pruneDisconnected = () => {
-            for (const tracked of [...activeRoots]) {
+            for (const [tracked, cleanup] of [...activeRoots]) {
               if (!tracked.isConnected) {
                 activeRoots.delete(tracked);
-                const active = NAV_FEEDBACK_BY_ROOT.get(tracked);
-                if (active) {
-                  restoreNavigationFeedback(active);
-                  NAV_FEEDBACK_BY_ROOT.delete(tracked);
-                  NAV_CLEANUP_BY_ROOT.delete(tracked);
-                }
+                cleanup();
               }
             }
           };
-          host.registerPort(NAV_FEEDBACK_PORT, {
-            trackRoot: (root: HTMLElement) => {
+          const port = {
+            trackRoot: (
+              root: HTMLElement,
+              cleanup: (ownerPort?: unknown) => void
+            ) => {
               pruneDisconnected();
-              activeRoots.add(root);
+              activeRoots.set(root, cleanup);
             },
             untrackRoot: (root: HTMLElement) => {
               activeRoots.delete(root);
               pruneDisconnected();
             },
-          });
+          };
+          host.registerPort(NAV_FEEDBACK_PORT, port);
           return {
             onDestroy: () => {
-              for (const root of [...activeRoots]) {
+              for (const [root, cleanup] of [...activeRoots]) {
                 activeRoots.delete(root);
-                const active = NAV_FEEDBACK_BY_ROOT.get(root);
-                if (
-                  active &&
-                  (!root.isConnected ||
-                    active.owner === null ||
-                    active.owner.getPort(NAV_FEEDBACK_PORT) ===
-                      host.getPort(NAV_FEEDBACK_PORT))
-                ) {
-                  restoreNavigationFeedback(active);
-                  NAV_FEEDBACK_BY_ROOT.delete(root);
-                  NAV_CLEANUP_BY_ROOT.delete(root);
-                }
+                cleanup(port);
               }
               activeRoots.clear();
             },

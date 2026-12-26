@@ -356,9 +356,7 @@ export function useEditorKit(editor: Editor | null | undefined) {
   const sub = useCallback(
     (fn: () => void) =>
       editor
-        ? editor.subscribe((c) => {
-            if (c.kitChanged) fn();
-          })
+        ? subscribeReactCommits(editor, 'kit', (c) => Boolean(c.kitChanged), fn)
         : NOOP,
     [editor]
   );
