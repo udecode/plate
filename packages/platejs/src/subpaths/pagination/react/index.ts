@@ -25,6 +25,7 @@ export {
   type PaginationReactPluginConfigOptions,
   type PaginationReactPluginHandle,
 } from './plugin';
+export { paginationEnsureSettled } from './settle';
 export { PaginationSurface } from './surface';
 export type {
   PageBox,

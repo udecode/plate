@@ -208,6 +208,15 @@ export function sameLayoutIntrospector(
   return true;
 }
 
+export function getHostLayoutSnapshot(
+  host: HTMLElement
+): PageLayoutSnapshot | null {
+  return (
+    (HOST_LAYOUT_STORES.get(host)?.snapshot as PageLayoutSnapshot | null) ??
+    null
+  );
+}
+
 export function publishHostLayoutState(
   host: HTMLElement,
   nextSnapshot: PageLayoutSnapshot | null,

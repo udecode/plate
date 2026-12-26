@@ -1,8 +1,12 @@
 import {
+  blockFlow,
+  type BlockFlowSource,
   contributionFacet,
   definePluginPoint,
   type Editor,
   facet,
+  isElementNode,
+  type NodeKey,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 
@@ -379,6 +383,68 @@ const collectPluginContributionsByPointId = <T>(
   return out;
 };
 
+const resolveBlockFlowSources = (editor: Editor): readonly BlockFlowSource[] =>
+  collectPluginContributionsByPointId<BlockFlowSource>(editor, blockFlow.id);
+
+const adaptBlockFlowSourcesToIndex = (
+  sources: readonly BlockFlowSource[]
+): PagedFlowIndex =>
+  Object.freeze({
+    compute: (ctx: any): PagedFlowSnapshot => {
+      const blocks = new Map<string, PagedFlowBlockHint>();
+      const docBlocks: readonly unknown[] = Array.isArray(ctx?.blocks)
+        ? ctx.blocks
+        : Array.isArray(ctx?.children)
+          ? ctx.children
+          : [];
+      for (let i = 0; i < docBlocks.length; i += 1) {
+        const node = docBlocks[i];
+        if (!isElementNode(node)) continue;
+        const el = node;
+        const rawKey =
+          typeof ctx?.keyOf === 'function' ? ctx.keyOf(el, i) : undefined;
+        const blockKey = rawKey !== undefined ? String(rawKey) : String(i);
+        const nodeKeyVal = (rawKey ?? i) as NodeKey;
+
+        for (const source of sources) {
+          const flow = source.flowOf?.(el, nodeKeyVal);
+          const notes = source.notesOf?.(el, nodeKeyVal);
+          if (!flow && (!notes || notes.length === 0)) continue;
+          const incoming: PagedFlowBlockHint = {
+            ...(flow?.columnBreakBefore ? { columnBreakBefore: true } : {}),
+            ...(flow?.columnSpan !== undefined
+              ? { columnSpan: flow.columnSpan }
+              : {}),
+            ...(flow?.keepLinesTogether ? { keepLinesTogether: true } : {}),
+            ...(flow?.keepWithNext ? { keepWithNext: true } : {}),
+            ...(flow?.pageBreakAfter ? { pageBreakAfter: true } : {}),
+            ...(flow?.pageBreakBefore ? { pageBreakBefore: true } : {}),
+            ...(flow?.widowControl !== undefined
+              ? { widowControl: flow.widowControl }
+              : {}),
+            ...(notes && notes.length > 0
+              ? {
+                  footnotes: notes.map((n) => ({
+                    definitionKey: n.id,
+                    id: n.id,
+                    originTextOffset: n.originOffset,
+                  })),
+                }
+              : {}),
+          };
+          const existing = blocks.get(blockKey);
+          blocks.set(
+            blockKey,
+            existing ? mergePagedFlowHints(existing, incoming) : incoming
+          );
+        }
+      }
+      return blocks.size === 0 ? EMPTY_PAGED_FLOW : Object.freeze({ blocks });
+    },
+    equals: samePagedFlowSnapshot,
+    name: 'pagination.flow.blockFlow',
+  });
+
 /** Resolves and composes all pagination flow sources contributed by installed plugins. */
 export const resolveContributedPaginationFlow = (
   editor: Editor
@@ -387,6 +453,10 @@ export const resolveContributedPaginationFlow = (
     editor,
     'pagination-flow-source'
   );
+  const blockFlowSources = resolveBlockFlowSources(editor);
+  if (blockFlowSources.length > 0) {
+    sources.push(adaptBlockFlowSourcesToIndex(blockFlowSources));
+  }
   if (sources.length === 0) return undefined;
   if (sources.length === 1) return sources[0];
   return getComposedPaginationFlow(sources);

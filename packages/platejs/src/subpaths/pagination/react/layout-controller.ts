@@ -2,7 +2,9 @@ import type React from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import type { Editor } from '../../../core';
-import { blockCount } from '../../../core';
+import { blockAt, blockCount, nodeKey, selectionSet } from '../../../core';
+import { getToroidalPlacerHost } from '../../../dom/fragments';
+import { readDOMSelectionRange } from '../../../dom/selection-writes';
 import type {
   PageFlowSource,
   PageInsertionBudget,
@@ -28,6 +30,7 @@ import {
   resolveZoom,
   resolveZoomFromRect,
 } from './dom-helpers';
+import { createFragmentPort } from './fragment-port';
 import {
   resolveDirectBlockGap,
   runFullMountedLayoutPass,
@@ -39,6 +42,11 @@ import {
   runVirtualizedLayoutPass,
 } from './layout-passes-virtualized';
 import { createSharedPaginationResizeHandle } from './resize-pool';
+import {
+  createIdleSettlementController,
+  registerPaginationSettlementHandle,
+} from './settle';
+import { getHostLayoutSnapshot } from './stores';
 import {
   acquireBaseSheet,
   createInstanceGapSheet,
@@ -543,6 +551,57 @@ export function attachPaginationController(
   const headerMirrorManager = createTableHeaderMirrorManager(editor, editable);
   const scroller =
     virtualizedScrollElement ?? findPaginationScrollContainer(editable);
+  let disposed = false;
+  let docVersion = 0;
+  const fragmentPort = createFragmentPort({
+    getBlock: (index) => {
+      if (!editor) return null;
+      const activeRoot = editor.state.root ?? 'main';
+      return (
+        blockAt(
+          editor,
+          index,
+          activeRoot === 'main' ? undefined : activeRoot
+        ) ?? null
+      );
+    },
+    getBlockElement: (key) =>
+      editable.querySelector<HTMLElement>(
+        `[data-editor-node-key="${String(key)}"]`
+      ),
+    getDocVersion: () => docVersion,
+    resolveBlockKeyByIndex: (index) => {
+      if (!editor) return undefined;
+      const activeRoot = editor.state.root ?? 'main';
+      const raw = nodeKey(
+        editor,
+        [index],
+        activeRoot === 'main' ? undefined : activeRoot
+      );
+      return raw !== null && raw !== undefined ? raw : undefined;
+    },
+    root: editor?.state.root ?? 'main',
+  });
+  const settlement = createIdleSettlementController({
+    batchBudgetMs: 4,
+    getSnapshot: () => getHostLayoutSnapshot(editable),
+    hasUnmeasuredBlocks: () =>
+      getToroidalPlacerHost(editable)?.hasUnmeasuredBlocks() ?? false,
+    measureNextBatch: (maxBudgetMs) => {
+      const host = getToroidalPlacerHost(editable);
+      if (!host) return false;
+      const more = host.measureNextBatch(maxBudgetMs);
+      if (!disposed) schedulePass('full');
+      return more;
+    },
+    onSettledChange: () => {
+      if (!disposed) schedulePass('full');
+    },
+  });
+  const unregisterSettlement = registerPaginationSettlementHandle(
+    editable,
+    settlement
+  );
 
   const applyRootMetrics = (totalHeight: number) => {
     gapSheet.setRootMetrics(pagedId, metrics, totalHeight);
@@ -560,7 +619,6 @@ export function attachPaginationController(
       : metrics.pageHeight
   );
 
-  let disposed = false;
   let pendingRafId: number | null = null;
   let pendingMode: 'full' | 'incremental' | null = null;
   const pendingDirty = new Set<number>();
@@ -663,7 +721,9 @@ export function attachPaginationController(
     editable,
     editor,
     flowSnapshotRef,
+    fragmentPort,
     gapSheet,
+    getDocVersion: () => docVersion,
     hasChromeChildrenRef,
     hasTableRef,
     headerMirrorManager,
@@ -678,6 +738,7 @@ export function attachPaginationController(
     rowBreakStore,
     rowGapManager,
     scheduleOrRunResidualCorrection: residualCorrector.scheduleOrRun,
+    scheduleSettlement: settlement.schedule,
     scroller,
     settings,
     sliceStateRef,
@@ -816,8 +877,61 @@ export function attachPaginationController(
     ? blockCount(editor, viewRoot)
     : editable.children.length;
 
+  const onEditableKeyDown = (event: KeyboardEvent) => {
+    settlement.notifyUserInput();
+    if (
+      !editor ||
+      (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+    const sel = editor.state.selection;
+    if (!sel || sel.kind !== 'text') return;
+    const domSel = win?.getSelection();
+    const range = readDOMSelectionRange(domSel ?? null, 0);
+    if (!range) return;
+    const caretRect = range.getBoundingClientRect();
+    const crossed = fragmentPort.crossVertical({
+      editable,
+      forward: event.key === 'ArrowDown',
+      goalX: caretRect.left,
+      point: sel.focus,
+      root: editor.state.root ?? 'main',
+    });
+    if (crossed) {
+      // native-override: step ArrowUp/ArrowDown across an intra-block page gap spacer directly to the opposing page line at goalX
+      event.preventDefault();
+      editor.tx((tx) => {
+        selectionSet(tx, { anchor: crossed, focus: crossed, kind: 'text' });
+      });
+    }
+  };
+
+  const onUserInput = () => {
+    settlement.notifyUserInput();
+  };
+
+  const onBeforePrint = () => {
+    const host = getToroidalPlacerHost(editable);
+    if (host?.hasUnmeasuredBlocks()) {
+      host.measureNextBatch(500);
+    }
+    if (!disposed) runLayoutPass('full');
+  };
+
+  editable.addEventListener('keydown', onEditableKeyDown);
+  editable.addEventListener('beforeinput', onUserInput, { passive: true });
+  win?.addEventListener('beforeprint', onBeforePrint);
+
   const unsubscribeCommit = editor?.subscribe((commit) => {
     if (disposed || !commit.docChanged) return;
+    docVersion += 1;
+    fragmentPort.mapCommit(commit);
+    settlement.notifyUserInput();
     const activeRoot = editor.state.root ?? 'main';
     const nextBlockCount = blockCount(editor, activeRoot);
     const lengthChanged = nextBlockCount !== lastCommitBlockCount;
@@ -836,6 +950,8 @@ export function attachPaginationController(
     }
   });
 
+  settlement.schedule();
+
   return () => {
     disposed = true;
     if (pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
@@ -843,6 +959,13 @@ export function attachPaginationController(
       pendingRafId = null;
     }
     residualCorrector.cancel();
+    unregisterSettlement();
+    settlement.dispose();
+    fragmentPort.destroy();
+    getToroidalPlacerHost(editable)?.setPlacer(null);
+    editable.removeEventListener('keydown', onEditableKeyDown);
+    editable.removeEventListener('beforeinput', onUserInput);
+    win?.removeEventListener('beforeprint', onBeforePrint);
     unsubscribeCommit?.();
     resizeObserver?.disconnect();
     childResizeObserver?.disconnect();

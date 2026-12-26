@@ -8,6 +8,7 @@ import {
 
 import type { Editor, NodeKey } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { getOrInit } from '../core/plugin-utils';
 import { useOptionalEditor } from './controller';
 import { useEditableRef } from './refs';
 
@@ -23,8 +24,6 @@ export type PaginationLayoutBlockLocation = Readonly<{
   sectionPageIndex: number;
 }>;
 
-type PaginationLayoutRunningMarkerPolicy = 'first' | 'last';
-
 export type PaginationLayoutIntrospector = Readonly<{
   converged: boolean;
   getDisplayPageNumber: (pageIndex: number) => number | null;
@@ -32,7 +31,7 @@ export type PaginationLayoutIntrospector = Readonly<{
   getRunningMarker: (
     pageIndex: number,
     kind: string,
-    policy?: PaginationLayoutRunningMarkerPolicy
+    policy?: 'first' | 'last'
   ) => string | null;
   iterations: number;
   pageCount: number;
@@ -81,21 +80,15 @@ export function samePaginationBlockLocation(
   );
 }
 
-export function getHostLayoutStore(host: HTMLElement): HostLayoutStore {
-  let store = HOST_LAYOUT_STORES.get(host);
-  if (!store) {
-    store = {
-      introspector: null,
-      introspectorListeners: new Set(),
-      keyListeners: new Map(),
-      listeners: new Set(),
-      markerListeners: new Set(),
-      snapshot: null,
-    };
-    HOST_LAYOUT_STORES.set(host, store);
-  }
-  return store;
-}
+export const getHostLayoutStore = (host: HTMLElement): HostLayoutStore =>
+  getOrInit(HOST_LAYOUT_STORES, host, () => ({
+    introspector: null,
+    introspectorListeners: new Set(),
+    keyListeners: new Map(),
+    listeners: new Set(),
+    markerListeners: new Set(),
+    snapshot: null,
+  }));
 
 export function publishHostLayoutUpdate(
   host: HTMLElement,
@@ -105,16 +98,10 @@ export function publishHostLayoutUpdate(
   introspectorChanged: boolean
 ): void {
   if (!snapshotChanged && !introspectorChanged) return;
-
   const store = getHostLayoutStore(host);
   const prevIntrospector = store.introspector;
-
-  if (snapshotChanged) {
-    store.snapshot = nextSnapshot;
-  }
-  if (introspectorChanged) {
-    store.introspector = nextIntrospector;
-  }
+  if (snapshotChanged) store.snapshot = nextSnapshot;
+  if (introspectorChanged) store.introspector = nextIntrospector;
 
   const notified = new Set<LayoutListener>();
   const notifyOnce = (listener: LayoutListener) => {
@@ -122,7 +109,6 @@ export function publishHostLayoutUpdate(
     notified.add(listener);
     listener();
   };
-
   const blockLocChanged = (key: string) =>
     !samePaginationBlockLocation(
       prevIntrospector?.getPageOfBlock(key) ?? null,
@@ -137,17 +123,18 @@ export function publishHostLayoutUpdate(
       if (blockLocChanged(key)) keySubs.forEach(notifyOnce);
     }
   }
-
   for (const watcher of ALL_REF_WATCHERS) {
     if (nextSnapshot !== null && watcher.ref.current !== host) continue;
-    const hit =
+    if (
       (watcher.kind === 'snapshot' && snapshotChanged) ||
       (introspectorChanged &&
         (watcher.kind === 'introspector' ||
           watcher.kind === 'marker' ||
           (watcher.kind === 'key' &&
-            Boolean(watcher.key && blockLocChanged(watcher.key)))));
-    if (hit) notifyOnce(watcher.listener);
+            Boolean(watcher.key && blockLocChanged(watcher.key)))))
+    ) {
+      notifyOnce(watcher.listener);
+    }
   }
 }
 
@@ -160,9 +147,7 @@ type PrimaryEditableRefEntry = {
 };
 
 const PRIMARY_EDITABLE_REFS = new WeakMap<object, PrimaryEditableRefEntry>();
-const EMPTY_EDITABLE_REF: RefObject<HTMLElement | null> = {
-  current: null,
-};
+const EMPTY_EDITABLE_REF: RefObject<HTMLElement | null> = { current: null };
 const GET_EMPTY_EDITABLE_REF = () => EMPTY_EDITABLE_REF;
 
 function unwrapPrimaryEditableEditor(editor: object): object {
@@ -175,27 +160,11 @@ function unwrapPrimaryEditableEditor(editor: object): object {
   return cur;
 }
 
-function getPrimaryEditableRefEntry(editor: object): PrimaryEditableRefEntry {
-  const key = unwrapPrimaryEditableEditor(editor);
-  let entry = PRIMARY_EDITABLE_REFS.get(key);
-  if (!entry) {
-    entry = { listeners: new Set(), refs: [] };
-    PRIMARY_EDITABLE_REFS.set(key, entry);
-  }
-  return entry;
-}
-
-function getActivePrimaryEditableRef(
-  editor: object | null
-): RefObject<HTMLElement | null> {
-  if (!editor) return EMPTY_EDITABLE_REF;
-  const refs = PRIMARY_EDITABLE_REFS.get(
-    unwrapPrimaryEditableEditor(editor)
-  )?.refs;
-  return refs && refs.length > 0
-    ? (refs.at(-1) ?? EMPTY_EDITABLE_REF)
-    : EMPTY_EDITABLE_REF;
-}
+const getPrimaryEditableRefEntry = (editor: object): PrimaryEditableRefEntry =>
+  getOrInit(PRIMARY_EDITABLE_REFS, unwrapPrimaryEditableEditor(editor), () => ({
+    listeners: new Set(),
+    refs: [],
+  }));
 
 export function registerPrimaryEditableRef(
   editor: object,
@@ -228,36 +197,43 @@ export function useResolvedPaginationEditableRef(
   const editor = useOptionalEditor();
   const editorEditableRef = useEditableRef();
 
+  const ctxHostRef = ctx?.hostRef;
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
-      if (editableRef || ctx?.hostRef || !editor) return NOOP;
+      if (editableRef || ctxHostRef || !editor) return NOOP;
       const entry = getPrimaryEditableRefEntry(editor);
       entry.listeners.add(onStoreChange);
       return () => {
         entry.listeners.delete(onStoreChange);
       };
     },
-    [ctx?.hostRef, editableRef, editor]
+    [ctxHostRef, editableRef, editor]
   );
 
-  const getSnapshot = useCallback(
-    (): RefObject<HTMLElement | null> =>
-      editableRef ??
-      ctx?.hostRef ??
-      (editor ? getActivePrimaryEditableRef(editor) : EMPTY_EDITABLE_REF),
-    [ctx?.hostRef, editableRef, editor]
-  );
+  const getSnapshot = useCallback((): RefObject<HTMLElement | null> => {
+    if (editableRef) return editableRef;
+    if (ctxHostRef) return ctxHostRef;
+    if (!editor) return EMPTY_EDITABLE_REF;
+    const refs = PRIMARY_EDITABLE_REFS.get(
+      unwrapPrimaryEditableEditor(editor)
+    )?.refs;
+    return refs?.at(-1) ?? EMPTY_EDITABLE_REF;
+  }, [ctxHostRef, editableRef, editor]);
 
   const primaryRef = useSyncExternalStore(
     subscribe,
     getSnapshot,
     GET_EMPTY_EDITABLE_REF
   );
-
-  if (editableRef) return editableRef;
-  if (ctx?.hostRef) return ctx.hostRef;
-  if (primaryRef !== EMPTY_EDITABLE_REF) return primaryRef;
-  return editor ? editorEditableRef : undefined;
+  return (
+    editableRef ??
+    ctxHostRef ??
+    (primaryRef !== EMPTY_EDITABLE_REF
+      ? primaryRef
+      : editor
+        ? editorEditableRef
+        : undefined)
+  );
 }
 
 function usePaginationStoreValue<T>(
@@ -281,15 +257,12 @@ function usePaginationStoreValue<T>(
       const store = host ? getHostLayoutStore(host) : null;
       let subs: Set<LayoutListener> | undefined;
       if (store) {
-        if (kind === 'snapshot') subs = store.listeners;
-        else if (kind === 'introspector') subs = store.introspectorListeners;
-        else {
-          subs = store.keyListeners.get(keyStr);
-          if (!subs) {
-            subs = new Set();
-            store.keyListeners.set(keyStr, subs);
-          }
-        }
+        subs =
+          kind === 'snapshot'
+            ? store.listeners
+            : kind === 'introspector'
+              ? store.introspectorListeners
+              : getOrInit(store.keyListeners, keyStr, () => new Set());
         subs.add(onStoreChange);
       }
       return () => {
@@ -315,41 +288,40 @@ function usePaginationStoreValue<T>(
             : ctx?.layout) as T | null) ?? null
       );
     }
-    const introspector = host
+    const intro = host
       ? HOST_LAYOUT_STORES.get(host)?.introspector
       : editableRef
         ? null
         : ctx?.introspector;
     return (
       ((kind === 'introspector'
-        ? introspector
-        : introspector?.getPageOfBlock(keyStr)) as T | null) ?? null
+        ? intro
+        : intro?.getPageOfBlock(keyStr)) as T | null) ?? null
     );
   }, [active, ctx, editableRef, keyStr, kind, targetRef]);
 
   return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
 }
 
-export function usePaginationLayoutSnapshot<TSnapshot = unknown>(
+export const usePaginationLayoutSnapshot = <TSnapshot = unknown>(
   editableRef?: RefObject<HTMLElement | null>
-): TSnapshot | null {
-  return usePaginationStoreValue<TSnapshot>('snapshot', editableRef);
-}
+): TSnapshot | null =>
+  usePaginationStoreValue<TSnapshot>('snapshot', editableRef);
 
-export function usePaginationLayoutIntrospector<
+export const usePaginationLayoutIntrospector = <
   TIntrospector extends PaginationLayoutIntrospector =
     PaginationLayoutIntrospector,
->(editableRef?: RefObject<HTMLElement | null>): TIntrospector | null {
-  return usePaginationStoreValue<TIntrospector>('introspector', editableRef);
-}
+>(
+  editableRef?: RefObject<HTMLElement | null>
+): TIntrospector | null =>
+  usePaginationStoreValue<TIntrospector>('introspector', editableRef);
 
-export function usePaginationBlockLocation(
+export const usePaginationBlockLocation = (
   key?: NodeKey | string | null,
   editableRef?: RefObject<HTMLElement | null>
-): PaginationLayoutBlockLocation | null {
-  return usePaginationStoreValue<PaginationLayoutBlockLocation>(
+): PaginationLayoutBlockLocation | null =>
+  usePaginationStoreValue<PaginationLayoutBlockLocation>(
     'key',
     editableRef,
-    key !== undefined && key !== null ? String(key) : ''
+    key != null ? String(key) : ''
   );
-}

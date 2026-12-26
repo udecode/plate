@@ -17,13 +17,37 @@ const BASE_PAGINATION_CSS = `@media screen {
     height: auto !important;
     margin-inline: auto !important;
     background-color: transparent !important;
+    overflow-anchor: none !important;
   }
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-gap] {
     margin-top: var(--editor-page-gap) !important;
   }
   [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-gap-row="true"],
-  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"] {
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"],
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-fragment-break="true"],
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-break-hyphen="true"] {
     display: none !important;
+  }
+  [data-editor-fragment-break="true"] {
+    display: inline-block;
+    width: 100%;
+    vertical-align: top;
+    line-height: 0;
+    font-size: 0;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  [data-editor-fragment-break="true"][data-editor-fragment-break-block="true"] {
+    display: block;
+  }
+  [data-editor-break-hyphen="true"] {
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  [data-editor-break-hyphen="true"]::after {
+    content: "-";
   }
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-placed-insertion="true"] {
     display: none !important;
@@ -62,8 +86,22 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-page-surfaces="true"],
   [data-editor-page-breaks="true"],
   [data-editor-page-gap-row="true"],
-  [data-editor-page-header-mirror="true"] {
+  [data-editor-page-header-mirror="true"],
+  [data-editor-fragment-break="true"],
+  [data-editor-break-hyphen="true"] {
     display: none !important;
+  }
+  [data-editor-paged-id] [data-editor-fragment-cut-band="true"] {
+    clip-path: none !important;
+  }
+  [data-editor-paged-id] > [data-virtual-slot="true"] {
+    position: static !important;
+    left: auto !important;
+    right: auto !important;
+    top: auto !important;
+    width: auto !important;
+    transform: none !important;
+    visibility: visible !important;
   }
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] {
     display: block !important;

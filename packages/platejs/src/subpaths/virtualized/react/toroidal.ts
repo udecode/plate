@@ -10,8 +10,14 @@ import {
   blockAt,
   nodeGet,
 } from '../../../core';
+import type { BlockPlacer, BlockRect } from '../../../dom/contracts';
 import { createBlockElement } from '../../../dom/create-dom';
 import { setRuntimeStyle, syncAttr } from '../../../dom/dom-tree';
+import {
+  FRAGMENT_BREAK_ATTR,
+  registerToroidalPlacerHost,
+  type ToroidalPlacerHost,
+} from '../../../dom/fragments';
 import {
   comparePoints,
   findFirstLeafPath,
@@ -50,8 +56,26 @@ interface ToroidalSlot {
   blockEl: EditorDomElement | null;
   blockIndex: number;
   hidden: boolean;
+  lastLeft: number;
+  lastWidth: number;
   lastY: number;
 }
+
+const quantizeHalfPx = (value: number): number =>
+  Math.max(0, Math.round(value * 2) / 2);
+
+const measureMountedPaginationGapHeight = (el: Element): number => {
+  const gaps = el.querySelectorAll(
+    `[${FRAGMENT_BREAK_ATTR}="true"], [data-editor-page-gap-row="true"], [data-editor-page-header-mirror="true"]`
+  );
+  if (gaps.length === 0) return 0;
+  let sum = 0;
+  for (const gap of gaps) {
+    const h = gap.getBoundingClientRect?.().height ?? 0;
+    if (h > 0) sum += h;
+  }
+  return sum;
+};
 
 const BOUNDARY_STYLE =
   'position:absolute;left:0;right:0;top:0;pointer-events:none;visibility:hidden;';
@@ -115,6 +139,9 @@ export function createToroidalSlotView(
   let blockCounter: (() => number) | null = null;
   let lastResolveKey: ((node: Descendant) => NodeKey) | undefined;
   let lastMinHeight = '';
+  let activePlacer: BlockPlacer | null = null;
+  let idleMeasureCursor = 0;
+  let unregisterPlacerHost: (() => void) | null = null;
 
   const slots: ToroidalSlot[] = [];
   const wrapperToSlot = new Map<Element, ToroidalSlot>();
@@ -265,30 +292,45 @@ export function createToroidalSlotView(
     }
   };
 
-  const applySlotPosition = (el: HTMLElement, y: number) => {
+  const rectForIndex = (index: number): BlockRect => {
+    if (activePlacer) {
+      return activePlacer.rectOf(index);
+    }
+    return { left: 0, top: heights.offsetOf(index), width: 0 };
+  };
+
+  const totalSurfaceHeight = (): number =>
+    activePlacer ? activePlacer.totalHeight() : heights.totalHeight();
+
+  const applySlotPosition = (el: HTMLElement, y: number, x = 0, width = 0) => {
     // Property order matches VIRT_PROPS so patchAttrs keeps style text identical.
     setRuntimeStyle(el, 'virtual', {
       position: 'absolute',
       left: '0',
-      right: '0',
+      ...(width > 0 ? { width: `${width}px` } : { right: '0' }),
       top: '0',
       'margin-top': '0',
       'margin-bottom': '0',
-      transform: `translate3d(0, ${y}px, 0)`,
+      transform: `translate3d(${x}px, ${y}px, 0)`,
     });
   };
 
-  const setSlotY = (slot: ToroidalSlot, y: number) => {
-    if (slot.lastY !== y) {
-      const hadY = slot.lastY >= 0;
+  const setSlotRect = (slot: ToroidalSlot, rect: BlockRect) => {
+    const x = rect.left;
+    const y = rect.top;
+    const w = rect.width;
+    if (slot.lastY !== y || slot.lastLeft !== x || slot.lastWidth !== w) {
+      const hadY = slot.lastY >= 0 && slot.lastWidth === w;
       slot.lastY = y;
+      slot.lastLeft = x;
+      slot.lastWidth = w;
       if (slot.blockEl) {
         if (hadY) {
           setRuntimeStyle(slot.blockEl, 'virtual', {
-            transform: `translate3d(0, ${y}px, 0)`,
+            transform: `translate3d(${x}px, ${y}px, 0)`,
           });
         } else {
-          applySlotPosition(slot.blockEl, y);
+          applySlotPosition(slot.blockEl, y, x, w);
         }
       }
     }
@@ -338,7 +380,7 @@ export function createToroidalSlotView(
       : (existingAnchor ?? getScrollAnchor(scrollEl, editable));
     for (const s of slots) {
       if (!s.hidden && s.blockIndex >= startIndex) {
-        setSlotY(s, heights.offsetOf(s.blockIndex));
+        setSlotRect(s, rectForIndex(s.blockIndex));
       }
     }
     syncViewportBoundaries(
@@ -397,6 +439,10 @@ export function createToroidalSlotView(
             continue;
           }
           hasResizeObserverMeasured = true;
+          const mountedGapH = measureMountedPaginationGapHeight(target);
+          const naturalMeasured = quantizeHalfPx(
+            Math.max(1, measured - mountedGapH)
+          );
           const prev = heights.getHeight(slot.blockIndex);
           measuredBlocks.add(slot.blockIndex);
           const blockNode = slot.blockEl?.__edNode;
@@ -405,11 +451,11 @@ export function createToroidalSlotView(
             isElementNode(blockNode) &&
             estimateBlockHeight(blockNode) <= 40
           ) {
-            measuredHeightByType.set(blockNode.type, measured);
+            measuredHeightByType.set(blockNode.type, naturalMeasured);
           }
-          if (Math.abs(prev - measured) >= 0.05) {
+          if (Math.abs(prev - naturalMeasured) >= 0.05) {
             const prevOffset = heights.offsetOf(slot.blockIndex);
-            changed.push({ measured, slot });
+            changed.push({ measured: naturalMeasured, slot });
             changedEls.add(target);
             if (slot.blockIndex + 1 < minChanged) {
               minChanged = slot.blockIndex + 1;
@@ -420,9 +466,10 @@ export function createToroidalSlotView(
               }
               if (
                 prevOffset + prev <= curTop + 2 ||
-                (measured < prev && prevOffset + measured <= curTop)
+                (naturalMeasured < prev &&
+                  prevOffset + naturalMeasured <= curTop)
               ) {
-                aboveDelta += measured - prev;
+                aboveDelta += naturalMeasured - prev;
               }
             }
           }
@@ -518,6 +565,8 @@ export function createToroidalSlotView(
       blockEl: null,
       blockIndex: -1,
       hidden: true,
+      lastLeft: 0,
+      lastWidth: 0,
       lastY: -1,
     };
     slots.push(slot);
@@ -552,12 +601,14 @@ export function createToroidalSlotView(
     );
     syncSlotElementAttrs(blockEl, blockIndex);
     ensureMixedEmptyTextSpacers(blockEl, node, lastResolveKey);
-    const y = heights.offsetOf(blockIndex);
-    applySlotPosition(blockEl, y);
+    const rect = rectForIndex(blockIndex);
+    applySlotPosition(blockEl, rect.top, rect.left, rect.width);
     slot.blockEl = blockEl;
     slot.blockIndex = blockIndex;
     slot.hidden = false;
-    slot.lastY = y;
+    slot.lastLeft = rect.left;
+    slot.lastWidth = rect.width;
+    slot.lastY = rect.top;
     wrapperToSlot.set(blockEl, slot);
     blockToSlot.set(blockIndex, slot);
     return blockEl;
@@ -584,9 +635,12 @@ export function createToroidalSlotView(
     if (nextEl !== slot.blockEl) {
       resizeObserver?.unobserve(slot.blockEl);
       wrapperToSlot.delete(slot.blockEl);
+      const fallbackRect = rectForIndex(index);
       applySlotPosition(
         nextEl,
-        slot.lastY >= 0 ? slot.lastY : heights.offsetOf(index)
+        slot.lastY >= 0 ? slot.lastY : fallbackRect.top,
+        slot.lastY >= 0 ? slot.lastLeft : fallbackRect.left,
+        slot.lastY >= 0 ? slot.lastWidth : fallbackRect.width
       );
       wrapperToSlot.set(nextEl, slot);
       resizeObserver?.observe(nextEl, { box: 'border-box' });
@@ -714,6 +768,8 @@ export function createToroidalSlotView(
     slot.blockIndex = -1;
     slot.blockEl = null;
     slot.hidden = true;
+    slot.lastLeft = 0;
+    slot.lastWidth = 0;
     slot.lastY = -1;
   };
 
@@ -731,13 +787,25 @@ export function createToroidalSlotView(
     }
     const metrics = getViewportMetrics();
     const top = scrollTop ?? metrics.scrollTop;
-    let first = printing ? 0 : Math.max(0, heights.indexAt(top) - overscan);
-    let last = printing
-      ? total - 1
-      : Math.min(
-          total - 1,
-          heights.indexAt(top + metrics.viewportHeight) + overscan
-        );
+    let first: number;
+    let last: number;
+    if (printing) {
+      first = 0;
+      last = total - 1;
+    } else if (activePlacer) {
+      const [pStart, pEnd] = activePlacer.rangeFor(
+        top,
+        top + metrics.viewportHeight
+      );
+      first = Math.max(0, pStart - overscan);
+      last = Math.min(total - 1, Math.max(pStart, pEnd) + overscan);
+    } else {
+      first = Math.max(0, heights.indexAt(top) - overscan);
+      last = Math.min(
+        total - 1,
+        heights.indexAt(top + metrics.viewportHeight) + overscan
+      );
+    }
 
     const hysteresis =
       overscan > 0 ? Math.min(4, Math.max(2, Math.floor(overscan / 2))) : 0;
@@ -779,7 +847,7 @@ export function createToroidalSlotView(
     for (const idx of orderedWanted) {
       const existing = blockToSlot.get(idx);
       if (existing?.blockEl && existing.blockEl.parentNode === editable) {
-        setSlotY(existing, heights.offsetOf(idx));
+        setSlotRect(existing, rectForIndex(idx));
       } else {
         const block = getBlockAt(idx);
         if (block) {
@@ -820,7 +888,7 @@ export function createToroidalSlotView(
 
     syncViewportBoundaries(first, last, total);
     repairSlotDomOrder();
-    setMinHeight(heights.totalHeight());
+    setMinHeight(totalSurfaceHeight());
     emitHolesSynced(true);
     for (const l of viewportListeners) l();
   };
@@ -872,6 +940,104 @@ export function createToroidalSlotView(
       nextEl = el;
     }
     if (rebuilt) emitHolesSynced();
+  };
+
+  const placerHostApi: ToroidalPlacerHost = {
+    getNaturalHeight: (index) => heights.getHeight(index),
+    hasUnmeasuredBlocks: () => {
+      const total = getTotalCount();
+      return total > 0 && measuredBlocks.size < total;
+    },
+    isBlockMeasured: (index) => measuredBlocks.has(index),
+    measureNextBatch: (maxBudgetMs) => {
+      const total = getTotalCount();
+      if (total === 0 || measuredBlocks.size >= total) return false;
+      const now =
+        typeof performance !== 'undefined' &&
+        typeof performance.now === 'function'
+          ? () => performance.now()
+          : () => Date.now();
+      const startMs = now();
+      const activeKit = options?.plugins?.() ?? options?.kit?.();
+      const activeSchema = options?.editor?.state.schema ?? options?.schema;
+      let anyChanged = false;
+      let inspected = 0;
+
+      while (inspected < total && measuredBlocks.size < total) {
+        if (idleMeasureCursor >= total) idleMeasureCursor = 0;
+        const idx = idleMeasureCursor;
+        idleMeasureCursor += 1;
+        inspected += 1;
+
+        if (measuredBlocks.has(idx)) continue;
+        const node = getBlockAt(idx);
+        if (!node) {
+          measuredBlocks.add(idx);
+          continue;
+        }
+
+        const existingSlot = blockToSlot.get(idx);
+        if (existingSlot?.blockEl?.isConnected) {
+          const rect = existingSlot.blockEl.getBoundingClientRect?.();
+          if (rect && rect.height > 0) {
+            const gapH = measureMountedPaginationGapHeight(
+              existingSlot.blockEl
+            );
+            const naturalH = quantizeHalfPx(Math.max(1, rect.height - gapH));
+            measuredBlocks.add(idx);
+            if (Math.abs(heights.getHeight(idx) - naturalH) >= 0.5) {
+              heights.setHeight(idx, naturalH);
+              anyChanged = true;
+            }
+          }
+        } else {
+          const probeEl = createBlockElement(
+            doc,
+            node,
+            idx,
+            domSpec,
+            widgetHooks,
+            lastResolveKey,
+            activeSchema,
+            activeKit,
+            [idx],
+            isReadOnly(),
+            false,
+            options?.editor
+          );
+          const placerW = activePlacer ? activePlacer.rectOf(idx).width : 0;
+          probeEl.setAttribute('data-editor-root-chrome-ignore', 'true');
+          probeEl.style.cssText = `position:absolute;left:0;${placerW > 0 ? `width:${placerW}px;` : 'right:0;'}top:-99999px;visibility:hidden;pointer-events:none;`;
+          editable.append(probeEl);
+          const rect = probeEl.getBoundingClientRect?.();
+          probeEl.remove();
+          const measuredH =
+            rect && rect.height > 0 ? quantizeHalfPx(rect.height) : 0;
+          measuredBlocks.add(idx);
+          if (
+            measuredH > 0 &&
+            Math.abs(heights.getHeight(idx) - measuredH) >= 0.5
+          ) {
+            heights.setHeight(idx, measuredH);
+            anyChanged = true;
+          }
+        }
+
+        if (now() - startMs >= maxBudgetMs) break;
+      }
+
+      if (anyChanged) {
+        for (const l of viewportListeners) l();
+      }
+      return measuredBlocks.size < total;
+    },
+    setPlacer: (placer) => {
+      activePlacer = placer;
+      if (placer) {
+        editable.style.overflowAnchor = 'none';
+      }
+      syncViewport();
+    },
   };
 
   const view: MountedBlockSlotView & {
@@ -946,6 +1112,11 @@ export function createToroidalSlotView(
         printing = next;
         syncViewport();
       });
+      unregisterPlacerHost?.();
+      unregisterPlacerHost = registerToroidalPlacerHost(
+        editable,
+        placerHostApi
+      );
       syncViewport();
     },
     clearPins: (reason) => {
@@ -954,6 +1125,9 @@ export function createToroidalSlotView(
       if (reason === 'composition') repairSlotDomOrder(true);
     },
     destroy: () => {
+      unregisterPlacerHost?.();
+      unregisterPlacerHost = null;
+      activePlacer = null;
       if (virtualHideSuppressTimer !== null) {
         clearTimeout(virtualHideSuppressTimer);
         virtualHideSuppressTimer = null;

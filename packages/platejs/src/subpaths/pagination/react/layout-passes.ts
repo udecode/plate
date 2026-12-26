@@ -1,3 +1,5 @@
+import type { NodeKey } from '../../../core';
+import type { BlockBreak } from '../../../dom/contracts';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { ResolvedPageMetrics } from '../../../pagination';
 import {
@@ -10,6 +12,7 @@ import {
   flowHintsFromFlags,
   totalPagesHeight,
 } from '../../../pagination/page-geometry';
+import { splitParagraphLines } from '../../../pagination/solver';
 import {
   collectDirectBlocks,
   findOwnedTable,
@@ -26,6 +29,7 @@ import {
   type LayoutPassContext,
   publishEmptyLayoutState,
 } from './layout-passes-virtualized';
+import { probeBlockLineBoxes } from './line-probe';
 import { measureTableMeta } from './table-breaks';
 import type {
   DesiredTableMirrors,
@@ -197,6 +201,7 @@ export function trySparseIncrementalLayoutPass(
     breakMarginSigRef,
     editable,
     flowSnapshotRef,
+    fragmentPort,
     gapSheet,
     hasChromeChildrenRef,
     hasTableRef,
@@ -230,7 +235,8 @@ export function trySparseIncrementalLayoutPass(
       el.hasAttribute('data-editor-root-chrome-ignore') ||
       isVirtualSpacerElement(el) ||
       getDirectBlockKey(el, idx) !== prev.keys[idx] ||
-      findOwnedTable(el)
+      findOwnedTable(el) ||
+      fragmentPort.breaksOf(prev.keys[idx])
     ) {
       return false;
     }
@@ -350,7 +356,9 @@ export function runFullMountedLayoutPass(
     breakMarginSigRef,
     budgetRef,
     editable,
+    fragmentPort,
     gapSheet,
+    getDocVersion,
     hasChromeChildrenRef,
     hasTableRef,
     headerMirrorManager,
@@ -438,7 +446,8 @@ export function runFullMountedLayoutPass(
     const key = keys[i] ?? '';
     const blockEl = elements[i];
     const rect = rects[i];
-    const height = (rect?.height ?? 0) / zoom;
+    const activeBreakH = fragmentPort.getTotalBreakHeight(key);
+    const height = Math.max(0, (rect?.height ?? 0) / zoom - activeBreakH);
     let collapsedMarginTop = 0;
 
     if (i === 0) {
@@ -500,7 +509,152 @@ export function runFullMountedLayoutPass(
     desiredTableMirrors
   );
 
-  const nextState = computeNativePageBreaks(items, metrics, budgetRef.current);
+  let nextState = computeNativePageBreaks(items, metrics, budgetRef.current);
+
+  const nextFragmentBreaks = new Map<NodeKey, readonly BlockBreak[]>();
+  let anyProseSplit = false;
+
+  for (let i = 0; i < elements.length; i += 1) {
+    const item = items[i];
+    if (
+      !item ||
+      tableMetaByIndex.has(i) ||
+      item.keepLinesTogether ||
+      item.keepWithNext ||
+      item.pageBreakBefore ||
+      item.height <= 48
+    ) {
+      continue;
+    }
+    const blockEl = elements[i];
+    if (
+      !blockEl ||
+      blockEl.getAttribute('data-editor-void') === 'true' ||
+      blockEl.querySelector('[data-editor-void="true"]')
+    ) {
+      continue;
+    }
+    const breakEntry = nextState.breaksByKey.get(item.key);
+    const isOversized = item.height > metrics.contentHeight + 0.5;
+    if (!breakEntry && !isOversized) continue;
+
+    let remHeight = metrics.contentHeight;
+    let startPageIndex = nextState.blockPages[i] ?? 0;
+    if (breakEntry && breakEntry.pageIndex > 0) {
+      const prevPage = nextState.pages[breakEntry.pageIndex - 1];
+      if (!prevPage) continue;
+      const prevPageBodyEnd =
+        prevPage.top +
+        prevPage.contentRect.top +
+        prevPage.contentRect.height -
+        (prevPage.footnoteRect?.height ?? 0);
+      const prevEndY =
+        i > 0
+          ? (nextState.blockTops[i - 1] ?? prevPage.top) +
+            (nextState.heights[i - 1] ?? 0)
+          : prevPage.top + prevPage.contentRect.top;
+      remHeight = Math.max(
+        0,
+        prevPageBodyEnd - (prevEndY + item.collapsedMarginTop)
+      );
+      startPageIndex = breakEntry.pageIndex - 1;
+      if (remHeight < 36 && !isOversized) continue;
+    }
+
+    const existingBreaks = fragmentPort.breaksOf(item.key);
+    const probed = probeBlockLineBoxes(blockEl, zoom);
+    if (probed.lines.length < 2) continue;
+
+    const naturalLines =
+      existingBreaks && existingBreaks.length > 0
+        ? probed.lines.map((line) => {
+            let sub = 0;
+            for (const eb of existingBreaks) {
+              if (line.breakOffset >= eb.offset) sub += eb.advance;
+            }
+            return { ...line, top: Math.max(0, line.top - sub) };
+          })
+        : probed.lines;
+
+    const avgLineH =
+      naturalLines.reduce((s, l) => s + l.height, 0) / naturalLines.length;
+    if (avgLineH <= 0) continue;
+
+    let fittingLines = 0;
+    const baseTop = naturalLines[0].top;
+    for (const line of naturalLines) {
+      if (line.top - baseTop + line.height <= remHeight + 0.5) {
+        fittingLines += 1;
+      } else {
+        break;
+      }
+    }
+    const freshLines = Math.max(
+      1,
+      Math.floor((metrics.contentHeight + 0.5) / avgLineH)
+    );
+    const widowControl =
+      blockEl.getAttribute('data-editor-widow-control') !== 'false';
+    const chunks = splitParagraphLines(
+      naturalLines.length,
+      fittingLines,
+      freshLines,
+      widowControl,
+      false
+    );
+    if (chunks.length <= 1 || chunks[0] <= 0) continue;
+
+    const blockBreaks: BlockBreak[] = [];
+    const pageGapTotal =
+      metrics.pageHeight - metrics.contentHeight + metrics.pageGap;
+    let lineCursor = 0;
+    let addedAdvance = 0;
+    for (let c = 0; c < chunks.length; c += 1) {
+      const count = chunks[c];
+      if (c > 0 && count > 0 && lineCursor < naturalLines.length) {
+        const nextLine = naturalLines[lineCursor];
+        const prevLine = naturalLines[lineCursor - 1];
+        const prevBottom = prevLine
+          ? prevLine.top - baseTop + prevLine.height
+          : 0;
+        const pageEnd =
+          c === 1
+            ? remHeight
+            : prevBottom +
+              (metrics.contentHeight - (prevBottom % metrics.contentHeight));
+        const slack = Math.max(0, pageEnd - prevBottom);
+        const advance = Math.max(
+          pageGapTotal,
+          Math.round((slack + pageGapTotal) * 2) / 2
+        );
+        if (nextLine.breakOffset > 0) {
+          blockBreaks.push({
+            advance,
+            hyphen: Boolean(prevLine?.hyphenated),
+            offset: nextLine.breakOffset,
+          });
+          addedAdvance += advance;
+        }
+      }
+      lineCursor += count;
+    }
+
+    if (blockBreaks.length > 0 && startPageIndex >= 0) {
+      nextFragmentBreaks.set(item.key, blockBreaks);
+      items[i] = {
+        ...item,
+        height: item.height + addedAdvance,
+        splittable: true,
+      };
+      anyProseSplit = true;
+    }
+  }
+
+  fragmentPort.write(nextFragmentBreaks, getDocVersion());
+  if (anyProseSplit) {
+    nextState = computeNativePageBreaks(items, metrics, budgetRef.current);
+  }
+
   sliceStateRef.current = nextState;
 
   syncPlacedInsertionAttrs(

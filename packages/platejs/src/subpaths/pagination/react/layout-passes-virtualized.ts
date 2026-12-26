@@ -1,21 +1,25 @@
 import type { ReactNode, RefObject } from 'react';
 
 import type { Editor } from '../../../core';
-import { blockCount, nodeKey } from '../../../core';
+import { blockAt, blockCount, nodeKey } from '../../../core';
+import { getToroidalPlacerHost } from '../../../dom/fragments';
 import type {
   PageInsertionBudget,
   PageLayoutSnapshot,
   PageSettings,
   ResolvedPageMetrics,
 } from '../../../pagination';
+import { estimateBlockHeight } from '../../../pagination/estimate';
 import {
   buildSnapshotFromSliceState,
   computeNativePageBreaks,
+  solveMeasuredTableBreaks,
 } from '../../../pagination/page-breaks';
 import {
   buildInitialPageLayoutSnapshot,
   totalPagesHeight,
 } from '../../../pagination/page-geometry';
+import { type FlowSolverBlock, solvePages } from '../../../pagination/solver';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
   collectDirectBlocks,
@@ -24,12 +28,17 @@ import {
   readPaginationScrollMetrics,
   syncPagedViewportSpacers,
 } from './dom-helpers';
+import type { FragmentPortRuntime } from './fragment-port';
+import { createSliceStateBlockPlacer, createSolverBlockPlacer } from './placer';
 import type { InstanceGapSheet } from './stylesheets';
+import { measureTableMeta } from './table-breaks';
 import type { TableHeaderMirrorManager, TableRowGapManager } from './table-dom';
 import type {
   BlockMargins,
+  DesiredTableMirrors,
   FlowBlockItem,
   InternalLayoutIntrospector,
+  MeasuredTableMeta,
   NormalizedFlowSnapshot,
   PageBreakEntry,
   PageSliceState,
@@ -48,7 +57,9 @@ export interface LayoutPassContext {
   readonly editable: HTMLElement;
   readonly editor: Editor | null;
   readonly flowSnapshotRef: RefObject<NormalizedFlowSnapshot | null>;
+  readonly fragmentPort: FragmentPortRuntime;
   readonly gapSheet: InstanceGapSheet;
+  readonly getDocVersion: () => number;
   readonly hasChromeChildrenRef: RefObject<boolean>;
   readonly hasTableRef: RefObject<boolean>;
   readonly headerMirrorManager: TableHeaderMirrorManager;
@@ -73,6 +84,7 @@ export interface LayoutPassContext {
     resolveEl: (key: string, index: number) => HTMLElement | undefined,
     deferForTableBreaks: boolean
   ) => void;
+  readonly scheduleSettlement: () => void;
   readonly scroller: HTMLElement | null;
   readonly settings: PageSettings;
   readonly sliceStateRef: RefObject<PageSliceState | null>;
@@ -324,6 +336,7 @@ export function runVirtualizedLayoutPass(
   const totalCount = blockCount(editor, normRoot);
 
   if (totalCount === 0) {
+    getToroidalPlacerHost(editable)?.setPlacer(null);
     publishEmptyLayoutState(ctx, activeFlow, true);
     return;
   }
@@ -407,12 +420,34 @@ export function runVirtualizedLayoutPass(
   }
 
   const items = new Array<FlowBlockItem>(totalCount);
+  const toroidalHost = getToroidalPlacerHost(editable);
+  const tableMetaByIndex = new Map<number, MeasuredTableMeta>();
+  const estCtx = { contentWidthPx: metrics.contentWidth };
+
   for (let i = 0; i < totalCount; i += 1) {
     const key = allKeys[i] ?? String(i);
     const el = mountedByIndex.get(i);
     const rect = mountedRects.get(i);
-    const height =
-      measuredHeights.get(key) ?? activeVirtualizedChild.estimatedBlockSize;
+    let height = measuredHeights.get(key);
+    if (el && rect) {
+      const tableMeta = measureTableMeta(el, rect, zoom);
+      if (tableMeta) {
+        tableMetaByIndex.set(i, tableMeta);
+        height = tableMeta.naturalHeight;
+        measuredHeights.set(key, height);
+      }
+    }
+    if (height === undefined) {
+      if (toroidalHost?.isBlockMeasured(i)) {
+        height = toroidalHost.getNaturalHeight(i);
+        measuredHeights.set(key, height);
+      } else {
+        const blockNode = blockAt(editor, i, normRoot);
+        height = blockNode
+          ? estimateBlockHeight(blockNode, estCtx)
+          : activeVirtualizedChild.estimatedBlockSize;
+      }
+    }
     let collapsedMarginTop = 0;
 
     if (i === 0) {
@@ -448,6 +483,7 @@ export function runVirtualizedLayoutPass(
 
     const hints = el ? readBlockFlowHints(el) : {};
     const flowBlockHint = activeFlow?.blockHints.get(key);
+    const tableMeta = tableMetaByIndex.get(i);
     items[i] = {
       ...hints,
       ...(flowBlockHint?.keepLinesTogether ? { keepLinesTogether: true } : {}),
@@ -457,7 +493,21 @@ export function runVirtualizedLayoutPass(
       collapsedMarginTop,
       height,
       key,
+      ...(tableMeta ? { trailingPadding: tableMeta.trailingPadding } : {}),
     };
+  }
+
+  const nextTableBreaks = new Map<string, number>();
+  const desiredTableMirrors = new Map<HTMLTableElement, DesiredTableMirrors>();
+  if (tableMetaByIndex.size > 0) {
+    solveMeasuredTableBreaks(
+      items,
+      tableMetaByIndex,
+      metrics,
+      nextTableBreaks,
+      budgetRef.current,
+      desiredTableMirrors
+    );
   }
 
   const nextState = computeNativePageBreaks(items, metrics, budgetRef.current);
@@ -476,7 +526,8 @@ export function runVirtualizedLayoutPass(
     }
   }
 
-  applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
+  const totalH = totalPagesHeight(nextState.pages, metrics);
+  applyRootMetrics(totalH);
   gapSheet.syncBreaks(
     pagedId,
     nextBreakMargins,
@@ -488,24 +539,83 @@ export function runVirtualizedLayoutPass(
     (key) => blockByKey.get(key),
     (index) => (index > 0 ? mountedByIndex.get(index - 1) : undefined)
   );
-  syncPagedViewportSpacers(
-    editable,
-    nextState,
-    metrics,
-    blockMargins,
-    mountedByIndex,
-    mountedIndexSet,
-    totalCount
-  );
+  if (toroidalHost) {
+    const colCount = Math.max(1, settings.columns?.count ?? 1);
+    const placer =
+      colCount > 1
+        ? createSolverBlockPlacer(
+            solvePages(
+              items.map<FlowSolverBlock>((item) => {
+                const hint = activeFlow?.blockHints.get(item.key);
+                return {
+                  collapsedMarginTop: item.collapsedMarginTop,
+                  columnBreakBefore: hint?.columnBreakBefore,
+                  columnSpan: hint?.columnSpan,
+                  height: item.height,
+                  keepLinesTogether: item.keepLinesTogether,
+                  keepWithNext: item.keepWithNext,
+                  key: item.key,
+                  pageBreakAfter: item.pageBreakAfter,
+                  pageBreakBefore: item.pageBreakBefore,
+                };
+              }),
+              [
+                {
+                  columnCount: colCount,
+                  columnGap: settings.columns?.spacePx ?? 24,
+                  contentHeight: metrics.contentHeight,
+                  contentLeft: metrics.margins.left,
+                  contentTop: metrics.margins.top,
+                  contentWidth: metrics.contentWidth,
+                  pageGap: metrics.pageGap,
+                  pageHeight: metrics.pageHeight,
+                  pageWidth: metrics.pageWidth,
+                },
+              ]
+            )
+          )
+        : createSliceStateBlockPlacer(
+            nextState,
+            metrics.margins.left,
+            metrics.contentWidth,
+            totalH
+          );
+    toroidalHost.setPlacer(placer);
+  } else {
+    syncPagedViewportSpacers(
+      editable,
+      nextState,
+      metrics,
+      blockMargins,
+      mountedByIndex,
+      mountedIndexSet,
+      totalCount
+    );
+  }
 
-  rowBreakStore.clearAll();
-  rowGapManager.clearAll();
-  headerMirrorManager.clearAll();
+  if (tableMetaByIndex.size > 0) {
+    rowBreakStore.setAll(nextTableBreaks);
+    rowGapManager.sync(nextTableBreaks);
+    headerMirrorManager.sync(desiredTableMirrors);
+  } else {
+    rowBreakStore.clearAll();
+    rowGapManager.clearAll();
+    headerMirrorManager.clearAll();
+  }
   syncObservedBlocks(elements, nextState);
 
-  const { introspector: nextIntro, snapshot: nextSnap } =
+  const { introspector: nextIntro, snapshot: rawSnap } =
     buildSnapshotFromSliceState(nextState, settings, metrics, activeFlow);
+  const hasUnmeasured = Boolean(toroidalHost?.hasUnmeasuredBlocks());
+  const isSettled = !hasUnmeasured;
+  const nextSnap: PageLayoutSnapshot =
+    rawSnap.settled === isSettled
+      ? rawSnap
+      : Object.freeze({ ...rawSnap, settled: isSettled });
   publish(editable, nextSnap, nextIntro);
+  if (hasUnmeasured) {
+    ctx.scheduleSettlement();
+  }
 
   advancePendingPagedScrollTo(
     ctx,

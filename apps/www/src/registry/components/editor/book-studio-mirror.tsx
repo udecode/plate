@@ -350,13 +350,15 @@ export function cloneBookPage(
   const invScale = useRects ? editable.offsetWidth / editableRect.width : 1;
 
   for (const child of blocks) {
-    const top = child.offsetTop;
-
-    if (top >= maxTop) break;
-    if (top + child.offsetHeight <= minTop) continue;
-
     const rect = useRects ? child.getBoundingClientRect() : null;
-    const exactTop = rect ? (rect.top - editableRect.top) * invScale : top;
+    const exactTop = rect
+      ? (rect.top - editableRect.top) * invScale
+      : child.offsetTop;
+    const exactHeight = rect ? rect.height * invScale : child.offsetHeight;
+
+    if (exactTop >= maxTop) continue;
+    if (exactTop + exactHeight <= minTop) continue;
+
     const exactLeft = rect
       ? (rect.left - editableRect.left) * invScale
       : child.offsetLeft;
@@ -369,6 +371,7 @@ export function cloneBookPage(
       margin: '0',
       position: 'absolute',
       top: `${exactTop - page.top}px`,
+      transform: 'none',
       width: `${exactWidth}px`,
     });
     clones.push(clone);
@@ -393,7 +396,11 @@ export function blockCharOffset(block: ElementNode, point: Point): number {
 }
 
 const isZeroWidthTextNode = (node: Text): boolean =>
-  Boolean(node.parentElement?.closest('[data-editor-zero-width]'));
+  Boolean(
+    node.parentElement?.closest(
+      '[data-editor-zero-width], [data-editor-fragment-break="true"], [data-editor-break-hyphen="true"]'
+    )
+  );
 
 const visibleTextLength = (text: string): number => {
   let count = 0;

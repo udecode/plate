@@ -4,6 +4,7 @@ import {
   assertCalibration,
   assertReached,
 } from '../../../tooling/scripts/oracle-assertions';
+import type { NodeKey } from '../src/core/types';
 import { compilePageChromePrintHtml } from '../src/page-chrome/page-chrome-03';
 import {
   estimateBlockHeight,
@@ -21,6 +22,9 @@ import {
   solvePages,
   splitParagraphLines,
 } from '../src/pagination/solver';
+import { createFragmentPort } from '../src/subpaths/pagination/react/fragment-port';
+import { createSolverBlockPlacer } from '../src/subpaths/pagination/react/placer';
+import { createIdleSettlementController } from '../src/subpaths/pagination/react/settle';
 
 const light = process.argv.includes('--light');
 
@@ -852,6 +856,161 @@ async function runInv7(): Promise<void> {
 }
 
 await runInv7();
+
+// PAG-INV-8: FragmentPort sync mapCommit + IME lease + stale version + BlockPlacer multi-col + SwLayIdle ensureSettled
+async function runInv8(): Promise<void> {
+  const k0 = 101 as unknown as NodeKey;
+  const k1 = 102 as unknown as NodeKey;
+  let version = 1;
+  let composingKey: NodeKey | null = null;
+  let textLen0 = 100;
+
+  const port = createFragmentPort({
+    getBlockTextLength: (k) => (k === k0 ? textLen0 : 50),
+    getDocVersion: () => version,
+    isBlockComposing: (k) => composingKey === k,
+    resolveBlockKeyByIndex: (idx) =>
+      idx === 0 ? k0 : idx === 1 ? k1 : undefined,
+  });
+
+  const staleRes = port.write(
+    new Map([[k0, [{ advance: 80, hyphen: false, offset: 40 }]]]),
+    0
+  );
+  if (staleRes.status !== 'stale') {
+    throw new Error('PAG-INV-8 expected stale docVersion rejection');
+  }
+
+  composingKey = k0;
+  const imeRes = port.write(
+    new Map([[k0, [{ advance: 80, hyphen: false, offset: 40 }]]]),
+    version
+  );
+  if (imeRes.status !== 'applied' || !imeRes.deferred.includes(k0)) {
+    throw new Error('PAG-INV-8 failed to defer write on composing IME block');
+  }
+  if (port.breaksOf(k0) !== undefined) {
+    throw new Error('PAG-INV-8 mutated breaks on composing IME block');
+  }
+
+  composingKey = null;
+  port.write(
+    new Map([[k0, [{ advance: 80, hyphen: true, offset: 40 }]]]),
+    version
+  );
+  if (port.getTotalBreakHeight(k0) !== 80) {
+    throw new Error('PAG-INV-8 wrong totalBreakHeight');
+  }
+  textLen0 = 105;
+  version += 1;
+  port.mapCommit({
+    docChanged: true,
+    steps: [
+      {
+        insert: 'hello',
+        kind: 'spliceText',
+        offset: 10,
+        path: [0, 0],
+        removed: '',
+      },
+    ],
+  } as never);
+  if (port.breaksOf(k0)?.[0]?.offset !== 45) {
+    throw new Error(
+      `PAG-INV-8 mapCommit insert shift failed: ${JSON.stringify(port.breaksOf(k0))}`
+    );
+  }
+  textLen0 = 40;
+  version += 1;
+  port.mapCommit({
+    docChanged: true,
+    steps: [
+      {
+        insert: '',
+        kind: 'spliceText',
+        offset: 40,
+        path: [0, 0],
+        removed: 'x'.repeat(65),
+      },
+    ],
+  } as never);
+  if (port.breaksOf(k0) !== undefined) {
+    throw new Error(
+      `PAG-INV-8 ghost edge break survived collapse: ${JSON.stringify(port.breaksOf(k0))}`
+    );
+  }
+
+  const mcSection: FlowSolverSection = {
+    ...DEFAULT_SECTION,
+    columnCount: 2,
+    columnGap: 20,
+    contentHeight: 120,
+    contentWidth: 500,
+  };
+  const mcRes = solvePages(
+    [
+      { height: 50, key: 'a' },
+      { height: 50, key: 'b' },
+      { height: 50, key: 'c' },
+      { height: 50, key: 'd' },
+    ],
+    [mcSection]
+  );
+  const placer = createSolverBlockPlacer(mcRes);
+  const [rStart, rEnd] = placer.rangeFor(0, 60);
+  if (rStart !== 0 || rEnd < 2) {
+    throw new Error(
+      `PAG-INV-8 multi-col rangeFor missed col-2 top block: [${rStart}, ${rEnd}]`
+    );
+  }
+  if (placer.rectOf(2).left <= placer.rectOf(0).left) {
+    throw new Error(
+      'PAG-INV-8 multi-col col-2 left coordinate did not advance'
+    );
+  }
+
+  let remaining = 3;
+  const settle = createIdleSettlementController({
+    batchBudgetMs: 4,
+    getSnapshot: () => ({
+      converged: true,
+      iterations: 1,
+      pageCount: 2,
+      pageGap: 24,
+      pages: [],
+      settled: remaining === 0,
+      settings: { margins: 72, preset: 'letter' },
+    }),
+    hasUnmeasuredBlocks: () => remaining > 0,
+    measureNextBatch: () => {
+      remaining = Math.max(0, remaining - 1);
+      return remaining > 0;
+    },
+  });
+  const settledSnap = await settle.ensureSettled();
+  if (!settledSnap.settled || remaining !== 0) {
+    throw new Error(
+      'PAG-INV-8 ensureSettled resolved before all blocks settled'
+    );
+  }
+  let abortedCaught = false;
+  try {
+    await settle.ensureSettled({ signal: { aborted: true } });
+  } catch {
+    abortedCaught = true;
+  }
+  if (!abortedCaught) {
+    throw new Error('PAG-INV-8 ensureSettled ignored aborted signal');
+  }
+  settle.dispose();
+  port.destroy();
+
+  console.log(
+    '[PASS] PAG-INV-8 FragmentPort + BlockPlacer multi-col + SwLayIdle ensureSettled'
+  );
+}
+
+await runInv8();
 console.log(
-  'ALL PAGINATION SOLVER INVARIANTS PASSED (7/7 invariants + 6/6 calibrations)'
+  'ALL PAGINATION SOLVER INVARIANTS PASSED (8/8 invariants + 6/6 calibrations)'
 );

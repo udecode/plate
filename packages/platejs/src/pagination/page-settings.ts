@@ -174,6 +174,9 @@ export type PageBlockLocation = Readonly<{
 /** Query interface exposing settled page numbers, block pages, and running markers. */
 export type LayoutIntrospector = Readonly<{
   converged: boolean;
+  ensureSettled?: (options?: {
+    readonly signal?: { readonly aborted: boolean };
+  }) => Promise<PageLayoutSnapshot>;
   getDisplayPageNumber: (pageIndex: number) => number | null;
   getPageOfBlock: (key: string) => PageBlockLocation | null;
   getRunningMarker: (
