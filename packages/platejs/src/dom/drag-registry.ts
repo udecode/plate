@@ -18,25 +18,22 @@ const DRAG_SESSION_SYMBOL =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.dragSessionState');
 
-/** Returns whether an active, non-cancelled internal drag session exists for `doc`. */
+const G = globalThis as Record<symbol, unknown>;
+
 export function hasActiveDragSession(doc: Document): boolean {
-  const store = (
-    globalThis as {
-      [DRAG_SESSION_SYMBOL]?: {
+  const store = G[DRAG_SESSION_SYMBOL] as
+    | {
         readonly activeGlobal?: { readonly cancelled?: boolean } | null;
         readonly byDoc?: WeakMap<
           Document,
           { readonly active?: { readonly cancelled?: boolean } | null }
         >;
-      };
-    }
-  )[DRAG_SESSION_SYMBOL];
-  if (!store) return false;
-  const session = store.byDoc?.get(doc)?.active ?? store.activeGlobal;
+      }
+    | undefined;
+  const session = store?.byDoc?.get(doc)?.active ?? store?.activeGlobal;
   return Boolean(session && !session.cancelled);
 }
 
-/** Registry entry describing a mounted editor view and its DOM helpers. */
 export interface MountedViewEntry {
   readonly editable: HTMLElement;
   readonly editor: Editor;
@@ -63,9 +60,7 @@ interface MountedViewsRegistry {
 }
 
 const getMountedViewsRegistry = (): MountedViewsRegistry =>
-  ((globalThis as Record<symbol, MountedViewsRegistry | undefined>)[
-    MOUNTED_VIEWS_SYMBOL
-  ] ??= {
+  ((G[MOUNTED_VIEWS_SYMBOL] as MountedViewsRegistry | undefined) ??= {
     lastFocusedByEditor: new WeakMap(),
     views: new Set(),
   });
@@ -73,18 +68,17 @@ const getMountedViewsRegistry = (): MountedViewsRegistry =>
 export function registerMountedView(entry: MountedViewEntry): () => void {
   const reg = getMountedViewsRegistry();
   reg.views.add(entry);
-  const initialSessionKey = getRawSession(entry.editor);
+  const initKey = getRawSession(entry.editor);
   return () => {
     reg.views.delete(entry);
-    const currentSessionKey = getRawSession(entry.editor);
-    for (const key of [currentSessionKey, initialSessionKey]) {
-      if (reg.lastFocusedByEditor.get(key) === entry) {
-        reg.lastFocusedByEditor.delete(key);
+    for (const k of [getRawSession(entry.editor), initKey]) {
+      if (reg.lastFocusedByEditor.get(k) === entry) {
+        reg.lastFocusedByEditor.delete(k);
       }
     }
-    (globalThis as { [DROP_INDICATOR_BUS_SYMBOL]?: DropIndicatorBus })[
-      DROP_INDICATOR_BUS_SYMBOL
-    ]?.clear?.(entry.editable);
+    (G[DROP_INDICATOR_BUS_SYMBOL] as DropIndicatorBus | undefined)?.clear?.(
+      entry.editable
+    );
   };
 }
 
@@ -95,7 +89,6 @@ export function setLastFocusedMountedView(entry: MountedViewEntry): void {
   );
 }
 
-/** Returns the most recently focused connected view entry for an editor. */
 export function getLastFocusedViewForEditor(
   editor: Editor
 ): MountedViewEntry | null {
@@ -105,18 +98,6 @@ export function getLastFocusedViewForEditor(
   return entry?.editable.isConnected ? entry : null;
 }
 
-/** Returns all connected mounted view entries associated with an editor session. */
-export function getMountedViewsForEditor(
-  editor: Editor
-): readonly MountedViewEntry[] {
-  return connectedViews(getRawSession(editor));
-}
-
-/** Returns all connected mounted editor view entries across the document. */
-export function getAllMountedViews(): readonly MountedViewEntry[] {
-  return connectedViews();
-}
-
 const connectedViews = (session?: object) =>
   [...getMountedViewsRegistry().views].filter(
     (v) =>
@@ -124,7 +105,13 @@ const connectedViews = (session?: object) =>
       v.editable.isConnected
   );
 
-/** Where a block drop would land in one view, with the viewport line to paint. */
+export const getMountedViewsForEditor = (
+  editor: Editor
+): readonly MountedViewEntry[] => connectedViews(getRawSession(editor));
+
+export const getAllMountedViews = (): readonly MountedViewEntry[] =>
+  connectedViews();
+
 export interface DropIndicator {
   readonly axis: 'x' | 'y';
   readonly edge: 'after' | 'before';
@@ -145,7 +132,6 @@ export interface ResolvedBlockDropTarget extends DropIndicator {
   readonly targetView: MountedViewEntry;
 }
 
-/** Drag-and-drop port API exposing target resolution and drop indicator control. */
 export interface DOMDragPortApi {
   readonly indicate: (
     target: DropIndicator | ResolvedBlockDropTarget | null
@@ -208,25 +194,22 @@ const getDropIndicatorBus = (): DropIndicatorBus =>
     painted: new Set(),
   });
 
-function sameDropIndicator(
+const sameDropIndicator = (
   a: DropIndicator | null,
   b: DropIndicator | null
-): boolean {
-  return (
-    a === b ||
-    Boolean(
-      a &&
-      b &&
-      a.key === b.key &&
-      a.edge === b.edge &&
-      a.axis === b.axis &&
-      a.line.x === b.line.x &&
-      a.line.y === b.line.y &&
-      a.line.width === b.line.width &&
-      a.line.height === b.line.height
-    )
+): boolean =>
+  a === b ||
+  Boolean(
+    a &&
+    b &&
+    a.key === b.key &&
+    a.edge === b.edge &&
+    a.axis === b.axis &&
+    a.line.x === b.line.x &&
+    a.line.y === b.line.y &&
+    a.line.width === b.line.width &&
+    a.line.height === b.line.height
   );
-}
 
 const ensureDropIndicator = (bus: DropIndicatorBus, target: object) =>
   getOrInit(bus.entries, target, () => ({
@@ -234,7 +217,6 @@ const ensureDropIndicator = (bus: DropIndicatorBus, target: object) =>
     value: null,
   }));
 
-/** Publishes or clears the active drag drop indicator for a target object. */
 export function publishDropIndicator(
   target: object,
   value: DropIndicator | null
@@ -243,8 +225,7 @@ export function publishDropIndicator(
   const entry = value
     ? ensureDropIndicator(bus, target)
     : bus.entries.get(target);
-  if (!entry) return;
-  if (sameDropIndicator(entry.value, value)) return;
+  if (!entry || sameDropIndicator(entry.value, value)) return;
   entry.value = value;
   if (value) bus.painted.add(target);
   else bus.painted.delete(target);
@@ -252,26 +233,20 @@ export function publishDropIndicator(
     try {
       listener();
     } catch {
-      // Isolate throwing drop-indicator listeners.
+      continue;
     }
   }
 }
 
-/** Clears all active drop indicators except those in an optional exclusion set. */
 export function clearDropIndicators(except?: ReadonlySet<object>): void {
-  const bus = getDropIndicatorBus();
-  for (const target of [...bus.painted]) {
-    if (except?.has(target)) continue;
-    publishDropIndicator(target, null);
+  for (const target of [...getDropIndicatorBus().painted]) {
+    if (!except?.has(target)) publishDropIndicator(target, null);
   }
 }
 
-/** Reads the currently published drop indicator for a target object. */
-export function readDropIndicator(target: object): DropIndicator | null {
-  return getDropIndicatorBus().entries.get(target)?.value ?? null;
-}
+export const readDropIndicator = (target: object): DropIndicator | null =>
+  getDropIndicatorBus().entries.get(target)?.value ?? null;
 
-/** Subscribes to drop indicator changes on a target and returns an unsubscribe callback. */
 export function subscribeDropIndicator(
   target: object,
   listener: () => void

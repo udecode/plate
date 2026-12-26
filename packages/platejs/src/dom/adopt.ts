@@ -59,7 +59,7 @@ export function adoptLinearDom(
     if (!isEditorElementHost(el) || getAttr(el, ATTR_TYPE) !== node.type) {
       return false;
     }
-    const tile = needsTile
+    const tileFlags = needsTile
       ? resolveTile(
           node,
           path,
@@ -70,9 +70,9 @@ export function adoptLinearDom(
           insideInline,
           curRo,
           editor
-        )
-      : undefined;
-    const widget = Boolean(tile && tile.flags & TileFlag.Widget);
+        )[0]
+      : 0;
+    const widget = Boolean(tileFlags & TileFlag.Widget);
     if (widgets && widget !== hasAttr(el, ATTR_WIDGET_KEY)) return false;
     hydrateNewBlockElement(
       el,
@@ -89,9 +89,7 @@ export function adoptLinearDom(
     if (!node.children.some(isElementNode)) return true;
     const elements = collectDirectChildElements(getContentContainer(el), el);
     let idx = 0;
-    const inline = Boolean(
-      tile && tile.flags & (TileFlag.Inline | TileFlag.Phrasing)
-    );
+    const inline = Boolean(tileFlags & (TileFlag.Inline | TileFlag.Phrasing));
     for (let i = 0; i < node.children.length; i += 1) {
       const k = node.children[i];
       if (isElementNode(k)) {

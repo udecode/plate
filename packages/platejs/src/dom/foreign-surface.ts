@@ -1,58 +1,40 @@
 import type { ForeignSurfaceEntry, ForeignSurfaceRegistry } from './types';
 
-/**
- * Lane 3: ForeignSurfaceRegistry preserving distinct external-text (CodeMirror),
- * nested-editor, and foreign-widget (Math, Board, Ink) isolation protocols.
- */
 export function createForeignSurfaceRegistry(): ForeignSurfaceRegistry {
   const registered = new Set<ForeignSurfaceEntry>();
-
   return {
-    contains: (target) => {
+    contains(target) {
       if (!target || typeof target !== 'object') return null;
-      const node = target as Node;
       for (const entry of registered) {
-        if (entry.element.contains(node)) return entry;
+        if (entry.element.contains(target as Node)) return entry;
       }
       return null;
     },
     entries: () => [...registered],
-    register: (entry) => {
+    register(entry) {
       entry.element.setAttribute('data-foreign-surface', entry.kind);
       registered.add(entry);
-      return () => {
-        registered.delete(entry);
-      };
+      return () => registered.delete(entry);
     },
   };
 }
 
-/** Shadow-aware selection endpoints resolved across open and registered closed shadow roots. */
 export interface ShadowAwareSelectionPoints {
   readonly anchor: readonly [Node, number];
   readonly focus: readonly [Node, number];
 }
 
-/** Collects all enclosing `ShadowRoot` ancestors for a DOM node (innermost first). */
 export function collectShadowRoots(node: Node | null): ShadowRoot[] {
   const roots: ShadowRoot[] = [];
-  let cur: Node | null = node;
-  while (cur) {
+  for (let cur = node; cur;) {
     const rn = cur.getRootNode?.();
     if (!rn || rn.nodeType !== 11 || !('host' in rn)) break;
-    const sr = rn as ShadowRoot;
-    roots.push(sr);
-    cur = sr.host;
+    roots.push(rn as ShadowRoot);
+    cur = (rn as ShadowRoot).host;
   }
   return roots;
 }
 
-/**
- * Reads DOM selection anchor/focus endpoints, resolving through shadow roots via
- * `Selection.getComposedRanges({ shadowRoots })` when supported and recovering
- * backward direction via `selection.direction === 'backward'` first, falling back
- * to Wordgard's previous-anchor comparison when `direction` is absent.
- */
 export function readShadowAwareSelectionPoints(
   root: Node,
   selection: globalThis.Selection | null,
@@ -74,41 +56,34 @@ export function readShadowAwareSelectionPoints(
       readonly startOffset: number;
     }>;
   };
-  if (shadowRoots.length > 0 && typeof sel.getComposedRanges === 'function') {
+  if (shadowRoots.length && typeof sel.getComposedRanges === 'function') {
     try {
-      const first = sel.getComposedRanges({ shadowRoots })[0];
-      if (first) {
-        const { endContainer, endOffset, startContainer, startOffset } = first;
-        const start = [startContainer, startOffset] as const;
-        const end = [endContainer, endOffset] as const;
-        const backward =
-          (startContainer !== endContainer || startOffset !== endOffset) &&
+      const r = sel.getComposedRanges({ shadowRoots })[0];
+      if (r) {
+        const s = [r.startContainer, r.startOffset] as const;
+        const e = [r.endContainer, r.endOffset] as const;
+        const back =
+          (s[0] !== e[0] || s[1] !== e[1]) &&
           (sel.direction === 'backward' ||
             (sel.direction !== 'forward' &&
-              prevAnchor?.[0] === endContainer &&
-              prevAnchor[1] === endOffset));
-        return backward
-          ? { anchor: end, focus: start }
-          : { anchor: start, focus: end };
+              prevAnchor?.[0] === e[0] &&
+              prevAnchor[1] === e[1]));
+        return back ? { anchor: e, focus: s } : { anchor: s, focus: e };
       }
     } catch {
-      // fall through to standard Selection properties
+      // Fallback to standard selection endpoints below.
     }
   }
-  const { anchorNode, anchorOffset, focusNode, focusOffset, rangeCount } =
-    selection;
-  if (
-    !rangeCount ||
-    !anchorNode ||
-    !focusNode ||
-    ![root, ...shadowRoots].some(
-      (r) => r.contains(anchorNode) || r.contains(focusNode)
-    )
-  ) {
-    return null;
-  }
-  return {
-    anchor: [anchorNode, anchorOffset],
-    focus: [focusNode, focusOffset],
-  };
+  const {
+    anchorNode: aN,
+    anchorOffset: aO,
+    focusNode: fN,
+    focusOffset: fO,
+  } = selection;
+  return selection.rangeCount &&
+    aN &&
+    fN &&
+    [root, ...shadowRoots].some((r) => r.contains(aN) || r.contains(fN))
+    ? { anchor: [aN, aO], focus: [fN, fO] }
+    : null;
 }

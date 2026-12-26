@@ -2,6 +2,9 @@ import type { NodeKey } from '../core';
 import {
   ATTR_CE,
   ATTR_FOREIGN,
+  ATTR_WIDGET_CONTENT,
+  ATTR_WIDGET_KEY,
+  ATTR_WIDGET_PORTAL,
   elOf,
   getAttr,
   hasAttr,
@@ -10,12 +13,10 @@ import {
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry, WidgetHoleInfo } from './types';
 
-/** Tag names of native form controls whose focus must not be stolen by editor selection sync. */
 export const FORM_CONTROL_TAGS =
   /*#__PURE__*/
   new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
-/** Canonical ownership classification for an event target or active element relative to an editable host. */
 export type EditableTargetKind =
   | 'editable'
   | 'foreign'
@@ -26,7 +27,6 @@ export type EditableTargetKind =
 
 const ATTR_EDITOR = 'data-editor';
 
-/** Returns true when `active` is `editable` or inside `editable` without crossing into a nested editor host. */
 export const isOwnEditableActive = (
   editable: HTMLElement,
   active: Element | null | undefined
@@ -38,7 +38,6 @@ export const isOwnEditableActive = (
         active.closest(`[${ATTR_EDITOR}="true"]`) === editable))
   );
 
-/** Returns true when `active` sits inside a `contenteditable="false"` subtree below `editable`. */
 export const isInsideNonEditableDescendant = (
   editable: HTMLElement,
   active: Element
@@ -49,14 +48,13 @@ export const isInsideNonEditableDescendant = (
   );
 };
 
-/** Returns whether node lives inside an editor-owned block void widget content container. */
 export function isOwnedBlockVoidContentNode(
   editable: HTMLElement,
   node: Node,
   foreignSurfaces?: ForeignSurfaceRegistry
 ): boolean {
   const el = editable.contains(node) ? elOf(node) : null;
-  const content = el?.closest<HTMLElement>('[data-widget-content="true"]');
+  const content = el?.closest<HTMLElement>(`[${ATTR_WIDGET_CONTENT}="true"]`);
   const voidHost = content?.closest<HTMLElement>('[data-editor-void="true"]');
   if (!content || !voidHost || !editable.contains(voidHost)) return false;
   for (
@@ -83,7 +81,6 @@ export function isOwnedBlockVoidContentNode(
   );
 }
 
-/** Single-authority classifier determining whether `target` belongs to `editable` or a nested control/surface. */
 export function classifyEditableTarget(
   editable: HTMLElement,
   target: EventTarget | null | undefined,
@@ -109,7 +106,7 @@ export function classifyEditableTarget(
     ) {
       ctrl = true;
     }
-    if (ceState === 0) {
+    if (!ceState) {
       const ce = getAttr(cur, ATTR_CE)?.toLowerCase();
       if (ce === 'false') ceState = -1;
       else if (ce === 'true' || ce === '') ceState = 1;
@@ -128,23 +125,19 @@ export function classifyEditableTarget(
       : 'editable';
 }
 
-/** Returns true when `active` is `editable` or an editable descendant owned by it rather than a form control, foreign surface, nested editor, or non-editable subtree. */
-export function isEditableActiveTarget(
+export const isEditableActiveTarget = (
   editable: HTMLElement,
   active: Element | null | undefined,
   foreignSurfaces?: ForeignSurfaceRegistry
-): boolean {
-  return (
-    classifyEditableTarget(editable, active, foreignSurfaces) === 'editable'
-  );
-}
+): boolean =>
+  classifyEditableTarget(editable, active, foreignSurfaces) === 'editable';
 
 /** Returns true when `editable` or an editable descendant inside it currently owns document focus. */
-export function isEditableFocusedElement(
+export const isEditableFocusedElement = (
   editable: HTMLElement | null,
   foreignSurfaces?: ForeignSurfaceRegistry
-): boolean {
-  return Boolean(
+): boolean =>
+  Boolean(
     editable &&
     isEditableActiveTarget(
       editable,
@@ -152,7 +145,6 @@ export function isEditableFocusedElement(
       foreignSurfaces
     )
   );
-}
 
 /**
  * Removes `contenteditable="false"` from an ancestor of an editable content hole
@@ -200,9 +192,7 @@ const invertFalseAncestors = (
 };
 
 /**
- * Chrome inversion for the single-editing-host invariant (SAT-06, WG-05):
- * keeps `contentDOM` naturally editable by inheritance from the single host,
- * strips any `contenteditable="false"` between `portalContainer` and `contentDOM`,
+ * Strips any `contenteditable="false"` between `portalContainer` and `contentDOM`,
  * and marks sibling chrome elements non-editable individually.
  */
 export function invertWidgetChromeEditable(
@@ -264,12 +254,10 @@ export function syncWidgetContentReadOnly(
     return;
   }
   for (const el of editable.querySelectorAll<HTMLElement>(
-    '[data-widget-content="true"]'
+    `[${ATTR_WIDGET_CONTENT}="true"]`
   )) {
     const parent = el.parentElement;
-    const blocker = parent?.closest(
-      '[data-foreign-surface],[data-editor-root]'
-    );
+    const blocker = parent?.closest(`[${ATTR_FOREIGN}],[data-editor-root]`);
     if (
       !parent ||
       (blocker && blocker !== editable && editable.contains(blocker))
@@ -277,13 +265,12 @@ export function syncWidgetContentReadOnly(
       continue;
     }
     if (onStaticPortal) {
-      const widgetHost = el.closest<HTMLElement>('[data-widget-key]');
-      const staticPortal = widgetHost?.querySelector<HTMLElement>(
-        ':scope > [data-widget-portal="true"][data-widget-static="true"]'
-      );
-      if (staticPortal && onStaticPortal(staticPortal, el, readOnly)) {
-        continue;
-      }
+      const staticPortal = el
+        .closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`)
+        ?.querySelector<HTMLElement>(
+          `:scope > [${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`
+        );
+      if (staticPortal && onStaticPortal(staticPortal, el, readOnly)) continue;
     }
     const inlineVoid =
       getAttr(parent, 'data-editor-void') === 'true' &&

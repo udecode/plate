@@ -3,9 +3,7 @@ import {
   type CompiledSchema,
   type Descendant,
   domElementSpecFacet,
-  type DOMElementSpecHint,
   type Editor,
-  editOnlyFacet,
   type ElementNode,
   isElementNode,
   isTextNode,
@@ -14,18 +12,8 @@ import {
   type Path,
   type TextNode,
 } from '../core';
-import { editOnly } from '../core/edit-only';
-import { injectedAnchors } from '../core/injected-anchor';
-import {
-  isExtraEditorAttr,
-  applyInjectsToSpec,
-  defaultElementSpec,
-  INLINE_CONTENT_TAGS,
-  sanitizeTag,
-  VALID_ALIGNS,
-  VOID_TAGS,
-} from '../core/render-spec';
-import { getTextBlockDirection } from '../core/text-direction';
+import { isObj } from '../core/plugin-utils';
+import { sanitizeTag, VALID_ALIGNS, VOID_TAGS } from '../core/render-spec';
 import {
   applyAttrs,
   canRenderPlainText,
@@ -48,126 +36,33 @@ import {
   getAttr,
   getSingleTextChild,
   hasAttr,
-  withClass,
 } from './dom-tree';
 import { isIOSBrowser, keepsIOSWidgetContents } from './platform';
+import {
+  patchAttrs,
+  PLAIN_TAG_RE,
+  resolveBlockDirAttr,
+  resolveTile,
+  syncExtraAttrs,
+  TileFlag,
+} from './render/tiles';
 import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
 
-export const TileFlag = {
-  Component: 8,
-  Inline: 1,
-  Phrasing: 2,
-  Void: 16,
-  Widget: 4,
-} as const;
+export { resolveTile, TileFlag };
 
-export function resolveTile(
-  node: ElementNode,
-  path: Path,
-  domSpec: DOMSpec | undefined,
-  plugins: CompiledPlugins | undefined,
-  schema: CompiledSchema | undefined,
-  widgets: WidgetHoleHooks | undefined,
-  insideInline: boolean,
-  readOnly: boolean,
-  editor: unknown
-) {
-  const { type } = node;
-  const inline = schema?.isInline(type);
-  const fallback = inline || insideInline ? 'span' : 'div';
-  const base =
-    domSpec?.element?.(node, path) ??
-    (readOnly && editOnly(plugins?.getFacet(editOnlyFacet), type, 'render')
-      ? undefined
-      : plugins?.getFacet(domElementSpecFacet).get(type)?.(node, path)) ??
-    defaultElementSpec(node, {
-      includeEditorAttrs: true,
-      insideInline,
-      schema,
-    });
-  let spec = applyInjectsToSpec(
-    base,
-    node,
-    path,
-    plugins,
-    schema,
-    editor,
-    readOnly
-  );
-  if (type === 'paragraph' || type === 'p') {
-    const className = withClass('editor-paragraph', spec.className);
-    if (className !== spec.className) spec = { ...spec, className };
-  }
-  const tag = sanitizeTag(spec.tag, fallback);
-  const widget =
-    spec.widget ||
-    (widgets?.widgetTypes?.()?.has(type) ??
-      widgets?.isWidgetElement?.(node, path));
-  const component = widget && (widgets?.hasWidgetComponent?.(node) ?? true);
-  const tablePart = /^(tr|td|th|thead|tbody|tfoot)$/.test(tag);
-  const flags =
-    (inline || INLINE_CONTENT_TAGS.has(tag) ? TileFlag.Inline : 0) |
-    (insideInline || /^(p|h[1-6])$/.test(tag) ? TileFlag.Phrasing : 0) |
-    (widget ? TileFlag.Widget : 0) |
-    (component ? TileFlag.Component : 0) |
-    (spec.void || schema?.isVoid(type) ? TileFlag.Void : 0);
-  const hostTag =
-    widget && !tablePart && (component || VOID_TAGS.has(tag)) ? fallback : tag;
-  return { flags, hostTag, spec, tablePart };
-}
-
-export const extraAttrs =
+export const docsWithForeignAttr =
   /*#__PURE__*/
-  new WeakMap<HTMLElement, Set<string>>();
+  new WeakSet<Document>();
 
-function syncExtraEditorSpecAttrs(
-  el: HTMLElement,
-  spec: { readonly attrs?: DOMElementSpecHint['attrs'] }
-) {
-  const { attrs } = spec;
-  if (!attrs) return;
-  let next: Set<string> | undefined;
-  const set = (k: string, v: string) => {
-    el.setAttribute(k, v);
-    (next ??= new Set()).add(k);
-  };
-  const anchor = injectedAnchors.get(attrs);
-  if (anchor) set('id', anchor);
-  for (const [k, v] of Object.entries(attrs)) {
-    const name = k.toLowerCase();
-    if (v !== undefined && isExtraEditorAttr(name)) set(name, v);
-  }
-  if (next) extraAttrs.set(el, next);
-}
-
-/** Pre-allocates all EditorDomElement expandos in fixed order for a single V8 hidden class. */
-function initEditorDomElementSlots(
-  el: EditorDomElement,
-  blockIdx: number | undefined,
-  key: NodeKey | undefined,
-  node: Descendant | undefined
-): EditorDomElement {
-  el.__edBlockIdx = blockIdx;
-  el.__edKey = key;
-  el.__edNode = node;
-  el.__edTextNode = undefined;
-  if (el.__edWidgetContent === undefined) el.__edWidgetContent = null;
-  return el;
-}
-
-/** Associates adopted or newly created elements with their model identity. */
 export function hydrateNewBlockElement(
   el: EditorDomElement,
   node: Descendant,
   blockIndex: number | undefined,
   resolveKey?: (node: Descendant) => NodeKey
 ): EditorDomElement {
-  initEditorDomElementSlots(
-    el,
-    blockIndex,
-    resolveKey ? resolveKey(node) : el.__edKey,
-    node
-  );
+  el.__edBlockIdx = blockIndex;
+  if (resolveKey) el.__edKey = resolveKey(node);
+  el.__edNode = node as ElementNode;
   el.__edTextNode =
     isElementNode(node) &&
     node.children.length === 1 &&
@@ -207,7 +102,6 @@ export interface BlockPatch {
   refresh: boolean;
 }
 
-/** Builds an editor subtree directly in the editable's owner document. */
 export function createBlockElement(
   doc: Document,
   root: Descendant,
@@ -221,13 +115,19 @@ export function createBlockElement(
   readOnly = false,
   rootInline = false,
   editor?: unknown,
-  patch?: BlockPatch
+  patch?: BlockPatch,
+  mode = 0
 ): EditorDomElement {
   const schema = resolveSchemaFrom(compiledSchema, editor);
+  const insideRtl = Boolean(mode & 1);
+  const deferKeys = Boolean(mode & 2);
+  const patchOpen = patch?.open;
+  const patchRefresh = Boolean(patch?.refresh);
   const resolveKey =
     getKey ??
-    (editor && typeof editor === 'object' && '~state' in editor
-      ? (node: Descendant) => nodeKey(editor as Editor, node) as NodeKey
+    (isObj(editor) && '~state' in editor
+      ? (node: Descendant) =>
+          nodeKey(editor as unknown as Editor, node) as NodeKey
       : undefined);
   const leaf = (
     node: TextNode,
@@ -259,7 +159,13 @@ export function createBlockElement(
     );
   }
   const mk = (t: string) => doc.createElement(t);
-  const plainDom = canRenderPlainText(domSpec, plugins);
+  const plainDom = canRenderPlainText(
+    domSpec,
+    plugins,
+    schema,
+    editor,
+    readOnly
+  );
   const domElementSpecs = plugins?.getFacet(domElementSpecFacet);
   const ios = isIOSBrowser(doc);
   const build = (
@@ -269,8 +175,8 @@ export function createBlockElement(
     inlineElement: boolean,
     current?: EditorDomElement
   ): EditorDomElement => {
-    if (current?.__edNode === node && !patch?.refresh) return current;
-    const { flags, hostTag, spec, tablePart } = resolveTile(
+    if (current?.__edNode === node && !patchRefresh) return current;
+    const [flags, hostTag, spec, tablePart] = resolveTile(
       node,
       path,
       domSpec,
@@ -281,31 +187,31 @@ export function createBlockElement(
       readOnly,
       editor
     );
-    const widget = flags & TileFlag.Widget;
-    const component = flags & TileFlag.Component;
-    const isVoid = flags & TileFlag.Void;
-    const phrasing = Boolean(flags & (TileFlag.Inline | TileFlag.Phrasing));
-    const inline = inlineElement || Boolean(flags & TileFlag.Inline);
+    const widget = flags & 4;
+    const component = flags & 8;
+    const isVoid = flags & 16;
+    const phrasing = Boolean(flags & 3);
+    const inline = inlineElement || Boolean(flags & 1);
     const kids = node.children;
     const figure =
       hostTag === 'img' &&
       !isVoid &&
       kids.some((k) => !isTextNode(k) || k.text);
-    const el = mk(figure ? 'figure' : hostTag);
-    const key = resolveKey?.(node);
-    const set = (k: string, v: string) => el.setAttribute(k, v);
-    if (!component && !figure) applyAttrs(el, spec);
-    if (component && tablePart) el.style.display = 'contents';
-    set(component ? ATTR_WIDGET : ATTR_NODE, 'element');
-    set(ATTR_TYPE, node.type);
-    if (key != null) {
-      set(ATTR_NODE_KEY, String(key));
-      if (widget) set(ATTR_WIDGET_KEY, String(key));
-    }
-    if (spec.foreignSurface) set(ATTR_FOREIGN, spec.foreignSurface);
+    const key =
+      deferKeys &&
+      node === root &&
+      !(flags & 21) &&
+      !inlineElement &&
+      !figure &&
+      !tablePart &&
+      !spec.wrappers?.length &&
+      !spec.foreignSurface &&
+      !node.childRoots &&
+      !current
+        ? undefined
+        : resolveKey?.(node);
     const bv = widget && isVoid && !inline && !widgetHooks?.ensureVoidSpacer;
-    if (isVoid) set('data-editor-void', 'true');
-    if (
+    const ceFalse =
       (isVoid &&
         !bv &&
         (widget ||
@@ -314,69 +220,111 @@ export function createBlockElement(
           !spec.wrappers?.some(
             (w) => w.attrs?.['data-editor-spacer'] === 'true'
           ))) ||
-      spec.attrs?.contentEditable === 'false'
-    ) {
-      set(ATTR_CE, 'false');
-    }
-    if (typeof node.align === 'string' && VALID_ALIGNS.has(node.align)) {
-      set('data-align', node.align);
-    }
+      spec.attrs?.contentEditable === 'false';
+    const alignVal =
+      typeof node.align === 'string' && VALID_ALIGNS.has(node.align)
+        ? node.align
+        : null;
     const dir =
       !inline && !isVoid && !component && !spec.attrs?.dir
-        ? getTextBlockDirection(node, schema)
-        : undefined;
-    if (dir) set('dir', dir);
-    syncExtraEditorSpecAttrs(el, spec);
+        ? resolveBlockDirAttr(node, insideRtl, schema)
+        : null;
+    if (spec.foreignSurface) docsWithForeignAttr.add(doc);
+    const writeMeta = (set: (k: string, v: string) => void, fresh: boolean) => {
+      if (fresh) {
+        set(component ? ATTR_WIDGET : ATTR_NODE, 'element');
+        if (isVoid) set('data-editor-void', 'true');
+      }
+      set(ATTR_TYPE, node.type);
+      if (key != null && (fresh || !deferKeys)) {
+        set(ATTR_NODE_KEY, String(key));
+        if (fresh && widget) set(ATTR_WIDGET_KEY, String(key));
+      }
+      if (spec.foreignSurface) set(ATTR_FOREIGN, spec.foreignSurface);
+      if (ceFalse) set(ATTR_CE, 'false');
+      if (alignVal) set('data-align', alignVal);
+      if (dir) set('dir', dir);
+    };
 
-    let container = el;
+    let cursor: ChildPatch | undefined;
+    let el: EditorDomElement;
+    let container: HTMLElement;
     let portal: HTMLElement | undefined;
-    if (widget && !/^(tr|thead|tbody|tfoot)$/.test(hostTag)) {
-      const slotTag = phrasing || hostTag === 'pre' ? 'span' : 'div';
-      const keepPortalContents =
-        !bv &&
-        (!ios || tablePart || keepsIOSWidgetContents(node.type, 'portal'));
-      const keepContentContents =
-        !ios || keepsIOSWidgetContents(node.type, 'content');
-      portal = slot(el, slotTag, ATTR_WIDGET_PORTAL, keepPortalContents);
-      if (isVoid) portal.setAttribute(ATTR_CE, 'false');
-      if (bv) {
-        container = slot(el, 'div', ATTR_WIDGET_CONTENT, false);
-        container.setAttribute('data-editor-spacer', 'true');
-      } else if (isVoid || !kids.length) container = mk('div');
-      else {
-        container =
-          (spec.tag === 'table' || node.type === 'table') &&
-          isElementNode(kids[0]) &&
-          /^(tr|tableRow|table-row|tbody|thead|tfoot|colgroup|caption)$/.test(
-            kids[0].type
-          )
-            ? slot(slot(el, 'table'), 'tbody', ATTR_WIDGET_CONTENT)
-            : slot(el, slotTag, ATTR_WIDGET_CONTENT, keepContentContents);
+
+    if (
+      current &&
+      patchOpen &&
+      !widget &&
+      !figure &&
+      !spec.wrappers?.length &&
+      current.localName === hostTag &&
+      current.__edKey === key &&
+      !hasAttr(current, ATTR_WIDGET_KEY) &&
+      !hasAttr(current, ATTR_WRAPPERS) &&
+      hasAttr(current, 'data-editor-void') === Boolean(isVoid) &&
+      (cursor = patchOpen(current, current, current, node))
+    ) {
+      el = current;
+      container = current;
+      patchAttrs(current, spec, (put) => writeMeta(put, false));
+    } else {
+      el = mk(figure ? 'figure' : hostTag);
+      if (!component && !figure) applyAttrs(el, spec);
+      if (component && tablePart) el.style.display = 'contents';
+      writeMeta((k, v) => el.setAttribute(k, v), true);
+      syncExtraAttrs(el, spec.attrs);
+      container = el;
+      if (widget && !/^t(?:r|head|body|foot)$/.test(hostTag)) {
+        const slotTag = phrasing || hostTag === 'pre' ? 'span' : 'div';
+        portal = slot(
+          el,
+          slotTag,
+          ATTR_WIDGET_PORTAL,
+          !bv &&
+            (!ios || tablePart || keepsIOSWidgetContents(node.type, 'portal'))
+        );
+        if (isVoid) portal.setAttribute(ATTR_CE, 'false');
+        container = bv
+          ? slot(el, 'div', ATTR_WIDGET_CONTENT, false)
+          : isVoid || !kids.length
+            ? mk('div')
+            : (spec.tag === 'table' || node.type === 'table') &&
+                isElementNode(kids[0]) &&
+                /^(?:t(?:r|able-?[Rr]ow|body|head|foot)|colgroup|caption)$/.test(
+                  kids[0].type
+                )
+              ? slot(slot(el, 'table'), 'tbody', ATTR_WIDGET_CONTENT)
+              : slot(
+                  el,
+                  slotTag,
+                  ATTR_WIDGET_CONTENT,
+                  !ios || keepsIOSWidgetContents(node.type, 'content')
+                );
+        if (bv) container.setAttribute('data-editor-spacer', 'true');
+        if (readOnly && hasAttr(container, ATTR_WIDGET_CONTENT)) {
+          container.setAttribute(ATTR_CE, 'false');
+        }
+      } else if (figure) {
+        const image = mk('img');
+        applyAttrs(image, spec);
+        el.append(image, (container = mk('figcaption')));
+      } else if (!VOID_TAGS.has(hostTag) && spec.wrappers) {
+        for (const w of spec.wrappers) {
+          const tag = sanitizeTag(w.tag);
+          if (VOID_TAGS.has(tag)) continue;
+          const child = mk(tag);
+          applyAttrs(child, w);
+          syncExtraAttrs(child, w.attrs);
+          container.append(child);
+          container = child;
+        }
+        if (container !== el) {
+          el.setAttribute(ATTR_WRAPPERS, 'true');
+          container.setAttribute('data-dom-content', 'true');
+        }
       }
-      if (readOnly && hasAttr(container, ATTR_WIDGET_CONTENT)) {
-        container.setAttribute(ATTR_CE, 'false');
-      }
-    } else if (figure) {
-      const image = mk('img');
-      applyAttrs(image, spec);
-      container = mk('figcaption');
-      el.append(image, container);
-    } else if (!VOID_TAGS.has(hostTag) && spec.wrappers) {
-      for (const wrapper of spec.wrappers) {
-        const tag = sanitizeTag(wrapper.tag);
-        if (VOID_TAGS.has(tag)) continue;
-        const child = mk(tag);
-        applyAttrs(child, wrapper);
-        syncExtraEditorSpecAttrs(child, wrapper);
-        container.append(child);
-        container = child;
-      }
-      if (container !== el) {
-        set(ATTR_WRAPPERS, 'true');
-        container.setAttribute('data-dom-content', 'true');
-      }
+      cursor = current && patchOpen?.(current, el, container, node);
     }
-    const cursor = current && patch?.open(current, el, container, node);
     if (
       (figure || !VOID_TAGS.has(hostTag)) &&
       (!portal || !isVoid || bv || (!cursor && widgetHooks?.renderWidgetStatic))
@@ -387,25 +335,23 @@ export function createBlockElement(
         (widget
           ? kids.length === 1 && isTextNode(kids[0]) && isPlainTextLeaf(kids[0])
           : !node.indent &&
-            !node.align &&
             !insideInline &&
-            !(flags & TileFlag.Inline) &&
+            !(flags & 1) &&
             !domSpec?.element &&
             !spec.wrappers &&
             !spec.attrs &&
             !spec.style &&
             !node.authored &&
-            (/^(paragraph|p|h[1-6]|code_block|blockquote|li|ol|ul)$/.test(
+            (/^(?:p(?:aragraph)?|h[1-6]|code_block|blockquote|li|[ou]l)$/.test(
               node.type
             ) ||
               domElementSpecs?.has(node.type)) &&
-            /^(p|div|h[1-6]|pre|blockquote|li|ol|ul)$/.test(hostTag) &&
+            PLAIN_TAG_RE.test(hostTag) &&
             kids.every(
               (k) => isTextNode(k) && k.text && isPlainTextLeaf(k, true)
             ));
-      const last = kids.findLastIndex(
-        (k) => !isTextNode(k) || k.text.length > 0
-      );
+      let last = kids.length - 1;
+      while (last >= 0 && isTextNode(kids[last]) && !kids[last].text) last -= 1;
       let bare = false;
       for (let i = 0; i < kids.length; i++) {
         const child = kids[i];

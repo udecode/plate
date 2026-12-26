@@ -1,14 +1,13 @@
-/** CM6-style 3-state read/write scheduler state. */
+import type { CommitPhases } from './contracts';
+
 type UpdateState = 'idle' | 'measuring' | 'updating';
 
-/** Keyed or unkeyed DOM read/write measurement callback pair for DomScheduler. */
 interface MeasureRequest<T = unknown> {
   readonly key?: string;
   readonly read: () => T;
   readonly write?: (measured: T) => void;
 }
 
-/** Frame-batched read/write scheduler preventing layout reads during DOM updates. */
 export interface DomScheduler {
   readonly beginUpdate: () => void;
   readonly destroy: () => void;
@@ -16,76 +15,101 @@ export interface DomScheduler {
   readonly flushNow: () => void;
   readonly getState: () => UpdateState;
   readonly onFontsReady: (cb: () => void) => () => void;
+  readonly phases: CommitPhases;
   readonly requestMeasure: <T>(request: MeasureRequest<T>) => void;
   readonly runUpdate: <T>(fn: () => T) => T;
 }
 
-/** Creates a CM6-style 3-state UpdateState scheduler for one document/view. */
-export function createDomScheduler(doc: Document): DomScheduler {
-  let state: UpdateState = 'idle';
-  let depth = 0;
+function createMeasureQueue(
+  doc: Document,
+  onFlush?: (batch: MeasureRequest[]) => void
+) {
   let frame = 0;
-  let destroyed = false;
-  let fontsBound = false;
-  const keyed = new Map<string, MeasureRequest>();
-  const unkeyed: MeasureRequest[] = [];
-  const fonts = new Set<() => void>();
+  const q = new Map<unknown, MeasureRequest>();
+  const w = doc.defaultView;
+  const raf = w?.requestAnimationFrame;
   const cancel = () => {
     if (!frame) return;
-    const w = doc.defaultView;
-    if (w?.cancelAnimationFrame) w.cancelAnimationFrame(frame);
+    if (raf && w) w.cancelAnimationFrame(frame);
     else clearTimeout(frame);
     frame = 0;
   };
   const flush = () => {
-    frame = 0;
-    if (destroyed || (!keyed.size && !unkeyed.length)) return;
-    const batch = [...keyed.values(), ...unkeyed];
-    keyed.clear();
-    unkeyed.length = 0;
-    const prev = state;
-    state = 'measuring';
+    cancel();
+    if (!q.size) return;
+    const batch = [...q.values()];
+    q.clear();
+    if (onFlush) {
+      onFlush(batch);
+      return;
+    }
     const out = batch.map((r) => r.read());
-    state = prev;
-    if (destroyed) return;
-    runUpdate(() => {
-      for (let i = 0; i < batch.length; i += 1) batch[i].write?.(out[i]);
-    });
+    batch.forEach((r, i) => r.write?.(out[i]));
   };
-  const runUpdate = <T>(fn: () => T): T => {
-    depth += 1;
+  return [
+    <T>(req: MeasureRequest<T>) => {
+      q.set(req.key ?? req, req as MeasureRequest);
+      frame ||= raf
+        ? raf.call(w, flush)
+        : (setTimeout(flush, 0) as unknown as number);
+    },
+    flush,
+    () => {
+      cancel();
+      q.clear();
+    },
+  ] as const;
+}
+
+export function createCommitPhases(
+  doc: Document
+): readonly [CommitPhases, () => void, () => void] {
+  let state: UpdateState = 'idle';
+  const run = <T>(next: UpdateState, fn: () => T): T => {
     const prev = state;
-    state = 'updating';
+    state = next;
     try {
       return fn();
     } finally {
-      depth -= 1;
-      state = depth > 0 ? 'updating' : prev === 'measuring' ? prev : 'idle';
+      state = prev;
     }
   };
-  return {
-    beginUpdate: () => {
-      depth += 1;
-      state = 'updating';
-    },
-    destroy() {
-      destroyed = true;
-      cancel();
-      keyed.clear();
-      unkeyed.length = 0;
-      fonts.clear();
-      depth = 0;
+  const write = <T>(fn: () => T): T => run('updating', fn);
+  const [measure, flush, destroyQueue] = createMeasureQueue(doc, (batch) => {
+    const out = run('measuring', () => batch.map((r) => r.read()));
+    write(() => batch.forEach((r, i) => r.write?.(out[i])));
+  });
+  return [
+    { getPhase: () => state, measure, write },
+    flush,
+    () => {
+      destroyQueue();
       state = 'idle';
     },
-    endUpdate() {
-      if (depth > 0) depth -= 1;
-      if (!depth && state === 'updating') state = 'idle';
+  ];
+}
+
+export function createDomScheduler(doc: Document): DomScheduler {
+  const [phases, flush, destroyPhases] = createCommitPhases(doc);
+  let manualDepth = 0;
+  let dead = false;
+  let fontsBound = false;
+  const fonts = new Set<() => void>();
+  return {
+    beginUpdate: () => {
+      manualDepth += 1;
     },
-    flushNow() {
-      cancel();
-      flush();
+    destroy() {
+      dead = true;
+      destroyPhases();
+      fonts.clear();
+      manualDepth = 0;
     },
-    getState: () => state,
+    endUpdate: () => {
+      if (manualDepth > 0) manualDepth -= 1;
+    },
+    flushNow: flush,
+    getState: () => (manualDepth > 0 ? 'updating' : phases.getPhase()),
     onFontsReady(cb) {
       fonts.add(cb);
       if (!fontsBound) {
@@ -94,26 +118,15 @@ export function createDomScheduler(doc: Document): DomScheduler {
           doc as Document & { fonts?: { ready?: Promise<unknown> } }
         ).fonts?.ready?.then?.(
           () => {
-            if (!destroyed) for (const fn of fonts) fn();
+            if (!dead) for (const fn of fonts) fn();
           },
           () => {}
         );
       }
-      return () => {
-        fonts.delete(cb);
-      };
+      return () => fonts.delete(cb);
     },
-    requestMeasure(req) {
-      if (destroyed) return;
-      if (req.key !== undefined) keyed.set(req.key, req as MeasureRequest);
-      else unkeyed.push(req as MeasureRequest);
-      if (!frame) {
-        const w = doc.defaultView;
-        frame = w?.requestAnimationFrame
-          ? w.requestAnimationFrame(flush)
-          : (setTimeout(flush, 0) as unknown as number);
-      }
-    },
-    runUpdate,
+    phases,
+    requestMeasure: phases.measure,
+    runUpdate: phases.write,
   };
 }

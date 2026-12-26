@@ -63,10 +63,44 @@ type RuntimeRead = {
 };
 const runtimeReads = new WeakMap<Editor, WeakMap<object, RuntimeRead>>();
 const observedDecorators = new WeakMap<Editor, Map<object, number>>();
+const activatedDecoratorVersions = new WeakMap<
+  Editor,
+  WeakMap<object, number>
+>();
 const runtimeDecoListeners = new WeakMap<
   Editor,
   Set<(decorate: object, opts?: unknown) => void>
 >();
+
+const readFindStore = (editor: Editor) =>
+  hasPlugin(editor, 'find')
+    ? (getPluginStore(editor, 'find').get() as
+        | {
+            readonly count?: number;
+            readonly query?: string;
+            readonly version?: number;
+          }
+        | undefined)
+    : undefined;
+
+const isIdleFindDecorator = (
+  editor: Editor,
+  entry: { readonly decorate?: unknown; readonly pluginKey?: string }
+): boolean => {
+  if (entry.pluginKey !== 'find' || !entry.decorate) return false;
+  const st = readFindStore(editor);
+  if (!st) return true;
+  const versions = activatedDecoratorVersions.get(editor);
+  const activatedAt = versions?.get(entry.decorate);
+  if (activatedAt !== undefined) {
+    if (st.version !== activatedAt && !st.count && !st.query) {
+      versions?.delete(entry.decorate);
+      return true;
+    }
+    return false;
+  }
+  return !st.count && !st.query;
+};
 
 const hasObserverHooks = (decorate: unknown): boolean => {
   const obj = asObject(decorate);
@@ -187,6 +221,13 @@ function observeRuntimeDecorators(
     if (!hasObserverHooks(dec) || !dec) continue;
     const decObj = dec as object;
     const notify = (opts?: unknown) => {
+      if (entry.pluginKey === 'find') {
+        const ver = readFindStore(editor)?.version ?? 0;
+        getOrInit(activatedDecoratorVersions, editor, () => new WeakMap()).set(
+          decObj,
+          ver
+        );
+      }
       invalidateRuntimeItems(editor, decObj, opts, root);
       const dirty = resolveDecoratorRefreshBlocks(editor, root, opts);
       if (dirty === null) refreshInPlace();
@@ -592,7 +633,9 @@ export function createRuntimeDecorateTextLeaf(
 ): DOMSpec['decorateTextLeaf'] {
   const decorators = facet(editor, decorationFacet);
   if (!decorators.length) return undefined;
-  return (leaf, path) => {
+  const decorateFn: NonNullable<DOMSpec['decorateTextLeaf']> & {
+    isActive?: () => boolean;
+  } = (leaf, path) => {
     const spans: LeafDecorationSpan[] = [];
     const acceptedWholeReplaces: Array<{
       readonly end: Point;
@@ -612,7 +655,7 @@ export function createRuntimeDecorateTextLeaf(
     };
     let autoIdx = 0;
     for (const entry of decorators) {
-      if (!entry) continue;
+      if (!entry || isIdleFindDecorator(editor, entry)) continue;
       const batches: Array<readonly unknown[]> = [];
       const collect = (node: Descendant, at: Path) => {
         const items = readDOMItems(editor, entry, node, at, root);
@@ -787,6 +830,9 @@ export function createRuntimeDecorateTextLeaf(
     }
     return spans;
   };
+  decorateFn.isActive = () =>
+    decorators.some((entry) => entry && !isIdleFindDecorator(editor, entry));
+  return decorateFn;
 }
 
 function resolveDirtyBlockIndices(
@@ -824,8 +870,9 @@ function createRuntimeNodeDecoratorSync({
   readonly runtimeDecorators: readonly RuntimeDecorator[];
   readonly slotView: MountedBlockSlotView;
 }) {
-  const nodeDecorators = runtimeDecorators.filter(({ decorate }) =>
-    hasDecoratorKind(decorate, 'node')
+  const nodeDecorators = runtimeDecorators.filter(
+    ({ decorate, pluginKey }) =>
+      pluginKey !== 'find' && hasDecoratorKind(decorate, 'node')
   );
   const inlineStore = editable ? getOrCreateInlineHostStore(editable) : null;
   const applied = new Map<HTMLElement, Map<string, string>>();

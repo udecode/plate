@@ -1,89 +1,67 @@
-import { getOrInit } from '../core/plugin-utils';
+import { getOrInit, isObj } from '../core/plugin-utils';
 
-const appleNavigatorCache =
+const navFlags =
   /*#__PURE__*/
-  new WeakMap<Navigator, boolean>();
-
-const iosNavigatorCache =
+  new WeakMap<Navigator, number>();
+const closedShadowRoots =
   /*#__PURE__*/
-  new WeakMap<Navigator, boolean>();
+  new WeakMap<Element, ShadowRoot>();
 
 const IOS_CONTENT_RE = /^(?:column_group|[ou]l|table|t(?:body|foot|head|r))$/;
 const IOS_PORTAL_ONLY_RE = /^(?:column|t[dh])$/;
 
-function resolveNavigator(target?: unknown): Navigator | null {
-  const rec =
-    target && typeof target === 'object'
-      ? (target as {
-          readonly defaultView?: { readonly navigator?: Navigator } | null;
-          readonly navigator?: Navigator;
-          readonly ownerDocument?: {
-            readonly defaultView?: { readonly navigator?: Navigator } | null;
-          } | null;
-          readonly view?: { readonly navigator?: Navigator } | null;
-        })
-      : null;
-  return (
-    rec?.view?.navigator ??
-    rec?.defaultView?.navigator ??
-    rec?.ownerDocument?.defaultView?.navigator ??
-    rec?.navigator ??
-    (typeof window !== 'undefined' ? window.navigator : null)
-  );
+interface NavigatorHolder {
+  readonly defaultView?: { readonly navigator?: Navigator } | null;
+  readonly navigator?: Navigator;
+  readonly ownerDocument?: {
+    readonly defaultView?: { readonly navigator?: Navigator } | null;
+  } | null;
+  readonly view?: { readonly navigator?: Navigator } | null;
 }
 
-const checkNonAndroidNav = (
-  cache: WeakMap<Navigator, boolean>,
-  target: unknown,
-  match: (nav: Navigator, ua: string) => boolean
-): boolean => {
-  const nav = resolveNavigator(target);
-  return nav
-    ? getOrInit(cache, nav, () => {
-        const ua = nav.userAgent || '';
-        return !/android/i.test(ua) && match(nav, ua);
-      })
-    : false;
-};
+function readNavFlags(target?: unknown): number {
+  const r = isObj(target) ? (target as NavigatorHolder) : null;
+  const win =
+    r?.view ??
+    r?.defaultView ??
+    r?.ownerDocument?.defaultView ??
+    (typeof window !== 'undefined' ? window : null);
+  const nav = r?.navigator ?? win?.navigator;
+  if (!nav) return 0;
+  return getOrInit(navFlags, nav, () => {
+    const ua = nav.userAgent || '';
+    if (/android/i.test(ua)) return 0;
+    const plat =
+      nav.platform ||
+      (nav as { userAgentData?: { platform?: string } }).userAgentData
+        ?.platform ||
+      '';
+    const ip = /ip(?:ad|hone|od)/i;
+    const ios =
+      ip.test(ua) ||
+      (/mac/i.test(nav.platform || '') && nav.maxTouchPoints > 1);
+    return (
+      (ios || /mac/i.test(plat || ua) || ip.test(plat) ? 1 : 0) | (ios ? 2 : 0)
+    );
+  });
+}
 
 /** Returns true when running in an Apple platform environment (macOS/iOS/iPadOS). */
-export function usesAppleDOMHotkeys(target?: unknown): boolean {
-  return checkNonAndroidNav(appleNavigatorCache, target, (nav, ua) =>
-    /mac|iphone|ipad|ipod/i.test(
-      nav.platform ||
-        (nav as { userAgentData?: { platform?: string } }).userAgentData
-          ?.platform ||
-        ua
-    )
-  );
-}
+export const usesAppleDOMHotkeys = (target?: unknown): boolean =>
+  Boolean(readNavFlags(target) & 1);
 
-/** Returns true when running in an iOS or iPadOS WebKit browser environment. */
-export function isIOSBrowser(target?: unknown): boolean {
-  return checkNonAndroidNav(
-    iosNavigatorCache,
-    target,
-    (nav, ua) =>
-      /iPad|iPhone|iPod/i.test(ua) ||
-      (/mac/i.test(nav.platform || '') && nav.maxTouchPoints > 1)
-  );
-}
+export const isIOSBrowser = (target?: unknown): boolean =>
+  Boolean(readNavFlags(target) & 2);
 
-/** Returns whether an iOS widget slot must keep `display: contents` for table, list, or column layout. */
-export function keepsIOSWidgetContents(
+export const keepsIOSWidgetContents = (
   nodeType: string | undefined,
   slot: 'content' | 'portal'
-): boolean {
-  return Boolean(
+): boolean =>
+  Boolean(
     nodeType &&
     (IOS_CONTENT_RE.test(nodeType) ||
       (slot === 'portal' && IOS_PORTAL_ONLY_RE.test(nodeType)))
   );
-}
-
-const closedShadowRoots =
-  /*#__PURE__*/
-  new WeakMap<Element, ShadowRoot>();
 
 /** Registers a closed ShadowRoot for its host element so `getActiveElement` can pierce it. */
 export function registerClosedShadowRoot(
@@ -99,8 +77,7 @@ export function getActiveElement(
     ? document
     : null
 ): Element | null {
-  if (!rootDocument) return null;
-  let active: Element | null = rootDocument.activeElement;
+  let active: Element | null = rootDocument?.activeElement ?? null;
   while (active) {
     const next = (active.shadowRoot ?? closedShadowRoots.get(active))
       ?.activeElement;

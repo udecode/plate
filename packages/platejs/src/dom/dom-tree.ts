@@ -14,7 +14,8 @@ export const ATTR_CE = 'contenteditable';
 
 export const getAttr = (el: Element, k: string): string | null =>
   el.getAttribute(k);
-export const hasAttr = (el: Element, k: string): boolean => el.hasAttribute(k);
+export const hasAttr = (el: Element, k: string): boolean =>
+  getAttr(el, k) !== null;
 export function syncAttr(el: Element, name: string, value: string | null) {
   if (getAttr(el, name) === value) return;
   if (value !== null) el.setAttribute(name, value);
@@ -23,10 +24,8 @@ export function syncAttr(el: Element, name: string, value: string | null) {
 
 export const isElDom = (el: Element): boolean =>
   getAttr(el, ATTR_NODE) === 'element';
-
 export const isWidgetHost = (el: Element) =>
   hasAttr(el, ATTR_WIDGET_KEY) || getAttr(el, ATTR_WIDGET) === 'element';
-
 export const isTextHost = (el: Element) => getAttr(el, ATTR_NODE) === 'text';
 export const isZeroWidth = (el: Element) =>
   hasAttr(el, 'data-editor-zero-width');
@@ -39,7 +38,6 @@ export const getSingleTextChild = (el: Element) =>
     : undefined;
 export const childIndex = (parent: Node, child: Node) =>
   Array.prototype.indexOf.call(parent.childNodes, child);
-
 export const clampOffset = (offset: number, length: number) =>
   Math.max(0, Math.min(offset, length));
 
@@ -81,10 +79,7 @@ export function collectTextNodesInSubtree(
         isEditorElementHost(el) &&
         (segments || !isReparentedCellContent(el))
       ) {
-        if (segments) {
-          out = [];
-          segments.push(out);
-        }
+        if (segments) segments.push((out = []));
       } else if (!isVoidHost(el)) collectTextNodesInSubtree(el, out);
     }
   }
@@ -93,7 +88,7 @@ export function collectTextNodesInSubtree(
 
 const stringHost = (el: Element) =>
   el.querySelector<HTMLElement>(
-    '[data-editor-string="true"], [data-editor-zero-width]'
+    '[data-editor-string="true"],[data-editor-zero-width]'
   );
 
 export function resolveTextHostPoint(
@@ -107,52 +102,44 @@ export function resolveTextHostPoint(
   if (node.nodeType !== 1) return null;
   const el = node as HTMLElement;
   if (isEditorElementHost(el) || isVoidHost(el)) return null;
+  const brOr = (x: HTMLElement): readonly [Node, number] => [
+    (allowInlineVoidEscape && x.querySelector('br')) || x,
+    0,
+  ];
   const span =
     isZeroWidth(el) || getAttr(el, 'data-editor-string') === 'true'
       ? el
       : isTextHost(el)
         ? stringHost(el)
         : null;
-  if (!span) {
-    return isTextHost(el)
-      ? [(allowInlineVoidEscape ? el.querySelector('br') : null) ?? el, 0]
-      : null;
-  }
+  if (!span) return isTextHost(el) ? brOr(el) : null;
   const first = span.firstChild;
-  if (isTextDOM(first)) {
-    if (first.length && isZeroWidth(span)) {
-      if (
-        allowInlineVoidEscape &&
-        finalContainer &&
-        hasAttr(finalContainer, ATTR_WIDGET_CONTENT)
-      ) {
-        const vh = finalContainer.closest<HTMLElement>(
-          '[data-editor-void="true"]'
-        );
-        if (
-          vh &&
-          (hasAttr(vh, 'data-editor-inline') ||
-            finalContainer.tagName === 'SPAN') &&
-          vh.parentNode
-        ) {
-          const next = vh.nextSibling;
-          if (isTextDOM(next)) return [next, 0];
-          const s =
-            next?.nodeType === 1 && isTextHost(next as Element)
-              ? stringHost(next as Element)
-              : null;
-          if (s && isTextDOM(s.firstChild)) {
-            return [s.firstChild, isZeroWidth(s) ? 1 : 0];
-          }
-          const idx = childIndex(vh.parentNode, vh);
-          if (idx >= 0) return [vh.parentNode, idx + 1];
-        }
-      }
-      return [first, 1];
-    }
+  if (!isTextDOM(first)) return brOr(span);
+  if (!first.length || !isZeroWidth(span)) {
     return [first, clampOffset(offset, first.length)];
   }
-  return [(allowInlineVoidEscape ? span.querySelector('br') : null) ?? span, 0];
+  const vh =
+    allowInlineVoidEscape &&
+    finalContainer &&
+    hasAttr(finalContainer, ATTR_WIDGET_CONTENT)
+      ? finalContainer.closest<HTMLElement>('[data-editor-void="true"]')
+      : null;
+  if (
+    vh?.parentNode &&
+    (hasAttr(vh, 'data-editor-inline') || finalContainer?.tagName === 'SPAN')
+  ) {
+    const next = vh.nextSibling;
+    if (isTextDOM(next)) return [next, 0];
+    const s =
+      next?.nodeType === 1 && isTextHost(next as Element)
+        ? stringHost(next as Element)
+        : null;
+    if (s && isTextDOM(s.firstChild)) {
+      return [s.firstChild, isZeroWidth(s) ? 1 : 0];
+    }
+    return [vh.parentNode, childIndex(vh.parentNode, vh) + 1];
+  }
+  return [first, 1];
 }
 
 export function resolveContainerPoint(
@@ -160,17 +147,15 @@ export function resolveContainerPoint(
   offset: number
 ): readonly [Node, number] {
   const hit = resolveTextHostPoint(
-    finalContainer.querySelector<HTMLElement>(
-      ':scope > [data-editor-node="text"]'
-    ),
+    finalContainer.querySelector<HTMLElement>(`:scope > [${ATTR_NODE}="text"]`),
     offset,
     true,
     finalContainer
   );
   if (hit) return hit;
-  const texts: Text[] = [];
-  collectTextNodesInSubtree(finalContainer, texts);
-  const text = texts.at(offset === 0 ? 0 : -1);
+  const text = collectTextNodesInSubtree(finalContainer, []).at(
+    offset ? -1 : 0
+  );
   if (text) {
     return [
       text,
@@ -180,15 +165,12 @@ export function resolveContainerPoint(
     ];
   }
   const br = finalContainer.querySelector('br');
-  if (
-    br &&
+  return br &&
     !br.closest(
-      '[data-editor-root], [data-foreign-surface], [data-editor-void="true"]'
+      `[data-editor-root],[${ATTR_FOREIGN}],[data-editor-void="true"]`
     )
-  ) {
-    return [br, 0];
-  }
-  return [finalContainer, offset === 0 ? 0 : finalContainer.childNodes.length];
+    ? [br, 0]
+    : [finalContainer, offset ? finalContainer.childNodes.length : 0];
 }
 
 export const isNode = (t: EventTarget | null | undefined): t is Node =>
@@ -206,11 +188,9 @@ export const withClass = (cls: string, className?: string) =>
     : className.split(/\s+/).includes(cls)
       ? className
       : `${cls} ${className}`;
-
 export const withEditorClass = (className?: string) =>
   withClass('editor-editor', className);
 
-/** Ownership layer for runtime-applied inline styles preserved across DOM reconciliation. */
 export type RuntimeStyleLayer = 'chrome' | 'pagination' | 'virtual';
 
 const VIRT_PROPS =
@@ -224,15 +204,14 @@ const RUNTIME_STYLES =
 const topStyle = (s: Array<string | undefined> | undefined) =>
   s?.[2] ?? s?.[1] ?? s?.[0];
 
-/** Registers and applies runtime-owned inline CSS properties so DOM reconciliation preserves them. */
 export function setRuntimeStyle(
   el: HTMLElement,
   layer: RuntimeStyleLayer,
   props: Readonly<Record<string, string | null | undefined>>
 ): void {
   const li = layer === 'virtual' ? 2 : layer === 'pagination' ? 1 : 0;
-  const { style } = el;
   let m = RUNTIME_STYLES.get(el);
+  const st = el.style;
   for (const [p, raw] of Object.entries(props)) {
     let s = m?.[p];
     if (raw) {
@@ -247,35 +226,62 @@ export function setRuntimeStyle(
       s[li] = raw;
     } else if (s) s[li] = undefined;
     const eff = topStyle(s);
-    if (eff) style.setProperty(p, eff);
+    if (eff) st.setProperty(p, eff);
     else {
-      style.removeProperty(p);
+      st.removeProperty(p);
       if (m) delete m[p];
     }
   }
 }
 
-/** Copies active runtime-owned styles from `el` onto `next` before attribute diffing. */
+const collectRuntimeStyles = (
+  el: HTMLElement,
+  virtual: boolean,
+  onEntry: (p: string, v: string, force: boolean) => void
+) => {
+  const m = RUNTIME_STYLES.get(el);
+  const st = el.style;
+  for (let i = 0; i < (virtual ? 9 : 2); i += 1) {
+    const p = VIRT_PROPS[i];
+    const v = !m?.[p] && st.getPropertyValue(p);
+    if (v) onEntry(p, v, virtual);
+  }
+  if (m) {
+    for (const [p, s] of Object.entries(m)) {
+      const v = topStyle(s);
+      if (v) onEntry(p, v, virtual || Boolean(s[2]));
+    }
+  }
+};
+
+export function withRuntimeStyles(
+  el: HTMLElement,
+  fn: (virtual: boolean) => void
+): void {
+  const virtual = hasAttr(el, 'data-virtual-slot');
+  const st = el.style;
+  let out: Array<readonly [string, string, boolean]> | undefined;
+  if (RUNTIME_STYLES.has(el) || virtual || st.length) {
+    out = [];
+    collectRuntimeStyles(el, virtual, (p, v, force) =>
+      out?.push([p, v, force])
+    );
+  }
+  fn(virtual);
+  if (out) {
+    for (const [p, v, force] of out) {
+      if (force || !st.getPropertyValue(p)) st.setProperty(p, v);
+    }
+  }
+}
+
 export function preserveRuntimeStyles(
   el: HTMLElement,
   next: HTMLElement,
   virtual: boolean
 ): void {
-  const m = RUNTIME_STYLES.get(el);
   const ns = next.style;
-  const copy = (p: string, v: string | undefined, force: boolean) => {
-    if (v && (force || !ns.getPropertyValue(p))) ns.setProperty(p, v);
-  };
-  for (let i = 0; i < (virtual ? 9 : 2); i += 1) {
-    const p = VIRT_PROPS[i];
-    const s = m?.[p];
-    copy(
-      p,
-      s ? topStyle(s) : el.style.getPropertyValue(p),
-      virtual || Boolean(s?.[2])
-    );
-  }
-  if (m) {
-    for (const [p, s] of Object.entries(m)) copy(p, topStyle(s), Boolean(s[2]));
-  }
+  collectRuntimeStyles(el, virtual, (p, v, force) => {
+    if (force || !ns.getPropertyValue(p)) ns.setProperty(p, v);
+  });
 }

@@ -6,15 +6,14 @@ import { isInsideNestedEditorRoot } from './input-helpers';
 import { historyKey } from './input/android';
 import { inputFeatures } from './input/features';
 import {
+  type Binding,
   compileIntents,
   type Intent,
-  type Binding,
   type IntentBinding,
 } from './intents';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
 
-/** A native event handler, passive observer, or override for a shared intent. */
 export type InputStage<T extends Binding['intent'] = Intent> =
   | { readonly event: string; readonly handle: Intent }
   | { readonly event: string; readonly observe: EventListener }
@@ -32,123 +31,97 @@ export function bindEditorStages(
   let stages = initial;
   let native = listeners();
   let release: (() => void) | undefined;
+  const doc = editable.ownerDocument;
   const bind = () => {
     release?.();
-    release = bindStages(
-      native,
-      [...stages, ...inputFeatures(editor).stages],
-      editable,
-      surfaces
-    );
+    const all = [...stages, ...inputFeatures(editor).stages];
+    const tables = new Map<
+      EventTarget,
+      Map<string, readonly [EventListener[], Intent[], EventListener[]]>
+    >();
+    const bucket = (target: EventTarget, event: string, cap = false) =>
+      getOrInit(
+        getOrInit(tables, target, () => new Map()),
+        cap ? `+${event}` : event,
+        () => [[], [], []] as const
+      );
+    for (const [t, ev, fn, cap] of native) bucket(t, ev, cap)[0].push(fn);
+    const resolve = compileIntents(all.filter((s) => 'intent' in s));
+    for (const s of all) {
+      if ('intent' in s) continue;
+      const g = bucket(editable, s.event);
+      if ('handle' in s) g[1].push(resolve(s.handle));
+      else g[2].push(s.observe);
+    }
+    const remove: Array<() => void> = [];
+    for (const [target, table] of tables) {
+      for (const [k, [defaults, handlers, observers]] of table) {
+        const capture = k.startsWith('+');
+        const event = capture ? k.slice(1) : k;
+        const keydown = event === 'keydown';
+        const input = keydown || event.startsWith('composition');
+        const run = (ev: Event) => {
+          if (target === editable && ev.target !== editable) {
+            if (isInsideNestedEditorRoot(editable, ev.target)) return;
+            if (input) {
+              const el = elOf(ev.target);
+              const foreign = surfaces.contains(ev.target);
+              const src = el === doc.activeElement ? getActiveElement(doc) : el;
+              if (
+                (foreign && foreign.kind !== 'foreign-widget') ||
+                src?.closest('input,textarea,select') ||
+                ((foreign ||
+                  src?.closest('button') ||
+                  (keydown &&
+                    el &&
+                    isInsideNonEditableDescendant(editable, el))) &&
+                  (!keydown ||
+                    historyKey(ev as KeyboardEvent) === undefined ||
+                    (src as HTMLElement | null)?.isContentEditable))
+              ) {
+                return;
+              }
+            }
+          }
+          for (const fn of observers) fn(ev);
+          for (const fn of handlers) {
+            if (fn(ev)) {
+              // native-override: a stage handled the intent, so the browser must not repeat it.
+              if (ev.cancelable) ev.preventDefault();
+              return;
+            }
+          }
+          for (const fn of defaults) fn(ev);
+        };
+        target.addEventListener(event, run, {
+          capture,
+          passive: !handlers.length && !defaults.length,
+        });
+        remove.push(() => target.removeEventListener(event, run, capture));
+      }
+    }
+    release = () => remove.forEach((fn) => fn());
   };
   bind();
-  const unsubscribe = editor.subscribe((commit) => {
-    if (commit.kitChanged) {
+  const unsub = editor.subscribe((c) => {
+    if (c.kitChanged) {
       native = listeners();
       bind();
     }
   });
   return {
-    update(next: readonly InputStage[] = []) {
-      if (
-        stages.length === next.length &&
-        stages.every((s, i) => s === next[i])
-      ) {
-        return;
-      }
-      stages = next;
-      bind();
-    },
     destroy() {
-      unsubscribe();
+      unsub();
       release?.();
     },
-  };
-}
-
-/** Group by native target, phase and type. Observers alone cannot cancel a browser action. */
-function bindStages(
-  listeners: readonly Listener[],
-  stages: readonly InputStage[],
-  editable: HTMLElement,
-  surfaces: ForeignSurfaceRegistry
-) {
-  type Group = {
-    capture: boolean;
-    event: string;
-    handlers: Intent[];
-    observers: EventListener[];
-    defaults: EventListener[];
-  };
-  const tables = new Map<EventTarget, Map<string, Group>>();
-  function bucket(target: EventTarget, event: string, capture = false) {
-    const table = getOrInit(tables, target, () => new Map());
-    return getOrInit(table, capture ? `+${event}` : event, () => ({
-      capture,
-      event,
-      handlers: [],
-      observers: [],
-      defaults: [],
-    }));
-  }
-  for (const [target, event, fn, capture] of listeners) {
-    bucket(target, event, capture).defaults.push(fn);
-  }
-  const resolve = compileIntents(stages.filter((stage) => 'intent' in stage));
-  for (const stage of stages) {
-    if ('intent' in stage) continue;
-    const entry = bucket(editable, stage.event);
-    if ('handle' in stage) entry.handlers.push(resolve(stage.handle));
-    else entry.observers.push(stage.observe);
-  }
-  const remove: Array<() => void> = [];
-  for (const [target, table] of tables) {
-    for (const group of table.values()) {
-      const { event, capture, handlers, observers, defaults } = group;
-      const passive = !handlers.length && !defaults.length;
-      const keydown = event === 'keydown';
-      const input = keydown || event.startsWith('composition');
-      const run = (ev: Event) => {
-        if (target === editable && ev.target !== editable) {
-          if (isInsideNestedEditorRoot(editable, ev.target)) return;
-          if (input) {
-            const el = elOf(ev.target);
-            const foreign = surfaces.contains(ev.target);
-            const doc = editable.ownerDocument;
-            // A closed shadow tree retargets key events and activeElement to its host.
-            const source =
-              el === doc.activeElement ? getActiveElement(doc) : el;
-            if (
-              (foreign && foreign.kind !== 'foreign-widget') ||
-              source?.closest('input,textarea,select') ||
-              ((foreign ||
-                source?.closest('button') ||
-                (keydown &&
-                  el &&
-                  isInsideNonEditableDescendant(editable, el))) &&
-                (!keydown ||
-                  historyKey(ev as KeyboardEvent) === undefined ||
-                  (source as HTMLElement | null)?.isContentEditable))
-            ) {
-              return;
-            }
-          }
-        }
-        for (const observe of observers) observe(ev);
-        for (const handle of handlers) {
-          if (handle(ev)) {
-            // native-override: a stage handled the intent, so the browser must not repeat it.
-            if (ev.cancelable) ev.preventDefault();
-            return;
-          }
-        }
-        for (const fn of defaults) fn(ev);
-      };
-      target.addEventListener(event, run, { capture, passive });
-      remove.push(() => target.removeEventListener(event, run, capture));
-    }
-  }
-  return () => {
-    for (const dispose of remove) dispose();
+    update(next: readonly InputStage[] = []) {
+      if (
+        stages.length !== next.length ||
+        stages.some((s, i) => s !== next[i])
+      ) {
+        stages = next;
+        bind();
+      }
+    },
   };
 }

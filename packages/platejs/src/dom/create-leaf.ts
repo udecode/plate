@@ -18,10 +18,44 @@ import {
   VOID_TAGS,
 } from '../core/render-spec';
 import { isPlainTextLeaf, LEAF_MARK_TAGS } from '../html/html-scan';
-import { ATTR_NODE, ATTR_NODE_KEY } from './dom-tree';
+import { ATTR_NODE, ATTR_NODE_KEY, hasAttr } from './dom-tree';
 import type { DOMSpec } from './types';
 
 export { isPlainTextLeaf, LEAF_MARK_TAGS as nativeMarks };
+
+export const KIT_INJECT_PATH = 1;
+export const KIT_INJECT_SIBLINGS = 2;
+
+const KIT_FLAGS =
+  /*#__PURE__*/
+  new WeakMap<CompiledPlugins, number>();
+
+export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
+  if (!plugins) return 0;
+  let f = KIT_FLAGS.get(plugins);
+  if (f !== undefined) return f;
+  f = 0;
+  for (const { inject } of plugins.getFacet(injectFacet)) {
+    const cfg = isObj(inject.nodeProps)
+      ? (inject.nodeProps as {
+          readonly dependsOnPath?: boolean;
+          readonly dependsOnSiblings?: boolean;
+          readonly nodeKey?: string;
+        })
+      : undefined;
+    const dp =
+      (inject as { readonly dependsOnPath?: boolean }).dependsOnPath ||
+      cfg?.dependsOnPath;
+    const ds = cfg?.dependsOnSiblings;
+    if (dp) f |= 1;
+    if (ds) f |= 2;
+    if (!inject.isElement && !inject.isBlock) {
+      f |= dp || ds ? 8 : isStr(cfg?.nodeKey) ? 0 : 4;
+    }
+  }
+  KIT_FLAGS.set(plugins, f);
+  return f;
+}
 
 export const resolveSchemaFrom = (
   schema: CompiledSchema | undefined,
@@ -32,38 +66,67 @@ export const resolveSchemaFrom = (
     ? (editor as unknown as Editor).state.schema
     : undefined);
 
-export const canRenderPlainText = (spec?: DOMSpec, plugins?: CompiledPlugins) =>
-  !spec?.leaf &&
-  !spec?.decorateTextLeaf &&
-  !plugins?.getFacet(domLeafSpecFacet).length &&
-  !plugins?.getFacet(injectFacet).length;
+export function canRenderPlainText(
+  spec?: DOMSpec,
+  plugins?: CompiledPlugins,
+  schema?: CompiledSchema,
+  editor?: unknown,
+  readOnly = false
+): boolean {
+  if (
+    spec?.leaf ||
+    (spec?.decorateTextLeaf &&
+      (
+        spec.decorateTextLeaf as { readonly isActive?: () => boolean }
+      ).isActive?.() !== false) ||
+    plugins?.getFacet(domLeafSpecFacet).length
+  ) {
+    return false;
+  }
+  if (!plugins) return true;
+  const f = kitInjectFlags(plugins);
+  if (f & 8) return false;
+  if (!(f & 4)) return true;
+  const s = resolveSchemaFrom(schema, editor);
+  if (!s) return false;
+  const mod = injectProps(
+    {},
+    { text: 'a' },
+    [0, 0],
+    plugins,
+    s,
+    editor,
+    readOnly
+  ).modified;
+  KIT_FLAGS.set(plugins, (f & ~4) | (mod ? 8 : 0));
+  return !mod;
+}
 
 type Attrs = Record<string, string | undefined>;
 
 export function applyAttrs(
   el: HTMLElement,
   spec: DOMLeafSpecHint,
-  protectedAttrs?: Attrs
+  protectedAttrs?: Attrs,
+  set: (k: string, v: string) => void = (k, v) => el.setAttribute(k, v)
 ) {
   if (!spec.attrs && !spec.style && !spec.className && !protectedAttrs) return;
-  const resolved = resolveSanitizedAttrs(
+  const { attrs, className, style } = resolveSanitizedAttrs(
     spec.attrs,
     spec.className,
     spec.style,
     protectedAttrs
   );
-  if (resolved.className) el.className = resolved.className;
-  if (resolved.style) el.setAttribute('style', resolved.style);
-  for (const { name, value } of resolved.attrs.values()) {
-    el.setAttribute(name, value);
-  }
+  if (className) set('class', className);
+  if (style) set('style', style);
+  for (const { name, value } of attrs.values()) set(name, value);
 }
 
-function textHostElement(el: HTMLElement, key?: NodeKey) {
+const textHostEl = (el: HTMLElement, key?: NodeKey) => {
   el.setAttribute(ATTR_NODE, 'text');
   if (key != null) el.setAttribute(ATTR_NODE_KEY, String(key));
   return el;
-}
+};
 
 export function createEmptyZeroWidthSpan(doc: Document, emptyBlock: boolean) {
   const zw = doc.createElement('span');
@@ -73,8 +136,15 @@ export function createEmptyZeroWidthSpan(doc: Document, emptyBlock: boolean) {
   return zw;
 }
 
-const AUTHORED_ATTR_RE = /^data-editor-authored-/i;
-const COMMENT_ATTR_RE = /^data-comment(?:-ids?|-active)?$/i;
+const AUTHORED_RE = /^data-editor-authored-/i;
+const COMMENT_RE = /^data-comment(?:-ids?|-active)?$/i;
+const SEMANTIC_RE = /^data-(comment|authored|suggestion)(?:-|$)/i;
+const hasDef = (...os: Array<Record<string, unknown> | undefined>) => {
+  for (const o of os) {
+    for (const k in o) if (o[k] !== undefined) return true;
+  }
+  return false;
+};
 
 export function createLeafDomNode(
   doc: Document,
@@ -90,40 +160,42 @@ export function createLeafDomNode(
   readOnly = false,
   schema?: CompiledSchema
 ): HTMLElement {
+  const mk = (t: string) => doc.createElement(t);
   const nodeKey = resolveKey?.(leaf);
-  const host = textHostElement(doc.createElement('span'), nodeKey);
+  const host = textHostEl(mk('span'), nodeKey);
   const { text } = leaf;
   const extra = trailing && text.endsWith('\n');
   const spans = domSpec?.decorateTextLeaf?.(leaf, path);
-  const renderDecorated = domSpec?.renderDecoratedLeaf;
-  const decorated = Boolean(spans?.length && renderDecorated);
+  const renderDeco = domSpec?.renderDecoratedLeaf;
+  const decorated = Boolean(spans?.length && renderDeco);
   const ids = new Set<string>();
-  const isString = text.length > 0 && !decorated;
-  const setString = (el: HTMLElement) => {
+  const isString = Boolean(text) && !decorated;
+  const setStr = (el: HTMLElement, zero?: boolean) => {
     el.setAttribute('data-editor-string', 'true');
-    if (extra) el.setAttribute('data-editor-length', String(text.length));
+    if (zero || extra) {
+      el.setAttribute('data-editor-length', zero ? '0' : String(text.length));
+    }
   };
   let inner: Node;
-  if (decorated && renderDecorated && spans) {
-    inner = renderDecorated(doc, text, spans, ids, soleChild && !inline);
+  if (decorated && renderDeco && spans) {
+    inner = renderDeco(doc, text, spans, ids, soleChild && !inline);
     if (extra) {
-      const trail = doc.createElement('span');
-      trail.setAttribute('data-editor-string', 'true');
-      trail.setAttribute('data-editor-length', '0');
+      const trail = mk('span');
+      setStr(trail, true);
       trail.textContent = '\n';
       inner.appendChild(trail);
     }
-  } else if (!text) {
-    inner = createEmptyZeroWidthSpan(doc, soleChild && !inline);
   } else {
-    inner = doc.createTextNode(extra ? `${text}\n` : text);
+    inner = text
+      ? doc.createTextNode(extra ? `${text}\n` : text)
+      : createEmptyZeroWidthSpan(doc, soleChild && !inline);
   }
   const override = domSpec?.leaf;
   const specs = plugins?.getFacet(domLeafSpecFacet) ?? [];
   const hasInjects = Boolean(plugins?.getFacet(injectFacet).length);
   const custom = Boolean(override || specs.length);
   if (!custom && !hasInjects && isPlainTextLeaf(leaf)) {
-    if (isString) setString(host);
+    if (isString) setStr(host);
     host.append(inner);
     return host;
   }
@@ -133,16 +205,13 @@ export function createLeafDomNode(
   const style: Record<string, string | number | undefined> = {};
   const classes: string[] = [];
   if (isStr(leaf.color)) style.color = leaf.color;
-  if (isStr(leaf.backgroundColor)) {
-    style.backgroundColor = leaf.backgroundColor;
-  }
+  if (isStr(leaf.backgroundColor)) style.backgroundColor = leaf.backgroundColor;
   const tags: HTMLElement[] = [];
   let textHost: DOMLeafSpecHint | undefined;
   let placement: string | undefined;
-  const fns = override
+  for (const fn of override
     ? [override, ...specs.filter((f) => f !== override)]
-    : specs;
-  for (const fn of fns) {
+    : specs) {
     const spec = (
       fn as (...a: unknown[]) => DOMLeafSpecHint & {
         placement?: string;
@@ -154,7 +223,7 @@ export function createLeafDomNode(
     if (spec.placement === 'custom-leaf' || spec.placement === 'custom-text') {
       placement ??= spec.placement;
     }
-    if (spec.textKey && !host.hasAttribute(ATTR_NODE_KEY)) {
+    if (spec.textKey && !hasAttr(host, ATTR_NODE_KEY)) {
       host.setAttribute(ATTR_NODE_KEY, String(spec.textKey));
     }
     const prev = tags.length;
@@ -162,13 +231,14 @@ export function createLeafDomNode(
       const tag = sanitizeTag(isStr(t) ? t : t.tag, 'span');
       if (VOID_TAGS.has(tag)) continue;
       const existing = tags.find((v, i) => i < prev && v.localName === tag);
-      const el = existing ?? doc.createElement(tag);
-      if (typeof t !== 'string' && !el.attributes.length) applyAttrs(el, t);
+      const el = existing ?? mk(tag);
+      if (!isStr(t) && !el.attributes.length) applyAttrs(el, t);
       if (!existing) tags.push(el);
     }
     for (const [k, v] of Object.entries(spec.attrs ?? {})) {
-      if (v === undefined || (ids.size && COMMENT_ATTR_RE.test(k))) continue;
-      (AUTHORED_ATTR_RE.test(k) ? authored : attrs)[k] = v;
+      if (v !== undefined && !(ids.size && COMMENT_RE.test(k))) {
+        (AUTHORED_RE.test(k) ? authored : attrs)[k] = v;
+      }
     }
     if (spec.className) classes.push(spec.className);
     Object.assign(style, spec.style);
@@ -185,19 +255,12 @@ export function createLeafDomNode(
       editor,
       readOnly,
       (key, value) => {
-        if (isFunction(value)) {
-          placement ??= 'custom-leaf';
-          return true;
-        }
+        if (isFunction(value)) return ((placement ??= 'custom-leaf'), true);
         let v = String(value);
-        if (AUTHORED_ATTR_RE.test(key)) {
-          authored[key] = v;
-          return true;
-        }
-        if (!/^data-(comment|authored|suggestion)(-|$)/i.test(key)) {
-          return false;
-        }
-        if (ids.size && /^data-comment(-|$)/i.test(key)) {
+        if (AUTHORED_RE.test(key)) return ((authored[key] = v), true);
+        const m = SEMANTIC_RE.exec(key);
+        if (!m) return false;
+        if (ids.size && m[1].toLowerCase() === 'comment') {
           if (!/^data-comment-ids?$/i.test(key)) return true;
           v = v
             .split(/\s+/)
@@ -220,7 +283,7 @@ export function createLeafDomNode(
       leaf[mark] !== false &&
       !tags.some((el) => el.localName === tag)
     ) {
-      const el = doc.createElement(tag);
+      const el = mk(tag);
       if (tag === 'code') el.className = 'editor-code';
       tags.unshift(el);
     }
@@ -238,22 +301,17 @@ export function createLeafDomNode(
     (custom || !decorated);
   if (!hostAuthored) Object.assign(semantic, authored);
   applyAttrs(host, textHost ?? {}, hostAuthored ? authored : undefined);
-  const hasValues = (o?: Record<string, unknown>) =>
-    Boolean(o && Object.values(o).some((v) => v !== undefined));
   const hasProps =
-    Boolean(mergedClass) || [attrs, style, semantic, authored].some(hasValues);
-  const hasTextHostProps =
-    Boolean(textHost?.className) ||
-    hasValues(textHost?.attrs) ||
-    hasValues(textHost?.style);
+    Boolean(mergedClass) || hasDef(attrs, style, semantic, authored);
   if (
     (isString || (decorated && custom)) &&
     !placement &&
     !hasProps &&
     !tags.length &&
-    !hasTextHostProps
+    !textHost?.className &&
+    !hasDef(textHost?.attrs, textHost?.style)
   ) {
-    if (isString) setString(host);
+    if (isString) setStr(host);
     if (custom) host.setAttribute('data-editor-leaf', 'true');
     host.append(inner);
     return host;
@@ -261,10 +319,10 @@ export function createLeafDomNode(
   if (isString) {
     const first = tags[0];
     if (first && /^(code|sub|sup|mark|kbd)$/.test(first.localName)) {
-      setString(first);
+      setStr(first);
     } else {
-      const s = doc.createElement('span');
-      setString(s);
+      const s = mk('span');
+      setStr(s);
       s.append(inner);
       inner = s;
     }
@@ -274,17 +332,17 @@ export function createLeafDomNode(
     inner = tag;
   }
   if (hasProps || (custom && isString) || decorated) {
-    const leafSpan = doc.createElement('span');
+    const leafSpan = mk('span');
     applyAttrs(
       leafSpan,
       { attrs, className: mergedClass, style },
       { ...semantic, 'data-editor-leaf': 'true' }
     );
     leafSpan.append(inner);
-    if (decorated && !managed) return textHostElement(leafSpan, nodeKey);
+    if (decorated && !managed) return textHostEl(leafSpan, nodeKey);
     inner = leafSpan;
   } else if (!managed && tags.length) {
-    return textHostElement(inner as HTMLElement, nodeKey);
+    return textHostEl(inner as HTMLElement, nodeKey);
   }
   host.append(inner);
   return host;

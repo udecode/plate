@@ -1,23 +1,14 @@
 import {
-  collectShadowRoots,
   readShadowAwareSelectionPoints,
   type ShadowAwareSelectionPoints,
 } from './foreign-surface';
 import {
   getSelectionForEditable,
+  sameDOMSelectionPoints,
   writeEditableDOMSelection,
 } from './selection-writes';
 import type { ForeignSurfaceRegistry } from './types';
 
-/** Cached DOM selection endpoints mirrored by DOMObserver. */
-interface DOMSelectionState {
-  anchorNode: Node | null;
-  anchorOffset: number;
-  focusNode: Node | null;
-  focusOffset: number;
-}
-
-/** Echo-cached DOM selection observer for an editable host. */
 export interface DOMObserver {
   readonly connect: (host: HTMLElement) => void;
   readonly disconnect: () => void;
@@ -66,84 +57,63 @@ export function observePrintMedia(
   return () => bind(false);
 }
 
-/** Creates an echo-cached selection observer for an editable host. */
 export function createDOMObserver(): DOMObserver {
   let host: HTMLElement | null = null;
   let focusMarkedAt = 0;
-  const sel: DOMSelectionState = {
-    anchorNode: null,
-    anchorOffset: 0,
-    focusNode: null,
-    focusOffset: 0,
-  };
+  let prev: ShadowAwareSelectionPoints | null = null;
   const sample = (): ShadowAwareSelectionPoints | null =>
     host
       ? readShadowAwareSelectionPoints(
           host,
           getSelectionForEditable(host),
-          collectShadowRoots(host),
-          sel.anchorNode ? [sel.anchorNode, sel.anchorOffset] : null
+          undefined,
+          prev?.anchor ?? null
         )
       : null;
-  const same = (b: ShadowAwareSelectionPoints) =>
-    sel.anchorNode === b.anchor[0] &&
-    sel.anchorOffset === b.anchor[1] &&
-    sel.focusNode === b.focus[0] &&
-    sel.focusOffset === b.focus[1];
-  const setSel = (a: readonly [Node, number], f: readonly [Node, number]) => {
-    sel.anchorNode = a[0];
-    sel.anchorOffset = a[1];
-    sel.focusNode = f[0];
-    sel.focusOffset = f[1];
-  };
-  const obs: DOMObserver = {
+  return {
     connect(targetHost) {
       host = targetHost;
     },
     disconnect() {
       host = null;
     },
-    isSpuriousFocusReset: (next) =>
-      Boolean(
-        host &&
-        next &&
-        sel.anchorNode &&
-        Date.now() - focusMarkedAt <= 200 &&
-        next.anchor[0] === next.focus[0] &&
-        !next.anchor[1] &&
+    isSpuriousFocusReset(next) {
+      if (!host || !next || !prev || Date.now() - focusMarkedAt > 200) {
+        return false;
+      }
+      const [an, ao] = next.anchor;
+      return (
+        an === next.focus[0] &&
+        !ao &&
         !next.focus[1] &&
-        (next.anchor[0] === host || next.anchor[0] === host.firstChild) &&
-        !same(next)
-      ),
+        (an === host || an === host.firstChild) &&
+        !sameDOMSelectionPoints(prev, next)
+      );
+    },
     noteFocus() {
       focusMarkedAt = Date.now();
     },
     readSelection(live = sample()) {
-      if (!live || same(live)) return false;
-      setSel(live.anchor, live.focus);
+      if (!live || (prev && sameDOMSelectionPoints(prev, live))) return false;
+      prev = live;
       return true;
     },
     sample,
     writeSelection(aN, aO, fN, fO, options) {
       if (!host) return false;
-      const target = host;
-      const win = target.ownerDocument.defaultView;
-      const prevTop = target.scrollTop;
+      const win = host.ownerDocument.defaultView;
+      const { scrollTop } = host;
       const prevY = win?.scrollY;
-      const wrote = writeEditableDOMSelection(target, aN, aO, fN, fO, {
+      const wrote = writeEditableDOMSelection(host, aN, aO, fN, fO, {
         ...options,
         resetRanges: options?.force,
       });
-      if (target.scrollTop !== prevTop) target.scrollTop = prevTop;
+      if (host.scrollTop !== scrollTop) host.scrollTop = scrollTop;
       if (prevY !== undefined && win && win.scrollY !== prevY) {
         win.scrollTo?.({ behavior: 'instant' as ScrollBehavior, top: prevY });
       }
-      if (wrote) {
-        const live = sample();
-        setSel(live?.anchor ?? [aN, aO], live?.focus ?? [fN, fO]);
-      }
+      if (wrote) prev = sample() ?? { anchor: [aN, aO], focus: [fN, fO] };
       return wrote;
     },
   };
-  return obs;
 }

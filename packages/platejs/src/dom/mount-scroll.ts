@@ -23,15 +23,13 @@ export type MountScrollIntoViewOptions =
     };
 
 const hasOverflow = (el: HTMLElement | null | undefined): el is HTMLElement =>
-  !!el && el.scrollHeight > el.clientHeight + 1;
+  Boolean(el && el.scrollHeight > el.clientHeight + 1);
 
-export const SCROLL_Y = /^(auto|scroll|overlay)$/;
-
+export const SCROLL_Y = /^(?:auto|scroll|overlay)$/;
 export const hasScrollY = (el: HTMLElement) =>
   SCROLL_Y.test(
     el.ownerDocument.defaultView?.getComputedStyle?.(el).overflowY ?? ''
   );
-
 export const scrollable = (el: HTMLElement) =>
   hasOverflow(el) && hasScrollY(el);
 
@@ -67,13 +65,9 @@ export function scrollTargetIntoView(
   options: Exclude<MountScrollIntoViewOptions, false | undefined>,
   explicitRect?: DOMRect
 ) {
-  const {
-    behavior = 'auto',
-    block = 'nearest',
-    inline,
-    scrollMargin,
-    scrollMode,
-  } = options === true ? { block: 'start' as const } : options;
+  const o = options === true ? { block: 'start' as const } : options;
+  const behavior = o.behavior ?? 'auto';
+  let mode = o.block ?? 'nearest';
   const el =
     'startContainer' in target ? target.startContainer.parentElement : target;
   if (!el) return;
@@ -81,21 +75,24 @@ export function scrollTargetIntoView(
   const win = doc.defaultView;
   const rect = explicitRect ?? target.getBoundingClientRect?.();
   if (!win || !rect?.height) {
-    el.scrollIntoView?.({ behavior, block, inline });
+    el.scrollIntoView?.({
+      behavior,
+      block: mode,
+      inline: o.inline,
+    });
     return;
   }
   const style = win.getComputedStyle?.(el);
-  const px = (k: 'top' | 'bottom', css?: string) =>
-    (typeof scrollMargin === 'number' ? scrollMargin : scrollMargin?.[k]) ??
+  const sm = o.scrollMargin;
+  const px = (k: 'bottom' | 'top', css?: string) =>
+    (typeof sm === 'number' ? sm : sm?.[k]) ??
     (Number.parseFloat(css ?? '') || 0);
   let top = rect.top - px('top', style?.scrollMarginTop);
   let bottom = rect.bottom + px('bottom', style?.scrollMarginBottom);
-  let mode = block;
-
   const step = (cur: HTMLElement, low: number, high: number) => {
     const start = Math.floor(top - low);
     const end = Math.ceil(bottom - high);
-    if (scrollMode !== 'if-needed' || start < 0 || end > 0) {
+    if (o.scrollMode !== 'if-needed' || start < 0 || end > 0) {
       const delta =
         mode === 'start'
           ? start
@@ -104,26 +101,23 @@ export function scrollTargetIntoView(
             : mode === 'center'
               ? (start + end) / 2
               : Math.min(start, 0) || Math.max(end, 0);
-      const prev = cur.scrollTop;
-      const applied =
-        Math.min(
-          cur.scrollHeight - cur.clientHeight,
-          Math.max(0, prev + delta)
-        ) - prev;
-      if (applied) {
-        cur.scroll({ behavior, left: cur.scrollLeft, top: prev + applied });
-        top -= applied;
-        bottom -= applied;
+      const next = Math.min(
+        cur.scrollHeight - cur.clientHeight,
+        Math.max(0, cur.scrollTop + delta)
+      );
+      const moved = next - cur.scrollTop;
+      if (moved) {
+        cur.scroll({ behavior, top: next });
+        top -= moved;
+        bottom -= moved;
       }
     }
     mode = 'nearest';
   };
-
   walkScrollables(explicitRect ? el : el.parentElement, (cur) => {
-    const boxTop = cur.getBoundingClientRect().top;
-    step(cur, boxTop, boxTop + cur.clientHeight);
+    const y = cur.getBoundingClientRect().top;
+    step(cur, y, y + cur.clientHeight);
   });
-
   const root = doc.scrollingElement as HTMLElement | null;
   if (hasOverflow(root)) step(root, 0, win.innerHeight);
 }
@@ -140,13 +134,13 @@ export const ensureSelectionVisible = (
     if (height) {
       scrollContainer.scrollTop += caretDelta(rect, top, height, marginPx);
     }
-    return;
+  } else {
+    scrollTargetIntoView(
+      editable,
+      { scrollMargin: marginPx, scrollMode: 'if-needed' },
+      rect
+    );
   }
-  scrollTargetIntoView(
-    editable,
-    { scrollMargin: marginPx, scrollMode: 'if-needed' },
-    rect
-  );
 };
 
 export const scrollCaretIntoVisualViewportHelper = (
@@ -156,16 +150,14 @@ export const scrollCaretIntoVisualViewportHelper = (
 ): void => {
   const win = editable.ownerDocument.defaultView;
   const rect = win && getCaretViewportRect(editable);
-  if (!rect) return;
-  const vv = win.visualViewport;
-  const height = vv?.height ?? win.innerHeight;
-  if (height <= 0) return;
+  const vv = win?.visualViewport;
+  const height = vv?.height ?? win?.innerHeight ?? 0;
+  if (!rect || height <= 0) return;
   let rem = caretDelta(rect, vv?.offsetTop ?? 0, height, marginPx);
   const apply = (el: HTMLElement) => {
     const prev = el.scrollTop;
     el.scrollTop += rem;
-    rem -= el.scrollTop - prev;
-    return Math.abs(rem) < 1;
+    return Math.abs((rem -= el.scrollTop - prev)) < 1;
   };
   walkScrollables(
     scrollContainer && scrollContainer !== editable
