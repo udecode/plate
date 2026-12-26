@@ -124,11 +124,11 @@ Do not pass `value` alone to `serializePlainText`. Live calls use
 `serializePlainText(document, { plugins }).data`. Passing `plugins` or `schema`
 with a live `editor` throws a `TypeError`.
 
-Feature plugins contribute structural `plainText` mappings through
-`formats`/`defineFormats`. Plain text is one-way output; it does not become a
+Feature plugins contribute structural plain-text mappings through
+`plainTextRule(key, codec)` from `platejs` inside `definePlugin({ build })`. Plain text is one-way output; it does not become a
 universal parser or persistence format. Non-void elements fall back to their
 serialized children and owned content roots automatically, so declare
-`plainText` only when an element needs custom text:
+a `plainTextRule` only when an element needs custom text:
 
 ```ts
 import { definePlugin, property, schema, schemaContribution } from 'platejs';
@@ -288,10 +288,7 @@ accepts the exact reported loss.
 
 ## Define feature mappings
 
-Feature plugins declare semantic mappings through `formats` and
-`defineFormats` using the `html`, `markdown`, `plainText`, and `docx` keys,
-returning either one map or a non-empty tuple of `defineFormats(...)` maps. The
-narrow authoring callback cannot read a live editor or store.
+Feature plugins declare semantic mappings inside `definePlugin({ build })` using `htmlRule`, `markdownRule`, `plainTextRule`, and `docxRule` from `platejs` (which contribute to `formatFacet`). The narrow codec callback cannot read a live editor or store.
 
 Whole browser MIME payloads use `DataTransferFormat`, not feature mappings.
 Clipboard insertion remains destination-aware and can preserve native open

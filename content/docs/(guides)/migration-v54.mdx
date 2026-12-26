@@ -55,10 +55,10 @@ npm install platejs@beta
 | `@platejs/core`, `@platejs/slate`, `@platejs/utils` | `platejs` | `createEditor`, `definePlugin`, `createView`, `setPlugins`, `SingleBlockPlugin`, `TrailingBlockPlugin`, `PLUGINS`, flat queries and verbs |
 | `@platejs/core/react`, `@platejs/utils/react` | `platejs/react` | `useCreateEditor`, `createEditor`, `EditorRoot`, `Plate`, `PlateView`, `EditorElement`, `EditorLeaf`, `EditorText`, `nodeView`, `markView`, `overlay`, `useEditor`, `useEditorSelector`, `usePluginStore`, `useViewStore`, standard plugins |
 | `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `renderStaticHtml`, `serializeToHtml`; HTML codec `serializeHtml` moved to `platejs/html` |
-| `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list` | `platejs` / `platejs/react` | Standard plugins (`ParagraphPlugin`, `HeadingPlugin`, `BlockquotePlugin`, `CodeBlockPlugin`, `LinkPlugin`, `ListPlugin`, `IndentPlugin`, `ScriptPlugin`, marks, styles) ship directly on root and `/react` |
+| `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list`, `@platejs/list-classic` | `platejs` / `platejs/react` | Standard plugins (`ParagraphPlugin`, `HeadingPlugin`, `BlockquotePlugin`, `CodeBlockPlugin`, `LinkPlugin`, `ListPlugin`, `IndentPlugin`, `ScriptPlugin`, marks, styles) ship directly on root and `/react`. Classic nested `ul`/`ol`/`li`/`lic` lists flatten onto `ListPlugin` + `IndentPlugin` |
 | `@platejs/ai`, `@platejs/ai/react` | `platejs/ai`, `platejs/ai/react` | `createEditorAgent`, `createAIDraftSession`; React: `AIPlugin`, `CopilotPlugin`, `useEditorAgent`, `useWorkspaceAiSession` |
 | `@platejs/callout`, `@platejs/callout/react` | `platejs/callout` | `CalloutPlugin` |
-| `@platejs/combobox/react` | `platejs/react` | `useCombobox` plus copied `@plate/inline-combobox` UI |
+| `@platejs/combobox/react` | `platejs/react` | Text-over-editor `useCombobox`, `openComboboxTrigger`, `getActiveCombobox` plus copied `@plate/inline-combobox` UI |
 | `@platejs/comment`, `@platejs/comment/react` | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`, range-anchored threads, `useCommentThreadIndex` |
 | `@platejs/date`, `@platejs/date/react` | `platejs/date` | `DatePlugin` |
 | `@platejs/diff` | `platejs/diff` | `compare`, `prepareDiff`, `applyDiff`, `merge`, `diffDocumentBlocks` |
@@ -68,20 +68,22 @@ npm install platejs@beta
 | `@platejs/excalidraw`, `@platejs/excalidraw/react` | `platejs/board`, `platejs/board/react` | `BoardPlugin` (`migrateV54` converts stored `excalidraw` blocks) |
 | `@platejs/find-replace` | `platejs/find` | `FindPlugin` |
 | `@platejs/footnote`, `@platejs/footnote/react` | `platejs/footnote`, `platejs/footnote/react` | `FootnotePlugin`, `FootnoteDefinitionPlugin` |
+| `@platejs/juice` | Built-in (`platejs/html`, `platejs/docx/paste`) | CSS inlining is built into `platejs/html` and `WordPastePlugin`; delete `@platejs/juice` |
 | `@platejs/layout`, `@platejs/layout/react` | `platejs/column` | `ColumnGroupPlugin`, `ColumnItemPlugin` |
 | `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown`, `serializeMarkdown`, `markdownSerialize`, `markdownDeserialize`, `useMarkdownSpanSession` |
-| `@platejs/math`, `@platejs/math/react` | `platejs/math` | `EquationPlugin`, `InlineEquationPlugin` |
-| `@platejs/media`, `@platejs/media/react` | `platejs/media` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin` |
-| `@platejs/mention`, `@platejs/mention/react` | `platejs/mention` | `MentionPlugin` |
+| `@platejs/math`, `@platejs/math/react` | `platejs/math` | `EquationPlugin`, `InlineEquationPlugin` (property `texExpression` renamed to `latex`) |
+| `@platejs/media`, `@platejs/media/react` | `platejs/media`, `platejs/upload` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`; v53 upload placeholders and `ImagePlugin` `uploadImage` moved to `UploadPlugin` (`uploadSubmit`, `uploadAdmit`, `uploadInsertDraft` from `platejs/upload`) |
+| `@platejs/mention`, `@platejs/mention/react` | `platejs/mention` | `MentionPlugin` (replaces `MentionInputPlugin` with text-over-editor `useCombobox`) |
 | `@platejs/resizable` | `platejs/react` | Resizable hooks and copied `@plate/resize-handle` UI |
 | `@platejs/suggestion`, `@platejs/suggestion/react` | `platejs/authored`, `platejs/authored/react` | `AuthoredPlugin`, `AuthoredReactPlugin`, `authoredPropose`, `authoredDecide`, `useAuthoredGroups`, `useActiveAuthored` |
 | `@platejs/tabbable`, `@platejs/tabbable/react` | `platejs/tabbable/react` | `TabbablePlugin` |
-| `@platejs/table`, `@platejs/table/react` | `platejs/table`, `platejs/table/react` | `TablePlugin`, `TableRowPlugin`, `TableCellPlugin`, `useTableSurface`, `useTableControls` |
+| `@platejs/table`, `@platejs/table/react` | `platejs/table`, `platejs/table/react` | `TablePlugin`, `TableRowPlugin`, `TableCellPlugin` (`header: true` replaces `TableCellHeaderPlugin`), `useTableSurface`, `useTableControls` |
 | `@platejs/toc`, `@platejs/toc/react` | `platejs/toc`, `platejs/toc/react` | `TocPlugin`, `useTocHeadings`, `useTocActiveHeading` |
 | `@platejs/toggle`, `@platejs/toggle/react` | `platejs/details` | `DetailsPlugin`, `DetailsSummaryPlugin` |
 | `@platejs/yjs`, `@platejs/yjs/react`, `@hocuspocus/*` | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | `SyncPlugin`, `SyncReactPlugin`, `useSyncApi`, `useSyncRemoteCursorGeometry`, `createSyncServer` |
 | `@platejs/playwright`, `@platejs/test-utils` | `@platejs/test/playwright`, `platejs/testing`, `platejs/hyperscript` | Playwright helpers, unit test harness, and hyperscript builders |
 | `@platejs/autoformat`, `@platejs/caption`, `@platejs/emoji`, `@platejs/floating`, `@platejs/selection`, `@platejs/slash-command`, `@platejs/tag` | Built-in rules or copied `@plate/*` kits | Built-in `NodeSelection` and input rules (`BoldRules`, `HeadingRules`, etc.) plus `npx shadcn@latest add @plate/<kit>` |
+| `@udecode/cn` | Plain React components + `cva` / `cn` | Removed `withVariants`, `withCn`, `withProps`, and `createPrimitiveElement`; replace with ordinary React components and `cn(...)` |
 
 Before and after import consolidation:
 
@@ -149,6 +151,20 @@ Remove leftover v53 `*-kit.tsx`, `*-base-kit.tsx`, and `*-node.tsx` files that n
 
 </Steps>
 
+## Silent runtime and type traps
+
+Fix these high-frequency v53 patterns first. Several compile cleanly or only fail at runtime if missed.
+
+- **`useEditorSelector(fn, [])` throws `TypeError`:** The second argument is an options object (`{ dependsOn }`), not a React deps array. Pass `{ dependsOn: ['selection', 'marks'] }` (or another explicit dependency list) or omit the second argument.
+- **`<EditorRoot onValueChange>` payload shape changed:** `onValueChange={({ value }) => ...}` receives an `EditorDocumentValue` (`{ children, ... }`), not a raw `Descendant[]`. Pass `value.children` to array consumers or `persistedGet(editor)` to storage.
+- **`useCreateEditor({ initialValue })` factory signature changed:** Callback factories receive `{ editor, schema }` instead of `(editor) => ...`. Rewrite `value: (editor) => ...` to `initialValue: ({ editor }) => ...`.
+- **Generic hooks and prop types tightened:** `useEditor()` takes zero type arguments (drop `<MyEditor>`). `useElement(MyPlugin)` takes a plugin argument rather than a zero-arg generic `<MyElement>()`. `EditorElementProps.path` is optional (`Path | undefined`) and `Path` is `readonly number[]`.
+- **`<EditorElement>` removed `asChild`:** Pass `as="div"` (or another element tag) instead of `asChild`.
+- **DOM selectors moved from `data-slate-*` to `data-editor-*`:** Replace `[data-slate-node="element"]`, `[data-slate-string]`, `[data-slate-void="true"]`, and `[data-slate-leaf="true"]` with `[data-editor-node="element"]`, `[data-editor-string]`, `[data-editor-void="true"]`, and `[data-editor-leaf="true"]`. In v53, `isSlateElement` and `isSlateString` checked DOM nodes; replace them with `[data-editor-*]` checks or `resolveNode(editor, domNode)` (reserve `isElementNode` and `isTextNode` for JSON AST nodes).
+- **`nodesFind` returns one entry, not an iterator:** `nodesFind(editor, opts)` and `nodesGet(editor, opts)` return a single `[node, path] | undefined`. Use `nodesEntries(editor, opts)` (lazy iterator) or `nodesToArray(editor, opts)` (array) anywhere v53 code iterated over multiple nodes.
+- **`fragmentGet` takes a positional target:** Call `fragmentGet(editor, at)` with an optional `Selection | Path`, not an options object `{ at, unwrap }`.
+- **Legacy `editor.*` instance properties and bags are gone:** Replace `editor.children` with `valueGet(editor).children` (or `childrenGet(editor)`), `editor.selection` with `selectionGet(editor)`, `editor.undo()` / `editor.redo()` with `undo(editor)` / `redo(editor)`, `editor.getType(Plugin)` with `pluginElementType(editor, Plugin)`, `editor.getOption` / `setOption` / `getOptions` / `setOptions` with `getPluginStore` / `usePluginStore`, and `editor.getApi` / `getTransforms` with flat feature exports. To disable built-in history (for example inside nested slide or custom-history surfaces), pass `history: false` to `createEditor` / `useCreateEditor`.
+
 ## Concept mappings for manual porting
 
 Use these tables to port app-owned plugins, hooks, utilities, and custom routes that the codemod flags for manual follow-up.
@@ -157,12 +173,19 @@ Use these tables to port app-owned plugins, hooks, utilities, and custom routes 
 
 | v53 pattern | v54 replacement | Notes |
 | --- | --- | --- |
-| Legacy plugin builders (createPlatePlugin, createSlatePlugin, toPlatePlugin, toReactPlugin) | `definePlugin({ key, options?, requires?, build })` | Single unified plugin factory from `platejs` |
+| Legacy plugin builders (createPlatePlugin, createTPlatePlugin, createSlatePlugin, toPlatePlugin, toTPlatePlugin, toReactPlugin, ExtendConfig) | `definePlugin({ key, options?, requires?, build })` | Single unified plugin factory from `platejs` |
+| `.configure({ node, options, render, rules, shortcuts, inject, handlers, useHooks })` | `definePlugin({ key, options, build })` + runtime `.configure({ ...options })` | In v54, `.configure(...)` only accepts the plugin's declared options (plus `enabled` or `component`). Move schema, slots, rules, shortcuts, and event handlers into `build()` |
 | `.withComponent(Comp)` / `render.node` | `nodeView({ type, component, spec?, hydrate? })` or `markView({ mark, component?, spec? })` | Pure-DOM `spec` renders with zero React fibers; progressive hydration defaults to `'viewport'` |
-| `render.aboveEditable` / `afterEditable` / overlays | `provide(slotFacet, { name: 'wrapContent', component, pluginKey })` (`wrapContent` replaces `render.aboveEditable`; `afterEditable` stays `afterEditable`) or `provideOverlay(renderer)` | Composable view slots and `ManagedSlotHost` overlays from `platejs/react` |
-| `.overrideEditor(...)` | `override(Command, ({ input, next, tx }) => ...)` inside `build` | Overridable command tokens replace monkey-patched editor methods |
+| `render.aboveNodes` / `render.belowNodes` / `render.belowRootNodes` / `render.aboveEditable` / `afterEditable` / `withHOC` | `provide(slotFacet, { name, component, pluginKey })` or `provideOverlay(renderer)` | Slot names: `wrapNode` (`aboveNodes`), `wrapNodeChildren` (`belowNodes`), `afterNodeChildren`, `wrapContent` (`aboveEditable`), `afterEditable`, `wrapRoot` (`withHOC` / `belowRootNodes`) |
+| `handlers.onKeyDown` / DOM events / `handlers.onChange` | `domEventFacet` / `lifecycleFacet` | Register inside `definePlugin({ build })` via `provide(...)` |
+| `.overrideEditor({ deleteBackward, insertBreak, ... })` | `override(Command, ({ input, next, tx }) => ...)` inside `build` | Overridable command tokens (`Delete`, `InsertBreak`, `InsertText`, `ReplaceSlice`, etc.) replace monkey-patched editor methods |
+| `.overrideEditor({ normalizeNode })` | `provide(correctionFacet, ...)` | Structural document normalization runs through `correctionFacet` |
+| `rules.break` / `rules.delete` / `isStrictSiblings` | `editingRuleFacet`, `schema.element.textBlock({ ownsExit: true })`, `blockContent: false` + `schema.content.element(...)` | Express structural constraints in `schemaContribution` and break rules in `editingRuleFacet` |
+| `createRuleFactory` / `@platejs/autoformat` rules | `defineInputRule` + `inputRuleFacet` | Input rule `apply` receives `tx` and `decline()` |
+| `decorate` | `provide(decorationFacet, ...)` | Returns ranged decorations without mutating the document |
+| `shortcuts` / `useHotkeys` | `keymap(pluginKey, { 'mod+shift+k': ... })` | Keymap bindings live inside `build()` and work across React and headless DOM hosts |
 | `.extend(...)` / `withReact` split | `withReactExtensions(BasePlugin, () => [...])` | Adds React views, slots, and DOM handlers to a headless plugin |
-| `override.enabled: { [key]: false }` | Omit the plugin from `plugins` or pass `.configure({ enabled: false })` | Compose the active plugin array directly |
+| `override.enabled: { [key]: false }` / `override.components` | Omit plugin, `.configure({ enabled: false })`, or pass `nodeView(...)` | Compose the active plugin array directly |
 | `KEYS.p`, `KEYS.img`, `KEYS.h1` | `PLUGINS.paragraph`, `PLUGINS.image`, `PLUGINS.heading` (or string literals) | Canonical v54 node type names; `Base*Plugin` exports no longer exist |
 
 Minimal custom v54 plugin with schema, command override, and React `nodeView`:
@@ -172,6 +195,7 @@ import {
   definePlugin,
   InsertText,
   override,
+  schema,
   schemaContribution,
   textInsert,
 } from 'platejs';
@@ -193,14 +217,12 @@ function BadgeElement(props: NodeViewProps) {
 const BaseBadgePlugin = definePlugin({
   key: 'badge',
   build: () => [
-    schemaContribution({
-      elements: {
-        badge: {
-          content: 'inline*',
-          group: 'block',
-        },
+    schemaContribution(
+      {
+        element: schema.element.textBlock(),
       },
-    }),
+      'badge'
+    ),
     override(InsertText, ({ input, next, tx }) => {
       if (input.text === ':ok:') {
         textInsert(tx, 'OK');
@@ -215,7 +237,8 @@ export const BadgePlugin = withReactExtensions(BaseBadgePlugin, () => [
   nodeView({
     type: 'badge',
     component: BadgeElement,
-    eager: true,
+    hydrate: 'eager',
+    spec: () => ({ className: 'rounded border px-3 py-2', tag: 'div' }),
   }),
 ]);
 ```
@@ -277,15 +300,18 @@ Plate v54 removes the legacy editor read/transform method bags and the `NodeApi`
 
 | v53 pattern | v54 replacement | Import from |
 | --- | --- | --- |
-| Legacy editor read bag (`nodes`) | `nodesFind`, `nodeElements(valueGet(editor))`, `nodeNodes(valueGet(editor))` (`nodesGet` returns a single `NodeEntry \| undefined`, not an iterable) | `platejs` |
-| Legacy editor read bag (`block`, `blocks`, `above`, `node`, `some`, `isExpanded`, `isVoid`, `findPath`) | `nodesBlock`, `nodesBlocks`, `nodesAbove`, `nodeGet`, `nodesSome`, `selectionIsExpanded`, `nodesIsVoid`, `nodesPath`, `valueGet`, `selectionGet` | `platejs` |
-| Legacy DOM lookups (`toDOMNode`, `toDOMRange`, `toSlateRange`) | `toDOMNode`, `toDOMRange`, `toEditorRange`, `resolveDOMNode`, `resolveDOMRange` | `platejs` |
-| Legacy transform bag (`focus`, `select`, `setNodes`, `unsetNodes`, `insertNodes`, `removeNodes`, `replaceNodes`, `insertText`, `move`, `withoutSaving`) | `focusEditor(editor)` + `editor.update((tx) => ...)` with `selectionSet`, `nodesSet`, `nodesUnset`, `nodesInsert`, `nodesRemove`, `nodesReplace`, `textInsert`, `nodesMove`, `historyWithoutSaving` | `platejs` |
-| `NodeApi.string` / `NodeApi.get` | `nodeText(node)` / `nodeAt(root, path)` | `platejs` |
+| Legacy editor read bag (`nodes` iterator) | `nodesEntries(editor, opts)` (lazy iterator) or `nodesToArray(editor, opts)` (array). Use `nodesFind` / `nodesGet` only for a single `[node, path] \| undefined` | `platejs` |
+| Legacy editor read bag (`block`, `blocks`, `above`, `node`, `some`, `isExpanded`, `isCollapsed`, `isEmpty`, `isVoid`, `isBlock`, `findPath`, `fragment`) | `nodesBlock`, `nodesBlocks`, `nodesAbove`, `nodeGet`, `nodesSome`, `selectionIsExpanded`, `selectionIsCollapsed`, `nodesIsEmpty`, `nodesIsVoid`, `nodesIsInline` (block check: `isElementNode(n) && !nodesIsInline(editor, n)`), `nodesPath`, `nodesById`, `fragmentGet(editor, at?)`, `valueGet`, `selectionGet` | `platejs` |
+| Legacy DOM lookups (`toDOMNode`, `toDOMRange`, `toSlateRange`, `isSlateElement`, `isSlateString`) | `toDOMNode`, `toDOMRange`, `toEditorRange`, `resolveDOMNode`, `resolveDOMRange`, `resolveNode`, or `[data-editor-*]` DOM queries | `platejs` |
+| Legacy transform bag (`focus`, `select`, `collapse`, `setNodes`, `unsetNodes`, `insertNodes`, `removeNodes`, `replaceNodes`, `insertText`, `move`, `toggleBlock`, `insertExitBreak`) | `focusEditor(editor)` + `editor.update((tx) => ...)` with `selectionSet`, `selectionCollapse`, `nodesSet`, `nodesUnset`, `nodesInsert`, `nodesRemove`, `nodesReplace`, `textInsert`, `nodesMove`, `blocksSet`, `blocksReset`, `headingToggle`, `blockquoteToggle`, `codeBlockToggle`, `breakExit` | `platejs` |
+| Legacy `withoutSaving` | `editor.update({ history: 'skip' }, (tx) => ...)` or `historyWithoutSaving` | `platejs` |
+| Legacy toolbar & feature hooks (`useMarkToolbarButton`, `useLinkToolbarButton`, `upsertLink`, `unwrapLink`, `useListToolbarButton`, `useTocSideBar`, `useMediaState`) | `useEditorSelector` + flat verbs (`toggleMark`, `boldToggle`, `linkUpsert`, `linkUnwrap`, `headingToggle`, `listToggle`, `indentIncrease`, `indentDecrease`, `useTocHeadings`, `useTocActiveHeading`) | `platejs` / `platejs/react` / `platejs/toc/react` |
+| `NodeApi.string` / `get` / `texts` | `nodeText(node)` / `nodeAt(root, path)` / `nodeTexts(node)` | `platejs` |
 | `ElementApi.isElement` / `TextApi.isText` | `isElementNode(node)` / `isTextNode(node)` | `platejs` |
 | `PathApi.equals` / `next` / `isPath` / `isChild` | `pathEquals` / `pathNext` / `pathIsPath` / `pathIsChild` | `platejs` |
 | `RangeApi.isCollapsed` / `edges` / `start` / `end` | `rangeIsCollapsed` / `rangeEdges` / `rangeStart` / `rangeEnd` | `platejs` |
-| `BlockSelectionPlugin` / `useBlockSelected` | Built-in `NodeSelection` (`selectionSetNodes`, `selectionNodeEntries`, `useElementSelected`) | `platejs` / `platejs/react` |
+| `BlockSelectionPlugin` / `useBlockSelected` / `selectedIds` | Built-in `NodeSelection` (`selectionSetNodes`, `selectionNodeEntries`, `useElementSelected`) | `platejs` / `platejs/react` |
+| `nanoid` re-export from `platejs` | Import `nanoid` directly from `nanoid` or use `crypto.randomUUID()` | external / standard |
 | Resetting editor document and history | `editor.update((tx) => valueReplace(tx, nextDoc))` + `historyClear(editor)` | `platejs` |
 
 Before and after read and write migration:
@@ -313,6 +339,13 @@ Before and after read and write migration:
 | `@platejs/comment` (`getCommentKey`, `getDraftCommentKey`, text marks) | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`, `commentsBegin`, `commentsGetThreads`, `useCommentThreadIndex` |
 | `@platejs/diff` (`computeDiff`) | `platejs/diff` | `compare`, `prepareDiff`, `applyDiff`, `merge`, `diffDocumentBlocks` |
 
+### Feature subsystem notes
+
+- **Combobox, mentions, and slash commands:** v54 replaces temporary `mention_input` / `slash_input` elements and `useComboboxInput` with a text-over-editor combobox model. Drive custom popovers with `useCombobox`, `openComboboxTrigger`, and `getActiveCombobox` from `platejs/react` (or reinstall `@plate/inline-combobox`, `@plate/mention`, and `@plate/slash`).
+- **Classic nested lists (`@platejs/list-classic`):** v54 replaces nested `ul`/`ol`/`li`/`lic` trees with flat blocks carrying `listType` (`'bulleted' | 'numbered' | 'task'`) and `indent` owned by `ListPlugin` + `IndentPlugin`. Replace `unwrapList` / `useListToolbarButton*` with `listToggle`, `indentIncrease`, and `indentDecrease`. To customize list markers, provide a `wrapNodeChildren` slot via `slotFacet` alongside `listMarker` instead of `validLiChildrenTypes`.
+- **Code blocks and math:** `codeBlock` stores a single `\n`-joined text child and `language` (not `code_line` children or `lang`). Configure syntax highlighting via `CodeHighlightPlugin.configure({ lowlight })` instead of passing `lowlight` to `CodeBlockPlugin`. Equations rename `texExpression` to `latex`.
+- **Custom format codecs and test hyperscript:** Register custom Markdown/HTML/DOCX/plain-text codecs inside `definePlugin({ build })` with `markdownRule(key, codec, isMark?)`, `htmlRule(key, codec, isMark?)`, `docxRule(key, codec, isMark?)`, and `plainTextRule(key, codec, isMark?)` from `platejs`. For v53 `jsx` test fixtures (`hp`, `hh1`, `htable`, `himg`), convert fixtures to plain JSON or register tags via `createHyperscript({ elements, creators })` from `platejs/hyperscript`.
+
 ## Stored document migrations
 
 Plate v54 derives a document schema from your installed plugins. By default, migration schemas use `unknown: 'preserve'`, which keeps unknown element types and undeclared properties instead of throwing (and can silently save an unmigrated node at version 54 if a plugin is missing). Set `unknown: 'reject'` on your migration schema so unmigrated v53 shapes (`type: 'p'`, `'h1'`..`'h6'`, `'code_block'` with `'code_line'` children, `'img'` with a `caption` prop, `'tr'`/`'td'`/`'th'`, `align`, `listStyleType`, `subscript`/`superscript`) or missing plugins fail closed (throwing an `Error` in `migrateDocument`, or `EditorSchemaValidationError` in `createEditor`) instead of stranding rows at version 54.
@@ -328,14 +361,14 @@ Plate v54 derives a document schema from your installed plugins. By default, mig
 | `type: 'inline_equation'` | `type: 'inlineEquation'` | Owned by `InlineEquationPlugin` |
 | `type: 'img'` / `'media_embed'` + `caption` prop | `type: 'image'` / `'mediaEmbed'` with caption inline nodes in `children` | Renames `initialWidth`/`initialHeight` to `naturalWidth`/`naturalHeight` |
 | `type: 'tr'`, `'td'`, `'th'`, `colSizes`, `background` | `type: 'tableRow'`, `'tableCell'` (`header: true` for headers), `columnWidths`, `backgroundColor` | Row `size` to `height`; border `size` to `width` |
-| `align` on blocks | `textAlign` | Owned by `TextAlignPlugin` (bare `TextAlignPlugin` targets `paragraph` and `heading`; if v53 docs align images, embeds, videos, or files, configure `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'mediaEmbed', 'file'] })` or reuse copied `alignConfig` from `components/editor/align-config.ts`) |
+| `align` on blocks | `textAlign` | Owned by `TextAlignPlugin` (bare `TextAlignPlugin` targets `paragraph` and `heading`; if v53 docs align images, embeds, audio, videos, or files, configure `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'audio', 'mediaEmbed', 'file'] })` or reuse copied `alignConfig` from `components/editor/align-config.ts`) |
 | `listStyleType` (`'disc'`, `'decimal'`, `'todo'`) | `listType` (`'bulleted'`, `'numbered'`, `'task'`) + `listId` | Owned by `ListPlugin` |
 | `subscript: true` / `superscript: true` | `script: 'sub'` / `script: 'sup'` | Owned by `ScriptPlugin` |
 | `suggestion_*` text marks | Native `AuthoredPlugin` review state | Requires `AuthoredPlugin` in migration target plugins |
 
 ### Standard load-boundary named-schema flow
 
-Define one named migration target with `defineDocumentMigrations`, run `migrateDocument(stored, { migrations, source: 53 })` when loading unversioned v53 rows, and persist the versioned envelope returned by `persistedGet(editor)` (checking stored payloads with `isPersistedDocument`). `migrateDocument` returns `{ output }` where `output` is a `PersistedDocument` (`{ document, schema, selection? }`): pass `output.document` to `useCreateEditor({ initialValue })` and save `output` back to storage. In offline Node.js (`tsx`) migration scripts, import headless plugins from `platejs/*` rather than `*-static.tsx` UI kits, which import browser stylesheets such as `katex.min.css`. If your stored v53 documents align media (`<himg align>`, `<hmediaembed align>`), pass `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'mediaEmbed', 'file'] })` so `textAlign` targets media elements too.
+Define one named migration target with `defineDocumentMigrations`, run `migrateDocument(stored, { migrations, source: 53 })` when loading unversioned v53 rows, and persist the versioned envelope returned by `persistedGet(editor)` (checking stored payloads with `isPersistedDocument`). `migrateDocument` returns `{ output }` where `output` is a `PersistedDocument` (`{ document, schema, selection? }`): pass `output.document` to `useCreateEditor({ initialValue })` and save `output` back to storage. In offline Node.js (`tsx`) migration scripts, import headless plugins from `platejs/*` rather than `*-static.tsx` UI kits, which import browser stylesheets such as `katex.min.css`. If your stored v53 documents align media (`<himg align>`, `<hmediaembed align>`, `<haudio align>`), pass `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'audio', 'mediaEmbed', 'file'] })` so `textAlign` targets media elements too.
 
 ```ts title="src/editor/migrations.ts"
 import {
@@ -433,9 +466,78 @@ export function migrateV53DocumentWithComments(
 }
 ```
 
-### Edge case 2: Legacy custom props and suggestions
+### Edge case 2: Legacy custom props, classic lists, and suggestions
 
-- **Undeclared custom props:** The default migration schema policy is `unknown: 'preserve'`, which keeps unknown element types and undeclared properties. With `unknown: 'reject'`, validation fails closed on undeclared v53 element or text properties (such as legacy inline `style` objects or custom nested `ul`/`li` wrappers) and missing plugins instead of stranding rows at version 54. Declare valid custom properties in your plugin's `schemaContribution`, or strip/lift them in a pre-pass (or a custom migration step that returns top-level fields in `legacy`) before `migrateV54` validates the document.
+- **Undeclared custom props and classic `ul`/`ol`/`li` wrappers:** The default migration schema policy is `unknown: 'preserve'`, which keeps unknown element types and undeclared properties. With `unknown: 'reject'`, validation fails closed on undeclared v53 properties (such as inline text `style` objects, legacy `table.marginLeft`, or classic nested `ul`/`ol`/`li`/`lic` list trees) and missing plugins instead of stranding rows at version 54. Declare valid custom properties in your plugin's `schemaContribution`, or run a small pre-pass before `migrateDocument(..., { source: 53 })` to flatten classic lists and strip unsupported legacy props:
+
+```ts title="src/editor/prepass-v53.ts"
+import type { Descendant } from 'platejs';
+
+type LegacyNode = Record<string, unknown>;
+
+export function prepassLegacyV53Nodes(
+  nodes: readonly unknown[],
+  indent = 0
+): Descendant[] {
+  const out: Descendant[] = [];
+
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object') continue;
+    const node = raw as LegacyNode;
+
+    if (typeof node.text === 'string') {
+      const { style: _dropStyle, ...rest } = node;
+      out.push(rest as Descendant);
+      continue;
+    }
+
+    if (node.type === 'ul' || node.type === 'ol') {
+      const listStyleType = node.type === 'ol' ? 'decimal' : 'disc';
+      const items = Array.isArray(node.children) ? node.children : [];
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const itemChildren = Array.isArray((item as LegacyNode).children)
+          ? ((item as LegacyNode).children as unknown[])
+          : [];
+        for (const child of itemChildren) {
+          if (
+            child &&
+            typeof child === 'object' &&
+            ((child as LegacyNode).type === 'ul' ||
+              (child as LegacyNode).type === 'ol')
+          ) {
+            out.push(...prepassLegacyV53Nodes([child], indent + 1));
+          } else if (child && typeof child === 'object') {
+            const lic = child as LegacyNode;
+            const children = Array.isArray(lic.children)
+              ? prepassLegacyV53Nodes(lic.children, indent)
+              : [{ text: '' }];
+            out.push({
+              children,
+              indent: indent + 1,
+              listStyleType,
+              type: 'p',
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    const next: LegacyNode = { ...node };
+    if (next.type === 'table' && 'marginLeft' in next) {
+      delete next.marginLeft;
+    }
+    if (Array.isArray(next.children)) {
+      next.children = prepassLegacyV53Nodes(next.children, indent);
+    }
+    out.push(next as Descendant);
+  }
+
+  return out;
+}
+```
+
 - **Legacy `suggestion_*` marks:** Any stored v53 document containing `suggestion: true` or `suggestion_<id>` marks throws unless `AuthoredPlugin` from `platejs/authored` is included in `defineDocumentMigrations({ plugins: [..., AuthoredPlugin], ... })`.
 
 ```ts title="src/editor/migrate-suggestions.ts"

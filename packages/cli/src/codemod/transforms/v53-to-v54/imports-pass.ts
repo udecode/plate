@@ -469,6 +469,7 @@ export const runPass1 = (
   );
 
   collectIdentifierRenameEdits(program, localRenames, edits, {
+    includeExportLocal: true,
     includeJsx: true,
   });
 

@@ -309,7 +309,7 @@ A review file contains what Word displays: text, comments, and tracked revisions
 
 ### Define DOCX mappings
 
-Plugins own their Word export and import through `formats.docx` inside `defineFormats`. Declare `{ encode }` to emit typed OOXML blocks, inlines, run marks, or block properties, `{ decode }` (with `node` for elements or `mark` for marks) to read WordprocessingML IR back into Plate nodes, or `{ dropped }` when a plugin has no native Word form:
+Plugins own their Word export and import through `docxRule(key, codec)` from `platejs` inside `definePlugin({ build })`. Declare `{ encode }` to emit typed OOXML blocks, inlines, run marks, or block properties, `{ decode }` (with `node` for elements or `mark` for marks) to read WordprocessingML IR back into Plate nodes, or `{ dropped }` when a plugin has no native Word form:
 
 ```ts
 import { definePlugin, property, schema, schemaContribution } from 'platejs';

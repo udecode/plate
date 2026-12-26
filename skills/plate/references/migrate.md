@@ -1,33 +1,36 @@
 # Upgrading to v54 and switching editors
 
-Docs: `dist/docs/migration-v54.md` (v53) and `dist/docs/migrate.md` (external editors).
+Docs: `dist/docs/migration-v54.md` (v53), `dist/docs/migrate.md` (external).
 
-## 1. Run the v53 to v54 codemod
+## 1. Codemod (`v53-to-v54`)
 
 ```bash
 npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --json
 npx @platejs/cli@beta codemod v53-to-v54 ./src --no-install --json
 ```
 
-Use `--no-install` if `postinstall` needs env vars, install `platejs@beta` if residual `@platejs/*` kept v53, and grep non-Plate files for `type: 'p'`. For gradual upgrades, alias `"platejs-v54": "npm:platejs@beta"` and pass `--no-package-json`.
+Install `platejs@beta` if residual `@platejs/*` kept v53; grep non-Plate files for `type: 'p'`. Gradual: alias `"platejs-v54": "npm:platejs@beta"` + `--no-package-json`.
 
-## 2. Replace-and-reapply copied Plate UI
+## 2. Silent traps and removed packages
 
-1. Snapshot overrides in git; keep plain shadcn primitives (`button`, `dialog`, `dropdown-menu`, `popover`, `tooltip`, `separator`, `tabs`).
-2. Reinstall flat v54 `components/editor/*` kits: `npx shadcn@latest add @plate/editor-markdown --overwrite`.
-3. Keep shadcn v4 props (`size="sm"`, `showCloseButton`), wrap layout in `TooltipProvider` (`@/components/ui/tooltip`) for SSR, and update AI SDK v5 routes if `@plate/ai` bumps `ai` to v7 / `@ai-sdk/react` to v4.
-4. Re-apply overrides, delete v53 orphans, then use `npx @platejs/cli@beta sync @plate/<name>`.
+- `useEditorSelector(fn, [])` throws `TypeError` (pass `{ dependsOn }` or omit 2nd arg).
+- `onValueChange={({ value }) => ...}` passes `{ children }`; `useCreateEditor({ initialValue: ({ editor }) => ... })` destructures `{ editor }`.
+- Iterate with `nodesEntries`/`nodesToArray` (`nodesFind` returns one entry); `fragmentGet(editor, at?)` takes positional `at`.
+- Drop `EditorElement` `asChild` (`as="..."`); rename `[data-slate-*]` to `[data-editor-*]`.
+- Delete `@platejs/juice` (in `platejs/html`/`WordPastePlugin`), drop `@udecode/cn`, flatten `@platejs/list-classic` to `ListPlugin` + `IndentPlugin`.
 
-## 3. Migrate stored v53 documents
+## 3. Copied Plate UI
 
-- **Documents:** `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` + `migrateDocument` (`platejs/migrations`) or `npx @platejs/cli@beta migrate run`; pass `output.document` to `useCreateEditor({ initialValue })`. Use headless `platejs/*` plugins in Node (`tsx`); for aligned media pass `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'mediaEmbed', 'file'] })`.
-- **Comments:** `extractLegacyCommentRanges` (`platejs/migrations`) -> pass ranges to `migrateDocument` -> persist `migrated.anchors`.
-- **Suggestions:** include `AuthoredPlugin` (`platejs/authored`).
-- **Yjs (`@slate-yjs/core`):** decode snapshots to Slate JSON, run `migrateV54`, seed `platejs/sync`.
+1. Snapshot overrides; keep plain shadcn primitives (`button`, `dialog`, `dropdown-menu`, `popover`, `tooltip`, `separator`, `tabs`).
+2. Reinstall: `npx shadcn@latest add @plate/editor-markdown --overwrite`.
+3. Keep shadcn v4 props (`size="sm"`, `showCloseButton`), wrap layout in `TooltipProvider`, update AI SDK v5 routes (`ai` v7 / `@ai-sdk/react` v4).
+4. Re-apply overrides, delete v53 orphans, then `plate sync @plate/<name>`.
 
-## 4. Switch from another editor
+## 4. Stored v53 documents
 
-Sync JSON importers in `platejs/migrations` (`lossPolicy: 'reject' | 'allow'`, returns `{ ok: true, document, diagnostics } | { ok: false, diagnostics }`):
+- `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` + `migrateDocument` or `plate migrate run`; pass `output.document` to `initialValue`. Use headless `platejs/*` in Node; add `image`/`video`/`audio`/`mediaEmbed`/`file` to `TextAlignPlugin` `targetPlugins` if aligned; pre-pass `ul`/`li`, text `style`, `table.marginLeft`.
+- Comments: `extractLegacyCommentRanges` -> `migrateDocument` -> `migrated.anchors`. Suggestions: `AuthoredPlugin`. Yjs: decode `@slate-yjs/core` first, seed `platejs/sync`.
 
-- `importTiptap`, `importProseMirror`, `importLexical`, `importBlockNote`, `importQuillDelta`, `importEditorJs`, `importSlate`, and `detectDocumentFormat` (`null` for Tiptap/ProseMirror/Slate). Pipe imported docs through `defineDocumentMigrations` (`unknown: 'reject'`) + `migrateDocument` for a versioned schema envelope.
-- Markdown / HTML: `parseMarkdown` (`platejs/markdown`) or `htmlDeserialize` (`platejs/html`; `parseHtml` in `platejs/html/server`).
+## 5. External editors
+
+Sync `platejs/migrations` (`lossPolicy: 'reject' | 'allow'`): `importTiptap`, `importProseMirror`, `importLexical`, `importBlockNote`, `importQuillDelta`, `importEditorJs`, `importSlate`, `detectDocumentFormat` (`null` for Tiptap/ProseMirror/Slate) -> `migrateDocument` (`unknown: 'reject'`). Markdown/HTML: `parseMarkdown`, `htmlDeserialize`, `parseHtml` (`platejs/html/server`).

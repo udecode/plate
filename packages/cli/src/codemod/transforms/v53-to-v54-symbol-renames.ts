@@ -105,17 +105,6 @@ const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
     targetModule: 'platejs/react',
     targetName: 'EditorTextProps',
   },
-  toPlatePlugin: {
-    diagnostic: {
-      code: 'v53-to-plate-plugin',
-      hint: 'Plugins are unified in v54. Pass the base plugin directly and attach React views with nodeView({ type, component }) or markView({ key, component }) from platejs/react.',
-      kind: 'manual',
-      message:
-        'toPlatePlugin was removed in v54; use the plugin directly and attach React views via nodeView/markView.',
-    },
-    targetModule: 'platejs/react',
-    targetName: 'nodeView',
-  },
   useEditorRef: { targetModule: 'platejs/react', targetName: 'useEditor' },
   useEditorState: {
     diagnostic: {
@@ -144,13 +133,24 @@ const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
 };
 
 const CORE_STATIC_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
+  createStaticEditor: { targetModule: 'platejs', targetName: 'createEditor' },
   PlateStatic: { targetModule: 'platejs/static', targetName: 'EditorStatic' },
   PlateStaticProps: {
     isTypeOnly: true,
     targetModule: 'platejs/static',
     targetName: 'EditorStaticProps',
   },
-  serializeHtml: { targetModule: 'platejs/html', targetName: 'serializeHtml' },
+  serializeHtml: {
+    diagnostic: {
+      code: 'v53-static-serialize-html',
+      hint: 'Use await renderStaticHtml(editor) ({ data, diagnostics }) or sync serializeToHtml(editor) from platejs/static (use platejs/html#serializeHtml only for semantic HTML codecs).',
+      kind: 'warning',
+      message:
+        'Renamed platejs/static serializeHtml to renderStaticHtml; check v54 arguments and return shape ({ data, diagnostics }).',
+    },
+    targetModule: 'platejs/static',
+    targetName: 'renderStaticHtml',
+  },
   SlateElement: {
     targetModule: 'platejs/static',
     targetName: 'EditorElement',
@@ -340,13 +340,13 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   'platejs/markdown#deserializeMd': {
     diagnostic: {
       code: 'v53-markdown-deserialize',
-      hint: 'v54 parseMarkdown(markdown, { plugins }) returns MarkdownDocumentParseResult ({ ok, document, diagnostics }) instead of taking (editor, markdown).',
+      hint: 'v54 markdownDeserialize(editor, markdown) returns Descendant[]; use markdownParse(editor, markdown) for { ok, document, diagnostics } or detached parseMarkdown(markdown, { plugins }).',
       kind: 'warning',
       message:
-        'Renamed deserializeMd to parseMarkdown from platejs/markdown; check v54 arguments and return shape.',
+        'Renamed deserializeMd to markdownDeserialize from platejs/markdown; check v54 arguments and return shape.',
     },
     targetModule: 'platejs/markdown',
-    targetName: 'parseMarkdown',
+    targetName: 'markdownDeserialize',
   },
   'platejs/markdown#serializeMd': {
     diagnostic: {

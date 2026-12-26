@@ -131,7 +131,7 @@ Set properties on matching nodes. Use `tx.run(SetNodes, { props, options })` whe
 import { nodesSet } from "platejs";
 
 editor.update((tx) => {
-  nodesSet(tx, { align: "center" }, { at: [0] });
+  nodesSet(tx, { textAlign: "center" }, { at: [0] });
 });
 ```
 
@@ -170,7 +170,7 @@ Use `undefined` to remove a property in the same atomic patch:
 import { nodesSet } from "platejs";
 
 editor.update((tx) => {
-  nodesSet(tx, { indent: undefined, listStyle: undefined });
+  nodesSet(tx, { indent: undefined, listType: undefined });
 });
 ```
 
@@ -185,7 +185,7 @@ Unset properties on matching nodes.
 import { nodesUnset } from "platejs";
 
 editor.update((tx) => {
-  nodesUnset(tx, ["indent", "align"], { at: [0] });
+  nodesUnset(tx, ["indent", "textAlign"], { at: [0] });
 });
 ```
 
@@ -391,17 +391,11 @@ Insert a block break at the transaction target. Use `tx.run(InsertBreak, options
 
 ## Fragment methods
 
-Use `fragmentGet(reader, options?)` to read the fragment at a range or the current selection.
+Use `fragmentGet(reader, at?)` to read the visible descendant fragment at a path, selection, or the current selection.
 
-#### `fragmentGet(reader, options?)`
+#### `fragmentGet(reader, at?: Selection | Path)`
 
-Read the fragment at `options.at` or the current selection.
-
-Options:
-
-- `at?: Range`: Range to read. Defaults to the active selection.
-- `unwrap?: readonly string[]`: Omit matching wrapper element types from the
-  returned fragment.
+Returns a cloned fragment array for `at` (a `Path`, a `Selection`, or the active selection when omitted; returns root children when `at` is an empty path or no selection is active).
 
 ## Slice methods
 

@@ -260,10 +260,7 @@ loss warns under every policy. Clipboard copy writes `text/html` only when
 nothing is lost, so a mapping that forgets a claim leaves copied content as
 plain text.
 
-Use `defineFormats(map)` for mappings owned by the current plugin and
-`defineFormats(TargetPlugin, map)` for a foreign target. A foreign mapping
-whose target plugin is missing or disabled maps nothing and is skipped. The
-semantic key is `html`; MIME negotiation does not belong in this map.
+Register HTML codec rules inside `definePlugin({ build })` with `htmlRule(key, codec, isMark?)` from `platejs`. MIME negotiation does not belong in `htmlRule`.
 
 If a browser transfer format owns a complete `text/html` payload, register a
 `DataTransferFormat` through `dataTransferFormats`. That owner can inspect the

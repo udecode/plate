@@ -34,7 +34,83 @@ const REMOVED_EDITOR_OPTION_METHODS = new Set([
   'getOption',
   'getOptions',
   'setOption',
+  'setOptions',
 ]);
+const PLATE_PLUGIN_NAME_RE = /(?:Plugin|Kit)$|^Base[A-Z]/;
+const PLATE_PLUGIN_CREATOR_RE =
+  /^(?:create(?:T)?(?:Plate|Slate)Plugin|to(?:T)?(?:Plate|React)Plugin|definePlugin|withReactExtensions)$/;
+
+const isPlatePluginReceiver = (node: unknown): boolean => {
+  if (!isAstNode(node)) return false;
+  const unwrapped = unwrapTsExpr(node);
+  if (!unwrapped) return false;
+  if (unwrapped.type === 'Identifier' && typeof unwrapped.name === 'string') {
+    return PLATE_PLUGIN_NAME_RE.test(unwrapped.name);
+  }
+  if (
+    (unwrapped.type === 'CallExpression' ||
+      unwrapped.type === 'OptionalCallExpression') &&
+    isAstNode(unwrapped.callee)
+  ) {
+    if (
+      unwrapped.callee.type === 'Identifier' &&
+      typeof unwrapped.callee.name === 'string'
+    ) {
+      return PLATE_PLUGIN_CREATOR_RE.test(unwrapped.callee.name);
+    }
+    if (
+      unwrapped.callee.type === 'MemberExpression' ||
+      unwrapped.callee.type === 'OptionalMemberExpression'
+    ) {
+      return isPlatePluginReceiver(unwrapped.callee.object);
+    }
+  }
+  return false;
+};
+
+const isAlreadyConfiguredCall = (node: unknown): boolean => {
+  if (!isAstNode(node)) return false;
+  const unwrapped = unwrapTsExpr(node);
+  if (
+    !unwrapped ||
+    (unwrapped.type !== 'CallExpression' &&
+      unwrapped.type !== 'OptionalCallExpression')
+  ) {
+    return false;
+  }
+  const callee = unwrapped.callee as AstNode | undefined;
+  return Boolean(
+    callee &&
+    (callee.type === 'MemberExpression' ||
+      callee.type === 'OptionalMemberExpression') &&
+    !callee.computed &&
+    isAstNode(callee.property) &&
+    callee.property.type === 'Identifier' &&
+    callee.property.name === 'configure'
+  );
+};
+
+const isParentConfigureCall = (ancestors: readonly AstNode[]): boolean => {
+  const member = ancestors.at(-1);
+  if (
+    !member ||
+    (member.type !== 'MemberExpression' &&
+      member.type !== 'OptionalMemberExpression') ||
+    member.computed ||
+    !isAstNode(member.property) ||
+    member.property.type !== 'Identifier' ||
+    member.property.name !== 'configure'
+  ) {
+    return false;
+  }
+  const outer = ancestors.at(-2);
+  return Boolean(
+    outer &&
+    (outer.type === 'CallExpression' ||
+      outer.type === 'OptionalCallExpression') &&
+    outer.callee === member
+  );
+};
 const REMOVED_EDITOR_HISTORY_METHODS = new Set(['redo', 'undo']);
 const REMOVED_PLUGIN_HOOKS = new Set([
   'useEditorPlugin',
@@ -193,7 +269,16 @@ export const runPass2 = (
         callee.property.type === 'Identifier' &&
         callee.property.name === 'withComponent'
       ) {
-        if (args.length === 1 && args[0] && args[0].type !== 'SpreadElement') {
+        if (!isPlatePluginReceiver(callee.object)) {
+          return;
+        }
+        if (
+          args.length === 1 &&
+          args[0] &&
+          args[0].type !== 'SpreadElement' &&
+          !isAlreadyConfiguredCall(callee.object) &&
+          !isParentConfigureCall(walk.ancestors)
+        ) {
           const argText = source.slice(
             getNodeStart(args[0]),
             getNodeEnd(args[0])
@@ -209,10 +294,44 @@ export const runPass2 = (
             walk.ancestors,
             'manual',
             'v53-with-component',
-            '.withComponent() was removed in v54; use .configure({ component }) instead.'
+            '.withComponent() was removed in v54; merge into one terminal .configure({ component }) call or use nodeView() from platejs/react.'
           );
         }
         return;
+      }
+
+      if (
+        pass1.hasPlateImport &&
+        callee.type === 'Identifier' &&
+        callee.name === 'useEditor' &&
+        !walk.isShadowed('useEditor') &&
+        isAstNode(node.typeParameters)
+      ) {
+        edits.push({
+          end: getNodeEnd(node.typeParameters),
+          replacement: '',
+          start: getNodeStart(node.typeParameters),
+        });
+      }
+
+      if (
+        pass1.hasPlateImport &&
+        callee.type === 'Identifier' &&
+        callee.name === 'useEditorSelector' &&
+        !walk.isShadowed('useEditorSelector') &&
+        args.length >= 2 &&
+        args[1]?.type === 'ArrayExpression' &&
+        Array.isArray(args[1].elements) &&
+        args[1].elements.length === 0
+      ) {
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'manual',
+          'use-editor-selector-empty-deps',
+          'useEditorSelector(fn, []) throws TypeError in v54; pass { dependsOn: [...] } or omit the second argument.',
+          'Replace [] with { dependsOn: ["selection", "marks"] } (or another non-empty dependency list) or drop the 2nd argument.'
+        );
       }
 
       if (
@@ -293,7 +412,27 @@ export const runPass2 = (
           walk.ancestors,
           'manual',
           'editor-get-api-removed',
-          `editor.${method}(...) was removed in v54; use standalone AX functions from 'platejs' or its feature subpaths instead.`
+          `editor.${method}(...) was removed in v54; use standalone functions from 'platejs' or its feature subpaths instead.`
+        );
+      }
+
+      if (
+        allowEditorMemberDiagnostics &&
+        (callee.type === 'MemberExpression' ||
+          callee.type === 'OptionalMemberExpression') &&
+        !callee.computed &&
+        isAstNode(callee.property) &&
+        callee.property.type === 'Identifier' &&
+        callee.property.name === 'getType' &&
+        isEditorReceiver(callee.object)
+      ) {
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'manual',
+          'editor-get-type-removed',
+          'editor.getType(...) was removed in v54; use pluginElementType(editor, Plugin) from platejs instead.',
+          'Import pluginElementType from "platejs".'
         );
       }
 
