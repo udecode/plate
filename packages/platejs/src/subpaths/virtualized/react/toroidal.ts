@@ -61,8 +61,11 @@ interface ToroidalSlot {
   lastY: number;
 }
 
-const quantizeHalfPx = (value: number): number =>
-  Math.max(0, Math.round(value * 2) / 2);
+const subtractMountedPaginationGap = (
+  measured: number,
+  gapH: number
+): number =>
+  gapH > 0 ? Math.max(1, Math.round((measured - gapH) * 2) / 2) : measured;
 
 const measureMountedPaginationGapHeight = (el: Element): number => {
   const gaps = el.querySelectorAll(
@@ -440,8 +443,9 @@ export function createToroidalSlotView(
           }
           hasResizeObserverMeasured = true;
           const mountedGapH = measureMountedPaginationGapHeight(target);
-          const naturalMeasured = quantizeHalfPx(
-            Math.max(1, measured - mountedGapH)
+          const naturalMeasured = subtractMountedPaginationGap(
+            measured,
+            mountedGapH
           );
           const prev = heights.getHeight(slot.blockIndex);
           measuredBlocks.add(slot.blockIndex);
@@ -983,7 +987,7 @@ export function createToroidalSlotView(
             const gapH = measureMountedPaginationGapHeight(
               existingSlot.blockEl
             );
-            const naturalH = quantizeHalfPx(Math.max(1, rect.height - gapH));
+            const naturalH = subtractMountedPaginationGap(rect.height, gapH);
             measuredBlocks.add(idx);
             if (Math.abs(heights.getHeight(idx) - naturalH) >= 0.5) {
               heights.setHeight(idx, naturalH);
@@ -1011,8 +1015,7 @@ export function createToroidalSlotView(
           editable.append(probeEl);
           const rect = probeEl.getBoundingClientRect?.();
           probeEl.remove();
-          const measuredH =
-            rect && rect.height > 0 ? quantizeHalfPx(rect.height) : 0;
+          const measuredH = rect && rect.height > 0 ? rect.height : 0;
           measuredBlocks.add(idx);
           if (
             measuredH > 0 &&
