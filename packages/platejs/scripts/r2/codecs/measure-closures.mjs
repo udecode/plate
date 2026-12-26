@@ -141,16 +141,22 @@ export {
 };
 `;
 
+const RICH_PLUS_BROWSER_HTML_SRC = `
+${RICH_BASE_SRC}
+import { BrowserHtmlPlugin } from 'platejs/html';
+export { BrowserHtmlPlugin };
+`;
+
+const RICH_PLUS_BROWSER_HTML_RECOVERY_SRC = `
+${RICH_PLUS_BROWSER_HTML_SRC}
+import { HtmlPasteRecoveryPlugin } from 'platejs/html';
+export { HtmlPasteRecoveryPlugin };
+`;
+
 const RICH_PLUS_HTML_SRC = `
 ${RICH_BASE_SRC}
 import { HtmlPlugin } from 'platejs/html';
 export { HtmlPlugin };
-`;
-
-const RICH_PLUS_HTML_RECOVERY_SRC = `
-${RICH_PLUS_HTML_SRC}
-import { HtmlPasteRecoveryPlugin } from 'platejs/html';
-export { HtmlPasteRecoveryPlugin };
 `;
 
 const RICH_PLUS_WORD_PASTE_SRC = `
@@ -192,8 +198,12 @@ export * from 'platejs/html/server';
 
 const closures = await Promise.all([
   measureClosure('rich-base', RICH_BASE_SRC),
+  measureClosure('rich-plus-browser-html', RICH_PLUS_BROWSER_HTML_SRC),
+  measureClosure(
+    'rich-plus-browser-html-recovery',
+    RICH_PLUS_BROWSER_HTML_RECOVERY_SRC
+  ),
   measureClosure('rich-plus-html', RICH_PLUS_HTML_SRC),
-  measureClosure('rich-plus-html-recovery', RICH_PLUS_HTML_RECOVERY_SRC),
   measureClosure('rich-plus-word-paste', RICH_PLUS_WORD_PASTE_SRC),
   measureClosure('html-standalone', HTML_STANDALONE_SRC),
   measureClosure('html-plugin-only', HTML_PLUGIN_ONLY_SRC),
@@ -203,10 +213,13 @@ const closures = await Promise.all([
 ]);
 
 const byName = Object.fromEntries(closures.map((c) => [c.name, c]));
+const browserHtmlIncrementBytes =
+  byName['rich-plus-browser-html'].gzipBytes - byName['rich-base'].gzipBytes;
+const browserRecoveryIncrementBytes =
+  byName['rich-plus-browser-html-recovery'].gzipBytes -
+  byName['rich-base'].gzipBytes;
 const htmlIncrementBytes =
   byName['rich-plus-html'].gzipBytes - byName['rich-base'].gzipBytes;
-const htmlRecoveryIncrementBytes =
-  byName['rich-plus-html-recovery'].gzipBytes - byName['rich-base'].gzipBytes;
 const wordPasteIncrementBytes =
   byName['rich-plus-word-paste'].gzipBytes - byName['rich-base'].gzipBytes;
 
@@ -223,12 +236,16 @@ const summary = {
     interchange: interchangeLoc,
   },
   increments: {
+    richBrowserHtmlIncrementKiB: Number(
+      (browserHtmlIncrementBytes / 1024).toFixed(2)
+    ),
+    richBrowserHtmlIncrementBytes: browserHtmlIncrementBytes,
+    richBrowserRecoveryIncrementKiB: Number(
+      (browserRecoveryIncrementBytes / 1024).toFixed(2)
+    ),
+    richBrowserRecoveryIncrementBytes: browserRecoveryIncrementBytes,
     richHtmlIncrementKiB: Number((htmlIncrementBytes / 1024).toFixed(2)),
     richHtmlIncrementBytes: htmlIncrementBytes,
-    richHtmlRecoveryIncrementKiB: Number(
-      (htmlRecoveryIncrementBytes / 1024).toFixed(2)
-    ),
-    richHtmlRecoveryIncrementBytes: htmlRecoveryIncrementBytes,
     richFullRecoveryIncrementKiB: Number(
       (wordPasteIncrementBytes / 1024).toFixed(2)
     ),

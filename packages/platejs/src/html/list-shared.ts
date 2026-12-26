@@ -1,4 +1,28 @@
-import type { Descendant, Editor, ElementNode } from '../core';
+import type {
+  Descendant,
+  Editor,
+  EditorHtmlPortApi,
+  ElementNode,
+} from '../core';
+
+const editorBaseHtmlApis =
+  /*#__PURE__*/
+  new WeakMap<Editor, EditorHtmlPortApi>();
+
+export const setBaseEditorHtmlApi = (
+  editor: Editor,
+  api: EditorHtmlPortApi
+): void => {
+  editorBaseHtmlApis.set(editor, api);
+};
+
+export const deleteBaseEditorHtmlApi = (editor: Editor): void => {
+  editorBaseHtmlApis.delete(editor);
+};
+
+export const getBaseEditorHtmlApi = (
+  editor: Editor
+): EditorHtmlPortApi | undefined => editorBaseHtmlApis.get(editor);
 
 export type ResolvedListLevel = Readonly<{
   label?: string;
@@ -6,80 +30,60 @@ export type ResolvedListLevel = Readonly<{
   start?: number;
   style?: string;
 }>;
+
 export type ResolvedListLevels = Readonly<Record<string, ResolvedListLevel>>;
+
+interface ResolvedHtmlListMarker {
+  readonly cssStyle: string;
+  readonly ordinal: number | undefined;
+  readonly type: 'bulleted' | 'numbered' | 'task';
+}
+
 export type ListMarkerReader = (
   nodes: readonly Descendant[],
   node: ElementNode
-) =>
-  | Readonly<{
-      cssStyle: string;
-      ordinal: number | undefined;
-      type: 'bulleted' | 'numbered' | 'task';
-    }>
-  | undefined;
+) => ResolvedHtmlListMarker | undefined;
+
 export type ListHtmlActivator = (
   editor: Editor,
   resolveMarker?: ListMarkerReader
 ) => (() => void) | undefined;
 
-const markers =
-  /*#__PURE__*/
-  new WeakMap<Editor, ListMarkerReader>();
-export const setListMarkerReader = (e: Editor, r?: ListMarkerReader) => {
-  if (r) markers.set(e, r);
-  else markers.delete(e);
-};
-export const getListMarkerReader = (e: Editor) => markers.get(e);
+export const NUMBERED_ONLY_LIST_STYLES = new Set([
+  'decimal',
+  'decimal-leading-zero',
+  'lower-alpha',
+  'lower-alpha-bracket-end',
+  'lower-roman',
+  'upper-alpha',
+  'upper-alpha-bracket-end',
+  'upper-roman',
+]);
 
-export const listKind = (
-  el: ElementNode
-): 'bulleted' | 'numbered' | 'task' | null => {
-  const lt = el.listType;
-  if (lt === 'bulleted' || lt === 'numbered' || lt === 'task') return lt;
-  if (typeof el.listStyleType === 'string' && el.listStyleType) {
-    const t = el.listStyleType.toLowerCase();
-    return t === 'todo' || t === 'task'
-      ? 'task'
-      : /^(?:disc|circle|square|bulleted)$/.test(t)
-        ? 'bulleted'
-        : 'numbered';
-  }
-  return null;
-};
-
-export const NUMBERED_ONLY_LIST_STYLES =
-  /*#__PURE__*/
-  new Set([
-    'decimal',
-    'decimal-leading-zero',
-    'lower-alpha',
-    'lower-alpha-bracket-end',
-    'lower-roman',
-    'upper-alpha',
-    'upper-alpha-bracket-end',
-    'upper-roman',
-  ]);
-
-export const num = (v: unknown, fb = 0) => (typeof v === 'number' ? v : fb);
+export const num = (v: unknown, fb = 0): number =>
+  typeof v === 'number' ? v : fb;
 
 export const resolveIndentOptions = (options: unknown) => {
   const rec =
     options && typeof options === 'object'
       ? (options as Record<string, unknown>)
       : undefined;
-  const init =
+  const initialState =
     rec?.initialState && typeof rec.initialState === 'object'
       ? (rec.initialState as Record<string, unknown>)
       : undefined;
-  const s = { ...rec, ...init };
-  return {
-    indentMax:
-      typeof s.indentMax === 'number' && Number.isFinite(s.indentMax)
-        ? Math.max(0, Math.trunc(s.indentMax))
-        : Number.MAX_SAFE_INTEGER,
-    offset: typeof s.offset === 'number' && s.offset > 0 ? s.offset : 24,
-    unit: typeof s.unit === 'string' ? s.unit : 'px',
-  };
+  const settings = { ...rec, ...initialState };
+  const indentMax =
+    typeof settings.indentMax === 'number' &&
+    Number.isFinite(settings.indentMax)
+      ? Math.max(0, Math.trunc(settings.indentMax))
+      : Number.MAX_SAFE_INTEGER;
+  const offset =
+    typeof settings.offset === 'number' && settings.offset > 0
+      ? settings.offset
+      : 24;
+  const unit = typeof settings.unit === 'string' ? settings.unit : 'px';
+  return { indentMax, offset, unit };
 };
 
 export const indentTargetTypes = (options: Record<string, unknown>) =>
@@ -90,24 +94,28 @@ export const indentTargetTypes = (options: Record<string, unknown>) =>
 export const isSafeListOrdinal = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v);
 
-export const isPlainListLevels = (v: unknown): v is ResolvedListLevels =>
-  Boolean(v && typeof v === 'object' && !Array.isArray(v)) &&
-  Object.entries(v as Record<string, unknown>).every(([k, r]) => {
+export const isPlainListLevels = (v: unknown): v is ResolvedListLevels => {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  for (const [key, rule] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^[1-9]\d*$/.test(key)) return false;
+    if (typeof rule !== 'object' || rule === null || Array.isArray(rule)) {
+      return false;
+    }
+    const r = rule as Record<string, unknown>;
+    if (r.label !== undefined && typeof r.label !== 'string') return false;
     if (
-      !/^[1-9]\d*$/.test(k) ||
-      !r ||
-      typeof r !== 'object' ||
-      Array.isArray(r)
+      r.restartAfter !== undefined &&
+      (!isSafeListOrdinal(r.restartAfter) || r.restartAfter < 0)
     ) {
       return false;
     }
-    const o = r as Record<string, unknown>;
-    return (
-      (o.label === undefined || typeof o.label === 'string') &&
-      (o.restartAfter === undefined ||
-        (isSafeListOrdinal(o.restartAfter) && o.restartAfter >= 0)) &&
-      (o.start === undefined || isSafeListOrdinal(o.start)) &&
-      (o.style === undefined ||
-        (typeof o.style === 'string' && o.style.length > 0))
-    );
-  });
+    if (r.start !== undefined && !isSafeListOrdinal(r.start)) return false;
+    if (
+      r.style !== undefined &&
+      (typeof r.style !== 'string' || r.style.length === 0)
+    ) {
+      return false;
+    }
+  }
+  return true;
+};

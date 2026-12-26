@@ -2,7 +2,13 @@ import { performance } from 'node:perf_hooks';
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 
-import { HtmlPlugin, htmlParseSlice, parseHtml } from '../../../src/html';
+import {
+  BrowserHtmlPlugin,
+  HtmlPlugin,
+  htmlParseSlice,
+  parseBrowserHtml,
+  parseHtml,
+} from '../../../src/html';
 import {
   BlockquotePlugin,
   BoldPlugin,
@@ -126,10 +132,24 @@ if (sliceRes.slice.content.length < blockCount || textLen < 5000) {
 
 const editorForSlice = createEditor({ plugins });
 const editorForListSlice = createEditor({ plugins: pluginsWithList });
+const browserPlugins = plugins.map((p) =>
+  p === HtmlPlugin ? BrowserHtmlPlugin : p
+);
 let registeredDom = false;
 if (typeof (globalThis as Record<string, unknown>).DOMParser !== 'function') {
   GlobalRegistrator.register();
   registeredDom = true;
+}
+
+const browserCheck = parseBrowserHtml(html, { lossPolicy: 'allow' });
+if (
+  !browserCheck.ok ||
+  browserCheck.document.children.length < blockCount ||
+  collectText(browserCheck.document.children).length !== textLen
+) {
+  throw new Error(
+    `BrowserHtmlPlugin parity mismatch: ok=${browserCheck.ok} blocks=${browserCheck.ok ? browserCheck.document.children.length : 0}`
+  );
 }
 
 const results = [
@@ -139,10 +159,10 @@ const results = [
       throw new Error('parseHtml content loss');
     }
   }),
-  measure('parseHtml(200-blocks, default)', 3, 25, () => {
-    const r = parseHtml(html, { lossPolicy: 'allow' });
+  measure('parseBrowserHtml(200-blocks)', 3, 25, () => {
+    const r = parseBrowserHtml(html, { lossPolicy: 'allow' });
     if (!r.ok || r.document.children.length < blockCount) {
-      throw new Error('parseHtml(default) content loss');
+      throw new Error('parseBrowserHtml content loss');
     }
   }),
   measure('htmlParseSlice(200-blocks, rich)', 3, 25, () => {
@@ -166,6 +186,17 @@ const results = [
     const ok = insertClipboardData(ed, dt);
     if (!ok || childrenGet(ed).length < blockCount) {
       throw new Error('insertClipboardData content loss');
+    }
+  }),
+  measure('insertClipboardData(200-blocks, browser-html)', 3, 15, () => {
+    const ed = createEditor({ plugins: browserPlugins });
+    const dt = {
+      getData: (mime: string) => (mime === 'text/html' ? html : ''),
+      types: ['text/html'],
+    };
+    const ok = insertClipboardData(ed, dt);
+    if (!ok || childrenGet(ed).length < blockCount) {
+      throw new Error('insertClipboardData(browser-html) content loss');
     }
   }),
 ];

@@ -5,6 +5,7 @@ const CSS_ESCAPE_RE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|([^\n\f\r\da-f]))/giu;
 const CSS_UNSAFE_FUNCTION_RE =
   /(?:\burl\s*\(|\bimage-set\s*\(|\bsrc\s*\(|@import\b|\bexpression\s*\(|\battr\s*\()/iu;
 const CSS_UNSAFE_UNQUOTED_PUNCT_RE = /[;:{}]|\/\*|\*\//;
+const CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE = /[{}]|\/\*|\*\//;
 const CSS_UNSAFE_IMPORTANT_RE = /!\s*important\b/iu;
 const CUSTOM_PROPERTY_UNSAFE_RE = /[\s;:{}[\]()'"\\/<>]/;
 const hasControlChar = (value: string): boolean => {
@@ -485,6 +486,22 @@ export const isSafeStyleValue = (value: string): boolean => {
   if (safeStyleValueCache.size >= 512) safeStyleValueCache.clear();
   safeStyleValueCache.set(value, result);
   return result;
+};
+
+/** Return `true` when an inline CSS `style` attribute declaration list is safe. */
+export const isSafeStyleAttribute = (value: string): boolean => {
+  if (!isSafeCssBase(value, CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE, false)) {
+    return false;
+  }
+  for (const decl of splitCssDeclarations(value)) {
+    const colon = findTopLevelCssColon(decl);
+    if (colon <= 0 || !normalizeCssPropertyName(decl.slice(0, colon))) {
+      return false;
+    }
+    const raw = decl.slice(colon + 1).trim();
+    if (!raw || !isSafeStyleValue(raw)) return false;
+  }
+  return true;
 };
 
 const validateCssStyleEntry = (
