@@ -7,6 +7,7 @@
 // apps/www tsconfig aliases + node_modules resolution, per-page preludes,
 // checked-in ambient snippet bindings, and a shrink-only finding-baseline.mjs
 // baseline (including shrink-only pseudo-fence and legacy-fence caps).
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -21,6 +22,15 @@ import {
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import {
+  computeDocCodePassHash,
+  readDocCodePassCache,
+  readFenceMetaCache,
+  saveDocCodeBuildCache,
+  seedDocCodeBuildCache,
+  writeDocCodePassCache,
+  writeFenceMetaCache,
+} from './doc-code-typecheck-cache.mjs';
 import {
   formatReport,
   runTscCompilation,
@@ -99,6 +109,9 @@ export function checkDocCodeTypecheck({
     'doc-code-typecheck.tsbuildinfo'
   );
 
+  const isCacheInsideRoot =
+    !pathsOverride && resolvedCacheDir.startsWith(`${resolvedRoot}${path.sep}`);
+
   if (cold && existsSync(resolvedCacheDir)) {
     const nmLink = path.join(resolvedCacheDir, 'node_modules');
     try {
@@ -109,6 +122,14 @@ export function checkDocCodeTypecheck({
     }
     rmSync(resolvedCacheDir, { force: true, recursive: true });
   }
+  const seeded =
+    !cold && isCacheInsideRoot
+      ? seedDocCodeBuildCache({
+          buildInfoPath,
+          resolvedCacheDir,
+          resolvedRoot,
+        })
+      : false;
   const mode = existsSync(buildInfoPath) ? 'warm' : 'cold';
   mkdirSync(fencesDir, { recursive: true });
   if (!pathsOverride) {
@@ -121,7 +142,9 @@ export function checkDocCodeTypecheck({
       ? path.join(resolvedRoot, AMBIENT_DECLS_PATH)
       : null;
   const ambientImportPath = resolvedAmbient
-    ? toPosix(resolvedAmbient).replace(/\.d\.ts$/u, '')
+    ? isCacheInsideRoot
+      ? '#doc-code-ambient'
+      : toPosix(resolvedAmbient).replace(/\.d\.ts$/u, '')
     : null;
 
   const hasBusinessRegistry = existsSync(
@@ -150,6 +173,12 @@ export function checkDocCodeTypecheck({
     keepFiles.add(e2eLinkPath);
   }
 
+  const fenceCachePath = path.join(resolvedCacheDir, 'fence-meta-cache.json');
+  const prevFenceCache = cold ? {} : readFenceMetaCache(fenceCachePath);
+  const nextFenceCache = {};
+  const fenceEnvKey = `${hasBusinessRegistry ? 1 : 0}:${hasProRegistry ? 1 : 0}:${ambientImportPath ?? ''}`;
+  let fenceCacheDirty = false;
+
   let totalFences = 0;
   let parseableFences = 0;
   let privateSkippedCount = 0;
@@ -159,19 +188,66 @@ export function checkDocCodeTypecheck({
   for (const relFile of files) {
     const absFile = path.join(resolvedRoot, relFile);
     const source = readFileSync(absFile, 'utf-8');
+    const sourceHash = createHash('sha256')
+      .update(fenceEnvKey)
+      .update('\0')
+      .update(source)
+      .digest('hex');
+    const cachedEntry = prevFenceCache[relFile];
     const sourceLines = source.split(/\r?\n/u);
+
+    if (
+      cachedEntry &&
+      cachedEntry.hash === sourceHash &&
+      cachedEntry.emitted.every((item) =>
+        existsSync(path.join(fencesDir, item.relEmitted))
+      )
+    ) {
+      nextFenceCache[relFile] = cachedEntry;
+      totalFences += cachedEntry.totalFences;
+      parseableFences += cachedEntry.parseableFences;
+      privateSkippedCount += cachedEntry.privateSkippedCount;
+      pseudoCount += cachedEntry.pseudoCount;
+      legacyCount += cachedEntry.legacyCount;
+      legacyFenceFindings.push(...cachedEntry.legacyFenceFindings);
+      pseudoFenceFindings.push(...cachedEntry.pseudoFenceFindings);
+      pseudoFindings.push(...cachedEntry.pseudoFindings);
+      syntaxFindings.push(...cachedEntry.syntaxFindings);
+      for (const item of cachedEntry.emitted) {
+        const emittedPath = path.join(fencesDir, item.relEmitted);
+        keepFiles.add(emittedPath);
+        emittedMap.set(toPosix(emittedPath), {
+          fence: item.fence,
+          preludeLineCount: item.preludeLineCount,
+          sourceLines,
+        });
+      }
+      continue;
+    }
+
+    fenceCacheDirty = true;
     const fences = extractDocCodeFences(source, relFile);
     const pagePreludeEntries = [];
+    const fileLegacyFindings = [];
+    const filePseudoFenceFindings = [];
+    const filePseudoFindings = [];
+    const fileSyntaxFindings = [];
+    const fileEmitted = [];
+    let fileTotal = 0;
+    let fileParseable = 0;
+    let filePrivateSkipped = 0;
+    let filePseudo = 0;
+    let fileLegacy = 0;
 
     for (const fence of fences) {
-      totalFences += 1;
+      fileTotal += 1;
 
       if (fence.isPseudo) {
         const lineText = sourceLines[fence.openLine - 1] ?? '';
         if (!fence.pseudoReason) {
           const message =
             'Code fence marked `pseudo` must declare a non-empty `reason="..."`.';
-          pseudoFindings.push({
+          filePseudoFindings.push({
             code: 'PSEUDO_NO_REASON',
             file: relFile,
             identity: makeFindingIdentity(
@@ -184,8 +260,8 @@ export function checkDocCodeTypecheck({
             rule: 'pseudo-meta',
           });
         } else {
-          pseudoCount += 1;
-          pseudoFenceFindings.push({
+          filePseudo += 1;
+          filePseudoFenceFindings.push({
             code: 'PSEUDO_FENCE',
             file: relFile,
             identity: lineText.trim(),
@@ -198,7 +274,7 @@ export function checkDocCodeTypecheck({
       }
 
       if (fence.isLegacy) {
-        legacyCount += 1;
+        fileLegacy += 1;
         const lineText = sourceLines[fence.openLine - 1] ?? '';
         const firstCodeLine = fence.code
           .split(/\r?\n/u)
@@ -207,7 +283,7 @@ export function checkDocCodeTypecheck({
           fence.isLegacyByComment && firstCodeLine
             ? `${lineText.trim()} | ${firstCodeLine.trim()}`
             : lineText.trim();
-        legacyFenceFindings.push({
+        fileLegacyFindings.push({
           code: 'LEGACY_FENCE',
           file: relFile,
           identity,
@@ -224,7 +300,7 @@ export function checkDocCodeTypecheck({
           BUSINESS_PRIVATE_IMPORT_RE.test(fence.code)) ||
           (!hasProRegistry && PRO_PRIVATE_IMPORT_RE.test(fence.code)))
       ) {
-        privateSkippedCount += 1;
+        filePrivateSkipped += 1;
         continue;
       }
 
@@ -251,7 +327,7 @@ export function checkDocCodeTypecheck({
             resolvedRoot,
             resolvedCacheDir
           );
-          syntaxFindings.push({
+          fileSyntaxFindings.push({
             code,
             column: pos.character + 1,
             file: relFile,
@@ -264,7 +340,7 @@ export function checkDocCodeTypecheck({
         continue;
       }
 
-      parseableFences += 1;
+      fileParseable += 1;
       const currentBound = collectTopLevelBoundNames(sf);
       const { preludeLineCount, text: preludeText } = buildPrelude(
         pagePreludeEntries,
@@ -275,21 +351,61 @@ export function checkDocCodeTypecheck({
       const emittedContent = `${preludeText}${fence.code}${moduleFooter}`;
 
       const safeStem = relFile.replace(/[^A-Za-z0-9/_.-]/gu, '_');
-      const emittedPath = path.join(
-        fencesDir,
-        `${safeStem}__fence_${String(fence.index).padStart(3, '0')}.tsx`
-      );
+      const relEmitted = `${safeStem}__fence_${String(fence.index).padStart(3, '0')}.tsx`;
+      const emittedPath = path.join(fencesDir, relEmitted);
       writeIfChanged(emittedPath, emittedContent);
       keepFiles.add(emittedPath);
 
+      const metaFence = {
+        code: fence.code,
+        file: fence.file,
+        index: fence.index,
+        startLine: fence.startLine,
+      };
       emittedMap.set(toPosix(emittedPath), {
-        fence,
+        fence: metaFence,
         preludeLineCount,
         sourceLines,
+      });
+      fileEmitted.push({
+        fence: metaFence,
+        preludeLineCount,
+        relEmitted,
       });
 
       pagePreludeEntries.push(...extractPreludeEntries(sf));
     }
+
+    totalFences += fileTotal;
+    parseableFences += fileParseable;
+    privateSkippedCount += filePrivateSkipped;
+    pseudoCount += filePseudo;
+    legacyCount += fileLegacy;
+    legacyFenceFindings.push(...fileLegacyFindings);
+    pseudoFenceFindings.push(...filePseudoFenceFindings);
+    pseudoFindings.push(...filePseudoFindings);
+    syntaxFindings.push(...fileSyntaxFindings);
+
+    nextFenceCache[relFile] = {
+      emitted: fileEmitted,
+      hash: sourceHash,
+      legacyCount: fileLegacy,
+      legacyFenceFindings: fileLegacyFindings,
+      parseableFences: fileParseable,
+      privateSkippedCount: filePrivateSkipped,
+      pseudoCount: filePseudo,
+      pseudoFenceFindings: filePseudoFenceFindings,
+      pseudoFindings: filePseudoFindings,
+      syntaxFindings: fileSyntaxFindings,
+      totalFences: fileTotal,
+    };
+  }
+
+  if (
+    fenceCacheDirty ||
+    Object.keys(prevFenceCache).length !== Object.keys(nextFenceCache).length
+  ) {
+    writeFenceMetaCache(fenceCachePath, nextFenceCache);
   }
 
   pruneStaleFiles(fencesDir, keepFiles);
@@ -302,6 +418,14 @@ export function checkDocCodeTypecheck({
     resolvedRoot,
     tscBinary,
   });
+
+  if (!cold && isCacheInsideRoot && (!seeded || fenceCacheDirty)) {
+    saveDocCodeBuildCache({
+      buildInfoPath,
+      resolvedCacheDir,
+      resolvedRoot,
+    });
+  }
 
   const findings = [
     ...legacyFenceFindings,
@@ -344,6 +468,47 @@ export function runDocCodeTypecheck({
   root = DEFAULT_ROOT,
   tscBinary,
 } = {}) {
+  const canUsePassCache =
+    (mode === 'check' || mode === 'light') &&
+    !cold &&
+    !pathsOverride &&
+    !ambientPath &&
+    !cacheDir &&
+    !base;
+  const resolvedRoot = canUsePassCache
+    ? realpathSync(path.resolve(root))
+    : null;
+  const passHash = canUsePassCache
+    ? computeDocCodePassHash(resolvedRoot, { tscBinary })
+    : null;
+  if (passHash) {
+    const cached = readDocCodePassCache(resolvedRoot, passHash);
+    if (cached) {
+      return {
+        exitCode: 0,
+        result: {
+          compileMs: 0,
+          fileCount: cached.fileCount,
+          findings: [],
+          grouped: {},
+          legacyCount: cached.legacyCount,
+          legacyFenceFindings: [],
+          mode: 'cached',
+          parseableFences: cached.parseableFences,
+          privateSkippedCount: cached.privateSkippedCount ?? 0,
+          pseudoCount: cached.pseudoCount,
+          pseudoFenceFindings: [],
+          pseudoFindings: [],
+          syntaxFindings: [],
+          totalFences: cached.totalFences,
+          totalMs: 0,
+          typeFindings: [],
+          v53Count: cached.legacyCount,
+        },
+      };
+    }
+  }
+
   const result = checkDocCodeTypecheck({
     ambientPath,
     cacheDir,
@@ -369,6 +534,17 @@ export function runDocCodeTypecheck({
     root,
     rules: DOC_CODE_RULES,
   });
+
+  if (exitCode === 0 && passHash) {
+    writeDocCodePassCache(resolvedRoot, passHash, {
+      fileCount: result.fileCount,
+      legacyCount: result.legacyCount,
+      parseableFences: result.parseableFences,
+      privateSkippedCount: result.privateSkippedCount,
+      pseudoCount: result.pseudoCount,
+      totalFences: result.totalFences,
+    });
+  }
 
   return { exitCode, result };
 }

@@ -14,6 +14,15 @@ import {
   isRawWriterKind,
   ts,
 } from './selection-writes/selection-writes-ast.mjs';
+import {
+  collectSourceFileHashes,
+  computeCheckerFingerprint,
+  extractFileGraphMetadata,
+  isSelectionWritesCacheDisabled,
+  planIncrementalSelectionWrites,
+  readSelectionWritesSnapshot,
+  writeSelectionWritesSnapshot,
+} from './selection-writes/selection-writes-cache.mjs';
 import { createCheckContext } from './selection-writes/selection-writes-reach.mjs';
 import { readsOf } from './selection-writes/selection-writes-reads.mjs';
 
@@ -40,7 +49,12 @@ const listSourceFiles = (directory) =>
       : [];
   });
 
-export const findSelectionWrites = ({ files, options, root }) => {
+export const findSelectionWrites = ({
+  collectGraph = false,
+  files,
+  options,
+  root,
+}) => {
   const safeRealpath = createSafeRealpath();
   const program = ts.createProgram(files, { ...options, noEmit: true });
   const checker = program.getTypeChecker();
@@ -108,6 +122,13 @@ export const findSelectionWrites = ({ files, options, root }) => {
     visit(file);
   }
 
+  if (collectGraph) {
+    return {
+      found,
+      graphMeta: extractFileGraphMetadata(program, root, files, safeRealpath),
+    };
+  }
+
   return found;
 };
 
@@ -135,6 +156,25 @@ const readTsconfig = (repoRoot) => {
 
   return parsed.options;
 };
+
+const hydrateFinding = (raw) => {
+  const table = isRawWriterKind(raw.kind) ? WRITER_EXCEPTIONS : EXCEPTIONS;
+  return {
+    ...raw,
+    exception: table.find(
+      (exception) => exception.file === raw.file && exception.fn === raw.fn
+    ),
+  };
+};
+
+const dehydrateFinding = ({ column, file, fn, kind, line, method }) => ({
+  column,
+  file,
+  fn,
+  kind,
+  line,
+  method,
+});
 
 const formatFinding = ({ column, file, kind, line, method }) => {
   const at = `${file}:${line}:${column}`;
@@ -214,20 +254,122 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
           )
         )
       : null;
-  const found =
-    files.length > 0
-      ? findSelectionWrites({
-          files,
-          options: readTsconfig(repoRoot),
-          root: repoRoot,
-        })
-      : [];
   const scripts = listed
     .filter((file) => REFUSED_SCRIPT_FILE.test(file))
     .map(
       (file) =>
         `${path.relative(repoRoot, file).split(path.sep).join('/')}: a JavaScript file in src; write it in TypeScript so the check can read its types.`
     );
+
+  let found = [];
+  let cacheUpdate = null;
+
+  if (files.length > 0) {
+    const canCache =
+      scopedFiles === null &&
+      scripts.length === 0 &&
+      !isSelectionWritesCacheDisabled();
+    const absByRel = new Map(
+      files.map((abs) => [
+        path.relative(repoRoot, abs).split(path.sep).join('/'),
+        abs,
+      ])
+    );
+    const checkerHash = canCache ? computeCheckerFingerprint(repoRoot) : null;
+    const currentHashes = checkerHash
+      ? collectSourceFileHashes(repoRoot, files)
+      : null;
+    const snapshot =
+      checkerHash && currentHashes
+        ? readSelectionWritesSnapshot(repoRoot, checkerHash)
+        : null;
+    const plan =
+      checkerHash && currentHashes
+        ? planIncrementalSelectionWrites({ absByRel, currentHashes, snapshot })
+        : { mode: 'full' };
+
+    if (plan.mode === 'cached') {
+      for (const rel of absByRel.keys()) {
+        for (const raw of snapshot.files[rel]?.findings ?? []) {
+          found.push(hydrateFinding(raw));
+        }
+      }
+    } else if (plan.mode === 'incremental') {
+      const affectedSet = new Set(plan.affected);
+      const affectedAbs = plan.affected.map((rel) => absByRel.get(rel));
+      const { found: freshFound, graphMeta } = findSelectionWrites({
+        collectGraph: true,
+        files: affectedAbs,
+        options: readTsconfig(repoRoot),
+        root: repoRoot,
+      });
+      const freshByRel = new Map();
+      for (const finding of freshFound) {
+        let list = freshByRel.get(finding.file);
+        if (!list) {
+          list = [];
+          freshByRel.set(finding.file, list);
+        }
+        list.push(finding);
+      }
+      const nextSnapshotFiles = {};
+      for (const rel of absByRel.keys()) {
+        if (affectedSet.has(rel)) {
+          const list = freshByRel.get(rel) ?? [];
+          found.push(...list);
+          const meta = graphMeta.get(rel) ?? { hasAmbient: false, imports: [] };
+          nextSnapshotFiles[rel] = {
+            findings: list.map(dehydrateFinding),
+            hasAmbient: meta.hasAmbient,
+            hash: currentHashes.get(rel),
+            imports: meta.imports,
+          };
+        } else {
+          const prev = snapshot.files[rel];
+          for (const raw of prev?.findings ?? []) {
+            found.push(hydrateFinding(raw));
+          }
+          nextSnapshotFiles[rel] = prev;
+        }
+      }
+      cacheUpdate = { checkerHash, filesMap: nextSnapshotFiles };
+    } else if (checkerHash && currentHashes) {
+      const { found: fullFound, graphMeta } = findSelectionWrites({
+        collectGraph: true,
+        files,
+        options: readTsconfig(repoRoot),
+        root: repoRoot,
+      });
+      found = fullFound;
+      const byRel = new Map();
+      for (const finding of fullFound) {
+        let list = byRel.get(finding.file);
+        if (!list) {
+          list = [];
+          byRel.set(finding.file, list);
+        }
+        list.push(finding);
+      }
+      const nextSnapshotFiles = {};
+      for (const rel of absByRel.keys()) {
+        const meta = graphMeta.get(rel) ?? { hasAmbient: false, imports: [] };
+        nextSnapshotFiles[rel] = {
+          findings: (byRel.get(rel) ?? []).map(dehydrateFinding),
+          hasAmbient: meta.hasAmbient,
+          hash: currentHashes.get(rel),
+          imports: meta.imports,
+        };
+      }
+      cacheUpdate = { checkerHash, filesMap: nextSnapshotFiles };
+    } else {
+      found = findSelectionWrites({
+        files,
+        options: readTsconfig(repoRoot),
+        root: repoRoot,
+      });
+    }
+  }
+
   const problems = found
     .filter((finding) => !finding.exception)
     .map(formatFinding)
@@ -248,6 +390,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       `check-selection-writes: ${problems.length + stale.length} finding(s)`
     );
     process.exit(1);
+  }
+
+  if (cacheUpdate) {
+    writeSelectionWritesSnapshot(
+      repoRoot,
+      cacheUpdate.checkerHash,
+      cacheUpdate.filesMap
+    );
   }
 
   const selectionReads = found.filter((f) => !isRawWriterKind(f.kind)).length;

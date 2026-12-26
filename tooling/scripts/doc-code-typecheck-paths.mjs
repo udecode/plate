@@ -1,4 +1,4 @@
-import {
+import fs, {
   existsSync,
   lstatSync,
   mkdirSync,
@@ -10,8 +10,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import module, { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import url, { fileURLToPath } from 'node:url';
 
 import { toPosix } from './doc-code-typecheck-prelude.mjs';
 import { groupFindings } from './finding-baseline.mjs';
@@ -210,13 +211,48 @@ export function groupDocFindings(findings) {
   };
 }
 
+const localRequire = createRequire(import.meta.url);
+const nativeTscCache = new Map();
+
 export function resolveTscBinary(root) {
+  const normalizedRoot = path.resolve(root);
+  const cached = nativeTscCache.get(normalizedRoot);
+  if (cached && existsSync(cached)) return cached;
+
+  for (const base of [normalizedRoot, DEFAULT_ROOT]) {
+    const getExePathFile = path.join(
+      base,
+      'node_modules',
+      'typescript',
+      'lib',
+      'getExePath.js'
+    );
+    if (!existsSync(getExePathFile)) continue;
+    try {
+      const loaded = localRequire(getExePathFile);
+      const getExePath =
+        typeof loaded === 'function' ? loaded : loaded?.default;
+      if (typeof getExePath === 'function') {
+        const exe = getExePath({ fs, module, path, url });
+        if (typeof exe === 'string' && existsSync(exe)) {
+          nativeTscCache.set(normalizedRoot, exe);
+          return exe;
+        }
+      }
+    } catch {
+      // Fall back to .bin/tsc shim.
+    }
+  }
+
   const candidates = [
-    path.join(root, 'node_modules/.bin/tsc'),
+    path.join(normalizedRoot, 'node_modules/.bin/tsc'),
     path.join(DEFAULT_ROOT, 'node_modules/.bin/tsc'),
   ];
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    if (existsSync(candidate)) {
+      nativeTscCache.set(normalizedRoot, candidate);
+      return candidate;
+    }
   }
   return 'tsc';
 }

@@ -25,7 +25,10 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
       'tooling/config/tsconfig.type-tests.json',
       'tooling/scripts/check-doc-code-typecheck.mjs',
       'tooling/scripts/check-doc-code-typecheck.test.mjs',
+      'tooling/scripts/doc-code-typecheck-cache.mjs',
+      'tooling/scripts/doc-code-typecheck-compile.mjs',
       'tooling/scripts/doc-code-typecheck-paths.mjs',
+      'tooling/scripts/doc-code-typecheck-prelude.mjs',
       'tooling/scripts/doc-fence-meta.mjs',
       'tooling/scripts/finding-baseline.mjs'
     ),

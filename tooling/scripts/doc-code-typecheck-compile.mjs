@@ -27,7 +27,26 @@ export function runTscCompilation({
     return { compileMs: 0, typeFindings };
   }
 
-  const paths = pathsOverride ?? loadWorkspacePaths(resolvedRoot);
+  const isCacheInsideRoot =
+    !pathsOverride && resolvedCacheDir.startsWith(`${resolvedRoot}${path.sep}`);
+  const toConfigPath = (absPath) =>
+    isCacheInsideRoot
+      ? toPosix(path.relative(resolvedCacheDir, absPath))
+      : toPosix(absPath);
+  const rawPaths = pathsOverride ?? loadWorkspacePaths(resolvedRoot);
+  const paths = isCacheInsideRoot
+    ? {
+        ...Object.fromEntries(
+          Object.entries(rawPaths).map(([key, targets]) => [
+            key,
+            targets.map((target) => toConfigPath(target)),
+          ])
+        ),
+        ...(resolvedAmbient
+          ? { '#doc-code-ambient': [toConfigPath(resolvedAmbient)] }
+          : {}),
+      }
+    : rawPaths;
   const tsconfig = {
     compilerOptions: {
       allowJs: true,
@@ -54,7 +73,7 @@ export function runTscCompilation({
         : [],
     },
     include: [
-      ...(resolvedAmbient ? [toPosix(resolvedAmbient)] : []),
+      ...(resolvedAmbient ? [toConfigPath(resolvedAmbient)] : []),
       './fences/**/*.tsx',
     ],
   };

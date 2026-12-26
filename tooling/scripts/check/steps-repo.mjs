@@ -369,7 +369,7 @@ export const steps = [
     cores: 8,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: `node tooling/scripts/ensure-platejs-dist.mjs && sh -c '(node node_modules/typescript/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/plate-verify.tsbuildinfo -p plate-verify/tsconfig.json) & p1=$!; (node plate-verify/scripts/build.mjs && node plate-verify/scripts/run-tests.mjs) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`,
+    run: 'node tooling/scripts/ensure-platejs-dist.mjs && node plate-verify/scripts/run-check.mjs',
     fix: 'Fix plate-verify/ typecheck, bundle build, or must-fail canary failures and rerun pnpm check private-plate-verify',
     invariant:
       'plate-verify typechecks, builds dist/plate-verify.mjs, and passes all must-fail mutation-canary and integration tests against built plitejs and platejs dist.',
@@ -378,6 +378,7 @@ export const steps = [
         (file) =>
           file === 'tooling/scripts/ensure-platejs-dist.mjs' ||
           file === 'tooling/config/bun-test-shard-preload.mjs' ||
+          file === 'api/scripts/resolve-native-tsc.mjs' ||
           file.startsWith('plate-verify/') ||
           file.startsWith('business/src/registry/') ||
           file.startsWith('business/test/') ||
@@ -389,8 +390,8 @@ export const steps = [
           PLATEJS_BUILD_INPUTS.includes(file) ||
           (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
-    // ensure-platejs-dist.mjs checks packages/platejs/dist freshness and rebuilds it from tracked sources when missing or stale.
-    ignoredReads: ['packages/platejs/dist/'],
+    // ensure-platejs-dist.mjs rebuilds packages/platejs/dist and run-check.mjs rebuilds plate-verify/dist from tracked sources when missing or stale.
+    ignoredReads: ['packages/platejs/dist/', 'plate-verify/dist/'],
     key: [],
     filesOnly: true,
   },

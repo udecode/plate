@@ -8,8 +8,14 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { needsPlateDistBuild } from '../../../../tooling/scripts/ensure-platejs-dist.mjs';
+import {
+  computeAgentBehaviorCacheHash,
+  hasAgentBehaviorCacheHit,
+  writeAgentBehaviorCacheHit,
+} from './agent-behavior-cache';
 import { summarizeCommandFailure } from './harness';
 
 export const SIGNOUT_TEST_FILES = [
@@ -355,10 +361,10 @@ const isAgentDistUpToDate = (
   return areAgentPrivateMirrorsUpToDate(repoRoot, agentAppDir);
 };
 
-const ensureAgentAppSynced = (
+const ensureAgentAppSynced = async (
   repoRoot: string,
   agentAppDir: string
-): BehaviorProofResult => {
+): Promise<BehaviorProofResult> => {
   const syncScript = resolve(agentAppDir, 'tooling/sync-plate.mjs');
   if (!existsSync(syncScript)) return { ok: true, summary: '' };
 
@@ -369,6 +375,56 @@ const ensureAgentAppSynced = (
 
   if (isAgentDistUpToDate(repoRoot, agentAppDir, platePrebuilt)) {
     return { ok: true, summary: '' };
+  }
+
+  const enginePath = resolve(
+    repoRoot,
+    'private-apps/shared/template-sync/engine.mjs'
+  );
+  const manifestPath = resolve(agentAppDir, 'tooling/sync-manifest.json');
+  if (existsSync(enginePath) && existsSync(manifestPath)) {
+    try {
+      const { runTemplateSync } = (await import(
+        pathToFileURL(enginePath).href
+      )) as {
+        runTemplateSync: (opts: {
+          argv: string[];
+          manifest: unknown;
+          root: string;
+        }) => void;
+      };
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+      const prevCi = process.env.CI;
+      const prevLefthook = process.env.LEFTHOOK;
+      process.env.CI = '1';
+      process.env.LEFTHOOK = '0';
+      try {
+        runTemplateSync({
+          argv: [
+            '--local',
+            '--packages-only',
+            '--allow-unused',
+            ...(platePrebuilt ? ['--no-build'] : []),
+          ],
+          manifest,
+          root: agentAppDir,
+        });
+      } finally {
+        if (prevCi === undefined) delete process.env.CI;
+        else process.env.CI = prevCi;
+        if (prevLefthook === undefined) delete process.env.LEFTHOOK;
+        else process.env.LEFTHOOK = prevLefthook;
+      }
+      return { ok: true, summary: '' };
+    } catch (error) {
+      return {
+        ok: false,
+        summary: summarizeCommandFailure(
+          '',
+          error instanceof Error ? error.message : String(error)
+        ),
+      };
+    }
   }
 
   const proc = spawnSync(
@@ -444,27 +500,63 @@ export const startAgentBehaviorProofs = (
 ): Promise<AgentBehaviorProofs> | null => {
   if (!needsAnyBehaviorLaw(caseFilter)) return null;
 
-  const agentSync = ensureAgentAppSynced(repoRoot, agentAppDir);
-  if (!agentSync.ok) {
-    const failed: BehaviorProofResult = {
-      ok: false,
-      summary: `sync-plate failed: ${agentSync.summary}`,
+  return (async () => {
+    const pkgDistDir = join(repoRoot, 'packages/platejs/dist');
+    const platePrebuilt = (process.env.PLATE_DIST_PREBUILT ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .includes('platejs');
+    const distFresh =
+      existsSync(pkgDistDir) &&
+      (platePrebuilt || !needsPlateDistBuild(repoRoot));
+    const cacheHash =
+      !caseFilter && distFresh
+        ? computeAgentBehaviorCacheHash(
+            repoRoot,
+            computeDistStatSignature(
+              pkgDistDir,
+              join(repoRoot, 'packages/platejs/package.json')
+            )
+          )
+        : null;
+    if (cacheHash && hasAgentBehaviorCacheHit(repoRoot, cacheHash)) {
+      const okResult: BehaviorProofResult = { ok: true, summary: '' };
+      return { signoutProof: okResult, syncProof: okResult };
+    }
+
+    const agentSync = await ensureAgentAppSynced(repoRoot, agentAppDir);
+    if (!agentSync.ok) {
+      const failed: BehaviorProofResult = {
+        ok: false,
+        summary: `sync-plate failed: ${agentSync.summary}`,
+      };
+      return { signoutProof: failed, syncProof: failed };
+    }
+
+    const testEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH:
+        resolveBunTestTranspilerCacheDir(repoRoot),
     };
-    return Promise.resolve({ signoutProof: failed, syncProof: failed });
-  }
 
-  const testEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-    BUN_RUNTIME_TRANSPILER_CACHE_PATH:
-      resolveBunTestTranspilerCacheDir(repoRoot),
-  };
-
-  return runBunTestAsync(
-    agentAppDir,
-    [...SIGNOUT_TEST_FILES, ...SYNC_TEST_FILES],
-    testEnv
-  ).then(async (combined) => {
+    const combined = await runBunTestAsync(
+      agentAppDir,
+      [...SIGNOUT_TEST_FILES, ...SYNC_TEST_FILES],
+      testEnv
+    );
     if (combined.ok) {
+      const postHash =
+        cacheHash ??
+        (!caseFilter && existsSync(pkgDistDir)
+          ? computeAgentBehaviorCacheHash(
+              repoRoot,
+              computeDistStatSignature(
+                pkgDistDir,
+                join(repoRoot, 'packages/platejs/package.json')
+              )
+            )
+          : null);
+      if (postHash) writeAgentBehaviorCacheHit(repoRoot, postHash);
       return { signoutProof: combined, syncProof: combined };
     }
 
@@ -473,5 +565,5 @@ export const startAgentBehaviorProofs = (
       runBunTestAsync(agentAppDir, SYNC_TEST_FILES, testEnv),
     ]);
     return { signoutProof, syncProof };
-  });
+  })();
 };

@@ -10,7 +10,19 @@ import {
 } from './doc-fence-meta.mjs';
 
 const require = createRequire(import.meta.url);
-export const ts = require('@typescript/typescript6');
+let cachedTs = null;
+export function getTs() {
+  cachedTs ??= require('@typescript/typescript6');
+  return cachedTs;
+}
+export const ts = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      return getTs()[prop];
+    },
+  }
+);
 
 const SKIPPED_DOC_DIRS = new Set(['changelog', 'releases']);
 const AMBIENT_NAMES = [
