@@ -33,6 +33,9 @@ export const isProse = (file) =>
   PROSE.test(file) && (!file.includes('/') || unlinted(file));
 export const FORMATTER_ONLY = new Set(['skills-lock.json']);
 const isPrivateApp = (file) => file.startsWith('private-apps/');
+const FORMAL_INVARIANT_SCRIPT =
+  /^(?:apps|packages)\/[^/]+\/scripts\/[^/]*invariants(?:[./-]|$)/u;
+const isFormalInvariantScript = (file) => FORMAL_INVARIANT_SCRIPT.test(file);
 export const formatted = (files) =>
   files.some((file) => !unlinted(file) && !isPrivateApp(file));
 export const CODE = /\.(?:[cm]?[jt]sx?|sh)$/u;
@@ -317,6 +320,7 @@ export const toolingReach = (file) => {
         !reach.product &&
         hit !== 'package.json' &&
         !isPrivateApp(hit) &&
+        !isFormalInvariantScript(hit) &&
         (CODE.test(hit) || BUILD_CONFIG.test(hit))
       ) {
         reach.product = first ? named(hit) : carriesTypes(hit);
