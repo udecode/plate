@@ -7,6 +7,7 @@ import type {
   PageLayoutPage,
   PageSettings,
 } from './page-settings';
+import type { FlowLineBox, FlowSolverResult } from './solver';
 
 type PaginationFlowFootnoteCitation = Readonly<{
   definitionKey: string;
@@ -124,15 +125,23 @@ export type MeasuredTableMeta<TTable = unknown, TRow = unknown> = Readonly<{
 export type FlowBlockFootnote = Readonly<{
   height: number;
   id: string;
+  originOffset?: number;
 }>;
 
 export type FlowBlockItem = BlockFlowHints & {
   collapsedMarginTop: number;
+  columnBreakBefore?: boolean;
+  columnSpan?: 'all' | 'none';
+  containerPadBottom?: number;
+  containerPadTop?: number;
   footnotes?: readonly FlowBlockFootnote[];
   height: number;
   key: string;
+  lines?: readonly FlowLineBox[];
+  sectionIndex?: number;
   splittable?: boolean;
   trailingPadding?: number;
+  widowControl?: boolean;
 };
 
 export type PageBreakEntry = Readonly<{
@@ -154,6 +163,7 @@ export type PageSliceState = {
   keys: string[];
   pages: PageLayoutPage[];
   placedInsertionPages: Map<string, number>;
+  solverResult?: FlowSolverResult;
   trailingPaddings: number[];
 };
 

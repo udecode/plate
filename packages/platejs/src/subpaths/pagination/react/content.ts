@@ -18,7 +18,8 @@ import {
   readPaginationPluginState,
   subscribePaginationPluginStore,
 } from '../../../pagination/plugin-state';
-import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
+import { useOptionalEditor } from '../../../react/controller';
+import { useEditableRef } from '../../../react/refs';
 import { usePageLayout } from './hooks';
 import { PaginationContentNestingContext } from './stores';
 import { PaginationSurface } from './surface';

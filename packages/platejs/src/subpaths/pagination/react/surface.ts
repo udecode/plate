@@ -20,10 +20,10 @@ import {
   buildInitialPageLayoutSnapshot,
   findVisiblePageRange,
   totalPagesHeight,
-} from '../../../pagination/page-geometry';
+} from '../../../pagination/layout-adapter';
+import { useOptionalEditor } from '../../../react/controller';
 import { PaginationViewportBridgeContext } from '../../../react/pagination-bridge';
 import { PaginationLayoutContext } from '../../../react/pagination-layout.internal';
-import { useOptionalEditor } from '../../../react/primitives';
 import { clearEditablePaginationAttrs } from './dom-helpers';
 import { attachPaginationController } from './layout-controller';
 import {

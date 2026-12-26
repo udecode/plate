@@ -20,7 +20,7 @@ import {
   type ResolvedPageMetrics,
 } from '../../../pagination';
 import { isPageSettingsStateField } from '../../../pagination/flow-source';
-import { totalPagesHeight } from '../../../pagination/page-geometry';
+import { totalPagesHeight } from '../../../pagination/layout-adapter';
 import {
   readPaginationPluginState,
   subscribePaginationPluginStore,

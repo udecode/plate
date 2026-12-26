@@ -4,10 +4,10 @@ import {
   getFlatTreeParentElement,
   isCssContainingBlock,
   isHTMLElementNode,
+  type ViewportRect,
 } from '../../../dom/geometry';
 import type { PageLayoutSnapshot } from '../../../pagination';
-import { findPageRangeInBounds } from '../../../pagination/page-geometry';
-import type { ViewportRect } from '../../../react/primitives';
+import { findPageRangeInBounds } from '../../../pagination/layout-adapter';
 import type { PageBox, PageBoxMargins } from './types';
 
 const DIRECT_SCAN_PAGE_LIMIT = 6;

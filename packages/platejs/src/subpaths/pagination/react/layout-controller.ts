@@ -18,7 +18,7 @@ import {
   resolveFlowSource,
 } from '../../../pagination/flow-source';
 import type { PagedFlowIndex } from '../../../pagination/footnote-host';
-import { totalPagesHeight } from '../../../pagination/page-geometry';
+import { totalPagesHeight } from '../../../pagination/layout-adapter';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
   findOwnedTable,
@@ -32,15 +32,13 @@ import {
 } from './dom-helpers';
 import { createFragmentPort } from './fragment-port';
 import {
-  resolveDirectBlockGap,
+  type CachedProbedBlock,
+  type LayoutPassContext,
   runFullMountedLayoutPass,
+  runVirtualizedLayoutPass,
   trySparseIncrementalLayoutPass,
   tryWarmSingleBlockFastPath,
 } from './layout-passes';
-import {
-  type LayoutPassContext,
-  runVirtualizedLayoutPass,
-} from './layout-passes-virtualized';
 import { createSharedPaginationResizeHandle } from './resize-pool';
 import {
   createIdleSettlementController,
@@ -551,6 +549,9 @@ export function attachPaginationController(
   const headerMirrorManager = createTableHeaderMirrorManager(editor, editable);
   const scroller =
     virtualizedScrollElement ?? findPaginationScrollContainer(editable);
+  const probedLinesRef: RefObject<Map<string, CachedProbedBlock>> = {
+    current: new Map<string, CachedProbedBlock>(),
+  };
   let disposed = false;
   let docVersion = 0;
   const fragmentPort = createFragmentPort({
@@ -733,6 +734,7 @@ export function attachPaginationController(
     pagedId,
     pageGap,
     pendingScrollToRef,
+    probedLinesRef,
     publish,
     renderFootnotesRef,
     rowBreakStore,
@@ -772,8 +774,7 @@ export function attachPaginationController(
         editableRect,
         zoom,
         prev,
-        activeFlow,
-        resolveDirectBlockGap
+        activeFlow
       );
       return;
     }
@@ -786,6 +787,7 @@ export function attachPaginationController(
           editableRect,
           metrics,
           breakMarginSigRef.current,
+          fragmentPort,
           hasChromeChildrenRef.current,
           dirtyIndices,
           prev,
@@ -831,6 +833,7 @@ export function attachPaginationController(
             lastResizeWidth !== null && nextWidth !== lastResizeWidth;
           lastResizeWidth = nextWidth;
           if (!widthChanged) return;
+          probedLinesRef.current.clear();
           updateScrollWindow();
           schedulePass('full');
         })
@@ -884,8 +887,7 @@ export function attachPaginationController(
       (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') ||
       event.altKey ||
       event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey
+      event.metaKey
     ) {
       return;
     }
@@ -903,11 +905,40 @@ export function attachPaginationController(
       root: editor.state.root ?? 'main',
     });
     if (crossed) {
-      // native-override: step ArrowUp/ArrowDown across an intra-block page gap spacer directly to the opposing page line at goalX
+      // native-override: step ArrowUp/ArrowDown (and Shift+Arrow) across an intra-block CSS exclusion band directly to the opposing page line at goalX
       event.preventDefault();
       editor.tx((tx) => {
-        selectionSet(tx, { anchor: crossed, focus: crossed, kind: 'text' });
+        selectionSet(tx, {
+          anchor: event.shiftKey ? sel.anchor : crossed,
+          focus: crossed,
+          kind: 'text',
+        });
       });
+    }
+  };
+
+  const runSyncPrePaintPass = (
+    mode: 'full' | 'incremental',
+    dirtyIndices: readonly number[] = []
+  ) => {
+    if (pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pendingRafId);
+      pendingRafId = null;
+      pendingMode = null;
+      pendingDirty.clear();
+    }
+    runLayoutPass(mode, dirtyIndices);
+  };
+
+  const onCompositionUpdate = () => {
+    settlement.notifyUserInput();
+    if (disposed || !editable.isConnected) return;
+    const sel = editor?.state.selection;
+    const idx = sel && sel.kind === 'text' ? sel.focus.path[0] : undefined;
+    if (typeof idx === 'number') {
+      runSyncPrePaintPass('incremental', [idx]);
+    } else {
+      runSyncPrePaintPass('full');
     }
   };
 
@@ -925,6 +956,7 @@ export function attachPaginationController(
 
   editable.addEventListener('keydown', onEditableKeyDown);
   editable.addEventListener('beforeinput', onUserInput, { passive: true });
+  editable.addEventListener('compositionupdate', onCompositionUpdate);
   win?.addEventListener('beforeprint', onBeforePrint);
 
   const unsubscribeCommit = editor?.subscribe((commit) => {
@@ -938,13 +970,23 @@ export function attachPaginationController(
     lastCommitBlockCount = nextBlockCount;
 
     if (lengthChanged) {
-      schedulePass('full');
+      if (editable.isConnected && !virtualizedChildRef.current) {
+        runSyncPrePaintPass('full');
+      } else {
+        schedulePass('full');
+      }
       return;
     }
 
     const dirty = extractDirtyTopLevelIndicesFromCommit(commit, activeRoot);
     if (!dirty || dirty.length === 0) {
-      schedulePass('full');
+      if (editable.isConnected && !virtualizedChildRef.current) {
+        runSyncPrePaintPass('full');
+      } else {
+        schedulePass('full');
+      }
+    } else if (editable.isConnected && !virtualizedChildRef.current) {
+      runSyncPrePaintPass('incremental', dirty);
     } else {
       schedulePass('incremental', dirty);
     }
@@ -965,6 +1007,7 @@ export function attachPaginationController(
     getToroidalPlacerHost(editable)?.setPlacer(null);
     editable.removeEventListener('keydown', onEditableKeyDown);
     editable.removeEventListener('beforeinput', onUserInput);
+    editable.removeEventListener('compositionupdate', onCompositionUpdate);
     win?.removeEventListener('beforeprint', onBeforePrint);
     unsubscribeCommit?.();
     resizeObserver?.disconnect();
