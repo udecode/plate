@@ -1,11 +1,6 @@
 import { TextAlignPlugin } from 'platejs';
 import { HtmlPlugin } from 'platejs/html';
-import { MarkdownPlugin } from 'platejs/markdown';
 import { UploadPlugin } from 'platejs/upload';
-import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
-import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 
 import { alignConfig } from './align-config';
 import { BaseBasicBlocksKit } from './basic-blocks-static';
@@ -20,6 +15,7 @@ import { BaseFootnoteKit } from './footnote-static';
 import { LineHeightKit } from './line-height';
 import { BaseLinkKit } from './link-static';
 import { BaseListKit } from './list-static';
+import { MarkdownKit } from './markdown';
 import { BaseMathKit } from './math-static';
 import { BaseMediaKit } from './media-static';
 import { BaseMentionKit } from './mention-static';
@@ -48,14 +44,5 @@ export const BaseEditorKit = [
   ...BaseListKit,
   TextAlignPlugin.configure(alignConfig),
   ...LineHeightKit,
-  MarkdownPlugin.configure({
-    initialState: {
-      remarkPlugins: [
-        remarkMath,
-        remarkGfm,
-        remarkCjkFriendly,
-        remarkCjkFriendlyGfmStrikethrough,
-      ],
-    },
-  }),
+  ...MarkdownKit,
 ] as const;

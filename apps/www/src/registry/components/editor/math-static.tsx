@@ -1,4 +1,6 @@
 import { cn } from 'cn';
+
+import 'katex/dist/katex.min.css';
 import katex, { type KatexOptions } from 'katex';
 import { EquationPlugin, InlineEquationPlugin } from 'platejs/math';
 import { type EditorElementProps, EditorElement } from 'platejs/static';

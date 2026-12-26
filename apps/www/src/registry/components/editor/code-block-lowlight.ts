@@ -1,19 +1,4 @@
-import bash from 'highlight.js/lib/languages/bash';
-import c from 'highlight.js/lib/languages/c';
-import cpp from 'highlight.js/lib/languages/cpp';
-import css from 'highlight.js/lib/languages/css';
-import diff from 'highlight.js/lib/languages/diff';
-import go from 'highlight.js/lib/languages/go';
-import java from 'highlight.js/lib/languages/java';
-import javascript from 'highlight.js/lib/languages/javascript';
-import json from 'highlight.js/lib/languages/json';
-import markdown from 'highlight.js/lib/languages/markdown';
-import rust from 'highlight.js/lib/languages/rust';
-import sql from 'highlight.js/lib/languages/sql';
-import typescript from 'highlight.js/lib/languages/typescript';
-import xml from 'highlight.js/lib/languages/xml';
-import yaml from 'highlight.js/lib/languages/yaml';
-import { createLowlight, type LanguageFn } from 'lowlight';
+import { common, createLowlight, type LanguageFn } from 'lowlight';
 
 import {
   findCodeBlockLanguage,
@@ -410,65 +395,62 @@ type CodeBlockLowlightTarget = {
   registerAlias?: ReturnType<typeof createLowlight>['registerAlias'];
 };
 
-export type CodeBlockLanguageLoader = () => Promise<
-  Readonly<{ default: LanguageFn }>
->;
+type LazyLanguageLoader = () => Promise<Readonly<{ default: LanguageFn }>>;
 
-const coreCodeBlockGrammars: Readonly<Record<string, LanguageFn>> = {
-  bash,
-  c,
-  cpp,
-  css,
-  diff,
-  go,
-  java,
-  javascript,
-  json,
-  markdown,
-  python: pythonBrowserSafe,
-  rust,
-  sql,
-  typescript,
-  xml,
-  yaml,
+const lazyLanguageLoaders: Readonly<Record<string, LazyLanguageLoader>> = {
+  basic: () => import('highlight.js/lib/languages/basic'),
+  bnf: () => import('highlight.js/lib/languages/bnf'),
+  clojure: () => import('highlight.js/lib/languages/clojure'),
+  coffeescript: () => import('highlight.js/lib/languages/coffeescript'),
+  coq: () => import('highlight.js/lib/languages/coq'),
+  dart: () => import('highlight.js/lib/languages/dart'),
+  dockerfile: () => import('highlight.js/lib/languages/dockerfile'),
+  ebnf: () => import('highlight.js/lib/languages/ebnf'),
+  elixir: () => import('highlight.js/lib/languages/elixir'),
+  elm: () => import('highlight.js/lib/languages/elm'),
+  erlang: () => import('highlight.js/lib/languages/erlang'),
+  fortran: () => import('highlight.js/lib/languages/fortran'),
+  fsharp: () => import('highlight.js/lib/languages/fsharp'),
+  gherkin: () => import('highlight.js/lib/languages/gherkin'),
+  glsl: () => import('highlight.js/lib/languages/glsl'),
+  groovy: () => import('highlight.js/lib/languages/groovy'),
+  haskell: () => import('highlight.js/lib/languages/haskell'),
+  julia: () => import('highlight.js/lib/languages/julia'),
+  latex: () => import('highlight.js/lib/languages/latex'),
+  lisp: () => import('highlight.js/lib/languages/lisp'),
+  livescript: () => import('highlight.js/lib/languages/livescript'),
+  llvm: () => import('highlight.js/lib/languages/llvm'),
+  mathematica: () => import('highlight.js/lib/languages/mathematica'),
+  matlab: () => import('highlight.js/lib/languages/matlab'),
+  nix: () => import('highlight.js/lib/languages/nix'),
+  ocaml: () => import('highlight.js/lib/languages/ocaml'),
+  pascal: () => import('highlight.js/lib/languages/delphi'),
+  powershell: () => import('highlight.js/lib/languages/powershell'),
+  prolog: () => import('highlight.js/lib/languages/prolog'),
+  protobuf: () => import('highlight.js/lib/languages/protobuf'),
+  reasonml: () => import('highlight.js/lib/languages/reasonml'),
+  scala: () => import('highlight.js/lib/languages/scala'),
+  scheme: () => import('highlight.js/lib/languages/scheme'),
+  smalltalk: () => import('highlight.js/lib/languages/smalltalk'),
+  verilog: () => import('highlight.js/lib/languages/verilog'),
+  vhdl: () => import('highlight.js/lib/languages/vhdl'),
+  x86asm: () => import('highlight.js/lib/languages/x86asm'),
 };
 
-const coreLanguageAliases: Readonly<Record<string, readonly string[]>> = {
-  bash: ['sh', 'zsh', 'shell', 'console'],
-  c: ['h'],
-  cpp: ['c++', 'cc', 'cxx', 'hpp'],
-  diff: ['patch'],
-  go: ['golang'],
-  javascript: ['cjs', 'js', 'jsx', 'mjs'],
-  json: ['jsonc'],
-  markdown: ['md', 'mdx'],
-  python: stablePythonAliases,
-  rust: ['rs'],
-  typescript: ['cts', 'mts', 'ts', 'tsx'],
-  xml: ['htm', 'html', 'markup', 'svg', 'xhtml'],
-  yaml: ['yml'],
+const lazyLanguageAliases: Readonly<Record<string, string>> = {
+  cson: 'coffeescript',
+  dfm: 'pascal',
+  dpr: 'pascal',
+  iced: 'coffeescript',
+  nixos: 'nix',
+  ps: 'powershell',
+  svh: 'verilog',
+  v: 'verilog',
 };
 
-const customLanguageLoaders = new Map<string, CodeBlockLanguageLoader>();
 const grammarPromises = new Map<string, Promise<LanguageFn>>();
 
-/**
- * Registers an optional dynamic Highlight.js grammar loader for a language
- * outside the lean core set so applications pay only for grammars they choose.
- */
-export const registerCodeBlockLanguageLoader = (
-  language: string,
-  loader: CodeBlockLanguageLoader
-) => {
-  const canonical =
-    resolveCodeBlockLanguage(language) ?? language.trim().toLowerCase();
-
-  if (!canonical) return;
-
-  customLanguageLoaders.set(canonical, loader);
-};
-
-const loadGrammar = (canonical: string, loader: CodeBlockLanguageLoader) => {
+const loadGrammar = (canonical: string, loader: LazyLanguageLoader) => {
   const cached = grammarPromises.get(canonical);
 
   if (cached) return cached;
@@ -486,26 +468,20 @@ const loadGrammar = (canonical: string, loader: CodeBlockLanguageLoader) => {
 };
 
 /**
- * Create a Lowlight instance preloaded with `grammars` (defaulting to the lean
- * core web/systems Highlight.js grammars plus the browser-safe Python grammar).
- * Call `registerCodeBlockLanguageLoader` to attach additional lazy grammars, or
- * pass `common` / `all` from `'lowlight'` when every Highlight.js grammar is
- * needed synchronously.
+ * Create a Lowlight instance preloaded with `grammars` (defaulting to the 37
+ * common Highlight.js grammars) and the browser-safe Python grammar whenever
+ * `grammars` includes `python`. Pair with `loadCodeBlockLanguage` to load less
+ * common picker languages on demand, or pass `all` from `'lowlight'` for
+ * synchronous SSR highlighting of every Highlight.js grammar.
  */
 export const createCodeBlockLowlight = (
-  grammars: Readonly<Record<string, LanguageFn>> = coreCodeBlockGrammars
+  grammars: Readonly<Record<string, LanguageFn>> = common
 ) => {
   const lowlight = createLowlight(grammars);
 
   if ('python' in grammars) {
     lowlight.register('python', pythonBrowserSafe);
     lowlight.registerAlias('python', stablePythonAliases);
-  }
-
-  for (const [name, aliases] of Object.entries(coreLanguageAliases)) {
-    if (name in grammars) {
-      lowlight.registerAlias(name, [...aliases]);
-    }
   }
 
   return lowlight;
@@ -529,16 +505,12 @@ export const loadCodeBlockLanguage = async (
   if (!normalized || normalized === 'plaintext') return false;
   if (lowlight.registered(normalized)) return false;
 
-  const canonical = resolveCodeBlockLanguage(normalized);
+  const canonical =
+    lazyLanguageAliases[normalized] ?? resolveCodeBlockLanguage(normalized);
 
   if (!canonical) return false;
 
-  if (lowlight.registered(canonical)) {
-    lowlight.registerAlias(canonical, [normalized]);
-    return true;
-  }
-
-  const loader = customLanguageLoaders.get(canonical);
+  const loader = lazyLanguageLoaders[canonical];
 
   if (!loader) return false;
 

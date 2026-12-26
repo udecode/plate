@@ -1,4 +1,10 @@
 import {
+  ErrorCodes,
+  parse as parseHtml5,
+  type DefaultTreeAdapterTypes,
+} from 'parse5';
+
+import {
   type Descendant,
   type Editor,
   EditorHtmlApiPort,
@@ -26,6 +32,10 @@ import {
   type MathmlTex,
   rebuildTexFromMathml,
 } from './mathmlTex.internal';
+
+type P5Node = DefaultTreeAdapterTypes.Node;
+type P5Element = DefaultTreeAdapterTypes.Element;
+type P5Text = DefaultTreeAdapterTypes.TextNode;
 
 const BLANK_TEXT_RE = /^[\t\n\f\r ]*$/u;
 const DEFAULT_MAX_DEPTH = 256;
@@ -188,7 +198,7 @@ export interface EquationHtmlParseOptions {
   readonly maxDepth?: number;
 }
 
-/** Base node wrapper over parsed HTML/MathML tree nodes with zero browser DOM globals. */
+/** Base node wrapper over parse5 AST nodes with zero browser DOM globals. */
 export abstract class HtmlTreeNode implements MathmlNodeLike {
   readonly nodeType: number;
   _parent: HtmlTreeElement | null = null;
@@ -223,9 +233,9 @@ export abstract class HtmlTreeNode implements MathmlNodeLike {
   }
 }
 
-/** Text node wrapper over parsed HTML/MathML text nodes. */
+/** Text node wrapper over parse5 text nodes. */
 class HtmlTreeText extends HtmlTreeNode {
-  nodeValue: string;
+  readonly nodeValue: string;
 
   constructor(value: string) {
     super(3);
@@ -237,7 +247,7 @@ class HtmlTreeText extends HtmlTreeNode {
   }
 }
 
-/** Comment node wrapper over parsed HTML/MathML comments. */
+/** Comment node wrapper over parse5 comment nodes. */
 class HtmlTreeComment extends HtmlTreeNode {
   readonly nodeValue: string;
 
@@ -251,7 +261,7 @@ class HtmlTreeComment extends HtmlTreeNode {
   }
 }
 
-/** Element wrapper over parsed HTML/MathML elements satisfying `MathmlElementLike`. */
+/** Element wrapper over parse5 elements satisfying `MathmlElementLike`. */
 export class HtmlTreeElement extends HtmlTreeNode implements MathmlElementLike {
   readonly localName: string;
   readonly tagName: string;
@@ -455,332 +465,33 @@ export class HtmlTreeElement extends HtmlTreeNode implements MathmlElementLike {
   }
 }
 
-const HTML_VOID_TAGS = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'param',
-  'source',
-  'track',
-  'wbr',
-]);
-
-const HTML_RAW_TEXT_TAGS = new Set([
-  'iframe',
-  'noembed',
-  'noframes',
-  'noscript',
-  'script',
-  'style',
-  'xmp',
-]);
-
-const HTML_RCDATA_TAGS = new Set(['textarea', 'title']);
-
-const HTML_HEAD_TAGS = new Set([
-  'base',
-  'link',
-  'meta',
-  'noscript',
-  'script',
-  'style',
-  'template',
-  'title',
-]);
-
-const HTML_P_CLOSING_TAGS = new Set([
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'details',
-  'dialog',
-  'dir',
-  'div',
-  'dl',
-  'fieldset',
-  'figcaption',
-  'figure',
-  'footer',
-  'form',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'hgroup',
-  'hr',
-  'main',
-  'menu',
-  'nav',
-  'ol',
-  'p',
-  'pre',
-  'search',
-  'section',
-  'table',
-  'ul',
-]);
-
-const HTML_SCOPE_BOUNDARIES = new Set([
-  'applet',
-  'caption',
-  'marquee',
-  'math',
-  'object',
-  'svg',
-  'table',
-  'td',
-  'template',
-  'th',
-]);
-
-const HTML_WIN1252_REPLACEMENTS: Readonly<Record<number, number>> = {
-  0x80: 0x20_ac,
-  0x82: 0x20_1a,
-  0x83: 0x01_92,
-  0x84: 0x20_1e,
-  0x85: 0x20_26,
-  0x86: 0x20_20,
-  0x87: 0x20_21,
-  0x88: 0x02_c6,
-  0x89: 0x20_30,
-  0x8a: 0x01_60,
-  0x8b: 0x20_39,
-  0x8c: 0x01_52,
-  0x8e: 0x01_7d,
-  0x91: 0x20_18,
-  0x92: 0x20_19,
-  0x93: 0x20_1c,
-  0x94: 0x20_1d,
-  0x95: 0x20_22,
-  0x96: 0x20_13,
-  0x97: 0x20_14,
-  0x98: 0x02_dc,
-  0x99: 0x21_22,
-  0x9a: 0x01_61,
-  0x9b: 0x20_3a,
-  0x9c: 0x01_53,
-  0x9e: 0x01_7e,
-  0x9f: 0x01_78,
-};
-
-const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
-  Alpha: '\u0391',
-  ApplyFunction: '\u2061',
-  Beta: '\u0392',
-  Chi: '\u03A7',
-  Delta: '\u0394',
-  Epsilon: '\u0395',
-  Eta: '\u0397',
-  Gamma: '\u0393',
-  Im: '\u2111',
-  InvisibleComma: '\u2063',
-  InvisibleTimes: '\u2062',
-  Iota: '\u0399',
-  Kappa: '\u039A',
-  Lambda: '\u039B',
-  MediumSpace: '\u205F',
-  Mu: '\u039C',
-  NegativeMediumSpace: '\u200B',
-  NegativeThickSpace: '\u200B',
-  NegativeThinSpace: '\u200B',
-  NegativeVeryThinSpace: '\u200B',
-  NoBreak: '\u2060',
-  Nu: '\u039D',
-  Omega: '\u03A9',
-  Omicron: '\u039F',
-  Phi: '\u03A6',
-  Pi: '\u03A0',
-  Prime: '\u2033',
-  Psi: '\u03A8',
-  Re: '\u211C',
-  Rho: '\u03A1',
-  Sigma: '\u03A3',
-  Tau: '\u03A4',
-  Theta: '\u0398',
-  ThickSpace: '\u205F\u200A',
-  ThinSpace: '\u2009',
-  Upsilon: '\u03A5',
-  VeryThinSpace: '\u200A',
-  Xi: '\u039E',
-  Zeta: '\u0396',
-  af: '\u2061',
-  aleph: '\u2135',
-  alpha: '\u03B1',
-  amp: '&',
-  and: '\u2227',
-  ang: '\u2220',
-  apos: "'",
-  approx: '\u2248',
-  asymp: '\u2248',
-  beta: '\u03B2',
-  bull: '\u2022',
-  cap: '\u2229',
-  chi: '\u03C7',
-  cong: '\u2245',
-  copy: '\u00A9',
-  cup: '\u222A',
-  dagger: '\u2020',
-  darr: '\u2193',
-  deg: '\u00B0',
-  delta: '\u03B4',
-  divide: '\u00F7',
-  empty: '\u2205',
-  emsp: '\u2003',
-  ensp: '\u2002',
-  epsilon: '\u03B5',
-  equiv: '\u2261',
-  eta: '\u03B7',
-  exist: '\u2203',
-  forall: '\u2200',
-  gamma: '\u03B3',
-  ge: '\u2265',
-  gt: '>',
-  hArr: '\u21D4',
-  harr: '\u2194',
-  hellip: '\u2026',
-  ic: '\u2063',
-  infin: '\u221E',
-  int: '\u222B',
-  iota: '\u03B9',
-  isin: '\u2208',
-  it: '\u2062',
-  kappa: '\u03BA',
-  lArr: '\u21D0',
-  lambda: '\u03BB',
-  larr: '\u2190',
-  ldquo: '\u201C',
-  le: '\u2264',
-  lrm: '\u200E',
-  lsquo: '\u2018',
-  lt: '<',
-  mdash: '\u2014',
-  middot: '\u00B7',
-  minus: '\u2212',
-  mu: '\u03BC',
-  nabla: '\u2207',
-  nbsp: '\u00A0',
-  ndash: '\u2013',
-  ne: '\u2260',
-  not: '\u00AC',
-  notin: '\u2209',
-  nu: '\u03BD',
-  omega: '\u03C9',
-  omicron: '\u03BF',
-  oplus: '\u2295',
-  or: '\u2228',
-  otimes: '\u2297',
-  part: '\u2202',
-  perp: '\u22A5',
-  phi: '\u03C6',
-  pi: '\u03C0',
-  plusmn: '\u00B1',
-  prime: '\u2032',
-  prod: '\u220F',
-  prop: '\u221D',
-  psi: '\u03C8',
-  quot: '"',
-  rArr: '\u21D2',
-  radic: '\u221A',
-  rarr: '\u2192',
-  rdquo: '\u201D',
-  reg: '\u00AE',
-  rho: '\u03C1',
-  rlm: '\u200F',
-  rsquo: '\u2019',
-  sdot: '\u22C5',
-  shy: '\u00AD',
-  sigma: '\u03C3',
-  sim: '\u223C',
-  sub: '\u2282',
-  sube: '\u2286',
-  sum: '\u2211',
-  sup: '\u2283',
-  supe: '\u2287',
-  tau: '\u03C4',
-  theta: '\u03B8',
-  thinsp: '\u2009',
-  times: '\u00D7',
-  trade: '\u2122',
-  uarr: '\u2191',
-  upsilon: '\u03C5',
-  xi: '\u03BE',
-  zeta: '\u03B6',
-  zwj: '\u200D',
-  zwnj: '\u200C',
-};
-
-const ENTITY_RE = /&(?:#([xX][0-9a-fA-F]+|[0-9]+)|([A-Za-z][A-Za-z0-9]*));/gu;
-
-const isHtmlControlCodePoint = (cp: number): boolean =>
-  (cp >= 0x01 && cp <= 0x08) ||
-  cp === 0x0b ||
-  (cp >= 0x0d && cp <= 0x1f) ||
-  (cp >= 0x7f && cp <= 0x9f);
-
-function decodeHtmlEntities(
-  raw: string,
-  onControlCharRef?: () => void
-): string {
-  if (!raw.includes('&')) return raw;
-  return raw.replace(ENTITY_RE, (match, num?: string, named?: string) => {
-    if (num !== undefined) {
-      const cp =
-        num.startsWith('x') || num.startsWith('X')
-          ? Number.parseInt(num.slice(1), 16)
-          : Number.parseInt(num, 10);
-      if (!Number.isFinite(cp) || cp === 0) return '\uFFFD';
-      if (isHtmlControlCodePoint(cp)) {
-        onControlCharRef?.();
-        const mapped = HTML_WIN1252_REPLACEMENTS[cp];
-        if (mapped !== undefined) return String.fromCodePoint(mapped);
-      }
-      if (cp > 0x10_ff_ff || (cp >= 0xd8_00 && cp <= 0xdf_ff)) {
-        return '\uFFFD';
-      }
-      return String.fromCodePoint(cp);
-    }
-    if (named !== undefined) {
-      const resolved = NAMED_HTML_ENTITIES[named];
-      if (resolved !== undefined) return resolved;
-    }
-    return match;
-  });
+function isP5Element(node: P5Node): node is P5Element {
+  return 'tagName' in node && typeof node.tagName === 'string';
 }
 
-function appendCoalescedText(parent: HtmlTreeElement, value: string): void {
-  if (value.length === 0) return;
-  const last = parent._rawChildNodes.at(-1);
-  if (last instanceof HtmlTreeText) {
-    last.nodeValue += value;
-    return;
+function isP5Text(node: P5Node): node is P5Text {
+  return node.nodeName === '#text';
+}
+
+function findP5ChildElement(
+  parent: { childNodes?: P5Node[] },
+  tagName: string
+): P5Element | null {
+  for (const child of parent.childNodes ?? []) {
+    if (isP5Element(child) && child.tagName === tagName) return child;
   }
-  parent.appendRawChild(new HtmlTreeText(value));
+  return null;
 }
 
-function checkTreeMaxDepth(
-  root: HtmlTreeElement,
-  maxDepth: number
-): number | null {
-  const stack: Array<{
-    readonly depth: number;
-    readonly node: HtmlTreeElement;
-  }> = [{ depth: 0, node: root }];
+function checkP5MaxDepth(root: P5Element, maxDepth: number): number | null {
+  const stack: Array<{ readonly depth: number; readonly node: P5Element }> = [
+    { depth: 0, node: root },
+  ];
   while (stack.length > 0) {
     const item = stack.pop();
     if (!item) break;
-    for (const child of item.node._rawChildNodes) {
-      if (!(child instanceof HtmlTreeElement)) continue;
+    for (const child of item.node.childNodes ?? []) {
+      if (!isP5Element(child)) continue;
       const nextDepth = item.depth + 1;
       if (nextDepth > maxDepth) return nextDepth;
       stack.push({ depth: nextDepth, node: child });
@@ -789,374 +500,45 @@ function checkTreeMaxDepth(
   return null;
 }
 
-function assignSourcePaths(
-  parent: HtmlTreeElement,
-  parentPath: readonly number[]
+function convertP5Children(
+  p5Parent: P5Element,
+  target: HtmlTreeElement,
+  parentPath: readonly number[],
+  recordPaths: boolean
 ): void {
-  const kids = parent._rawChildNodes;
+  const kids = p5Parent.childNodes ?? [];
   for (let i = 0; i < kids.length; i += 1) {
     const child = kids[i];
-    const path = [...parentPath, i];
-    child._sourcePath = path;
-    if (child instanceof HtmlTreeElement) {
-      assignSourcePaths(child, path);
+    const path = recordPaths ? [...parentPath, i] : [];
+    if (isP5Text(child)) {
+      const textNode = new HtmlTreeText(child.value);
+      textNode._sourcePath = path;
+      target.appendRawChild(textNode);
+    } else if (child.nodeName === '#comment') {
+      const comment = new HtmlTreeComment(
+        (child as DefaultTreeAdapterTypes.CommentNode).data
+      );
+      comment._sourcePath = path;
+      target.appendRawChild(comment);
+    } else if (isP5Element(child)) {
+      const el = new HtmlTreeElement(child.tagName, child.attrs ?? []);
+      el._sourcePath = path;
+      target.appendRawChild(el);
+      convertP5Children(child, el, path, recordPaths);
     }
   }
-}
-
-/**
- * Lightweight zero-dependency HTML5 + MathML parser producing `head` and `body`
- * `HtmlTreeElement` trees without `parse5` or browser DOM globals.
- */
-function parseHtmlToHeadAndBody(
-  rawHtml: string,
-  options?: {
-    readonly onControlCharRef?: () => void;
-    readonly recordPaths?: boolean;
-  }
-): { readonly body: HtmlTreeElement; readonly head: HtmlTreeElement } {
-  const html = rawHtml.replace(/\r\n?/gu, '\n');
-  const len = html.length;
-  const head = new HtmlTreeElement('head', []);
-  const body = new HtmlTreeElement('body', []);
-  const onControlCharRef = options?.onControlCharRef;
-
-  let inHead = true;
-  let explicitBodySeen = false;
-  const stack: HtmlTreeElement[] = [];
-  let foreignDepth = 0;
-
-  const currentParent = (): HtmlTreeElement =>
-    stack.at(-1) ?? (inHead ? head : body);
-
-  const popTop = (): void => {
-    const popped = stack.pop();
-    if (
-      popped &&
-      foreignDepth > 0 &&
-      (popped.localName === 'math' || popped.localName === 'svg')
-    ) {
-      foreignDepth -= 1;
-    }
-  };
-
-  const closeTagWithin = (
-    targetTags: ReadonlySet<string>,
-    stopTags: ReadonlySet<string>
-  ): void => {
-    for (let i = stack.length - 1; i >= 0; i -= 1) {
-      const name = stack[i].localName;
-      if (targetTags.has(name)) {
-        while (stack.length > i) popTop();
-        return;
-      }
-      if (stopTags.has(name)) return;
-    }
-  };
-
-  const LI_STOP = new Set([
-    'dir',
-    'menu',
-    'ol',
-    'ul',
-    ...HTML_SCOPE_BOUNDARIES,
-  ]);
-  const DD_DT_STOP = new Set(['dl', ...HTML_SCOPE_BOUNDARIES]);
-  const TABLE_ROW_STOP = new Set(['table', 'tbody', 'tfoot', 'thead']);
-  const TABLE_CELL_STOP = new Set(['table', 'tbody', 'tfoot', 'thead', 'tr']);
-  const TABLE_SECTION_STOP = new Set(['table']);
-  const SINGLE_P = new Set(['p']);
-  const SINGLE_LI = new Set(['li']);
-  const DD_DT = new Set(['dd', 'dt']);
-  const TD_TH = new Set(['td', 'th']);
-  const TD_TH_TR = new Set(['td', 'th', 'tr']);
-  const TABLE_SECTIONS = new Set(['tbody', 'td', 'tfoot', 'th', 'thead', 'tr']);
-
-  const enterBody = (): void => {
-    if (inHead) {
-      while (stack.length > 0) popTop();
-      inHead = false;
-    }
-  };
-
-  let pos = 0;
-  while (pos < len) {
-    const lt = html.indexOf('<', pos);
-    if (lt === -1) {
-      const text = decodeHtmlEntities(html.slice(pos), onControlCharRef);
-      if (inHead && !BLANK_TEXT_RE.test(text)) enterBody();
-      if (!inHead || stack.length > 0) {
-        appendCoalescedText(currentParent(), text);
-      }
-      break;
-    }
-
-    if (lt > pos) {
-      const text = decodeHtmlEntities(html.slice(pos, lt), onControlCharRef);
-      if (inHead && stack.length === 0 && !BLANK_TEXT_RE.test(text)) {
-        enterBody();
-      }
-      if (!inHead || stack.length > 0) {
-        appendCoalescedText(currentParent(), text);
-      }
-      pos = lt;
-    }
-
-    if (html.startsWith('<!--', pos)) {
-      const end = html.indexOf('-->', pos + 4);
-      const data = end === -1 ? html.slice(pos + 4) : html.slice(pos + 4, end);
-      currentParent().appendRawChild(new HtmlTreeComment(data));
-      pos = end === -1 ? len : end + 3;
-      continue;
-    }
-
-    if (html[pos + 1] === '!' || html[pos + 1] === '?') {
-      if (html.startsWith('<![CDATA[', pos)) {
-        const end = html.indexOf(']]>', pos + 9);
-        const data =
-          end === -1 ? html.slice(pos + 9) : html.slice(pos + 9, end);
-        if (inHead && !BLANK_TEXT_RE.test(data)) enterBody();
-        appendCoalescedText(currentParent(), data);
-        pos = end === -1 ? len : end + 3;
-      } else {
-        const end = html.indexOf('>', pos + 2);
-        pos = end === -1 ? len : end + 1;
-      }
-      continue;
-    }
-
-    if (html[pos + 1] === '/') {
-      const gt = html.indexOf('>', pos + 2);
-      if (gt === -1) break;
-      const rawName = html
-        .slice(pos + 2, gt)
-        .trim()
-        .split(/[\t\n\f\r /]/u)[0];
-      const tagName = rawName.toLowerCase();
-      pos = gt + 1;
-
-      if (tagName === 'head') {
-        enterBody();
-        continue;
-      }
-      if (tagName === 'body' || tagName === 'html' || !tagName) {
-        continue;
-      }
-
-      for (let i = stack.length - 1; i >= 0; i -= 1) {
-        const openName = stack[i].localName;
-        if (openName === tagName) {
-          while (stack.length > i) popTop();
-          break;
-        }
-        if (
-          foreignDepth === 0 &&
-          HTML_SCOPE_BOUNDARIES.has(openName) &&
-          !HTML_SCOPE_BOUNDARIES.has(tagName)
-        ) {
-          break;
-        }
-      }
-      continue;
-    }
-
-    const nameStart = pos + 1;
-    let nameEnd = nameStart;
-    while (nameEnd < len) {
-      const code = html.charCodeAt(nameEnd);
-      if (
-        (code >= 65 && code <= 90) ||
-        (code >= 97 && code <= 122) ||
-        (code >= 48 && code <= 57) ||
-        code === 45 ||
-        code === 58 ||
-        code === 95
-      ) {
-        nameEnd += 1;
-      } else {
-        break;
-      }
-    }
-
-    if (nameEnd === nameStart) {
-      if (inHead && stack.length === 0) enterBody();
-      appendCoalescedText(currentParent(), '<');
-      pos += 1;
-      continue;
-    }
-
-    const tagName = html.slice(nameStart, nameEnd).toLowerCase();
-    let cur = nameEnd;
-    const attrs: Array<{ name: string; value: string }> = [];
-    let selfClosing = false;
-
-    while (cur < len) {
-      while (cur < len && /[\t\n\f\r ]/u.test(html[cur])) cur += 1;
-      if (cur >= len) break;
-      const ch = html[cur];
-      if (ch === '>') {
-        cur += 1;
-        break;
-      }
-      if (ch === '/') {
-        if (html[cur + 1] === '>') {
-          selfClosing = true;
-          cur += 2;
-          break;
-        }
-        cur += 1;
-        continue;
-      }
-
-      const attrNameStart = cur;
-      while (cur < len && !/[\t\n\f\r =>/]/u.test(html[cur])) {
-        cur += 1;
-      }
-      const attrName = html.slice(attrNameStart, cur).toLowerCase();
-      while (cur < len && /[\t\n\f\r ]/u.test(html[cur])) cur += 1;
-
-      let attrValue = '';
-      if (html[cur] === '=') {
-        cur += 1;
-        while (cur < len && /[\t\n\f\r ]/u.test(html[cur])) cur += 1;
-        const quote = html[cur];
-        if (quote === '"' || quote === "'") {
-          cur += 1;
-          const valStart = cur;
-          const valEnd = html.indexOf(quote, cur);
-          if (valEnd === -1) {
-            attrValue = decodeHtmlEntities(
-              html.slice(valStart),
-              onControlCharRef
-            );
-            cur = len;
-          } else {
-            attrValue = decodeHtmlEntities(
-              html.slice(valStart, valEnd),
-              onControlCharRef
-            );
-            cur = valEnd + 1;
-          }
-        } else {
-          const valStart = cur;
-          while (cur < len && !/[\t\n\f\r >]/u.test(html[cur])) cur += 1;
-          attrValue = decodeHtmlEntities(
-            html.slice(valStart, cur),
-            onControlCharRef
-          );
-        }
-      }
-
-      if (attrName) {
-        attrs.push({ name: attrName, value: attrValue });
-      }
-    }
-
-    pos = cur;
-
-    if (tagName === 'html') continue;
-    if (tagName === 'head') {
-      if (!explicitBodySeen) inHead = true;
-      continue;
-    }
-    if (tagName === 'body') {
-      explicitBodySeen = true;
-      enterBody();
-      for (const attr of attrs) {
-        if (!body.hasAttribute(attr.name)) {
-          body.setAttribute(attr.name, attr.value);
-        }
-      }
-      continue;
-    }
-
-    if (inHead && stack.length === 0 && !HTML_HEAD_TAGS.has(tagName)) {
-      enterBody();
-    }
-
-    if (foreignDepth === 0) {
-      if (HTML_P_CLOSING_TAGS.has(tagName)) {
-        closeTagWithin(SINGLE_P, HTML_SCOPE_BOUNDARIES);
-      } else if (tagName === 'li') {
-        closeTagWithin(SINGLE_LI, LI_STOP);
-      } else if (tagName === 'dt' || tagName === 'dd') {
-        closeTagWithin(DD_DT, DD_DT_STOP);
-      } else if (tagName === 'tr') {
-        closeTagWithin(TD_TH_TR, TABLE_ROW_STOP);
-      } else if (tagName === 'td' || tagName === 'th') {
-        closeTagWithin(TD_TH, TABLE_CELL_STOP);
-      } else if (
-        tagName === 'thead' ||
-        tagName === 'tbody' ||
-        tagName === 'tfoot'
-      ) {
-        closeTagWithin(TABLE_SECTIONS, TABLE_SECTION_STOP);
-      } else if (HEADING_TAGS.has(tagName)) {
-        const top = stack.at(-1);
-        if (top && HEADING_TAGS.has(top.localName)) {
-          popTop();
-        }
-      }
-    }
-
-    const el = new HtmlTreeElement(tagName, attrs);
-    currentParent().appendRawChild(el);
-
-    const isForeignRoot = tagName === 'math' || tagName === 'svg';
-    const shouldCloseImmediately =
-      (foreignDepth === 0 && !isForeignRoot && HTML_VOID_TAGS.has(tagName)) ||
-      ((foreignDepth > 0 || isForeignRoot) && selfClosing);
-
-    if (shouldCloseImmediately) continue;
-
-    if (
-      foreignDepth === 0 &&
-      (HTML_RAW_TEXT_TAGS.has(tagName) || HTML_RCDATA_TAGS.has(tagName))
-    ) {
-      const closeRe = new RegExp(`</${tagName}[\\t\\n\\f\\r />]`, 'iu');
-      const rest = html.slice(pos);
-      const match = closeRe.exec(rest);
-      const rawContent = match ? rest.slice(0, match.index) : rest;
-      const content = HTML_RCDATA_TAGS.has(tagName)
-        ? decodeHtmlEntities(rawContent, onControlCharRef)
-        : rawContent;
-      if (content.length > 0) {
-        el.appendRawChild(new HtmlTreeText(content));
-      }
-      if (match) {
-        const gt = html.indexOf('>', pos + match.index + 2);
-        pos = gt === -1 ? len : gt + 1;
-      } else {
-        pos = len;
-      }
-      continue;
-    }
-
-    // HTML5 strips a single leading newline immediately after `<pre>` or `<listing>`
-    if (
-      foreignDepth === 0 &&
-      (tagName === 'pre' || tagName === 'listing') &&
-      html[pos] === '\n'
-    ) {
-      pos += 1;
-    }
-
-    stack.push(el);
-    if (isForeignRoot) foreignDepth += 1;
-  }
-
-  if (options?.recordPaths) {
-    assignSourcePaths(body, []);
-  }
-
-  return { body, head };
 }
 
 /** Parses an HTML/MathML snippet into the first `<math>` element without browser DOM globals. */
 export function parseMathmlElementFromHtml(
   html: string
 ): HtmlTreeElement | null {
-  const { body } = parseHtmlToHeadAndBody(html);
+  const doc = parseHtml5(html);
+  const htmlEl = findP5ChildElement(doc, 'html');
+  const bodyEl = htmlEl ? findP5ChildElement(htmlEl, 'body') : null;
+  if (!bodyEl) return null;
+  const body = new HtmlTreeElement('body', []);
+  convertP5Children(bodyEl, body, [], false);
   return body.queryFirst((el) => el.localName === 'math');
 }
 
@@ -1499,7 +881,7 @@ function stripUnsafeElements(
   walk(root);
 }
 
-/** Prepares parsed HTML tree for equation decoding with zero browser DOM globals. */
+/** Prepares parsed HTML tree for equation decoding (pure parse5, zero browser DOM globals). */
 function prepareEquationHtmlTree(
   body: HtmlTreeElement,
   ctx: PreparedEquationContext
@@ -2898,7 +2280,7 @@ function decodePreparedBodyToNodes(
   return topBlocks;
 }
 
-/** Parses HTML using the equation-aware zero-dependency HTML/MathML pipeline, returning document/slice + diagnostics. */
+/** Parses HTML using the equation-aware parse5 pipeline, returning document/slice + diagnostics. */
 export function parseEquationHtml(
   html: string,
   editor: Editor,
@@ -2918,34 +2300,41 @@ export function parseEquationHtml(
     options?.limits?.maxDepth ?? options?.maxDepth ?? DEFAULT_MAX_DEPTH;
   const diagnostics: EquationHtmlDiagnostic[] = [];
 
-  const { body, head } = parseHtmlToHeadAndBody(html, {
-    onControlCharRef: () => {
-      diagnostics.push({
-        code: 'html-parser-recovery',
-        impact: 'lossless',
-        message: 'The HTML parser recovered from control-character-reference.',
-        parserCode: 'control-character-reference',
-        severity: 'warning',
-      });
+  const doc = parseHtml5(html, {
+    onParseError: (err) => {
+      if (err.code === ErrorCodes.controlCharacterReference) {
+        diagnostics.push({
+          code: 'html-parser-recovery',
+          impact: 'lossless',
+          message: `The HTML parser recovered from ${err.code}.`,
+          parserCode: err.code,
+          severity: 'warning',
+        });
+      }
     },
-    recordPaths: true,
   });
 
-  const exceeded = checkTreeMaxDepth(body, maxDepth);
-  if (exceeded !== null) {
-    return {
-      diagnostics: Object.freeze([
-        {
-          actual: exceeded,
-          code: 'html-limit-exceeded',
-          limit: 'maxDepth',
-          maximum: maxDepth,
-          message: `HTML maxDepth limit ${maxDepth} was exceeded by ${exceeded}.`,
-          severity: 'error',
-        },
-      ]),
-      ok: false,
-    };
+  const htmlEl = findP5ChildElement(doc, 'html');
+  const headEl = htmlEl ? findP5ChildElement(htmlEl, 'head') : null;
+  const bodyEl = htmlEl ? findP5ChildElement(htmlEl, 'body') : null;
+
+  if (bodyEl) {
+    const exceeded = checkP5MaxDepth(bodyEl, maxDepth);
+    if (exceeded !== null) {
+      return {
+        diagnostics: Object.freeze([
+          {
+            actual: exceeded,
+            code: 'html-limit-exceeded',
+            limit: 'maxDepth',
+            maximum: maxDepth,
+            message: `HTML maxDepth limit ${maxDepth} was exceeded by ${exceeded}.`,
+            severity: 'error',
+          },
+        ]),
+        ok: false,
+      };
+    }
   }
 
   const hasBlock = isEditorPluginInstalled(editor, 'equation');
@@ -2958,6 +2347,11 @@ export function parseEquationHtml(
   const hasImage =
     isEditorPluginInstalled(editor, 'image') ||
     isEditorPluginInstalled(editor, 'img');
+
+  const head = new HtmlTreeElement('head', []);
+  if (headEl) convertP5Children(headEl, head, [], false);
+  const body = new HtmlTreeElement('body', []);
+  if (bodyEl) convertP5Children(bodyEl, body, [], true);
 
   // Check unsafe elements in <head> (e.g. `<meta charset='utf-8'>` from Chrome copy)
   stripUnsafeElements(head, hasBlock || hasInline, lossPolicy, diagnostics);
