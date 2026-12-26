@@ -578,9 +578,9 @@ function renderNodeViewBody(
       ? getTextBlockDirection(node, editor.state.schema)
       : undefined;
   const baseAttrs: Record<string, unknown> = {
+    ...(isInline && { 'data-editor-inline': true }),
     ...(isVoid && {
       contentEditable: false,
-      ...(isInline && { 'data-editor-inline': true }),
       suppressContentEditableWarning: true,
     }),
     ...(dir ? { dir } : {}),
@@ -835,6 +835,7 @@ function syncNodeViewHost(
     syncAttrs(preserveEl, [
       ['data-editor-node', 'element'],
       ['data-editor-node-key', keyStr],
+      ['data-editor-inline', isInlineHost ? 'true' : null],
       ['data-editor-void', isVoidHost ? 'true' : null],
     ]);
     clearAttrs(hostEl, [
