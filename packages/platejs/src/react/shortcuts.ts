@@ -1,4 +1,5 @@
 import { isComposingKeyEvent } from '../dom/composing-key';
+import { FORM_CONTROL_TAGS } from '../dom/editing-host';
 import {
   ariaKeyShortcuts,
   type HotkeyPlatform,
@@ -129,7 +130,7 @@ export function isTypingTarget(target: unknown): boolean {
   const el = asTarget(target);
   return Boolean(
     el &&
-    (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName?.toUpperCase() ?? '') ||
+    (FORM_CONTROL_TAGS.has(el.tagName?.toUpperCase() ?? '') ||
       el.isContentEditable === true ||
       el.closest?.('input, textarea, select') ||
       el.closest?.('[contenteditable]')?.getAttribute?.('contenteditable') ===

@@ -1,6 +1,6 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
 import { cloneValue } from './clone';
-import { mapDirtyTargetsAcrossStep } from './commit-pipeline';
+import { mapDirtyTargetsAcrossStep, scopedPathKey } from './commit-pipeline';
 import { isString } from './plugin-utils';
 import { mintRawPath, rawChild, type RawPath } from './scope-coords';
 import { TABLE_BOUNDARY_TYPES } from './selected-cells';
@@ -22,9 +22,6 @@ import {
   isElementNode,
   isTextNode,
 } from './types';
-
-const pathKey = (root: string | undefined, path: Path) =>
-  `${root ?? ''}:${path.join(',')}`;
 
 const parentOf = (path: Path) => path.slice(0, -1);
 
@@ -83,7 +80,8 @@ export const repairEmptyElements = (draft: TxDraft): void => {
       if (!path.length) continue;
       const origRoot = normalizeRoot(moved ? step.fromRoot : step.root);
       const forceSel =
-        draft.pendingEmptyRepairForceSel?.has(pathKey(origRoot, path)) ?? false;
+        draft.pendingEmptyRepairForceSel?.has(scopedPathKey(origRoot, path)) ??
+        false;
       const mapped: [Path, string | undefined] = [path, origRoot];
       let retained = true;
       for (let j = i + 1; retained && j < draft.recordedSteps.length; j += 1) {
@@ -91,7 +89,7 @@ export const repairEmptyElements = (draft: TxDraft): void => {
       }
       const [mappedPath, mappedRoot] = mapped;
       if (!retained || !mappedPath.length) continue;
-      const key = pathKey(mappedRoot, mappedPath);
+      const key = scopedPathKey(mappedRoot, mappedPath);
       if (!targets.has(key)) {
         targets.set(key, [mappedPath, mappedRoot, forceSel]);
       }
@@ -187,7 +185,7 @@ export const repairInlineBoundaries = (draft: TxDraft): void => {
   if (!targets.length) return;
   const byKey = new Map<string, InlineTarget>();
   for (const t of targets) {
-    const key = pathKey(t[1], t[0]);
+    const key = scopedPathKey(t[1], t[0]);
     const prev = byKey.get(key);
     if (!prev || (t[2] && !prev[2])) byKey.set(key, t);
   }

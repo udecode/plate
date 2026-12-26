@@ -18,11 +18,14 @@ import {
   getRootBoundaryPointInEditor as rootEdge,
 } from '../../core/verbs/roots';
 import { getMountedViewsForEditor as getViews } from '../drag-registry';
+import { isOwnEditableActive } from '../editing-host';
 import { comparePoints as cmpPt } from '../input-helpers';
 import { fromDOMPoint as fromDom } from '../input/controller';
+import { getActiveElement } from '../platform';
 import { caretPointFromCoords as caretAt } from '../pointer';
 import { toDOMPoint as toDom } from '../reconciler';
 import {
+  isVirtualHideSuppressed,
   writeDOMSelectionPoints as writeDomPts,
   writeEditableDOMSelection as writeEdSel,
 } from '../selection-writes';
@@ -43,10 +46,8 @@ const attr = (el: Element | null | undefined, k: string) =>
   el?.getAttribute(k) ?? null;
 export const nk = (r: string | undefined) => (r === 'main' ? undefined : r);
 const scRoot = (e: Ed) => nk(EDITOR_INTERNALS.get(e)?.getViewFlags().root);
-const actIn = (el: El) => {
-  const a = el.isConnected ? el.ownerDocument?.activeElement : null;
-  return Boolean(a && (a === el || el.contains(a)));
-};
+const actIn = (el: El) =>
+  el.isConnected && isOwnEditableActive(el, getActiveElement(el.ownerDocument));
 
 export const edFor = (e: Ed, r: string | undefined) =>
   scRoot(e) !== undefined && scRoot(e) !== nk(r) ? mOf(e) : e;
@@ -452,8 +453,7 @@ export function writeSelectionToMountedEditable(
   const h = S.MOUNTED_HANDLE_BY_EDITABLE.get(el);
   const eq = sameRootSel(ed.state.selection, sel, k);
   const proj = S.readProjectedViewSelection(ed);
-  const sup = (el as El & { __edVirtualHideSuppress?: boolean })
-    .__edVirtualHideSuppress;
+  const sup = isVirtualHideSuppressed(el);
   const bypass = Boolean(sup || (proj && !cmpEp(proj.anchor, proj.focus)));
   if (!bypass) {
     if (typeof h?.syncSelectionToDOM === 'function') {

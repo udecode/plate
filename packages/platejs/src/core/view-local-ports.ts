@@ -4,26 +4,13 @@ import type { PortToken } from './ports';
 export const VIEW_LOCAL_PORTS =
   /*#__PURE__*/
   new WeakMap<Editor, Map<PortToken<any>, unknown>>();
-const EDITOR_VIEW_PROXY_TARGET =
-  /*#__PURE__*/
-  new WeakMap<Editor, Editor>();
 export const VIEW_REVIVERS =
   /*#__PURE__*/
   new WeakMap<Editor, () => boolean>();
 
 /** Reconnects a view before its mounted DOM subscribes again. */
 export function reviveEditorView(editor: Editor): boolean {
-  return VIEW_REVIVERS.get(unwrapViewProxyTarget(editor))?.() ?? false;
-}
-
-export function unwrapViewProxyTarget(editor: Editor): Editor {
-  let target = editor;
-  while (EDITOR_VIEW_PROXY_TARGET.has(target)) {
-    const next = EDITOR_VIEW_PROXY_TARGET.get(target);
-    if (!next || next === target) break;
-    target = next;
-  }
-  return target;
+  return VIEW_REVIVERS.get(editor)?.() ?? false;
 }
 
 /** Registers a view-scoped port implementation (e.g., per-view DOMHostPort). */
@@ -32,11 +19,10 @@ export function setViewLocalPort<T>(
   token: PortToken<T>,
   impl: T
 ): void {
-  const target = unwrapViewProxyTarget(editor);
-  let ports = VIEW_LOCAL_PORTS.get(target);
+  let ports = VIEW_LOCAL_PORTS.get(editor);
   if (!ports) {
     ports = new Map<PortToken<any>, unknown>();
-    VIEW_LOCAL_PORTS.set(target, ports);
+    VIEW_LOCAL_PORTS.set(editor, ports);
   }
   ports.set(token, impl);
 }
@@ -47,13 +33,12 @@ export function clearViewLocalPort<T>(
   token: PortToken<T>,
   impl?: T
 ): void {
-  const target = unwrapViewProxyTarget(editor);
-  const ports = VIEW_LOCAL_PORTS.get(target);
+  const ports = VIEW_LOCAL_PORTS.get(editor);
   if (!ports) return;
   if (impl === undefined || ports.get(token) === impl) {
     ports.delete(token);
   }
   if (ports.size === 0) {
-    VIEW_LOCAL_PORTS.delete(target);
+    VIEW_LOCAL_PORTS.delete(editor);
   }
 }

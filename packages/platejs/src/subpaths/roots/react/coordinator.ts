@@ -41,6 +41,7 @@ import {
   getRootBoundaryPointInEditor as rootEdge,
 } from '../../../core/verbs/roots';
 import { isComposingKeyEvent } from '../../../dom/composing-key';
+import { elOf } from '../../../dom/dom-tree';
 import {
   comparePoints as cmpPt,
   selectionRoot,
@@ -144,7 +145,7 @@ const rView = N.getMountedRootView;
 const blkRects = N.collectBlockTextClientRects;
 const docSel = S.getDocumentSelection;
 const ownFoc = S.isOwnFocusedEditable;
-const tElOf = S.getEventTargetElement;
+const tElOf = elOf;
 
 const isSetEl = (el: El | null) =>
   el?.getAttribute('data-editor-root-structure') === 'set';

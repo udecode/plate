@@ -20,6 +20,7 @@ import {
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../core/edit-only';
 import type { MountedEditorHandle } from '../dom';
+import { isEditableFocusedElement } from '../dom/editing-host';
 import {
   bindEditorPresentation,
   collectPluginSlotComponents,
@@ -41,7 +42,6 @@ import {
   findScrollContainer,
   getEditorBinding,
   getOrCreateDomRuntime,
-  isDomElementEditorFocused,
   isObj,
   NAV_CLEANUP_BY_ROOT,
   NAV_MOUNTS,
@@ -357,7 +357,7 @@ function EditorContentSurface({
           const rt = getOrCreateDomRuntime(t);
           if (dom || rt.editableElement === prev) {
             if (dom) {
-              if (isDomElementEditorFocused(dom)) rt.focused = true;
+              if (isEditableFocusedElement(dom)) rt.focused = true;
             } else {
               if (
                 prev &&

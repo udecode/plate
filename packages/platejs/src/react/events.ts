@@ -17,7 +17,9 @@ import {
 import { editOnly } from '../core/edit-only';
 import { getOrInit, isObj } from '../core/plugin-utils';
 import { isComposingKeyEvent } from '../dom';
+import { elOf } from '../dom/dom-tree';
 import { registerEditableKeyDownHandler } from '../dom/editable-keydown.internal';
+import { isEditableFocusedElement } from '../dom/editing-host';
 import { historyKey } from '../dom/input/android';
 import type {
   EditorControllerEntry,
@@ -25,16 +27,12 @@ import type {
 } from './controller';
 import {
   getOrCreateDomRuntime,
-  isDomElementEditorFocused,
   isNativeTextControlTarget,
   NOOP,
   notifyDomRuntime,
   setLastFocusedEditor,
 } from './dom-state';
-import {
-  getEventTargetElement as elOf,
-  type PlateViewProps,
-} from './plate-view-shared';
+import type { PlateViewProps } from './plate-view-shared';
 import { isReactOwnedDomNode } from './widget-host';
 
 const OWNED_STOP_SEL =
@@ -542,7 +540,7 @@ export function bindContentEvents(
   };
   syncMove();
   const unsubMove = editor?.subscribe((c) => c.kitChanged && syncMove());
-  if (isDomElementEditorFocused(el) && isOwnedOrSelf(actEl())) {
+  if (isEditableFocusedElement(el) && isOwnedOrSelf(actEl())) {
     setFlag('focused', true);
     markContent();
   }

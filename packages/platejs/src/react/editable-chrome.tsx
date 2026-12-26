@@ -24,12 +24,11 @@ import {
 } from '../core';
 import { isFunction, isObj, isString } from '../core/plugin-utils';
 import { reviveEditorView } from '../core/view-local-ports';
-import { isIdleEl } from '../dom/dom-tree';
+import { elOf, isIdleEl, setRuntimeStyle } from '../dom/dom-tree';
 import { inputFeatures } from '../dom/input/features';
 import { hasScrollY, SCROLL_Y, scrollable } from '../dom/mount-scroll';
 import { observePrintMedia } from '../dom/observer';
 import {
-  getEventTargetElement,
   isEventOwnedByEditable,
   notifyRootFocusListeners,
   registerMountedRootEditable,
@@ -77,9 +76,8 @@ function mountBlockPlaceholderHost(
   }
   blockRef.current = first;
   const cs = first.ownerDocument.defaultView?.getComputedStyle?.(first);
-  const prev = first.style.position;
   const rel = cs?.position === 'static';
-  if (rel) first.style.position = 'relative';
+  if (rel) setRuntimeStyle(first, 'chrome', { position: 'relative' });
   Object.assign(host.style, {
     left: cs?.paddingLeft || '0px',
     right: cs?.paddingRight || '0px',
@@ -95,7 +93,7 @@ function mountBlockPlaceholderHost(
   return () => {
     detach();
     host.remove();
-    if (rel) first.style.position = prev;
+    if (rel) setRuntimeStyle(first, 'chrome', { position: null });
     blockRef.current = null;
   };
 }
@@ -303,9 +301,7 @@ const attachEmptyDocInsert = (
       ev.defaultPrevented ||
       isBlocked() ||
       !isEventOwnedByEditable(el, ev.target) ||
-      getEventTargetElement(ev.target)?.closest(
-        '[data-foreign-surface],[role="application"]'
-      ) ||
+      elOf(ev.target)?.closest('[data-foreign-surface],[role="application"]') ||
       !childrenGet(editor, root).every(
         (b) =>
           (isElementNode(b) && editor.state.schema.isVoid(b.type)) ||

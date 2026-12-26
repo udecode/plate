@@ -11,9 +11,18 @@ import {
   unwrapParentEditor,
 } from '../../core/commit-pipeline';
 import { getOrInit, makeSub } from '../../core/plugin-utils';
+import { elOf } from '../dom-tree';
+import {
+  classifyEditableTarget,
+  isEditableActiveTarget,
+  isEditableFocusedElement,
+  isInsideNonEditableDescendant,
+} from '../editing-host';
+import { getActiveElement } from '../platform';
 import { clearDOMSelection } from '../selection-writes';
 import type { MountedEditorHandle } from '../types';
 
+export { isInsideNonEditableDescendant };
 export { comparePoints } from '../input-helpers';
 
 export interface ProjectedViewSelectionOwner {
@@ -156,17 +165,6 @@ export const getEditorViewOwners = (e: Ed, m: Ed): Ed[] => {
     (e as { editor?: Ed }).editor ?? EDITOR_INTERNALS.get(e)?.parentEditor;
   return p && p !== e && p !== m ? [p, m] : [m];
 };
-export const isOwnEditableActive = (el: El, a: Element | null | undefined) =>
-  Boolean(
-    a &&
-    (a === el || (el.contains(a) && a.closest('[data-editor="true"]') === el))
-  );
-export const isInsideNonEditableDescendant = (el: El, a: Element) => {
-  const ce = a.closest('[contenteditable]');
-  return Boolean(
-    ce && ce !== el && ce.getAttribute('contenteditable') === 'false'
-  );
-};
 export const notifyRootFocusListeners = (e: Ed) => {
   const m = mOf(e);
   notifySetSafe(FOCUS_LS.get(e));
@@ -186,12 +184,9 @@ export function isAnyMountedRootEditableFocused(e: Ed | null) {
   for (const c of m === e ? [e] : [e, m]) {
     for (const set of ROOT_ELS.get(c)?.values() ?? []) {
       for (const el of set) {
-        const a = el.isConnected ? el.ownerDocument?.activeElement : null;
+        const a = el.isConnected ? getActiveElement(el.ownerDocument) : null;
         if (!a) continue;
-        if (
-          isOwnEditableActive(el, a) &&
-          !isInsideNonEditableDescendant(el, a)
-        ) {
+        if (isEditableActiveTarget(el, a)) {
           return true;
         }
         const n = NODE_SELECTION_FOCUS_BY_EDITABLE.get(el)?.();
@@ -216,24 +211,15 @@ export const subscribeLastFocusedModelEditor = (fn: Fn) =>
   subscribeSet(LAST_MODEL_LS, fn);
 
 export function descOwned(el: El, t: EventTarget | null) {
-  if (!(t instanceof Node)) return true;
-  let c: El | null = t instanceof HTMLElement ? t : t.parentElement;
-  for (; c && c !== el; c = c.parentElement) {
-    if (
-      c.getAttribute('data-editor') === 'true' ||
-      c.hasAttribute('data-foreign-surface')
-    ) {
-      return false;
-    }
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(c.tagName)) return false;
-  }
-  return true;
+  const c = elOf(t);
+  if (!c || c === el || !el.contains(c)) return true;
+  const kind = classifyEditableTarget(el, c);
+  if (kind === 'nested-editor' || kind === 'foreign') return false;
+  const form = c.closest('input,textarea,select');
+  return !form || !el.contains(form);
 }
 
-export const isOwnFocusedEditable = (el: El) => {
-  const a = el.ownerDocument.activeElement;
-  return Boolean(a && (a === el || el.contains(a)) && descOwned(el, a));
-};
+export const isOwnFocusedEditable = (el: El) => isEditableFocusedElement(el);
 export const getMountedRootKeys = (e: Ed): ReadonlySet<string> =>
   new Set(ROOT_ELS.get(mOf(e))?.keys());
 export const subscribeMountedRoots = (e: Ed, fn: Fn) =>
@@ -278,11 +264,8 @@ export function registerMountedRootEditable(
 
 export const getDocumentSelection = (d: Document) =>
   d.defaultView?.getSelection?.() ?? d.getSelection?.() ?? null;
-export const getEventTargetElement = (t: EventTarget | null) =>
-  t instanceof Element ? t : t instanceof Node ? t.parentElement : null;
 export const isEventOwnedByEditable = (el: El, t: EventTarget | null) => {
-  if (!(t instanceof Node)) return true;
-  const near = getEventTargetElement(t)?.closest('[data-editor="true"]');
+  const near = elOf(t)?.closest('[data-editor="true"]');
   return !near || near === el;
 };
 export const hasDOMSelectionInEl = (el: El, nc = false) => {

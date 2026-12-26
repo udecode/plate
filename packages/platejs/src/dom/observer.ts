@@ -17,25 +17,16 @@ interface DOMSelectionState {
   focusOffset: number;
 }
 
-/** Journaled DOM mutation and echo-cached selection observer for an editable host. */
+/** Echo-cached DOM selection observer for an editable host. */
 export interface DOMObserver {
-  readonly clear: () => void;
-  readonly connect: (
-    host: HTMLElement,
-    shadowRoots?: () => readonly ShadowRoot[],
-    onMutations?: (records: readonly MutationRecord[]) => void
-  ) => void;
+  readonly connect: (host: HTMLElement) => void;
   readonly disconnect: () => void;
-  readonly flush: () => readonly MutationRecord[];
-  readonly flushSoon: (delayMs?: number) => void;
-  readonly ignore: <T>(write: () => T) => T;
   readonly isSpuriousFocusReset: (
     next: ShadowAwareSelectionPoints | null
   ) => boolean;
   readonly noteFocus: () => void;
   readonly readSelection: (pre?: ShadowAwareSelectionPoints | null) => boolean;
   readonly sample: () => ShadowAwareSelectionPoints | null;
-  readonly selection: DOMSelectionState;
   readonly writeSelection: (
     anchorNode: Node,
     anchorOffset: number,
@@ -44,7 +35,7 @@ export interface DOMObserver {
     options?: {
       readonly assoc?: -1 | 1;
       readonly backward?: boolean;
-      readonly force?: boolean;
+      readonly force?: boolean | 'repaint';
       readonly foreignSurfaces?: ForeignSurfaceRegistry;
     }
   ) => boolean;
@@ -66,8 +57,7 @@ export function observePrintMedia(
     );
   const bind = (on: boolean) => {
     const m = on ? 'addEventListener' : 'removeEventListener';
-    if (media?.[m]) media[m]('change', update);
-    else media?.[on ? 'addListener' : 'removeListener']?.(update);
+    media?.[m]?.('change', update);
     win[m]('beforeprint', update);
     win[m]('afterprint', update);
   };
@@ -76,23 +66,10 @@ export function observePrintMedia(
   return () => bind(false);
 }
 
-const MUTATION_OPTIONS: MutationObserverInit = {
-  characterData: true,
-  characterDataOldValue: true,
-  childList: true,
-  subtree: true,
-};
-
-/** Creates a journaled DOMObserver that tracks mutations and selection without observing attributes. */
+/** Creates an echo-cached selection observer for an editable host. */
 export function createDOMObserver(): DOMObserver {
   let host: HTMLElement | null = null;
-  let mo: MutationObserver | null = null;
-  let getShadowRoots: (() => readonly ShadowRoot[]) | undefined;
-  let mutationCb: ((records: readonly MutationRecord[]) => void) | undefined;
-  let ignoreDepth = 0;
   let focusMarkedAt = 0;
-  let flushTimer: ReturnType<typeof setTimeout> | undefined;
-  const journal: MutationRecord[] = [];
   const sel: DOMSelectionState = {
     anchorNode: null,
     anchorOffset: 0,
@@ -104,7 +81,7 @@ export function createDOMObserver(): DOMObserver {
       ? readShadowAwareSelectionPoints(
           host,
           getSelectionForEditable(host),
-          getShadowRoots ? getShadowRoots() : collectShadowRoots(host),
+          collectShadowRoots(host),
           sel.anchorNode ? [sel.anchorNode, sel.anchorOffset] : null
         )
       : null;
@@ -119,74 +96,12 @@ export function createDOMObserver(): DOMObserver {
     sel.focusNode = f[0];
     sel.focusOffset = f[1];
   };
-  const stop = () => {
-    clearTimeout(flushTimer);
-    flushTimer = undefined;
-  };
-  const drain = () => {
-    const r = mo?.takeRecords();
-    if (r?.length) journal.push(...r);
-  };
-  const flush = (): readonly MutationRecord[] => {
-    stop();
-    if (!ignoreDepth) drain();
-    if (!journal.length) return [];
-    const batch = journal.splice(0);
-    mutationCb?.(batch);
-    return batch;
-  };
   const obs: DOMObserver = {
-    get selection() {
-      return sel;
-    },
-    clear() {
-      stop();
-      journal.length = 0;
-      mo?.takeRecords();
-    },
-    connect(targetHost, shadowRoots, onMutations) {
-      obs.disconnect();
+    connect(targetHost) {
       host = targetHost;
-      getShadowRoots = shadowRoots;
-      mutationCb = onMutations;
-      const MO =
-        targetHost.ownerDocument.defaultView?.MutationObserver ??
-        globalThis.MutationObserver;
-      if (typeof MO === 'function') {
-        mo = new MO((records) => {
-          if (ignoreDepth || !records.length) return;
-          journal.push(...records);
-          if (mutationCb) flush();
-        });
-        mo.observe(targetHost, MUTATION_OPTIONS);
-      }
     },
     disconnect() {
-      obs.clear();
-      mo?.disconnect();
-      mo = null;
       host = null;
-      getShadowRoots = undefined;
-      mutationCb = undefined;
-      ignoreDepth = 0;
-    },
-    flush,
-    flushSoon(delayMs = 20) {
-      stop();
-      flushTimer = setTimeout(flush, delayMs);
-    },
-    ignore<T>(write: () => T): T {
-      if (!ignoreDepth) drain();
-      ignoreDepth += 1;
-      try {
-        return write();
-      } finally {
-        ignoreDepth -= 1;
-        if (!ignoreDepth) {
-          mo?.takeRecords();
-          if (journal.length && mutationCb) obs.flushSoon(0);
-        }
-      }
     },
     isSpuriousFocusReset: (next) =>
       Boolean(
@@ -215,12 +130,10 @@ export function createDOMObserver(): DOMObserver {
       const win = target.ownerDocument.defaultView;
       const prevTop = target.scrollTop;
       const prevY = win?.scrollY;
-      const wrote = obs.ignore(() =>
-        writeEditableDOMSelection(target, aN, aO, fN, fO, {
-          ...options,
-          resetRanges: options?.force,
-        })
-      );
+      const wrote = writeEditableDOMSelection(target, aN, aO, fN, fO, {
+        ...options,
+        resetRanges: options?.force,
+      });
       if (target.scrollTop !== prevTop) target.scrollTop = prevTop;
       if (prevY !== undefined && win && win.scrollY !== prevY) {
         win.scrollTo?.({ behavior: 'instant' as ScrollBehavior, top: prevY });

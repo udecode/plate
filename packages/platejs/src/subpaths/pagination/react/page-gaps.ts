@@ -1,5 +1,6 @@
 import { type Editor, type Path, selectionGet } from '../../../core';
 import type { MountedEditorHandle } from '../../../dom';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { PageGapSnapshot } from '../../../react/pagination-bridge';
 import { normalizeRoot } from '../../../react/plate-view-shared';
 import { mainOwnerBlockIndex } from '../../../react/view-interactions';
@@ -60,7 +61,7 @@ export function restorePageGaps(el: HTMLElement, gaps: PageGapSnapshot): void {
     if (!gap) continue;
     ch.setAttribute('data-editor-page-gap', gap.token);
     if (gap.margin && ch instanceof HTMLElement) {
-      ch.style.setProperty('--editor-page-gap', gap.margin);
+      setRuntimeStyle(ch, 'pagination', { '--editor-page-gap': gap.margin });
     }
   }
 }

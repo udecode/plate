@@ -1,3 +1,4 @@
+import { isEditableFocusedElement } from './editing-host';
 import { getCaretViewportRect } from './selection-writes';
 
 export interface DrawCursorOptions {
@@ -105,12 +106,9 @@ export function attachDrawCursorLayer(
   host.appendChild(layer);
 
   const update = () => {
-    const active = doc.activeElement;
     const sel = doc.defaultView?.getSelection?.() ?? doc.getSelection?.();
     const caretRect =
-      (active === editable || (active && editable.contains(active))) &&
-      sel?.rangeCount &&
-      sel.isCollapsed
+      isEditableFocusedElement(editable) && sel?.rangeCount && sel.isCollapsed
         ? getCaretViewportRect(editable)
         : null;
     const hostRect = caretRect && host.getBoundingClientRect?.();

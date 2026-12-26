@@ -8,7 +8,7 @@ import {
   blockAt,
   nodeGet,
 } from '../core';
-import { elOf } from './dom-tree';
+import { elOf, isNode } from './dom-tree';
 import { collectShadowRoots } from './foreign-surface';
 import { findFirstLeafPath, findLastLeafPoint } from './input-helpers';
 import { fromDOMPoint } from './input/points';
@@ -136,7 +136,7 @@ export function createDesktopDragTracker(
     clear,
     onDown(e: PointerEvent) {
       const t = elOf(e.target);
-      const ed = e.currentTarget instanceof Node ? e.currentTarget : null;
+      const ed = isNode(e.currentTarget) ? e.currentTarget : null;
       const chrome = t?.closest(
         'button,[data-editor-drag-handle],[draggable="true"]'
       );

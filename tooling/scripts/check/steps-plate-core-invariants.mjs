@@ -127,6 +127,31 @@ export const plateCoreInvariantSteps = [
     ),
   },
   {
+    name: 'native-invariants',
+    cores: 1,
+    land: true,
+    light: true,
+    invariant:
+      'Native DOM layer (packages/platejs/src/dom/**) upholds layered runtime style ownership, single-authority focus/target classification (including closed Shadow DOM and nested controls), explicit ImePhase lease transitions and leaf-delete pin survival, WeakMap-backed virtual-hide suppression with zero DOM expandos, pre-reconcile decorator commit barriers, and static single-authority AST guards.',
+    fix: "Fix packages/platejs/src/dom/ or remove banned duplicate focus/style/expando helpers; debug with pnpm check:native-invariants --case='<id>' or --seed=<n>",
+    affected: runsScript(
+      'packages/platejs/scripts/native-invariants.ts',
+      'packages/platejs/src/dom/',
+      'packages/platejs/src/react/dom-state.ts',
+      'packages/platejs/src/react/editable-chrome.tsx',
+      'packages/platejs/src/react/content.tsx',
+      'packages/platejs/src/react/content-hole.tsx',
+      'packages/platejs/src/react/events.ts',
+      'packages/platejs/src/react/focus.ts',
+      'packages/platejs/src/react/shortcuts.ts',
+      'packages/platejs/src/react/view-interactions.ts',
+      'packages/platejs/src/features/dnd/dnd-pointer.ts',
+      'packages/platejs/src/subpaths/dnd/react/node-selection.ts',
+      'packages/platejs/src/subpaths/footnote/react/index.ts',
+      'packages/platejs/src/subpaths/pagination/react/'
+    ),
+  },
+  {
     name: 'geometry-invariants',
     cores: 1,
     land: true,

@@ -45,7 +45,10 @@ import type {
 } from '../../dom/input/pointer-types';
 import type { PointerMount, Transfer } from '../../dom/input/transfer';
 import { rangeForClick } from '../../dom/pointer';
-import { FORM_CONTROL_TAGS } from '../../dom/selection-writes';
+import {
+  FORM_CONTROL_TAGS,
+  resetVirtualHideSuppress,
+} from '../../dom/selection-writes';
 import type { EditorDomElement } from '../../dom/types';
 import { mountClipboard } from '../../html/browser-platform';
 import { attachDragRuntime } from './browser/drag-runtime';
@@ -882,9 +885,7 @@ function createInputPointerDragController(
 
     const isShiftPointerDown = Boolean(mouseEv.shiftKey);
     if (!isShiftPointerDown) {
-      (
-        editable as EditorDomElement & { __edVirtualHideSuppress?: boolean }
-      ).__edVirtualHideSuppress = false;
+      resetVirtualHideSuppress(editable);
     }
     ps.pointerDownInEditable = true;
     pointerDownWasCollapsed = false;

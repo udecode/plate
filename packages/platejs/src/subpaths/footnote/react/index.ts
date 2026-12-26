@@ -31,7 +31,10 @@ import {
   selectionGet,
 } from '../../../core';
 import { getMountedViewsForEditor } from '../../../dom/drag-registry';
-import { clearDOMSelection } from '../../../dom/selection-writes';
+import {
+  adjustVirtualHideSuppress,
+  clearDOMSelection,
+} from '../../../dom/selection-writes';
 import {
   FootnotePlugin as CoreFootnotePlugin,
   clearPendingPagedFootnoteFocus,
@@ -360,17 +363,11 @@ const resolveHostSelectionInDefinition = (
   };
 };
 
-interface HostSuppressState {
-  activeDepth: number;
-  prevSuppress: boolean | undefined;
-}
-
 interface HostProjectedState {
   activeDepth: number;
   prevProjected: unknown;
 }
 
-const HOST_SUPPRESS_STATES = new WeakMap<HTMLElement, HostSuppressState>();
 const HOST_PROJECTED_STATES = new WeakMap<object, HostProjectedState>();
 
 const acquireHostSelectionExportSuppression = (
@@ -381,18 +378,8 @@ const acquireHostSelectionExportSuppression = (
     (getEditableElement(hostEditor) as HTMLElement | null | undefined) ??
     getEditorRootElement(hostEditor) ??
     null;
-  const hostSuppressEl:
-    | (HTMLElement & { __edVirtualHideSuppress?: boolean })
-    | null = hostEditable;
-  let suppressState: HostSuppressState | null = null;
-  if (hostSuppressEl) {
-    suppressState = HOST_SUPPRESS_STATES.get(hostSuppressEl) ?? {
-      activeDepth: 0,
-      prevSuppress: hostSuppressEl.__edVirtualHideSuppress,
-    };
-    suppressState.activeDepth += 1;
-    HOST_SUPPRESS_STATES.set(hostSuppressEl, suppressState);
-    hostSuppressEl.__edVirtualHideSuppress = true;
+  if (hostEditable) {
+    adjustVirtualHideSuppress(hostEditable, 1);
   }
 
   const guardHostProjected = hostEditor !== lensEditor;
@@ -416,12 +403,8 @@ const acquireHostSelectionExportSuppression = (
   return () => {
     if (released) return;
     released = true;
-    if (hostSuppressEl && suppressState) {
-      suppressState.activeDepth -= 1;
-      if (suppressState.activeDepth <= 0) {
-        hostSuppressEl.__edVirtualHideSuppress = suppressState.prevSuppress;
-        HOST_SUPPRESS_STATES.delete(hostSuppressEl);
-      }
+    if (hostEditable) {
+      adjustVirtualHideSuppress(hostEditable, -1);
     }
     if (guardHostProjected && projectedState) {
       projectedState.activeDepth -= 1;

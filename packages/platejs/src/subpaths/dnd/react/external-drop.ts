@@ -6,6 +6,7 @@ import {
   textInsertAt,
   type TextSelection,
 } from '../../../core';
+import { elOf } from '../../../dom/dom-tree';
 import {
   DRAG_INDEX_MIME,
   DRAG_SESSION_MIME,
@@ -14,7 +15,6 @@ import {
 import { fromDOMPoint } from '../../../dom/input/points';
 import { caretPointFromCoords } from '../../../dom/pointer';
 import {
-  getEventTargetElement,
   isEventOwnedByEditable,
   normalizeRoot,
 } from '../../../react/plate-view-shared';
@@ -52,7 +52,7 @@ export const externalDropOverlay: OverlayRenderer = (_host, view) => {
       ev.defaultPrevented ||
       isReadOnly() ||
       !isEventOwnedByEditable(el, ev.target) ||
-      getEventTargetElement(ev.target)?.closest('[data-foreign-surface]') ||
+      elOf(ev.target)?.closest('[data-foreign-surface]') ||
       !dt ||
       dt.files?.length ||
       hasActiveDragSession(doc) ||

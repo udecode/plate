@@ -56,6 +56,7 @@ import {
   type SlicedContentDOM,
   wrapTrailingSoftBreak,
 } from '../dom/reconciler';
+import { isVirtualHideSuppressed } from '../dom/selection-writes';
 import type {
   EditorDomElement,
   WidgetHoleHooks,
@@ -321,10 +322,7 @@ function mountContentDOMHost(
           }
           if (editable.isConnected) {
             const handle = MOUNTED_HANDLE_BY_EDITABLE.get(editable);
-            const suppressed = Boolean(
-              (editable as HTMLElement & { __edVirtualHideSuppress?: boolean })
-                .__edVirtualHideSuppress
-            );
+            const suppressed = isVirtualHideSuppressed(editable);
             const syncFn = !suppressed
               ? (handle?.syncSelectionToDOM ??
                 getMountedViewsForEditor(editor).find(

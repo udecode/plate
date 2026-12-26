@@ -11,7 +11,7 @@ import {
   nodeGet,
 } from '../../../core';
 import { createBlockElement } from '../../../dom/create-dom';
-import { syncAttr } from '../../../dom/dom-tree';
+import { setRuntimeStyle, syncAttr } from '../../../dom/dom-tree';
 import {
   comparePoints,
   findFirstLeafPath,
@@ -266,14 +266,16 @@ export function createToroidalSlotView(
   };
 
   const applySlotPosition = (el: HTMLElement, y: number) => {
-    const s = el.style;
-    s.position = 'absolute';
-    s.left = '0';
-    s.right = '0';
-    s.top = '0';
-    s.marginTop = '0';
-    s.marginBottom = '0';
-    s.transform = `translate3d(0, ${y}px, 0)`;
+    // Property order matches VIRT_PROPS so patchAttrs keeps style text identical.
+    setRuntimeStyle(el, 'virtual', {
+      position: 'absolute',
+      left: '0',
+      right: '0',
+      top: '0',
+      'margin-top': '0',
+      'margin-bottom': '0',
+      transform: `translate3d(0, ${y}px, 0)`,
+    });
   };
 
   const setSlotY = (slot: ToroidalSlot, y: number) => {
@@ -281,8 +283,13 @@ export function createToroidalSlotView(
       const hadY = slot.lastY >= 0;
       slot.lastY = y;
       if (slot.blockEl) {
-        if (hadY) slot.blockEl.style.transform = `translate3d(0, ${y}px, 0)`;
-        else applySlotPosition(slot.blockEl, y);
+        if (hadY) {
+          setRuntimeStyle(slot.blockEl, 'virtual', {
+            transform: `translate3d(0, ${y}px, 0)`,
+          });
+        } else {
+          applySlotPosition(slot.blockEl, y);
+        }
       }
     }
   };

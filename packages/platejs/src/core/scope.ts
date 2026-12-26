@@ -92,7 +92,6 @@ import { unregisterViewIfTracked, withViewCaretActor } from './view-carets';
 import { setEditorViewComposing } from './view-composition';
 import {
   reviveEditorView,
-  unwrapViewProxyTarget,
   VIEW_LOCAL_PORTS,
   VIEW_REVIVERS,
 } from './view-local-ports';
@@ -419,11 +418,9 @@ export function createView(
     ...(rawUserId !== undefined ? { userId: rawUserId } : {}),
   };
 
-  const unwrappedParent = unwrapViewProxyTarget(parentEditor);
-  const parentControls =
-    EDITOR_INTERNALS.get(parentEditor) ?? EDITOR_INTERNALS.get(unwrappedParent);
-  const rootEd = unwrapViewProxyTarget(
-    unwrapParentEditor(parentControls?.parentEditor ?? unwrappedParent)
+  const parentControls = EDITOR_INTERNALS.get(parentEditor);
+  const rootEd = unwrapParentEditor(
+    parentControls?.parentEditor ?? parentEditor
   );
   const rootControls = EDITOR_INTERNALS.get(rootEd) ?? parentControls;
   const scopeChain: readonly CoreEditorViewScope[] = [
@@ -1374,9 +1371,7 @@ export function createView(
   });
 
   if (!rawStaticDocument) {
-    const parentPresentation =
-      EDITOR_PRESENTATIONS.get(parentEditor) ??
-      EDITOR_PRESENTATIONS.get(unwrappedParent);
+    const parentPresentation = EDITOR_PRESENTATIONS.get(parentEditor);
     if (parentPresentation) EDITOR_PRESENTATIONS.set(view, parentPresentation);
   }
 

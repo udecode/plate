@@ -1,3 +1,4 @@
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { ResolvedPageMetrics } from '../../../pagination';
 import {
   blockFlowFlags,
@@ -117,10 +118,9 @@ export function tryWarmSingleBlockFastPath(
   ) {
     const breakEntry = prev.breaksByKey.get(prev.keys[idx] ?? '');
     if (breakEntry) {
-      el.style.setProperty(
-        '--editor-page-gap',
-        `${breakEntry.appliedMarginTop}px`
-      );
+      setRuntimeStyle(el, 'pagination', {
+        '--editor-page-gap': `${breakEntry.appliedMarginTop}px`,
+      });
     }
   }
 

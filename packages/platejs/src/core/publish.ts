@@ -47,8 +47,7 @@ const normCommitRoot = (root?: string): string | null =>
   normalizeRoot(root) ?? null;
 
 export function collectDirtyStateKeys(
-  steps: readonly Step[],
-  meta?: CommitMeta
+  steps: readonly Step[]
 ): readonly string[] {
   const keys = new Set<string>();
   for (const s of steps) {
@@ -58,11 +57,6 @@ export function collectDirtyStateKeys(
     ) {
       keys.add(s.id);
     }
-  }
-  const extra = (meta as { readonly __dirtyStateKeys?: unknown } | undefined)
-    ?.__dirtyStateKeys;
-  if (Array.isArray(extra)) {
-    for (const k of extra) if (isString(k) && k.length) keys.add(k);
   }
   return keys.size ? Object.freeze([...keys]) : EMPTY_STRING_LIST;
 }

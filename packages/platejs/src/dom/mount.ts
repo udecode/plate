@@ -41,7 +41,11 @@ import {
   setLastFocusedMountedView,
 } from './drag-registry';
 import type { DrawCursorHandle } from './drawcursor';
-import { isEditableFocusedElement } from './editing-host';
+import {
+  classifyEditableTarget,
+  isEditableFocusedElement,
+  isOwnEditableActive,
+} from './editing-host';
 import {
   collectShadowRoots,
   createForeignSurfaceRegistry,
@@ -54,7 +58,7 @@ import {
   type MountScrollIntoViewOptions,
   scrollTargetIntoView,
 } from './mount-scroll';
-import { getActiveElement, registerClosedShadowRoot } from './platform';
+import { registerClosedShadowRoot } from './platform';
 import { posAtCoords } from './pointer';
 import {
   createLinearSlotView,
@@ -79,9 +83,6 @@ const findByKey = (scope: HTMLElement, value: string | number) => {
     ) ?? scope.querySelector<HTMLElement>(`[data-widget-key="${k}"]`)
   );
 };
-
-const isElFocused = (el: HTMLElement) =>
-  el.contains(getActiveElement(el.ownerDocument));
 
 const isSameRootEditor = (target: unknown, ed: Editor) => {
   if (target === ed) return true;
@@ -363,30 +364,24 @@ export function mountEditor(
         handleDragStart: (e: DragEvent) => dragHandle?.handleDragStart(e),
         resetDrag: () => dragHandle?.resetDrag(),
       },
-      onBlockRepaired: runtimeNodeDecorators
-        ? (i) => runtimeNodeDecorators.sync([i])
-        : undefined,
+      repairBlock: (i: number, block: Descendant) => {
+        slotView.patchBlock(i, block, undefined, resolveKey);
+        runtimeNodeDecorators?.sync([i]);
+      },
       readOnly: isReadOnlyState,
       root,
     }
   );
   const { isComposing, syncSelectionToDOM } = inputController;
-  const selfFocused = () => isElFocused(editable);
+  const selfFocused = () => isEditableFocusedElement(editable, foreignSurfaces);
 
   const views = () => getMountedViewsForEditor(editor);
-  const isViewFocused = (v: MountedViewEntry) => isElFocused(v.editable);
+  const isViewFocused = (v: MountedViewEntry) =>
+    isEditableFocusedElement(v.editable);
   const nodePath = (target: unknown, r?: string) =>
     Array.isArray(target)
       ? (target as Path)
       : nodesPath(editor, target as Descendant | NodeKey, r ?? 'main');
-  const ownedEl = (target: unknown): HTMLElement | null => {
-    const el = elOf(target as EventTarget | null);
-    return el &&
-      editable.contains(el) &&
-      (el.closest('[data-editor="true"]') ?? editable) === editable
-      ? el
-      : null;
-  };
   const findDOMNodeInView = (v: MountedViewEntry, target: unknown) => {
     if (isString(target) || typeof target === 'number') {
       const el = findByKey(v.editable, target);
@@ -419,8 +414,8 @@ export function mountEditor(
     return null;
   };
   const findPathForDOMNode = (domNode: unknown): Path | null => {
-    const el = ownedEl(domNode);
-    if (!el) return null;
+    const el = elOf(domNode as EventTarget | null);
+    if (!el || !isOwnEditableActive(editable, el)) return null;
     const keyed = el.closest<HTMLElement>(
       '[data-editor-node="element"][data-editor-node-key],[data-widget-key]'
     );
@@ -713,14 +708,12 @@ export function mountEditor(
       if (!isComposing()) {
         repairTextHosts?.();
         const s = editor.state.selection;
-        syncSelectionToDOM(
-          undefined,
-          Boolean(
-            isEditableFocusedElement(editable) &&
-            s?.kind === 'text' &&
-            comparePoints(s.anchor, s.focus) !== 0
-          )
+        const shouldRepaint = Boolean(
+          selfFocused() &&
+          s?.kind === 'text' &&
+          comparePoints(s.anchor, s.focus) !== 0
         );
+        syncSelectionToDOM(undefined, shouldRepaint ? 'repaint' : false);
       }
     }
   };
@@ -826,22 +819,8 @@ export function mountEditor(
   let boundSession = editor.getSession();
   const portBoundOnInit = bindPort(boundSession, true);
 
-  const isEditableFocusTarget = (target: EventTarget | null) => {
-    if (target === editable) return true;
-    let cur = ownedEl(target);
-    if (!cur) return false;
-    let interactive = false;
-    for (; cur && cur !== editable; cur = cur.parentElement) {
-      if (cur.matches('button,input,textarea,select,[role="button"]')) {
-        interactive = true;
-      }
-      if (hasAttr(cur, 'data-foreign-surface')) return false;
-      const ce = getAttr(cur, 'contenteditable');
-      if (ce === 'false') return false;
-      if (ce === 'true' || ce === '') return !interactive;
-    }
-    return !interactive;
-  };
+  const isTargetWithinEditable = (target: EventTarget | null) =>
+    classifyEditableTarget(editable, target, foreignSurfaces) === 'editable';
 
   const setFocusState = (focused: boolean) => {
     setEditorViewState(editor, { focused });
@@ -870,13 +849,13 @@ export function mountEditor(
     });
   };
   const onFocus = (ev: Event) => {
-    if (!isEditableFocusTarget(ev.target)) return;
+    if (!isTargetWithinEditable(ev.target)) return;
     if (!isSubView) setLastFocusedMountedView(viewEntry);
     setFocusState(true);
     inputController.onFocusIn();
   };
   const onFocusOut = (ev: Event) => {
-    if (!isEditableFocusTarget((ev as FocusEvent).relatedTarget)) {
+    if (!isTargetWithinEditable((ev as FocusEvent).relatedTarget)) {
       setFocusState(false);
     }
   };
@@ -914,16 +893,14 @@ export function mountEditor(
     }
     const track = inputController.beforeCommit();
     const run = () =>
-      inputController.observer.ignore(() =>
-        reconcileCommitToDOM(
-          slotView,
-          editor,
-          commit,
-          root,
-          resolveKey,
-          track,
-          inputController.deferComp
-        )
+      reconcileCommitToDOM(
+        slotView,
+        editor,
+        commit,
+        root,
+        resolveKey,
+        track,
+        inputController.deferComp
       );
     const structureChanged = slotView.runUpdate
       ? slotView.runUpdate(run)
@@ -1100,7 +1077,7 @@ export function mountEditor(
     editor,
     handle,
     isReadOnly: getRo,
-    isTargetWithinThisEditable: isEditableFocusTarget,
+    isTargetWithinThisEditable: isTargetWithinEditable,
     port: domHostPort,
     root,
   });

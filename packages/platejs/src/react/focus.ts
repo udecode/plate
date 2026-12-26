@@ -1,11 +1,11 @@
 import { useCallback } from 'react';
 
 import { isEditorComposing, isEditorFocused } from '../core';
+import { isEditableFocusedElement } from '../dom/editing-host';
 import { useContextOrControllerEditor } from './controller';
 import {
   EDITOR_DOM_RUNTIME,
   getEditorOwnerDocument,
-  isDomElementEditorFocused,
   NOOP,
   subscribeDomRuntime,
   unwrapModelEditor,
@@ -59,7 +59,7 @@ export function useEditorFocused(): boolean {
           el &&
           el !== rt.editableElement &&
           rt.editableElement.contains(el) &&
-          isDomElementEditorFocused(el)
+          isEditableFocusedElement(el)
         ) {
           return true;
         }

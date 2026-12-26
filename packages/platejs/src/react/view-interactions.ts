@@ -18,7 +18,13 @@ import {
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { asObject, getOrInit } from '../core/plugin-utils';
 import type { MountedEditorHandle } from '../dom';
+import { elOf } from '../dom/dom-tree';
 import { getMountedViewsForEditor } from '../dom/drag-registry';
+import {
+  classifyEditableTarget,
+  isEditableFocusedElement,
+} from '../dom/editing-host';
+import { getActiveElement } from '../dom/platform';
 import {
   findChildRootOwnerInEditor,
   recordFocusedRootEditable,
@@ -27,11 +33,8 @@ import { clearDOMSelection } from '../dom/selection-writes';
 import {
   clearAttrs,
   getEditorViewOwners,
-  getEventTargetElement,
   getLastFocusedModelEditor,
   isAnyMountedRootEditableFocused,
-  isInsideNonEditableDescendant,
-  isOwnEditableActive,
   isOwnFocusedEditable,
   isTargetInEl,
   keepsSelectionVisibleTarget,
@@ -89,25 +92,23 @@ export function resolveNativeNode(
     : null;
 }
 
-const CONTROL_SEL =
-  'button,input,textarea,select,[role="button"],[role="option"],[data-editor-ai-menu-host]';
+const EXTRA_CONTROL_SEL = '[role="option"],[data-editor-ai-menu-host]';
 
 export function createIsTargetWithinEditable(
   el: HTMLElement,
   getNsf: () => HTMLElement | null
 ) {
   return (target: EventTarget | null) => {
-    const targetEl = getEventTargetElement(target);
+    const targetEl = elOf(target);
     if (!targetEl) return false;
     if (targetEl === el || isTargetInEl(getNsf(), targetEl)) return true;
     if (
-      !isOwnEditableActive(el, targetEl) ||
-      isInsideNonEditableDescendant(el, targetEl) ||
+      classifyEditableTarget(el, targetEl) !== 'editable' ||
       keepsSelectionVisibleTarget(targetEl)
     ) {
       return false;
     }
-    const control = targetEl.closest(CONTROL_SEL);
+    const control = targetEl.closest(EXTRA_CONTROL_SEL);
     return !control || control === el || !el.contains(control);
   };
 }
@@ -396,7 +397,7 @@ export function attachViewInteractions(args: ViewInteractionsArgs) {
         Object.assign(domPortObj, { [key]: wrap(original) });
       };
       patchPort('blur', (orig) => () => {
-        const active = el.ownerDocument.activeElement;
+        const active = getActiveElement(el.ownerDocument);
         const nsf = getNsf();
         if (isTargetInEl(nsf, active)) {
           (active instanceof HTMLElement ? active : nsf)?.blur();
@@ -405,20 +406,11 @@ export function attachViewInteractions(args: ViewInteractionsArgs) {
         }
         orig();
       });
-      patchPort('isFocused', (orig) => () => {
-        if (isSubView) return orig();
-        const active = el.ownerDocument.activeElement;
-        if (
-          active &&
-          active !== el &&
-          el.contains(active) &&
-          isInsideNonEditableDescendant(el, active) &&
-          !isTargetInEl(getNsf(), active)
-        ) {
-          return false;
-        }
-        return orig() || isAnyMountedRootEditableFocused(editor);
-      });
+      patchPort(
+        'isFocused',
+        (orig) => () =>
+          isSubView ? orig() : orig() || isAnyMountedRootEditableFocused(editor)
+      );
       const needsOverlay = (target: unknown) => {
         const targetRoot = asObject(target)?.root;
         return (
@@ -485,10 +477,7 @@ export function attachViewInteractions(args: ViewInteractionsArgs) {
         if (commit.selectionChanged && selNow?.kind === 'node' && isOwnSel) {
           ensureNodeSelectionFocusAttached();
           const nsf = getNsf();
-          if (
-            nsf?.isConnected &&
-            isOwnEditableActive(el, el.ownerDocument.activeElement)
-          ) {
+          if (nsf?.isConnected && isEditableFocusedElement(el)) {
             nsf.focus({ preventScroll: true });
             try {
               clearDOMSelection(el.ownerDocument.getSelection());

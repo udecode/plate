@@ -1,13 +1,10 @@
 import { getOrInit, isFunction } from '../core/plugin-utils';
+import { ATTR_CE, elOf, getAttr, isIdleEl } from './dom-tree';
 import {
-  ATTR_CE,
-  ATTR_FOREIGN,
-  elOf,
-  getAttr,
-  hasAttr,
-  isIdleEl,
-} from './dom-tree';
-import { FORM_CONTROL_TAGS, isEditableActiveTarget } from './editing-host';
+  FORM_CONTROL_TAGS,
+  isEditableActiveTarget,
+  isOwnedBlockVoidContentNode,
+} from './editing-host';
 import { readShadowAwareSelectionPoints } from './foreign-surface';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
@@ -195,44 +192,9 @@ const isValidOffset = (node: Node, off: number) =>
   off <=
     ('data' in node ? (node as CharacterData).length : node.childNodes.length);
 
-export { FORM_CONTROL_TAGS };
+export { FORM_CONTROL_TAGS, isOwnedBlockVoidContentNode };
 
 const isRo = (el: Element) => getAttr(el, 'aria-readonly') === 'true';
-
-/** Returns whether node lives inside an editor-owned block void widget content container. */
-export function isOwnedBlockVoidContentNode(
-  editable: HTMLElement,
-  node: Node,
-  foreignSurfaces?: ForeignSurfaceRegistry
-): boolean {
-  const el = editable.contains(node) ? elOf(node) : null;
-  const content = el?.closest<HTMLElement>('[data-widget-content="true"]');
-  const voidHost = content?.closest<HTMLElement>('[data-editor-void="true"]');
-  if (!content || !voidHost || !editable.contains(voidHost)) return false;
-
-  for (
-    let cur = el, reached = false;
-    cur && cur !== editable;
-    cur = cur.parentElement
-  ) {
-    if (
-      hasAttr(cur, 'data-editor-root') ||
-      getAttr(cur, 'data-editor') === 'true' ||
-      FORM_CONTROL_TAGS.has(cur.tagName) ||
-      (!reached && hasAttr(cur, ATTR_FOREIGN))
-    ) {
-      return false;
-    }
-    if (cur === content) reached = true;
-  }
-  const entry = foreignSurfaces?.contains(node);
-  return (
-    !entry ||
-    (entry.kind === 'foreign-widget' &&
-      entry.element !== content &&
-      entry.element.contains(content))
-  );
-}
 
 function canWriteSelection(
   editable: HTMLElement,
@@ -242,7 +204,10 @@ function canWriteSelection(
   fOff: number,
   rn: Node,
   domSel: Selection,
-  options?: { foreignSurfaces?: ForeignSurfaceRegistry; resetRanges?: boolean }
+  options?: {
+    foreignSurfaces?: ForeignSurfaceRegistry;
+    resetRanges?: boolean | 'repaint';
+  }
 ): boolean {
   const { foreignSurfaces, resetRanges } = options ?? {};
   const blocked = (n: Node) =>
@@ -283,10 +248,9 @@ function canWriteSelection(
     !el || isIdleEl(el, doc) || allowsRo(el);
   if (active) {
     return (
-      active === editable ||
+      isEditableActiveTarget(editable, active, foreignSurfaces) ||
       (!blocked(active) &&
-        (isEditableActiveTarget(editable, active) ||
-          (!shadow && !editable.isConnected) ||
+        ((!shadow && !editable.isConnected) ||
           (shadow ? allowsRo(active) : idleOrRo(active))))
     );
   }
@@ -332,21 +296,28 @@ export function restoreUnlockedInlineVoids(
   }
 }
 
-/** Ref-counted suppression flag preventing virtual slot hides from clearing model selection. */
+const VIRTUAL_HIDE_SUPPRESS =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, number>();
+
+/** Returns whether virtual slot hide selection suppression is currently active on `editable`. */
+export const isVirtualHideSuppressed = (editable: HTMLElement): boolean =>
+  (VIRTUAL_HIDE_SUPPRESS.get(editable) ?? 0) > 0;
+
+/** Ref-counted suppression preventing virtual slot hides from clearing model selection. */
 export function adjustVirtualHideSuppress(
   editable: HTMLElement,
   delta: 1 | -1
 ): void {
-  const host = editable as HTMLElement & {
-    __edVirtualHideSuppress?: boolean;
-    __edVirtualHideSuppressCount?: number;
-  };
-  host.__edVirtualHideSuppress =
-    (host.__edVirtualHideSuppressCount = Math.max(
-      0,
-      (host.__edVirtualHideSuppressCount ?? 0) + delta
-    )) > 0;
+  const next = (VIRTUAL_HIDE_SUPPRESS.get(editable) ?? 0) + delta;
+  if (next > 0) VIRTUAL_HIDE_SUPPRESS.set(editable, next);
+  else VIRTUAL_HIDE_SUPPRESS.delete(editable);
 }
+
+/** Resets virtual hide suppression count after an explicit user pointer gesture. */
+export const resetVirtualHideSuppress = (editable: HTMLElement): void => {
+  VIRTUAL_HIDE_SUPPRESS.delete(editable);
+};
 
 /** Reads the last recorded visual soft-wrap caret side (`assoc`) for a selection tree. */
 export const getRecordedSelectionAssoc = (
@@ -364,7 +335,7 @@ export function writeEditableDOMSelection(
     assoc?: -1 | 1;
     backward?: boolean;
     foreignSurfaces?: ForeignSurfaceRegistry;
-    resetRanges?: boolean;
+    resetRanges?: boolean | 'repaint';
   }
 ): boolean {
   const rn = editable.getRootNode();
@@ -390,7 +361,8 @@ export function writeEditableDOMSelection(
     return wrote;
   };
   let liveCollapsed: boolean | undefined;
-  const reset = options?.resetRanges;
+  const repaint = options?.resetRanges === 'repaint';
+  const reset = Boolean(options?.resetRanges);
   if (!reset && domSel.rangeCount === 1) {
     let matches = false;
     if (
@@ -423,8 +395,8 @@ export function writeEditableDOMSelection(
     const had = domSel.rangeCount;
     domSel.removeAllRanges();
     // Cycle document-order end Text node so WebKit repaints patched interior spans.
-    if (reset && had && aNode !== fNode) {
-      const end = options.backward ? aNode : fNode;
+    if (repaint && had && aNode !== fNode) {
+      const end = options?.backward ? aNode : fNode;
       const parent = end.nodeType === 3 ? end.parentElement : null;
       if (parent) {
         const next = end.nextSibling;

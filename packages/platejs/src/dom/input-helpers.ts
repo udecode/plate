@@ -17,7 +17,7 @@ import { explicitRootOf } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
 import { isRangeExpanded, orderRangePoints } from '../core/tx-delete';
 import { getAttr, hasAttr, isNode } from './dom-tree';
-import { FORM_CONTROL_TAGS as FORM_TAGS } from './selection-writes';
+import { FORM_CONTROL_TAGS as FORM_TAGS } from './editing-host';
 import type { EditorDomElement } from './types';
 
 export function nodeFocusTarget(editable: HTMLElement, target: unknown) {
@@ -198,8 +198,11 @@ export function isInsideNestedEditorRoot(
   editable: HTMLElement,
   target: EventTarget | null
 ): HTMLElement | null {
-  let cur: Node | null = isNode(target) ? target : null;
-  while (cur && cur !== editable) {
+  for (
+    let cur: Node | null = isNode(target) ? target : null;
+    cur && cur !== editable;
+    cur = cur.parentNode
+  ) {
     if (
       cur.nodeType === 1 &&
       (hasAttr(cur as Element, 'data-editor-root') ||
@@ -207,7 +210,6 @@ export function isInsideNestedEditorRoot(
     ) {
       return cur as HTMLElement;
     }
-    cur = cur.parentNode;
   }
   return null;
 }

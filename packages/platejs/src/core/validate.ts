@@ -358,19 +358,7 @@ export function compileSchema(
     }
   };
 
-  for (const rawDef of defs) {
-    const raw = rawDef as NodeSchema & {
-      readonly isInline?: boolean;
-      readonly isVoid?: boolean;
-    };
-    const def: NodeSchema =
-      raw.isVoid !== undefined || raw.isInline !== undefined
-        ? {
-            ...rawDef,
-            inline: rawDef.inline ?? raw.isInline,
-            void: rawDef.void ?? raw.isVoid,
-          }
-        : rawDef;
+  for (const def of defs) {
     map.set(def.type, def);
     const isStructural =
       def.blockContent === false ||

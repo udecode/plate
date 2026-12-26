@@ -17,7 +17,6 @@ import { useContextOrControllerEditor } from './controller';
 import type { EditorRootProps } from './editor-root';
 import {
   assignRef,
-  isInsideNonEditableDescendant,
   isNativeTextControlElement,
   notifySetSafe,
   setLastFocusedModelEditor,
@@ -192,16 +191,6 @@ export const ReactUpdatePolicy =
           Object.freeze(['react:preserve-selection'] as const),
       }),
   });
-
-export function isDomElementEditorFocused(dom: HTMLElement | null): boolean {
-  const active = dom?.ownerDocument.activeElement;
-  return Boolean(
-    dom &&
-    active &&
-    (active === dom ||
-      (dom.contains(active) && !isInsideNonEditableDescendant(dom, active)))
-  );
-}
 
 export function useDomRuntimeValue<T>(
   editor: CoreEditor | null,

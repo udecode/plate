@@ -124,7 +124,6 @@ function deleteSelectedTableRange(
     findFirstLeafPath,
     findLastLeafPoint,
     getBlockElement,
-    ignoreMutations,
     comparePoints,
     isInlineTypeName,
     erase,
@@ -365,14 +364,10 @@ function deleteSelectedTableRange(
       const b = getBlockElement(tableBlockIdx);
       const t = b?.tagName === 'TABLE' ? b : b?.querySelector('table');
       if (!t) return;
-      const run = () => {
-        const d = t.style.display;
-        t.style.display = d === 'inline-table' ? 'table' : 'inline-table';
-        void t.offsetHeight;
-        t.style.display = d;
-      };
-      if (ignoreMutations) ignoreMutations(run);
-      else run();
+      const d = t.style.display;
+      t.style.display = d === 'inline-table' ? 'table' : 'inline-table';
+      void t.offsetHeight;
+      t.style.display = d;
     });
   };
   if (endCovered || mode === 'replace') {

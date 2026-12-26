@@ -40,6 +40,7 @@ import {
   selectionSetNodes,
   toPath,
 } from '../../../core';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { readDropIndicator } from '../../../dom/drag-registry';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
 import { caretPointFromCoords } from '../../../dom/pointer';
@@ -1094,20 +1095,15 @@ function syncHighlightTargetPositions(
     }
   }
   for (const [el, prevPos] of toRestore) {
-    if (el.style.position === 'relative') {
-      if (prevPos) {
-        el.style.position = prevPos;
-      } else {
-        el.style.removeProperty('position');
-      }
-    }
+    setRuntimeStyle(el, 'chrome', { position: null });
+    if (prevPos && !el.style.position) el.style.position = prevPos;
     patched.delete(el);
   }
   for (const target of toRelativize) {
     if (!patched.has(target)) {
       patched.set(target, target.style.position);
     }
-    target.style.position = 'relative';
+    setRuntimeStyle(target, 'chrome', { position: 'relative' });
   }
 }
 
@@ -1115,13 +1111,8 @@ function restoreHighlightTargetPositions(
   patched: Map<HTMLElement, string>
 ): void {
   for (const [el, prevPos] of patched) {
-    if (el.style.position === 'relative') {
-      if (prevPos) {
-        el.style.position = prevPos;
-      } else {
-        el.style.removeProperty('position');
-      }
-    }
+    setRuntimeStyle(el, 'chrome', { position: null });
+    if (prevPos && !el.style.position) el.style.position = prevPos;
   }
   patched.clear();
 }

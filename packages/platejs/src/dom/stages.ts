@@ -1,6 +1,7 @@
 import type { Editor } from '../core';
 import { getOrInit } from '../core/plugin-utils';
 import { elOf } from './dom-tree';
+import { isInsideNonEditableDescendant } from './editing-host';
 import { isInsideNestedEditorRoot } from './input-helpers';
 import { historyKey } from './input/android';
 import { inputFeatures } from './input/features';
@@ -12,13 +13,6 @@ import {
 } from './intents';
 import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
-
-const inNonEditableChild = (el: HTMLElement, a: Element) => {
-  const ce = a.closest('[contenteditable]');
-  return Boolean(
-    ce && ce !== el && ce.getAttribute('contenteditable') === 'false'
-  );
-};
 
 /** A native event handler, passive observer, or override for a shared intent. */
 export type InputStage<T extends Binding['intent'] = Intent> =
@@ -129,7 +123,9 @@ function bindStages(
               source?.closest('input,textarea,select') ||
               ((foreign ||
                 source?.closest('button') ||
-                (keydown && el && inNonEditableChild(editable, el))) &&
+                (keydown &&
+                  el &&
+                  isInsideNonEditableDescendant(editable, el))) &&
                 (!keydown ||
                   historyKey(ev as KeyboardEvent) === undefined ||
                   (source as HTMLElement | null)?.isContentEditable))

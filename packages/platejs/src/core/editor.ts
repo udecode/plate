@@ -793,7 +793,7 @@ export function createEditor(
       ? { origin: originOrMeta, save: false }
       : originOrMeta;
     const dirtyStateKeys =
-      overrides.dirtyStateKeys ?? collectDirtyStateKeys(steps, resolvedMeta);
+      overrides.dirtyStateKeys ?? collectDirtyStateKeys(steps);
     const { changed, changes } = buildCommitSummary(
       steps,
       dirtyStateKeys,
@@ -1187,9 +1187,6 @@ export function createEditor(
         throw err;
       }
     }
-
-    const validateDraft = (meta as Record<string, unknown>).__validateDraft;
-    if (isFn(validateDraft)) validateDraft(draft);
 
     if (docChanged) {
       const throwOnFail = !(

@@ -1,3 +1,4 @@
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { ResolvedPageMetrics } from '../../../pagination';
 import { NOOP } from './types';
 
@@ -206,15 +207,14 @@ export function createInstanceGapSheet(
   let tokenSeq = 0;
 
   const setGapVar = (el: HTMLElement, marginTop: number) => {
-    const cssVal = `${marginTop}px`;
-    if (el.style.getPropertyValue('--editor-page-gap') !== cssVal) {
-      el.style.setProperty('--editor-page-gap', cssVal);
-    }
+    setRuntimeStyle(el, 'pagination', {
+      '--editor-page-gap': `${marginTop}px`,
+    });
   };
 
   const clearGapEl = (el: HTMLElement) => {
     el.removeAttribute('data-editor-page-gap');
-    el.style.removeProperty('--editor-page-gap');
+    setRuntimeStyle(el, 'pagination', { '--editor-page-gap': null });
   };
 
   const rebuildRootRule = (pagedId: string) => {

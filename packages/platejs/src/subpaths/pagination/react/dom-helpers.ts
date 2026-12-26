@@ -1,5 +1,6 @@
 import type { Editor } from '../../../core';
 import { getEditableElement } from '../../../core';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import {
   type PageLayoutPage,
   type PageLayoutSnapshot,
@@ -204,7 +205,7 @@ export function clearEditablePaginationAttrs(editable: HTMLElement): void {
         continue;
       }
       child.removeAttribute('data-editor-page-gap');
-      child.style.removeProperty('--editor-page-gap');
+      setRuntimeStyle(child, 'pagination', { '--editor-page-gap': null });
       child.removeAttribute('data-editor-page-col');
     }
   }

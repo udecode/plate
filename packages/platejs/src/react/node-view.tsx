@@ -49,6 +49,7 @@ import { editOnly } from '../core/edit-only';
 import { VOID_TAGS } from '../core/render-spec';
 import { getTextBlockDirection } from '../core/text-direction';
 import type { DOMSpec } from '../dom';
+import { isEditableFocusedElement } from '../dom/editing-host';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../dom/platform';
 import type { WidgetHoleHooks, WidgetHoleInfo } from '../dom/types';
 import {
@@ -89,7 +90,6 @@ import {
   type HydrationBridgeLike,
   isBlockElementNode,
   isNativeTextControlElement,
-  isOwnEditableActive,
   isUnknownPreservedElement,
   isValidReactComponent,
   linkWidgetContentDOM,
@@ -1383,10 +1383,7 @@ export const nativeNodeViewHost = {
     pointerDownInEditable: boolean,
     syncSelectionToDOM: (() => void) | undefined
   ) => {
-    if (
-      pointerDownInEditable ||
-      !isOwnEditableActive(el, el.ownerDocument?.activeElement)
-    ) {
+    if (pointerDownInEditable || !isEditableFocusedElement(el)) {
       return;
     }
     const sel = selectionGet(editor);

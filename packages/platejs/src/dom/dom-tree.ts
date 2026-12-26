@@ -209,3 +209,73 @@ export const withClass = (cls: string, className?: string) =>
 
 export const withEditorClass = (className?: string) =>
   withClass('editor-editor', className);
+
+/** Ownership layer for runtime-applied inline styles preserved across DOM reconciliation. */
+export type RuntimeStyleLayer = 'chrome' | 'pagination' | 'virtual';
+
+const VIRT_PROPS =
+  /*#__PURE__*/
+  'position --editor-page-gap left right top margin-top margin-bottom transform inset-inline'.split(
+    ' '
+  );
+const RUNTIME_STYLES =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, Record<string, Array<string | undefined>>>();
+const topStyle = (s: Array<string | undefined> | undefined) =>
+  s?.[2] ?? s?.[1] ?? s?.[0];
+
+/** Registers and applies runtime-owned inline CSS properties so DOM reconciliation preserves them. */
+export function setRuntimeStyle(
+  el: HTMLElement,
+  layer: RuntimeStyleLayer,
+  props: Readonly<Record<string, string | null | undefined>>
+): void {
+  const li = layer === 'virtual' ? 2 : layer === 'pagination' ? 1 : 0;
+  const { style } = el;
+  let m = RUNTIME_STYLES.get(el);
+  for (const [p, raw] of Object.entries(props)) {
+    let s = m?.[p];
+    if (raw) {
+      if (!m) {
+        m = {};
+        RUNTIME_STYLES.set(el, m);
+      }
+      if (!s) {
+        s = [];
+        m[p] = s;
+      }
+      s[li] = raw;
+    } else if (s) s[li] = undefined;
+    const eff = topStyle(s);
+    if (eff) style.setProperty(p, eff);
+    else {
+      style.removeProperty(p);
+      if (m) delete m[p];
+    }
+  }
+}
+
+/** Copies active runtime-owned styles from `el` onto `next` before attribute diffing. */
+export function preserveRuntimeStyles(
+  el: HTMLElement,
+  next: HTMLElement,
+  virtual: boolean
+): void {
+  const m = RUNTIME_STYLES.get(el);
+  const ns = next.style;
+  const copy = (p: string, v: string | undefined, force: boolean) => {
+    if (v && (force || !ns.getPropertyValue(p))) ns.setProperty(p, v);
+  };
+  for (let i = 0; i < (virtual ? 9 : 2); i += 1) {
+    const p = VIRT_PROPS[i];
+    const s = m?.[p];
+    copy(
+      p,
+      s ? topStyle(s) : el.style.getPropertyValue(p),
+      virtual || Boolean(s?.[2])
+    );
+  }
+  if (m) {
+    for (const [p, s] of Object.entries(m)) copy(p, topStyle(s), Boolean(s[2]));
+  }
+}

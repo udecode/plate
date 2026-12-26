@@ -4,6 +4,7 @@ import {
   isMeaningfulDocStep,
   mapDirtyTargetsAcrossStep,
   nextSiblingPath,
+  scopedPathKey,
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import type { CorrectionEntry } from './facets';
@@ -154,9 +155,6 @@ export function validateStepsSchemaProps(
   return true;
 }
 
-const dirtyPathKey = (root: string | undefined, path: Path) =>
-  `${root ?? ''}:${path.join(',')}`;
-
 function buildCorrectionQueue(
   docValue: DocumentValue,
   targets: readonly DirtyTarget[],
@@ -166,7 +164,7 @@ function buildCorrectionQueue(
   const queued = new Set<string>();
   const enqueue = (path: Path, root: string | undefined) => {
     if (queue.length >= limit || !path.length) return;
-    const key = dirtyPathKey(root, path);
+    const key = scopedPathKey(root, path);
     if (!queued.has(key)) {
       queued.add(key);
       queue.push([path, root]);
@@ -273,14 +271,14 @@ export function runCorrections(
             }
             visitedKeys.clear();
             for (const [vp, vr] of visited) {
-              visitedKeys.add(dirtyPathKey(vr, vp));
+              visitedKeys.add(scopedPathKey(vr, vp));
             }
             stepCursor = allSteps.length;
           }
           const curItem = queue[qIdx];
           if (!curItem) continue;
           const [curPath, curRoot] = curItem;
-          const curKey = dirtyPathKey(curRoot, curPath);
+          const curKey = scopedPathKey(curRoot, curPath);
           if (visitedKeys.has(curKey)) continue;
           const liveNode = getNodeAtDoc(runner.curValue, curPath, curRoot);
           if (!liveNode) continue;

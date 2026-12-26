@@ -238,6 +238,9 @@ const defineMetadataProp = (
 const hasKeys = (obj: object | undefined) =>
   Boolean(obj && Object.keys(obj).length);
 
+export const scopedPathKey = (root: string | undefined, path: Path): string =>
+  `${root ?? ''}:${path.join(',')}`;
+
 export const nextSiblingPath = (path: Path): Path => [
   ...path.slice(0, -1),
   (path.at(-1) ?? 0) + 1,

@@ -58,7 +58,6 @@ export interface TableDeleteContext {
     pred?: (t: string) => boolean
   ) => boolean;
   readonly getBlockElement?: (index: number) => TableBlockElLike | null;
-  readonly ignoreMutations?: (fn: () => void) => void;
 }
 export interface TableHandlers {
   readonly deleteSelectedTableRange: (

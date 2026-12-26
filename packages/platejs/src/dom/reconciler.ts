@@ -60,6 +60,8 @@ import {
   isTextHost,
   isWidgetHost,
   isZeroWidth,
+  preserveRuntimeStyles,
+  setRuntimeStyle,
   syncAttr,
 } from './dom-tree';
 import {
@@ -676,13 +678,6 @@ const PRESERVED_TEXT_HOST_ATTRS =
     ),
   ]);
 
-// Order matches toroidal applySlotPosition so patchAttrs keeps style text identical.
-const VIRTUAL_STYLE_PROPS =
-  /*#__PURE__*/
-  'position --editor-page-gap left right top margin-top margin-bottom transform inset-inline'.split(
-    ' '
-  );
-
 function getWrappedPlainTextNode(host: HTMLElement): globalThis.Text | null {
   let el = host;
   if (el.tagName !== 'SPAN' || el.childNodes.length !== 1) return null;
@@ -719,13 +714,7 @@ function patchWrappedText(host: HTMLElement, next: Text, track?: DOMSyncTrack) {
 
 function patchAttrs(el: HTMLElement, next: HTMLElement) {
   const virtual = hasAttr(el, 'data-virtual-slot');
-  for (let i = 0; i < (virtual ? VIRTUAL_STYLE_PROPS.length : 2); i += 1) {
-    const p = VIRTUAL_STYLE_PROPS[i];
-    const v = el.style.getPropertyValue(p);
-    if (v && (virtual || !next.style.getPropertyValue(p))) {
-      next.style.setProperty(p, v);
-    }
-  }
+  preserveRuntimeStyles(el, next, virtual);
   const elHost = isEditorElementHost(el);
   const elExtra = elHost ? extraAttrs.get(el) : undefined;
   const nextText = isTextHost(next);
@@ -1357,7 +1346,12 @@ export function createLinearSlotView(
       range.place(el, Boolean(pinned));
       if (!old && lastResolveKey) syncHolesInSubtree(el, node, lastResolveKey);
       if (mounted) {
-        el.style.cssText = `position:absolute;inset-inline:0;top:0;transform:translateY(${y}px)`;
+        setRuntimeStyle(el, 'virtual', {
+          'inset-inline': '0',
+          position: 'absolute',
+          top: '0',
+          transform: `translateY(${y}px)`,
+        });
         y += step * Math.max(1, (el.textContent ?? '').split('\n').length);
         el.setAttribute('data-virtual-slot', 'true');
         mounted.set(i, el);
