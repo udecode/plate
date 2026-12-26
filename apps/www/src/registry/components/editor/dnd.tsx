@@ -121,7 +121,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import {
   Tooltip,
   TooltipContent,
@@ -2477,6 +2476,39 @@ const subscribeInkFrozen = (
 
 const readFalse = () => false;
 
+const COARSE_POINTER_QUERY = '(pointer: coarse)';
+
+function useEditableCoarsePointer(
+  editableRef: React.RefObject<HTMLDivElement | null>,
+  editor: Editor
+): boolean {
+  const resolveView = () =>
+    editableRef.current?.ownerDocument?.defaultView ??
+    resolveWindow(editor) ??
+    (typeof window === 'undefined' ? null : window);
+
+  return React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        const view =
+          editableRef.current?.ownerDocument?.defaultView ??
+          resolveWindow(editor) ??
+          (typeof window === 'undefined' ? null : window);
+        const media = view?.matchMedia?.(COARSE_POINTER_QUERY);
+
+        if (!media) return () => {};
+
+        media.addEventListener('change', onChange);
+
+        return () => media.removeEventListener('change', onChange);
+      },
+      [editableRef, editor]
+    ),
+    () => resolveView()?.matchMedia?.(COARSE_POINTER_QUERY).matches ?? false,
+    readFalse
+  );
+}
+
 function useInkDrawActive(
   editableRef: React.RefObject<HTMLDivElement | null>
 ): boolean {
@@ -2673,23 +2705,7 @@ function ActiveDndOverlayController({
   >;
 }) {
   const editor = useEditor();
-  const [ownerDoc, setOwnerDoc] = React.useState<Document | undefined>(
-    () =>
-      resolveWindow(editor)?.document ??
-      (typeof document === 'undefined' ? undefined : document)
-  );
-
-  React.useLayoutEffect(() => {
-    const nextDoc =
-      editableRef.current?.ownerDocument ??
-      resolveWindow(editor)?.document ??
-      (typeof document === 'undefined' ? undefined : document);
-
-    // oxlint-disable-next-line plate/no-unreasoned-state-sync -- iframe editableRef.current.ownerDocument is only readable after commit; expires 2027-03-15; approved zbeyens
-    setOwnerDoc((current) => (current === nextDoc ? current : nextDoc));
-  }, [editableRef, editor]);
-
-  const isCoarsePointer = useCoarsePointer(ownerDoc);
+  const isCoarsePointer = useEditableCoarsePointer(editableRef, editor);
   const inkDrawActive = useInkDrawActive(editableRef);
   const editorOverlayOpen = useEditorOverlayOpen();
   const [typingSuppressed, setTypingSuppressed] = React.useState(false);

@@ -348,6 +348,17 @@ export const BaseSectionBreakPlugin = definePlugin({
             },
             void: 'block',
           },
+          roots: Object.fromEntries(
+            ['header', 'footer'].flatMap((area) =>
+              ['default', 'even', 'first'].map((slot) => [
+                `${area}:${slot}`,
+                schema.content.group('block', {
+                  default: { type: PLUGINS.paragraph },
+                  min: 1,
+                }),
+              ])
+            )
+          ),
         },
         PAGE_CHROME_SECTION_BREAK_TYPE
       ),
