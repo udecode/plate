@@ -251,40 +251,15 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
   }
   if (!tracker) return runNext();
   tracker.active += 1;
-  let releasePendingHtml: (() => void) | null = null;
-  let committedDuringRun = false;
-  let unsubCommit: (() => void) | undefined;
-  if (html) {
-    tracker.pendingHtml += 1;
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      tracker.pendingHtmlReleases.delete(release);
-      unsubCommit?.();
-      unsubCommit = undefined;
-      tracker.pendingHtml = Math.max(0, tracker.pendingHtml - 1);
-    };
-    releasePendingHtml = release;
-    tracker.pendingHtmlReleases.add(release);
-    unsubCommit = editor.subscribeCommit(() => {
-      committedDuringRun = true;
-      if (tracker.active === 0) {
-        release();
-      }
-    });
-  }
-  const stepsBefore = outerTx.steps.length;
+  if (html) tracker.pendingHtml += 1;
   try {
     return runNext();
   } finally {
     tracker.active = Math.max(0, tracker.active - 1);
-    if (releasePendingHtml) {
-      if (committedDuringRun || outerTx.steps.length > stepsBefore) {
-        releasePendingHtml();
-      } else {
-        queueMicrotask(releasePendingHtml);
-      }
+    if (html) {
+      setTimeout(() => {
+        tracker.pendingHtml = Math.max(0, tracker.pendingHtml - 1);
+      }, 250);
     }
   }
 };

@@ -6,7 +6,6 @@ import {
   isSafeObjectKey,
   isTextNode,
   type Path,
-  recordProjectedNodeOrigin,
   type TextNode,
 } from '../core';
 import {
@@ -162,9 +161,7 @@ export function resolveExtendedInlineProjectionNodes(
       if (revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
-      const nextLeaf = cleaned as unknown as TextNode;
-      recordProjectedNodeOrigin(nextLeaf, node);
-      out.push(nextLeaf);
+      out.push(cleaned as unknown as TextNode);
       continue;
     }
 
@@ -236,15 +233,13 @@ export function resolveExtendedInlineProjectionNodes(
         } else if (!prevIsContainer && curIsContainer) {
           const pulled = extractFirstProjectedContentBlock(nextChildren);
           if (pulled) {
-            const mergedEl: ElementNode = {
+            out[out.length - 1] = {
               ...prevEl,
               children: coalesceProjectedTextLeaves([
                 ...prevEl.children,
                 ...pulled.extracted,
               ]),
             };
-            recordProjectedNodeOrigin(mergedEl, prevEl);
-            out[out.length - 1] = mergedEl;
             if (pulled.remaining.length === 0) continue;
             projectedChildren = pulled.remaining;
           }
@@ -256,12 +251,7 @@ export function resolveExtendedInlineProjectionNodes(
             ...prevEl.children,
             ...nextChildren,
           ]);
-          const mergedEl: ElementNode = {
-            ...prevEl,
-            children: mergedChildren,
-          };
-          recordProjectedNodeOrigin(mergedEl, prevEl);
-          out[out.length - 1] = mergedEl;
+          out[out.length - 1] = { ...prevEl, children: mergedChildren };
           continue;
         }
       }
@@ -299,9 +289,7 @@ export function resolveExtendedInlineProjectionNodes(
         }
       }
       cleaned.children = projectedChildren;
-      const nextEl = cleaned as unknown as ElementNode;
-      recordProjectedNodeOrigin(nextEl, node);
-      out.push(nextEl);
+      out.push(cleaned as unknown as ElementNode);
     }
   }
 

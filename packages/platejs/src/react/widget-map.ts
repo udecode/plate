@@ -34,7 +34,6 @@ import {
   pathEquals,
   renderStaticFacet,
 } from '../core';
-import { isSafeObjectKey } from '../core/clone';
 import { editOnly } from '../core/edit-only';
 import { getPluginStore, getPluginViewStore } from '../core/plugin-stores';
 import { getOrInit, isFunction, isObj, isString } from '../core/plugin-utils';
@@ -43,7 +42,6 @@ import {
   isUnsafeReactAttr,
   mergeClassName,
   sanitizeReactStyle,
-  sanitizeUrlAttrValue,
 } from '../core/render-spec';
 import type { DOMSpec } from '../dom';
 import {
@@ -277,15 +275,6 @@ const composeRefs = (a: AnyRef, b: AnyRef) =>
 
 const mergeAttr = (t: Record<string, unknown>, k: string, v: unknown): void => {
   if (v === undefined) return;
-  const lower = k.toLowerCase();
-  if (
-    !isSafeObjectKey(lower) ||
-    lower === 'dangerouslysetinnerhtml' ||
-    lower === 'srcdoc' ||
-    (lower.startsWith('on') && !isFunction(v))
-  ) {
-    return;
-  }
   if (k === 'className' && isString(v)) {
     t.className = mergeClassName(isString(t.className) ? t.className : '', v);
   } else if (k === 'style' && isObj(v) && !Array.isArray(v)) {
@@ -295,9 +284,6 @@ const mergeAttr = (t: Record<string, unknown>, k: string, v: unknown): void => {
     }
   } else if (k === 'ref') {
     if (isRef(v)) t.ref = isRef(t.ref) ? composeRefs(t.ref, v) : v;
-  } else if (isString(v)) {
-    const safe = sanitizeUrlAttrValue(lower, v);
-    if (safe !== null) t[k] = safe;
   } else t[k] = v;
 };
 

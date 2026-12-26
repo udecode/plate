@@ -214,24 +214,6 @@ export function sanitizeUrl(raw: string): string | null {
     : trimmed;
 }
 
-/** Sanitizes a URL-bearing HTML or React attribute value, returning null when unsafe and value unchanged otherwise. */
-export function sanitizeUrlAttrValue(
-  attrName: string,
-  value: string
-): string | null {
-  const lower = attrName.toLowerCase();
-  if (lower === 'srcdoc') return null;
-  if (lower === 'srcset') return sanitizeSrcset(value);
-  if (lower === 'xlinkhref') return sanitizeUrl(value);
-  if (URL_ATTRS.has(lower)) {
-    return (
-      sanitizeUrl(value) ??
-      (lower === 'src' ? isSafeRasterDataImageUrl(value) : null)
-    );
-  }
-  return value;
-}
-
 /** Validates every candidate URL in an HTML srcset attribute. */
 export function sanitizeSrcset(raw: string): string | null {
   if (!isString(raw) || hasAsciiControl(raw)) return null;
@@ -310,12 +292,12 @@ export function sanitizeStyleString(raw: string): string {
 
 /** Serializes a structured CSS style map into a sanitized inline style string. */
 export function serializeStyle(
-  style: Readonly<Record<string, unknown>> | undefined
+  style: Readonly<Record<string, string | number | undefined>> | undefined
 ): string {
   if (!style) return '';
   let out = '';
   for (const [key, val] of Object.entries(style)) {
-    if ((isString(val) && val !== '') || isNumber(val)) {
+    if (val !== undefined && val !== '') {
       out += pushCss(
         key.startsWith('--')
           ? key
@@ -382,8 +364,13 @@ export function resolveSanitizedAttrs(
         transformUrlAttr?.(lower, v, setAttr)
       ) {
         continue;
+      } else if (lower === 'srcset') {
+        const safe = sanitizeSrcset(v);
+        if (safe !== null) setAttr(lower, safe);
       } else if (URL_ATTRS.has(lower)) {
-        const safe = sanitizeUrlAttrValue(lower, v);
+        const safe =
+          sanitizeUrl(v) ??
+          (lower === 'src' ? isSafeRasterDataImageUrl(v) : null);
         if (safe !== null) setAttr(lower, safe);
       } else {
         setAttr(k, v, lower);

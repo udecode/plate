@@ -17,22 +17,13 @@ import {
   resolveInlineAuthoredNodes,
   type SuggestionRecord,
 } from '../projection';
-import {
-  hasExtendedInlineMarks,
-  resolveExtendedInlineProjectionNodes,
-} from '../projection-extended';
 import { buildRemapRecordSteps, stepAffectsPositions } from '../remap';
 import {
   isPlainRecord,
   stepIntroducesInlineAuthored,
 } from '../verdict-helpers';
 import { AUTHORED_OUTCOMES, resolveAuthoredOutcomeEditor } from '../view-state';
-import {
-  type AuthoredSession,
-  getHostEditor,
-  pushDecisionRewindEntry,
-  runPreLens,
-} from './session';
+import { type AuthoredSession, getHostEditor, runPreLens } from './session';
 
 type AuthoredSessionHooks = ReturnType<
   CapabilitySlot<AuthoredState, AuthoredApi>['createSessionState']
@@ -123,7 +114,7 @@ export function handleOnCommit(
       if (inverseSteps.length > 0) {
         const rewindStepSeq = session.nextRewindStepSeq;
         session.nextRewindStepSeq += 1;
-        pushDecisionRewindEntry(session, {
+        session.decisionRewindStack.push({
           changeIds: decidedIds,
           inverseSteps,
           rewound: false,
@@ -199,41 +190,19 @@ export function handleProjectRead(
     (!(viewRootsEmpty && rawRootsEmpty) && view.roots !== rawDoc.roots);
 
   const activeViewMode = session.state.viewMode;
-  const rawVerdicts = view.records?.['authored-verdicts'];
-  const verdicts =
-    isPlainRecord(rawVerdicts) && Object.keys(rawVerdicts).length > 0
-      ? rawVerdicts
-      : undefined;
   const pendingIds = new Set<string>();
   const counter = { value: 1 };
   const projectList = (
     nodes: readonly Descendant[],
     sugs: readonly SuggestionRecord[],
     rootKey?: string
-  ) => {
-    const afterRecord = projectAuthoredNodes(
-      nodes,
-      sugs,
-      activeViewMode,
-      rootKey
-    );
-    if (hasExtendedInlineMarks(afterRecord)) {
-      return resolveExtendedInlineProjectionNodes(
-        afterRecord,
-        activeViewMode,
-        false,
-        false,
-        verdicts
-      );
-    }
-    return resolveInlineAuthoredNodes(
-      afterRecord,
+  ) =>
+    resolveInlineAuthoredNodes(
+      projectAuthoredNodes(nodes, sugs, activeViewMode, rootKey),
       activeViewMode,
       pendingIds,
-      counter,
-      verdicts
+      counter
     );
-  };
 
   if (!preChanged && !viewShiftedFromRaw) {
     const viewSugs = readSuggestionsFromRecords(view.records);

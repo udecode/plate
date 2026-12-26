@@ -55,8 +55,6 @@ export function resolveAuthoredOutcomeEditor(editor: object): object {
   return current;
 }
 
-const MAX_AUTHORED_OUTCOMES = 500;
-
 export function recordAuthoredOutcome(
   editor: object,
   id: string | undefined,
@@ -69,12 +67,5 @@ export function recordAuthoredOutcome(
     map = new Map();
     AUTHORED_OUTCOMES.set(rootEditor, map);
   }
-  if (map.has(id)) {
-    map.delete(id);
-  }
   map.set(id, outcome);
-  if (map.size > MAX_AUTHORED_OUTCOMES) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
 }

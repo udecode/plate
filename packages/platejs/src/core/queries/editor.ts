@@ -122,14 +122,16 @@ export function updateResult<T = void>(
   const session = rt.getSession();
   const nested = resultSessions.has(session);
   resultSessions.add(session);
-  const wrap = (tx: Transaction) => {
-    val = run(tx);
-  };
   let commit: unknown = null;
   try {
-    commit = isFunction(metaOrFn)
-      ? editor.update(wrap)
-      : editor.update(metaOrFn, wrap);
+    commit =
+      typeof metaOrFn === 'function'
+        ? editor.update((tx) => {
+            val = run(tx);
+          })
+        : editor.update(metaOrFn, (tx) => {
+            val = run(tx);
+          });
   } finally {
     if (!nested) resultSessions.delete(session);
   }
@@ -180,11 +182,9 @@ export const chunksGet = (
   readStateOf(editor).getChunks?.(root === 'main' ? undefined : root) ?? null;
 
 type IndexCacheEntry = readonly [number, number, unknown, unknown];
-type IndexArgCache = [
+type IndexArgCache = readonly [
   WeakMap<object, IndexCacheEntry>,
   Map<unknown, IndexCacheEntry>,
-  number,
-  number,
 ];
 const INDEX_CACHES =
   /*#__PURE__*/
@@ -213,7 +213,7 @@ export function indexGet<T>(
       () => new Map()
     ),
     index,
-    (): IndexArgCache => [new WeakMap(), new Map(), s.version, s.readEpoch]
+    (): IndexArgCache => [new WeakMap(), new Map()]
   );
   const cache = isObj(arg) || isFunction(arg) ? a[0] : a[1];
   const prev = cache.get(arg);
@@ -226,19 +226,11 @@ export function indexGet<T>(
   ) {
     return prev[3] as T;
   }
-  if (a[2] !== s.version || a[3] !== s.readEpoch) {
-    a[1].clear();
-    a[2] = s.version;
-    a[3] = s.readEpoch;
-  }
   const next = index.compute(editor, arg);
   const val =
     prev && isFunction(index.equals) && index.equals(prev[3] as T, next)
       ? (prev[3] as T)
       : next;
-  if (cache === a[1] && !a[1].has(arg) && a[1].size >= 256) {
-    a[1].delete(a[1].keys().next().value);
-  }
   cache.set(arg, [s.version, s.readEpoch, pv, val]);
   return val;
 }
@@ -453,16 +445,14 @@ const pluginsOfReader = (reader: Reader) => {
   return readStateOf(reader).plugins;
 };
 
-const pluginKeyOf = (k: string | { readonly key: string }) =>
-  isString(k) ? k : isObj(k) && isString(k.key) ? k.key : '';
-
 /** Returns true when a plugin key or handle is installed on `reader`'s editor. */
 export const hasPlugin = (
   reader: Reader,
   keyOrPlugin: string | { readonly key: string }
 ): boolean => {
-  const key = pluginKeyOf(keyOrPlugin);
-  return Boolean(key && pluginsOfReader(reader)?.pluginKeys.has(key));
+  const key = isString(keyOrPlugin) ? keyOrPlugin : keyOrPlugin?.key;
+  if (!key) return false;
+  return Boolean(pluginsOfReader(reader)?.pluginKeys.has(key));
 };
 
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- dynamic plugin options bag default
@@ -473,10 +463,9 @@ export const pluginOptions = <TOpts = DynamicPluginOptions>(
   reader: Reader,
   keyOrPlugin: string | { readonly key: string }
 ): TOpts | undefined => {
-  const key = pluginKeyOf(keyOrPlugin);
-  return key
-    ? (pluginsOfReader(reader)?.pluginOptions.get(key) as TOpts | undefined)
-    : undefined;
+  const key = isString(keyOrPlugin) ? keyOrPlugin : keyOrPlugin?.key;
+  if (!key) return undefined;
+  return pluginsOfReader(reader)?.pluginOptions.get(key) as TOpts | undefined;
 };
 
 /** Returns the schema element type registered for `keyOrPlugin`, falling back to its key. */
@@ -484,7 +473,11 @@ export const pluginElementType = (
   reader: Reader,
   keyOrPlugin: string | { readonly key: string; readonly type?: string }
 ): string => {
-  const key = pluginKeyOf(keyOrPlugin);
+  const key = isString(keyOrPlugin)
+    ? keyOrPlugin
+    : isObj(keyOrPlugin) && isString(keyOrPlugin.key)
+      ? keyOrPlugin.key
+      : '';
   if (!key) return '';
   const { schema } = readStateOf(reader);
   const schemaType =
@@ -495,20 +488,25 @@ export const pluginElementType = (
   }
   const opts = pluginOptions<{ readonly type?: string }>(reader, key);
   if (isString(opts?.type)) return opts.type;
-  let matched: string | undefined;
-  for (const c of pluginsOfReader(reader)?.getFacet(schemaFacet) ?? []) {
-    const t =
-      c.kind === 'node' && c.pluginKey === key
-        ? c.node.type
-        : c.kind === 'raw' &&
-            c.pluginKey === key &&
-            isObj(c.schema) &&
-            isObj(c.schema.element)
-          ? c.schema.element.type
-          : undefined;
-    if (isString(t)) matched = t;
+  const plugins = pluginsOfReader(reader);
+  if (plugins) {
+    let matched: string | undefined;
+    for (const contrib of plugins.getFacet(schemaFacet)) {
+      if (contrib.kind === 'node' && contrib.pluginKey === key) {
+        matched = contrib.node.type;
+      } else if (
+        contrib.kind === 'raw' &&
+        contrib.pluginKey === key &&
+        isObj(contrib.schema) &&
+        isObj(contrib.schema.element) &&
+        isString(contrib.schema.element.type)
+      ) {
+        matched = contrib.schema.element.type;
+      }
+    }
+    if (matched) return matched;
   }
-  return matched || key;
+  return key;
 };
 
 /** Resolved shortcut specification returned by `pluginShortcuts` (with cleared bindings omitted). */
@@ -521,7 +519,7 @@ export const pluginShortcuts = (
   reader: Reader,
   keyOrPlugin: string | { readonly key: string }
 ): Readonly<Record<string, ResolvedPluginShortcutSpec>> => {
-  const key = pluginKeyOf(keyOrPlugin);
+  const key = isString(keyOrPlugin) ? keyOrPlugin : keyOrPlugin?.key;
   if (!key) return {};
   const entries = (pluginsOfReader(reader)?.facetValues.get(keymapFacet) ??
     []) as readonly KeymapEntry[];

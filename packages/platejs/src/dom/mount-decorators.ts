@@ -26,7 +26,7 @@ import {
   isObj,
   nonEmptyString,
 } from '../core/plugin-utils';
-import { resolveSanitizedAttrs, serializeStyle } from '../core/render-spec';
+import { isProtectedEditorAttr } from '../core/render-spec';
 import type { LeafDecorationSpan } from '../html/core-html';
 import {
   docsWithInlinePortals,
@@ -311,11 +311,18 @@ const readDOMItems = (
   }
 };
 
-export { serializeStyle as serializeStyleAttr };
+export const serializeStyleAttr = (value: Record<string, unknown>) =>
+  Object.entries(value)
+    .filter(([, v]) => v != null && v !== '')
+    .map(
+      ([n, v]) =>
+        `${n.startsWith('--') ? n : n.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${String(v)}`
+    )
+    .join(';');
 
 const attrValue = (key: string, value: unknown) =>
   key === 'style' && isObj(value)
-    ? serializeStyle(value) || undefined
+    ? serializeStyleAttr(value) || undefined
     : isObj(value) || typeof value === 'function'
       ? JSON.stringify(value)
       : String(value);
@@ -848,33 +855,21 @@ function createRuntimeNodeDecoratorSync({
         }
         const el = slotView.getBlockElement(at?.[0] ?? i);
         if (!el) continue;
-        const rawAttrs: Record<string, string | undefined> = {};
         for (const [key, value] of Object.entries(item.attributes)) {
           const lower = key.toLowerCase();
           if (
             value == null ||
             value === false ||
             key === 'className' ||
-            lower === 'class' ||
-            lower === 'role'
+            lower === 'role' ||
+            lower.startsWith('on') ||
+            isProtectedEditorAttr(lower)
           ) {
             continue;
           }
           const str = value === true ? '' : attrValue(key, value);
-          if (str !== undefined) rawAttrs[key] = str;
-        }
-        const sanitized = resolveSanitizedAttrs(rawAttrs);
-        if (sanitized.attrs.size || sanitized.style) {
-          const target = getOrInit(desired, el, () => new Map());
-          for (const { name, value } of sanitized.attrs.values()) {
-            target.set(name, value);
-          }
-          if (sanitized.style) {
-            const prev = target.get('style');
-            target.set(
-              'style',
-              prev ? `${prev}${sanitized.style}` : sanitized.style
-            );
+          if (str !== undefined) {
+            getOrInit(desired, el, () => new Map()).set(key, str);
           }
         }
       }

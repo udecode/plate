@@ -8,6 +8,7 @@ import {
   type Point,
   type Selection,
   type Transaction,
+  applyStepsToValue,
   pathEquals,
   cloneValue,
 } from '../../core';
@@ -85,15 +86,10 @@ export function createTxContext(
   const initialIsPaste =
     session.pasteState.active > 0 || session.pasteState.pendingHtml > 0;
   if (session.pasteState.pendingHtml > 0 && session.pasteState.active === 0) {
-    const first = session.pasteState.pendingHtmlReleases.values().next().value;
-    if (first) {
-      first();
-    } else {
-      session.pasteState.pendingHtml = Math.max(
-        0,
-        session.pasteState.pendingHtml - 1
-      );
-    }
+    session.pasteState.pendingHtml = Math.max(
+      0,
+      session.pasteState.pendingHtml - 1
+    );
   }
   session.txCellSpanExpanded = false;
   session.txGridInsertedInTx = false;
@@ -256,7 +252,8 @@ const getTxSuggestions = (
   root?: string
 ): SuggestionRecord[] => {
   const docRoot = normalizeRoot(root);
-  return readSuggestionsFromValue(ctx.tx.getValue()).filter(
+  const curRaw = applyStepsToValue(ctx.session.host.getValue(), ctx.tx.steps);
+  return readSuggestionsFromValue(curRaw).filter(
     (s) => normalizeRoot(s.root) === docRoot && pathEquals(s.path, path)
   );
 };

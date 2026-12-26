@@ -298,14 +298,7 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
       if (isEditorViewComposing(editor)) {
         PENDING_AUTHORED_VIEW.set(editor, next);
         if (!PENDING_COMP_UNSUB.has(editor)) {
-          let fired = false;
           const unsub = onEditorViewCompositionEnd(editor, () => {
-            fired = true;
-            const activeUnsub = PENDING_COMP_UNSUB.get(editor);
-            if (activeUnsub) {
-              PENDING_COMP_UNSUB.delete(editor);
-              activeUnsub();
-            }
             const deferred = PENDING_AUTHORED_VIEW.get(editor);
             if (deferred === undefined) return;
             PENDING_AUTHORED_VIEW.delete(editor);
@@ -315,20 +308,11 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
               }
             });
           });
-          if (fired) {
-            unsub();
-          } else {
-            PENDING_COMP_UNSUB.set(editor, unsub);
-          }
+          PENDING_COMP_UNSUB.set(editor, unsub);
         }
         return;
       }
       PENDING_AUTHORED_VIEW.delete(editor);
-      const pendingUnsub = PENDING_COMP_UNSUB.get(editor);
-      if (pendingUnsub) {
-        PENDING_COMP_UNSUB.delete(editor);
-        pendingUnsub();
-      }
       applyAuthoredViewImmediate(editor, next);
     },
     setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') =>
@@ -510,17 +494,6 @@ export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
             get: () => getAuthoredEditorRuntime(editor),
           });
         }
-        return () => {
-          PENDING_AUTHORED_VIEW.delete(editor);
-          const pendingUnsub = PENDING_COMP_UNSUB.get(editor);
-          if (pendingUnsub) {
-            PENDING_COMP_UNSUB.delete(editor);
-            pendingUnsub();
-          }
-          if (resolveAuthoredOutcomeEditor(editor) === editor) {
-            AUTHORED_OUTCOMES.delete(editor);
-          }
-        };
       },
     }),
     override(InsertData, authoredInsertDataOverride),

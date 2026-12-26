@@ -28,6 +28,7 @@ import {
   setEditorReadOnly,
   setEditorViewing,
 } from '../../../core/editor-create';
+import { EDITOR_PRESENTATIONS } from '../../../core/presentation-bindings';
 import { createView, reviveEditorView } from '../../../core/scope';
 import { resolveSelectionRoot } from '../../../core/selection-root';
 import {
@@ -89,7 +90,12 @@ const createProviderView = (
   options?: EditorViewOptions
 ): ScopedView => {
   const opts: EditorViewOptions = options ?? {};
-  return createView(editor, buildViewScope(editor, opts, opts));
+  const view = createView(
+    editor,
+    buildViewScope(editor, opts, opts)
+  ) as ScopedView;
+  anchorTrackingHooks.get(unwrapModelEditor(editor))?.(view);
+  return view;
 };
 
 const isProposeOnlyAuthored = (authored?: Record<string, unknown>) =>
@@ -323,45 +329,8 @@ function ScopedContentHost({
   const areaId = useId();
   const initView = meta?.initialView;
   const createViewFn = meta?.createView;
-  const [secView, setSecView] = useState<{
-    readonly key: readonly unknown[];
-    readonly view: Editor;
-  } | null>(null);
-  const viewDeps = [
-    createViewFn,
-    hostGen,
-    initView,
-    isNested,
-    source,
-    resolvedRoot,
-    authored?.authorId,
-    authored?.mode,
-    authored?.proposeOnly,
-  ] as const;
-  const canClaimInit = Boolean(
-    !isNested &&
-    source &&
-    createViewFn &&
-    !hostGen &&
-    initView &&
-    initView === parentEd &&
-    normParent === resolvedRoot &&
-    (!initialAreaOwner.has(initView) ||
-      initialAreaOwner.get(initView) === areaId)
-  );
-  const ownedSec =
-    secView && secView.key.every((v, i) => v === viewDeps[i])
-      ? secView.view
-      : null;
-  const areaEditor =
-    isNested || !source || !createViewFn
-      ? null
-      : (ownedSec ?? (canClaimInit && initView ? initView : null));
-  const ownsView = Boolean(
-    areaEditor && areaEditor !== parentEd && areaEditor !== initView
-  );
-  useIsomorphicLayoutEffect(() => {
-    if (isNested || !source || !createViewFn) return undefined;
+  const areaEditor = useMemo(() => {
+    if (isNested || !source || !createViewFn) return null;
     if (
       !hostGen &&
       initView &&
@@ -371,35 +340,25 @@ function ScopedContentHost({
         initialAreaOwner.get(initView) === areaId)
     ) {
       initialAreaOwner.set(initView, areaId);
-      return () => {
-        if (initialAreaOwner.get(initView) === areaId) {
-          initialAreaOwner.delete(initView);
-        }
-      };
+      return initView;
     }
-    const next = createViewFn(source, {
-      authored,
-      root: resolvedRoot ?? 'main',
-    });
-    setSecView({ key: viewDeps, view: next });
-    return () => {
-      EDITOR_INTERNALS.get(next)?.retireView?.();
-      setSecView((cur) => (cur?.view === next ? null : cur));
-    };
+    return createViewFn(source, { authored, root: resolvedRoot ?? 'main' });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Authored mode updates in place to preserve mounted content.
   }, [
-    areaId,
     createViewFn,
     hostGen,
     initView,
     isNested,
-    normParent,
-    parentEd,
-    resolvedRoot,
     source,
+    resolvedRoot,
     authored?.authorId,
     authored?.mode,
     authored?.proposeOnly,
+    areaId,
   ]);
+  const ownsView = Boolean(
+    areaEditor && areaEditor !== parentEd && areaEditor !== initView
+  );
   const prevAuthored = useRef<{
     authored: Record<string, unknown> | undefined;
     intent: 'edit' | 'propose' | undefined;
@@ -428,14 +387,17 @@ function ScopedContentHost({
   }, [areaEditor, authored, intent, ownsView, preview]);
   useInsertionEffect(() => {
     if (!areaEditor) return undefined;
-    if (source) {
-      anchorTrackingHooks.get(unwrapModelEditor(source))?.(areaEditor);
-    }
     if (ownsView) reviveEditorView(areaEditor);
     const rt = getOrCreateDomRuntime(areaEditor);
     rt.authored = authored;
-    return bindEditorPresentation(areaEditor, store);
-  }, [areaEditor, authored, ownsView, source, store]);
+    return areaEditor === initView
+      ? () => {
+          if (initialAreaOwner.get(areaEditor) === areaId) {
+            initialAreaOwner.delete(areaEditor);
+          }
+        }
+      : () => EDITOR_INTERNALS.get(areaEditor)?.retireView?.();
+  }, [areaEditor, areaId, authored, initView, ownsView]);
 
   useIsomorphicLayoutEffect(() => {
     if (!areaEditor) return;
@@ -445,6 +407,7 @@ function ScopedContentHost({
   }, [areaEditor, ro]);
 
   const effEd = areaEditor ?? parentEd;
+  if (areaEditor && store) EDITOR_PRESENTATIONS.set(areaEditor, store);
   useIsomorphicLayoutEffect(() => {
     if (isNested || !effEd || !store || !elRef.current) return undefined;
     const reg = store.registerStandalone(effEd, resolvedRoot ?? 'main');
@@ -490,7 +453,6 @@ function ScopedContentHost({
     },
     [getWidgetOwner, store]
   );
-  // oxlint-disable-next-line react/refs -- Forward RefObject into EditorContentSurface JSX props without reading .current in render.
   const contentEl = renderContent({
     areaEditor,
     getWidgetOwner,
@@ -500,18 +462,20 @@ function ScopedContentHost({
     rootEditor: parentEd,
   });
 
-  return areaEditor ? (
-    <FollowCaretContext.Provider value={false}>
-      <Plate editableRef={elRef} editor={areaEditor}>
-        {contentEl}
-        {areaEditor === initView && meta && (
-          <EditorLock contentReadOnly={ro} meta={meta} />
-        )}
-      </Plate>
-    </FollowCaretContext.Provider>
-  ) : (
-    contentEl
-  );
+  return areaEditor
+    ? createElement(
+        FollowCaretContext.Provider,
+        { value: false },
+        createElement(
+          Plate,
+          { editableRef: elRef, editor: areaEditor },
+          contentEl,
+          areaEditor === initView &&
+            meta &&
+            createElement(EditorLock, { contentReadOnly: ro, meta })
+        )
+      )
+    : contentEl;
 }
 
 /** Full scoped `EditorRoot` registered onto editors created by `platejs/react` `createEditor`. */
@@ -589,21 +553,18 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     setScope(cur);
   }
   const { generation, view: effEd } = cur;
+  useInsertionEffect(() => {
+    if (!effEd) return undefined;
+    reviveEditorView(effEd);
+    return () => EDITOR_INTERNALS.get(effEd)?.retireView?.();
+  }, [effEd]);
+
   const caretSource = root || lens ? effEd : editor;
   const store = useMemo(
     () => createEditorPresentationStore(caretSource),
     [caretSource]
   );
-  useInsertionEffect(() => {
-    if (!effEd) return undefined;
-    if (editor) anchorTrackingHooks.get(unwrapModelEditor(editor))?.(effEd);
-    reviveEditorView(effEd);
-    const unbind = bindEditorPresentation(effEd, store);
-    return () => {
-      unbind();
-      EDITOR_INTERNALS.get(effEd)?.retireView?.();
-    };
-  }, [editor, effEd, store]);
+  if (effEd) EDITOR_PRESENTATIONS.set(effEd, store);
   useIsomorphicLayoutEffect(
     () =>
       effEd && !root && !lens && editor

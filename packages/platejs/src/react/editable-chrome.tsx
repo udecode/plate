@@ -24,13 +24,7 @@ import {
 } from '../core';
 import { isFunction, isObj, isString } from '../core/plugin-utils';
 import { reviveEditorView } from '../core/view-local-ports';
-import {
-  elOf,
-  getAttr,
-  hasAttr,
-  isIdleEl,
-  setRuntimeStyle,
-} from '../dom/dom-tree';
+import { elOf, isIdleEl, setRuntimeStyle } from '../dom/dom-tree';
 import { inputFeatures } from '../dom/input/features';
 import { hasScrollY, SCROLL_Y, scrollable } from '../dom/mount-scroll';
 import { observePrintMedia } from '../dom/observer';
@@ -104,24 +98,6 @@ function mountBlockPlaceholderHost(
   };
 }
 
-function createPlaceholderHostStore() {
-  let cur: HTMLSpanElement | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => cur,
-    set: (next: HTMLSpanElement | null) => {
-      cur = next;
-      for (const fn of listeners) fn();
-    },
-    sub: (fn: () => void) => {
-      listeners.add(fn);
-      return () => {
-        listeners.delete(fn);
-      };
-    },
-  };
-}
-
 function NativeBlockPlaceholderPortal({
   attachKey,
   disableDefaultStyles,
@@ -135,31 +111,22 @@ function NativeBlockPlaceholderPortal({
   readonly placeholder: string;
   readonly renderPlaceholder: (props: any) => React.ReactNode;
 }) {
-  const hostStore = useMemo(() => createPlaceholderHostStore(), []);
-  const host = useSyncExternalStore(hostStore.sub, hostStore.get, () => null);
-  const blockRef = useRef<HTMLElement | null>(null);
-  const [attach, detach] = usePlaceholderMeasureRef(
-    blockRef,
-    disableDefaultStyles
-  );
-  useLayoutEffect(() => {
+  const host = useMemo(() => {
     const el = editable.ownerDocument.createElement('span');
     el.contentEditable = 'false';
     el.setAttribute('data-editor-placeholder-anchor', 'true');
     el.setAttribute('data-foreign-surface', 'placeholder');
     el.style.cssText =
       'display:block;pointer-events:none;position:absolute;user-select:none';
-    hostStore.set(el);
-    return () => {
-      el.remove();
-      hostStore.set(null);
-    };
-  }, [editable, hostStore]);
+    return el;
+  }, [editable]);
+  const blockRef = useRef<HTMLElement | null>(null);
+  const [attach, detach] = usePlaceholderMeasureRef(
+    blockRef,
+    disableDefaultStyles
+  );
   useLayoutEffect(
-    () =>
-      host
-        ? mountBlockPlaceholderHost(editable, host, blockRef, attach, detach)
-        : undefined,
+    () => mountBlockPlaceholderHost(editable, host, blockRef, attach, detach),
     [
       attach,
       attachKey,
@@ -170,12 +137,10 @@ function NativeBlockPlaceholderPortal({
       placeholder,
     ]
   );
-  return host
-    ? createPortal(
-        renderPlaceholderEl(renderPlaceholder, attach, placeholder),
-        host
-      )
-    : null;
+  return createPortal(
+    renderPlaceholderEl(renderPlaceholder, attach, placeholder),
+    host
+  );
 }
 
 const normSlot = (out: React.ReactNode): React.ReactNode =>
@@ -289,11 +254,11 @@ function stripStaticFallback(container: HTMLElement): void {
   for (const ch of [...container.childNodes]) {
     if (
       ch instanceof HTMLElement &&
-      (getAttr(ch, 'data-widget-static') === 'true' ||
-        hasAttr(ch, 'data-ext-ssr') ||
+      (ch.getAttribute('data-widget-static') === 'true' ||
+        ch.hasAttribute('data-ext-ssr') ||
         (ch.tagName === 'SPAN' &&
-          hasAttr(ch, 'data-editor-external-text') &&
-          getAttr(ch, 'data-foreign-surface') === 'external-text' &&
+          ch.hasAttribute('data-editor-external-text') &&
+          ch.getAttribute('data-foreign-surface') === 'external-text' &&
           !ch.childNodes.length &&
           !isReactOwnedDomNode(ch)))
     ) {
@@ -476,8 +441,8 @@ function ChromeSync({
     virtualize,
   } = props;
   const hasPh =
-    isFunction(renderPlaceholder) ||
-    (isString(placeholder) && placeholder.length > 0);
+    typeof renderPlaceholder === 'function' ||
+    (typeof placeholder === 'string' && placeholder.length > 0);
   const [composingPh, setComposingPh] = useState(false);
   useEffect(
     () =>
@@ -510,9 +475,10 @@ function ChromeSync({
   const showPh = Boolean(placeholder && isEmpty && !composingPh);
   const firstBlock = hasPh ? childrenGet(editor, root)[0] : undefined;
   const firstKey = firstBlock ? nodeKey(editor, firstBlock, root) : null;
-  const resolvedRenderPh = isFunction(renderPlaceholder)
-    ? renderPlaceholder
-    : defaultRenderPlaceholder;
+  const resolvedRenderPh =
+    typeof renderPlaceholder === 'function'
+      ? renderPlaceholder
+      : defaultRenderPlaceholder;
   chromeBox.v = [
     before,
     after,

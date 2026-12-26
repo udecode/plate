@@ -65,9 +65,7 @@ type El = HTMLElement;
 type Fn = () => void;
 type Sel = Selection;
 type VpGet = () => ContentRootViewport | undefined;
-const BUS =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.viewSelectionBus');
+const BUS = Symbol.for('platejs.vnext.viewSelectionBus');
 
 export const initW = getOrInit as <K extends object, V>(
   m: WeakMap<K, V>,
@@ -127,7 +125,7 @@ const FOCUS_LS =
   new WeakMap<Ed, Set<Fn>>();
 const LAST_MODEL =
   /*#__PURE__*/
-  new WeakMap<Document, WeakRef<Ed> | Ed>();
+  new WeakMap<Document, Ed>();
 const LAST_MODEL_LS =
   /*#__PURE__*/
   new Set<Fn>();
@@ -182,42 +180,31 @@ export const subscribeRootFocus = (e: Ed | null, fn: Fn) =>
 
 export function isAnyMountedRootEditableFocused(e: Ed | null) {
   if (!e) return false;
-  for (const set of ROOT_ELS.get(mOf(e))?.values() ?? []) {
-    for (const el of set) {
-      const a = el.isConnected ? getActiveElement(el.ownerDocument) : null;
-      if (!a) continue;
-      if (isEditableActiveTarget(el, a)) return true;
-      const n = NODE_SELECTION_FOCUS_BY_EDITABLE.get(el)?.();
-      if (n?.isConnected && (a === n || n.contains(a))) return true;
+  const m = mOf(e);
+  for (const c of m === e ? [e] : [e, m]) {
+    for (const set of ROOT_ELS.get(c)?.values() ?? []) {
+      for (const el of set) {
+        const a = el.isConnected ? getActiveElement(el.ownerDocument) : null;
+        if (!a) continue;
+        if (isEditableActiveTarget(el, a)) {
+          return true;
+        }
+        const n = NODE_SELECTION_FOCUS_BY_EDITABLE.get(el)?.();
+        if (n?.isConnected && (a === n || n.contains(a))) return true;
+      }
     }
   }
   return false;
 }
 
-const LAST_MODEL_CLEAR =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.lastModel');
-const WR = typeof WeakRef === 'function' ? WeakRef : null;
-export const getLastFocusedModelEditor = (d?: Document): Ed | null => {
-  const v = d && LAST_MODEL.get(d);
-  const m = v ? (WR ? (v as WeakRef<Ed>).deref() : (v as Ed)) : null;
-  if (v && !m) LAST_MODEL.delete(d);
-  return m ?? null;
-};
-const clearLastFocusedModelEditor = (e: Ed, d?: Document) => {
-  if (d && getLastFocusedModelEditor(d) === mOf(e)) {
-    setLastFocusedModelEditor(null, d);
-  }
-};
+export const getLastFocusedModelEditor = (d?: Document) =>
+  d ? (LAST_MODEL.get(d) ?? null) : null;
 export const setLastFocusedModelEditor = (e: Ed | null, d?: Document) => {
   if (!d) return;
   const m = e ? mOf(e) : null;
   if (getLastFocusedModelEditor(d) === m) return;
-  if (m) {
-    (globalThis as Record<symbol, unknown>)[LAST_MODEL_CLEAR] =
-      clearLastFocusedModelEditor;
-    LAST_MODEL.set(d, WR ? new WR(m) : m);
-  } else LAST_MODEL.delete(d);
+  if (m) LAST_MODEL.set(d, m);
+  else LAST_MODEL.delete(d);
   for (const fn of LAST_MODEL_LS) fn();
 };
 export const subscribeLastFocusedModelEditor = (fn: Fn) =>
@@ -271,7 +258,6 @@ export function registerMountedRootEditable(
     }
     set.delete(el);
     if (!set.size) map.delete(k);
-    if (!map.size) clearLastFocusedModelEditor(m, el.ownerDocument);
     notifySetSafe(MOUNTED_LS.get(m));
   };
 }

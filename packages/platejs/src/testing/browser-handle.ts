@@ -1605,7 +1605,7 @@ export function browserHandle(options: MountInspection): () => void {
 
   let isComposing = false;
   const syncTextHostsAndRepair = (restoreSelection: boolean): void => {
-    if (destroyed || repairing || isComposing || !editable.isConnected) return;
+    if (repairing || isComposing || !editable.isConnected) return;
     repairing = true;
     try {
       let repaired = false;
@@ -2471,7 +2471,6 @@ export function browserHandle(options: MountInspection): () => void {
     typeof MutationObserverCtor === 'function'
       ? new MutationObserverCtor(() => {
           if (
-            destroyed ||
             repairing ||
             isComposing ||
             nativeInputActive ||
@@ -2483,12 +2482,7 @@ export function browserHandle(options: MountInspection): () => void {
           repairScheduled = true;
           scheduleMicrotask(() => {
             repairScheduled = false;
-            if (
-              !destroyed &&
-              !isComposing &&
-              !nativeInputActive &&
-              !skipSelectionSync
-            ) {
+            if (!isComposing && !nativeInputActive && !skipSelectionSync) {
               syncTextHostsAndRepair(true);
             }
           });
@@ -2542,7 +2536,6 @@ export function browserHandle(options: MountInspection): () => void {
   );
 
   const unsub = editor.subscribe((commit) => {
-    if (destroyed) return;
     const tags = commit.meta?.tags;
     const isPaste =
       commit.meta?.origin === 'paste' ||

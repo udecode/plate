@@ -1,5 +1,4 @@
 import {
-  type Commit,
   type Descendant,
   type Editor as CoreEditor,
   isElementNode,
@@ -30,12 +29,10 @@ type TrackedEntry = {
   lastKey: string;
 };
 type Tracker = {
-  readonly appliedCommits: WeakSet<object>;
   readonly commitMovedCache: WeakMap<object, readonly unknown[]>;
   readonly customRanges: Set<CustomRange>;
   readonly entries: Set<TrackedEntry>;
-  rawRootSub?: CoreEditor['subscribeCommit'];
-  stepUnsub: (() => void) | null;
+  stepSubInstalled: boolean;
 };
 
 const TRACKERS = new WeakMap<object, Tracker>();
@@ -140,39 +137,6 @@ const defineSafe = (obj: object, prop: string, value: unknown) => {
   }
 };
 
-const applyCustomRangesForCommit = (
-  tracker: Tracker,
-  root: CoreEditor,
-  commit: Commit
-) => {
-  if (
-    !commit.docChanged ||
-    !tracker.customRanges.size ||
-    !commit.steps.length ||
-    tracker.appliedCommits.has(commit)
-  ) {
-    return;
-  }
-  tracker.appliedCommits.add(commit);
-  for (const st of tracker.customRanges) {
-    applySteps(st, commit.steps, root);
-  }
-};
-
-const syncStepSub = (tracker: Tracker, root: CoreEditor) => {
-  if (tracker.customRanges.size > 0) {
-    if (!tracker.stepUnsub && typeof tracker.rawRootSub === 'function') {
-      tracker.stepUnsub = tracker.rawRootSub.call(root, (commit) => {
-        applyCustomRangesForCommit(tracker, root, commit);
-      });
-    }
-  } else if (tracker.stepUnsub) {
-    const unsub = tracker.stepUnsub;
-    tracker.stepUnsub = null;
-    unsub();
-  }
-};
-
 export function installAnchorCommitTracking<T extends CoreEditor>(
   target: T,
   rootEditor: CoreEditor
@@ -191,17 +155,26 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
   let tracker = TRACKERS.get(root);
   if (!tracker) {
     tracker = {
-      appliedCommits: new WeakSet(),
       commitMovedCache: new WeakMap(),
       customRanges: new Set(),
       entries: new Set(),
-      stepUnsub: null,
+      stepSubInstalled: false,
     };
     TRACKERS.set(root, tracker);
   }
-  const rawSub = target.subscribeCommit;
-  if (target === root && typeof rawSub === 'function' && !tracker.rawRootSub) {
-    tracker.rawRootSub = rawSub;
+  if (!tracker.stepSubInstalled && typeof root.subscribeCommit === 'function') {
+    tracker.stepSubInstalled = true;
+    root.subscribeCommit((commit) => {
+      if (
+        commit.docChanged &&
+        tracker.customRanges.size &&
+        commit.steps.length
+      ) {
+        for (const st of tracker.customRanges) {
+          applySteps(st, commit.steps, root);
+        }
+      }
+    });
   }
 
   const rawAnchor = (target as { readonly anchor?: (...a: any[]) => any })
@@ -235,14 +208,12 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
           root: aTarget.root,
         };
         tracker.customRanges.add(st);
-        syncStepSub(tracker, root);
         handle = {
           release: () => {
             st.released = true;
             st.anchor = null;
             st.focus = null;
             tracker.customRanges.delete(st);
-            syncStepSub(tracker, root);
           },
           resolve: () =>
             st.released || !st.anchor || !st.focus
@@ -269,6 +240,7 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
     });
   }
 
+  const rawSub = target.subscribeCommit;
   if (typeof rawSub === 'function') {
     const wrappedSub: CoreEditor['subscribeCommit'] = (listener, options) =>
       rawSub.call(
@@ -278,7 +250,6 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
             listener(commit);
             return;
           }
-          applyCustomRangesForCommit(tracker, root, commit);
           let moved = tracker.commitMovedCache.get(commit);
           if (!moved) {
             const next: unknown[] = [];

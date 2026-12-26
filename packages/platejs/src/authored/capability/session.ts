@@ -40,33 +40,12 @@ type AuthoredCapabilityHost = Parameters<
   CapabilitySlot<AuthoredState, AuthoredApi>['createSessionState']
 >[0];
 
-const MAX_DECISION_REWIND_ENTRIES = 100;
-
 type DecisionRewindEntry = {
   readonly changeIds: ReadonlySet<string>;
   readonly inverseSteps: readonly Step[];
   rewound: boolean;
   readonly stepId: string;
 };
-
-export function pushDecisionRewindEntry(
-  session: AuthoredSession,
-  entry: DecisionRewindEntry
-): void {
-  const stack = session.decisionRewindStack;
-  let writeIdx = 0;
-  for (const cur of stack) {
-    if (cur && !cur.rewound) {
-      stack[writeIdx] = cur;
-      writeIdx += 1;
-    }
-  }
-  stack.length = writeIdx;
-  stack.push(entry);
-  if (stack.length > MAX_DECISION_REWIND_ENTRIES) {
-    stack.splice(0, stack.length - MAX_DECISION_REWIND_ENTRIES);
-  }
-}
 
 export interface AuthoredSession {
   activeAuthorOverride: string | undefined;
@@ -129,7 +108,7 @@ export function createAuthoredSession(
     lastTimestamp: 0,
     nextRewindStepSeq: 1,
     options,
-    pasteState: { active: 0, pendingHtml: 0, pendingHtmlReleases: new Set() },
+    pasteState: { active: 0, pendingHtml: 0 },
     refusalListeners: new Set(),
     remappedStepObjects: new WeakSet(),
     sessionHasInlineAuthored: null,
