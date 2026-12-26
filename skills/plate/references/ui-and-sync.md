@@ -1,41 +1,29 @@
 # Plate UI kits and registry sync
 
-Plate UI kits live as copied app source via shadcn CLI. Docs: `dist/docs/installation/plate-ui.md`, `toolbar.md`, `components/toolbar-buttons.md`.
+Copied shadcn app source. Docs: `dist/docs/installation/plate-ui.md`, `toolbar.md`, `components/toolbar-buttons.md`.
 
 ## Installing copied UI
 
-| Registry | Command & setup |
-| --- | --- |
-| **MIT (`@plate/*`)** | Set `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` in `components.json`; run `npx shadcn@latest add @plate/editor-markdown` or `@plate/basic-nodes @plate/table`. |
-| **Static SSR** | Add `-static` items (`@plate/table-static`, `@plate/media-static`, `@plate/database-static`) for zero-JS RSC output. |
-| **Pro & Business** | Set `PLATE_API_KEY` headers and add `@plate-pro/<name>` or `@plate-business/<name>` ([pricing.md](pricing.md)). |
+- **MIT (`@plate/*`):** set `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` in `components.json`; run `npx shadcn@latest add @plate/editor-markdown` or `@plate/basic-nodes @plate/table`.
+- **Static SSR:** add `-static` items (`@plate/table-static`, `@plate/media-static`, `@plate/database-static`) for zero-JS RSC.
+- **Pro & Business:** set `PLATE_API_KEY` headers; add `@plate-pro/<name>` or `@plate-business/<name>` ([pricing.md](pricing.md)).
+- **Discover:** `npx shadcn@latest mcp`; docs at `dist/docs/<plugin>.md` or `https://beta.platejs.org/docs/components/<name>.md`.
 
-- **Discover via `shadcn mcp`:** `npx shadcn@latest mcp` searches items, source, and deps.
-- **Component docs:** `dist/docs/<plugin>.md` or `https://beta.platejs.org/docs/components/<name>.md`.
+## Syncing UI & Pro/Business skills
 
-## Syncing copied UI (`plate sync`)
-
-1. Inspect `/registry/changelog/index.json` or `/registry/changelog/components.json` on `https://beta.platejs.org`, then `/registry/changelog/<event>`.
-2. Run 3-way sync (`--diff`, `--check`, `--dry-run`, `--accept`, `--json`, `--token-env`):
+Check `/registry/changelog/index.json` on `https://beta.platejs.org`, then run 3-way sync (`--diff`, `--check`, `--dry-run`, `--accept`, `--json`, `--token-env`):
 
 ```bash
 npx @platejs/cli@beta sync @plate/table --check --json
 npx @platejs/cli@beta sync @plate/table
-```
-
-Untouched files update cleanly; disjoint edits auto-merge; conflicts keep local edits and write patches to `.plate-ui-sync/review/`.
-
-## Syncing Pro and Business skills
-
-```bash
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
 ```
 
-Use `/skills/business` for Business. Flags: `--skills`, `--check`, `--dry-run`, `--json`.
+Conflicts keep local edits and write patches to `.plate-ui-sync/review/`. Use `/skills/business` for Business skills.
 
 ## Anti-traps
 
-- **Never `--overwrite` blindly** over customized components; use `plate sync` and inspect `.plate-ui-sync/review/`.
-- **Install existing kits first:** `@plate/dnd`, `@plate/slash`, `@plate/floating-discussion`, `@plate/suggestion-review-bar`, `@plate/ink`, `@plate/deck`, `@plate/non-printing`.
-- **No manual `getBoundingClientRect` listeners:** use `useRegisterAnchor`, `useAnchorGeometry*`, `useRangeAnchorGeometry*`, and `useLineBoxAnchors*` (`platejs/react`).
-- **Never copy Pro/Business prompts by hand;** use `plate skills sync`.
+- **Copied `domSpec` sync:** passive components (`ParagraphElement.domSpec`, `HeadingElement.domSpec`) bypass React JSX in live editing. Update both `.domSpec` and JSX, or remove `.domSpec` to use React `nodeView`.
+- Never `--overwrite` customized files; use `plate sync`. Install kits first (`@plate/dnd`, `@plate/slash`, `@plate/floating-discussion`, `@plate/suggestion-review-bar`, `@plate/ink`, `@plate/deck`, `@plate/non-printing`).
+- No `getBoundingClientRect` listeners: use `useRegisterAnchor`, `useAnchorGeometry*`, `useRangeAnchorGeometry*`, `useLineBoxAnchors*` (`platejs/react`).
+- Never copy Pro/Business prompts by hand; use `plate skills sync`.

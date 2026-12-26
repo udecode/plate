@@ -3,6 +3,7 @@ import {
   PLATE_SKILL_DIR,
   PLATE_SKILL_PATH,
 } from '../build-package-docs.mjs';
+import { auditArchGuidancePacked } from '../doc-contracts/arch-guidance-coverage.mjs';
 import { auditReadmePackageReferences } from './readme-docs-audit-references.mjs';
 import { normalizePackedPath } from './release-utils.mjs';
 
@@ -124,6 +125,18 @@ export function auditPackedDocs({ docs, files, packageJson }) {
   }
 
   errors.push(...auditPackedSkillBudgets(files));
+
+  const filesByPath = new Map(
+    files.map((file) => [normalizePackedPath(file), file.source ?? ''])
+  );
+  errors.push(
+    ...auditArchGuidancePacked({
+      docs,
+      filesByPath,
+      packageJson,
+      skillDir: PLATE_SKILL_DIR,
+    })
+  );
 
   return errors;
 }

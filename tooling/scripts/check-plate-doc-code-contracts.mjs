@@ -13,6 +13,7 @@ import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { commonDir } from './check-steps.mjs';
+import { auditArchGuidanceSource } from './doc-contracts/arch-guidance-coverage.mjs';
 import {
   collectFenceNames,
   collectStaticDocValueBindings,
@@ -235,6 +236,7 @@ const collectCurrentDocs = () => [
 const DOC_CONTRACT_CACHE_VERSION = 'v1';
 const DOC_CONTRACT_SALT_FILES = [
   'tooling/scripts/check-plate-doc-code-contracts.mjs',
+  'tooling/scripts/doc-contracts/arch-guidance-coverage.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-ast.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-callables.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-maker-options.mjs',
@@ -339,6 +341,15 @@ function auditPlateDocCodeContracts() {
     (cacheMutated || nextCleanHashes.size !== cachedCleanHashes.size)
   ) {
     writeCleanFileCache(cacheFile, nextCleanHashes);
+  }
+
+  for (const reason of auditArchGuidanceSource(repoRoot)) {
+    issues.push({
+      column: 1,
+      file: 'skills/plate',
+      line: 1,
+      reason,
+    });
   }
 
   return { fileCount: files.length, issues, uncheckedMakerCalls };

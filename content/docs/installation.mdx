@@ -121,16 +121,29 @@ export function HeadlessEditor() {
 }
 ```
 
+## Choose your host
+
+Pick the narrowest host surface for your workload:
+
+| Workload | Host | Notes |
+| --- | --- | --- |
+| Non-React or dense inline grids | `mountEditor(host, editor, opts)` (`platejs/dom`) | Zero React runtime; call `handle.destroy()` on teardown. See [DOM API](/docs/api/dom#framework-free-dom-mount). |
+| 100+ lightweight React inputs or spreadsheet cells | Bare `<Plate editor={editor}><PlateView /></Plate>` (`platejs/react`) | Context-only fast path that skips `<EditorRoot>` observers, view scoping, and controller state. |
+| Full rich-text document editor | `<EditorRoot editor={editor}><PlateView features={[...]} /></EditorRoot>` (`platejs/react`) | Adds view scoping (`root`, `lens`, `authored`, `readOnly`), `onValueChange`, and opt-in `ViewFeature`s (`virtualized()`, `decorations()`, `nestedRoots()`, `hiddenBoundaries()`, `externalText()`). |
+
+See [Editor Configuration](/docs/editor#choosing-a-host-and-view-features) for
+complete host and `ViewFeature` examples.
+
 ## Other environments
 
 | Environment | Use it when | Guide |
 | --- | --- | --- |
 | Plate UI & Feature Kits | Configure `components.json`, presets, and copied kits. | [Plate UI](/docs/installation/plate-ui) |
-| Static Rendering & RSC | Render read-only HTML/JSX in React Server Components with zero client JS. | [Static Rendering](/docs/static) |
+| Static Rendering & RSC | Render read-only HTML/JSX in React Server Components or Edge/Node workers with zero client JS. | [Static Rendering](/docs/static) |
 | Node.js | Run backend migrations, validation, or Markdown/HTML/DOCX pipelines. | [Node.js](/docs/installation/node) |
 
 <Callout type="note">
-  Server-only environments use base package imports such as `platejs` and `platejs/static`. Never import `/react` subpaths in RSC or Node.js.
+  Server and Edge worker environments use strictly React-free subpaths (`platejs`, `platejs/static`, `platejs/html/server`, `platejs/markdown`, `platejs/docx`, `platejs/migrations`). Never import `platejs/*/react` or CSS-importing static UI kits in RSC, Edge, or Node.js.
 </Callout>
 
 ## Next steps

@@ -145,6 +145,49 @@ override or the command's base implementation, or return directly to claim the
 command. Plugin order and optional `{ precedence }` determine handler order; the
 command token preserves input and return types.
 
+### Keyboard shortcuts and toolbar subscriptions
+
+Declare shortcuts inside `build()` with `keymap(pluginKey, shortcuts)`.
+Shortcuts fail closed in read-only mode unless an entry explicitly opts in with
+`readOnly: true` for viewer-safe actions.
+
+```ts title="callout-shortcut-plugin.ts" showLineNumbers
+import {
+  InsertBreak,
+  defineCommand,
+  definePlugin,
+  keymap,
+  override,
+  textInsert,
+} from 'platejs';
+
+export const InsertStamp = defineCommand<void>('stamp.insert', (tx) => {
+  textInsert(tx, '[STAMP] ');
+  return true;
+});
+
+export const StampPlugin = definePlugin({
+  key: 'stamp',
+  build: () => [
+    override(InsertBreak, ({ next }) => next()),
+    keymap('stamp', {
+      insert: {
+        handler: ({ editor }) => {
+          editor.update((tx) => tx.run(InsertStamp));
+          return true;
+        },
+        keys: 'mod+shift+k',
+      },
+    }),
+  ],
+});
+```
+
+When wiring a React toolbar button for a custom plugin, scope state reads with
+`useEditorSelector(fn, { dependsOn })` (for example `{ dependsOn: ['selection', 'marks'] }`)
+so unrelated edits skip toolbar re-renders. See
+[React Hooks](/docs/api/react-hooks).
+
 ### Refusals and preflight
 
 When an admission check rejects an update with `EditorRefusalError` (such as
@@ -251,8 +294,12 @@ Return format rules directly from `build()` alongside the plugin's schema contri
 
 ## Bind a component
 
-Bind an ordinary node component in the same terminal `.configure()` call as
-the descriptor's other consumer overrides.
+Prefer 3-tier `nodeView(...)` (`spec`-only zero-fiber DOM, progressive
+`hydrate: 'viewport'` or `'interact'`, or `hydrate: 'eager'`) so plain text
+blocks do not mount eager React portals (see
+[Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)).
+When binding an ordinary component on an existing descriptor, put `component`
+and every other consumer override in one terminal `.configure()` call.
 
 ```tsx title="plugins.tsx" showLineNumbers
 import { keymap } from 'platejs';
@@ -267,8 +314,10 @@ export const AppParagraphPlugin = withReactExtensions(ParagraphPlugin, () => [
 ]).configure({ component: ParagraphElement });
 ```
 
-Component binding preserves the plugin type. Do not assign the node component
-through a renderer registry field.
+Copied passive components such as `ParagraphElement` attach `.domSpec`, so live
+editing still renders zero-fiber DOM through `.domSpec` even when passed to
+`.configure({ component })`. Do not assign node components through a renderer
+registry field.
 
 ## Configure existing fields
 

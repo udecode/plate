@@ -467,6 +467,72 @@ configuration. Pass a stable array, because each new array is compiled again.
 
 For more details, see the [HTML Serialization guide](/docs/html).
 
+## Edge and Node workers (zero React)
+
+All server serialization subpaths (`platejs`, `platejs/static`, `platejs/html/server`,
+`platejs/markdown`, `platejs/docx`, `platejs/migrations`) import zero `react`
+modules and run in Cloudflare Workers, Edge runtimes, and plain Node.js.
+
+Compose base headless plugins from `platejs` instead of `platejs/*/react` or
+copied `BaseEditorKit` / `*-static.tsx` kits (which may import React or CSS
+such as `katex.min.css`):
+
+```ts title="worker/render-document.ts" showLineNumbers
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  type Value,
+} from 'platejs';
+import { serializeHtml } from 'platejs/html/server';
+import { serializeMarkdown } from 'platejs/markdown';
+import { serializeToHtml } from 'platejs/static';
+
+const WorkerPlugins = [
+  ParagraphPlugin,
+  HeadingPlugin,
+  BoldPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+] as const;
+
+export function exportDocument(value: Value) {
+  const staticHtml = serializeToHtml(value, { plugins: WorkerPlugins });
+  const semanticHtml = serializeHtml(value, {
+    lossPolicy: 'reject',
+    plugins: WorkerPlugins,
+  });
+  const markdown = serializeMarkdown(value, {
+    lossPolicy: 'reject',
+    plugins: WorkerPlugins,
+  });
+
+  if (!semanticHtml.ok || !markdown.ok) {
+    throw new Error('Document contains unsupported nodes or marks');
+  }
+
+  return {
+    markdown: markdown.data,
+    semanticHtml: semanticHtml.data,
+    staticHtml,
+  };
+}
+```
+
+- Use `serializeToHtml` (`platejs/static`) for synchronous, DOM-free, sanitized
+  static HTML (`renderStaticHtml` adds async overlay hooks and optional React
+  static component rendering).
+- Use `serializeHtml` and `parseHtml` (`platejs/html/server`) for strict
+  semantic HTML with `lossPolicy` diagnostics (`parseHtml` in Node requires the
+  optional `linkedom` peer).
+- Use `serializeMarkdown` and `parseMarkdown` (`platejs/markdown`) for
+  CommonMark/GFM output with zero React imports.
+- For client interactive editors that also SSR, `nodeView` fails closed in dev
+  unless `spec`, `renderStatic`, or `hydrate: 'eager'` is provided (see
+  [Plugin Components](/docs/plugin-components#choose-a-rendering-tier)).
+
 ## API Reference
 
 ### `<EditorStatic>` props

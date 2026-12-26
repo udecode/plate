@@ -1,32 +1,25 @@
 # Sync, offline E2EE, and workspaces
 
-Pick the narrowest layer needed. Docs: `dist/docs/`.
+Pick the narrowest layer (`dist/docs/`).
 
 ## Decision tree
 
-| Need | Subpaths & key APIs | Docs |
-| --- | --- | --- |
-| **Single-room sync** | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` (`SyncPlugin`, `createSyncServer`, `SyncServerOptions.lens`, `setPresencePointer`, `useSyncRemotePointer`, `createMultiTabCoordinator`, `multiplexWebSocketHandler`) | `sync.md`, `collaboration.md` |
-| **Offline & E2EE** | `platejs/sync` (`LocalSyncPlugin`, `indexedDbStorageAdapter`, `opfsStorageAdapter`, `sqliteStorageAdapter`, `createBlindRelay`) + `platejs/e2ee-vault` | `local-sync.md` |
-| **Lens & authored** | `platejs` (`defineLens`, `projectDocumentChange`, `liftLensChange`), `platejs/authored`, `platejs/authored/react`, `platejs/comments`, `platejs/comments/react`, `platejs/doc-share` | `authored-changes.md`, `suggestion.md`, `comment.md`, `doc-share.md` |
-| **Multi-doc workspace** | `platejs/workspace` (`createWorkspace`, `openWorkspace`, `createWorkspaceBranch`, `openWorkspaceFilesystemBridge`, `createBlobStore`, `verifyCloudSafeFile`) + `platejs/reference` + `platejs/markdown` (`createMarkdownBridgeCodec`) | `workspace.md`, `reference.md`, `markdown.md` |
+- **Single-room sync (`sync.md`, `collaboration.md`):** `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` (`SyncPlugin`, `createSyncServer`, `SyncServerOptions.lens`, `setPresencePointer`, `useSyncRemotePointer`, `createMultiTabCoordinator`, `multiplexWebSocketHandler`).
+- **Offline & E2EE (`local-sync.md`):** `platejs/sync` (`LocalSyncPlugin`, `indexedDbStorageAdapter`, `opfsStorageAdapter`, `sqliteStorageAdapter`, `createBlindRelay`) + `platejs/e2ee-vault`.
+- **Lens & authored (`authored-changes.md`, `suggestion.md`, `comment.md`, `doc-share.md`):** `platejs` (`defineLens`, `projectDocumentChange`, `liftLensChange`), `platejs/authored`, `platejs/authored/react`, `platejs/comments`, `platejs/comments/react`, `platejs/doc-share`.
+- **Workspace (`workspace.md`, `reference.md`, `markdown.md`):** `platejs/workspace` (`createWorkspace`, `openWorkspace`, `createWorkspaceBranch`, `openWorkspaceFilesystemBridge`, `createBlobStore`, `verifyCloudSafeFile`) + `platejs/reference` + `platejs/markdown` (`createMarkdownBridgeCodec`).
 
-## Granular `platejs/workspace/*` subpaths
+## `platejs/workspace/*`
 
-- `platejs/workspace/react`: `WorkspaceProvider`, `useDocHandle`, `useWorkspaceIndex`, `useWorkspaceShape`, `useWorkspaceQuery`.
-- `platejs/workspace/server`: `createWorkspaceSyncServer` (`projectSummary` and `lens` run before `ShapeFilter`).
-- `platejs/workspace/query`: `createWorkspaceQueryStore` (SQLite FTS5 BM25, keyset pagination, hierarchy, rollups, IVM).
-- `platejs/workspace/document-tabs`: multi-tab projection, splitting, reparenting, cross-tab links.
-- `platejs/workspace/branch-inbox`: folder-tree branch diffs, write-set fences, selective merge.
-- `platejs/workspace/gitsync`: edge-safe Git/MDX patch, diff, conflict and secret scans.
-- `platejs/workspace/migrator`: Notion/Obsidian/Logseq/Evernote/Confluence/DOCX import + CloudSafe quarantine.
-- `platejs/workspace/supertags`: inherited fields, `.base` views, `/=` formulas.
+- `react`: `WorkspaceProvider`, `useDocHandle`, `useWorkspaceIndex`, `useWorkspaceShape`, `useWorkspaceQuery`.
+- `server`: `createWorkspaceSyncServer` (`projectSummary` + `lens` run before `ShapeFilter`).
+- `query`: `createWorkspaceQueryStore` (SQLite FTS5 BM25, keyset pagination, hierarchy, rollups, IVM).
+- `document-tabs`, `branch-inbox`, `gitsync`, `migrator` (Notion/Obsidian/Logseq/Evernote/Confluence/DOCX + CloudSafe), `supertags` (`.base`, `/=` formulas).
 
 ## Anti-traps
 
-- **Hydrate before writes, flush before destroy:** `await localSyncWhenReady(editor)` and `await localSyncFlush(editor)` (`platejs/sync`).
-- **Match comment storage:** default `'external'`; set `storage: 'crdt'` on client and server `CommentsPlugin`.
-- **Clean up:** `branch.destroy()` in `finally`, `detach()` + `await store.close()` on query stores, binaries `> 64 KB` in `createBlobStore` (`blob:<sha256>`).
-- **Prevent LRU eviction:** wrap in `<WorkspaceProvider>` and bind via `useDocHandle` (`maxOpenDocs` default `64`).
-- **Native pointers:** `setPresencePointer` / `useSyncRemotePointer*`, not presence `meta`.
-- **Fail closed on CloudSafe:** `blockPrivateOnTransport: true`; pass uncloned receipts to `assertCloudSafeReceipt`.
+- Hydrate before writes, flush before destroy: `localSyncWhenReady(editor)`, `localSyncFlush(editor)` (`platejs/sync`).
+- Match comment storage (`'external'` default; set `storage: 'crdt'` on client and server).
+- Clean up: `branch.destroy()` in `finally`, `detach()` + `store.close()`, binaries `> 64 KB` in `createBlobStore` (`blob:<sha256>`).
+- Prevent LRU eviction (`maxOpenDocs` `64`): `<WorkspaceProvider>` + `useDocHandle`.
+- Use `setPresencePointer`/`useSyncRemotePointer*` (not presence `meta`); set `blockPrivateOnTransport: true`, pass uncloned receipts to `assertCloudSafeReceipt`.

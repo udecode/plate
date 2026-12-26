@@ -94,6 +94,91 @@ with `serializePlainText(document, { plugins }).data`. Do not pass `value`
 alone. See [Controlled Editor Value](/docs/controlled) and
 [Import & Export](/docs/serializing#serialize-plain-text).
 
+## Choosing a host and view features
+
+Pick the lightest host layer that matches how many editors you mount and which
+capabilities each view needs:
+
+| Host | Entrypoint | Overhead | Use when |
+| --- | --- | --- | --- |
+| `mountEditor(host, editor, opts)` | `platejs/dom` | Zero React runtime | Vanilla JS, Web Components, or ultra-dense inline grids (`handle.destroy()` cleans up). See [DOM API](/docs/api/dom#framework-free-dom-mount). |
+| Bare `<Plate editor={editor}><PlateView /></Plate>` | `platejs/react` | Context provider only | 100+ lightweight React inputs or spreadsheet/grid cells; avoids `<EditorRoot>` observer, view-scoping, and controller overhead. |
+| `<EditorRoot editor={editor}><PlateView features={[...]} /></EditorRoot>` | `platejs/react` | Scoped view, observers, focus coordination | Full document editors needing `onValueChange`, `lens`, `authored`, `readOnly`, or opt-in `ViewFeature`s. |
+
+For 100+ inline rich-text cells in React, mount bare `<Plate>` + `<PlateView>`
+(or `mountEditor` from `platejs/dom` inside a `ref` effect) instead of 100+
+`<EditorRoot>` trees:
+
+```tsx title="components/grid-cell-editor.tsx" showLineNumbers
+'use client';
+
+import {
+  BoldPlugin,
+  ItalicPlugin,
+  Plate,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function GridCellEditor({ initialText }: { initialText: string }) {
+  const editor = useCreateEditor({
+    initialValue: [{ type: 'paragraph', children: [{ text: initialText }] }],
+    plugins: [BoldPlugin, ItalicPlugin],
+  });
+
+  return (
+    <Plate editor={editor}>
+      <PlateView className="px-2 py-1 text-sm outline-none" />
+    </Plate>
+  );
+}
+```
+
+On full `<EditorRoot>` document editors, enable heavy view features explicitly
+via `<PlateView features={[...]}>` (imported from `platejs/react`):
+
+- `virtualized({ estimatedBlockSize?, overscan?, viewportHeightPx? })`: always-on viewport windowing (do not pair with `virtualized={{ threshold }}`, because `virtualized()` forces virtualization on).
+- `decorations()`: plugin decoration ranges and highlights.
+- `nestedRoots()`: editing across element-owned content roots.
+- `hiddenBoundaries()`: DOM coverage boundaries for collapsed/hidden sections, and supplies the toroidal slot-view engine for threshold-gated `<PlateView virtualized={{ threshold: 500 }} />` (copied Plate UI `<Editor>` includes it by default).
+- `externalText()`: embedded third-party text editors inside a root.
+- `nodeViews()`: custom registry widget adapter configuration.
+
+```tsx title="components/long-doc-editor.tsx" showLineNumbers
+'use client';
+
+import {
+  decorations,
+  EditorRoot,
+  hiddenBoundaries,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function LongDocEditor() {
+  const editor = useCreateEditor();
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        features={[hiddenBoundaries(), decorations()]}
+        style={{ height: 640, overflowY: 'auto' }}
+        virtualized={{
+          estimatedBlockSize: 32,
+          overscan: 10,
+          threshold: 500,
+        }}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+To subscribe React toolbars and chrome cleanly without re-rendering on every
+keystroke, pass `{ dependsOn }` to `useEditorSelector` and `{ mode }` to
+`useElementSelected`, and separate per-editor `usePluginStore` from per-view
+`useViewStore` (see [React Hooks](/docs/api/react-hooks)).
+
 ### Schema identity
 
 Plate compiles the document schema from the installed plugins. Omit `schema`
@@ -181,6 +266,7 @@ export const EditorKit = [ParagraphPlugin, ListPlugin] as const;
 
 export const EditorSchema = {
   id: "acme-document",
+  unknown: "reject",
   version: 54,
 } as const;
 
@@ -190,6 +276,10 @@ export const EditorMigrations = defineDocumentMigrations({
   steps: { 54: migrateV54 },
 });
 ```
+
+Named schemas default to `unknown: "preserve"`. Set `unknown: "reject"` on
+migration schemas so unmigrated node types or fields fail closed at the storage
+boundary instead of loading silently as opaque blocks.
 
 Run the conversion where the app loads the stored document, before any component
 renders, then pass its `output` to the editor. Ordinary editor loading accepts

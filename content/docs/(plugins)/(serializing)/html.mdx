@@ -192,11 +192,10 @@ DOCX review export when Word revisions are required. See
 
 ## Define HTML mappings
 
-Declare feature mappings on the plugin that owns the node or mark. The
-constructor's `formats` callback receives only `defineFormats` and static schema
-bindings. Mapping callbacks receive frozen operation state, registry and schema
-views, and a format-specific `report` function; they do not receive a live
-editor or store.
+Declare feature mappings on the plugin that owns the node or mark with
+`htmlRule` (`formatFacet`) inside `build()`. Mapping callbacks receive frozen
+operation state, registry and schema views, and a format-specific `report`
+function; they do not receive a live editor or store.
 
 ```ts
 import { definePlugin, property, schema, schemaContribution } from 'platejs';

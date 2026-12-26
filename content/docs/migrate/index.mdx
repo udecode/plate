@@ -209,6 +209,12 @@ export function importStrictComment(rawDoc: unknown) {
 
 Disallowed block elements fall back to plain-text paragraphs when `paragraph` is allowed by the parent; disallowed inline elements unwrap their children; disallowed marks and invalid element properties strip with `schema-repair` diagnostics; and a final `schema.assertDocument(doc)` check returns `{ ok: false, diagnostics }` if the repaired tree still violates the schema.
 
+When storing imported documents in a versioned schema envelope, pair the
+importer (`lossPolicy: 'reject'`) with `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })`
+and `migrateDocument` so unmigrated shapes fail closed instead of falling back
+to the named-schema `'preserve'` default (see
+[Upgrade to v54](/docs/migration-v54) and [Editor Configuration](/docs/editor#document-migrations)).
+
 ### URL, CSS, and resource bounds
 
 Every URL (including URLs produced by `customNodes` and `customMarks`) runs through Plate's interchange URL policy:

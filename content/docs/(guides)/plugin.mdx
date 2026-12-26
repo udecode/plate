@@ -222,7 +222,7 @@ const TextAlignPlugin = definePlugin({
 });
 ```
 
-- **Rendering and HTML claims:** `inject.nodeProps` owns rendering, while `formats` binds bidirectional HTML claims to the plugin's schema. `defineFormats` infers `value` from the compiled `schema.properties.textAlign` handle.
+- **Rendering and HTML claims:** `inject.nodeProps` owns rendering, while `htmlRule`, `markdownRule`, `docxRule`, and `plainTextRule` (`formatFacet`) bind bidirectional format claims to the plugin's schema.
 - **Pure synchronous callbacks:** Node-prop queries and transforms are pure synchronous functions and cannot call React hooks. View-dependent presentation belongs in a stable plugin hook or the owning component.
 - **Identity and updates:** A plugin's `key` identifies only its capability namespace; `.configure()` does not change schema identity. The `schema` passed to `createEditor` or `useCreateEditor` may remap element types or relationships, while plugin-owned property keys stay fixed. Each plugin update passes an atomic patch matching its shallow schema contract (using the exact author handle key as a computed key for aliases).
 
@@ -589,7 +589,7 @@ export function createSyncedEditor(
 
 ### Closed-key validation and `withReactExtensions`
 
-`definePlugin` and `.configure()` reject unknown fields at runtime with a `TypeError`. In copied kits and application code, compose React rendering with `nodeView()`, `markView()`, `keymap()`, and `provide(...)` directly in plugin arrays, or wrap a headless handle with `withReactExtensions(base, () => [...])` when preserving `.key` and `.configure()` on a reusable React descriptor.
+`definePlugin` and `.configure()` reject unknown fields at runtime with a `TypeError`. In copied kits and application code, compose React rendering with 3-tier `nodeView()`, `markView()`, `keymap()`, and `provide(...)` directly in plugin arrays (see [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)), or wrap a headless handle with `withReactExtensions(base, () => [...])` when preserving `.key` and `.configure()` on a reusable React descriptor.
 
 ## See also
 

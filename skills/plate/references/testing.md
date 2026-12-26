@@ -1,21 +1,19 @@
 # Verifying and testing Plate editors
 
-Read `node_modules/platejs/dist/docs/unit-testing.md` and `node_modules/platejs/dist/docs/browser.md` first.
+Read `dist/docs/unit-testing.md` and `dist/docs/browser.md`.
 
 ## Test layers
 
-1. **Headless model, transform, schema, and codec checks:** use `createEditor` with `initialValue` (and `@platejs/test` helpers) for transforms, normalization, Markdown/HTML/DOCX round-trips, and migrations.
-2. **Real browser verification (mandatory for UI and DOM):** jsdom misses selection, caret, focus, IME, native paste, drag-and-drop, slash menus, and toolbars. Verify those in Playwright or a real browser.
+1. **Headless model/codecs:** `createEditor` + `initialValue` (`@platejs/test`) for transforms, normalization, Markdown/HTML/DOCX round-trips, migrations.
+2. **Real browser (mandatory for UI/DOM):** jsdom misses selection, caret, focus, IME, paste, drag-and-drop, slash menus, toolbars; verify in Playwright or a real browser.
 
 ## Checklist
 
-1. Run typecheck (`npx tsc --noEmit` or `npx tsc -b`) and production build.
-2. Run affected unit and browser tests; confirm typing works with zero console or page errors.
-3. Report exact commands, exit statuses, and anything unverified locally.
+Run `tsc --noEmit` (`tsc -b`), build, and unit/browser tests with zero console errors; report commands, exit codes, and gaps.
 
 ## Pro and Business verification
 
 - **Pro (`@plate-pro/playwright-suite`):** 16 copy-owned cross-browser Playwright suites via `npx shadcn@latest add @plate-pro/playwright-suite` (`https://beta.platejs.org/docs/pro/slices/playwright-suite`).
-- **Business (`plate verify` CI):** fuzzing and security probes (37 available security checks across 4 packs; 6 CLI suites: `editor`, `sync-security`, `ai-sandbox`, `records-security`, `browser-editor`, `browser-ime`) with zero customer PII:
+- **Business (`plate verify` CI):** 37 available security checks across 4 packs and 6 CLI suites (`editor`, `sync-security`, `ai-sandbox`, `records-security`, `browser-editor`, `browser-ime`), zero customer PII:
   - CLI: `PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto` (`--list-suites`, `--format sarif`, `--baseline`, `--replay`).
-  - GitHub Actions: `udecode/plate-verify-action@v1` with `PLATE_VERIFY_KEY` (`https://beta.platejs.org/docs/business`, `https://beta.platejs.org/pricing.md`).
+  - Action: `udecode/plate-verify-action@v1` (`https://beta.platejs.org/docs/business`, `https://beta.platejs.org/pricing.md`).

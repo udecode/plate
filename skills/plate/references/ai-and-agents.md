@@ -1,29 +1,22 @@
 # Connecting runtime AI agents and WebMCP
 
-Read `dist/docs/ai.md`, `ai-agents.md`, `copilot.md`, `prompt-editor.md`, and `live-block.md` first.
+Docs: `dist/docs/ai.md`, `ai-agents.md`, `copilot.md`, `prompt-editor.md`, `live-block.md`.
 
-## Granular `platejs/ai` subpath router
+## `platejs/ai` subpaths
 
-| Need | Subpaths & key APIs | Docs |
-| --- | --- | --- |
-| **Core agent tools** | `platejs/ai` (`createEditorAgent`, `getEditorTools`, `parseEditorEdits`, `resolveAIContextRecords`, `createSyncServerAgent`, `registerEditorTools`) | `ai.md`, `ai-agents.md` |
-| **React AI & WebMCP** | `platejs/ai/react` (`AIPlugin`, `CopilotPlugin`, `useWebMCP`) | `ai.md`, `copilot.md` |
-| **Starter & artifacts** | `platejs/ai/starter`, `platejs/ai/artifacts` | `ai-agents.md` |
-| **AI blocks** | `platejs/ai/blocks` (`@plate/ai-block`, `@plate/page-ai-menu`) | `ai.md` |
-| **Canvas, policy, research** | `platejs/ai/canvas`, `platejs/ai/policy`, `platejs/ai/research` | `board.md`, `ai-agents.md`, `deep-research.md` |
-| **Prompt & memory** | `platejs/ai/prompt`, `platejs/prompt-editor` (`@plate/prompt-editor`), `platejs/ai/memory` (`@plate/agent-memory`) | `prompt-editor.md`, `agent-memory.md` |
-| **Workspace AI & tasks** | `platejs/ai/workspace` (`@plate/workspace-ai-drawer`), `platejs/ai/automations` (`@plate/agent-automations`) | `ai-agents.md`, `agent-automations.md` |
-| **MCP Apps & media** | `platejs/mcp-apps`, `platejs/explainer` (`@plate/live-block`), `platejs/format-blocks`, `platejs/doc-audio`, `platejs/meeting-docs` | `agents/mcp.md`, `live-block.md`, `format-blocks.md` |
+- **Core (`ai.md`, `ai-agents.md`):** `platejs/ai` (`createEditorAgent`, `getEditorTools`, `parseEditorEdits`, `resolveAIContextRecords`, `createSyncServerAgent`, `registerEditorTools`).
+- **React & WebMCP (`ai.md`, `copilot.md`):** `platejs/ai/react` (`AIPlugin`, `CopilotPlugin`, `useWebMCP`).
+- **Blocks, canvas, policy:** `platejs/ai/starter`, `platejs/ai/artifacts`, `platejs/ai/blocks` (`@plate/ai-block`, `@plate/page-ai-menu`), `platejs/ai/canvas`, `platejs/ai/policy`, `platejs/ai/research`.
+- **Prompt, memory, workspace:** `platejs/ai/prompt`, `platejs/prompt-editor` (`@plate/prompt-editor`), `platejs/ai/memory` (`@plate/agent-memory`), `platejs/ai/workspace` (`@plate/workspace-ai-drawer`), `platejs/ai/automations` (`@plate/agent-automations`).
+- **MCP Apps & media:** `platejs/mcp-apps`, `platejs/explainer` (`@plate/live-block`), `platejs/format-blocks`, `platejs/doc-audio`, `platejs/meeting-docs`.
 
 ## Streaming drafts and WebMCP
 
-- **Reviewable drafts:** apply edits as `AuthoredPlugin` proposals (`agent.executeSync('editor_edit', ...)`) or stage via `createBranch(confinedView)` + `agent.commitBranch(...)`.
-- **Zero-pollution streaming:** use `CopilotPlugin` or `openSpeculativeLane` (`platejs`) + `useSpeculativeLanes` (`platejs/react`) so previews stay out of history/CRDT oplogs until `promote()`.
-- **WebMCP:** expose tools via `useWebMCP` (`platejs/ai/react`) or `registerEditorTools` (`platejs/ai`), confined to `'suggest'`.
+- **Reviewable drafts:** `AuthoredPlugin` (`agent.executeSync('editor_edit', ...)`) or `createBranch(confinedView)` + `agent.commitBranch(...)`.
+- **Zero-pollution streaming:** `CopilotPlugin` or `openSpeculativeLane` (`platejs`) + `useSpeculativeLanes` (`platejs/react`) skip history/CRDT oplogs until `promote()`.
+- **WebMCP:** `useWebMCP` (`platejs/ai/react`) or `registerEditorTools` (`platejs/ai`), confined to `'suggest'`.
 
 ## Anti-traps
 
-- **Build schemas server-side:** `getEditorTools(agent)` + `parseEditorEdits`; never trust client schemas or prompts.
-- **Confine context with lenses:** pass `EditorLens` (`defineLens` / `composeLenses`) so private blocks never enter model context.
-- **Keep AI SDKs in app routes:** `platejs` stays vendor-neutral; keep provider SDKs and keys in app code.
-- **Verify in a real browser:** test streaming abort, undo/redo, and accept/reject.
+- Build schemas server-side (`getEditorTools(agent)` + `parseEditorEdits`); confine context with `EditorLens` (`defineLens`/`composeLenses`).
+- Keep AI provider SDKs/keys in app routes; verify streaming abort, undo/redo, and accept/reject in a real browser.

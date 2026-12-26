@@ -3,10 +3,12 @@ title: Plugin Components
 description: Render Plate plugin nodes with React components.
 ---
 
-Plugin components are the React rendering layer for Plate node plugins. Use
-Plate UI components first when the registry already has the node you need, then
-customize with `EditorElement` or `EditorLeaf` and bind it through
-`.configure({ component })`. This page shows the one component binding path.
+Plugin components render Plate node and mark plugins in the browser. Choose the
+cheapest `nodeView` tier per block (`spec`-only zero-fiber DOM, progressive
+`hydrate: 'viewport'` or `'interact'`, or `hydrate: 'eager'`) instead of
+mounting eager React portals on every node. Start with copied Plate UI
+components when the registry already has the node you need, then build custom
+components with `EditorElement` or `EditorLeaf`.
 
 ## Start with Plate UI
 
@@ -21,6 +23,111 @@ for production styling and the safest starting point for customization.
 
 The package owns plugin behavior. Your app owns copied component files and their
 styles.
+
+## Choose a rendering tier
+
+Register block rendering with `nodeView` (and marks with `markView`) from
+`platejs/react`, picking the lightest tier each node needs:
+
+| Tier | Registration | React fibers | Use when |
+| --- | --- | --- | --- |
+| Tier 1 (`dom`) | `nodeView({ type, spec })` | `0` | Plain or styled blocks (`paragraph`, `heading`, `blockquote`) that need no React hooks or state. |
+| Tier 2a (`viewport`, default with `component`) | `nodeView({ type, component, spec, hydrate: 'viewport', viewport: { parkOffscreen: true }, isDirty })` | Only in viewport | Interactive blocks in long documents; renders `spec` or `renderStatic` until `IntersectionObserver` (`rootMargin: '200px 0px'`) enters view. |
+| Tier 2b (`interact`) | `nodeView({ type, component, spec, hydrate: 'interact' })` (or `renderStatic`) | Only after click, focus, or selection | Heavy below-the-fold widgets (charts, diagrams, embeds) that can paint static HTML until interacted with. |
+| Tier 3 (`eager`) | `nodeView({ type, component, hydrate: 'eager' })` (or `.configure({ component })` without `.domSpec`) | `1` per node | Always-interactive chrome or low-count widgets that must mount React immediately. |
+
+### Tier 1: zero-fiber `spec`
+
+Return a `DOMElementSpecHint` (`tag`, `className`, `attrs`, `style`, `void`) from
+`spec` so the DOM reconciler renders blocks with zero React portals:
+
+```ts title="components/editor/styled-paragraph.ts" showLineNumbers
+import { ParagraphPlugin } from 'platejs';
+import { nodeView } from 'platejs/react';
+
+export const StyledParagraphView = nodeView({
+  spec: () => ({ className: 'my-1 leading-7', tag: 'p' }),
+  type: ParagraphPlugin.key,
+});
+```
+
+### Tier 2: progressive `viewport` and `interact`
+
+Pair `component` with `spec` or `renderStatic`. When `hydrate` is omitted on a
+`nodeView` with `component`, it defaults to `'viewport'`. Enable
+`viewport: { parkOffscreen: true }` to unmount idle off-screen portals (Plate
+skips parking while the node is focused, selected, composing, or while
+`isDirty(node, nodeKey)` returns `true`):
+
+```tsx title="components/editor/chart-node-view.tsx" showLineNumbers
+'use client';
+
+import type { ElementNode } from 'platejs';
+import {
+  type EditorElementProps,
+  EditorElement,
+  nodeView,
+  useElementSelected,
+} from 'platejs/react';
+
+type ChartElementNode = ElementNode & { title?: string };
+
+function ChartElement(props: EditorElementProps<ChartElementNode>) {
+  const selected = useElementSelected({ mode: 'object' });
+  const title =
+    typeof props.element.title === 'string' ? props.element.title : 'Chart';
+
+  return (
+    <EditorElement
+      className={selected ? 'rounded border ring-2' : 'rounded border'}
+      {...props}
+    >
+      <div contentEditable={false} data-editor-root-chrome-ignore="true">
+        {title}
+      </div>
+      {props.children}
+    </EditorElement>
+  );
+}
+
+export const ChartViewportView = nodeView<ChartElementNode>({
+  component: ChartElement,
+  hydrate: 'viewport',
+  isDirty: () => false,
+  spec: () => ({ className: 'rounded border p-4', tag: 'div', void: true }),
+  type: 'chart',
+  viewport: { parkOffscreen: true, rootMargin: '200px 0px' },
+});
+
+export const ChartInteractView = nodeView<ChartElementNode>({
+  component: ChartElement,
+  hydrate: 'interact',
+  renderStatic: (node) => {
+    const title = typeof node.title === 'string' ? node.title : 'Chart';
+
+    return `<div class="rounded border p-4">${title}</div>`;
+  },
+  type: 'chart',
+});
+```
+
+<Callout type="warning" title="Fail-closed SSR rule">
+  In development (`NODE_ENV !== 'production'`), calling `nodeView({ type, component })`
+  without `spec`, `renderStatic`, or `hydrate: 'eager'` throws an error so SSR
+  and initial paint never silently drop markup. Always supply `spec` or
+  `renderStatic` for `'viewport'` and `'interact'` views, or opt into
+  `hydrate: 'eager'` explicitly.
+</Callout>
+
+<Callout type="warning" title="Copied Plate UI domSpec double representation">
+  Passive copied Plate UI components such as `ParagraphElement` and
+  `HeadingElement` attach a static `.domSpec` method (`ParagraphElement.domSpec`),
+  and their kits render through `spec` so live editing stays zero-fiber. When a
+  component has `.domSpec`, live editing uses `.domSpec` and skips mounting its
+  React JSX. If you edit the JSX of a passive copied component, update its
+  `.domSpec` to match, or remove `.domSpec` and register a React `nodeView` when
+  you add hooks or interactive controls.
+</Callout>
 
 ## Component primitives
 
@@ -217,13 +324,30 @@ editor-wide styling.
 Use global selectors sparingly. Component files are easier to copy, inspect, and
 replace from the registry.
 
+## Subscription discipline
+
+Keep custom components and toolbars narrow so typing in one block does not
+re-render unrelated UI:
+
+- Pass `dependsOn` to `useEditorSelector(fn, { dependsOn })` (for example
+  `{ dependsOn: ['selection', 'marks'] }` on toolbar buttons; passing `[]`
+  throws `TypeError`).
+- Pass `mode` to `useElementSelected({ mode })` (`'intersects' | 'collapsed' | 'node' | 'object' | 'text'`).
+- Read per-editor `initialState` with `usePluginStore`, per-view
+  `initialViewState` with `useViewStore`, and transaction-scoped `defineStateField`
+  values with `useStateFieldValue`.
+
+See [React Hooks](/docs/api/react-hooks) for every selector and dependency token.
+
 ## API Reference
 
 | API | Use for | Notes |
 | --- | --- | --- |
+| `nodeView` | 3-tier block rendering (`spec`-only, `'viewport'`, `'interact'`, `'eager'`). | Defaults to `hydrate: 'viewport'` with `component`; requires `spec`, `renderStatic`, or `hydrate: 'eager'` in dev. |
+| `markView` | Custom mark rendering (`spec`-only or React `component`). | Promotes static `component.domSpec` to pure DOM automatically. |
 | `EditorElement` | Element nodes. | Defaults to `div`; accepts `as`, `className`, `style`, and Plate render props. |
 | `EditorLeaf` | Marked and decorated text. | Defaults to `span`; use with plugins that declare `schema.mark`. |
-| `plugin.configure({ component: Component })` | Ordinary node component binding. | Include the component and every consumer override in the same terminal call. |
+| `plugin.configure({ component: Component })` | Eager component override on a plugin descriptor. | Include every consumer override in one terminal call; components with `.domSpec` still render as zero-fiber DOM. |
 | `plugin.configure({ component: 'tag' })` | Default wrapper with an intrinsic tag. | Accepts an HTML tag such as `'blockquote'`, `'strong'`, or `'code'`. |
 | `data-editor-root-chrome-ignore="true"` | A wrapper around a widget that owns its input. | Pair with `contentEditable={false}`; Undo and Redo reach the editor unless the widget stops them. |
 
