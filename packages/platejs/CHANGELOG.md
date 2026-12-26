@@ -1,5 +1,21 @@
 # platejs
 
+## 54.0.0-beta.176
+
+### Patch Changes
+
+- [`b7c068a`](https://github.com/udecode/plate/commit/b7c068ab885ffe25ea9b44e55eff38cce52a1a8a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export headless `BaseCopilotPlugin`, `BaseAiBlockPlugin`, and `BaseLiveBlockPlugin` (plus `createBaseLiveBlockPlugin`, `insertLiveBlock`, `liveBlockDocStateSet`, `liveBlockSessionStateSet`, `liveBlockToolSchema`, `createLiveBlockAgentAdapter`, and `liveBlockAgentAdapter`) from `platejs/ai`.
+  - Replace no-op `SpeculativeLane` stubs in `platejs/core` with a transaction-isolated, session-scoped speculative lane registry and simplify `useSpeculativeLane` / `useSpeculativeLanes` in `platejs/store/react`.
+  - Remove unused headless `AIPlugin` and legacy `ai*` exports from `platejs/ai`, remove `WEB_MCP_TOOL_REGISTRY`, `getRegisteredWebMCPTools`, `copilotIsSuggested`, `getSuggestionPlainText`, and `aiExportContextMarkdown` from `platejs/ai/react`, and replace `export * from './ai-contracts'` with explicit exports.
+  - Enforce `LockPolicyPort` locks on lens views across `aiDraftSession`, `editorAgentEdit`, and `BaseCopilotPlugin`.
+  - Fix `diffDocumentBlocks` to use monotone weighted LCS over exact matches and unique block IDs so cross-boundary edits emit separate deletes and inserts.
+  - Dispose headless `BaseCopilotPlugin` timers, in-flight completions, lanes, and subscriptions on `editor.destroy()`.
+  - Fix `authoredWithdraw` not to record a settled `authored-verdicts` entry so re-proposed tracked changes retain authored review marks.
+
+- [`9a79b56`](https://github.com/udecode/plate/commit/9a79b567f7fdc5ba4a32bd5a10deb4333e386ff0) by [@zbeyens](https://github.com/zbeyens) – Prefer record display fields (`title`, `name`, `task`, `item`) before `file.name` in `resolveRowLabel` so timeline, calendar, and gallery projections show record titles instead of raw file slugs.
+
 ## 54.0.0-beta.175
 
 ### Patch Changes
