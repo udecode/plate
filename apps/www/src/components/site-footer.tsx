@@ -61,6 +61,18 @@ export function SiteFooter() {
             </a>
             <Link
               className="font-medium underline underline-offset-4"
+              href="/compare"
+            >
+              {isCn ? '对比' : 'Compare'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/bench"
+            >
+              {isCn ? '基准测试' : 'Benchmarks'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
               href={isCn ? '/cn/pricing' : '/pricing'}
             >
               {isCn ? '定价' : 'Pricing'}

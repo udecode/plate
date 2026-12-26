@@ -7,6 +7,8 @@
     "[Plate UI](/docs/installation/plate-ui)",
     "[Node.js](/docs/installation/node)",
     "[Releases](/docs/releases)",
+    "[Compare](/compare)",
+    "[Benchmarks](/bench)",
     "---Pro & Business---",
     "pro",
     "[Plate Business](/docs/business)",
@@ -190,6 +192,33 @@
       },
       "/docs/releases": {
         "titleCn": "版本更新"
+      },
+      "/compare": {
+        "title": "Compare",
+        "titleCn": "对比",
+        "keywords": [
+          "compare",
+          "comparison",
+          "tiptap",
+          "prosemirror",
+          "lexical",
+          "blocknote",
+          "quill",
+          "editorjs",
+          "slate"
+        ]
+      },
+      "/bench": {
+        "title": "Benchmarks",
+        "titleCn": "基准测试",
+        "keywords": [
+          "bench",
+          "benchmarks",
+          "performance",
+          "latency",
+          "memory",
+          "speed"
+        ]
       },
       "/docs/pro": {
         "title": "Plate Pro",

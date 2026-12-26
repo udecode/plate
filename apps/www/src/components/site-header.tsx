@@ -24,6 +24,16 @@ const COMMAND_NAV_ITEMS = [
     titleCn: item.labelCn,
   })),
   {
+    href: '/compare',
+    title: 'Compare',
+    titleCn: '对比',
+  },
+  {
+    href: '/bench',
+    title: 'Benchmarks',
+    titleCn: '基准测试',
+  },
+  {
     href: '/account',
     title: 'Sign in / Account',
     titleCn: '登录 / 账户',
