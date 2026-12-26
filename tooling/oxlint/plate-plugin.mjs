@@ -12,6 +12,7 @@ import {
   noUnguardedKeyboardEventKey,
   noUnjustifiedPreventDefault,
   noUnscopedHas,
+  noZeroMonotonicTimestamp,
   radixStateVariant,
 } from './rules/browser-and-ui.mjs';
 import {
@@ -180,6 +181,7 @@ const PLATE_TEXT_GUARDS = {
   'no-unscoped-heavy-selector': (t) => t.includes('useEditorSelector'),
   'no-wall-clock-bound': (t) =>
     t.includes('performance') || t.includes('Date.now') || t.includes('hrtime'),
+  'no-zero-monotonic-timestamp': (t) => t.includes('performance.now'),
   'radix-state-variant': (t) => t.includes('radix-ui'),
   'require-suppression-reason': (t) =>
     t.includes('oxlint-disable') ||
@@ -401,6 +403,10 @@ export default {
     'no-wall-clock-bound': withBaseline(
       'no-wall-clock-bound',
       noWallClockBound
+    ),
+    'no-zero-monotonic-timestamp': withTextGuard(
+      'no-zero-monotonic-timestamp',
+      noZeroMonotonicTimestamp
     ),
     'plite-example-history': pliteExampleHistory,
     'radix-state-variant': withTextGuard(

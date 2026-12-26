@@ -288,6 +288,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'browser-test-deps',
+    land: true,
+    quick: true,
+    private: true,
+    run: 'node tooling/scripts/check-browser-test-deps.mjs',
+    fix: 'Update packages/playwright/vitest.config.ts so optimizeDeps.entries shares test.include and optimizeDeps.include contains only resolvable, reachable runtime dependencies, then rerun node tooling/scripts/check-browser-test-deps.mjs',
+    invariant:
+      'Vitest browser configs pre-scan all test.include entries via optimizeDeps.entries and keep optimizeDeps.include free of stale or unresolvable entries so Vite never reloads tests mid-run.',
+    affected: touches(
+      'packages/platejs/package.json',
+      'packages/platejs/src/',
+      'packages/playwright/package.json',
+      'packages/playwright/src/',
+      'packages/playwright/test/browser/',
+      'packages/playwright/vitest.config.ts',
+      'tooling/device/',
+      'tooling/scripts/check-browser-test-deps.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'hook-generics',
     run: 'node tooling/scripts/check-hook-generics.mjs --check',
     scopedRun: 'node tooling/scripts/check-hook-generics.mjs --check --files',

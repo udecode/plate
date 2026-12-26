@@ -706,6 +706,7 @@ const config = defineConfig({
         'plate/no-unreasoned-state-sync': 'error',
         'plate/no-unscoped-has': 'error',
         'plate/no-unscoped-heavy-selector': 'error',
+        'plate/no-zero-monotonic-timestamp': 'error',
       },
     },
     {

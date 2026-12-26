@@ -627,8 +627,8 @@ export function createPhysicsMonitor(
     readonly scrollTop: number;
     readonly winScrollY: number;
   } | null = null;
-  let lastExplicitScrollAt = 0;
-  let lastOutsidePointerAt = 0;
+  let lastExplicitScrollAt: number | null = null;
+  let lastOutsidePointerAt: number | null = null;
   let hadFocusInsideEditor = false;
 
   const isActiveInside = (
@@ -779,7 +779,7 @@ export function createPhysicsMonitor(
       !inside &&
       commit.meta?.origin !== 'remote' &&
       commit.meta?.origin !== 'value:replace' &&
-      nowMs() - lastOutsidePointerAt > 150 &&
+      (lastOutsidePointerAt === null || nowMs() - lastOutsidePointerAt > 150) &&
       active === doc.body
     ) {
       lastFocusViolation = {
@@ -976,7 +976,10 @@ export function createPhysicsMonitor(
       const cur = getScrollAnchor(ctx.editable);
       if (scrollBaseline === null) {
         scrollBaseline = cur;
-      } else if (nowMs() - lastExplicitScrollAt <= EXPLICIT_SCROLL_WINDOW_MS) {
+      } else if (
+        lastExplicitScrollAt !== null &&
+        nowMs() - lastExplicitScrollAt <= EXPLICIT_SCROLL_WINDOW_MS
+      ) {
         scrollBaseline = cur;
       } else {
         const maxDelta = Math.max(

@@ -215,6 +215,7 @@ const PACKAGES_STEPS = new Set([
   'value-records',
   'viewport-lease-budget-invariants',
   'virtualized-a11y-chrome-invariants',
+  'browser-test-deps',
   'worker-transport-invariants',
   'workspace-invariants',
   'workspace-ivm-invariants',
