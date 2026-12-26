@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.173
+
+### Patch Changes
+
+- [`219a748`](https://github.com/udecode/plate/commit/219a748932eaf0720139d2ed55566d9fb7b07a87) by [@zbeyens](https://github.com/zbeyens) – Match rendered `inkImages` passage previews to the live DOM styles for inline void chips and authored suggestions, and order suggest-mode range replacements as deletion before insertion in `editor_edit`.
+
 ## 54.0.0-beta.172
 
 ### Patch Changes
