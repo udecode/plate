@@ -142,6 +142,9 @@ export interface CompiledSchema {
     childType: string
   ) => boolean;
   readonly applyNodePropertyDefaults?: <T extends Descendant>(node: T) => T;
+  readonly applyTreePropertyDefaults?: (
+    nodes: readonly Descendant[]
+  ) => readonly Descendant[];
   readonly assertDocument: (
     doc: unknown,
     options?: Readonly<Record<string, unknown>>
@@ -216,6 +219,15 @@ export interface CompiledSchema {
     node: ElementNode,
     report?: (property: string) => void
   ) => boolean;
+  readonly prepareSetProps?: (
+    node: ElementNode,
+    props: Readonly<Record<string, unknown>>
+  ) => Readonly<Record<string, unknown>>;
+  readonly validateSetProps?: (
+    node: ElementNode,
+    eff: Readonly<Record<string, unknown>>,
+    next: Readonly<Record<string, unknown>>
+  ) => void;
   readonly [key: string]: unknown;
 }
 
@@ -286,6 +298,10 @@ export const ROOT_PREFIX_REPAIR =
 
 export interface InlineRepairHooks {
   readonly normalize: typeof normalizeElementChildren;
+  readonly normalizeDoc?: (
+    doc: DocumentValue | readonly Descendant[],
+    schema: CompiledSchema
+  ) => DocumentValue | readonly Descendant[];
   readonly repair: (draft: import('./tx-types').TxDraft) => void;
 }
 
@@ -301,6 +317,13 @@ export const SCHEMA_DSL_HOOK =
 
 export interface SchemaBorderResult {
   readonly aliases: ReadonlyMap<string, string>;
+  readonly authoringError?: string;
+  readonly defaultChildren?: () => Descendant[];
+  readonly normalizeInitialDoc?: (
+    doc: DocumentValue | readonly Descendant[],
+    schema: CompiledSchema,
+    unknownRecords?: 'omit' | 'reject'
+  ) => DocumentValue | readonly Descendant[];
   readonly fillMissingContentRoots?: (
     doc: DocumentValue | readonly Descendant[],
     schema: CompiledSchema

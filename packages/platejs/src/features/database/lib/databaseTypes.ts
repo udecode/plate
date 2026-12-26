@@ -1,5 +1,4 @@
-import { customAlphabet } from 'nanoid';
-
+import { customAlphabet } from '../../../core/nanoid';
 import { isPlainObj as isPlainRecord } from '../../../core/plugin-utils';
 
 export { isPlainRecord };

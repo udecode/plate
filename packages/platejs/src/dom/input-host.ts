@@ -1,48 +1,30 @@
 import {
-  blockAt,
-  blockCount,
-  childrenGet,
-  chunksGet,
   type Commit,
   type Descendant,
   type Editor,
   type ElementNode,
-  facet,
   getNodeAtDoc,
-  inputRuleFacet,
   isElementNode,
   isTextNode,
-  nodeGet,
-  type NodeKey,
-  nodeKey,
   type Path,
-  pathCompare,
   pathEquals,
+  type PluginInputRule,
   type Point,
   type Selection as EditorSelection,
-  slotFacet,
   textDeleteAt,
   textInsertAt,
   type TextNode,
   type TextSelection,
   type Transaction,
 } from '../core';
-import {
-  type Command,
-  hasCommandOverrides,
-  runCommandWithBase,
-} from '../core/command';
-import {
-  EDITOR_INTERNALS,
-  getSurfaceRuntime,
-  unwrapParentEditor,
-} from '../core/commit-pipeline';
-import { collectNodeText } from '../core/node-query';
-import { getOrInit, isFunction, isObj, isString } from '../core/plugin-utils';
+import type { Command } from '../core/command';
+import { EDITOR_INTERNALS, unwrapParentEditor } from '../core/commit-pipeline';
+import { FACET_RUNNER } from '../core/facet';
+import type { InputRuleRunner } from '../core/input-rule-runner';
+import { getFacetByName, getFacetEntryByName } from '../core/plugin-core';
+import { getOrInit, isObj, isString } from '../core/plugin-utils';
 import { HOOK_BEFORE_COMMIT } from '../core/ports';
 import { normalizeRoot } from '../core/step-validate';
-import { invertSteps } from '../core/steps';
-import { isPlainTextPaste, markPlainTextPaste } from '../core/transfer-formats';
 import { isPointLike, isRangeLike } from '../core/tx-delete';
 import {
   extractLeafMarks as rawLeafMarks,
@@ -51,7 +33,12 @@ import {
 } from '../core/tx-utils';
 import { isComposingKeyEvent } from './composing-key';
 import {
-  clampOffset,
+  domBlockAt as blockAt,
+  domBlockCount as blockCount,
+  domChildren as childrenGet,
+  domNodeAt as nodeGet,
+} from './doc-read';
+import {
   elOf,
   getAttr,
   hasAttr,
@@ -84,7 +71,6 @@ import {
   codePointStep,
   comparePoints,
   findEnclosingBlockEl,
-  findFirstLeafPath,
   findLastLeafPoint,
   firstLeafPoint as firstLeaf,
   isCollapsedSelection as isCol,
@@ -92,26 +78,17 @@ import {
   isInsideNestedEditorRoot,
   lineBounds,
   nextSiblingPath,
-  nodeFocusTarget,
   orderedSelectionPoints,
-  sameTextLeafMarks,
+  removeInlineAndMergeSiblings,
   selectionRoot,
+  textBlockPath,
 } from './input-helpers';
-import { historyKey, replayHistory, watchKeyboard } from './input/android';
+import { historyKey, replayHistory, type watchKeyboard } from './input/android';
+import type { ExtendedHostOps, ExtendedInputHost } from './input/extended-host';
 import { inputFeatures } from './input/features';
 import { insertMarkedText } from './input/marks';
-import { isObjectBlock } from './input/object-selection';
-import { fromDOMPoint, getDeco, isExcludedCopyBlock } from './input/points';
+import { fromDOMPoint, getDeco } from './input/points';
 import type { Transfer, TransferMount } from './input/transfer';
-import {
-  deletionTarget,
-  lineEdge,
-  navigationPoint,
-  removeInlineAndMergeSiblings,
-  resolveBounceFreeMotion,
-  textBlockPath,
-  wordDeleteOffset,
-} from './motion';
 import {
   createDOMObserver,
   type DOMObserver,
@@ -131,18 +108,15 @@ import {
   getSelectionForEditable,
   getTreeForEditable,
   isVirtualHideSuppressed,
-  modifyDOMSelection,
   readDOMSelectionRange,
   restoreUnlockedInlineVoids,
   writeDOMSelectionPoints,
 } from './selection-writes';
-import { bindEditorStages, type Listener } from './stages';
 import type {
   DOMSyncTrack,
   ForeignSurfaceRegistry,
   MountedBlockSlotView,
   MountOptions,
-  WidgetHoleHooks,
 } from './types';
 
 export type ControllerOptions = MountOptions &
@@ -185,7 +159,6 @@ interface Witness {
 
 type EvFn = (h: InputHost, ev: Event) => void;
 
-const IME_STYLE = 'position:fixed;pointer-events:none;';
 const COV = '[data-editor-dom-coverage-boundary]';
 const SET_OR_NESTED_SEL =
   '[data-editor-content-root-key],[data-editor-root-structure="set"]';
@@ -239,8 +212,6 @@ const dropAt = (h: InputHost, tx: Transaction, p: Path) => {
   const [par, idx] = parentAndIndex(p);
   tx.removeNodes(par, idx, 1, h.r);
 };
-const isVoid = (h: InputHost, n: unknown) =>
-  isElementNode(n) && sc(h).isVoid(n);
 const isRoNode = (h: InputHost, n: ElementNode) =>
   sc(h).getElementBehavior(n).readOnly;
 const isNodeSel = (
@@ -253,11 +224,10 @@ const fromDom = (h: InputHost, n: Node | null, o: number) =>
 const decoDel = (h: InputHost, s: TextSelection, fwd: boolean, word: boolean) =>
   getDeco()?.del(h.v.getBlockElement, (i) => blk(h, i), s, fwd, word);
 const scrollVv = (h: InputHost) => {
-  if (!h.kb) h.kb = watchKeyboard(h.e, h.o.scrollContainer);
+  if (!h.kb && h.x) h.kb = h.x.watchKeyboard(h.e, h.o.scrollContainer);
   h.kb?.reveal();
 };
 const parentOf = (p: Path) => p.slice(0, -1);
-const zeroRest = (p: Path) => p.slice(1).every((i) => !i);
 const paraType = (h: InputHost) =>
   sc(h).element('p') && !sc(h).element('paragraph') ? 'p' : 'paragraph';
 const makePara = (h: InputHost, text = '', id?: string): Descendant => ({
@@ -277,14 +247,6 @@ const rng = (h: InputHost, anchor: Point, focus = anchor): TextSelection => ({
 });
 const setPt = (h: InputHost, tx: Transaction, p: Point, f = p) =>
   tx.setSelection(rng(h, p, f));
-const objSel = (h: InputHost, path: Path) => ({
-  anchorPath: path,
-  focusPath: path,
-  kind: 'node' as const,
-  mode: 'object' as const,
-  paths: [path],
-  ...optRoot(h.r),
-});
 const bp = (h: InputHost, p: Path, tx?: Transaction): Path =>
   textBlockPath(
     p,
@@ -404,33 +366,12 @@ const clearKey = (h: InputHost) => {
   h.un = false;
   h.pd = undefined;
 };
-const clearNodeIme = (h: InputHost) => {
-  const host = h.ih;
-  if (!host) return;
-  if (h.hd) {
-    for (const el of h.hd) el.style.opacity = '';
-    h.hd = undefined;
-  }
-  h.ih = null;
-  host.remove();
-};
+const clearNodeIme = (h: InputHost) => h.x?.clearNodeIme(h);
 const clearEditableSel = (h: InputHost) => {
   clearNodeIme(h);
   const dom = domSel(h);
   if (dom?.anchorNode && inEditable(h, dom.anchorNode)) clearDOMSelection(dom);
 };
-const canReplaceNode = (
-  h: InputHost,
-  sel: Extract<EditorSelection, { kind: 'node' }>
-) =>
-  Boolean(
-    sel.paths.length &&
-    selectionRoot(sel) === h.r &&
-    !h.ro &&
-    !isSetRoot(h) &&
-    !h.o.nodeSelectionFocus &&
-    !sel.paths.some((p) => hasAnc(h, { offset: 0, path: p }, true))
-  );
 const remInline = (h: InputHost, tx: Transaction, p: Path, fb: Point) => {
   const [par, idx] = parentAndIndex(p);
   setPt(
@@ -439,18 +380,6 @@ const remInline = (h: InputHost, tx: Transaction, p: Path, fb: Point) => {
     removeInlineAndMergeSiblings({ root: h.r }, tx, par, idx, fb, true)
   );
 };
-const matchesRuleTrigger = (
-  trigger: unknown,
-  data: string | null,
-  force = false
-) =>
-  data === null ||
-  force ||
-  trigger === undefined ||
-  trigger instanceof RegExp ||
-  (isString(trigger)
-    ? trigger === data
-    : Array.isArray(trigger) && trigger.includes(data));
 
 // Model editing helpers (internal to InputHost)
 const isJoinable = (h: InputHost, p: Path, tx: Transaction): boolean => {
@@ -534,27 +463,24 @@ const joinBoundary = (
   );
 };
 
+const getInputRules = (h: InputHost) => {
+  const pl = h.u.state.plugins;
+  const tok = getFacetEntryByName(pl, 'platejs:inputRule');
+  const rules = tok ? (pl.getFacet(tok) as readonly PluginInputRule[]) : null;
+  const runner = (
+    tok as unknown as Record<symbol, InputRuleRunner | undefined>
+  )?.[FACET_RUNNER];
+  return rules?.length && runner ? ([rules, runner] as const) : null;
+};
+
 const applyInputRules = (
   h: InputHost,
   point: Point,
   trigger: 'beforeInsert' | 'break' | 'insert' | 'paste' = 'insert',
   text = ''
 ): boolean => {
-  const rules = facet(h.u, inputRuleFacet);
-  if (!rules.length) return false;
-  const leaf = at(h, point.path);
-  if (!isTextNode(leaf)) return false;
-  const src =
-    trigger === 'insert' || trigger === 'break'
-      ? leaf.text.slice(0, point.offset)
-      : text;
-  for (const r of rules) {
-    if (r.match && r.run && (r.on ?? 'insert') === trigger) {
-      const m = src.match(r.match);
-      if (m && r.run(h.u, m, point)) return true;
-    }
-  }
-  return false;
+  const ir = getInputRules(h);
+  return ir ? ir[1].apply(h.u, ir[0], point, h.r, trigger, text) : false;
 };
 
 const splitBlockAt = (
@@ -601,158 +527,22 @@ const insertParaAt = (h: InputHost, tx: Transaction, path: Path, text = '') => {
   setPt(h, tx, { offset: text.length, path: [...path, 0] });
 };
 
-const removeNodeSelInTx = (
-  h: InputHost,
-  tx: Transaction,
-  paths: readonly Path[],
-  text?: string
-) => {
-  const sorted = paths
-    .filter((p) => p.length)
-    .sort((a, b) => pathCompare(b, a));
-  const first = sorted.at(-1);
-  if (!first) return;
-  for (const p of sorted) dropAt(h, tx, p);
-  if (text !== undefined) {
-    insertParaAt(h, tx, first, text);
-    return;
-  }
-  const rem = tx.children(h.r);
-  if (rem.length) {
-    const idx = Math.min(first[0], rem.length - 1);
-    const pt = firstBlockLeaf(rem[idx], [idx]);
-    if (pt) setPt(h, tx, pt);
-  } else if (sc(h).rootMin !== 0) {
-    insertParaAt(h, tx, [0]);
-  }
-};
-
 const eraseRange = (
   h: InputHost,
   tx: Transaction,
   sel: TextSelection,
   mode: 'delete' | 'replace'
 ): Point => {
-  const schema = sc(h);
+  if (h.x) return h.x.eraseRange(h, tx, sel, mode, EXT_OPS);
   const [a, b] = orderedSelectionPoints(sel);
-  const samePath = pathEquals(a.path, b.path);
   const read = (p: Path) => txNode(h, tx, p);
   const rem = (p: Path, i: number, n: number) => tx.removeNodes(p, i, n, h.r);
   const del = (p: Point, n: number) => textDeleteAt(tx, p, n, h.r);
-  if (!samePath) {
-    const tablePt = feats(h).table?.deleteSelectedTableRange(tx, a, b, mode, {
-      comparePoints,
-      editor: h.u,
-      erase: (t, s, m = 'delete') => eraseRange(h, t, s, m),
-      findFirstLeafPath,
-      findLastLeafPoint,
-      getBlockElement: h.v.getBlockElement,
-      isInlineTypeName,
-      root: h.r,
-    });
-    if (tablePt) {
-      clearEditableSel(h);
-      return tablePt;
-    }
-  }
-  const kids = tx.children(h.r);
-  const last = kids.length - 1;
-  const atStart =
-    !schema.rootConstraint?.prefix.length && !a.offset && zeroRest(a.path);
-  if (atStart) {
-    const first = kids[0];
-    if (
-      !a.path[0] &&
-      (mode === 'delete' || !samePath) &&
-      first &&
-      kids[last] &&
-      (last > 0 ||
-        !samePath ||
-        !isElementNode(first) ||
-        !/^p(?:aragraph)?$/.test(first.type)) &&
-      !comparePoints(b, findLastLeafPoint(kids[last], [last]))
-    ) {
-      rem([], 0, kids.length);
-      const id =
-        isElementNode(first) && first.type === paraType(h) && isString(first.id)
-          ? first.id
-          : undefined;
-      tx.insertNodes([], 0, [makePara(h, '', id)], h.r);
-      return { offset: 0, path: [0, 0] };
-    }
-    if (
-      mode === 'delete' &&
-      a.path[0] === b.path[0] &&
-      a.path[1] !== b.path[1] &&
-      kids.length > 1 &&
-      !comparePoints(b, findLastLeafPoint(kids[a.path[0]], [a.path[0]]))
-    ) {
-      dropAt(h, tx, [a.path[0]]);
-      const idx = Math.min(a.path[0], last - 1);
-      const pt = firstBlockLeaf(tx.children(h.r)[idx], [idx]);
-      if (pt) return pt;
-    }
-  }
-  if (samePath) {
-    const [parent, i] = parentAndIndex(a.path);
-    const leaf = read(a.path);
-    if (!isTextNode(leaf)) return a;
-    const container = read(parent);
-    const full = !a.offset && b.offset === leaf.text.length;
-    if (
-      mode === 'delete' &&
-      full &&
-      isElementNode(container) &&
-      (isTextNode(container.children[i - 1]) ||
-        isTextNode(container.children[i + 1]))
-    ) {
-      return removeInlineAndMergeSiblings(
-        { root: h.r },
-        tx,
-        parent,
-        i,
-        a,
-        true
-      );
-    }
+  if (pathEquals(a.path, b.path)) {
     if (b.offset > a.offset) del(a, b.offset - a.offset);
-    if (
-      mode === 'delete' &&
-      !full &&
-      isElementNode(container) &&
-      isInlineTypeName(container.type, schema.isInline) &&
-      !isCol(selOf(h) ?? rng(h, a))
-    ) {
-      if (!a.offset && !i) return adj(h, a, false) ?? a;
-      if (
-        b.offset === leaf.text.length &&
-        i === container.children.length - 1
-      ) {
-        return adj(h, b, true) ?? a;
-      }
-    }
     return a;
   }
   const start = read(a.path);
-  const startBlock = a.path.length === 2 ? read([a.path[0]]) : null;
-  if (
-    atStart &&
-    b.path[0] > a.path[0] &&
-    !b.offset &&
-    zeroRest(b.path) &&
-    !a.path[1] &&
-    isTextNode(start) &&
-    isElementNode(startBlock)
-  ) {
-    if (start.text.length) del(a, start.text.length);
-    if (startBlock.children.length > 1) {
-      rem([a.path[0]], 1, startBlock.children.length - 1);
-    }
-    if (b.path[0] > a.path[0] + 1) {
-      rem([], a.path[0] + 1, b.path[0] - a.path[0] - 1);
-    }
-    return a;
-  }
   if (!isTextNode(start)) return a;
   if (b.offset) del({ offset: 0, path: b.path }, b.offset);
   if (start.text.length > a.offset) del(a, start.text.length - a.offset);
@@ -777,24 +567,8 @@ const eraseRange = (
   if (gap > 0) rem(a.path.slice(0, common), a.path[common] + 1, gap);
   const left = bp(h, a.path, tx);
   const nextRight = nextSiblingPath(left);
-  if (left.length === common + 1) {
-    if (canJoin(h, left, nextRight, tx)) tx.joinNodes(nextRight, h.r);
-    else if (isVoid(h, read(nextRight))) dropAt(h, tx, nextRight);
-    else if (isVoid(h, read(left))) {
-      dropAt(h, tx, left);
-      return firstBlockLeaf(read(left), left) ?? a;
-    }
-  }
-  const sib = nextSiblingPath(a.path);
-  const before = read(a.path);
-  const after = read(sib);
-  if (
-    isTextNode(before) &&
-    isTextNode(after) &&
-    sameTextLeafMarks(before, after) &&
-    !tx.tags.has?.(DEFER_COMPOSITION_MERGE_TAG)
-  ) {
-    tx.joinNodes(sib, h.r);
+  if (left.length === common + 1 && canJoin(h, left, nextRight, tx)) {
+    tx.joinNodes(nextRight, h.r);
   }
   return a;
 };
@@ -889,34 +663,7 @@ const semTx = (
 };
 
 // IME / composition state machine
-const inNodeIme = (h: InputHost) => {
-  const dom = h.ih?.isConnected ? domSel(h) : null;
-  return Boolean(dom?.isCollapsed && h.ih?.contains(dom.anchorNode));
-};
-const parkNodeIme = (h: InputHost) => {
-  const dom = domSel(h);
-  if (
-    dom?.rangeCount &&
-    dom.anchorNode?.isConnected &&
-    !inEditable(h, dom.anchorNode)
-  ) {
-    return;
-  }
-  let host = h.ih;
-  if (host?.parentNode !== h.e || host.textContent) {
-    host?.remove();
-    host = h.d.createElement('span');
-    host.setAttribute('data-editor-root-chrome-ignore', 'true');
-    host.setAttribute('data-editor-node-selection-ime', 'true');
-    host.appendChild(h.d.createElement('br'));
-    h.e.appendChild(host);
-    h.ih = host;
-  }
-  host.style.cssText = `${IME_STYLE}top:0;opacity:0`;
-  if (!inNodeIme(h) && !writeDomSel(h, host, 0, host, 0, { force: true })) {
-    clearNodeIme(h);
-  }
-};
+const inNodeIme = (h: InputHost) => Boolean(h.x?.inNodeIme(h));
 const setLease = (
   h: InputHost,
   active: boolean,
@@ -989,24 +736,7 @@ const startComp = (h: InputHost, event: Event) => {
   if (h.ro || h.ls?.active) return;
   const curSel = uSel(h);
   if (curSel?.kind === 'node') {
-    if (!canReplaceNode(h, curSel)) {
-      noteRejected(h, event as InputEvent);
-      return;
-    }
-    const idx = curSel.paths[0]?.[0] ?? 0;
-    if (h.z & 8) scrollVv(h);
-    setLease(h, true, { offset: 0, path: [idx, 0] }, 'node');
-    if (inNodeIme(h) && h.ih) {
-      const r = bel(h, idx)?.getBoundingClientRect();
-      h.ih.style.cssText = `${IME_STYLE}left:${r?.left ?? 0}px;top:${r?.top ?? 0}px`;
-      for (const p of curSel.paths) {
-        const b = p.length === 1 ? bel(h, p[0]) : null;
-        if (b) {
-          b.style.opacity = '0';
-          (h.hd ??= []).push(b);
-        }
-      }
-    }
+    h.x?.startNodeComp(h, event, curSel, EXT_OPS);
     return;
   }
   const current = selOf(h);
@@ -1098,23 +828,7 @@ const syncSel = (
     finishRejected(h);
   }
   if (isObjSel(current)) {
-    h.ss = null;
-    if (selectionRoot(current) !== h.r) return;
-    if (!(h.z & 2)) h.wake();
-    const node = isNodeSel(current);
-    const focus = node ? nodeFocusTarget(h.e, h.o.nodeSelectionFocus) : null;
-    const active = getActiveElement(h.d);
-    if (
-      focus?.isConnected &&
-      focus !== active &&
-      !ptrPressed(h) &&
-      isIdleEl(active, h.d)
-    ) {
-      focus.focus({ preventScroll: true });
-    }
-    if (node && canReplaceNode(h, current) && focused(h) && !ptrPressed(h)) {
-      parkNodeIme(h);
-    } else clearEditableSel(h);
+    h.x?.syncObjSel(h, current, EXT_OPS);
     return;
   }
   clearNodeIme(h);
@@ -1275,31 +989,15 @@ const applyTextInTx = (
         textDeleteAt(tx, pt, 1, h.r);
       }
       pt = splitBlockAt(h, tx, pt);
-      if (i === 1 && lines.length > 2 && origin !== 'input:insertParagraph') {
-        const bPath = parentOf(pt.path);
-        const block = txNode(h, tx, bPath);
-        const nextLeaf = txNode(h, tx, pt.path);
-        const pType = paraType(h);
-        if (
-          !pt.offset &&
-          !pt.path.at(-1) &&
-          isElementNode(block) &&
-          block.type === pType &&
-          Object.keys(block).every(
-            (k) => k === 'type' || k === 'children' || k === 'id'
-          ) &&
-          isTextNode(nextLeaf) &&
-          Object.keys(nextLeaf).length === 1
-        ) {
-          const [par, idx] = parentAndIndex(bPath);
-          const mid = lines.slice(1, -1);
-          tx.insertNodes(
-            par,
-            idx,
-            mid.map((t) => ({ children: [{ text: t }], type: pType })),
-            h.r
-          );
-          pt = { offset: 0, path: [...par, idx + mid.length, 0] };
+      if (
+        i === 1 &&
+        lines.length > 2 &&
+        origin !== 'input:insertParagraph' &&
+        h.x
+      ) {
+        const bulk = h.x.insertMidLines(h, tx, pt, lines, EXT_OPS);
+        if (bulk) {
+          pt = bulk;
           i = lines.length - 1;
         }
       }
@@ -1311,22 +1009,8 @@ const applyTextInTx = (
     }
   }
   if (!text || text === '\n') {
-    setPt(h, tx, pt);
-    const active = txNode(h, tx, pt.path);
-    const carry = leafMarks(at(h, sel.anchor.path));
-    if (carry) {
-      if (!text && h.z & 4 && !pathEquals(sel.anchor.path, pt.path)) {
-        tx.setStoredMarks(carry);
-      } else if (isTextNode(active) && !active.text) {
-        tx.setLeafMarks(
-          pt.path,
-          Object.fromEntries(Object.keys(carry).map((k) => [k, undefined])),
-          h.r
-        );
-        tx.setStoredMarks(carry);
-      }
-    }
-    if (initialMarks && text === '\n') tx.setStoredMarks(initialMarks);
+    if (h.x) h.x.postApplyTextInTx(h, tx, sel, pt, text, initialMarks, EXT_OPS);
+    else setPt(h, tx, pt);
   }
 };
 const runEdit = (
@@ -1387,22 +1071,7 @@ const runEdit = (
   );
   if (h.z & 4 && typing) scrollVv(h);
   if (h.ic) return true;
-  if (provisional && committed) {
-    const s = h.u.getSession();
-    const v = h.u.state.docVersion;
-    const cancel = () => {
-      if (s === h.u.getSession() && h.u.state.docVersion === v) {
-        h.u.applySteps(invertSteps(committed.steps), {
-          origin: 'clipboard:cancel',
-          save: false,
-        });
-      }
-    };
-    h.rc = cancel;
-    queueMicrotask(() => {
-      if (h.rc === cancel) h.rc = undefined;
-    });
-  }
+  if (provisional && committed) h.x?.armProvisionalCancel(h, committed);
   const caret = selOf(h)?.focus;
   if (committed && caret && typing) applyInputRules(h, caret, 'insert', text);
   return Boolean(committed || nested > 0);
@@ -1414,15 +1083,18 @@ const runCommand = (
   origin: string,
   next: (value: unknown, tx?: Transaction, cmd?: Command<any, any>) => unknown
 ) => {
-  const { builtinCommands, commandOverrides } = h.u.state.plugins;
+  const { builtinCommands, commandOverrides, runCommandOverride } =
+    h.u.state.plugins;
   const cmd = builtinCommands?.get(name);
-  if (!cmd || !hasCommandOverrides(commandOverrides, cmd)) return next(input);
+  if (!cmd || !runCommandOverride || !commandOverrides.get(cmd)?.length) {
+    return next(input);
+  }
   const committed = semTx(
     h,
     (tx) => {
       h.ic = true;
       try {
-        runCommandWithBase(
+        runCommandOverride(
           tx,
           cmd as any,
           input as any,
@@ -1454,54 +1126,23 @@ const runInputSurface = (
   force = false
 ): boolean | null => {
   if (!isCol(targetSel)) return null;
-  const rules = facet(h.u, inputRuleFacet);
-  const isBreak = text === null;
-  const targetName = isBreak ? 'insertBreak' : 'insertText';
-  if (
-    !rules.some(
-      ({ target, trigger }) =>
-        target === targetName && matchesRuleTrigger(trigger, text, force)
-    )
-  ) {
-    return null;
-  }
-  const builtin = h.u.state.plugins.builtinCommands?.get(targetName);
-  const dispatchFn = (rules.find((r: any) => isFunction(r.dispatch)) as any)
-    ?.dispatch;
-  if (!builtin && !dispatchFn) return null;
-  return !!semTx(
-    h,
-    (tx) => {
-      const cur = selOf(h);
-      if (
-        force ||
-        !cur ||
-        !isCol(cur) ||
-        comparePoints(targetSel.focus, cur.focus)
-      ) {
-        tx.setSelection(targetSel);
-      }
-      if (builtin) {
-        tx.run(builtin, isBreak ? { root: h.r } : { text });
-        return;
-      }
-      const rt = getSurfaceRuntime(h.u);
-      if (rt) {
-        dispatchFn(rt, tx, targetName, text ?? '', (rep: unknown) => {
-          if (isBreak) {
-            setPt(h, tx, splitBlockAt(h, tx, targetSel.focus, false));
-            return;
-          }
-          const val = isString(rep) ? rep : (text ?? '');
-          if (!val) return;
-          const s = tx.selection();
-          const t = s?.kind === 'text' ? s : targetSel;
-          applyTextInTx(h, tx, t, val, origin, isCol(t), false, null);
-        });
-      }
-    },
-    origin,
-    merge
+  const ir = getInputRules(h);
+  if (!ir) return null;
+  return ir[1].runSurface(
+    h.u,
+    ir[0],
+    targetSel,
+    selOf(h),
+    h.r,
+    text,
+    force,
+    (fn) => !!semTx(h, fn, origin, merge),
+    (tx) => setPt(h, tx, splitBlockAt(h, tx, targetSel.focus, false)),
+    (tx, val) => {
+      const s = tx.selection();
+      const t = s?.kind === 'text' ? s : targetSel;
+      applyTextInTx(h, tx, t, val, origin, isCol(t), false, null);
+    }
   );
 };
 const runInsert = (
@@ -1515,7 +1156,7 @@ const runInsert = (
   let targetSel = sel;
   if (!witnessFast) {
     const pt =
-      comp && facet(h.u, inputRuleFacet).length && isCol(sel)
+      comp && getInputRules(h) && isCol(sel)
         ? feats(h).compositionPoint?.(h.u, sel.focus, text, h.r)
         : null;
     if (pt) targetSel = rng(h, pt);
@@ -1629,7 +1270,9 @@ const removeDefault = (
             });
           } else {
             tx.setSelection(
-              isObjectBlock(h.u, node) ? objSel(h, parent) : rng(h, other)
+              h.x?.isObjectBlock(h.u, node)
+                ? h.x.objSel(h, parent)
+                : rng(h, other)
             );
           }
         },
@@ -1652,7 +1295,21 @@ const removeDefault = (
     return;
   }
   let off = word
-    ? wordDeleteOffset(leaf.text, p.offset, fwd)
+    ? h.x
+      ? h.x.wordDeleteOffset(leaf.text, p.offset, fwd)
+      : (() => {
+          const s = leaf.text;
+          let i = p.offset;
+          const ws = (c: string) => /\s/.test(c);
+          if (fwd) {
+            while (i < s.length && ws(s[i])) i += 1;
+            while (i < s.length && !ws(s[i])) i += 1;
+          } else {
+            while (i > 0 && ws(s[i - 1])) i -= 1;
+            while (i > 0 && !ws(s[i - 1])) i -= 1;
+          }
+          return i;
+        })()
     : p.offset + (fwd ? 1 : -1) * codePointStep(leaf.text, p.offset, fwd);
   if (type.includes('Line')) {
     const [s, e] = lineBounds(leaf.text, p.offset);
@@ -1750,27 +1407,16 @@ const handleSpecialEdit = (
   const run = (tx: Transaction) => {
     if (feats(h).applyModelEdit?.(h.u, tx, current, text, origin, h.r)) return;
     if (current?.kind === 'node') {
-      const rep =
-        text &&
-        canReplaceNode(h, current) &&
-        !(ev as InputEvent).isComposing &&
-        (type === 'insertText' ||
-          type === 'insertReplacementText' ||
-          type === 'compositionEnd');
-      if (!rep && (text || !fromKey)) return;
-      const cmd = h.u.state.plugins.builtinCommands?.get(
-        rep ? 'replaceSlice' : 'removeNodes'
+      h.x?.handleNodeSpecialEdit(
+        h,
+        tx,
+        ev,
+        current,
+        type,
+        text,
+        fromKey,
+        EXT_OPS
       );
-      if (cmd) {
-        (tx.run as (c: unknown, i: unknown) => unknown)(
-          cmd,
-          rep
-            ? { root: h.r, slice: { content: [makePara(h, text)] } }
-            : { options: { at: current } }
-        );
-      } else {
-        removeNodeSelInTx(h, tx, current.paths, rep ? text : undefined);
-      }
       return;
     }
     if (!fromKey || !sel) return;
@@ -1818,17 +1464,14 @@ const tryArmWitness = (h: InputHost, ev: InputEvent, data: string): boolean => {
   if (path.length !== 2 || path[1]) return false;
   const intl = EDITOR_INTERNALS.get(h.u);
   const f = feats(h);
+  const ir = getInputRules(h);
   if (
     f.applyModelEdit ||
     f.requireModelInput?.(h.u) ||
     intl?.admissionChecks.size ||
     ((intl?.getHookMask?.() ?? 0) & HOOK_BEFORE_COMMIT) !== 0 ||
     intl?.getStoredMarks?.() ||
-    facet(h.u, inputRuleFacet).some((r) =>
-      r.match
-        ? (r.on ?? 'insert') !== 'break' && r.on !== 'paste'
-        : r.target === 'insertText' && matchesRuleTrigger(r.trigger, data)
-    )
+    (ir && ir[1].blocksWitness(ir[0], data))
   ) {
     return false;
   }
@@ -2015,7 +1658,13 @@ const onBeforeInput: EvFn = (h, raw) => {
         ? rng(h, tp[0], tp[1])
         : null;
     const target =
-      r && !locked(h, r) ? deletionTarget(r, type, (p) => at(h, p)) : null;
+      r && !locked(h, r)
+        ? h.x
+          ? h.x.deletionTarget(r, type, (p) => at(h, p))
+          : isCol(r)
+            ? null
+            : r
+        : null;
     prevent(ev);
     if (target) {
       if (ev.cancelable) runRemove(h, target, type);
@@ -2038,19 +1687,7 @@ const onBeforeInput: EvFn = (h, raw) => {
     }
     prevent(ev);
     if (type === 'insertTranspose' && collapsed) {
-      const { offset, path } = sel.focus;
-      const leaf = at(h, path);
-      if (!isTextNode(leaf) || offset < 1 || leaf.text.length < 2) return;
-      const step = (o: number, f: boolean) => codePointStep(leaf.text, o, f);
-      const end = Math.min(offset + step(offset, true), leaf.text.length);
-      const mid = end - step(end, false);
-      const start = mid - step(mid, false);
-      runEdit(
-        h,
-        rng(h, { offset: start, path }, { offset: end, path }),
-        leaf.text.slice(mid, end) + leaf.text.slice(start, mid),
-        'input:insertTranspose'
-      );
+      h.x?.onInsertTranspose(h, sel, EXT_OPS);
       return;
     }
     const rep = type === 'insertReplacementText';
@@ -2192,28 +1829,7 @@ const onInput: EvFn = (h, ev) => {
     }
     return;
   }
-  const det = (el: HTMLElement | null | false) =>
-    Boolean(el && !h.e.contains(el));
-  if (
-    blockCount(h.u, h.r) > 0 &&
-    (det(sel && bel(h, sel.focus.path[0])) ||
-      det(bel(h, 0)) ||
-      (h.v.getMountedCount() > 0 && !h.e.childElementCount))
-  ) {
-    h.v.mountAll(
-      childrenGet(h.u, h.r),
-      (n) => nodeKey(h.u, n, h.r) ?? (0 as unknown as NodeKey),
-      chunksGet(h.u, h.r)
-    );
-    if (!h.ro && sel && !isComposing) {
-      if (inputType.startsWith('delete')) runRemove(h, sel, inputType);
-      else if (inputType === 'insertText' && data) {
-        runEdit(h, sel, data, 'input:insertText');
-      }
-    }
-    syncSel(h, true);
-    return;
-  }
+  if (h.x?.recoverDetachedInput(h, ev as InputEvent, sel, EXT_OPS)) return;
   if (!sel || isComposing || inputType !== 'insertText' || !data) return;
   const dom = domSel(h);
   const leaf = at(h, sel.focus.path);
@@ -2317,7 +1933,9 @@ const onKeyDown: EvFn = (h, raw) => {
       h,
       rng(
         h,
-        idx === undefined ? firstLeaf(blocks) : firstLeaf(last.children, [idx]),
+        idx === undefined
+          ? firstLeaf(blocks)
+          : firstLeaf(isElementNode(last) ? last.children : [last], [idx]),
         findLastLeafPoint(last, [idx ?? blocks.length - 1])
       ),
       true,
@@ -2366,137 +1984,39 @@ const onKeyDown: EvFn = (h, raw) => {
     objArrow();
     return;
   }
-  if (!h.ro && !metaKey && !altKey) {
-    if (
-      key === 'Enter' &&
-      !ctrlKey &&
-      sel.focus.path.length === 2 &&
-      voidFocus
-    ) {
-      prevent(ev);
-      txSync(
-        h,
-        (tx) => insertParaAt(h, tx, [sel.focus.path[0] + 1]),
-        'input:insertParagraph',
-        true
-      );
-      return;
-    }
-    if (ctrlKey && key === 'o') {
-      prevent(ev);
-      h.u.tx(
-        (tx) => {
-          runEdit(h, sel, '\n', 'input:insertParagraph');
-          tx.setSelection(sel);
-        },
-        { origin: 'input:insertParagraph' }
-      );
-      return;
-    }
-  }
-  if (f.table?.handleTableKeyDown(getCtx(h), ev) || objArrow()) return;
-  const navCommit = (pt: Point) =>
-    commitSel(
-      h,
-      rng(h, shiftKey ? sel.anchor : pt, pt),
-      true,
-      'input:navigation'
-    );
-  const navDir = plain && horiz ? key : null;
-  if (navDir !== h.nv) {
-    h.nv = navDir;
-    h.n1 = null;
-    h.n2 = null;
-  }
-  if (isNavKey && !setRoot && (shiftKey || collapsed)) {
-    if (
-      !h.ls?.active &&
-      !ev.isComposing &&
-      focused(h) &&
-      !domSel(h)?.rangeCount &&
-      !projectedSel(h)
-    ) {
-      syncSel(h, true);
-    }
-    let next = navigationPoint(
-      h.u,
-      ev,
-      sel.focus,
-      (p, fwd) => adj(h, p, fwd),
-      h.r,
-      h.v.navigateVertical,
-      (x, y) => posAtCoords(h.e, (i) => blk(h, i), x, y),
-      h.v.getBlockElement,
-      (p) => toDom(h, p)
-    );
-    if (next && navDir) {
-      next = resolveBounceFreeMotion(sel.focus, next, h.n2 ?? null, () =>
-        adj(h, sel.focus, navDir === 'ArrowRight')
-      );
-      h.n2 = h.n1;
-      h.n1 = sel.focus;
-    }
-    if (next) {
-      prevent(ev);
-      const win = h.d.defaultView;
-      if (
-        shiftKey &&
-        collapsed &&
-        win &&
-        !h.e.dispatchEvent(
-          new win.Event('selectstart', { bubbles: true, cancelable: true })
-        )
-      ) {
-        return;
-      }
-      navCommit(next);
-      return;
-    }
-  } else if (!setRoot && plain && (key === 'ArrowDown' || key === 'ArrowUp')) {
-    const [s0, s1] = orderedSelectionPoints(sel);
-    const down = key === 'ArrowDown';
-    (
-      h.e as HTMLElement & { readonly __edWidgetHooks?: WidgetHoleHooks }
-    ).__edWidgetHooks?.syncStaticWidgetNav?.(
-      h.e,
-      h.v.getBlockElement,
-      (down ? s1 : s0).path[0],
-      down ? 1 : -1
-    );
-  }
-  if (metaKey && !h.ro && (del || back)) {
+  if (
+    !h.ro &&
+    !metaKey &&
+    !altKey &&
+    key === 'Enter' &&
+    !ctrlKey &&
+    sel.focus.path.length === 2 &&
+    voidFocus
+  ) {
     prevent(ev);
-    const dom = domSel(h);
-    if (dom && collapsed) {
-      modifyDOMSelection(
-        dom,
-        'extend',
-        del ? 'forward' : 'backward',
-        'lineboundary'
-      );
-    }
-    runRemove(
+    txSync(
       h,
-      readSelection(h) ?? sel,
-      del ? 'deleteSoftLineForward' : 'deleteSoftLineBackward'
+      (tx) => insertParaAt(h, tx, [sel.focus.path[0] + 1]),
+      'input:insertParagraph',
+      true
     );
     return;
   }
-  if (lineKey || key === 'Home' || key === 'End') {
-    h.pn = null;
-    prevent(ev);
-    const edge = lineEdge(
-      h.u,
-      domSel(h),
-      sel.focus,
-      bel(h, sel.focus.path[0]),
-      key === 'End' || keyLower === 'e',
-      (p, fwd) => adj(h, p, fwd),
-      (p) => bp(h, p),
-      h.r
-    );
-    if (edge) navCommit(edge);
-    else importSel(h);
+  if (f.table?.handleTableKeyDown(getCtx(h), ev) || objArrow()) return;
+  if (
+    h.x?.onKeyDownMotion(
+      h,
+      ev,
+      sel,
+      lineKey,
+      isNavKey,
+      horiz,
+      collapsed,
+      del,
+      back,
+      EXT_OPS
+    )
+  ) {
     return;
   }
   if (!h.ro && plain) {
@@ -2573,7 +2093,7 @@ const getCtx = (h: InputHost): TransferMount & Record<string, unknown> =>
     getSelectionClaims: () => h.p?.claims ?? null,
     getSelectionForEditable,
     get getUploadSubmitFn() {
-      return feats(h).getUploadSubmitFn;
+      return inputFeatures(h.u).getUploadSubmitFn;
     },
     inEditable: (n: Node) => inEditable(h, n),
     isCollapsedSelection: isCol,
@@ -2581,7 +2101,7 @@ const getCtx = (h: InputHost): TransferMount & Record<string, unknown> =>
     isForeign: (t: EventTarget | null) => isForeign(h, t),
     isInsideNestedEditorRoot,
     isReadOnly: () => h.ro,
-    isSchemaInline: (t: string) => sc(h).isInline(t),
+    isSchemaInline: (t: string) => h.u.state.schema.isInline(t),
     onSelectionChange: (ev?: Event) => importSel(h, ev),
     options: h.o,
     range: (a: Point, b?: Point) => rng(h, a, b),
@@ -2652,72 +2172,6 @@ const onWinPtr = (h: InputHost, ev: Event, hit: boolean) => {
     }
   }
 };
-const onDocMouseUp = (h: InputHost, ev: Event) => {
-  const pt = h.tc;
-  if (pt) clearPtrOp(h);
-  const me = ev as MouseEvent;
-  const dom = domSel(h);
-  if (
-    !pt ||
-    dp(ev) ||
-    h.ls?.active ||
-    me.button ||
-    me.detail < 3 ||
-    (!h.ro && !focused(h)) ||
-    (dom && !dom.isCollapsed)
-  ) {
-    return;
-  }
-  const leaf = at(h, pt.path);
-  let sel: TextSelection | null = null;
-  if (isTextNode(leaf) && leaf.text.includes('\n')) {
-    const [s, e] = lineBounds(
-      leaf.text,
-      clampOffset(pt.offset, leaf.text.length)
-    );
-    sel = rng(h, { offset: s, path: pt.path }, { offset: e, path: pt.path });
-  } else {
-    const p = bp(h, pt.path);
-    const block = at(h, p);
-    const schema = sc(h);
-    if (isElementNode(block) && !schema.isVoid(block)) {
-      const nbp = nextSiblingPath(p);
-      const nb = at(h, nbp);
-      const ns =
-        isElementNode(nb) &&
-        !schema.isVoid(nb) &&
-        !schema.element(nb.type)?.isolating
-          ? firstLeaf(nb.children, nbp)
-          : null;
-      sel = rng(
-        h,
-        firstLeaf(block.children, p),
-        ns && pathEquals(bp(h, ns.path), nbp) ? ns : findLastLeafPoint(block, p)
-      );
-    }
-  }
-  if (sel && !isCol(sel)) commitSel(h, sel, true);
-};
-const onDocPtrMove = (h: InputHost, ev: Event) => {
-  if (!h.da) return;
-  const pe = ev as PointerEvent;
-  if (projectedSel(h) || !(pe.buttons & 1)) {
-    clearPtrOp(h);
-    return;
-  }
-  const t = evTarget(ev);
-  if (
-    (isNode(t) && !inEditable(h, t)) ||
-    Math.max(
-      Math.abs(pe.clientX - (h.dx ?? 0)),
-      Math.abs(pe.clientY - (h.dy ?? 0))
-    ) < 3
-  ) {
-    return;
-  }
-  const f = hitCoords(h, pe);
-  if (f) commitSel(h, rng(h, h.da, f), true);
-};
 const onFocus: EvFn = (h) => {
   getObs(h).noteFocus();
   const pressed = ptrPressed(h);
@@ -2784,26 +2238,8 @@ const onMouseDown: EvFn = (h, ev) => {
   if (h.tc) clearPtrOp(h);
   finishRejected(h, false, false);
   if (dp(ev) || h.ls?.active) return;
-  const f = feats(h);
-  if (!f.mountPointer) h.p?.onMouseDown();
-  f.handleCodeBlockPointerDown?.(getCtx(h), ev, ev as MouseEvent);
-  const me = ev as MouseEvent;
-  const tEl = elOf(evTarget(ev));
-  if (
-    !dp(ev) &&
-    !me.button &&
-    me.detail >= 3 &&
-    !(me.shiftKey || me.ctrlKey || me.metaKey || me.altKey) &&
-    tEl?.isContentEditable &&
-    inEditable(h, tEl)
-  ) {
-    const pt = hitCoords(h, me);
-    if (pt) {
-      clearPtrOp(h);
-      h.tc = pt;
-      h.mo = h.w.on('mouseup', (e) => onDocMouseUp(h, e));
-    }
-  }
+  if (h.x) h.x.onMouseDown(h, ev, EXT_OPS);
+  else h.p?.onMouseDown();
 };
 const onPointerDown: EvFn = (h, ev) => {
   const target = evTarget(ev);
@@ -2823,8 +2259,8 @@ const onPointerDown: EvFn = (h, ev) => {
   if (i != null && !tEl?.closest?.('[data-widget-content]')) {
     const node = blk(h, i);
     if (isElementNode(node)) {
-      if (isObjectBlock(h.u, node)) {
-        commitSel(h, objSel(h, [i]));
+      if (h.x?.isObjectBlock(h.u, node)) {
+        commitSel(h, h.x.objSel(h, [i]));
         return;
       }
       if (sc(h).isVoid(node)) {
@@ -2871,14 +2307,21 @@ const onPointerDown: EvFn = (h, ev) => {
   h.da = anchor;
   h.dx = pe.clientX;
   h.dy = pe.clientY;
-  if (anchor) {
+  if (anchor && h.x) {
     h.mo?.();
-    h.mo = h.w.on('pointermove', (e) => onDocPtrMove(h, e));
+    const ext = h.x;
+    h.mo = h.w.on('pointermove', (e) => ext.onPointerMove(h, e, EXT_OPS));
   }
 };
 const onDragStart: EvFn = (h, ev) => {
   if (h.da && !dp(ev)) prevent(ev);
-  else if (h.o.dragRuntime || facet(h.u, slotFacet).has('dragRuntime')) {
+  else if (
+    h.o.dragRuntime ||
+    getFacetByName<ReadonlyMap<string, unknown>>(
+      h.u.state.plugins,
+      'platejs:slot'
+    )?.has('dragRuntime')
+  ) {
     h.o.dragSession?.handleDragStart(ev as DragEvent);
   } else if (!h.ro) h.dr = evIdx(h, ev);
 };
@@ -2922,56 +2365,35 @@ const onPaste: EvFn = (h, ev) => {
   if (dp(ev) || foreignEv(h, ev)) return;
   const data = (ev as ClipboardEvent).clipboardData;
   if (!data) return;
-  if (h.pp) {
-    h.pp = false;
-    markPlainTextPaste(data);
-  }
+  const rawSel = activeSel(h);
+  if (h.x?.onRichPaste(h, ev, data, rawSel, EXT_OPS)) return;
   prevent(ev);
   if (h.ro) return;
-  const rawSel = activeSel(h);
   const sel = expandAtomic(h, rawSel);
-  const f = feats(h);
-  if (f.writeClipboardSelection && sel && sel !== rawSel) {
-    commitSel(h, sel, undefined, 'input:atomic-expand');
-  }
-  const upload =
-    !isPlainTextPaste(data) && data.files?.length && f.getUploadSubmitFn?.(h.u);
-  const inserted = !!(upload
-    ? upload(data.files, { replaceEmpty: true })
-    : runCommand(h, 'insertData', data, 'clipboard:paste', (dt: any) => {
-        const txt = dt?.getData
-          ? String(dt.getData('text/plain') ?? '')
-          : isString(dt?.text)
-            ? dt.text
-            : '';
-        if (!txt) return false;
-        if (!sel && !blockCount(h.u, h.r)) {
-          return h.u.tx(
-            (tx) => {
-              tx.tags.add('paste');
-              insertParaAt(h, tx, [0], txt);
-            },
-            { merge: false, origin: 'clipboard:paste' }
-          );
-        }
-        if (
-          sel &&
-          !isPlainTextPaste(dt) &&
-          applyInputRules(h, sel.focus, 'paste', txt)
-        ) {
-          return true;
-        }
-        return (
-          sel &&
-          runEdit(
-            h,
-            sel,
-            txt,
-            'clipboard:paste',
-            !isCol(sel) && !dt?.types && !!dt?.getData?.('text/html')
-          )
+  const inserted = Boolean(
+    runCommand(h, 'insertData', data, 'clipboard:paste', (dt: any) => {
+      const txt = dt?.getData
+        ? String(dt.getData('text/plain') ?? '')
+        : isString(dt?.text)
+          ? dt.text
+          : '';
+      if (!txt) return false;
+      if (!sel && !blockCount(h.u, h.r)) {
+        return h.u.tx(
+          (tx) => {
+            tx.tags.add('paste');
+            insertParaAt(h, tx, [0], txt);
+          },
+          { merge: false, origin: 'clipboard:paste' }
         );
-      }));
+      }
+      return (
+        sel &&
+        (applyInputRules(h, sel.focus, 'paste', txt) ||
+          runEdit(h, sel, txt, 'clipboard:paste'))
+      );
+    })
+  );
   h.o.onPasteResult?.({ diagnostics: [], inserted });
   syncSel(h);
 };
@@ -2989,58 +2411,34 @@ const onCopyCut: EvFn = (h, ev) => {
   ) {
     return;
   }
+  if (h.x?.onRichCopyCut(h, ev, data, current, rawSel, EXT_OPS)) return;
   prevent(ev);
-  const kept = nodeSel
-    ? nodeSel.paths.filter(
-        (p) => !(p.length === 1 && isExcludedCopyBlock(h.u, h.r, p[0]))
-      )
-    : null;
-  if (kept && !kept.length) return;
-  const sel = nodeSel ? rawSel : expandAtomic(h, rawSel);
-  const writeCb = feats(h).writeClipboardSelection;
-  if (writeCb) {
-    const filtered =
-      nodeSel && kept && kept.length !== nodeSel.paths.length
-        ? { ...nodeSel, paths: kept }
-        : null;
-    const nextSel = filtered ?? (sel && sel !== rawSel ? sel : null);
-    if (nextSel) commitSel(h, nextSel, undefined, 'input:clipboard-scope');
-    writeCb(h.u, data);
-    if (filtered && nodeSel && ev.type !== 'cut') {
-      commitSel(h, nodeSel, undefined, 'input:clipboard-scope');
-    }
-  } else {
-    let text = '';
-    if (kept) text = kept.map((p) => collectNodeText(at(h, p))).join('\n');
-    else if (sel) {
-      const [a, b] = orderedSelectionPoints(sel);
-      for (
-        let cur: Point | null = a, prev = a.path[0];
-        cur;
-        cur = adj(h, cur, true)
-      ) {
-        if (cur.path[0] > prev) {
-          text += '\n'.repeat(cur.path[0] - prev);
-          prev = cur.path[0];
-        }
-        const leaf = at(h, cur.path);
-        const end = pathEquals(cur.path, b.path);
-        if (isTextNode(leaf)) {
-          text += leaf.text.slice(
-            cur === a ? a.offset : 0,
-            end ? b.offset : undefined
-          );
-        }
-        if (end) break;
+  const sel = expandAtomic(h, rawSel);
+  let text = '';
+  if (sel) {
+    const [a, b] = orderedSelectionPoints(sel);
+    for (
+      let cur: Point | null = a, prev = a.path[0];
+      cur;
+      cur = adj(h, cur, true)
+    ) {
+      if (cur.path[0] > prev) {
+        text += '\n'.repeat(cur.path[0] - prev);
+        prev = cur.path[0];
       }
+      const leaf = at(h, cur.path);
+      const end = pathEquals(cur.path, b.path);
+      if (isTextNode(leaf)) {
+        text += leaf.text.slice(
+          cur === a ? a.offset : 0,
+          end ? b.offset : undefined
+        );
+      }
+      if (end) break;
     }
-    data.setData('text/plain', text);
   }
-  if (ev.type === 'cut' && !h.ro) {
-    if (kept) {
-      txSync(h, (tx) => removeNodeSelInTx(h, tx, kept), 'clipboard:cut');
-    } else if (sel) runEdit(h, sel, '', 'clipboard:cut');
-  }
+  data.setData('text/plain', text);
+  if (ev.type === 'cut' && !h.ro && sel) runEdit(h, sel, '', 'clipboard:cut');
 };
 
 const WAKE_MAP: Record<string, EvFn> = {
@@ -3072,34 +2470,7 @@ const ACTIVE_MAP: Record<string, EvFn> = {
   keyup: onKeyUp,
 };
 
-const stageListeners = (h: InputHost): Listener[] => {
-  const run: EventListener = (ev) => {
-    h.dispatch(ev);
-  };
-  return [...Object.keys(WAKE_MAP), ...Object.keys(ACTIVE_MAP)].map(
-    (ev): Listener => [h.e, ev, run]
-  );
-};
 const syncStages = (h: InputHost): void => {
-  const s1 = h.o.stages;
-  const has = Boolean(s1?.length || feats(h).stages.length);
-  if (has) {
-    if (!h.sb) {
-      if (h.z & 64) {
-        toggleMap(h.e, h, WAKE_MAP, false);
-        if (h.z & 2) toggleMap(h.e, h, ACTIVE_MAP, false);
-        h.z &= ~64;
-      }
-      h.sb = bindEditorStages(h.u, h.e, () => stageListeners(h), h.s, s1 ?? []);
-    } else {
-      h.sb.update(s1 ?? []);
-    }
-    return;
-  }
-  if (h.sb) {
-    h.sb.destroy();
-    h.sb = undefined;
-  }
   if (!(h.z & 64) && !(h.z & 1)) {
     toggleMap(h.e, h, WAKE_MAP, true);
     if (h.z & 2) toggleMap(h.e, h, ACTIVE_MAP, true);
@@ -3121,6 +2492,7 @@ const wakeFor = (h: InputHost, ev: Event) => {
     if (h.wake(isDown) && isDown) onWinPtr(h, ev, true);
   }
 };
+const isKnownEv = (ev: string) => ev in WAKE_MAP || ev in ACTIVE_MAP;
 const runCap = (h: InputHost, ev: Event) => {
   if (h.z & 1) return;
   wakeFor(h, ev);
@@ -3129,7 +2501,7 @@ const runCap = (h: InputHost, ev: Event) => {
 };
 const mountTransfer = (h: InputHost) => {
   unmountTransfer(h);
-  const cb = feats(h).mountClipboard;
+  const cb = inputFeatures(h.u).mountClipboard;
   if (!cb) return;
   const tr = cb(getCtx(h));
   h.tr = tr;
@@ -3146,7 +2518,7 @@ const mountTransfer = (h: InputHost) => {
           listen(h.e, event, capL, true, true);
           offs.push(() => listen(h.e, event, capL, false, true));
         }
-      } else if (!(event in WAKE_MAP) && !(event in ACTIVE_MAP)) {
+      } else if (!isKnownEv(event)) {
         listen(h.e, event, h, true);
         offs.push(() => listen(h.e, event, h, false));
       }
@@ -3160,7 +2532,7 @@ const mountTransfer = (h: InputHost) => {
   if (offs.length) h.to = offs;
 };
 const syncPtrCap = (h: InputHost) => {
-  const need = Boolean(feats(h).mountPointer);
+  const need = Boolean(inputFeatures(h.u).mountPointer);
   if (need === Boolean(h.z & 32)) return;
   if (need) {
     listen(
@@ -3177,6 +2549,56 @@ const syncPtrCap = (h: InputHost) => {
   }
 };
 
+const EXT_OPS: ExtendedHostOps = {
+  activeSel,
+  adj,
+  applyInputRules,
+  at,
+  bel,
+  blk,
+  bp,
+  canJoin,
+  clearEditableSel,
+  clearPtrOp,
+  commitSel,
+  domSel,
+  dropAt,
+  eraseRange,
+  expandAtomic,
+  firstBlockLeaf,
+  focused,
+  getCtx,
+  hasAnc,
+  hitCoords,
+  importSel,
+  inEditable,
+  insertParaAt,
+  isForeign,
+  isSetRoot,
+  leafMarks,
+  makePara,
+  noteRejected,
+  paraType,
+  prevent,
+  projectedSel,
+  ptrPressed,
+  readSelection,
+  rng,
+  runCommand,
+  runEdit,
+  runRemove,
+  scrollVv,
+  selOf,
+  setLease,
+  setPt,
+  splitBlockAt,
+  syncSel,
+  toDom,
+  txSync,
+  wakeFor,
+  writeDomSel,
+};
+
 /** Compact class-based input host with shared prototype methods and lazy first-event wake. */
 export class InputHost
   implements DispatcherTarget, InputControllerHandle, EventListenerObject
@@ -3188,6 +2610,7 @@ export class InputHost
   declare readonly d: Document;
   declare readonly r: string | undefined;
   declare readonly w: HostDispatcher;
+  declare readonly x: ExtendedInputHost | undefined;
   declare o: ControllerOptions;
   declare ro: boolean;
   declare z: number;
@@ -3234,7 +2657,6 @@ export class InputHost
   declare pn?: Point | null;
   declare pp?: boolean;
   declare rc?: () => void;
-  declare sb?: ReturnType<typeof bindEditorStages>;
   declare ss?: TextSelection | null;
   declare tc?: Point | null;
   declare te?: Map<string, EventListener[]>;
@@ -3260,6 +2682,7 @@ export class InputHost
     this.d = doc;
     this.r = normalizeRoot(options.root ?? editor?.state.root);
     this.o = options;
+    this.x = options.extendedInput;
     this.ro = options.readOnly === true;
     this.z = uaFlags(doc);
     this.isComposing = () => Boolean(this.ls?.active);
@@ -3302,7 +2725,9 @@ export class InputHost
     if (this.z & 3) return false;
     this.z |= 2;
     if (this.z & 64) toggleMap(this.e, this, ACTIVE_MAP, true);
-    if (!this.kb) this.kb = watchKeyboard(this.e, this.o.scrollContainer);
+    if (!this.kb && this.x) {
+      this.kb = this.x.watchKeyboard(this.e, this.o.scrollContainer);
+    }
     const firstWin = this.w.wp(asPtr ? this : undefined);
     mountTransfer(this);
     return firstWin;
@@ -3348,16 +2773,34 @@ export class InputHost
         }
       }
     }
+    const extra = this.o.stages;
+    const fStages = feats(this).stages;
+    if (extra?.length || fStages.length) {
+      const all = extra?.length ? [...extra, ...fStages] : fStages;
+      for (const s of all) {
+        if (!('intent' in s) && s.event === type && 'observe' in s) {
+          s.observe(ev);
+        }
+      }
+      for (const s of all) {
+        if (
+          !('intent' in s) &&
+          s.event === type &&
+          'handle' in s &&
+          s.handle(ev)
+        ) {
+          // native-override: plugin input feature explicitly claimed this DOM event
+          if (ev.cancelable) ev.preventDefault();
+          return true;
+        }
+      }
+    }
     return this.dispatch(ev);
   }
 
   destroy(): void {
     if (this.z & 1) return;
     this.z |= 1;
-    if (this.sb) {
-      this.sb.destroy();
-      this.sb = undefined;
-    }
     if (this.z & 64) {
       toggleMap(this.e, this, WAKE_MAP, false);
       if (this.z & 2) toggleMap(this.e, this, ACTIVE_MAP, false);

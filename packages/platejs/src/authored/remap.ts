@@ -9,14 +9,25 @@ import {
   pathIsAncestor,
   type Step,
 } from '../core';
-import {
-  classifyMarkBoundary,
-  makeTextChange,
-  mapOffsetThroughSections,
-} from '../core/op';
 import { normalizeRoot } from '../core/step-validate';
 import { buildLeafProposedSegments, type SuggestionRecord } from './projection';
 import { buildMergedDeleteIntervals } from './projection-suggestions';
+
+const mapSpliceOffset = (
+  offset: number,
+  from: number,
+  removedLen: number,
+  insertLen: number,
+  side: -1 | 1
+): number => {
+  const to = from + removedLen;
+  if (offset < from) return offset;
+  if (offset === from) {
+    return removedLen === 0 && side > 0 ? from + insertLen : from;
+  }
+  if (offset < to) return side < 0 ? from : from + insertLen;
+  return offset + insertLen - removedLen;
+};
 
 const MAX_SEEDED_SUG_SEQ = 1_000_000_000_000;
 
@@ -69,8 +80,6 @@ function remapSuggestionAcrossSteps(
       : null;
   let root = normalizeRoot(sug.root);
 
-  const bounded = classifyMarkBoundary('authored') === 'bounded';
-
   for (const step of steps) {
     if (!stepAffectsPositions(step)) continue;
 
@@ -96,25 +105,25 @@ function remapSuggestionAcrossSteps(
           continue;
         }
       }
-      const baseLen = Math.max(
-        endPoint.offset,
-        step.offset + step.removed.length
-      );
-      const chg = makeTextChange(
-        baseLen,
-        step.offset,
-        step.offset + step.removed.length,
-        step.insert ? [{ kind: 'text', text: step.insert }] : []
-      );
+      const removedLen = step.removed.length;
+      const insertLen = step.insert.length;
       startPoint = {
-        offset: mapOffsetThroughSections(startPoint.offset, chg.sections, 1),
+        offset: mapSpliceOffset(
+          startPoint.offset,
+          step.offset,
+          removedLen,
+          insertLen,
+          1
+        ),
         path: startPoint.path,
       };
       endPoint = {
-        offset: mapOffsetThroughSections(
+        offset: mapSpliceOffset(
           endPoint.offset,
-          chg.sections,
-          bounded ? -1 : 1
+          step.offset,
+          removedLen,
+          insertLen,
+          -1
         ),
         path: endPoint.path,
       };

@@ -851,22 +851,6 @@ importers:
         version: link:../platejs
 
   packages/platejs:
-    dependencies:
-      fractional-indexing:
-        specifier: 3.4.0
-        version: 3.4.0
-      nanoid:
-        specifier: ^5.1.16
-        version: 5.1.16
-      parse5:
-        specifier: ^8.1.1
-        version: 8.1.1
-      perfect-freehand:
-        specifier: 1.2.3
-        version: 1.2.3
-      unified:
-        specifier: ^11.0.5
-        version: 11.0.5
     devDependencies:
       '@babel/core':
         specifier: 7.29.0
@@ -904,6 +888,9 @@ importers:
       fast-check:
         specifier: ^3.23.2
         version: 3.23.2
+      fractional-indexing:
+        specifier: 3.4.0
+        version: 3.4.0
       katex:
         specifier: 0.19.1
         version: 0.19.1
@@ -916,6 +903,15 @@ importers:
       mdast-util-to-markdown:
         specifier: 2.2.6
         version: 2.2.6
+      nanoid:
+        specifier: ^5.1.16
+        version: 5.1.16
+      parse5:
+        specifier: ^8.1.1
+        version: 8.1.1
+      perfect-freehand:
+        specifier: 1.2.3
+        version: 1.2.3
       react:
         specifier: 19.2.8
         version: 19.2.8
@@ -949,6 +945,9 @@ importers:
       tabbable:
         specifier: ^6.5.3
         version: 6.5.3
+      unified:
+        specifier: ^11.0.5
+        version: 11.0.5
       unist-util-visit:
         specifier: 5.2.0
         version: 5.2.0

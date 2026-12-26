@@ -10,7 +10,7 @@ import {
   isSafeNonEmptyKey,
 } from '../../core/step-validate';
 import { SYNC_MAX_PRESENCE_META_BYTES } from '../compat-contracts';
-import { utf8ByteLength } from '../local/blind-relay-core';
+import { utf8ByteLength } from '../e2ee/blind-relay-core';
 import { getRootBlocks } from './room';
 import { tryOr } from './server-types';
 

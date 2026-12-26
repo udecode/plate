@@ -45,10 +45,10 @@ import {
   getElementVisibleClipRect as nsGetVisibleRect,
   stepElementEdgeAutoScroll as nsAutoScroll,
 } from '../../../dom/auto-scroll';
-import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { readDropIndicator } from '../../../dom/drag-registry';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
 import { caretPointFromCoords } from '../../../dom/pointer';
+import { setRuntimeStyle } from '../../../dom/runtime-styles';
 import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   subscribeDomRuntime,

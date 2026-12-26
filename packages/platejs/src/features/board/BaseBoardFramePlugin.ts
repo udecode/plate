@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   componentFacet,
   type Editor,
@@ -13,6 +11,7 @@ import {
   rootGet,
   type Transaction,
 } from '../../core';
+import { nanoid } from '../../core/nanoid';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import {
   BOARD_FRAME_SIZE,

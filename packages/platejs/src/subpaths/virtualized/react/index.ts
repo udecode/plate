@@ -11,6 +11,7 @@ import React, {
 
 import type { Editor, NodeKey as CoreNodeKey, Path } from '../../../core';
 import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
+import { registerFullPlateView } from '../../../react/view-facet-kind';
 import type { ViewFeature } from '../../../react/view-features';
 import { attachViewInteractions } from '../../../react/view-interactions';
 import { HeightMap } from './height-map';
@@ -1526,6 +1527,7 @@ export interface VirtualizedFeatureOptions {
  * and non-virtualized apps pay 0 B.
  */
 export function virtualized(options?: VirtualizedFeatureOptions): ViewFeature {
+  registerFullPlateView();
   return {
     createHiddenBoundaryRegistry,
     mount: NOOP_MOUNT,

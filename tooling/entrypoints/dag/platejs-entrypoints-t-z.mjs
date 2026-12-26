@@ -37,12 +37,13 @@ export const platejsEntrypointsTZ = {
   ),
   'toc/react': client(
     directory(
-      'subpaths/toc/react',
+      'features/toc/react',
       [
         'core',
         'details',
         'outline',
         'pagination-core',
+        'pagination/react',
         'react',
         'react-core',
         'toc',

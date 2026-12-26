@@ -18,13 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/markdown/react/**/*"],
+  "include": ["../src/markdown/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
-      "path": "./markdown-core.json"
+      "path": "./markdown.json"
     },
     {
       "path": "./markdown-live.json"

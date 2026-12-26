@@ -1,8 +1,8 @@
 import type { HistoryEntryView, Selection, Step } from '../core/types';
 import {
+  getLiveHistoryConfig,
   type LinearEntry,
   type LinearRecorder,
-  liveHistoryConfig,
 } from './runtime';
 import type { HistoryJSON } from './snapshot-types';
 
@@ -95,7 +95,7 @@ export function restoreLinearRecorder(
   const limit = Math.max(
     0,
     Math.floor(
-      liveHistoryConfig.get(host.getEditor?.() as object)?.get().maxDepth ??
+      getLiveHistoryConfig(host.getEditor?.() as object, options)?.maxDepth ??
         options.maxDepth ??
         100
     )

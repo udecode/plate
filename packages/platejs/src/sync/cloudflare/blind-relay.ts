@@ -9,8 +9,8 @@ import {
   pad12,
   parseTailIndex,
   utf8ByteLength,
-} from '../local/blind-relay-core';
-import { UTF8_ENCODER } from '../local/crypto';
+} from '../e2ee/blind-relay-core';
+import { UTF8_ENCODER } from '../e2ee/crypto';
 import {
   type BlindRelayEnvelopePage,
   type BlindRelayEpochResult,
@@ -23,7 +23,7 @@ import {
   type StorageChunk,
   type StorageKey,
   verifyKeyEpochGraph,
-} from '../local/e2ee';
+} from '../e2ee/e2ee';
 import type { DurableStorageLike } from './kv-adapter';
 import {
   asAsync,

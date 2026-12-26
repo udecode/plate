@@ -49,8 +49,11 @@ import {
   transferVeto,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { withReadProjection } from '../../core/read-projection';
 import { escapeHtmlAttr } from '../../core/render-values';
-import { wrapProjectedTransaction } from '../../core/scope-projection';
+import { createView } from '../../core/scope';
+import { SCOPE_VIEW_FACTORY } from '../../core/view-local-ports';
+import { wrapProjectedTransaction } from '../../lens/scope-projection';
 import {
   createFootnoteDefinitionHtmlRule,
   createFootnoteDefinitionMarkdownRule,
@@ -817,7 +820,7 @@ export function createPageFootnotesLens(
     readOnly: isReadOnly,
   });
 
-  const capability: CapabilitySlot<Record<string, never>> = {
+  const capability: CapabilitySlot<Record<string, never>> = withReadProjection({
     createSessionState: () => ({
       beforeCommit: isReadOnly ? checkWrite : undefined,
       projectRead: (view: ReadView): ReadView => {
@@ -840,14 +843,14 @@ export function createPageFootnotesLens(
     hookMask: HOOK_PROJECT_READ | (isReadOnly ? HOOK_BEFORE_COMMIT : 0),
     id: Symbol(`platejs.vnext.footnote.lens.${lensName}.${uid}`),
     priority: 25,
-  };
+  });
 
   const plugin = definePlugin({
     build: () => [provide(capabilityFacet, capability)],
     key: `lens:${lensName}:${uid}`,
   });
 
-  return {
+  const lens = {
     capability,
     capabilityId: capability.id,
     checkWrite,
@@ -861,4 +864,6 @@ export function createPageFootnotesLens(
     projectValue,
     readOnly: isReadOnly,
   };
+  Object.defineProperty(lens, SCOPE_VIEW_FACTORY, { value: createView });
+  return lens;
 }

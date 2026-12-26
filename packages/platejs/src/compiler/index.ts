@@ -14,8 +14,8 @@ import {
   type Plugin,
   schemaFacet,
 } from '../core';
-import { assertAuthoringPlugins } from '../core/authoring-kit';
 import { parseContentExpression } from '../core/content-expression';
+import { EditorSchemaValidationError } from '../core/schema';
 import {
   computeSchemaPropertyId,
   type EditorSchemaContractIdentity,
@@ -1145,7 +1145,6 @@ function buildContractFromPlugins(
   }
 
   const compiledPlugins = compilePlugins(plugins);
-  assertAuthoringPlugins(compiledPlugins);
   const schemaItems = compiledPlugins.getFacet(schemaFacet);
   const collected = collectSchemaContributions(
     schemaItems,
@@ -1153,6 +1152,9 @@ function buildContractFromPlugins(
     compiledPlugins.pluginKeys,
     compiledPlugins.pluginOptions
   );
+  if (collected.authoringError) {
+    throw new EditorSchemaValidationError(collected.authoringError);
+  }
   const compiledSchema = compileSchema(
     collected.defs,
     collected.schemaConfig,

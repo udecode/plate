@@ -699,11 +699,13 @@ import { createEditor } from "platejs";
 import {
   coordinatedStorageAdapter,
   createMultiTabCoordinator,
+  type StorageAdapter,
+} from "platejs/sync";
+import {
   mountMultiTabSocket,
   mountMultiTabStorage,
-  type StorageAdapter,
   webSocketMuxDial,
-} from "platejs/sync";
+} from "platejs/sync/local";
 import {
   coordinatedWorkspaceTransport,
   createPlateDocProjection,

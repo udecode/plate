@@ -9,7 +9,7 @@ import {
   makeSub,
   nonEmptyString,
 } from '../core/plugin-utils';
-import { UTF8_DECODER } from './local/crypto';
+import { UTF8_DECODER } from './e2ee/utf8';
 import type { WireEnvelopeV4 } from './wire';
 
 /** Persisted local-to-wire sequence binding for an unsent envelope across reload/tabs. */

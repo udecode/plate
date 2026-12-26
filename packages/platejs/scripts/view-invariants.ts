@@ -18,10 +18,10 @@ import { getRawSession } from '../src/core/commit-pipeline';
 import { bidiLineBoundaryOffset } from '../src/dom/bidi';
 import { mountEditor } from '../src/dom/mount';
 import { createDOMSlot } from '../src/dom/render/dom-slot';
-import { createCompiledTileTable } from '../src/dom/render/tiles';
-import { createCommitPhases, createDomScheduler } from '../src/dom/scheduler';
 import { HeadingPlugin, ParagraphPlugin } from '../src/features/basic';
 import { HistoryPlugin } from '../src/history';
+import { createDomScheduler } from '../src/subpaths/virtualized/react/scheduler';
+import { createCompiledTileTable } from './tile-table';
 
 const args = process.argv.slice(2);
 const isLight = args.includes('--light');
@@ -280,7 +280,7 @@ runUnit('dom-slot-chrome-isolation', () => {
 runUnit('commit-phases-and-zero-sync-mount-layout', () => {
   const { cleanup, doc, host } = createHappyDomEnv();
   try {
-    const [phases, flush, destroy] = createCommitPhases(doc);
+    const { destroy, flushNow: flush, phases } = createDomScheduler(doc);
     assert.equal(phases.getPhase(), 'idle');
     const log: string[] = [];
     phases.write(() => {

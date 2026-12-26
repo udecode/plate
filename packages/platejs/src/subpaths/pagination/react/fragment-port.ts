@@ -6,9 +6,9 @@ import type {
   FragmentPort,
   VerticalCrossContext,
 } from '../../../dom/contracts';
-import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { fromDOMPoint } from '../../../dom/input/points';
 import { caretPointFromCoords } from '../../../dom/pointer';
+import { setRuntimeStyle } from '../../../dom/runtime-styles';
 import { readDOMSelectionRange } from '../../../dom/selection-writes';
 import type {
   FlowLineBox,

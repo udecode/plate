@@ -353,14 +353,16 @@ Coordinate multiple browser tabs under one exclusive leader so one upstream WebS
 ```ts title="multi-tab-sync.ts"
 import {
   coordinatedStorageAdapter,
-  coordinatedSyncTransport,
   createMultiTabCoordinator,
-  mountMultiTabSocket,
-  mountMultiTabStorage,
   type StorageAdapter,
-  webSocketMuxDial,
   webSocketTransport,
 } from "platejs/sync";
+import {
+  coordinatedSyncTransport,
+  mountMultiTabSocket,
+  mountMultiTabStorage,
+  webSocketMuxDial,
+} from "platejs/sync/local";
 
 export function setupMultiTabSync(
   openStorage: () => Promise<StorageAdapter>,

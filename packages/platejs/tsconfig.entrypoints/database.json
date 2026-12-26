@@ -13,6 +13,7 @@
   },
   "exclude": [
     "../src/features/database/automations/**/*",
+    "../src/features/database/react/**/*",
     "../src/features/database/records/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

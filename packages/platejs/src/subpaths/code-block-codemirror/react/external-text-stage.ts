@@ -1,11 +1,13 @@
+import { registerFullPlateView } from '../../../react/view-facet-kind';
 import type { ViewFeature } from '../../../react/view-features';
-import { attachViewInteractions } from '../../roots/react/view-interactions';
+import { attachViewInteractions } from '../../../react/view-interactions';
 import { externalTextHost } from './external-text-host';
 
 /** Opt-in `ViewFeature` enabling foreign text surfaces (e.g. CodeMirror) and dynamic external-text registration. */
 export function externalText(options?: {
   readonly selector?: string;
 }): ViewFeature {
+  registerFullPlateView();
   const selector = options?.selector ?? '[data-editor-external-text]';
   return {
     mount: (view) => {

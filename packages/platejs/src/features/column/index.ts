@@ -39,7 +39,6 @@ import {
   type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { flattenNestedGroups } from '../../core/flatten-nested-groups';
 import { findAncestor } from '../../core/node-query';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { transferAccept, transferVeto } from '../../core/plugin-points';
@@ -53,6 +52,36 @@ import {
 } from '../../core/tx-internal';
 import { parentAndIndex } from '../../core/tx-utils';
 import { ParagraphPlugin } from '../basic';
+
+function flattenNestedGroups(
+  nodes: readonly Descendant[],
+  groupType: string,
+  itemType: string,
+  insideItem: boolean
+): Descendant[] {
+  const visit = (list: readonly Descendant[], inside: boolean): Descendant[] =>
+    list.flatMap((node): Descendant[] => {
+      if (!isElementNode(node)) return [node];
+      if (inside && node.type === groupType) {
+        return node.children.flatMap((item) =>
+          visit(
+            isElementNode(item) && item.type === itemType
+              ? item.children
+              : [item],
+            true
+          )
+        );
+      }
+      const children = visit(node.children, inside || node.type === itemType);
+      return [
+        children.length === node.children.length &&
+        children.every((child, i) => child === node.children[i])
+          ? node
+          : { ...node, children },
+      ];
+    });
+  return visit(nodes, insideItem);
+}
 
 /** Element node representing a single column inside a column group. */
 export interface ColumnItemElement extends ElementNode {

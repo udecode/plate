@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/database/react/**/*"],
+  "include": ["../src/features/database/react/**/*"],
   "references": [
     {
       "path": "./core.json"

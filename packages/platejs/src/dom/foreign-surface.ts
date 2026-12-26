@@ -35,6 +35,15 @@ export function collectShadowRoots(node: Node | null): ShadowRoot[] {
   return roots;
 }
 
+export const SHADOW_SEL_HOOK: {
+  read?: (
+    root: Node,
+    selection: globalThis.Selection | null,
+    extraShadowRoots?: readonly ShadowRoot[],
+    prevAnchor?: readonly [Node, number] | null
+  ) => ShadowAwareSelectionPoints | null;
+} = {};
+
 export function readShadowAwareSelectionPoints(
   root: Node,
   selection: globalThis.Selection | null,
@@ -42,37 +51,8 @@ export function readShadowAwareSelectionPoints(
   prevAnchor?: readonly [Node, number] | null
 ): ShadowAwareSelectionPoints | null {
   if (!selection) return null;
-  const shadowRoots = extraShadowRoots?.length
-    ? extraShadowRoots
-    : collectShadowRoots(root);
-  const sel = selection as globalThis.Selection & {
-    readonly direction?: string;
-    readonly getComposedRanges?: (
-      options?: { readonly shadowRoots?: readonly ShadowRoot[] } | ShadowRoot
-    ) => ReadonlyArray<{
-      readonly endContainer: Node;
-      readonly endOffset: number;
-      readonly startContainer: Node;
-      readonly startOffset: number;
-    }>;
-  };
-  if (shadowRoots.length && typeof sel.getComposedRanges === 'function') {
-    try {
-      const r = sel.getComposedRanges({ shadowRoots })[0];
-      if (r) {
-        const s = [r.startContainer, r.startOffset] as const;
-        const e = [r.endContainer, r.endOffset] as const;
-        const back =
-          (s[0] !== e[0] || s[1] !== e[1]) &&
-          (sel.direction === 'backward' ||
-            (sel.direction !== 'forward' &&
-              prevAnchor?.[0] === e[0] &&
-              prevAnchor[1] === e[1]));
-        return back ? { anchor: e, focus: s } : { anchor: s, focus: e };
-      }
-    } catch {
-      // Fallback to standard selection endpoints below.
-    }
+  if (SHADOW_SEL_HOOK.read) {
+    return SHADOW_SEL_HOOK.read(root, selection, extraShadowRoots, prevAnchor);
   }
   const {
     anchorNode: aN,
@@ -83,7 +63,7 @@ export function readShadowAwareSelectionPoints(
   return selection.rangeCount &&
     aN &&
     fN &&
-    [root, ...shadowRoots].some((r) => r.contains(aN) || r.contains(fN))
+    (root.contains(aN) || root.contains(fN))
     ? { anchor: [aN, aO], focus: [fN, fO] }
     : null;
 }

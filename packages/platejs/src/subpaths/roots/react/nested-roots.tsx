@@ -17,12 +17,13 @@ import {
   type PlateViewRenderersContextValue,
   resolveNodeSelectionFocusElement,
 } from '../../../react/plate-view-shared';
+import { registerFullPlateView } from '../../../react/view-facet-kind';
 import type { MountedView, ViewFeature } from '../../../react/view-features';
-import { attachCrossRootController } from './coordinator';
 import {
   attachViewInteractions,
   createIsTargetWithinEditable,
-} from './view-interactions';
+} from '../../../react/view-interactions';
+import { attachCrossRootController } from './coordinator';
 
 export function NestedContentRootSlot({
   attrs,
@@ -173,6 +174,7 @@ const DEFAULT_NESTED_ROOTS_MOUNT_OPTIONS = Object.freeze({
 export function nestedRoots(options?: {
   readonly onMount?: (view: MountedView) => (() => void) | void;
 }): ViewFeature {
+  registerFullPlateView();
   const onMount = options?.onMount;
   return {
     mount: onMount

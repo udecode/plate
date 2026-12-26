@@ -5,6 +5,7 @@ import {
   HOOK_ON_COMMIT,
   HOOK_PROJECT_READ,
 } from '../../core';
+import { withReadProjection } from '../../core/read-projection';
 import {
   AUTHORED_CAPABILITY_ID,
   type AuthoredApi,
@@ -21,7 +22,7 @@ import { createAuthoredSession } from './session';
 export function createAuthoredCapability(
   options: AuthoredOptions = {}
 ): CapabilitySlot<AuthoredState, AuthoredApi> {
-  return {
+  return withReadProjection({
     createSessionState: (host) => {
       const session = createAuthoredSession(host, options);
       const api = createAuthoredApi(session);
@@ -42,5 +43,5 @@ export function createAuthoredCapability(
       HOOK_PROJECT_READ,
     id: AUTHORED_CAPABILITY_ID,
     priority: 20,
-  };
+  });
 }

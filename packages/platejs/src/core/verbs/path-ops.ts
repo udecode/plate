@@ -1,1 +1,0 @@
-export { pathInsertChildren } from './resolve';

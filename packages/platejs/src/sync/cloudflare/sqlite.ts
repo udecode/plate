@@ -16,7 +16,7 @@ import {
   nonEmptyString,
 } from '../../core/plugin-utils';
 import { isNonNegativeSafeInt } from '../../core/step-validate';
-import { utf8ByteLength } from '../local/blind-relay-core';
+import { utf8ByteLength } from '../e2ee/blind-relay-core';
 import { canonicalAuditChange } from '../server/audit';
 import type {
   StoredRoom,

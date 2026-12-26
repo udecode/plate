@@ -30,9 +30,8 @@ import { InsertText } from '../src/core/commands';
 import { capabilityFacet } from '../src/core/facets';
 import { HOOK_BEFORE_COMMIT } from '../src/core/ports';
 import {
-  preserveRuntimeStyles,
+  RUNTIME_STYLE_HOOK,
   type RuntimeStyleLayer,
-  setRuntimeStyle,
 } from '../src/dom/dom-tree';
 import {
   classifyEditableTarget,
@@ -61,6 +60,7 @@ import {
   isAnyMountedRootEditableFocused,
   registerMountedRootEditable,
 } from '../src/dom/roots/state';
+import { setRuntimeStyle } from '../src/dom/runtime-styles';
 import {
   adjustVirtualHideSuppress,
   isVirtualHideSuppressed,
@@ -194,7 +194,7 @@ runCase('style-layers', () => {
       const next = doc.createElement('div');
       const virtual = step % 2 === 0;
       if (!virtual) next.style.setProperty('position', 'sticky');
-      preserveRuntimeStyles(el, next, virtual);
+      RUNTIME_STYLE_HOOK.preserve?.(el, next, virtual);
 
       for (const k of propPool) {
         const s = ref.get(k);

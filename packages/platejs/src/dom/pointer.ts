@@ -1,14 +1,13 @@
 import {
-  blockAt,
   type Descendant,
   type Editor,
   isElementNode,
   isTextNode,
-  nodeGet,
   type Point,
   type TextSelection,
 } from '../core';
 import { optRoot } from '../core/tx-utils';
+import { domBlockAt as blockAt, domNodeAt as nodeGet } from './doc-read';
 import { collectShadowRoots } from './foreign-surface';
 import { findFirstLeafPath, findLastLeafPoint } from './input-helpers';
 import { fromDOMPoint } from './input/points';

@@ -86,7 +86,7 @@ export const mapSelectionBookmark = (
 ): SelectionBookmark | null => bookmark;
 
 export {
-  ChunkedAnchorStore,
+  AnchorRegistry,
   createChunkedRangeSet,
 } from './storage/chunked-range-set';
 

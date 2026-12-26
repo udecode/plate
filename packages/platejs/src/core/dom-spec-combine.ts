@@ -2,10 +2,19 @@ import { editOnly } from './edit-only';
 import type {
   ComponentFacetEntry,
   DOMElementSpecHint,
+  DOMLeafSpecHint,
   PluginDOMConfig,
 } from './facets';
-import { type CompiledPlugins, getPluginAliases, own } from './plugin-core';
+import {
+  type CompiledPlugins,
+  getFacetByName,
+  getPluginAliases,
+  own,
+} from './plugin-core';
 import { isFunction, isObj, isString } from './plugin-utils';
+import { sanitizeTag } from './render-spec';
+import { VOID_TAGS_RE } from './render-spec-lite';
+import type { ElementNode, Path, TextNode } from './types';
 
 type ElSpec = NonNullable<PluginDOMConfig['element']>;
 type LeafSpec = NonNullable<PluginDOMConfig['leaf']>;
@@ -33,10 +42,23 @@ const forEachSynth = (
     dom: ((ctx: any) => any) | null
   ) => void
 ) => {
-  const comps = facetEntry(compiled, 'component')?.[1] as
-    | readonly ComponentFacetEntry[]
-    | undefined;
-  if (!compiled || !comps?.length) return;
+  if (!compiled) return;
+  const comps: ComponentFacetEntry[] = [
+    ...((facetEntry(compiled, 'component')?.[1] as
+      | readonly ComponentFacetEntry[]
+      | undefined) ?? []),
+  ];
+  for (const key of compiled.pluginOrder) {
+    const opts = compiled.pluginOptions.get(key);
+    if (opts?.component != null) {
+      comps.push({
+        component: opts.component,
+        pluginKey: key,
+        type: isString(opts.type) ? opts.type : key,
+      });
+    }
+  }
+  if (!comps.length) return;
   const types = new Set(['paragraph', 'p', ...(existing ?? [])]);
   if (!existing) {
     for (const v of (facetEntry(compiled, 'domElementSpec')?.[1] ??
@@ -154,4 +176,126 @@ export function combineDomLeafSpecs(
     );
   });
   return Object.freeze(out);
+}
+
+const AUTHORED_LEAF_RE = /^data-editor-authored-/i;
+const COMMENT_LEAF_RE = /^data-comment(?:-ids?|-active)?$/i;
+
+export function applyWrapNodeChildren(
+  spec: DOMElementSpecHint,
+  node: ElementNode,
+  path: Path,
+  plugins: CompiledPlugins | undefined,
+  editor: unknown,
+  readOnly: boolean
+): DOMElementSpecHint {
+  if (editor === undefined) return spec;
+  const wrapSlots = getFacetByName<
+    ReadonlyMap<
+      string,
+      ReadonlyArray<{ readonly component: unknown; readonly pluginKey: string }>
+    >
+  >(plugins, 'platejs:slot')?.get('wrapNodeChildren');
+  if (!wrapSlots?.length) return spec;
+  const eoMap = getFacetByName<EoMap>(plugins, 'platejs:editOnly');
+  let wrappers:
+    | Array<NonNullable<DOMElementSpecHint['wrappers']>[number]>
+    | undefined;
+  for (let i = wrapSlots.length - 1; i >= 0; i -= 1) {
+    const { component, pluginKey } = wrapSlots[i];
+    const fn =
+      !(readOnly && pluginKey && editOnly(eoMap, pluginKey, 'slots')) &&
+      (component as { readonly domSpec?: unknown } | undefined)?.domSpec;
+    if (!isFunction(fn)) continue;
+    try {
+      const res = fn({ editor, element: node, path });
+      if (Array.isArray(res)) {
+        for (const w of res) {
+          if (isObj(w) && isString(w.tag)) {
+            (wrappers ??= spec.wrappers ? [...spec.wrappers] : []).push(
+              w as unknown as NonNullable<
+                DOMElementSpecHint['wrappers']
+              >[number]
+            );
+          }
+        }
+      }
+    } catch {
+      // Ignore custom wrapper errors.
+    }
+  }
+  return wrappers ? { ...spec, wrappers } : spec;
+}
+
+export interface CustomLeafCollectorResult {
+  readonly authored: Record<string, string | undefined>;
+  readonly attrs: Record<string, string | undefined>;
+  readonly classes: string[];
+  readonly placement?: string;
+  readonly style: Record<string, string | number | undefined>;
+  readonly tags: Array<{
+    readonly spec?: DOMLeafSpecHint;
+    readonly tag: string;
+  }>;
+  readonly textHost?: DOMLeafSpecHint;
+  readonly textKey?: string;
+}
+
+export function collectCustomLeafSpecs(
+  leaf: TextNode,
+  path: Path,
+  readOnly: boolean,
+  override: LeafSpec | undefined,
+  specs: readonly LeafSpec[],
+  ids: ReadonlySet<string>,
+  style: Record<string, string | number | undefined>
+): CustomLeafCollectorResult {
+  const authored: Record<string, string | undefined> = {};
+  const attrs: Record<string, string | undefined> = {};
+  const classes: string[] = [];
+  const tags: Array<{ readonly spec?: DOMLeafSpecHint; readonly tag: string }> =
+    [];
+  let textHost: DOMLeafSpecHint | undefined;
+  let placement: string | undefined;
+  let textKey: string | undefined;
+  for (const fn of override
+    ? [override, ...specs.filter((f) => f !== override)]
+    : specs) {
+    const spec = (
+      fn as (...a: unknown[]) => DOMLeafSpecHint & {
+        placement?: string;
+        textHost?: DOMLeafSpecHint;
+        textKey?: string;
+      }
+    )(leaf, leaf, path, readOnly);
+    textHost ??= spec.textHost;
+    if (spec.placement === 'custom-leaf' || spec.placement === 'custom-text') {
+      placement ??= spec.placement;
+    }
+    if (spec.textKey && !textKey) textKey = String(spec.textKey);
+    const prev = tags.length;
+    for (const t of spec.tags ?? []) {
+      const tag = sanitizeTag(isString(t) ? t : t.tag, 'span');
+      if (VOID_TAGS_RE.test(tag)) continue;
+      if (tags.some((v, i) => i < prev && v.tag === tag)) continue;
+      tags.push({ spec: isString(t) ? undefined : t, tag });
+    }
+    for (const [k, v] of Object.entries(spec.attrs ?? {})) {
+      if (v !== undefined && !(ids.size && COMMENT_LEAF_RE.test(k))) {
+        (AUTHORED_LEAF_RE.test(k) ? authored : attrs)[k] = v;
+      }
+    }
+    if (spec.className) classes.push(spec.className);
+    Object.assign(style, spec.style);
+  }
+  return {
+    attrs,
+    authored,
+    classes,
+    placement,
+    style,
+    tags,
+    textHost,
+    textKey,
+  };
 }

@@ -519,6 +519,11 @@
       "import": "./dist/sync/index.js",
       "default": "./dist/sync/index.js"
     },
+    "./sync/local": {
+      "types": "./dist/sync/local/index.d.ts",
+      "import": "./dist/sync/local/index.js",
+      "default": "./dist/sync/local/index.js"
+    },
     "./sync/react": {
       "types": "./dist/sync/react/index.d.ts",
       "import": "./dist/sync/react/index.js",
@@ -727,8 +732,9 @@
     "test:partition:lint": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lint",
     "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
     "test:partition:lock-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock-react",
-    "test:partition:markdown-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-core",
+    "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
     "test:partition:markdown-live": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-live",
+    "test:partition:markdown-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-react",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
     "test:partition:mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mcp-apps",
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
@@ -745,6 +751,7 @@
     "test:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs static",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync",
     "test:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-cloudflare",
+    "test:partition:sync-e2ee": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-e2ee",
     "test:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table",
     "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",
     "test:partition:test": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs test",
@@ -764,13 +771,7 @@
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },
-  "dependencies": {
-    "fractional-indexing": "3.4.0",
-    "nanoid": "^5.1.16",
-    "parse5": "^8.1.1",
-    "perfect-freehand": "1.2.3",
-    "unified": "^11.0.5"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@babel/core": "7.29.0",
     "@codemirror/language": "6.13.1",
@@ -784,10 +785,14 @@
     "commonmark-spec": "0.31.2",
     "diff-match-patch-ts": "^0.6.0",
     "fast-check": "^3.23.2",
+    "fractional-indexing": "3.4.0",
     "katex": "0.19.1",
     "linkedom": "0.18.15",
     "lowlight": "^3.3.0",
     "mdast-util-to-markdown": "2.2.6",
+    "nanoid": "^5.1.16",
+    "parse5": "^8.1.1",
+    "perfect-freehand": "1.2.3",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "remark-cjk-friendly": "2.3.5",
@@ -799,6 +804,7 @@
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",
     "tabbable": "^6.5.3",
+    "unified": "^11.0.5",
     "unist-util-visit": "5.2.0",
     "use-sync-external-store": "1.7.0"
   },
@@ -806,11 +812,15 @@
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
+    "fractional-indexing": "^3.4.0",
     "katex": "0.19.1",
+    "parse5": "^8.1.1",
+    "perfect-freehand": "^1.2.3",
     "react": ">=19.2.0",
     "react-dom": ">=19.2.0",
     "remark-parse": "^11.0.0",
-    "remark-stringify": "^11.0.0"
+    "remark-stringify": "^11.0.0",
+    "unified": "^11.0.5"
   },
   "peerDependenciesMeta": {
     "@codemirror/language": {
@@ -822,7 +832,16 @@
     "@codemirror/view": {
       "optional": true
     },
+    "fractional-indexing": {
+      "optional": true
+    },
     "katex": {
+      "optional": true
+    },
+    "parse5": {
+      "optional": true
+    },
+    "perfect-freehand": {
       "optional": true
     },
     "react": {
@@ -835,6 +854,9 @@
       "optional": true
     },
     "remark-stringify": {
+      "optional": true
+    },
+    "unified": {
       "optional": true
     }
   }

@@ -1,11 +1,10 @@
-import { nanoid } from 'nanoid';
-
 import {
   type Descendant,
   type ElementNode,
   isElementNode,
   type PluginFormatRegistry,
 } from '../../../core';
+import { nanoid } from '../../../core/nanoid';
 import type { ListType } from '../internal/listHelpers';
 import { type MarkdownSchemaView, PLUGINS } from '../internal/markdownHost';
 import type {

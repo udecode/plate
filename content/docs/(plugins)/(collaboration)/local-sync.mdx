@@ -44,7 +44,10 @@ npx shadcn@latest add @plate/local-sync-status
 import { createEditor, textInsert } from "platejs";
 import {
   indexedDbStorageAdapter,
-  LocalSyncPlugin, localSyncFlush, localSyncWhenReady } from "platejs/sync";
+  LocalSyncPlugin,
+  localSyncFlush,
+  localSyncWhenReady,
+} from "platejs/sync/local";
 
 const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
 
@@ -85,7 +88,7 @@ All adapters implement the 5-method `StorageAdapter` contract (`load`, `loadRang
 
 ## Exporting, importing, and cold merge
 
-Exchange binary oplog payloads between peers, devices, or files using `localSyncExport` / `localSyncImportBatch` from `platejs/sync` (or directly via `createLocalOplog`):
+Exchange binary oplog payloads between peers, devices, or files using `localSyncExport` / `localSyncImportBatch` from `platejs/sync/local` (or directly via `createLocalOplog`):
 
 ```ts
 import type { Editor } from "platejs";
@@ -95,7 +98,7 @@ import {
   localSyncImportBatch,
   localSyncResolveConflicts,
   localSyncVersionVector,
-} from "platejs/sync";
+} from "platejs/sync/local";
 
 export async function exchangeDeltas(editorA: Editor, editorB: Editor) {
   const delta = await localSyncExport(editorA, {
@@ -138,9 +141,13 @@ import {
   createBlindRelay,
   createGenesisKeyEpoch,
   generateDeviceIdentity,
-  LocalSyncPlugin,
   loopbackBlindRelayTransport,
-  memoryStorageAdapter, localSyncWhenReady } from "platejs/sync";
+} from "platejs/e2ee-vault";
+import {
+  LocalSyncPlugin,
+  localSyncWhenReady,
+  memoryStorageAdapter,
+} from "platejs/sync/local";
 
 const device = await generateDeviceIdentity();
 const genesis = await createGenesisKeyEpoch({
@@ -204,7 +211,7 @@ import {
   localSyncWhenReady,
   memoryStorageAdapter,
   verifyOplogAuditChain,
-} from "platejs/sync";
+} from "platejs/sync/local";
 
 const owner = await generateSigningIdentity();
 const agent = await generateSigningIdentity();
@@ -260,7 +267,7 @@ Enable `e2ee.useShreddableDek: true` (with an optional `e2ee.retentionBucket`) t
 
 ## P2P RBSR mesh sync and multi-region room federation
 
-Use `platejs/sync` to reconcile local oplogs, blobs, E2EE epochs/envelopes, and multi-region `SyncServer` rooms over WebRTC `RTCDataChannel`, LAN, or BLE links without a central relay.
+Use `platejs/sync/local` to reconcile local oplogs, blobs, E2EE epochs/envelopes, and multi-region `SyncServer` rooms over WebRTC `RTCDataChannel`, LAN, or BLE links without a central relay.
 
 ```ts title="p2p-mesh-sync.ts"
 import {
@@ -269,7 +276,7 @@ import {
   MESH_FRAME_LIMITS,
   type OplogMeshSource,
   syncMeshPeer,
-} from "platejs/sync";
+} from "platejs/sync/local";
 
 export async function runMeshSync(
   oplogSource: OplogMeshSource,

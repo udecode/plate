@@ -4,10 +4,12 @@ import {
   type Selection,
   type Step,
 } from '../../core';
-import { decisionRepairs } from '../../core/element-ids';
-import { wrapProjectedTransaction } from '../../core/scope-projection';
-import { clampSelectionForDoc } from '../../core/scope-selection';
+import { decisionRepairs, recoverRemoteReplay } from '../../core/element-ids';
+import { createView } from '../../core/scope';
 import type { ViewAuthoredState } from '../../core/view-authored-state';
+import { SCOPE_VIEW_FACTORY } from '../../core/view-local-ports';
+import { wrapProjectedTransaction } from '../../lens/scope-projection';
+import { clampSelectionForDoc } from '../../lens/scope-selection';
 import {
   type AuthoredApi,
   type AuthoredProposeOptions,
@@ -266,6 +268,7 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
 
   Object.assign(api, {
     decisionRepairs,
+    recoverRemoteReplay,
     createTxProjector: (
       sessionArg: unknown,
       stages: readonly any[],
@@ -406,7 +409,11 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
       };
       return wrapPlainPort(
         api,
-        { getMode: () => avMode(false), getViewMode: () => avMode(true) },
+        {
+          [SCOPE_VIEW_FACTORY]: createView,
+          getMode: () => avMode(false),
+          getViewMode: () => avMode(true),
+        },
         (prop, fn, obj) =>
           isProposeOnlyView && PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS.has(prop)
             ? () => false
@@ -418,6 +425,12 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
     },
   });
 
+  Object.defineProperty(api, SCOPE_VIEW_FACTORY, {
+    configurable: false,
+    enumerable: false,
+    value: createView,
+    writable: false,
+  });
   PORT_PASTE_STATE.set(api, session.pasteState);
   session.host.registerPort(AuthoredPolicyPort, api);
   return api;

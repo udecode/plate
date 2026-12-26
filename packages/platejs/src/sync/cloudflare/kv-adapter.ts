@@ -1,5 +1,5 @@
 import type { DocumentValue } from '../../core';
-import { utf8ByteLength } from '../local/blind-relay-core';
+import { utf8ByteLength } from '../e2ee/blind-relay-core';
 import {
   type PersistedSyncRoomState,
   type ServerAdmissionResult,

@@ -3,11 +3,11 @@ import {
   type CompiledSchema,
   type Descendant,
   type Editor,
-  injectFacet,
   isElementNode,
   type NodeKey,
   type Path,
 } from '../core';
+import { getFacetByName } from '../core/plugin-core';
 import { hydrateNewBlockElement, resolveTile, TileFlag } from './create-dom';
 import {
   ATTR_NODE_KEY,
@@ -46,7 +46,9 @@ export function adoptLinearDom(
   const curSchema = opts.getSchema?.();
   const curRo = opts.isReadOnly?.() ?? false;
   const needsTile = Boolean(
-    curKit?.getFacet(injectFacet).length || domSpec?.element || widgets
+    getFacetByName<readonly unknown[]>(curKit, 'platejs:inject')?.length ||
+    domSpec?.element ||
+    widgets
   );
   const adopt = (
     el: EditorDomElement | undefined,

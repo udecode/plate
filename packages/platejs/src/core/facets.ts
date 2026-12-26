@@ -1,5 +1,8 @@
+import { CAPABILITY_RUNTIME } from './capability-runtime';
 import { runCorrections } from './corrections';
 import {
+  applyWrapNodeChildren,
+  collectCustomLeafSpecs,
   combineDomElementSpecs,
   combineDomLeafSpecs,
 } from './dom-spec-combine';
@@ -12,12 +15,21 @@ import {
   type Precedence,
   provide,
 } from './facet';
+import { INPUT_RULE_RUNNER } from './input-rule-runner';
 import type { inputContext } from './input-rules';
-import type { KeymapEntry } from './keymap-compile';
-import { getPluginAliases } from './plugin-core';
+import { compileKeymap, type KeymapEntry } from './keymap-compile';
+import {
+  type CompiledPlugins,
+  getPluginAliases,
+  STORE_RESET_HOOK,
+} from './plugin-core';
+import { getPluginStore, getPluginViewStore } from './plugin-stores';
 import { getOrInit, isFunction, isObj, isString } from './plugin-utils';
 import type { CapabilitySlot, CodecEntry } from './ports';
-import { repairInlineBoundaries } from './repair';
+import { INJECT_RUNNER } from './render-injects';
+import { RENDER_SPEC_RUNNER } from './render-spec';
+import { RENDER_SPEC_KEY } from './render-spec-lite';
+import { normalizeInlineDoc, repairInlineBoundaries } from './repair';
 import {
   INLINE_REPAIR_HOOKS,
   type NodeSchema,
@@ -195,19 +207,44 @@ export type SchemaContribution =
 export const schemaFacet =
   /*#__PURE__*/
   defineFacet<SchemaContribution>('platejs:schema');
-/** Contributes an element node schema definition to `schemaFacet`. */
-export function nodeSchema(node: NodeSchema, pluginKey?: string): PluginNode {
+/** Contributes a block element node schema definition to `schemaFacet` without inline boundary repair hooks. */
+export function blockNodeSchema(
+  node: NodeSchema,
+  pluginKey?: string
+): PluginNode {
   return provide(schemaFacet, {
-    ...(node.inline === true && {
-      [INLINE_REPAIR_HOOKS]: {
-        normalize: normalizeElementChildren,
-        repair: repairInlineBoundaries,
-      },
-    }),
     kind: 'node',
     node,
     ...(pluginKey !== undefined && { pluginKey }),
   });
+}
+/** Contributes an element node schema definition to `schemaFacet`. */
+export function nodeSchema(node: NodeSchema, pluginKey?: string): PluginNode {
+  const needsDsl = Boolean(
+    node.properties ||
+    node.content !== undefined ||
+    node.contentMin !== undefined ||
+    node.contentMax !== undefined ||
+    node.contentPrefix ||
+    node.excludedChildren ||
+    node.defaultChild ||
+    node.contentRoots ||
+    node.slice?.plainText
+  );
+  return provide(schemaFacet, {
+    ...(node.inline === true && {
+      [INLINE_REPAIR_HOOKS]: {
+        normalize: normalizeElementChildren,
+        normalizeDoc: normalizeInlineDoc,
+        repair: repairInlineBoundaries,
+      },
+    }),
+    ...(needsDsl && { [SCHEMA_DSL_HOOK]: FULL_SCHEMA_DSL_HOOK }),
+    [RENDER_SPEC_KEY]: RENDER_SPEC_RUNNER,
+    kind: 'node',
+    node,
+    ...(pluginKey !== undefined && { pluginKey }),
+  } as SchemaContribution);
 }
 const dslSchema = (v: Record<string, unknown>) =>
   provide(schemaFacet, {
@@ -240,13 +277,17 @@ export const recordSetSchema = (spec: {
 /** Facet collecting deduplicated, priority-ordered session `CapabilitySlot`s. */
 export const capabilityFacet =
   /*#__PURE__*/
-  defineFacet<CapSlot, readonly CapSlot[]>('platejs:capability', (vals) => {
-    const byId = new Map<symbol, CapSlot>();
-    for (const s of vals) if (s && !byId.has(s.id)) byId.set(s.id, s);
-    return Object.freeze(
-      [...byId.values()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
-    );
-  });
+  defineRunnerFacet<CapSlot, readonly CapSlot[]>(
+    'platejs:capability',
+    CAPABILITY_RUNTIME,
+    (vals) => {
+      const byId = new Map<symbol, CapSlot>();
+      for (const s of vals) if (s && !byId.has(s.id)) byId.set(s.id, s);
+      return Object.freeze(
+        [...byId.values()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
+      );
+    }
+  );
 /** Document correction rule executed at transaction commit time. */
 export interface CorrectionEntry {
   readonly correct: (ctx: {
@@ -301,7 +342,7 @@ export interface PluginLifecycle {
 /** Facet collecting editor lifecycle hooks (`mount`, `beforePublish`, `afterPublish`, commit listeners). */
 export const lifecycleFacet =
   /*#__PURE__*/
-  defineFacet<PluginLifecycle>('platejs:lifecycle');
+  defineRunnerFacet<PluginLifecycle>('platejs:lifecycle', getPluginStore);
 /** Facet collecting post-commit listener callbacks. */
 export const commitListener =
   /*#__PURE__*/
@@ -315,25 +356,81 @@ export const trailingBlockClickFacet =
 /** Facet collecting input rules sorted by descending priority. */
 export const inputRuleFacet =
   /*#__PURE__*/
-  defineFacet<PluginInputRule>('platejs:inputRule', (v) =>
-    Object.freeze(
-      v.slice().sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
-    )
+  defineRunnerFacet<PluginInputRule>(
+    'platejs:inputRule',
+    INPUT_RULE_RUNNER,
+    (v) =>
+      Object.freeze(
+        v.slice().sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
+      )
   );
-const EMPTY_KEYMAP: KeymapMap =
+const KEYMAP_COMPILER =
   /*#__PURE__*/
-  Object.freeze(new Map());
+  Symbol('platejs.keymapCompiler');
 export { type KeymapEntry, normalizeShortcutCombo } from './keymap-compile';
 /** Facet collecting normalized, priority-ordered keyboard shortcut bindings. */
 export const keymapFacet: Facet<KeymapEntry, KeymapMap> =
   /*#__PURE__*/
-  defineFacet<KeymapEntry, KeymapMap>('platejs:keymap', () => EMPTY_KEYMAP);
+  defineFacet<KeymapEntry, KeymapMap>(
+    'platejs:keymap',
+    (vals) => {
+      for (const v of vals) {
+        const c = (
+          v as unknown as Record<symbol, typeof compileKeymap | undefined>
+        )[KEYMAP_COMPILER];
+        if (c) return c(vals);
+      }
+      const out = new Map<string, CompiledShortcutEntry[]>();
+      for (const { pluginKey, shortcuts } of vals) {
+        if (!isObj(shortcuts)) continue;
+        for (const [k, raw] of Object.entries(shortcuts)) {
+          const isFn = isFunction(raw);
+          const rawObj = isObj(raw) ? raw : null;
+          const handler = isFn
+            ? raw
+            : rawObj && isFunction(rawObj.handler)
+              ? rawObj.handler
+              : null;
+          if (!handler) continue;
+          const ks = isFn
+            ? [k]
+            : Array.isArray(rawObj?.keys)
+              ? rawObj.keys
+              : rawObj?.keys
+                ? [rawObj.keys]
+                : [];
+          for (const c of ks) {
+            if (isString(c)) {
+              getOrInit(out, c, () => []).push({
+                handler,
+                pluginKey,
+                readOnly: Boolean(!isFn && rawObj?.readOnly),
+              });
+            }
+          }
+        }
+      }
+      return out;
+    },
+    (vals, compiled) => {
+      if (vals.some((v) => KEYMAP_COMPILER in (v as object))) {
+        (compiled as CompiledPlugins).getFacet(keymapFacet);
+      }
+    }
+  );
 /** Helper providing a shortcut map into `keymapFacet`. */
 export const keymap = (
   pluginKey: string,
   shortcuts: Readonly<Record<string, PluginShortcutBinding>>,
   options?: { readonly precedence?: Precedence }
-): PluginNode => provide(keymapFacet, { pluginKey, shortcuts }, options);
+): PluginNode => {
+  STORE_RESET_HOOK.get ??= [getPluginStore, getPluginViewStore];
+  return provide(
+    keymapFacet,
+    { [KEYMAP_COMPILER]: compileKeymap, pluginKey, shortcuts } as KeymapEntry,
+    options
+  );
+};
 type RemoveEmpty = {
   readonly removeEmpty?:
     | boolean
@@ -534,15 +631,22 @@ export const gridReplaceFacet =
 /** Facet mapping element node types to pure DOM spec renderers (`renderer: null` clears inherited spec). */
 export const domElementSpecFacet =
   /*#__PURE__*/
-  defineFacet<
+  defineRunnerFacet<
     { readonly renderer: ElSpec | null; readonly type: string },
     RMap<string, ElSpec>
-  >('platejs:domElementSpec', combineDomElementSpecs);
+  >('platejs:domElementSpec', RENDER_SPEC_RUNNER, combineDomElementSpecs);
+const DOM_LEAF_SPEC_RUNNER =
+  /*#__PURE__*/
+  Object.freeze({
+    collectCustomLeafSpecs,
+    renderSpec: RENDER_SPEC_RUNNER,
+  });
 /** Facet collecting leaf mark DOM spec renderers. */
 export const domLeafSpecFacet =
   /*#__PURE__*/
-  defineFacet<NonNullable<PluginDOMConfig['leaf']>>(
+  defineRunnerFacet<NonNullable<PluginDOMConfig['leaf']>>(
     'platejs:domLeafSpec',
+    DOM_LEAF_SPEC_RUNNER,
     combineDomLeafSpecs
   );
 /** Static HTML renderer entry collected by `renderStaticFacet`. */
@@ -560,7 +664,24 @@ export const renderStaticFacet =
   /*#__PURE__*/
   defineFacet<RenderStaticEntry, RMap<string, RenderStaticEntry>>(
     'platejs:renderStatic',
-    (v) => new Map(v.map((x) => [x.type, x]))
+    (vals, compiled) => {
+      const map = new Map<string, RenderStaticEntry>();
+      for (const x of vals) map.set(x.type, x);
+      if (compiled) {
+        for (const key of compiled.pluginOrder) {
+          const opts = compiled.pluginOptions.get(key);
+          if (opts && isFunction(opts.renderStatic)) {
+            const type = isString(opts.type) ? opts.type : key;
+            map.set(type, {
+              options: opts,
+              render: opts.renderStatic as RenderStaticEntry['render'],
+              type,
+            });
+          }
+        }
+      }
+      return map;
+    }
   );
 /** Decoration provider entry collected by `decorationFacet`. */
 export interface DecorationFacetEntry {
@@ -598,7 +719,7 @@ export interface InjectFacetEntry {
 /** Facet collecting element/leaf prop injection rules. */
 export const injectFacet =
   /*#__PURE__*/
-  defineFacet<InjectFacetEntry>('platejs:inject');
+  defineRunnerFacet<InjectFacetEntry>('platejs:inject', INJECT_RUNNER);
 /** Named UI slot entry collected by `slotFacet`. */
 export interface SlotFacetEntry {
   readonly component: unknown;
@@ -608,8 +729,9 @@ export interface SlotFacetEntry {
 /** Facet collecting named UI slots grouped by slot name. */
 export const slotFacet =
   /*#__PURE__*/
-  defineFacet<SlotFacetEntry, RMap<string, readonly SlotItem[]>>(
+  defineRunnerFacet<SlotFacetEntry, RMap<string, readonly SlotItem[]>>(
     'platejs:slot',
+    applyWrapNodeChildren,
     (vals) => {
       const map = new Map<string, SlotItem[]>();
       for (const { component, name, pluginKey } of vals) {
@@ -636,11 +758,25 @@ export interface ComponentFacetEntry {
 /** Facet mapping node/plugin keys to React components. */
 export const componentFacet =
   /*#__PURE__*/
-  defineFacet<ComponentFacetEntry, RMap<string, unknown>>(
+  defineRunnerFacet<ComponentFacetEntry, RMap<string, unknown>>(
     'platejs:component',
+    RENDER_SPEC_RUNNER,
     (vals, compiled) => {
       const map = new Map<string, unknown>();
-      if (!vals.length) return map;
+      const all: ComponentFacetEntry[] = [...vals];
+      if (compiled) {
+        for (const key of compiled.pluginOrder) {
+          const opts = compiled.pluginOptions.get(key);
+          if (opts?.component != null) {
+            all.push({
+              component: opts.component,
+              pluginKey: key,
+              type: isString(opts.type) ? opts.type : key,
+            });
+          }
+        }
+      }
+      if (!all.length) return map;
       const aliases = new Map<string, string>();
       for (const s of (compiled?.facetValues.get(schemaFacet) ??
         []) as ReadonlyArray<Record<string, any>>) {
@@ -649,7 +785,7 @@ export const componentFacet =
           aliases.set(s.pluginKey, nt);
         }
       }
-      for (const v of vals) {
+      for (const v of all) {
         const t =
           v.type === v.pluginKey
             ? (aliases.get(v.pluginKey) ?? v.type)
@@ -695,9 +831,9 @@ export const pluginStoreFacet =
   /*#__PURE__*/
   defineFacet<PluginStoreSpec, RMap<string, PluginStoreSpec>>(
     'platejs:pluginStore',
-    (vals) => {
+    (vals, compiled) => {
       const map = new Map<string, PluginStoreSpec>();
-      for (const v of vals) {
+      const add = (v: PluginStoreSpec) => {
         const p = map.get(v.key);
         map.set(
           v.key,
@@ -712,7 +848,30 @@ export const pluginStoreFacet =
               }
             : v
         );
+      };
+      if (compiled) {
+        for (const key of compiled.pluginOrder) {
+          const opts = compiled.pluginOptions.get(key);
+          if (
+            opts &&
+            (opts.initialState !== undefined ||
+              opts.initialViewState !== undefined)
+          ) {
+            add({
+              ...(opts.initialState !== undefined && {
+                initialState:
+                  opts.initialState as PluginStoreSpec['initialState'],
+              }),
+              ...(opts.initialViewState !== undefined && {
+                initialViewState:
+                  opts.initialViewState as PluginStoreSpec['initialViewState'],
+              }),
+              key,
+            });
+          }
+        }
       }
+      for (const v of vals) add(v);
       return map;
     }
   );

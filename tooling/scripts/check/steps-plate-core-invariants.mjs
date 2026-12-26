@@ -98,7 +98,7 @@ export const plateCoreInvariantSteps = [
     affected: runsScript(
       'packages/platejs/scripts/field-invariants.ts',
       'packages/platejs/src/features/field/',
-      'packages/platejs/src/subpaths/field/react/'
+      'packages/platejs/src/features/field/react/'
     ),
   },
   {
@@ -146,7 +146,7 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/react/view-interactions.ts',
       'packages/platejs/src/features/dnd/dnd-pointer.ts',
       'packages/platejs/src/subpaths/dnd/react/node-selection.ts',
-      'packages/platejs/src/subpaths/footnote/react/index.ts',
+      'packages/platejs/src/features/footnote/react/index.ts',
       'packages/platejs/src/subpaths/pagination/react/'
     ),
   },

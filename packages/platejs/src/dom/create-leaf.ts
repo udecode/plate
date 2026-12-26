@@ -1,62 +1,70 @@
-import {
-  type CompiledPlugins,
-  type CompiledSchema,
-  type Descendant,
-  domLeafSpecFacet,
-  type DOMLeafSpecHint,
-  type Editor,
-  injectFacet,
-  type NodeKey,
-  type Path,
-  type TextNode,
+import type {
+  CompiledPlugins,
+  CompiledSchema,
+  Descendant,
+  DOMLeafSpecHint,
+  Editor,
+  InjectFacetEntry,
+  NodeKey,
+  Path,
+  PluginDOMConfig,
+  TextNode,
 } from '../core';
-import { isFunction, isObj, isString as isStr } from '../core/plugin-utils';
+import type { collectCustomLeafSpecs } from '../core/dom-spec-combine';
+import { FACET_RUNNER } from '../core/facet';
+import { getFacetByName, getFacetEntryByName } from '../core/plugin-core';
+import { isObj, isString as isStr } from '../core/plugin-utils';
+import type { InjectRunner } from '../core/render-injects';
 import {
-  injectProps,
-  resolveSanitizedAttrs,
-  sanitizeTag,
-  VOID_TAGS,
-} from '../core/render-spec';
-import { isPlainTextLeaf, LEAF_MARK_TAGS } from '../html/html-scan';
+  getRenderSpecRunner,
+  resolveLiteAttrs,
+  sanitizeLiteTag,
+  VOID_TAGS_RE,
+} from '../core/render-spec-lite';
 import { ATTR_NODE, ATTR_NODE_KEY, hasAttr } from './dom-tree';
 import type { DOMSpec } from './types';
 
-export { isPlainTextLeaf, LEAF_MARK_TAGS as nativeMarks };
+const LEAF_MARK_TAGS: ReadonlyArray<readonly [string, string]> = [
+  ['code', 'code'],
+  ['bold', 'strong'],
+  ['italic', 'em'],
+  ['underline', 'u'],
+  ['strikethrough', 's'],
+  ['superscript', 'sup'],
+  ['subscript', 'sub'],
+  ['highlight', 'mark'],
+];
+const SIMPLE_MARK_KEYS =
+  /*#__PURE__*/
+  new Set(LEAF_MARK_TAGS.map(([k]) => k));
+export const isPlainTextLeaf = (
+  leaf: Readonly<Record<string, unknown>>,
+  allowMarks = false
+): boolean => {
+  for (const k in leaf) {
+    if (k === 'text' || !Object.hasOwn(leaf, k)) continue;
+    const v = leaf[k];
+    if (v === undefined || v === false) continue;
+    if (!allowMarks || v !== true || !SIMPLE_MARK_KEYS.has(k)) return false;
+  }
+  return true;
+};
+export { LEAF_MARK_TAGS as nativeMarks };
 
 export const KIT_INJECT_PATH = 1;
 export const KIT_INJECT_SIBLINGS = 2;
 export const KIT_INJECT_UNKEYED_NODE = 16;
 
-const KIT_FLAGS =
-  /*#__PURE__*/
-  new WeakMap<CompiledPlugins, number>();
+const getInjectRunner = (plugins: CompiledPlugins | undefined) => {
+  const tok = getFacetEntryByName(plugins, 'platejs:inject');
+  return (
+    tok as unknown as Record<symbol, InjectRunner | undefined> | undefined
+  )?.[FACET_RUNNER];
+};
 
 export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
-  if (!plugins) return 0;
-  let f = KIT_FLAGS.get(plugins);
-  if (f !== undefined) return f;
-  f = 0;
-  for (const { inject } of plugins.getFacet(injectFacet)) {
-    const cfg = isObj(inject.nodeProps)
-      ? (inject.nodeProps as {
-          readonly dependsOnPath?: boolean;
-          readonly dependsOnSiblings?: boolean;
-          readonly nodeKey?: string;
-        })
-      : undefined;
-    const dp =
-      (inject as { readonly dependsOnPath?: boolean }).dependsOnPath ||
-      cfg?.dependsOnPath;
-    const ds = cfg?.dependsOnSiblings;
-    if (dp) f |= 1;
-    if (ds) f |= 2;
-    if (cfg && !isStr(cfg.nodeKey)) f |= KIT_INJECT_UNKEYED_NODE;
-    if (!inject.isElement && !inject.isBlock) {
-      f |= dp || ds ? 8 : isStr(cfg?.nodeKey) ? 0 : 4;
-    }
-  }
-  KIT_FLAGS.set(plugins, f);
-  return f;
+  const runner = getInjectRunner(plugins);
+  return runner && plugins ? runner.computeKitInjectFlags(plugins) : 0;
 }
 
 export const resolveSchemaFrom = (
@@ -81,28 +89,24 @@ export function canRenderPlainText(
       (
         spec.decorateTextLeaf as { readonly isActive?: () => boolean }
       ).isActive?.() !== false) ||
-    plugins?.getFacet(domLeafSpecFacet).length
+    getFacetByName<ReadonlyArray<NonNullable<PluginDOMConfig['leaf']>>>(
+      plugins,
+      'platejs:domLeafSpec'
+    )?.length
   ) {
     return false;
   }
-  if (!plugins) return true;
-  const f = kitInjectFlags(plugins);
-  if (f & 8) return false;
-  if (!(f & 4)) return true;
-  const s = resolveSchemaFrom(schema, editor);
-  if (!s) return false;
-  const mod = injectProps(
-    {},
-    { text: 'a' },
-    [0, 0],
-    plugins,
-    s,
-    editor,
-    readOnly,
-    () => false
-  ).modified;
-  KIT_FLAGS.set(plugins, (f & ~4) | (mod ? 8 : 0));
-  return !mod;
+  const runner = getInjectRunner(plugins);
+  return (
+    !runner ||
+    !plugins ||
+    runner.canRenderPlainTextInjects(
+      plugins,
+      resolveSchemaFrom(schema, editor),
+      editor,
+      readOnly
+    )
+  );
 }
 
 type Attrs = Record<string, string | undefined>;
@@ -111,10 +115,13 @@ export function applyAttrs(
   el: HTMLElement,
   spec: DOMLeafSpecHint,
   protectedAttrs?: Attrs,
-  set: (k: string, v: string) => void = (k, v) => el.setAttribute(k, v)
+  set: (k: string, v: string) => void = (k, v) => el.setAttribute(k, v),
+  plugins?: CompiledPlugins
 ) {
   if (!spec.attrs && !spec.style && !spec.className && !protectedAttrs) return;
-  const { attrs, className, style } = resolveSanitizedAttrs(
+  const resolve =
+    getRenderSpecRunner(plugins)?.resolveSanitizedAttrs ?? resolveLiteAttrs;
+  const { attrs, className, style } = resolve(
     spec.attrs,
     spec.className,
     spec.style,
@@ -139,15 +146,11 @@ export function createEmptyZeroWidthSpan(doc: Document, emptyBlock: boolean) {
   return zw;
 }
 
-const AUTHORED_RE = /^data-editor-authored-/i;
-const COMMENT_RE = /^data-comment(?:-ids?|-active)?$/i;
-const SEMANTIC_RE = /^data-(comment|authored|suggestion)(?:-|$)/i;
-const hasDef = (...os: Array<Record<string, unknown> | undefined>) => {
-  for (const o of os) {
+const hasDef = (...os: Array<Record<string, unknown> | undefined>) =>
+  os.some((o) => {
     for (const k in o) if (o[k] !== undefined) return true;
-  }
-  return false;
-};
+    return false;
+  });
 
 export function createLeafDomNode(
   doc: Document,
@@ -194,8 +197,17 @@ export function createLeafDomNode(
       : createEmptyZeroWidthSpan(doc, soleChild && !inline);
   }
   const override = domSpec?.leaf;
-  const specs = plugins?.getFacet(domLeafSpecFacet) ?? [];
-  const hasInjects = Boolean(plugins?.getFacet(injectFacet).length);
+  const leafTok = getFacetEntryByName(plugins, 'platejs:domLeafSpec');
+  const specs = leafTok
+    ? (plugins?.getFacet<ReadonlyArray<NonNullable<PluginDOMConfig['leaf']>>>(
+        leafTok
+      ) ?? [])
+    : [];
+  const injectTok = getFacetEntryByName(plugins, 'platejs:inject');
+  const hasInjects = Boolean(
+    injectTok &&
+    plugins?.getFacet<readonly InjectFacetEntry[]>(injectTok).length
+  );
   const custom = Boolean(override || specs.length);
   if (!custom && !hasInjects && isPlainTextLeaf(leaf)) {
     if (isString) setStr(host);
@@ -203,53 +215,75 @@ export function createLeafDomNode(
     return host;
   }
   const semantic: Attrs = {};
-  const authored: Attrs = {};
-  const attrs: Attrs = {};
+  let authored: Attrs = {};
+  let attrs: Attrs = {};
   const style: Record<string, string | number | undefined> = {};
-  const classes: string[] = [];
+  let classes: string[] = [];
   if (isStr(leaf.color)) style.color = leaf.color;
   if (isStr(leaf.backgroundColor)) style.backgroundColor = leaf.backgroundColor;
   const tags: HTMLElement[] = [];
   let textHost: DOMLeafSpecHint | undefined;
   let placement: string | undefined;
-  for (const fn of override
-    ? [override, ...specs.filter((f) => f !== override)]
-    : specs) {
-    const spec = (
-      fn as (...a: unknown[]) => DOMLeafSpecHint & {
-        placement?: string;
-        textHost?: DOMLeafSpecHint;
-        textKey?: string;
+  if (custom) {
+    const collector = (
+      leafTok as unknown as
+        | Record<
+            symbol,
+            { readonly collectCustomLeafSpecs?: typeof collectCustomLeafSpecs }
+          >
+        | undefined
+    )?.[FACET_RUNNER]?.collectCustomLeafSpecs;
+    if (collector) {
+      const res = collector(leaf, path, readOnly, override, specs, ids, style);
+      ({ attrs, authored, classes, placement, textHost } = res);
+      if (res.textKey && !hasAttr(host, ATTR_NODE_KEY)) {
+        host.setAttribute(ATTR_NODE_KEY, res.textKey);
       }
-    )(leaf, leaf, path, readOnly);
-    textHost ??= spec.textHost;
-    if (spec.placement === 'custom-leaf' || spec.placement === 'custom-text') {
-      placement ??= spec.placement;
-    }
-    if (spec.textKey && !hasAttr(host, ATTR_NODE_KEY)) {
-      host.setAttribute(ATTR_NODE_KEY, String(spec.textKey));
-    }
-    const prev = tags.length;
-    for (const t of spec.tags ?? []) {
-      const tag = sanitizeTag(isStr(t) ? t : t.tag, 'span');
-      if (VOID_TAGS.has(tag)) continue;
-      const existing = tags.find((v, i) => i < prev && v.localName === tag);
-      const el = existing ?? mk(tag);
-      if (!isStr(t) && !el.attributes.length) applyAttrs(el, t);
-      if (!existing) tags.push(el);
-    }
-    for (const [k, v] of Object.entries(spec.attrs ?? {})) {
-      if (v !== undefined && !(ids.size && COMMENT_RE.test(k))) {
-        (AUTHORED_RE.test(k) ? authored : attrs)[k] = v;
+      for (const { spec, tag } of res.tags) {
+        const el = mk(tag);
+        if (spec) applyAttrs(el, spec, undefined, undefined, plugins);
+        tags.push(el);
       }
+    } else if (override) {
+      const spec = (
+        override as (...a: unknown[]) => DOMLeafSpecHint & {
+          placement?: string;
+          textHost?: DOMLeafSpecHint;
+          textKey?: string;
+        }
+      )(leaf, leaf, path, readOnly);
+      ({ textHost } = spec);
+      if (
+        spec.placement === 'custom-leaf' ||
+        spec.placement === 'custom-text'
+      ) {
+        ({ placement } = spec);
+      }
+      if (spec.textKey && !hasAttr(host, ATTR_NODE_KEY)) {
+        host.setAttribute(ATTR_NODE_KEY, String(spec.textKey));
+      }
+      const sanTag =
+        getRenderSpecRunner(plugins)?.sanitizeTag ?? sanitizeLiteTag;
+      for (const t of spec.tags ?? []) {
+        const tag = sanTag(isStr(t) ? t : t.tag, 'span');
+        if (!VOID_TAGS_RE.test(tag)) {
+          const el = mk(tag);
+          if (!isStr(t)) applyAttrs(el, t, undefined, undefined, plugins);
+          tags.push(el);
+        }
+      }
+      Object.assign(attrs, spec.attrs);
+      if (spec.className) classes.push(spec.className);
+      Object.assign(style, spec.style);
     }
-    if (spec.className) classes.push(spec.className);
-    Object.assign(style, spec.style);
   }
   let mergedClass = classes.join(' ');
   const resolvedSchema = resolveSchemaFrom(schema, editor);
-  if (hasInjects && plugins && resolvedSchema) {
-    const injected = injectProps(
+  const injectRunner = (
+    injectTok as unknown as Record<symbol, InjectRunner | undefined> | undefined
+  )?.[FACET_RUNNER];
+  if (hasInjects && injectRunner && plugins && resolvedSchema) {
+    const injected = injectRunner.injectLeafProps(
       { attrs, className: mergedClass, style },
       leaf,
       path,
@@ -257,24 +291,11 @@ export function createLeafDomNode(
       resolvedSchema,
       editor,
       readOnly,
-      (key, value) => {
-        if (isFunction(value)) return ((placement ??= 'custom-leaf'), true);
-        let v = String(value);
-        if (AUTHORED_RE.test(key)) return ((authored[key] = v), true);
-        const m = SEMANTIC_RE.exec(key);
-        if (!m) return false;
-        if (ids.size && m[1].toLowerCase() === 'comment') {
-          if (!/^data-comment-ids?$/i.test(key)) return true;
-          v = v
-            .split(/\s+/)
-            .filter((id) => id && !ids.has(id))
-            .join(' ');
-          if (!v) return true;
-        }
-        semantic[key] = v;
-        return true;
-      }
+      ids,
+      authored,
+      semantic
     );
+    placement ??= injected.placement;
     Object.assign(attrs, injected.attrs);
     Object.assign(style, injected.style);
     mergedClass = injected.className ?? mergedClass;
@@ -303,7 +324,13 @@ export function createLeafDomNode(
     Boolean(authored['data-editor-authored-change']) &&
     (custom || !decorated);
   if (!hostAuthored) Object.assign(semantic, authored);
-  applyAttrs(host, textHost ?? {}, hostAuthored ? authored : undefined);
+  applyAttrs(
+    host,
+    textHost ?? {},
+    hostAuthored ? authored : undefined,
+    undefined,
+    plugins
+  );
   const hasProps =
     Boolean(mergedClass) || hasDef(attrs, style, semantic, authored);
   if (
@@ -339,7 +366,9 @@ export function createLeafDomNode(
     applyAttrs(
       leafSpan,
       { attrs, className: mergedClass, style },
-      { ...semantic, 'data-editor-leaf': 'true' }
+      { ...semantic, 'data-editor-leaf': 'true' },
+      undefined,
+      plugins
     );
     leafSpan.append(inner);
     if (decorated && !managed) return textHostEl(leafSpan, nodeKey);

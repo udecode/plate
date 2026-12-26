@@ -54,7 +54,7 @@
       "platejs/approvals": ["../../packages/platejs/src/approvals/index.ts"],
       "platejs/authored": ["../../packages/platejs/src/authored/index.ts"],
       "platejs/authored/collab": [
-        "../../packages/platejs/src/subpaths/authored/collab/index.ts"
+        "../../packages/platejs/src/authored/collab/index.ts"
       ],
       "platejs/authored/react": [
         "../../packages/platejs/src/subpaths/authored/react/index.ts"
@@ -76,7 +76,7 @@
         "../../packages/platejs/src/features/comments/index.ts"
       ],
       "platejs/comments/react": [
-        "../../packages/platejs/src/subpaths/comments/react/index.ts"
+        "../../packages/platejs/src/features/comments/react/index.ts"
       ],
       "platejs/compiler": ["../../packages/platejs/src/compiler/index.ts"],
       "platejs/core": ["../../packages/platejs/src/core/index.ts"],
@@ -87,7 +87,7 @@
         "../../packages/platejs/src/features/database/automations/index.ts"
       ],
       "platejs/database/react": [
-        "../../packages/platejs/src/subpaths/database/react/index.ts"
+        "../../packages/platejs/src/features/database/react/index.ts"
       ],
       "platejs/database/records": [
         "../../packages/platejs/src/features/database/records/index.ts"
@@ -115,14 +115,14 @@
       "platejs/explainer": ["../../packages/platejs/src/explainer/index.ts"],
       "platejs/field": ["../../packages/platejs/src/features/field/index.ts"],
       "platejs/field/react": [
-        "../../packages/platejs/src/subpaths/field/react/index.ts"
+        "../../packages/platejs/src/features/field/react/index.ts"
       ],
       "platejs/find": ["../../packages/platejs/src/features/find/index.ts"],
       "platejs/footnote": [
         "../../packages/platejs/src/features/footnote/index.ts"
       ],
       "platejs/footnote/react": [
-        "../../packages/platejs/src/subpaths/footnote/react/index.ts"
+        "../../packages/platejs/src/features/footnote/react/index.ts"
       ],
       "platejs/format-blocks": [
         "../../packages/platejs/src/format-blocks/index.ts"
@@ -141,16 +141,14 @@
       "platejs/lint": ["../../packages/platejs/src/features/lint/index.ts"],
       "platejs/lock": ["../../packages/platejs/src/features/lock/index.ts"],
       "platejs/lock/react": [
-        "../../packages/platejs/src/subpaths/lock/react/index.ts"
+        "../../packages/platejs/src/features/lock/react/index.ts"
       ],
-      "platejs/markdown": [
-        "../../packages/platejs/src/subpaths/markdown/index.ts"
-      ],
+      "platejs/markdown": ["../../packages/platejs/src/markdown/index.ts"],
       "platejs/markdown/live": [
         "../../packages/platejs/src/markdown/live/index.ts"
       ],
       "platejs/markdown/react": [
-        "../../packages/platejs/src/subpaths/markdown/react/index.ts"
+        "../../packages/platejs/src/markdown/react/index.ts"
       ],
       "platejs/math": ["../../packages/platejs/src/features/math/index.ts"],
       "platejs/mcp-apps": ["../../packages/platejs/src/mcp-apps/index.ts"],
@@ -166,7 +164,7 @@
         "../../packages/platejs/src/features/non-printing/index.ts"
       ],
       "platejs/non-printing/react": [
-        "../../packages/platejs/src/subpaths/non-printing/react/index.ts"
+        "../../packages/platejs/src/features/non-printing/react/index.ts"
       ],
       "platejs/pagination": [
         "../../packages/platejs/src/subpaths/pagination/index.ts"
@@ -185,6 +183,7 @@
       "platejs/smart-chip": ["../../packages/platejs/src/smart-chip/index.ts"],
       "platejs/static": ["../../packages/platejs/src/static/index.ts"],
       "platejs/sync": ["../../packages/platejs/src/sync/index.ts"],
+      "platejs/sync/local": ["../../packages/platejs/src/sync/local/index.ts"],
       "platejs/sync/react": [
         "../../packages/platejs/src/subpaths/sync/react/index.ts"
       ],
@@ -202,7 +201,7 @@
       "platejs/test": ["../../packages/platejs/src/test/index.ts"],
       "platejs/toc": ["../../packages/platejs/src/features/toc/index.ts"],
       "platejs/toc/react": [
-        "../../packages/platejs/src/subpaths/toc/react/index.ts"
+        "../../packages/platejs/src/features/toc/react/index.ts"
       ],
       "platejs/upload": ["../../packages/platejs/src/features/upload/index.ts"],
       "platejs/virtualized": [

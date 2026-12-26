@@ -1,13 +1,14 @@
 import {
+  blockNodeSchema,
   type Descendant,
   type Editor,
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
-  keymap,
-  nodeSchema,
+  keymapFacet,
   type Path,
   pathCompare,
+  provide,
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
@@ -138,14 +139,21 @@ export interface ParagraphPluginOptions {
 export const ParagraphPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin<ParagraphPluginOptions>({
-    build: () => [
-      nodeSchema({ type: 'paragraph' }, 'paragraph'),
-      keymap('paragraph', {
-        toggle: {
-          handler: ({ editor }) => paragraphToggle(editor),
-          keys: ['Mod+Alt+digit0', 'Mod+Shift+digit0'],
-        },
-      }),
-    ],
+    build: () => {
+      const toggle = ({ editor }: { readonly editor: Editor }) =>
+        paragraphToggle(editor);
+      return [
+        blockNodeSchema({ type: 'paragraph' }, 'paragraph'),
+        provide(keymapFacet, {
+          pluginKey: 'paragraph',
+          shortcuts: {
+            toggle: {
+              handler: toggle,
+              keys: ['Mod+Alt+digit0', 'Mod+Shift+digit0'],
+            },
+          },
+        }),
+      ];
+    },
     key: 'paragraph',
   });

@@ -27,7 +27,13 @@ import {
   isZeroWidth,
   resolveTextHostPoint,
 } from './dom-tree';
-import { codePointStep, comparePoints } from './input-helpers';
+import {
+  codePointStep,
+  comparePoints,
+  findLastLeafPoint,
+  firstLeafPoint,
+  lineBounds,
+} from './input-helpers';
 import {
   domTextLength,
   type InlineDecoOps,
@@ -36,6 +42,7 @@ import {
 } from './input/points';
 import { wordDeleteOffset } from './motion';
 import { descendDomPath, getContentContainer } from './reconciler';
+import { collapsedRangeRect, getCaretViewportRect } from './selection-writes';
 import type { EditorDomElement } from './types';
 
 export const docsWithInlinePortals = new WeakSet<Document>();
@@ -544,6 +551,54 @@ const inlineDecoOpsImpl: InlineDecoOps = {
     if (!nonAtomic) return null;
     const step = codePointStep(data.text, p.offset, forward);
     return { offset: p.offset + (forward ? step : -step), path: p.path };
+  },
+  vertEntry(el, p, forward, blk, get, getBlockEl, toDOM, hitPoint) {
+    const curIdx = p.path[0];
+    const nextIdx = curIdx + (forward ? 1 : -1);
+    const curBlock = blk(curIdx);
+    const nextBlock = blk(nextIdx);
+    const nextEl = nextBlock ? getBlockEl(nextIdx) : null;
+    if (
+      !isElementNode(curBlock) ||
+      !isElementNode(nextBlock) ||
+      (!nextEl?.matches('pre,code') &&
+        !nextEl?.querySelector('[data-editor-decoration="true"],pre,code'))
+    ) {
+      return null;
+    }
+    const edge = (node: typeof curBlock, idx: number, end: boolean): Point =>
+      end
+        ? findLastLeafPoint(node, [idx])
+        : firstLeafPoint(node.children, [idx]);
+    const { path } = edge(nextBlock, nextIdx, !forward);
+    const leaf = get(path);
+    if (!isTextNode(leaf) || !leaf.text.includes('\n')) return null;
+    const doc = el.ownerDocument;
+    const rect = (pt: Point) => {
+      const dp = toDOM(pt);
+      return dp && collapsedRangeRect(doc, dp[0], dp[1]);
+    };
+    const caret = getCaretViewportRect(el) ?? rect(p);
+    const ce = rect(edge(curBlock, curIdx, forward));
+    if (
+      !caret ||
+      (ce && (forward ? caret.bottom < ce.top - 2 : caret.top > ce.bottom + 2))
+    ) {
+      return null;
+    }
+    const [start, end] = lineBounds(leaf.text, forward ? 0 : leaf.text.length);
+    const sr = rect({ offset: start, path });
+    if (!sr || caret.left <= sr.left + 1) return { offset: start, path };
+    const er = end > start ? rect({ offset: end, path }) : sr;
+    if (er && caret.left >= er.right - 1) return { offset: end, path };
+    const hit = hitPoint(caret.left, (sr.top + sr.bottom) / 2);
+    return {
+      offset:
+        hit && pathEquals(hit.path, path)
+          ? Math.max(start, Math.min(end, hit.offset))
+          : start,
+      path,
+    };
   },
 };
 

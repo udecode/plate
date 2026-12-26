@@ -37,6 +37,9 @@ import {
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
+import { withReadProjection } from '../../core/read-projection';
+import { createView } from '../../core/scope';
+import { SCOPE_VIEW_FACTORY } from '../../core/view-local-ports';
 import {
   buildFoldingRegions,
   createHeadingFoldProvider,
@@ -601,7 +604,7 @@ function createSectionLens({
     ...doc,
     children: project(doc.children),
   });
-  const capability: CapabilitySlot<Record<string, never>> = {
+  const capability: CapabilitySlot<Record<string, never>> = withReadProjection({
     id: Symbol(name),
     priority: 25,
     hookMask: HOOK_PROJECT_READ,
@@ -609,8 +612,8 @@ function createSectionLens({
       state: {},
       projectRead: (view) => ({ ...view, children: project(view.children) }),
     }),
-  };
-  return {
+  });
+  const lens: NonNullable<HoistState['lens']> = {
     capability,
     project,
     projectValue,
@@ -623,6 +626,8 @@ function createSectionLens({
       key: name,
     }),
   };
+  Object.defineProperty(lens, SCOPE_VIEW_FACTORY, { value: createView });
+  return lens;
 }
 
 function createStatefulHoistController(editor: Editor): HoistController {

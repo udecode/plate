@@ -23,7 +23,7 @@ import {
   LOCAL_SYNC_INTERNAL_PORT,
   type LocalSyncApi,
   type LocalSyncStatus,
-} from 'platejs/sync';
+} from 'platejs/sync/local';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';

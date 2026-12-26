@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/comments/react/**/*"],
+  "include": ["../src/features/comments/react/**/*"],
   "references": [
     {
       "path": "./comments.json"

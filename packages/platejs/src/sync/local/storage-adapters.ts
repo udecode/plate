@@ -1,4 +1,4 @@
-import type { StorageAdapter, StorageChunk, StorageKey } from './e2ee';
+import type { StorageAdapter, StorageChunk, StorageKey } from '../e2ee/e2ee';
 
 const keyStr = (k: StorageKey): string => JSON.stringify([...k]);
 const isPrefix = (p: StorageKey, full: StorageKey): boolean =>

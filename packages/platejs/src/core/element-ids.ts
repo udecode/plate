@@ -1,6 +1,10 @@
 import type { Editor } from './editor-types';
 import { failErr, getOrInit } from './plugin-utils';
 import { countWork } from './ports';
+import {
+  decisionRepairs as baseDecisionRepairs,
+  recoverRemoteReplay,
+} from './remote-recovery';
 import { type CompiledSchema, findElement } from './schema';
 import { getNodeAtDoc } from './steps';
 import {
@@ -11,36 +15,42 @@ import {
   type Step,
 } from './types';
 
-function visitIds(nodes: readonly Descendant[], visit: (id: string) => void) {
-  for (const n of nodes) {
-    if (!isElementNode(n)) continue;
-    if (n.id !== undefined) visit(n.id);
-    visitIds(n.children, visit);
-  }
-}
-function collectIds(doc: DocumentValue) {
-  const ids = new Set<string>();
-  const add = (id: string) => ids.add(id);
-  visitIds(doc.children, add);
-  for (const list of Object.values(doc.roots ?? {})) visitIds(list, add);
-  return ids;
-}
-function assignIds(
+export { recoverRemoteReplay };
+
+function walkEl(
   nodes: readonly Descendant[],
-  claim: (id?: string) => string
+  fn: (n: ElementNode) => ElementNode | void
 ): readonly Descendant[] {
   let out: Descendant[] | undefined;
   for (let i = 0; i < nodes.length; i += 1) {
     const n = nodes[i];
     if (!isElementNode(n)) continue;
-    const id = claim(n.id);
-    const children = assignIds(n.children, claim);
-    if (id !== n.id || children !== n.children) {
-      (out ??= nodes.slice())[i] = { ...n, children, id };
-    }
+    const upd = fn(n) ?? n;
+    const ch = walkEl(upd.children, fn);
+    const next = ch === upd.children ? upd : { ...upd, children: ch };
+    if (next !== n) (out ??= nodes.slice())[i] = next;
   }
   return out ?? nodes;
 }
+const visitIds = (nodes: readonly Descendant[], visit: (id: string) => void) =>
+  walkEl(nodes, (n) => {
+    if (n.id !== undefined) visit(n.id);
+  });
+const collectIds = (doc: DocumentValue) => {
+  const ids = new Set<string>();
+  const add = (id: string) => ids.add(id);
+  visitIds(doc.children, add);
+  for (const list of Object.values(doc.roots ?? {})) visitIds(list, add);
+  return ids;
+};
+const assignIds = (
+  nodes: readonly Descendant[],
+  claim: (id?: string) => string
+) =>
+  walkEl(nodes, (n) => {
+    const id = claim(n.id);
+    return id === n.id ? n : { ...n, id };
+  });
 function fillElementIds(doc: DocumentValue): DocumentValue {
   const reserved = collectIds(doc);
   const seen = reserved.size ? new Set<string>() : undefined;
@@ -179,46 +189,10 @@ function createElementIdIndex(initial: DocumentValue) {
 export type ElementIdDraft = ReturnType<
   ReturnType<typeof createElementIdIndex>
 >;
-export function decisionRepairs(
+export const decisionRepairs = (
   doc: DocumentValue,
   steps: readonly Step[],
   schema: CompiledSchema,
   draft?: ElementIdDraft
-) {
-  const repairs: Step[] = [];
-  if (
-    !steps.some(
-      (s) => s.kind === 'recordOp' && s.collection === 'authored-verdicts'
-    )
-  ) {
-    return repairs;
-  }
-  let ids = draft;
-  const seen = new Set<ElementNode>();
-  for (const s of steps) {
-    if (s.kind !== 'spliceChildren' || !s.path.length || !s.removed.length) {
-      continue;
-    }
-    const p = getNodeAtDoc(doc, s.path, s.root);
-    if (!isElementNode(p) || seen.has(p)) continue;
-    seen.add(p);
-    const min = schema.element(p.type)?.contentMin ?? 0;
-    if (p.children.length >= min) continue;
-    ids ??= createElementIdIndex(doc)(true);
-    const insert = Array.from({ length: min - p.children.length }, () =>
-      schema.createDefaultChild(p.type)
-    );
-    repairs.push(
-      ids.prepare(doc, {
-        index: p.children.length,
-        insert,
-        kind: 'spliceChildren',
-        path: s.path,
-        removed: [],
-        ...(s.root && { root: s.root }),
-      })
-    );
-  }
-  return repairs;
-}
+) => baseDecisionRepairs(doc, steps, schema, draft, createElementIdIndex);
 export const elementIdServices = { createElementIdIndex, fillElementIds };

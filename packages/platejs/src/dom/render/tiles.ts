@@ -1,51 +1,37 @@
-import {
-  type BlockProps,
-  type BlockTileSpecEntry,
-  type CompiledPlugins,
-  type CompiledSchema,
-  contributionFacet,
-  domElementSpecFacet,
-  type DOMElementSpecHint,
-  editOnlyFacet,
-  type ElementNode,
-  type Path,
-  slotFacet,
-  type TileSpec,
+import type {
+  CompiledPlugins,
+  CompiledSchema,
+  DOMElementSpecHint,
+  ElementNode,
+  Path,
+  PluginDOMConfig,
 } from '../../core';
 import { editOnly } from '../../core/edit-only';
+import { FACET_RUNNER } from '../../core/facet';
 import { injectedAnchors } from '../../core/injected-anchor';
-import { isString } from '../../core/plugin-utils';
+import { getFacetByName, getFacetEntryByName } from '../../core/plugin-core';
+import type { InjectRunner } from '../../core/render-injects';
 import {
-  applyInjectsToSpec,
-  defaultElementSpec,
-  INLINE_CONTENT_TAGS,
+  defaultLiteElementSpec,
+  getRenderSpecRunner,
+  INLINE_TAGS_RE,
   isExtraEditorAttr,
   isProtectedEditorAttr,
-  sanitizeTag,
-  VALID_ALIGNS,
-  VOID_TAGS,
-} from '../../core/render-spec';
+  sanitizeLiteTag,
+  VOID_TAGS_RE,
+} from '../../core/render-spec-lite';
 import { getTextBlockDirection } from '../../core/text-direction';
-import type { CompiledTileTable, Tile } from '../contracts';
-import {
-  applyAttrs,
-  KIT_INJECT_PATH,
-  KIT_INJECT_SIBLINGS,
-  KIT_INJECT_UNKEYED_NODE,
-  kitInjectFlags,
-} from '../create-leaf';
+import { applyAttrs } from '../create-leaf';
 import {
   ATTR_NODE,
   ATTR_NODE_KEY,
-  ATTR_TYPE,
   ATTR_WIDGET_PORTAL,
   getAttr,
   hasAttr,
   isEditorElementHost,
   isTextHost,
-  preserveRuntimeStyles,
+  RUNTIME_STYLE_HOOK,
   syncAttr,
-  syncRuntimeStyle,
   withClass,
 } from '../dom-tree';
 import type { DOMSpec, WidgetHoleHooks } from '../types';
@@ -59,7 +45,6 @@ export const TileFlag = {
 } as const;
 
 export const PLAIN_TAG_RE = /^(?:blockquote|div|h[1-6]|li|ol|p|pre|ul)$/;
-const PLAIN_TYPE_RE = /^(?:blockquote|h[1-6]|heading|p|paragraph)$/;
 
 const extraAttrs =
   /*#__PURE__*/
@@ -79,30 +64,57 @@ export function resolveTile(
   const { type } = node;
   const inline = schema?.isInline(type);
   const fallback = inline || insideInline ? 'span' : 'div';
+  const eoMap = getFacetByName<
+    ReadonlyMap<string, boolean | Readonly<Record<string, unknown>>>
+  >(plugins, 'platejs:editOnly');
+  const elSpecs = getFacetByName<
+    ReadonlyMap<string, NonNullable<PluginDOMConfig['element']>>
+  >(plugins, 'platejs:domElementSpec');
+  const rsRunner = getRenderSpecRunner(plugins);
   const base =
     domSpec?.element?.(node, path) ??
-    (readOnly && editOnly(plugins?.getFacet(editOnlyFacet), type, 'render')
+    (readOnly && editOnly(eoMap, type, 'render')
       ? undefined
-      : plugins?.getFacet(domElementSpecFacet).get(type)?.(node, path)) ??
-    defaultElementSpec(node, {
+      : elSpecs?.get(type)?.(node, path)) ??
+    (rsRunner?.defaultElementSpec ?? defaultLiteElementSpec)(node, {
       includeEditorAttrs: true,
       insideInline,
       schema,
     });
-  let spec = applyInjectsToSpec(
-    base,
-    node,
-    path,
-    plugins,
-    schema,
-    editor,
-    readOnly
-  );
+  const injTok = getFacetEntryByName(plugins, 'platejs:inject');
+  const injRunner = (
+    injTok as unknown as Record<symbol, InjectRunner | undefined> | undefined
+  )?.[FACET_RUNNER];
+  let spec = injRunner
+    ? injRunner.applyInjectsToSpec(
+        base,
+        node,
+        path,
+        plugins,
+        schema,
+        editor,
+        readOnly
+      )
+    : base;
+  if (!injRunner && editor !== undefined) {
+    const slotTok = getFacetEntryByName(plugins, 'platejs:slot');
+    const wrapRunner = (
+      slotTok as unknown as
+        | Record<
+            symbol,
+            typeof import('../../core/dom-spec-combine').applyWrapNodeChildren
+          >
+        | undefined
+    )?.[FACET_RUNNER];
+    if (wrapRunner) {
+      spec = wrapRunner(spec, node, path, plugins, editor, readOnly);
+    }
+  }
   if (type === 'paragraph' || type === 'p') {
     const className = withClass('editor-paragraph', spec.className);
     if (className !== spec.className) spec = { ...spec, className };
   }
-  const tag = sanitizeTag(spec.tag, fallback);
+  const tag = (rsRunner?.sanitizeTag ?? sanitizeLiteTag)(spec.tag, fallback);
   const widget =
     spec.widget ||
     (widgets?.widgetTypes?.()?.has(type) ??
@@ -110,12 +122,14 @@ export function resolveTile(
   const component = widget && (widgets?.hasWidgetComponent?.(node) ?? true);
   const tablePart = /^t(?:body|d|foot|h|head|r)$/.test(tag);
   return [
-    (inline || INLINE_CONTENT_TAGS.has(tag) ? 1 : 0) |
+    (inline || INLINE_TAGS_RE.test(tag) ? 1 : 0) |
       (insideInline || /^(?:p|h[1-6])$/.test(tag) ? 2 : 0) |
       (widget ? 4 : 0) |
       (component ? 8 : 0) |
       (spec.void || schema?.isVoid(type) ? 16 : 0),
-    widget && !tablePart && (component || VOID_TAGS.has(tag)) ? fallback : tag,
+    widget && !tablePart && (component || VOID_TAGS_RE.test(tag))
+      ? fallback
+      : tag,
     spec,
     tablePart,
   ] as const;
@@ -183,10 +197,25 @@ export function patchAttrs(
     applyAttrs(el, spec, undefined, put);
     nextExtra = syncExtraAttrs(el, spec.attrs, put);
     writeExtra(put);
-    if (syncRuntimeStyle(el, virtual, pendingStyle)) written.add('style');
+    if (RUNTIME_STYLE_HOOK.sync) {
+      if (RUNTIME_STYLE_HOOK.sync(el, virtual, pendingStyle)) {
+        written.add('style');
+      }
+    } else if (virtual) {
+      written.add('style');
+    } else if (pendingStyle !== undefined) {
+      syncAttr(el, 'style', pendingStyle);
+    }
   } else {
     const nEl = next as HTMLElement;
-    preserveRuntimeStyles(el, nEl, virtual);
+    if (RUNTIME_STYLE_HOOK.preserve) {
+      RUNTIME_STYLE_HOOK.preserve(el, nEl, virtual);
+    } else if (virtual) {
+      for (const p of ['position', 'top', 'inset-inline', 'transform']) {
+        const v = el.style.getPropertyValue(p);
+        if (v) nEl.style.setProperty(p, v);
+      }
+    }
     nextExtra = extraAttrs.get(nEl);
     nextIsText = isTextHost(nEl);
     keepCompact = isTextHost(el) && !nEl.attributes.length;
@@ -229,11 +258,6 @@ export function patchAttrs(
   }
 }
 
-const tileCacheKey = (props: BlockProps): string =>
-  props.type === 'heading'
-    ? `heading:${typeof props.level === 'number' || typeof props.level === 'string' ? props.level : 1}`
-    : props.type;
-
 export function isPlainBlockProps(
   node: ElementNode,
   allowed?: readonly string[]
@@ -251,112 +275,4 @@ export function isPlainBlockProps(
     }
   }
   return true;
-}
-
-interface CompiledTileTableExtended extends CompiledTileTable {
-  readonly resolvePlain: (node: ElementNode) => Tile | null;
-}
-
-export function createCompiledTileTable(
-  doc: Document,
-  domSpec?: DOMSpec,
-  plugins?: CompiledPlugins,
-  schema?: CompiledSchema,
-  widgetHooks?: WidgetHoleHooks,
-  readOnly = false,
-  editor?: unknown
-): CompiledTileTableExtended {
-  const cache = new Map<string, Tile>();
-  const blocked =
-    Boolean(domSpec?.element) ||
-    Boolean(
-      kitInjectFlags(plugins) &
-      (KIT_INJECT_PATH | KIT_INJECT_SIBLINGS | KIT_INJECT_UNKEYED_NODE)
-    ) ||
-    Boolean(plugins?.getFacet(slotFacet).get('wrapNodeChildren')?.length);
-  const resolve = (props: BlockProps): Tile => {
-    const k = tileCacheKey(props);
-    const hit = cache.get(k);
-    if (hit) return hit;
-    const { type } = props;
-    const entry = plugins
-      ?.getFacet(contributionFacet)
-      .find(
-        (e) =>
-          e.id === 'view.block-spec' &&
-          (e.value as BlockTileSpecEntry | undefined)?.type === type
-      )?.value as BlockTileSpecEntry | undefined;
-    const [rFlags, rHostTag, rSpec] = resolveTile(
-      { children: [{ text: 'a' }], ...props },
-      [0],
-      domSpec,
-      plugins,
-      schema,
-      widgetHooks,
-      false,
-      readOnly,
-      editor
-    );
-    const spec: TileSpec = entry ? entry.block(props) : rSpec;
-    const tag = entry ? sanitizeTag(spec.tag, rHostTag) : rHostTag;
-    const plainTextEligible =
-      !blocked &&
-      !(rFlags & 21) &&
-      !spec.wrappers?.length &&
-      PLAIN_TAG_RE.test(tag) &&
-      spec.plainTextEligible !== false &&
-      (Boolean(entry) ||
-        !plugins?.getFacet(domElementSpecFacet).has(type) ||
-        PLAIN_TYPE_RE.test(type));
-    const proto = doc.createElement(tag);
-    applyAttrs(
-      proto,
-      entry ? { className: spec.className, style: spec.style } : rSpec
-    );
-    if (entry && spec.attrs) {
-      for (const [ak, v] of Object.entries(spec.attrs)) {
-        if (v !== undefined && v !== false) {
-          proto.setAttribute(ak, v === true ? '' : String(v));
-        }
-      }
-    }
-    proto.setAttribute(ATTR_NODE, 'element');
-    proto.setAttribute(ATTR_TYPE, type);
-    const tile: Tile = {
-      clone: (d) =>
-        (proto.ownerDocument === d
-          ? proto.cloneNode(false)
-          : d.importNode(proto, false)) as HTMLElement,
-      patch: (el, prev, next) =>
-        plainTextEligible &&
-        prev.type === next.type &&
-        (next.type !== 'heading' || prev.level === next.level) &&
-        (prev.align === next.align ||
-          (syncAttr(
-            el,
-            'data-align',
-            isString(next.align) && VALID_ALIGNS.has(next.align)
-              ? next.align
-              : null
-          ),
-          true)),
-      plainTextEligible,
-      proto,
-      spec,
-      tag,
-    };
-    cache.set(k, tile);
-    return tile;
-  };
-  return {
-    get: (type) => cache.get(type),
-    resolve,
-    resolvePlain(node) {
-      const tile = resolve(node);
-      return tile.plainTextEligible &&
-        isPlainBlockProps(node, tile.spec.dependsOn)
-        ? tile
-        : null;
-    },
-  };
 }

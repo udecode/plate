@@ -9,10 +9,10 @@ import {
   withActiveViewActor,
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
+import { walkNodeEntries } from './node-query';
 import { getOrInit, isFunction } from './plugin-utils';
 import { childrenGet, valueGet } from './queries/roots';
 import { selectionGet } from './queries/selection';
-import { type KeySession, nodeKeyOf, walkList } from './scope-selection';
 import { trySelectionRoot } from './selection-root';
 import type { InternalSession } from './session';
 import {
@@ -32,6 +32,20 @@ import {
   type Selection,
   type TextNode,
 } from './types';
+
+type KeySession = Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>;
+const nodeKeyOf = (s: KeySession | undefined, n: object) =>
+  s?.hasNodeKey(n) ? s.getNodeKey(n) : undefined;
+const walkList = (
+  list: readonly Descendant[],
+  match?: (n: Descendant, p: Path) => boolean
+) =>
+  walkNodeEntries(
+    (p) => getNodeAt(list, p),
+    list.length,
+    (i) => list[i],
+    { match }
+  );
 
 type KeyedPt = { key: NodeKey; offset: number };
 type KeyedSel =

@@ -15,43 +15,33 @@ import {
   valueGet,
 } from '../../core';
 import { validateSharedStateRecords } from '../../core/persistence';
+import { createPortToken } from '../../core/ports';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
-import { LOCAL_SYNC_INTERNAL_PORT } from '../api';
+import type {
+  BlindRelayTransport,
+  DeviceIdentity,
+  E2eeMemberInput,
+  EncryptedEnvelope,
+  KeyEpochId,
+  KeyEpochRecord,
+  LaggingWriterSummary,
+  StorageAdapter,
+  StorageChunk,
+  StorageKey,
+  UnreadableEnvelope,
+  VerifiedKeyEpochGraph,
+  VerifyKeyEpochGraphResult,
+  VersionVector,
+} from '../e2ee/e2ee';
+import type { E2eeMemberRole } from '../e2ee/ratchet-geometry';
+import {
+  cmpStr,
+  createAsyncQueue,
+  resolveE2eeRuntimeOps,
+  UTF8_DECODER,
+  UTF8_ENCODER,
+} from '../e2ee/utf8';
 import { buildDocumentDiffSteps } from '../ot';
-import {
-  BlindRelayCore,
-  createMemoryRelayStore,
-  createStorageAdapterRelayStore,
-  mapRelayErrorToFailure,
-} from './blind-relay-core';
-import { cmpStr, createAsyncQueue, UTF8_DECODER, UTF8_ENCODER } from './crypto';
-import {
-  type BlindRelay,
-  type BlindRelayEpochResult,
-  type BlindRelayEvent,
-  type BlindRelayOptions,
-  type BlindRelayPublishResult,
-  type BlindRelayTransport,
-  decryptEnvelope,
-  type DeviceIdentity,
-  type E2eeMemberInput,
-  type EncryptedEnvelope,
-  encryptEnvelope,
-  type KeyEpochId,
-  type KeyEpochRecord,
-  type LaggingWriterSummary,
-  rotateKeyEpoch,
-  type StorageAdapter,
-  type StorageChunk,
-  type StorageKey,
-  type UnreadableEnvelope,
-  unwrapEpochKey,
-  type VerifiedKeyEpochGraph,
-  verifyKeyEpochGraph,
-  type VerifyKeyEpochGraphResult,
-  type VersionVector,
-} from './e2ee';
-import { compareEpochsByDepth, type E2eeMemberRole } from './ratchet-geometry';
 import { memoryStorageAdapter } from './storage-adapters';
 
 /** A stored oplog chunk could not be decoded or admitted. */
@@ -291,83 +281,6 @@ export interface LocalSyncApi {
   readonly unreadable: () => readonly UnreadableEnvelope[];
   readonly versionVector: () => VersionVector;
   readonly whenReady: () => Promise<void>;
-}
-
-/** Creates an in-process blind relay storing and validating encrypted epochs and envelopes. */
-export function createBlindRelay(options: BlindRelayOptions = {}): BlindRelay {
-  const core = new BlindRelayCore({
-    ...options,
-    store: options.storage
-      ? createStorageAdapterRelayStore(options.storage)
-      : createMemoryRelayStore(),
-  });
-  const listeners = new Map<string, Set<(ev: BlindRelayEvent) => void>>();
-  const sk = (s: string, d: string) =>
-    `${JSON.stringify(s)}:${JSON.stringify(d)}`;
-  const emit = (k: string, ev: BlindRelayEvent) => {
-    for (const l of listeners.get(k) ?? []) l(ev);
-  };
-
-  return {
-    listEnvelopes: (s, d, o) => core.listEnvelopes(sk(s, d), o),
-    listEpochs: (s, d) => core.getEpochs(sk(s, d)),
-    publishEnvelope: async (env) => {
-      const k = sk(env?.spaceId ?? '', env?.docId ?? '');
-      try {
-        const r = await core.appendEnvelopeWithAudit(k, env);
-        const id = `env-${r.seq}`;
-        emit(k, { envelope: r.envelope, id, type: 'envelope' });
-        return { audit: r.audit, envelopeId: id, ok: true };
-      } catch (error) {
-        return mapRelayErrorToFailure<
-          Extract<BlindRelayPublishResult, { readonly ok: false }>['reason']
-        >(error);
-      }
-    },
-    publishEpoch: async (rec) => {
-      const k = sk(rec?.spaceId ?? '', rec?.docId ?? '');
-      try {
-        const r = await core.appendEpochWithResult(k, rec);
-        if (r.inserted) emit(k, { record: r.epoch, type: 'epoch' });
-        return {
-          hasConcurrentHeads: r.hasConcurrentHeads,
-          headEpochIds: r.headEpochIds,
-          ok: true,
-        };
-      } catch (error) {
-        return mapRelayErrorToFailure<
-          Extract<BlindRelayEpochResult, { readonly ok: false }>['reason']
-        >(error);
-      }
-    },
-    subscribe: (s, d, l) => {
-      const k = sk(s, d);
-      let set = listeners.get(k);
-      if (!set) {
-        set = new Set();
-        listeners.set(k, set);
-      }
-      set.add(l);
-      return () => {
-        set?.delete(l);
-        if (!set?.size) listeners.delete(k);
-      };
-    },
-  };
-}
-
-/** Creates a scoped in-memory `BlindRelayTransport` backed by a `BlindRelay`. */
-export function loopbackBlindRelayTransport(
-  relay: BlindRelay,
-  { docId, spaceId }: Readonly<{ docId: string; spaceId: string }>
-): BlindRelayTransport {
-  return {
-    listEnvelopes: (o) => relay.listEnvelopes(spaceId, docId, o),
-    listEpochs: () => relay.listEpochs(spaceId, docId),
-    publishEnvelope: (e) => relay.publishEnvelope(e),
-    publishEpoch: (r) => relay.publishEpoch(r),
-    subscribe: (l) => relay.subscribe(spaceId, docId, l),
-  };
 }
 
 type OplogState = Readonly<{
@@ -685,7 +598,7 @@ function createInternalLocalOplog(
     cands: readonly KeyEpochRecord[]
   ): Promise<VerifyKeyEpochGraphResult> =>
     e2eeScope
-      ? verifyKeyEpochGraph(cands, e2eeScope)
+      ? resolveE2eeRuntimeOps(e2ee, cands).verifyKeyEpochGraph(cands, e2eeScope)
       : Promise.resolve({ message: 'No E2EE', ok: false, reason: 'invalid' });
 
   const liveState = (): OplogState => ({
@@ -736,7 +649,8 @@ function createInternalLocalOplog(
     const v = await verifyEpochs(epochs);
     if (!v.ok) throw new Error(v.message);
     if (!v.safeWriteHead) throw new Error('Concurrent heads');
-    const u = await unwrapEpochKey(v.safeWriteHead, e2ee.identity, {
+    const e2eeOps = resolveE2eeRuntimeOps(e2ee, epochs);
+    const u = await e2eeOps.unwrapEpochKey(v.safeWriteHead, e2ee.identity, {
       expectedDocId: docId,
       expectedSpaceId: e2eeScope.spaceId,
       trustedGenesisEpochId: e2eeScope.trustedGenesisEpochId,
@@ -745,7 +659,7 @@ function createInternalLocalOplog(
     if (!u.ok || u.role === 'read') throw new Error('Cannot encrypt frame');
     return UTF8_ENCODER.encode(
       JSON.stringify(
-        await encryptEnvelope({
+        await e2eeOps.encryptEnvelope({
           docId,
           epochKey: u.epochKey,
           epochRecord: v.safeWriteHead,
@@ -788,7 +702,7 @@ function createInternalLocalOplog(
     if (e2ee && e2eeScope) {
       if (!isEnvLike(raw)) return [false, 'Unencrypted payload under E2EE'];
       const v = await verifyEpochs(epochs);
-      const dec = await decryptEnvelope({
+      const dec = await resolveE2eeRuntimeOps(e2ee, epochs).decryptEnvelope({
         allowRevokedWithCutoff: true,
         envelope: raw,
         epochs,
@@ -1345,7 +1259,9 @@ const LOCAL_SYNC_CAPABILITY_ID =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.localSync');
 /** Internal editor port token exposing the local-sync API. */
-export { LOCAL_SYNC_INTERNAL_PORT };
+export const LOCAL_SYNC_INTERNAL_PORT =
+  /*#__PURE__*/
+  createPortToken<LocalSyncApi>('LocalSyncInternalPort');
 
 function createDefaultLocalSyncApi(
   options?: LocalSyncPluginOptions,
@@ -1448,9 +1364,13 @@ function createDefaultLocalSyncApi(
   const ingestEpochs = async (remote: readonly KeyEpochRecord[]) => {
     if (destroyed || !remote.length) return false;
     const known = new Set(oplog.getEpochs().map((e) => e.epochId));
+    const cmp = options?.e2ee
+      ? resolveE2eeRuntimeOps(options.e2ee, remote).compareEpochsByDepth
+      : (a: KeyEpochRecord, b: KeyEpochRecord) =>
+          a.depth - b.depth || cmpStr(a.epochId, b.epochId);
     const pending = remote
       .filter((r) => !known.has(r.epochId) && (known.add(r.epochId), true))
-      .sort(compareEpochsByDepth);
+      .sort(cmp);
     if (!pending.length) return false;
     try {
       const v = await oplog.addEpochs(pending);
@@ -1507,8 +1427,11 @@ function createDefaultLocalSyncApi(
     try {
       await oplog.hydrateFromStorage();
       const eps = oplog.getEpochs();
-      if (eps.length) {
-        const v = await verifyKeyEpochGraph(eps, scope);
+      if (eps.length && options?.e2ee) {
+        const v = await resolveE2eeRuntimeOps(
+          options.e2ee,
+          eps
+        ).verifyKeyEpochGraph(eps, scope);
         if (v.ok) applyHeads(v);
       }
       await pullRelay();
@@ -1570,9 +1493,10 @@ function createDefaultLocalSyncApi(
     mergeEpochs: afterReady(async (o?: MergeEpochsOptions) => {
       const eps = oplog.getEpochs();
       if (!options?.e2ee || !scope || !eps.length) return null;
-      const v = await verifyKeyEpochGraph(eps, scope);
+      const ops = resolveE2eeRuntimeOps(options.e2ee, eps);
+      const v = await ops.verifyKeyEpochGraph(eps, scope);
       if (!v.ok) return null;
-      const rot = await rotateKeyEpoch({
+      const rot = await ops.rotateKeyEpoch({
         ...o,
         adminIdentity: options.e2ee.identity,
         parentEpochIds: v.heads.map((h) => h.epochId),

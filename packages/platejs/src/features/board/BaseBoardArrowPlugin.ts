@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   componentFacet,
   type Descendant,
@@ -15,6 +13,7 @@ import {
   rootGet,
   type Transaction,
 } from '../../core';
+import { nanoid } from '../../core/nanoid';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {

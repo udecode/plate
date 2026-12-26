@@ -28,8 +28,8 @@ import {
 import { createCoreBranch } from '../../core/editor-branch';
 import type { CoreEditorViewScope } from '../../core/editor-types';
 import { createView, getEditorViewAuthored } from '../../core/scope';
-import { wrapProjectedTransaction } from '../../core/scope-projection';
 import { type EditorLens, EditorLensError } from '../../lens';
+import { wrapProjectedTransaction } from '../../lens/scope-projection';
 import { isEditorLensView } from './aiPolicy.internal';
 import { canonicalJson, hashString } from './editorAgentDispatcher.internal';
 

@@ -2,8 +2,8 @@ import type { ReactNode, RefObject } from 'react';
 
 import type { Editor } from '../../../core';
 import { blockAt, blockCount, nodeKey } from '../../../core';
-import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { getToroidalPlacerHost } from '../../../dom/fragments';
+import { setRuntimeStyle } from '../../../dom/runtime-styles';
 import type {
   PageInsertionBudget,
   PageLayoutSnapshot,

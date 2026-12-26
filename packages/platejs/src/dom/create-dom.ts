@@ -2,18 +2,18 @@ import {
   type CompiledPlugins,
   type CompiledSchema,
   type Descendant,
-  domElementSpecFacet,
   type Editor,
   type ElementNode,
   isElementNode,
   isTextNode,
   type NodeKey,
-  nodeKey,
   type Path,
+  type PluginDOMConfig,
   type TextNode,
 } from '../core';
+import { getFacetByName } from '../core/plugin-core';
 import { isObj } from '../core/plugin-utils';
-import { sanitizeTag, VALID_ALIGNS, VOID_TAGS } from '../core/render-spec';
+import { VALID_ALIGNS_RE, VOID_TAGS_RE } from '../core/render-spec-lite';
 import {
   applyAttrs,
   canRenderPlainText,
@@ -22,6 +22,7 @@ import {
   nativeMarks,
   resolveSchemaFrom,
 } from './create-leaf';
+import { domNodeKey as nodeKey } from './doc-read';
 import {
   ATTR_CE,
   ATTR_FOREIGN,
@@ -31,13 +32,13 @@ import {
   ATTR_WIDGET,
   ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
-  ATTR_WIDGET_PORTAL,
   ATTR_WRAPPERS,
   getAttr,
   getSingleTextChild,
   hasAttr,
+  WIDGET_DOM_HOOKS,
 } from './dom-tree';
-import { isIOSBrowser, keepsIOSWidgetContents } from './platform';
+import { isIOSBrowser } from './platform';
 import {
   patchAttrs,
   PLAIN_TAG_RE,
@@ -69,19 +70,6 @@ export function hydrateNewBlockElement(
     isTextNode(node.children[0])
       ? getSingleTextChild(el)
       : undefined;
-  return el;
-}
-
-function slot(
-  parent: HTMLElement,
-  tag: string,
-  attr?: string,
-  contents = true
-) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (attr) el.setAttribute(attr, 'true');
-  if (contents && tag !== 'span') el.style.display = 'contents';
-  parent.append(el);
   return el;
 }
 
@@ -166,7 +154,9 @@ export function createBlockElement(
     editor,
     readOnly
   );
-  const domElementSpecs = plugins?.getFacet(domElementSpecFacet);
+  const domElementSpecs = getFacetByName<
+    ReadonlyMap<string, NonNullable<PluginDOMConfig['element']>>
+  >(plugins, 'platejs:domElementSpec');
   const ios = isIOSBrowser(doc);
   const build = (
     node: ElementNode,
@@ -216,13 +206,13 @@ export function createBlockElement(
         !bv &&
         (widget ||
           inline ||
-          VOID_TAGS.has(hostTag) ||
+          VOID_TAGS_RE.test(hostTag) ||
           !spec.wrappers?.some(
             (w) => w.attrs?.['data-editor-spacer'] === 'true'
           ))) ||
       spec.attrs?.contentEditable === 'false';
     const alignVal =
-      typeof node.align === 'string' && VALID_ALIGNS.has(node.align)
+      typeof node.align === 'string' && VALID_ALIGNS_RE.test(node.align)
         ? node.align
         : null;
     const dir =
@@ -269,64 +259,49 @@ export function createBlockElement(
       patchAttrs(current, spec, (put) => writeMeta(put, false));
     } else {
       el = mk(figure ? 'figure' : hostTag);
-      if (!component && !figure) applyAttrs(el, spec);
+      if (!component && !figure) {
+        applyAttrs(el, spec, undefined, undefined, plugins);
+      }
       if (component && tablePart) el.style.display = 'contents';
       writeMeta((k, v) => el.setAttribute(k, v), true);
       syncExtraAttrs(el, spec.attrs);
       container = el;
-      if (widget && !/^t(?:r|head|body|foot)$/.test(hostTag)) {
-        const slotTag = phrasing || hostTag === 'pre' ? 'span' : 'div';
-        portal = slot(
+      if (
+        widget &&
+        !/^t(?:r|head|body|foot)$/.test(hostTag) &&
+        WIDGET_DOM_HOOKS.createWidgetSlots
+      ) {
+        [container, portal] = WIDGET_DOM_HOOKS.createWidgetSlots(
           el,
-          slotTag,
-          ATTR_WIDGET_PORTAL,
-          !bv &&
-            (!ios || tablePart || keepsIOSWidgetContents(node.type, 'portal'))
+          doc,
+          hostTag,
+          spec.tag,
+          node,
+          kids,
+          phrasing,
+          Boolean(isVoid),
+          Boolean(bv),
+          ios,
+          tablePart,
+          readOnly
         );
-        if (isVoid) portal.setAttribute(ATTR_CE, 'false');
-        container = bv
-          ? slot(el, 'div', ATTR_WIDGET_CONTENT, false)
-          : isVoid || !kids.length
-            ? mk('div')
-            : (spec.tag === 'table' || node.type === 'table') &&
-                isElementNode(kids[0]) &&
-                /^(?:t(?:r|able-?[Rr]ow|body|head|foot)|colgroup|caption)$/.test(
-                  kids[0].type
-                )
-              ? slot(slot(el, 'table'), 'tbody', ATTR_WIDGET_CONTENT)
-              : slot(
-                  el,
-                  slotTag,
-                  ATTR_WIDGET_CONTENT,
-                  !ios || keepsIOSWidgetContents(node.type, 'content')
-                );
-        if (bv) container.setAttribute('data-editor-spacer', 'true');
-        if (readOnly && hasAttr(container, ATTR_WIDGET_CONTENT)) {
-          container.setAttribute(ATTR_CE, 'false');
-        }
-      } else if (figure) {
-        const image = mk('img');
-        applyAttrs(image, spec);
-        el.append(image, (container = mk('figcaption')));
-      } else if (!VOID_TAGS.has(hostTag) && spec.wrappers) {
-        for (const w of spec.wrappers) {
-          const tag = sanitizeTag(w.tag);
-          if (VOID_TAGS.has(tag)) continue;
-          const child = mk(tag);
-          applyAttrs(child, w);
-          syncExtraAttrs(child, w.attrs);
-          container.append(child);
-          container = child;
-        }
-        if (container !== el) {
-          el.setAttribute(ATTR_WRAPPERS, 'true');
-          container.setAttribute('data-dom-content', 'true');
-        }
+      } else if (
+        (figure || spec.wrappers) &&
+        WIDGET_DOM_HOOKS.buildRichContainer
+      ) {
+        container = WIDGET_DOM_HOOKS.buildRichContainer(
+          doc,
+          el,
+          hostTag,
+          spec,
+          figure,
+          plugins
+        );
       }
       cursor = current && patchOpen?.(current, el, container, node);
     }
     if (
-      (figure || !VOID_TAGS.has(hostTag)) &&
+      (figure || !VOID_TAGS_RE.test(hostTag)) &&
       (!portal || !isVoid || bv || (!cursor && widgetHooks?.renderWidgetStatic))
     ) {
       const compact =

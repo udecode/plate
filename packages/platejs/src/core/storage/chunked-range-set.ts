@@ -1,2 +1,2 @@
-export { ChunkedAnchorStore } from './anchor-store';
+export { AnchorRegistry } from './anchor-store';
 export { createChunkedRangeSet } from './range-set';

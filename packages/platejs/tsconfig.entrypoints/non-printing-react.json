@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/non-printing/react/**/*"],
+  "include": ["../src/features/non-printing/react/**/*"],
   "references": [
     {
       "path": "./core.json"

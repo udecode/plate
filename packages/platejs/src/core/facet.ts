@@ -63,7 +63,7 @@ export function defineFacet<In, Out = readonly In[]>(
 
 export function defineRunnerFacet<In, Out = readonly In[]>(
   name: string,
-  runner: (...args: any[]) => unknown,
+  runner: unknown,
   combine?: (values: readonly In[], compiled?: CompiledPlugins) => Out
 ): Facet<In, Out> {
   const id = nextFacetSlot;

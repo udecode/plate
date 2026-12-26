@@ -25,12 +25,15 @@ import {
   recordProjectedNodeOrigin,
   walkProjectedOriginChain,
 } from '../core/clone';
-import { wrapProjectedTransaction } from '../core/scope-projection';
-import { projectSelectionForLens } from '../core/scope-selection';
+import { withReadProjection } from '../core/read-projection';
+import { createView } from '../core/scope';
 import {
   isTrustedEditorInit,
   isTrustedRemoteActive,
 } from '../core/trusted-remote';
+import { SCOPE_VIEW_FACTORY } from '../core/view-local-ports';
+import { wrapProjectedTransaction } from './scope-projection';
+import { projectSelectionForLens } from './scope-selection';
 import {
   createRegexMaskFn,
   maskInlineLeavesInNodes,
@@ -841,7 +844,7 @@ function createLens<TPrepared>(
   const hookMask =
     HOOK_PROJECT_READ | (effectiveAllowWrite ? HOOK_BEFORE_COMMIT : 0);
 
-  const capability: CapabilitySlot<Record<string, never>> = {
+  const capability: CapabilitySlot<Record<string, never>> = withReadProjection({
     createSessionState: (host) => ({
       beforeCommit: effectiveAllowWrite
         ? (draft) => {
@@ -893,7 +896,7 @@ function createLens<TPrepared>(
     id: Symbol(`platejs.vnext.lens.${lensName}.${uid}`),
     // Run AFTER authored (20) so sensitivity redaction covers final projected text
     priority: 25,
-  };
+  });
 
   const plugin = definePlugin({
     build: () => [provide(capabilityFacet, capability)],
@@ -935,6 +938,12 @@ function createLens<TPrepared>(
     readOnly: isReadOnly,
     ...(definition.scopeTags ? { scopeTags: definition.scopeTags } : {}),
   };
+  Object.defineProperty(lens, SCOPE_VIEW_FACTORY, {
+    configurable: false,
+    enumerable: false,
+    value: createView,
+    writable: false,
+  });
   Object.defineProperty(lens, 'isIdentity', {
     configurable: false,
     enumerable: true,

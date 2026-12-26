@@ -12,7 +12,7 @@ import {
 } from '../../../core';
 import type { BlockPlacer, BlockRect } from '../../../dom/contracts';
 import { createBlockElement } from '../../../dom/create-dom';
-import { setRuntimeStyle, syncAttr } from '../../../dom/dom-tree';
+import { syncAttr } from '../../../dom/dom-tree';
 import {
   registerToroidalPlacerHost,
   type ToroidalPlacerHost,
@@ -30,7 +30,7 @@ import {
   kitInjectFlags,
   resolvePinnedKeys,
 } from '../../../dom/reconciler';
-import { createDomScheduler } from '../../../dom/scheduler';
+import { setRuntimeStyle } from '../../../dom/runtime-styles';
 import {
   adjustVirtualHideSuppress,
   clearDOMSelection,
@@ -50,6 +50,7 @@ import {
   HeightMap,
   scrollFix,
 } from './height-map';
+import { createDomScheduler } from './scheduler';
 
 interface ToroidalSlot {
   blockEl: EditorDomElement | null;

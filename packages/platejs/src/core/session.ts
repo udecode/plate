@@ -2,7 +2,6 @@ import type { CapabilityRuntime } from './capability-runtime';
 import {
   chunkedFromArray,
   createChunkedDocValue,
-  getDocMainChunks,
   getRootChunks,
   isOwnedSequence,
 } from './chunk-list';
@@ -22,7 +21,9 @@ import {
   type SessionHost,
 } from './ports';
 import type { SchemaIdentity } from './schema';
-import type { NodeLiveTracker } from './steps';
+import { invertSteps } from './step-invert';
+import { mapPath, mapPoint, mapSelection } from './step-mapping';
+import { applyStep, type NodeLiveTracker } from './steps';
 import {
   type AnchorHandle,
   AnchorRegistry,
@@ -48,7 +49,7 @@ const { entries: objEntries, freeze, keys: objKeys } = Object;
 const nextKey = (): NodeKey => String((seqNode += 1));
 const SESSION_BRAND = Symbol('platejs.vnext.documentSession');
 
-/** Opaque resumable document session owning value, anchors, and capabilities. */
+/** Detached document state container holding immutable nodes, anchors, and capabilities. */
 export interface DocumentSession {
   readonly destroy: () => void;
   readonly detach: () => void;
@@ -57,7 +58,7 @@ export interface DocumentSession {
   readonly value: () => DocumentValue;
 }
 
-/** Internal buffered node tracker whose mutations flush atomically on commit publish. */
+/** Staged transaction tracker recording live node identity and key preservation before commit. */
 export interface StagedNodeTracker extends NodeLiveTracker {
   readonly commit: () => void;
   readonly getNodeKey: (node: object) => NodeKey;
@@ -68,15 +69,13 @@ const EMPTY_CHILDREN: readonly Descendant[] =
   freeze([]);
 export const DESTROYED_DOC_VALUE: DocumentValue =
   /*#__PURE__*/
-  freeze({
-    children: EMPTY_CHILDREN,
-  });
+  freeze({ children: EMPTY_CHILDREN });
 
 export const bestEffort = (fn: () => void) => {
   try {
     fn();
   } catch {
-    // Isolate best-effort teardown errors.
+    // Isolate teardown errors.
   }
 };
 
@@ -110,7 +109,7 @@ export type InternalSessionHost = Omit<
   readonly getSchemaIdentity?: () => SchemaIdentity | undefined;
 };
 
-/** Internal session state backing live editor mutations and NodeKey tracking. */
+/** Internal session contract exposing capability slots, ports, and node key tracking. */
 export interface InternalSession extends DocumentSession {
   readonly [SESSION_BRAND]: true;
   readonly anchors: AnchorRegistry;
@@ -163,7 +162,7 @@ export interface InternalSession extends DocumentSession {
   version: number;
 }
 
-/** Allocates a unique persistent editor element node id deterministically (SSR safe). */
+/** Allocates a monotonic session-local fallback element ID. */
 export const allocateElementId = (): string =>
   `el_t${(seqEl += 1).toString(36)}`;
 
@@ -173,33 +172,30 @@ function cloneFast(nodes: readonly Descendant[]): Descendant[] {
   const out = new Array<Descendant>(len);
   for (let i = 0; i < len; i += 1) {
     const n = nodes[i] as Record<string, unknown>;
-    let cloned: Descendant;
+    let cl: Descendant;
     if (isString(n.text)) {
-      cloned =
-        objKeys(n).length === 1
-          ? { text: n.text }
-          : (cloneValue(n) as unknown as Descendant);
+      cl = objKeys(n).length === 1 ? { text: n.text } : (cloneValue(n) as any);
     } else if (Array.isArray(n.children)) {
       const kids = cloneFast(n.children as readonly Descendant[]);
-      const keys = objKeys(n);
-      if (keys.length === 2 && isString(n.type)) {
-        cloned = { children: kids, type: n.type };
+      const ks = objKeys(n);
+      if (ks.length === 2 && isString(n.type)) {
+        cl = { children: kids, type: n.type };
       } else {
-        const copy: Record<string, unknown> = {};
-        for (const k of keys) {
+        const cp: Record<string, unknown> = {};
+        for (const k of ks) {
           if (isSafeObjectKey(k)) {
-            copy[k] = k === 'children' ? kids : cloneValue(n[k]);
+            cp[k] = k === 'children' ? kids : cloneValue(n[k]);
           }
         }
-        cloned = copy as unknown as Descendant;
+        cl = cp as unknown as Descendant;
       }
-    } else cloned = cloneValue(n) as unknown as Descendant;
-    out[i] = freeze(cloned);
+    } else cl = cloneValue(n) as any;
+    out[i] = freeze(cl);
   }
   return out;
 }
 
-/** Normalizes an initial block array, DocumentValue, or PersistedDocument into a valid root value. */
+/** Normalizes a root array, envelope, or document object into a frozen `DocumentValue`. */
 export function normalizeInitialValue(
   initial: DocumentValue | readonly Descendant[]
 ): DocumentValue {
@@ -209,11 +205,15 @@ export function normalizeInitialValue(
       ? (rec.document as unknown as DocumentValue)
       : initial;
   if (!isPlainObj(u)) {
-    const nodes =
-      Array.isArray(u) && u.length
-        ? u
-        : [{ children: [{ text: '' }], type: 'paragraph' }];
-    return createChunkedDocValue(chunkedFromArray(cloneFast(nodes)));
+    return createChunkedDocValue(
+      chunkedFromArray(
+        cloneFast(
+          Array.isArray(u) && u.length
+            ? u
+            : [{ children: [{ text: '' }], type: 'paragraph' }]
+        )
+      )
+    );
   }
   const v = u as DocumentValue & {
     readonly metadata?: Readonly<Record<string, unknown>>;
@@ -228,21 +228,19 @@ export function normalizeInitialValue(
       roots[rk] = ch;
     }
   }
-  const metaVal = v.meta ?? (isObj(v.metadata) ? v.metadata : undefined);
+  const mv = v.meta ?? (isObj(v.metadata) ? v.metadata : undefined);
   return createChunkedDocValue(
     chunkedFromArray(cloneFast(Array.isArray(v.children) ? v.children : [])),
     roots,
     v.records ? cloneRecords(v.records) : undefined,
-    metaVal ? cloneValue(metaVal) : undefined
+    mv ? cloneValue(mv) : undefined
   );
 }
 
 const walkTree = (fn: (n: object) => void) => {
   const w = (n: Descendant): void => {
     fn(n);
-    if (isElementNode(n)) {
-      for (const child of n.children) w(child);
-    }
+    if (isElementNode(n)) for (const c of n.children) w(c);
   };
   return w;
 };
@@ -251,20 +249,18 @@ function inCurrentDoc(s: CoreSession, node: object): boolean {
   const { _x: x } = s;
   if (x.dn?.has(node)) return false;
   if (x.ln?.has(node)) return true;
+  const scan = (list: readonly Descendant[]): boolean =>
+    list.some(
+      (n) =>
+        n === node ||
+        (isElementNode(n) && n.children.length > 0 && scan(n.children))
+    );
   const doc = s.valueRef;
-  const check = (tr: ReturnType<typeof getDocMainChunks>) => {
-    tr.ensureIndexed();
-    if (tr.locateObject(node) === null) return false;
-    (x.ln ??= new WeakSet()).add(node);
-    return true;
-  };
-  if (check(getDocMainChunks(doc))) return true;
-  if (doc.roots) {
-    for (const list of Object.values(doc.roots)) {
-      if (check(getRootChunks(list))) return true;
-    }
-  }
-  return false;
+  const hit =
+    scan(doc.children) ||
+    Boolean(doc.roots && Object.values(doc.roots).some(scan));
+  if (hit) (x.ln ??= new WeakSet()).add(node);
+  return hit;
 }
 
 const bump = (s: CoreSession) => {
@@ -286,13 +282,12 @@ function regPort<T>(
   token: PortToken<T>,
   impl: T
 ): void {
-  const { ports } = s;
-  if (ports.has(token.id)) {
+  if (s.ports.has(token.id)) {
     failErr(
       `Port "${token.description}" is already registered on session "${s.id}"`
     );
   }
-  ports.set(token.id, impl);
+  s.ports.set(token.id, impl);
   if (owner !== null) (s._x.po ??= new Map()).set(token.id, owner);
 }
 
@@ -340,21 +335,24 @@ function makeStagedTracker(s: CoreSession): StagedNodeTracker {
     commit: () => {
       if (sk.size) {
         x.nk ??= new WeakMap();
-        for (const [n, k] of sk) x.nk.set(n, k);
+        const { nk } = x;
+        for (const [n, k] of sk) nk.set(n, k);
       }
       if (sl.size) {
         x.ln ??= new WeakSet();
         x.dn ??= new WeakSet();
+        const { dn, ln } = x;
         for (const [n, live] of sl) {
-          (live ? x.ln : x.dn).add(n);
-          (live ? x.dn : x.ln).delete(n);
+          (live ? ln : dn).add(n);
+          (live ? dn : ln).delete(n);
         }
       }
       if (so.size) {
         x.ko ??= new Map();
+        const { ko } = x;
         for (const [k, o] of so) {
-          if (o) x.ko.set(k, o);
-          else x.ko.delete(k);
+          if (o) ko.set(k, o);
+          else ko.delete(k);
         }
       }
     },
@@ -458,10 +456,12 @@ class CoreSession implements InternalSession {
   }
   getNodeKey(node: object): NodeKey {
     const { _x: x } = this;
-    const k = getOrInit((x.nk ??= new WeakMap()), node, nextKey);
+    x.nk ??= new WeakMap();
+    const k = getOrInit(x.nk, node, nextKey);
     if (!x.dn?.has(node)) {
       x.ko ??= new Map();
-      if (!x.ko.has(k)) x.ko.set(k, node);
+      const { ko } = x;
+      if (!ko.has(k)) ko.set(k, node);
     }
     return k;
   }
@@ -473,7 +473,8 @@ class CoreSession implements InternalSession {
   }
   copyNodeKey(prev: object, next: object) {
     if (prev !== next) {
-      (this._x.nk ??= new WeakMap()).set(next, this.getNodeKey(prev));
+      this._x.nk ??= new WeakMap();
+      this._x.nk.set(next, this.getNodeKey(prev));
     }
   }
   createStagedTracker() {
@@ -519,7 +520,15 @@ class CoreSession implements InternalSession {
   ) {
     assertAvail(this, host);
     this._h = host;
-    if (slots.length) capRun?.mountSessionCapabilities(this, slots, rep);
+    if (slots.length) {
+      capRun?.mountSessionCapabilities(this, slots, rep, {
+        applyStep,
+        invertSteps,
+        mapPath,
+        mapPoint,
+        mapSelection,
+      });
+    }
   }
   removeCapability(id: symbol) {
     const inst = this._x.c?.get(id);
@@ -546,13 +555,20 @@ class CoreSession implements InternalSession {
       failErr(`Cannot resume destroyed DocumentSession "${this.id}"`);
     }
     assertAvail(this, host);
-    const ph = this._h;
-    const pd = this.detached;
+    const [ph, pd] = [this._h, this.detached];
     this._h = host;
     this.detached = false;
     bump(this);
     try {
-      if (slots.length) capRun?.mountSessionCapabilities(this, slots, false);
+      if (slots.length) {
+        capRun?.mountSessionCapabilities(this, slots, false, {
+          applyStep,
+          invertSteps,
+          mapPath,
+          mapPoint,
+          mapSelection,
+        });
+      }
       runHook(this, 'onResume');
     } catch (error) {
       this._h = ph;
@@ -579,13 +595,13 @@ class CoreSession implements InternalSession {
   }
 }
 
-/** Creates a resumable DocumentSession initialized from a document value. */
+/** Creates a detached `DocumentSession` initialized from `initial`. */
 export const createDocumentSession = (
   initial: DocumentValue | readonly Descendant[],
   options?: { readonly id?: string }
 ): DocumentSession => new CoreSession(initial, options?.id);
 
-/** Type guard identifying a genuine DocumentSession instance. */
+/** Returns true when `value` is a branded Plate `DocumentSession`. */
 export const isDocumentSession = (value: unknown): value is InternalSession =>
   isObj(value) &&
   SESSION_BRAND in value &&

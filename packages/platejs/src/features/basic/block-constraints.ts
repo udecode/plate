@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   AuthoredPolicyPort,
   blockAt,
@@ -27,8 +25,9 @@ import {
   textInsert,
   trailingBlockClickFacet,
 } from '../../core';
+import { nanoid } from '../../core/nanoid';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
-import { pathInsertChildren } from '../../core/verbs/path-ops';
+import { pathInsertChildren } from '../../core/verbs/resolve';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 
 const SINGLE_BLOCK_CAP_ID =

@@ -8,6 +8,7 @@ import {
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { createView } from '../../core/scope';
+import { SCOPE_VIEW_FACTORY } from '../../core/view-local-ports';
 import { type EditorLens, EditorLensError } from '../../lens';
 
 const AI_PLUGINS = Object.freeze({
@@ -86,7 +87,7 @@ const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
         }
       : origCapability;
 
-  return {
+  const out = {
     ...lensAny,
     ...(memoizedCapability ? { capability: memoizedCapability } : {}),
     createLensError: (msg: string, code: string) =>
@@ -108,7 +109,9 @@ const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
           },
         }
       : {}),
-  } as unknown as EditorLens;
+  };
+  Object.defineProperty(out, SCOPE_VIEW_FACTORY, { value: createView });
+  return out as unknown as EditorLens;
 };
 
 const createMemoizedLensView = (

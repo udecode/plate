@@ -23,9 +23,9 @@ import {
 } from '../../../pagination/layout-adapter';
 import { useOptionalEditor } from '../../../react/controller';
 import { PaginationViewportBridgeContext } from '../../../react/pagination-bridge';
-import { PaginationLayoutContext } from '../../../react/pagination-layout.internal';
 import { clearEditablePaginationAttrs } from './dom-helpers';
 import { attachPaginationController } from './layout-controller';
+import { PaginationLayoutContext } from './pagination-layout.internal';
 import {
   PaginationContext,
   publishHostLayoutState,

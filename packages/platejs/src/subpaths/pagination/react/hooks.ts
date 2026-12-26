@@ -15,13 +15,13 @@ import type {
   PageLayoutSnapshot,
   PageRunningMarkerPolicy,
 } from '../../../pagination';
+import { observePaginationElementResize } from './dom-helpers';
 import {
   usePaginationBlockLocation,
   usePaginationLayoutIntrospector,
   usePaginationLayoutSnapshot,
   useResolvedPaginationEditableRef,
-} from '../../../react/pagination-layout.internal';
-import { observePaginationElementResize } from './dom-helpers';
+} from './pagination-layout.internal';
 import {
   ALL_REF_WATCHERS,
   getHostLayoutStore,

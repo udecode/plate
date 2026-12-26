@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/sync.tsbuildinfo"
   },
   "exclude": [
+    "../src/sync/local/index.*",
+    "../src/sync/e2ee/**/*",
     "../src/sync/cloudflare/**/*",
     "../src/sync/postgres/**/*",
     "../src/sync/server/index.*",
@@ -28,7 +30,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./history.json"
+      "path": "./sync-e2ee.json"
     }
   ]
 }

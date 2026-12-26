@@ -2,36 +2,14 @@ import {
   applyStepsToValue,
   cloneValue,
   type DocumentValue,
-  isElementNode,
-  isTextNode,
   pathEquals,
+  sameValue,
   type Step,
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
-import {
-  applyOps,
-  asNodeId,
-  type Gap,
-  type NodeId,
-  type Op,
-  type OpDoc,
-  type OpEventId,
-  type OpEventSpan,
-  type OpNode,
-  replayOpDag,
-  resolveIdAtPath,
-} from '../../core/op';
-import {
-  documentValueToOpDoc,
-  opDocToDocumentValue,
-  stepsToOps,
-} from '../../core/op-adapter';
-import {
-  appendComposedSteps,
-  buildDocumentDiffSteps,
-  transformStepLists,
-} from '../ot';
-import { encodeInjectiveFields, signEd25519, verifyEd25519 } from './crypto';
+import { encodeInjectiveFields } from '../e2ee/utf8';
+import { buildDocumentDiffSteps, transformStepLists } from '../ot';
+import { EG_WALKER_CTOR } from '../wire';
 
 /** Globally unique causal event identifier pairing an actor ID with a monotonic sequence number. */
 export interface EgWalkerEventId {
@@ -138,8 +116,6 @@ export interface EgWalkerBranchOptions {
 }
 
 const DOMAIN_EGWALKER_SPAN = 'egwalker-span-v1';
-const SYNTH_PREFIX = '__eg:';
-const IMPLICIT_PREFIX = 'r0:';
 
 const eventIdKey = (id: EgWalkerEventId): string => `${id.actor}:${id.seq}`;
 const spanEndSeq = (s: EgWalkerEventSpan): number =>
@@ -169,21 +145,6 @@ function buildEgWalkerSpanPayload(
   ]);
 }
 
-/** Creates an Ed25519 `EgWalkerSigner` backed by WebCrypto via `sync/local/crypto`. */
-export const createEd25519EgWalkerSigner = (
-  privateKey: CryptoKey,
-  publicKey: string
-): EgWalkerSigner => ({
-  publicKey,
-  sign: (payload) => signEd25519(privateKey, payload),
-});
-
-/** Creates an Ed25519 `EgWalkerVerifier` backed by WebCrypto via `sync/local/crypto`. */
-export const createEd25519EgWalkerVerifier = (): EgWalkerVerifier => ({
-  verify: (publicKey, signature, payload) =>
-    verifyEd25519(publicKey, signature, payload),
-});
-
 /** Signs an Eg-walker event span using the provided signer hook. */
 async function signEgWalkerSpan(
   span: EgWalkerEventSpan,
@@ -199,9 +160,9 @@ async function signEgWalkerSpan(
 /** Verifies an Eg-walker event span's signature when present. */
 async function verifyEgWalkerSpan(
   span: EgWalkerEventSpan,
-  verifier: EgWalkerVerifier = createEd25519EgWalkerVerifier()
+  verifier?: EgWalkerVerifier
 ): Promise<boolean> {
-  if (!span.signature || !span.signerPublicKey) return false;
+  if (!span.signature || !span.signerPublicKey || !verifier) return false;
   return verifier.verify(
     span.signerPublicKey,
     span.signature,
@@ -382,227 +343,6 @@ function computeFrontiers(
     .sort(compareEventIds);
 }
 
-function hasReservedIdsOrEmptyMarks(nodes: readonly unknown[]): boolean {
-  for (const n of nodes) {
-    if (!n || typeof n !== 'object') continue;
-    if (isElementNode(n)) {
-      const el = n as {
-        readonly children: readonly unknown[];
-        readonly id?: string;
-      };
-      if (
-        typeof el.id === 'string' &&
-        (el.id.startsWith(SYNTH_PREFIX) || el.id.startsWith(IMPLICIT_PREFIX))
-      ) {
-        return true;
-      }
-      if (hasReservedIdsOrEmptyMarks(el.children)) return true;
-    } else if (isTextNode(n)) {
-      const rec = n as Readonly<Record<string, unknown>>;
-      if (rec.text === '' && Object.keys(rec).length > 1) return true;
-    }
-  }
-  return false;
-}
-
-function canReplayViaOpKernel(
-  baseDoc: DocumentValue,
-  spans: readonly EgWalkerEventSpan[]
-): boolean {
-  if (
-    (baseDoc.roots && Object.keys(baseDoc.roots).length > 0) ||
-    (baseDoc.records && Object.keys(baseDoc.records).length > 0) ||
-    (baseDoc.meta && Object.keys(baseDoc.meta).length > 0) ||
-    hasReservedIdsOrEmptyMarks(baseDoc.children)
-  ) {
-    return false;
-  }
-  for (const span of spans) {
-    for (const s of span.steps) {
-      if (s.kind === 'setSelection') continue;
-      if (
-        s.kind === 'recordOp' ||
-        s.kind === 'rootOp' ||
-        s.kind === 'setMeta' ||
-        s.kind === 'splitNode' ||
-        s.kind === 'joinNodes' ||
-        ('root' in s && s.root !== undefined) ||
-        (s.kind === 'moveNode' &&
-          (s.fromRoot !== undefined || s.toRoot !== undefined)) ||
-        ((s.kind === 'setLeafMarks' || s.kind === 'setProps') &&
-          (Object.hasOwn(s.prev, 'authored') ||
-            Object.hasOwn(s.next, 'authored'))) ||
-        (s.kind === 'spliceChildren' && hasReservedIdsOrEmptyMarks(s.insert))
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-/** Remaps `stepsToOps` implicit `r0:...` / transient `ins_*` IDs onto `parentOpDoc`'s real IDs. */
-function remapSpanOps(
-  ops: readonly Op[],
-  parentOpDoc: OpDoc,
-  actor: string,
-  startSeq: number
-): Op[] {
-  const localIds = new Map<NodeId, NodeId>();
-  let seq = 0;
-  const mapId = (id: NodeId): NodeId => {
-    if (id.startsWith(IMPLICIT_PREFIX)) {
-      const path = id.slice(IMPLICIT_PREFIX.length).split('.').map(Number);
-      return resolveIdAtPath(parentOpDoc, path) ?? id;
-    }
-    if (id.startsWith('ins_') || id.startsWith('split_')) {
-      let mapped = localIds.get(id);
-      if (!mapped) {
-        seq += 1;
-        mapped = asNodeId(`${SYNTH_PREFIX}${actor}:${startSeq}:${seq}`);
-        localIds.set(id, mapped);
-      }
-      return mapped;
-    }
-    return id;
-  };
-  const mapGap = (g: Gap): Gap => ({
-    after: g.after === null ? null : mapId(g.after),
-    parent: mapId(g.parent),
-  });
-  const mapNode = (n: OpNode): OpNode => {
-    const id = n.id !== undefined ? mapId(n.id) : undefined;
-    return n.kind === 'text'
-      ? { ...n, ...(id !== undefined ? { id } : {}) }
-      : {
-          ...n,
-          children: n.children.map(mapNode),
-          ...(id !== undefined ? { id } : {}),
-        };
-  };
-  return ops.map((op): Op => {
-    switch (op.type) {
-      case 'text':
-      case 'attrs': {
-        return { ...op, id: mapId(op.id) };
-      }
-      case 'insert': {
-        return { ...op, nodes: op.nodes.map(mapNode), to: mapGap(op.to) };
-      }
-      case 'remove': {
-        return {
-          ...op,
-          id: mapId(op.id),
-          was: { gap: mapGap(op.was.gap), node: mapNode(op.was.node) },
-        };
-      }
-      case 'move': {
-        return {
-          ...op,
-          from: mapGap(op.from),
-          id: mapId(op.id),
-          to: mapGap(op.to),
-        };
-      }
-      case 'split': {
-        return { ...op, id: mapId(op.id), newId: mapId(op.newId) };
-      }
-      case 'join': {
-        return { ...op, id: mapId(op.id), source: mapId(op.source) };
-      }
-      default: {
-        return op;
-      }
-    }
-  });
-}
-
-function stripSyntheticIds(doc: DocumentValue): DocumentValue {
-  const clean = (n: unknown): unknown => {
-    if (!n || typeof n !== 'object' || !isElementNode(n)) return n;
-    const el = n as Record<string, unknown>;
-    const drop =
-      typeof el.id === 'string' &&
-      (el.id.startsWith(SYNTH_PREFIX) || el.id.startsWith(IMPLICIT_PREFIX));
-    const children = Array.isArray(el.children)
-      ? el.children.map(clean)
-      : el.children;
-    if (!drop) return { ...el, children };
-    const { id: _drop, ...rest } = el;
-    return { ...rest, children };
-  };
-  return { children: doc.children.map(clean) as DocumentValue['children'] };
-}
-
-/** Collapses maximal unbranched single-actor chains before `stepsToOps` conversion. */
-function collapseLinearChains(
-  ordered: readonly EgWalkerEventSpan[]
-): ReadonlyArray<{
-  readonly actor: string;
-  readonly endId: EgWalkerEventId;
-  readonly parents: readonly EgWalkerEventId[];
-  readonly startSeq: number;
-  readonly steps: Step[];
-}> {
-  const byEndKey = new Map<string, EgWalkerEventSpan>();
-  const childCount = new Map<string, number>();
-  for (const s of ordered) {
-    byEndKey.set(eventIdKey(spanEndId(s)), s);
-    for (const p of s.parents) {
-      const pk = eventIdKey(p);
-      childCount.set(pk, (childCount.get(pk) ?? 0) + 1);
-    }
-  }
-  const actorTipCount = new Map<string, number>();
-  for (const s of ordered) {
-    if (!childCount.has(eventIdKey(spanEndId(s)))) {
-      actorTipCount.set(s.actor, (actorTipCount.get(s.actor) ?? 0) + 1);
-    }
-  }
-
-  type Chain = {
-    actor: string;
-    endId: EgWalkerEventId;
-    parents: readonly EgWalkerEventId[];
-    startSeq: number;
-    steps: Step[];
-  };
-  const chains: Chain[] = [];
-  const chainByTip = new Map<string, Chain>();
-  for (const s of ordered) {
-    const end = spanEndId(s);
-    const key = eventIdKey(end);
-    const validParents = s.parents.filter((p) => byEndKey.has(eventIdKey(p)));
-    const p0 = validParents.length === 1 ? validParents[0] : undefined;
-    const pKey = p0 ? eventIdKey(p0) : '';
-    const prev =
-      p0 &&
-      p0.actor === s.actor &&
-      (actorTipCount.get(s.actor) ?? 0) <= 1 &&
-      (childCount.get(pKey) ?? 0) === 1
-        ? chainByTip.get(pKey)
-        : undefined;
-    const nonSelSteps = s.steps.filter((st) => st.kind !== 'setSelection');
-    if (prev) {
-      appendComposedSteps(prev.steps, nonSelSteps, false);
-      prev.endId = end;
-      chainByTip.delete(pKey);
-      chainByTip.set(key, prev);
-    } else {
-      const chain: Chain = {
-        actor: s.actor,
-        endId: end,
-        parents: validParents,
-        startSeq: s.startSeq,
-        steps: appendComposedSteps([], nonSelSteps, false),
-      };
-      chains.push(chain);
-      chainByTip.set(key, chain);
-    }
-  }
-  return chains;
-}
-
 function isStrictlyLinear(ordered: readonly EgWalkerEventSpan[]): boolean {
   if (ordered.length === 0) return true;
   if (ordered[0].parents.length > 0) return false;
@@ -613,112 +353,6 @@ function isStrictlyLinear(ordered: readonly EgWalkerEventSpan[]): boolean {
     if (p[0].actor !== prevEnd.actor || p[0].seq !== prevEnd.seq) return false;
   }
   return true;
-}
-
-function replayViaOpKernel(
-  baseDocument: DocumentValue,
-  ordered: readonly EgWalkerEventSpan[]
-): {
-  readonly document: DocumentValue;
-  readonly frontiers: readonly EgWalkerEventId[];
-} {
-  if (isStrictlyLinear(ordered)) {
-    const allSteps: Step[] = [];
-    for (const s of ordered) {
-      for (const st of s.steps) {
-        if (st.kind !== 'setSelection') allSteps.push(st);
-      }
-    }
-    const last = ordered.at(-1);
-    return {
-      document: allSteps.length
-        ? applyStepsToValue(baseDocument, allSteps)
-        : cloneDocument(baseDocument),
-      frontiers: last ? [spanEndId(last)] : [],
-    };
-  }
-
-  const chains = collapseLinearChains(ordered);
-  const baseOpDoc = documentValueToOpDoc(baseDocument, 0);
-  const chainByEndKey = new Map<string, (typeof chains)[number]>();
-  const childCount = new Map<string, number>();
-  for (const c of chains) {
-    chainByEndKey.set(eventIdKey(c.endId), c);
-    for (const p of c.parents) {
-      const pk = eventIdKey(p);
-      childCount.set(pk, (childCount.get(pk) ?? 0) + 1);
-    }
-  }
-
-  const opSpansByEndKey = new Map<string, OpEventSpan>();
-  const stateAfterKey = new Map<
-    string,
-    { readonly doc: DocumentValue; readonly opDoc: OpDoc }
-  >();
-  const allOpSpans: OpEventSpan[] = [];
-
-  const getParentState = (parents: readonly EgWalkerEventId[]) => {
-    const valid = parents.filter((p) => chainByEndKey.has(eventIdKey(p)));
-    if (!valid.length) return { doc: baseDocument, opDoc: baseOpDoc };
-    if (valid.length === 1) {
-      const cached = stateAfterKey.get(eventIdKey(valid[0]));
-      if (cached) return cached;
-    }
-    const needed = new Set<string>();
-    const stack = valid.map(eventIdKey);
-    while (stack.length) {
-      const cur = stack.pop();
-      if (cur === undefined || needed.has(cur)) continue;
-      needed.add(cur);
-      for (const p of chainByEndKey.get(cur)?.parents ?? []) {
-        const pk = eventIdKey(p);
-        if (chainByEndKey.has(pk) && !needed.has(pk)) stack.push(pk);
-      }
-    }
-    const docOp = replayOpDag(
-      baseOpDoc,
-      allOpSpans.filter((s) => needed.has(`${s.actor}:${s.seq}`))
-    ).doc;
-    return {
-      doc: stripSyntheticIds(opDocToDocumentValue(docOp)),
-      opDoc: docOp,
-    };
-  };
-
-  for (const chain of chains) {
-    const key = eventIdKey(chain.endId);
-    const { doc: pDoc, opDoc: pOpDoc } = getParentState(chain.parents);
-    const ops = chain.steps.length
-      ? remapSpanOps(
-          stepsToOps(pDoc, chain.steps, 0).ops,
-          pOpDoc,
-          chain.actor,
-          chain.startSeq
-        )
-      : [];
-    if (childCount.has(key)) {
-      stateAfterKey.set(key, {
-        doc: chain.steps.length ? applyStepsToValue(pDoc, chain.steps) : pDoc,
-        opDoc: ops.length ? applyOps(pOpDoc, ops) : pOpDoc,
-      });
-    }
-    const opSpan: OpEventSpan = {
-      actor: chain.actor,
-      ops,
-      parents: chain.parents
-        .filter((p) => opSpansByEndKey.has(eventIdKey(p)))
-        .map((p): OpEventId => ({ actor: p.actor, seq: p.seq })),
-      seq: chain.endId.seq,
-    };
-    opSpansByEndKey.set(key, opSpan);
-    allOpSpans.push(opSpan);
-  }
-
-  const replayed = replayOpDag(baseOpDoc, allOpSpans);
-  return {
-    document: stripSyntheticIds(opDocToDocumentValue(replayed.doc)),
-    frontiers: replayed.frontiers,
-  };
 }
 
 function replayViaStepOt(
@@ -794,7 +428,7 @@ export const diffDocumentsToSteps = (
   toDoc: DocumentValue
 ): Step[] => buildDocumentDiffSteps(fromDoc, toDoc, { fineGrained: true });
 
-/** Replays a causal event DAG from `baseDocument` through `core/op.ts` `replayOpDag`. */
+/** Replays a causal event DAG from `baseDocument` using downward-closed OT induction. */
 export function replayEgWalkerDag(
   baseDocument: DocumentValue,
   spans: readonly EgWalkerEventSpan[]
@@ -811,12 +445,6 @@ export function replayEgWalkerDag(
     };
   }
   const ordered = topologicalOrderSpans(normalizeSpansForReplay(spans));
-  if (canReplayViaOpKernel(baseDocument, ordered)) {
-    return {
-      ...replayViaOpKernel(baseDocument, ordered),
-      peakTransientTombstones: 0,
-    };
-  }
   return {
     document: replayViaStepOt(baseDocument, ordered),
     frontiers: computeFrontiers(ordered),
@@ -1071,7 +699,7 @@ export class EgWalkerBranchSession {
   }
 
   serialize(): SerializedEgWalkerDag {
-    return {
+    const out: SerializedEgWalkerDag = {
       baseAnchor: cloneValue(this.baseAnchor),
       baseDocument: cloneDocument(this.baseDocument),
       criticalFrontiers: cloneValue(this.criticalFrontiers),
@@ -1079,6 +707,60 @@ export class EgWalkerBranchSession {
       spans: cloneValue(this.spans),
       version: 1,
     };
+    Object.defineProperty(out, EG_WALKER_CTOR, {
+      configurable: false,
+      enumerable: false,
+      value: async (
+        ctx: any,
+        remoteDag: SerializedEgWalkerDag,
+        readEnvSteps: (env: any, cipher?: any) => readonly Step[],
+        persist: () => void,
+        update: () => void,
+        mergeOptions?: EgWalkerMergeOptions
+      ) => {
+        const { options, state } = ctx;
+        const currentDoc = ctx.host.getValue();
+        const session = new EgWalkerBranchSession({
+          actorId: state.actorId,
+          baseAnchor: remoteDag.baseAnchor,
+          baseDocument: remoteDag.baseDocument,
+          verifier: mergeOptions?.verifier,
+        });
+        const ek = (e: { actorId: string; clientSeq: number }) =>
+          `${e.actorId}:${e.clientSeq}`;
+        const pendingKeys = new Set(state.pendingOutbound.map(ek));
+        const committedAfterAnchor = state.committedLog
+          .filter(
+            (env: any) =>
+              (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
+              !pendingKeys.has(ek(env))
+          )
+          .sort((a: any, b: any) => (a.revision ?? 0) - (b.revision ?? 0));
+        for (const env of [...committedAfterAnchor, ...state.pendingOutbound]) {
+          const envSteps = readEnvSteps(env, options.cipher);
+          if (envSteps.length > 0) session.appendLocal(envSteps, env.timestamp);
+        }
+        const replayedLocal = session.getDocument();
+        if (!sameValue(replayedLocal, currentDoc)) {
+          const localDiff = buildDocumentDiffSteps(replayedLocal, currentDoc, {
+            fineGrained: true,
+          });
+          if (localDiff.length > 0) session.appendLocal(localDiff);
+        }
+        const result = await session.mergeBranch(remoteDag, mergeOptions);
+        const deltaSteps = buildDocumentDiffSteps(currentDoc, result.document, {
+          fineGrained: true,
+        });
+        if (deltaSteps.length > 0) {
+          ctx.host.applySteps(deltaSteps, { origin: 'sync:offline-merge' });
+        }
+        persist();
+        update();
+        return result;
+      },
+      writable: false,
+    });
+    return out;
   }
 
   async mergeBranch(

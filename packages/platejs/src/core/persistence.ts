@@ -4,15 +4,14 @@ import type { SchemaIdentity } from './schema';
 import { isPlainRecord } from './step-validate';
 import type { DocumentValue } from './types';
 
-export const persistedFieldKey = (field: {
+export const persistedFieldKey = (f: {
   readonly collab?: string;
   readonly initial?: () => unknown;
   readonly key?: string;
   readonly persist?: unknown;
 }) =>
-  isString(field.key) &&
-  (field.persist !== undefined || field.collab === 'shared')
-    ? field.key
+  isString(f.key) && (f.persist !== undefined || f.collab === 'shared')
+    ? f.key
     : undefined;
 
 export function readPersistedStateField<T>(
@@ -24,7 +23,7 @@ export function readPersistedStateField<T>(
   },
   source: 'read' | 'transaction'
 ): T {
-  const decode = (raw: unknown, ver: boolean) => {
+  const dec = (raw: unknown, ver: boolean) => {
     let val = raw;
     if (isObj(val) && 'value' in val && (!ver || !Array.isArray(val))) {
       const n = Object.keys(val).length;
@@ -36,40 +35,38 @@ export function readPersistedStateField<T>(
   };
   const { meta, records } = doc;
   if (isObj(records)) {
-    for (const name of ['shared-state', 'v4.registers']) {
-      const entry = getOwn(getOwn(records, name), key);
-      if (isObj(entry) && 'value' in entry) {
-        return decode(entry.value, source === 'read');
-      }
+    for (const nm of ['shared-state', 'v4.registers']) {
+      const e = getOwn(getOwn(records, nm), key);
+      if (isObj(e) && 'value' in e) return dec(e.value, source === 'read');
     }
   }
   return isObj(meta) && Object.hasOwn(meta, key)
-    ? decode(meta[key], true)
+    ? dec(meta[key], true)
     : field.initial();
 }
 
-const isWriteId = (id: unknown) => isString(id) && id.trim().length > 0;
+const isWid = (id: unknown) => isString(id) && id.trim().length > 0;
 
 export function validateSharedStateRecords(records: unknown): void {
   if (records === undefined) return;
   if (!isPlainRecord(records)) failErr('Invalid document records.');
-  for (const name of ['shared-state', 'record-meta']) {
-    if (!Object.hasOwn(records, name)) continue;
-    const entries = records[name];
-    if (!isPlainRecord(entries)) failErr(`Invalid records["${name}"] map.`);
-    for (const [key, entry] of Object.entries(entries)) {
+  for (const nm of ['shared-state', 'record-meta']) {
+    if (!Object.hasOwn(records, nm)) continue;
+    const es = records[nm];
+    if (!isPlainRecord(es)) failErr(`Invalid records["${nm}"] map.`);
+    for (const [k, e] of Object.entries(es)) {
       if (
-        !isPlainRecord(entry) ||
-        (name === 'shared-state'
-          ? 'encoded' in entry ||
-            !Object.hasOwn(entry, 'value') ||
-            ('writeId' in entry && !isWriteId(entry.writeId))
-          : !isWriteId(entry.baseWriteId) ||
-            ('fields' in entry &&
-              (!isPlainRecord(entry.fields) ||
-                !Object.values(entry.fields).every(isWriteId))))
+        !isPlainRecord(e) ||
+        (nm === 'shared-state'
+          ? 'encoded' in e ||
+            !Object.hasOwn(e, 'value') ||
+            ('writeId' in e && !isWid(e.writeId))
+          : !isWid(e.baseWriteId) ||
+            ('fields' in e &&
+              (!isPlainRecord(e.fields) ||
+                !Object.values(e.fields).every(isWid))))
       ) {
-        failErr(`Malformed records["${name}"]["${key}"].`);
+        failErr(`Malformed records["${nm}"]["${k}"].`);
       }
     }
   }
@@ -87,10 +84,6 @@ export const isStoredSchemaIdentity = (v: unknown): v is SchemaIdentity =>
       Number.isSafeInteger(v.version) &&
       (v.version as number) >= 1));
 
-export const DEFAULT_RECORD_SETS: ReadonlySet<string> =
-  /*#__PURE__*/
-  new Set(['record-meta', 'shared-state']);
-
 export function normalizeInitialRecords(
   doc: DocumentValue,
   exact: ReadonlySet<string>,
@@ -99,12 +92,12 @@ export function normalizeInitialRecords(
 ): DocumentValue {
   const { records } = doc;
   const ks = isObj(records) ? Object.keys(records) : [];
-  if (!ks.length || (!unknownRecords && exact.size <= 2 && !prefixes.length)) {
-    return doc;
-  }
-  const bad = ks.filter(
-    (n) => !exact.has(n) && !prefixes.some((p) => n.startsWith(p))
-  );
+  const bad =
+    ks.length && (unknownRecords || exact.size > 2 || prefixes.length)
+      ? ks.filter(
+          (n) => !exact.has(n) && !prefixes.some((p) => n.startsWith(p))
+        )
+      : [];
   if (!bad.length) return doc;
   if (unknownRecords !== 'omit') {
     failErr(`Undeclared record set "${bad[0]}" in editor schema.`);
@@ -125,16 +118,17 @@ export function assertEnvelopeSchema(
   if (!isPlainRecord(input) || !('document' in input) || !('schema' in input)) {
     return;
   }
-  const { schema } = input;
+  const { schema: s } = input;
   if (
-    isStoredSchemaIdentity(schema) &&
-    (schema.kind === 'named'
-      ? target.kind === 'named' &&
-        schema.id === target.id &&
-        schema.version === target.version
-      : target.kind !== 'named' && schema.fingerprint === target.fingerprint)
+    !isStoredSchemaIdentity(s) ||
+    (s.kind === 'named'
+      ? target.kind !== 'named' ||
+        s.id !== target.id ||
+        s.version !== target.version
+      : target.kind === 'named' || s.fingerprint !== target.fingerprint)
   ) {
-    return;
+    failErr(
+      'Schema mismatch: persisted document does not match current schema.'
+    );
   }
-  failErr('Schema mismatch: persisted document does not match current schema.');
 }

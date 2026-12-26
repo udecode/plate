@@ -43,7 +43,10 @@ npx shadcn@latest add @plate/local-sync-status
 import { createEditor, textInsert } from "platejs";
 import {
   indexedDbStorageAdapter,
-  LocalSyncPlugin, localSyncFlush, localSyncWhenReady } from "platejs/sync";
+  LocalSyncPlugin,
+  localSyncFlush,
+  localSyncWhenReady,
+} from "platejs/sync/local";
 
 const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
 
@@ -123,9 +126,13 @@ import {
   createBlindRelay,
   createGenesisKeyEpoch,
   generateDeviceIdentity,
-  LocalSyncPlugin,
   loopbackBlindRelayTransport,
-  memoryStorageAdapter, localSyncWhenReady } from "platejs/sync";
+} from "platejs/e2ee-vault";
+import {
+  LocalSyncPlugin,
+  localSyncWhenReady,
+  memoryStorageAdapter,
+} from "platejs/sync/local";
 
 const device = await generateDeviceIdentity();
 const genesis = await createGenesisKeyEpoch({

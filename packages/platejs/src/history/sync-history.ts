@@ -49,13 +49,12 @@ import {
 } from '../core/trusted-remote';
 import { pruneOrphanedInkEntries } from './linear-snapshot';
 import {
+  getLiveHistoryConfig,
   HISTORY_CAPABILITY_ID,
+  type HistoryConfig,
   type HistoryOptions,
-  HistoryRuntimePort,
   type LinearEntry,
   type LinearRecorder,
-  linearRecorders,
-  liveHistoryConfig,
 } from './runtime';
 import type { HistoryJSON } from './snapshot-types';
 
@@ -907,9 +906,9 @@ export function createBaseHistoryCapability(
         const ed = getEditor();
         return ed ? EDITOR_INTERNALS.get(ed) : undefined;
       };
-      const liveOption = (key: string) => {
+      const liveOption = (key: keyof HistoryConfig) => {
         const ed = getEditor();
-        return ed ? liveHistoryConfig.get(ed)?.get(key) : undefined;
+        return ed ? getLiveHistoryConfig(ed)?.[key] : undefined;
       };
       let destroyed = false;
       let inReplay = false;
@@ -1703,28 +1702,4 @@ export function createBaseHistoryCapability(
     id: HISTORY_CAPABILITY_ID,
     priority: 100,
   };
-}
-
-/** Registers the slim sync-tier rebasing history runtime (upgradable to full collab history). */
-export function registerSyncHistory(
-  host: SessionHost,
-  rebaseSteps: HistoryRebaser
-): void {
-  if (host.getPort(HistoryRuntimePort)) return;
-  host.registerPort(HistoryRuntimePort, {
-    create: (opts) =>
-      createBaseHistoryCapability(opts ?? {}, {
-        rebaseSteps,
-        trackSyncRecorder: true,
-      }),
-  });
-  const api = host.getPort(HistoryReplayPort);
-  const old = api && linearRecorders.get(api);
-  if (!old) return;
-  createBaseHistoryCapability(old.options, {
-    linear: old,
-    rebaseSteps,
-    trackSyncRecorder: true,
-  }).createSessionState(old.host);
-  linearRecorders.delete(old.instance.api);
 }

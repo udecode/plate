@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   AuthoredPolicyPort,
   type Descendant,
@@ -18,6 +16,7 @@ import {
   getRawDocumentValue,
   unwrapParentEditor,
 } from '../../../core/commit-pipeline';
+import { nanoid } from '../../../core/nanoid';
 import {
   getEditorViewAuthored,
   isEditorViewProposeOnly,

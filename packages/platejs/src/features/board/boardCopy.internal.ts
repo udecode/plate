@@ -1,11 +1,10 @@
-import { nanoid } from 'nanoid';
-
 import {
   type ContentSlice,
   contentSliceFromJSON,
   type Descendant,
   type ElementNode,
 } from '../../core';
+import { nanoid } from '../../core/nanoid';
 import {
   arrowEndsOf,
   type BoardArrowEnd,

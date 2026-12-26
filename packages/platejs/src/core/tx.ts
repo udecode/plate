@@ -1,18 +1,11 @@
 import { hasSameLeafMarks } from './clone';
 import type { Command } from './command';
 import type { Editor } from './editor-types';
-import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { BUILTIN_CMD_RUNNER } from './plugin-core';
-import { failErr, isFunction, isNumber } from './plugin-utils';
-import { countWork, HistoryReplayPort } from './ports';
+import { failErr, isFunction } from './plugin-utils';
+import { countWork, HistoryReplayPort, PERSISTED_FIELD_RUNNER } from './ports';
 import type { ReadState } from './reader';
-import {
-  getTxScope,
-  mintRawPath,
-  rawChild,
-  rawParent,
-  type RawPath,
-} from './scope-coords';
+import { getTxScope, type RawPath } from './scope-coords';
 import { normalizeRoot } from './step-validate';
 import { getTxDraft, TX_DRAFT, TX_SURFACE_EDITOR } from './tx-internal';
 import {
@@ -194,7 +187,7 @@ class CoreTransaction implements Transaction {
     if (length <= 0) return;
     const d = this[TX_DRAFT];
     const nr = normalizeRoot(root);
-    const rp = mintRawPath(path);
+    const rp = path as RawPath;
     const leaf = getNode(d, rp, nr);
     if (!isTextNode(leaf)) failErr(`Expected text at [${path.join(',')}]`);
     const rem = leaf.text.slice(offset, offset + length);
@@ -207,10 +200,10 @@ class CoreTransaction implements Transaction {
   }
   getField = <T>(field: TxStateField<T>): T => {
     const d = this[TX_DRAFT];
-    const key = persistedFieldKey(field);
-    if (key) {
-      return readPersistedStateField(d.curValue, key, field, 'transaction');
-    }
+    const pf = (field as unknown as Record<symbol, any>)[
+      PERSISTED_FIELD_RUNNER
+    ];
+    if (pf) return pf.read(d.curValue, 'transaction');
     return d.stagedFields?.has(field)
       ? (d.stagedFields.get(field) as T)
       : d.params.stateFields?.has(field)
@@ -230,13 +223,13 @@ class CoreTransaction implements Transaction {
     nodes: readonly Descendant[],
     root?: string
   ) {
-    insertNodes(this[TX_DRAFT], mintRawPath(path), index, nodes, root);
+    insertNodes(this[TX_DRAFT], path as RawPath, index, nodes, root);
   }
   insertText(path: Path, offset: number, text: string, root?: string) {
     if (text) {
       spliceText(
         this[TX_DRAFT],
-        mintRawPath(path),
+        path as RawPath,
         offset,
         text,
         normalizeRoot(root)
@@ -248,8 +241,8 @@ class CoreTransaction implements Transaction {
     if (idx === undefined || idx <= 0) return;
     const d = this[TX_DRAFT];
     const nr = normalizeRoot(root);
-    const rp = mintRawPath(path);
-    const pp = rawChild(rawParent(rp), idx - 1);
+    const rp = path as RawPath;
+    const pp = [...path.slice(0, -1), idx - 1] as unknown as RawPath;
     const prevNode = getNode(d, pp, nr);
     const curNode = getNode(d, rp, nr);
     if (!prevNode || !curNode) return;
@@ -280,7 +273,12 @@ class CoreTransaction implements Transaction {
             hasSameLeafMarks(l, r) &&
             !d.txTags?.has('defer-composition-merge')
           ) {
-            pushJoin(rawChild(pp, pos), l.text.length, r, 'text');
+            pushJoin(
+              [...pp, pos] as unknown as RawPath,
+              l.text.length,
+              r,
+              'text'
+            );
           }
         }
       }
@@ -290,25 +288,21 @@ class CoreTransaction implements Transaction {
   }
   key(node?: unknown) {
     const d = this[TX_DRAFT];
-    const target = Array.isArray(node) ? getNode(d, mintRawPath(node)) : node;
+    const target = Array.isArray(node)
+      ? getNode(d, node as unknown as RawPath)
+      : node;
     return target && typeof target === 'object' && d.params.getNodeKey
       ? d.params.getNodeKey(target)
       : '';
   }
   moveNode(from: Path, to: Path, fromRoot?: string, toRoot?: string) {
-    moveNode(
-      this[TX_DRAFT],
-      mintRawPath(from),
-      mintRawPath(to),
-      fromRoot,
-      toRoot
-    );
+    moveNode(this[TX_DRAFT], from as RawPath, to as RawPath, fromRoot, toRoot);
   }
   pushStep = ((step: Parameters<Transaction['pushStep']>[0]) => {
     pushStep(this[TX_DRAFT], step as any);
   }) as Transaction['pushStep'];
   removeNodes(path: Path, index: number, count: number, root?: string) {
-    removeNodes(this[TX_DRAFT], mintRawPath(path), index, count, root);
+    removeNodes(this[TX_DRAFT], path as RawPath, index, count, root);
   }
   run<In, Out>(command: Command<In, Out>, ...input: unknown[]): Out {
     return execCmd(this, this[TX_DRAFT], command, input[0] as In);
@@ -319,20 +313,11 @@ class CoreTransaction implements Transaction {
   setField<T>(field: TxStateField<T>, value: T) {
     const d = this[TX_DRAFT];
     assertOpen(d);
-    const key = persistedFieldKey(field);
-    if (key) {
-      const encoded = isFunction(field.persist?.encode)
-        ? field.persist.encode(value)
-        : value;
-      if (field.collab === 'shared') {
-        this.setRecord('shared-state', key, { value: encoded });
-      } else {
-        this.setMeta({
-          [key]: isNumber(field.persist?.version)
-            ? { value: encoded, version: field.persist.version }
-            : { value: encoded },
-        });
-      }
+    const pf = (field as unknown as Record<symbol, any>)[
+      PERSISTED_FIELD_RUNNER
+    ];
+    if (pf) {
+      pf.write(this, value);
       return;
     }
     (d.stagedFields ??= new Map()).set(field, value);
@@ -343,7 +328,7 @@ class CoreTransaction implements Transaction {
     marks: Readonly<Record<string, unknown>>,
     root?: string
   ) {
-    setLeafMarks(this[TX_DRAFT], mintRawPath(path), marks, root);
+    setLeafMarks(this[TX_DRAFT], path as RawPath, marks, root);
   }
   setMeta(patch: Readonly<Record<string, unknown>>) {
     setMeta(this[TX_DRAFT], patch);
@@ -353,7 +338,7 @@ class CoreTransaction implements Transaction {
     props: Readonly<Record<string, unknown>>,
     root?: string
   ) {
-    setNodeProps(this[TX_DRAFT], mintRawPath(path), props, root);
+    setNodeProps(this[TX_DRAFT], path as RawPath, props, root);
   }
   setRecord(collection: string, id: string, value: unknown) {
     setRecord(this[TX_DRAFT], collection, id, value);
@@ -365,7 +350,7 @@ class CoreTransaction implements Transaction {
     setStoredMarks(this[TX_DRAFT], marks);
   }
   splitLeaf(path: Path, position: number, root?: string) {
-    splitLeaf(this[TX_DRAFT], mintRawPath(path), position, root);
+    splitLeaf(this[TX_DRAFT], path as RawPath, position, root);
   }
   splitNode(
     path: Path,
@@ -373,7 +358,7 @@ class CoreTransaction implements Transaction {
     props?: Readonly<Record<string, unknown>>,
     root?: string
   ) {
-    splitNode(this[TX_DRAFT], mintRawPath(path), position, props, root);
+    splitNode(this[TX_DRAFT], path as RawPath, position, props, root);
   }
 }
 

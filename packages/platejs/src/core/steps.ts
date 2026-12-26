@@ -28,6 +28,7 @@ import {
   isString,
 } from './plugin-utils';
 import { countWork } from './ports';
+import { invertStep, invertSteps } from './step-invert';
 import { mapPath, mapPoint, mapSelection } from './step-mapping';
 import {
   applyBatchSpliceGroup as applyBatchSpliceGroupImpl,
@@ -52,10 +53,10 @@ export {
   transformTextSplice,
 } from './step-mapping';
 
-/** Callback invoked when an immutable step replaces a node along a spine. */
+/** Callback notified whenever a step replaces `prev` with a cloned node `next`. */
 export type NodeReplaceObserver = (prev: object, next: object) => void;
 
-/** Session-backed live node tracker for O(1) NodeKey deduplication across arbitrary document sizes. */
+/** Tracker preserving live node keys and liveness across step application. */
 export interface NodeLiveTracker {
   readonly hasNodeKey: (node: object) => boolean;
   readonly isLiveNode: (node: object) => boolean;
@@ -65,24 +66,24 @@ export interface NodeLiveTracker {
   readonly unmarkNode?: (node: object) => void;
 }
 
-/** Observer accepted by step application to preserve NodeKeys and track live nodes. */
+/** Observer passed to `applyStep` to track replaced and live nodes. */
 export type StepNodeObserver = NodeReplaceObserver | NodeLiveTracker;
 
 const { hasOwn, keys: objKeys } = Object;
-const nonEmpty = <T extends Record<string, unknown>>(obj: T): T | undefined =>
-  objKeys(obj).length ? obj : undefined;
-const isTracker = (o?: StepNodeObserver): o is NodeLiveTracker => isObj(o);
-const getReplaceFn = (o?: StepNodeObserver): NodeReplaceObserver | undefined =>
+const nonEmpty = <T extends Record<string, unknown>>(o: T): T | undefined =>
+  objKeys(o).length ? o : undefined;
+const asTrk = (o?: StepNodeObserver): NodeLiveTracker | undefined =>
+  isObj(o) ? (o as NodeLiveTracker) : undefined;
+const asRep = (o?: StepNodeObserver) =>
   isFunction(o) ? o : o?.preserveNodeKey;
-const copyNullProto = <T>(
-  src?: Readonly<Record<string, T>>
-): Record<string, T> => Object.assign(createNullProtoRecord<T>(), src);
+const cpNull = <T>(src?: Readonly<Record<string, T>>): Record<string, T> =>
+  Object.assign(createNullProtoRecord<T>(), src);
 
-function assertIdx(v: number, min: number, max: number, label: string): void {
+const assertIdx = (v: number, min: number, max: number, label: string) => {
   if (!Number.isSafeInteger(v) || v < min || v > max) {
     fail(`Invalid ${label} ${String(v)}`);
   }
-}
+};
 
 function assertPath(path: Path, allowEmpty = false): void {
   if (!Array.isArray(path) || (!allowEmpty && !path.length)) {
@@ -102,38 +103,34 @@ const splitPath = (path: Path): readonly [Path, number] => {
 
 function cloneDedup(
   node: Descendant,
-  tracker: NodeLiveTracker | undefined,
-  onReplace: NodeReplaceObserver | undefined,
+  trk: NodeLiveTracker | undefined,
+  rep: NodeReplaceObserver | undefined,
   seen: Set<object>
 ): Descendant {
   countWork('canonicalNodes');
   countWork('allocatedNodes');
-  const dup = seen.has(node) || Boolean(tracker?.isLiveNode(node));
+  const dup = seen.has(node) || Boolean(trk?.isLiveNode(node));
   seen.add(node);
-  const cloned: Descendant = isTextNode(node)
+  const cl: Descendant = isTextNode(node)
     ? cloneValue(node)
     : {
         ...cloneValue({ ...node, children: undefined }),
-        children: node.children.map((c) =>
-          cloneDedup(c, tracker, onReplace, seen)
-        ),
+        children: node.children.map((c) => cloneDedup(c, trk, rep, seen)),
       };
-  if (!dup && onReplace && (!tracker || tracker.hasNodeKey(node))) {
-    onReplace(node, cloned);
-  }
-  return cloned;
+  if (!dup && rep && (!trk || trk.hasNodeKey(node))) rep(node, cl);
+  return cl;
 }
 
-function collectRefs(nodes: readonly Descendant[], out: Set<object>): void {
+const collectRefs = (nodes: readonly Descendant[], out: Set<object>): void => {
   for (const n of nodes) {
     out.add(n);
     if (isElementNode(n)) collectRefs(n.children, out);
   }
-}
+};
 
 const withDoc = (
-  value: DocumentValue,
-  patch: {
+  v: DocumentValue,
+  p: {
     readonly chunks?: ChunkedList<Descendant>;
     readonly meta?: DocumentValue['meta'];
     readonly records?: DocumentValue['records'];
@@ -141,10 +138,10 @@ const withDoc = (
   }
 ): DocumentValue =>
   createChunkedDocValue(
-    patch.chunks ?? getDocMainChunks(value),
-    'roots' in patch ? patch.roots : value.roots,
-    'records' in patch ? patch.records : value.records,
-    'meta' in patch ? patch.meta : value.meta
+    p.chunks ?? getDocMainChunks(v),
+    'roots' in p ? p.roots : v.roots,
+    'records' in p ? p.records : v.records,
+    'meta' in p ? p.meta : v.meta
   );
 
 /** Reads a node at `path` from a DocumentValue without flattening chunked main children. */
@@ -169,508 +166,385 @@ export function getNodeAtDoc(
         : null;
 }
 
-/** Returns the exact inverse Step that undoes a given Step. */
-export function invertStep(step: Step): Step {
-  switch (step.kind) {
-    case 'spliceText':
-    case 'spliceChildren': {
-      return { ...step, insert: step.removed, removed: step.insert } as Step;
-    }
-    case 'setLeafMarks':
-    case 'setProps':
-    case 'recordOp':
-    case 'setMeta':
-    case 'setSelection': {
-      return { ...step, next: step.prev, prev: step.next } as Step;
-    }
-    case 'moveNode': {
-      return {
-        from: step.to,
-        kind: 'moveNode',
-        to: step.from,
-        ...(step.toRoot !== undefined && { fromRoot: step.toRoot }),
-        ...(step.fromRoot !== undefined && { toRoot: step.fromRoot }),
-      };
-    }
-    case 'splitNode':
-    case 'joinNodes': {
-      const sp = step.kind === 'splitNode';
-      const last = step.path.at(-1);
-      return {
-        ...(step.root !== undefined && { root: step.root }),
-        kind: sp ? 'joinNodes' : 'splitNode',
-        path: [
-          ...step.path.slice(0, -1),
-          sp ? (last ?? 0) + 1 : Math.max(0, (last ?? 1) - 1),
-        ],
-        position: step.position,
-        ...(sp ? { prevProps: step.props } : { props: step.prevProps }),
-      } as Step;
-    }
-    case 'rootOp': {
-      return {
-        kind: 'rootOp',
-        op:
-          step.op === 'create' && step.prev === undefined ? 'delete' : 'create',
-        root: step.root,
-        ...(step.prev !== undefined && { next: step.prev }),
-        ...(step.next !== undefined && { prev: step.next }),
-      };
-    }
-    default: {
-      return fail('Unsupported step');
-    }
-  }
-}
-
-/** Returns the reversed sequence of inverse Steps for a step list. */
-export const invertSteps = (steps: readonly Step[]): Step[] =>
-  steps.slice().reverse().map(invertStep);
+export { invertStep, invertSteps };
 
 function replaceAtArray(
   children: readonly Descendant[],
   path: Path,
-  updater: (target: Descendant) => Descendant,
-  onReplace?: NodeReplaceObserver
+  upd: (t: Descendant) => Descendant,
+  rep?: NodeReplaceObserver
 ): Descendant[] {
   assertPath(path);
-  const depth = path.length;
-  countWork('allocatedNodes', depth);
-  const stack = new Array<readonly Descendant[]>(depth);
-  stack[0] = children;
-  for (let i = 0; i < depth - 1; i += 1) {
-    const parent = stack[i][path[i]];
-    if (!parent || !isElementNode(parent)) {
-      fail(`Expected element at depth ${i}`);
-    }
-    stack[i + 1] = parent.children;
+  const d = path.length;
+  countWork('allocatedNodes', d);
+  const st = new Array<readonly Descendant[]>(d);
+  st[0] = children;
+  for (let i = 0; i < d - 1; i += 1) {
+    const p = st[i][path[i]];
+    if (!p || !isElementNode(p)) fail(`Expected element at depth ${i}`);
+    st[i + 1] = p.children;
   }
-  const target = stack[depth - 1][path[depth - 1]];
-  if (!target) fail(`Missing node [${path}]`);
-  let updated = updater(target);
-  onReplace?.(target, updated);
-  for (let i = depth - 1; ; i -= 1) {
-    countWork('sequence.copy', stack[i].length);
-    const nextList = stack[i].slice();
-    nextList[path[i]] = updated;
-    if (i === 0) return nextList;
-    const parent = stack[i - 1][path[i - 1]] as ElementNode;
-    updated = { ...parent, children: nextList };
-    onReplace?.(parent, updated);
+  const tgt = st[d - 1][path[d - 1]];
+  if (!tgt) fail(`Missing node [${path}]`);
+  let cur = upd(tgt);
+  rep?.(tgt, cur);
+  for (let i = d - 1; ; i -= 1) {
+    countWork('sequence.copy', st[i].length);
+    const nx = st[i].slice();
+    nx[path[i]] = cur;
+    if (!i) return nx;
+    const p = st[i - 1][path[i - 1]] as ElementNode;
+    cur = { ...p, children: nx };
+    rep?.(p, cur);
   }
 }
 
-function replaceAtChunked(
-  chunks: ChunkedList<Descendant>,
-  path: Path,
-  updater: (target: Descendant) => Descendant,
-  onReplace?: NodeReplaceObserver
-): ChunkedList<Descendant> {
-  assertPath(path);
-  countWork('allocatedNodes');
-  const idx0 = path[0];
-  const top = idx0 < chunks.length ? chunkedGet(chunks, idx0) : undefined;
-  if (!top) fail(`Missing node [${path}]`);
-  let updated: Descendant;
-  if (path.length === 1) updated = updater(top);
-  else {
-    if (!isElementNode(top)) fail('Expected element at depth 0');
-    updated = {
-      ...top,
-      children: replaceAtArray(top.children, path.slice(1), updater, onReplace),
-    };
-  }
-  onReplace?.(top, updated);
-  return chunkedSet(chunks, idx0, updated);
-}
-
-function prepareSpliceInsert(
-  insert: readonly Descendant[],
-  removed: readonly Descendant[],
-  observer: StepNodeObserver | undefined,
-  dedupRefs: boolean,
-  fallbackList?: readonly Descendant[]
+function prepInsert(
+  ins: readonly Descendant[],
+  rem: readonly Descendant[],
+  obs: StepNodeObserver | undefined,
+  dedup: boolean,
+  fb?: readonly Descendant[]
 ): readonly Descendant[] {
-  const tracker = isTracker(observer) ? observer : undefined;
-  if (tracker) for (const item of removed) tracker.unmarkLiveTree(item);
-  let out = insert;
-  if (dedupRefs && insert.length) {
+  const trk = asTrk(obs);
+  if (trk) for (const x of rem) trk.unmarkLiveTree(x);
+  let out = ins;
+  if (dedup && ins.length) {
     const seen = new Set<object>();
-    if (!tracker && fallbackList) collectRefs(fallbackList, seen);
-    const onReplace = getReplaceFn(observer);
-    out = insert.map((item) => cloneDedup(item, tracker, onReplace, seen));
+    if (!trk && fb) collectRefs(fb, seen);
+    const rep = asRep(obs);
+    out = ins.map((x) => cloneDedup(x, trk, rep, seen));
   }
-  if (tracker) for (const item of out) tracker.markLiveTree(item);
+  if (trk) for (const x of out) trk.markLiveTree(x);
   return out;
 }
 
-function checkRemovedAndPrepare(
+function checkSplice(
   list: readonly Descendant[] | ChunkedList<Descendant>,
-  index: number,
-  deleteCount: number,
-  insert: readonly Descendant[],
-  observer: StepNodeObserver | undefined,
-  expectedRemoved: readonly Descendant[] | undefined,
-  dedupRefs: boolean
+  idx: number,
+  del: number,
+  ins: readonly Descendant[],
+  obs: StepNodeObserver | undefined,
+  exp: readonly Descendant[] | undefined,
+  dedup: boolean
 ): readonly Descendant[] {
-  const { length } = list;
-  assertIdx(index, 0, length, 'splice index');
-  assertIdx(deleteCount, 0, length - index, 'splice deleteCount');
+  assertIdx(idx, 0, list.length, 'splice index');
+  assertIdx(del, 0, list.length - idx, 'splice deleteCount');
   const flat = Array.isArray(list);
-  const removed: Descendant[] = [];
-  for (let i = 0; i < deleteCount; i += 1) {
+  const rem: Descendant[] = [];
+  for (let i = 0; i < del; i += 1) {
     const cur = flat
-      ? list[index + i]
-      : chunkedGet(list as ChunkedList<Descendant>, index + i);
-    if (cur) removed.push(cur);
-    if (
-      expectedRemoved &&
-      i < expectedRemoved.length &&
-      !sameValue(cur, expectedRemoved[i])
-    ) {
-      fail(`Stale spliceChildren at ${index + i}`);
+      ? list[idx + i]
+      : chunkedGet(list as ChunkedList<Descendant>, idx + i);
+    if (cur) rem.push(cur);
+    if (exp && i < exp.length && !sameValue(cur, exp[i])) {
+      fail(`Stale spliceChildren at ${idx + i}`);
     }
   }
-  return prepareSpliceInsert(
-    insert,
-    removed,
-    observer,
-    dedupRefs,
+  return prepInsert(
+    ins,
+    rem,
+    obs,
+    dedup,
     flat
       ? list
-      : isTracker(observer)
+      : asTrk(obs)
         ? undefined
         : chunkedToArray(list as ChunkedList<Descendant>)
   );
 }
 
-function applyRecordPatch<T extends Record<string, unknown>>(
+function patchRec<T extends Record<string, unknown>>(
   base: T,
   prev: Readonly<Record<string, unknown>>,
   next: Readonly<Record<string, unknown>>,
-  nodeMode?: 'element' | 'text'
+  mode?: 'element' | 'text'
 ): T {
   const out: Record<string, unknown> = { ...base };
   const skip = (k: string) =>
     !isSafeObjectKey(k) ||
-    (nodeMode !== undefined && (k === 'children' || k === 'text'));
+    (mode !== undefined && (k === 'children' || k === 'text'));
   for (const k of objKeys(prev)) {
-    if (skip(k) || (nodeMode !== undefined && k === 'type')) continue;
-    if (!hasOwn(next, k) || next[k] === undefined) delete out[k];
+    if (
+      !skip(k) &&
+      !(mode !== undefined && k === 'type') &&
+      (!hasOwn(next, k) || next[k] === undefined)
+    ) {
+      delete out[k];
+    }
   }
   for (const k of objKeys(next)) {
     if (skip(k)) continue;
-    const val = next[k];
-    if (nodeMode !== undefined && k === 'type') {
-      if (nodeMode === 'element' && isString(val) && val) out.type = val;
-      continue;
-    }
-    if (val === undefined) delete out[k];
-    else out[k] = cloneValue(val);
+    const v = next[k];
+    if (mode !== undefined && k === 'type') {
+      if (mode === 'element' && isString(v) && v) out.type = v;
+    } else if (v === undefined) delete out[k];
+    else out[k] = cloneValue(v);
   }
   return out as T;
 }
 
-function namedRoot(value: DocumentValue, root: string): readonly Descendant[] {
-  assertSafeObjectKey(root, 'root name');
-  return getOwn(value.roots, root) ?? fail(`Unknown root "${root}"`);
-}
+const namedRoot = (v: DocumentValue, r: string) => {
+  assertSafeObjectKey(r, 'root name');
+  return getOwn(v.roots, r) ?? fail(`Unknown root "${r}"`);
+};
 
 function replaceInRoot(
-  value: DocumentValue,
-  root: string | undefined,
+  v: DocumentValue,
+  r: string | undefined,
   path: Path,
-  updater: (target: Descendant) => Descendant,
-  observer?: StepNodeObserver
+  upd: (t: Descendant) => Descendant,
+  obs?: StepNodeObserver
 ): DocumentValue {
-  const chunks = replaceAtChunked(
-    root === undefined
-      ? getDocMainChunks(value)
-      : getRootChunks(namedRoot(value, root)),
-    path,
-    updater,
-    getReplaceFn(observer)
-  );
+  assertPath(path);
+  countWork('allocatedNodes');
+  const cs =
+    r === undefined ? getDocMainChunks(v) : getRootChunks(namedRoot(v, r));
+  const i0 = path[0];
+  const top = i0 < cs.length ? chunkedGet(cs, i0) : undefined;
+  if (!top) fail(`Missing node [${path}]`);
+  const rep = asRep(obs);
+  const nx =
+    path.length === 1
+      ? upd(top)
+      : isElementNode(top)
+        ? {
+            ...top,
+            children: replaceAtArray(top.children, path.slice(1), upd, rep),
+          }
+        : fail('Expected element at depth 0');
+  rep?.(top, nx);
+  const chunks = chunkedSet(cs, i0, nx);
   return withDoc(
-    value,
-    root === undefined
+    v,
+    r === undefined
       ? { chunks }
-      : { roots: { ...value.roots, [root]: readChunkedRoot(chunks) } }
+      : { roots: { ...v.roots, [r]: readChunkedRoot(chunks) } }
   );
 }
 
 function spliceInRoot(
-  value: DocumentValue,
-  root: string | undefined,
+  v: DocumentValue,
+  r: string | undefined,
   path: Path,
-  index: number,
-  deleteCount: number,
-  insert: readonly Descendant[],
-  observer?: StepNodeObserver,
-  expectedRemoved?: readonly Descendant[],
-  dedupRefs = false
+  idx: number,
+  del: number,
+  ins: readonly Descendant[],
+  obs?: StepNodeObserver,
+  exp?: readonly Descendant[],
+  dedup = false
 ): DocumentValue {
   assertPath(path, true);
-  const spliceList = (list: readonly Descendant[]) => {
-    const prep = checkRemovedAndPrepare(
-      list,
-      index,
-      deleteCount,
-      insert,
-      observer,
-      expectedRemoved,
-      dedupRefs
-    );
-    countWork('sequence.copy', list.length - deleteCount + prep.length);
-    return list.slice(0, index).concat(prep, list.slice(index + deleteCount));
+  const spList = (list: readonly Descendant[]) => {
+    const prep = checkSplice(list, idx, del, ins, obs, exp, dedup);
+    countWork('sequence.copy', list.length - del + prep.length);
+    return list.slice(0, idx).concat(prep, list.slice(idx + del));
   };
   if (path.length) {
     return replaceInRoot(
-      value,
-      root,
+      v,
+      r,
       path,
-      (node) =>
-        isElementNode(node)
-          ? { ...node, children: spliceList(node.children) }
+      (n) =>
+        isElementNode(n)
+          ? { ...n, children: spList(n.children) }
           : fail(`Expected element [${path}]`),
-      observer
+      obs
     );
   }
-  if (root === undefined) {
-    const chunks = getDocMainChunks(value);
-    const prep = checkRemovedAndPrepare(
-      chunks,
-      index,
-      deleteCount,
-      insert,
-      observer,
-      expectedRemoved,
-      dedupRefs
-    );
-    return withDoc(value, {
-      chunks: chunkedSplice(chunks, index, deleteCount, prep),
+  if (r === undefined) {
+    const cs = getDocMainChunks(v);
+    return withDoc(v, {
+      chunks: chunkedSplice(
+        cs,
+        idx,
+        del,
+        checkSplice(cs, idx, del, ins, obs, exp, dedup)
+      ),
     });
   }
-  return withDoc(value, {
-    roots: { ...value.roots, [root]: spliceList(namedRoot(value, root)) },
-  });
+  return withDoc(v, { roots: { ...v.roots, [r]: spList(namedRoot(v, r)) } });
 }
 
 function applyPointStepToNode(
-  node: Descendant,
-  step: Extract<
+  n: Descendant,
+  s: Extract<
     Step,
     { readonly kind: 'setLeafMarks' | 'setProps' | 'spliceText' }
   >
 ): Descendant {
-  if (step.kind !== 'spliceText') {
-    if (step.kind === 'setLeafMarks' && !isTextNode(node)) {
-      fail(`Expected text [${step.path}]`);
+  if (s.kind !== 'spliceText') {
+    if (s.kind === 'setLeafMarks' && !isTextNode(n)) {
+      fail(`Expected text [${s.path}]`);
     }
-    return applyRecordPatch(
-      node,
-      step.prev,
-      step.next,
-      step.kind === 'setProps' && isElementNode(node) ? 'element' : 'text'
+    return patchRec(
+      n,
+      s.prev,
+      s.next,
+      s.kind === 'setProps' && isElementNode(n) ? 'element' : 'text'
     );
   }
-  if (!isTextNode(node)) fail(`Expected text [${step.path}]`);
-  const remLen = step.removed.length;
-  assertIdx(step.offset, 0, node.text.length - remLen, 'spliceText');
-  if (
-    remLen > 0 &&
-    node.text.slice(step.offset, step.offset + remLen) !== step.removed
-  ) {
-    fail(`Stale spliceText [${step.path}]`);
+  if (!isTextNode(n)) fail(`Expected text [${s.path}]`);
+  const rl = s.removed.length;
+  assertIdx(s.offset, 0, n.text.length - rl, 'spliceText');
+  if (rl > 0 && n.text.slice(s.offset, s.offset + rl) !== s.removed) {
+    fail(`Stale spliceText [${s.path}]`);
   }
   return {
-    ...node,
-    text:
-      node.text.slice(0, step.offset) +
-      step.insert +
-      node.text.slice(step.offset + remLen),
+    ...n,
+    text: n.text.slice(0, s.offset) + s.insert + n.text.slice(s.offset + rl),
   };
 }
 
 /** Applies a single canonical Step immutably onto a DocumentValue. */
 export function applyStep(
-  value: DocumentValue,
-  step: Step,
-  observer?: StepNodeObserver
+  v: DocumentValue,
+  s: Step,
+  obs?: StepNodeObserver
 ): DocumentValue {
-  const onReplace = getReplaceFn(observer);
-  const tracker = isTracker(observer) ? observer : undefined;
-  switch (step.kind) {
+  const rep = asRep(obs);
+  const trk = asTrk(obs);
+  switch (s.kind) {
     case 'setProps':
     case 'setLeafMarks':
     case 'spliceText': {
       return replaceInRoot(
-        value,
-        step.root,
-        step.path,
-        (node) => applyPointStepToNode(node, step),
-        observer
+        v,
+        s.root,
+        s.path,
+        (n) => applyPointStepToNode(n, s),
+        obs
       );
     }
     case 'spliceChildren': {
       return spliceInRoot(
-        value,
-        step.root,
-        step.path,
-        step.index,
-        step.removed.length,
-        step.insert,
-        observer,
-        step.removed,
+        v,
+        s.root,
+        s.path,
+        s.index,
+        s.removed.length,
+        s.insert,
+        obs,
+        s.removed,
         true
       );
     }
     case 'moveNode': {
-      const [fp, fi] = splitPath(step.from);
-      const [tp, ti] = splitPath(step.to);
-      const node = getNodeAtDoc(value, step.from, step.fromRoot);
-      if (!node) fail(`Missing move node [${step.from}]`);
-      if (step.fromRoot === step.toRoot && pathEquals(step.from, step.to)) {
-        return value;
-      }
-      const mid = spliceInRoot(value, step.fromRoot, fp, fi, 1, [], onReplace);
-      return spliceInRoot(mid, step.toRoot, tp, ti, 0, [node], onReplace);
+      const [fp, fi] = splitPath(s.from);
+      const [tp, ti] = splitPath(s.to);
+      const n = getNodeAtDoc(v, s.from, s.fromRoot);
+      if (!n) fail(`Missing move node [${s.from}]`);
+      if (s.fromRoot === s.toRoot && pathEquals(s.from, s.to)) return v;
+      return spliceInRoot(
+        spliceInRoot(v, s.fromRoot, fp, fi, 1, [], rep),
+        s.toRoot,
+        tp,
+        ti,
+        0,
+        [n],
+        rep
+      );
     }
     case 'splitNode': {
-      const [pp, idx] = splitPath(step.path);
-      const node = getNodeAtDoc(value, step.path, step.root);
-      if (!node) fail(`Missing split node [${step.path}]`);
-      const rp = (step.props ? cloneValue(step.props) : {}) as Record<
+      const [pp, idx] = splitPath(s.path);
+      const n = getNodeAtDoc(v, s.path, s.root);
+      if (!n) fail(`Missing split node [${s.path}]`);
+      const rp = (s.props ? cloneValue(s.props) : {}) as Record<
         string,
         unknown
       >;
       let left: Descendant;
       let right: Descendant;
-      if (isTextNode(node)) {
-        assertIdx(step.position, 0, node.text.length, 'splitNode');
+      if (isTextNode(n)) {
+        assertIdx(s.position, 0, n.text.length, 'splitNode');
         if (hasOwn(rp, 'type') || hasOwn(rp, 'children')) {
           fail('Invalid splitNode TextNode props');
         }
-        left = { ...node, text: node.text.slice(0, step.position) };
-        right = { ...rp, text: node.text.slice(step.position) };
+        left = { ...n, text: n.text.slice(0, s.position) };
+        right = { ...rp, text: n.text.slice(s.position) };
       } else {
-        assertIdx(step.position, 0, node.children.length, 'splitNode');
-        left = { ...node, children: node.children.slice(0, step.position) };
+        assertIdx(s.position, 0, n.children.length, 'splitNode');
+        left = { ...n, children: n.children.slice(0, s.position) };
         right = {
           ...rp,
-          children: node.children.slice(step.position),
-          type: isString(rp.type) ? rp.type : node.type,
+          children: n.children.slice(s.position),
+          type: isString(rp.type) ? rp.type : n.type,
         };
       }
-      onReplace?.(node, left);
-      tracker?.markLiveTree(right);
-      return spliceInRoot(
-        value,
-        step.root,
-        pp,
-        idx,
-        1,
-        [left, right],
-        onReplace
-      );
+      rep?.(n, left);
+      trk?.markLiveTree(right);
+      return spliceInRoot(v, s.root, pp, idx, 1, [left, right], rep);
     }
     case 'joinNodes': {
-      const [pp, idx] = splitPath(step.path);
+      const [pp, idx] = splitPath(s.path);
       if (idx <= 0) fail('Cannot join at 0');
-      const prevNode = getNodeAtDoc(value, [...pp, idx - 1], step.root);
-      const curNode = getNodeAtDoc(value, step.path, step.root);
-      if (!prevNode || !curNode) fail(`Missing join nodes [${step.path}]`);
-      const textPair = isTextNode(prevNode) && isTextNode(curNode);
-      if (!textPair && !(isElementNode(prevNode) && isElementNode(curNode))) {
+      const a = getNodeAtDoc(v, [...pp, idx - 1], s.root);
+      const b = getNodeAtDoc(v, s.path, s.root);
+      if (!a || !b) fail(`Missing join nodes [${s.path}]`);
+      const txt = isTextNode(a) && isTextNode(b);
+      if (!txt && !(isElementNode(a) && isElementNode(b))) {
         fail('Cannot join mismatched nodes');
       }
-      const prevLen = textPair
-        ? prevNode.text.length
-        : (prevNode as ElementNode).children.length;
-      assertIdx(step.position, prevLen, prevLen, 'joinNodes');
-      const merged: Descendant = textPair
-        ? { ...prevNode, text: prevNode.text + curNode.text }
+      const len = txt ? a.text.length : (a as ElementNode).children.length;
+      assertIdx(s.position, len, len, 'joinNodes');
+      const m: Descendant = txt
+        ? { ...a, text: a.text + b.text }
         : {
-            ...prevNode,
+            ...a,
             children: [
-              ...(prevNode as ElementNode).children,
-              ...(curNode as ElementNode).children,
+              ...(a as ElementNode).children,
+              ...(b as ElementNode).children,
             ],
           };
-      if (textPair) tracker?.unmarkLiveTree(curNode);
-      else tracker?.unmarkNode?.(curNode);
-      onReplace?.(prevNode, merged);
-      return spliceInRoot(
-        value,
-        step.root,
-        pp,
-        idx - 1,
-        2,
-        [merged],
-        onReplace
-      );
+      if (txt) trk?.unmarkLiveTree(b);
+      else trk?.unmarkNode?.(b);
+      rep?.(a, m);
+      return spliceInRoot(v, s.root, pp, idx - 1, 2, [m], rep);
     }
     case 'rootOp': {
-      if (step.root === 'main') fail('Reserved root "main"');
-      assertSafeObjectKey(step.root, 'root name');
-      const nextRoots = copyNullProto(value.roots);
-      const prep = prepareSpliceInsert(
-        step.op === 'create' ? (step.next ?? []) : [],
-        getOwn(value.roots, step.root) ?? [],
-        observer,
+      if (s.root === 'main') fail('Reserved root "main"');
+      assertSafeObjectKey(s.root, 'root name');
+      const nr = cpNull(v.roots);
+      const prep = prepInsert(
+        s.op === 'create' ? (s.next ?? []) : [],
+        getOwn(v.roots, s.root) ?? [],
+        obs,
         true
       );
-      if (step.op === 'create') nextRoots[step.root] = prep;
-      else delete nextRoots[step.root];
-      return withDoc(value, { roots: nonEmpty(nextRoots) });
+      if (s.op === 'create') nr[s.root] = prep;
+      else delete nr[s.root];
+      return withDoc(v, { roots: nonEmpty(nr) });
     }
     case 'recordOp': {
-      assertSafeObjectKey(step.collection, 'record collection');
-      if (!isString(step.id)) failType('Expected record id');
-      const col = getOwn(value.records, step.collection);
-      if (step.next === undefined && (!col || !hasOwn(col, step.id))) {
-        return value;
-      }
-      const nextCol = copyNullProto(col);
-      if (step.next === undefined) delete nextCol[step.id];
-      else {
-        nextCol[step.id] = cloneValue(step.next) as Readonly<
-          Record<string, unknown>
-        >;
-      }
-      const nextRecords = copyNullProto(value.records);
-      if (nonEmpty(nextCol)) nextRecords[step.collection] = nextCol;
-      else delete nextRecords[step.collection];
-      return withDoc(value, { records: nonEmpty(nextRecords) });
+      assertSafeObjectKey(s.collection, 'record collection');
+      if (!isString(s.id)) failType('Expected record id');
+      const col = getOwn(v.records, s.collection);
+      if (s.next === undefined && (!col || !hasOwn(col, s.id))) return v;
+      const nc = cpNull(col);
+      if (s.next === undefined) delete nc[s.id];
+      else nc[s.id] = cloneValue(s.next) as Readonly<Record<string, unknown>>;
+      const nr = cpNull(v.records);
+      if (nonEmpty(nc)) nr[s.collection] = nc;
+      else delete nr[s.collection];
+      return withDoc(v, { records: nonEmpty(nr) });
     }
     case 'setMeta': {
-      return withDoc(value, {
-        meta: nonEmpty(
-          applyRecordPatch({ ...value.meta }, step.prev, step.next)
-        ),
+      return withDoc(v, {
+        meta: nonEmpty(patchRec({ ...v.meta }, s.prev, s.next)),
       });
     }
     default: {
-      return value;
+      return v;
     }
   }
 }
 
-const prepareBatch = (
+const prepBatch = (
   list: readonly Descendant[],
   op: BatchSpliceOp,
-  observer: StepNodeObserver | undefined,
-  expected?: readonly Descendant[]
-) =>
-  checkRemovedAndPrepare(
-    list,
-    op.index,
-    op.deleteCount,
-    op.inserted,
-    observer,
-    expected,
-    true
-  );
+  obs: StepNodeObserver | undefined,
+  exp?: readonly Descendant[]
+) => checkSplice(list, op.index, op.deleteCount, op.inserted, obs, exp, true);
 
 /** Applies an atomic `BatchSpliceGroup` in a single CoW spine copy pass. */
 export const batchSplice = (
@@ -678,8 +552,8 @@ export const batchSplice = (
   group: BatchSpliceGroup,
   observer?: StepNodeObserver
 ): DocumentValue =>
-  applyBatchSpliceGroupImpl(value, group, observer, (list, op) =>
-    prepareBatch(list, op, observer)
+  applyBatchSpliceGroupImpl(value, group, observer, (l, op) =>
+    prepBatch(l, op, observer)
   );
 
 /** Applies a sequence of canonical Steps with single-pass CoW ancestor spine sharing. */
@@ -694,17 +568,15 @@ export const applyGroup = (
     observer,
     applyStep,
     applyPointStepToNode,
-    (list, op, expected) => prepareBatch(list, op, observer, expected)
+    (l, op, exp) => prepBatch(l, op, observer, exp)
   );
 
 /** Applies a sequence of canonical Steps immutably onto a DocumentValue. */
-export function applyStepsToValue(
+export const applyStepsToValue = (
   value: DocumentValue,
   steps: readonly Step[],
   observer?: StepNodeObserver
-): DocumentValue {
-  return applyGroup(value, steps, observer);
-}
+): DocumentValue => applyGroup(value, steps, observer);
 
 /** Step application, inversion, and position-mapping helpers exposed on session hosts. */
 export const sessionSteps = {

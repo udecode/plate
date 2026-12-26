@@ -1,5 +1,7 @@
 import type { StateStore } from '../core/facets';
+import { LIVE_PLUGIN_STORES } from '../core/plugin-core';
 import {
+  type AuthoredPolicyPortApi,
   type CapabilitySlot,
   createPortToken,
   type HistoryReplayPortApi,
@@ -16,9 +18,22 @@ export interface HistoryConfig {
 }
 
 /** Live config store bound per editor by `HistoryPlugin` / `CollabHistoryPlugin`. */
-export const liveHistoryConfig =
+const liveHistoryConfig =
   /*#__PURE__*/
   new WeakMap<object, StateStore<HistoryConfig>>();
+
+export const getLiveHistoryConfig = (
+  editor: object | undefined,
+  options?: HistoryOptions
+): Partial<HistoryConfig> | undefined =>
+  (editor
+    ? (liveHistoryConfig.get(editor)?.get() ??
+      (
+        LIVE_PLUGIN_STORES.get(editor)?.get('history') as
+          | StateStore<HistoryConfig>
+          | undefined
+      )?.get())
+    : undefined) ?? options?.initialState;
 
 /** Controls retention and the time window for grouping adjacent edits. */
 export interface HistoryOptions {
@@ -35,6 +50,9 @@ export const HISTORY_CAPABILITY_ID =
 
 export interface LinearEntry {
   effects: LinearEffect[];
+  replayGuard?: ReturnType<
+    NonNullable<AuthoredPolicyPortApi['captureReplayGuard']>
+  >;
   view: Omit<HistoryEntryView, 'effects'>;
   selectionBefore: Selection | null;
   selectionAfter: Selection | null;

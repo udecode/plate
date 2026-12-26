@@ -12,14 +12,15 @@ import type {
   EditorAdmissionCheck,
 } from './editor-types';
 import type { CompiledPlugins } from './plugin-core';
-import { isObj, nonEmptyString } from './plugin-utils';
+import { isObj } from './plugin-utils';
 import type { CapabilitySlot } from './ports';
-import type { CompiledSchema } from './schema';
 import {
-  DESTROYED_DOC_VALUE,
-  type InternalSession,
-  isDocumentSession,
-} from './session';
+  preserveDocProjectedNodeKeys,
+  runReadProjectionCaps,
+  viewToDocumentValue,
+} from './read-projection';
+import type { CompiledSchema } from './schema';
+import { DESTROYED_DOC_VALUE, type InternalSession } from './session';
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
 import { walkProto } from './surface-runtime';
@@ -38,7 +39,11 @@ import type {
 } from './types';
 import { isElementNode } from './types';
 
-export { runReadProjectionCaps } from './capability-runtime';
+export {
+  preserveDocProjectedNodeKeys,
+  runReadProjectionCaps,
+  viewToDocumentValue,
+};
 export { findElement } from './schema';
 export { DESTROYED_DOC_VALUE };
 export {
@@ -52,7 +57,6 @@ export const AUTHORED_CAPABILITY_ID =
   Symbol.for('platejs.vnext.authored');
 
 const { entries: objEntries, freeze, hasOwn, keys: objKeys } = Object;
-const isEmpty = (o: object | undefined) => !o || !objKeys(o).length;
 const defMeta = (d: Record<string, unknown>, value: unknown) =>
   Object.defineProperty(d, 'metadata', {
     configurable: true,
@@ -60,80 +64,6 @@ const defMeta = (d: Record<string, unknown>, value: unknown) =>
     value,
     writable: false,
   });
-
-export function viewToDocumentValue(v: ReadView): DocumentValue {
-  const d: Record<string, unknown> = { children: v.children };
-  if (!isEmpty(v.roots)) d.roots = v.roots;
-  if (!isEmpty(v.records)) d.records = v.records;
-  if (!isEmpty(v.meta)) {
-    d.meta = v.meta;
-    defMeta(d, v.meta);
-  }
-  return d as unknown as DocumentValue;
-}
-
-const idOf = (n: Descendant) =>
-  nonEmptyString((n as { readonly id?: unknown }).id) ?? null;
-
-function presKeys(
-  raw: readonly Descendant[],
-  proj: readonly Descendant[],
-  copy: (a: object, b: object) => void
-): void {
-  if (raw === proj) return;
-  const rSet = new Set<object>(raw);
-  const byId = new Map<string, Descendant>();
-  for (const r of raw) {
-    const id = idOf(r);
-    if (id && !byId.has(id)) byId.set(id, r);
-  }
-  const cl = new Set<object>();
-  const same = raw.length === proj.length;
-  const ok = (a: Descendant, b: Descendant) =>
-    !cl.has(a) &&
-    isElementNode(a) === isElementNode(b) &&
-    (!isElementNode(a) || a.type === b.type);
-  for (let i = 0; i < proj.length; i += 1) {
-    const p = proj[i];
-    if (rSet.has(p)) {
-      cl.add(p);
-      continue;
-    }
-    const o = getProjectedNodeOrigin(p);
-    const pid = idOf(p);
-    const bid = pid ? byId.get(pid) : undefined;
-    let m: Descendant | undefined =
-      o && rSet.has(o) && !cl.has(o)
-        ? (o as Descendant)
-        : bid && ok(bid, p)
-          ? bid
-          : undefined;
-    if (!m && same) {
-      const r = raw[i];
-      const rid = idOf(r);
-      if ((!rid || !pid || rid === pid) && ok(r, p)) m = r;
-    }
-    if (!m) continue;
-    cl.add(m);
-    copy(m, p);
-    if (isElementNode(m) && isElementNode(p)) {
-      presKeys(m.children, p.children, copy);
-    }
-  }
-}
-
-export function preserveDocProjectedNodeKeys(
-  raw: DocumentValue,
-  view: ReadView,
-  copy: (a: object, b: object) => void
-): void {
-  presKeys(raw.children, view.children, copy);
-  if (raw.roots && view.roots) {
-    for (const [k, ch] of objEntries(view.roots)) {
-      if (Object.hasOwn(raw.roots, k)) presKeys(raw.roots[k], ch, copy);
-    }
-  }
-}
 export const EMPTY_CHILDREN: readonly Descendant[] =
   /*#__PURE__*/
   freeze([]);
@@ -217,6 +147,7 @@ export interface EditorInternalControls {
   readonly getHookMask?: () => number;
   readonly getLastRefusal?: () => unknown;
   readonly getPlugins: () => CompiledPlugins;
+  readonly getProjectedRead?: () => ReadView;
   readonly getRawSession: () => InternalSession;
   readonly getSchema: () => CompiledSchema;
   readonly getSchemaConfig?: () =>
@@ -231,6 +162,7 @@ export interface EditorInternalControls {
   }>;
   readonly isDestroyed: () => boolean;
   readonly isDryRun: () => boolean;
+  readonly isProjected?: () => boolean;
   readonly isReadOnly?: (ignoreHost?: unknown) => boolean;
   readonly isReadOnlyGuarded: () => boolean;
   readonly isView?: boolean;
@@ -255,6 +187,7 @@ export interface EditorInternalControls {
     projector: TxProjectorContext,
     fn: () => T
   ) => T;
+  readonly scopedRoot?: string;
   readonly setViewFlags: (patch: EditorViewStatePatch) => void;
   readonly subscribeChange: (
     event: 'nodeChange' | 'textChange',
@@ -280,9 +213,8 @@ export function runWithInternalReadOnlyBypass<T>(
   target: Editor | InternalSession,
   fn: () => T
 ): T {
-  const key: object = isDocumentSession(target)
-    ? target
-    : (EDITOR_INTERNALS.get(target)?.getRawSession() ?? target);
+  const key: object =
+    EDITOR_INTERNALS.get(target as Editor)?.getRawSession() ?? target;
   if (roBypass.has(key)) return fn();
   roBypass.add(key);
   try {
@@ -609,4 +541,13 @@ export const VIEW_CARET_HOOKS: {
   onPlace?: (editor: Editor, selection: Selection) => void;
   unregister?: (rootEd: Editor, view: Editor) => void;
   withActor?: <T>(view: Editor, fn: () => T) => T;
+} = {};
+
+export const KIT_DIFF_HOOK: {
+  diff?: (
+    prev: CompiledPlugins,
+    next: CompiledPlugins,
+    schema: CompiledSchema,
+    aff: Set<string>
+  ) => boolean;
 } = {};

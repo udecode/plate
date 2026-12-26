@@ -40,6 +40,10 @@ import {
 import { EDITOR_PRESENTATIONS } from './presentation-bindings';
 import { buildCommit, createEditorUpdate } from './publish';
 import {
+  hasActiveReadProjection,
+  runReadProjectionCaps,
+} from './read-projection';
+import {
   attachSurfaceReaderProps,
   type EditorView,
   readStateOf,
@@ -50,7 +54,6 @@ import {
   VIEW_LENS_ERROR_FACTORIES,
   wrapRootScopedTransaction,
 } from './scope-root';
-import type { projectSelectionForLens } from './scope-selection';
 import { resolveSelectionRoot } from './selection-root';
 import {
   type AnchorHandle,
@@ -79,6 +82,7 @@ import {
 import { setEditorViewComposing } from './view-composition';
 import {
   reviveEditorView,
+  SCOPE_VIEW_FACTORY,
   VIEW_LOCAL_PORTS,
   VIEW_REVIVERS,
 } from './view-local-ports';
@@ -103,7 +107,13 @@ type OptMeta = CommitMeta | undefined;
 type OptAuth = ViewAuthoredState | undefined;
 type NormalizedLens = import('./ports').EditorLensPort & {
   readonly capabilityId?: symbol;
-  readonly projectSelection?: typeof projectSelectionForLens;
+  readonly projectSelection?: (
+    rawSel: Selection | null,
+    rawView: ReadView,
+    projDoc: DocumentValue,
+    session?: InternalSession,
+    parent?: number
+  ) => Selection | null;
   readonly projectTransaction?: ProjectedTxWrapper;
 };
 type AuthoredPortShape = {
@@ -538,9 +548,7 @@ export function createView(
         sel === sess.selection &&
         marks === sess.storedMarks
           ? rootCtl.projectRawReadView(s.size ? s : undefined)
-          : (rootCtl
-              ?.getCapRuntime?.()
-              ?.runReadProjectionCaps(sess, v, caps, s) ?? v);
+          : runReadProjectionCaps(sess, v, caps, s);
       for (const l of lenses) {
         const doc = l.projectValue(viewToDocumentValue(cur));
         cur = toReadView(
@@ -924,10 +932,12 @@ export function createView(
 
   const ctl: EditorSurfaceRuntime &
     EditorInternalControls & {
+      readonly [SCOPE_VIEW_FACTORY]: typeof createView;
       readonly getView: () => OptAuth;
       readonly isProposeOnly: () => boolean;
       readonly setView: (next: OptAuth) => void;
     } = {
+    [SCOPE_VIEW_FACTORY]: createView,
     admissionChecks: checks,
     allowReadOnlyLensTx: anyRoLens,
     getActiveProjectionMode: activeProjMode,
@@ -973,11 +983,9 @@ export function createView(
       hasReadProj() ||
       Boolean(scopedRoot) ||
       Boolean(
-        rootCtl
-          ?.getCapRuntime?.()
-          ?.hasActiveReadProjection(getCaps(), getHookMask(), (t) =>
-            parentEditor.getPort(t)
-          )
+        hasActiveReadProjection(getCaps(), getHookMask(), (t) =>
+          parentEditor.getPort(t)
+        )
       ),
     isProposeOnly: () => isProposeOnly,
     isReadOnly: (ignoreHost?: unknown) => isReadOnly(true, ignoreHost),

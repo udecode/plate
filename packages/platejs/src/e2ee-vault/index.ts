@@ -71,3 +71,87 @@ export {
 } from './e2ee-vault-05';
 
 export { inspectVaultArchiveOpacity, openVaultArchive } from './e2ee-vault-06';
+
+export {
+  type CausalAuthorityResolution,
+  resolveCausalAuthorityDag,
+} from '../sync/e2ee/authority-dag';
+export {
+  createBlindRelay,
+  loopbackBlindRelayTransport,
+} from '../sync/e2ee/blind-relay';
+export {
+  type AeadEnvelopePayload,
+  createEd25519EgWalkerSigner,
+  createEd25519EgWalkerVerifier,
+  createEpochAeadCipher,
+  decryptAeadPayload,
+  deriveX25519KeyPairFromSecret,
+  encryptAeadPayload,
+  fromBase64Url,
+  generateEd25519KeyPair,
+  toBase64Url,
+} from '../sync/e2ee/crypto';
+export {
+  type BlindRelay,
+  type BlindRelayEnvelopePage,
+  type BlindRelayEpochResult,
+  type BlindRelayEvent,
+  type BlindRelayOptions,
+  type BlindRelayPublishResult,
+  type BlindRelayTransport,
+  createGenesisKeyEpoch,
+  decryptEnvelope,
+  type DeviceIdentity,
+  type DevicePublicIdentity,
+  type E2eeEpochMember,
+  type E2eeMemberInput,
+  type EncryptedEnvelope,
+  type EncryptedEnvelopeV1,
+  type EncryptedEnvelopeV2,
+  encryptEnvelope,
+  type EnvelopeAuditMetadata,
+  type EnvelopeKind,
+  type EnvelopeLagStatus,
+  type EpochConflictResolution,
+  generateDeviceIdentity,
+  type KeyEpochId,
+  type KeyEpochRecord,
+  type KeyEpochResult,
+  type LaggingWriterSummary,
+  type RatchetTreePathEntry,
+  type RatchetTreeUpdate,
+  type RelayBaseVersionAnchor,
+  rotateKeyEpoch,
+  type TreePathCiphertext,
+  type UnreadableEnvelope,
+  type UnreadableEnvelopeReason,
+  unwrapEpochKey,
+  type VerifiedKeyEpochGraph,
+  verifyKeyEpochGraph,
+  type VerifyKeyEpochGraphResult,
+  type VersionVector,
+} from '../sync/e2ee/e2ee';
+export {
+  computeMembersHash,
+  type E2eeMemberRole,
+  type EpochMembershipOp,
+  isPowerOfTwo,
+  nextPowerOfTwo,
+  type RatchetConflictResolution,
+  type RatchetEpochLike,
+  type RatchetEpochMember,
+  type RatchetInternalNode,
+  type RatchetMemberInput,
+  type RatchetPathCiphertext,
+  type RatchetPathEntry,
+  type RatchetTreeUpdatePayload,
+  type ReconstructedRatchetTree,
+  signRatchetEpoch,
+  sortMembershipOps,
+} from '../sync/e2ee/ratchet-geometry';
+export {
+  buildRatchetTreeUpdate,
+  verifyAndApplyRatchetTreeUpdate,
+} from '../sync/e2ee/ratchet-tree';
+export { unwrapRatchetEpochKey } from '../sync/e2ee/ratchet-unwrap';

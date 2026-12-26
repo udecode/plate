@@ -91,7 +91,7 @@ export const plateUiInvariantSteps = [
           file === 'apps/www/src/registry/bases/base/ui/checkbox.tsx' ||
           file === 'apps/www/src/registry/registry-features.ts' ||
           file.startsWith('packages/platejs/src/features/database/') ||
-          file.startsWith('packages/platejs/src/subpaths/database/react/') ||
+          file.startsWith('packages/platejs/src/features/database/react/') ||
           /^(?:apps\/www|private-apps\/(?:space(?:\/apps\/web)?|agent))\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
             file
           )

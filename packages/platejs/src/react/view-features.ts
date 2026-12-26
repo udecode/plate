@@ -15,8 +15,8 @@ import {
   NOOP,
   type ResolvedViewProps,
   syncAttrs,
-  withViewFacetKind,
 } from './plate-view-shared';
+import { withViewFacetKind } from './view-facet-kind';
 
 /** Live view descriptor passed to `ViewFeature.mount` and `overlay` renderers. */
 export interface MountedView {

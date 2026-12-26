@@ -22,6 +22,14 @@ export const BUILTIN_CMD_RUNNER =
   /*#__PURE__*/
   Symbol('platejs.builtinCmdRunner');
 
+export const CMD_OVERRIDE_RUNNER =
+  /*#__PURE__*/
+  Symbol('platejs.cmdOverrideRunner');
+
+export const KEYMAP_STORES =
+  /*#__PURE__*/
+  Symbol('platejs.keymapStores');
+
 export const PRECEDENCE_RANK: Readonly<Record<Precedence, number>> =
   /*#__PURE__*/
   Object.freeze({
@@ -52,6 +60,13 @@ export interface CompiledPlugins {
   >;
   readonly pluginOrder: readonly string[];
   readonly rawPlugins: readonly Plugin[];
+  readonly runCommandOverride?: <In, Out>(
+    tx: any,
+    cmd: Command<In, Out>,
+    input: In,
+    ov: CommandOverrideMap | undefined,
+    baseRun: (tx: any, input: In) => Out
+  ) => Out;
 }
 
 const EMPTY_MAP =
@@ -105,3 +120,34 @@ export const setPluginAliases = (
 
 export const getPluginAliases = (compiled: CompiledPlugins) =>
   PLUGIN_ALIASES.get(compiled);
+
+export const getFacetEntryByName = (
+  compiled: CompiledPlugins | undefined,
+  name: string
+): Facet<any, any> | undefined => {
+  if (!compiled) return undefined;
+  for (const tok of compiled.facetValues.keys()) {
+    if (tok.name === name) return tok;
+  }
+  return undefined;
+};
+
+export const getFacetByName = <Out>(
+  compiled: CompiledPlugins | undefined,
+  name: string
+): Out | undefined => {
+  const tok = getFacetEntryByName(compiled, name);
+  return tok && compiled ? compiled.getFacet(tok) : undefined;
+};
+
+export const STORE_RESET_HOOK: {
+  get?: readonly [
+    (editor: any, key: string) => any,
+    (editor: any, key: string) => any,
+  ];
+  reset?: (editor: any) => void;
+} = {};
+
+export const LIVE_PLUGIN_STORES =
+  /*#__PURE__*/
+  new WeakMap<object, Map<string, any>>();

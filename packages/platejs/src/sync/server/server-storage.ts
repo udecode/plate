@@ -22,7 +22,7 @@ import {
   sha256HexFields,
   signEd25519,
   toBase64Url,
-} from '../local/crypto';
+} from '../e2ee/crypto';
 import type { WireEnvelopeV4 } from '../wire';
 import { canonicalAuditChange } from './audit';
 import { SyncServerRoom } from './room';

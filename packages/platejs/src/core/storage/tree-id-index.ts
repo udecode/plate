@@ -1,6 +1,7 @@
 import type { Descendant, Path } from '../types';
 import { isElementNode } from '../types';
 import { type CountOrderTree, isOrderLeaf, type OrderNode } from './count-tree';
+import { ensureTreeIndexed, locateTreeObject } from './tree-object-index';
 
 function trackIds(
   node: Descendant,
@@ -43,7 +44,7 @@ export function locateTreeById(
   const l = tree._lin;
   let byId = l.i === tree ? l.d : undefined;
   if (!byId) {
-    tree.ensureIndexed();
+    ensureTreeIndexed(tree);
     const map = new Map<string, object>();
     indexIds(tree.root, map);
     l.d = map;
@@ -60,7 +61,7 @@ export function locateTreeById(
   }
   const obj = byId.get(id);
   if (!obj) return null;
-  const path = tree.locateObject(obj);
+  const path = locateTreeObject(tree, obj);
   return path ? [obj as Descendant, path] : null;
 }
 

@@ -1,9 +1,13 @@
-import { cloneValue } from '../clone';
 import { getOrInit } from '../plugin-utils';
 import { isCrossRootMovedPath, mapPoint } from '../step-mapping';
 import type { Point, Step } from '../types';
 
 const CHUNK_SIZE = 250;
+const cp = (p: Point): Point => ({
+  offset: p.offset,
+  path: [...p.path],
+  ...(p.root !== undefined && { root: p.root }),
+});
 
 /** Live document point anchor that tracks edits across commits. */
 export interface AnchorHandle {
@@ -21,67 +25,63 @@ export interface RangeAnchorHandle {
   readonly root?: string;
 }
 
-interface ChunkedAnchorEntry {
-  anchor: Point | null;
-  base: number;
-  chunk: AnchorChunk | null;
-  focus: Point | null | undefined;
+interface Entry {
+  a: Point | null;
+  b: number;
+  c: Chunk | null;
+  f: Point | null | undefined;
   readonly id: number;
-  root?: string;
+  r?: string;
 }
-
-interface AnchorChunk {
-  base: number;
-  entries: ChunkedAnchorEntry[];
-  maxSpan: number;
+interface Chunk {
+  b: number;
+  es: Entry[];
+  s: number;
 }
 
 const rkOf = (r?: string) => r ?? 'main';
-const clrEntry = (e: ChunkedAnchorEntry): void => {
-  e.anchor = null;
-  e.focus = null;
-  e.chunk = null;
+const clr = (e: Entry) => {
+  e.a = null;
+  e.f = null;
+  e.c = null;
 };
-const shiftPt = (p: Point, d: number): Point =>
+const sh = (p: Point, d: number): Point =>
   p.path.length ? { ...p, path: [p.path[0] + d, ...p.path.slice(1)] } : p;
-const bounds = (a: Point, f?: Point | null): readonly [number, number] => {
+const bnd = (a: Point, f?: Point | null): readonly [number, number] => {
   const x = a.path[0] ?? 0;
   const y = f ? (f.path[0] ?? 0) : x;
   return x <= y ? [x, y] : [y, x];
 };
-const syncPt = (e: ChunkedAnchorEntry): void => {
-  const { anchor, chunk } = e;
-  if (!chunk || !anchor) return;
-  const d = chunk.base - e.base;
+const sync = (e: Entry) => {
+  const { a, c } = e;
+  if (!c || !a) return;
+  const d = c.b - e.b;
   if (!d) return;
-  e.base = chunk.base;
-  e.anchor = shiftPt(anchor, d);
-  if (e.focus) e.focus = shiftPt(e.focus, d);
+  e.b = c.b;
+  e.a = sh(a, d);
+  if (e.f) e.f = sh(e.f, d);
 };
-const mkChunk = (entries: ChunkedAnchorEntry[]): AnchorChunk => {
-  let base = Infinity;
-  let maxEnd = -Infinity;
-  for (const e of entries) {
-    if (!e.anchor) continue;
-    const [s, en] = bounds(e.anchor, e.focus);
-    if (s < base) base = s;
-    if (en > maxEnd) maxEnd = en;
+const mkChunk = (es: Entry[]): Chunk => {
+  let b = Infinity;
+  let mx = -Infinity;
+  for (const e of es) {
+    if (!e.a) continue;
+    const [s, en] = bnd(e.a, e.f);
+    if (s < b) b = s;
+    if (en > mx) mx = en;
   }
-  const c: AnchorChunk = { base, entries, maxSpan: maxEnd - base };
-  for (const e of entries) {
-    e.chunk = c;
-    e.base = base;
+  const c: Chunk = { b, es, s: mx - b };
+  for (const e of es) {
+    e.c = c;
+    e.b = b;
   }
   return c;
 };
 
-function insertEntry(
-  byRoot: Map<string, AnchorChunk[]>,
-  e: ChunkedAnchorEntry
-): void {
-  if (!e.anchor) return;
-  const cs = getOrInit(byRoot, rkOf(e.root), () => []);
-  const [s, en] = bounds(e.anchor, e.focus);
+function ins(byR: Map<string, Chunk[]>, e: Entry): void {
+  if (!e.a) return;
+  const cs = getOrInit(byR, rkOf(e.r), () => []);
+  const [s, en] = bnd(e.a, e.f);
   if (!cs.length) {
     cs.push(mkChunk([e]));
     return;
@@ -91,70 +91,63 @@ function insertEntry(
   let ci = 0;
   while (lo <= hi) {
     const m = (lo + hi) >>> 1;
-    if (cs[m].base <= s) {
+    if (cs[m].b <= s) {
       ci = m;
       lo = m + 1;
     } else hi = m - 1;
   }
   const c = cs[ci];
-  if (s < c.base) {
-    for (const x of c.entries) {
-      syncPt(x);
-      x.base = s;
+  if (s < c.b) {
+    for (const x of c.es) {
+      sync(x);
+      x.b = s;
     }
-    c.maxSpan += c.base - s;
-    c.base = s;
+    c.s += c.b - s;
+    c.b = s;
   }
-  e.chunk = c;
-  e.base = c.base;
-  if (en - c.base > c.maxSpan) c.maxSpan = en - c.base;
-  c.entries.push(e);
-  if (c.entries.length > CHUNK_SIZE * 2) {
-    for (const x of c.entries) syncPt(x);
-    c.entries.sort(
-      (a, b) =>
-        (a.anchor ? bounds(a.anchor, a.focus)[0] : 0) -
-        (b.anchor ? bounds(b.anchor, b.focus)[0] : 0)
+  e.c = c;
+  e.b = c.b;
+  if (en - c.b > c.s) c.s = en - c.b;
+  c.es.push(e);
+  if (c.es.length > CHUNK_SIZE * 2) {
+    c.es.forEach(sync);
+    c.es.sort(
+      (x, y) => (x.a ? bnd(x.a, x.f)[0] : 0) - (y.a ? bnd(y.a, y.f)[0] : 0)
     );
-    const mid = c.entries.length >>> 1;
-    cs.splice(
-      ci,
-      1,
-      mkChunk(c.entries.slice(0, mid)),
-      mkChunk(c.entries.slice(mid))
-    );
+    const mid = c.es.length >>> 1;
+    cs.splice(ci, 1, mkChunk(c.es.slice(0, mid)), mkChunk(c.es.slice(mid)));
   }
 }
 
-function remapChunk(
-  byId: Map<number, ChunkedAnchorEntry>,
-  cs: AnchorChunk[],
+function remap(
+  byI: Map<number, Entry>,
+  cs: Chunk[],
   ci: number,
   step: Step,
-  reinsert: ChunkedAnchorEntry[]
+  re: Entry[]
 ): number {
-  const { entries } = cs[ci];
-  const surv: ChunkedAnchorEntry[] = [];
-  const origRoot = entries[0]?.root;
-  for (const e of entries) {
-    syncPt(e);
-    const { anchor: a, focus: f, root: r } = e;
-    const moved = a ? isCrossRootMovedPath(a.path, step, r) : false;
+  const { es } = cs[ci];
+  const surv: Entry[] = [];
+  const or = es[0]?.r;
+  for (const e of es) {
+    sync(e);
+    const { a, f, r } = e;
+    const mv = a ? isCrossRootMovedPath(a.path, step, r) : false;
     if (
       a &&
       f !== null &&
-      (!f || moved === isCrossRootMovedPath(f.path, step, r)) &&
-      (e.anchor = mapPoint(a, step, r)) &&
-      (!f || (e.focus = mapPoint(f, step, r)) !== null)
+      (!f || mv === isCrossRootMovedPath(f.path, step, r)) &&
+      (e.a = mapPoint(a, step, r)) &&
+      (!f || (e.f = mapPoint(f, step, r)) !== null)
     ) {
-      if (moved && step.kind === 'moveNode') e.root = step.toRoot;
-      if (e.root !== origRoot) {
-        e.chunk = null;
-        reinsert.push(e);
+      if (mv && step.kind === 'moveNode') e.r = step.toRoot;
+      if (e.r !== or) {
+        e.c = null;
+        re.push(e);
       } else surv.push(e);
     } else {
-      byId.delete(e.id);
-      clrEntry(e);
+      byI.delete(e.id);
+      clr(e);
     }
   }
   if (!surv.length) {
@@ -166,60 +159,35 @@ function remapChunk(
 }
 
 /** Per-root 250-entry block-chunked anchor registry mapping 10k unrelated anchors in O(M/250). */
-export class ChunkedAnchorStore {
-  private readonly _r = new Map<string, AnchorChunk[]>();
-  private readonly _i = new Map<number, ChunkedAnchorEntry>();
+export class AnchorRegistry {
+  private readonly _r = new Map<string, Chunk[]>();
+  private readonly _i = new Map<number, Entry>();
   private _n = 1;
 
   get size() {
     return this._i.size;
   }
-  add(e: ChunkedAnchorEntry): void {
-    this._i.set(e.id, e);
-    insertEntry(this._r, e);
-  }
-  delete(id: number): void {
-    const e = this._i.get(id);
-    if (!e) return;
-    this._i.delete(id);
-    const c = e.chunk;
-    if (c) {
-      const idx = c.entries.indexOf(e);
-      if (idx !== -1) c.entries.splice(idx, 1);
-      if (!c.entries.length) {
-        const rk = rkOf(e.root);
-        const cs = this._r.get(rk);
-        const ci = cs ? cs.indexOf(c) : -1;
-        if (cs && ci !== -1) cs.splice(ci, 1);
-        if (cs && !cs.length) this._r.delete(rk);
-      }
-    }
-    clrEntry(e);
-  }
   clear(): void {
-    for (const e of this._i.values()) clrEntry(e);
+    this._i.forEach(clr);
     this._i.clear();
     this._r.clear();
   }
   mapSteps(steps: readonly Step[]): void {
-    const { _i: byId, _r: byRoot } = this;
-    if (!byId.size) return;
-    for (const step of steps) {
-      const k = step.kind;
-      const reinsert: ChunkedAnchorEntry[] = [];
+    const { _i: byI, _r: byR } = this;
+    if (!byI.size) return;
+    for (const s of steps) {
+      const k = s.kind;
+      const re: Entry[] = [];
       if (k === 'moveNode' || k === 'rootOp') {
-        const rks = new Set(
-          k === 'moveNode'
-            ? [rkOf(step.fromRoot), rkOf(step.toRoot)]
-            : [rkOf(step.root)]
-        );
-        for (const rk of rks) {
-          const cs = byRoot.get(rk);
+        for (const rk of new Set(
+          k === 'moveNode' ? [rkOf(s.fromRoot), rkOf(s.toRoot)] : [rkOf(s.root)]
+        )) {
+          const cs = byR.get(rk);
           if (!cs?.length) continue;
           for (let ci = 0; ci < cs.length; ci += 1) {
-            ci += remapChunk(byId, cs, ci, step, reinsert);
+            ci += remap(byI, cs, ci, s, re);
           }
-          if (!cs.length) byRoot.delete(rk);
+          if (!cs.length) byR.delete(rk);
         }
       } else if (
         k === 'spliceText' ||
@@ -227,80 +195,80 @@ export class ChunkedAnchorStore {
         k === 'splitNode' ||
         k === 'joinNodes'
       ) {
-        const cs = byRoot.get(rkOf(step.root));
+        const cs = byR.get(rkOf(s.root));
         if (!cs?.length) continue;
-        const isSpl = k === 'spliceChildren' && !step.path.length;
-        const isSJ =
-          (k === 'splitNode' || k === 'joinNodes') && step.path.length === 1;
-        const p0 = step.path[0] ?? 0;
-        const lo = isSpl
-          ? step.index
-          : isSJ && k === 'joinNodes'
+        const spl = k === 'spliceChildren' && !s.path.length;
+        const sj =
+          (k === 'splitNode' || k === 'joinNodes') && s.path.length === 1;
+        const p0 = s.path[0] ?? 0;
+        const lo = spl
+          ? s.index
+          : sj && k === 'joinNodes'
             ? Math.max(0, p0 - 1)
             : p0;
-        const hi = isSpl
-          ? step.index + step.removed.length
-          : isSJ
-            ? p0 + 1
-            : lo;
-        const delta = isSpl
-          ? step.insert.length - step.removed.length
-          : isSJ
+        const hi = spl ? s.index + s.removed.length : sj ? p0 + 1 : lo;
+        const d = spl
+          ? s.insert.length - s.removed.length
+          : sj
             ? k === 'splitNode'
               ? 1
               : -1
             : 0;
         for (let ci = 0; ci < cs.length; ci += 1) {
           const c = cs[ci];
-          if (delta && c.base >= hi) c.base += delta;
-          else if (!delta && c.base > lo) break;
-          else if (c.base + c.maxSpan >= lo) {
-            ci += remapChunk(byId, cs, ci, step, reinsert);
-          }
+          if (d && c.b >= hi) c.b += d;
+          else if (!d && c.b > lo) break;
+          else if (c.b + c.s >= lo) ci += remap(byI, cs, ci, s, re);
         }
       }
-      for (const e of reinsert) insertEntry(byRoot, e);
+      for (const e of re) ins(byR, e);
     }
   }
   private _reg<T>(
-    anchor: Point,
-    focus: Point | null | undefined,
-    root: string | undefined,
-    read: (e: ChunkedAnchorEntry) => T
+    a: Point,
+    f: Point | undefined,
+    r: string | undefined,
+    rd: (e: Entry) => T
   ) {
     const id = this._n;
     this._n += 1;
-    const e: ChunkedAnchorEntry = {
-      anchor: cloneValue(anchor),
-      base: 0,
-      chunk: null,
-      focus: focus && cloneValue(focus),
-      id,
-      root,
-    };
-    this.add(e);
+    const e: Entry = { a: cp(a), b: 0, c: null, f: f && cp(f), id, r };
+    this._i.set(id, e);
+    ins(this._r, e);
     return {
-      destroy: () => this.delete(id),
+      destroy: () => {
+        if (!this._i.delete(id)) return;
+        const { c } = e;
+        if (c) {
+          const i = c.es.indexOf(e);
+          if (i !== -1) c.es.splice(i, 1);
+          if (!c.es.length) {
+            const rk = rkOf(e.r);
+            const cs = this._r.get(rk);
+            const ci = cs ? cs.indexOf(c) : -1;
+            if (cs && ci !== -1) cs.splice(ci, 1);
+            if (cs && !cs.length) this._r.delete(rk);
+          }
+        }
+        clr(e);
+      },
       id,
-      read: () => read(e),
+      read: () => rd(e),
       get root() {
-        return e.root;
+        return e.r;
       },
     };
   }
   createPoint(point: Point, root?: string): AnchorHandle {
     return this._reg(point, undefined, root, (e) => {
-      syncPt(e);
-      return e.anchor ? cloneValue(e.anchor) : null;
+      sync(e);
+      return e.a && cp(e.a);
     });
   }
   createRange(anchor: Point, focus: Point, root?: string): RangeAnchorHandle {
-    return this._reg(anchor, focus ?? null, root, (e) => {
-      if (!e.anchor || !e.focus) return null;
-      syncPt(e);
-      return { anchor: cloneValue(e.anchor), focus: cloneValue(e.focus) };
+    return this._reg(anchor, focus, root, (e) => {
+      sync(e);
+      return e.a && e.f ? { anchor: cp(e.a), focus: cp(e.f) } : null;
     });
   }
 }
-
-export { ChunkedAnchorStore as AnchorRegistry };

@@ -12,7 +12,7 @@ export const platejsEntrypointsAF = {
         'explainer',
         'ink',
         'lens',
-        'markdown-core',
+        'markdown',
       ],
       []
     )
@@ -52,9 +52,9 @@ export const platejsEntrypointsAF = {
     directory('ai/workspace', ['edge-cron'], [], { edgeSafe: true })
   ),
   approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
-  authored: headless(directory('authored', ['core'], [])),
+  authored: headless(directory('authored', ['core', 'lens'], [])),
   'authored/collab': headless(
-    directory('subpaths/authored/collab', ['authored', 'core', 'sync'], [])
+    directory('authored/collab', ['authored', 'core', 'sync'], [])
   ),
   'authored/react': client(
     directory(
@@ -141,7 +141,7 @@ export const platejsEntrypointsAF = {
   ),
   'comments/react': client(
     directory(
-      'subpaths/comments/react',
+      'features/comments/react',
       ['comments', 'core', 'interchange', 'react', 'react-core'],
       [],
       {
@@ -167,7 +167,7 @@ export const platejsEntrypointsAF = {
   ),
   'database/react': client(
     directory(
-      'subpaths/database/react',
+      'features/database/react',
       ['core', 'database', 'react', 'react-core'],
       [],
       {
@@ -265,7 +265,9 @@ export const platejsEntrypointsAF = {
     directory('docx/paste', ['core', 'docx-core', 'html'], [])
   ),
   dom: client(directory('dom', ['core'], [])),
-  'e2ee-vault': headless(directory('e2ee-vault', [], [], { edgeSafe: true })),
+  'e2ee-vault': headless(
+    directory('e2ee-vault', ['sync-e2ee'], [], { edgeSafe: true })
+  ),
   'edge-cron': headless(
     privateDirectory('internal/edge-cron', [], [], { edgeSafe: true })
   ),
@@ -295,7 +297,7 @@ export const platejsEntrypointsAF = {
     })
   ),
   'field/react': client(
-    directory('subpaths/field/react', ['field', 'react', 'react-core'], [], {
+    directory('features/field/react', ['field', 'react', 'react-core'], [], {
       runtimeProof: 'plate-plugin-client',
     })
   ),
@@ -305,13 +307,13 @@ export const platejsEntrypointsAF = {
     })
   ),
   footnote: headless(
-    directory('features/footnote', ['core', 'pagination-core'], [], {
+    directory('features/footnote', ['core', 'lens', 'pagination-core'], [], {
       runtimeProof: 'plate-plugin',
     })
   ),
   'footnote/react': client(
     directory(
-      'subpaths/footnote/react',
+      'features/footnote/react',
       ['core', 'dom', 'footnote', 'pagination-core', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }

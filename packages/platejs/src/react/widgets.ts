@@ -2,7 +2,6 @@ import type { ComponentType, RefCallback } from 'react';
 
 import {
   type CompiledPlugins,
-  defineFacet,
   definePlugin,
   type DOMElementSpecHint,
   type Editor,
@@ -16,6 +15,9 @@ import {
   provide,
   renderStaticFacet,
 } from '../core';
+import { defineRunnerFacet } from '../core/facet';
+import { createBaseHoleTracker } from '../dom/hole-tracker.internal';
+import { registerFullPlateView, withViewHost } from './view-facet-kind';
 
 /** Props passed to a React widget component rendered inside an editor portal hole. */
 export interface WidgetComponentProps<TNode extends ElementNode = ElementNode> {
@@ -38,7 +40,10 @@ export interface NodeViewSpec<TNode extends ElementNode = ElementNode> {
 /** Defines a frozen declarative NodeViewSpec for native PlateView rendering. */
 export const defineNodeView = <TNode extends ElementNode = ElementNode>(
   view: NodeViewSpec<TNode>
-): NodeViewSpec<TNode> => Object.freeze(view);
+): NodeViewSpec<TNode> => {
+  registerFullPlateView();
+  return Object.freeze(view);
+};
 
 /** Configuration binding a React widget component and optional static renderer to a node type. */
 export interface BoundWidgetConfig<TNode extends ElementNode = ElementNode> {
@@ -59,14 +64,21 @@ const boundWidgetFacet: Facet<
   >
 > =
   /*#__PURE__*/
-  defineFacet('platejs/react:boundWidget', (values) => {
-    const map = new Map<
-      string,
-      { readonly config: BoundWidgetConfig<any>; readonly key: string }
-    >();
-    for (const v of values) map.set(v.type, v);
-    return map;
-  });
+  withViewHost(
+    /*#__PURE__*/
+    defineRunnerFacet(
+      'platejs/react:boundWidget',
+      createBaseHoleTracker,
+      (values) => {
+        const map = new Map<
+          string,
+          { readonly config: BoundWidgetConfig<any>; readonly key: string }
+        >();
+        for (const v of values) map.set(v.type, v);
+        return map;
+      }
+    )
+  );
 
 const WIDGET_REGISTRY =
   /*#__PURE__*/

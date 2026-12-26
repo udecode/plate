@@ -1,6 +1,11 @@
 import { cloneValue, type Descendant, type Path, type Step } from '../core';
 import { validateStep } from '../core/step-validate';
 
+/** Symbol registering the Eg-walker branch constructor for `platejs/sync/local` interop. */
+export const EG_WALKER_CTOR =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.egWalkerCtor');
+
 /** Version 4 sync wire envelope carrying plaintext steps or ciphertext. */
 export interface WireEnvelopeV4 {
   readonly actorId: string;

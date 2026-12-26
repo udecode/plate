@@ -10,6 +10,8 @@ import {
   assertReached,
 } from '../../../tooling/scripts/oracle-assertions';
 import { sameValue } from '../src/core/clone';
+import type { DocumentValue, Step } from '../src/core/types';
+import { EgWalkerBranchSession } from '../src/sync/local/eg-walker';
 import {
   apply,
   applyOp,
@@ -54,16 +56,7 @@ import {
   transform,
   transformOpLists,
   transformSingleOp,
-} from '../src/core/op';
-import {
-  documentValueToOpDoc,
-  opDocToDocumentValue,
-  opsToSteps,
-  stepsToOps,
-} from '../src/core/op-adapter';
-import { applyStepsToValue } from '../src/core/steps';
-import type { DocumentValue } from '../src/core/types';
-import { EgWalkerBranchSession } from '../src/sync/local/eg-walker';
+} from '../src/sync/op';
 
 const LIGHT = process.argv.includes('--light');
 
@@ -1613,16 +1606,47 @@ async function checkEgWalkerCompatibility(): Promise<void> {
     }
   }
 
-  // 3. Real `packages/platejs/src/sync/local/eg-walker.ts` adapter round-trip check!
+  // 3. Direct parity between `replayOpDag` and live `EgWalkerBranchSession` (no op-adapter bridge).
+  const opDocSummary = (doc: OpDoc) =>
+    doc.root.children.map((child) => ({
+      id: child.id,
+      text:
+        child.kind === 'text'
+          ? child.content
+              .map((item) => (item.kind === 'text' ? item.text : ''))
+              .join('')
+          : '',
+      type: child.type,
+    }));
+  const docValSummary = (doc: DocumentValue) =>
+    doc.children.map((child) => {
+      const el = child as {
+        readonly children?: ReadonlyArray<{ readonly text?: string }>;
+        readonly id?: string;
+        readonly type?: string;
+      };
+      return {
+        id: el.id,
+        text: (el.children ?? []).map((c) => c.text ?? '').join(''),
+        type: el.type,
+      };
+    });
+
   const basePlateDoc: DocumentValue = {
     children: [
       { children: [{ text: 'hello world' }], id: 'p1', type: 'p' },
       { children: [{ text: 'second line' }], id: 'p2', type: 'p' },
     ],
   };
-  const baseOp = documentValueToOpDoc(basePlateDoc, 1);
+  const baseOp = createOpDoc(
+    [
+      textNode('p1', [plain('hello world')]),
+      textNode('p2', [plain('second line')]),
+    ],
+    1
+  );
 
-  // Pure-text offline divergence through real EgWalkerBranchSession + op-adapter
+  // Pure-text offline divergence through real EgWalkerBranchSession vs core/op replayOpDag
   const aliceOp: ChangeSet = {
     base: 1,
     effects: [],
@@ -1645,28 +1669,24 @@ async function checkEgWalkerCompatibility(): Promise<void> {
       },
     ],
   };
-  const aliceSteps = opsToSteps(baseOp, aliceOp);
-  const bobSteps = opsToSteps(baseOp, bobOp);
-
-  // Verify opsToSteps exactness against applyStepsToValue
-  cases += 1;
-  const aliceDocViaSteps = applyStepsToValue(basePlateDoc, aliceSteps);
-  const aliceDocViaOps = opDocToDocumentValue(apply(baseOp, aliceOp));
-  if (!sameValue(aliceDocViaSteps, aliceDocViaOps)) {
-    failures += 1;
-    detail = 'opsToSteps parity mismatch on pure text';
-  }
-
-  // Verify stepsToOps round-trip
-  cases += 1;
-  const rtOps = stepsToOps(basePlateDoc, aliceSteps, 1);
-  if (
-    canonicalOpDoc(apply(baseOp, rtOps)) !==
-    canonicalOpDoc(apply(baseOp, aliceOp))
-  ) {
-    failures += 1;
-    detail = 'stepsToOps round-trip parity mismatch';
-  }
+  const aliceSteps: readonly Step[] = [
+    {
+      insert: ' brave',
+      kind: 'spliceText',
+      offset: 5,
+      path: [0, 0],
+      removed: '',
+    },
+  ];
+  const bobSteps: readonly Step[] = [
+    {
+      insert: '!',
+      kind: 'spliceText',
+      offset: 11,
+      path: [0, 0],
+      removed: '',
+    },
+  ];
 
   // Run both peers through live `EgWalkerBranchSession` and cross-merge!
   const sessAlice = new EgWalkerBranchSession({
@@ -1688,15 +1708,15 @@ async function checkEgWalkerCompatibility(): Promise<void> {
   ]);
 
   cases += 1;
-  const opDagDocVal = opDocToDocumentValue(opDagMerged.doc);
+  const opDagSummary = opDocSummary(opDagMerged.doc);
   if (
     !sameValue(mergedOnAlice.document, mergedOnBob.document) ||
-    !sameValue(mergedOnAlice.document, opDagDocVal) ||
+    !sameValue(docValSummary(mergedOnAlice.document), opDagSummary) ||
     mergedOnAlice.stats.transientTombstones !== 0 ||
     mergedOnBob.stats.transientTombstones !== 0
   ) {
     failures += 1;
-    detail = `EgWalker live session mismatch: alice=${JSON.stringify(mergedOnAlice.document)} opDag=${JSON.stringify(opDagDocVal)}`;
+    detail = `EgWalker live session mismatch: alice=${JSON.stringify(mergedOnAlice.document)} opDag=${JSON.stringify(opDagSummary)}`;
   }
 
   // Structural offline merge (delete block p1 + insert new block after p1) via live EgWalkerBranchSession!
@@ -1733,8 +1753,30 @@ async function checkEgWalkerCompatibility(): Promise<void> {
     actorId: 'bob',
     baseDocument: basePlateDoc,
   });
-  sSessA.appendLocal(opsToSteps(baseOp, structAliceOp), 2000);
-  sSessB.appendLocal(opsToSteps(baseOp, structBobOp), 2001);
+  sSessA.appendLocal(
+    [
+      {
+        index: 0,
+        insert: [],
+        kind: 'spliceChildren',
+        path: [],
+        removed: [basePlateDoc.children[0]],
+      },
+    ],
+    2000
+  );
+  sSessB.appendLocal(
+    [
+      {
+        index: 1,
+        insert: [{ children: [{ text: 'new third' }], id: 'p3', type: 'p' }],
+        kind: 'spliceChildren',
+        path: [],
+        removed: [],
+      },
+    ],
+    2001
+  );
   const sMergeA = await sSessA.mergeBranch(sSessB.serialize());
   const sMergeB = await sSessB.mergeBranch(sSessA.serialize());
   const sOpDag = replayOpDag(baseOp, [
@@ -1744,10 +1786,10 @@ async function checkEgWalkerCompatibility(): Promise<void> {
   cases += 1;
   if (
     !sameValue(sMergeA.document, sMergeB.document) ||
-    !sameValue(sMergeA.document, opDocToDocumentValue(sOpDag.doc))
+    !sameValue(docValSummary(sMergeA.document), opDocSummary(sOpDag.doc))
   ) {
     failures += 1;
-    detail = `EgWalker structural adapter parity failed`;
+    detail = `EgWalker structural parity failed`;
   }
 
   results.push({

@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   childrenGet,
   type Editor,
@@ -17,6 +15,7 @@ import {
   valueGet,
 } from '../../../core';
 import { recordInkDigitization } from '../../../core/ink-admission';
+import { nanoid } from '../../../core/nanoid';
 import type {
   InkBrush,
   InkCopy,

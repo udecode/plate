@@ -5,6 +5,11 @@ import { countWork } from './ports';
 import type { InternalSession } from './session';
 import type { CountOrderTree } from './storage/count-tree';
 import { hasTreeIdIndex, locateTreeById } from './storage/tree-id-index';
+import {
+  ensureTreeIndexed,
+  isTreeIndexFresh,
+  locateTreeObject,
+} from './storage/tree-object-index';
 import type { TxDraft } from './tx-types';
 import { optRoot } from './tx-utils';
 import type {
@@ -75,11 +80,11 @@ function locateInOrderTree(
   }
   const obj = U.isString(target) ? liveByKey?.(target) : target;
   if (!obj) return undefined;
-  if (!tree.isIndexFresh()) {
+  if (!isTreeIndexFresh(tree)) {
     if (tree.length < THRESH) return undefined;
-    tree.ensureIndexed();
+    ensureTreeIndexed(tree);
   }
-  const p = tree.locateObject(obj);
+  const p = locateTreeObject(tree, obj);
   return p ? [obj as N, p] : undefined;
 }
 
@@ -118,7 +123,7 @@ export function searchDocEntries(
     ((mode === 'id' && hasTreeIdIndex(tree)) ||
     (auth &&
       mode === 'key' &&
-      tree.isIndexFresh() &&
+      isTreeIndexFresh(tree) &&
       (!U.isString(target) || Boolean(live)))
       ? null
       : undefined);
@@ -132,7 +137,7 @@ export function searchDocEntries(
         : doc.roots && Object.hasOwn(doc.roots, eff)
           ? getRootChunks(doc.roots[eff])
           : null;
-      if (tree && 'locateObject' in tree) {
+      if (tree) {
         const res = tryTree(tree, mode, o.liveByKey, o.authKey);
         if (res !== undefined) return res ? wrap(res, r) : undefined;
       }

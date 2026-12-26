@@ -1,4 +1,4 @@
-import { decodeUtf8 } from '../local/blind-relay-core';
+import { decodeUtf8 } from '../e2ee/blind-relay-core';
 import { safeCloseConn } from './server-types';
 import type {
   PersistedSyncRoomState,

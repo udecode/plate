@@ -1,38 +1,34 @@
 import {
-  applyStepsToValue,
   cloneValue,
   type Descendant,
   type DocumentValue,
-  invertStep,
-  invertSteps,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
-  mapPath,
-  mapPoint,
   type Path,
   pathEquals,
   pathIsAncestor,
   sameValue,
   type Step,
+} from '../core';
+import { invertStep, invertSteps } from '../core/step-invert';
+import {
+  mapPath,
+  mapPoint,
   transformSpliceInterval,
   transformTextSplice,
-} from '../core';
+} from '../core/step-mapping';
 import {
-  applyOp,
-  applyOps,
-  asNodeId,
+  applyBoxOp,
+  applyBoxOps,
+  type BoxNode,
+  type BoxOp,
   classifyMarkBoundary,
-  createOpDoc,
-  findNode,
-  type NodeId,
-  type Op,
-  type OpDoc,
-  prevGap,
-  resolveChildId,
-  resolveIdAtPath,
-  transformOpLists,
-} from '../core/op';
+  findBox,
+  prevBoxGap,
+  resolveBoxIdAtPath,
+  transformBoxOpLists,
+} from './op-container';
 import {
   appendComposedSteps,
   composeMarkModifications,
@@ -44,6 +40,7 @@ import {
   setValuedMarkElementKey,
   transformMarkModifications,
 } from './ot-marks';
+import { applyPlainSteps as applyStepsToValue } from './plain-step';
 import type { WireEnvelopeV4 } from './wire';
 
 /** Optional deterministic correction hook applied to committed steps on client and server. */
@@ -273,19 +270,12 @@ function transformContainerPairViaOp(
   const rIdx = (r?: string) => roots.indexOf(r ?? '');
   const rName = (i: number) => (roots[i] === '' ? undefined : roots[i]);
 
-  type Box = { children: Box[]; id: NodeId; kind: 'container'; type: string };
+  type MutBox = { children: MutBox[]; id: string };
   let nid = 0;
-  const mkBox = (): Box => ({
+  const mkBox = (): MutBox => ({ children: [], id: `n${(nid += 1)}` });
+  const rootNodes: MutBox[] = roots.map((_, i) => ({
     children: [],
-    id: asNodeId(`n${(nid += 1)}`),
-    kind: 'container',
-    type: 'box',
-  });
-  const rootNodes: Box[] = roots.map((_, i) => ({
-    children: [],
-    id: asNodeId(`r${i}`),
-    kind: 'container',
-    type: 'root',
+    id: `r${i}`,
   }));
   const ensure = (root: string | undefined, path: Path, minLen: number) => {
     let cur = rootNodes[rIdx(root)];
@@ -297,7 +287,7 @@ function transformContainerPairViaOp(
     return cur;
   };
 
-  const payloads = new Map<NodeId, Descendant>();
+  const payloads = new Map<string, Descendant>();
   for (const s of [a, b]) {
     if (s.kind === 'spliceChildren') {
       const p = ensure(s.root, s.path, s.index + s.removed.length);
@@ -311,30 +301,24 @@ function transformContainerPairViaOp(
     }
   }
 
-  const baseDoc: OpDoc = createOpDoc(rootNodes, 0);
-  const toOps = (s: MoveNodeStep | SpliceChildrenStep): Op[] => {
+  const baseDoc: BoxNode = { children: rootNodes, id: 'root' };
+  const toOps = (s: MoveNodeStep | SpliceChildrenStep): BoxOp[] => {
     if (s.kind === 'spliceChildren') {
-      const ops: Op[] = [];
+      const ops: BoxOp[] = [];
       let cur = baseDoc;
-      const pid = resolveIdAtPath(cur, [rIdx(s.root), ...s.path]);
+      const pid = resolveBoxIdAtPath(cur, [rIdx(s.root), ...s.path]);
       if (!pid) return [];
       for (let i = s.removed.length - 1; i >= 0; i -= 1) {
-        const pl = findNode(cur, pid);
-        if (pl?.node.kind !== 'container') break;
-        const rid = resolveChildId(pl.node, pid, s.index + i);
-        const rl = findNode(cur, rid);
-        if (!rl) break;
-        const op: Op = {
-          id: rid,
-          type: 'remove',
-          was: { gap: prevGap(cur, rid), node: rl.node },
-        };
+        const pl = findBox(cur, pid);
+        const rid = pl?.node.children[s.index + i]?.id;
+        if (!rid) break;
+        const op: BoxOp = { id: rid, type: 'remove' };
         ops.push(op);
-        cur = applyOp(cur, op);
+        cur = applyBoxOp(cur, op);
       }
       if (s.insert.length) {
-        const pl = findNode(cur, pid);
-        if (pl?.node.kind === 'container') {
+        const pl = findBox(cur, pid);
+        if (pl) {
           ops.push({
             nodes: s.insert.map((d) => {
               const box = mkBox();
@@ -343,7 +327,9 @@ function transformContainerPairViaOp(
             }),
             to: {
               after:
-                s.index > 0 ? resolveChildId(pl.node, pid, s.index - 1) : null,
+                s.index > 0
+                  ? (pl.node.children[s.index - 1]?.id ?? null)
+                  : null,
               parent: pid,
             },
             type: 'insert',
@@ -352,20 +338,18 @@ function transformContainerPairViaOp(
       }
       return ops;
     }
-    const id = resolveIdAtPath(baseDoc, [rIdx(s.fromRoot), ...s.from]);
-    const loc = id ? findNode(baseDoc, id) : null;
-    if (!id || !loc) return [];
-    const from = prevGap(baseDoc, id);
-    const afterRem = applyOp(baseDoc, {
-      id,
-      type: 'remove',
-      was: { gap: from, node: loc.node },
-    });
-    const tpid = resolveIdAtPath(afterRem, [rIdx(s.toRoot), ...parentOf(s.to)]);
-    const tpl = tpid ? findNode(afterRem, tpid) : null;
-    if (!tpid || tpl?.node.kind !== 'container') return [];
+    const id = resolveBoxIdAtPath(baseDoc, [rIdx(s.fromRoot), ...s.from]);
+    if (!id || !findBox(baseDoc, id)) return [];
+    const from = prevBoxGap(baseDoc, id);
+    const afterRem = applyBoxOp(baseDoc, { id, type: 'remove' });
+    const tpid = resolveBoxIdAtPath(afterRem, [
+      rIdx(s.toRoot),
+      ...parentOf(s.to),
+    ]);
+    const tpl = tpid ? findBox(afterRem, tpid) : null;
+    if (!tpid || !tpl) return [];
     const tIdx = lastIdx(s.to);
-    const after = tIdx > 0 ? resolveChildId(tpl.node, tpid, tIdx - 1) : null;
+    const after = tIdx > 0 ? (tpl.node.children[tIdx - 1]?.id ?? null) : null;
     return tpid === from.parent && after === from.after
       ? []
       : [{ from, id, to: { after, parent: tpid }, type: 'move' }];
@@ -373,16 +357,16 @@ function transformContainerPairViaOp(
 
   const aOps = toOps(a);
   const bOps = toOps(b);
-  const [aOpsP, bOpsP] = transformOpLists(aOps, bOps, baseDoc, aWinsTie);
+  const [aOpsP, bOpsP] = transformBoxOpLists(aOps, bOps, baseDoc, aWinsTie);
 
-  const toSteps = (start: OpDoc, ops: readonly Op[]): Step[] => {
+  const toSteps = (start: BoxNode, ops: readonly BoxOp[]): Step[] => {
     let cur = start;
     const out: Step[] = [];
     for (const op of ops) {
-      const next = applyOp(cur, op);
+      const next = applyBoxOp(cur, op);
       if (op.type === 'move') {
-        const bLoc = findNode(cur, op.id);
-        const aLoc = findNode(next, op.id);
+        const bLoc = findBox(cur, op.id);
+        const aLoc = findBox(next, op.id);
         if (bLoc && aLoc && !pathEquals(bLoc.path, aLoc.path)) {
           const fr = rName(bLoc.path[0]);
           const tr = rName(aLoc.path[0]);
@@ -395,7 +379,7 @@ function transformContainerPairViaOp(
           });
         }
       } else if (op.type === 'remove') {
-        const loc = findNode(cur, op.id);
+        const loc = findBox(cur, op.id);
         const desc = payloads.get(op.id);
         if (loc && desc !== undefined) {
           const root = rName(loc.path[0]);
@@ -425,21 +409,19 @@ function transformContainerPairViaOp(
           }
         }
       } else if (op.type === 'insert' && op.nodes.length) {
-        const pl = findNode(cur, op.to.parent);
-        if (pl?.node.kind === 'container') {
+        const pl = findBox(cur, op.to.parent);
+        if (pl) {
           let index = 0;
           if (op.to.after !== null) {
-            for (let i = 0; i < pl.node.children.length; i += 1) {
-              if (resolveChildId(pl.node, pl.id, i) === op.to.after) {
-                index = i + 1;
-                break;
-              }
-            }
+            const found = pl.node.children.findIndex(
+              (c) => c.id === op.to.after
+            );
+            if (found !== -1) index = found + 1;
           }
           const root = rName(pl.path[0]);
           const path = pl.path.slice(1);
           const ins = op.nodes
-            .map((n) => (n.id ? payloads.get(n.id) : undefined))
+            .map((n) => payloads.get(n.id))
             .filter((d): d is Descendant => d !== undefined)
             .map((d) => cloneValue(d));
           const prev = out.at(-1);
@@ -469,8 +451,8 @@ function transformContainerPairViaOp(
   };
 
   return {
-    aPrime: toSteps(applyOps(baseDoc, bOps), aOpsP),
-    bPrime: toSteps(applyOps(baseDoc, aOps), bOpsP),
+    aPrime: toSteps(applyBoxOps(baseDoc, bOps), aOpsP),
+    bPrime: toSteps(applyBoxOps(baseDoc, aOps), bOpsP),
   };
 }
 

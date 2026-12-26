@@ -1,50 +1,36 @@
 import {
-  blockAt,
-  blockCount,
   type Descendant,
   type Editor,
   type ElementNode,
-  getNodeAtDoc,
   isElementNode,
   isTextNode,
-  nodeGet,
   type Path,
   pathEquals,
   type Point,
   pointEquals,
   type TextSelection,
-  type Transaction,
 } from '../core';
 import { RTL_RE } from '../core/text-direction';
 import { bidiLineBoundaryOffset } from './bidi';
+import {
+  domBlockAt as blockAt,
+  domBlockCount as blockCount,
+  domNodeAt as nodeGet,
+} from './doc-read';
 import { elOf } from './dom-tree';
 import {
   codePointStep,
   findLastLeafPoint,
   firstLeafPoint,
   isCollapsedSelection,
-  isInlineTypeName,
   lineBounds,
   orderedSelectionPoints,
-  sameTextLeafMarks,
+  textBlockPath,
 } from './input-helpers';
 import { getDeco } from './input/points';
-import { collapsedRangeRect, getCaretViewportRect } from './selection-writes';
 import type { MountedBlockSlotView, WidgetHoleHooks } from './types';
 
-export function textBlockPath(
-  path: Path,
-  readNode: (path: Path) => Descendant | null | undefined,
-  isInline: (type: string) => boolean
-): Path {
-  let parent = path.slice(0, -1);
-  while (parent.length > 1) {
-    const node = readNode(parent);
-    if (isElementNode(node) && !isInlineTypeName(node.type, isInline)) break;
-    parent = parent.slice(0, -1);
-  }
-  return parent;
-}
+export { textBlockPath };
 
 export function deletionTarget(
   target: TextSelection | null,
@@ -89,39 +75,6 @@ export function wordDeleteOffset(
     : forward
       ? text.length
       : 0;
-}
-
-export function removeInlineAndMergeSiblings(
-  { root }: { readonly root?: string },
-  tx: Transaction,
-  enclosingPath: Path,
-  inlineIdx: number,
-  fallbackPt: Point,
-  fallbackFirstLeaf = false
-): Point {
-  tx.removeNodes(enclosingPath, inlineIdx, 1, root);
-  const block = getNodeAtDoc(tx.getValue(), enclosingPath, root);
-  if (!isElementNode(block)) return fallbackPt;
-  const prev = block.children[inlineIdx - 1];
-  const next = block.children[inlineIdx];
-  if (isTextNode(prev)) {
-    if (
-      isTextNode(next) &&
-      sameTextLeafMarks(prev, next) &&
-      !tx.tags.has?.('defer-composition-merge')
-    ) {
-      tx.joinNodes([...enclosingPath, inlineIdx], root);
-    }
-    return {
-      offset: prev.text.length,
-      path: [...enclosingPath, inlineIdx - 1],
-    };
-  }
-  return isTextNode(next)
-    ? { offset: 0, path: [...enclosingPath, inlineIdx] }
-    : fallbackFirstLeaf
-      ? firstLeafPoint(block.children, enclosingPath)
-      : fallbackPt;
 }
 
 export const resolveBounceFreeMotion = (
@@ -280,51 +233,19 @@ export function navigationPoint(
       ? next
       : null;
   };
-  const vertDecoEntry = (): Point | null => {
-    if (!getBlockEl || !toDOM || !hitPoint || !el) return null;
-    const curIdx = p.path[0];
-    const nextIdx = curIdx + (forward ? 1 : -1);
-    const curBlock = blk(curIdx);
-    const nextBlock = blk(nextIdx);
-    const nextEl = nextBlock ? getBlockEl(nextIdx) : null;
-    if (
-      !isElementNode(curBlock) ||
-      !isElementNode(nextBlock) ||
-      (!nextEl?.matches('pre,code') &&
-        !nextEl?.querySelector('[data-editor-decoration="true"],pre,code'))
-    ) {
-      return null;
-    }
-    const { path } = blockEdge(nextBlock, nextIdx, !forward);
-    const leaf = get(path);
-    if (!isTextNode(leaf) || !leaf.text.includes('\n')) return null;
-    const doc = el.ownerDocument;
-    const rect = (pt: Point) => {
-      const dp = toDOM(pt);
-      return dp && collapsedRangeRect(doc, dp[0], dp[1]);
-    };
-    const caret = getCaretViewportRect(el) ?? rect(p);
-    const ce = rect(blockEdge(curBlock, curIdx, forward));
-    if (
-      !caret ||
-      (ce && (forward ? caret.bottom < ce.top - 2 : caret.top > ce.bottom + 2))
-    ) {
-      return null;
-    }
-    const [start, end] = lineBounds(leaf.text, forward ? 0 : leaf.text.length);
-    const sr = rect({ offset: start, path });
-    if (!sr || caret.left <= sr.left + 1) return { offset: start, path };
-    const er = end > start ? rect({ offset: end, path }) : sr;
-    if (er && caret.left >= er.right - 1) return { offset: end, path };
-    const hit = hitPoint(caret.left, (sr.top + sr.bottom) / 2);
-    return {
-      offset:
-        hit && pathEquals(hit.path, path)
-          ? Math.max(start, Math.min(end, hit.offset))
-          : start,
-      path,
-    };
-  };
+  const vertDecoEntry = (): Point | null =>
+    getBlockEl && toDOM && hitPoint && el
+      ? (getDeco()?.vertEntry?.(
+          el,
+          p,
+          forward,
+          blk,
+          get,
+          getBlockEl,
+          toDOM,
+          hitPoint
+        ) ?? null)
+      : null;
   if (!(vText || k === 'ArrowRight' || k === 'ArrowLeft')) {
     if ((metaKey && isArrow) || (ctrlKey && (k === 'Home' || k === 'End'))) {
       return edge(forward ? blockCount(editor, root) - 1 : 0);

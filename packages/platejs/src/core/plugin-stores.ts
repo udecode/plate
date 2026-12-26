@@ -1,8 +1,8 @@
 import { cloneStateValue, createNullProtoRecord, sameValue } from './clone';
 import { EDITOR_INTERNALS } from './commit-pipeline';
 import type { Editor } from './editor-types';
-import { facet } from './facet';
-import { pluginStoreFacet, type StateStore } from './facets';
+import type { PluginStoreSpec, StateStore } from './facets';
+import { LIVE_PLUGIN_STORES, STORE_RESET_HOOK } from './plugin-core';
 import {
   failType,
   getOrInit,
@@ -72,10 +72,6 @@ type OptRec = Record<string, unknown>;
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- dynamic plugin store default
 type DynamicPluginRecord = Record<string, any>;
 
-const EDITOR_PLUGIN_STORES =
-  /*#__PURE__*/
-  new WeakMap<object, Map<string, StateStore<OptRec>>>();
-
 const VIEW_PLUGIN_STORES =
   /*#__PURE__*/
   new WeakMap<object, Map<string, StateStore<OptRec>>>();
@@ -113,9 +109,22 @@ const initialFor = (
   key: string,
   field: 'initialState' | 'initialViewState'
 ): OptRec => {
-  const opts = readStateOf(owner).plugins?.pluginOptions.get(key);
+  const pl = readStateOf(owner).plugins;
+  const opts = pl?.pluginOptions.get(key);
+  let spec: PluginStoreSpec | undefined;
+  if (pl) {
+    for (const tok of pl.facetValues.keys()) {
+      if (tok.name === 'platejs:pluginStore') {
+        spec = (pl.getFacet(tok) as ReadonlyMap<string, PluginStoreSpec>).get(
+          key
+        );
+        break;
+      }
+    }
+  }
   return {
-    ...initObj(facet(owner, pluginStoreFacet).get(key)?.[field], opts),
+    ...(field === 'initialState' ? initObj(opts?.defaultState, opts) : null),
+    ...initObj(spec?.[field], opts),
     ...initObj(opts?.[field], opts),
   };
 };
@@ -126,6 +135,8 @@ const readStore = <T extends object>(
   plugin: string | { readonly key: string },
   field: 'initialState' | 'initialViewState'
 ): StateStore<T> => {
+  STORE_RESET_HOOK.reset ??= resetPluginStores;
+  STORE_RESET_HOOK.get ??= [getPluginStore, getPluginViewStore];
   const key = keyOf(plugin);
   const map = getOrInit(bag, owner, () => new Map());
   return getOrInit(map, key, () =>
@@ -138,7 +149,12 @@ export const getPluginStore = <T extends object = DynamicPluginRecord>(
   editor: Editor,
   plugin: string | { readonly key: string }
 ): StateStore<T> =>
-  readStore(EDITOR_PLUGIN_STORES, rootOf(editor), plugin, 'initialState');
+  readStore(
+    LIVE_PLUGIN_STORES as WeakMap<object, Map<string, StateStore<OptRec>>>,
+    rootOf(editor),
+    plugin,
+    'initialState'
+  );
 
 /** Returns the reactive per-view state store for `plugin` on `editor` or view. */
 export const getPluginViewStore = <T extends object = DynamicPluginRecord>(
@@ -164,14 +180,20 @@ const copyStoreMap = (
 
 /** Copies snapshots of all per-editor and per-view plugin stores from `source` to `target`. */
 export function copyPluginStores(source: Editor, target: Editor): void {
-  copyStoreMap(EDITOR_PLUGIN_STORES, rootOf(source), rootOf(target));
+  copyStoreMap(
+    LIVE_PLUGIN_STORES as WeakMap<object, Map<string, StateStore<OptRec>>>,
+    rootOf(source),
+    rootOf(target)
+  );
   copyStoreMap(VIEW_PLUGIN_STORES, source, target);
 }
 
 /** Resets all per-editor plugin stores to their initial values (e.g. after session swap). */
 export function resetPluginStores(editor: Editor): void {
   const owner = rootOf(editor);
-  const map = EDITOR_PLUGIN_STORES.get(owner);
+  const map = (
+    LIVE_PLUGIN_STORES as WeakMap<object, Map<string, StateStore<OptRec>>>
+  ).get(owner);
   if (!map) return;
   for (const [key, store] of map) {
     store.set(initialFor(owner, key, 'initialState'));

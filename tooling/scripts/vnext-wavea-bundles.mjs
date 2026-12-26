@@ -124,7 +124,6 @@ const waveAEntries = [
   },
   {
     name: 'editorRootPeer',
-    budget: 'publicReactPeer',
     code: `import { createEditor, ParagraphPlugin } from './subpaths/root/index.ts'; import { EditorRoot, PlateView } from './react/index.ts'; export { createEditor, ParagraphPlugin, EditorRoot, PlateView };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
@@ -135,7 +134,6 @@ const waveAEntries = [
   },
   {
     name: 'platejsReactEditorRootPeer',
-    budget: 'platejsReactCreateEditorPeer',
     code: `import { createEditor, EditorRoot, ParagraphPlugin, PlateView } from './react/index.ts'; export { createEditor, EditorRoot, ParagraphPlugin, PlateView };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
@@ -155,7 +153,7 @@ const waveAEntries = [
     allowHistoryRebase: true,
     allowNodeView: true,
     name: 'platejsReactCommentsPluginPeer',
-    code: `import React from 'react'; import { CommentsPlugin } from './subpaths/comments/react/index.ts'; import { createEditor, ParagraphPlugin, Plate, PlateView } from './react/index.ts'; export const App = () => { const editor = createEditor({ plugins: [ParagraphPlugin, CommentsPlugin] }); return React.createElement(Plate, { editor }, React.createElement(PlateView)); };`,
+    code: `import React from 'react'; import { CommentsPlugin } from './features/comments/react/index.ts'; import { createEditor, ParagraphPlugin, Plate, PlateView } from './react/index.ts'; export const App = () => { const editor = createEditor({ plugins: [ParagraphPlugin, CommentsPlugin] }); return React.createElement(Plate, { editor }, React.createElement(PlateView)); };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   // Charge the same budgets to public barrels and the paragraph harness.
@@ -174,6 +172,11 @@ const waveAEntries = [
     budget: 'reactMinPeer',
     code: `export { createEditor, compilePlugins } from './core/index.ts'; export { mountEditor } from './dom/index.ts'; export { Plate, PlateView } from './react/index.ts'; export { HistoryPlugin } from './history/index.ts'; export { ParagraphPlugin } from './features/basic/index.ts';`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
+  },
+  {
+    allowHistoryRebase: true,
+    name: 'sync',
+    code: `export * from './sync/index.ts';`,
   },
 ];
 

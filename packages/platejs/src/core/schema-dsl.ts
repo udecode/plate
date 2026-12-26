@@ -5,7 +5,11 @@ import { definePlugin } from './plugin';
 import { resolveTargetTypeName as targetName } from './plugin-points';
 import * as U from './plugin-utils';
 import type * as PT from './public-types';
-import { repairInlineBoundaries, repairRootPrefix } from './repair';
+import {
+  normalizeInlineDoc,
+  repairInlineBoundaries,
+  repairRootPrefix,
+} from './repair';
 import * as S from './schema';
 import {
   computeSchemaPropertyId,
@@ -52,6 +56,7 @@ export function schemaContribution<const TSchema = unknown>(
   return provide(schemaFacet, {
     [S.INLINE_REPAIR_HOOKS]: {
       normalize: S.normalizeElementChildren,
+      normalizeDoc: normalizeInlineDoc,
       repair: repairInlineBoundaries,
     },
     [S.SCHEMA_DSL_HOOK]: FULL_SCHEMA_DSL_HOOK,

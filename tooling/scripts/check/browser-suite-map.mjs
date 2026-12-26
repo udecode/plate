@@ -61,7 +61,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/html/',
     'packages/platejs/src/interchange/',
     'packages/platejs/src/react/features/link/',
-    'packages/platejs/src/subpaths/non-printing/react/',
+    'packages/platejs/src/features/non-printing/react/',
   ],
   'comment-discussion.spec.ts': [
     'apps/www/src/registry/components/editor/comment.tsx',
@@ -82,7 +82,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/features/dnd/',
     'packages/platejs/src/features/footnote/',
     'packages/platejs/src/subpaths/dnd/react/',
-    'packages/platejs/src/subpaths/footnote/react/',
+    'packages/platejs/src/features/footnote/react/',
   ],
   'document-migration.spec.ts': [
     'apps/www/src/app/(blocks)/blocks/document-migration/',

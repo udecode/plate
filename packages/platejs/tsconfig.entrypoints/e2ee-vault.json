@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/e2ee-vault/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./sync-e2ee.json"
+    }
+  ]
 }

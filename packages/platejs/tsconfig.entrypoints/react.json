@@ -35,7 +35,6 @@
     "../src/subpaths/resizable/react/index.*",
     "../src/subpaths/roots/react/coordinator.*",
     "../src/subpaths/roots/react/nested-roots.*",
-    "../src/subpaths/roots/react/view-interactions.*",
     "../src/subpaths/anchors/react/clip.*",
     "../src/subpaths/anchors/react/geometry.*",
     "../src/subpaths/anchors/react/hooks.*",

@@ -1,9 +1,5 @@
-import {
-  applyStepsToValue,
-  type DocumentValue,
-  sameValue,
-  type Step,
-} from '../core';
+import { type DocumentValue, sameValue, type Step } from '../core';
+import { applyPlainSteps as applyStepsToValue } from './plain-step';
 
 const MAX_KEPT_PREVIEW_CHARS = 160;
 

@@ -12,6 +12,7 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/authored.tsbuildinfo"
   },
   "exclude": [
+    "../src/authored/collab/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -22,6 +23,9 @@
   "references": [
     {
       "path": "./core.json"
+    },
+    {
+      "path": "./lens.json"
     }
   ]
 }

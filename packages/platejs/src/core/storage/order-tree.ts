@@ -1,4 +1,5 @@
 import type { OrderCursor, OrderTree } from '../contracts';
+import type { Path } from '../types';
 import {
   buildRoot,
   CountOrderTree,
@@ -8,6 +9,11 @@ import {
   type OrderNode,
   type TreeLineage,
 } from './count-tree';
+import {
+  ensureTreeIndexed,
+  isTreeIndexFresh,
+  locateTreeObject,
+} from './tree-object-index';
 
 /** Associative monoid describing per-item measurements for an `OrderTree`. */
 export interface SummaryMonoid<T, S> {
@@ -62,6 +68,16 @@ export class PersistentOrderTree<T, S = number>
     lin?: TreeLineage
   ): this {
     return new PersistentOrderTree(root, this.monoid, flat, lin) as this;
+  }
+
+  isIndexFresh(): boolean {
+    return isTreeIndexFresh(this);
+  }
+  ensureIndexed(): void {
+    ensureTreeIndexed(this);
+  }
+  locateObject(target: object): Path | null {
+    return locateTreeObject(this, target);
   }
 
   get summary(): S {

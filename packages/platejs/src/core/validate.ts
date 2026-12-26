@@ -1,4 +1,5 @@
-import { cloneValue, getOwn, isSafeObjectKey } from './clone';
+import { CHILD_ROOTS_RUNNER } from './child-roots';
+import { cloneValue, getOwn, isSafeObjectKey, sameValue } from './clone';
 import * as CP from './commit-pipeline';
 import * as CE from './content-expression';
 import type { SchemaContribution } from './facets';
@@ -97,6 +98,7 @@ const normalizeMarkProperty = (m: PMap, fallback: string) => ({
 });
 export interface CompiledSchemaInputs {
   readonly aliases: ReadonlyMap<string, string>;
+  readonly authoringError?: string;
   readonly defs: readonly S.NodeSchema[];
   readonly inlineRepair?: S.InlineRepairHooks;
   readonly recordSetNames: ReadonlySet<string>;
@@ -204,6 +206,7 @@ export function collectSchemaContributions(
   const nodeOwners = new Map<string, string>();
   const recordSetNames = new Set(['shared-state', 'record-meta']);
   const recordSetPrefixes: string[] = [];
+  let authoringError: string | undefined;
   let inlineRepair: S.InlineRepairHooks | undefined;
   const draft: Obj = { ...explicitSchema };
   let merged = explicitSchema !== undefined;
@@ -338,6 +341,9 @@ export function collectSchemaContributions(
         ? evalFn(it.schema as (c: Obj) => unknown, pk)
         : (asO(it.schema) ?? null);
       if (!raw) continue;
+      if (authoringError === undefined && isS(raw.authoringError)) {
+        ({ authoringError } = raw);
+      }
       const node = rawToNode(pk, raw);
       if (node) regNode(node, pk);
       for (const [name, set] of entries(asO(raw.records) ?? {})) {
@@ -419,6 +425,7 @@ export function collectSchemaContributions(
   for (const k of keys(asO(draft.records) ?? {})) recordSetNames.add(k);
   return {
     aliases,
+    ...(authoringError !== undefined && { authoringError }),
     defs,
     ...(inlineRepair && { inlineRepair }),
     recordSetNames,
@@ -558,6 +565,7 @@ export function compileSchema(
   }
   const orig = new Map<string, S.NodeSchema>();
   const pMaps = new Map<string, PMap>();
+  const nodeRules = new Map<string, CE.ParsedContentRule>();
   const baseItems: SchemaContribution[] = [];
   let hasCR = false;
   for (const d of dedup.values()) {
@@ -568,6 +576,31 @@ export function compileSchema(
         KW.has(t) || groups.has(t) || dedup.has(t) ? t : (aliases.get(t) ?? t)
       );
       if (nx !== d.content) node = { ...node, content: nx };
+    }
+    if (
+      isS(node.content) ||
+      node.contentMin !== undefined ||
+      node.contentMax !== undefined
+    ) {
+      const r = CE.parseContentExpression(node.content ?? 'block inline');
+      const nr: CE.ParsedContentRule = {
+        ...r,
+        max: node.contentMax ?? r.max,
+        min: node.contentMin ?? r.min,
+      };
+      nodeRules.set(d.type, nr);
+      if (
+        !node.inline &&
+        !node.void &&
+        (nr.allowText || nr.allowInline) &&
+        !nr.allowBlocks &&
+        !nr.explicitTokens.size
+      ) {
+        node = {
+          ...node,
+          groups: [...(asArr(node.groups) as string[]), 'textBlock'],
+        };
+      }
     }
     if (d.properties && keys(d.properties).length) {
       pMaps.set(d.type, d.properties);
@@ -624,10 +657,65 @@ export function compileSchema(
       Boolean(d?.group?.split(/\s+/).some((g) => r.explicitTokens.has(g)))
     );
   };
-  const allows = (p: string, c: string) =>
-    p === 'root' && rootRule
-      ? matchR(rootRule, c)
-      : base.allowsElementType(p, c);
+  const allows = (p: string, c: string): boolean => {
+    if (p === 'root') {
+      return rootRule ? matchR(rootRule, c) : base.allowsElementType('root', c);
+    }
+    const d = map.get(p);
+    if (!d) return true;
+    if (d.void === true || d.excludedChildren?.includes(c)) return false;
+    if (d.contentPrefix?.some((s) => s.type === c)) return true;
+    const r = nodeRules.get(p);
+    return !r || matchR(r, c);
+  };
+  const isBlkC = (x?: T.ElementNode | string): boolean => {
+    if (x === undefined) return true;
+    const t = isS(x) ? x : (x?.type ?? '');
+    const d = map.get(t);
+    if (!d) return true;
+    if (d.blockContent === false || d.void === true) return false;
+    const r = nodeRules.get(t);
+    return !r
+      ? d.inline !== true
+      : r.allowBlocks ||
+          [...r.explicitTokens].some((tok) => {
+            const e = map.get(tok);
+            return e ? e.inline !== true : tok !== 'inline';
+          });
+  };
+  const defChildT = (p: string): string | null => {
+    const d = map.get(p);
+    if (d?.defaultChild === 'text') return null;
+    let t = d?.defaultChild;
+    if (!t) {
+      const r = nodeRules.get(p);
+      if (!r || (r.allowText && !r.allowBlocks)) return null;
+      const tok = r.firstConcreteToken;
+      if (tok) t = base.getVocabulary().groups[tok]?.[0] ?? tok;
+    }
+    return t || 'paragraph';
+  };
+  const mkEl = (
+    t: string,
+    p: Readonly<Record<string, unknown>>,
+    anc: readonly string[]
+  ): T.ElementNode => {
+    if (anc.includes(t)) S.schemaError(`Recursive default child "${t}".`);
+    const nx = [...anc, t];
+    const ch: T.Descendant[] = (map.get(t)?.contentPrefix ?? []).map((s) =>
+      mkEl(s.type, s.properties, nx)
+    );
+    for (
+      let i = 0, m = nodeRules.get(t)?.min ?? (ch.length ? 0 : 1);
+      i < m;
+      i += 1
+    ) {
+      const ct = defChildT(t);
+      ch.push(ct ? mkEl(ct, {}, nx) : { text: '' });
+    }
+    return { ...p, children: ch, type: t };
+  };
+  const dslInfo = new Map<string, Record<string, unknown>>();
   const matchT = (t: unknown, el: string, pt?: string) =>
     matchTargetExpr(base, map, allows, t, el, pt);
   const txtProps = new Map<string, PList>();
@@ -722,7 +810,17 @@ export function compileSchema(
       S.schemaError('Unknown record field.');
     }
   };
-  const extraWalk = txtProps.size > 0 || hasPV || deferRoot;
+  const hasNodeRules =
+    nodeRules.size > 0 ||
+    [...map.values()].some(
+      (d) =>
+        d.contentPrefix?.length ||
+        d.excludedChildren?.length ||
+        d.slice?.plainText ||
+        d.contentMin !== undefined ||
+        d.contentMax !== undefined
+    );
+  const extraWalk = txtProps.size > 0 || hasPV || deferRoot || hasNodeRules;
   const validate = (
     doc: unknown,
     opts?: PMap,
@@ -739,11 +837,16 @@ export function compileSchema(
     } catch (error) {
       withUnknownHint(error);
     }
-    if (extraWalk) {
+    if (extraWalk || frag) {
+      const pol = (v: unknown) => asO(v)?.elements ?? v;
+      const ps = new Set(
+        [opts?.unknown, opts?.unknownElements, cfg?.unknown].map(pol)
+      );
+      const allowU = !ps.has('reject') && (ps.has('preserve') || !map.size);
       const owned = new Map<string, CE.ParsedContentRule>();
       if (hasCR && isObj(valid.roots)) {
         CP.visitAllRootRefs(valid.children, valid.roots, (root, owner, sl) => {
-          const rs = base.getElementContentRoots(owner.type);
+          const rs = getContentRoots(owner.type);
           const cr = exprRule(asO(getOwn(rs, sl))?.content);
           if (cr) owned.set(root, cr);
           return false;
@@ -768,12 +871,52 @@ export function compileSchema(
             continue;
           }
           const t = n.type;
+          const d = map.get(t);
           if (
             pt === 'root' &&
-            map.has(t) &&
+            d &&
             (rr ? !matchR(rr, t) : !allows('root', t))
           ) {
             S.schemaError(`Root cannot contain "${t}".`);
+          }
+          const pre = d?.contentPrefix ?? [];
+          const r = nodeRules.get(t);
+          const min = pre.length + (r?.min ?? 0);
+          if (n.children.length < min) {
+            S.schemaError(`"${t}" requires at least ${min} children.`);
+          }
+          if (r?.max !== undefined && n.children.length > pre.length + r.max) {
+            S.schemaError(
+              `"${t}" allows at most ${pre.length + r.max} children.`
+            );
+          }
+          const ex = d?.excludedChildren;
+          if (
+            frag ||
+            d?.slice?.plainText ||
+            pre.length ||
+            ex ||
+            d?.contentMin !== undefined
+          ) {
+            for (let j = 0; j < n.children.length; j += 1) {
+              const ch = n.children[j];
+              const ct = isElementNode(ch) ? ch.type : 'text';
+              const isEx = ex?.includes(ct);
+              if (
+                allowU &&
+                (d?.contentMin === undefined || r?.allowInline) &&
+                j >= pre.length &&
+                !isEx &&
+                isElementNode(ch) &&
+                !map.has(ct)
+              ) {
+                continue;
+              }
+              const sl = pre[j];
+              if (sl ? sl.type !== ct : isEx || (r && !matchR(r, ct))) {
+                S.schemaError(`"${t}" cannot contain "${ct}" at ${j}.`);
+              }
+            }
           }
           const bad = badProp(n, pt, true);
           if (bad) {
@@ -797,6 +940,21 @@ export function compileSchema(
     S.validateRecordSets(valid.records, valRec);
     return valid;
   };
+  const getContentRoots = ((x: T.ElementNode | string) => {
+    const t = isS(x) ? x : (x?.type ?? '');
+    const cr = map.get(t)?.contentRoots;
+    const out: Record<string, unknown> = Array.isArray(cr)
+      ? fromEntries(cr.map((s) => [s, s]))
+      : isObj(cr)
+        ? { ...cr }
+        : {};
+    if (isObj(x) && isObj(x.childRoots)) {
+      for (const [k, v] of entries(x.childRoots)) {
+        if (v !== undefined) out[k] = v;
+      }
+    }
+    return out;
+  }) as S.CompiledSchema['getElementContentRoots'];
   const rcFn = sym<(r: Obj) => S.CompiledRootConstraint | undefined>(
     rawRoot,
     S.ROOT_PREFIX_REPAIR
@@ -813,6 +971,10 @@ export function compileSchema(
     ...base,
     allowsElementType: allows,
     applyNodePropertyDefaults: applyDef,
+    ...(hasDefaults && {
+      applyTreePropertyDefaults: (nodes: readonly T.Descendant[]) =>
+        S.applyTreePropertyDefaults(nodes, schema),
+    }),
     assertDocument: validate,
     assertFragment: (n) => {
       validate(n, undefined, true);
@@ -823,26 +985,63 @@ export function compileSchema(
     },
     canPlace: (nodes, o) => {
       const pt = S.resolveTypeName(o?.parentType ?? o?.parent);
-      if (pt !== 'root' || !rootRule) return base.canPlace(nodes, o);
-      return asArr(nodes).every((x) => {
-        if (isTextNode(x)) return true;
-        const t = S.resolveTypeName(x);
-        return !(t || isS(x)) || matchR(rootRule, t ?? '');
+      if (!pt) return true;
+      const list = asArr(nodes);
+      const r = pt === 'root' ? rootRule : nodeRules.get(pt);
+      const par = isElementNode(o?.parent) ? o.parent : null;
+      if (r && par) {
+        const len = par.children.length;
+        const nx = len - (o?.replace ? 1 : 0) + list.length;
+        if (
+          (r.max !== undefined && nx > r.max) ||
+          (r.min !== undefined && nx < len && nx < r.min)
+        ) {
+          return false;
+        }
+      }
+      return list.every((x) => {
+        if (isTextNode(x)) {
+          return pt === 'root' ? true : !r || r.allowText || r.allowInline;
+        }
+        const ct = S.resolveTypeName(x);
+        return !(ct || isS(x)) || allows(pt, ct ?? '');
       });
+    },
+    canWrap: (w, c) => {
+      const wt = S.resolveTypeName(w);
+      return Boolean(
+        wt &&
+        !base.isVoid(wt) &&
+        (c === undefined
+          ? !base.isInline(wt)
+          : asArr(c).every((x) => {
+              const ct = S.resolveTypeName(x);
+              return !ct || allows(wt, ct);
+            }))
+      );
     },
     create: (x, props = {}) => {
       const t = rKey(x);
       if (!t || (!map.has(t) && t !== 'paragraph')) {
         S.schemaError('Unknown element type');
       }
-      const el = base.create(t, props);
+      const el = mkEl(t, props, []);
       return hasDefaults
         ? (S.applyTreePropertyDefaults([el], schema)[0] as T.ElementNode)
         : el;
     },
     createDefaultChild: (pt?: string | T.ElementNode) => {
       const p = S.resolveTypeName(pt);
-      const ch = base.createDefaultChild(pt);
+      const ct = !p || p === 'root' ? 'paragraph' : defChildT(p);
+      if (!ct) return { text: '' };
+      let ch: T.Descendant = { children: [{ text: '' }], type: ct };
+      if (p && p !== 'root' && map.has(ct) && ct !== p) {
+        try {
+          ch = mkEl(ct, {}, [p]);
+        } catch {
+          // Fall back to empty element on recursive default child.
+        }
+      }
       return hasDefaults &&
         p &&
         p !== 'root' &&
@@ -852,9 +1051,34 @@ export function compileSchema(
         ? S.applyTreePropertyDefaults([ch], schema)[0]
         : ch;
     },
-    element: (x) => base.element(rKey(x)),
+    element: (x) => {
+      const t = rKey(x);
+      const d = t ? map.get(t) : undefined;
+      if (!t || !d) return undefined;
+      return getOrInit(dslInfo, t, () => {
+        const be = base.element(t) as Record<string, unknown> | undefined;
+        return freeze({
+          ...d,
+          behavior: base.getElementBehavior(t),
+          content: freeze({
+            allowedElementTypes: freeze([
+              ...(d.defaultChild === 'paragraph' && !map.has('paragraph')
+                ? ['paragraph']
+                : []),
+              ...[...map.keys()].filter((k) => allows(t, k)),
+            ]),
+            allowsText: nodeRules.get(t)?.allowText ?? !isBlkC(t),
+            ...(d.defaultChild && { default: { type: d.defaultChild } }),
+            ...(d.content !== undefined && { expression: d.content }),
+            ...(d.contentMax !== undefined && { max: d.contentMax }),
+            ...(d.contentMin !== undefined && { min: d.contentMin }),
+          }),
+          groups: freeze((be?.groups as readonly string[]) ?? []),
+        });
+      });
+    },
     findForbiddenContentRootType: (owner, slot, nodes, depth = 0) => {
-      const sp = asO(getOwn(base.getElementContentRoots(owner), slot));
+      const sp = asO(getOwn(getContentRoots(owner), slot));
       if (!sp) return null;
       const c = depth === 0 ? exprRule(sp.content) : null;
       if (c) {
@@ -867,10 +1091,12 @@ export function compileSchema(
         ? S.findElement(nodes, (n) => (ex.has(n.type) ? n.type : null))
         : null;
     },
+    getElementContentRoots: getContentRoots,
     ...(cfg?.roots ? { hasNamedRoots: true } : {}),
     hasPropertyDefaults: hasDefaults,
     hasPropertyValidators: hasPV,
     identity: buildIdentity(base, defs, map, cfg, buildSC),
+    isBlockContent: isBlkC,
     property: (
       q: string | Readonly<{ key?: string; placement?: string; type?: string }>,
       pn?: string
@@ -909,6 +1135,41 @@ export function compileSchema(
       if (bad) rep?.(bad.prop);
       return !bad;
     },
+    ...(hasDefaults && {
+      prepareSetProps: (
+        node: T.ElementNode,
+        props: Readonly<Record<string, unknown>>
+      ) => {
+        const cand = { ...node, ...props };
+        const def = applyDef(cand);
+        if (def === cand) return props;
+        const merged: Record<string, unknown> = { ...props };
+        const defRec: Readonly<Record<string, unknown>> = def;
+        for (const k of keys(defRec)) {
+          if (k !== 'children' && k !== 'type' && !hasOwn(cand, k)) {
+            merged[k] = defRec[k];
+          }
+        }
+        return merged;
+      },
+    }),
+    ...(hasPV && {
+      validateSetProps: (
+        node: T.ElementNode,
+        eff: Readonly<Record<string, unknown>>,
+        next: Readonly<Record<string, unknown>>
+      ) => {
+        const lost = (k: string) => !sameValue(eff[k], next[k]);
+        if (keys(next).some(lost)) {
+          const bad = badProp({ ...node, ...eff });
+          if (bad && hasOwn(next, bad.prop) && lost(bad.prop)) {
+            S.schemaError(
+              `Editor element property "${bad.prop}" fails custom property validation.`
+            );
+          }
+        }
+      },
+    }),
     validateRecord: valRec,
   };
   return schema;
@@ -1110,12 +1371,67 @@ export const FULL_SCHEMA_DSL_HOOK: S.SchemaDslHook = {
       undefined,
       r.inlineRepair
     );
+    const defaultChildren =
+      r.schemaConfig?.root ||
+      s.rootConstraint?.prefix ||
+      s.rootMin !== undefined
+        ? () => {
+            const rule = isPlainObj(r.schemaConfig?.root)
+              ? r.schemaConfig.root
+              : {};
+            const seed = isPlainObj(rule.default) ? rule.default : {};
+            let { allowed } = rule;
+            while (
+              isPlainObj(allowed) &&
+              allowed.kind === 'not' &&
+              isPlainObj(allowed.rule) &&
+              allowed.rule.kind === 'not'
+            ) {
+              allowed = allowed.rule.rule;
+            }
+            const tgt =
+              seed.type ??
+              (isPlainObj(allowed)
+                ? (allowed.type ??
+                  (Array.isArray(allowed.types) ? allowed.types[0] : undefined))
+                : undefined);
+            const type = isS(tgt) ? tgt : 'paragraph';
+            const pre = s.rootConstraint?.prefix;
+            const props = isPlainObj(seed.properties) ? seed.properties : {};
+            return Array.from({ length: s.rootMin ?? 1 }, (_, i) =>
+              s.create(pre?.[i]?.type ?? type, pre?.[i]?.properties ?? props)
+            );
+          }
+        : undefined;
     return {
       aliases: r.aliases,
+      ...(r.authoringError !== undefined && {
+        authoringError: r.authoringError,
+      }),
+      ...(defaultChildren && { defaultChildren }),
       fillMissingContentRoots,
+      normalizeInitialDoc: (input, sc, unkRecs) => {
+        let doc = input;
+        if (isPlainObj(doc) && 'children' in doc) {
+          doc = normalizeInitialRecords(
+            doc as T.DocumentValue,
+            r.recordSetNames,
+            r.recordSetPrefixes,
+            unkRecs
+          );
+        }
+        if ([...sc.nodes.values()].some((d) => d.contentRoots)) {
+          doc = fillMissingContentRoots(doc, sc);
+        }
+        const applyTree = sc.applyTreePropertyDefaults;
+        if (applyTree) {
+          doc = CP.mapInitialTrees(doc, (nodes) => applyTree(nodes), true);
+        }
+        return doc;
+      },
       normalizeInitialRecords: (d, u) =>
         normalizeInitialRecords(d, r.recordSetNames, r.recordSetPrefixes, u),
-      schema: s,
+      schema: Object.assign(s, { childRootsRunner: CHILD_ROOTS_RUNNER }),
       ...(r.schemaConfig !== undefined && { schemaConfig: r.schemaConfig }),
       validateCommitSteps: (a, st, o, h, rem) =>
         validateCommitSchemaSteps(s, r.schemaConfig, a, st, o, h, rem),

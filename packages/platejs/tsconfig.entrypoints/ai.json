@@ -42,7 +42,7 @@
       "path": "./lens.json"
     },
     {
-      "path": "./markdown-core.json"
+      "path": "./markdown.json"
     }
   ]
 }

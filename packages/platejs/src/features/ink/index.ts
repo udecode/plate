@@ -1,5 +1,3 @@
-import { nanoid as inkNanoid } from 'nanoid';
-
 import {
   childrenGet,
   commitListener,
@@ -31,6 +29,7 @@ import {
 } from '../../core';
 import { localAnnotationChecks } from '../../core/commit-pipeline';
 import { inkValidators, isInkWrite } from '../../core/ink-admission';
+import { nanoid as inkNanoid } from '../../core/nanoid';
 import { isSafeStructuredValue } from '../../core/step-validate';
 import { inkDuplicateBlocks } from './api';
 import {

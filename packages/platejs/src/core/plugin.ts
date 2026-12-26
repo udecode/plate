@@ -14,15 +14,9 @@ import {
   type Precedence,
 } from './facet';
 import {
-  componentFacet,
-  keymapFacet,
-  pluginStoreFacet,
-  renderStaticFacet,
-} from './facets';
-import { compileKeymap, type KeymapEntry } from './keymap-compile';
-import {
   BUILTIN_CMD,
   BUILTIN_PLUGIN,
+  CMD_OVERRIDE_RUNNER,
   type CompiledPlugins,
   EMPTY_COMPILED_PLUGINS,
   isPlugin,
@@ -297,6 +291,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     Array<Ranked<CommandOverrideHandler<any, any>>>
   >();
   const builtinCmds = new Map<string, Command<any, any>>();
+  let cmdOverrideRunner: CompiledPlugins['runCommandOverride'];
   let order = 0;
 
   const reg = (
@@ -410,6 +405,9 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       } else if (kind === 'command') {
         const c = node as CommandPluginNode;
         push(cmds, c.command, c.handler, c.precedence);
+        cmdOverrideRunner ??= (
+          c as unknown as Record<symbol, CompiledPlugins['runCommandOverride']>
+        )[CMD_OVERRIDE_RUNNER];
         const bn = (c.command as unknown as Record<symbol, string | undefined>)[
           BUILTIN_CMD
         ];
@@ -442,37 +440,6 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
           for (const item of cached.items) walkPlugins(item, emit);
         } finally {
           curKey = prevKey;
-        }
-        const { component, initialState, initialViewState, renderStatic } =
-          opts;
-        const type = isString(opts.type) ? opts.type : def.key;
-        if (component != null) {
-          push(
-            facets,
-            componentFacet,
-            { component, pluginKey: def.key, type },
-            'low'
-          );
-        }
-        if (isFn(renderStatic)) {
-          push(
-            facets,
-            renderStaticFacet,
-            { options: opts, render: renderStatic, type },
-            'low'
-          );
-        }
-        if (initialState !== undefined || initialViewState !== undefined) {
-          push(
-            facets,
-            pluginStoreFacet,
-            {
-              ...(initialState !== undefined && { initialState }),
-              ...(initialViewState !== undefined && { initialViewState }),
-              key: def.key,
-            },
-            'low'
-          );
         }
       }
     };
@@ -552,14 +519,12 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       const { id } = token;
       const run = () => {
         const vals = facetValues.get(token as Facet<any, any>) ?? EMPTY_ARR;
-        return (token as unknown) === keymapFacet
-          ? compileKeymap(vals as readonly KeymapEntry[])
-          : token.combine(vals, compiled);
+        return token.combine(vals, compiled);
       };
       if (id !== undefined) {
         return id < slots.length && slots[id] !== UNSET
           ? (slots[id] as Out)
-          : ((slots[id] = run()) as Out);
+          : (slots[id] = run());
       }
       return getOrInit((extraCache ??= new Map()), token, run) as Out;
     },
@@ -568,8 +533,8 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     pluginOptions,
     pluginOrder: freeze(passOrder),
     rawPlugins: freeze(plugins.slice()),
+    ...(cmdOverrideRunner && { runCommandOverride: cmdOverrideRunner }),
   });
-  if (facetValues.has(keymapFacet)) compiled.getFacet(keymapFacet);
   for (const [token, values] of facetValues) token.validate?.(values, compiled);
   return compiled;
 }

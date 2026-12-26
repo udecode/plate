@@ -12,6 +12,7 @@ import {
   ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
+  findWidgetChild,
   getAttr,
   hasAttr,
 } from './dom-tree';
@@ -21,18 +22,11 @@ import type {
   WidgetHoleInfo,
   WidgetHoleTracker,
 } from './types';
+import { installWidgetDomHooks } from './widget-dom';
+
+export { findWidgetChild };
 
 const isTrue = (el: Element, attr: string) => getAttr(el, attr) === 'true';
-
-export const findWidgetChild = (
-  el: HTMLElement,
-  attr: string
-): HTMLElement | null => {
-  for (const c of el.children) {
-    if (isTrue(c, attr)) return c as HTMLElement;
-  }
-  return null;
-};
 
 const logicalParentOf = (node: HTMLElement) =>
   (node as { readonly __edLogicalParent?: HTMLElement | null })
@@ -122,6 +116,7 @@ export function createBaseHoleTracker(
     readonly portalEl: HTMLElement;
   } = extractWidgetParts
 ): WidgetHoleTracker {
+  installWidgetDomHooks();
   const activeHoles = new Map<NodeKey, WidgetHoleInfo>();
   const cache = new Map<NodeKey, HTMLElement>();
   let dirty = false;
@@ -226,6 +221,7 @@ export function createMinimalHoleTracker(
   collectChildren: (el: HTMLElement) => Iterable<Element>,
   adapter?: HoleTrackerAdapter
 ): WidgetHoleTracker {
+  installWidgetDomHooks();
   return createBaseHoleTracker(
     hooks,
     collectChildren,

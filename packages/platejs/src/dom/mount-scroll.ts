@@ -47,16 +47,10 @@ function walkScrollables(
   }
 }
 
-const caretDelta = (
-  rect: DOMRect,
-  top: number,
-  height: number,
-  margin: number
-) => {
-  const pad = Math.max(0, Math.min(margin, (height - rect.height) / 2));
+const caretDelta = (r: DOMRect, top: number, h: number, m: number) => {
+  const pad = Math.max(0, Math.min(m, (h - r.height) / 2));
   return (
-    Math.min(rect.top - top - pad, 0) ||
-    Math.max(rect.bottom - top - height + pad, 0)
+    Math.min(r.top - top - pad, 0) || Math.max(r.bottom - top - h + pad, 0)
   );
 };
 
@@ -75,25 +69,21 @@ export function scrollTargetIntoView(
   const win = doc.defaultView;
   const rect = explicitRect ?? target.getBoundingClientRect?.();
   if (!win || !rect?.height) {
-    el.scrollIntoView?.({
-      behavior,
-      block: mode,
-      inline: o.inline,
-    });
+    el.scrollIntoView?.({ behavior, block: mode, inline: o.inline });
     return;
   }
-  const style = win.getComputedStyle?.(el);
+  const st = win.getComputedStyle?.(el);
   const sm = o.scrollMargin;
   const px = (k: 'bottom' | 'top', css?: string) =>
     (typeof sm === 'number' ? sm : sm?.[k]) ??
     (Number.parseFloat(css ?? '') || 0);
-  let top = rect.top - px('top', style?.scrollMarginTop);
-  let bottom = rect.bottom + px('bottom', style?.scrollMarginBottom);
+  let top = rect.top - px('top', st?.scrollMarginTop);
+  let bottom = rect.bottom + px('bottom', st?.scrollMarginBottom);
   const step = (cur: HTMLElement, low: number, high: number) => {
     const start = Math.floor(top - low);
     const end = Math.ceil(bottom - high);
     if (o.scrollMode !== 'if-needed' || start < 0 || end > 0) {
-      const delta =
+      const d =
         mode === 'start'
           ? start
           : mode === 'end'
@@ -103,7 +93,7 @@ export function scrollTargetIntoView(
               : Math.min(start, 0) || Math.max(end, 0);
       const next = Math.min(
         cur.scrollHeight - cur.clientHeight,
-        Math.max(0, cur.scrollTop + delta)
+        Math.max(0, cur.scrollTop + d)
       );
       const moved = next - cur.scrollTop;
       if (moved) {
@@ -129,18 +119,31 @@ export const ensureSelectionVisible = (
 ): void => {
   const rect = getCaretViewportRect(editable);
   if (!rect) return;
+  const apply = (el: HTMLElement, low: number, h: number) => {
+    const d = h ? caretDelta(rect, low, h, marginPx) : 0;
+    if (!d) return false;
+    const p = el.scrollTop;
+    el.scrollTop += d;
+    return el.scrollTop !== p;
+  };
   if (scrollContainer) {
     const { height, top } = scrollContainer.getBoundingClientRect();
-    if (height) {
-      scrollContainer.scrollTop += caretDelta(rect, top, height, marginPx);
-    }
-  } else {
-    scrollTargetIntoView(
-      editable,
-      { scrollMargin: marginPx, scrollMode: 'if-needed' },
-      rect
-    );
+    apply(scrollContainer, top, height);
+    return;
   }
+  let moved = false;
+  walkScrollables(editable, (cur) => {
+    const r = cur.getBoundingClientRect();
+    if (apply(cur, r.top, cur.clientHeight)) {
+      moved = true;
+      return true;
+    }
+    return false;
+  });
+  const doc = editable.ownerDocument;
+  const root = doc.scrollingElement as HTMLElement | null;
+  const win = doc.defaultView;
+  if (!moved && win && hasOverflow(root)) apply(root, 0, win.innerHeight);
 };
 
 export const scrollCaretIntoVisualViewportHelper = (
@@ -151,13 +154,13 @@ export const scrollCaretIntoVisualViewportHelper = (
   const win = editable.ownerDocument.defaultView;
   const rect = win && getCaretViewportRect(editable);
   const vv = win?.visualViewport;
-  const height = vv?.height ?? win?.innerHeight ?? 0;
-  if (!rect || height <= 0) return;
-  let rem = caretDelta(rect, vv?.offsetTop ?? 0, height, marginPx);
+  const h = vv?.height ?? win?.innerHeight ?? 0;
+  if (!rect || h <= 0) return;
+  let rem = caretDelta(rect, vv?.offsetTop ?? 0, h, marginPx);
   const apply = (el: HTMLElement) => {
-    const prev = el.scrollTop;
+    const p = el.scrollTop;
     el.scrollTop += rem;
-    return Math.abs((rem -= el.scrollTop - prev)) < 1;
+    return Math.abs((rem -= el.scrollTop - p)) < 1;
   };
   walkScrollables(
     scrollContainer && scrollContainer !== editable

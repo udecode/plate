@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   blocksInsert,
   componentFacet,
@@ -45,6 +43,7 @@ import {
   transferVeto,
 } from '../../core';
 import { htmlParseSlice } from '../../core/api-html';
+import { nanoid } from '../../core/nanoid';
 import { collectNodeText } from '../../core/node-query';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { escapeHtmlAttr } from '../../core/render-values';

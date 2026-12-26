@@ -15,8 +15,7 @@ import React, {
 } from 'react';
 
 import {
-  blockCount,
-  childrenGet,
+  AuthoredPolicyPort,
   type Commit,
   type Descendant,
   type DocumentValue,
@@ -24,11 +23,9 @@ import {
   type Editor as CoreEditor,
   editOnlyFacet,
   facet,
-  getEditableElement,
   getPlainText,
   HistoryReplayPort,
   isElementNode,
-  nodesPath,
   type Path,
   type Point,
   sameValue,
@@ -42,13 +39,19 @@ import {
   setEditorViewing,
 } from '../core/editor-create';
 import type { CoreEditorViewScope } from '../core/editor-types';
-import { createView, reviveEditorView } from '../core/scope';
+import { createLiteView } from '../core/lite-view';
 import { resolveSelectionRoot } from '../core/selection-root';
 import {
   setEditorViewAuthored,
   type ViewAuthoredState,
 } from '../core/view-authored-state';
+import { reviveEditorView, SCOPE_VIEW_FACTORY } from '../core/view-local-ports';
 import { isComposingKeyEvent, type MountedEditorHandle } from '../dom';
+import {
+  domBlockCount as blockCount,
+  domChildren as childrenGet,
+  domLocatePath as nodesPath,
+} from '../dom/doc-read';
 import { ATTR_NODE_KEY, ATTR_WIDGET_KEY, getAttr } from '../dom/dom-tree';
 import { getMountedViewsForEditor } from '../dom/drag-registry';
 import { isEditableFocusedElement } from '../dom/editing-host';
@@ -97,7 +100,7 @@ import {
 } from './dom-state';
 import type { RenderUnknownElementRenderer } from './element';
 import { bindContentEvents, type DragBridge } from './events';
-import { PlateViewCore } from './plate-view';
+import { PlateViewCore } from './plate-view-core';
 import {
   type ContentHistoryReplayEvent,
   EditorReadOnlyContext,
@@ -111,7 +114,6 @@ import {
   syncAttr,
 } from './plate-view-shared';
 import { reactRenderFacet } from './react-facets';
-import { selectLastTextPoint } from './trailing-block';
 import type { Editor, EditorViewOptions, ReactDecorationSource } from './types';
 import { adaptUnknownWidget } from './unknown-widget';
 import { wrapProviders } from './widget-portals';
@@ -274,7 +276,8 @@ class EditorLock extends React.Component<{
 const getMountedEditable = (editor: CoreEditor): HTMLElement | null => {
   const el =
     EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
-    getEditableElement(editor);
+    (editor.getPort(DOMHostPort)?.editable() as HTMLElement | null) ??
+    null;
   return el?.isConnected
     ? el
     : (getMountedViewsForEditor(editor).findLast((v) => v.editable.isConnected)
@@ -835,7 +838,24 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
   );
 
   const autoFocusCb = useCallback(() => {
-    if (editor) selectLastTextPoint(editor, resolvedRoot);
+    if (!editor) return;
+    const kids = childrenGet(editor, resolvedRoot);
+    const last = kids.at(-1);
+    const pt = last && findLastLeafPoint(last, [kids.length - 1]);
+    if (pt) {
+      editor.tx(
+        (tx) =>
+          tx.setSelection({
+            anchor: pt,
+            focus: pt,
+            kind: 'text',
+            ...(resolvedRoot && resolvedRoot !== 'main'
+              ? { root: resolvedRoot }
+              : {}),
+          }),
+        { origin: 'ui:autoFocus', save: false }
+      );
+    }
   }, [editor, resolvedRoot]);
   const hasReplay = typeof onHistoryReplay === 'function';
   useIsomorphicLayoutEffect(() => {
@@ -953,15 +973,35 @@ const createTrackedView = (
   options?: EditorViewOptions
 ): ScopedView => {
   const opts = options ?? {};
-  const view = createView(editor, {
+  const lens =
+    opts.lens && opts.lens !== 'allow-all'
+      ? (opts.lens as CoreEditorViewScope['lens'])
+      : undefined;
+  const scopeOpts: CoreEditorViewScope = {
     ...(opts as CoreEditorViewScope),
-    lens:
-      opts.lens && opts.lens !== 'allow-all'
-        ? (opts.lens as CoreEditorViewScope['lens'])
-        : undefined,
+    lens,
     rawOptions: opts,
     root: typeof opts.root === 'string' ? opts.root : undefined,
-  }) as ScopedView;
+  };
+  const edCtl = EDITOR_INTERNALS.get(editor) as unknown as
+    | Record<
+        symbol,
+        ((e: Editor, s?: CoreEditorViewScope) => ScopedView) | undefined
+      >
+    | undefined;
+  const factory =
+    (lens as unknown as Record<symbol, any> | undefined)?.[
+      SCOPE_VIEW_FACTORY
+    ] ??
+    (
+      editor.getPort(AuthoredPolicyPort) as unknown as
+        | Record<symbol, any>
+        | undefined
+    )?.[SCOPE_VIEW_FACTORY] ??
+    edCtl?.[SCOPE_VIEW_FACTORY];
+  const view = (
+    factory ? factory(editor, scopeOpts) : createLiteView(editor, scopeOpts)
+  ) as ScopedView;
   anchorTrackingHooks.get(unwrapModelEditor(editor))?.(view);
   return view;
 };

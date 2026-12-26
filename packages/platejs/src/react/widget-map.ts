@@ -1,19 +1,78 @@
 import {
   type CompiledPlugins,
   type CompiledSchema,
-  componentFacet,
   type Editor,
   type ElementNode,
   isElementNode,
   type Path,
-  renderStaticFacet,
+  type RenderStaticEntry,
 } from '../core';
+import { getFacetByName } from '../core/plugin-core';
+import { isFunction, isString } from '../core/plugin-utils';
 import {
   isUnknownPreservedElement,
   type PlateViewProps,
   type ResolvedViewProps,
 } from './plate-view-shared';
-import { type BoundWidgetConfig, getBoundWidgetMap } from './widgets';
+import type { BoundWidgetConfig } from './widgets';
+
+const EMPTY_WIDGET_MAP: ReadonlyMap<string, BoundWidgetConfig<any>> =
+  /*#__PURE__*/
+  new Map();
+
+const readBoundWidgetMap = (
+  kit: CompiledPlugins
+): ReadonlyMap<string, BoundWidgetConfig<any>> => {
+  const raw = getFacetByName<
+    ReadonlyMap<
+      string,
+      { readonly config: BoundWidgetConfig<any>; readonly key: string }
+    >
+  >(kit, 'platejs/react:boundWidget');
+  if (!raw?.size) return EMPTY_WIDGET_MAP;
+  const out = new Map<string, BoundWidgetConfig<any>>();
+  for (const [t, { config: c, key }] of raw) {
+    const fn = c.renderStatic as
+      | ((n: ElementNode, h: string, o?: unknown) => string)
+      | undefined;
+    const o = fn && kit.pluginOptions.get(key);
+    out.set(t, o ? { ...c, renderStatic: (n, h) => fn(n, h, o) } : c);
+  }
+  return out;
+};
+
+const readStaticMap = (kit: CompiledPlugins) => {
+  const base = getFacetByName<ReadonlyMap<string, RenderStaticEntry>>(
+    kit,
+    'platejs:renderStatic'
+  );
+  let out: Map<string, RenderStaticEntry> | undefined;
+  for (const key of kit.pluginOrder) {
+    const opts = kit.pluginOptions.get(key);
+    if (opts && isFunction(opts.renderStatic)) {
+      out ??= new Map(base);
+      const type = isString(opts.type) ? opts.type : key;
+      out.set(type, {
+        options: opts,
+        render: opts.renderStatic as RenderStaticEntry['render'],
+        type,
+      });
+    }
+  }
+  return out ?? base;
+};
+
+const hasConfiguredComponents = (kit: CompiledPlugins): boolean => {
+  if (
+    getFacetByName<ReadonlyMap<string, unknown>>(kit, 'platejs:component')?.size
+  ) {
+    return true;
+  }
+  for (const k of kit.pluginOrder) {
+    if (kit.pluginOptions.get(k)?.component != null) return true;
+  }
+  return false;
+};
 
 export function shallowEqualObj(
   a: Readonly<Record<string, unknown>> | undefined,
@@ -47,13 +106,13 @@ export function compileWidgetMap(
   components: ResolvedViewProps['components'],
   widgetConfigs?: ResolvedViewProps['widgetConfigs']
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
-  const base = getBoundWidgetMap(kit);
-  const statics = kit.getFacet(renderStaticFacet);
-  const configured = kit.getFacet(componentFacet);
+  const base = readBoundWidgetMap(kit);
+  const statics = readStaticMap(kit);
+  const hasComp = hasConfiguredComponents(kit);
   if (
     !widgetConfigs?.size &&
-    !statics.size &&
-    !configured.size &&
+    !statics?.size &&
+    !hasComp &&
     !components &&
     !widgets
   ) {
@@ -70,7 +129,7 @@ export function compileWidgetMap(
       renderStatic: p?.renderStatic,
     });
   }
-  if (statics.size) {
+  if (statics?.size) {
     for (const [t, cfg] of merged) {
       const st = cfg.renderStatic ? undefined : statics.get(t);
       if (!st) continue;

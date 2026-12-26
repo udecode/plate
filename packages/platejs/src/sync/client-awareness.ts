@@ -1,9 +1,7 @@
 import {
-  applyStepsToValue,
   cloneValue,
   type Commit,
   type DocumentValue,
-  getNodeAtDoc,
   sameValue,
   type SchemaIdentity,
   type SessionHost,
@@ -32,6 +30,10 @@ import {
   previewKeptStepsDocuments,
 } from './kept-preview.internal';
 import { buildDocumentDiffSteps } from './ot';
+import {
+  applyPlainSteps as applyStepsToValue,
+  getPlainNodeAt as getNodeAtDoc,
+} from './plain-step';
 import { isEncryptedEnvelope, type WireEnvelopeV4 } from './wire';
 
 function recordMatches(

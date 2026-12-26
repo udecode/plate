@@ -51,13 +51,12 @@ export const platejsEntrypointsFS = {
     directory('features/lock', ['core'], [], { runtimeProof: 'plate-plugin' })
   ),
   'lock/react': client(
-    directory('subpaths/lock/react', ['lock', 'react', 'react-core'], [], {
+    directory('features/lock/react', ['lock', 'react', 'react-core'], [], {
       runtimeProof: 'plate-plugin-client',
     })
   ),
-  markdown: headless(directory('subpaths/markdown', ['markdown-core'], [])),
-  'markdown-core': headless(
-    privateDirectory(
+  markdown: headless(
+    directory(
       'markdown',
       [
         'authored',
@@ -76,8 +75,8 @@ export const platejsEntrypointsFS = {
   'markdown/live': headless(directory('markdown/live', ['core'], [])),
   'markdown/react': client(
     directory(
-      'subpaths/markdown/react',
-      ['core', 'markdown-core', 'markdown/live', 'react', 'react-core'],
+      'markdown/react',
+      ['core', 'markdown', 'markdown/live', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'] }
     )
@@ -107,7 +106,7 @@ export const platejsEntrypointsFS = {
   ),
   'non-printing/react': client(
     directory(
-      'subpaths/non-printing/react',
+      'features/non-printing/react',
       ['core', 'non-printing', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
@@ -195,11 +194,17 @@ export const platejsEntrypointsFS = {
   static: ssr(
     directory('static', ['core'], [], { runtimeProof: 'plate-static-html' })
   ),
-  sync: headless(directory('sync', ['core', 'history'], [])),
+  sync: headless(directory('sync', ['core', 'sync-e2ee'], [])),
+  'sync/local': headless(
+    file('sync/local/index', ['core', 'sync', 'sync-e2ee'], [])
+  ),
+  'sync-e2ee': headless(
+    privateDirectory('sync/e2ee', [], [], { edgeSafe: true })
+  ),
   'sync/cloudflare': headless(
     privateDirectory(
       'sync/cloudflare',
-      ['core', 'sync', 'sync-server-core'],
+      ['core', 'sync', 'sync-e2ee', 'sync-server-core'],
       []
     )
   ),
@@ -224,6 +229,6 @@ export const platejsEntrypointsFS = {
     )
   ),
   'sync-server-core': headless(
-    privateDirectory('sync/server', ['core', 'sync'], [])
+    privateDirectory('sync/server', ['core', 'sync', 'sync-e2ee'], [])
   ),
 };

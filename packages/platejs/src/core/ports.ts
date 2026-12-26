@@ -30,6 +30,11 @@ export const HOOK_ON_COMMIT = 1 << 3;
 /** Bitmask flag enabling read-projection transformation hooks. */
 export const HOOK_PROJECT_READ = 1 << 4;
 
+/** Symbol attaching persisted state-field read and write helpers onto descriptors. */
+export const PERSISTED_FIELD_RUNNER =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.persistedFieldRunner');
+
 /** Host bridge passed to capability instances for reading and replaying steps. */
 export interface SessionHost {
   readonly steps: typeof import('./session').sessionSteps;
@@ -618,6 +623,11 @@ export interface VirtualizedPortApi {
   readonly isVirtualized: () => boolean;
   readonly revealIndex: (index: number) => boolean;
 }
+
+/** Symbol attaching read-projection runtime helpers onto read-projecting capability slots. */
+export const READ_PROJECTION_RUNNER =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.readProjectionRunner');
 
 /** Opt-in capability port token for evicted dry-run `can()` evaluation. */
 export const CanPort =

@@ -34,7 +34,7 @@ import {
   localSyncSubscribe,
   localSyncFlush,
   localSyncConflicts,
-} from 'platejs/sync';
+} from 'platejs/sync/local';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

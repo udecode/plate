@@ -1,5 +1,3 @@
-import { nanoid as fieldNanoid } from 'nanoid';
-
 import {
   applyStep,
   AuthoredPolicyPort,
@@ -46,6 +44,7 @@ import {
 } from '../../core';
 import { isEditorDryRun } from '../../core/editor';
 import { requireParsedIds } from '../../core/element-ids';
+import { nanoid as fieldNanoid } from '../../core/nanoid';
 import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import { EditorSchemaValidationError } from '../../core/schema';
 import { getTxScope } from '../../core/scope-coords';

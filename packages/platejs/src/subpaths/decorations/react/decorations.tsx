@@ -33,12 +33,13 @@ import {
 import { highlights } from '../../../dom/options';
 import type { WidgetHoleInfo } from '../../../dom/types';
 import { editableChromeAdapter } from '../../../react/block-slots';
+import { nativeNodeViewHost } from '../../../react/node-view';
 import {
   type PageGapSnapshot,
   type PaginationViewportBridge,
   PaginationViewportBridgeContext,
 } from '../../../react/pagination-bridge';
-import type { ViewSession } from '../../../react/plate-view';
+import type { ViewSession } from '../../../react/plate-view-core';
 import {
   comparePoints,
   createHiddenBoundaryRegistry,
@@ -51,7 +52,7 @@ import {
   subscribeSet,
   viewRangeDecorations,
 } from '../../../react/plate-view-shared';
-import { fullNodeViewHost } from '../../../react/table-view';
+import { registerFullPlateView } from '../../../react/view-facet-kind';
 import { mountOverlays, type ViewFeature } from '../../../react/view-features';
 import {
   attachViewInteractions,
@@ -836,6 +837,7 @@ const decorationsOverlayHost = {
 
 /** Opt-in `ViewFeature` enabling structural/runtime decorations, inactive selection overlays, external drop, and view-local UI. */
 export function decorations(): ViewFeature {
+  registerFullPlateView();
   return {
     createHiddenBoundaryRegistry,
     mount: (view) => mountOverlays([externalDropOverlay], view),
@@ -844,8 +846,7 @@ export function decorations(): ViewFeature {
       ...highlights(),
       interactions: attachViewInteractions,
       overlayHost: decorationsOverlayHost,
-      registry: fullNodeViewHost,
-      tableView: fullNodeViewHost.tableView,
+      registry: nativeNodeViewHost,
     },
     name: 'decorations',
     optionsKey: 'default',
