@@ -152,56 +152,108 @@ export const classifyInkSteerMarks = (editor: Editor): InkSteerTarget[] => {
   });
 };
 
-export const buildInkPreviewSvg = (marks: readonly InkMark[]) => {
-  const samples = marks.flatMap((mark) => mark.samples);
-  if (samples.length === 0) return null;
-
-  const { h, minX, minY, w } = boundsOf(samples);
-  const round = (value: number) => Math.round(value * 10) / 10;
-
-  return {
-    paths: marks.map((mark) => ({
-      color: mark.brush.color,
-      d: `M${mark.samples
-        .map(([x, y]) => `${round(x - minX + 8)} ${round(y - minY + 8)}`)
-        .join(' L')}`,
-      id: mark.id,
-      width: mark.brush.size,
-    })),
-    viewBox: `0 0 ${round(w + 16)} ${round(h + 16)}`,
-  };
-};
-
 const BRUSH = { color: '#dc2626', opacity: 1, size: 3 };
 export const STEER_PEN: InkTool = { brush: BRUSH, type: 'draw' };
 export const STEER_ERASER: InkTool = { size: 18, type: 'erase' };
 
 const CUT_ID = 'plan-s2-body';
 
-const strikeSamples = (line: number) =>
-  Array.from({ length: 37 }, (_, i) => {
-    const u = i / 36;
-    const v = 0.54 + 0.03 * Math.sin(u * 3 * Math.PI + line * 1.7);
+// Hand-drawn 3-pass diagonal scratch-out in normalized [u, v, pressure] block space.
+const SCRATCH_ANCHORS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.01, 0.34, 0.45],
+  [0.24, 0.24, 0.68],
+  [0.54, 0.21, 0.72],
+  [0.84, 0.14, 0.64],
+  [0.95, 0.16, 0.42],
+  [0.88, 0.28, 0.48],
+  [0.62, 0.43, 0.7],
+  [0.32, 0.54, 0.74],
+  [0.08, 0.67, 0.58],
+  [0.03, 0.74, 0.4],
+  [0.14, 0.8, 0.54],
+  [0.44, 0.72, 0.7],
+  [0.74, 0.65, 0.62],
+  [0.89, 0.6, 0.34],
+];
 
-    return [0.005 + 0.99 * u, v, 0.6] as const;
+const catmullRom = (
+  p0: number,
+  p1: number,
+  p2: number,
+  p3: number,
+  t: number
+) =>
+  0.5 *
+  (2 * p1 +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+
+const scratchSamples = () => {
+  const out: Array<readonly [number, number, number]> = [];
+  const last = SCRATCH_ANCHORS.length - 1;
+
+  for (let i = 0; i < last; i += 1) {
+    const p0 = SCRATCH_ANCHORS[Math.max(0, i - 1)];
+    const p1 = SCRATCH_ANCHORS[i];
+    const p2 = SCRATCH_ANCHORS[i + 1];
+    const p3 = SCRATCH_ANCHORS[Math.min(last, i + 2)];
+    const steps = 6;
+
+    for (let s = 0; s < (i === last - 1 ? steps + 1 : steps); s += 1) {
+      const t = s / steps;
+      out.push([
+        catmullRom(p0[0], p1[0], p2[0], p3[0], t),
+        catmullRom(p0[1], p1[1], p2[1], p3[1], t),
+        Math.max(
+          0.22,
+          Math.min(0.85, catmullRom(p0[2], p1[2], p2[2], p3[2], t))
+        ),
+      ]);
+    }
+  }
+
+  return out;
+};
+
+const softSuper = (value: number, exp: number) =>
+  Math.sign(value) * Math.abs(value) ** exp;
+
+// Hand-drawn loose loop with asymmetric bow, slight wrist tilt, and visible start/end overshoot.
+const loopSamples = (w: number, h: number) => {
+  const padX = Math.min(10, Math.max(6, w * 0.022));
+  const padY = Math.min(11, Math.max(7, h * 0.065));
+
+  return Array.from({ length: 85 }, (_, i) => {
+    const t = i / 84;
+    const angle = -2.28 + t * Math.PI * 2.18;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const expX = cos < 0 ? 0.44 : 0.5;
+    const expY = sin < 0 ? 0.46 : 0.38;
+    const bowX = softSuper(cos, expX) * (w / 2 + padX);
+    const bowY = softSuper(sin, expY) * (h / 2 + padY);
+    const driftX = 3.5 * Math.sin(t * Math.PI * 3.2 + 0.5) - 2.5 * t;
+    const driftY =
+      3.2 * Math.cos(t * Math.PI * 2.7 - 0.3) +
+      1.8 * Math.sin(t * Math.PI * 5.4);
+    const startPull = t < 0.08 ? (1 - t / 0.08) * -6 : 0;
+    const overshoot = t > 0.86 ? ((t - 0.86) / 0.14) ** 1.3 * 9 : 0;
+    const x = bowX + driftX + overshoot * 0.55;
+    const y = bowY + driftY + startPull - overshoot * 0.85;
+    const pressure =
+      t < 0.06
+        ? 0.36 + (t / 0.06) * 0.28
+        : t > 0.88
+          ? 0.64 - ((t - 0.88) / 0.12) * 0.38
+          : 0.62 + 0.1 * Math.sin(t * Math.PI * 4.5);
+
+    return [0.5 + x / w, 0.5 + y / h, pressure] as const;
   });
-
-const squircle = (value: number) => Math.sign(value) * Math.abs(value) ** 0.2;
-
-const loopSamples = (w: number, h: number) =>
-  Array.from({ length: 73 }, (_, i) => {
-    const t = i / 72;
-    const angle = Math.PI * (2.06 * t - 0.62);
-    const x = squircle(Math.cos(angle)) * (w / 2 + 9);
-    const y = squircle(Math.sin(angle)) * (h / 2 + 9);
-    const wobble = 1.6 * t * t + Math.sin(t * Math.PI * 6 + 0.7);
-    const scale = 1 + wobble / Math.max(1, Math.hypot(x, y));
-
-    return [0.5 + (x * scale) / w, 0.5 + (y * scale) / h, 0.6] as const;
-  });
+};
 
 /**
- * Strikes Section 2 line by line and loops the card. Returns false until the
+ * Scratches out Section 2 and loops the card. Returns false until the
  * response has laid out, so the caller can retry on the next frame.
  */
 export const seedSteerMarkup = (editor: Editor) => {
@@ -211,15 +263,12 @@ export const seedSteerMarkup = (editor: Editor) => {
   const cut = inkMeasureAnchor(editor, { blockId: CUT_ID, kind: 'block' });
   if (!cut || !card || cut.box.width < 120 || card.width < 120) return false;
 
-  for (const line of cut.lineBoxes ?? []) {
-    const { endOffset: end, index, startOffset: start } = line;
-    inkAddAnchoredMark(editor, {
-      brush: BRUSH,
-      history: 'skip',
-      samples: strikeSamples(index),
-      target: { blockId: CUT_ID, end, kind: 'range', start },
-    });
-  }
+  inkAddAnchoredMark(editor, {
+    brush: BRUSH,
+    history: 'skip',
+    samples: scratchSamples(),
+    target: { blockId: CUT_ID, kind: 'block' },
+  });
   inkAddAnchoredMark(editor, {
     brush: BRUSH,
     history: 'skip',

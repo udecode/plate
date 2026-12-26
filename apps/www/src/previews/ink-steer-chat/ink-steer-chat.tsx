@@ -12,7 +12,7 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import { historySnapshot, undo } from 'platejs';
-import { inkRemove, inkShownMarks } from 'platejs/labs/ink';
+import { inkRemove } from 'platejs/labs/ink';
 import {
   InkPlugin,
   inkSetDigitizedMode,
@@ -55,7 +55,6 @@ import {
   TargetChip,
 } from './ink-steer-chat-stream';
 import {
-  buildInkPreviewSvg,
   classifyInkSteerMarks,
   seedSteerMarkup,
   STEER_ERASER,
@@ -158,24 +157,42 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     }
   };
 
-  // Scrolls to a changed block, or to the newest turn without one.
+  // Scrolls to a changed block, or keeps the confirmation receipt in view after accept/reject.
   const reveal = (blockId?: string, focus: 'edit' | 'result' = 'edit') =>
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const [scroller, response] = [scrollRef.current, responseRef.current];
         if (!scroller || !response) return;
         const tail = scroller.firstElementChild?.lastElementChild ?? response;
-        const span =
-          focus === 'result'
-            ? tail.getBoundingClientRect().bottom -
-              response.getBoundingClientRect().top
-            : response.offsetHeight;
-        const fits = span <= scroller.clientHeight - 24;
+        const scrollerRect = scroller.getBoundingClientRect();
+        const topEdge = scrollerRect.top + 12;
+        const bottomEdge = scrollerRect.bottom - 16;
+
+        if (focus === 'result') {
+          const anchor = (blockId && blockElement(editor, blockId)) || response;
+          const fullFits =
+            tail.getBoundingClientRect().bottom -
+              response.getBoundingClientRect().top <=
+            scroller.clientHeight - 28;
+          const anchorFits =
+            tail.getBoundingClientRect().bottom -
+              anchor.getBoundingClientRect().top <=
+            scroller.clientHeight - 28;
+          const top = fullFits
+            ? response.getBoundingClientRect().top - topEdge
+            : anchorFits
+              ? anchor.getBoundingClientRect().top - topEdge
+              : tail.getBoundingClientRect().bottom - bottomEdge;
+
+          scroller.scrollBy({ behavior: 'smooth', top });
+          return;
+        }
+
+        const fits = response.offsetHeight <= scroller.clientHeight - 24;
         const element =
           blockId && (fits ? response : blockElement(editor, blockId));
-        const edge = scroller.getBoundingClientRect().top + 12;
         const top = element
-          ? element.getBoundingClientRect().top - edge
+          ? element.getBoundingClientRect().top - topEdge
           : scroller.scrollHeight;
 
         scroller.scrollBy({ behavior: 'smooth', top });
@@ -184,7 +201,6 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
   const steer = async () => {
     if (busy || !canSteer) return;
-    const preview = buildInkPreviewSvg(inkShownMarks(editor));
 
     setBusy(true);
     setNote('');
@@ -205,7 +221,6 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
         id: `turn-${current.length + 1}`,
         note: note.trim(),
         outcome,
-        preview,
         targets,
         undoEntryId: historySnapshot(editor).undos.at(-1)?.id,
       },

@@ -40,7 +40,7 @@ export type InkSteerTarget = Readonly<{
 
 const cardSchema = z.object({
   ctaLabel: z.string(),
-  ctaStyle: z.enum(['blue-pill', 'emerald-pill', 'muted-rect']),
+  ctaStyle: z.enum(['blue', 'muted-rect', 'primary']),
   interval: z.enum(['annual', 'monthly']),
   monthlyPrice: z.number().positive(),
   planName: z.string(),
@@ -159,7 +159,7 @@ export const INK_STEER_DRAFT_CARD: InkSteerCardData = {
 const steerCard = (instruction: string): InkSteerCardData => ({
   ...INK_STEER_DRAFT_CARD,
   ctaLabel: 'Start Pro',
-  ctaStyle: /\bblue\b/iu.test(instruction) ? 'blue-pill' : 'emerald-pill',
+  ctaStyle: /\bblue\b/iu.test(instruction) ? 'blue' : 'primary',
   interval: /\bmonthly\b/iu.test(instruction) ? 'monthly' : 'annual',
   monthlyPrice:
     Number(/\$\s?(\d{2,4})/u.exec(instruction)?.[1]) ||

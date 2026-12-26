@@ -27,14 +27,16 @@ import {
   updateInkSteerCard,
 } from './ink-steer-chat-model';
 
-const CTA = 'inline-flex h-8 items-center gap-1 text-xs font-medium';
+const CTA =
+  'inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs font-medium';
 const CTA_TONE = {
-  'blue-pill': 'rounded-full bg-blue-600 px-3.5 text-white shadow-sm',
-  'emerald-pill': 'rounded-full bg-emerald-700 px-3.5 text-white shadow-sm',
-  'muted-rect':
-    'rounded-md border bg-muted px-3 text-foreground/80 dark:bg-white/10',
+  blue: 'bg-blue-600 text-white shadow-xs',
+  'muted-rect': 'border bg-muted text-foreground/80 dark:bg-white/10',
+  pending:
+    'pointer-events-none border border-emerald-500/30 bg-emerald-500/12 text-emerald-800 no-underline dark:text-emerald-300',
+  primary: 'bg-primary text-primary-foreground shadow-xs',
   removed:
-    'rounded-md border border-rose-500/25 bg-rose-500/10 px-3 text-rose-700 dark:text-rose-300',
+    'border border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300',
 };
 
 const usd = (amount: number) => `$${amount.toLocaleString('en-US')}`;
@@ -99,7 +101,7 @@ function InkSteerCardElement(
               <XIcon className="size-3" /> Reject
             </button>
             <button
-              className="inline-flex h-6 items-center gap-1 rounded-full border border-emerald-500/40 bg-background px-2 text-xs font-medium"
+              className="inline-flex h-6 items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-600/10 px-2.5 text-xs font-medium text-emerald-800 hover:bg-emerald-600/15 dark:text-emerald-300"
               data-slot="ink-steer-card-accept"
               type="button"
               onClick={() => decideSteer(editor, 'accept', 'card')}
@@ -133,7 +135,7 @@ function InkSteerCardElement(
                 <button
                   key={interval}
                   aria-pressed={shown.interval === interval}
-                  className="h-6 rounded-full px-2 text-xs font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs group-data-[state=pending]/card:aria-pressed:bg-emerald-700 group-data-[state=pending]/card:aria-pressed:text-white not-aria-pressed:data-current:line-through group-data-[state=pending]/card:not-aria-pressed:data-current:text-rose-700 dark:group-data-[state=pending]/card:not-aria-pressed:data-current:text-rose-300"
+                  className="h-6 rounded-full px-2 text-xs font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs not-aria-pressed:data-current:line-through group-data-[state=pending]/card:not-aria-pressed:data-current:text-rose-700 dark:group-data-[state=pending]/card:not-aria-pressed:data-current:text-rose-300"
                   data-current={card.interval === interval || undefined}
                   disabled={locked}
                   type="button"
@@ -175,12 +177,19 @@ function InkSteerCardElement(
           {shown.ctaLabel !== card.ctaLabel && (
             <del className={cn(CTA, CTA_TONE.removed)}>{card.ctaLabel}</del>
           )}
-          <span className={cn(CTA, CTA_TONE[shown.ctaStyle])}>
-            {shown.ctaLabel}
-            <ArrowRightIcon className="size-3.5 group-data-[state=draft]/card:hidden" />
-          </span>
+          {pending ? (
+            <ins className={cn(CTA, CTA_TONE.pending)}>
+              {shown.ctaLabel}
+              <ArrowRightIcon className="size-3.5" />
+            </ins>
+          ) : (
+            <span className={cn(CTA, CTA_TONE[shown.ctaStyle])}>
+              {shown.ctaLabel}
+              <ArrowRightIcon className="size-3.5 group-data-[state=draft]/card:hidden" />
+            </span>
+          )}
           {shown.interval === 'annual' && (
-            <span className="ms-auto text-xs tabular-nums">
+            <span className="ms-auto text-xs text-muted-foreground tabular-nums">
               Billed {usd(rate * shown.seats * 12)}/yr
             </span>
           )}

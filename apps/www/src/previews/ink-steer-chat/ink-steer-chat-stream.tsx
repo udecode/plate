@@ -26,7 +26,6 @@ import {
   sectionBlockIds,
   SECTIONS,
 } from './ink-steer-chat-model';
-import type { buildInkPreviewSvg } from './ink-steer-chat-strokes';
 
 const REDLINE =
   "[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:me-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-[3px] [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-rose-500/10! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:px-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-rose-700! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-rose-500/80 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:after:inline-block [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:after:w-0 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:after:content-[''] dark:[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-rose-300! [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-[3px] [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-emerald-500/12! [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:px-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-emerald-800! [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:no-underline! dark:[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-emerald-300!";
@@ -144,7 +143,6 @@ export type InkSteerTurn = Readonly<{
   id: string;
   note: string;
   outcome: ReturnType<typeof applyScopedInkSteer>;
-  preview: ReturnType<typeof buildInkPreviewSvg>;
   resolution?: 'accepted' | 'rejected';
   targets: readonly InkSteerTarget[];
   undoEntryId?: number;
@@ -190,7 +188,7 @@ export function TargetChip({
 
 export function SteerTurn({
   status = 'pending',
-  turn: { note, outcome, preview, targets },
+  turn: { note, outcome, targets },
 }: {
   turn: InkSteerTurn;
   status?: 'accepted' | 'pending' | 'rejected' | 'undone';
@@ -201,18 +199,6 @@ export function SteerTurn({
     <>
       <Bubble align="end" variant="secondary">
         <BubbleContent className="flex flex-col items-end gap-1.5">
-          {preview && (
-            <svg
-              aria-hidden
-              className="h-11 w-auto max-w-40 rounded-md border bg-background fill-none stroke-[1.75] p-1 [stroke-linecap:round] [stroke-linejoin:round] dark:bg-white/5 [&_path]:[vector-effect:non-scaling-stroke] dark:[&_path]:stroke-red-400"
-              data-slot="ink-steer-preview"
-              viewBox={preview.viewBox}
-            >
-              {preview.paths.map(({ color, d, id }) => (
-                <path key={id} d={d} stroke={color} />
-              ))}
-            </svg>
-          )}
           <div className="flex flex-wrap justify-end gap-1 empty:hidden">
             {targets.map((target) => (
               <TargetChip key={target.label} target={target} />
