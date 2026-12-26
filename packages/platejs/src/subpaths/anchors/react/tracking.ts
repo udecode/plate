@@ -7,7 +7,9 @@ import {
   mapPoint,
   type Path,
   pathCompare,
+  pathStartsWith,
   type Point,
+  selectionRoot,
   type Step,
   childrenGet,
 } from '../../../core';
@@ -20,7 +22,7 @@ type CustomRange = {
   readonly deletion: 'drop' | 'nearest' | 'null';
   focus: Point | null;
   released: boolean;
-  readonly root?: string;
+  root?: string;
 };
 type TrackedEntry = {
   readonly handle: {
@@ -41,6 +43,17 @@ const TRACKERS = new WeakMap<object, Tracker>();
 const ROOTS = new WeakMap<object, CoreEditor>();
 const TRACKED_COMMITS = new WeakSet<object>();
 const INSTALLED = new WeakSet<object>();
+
+const normalizeRootKey = (root: unknown): string | undefined =>
+  typeof root === 'string' && root.length > 0 && root !== 'main'
+    ? root
+    : undefined;
+
+const isCrossRootMove = (path: Path, step: Step, root?: string): boolean =>
+  step.kind === 'moveNode' &&
+  step.fromRoot === root &&
+  step.fromRoot !== step.toRoot &&
+  pathStartsWith(path, step.from);
 
 export const compareAnchorPoints = (a: Point, b: Point): number =>
   pathCompare(a.path, b.path) || a.offset - b.offset;
@@ -87,8 +100,16 @@ function applySteps(
     if (!prevA || !prevF) break;
     const cmp = compareAnchorPoints(prevA, prevF);
     const back = cmp > 0;
+    const aCross = isCrossRootMove(prevA.path, step, st.root);
+    const fCross = isCrossRootMove(prevF.path, step, st.root);
     let a = mapPoint(prevA, step, st.root, back ? eb : sb);
     let f = mapPoint(prevF, step, st.root, back ? sb : eb);
+    if (aCross !== fCross) {
+      a = null;
+      f = null;
+    } else if (aCross && step.kind === 'moveNode') {
+      st.root = normalizeRootKey(step.toRoot);
+    }
     if ((!a || !f) && st.deletion === 'nearest') {
       a ??= nearestLeaf(editor, st.root, prevA.path);
       f ??= nearestLeaf(editor, st.root, prevF.path);
@@ -230,24 +251,31 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
           deletion: customDel ? rawDel : 'nearest',
           focus: clonePt(aTarget.focus),
           released: false,
-          root: aTarget.root,
+          root: normalizeRootKey(aOpts?.root ?? selectionRoot(aTarget)),
         };
         tracker.customRanges.add(st);
+        const formatRange = () => {
+          if (st.released || !st.anchor || !st.focus) return null;
+          const r = st.root && st.root !== 'main' ? st.root : undefined;
+          return {
+            anchor: r ? { ...clonePt(st.anchor), root: r } : clonePt(st.anchor),
+            focus: r ? { ...clonePt(st.focus), root: r } : clonePt(st.focus),
+          };
+        };
         handle = {
           release: () => {
+            const finalValue = formatRange();
             st.released = true;
             st.anchor = null;
             st.focus = null;
             tracker.customRanges.delete(st);
+            return finalValue;
           },
-          resolve: () =>
-            st.released || !st.anchor || !st.focus
-              ? null
-              : { anchor: clonePt(st.anchor), focus: clonePt(st.focus) },
+          resolve: formatRange,
         };
       } else handle = rawAnchor.apply(target, args);
 
-      if (handle && typeof handle.resolve === 'function') {
+      if (target === root && handle && typeof handle.resolve === 'function') {
         const entry: TrackedEntry = {
           handle,
           lastKey: keyOf(handle.resolve(root)),

@@ -93,8 +93,15 @@ export interface TextQuoteAnchor {
     readonly prefix?: string;
     readonly suffix?: string;
   };
+  readonly root?: RootKey;
   readonly suffix?: string;
   readonly [key: string]: unknown;
+}
+/** Options controlling text-quote anchor relocation. */
+export interface TextQuoteRelocateOptions {
+  readonly maxErrorRatio?: number;
+  readonly root?: RootKey;
+  readonly roots?: Readonly<Record<string, readonly N[]>>;
 }
 /** Result of relocating a TextQuoteAnchor back onto document nodes. */
 export type TextQuoteRelocation =
@@ -774,74 +781,211 @@ export function captureTextQuoteAnchorInNodes(
     hintOffset: a,
     prefix,
     quote: { exact, prefix, suffix },
+    ...(rn && rn !== 'main' ? { root: rn } : {}),
     suffix,
   });
+}
+const quoteCtx = (
+  t: string,
+  s: number,
+  e: number,
+  pre: string,
+  suf: string,
+  h: unknown
+) => {
+  const pt = pre.slice(-8);
+  const sh = suf.slice(0, 8);
+  const has = (x: string, at: number) =>
+    Boolean(x) && at >= 0 && t.startsWith(x, at);
+  return (
+    (has(pre, s - pre.length) ? 2 : has(pt, s - pt.length) ? 1 : 0) +
+    (has(suf, e) ? 2 : has(sh, e) ? 1 : 0) +
+    (U.isNumber(h) ? 1 / (1 + Math.abs(s - h)) : 0)
+  );
+};
+const lev = (a: string, b: string, lim: number) => {
+  const [m, n] = [a.length, b.length];
+  if (Math.abs(m - n) > lim) return lim + 1;
+  let [p, c] = [new Int32Array(n + 1), new Int32Array(n + 1)];
+  for (let j = 0; j <= n; j += 1) p[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    c[0] = i;
+    let lo = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j += 1) {
+      const sub = p[j - 1] + (ca === b.charCodeAt(j - 1) ? 0 : 1);
+      const v = Math.min(p[j] + 1, c[j - 1] + 1, sub);
+      c[j] = v;
+      if (v < lo) lo = v;
+    }
+    if (lo > lim) return lim + 1;
+    [p, c] = [c, p];
+  }
+  return p[n];
+};
+type FuzzyCand = { d: number; e: number; ld: number; s: number; sc: number };
+const cmpFuzzy = (a: FuzzyCand, b: FuzzyCand) => a.d - b.d || b.sc - a.sc;
+const pickBestFuzzy = (list: readonly FuzzyCand[]) => {
+  if (!list.length) return null;
+  let best = list[0];
+  let tied = 1;
+  for (let i = 1; i < list.length; i += 1) {
+    const cmp = cmpFuzzy(list[i], best);
+    if (cmp < 0) [best, tied] = [list[i], 1];
+    else if (cmp === 0) tied += 1;
+  }
+  return tied > 1 ? 'ambiguous' : { dist: best.d, end: best.e, start: best.s };
+};
+function fuzzyLocateTextQuote(
+  t: string,
+  q: string,
+  pre: string,
+  suf: string,
+  h: unknown,
+  lim: number
+) {
+  const m = q.length;
+  // Prefer exact prefix+suffix spans so inner edits never split word boundaries.
+  if (pre && suf) {
+    const hits: FuzzyCand[] = [];
+    for (let p = t.indexOf(pre); p !== -1; p = t.indexOf(pre, p + 1)) {
+      const s = p + pre.length;
+      const hi = Math.min(t.length - suf.length, s + m + lim);
+      for (let e = Math.max(s + 1, s + m - lim); e <= hi; e += 1) {
+        if (!t.startsWith(suf, e)) continue;
+        const d = lev(q, t.slice(s, e), lim);
+        if (d <= lim) {
+          const sc = U.isNumber(h) ? 1 / (1 + Math.abs(s - h)) : 0;
+          hits.push({ d, e, ld: Math.abs(e - s - m), s, sc });
+        }
+      }
+    }
+    if (hits.length) return pickBestFuzzy(hits);
+  }
+  const wins: Array<readonly [number, number]> = [];
+  if (m * t.length <= 2_000_000) wins.push([0, t.length]);
+  else {
+    const r = Math.max(4000, m * 4);
+    const cs: number[] = U.isNumber(h) ? [h] : [];
+    const scan = (nd: string, sh: number, cap: number) => {
+      for (let p = nd ? t.indexOf(nd) : -1; p !== -1 && cs.length < cap;) {
+        cs.push(p + sh);
+        p = t.indexOf(nd, p + 1);
+      }
+    };
+    scan(pre, pre.length, 16);
+    scan(suf, 0, 32);
+    for (const c of (cs.length ? cs : [0]).sort((a, b) => a - b)) {
+      const ws = Math.max(0, Math.floor(c) - r);
+      const we = Math.min(t.length, Math.floor(c) + r);
+      const pv = wins.at(-1);
+      if (pv && ws <= pv[1]) {
+        wins[wins.length - 1] = [pv[0], Math.max(pv[1], we)];
+      } else wins.push([ws, we]);
+    }
+  }
+  const cl: FuzzyCand[] = [];
+  const c0 = q.charCodeAt(0);
+  const mk = () => new Int32Array(m + 1);
+  let [pc, cc, ps, cs] = [mk(), mk(), mk(), mk()];
+  for (const [ws, we] of wins) {
+    for (let i = 0; i <= m; i += 1) [pc[i], ps[i]] = [i, 0];
+    for (let j = 1; j <= we - ws; j += 1) {
+      const ch = t.charCodeAt(ws + j - 1);
+      [cc[0], cs[0]] = [0, j];
+      const atPre =
+        pre.length > 0 &&
+        ws + j >= pre.length &&
+        t.startsWith(pre, ws + j - pre.length);
+      for (let i = 1; i <= m; i += 1) {
+        const eq = q.charCodeAt(i - 1) === ch;
+        const sub = pc[i - 1] + (eq ? 0 : 1);
+        const del = cc[i - 1] + 1;
+        const ins = pc[i] + 1;
+        const pDel =
+          i === 1 && !eq && sub === del && ((ch === 32 && c0 !== 32) || atPre);
+        if (!pDel && sub <= del && sub <= ins) {
+          [cc[i], cs[i]] = [sub, ps[i - 1]];
+        } else if (del <= ins) [cc[i], cs[i]] = [del, cs[i - 1]];
+        else [cc[i], cs[i]] = [ins, ps[i]];
+      }
+      const [d, s, e] = [cc[m], ws + cs[m], ws + j];
+      if (d <= lim && e > s) {
+        const sc = quoteCtx(t, s, e, pre, suf, h);
+        const cand = { d, e, ld: Math.abs(e - s - m), s, sc };
+        const last = cl.at(-1);
+        if (last && s < last.e) {
+          if ((cmpFuzzy(cand, last) || cand.ld - last.ld) < 0) {
+            cl[cl.length - 1] = cand;
+          }
+        } else cl.push(cand);
+      }
+      [pc, cc, ps, cs] = [cc, pc, cs, ps];
+    }
+  }
+  return pickBestFuzzy(cl);
 }
 /** Relocates a TextQuoteAnchor back to a Range inside `nodes`. */
 export function relocateTextQuoteAnchorInNodes(
   nodes: readonly N[],
   anchor: TextQuoteAnchor,
-  _o?: Readonly<Rec>
+  o?: TextQuoteRelocateOptions
 ): TextQuoteRelocation {
   const ORPHAN: TextQuoteRelocation = { status: 'orphaned' };
   const AMBIG: TextQuoteRelocation = { status: 'ambiguous' };
-  const { spans, text } = flattenLeaves(nodeTexts(nodes));
+  const rawRoot =
+    o?.root ?? (U.isString(anchor.root) ? anchor.root : undefined);
+  const targetRoot = rawRoot && rawRoot !== 'main' ? rawRoot : undefined;
+  const targetNodes =
+    (targetRoot ? getOwn(o?.roots, targetRoot) : undefined) ?? nodes;
+  const { spans, text } = flattenLeaves(nodeTexts(targetNodes));
   const q = U.isObj(anchor.quote) ? anchor.quote : undefined;
   const exact =
     anchor.exact ?? (U.isString(anchor.quote) ? anchor.quote : q?.exact) ?? '';
   const pre = anchor.prefix ?? q?.prefix ?? '';
   const suf = anchor.suffix ?? q?.suffix ?? '';
   if (!exact) return ORPHAN;
-  const toRange = (pos: number): Range | null => {
-    const a = spanPt(spans, pos, 2);
-    const f = a && spanPt(spans, pos + exact.length, 2);
-    return a && f ? { anchor: a, focus: f } : null;
+  const toRange = (sPos: number, ePos: number): Range | null => {
+    const a = spanPt(spans, sPos, 0);
+    const f = a && spanPt(spans, ePos, 1);
+    if (!a || !f) return null;
+    return targetRoot
+      ? {
+          anchor: { ...a, root: targetRoot },
+          focus: { ...f, root: targetRoot },
+        }
+      : { anchor: a, focus: f };
   };
-  let count = 0;
-  let best = -1;
-  let bestSc = -1;
-  let tied = 0;
+  let [count, best, bestSc, tied] = [0, -1, -1, 0];
   for (let p = text.indexOf(exact); p !== -1; p = text.indexOf(exact, p + 1)) {
     count += 1;
-    const sc =
-      (pre && p >= pre.length && text.startsWith(pre, p - pre.length) ? 2 : 0) +
-      (suf && text.startsWith(suf, p + exact.length) ? 2 : 0) +
-      (U.isNumber(anchor.hintOffset)
-        ? 1 / (1 + Math.abs(p - anchor.hintOffset))
-        : 0);
-    if (sc > bestSc) {
-      bestSc = sc;
-      best = p;
-      tied = 1;
-    } else if (sc === bestSc) tied += 1;
+    const sc = quoteCtx(text, p, p + exact.length, pre, suf, anchor.hintOffset);
+    if (sc > bestSc) [bestSc, best, tied] = [sc, p, 1];
+    else if (sc === bestSc) tied += 1;
   }
   if (!count) {
-    if (exact.length < 4 || (!pre && !suf)) return ORPHAN;
-    let cand = -1;
-    for (
-      let p = pre.length;
-      p + exact.length + suf.length <= text.length;
-      p += 1
-    ) {
-      if (
-        !text.startsWith(pre, p - pre.length) ||
-        !text.startsWith(suf, p + exact.length)
-      ) {
-        continue;
-      }
-      let d = 0;
-      for (let i = 0; i < exact.length && d < 2; i += 1) {
-        if (exact[i] !== text[p + i]) d += 1;
-      }
-      if (d !== 1) continue;
-      if (cand >= 0) return AMBIG;
-      cand = p;
+    const ratio =
+      typeof o?.maxErrorRatio === 'number' && Number.isFinite(o.maxErrorRatio)
+        ? Math.max(0, o.maxErrorRatio)
+        : 0.25;
+    const maxDist = ratio > 0 ? Math.floor(exact.length * ratio) : 0;
+    if (maxDist < 1 || (exact.length < 4 && o?.maxErrorRatio === undefined)) {
+      return ORPHAN;
     }
-    const range = cand >= 0 ? toRange(cand) : null;
-    return range
+    const fz = fuzzyLocateTextQuote(
+      text,
+      exact,
+      pre,
+      suf,
+      anchor.hintOffset,
+      maxDist
+    );
+    if (fz === 'ambiguous') return AMBIG;
+    const range = fz ? toRange(fz.start, fz.end) : null;
+    return range && fz
       ? {
-          confidence: 1 - 1 / exact.length,
-          distance: 1,
+          confidence: Math.max(0, 1 - fz.dist / exact.length),
+          distance: fz.dist,
           match: 'fuzzy',
           range,
           status: 'fuzzy',
@@ -849,7 +993,7 @@ export function relocateTextQuoteAnchorInNodes(
       : ORPHAN;
   }
   if (count > 1 && (!bestSc || tied > 1)) return AMBIG;
-  const range = toRange(best);
+  const range = toRange(best, best + exact.length);
   return range
     ? {
         confidence: count === 1 ? 1 : Math.min(1, bestSc / 5),

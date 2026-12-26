@@ -2058,26 +2058,29 @@ class CoreEditor
         : 'path' in target
           ? this.createAnchor(target as unknown as Point, root)
           : null;
+    const resolveCurrent = () => {
+      const raw = rel ? null : a ? a.read() : target;
+      if (!raw || !root || root === 'main' || !isObj(raw)) return raw as T;
+      return (
+        isObj(raw.anchor) && isObj(raw.focus)
+          ? {
+              ...raw,
+              anchor: { ...raw.anchor, root },
+              focus: { ...raw.focus, root },
+            }
+          : 'path' in raw
+            ? { ...raw, root }
+            : raw
+      ) as T;
+    };
     return {
       release: () => {
+        const finalValue = resolveCurrent();
         rel = true;
         a?.destroy();
+        return finalValue;
       },
-      resolve: () => {
-        const raw = rel ? null : a ? a.read() : target;
-        if (!raw || !root || root === 'main' || !isObj(raw)) return raw as T;
-        return (
-          isObj(raw.anchor) && isObj(raw.focus)
-            ? {
-                ...raw,
-                anchor: { ...raw.anchor, root },
-                focus: { ...raw.focus, root },
-              }
-            : 'path' in raw
-              ? { ...raw, root }
-              : raw
-        ) as T;
-      },
+      resolve: resolveCurrent,
     };
   }
   attach(lazy: Plugin | readonly Plugin[]) {

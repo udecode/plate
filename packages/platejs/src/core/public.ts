@@ -389,6 +389,7 @@ export {
   textEquals,
   textMatches,
   type TextQuoteAnchor,
+  type TextQuoteRelocateOptions,
   type TextQuoteRelocation,
 } from './tree';
 export * from './tree-selection';

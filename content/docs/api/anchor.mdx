@@ -121,8 +121,14 @@ its backing anchor automatically. Calling `resolve()` after the callback ends
 throws because the transaction is no longer active.
 
 Anchors are runtime values. Persist the resolved path, point, or range only when
-the application owns a durable serialization policy.
+the application owns a durable serialization policy, or capture a resilient
+`TextQuoteAnchor` with `captureTextQuoteAnchor` and restore it with
+`relocateTextQuoteAnchor(editor, anchor, { maxErrorRatio, root })`. Set
+`maxErrorRatio: 0` for fail-closed exact matching (such as agent or legal
+citations), or leave the default (`0.25`) to recover quotes across small edits.
+See the [Pins demo](/blocks/pins-demo) for out-of-band quote pinning over
+`TextQuoteAnchor`, `editor.anchor`, and `DecorationSource`.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['captureTextQuoteAnchor', 'captureTextQuoteAnchorInNodes', 'captureTextQuoteAnchorsInNodes', 'relocateTextQuoteAnchor', 'relocateTextQuoteAnchorInNodes', 'isTextQuoteAnchor', 'isRelativeAnchorOffset', 'locateAt', 'txLocate', 'txOnly', 'txSelection', 'revealTarget', 'revealEditorTarget']} />
+<ApiReference entrypoint="platejs" symbols={['captureTextQuoteAnchor', 'captureTextQuoteAnchorInNodes', 'relocateTextQuoteAnchor', 'relocateTextQuoteAnchorInNodes', 'TextQuoteAnchor', 'TextQuoteRelocateOptions', 'locateAt', 'txLocate', 'txOnly', 'txSelection', 'revealTarget', 'revealEditorTarget']} />

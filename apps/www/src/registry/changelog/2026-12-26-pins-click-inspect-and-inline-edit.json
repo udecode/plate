@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-pins-click-inspect-and-inline-edit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-26-pins-click-inspect-and-inline-edit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-26",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add click-to-inspect on inline pin highlights and inline pin editing in PinsDrawer",
+  "targets": [
+    {
+      "name": "pins",
+      "files": ["apps/www/src/registry/components/editor/pins.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-pins-click-inspect-inline-pin-d4b799a5",
+      "kind": "new",
+      "summary": "Add click-to-inspect on inline pin highlights and inline pin editing in PinsDrawer",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pins"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-pins-click-inspect-and-inline-edit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

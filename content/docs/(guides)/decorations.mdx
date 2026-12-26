@@ -66,5 +66,15 @@ Use `editor.anchor` to retain local or remote anchors across edits, listen to `c
 Document content stays in nodes, named roots, and document metadata. Decoration
 ranges and selection geometry are view data. Keep annotations in their
 application-owned store, and resolve their ranges through each anchor in the
-exact mounted view.
-See [React Hooks](/docs/api/react-hooks) for exact hook contracts.
+exact mounted view. See the [Pins demo](/blocks/pins-demo) for an out-of-band
+reading-highlight and agent-citation kit built on `TextQuoteAnchor`,
+`editor.anchor`, and `DecorationSource`, and [React Hooks](/docs/api/react-hooks)
+for exact hook contracts.
+
+## Pro and Business
+
+Production review and citation workflows compose on top of these MIT primitives:
+
+- [`@plate-pro/deep-research`](/docs/pro/slices/deep-research): grounded citations and source provenance over live documents.
+- [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines): clause playbooks and markup re-anchoring across `.docx` round-trips.
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`plate verify`](/docs/business/verify): spanning-anchor comment redaction (`comment-governance`), author pin stripping on share/remix (`artifact-ux-share-remix-security`), and snippet-verified citations. See [Pricing](/pricing).

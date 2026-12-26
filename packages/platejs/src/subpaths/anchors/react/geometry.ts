@@ -8,7 +8,6 @@ import {
   type RootKey,
   isTextNode,
   isElementNode,
-  type Point,
   relocateTextQuoteAnchorInNodes,
   pathEquals,
   pathCompare,
@@ -600,96 +599,6 @@ export function isRangeValidInEditor(
   );
 }
 
-function boundedEditDistance(a: string, b: string, maxDist: number): number {
-  const m = a.length;
-  const n = b.length;
-  if (Math.abs(m - n) > maxDist) return maxDist + 1;
-  let prev = new Array<number>(n + 1);
-  let curr = new Array<number>(n + 1);
-  for (let j = 0; j <= n; j += 1) prev[j] = j;
-  for (let i = 1; i <= m; i += 1) {
-    curr[0] = i;
-    let rowMin = curr[0];
-    const ca = a.charCodeAt(i - 1);
-    for (let j = 1; j <= n; j += 1) {
-      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
-      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-      curr[j] = val;
-      if (val < rowMin) rowMin = val;
-    }
-    if (rowMin > maxDist) return maxDist + 1;
-    const tmp = prev;
-    prev = curr;
-    curr = tmp;
-  }
-  return prev[n];
-}
-
-function fuzzyRelocateQuoteInEditor(
-  editor: CoreEditor,
-  quote: TextQuoteAnchor,
-  root: string | undefined,
-  maxErrorRatio = 0.25
-): Range | null {
-  const exact =
-    quote.exact ??
-    (typeof quote.quote === 'string' ? quote.quote : quote.quote?.exact) ??
-    '';
-  if (exact.length === 0) return null;
-
-  const spans: Array<{
-    readonly end: number;
-    readonly path: Path;
-    readonly start: number;
-  }> = [];
-  let fullText = '';
-  const walk = (nodes: readonly Descendant[], prefix: Path) => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      const path = [...prefix, i];
-      if (isTextNode(node)) {
-        const start = fullText.length;
-        fullText += node.text;
-        spans.push({ end: fullText.length, path, start });
-      } else if (isElementNode(node)) {
-        walk(node.children, path);
-      }
-    }
-  };
-  walk(childrenGet(editor, root), []);
-  if (fullText.length === 0) return null;
-
-  const maxDist = Math.max(1, Math.ceil(exact.length * maxErrorRatio));
-  const winLen = exact.length;
-  let bestPos = -1;
-  let bestDist = maxDist + 1;
-  const maxStart = Math.max(0, fullText.length - winLen);
-  for (let pos = 0; pos <= maxStart; pos += 1) {
-    const candidate = fullText.slice(pos, pos + winLen);
-    const dist = boundedEditDistance(exact, candidate, bestDist - 1);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestPos = pos;
-    }
-  }
-  if (bestPos < 0) return null;
-  const toPoint = (offset: number): Point | null => {
-    for (const s of spans) {
-      if (offset >= s.start && offset <= s.end) {
-        return {
-          offset: offset - s.start,
-          path: s.path,
-          ...(root ? { root } : {}),
-        };
-      }
-    }
-    return null;
-  };
-  const anchor = toPoint(bestPos);
-  const focus = toPoint(bestPos + winLen);
-  return anchor && focus ? { anchor, focus } : null;
-}
-
 export function resolveRangeAnchorTarget(
   editor: CoreEditor,
   target: RangeAnchorTarget | Record<string, unknown>
@@ -700,7 +609,13 @@ export function resolveRangeAnchorTarget(
       target.root ?? (typeof quoteRoot === 'string' ? quoteRoot : undefined);
     const res = relocateTextQuoteAnchorInNodes(
       childrenGet(editor, targetRoot),
-      target.quote
+      target.quote,
+      {
+        ...(target.maxErrorRatio !== undefined
+          ? { maxErrorRatio: target.maxErrorRatio }
+          : {}),
+        ...(targetRoot ? { root: targetRoot } : {}),
+      }
     );
     if (res.status === 'found' || res.status === 'exact') {
       return { range: res.range, status: 'exact' };
@@ -708,13 +623,7 @@ export function resolveRangeAnchorTarget(
     if (res.status === 'fuzzy' && res.range) {
       return { range: res.range, status: 'fuzzy' };
     }
-    const fuzzy = fuzzyRelocateQuoteInEditor(
-      editor,
-      target.quote,
-      targetRoot,
-      target.maxErrorRatio
-    );
-    return fuzzy ? { range: fuzzy, status: 'fuzzy' } : null;
+    return null;
   }
   if (isObj(target) && target.kind === 'anchor' && isObj(target.anchor)) {
     const resolveFn = (target.anchor as { readonly resolve?: unknown }).resolve;

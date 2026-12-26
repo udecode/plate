@@ -205,6 +205,10 @@ export default function PinsDemo() {
     []
   );
 
+  const handleSelectPin = React.useCallback(() => {
+    setDrawerOpen(true);
+  }, []);
+
   const editor = useCreateEditor({
     initialValue: INITIAL_PINS_DEMO_VALUE,
     plugins: [
@@ -214,6 +218,7 @@ export default function PinsDemo() {
         initialState: {
           initialPins: SEEDED_DEMO_PINS,
           onPinsChange: handlePinsChange,
+          onSelectPin: handleSelectPin,
         },
       }),
     ],

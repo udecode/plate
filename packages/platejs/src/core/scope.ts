@@ -1082,14 +1082,21 @@ export function createView(
   const viewBase = Object.defineProperty(
     {
       anchor: <T = any>(t: any, o?: OptRec) => {
-        if (isDead()) return { release: NOOP, resolve: () => null };
+        if (isDead()) return { release: () => null, resolve: () => null };
         const a = parentEditor.anchor<T>(
           t,
           scopedRoot && !o?.root ? { ...o, root: scopedRoot } : o
         );
+        const untrack = track(() => {
+          a.release();
+        });
         return {
           ...a,
-          release: track(() => a.release()),
+          release: () => {
+            const finalValue = isDead() ? null : a.resolve();
+            untrack();
+            return finalValue;
+          },
           resolve: (ed?: any) => (isDead() ? null : a.resolve(ed)),
         };
       },

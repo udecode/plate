@@ -85,7 +85,7 @@ export type ElementWith<T = Rec> = T extends { readonly __nodeType?: infer N }
 
 /** Resolvable reference to a tracked document position with an explicit release handle. */
 export type Anchor<T = any> = ExtraRec & {
-  readonly release: () => void;
+  readonly release: () => T | null;
   readonly resolve: (editor?: any) => T | null;
 };
 /** Numeric or directional offset describing a position relative to an anchor. */

@@ -189,7 +189,7 @@ export interface Editor extends Reader {
     target: any,
     options?: Readonly<Rec>
   ) => {
-    readonly release: () => void;
+    readonly release: () => T | null;
     readonly resolve: (editor?: any) => T | null;
   };
   readonly applySteps: (

@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import {
   CheckIcon,
   CopyIcon,
+  PencilIcon,
   PinIcon,
   RefreshCwIcon,
   Trash2Icon,
@@ -14,6 +15,7 @@ import {
   type Anchor,
   captureTextQuoteAnchor,
   type Descendant,
+  domEventFacet,
   type Path,
   type Range,
   relocateTextQuoteAnchor,
@@ -30,8 +32,10 @@ import {
   resolveRange,
   resolveWindow,
   revealEditorTarget,
+  rootEditor,
   scrollEditorIntoView,
   selectionGet,
+  selectionRoot,
   decorationFacet,
   hasPlugin,
   pluginStoreFacet,
@@ -104,6 +108,7 @@ export type PinsPluginState = {
   activePinId: string | null;
   initialPins: readonly DocumentPin[];
   onPinsChange: ((pins: readonly DocumentPin[]) => void) | null;
+  onSelectPin?: ((pinId: string) => void) | null;
 };
 
 const PIN_COLOR_META: Record<
@@ -121,7 +126,7 @@ const PIN_COLOR_META: Record<
       'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300',
     dot: 'bg-amber-500',
     highlight:
-      'rounded-xs bg-amber-400/25 decoration-amber-500/70 data-[pin-active=true]:bg-amber-400/40 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-amber-400/20 dark:data-[pin-active=true]:bg-amber-400/35',
+      'cursor-pointer rounded-xs bg-amber-400/25 decoration-amber-500/70 data-[pin-active=true]:bg-amber-400/40 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-amber-400/20 dark:data-[pin-active=true]:bg-amber-400/35',
     label: 'Amber',
     rail: 'bg-amber-500',
   },
@@ -130,7 +135,7 @@ const PIN_COLOR_META: Record<
       'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300',
     dot: 'bg-blue-500',
     highlight:
-      'rounded-xs bg-blue-500/15 decoration-blue-500/70 data-[pin-active=true]:bg-blue-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-blue-400/20 dark:data-[pin-active=true]:bg-blue-400/35',
+      'cursor-pointer rounded-xs bg-blue-500/15 decoration-blue-500/70 data-[pin-active=true]:bg-blue-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-blue-400/20 dark:data-[pin-active=true]:bg-blue-400/35',
     label: 'Blue',
     rail: 'bg-blue-500',
   },
@@ -139,7 +144,7 @@ const PIN_COLOR_META: Record<
       'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300',
     dot: 'bg-emerald-500',
     highlight:
-      'rounded-xs bg-emerald-500/15 decoration-emerald-500/70 data-[pin-active=true]:bg-emerald-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-emerald-400/20 dark:data-[pin-active=true]:bg-emerald-400/35',
+      'cursor-pointer rounded-xs bg-emerald-500/15 decoration-emerald-500/70 data-[pin-active=true]:bg-emerald-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-emerald-400/20 dark:data-[pin-active=true]:bg-emerald-400/35',
     label: 'Green',
     rail: 'bg-emerald-500',
   },
@@ -148,7 +153,7 @@ const PIN_COLOR_META: Record<
       'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300',
     dot: 'bg-rose-500',
     highlight:
-      'rounded-xs bg-rose-500/15 decoration-rose-500/70 data-[pin-active=true]:bg-rose-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-rose-400/20 dark:data-[pin-active=true]:bg-rose-400/35',
+      'cursor-pointer rounded-xs bg-rose-500/15 decoration-rose-500/70 data-[pin-active=true]:bg-rose-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-rose-400/20 dark:data-[pin-active=true]:bg-rose-400/35',
     label: 'Rose',
     rail: 'bg-rose-500',
   },
@@ -163,6 +168,7 @@ export const PIN_COLORS: readonly PinColor[] = [
 
 type TrackedPin = {
   anchor: Anchor<Range> | null;
+  lastRangeKey: string;
   pin: DocumentPin;
   status: PinResolutionStatus;
 };
@@ -176,18 +182,24 @@ type PinStoreRuntime = {
   activePinId: string | null;
   commitUnsubscribe: (() => void) | null;
   draftPin: DraftPinTarget | null;
-  editor: Editor;
   entries: TrackedPin[];
   hydrated: boolean;
   listeners: Set<() => void>;
   onPinsChange: ((pins: readonly DocumentPin[]) => void) | null;
+  onSelectPin: ((pinId: string) => void) | null;
   paintRefreshers: Set<() => void>;
+  root: Editor;
   snapshot: readonly ResolvedDocumentPin[];
 };
 
 const EMPTY_DECORATIONS: readonly ReactDecoration[] = Object.freeze([]);
-const pinRuntimesById = new Map<string, PinStoreRuntime>();
+const pinRuntimesByRoot = new WeakMap<Editor, PinStoreRuntime>();
 let pinSequence = 0;
+
+const rangeKeyOf = (range: Range | null): string =>
+  range
+    ? `${selectionRoot(range) ?? ''}:${range.anchor.path.join('.')}:${range.anchor.offset}-${range.focus.path.join('.')}:${range.focus.offset}`
+    : '';
 
 const nextPinId = (prefix = 'pin') => {
   pinSequence += 1;
@@ -199,7 +211,7 @@ const buildSnapshot = (
   runtime: PinStoreRuntime
 ): readonly ResolvedDocumentPin[] =>
   runtime.entries.map((entry) => {
-    const resolved = entry.anchor?.resolve(runtime.editor) ?? null;
+    const resolved = entry.anchor?.resolve(runtime.root) ?? null;
     const validRange =
       resolved && !rangeIsCollapsed(resolved) ? resolved : null;
 
@@ -212,12 +224,14 @@ const buildSnapshot = (
 
 const emitRuntimeChange = (
   runtime: PinStoreRuntime,
-  options?: Readonly<{ notifyOwner?: boolean }>
+  options?: Readonly<{ notifyOwner?: boolean; repaint?: boolean }>
 ) => {
   runtime.snapshot = buildSnapshot(runtime);
 
-  for (const refresh of runtime.paintRefreshers) {
-    refresh();
+  if (options?.repaint !== false) {
+    for (const refresh of runtime.paintRefreshers) {
+      refresh();
+    }
   }
   for (const listener of runtime.listeners) {
     listener();
@@ -228,34 +242,48 @@ const emitRuntimeChange = (
 };
 
 const ensureCommitSubscription = (runtime: PinStoreRuntime) => {
-  if (runtime.commitUnsubscribe) return;
+  if (runtime.commitUnsubscribe || runtime.entries.length === 0) return;
 
-  runtime.commitUnsubscribe = runtime.editor.subscribeCommit(() => {
-    let changed = false;
+  runtime.commitUnsubscribe = runtime.root.subscribeCommit((commit) => {
+    if (!commit.docChanged) return;
+
+    let statusChanged = false;
+    let rangeChanged = false;
 
     for (const entry of runtime.entries) {
       if (!entry.anchor) continue;
 
-      const live = entry.anchor.resolve(runtime.editor);
+      const live = entry.anchor.resolve(runtime.root);
 
       if (!live || rangeIsCollapsed(live)) {
         // Terminal drop: mark orphaned without silently jumping onto another match.
         entry.anchor.release();
         entry.anchor = null;
+        entry.lastRangeKey = '';
         entry.status = 'orphaned';
-        changed = true;
+        statusChanged = true;
+      } else {
+        const nextKey = rangeKeyOf(live);
+        if (nextKey !== entry.lastRangeKey) {
+          entry.lastRangeKey = nextKey;
+          rangeChanged = true;
+        }
       }
     }
 
-    if (changed) {
+    if (statusChanged) {
       emitRuntimeChange(runtime);
-    } else if (runtime.entries.length > 0) {
-      runtime.snapshot = buildSnapshot(runtime);
-      for (const listener of runtime.listeners) {
-        listener();
-      }
+    } else if (rangeChanged) {
+      emitRuntimeChange(runtime, { repaint: false });
     }
   });
+};
+
+const detachIdleCommitSubscription = (runtime: PinStoreRuntime) => {
+  if (runtime.paintRefreshers.size === 0 && runtime.listeners.size === 0) {
+    runtime.commitUnsubscribe?.();
+    runtime.commitUnsubscribe = null;
+  }
 };
 
 const createTrackedPin = (
@@ -267,16 +295,19 @@ const createTrackedPin = (
     status?: PinResolutionStatus;
   }>
 ): TrackedPin => {
+  const root = rootEditor(editor);
+
   if (options?.liveRange && !rangeIsCollapsed(options.liveRange)) {
-    const anchor = editor.anchor(options.liveRange, {
+    const anchor = root.anchor(options.liveRange, {
       association: 'inward',
       deletion: 'drop',
     });
-    const resolved = anchor.resolve(editor);
+    const resolved = anchor.resolve(root);
 
     if (resolved && !rangeIsCollapsed(resolved)) {
       return {
         anchor,
+        lastRangeKey: rangeKeyOf(resolved),
         pin,
         status: options.status ?? 'exact',
       };
@@ -284,22 +315,23 @@ const createTrackedPin = (
     anchor.release();
   }
 
-  const relocated = relocateTextQuoteAnchor(editor, pin.anchor, {
+  const relocated = relocateTextQuoteAnchor(root, pin.anchor, {
     maxErrorRatio:
       options?.maxErrorRatio ?? (pin.source === 'agent' ? 0 : undefined),
   });
 
   if (relocated.status === 'orphaned' || rangeIsCollapsed(relocated.range)) {
-    return { anchor: null, pin, status: 'orphaned' };
+    return { anchor: null, lastRangeKey: '', pin, status: 'orphaned' };
   }
 
-  const anchor = editor.anchor(relocated.range, {
+  const anchor = root.anchor(relocated.range, {
     association: 'inward',
     deletion: 'drop',
   });
 
   return {
     anchor,
+    lastRangeKey: rangeKeyOf(relocated.range),
     pin,
     status: relocated.status,
   };
@@ -309,32 +341,37 @@ const getOrCreatePinRuntime = (
   editor: Editor,
   initialState?: PinsPluginState
 ): PinStoreRuntime => {
-  let runtime = pinRuntimesById.get(editor.id);
+  const root = rootEditor(editor);
+  let runtime = pinRuntimesByRoot.get(root);
 
   if (!runtime) {
     runtime = {
       activePinId: initialState?.activePinId ?? null,
       commitUnsubscribe: null,
       draftPin: null,
-      editor,
       entries: [],
       hydrated: false,
       listeners: new Set(),
       onPinsChange: initialState?.onPinsChange ?? null,
+      onSelectPin: initialState?.onSelectPin ?? null,
       paintRefreshers: new Set(),
+      root,
       snapshot: [],
     };
-    pinRuntimesById.set(editor.id, runtime);
+    pinRuntimesByRoot.set(root, runtime);
   }
 
   if (initialState?.onPinsChange) {
     runtime.onPinsChange = initialState.onPinsChange;
   }
+  if (initialState?.onSelectPin) {
+    runtime.onSelectPin = initialState.onSelectPin;
+  }
 
   if (!runtime.hydrated && initialState) {
     runtime.hydrated = true;
     runtime.entries = initialState.initialPins.map((pin) =>
-      createTrackedPin(editor, pin)
+      createTrackedPin(root, pin)
     );
     if (runtime.entries.length > 0) {
       ensureCommitSubscription(runtime);
@@ -452,6 +489,7 @@ const getPinRuntime = (editor: Editor): PinStoreRuntime | null => {
     activePinId: getPluginStore(editor, PinsPlugin).get('activePinId'),
     initialPins: getPluginStore(editor, PinsPlugin).get('initialPins'),
     onPinsChange: getPluginStore(editor, PinsPlugin).get('onPinsChange'),
+    onSelectPin: getPluginStore(editor, PinsPlugin).get('onSelectPin'),
   });
 };
 
@@ -607,9 +645,11 @@ export function subscribeDocumentPins(
   if (!runtime) return () => {};
 
   runtime.listeners.add(listener);
+  ensureCommitSubscription(runtime);
 
   return () => {
     runtime.listeners.delete(listener);
+    detachIdleCommitSubscription(runtime);
   };
 }
 
@@ -626,11 +666,21 @@ export function updateDocumentPin(
 
   if (!entry) return false;
 
+  const nextLabel =
+    patch.label !== undefined
+      ? patch.label.trim() || undefined
+      : entry.pin.label;
+  const nextNote =
+    patch.note !== undefined ? patch.note.trim() || undefined : entry.pin.note;
+
   entry.pin = {
-    ...entry.pin,
-    ...(patch.color !== undefined ? { color: patch.color } : {}),
-    ...(patch.label !== undefined ? { label: patch.label } : {}),
-    ...(patch.note !== undefined ? { note: patch.note } : {}),
+    anchor: entry.pin.anchor,
+    color: patch.color ?? entry.pin.color,
+    createdAt: entry.pin.createdAt,
+    id: entry.pin.id,
+    ...(nextLabel ? { label: nextLabel } : {}),
+    ...(nextNote ? { note: nextNote } : {}),
+    source: entry.pin.source,
   };
   emitRuntimeChange(runtime, { notifyOwner: true });
 
@@ -651,7 +701,33 @@ export const PinsPlugin = definePlugin({
           activePinId: null as string | null,
           initialPins: [] as readonly DocumentPin[],
           onPinsChange: null as ((pins: readonly DocumentPin[]) => void) | null,
+          onSelectPin: null as ((pinId: string) => void) | null,
         },
+      }),
+      provide(domEventFacet, {
+        on: {
+          click: ({
+            editor: view,
+            event,
+          }: {
+            editor: Editor;
+            event: MouseEvent;
+          }) => {
+            const domSelection = resolveWindow(view)?.getSelection();
+            if (domSelection && !domSelection.isCollapsed) return;
+
+            const target =
+              event.target instanceof Element
+                ? event.target.closest<HTMLElement>('[data-pin-id]')
+                : null;
+            const pinId = target?.dataset.pinId;
+            if (!pinId) return;
+
+            setActiveDocumentPin(view, pinId);
+            getPinRuntime(view)?.onSelectPin?.(pinId);
+          },
+        },
+        pluginKey: 'pins',
       }),
       provide(decorationFacet, {
         decorate: {
@@ -669,12 +745,14 @@ export const PinsPlugin = definePlugin({
               activePinId: string | null;
               initialPins: readonly DocumentPin[];
               onPinsChange: ((pins: readonly DocumentPin[]) => void) | null;
+              onSelectPin?: ((pinId: string) => void) | null;
             }>;
           }) => {
             const runtime = getOrCreatePinRuntime(view, {
               activePinId: store.get('activePinId'),
               initialPins: store.get('initialPins'),
               onPinsChange: store.get('onPinsChange'),
+              onSelectPin: store.get('onSelectPin'),
             });
             const triggerRefresh = () => {
               if (runtime.entries.length > 0 || runtime.draftPin) {
@@ -685,20 +763,12 @@ export const PinsPlugin = definePlugin({
             };
 
             runtime.paintRefreshers.add(triggerRefresh);
+            ensureCommitSubscription(runtime);
             triggerRefresh();
 
             return () => {
               runtime.paintRefreshers.delete(triggerRefresh);
-              if (
-                runtime.paintRefreshers.size === 0 &&
-                runtime.listeners.size === 0 &&
-                runtime.entries.length === 0 &&
-                !runtime.draftPin
-              ) {
-                runtime.commitUnsubscribe?.();
-                runtime.commitUnsubscribe = null;
-                pinRuntimesById.delete(view.id);
-              }
+              detachIdleCommitSubscription(runtime);
             };
           },
           read: ({
@@ -710,7 +780,7 @@ export const PinsPlugin = definePlugin({
           }) => {
             if (!isTextNode(node)) return EMPTY_DECORATIONS;
 
-            const runtime = pinRuntimesById.get(view.id);
+            const runtime = pinRuntimesByRoot.get(rootEditor(view));
 
             if (
               !runtime ||
@@ -817,7 +887,7 @@ export const capturePinAtSelection = (
 
 /**
  * Relocate an agent or external quote fail-closed (`maxErrorRatio: 0` by default)
- * and pin it with full captured 32-char context + block-ID hint.
+ * and pin it with full captured 32-char prefix/suffix context.
  */
 export const pinQuoteFromText = (
   editor: Editor,
@@ -1202,8 +1272,36 @@ export function PinsDrawer({
   const { activePinId, pins } = useDocumentPins();
   const [filter, setFilter] = React.useState<'all' | PinSource>('all');
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [editColor, setEditColor] = React.useState<PinColor>('amber');
+  const [editLabel, setEditLabel] = React.useState('');
+  const [editNote, setEditNote] = React.useState('');
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
+
+  const startEditing = (pin: DocumentPin) => {
+    setEditingId(pin.id);
+    setEditColor(pin.color);
+    setEditLabel(pin.label ?? '');
+    setEditNote(pin.note ?? '');
+  };
+
+  const cancelEditing = () => {
+    setEditingId(null);
+  };
+
+  const saveEditing = (
+    event: React.SyntheticEvent<HTMLFormElement>,
+    pinId: string
+  ) => {
+    event.preventDefault();
+    updateDocumentPin(editor, pinId, {
+      color: editColor,
+      label: editLabel,
+      note: editNote,
+    });
+    setEditingId(null);
+  };
 
   React.useEffect(
     () => () => {
@@ -1406,62 +1504,150 @@ export function PinsDrawer({
                     &ldquo;{pin.anchor.quote.exact}&rdquo;
                   </p>
 
-                  {pin.note && (
+                  {editingId !== pin.id && pin.note && (
                     <p className="text-[11px] text-muted-foreground">
                       {pin.note}
                     </p>
                   )}
                 </button>
 
-                <div className="flex items-center justify-end gap-1 pt-0.5">
-                  {isOrphaned && (
+                {editingId === pin.id ? (
+                  <form
+                    className="flex flex-col gap-2 pt-1"
+                    data-slot="pin-edit-form"
+                    onSubmit={(event) => saveEditing(event, pin.id)}
+                  >
+                    <div className="flex items-center gap-1" role="radiogroup">
+                      {PIN_COLORS.map((swatch) => (
+                        <button
+                          key={swatch}
+                          aria-checked={editColor === swatch}
+                          aria-label={PIN_COLOR_META[swatch].label}
+                          className={cn(
+                            'flex size-5 items-center justify-center rounded-full border outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 active:scale-[0.95]',
+                            editColor === swatch
+                              ? 'border-foreground ring-2 ring-ring/40'
+                              : 'border-transparent hover:scale-105'
+                          )}
+                          role="radio"
+                          type="button"
+                          onClick={() => setEditColor(swatch)}
+                        >
+                          <span
+                            className={cn(
+                              'size-3 rounded-full',
+                              PIN_COLOR_META[swatch].dot
+                            )}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    <Input
+                      autoFocus
+                      className="h-7 text-xs"
+                      placeholder="Label (optional)"
+                      value={editLabel}
+                      onChange={(event) => setEditLabel(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.stopPropagation();
+                          cancelEditing();
+                        }
+                      }}
+                    />
+                    <Input
+                      className="h-7 text-xs"
+                      placeholder="Note for later (optional)"
+                      value={editNote}
+                      onChange={(event) => setEditNote(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.stopPropagation();
+                          cancelEditing();
+                        }
+                      }}
+                    />
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        className="h-6 px-2 text-[11px]"
+                        size="xs"
+                        type="button"
+                        variant="ghost"
+                        onClick={cancelEditing}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        className="h-6 px-2 text-[11px]"
+                        size="xs"
+                        type="submit"
+                      >
+                        Save
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="flex items-center justify-end gap-1 pt-0.5">
+                    {isOrphaned && (
+                      <Button
+                        className="h-6 px-2 text-[11px]"
+                        size="xs"
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                          const relocated = relocateDocumentPin(editor, pin.id);
+
+                          if (relocated?.range) {
+                            jumpToPin(editor, pin.id);
+                          }
+                        }}
+                      >
+                        <RefreshCwIcon className="size-3" />
+                        Re-locate
+                      </Button>
+                    )}
                     <Button
-                      className="h-6 px-2 text-[11px]"
+                      aria-label="Edit pin"
+                      className="size-6 text-muted-foreground hover:text-foreground"
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => startEditing(pin)}
+                    >
+                      <PencilIcon className="size-3" />
+                    </Button>
+                    <Button
+                      aria-label="Copy pin link"
+                      className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                       size="xs"
                       type="button"
                       variant="ghost"
                       onClick={() => {
-                        const relocated = relocateDocumentPin(editor, pin.id);
-
-                        if (relocated?.range) {
-                          jumpToPin(editor, pin.id);
-                        }
+                        void handleCopyLink(pin.id);
                       }}
                     >
-                      <RefreshCwIcon className="size-3" />
-                      Re-locate
+                      {copiedId === pin.id ? (
+                        <CheckIcon className="size-3" />
+                      ) : (
+                        <CopyIcon className="size-3" />
+                      )}
+                      {copiedId === pin.id ? 'Copied' : 'Copy link'}
                     </Button>
-                  )}
-                  <Button
-                    aria-label="Copy pin link"
-                    className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                    size="xs"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      void handleCopyLink(pin.id);
-                    }}
-                  >
-                    {copiedId === pin.id ? (
-                      <CheckIcon className="size-3" />
-                    ) : (
-                      <CopyIcon className="size-3" />
-                    )}
-                    {copiedId === pin.id ? 'Copied' : 'Copy link'}
-                  </Button>
-                  <Button
-                    aria-label="Remove pin"
-                    className="size-6 text-muted-foreground hover:text-destructive"
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      removeDocumentPin(editor, pin.id);
-                    }}
-                  >
-                    <Trash2Icon className="size-3" />
-                  </Button>
-                </div>
+                    <Button
+                      aria-label="Remove pin"
+                      className="size-6 text-muted-foreground hover:text-destructive"
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        if (editingId === pin.id) setEditingId(null);
+                        removeDocumentPin(editor, pin.id);
+                      }}
+                    >
+                      <Trash2Icon className="size-3" />
+                    </Button>
+                  </div>
+                )}
               </div>
             );
           })
