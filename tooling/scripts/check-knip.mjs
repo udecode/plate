@@ -37,6 +37,7 @@ const KNIP_CONFIG_FILES = [
   'tooling/config/knip.config.mjs',
   'tooling/scripts/check-knip.mjs',
   'packages/platejs/scripts/build-vnext.mjs',
+  'packages/platejs/scripts/subpath-source-map.json',
   'packages/platejs/package.json',
   'packages/platejs/tsconfig.json',
   'tsconfig.json',

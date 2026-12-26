@@ -430,7 +430,11 @@ export const steps = [
     invariant:
       'English content/docs/**/*.{md,mdx} and skills/plate/**/*.md teach no retired receiver bags (editor.api/tf/read/update.<member>, tx.nodes/marks/selection, getApi/getTransforms) or retired symbols across code fences, pseudo fences, and inline backticks.',
     affected: touches(
+      'README.md',
+      'apps/www/src/lib/llm-llms-index.ts',
+      'apps/www/src/lib/setup-prompts.ts',
       'content/docs/',
+      'packages/platejs/README.md',
       'skills/plate/',
       'tooling/config/retired-api-teaching-baseline.json',
       'tooling/scripts/check-retired-api-teaching.mjs',

@@ -194,8 +194,11 @@ export const steps = [
     invariant:
       'Published platejs source never grows unused files, exports, types, or dependencies beyond knip-baseline.json.',
     affected: touches(
-      'packages/platejs/src/',
       'packages/platejs/package.json',
+      'packages/platejs/scripts/build-vnext.mjs',
+      'packages/platejs/scripts/subpath-source-map.json',
+      'packages/platejs/src/',
+      'packages/platejs/tsconfig.json',
       'tooling/config/knip.config.mjs',
       'tooling/scripts/check-knip.mjs',
       'tooling/scripts/knip-baseline.json'
