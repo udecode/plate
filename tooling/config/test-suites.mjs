@@ -21,7 +21,9 @@ export const TEST_FILE_PATTERNS = [
   'benchmarks/editor/benchmarks/*.test.ts',
   'benchmarks/editor/benchmarks/{external-text,markdown-streaming}-measurement.test.mjs',
   'packages/**/*.spec.{ts,tsx}',
-  'tooling/device/**/*.test.mjs',
+  'tooling/device/**/*.test.{ts,mjs}',
+  'tooling/e2e/laws/**/*.test.ts',
+  'tooling/e2e/playwright/**/*.test.ts',
   'tooling/scripts/**/*.test.mjs',
   'tooling/oxlint/**/*.test.mjs',
 ];
@@ -32,7 +34,7 @@ const underFolder = (folder) => ({
 });
 
 export const vitestSuites = {
-  '@platejs/test': [
+  '@platejs/playwright': [
     {
       args: ['--project', 'browser'],
       browser: true,
@@ -57,6 +59,7 @@ export const TEST_IGNORE_PATTERNS = [
   '**/node_modules/**',
   '**/tests/plite-browser/**',
   '**/tests/browser/**',
+  '**/*.browser.test.*',
   '.next/**',
   '**/__deferred__/**',
 ];

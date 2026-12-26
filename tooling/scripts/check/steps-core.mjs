@@ -41,7 +41,11 @@ const WWW_BROWSER_INFRA_FILES = [
   'tooling/scripts/check/browser-suite-map.mjs',
   'tooling/scripts/shared-playwright-browser.mjs',
   'tooling/scripts/shared-playwright-browser/',
-  'packages/test/src/playwright/',
+  'packages/platejs/src/test/browser-handle.ts',
+  'packages/platejs/src/test/crash-capsule.ts',
+  'packages/platejs/src/test/physics.ts',
+  'packages/playwright/src/',
+  'tooling/e2e/playwright/',
 ];
 
 const WWW_BROWSER_DEV_MODE =
@@ -133,7 +137,7 @@ export const steps = [
     reads: [
       'packages/platejs/dist',
       'packages/cli/dist',
-      'packages/test/dist',
+      'packages/playwright/dist',
       'apps/www/.next',
       'apps/www/.source',
       'apps/www/.registry-build',
@@ -178,7 +182,7 @@ export const steps = [
     // before running bun check -b -i so stale declarations never mask edits.
     ignoredReads: [
       'packages/platejs/.turbo/entrypoint-types/',
-      'packages/test/.turbo/entrypoint-types/',
+      'packages/playwright/.turbo/entrypoint-types/',
     ],
     key: [],
     filesOnly: true,
@@ -247,7 +251,7 @@ export const steps = [
     cores: 8,
     // Rebuilding Plate declarations during a shard invalidates its source snapshot.
     reads: ['packages/platejs/dist'],
-    holds: ['packages/test/dist', 'apps/plite/.next', 'apps/plite/out'],
+    holds: ['packages/playwright/dist', 'apps/plite/.next', 'apps/plite/out'],
     private: true,
     run: `node apps/plite/scripts/run-plite-browser.mjs shard ${shard.name}`,
     optIn: '--browser',
@@ -370,10 +374,11 @@ export const steps = [
     name: 'test-package-test',
     cores: 2,
     private: true,
-    run: turboPackageTestCommand('@platejs/test', 2),
+    run: `${turboPackageTestCommand('@platejs/playwright', 2)} && pnpm --filter @platejs/playwright exec vitest run --config ./vitest.config.ts --project browser ../../tooling/device/device-query.browser.test.ts`,
     affected: (files) =>
       touches(
-        'packages/test/',
+        'packages/playwright/',
+        'tooling/device/',
         'tooling/entrypoints/',
         'tooling/config/bun-test-shard-preload.mjs',
         'tooling/scripts/bun-test-shard.mjs',

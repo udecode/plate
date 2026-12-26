@@ -1,7 +1,7 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 
-import { jsx } from '@platejs/test';
+import { jsx } from 'platejs/test';
 import type { Value } from 'platejs';
 
 jsx;

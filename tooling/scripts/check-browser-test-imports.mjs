@@ -13,7 +13,7 @@ const ts = require('@typescript/typescript6');
 
 const FOLDERS = ['apps/plite/tests/plite-browser', 'apps/www/tests/browser'];
 const PLAYWRIGHT = new Set(['@playwright/test', 'playwright/test']);
-const PACKAGE = '@platejs/test/playwright';
+const PACKAGE = '#plate-e2e';
 const MOVED = new Set(['expect', 'test']);
 const LOADABLE = [
   'chromium',

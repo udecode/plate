@@ -50,7 +50,7 @@ export default {
     'benchmarks/*',
     'business',
     'packages/cli',
-    'packages/test',
+    'packages/playwright',
     'private-apps/*',
   ],
   workspaces: {

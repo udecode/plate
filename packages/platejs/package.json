@@ -389,11 +389,6 @@
       "import": "./dist/html/server/index.js",
       "default": "./dist/html/server/index.js"
     },
-    "./hyperscript": {
-      "types": "./dist/hyperscript/index.d.ts",
-      "import": "./dist/hyperscript/index.js",
-      "default": "./dist/hyperscript/index.js"
-    },
     "./ink": {
       "types": "./dist/ink/index.d.ts",
       "import": "./dist/ink/index.js",
@@ -554,10 +549,10 @@
       "import": "./dist/template/index.js",
       "default": "./dist/template/index.js"
     },
-    "./testing": {
-      "types": "./dist/testing/index.d.ts",
-      "import": "./dist/testing/index.js",
-      "default": "./dist/testing/index.js"
+    "./test": {
+      "types": "./dist/test/index.d.ts",
+      "import": "./dist/test/index.js",
+      "default": "./dist/test/index.js"
     },
     "./toc": {
       "types": "./dist/toc/index.d.ts",
@@ -726,7 +721,6 @@
     "test:partition:footnote-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote-react",
     "test:partition:format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs format-blocks",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs history",
-    "test:partition:hyperscript": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs hyperscript",
     "test:partition:ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink",
     "test:partition:ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink-react",
     "test:partition:lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lens",
@@ -753,6 +747,7 @@
     "test:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-cloudflare",
     "test:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table",
     "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",
+    "test:partition:test": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs test",
     "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
     "test:partition:toc-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc-react",
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",

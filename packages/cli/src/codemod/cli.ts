@@ -32,6 +32,9 @@ export const toCodemodJsonOutput = (
           changed: summary.packageJson.updated,
           kept: summary.packageJson.keptPackages ?? [],
           removed: summary.packageJson.removedPackages ?? [],
+          ...(summary.packageJson.bumpedPackages?.length
+            ? { updated: summary.packageJson.bumpedPackages }
+            : {}),
         },
       }
     : {}),
@@ -57,6 +60,11 @@ const formatSummary = (
     if (summary.packageJson.updated) {
       const actions: string[] = [];
       if (summary.packageJson.addedPlatejs) actions.push('added platejs');
+      if (summary.packageJson.bumpedPackages?.length) {
+        actions.push(
+          `updated ${summary.packageJson.bumpedPackages.join(', ')}`
+        );
+      }
       if (summary.packageJson.removedPackages?.length) {
         actions.push(
           `removed ${summary.packageJson.removedPackages.join(', ')}`

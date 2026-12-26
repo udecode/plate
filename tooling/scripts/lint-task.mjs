@@ -117,7 +117,7 @@ async function runRootLint(root, rootFiles, runRoot) {
 async function runExtraPackageChecks(root, rootFiles, rootBinPath) {
   const pkgSelectionFiles = rootFiles.filter(
     (file) =>
-      /^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?tsx?$/u.test(file) &&
+      /^packages\/(?!playwright\/)[^/]+\/src\/.+\.[cm]?tsx?$/u.test(file) &&
       !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
   );
   const pkgHookFiles = pkgSelectionFiles.filter((file) =>

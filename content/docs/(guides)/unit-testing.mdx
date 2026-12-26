@@ -1,66 +1,75 @@
 ---
 title: Unit Testing Plate
-description: Unit test Plate editors, transforms, and plugins with headless fixtures.
+description: Unit test Plate editors, transforms, and plugins with headless fixtures from platejs/test.
 docs:
   - route: /pricing
     title: Pro & Business
 ---
 
-`@platejs/test` keeps Plate fixtures and test helpers in one package without mixing their runtimes. Its root works in plain Node. Import React and Playwright helpers only from their explicit subpaths.
+`platejs/test` ships headless editor fixtures, hyperscript JSX helpers, `createDataTransfer`, `createEditorArbitrary`, and `browserHandle` directly inside `platejs` with zero extra runtime dependencies or peer dependencies. Use it in plain Node, Bun, or Vitest without installing a second package.
 
 ## Installation
 
-```bash
-npm install -D platejs @platejs/test
-```
-
-Install React test peers only when a test imports `@platejs/test/react` (`react >= 19.2.0`, `react-dom >= 19.2.0`, `@testing-library/react >= 16.0.0`), and `@playwright/test >= 1.52.0` only when a test imports `@platejs/test/playwright`:
+`platejs/test` is included with `platejs`:
 
 ```bash
-npm install -D react react-dom @testing-library/react
+npm install platejs
 ```
 
 | Import | Use for |
 | --- | --- |
-| `@platejs/test` | Node-safe JSX fixtures, `createEditorFromFixture`, selection projection, `createDataTransfer`, and `createEditorArbitrary` |
-| `@platejs/test/react` | `createTestEditor`, `EditorTest`, and Testing Library interaction helpers |
-| `@platejs/test/playwright` | Playwright helpers (`createBrowserEditorHarness`, `openExample`) and failure state capture |
+| `platejs/test` | Node-safe JSX fixtures (`jsx`, `createHyperscript`), `createEditorFromFixture`, `projectTestSelectionRange`, `createDataTransfer`, `createEditorArbitrary`, `mockDOMHost`, and `browserHandle` |
+| `@testing-library/react` | Mounting `<EditorRoot>` and `<PlateView>` in React component tests |
+| `@platejs/playwright` | Real-browser Playwright harness (`createBrowserEditorHarness`) and failure state capture (`test`, `expect`) |
 
 ## Setting up tests
 
-Import `jsx` and `projectTestSelectionRange` from `@platejs/test` to build typed editor fixtures in plain `.ts` files with Node's built-in test runner (`node:test`), Vitest, or Bun:
+Import `jsx` and `projectTestSelectionRange` from `platejs/test` to build typed editor fixtures in plain `.ts` files with Node's built-in test runner (`node:test`), Vitest, or Bun:
 
 ```ts
 import assert from 'node:assert/strict';
-import { describe, it, mock } from 'node:test';
+import { describe, it } from 'node:test';
+import { type Descendant, isElementNode } from 'platejs';
 import {
   jsx,
   projectTestSelectionRange,
   type TestEditorFixture,
-} from '@platejs/test';
+} from 'platejs/test';
+
+const stripIds = (nodes: readonly Descendant[]): unknown[] =>
+  nodes.map((node) => {
+    if (!isElementNode(node)) return node;
+    const { id: _id, children, ...rest } = node;
+    return { ...rest, children: stripIds(children) };
+  });
 ```
 
-In `.tsx` files configured for the classic JSX pragma (`/** @jsxRuntime classic */` and `/** @jsx jsx */`), you can also author the same fixtures with JSX tags (`<editor>`, `<hp>`, `<cursor />`, `<anchor />`, `<focus />`).
+`createEditor` assigns stable `id` values to every element, so `stripIds(childrenGet(editor))` compares document structure against fixtures without hardcoding generated IDs.
+
+In `.tsx` files configured for the classic JSX pragma (`/** @jsxRuntime classic */` and `/** @jsx jsx */`), you can also author the same fixtures with JSX tags (`<editor>`, `<hp>`, `<hh1>`, `<cursor />`, `<anchor />`, `<focus />`).
 
 ## Testing React components
 
-Use `@platejs/test/react` when a test mounts `PlateView` or drives DOM input:
+Mount `<EditorRoot>` and `<PlateView>` directly with `@testing-library/react` when a test needs React component rendering:
 
 ```tsx showLineNumbers
 import assert from 'node:assert/strict';
-import { createTestEditor } from '@platejs/test/react';
-import { childrenGet } from 'platejs';
-import { ParagraphPlugin } from 'platejs/react';
+import { render } from '@testing-library/react';
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
 
-const [editor, actions] = await createTestEditor({
-  initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+const editor = createEditor({
+  initialValue: [{ children: [{ text: 'Hello' }], type: 'paragraph' }],
   plugins: [ParagraphPlugin],
 });
 
-await actions.type('Hello');
-assert.deepEqual(childrenGet(editor), [
-  { children: [{ text: 'Hello' }], type: 'paragraph' },
-]);
+const { getByRole } = render(
+  <EditorRoot editor={editor}>
+    <PlateView />
+  </EditorRoot>
+);
+
+assert.equal(getByRole('textbox').textContent, 'Hello');
 ```
 
 ## Creating test cases
@@ -77,7 +86,7 @@ const input: TestEditorFixture = jsx(
 );
 ```
 
-Node tags such as `'hp'`, `'hheading'`, and `'htable'` represent document nodes. Special tags `'cursor'`, `'anchor'`, and `'focus'` represent selection endpoints. Pass a fixture directly to `createEditorFromFixture(input)` or pass `input.children` and `input.selection` to `createEditor(...)`.
+Node tags such as `'hp'`, `'hh1'`..`'hh6'`, `'hheading'`, and `'htable'` represent document nodes. Special tags `'cursor'`, `'anchor'`, and `'focus'` represent selection endpoints. Pass a fixture directly to `createEditorFromFixture(input)` or pass `input.children` and `input.selection` to `createEditor(...)`.
 
 ### Testing transforms
 
@@ -112,13 +121,13 @@ it('applies bold formatting', () => {
     toggleMark(tx, 'bold');
   });
 
-  assert.deepEqual(childrenGet(editor), output.children);
+  assert.deepEqual(stripIds(childrenGet(editor)), output.children);
 });
 ```
 
 ### Testing selection
 
-Compare `selectionGet(editor)` against `projectTestSelectionRange(output.selection)`:
+Compare `projectTestSelectionRange(selectionGet(editor))` against `projectTestSelectionRange(output.selection)`:
 
 ```ts showLineNumbers
 import { childrenGet, createEditor, DeleteSlice, selectionGet } from 'platejs';
@@ -145,53 +154,11 @@ it('collapses selection on backward delete', () => {
     tx.run(DeleteSlice, { direction: 'backward' });
   });
 
-  assert.deepEqual(childrenGet(editor), output.children);
+  assert.deepEqual(stripIds(childrenGet(editor)), output.children);
   assert.deepEqual(
-    selectionGet(editor),
+    projectTestSelectionRange(selectionGet(editor)),
     projectTestSelectionRange(output.selection)
   );
-});
-```
-
-## Testing key events
-
-Mount the editor with `createTestEditor` and drive key presses through `actions.triggerKeyboardEvent`. Substitute `vi.fn()` or `jest.fn()` if you run Vitest or Jest:
-
-```ts showLineNumbers
-import { createTestEditor } from '@platejs/test/react';
-import { domEventFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
-
-it('calls the keyDown handler', async () => {
-  const input: TestEditorFixture = jsx(
-    'editor',
-    null,
-    jsx('hp', null, 'Hello ', jsx('anchor'), 'world', jsx('focus'))
-  );
-
-  const keyDownMock = mock.fn();
-
-  const TestPlugin = definePlugin({
-    key: 'test',
-    build: () => [
-      provide(domEventFacet, {
-        on: {
-          keyDown: keyDownMock,
-        },
-        pluginKey: 'test',
-      }),
-    ],
-  });
-
-  const [, actions] = await createTestEditor({
-    initialValue: input.children,
-    initialSelection: input.selection,
-    plugins: [TestPlugin],
-  });
-
-  await actions.triggerKeyboardEvent('Enter');
-
-  assert.equal(keyDownMock.mock.callCount(), 1);
 });
 ```
 
@@ -243,9 +210,9 @@ describe('Table plugin', () => {
       tableInsert(tx, { columns: 2, rows: 2 }, { select: true });
     });
 
-    assert.deepEqual(childrenGet(editor), output.children);
+    assert.deepEqual(stripIds(childrenGet(editor)), output.children);
     assert.deepEqual(
-      selectionGet(editor),
+      projectTestSelectionRange(selectionGet(editor)),
       projectTestSelectionRange(output.selection)
     );
   });
@@ -254,10 +221,9 @@ describe('Table plugin', () => {
 
 ## Testing plugin state
 
-Use `createDataTransfer` from `@platejs/test` when testing clipboard paste behavior with configured plugin state:
+Use `createDataTransfer` from `platejs/test` when testing clipboard paste behavior with configured plugin state:
 
 ```ts showLineNumbers
-import { createDataTransfer } from '@platejs/test';
 import {
   childrenGet,
   createEditor,
@@ -265,6 +231,7 @@ import {
   LinkPlugin,
   LinkRules,
 } from 'platejs';
+import { createDataTransfer } from 'platejs/test';
 
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
@@ -311,7 +278,7 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
       createDataTransfer(new Map([['text/plain', 'https://google.com']]))
     );
 
-    assert.deepEqual(childrenGet(editor), output.children);
+    assert.deepEqual(stripIds(childrenGet(editor)), output.children);
   });
 });
 ```
@@ -322,10 +289,10 @@ Mocking helps isolate callbacks, but Plate tests primarily assert real editor ch
 
 ## Custom fixture vocabulary
 
-Use `createHyperscript` from `platejs/hyperscript` for a small domain-specific fixture factory. It creates ordinary node values and selection markers; keep it in tests and fixtures.
+Use `createHyperscript` from `platejs/test` for a domain-specific fixture factory. It creates ordinary node values and selection markers; keep it in tests and fixtures.
 
 ```ts
-import { createHyperscript } from 'platejs/hyperscript';
+import { createHyperscript } from 'platejs/test';
 
 const h = createHyperscript({
   elements: { paragraph: { type: 'paragraph' } },
@@ -334,16 +301,16 @@ const h = createHyperscript({
 const paragraph = h('paragraph', {}, 'Hello');
 ```
 
-The built-in `editor`, `fragment`, `element`, and `text` tags construct nodes; `cursor`, `anchor`, and `focus` place selection endpoints. The `selection` tag constructs a range. Use `@platejs/test` when its Plate vocabulary and test helpers cover the fixture.
+The built-in `editor`, `fragment`, `element`, and `text` tags construct nodes; `cursor`, `anchor`, and `focus` place selection endpoints. The `selection` tag constructs a range.
 
 ## Schema-derived document generation
 
-Use `createEditorArbitrary` from `@platejs/test` with a compiled `EditorSchemaContract` from `platejs/compiler` to generate deterministic, schema-valid documents for property tests without extra dependencies.
+Use `createEditorArbitrary` from `platejs/test` with a compiled `EditorSchemaContract` from `platejs/compiler` to generate deterministic, schema-valid documents for property tests without extra dependencies.
 
 ```ts showLineNumbers
-import { createEditorArbitrary } from '@platejs/test';
 import { BoldPlugin, ParagraphPlugin, createEditor } from 'platejs';
 import { compileEditor } from 'platejs/compiler';
+import { createEditorArbitrary } from 'platejs/test';
 
 const plugins = [ParagraphPlugin, BoldPlugin] as const;
 const { schema } = compileEditor({ plugins });

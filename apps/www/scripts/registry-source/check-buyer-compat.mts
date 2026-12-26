@@ -122,7 +122,7 @@ export function checkNormalizedAndPublicRegistry(
   for (const item of normalizedRegistry.items) {
     if (item.meta?.registry !== false) {
       for (const dependency of item.dependencies ?? []) {
-        if (getDependencyPackageName(dependency) === '@platejs/test') {
+        if (getDependencyPackageName(dependency) === '@platejs/playwright') {
           violations.publicHyperscriptViolations.push(
             `${item.name} declares dev/test dependency ${dependency}`
           );
@@ -133,11 +133,13 @@ export function checkNormalizedAndPublicRegistry(
         const imports = getRegistryFileImportSources(file.path);
         if (
           imports.some(
-            (specifier) => getImportPackageName(specifier) === '@platejs/test'
+            (specifier) =>
+              specifier === 'platejs/test' ||
+              getImportPackageName(specifier) === '@platejs/playwright'
           )
         ) {
           violations.publicHyperscriptViolations.push(
-            `${item.name}:${file.path} imports @platejs/test`
+            `${item.name}:${file.path} imports test-only helpers`
           );
         }
         const source = readRegistrySource(file.path);

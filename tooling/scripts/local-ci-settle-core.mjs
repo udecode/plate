@@ -45,12 +45,12 @@ const STEP_AREAS = {
   ...Object.fromEntries(
     PLITE_BROWSER_SHARDS.map((shard) => [shard.name, shard.areas])
   ),
-  'plite-test': ['packages/platejs', 'packages/test'],
+  'plite-test': ['packages/platejs', 'packages/playwright'],
   'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],
   'sync-template-space': ['private-apps/space'],
   'table-grid': ['packages/platejs'],
-  'test-package-test': ['packages/test'],
+  'test-package-test': ['packages/playwright'],
   ...Object.fromEntries(
     TEST_SLOW_SHARDS.map((shard) => [shard.name, shard.areas])
   ),

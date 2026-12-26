@@ -256,8 +256,8 @@ export const plateCoreInvariantSteps = [
       'Speed 0 bounded BFS checks editor focus/overlay/IME/pointer-resize state machine invariants (FSM-NO-MULTI-OVERLAY, FSM-NO-STUCK-COMPOSITION, FSM-ESCAPE-RESTORES-FOCUS, FSM-RESIZE-PRESERVES-SELECTION, FSM-UNDO-NO-OVERLAY-REOPEN) plus live Plate kernel readOnly/viewing/propose/composing trace replay, calibrated 6/6 against injected real-bug mutants.',
     fix: 'Fix the failing state-machine transition or runtime view/authored/scope invariant and rerun pnpm check editor-fsm-bfs',
     affected: runsScript(
-      'packages/platejs/scripts/editor-fsm-bfs.ts',
-      'packages/test/src/laws/state-machine-bfs.ts',
+      'tooling/e2e/laws/editor-fsm-bfs.ts',
+      'tooling/e2e/laws/state-machine-bfs.ts',
       'packages/platejs/src/core/scope.ts',
       'packages/platejs/src/core/view-authored-state.ts',
       'packages/platejs/src/authored/view-state.ts'

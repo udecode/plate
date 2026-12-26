@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@faker-js/faker": "10.6.0",
-    "@platejs/test": "workspace:*",
+    "@platejs/playwright": "workspace:*",
     "platejs": "workspace:*",
     "typescript": "7.1.2"
   }

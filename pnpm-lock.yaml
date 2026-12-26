@@ -379,9 +379,9 @@ importers:
       '@faker-js/faker':
         specifier: 10.6.0
         version: 10.6.0
-      '@platejs/test':
+      '@platejs/playwright':
         specifier: workspace:*
-        version: link:../../packages/test
+        version: link:../../packages/playwright
       platejs:
         specifier: workspace:*
         version: link:../../packages/platejs
@@ -472,9 +472,6 @@ importers:
       '@phosphor-icons/react':
         specifier: ^2.1.10
         version: 2.1.10(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
-      '@platejs/test':
-        specifier: workspace:^
-        version: link:../../packages/test
       '@radix-ui/react-icons':
         specifier: 1.3.2
         version: 1.3.2(react@19.2.8)
@@ -707,6 +704,9 @@ importers:
       '@platejs/cli':
         specifier: workspace:*
         version: link:../../packages/cli
+      '@platejs/playwright':
+        specifier: workspace:^
+        version: link:../../packages/playwright
       '@shikijs/compat':
         specifier: 1.1.7
         version: 1.1.7
@@ -956,27 +956,14 @@ importers:
         specifier: 1.7.0
         version: 1.7.0(react@19.2.8)
 
-  packages/test:
-    dependencies:
-      is-hotkey:
-        specifier: ^0.2.1
-        version: 0.2.1
+  packages/playwright:
     devDependencies:
       '@playwright/test':
         specifier: 1.61.0
         version: 1.61.0
-      '@testing-library/jest-dom':
-        specifier: ^6.9.1
-        version: 6.10.0(@testing-library/dom@10.4.2)
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@types/node':
         specifier: 24.12.0
         version: 24.12.0
-      '@types/react':
-        specifier: 19.2.15
-        version: 19.2.15
       '@vitest/browser-playwright':
         specifier: ^4.1.12
         version: 4.1.12(playwright@1.61.0)(vite@7.3.8(@types/node@24.12.0)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1))(vitest@4.1.12)
@@ -986,12 +973,6 @@ importers:
       playwright:
         specifier: ^1.58.2
         version: 1.61.0
-      react:
-        specifier: 19.2.8
-        version: 19.2.8
-      react-dom:
-        specifier: 19.2.8
-        version: 19.2.8(react@19.2.8)
       vite:
         specifier: ^7.3.8
         version: 7.3.8(@types/node@24.12.0)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)
@@ -4043,13 +4024,6 @@ packages:
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
     engines: {node: '>=18'}
-
-  '@testing-library/jest-dom@6.10.0':
-    resolution: {integrity: sha512-HQwu0KaB2zyT0iLzBL+8CLyZDL3KlZlZJ+2iyc9uCUnlJVskJU/UlPuVCyIPhtukjPQdT2QNoR5nCP5FqTmmDQ==}
-    engines: {node: '>=22', npm: '>=6', yarn: '>=1'}
-    deprecated: Incorrect minor release with breaking changes (Node >=22 and required @testing-library/dom peer). Use 6.9.1 for the 6.x line, or upgrade to 7.0.0.
-    peerDependencies:
-      '@testing-library/dom': '>=10 <11'
 
   '@testing-library/jest-dom@6.6.3':
     resolution: {integrity: sha512-IteBhl4XqYNkM54f4ejhLRJiZNqcSCoXUOG2CPK7qbD322KjQozM4kHQOfkG2oln9b9HTYqs+Sae8vBATubxxA==}
@@ -11974,16 +11948,6 @@ snapshots:
       lz-string: 1.5.0
       picocolors: 1.1.1
       pretty-format: 27.5.1
-
-  '@testing-library/jest-dom@6.10.0(@testing-library/dom@10.4.2)':
-    dependencies:
-      '@adobe/css-tools': 4.4.4
-      '@testing-library/dom': 10.4.2
-      aria-query: 5.3.2
-      css.escape: 1.5.1
-      dom-accessibility-api: 0.6.3
-      picocolors: 1.1.1
-      redent: 3.0.0
 
   '@testing-library/jest-dom@6.6.3':
     dependencies:

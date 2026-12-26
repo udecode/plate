@@ -51,7 +51,7 @@ export const collectExistingTargetImports = (
     if (
       mod !== 'platejs' &&
       !mod.startsWith('platejs/') &&
-      mod !== '@platejs/test/playwright'
+      mod !== '@platejs/playwright'
     ) {
       continue;
     }

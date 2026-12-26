@@ -21,6 +21,7 @@ export type CodemodJsonPackageJson = Readonly<{
   changed: boolean;
   kept: readonly string[];
   removed: readonly string[];
+  updated?: readonly string[];
 }>;
 
 export type CodemodJsonOutput = Readonly<{

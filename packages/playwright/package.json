@@ -1,0 +1,67 @@
+{
+  "name": "@platejs/playwright",
+  "version": "54.0.0-beta.177",
+  "description": "Playwright browser test harness, selection/clipboard assertions, and failure state capture for Plate editors.",
+  "keywords": [
+    "editor",
+    "platejs",
+    "playwright",
+    "testing"
+  ],
+  "homepage": "https://platejs.org",
+  "bugs": {
+    "url": "https://github.com/udecode/plate/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/udecode/plate.git",
+    "directory": "packages/playwright"
+  },
+  "files": [
+    "dist/**/*",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "brl": "echo 'No barrels to generate'",
+    "build": "bun build.mjs",
+    "clean": "rimraf dist lib",
+    "lint": "node ../../tooling/scripts/plate-pkg.cjs p:lint",
+    "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
+    "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs @platejs/playwright test",
+    "test:dom": "vitest run --config ./vitest.config.ts --project browser",
+    "test:node": "bun test --preload ../../config/plite-source-test-setup.ts test",
+    "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test @platejs/playwright root",
+    "typecheck": "node ../../tooling/scripts/typecheck.mjs @platejs/playwright"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@playwright/test": "1.61.0",
+    "@types/node": "24.12.0",
+    "@vitest/browser-playwright": "^4.1.12",
+    "platejs": "workspace:^",
+    "playwright": "^1.58.2",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.52.0",
+    "platejs": ">=54.0.0-beta.177"
+  }
+}

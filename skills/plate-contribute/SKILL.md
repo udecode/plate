@@ -9,7 +9,7 @@ Use this skill when filing a bug report, proposing a feature, or opening a draft
 
 ## How this repository is split
 
-- `udecode/plate` (public, MIT) holds all shipped `platejs`, `@platejs/cli`, and `@platejs/test` source code, `apps/www` registry and docs, and public `skills/`.
+- `udecode/plate` (public, MIT) holds all shipped `platejs`, `@platejs/cli`, and `@platejs/playwright` source code, `apps/www` registry and docs, and public `skills/`.
 - Tests, formal verification checks, benchmarks, and internal engineering plans live in a private team repository. Public clones do not contain those files.
 - **Best ways to contribute:**
   1. **Bug report or feature issue** with a minimal, deterministic reproduction.

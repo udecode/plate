@@ -43,8 +43,8 @@ import { parseRuntimeExportNames } from './specifiers.mjs';
 export const PLITE_RELEASE_PACKAGES = [
   {
     allowedPlateRuntime: ['platejs'],
-    directory: 'packages/test',
-    name: '@platejs/test',
+    directory: 'packages/playwright',
+    name: '@platejs/playwright',
     readme: { minBytes: MIN_PACKED_README_BYTES, requireInstall: true },
   },
   {

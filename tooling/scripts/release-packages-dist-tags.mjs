@@ -13,14 +13,14 @@ export function isPrereleaseVersion(version) {
 /**
  * Compute required `npm dist-tag add` updates and invariant failures across
  * every fixed release package (`platejs`, `plitejs`, `@platejs/cli`,
- * `@platejs/test`) so `@platejs/cli` and `platejs` dist-tags never drift on
+ * `@platejs/playwright`) so `@platejs/cli` and `platejs` dist-tags never drift on
  * beta or GA promotion.
  *
  * - On `beta`: every fixed package must publish `beta === expectedVersion`,
  *   packages with a non-prerelease `latest` (e.g. `platejs@53.x`, `plitejs`)
  *   must never have `latest` overwritten with a prerelease, and prerelease-only
  *   packages whose `latest` is already a prerelease (e.g. `@platejs/cli`,
- *   `@platejs/test`) advance `latest` to `expectedVersion` so `npx @platejs/cli`
+ *   `@platejs/playwright`) advance `latest` to `expectedVersion` so `npx @platejs/cli`
  *   never stalls on an old beta.
  * - On `latest` (GA): every fixed package must have `latest === expectedVersion`
  *   (non-prerelease). Any lagging package is queued for `npm dist-tag add`.

@@ -1,0 +1,191 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "cache": true,
+      "dependsOn": ["^build"],
+      "env": ["CI"],
+      "inputs": [
+        "src/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/tooling/scripts/build-bun-package.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-package-build-artifacts.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-package-runtime-graph.mjs",
+        "tsconfig.build.json",
+        "build.mjs"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": ["dist/**"]
+    },
+    "source-hash:partition:root": {
+      "cache": true,
+      "dependsOn": [
+        "platejs#source-hash:partition:test",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-harness": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "!$TURBO_ROOT$/config/*.tsbuildinfo",
+        "!$TURBO_ROOT$/tooling/config/*.tsbuildinfo",
+        "$TURBO_ROOT$/bunfig.toml",
+        "$TURBO_ROOT$/config/*",
+        "$TURBO_ROOT$/config/plite-source-aliases.ts",
+        "$TURBO_ROOT$/config/plite-source-test-setup.ts",
+        "$TURBO_ROOT$/config/plite-test-jsx.js",
+        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/platejs/scripts/subpath-source-map.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/*",
+        "$TURBO_ROOT$/tooling/config/bunTestSetup.ts",
+        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tooling/config/withoutUnaskedIds.ts",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/builders.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-a-f.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-f-s.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-t-z.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-partitions.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/registry.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/resolve.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/validate.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-config.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-files.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-globs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-import-cache.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-paths.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-scripts.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-test-graph.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-tsconfigs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/bun-test-shard.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
+        "$TURBO_ROOT$/tooling/scripts/entrypoint-task-runner.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/effect-detectors.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/parse-module.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/resolve.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-fs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-questions.mjs",
+        "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/platejs-test-shards.mjs",
+        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs",
+        "$TURBO_ROOT$/tsconfig.json",
+        "bunfig.toml",
+        "vitest.config.*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:tsconfig": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/playwright/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test": {
+      "cache": true,
+      "dependsOn": ["test:partition:root"],
+      "inputs": [
+        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
+        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/builders.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-a-f.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-f-s.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-t-z.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-partitions.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/registry.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/resolve.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/validate.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-config.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-files.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-globs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-import-cache.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-paths.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-scripts.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-test-graph.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-tsconfigs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/effect-detectors.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/parse-module.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/resolve.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-fs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-questions.mjs",
+        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-package-task.mjs"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": [],
+      "passThroughEnv": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "PLATE_BROWSER_*",
+        "PLATE_CLIPBOARD_LOCK_PATH",
+        "PLATE_PW_SHARED_BROWSER_*"
+      ]
+    },
+    "test:partition:root": {
+      "cache": true,
+      "dependsOn": [
+        "platejs#source-hash:partition:mention",
+        "platejs#source-hash:partition:react",
+        "source-hash:partition:root",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/**",
+        "test/**",
+        "$TURBO_ROOT$/packages/playwright/src/clipboard.ts",
+        "$TURBO_ROOT$/packages/playwright/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/vitest-load-trace.mjs"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "PLATE_BROWSER_*",
+        "PLATE_CLIPBOARD_LOCK_PATH"
+      ],
+      "passThroughEnv": ["PLATE_PW_SHARED_BROWSER_*"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "typecheck": {
+      "cache": false,
+      "dependsOn": [],
+      "outputLogs": "errors-only",
+      "outputs": []
+    }
+  }
+}

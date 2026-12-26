@@ -34,13 +34,13 @@ const partitionTestEnv = (packageName) => [
   'CI',
   'FAST_CHECK_SEED',
   ...({
-    '@platejs/test': ['PLATE_BROWSER_*', 'PLATE_CLIPBOARD_LOCK_PATH'],
+    '@platejs/playwright': ['PLATE_BROWSER_*', 'PLATE_CLIPBOARD_LOCK_PATH'],
     platejs: ['FILL_LAW_*', 'NODE_ENV', 'PLATE_*', 'PLITE_*', 'TZ'],
   }[packageName] ?? []),
 ];
 
 const partitionTestPassThroughEnv = (packageName) =>
-  packageName === '@platejs/test' ? ['PLATE_PW_SHARED_BROWSER_*'] : [];
+  packageName === '@platejs/playwright' ? ['PLATE_PW_SHARED_BROWSER_*'] : [];
 
 const aggregateTaskInputs = () =>
   runnerInputs('tooling/scripts/run-entrypoint-package-task.mjs');

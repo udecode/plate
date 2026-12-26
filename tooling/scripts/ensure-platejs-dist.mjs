@@ -128,10 +128,10 @@ export function needsReleasePackagesBuild(
   if (needsPlateDistBuild(root, { env, force })) return true;
   if (needsCliDistBuild(root, { env, force })) return true;
   if (!force && isDistPrebuilt('test', env)) return false;
-  if (isSimplePackageDistStale(root, 'packages/test', ['index.js'])) {
+  if (isSimplePackageDistStale(root, 'packages/playwright', ['index.js'])) {
     return true;
   }
-  const distMin = walkMtimeBounds(join(root, 'packages/test/dist')).minMs;
+  const distMin = walkMtimeBounds(join(root, 'packages/playwright/dist')).minMs;
   return newestPlatejsInputMs(root) > distMin;
 }
 
@@ -207,10 +207,10 @@ export function refreshRestoredDistMtimes(
   ) {
     const testInputMs = Math.max(
       plateInputMs,
-      newestSimplePackageInputMs(root, 'packages/test')
+      newestSimplePackageInputMs(root, 'packages/playwright')
     );
     const stamp = new Date(Math.max(nowMs, testInputMs + 1));
-    touchDirFiles(join(root, 'packages/test/dist'), stamp);
+    touchDirFiles(join(root, 'packages/playwright/dist'), stamp);
     refreshed.push('test');
   }
   return refreshed;
@@ -237,7 +237,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });
       const buildCli = needsCliDistBuild(REPO_ROOT, { force });
       if (!buildPlate && !buildCli) {
-        runOrExit('pnpm', ['--filter', '@platejs/test', 'build']);
+        runOrExit('pnpm', ['--filter', '@platejs/playwright', 'build']);
         refreshRestoredDistMtimes(REPO_ROOT, ['test']);
       } else {
         runOrExit('pnpm', ['plite:packages:build']);

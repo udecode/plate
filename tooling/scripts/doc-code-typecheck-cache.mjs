@@ -34,7 +34,7 @@ const PASS_GIT_PATHS = [
   'business/src/registry',
   'content/docs',
   'packages/platejs/src',
-  'packages/test/src',
+  'packages/playwright/src',
   'skills/plate',
   AMBIENT_DECLS_PATH,
   'tooling/config/doc-code-external-modules.d.ts',

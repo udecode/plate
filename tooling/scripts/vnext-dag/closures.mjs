@@ -63,7 +63,7 @@ export function startClosureBuilds({
   }
 
   const discoveredEntries = new Map();
-  const browserHandle = resolve(vnextRoot, 'testing/browser-handle.ts');
+  const browserHandle = resolve(vnextRoot, 'test/browser-handle.ts');
   for (const file of vnextFiles) {
     const rel = relative(vnextRoot, file).replaceAll('\\', '/');
     if (
@@ -86,8 +86,10 @@ export function startClosureBuilds({
   }
   for (const name of requiredNames) {
     if (!discoveredEntries.has(name)) {
+      const indexEntry = resolve(vnextRoot, `${name}/index.ts`);
+      const fileEntry = resolve(vnextRoot, `${name}.ts`);
       discoveredEntries.set(name, {
-        entry: resolve(vnextRoot, `${name}/index.ts`),
+        entry: existsSync(indexEntry) ? indexEntry : fileEntry,
         forbidDom: name !== 'dom',
         forbidReact: true,
         name,
@@ -119,10 +121,10 @@ export function startClosureBuilds({
   ];
   const hasBrowserHandle = existsSync(browserHandle);
   const regularTargets = existingTargets.filter(
-    (target) => !(target.name === 'subpaths/testing' && hasBrowserHandle)
+    (target) => !(target.name === 'test' && hasBrowserHandle)
   );
   const testingTarget = existingTargets.find(
-    (target) => target.name === 'subpaths/testing' && hasBrowserHandle
+    (target) => target.name === 'test' && hasBrowserHandle
   );
 
   const closureOutDir = resolve(rootDir, '.tmp/vnext-closure-check');

@@ -44,11 +44,11 @@ export const manualOnly = {
   'p:test': 'Template that each package test script calls.',
   test: 'Runs every root test file, which the test and test-slow-* shard steps split between them.',
   'plite:browser:test':
-    'Runs the @platejs/test package tests, which the test-package-test step runs.',
+    'Runs the @platejs/playwright package tests, which the test-package-test step runs.',
   'plite:test':
-    'Runs plitejs, platejs and @platejs/test together, which the plitejs-test-* shard, platejs-test-* shard and test-package-test steps cover.',
+    'Runs plitejs, platejs and @platejs/playwright together, which the plitejs-test-* shard, platejs-test-* shard and test-package-test steps cover.',
   'plite:typecheck':
-    'Typechecks plitejs, platejs and @platejs/test, which the typecheck step covers.',
+    'Typechecks plitejs, platejs and @platejs/playwright, which the typecheck step covers.',
   'test:coverage': 'Reports coverage for the root suite; it gates nothing.',
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',

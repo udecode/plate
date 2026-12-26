@@ -26,7 +26,7 @@ import {
 import { createCheckContext } from './selection-writes/selection-writes-reach.mjs';
 import { readsOf } from './selection-writes/selection-writes-reads.mjs';
 
-const TEST_PACKAGES = new Set(['test']);
+const TEST_PACKAGES = new Set(['playwright']);
 const SOURCE_FILE = /\.(?:ts|tsx|mts|cts)$/u;
 const REFUSED_SCRIPT_FILE = /\.(?:js|jsx|mjs|cjs)$/u;
 const SKIPPED_FILE = /\.(?:spec|test)\.|\.d\.ts$/u;

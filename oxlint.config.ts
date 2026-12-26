@@ -369,15 +369,15 @@ const config = defineConfig({
     {
       files: [
         'packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
-        'packages/test/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'packages/playwright/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       excludeFiles: [
         'packages/platejs/src/**/*.spec.*',
         'packages/platejs/src/**/*.test.*',
         'packages/platejs/src/**/__tests__/**',
-        'packages/test/src/**/*.spec.*',
-        'packages/test/src/**/*.test.*',
-        'packages/test/src/**/__tests__/**',
+        'packages/playwright/src/**/*.spec.*',
+        'packages/playwright/src/**/*.test.*',
+        'packages/playwright/src/**/__tests__/**',
       ],
       rules: {
         'entrypoint-dag/no-forbidden-imports': 'error',
@@ -444,9 +444,9 @@ const config = defineConfig({
               plitejsImportPattern,
               {
                 regex:
-                  '^(?:node:)?(?:child_process|http|https|module|net|tls)$|^@playwright/test$|^playwright(?:-core)?(?:/|$)|/packages/test/src/device/',
+                  '^(?:node:)?(?:child_process|http|https|module|net|tls)$|^@playwright/test$|^playwright(?:-core)?(?:/|$)|/tooling/device/',
                 message:
-                  'Device cases import test and expect from @platejs/test/device; adb, DevTools and lane internals belong to the lane.',
+                  'Device cases import test and expect from #plate-device; adb, DevTools and lane internals belong to the lane.',
               },
             ],
           },
@@ -763,13 +763,13 @@ const config = defineConfig({
     {
       files: [
         'packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
-        'packages/test/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
+        'packages/playwright/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
         'apps/www/src/registry/components/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
         'apps/www/src/registry/hooks/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
         'apps/www/src/registry/lib/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
       ],
       excludeFiles: [
-        'packages/test/src/device/**',
+        'tooling/device/**',
         '**/*.spec.*',
         '**/*.test.*',
         '**/__tests__/**',
@@ -858,7 +858,8 @@ const config = defineConfig({
         '**/test/**',
         '**/tests/**',
         '**/type-tests/**',
-        '**/src/playwright/**',
+        'packages/playwright/src/**',
+        'tooling/e2e/playwright/**',
       ],
       rules: {
         // [P0 test-semantics] Module replacement is an intentional isolation boundary in tests; production code must use real dependency ownership.

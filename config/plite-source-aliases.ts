@@ -17,12 +17,23 @@ const plateHtmlParserSourceEntry = path.join(
   repoRoot,
   'packages/platejs/src/html/server/index.ts'
 );
+const plateE2eSourceEntry = path.join(
+  repoRoot,
+  'tooling/e2e/playwright/index.ts'
+);
+const plateDeviceSourceEntry = path.join(repoRoot, 'tooling/device/index.ts');
 
 Bun.plugin({
   name: 'plite-source-aliases',
   setup(build) {
     build.onResolve({ filter: /^#html-parser$/ }, () => ({
       path: plateHtmlParserSourceEntry,
+    }));
+    build.onResolve({ filter: /^#plate-e2e$/ }, () => ({
+      path: plateE2eSourceEntry,
+    }));
+    build.onResolve({ filter: /^#plate-device$/ }, () => ({
+      path: plateDeviceSourceEntry,
     }));
     build.onResolve({ filter: workspaceSpecifierFilter }, (args) => {
       const sourceEntry = sourceEntryBySpecifier.get(args.path);

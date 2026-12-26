@@ -21,10 +21,9 @@
       "@/registry/components/editor/tooltip": [
         "./src/components/site-registry/tooltip"
       ],
-      "@platejs/test": ["../../packages/test/src/index.ts"],
-      "@platejs/test/device": ["../../packages/test/src/device"],
-      "@platejs/test/playwright": ["../../packages/test/src/playwright"],
-      "@platejs/test/react": ["../../packages/test/src/react"],
+      "#plate-device": ["../../tooling/device/index.ts"],
+      "#plate-e2e": ["../../tooling/e2e/playwright/index.ts"],
+      "@platejs/playwright": ["../../packages/playwright/src/index.ts"],
       "collections/browser": ["./.source/browser"],
       "collections/server": ["./.source/server"],
       "registry": ["./public/r/registry.json"],
@@ -134,9 +133,6 @@
       "platejs/html/server": [
         "../../packages/platejs/src/html/server/index.ts"
       ],
-      "platejs/hyperscript": [
-        "../../packages/platejs/src/subpaths/hyperscript/index.ts"
-      ],
       "platejs/ink": ["../../packages/platejs/src/features/ink/index.ts"],
       "platejs/ink/react": [
         "../../packages/platejs/src/subpaths/ink/react/index.ts"
@@ -203,9 +199,7 @@
         "../../packages/platejs/src/subpaths/table/react/index.ts"
       ],
       "platejs/template": ["../../packages/platejs/src/template/index.ts"],
-      "platejs/testing": [
-        "../../packages/platejs/src/subpaths/testing/index.ts"
-      ],
+      "platejs/test": ["../../packages/platejs/src/test/index.ts"],
       "platejs/toc": ["../../packages/platejs/src/features/toc/index.ts"],
       "platejs/toc/react": [
         "../../packages/platejs/src/subpaths/toc/react/index.ts"

@@ -48,8 +48,12 @@ const SHARED_BROWSER_PREFIXES = [
   'apps/www/src/registry/styles/preview-style-classes.css',
   'apps/www/src/types/',
   'apps/www/src/utils/cn.ts',
-  'packages/test/package.json',
-  'packages/test/src/',
+  'packages/platejs/src/test/browser-handle.ts',
+  'packages/platejs/src/test/crash-capsule.ts',
+  'packages/platejs/src/test/physics.ts',
+  'packages/playwright/package.json',
+  'packages/playwright/src/',
+  'tooling/e2e/playwright/',
   'tooling/entrypoints/',
   'tooling/scripts/plite-browser-shards.mjs',
   'tooling/scripts/run-bounded-process.mjs',
@@ -77,8 +81,7 @@ const PLATE_SHARED_RUNTIME_PREFIXES = [
   'packages/platejs/package.json',
   'packages/platejs/src/compiler/',
   ...PLATE_CORE_ENGINE_PREFIXES,
-  'packages/platejs/src/subpaths/testing/',
-  'packages/platejs/src/testing/',
+  'packages/platejs/src/test/',
 ];
 
 const PLATE_LAYOUT_ONLY_PREFIXES = [

@@ -387,15 +387,16 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetModule: 'platejs/authored/react',
     targetName: 'AuthoredReactPlugin',
   },
+  '@platejs/test-utils#hjsx': {
+    targetModule: 'platejs/test',
+    targetName: 'jsx',
+  },
   '@platejs/test-utils#jsx': {
-    diagnostic: {
-      code: 'v53-hyperscript-jsx',
-      hint: 'Default platejs/hyperscript jsx has no v53 h* element shorthands (hp, hh1..hh6, ha, himg, htable, htr, htd, hth, hcodeblock, hcodeline, hcallout). Convert JSX fixtures to plain JSON or register tags with createHyperscript({ elements, creators }).',
-      kind: 'manual',
-      message:
-        'Rewrote @platejs/test-utils jsx to platejs/hyperscript; v53 h* element shorthands are not built in.',
-    },
-    targetModule: 'platejs/hyperscript',
+    targetModule: 'platejs/test',
+    targetName: 'jsx',
+  },
+  '@platejs/test-utils#jsxt': {
+    targetModule: 'platejs/test',
     targetName: 'jsx',
   },
   '@platejs/toggle#BaseTogglePlugin': {

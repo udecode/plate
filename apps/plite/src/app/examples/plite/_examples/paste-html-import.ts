@@ -7,7 +7,7 @@ import {
   schema,
   schemaContribution,
 } from 'platejs';
-import { jsx } from 'platejs/hyperscript';
+import { jsx } from 'platejs/test';
 
 import { parseExampleHtml } from './parse-html';
 import {

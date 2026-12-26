@@ -18,8 +18,8 @@ const getPublicImportSmokeEntries = () => {
             ({ specifier }) =>
               specifier === 'platejs' ||
               specifier.startsWith('platejs/') ||
-              specifier === '@platejs/test' ||
-              specifier.startsWith('@platejs/test/')
+              specifier === '@platejs/playwright' ||
+              specifier.startsWith('@platejs/playwright/')
           )
           .map(({ sourceEntry }) =>
             path.relative(repoRoot, sourceEntry).split(path.sep).join('/')
@@ -125,40 +125,44 @@ export const testModuleEffects = {
     ],
   },
   'packages/platejs/test/public-package-import-smoke.spec.ts': {
-    reads: ['packages/platejs/package.json', 'packages/test/package.json'],
+    reads: [
+      'packages/platejs/package.json',
+      'packages/playwright/package.json',
+    ],
     get runs() {
       return getPublicImportSmokeEntries();
     },
   },
-  'packages/test/src/playwright/artifacts.ts':
+  'packages/playwright/src/artifacts.ts':
     'writes test output that its caller names',
-  'packages/test/src/playwright/clipboard.ts':
-    'reads only the lock file it writes',
-  'packages/test/src/playwright/harness-scenario.ts':
-    'writes the trace file that its caller names',
-  'packages/test/src/playwright/test.ts':
+  'packages/playwright/src/clipboard.ts': 'reads only the lock file it writes',
+  'packages/playwright/src/test.ts':
     "writes editor-state.json in the failed test's output folder",
-  'packages/test/src/device/android-adb-shell.ts':
+  'tooling/e2e/playwright/harness-scenario.ts':
+    'writes the trace file that its caller names',
+  'tooling/e2e/playwright/test.ts':
+    "writes editor-state.json in the failed test's output folder",
+  'tooling/device/android-adb-shell.ts':
     'runs adb commands against the connected device',
-  'packages/test/src/device/android-adb.ts':
+  'tooling/device/android-adb.ts':
     'reads and writes host device state outside the repo',
-  'packages/test/src/device/android-keyboard-calibrate.ts':
+  'tooling/device/android-keyboard-calibrate.ts':
     'runs adb, serves a local calibration page, and writes outside the repo',
-  'packages/test/src/device/android-keyboard.ts':
+  'tooling/device/android-keyboard.ts':
     'runs adb commands against the connected device',
-  'packages/test/src/device/android.ts': 'runs adb and writes outside the repo',
-  'packages/test/src/device/ios-lane.ts': 'runs xcrun simctl on the simulator',
-  'packages/test/src/device/ios.ts': 'runs xcodebuild on a prebuilt runner',
-  'packages/test/src/device/lane.ts': 'reads and writes ignored test output',
-  'packages/test/src/device/webkit.ts':
+  'tooling/device/android.ts': 'runs adb and writes outside the repo',
+  'tooling/device/ios-lane.ts': 'runs xcrun simctl on the simulator',
+  'tooling/device/ios.ts': 'runs xcodebuild on a prebuilt runner',
+  'tooling/device/lane.ts': 'reads and writes ignored test output',
+  'tooling/device/webkit.ts':
     "runs xcrun simctl to find a simulator's Web Inspector socket, which is outside the repository",
-  'packages/test/test/node/device-witness.test.ts': {
-    reads: ['packages/test/test/node/fixtures/*.json'],
+  'tooling/device/device-witness.test.ts': {
+    reads: ['tooling/device/fixtures/*.json'],
   },
-  'packages/test/test/node/web-inspector.test.ts':
+  'tooling/device/web-inspector.test.ts':
     'runs plutil on the messages it builds and listens on a socket in a temporary folder it removes',
-  'packages/test/test/playwright/clipboard.test.ts': {
-    runs: ['packages/test/src/playwright/clipboard.ts'],
+  'packages/playwright/test/clipboard.test.ts': {
+    runs: ['packages/playwright/src/clipboard.ts'],
   },
   'tooling/config/bunTestSetup.ts':
     'reads only the www modules Bun is loading, which the trace records, and reads the module registry without changing it',

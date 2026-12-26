@@ -1,5 +1,5 @@
 import type { Descendant } from 'platejs';
-import { jsx } from 'platejs/hyperscript';
+import { jsx } from 'platejs/test';
 
 import type { CustomElement } from '../custom-types.d';
 import { type DeserializedChild, INLINE_ELEMENT_TYPES } from './attributes';

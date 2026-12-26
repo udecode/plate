@@ -144,7 +144,11 @@ export const steps = [
   {
     name: 'release-artifacts',
     cores: 8,
-    reads: ['packages/platejs/dist', 'packages/cli/dist', 'packages/test/dist'],
+    reads: [
+      'packages/platejs/dist',
+      'packages/cli/dist',
+      'packages/playwright/dist',
+    ],
     after: ['public-types'],
     run: hasPrivateHalf(root)
       ? `bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && sh -c '(bun tooling/scripts/check-plite-release-artifacts.mjs) & p1=$!; (bun tooling/scripts/measure-browser-handle.mjs --skip-build) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`
@@ -220,15 +224,16 @@ export const steps = [
           (file) =>
             file === 'tooling/scripts/check-selection-writes.mjs' ||
             file.startsWith('tooling/scripts/selection-writes/') ||
-            /^packages\/(?!test\/)[^/]+\/package\.json$/u.test(file)
+            /^packages\/(?!playwright\/)[^/]+\/package\.json$/u.test(file)
         )
       ) {
         return true;
       }
       const matched = files.filter(
         (file) =>
-          /^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?[jt]sx?$/u.test(file) &&
-          !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
+          /^packages\/(?!playwright\/)[^/]+\/src\/.+\.[cm]?[jt]sx?$/u.test(
+            file
+          ) && !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
       );
       return matched.length > 0 ? matched : [];
     },

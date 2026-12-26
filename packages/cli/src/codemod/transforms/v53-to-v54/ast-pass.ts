@@ -18,6 +18,8 @@ import type { CodemodDiagnostic, CodemodEdit } from '../../types';
 import {
   AX_W11_REMOVED_EXPORTS,
   resolveSymbolRename,
+  V54_PLATEJS_TEST_EXPORTS,
+  V54_PLAYWRIGHT_PUBLIC_EXPORTS,
 } from '../v53-to-v54-classification';
 import {
   checkLegacyPluginBuilderShape,
@@ -166,6 +168,7 @@ export const runPass2 = (
   const edits: CodemodEdit[] = [];
   const todoEdits: CodemodEdit[] = [];
   const scheduledTodos = new Set<string>();
+  const scheduledDiagnostics = new Set<string>();
 
   const scheduleTodo = (
     node: AstNode,
@@ -180,11 +183,17 @@ export const runPass2 = (
       node
     );
     const targetStart = getNodeStart(target);
+    const diagKey = `${getNodeStart(node)}:${code}`;
+    if (!scheduledDiagnostics.has(diagKey)) {
+      scheduledDiagnostics.add(diagKey);
+      diagnostics.push(
+        makeDiagnostic(filePath, node, kind, code, message, hint)
+      );
+    }
+
     const key = `${targetStart}:${code}`;
     if (scheduledTodos.has(key)) return;
     scheduledTodos.add(key);
-
-    diagnostics.push(makeDiagnostic(filePath, node, kind, code, message, hint));
 
     if (kind === 'manual') {
       const todo = buildTodoCommentEdit(
@@ -239,6 +248,34 @@ export const runPass2 = (
           'manual',
           'v54-namespace-retired-member',
           `Namespace access "${node.object.name}.${propName}" on "${nsMod}" targets a moved/renamed export; import "${renamed.targetName}" from "${renamed.targetModule}" instead.`
+        );
+      } else if (
+        nsMod === '@platejs/playwright' &&
+        !V54_PLAYWRIGHT_PUBLIC_EXPORTS.has(propName)
+      ) {
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'manual',
+          'v54-removed-export',
+          `Namespace access "${node.object.name}.${propName}" references a removed v53 "@platejs/playwright" export.`,
+          'v54 @platejs/playwright replaced v53 plugin helpers with createBrowserEditorHarness, test, and expect from "@platejs/playwright" plus browserHandle from "platejs/test".'
+        );
+      } else if (
+        nsMod === '@platejs/test-utils' &&
+        !V54_PLATEJS_TEST_EXPORTS.has(propName)
+      ) {
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'manual',
+          'v54-removed-export',
+          `Namespace access "${node.object.name}.${propName}" references an export removed from "platejs/test".`,
+          propName === 'createEditor'
+            ? 'Use createEditorFromFixture from "platejs/test" or createEditor from "platejs".'
+            : propName === 'getHtmlDocument'
+              ? 'Use parseHtml from "platejs/html" or DOMParser in test environments.'
+              : `Export "${propName}" from "@platejs/test-utils" does not exist in "platejs/test".`
         );
       } else {
         const removedReason = AX_W11_REMOVED_EXPORTS[`${nsMod}#${propName}`];

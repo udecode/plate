@@ -7,7 +7,7 @@
     }
   ],
   "commit": false,
-  "fixed": [["platejs", "@platejs/test", "@platejs/cli"]],
+  "fixed": [["platejs", "@platejs/playwright", "@platejs/cli"]],
   "linked": [],
   "access": "public",
   "baseBranch": "main",

@@ -59,6 +59,7 @@ const PLATEJS_IMPORT_PATTERN =
 
 export type PackageJsonSwapResult = Readonly<{
   addedPlatejs: boolean;
+  bumpedPackages?: readonly string[];
   keptPackages?: readonly string[];
   legacyUdecodePackages?: readonly string[];
   packageJsonPath: string | null;
@@ -184,6 +185,23 @@ const isPreV54VersionSpec = (spec: string) => {
   return match ? Number(match[1]) < 54 : false;
 };
 
+const bumpPreV54PlaywrightDeps = (
+  pkg: PackageJsonDoc,
+  targetSpec: string
+): boolean => {
+  let bumped = false;
+  for (const section of DEP_SECTIONS) {
+    const deps = pkg[section];
+    if (!deps) continue;
+    const current = deps['@platejs/playwright'];
+    if (typeof current === 'string' && isPreV54VersionSpec(current)) {
+      deps['@platejs/playwright'] = targetSpec;
+      bumped = true;
+    }
+  }
+  return bumped;
+};
+
 const sortPackageDeps = (pkg: PackageJsonDoc) => {
   for (const section of DEP_SECTIONS) {
     const deps = pkg[section];
@@ -245,6 +263,7 @@ export const inspectOwningPackageJsonForV54 = (
   let unbumpedPlatejsVersion: string | undefined;
   let unbumpedPlatejsReasons: readonly string[] | undefined;
 
+  let bumpedPlaywright = false;
   if (
     existingPlatejsSection &&
     existingPlatejsSpec &&
@@ -266,10 +285,12 @@ export const inspectOwningPackageJsonForV54 = (
             removedPackageSet.add(depName);
           }
         }
+        const targetSpec = `^${readCliVersion()}`;
         pkg[existingPlatejsSection] = {
           ...pkg[existingPlatejsSection],
-          platejs: `^${readCliVersion()}`,
+          platejs: targetSpec,
         };
+        bumpedPlaywright = bumpPreV54PlaywrightDeps(pkg, targetSpec);
         addedPlatejs = true;
       }
     } else {
@@ -278,11 +299,18 @@ export const inspectOwningPackageJsonForV54 = (
         ...new Set([...residualPackages, ...legacyUdecodePackages]),
       ].sort();
     }
+  } else if (
+    residualPackages.size === 0 &&
+    legacyUdecodePackages.length === 0 &&
+    (!hasPendingPackageChanges || !hasPendingPackageChanges(packageRoot))
+  ) {
+    bumpedPlaywright = bumpPreV54PlaywrightDeps(pkg, `^${readCliVersion()}`);
   }
 
   const removedPackages = [...removedPackageSet].sort();
   const keptPackages = collectKeptPlatePackages(pkg, removedPackageSet);
-  const updated = addedPlatejs || removedPackages.length > 0;
+  const updated =
+    addedPlatejs || bumpedPlaywright || removedPackages.length > 0;
 
   if (updated && !dry) {
     sortPackageDeps(pkg);
@@ -295,6 +323,7 @@ export const inspectOwningPackageJsonForV54 = (
 
   return {
     addedPlatejs,
+    ...(bumpedPlaywright ? { bumpedPackages: ['@platejs/playwright'] } : {}),
     keptPackages,
     ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,
@@ -352,12 +381,14 @@ const updateOwningPackageJsonForV54 = (
     hasPlatejsReference(packageRoot, transformedContents);
 
   let addedPlatejs = false;
+  let bumpedPlaywright = false;
   let unbumpedPlatejsVersion: string | undefined;
   let unbumpedPlatejsReasons: readonly string[] | undefined;
+  const targetSpec = `^${readCliVersion()}`;
   if (!existingPlatejsSection && shouldEnsurePlatejs) {
     pkg.dependencies = {
       ...pkg.dependencies,
-      platejs: `^${readCliVersion()}`,
+      platejs: targetSpec,
     };
     addedPlatejs = true;
   } else if (
@@ -369,7 +400,7 @@ const updateOwningPackageJsonForV54 = (
     if (residualPackages.size === 0 && legacyUdecodePackages.length === 0) {
       pkg[existingPlatejsSection] = {
         ...pkg[existingPlatejsSection],
-        platejs: `^${readCliVersion()}`,
+        platejs: targetSpec,
       };
       addedPlatejs = true;
     } else {
@@ -380,7 +411,12 @@ const updateOwningPackageJsonForV54 = (
     }
   }
 
-  const updated = addedPlatejs || removedPackages.length > 0;
+  if (residualPackages.size === 0 && legacyUdecodePackages.length === 0) {
+    bumpedPlaywright = bumpPreV54PlaywrightDeps(pkg, targetSpec);
+  }
+
+  const updated =
+    addedPlatejs || bumpedPlaywright || removedPackages.length > 0;
   if (updated && !dry) {
     sortPackageDeps(pkg);
     writeFileSync(
@@ -392,6 +428,7 @@ const updateOwningPackageJsonForV54 = (
 
   return {
     addedPlatejs,
+    ...(bumpedPlaywright ? { bumpedPackages: ['@platejs/playwright'] } : {}),
     keptPackages,
     ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,

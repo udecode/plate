@@ -23,7 +23,7 @@ insertion ownership.
 | A transaction needs raw content fitting               | `tx.slice.replace(slice, options?)`                      | `platejs`                                    |
 | Decoded content must fit a detached parent           | `state.slice.fitContent(slice, { parent, root? })`         | `platejs`                                    |
 | Copy or drag must include hidden model content       | DOM coverage `copyPolicy` plus model-backed clipboard data | `platejs/dom` and `platejs/react`     |
-| The claim depends on real browser clipboard behavior | `@platejs/test` clipboard helpers                       | `@platejs/test`                                  |
+| The claim depends on real browser clipboard behavior | `@platejs/playwright` clipboard helpers                  | `@platejs/playwright`                            |
 
 Use plugin `on` handlers for local event interception. Use the DOM insert-data command when
 the behavior should apply to native paste, drop, browser tests, and every React
@@ -42,7 +42,7 @@ Clipboard data enters Plate through explicit layers.
 | Replacement command | Installed handlers delegate to `sliceLandingFacet`, which shapes the final slice and can propose whole blocks for an empty target. | `platejs` |
 | Transaction          | The prepared slice is fitted at its target and applied through one canonical replacement.                            | `platejs`                            |
 | Commit and render    | Plate publishes one change; React renders and repairs selection.                                                       | `platejs` and `platejs/react` |
-| Proof                | Browser tests assert model content, DOM/native selection where needed, focus, clipboard payload, and follow-up typing. | `@platejs/test`                          |
+| Proof                | Browser tests assert model content, DOM/native selection where needed, focus, clipboard payload, and follow-up typing. | `@platejs/playwright`                    |
 
 Do not close a paste bug with only a model assertion when the failure was in the
 browser event, DOM clipboard payload, native selection, or follow-up typing.

@@ -1,6 +1,6 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test';
+import { jsx } from 'platejs/test';
 
 jsx;
 

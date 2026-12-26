@@ -28,14 +28,7 @@ export const platejsEntrypointsTZ = {
     )
   ),
   template: headless(directory('template', ['core'], [])),
-  testing: headless(
-    directory(
-      'subpaths/testing',
-      ['core', 'hyperscript', 'testing-browser'],
-      []
-    )
-  ),
-  'testing-browser': client(privateDirectory('testing', ['core', 'dom'], [])),
+  test: headless(directory('test', ['compiler', 'core', 'dom', 'root'], [])),
   timeline: headless(privateDirectory('timeline', ['core'], [])),
   toc: headless(
     directory('features/toc', ['core', 'outline', 'workspace/skeleton'], [], {

@@ -1,4 +1,4 @@
-import { jsx } from 'platejs/hyperscript';
+import { jsx } from 'platejs/test';
 
 const CODE_LINE_BOUNDARY_TAGS = new Set(['DIV', 'P']);
 const CODE_WHITE_SPACE_VALUES = new Set(['pre', 'pre-wrap', 'break-spaces']);

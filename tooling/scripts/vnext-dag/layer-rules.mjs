@@ -51,10 +51,10 @@ export const BROWSER_CLIENT_DOMAINS = [
   'docx/html',
   'docx/paste',
   'features/dnd/browser',
-  'subpaths/testing/index.ts',
   'subpaths/workspace',
-  'testing/browser-handle.ts',
-  'testing/physics.ts',
+  'test/browser-handle.ts',
+  'test/index.ts',
+  'test/physics.ts',
 ];
 
 export const DEFAULT_REQUIRED_CLOSURE_NAMES = [
@@ -62,7 +62,7 @@ export const DEFAULT_REQUIRED_CLOSURE_NAMES = [
   'static',
   'history',
   'dom',
-  'subpaths/testing/fixtures',
+  'test/fixtures',
   'sync/server',
   'workspace',
   'workspace/query',

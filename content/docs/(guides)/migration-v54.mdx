@@ -36,15 +36,15 @@ If residual `@platejs/*` imports kept `platejs` on a v53 version (`platejs-versi
 
 The codemod handles safe mechanical rewrites automatically:
 
-- Consolidates `@platejs/*` imports into `platejs`, `platejs/react`, and feature subpaths while preserving `type` imports and aliases (rewriting `@platejs/test-utils#jsx` to `platejs/hyperscript` with a `v53-hyperscript-jsx` manual diagnostic, because default `jsx` has no v53 `h*` shorthands like `hp`/`hh1`/`htable`/`himg`; convert JSX fixtures to plain JSON or register tags via `createHyperscript`).
+- Consolidates `@platejs/*` imports into `platejs`, `platejs/react`, and feature subpaths (including `@platejs/test-utils` to `platejs/test`) while preserving `type` imports and aliases.
 - Renames core creators, hooks, and shell components to `useCreateEditor`, `createEditor`, `definePlugin`, `useEditor`, `EditorRoot`, `PlateView`, `EditorElement`, `EditorLeaf`, `EditorText`, and `EditorStatic`.
 - Renames merged feature plugins (`CommentPlugin` to `CommentsPlugin`, `SuggestionPlugin` to `AuthoredReactPlugin`, `ColumnPlugin` to `ColumnGroupPlugin`, `TogglePlugin` to `DetailsPlugin`, `FindReplacePlugin` to `FindPlugin`, `DocxPlugin` to `WordPastePlugin`, `ExcalidrawPlugin` to `BoardPlugin`, `YjsPlugin` to `SyncReactPlugin`, and `SubscriptPlugin` / `SuperscriptPlugin` to `ScriptPlugin`).
 - Rewrites literal v53 element types (`'p'` to `'paragraph'`, `'a'` to `'link'`, `'hr'` to `'horizontalRule'`, `'code_block'` to `'codeBlock'`, `'column_group'` to `'columnGroup'`, `'inline_equation'` to `'inlineEquation'`, `'tr'` to `'tableRow'`, `'td'` / `'th'` to `'tableCell'`, and `'h1'`..`'h6'` to `'heading'` with numeric `level`). Grep non-Plate files (such as sidebar or new-document factories) for literal `type: 'p'` afterward, because files without Plate imports are skipped.
-- Updates `package.json`: adds or upgrades `platejs`, removes unused `@platejs/*` packages, keeps `@platejs/cli` and `@platejs/test`, and emits structured diagnostics for remaining manual ports (including legacy plugin builder keys, `editor.children`, `editor.selection`, `editor.undo()`, `editor.redo()`, `.overrideEditor(...)`, and unbumped `platejs`).
+- Updates `package.json`: adds or upgrades `platejs`, removes unused `@platejs/*` packages, keeps `@platejs/cli` and `@platejs/playwright`, and emits structured diagnostics for remaining manual ports (including legacy plugin builder keys, `editor.children`, `editor.selection`, `editor.undo()`, `editor.redo()`, `.overrideEditor(...)`, and unbumped `platejs`).
 
 ## Package consolidation
 
-Install `platejs` once. Only `@platejs/cli` and `@platejs/test` remain scoped packages.
+Install `platejs` once. Only `@platejs/cli` and `@platejs/playwright` remain scoped packages.
 
 ```bash
 npm install platejs@beta
@@ -81,7 +81,7 @@ npm install platejs@beta
 | `@platejs/toc`, `@platejs/toc/react` | `platejs/toc`, `platejs/toc/react` | `TocPlugin`, `useTocHeadings`, `useTocActiveHeading` |
 | `@platejs/toggle`, `@platejs/toggle/react` | `platejs/details` | `DetailsPlugin`, `DetailsSummaryPlugin` |
 | `@platejs/yjs`, `@platejs/yjs/react`, `@hocuspocus/*` | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | `SyncPlugin`, `SyncReactPlugin`, `useSyncApi`, `useSyncRemoteCursorGeometry`, `createSyncServer` |
-| `@platejs/playwright`, `@platejs/test-utils` | `@platejs/test/playwright`, `platejs/testing`, `platejs/hyperscript` | Playwright helpers, unit test harness, and hyperscript builders |
+| `@platejs/playwright`, `@platejs/test-utils` | `@platejs/playwright`, `platejs/test` | Playwright browser helpers (`@platejs/playwright`) and headless unit/hyperscript/arbitrary fixtures (`platejs/test`) |
 | `@platejs/autoformat`, `@platejs/caption`, `@platejs/emoji`, `@platejs/floating`, `@platejs/selection`, `@platejs/slash-command`, `@platejs/tag` | Built-in rules or copied `@plate/*` kits | Built-in `NodeSelection` and input rules (`BoldRules`, `HeadingRules`, etc.) plus `npx shadcn@latest add @plate/<kit>` |
 | `@udecode/cn` | Plain React components + `cva` / `cn` | Removed `withVariants`, `withCn`, `withProps`, and `createPrimitiveElement`; replace with ordinary React components and `cn(...)` |
 
@@ -145,7 +145,7 @@ Compare your git snapshot against the freshly installed v54 kits and port only g
 
 Remove leftover v53 `*-kit.tsx`, `*-base-kit.tsx`, and `*-node.tsx` files that no longer exist in v54. Then clean `package.json`:
 
-- Remove every obsolete `@platejs/*` UI and plugin dependency (keeping `@platejs/cli` and `@platejs/test` if used).
+- Remove every obsolete `@platejs/*` UI and plugin dependency (keeping `@platejs/cli` and `@platejs/playwright` if used).
 - Remove stale `slate`, `slate-react`, and `slate-dom` entries from `dependencies` and `overrides` / `resolutions`.
 - Remove `@slate-yjs/core`, `@slate-yjs/react`, and `@hocuspocus/*` once collaboration moves to `platejs/sync`.
 
@@ -344,7 +344,7 @@ Before and after read and write migration:
 - **Combobox, mentions, and slash commands:** v54 replaces temporary `mention_input` / `slash_input` elements and `useComboboxInput` with a text-over-editor combobox model. Drive custom popovers with `useCombobox`, `openComboboxTrigger`, and `getActiveCombobox` from `platejs/react` (or reinstall `@plate/inline-combobox`, `@plate/mention`, and `@plate/slash`).
 - **Classic nested lists (`@platejs/list-classic`):** v54 replaces nested `ul`/`ol`/`li`/`lic` trees with flat blocks carrying `listType` (`'bulleted' | 'numbered' | 'task'`) and `indent` owned by `ListPlugin` + `IndentPlugin`. Replace `unwrapList` / `useListToolbarButton*` with `listToggle`, `indentIncrease`, and `indentDecrease`. To customize list markers, provide a `wrapNodeChildren` slot via `slotFacet` alongside `listMarker` instead of `validLiChildrenTypes`.
 - **Code blocks and math:** `codeBlock` stores a single `\n`-joined text child and `language` (not `code_line` children or `lang`). Configure syntax highlighting via `CodeHighlightPlugin.configure({ lowlight })` instead of passing `lowlight` to `CodeBlockPlugin`. Equations rename `texExpression` to `latex`.
-- **Custom format codecs and test hyperscript:** Register custom Markdown/HTML/DOCX/plain-text codecs inside `definePlugin({ build })` with `markdownRule(key, codec, isMark?)`, `htmlRule(key, codec, isMark?)`, `docxRule(key, codec, isMark?)`, and `plainTextRule(key, codec, isMark?)` from `platejs`. For v53 `jsx` test fixtures (`hp`, `hh1`, `htable`, `himg`), convert fixtures to plain JSON or register tags via `createHyperscript({ elements, creators })` from `platejs/hyperscript`.
+- **Custom format codecs and test hyperscript:** Register custom Markdown/HTML/DOCX/plain-text codecs inside `definePlugin({ build })` with `markdownRule(key, codec, isMark?)`, `htmlRule(key, codec, isMark?)`, `docxRule(key, codec, isMark?)`, and `plainTextRule(key, codec, isMark?)` from `platejs`. For v53 `jsx` test fixtures (`hp`, `hh1`, `htable`, `himg`), import `jsx` directly from `platejs/test` or register custom tags via `createHyperscript({ elements, creators })` from `platejs/test`.
 
 ## Stored document migrations
 

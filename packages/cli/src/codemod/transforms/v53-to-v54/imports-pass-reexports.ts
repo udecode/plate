@@ -19,6 +19,8 @@ import {
   V53_TO_V54_MANUAL_MODULES,
   V53_TO_V54_MODULE_MAP,
   V54_KEPT_SCOPED_PACKAGES,
+  V54_PLATEJS_TEST_EXPORTS,
+  V54_PLAYWRIGHT_PUBLIC_EXPORTS,
 } from '../v53-to-v54-classification';
 
 export const LEGACY_UDECODE_MIGRATION_HINT =
@@ -116,6 +118,62 @@ export const rewriteExportNamedDeclaration = (
     );
     return;
   }
+  const isPlaywrightPkg =
+    mod === '@platejs/playwright' || mod.startsWith('@platejs/playwright/');
+  if (isPlaywrightPkg) {
+    if (mod === '@platejs/playwright/package.json') return;
+    if (mod !== '@platejs/playwright') {
+      const reason =
+        'v54 @platejs/playwright publishes only the root entry "@platejs/playwright" (with `browserHandle` from "platejs/test").';
+      diagnostics.push(
+        makeDiagnostic(
+          filePath,
+          stmt,
+          'manual',
+          'v54-removed-export',
+          `"${mod}" subpath was removed in v54.`,
+          reason
+        )
+      );
+      const todo = buildTodoCommentEdit(
+        source,
+        getNodeStart(stmt),
+        false,
+        'v54-removed-export',
+        `${mod}: ${reason}`
+      );
+      if (todo) todoInsertions.push(todo);
+    } else {
+      for (const spec of (stmt.specifiers as AstNode[]) ?? []) {
+        if (spec.type !== 'ExportSpecifier') continue;
+        const importedName = getImportedName(spec.local as AstNode);
+        if (!V54_PLAYWRIGHT_PUBLIC_EXPORTS.has(importedName)) {
+          const reason =
+            'v54 @platejs/playwright replaced v53 plugin helpers with createBrowserEditorHarness, test, and expect from "@platejs/playwright" plus browserHandle from "platejs/test".';
+          diagnostics.push(
+            makeDiagnostic(
+              filePath,
+              spec,
+              'manual',
+              'v54-removed-export',
+              `"${importedName}" was removed from "@platejs/playwright" in v54.`,
+              reason
+            )
+          );
+          const todo = buildTodoCommentEdit(
+            source,
+            getNodeStart(stmt),
+            false,
+            'v54-removed-export',
+            `${importedName}: ${reason}`
+          );
+          if (todo) todoInsertions.push(todo);
+        }
+      }
+    }
+    return;
+  }
+
   const isLegacy = isLegacyScopedSpecifier(mod);
   const isPlateDirect = mod === 'platejs' || mod.startsWith('platejs/');
   if (!isLegacy && !isPlateDirect) return;
@@ -164,7 +222,17 @@ export const rewriteExportNamedDeclaration = (
     }
 
     const mapped = V53_TO_V54_MODULE_MAP[mod];
+    const testUtilsRemovedReason =
+      mod === '@platejs/test-utils' &&
+      !V54_PLATEJS_TEST_EXPORTS.has(importedName)
+        ? importedName === 'createEditor'
+          ? 'Use createEditorFromFixture from "platejs/test" or createEditor from "platejs".'
+          : importedName === 'getHtmlDocument'
+            ? 'Use parseHtml from "platejs/html" or DOMParser in test environments.'
+            : `Export "${importedName}" from "@platejs/test-utils" does not exist in "platejs/test"; migrate to platejs/test fixtures or platejs root helpers.`
+        : undefined;
     const removedReason =
+      testUtilsRemovedReason ??
       AX_W11_REMOVED_EXPORTS[`${mod}#${importedName}`] ??
       (mapped
         ? AX_W11_REMOVED_EXPORTS[`${mapped}#${importedName}`]
@@ -188,7 +256,9 @@ export const rewriteExportNamedDeclaration = (
         `${importedName}: ${removedReason}`
       );
       if (todo) todoInsertions.push(todo);
-      if (mapped) {
+      if (testUtilsRemovedReason) {
+        kept.push({ importKind: kind, importedName, localName: exportedName });
+      } else if (mapped) {
         changedAny = true;
         const list = grouped.get(mapped) ?? [];
         list.push({ importKind: kind, importedName, localName: exportedName });

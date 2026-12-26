@@ -47,7 +47,7 @@ const PACKAGE_ROOT_BARRELS = new Set([
   'packages/platejs/src/core/index.ts',
   'packages/platejs/src/react/index.ts',
   'packages/platejs/src/subpaths/root/index.ts',
-  'packages/test/src/index.ts',
+  'packages/playwright/src/index.ts',
 ]);
 const PACKAGE_BARREL_RE = /(?:^|\/)index\.[cm]?[jt]sx?$/u;
 const MAX_PACKAGE_TEST_DEPTH = 3;

@@ -24,7 +24,6 @@ export const platejsEntrypointsFS = {
       runtimeProof: 'plate-html-server',
     })
   ),
-  hyperscript: headless(directory('subpaths/hyperscript', ['core'], [])),
   ink: headless(
     directory('features/ink', ['core', 'timeline'], [], {
       runtimeProof: 'plate-plugin',

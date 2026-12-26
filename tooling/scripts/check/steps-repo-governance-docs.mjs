@@ -17,7 +17,7 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
       'business/src/registry/',
       'content/docs/',
       'packages/platejs/src/',
-      'packages/test/src/',
+      'packages/playwright/src/',
       'skills/plate/',
       'tooling/config/doc-code-ambient.d.ts',
       'tooling/config/doc-code-external-modules.d.ts',

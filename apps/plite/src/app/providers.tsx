@@ -22,7 +22,7 @@ import {
   nestedRoots,
   decorations,
 } from 'platejs/react';
-import { browserHandle } from 'platejs/testing';
+import { browserHandle } from 'platejs/test';
 import type { ReactNode } from 'react';
 
 // Specs build a remote peer's change in the page, because the managed runner
