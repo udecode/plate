@@ -1,5 +1,7 @@
 # @platejs/cli
 
+## 54.0.0-beta.176
+
 ## 54.0.0-beta.175
 
 ### Patch Changes
