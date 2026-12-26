@@ -461,6 +461,7 @@ export const decodeWordTableBlock = (
             ...(cellVAlign === undefined ? {} : { verticalAlign: cellVAlign }),
           };
         }),
+        ...(row.cantSplit ? { cantSplit: row.cantSplit } : {}),
         ...(row.header ? { header: row.header } : {}),
         ...(rowMinHeightPx === undefined
           ? {}

@@ -166,6 +166,7 @@ export type WordTableCell = Readonly<{
 }>;
 
 export type WordTableRow = Readonly<{
+  cantSplit?: boolean;
   cells: readonly WordTableCell[];
   header?: boolean;
   minHeightPx?: number;

@@ -264,6 +264,22 @@ export const plateCoreInvariantSteps = [
     ),
   },
   {
+    name: 'pagination-solver-invariants',
+    cores: 1,
+    private: false,
+    land: true,
+    run: 'pnpm check:pagination-solver-invariants',
+    light: true,
+    invariant:
+      'Headless Typst pagination solver (packages/platejs/src/pagination/{solver,estimate}.ts) upholds PAG-INV-1..PAG-INV-6: sticky keepWithNext rollback with deferred-note capacity safety and fresh-page termination, Typst widowControl lookahead (3-line atomic, 4+ line >=2 orphan/widow) and per-line footnote placement, genoffice#2114 table row split guards, monotonic multi-column balancing with columnSpan:all non-overlap, multi-section pageBreakBefore/pageBreakAfter, and incremental checkpoint equivalence, calibrated 6/6 against injected mutants.',
+    fix: 'Fix the failing flow invariant in packages/platejs/src/pagination/{solver,estimate}.ts and rerun pnpm check pagination-solver-invariants',
+    affected: runsScript(
+      'packages/platejs/scripts/pagination-solver-invariants.ts',
+      'packages/platejs/src/pagination/solver.ts',
+      'packages/platejs/src/pagination/estimate.ts'
+    ),
+  },
+  {
     name: 'react-tla',
     cores: 1,
     private: false,

@@ -8,7 +8,6 @@ import React, {
   useState,
 } from 'react';
 
-import type { PagedFlowIndex } from '../../../features/footnote';
 import {
   type PageFlowSource,
   type PageInsertionBudget,
@@ -16,6 +15,7 @@ import {
   resolveSectionPageMetrics,
 } from '../../../pagination';
 import { resolveFlowSource } from '../../../pagination/flow-source';
+import type { PagedFlowIndex } from '../../../pagination/footnote-host';
 import {
   buildInitialPageLayoutSnapshot,
   findVisiblePageRange,
@@ -32,7 +32,6 @@ import {
   publishHostLayoutState,
   sameLayoutIntrospector,
   samePageLayoutSnapshot,
-  TableRowPageBreakContext,
 } from './stores';
 import {
   useChromeBandInsets,
@@ -436,16 +435,12 @@ export function PaginationSurface({
   });
 
   return React.createElement(
-    TableRowPageBreakContext.Provider,
-    { value: rowBreakStore },
+    PaginationLayoutContext.Provider,
+    { value: contextValue },
     React.createElement(
-      PaginationLayoutContext.Provider,
+      PaginationContext.Provider,
       { value: contextValue },
-      React.createElement(
-        PaginationContext.Provider,
-        { value: contextValue },
-        bodyElement
-      )
+      bodyElement
     )
   );
 }

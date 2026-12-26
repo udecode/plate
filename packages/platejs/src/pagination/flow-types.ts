@@ -27,6 +27,7 @@ export type PaginationFlowBlockHint = Readonly<{
   keepWithNext?: boolean;
   layoutDependent?: boolean;
   markers?: readonly PaginationFlowMarker[];
+  pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
 }>;
 
@@ -83,6 +84,7 @@ export type DesiredTableMirrors<TTable = unknown, TRow = unknown> = Readonly<{
 export type BlockFlowHints = Readonly<{
   keepLinesTogether?: boolean;
   keepWithNext?: boolean;
+  pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
 }>;
 
@@ -177,6 +179,4 @@ export const PAGE_OVERLAY_OVERSCAN = 2;
 export const PAGE_OVERLAY_WINDOW_THRESHOLD = 24;
 
 export const NOOP = () => {};
-export const NOOP_SUBSCRIBE = () => NOOP;
-export const GET_ZERO = () => 0;
 export const GET_NULL = () => null;

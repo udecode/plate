@@ -1,5 +1,5 @@
 import { type PluginHandle, provide, slotFacet } from '../../../core';
-import { ReactPaginationBase } from '../../../pagination/plugin-base';
+import { PaginationBasePlugin } from '../../../pagination/plugin-state';
 import { withReactExtensions } from '../../../react/react-facets';
 import { PaginationContent } from './content';
 import type { PaginationState } from './types';
@@ -20,12 +20,12 @@ export type PaginationReactPluginHandle = PluginHandle<
 export const PaginationPlugin: PaginationReactPluginHandle =
   /*#__PURE__*/
   withReactExtensions(
-    ReactPaginationBase as unknown as PaginationReactPluginHandle,
+    PaginationBasePlugin as unknown as PaginationReactPluginHandle,
     () => [
       provide(slotFacet, {
         component: PaginationContent,
         name: 'wrapContent',
-        pluginKey: ReactPaginationBase.key,
+        pluginKey: PaginationBasePlugin.key,
       }),
     ]
   );

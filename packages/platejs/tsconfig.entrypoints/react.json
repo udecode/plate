@@ -30,7 +30,7 @@
     "../src/subpaths/editor/react/index.*",
     "../src/subpaths/editor/react/scoped-root.*",
     "../src/subpaths/format-painter/react/index.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-runtime.*",
+    "../src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
     "../src/subpaths/preview/react/index.*",
     "../src/subpaths/resizable/react/index.*",
     "../src/subpaths/roots/react/coordinator.*",

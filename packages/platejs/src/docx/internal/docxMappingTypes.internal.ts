@@ -87,6 +87,7 @@ export type DocxBlockProps = Readonly<{
   keepLines?: boolean;
   keepNext?: boolean;
   lineHeight?: number;
+  pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
   spaceAfterPx?: number;
   spaceBeforePx?: number;
@@ -178,6 +179,7 @@ export type DocxTableCell = Readonly<{
 
 /** Table row in the DOCX export intermediate representation. */
 export type DocxTableRow = Readonly<{
+  cantSplit?: boolean;
   cells: readonly DocxTableCell[];
   header?: boolean;
   minHeightPx?: number;
@@ -201,6 +203,7 @@ export type DocxBlock =
       kind: 'paragraph';
       lineHeight?: number;
       namedBookmark?: string;
+      pageBreakAfter?: boolean;
       pageBreakBefore?: boolean;
       spaceAfterPx?: number;
       spaceBeforePx?: number;
@@ -293,6 +296,7 @@ export type DocxImportBlockProps = Readonly<{
   keepNext?: boolean;
   lineHeight?: number;
   list?: DocxImportListInfo;
+  pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
   spaceAfterPx?: number;
   spaceBeforePx?: number;
@@ -311,6 +315,7 @@ type DocxImportTableCell = Readonly<{
 }>;
 
 type DocxImportTableRow = Readonly<{
+  cantSplit?: boolean;
   cells: readonly DocxImportTableCell[];
   header?: boolean;
   minHeightPx?: number;

@@ -218,6 +218,13 @@ export const readTable = (
         if (rowRevResult.skipRow) return;
         const rowRevision = rowRevResult.revision;
         const rowHeader = wordChild(trPr, 'tblHeader') !== undefined;
+        const cantSplitEl = wordChild(trPr, 'cantSplit');
+        const cantSplitVal = wordAttr(cantSplitEl, 'val')?.trim().toLowerCase();
+        const rowCantSplit =
+          cantSplitEl !== undefined &&
+          cantSplitVal !== '0' &&
+          cantSplitVal !== 'false' &&
+          cantSplitVal !== 'off';
         const gridBefore = Number(
           wordAttr(wordChild(trPr, 'gridBefore'), 'val')
         );
@@ -442,6 +449,7 @@ export const readTable = (
 
         if (colIndex > maxGridCols) maxGridCols = colIndex;
         rowData.push({
+          ...(rowCantSplit ? { cantSplit: true } : {}),
           cells,
           header: rowHeader,
           ...(minHeightPx === undefined ? {} : { minHeightPx }),

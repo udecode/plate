@@ -9,8 +9,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { ElementNode, NodeKey } from '../../../core';
-import { nodeKey } from '../../../core';
+import type { NodeKey } from '../../../core';
 import type {
   PageBlockLocation,
   PageLayoutSnapshot,
@@ -22,7 +21,6 @@ import {
   usePaginationLayoutSnapshot,
   useResolvedPaginationEditableRef,
 } from '../../../react/pagination-layout.internal';
-import { useOptionalEditor } from '../../../react/primitives';
 import { observePaginationElementResize } from './resize-pool';
 import {
   ALL_REF_WATCHERS,
@@ -31,13 +29,10 @@ import {
   PaginationContentNestingContext,
   PaginationContext,
   type RefWatcher,
-  TableRowPageBreakContext,
 } from './stores';
 import {
   GET_NULL,
-  GET_ZERO,
   NOOP,
-  NOOP_SUBSCRIBE,
   type PaginationZoomState,
   type ReactLayoutIntrospector,
   useIsomorphicLayoutEffect,
@@ -134,27 +129,6 @@ export function useRunningMarker(
   }, [ctx?.introspector, editableRef, kind, pageIndex, policy, targetRef]);
 
   return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
-}
-
-/** Returns the page break offset applied to a table row element during pagination. */
-export function useTableRowPageBreak(element?: ElementNode): number {
-  const store = useContext(TableRowPageBreakContext);
-  const editor = useOptionalEditor();
-  const rawKey = store && editor && element ? nodeKey(editor, element) : null;
-  const key = rawKey !== null && rawKey !== undefined ? String(rawKey) : '';
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      store && key ? store.subscribe(key, onStoreChange) : NOOP_SUBSCRIBE(),
-    [key, store]
-  );
-
-  const getSnapshot = useCallback(
-    () => (store && key ? store.get(key) : 0),
-    [key, store]
-  );
-
-  return useSyncExternalStore(subscribe, getSnapshot, GET_ZERO);
 }
 
 /** Manages zoom level, fit-to-container scaling, and viewport refs for paged views. */

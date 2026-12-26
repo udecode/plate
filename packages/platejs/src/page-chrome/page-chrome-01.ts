@@ -113,10 +113,11 @@ export type PageCoverConfig = Readonly<{
   url: string;
 }>;
 
-/** Paragraph pagination-flow attributes (`pageBreakBefore`, `keepWithNext`, `keepLinesTogether`, `widowControl`). */
+/** Paragraph pagination-flow attributes (`pageBreakBefore`, `pageBreakAfter`, `keepWithNext`, `keepLinesTogether`, `widowControl`). */
 export type PageFlowProps = Readonly<{
   keepLinesTogether?: boolean;
   keepWithNext?: boolean;
+  pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
   widowControl?: boolean;
 }>;
@@ -497,6 +498,7 @@ export function normalizePageFlowProps(node: unknown): PageFlowProps {
   return {
     ...(node.keepLinesTogether === true ? { keepLinesTogether: true } : {}),
     ...(node.keepWithNext === true ? { keepWithNext: true } : {}),
+    ...(node.pageBreakAfter === true ? { pageBreakAfter: true } : {}),
     ...(node.pageBreakBefore === true ? { pageBreakBefore: true } : {}),
     ...(typeof node.widowControl === 'boolean'
       ? { widowControl: node.widowControl }

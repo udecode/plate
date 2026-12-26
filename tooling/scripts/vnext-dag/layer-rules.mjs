@@ -131,6 +131,10 @@ export const getSubDomain = (vnextRoot, absFile, domain) => {
     const feature = rel.split('/')[1];
     if (feature) return `features/${feature}`;
   }
+  if (domain === 'subpaths') {
+    const subpath = rel.split('/')[1];
+    if (subpath) return `subpaths/${subpath}`;
+  }
   return domain;
 };
 

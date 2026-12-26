@@ -636,6 +636,15 @@ export const getStandardDocxMappingsForPlugin = (
           property: 'pageBreakBefore',
         },
         {
+          decode: ({ props }: DocxPropertyDecodeContext<'pageBreakAfter'>) =>
+            typeof props.pageBreakAfter === 'boolean'
+              ? props.pageBreakAfter
+              : undefined,
+          encode: ({ value }: DocxPropertyEncodeContext<'pageBreakAfter'>) =>
+            value === true ? { pageBreakAfter: true } : null,
+          property: 'pageBreakAfter',
+        },
+        {
           decode: ({ props }: DocxPropertyDecodeContext<'widowControl'>) =>
             props.widowControl === false ? false : undefined,
           encode: ({ value }: DocxPropertyEncodeContext<'widowControl'>) =>
@@ -959,6 +968,7 @@ export const getStandardDocxMappingsForPlugin = (
                       type: cellType,
                     };
                   }),
+                  ...(row.cantSplit ? { keepLinesTogether: true } : {}),
                   ...(height === undefined ? {} : { height }),
                   type: rowType,
                 };
@@ -968,6 +978,7 @@ export const getStandardDocxMappingsForPlugin = (
           },
           encode: ({ encodeBlocks, node }: DocxEncodeContext) => {
             const encodedRows: Array<{
+              cantSplit?: boolean;
               cells: DocxTableCell[];
               minHeightPx?: number;
             }> = [];
@@ -1029,8 +1040,11 @@ export const getStandardDocxMappingsForPlugin = (
               const minHeightPx = isPositiveFiniteNumber(rowRec.height)
                 ? rowRec.height
                 : undefined;
+              const cantSplit =
+                rowRec.keepLinesTogether === true || rowRec.cantSplit === true;
 
               encodedRows.push({
+                ...(cantSplit ? { cantSplit: true } : {}),
                 cells,
                 ...(minHeightPx === undefined ? {} : { minHeightPx }),
               });
@@ -1070,6 +1084,7 @@ export const getStandardDocxMappingsForPlugin = (
             }
 
             const rows: DocxTableRow[] = encodedRows.map((row, rowIndex) => ({
+              ...(row.cantSplit ? { cantSplit: true } : {}),
               cells: row.cells,
               ...(rowIndex < leadingRepeatHeaderCount ? { header: true } : {}),
               ...(row.minHeightPx === undefined

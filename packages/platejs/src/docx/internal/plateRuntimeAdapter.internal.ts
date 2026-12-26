@@ -317,6 +317,7 @@ const KNOWN_STANDARD_BINDINGS: Readonly<
     elementPropertyKeys: [
       'keepWithNext',
       'keepLinesTogether',
+      'pageBreakAfter',
       'pageBreakBefore',
       'widowControl',
     ],

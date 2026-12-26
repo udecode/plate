@@ -7,7 +7,6 @@ import {
   useLayoutEffect,
 } from 'react';
 
-import type { PagedFlowIndex } from '../../../features/footnote';
 import type {
   PageFlowSource,
   PageInsertionBudget,
@@ -26,6 +25,7 @@ import type {
   MeasuredTableMeta as HeadlessMeasuredTableMeta,
   ReactLayoutIntrospector,
 } from '../../../pagination/flow-types';
+import type { PagedFlowIndex } from '../../../pagination/footnote-host';
 import type { ViewportRect } from '../../../react/primitives';
 
 export {
@@ -33,12 +33,10 @@ export {
   type BlockMargins,
   type FlowBlockItem,
   GET_NULL,
-  GET_ZERO,
   type InternalLayoutIntrospector,
   MAX_CONVERGENCE_PASSES,
   MAX_INCREMENTAL_DIRTY_INDICES,
   NOOP,
-  NOOP_SUBSCRIBE,
   type NormalizedFlowSnapshot,
   OBSERVED_VIEWPORT_BLOCK_OVERSCAN,
   PAGE_OVERLAY_OVERSCAN,

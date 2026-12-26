@@ -1,7 +1,7 @@
 import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
 import type { ViewFeature } from '../../../react/view-features';
 import { attachViewInteractions } from '../../../react/view-interactions';
-import { createToroidalSlotView } from '../../virtualized/react/toroidal';
+import { createToroidalSlotView } from './toroidal';
 import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-controller';
 
 const NOOP_MOUNT = () => () => {};

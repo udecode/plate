@@ -13,9 +13,9 @@ import type { Editor, NodeKey as CoreNodeKey, Path } from '../../../core';
 import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
 import type { ViewFeature } from '../../../react/view-features';
 import { attachViewInteractions } from '../../../react/view-interactions';
-import { attachLazyUnmountedBoundaryController } from '../../pagination/react/unmounted-boundary-controller';
 import { HeightMap } from './height-map';
 import { createToroidalSlotView, toroidal } from './toroidal';
+import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-controller';
 
 /** Track key accepted by 2D virtualized grids (core numeric NodeKey or stable string key). */
 export type GridTrackKey = CoreNodeKey | string;

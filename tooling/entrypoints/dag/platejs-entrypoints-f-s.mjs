@@ -131,7 +131,7 @@ export const platejsEntrypointsFS = {
   'pagination/react': client(
     directory(
       'subpaths/pagination/react',
-      ['core', 'dom', 'footnote', 'pagination-core', 'react', 'react-core'],
+      ['core', 'dom', 'pagination-core', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )

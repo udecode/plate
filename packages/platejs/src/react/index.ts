@@ -17,7 +17,7 @@ export {
 } from '../subpaths/preview/react';
 export { externalText } from '../subpaths/code-block-codemirror/react/external-text-stage';
 export { decorations } from '../subpaths/decorations/react';
-export { hiddenBoundaries } from '../subpaths/pagination/react/unmounted-boundary-runtime';
+export { hiddenBoundaries } from '../subpaths/virtualized/react/unmounted-boundary-runtime';
 export { nestedRoots } from '../subpaths/roots/react/nested-roots';
 export * from '../subpaths/basic/react/plugins';
 export * from '../subpaths/code-block/react/highlight';

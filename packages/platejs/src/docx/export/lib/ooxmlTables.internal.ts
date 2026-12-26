@@ -750,6 +750,7 @@ export const buildTableXml = (
               'w:val': pixelToTwip(row.minHeightPx),
             })
           : null,
+        row.cantSplit ? el('w:cantSplit') : null,
         row.header ? el('w:tblHeader') : null,
         row.rowRevision?.kind === 'ins'
           ? el('w:ins', ctx.revisionAttrs(row.rowRevision.revision))
@@ -771,6 +772,7 @@ export const buildTableXml = (
                         ),
                       })
                     : null,
+                  row.cantSplit ? el('w:cantSplit') : null,
                   row.header ? el('w:tblHeader') : null,
                 ]),
               ]

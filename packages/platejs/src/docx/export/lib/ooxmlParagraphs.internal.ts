@@ -494,6 +494,9 @@ export const buildParagraphXml = (
     ...(leadingRuns ?? []),
     ...buildInlinesXml(ctx, block.children, runScope, effectiveStyle, false),
     ...(trailingRuns ?? []),
+    block.pageBreakAfter
+      ? el('w:r', undefined, [el('w:br', { 'w:type': 'page' })])
+      : null,
     userBookmark ? el('w:bookmarkEnd', { 'w:id': userBookmark.id }) : null,
     headingBookmark
       ? el('w:bookmarkEnd', { 'w:id': headingBookmark.id })

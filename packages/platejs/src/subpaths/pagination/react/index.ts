@@ -1,4 +1,13 @@
 export { normalizePageMargins } from '../../../pagination';
+export {
+  paginationGetPage,
+  paginationGetPageGap,
+  paginationIsEnabled,
+  paginationSetEnabled,
+  paginationSetPage,
+  paginationSetPageGap,
+  paginationToggle,
+} from '../../../pagination/plugin-state';
 export { PaginationContent } from './content';
 export {
   useIsInsidePagination,
@@ -8,7 +17,6 @@ export {
   usePaginationZoom,
   useResolvedEditableRef,
   useRunningMarker,
-  useTableRowPageBreak,
   useVisiblePageNumber,
 } from './hooks';
 export { PageOverlay, usePageBox } from './page-box';
@@ -17,16 +25,6 @@ export {
   type PaginationReactPluginConfigOptions,
   type PaginationReactPluginHandle,
 } from './plugin';
-export {
-  paginationGetEnabled,
-  paginationGetPage,
-  paginationGetPageGap,
-  paginationIsEnabled,
-  paginationSetEnabled,
-  paginationSetPage,
-  paginationSetPageGap,
-  paginationToggle,
-} from '../../../pagination/plugin-base';
 export { PaginationSurface } from './surface';
 export type {
   PageBox,

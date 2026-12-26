@@ -13,7 +13,7 @@ import {
   resolveContributedPaginationFlow,
   setPagedFootnoteHostActive,
   setPagedFootnoteOrdinals,
-} from '../../../features/footnote';
+} from '../../../pagination/footnote-host';
 import {
   readPaginationPluginState,
   subscribePaginationPluginStore,

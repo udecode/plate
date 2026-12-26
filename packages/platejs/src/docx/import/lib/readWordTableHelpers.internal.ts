@@ -38,6 +38,7 @@ export const TBL_PR_MODELED_LOCALS = new Set([
 ]);
 
 export const TR_PR_MODELED_LOCALS = new Set([
+  'cantSplit',
   'del',
   'ins',
   'trHeight',
@@ -76,6 +77,7 @@ export type MutableTableCell = {
 };
 
 export type MutableTableRow = {
+  cantSplit?: boolean;
   cells: MutableTableCell[];
   header: boolean;
   minHeightPx?: number;
@@ -549,6 +551,7 @@ export const resolveTableRows = (
         ...(cell.verticalAlign ? { verticalAlign: cell.verticalAlign } : {}),
       };
     }),
+    ...(row.cantSplit ? { cantSplit: true } : {}),
     ...(row.header ? { header: true } : {}),
     ...(row.minHeightPx === undefined ? {} : { minHeightPx: row.minHeightPx }),
     ...(row.propertyRevision ? { propertyRevision: row.propertyRevision } : {}),
@@ -570,6 +573,7 @@ export const resolveTableRows = (
 
       return docxBorders ? { ...rest, borders: docxBorders } : rest;
     }),
+    ...(row.cantSplit ? { cantSplit: true } : {}),
     ...(row.header ? { header: true } : {}),
     ...(row.minHeightPx === undefined ? {} : { minHeightPx: row.minHeightPx }),
     ...(row.propertyRevision ? { propertyRevision: row.propertyRevision } : {}),

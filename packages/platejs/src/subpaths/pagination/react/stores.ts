@@ -295,10 +295,6 @@ export function createRowBreakStore(): RowBreakStore {
   };
 }
 
-export const TableRowPageBreakContext = createContext<RowBreakStore | null>(
-  null
-);
-
 export const PaginationContext = createContext<ComputedPaginationModel | null>(
   null
 );

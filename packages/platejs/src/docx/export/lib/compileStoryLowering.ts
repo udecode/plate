@@ -535,6 +535,9 @@ export const createStoryLowerer = (state: StoryCompileState) => {
             ...(block.namedBookmark !== undefined
               ? { namedBookmark: block.namedBookmark }
               : {}),
+            ...(block.pageBreakAfter !== undefined
+              ? { pageBreakAfter: block.pageBreakAfter }
+              : {}),
             ...(block.pageBreakBefore !== undefined
               ? { pageBreakBefore: block.pageBreakBefore }
               : {}),
@@ -645,6 +648,7 @@ export const createStoryLowerer = (state: StoryCompileState) => {
                     : {}),
                 };
               }),
+              ...(row.cantSplit ? { cantSplit: true } : {}),
               ...(row.header ? { header: true } : {}),
               ...(row.minHeightPx !== undefined
                 ? { minHeightPx: row.minHeightPx }
@@ -803,6 +807,12 @@ export const createStoryLowerer = (state: StoryCompileState) => {
         }
         if (props.lineHeight !== undefined && block.lineHeight === undefined) {
           block.lineHeight = props.lineHeight;
+        }
+        if (
+          props.pageBreakAfter !== undefined &&
+          block.pageBreakAfter === undefined
+        ) {
+          block.pageBreakAfter = props.pageBreakAfter;
         }
         if (
           props.pageBreakBefore !== undefined &&

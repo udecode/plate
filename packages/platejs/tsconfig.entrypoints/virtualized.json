@@ -12,20 +12,14 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/virtualized.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": [
-    "../src/subpaths/virtualized/react/**/*",
-    "../src/subpaths/pagination/react/unmounted-boundary-controller.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-events.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-geometry.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-projection.*",
-    "../src/subpaths/pagination/react/unmounted-boundary-types.*"
-  ],
+  "include": ["../src/subpaths/virtualized/react/**/*"],
   "references": [
     {
       "path": "./core.json"

@@ -34,6 +34,7 @@
     "check:upload-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/upload-invariants.ts",
     "check:field-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/field-invariants.ts",
     "check:editor-fsm-bfs": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/editor-fsm-bfs.ts",
+    "check:pagination-solver-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/pagination-solver-invariants.ts",
     "check:geometry-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/geometry-invariants.ts",
     "check:native-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/native-invariants.ts",
     "check:link-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/link-invariants.ts",

@@ -8,7 +8,6 @@ import {
   SetNodes,
 } from 'platejs';
 import { type DOMSpec, isHotkey } from 'platejs/dom';
-import { useTableRowPageBreak } from 'platejs/pagination/react';
 import { type EditorElementProps, useEditor } from 'platejs/react';
 import type { KeyboardEvent } from 'react';
 
@@ -181,35 +180,17 @@ const PaginationTableRow = ({
 } & EditorElementProps) => {
   const editor = useEditor();
   const path = nodesPath(editor, element);
-  const pageBreakHeight = useTableRowPageBreak(element);
 
   return (
-    <>
-      {pageBreakHeight > 0 && (
-        <tr
-          aria-hidden="true"
-          contentEditable={false}
-          data-editor-page-gap-row="true"
-          data-editor-root-chrome-ignore="true"
-        >
-          <td
-            aria-hidden="true"
-            colSpan={3}
-            style={{ border: 0, height: pageBreakHeight, padding: 0 }}
-          />
-        </tr>
-      )}
-      <tr
-        {...attributes}
-        className="editor-pagination-block"
-        data-editor-page-break-start={pageBreakHeight > 0 ? 'true' : undefined}
-        data-pagination-row-index={path ? String(path.at(-1)) : undefined}
-        data-testid="pagination-rich-table-row"
-        style={{ height: rowHeight }}
-      >
-        {children}
-      </tr>
-    </>
+    <tr
+      {...attributes}
+      className="editor-pagination-block"
+      data-pagination-row-index={path ? String(path.at(-1)) : undefined}
+      data-testid="pagination-rich-table-row"
+      style={{ height: rowHeight }}
+    >
+      {children}
+    </tr>
   );
 };
 

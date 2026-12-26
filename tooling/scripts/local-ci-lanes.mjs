@@ -167,6 +167,7 @@ const PACKAGES_STEPS = new Set([
   'outline-folding-hoisting-invariants',
   'package-tests',
   'page-box-invariants',
+  'pagination-solver-invariants',
   'paired-entrypoints',
   'persistence-invariants',
   'plite-app-typecheck',

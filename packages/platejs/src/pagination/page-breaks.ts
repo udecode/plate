@@ -172,6 +172,7 @@ export function computeNativePageBreaks(
   let pageIndex = 0;
   let cursorY = pages[0].top + pages[0].contentRect.top;
   let domFlowBottom = cursorY;
+  let pendingPageBreakAfter = false;
 
   const advanceAcrossOversized = (visualBottom: number): number => {
     let advanced = false;
@@ -231,7 +232,7 @@ export function computeNativePageBreaks(
 
     if (
       i > 0 &&
-      item.pageBreakBefore &&
+      (item.pageBreakBefore || pendingPageBreakAfter) &&
       pageInsertions[pageIndex].pageHasBody
     ) {
       pageIndex += 1;
@@ -239,6 +240,7 @@ export function computeNativePageBreaks(
       drainDeferredOnPage(pageIndex);
       cursorY = nextPage.top + nextPage.contentRect.top;
     }
+    pendingPageBreakAfter = false;
 
     const currentPage = pages[pageIndex];
     const currentIns = pageInsertions[pageIndex];
@@ -273,9 +275,39 @@ export function computeNativePageBreaks(
       budget
     );
     const effectiveLimit = bodyEnd - directNotesCost;
+    let stickyChainOverflows = false;
+    if (
+      item.keepWithNext &&
+      !item.pageBreakAfter &&
+      currentIns.pageHasBody &&
+      !isSplittable
+    ) {
+      let chainHeight = height;
+      let j = i + 1;
+      while (j < count) {
+        const nextItem = items[j];
+        if (reservedFootnoteIds.has(nextItem.key)) {
+          j += 1;
+          continue;
+        }
+        if (nextItem.pageBreakBefore) break;
+        const nextH = nextItem.splittable
+          ? Math.min(Math.max(0, nextItem.height), 48)
+          : Math.max(0, nextItem.height);
+        chainHeight += Math.max(0, nextItem.collapsedMarginTop) + nextH;
+        if (!nextItem.keepWithNext || nextItem.pageBreakAfter) {
+          if (naturalTop + chainHeight > effectiveLimit + EPSILON) {
+            stickyChainOverflows = true;
+          }
+          break;
+        }
+        j += 1;
+      }
+    }
     const blockOverflows =
       !isSplittable &&
-      (naturalTop + height > effectiveLimit + EPSILON ||
+      (stickyChainOverflows ||
+        naturalTop + height > effectiveLimit + EPSILON ||
         (allBlockNotes.length > 0 && directNotesCost > remFnBudget + EPSILON));
 
     if (blockOverflows && currentIns.pageHasBody) {
@@ -315,6 +347,7 @@ export function computeNativePageBreaks(
       const endPage = advanceAcrossOversized(visualBottom);
       blockEndPages[i] = Math.max(startPage, endPage);
       domFlowBottom = actualDomBottom;
+      if (item.pageBreakAfter) pendingPageBreakAfter = true;
       continue;
     }
 
@@ -358,6 +391,7 @@ export function computeNativePageBreaks(
     const endPage = advanceAcrossOversized(visualBottom);
     blockEndPages[i] = Math.max(startPage, endPage);
     domFlowBottom = actualDomBottom;
+    if (item.pageBreakAfter) pendingPageBreakAfter = true;
   }
 
   while (footnoteDeferralQueue.length > 0) {

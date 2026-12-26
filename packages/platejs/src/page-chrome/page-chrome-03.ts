@@ -307,6 +307,9 @@ export function compilePageChromePrintHtml(
       if (flow.pageBreakBefore) {
         flowClasses.push('page-chrome-page-break-before');
       }
+      if (flow.pageBreakAfter) {
+        flowClasses.push('page-chrome-page-break-after');
+      }
       if (flow.widowControl === false) {
         flowClasses.push('page-chrome-no-widow-control');
       }
@@ -413,6 +416,7 @@ export function compilePageChromePrintHtml(
     '.page-chrome-keep-with-next { break-after: avoid; page-break-after: avoid; }',
     '.page-chrome-keep-lines { break-inside: avoid; page-break-inside: avoid; }',
     '.page-chrome-page-break-before { break-before: page; page-break-before: always; }',
+    '.page-chrome-page-break-after { break-after: page; page-break-after: always; }',
     'p { orphans: 2; widows: 2; }',
     '.page-chrome-no-widow-control { orphans: 1; widows: 1; }',
     '.page-chrome-print-table { width: 100%; border-collapse: collapse; margin: 12px 0; }',
@@ -722,6 +726,7 @@ export function compilePageChromeToTypst(
           chunks.push(wrapped);
         }
       }
+      if (flow.pageBreakAfter) chunks.push('#pagebreak()');
     }
   }
 

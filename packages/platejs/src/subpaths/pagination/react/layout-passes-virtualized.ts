@@ -452,6 +452,7 @@ export function runVirtualizedLayoutPass(
       ...hints,
       ...(flowBlockHint?.keepLinesTogether ? { keepLinesTogether: true } : {}),
       ...(flowBlockHint?.keepWithNext ? { keepWithNext: true } : {}),
+      ...(flowBlockHint?.pageBreakAfter ? { pageBreakAfter: true } : {}),
       ...(flowBlockHint?.pageBreakBefore ? { pageBreakBefore: true } : {}),
       collapsedMarginTop,
       height,

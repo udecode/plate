@@ -16,7 +16,8 @@ export function blockFlowFlags(hints: BlockFlowHints): number {
   return (
     (hints.pageBreakBefore ? 1 : 0) |
     (hints.keepWithNext ? 2 : 0) |
-    (hints.keepLinesTogether ? 4 : 0)
+    (hints.keepLinesTogether ? 4 : 0) |
+    (hints.pageBreakAfter ? 8 : 0)
   );
 }
 
@@ -25,6 +26,7 @@ export function flowHintsFromFlags(flags: number): BlockFlowHints {
     ...(flags & 1 ? { pageBreakBefore: true } : {}),
     ...(flags & 2 ? { keepWithNext: true } : {}),
     ...(flags & 4 ? { keepLinesTogether: true } : {}),
+    ...(flags & 8 ? { pageBreakAfter: true } : {}),
   };
 }
 

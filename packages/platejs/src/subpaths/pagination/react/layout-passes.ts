@@ -480,6 +480,7 @@ export function runFullMountedLayoutPass(
       ...hints,
       ...(flowBlockHint?.keepLinesTogether ? { keepLinesTogether: true } : {}),
       ...(flowBlockHint?.keepWithNext ? { keepWithNext: true } : {}),
+      ...(flowBlockHint?.pageBreakAfter ? { pageBreakAfter: true } : {}),
       ...(flowBlockHint?.pageBreakBefore ? { pageBreakBefore: true } : {}),
       collapsedMarginTop,
       ...(itemFootnotes ? { footnotes: itemFootnotes } : {}),

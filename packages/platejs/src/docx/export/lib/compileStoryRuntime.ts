@@ -179,6 +179,9 @@ export const mergeBlockProps = (
     ...(extra.keepLines !== undefined ? { keepLines: extra.keepLines } : {}),
     ...(extra.keepNext !== undefined ? { keepNext: extra.keepNext } : {}),
     ...(extra.lineHeight !== undefined ? { lineHeight: extra.lineHeight } : {}),
+    ...(extra.pageBreakAfter !== undefined
+      ? { pageBreakAfter: extra.pageBreakAfter }
+      : {}),
     ...(extra.pageBreakBefore !== undefined
       ? { pageBreakBefore: extra.pageBreakBefore }
       : {}),

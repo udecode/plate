@@ -51,11 +51,14 @@ export function readBlockFlowHints(el: HTMLElement): BlockFlowHints {
     el.getAttribute(name) === 'true' ||
     (target !== el && target.getAttribute(name) === 'true');
   const pageBreakBefore = hasAttr('data-editor-page-break-before');
+  const pageBreakAfter =
+    hasAttr('data-page-break-after') || hasAttr('data-editor-page-break-after');
   const keepWithNext = hasAttr('data-editor-keep-with-next');
   const keepLinesTogether = hasAttr('data-editor-keep-lines-together');
   return {
     ...(keepLinesTogether ? { keepLinesTogether: true } : {}),
     ...(keepWithNext ? { keepWithNext: true } : {}),
+    ...(pageBreakAfter ? { pageBreakAfter: true } : {}),
     ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
   };
 }

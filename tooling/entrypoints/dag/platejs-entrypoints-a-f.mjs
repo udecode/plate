@@ -305,7 +305,7 @@ export const platejsEntrypointsAF = {
     })
   ),
   footnote: headless(
-    directory('features/footnote', ['core'], [], {
+    directory('features/footnote', ['core', 'pagination-core'], [], {
       runtimeProof: 'plate-plugin',
     })
   ),

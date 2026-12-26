@@ -156,6 +156,7 @@ export type CompiledTableCell = Readonly<
 >;
 
 type TableRowProps = {
+  cantSplit?: boolean;
   header?: boolean;
   minHeightPx?: number;
   propertyRevision?: RowPropertyRevision;
@@ -209,6 +210,7 @@ type ParagraphProps = {
   kind: 'paragraph';
   lineHeight?: number;
   namedBookmark?: string;
+  pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
   paragraphBreakRevision?: ParagraphBreakRevision;
   previousAlign?: DocxBlockProps['align'];
