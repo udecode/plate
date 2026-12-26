@@ -36,7 +36,7 @@ import {
   getSkillItems,
   PLATE_VERIFY_ITEM_ID,
 } from './catalog-items';
-import { CatalogRow, matches } from './catalog-primitives';
+import { CatalogRow, scoreCatalogMatch } from './catalog-primitives';
 import { CatalogTemplateRows } from './catalog-template-rows';
 import { CATALOG_TOTAL, type CatalogItem, COPY } from './unlocked-catalog-copy';
 
@@ -80,11 +80,25 @@ export function UnlockedCatalog({
   const renderRows = (
     items: readonly CatalogItem[],
     tab: CatalogTab,
-    isLocked: (item: CatalogItem) => boolean = () => false
-  ) =>
-    items
-      .filter((item) => matches(item, normalizedQuery))
-      .map((item) => {
+    options?: {
+      groupTitle?: string;
+      isLocked?: (item: CatalogItem) => boolean;
+    }
+  ) => {
+    const isLocked = options?.isLocked ?? (() => false);
+    const matched = items
+      .map((item, index) => ({
+        index,
+        item,
+        score: scoreCatalogMatch(item, normalizedQuery, options?.groupTitle),
+      }))
+      .filter((entry) => entry.score > 0);
+    if (normalizedQuery) {
+      matched.sort((a, b) => b.score - a.score || a.index - b.index);
+    }
+    return {
+      maxScore: matched.reduce((max, entry) => Math.max(max, entry.score), 0),
+      rows: matched.map(({ item }) => {
         const key = `${tab}:${item.id}`;
         return (
           <CatalogRow
@@ -98,20 +112,35 @@ export function UnlockedCatalog({
             slot={tab === 'business' ? 'catalog-business-row' : undefined}
           />
         );
-      });
+      }),
+    };
+  };
 
   const visibleGroups = getModuleGroups(locale)
-    .map((group) => ({ ...group, rows: renderRows(group.items, 'modules') }))
+    .map((group, index) => {
+      const { maxScore, rows } = renderRows(group.items, 'modules', {
+        groupTitle: group.title,
+      });
+      return { ...group, index, maxScore, rows };
+    })
     .filter((group) => group.rows.length > 0);
-  const visibleSkills = renderRows(getSkillItems(apiUrl, locale), 'skills');
+  if (normalizedQuery) {
+    visibleGroups.sort((a, b) => b.maxScore - a.maxScore || a.index - b.index);
+  }
+  const visibleSkills = renderRows(
+    getSkillItems(apiUrl, locale),
+    'skills'
+  ).rows;
   const visibleBusiness = renderRows(
     getBusinessItems(apiUrl, locale),
     'business',
-    (item) =>
-      item.id === PLATE_VERIFY_ITEM_ID
-        ? !access.hasVerifyCi
-        : !access.hasBusiness
-  );
+    {
+      isLocked: (item) =>
+        item.id === PLATE_VERIFY_ITEM_ID
+          ? !access.hasVerifyCi
+          : !access.hasBusiness,
+    }
+  ).rows;
   const matchCounts: Record<CatalogTab, number> = {
     business: visibleBusiness.length,
     modules: visibleGroups.reduce((sum, group) => sum + group.rows.length, 0),

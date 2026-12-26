@@ -13,7 +13,7 @@ import type { AccountLocale } from './account-catalog';
 import {
   type AccountSeatState,
   COPY,
-  PLAN_LABELS,
+  resolveAccountPlanLabel,
   resolveAccountProfileActions,
 } from './account-page-copy';
 import { StatusDot, Tile } from './account-section-primitives';
@@ -85,7 +85,9 @@ export function AccountProfileSection({
               <h2 className="text-lg font-semibold tracking-tight wrap-anywhere">
                 {displayName}
               </h2>
-              <Badge variant="secondary">{PLAN_LABELS[entitlement.tier]}</Badge>
+              <Badge variant="secondary">
+                {resolveAccountPlanLabel(entitlement)}
+              </Badge>
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
               <span>{githubUsername ? `@${githubUsername}` : 'Google'}</span>

@@ -165,7 +165,7 @@ export function AccountOrgSeatsSection({
         action={
           canAddSelf && githubUsername ? (
             <Button
-              className="extend-touch-target max-sm:max-w-32"
+              className="extend-touch-target max-sm:h-11 max-sm:w-full pointer-coarse:h-11"
               disabled={isInviting}
               onClick={() => onInviteMember(githubUsername)}
               size="sm"
@@ -205,6 +205,7 @@ export function AccountOrgSeatsSection({
             {leadAfter}
           </>
         }
+        stackActionOnMobile={Boolean(canAddSelf && githubUsername)}
       />
 
       {entitlement.unlimitedOrgDevs ? (

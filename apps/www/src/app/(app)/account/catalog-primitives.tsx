@@ -234,9 +234,46 @@ export function CatalogRow({
   );
 }
 
-export function matches(item: CatalogItem, query: string) {
-  if (!query) return true;
-  return [item.label, item.summary, item.description].some((value) =>
-    value.toLowerCase().includes(query)
-  );
+const SHORT_ASCII_TOKEN = /^[a-z0-9]{1,2}$/u;
+
+const escapeRegExp = (value: string) =>
+  value.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+const tokenMatches = (text: string, token: string): boolean => {
+  if (SHORT_ASCII_TOKEN.test(token)) {
+    return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(token)}`, 'u').test(text);
+  }
+  return text.includes(token);
+};
+
+export function scoreCatalogMatch(
+  item: CatalogItem,
+  query: string,
+  groupTitle?: string
+): number {
+  const tokens = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+  if (tokens.length === 0) return 1;
+
+  const primary = `${item.label} ${item.summary}`.toLowerCase();
+  const group = groupTitle?.toLowerCase() ?? '';
+  const description = item.description.toLowerCase();
+
+  let bestScore = 3;
+  for (const token of tokens) {
+    if (tokenMatches(primary, token)) continue;
+    if (group && tokenMatches(group, token)) {
+      bestScore = Math.min(bestScore, 2);
+      continue;
+    }
+    if (tokenMatches(description, token)) {
+      bestScore = Math.min(bestScore, 1);
+      continue;
+    }
+    return 0;
+  }
+  return bestScore;
+}
+
+export function matches(item: CatalogItem, query: string, groupTitle?: string) {
+  return scoreCatalogMatch(item, query, groupTitle) > 0;
 }

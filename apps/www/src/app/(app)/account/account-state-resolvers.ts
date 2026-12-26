@@ -291,3 +291,12 @@ export const PLAN_LABELS: Record<PlanTier, string> = {
   free: 'Free (MIT)',
   pro: 'Pro',
 };
+
+export function resolveAccountPlanLabel(
+  entitlement: AccountResponse['entitlement']
+): string {
+  if (entitlement.isFoundingPlus && !entitlement.unlimitedOrgDevs) {
+    return PLAN_LABELS.founding_plus_personal;
+  }
+  return PLAN_LABELS[entitlement.tier];
+}

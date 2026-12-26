@@ -18,6 +18,7 @@ export {
   PLAN_LABELS,
   PLATE_GITHUB_ORG,
   resolveAccountCheckoutState,
+  resolveAccountPlanLabel,
   resolveAccountPrimaryAction,
   resolveAccountProfileActions,
   resolveAccountSeatState,

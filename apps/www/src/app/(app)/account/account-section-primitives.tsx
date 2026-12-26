@@ -10,18 +10,33 @@ export function AccountSectionHeader({
   action,
   heading,
   lead,
+  stackActionOnMobile = false,
 }: {
   action?: React.ReactNode;
   heading: string;
   lead: React.ReactNode;
+  stackActionOnMobile?: boolean;
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5">
-      <h2 className="text-base font-semibold tracking-tight text-balance max-sm:self-center">
+      <h2
+        className={cn(
+          'text-base font-semibold tracking-tight text-balance max-sm:self-center',
+          stackActionOnMobile && 'max-sm:col-span-2'
+        )}
+      >
         {heading}
       </h2>
       {action && (
-        <div className="col-start-2 row-start-1 sm:row-span-2">{action}</div>
+        <div
+          className={cn(
+            stackActionOnMobile
+              ? 'max-sm:col-span-2 max-sm:row-start-3 max-sm:mt-2.5 sm:col-start-2 sm:row-span-2 sm:row-start-1'
+              : 'col-start-2 row-start-1 sm:row-span-2'
+          )}
+        >
+          {action}
+        </div>
       )}
       <p className="text-sm text-pretty text-muted-foreground max-sm:col-span-2 max-sm:mt-1 sm:col-start-1">
         {lead}
