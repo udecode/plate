@@ -98,7 +98,11 @@ export const APP_PREVIEW_MANIFEST: Readonly<
       'Keep passive charcoal Pen notes on the page while violet Magic ink compiles into real Plate blocks on Play: sketch a grid to turn pricing prose into an editable table, cross out a word and type its replacement right on the paper for a global rewrite, slice vertically to split a paragraph, circle a paragraph into bullets or a callout, or scribble to delete with single-step undo.',
     files: [
       'previews/magic-ink/magic-ink-demo.tsx',
+      'previews/magic-ink/magic-ink-dock.tsx',
+      'previews/magic-ink/magic-ink-overlay.tsx',
       'previews/magic-ink/magic-ink-model.ts',
+      'previews/magic-ink/magic-ink-strokes.ts',
+      'previews/magic-ink/magic-ink-data.ts',
     ],
     name: 'magic-ink-demo',
     title: 'Executable Magic Ink',
