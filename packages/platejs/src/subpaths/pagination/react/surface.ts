@@ -20,14 +20,13 @@ import {
   buildInitialPageLayoutSnapshot,
   findVisiblePageRange,
   totalPagesHeight,
-} from '../../../pagination/page-geometry';
+} from '../../../pagination/layout-adapter';
+import { useOptionalEditor } from '../../../react/controller';
 import { PaginationViewportBridgeContext } from '../../../react/pagination-bridge';
 import { PaginationLayoutContext } from '../../../react/pagination-layout.internal';
-import { useOptionalEditor } from '../../../react/primitives';
 import { clearEditablePaginationAttrs } from './dom-helpers';
 import { attachPaginationController } from './layout-controller';
 import {
-  createRowBreakStore,
   PaginationContext,
   publishHostLayoutState,
   sameLayoutIntrospector,
@@ -53,7 +52,6 @@ import {
   PAGE_OVERLAY_OVERSCAN,
   type PageSliceState,
   type PaginationSurfaceProps,
-  type PendingPagedScrollTo,
   type ScrollWindowMetrics,
   useIsomorphicLayoutEffect,
 } from './types';
@@ -91,11 +89,9 @@ export function PaginationSurface({
     pageGapProp,
     pageProp
   );
-
   const hasChromeBands = Boolean(renderHeader || renderFooter);
   const hasFootnotesRenderer = Boolean(renderFootnotes);
   const flowSnapshot = resolveFlowSource(flow, editor);
-  const rowBreakStore = useMemo(() => createRowBreakStore(), []);
 
   const flowPropRef = useRef<PageFlowSource | PagedFlowIndex | undefined>(flow);
   const flowSnapshotRef = useRef<NormalizedFlowSnapshot | null>(flowSnapshot);
@@ -111,13 +107,11 @@ export function PaginationSurface({
   const sliceStateRef = useRef<PageSliceState | null>(null);
   const breakMarginSigRef = useRef<Map<string, string>>(new Map());
   const indexByKeyRef = useRef<Map<string, number>>(new Map());
-  const hasTableRef = useRef<boolean>(false);
-  const hasChromeChildrenRef = useRef<boolean>(false);
+  const hasTableRef = useRef(false);
+  const hasChromeChildrenRef = useRef(false);
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
   const blockMarginsRef = useRef<Map<string, BlockMargins>>(new Map());
-  const pendingScrollToRef = useRef<PendingPagedScrollTo | null>(null);
   const virtualizedSyncRef = useRef<(() => void) | null>(null);
-  const virtualConvergenceRef = useRef(0);
 
   const [scrollWindow, setScrollWindow] = useState<ScrollWindowMetrics>({
     scrollTop: 0,
@@ -138,12 +132,12 @@ export function PaginationSurface({
     (
       host: HTMLElement,
       next: PageLayoutSnapshot | null,
-      nextIntrospector: InternalLayoutIntrospector | null = null
+      nextIntro: InternalLayoutIntrospector | null = null
     ) => {
-      publishHostLayoutState(host, next, nextIntrospector);
-      setSnapshot((prev) => (samePageLayoutSnapshot(prev, next) ? prev : next));
-      setIntrospector((prev) =>
-        sameLayoutIntrospector(prev, nextIntrospector) ? prev : nextIntrospector
+      publishHostLayoutState(host, next, nextIntro);
+      setSnapshot((p) => (samePageLayoutSnapshot(p, next) ? p : next));
+      setIntrospector((p) =>
+        sameLayoutIntrospector(p, nextIntro) ? p : nextIntro
       );
     },
     []
@@ -156,15 +150,13 @@ export function PaginationSurface({
       editor,
       indexByKeyRef,
       publish,
-      rowBreakStore,
       sliceStateRef,
       surfaceRef,
     });
 
   const pageCount = snapshot?.pageCount ?? 1;
   const pages = useMemo(() => snapshot?.pages ?? [], [snapshot?.pages]);
-
-  const visiblePageRange = useMemo(
+  const visibleRange = useMemo(
     () =>
       findVisiblePageRange(
         pages,
@@ -174,16 +166,12 @@ export function PaginationSurface({
       ),
     [pages, scrollWindow.scrollTop, scrollWindow.viewportHeight]
   );
-
   const visiblePages = useMemo(
     () =>
-      visiblePageRange.endIndex < visiblePageRange.startIndex
+      visibleRange.endIndex < visibleRange.startIndex
         ? []
-        : pages.slice(
-            visiblePageRange.startIndex,
-            visiblePageRange.endIndex + 1
-          ),
-    [pages, visiblePageRange.endIndex, visiblePageRange.startIndex]
+        : pages.slice(visibleRange.startIndex, visibleRange.endIndex + 1),
+    [pages, visibleRange.endIndex, visibleRange.startIndex]
   );
 
   const chromeInsets = useChromeBandInsets({
@@ -196,7 +184,6 @@ export function PaginationSurface({
     settings,
     visiblePages,
   });
-
   const metrics = useMemo(
     () =>
       resolveSectionPageMetrics(
@@ -211,42 +198,30 @@ export function PaginationSurface({
   const {
     hasVirtualizedChild,
     paginationBridge,
-    syncPagedPlanSnapshot,
     virtualizedChildRef,
     virtualizedScrollElement,
   } = useVirtualizedPaginationBridge({
-    editableRef,
     editor,
     enabled,
-    measuredHeightsRef,
-    metrics,
     mountedHost,
-    pendingScrollToRef,
-    scrollWindow,
-    scrollWindowRef,
-    setScrollWindow,
-    sliceStateRef,
     virtualizedSyncRef,
   });
 
-  // Main imperative pagination controller.
   useIsomorphicLayoutEffect(() => {
     const editable = mountedHost;
     if (!editable) return undefined;
-
     if (!enabled) {
       clearEditablePaginationAttrs(editable);
       sliceStateRef.current = null;
       hasTableRef.current = false;
       hasChromeChildrenRef.current = false;
-      pendingScrollToRef.current = null;
       breakMarginSigRef.current.clear();
       indexByKeyRef.current.clear();
-      rowBreakStore.clearAll();
+      measuredHeightsRef.current.clear();
+      blockMarginsRef.current.clear();
       publish(editable, null, null);
       return undefined;
     }
-
     return attachPaginationController({
       blockMarginsRef,
       breakMarginSigRef,
@@ -262,16 +237,12 @@ export function PaginationSurface({
       metrics,
       pagedId,
       pageGap,
-      pendingScrollToRef,
       publish,
       renderFootnotesRef,
-      rowBreakStore,
       scrollWindowRef,
       setScrollWindow,
       settings,
       sliceStateRef,
-      syncPagedPlanSnapshot,
-      virtualConvergenceRef,
       virtualizedChildRef,
       virtualizedScrollElement,
       virtualizedSyncRef,
@@ -286,24 +257,17 @@ export function PaginationSurface({
     pageGap,
     pagedId,
     publish,
-    rowBreakStore,
     settings,
-    syncPagedPlanSnapshot,
     virtualizedChildRef,
     virtualizedScrollElement,
   ]);
 
   const totalHeight = totalPagesHeight(pages, metrics);
   const surfaceWidth = useMemo(
-    () =>
-      pages.reduce(
-        (maxWidth, pageItem) => Math.max(maxWidth, pageItem.width),
-        metrics.pageWidth
-      ),
+    () => pages.reduce((m, p) => Math.max(m, p.width), metrics.pageWidth),
     [metrics.pageWidth, pages]
   );
   const effectivePageGap = snapshot?.pageGap ?? metrics.pageGap;
-
   const fitLayout = useFitContainerLayout(
     fitToContainer,
     enabled,
@@ -348,7 +312,6 @@ export function PaginationSurface({
     renderFootnotes &&
     pages.some((p) => p.footnotes && p.footnotes.length > 0)
   );
-
   const contextValue = useMemo<ComputedPaginationModel>(
     () => ({
       enabled,
@@ -380,10 +343,7 @@ export function PaginationSurface({
         width: '100%',
         ...style,
       }
-    : {
-        display: 'contents',
-        ...style,
-      };
+    : { display: 'contents', ...style };
 
   const shellElement = React.createElement(
     'div',
@@ -433,7 +393,6 @@ export function PaginationSurface({
     fitToContainer,
     shellElement,
   });
-
   return React.createElement(
     PaginationLayoutContext.Provider,
     { value: contextValue },

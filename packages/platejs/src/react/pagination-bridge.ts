@@ -14,7 +14,7 @@ export type VirtualizedPaginationChildConfig = Readonly<{
   scrollElement: HTMLElement | null;
 }>;
 
-export type PagedViewportPlan = Readonly<{
+type PagedViewportPlan = Readonly<{
   coordinateSpace: 'paged';
   indexes: readonly number[];
   reveal: (path: Path) => boolean;

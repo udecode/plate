@@ -431,6 +431,7 @@ export function compilePageChromePrintHtml(
           '.page-chrome-footnote-ref { font-size: 0.75em; vertical-align: super; line-height: 0; }',
           '.page-chrome-footnote-ref a { color: inherit; text-decoration: none; }',
           '.page-chrome-footnote-body { float: footnote; font-size: 9pt; line-height: 1.4; color: #334155; }',
+          '@supports (float: footnote) { .page-chrome-footnotes-fallback { display: none; } }',
           '@supports not (float: footnote) { .page-chrome-footnote-body { display: none; } .page-chrome-footnotes-fallback { margin-top: 24px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 9pt; line-height: 1.4; color: #334155; } }',
         ]
       : []),
@@ -507,7 +508,8 @@ export function compilePageChromeToTypst(
   ];
 
   const renderInlineTypst = (
-    children: readonly PageChromeNodeLike[] | undefined
+    children: readonly PageChromeNodeLike[] | undefined,
+    visitedRefs: ReadonlySet<string> = new Set()
   ): string => {
     if (!Array.isArray(children)) return '';
     let out = '';
@@ -526,9 +528,13 @@ export function compilePageChromeToTypst(
         typeof child.ref === 'string' &&
         child.ref.trim().length > 0
       ) {
-        const def = definitionsByRef.get(child.ref);
+        const def = !visitedRefs.has(child.ref)
+          ? definitionsByRef.get(child.ref)
+          : undefined;
         if (def) {
-          out += `#footnote[${renderInlineTypst(def.children)}]`;
+          const nextVisited = new Set(visitedRefs);
+          nextVisited.add(child.ref);
+          out += `#footnote[${renderInlineTypst(def.children, nextVisited)}]`;
           continue;
         }
       }
@@ -556,7 +562,7 @@ export function compilePageChromeToTypst(
         continue;
       }
       if (Array.isArray(child.children)) {
-        out += renderInlineTypst(child.children);
+        out += renderInlineTypst(child.children, visitedRefs);
       }
     }
     return out;

@@ -18,9 +18,10 @@ import {
   resolveFlowSource,
 } from '../../../pagination/flow-source';
 import type { PagedFlowIndex } from '../../../pagination/footnote-host';
-import { totalPagesHeight } from '../../../pagination/page-geometry';
+import { totalPagesHeight } from '../../../pagination/layout-adapter';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
+  createSharedPaginationResizeHandle,
   findOwnedTable,
   findPaginationScrollContainer,
   getDirectBlockKey,
@@ -30,18 +31,14 @@ import {
   resolveZoom,
   resolveZoomFromRect,
 } from './dom-helpers';
-import { createFragmentPort } from './fragment-port';
+import { createFragmentPort, type FragmentPortRuntime } from './fragment-port';
 import {
-  resolveDirectBlockGap,
-  runFullMountedLayoutPass,
+  type CachedProbedBlock,
+  type LayoutPassContext,
+  runUnifiedLayoutPass,
   trySparseIncrementalLayoutPass,
   tryWarmSingleBlockFastPath,
 } from './layout-passes';
-import {
-  type LayoutPassContext,
-  runVirtualizedLayoutPass,
-} from './layout-passes-virtualized';
-import { createSharedPaginationResizeHandle } from './resize-pool';
 import {
   createIdleSettlementController,
   registerPaginationSettlementHandle,
@@ -67,8 +64,6 @@ import {
   type PageBreakEntry,
   type PageSliceState,
   type PaginationRenderFootnotesProps,
-  type PendingPagedScrollTo,
-  type RowBreakStore,
   type ScrollWindowMetrics,
 } from './types';
 
@@ -87,24 +82,20 @@ export interface AttachPaginationControllerParams {
   readonly metrics: ResolvedPageMetrics;
   readonly pagedId: string;
   readonly pageGap: number;
-  readonly pendingScrollToRef: RefObject<PendingPagedScrollTo | null>;
   readonly publish: (
     host: HTMLElement,
     next: PageLayoutSnapshot | null,
-    nextIntrospector?: InternalLayoutIntrospector | null
+    nextIntro?: InternalLayoutIntrospector | null
   ) => void;
   readonly renderFootnotesRef: RefObject<
     ((props: PaginationRenderFootnotesProps) => ReactNode) | undefined
   >;
-  readonly rowBreakStore: RowBreakStore;
   readonly scrollWindowRef: RefObject<ScrollWindowMetrics>;
   readonly setScrollWindow: React.Dispatch<
     React.SetStateAction<ScrollWindowMetrics>
   >;
   readonly settings: PageSettings;
   readonly sliceStateRef: RefObject<PageSliceState | null>;
-  readonly syncPagedPlanSnapshot: (forceBump?: boolean) => void;
-  readonly virtualConvergenceRef: RefObject<number>;
   readonly virtualizedChildRef: RefObject<VirtualizedPaginationChildConfig | null>;
   readonly virtualizedScrollElement: HTMLElement | null;
   readonly virtualizedSyncRef: RefObject<(() => void) | null>;
@@ -113,110 +104,85 @@ export interface AttachPaginationControllerParams {
 function createObservedBlockWindowTracker(
   editable: HTMLElement,
   scrollWindowRef: RefObject<ScrollWindowMetrics>,
-  childResizeObserver: ReturnType<
-    typeof createSharedPaginationResizeHandle
-  > | null
+  resizeObs: ReturnType<typeof createSharedPaginationResizeHandle> | null
 ) {
-  const observedBlockEls = new Set<HTMLElement>();
-  let cachedBlockElements: readonly HTMLElement[] = [];
-  let cachedAlwaysObservedMedia = new Set<HTMLElement>();
-  let lastObservedWindowKey = '';
+  const observed = new Set<HTMLElement>();
+  let cachedEls: readonly HTMLElement[] = [];
+  let cachedMedia = new Set<HTMLElement>();
+  let lastKey = '';
 
-  const applyObservedWindow = (
-    elements: readonly HTMLElement[],
+  const applyWindow = (
+    els: readonly HTMLElement[],
     media: ReadonlySet<HTMLElement>,
     state: PageSliceState | null,
-    forceFull: boolean
+    force: boolean
   ) => {
-    if (!childResizeObserver) return;
-    const count = elements.length;
+    if (!resizeObs) return;
+    const count = els.length;
     let start = 0;
     let end = count - 1;
     let key = `all:${count}`;
-
     if (state && count > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2) {
-      const winMetrics = scrollWindowRef.current;
-      const startY = Math.max(0, winMetrics.scrollTop);
-      const endY = startY + Math.max(1, winMetrics.viewportHeight);
-      // Binary search blockTops for visible block window
+      const startY = Math.max(0, scrollWindowRef.current.scrollTop);
+      const endY = startY + Math.max(1, scrollWindowRef.current.viewportHeight);
       let lo = 0;
       let hi = count - 1;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
         if ((state.blockTops[mid] ?? 0) + (state.heights[mid] ?? 0) < startY) {
           lo = mid + 1;
-        } else {
-          hi = mid;
-        }
+        } else hi = mid;
       }
       start = Math.max(0, lo - OBSERVED_VIEWPORT_BLOCK_OVERSCAN);
       lo = start;
       hi = count - 1;
       while (lo < hi) {
         const mid = (lo + hi + 1) >>> 1;
-        if ((state.blockTops[mid] ?? 0) <= endY) {
-          lo = mid;
-        } else {
-          hi = mid - 1;
-        }
+        if ((state.blockTops[mid] ?? 0) <= endY) lo = mid;
+        else hi = mid - 1;
       }
       end = Math.min(count - 1, lo + OBSERVED_VIEWPORT_BLOCK_OVERSCAN);
       key = `r:${start}:${end}`;
     }
-
-    if (!forceFull && key === lastObservedWindowKey) return;
-    lastObservedWindowKey = key;
-
-    const nextObserved = new Set<HTMLElement>(media);
-    for (let i = start; i <= end; i += 1) {
-      const el = elements[i];
-      if (el) nextObserved.add(el);
-    }
-
-    for (const el of nextObserved) {
-      if (!observedBlockEls.has(el)) {
-        childResizeObserver.track(el);
-        observedBlockEls.add(el);
+    if (!force && key === lastKey) return;
+    lastKey = key;
+    const next = new Set<HTMLElement>(media);
+    for (let i = start; i <= end; i += 1) if (els[i]) next.add(els[i]);
+    for (const el of next) {
+      if (!observed.has(el)) {
+        resizeObs.track(el);
+        observed.add(el);
       }
     }
-    for (const existing of Array.from(observedBlockEls)) {
-      if (!nextObserved.has(existing)) {
-        childResizeObserver.untrack(existing);
-        observedBlockEls.delete(existing);
+    for (const el of Array.from(observed)) {
+      if (!next.has(el)) {
+        resizeObs.untrack(el);
+        observed.delete(el);
       }
     }
   };
 
   return {
-    clear: () => {
-      observedBlockEls.clear();
-    },
+    clear: () => observed.clear(),
     refreshForScroll: (state: PageSliceState | null) => {
-      if (state && cachedBlockElements.length > 0) {
-        applyObservedWindow(
-          cachedBlockElements,
-          cachedAlwaysObservedMedia,
-          state,
-          false
-        );
+      if (state && cachedEls.length > 0) {
+        applyWindow(cachedEls, cachedMedia, state, false);
       }
     },
     syncObservedBlocks: (
-      elements: readonly HTMLElement[],
+      els: readonly HTMLElement[],
       state: PageSliceState | null
     ) => {
-      cachedBlockElements = elements;
+      cachedEls = els;
       const media = new Set<HTMLElement>();
-      const mediaSelector = 'img, iframe, video, details, table';
+      const sel = 'img, iframe, video, details, table';
       if (
-        elements.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2 &&
-        editable.querySelector(mediaSelector)
+        els.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2 &&
+        editable.querySelector(sel)
       ) {
-        for (const node of editable.querySelectorAll(mediaSelector)) {
+        for (const node of editable.querySelectorAll(sel)) {
           let cur: Element | null = node;
-          while (cur && cur.parentElement !== editable) {
-            cur = cur.parentElement;
-          }
+          while (cur && cur.parentElement !== editable) cur = cur.parentElement;
           if (
             cur instanceof HTMLElement &&
             !cur.hasAttribute('data-editor-root-chrome-ignore') &&
@@ -226,8 +192,8 @@ function createObservedBlockWindowTracker(
           }
         }
       }
-      cachedAlwaysObservedMedia = media;
-      applyObservedWindow(elements, media, state, true);
+      cachedMedia = media;
+      applyWindow(els, media, state, true);
     },
   };
 }
@@ -235,51 +201,54 @@ function createObservedBlockWindowTracker(
 const RESIDUAL_WINDOW_BREAK_THRESHOLD = 32;
 const RESIDUAL_VIEWPORT_PAGE_OVERSCAN = 6;
 
-function selectUnverifiedWindowBreaks(
-  orderedBreaks: readonly PageBreakEntry[],
+type ResidualAnchor =
+  | Readonly<{
+      entry: PageBreakEntry;
+      id: string;
+      index: number;
+      key: string;
+      kind: 'break';
+    }>
+  | Readonly<{
+      expectedHeight: number;
+      id: string;
+      index: number;
+      key: string;
+      kind: 'split';
+    }>;
+
+function selectUnverifiedAnchors(
+  ordered: readonly ResidualAnchor[],
   state: PageSliceState,
-  scrollWindow: ScrollWindowMetrics,
+  winMetrics: ScrollWindowMetrics,
   metrics: ResolvedPageMetrics,
-  verifiedKeys: ReadonlySet<string>
-): PageBreakEntry[] {
-  const count = orderedBreaks.length;
-  if (count === 0) return [];
-  if (count <= RESIDUAL_WINDOW_BREAK_THRESHOLD) {
-    return orderedBreaks.filter((entry) => !verifiedKeys.has(entry.key));
+  verified: ReadonlySet<string>
+): ResidualAnchor[] {
+  if (ordered.length === 0) return [];
+  if (ordered.length <= RESIDUAL_WINDOW_BREAK_THRESHOLD) {
+    return ordered.filter((a) => !verified.has(a.id));
   }
-
-  const overscanPx =
+  const overscan =
     RESIDUAL_VIEWPORT_PAGE_OVERSCAN * Math.max(1, metrics.pageStride);
-  const startY = Math.max(0, scrollWindow.scrollTop - overscanPx);
+  const startY = Math.max(0, winMetrics.scrollTop - overscan);
   const endY =
-    Math.max(0, scrollWindow.scrollTop) +
-    Math.max(1, scrollWindow.viewportHeight) +
-    overscanPx;
-
+    Math.max(0, winMetrics.scrollTop) +
+    Math.max(1, winMetrics.viewportHeight) +
+    overscan;
   let lo = 0;
-  let hi = count - 1;
+  let hi = ordered.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const entry = orderedBreaks[mid];
-    const top = entry ? (state.blockTops[entry.index] ?? 0) : 0;
-    if (top < startY) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
+    if ((state.blockTops[ordered[mid].index] ?? 0) < startY) lo = mid + 1;
+    else hi = mid;
   }
-
-  const selected: PageBreakEntry[] = [];
-  for (let i = lo; i < count; i += 1) {
-    const entry = orderedBreaks[i];
-    if (!entry) continue;
-    const top = state.blockTops[entry.index] ?? 0;
-    if (top > endY && selected.length > 0) break;
-    if (!verifiedKeys.has(entry.key)) {
-      selected.push(entry);
-    }
+  const out: ResidualAnchor[] = [];
+  for (let i = lo; i < ordered.length; i += 1) {
+    const a = ordered[i];
+    if ((state.blockTops[a.index] ?? 0) > endY && out.length > 0) break;
+    if (!verified.has(a.id)) out.push(a);
   }
-  return selected;
+  return out;
 }
 
 function createResidualCorrector(
@@ -287,225 +256,225 @@ function createResidualCorrector(
   win: Window | null,
   metrics: ResolvedPageMetrics,
   gapSheet: InstanceGapSheet,
+  fragmentPort: FragmentPortRuntime,
   pagedId: string,
   scrollWindowRef: RefObject<ScrollWindowMetrics>,
   isDisposed: () => boolean
 ) {
-  let residualRafId: number | null = null;
+  let rafId: number | null = null;
   let trackedState: PageSliceState | null = null;
-  let cachedOrderedBreaks: PageBreakEntry[] = [];
-  let cachedResolveEl:
+  let ordered: ResidualAnchor[] = [];
+  let cachedResolve:
     | ((key: string, index: number) => HTMLElement | undefined)
     | null = null;
-  const verifiedKeys = new Set<string>();
+  const verified = new Set<string>();
 
   const cancel = () => {
-    if (residualRafId !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(residualRafId);
-      residualRafId = null;
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
     }
   };
 
-  const syncTrackedState = (
+  const syncState = (
     state: PageSliceState,
     resolveEl: (key: string, index: number) => HTMLElement | undefined
   ) => {
-    cachedResolveEl = resolveEl;
+    cachedResolve = resolveEl;
     if (trackedState === state) return;
     trackedState = state;
-    verifiedKeys.clear();
-    cachedOrderedBreaks = Array.from(state.breaksByKey.values()).sort(
-      (a, b) => a.index - b.index
+    verified.clear();
+    const list: ResidualAnchor[] = [];
+    for (const entry of state.breaksByKey.values()) {
+      list.push({
+        entry,
+        id: `b:${entry.key}`,
+        index: entry.index,
+        key: entry.key,
+        kind: 'break',
+      });
+    }
+    for (const pl of state.solverResult?.placements ?? []) {
+      if (pl.lineBreaks.length > 0) {
+        list.push({
+          expectedHeight: pl.height,
+          id: `s:${pl.key}`,
+          index: pl.blockIndex,
+          key: pl.key,
+          kind: 'split',
+        });
+      }
+    }
+    list.sort(
+      (a, b) =>
+        a.index - b.index ||
+        (a.kind === 'break' ? -1 : b.kind === 'break' ? 1 : 0)
     );
+    ordered = list;
   };
 
   const runNow = (
     state: PageSliceState,
     resolveEl: (key: string, index: number) => HTMLElement | undefined
   ) => {
-    if (
-      state.breaksByKey.size === 0 ||
-      isDisposed() ||
-      win?.matchMedia?.('print')?.matches
-    ) {
-      return;
-    }
-    syncTrackedState(state, resolveEl);
-    const targetBreaks = selectUnverifiedWindowBreaks(
-      cachedOrderedBreaks,
+    if (isDisposed() || win?.matchMedia?.('print')?.matches) return;
+    syncState(state, resolveEl);
+    const targets = selectUnverifiedAnchors(
+      ordered,
       state,
       scrollWindowRef.current,
       metrics,
-      verifiedKeys
+      verified
     );
-    if (targetBreaks.length === 0) return;
+    if (targets.length === 0) return;
 
+    let lastModifiedIdx = -1;
     for (let pass = 0; pass < MAX_CONVERGENCE_PASSES; pass += 1) {
       const hostRect = editable.getBoundingClientRect();
       const zoom = resolveZoomFromRect(editable, hostRect);
+      const measured = new Map<
+        number,
+        Readonly<{ height: number; top: number }>
+      >();
+      for (const a of targets) {
+        if (measured.has(a.index)) continue;
+        const el = resolveEl(a.key, a.index);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        measured.set(a.index, {
+          height: r.height / zoom,
+          top: (r.top - hostRect.top) / zoom,
+        });
+      }
       let maxResidual = 0;
-      let cumulativeShift = 0;
-      const updates: Array<{
+      let cumShift = 0;
+      const breakUpdates: Array<{
         entry: PageBreakEntry;
         nextApplied: number;
         nextExtraPush: number;
       }> = [];
+      const splitUpdates: Array<{ delta: number; key: string }> = [];
 
-      for (const baseEntry of targetBreaks) {
-        const entry = state.breaksByKey.get(baseEntry.key) ?? baseEntry;
-        const el = resolveEl(entry.key, entry.index);
-        if (!el) continue;
-        const targetTop = state.blockTops[entry.index];
-        if (targetTop === undefined) continue;
-        const actualTop =
-          (el.getBoundingClientRect().top - hostRect.top) / zoom +
-          cumulativeShift;
-        const delta = targetTop - actualTop;
-        if (
-          Math.abs(delta) > 0.5 &&
-          Math.abs(delta) <= metrics.pageStride * 2
-        ) {
-          if (Math.abs(delta) > maxResidual) maxResidual = Math.abs(delta);
-          cumulativeShift += delta;
-          updates.push({
-            entry,
-            nextApplied: entry.appliedMarginTop + delta,
-            nextExtraPush: entry.extraPush + delta,
+      for (const a of targets) {
+        const m = measured.get(a.index);
+        const targetTop = state.blockTops[a.index];
+        if (!m || targetTop === undefined) continue;
+        if (a.kind === 'break') {
+          const entry = state.breaksByKey.get(a.key) ?? a.entry;
+          const delta = targetTop - (m.top + cumShift);
+          if (
+            Math.abs(delta) > 0.5 &&
+            Math.abs(delta) <= metrics.pageStride * 2
+          ) {
+            const nextApplied = Math.max(0, entry.appliedMarginTop + delta);
+            const applied = nextApplied - entry.appliedMarginTop;
+            if (Math.abs(applied) > 0.25) {
+              maxResidual = Math.max(maxResidual, Math.abs(delta));
+              cumShift += applied;
+              lastModifiedIdx = Math.max(lastModifiedIdx, a.index);
+              breakUpdates.push({
+                entry,
+                nextApplied,
+                nextExtraPush: entry.extraPush + applied,
+              });
+            }
+          }
+        } else {
+          const delta =
+            targetTop + a.expectedHeight - (m.top + cumShift + m.height);
+          if (
+            Math.abs(delta) > 0.5 &&
+            Math.abs(delta) <= metrics.pageStride * 2
+          ) {
+            maxResidual = Math.max(maxResidual, Math.abs(delta));
+            cumShift += delta;
+            lastModifiedIdx = Math.max(lastModifiedIdx, a.index);
+            splitUpdates.push({ delta, key: a.key });
+          }
+        }
+      }
+      if (breakUpdates.length === 0 && splitUpdates.length === 0) break;
+      if (breakUpdates.length > 0) {
+        gapSheet.updateBreakMargins(
+          pagedId,
+          breakUpdates.map((u) => ({
+            key: u.entry.key,
+            marginTopPx: u.nextApplied,
+          }))
+        );
+        for (const u of breakUpdates) {
+          state.breaksByKey.set(u.entry.key, {
+            ...u.entry,
+            appliedMarginTop: u.nextApplied,
+            extraPush: u.nextExtraPush,
           });
         }
       }
-
-      if (updates.length === 0) break;
-      gapSheet.updateBreakMargins(
-        pagedId,
-        updates.map((u) => ({
-          key: u.entry.key,
-          marginTopPx: u.nextApplied,
-        }))
-      );
-      for (const u of updates) {
-        state.breaksByKey.set(u.entry.key, {
-          ...u.entry,
-          appliedMarginTop: u.nextApplied,
-          extraPush: u.nextExtraPush,
-        });
+      for (const su of splitUpdates) {
+        fragmentPort.adjustExclusionResume(su.key, su.delta);
       }
       if (maxResidual <= 0.5) break;
     }
 
-    for (const entry of targetBreaks) {
-      verifiedKeys.add(entry.key);
-    }
-  };
-
-  const scheduleOrRun = (
-    state: PageSliceState,
-    resolveEl: (key: string, index: number) => HTMLElement | undefined,
-    deferForTableBreaks: boolean
-  ) => {
-    syncTrackedState(state, resolveEl);
-    if (
-      deferForTableBreaks ||
-      state.breaksByKey.size > RESIDUAL_WINDOW_BREAK_THRESHOLD
-    ) {
-      if (typeof requestAnimationFrame === 'function') {
-        cancel();
-        residualRafId = requestAnimationFrame(() => {
-          residualRafId = null;
-          runNow(state, resolveEl);
-        });
-      } else if (!deferForTableBreaks) {
-        runNow(state, resolveEl);
+    if (lastModifiedIdx >= 0 && verified.size > 0) {
+      for (const a of ordered) {
+        if (a.index > lastModifiedIdx) verified.delete(a.id);
       }
-      return;
     }
-    runNow(state, resolveEl);
+    for (const a of targets) verified.add(a.id);
   };
 
-  const refreshForScroll = (state: PageSliceState | null) => {
-    if (
-      !state ||
-      trackedState !== state ||
-      !cachedResolveEl ||
-      cachedOrderedBreaks.length <= RESIDUAL_WINDOW_BREAK_THRESHOLD ||
-      verifiedKeys.size >= cachedOrderedBreaks.length ||
-      residualRafId !== null
-    ) {
-      return;
-    }
-    const pending = selectUnverifiedWindowBreaks(
-      cachedOrderedBreaks,
-      state,
-      scrollWindowRef.current,
-      metrics,
-      verifiedKeys
-    );
-    if (pending.length === 0) return;
-    const resolveEl = cachedResolveEl;
+  const queueRun = (
+    state: PageSliceState,
+    resolveEl: (key: string, index: number) => HTMLElement | undefined
+  ) => {
     if (typeof requestAnimationFrame === 'function') {
-      residualRafId = requestAnimationFrame(() => {
-        residualRafId = null;
+      cancel();
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
         runNow(state, resolveEl);
       });
-    } else {
-      runNow(state, resolveEl);
-    }
+    } else runNow(state, resolveEl);
   };
 
-  return { cancel, refreshForScroll, scheduleOrRun };
-}
-
-function createChildBlockResizeObserver(
-  editable: HTMLElement,
-  sliceStateRef: RefObject<PageSliceState | null>,
-  hasTableRef: RefObject<boolean>,
-  indexByKeyRef: RefObject<Map<string, number>>,
-  isDisposed: () => boolean,
-  schedulePass: (
-    mode: 'full' | 'incremental',
-    dirtyIndices?: readonly number[]
-  ) => void
-) {
-  if (typeof ResizeObserver === 'undefined') return null;
-  return createSharedPaginationResizeHandle((entries) => {
-    if (isDisposed()) return;
-    const prevState = sliceStateRef.current;
-    if (!prevState) {
-      schedulePass('full');
-      return;
-    }
-    const currentZoom = resolveZoom(editable);
-    const changedIndices: number[] = [];
-    let needsFullPass = hasTableRef.current;
-
-    for (const entry of entries) {
-      const { target } = entry;
-      if (!(target instanceof HTMLElement) || !target.isConnected) {
-        continue;
+  return {
+    cancel,
+    refreshForScroll: (state: PageSliceState | null) => {
+      if (
+        !state ||
+        trackedState !== state ||
+        !cachedResolve ||
+        ordered.length <= RESIDUAL_WINDOW_BREAK_THRESHOLD ||
+        verified.size >= ordered.length ||
+        rafId !== null
+      ) {
+        return;
       }
-      const key = getDirectBlockKey(target, -1);
-      const idx = indexByKeyRef.current.get(key);
-      if (idx === undefined || idx < 0 || idx >= prevState.heights.length) {
-        continue;
+      if (
+        selectUnverifiedAnchors(
+          ordered,
+          state,
+          scrollWindowRef.current,
+          metrics,
+          verified
+        ).length > 0
+      ) {
+        queueRun(state, cachedResolve);
       }
-      const nextH =
-        entry.borderBoxSize?.[0]?.blockSize ??
-        target.getBoundingClientRect().height / currentZoom;
-      if (Math.abs(nextH - (prevState.heights[idx] ?? 0)) > 0.5) {
-        changedIndices.push(idx);
-        if (
-          !needsFullPass &&
-          (findOwnedTable(target) !== null ||
-            target.hasAttribute('data-widget-key'))
-        ) {
-          needsFullPass = true;
+    },
+    scheduleOrRun: (
+      state: PageSliceState,
+      resolveEl: (key: string, index: number) => HTMLElement | undefined,
+      deferForTable: boolean
+    ) => {
+      syncState(state, resolveEl);
+      if (deferForTable || ordered.length > RESIDUAL_WINDOW_BREAK_THRESHOLD) {
+        if (typeof requestAnimationFrame === 'function' || !deferForTable) {
+          queueRun(state, resolveEl);
         }
-      }
-    }
-
-    if (changedIndices.length === 0) return;
-    schedulePass(needsFullPass ? 'full' : 'incremental', changedIndices);
-  });
+      } else runNow(state, resolveEl);
+    },
+  };
 }
 
 export function attachPaginationController(
@@ -526,16 +495,12 @@ export function attachPaginationController(
     metrics,
     pagedId,
     pageGap,
-    pendingScrollToRef,
     publish,
     renderFootnotesRef,
-    rowBreakStore,
     scrollWindowRef,
     setScrollWindow,
     settings,
     sliceStateRef,
-    syncPagedPlanSnapshot,
-    virtualConvergenceRef,
     virtualizedChildRef,
     virtualizedScrollElement,
     virtualizedSyncRef,
@@ -547,61 +512,39 @@ export function attachPaginationController(
   const styleRoot = supportsAdoptedStyleSheets(rootNode) ? rootNode : null;
   const releaseBaseSheet = styleRoot ? acquireBaseSheet(styleRoot) : null;
   const gapSheet = createInstanceGapSheet(styleRoot, doc);
-  const rowGapManager = createTableRowGapManager(editable, rowBreakStore);
+  const rowGapManager = createTableRowGapManager(editable);
   const headerMirrorManager = createTableHeaderMirrorManager(editor, editable);
   const scroller =
     virtualizedScrollElement ?? findPaginationScrollContainer(editable);
+  const probedLinesRef: RefObject<Map<string, CachedProbedBlock>> = {
+    current: new Map(),
+  };
   let disposed = false;
   let docVersion = 0;
+  let composingBlockKey: string | null = null;
+
+  const resolveKeyAt = (index: number) => {
+    if (!editor) return undefined;
+    const r = editor.state.root ?? 'main';
+    return nodeKey(editor, [index], r === 'main' ? undefined : r) ?? undefined;
+  };
+
   const fragmentPort = createFragmentPort({
     getBlock: (index) => {
       if (!editor) return null;
-      const activeRoot = editor.state.root ?? 'main';
-      return (
-        blockAt(
-          editor,
-          index,
-          activeRoot === 'main' ? undefined : activeRoot
-        ) ?? null
-      );
+      const r = editor.state.root ?? 'main';
+      return blockAt(editor, index, r === 'main' ? undefined : r) ?? null;
     },
     getBlockElement: (key) =>
       editable.querySelector<HTMLElement>(
         `[data-editor-node-key="${String(key)}"]`
       ),
     getDocVersion: () => docVersion,
-    resolveBlockKeyByIndex: (index) => {
-      if (!editor) return undefined;
-      const activeRoot = editor.state.root ?? 'main';
-      const raw = nodeKey(
-        editor,
-        [index],
-        activeRoot === 'main' ? undefined : activeRoot
-      );
-      return raw !== null && raw !== undefined ? raw : undefined;
-    },
+    isBlockComposing: (key) =>
+      composingBlockKey !== null && String(key) === composingBlockKey,
+    resolveBlockKeyByIndex: resolveKeyAt,
     root: editor?.state.root ?? 'main',
   });
-  const settlement = createIdleSettlementController({
-    batchBudgetMs: 4,
-    getSnapshot: () => getHostLayoutSnapshot(editable),
-    hasUnmeasuredBlocks: () =>
-      getToroidalPlacerHost(editable)?.hasUnmeasuredBlocks() ?? false,
-    measureNextBatch: (maxBudgetMs) => {
-      const host = getToroidalPlacerHost(editable);
-      if (!host) return false;
-      const more = host.measureNextBatch(maxBudgetMs);
-      if (!disposed) schedulePass('full');
-      return more;
-    },
-    onSettledChange: () => {
-      if (!disposed) schedulePass('full');
-    },
-  });
-  const unregisterSettlement = registerPaginationSettlementHandle(
-    editable,
-    settlement
-  );
 
   const applyRootMetrics = (totalHeight: number) => {
     gapSheet.setRootMetrics(pagedId, metrics, totalHeight);
@@ -612,7 +555,6 @@ export function attachPaginationController(
       editable.setAttribute('data-editor-paged-id', pagedId);
     }
   };
-
   applyRootMetrics(
     sliceStateRef.current
       ? totalPagesHeight(sliceStateRef.current.pages, metrics)
@@ -623,35 +565,12 @@ export function attachPaginationController(
   let pendingMode: 'full' | 'incremental' | null = null;
   const pendingDirty = new Set<number>();
 
-  const commitScrollWindow = (next: ScrollWindowMetrics) => {
-    scrollWindowRef.current = next;
-    setScrollWindow((prev) =>
-      Math.abs(prev.scrollTop - next.scrollTop) < 1 &&
-      Math.abs(prev.viewportHeight - next.viewportHeight) < 1
-        ? prev
-        : next
-    );
-  };
-
-  const syncBreakSignatures = (
-    breaksByKey: ReadonlyMap<string, PageBreakEntry>,
-    resolveEl: (key: string, index: number) => HTMLElement | undefined,
-    resolvePrevEl: (index: number) => HTMLElement | undefined
-  ) => {
-    const sigMap = breakMarginSigRef.current;
-    sigMap.clear();
-    for (const [key, entry] of breaksByKey) {
-      const el = resolveEl(key, entry.index);
-      if (!el) continue;
-      sigMap.set(key, readBreakMarginSignature(el, resolvePrevEl(entry.index)));
-    }
-  };
-
   const residualCorrector = createResidualCorrector(
     editable,
     win,
     metrics,
     gapSheet,
+    fragmentPort,
     pagedId,
     scrollWindowRef,
     () => disposed
@@ -676,7 +595,6 @@ export function attachPaginationController(
         }
       }
     }
-
     if (pendingRafId !== null) return;
     const flush = () => {
       pendingRafId = null;
@@ -692,19 +610,50 @@ export function attachPaginationController(
     };
     if (typeof requestAnimationFrame === 'function') {
       pendingRafId = requestAnimationFrame(flush);
-    } else {
-      flush();
-    }
+    } else flush();
   };
 
-  const childResizeObserver = createChildBlockResizeObserver(
-    editable,
-    sliceStateRef,
-    hasTableRef,
-    indexByKeyRef,
-    () => disposed,
-    schedulePass
-  );
+  const childResizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? createSharedPaginationResizeHandle((entries) => {
+          if (disposed) return;
+          const prev = sliceStateRef.current;
+          if (!prev) {
+            schedulePass('full');
+            return;
+          }
+          const zoom = resolveZoom(editable);
+          const changed: number[] = [];
+          let full = hasTableRef.current;
+          for (const e of entries) {
+            if (!(e.target instanceof HTMLElement) || !e.target.isConnected) {
+              continue;
+            }
+            const idx = indexByKeyRef.current.get(
+              getDirectBlockKey(e.target, -1)
+            );
+            if (idx === undefined || idx < 0 || idx >= prev.heights.length) {
+              continue;
+            }
+            const nextH =
+              e.borderBoxSize?.[0]?.blockSize ??
+              e.target.getBoundingClientRect().height / zoom;
+            if (Math.abs(nextH - (prev.heights[idx] ?? 0)) > 0.5) {
+              changed.push(idx);
+              if (
+                !full &&
+                (findOwnedTable(e.target) !== null ||
+                  e.target.hasAttribute('data-widget-key'))
+              ) {
+                full = true;
+              }
+            }
+          }
+          if (changed.length > 0) {
+            schedulePass(full ? 'full' : 'incremental', changed);
+          }
+        })
+      : null;
 
   const blockWindowTracker = createObservedBlockWindowTracker(
     editable,
@@ -712,18 +661,40 @@ export function attachPaginationController(
     childResizeObserver
   );
 
+  const settlement = createIdleSettlementController({
+    batchBudgetMs: 4,
+    flushLayoutSync: () => {
+      if (!disposed) runLayoutPass('full');
+    },
+    getSnapshot: () => getHostLayoutSnapshot(editable),
+    hasUnmeasuredBlocks: () =>
+      getToroidalPlacerHost(editable)?.hasUnmeasuredBlocks() ?? false,
+    measureNextBatch: (budget) => {
+      const host = getToroidalPlacerHost(editable);
+      if (!host) return false;
+      const more = host.measureNextBatch(budget);
+      if (!disposed) schedulePass('full');
+      return more;
+    },
+    onSettledChange: () => {
+      if (!disposed) schedulePass('full');
+    },
+  });
+  const unregisterSettlement = registerPaginationSettlementHandle(
+    editable,
+    settlement
+  );
+
   const passCtx: LayoutPassContext = {
     applyRootMetrics,
     blockMarginsRef,
     breakMarginSigRef,
     budgetRef,
-    commitScrollWindow,
     editable,
     editor,
     flowSnapshotRef,
     fragmentPort,
     gapSheet,
-    getDocVersion: () => docVersion,
     hasChromeChildrenRef,
     hasTableRef,
     headerMirrorManager,
@@ -732,20 +703,28 @@ export function attachPaginationController(
     metrics,
     pagedId,
     pageGap,
-    pendingScrollToRef,
+    probedLinesRef,
     publish,
     renderFootnotesRef,
-    rowBreakStore,
     rowGapManager,
     scheduleOrRunResidualCorrection: residualCorrector.scheduleOrRun,
     scheduleSettlement: settlement.schedule,
-    scroller,
     settings,
     sliceStateRef,
-    syncBreakSignatures,
+    syncBreakSignatures: (breaksByKey, resolveEl, resolvePrevEl) => {
+      const sigMap = breakMarginSigRef.current;
+      sigMap.clear();
+      for (const [k, entry] of breaksByKey) {
+        const el = resolveEl(k, entry.index);
+        if (el) {
+          sigMap.set(
+            k,
+            readBreakMarginSignature(el, resolvePrevEl(entry.index))
+          );
+        }
+      }
+    },
     syncObservedBlocks: blockWindowTracker.syncObservedBlocks,
-    syncPagedPlanSnapshot,
-    virtualConvergenceRef,
     win,
   };
 
@@ -755,176 +734,176 @@ export function attachPaginationController(
   ) => {
     if (disposed || win?.matchMedia?.('print')?.matches) return;
     residualCorrector.cancel();
-
     const editableRect = editable.getBoundingClientRect();
     const zoom = resolveZoomFromRect(editable, editableRect);
     const prev = sliceStateRef.current;
     const activeFlow = resolveFlowSource(flowPropRef.current, editor);
     flowSnapshotRef.current = activeFlow;
-    const flowActive = hasInlineFlowInsertions(activeFlow);
-    const activeVirtualizedChild = virtualizedChildRef.current;
+    const vChild = virtualizedChildRef.current;
 
-    if (activeVirtualizedChild && !activeVirtualizedChild.printing && editor) {
-      runVirtualizedLayoutPass(
-        passCtx,
-        activeVirtualizedChild,
-        editor,
+    if (
+      mode === 'incremental' &&
+      prev &&
+      !hasInlineFlowInsertions(activeFlow) &&
+      !(vChild && !vChild.printing) &&
+      (tryWarmSingleBlockFastPath(
+        editable,
         editableRect,
-        zoom,
+        metrics,
+        breakMarginSigRef.current,
+        fragmentPort,
+        hasChromeChildrenRef.current,
+        dirtyIndices,
         prev,
-        activeFlow,
-        resolveDirectBlockGap
-      );
-      return;
-    }
-
-    // Fast path 1: Warm single-block edit (at most ~3 getBoundingClientRect calls, 0 style calls, 0 mutations).
-    if (mode === 'incremental' && prev && !flowActive) {
-      if (
-        tryWarmSingleBlockFastPath(
-          editable,
-          editableRect,
-          metrics,
-          breakMarginSigRef.current,
-          hasChromeChildrenRef.current,
-          dirtyIndices,
-          prev,
-          zoom
-        )
-      ) {
-        return;
-      }
-
-      // Fast path 2: Sparse incremental pass when block count unchanged and no tables/chrome children.
-      if (
+        zoom
+      ) ||
         trySparseIncrementalLayoutPass(
           passCtx,
           editableRect,
           zoom,
           prev,
           dirtyIndices
-        )
-      ) {
-        return;
-      }
+        ))
+    ) {
+      return;
     }
-
-    // Full mounted layout pass
-    runFullMountedLayoutPass(passCtx, editableRect, zoom, prev, activeFlow);
+    runUnifiedLayoutPass(passCtx, vChild, editableRect, zoom, prev, activeFlow);
   };
 
   const updateScrollWindow = () => {
     if (disposed) return;
-    commitScrollWindow(readPaginationScrollMetrics(editable, scroller));
+    const next = readPaginationScrollMetrics(editable, scroller);
+    scrollWindowRef.current = next;
+    setScrollWindow((p) =>
+      Math.abs(p.scrollTop - next.scrollTop) < 1 &&
+      Math.abs(p.viewportHeight - next.viewportHeight) < 1
+        ? p
+        : next
+    );
     blockWindowTracker.refreshForScroll(sliceStateRef.current);
     residualCorrector.refreshForScroll(sliceStateRef.current);
   };
 
   const resizeTarget = scroller ?? editable;
-  let lastResizeWidth: number | null = resizeTarget.clientWidth;
+  let lastResizeW: number | null = resizeTarget.clientWidth;
   const resizeObserver =
     typeof ResizeObserver !== 'undefined'
       ? createSharedPaginationResizeHandle(() => {
           if (disposed) return;
-          const nextWidth = resizeTarget.clientWidth;
-          const widthChanged =
-            lastResizeWidth !== null && nextWidth !== lastResizeWidth;
-          lastResizeWidth = nextWidth;
-          if (!widthChanged) return;
+          const nextW = resizeTarget.clientWidth;
+          if (lastResizeW === null || nextW === lastResizeW) {
+            lastResizeW = nextW;
+            return;
+          }
+          lastResizeW = nextW;
+          probedLinesRef.current.clear();
+          measuredHeightsRef.current.clear();
+          blockMarginsRef.current.clear();
           updateScrollWindow();
           schedulePass('full');
         })
       : null;
-
   resizeObserver?.track(resizeTarget);
 
   const onWindowResize = () => {
     updateScrollWindow();
     schedulePass('full');
   };
-
-  const cancelPendingScrollTo = () => {
-    if (pendingScrollToRef.current !== null) {
-      pendingScrollToRef.current = null;
-    }
-  };
-
   updateScrollWindow();
   const scrollTarget: EventTarget | null = scroller ?? win;
   scrollTarget?.addEventListener('scroll', updateScrollWindow, {
     passive: true,
   });
-  scrollTarget?.addEventListener('wheel', cancelPendingScrollTo, {
-    passive: true,
-  });
-  scrollTarget?.addEventListener('touchstart', cancelPendingScrollTo, {
-    passive: true,
-  });
   win?.addEventListener('resize', onWindowResize, { passive: true });
 
-  // Defer the initial pass on large docs so first paint and mount stay responsive.
   virtualizedSyncRef.current = () => {
     if (!disposed) runLayoutPass('full');
   };
-  if (editable.children.length > 200) {
-    schedulePass('full');
-  } else {
-    runLayoutPass('full');
-  }
+  if (editable.children.length > 200) schedulePass('full');
+  else runLayoutPass('full');
 
   const viewRoot = editor?.state.root ?? 'main';
   let lastCommitBlockCount = editor
     ? blockCount(editor, viewRoot)
     : editable.children.length;
 
-  const onEditableKeyDown = (event: KeyboardEvent) => {
+  const runSyncPrePaint = (
+    mode: 'full' | 'incremental',
+    dirty: readonly number[] = []
+  ) => {
+    if (pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pendingRafId);
+      pendingRafId = null;
+      pendingMode = null;
+      pendingDirty.clear();
+    }
+    runLayoutPass(mode, dirty);
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
     settlement.notifyUserInput();
     if (
+      e.defaultPrevented ||
       !editor ||
-      (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey
+      (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey
     ) {
       return;
     }
     const sel = editor.state.selection;
     if (!sel || sel.kind !== 'text') return;
-    const domSel = win?.getSelection();
-    const range = readDOMSelectionRange(domSel ?? null, 0);
+    const range = readDOMSelectionRange(win?.getSelection() ?? null, 0);
     if (!range) return;
-    const caretRect = range.getBoundingClientRect();
     const crossed = fragmentPort.crossVertical({
       editable,
-      forward: event.key === 'ArrowDown',
-      goalX: caretRect.left,
+      forward: e.key === 'ArrowDown',
+      goalX: range.getBoundingClientRect().left,
       point: sel.focus,
       root: editor.state.root ?? 'main',
     });
     if (crossed) {
-      // native-override: step ArrowUp/ArrowDown across an intra-block page gap spacer directly to the opposing page line at goalX
-      event.preventDefault();
-      editor.tx((tx) => {
-        selectionSet(tx, { anchor: crossed, focus: crossed, kind: 'text' });
-      });
+      // native-override: arrow vertical crossing over CSS exclusion gap routes caret cleanly to adjacent page line
+      e.preventDefault();
+      editor.tx((tx) =>
+        selectionSet(tx, {
+          anchor: e.shiftKey ? sel.anchor : crossed,
+          focus: crossed,
+          kind: 'text',
+        })
+      );
     }
   };
 
-  const onUserInput = () => {
+  const onCompStart = () => {
     settlement.notifyUserInput();
+    const sel = editor?.state.selection;
+    const idx = sel?.kind === 'text' ? sel.focus.path[0] : undefined;
+    const k = typeof idx === 'number' ? resolveKeyAt(idx) : undefined;
+    composingBlockKey = k !== undefined ? String(k) : null;
   };
-
+  const onCompEnd = () => {
+    composingBlockKey = null;
+    if (disposed || !editable.isConnected) return;
+    const sel = editor?.state.selection;
+    const idx = sel?.kind === 'text' ? sel.focus.path[0] : undefined;
+    runSyncPrePaint(
+      typeof idx === 'number' ? 'incremental' : 'full',
+      typeof idx === 'number' ? [idx] : []
+    );
+  };
+  const onUserInput = () => settlement.notifyUserInput();
   const onBeforePrint = () => {
     const host = getToroidalPlacerHost(editable);
-    if (host?.hasUnmeasuredBlocks()) {
-      host.measureNextBatch(500);
-    }
+    if (host?.hasUnmeasuredBlocks()) host.measureNextBatch(500);
     if (!disposed) runLayoutPass('full');
   };
 
-  editable.addEventListener('keydown', onEditableKeyDown);
+  editable.addEventListener('keydown', onKeyDown);
   editable.addEventListener('beforeinput', onUserInput, { passive: true });
+  editable.addEventListener('compositionstart', onCompStart);
+  editable.addEventListener('compositionend', onCompEnd);
   win?.addEventListener('beforeprint', onBeforePrint);
 
   const unsubscribeCommit = editor?.subscribe((commit) => {
@@ -933,17 +912,32 @@ export function attachPaginationController(
     fragmentPort.mapCommit(commit);
     settlement.notifyUserInput();
     const activeRoot = editor.state.root ?? 'main';
-    const nextBlockCount = blockCount(editor, activeRoot);
-    const lengthChanged = nextBlockCount !== lastCommitBlockCount;
-    lastCommitBlockCount = nextBlockCount;
+    const nextCount = blockCount(editor, activeRoot);
+    const lengthChanged = nextCount !== lastCommitBlockCount;
+    lastCommitBlockCount = nextCount;
 
-    if (lengthChanged) {
-      schedulePass('full');
-      return;
-    }
-
-    const dirty = extractDirtyTopLevelIndicesFromCommit(commit, activeRoot);
-    if (!dirty || dirty.length === 0) {
+    const useSync = editable.isConnected && !virtualizedChildRef.current;
+    const dirty = lengthChanged
+      ? null
+      : extractDirtyTopLevelIndicesFromCommit(commit, activeRoot);
+    const touchesAsyncWidget =
+      hasTableRef.current ||
+      lengthChanged ||
+      !dirty ||
+      dirty.length === 0 ||
+      dirty.some((idx) => {
+        const ch = editable.children[idx];
+        return (
+          ch instanceof HTMLElement &&
+          (ch.hasAttribute('data-widget-key') || findOwnedTable(ch) !== null)
+        );
+      });
+    if (useSync) {
+      if (lengthChanged || !dirty || dirty.length === 0) {
+        runSyncPrePaint('full');
+      } else runSyncPrePaint('incremental', dirty);
+      if (touchesAsyncWidget) schedulePass('full');
+    } else if (lengthChanged || !dirty || dirty.length === 0) {
       schedulePass('full');
     } else {
       schedulePass('incremental', dirty);
@@ -956,23 +950,27 @@ export function attachPaginationController(
     disposed = true;
     if (pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(pendingRafId);
-      pendingRafId = null;
     }
     residualCorrector.cancel();
     unregisterSettlement();
     settlement.dispose();
     fragmentPort.destroy();
-    getToroidalPlacerHost(editable)?.setPlacer(null);
-    editable.removeEventListener('keydown', onEditableKeyDown);
+    const host = getToroidalPlacerHost(editable);
+    host?.setBreakHeightResolver?.(null);
+    host?.setPlacer(null);
+    probedLinesRef.current.clear();
+    measuredHeightsRef.current.clear();
+    blockMarginsRef.current.clear();
+    editable.removeEventListener('keydown', onKeyDown);
     editable.removeEventListener('beforeinput', onUserInput);
+    editable.removeEventListener('compositionstart', onCompStart);
+    editable.removeEventListener('compositionend', onCompEnd);
     win?.removeEventListener('beforeprint', onBeforePrint);
     unsubscribeCommit?.();
     resizeObserver?.disconnect();
     childResizeObserver?.disconnect();
     blockWindowTracker.clear();
     scrollTarget?.removeEventListener('scroll', updateScrollWindow);
-    scrollTarget?.removeEventListener('wheel', cancelPendingScrollTo);
-    scrollTarget?.removeEventListener('touchstart', cancelPendingScrollTo);
     win?.removeEventListener('resize', onWindowResize);
     gapSheet.detach();
     rowGapManager.dispose();

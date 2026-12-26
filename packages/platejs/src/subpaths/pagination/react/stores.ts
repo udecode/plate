@@ -21,7 +21,6 @@ import {
 import type {
   ComputedPaginationModel,
   InternalLayoutIntrospector,
-  RowBreakStore,
 } from './types';
 
 export {
@@ -33,10 +32,10 @@ export {
   registerPrimaryEditableRef,
 };
 
-function samePageMargins(
+const sameMargins = (
   a: PageMargins | undefined,
   b: PageMargins | undefined
-): boolean {
+): boolean => {
   if (a === b) return true;
   if (a === undefined || b === undefined) return false;
   const na = normalizePageMargins(a);
@@ -47,50 +46,48 @@ function samePageMargins(
     na.bottom === nb.bottom &&
     na.left === nb.left
   );
-}
+};
 
 export function samePageSettings(
-  left: PageSettings | null | undefined,
-  right: PageSettings | null | undefined
+  l: PageSettings | null | undefined,
+  r: PageSettings | null | undefined
 ): boolean {
-  if (left === right) return true;
-  if (!left || !right) return false;
+  if (l === r) return true;
   if (
-    left.preset !== right.preset ||
-    left.orientation !== right.orientation ||
-    left.differentFirstPage !== right.differentFirstPage ||
-    left.differentOddEven !== right.differentOddEven ||
-    !samePageMargins(left.margins, right.margins) ||
-    left.size?.widthPx !== right.size?.widthPx ||
-    left.size?.heightPx !== right.size?.heightPx ||
-    left.columns?.count !== right.columns?.count ||
-    left.columns?.fill !== right.columns?.fill ||
-    left.columns?.spacePx !== right.columns?.spacePx ||
-    left.columns?.separator !== right.columns?.separator ||
-    left.pageNumbering?.position !== right.pageNumbering?.position ||
-    left.pageNumbering?.showOnFirstPage !==
-      right.pageNumbering?.showOnFirstPage ||
-    left.pageNumbering?.startAt !== right.pageNumbering?.startAt
+    !l ||
+    !r ||
+    l.preset !== r.preset ||
+    l.orientation !== r.orientation ||
+    l.differentFirstPage !== r.differentFirstPage ||
+    l.differentOddEven !== r.differentOddEven ||
+    !sameMargins(l.margins, r.margins) ||
+    l.size?.widthPx !== r.size?.widthPx ||
+    l.size?.heightPx !== r.size?.heightPx ||
+    l.columns?.count !== r.columns?.count ||
+    l.columns?.fill !== r.columns?.fill ||
+    l.columns?.spacePx !== r.columns?.spacePx ||
+    l.columns?.separator !== r.columns?.separator ||
+    l.pageNumbering?.position !== r.pageNumbering?.position ||
+    l.pageNumbering?.showOnFirstPage !== r.pageNumbering?.showOnFirstPage ||
+    l.pageNumbering?.startAt !== r.pageNumbering?.startAt
   ) {
     return false;
   }
-  const lSec = left.sections;
-  const rSec = right.sections;
-  const lLen = lSec?.length ?? 0;
-  const rLen = rSec?.length ?? 0;
-  if (lLen !== rLen) return false;
-  if (lSec && rSec && lSec !== rSec) {
-    for (let i = 0; i < lLen; i += 1) {
-      const ls = lSec[i];
-      const rs = rSec[i];
+  const ls = l.sections;
+  const rs = r.sections;
+  if ((ls?.length ?? 0) !== (rs?.length ?? 0)) return false;
+  if (ls && rs && ls !== rs) {
+    for (let i = 0; i < ls.length; i += 1) {
+      const a = ls[i];
+      const b = rs[i];
       if (
-        ls.afterBlockIndex !== rs.afterBlockIndex ||
-        ls.breakType !== rs.breakType ||
-        ls.preset !== rs.preset ||
-        ls.orientation !== rs.orientation ||
-        !samePageMargins(ls.margins, rs.margins) ||
-        ls.size?.widthPx !== rs.size?.widthPx ||
-        ls.size?.heightPx !== rs.size?.heightPx
+        a.afterBlockIndex !== b.afterBlockIndex ||
+        a.breakType !== b.breakType ||
+        a.preset !== b.preset ||
+        a.orientation !== b.orientation ||
+        !sameMargins(a.margins, b.margins) ||
+        a.size?.widthPx !== b.size?.widthPx ||
+        a.size?.heightPx !== b.size?.heightPx
       ) {
         return false;
       }
@@ -99,123 +96,102 @@ export function samePageSettings(
   return true;
 }
 
-function sameOptionalRect(
-  left: PageRect | undefined,
-  right: PageRect | undefined
-): boolean {
-  if (left === right) return true;
-  if (!left || !right) return false;
-  return (
-    left.top === right.top &&
-    left.left === right.left &&
-    left.width === right.width &&
-    left.height === right.height
+const sameRect = (a: PageRect | undefined, b: PageRect | undefined) =>
+  a === b ||
+  Boolean(
+    a &&
+    b &&
+    a.top === b.top &&
+    a.left === b.left &&
+    a.width === b.width &&
+    a.height === b.height
   );
-}
 
-function samePlacedFootnotes(
-  left: readonly PagePlacedFootnote[] | undefined,
-  right: readonly PagePlacedFootnote[] | undefined
-): boolean {
-  const lLen = left?.length ?? 0;
-  const rLen = right?.length ?? 0;
-  if (lLen !== rLen) return false;
-  if (lLen === 0 || left === right) return true;
-  for (let i = 0; i < lLen; i += 1) {
-    const lf = left?.[i];
-    const rf = right?.[i];
-    if (
-      !lf ||
-      !rf ||
-      lf.id !== rf.id ||
-      lf.originBlockKey !== rf.originBlockKey ||
-      lf.height !== rf.height
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
+const sameNotes = (
+  a: readonly PagePlacedFootnote[] | undefined,
+  b: readonly PagePlacedFootnote[] | undefined
+) =>
+  (a?.length ?? 0) === (b?.length ?? 0) &&
+  (a === b ||
+    !a ||
+    a.every(
+      (n, i) =>
+        n.id === b?.[i]?.id &&
+        n.originBlockKey === b?.[i]?.originBlockKey &&
+        n.height === b?.[i]?.height
+    ));
 
 export function samePageLayoutSnapshot(
-  left: PageLayoutSnapshot | null,
-  right: PageLayoutSnapshot | null
+  l: PageLayoutSnapshot | null,
+  r: PageLayoutSnapshot | null
 ): boolean {
-  if (left === right) return true;
-  if (!left || !right) return false;
+  if (l === r) return true;
   if (
-    left.pageCount !== right.pageCount ||
-    left.pageGap !== right.pageGap ||
-    left.settled !== right.settled ||
-    left.converged !== right.converged ||
-    left.iterations !== right.iterations ||
-    left.pages.length !== right.pages.length ||
-    !samePageSettings(left.settings, right.settings)
+    !l ||
+    !r ||
+    l.pageCount !== r.pageCount ||
+    l.pageGap !== r.pageGap ||
+    l.settled !== r.settled ||
+    l.converged !== r.converged ||
+    l.iterations !== r.iterations ||
+    l.pages.length !== r.pages.length ||
+    !samePageSettings(l.settings, r.settings)
   ) {
     return false;
   }
-  for (let i = 0; i < left.pages.length; i += 1) {
-    const lp = left.pages[i];
-    const rp = right.pages[i];
-    if (
-      lp.index !== rp.index ||
-      lp.top !== rp.top ||
-      lp.width !== rp.width ||
-      lp.height !== rp.height ||
-      lp.sectionIndex !== rp.sectionIndex ||
-      lp.sectionPageIndex !== rp.sectionPageIndex ||
-      lp.contentRect.top !== rp.contentRect.top ||
-      lp.contentRect.left !== rp.contentRect.left ||
-      lp.contentRect.width !== rp.contentRect.width ||
-      lp.contentRect.height !== rp.contentRect.height ||
-      !sameOptionalRect(lp.bodyRect, rp.bodyRect) ||
-      !sameOptionalRect(lp.footnoteRect, rp.footnoteRect) ||
-      !samePlacedFootnotes(lp.footnotes, rp.footnotes)
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return l.pages.every((lp, i) => {
+    const rp = r.pages[i];
+    return (
+      lp.index === rp.index &&
+      lp.top === rp.top &&
+      lp.width === rp.width &&
+      lp.height === rp.height &&
+      lp.sectionIndex === rp.sectionIndex &&
+      lp.sectionPageIndex === rp.sectionPageIndex &&
+      sameRect(lp.contentRect, rp.contentRect) &&
+      sameRect(lp.bodyRect, rp.bodyRect) &&
+      sameRect(lp.footnoteRect, rp.footnoteRect) &&
+      sameNotes(lp.footnotes, rp.footnotes)
+    );
+  });
 }
 
 export function sameLayoutIntrospector(
-  left: InternalLayoutIntrospector | null,
-  right: InternalLayoutIntrospector | null
+  l: InternalLayoutIntrospector | null,
+  r: InternalLayoutIntrospector | null
 ): boolean {
-  if (left === right) return true;
-  if (!left || !right) return false;
+  if (l === r) return true;
   if (
-    left.pageCount !== right.pageCount ||
-    left.converged !== right.converged ||
-    left.iterations !== right.iterations ||
-    left._blockToPage.size !== right._blockToPage.size ||
-    left._markersByPageAndKind.size !== right._markersByPageAndKind.size
+    !l ||
+    !r ||
+    l.pageCount !== r.pageCount ||
+    l.converged !== r.converged ||
+    l.iterations !== r.iterations ||
+    l._blockToPage.size !== r._blockToPage.size ||
+    l._markersByPageAndKind.size !== r._markersByPageAndKind.size
   ) {
     return false;
   }
-  for (const [key, loc] of left._blockToPage) {
-    if (!samePaginationBlockLocation(loc, right._blockToPage.get(key))) {
-      return false;
-    }
+  for (const [k, loc] of l._blockToPage) {
+    if (!samePaginationBlockLocation(loc, r._blockToPage.get(k))) return false;
   }
-  for (const [key, list] of left._markersByPageAndKind) {
-    const other = right._markersByPageAndKind.get(key);
-    if (!other || other.length !== list.length) return false;
-    for (let i = 0; i < list.length; i += 1) {
-      if (list[i] !== other[i]) return false;
+  for (const [k, list] of l._markersByPageAndKind) {
+    const other = r._markersByPageAndKind.get(k);
+    if (
+      !other ||
+      other.length !== list.length ||
+      list.some((v, i) => v !== other[i])
+    ) {
+      return false;
     }
   }
   return true;
 }
 
-export function getHostLayoutSnapshot(
+export const getHostLayoutSnapshot = (
   host: HTMLElement
-): PageLayoutSnapshot | null {
-  return (
-    (HOST_LAYOUT_STORES.get(host)?.snapshot as PageLayoutSnapshot | null) ??
-    null
-  );
-}
+): PageLayoutSnapshot | null =>
+  (HOST_LAYOUT_STORES.get(host)?.snapshot as PageLayoutSnapshot | null) ?? null;
 
 export function publishHostLayoutState(
   host: HTMLElement,
@@ -223,89 +199,22 @@ export function publishHostLayoutState(
   nextIntrospector: InternalLayoutIntrospector | null
 ): void {
   const store = getHostLayoutStore(host);
-  const prevSnapshot = (store.snapshot as PageLayoutSnapshot | null) ?? null;
-  const prevIntrospector =
-    (store.introspector as InternalLayoutIntrospector | null) ?? null;
-
-  const snapshotChanged = !samePageLayoutSnapshot(prevSnapshot, nextSnapshot);
-  const introspectorChanged = !sameLayoutIntrospector(
-    prevIntrospector,
-    nextIntrospector
-  );
-
   publishHostLayoutUpdate(
     host,
     nextSnapshot,
     nextIntrospector,
-    snapshotChanged,
-    introspectorChanged
+    !samePageLayoutSnapshot(
+      (store.snapshot as PageLayoutSnapshot | null) ?? null,
+      nextSnapshot
+    ),
+    !sameLayoutIntrospector(
+      (store.introspector as InternalLayoutIntrospector | null) ?? null,
+      nextIntrospector
+    )
   );
-}
-
-export function createRowBreakStore(): RowBreakStore {
-  const values = new Map<string, number>();
-  const listenersByKey = new Map<string, Set<() => void>>();
-  const keySubscribedListeners = new Set<(key: string) => void>();
-
-  const notify = (key: string) => {
-    listenersByKey.get(key)?.forEach((listener) => listener());
-  };
-
-  return {
-    clearAll: () => {
-      if (values.size === 0) return false;
-      const prevKeys = Array.from(values.keys());
-      values.clear();
-      prevKeys.forEach(notify);
-      return true;
-    },
-    get: (key) => values.get(key) ?? 0,
-    hasSubscribers: (key) => (listenersByKey.get(key)?.size ?? 0) > 0,
-    onKeySubscribed: (listener) => {
-      keySubscribedListeners.add(listener);
-      return () => {
-        keySubscribedListeners.delete(listener);
-      };
-    },
-    setAll: (next) => {
-      const changed = new Set<string>();
-      for (const [key, prevVal] of values) {
-        const nextVal = next.get(key) ?? 0;
-        if (Math.abs(prevVal - nextVal) > 0.5) changed.add(key);
-      }
-      for (const [key, nextVal] of next) {
-        const prevVal = values.get(key) ?? 0;
-        if (Math.abs(prevVal - nextVal) > 0.5) changed.add(key);
-      }
-      if (changed.size === 0) return false;
-      values.clear();
-      for (const [key, val] of next) {
-        if (val > 0.5) values.set(key, val);
-      }
-      changed.forEach(notify);
-      return true;
-    },
-    subscribe: (key, listener) => {
-      let set = listenersByKey.get(key);
-      const isFirst = !set || set.size === 0;
-      if (!set) {
-        set = new Set();
-        listenersByKey.set(key, set);
-      }
-      set.add(listener);
-      if (isFirst) {
-        keySubscribedListeners.forEach((cb) => cb(key));
-      }
-      return () => {
-        set?.delete(listener);
-        if (set && set.size === 0) listenersByKey.delete(key);
-      };
-    },
-  };
 }
 
 export const PaginationContext = createContext<ComputedPaginationModel | null>(
   null
 );
-
 export const PaginationContentNestingContext = createContext(false);

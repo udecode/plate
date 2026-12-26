@@ -12,6 +12,39 @@ import type {
   PaginationRenderPageProps,
 } from './types';
 
+const buildRenderProps = (
+  page: PageLayoutPage,
+  pageCount: number,
+  settings: PageSettings,
+  introspector: InternalLayoutIntrospector | null
+): PaginationRenderPageProps => {
+  const section = settings.sections?.[page.sectionIndex];
+  return {
+    ...(introspector ? { introspector } : {}),
+    page,
+    pageCount,
+    pageIndex: page.index,
+    ...(section !== undefined ? { section } : {}),
+    sectionIndex: page.sectionIndex,
+    sectionPageIndex: page.sectionPageIndex,
+    settings,
+  };
+};
+
+const overlayBaseStyle = (
+  surfaceWidth: number,
+  totalHeight: number,
+  zIndex: number
+): CSSProperties => ({
+  height: totalHeight,
+  left: `max(0px, calc(50% - ${surfaceWidth / 2}px))`,
+  pointerEvents: 'none',
+  position: 'absolute',
+  top: 0,
+  width: surfaceWidth,
+  zIndex,
+});
+
 export function PageSurfacesOverlay({
   enabled,
   introspector,
@@ -32,37 +65,16 @@ export function PageSurfacesOverlay({
   visiblePages: readonly PageLayoutPage[];
 }>): ReactElement | null {
   if (!enabled) return null;
-
   return React.createElement(
     'div',
     {
       'aria-hidden': 'true',
       'data-editor-page-surfaces': 'true',
-      style: {
-        height: totalHeight,
-        left: `max(0px, calc(50% - ${surfaceWidth / 2}px))`,
-        pointerEvents: 'none',
-        position: 'absolute',
-        top: 0,
-        width: surfaceWidth,
-        zIndex: 0,
-      },
+      style: overlayBaseStyle(surfaceWidth, totalHeight, 0),
     },
     visiblePages.map((pageItem) => {
-      const pageLeft = (surfaceWidth - pageItem.width) / 2;
-      const section = settings.sections?.[pageItem.sectionIndex];
-      const renderProps: PaginationRenderPageProps = {
-        ...(introspector ? { introspector } : {}),
-        page: pageItem,
-        pageCount,
-        pageIndex: pageItem.index,
-        ...(section !== undefined ? { section } : {}),
-        sectionIndex: pageItem.sectionIndex,
-        sectionPageIndex: pageItem.sectionPageIndex,
-        settings,
-      };
-      const pageMarginTop = Math.round(pageItem.contentRect.top);
-      const pageMarginBottom = Math.round(
+      const rp = buildRenderProps(pageItem, pageCount, settings, introspector);
+      const mb = Math.round(
         Math.max(
           0,
           pageItem.height -
@@ -70,25 +82,24 @@ export function PageSurfacesOverlay({
             pageItem.contentRect.height
         )
       );
-
       return React.createElement(
         'div',
         {
           'data-editor-page-index': pageItem.index,
-          'data-editor-page-margin-bottom': pageMarginBottom,
-          'data-editor-page-margin-top': pageMarginTop,
+          'data-editor-page-margin-bottom': mb,
+          'data-editor-page-margin-top': Math.round(pageItem.contentRect.top),
           'data-editor-page-surface': 'true',
           key: pageItem.index,
           style: {
             height: pageItem.height,
-            left: pageLeft,
+            left: (surfaceWidth - pageItem.width) / 2,
             position: 'absolute',
             top: pageItem.top,
             width: pageItem.width,
           },
         },
         renderPage
-          ? renderPage(renderProps)
+          ? renderPage(rp)
           : React.createElement('div', {
               style: {
                 backgroundColor:
@@ -134,96 +145,78 @@ export function PageBreaksOverlay({
   visiblePages: readonly PageLayoutPage[];
 }>): ReactElement | null {
   if (!enabled) return null;
-
   return React.createElement(
     'div',
     {
       'data-editor-page-breaks': 'true',
       ref: breaksRef,
-      style: {
-        height: totalHeight,
-        left: `max(0px, calc(50% - ${surfaceWidth / 2}px))`,
-        pointerEvents: 'none',
-        position: 'absolute',
-        top: 0,
-        width: surfaceWidth,
-        zIndex: 1,
-      },
+      style: overlayBaseStyle(surfaceWidth, totalHeight, 3),
     },
-    visiblePages.map((pageItem) => {
-      const pageLeft = (surfaceWidth - pageItem.width) / 2;
-      const headerHeight = pageItem.contentRect.top;
-      const footerHeight = Math.max(
+    visiblePages.map((p) => {
+      const left = (surfaceWidth - p.width) / 2;
+      const headerH = p.contentRect.top;
+      const footerH = Math.max(
         0,
-        pageItem.height - pageItem.contentRect.top - pageItem.contentRect.height
+        p.height - p.contentRect.top - p.contentRect.height
       );
-      const section = settings.sections?.[pageItem.sectionIndex];
-      const renderProps: PaginationRenderPageProps = {
-        ...(introspector ? { introspector } : {}),
-        page: pageItem,
-        pageCount,
-        pageIndex: pageItem.index,
-        ...(section !== undefined ? { section } : {}),
-        sectionIndex: pageItem.sectionIndex,
-        sectionPageIndex: pageItem.sectionPageIndex,
-        settings,
-      };
+      const rp = buildRenderProps(p, pageCount, settings, introspector);
+      const section = settings.sections?.[p.sectionIndex];
 
       return React.createElement(
         React.Fragment,
-        { key: pageItem.index },
+        { key: p.index },
         renderHeader
           ? React.createElement(
               'div',
               {
-                'data-editor-page-header': pageItem.index,
+                'data-editor-page-header': p.index,
                 style: {
-                  height: headerHeight,
-                  left: pageLeft,
+                  height: headerH,
+                  left,
                   overflow: 'hidden',
                   pointerEvents: 'auto',
                   position: 'absolute',
-                  top: pageItem.top,
-                  width: pageItem.width,
+                  top: p.top,
+                  width: p.width,
                 },
               },
-              renderHeader(renderProps)
+              renderHeader(rp)
             )
           : null,
         renderFootnotes &&
           introspector &&
-          pageItem.footnoteRect &&
-          pageItem.footnotes &&
-          pageItem.footnotes.length > 0
+          p.footnoteRect &&
+          p.footnotes &&
+          p.footnotes.length > 0
           ? React.createElement(
               'div',
               {
-                'data-editor-page-footnotes': pageItem.index,
+                'data-editor-page-footnotes': p.index,
                 style: {
-                  '--editor-fn-print-height': `${pageItem.footnoteRect.height}px`,
-                  '--editor-fn-print-top': `${(printPageTops[pageItem.index] ?? 0) + (pageItem.footnoteRect.top - pageItem.contentRect.top)}px`,
-                  height: pageItem.footnoteRect.height,
-                  left: pageLeft + pageItem.footnoteRect.left,
+                  '--editor-fn-print-height': `${p.footnoteRect.height}px`,
+                  '--editor-fn-print-top': `${(printPageTops[p.index] ?? 0) + (p.footnoteRect.top - p.contentRect.top)}px`,
+                  height: p.footnoteRect.height,
+                  left: left + p.footnoteRect.left,
                   overflow:
-                    pageItem.footnotes.reduce((sum, fn) => sum + fn.height, 0) >
-                    pageItem.footnoteRect.height + 1
+                    p.footnotes.reduce((s, fn) => s + fn.height, 0) >
+                    p.footnoteRect.height + 1
                       ? 'auto'
                       : 'hidden',
                   pointerEvents: 'auto',
                   position: 'absolute',
-                  top: pageItem.top + pageItem.footnoteRect.top,
-                  width: pageItem.footnoteRect.width,
+                  top: p.top + p.footnoteRect.top,
+                  width: p.footnoteRect.width,
                 } as CSSProperties,
               },
               renderFootnotes({
-                footnotes: pageItem.footnotes,
+                footnotes: p.footnotes,
                 introspector,
-                page: pageItem,
+                page: p,
                 pageCount,
-                rect: pageItem.footnoteRect,
+                rect: p.footnoteRect,
                 ...(section !== undefined ? { section } : {}),
-                sectionIndex: pageItem.sectionIndex,
-                sectionPageIndex: pageItem.sectionPageIndex,
+                sectionIndex: p.sectionIndex,
+                sectionPageIndex: p.sectionPageIndex,
                 settings,
               })
             )
@@ -232,32 +225,32 @@ export function PageBreaksOverlay({
           ? React.createElement(
               'div',
               {
-                'data-editor-page-footer': pageItem.index,
+                'data-editor-page-footer': p.index,
                 style: {
-                  height: footerHeight,
-                  left: pageLeft,
+                  height: footerH,
+                  left,
                   overflow: 'hidden',
                   pointerEvents: 'auto',
                   position: 'absolute',
-                  top: pageItem.top + pageItem.height - footerHeight,
-                  width: pageItem.width,
+                  top: p.top + p.height - footerH,
+                  width: p.width,
                 },
               },
-              renderFooter(renderProps)
+              renderFooter(rp)
             )
           : null,
-        pageItem.index < pageCount - 1
+        p.index < pageCount - 1
           ? React.createElement('div', {
               'aria-hidden': 'true',
-              'data-editor-page-gutter': pageItem.index,
+              'data-editor-page-gutter': p.index,
               style: {
                 backgroundColor: 'var(--editor-page-gutter, transparent)',
                 height: effectivePageGap,
-                left: pageLeft,
+                left,
                 pointerEvents: 'none',
                 position: 'absolute',
-                top: pageItem.top + pageItem.height,
-                width: pageItem.width,
+                top: p.top + p.height,
+                width: p.width,
               },
             })
           : null
@@ -286,7 +279,6 @@ export function FitContainerShell({
   shellElement: ReactElement;
 }>): ReactElement {
   if (!fitToContainer) return shellElement;
-
   return React.createElement(
     'div',
     {

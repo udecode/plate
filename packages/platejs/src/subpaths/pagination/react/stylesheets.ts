@@ -8,168 +8,83 @@ const BASE_SHEETS = new WeakMap<
   StyleRoot,
   { count: number; sheet: CSSStyleSheet }
 >();
+const SAFE_PAGED_ID_RE = /^[A-Za-z0-9_-]+$/;
+const sanitizePagedId = (id: string) =>
+  SAFE_PAGED_ID_RE.test(id) ? id : id.replace(/[^A-Za-z0-9_-]/g, '');
+const finitePx = (v: number, fb = 0) => (Number.isFinite(v) ? v : fb);
 
 const BASE_PAGINATION_CSS = `@media screen {
-  [data-editor-paged-id] {
-    position: relative !important;
-    box-sizing: border-box !important;
-    max-width: none !important;
-    height: auto !important;
-    margin-inline: auto !important;
-    background-color: transparent !important;
-    overflow-anchor: none !important;
-  }
-  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-gap] {
-    margin-top: var(--editor-page-gap) !important;
-  }
+  [data-editor-paged-id] { position: relative !important; box-sizing: border-box !important; max-width: none !important; height: auto !important; margin-inline: auto !important; background-color: transparent !important; overflow-anchor: none !important; }
+  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]):not([data-editor-paged-placer="true"]) > [data-editor-page-gap] { margin-top: var(--editor-page-gap) !important; }
+  :not([data-editor-pagination-measuring="true"]) > [data-editor-child-gap="true"],
+  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) [data-editor-child-gap="true"] { margin-top: var(--editor-child-gap) !important; }
+  [data-editor-page-cut="p"] { display: flow-root !important; }
+  [data-editor-page-cut="li"] { display: list-item !important; }
+  [data-editor-page-cut="code"] { display: block !important; width: max-content !important; min-width: 100% !important; white-space: pre-wrap !important; }
+  [data-editor-page-cut]::before { content: "" !important; float: left !important; width: 100% !important; height: var(--editor-cut-h, 0px) !important; shape-outside: var(--editor-cut-poly, none) !important; pointer-events: none !important; }
+  [data-editor-page-cut-measuring="true"]::before,
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-cut]::before,
   [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-gap-row="true"],
-  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"],
-  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-fragment-break="true"],
-  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-break-hyphen="true"] {
-    display: none !important;
-  }
-  [data-editor-fragment-break="true"] {
-    display: inline-block;
-    width: 100%;
-    vertical-align: top;
-    line-height: 0;
-    font-size: 0;
-    pointer-events: none;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-  [data-editor-fragment-break="true"][data-editor-fragment-break-block="true"] {
-    display: block;
-  }
-  [data-editor-break-hyphen="true"] {
-    pointer-events: none;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-  [data-editor-break-hyphen="true"]::after {
-    content: "-";
-  }
-  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-placed-insertion="true"] {
-    display: none !important;
-  }
-  [data-editor-page-header-mirror="true"] {
-    user-select: none !important;
-    -webkit-user-select: none !important;
-  }
-  [data-editor-page-header-mirror="true"] :is(th, td) {
-    position: relative !important;
-    top: auto !important;
-  }
-  [data-editor-paged-id][data-editor-paged-virtualized="true"] > [data-virtual-slot="true"] {
-    position: relative !important;
-    left: auto !important;
-    right: auto !important;
-    top: auto !important;
-    transform: none !important;
-  }
-  [data-editor-paged-id][data-editor-paged-virtualized="true"] > [data-editor-viewport-boundary="true"] {
-    display: none !important;
-  }
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"] { display: none !important; }
+  [data-editor-paged-id] [data-editor-zero-width] { padding-inline-start: 1px; }
+  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-placed-insertion="true"] { display: none !important; }
+  [data-editor-page-header-mirror="true"] { user-select: none !important; -webkit-user-select: none !important; }
+  [data-editor-page-header-mirror="true"] :is(th, td) { position: relative !important; top: auto !important; }
+  [data-editor-paged-id][data-editor-paged-virtualized="true"]:not([data-editor-paged-placer="true"]) > [data-virtual-slot="true"] { position: relative !important; left: auto !important; right: auto !important; top: auto !important; transform: none !important; }
+  [data-editor-paged-id][data-editor-paged-virtualized="true"] > [data-editor-viewport-boundary="true"] { display: none !important; }
 }
 @media print {
-  [data-editor-pagination-shell="true"] {
-    min-height: 0 !important;
-    height: auto !important;
-    overflow: visible !important;
-  }
-  [data-editor-paged-id] {
-    width: auto !important;
-    height: auto !important;
-    min-height: 0 !important;
-    padding: 0 !important;
-  }
-  [data-editor-page-surfaces="true"],
-  [data-editor-page-breaks="true"],
-  [data-editor-page-gap-row="true"],
-  [data-editor-page-header-mirror="true"],
-  [data-editor-fragment-break="true"],
-  [data-editor-break-hyphen="true"] {
-    display: none !important;
-  }
-  [data-editor-paged-id] [data-editor-fragment-cut-band="true"] {
-    clip-path: none !important;
-  }
-  [data-editor-paged-id] > [data-virtual-slot="true"] {
-    position: static !important;
-    left: auto !important;
-    right: auto !important;
-    top: auto !important;
-    width: auto !important;
-    transform: none !important;
-    visibility: visible !important;
-  }
-  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] {
-    display: block !important;
-    left: 0 !important;
-    width: 100% !important;
-    height: auto !important;
-  }
-  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] > :not([data-editor-page-footnotes]) {
-    display: none !important;
-  }
-  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-footnotes] {
-    left: 0 !important;
-    width: 100% !important;
-    top: var(--editor-fn-print-top) !important;
-    height: var(--editor-fn-print-height) !important;
-  }
-  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-placed-insertion="true"] {
-    display: none !important;
-  }
-  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-gap]:not([data-editor-page-col]) {
-    break-before: page !important;
-    page-break-before: always !important;
-  }
-  [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead {
-    display: table-header-group !important;
-  }
+  [data-editor-pagination-shell="true"] { min-height: 0 !important; height: auto !important; overflow: visible !important; }
+  [data-editor-paged-id] { width: auto !important; height: auto !important; min-height: 0 !important; padding: 0 !important; }
+  [data-editor-page-surfaces="true"], [data-editor-page-breaks="true"], [data-editor-page-gap-row="true"], [data-editor-page-header-mirror="true"], [data-editor-page-cut]::before { display: none !important; }
+  [data-editor-child-gap="true"] { margin-top: 0 !important; }
+  [data-editor-paged-id] > [data-virtual-slot="true"] { position: static !important; left: auto !important; right: auto !important; top: auto !important; width: auto !important; transform: none !important; visibility: visible !important; }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] { display: block !important; left: 0 !important; width: 100% !important; height: auto !important; }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] > :not([data-editor-page-footnotes]) { display: none !important; }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-footnotes] { left: 0 !important; width: 100% !important; top: var(--editor-fn-print-top) !important; height: var(--editor-fn-print-height) !important; }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-placed-insertion="true"] { display: none !important; }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-gap] { break-before: page !important; page-break-before: always !important; }
+  [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead { display: table-header-group !important; }
 }`;
 
-function getStyleSheetCtor(root: Node): typeof CSSStyleSheet | null {
+const getSheetCtor = (root: Node): typeof CSSStyleSheet | null => {
   const doc = root.nodeType === 9 ? (root as Document) : root.ownerDocument;
-  const realmCtor = doc?.defaultView?.CSSStyleSheet;
-  if (typeof realmCtor === 'function') return realmCtor;
-  if (typeof CSSStyleSheet === 'function') return CSSStyleSheet;
-  return null;
-}
+  const c = doc?.defaultView?.CSSStyleSheet;
+  return typeof c === 'function'
+    ? c
+    : typeof CSSStyleSheet === 'function'
+      ? CSSStyleSheet
+      : null;
+};
 
-export function supportsAdoptedStyleSheets(root: Node): root is StyleRoot {
-  const SheetCtor = getStyleSheetCtor(root);
-  if (!SheetCtor || typeof SheetCtor.prototype?.replaceSync !== 'function') {
-    return false;
-  }
-  const candidate = root as Partial<StyleRoot>;
-  return Array.isArray(candidate.adoptedStyleSheets);
-}
+export const supportsAdoptedStyleSheets = (root: Node): root is StyleRoot => {
+  const C = getSheetCtor(root);
+  return Boolean(
+    C &&
+    typeof C.prototype?.replaceSync === 'function' &&
+    Array.isArray((root as Partial<StyleRoot>).adoptedStyleSheets)
+  );
+};
 
 export function acquireBaseSheet(root: StyleRoot): () => void {
   let entry = BASE_SHEETS.get(root);
   if (!entry) {
-    const SheetCtor = getStyleSheetCtor(root);
-    if (!SheetCtor) return NOOP;
-    const sheet = new SheetCtor();
+    const C = getSheetCtor(root);
+    if (!C) return NOOP;
+    const sheet = new C();
     sheet.replaceSync(BASE_PAGINATION_CSS);
     root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
     entry = { count: 0, sheet };
     BASE_SHEETS.set(root, entry);
   }
   entry.count += 1;
-
   return () => {
-    const current = BASE_SHEETS.get(root);
-    if (!current) return;
-    current.count -= 1;
-    if (current.count <= 0) {
-      root.adoptedStyleSheets = root.adoptedStyleSheets.filter(
-        (s) => s !== current.sheet
-      );
-      BASE_SHEETS.delete(root);
-    }
+    const cur = BASE_SHEETS.get(root);
+    if (!cur || (cur.count -= 1) > 0) return;
+    root.adoptedStyleSheets = root.adoptedStyleSheets.filter(
+      (s) => s !== cur.sheet
+    );
+    BASE_SHEETS.delete(root);
   };
 }
 
@@ -192,188 +107,148 @@ export type InstanceGapSheet = {
   ) => void;
 };
 
-function formatRootVars(
+const formatRootVars = (
   pagedId: string,
-  metrics: ResolvedPageMetrics,
-  totalHeight: number
-): string {
-  return (
-    `[data-editor-paged-id="${pagedId}"] {` +
-    ` width: ${metrics.pageWidth}px !important;` +
-    ` min-height: ${totalHeight}px !important;` +
-    ` padding-top: ${metrics.margins.top}px !important;` +
-    ` padding-right: ${metrics.margins.right}px !important;` +
-    ` padding-bottom: ${metrics.margins.bottom}px !important;` +
-    ` padding-left: ${metrics.margins.left}px !important;` +
-    ` }`
-  );
-}
+  m: ResolvedPageMetrics,
+  totalH: number
+): string =>
+  `[data-editor-paged-id="${sanitizePagedId(pagedId)}"] { width: ${finitePx(m.pageWidth, 816)}px !important; min-height: ${finitePx(totalH, 1056)}px !important; padding-top: ${finitePx(m.margins.top)}px !important; padding-right: ${finitePx(m.margins.right)}px !important; padding-bottom: ${finitePx(m.margins.bottom)}px !important; padding-left: ${finitePx(m.margins.left)}px !important; }`;
 
 export function createInstanceGapSheet(
   root: StyleRoot | null,
   fallbackDoc: Document | null
 ): InstanceGapSheet {
-  const SheetCtor = root ? getStyleSheetCtor(root) : null;
-  const sheet =
-    root && SheetCtor && supportsAdoptedStyleSheets(root)
-      ? new SheetCtor()
-      : null;
-
-  let fallbackStyleEl: HTMLStyleElement | null = null;
+  const C = root ? getSheetCtor(root) : null;
+  const sheet = root && C && supportsAdoptedStyleSheets(root) ? new C() : null;
+  let fallbackEl: HTMLStyleElement | null = null;
   if (root && sheet) {
     root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
   } else if (!sheet && fallbackDoc?.head) {
-    fallbackStyleEl = fallbackDoc.createElement('style');
-    fallbackStyleEl.setAttribute('data-editor-pagination-fallback', 'true');
-    fallbackDoc.head.append(fallbackStyleEl);
+    fallbackEl = fallbackDoc.createElement('style');
+    fallbackEl.setAttribute('data-editor-pagination-fallback', 'true');
+    fallbackDoc.head.append(fallbackEl);
   }
 
-  const activeTokens = new Map<
+  const active = new Map<
     string,
-    {
-      el: HTMLElement;
-      marginTop: number;
-      token: string;
-    }
+    { el: HTMLElement; marginTop: number; token: string }
   >();
-  let rootMetricsRule: CSSStyleRule | null = null;
-  let lastRootSpec: {
+  let rootRule: CSSStyleRule | null = null;
+  let lastSpec: {
     metrics: ResolvedPageMetrics;
     pagedId: string;
     totalHeight: number;
   } | null = null;
-  let tokenSeq = 0;
+  let seq = 0;
 
-  const setGapVar = (el: HTMLElement, marginTop: number) => {
+  const setGap = (el: HTMLElement, px: number) =>
     setRuntimeStyle(el, 'pagination', {
-      '--editor-page-gap': `${marginTop}px`,
+      '--editor-page-gap': `${finitePx(px)}px`,
     });
-  };
-
-  const clearGapEl = (el: HTMLElement) => {
+  const clearGap = (el: HTMLElement) => {
     el.removeAttribute('data-editor-page-gap');
     setRuntimeStyle(el, 'pagination', { '--editor-page-gap': null });
   };
 
-  const rebuildRootRule = (pagedId: string) => {
-    const screenBlock = lastRootSpec
-      ? `@media screen {\n${formatRootVars(pagedId, lastRootSpec.metrics, lastRootSpec.totalHeight)}\n}`
+  const rebuild = (pagedId: string) => {
+    const css = lastSpec
+      ? `@media screen {\n${formatRootVars(pagedId, lastSpec.metrics, lastSpec.totalHeight)}\n}`
       : '';
-
     if (sheet) {
-      sheet.replaceSync(screenBlock);
-      const mediaRule = sheet.cssRules[0] as CSSMediaRule | undefined;
-      rootMetricsRule = lastRootSpec
-        ? ((mediaRule?.cssRules[0] as CSSStyleRule | undefined) ?? null)
+      sheet.replaceSync(css);
+      rootRule = lastSpec
+        ? (((sheet.cssRules[0] as CSSMediaRule | undefined)?.cssRules[0] as
+            | CSSStyleRule
+            | undefined) ?? null)
         : null;
-    } else if (fallbackStyleEl) {
-      fallbackStyleEl.textContent = `${BASE_PAGINATION_CSS}\n${screenBlock}`;
+    } else if (fallbackEl) {
+      fallbackEl.textContent = `${BASE_PAGINATION_CSS}\n${css}`;
     }
   };
 
   return {
     detach: () => {
-      for (const entry of activeTokens.values()) {
-        clearGapEl(entry.el);
-      }
-      activeTokens.clear();
-      rootMetricsRule = null;
-      lastRootSpec = null;
+      for (const e of active.values()) clearGap(e.el);
+      active.clear();
+      rootRule = null;
+      lastSpec = null;
       if (root && sheet) {
         root.adoptedStyleSheets = root.adoptedStyleSheets.filter(
           (s) => s !== sheet
         );
       }
-      if (fallbackStyleEl) {
-        fallbackStyleEl.remove();
-        fallbackStyleEl = null;
-      }
+      fallbackEl?.remove();
+      fallbackEl = null;
     },
     setRootMetrics: (pagedId, metrics, totalHeight) => {
-      const sameSpec =
-        lastRootSpec !== null &&
-        lastRootSpec.pagedId === pagedId &&
-        lastRootSpec.totalHeight === totalHeight &&
-        lastRootSpec.metrics === metrics;
-      if (sameSpec && (rootMetricsRule || fallbackStyleEl)) return;
-
-      lastRootSpec = { metrics, pagedId, totalHeight };
-      if (rootMetricsRule) {
-        rootMetricsRule.style.setProperty(
-          'width',
-          `${metrics.pageWidth}px`,
-          'important'
-        );
-        rootMetricsRule.style.setProperty(
-          'min-height',
-          `${totalHeight}px`,
-          'important'
-        );
-        rootMetricsRule.style.setProperty(
-          'padding-top',
-          `${metrics.margins.top}px`,
-          'important'
-        );
-        rootMetricsRule.style.setProperty(
-          'padding-right',
-          `${metrics.margins.right}px`,
-          'important'
-        );
-        rootMetricsRule.style.setProperty(
-          'padding-bottom',
-          `${metrics.margins.bottom}px`,
-          'important'
-        );
-        rootMetricsRule.style.setProperty(
-          'padding-left',
-          `${metrics.margins.left}px`,
-          'important'
-        );
-      } else {
-        rebuildRootRule(pagedId);
-      }
-    },
-    syncBreaks: (_pagedId, breaks, resolveBlockEl, indexByKey) => {
-      for (const [key, entry] of Array.from(activeTokens)) {
-        const targetIdx = indexByKey.get(key);
-        const targetEl =
-          targetIdx !== undefined ? resolveBlockEl(key, targetIdx) : undefined;
-        if (!breaks.has(key) || !targetEl || targetEl !== entry.el) {
-          clearGapEl(entry.el);
-          activeTokens.delete(key);
+      const p = lastSpec;
+      if (
+        p &&
+        p.pagedId === pagedId &&
+        p.metrics.pageWidth === metrics.pageWidth &&
+        p.metrics.margins.top === metrics.margins.top &&
+        p.metrics.margins.right === metrics.margins.right &&
+        p.metrics.margins.bottom === metrics.margins.bottom &&
+        p.metrics.margins.left === metrics.margins.left
+      ) {
+        if (Math.abs(p.totalHeight - totalHeight) <= 0.5) return;
+        p.totalHeight = totalHeight;
+        if (rootRule) {
+          rootRule.style.setProperty(
+            'min-height',
+            `${finitePx(totalHeight, 1056)}px`,
+            'important'
+          );
+          return;
         }
       }
-
-      for (const [key, marginTop] of breaks) {
-        const targetIdx = indexByKey.get(key);
-        const el =
-          targetIdx !== undefined ? resolveBlockEl(key, targetIdx) : undefined;
-        if (!el) continue;
-
-        const existing = activeTokens.get(key);
-        if (existing) {
-          if (el.getAttribute('data-editor-page-gap') !== existing.token) {
-            el.setAttribute('data-editor-page-gap', existing.token);
-          }
-          if (Math.abs(existing.marginTop - marginTop) > 0.25) {
-            existing.marginTop = marginTop;
-          }
-          setGapVar(el, existing.marginTop);
-        } else {
-          tokenSeq += 1;
-          const token = `g${tokenSeq}`;
-          el.setAttribute('data-editor-page-gap', token);
-          setGapVar(el, marginTop);
-          activeTokens.set(key, { el, marginTop, token });
+      lastSpec = { metrics, pagedId, totalHeight };
+      rebuild(pagedId);
+    },
+    syncBreaks: (_id, breaks, resolveEl, indexByKey) => {
+      for (const [k, e] of Array.from(active)) {
+        if (!breaks.has(k)) {
+          clearGap(e.el);
+          active.delete(k);
         }
       }
+      for (const [k, mt] of breaks) {
+        const el = resolveEl(k, indexByKey.get(k) ?? -1);
+        const cur = active.get(k);
+        if (!el) {
+          if (cur) {
+            clearGap(cur.el);
+            active.delete(k);
+          }
+          continue;
+        }
+        if (cur && cur.el === el) {
+          if (el.getAttribute('data-editor-page-gap') !== cur.token) {
+            el.setAttribute('data-editor-page-gap', cur.token);
+          }
+          if (
+            Math.abs(cur.marginTop - mt) > 0.25 ||
+            !el.style.getPropertyValue('--editor-page-gap')
+          ) {
+            cur.marginTop = mt;
+            setGap(el, mt);
+          }
+          continue;
+        }
+        if (cur) clearGap(cur.el);
+        const token = `g${(seq += 1)}`;
+        el.setAttribute('data-editor-page-gap', token);
+        setGap(el, mt);
+        active.set(k, { el, marginTop: mt, token });
+      }
     },
-    updateBreakMargins: (_pagedId, updates) => {
+    updateBreakMargins: (_id, updates) => {
       for (const { key, marginTopPx } of updates) {
-        const entry = activeTokens.get(key);
-        if (!entry) continue;
-        entry.marginTop = marginTopPx;
-        setGapVar(entry.el, marginTopPx);
+        const cur = active.get(key);
+        if (cur) {
+          cur.marginTop = marginTopPx;
+          setGap(cur.el, marginTopPx);
+        }
       }
     },
   };

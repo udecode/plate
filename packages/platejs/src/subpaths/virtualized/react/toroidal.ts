@@ -14,7 +14,6 @@ import type { BlockPlacer, BlockRect } from '../../../dom/contracts';
 import { createBlockElement } from '../../../dom/create-dom';
 import { setRuntimeStyle, syncAttr } from '../../../dom/dom-tree';
 import {
-  FRAGMENT_BREAK_ATTR,
   registerToroidalPlacerHost,
   type ToroidalPlacerHost,
 } from '../../../dom/fragments';
@@ -67,12 +66,24 @@ const subtractMountedPaginationGap = (
 ): number =>
   gapH > 0 ? Math.max(1, Math.round((measured - gapH) * 2) / 2) : measured;
 
-const measureMountedPaginationGapHeight = (el: Element): number => {
-  const gaps = el.querySelectorAll(
-    `[${FRAGMENT_BREAK_ATTR}="true"], [data-editor-page-gap-row="true"], [data-editor-page-header-mirror="true"]`
-  );
-  if (gaps.length === 0) return 0;
+const measureMountedPaginationGapHeight = (
+  el: Element,
+  breakHeightResolver: ((key: string) => number) | null,
+  zoom = 1
+): number => {
   let sum = 0;
+  if (breakHeightResolver) {
+    const key =
+      el.getAttribute('data-editor-node-key') ??
+      el.getAttribute('data-widget-key');
+    if (key) {
+      const excl = breakHeightResolver(key);
+      if (excl > 0) sum += excl * zoom;
+    }
+  }
+  const gaps = el.querySelectorAll(
+    '[data-editor-page-gap-row="true"], [data-editor-page-header-mirror="true"]'
+  );
   for (const gap of gaps) {
     const h = gap.getBoundingClientRect?.().height ?? 0;
     if (h > 0) sum += h;
@@ -305,12 +316,24 @@ export function createToroidalSlotView(
   const totalSurfaceHeight = (): number =>
     activePlacer ? activePlacer.totalHeight() : heights.totalHeight();
 
+  let breakHeightResolver: ((key: string) => number) | null = null;
+
+  const resolveEditableZoom = (): number => {
+    const ow = editable.offsetWidth;
+    if (ow <= 0) return 1;
+    const rw = editable.getBoundingClientRect?.().width ?? ow;
+    const z = rw / ow;
+    return Number.isFinite(z) && z > 0.05 ? z : 1;
+  };
+
   const applySlotPosition = (el: HTMLElement, y: number, x = 0, width = 0) => {
-    // Property order matches VIRT_PROPS so patchAttrs keeps style text identical.
+    // Clear complementary right/width so RUNTIME_STYLES never leaks stale mode styles.
     setRuntimeStyle(el, 'virtual', {
       position: 'absolute',
       left: '0',
-      ...(width > 0 ? { width: `${width}px` } : { right: '0' }),
+      ...(width > 0
+        ? { right: null, width: `${width}px` }
+        : { right: '0', width: null }),
       top: '0',
       'margin-top': '0',
       'margin-bottom': '0',
@@ -392,7 +415,7 @@ export function createToroidalSlotView(
       getTotalCount(),
       allowDomInsert
     );
-    setMinHeight(heights.totalHeight(), allowDomInsert);
+    setMinHeight(totalSurfaceHeight(), allowDomInsert);
     if (!skipScrollFix) scrollFix(scrollEl, anchor);
   };
 
@@ -442,11 +465,14 @@ export function createToroidalSlotView(
             continue;
           }
           hasResizeObserverMeasured = true;
-          const mountedGapH = measureMountedPaginationGapHeight(target);
-          const naturalMeasured = subtractMountedPaginationGap(
-            measured,
-            mountedGapH
+          const zoom = resolveEditableZoom();
+          const mountedGapH = measureMountedPaginationGapHeight(
+            target,
+            breakHeightResolver,
+            zoom
           );
+          const naturalMeasured =
+            subtractMountedPaginationGap(measured, mountedGapH) / zoom;
           const prev = heights.getHeight(slot.blockIndex);
           measuredBlocks.add(slot.blockIndex);
           const blockNode = slot.blockEl?.__edNode;
@@ -981,13 +1007,17 @@ export function createToroidalSlotView(
         }
 
         const existingSlot = blockToSlot.get(idx);
+        const zoom = resolveEditableZoom();
         if (existingSlot?.blockEl?.isConnected) {
           const rect = existingSlot.blockEl.getBoundingClientRect?.();
           if (rect && rect.height > 0) {
             const gapH = measureMountedPaginationGapHeight(
-              existingSlot.blockEl
+              existingSlot.blockEl,
+              breakHeightResolver,
+              zoom
             );
-            const naturalH = subtractMountedPaginationGap(rect.height, gapH);
+            const naturalH =
+              subtractMountedPaginationGap(rect.height, gapH) / zoom;
             measuredBlocks.add(idx);
             if (Math.abs(heights.getHeight(idx) - naturalH) >= 0.5) {
               heights.setHeight(idx, naturalH);
@@ -1014,9 +1044,14 @@ export function createToroidalSlotView(
           probeEl.style.cssText = `position:absolute;left:0;${placerW > 0 ? `width:${placerW}px;` : 'right:0;'}top:-99999px;visibility:hidden;pointer-events:none;`;
           editable.append(probeEl);
           const rect = probeEl.getBoundingClientRect?.();
+          const isUnmountedPortal =
+            probeEl.hasAttribute('data-editor-widget-host') ||
+            probeEl.querySelector('[data-widget-portal]') !== null;
           probeEl.remove();
-          const measuredH = rect && rect.height > 0 ? rect.height : 0;
-          measuredBlocks.add(idx);
+          const measuredH = rect && rect.height > 0 ? rect.height / zoom : 0;
+          if (measuredH > 0 || !isUnmountedPortal) {
+            measuredBlocks.add(idx);
+          }
           if (
             measuredH > 0 &&
             Math.abs(heights.getHeight(idx) - measuredH) >= 0.5
@@ -1033,6 +1068,9 @@ export function createToroidalSlotView(
         for (const l of viewportListeners) l();
       }
       return measuredBlocks.size < total;
+    },
+    setBreakHeightResolver: (resolver) => {
+      breakHeightResolver = resolver;
     },
     setPlacer: (placer) => {
       activePlacer = placer;

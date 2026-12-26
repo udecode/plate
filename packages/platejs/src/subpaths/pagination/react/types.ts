@@ -44,7 +44,6 @@ export {
   type PageSliceState,
   type PaginationState,
   type PaginationViewState,
-  type PendingPagedScrollTo,
   type ReactLayoutIntrospector,
   type ScrollWindowMetrics,
 } from '../../../pagination/flow-types';
@@ -150,25 +149,10 @@ export type PaginationSurfaceProps = Omit<
 
 /** Props for `PaginationContent`, the `slots.wrapContent` wrapper of `PaginationPlugin`. */
 export type PaginationContentProps = Omit<
-  HTMLAttributes<HTMLDivElement>,
-  'children'
+  PaginationSurfaceProps,
+  'editableRef' | 'pageGap'
 > &
-  Readonly<{
-    readonly [dataAttr: `data-${string}`]: unknown;
-    budget?: PageInsertionBudget;
-    children?: ReactNode;
-    className?: string;
-    enabled?: boolean;
-    fitToContainer?: boolean;
-    flow?: PageFlowSource | PagedFlowIndex;
-    matchRoot?: (root: string) => boolean;
-    page?: PageSettingsSource;
-    renderFooter?: (props: PaginationRenderPageProps) => ReactNode;
-    renderFootnotes?: (props: PaginationRenderFootnotesProps) => ReactNode;
-    renderHeader?: (props: PaginationRenderPageProps) => ReactNode;
-    renderPage?: (props: PaginationRenderPageProps) => ReactNode;
-    style?: CSSProperties;
-  }>;
+  Readonly<{ matchRoot?: (root: string) => boolean }>;
 
 /** Options for `usePaginationZoom`. */
 export type UsePaginationZoomOptions = Readonly<{
@@ -202,20 +186,10 @@ export type UseVisiblePageNumberOptions = Readonly<{
   enabled?: boolean;
 }>;
 
-export type RowBreakStore = {
-  clearAll: () => boolean;
-  get: (key: string) => number;
-  hasSubscribers: (key: string) => boolean;
-  onKeySubscribed: (listener: (key: string) => void) => () => void;
-  setAll: (next: ReadonlyMap<string, number>) => boolean;
-  subscribe: (key: string, listener: () => void) => () => void;
-};
-
 export type DesiredTableMirrors = HeadlessDesiredTableMirrors<
   HTMLTableElement,
   HTMLTableRowElement
 >;
-
 export type MeasuredTableMeta = HeadlessMeasuredTableMeta<
   HTMLTableElement,
   HTMLTableRowElement

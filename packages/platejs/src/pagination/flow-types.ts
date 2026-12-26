@@ -7,36 +7,27 @@ import type {
   PageLayoutPage,
   PageSettings,
 } from './page-settings';
-
-type PaginationFlowFootnoteCitation = Readonly<{
-  definitionKey: string;
-  id?: string;
-  originTextOffset?: number;
-}>;
-
-type PaginationFlowMarker = Readonly<{
-  kind: string;
-  value: string;
-}>;
+import type { FlowLineBox, FlowSolverResult, FlowSolverTable } from './solver';
 
 export type PaginationFlowBlockHint = Readonly<{
   columnBreakBefore?: boolean;
   columnSpan?: 'all' | 'none';
-  footnotes?: readonly PaginationFlowFootnoteCitation[];
+  footnotes?: ReadonlyArray<
+    Readonly<{ definitionKey: string; id?: string; originTextOffset?: number }>
+  >;
   keepLinesTogether?: boolean;
   keepWithNext?: boolean;
   layoutDependent?: boolean;
-  markers?: readonly PaginationFlowMarker[];
+  markers?: ReadonlyArray<Readonly<{ kind: string; value: string }>>;
   pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
 }>;
-
-type PaginationFlowSnapshot = Readonly<{
-  blocks: ReadonlyMap<string, PaginationFlowBlockHint>;
-  footnoteDefinitionKeys?: ReadonlySet<string>;
-}>;
-
-export type PaginationFlowIndex<TSnapshot = PaginationFlowSnapshot> = Readonly<{
+export type PaginationFlowIndex<
+  TSnapshot = Readonly<{
+    blocks: ReadonlyMap<string, PaginationFlowBlockHint>;
+    footnoteDefinitionKeys?: ReadonlySet<string>;
+  }>,
+> = Readonly<{
   compute: (ctx: any, arg?: any) => TSnapshot;
   equals?: (prev: any, next: any) => boolean;
   name: string;
@@ -57,7 +48,6 @@ export type PaginationState = Readonly<{
   page: PageSettings;
   pageGap: number;
 }>;
-
 /** Per-view presentation overrides for `PaginationPlugin`. */
 export type PaginationViewState = {
   enabled: boolean | null;
@@ -69,69 +59,60 @@ export type InternalLayoutIntrospector = ReactLayoutIntrospector &
     _blockToPage: ReadonlyMap<string, PageBlockLocation>;
     _markersByPageAndKind: ReadonlyMap<string, readonly string[]>;
   }>;
-
 export type DesiredBreakRowMirrors<TRow = unknown> = Readonly<{
   breakRowEl: TRow;
   repeatHeaderCount: number;
 }>;
-
 export type DesiredTableMirrors<TTable = unknown, TRow = unknown> = Readonly<{
   breakRows: ReadonlyArray<DesiredBreakRowMirrors<TRow>>;
   sourceHeaderRows: readonly TRow[];
   table: TTable;
 }>;
-
 export type BlockFlowHints = Readonly<{
   keepLinesTogether?: boolean;
   keepWithNext?: boolean;
   pageBreakAfter?: boolean;
   pageBreakBefore?: boolean;
+  widowControl?: boolean;
 }>;
-
 export type BlockMargins = Readonly<{
   marginBottom: number;
   marginTop: number;
 }>;
-
-export type PendingPagedScrollTo = {
-  align: 'auto' | 'center' | 'end' | 'start';
-  attemptsRemaining: number;
-  index: number;
-  key: string;
-  scrollMarginTop: number;
-};
-
 export type ScrollWindowMetrics = Readonly<{
   scrollTop: number;
   viewportHeight: number;
 }>;
-
-export type MeasuredTableMeta<TTable = unknown, TRow = unknown> = Readonly<{
-  firstGroupHeight: number;
-  firstRowOffset: number;
-  groupStartRow: readonly number[];
-  naturalHeight: number;
-  pinnedHeaderRowCount: number;
-  pinnedOpeningHeight: number;
-  rowElements: readonly TRow[];
-  rowHeights: readonly number[];
-  rowIndexByKey: ReadonlyMap<string, number>;
-  rowKeys: ReadonlyArray<string | null>;
-  table: TTable;
-  trailingPadding: number;
-}>;
-
+export type MeasuredTableMeta<
+  TTable = unknown,
+  TRow = unknown,
+> = FlowSolverTable &
+  Readonly<{
+    naturalHeight: number;
+    rowElements: readonly TRow[];
+    rowIndexByKey: ReadonlyMap<string, number>;
+    table: TTable;
+    trailingPadding: number;
+  }>;
 export type FlowBlockFootnote = Readonly<{
   height: number;
   id: string;
+  originOffset?: number;
 }>;
 
 export type FlowBlockItem = BlockFlowHints & {
   collapsedMarginTop: number;
+  columnBreakBefore?: boolean;
+  columnSpan?: 'all' | 'none';
+  containerPadBottom?: number;
+  containerPadTop?: number;
   footnotes?: readonly FlowBlockFootnote[];
   height: number;
   key: string;
+  lines?: readonly FlowLineBox[];
+  sectionIndex?: number;
   splittable?: boolean;
+  table?: FlowSolverTable;
   trailingPadding?: number;
 };
 
@@ -142,7 +123,6 @@ export type PageBreakEntry = Readonly<{
   key: string;
   pageIndex: number;
 }>;
-
 export type PageSliceState = {
   blockEndPages: number[];
   blockPages: number[];
@@ -154,6 +134,7 @@ export type PageSliceState = {
   keys: string[];
   pages: PageLayoutPage[];
   placedInsertionPages: Map<string, number>;
+  solverResult?: FlowSolverResult;
   trailingPaddings: number[];
 };
 
@@ -162,7 +143,6 @@ export type NormalizedFlowCitation = Readonly<{
   height?: number;
   id: string;
 }>;
-
 export type NormalizedFlowSnapshot = Readonly<{
   blockFootnotes: ReadonlyMap<string, readonly NormalizedFlowCitation[]>;
   blockHints: ReadonlyMap<string, PaginationFlowBlockHint>;
@@ -177,6 +157,5 @@ export const MAX_INCREMENTAL_DIRTY_INDICES = 256;
 export const OBSERVED_VIEWPORT_BLOCK_OVERSCAN = 48;
 export const PAGE_OVERLAY_OVERSCAN = 2;
 export const PAGE_OVERLAY_WINDOW_THRESHOLD = 24;
-
 export const NOOP = () => {};
 export const GET_NULL = () => null;

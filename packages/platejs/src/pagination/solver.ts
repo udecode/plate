@@ -1,14 +1,10 @@
 import { EPSILON } from './flow-types';
 
-/** Measured or synthetic line box inside a splittable prose block. */
+/** Measured or synthetic line box inside a splittable prose or code block. */
 export interface FlowLineBox {
-  /** UTF-16 character offset where this line starts inside the block. */
   readonly breakOffset: number;
-  /** Line height in CSS px. */
   readonly height: number;
-  /** True when the browser broke a word with `hyphens: auto` at this line end. */
   readonly hyphenated?: boolean;
-  /** Offset from block top in CSS px (gapless natural coordinate). */
   readonly top: number;
 }
 
@@ -19,11 +15,31 @@ export interface FlowSolverFootnote {
   readonly originOffset?: number;
 }
 
+/** Measured table row-group geometry for native multi-page table breaking inside `solvePages`. */
+export interface FlowSolverTable {
+  readonly firstGroupHeight: number;
+  readonly firstRowOffset: number;
+  readonly groupStartRow: readonly number[];
+  readonly pinnedHeaderRowCount: number;
+  readonly pinnedOpeningHeight: number;
+  readonly rowHeights: readonly number[];
+  readonly rowKeys: ReadonlyArray<string | null>;
+}
+
+/** Solved table row-gap and repeated header decision for one page crossing. */
+export interface FlowTableRowBreakPlan {
+  readonly gapHeight: number;
+  readonly repeatHeaderCount: number;
+  readonly rowKey: string;
+}
+
 /** Per-block input for the pure headless pagination flow solver. */
 export interface FlowSolverBlock {
   readonly collapsedMarginTop?: number;
   readonly columnBreakBefore?: boolean;
   readonly columnSpan?: 'all' | 'none';
+  readonly containerPadBottom?: number;
+  readonly containerPadTop?: number;
   readonly footnotes?: readonly FlowSolverFootnote[];
   readonly height: number;
   readonly keepLinesTogether?: boolean;
@@ -34,8 +50,8 @@ export interface FlowSolverBlock {
   readonly pageBreakBefore?: boolean;
   readonly sectionIndex?: number;
   readonly splittable?: boolean;
+  readonly table?: FlowSolverTable;
   readonly trailingPadding?: number;
-  /** Defaults to `true` (matching Google Docs / Word widow/orphan control). */
   readonly widowControl?: boolean;
 }
 
@@ -57,14 +73,15 @@ export interface FlowFootnoteBudget {
   readonly footnoteGapPx?: number;
   readonly footnoteSeparatorHeightPx?: number;
   readonly maxFootnoteAreaRatio?: number;
-  readonly minBodyHeightPx?: number;
 }
 
-/** Exact intra-block break to be rendered by a view's `FragmentPort`. */
+/** Exact intra-block page exclusion band and break metadata for one page crossing. */
 export interface FlowLineBreakPlan {
   readonly advance: number;
+  readonly cutY: number;
   readonly hyphen: boolean;
   readonly offset: number;
+  readonly resumeY: number;
   readonly targetPageIndex: number;
 }
 
@@ -79,13 +96,16 @@ export interface FlowPlacedFootnote {
 export interface FlowBlockPlacement {
   readonly blockIndex: number;
   readonly columnIndex: number;
+  readonly effectivePinnedHeaderRows?: number;
   readonly endPageIndex: number;
   readonly height: number;
   readonly key: string;
   readonly left: number;
   readonly lineBreaks: readonly FlowLineBreakPlan[];
   readonly pageIndex: number;
+  readonly relaxedKeepLines?: boolean;
   readonly sectionIndex: number;
+  readonly tableBreaks?: readonly FlowTableRowBreakPlan[];
   readonly top: number;
   readonly width: number;
 }
@@ -108,7 +128,7 @@ export interface FlowPagePlan {
   readonly width: number;
 }
 
-/** Lightweight checkpoint saved before each page for incremental resume. */
+/** Clean page-start checkpoint enabling O(1) incremental resume and suffix reuse. */
 export interface FlowCheckpoint {
   readonly blockIndex: number;
   readonly deferredFootnotes: readonly FlowPlacedFootnote[];
@@ -119,304 +139,186 @@ export interface FlowCheckpoint {
   readonly sectionPageIndex: number;
 }
 
-/** Result returned by `solvePages`. */
+/** Complete deterministic pagination flow solution. */
 export interface FlowSolverResult {
   readonly checkpoints: readonly FlowCheckpoint[];
   readonly pages: readonly FlowPagePlan[];
+  readonly placedInsertionPages: ReadonlyMap<string, number>;
   readonly placements: readonly FlowBlockPlacement[];
   readonly totalHeight: number;
 }
 
-/** Table row split safety decision per `genoffice#2114`. */
-export type TableRowSplitDecision =
-  | 'in-cell-gap-band'
-  | 'push-row-whole'
-  | 'zero-height-cut-marker';
-
-/** Input describing a table row's vertical merge and alignment state. */
-export interface TableRowSplitContext {
-  readonly cantSplit: boolean;
-  readonly exceedsPage: boolean;
-  readonly rowSpan: number;
-  readonly siblingHasText: boolean;
-  readonly siblingVAlign: 'bottom' | 'middle' | 'top';
+/** Optional incremental resume and footnote budget parameters for `solvePages`. */
+export interface SolvePagesOptions {
+  readonly budget?: FlowFootnoteBudget;
+  readonly dirtyEndBlockIndex?: number;
+  readonly fromCheckpoint?: FlowCheckpoint;
+  readonly previousResult?: FlowSolverResult;
 }
 
-/**
- * Evaluates whether an overflowing table row may carry an in-cell vertical gap
- * band or must fall back to whole-row push / zero-height cut markers.
- * Prevents `rowSpan` inflation loops and `vertical-align: middle/bottom` chin drift.
- */
-export function evaluateTableRowSplitGuard(
-  ctx: TableRowSplitContext
-): TableRowSplitDecision {
-  if (!ctx.exceedsPage || ctx.cantSplit) {
-    return 'push-row-whole';
-  }
-  const insideVerticalMerge = ctx.rowSpan > 1;
-  const hasHeightCoupledCell =
-    ctx.siblingHasText &&
-    (ctx.siblingVAlign === 'middle' || ctx.siblingVAlign === 'bottom');
-  if (insideVerticalMerge || hasHeightCoupledCell) {
-    return 'zero-height-cut-marker';
-  }
-  return 'in-cell-gap-band';
-}
+const MAX_REPEATED_HEADER_SHARE = 0.5;
 
-/**
- * Splits a paragraph's lines across pages using Typst `LineChild.need` lookahead:
- * - `keepLinesTogether` keeps the entire paragraph atomic when it fits on a fresh page.
- * - `widowControl` keeps 3-line paragraphs atomic (`freshCap >= 3`) and guarantees
- *   at least 2 orphan lines and 2 widow lines on splits when `totalLines >= 4 && freshCap >= 4`.
- */
-export function splitParagraphLines(
-  totalLines: number,
-  remCap: number,
-  freshCap: number,
-  widowControl: boolean,
-  keepLinesTogether: boolean
+/** Computes row-span group start indices so `rowSpan > 1` groups break atomically. */
+export function computeTableRowSpanGroups(
+  rows: ReadonlyArray<ReadonlyArray<Readonly<{ rowSpan: number }>>>
 ): number[] {
-  if (totalLines <= 0) return [];
-  const safeFresh = Math.max(1, Math.floor(freshCap));
-  const safeRem = Math.max(0, Math.floor(remCap));
-
-  if (keepLinesTogether && totalLines <= safeFresh) {
-    return totalLines <= safeRem ? [totalLines] : [0, totalLines];
-  }
-
-  const needAt = (idx: number): number => {
-    if (!widowControl) return 1;
-    if (totalLines <= 3 && idx === 0) return totalLines;
-    if (idx === 0) return Math.min(2, totalLines);
-    if (idx === totalLines - 2) return 2;
-    return 1;
-  };
-
-  const chunks: number[] = [];
-  let idx = 0;
-  let cap = safeRem;
-  let isFresh = safeRem >= safeFresh;
-  const maxPages = totalLines + 4;
-
-  while (idx < totalLines && chunks.length < maxPages) {
-    let placed = 0;
-    while (idx < totalLines) {
-      const rem = cap - placed;
-      const need = needAt(idx);
-      const canFitNext = need <= safeFresh;
-      if (need <= rem) {
-        placed += 1;
-        idx += 1;
-      } else if (placed === 0 && isFresh) {
-        placed += 1;
-        idx += 1;
-      } else if (!canFitNext && rem >= 1) {
-        placed += 1;
-        idx += 1;
-      } else {
-        break;
-      }
+  const n = rows.length;
+  const maxEnd = new Array<number>(n);
+  for (let r = 0; r < n; r += 1) {
+    let end = r;
+    for (const cell of rows[r] ?? []) {
+      const span = cell?.rowSpan ?? 1;
+      if (span > 1) end = Math.max(end, Math.min(n - 1, r + span - 1));
     }
-    chunks.push(placed);
-    cap = safeFresh;
-    isFresh = true;
+    maxEnd[r] = end;
   }
-
-  return chunks;
+  const groupStart = new Array<number>(n);
+  let curStart = 0;
+  let curEnd = -1;
+  for (let r = 0; r < n; r += 1) {
+    if (r > curEnd) {
+      curStart = r;
+      curEnd = maxEnd[r];
+    } else if (maxEnd[r] > curEnd) curEnd = maxEnd[r];
+    groupStart[r] = curStart;
+  }
+  return groupStart;
 }
 
-/**
- * Typst monotonic `column_balancing_height`: finds the smallest column height
- * `H` (bounded by `maxHeight`) that packs all block heights into `columnCount`
- * columns while preserving document order.
- */
+/** Monotonic multi-column balancer packing ordered heights into `columnCount` columns. */
 export function balanceColumnBlocks(
   heights: readonly number[],
   columnCount: number,
-  maxHeight: number
+  maxHeight: number,
+  breakBeforeIndices?: ReadonlySet<number>
 ): {
   readonly balancedHeight: number;
   readonly columns: ReadonlyArray<readonly number[]>;
+  readonly placedCount: number;
 } {
   const cols = Math.max(1, Math.floor(columnCount));
   if (heights.length === 0) {
     return {
       balancedHeight: 0,
       columns: Array.from({ length: cols }, () => []),
+      placedCount: 0,
     };
   }
+  const norm = heights.map((h) => Math.max(0, h));
   if (cols === 1) {
-    const total = heights.reduce((sum, h) => sum + Math.max(0, h), 0);
+    const out: number[] = [];
+    let used = 0;
+    for (let i = 0; i < norm.length; i += 1) {
+      if (
+        i > 0 &&
+        (breakBeforeIndices?.has(i) || used + norm[i] > maxHeight + EPSILON)
+      ) {
+        break;
+      }
+      out.push(i);
+      used += norm[i];
+    }
     return {
-      balancedHeight: Math.min(maxHeight, total),
-      columns: [heights.map((_, idx) => idx)],
+      balancedHeight: Math.min(maxHeight, used),
+      columns: [out],
+      placedCount: out.length,
     };
   }
 
-  const normalized = heights.map((h) => Math.max(0, h));
-  const totalHeight = normalized.reduce((sum, h) => sum + h, 0);
-  const maxBlock = Math.max(...normalized);
-
-  const pack = (limit: number): number[][] | null => {
+  const pack = (
+    limit: number,
+    allowPartial: boolean
+  ): { cols: number[][]; placed: number } | null => {
     const out: number[][] = Array.from({ length: cols }, () => []);
-    let colIdx = 0;
-    let colUsed = 0;
-
-    for (let i = 0; i < normalized.length; i += 1) {
-      const h = normalized[i];
-      if (colUsed > 0 && colUsed + h > limit + EPSILON) {
-        colIdx += 1;
-        colUsed = 0;
-        if (colIdx >= cols) return null;
-      }
-      out[colIdx].push(i);
-      colUsed += h;
-    }
-    return out;
-  };
-
-  let lo = Math.max(maxBlock, totalHeight / cols);
-  let hi = Math.max(lo, Math.min(maxHeight, totalHeight));
-
-  const initialCols = pack(hi);
-  if (!initialCols) {
-    // Fallback when blocks exceed maxHeight across all columns: fill greedily up to maxHeight.
-    const greedy: number[][] = Array.from({ length: cols }, () => []);
-    let colIdx = 0;
-    let colUsed = 0;
-    for (let i = 0; i < normalized.length; i += 1) {
-      const h = normalized[i];
+    let c = 0;
+    let used = 0;
+    let placed = 0;
+    for (let i = 0; i < norm.length; i += 1) {
+      const h = norm[i];
       if (
-        colUsed > 0 &&
-        colUsed + h > maxHeight + EPSILON &&
-        colIdx + 1 < cols
+        (i > 0 && breakBeforeIndices?.has(i)) ||
+        (used > 0 && used + h > limit + EPSILON)
       ) {
-        colIdx += 1;
-        colUsed = 0;
+        c += 1;
+        used = 0;
+        if (c >= cols) return allowPartial ? { cols: out, placed } : null;
       }
-      greedy[colIdx].push(i);
-      colUsed += h;
+      if (used === 0 && h > limit + EPSILON && placed > 0 && !allowPartial) {
+        return null;
+      }
+      out[c].push(i);
+      used += h;
+      placed += 1;
     }
-    return { balancedHeight: maxHeight, columns: greedy };
+    return { cols: out, placed };
+  };
+  const maxColH = (groups: number[][]) =>
+    groups.reduce(
+      (m, g) =>
+        Math.max(
+          m,
+          g.reduce((s, idx) => s + norm[idx], 0)
+        ),
+      0
+    );
+
+  const fullFit = pack(maxHeight, false);
+  if (!fullFit) {
+    const partial = pack(maxHeight, true) ?? {
+      cols: Array.from({ length: cols }, () => []),
+      placed: 0,
+    };
+    return {
+      balancedHeight: Math.min(maxHeight, maxColH(partial.cols)),
+      columns: partial.cols,
+      placedCount: partial.placed,
+    };
   }
 
-  let bestCols = initialCols;
-  let bestHeight = hi;
-
-  // Monotonic binary search to 0.5px precision (<= 16 iterations).
+  const totalH = norm.reduce((s, h) => s + h, 0);
+  let lo = Math.max(Math.max(...norm), totalH / cols);
+  let hi = Math.max(lo, Math.min(maxHeight, totalH));
+  let bestCols = fullFit.cols;
+  let bestH = hi;
   for (let step = 0; step < 16 && hi - lo > 0.5; step += 1) {
     const mid = (lo + hi) / 2;
-    const candidate = pack(mid);
-    if (candidate) {
-      bestCols = candidate;
-      bestHeight = mid;
+    const cand = pack(mid, false);
+    if (cand) {
+      bestCols = cand.cols;
+      bestH = mid;
       hi = mid;
-    } else {
-      lo = mid;
-    }
+    } else lo = mid;
   }
-
-  let actualMax = 0;
-  for (const col of bestCols) {
-    const colH = col.reduce((sum, idx) => sum + normalized[idx], 0);
-    if (colH > actualMax) actualMax = colH;
-  }
-
   return {
-    balancedHeight: Math.min(bestHeight, actualMax),
+    balancedHeight: Math.min(bestH, maxColH(bestCols)),
     columns: bestCols,
+    placedCount: norm.length,
   };
 }
 
 interface NormalizedBudget {
-  readonly footnoteGapPx: number;
-  readonly footnoteSeparatorHeightPx: number;
-  readonly maxFootnoteAreaRatio: number;
-  readonly minBodyHeightPx: number;
+  readonly gapPx: number;
+  readonly maxRatio: number;
+  readonly sepPx: number;
 }
+const normalizeBudget = (b?: FlowFootnoteBudget): NormalizedBudget => ({
+  gapPx: Math.max(0, b?.footnoteGapPx ?? 4),
+  maxRatio: Math.min(0.85, Math.max(0.15, b?.maxFootnoteAreaRatio ?? 0.65)),
+  sepPx: Math.max(0, b?.footnoteSeparatorHeightPx ?? 16),
+});
 
-function normalizeBudget(input?: FlowFootnoteBudget): NormalizedBudget {
-  return {
-    footnoteGapPx: Math.max(0, input?.footnoteGapPx ?? 4),
-    footnoteSeparatorHeightPx: Math.max(
-      0,
-      input?.footnoteSeparatorHeightPx ?? 16
-    ),
-    maxFootnoteAreaRatio: Math.min(
-      0.85,
-      Math.max(0.15, input?.maxFootnoteAreaRatio ?? 0.65)
-    ),
-    minBodyHeightPx: Math.max(0, input?.minBodyHeightPx ?? 24),
-  };
-}
-
-function footnoteIncrementalHeight(
+function fnCostFor(
   existingCount: number,
   notes: readonly FlowSolverFootnote[],
   budget: NormalizedBudget
 ): number {
-  if (notes.length === 0) return 0;
-  let cost = 0;
-  let count = existingCount;
-  for (const note of notes) {
-    cost +=
-      count === 0 ? budget.footnoteSeparatorHeightPx : budget.footnoteGapPx;
-    cost += Math.max(0, note.height);
-    count += 1;
+  let total = 0;
+  for (let k = 0; k < notes.length; k += 1) {
+    total +=
+      (existingCount + k === 0 ? budget.sepPx : budget.gapPx) +
+      Math.max(0, notes[k].height);
   }
-  return cost;
-}
-
-function computeLineSplitForBlock(
-  lines: readonly FlowLineBox[],
-  remHeight: number,
-  freshHeight: number,
-  widowControl: boolean,
-  keepLinesTogether: boolean
-): {
-  readonly keepCount: number;
-  readonly nextChunks: readonly number[];
-} | null {
-  if (lines.length <= 1) return null;
-  const avgLineH =
-    lines.reduce((s, l) => s + Math.max(1, l.height), 0) / lines.length;
-  if (avgLineH <= 0) return null;
-
-  // Count how many leading lines actually fit within remHeight by exact bottom geometry.
-  let fittingLines = 0;
-  const baseTop = lines[0].top;
-  for (const line of lines) {
-    const bottom = line.top - baseTop + line.height;
-    if (bottom <= remHeight + EPSILON) {
-      fittingLines += 1;
-    } else {
-      break;
-    }
-  }
-  const freshLines = Math.max(
-    1,
-    Math.floor((freshHeight + EPSILON) / avgLineH)
-  );
-  const chunks = splitParagraphLines(
-    lines.length,
-    fittingLines,
-    freshLines,
-    widowControl,
-    keepLinesTogether
-  );
-  if (chunks.length <= 1) return null;
-  return {
-    keepCount: chunks[0],
-    nextChunks: chunks,
-  };
-}
-
-/** Optional footnote budget and checkpoint resume inputs for `solvePages`. */
-export interface SolvePagesOptions {
-  readonly budget?: FlowFootnoteBudget;
-  readonly fromCheckpoint?: FlowCheckpoint;
-  readonly maxIterations?: number;
-  readonly previousResult?: FlowSolverResult;
+  return total;
 }
 
 interface StickySnapshot {
@@ -429,14 +331,276 @@ interface StickySnapshot {
   readonly reservedIdsSnap: Set<string>;
   readonly used: number;
 }
+interface LineChunk {
+  readonly endLineExclusive: number;
+  readonly height: number;
+  readonly notes: readonly FlowSolverFootnote[];
+  readonly startLine: number;
+}
 
-/**
- * Pure headless Typst-grade pagination flow solver.
- * Handles `pageBreakBefore`, `pageBreakAfter`, `keepWithNext` sticky rollback with
- * deferred-note capacity safety, `keepLinesTogether`, `widowControl` lookahead,
- * coupled per-line footnotes, multi-section geometry, multi-column balancing, and
- * checkpoint-based incremental resume.
- */
+function placeLinesAcrossPages(
+  block: FlowSolverBlock,
+  blockNotes: readonly FlowSolverFootnote[],
+  budget: NormalizedBudget,
+  contentHeight: number,
+  fnCap: number,
+  initialFnCount: number,
+  initialFnUsed: number,
+  initialPageHasContent: boolean,
+  initialRemBody: number,
+  lines: readonly FlowLineBox[],
+  widowControl: boolean
+): {
+  readonly chunks: readonly LineChunk[];
+  readonly fitsOpeningPage: boolean;
+} {
+  const totalLines = lines.length;
+  const padTop = Math.max(0, block.containerPadTop ?? 0);
+  const padBottom = Math.max(0, block.containerPadBottom ?? 0);
+
+  const notesInRange = (s: number, e: number): FlowSolverFootnote[] => {
+    if (blockNotes.length === 0) return [];
+    const lo = s === 0 ? -Infinity : lines[s].breakOffset;
+    const hi = e >= totalLines ? Infinity : lines[e].breakOffset;
+    return blockNotes.filter((fn) => {
+      const o = fn.originOffset ?? 0;
+      return o >= lo && o < hi;
+    });
+  };
+  const spanH = (s: number, e: number) =>
+    Math.max(0, lines[e - 1].top + lines[e - 1].height - lines[s].top) +
+    (s === 0 ? padTop : 0) +
+    (e === totalLines ? padBottom : 0);
+
+  const fitSlice = (
+    start: number,
+    remBody: number,
+    fnCount: number,
+    fnUsed: number,
+    fresh: boolean
+  ): LineChunk | null => {
+    const remaining = totalLines - start;
+    if (remaining <= 0) return null;
+    let maxEnd = start;
+    for (let end = start + 1; end <= totalLines; end += 1) {
+      const sliceNotes = notesInRange(start, end);
+      const fc = fnCostFor(fnCount, sliceNotes, budget);
+      if (
+        spanH(start, end) + fc <= remBody + EPSILON &&
+        (sliceNotes.length === 0 ||
+          fnUsed + fc <= fnCap + EPSILON ||
+          fnCount === 0)
+      ) {
+        maxEnd = end;
+      } else break;
+    }
+    let placed = maxEnd - start;
+    if (placed === 0) {
+      if (!fresh) return null;
+      placed = 1;
+    }
+    if (widowControl) {
+      if (
+        start === 0 &&
+        totalLines <= 3 &&
+        placed < totalLines &&
+        !fresh &&
+        spanH(0, totalLines) <= contentHeight + EPSILON
+      ) {
+        return null;
+      }
+      if (
+        start === 0 &&
+        totalLines >= 4 &&
+        placed < 2 &&
+        !fresh &&
+        spanH(0, 2) <= contentHeight + EPSILON
+      ) {
+        return null;
+      }
+      if (placed < remaining && remaining - placed === 1) {
+        if (placed >= 3 || (start > 0 && placed >= 2)) placed -= 1;
+        else if (
+          !fresh &&
+          remaining <= 3 &&
+          spanH(start, totalLines) <= contentHeight + EPSILON
+        ) {
+          return null;
+        }
+      }
+    }
+    const end = start + placed;
+    return {
+      endLineExclusive: end,
+      height: spanH(start, end),
+      notes: notesInRange(start, end),
+      startLine: start,
+    };
+  };
+
+  const opening = fitSlice(
+    0,
+    initialRemBody,
+    initialFnCount,
+    initialFnUsed,
+    !initialPageHasContent
+  );
+  if (!opening) return { chunks: [], fitsOpeningPage: false };
+  const chunks: LineChunk[] = [opening];
+  let cursor = opening.endLineExclusive;
+  for (
+    let guard = 0;
+    cursor < totalLines && guard < totalLines + 4;
+    guard += 1
+  ) {
+    const next = fitSlice(cursor, contentHeight, 0, 0, true);
+    if (!next) break;
+    chunks.push(next);
+    cursor = next.endLineExclusive;
+  }
+  return { chunks, fitsOpeningPage: true };
+}
+
+function placeTableRowsAcrossPages(
+  table: FlowSolverTable,
+  blockAbsTop: number,
+  basePageIndex: number,
+  basePageTop: number,
+  contentTop: number,
+  contentHeight: number,
+  openingBodyBottom: number,
+  pageStride: number
+): Readonly<{
+  addedHeight: number;
+  effectivePinnedHeaderRows: number;
+  extraPages: number;
+  tableBreaks: readonly FlowTableRowBreakPlan[];
+}> {
+  const { groupStartRow, pinnedHeaderRowCount, rowHeights, rowKeys } = table;
+  const rowCount = rowHeights.length;
+  let effectivePinned = 0;
+  let repHeaderH = 0;
+  if (pinnedHeaderRowCount > 0 && rowCount > 1 && contentHeight > 0) {
+    let cand = Math.min(Math.floor(pinnedHeaderRowCount), rowCount - 1);
+    if (cand < rowCount && (groupStartRow[cand] ?? cand) < cand) {
+      cand = groupStartRow[cand] ?? 0;
+    }
+    if (cand > 0) {
+      let hh = 0;
+      for (let r = 0; r < cand; r += 1) hh += Math.max(0, rowHeights[r] ?? 0);
+      if (hh > 0 && hh <= contentHeight * MAX_REPEATED_HEADER_SHARE + EPSILON) {
+        effectivePinned = cand;
+        repHeaderH = hh;
+      }
+    }
+  }
+
+  const pageStart = (p: number) =>
+    basePageTop + (p - basePageIndex) * pageStride + contentTop;
+  const pageEnd = (p: number) =>
+    p === basePageIndex ? openingBodyBottom : pageStart(p) + contentHeight;
+  const firstRowTop = blockAbsTop + table.firstRowOffset;
+  let curPage =
+    basePageIndex +
+    Math.max(
+      0,
+      Math.floor(Math.max(0, firstRowTop - basePageTop) / pageStride)
+    );
+  let cursorY = firstRowTop;
+  let addedHeight = 0;
+  let pageHasRepHeader = false;
+  const rowStartY = new Array<number>(rowCount);
+  const seenKeys = new Set<string>();
+  const tableBreaks: FlowTableRowBreakPlan[] = [];
+
+  const advancePages = () => {
+    while (cursorY > pageEnd(curPage) + EPSILON) {
+      const prevEnd = pageEnd(curPage);
+      curPage += 1;
+      pageHasRepHeader = false;
+      if (pageEnd(curPage) <= prevEnd + EPSILON) break;
+    }
+  };
+  const emitBreak = (
+    rowIdx: number,
+    endRow: number,
+    targetTop: number,
+    fromTop: number
+  ): boolean => {
+    const key = rowKeys[rowIdx];
+    const gapHeight = Math.max(0, Math.round(targetTop - fromTop));
+    if (!key || gapHeight <= 0 || seenKeys.has(key)) return false;
+    const repeatHeaderCount =
+      effectivePinned > 0 && rowIdx >= effectivePinned ? effectivePinned : 0;
+    const reserve = repeatHeaderCount > 0 ? repHeaderH : 0;
+    seenKeys.add(key);
+    tableBreaks.push({ gapHeight, repeatHeaderCount, rowKey: key });
+    addedHeight += gapHeight + reserve;
+    let off = 0;
+    for (let k = rowIdx; k <= endRow; k += 1) {
+      rowStartY[k] = targetTop + reserve + off;
+      off += Math.max(0, rowHeights[k] ?? 0);
+    }
+    cursorY = targetTop + reserve + off;
+    pageHasRepHeader = repeatHeaderCount > 0;
+    advancePages();
+    return true;
+  };
+
+  for (let r = 0; r < rowCount; r += 1) {
+    rowStartY[r] = cursorY;
+    const rowH = Math.max(0, rowHeights[r] ?? 0);
+    const startOfPage = pageStart(curPage);
+    if (
+      r > 0 &&
+      cursorY < startOfPage - EPSILON &&
+      (groupStartRow[r] ?? r) === r &&
+      emitBreak(r, r, startOfPage, cursorY)
+    ) {
+      continue;
+    }
+    if (r > 0 && cursorY + rowH > pageEnd(curPage) + EPSILON) {
+      const brIdx = groupStartRow[r] ?? r;
+      const brTop = brIdx === r ? cursorY : (rowStartY[brIdx] ?? cursorY);
+      const bodyOrigin = startOfPage + (pageHasRepHeader ? repHeaderH : 0);
+      if (brIdx > 0 && brTop > bodyOrigin + EPSILON) {
+        const nextTop = pageStart(curPage + 1);
+        const key = rowKeys[brIdx];
+        if (key && !seenKeys.has(key) && Math.round(nextTop - brTop) > 0) {
+          curPage += 1;
+          if (emitBreak(brIdx, r, nextTop, brTop)) continue;
+        }
+      }
+    }
+    cursorY += rowH;
+    advancePages();
+  }
+  return {
+    addedHeight,
+    effectivePinnedHeaderRows: effectivePinned,
+    extraPages: Math.max(0, curPage - basePageIndex),
+    tableBreaks,
+  };
+}
+
+function checkpointsMatch(a: FlowCheckpoint, b: FlowCheckpoint): boolean {
+  return (
+    a.blockIndex === b.blockIndex &&
+    a.sectionIndex === b.sectionIndex &&
+    a.sectionPageIndex === b.sectionPageIndex &&
+    a.deferredFootnotes.length === b.deferredFootnotes.length &&
+    a.reservedFootnoteIds.length === b.reservedFootnoteIds.length &&
+    a.deferredFootnotes.every(
+      (f, k) =>
+        f.id === b.deferredFootnotes[k].id &&
+        f.originBlockKey === b.deferredFootnotes[k].originBlockKey &&
+        Math.abs(f.height - b.deferredFootnotes[k].height) <= EPSILON
+    ) &&
+    a.reservedFootnoteIds.every((id, k) => id === b.reservedFootnoteIds[k])
+  );
+}
+
+/** Pure headless pagination flow solver (blocks, prose line splits, tables, footnotes, columns, sections, checkpoint resume). */
 export function solvePages(
   blocks: readonly FlowSolverBlock[],
   sections: readonly FlowSolverSection[],
@@ -447,53 +611,129 @@ export function solvePages(
   }
 
   const budget = normalizeBudget(options?.budget);
-  const checkpoint = options?.fromCheckpoint;
+  const cp = options?.fromCheckpoint;
   const prevResult = options?.previousResult;
+  const dirtyEnd = options?.dirtyEndBlockIndex;
 
   const pages: FlowPagePlan[] =
-    checkpoint && prevResult
-      ? prevResult.pages.slice(0, checkpoint.pageIndex)
-      : [];
+    cp && prevResult ? prevResult.pages.slice(0, cp.pageIndex) : [];
   const checkpoints: FlowCheckpoint[] =
-    checkpoint && prevResult
-      ? prevResult.checkpoints.slice(0, checkpoint.pageIndex)
+    cp && prevResult
+      ? prevResult.checkpoints.filter((c) => c.pageIndex < cp.pageIndex)
       : [];
   const placements: FlowBlockPlacement[] =
-    checkpoint && prevResult
-      ? prevResult.placements.filter((p) => p.pageIndex < checkpoint.pageIndex)
+    cp && prevResult
+      ? prevResult.placements.filter((p) => p.blockIndex < cp.blockIndex)
       : [];
 
-  let i = checkpoint ? checkpoint.blockIndex : 0;
-  let deferredFns: FlowPlacedFootnote[] = checkpoint
-    ? checkpoint.deferredFootnotes.slice()
-    : [];
-  const reservedFootnoteIds = new Set<string>(
-    checkpoint ? checkpoint.reservedFootnoteIds : []
-  );
-  let activeSectionIndex = checkpoint
-    ? checkpoint.sectionIndex
-    : (blocks[0]?.sectionIndex ?? 0);
-  let sectionPageIndex = checkpoint ? checkpoint.sectionPageIndex : 0;
-  let nextPageTop = checkpoint ? checkpoint.pageTop : 0;
+  const prevCpByBlock = new Map<number, FlowCheckpoint>();
+  if (cp && prevResult) {
+    for (const c of prevResult.checkpoints) {
+      if (c.pageIndex > cp.pageIndex && !prevCpByBlock.has(c.blockIndex)) {
+        prevCpByBlock.set(c.blockIndex, c);
+      }
+    }
+  }
 
-  const getSection = (secIdx: number): FlowSolverSection =>
-    sections[Math.min(Math.max(0, secIdx), sections.length - 1)];
+  let i = cp ? cp.blockIndex : 0;
+  let deferredFns: FlowPlacedFootnote[] = cp
+    ? cp.deferredFootnotes.slice()
+    : [];
+  const reservedIds = new Set<string>(cp ? cp.reservedFootnoteIds : []);
+  const placedInsertionPages = new Map<string, number>();
+  for (const p of pages) {
+    for (const fn of p.footnotes) placedInsertionPages.set(fn.id, p.index);
+  }
+
+  let activeSectionIndex = cp
+    ? cp.sectionIndex
+    : (blocks[0]?.sectionIndex ?? 0);
+  let sectionPageIndex = cp ? cp.sectionPageIndex : 0;
+  let nextPageTop = cp ? cp.pageTop : 0;
+  let pendingTail: {
+    readonly blockIndex: number;
+    readonly fnUsed: number;
+    readonly pageFns: FlowPlacedFootnote[];
+    readonly used: number;
+  } | null = null;
+
+  const getSection = (idx: number) =>
+    sections[Math.min(Math.max(0, idx), sections.length - 1)];
+
+  const appendFootnotes = (
+    target: FlowPlacedFootnote[],
+    startUsed: number,
+    notes: readonly FlowSolverFootnote[],
+    originKey: string,
+    pageIdx: number,
+    cap: number,
+    allowDefer: boolean
+  ): number => {
+    let cur = startUsed;
+    for (const fn of notes) {
+      if (reservedIds.has(fn.id)) continue;
+      const overhead = target.length === 0 ? budget.sepPx : budget.gapPx;
+      const h = Math.max(0, fn.height);
+      if (
+        !allowDefer ||
+        cur + overhead + h <= cap + EPSILON ||
+        target.length === 0
+      ) {
+        cur += overhead + h;
+        target.push({ height: h, id: fn.id, originBlockKey: originKey });
+        placedInsertionPages.set(fn.id, pageIdx);
+      } else {
+        deferredFns.push({ height: h, id: fn.id, originBlockKey: originKey });
+      }
+      reservedIds.add(fn.id);
+    }
+    return cur;
+  };
+
+  const emitPage = (
+    sec: FlowSolverSection,
+    colCount: number,
+    blockIndices: readonly number[],
+    footnotes: readonly FlowPlacedFootnote[],
+    footnoteHeight: number
+  ) => {
+    const idx = pages.length;
+    const top = nextPageTop;
+    pages.push({
+      blockIndices,
+      columnCount: colCount,
+      contentHeight: Math.max(1, sec.contentHeight),
+      contentLeft: sec.contentLeft ?? 0,
+      contentTop: sec.contentTop ?? 0,
+      contentWidth: Math.max(1, sec.contentWidth),
+      footnoteHeight,
+      footnotes,
+      height: sec.pageHeight,
+      index: idx,
+      sectionIndex: activeSectionIndex,
+      sectionPageIndex,
+      top,
+      width: sec.pageWidth,
+    });
+    nextPageTop = top + sec.pageHeight + sec.pageGap;
+    sectionPageIndex += 1;
+  };
 
   const maxGuardSteps = Math.max(
     64,
-    (blocks.length + deferredFns.length) * 4 + 32
+    (blocks.length + deferredFns.length) * 6 + 64
   );
-  let guardSteps = 0;
-
-  while (i < blocks.length || deferredFns.length > 0) {
-    guardSteps += 1;
-    if (guardSteps > maxGuardSteps) {
+  for (
+    let steps = 0;
+    i < blocks.length || deferredFns.length > 0 || pendingTail !== null;
+    steps += 1
+  ) {
+    if (steps >= maxGuardSteps) {
       throw new Error(
         `solvePages exceeded max guard steps (${maxGuardSteps}) at block ${i}`
       );
     }
-
-    if (i < blocks.length) {
+    if (!pendingTail && i < blocks.length) {
       const nextSec = blocks[i].sectionIndex ?? 0;
       if (nextSec !== activeSectionIndex) {
         activeSectionIndex = nextSec;
@@ -510,62 +750,134 @@ export function solvePages(
     const contentWidth = Math.max(1, sec.contentWidth);
     const columnCount = Math.max(1, Math.floor(sec.columnCount ?? 1));
     const columnGap = Math.max(0, sec.columnGap ?? 24);
-    const fnCap = Math.floor(contentHeight * budget.maxFootnoteAreaRatio);
+    const fnCap = Math.floor(contentHeight * budget.maxRatio);
 
-    checkpoints.push({
-      blockIndex: i,
-      deferredFootnotes: deferredFns.slice(),
-      pageIndex,
-      pageTop,
-      reservedFootnoteIds: Array.from(reservedFootnoteIds),
-      sectionIndex: activeSectionIndex,
-      sectionPageIndex,
-    });
+    if (!pendingTail) {
+      const currentCp: FlowCheckpoint = {
+        blockIndex: i,
+        deferredFootnotes: deferredFns.slice(),
+        pageIndex,
+        pageTop,
+        reservedFootnoteIds: Array.from(reservedIds),
+        sectionIndex: activeSectionIndex,
+        sectionPageIndex,
+      };
+      if (
+        cp &&
+        prevResult &&
+        dirtyEnd !== undefined &&
+        i > dirtyEnd &&
+        pageIndex > cp.pageIndex
+      ) {
+        const matched = prevCpByBlock.get(i);
+        if (matched && checkpointsMatch(currentCp, matched)) {
+          const pDelta = pageIndex - matched.pageIndex;
+          const yDelta = pageTop - matched.pageTop;
+          for (const oc of prevResult.checkpoints) {
+            if (oc.pageIndex >= matched.pageIndex) {
+              checkpoints.push({
+                ...oc,
+                pageIndex: oc.pageIndex + pDelta,
+                pageTop: oc.pageTop + yDelta,
+              });
+            }
+          }
+          for (let p = matched.pageIndex; p < prevResult.pages.length; p += 1) {
+            const op = prevResult.pages[p];
+            pages.push({
+              ...op,
+              index: op.index + pDelta,
+              top: op.top + yDelta,
+            });
+          }
+          for (const opl of prevResult.placements) {
+            if (opl.blockIndex < matched.blockIndex) continue;
+            const pp = placedInsertionPages.get(opl.key);
+            if (opl.height === 0 && pp !== undefined) {
+              placements.push({
+                ...opl,
+                endPageIndex: pp,
+                pageIndex: pp,
+                top: pages[pp]?.top ?? opl.top,
+              });
+            } else {
+              placements.push({
+                ...opl,
+                endPageIndex: opl.endPageIndex + pDelta,
+                lineBreaks: opl.lineBreaks.map((lb) => ({
+                  ...lb,
+                  targetPageIndex: lb.targetPageIndex + pDelta,
+                })),
+                pageIndex: opl.pageIndex + pDelta,
+                top: opl.top + yDelta,
+              });
+            }
+          }
+          break;
+        }
+      }
+      checkpoints.push(currentCp);
+    }
 
-    let used = 0;
-    let fnUsed = 0;
-    let pageBlockIndices: number[] = [];
-    let pageFns: FlowPlacedFootnote[] = [];
+    let used: number = pendingTail?.used ?? 0;
+    let fnUsed: number = pendingTail?.fnUsed ?? 0;
+    let pageBlockIndices: number[] = pendingTail
+      ? [pendingTail.blockIndex]
+      : [];
+    let pageFns: FlowPlacedFootnote[] = pendingTail ? pendingTail.pageFns : [];
+    pendingTail = null;
     let stickySnap: StickySnapshot | null = null;
     let stickable = true;
 
-    // 1. Drain deferred footnotes first on this page.
     const remainingDeferred: FlowPlacedFootnote[] = [];
-    for (const defFn of deferredFns) {
-      const overhead =
-        pageFns.length === 0
-          ? budget.footnoteSeparatorHeightPx
-          : budget.footnoteGapPx;
-      const cost = overhead + Math.max(0, defFn.height);
+    for (const df of deferredFns) {
+      const cost =
+        (pageFns.length === 0 ? budget.sepPx : budget.gapPx) +
+        Math.max(0, df.height);
       if (fnUsed + cost <= fnCap + EPSILON || pageFns.length === 0) {
         fnUsed += cost;
-        pageFns.push(defFn);
-      } else {
-        remainingDeferred.push(defFn);
-      }
+        pageFns.push(df);
+        placedInsertionPages.set(df.id, pageIndex);
+      } else remainingDeferred.push(df);
     }
     deferredFns = remainingDeferred;
 
-    // Distinguish truly empty page (used === 0 && fnUsed === 0) from one carrying deferred notes.
-    let pageHasRegionContent = fnUsed > 0;
-    let pageHasBody = false;
+    let pageHasRegionContent = fnUsed > 0 || pageBlockIndices.length > 0;
+    let pageHasBody = pageBlockIndices.length > 0;
 
     if (columnCount > 1 && i < blocks.length) {
-      // Multi-column section page pass with `columnSpan: 'all'` balancing.
-      const colWidth =
-        (contentWidth - (columnCount - 1) * columnGap) / columnCount;
-      const colBodyCap = Math.max(1, contentHeight - fnUsed);
-      let bandTop = 0;
-
+      const colW = (contentWidth - (columnCount - 1) * columnGap) / columnCount;
+      let bandTop = used;
       while (i < blocks.length) {
         const b = blocks[i];
-        const bSec = b.sectionIndex ?? 0;
-        if (bSec !== activeSectionIndex) break;
-        if (b.pageBreakBefore && pageHasBody) break;
-
+        if (
+          (b.sectionIndex ?? 0) !== activeSectionIndex ||
+          (b.pageBreakBefore && pageHasBody)
+        ) {
+          break;
+        }
         if (b.columnSpan === 'all') {
           const h = Math.max(0, b.height);
-          if (bandTop + h > colBodyCap + EPSILON && pageHasBody) break;
+          const sn = (b.footnotes ?? []).filter(
+            (fn) => !reservedIds.has(fn.id)
+          );
+          const sc = fnCostFor(pageFns.length, sn, budget);
+          if (
+            (bandTop + h + sc > Math.max(1, contentHeight - fnUsed) + EPSILON ||
+              (sc > 0 && fnUsed + sc > fnCap + EPSILON)) &&
+            pageHasBody
+          ) {
+            break;
+          }
+          fnUsed = appendFootnotes(
+            pageFns,
+            fnUsed,
+            sn,
+            b.key,
+            pageIndex,
+            fnCap,
+            true
+          );
           placements.push({
             blockIndex: i,
             columnIndex: 0,
@@ -587,121 +899,160 @@ export function solvePages(
           if (b.pageBreakAfter) break;
           continue;
         }
-
-        // Collect contiguous multi-column run until next `columnSpan: 'all'`, section change, or page overflow.
         const runStart = i;
-        const runHeights: number[] = [];
-        const remainingBandH = Math.max(1, colBodyCap - bandTop);
-        let runTotalH = 0;
-
+        const runH: number[] = [];
+        const breakIdxs = new Set<number>();
+        let runNoteCost = 0;
+        let runNoteCount = pageFns.length;
+        let overflowed = false;
         while (i < blocks.length) {
           const cur = blocks[i];
-          if ((cur.sectionIndex ?? 0) !== activeSectionIndex) break;
-          if (cur.columnSpan === 'all') break;
-          if (cur.pageBreakBefore && (pageHasBody || runHeights.length > 0)) {
-            break;
-          }
-          const h = Math.max(0, cur.height);
           if (
-            runHeights.length > 0 &&
-            runTotalH + h > remainingBandH * columnCount + EPSILON
+            (cur.sectionIndex ?? 0) !== activeSectionIndex ||
+            cur.columnSpan === 'all'
           ) {
             break;
           }
-          runHeights.push(h);
-          runTotalH += h;
+          if (cur.pageBreakBefore && (pageHasBody || runH.length > 0)) {
+            overflowed = true;
+            break;
+          }
+          const curH = Math.max(0, cur.height);
+          const cn = (cur.footnotes ?? []).filter(
+            (fn) => !reservedIds.has(fn.id)
+          );
+          const cc = fnCostFor(runNoteCount, cn, budget);
+          const avail = Math.max(
+            0,
+            contentHeight - (fnUsed + runNoteCost + cc) - bandTop
+          );
+          const nextH = [...runH, curH];
+          const nextB = new Set(breakIdxs);
+          if (cur.columnBreakBefore && runH.length > 0) nextB.add(runH.length);
+          const trial = balanceColumnBlocks(
+            nextH,
+            columnCount,
+            Math.max(1, avail),
+            nextB
+          );
+          const fitsNotes =
+            fnUsed + runNoteCost + cc <= fnCap + EPSILON ||
+            (pageFns.length === 0 && runNoteCount === 0);
+          if (
+            (curH > avail + EPSILON ||
+              trial.placedCount < nextH.length ||
+              !fitsNotes) &&
+            (pageHasBody || runH.length > 0)
+          ) {
+            overflowed = true;
+            break;
+          }
+          runH.push(curH);
+          if (cur.columnBreakBefore && runH.length > 1) {
+            breakIdxs.add(runH.length - 1);
+          }
+          runNoteCost += cc;
+          runNoteCount += cn.length;
           i += 1;
-          if (cur.pageBreakAfter) break;
+          if (cur.pageBreakAfter) {
+            overflowed = true;
+            break;
+          }
         }
-
-        if (runHeights.length === 0) break;
-
-        const balanced = balanceColumnBlocks(
-          runHeights,
+        if (runH.length === 0) break;
+        for (let r = 0; r < runH.length; r += 1) {
+          fnUsed = appendFootnotes(
+            pageFns,
+            fnUsed,
+            blocks[runStart + r].footnotes ?? [],
+            blocks[runStart + r].key,
+            pageIndex,
+            fnCap,
+            true
+          );
+        }
+        const bal = balanceColumnBlocks(
+          runH,
           columnCount,
-          remainingBandH
+          Math.max(1, contentHeight - fnUsed - bandTop),
+          breakIdxs
         );
-        let placedCount = 0;
-        for (let c = 0; c < balanced.columns.length; c += 1) {
+        for (let c = 0; c < bal.columns.length; c += 1) {
           let colY = bandTop;
-          for (const relIdx of balanced.columns[c]) {
-            const absIdx = runStart + relIdx;
-            const cur = blocks[absIdx];
-            const h = Math.max(0, cur.height);
+          for (const rel of bal.columns[c]) {
+            const abs = runStart + rel;
+            const h = Math.max(0, blocks[abs].height);
             placements.push({
-              blockIndex: absIdx,
+              blockIndex: abs,
               columnIndex: c,
               endPageIndex: pageIndex,
               height: h,
-              key: cur.key,
-              left: contentLeft + c * (colWidth + columnGap),
+              key: blocks[abs].key,
+              left: contentLeft + c * (colW + columnGap),
               lineBreaks: [],
               pageIndex,
               sectionIndex: activeSectionIndex,
               top: pageTop + contentTop + colY,
-              width: colWidth,
+              width: colW,
             });
-            pageBlockIndices.push(absIdx);
+            pageBlockIndices.push(abs);
             colY += h;
-            placedCount += 1;
           }
         }
-        bandTop += balanced.balancedHeight;
+        bandTop += bal.balancedHeight;
         pageHasBody = true;
         pageHasRegionContent = true;
-        if (placedCount < runHeights.length) {
-          i = runStart + placedCount;
+        if (bal.placedCount < runH.length) {
+          i = runStart + bal.placedCount;
           break;
         }
-        if (blocks[i - 1]?.pageBreakAfter) break;
-        if (bandTop >= colBodyCap - EPSILON) break;
+        if (
+          overflowed ||
+          blocks[i - 1]?.pageBreakAfter ||
+          bandTop >= contentHeight - fnUsed - EPSILON
+        ) {
+          break;
+        }
       }
-
-      pages.push({
-        blockIndices: pageBlockIndices,
-        columnCount,
-        contentHeight,
-        contentLeft,
-        contentTop,
-        contentWidth,
-        footnoteHeight: fnUsed,
-        footnotes: pageFns,
-        height: sec.pageHeight,
-        index: pageIndex,
-        sectionIndex: activeSectionIndex,
-        sectionPageIndex,
-        top: pageTop,
-        width: sec.pageWidth,
-      });
-      nextPageTop = pageTop + sec.pageHeight + sec.pageGap;
-      sectionPageIndex += 1;
+      emitPage(sec, columnCount, pageBlockIndices, pageFns, fnUsed);
       continue;
     }
 
-    // 2. Single-column Typst Distributor flow loop.
+    let splitProducedContinuation = false;
     while (i < blocks.length) {
       const b = blocks[i];
-      const bSec = b.sectionIndex ?? 0;
-      if (bSec !== activeSectionIndex) break;
-
-      if (b.pageBreakBefore && pageHasBody) {
-        break;
+      if ((b.sectionIndex ?? 0) !== activeSectionIndex) break;
+      if (reservedIds.has(b.key)) {
+        const pp = placedInsertionPages.get(b.key) ?? pageIndex;
+        placements.push({
+          blockIndex: i,
+          columnIndex: 0,
+          endPageIndex: pp,
+          height: 0,
+          key: b.key,
+          left: contentLeft,
+          lineBreaks: [],
+          pageIndex: pp,
+          sectionIndex: activeSectionIndex,
+          top: pages[pp]?.top ?? pageTop,
+          width: contentWidth,
+        });
+        i += 1;
+        continue;
       }
+      if (b.pageBreakBefore && pageHasBody) break;
 
       const marginTop = pageHasBody
         ? Math.max(0, b.collapsedMarginTop ?? 0)
         : 0;
       const height = Math.max(0, b.height);
       const bodyLimit = contentHeight - fnUsed;
-      const widowControl = b.widowControl !== false;
       const keepLines = Boolean(b.keepLinesTogether);
       const isSticky = Boolean(b.keepWithNext);
 
       if (isSticky && stickySnap === null && stickable) {
-        if (!pageHasRegionContent) {
-          // Fresh empty page: prevent infinite rollback loops if chain exceeds one page.
-          stickable = false;
-        } else {
+        if (!pageHasRegionContent) stickable = false;
+        else {
           stickySnap = {
             blockIndex: i,
             deferredSnap: deferredFns.slice(),
@@ -709,180 +1060,283 @@ export function solvePages(
             pageBlockIndices: pageBlockIndices.slice(),
             pageFns: pageFns.slice(),
             placementsLen: placements.length,
-            reservedIdsSnap: new Set(reservedFootnoteIds),
+            reservedIdsSnap: new Set(reservedIds),
             used,
           };
         }
       }
 
       const blockNotes = (b.footnotes ?? []).filter(
-        (fn) => !reservedFootnoteIds.has(fn.id)
+        (fn) => !reservedIds.has(fn.id)
       );
-      const notesCost = footnoteIncrementalHeight(
-        pageFns.length,
-        blockNotes,
-        budget
-      );
+      const notesCost = fnCostFor(pageFns.length, blockNotes, budget);
+      const overflowsBody =
+        used + marginTop + height > bodyLimit + EPSILON ||
+        (blockNotes.length > 0 &&
+          used + marginTop + height + notesCost > bodyLimit + EPSILON);
 
-      // Check mid-paragraph line splitting when measured lines exist and block overflows.
-      const overflowsBody = used + marginTop + height > bodyLimit + EPSILON;
       if (
-        overflowsBody &&
-        b.splittable &&
-        !keepLines &&
-        b.lines &&
-        b.lines.length > 1
+        b.table &&
+        (!keepLines ||
+          (!pageHasRegionContent && height > contentHeight + EPSILON))
       ) {
-        const remForBlock = Math.max(0, bodyLimit - (used + marginTop));
-        const splitPlan = computeLineSplitForBlock(
-          b.lines,
-          remForBlock,
-          contentHeight,
-          widowControl,
-          keepLines
-        );
-        if (splitPlan && splitPlan.keepCount > 0) {
-          // Emit intra-block breaks spanning continuation pages.
-          const lineBreaks: FlowLineBreakPlan[] = [];
-          let lineCursor = 0;
-          let targetPage = pageIndex;
-          const totalGap = sec.pageHeight - contentHeight + sec.pageGap;
-
-          for (let c = 0; c < splitPlan.nextChunks.length; c += 1) {
-            const countInChunk = splitPlan.nextChunks[c];
-            if (c > 0 && countInChunk > 0 && lineCursor < b.lines.length) {
-              const firstLineOnNext = b.lines[lineCursor];
-              const prevLine = b.lines[lineCursor - 1];
-              const prevBottom = prevLine ? prevLine.top + prevLine.height : 0;
-              const currentPageEnd =
-                c === 1 ? bodyLimit - (used + marginTop) : contentHeight;
-              const remainingToBottom = Math.max(
-                0,
-                currentPageEnd - (c === 1 ? prevBottom : 0)
-              );
-              const advance = Math.max(totalGap, remainingToBottom + totalGap);
-              lineBreaks.push({
-                advance,
-                hyphen: Boolean(prevLine?.hyphenated),
-                offset: firstLineOnNext.breakOffset,
-                targetPageIndex: targetPage,
-              });
-            }
-            lineCursor += countInChunk;
-            targetPage += 1;
-          }
-
-          // Place footnotes cited in the kept lines on this page; defer continuation-line notes.
-          const keptEndOffset =
-            b.lines[splitPlan.keepCount]?.breakOffset ??
-            Number.POSITIVE_INFINITY;
-          const keptNotes: FlowSolverFootnote[] = [];
-          const laterNotes: FlowSolverFootnote[] = [];
-          for (const fn of blockNotes) {
-            if ((fn.originOffset ?? 0) < keptEndOffset) {
-              keptNotes.push(fn);
-            } else {
-              laterNotes.push(fn);
-            }
-          }
-          const keptNotesCost = footnoteIncrementalHeight(
-            pageFns.length,
-            keptNotes,
-            budget
+        const probeH =
+          b.table.pinnedHeaderRowCount > 0 &&
+          b.table.firstRowOffset + b.table.pinnedOpeningHeight <= contentHeight
+            ? b.table.firstRowOffset + b.table.pinnedOpeningHeight
+            : b.table.firstRowOffset + b.table.firstGroupHeight;
+        if (
+          used + marginTop + probeH > bodyLimit + EPSILON &&
+          pageHasRegionContent
+        ) {
+          break;
+        }
+        if (overflowsBody) {
+          const blockAbsTop = pageTop + contentTop + used + marginTop;
+          const stride = sec.pageHeight + sec.pageGap;
+          fnUsed = appendFootnotes(
+            pageFns,
+            fnUsed,
+            blockNotes,
+            b.key,
+            pageIndex,
+            fnCap,
+            true
           );
-          if (
-            keptNotes.length > 0 &&
-            (fnUsed + keptNotesCost > fnCap + EPSILON ||
-              used +
-                marginTop +
-                (b.lines[splitPlan.keepCount - 1].top +
-                  b.lines[splitPlan.keepCount - 1].height) +
-                fnUsed +
-                keptNotesCost >
-                contentHeight + EPSILON) &&
-            pageHasRegionContent
+          const openingBottom =
+            pageTop + contentTop + Math.max(1, contentHeight - fnUsed);
+          const solved = placeTableRowsAcrossPages(
+            b.table,
+            blockAbsTop,
+            pageIndex,
+            pageTop,
+            contentTop,
+            contentHeight,
+            openingBottom,
+            stride
+          );
+          const totalH = height + solved.addedHeight;
+          const visBottom = Math.max(
+            blockAbsTop,
+            blockAbsTop + totalH - Math.max(0, b.trailingPadding ?? 0)
+          );
+          let extra = solved.extraPages;
+          while (
+            visBottom > openingBottom + extra * stride + EPSILON &&
+            extra < 500
           ) {
-            // Citing line + footnote cannot fit on this page -> move block to next page.
-            break;
+            extra += 1;
           }
-
-          for (const fn of keptNotes) {
-            const overhead =
-              pageFns.length === 0
-                ? budget.footnoteSeparatorHeightPx
-                : budget.footnoteGapPx;
-            fnUsed += overhead + Math.max(0, fn.height);
-            const placed: FlowPlacedFootnote = {
-              height: Math.max(0, fn.height),
-              id: fn.id,
-              originBlockKey: b.key,
-            };
-            pageFns.push(placed);
-            reservedFootnoteIds.add(fn.id);
-          }
-          for (const fn of laterNotes) {
-            deferredFns.push({
-              height: Math.max(0, fn.height),
-              id: fn.id,
-              originBlockKey: b.key,
-            });
-            reservedFootnoteIds.add(fn.id);
-          }
-
-          const endPageIndex = lineBreaks.at(-1)?.targetPageIndex ?? pageIndex;
-
           placements.push({
             blockIndex: i,
             columnIndex: 0,
-            endPageIndex,
-            height,
+            effectivePinnedHeaderRows: solved.effectivePinnedHeaderRows,
+            endPageIndex: pageIndex + extra,
+            height: totalH,
             key: b.key,
             left: contentLeft,
-            lineBreaks,
+            lineBreaks: [],
             pageIndex,
             sectionIndex: activeSectionIndex,
-            top: pageTop + contentTop + used + marginTop,
+            tableBreaks: solved.tableBreaks,
+            top: blockAbsTop,
             width: contentWidth,
           });
           pageBlockIndices.push(i);
-          used = contentHeight - fnUsed;
-          pageHasBody = true;
-          pageHasRegionContent = true;
+          if (extra === 0) {
+            used += marginTop + totalH;
+            pageHasBody = true;
+            pageHasRegionContent = true;
+            i += 1;
+            if (!isSticky) {
+              stickySnap = null;
+              stickable = true;
+            }
+            if (b.pageBreakAfter) break;
+            continue;
+          }
+          emitPage(sec, 1, pageBlockIndices, pageFns, fnUsed);
+          for (let c = 1; c < extra; c += 1) emitPage(sec, 1, [i], [], 0);
+          const doneIdx = i;
           i += 1;
           if (!isSticky) {
             stickySnap = null;
             stickable = true;
           }
+          if (b.pageBreakAfter) emitPage(sec, 1, [doneIdx], [], 0);
+          else {
+            pendingTail = {
+              blockIndex: doneIdx,
+              fnUsed: 0,
+              pageFns: [],
+              used: Math.max(
+                0,
+                blockAbsTop + totalH - (nextPageTop + contentTop)
+              ),
+            };
+          }
+          splitProducedContinuation = true;
           break;
         }
       }
 
-      if (overflowsBody && pageHasRegionContent) {
-        break;
+      const impossibleKeepLines =
+        keepLines &&
+        !pageHasRegionContent &&
+        height > contentHeight + EPSILON &&
+        Boolean(b.lines && b.lines.length > 1);
+      if (
+        overflowsBody &&
+        (b.splittable || impossibleKeepLines) &&
+        (!keepLines || impossibleKeepLines) &&
+        b.lines &&
+        b.lines.length > 1
+      ) {
+        const placed = placeLinesAcrossPages(
+          b,
+          blockNotes,
+          budget,
+          contentHeight,
+          fnCap,
+          pageFns.length,
+          fnUsed,
+          pageHasRegionContent,
+          Math.max(0, bodyLimit - (used + marginTop)),
+          b.lines,
+          b.widowControl !== false
+        );
+        if (placed.fitsOpeningPage && placed.chunks.length > 1) {
+          const { chunks } = placed;
+          const baseTop = b.lines[0].top;
+          const padTop = Math.max(0, b.containerPadTop ?? 0);
+          const blockAbsTop = pageTop + contentTop + used + marginTop;
+          const stride = sec.pageHeight + sec.pageGap;
+          const lineBreaks: FlowLineBreakPlan[] = [];
+          let cumAdv = 0;
+          fnUsed = appendFootnotes(
+            pageFns,
+            fnUsed,
+            chunks[0].notes,
+            b.key,
+            pageIndex,
+            fnCap,
+            false
+          );
+
+          for (let c = 1; c < chunks.length; c += 1) {
+            const prevL = b.lines[chunks[c - 1].endLineExclusive - 1];
+            const nextL = b.lines[chunks[c].startLine];
+            const cutY = padTop + (prevL.top - baseTop + prevL.height) + cumAdv;
+            const resumeY = pageTop + c * stride + contentTop - blockAbsTop;
+            const advance = Math.max(
+              0,
+              resumeY - (padTop + (nextL.top - baseTop) + cumAdv)
+            );
+            cumAdv += advance;
+            lineBreaks.push({
+              advance,
+              cutY,
+              hyphen: Boolean(prevL.hyphenated),
+              offset: nextL.breakOffset,
+              resumeY,
+              targetPageIndex: pageIndex + c,
+            });
+          }
+
+          placements.push({
+            blockIndex: i,
+            columnIndex: 0,
+            endPageIndex: pageIndex + chunks.length - 1,
+            height: height + cumAdv,
+            key: b.key,
+            left: contentLeft,
+            lineBreaks,
+            pageIndex,
+            ...(impossibleKeepLines ? { relaxedKeepLines: true } : {}),
+            sectionIndex: activeSectionIndex,
+            top: blockAbsTop,
+            width: contentWidth,
+          });
+          pageBlockIndices.push(i);
+          emitPage(sec, 1, pageBlockIndices, pageFns, fnUsed);
+          for (let c = 1; c < chunks.length - 1; c += 1) {
+            const cf: FlowPlacedFootnote[] = [];
+            emitPage(
+              sec,
+              1,
+              [i],
+              cf,
+              appendFootnotes(
+                cf,
+                0,
+                chunks[c].notes,
+                b.key,
+                pages.length,
+                fnCap,
+                false
+              )
+            );
+          }
+          const lastChunk = chunks.at(-1) ?? chunks[0];
+          const tailFns: FlowPlacedFootnote[] = [];
+          const tailFnUsed = appendFootnotes(
+            tailFns,
+            0,
+            lastChunk.notes,
+            b.key,
+            pages.length,
+            fnCap,
+            false
+          );
+          for (const fn of blockNotes) {
+            if (!reservedIds.has(fn.id)) {
+              deferredFns.push({
+                height: Math.max(0, fn.height),
+                id: fn.id,
+                originBlockKey: b.key,
+              });
+              reservedIds.add(fn.id);
+            }
+          }
+          const doneIdx = i;
+          i += 1;
+          if (!isSticky) {
+            stickySnap = null;
+            stickable = true;
+          }
+          if (b.pageBreakAfter) {
+            emitPage(sec, 1, [doneIdx], tailFns, tailFnUsed);
+          } else {
+            pendingTail = {
+              blockIndex: doneIdx,
+              fnUsed: tailFnUsed,
+              pageFns: tailFns,
+              used: lastChunk.height,
+            };
+          }
+          splitProducedContinuation = true;
+          break;
+        }
       }
 
-      let fnMigrated = false;
+      if (overflowsBody && pageHasRegionContent) break;
       if (blockNotes.length > 0) {
-        const fnFitsBudget = fnUsed + notesCost <= fnCap + EPSILON;
-        const fnFitsBody =
+        if (
+          fnUsed + notesCost <= fnCap + EPSILON &&
           used + marginTop + height + fnUsed + notesCost <=
-          contentHeight + EPSILON;
-        if (fnFitsBudget && fnFitsBody) {
-          for (const fn of blockNotes) {
-            const overhead =
-              pageFns.length === 0
-                ? budget.footnoteSeparatorHeightPx
-                : budget.footnoteGapPx;
-            fnUsed += overhead + Math.max(0, fn.height);
-            pageFns.push({
-              height: Math.max(0, fn.height),
-              id: fn.id,
-              originBlockKey: b.key,
-            });
-            reservedFootnoteIds.add(fn.id);
-          }
+            contentHeight + EPSILON
+        ) {
+          fnUsed = appendFootnotes(
+            pageFns,
+            fnUsed,
+            blockNotes,
+            b.key,
+            pageIndex,
+            fnCap,
+            false
+          );
         } else if (pageHasRegionContent) {
-          fnMigrated = true;
+          break;
         } else {
           for (const fn of blockNotes) {
             deferredFns.push({
@@ -890,13 +1344,9 @@ export function solvePages(
               id: fn.id,
               originBlockKey: b.key,
             });
-            reservedFootnoteIds.add(fn.id);
+            reservedIds.add(fn.id);
           }
         }
-      }
-
-      if (fnMigrated) {
-        break;
       }
 
       placements.push({
@@ -917,92 +1367,33 @@ export function solvePages(
       pageHasBody = true;
       pageHasRegionContent = true;
       i += 1;
-
       if (!isSticky) {
         stickySnap = null;
         stickable = true;
       }
-
-      if (b.pageBreakAfter) {
-        break;
-      }
+      if (b.pageBreakAfter) break;
     }
 
-    // 3. Typst Distributor::sticky complete rollback when a sticky suffix ends the page.
+    if (splitProducedContinuation) continue;
     if (stickySnap !== null && i < blocks.length) {
       ({ blockIndex: i, fnUsed, pageBlockIndices, pageFns, used } = stickySnap);
       placements.length = stickySnap.placementsLen;
       deferredFns = stickySnap.deferredSnap;
-      reservedFootnoteIds.clear();
-      for (const id of stickySnap.reservedIdsSnap) {
-        reservedFootnoteIds.add(id);
-      }
+      reservedIds.clear();
+      for (const id of stickySnap.reservedIdsSnap) reservedIds.add(id);
     }
-
-    // 4. Guaranteed forward progress for a single oversized atomic block on an empty page.
-    if (
-      pageBlockIndices.length === 0 &&
-      pageFns.length === 0 &&
-      i < blocks.length &&
-      stickySnap === null &&
-      blocks[i].height > contentHeight
-    ) {
-      const b = blocks[i];
-      const h = Math.max(0, b.height);
-      placements.push({
-        blockIndex: i,
-        columnIndex: 0,
-        endPageIndex: pageIndex,
-        height: h,
-        key: b.key,
-        left: contentLeft,
-        lineBreaks: [],
-        pageIndex,
-        sectionIndex: activeSectionIndex,
-        top: pageTop + contentTop,
-        width: contentWidth,
-      });
-      pageBlockIndices.push(i);
-      for (const fn of b.footnotes ?? []) {
-        if (!reservedFootnoteIds.has(fn.id)) {
-          deferredFns.push({
-            height: Math.max(0, fn.height),
-            id: fn.id,
-            originBlockKey: b.key,
-          });
-          reservedFootnoteIds.add(fn.id);
-        }
-      }
-      i += 1;
-    }
-
-    pages.push({
-      blockIndices: pageBlockIndices,
-      columnCount: 1,
-      contentHeight,
-      contentLeft,
-      contentTop,
-      contentWidth,
-      footnoteHeight: fnUsed,
-      footnotes: pageFns,
-      height: sec.pageHeight,
-      index: pageIndex,
-      sectionIndex: activeSectionIndex,
-      sectionPageIndex,
-      top: pageTop,
-      width: sec.pageWidth,
-    });
-    nextPageTop = pageTop + sec.pageHeight + sec.pageGap;
-    sectionPageIndex += 1;
+    emitPage(sec, 1, pageBlockIndices, pageFns, fnUsed);
   }
 
+  for (const p of pages) {
+    for (const fn of p.footnotes) placedInsertionPages.set(fn.id, p.index);
+  }
   const lastPage = pages.at(-1);
-  const totalHeight = lastPage ? lastPage.top + lastPage.height : 0;
-
   return {
     checkpoints,
     pages,
+    placedInsertionPages,
     placements,
-    totalHeight,
+    totalHeight: lastPage ? lastPage.top + lastPage.height : 0,
   };
 }

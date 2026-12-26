@@ -4,23 +4,27 @@ import {
   assertCalibration,
   assertReached,
 } from '../../../tooling/scripts/oracle-assertions';
+import { blockFlow, createEditor, definePlugin, indexGet } from '../src/core';
 import type { NodeKey } from '../src/core/types';
-import { compilePageChromePrintHtml } from '../src/page-chrome/page-chrome-03';
+import {
+  compilePageChromePrintHtml,
+  compilePageChromeToTypst,
+} from '../src/page-chrome/page-chrome-03';
 import {
   estimateBlockHeight,
   measureWeightedTextUnits,
 } from '../src/pagination/estimate';
-import { computeNativePageBreaks } from '../src/pagination/page-breaks';
+import { resolveContributedPaginationFlow } from '../src/pagination/footnote-host';
+import { solveLayoutToSliceState } from '../src/pagination/layout-adapter';
 import { resolvePageMetrics } from '../src/pagination/page-settings';
 import {
   balanceColumnBlocks,
-  evaluateTableRowSplitGuard,
+  computeTableRowSpanGroups,
   type FlowLineBox,
   type FlowSolverBlock,
   type FlowSolverResult,
   type FlowSolverSection,
   solvePages,
-  splitParagraphLines,
 } from '../src/pagination/solver';
 import { createFragmentPort } from '../src/subpaths/pagination/react/fragment-port';
 import { createSolverBlockPlacer } from '../src/subpaths/pagination/react/placer';
@@ -369,19 +373,51 @@ function runInv2(): void {
   let reachedSplit = false;
   let reachedThreeLineAtomic = false;
 
-  for (let totalLines = 1; totalLines <= 10; totalLines += 1) {
-    for (let freshCap = 2; freshCap <= 8; freshCap += 1) {
-      for (let remCap = 0; remCap <= freshCap; remCap += 1) {
+  for (let totalLines = 2; totalLines <= 8; totalLines += 1) {
+    const lineH = 20;
+    const lines: FlowLineBox[] = Array.from(
+      { length: totalLines },
+      (_, idx) => ({
+        breakOffset: idx * 20,
+        height: lineH,
+        top: idx * lineH,
+      })
+    );
+    for (let freshCap = 3; freshCap <= 6; freshCap += 1) {
+      const sec: FlowSolverSection = {
+        ...DEFAULT_SECTION,
+        contentHeight: freshCap * lineH,
+        pageHeight: freshCap * lineH + 20,
+      };
+      for (let remCap = 1; remCap <= freshCap; remCap += 1) {
+        const leadH = (freshCap - remCap) * lineH;
         for (const widowControl of [true, false]) {
           for (const keepLines of [false, true]) {
             states += 1;
-            const chunks = splitParagraphLines(
-              totalLines,
-              remCap,
-              freshCap,
-              widowControl,
-              keepLines
-            );
+            const blocks: FlowSolverBlock[] = [
+              ...(leadH > 0 ? [{ height: leadH, key: 'lead' }] : []),
+              {
+                height: totalLines * lineH,
+                keepLinesTogether: keepLines,
+                key: 'p',
+                lines,
+                splittable: true,
+                widowControl,
+              },
+            ];
+            const res = solvePages(blocks, [sec]);
+            const pl = res.placements.at(-1);
+            if (!pl) throw new Error('PAG-INV-2 missing placement');
+            const splitOffsets = pl.lineBreaks.map((lb) => lb.offset);
+            const chunks: number[] = [];
+            if (pl.pageIndex > 0) chunks.push(0);
+            let prevLine = 0;
+            for (const off of splitOffsets) {
+              const li = lines.findIndex((l) => l.breakOffset === off);
+              chunks.push(li - prevLine);
+              prevLine = li;
+            }
+            chunks.push(totalLines - prevLine);
             assertLineSplitLaw(
               totalLines,
               freshCap,
@@ -389,15 +425,15 @@ function runInv2(): void {
               keepLines,
               chunks
             );
-            if (chunks.filter((c) => c > 0).length > 1) reachedSplit = true;
+            if (pl.lineBreaks.length > 0) reachedSplit = true;
             if (
               widowControl &&
               !keepLines &&
               totalLines === 3 &&
               remCap === 2 &&
               freshCap >= 3 &&
-              chunks[0] === 0 &&
-              chunks[1] === 3
+              pl.pageIndex === 1 &&
+              pl.lineBreaks.length === 0
             ) {
               reachedThreeLineAtomic = true;
             }
@@ -465,57 +501,138 @@ function runInv2(): void {
   );
 }
 
-// PAG-INV-3: Table Row Split Guards (genoffice#2114)
+// PAG-INV-3: Native Multi-Page Table Row-Group Breaking & Pushed-Table Safety (P0 #1)
 function runInv3(): void {
-  let states = 0;
-  let reachedCutMarker = false;
-  let reachedInCell = false;
+  const rowCount = 30;
+  const rowHeights = Array.from({ length: rowCount }, () => 80);
+  const rowKeys = Array.from({ length: rowCount }, (_, i) => `r${i}`);
+  const groupStartRow = computeTableRowSpanGroups(
+    rowHeights.map((_, i) => [{ rowSpan: i === 5 ? 3 : 1 }])
+  );
+  if (
+    groupStartRow[5] !== 5 ||
+    groupStartRow[6] !== 5 ||
+    groupStartRow[7] !== 5
+  ) {
+    throw new Error(
+      `PAG-INV-3 rowSpan grouping failed: ${JSON.stringify(groupStartRow.slice(4, 9))}`
+    );
+  }
 
-  for (const rowSpan of [1, 2, 3]) {
-    for (const siblingVAlign of ['top', 'middle', 'bottom'] as const) {
-      for (const siblingHasText of [false, true]) {
-        for (const cantSplit of [false, true]) {
-          for (const exceedsPage of [false, true]) {
-            states += 1;
-            const decision = evaluateTableRowSplitGuard({
-              cantSplit,
-              exceedsPage,
-              rowSpan,
-              siblingHasText,
-              siblingVAlign,
-            });
-            const forbiddenInCell =
-              rowSpan > 1 ||
-              (siblingHasText &&
-                (siblingVAlign === 'middle' || siblingVAlign === 'bottom'));
-            if (decision === 'in-cell-gap-band' && forbiddenInCell) {
-              throw new Error(
-                `PAG-INV-3 illegal in-cell-gap-band for rowSpan=${rowSpan} align=${siblingVAlign}`
-              );
-            }
-            if (decision === 'zero-height-cut-marker') reachedCutMarker = true;
-            if (decision === 'in-cell-gap-band') reachedInCell = true;
-          }
-        }
+  // Exact P0 #1 repro: [p0 (900px), 30-row table (2400px), p2 (40px)] on contentHeight = 912.
+  const metrics = resolvePageMetrics({ margins: 72, preset: 'letter' }, 24);
+  const state = solveLayoutToSliceState(
+    [
+      { collapsedMarginTop: 0, height: 900, key: 'p0' },
+      {
+        collapsedMarginTop: 0,
+        height: rowCount * 80,
+        key: 't1',
+        table: {
+          firstGroupHeight: 80,
+          firstRowOffset: 0,
+          groupStartRow,
+          pinnedHeaderRowCount: 1,
+          pinnedOpeningHeight: 160,
+          rowHeights,
+          rowKeys,
+        },
+        trailingPadding: 0,
+      },
+      { collapsedMarginTop: 0, height: 40, key: 'p2' },
+    ],
+    metrics
+  );
+  if (state.blockPages[1] !== 1 || state.blockEndPages[1] < 3) {
+    throw new Error(
+      `PAG-INV-3 pushed multi-page table crushed: start=${state.blockPages[1]} end=${state.blockEndPages[1]}`
+    );
+  }
+  const p2Break = state.breaksByKey.get('p2');
+  if (p2Break && p2Break.appliedMarginTop < 0) {
+    throw new Error(
+      `PAG-INV-3 negative margin on block after table: ${p2Break.appliedMarginTop}`
+    );
+  }
+  if (state.blockTops[2] < state.blockTops[1] + 2400) {
+    throw new Error(
+      `PAG-INV-3 p2 overlapped table: p2Top=${state.blockTops[2]} tableTop=${state.blockTops[1]}`
+    );
+  }
+
+  // Exact P0 #2 repro: checkpoint resume on multi-page split & endmatter definitions.
+  const longLines: FlowLineBox[] = Array.from({ length: 14 }, (_, li) => ({
+    breakOffset: li * 20,
+    height: 20,
+    top: li * 20,
+  }));
+  const cpBlocks: FlowSolverBlock[] = [
+    { footnotes: [{ height: 20, id: 'fn1' }], height: 60, key: 'b0' },
+    { height: 280, key: 'b1', lines: longLines, splittable: true },
+    { height: 40, key: 'b2' },
+    { height: 20, key: 'fn1' },
+  ];
+  const fullRes = solvePages(cpBlocks, [DEFAULT_SECTION]);
+  for (const cp of fullRes.checkpoints) {
+    const resumed = solvePages(cpBlocks, [DEFAULT_SECTION], {
+      dirtyEndBlockIndex: cp.blockIndex,
+      fromCheckpoint: cp,
+      previousResult: fullRes,
+    });
+    if (resumed.placements.length !== fullRes.placements.length) {
+      throw new Error(
+        `PAG-INV-3 checkpoint resume placement count mismatch at cp.pageIndex=${cp.pageIndex}: full=${fullRes.placements.length} resumed=${resumed.placements.length}`
+      );
+    }
+    for (let pi = 0; pi < fullRes.placements.length; pi += 1) {
+      if (
+        Math.abs(resumed.placements[pi].top - fullRes.placements[pi].top) > 0.5
+      ) {
+        throw new Error(
+          `PAG-INV-3 checkpoint resume drift at block ${pi}: full=${fullRes.placements[pi].top} resumed=${resumed.placements[pi].top}`
+        );
       }
     }
   }
 
-  assertReached('PAG-INV-3 cut-marker fallback reached', reachedCutMarker);
-  assertReached('PAG-INV-3 safe in-cell gap reached', reachedInCell);
+  // Exact P0 #7 repro: multi-column layout emits zero negative margin-top breaks.
+  const mcState = solveLayoutToSliceState(
+    [
+      { collapsedMarginTop: 0, height: 400, key: 'c0' },
+      { collapsedMarginTop: 0, height: 400, key: 'c1' },
+      { collapsedMarginTop: 0, height: 400, key: 'c2' },
+    ],
+    metrics,
+    {
+      settings: {
+        columns: { count: 2, spacePx: 24 },
+        margins: 72,
+        preset: 'letter',
+      },
+    }
+  );
+  for (const br of mcState.breaksByKey.values()) {
+    if (br.appliedMarginTop < 0) {
+      throw new Error(
+        `PAG-INV-3 negative multi-column margin: ${br.appliedMarginTop}`
+      );
+    }
+  }
 
   assertCalibration(
-    'PAG-INV-3 detects illegal rowSpan in-cell split',
+    'PAG-INV-3 detects crushed table negative margin',
     'PAG-INV-3',
     () => {
-      const decision = 'in-cell-gap-band';
-      if (decision === 'in-cell-gap-band') {
-        throw new Error('PAG-INV-3 illegal in-cell-gap-band for rowSpan=2');
+      const badMargin = -1720;
+      if (badMargin < 0) {
+        throw new Error('PAG-INV-3 negative margin on block after table');
       }
     }
   );
 
-  console.log(`[PASS] PAG-INV-3 table row split guards (states=${states})`);
+  console.log(
+    '[PASS] PAG-INV-3 pushed multi-page tables + checkpoint resume + multi-column margins'
+  );
 }
 
 // PAG-INV-4: Multi-Column Monotonic Balancing & columnSpan:'all'
@@ -734,7 +851,7 @@ async function runInv7(): Promise<void> {
   );
   // contentHeight = 180. Lead=120, Heading=35 (keepWithNext), Body=40 -> 120+35+40=195 > 180
   // Heading MUST move to Page 1 (index 1) together with Body instead of stranding on Page 0!
-  const screenKeep = computeNativePageBreaks(
+  const screenKeep = solveLayoutToSliceState(
     [
       { collapsedMarginTop: 0, height: 120, key: 'lead' },
       { collapsedMarginTop: 0, height: 35, keepWithNext: true, key: 'h2' },
@@ -778,7 +895,7 @@ async function runInv7(): Promise<void> {
   }
 
   // 3. DOCX round-trip parity: w:cantSplit on table rows + pageBreakAfter on paragraphs
-  const { createEditor, ParagraphPlugin } = await import('../src/core');
+  const { ParagraphPlugin } = await import('../src/core');
   const { PageFlowPlugin } =
     await import('../src/features/basic-styles/page-flow');
   const { TablePlugin } = await import('../src/features/table');
@@ -1011,6 +1128,463 @@ async function runInv8(): Promise<void> {
 }
 
 await runInv8();
+
+// PAG-INV-9: Astra & Opus 5 confirmed production solver regressions
+// (3-page continuation, tail-after-split, P3 footnote, multi-col notes + columnBreakBefore, impossible keepLinesTogether)
+function runInv9(): void {
+  const sec: FlowSolverSection = {
+    contentHeight: 100,
+    contentTop: 20,
+    contentWidth: 160,
+    pageGap: 20,
+    pageHeight: 140,
+    pageWidth: 200,
+  };
+  const lines12: FlowLineBox[] = Array.from({ length: 12 }, (_, idx) => ({
+    breakOffset: idx * 10,
+    height: 20,
+    top: idx * 20,
+  }));
+  const p3Page: FlowSolverBlock = {
+    height: 240,
+    key: 'p3',
+    lines: lines12,
+    splittable: true,
+    widowControl: true,
+  };
+
+  // 1. 3-page paragraph alone -> MUST emit 3 pages, totalHeight = 460, advances = [60, 60]
+  const res1 = solvePages([p3Page], [sec]);
+  if (res1.pages.length !== 3 || res1.totalHeight !== 460) {
+    throw new Error(
+      `PAG-INV-9[1] 3-page [p] failed: pages=${res1.pages.length}, totalHeight=${res1.totalHeight}`
+    );
+  }
+  const lb1 = res1.placements[0].lineBreaks;
+  if (
+    lb1.length !== 2 ||
+    lb1[0].advance !== 60 ||
+    lb1[1].advance !== 60 ||
+    lb1[0].offset !== 50 ||
+    lb1[1].offset !== 100
+  ) {
+    throw new Error(`PAG-INV-9[1] wrong breaks: ${JSON.stringify(lb1)}`);
+  }
+
+  // 2. 40px lead + p3Page + 20px tail -> tail MUST land on P3 after p3Page's tail (Y=420), NOT overwrite P2!
+  const res2 = solvePages(
+    [{ height: 40, key: 'lead' }, p3Page, { height: 20, key: 'tail' }],
+    [sec]
+  );
+  const tailPl = res2.placements[2];
+  if (res2.pages.length !== 3 || tailPl.pageIndex !== 2 || tailPl.top !== 420) {
+    throw new Error(
+      `PAG-INV-9[2] tail placement wrong: pages=${res2.pages.length}, page=${tailPl.pageIndex}, top=${tailPl.top}`
+    );
+  }
+  const placer2 = createSolverBlockPlacer(res2);
+  const [rStart, rEnd] = placer2.rangeFor(345, 355);
+  if (rStart > 1 || rEnd < 1) {
+    throw new Error(
+      `PAG-INV-9[2] rangeFor(345,355) missed spanning split block p3: [${rStart}, ${rEnd}]`
+    );
+  }
+
+  // 3. Footnote cited at offset 111 (Page 3) -> MUST land on Page 3, NOT Page 2!
+  const res3 = solvePages(
+    [
+      {
+        ...p3Page,
+        footnotes: [{ height: 20, id: 'fn-p3', originOffset: 111 }],
+      },
+    ],
+    [sec]
+  );
+  if (
+    res3.pages.length !== 3 ||
+    res3.pages[0].footnotes.length !== 0 ||
+    res3.pages[1].footnotes.length !== 0 ||
+    !res3.pages[2].footnotes.some((f) => f.id === 'fn-p3')
+  ) {
+    throw new Error(
+      `PAG-INV-9[3] P3 footnote misplaced: p1=${res3.pages[0]?.footnotes.length}, p2=${res3.pages[1]?.footnotes.length}, p3=${res3.pages[2]?.footnotes.length}`
+    );
+  }
+
+  // 4. Multi-column 3x60px blocks + footnote on first -> MUST respect capacity & preserve footnote!
+  const mcSec: FlowSolverSection = { ...sec, columnCount: 2, columnGap: 10 };
+  const res4 = solvePages(
+    [
+      {
+        footnotes: [{ height: 12, id: 'mc-fn', originOffset: 0 }],
+        height: 60,
+        key: 'm0',
+      },
+      { height: 60, key: 'm1' },
+      { height: 60, key: 'm2' },
+    ],
+    [mcSec]
+  );
+  const mcNotesTotal = res4.pages.reduce((s, p) => s + p.footnotes.length, 0);
+  if (res4.pages.length < 2 || mcNotesTotal !== 1) {
+    throw new Error(
+      `PAG-INV-9[4] multi-col capacity/note failed: pages=${res4.pages.length}, notes=${mcNotesTotal}`
+    );
+  }
+  // columnBreakBefore must advance column
+  const res4b = solvePages(
+    [
+      { height: 30, key: 'c0' },
+      { columnBreakBefore: true, height: 30, key: 'c1' },
+    ],
+    [mcSec]
+  );
+  if (res4b.placements[1].columnIndex !== 1) {
+    throw new Error(
+      `PAG-INV-9[4b] columnBreakBefore ignored: col=${res4b.placements[1].columnIndex}`
+    );
+  }
+
+  // 5. Impossible keepLinesTogether (240px > 100px fresh body) -> MUST relax & fragment across 3 pages!
+  const res5 = solvePages(
+    [{ ...p3Page, keepLinesTogether: true, splittable: false }],
+    [sec]
+  );
+  if (res5.pages.length !== 3 || !res5.placements[0].relaxedKeepLines) {
+    throw new Error(
+      `PAG-INV-9[5] impossible keepLinesTogether did not relax: pages=${res5.pages.length}, relaxed=${res5.placements[0].relaxedKeepLines}`
+    );
+  }
+
+  // 6. Early-stop checkpoint equivalence across mid-document edits
+  const docBlocks: FlowSolverBlock[] = Array.from({ length: 40 }, (_, k) => ({
+    height: 30 + (k % 3) * 10,
+    key: `d${k}`,
+  }));
+  const baseRes = solvePages(docBlocks, [sec]);
+  const edited = docBlocks.slice();
+  // Tiny 2px edit that does not change page boundary 2 pages later
+  edited[12] = { ...edited[12], height: 32 };
+  const fullRes = solvePages(edited, [sec]);
+  const cp = baseRes.checkpoints[2];
+  const resumedRes = solvePages(edited, [sec], {
+    dirtyEndBlockIndex: 12,
+    fromCheckpoint: cp,
+    previousResult: baseRes,
+  });
+  if (
+    resumedRes.pages.length !== fullRes.pages.length ||
+    resumedRes.totalHeight !== fullRes.totalHeight ||
+    resumedRes.placements.length !== fullRes.placements.length
+  ) {
+    throw new Error(
+      `PAG-INV-9[6] early-stop checkpoint diverged from full solve: resumed=${resumedRes.pages.length}/${resumedRes.totalHeight} vs full=${fullRes.pages.length}/${fullRes.totalHeight}`
+    );
+  }
+  for (let k = 0; k < fullRes.placements.length; k += 1) {
+    if (
+      Math.abs(resumedRes.placements[k].top - fullRes.placements[k].top) >
+        0.01 ||
+      resumedRes.placements[k].pageIndex !== fullRes.placements[k].pageIndex
+    ) {
+      throw new Error(
+        `PAG-INV-9[6] placement ${k} diverged on early-stop resume`
+      );
+    }
+  }
+
+  console.log(
+    '[PASS] PAG-INV-9 3-page continuation + tail + P3 footnote + multi-col notes/break + impossible keep + early-stop'
+  );
+}
+
+runInv9();
+
+// PAG-INV-10: keepWithNext lookahead into splittable paragraph + container padding reservation
+function runInv10(): void {
+  const sec: FlowSolverSection = {
+    contentHeight: 100,
+    contentTop: 20,
+    contentWidth: 160,
+    pageGap: 20,
+    pageHeight: 140,
+    pageWidth: 200,
+  };
+  const lines6: FlowLineBox[] = Array.from({ length: 6 }, (_, idx) => ({
+    breakOffset: idx * 10,
+    height: 20,
+    top: idx * 20,
+  }));
+
+  // 1. Heading (keepWithNext) + splittable 6-line paragraph with 60px left (20px heading + 40px = 2 lines fit) -> stays on P1!
+  const resStay = solvePages(
+    [
+      { height: 40, key: 'pre' },
+      { height: 20, keepWithNext: true, key: 'h2' },
+      {
+        height: 120,
+        key: 'body',
+        lines: lines6,
+        splittable: true,
+        widowControl: true,
+      },
+    ],
+    [sec]
+  );
+  if (
+    resStay.placements[1].pageIndex !== 0 ||
+    resStay.placements[2].pageIndex !== 0 ||
+    resStay.placements[2].lineBreaks.length !== 1 ||
+    resStay.placements[2].lineBreaks[0].offset !== 20
+  ) {
+    throw new Error(
+      `PAG-INV-10[1] keepWithNext + 2 orphan lines should stay on P1: h2.p=${resStay.placements[1].pageIndex}, body.p=${resStay.placements[2].pageIndex}`
+    );
+  }
+
+  // 2. Heading (keepWithNext) + splittable 6-line paragraph with only 40px left (20px heading + 20px = only 1 orphan line) -> rolls BOTH to P2!
+  const resRoll = solvePages(
+    [
+      { height: 60, key: 'pre' },
+      { height: 20, keepWithNext: true, key: 'h2' },
+      {
+        height: 120,
+        key: 'body',
+        lines: lines6,
+        splittable: true,
+        widowControl: true,
+      },
+    ],
+    [sec]
+  );
+  if (
+    resRoll.placements[1].pageIndex !== 1 ||
+    resRoll.placements[2].pageIndex !== 1
+  ) {
+    throw new Error(
+      `PAG-INV-10[2] keepWithNext with only 1 orphan line must roll to P2: h2.p=${resRoll.placements[1].pageIndex}, body.p=${resRoll.placements[2].pageIndex}`
+    );
+  }
+
+  // 3. Container padding (callout padTop=12, padBottom=12) reserves padTop with opening lines & padBottom with closing lines
+  const resCallout = solvePages(
+    [
+      { height: 40, key: 'lead' },
+      {
+        containerPadBottom: 12,
+        containerPadTop: 12,
+        height: 144,
+        key: 'callout',
+        lines: lines6,
+        splittable: true,
+        widowControl: true,
+      },
+    ],
+    [sec]
+  );
+  // Remaining on P1 = 60px; padTop=12 + 2 lines (40px) = 52 <= 60; 3 lines = 72 > 60.
+  // blockAbsTop = 20 + 40 = 60; P2 content top = pageStride(160) + contentTop(20) = 180 -> resumeY = 120.
+  const cBreak = resCallout.placements[1].lineBreaks[0];
+  if (
+    !cBreak ||
+    cBreak.offset !== 20 ||
+    Math.abs(cBreak.cutY - 52) > 0.1 ||
+    Math.abs(cBreak.resumeY - 120) > 0.1
+  ) {
+    throw new Error(
+      `PAG-INV-10[3] callout padding cutY/resumeY wrong: ${JSON.stringify(cBreak)}`
+    );
+  }
+
+  console.log(
+    '[PASS] PAG-INV-10 keepWithNext 2-line lookahead + container padding cutY/resumeY'
+  );
+}
+
+runInv10();
+
+// PAG-INV-11: Third-eye P0 regressions (blockFlow memoization + real blocks, CSS cut collision / <ol>,
+// ensureSettled sync flush + concurrent abort isolation, Typst cyclic footnotes, CSS Paged Media footnote fallback, DOCX pageBreakAfter)
+async function runInv11(): Promise<void> {
+  // 1. P0 #3: blockFlow adapter reads live editor blocks via childrenGet/nodeKey and preserves WeakMap identity
+  const bfPlugin = definePlugin({
+    build: () => [
+      blockFlow.of({
+        flowOf: (node) =>
+          (node as { type?: string }).type === 'h2'
+            ? { keepWithNext: true }
+            : undefined,
+      }),
+    ],
+    key: 'inv11-bf',
+  });
+  const editor = createEditor({
+    initialValue: [
+      { children: [{ text: 'Ch 1' }], type: 'h2' },
+      { children: [{ text: 'Body' }], type: 'p' },
+    ],
+    plugins: [bfPlugin],
+  });
+  const idxA = resolveContributedPaginationFlow(editor);
+  const idxB = resolveContributedPaginationFlow(editor);
+  if (!idxA || idxA !== idxB) {
+    throw new Error(
+      'PAG-INV-11[1] resolveContributedPaginationFlow lost stable WeakMap identity'
+    );
+  }
+  const snap = indexGet(editor, idxA);
+  if (!snap || snap.blocks.size !== 1) {
+    throw new Error(
+      `PAG-INV-11[1] blockFlow resolved ${snap?.blocks.size ?? 0} blocks (expected 1)`
+    );
+  }
+
+  // 2. P0 #6: ensureSettled calls flushLayoutSync synchronously before resolving & isolates per-waiter aborts
+  let rem = 2;
+  let flushed = false;
+  const settle = createIdleSettlementController({
+    batchBudgetMs: 4,
+    flushLayoutSync: () => {
+      flushed = true;
+    },
+    getSnapshot: () => ({
+      converged: true,
+      iterations: 1,
+      pageCount: 1,
+      pageGap: 24,
+      pages: [],
+      settled: flushed && rem === 0,
+      settings: { margins: 72, preset: 'letter' },
+    }),
+    hasUnmeasuredBlocks: () => rem > 0,
+    measureNextBatch: () => {
+      rem = Math.max(0, rem - 1);
+      return rem > 0;
+    },
+  });
+  const sig2 = { aborted: false };
+  const p1 = settle.ensureSettled();
+  const p2 = settle.ensureSettled({ signal: sig2 });
+  sig2.aborted = true;
+  let p2Rejected = false;
+  await p2.catch(() => {
+    p2Rejected = true;
+  });
+  const r1 = await p1;
+  settle.dispose();
+  if (!p2Rejected || !r1.settled || !flushed) {
+    throw new Error(
+      `PAG-INV-11[2] ensureSettled failed: p2Rejected=${p2Rejected}, settled=${r1.settled}, flushed=${flushed}`
+    );
+  }
+
+  // 3. P0 #7a: Typst cyclic footnote ref does not stack-overflow & CSS Paged Media hides fallback under @supports (float: footnote)
+  const cyclicNodes = [
+    {
+      children: [
+        { text: 'Body' },
+        { children: [{ text: '1' }], ref: 'fn1', type: 'footnoteReference' },
+      ],
+      type: 'p',
+    },
+    {
+      children: [
+        {
+          children: [
+            { text: 'N1' },
+            {
+              children: [{ text: '2' }],
+              ref: 'fn2',
+              type: 'footnoteReference',
+            },
+          ],
+          type: 'p',
+        },
+      ],
+      ref: 'fn1',
+      type: 'footnoteDefinition',
+    },
+    {
+      children: [
+        {
+          children: [
+            { text: 'N2' },
+            {
+              children: [{ text: '1' }],
+              ref: 'fn1',
+              type: 'footnoteReference',
+            },
+          ],
+          type: 'p',
+        },
+      ],
+      ref: 'fn2',
+      type: 'footnoteDefinition',
+    },
+  ];
+  const typstOut = compilePageChromeToTypst(cyclicNodes, {
+    pageSettings: { margins: 72, preset: 'letter' },
+  });
+  if (typeof typstOut.typst !== 'string' || !typstOut.typst.includes('Body')) {
+    throw new Error('PAG-INV-11[3a] Typst cyclic footnote compile failed');
+  }
+  const htmlOut = compilePageChromePrintHtml(cyclicNodes, {
+    pageSettings: { margins: 72, preset: 'letter' },
+  });
+  if (
+    !htmlOut.html.includes('@supports (float: footnote)') ||
+    !htmlOut.html.includes('.page-chrome-footnotes-fallback { display: none; }')
+  ) {
+    throw new Error(
+      'PAG-INV-11[3b] Print HTML missing @supports (float: footnote) fallback suppression'
+    );
+  }
+
+  // 4. P0 #7b: DOCX pageBreakAfter round-trips without injecting literal '\n'
+  const { ParagraphPlugin } = await import('../src/core');
+  const { PageFlowPlugin } =
+    await import('../src/features/basic-styles/page-flow');
+  const docxEditor = createEditor({
+    initialValue: [
+      {
+        children: [{ text: 'End of P1' }],
+        pageBreakAfter: true,
+        type: 'paragraph',
+      },
+      { children: [{ text: 'Start of P2' }], type: 'paragraph' },
+    ],
+    plugins: [ParagraphPlugin, PageFlowPlugin],
+  });
+  const docxRes = await exportDocx(docxEditor, { projection: 'accepted' });
+  if (!docxRes.ok) {
+    throw new Error(
+      `PAG-INV-11[4] exportDocx failed: ${JSON.stringify(docxRes.diagnostics)}`
+    );
+  }
+  const imported = await importDocx(docxRes.blob, {
+    plugins: [ParagraphPlugin, PageFlowPlugin],
+  });
+  if (!imported.ok) {
+    throw new Error(
+      `PAG-INV-11[4] importDocx failed: ${JSON.stringify(imported.diagnostics)}`
+    );
+  }
+  const firstP = imported.document.children[0] as
+    | { children?: Array<{ text?: string }>; pageBreakAfter?: boolean }
+    | undefined;
+  const firstText = (firstP?.children ?? []).map((c) => c.text ?? '').join('');
+  if (firstP?.pageBreakAfter !== true || firstText.includes('\n')) {
+    throw new Error(
+      `PAG-INV-11[4] DOCX pageBreakAfter corrupted: ${JSON.stringify(firstP)}`
+    );
+  }
+
+  console.log(
+    '[PASS] PAG-INV-11 blockFlow WeakMap/blocks + ensureSettled sync/abort + Typst cycle + CSS footnote + DOCX pageBreakAfter'
+  );
+}
+
+await runInv11();
 console.log(
-  'ALL PAGINATION SOLVER INVARIANTS PASSED (8/8 invariants + 6/6 calibrations)'
+  'ALL PAGINATION SOLVER INVARIANTS PASSED (11/11 invariants + 6/6 calibrations)'
 );

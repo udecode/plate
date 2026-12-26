@@ -83,7 +83,26 @@ export const readSingleParagraph = (
   leadingUserBookmark?: string
 ): WordBlockNode[] => {
   const resolved = ctx.styles.resolveParagraph(pPr, listItem !== undefined);
-  const flowProps = readParagraphFlowProps(pPr);
+  const hasTrailingPageBreak = (() => {
+    const kids = xmlChildElements(paragraph).filter(
+      (c) =>
+        !isWordElement(c, 'pPr') &&
+        !isWordElement(c, 'bookmarkStart') &&
+        !isWordElement(c, 'bookmarkEnd') &&
+        !isWordElement(c, 'proofErr')
+    );
+    const last = kids.at(-1);
+    if (!last || !isWordElement(last, 'r')) return false;
+    return xmlChildElements(last).some(
+      (c) =>
+        isWordElement(c, 'br') &&
+        wordAttr(c, 'type')?.trim().toLowerCase() === 'page'
+    );
+  })();
+  const baseFlowProps = readParagraphFlowProps(pPr);
+  const flowProps = hasTrailingPageBreak
+    ? { ...baseFlowProps, pageBreakAfter: true }
+    : baseFlowProps;
   const hasFlowProps = Object.keys(flowProps).length > 0;
   const paragraphBookmark =
     findParagraphUserBookmark(ctx, paragraph) ?? leadingUserBookmark;
@@ -342,7 +361,8 @@ export const readSingleParagraph = (
       revisions.length === 0 &&
       (!bindings || bindings.length === 0) &&
       paragraphBookmark === undefined &&
-      flowProps.pageBreakBefore !== true
+      flowProps.pageBreakBefore !== true &&
+      !hasTrailingPageBreak
     ) {
       if (resolved.align !== undefined) {
         dropProperty(ctx, 'alignment');

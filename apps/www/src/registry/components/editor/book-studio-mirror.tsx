@@ -246,11 +246,22 @@ export function pickRewriteTarget(
 
     return children.findIndex((_, index) => isProse(index));
   }
-  if (!slice || slice.startBlockIndex < 0) return -1;
+  if (!slice) return -1;
+
+  const start =
+    slice.startBlockIndex >= 0
+      ? slice.startBlockIndex
+      : slice.firstCoveringBlockIndex;
+  const end =
+    slice.endBlockIndex >= 0
+      ? slice.endBlockIndex
+      : slice.lastCoveringBlockIndex;
+
+  if (start < 0 || end < start) return -1;
 
   let fallback = -1;
 
-  for (let i = slice.startBlockIndex; i <= slice.endBlockIndex; i += 1) {
+  for (let i = start; i <= end; i += 1) {
     if (!isProse(i)) continue;
     if (fallback < 0) fallback = i;
     if (nodePlainText(children[i]).length > 120) return i;

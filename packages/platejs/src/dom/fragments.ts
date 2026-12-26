@@ -1,13 +1,14 @@
 import type { BlockPlacer } from './contracts';
 
-export const FRAGMENT_BREAK_ATTR = 'data-editor-fragment-break';
-
 /** View-local bridge allowing pagination to attach a `BlockPlacer` and run idle settlement over live toroidal slots. */
 export interface ToroidalPlacerHost {
   readonly getNaturalHeight: (index: number) => number;
   readonly hasUnmeasuredBlocks: () => boolean;
   readonly isBlockMeasured: (index: number) => boolean;
   readonly measureNextBatch: (maxBudgetMs: number) => boolean;
+  readonly setBreakHeightResolver?: (
+    resolver: ((key: string) => number) | null
+  ) => void;
   readonly setPlacer: (placer: BlockPlacer | null) => void;
 }
 

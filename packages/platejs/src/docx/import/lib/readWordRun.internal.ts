@@ -364,6 +364,12 @@ export const extractRunContent = (
       continue;
     }
     if (isWordElement(child, 'br') || isWordElement(child, 'cr')) {
+      if (
+        isWordElement(child, 'br') &&
+        wordAttr(child, 'type')?.trim().toLowerCase() === 'page'
+      ) {
+        continue;
+      }
       runText += '\n';
       emittedVisibleInRun = true;
       continue;

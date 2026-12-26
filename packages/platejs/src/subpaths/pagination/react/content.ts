@@ -18,7 +18,8 @@ import {
   readPaginationPluginState,
   subscribePaginationPluginStore,
 } from '../../../pagination/plugin-state';
-import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
+import { useOptionalEditor } from '../../../react/controller';
+import { useEditableRef } from '../../../react/refs';
 import { usePageLayout } from './hooks';
 import { PaginationContentNestingContext } from './stores';
 import { PaginationSurface } from './surface';
@@ -38,14 +39,14 @@ function resolveWrappedRootKey(
     let found: string | null = null;
     React.Children.forEach(children, (child) => {
       if (found !== null || !React.isValidElement(child)) return;
-      const props = child.props as Readonly<Record<string, unknown>> | null;
-      if (props && typeof props['data-editor-root'] === 'string') {
-        found = props['data-editor-root'];
+      const p = child.props as Readonly<Record<string, unknown>> | null;
+      if (p && typeof p['data-editor-root'] === 'string') {
+        found = p['data-editor-root'];
         return;
       }
-      if (props && 'children' in props && props.children !== undefined) {
+      if (p && 'children' in p && p.children !== undefined) {
         const nested = resolveWrappedRootKey(
-          props.children as ReactNode,
+          p.children as ReactNode,
           null,
           depth + 1
         );
@@ -75,23 +76,20 @@ function PaginationFootnoteOrdinalsBridge({
     }
     const ordinals = new Map<string, number>();
     for (const page of layout.pages) {
-      let pageOrdinal = 1;
+      let ord = 1;
       for (const item of page.footnotes ?? []) {
-        ordinals.set(item.id, pageOrdinal);
-        pageOrdinal += 1;
+        ordinals.set(item.id, ord);
+        ord += 1;
       }
     }
     setPagedFootnoteOrdinals(editor, ordinals);
     return undefined;
   }, [editor, enabled, layout]);
 
-  useIsomorphicLayoutEffect(() => {
-    if (!editor) return undefined;
-    return () => {
-      setPagedFootnoteOrdinals(editor, null);
-    };
-  }, [editor]);
-
+  useIsomorphicLayoutEffect(
+    () => (editor ? () => setPagedFootnoteOrdinals(editor, null) : undefined),
+    [editor]
+  );
   return null;
 }
 
@@ -120,32 +118,27 @@ export function PaginationContent({
     !alreadyNested &&
     (matchRoot ? matchRoot(currentRoot) : currentRoot === 'main');
 
-  const needsEnabledStore = enabled === undefined && isPaginatedRoot;
-  const subscribeEnabledStore = useCallback(
-    (onStoreChange: () => void) =>
-      needsEnabledStore
-        ? subscribePaginationPluginStore(editor, onStoreChange)
-        : NOOP,
-    [editor, needsEnabledStore]
+  const needsStore = enabled === undefined && isPaginatedRoot;
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      needsStore ? subscribePaginationPluginStore(editor, onChange) : NOOP,
+    [editor, needsStore]
   );
-  const readEnabledSnapshot = useCallback(
-    () =>
-      needsEnabledStore ? readPaginationPluginState(editor).enabled : true,
-    [editor, needsEnabledStore]
+  const readEnabled = useCallback(
+    () => (needsStore ? readPaginationPluginState(editor).enabled : true),
+    [editor, needsStore]
   );
   const storeEnabled = useSyncExternalStore(
-    subscribeEnabledStore,
-    readEnabledSnapshot,
-    readEnabledSnapshot
+    subscribe,
+    readEnabled,
+    readEnabled
   );
   const effectiveEnabled = enabled ?? storeEnabled;
 
   useIsomorphicLayoutEffect(() => {
     if (!editor || !isPaginatedRoot) return undefined;
     setPagedFootnoteHostActive(editor, effectiveEnabled);
-    return () => {
-      setPagedFootnoteHostActive(editor, false);
-    };
+    return () => setPagedFootnoteHostActive(editor, false);
   }, [editor, effectiveEnabled, isPaginatedRoot]);
 
   if (!isPaginatedRoot) {
@@ -154,21 +147,21 @@ export function PaginationContent({
 
   const effectiveFlow =
     flow ?? (editor ? resolveContributedPaginationFlow(editor) : undefined);
-  const contributedFootnotesRenderer =
+  const contributedFn =
     renderFootnotes === undefined && editor
       ? resolveContributedFootnotesRenderer(editor)
       : undefined;
   const effectiveRenderFootnotes =
     renderFootnotes ??
-    (contributedFootnotesRenderer
-      ? (fnProps: PaginationRenderFootnotesProps) =>
-          contributedFootnotesRenderer({
-            footnotes: fnProps.footnotes,
-            pageCount: fnProps.pageCount,
-            pageIndex: fnProps.page.index,
-            rect: fnProps.rect,
-            sectionIndex: fnProps.sectionIndex,
-            sectionPageIndex: fnProps.sectionPageIndex,
+    (contributedFn
+      ? (p: PaginationRenderFootnotesProps) =>
+          contributedFn({
+            footnotes: p.footnotes,
+            pageCount: p.pageCount,
+            pageIndex: p.page.index,
+            rect: p.rect,
+            sectionIndex: p.sectionIndex,
+            sectionPageIndex: p.sectionPageIndex,
           }) as ReactNode
       : undefined);
 

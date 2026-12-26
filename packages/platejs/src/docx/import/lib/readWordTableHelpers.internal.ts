@@ -38,7 +38,6 @@ export const TBL_PR_MODELED_LOCALS = new Set([
 ]);
 
 export const TR_PR_MODELED_LOCALS = new Set([
-  'cantSplit',
   'del',
   'ins',
   'trHeight',

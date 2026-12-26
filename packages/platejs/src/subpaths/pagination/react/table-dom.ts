@@ -1,11 +1,8 @@
 import type { Editor, NodeKey } from '../../../core';
 import { nodesGet, pointsEnd } from '../../../core';
-import {
-  isHeaderMirrorRow,
-  isNativePageGapRow,
-  isPageGapRow,
-} from './table-breaks';
-import type { DesiredTableMirrors, RowBreakStore } from './types';
+import { computeTableRowSpanGroups } from '../../../pagination/solver';
+import { findOwnedTable, isVirtualSpacerElement } from './dom-helpers';
+import type { DesiredTableMirrors, MeasuredTableMeta } from './types';
 
 const MIRROR_STRIPPED_ATTRS = [
   'contenteditable',
@@ -30,30 +27,161 @@ const MIRROR_STRIPPED_ATTRS = [
   'tabindex',
 ] as const;
 
-function sanitizeMirrorCell(cell: HTMLTableCellElement): void {
-  if (cell.hasAttribute('data-table-control-col')) {
-    cell.replaceChildren();
-  } else {
-    for (const interactive of cell.querySelectorAll(
-      '[data-editor-root-chrome-ignore], button, [role="button"], input, select, textarea'
-    )) {
-      interactive.remove();
+const isHeaderMirrorRow = (node: Element | null | undefined): boolean =>
+  typeof HTMLTableRowElement !== 'undefined' &&
+  node instanceof HTMLTableRowElement &&
+  node.getAttribute('data-editor-page-header-mirror') === 'true';
+
+const isPageGapRow = (node: Element | null | undefined): boolean =>
+  typeof HTMLTableRowElement !== 'undefined' &&
+  node instanceof HTMLTableRowElement &&
+  node.getAttribute('data-editor-page-gap-row') === 'true';
+
+const isNativePageGapRow = (node: Element | null | undefined): boolean =>
+  isPageGapRow(node) &&
+  node?.getAttribute('data-editor-page-gap-native') === 'true';
+
+function readPinnedHeaderRowCount(
+  table: HTMLTableElement,
+  contentRows: readonly HTMLTableRowElement[],
+  theadCount: number
+): number {
+  const raw = table.getAttribute('data-editor-repeat-header-rows');
+  if (raw === 'false' || raw === '0') return 0;
+  if (raw === 'true' || raw === '') {
+    if (theadCount > 0) return theadCount;
+    let count = 0;
+    for (const row of contentRows) {
+      const cells = Array.from(row.cells).filter(
+        (c) =>
+          c.getAttribute('data-editor-node') === 'element' &&
+          !c.hasAttribute('data-table-control-col')
+      );
+      if (cells.length === 0 || cells.some((c) => c.tagName !== 'TH')) break;
+      count += 1;
+    }
+    return count;
+  }
+  if (raw !== null) {
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isSafeInteger(parsed) && parsed > 0
+      ? Math.min(parsed, contentRows.length)
+      : 0;
+  }
+  return theadCount;
+}
+
+export function measureTableMeta(
+  blockEl: HTMLElement,
+  blockRect: DOMRect,
+  zoom: number
+): MeasuredTableMeta | null {
+  const table = findOwnedTable(blockEl);
+  if (!table) return null;
+  const sections: HTMLTableSectionElement[] = [
+    ...(table.tHead ? [table.tHead] : []),
+    ...Array.from(table.tBodies),
+  ];
+  if (sections.length === 0) return null;
+
+  const contentRows: HTMLTableRowElement[] = [];
+  let theadCount = 0;
+  let spacerH = 0;
+  let mirrorH = 0;
+  for (const section of sections) {
+    const isThead = section === table.tHead;
+    for (const node of section.children) {
+      if (
+        typeof HTMLTableRowElement === 'undefined' ||
+        !(node instanceof HTMLTableRowElement)
+      ) {
+        continue;
+      }
+      if (isPageGapRow(node)) {
+        spacerH += node.getBoundingClientRect().height / zoom;
+        continue;
+      }
+      if (isHeaderMirrorRow(node)) {
+        mirrorH += node.getBoundingClientRect().height / zoom;
+        continue;
+      }
+      if (
+        node.getAttribute('data-editor-node') === 'element' &&
+        !node.hasAttribute('data-editor-root-chrome-ignore') &&
+        !isVirtualSpacerElement(node)
+      ) {
+        contentRows.push(node);
+        if (isThead) theadCount += 1;
+      }
     }
   }
+  if (contentRows.length <= 1) return null;
 
-  const stripElement = (el: Element) => {
-    for (const attr of MIRROR_STRIPPED_ATTRS) {
-      el.removeAttribute(attr);
+  const groupStartRow = computeTableRowSpanGroups(
+    contentRows.map((tr) =>
+      Array.from(tr.cells)
+        .filter((c) => c.getAttribute('data-editor-node') === 'element')
+        .map((c) => ({ rowSpan: c.rowSpan }))
+    )
+  );
+  const rowRects = contentRows.map((tr) => tr.getBoundingClientRect());
+  const firstRect = rowRects[0];
+  if (!firstRect) return null;
+  const rowHeights = rowRects.map((r) => r.height / zoom);
+
+  let firstGroupHeight = 0;
+  for (let r = 0; r < rowHeights.length && groupStartRow[r] === 0; r += 1) {
+    firstGroupHeight += rowHeights[r] ?? 0;
+  }
+  const pinnedHeaderRowCount = readPinnedHeaderRowCount(
+    table,
+    contentRows,
+    theadCount
+  );
+  let pinnedOpeningHeight = firstGroupHeight;
+  if (
+    pinnedHeaderRowCount > 0 &&
+    pinnedHeaderRowCount < rowHeights.length &&
+    (groupStartRow[pinnedHeaderRowCount] ?? pinnedHeaderRowCount) ===
+      pinnedHeaderRowCount
+  ) {
+    let combined = 0;
+    for (let r = 0; r < pinnedHeaderRowCount; r += 1) {
+      combined += rowHeights[r] ?? 0;
     }
-    if (el.tagName === 'A') {
-      el.setAttribute('tabindex', '-1');
+    for (
+      let r = pinnedHeaderRowCount;
+      r < rowHeights.length && groupStartRow[r] === pinnedHeaderRowCount;
+      r += 1
+    ) {
+      combined += rowHeights[r] ?? 0;
     }
+    pinnedOpeningHeight = Math.max(firstGroupHeight, combined);
+  }
+
+  const tableRect = table.getBoundingClientRect();
+  const rowKeys = contentRows.map((tr) =>
+    tr.getAttribute('data-editor-node-key')
+  );
+  const rowIndexByKey = new Map<string, number>();
+  rowKeys.forEach((k, r) => {
+    if (k != null) rowIndexByKey.set(k, r);
+  });
+
+  return {
+    firstGroupHeight,
+    firstRowOffset: Math.max(0, (firstRect.top - blockRect.top) / zoom),
+    groupStartRow,
+    naturalHeight: Math.max(0, blockRect.height / zoom - spacerH - mirrorH),
+    pinnedHeaderRowCount,
+    pinnedOpeningHeight,
+    rowElements: contentRows,
+    rowHeights,
+    rowIndexByKey,
+    rowKeys,
+    table,
+    trailingPadding: Math.max(0, (blockRect.bottom - tableRect.bottom) / zoom),
   };
-
-  stripElement(cell);
-  for (const descendant of cell.querySelectorAll('*')) {
-    stripElement(descendant);
-  }
 }
 
 function syncHeaderMirrorRow(
@@ -67,15 +195,16 @@ function syncHeaderMirrorRow(
   mirrorTr.setAttribute('data-editor-root-chrome-ignore', 'true');
   mirrorTr.style.userSelect = 'none';
   mirrorTr.style.setProperty('-webkit-user-select', 'none');
-
   const rowMinHeight = sourceTr.style.getPropertyValue('--tableRowMinHeight');
   if (rowMinHeight) {
     mirrorTr.style.setProperty('--tableRowMinHeight', rowMinHeight);
-  } else {
-    mirrorTr.style.removeProperty('--tableRowMinHeight');
-  }
+  } else mirrorTr.style.removeProperty('--tableRowMinHeight');
 
-  const clonedCells: HTMLTableCellElement[] = [];
+  const stripEl = (el: Element) => {
+    for (const attr of MIRROR_STRIPPED_ATTRS) el.removeAttribute(attr);
+    if (el.tagName === 'A') el.setAttribute('tabindex', '-1');
+  };
+  const clones: HTMLTableCellElement[] = [];
   for (const child of sourceTr.children) {
     if (
       typeof HTMLTableCellElement === 'undefined' ||
@@ -84,46 +213,36 @@ function syncHeaderMirrorRow(
       continue;
     }
     const clone = child.cloneNode(true) as HTMLTableCellElement;
-    sanitizeMirrorCell(clone);
-    clonedCells.push(clone);
+    if (clone.hasAttribute('data-table-control-col')) clone.replaceChildren();
+    else {
+      for (const el of clone.querySelectorAll(
+        '[data-editor-root-chrome-ignore], button, [role="button"], input, select, textarea'
+      )) {
+        el.remove();
+      }
+    }
+    stripEl(clone);
+    for (const d of clone.querySelectorAll('*')) stripEl(d);
+    clones.push(clone);
   }
-
-  mirrorTr.replaceChildren(...clonedCells);
+  mirrorTr.replaceChildren(...clones);
 }
 
-function focusSourceHeaderRowCell(
-  editor: Editor,
-  editable: HTMLElement,
-  sourceTr: HTMLTableRowElement,
-  mirrorTr: HTMLTableRowElement,
-  target: EventTarget | null
+function reconcileObserverMap<T extends Node>(
+  map: Map<T, MutationObserver>,
+  active: ReadonlySet<T>,
+  create: (target: T) => MutationObserver
 ): void {
-  const mirrorCell =
-    target instanceof Element ? target.closest('td, th') : null;
-  const cellIndex = mirrorCell
-    ? Array.from(mirrorTr.cells).indexOf(mirrorCell as HTMLTableCellElement)
-    : -1;
-  const candidate = cellIndex >= 0 ? sourceTr.cells[cellIndex] : undefined;
-  const sourceCell =
-    candidate?.getAttribute('data-editor-node') === 'element'
-      ? candidate
-      : Array.from(sourceTr.cells).find(
-          (cell) => cell.getAttribute('data-editor-node') === 'element'
-        );
-  const cellKey = sourceCell?.getAttribute('data-editor-node-key');
-  if (!cellKey || !sourceCell) return;
-
-  const entry = nodesGet(editor, cellKey as unknown as NodeKey);
-  if (entry) {
-    const endPoint = pointsEnd(editor, entry[1]);
-    if (endPoint) {
-      editor.tx((tx) => {
-        tx.setSelection({ anchor: endPoint, focus: endPoint, kind: 'text' });
-      });
+  for (const [k, obs] of Array.from(map)) {
+    if (!active.has(k)) {
+      obs.disconnect();
+      map.delete(k);
     }
   }
-  editable.focus();
-  sourceCell.scrollIntoView?.({ block: 'nearest' });
+  if (typeof MutationObserver === 'undefined') return;
+  for (const target of active) {
+    if (!map.has(target)) map.set(target, create(target));
+  }
 }
 
 export type TableHeaderMirrorManager = Readonly<{
@@ -137,253 +256,188 @@ export function createTableHeaderMirrorManager(
   editable: HTMLElement
 ): TableHeaderMirrorManager {
   let desiredTables = new Map<HTMLTableElement, DesiredTableMirrors>();
-  const mountedByBreakRow = new Map<
+  const mounted = new Map<
     HTMLTableRowElement,
     {
       mirrors: HTMLTableRowElement[];
       sourceRows: readonly HTMLTableRowElement[];
     }
   >();
-  const mirrorSourceMap = new WeakMap<
-    HTMLTableRowElement,
-    HTMLTableRowElement
-  >();
-  const tableObservers = new Map<HTMLTableSectionElement, MutationObserver>();
+  const mirrorSource = new WeakMap<HTMLTableRowElement, HTMLTableRowElement>();
+  const bodyObservers = new Map<HTMLTableSectionElement, MutationObserver>();
   const sourceObservers = new Map<HTMLTableRowElement, MutationObserver>();
 
-  const findPrecedingGapRow = (
-    breakRowEl: HTMLTableRowElement
-  ): HTMLTableRowElement | null => {
-    let cursor = breakRowEl.previousElementSibling;
-    while (cursor && isHeaderMirrorRow(cursor)) {
-      cursor = cursor.previousElementSibling;
-    }
-    return isPageGapRow(cursor) ? (cursor as HTMLTableRowElement) : null;
-  };
-
-  const removeMirrorsForBreakRow = (
-    breakRowEl: HTMLTableRowElement
-  ): boolean => {
-    const existing = mountedByBreakRow.get(breakRowEl);
-    if (!existing) return false;
-    for (const mirror of existing.mirrors) {
-      mirror.remove();
-    }
-    mountedByBreakRow.delete(breakRowEl);
+  const removeForBreak = (row: HTMLTableRowElement): boolean => {
+    const entry = mounted.get(row);
+    if (!entry) return false;
+    for (const m of entry.mirrors) m.remove();
+    mounted.delete(row);
     return true;
   };
 
-  const createMirrorRow = (
+  const createMirror = (
     doc: Document,
     sourceTr: HTMLTableRowElement
   ): HTMLTableRowElement => {
     const mirrorTr = doc.createElement('tr');
-    mirrorSourceMap.set(mirrorTr, sourceTr);
+    mirrorSource.set(mirrorTr, sourceTr);
     mirrorTr.addEventListener('mousedown', (event) => {
       if (event.button !== 0) return;
       // native-override: continuation header mirror is non-editable view chrome so primary click routes selection to the real first-page header cell instead of placing a broken caret
       event.preventDefault();
       event.stopPropagation();
       if (!editor || editor.state.readOnly) return;
-      const currentSource = mirrorSourceMap.get(mirrorTr);
-      if (currentSource?.isConnected) {
-        focusSourceHeaderRowCell(
-          editor,
-          editable,
-          currentSource,
-          mirrorTr,
-          event.target
+      const src = mirrorSource.get(mirrorTr);
+      if (!src?.isConnected) return;
+      const mirrorCell =
+        event.target instanceof Element ? event.target.closest('td, th') : null;
+      const idx = mirrorCell
+        ? Array.from(mirrorTr.cells).indexOf(mirrorCell as HTMLTableCellElement)
+        : -1;
+      const cand = idx >= 0 ? src.cells[idx] : undefined;
+      const sourceCell =
+        cand?.getAttribute('data-editor-node') === 'element'
+          ? cand
+          : Array.from(src.cells).find(
+              (c) => c.getAttribute('data-editor-node') === 'element'
+            );
+      const key = sourceCell?.getAttribute('data-editor-node-key');
+      if (!key || !sourceCell) return;
+      const entry = nodesGet(editor, key as unknown as NodeKey);
+      const endPoint = entry ? pointsEnd(editor, entry[1]) : null;
+      if (endPoint) {
+        editor.tx((tx) =>
+          tx.setSelection({ anchor: endPoint, focus: endPoint, kind: 'text' })
         );
       }
+      editable.focus();
+      sourceCell.scrollIntoView?.({ block: 'nearest' });
     });
     syncHeaderMirrorRow(mirrorTr, sourceTr);
     return mirrorTr;
   };
 
-  const syncSourceMirrors = (sourceTr: HTMLTableRowElement) => {
-    for (const entry of mountedByBreakRow.values()) {
-      for (let i = 0; i < entry.mirrors.length; i += 1) {
-        if (entry.sourceRows[i] === sourceTr) {
-          const mirror = entry.mirrors[i];
-          if (mirror) syncHeaderMirrorRow(mirror, sourceTr);
-        }
-      }
-    }
-  };
-
-  const syncObservers = () => {
-    const activeBodies = new Set<HTMLTableSectionElement>();
-    const activeSources = new Set<HTMLTableRowElement>();
-
-    for (const [table, spec] of desiredTables) {
-      if (table.isConnected && spec.breakRows.length > 0) {
-        for (const tbody of table.tBodies) {
-          activeBodies.add(tbody);
-        }
-        for (const sourceRow of spec.sourceHeaderRows) {
-          if (sourceRow.isConnected) activeSources.add(sourceRow);
-        }
-      }
-    }
-
-    for (const [tbody, observer] of Array.from(tableObservers)) {
-      if (!activeBodies.has(tbody)) {
-        observer.disconnect();
-        tableObservers.delete(tbody);
-      }
-    }
-
-    if (typeof MutationObserver !== 'undefined') {
-      for (const tbody of activeBodies) {
-        if (tableObservers.has(tbody)) continue;
-        const observer = new MutationObserver((records) => {
-          let relevant = false;
-          for (const record of records) {
-            for (const node of [...record.addedNodes, ...record.removedNodes]) {
-              if (
-                !(node instanceof Element) ||
-                (!isHeaderMirrorRow(node) && !isNativePageGapRow(node))
-              ) {
-                relevant = true;
-                break;
-              }
-            }
-            if (relevant) break;
-          }
-          if (relevant) reconcile();
-        });
-        observer.observe(tbody, { childList: true });
-        tableObservers.set(tbody, observer);
-      }
-    }
-
-    for (const [sourceRow, observer] of Array.from(sourceObservers)) {
-      if (!activeSources.has(sourceRow)) {
-        observer.disconnect();
-        sourceObservers.delete(sourceRow);
-      }
-    }
-
-    if (typeof MutationObserver !== 'undefined') {
-      for (const sourceRow of activeSources) {
-        if (sourceObservers.has(sourceRow)) continue;
-        const observer = new MutationObserver(() => {
-          if (sourceRow.isConnected) {
-            syncSourceMirrors(sourceRow);
-          }
-        });
-        observer.observe(sourceRow, {
-          attributes: true,
-          characterData: true,
-          childList: true,
-          subtree: true,
-        });
-        sourceObservers.set(sourceRow, observer);
-      }
-    }
-  };
-
   const reconcile = (): boolean => {
     let changed = false;
-    const desiredBreakSet = new Set<HTMLTableRowElement>();
-
+    const desiredBreaks = new Set<HTMLTableRowElement>();
     for (const spec of desiredTables.values()) {
       for (const item of spec.breakRows) {
-        if (item.repeatHeaderCount > 0) {
-          desiredBreakSet.add(item.breakRowEl);
-        }
+        if (item.repeatHeaderCount > 0) desiredBreaks.add(item.breakRowEl);
       }
     }
-
-    for (const breakRowEl of Array.from(mountedByBreakRow.keys())) {
+    for (const row of Array.from(mounted.keys())) {
       if (
-        (!desiredBreakSet.has(breakRowEl) || !breakRowEl.isConnected) &&
-        removeMirrorsForBreakRow(breakRowEl)
+        (!desiredBreaks.has(row) || !row.isConnected) &&
+        removeForBreak(row)
       ) {
         changed = true;
       }
     }
 
+    const activeBodies = new Set<HTMLTableSectionElement>();
+    const activeSources = new Set<HTMLTableRowElement>();
     for (const spec of desiredTables.values()) {
       if (!spec.table.isConnected) continue;
+      if (spec.breakRows.length > 0) {
+        for (const tb of spec.table.tBodies) activeBodies.add(tb);
+        for (const sr of spec.sourceHeaderRows) {
+          if (sr.isConnected) activeSources.add(sr);
+        }
+      }
       const doc = spec.table.ownerDocument;
-
       for (const { breakRowEl, repeatHeaderCount } of spec.breakRows) {
-        if (!breakRowEl.isConnected) continue;
-        const parent = breakRowEl.parentElement;
-        if (!parent) continue;
-        const gapRow = findPrecedingGapRow(breakRowEl);
-        if (!gapRow) {
-          if (removeMirrorsForBreakRow(breakRowEl)) changed = true;
-          continue;
+        if (!breakRowEl.isConnected || !breakRowEl.parentElement) continue;
+        let cursor = breakRowEl.previousElementSibling;
+        while (cursor && isHeaderMirrorRow(cursor)) {
+          cursor = cursor.previousElementSibling;
         }
-
-        const count = Math.min(repeatHeaderCount, spec.sourceHeaderRows.length);
+        const count = isPageGapRow(cursor)
+          ? Math.min(repeatHeaderCount, spec.sourceHeaderRows.length)
+          : 0;
         if (count <= 0) {
-          if (removeMirrorsForBreakRow(breakRowEl)) changed = true;
+          if (removeForBreak(breakRowEl)) changed = true;
           continue;
         }
 
-        const existing = mountedByBreakRow.get(breakRowEl);
-        const nextMirrors: HTMLTableRowElement[] = [];
+        const existing = mounted.get(breakRowEl);
         const nextSources = spec.sourceHeaderRows.slice(0, count);
-
-        for (let i = 0; i < count; i += 1) {
-          const sourceTr = nextSources[i];
-          if (!sourceTr) continue;
-          let mirrorTr = existing?.mirrors[i];
-          if (!mirrorTr) {
-            mirrorTr = createMirrorRow(doc, sourceTr);
+        const nextMirrors = nextSources.map((src, i) => {
+          const prev = existing?.mirrors[i];
+          if (!prev) {
             changed = true;
-          } else {
-            mirrorSourceMap.set(mirrorTr, sourceTr);
-            syncHeaderMirrorRow(mirrorTr, sourceTr);
+            return createMirror(doc, src);
           }
-          nextMirrors.push(mirrorTr);
+          mirrorSource.set(prev, src);
+          syncHeaderMirrorRow(prev, src);
+          return prev;
+        });
+        for (let i = count; i < (existing?.mirrors.length ?? 0); i += 1) {
+          existing?.mirrors[i]?.remove();
+          changed = true;
         }
-
-        if (existing) {
-          for (let i = count; i < existing.mirrors.length; i += 1) {
-            existing.mirrors[i]?.remove();
-            changed = true;
-          }
-        }
-
         for (let i = nextMirrors.length - 1; i >= 0; i -= 1) {
-          const mirrorTr = nextMirrors[i];
-          const expectedNext = nextMirrors[i + 1] ?? breakRowEl;
+          const m = nextMirrors[i];
+          const nextSib = nextMirrors[i + 1] ?? breakRowEl;
           if (
-            mirrorTr &&
-            (mirrorTr.parentElement !== parent ||
-              mirrorTr.nextElementSibling !== expectedNext)
+            m.parentElement !== breakRowEl.parentElement ||
+            m.nextElementSibling !== nextSib
           ) {
-            expectedNext.before(mirrorTr);
+            nextSib.before(m);
             changed = true;
           }
         }
-
-        mountedByBreakRow.set(breakRowEl, {
+        mounted.set(breakRowEl, {
           mirrors: nextMirrors,
           sourceRows: nextSources,
         });
       }
     }
 
-    syncObservers();
+    reconcileObserverMap(bodyObservers, activeBodies, (tbody) => {
+      const obs = new MutationObserver((records) => {
+        const relevant = records.some((r) =>
+          [...r.addedNodes, ...r.removedNodes].some(
+            (n) =>
+              !(n instanceof Element) ||
+              (!isHeaderMirrorRow(n) && !isNativePageGapRow(n))
+          )
+        );
+        if (relevant) reconcile();
+      });
+      obs.observe(tbody, { childList: true });
+      return obs;
+    });
+    reconcileObserverMap(sourceObservers, activeSources, (src) => {
+      const obs = new MutationObserver(() => {
+        if (!src.isConnected) return;
+        for (const entry of mounted.values()) {
+          entry.mirrors.forEach((m, i) => {
+            if (entry.sourceRows[i] === src) syncHeaderMirrorRow(m, src);
+          });
+        }
+      });
+      obs.observe(src, {
+        attributes: true,
+        characterData: true,
+        childList: true,
+        subtree: true,
+      });
+      return obs;
+    });
     return changed;
   };
 
   return {
     clearAll: () => {
       desiredTables = new Map();
-      for (const observer of tableObservers.values()) observer.disconnect();
-      tableObservers.clear();
-      for (const observer of sourceObservers.values()) observer.disconnect();
+      for (const o of bodyObservers.values()) o.disconnect();
+      for (const o of sourceObservers.values()) o.disconnect();
+      bodyObservers.clear();
       sourceObservers.clear();
-      for (const entry of mountedByBreakRow.values()) {
-        for (const mirror of entry.mirrors) mirror.remove();
+      for (const entry of mounted.values()) {
+        for (const m of entry.mirrors) m.remove();
       }
-      mountedByBreakRow.clear();
+      mounted.clear();
     },
     reconcile,
     sync: (next) => {
@@ -400,16 +454,16 @@ export type TableRowGapManager = Readonly<{
 }>;
 
 export function createTableRowGapManager(
-  editable: HTMLElement,
-  rowBreakStore: RowBreakStore
+  editable: HTMLElement
 ): TableRowGapManager {
-  const mountedByRow = new Map<
+  const mounted = new Map<
     HTMLTableRowElement,
     { gapRow: HTMLTableRowElement; height: number }
   >();
+  const parentObservers = new Map<Node, MutationObserver>();
   let syncing = false;
 
-  const resolveGapAnchor = (rowEl: HTMLTableRowElement): Element => {
+  const anchorFor = (rowEl: HTMLTableRowElement): Element => {
     let anchor: Element = rowEl;
     while (
       anchor.previousElementSibling &&
@@ -420,23 +474,22 @@ export function createTableRowGapManager(
     return anchor;
   };
 
-  const reattachDetachedGaps = () => {
+  const reattach = () => {
     if (
       syncing ||
-      mountedByRow.size === 0 ||
+      mounted.size === 0 ||
       editable.getAttribute('data-editor-pagination-measuring') === 'true'
     ) {
       return;
     }
     syncing = true;
     try {
-      for (const [rowEl, entry] of mountedByRow) {
-        const parent = rowEl.parentNode;
-        if (!parent || !rowEl.isConnected) continue;
-        const anchor = resolveGapAnchor(rowEl);
+      for (const [rowEl, entry] of mounted) {
+        if (!rowEl.parentNode || !rowEl.isConnected) continue;
+        const anchor = anchorFor(rowEl);
         if (
           !entry.gapRow.isConnected ||
-          entry.gapRow.parentNode !== parent ||
+          entry.gapRow.parentNode !== rowEl.parentNode ||
           entry.gapRow.nextElementSibling !== anchor
         ) {
           anchor.before(entry.gapRow);
@@ -451,116 +504,63 @@ export function createTableRowGapManager(
     }
   };
 
-  const observedParents = new Set<Node>();
-  const parentObserver =
-    typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => {
-          reattachDetachedGaps();
-        })
-      : null;
-
-  const syncParentObservers = () => {
-    if (!parentObserver) return;
-    const needed = new Set<Node>();
-    for (const rowEl of mountedByRow.keys()) {
-      if (rowEl.parentNode && rowEl.isConnected) {
-        needed.add(rowEl.parentNode);
-      }
+  const syncObservers = () => {
+    const active = new Set<Node>();
+    for (const rowEl of mounted.keys()) {
+      if (rowEl.parentNode && rowEl.isConnected) active.add(rowEl.parentNode);
     }
-    if (needed.size === 0) {
-      if (observedParents.size > 0) {
-        parentObserver.disconnect();
-        observedParents.clear();
-      }
-      return;
-    }
-    let needsReset = false;
-    for (const prev of observedParents) {
-      if (!needed.has(prev)) {
-        needsReset = true;
-        break;
-      }
-    }
-    if (needsReset) {
-      parentObserver.disconnect();
-      observedParents.clear();
-    }
-    for (const parent of needed) {
-      if (!observedParents.has(parent)) {
-        parentObserver.observe(parent, { childList: true });
-        observedParents.add(parent);
-      }
-    }
+    reconcileObserverMap(parentObservers, active, (parent) => {
+      const obs = new MutationObserver(reattach);
+      obs.observe(parent, { childList: true });
+      return obs;
+    });
   };
 
   const removeForRow = (rowEl: HTMLTableRowElement): boolean => {
-    const existing = mountedByRow.get(rowEl);
+    const existing = mounted.get(rowEl);
     if (!existing) return false;
-    syncing = true;
-    try {
-      existing.gapRow.remove();
-      if (
-        rowEl.getAttribute('data-editor-page-break-start-native') === 'true'
-      ) {
-        rowEl.removeAttribute('data-editor-page-break-start');
-        rowEl.removeAttribute('data-editor-page-break-start-native');
-      }
-      mountedByRow.delete(rowEl);
-    } finally {
-      syncing = false;
+    existing.gapRow.remove();
+    if (rowEl.getAttribute('data-editor-page-break-start-native') === 'true') {
+      rowEl.removeAttribute('data-editor-page-break-start');
+      rowEl.removeAttribute('data-editor-page-break-start-native');
     }
+    mounted.delete(rowEl);
     return true;
   };
 
-  const unsubSubscribed = rowBreakStore.onKeySubscribed((key) => {
-    let removed = false;
-    for (const rowEl of Array.from(mountedByRow.keys())) {
-      if (
-        rowEl.getAttribute('data-editor-node-key') === key &&
-        removeForRow(rowEl)
-      ) {
-        removed = true;
-      }
-    }
-    if (removed) syncParentObservers();
-  });
-
   const clearAll = () => {
-    for (const rowEl of Array.from(mountedByRow.keys())) {
-      removeForRow(rowEl);
+    syncing = true;
+    try {
+      for (const rowEl of Array.from(mounted.keys())) removeForRow(rowEl);
+    } finally {
+      syncing = false;
     }
-    syncParentObservers();
+    syncObservers();
   };
 
   return {
     clearAll,
     dispose: () => {
-      unsubSubscribed();
       clearAll();
-      parentObserver?.disconnect();
-      observedParents.clear();
+      for (const o of parentObservers.values()) o.disconnect();
+      parentObservers.clear();
     },
     sync: (nextBreaks) => {
       let changed = false;
       const desired = new Map<HTMLTableRowElement, number>();
-
       if (nextBreaks.size > 0) {
-        const rows = editable.querySelectorAll<HTMLTableRowElement>(
+        for (const rowEl of editable.querySelectorAll<HTMLTableRowElement>(
           'tr[data-editor-node-key]'
-        );
-        for (const rowEl of rows) {
-          const key = rowEl.getAttribute('data-editor-node-key');
-          if (!key) continue;
-          const height = nextBreaks.get(key) ?? 0;
-          if (height > 0.5 && !rowBreakStore.hasSubscribers(key)) {
-            desired.set(rowEl, height);
-          }
+        )) {
+          const h =
+            nextBreaks.get(rowEl.getAttribute('data-editor-node-key') ?? '') ??
+            0;
+          if (h > 0.5) desired.set(rowEl, h);
         }
       }
-
       syncing = true;
       try {
-        for (const rowEl of Array.from(mountedByRow.keys())) {
+        for (const rowEl of Array.from(mounted.keys())) {
           if (
             (!desired.has(rowEl) || !rowEl.isConnected) &&
             removeForRow(rowEl)
@@ -568,28 +568,24 @@ export function createTableRowGapManager(
             changed = true;
           }
         }
-
         const doc = editable.ownerDocument;
         for (const [rowEl, height] of desired) {
-          const parent = rowEl.parentNode;
-          if (!parent) continue;
-
-          const anchor = resolveGapAnchor(rowEl);
-          const existing = mountedByRow.get(rowEl);
-          const heightPx = `${height}px`;
-
+          if (!rowEl.parentNode) continue;
+          const anchor = anchorFor(rowEl);
+          const existing = mounted.get(rowEl);
+          const hPx = `${height}px`;
           if (existing) {
             if (Math.abs(existing.height - height) > 0.5) {
-              existing.gapRow.style.height = heightPx;
+              existing.gapRow.style.height = hPx;
               const cell = existing.gapRow
                 .firstElementChild as HTMLElement | null;
-              if (cell) cell.style.height = heightPx;
+              if (cell) cell.style.height = hPx;
               existing.height = height;
               changed = true;
             }
             if (
               !existing.gapRow.isConnected ||
-              existing.gapRow.parentNode !== parent ||
+              existing.gapRow.parentNode !== rowEl.parentNode ||
               existing.gapRow.nextElementSibling !== anchor
             ) {
               anchor.before(existing.gapRow);
@@ -598,27 +594,19 @@ export function createTableRowGapManager(
           } else {
             const gapRow = doc.createElement('tr');
             const gapCell = doc.createElement('td');
-
             gapRow.setAttribute('aria-hidden', 'true');
             gapRow.setAttribute('contenteditable', 'false');
             gapRow.setAttribute('data-editor-page-gap-row', 'true');
             gapRow.setAttribute('data-editor-page-gap-native', 'true');
             gapRow.setAttribute('data-editor-root-chrome-ignore', 'true');
-            gapRow.style.height = heightPx;
-            gapRow.style.pointerEvents = 'none';
+            gapRow.style.cssText = `height:${hPx};pointer-events:none;`;
             gapCell.setAttribute('aria-hidden', 'true');
-            gapCell.style.height = heightPx;
-            gapCell.style.padding = '0';
-            gapCell.style.border = '0';
-            gapCell.style.background = 'transparent';
-            gapCell.style.boxShadow = 'none';
-            gapCell.style.pointerEvents = 'none';
+            gapCell.style.cssText = `height:${hPx};padding:0;border:0;background:transparent;box-shadow:none;pointer-events:none;`;
             gapRow.append(gapCell);
             anchor.before(gapRow);
-            mountedByRow.set(rowEl, { gapRow, height });
+            mounted.set(rowEl, { gapRow, height });
             changed = true;
           }
-
           if (rowEl.getAttribute('data-editor-page-break-start') !== 'true') {
             rowEl.setAttribute('data-editor-page-break-start', 'true');
             rowEl.setAttribute('data-editor-page-break-start-native', 'true');
@@ -627,8 +615,7 @@ export function createTableRowGapManager(
       } finally {
         syncing = false;
       }
-
-      syncParentObservers();
+      syncObservers();
       return changed;
     },
   };

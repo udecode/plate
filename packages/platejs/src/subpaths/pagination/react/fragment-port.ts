@@ -1,4 +1,4 @@
-import type { ChangeSet, ExactEffect } from '../../../core/contracts';
+import type { ChangeSet } from '../../../core/contracts';
 import type { Commit, Descendant, NodeKey, Point } from '../../../core/types';
 import type {
   BlockBreak,
@@ -6,258 +6,525 @@ import type {
   FragmentPort,
   VerticalCrossContext,
 } from '../../../dom/contracts';
-import { FRAGMENT_BREAK_ATTR } from '../../../dom/fragments';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { fromDOMPoint } from '../../../dom/input/points';
 import { caretPointFromCoords } from '../../../dom/pointer';
 import { readDOMSelectionRange } from '../../../dom/selection-writes';
+import type {
+  FlowLineBox,
+  FlowLineBreakPlan,
+} from '../../../pagination/solver';
+import { resolveZoom } from './dom-helpers';
 
-const FRAGMENT_BREAK_BLOCK_ATTR = 'data-editor-fragment-break-block';
-const FRAGMENT_HYPHEN_ATTR = 'data-editor-break-hyphen';
+const CUT_ATTR = 'data-editor-page-cut';
+const CUT_MEASURING_ATTR = 'data-editor-page-cut-measuring';
+const CHILD_GAP_ATTR = 'data-editor-child-gap';
 const CHROME_IGNORE_ATTR = 'data-editor-root-chrome-ignore';
-const CUT_BAND_ATTR = 'data-editor-fragment-cut-band';
+const LINE_TOL_PX = 3;
 
-function isInsideIgnoredFragmentSubtree(
+type ExclusionCutKind = 'code' | 'li' | 'p';
+
+interface LineLeafOwner {
+  readonly contentBottom: number;
+  readonly contentTop: number;
+  readonly cutKind: ExclusionCutKind | null;
+  readonly el: HTMLElement;
+  readonly naturalMarginTop: number;
+}
+
+export interface ProbedBlockLines {
+  readonly containerPadBottom: number;
+  readonly containerPadTop: number;
+  readonly lineOwners: readonly LineLeafOwner[];
+  readonly lines: readonly FlowLineBox[];
+  readonly naturalHeight: number;
+}
+
+interface ActiveBand {
+  cutY: number;
+  readonly leafEl: HTMLElement;
+  resumeY: number;
+}
+interface ActiveChildGap {
+  readonly el: HTMLElement;
+  gapPx: number;
+}
+interface ActiveBlockProjection {
+  readonly bands: ActiveBand[];
+  readonly childGapEntries: ActiveChildGap[];
+  readonly childGaps: readonly HTMLElement[];
+  readonly cutBands: Map<HTMLElement, Array<{ cutY: number; resumeY: number }>>;
+  readonly cutElements: readonly HTMLElement[];
+  totalAdvance: number;
+}
+
+function resolveCutKind(
+  el: HTMLElement,
+  win: Window | null
+): ExclusionCutKind | null {
+  const tag = el.tagName;
+  if (tag === 'PRE' || (tag === 'CODE' && el.closest('pre'))) return 'code';
+  if (tag === 'LI') return 'li';
+  if (!win?.getComputedStyle) return 'p';
+  const d = win.getComputedStyle(el).display;
+  if (d === 'list-item') return 'li';
+  return d === 'flex' ||
+    d === 'inline-flex' ||
+    d === 'grid' ||
+    d === 'inline-grid' ||
+    d === 'table'
+    ? null
+    : 'p';
+}
+
+function findOwningLeafElement(
   node: Node,
-  root: HTMLElement
-): boolean {
-  let cur: Node | null = node;
-  while (cur && cur !== root) {
-    if (cur.nodeType === 1) {
-      const el = cur as Element;
-      if (
-        el.getAttribute(FRAGMENT_BREAK_ATTR) === 'true' ||
-        el.getAttribute(FRAGMENT_HYPHEN_ATTR) === 'true' ||
-        el.getAttribute(CHROME_IGNORE_ATTR) === 'true' ||
-        el.getAttribute('contenteditable') === 'false'
-      ) {
-        return true;
-      }
+  blockEl: HTMLElement,
+  win: Window | null
+): HTMLElement {
+  for (
+    let cur = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
+    cur && cur !== blockEl;
+    cur = cur.parentElement
+  ) {
+    const tag = cur.tagName;
+    if (
+      tag === 'P' ||
+      tag === 'LI' ||
+      tag === 'PRE' ||
+      tag === 'BLOCKQUOTE' ||
+      (tag === 'CODE' && cur.parentElement?.tagName === 'PRE') ||
+      (tag.length === 2 &&
+        tag.startsWith('H') &&
+        tag[1] >= '1' &&
+        tag[1] <= '6') ||
+      (tag === 'DIV' && cur.getAttribute('data-editor-node') === 'element')
+    ) {
+      return cur;
     }
-    cur = cur.parentNode;
+    const d = win?.getComputedStyle?.(cur).display;
+    if (d === 'block' || d === 'list-item' || d === 'flow-root') return cur;
+  }
+  return blockEl;
+}
+
+function hasAncestorAttr(
+  node: Node | null,
+  blockEl: HTMLElement,
+  attr: string,
+  val: string
+): boolean {
+  for (let cur = node; cur && cur !== blockEl; cur = cur.parentNode) {
+    if (cur.nodeType === 1 && (cur as Element).getAttribute(attr) === val) {
+      return true;
+    }
   }
   return false;
 }
 
-function isBreakoutLeafMark(el: Element): boolean {
-  const tag = el.tagName;
-  if (tag === 'CODE' || tag === 'MARK' || tag === 'SUB' || tag === 'SUP') {
-    return true;
-  }
-  return el instanceof HTMLElement && Boolean(el.style.backgroundColor);
+function readLeafInsets(el: HTMLElement, win: Window | null) {
+  if (!win?.getComputedStyle) return { marginTop: 0, padBottom: 0, padTop: 0 };
+  const cs = win.getComputedStyle(el);
+  const pf = (v: string) => Number.parseFloat(v) || 0;
+  return {
+    marginTop: pf(cs.marginTop),
+    padBottom: pf(cs.borderBottomWidth) + pf(cs.paddingBottom),
+    padTop: pf(cs.borderTopWidth) + pf(cs.paddingTop),
+  };
 }
 
-function createBreakSpacerElement(
-  doc: Document,
-  advance: number,
-  useBlockDisplay: boolean
-): HTMLSpanElement {
-  const span = doc.createElement('span');
-  span.setAttribute(FRAGMENT_BREAK_ATTR, 'true');
-  span.setAttribute(CHROME_IGNORE_ATTR, 'true');
-  span.setAttribute('contenteditable', 'false');
-  span.setAttribute('aria-hidden', 'true');
-  if (useBlockDisplay) {
-    span.setAttribute(FRAGMENT_BREAK_BLOCK_ATTR, 'true');
-    span.style.display = 'block';
-  } else {
-    span.style.display = 'inline-block';
-    span.style.verticalAlign = 'top';
+function findLineStartOffset(
+  range: Range,
+  textNode: Text,
+  targetTop: number,
+  loStart: number,
+  len: number
+): number {
+  let lo = loStart;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    range.setStart(textNode, mid);
+    range.setEnd(textNode, Math.min(len, mid + 1));
+    const r = range.getBoundingClientRect();
+    if (r.height > 0 && r.top >= targetTop - LINE_TOL_PX) hi = mid;
+    else lo = mid + 1;
   }
-  span.style.width = '100%';
-  span.style.height = `${Math.max(0, Math.round(advance * 2) / 2)}px`;
-  span.style.lineHeight = '0';
-  span.style.fontSize = '0';
-  span.style.pointerEvents = 'none';
-  span.style.userSelect = 'none';
-  span.style.setProperty('-webkit-user-select', 'none');
-  return span;
+  return lo;
 }
 
-function createHyphenSpanElement(doc: Document): HTMLSpanElement {
-  const span = doc.createElement('span');
-  span.setAttribute(FRAGMENT_HYPHEN_ATTR, 'true');
-  span.setAttribute(CHROME_IGNORE_ATTR, 'true');
-  span.setAttribute('contenteditable', 'false');
-  span.setAttribute('aria-hidden', 'true');
-  span.style.pointerEvents = 'none';
-  span.style.userSelect = 'none';
-  span.style.setProperty('-webkit-user-select', 'none');
-  return span;
-}
-
-function usesPreNewlineBreak(blockEl: HTMLElement): boolean {
-  const win = blockEl.ownerDocument?.defaultView;
-  if (!win?.getComputedStyle) return blockEl.tagName === 'PRE';
-  const ws = win.getComputedStyle(blockEl).whiteSpace;
-  return ws === 'pre' || ws === 'nowrap';
-}
-
-function hasVisibleContainerPaint(blockEl: HTMLElement): boolean {
-  const win = blockEl.ownerDocument?.defaultView;
-  if (!win?.getComputedStyle) return false;
-  const cs = win.getComputedStyle(blockEl);
-  const bg = cs.backgroundColor;
-  const hasBg =
-    Boolean(bg) && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)';
-  const hasBorder =
-    (Number.parseFloat(cs.borderLeftWidth) || 0) > 0 ||
-    (Number.parseFloat(cs.borderRightWidth) || 0) > 0 ||
-    (Number.parseFloat(cs.borderTopWidth) || 0) > 0 ||
-    (Number.parseFloat(cs.borderBottomWidth) || 0) > 0;
-  return hasBg || hasBorder;
-}
-
-function computeCutBandClipPath(blockEl: HTMLElement): string | null {
-  const spacers = blockEl.querySelectorAll<HTMLElement>(
-    `[${FRAGMENT_BREAK_ATTR}="true"]`
-  );
-  if (spacers.length === 0) return null;
-
-  const box = blockEl.getBoundingClientRect();
-  if (box.height <= 0 || box.width <= 0) return null;
-
-  const bands: Array<{ readonly bottom: number; readonly top: number }> = [];
-  for (const spacer of spacers) {
-    const r = spacer.getBoundingClientRect();
-    const top = Math.max(0, Math.round((r.top - box.top) * 2) / 2);
-    const bottom = Math.min(
-      box.height,
-      Math.round((r.bottom - box.top) * 2) / 2
-    );
-    if (bottom > top + 0.5) {
-      bands.push({ bottom, top });
-    }
-  }
-  if (bands.length === 0) return null;
-  bands.sort((a, b) => a.top - b.top);
-
-  const pts: string[] = ['0px 0px', '100% 0px'];
-  for (const band of bands) {
-    pts.push(
-      `100% ${band.top}px`,
-      `0px ${band.top}px`,
-      `0px ${band.bottom}px`,
-      `100% ${band.bottom}px`
-    );
-  }
-  pts.push('100% 100%', '0px 100%');
-  return `polygon(${pts.join(', ')})`;
-}
-
-function clearBlockFragmentsDom(blockEl: HTMLElement): boolean {
-  let changed = false;
-  const artifacts = blockEl.querySelectorAll(
-    `[${FRAGMENT_BREAK_ATTR}="true"], [${FRAGMENT_HYPHEN_ATTR}="true"]`
-  );
-  if (artifacts.length > 0) {
-    for (const node of artifacts) {
-      node.remove();
-    }
-    changed = true;
-  }
-  if (blockEl.getAttribute(CUT_BAND_ATTR) === 'true') {
-    blockEl.style.clipPath = '';
-    blockEl.removeAttribute(CUT_BAND_ATTR);
-    changed = true;
-  }
-  if (changed) {
-    blockEl.normalize();
-  }
-  return changed;
-}
-
-function applyBlockFragmentsDom(
+/** Probes exact CSS line-box intervals and UTF-16 line starts inside `blockEl`. */
+export function probeBlockLineMetrics(
   blockEl: HTMLElement,
-  breaks: readonly BlockBreak[]
-): boolean {
-  const cleared = clearBlockFragmentsDom(blockEl);
-  if (breaks.length === 0) return cleared;
-
+  zoom: number
+): ProbedBlockLines | null {
   const doc = blockEl.ownerDocument;
-  if (!doc || typeof doc.createTreeWalker !== 'function') return cleared;
-  const useBlock = usesPreNewlineBreak(blockEl);
-  const textEntries: Array<{
-    readonly end: number;
-    readonly node: Text;
-    readonly start: number;
-  }> = [];
-  const walker = doc.createTreeWalker(blockEl, 4);
-  let cursor = 0;
-  let current = walker.nextNode();
-  while (current) {
-    if (!isInsideIgnoredFragmentSubtree(current, blockEl)) {
-      const textNode = current as Text;
-      const len = textNode.data.length;
-      if (len > 0) {
-        textEntries.push({ end: cursor + len, node: textNode, start: cursor });
-        cursor += len;
-      }
-    }
-    current = walker.nextNode();
+  const win = doc?.defaultView ?? null;
+  if (!doc || typeof doc.createRange !== 'function') return null;
+
+  const hiddenCuts: HTMLElement[] = [];
+  const hiddenChildGaps: Array<{ el: HTMLElement; prev: string }> = [];
+  if (blockEl.hasAttribute(CUT_ATTR)) {
+    blockEl.setAttribute(CUT_MEASURING_ATTR, 'true');
+    hiddenCuts.push(blockEl);
   }
-  if (cursor === 0) return cleared;
+  for (const el of blockEl.querySelectorAll<HTMLElement>(`[${CUT_ATTR}]`)) {
+    el.setAttribute(CUT_MEASURING_ATTR, 'true');
+    hiddenCuts.push(el);
+  }
+  for (const el of blockEl.querySelectorAll<HTMLElement>(
+    `[${CHILD_GAP_ATTR}="true"]`
+  )) {
+    hiddenChildGaps.push({
+      el,
+      prev: el.style.getPropertyValue('--editor-child-gap'),
+    });
+    el.removeAttribute(CHILD_GAP_ATTR);
+  }
 
-  // Apply breaks from highest offset downward so earlier text-node offsets stay valid.
-  const sorted = [...breaks]
-    .filter((b) => b.offset > 0 && b.offset < cursor && b.advance > 0.5)
-    .sort((a, b) => b.offset - a.offset);
-  if (sorted.length === 0) return cleared;
+  try {
+    const blockRect = blockEl.getBoundingClientRect();
+    const naturalHeight = blockRect.height / zoom;
+    if (naturalHeight <= 24 || blockRect.width <= 0) return null;
 
-  let insertedAny = false;
-  for (const br of sorted) {
-    const entry = textEntries.find(
-      (e) => br.offset >= e.start && br.offset < e.end
-    );
-    if (!entry) continue;
-    const localOffset = br.offset - entry.start;
-    const targetNode =
-      localOffset > 0 ? entry.node.splitText(localOffset) : entry.node;
-    const parent = targetNode.parentNode;
-    if (!parent) continue;
+    const range = doc.createRange();
+    const leafCache = new Map<HTMLElement, LineLeafOwner>();
+    const getLeafOwner = (leafEl: HTMLElement): LineLeafOwner => {
+      const hit = leafCache.get(leafEl);
+      if (hit) return hit;
+      const lr =
+        leafEl === blockEl ? blockRect : leafEl.getBoundingClientRect();
+      const ins = readLeafInsets(leafEl, win);
+      const owner: LineLeafOwner = {
+        contentBottom: Math.max(
+          0,
+          (lr.bottom - blockRect.top) / zoom - ins.padBottom
+        ),
+        contentTop: Math.max(0, (lr.top - blockRect.top) / zoom + ins.padTop),
+        cutKind: resolveCutKind(leafEl, win),
+        el: leafEl,
+        naturalMarginTop: ins.marginTop,
+      };
+      leafCache.set(leafEl, owner);
+      return owner;
+    };
 
-    const spacer = createBreakSpacerElement(doc, br.advance, useBlock);
-    const hyphenEl = br.hyphen ? createHyphenSpanElement(doc) : null;
-
-    // Break out of leaf mark wrappers (`<code>`, `<mark>`, etc.) while preserving single keyed inline elements (`<a>`).
-    const parentEl = parent.nodeType === 1 ? (parent as Element) : null;
-    if (
-      parentEl &&
-      parentEl !== blockEl &&
-      parentEl.getAttribute('data-editor-node') !== 'element' &&
-      isBreakoutLeafMark(parentEl) &&
-      parentEl.parentNode
-    ) {
-      if (localOffset === 0 && targetNode === parentEl.firstChild) {
-        if (hyphenEl) parentEl.before(hyphenEl);
-        parentEl.before(spacer);
-      } else {
-        const trailingClone = parentEl.cloneNode(false) as Element;
-        let moveNode: ChildNode | null = targetNode;
-        while (moveNode) {
-          const nextSibling: ChildNode | null = moveNode.nextSibling;
-          trailingClone.append(moveNode);
-          moveNode = nextSibling;
+    const rawRects: Array<{
+      bottom: number;
+      charOffset: number;
+      owner: LineLeafOwner;
+      top: number;
+    }> = [];
+    const walker = doc.createTreeWalker(blockEl, 5);
+    let utf16Cursor = 0;
+    for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) {
+      if (hasAncestorAttr(cur, blockEl, CHROME_IGNORE_ATTR, 'true')) continue;
+      if (cur.nodeType === 1) {
+        const el = cur as HTMLElement;
+        if (el.tagName === 'BR') {
+          const r = el.getBoundingClientRect();
+          const owner = getLeafOwner(findOwningLeafElement(el, blockEl, win));
+          if (r.top !== 0 || r.bottom !== 0) {
+            const top = (r.top - blockRect.top) / zoom;
+            const h =
+              r.height > 1
+                ? r.height / zoom
+                : Number.parseFloat(
+                    win?.getComputedStyle?.(owner.el).lineHeight ?? ''
+                  ) || 20;
+            rawRects.push({
+              bottom: top + h,
+              charOffset: utf16Cursor,
+              owner,
+              top,
+            });
+          }
+        } else if (
+          el !== blockEl &&
+          el.getAttribute('contenteditable') === 'false'
+        ) {
+          const r = el.getBoundingClientRect();
+          if (r.height > 0.5 && r.width > 0.5) {
+            rawRects.push({
+              bottom: (r.bottom - blockRect.top) / zoom,
+              charOffset: utf16Cursor,
+              owner: getLeafOwner(findOwningLeafElement(el, blockEl, win)),
+              top: (r.top - blockRect.top) / zoom,
+            });
+          }
         }
-        parentEl.after(trailingClone);
-        trailingClone.before(spacer);
-        if (hyphenEl) spacer.before(hyphenEl);
+      } else if (
+        !hasAncestorAttr(cur.parentNode, blockEl, 'contenteditable', 'false')
+      ) {
+        const tn = cur as Text;
+        const len = tn.data.length;
+        if (len > 0) {
+          range.selectNodeContents(tn);
+          const rects = Array.from(range.getClientRects()).filter(
+            (r) => r.height > 0.5 && r.width > 0.5
+          );
+          const owner = getLeafOwner(findOwningLeafElement(tn, blockEl, win));
+          let searchLo = 0;
+          for (let ri = 0; ri < rects.length; ri += 1) {
+            const r = rects[ri];
+            const localOff =
+              ri === 0
+                ? 0
+                : findLineStartOffset(range, tn, r.top, searchLo, len);
+            searchLo = localOff;
+            rawRects.push({
+              bottom: (r.bottom - blockRect.top) / zoom,
+              charOffset: utf16Cursor + localOff,
+              owner,
+              top: (r.top - blockRect.top) / zoom,
+            });
+          }
+          utf16Cursor += len;
+        }
       }
-    } else {
-      if (hyphenEl) targetNode.before(hyphenEl);
-      targetNode.before(spacer);
     }
-    insertedAny = true;
+    if (rawRects.length < 2) return null;
+    rawRects.sort((a, b) => a.top - b.top || a.charOffset - b.charOffset);
+
+    const clusters: Array<{
+      breakOffset: number;
+      maxBottom: number;
+      minTop: number;
+      owner: LineLeafOwner;
+    }> = [];
+    for (const r of rawRects) {
+      const last = clusters.at(-1);
+      if (
+        last &&
+        last.owner.el === r.owner.el &&
+        Math.abs(r.top - last.minTop) <= LINE_TOL_PX
+      ) {
+        if (r.top < last.minTop) last.minTop = r.top;
+        if (r.bottom > last.maxBottom) last.maxBottom = r.bottom;
+        if (r.charOffset < last.breakOffset) last.breakOffset = r.charOffset;
+      } else {
+        clusters.push({
+          breakOffset: r.charOffset,
+          maxBottom: r.bottom,
+          minTop: r.top,
+          owner: r.owner,
+        });
+      }
+    }
+    if (clusters.length < 2) return null;
+
+    const lines: FlowLineBox[] = [];
+    const lineOwners: LineLeafOwner[] = [];
+    for (let idx = 0; idx < clusters.length;) {
+      const { owner } = clusters[idx];
+      let end = idx + 1;
+      while (end < clusters.length && clusters[end].owner.el === owner.el) {
+        end += 1;
+      }
+      const leafStart = Math.min(owner.contentTop, clusters[idx].minTop);
+      let prevBottom = leafStart;
+      for (let j = idx; j < end; j += 1) {
+        const c = clusters[j];
+        const nextC = j + 1 < end ? clusters[j + 1] : null;
+        const lineTop = j === idx ? leafStart : prevBottom;
+        const lineBottom = nextC
+          ? Math.max(
+              c.maxBottom,
+              lineTop + Math.max(4, nextC.minTop - c.minTop)
+            )
+          : Math.max(c.maxBottom, owner.contentBottom);
+        const lineHeight = Math.max(4, lineBottom - lineTop);
+        lines.push({
+          breakOffset: c.breakOffset,
+          height: lineHeight,
+          top: lineTop,
+        });
+        lineOwners.push(owner);
+        prevBottom = lineTop + lineHeight;
+      }
+      idx = end;
+    }
+
+    const outer = readLeafInsets(blockEl, win);
+    return {
+      containerPadBottom: outer.padBottom,
+      containerPadTop: outer.padTop,
+      lineOwners,
+      lines,
+      naturalHeight,
+    };
+  } finally {
+    for (const el of hiddenCuts) el.removeAttribute(CUT_MEASURING_ATTR);
+    for (const e of hiddenChildGaps) {
+      e.el.setAttribute(CHILD_GAP_ATTR, 'true');
+      if (e.prev) {
+        setRuntimeStyle(e.el, 'pagination', { '--editor-child-gap': e.prev });
+      }
+    }
+  }
+}
+
+const clearLeafExclusion = (el: HTMLElement) => {
+  el.removeAttribute(CUT_ATTR);
+  el.removeAttribute(CUT_MEASURING_ATTR);
+  setRuntimeStyle(el, 'pagination', {
+    '--editor-cut-h': null,
+    '--editor-cut-poly': null,
+  });
+};
+
+const clearChildGap = (el: HTMLElement) => {
+  el.removeAttribute(CHILD_GAP_ATTR);
+  setRuntimeStyle(el, 'pagination', { '--editor-child-gap': null });
+};
+
+const writeBandPolygon = (
+  leafEl: HTMLElement,
+  bands: ReadonlyArray<{ cutY: number; resumeY: number }>
+) => {
+  const pts = ['0 0'];
+  let maxH = 0;
+  for (const b of bands) {
+    pts.push(
+      `0 ${b.cutY}px`,
+      `100% ${b.cutY}px`,
+      `100% ${b.resumeY}px`,
+      `0 ${b.resumeY}px`
+    );
+    if (b.resumeY > maxH) maxH = b.resumeY;
+  }
+  setRuntimeStyle(leafEl, 'pagination', {
+    '--editor-cut-h': `${maxH}px`,
+    '--editor-cut-poly': `polygon(${pts.join(', ')})`,
+  });
+};
+
+function applyExclusionsToDom(
+  blockEl: HTMLElement,
+  breaks: readonly FlowLineBreakPlan[],
+  probed: ProbedBlockLines | undefined,
+  prev: ActiveBlockProjection | undefined
+): ActiveBlockProjection | null {
+  const nextCuts = new Map<
+    HTMLElement,
+    {
+      bands: Array<{ cutY: number; resumeY: number }>;
+      cutKind: ExclusionCutKind;
+    }
+  >();
+  const nextGaps = new Map<HTMLElement, number>();
+  const activeBands: ActiveBand[] = [];
+  let totalAdvance = 0;
+
+  if (probed && breaks.length > 0) {
+    const { lineOwners, lines } = probed;
+    let cumShift = 0;
+    let leafOriginShift = 0;
+    let lastOwnerEl: HTMLElement | null = null;
+    for (const br of breaks) {
+      if (br.advance <= 0.5) continue;
+      let k = lines.findIndex((l, li) => li > 0 && l.breakOffset === br.offset);
+      if (k < 1) {
+        k = lines.findIndex(
+          (l, li) => li > 0 && l.top >= br.cutY - cumShift - 2
+        );
+      }
+      if (k < 1 || k >= lineOwners.length) continue;
+      const prevOwner = lineOwners[k - 1];
+      const nextOwner = lineOwners[k];
+      if (!prevOwner || !nextOwner) continue;
+      if (nextOwner.el !== lastOwnerEl) {
+        leafOriginShift = cumShift;
+        lastOwnerEl = nextOwner.el;
+      }
+
+      if (prevOwner.el === nextOwner.el && nextOwner.cutKind !== null) {
+        const shiftedTop = nextOwner.contentTop + leafOriginShift;
+        const localCutY = Math.max(0, br.cutY - shiftedTop);
+        const localResumeY = Math.max(localCutY, br.resumeY - shiftedTop);
+        if (localResumeY > localCutY + 0.5) {
+          let entry = nextCuts.get(nextOwner.el);
+          if (!entry) {
+            entry = { bands: [], cutKind: nextOwner.cutKind };
+            nextCuts.set(nextOwner.el, entry);
+          }
+          entry.bands.push({ cutY: localCutY, resumeY: localResumeY });
+          activeBands.push({
+            cutY: localCutY,
+            leafEl: nextOwner.el,
+            resumeY: localResumeY,
+          });
+          totalAdvance += br.advance;
+          cumShift += br.advance;
+        }
+      } else if (prevOwner.el !== nextOwner.el && nextOwner.el !== blockEl) {
+        nextGaps.set(
+          nextOwner.el,
+          Math.max(
+            0,
+            Math.round((nextOwner.naturalMarginTop + br.advance) * 2) / 2
+          )
+        );
+        totalAdvance += br.advance;
+        cumShift += br.advance;
+        leafOriginShift = cumShift;
+        lastOwnerEl = nextOwner.el;
+      }
+    }
   }
 
-  if (insertedAny && hasVisibleContainerPaint(blockEl)) {
-    const clip = computeCutBandClipPath(blockEl);
-    if (clip) {
-      blockEl.style.clipPath = clip;
-      blockEl.setAttribute(CUT_BAND_ATTR, 'true');
+  if (prev) {
+    for (const el of prev.cutElements) {
+      if (!nextCuts.has(el)) clearLeafExclusion(el);
     }
+    for (const el of prev.childGaps) if (!nextGaps.has(el)) clearChildGap(el);
+  }
+  if (nextCuts.size === 0 && nextGaps.size === 0) return null;
+
+  const cutElements: HTMLElement[] = [];
+  const cutBands = new Map<
+    HTMLElement,
+    Array<{ cutY: number; resumeY: number }>
+  >();
+  for (const [leafEl, { bands, cutKind }] of nextCuts) {
+    const sorted = bands
+      .filter((b) => b.resumeY > b.cutY + 0.5)
+      .sort((a, b) => a.cutY - b.cutY);
+    if (sorted.length === 0) {
+      clearLeafExclusion(leafEl);
+      continue;
+    }
+    const applied = sorted.map((b) => {
+      const resumeY = Math.max(1, Math.floor(b.resumeY * 2) / 2);
+      return {
+        cutY: Math.max(0, Math.min(resumeY - 0.5, Math.ceil(b.cutY) + 1)),
+        resumeY,
+      };
+    });
+    if (leafEl.getAttribute(CUT_ATTR) !== cutKind) {
+      leafEl.setAttribute(CUT_ATTR, cutKind);
+    }
+    writeBandPolygon(leafEl, applied);
+    cutElements.push(leafEl);
+    cutBands.set(leafEl, applied);
   }
 
-  return insertedAny || cleared;
+  const childGapElements: HTMLElement[] = [];
+  const childGapEntries: ActiveChildGap[] = [];
+  for (const [el, gapPx] of nextGaps) {
+    el.setAttribute(CHILD_GAP_ATTR, 'true');
+    setRuntimeStyle(el, 'pagination', { '--editor-child-gap': `${gapPx}px` });
+    childGapElements.push(el);
+    childGapEntries.push({ el, gapPx });
+  }
+  return {
+    bands: activeBands,
+    childGapEntries,
+    childGaps: childGapElements,
+    cutBands,
+    cutElements,
+    totalAdvance,
+  };
 }
 
 interface CreateFragmentPortOptions {
@@ -270,309 +537,319 @@ interface CreateFragmentPortOptions {
   readonly root?: string;
 }
 
-/** Extended runtime helpers exposed alongside `FragmentPort` for pagination controllers. */
 export interface FragmentPortRuntime extends FragmentPort {
+  readonly adjustExclusionResume: (key: string, deltaPx: number) => number;
+  readonly applyExclusions: (
+    nextBreaksByKey: ReadonlyMap<
+      string,
+      Readonly<{
+        blockEl: HTMLElement;
+        breaks: readonly FlowLineBreakPlan[];
+        probed: ProbedBlockLines;
+      }>
+    >
+  ) => void;
   readonly clearAll: () => void;
   readonly getTotalBreakHeight: (key: NodeKey) => number;
+  readonly hasActiveExclusions: () => boolean;
   readonly slots: () => readonly BreakSlot[];
 }
 
-function mapBreakOffsetAcrossSplice(
-  offset: number,
-  spliceAt: number,
-  removeCount: number,
-  insertCount: number
-): number {
-  if (offset <= spliceAt) return offset;
-  if (removeCount > 0 && offset < spliceAt + removeCount) {
-    return spliceAt + insertCount;
-  }
-  return offset - removeCount + insertCount;
-}
+const mapOffset = (off: number, at: number, rem: number, ins: number) =>
+  off <= at ? off : rem > 0 && off < at + rem ? at + ins : off - rem + ins;
 
-function sanitizeMappedBreaks(
+const sanitizeBreaks = (
   breaks: readonly BlockBreak[],
-  blockTextLength: number | undefined
-): readonly BlockBreak[] {
-  const out: BlockBreak[] = [];
-  for (const br of breaks) {
-    if (br.offset <= 0) continue;
-    if (blockTextLength !== undefined && br.offset >= blockTextLength) continue;
-    if (out.at(-1)?.offset === br.offset) continue;
-    out.push(br);
-  }
-  return out;
-}
+  maxLen: number | undefined
+): readonly BlockBreak[] =>
+  breaks.filter(
+    (br, i, arr) =>
+      br.offset > 0 &&
+      (maxLen === undefined || br.offset < maxLen) &&
+      arr[i - 1]?.offset !== br.offset
+  );
 
-function isChangeSetLike(commit: Commit | ChangeSet): commit is ChangeSet {
-  return 'effects' in commit && !('steps' in commit);
-}
-
-/**
- * Creates a view-scoped `FragmentPort` owning intra-block page break spacers,
- * synchronous commit offset mapping, IME lease deferral, and proactive vertical crossing.
- */
+/** View-scoped `FragmentPort` using zero-DOM-split paragraph-local `::before` CSS exclusions. */
 export function createFragmentPort(
   options: CreateFragmentPortOptions = {}
 ): FragmentPortRuntime {
   const breaksByKey = new Map<NodeKey, readonly BlockBreak[]>();
-  const mountedHosts = new Map<NodeKey, HTMLElement>();
+  const projections = new Map<string, ActiveBlockProjection>();
   const rootName = options.root ?? 'main';
   let localDocVersion = 0;
 
-  const getCurrentDocVersion = (): number =>
-    options.getDocVersion ? options.getDocVersion() : localDocVersion;
+  const clearProj = (keyStr: string) => {
+    const prev = projections.get(keyStr);
+    if (!prev) return;
+    for (const el of prev.cutElements) clearLeafExclusion(el);
+    for (const el of prev.childGaps) clearChildGap(el);
+    projections.delete(keyStr);
+  };
 
-  const updateStoredBreaks = (
-    key: NodeKey,
-    nextBreaks: readonly BlockBreak[]
-  ): void => {
-    const cleaned = sanitizeMappedBreaks(
-      nextBreaks,
-      options.getBlockTextLength?.(key)
-    );
+  const setKeyBreaks = (key: NodeKey, next: readonly BlockBreak[]) => {
+    const cleaned = sanitizeBreaks(next, options.getBlockTextLength?.(key));
     if (cleaned.length === 0) {
       breaksByKey.delete(key);
-      const host = mountedHosts.get(key) ?? options.getBlockElement?.(key);
-      if (host) clearBlockFragmentsDom(host);
-      mountedHosts.delete(key);
-    } else {
-      breaksByKey.set(key, cleaned);
-    }
+      clearProj(String(key));
+    } else breaksByKey.set(key, cleaned);
   };
 
-  const applyEffectToBreaks = (effect: ExactEffect): void => {
-    if (effect.unit === 'move') {
-      const existing = breaksByKey.get(effect.key);
-      if (existing) updateStoredBreaks(effect.key, existing);
-      return;
-    }
-
-    if ('tombstones' in effect && effect.tombstones) {
-      for (const k of effect.tombstones) {
-        breaksByKey.delete(k);
-        const host = mountedHosts.get(k);
-        if (host) clearBlockFragmentsDom(host);
-        mountedHosts.delete(k);
-      }
-    }
-
-    if (
-      effect.unit === 'utf16' &&
-      effect.before &&
-      effect.after &&
-      typeof effect.owner !== 'string'
-    ) {
-      const ownerKey = effect.owner;
-      const existing = breaksByKey.get(ownerKey);
-      if (!existing) return;
-      const spliceAt = effect.before.from;
-      const removeCount = Math.max(0, effect.before.to - effect.before.from);
-      const insertCount = Math.max(0, effect.after.to - effect.after.from);
-      const mapped = existing.map((br) => ({
-        ...br,
-        offset: mapBreakOffsetAcrossSplice(
-          br.offset,
-          spliceAt,
-          removeCount,
-          insertCount
-        ),
-      }));
-      updateStoredBreaks(ownerKey, mapped);
-      return;
-    }
-
-    if (effect.unit === 'children') {
-      for (const [key, existing] of Array.from(breaksByKey)) {
-        updateStoredBreaks(key, existing);
-      }
-    }
-  };
-
-  const mapCommit = (commit: Commit | ChangeSet): void => {
+  const mapCommit = (commit: Commit | ChangeSet) => {
     localDocVersion += 1;
     if (breaksByKey.size === 0) return;
-
-    if (isChangeSetLike(commit)) {
-      for (const effect of commit.effects) {
-        applyEffectToBreaks(effect);
+    if ('effects' in commit && !('steps' in commit)) {
+      for (const eff of commit.effects) {
+        if ('tombstones' in eff && eff.tombstones) {
+          for (const k of eff.tombstones) {
+            breaksByKey.delete(k);
+            clearProj(String(k));
+          }
+        }
+        if (
+          eff.unit === 'utf16' &&
+          eff.before &&
+          eff.after &&
+          typeof eff.owner !== 'string'
+        ) {
+          const cur = breaksByKey.get(eff.owner);
+          if (cur) {
+            const beforeFrom = eff.before.from;
+            const rem = Math.max(0, eff.before.to - beforeFrom);
+            const ins = Math.max(0, eff.after.to - eff.after.from);
+            setKeyBreaks(
+              eff.owner,
+              cur.map((b) => ({
+                ...b,
+                offset: mapOffset(b.offset, beforeFrom, rem, ins),
+              }))
+            );
+          }
+        } else if (eff.unit === 'children' || eff.unit === 'move') {
+          for (const [k, v] of Array.from(breaksByKey)) setKeyBreaks(k, v);
+        }
       }
       return;
     }
-
     for (const step of commit.steps) {
       if ('root' in step && step.root !== undefined && step.root !== rootName) {
         continue;
       }
-      if (step.kind === 'spliceText' && step.path.length >= 1) {
-        const blockKey = options.resolveBlockKeyByIndex?.(step.path[0]);
-        if (!blockKey) continue;
-        const existing = breaksByKey.get(blockKey);
-        if (!existing) continue;
-        const mapped = existing.map((br) => ({
-          ...br,
-          offset: mapBreakOffsetAcrossSplice(
-            br.offset,
-            step.offset,
-            step.removed.length,
-            step.insert.length
-          ),
-        }));
-        updateStoredBreaks(blockKey, mapped);
-      } else if (step.kind === 'splitNode' && step.path.length >= 1) {
-        const blockKey = options.resolveBlockKeyByIndex?.(step.path[0]);
-        if (!blockKey) continue;
-        const existing = breaksByKey.get(blockKey);
-        if (!existing) continue;
+      const key =
+        'path' in step && step.path.length >= 1
+          ? options.resolveBlockKeyByIndex?.(step.path[0])
+          : undefined;
+      if (step.kind === 'spliceText' && key) {
+        const cur = breaksByKey.get(key);
+        if (cur) {
+          setKeyBreaks(
+            key,
+            cur.map((b) => ({
+              ...b,
+              offset: mapOffset(
+                b.offset,
+                step.offset,
+                step.removed.length,
+                step.insert.length
+              ),
+            }))
+          );
+        }
+      } else if (step.kind === 'splitNode' && key) {
+        const cur = breaksByKey.get(key);
         const splitPos =
           step.path.length === 1 ? step.position : Number.POSITIVE_INFINITY;
-        const kept = existing.filter((br) => br.offset < splitPos);
-        updateStoredBreaks(blockKey, kept);
-      } else if (step.kind === 'joinNodes' && step.path.length >= 1) {
-        const blockKey = options.resolveBlockKeyByIndex?.(step.path[0]);
-        if (blockKey) updateStoredBreaks(blockKey, []);
+        if (cur) {
+          setKeyBreaks(
+            key,
+            cur.filter((b) => b.offset < splitPos)
+          );
+        }
+      } else if (step.kind === 'joinNodes' && key) {
+        setKeyBreaks(key, []);
       } else if (step.kind === 'spliceChildren' && step.path.length === 0) {
-        for (const [key, existing] of Array.from(breaksByKey)) {
-          updateStoredBreaks(key, existing);
-        }
+        for (const [k, v] of Array.from(breaksByKey)) setKeyBreaks(k, v);
       }
     }
   };
 
-  const write = (
-    next: ReadonlyMap<NodeKey, readonly BlockBreak[]>,
-    docVersion: number
-  ):
-    | { readonly deferred: readonly NodeKey[]; readonly status: 'applied' }
-    | { readonly status: 'stale' } => {
-    if (docVersion !== getCurrentDocVersion()) {
-      return { status: 'stale' };
-    }
-
-    const deferred: NodeKey[] = [];
-    const seen = new Set<NodeKey>();
-
-    for (const [key, rawBreaks] of next) {
-      seen.add(key);
-      if (options.isBlockComposing?.(key)) {
-        deferred.push(key);
-        continue;
-      }
-      const cleaned = sanitizeMappedBreaks(
-        rawBreaks,
-        options.getBlockTextLength?.(key)
-      );
-      const host =
-        options.getBlockElement?.(key) ?? mountedHosts.get(key) ?? null;
-      if (cleaned.length === 0) {
-        breaksByKey.delete(key);
-        if (host) clearBlockFragmentsDom(host);
-        mountedHosts.delete(key);
-      } else {
-        breaksByKey.set(key, cleaned);
-        if (host) {
-          applyBlockFragmentsDom(host, cleaned);
-          mountedHosts.set(key, host);
-        }
-      }
-    }
-
-    for (const key of Array.from(breaksByKey.keys())) {
-      if (seen.has(key)) continue;
-      if (options.isBlockComposing?.(key)) {
-        deferred.push(key);
-        continue;
-      }
-      breaksByKey.delete(key);
-      const host = mountedHosts.get(key) ?? options.getBlockElement?.(key);
-      if (host) clearBlockFragmentsDom(host);
-      mountedHosts.delete(key);
-    }
-
-    return { deferred, status: 'applied' };
-  };
-
-  const crossVertical = (ctx: VerticalCrossContext): Point | null => {
-    const spacers = ctx.editable.querySelectorAll<HTMLElement>(
-      `[${FRAGMENT_BREAK_ATTR}="true"]`
-    );
-    if (spacers.length === 0 || !options.getBlock) return null;
-
-    const win = ctx.editable.ownerDocument?.defaultView;
-    const range = readDOMSelectionRange(win?.getSelection() ?? null, 0);
-    if (!range) return null;
-    const caretRect = range.getBoundingClientRect();
-    if (
-      caretRect.height <= 0 &&
-      caretRect.top === 0 &&
-      caretRect.bottom === 0
-    ) {
-      return null;
-    }
-
-    const lineStep = Math.max(12, caretRect.height || 18);
-    let targetSpacer: DOMRect | null = null;
-    let bestDist = lineStep * 1.5;
-
-    for (const spacer of spacers) {
-      const r = spacer.getBoundingClientRect();
-      if (r.height <= 1) continue;
-      const dist = ctx.forward
-        ? r.top - caretRect.bottom
-        : caretRect.top - r.bottom;
-      if (dist >= -lineStep * 0.5 && dist <= bestDist) {
-        bestDist = dist;
-        targetSpacer = r;
-      }
-    }
-    if (!targetSpacer) return null;
-
-    const targetY = ctx.forward
-      ? targetSpacer.bottom + lineStep * 0.5
-      : targetSpacer.top - lineStep * 0.5;
-    const hit = caretPointFromCoords(
-      ctx.editable.ownerDocument,
-      ctx.goalX,
-      targetY,
-      ctx.editable
-    );
-    return hit
-      ? fromDOMPoint(ctx.editable, options.getBlock, hit.node, hit.offset)
-      : null;
-  };
-
-  const clearAll = (): void => {
-    for (const [key, host] of mountedHosts) {
-      clearBlockFragmentsDom(host);
-      breaksByKey.delete(key);
-    }
-    mountedHosts.clear();
+  const clearAll = () => {
+    for (const k of Array.from(projections.keys())) clearProj(k);
     breaksByKey.clear();
   };
 
   return {
-    breaksOf: (key) => breaksByKey.get(key),
-    clearAll,
-    crossVertical,
-    destroy: clearAll,
-    getTotalBreakHeight: (key) => {
-      const list = breaksByKey.get(key);
-      if (!list || list.length === 0) return 0;
-      let sum = 0;
-      for (const br of list) sum += Math.max(0, br.advance);
-      return sum;
+    adjustExclusionResume: (key, deltaPx) => {
+      const proj = projections.get(key);
+      if (!proj || Math.abs(deltaPx) < 0.25) return 0;
+      if (proj.cutBands.size > 0) {
+        let totalApplied = 0;
+        const perLeaf = deltaPx / proj.cutBands.size;
+        for (const [leafEl, bands] of proj.cutBands) {
+          if (bands.length === 0) continue;
+          let leafApplied = 0;
+          for (let bi = 0; bi < bands.length; bi += 1) {
+            const b = bands[bi];
+            const next = Math.max(
+              b.cutY + 1,
+              Math.round(
+                (b.resumeY + perLeaf * ((bi + 1) / bands.length)) * 2
+              ) / 2
+            );
+            if (bi === bands.length - 1) leafApplied = next - b.resumeY;
+            b.resumeY = next;
+          }
+          writeBandPolygon(leafEl, bands);
+          totalApplied += leafApplied;
+        }
+        if (totalApplied !== 0) {
+          let i = 0;
+          for (const [, bands] of proj.cutBands) {
+            for (const b of bands) {
+              if (proj.bands[i]) proj.bands[i].resumeY = b.resumeY;
+              i += 1;
+            }
+          }
+          proj.totalAdvance = Math.max(0, proj.totalAdvance + totalApplied);
+        }
+        return totalApplied;
+      }
+      const last = proj.childGapEntries.at(-1);
+      if (!last) return 0;
+      const next = Math.max(0, Math.round((last.gapPx + deltaPx) * 2) / 2);
+      const applied = next - last.gapPx;
+      if (applied !== 0) {
+        last.gapPx = next;
+        setRuntimeStyle(last.el, 'pagination', {
+          '--editor-child-gap': `${next}px`,
+        });
+        proj.totalAdvance = Math.max(0, proj.totalAdvance + applied);
+      }
+      return applied;
     },
+    applyExclusions: (nextBreaksByKey) => {
+      for (const k of Array.from(projections.keys())) {
+        if (!nextBreaksByKey.has(k) && !options.isBlockComposing?.(k)) {
+          clearProj(k);
+          breaksByKey.delete(k);
+        }
+      }
+      for (const [k, entry] of nextBreaksByKey) {
+        if (options.isBlockComposing?.(k)) continue;
+        const nextProj = applyExclusionsToDom(
+          entry.blockEl,
+          entry.breaks,
+          entry.probed,
+          projections.get(k)
+        );
+        if (nextProj) {
+          projections.set(k, nextProj);
+          breaksByKey.set(
+            k,
+            entry.breaks.map((b) => ({
+              advance: b.advance,
+              hyphen: b.hyphen,
+              offset: b.offset,
+            }))
+          );
+        } else {
+          projections.delete(k);
+          breaksByKey.delete(k);
+        }
+      }
+    },
+    breaksOf: (key: NodeKey) => breaksByKey.get(key),
+    clearAll,
+    crossVertical: (ctx: VerticalCrossContext): Point | null => {
+      if (projections.size === 0 || !options.getBlock) return null;
+      const win = ctx.editable.ownerDocument?.defaultView ?? null;
+      const range = readDOMSelectionRange(win?.getSelection() ?? null, 0);
+      if (!range) return null;
+      const caretRect = range.getBoundingClientRect();
+      if (
+        caretRect.height <= 0 &&
+        caretRect.top === 0 &&
+        caretRect.bottom === 0
+      ) {
+        return null;
+      }
+
+      const zoom = resolveZoom(ctx.editable);
+      const lineStep = Math.max(12, caretRect.height || 18);
+      let targetTop = 0;
+      let targetBottom = 0;
+      let found = false;
+      let bestDist = lineStep * 1.6;
+      for (const proj of projections.values()) {
+        for (const band of proj.bands) {
+          if (!band.leafEl.isConnected) continue;
+          const contentTop =
+            band.leafEl.getBoundingClientRect().top +
+            readLeafInsets(band.leafEl, win).padTop * zoom;
+          const top = contentTop + band.cutY * zoom;
+          const bottom = contentTop + band.resumeY * zoom;
+          if (bottom - top <= 1) continue;
+          const dist = ctx.forward
+            ? top - caretRect.bottom
+            : caretRect.top - bottom;
+          if (dist >= -lineStep * 0.5 && dist <= bestDist) {
+            bestDist = dist;
+            targetTop = top;
+            targetBottom = bottom;
+            found = true;
+          }
+        }
+      }
+      if (!found) return null;
+      const hit = caretPointFromCoords(
+        ctx.editable.ownerDocument,
+        ctx.goalX,
+        ctx.forward
+          ? targetBottom + lineStep * 0.5
+          : targetTop - lineStep * 0.5,
+        ctx.editable
+      );
+      return hit
+        ? fromDOMPoint(ctx.editable, options.getBlock, hit.node, hit.offset)
+        : null;
+    },
+    destroy: clearAll,
+    getTotalBreakHeight: (key: NodeKey): number => {
+      const proj = projections.get(String(key));
+      if (proj) return proj.totalAdvance;
+      const list = breaksByKey.get(key);
+      return list
+        ? list.reduce((sum, b) => sum + Math.max(0, b.advance), 0)
+        : 0;
+    },
+    hasActiveExclusions: () => projections.size > 0,
     mapCommit,
-    slots: () => {
+    slots: (): readonly BreakSlot[] => {
       const out: BreakSlot[] = [];
       for (const [key, breaks] of breaksByKey) {
-        const host = mountedHosts.get(key) ?? options.getBlockElement?.(key);
-        if (host && breaks.length > 0) {
-          out.push({ breaks, host, key });
-        }
+        const host = options.getBlockElement?.(key) ?? null;
+        if (host && breaks.length > 0) out.push({ breaks, host, key });
       }
       return out;
     },
-    write,
+    write: (next, docVersion) => {
+      if (
+        docVersion !==
+        (options.getDocVersion ? options.getDocVersion() : localDocVersion)
+      ) {
+        return { status: 'stale' as const };
+      }
+      const deferred: NodeKey[] = [];
+      for (const [k, raw] of next) {
+        if (options.isBlockComposing?.(k)) deferred.push(k);
+        else setKeyBreaks(k, raw);
+      }
+      for (const k of Array.from(breaksByKey.keys())) {
+        if (!next.has(k)) {
+          if (options.isBlockComposing?.(k)) deferred.push(k);
+          else setKeyBreaks(k, []);
+        }
+      }
+      return { deferred, status: 'applied' as const };
+    },
   };
 }

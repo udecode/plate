@@ -1,15 +1,28 @@
+import type { ReactNode, RefObject } from 'react';
+
+import type { Editor } from '../../../core';
+import { blockAt, blockCount, nodeKey } from '../../../core';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
-import type { ResolvedPageMetrics } from '../../../pagination';
-import {
-  buildSnapshotFromSliceState,
-  computeNativePageBreaks,
-  solveMeasuredTableBreaks,
-} from '../../../pagination/page-breaks';
+import { getToroidalPlacerHost } from '../../../dom/fragments';
+import type {
+  PageInsertionBudget,
+  PageLayoutSnapshot,
+  PageSettings,
+  ResolvedPageMetrics,
+} from '../../../pagination';
+import { estimateBlockHeight } from '../../../pagination/estimate';
 import {
   blockFlowFlags,
+  buildInitialPageLayoutSnapshot,
+  buildSnapshotFromSliceState,
+  extractSolvedTableBreaks,
   flowHintsFromFlags,
+  solveLayoutToSliceState,
   totalPagesHeight,
-} from '../../../pagination/page-geometry';
+} from '../../../pagination/layout-adapter';
+import { resolveBlockSectionIndex } from '../../../pagination/page-settings';
+import type { FlowLineBreakPlan } from '../../../pagination/solver';
+import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import {
   collectDirectBlocks,
   findOwnedTable,
@@ -23,60 +36,386 @@ import {
   syncPlacedInsertionAttrs,
 } from './footnotes';
 import {
-  type LayoutPassContext,
-  publishEmptyLayoutState,
-} from './layout-passes-virtualized';
-import { measureTableMeta } from './table-breaks';
+  type FragmentPortRuntime,
+  type ProbedBlockLines,
+  probeBlockLineMetrics,
+} from './fragment-port';
+import { createSolverBlockPlacer } from './placer';
+import type { InstanceGapSheet } from './stylesheets';
+import {
+  measureTableMeta,
+  type TableHeaderMirrorManager,
+  type TableRowGapManager,
+} from './table-dom';
 import type {
+  BlockMargins,
   DesiredTableMirrors,
   FlowBlockItem,
+  InternalLayoutIntrospector,
   MeasuredTableMeta,
   NormalizedFlowSnapshot,
   PageBreakEntry,
   PageSliceState,
+  PaginationRenderFootnotesProps,
 } from './types';
 
-function hasBreakMarginChanged(
-  breakMarginSig: ReadonlyMap<string, string>,
-  key: string,
-  el: HTMLElement,
-  prevEl: HTMLElement | undefined
-): boolean {
-  const prevSig = breakMarginSig.get(key);
-  if (prevSig === undefined) {
-    return Boolean(el.style.marginTop || prevEl?.style.marginBottom);
-  }
-  return readBreakMarginSignature(el, prevEl) !== prevSig;
+export interface CachedProbedBlock {
+  readonly naturalHeight: number;
+  readonly probed: ProbedBlockLines;
 }
 
-export function resolveDirectBlockGap(
+export interface LayoutPassContext {
+  readonly applyRootMetrics: (totalHeight: number) => void;
+  readonly blockMarginsRef: RefObject<Map<string, BlockMargins>>;
+  readonly breakMarginSigRef: RefObject<Map<string, string>>;
+  readonly budgetRef: RefObject<PageInsertionBudget | undefined>;
+  readonly editable: HTMLElement;
+  readonly editor: Editor | null;
+  readonly flowSnapshotRef: RefObject<NormalizedFlowSnapshot | null>;
+  readonly fragmentPort: FragmentPortRuntime;
+  readonly gapSheet: InstanceGapSheet;
+  readonly hasChromeChildrenRef: RefObject<boolean>;
+  readonly hasTableRef: RefObject<boolean>;
+  readonly headerMirrorManager: TableHeaderMirrorManager;
+  readonly indexByKeyRef: RefObject<Map<string, number>>;
+  readonly measuredHeightsRef: RefObject<Map<string, number>>;
+  readonly metrics: ResolvedPageMetrics;
+  readonly pagedId: string;
+  readonly pageGap: number;
+  readonly probedLinesRef: RefObject<Map<string, CachedProbedBlock>>;
+  readonly publish: (
+    host: HTMLElement,
+    next: PageLayoutSnapshot | null,
+    nextIntro?: InternalLayoutIntrospector | null
+  ) => void;
+  readonly renderFootnotesRef: RefObject<
+    ((props: PaginationRenderFootnotesProps) => ReactNode) | undefined
+  >;
+  readonly rowGapManager: TableRowGapManager;
+  readonly scheduleOrRunResidualCorrection: (
+    state: PageSliceState,
+    resolveEl: (key: string, index: number) => HTMLElement | undefined,
+    deferForTable: boolean
+  ) => void;
+  readonly scheduleSettlement: () => void;
+  readonly settings: PageSettings;
+  readonly sliceStateRef: RefObject<PageSliceState | null>;
+  readonly syncBreakSignatures: (
+    breaksByKey: ReadonlyMap<string, PageBreakEntry>,
+    resolveEl: (key: string, index: number) => HTMLElement | undefined,
+    resolvePrevEl: (index: number) => HTMLElement | undefined
+  ) => void;
+  readonly syncObservedBlocks: (
+    elements: readonly HTMLElement[],
+    state: PageSliceState | null
+  ) => void;
+  readonly win: Window | null;
+}
+
+function resolveDirectBlockGap(
   breakMarginSig: ReadonlyMap<string, string>,
   key: string,
   el: HTMLElement | null | undefined,
   prevEl: HTMLElement | null | undefined,
   rawGap: number,
   prev: PageSliceState | null
-): Readonly<{
-  collapsedMarginTop: number;
-  existingBreak: PageBreakEntry | undefined;
-  marginChanged: boolean;
-}> {
-  const existingBreak =
-    el &&
-    el.hasAttribute('data-editor-page-gap') &&
+): Readonly<{ collapsedMarginTop: number; marginChanged: boolean }> {
+  const existing =
+    el?.hasAttribute('data-editor-page-gap') &&
     Boolean(el.style.getPropertyValue('--editor-page-gap'))
       ? prev?.breaksByKey.get(key)
       : undefined;
-  const collapsedMarginTop = existingBreak
-    ? rawGap - existingBreak.extraPush
-    : rawGap;
-  const marginChanged = Boolean(
-    existingBreak &&
+  const prevSig = breakMarginSig.get(key);
+  return {
+    collapsedMarginTop: existing ? rawGap - existing.extraPush : rawGap,
+    marginChanged: Boolean(
+      existing &&
+      el &&
+      prevEl &&
+      (prevSig === undefined
+        ? Boolean(el.style.marginTop || prevEl.style.marginBottom)
+        : readBreakMarginSignature(el, prevEl) !== prevSig)
+    ),
+  };
+}
+
+const isLineSplittableEl = (
+  el: HTMLElement | undefined,
+  item: FlowBlockItem
+): boolean =>
+  Boolean(
     el &&
-    prevEl &&
-    hasBreakMarginChanged(breakMarginSig, key, el, prevEl)
+    item.height > 32 &&
+    el.getAttribute('data-editor-void') !== 'true' &&
+    el.getAttribute('data-void') !== 'true' &&
+    el.getAttribute('contenteditable') !== 'false' &&
+    el.tagName !== 'HR' &&
+    el.tagName !== 'TABLE' &&
+    el.querySelector('table') === null &&
+    el.textContent?.trim().length
   );
-  return { collapsedMarginTop, existingBreak, marginChanged };
+
+function findCheckpointBefore(state: PageSliceState | null, blockIdx: number) {
+  const cps = state?.solverResult?.checkpoints;
+  if (!cps) return undefined;
+  for (let c = cps.length - 1; c >= 0; c -= 1) {
+    if (cps[c].blockIndex < blockIdx) return cps[c];
+  }
+  return undefined;
+}
+
+function solveWithLazyLineProbing(params: {
+  readonly budget: PageInsertionBudget | undefined;
+  readonly dirtyEndBlockIndex?: number;
+  readonly dirtySet?: ReadonlySet<number>;
+  readonly items: FlowBlockItem[];
+  readonly maxRounds: number;
+  readonly metrics: ResolvedPageMetrics;
+  readonly prevState: PageSliceState | null;
+  readonly probedLines: Map<string, CachedProbedBlock>;
+  readonly resolveBlockEl: (index: number) => HTMLElement | undefined;
+  readonly settings: PageSettings;
+  readonly tableIndices: ReadonlySet<number>;
+  readonly zoom: number;
+}) {
+  const {
+    budget,
+    dirtyEndBlockIndex,
+    dirtySet,
+    items,
+    maxRounds,
+    metrics,
+    prevState,
+    probedLines,
+    resolveBlockEl,
+    settings,
+    tableIndices,
+    zoom,
+  } = params;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (tableIndices.has(i) || item.lines) continue;
+    const cached = probedLines.get(item.key);
+    if (
+      cached &&
+      !dirtySet?.has(i) &&
+      Math.abs(cached.naturalHeight - item.height) <= 1
+    ) {
+      item.lines = cached.probed.lines;
+      item.splittable = true;
+      item.containerPadTop = cached.probed.containerPadTop;
+      item.containerPadBottom = cached.probed.containerPadBottom;
+    }
+  }
+
+  let resumeCp = undefined;
+  let resumePrev = undefined;
+  if (
+    dirtySet?.size &&
+    dirtyEndBlockIndex !== undefined &&
+    prevState?.solverResult &&
+    prevState.keys.length === items.length
+  ) {
+    let minDirty = Number.POSITIVE_INFINITY;
+    for (const d of dirtySet) if (d < minDirty) minDirty = d;
+    resumeCp = findCheckpointBefore(prevState, minDirty);
+    if (resumeCp) resumePrev = prevState.solverResult;
+  }
+
+  let state = solveLayoutToSliceState(items, metrics, {
+    ...(budget ? { budget } : {}),
+    ...(dirtyEndBlockIndex !== undefined ? { dirtyEndBlockIndex } : {}),
+    ...(resumeCp
+      ? { fromCheckpoint: resumeCp, previousResult: resumePrev }
+      : {}),
+    settings,
+  });
+
+  const attempted = new Set<number>();
+  for (let round = 0; round < maxRounds; round += 1) {
+    const toProbe: number[] = [];
+    const placements = state.solverResult?.placements ?? [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (
+        item.lines ||
+        attempted.has(i) ||
+        tableIndices.has(i) ||
+        !isLineSplittableEl(resolveBlockEl(i), item)
+      ) {
+        continue;
+      }
+      const pl = placements[i];
+      if (
+        state.breaksByKey.has(item.key) ||
+        item.height > metrics.contentHeight + 0.5 ||
+        (i > 0 &&
+          Boolean(items[i - 1]?.keepWithNext) &&
+          state.breaksByKey.has(items[i - 1].key)) ||
+        (pl !== undefined && pl.endPageIndex > pl.pageIndex)
+      ) {
+        toProbe.push(i);
+      }
+    }
+    if (toProbe.length === 0) break;
+
+    let firstProbed = Number.POSITIVE_INFINITY;
+    let lastProbed = -1;
+    for (const idx of toProbe) {
+      attempted.add(idx);
+      const el = resolveBlockEl(idx);
+      const probed = el ? probeBlockLineMetrics(el, zoom) : null;
+      if (!probed || probed.lines.length < 2) continue;
+      const item = items[idx];
+      item.height = probed.naturalHeight;
+      item.lines = probed.lines;
+      item.splittable = true;
+      item.containerPadTop = probed.containerPadTop;
+      item.containerPadBottom = probed.containerPadBottom;
+      probedLines.set(item.key, {
+        naturalHeight: probed.naturalHeight,
+        probed,
+      });
+      if (idx < firstProbed) firstProbed = idx;
+      if (idx > lastProbed) lastProbed = idx;
+    }
+    if (lastProbed < 0) break;
+
+    const roundCp = findCheckpointBefore(state, firstProbed);
+    state = solveLayoutToSliceState(items, metrics, {
+      ...(budget ? { budget } : {}),
+      dirtyEndBlockIndex: Math.max(dirtyEndBlockIndex ?? -1, lastProbed),
+      ...(roundCp && state.solverResult
+        ? { fromCheckpoint: roundCp, previousResult: state.solverResult }
+        : {}),
+      settings,
+    });
+  }
+
+  const exclusions = new Map<
+    string,
+    Readonly<{
+      blockEl: HTMLElement;
+      breaks: readonly FlowLineBreakPlan[];
+      probed: ProbedBlockLines;
+    }>
+  >();
+  for (const pl of state.solverResult?.placements ?? []) {
+    if (pl.lineBreaks.length === 0) continue;
+    const el = resolveBlockEl(pl.blockIndex);
+    const cached = probedLines.get(pl.key);
+    if (el && cached) {
+      exclusions.set(pl.key, {
+        blockEl: el,
+        breaks: pl.lineBreaks,
+        probed: cached.probed,
+      });
+    }
+  }
+  return { exclusions, state };
+}
+
+function buildBreakMaps(
+  state: PageSliceState,
+  mountedSet?: ReadonlySet<number>
+) {
+  const breakMargins = new Map<string, number>();
+  const breakIndexByKey = new Map<string, number>();
+  for (const [key, entry] of state.breaksByKey) {
+    if (
+      !mountedSet ||
+      (mountedSet.has(entry.index) &&
+        (entry.index === 0 || mountedSet.has(entry.index - 1)))
+    ) {
+      breakMargins.set(key, entry.appliedMarginTop);
+      breakIndexByKey.set(key, entry.index);
+    }
+  }
+  return { breakIndexByKey, breakMargins };
+}
+
+const mergeHints = (
+  hints: ReturnType<typeof readBlockFlowHints>,
+  fh: ReturnType<NormalizedFlowSnapshot['blockHints']['get']>
+) => ({
+  ...hints,
+  ...(fh?.columnBreakBefore ? { columnBreakBefore: true } : {}),
+  ...(fh?.columnSpan ? { columnSpan: fh.columnSpan } : {}),
+  ...(fh?.keepLinesTogether ? { keepLinesTogether: true } : {}),
+  ...(fh?.keepWithNext ? { keepWithNext: true } : {}),
+  ...(fh?.pageBreakAfter ? { pageBreakAfter: true } : {}),
+  ...(fh?.pageBreakBefore ? { pageBreakBefore: true } : {}),
+});
+
+function measureNaturalBlockHeight(
+  el: HTMLElement,
+  key: string,
+  rect: DOMRect | undefined,
+  zoom: number,
+  fragmentPort: FragmentPortRuntime,
+  probedLines: Map<string, CachedProbedBlock>
+): Readonly<{ height: number; probed: ProbedBlockLines | null }> {
+  const hasExcl = fragmentPort.getTotalBreakHeight(key) > 0;
+  if (hasExcl || probedLines.has(key)) {
+    const probed = probeBlockLineMetrics(el, zoom);
+    if (probed) {
+      probedLines.set(key, { naturalHeight: probed.naturalHeight, probed });
+      return { height: probed.naturalHeight, probed };
+    }
+    probedLines.delete(key);
+    if (hasExcl) {
+      el.setAttribute('data-editor-page-cut-measuring', 'true');
+      const kids = el.querySelectorAll<HTMLElement>('[data-editor-page-cut]');
+      for (const c of kids) {
+        c.setAttribute('data-editor-page-cut-measuring', 'true');
+      }
+      const natH = el.getBoundingClientRect().height / zoom;
+      el.removeAttribute('data-editor-page-cut-measuring');
+      for (const c of kids) c.removeAttribute('data-editor-page-cut-measuring');
+      return { height: Math.max(0, natH), probed: null };
+    }
+  }
+  return { height: Math.max(0, (rect?.height ?? 0) / zoom), probed: null };
+}
+
+function publishEmptyLayoutState(
+  ctx: LayoutPassContext,
+  activeFlow: NormalizedFlowSnapshot | null
+): void {
+  ctx.sliceStateRef.current = null;
+  ctx.hasTableRef.current = false;
+  ctx.probedLinesRef.current.clear();
+  ctx.fragmentPort.clearAll();
+  ctx.rowGapManager.clearAll();
+  ctx.headerMirrorManager.clearAll();
+  ctx.gapSheet.syncBreaks(ctx.pagedId, new Map(), () => undefined, new Map());
+  const emptySnap = buildInitialPageLayoutSnapshot(
+    1,
+    ctx.settings,
+    ctx.pageGap
+  );
+  const emptyState: PageSliceState = {
+    blockEndPages: [],
+    blockPages: [],
+    blockTops: [],
+    breaksByKey: new Map(),
+    collapsedMargins: [],
+    flowFlags: [],
+    heights: [],
+    keys: [],
+    pages: emptySnap.pages.slice(),
+    placedInsertionPages: new Map(),
+    trailingPaddings: [],
+  };
+  ctx.applyRootMetrics(ctx.metrics.pageHeight);
+  const { introspector, snapshot } = buildSnapshotFromSliceState(
+    emptyState,
+    ctx.settings,
+    ctx.metrics,
+    activeFlow
+  );
+  ctx.publish(ctx.editable, snapshot, introspector);
 }
 
 export function tryWarmSingleBlockFastPath(
@@ -84,6 +423,7 @@ export function tryWarmSingleBlockFastPath(
   editableRect: DOMRect,
   metrics: ResolvedPageMetrics,
   breakMarginSig: ReadonlyMap<string, string>,
+  fragmentPort: FragmentPortRuntime,
   hasChromeChildren: boolean,
   dirtyIndices: readonly number[],
   prev: PageSliceState,
@@ -96,20 +436,21 @@ export function tryWarmSingleBlockFastPath(
   ) {
     return false;
   }
-
   const idx = dirtyIndices[0];
   if (idx === undefined || idx < 0 || idx >= editable.children.length) {
     return false;
   }
   const el = editable.children[idx];
+  const key = prev.keys[idx] ?? '';
   if (
     !(el instanceof HTMLElement) ||
     el.hasAttribute('data-editor-root-chrome-ignore') ||
     isVirtualSpacerElement(el) ||
-    getDirectBlockKey(el, idx) !== prev.keys[idx] ||
+    getDirectBlockKey(el, idx) !== key ||
     blockFlowFlags(readBlockFlowHints(el)) !== (prev.flowFlags[idx] ?? 0) ||
     findOwnedTable(el) ||
-    el.querySelector('table') !== null
+    el.querySelector('table') !== null ||
+    fragmentPort.getTotalBreakHeight(key) > 0
   ) {
     return false;
   }
@@ -118,70 +459,68 @@ export function tryWarmSingleBlockFastPath(
     el.hasAttribute('data-editor-page-gap') &&
     !el.style.getPropertyValue('--editor-page-gap')
   ) {
-    const breakEntry = prev.breaksByKey.get(prev.keys[idx] ?? '');
-    if (breakEntry) {
+    const be = prev.breaksByKey.get(key);
+    if (be) {
       setRuntimeStyle(el, 'pagination', {
-        '--editor-page-gap': `${breakEntry.appliedMarginTop}px`,
+        '--editor-page-gap': `${be.appliedMarginTop}px`,
       });
     }
   }
-
   const rect = el.getBoundingClientRect();
   if (Math.abs(rect.height / zoom - (prev.heights[idx] ?? 0)) > 0.5) {
     return false;
   }
 
   if (idx === 0) {
-    const firstOffset = Math.max(
-      0,
-      (rect.top - editableRect.top) / zoom - metrics.margins.top
-    );
-    if (Math.abs(firstOffset - (prev.collapsedMargins[0] ?? 0)) > 0.5) {
+    if (
+      Math.abs(
+        Math.max(
+          0,
+          (rect.top - editableRect.top) / zoom - metrics.margins.top
+        ) - (prev.collapsedMargins[0] ?? 0)
+      ) > 0.5
+    ) {
       return false;
     }
   } else {
     const prevEl = editable.children[idx - 1];
     if (prevEl instanceof HTMLElement) {
-      const rawGap = (rect.top - prevEl.getBoundingClientRect().bottom) / zoom;
-      const { collapsedMarginTop, marginChanged } = resolveDirectBlockGap(
+      const g = resolveDirectBlockGap(
         breakMarginSig,
-        prev.keys[idx] ?? '',
+        key,
         el,
         prevEl,
-        rawGap,
+        (rect.top - prevEl.getBoundingClientRect().bottom) / zoom,
         prev
       );
       if (
-        marginChanged ||
-        Math.abs(collapsedMarginTop - (prev.collapsedMargins[idx] ?? 0)) > 0.5
+        g.marginChanged ||
+        Math.abs(g.collapsedMarginTop - (prev.collapsedMargins[idx] ?? 0)) > 0.5
       ) {
         return false;
       }
     }
   }
-
   if (idx + 1 < editable.children.length) {
     const nextEl = editable.children[idx + 1];
     if (nextEl instanceof HTMLElement) {
-      const rawGap = (nextEl.getBoundingClientRect().top - rect.bottom) / zoom;
-      const { collapsedMarginTop, marginChanged } = resolveDirectBlockGap(
+      const g = resolveDirectBlockGap(
         breakMarginSig,
         prev.keys[idx + 1] ?? '',
         nextEl,
         el,
-        rawGap,
+        (nextEl.getBoundingClientRect().top - rect.bottom) / zoom,
         prev
       );
       if (
-        marginChanged ||
-        Math.abs(collapsedMarginTop - (prev.collapsedMargins[idx + 1] ?? 0)) >
+        g.marginChanged ||
+        Math.abs(g.collapsedMarginTop - (prev.collapsedMargins[idx + 1] ?? 0)) >
           0.5
       ) {
         return false;
       }
     }
   }
-
   return true;
 }
 
@@ -192,28 +531,10 @@ export function trySparseIncrementalLayoutPass(
   prev: PageSliceState,
   dirtyIndices: readonly number[]
 ): boolean {
-  const {
-    applyRootMetrics,
-    breakMarginSigRef,
-    editable,
-    flowSnapshotRef,
-    fragmentPort,
-    gapSheet,
-    hasChromeChildrenRef,
-    hasTableRef,
-    metrics,
-    pagedId,
-    publish,
-    scheduleOrRunResidualCorrection,
-    settings,
-    sliceStateRef,
-    syncBreakSignatures,
-    syncPagedPlanSnapshot,
-  } = ctx;
-
+  const { editable, fragmentPort, metrics, probedLinesRef, settings } = ctx;
   if (
-    hasTableRef.current ||
-    hasChromeChildrenRef.current ||
+    ctx.hasTableRef.current ||
+    ctx.hasChromeChildrenRef.current ||
     dirtyIndices.length === 0 ||
     editable.children.length !== prev.keys.length
   ) {
@@ -222,331 +543,483 @@ export function trySparseIncrementalLayoutPass(
 
   const measuredRects = new Map<number, DOMRect>();
   const dirtySet = new Set<number>();
+  const freshMeasured = new Map<
+    number,
+    Readonly<{ height: number; probed: ProbedBlockLines | null }>
+  >();
+  let maxDirty = -1;
 
   for (const idx of dirtyIndices) {
     if (idx < 0 || idx >= editable.children.length) return false;
     const el = editable.children[idx];
+    const key = prev.keys[idx] ?? '';
     if (
       !(el instanceof HTMLElement) ||
       el.hasAttribute('data-editor-root-chrome-ignore') ||
       isVirtualSpacerElement(el) ||
-      getDirectBlockKey(el, idx) !== prev.keys[idx] ||
-      findOwnedTable(el) ||
-      fragmentPort.breaksOf(prev.keys[idx])
+      getDirectBlockKey(el, idx) !== key ||
+      findOwnedTable(el)
     ) {
       return false;
     }
     dirtySet.add(idx);
-    measuredRects.set(idx, el.getBoundingClientRect());
-    if (idx > 0 && !measuredRects.has(idx - 1)) {
-      const prevEl = editable.children[idx - 1];
-      if (prevEl instanceof HTMLElement) {
-        measuredRects.set(idx - 1, prevEl.getBoundingClientRect());
-      }
-    }
-    if (idx + 1 < editable.children.length && !measuredRects.has(idx + 1)) {
-      const nextEl = editable.children[idx + 1];
-      if (nextEl instanceof HTMLElement) {
-        measuredRects.set(idx + 1, nextEl.getBoundingClientRect());
+    if (idx > maxDirty) maxDirty = idx;
+    const rect = el.getBoundingClientRect();
+    measuredRects.set(idx, rect);
+    freshMeasured.set(
+      idx,
+      measureNaturalBlockHeight(
+        el,
+        key,
+        rect,
+        zoom,
+        fragmentPort,
+        probedLinesRef.current
+      )
+    );
+    for (const n of [idx - 1, idx + 1]) {
+      if (n >= 0 && n < editable.children.length && !measuredRects.has(n)) {
+        const nel = editable.children[n];
+        if (nel instanceof HTMLElement) {
+          measuredRects.set(n, nel.getBoundingClientRect());
+        }
       }
     }
   }
 
-  const count = prev.keys.length;
-  const sparseItems = new Array<FlowBlockItem>(count);
-
-  for (let i = 0; i < count; i += 1) {
-    const key = prev.keys[i] ?? '';
+  const activeFlow = ctx.flowSnapshotRef.current;
+  const hasSections = Boolean(
+    settings.sections && settings.sections.length > 1
+  );
+  const sparseItems = prev.keys.map((key, i): FlowBlockItem => {
     const isDirty = dirtySet.has(i);
-    const prevWasDirty = i > 0 && dirtySet.has(i - 1);
-    const height = isDirty
-      ? (measuredRects.get(i)?.height ?? 0) / zoom
-      : (prev.heights[i] ?? 0);
-    let collapsedMarginTop = prev.collapsedMargins[i] ?? 0;
-
+    const fm = freshMeasured.get(i);
+    let mt = prev.collapsedMargins[i] ?? 0;
     if (i === 0 && isDirty) {
-      const rect = measuredRects.get(0);
-      if (rect) {
-        collapsedMarginTop = Math.max(
+      const r = measuredRects.get(0);
+      if (r) {
+        mt = Math.max(
           0,
-          (rect.top - editableRect.top) / zoom - metrics.margins.top
+          (r.top - editableRect.top) / zoom - metrics.margins.top
         );
       }
-    } else if (i > 0 && (isDirty || prevWasDirty)) {
-      const rect = measuredRects.get(i);
-      const prevRect = measuredRects.get(i - 1);
-      const el = editable.children[i];
-      const prevEl = editable.children[i - 1];
-      if (rect && prevRect) {
-        const rawGap = (rect.top - prevRect.bottom) / zoom;
-        const { collapsedMarginTop: nextGap } = resolveDirectBlockGap(
-          breakMarginSigRef.current,
+    } else if (i > 0 && (isDirty || dirtySet.has(i - 1))) {
+      const r = measuredRects.get(i);
+      const pr = measuredRects.get(i - 1);
+      if (r && pr) {
+        const el = editable.children[i];
+        const prevEl = editable.children[i - 1];
+        mt = resolveDirectBlockGap(
+          ctx.breakMarginSigRef.current,
           key,
           el instanceof HTMLElement ? el : null,
           prevEl instanceof HTMLElement ? prevEl : null,
-          rawGap,
+          (r.top - pr.bottom) / zoom,
           prev
-        );
-        collapsedMarginTop = nextGap;
+        ).collapsedMarginTop;
       }
     }
-
     const dirtyEl = isDirty ? editable.children[i] : undefined;
-    const hints =
+    const baseHints =
       dirtyEl instanceof HTMLElement
         ? readBlockFlowHints(dirtyEl)
         : flowHintsFromFlags(prev.flowFlags[i] ?? 0);
+    return {
+      ...mergeHints(baseHints, activeFlow?.blockHints.get(key)),
+      collapsedMarginTop: mt,
+      ...(fm?.probed
+        ? {
+            containerPadBottom: fm.probed.containerPadBottom,
+            containerPadTop: fm.probed.containerPadTop,
+            lines: fm.probed.lines,
+            splittable: true,
+          }
+        : {}),
+      ...(hasSections
+        ? { sectionIndex: resolveBlockSectionIndex(settings, i) }
+        : {}),
+      height: fm ? fm.height : (prev.heights[i] ?? 0),
+      key,
+    };
+  });
 
-    sparseItems[i] = { ...hints, collapsedMarginTop, height, key };
-  }
-
-  const nextState = computeNativePageBreaks(sparseItems, metrics);
-  sliceStateRef.current = nextState;
-  syncPagedPlanSnapshot();
-
-  const nextBreakMargins = new Map<string, number>();
-  const breakIndexByKey = new Map<string, number>();
-  for (const [key, entry] of nextState.breaksByKey) {
-    nextBreakMargins.set(key, entry.appliedMarginTop);
-    breakIndexByKey.set(key, entry.index);
-  }
-
-  const resolveByIndex = (_k: string, index: number) => {
-    const ch = editable.children[index];
+  const resolveByIdx = (_k: string, idx: number) => {
+    const ch = editable.children[idx];
     return ch instanceof HTMLElement ? ch : undefined;
   };
+  const { exclusions, state: nextState } = solveWithLazyLineProbing({
+    budget: ctx.budgetRef.current,
+    dirtyEndBlockIndex: maxDirty,
+    dirtySet,
+    items: sparseItems,
+    maxRounds: 2,
+    metrics,
+    prevState: prev,
+    probedLines: probedLinesRef.current,
+    resolveBlockEl: (idx) => resolveByIdx('', idx),
+    settings,
+    tableIndices: new Set<number>(),
+    zoom,
+  });
 
-  applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
-  gapSheet.syncBreaks(
-    pagedId,
-    nextBreakMargins,
-    resolveByIndex,
+  ctx.sliceStateRef.current = nextState;
+  const { breakIndexByKey, breakMargins } = buildBreakMaps(nextState);
+  ctx.applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
+  fragmentPort.applyExclusions(exclusions);
+  ctx.gapSheet.syncBreaks(
+    ctx.pagedId,
+    breakMargins,
+    resolveByIdx,
     breakIndexByKey
   );
-  syncBreakSignatures(nextState.breaksByKey, resolveByIndex, (index) => {
-    const prevCh = index > 0 ? editable.children[index - 1] : null;
-    return prevCh instanceof HTMLElement ? prevCh : undefined;
+  ctx.syncBreakSignatures(nextState.breaksByKey, resolveByIdx, (idx) => {
+    const p = idx > 0 ? editable.children[idx - 1] : null;
+    return p instanceof HTMLElement ? p : undefined;
   });
-  scheduleOrRunResidualCorrection(nextState, resolveByIndex, false);
-
-  const { introspector: nextIntro, snapshot: nextSnap } =
-    buildSnapshotFromSliceState(
-      nextState,
-      settings,
-      metrics,
-      flowSnapshotRef.current
-    );
-  publish(editable, nextSnap, nextIntro);
+  ctx.scheduleOrRunResidualCorrection(nextState, resolveByIdx, false);
+  const { introspector, snapshot } = buildSnapshotFromSliceState(
+    nextState,
+    settings,
+    metrics,
+    activeFlow
+  );
+  ctx.publish(editable, snapshot, introspector);
   return true;
 }
 
-export function runFullMountedLayoutPass(
+/** Unified full layout pass handling both mounted and Toroidal-virtualized hosts. */
+export function runUnifiedLayoutPass(
   ctx: LayoutPassContext,
+  virtualizedChild: VirtualizedPaginationChildConfig | null,
   editableRect: DOMRect,
   zoom: number,
   prev: PageSliceState | null,
   activeFlow: NormalizedFlowSnapshot | null
 ): void {
   const {
-    applyRootMetrics,
-    breakMarginSigRef,
-    budgetRef,
     editable,
+    editor,
     fragmentPort,
-    gapSheet,
-    hasChromeChildrenRef,
-    hasTableRef,
-    headerMirrorManager,
-    indexByKeyRef,
     metrics,
-    pagedId,
-    publish,
-    renderFootnotesRef,
-    rowBreakStore,
-    rowGapManager,
-    scheduleOrRunResidualCorrection,
+    probedLinesRef,
     settings,
-    sliceStateRef,
-    syncBreakSignatures,
-    syncObservedBlocks,
+    win,
   } = ctx;
+  const isVirtualized = Boolean(
+    virtualizedChild && !virtualizedChild.printing && editor
+  );
+  const toroidalHost = isVirtualized ? getToroidalPlacerHost(editable) : null;
+  const activeRoot = editable.getAttribute('data-editor-root') || 'main';
+  const normRoot = activeRoot === 'main' ? undefined : activeRoot;
 
-  const { blockByKey, elements, keys } = collectDirectBlocks(editable);
-  hasChromeChildrenRef.current = elements.length !== editable.children.length;
+  const {
+    blockByKey: directByKey,
+    elements,
+    keys: directKeys,
+  } = collectDirectBlocks(editable);
+  ctx.hasChromeChildrenRef.current =
+    elements.length !== editable.children.length;
 
-  const nextIndexMap = indexByKeyRef.current;
-  nextIndexMap.clear();
-  for (let i = 0; i < keys.length; i += 1) {
-    nextIndexMap.set(keys[i], i);
-  }
-
-  if (elements.length === 0) {
-    publishEmptyLayoutState(ctx, activeFlow, false);
+  const totalCount =
+    isVirtualized && editor ? blockCount(editor, normRoot) : elements.length;
+  if (totalCount === 0) {
+    toroidalHost?.setPlacer(null);
+    editable.removeAttribute('data-editor-paged-placer');
+    publishEmptyLayoutState(ctx, activeFlow);
     return;
   }
 
-  const rects = elements.map((el) => el.getBoundingClientRect());
+  const allKeys = new Array<string>(totalCount);
+  const nextIndexMap = ctx.indexByKeyRef.current;
+  nextIndexMap.clear();
+  const mountedByIndex = new Map<number, HTMLElement>();
+  const mountedIndexSet = new Set<number>();
+  const blockByKey = new Map<string, HTMLElement>();
+
+  if (isVirtualized && editor) {
+    for (let i = 0; i < totalCount; i += 1) {
+      const k = nodeKey(editor, [i], normRoot);
+      const ks = k != null ? String(k) : String(i);
+      allKeys[i] = ks;
+      nextIndexMap.set(ks, i);
+    }
+    for (const el of elements) {
+      const ka =
+        el.getAttribute('data-editor-node-key') ??
+        el.getAttribute('data-widget-key');
+      const bi = (el as { readonly __edBlockIdx?: number }).__edBlockIdx;
+      let idx = ka !== null ? (nextIndexMap.get(ka) ?? -1) : -1;
+      if (idx < 0 || idx >= totalCount) {
+        idx =
+          typeof bi === 'number' &&
+          Number.isInteger(bi) &&
+          bi >= 0 &&
+          bi < totalCount
+            ? bi
+            : Number.parseInt(el.getAttribute('data-index') ?? '-1', 10);
+      }
+      if (!Number.isInteger(idx) || idx < 0 || idx >= totalCount) continue;
+      mountedByIndex.set(idx, el);
+      mountedIndexSet.add(idx);
+      blockByKey.set(allKeys[idx], el);
+    }
+  } else {
+    for (let i = 0; i < totalCount; i += 1) {
+      const k = directKeys[i];
+      allKeys[i] = k;
+      nextIndexMap.set(k, i);
+      mountedByIndex.set(i, elements[i]);
+      mountedIndexSet.add(i);
+      blockByKey.set(k, elements[i]);
+    }
+  }
+
+  for (const ck of Array.from(probedLinesRef.current.keys())) {
+    if (!nextIndexMap.has(ck)) probedLinesRef.current.delete(ck);
+  }
+
+  const mountedRects = new Map<number, DOMRect>();
+  const measuredData = new Map<
+    number,
+    Readonly<{ height: number; probed: ProbedBlockLines | null }>
+  >();
+  const measuredHeights = ctx.measuredHeightsRef.current;
+  const blockMargins = ctx.blockMarginsRef.current;
+
+  for (const [idx, el] of mountedByIndex) {
+    const key = allKeys[idx];
+    const rect = el.getBoundingClientRect();
+    mountedRects.set(idx, rect);
+    const md = measureNaturalBlockHeight(
+      el,
+      key,
+      rect,
+      zoom,
+      fragmentPort,
+      probedLinesRef.current
+    );
+    measuredData.set(idx, md);
+    if (isVirtualized) {
+      if (md.height > 0) measuredHeights.set(key, md.height);
+      if (win?.getComputedStyle) {
+        const cs = win.getComputedStyle(el);
+        blockMargins.set(key, {
+          marginBottom: Number.parseFloat(cs.marginBottom) || 0,
+          marginTop: el.hasAttribute('data-editor-page-gap')
+            ? (blockMargins.get(key)?.marginTop ?? 0)
+            : Number.parseFloat(cs.marginTop) || 0,
+        });
+      }
+    }
+  }
+
   const defHeights = new Map<string, number>();
   if (activeFlow && activeFlow.footnoteDefinitionKeys.size > 0) {
     measureFootnoteDefinitionHeights(
       editable,
       activeFlow.footnoteDefinitionKeys,
-      blockByKey,
+      isVirtualized ? blockByKey : directByKey,
       zoom,
       defHeights
     );
   }
-  const tableMetaByIndex = new Map<number, MeasuredTableMeta>();
-  let hasAnyTable = false;
 
+  const tableMetaByIndex = new Map<number, MeasuredTableMeta>();
   if (editable.querySelector('table')) {
-    const seenTableBlocks = new Set<HTMLElement>();
-    for (const tableEl of editable.querySelectorAll('table')) {
-      let blockEl: Element | null = tableEl;
-      while (blockEl && blockEl.parentElement !== editable) {
-        blockEl = blockEl.parentElement;
-      }
-      if (
-        !(blockEl instanceof HTMLElement) ||
-        blockEl.hasAttribute('data-editor-root-chrome-ignore') ||
-        isVirtualSpacerElement(blockEl) ||
-        seenTableBlocks.has(blockEl)
-      ) {
-        continue;
-      }
-      seenTableBlocks.add(blockEl);
-      const directKey =
-        blockEl.getAttribute('data-editor-node-key') ??
-        blockEl.getAttribute('data-widget-key');
-      const mappedIdx =
-        directKey !== null ? nextIndexMap.get(directKey) : undefined;
-      const idx =
-        mappedIdx !== undefined && elements[mappedIdx] === blockEl
-          ? mappedIdx
-          : elements.indexOf(blockEl);
-      if (idx < 0) continue;
-      const blockRect = rects[idx];
-      if (!blockRect) continue;
-      const meta = measureTableMeta(blockEl, blockRect, zoom);
+    for (const [idx, el] of mountedByIndex) {
+      const rect = mountedRects.get(idx);
+      const meta = rect ? measureTableMeta(el, rect, zoom) : null;
       if (meta) {
-        hasAnyTable = true;
         tableMetaByIndex.set(idx, meta);
+        if (isVirtualized) {
+          measuredHeights.set(allKeys[idx], meta.naturalHeight);
+        }
       }
     }
   }
-  hasTableRef.current = hasAnyTable;
+  ctx.hasTableRef.current = tableMetaByIndex.size > 0;
 
-  const items = new Array<FlowBlockItem>(elements.length);
-  for (let i = 0; i < elements.length; i += 1) {
-    const key = keys[i] ?? '';
-    const blockEl = elements[i];
-    const rect = rects[i];
-    const activeBreakH = fragmentPort.getTotalBreakHeight(key);
-    const height = Math.max(0, (rect?.height ?? 0) / zoom - activeBreakH);
-    let collapsedMarginTop = 0;
+  const hasSections = Boolean(
+    settings.sections && settings.sections.length > 1
+  );
+  const estCtx = { contentWidthPx: metrics.contentWidth };
+  const items = new Array<FlowBlockItem>(totalCount);
 
-    if (i === 0) {
-      collapsedMarginTop = rect
-        ? Math.max(
-            0,
-            (rect.top - editableRect.top) / zoom - metrics.margins.top
-          )
-        : 0;
-    } else {
-      const prevRect = rects[i - 1];
-      const rawGap = rect && prevRect ? (rect.top - prevRect.bottom) / zoom : 0;
-      const prevBlockEl = elements[i - 1];
-      const { collapsedMarginTop: nextGap } = resolveDirectBlockGap(
-        breakMarginSigRef.current,
-        key,
-        blockEl,
-        prevBlockEl,
-        rawGap,
-        prev
-      );
-      collapsedMarginTop = nextGap;
+  for (let i = 0; i < totalCount; i += 1) {
+    const key = allKeys[i];
+    const el = mountedByIndex.get(i);
+    const rect = mountedRects.get(i);
+    const tableMeta = tableMetaByIndex.get(i);
+    const md = measuredData.get(i);
+    let height = tableMeta ? tableMeta.naturalHeight : md?.height;
+
+    if (height === undefined) {
+      height = measuredHeights.get(key);
+      if (height === undefined) {
+        if (toroidalHost?.isBlockMeasured(i)) {
+          height = toroidalHost.getNaturalHeight(i);
+          measuredHeights.set(key, height);
+        } else if (editor) {
+          const blockNode = blockAt(editor, i, normRoot);
+          height = blockNode
+            ? estimateBlockHeight(blockNode, estCtx)
+            : (virtualizedChild?.estimatedBlockSize ?? 48);
+        } else height = 0;
+      }
     }
 
-    const hints = blockEl ? readBlockFlowHints(blockEl) : {};
-    const flowBlockHint = activeFlow?.blockHints.get(key);
-    const blockCitations = activeFlow?.blockFootnotes.get(key);
-    const itemFootnotes =
-      blockCitations && blockCitations.length > 0
-        ? blockCitations.map((citation) =>
-            Object.freeze({
-              height:
-                defHeights.get(citation.definitionKey) ?? citation.height ?? 24,
-              id: citation.id,
-            })
-          )
-        : undefined;
+    const prevEl = i > 0 ? mountedByIndex.get(i - 1) : undefined;
+    const prevRect = i > 0 ? mountedRects.get(i - 1) : undefined;
+    const collapsedMarginTop =
+      i === 0
+        ? rect
+          ? Math.max(
+              0,
+              (rect.top - editableRect.top) / zoom - metrics.margins.top
+            )
+          : (blockMargins.get(key)?.marginTop ?? 0)
+        : el && rect && prevEl && prevRect
+          ? resolveDirectBlockGap(
+              ctx.breakMarginSigRef.current,
+              key,
+              el,
+              prevEl,
+              (rect.top - prevRect.bottom) / zoom,
+              prev
+            ).collapsedMarginTop
+          : Math.max(
+              blockMargins.get(allKeys[i - 1] ?? '')?.marginBottom ?? 0,
+              blockMargins.get(key)?.marginTop ?? 0
+            );
+
+    const citations = activeFlow?.blockFootnotes.get(key);
     items[i] = {
-      ...hints,
-      ...(flowBlockHint?.keepLinesTogether ? { keepLinesTogether: true } : {}),
-      ...(flowBlockHint?.keepWithNext ? { keepWithNext: true } : {}),
-      ...(flowBlockHint?.pageBreakAfter ? { pageBreakAfter: true } : {}),
-      ...(flowBlockHint?.pageBreakBefore ? { pageBreakBefore: true } : {}),
+      ...mergeHints(
+        el ? readBlockFlowHints(el) : {},
+        activeFlow?.blockHints.get(key)
+      ),
       collapsedMarginTop,
-      ...(itemFootnotes ? { footnotes: itemFootnotes } : {}),
+      ...(md?.probed && !tableMeta
+        ? {
+            containerPadBottom: md.probed.containerPadBottom,
+            containerPadTop: md.probed.containerPadTop,
+            lines: md.probed.lines,
+            splittable: true,
+          }
+        : {}),
+      ...(tableMeta
+        ? { table: tableMeta, trailingPadding: tableMeta.trailingPadding }
+        : {}),
+      ...(citations?.length
+        ? {
+            footnotes: citations.map((c) =>
+              Object.freeze({
+                height: defHeights.get(c.definitionKey) ?? c.height ?? 24,
+                id: c.id,
+              })
+            ),
+          }
+        : {}),
+      ...(hasSections
+        ? { sectionIndex: resolveBlockSectionIndex(settings, i) }
+        : {}),
       height,
       key,
     };
   }
 
+  const { exclusions, state: nextState } = solveWithLazyLineProbing({
+    budget: ctx.budgetRef.current,
+    items,
+    maxRounds: isVirtualized ? 2 : 4,
+    metrics,
+    prevState: prev,
+    probedLines: probedLinesRef.current,
+    resolveBlockEl: (idx) => mountedByIndex.get(idx),
+    settings,
+    tableIndices: new Set<number>(tableMetaByIndex.keys()),
+    zoom,
+  });
+
   const nextTableBreaks = new Map<string, number>();
   const desiredTableMirrors = new Map<HTMLTableElement, DesiredTableMirrors>();
-  solveMeasuredTableBreaks(
-    items,
+  extractSolvedTableBreaks(
+    nextState.solverResult,
     tableMetaByIndex,
-    metrics,
     nextTableBreaks,
-    budgetRef.current,
     desiredTableMirrors
   );
 
-  const nextState = computeNativePageBreaks(items, metrics, budgetRef.current);
-
-  sliceStateRef.current = nextState;
-
+  ctx.sliceStateRef.current = nextState;
   syncPlacedInsertionAttrs(
-    Boolean(renderFootnotesRef.current),
+    Boolean(ctx.renderFootnotesRef.current),
     blockByKey,
     nextState.placedInsertionPages
   );
+  ctx.applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
+  fragmentPort.applyExclusions(exclusions);
 
-  const nextBreakMargins = new Map<string, number>();
-  const breakIndexByKey = new Map<string, number>();
-  for (const [key, entry] of nextState.breaksByKey) {
-    nextBreakMargins.set(key, entry.appliedMarginTop);
-    breakIndexByKey.set(key, entry.index);
+  if (toroidalHost) {
+    ctx.gapSheet.syncBreaks(ctx.pagedId, new Map(), () => undefined, new Map());
+    toroidalHost.setBreakHeightResolver?.((key) =>
+      fragmentPort.getTotalBreakHeight(key)
+    );
+    if (editable.getAttribute('data-editor-paged-placer') !== 'true') {
+      editable.setAttribute('data-editor-paged-placer', 'true');
+    }
+    if (nextState.solverResult) {
+      toroidalHost.setPlacer(createSolverBlockPlacer(nextState.solverResult));
+    }
+  } else {
+    editable.removeAttribute('data-editor-paged-placer');
+    const { breakIndexByKey, breakMargins } = buildBreakMaps(
+      nextState,
+      isVirtualized ? mountedIndexSet : undefined
+    );
+    ctx.gapSheet.syncBreaks(
+      ctx.pagedId,
+      breakMargins,
+      (k) => blockByKey.get(k),
+      breakIndexByKey
+    );
+    ctx.syncBreakSignatures(
+      nextState.breaksByKey,
+      (k) => blockByKey.get(k),
+      (idx) => (idx > 0 ? mountedByIndex.get(idx - 1) : undefined)
+    );
   }
 
-  applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
-  gapSheet.syncBreaks(
-    pagedId,
-    nextBreakMargins,
-    (key) => blockByKey.get(key),
-    breakIndexByKey
-  );
-  syncBreakSignatures(
-    nextState.breaksByKey,
-    (key) => blockByKey.get(key),
-    (index) => (index > 0 ? elements[index - 1] : undefined)
-  );
+  const tableGapsChanged =
+    tableMetaByIndex.size > 0
+      ? ctx.rowGapManager.sync(nextTableBreaks)
+      : (ctx.rowGapManager.clearAll(), false);
+  const mirrorsChanged =
+    tableMetaByIndex.size > 0
+      ? ctx.headerMirrorManager.sync(desiredTableMirrors)
+      : (ctx.headerMirrorManager.clearAll(), false);
 
-  const tableBreaksChanged = rowBreakStore.setAll(nextTableBreaks);
-  const nativeTableGapsChanged = rowGapManager.sync(nextTableBreaks);
-  const headerMirrorsChanged = headerMirrorManager.sync(desiredTableMirrors);
+  if (!toroidalHost) {
+    ctx.scheduleOrRunResidualCorrection(
+      nextState,
+      (k) => blockByKey.get(k),
+      tableGapsChanged || mirrorsChanged
+    );
+  }
+  ctx.syncObservedBlocks(elements, nextState);
 
-  scheduleOrRunResidualCorrection(
+  const { introspector, snapshot: rawSnap } = buildSnapshotFromSliceState(
     nextState,
-    (key) => blockByKey.get(key),
-    tableBreaksChanged || nativeTableGapsChanged || headerMirrorsChanged
+    settings,
+    metrics,
+    activeFlow
   );
-
-  syncObservedBlocks(elements, nextState);
-
-  const { introspector: nextIntro, snapshot: nextSnap } =
-    buildSnapshotFromSliceState(nextState, settings, metrics, activeFlow);
-  publish(editable, nextSnap, nextIntro);
+  const hasUnmeasured = Boolean(toroidalHost?.hasUnmeasuredBlocks());
+  ctx.publish(
+    editable,
+    rawSnap.settled === !hasUnmeasured
+      ? rawSnap
+      : Object.freeze({ ...rawSnap, settled: !hasUnmeasured }),
+    introspector
+  );
+  if (hasUnmeasured) ctx.scheduleSettlement();
 }

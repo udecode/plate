@@ -1,29 +1,26 @@
 import {
   blockFlow,
   type BlockFlowSource,
+  childrenGet,
   contributionFacet,
   definePluginPoint,
   type Editor,
   facet,
   isElementNode,
   type NodeKey,
+  nodeKey,
 } from '../core';
-import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { unwrapParentEditor } from '../core/commit-pipeline';
 
-/** Citation entry linking a paginated block to a footnote definition key. */
+/** Footnote citation anchored to a paged block. */
 export type PagedFlowFootnoteCitation = Readonly<{
   definitionKey: string;
   id?: string;
   originTextOffset?: number;
 }>;
-
-/** Named flow marker emitted for paginated running headers or footers. */
-export type PagedFlowMarker = Readonly<{
-  kind: string;
-  value: string;
-}>;
-
-/** Per-block pagination hint describing breaks, keep rules, and footnote citations. */
+/** Running header/footer marker emitted by a paged block. */
+export type PagedFlowMarker = Readonly<{ kind: string; value: string }>;
+/** Pagination flow hints and citations contributed for one block. */
 export type PagedFlowBlockHint = Readonly<{
   columnBreakBefore?: boolean;
   columnSpan?: 'all' | 'none';
@@ -36,62 +33,47 @@ export type PagedFlowBlockHint = Readonly<{
   pageBreakBefore?: boolean;
   widowControl?: boolean;
 }>;
-
-/** Snapshot of per-block pagination hints and known footnote definition keys. */
+/** Immutable map of per-block pagination flow hints and footnote definition keys. */
 export type PagedFlowSnapshot = Readonly<{
   blocks: ReadonlyMap<string, PagedFlowBlockHint>;
   footnoteDefinitionKeys?: ReadonlySet<string>;
 }>;
-
-/** Index descriptor computing and comparing pagination flow snapshots. */
+/** Editor index descriptor that computes a `PagedFlowSnapshot`. */
 export type PagedFlowIndex<TSnapshot = PagedFlowSnapshot> = Readonly<{
   compute: (ctx: any, arg?: any) => TSnapshot;
   equals?: (prev: any, next: any) => boolean;
   name: string;
 }>;
-
-/** Measured footnote item scheduled for rendering on a paginated page. */
+/** Footnote entry scheduled into a page's footnote band. */
 export type PagedFootnoteItem = Readonly<{
   height: number;
   id: string;
   originBlockKey: string;
 }>;
-
-/** Render context passed to a paginated page footnotes renderer. */
+/** Geometry and item context passed to a paged footnotes renderer. */
 export type PagedFootnoteRenderContext = Readonly<{
   footnotes: readonly PagedFootnoteItem[];
   pageCount: number;
   pageIndex: number;
-  rect: Readonly<{
-    height: number;
-    left: number;
-    top: number;
-    width: number;
-  }>;
+  rect: Readonly<{ height: number; left: number; top: number; width: number }>;
   sectionIndex: number;
   sectionPageIndex: number;
 }>;
-
-/** Callback rendering the projected footnotes area for one paginated page. */
+/** Renderer callback producing footnote UI for one laid-out page. */
 export type PagedFootnoteRenderer = (
   props: PagedFootnoteRenderContext
 ) => unknown;
-
-/** Projected lens editor and container element hosting a paged footnote definition. */
+/** Mounted footnote lens editor and container element projected onto a page. */
 export type ProjectedFootnoteTarget<TEditor extends Editor = Editor> =
-  Readonly<{
-    containerEl: unknown;
-    lensEditor: TEditor;
-  }>;
-
-/** Pending focus request waiting for a projected paged footnote to mount. */
+  Readonly<{ containerEl: unknown; lensEditor: TEditor }>;
+/** Queued focus request targeting a projected footnote lens after layout settles. */
 export type PendingPagedFootnoteFocus = Readonly<{
   definitionKey: string;
   readOnly: boolean;
   ref: string;
 }>;
 
-type HostFootnoteRegistry = {
+type HostRegistry = {
   active: boolean;
   ordinalListeners: Set<() => void>;
   ordinals: ReadonlyMap<string, number> | null;
@@ -99,397 +81,300 @@ type HostFootnoteRegistry = {
   targets: Map<string, ProjectedFootnoteTarget>;
 };
 
-const HOST_FOOTNOTE_REGISTRY_SYM = Symbol.for(
-  'platejs.vnext.pagedFootnotes.hostRegistry'
-);
-const LENS_FOOTNOTE_HOST_SYM = Symbol.for(
-  'platejs.vnext.pagedFootnotes.lensHost'
-);
-const fallbackHostRegistries = new WeakMap<object, HostFootnoteRegistry>();
-const fallbackLensToHost = new WeakMap<object, Editor>();
-
-const readHostRegistrySlot = (
-  target: object
-): HostFootnoteRegistry | undefined =>
-  (target as Record<symbol, HostFootnoteRegistry | undefined>)[
-    HOST_FOOTNOTE_REGISTRY_SYM
-  ] ?? fallbackHostRegistries.get(target);
-
-const writeHostRegistrySlot = (
-  target: object,
-  entry: HostFootnoteRegistry
-): void => {
-  fallbackHostRegistries.set(target, entry);
-  try {
-    Object.defineProperty(target, HOST_FOOTNOTE_REGISTRY_SYM, {
-      configurable: true,
-      enumerable: false,
-      value: entry,
-      writable: true,
-    });
-  } catch {
-    // Frozen or non-extensible target; WeakMap fallback remains active.
-  }
-};
-
-const readLensHostSlot = (target: object): Editor | undefined =>
-  (target as Record<symbol, Editor | undefined>)[LENS_FOOTNOTE_HOST_SYM] ??
-  fallbackLensToHost.get(target);
-
-const writeLensHostSlot = (target: object, host: Editor | undefined): void => {
-  if (host === undefined) {
-    fallbackLensToHost.delete(target);
-  } else {
-    fallbackLensToHost.set(target, host);
-  }
-  try {
-    Object.defineProperty(target, LENS_FOOTNOTE_HOST_SYM, {
-      configurable: true,
-      enumerable: false,
-      value: host,
-      writable: true,
-    });
-  } catch {
-    // Frozen or non-extensible target; WeakMap fallback remains active.
-  }
-};
+const hostRegistries = new WeakMap<object, HostRegistry>();
+const lensToHost = new WeakMap<object, Editor>();
 
 /** Plugin extension point for contributing pagination flow hint indexes. */
 export const paginationFlowSource =
   /*#__PURE__*/
   definePluginPoint<PagedFlowIndex>('pagination-flow-source');
-
 /** Plugin extension point for contributing a paged footnotes renderer. */
 export const paginationFootnotesRenderer =
   /*#__PURE__*/
   definePluginPoint<PagedFootnoteRenderer>('pagination-footnotes-renderer');
 
-const EMPTY_PAGED_FLOW: PagedFlowSnapshot = Object.freeze({
+const EMPTY_FLOW: PagedFlowSnapshot = Object.freeze({
   blocks: new Map<string, PagedFlowBlockHint>(),
 });
 
 export const sameStringSet = (
-  left: ReadonlySet<string> | undefined,
-  right: ReadonlySet<string> | undefined
+  l: ReadonlySet<string> | undefined,
+  r: ReadonlySet<string> | undefined
 ): boolean => {
-  const leftSize = left?.size ?? 0;
-  const rightSize = right?.size ?? 0;
-  if (leftSize !== rightSize) return false;
-  if (leftSize === 0 || !left || !right) return true;
-  for (const key of left) {
-    if (!right.has(key)) return false;
-  }
+  if ((l?.size ?? 0) !== (r?.size ?? 0)) return false;
+  if (!l || !r) return true;
+  for (const k of l) if (!r.has(k)) return false;
   return true;
 };
 
-const samePagedFlowBlockHint = (
-  left: PagedFlowBlockHint,
-  right: PagedFlowBlockHint | undefined
-): boolean => {
-  if (left === right) return true;
-  if (!right) return false;
-  if (
-    Boolean(left.layoutDependent) !== Boolean(right.layoutDependent) ||
-    Boolean(left.pageBreakBefore) !== Boolean(right.pageBreakBefore) ||
-    Boolean(left.pageBreakAfter) !== Boolean(right.pageBreakAfter) ||
-    Boolean(left.keepWithNext) !== Boolean(right.keepWithNext) ||
-    Boolean(left.keepLinesTogether) !== Boolean(right.keepLinesTogether) ||
-    left.widowControl !== right.widowControl ||
-    Boolean(left.columnBreakBefore) !== Boolean(right.columnBreakBefore) ||
-    left.columnSpan !== right.columnSpan
-  ) {
-    return false;
-  }
-  const lf = left.footnotes;
-  const rf = right.footnotes;
-  if ((lf?.length ?? 0) !== (rf?.length ?? 0)) return false;
-  if (lf && rf) {
-    for (let i = 0; i < lf.length; i += 1) {
-      if (
-        lf[i].definitionKey !== rf[i].definitionKey ||
-        lf[i].id !== rf[i].id ||
-        lf[i].originTextOffset !== rf[i].originTextOffset
-      ) {
-        return false;
-      }
-    }
-  }
-  const lm = left.markers;
-  const rm = right.markers;
-  if ((lm?.length ?? 0) !== (rm?.length ?? 0)) return false;
-  if (lm && rm) {
-    for (let i = 0; i < lm.length; i += 1) {
-      if (lm[i].kind !== rm[i].kind || lm[i].value !== rm[i].value) {
-        return false;
-      }
-    }
-  }
-  return true;
-};
+const sameHint = (
+  a: PagedFlowBlockHint,
+  b: PagedFlowBlockHint | undefined
+): boolean =>
+  a === b ||
+  Boolean(
+    b &&
+    Boolean(a.layoutDependent) === Boolean(b.layoutDependent) &&
+    Boolean(a.pageBreakBefore) === Boolean(b.pageBreakBefore) &&
+    Boolean(a.pageBreakAfter) === Boolean(b.pageBreakAfter) &&
+    Boolean(a.keepWithNext) === Boolean(b.keepWithNext) &&
+    Boolean(a.keepLinesTogether) === Boolean(b.keepLinesTogether) &&
+    a.widowControl === b.widowControl &&
+    Boolean(a.columnBreakBefore) === Boolean(b.columnBreakBefore) &&
+    a.columnSpan === b.columnSpan &&
+    (a.footnotes?.length ?? 0) === (b.footnotes?.length ?? 0) &&
+    (a.markers?.length ?? 0) === (b.markers?.length ?? 0) &&
+    (!a.footnotes ||
+      a.footnotes.every(
+        (f, i) =>
+          f.definitionKey === b.footnotes?.[i]?.definitionKey &&
+          f.id === b.footnotes?.[i]?.id &&
+          f.originTextOffset === b.footnotes?.[i]?.originTextOffset
+      )) &&
+    (!a.markers ||
+      a.markers.every(
+        (m, i) =>
+          m.kind === b.markers?.[i]?.kind && m.value === b.markers?.[i]?.value
+      ))
+  );
 
-const samePagedFlowSnapshot = (
+const sameSnapshot = (
   prev: PagedFlowSnapshot,
   next: PagedFlowSnapshot
 ): boolean => {
   if (prev === next) return true;
   if (
-    !sameStringSet(prev.footnoteDefinitionKeys, next.footnoteDefinitionKeys)
+    !sameStringSet(prev.footnoteDefinitionKeys, next.footnoteDefinitionKeys) ||
+    prev.blocks.size !== next.blocks.size
   ) {
     return false;
   }
-  if (prev.blocks.size !== next.blocks.size) return false;
-  for (const [key, prevHint] of prev.blocks) {
-    if (!samePagedFlowBlockHint(prevHint, next.blocks.get(key))) {
-      return false;
-    }
+  for (const [k, h] of prev.blocks) {
+    if (!sameHint(h, next.blocks.get(k))) return false;
   }
   return true;
 };
 
-const mergePagedFlowHints = (
-  existing: PagedFlowBlockHint,
-  incoming: PagedFlowBlockHint
+const mergeHints = (
+  a: PagedFlowBlockHint,
+  b: PagedFlowBlockHint
 ): PagedFlowBlockHint => {
-  let { footnotes } = existing;
-  if (incoming.footnotes && incoming.footnotes.length > 0) {
-    if (!footnotes || footnotes.length === 0) {
-      ({ footnotes } = incoming);
-    } else {
-      const seen = new Set(footnotes.map((entry) => entry.definitionKey));
+  let { footnotes } = a;
+  const incomingNotes = b.footnotes;
+  if (incomingNotes?.length) {
+    if (!footnotes?.length) footnotes = incomingNotes;
+    else {
+      const seen = new Set(footnotes.map((e) => e.definitionKey));
       const merged = [...footnotes];
-      for (const entry of incoming.footnotes) {
-        if (!seen.has(entry.definitionKey)) {
-          seen.add(entry.definitionKey);
-          merged.push(entry);
+      for (const e of incomingNotes) {
+        if (!seen.has(e.definitionKey)) {
+          seen.add(e.definitionKey);
+          merged.push(e);
         }
       }
       footnotes = Object.freeze(merged);
     }
   }
   const markers =
-    existing.markers && incoming.markers
-      ? Object.freeze([...existing.markers, ...incoming.markers])
-      : (incoming.markers ?? existing.markers);
-  const layoutDependent =
-    existing.layoutDependent || incoming.layoutDependent ? true : undefined;
-  const pageBreakBefore =
-    existing.pageBreakBefore || incoming.pageBreakBefore ? true : undefined;
-  const pageBreakAfter =
-    existing.pageBreakAfter || incoming.pageBreakAfter ? true : undefined;
-  const keepWithNext =
-    existing.keepWithNext || incoming.keepWithNext ? true : undefined;
-  const keepLinesTogether =
-    existing.keepLinesTogether || incoming.keepLinesTogether ? true : undefined;
-  const widowControl =
-    incoming.widowControl !== undefined
-      ? incoming.widowControl
-      : existing.widowControl;
-  const columnBreakBefore =
-    existing.columnBreakBefore || incoming.columnBreakBefore ? true : undefined;
-  const columnSpan = incoming.columnSpan ?? existing.columnSpan;
-
+    a.markers && b.markers
+      ? Object.freeze([...a.markers, ...b.markers])
+      : (b.markers ?? a.markers);
   return Object.freeze({
-    ...(columnBreakBefore !== undefined ? { columnBreakBefore } : {}),
-    ...(columnSpan !== undefined ? { columnSpan } : {}),
-    ...(footnotes !== undefined ? { footnotes } : {}),
-    ...(keepLinesTogether !== undefined ? { keepLinesTogether } : {}),
-    ...(keepWithNext !== undefined ? { keepWithNext } : {}),
-    ...(layoutDependent !== undefined ? { layoutDependent } : {}),
-    ...(markers !== undefined ? { markers } : {}),
-    ...(pageBreakAfter !== undefined ? { pageBreakAfter } : {}),
-    ...(pageBreakBefore !== undefined ? { pageBreakBefore } : {}),
-    ...(widowControl !== undefined ? { widowControl } : {}),
+    ...(a.columnBreakBefore || b.columnBreakBefore
+      ? { columnBreakBefore: true }
+      : {}),
+    ...((b.columnSpan ?? a.columnSpan) !== undefined
+      ? { columnSpan: b.columnSpan ?? a.columnSpan }
+      : {}),
+    ...(footnotes ? { footnotes } : {}),
+    ...(a.keepLinesTogether || b.keepLinesTogether
+      ? { keepLinesTogether: true }
+      : {}),
+    ...(a.keepWithNext || b.keepWithNext ? { keepWithNext: true } : {}),
+    ...(a.layoutDependent || b.layoutDependent
+      ? { layoutDependent: true }
+      : {}),
+    ...(markers ? { markers } : {}),
+    ...(a.pageBreakAfter || b.pageBreakAfter ? { pageBreakAfter: true } : {}),
+    ...(a.pageBreakBefore || b.pageBreakBefore
+      ? { pageBreakBefore: true }
+      : {}),
+    ...((b.widowControl ?? a.widowControl) !== undefined
+      ? { widowControl: b.widowControl ?? a.widowControl }
+      : {}),
   });
 };
 
-type ComposedFlowTrie = {
-  children: WeakMap<PagedFlowIndex, ComposedFlowTrie>;
+type TrieNode<K extends object> = {
+  children: WeakMap<K, TrieNode<K>>;
   index?: PagedFlowIndex;
 };
+const COMPOSED_TRIE: TrieNode<PagedFlowIndex> = { children: new WeakMap() };
+const BLOCK_FLOW_TRIE: TrieNode<BlockFlowSource> = { children: new WeakMap() };
 
-const COMPOSED_FLOW_TRIE: ComposedFlowTrie = { children: new WeakMap() };
-
-const getComposedPaginationFlow = (
-  sources: readonly PagedFlowIndex[]
-): PagedFlowIndex => {
-  let node = COMPOSED_FLOW_TRIE;
-  for (const source of sources) {
-    let next = node.children.get(source);
+function getOrCreateTrie<K extends object>(
+  root: TrieNode<K>,
+  keys: readonly K[],
+  create: () => PagedFlowIndex
+): PagedFlowIndex {
+  let node = root;
+  for (const key of keys) {
+    let next = node.children.get(key);
     if (!next) {
       next = { children: new WeakMap() };
-      node.children.set(source, next);
+      node.children.set(key, next);
     }
     node = next;
   }
-  if (node.index) return node.index;
+  return (node.index ??= create());
+}
 
-  const frozenSources = sources.slice();
-  const composed: PagedFlowIndex = Object.freeze({
-    compute: (ctx: any): PagedFlowSnapshot => {
-      const blocks = new Map<string, PagedFlowBlockHint>();
-      let footnoteDefinitionKeys: Set<string> | undefined;
-
-      for (const source of frozenSources) {
-        const snap: PagedFlowSnapshot | undefined =
-          typeof ctx?.index === 'function'
-            ? ctx.index(source)
-            : source.compute(ctx);
-        if (!snap) continue;
-        if (
-          snap.footnoteDefinitionKeys &&
-          snap.footnoteDefinitionKeys.size > 0
-        ) {
-          footnoteDefinitionKeys ??= new Set<string>();
-          for (const key of snap.footnoteDefinitionKeys) {
-            footnoteDefinitionKeys.add(key);
+const getComposedFlow = (sources: readonly PagedFlowIndex[]): PagedFlowIndex =>
+  getOrCreateTrie(COMPOSED_TRIE, sources, () => {
+    const frozen = sources.slice();
+    return Object.freeze({
+      compute: (ctx: any): PagedFlowSnapshot => {
+        const blocks = new Map<string, PagedFlowBlockHint>();
+        let defKeys: Set<string> | undefined;
+        for (const s of frozen) {
+          const snap: PagedFlowSnapshot | undefined =
+            typeof ctx?.index === 'function' ? ctx.index(s) : s.compute(ctx);
+          if (!snap) continue;
+          if (snap.footnoteDefinitionKeys?.size) {
+            defKeys ??= new Set<string>();
+            for (const k of snap.footnoteDefinitionKeys) defKeys.add(k);
+          }
+          for (const [k, h] of snap.blocks) {
+            const cur = blocks.get(k);
+            blocks.set(k, cur ? mergeHints(cur, h) : h);
           }
         }
-        for (const [blockKey, hint] of snap.blocks) {
-          const existing = blocks.get(blockKey);
-          blocks.set(
-            blockKey,
-            existing ? mergePagedFlowHints(existing, hint) : hint
-          );
-        }
-      }
-
-      if (blocks.size === 0 && !footnoteDefinitionKeys) {
-        return EMPTY_PAGED_FLOW;
-      }
-
-      return Object.freeze({
-        blocks,
-        ...(footnoteDefinitionKeys ? { footnoteDefinitionKeys } : {}),
-      });
-    },
-    equals: samePagedFlowSnapshot,
-    name: 'pagination.flow.composed',
+        return blocks.size === 0 && !defKeys
+          ? EMPTY_FLOW
+          : Object.freeze({
+              blocks,
+              ...(defKeys ? { footnoteDefinitionKeys: defKeys } : {}),
+            });
+      },
+      equals: sameSnapshot,
+      name: 'pagination.flow.composed',
+    });
   });
 
-  node.index = composed;
-  return composed;
-};
+const adaptBlockFlowSources = (
+  sources: readonly BlockFlowSource[]
+): PagedFlowIndex =>
+  getOrCreateTrie(BLOCK_FLOW_TRIE, sources, () => {
+    const frozen = sources.slice();
+    return Object.freeze({
+      compute: (ctx: any): PagedFlowSnapshot => {
+        const blocks = new Map<string, PagedFlowBlockHint>();
+        let docBlocks: readonly unknown[] = [];
+        try {
+          docBlocks = ctx ? childrenGet(ctx) : [];
+        } catch {
+          docBlocks = Array.isArray(ctx?.blocks)
+            ? ctx.blocks
+            : Array.isArray(ctx?.children)
+              ? ctx.children
+              : [];
+        }
+        for (let i = 0; i < docBlocks.length; i += 1) {
+          const node = docBlocks[i];
+          if (!isElementNode(node)) continue;
+          let rawKey: NodeKey | undefined;
+          try {
+            rawKey = ctx ? (nodeKey(ctx, [i]) ?? undefined) : undefined;
+          } catch {
+            rawKey =
+              typeof ctx?.keyOf === 'function' ? ctx.keyOf(node, i) : undefined;
+          }
+          const bk = rawKey !== undefined ? String(rawKey) : String(i);
+          const nk = (rawKey ?? String(i)) as NodeKey;
+          for (const src of frozen) {
+            const flow = src.flowOf?.(node, nk);
+            const notes = src.notesOf?.(node, nk);
+            if (!flow && !notes?.length) continue;
+            const inc: PagedFlowBlockHint = {
+              ...(flow?.columnBreakBefore ? { columnBreakBefore: true } : {}),
+              ...(flow?.columnSpan !== undefined
+                ? { columnSpan: flow.columnSpan }
+                : {}),
+              ...(flow?.keepLinesTogether ? { keepLinesTogether: true } : {}),
+              ...(flow?.keepWithNext ? { keepWithNext: true } : {}),
+              ...(flow?.pageBreakAfter ? { pageBreakAfter: true } : {}),
+              ...(flow?.pageBreakBefore ? { pageBreakBefore: true } : {}),
+              ...(flow?.widowControl !== undefined
+                ? { widowControl: flow.widowControl }
+                : {}),
+              ...(notes?.length
+                ? {
+                    footnotes: notes.map((n) => ({
+                      definitionKey: n.id,
+                      id: n.id,
+                      originTextOffset: n.originOffset,
+                    })),
+                  }
+                : {}),
+            };
+            const cur = blocks.get(bk);
+            blocks.set(bk, cur ? mergeHints(cur, inc) : inc);
+          }
+        }
+        return blocks.size === 0 ? EMPTY_FLOW : Object.freeze({ blocks });
+      },
+      equals: sameSnapshot,
+      name: 'pagination.flow.blockFlow',
+    });
+  });
 
-const collectPluginContributionsByPointId = <T>(
-  editor: Editor,
-  pointId: string
-): T[] => {
+const collectContributions = <T>(editor: Editor, pointId: string): T[] => {
   const out: T[] = [];
+  const seen = new Set<T>();
   for (const item of facet(editor, contributionFacet)) {
-    if (item.id === pointId && item.value !== undefined) {
+    if (
+      item.id === pointId &&
+      item.value !== undefined &&
+      !seen.has(item.value as T)
+    ) {
+      seen.add(item.value as T);
       out.push(item.value as T);
     }
   }
   return out;
 };
 
-const resolveBlockFlowSources = (editor: Editor): readonly BlockFlowSource[] =>
-  collectPluginContributionsByPointId<BlockFlowSource>(editor, blockFlow.id);
-
-const adaptBlockFlowSourcesToIndex = (
-  sources: readonly BlockFlowSource[]
-): PagedFlowIndex =>
-  Object.freeze({
-    compute: (ctx: any): PagedFlowSnapshot => {
-      const blocks = new Map<string, PagedFlowBlockHint>();
-      const docBlocks: readonly unknown[] = Array.isArray(ctx?.blocks)
-        ? ctx.blocks
-        : Array.isArray(ctx?.children)
-          ? ctx.children
-          : [];
-      for (let i = 0; i < docBlocks.length; i += 1) {
-        const node = docBlocks[i];
-        if (!isElementNode(node)) continue;
-        const el = node;
-        const rawKey =
-          typeof ctx?.keyOf === 'function' ? ctx.keyOf(el, i) : undefined;
-        const blockKey = rawKey !== undefined ? String(rawKey) : String(i);
-        const nodeKeyVal = (rawKey ?? i) as NodeKey;
-
-        for (const source of sources) {
-          const flow = source.flowOf?.(el, nodeKeyVal);
-          const notes = source.notesOf?.(el, nodeKeyVal);
-          if (!flow && (!notes || notes.length === 0)) continue;
-          const incoming: PagedFlowBlockHint = {
-            ...(flow?.columnBreakBefore ? { columnBreakBefore: true } : {}),
-            ...(flow?.columnSpan !== undefined
-              ? { columnSpan: flow.columnSpan }
-              : {}),
-            ...(flow?.keepLinesTogether ? { keepLinesTogether: true } : {}),
-            ...(flow?.keepWithNext ? { keepWithNext: true } : {}),
-            ...(flow?.pageBreakAfter ? { pageBreakAfter: true } : {}),
-            ...(flow?.pageBreakBefore ? { pageBreakBefore: true } : {}),
-            ...(flow?.widowControl !== undefined
-              ? { widowControl: flow.widowControl }
-              : {}),
-            ...(notes && notes.length > 0
-              ? {
-                  footnotes: notes.map((n) => ({
-                    definitionKey: n.id,
-                    id: n.id,
-                    originTextOffset: n.originOffset,
-                  })),
-                }
-              : {}),
-          };
-          const existing = blocks.get(blockKey);
-          blocks.set(
-            blockKey,
-            existing ? mergePagedFlowHints(existing, incoming) : incoming
-          );
-        }
-      }
-      return blocks.size === 0 ? EMPTY_PAGED_FLOW : Object.freeze({ blocks });
-    },
-    equals: samePagedFlowSnapshot,
-    name: 'pagination.flow.blockFlow',
-  });
-
-/** Resolves and composes all pagination flow sources contributed by installed plugins. */
+/** Resolves and composes all deduplicated pagination flow sources contributed by installed plugins. */
 export const resolveContributedPaginationFlow = (
   editor: Editor
 ): PagedFlowIndex | undefined => {
-  const sources = collectPluginContributionsByPointId<PagedFlowIndex>(
+  const sources = collectContributions<PagedFlowIndex>(
     editor,
     'pagination-flow-source'
   );
-  const blockFlowSources = resolveBlockFlowSources(editor);
-  if (blockFlowSources.length > 0) {
-    sources.push(adaptBlockFlowSourcesToIndex(blockFlowSources));
-  }
-  if (sources.length === 0) return undefined;
-  if (sources.length === 1) return sources[0];
-  return getComposedPaginationFlow(sources);
+  const bf = collectContributions<BlockFlowSource>(editor, blockFlow.id);
+  if (bf.length > 0) sources.push(adaptBlockFlowSources(bf));
+  return sources.length === 0
+    ? undefined
+    : sources.length === 1
+      ? sources[0]
+      : getComposedFlow(sources);
 };
 
 /** Resolves the active paged footnotes renderer contributed by installed plugins. */
 export const resolveContributedFootnotesRenderer = (
   editor: Editor
 ): PagedFootnoteRenderer | undefined =>
-  collectPluginContributionsByPointId<PagedFootnoteRenderer>(
+  collectContributions<PagedFootnoteRenderer>(
     editor,
     'pagination-footnotes-renderer'
   ).at(-1);
 
-const sameOrdinalMap = (
-  left: ReadonlyMap<string, number> | null,
-  right: ReadonlyMap<string, number> | null
-): boolean => {
-  if (left === right) return true;
-  if (!left || !right || left.size !== right.size) return false;
-  for (const [key, value] of left) {
-    if (right.get(key) !== value) return false;
-  }
-  return true;
-};
-
 const unwrapModelEditor = (editor: Editor): Editor => {
   let cur = editor;
-  const seen = new Set<Editor>();
-  while (!seen.has(cur)) {
-    seen.add(cur);
-    const parent = EDITOR_INTERNALS.get(cur)?.parentEditor;
-    if (parent && parent !== cur) {
+  for (let i = 0; i < 16; i += 1) {
+    const parent = unwrapParentEditor(cur);
+    if (parent !== cur) {
       cur = parent;
       continue;
     }
@@ -506,160 +391,165 @@ const unwrapModelEditor = (editor: Editor): Editor => {
   }
   return cur;
 };
-
-const resolveHostRegistryKey = (editor: Editor): object => {
-  const host = getPagedFootnoteHostEditor(editor);
-  return unwrapModelEditor(host);
-};
-
-const getHostRegistry = (editor: Editor): HostFootnoteRegistry => {
-  const key = resolveHostRegistryKey(editor);
-  let entry = readHostRegistrySlot(key);
-  if (!entry) {
-    entry = {
+const hostKey = (editor: Editor): object =>
+  unwrapModelEditor(getPagedFootnoteHostEditor(editor));
+const getRegistry = (editor: Editor): HostRegistry => {
+  const k = hostKey(editor);
+  let r = hostRegistries.get(k);
+  if (!r) {
+    r = {
       active: false,
       ordinalListeners: new Set(),
       ordinals: null,
       pendingFocus: null,
       targets: new Map(),
     };
-    writeHostRegistrySlot(key, entry);
+    hostRegistries.set(k, r);
   }
-  return entry;
+  return r;
 };
 
-/** Updates the host editor's map of paged footnote ordinals and notifies listeners. */
+/** Publishes resolved footnote display ordinals for a paged host editor. */
 export const setPagedFootnoteOrdinals = (
   editor: Editor,
   next: ReadonlyMap<string, number> | null
 ): void => {
-  const registry = getHostRegistry(editor);
-  if (sameOrdinalMap(registry.ordinals, next)) return;
-  registry.ordinals = next;
-  for (const listener of registry.ordinalListeners) {
-    listener();
+  const reg = getRegistry(editor);
+  const prev = reg.ordinals;
+  if (
+    prev === next ||
+    (prev &&
+      next &&
+      prev.size === next.size &&
+      Array.from(prev).every(([k, v]) => next.get(k) === v))
+  ) {
+    return;
   }
+  reg.ordinals = next;
+  for (const l of reg.ordinalListeners) l();
 };
 
-/** Reads the current paged footnote ordinal map for an editor. */
+/** Returns the current footnote display ordinals for a paged host editor. */
 export const getPagedFootnoteOrdinals = (
   editor: Editor
 ): ReadonlyMap<string, number> | null =>
-  readHostRegistrySlot(resolveHostRegistryKey(editor))?.ordinals ?? null;
+  hostRegistries.get(hostKey(editor))?.ordinals ?? null;
 
-/** Subscribes to changes in the host editor's paged footnote ordinals. */
+/** Subscribes to footnote ordinal updates for a paged host editor. */
 export const subscribePagedFootnoteOrdinals = (
   editor: Editor,
   listener: () => void
 ): (() => void) => {
-  const registry = getHostRegistry(editor);
-  registry.ordinalListeners.add(listener);
+  const reg = getRegistry(editor);
+  reg.ordinalListeners.add(listener);
   return () => {
-    registry.ordinalListeners.delete(listener);
+    reg.ordinalListeners.delete(listener);
   };
 };
 
-/** Marks whether a paged footnote host is currently active for an editor. */
+/** Marks whether paged footnote projection is active for a host editor. */
 export const setPagedFootnoteHostActive = (
   editor: Editor,
   active: boolean
 ): void => {
-  const registry = getHostRegistry(editor);
-  registry.active = active;
+  const reg = getRegistry(editor);
+  reg.active = active;
   if (!active) {
-    registry.pendingFocus = null;
+    reg.pendingFocus = null;
+    reg.targets.clear();
     setPagedFootnoteOrdinals(editor, null);
   }
 };
 
-/** Reports whether a paged footnote host is active for an editor. */
+/** Returns whether paged footnote projection is active for a host editor. */
 export const isPagedFootnoteHostActive = (editor: Editor): boolean =>
-  readHostRegistrySlot(resolveHostRegistryKey(editor))?.active ?? false;
+  hostRegistries.get(hostKey(editor))?.active ?? false;
 
-/** Links a projected footnote lens editor to its parent host editor. */
+/** Associates a projected footnote lens editor with its owning host editor. */
 export const registerPagedFootnoteHostLink = (
   lensEditor: Editor,
   hostEditor: Editor
 ): (() => void) => {
-  writeLensHostSlot(lensEditor, hostEditor);
+  lensToHost.set(lensEditor, hostEditor);
   return () => {
-    if (readLensHostSlot(lensEditor) === hostEditor) {
-      writeLensHostSlot(lensEditor, undefined);
+    if (lensToHost.get(lensEditor) === hostEditor) {
+      lensToHost.delete(lensEditor);
     }
   };
 };
 
-/** Resolves the host editor associated with a projected footnote lens editor. */
+/** Resolves the owning host editor for a footnote lens editor or returns the editor itself. */
 export const getPagedFootnoteHostEditor = <TEditor extends Editor>(
   editor: TEditor
 ): TEditor => {
-  const direct = readLensHostSlot(editor);
+  const direct = lensToHost.get(editor);
   if (direct) return direct as TEditor;
-  const parent = (editor as unknown as { readonly editor?: Editor }).editor;
-  if (parent && parent !== editor) {
-    const linkedParent = readLensHostSlot(parent);
-    if (linkedParent) return linkedParent as TEditor;
+  const parent = unwrapParentEditor(editor);
+  if (parent !== editor) {
+    const linked = lensToHost.get(parent);
+    if (linked) return linked as TEditor;
+  }
+  const propParent = (editor as unknown as { readonly editor?: unknown })
+    .editor;
+  if (
+    typeof propParent === 'object' &&
+    propParent !== null &&
+    propParent !== editor
+  ) {
+    const linked = lensToHost.get(propParent);
+    if (linked) return linked as TEditor;
   }
   return editor;
 };
 
-/** Registers projected footnote definition targets on the host editor registry. */
+/** Registers mounted DOM targets for projected footnote definitions on a page. */
 export const registerProjectedFootnoteTargets = (
   hostEditor: Editor,
   lensEditor: Editor,
   definitionKeys: readonly string[],
   containerEl: unknown
 ): (() => void) => {
-  const registry = getHostRegistry(hostEditor);
+  const reg = getRegistry(hostEditor);
   const target: ProjectedFootnoteTarget = { containerEl, lensEditor };
-  for (const key of definitionKeys) {
-    registry.targets.set(key, target);
-  }
+  for (const k of definitionKeys) reg.targets.set(k, target);
   return () => {
-    for (const key of definitionKeys) {
-      if (registry.targets.get(key) === target) {
-        registry.targets.delete(key);
-      }
+    for (const k of definitionKeys) {
+      if (reg.targets.get(k) === target) reg.targets.delete(k);
     }
   };
 };
 
-/** Looks up the projected lens target for a given footnote definition key. */
+/** Looks up the mounted projected target for a footnote definition key. */
 export const getProjectedFootnoteTarget = <TEditor extends Editor = Editor>(
   hostEditor: Editor,
   definitionKey: string
 ): ProjectedFootnoteTarget<TEditor> | undefined =>
-  readHostRegistrySlot(resolveHostRegistryKey(hostEditor))?.targets.get(
-    definitionKey
-  ) as ProjectedFootnoteTarget<TEditor> | undefined;
+  hostRegistries.get(hostKey(hostEditor))?.targets.get(definitionKey) as
+    | ProjectedFootnoteTarget<TEditor>
+    | undefined;
 
-/** Stores a pending focus request for a projected paged footnote definition. */
+/** Queues or clears a pending footnote focus request on a host editor. */
 export const setPendingPagedFootnoteFocus = (
   hostEditor: Editor,
   pending: PendingPagedFootnoteFocus | null
 ): void => {
-  getHostRegistry(hostEditor).pendingFocus = pending;
+  getRegistry(hostEditor).pendingFocus = pending;
 };
 
-/** Returns a pending paged footnote focus request matching the given keys. */
+/** Reads the pending footnote focus request if it matches one of the given definition keys. */
 export const getPendingPagedFootnoteFocus = (
   hostEditor: Editor,
   definitionKeys: ReadonlySet<string>
 ): PendingPagedFootnoteFocus | null => {
-  const pending = readHostRegistrySlot(
-    resolveHostRegistryKey(hostEditor)
-  )?.pendingFocus;
-  if (!pending || !definitionKeys.has(pending.definitionKey)) return null;
-  return pending;
+  const p = hostRegistries.get(hostKey(hostEditor))?.pendingFocus;
+  return p && definitionKeys.has(p.definitionKey) ? p : null;
 };
 
-/** Clears a matching pending paged footnote focus request from the host registry. */
+/** Clears a pending footnote focus request if it is still the active entry. */
 export const clearPendingPagedFootnoteFocus = (
   hostEditor: Editor,
   pending: PendingPagedFootnoteFocus
 ): void => {
-  const registry = readHostRegistrySlot(resolveHostRegistryKey(hostEditor));
-  if (registry?.pendingFocus === pending) {
-    registry.pendingFocus = null;
-  }
+  const reg = hostRegistries.get(hostKey(hostEditor));
+  if (reg?.pendingFocus === pending) reg.pendingFocus = null;
 };

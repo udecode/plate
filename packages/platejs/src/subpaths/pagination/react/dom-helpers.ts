@@ -1,30 +1,77 @@
 import type { Editor } from '../../../core';
 import { getEditableElement } from '../../../core';
+import { observeElementResize } from '../../../dom/clip-rect';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
-import type { ResolvedPageMetrics } from '../../../pagination';
-import { totalPagesHeight } from '../../../pagination/page-geometry';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
-import type {
-  BlockFlowHints,
-  BlockMargins,
-  PageSliceState,
-  ScrollWindowMetrics,
-} from './types';
+import type { BlockFlowHints, ScrollWindowMetrics } from './types';
 
-export function resolveZoomFromRect(
+export const createSharedPaginationResizeHandle = (
+  onEntries: (entries: readonly ResizeObserverEntry[]) => void
+) => {
+  const cleanups = new Map<Element, () => void>();
+  let pending: ResizeObserverEntry[] = [];
+  let scheduled = false;
+  let disconnected = false;
+  const onBatch = (entries: readonly ResizeObserverEntry[]) => {
+    if (disconnected) return;
+    pending.push(...entries);
+    if (!scheduled) {
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        if (disconnected || pending.length === 0) return;
+        const batch = pending;
+        pending = [];
+        onEntries(batch);
+      });
+    }
+  };
+  return {
+    disconnect: () => {
+      disconnected = true;
+      pending = [];
+      for (const stop of cleanups.values()) stop();
+      cleanups.clear();
+    },
+    track: (el: Element) => {
+      if (!cleanups.has(el)) {
+        cleanups.set(el, observeElementResize(el, onBatch));
+      }
+    },
+    untrack: (el: Element) => {
+      const stop = cleanups.get(el);
+      if (!stop) return;
+      cleanups.delete(el);
+      stop();
+    },
+  };
+};
+
+export const observePaginationElementResize = (
+  targets: ReadonlyArray<Element | null | undefined>,
+  listener: () => void,
+  options?: { readonly immediate?: boolean }
+): (() => void) => {
+  const handle = createSharedPaginationResizeHandle(() => listener());
+  for (const el of targets) if (el) handle.track(el);
+  if (options?.immediate) listener();
+  return handle.disconnect;
+};
+
+export const resolveZoomFromRect = (
   editable: HTMLElement,
-  editableRect: DOMRect
-): number {
-  const offsetW = editable.offsetWidth;
-  if (offsetW <= 0) return 1;
-  const ratio = editableRect.width / offsetW;
+  rect: DOMRect
+): number => {
+  const w = editable.offsetWidth;
+  if (w <= 0) return 1;
+  const ratio = rect.width / w;
   return Number.isFinite(ratio) && ratio > 0.05 ? ratio : 1;
-}
+};
 
-export function resolveZoom(editable: HTMLElement): number {
-  if (editable.offsetWidth <= 0) return 1;
-  return resolveZoomFromRect(editable, editable.getBoundingClientRect());
-}
+export const resolveZoom = (editable: HTMLElement): number =>
+  editable.offsetWidth > 0
+    ? resolveZoomFromRect(editable, editable.getBoundingClientRect())
+    : 1;
 
 export function getDirectBlockKey(el: HTMLElement, index: number): string {
   const direct =
@@ -47,28 +94,27 @@ export function readBlockFlowHints(el: HTMLElement): BlockFlowHints {
       ? el
       : (el.querySelector<HTMLElement>(':scope [data-editor-node="element"]') ??
         el);
-  const hasAttr = (name: string) =>
-    el.getAttribute(name) === 'true' ||
-    (target !== el && target.getAttribute(name) === 'true');
-  const pageBreakBefore = hasAttr('data-editor-page-break-before');
-  const pageBreakAfter =
-    hasAttr('data-page-break-after') || hasAttr('data-editor-page-break-after');
-  const keepWithNext = hasAttr('data-editor-keep-with-next');
-  const keepLinesTogether = hasAttr('data-editor-keep-lines-together');
+  const attr = (name: string) =>
+    el.getAttribute(name) ?? (target !== el ? target.getAttribute(name) : null);
+  const flag = (name: string) => attr(name) === 'true';
   return {
-    ...(keepLinesTogether ? { keepLinesTogether: true } : {}),
-    ...(keepWithNext ? { keepWithNext: true } : {}),
-    ...(pageBreakAfter ? { pageBreakAfter: true } : {}),
-    ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+    ...(flag('data-editor-keep-lines-together')
+      ? { keepLinesTogether: true }
+      : {}),
+    ...(flag('data-editor-keep-with-next') ? { keepWithNext: true } : {}),
+    ...(flag('data-page-break-after') || flag('data-editor-page-break-after')
+      ? { pageBreakAfter: true }
+      : {}),
+    ...(flag('data-editor-page-break-before') ? { pageBreakBefore: true } : {}),
+    ...(attr('data-editor-widow-control') === 'false'
+      ? { widowControl: false }
+      : {}),
   };
 }
 
-export function isVirtualSpacerElement(el: Element): boolean {
-  return (
-    el.hasAttribute('data-editor-viewport-spacer') ||
-    el.hasAttribute('data-virtual-spacer')
-  );
-}
+export const isVirtualSpacerElement = (el: Element): boolean =>
+  el.hasAttribute('data-editor-viewport-spacer') ||
+  el.hasAttribute('data-virtual-spacer');
 
 export function collectDirectBlocks(editable: HTMLElement): Readonly<{
   blockByKey: Map<string, HTMLElement>;
@@ -78,7 +124,6 @@ export function collectDirectBlocks(editable: HTMLElement): Readonly<{
   const elements: HTMLElement[] = [];
   const keys: string[] = [];
   const blockByKey = new Map<string, HTMLElement>();
-
   for (const child of editable.children) {
     if (
       !(child instanceof HTMLElement) ||
@@ -92,7 +137,6 @@ export function collectDirectBlocks(editable: HTMLElement): Readonly<{
     keys.push(key);
     blockByKey.set(key, child);
   }
-
   return { blockByKey, elements, keys };
 }
 
@@ -103,7 +147,6 @@ export function findOwnedTable(blockEl: HTMLElement): HTMLTableElement | null {
       ? blockEl
       : blockEl.querySelector('table');
   if (!table) return null;
-
   const closestEditor = table.closest('[data-editor]');
   if (closestEditor && closestEditor !== blockEl.closest('[data-editor]')) {
     return null;
@@ -130,10 +173,10 @@ export function findOwnedTable(blockEl: HTMLElement): HTMLTableElement | null {
       cur = cur.parentElement;
       continue;
     }
-    const isElementNode =
+    if (
       cur.getAttribute('data-editor-node') === 'element' ||
-      cur.getAttribute('data-editor-widget') === 'element';
-    if (isElementNode) {
+      cur.getAttribute('data-editor-widget') === 'element'
+    ) {
       const curKey =
         cur.getAttribute('data-editor-node-key') ??
         cur.getAttribute('data-widget-key');
@@ -155,43 +198,54 @@ export function findOwnedTable(blockEl: HTMLElement): HTMLTableElement | null {
     }
     cur = cur.parentElement;
   }
-
-  if (
-    seenTableElement &&
+  return seenTableElement &&
     !blockIsTableHost &&
     blockEl.getAttribute('data-editor-node') === 'element'
-  ) {
-    return null;
-  }
-  return table;
+    ? null
+    : table;
 }
 
-export function readBreakMarginSignature(
+export const readBreakMarginSignature = (
   el: HTMLElement,
   prevEl: HTMLElement | undefined
-): string {
-  return `${el.style.marginTop}|${el.className}|${el.tagName}|${prevEl?.style.marginBottom ?? ''}|${prevEl?.className ?? ''}|${prevEl?.tagName ?? ''}`;
-}
+): string =>
+  `${el.style.marginTop}|${el.className}|${el.tagName}|${prevEl?.style.marginBottom ?? ''}|${prevEl?.className ?? ''}|${prevEl?.tagName ?? ''}`;
 
 export function clearEditablePaginationAttrs(editable: HTMLElement): void {
   editable.removeAttribute('data-editor-paged');
   editable.removeAttribute('data-editor-paged-id');
+  editable.removeAttribute('data-editor-paged-placer');
   editable.removeAttribute('data-editor-pagination-measuring');
   for (const child of Array.from(editable.children)) {
-    if (child instanceof HTMLElement) {
-      if (child.getAttribute('data-editor-paged-spacer') === 'true') {
-        child.remove();
-        continue;
-      }
-      child.removeAttribute('data-editor-page-gap');
-      setRuntimeStyle(child, 'pagination', { '--editor-page-gap': null });
-      child.removeAttribute('data-editor-page-col');
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.getAttribute('data-editor-paged-spacer') === 'true') {
+      child.remove();
+      continue;
     }
+    child.removeAttribute('data-editor-page-gap');
+    child.removeAttribute('data-editor-page-cut');
+    child.removeAttribute('data-editor-page-cut-measuring');
+    setRuntimeStyle(child, 'pagination', {
+      '--editor-cut-h': null,
+      '--editor-cut-poly': null,
+      '--editor-page-gap': null,
+    });
   }
-  const placed = editable.querySelectorAll<HTMLElement>(
+  for (const cutEl of editable.querySelectorAll<HTMLElement>(
+    '[data-editor-page-cut], [data-editor-child-gap="true"]'
+  )) {
+    cutEl.removeAttribute('data-editor-page-cut');
+    cutEl.removeAttribute('data-editor-page-cut-measuring');
+    cutEl.removeAttribute('data-editor-child-gap');
+    setRuntimeStyle(cutEl, 'pagination', {
+      '--editor-child-gap': null,
+      '--editor-cut-h': null,
+      '--editor-cut-poly': null,
+    });
+  }
+  for (const el of editable.querySelectorAll<HTMLElement>(
     '[data-editor-page-placed-insertion="true"]'
-  );
-  for (const el of placed) {
+  )) {
     el.removeAttribute('data-editor-page-placed-insertion');
   }
 }
@@ -201,8 +255,9 @@ export function sameVirtualizedChildConfig(
   b: VirtualizedPaginationChildConfig | null
 ): boolean {
   if (a === b) return true;
-  if (!a || !b) return false;
   if (
+    !a ||
+    !b ||
     a.estimatedBlockSize !== b.estimatedBlockSize ||
     a.overscan !== b.overscan ||
     a.printing !== b.printing ||
@@ -212,141 +267,7 @@ export function sameVirtualizedChildConfig(
   ) {
     return false;
   }
-  for (let i = 0; i < a.retainedIndexes.length; i += 1) {
-    if (a.retainedIndexes[i] !== b.retainedIndexes[i]) return false;
-  }
-  return true;
-}
-
-function computeMissingIndexRanges(
-  mountedIndexSet: ReadonlySet<number>,
-  count: number
-): Array<readonly [number, number]> {
-  const ranges: Array<readonly [number, number]> = [];
-  let rangeStart = -1;
-  for (let i = 0; i < count; i += 1) {
-    if (mountedIndexSet.has(i)) {
-      if (rangeStart >= 0) {
-        ranges.push([rangeStart, i - 1]);
-        rangeStart = -1;
-      }
-    } else if (rangeStart < 0) {
-      rangeStart = i;
-    }
-  }
-  if (rangeStart >= 0) {
-    ranges.push([rangeStart, count - 1]);
-  }
-  return ranges;
-}
-
-function computePagedSpacerHeight(
-  state: PageSliceState,
-  metrics: ResolvedPageMetrics,
-  blockMargins: ReadonlyMap<string, BlockMargins>,
-  startIndex: number,
-  endIndex: number
-): number {
-  const count = state.keys.length;
-  const prevBlockKey = startIndex > 0 ? state.keys[startIndex - 1] : undefined;
-  const nextBlockKey =
-    endIndex + 1 < count ? state.keys[endIndex + 1] : undefined;
-  const prevMarginBottom = prevBlockKey
-    ? (blockMargins.get(prevBlockKey)?.marginBottom ?? 0)
-    : 0;
-  const nextMarginTop = nextBlockKey
-    ? (blockMargins.get(nextBlockKey)?.marginTop ?? 0)
-    : 0;
-  const rangeStartTop =
-    startIndex === 0
-      ? metrics.margins.top
-      : (state.blockTops[startIndex - 1] ?? 0) +
-        (state.heights[startIndex - 1] ?? 0) +
-        prevMarginBottom;
-  const rangeEndTop =
-    endIndex + 1 < count
-      ? (state.blockTops[endIndex + 1] ?? 0) - nextMarginTop
-      : totalPagesHeight(state.pages, metrics) - metrics.margins.bottom;
-  return Math.max(0, rangeEndTop - rangeStartTop);
-}
-
-export function syncPagedViewportSpacers(
-  editable: HTMLElement,
-  state: PageSliceState,
-  metrics: ResolvedPageMetrics,
-  blockMargins: ReadonlyMap<string, BlockMargins>,
-  mountedByIndex: ReadonlyMap<number, HTMLElement>,
-  mountedIndexSet: ReadonlySet<number>,
-  totalCount: number
-): void {
-  const doc = editable.ownerDocument;
-  const existingById = new Map<string, HTMLElement>();
-  for (const child of Array.from(editable.children)) {
-    if (
-      child instanceof HTMLElement &&
-      child.getAttribute('data-editor-paged-spacer') === 'true'
-    ) {
-      const id = child.getAttribute('data-editor-dom-coverage-boundary') ?? '';
-      if (id && !existingById.has(id)) {
-        existingById.set(id, child);
-      } else {
-        child.remove();
-      }
-    }
-  }
-
-  const missingRanges = computeMissingIndexRanges(mountedIndexSet, totalCount);
-  const kept = new Set<HTMLElement>();
-
-  for (const [startIndex, endIndex] of missingRanges) {
-    const boundaryId = `paged-gap:${startIndex}-${endIndex}`;
-    const height = computePagedSpacerHeight(
-      state,
-      metrics,
-      blockMargins,
-      startIndex,
-      endIndex
-    );
-    let spacer = existingById.get(boundaryId);
-    if (!spacer) {
-      spacer = doc.createElement('div');
-      spacer.setAttribute('aria-hidden', 'true');
-      spacer.setAttribute('contenteditable', 'false');
-      spacer.setAttribute('data-editor-dom-coverage-boundary', boundaryId);
-      spacer.setAttribute('data-editor-paged-spacer', 'true');
-      spacer.setAttribute('data-editor-root-chrome-ignore', 'true');
-      spacer.setAttribute('data-editor-viewport-spacer', 'true');
-      spacer.style.pointerEvents = 'none';
-      spacer.style.margin = '0';
-      spacer.style.padding = '0';
-      spacer.style.border = '0';
-      spacer.style.width = '100%';
-    }
-    const heightPx = `${Math.max(0, Math.round(height * 100) / 100)}px`;
-    if (spacer.style.height !== heightPx) {
-      spacer.style.height = heightPx;
-    }
-
-    const nextBlockEl =
-      endIndex + 1 < totalCount ? mountedByIndex.get(endIndex + 1) : undefined;
-    if (nextBlockEl && nextBlockEl.parentNode === editable) {
-      if (
-        spacer.parentNode !== editable ||
-        spacer.nextSibling !== nextBlockEl
-      ) {
-        nextBlockEl.before(spacer);
-      }
-    } else if (spacer.parentNode !== editable || spacer.nextSibling !== null) {
-      editable.appendChild(spacer);
-    }
-    kept.add(spacer);
-  }
-
-  for (const spacer of existingById.values()) {
-    if (!kept.has(spacer)) {
-      spacer.remove();
-    }
-  }
+  return a.retainedIndexes.every((v, i) => v === b.retainedIndexes[i]);
 }
 
 export function findPaginationScrollContainer(
@@ -354,16 +275,15 @@ export function findPaginationScrollContainer(
 ): HTMLElement | null {
   const win = el.ownerDocument.defaultView;
   if (!win) return null;
-  let cur: HTMLElement | null = el.parentElement;
-  while (cur && cur !== el.ownerDocument.documentElement) {
+  for (
+    let cur = el.parentElement;
+    cur && cur !== el.ownerDocument.documentElement;
+    cur = cur.parentElement
+  ) {
     if (!cur.hasAttribute('data-editor-pagination-shell')) {
-      const style = win.getComputedStyle(cur);
-      const oy = style.overflowY;
-      if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
-        return cur;
-      }
+      const oy = win.getComputedStyle(cur).overflowY;
+      if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') return cur;
     }
-    cur = cur.parentElement;
   }
   return null;
 }
@@ -376,30 +296,25 @@ export function readPaginationScrollMetrics(
   const win = doc.defaultView;
   const editableRect = editable.getBoundingClientRect();
   const zoom = resolveZoomFromRect(editable, editableRect);
-
   if (scroller) {
     const scrollerRect = scroller.getBoundingClientRect();
-    const relativeTop = Math.max(
-      0,
-      (scrollerRect.top - editableRect.top) / zoom
-    );
     const scrollerZoom = resolveZoomFromRect(scroller, scrollerRect);
-    const rawViewportHeight =
+    const rawVh =
       scroller.clientHeight > 0
         ? scroller.clientHeight * scrollerZoom
         : scrollerRect.height > 0
           ? scrollerRect.height
           : win?.innerHeight || 900;
     return {
-      scrollTop: relativeTop,
-      viewportHeight: rawViewportHeight / zoom,
+      scrollTop: Math.max(0, (scrollerRect.top - editableRect.top) / zoom),
+      viewportHeight: rawVh / zoom,
     };
   }
-
-  const relativeTop = Math.max(0, -editableRect.top / zoom);
-  const viewportHeight =
-    (win?.innerHeight || doc.documentElement.clientHeight || 900) / zoom;
-  return { scrollTop: relativeTop, viewportHeight };
+  return {
+    scrollTop: Math.max(0, -editableRect.top / zoom),
+    viewportHeight:
+      (win?.innerHeight || doc.documentElement.clientHeight || 900) / zoom,
+  };
 }
 
 export function findEditableInside(
@@ -407,14 +322,10 @@ export function findEditableInside(
   editor: Editor | null
 ): HTMLElement | null {
   if (surface) {
-    const candidates = surface.querySelectorAll<HTMLElement>(
+    for (const c of surface.querySelectorAll<HTMLElement>(
       '[data-editor="true"], [contenteditable="true"]'
-    );
-    for (const candidate of candidates) {
-      if (candidate.closest('[data-editor-page-breaks="true"]') !== null) {
-        continue;
-      }
-      return candidate;
+    )) {
+      if (c.closest('[data-editor-page-breaks="true"]') === null) return c;
     }
   }
   const fromApi = editor ? getEditableElement(editor) : undefined;
