@@ -83,7 +83,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
     );
   return (
     <section>
-      <h2 className="text-xl font-semibold tracking-tight">Time to frame</h2>
+      <h2 className="text-xl font-semibold tracking-tight">Time to paint</h2>
       {!slices.length ? (
         <p className="mt-2 text-sm text-muted-foreground">
           This report has no paired runs for Plate and {peer.name}.{' '}
@@ -97,14 +97,15 @@ export function PeerResults({ peer }: { peer: Peer }) {
       ) : (
         <>
           <p className="mt-2 text-sm text-muted-foreground">
-            Heaviest paired workload per benchmark suite in the same rendering
-            group. Lower is better. Open a suite for memory, synchronous work
-            and frame gaps.
+            Heaviest paired workload in each suite within the same rendering
+            group. Time from the action until the browser finishes painting the
+            screen. Lower is better. Open a suite for main-thread work, worst
+            frame gap, and memory.
           </p>
           <div className="mt-4 overflow-x-auto rounded-lg border">
             <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
               <caption className="sr-only">
-                Paired time to frame in milliseconds
+                Paired time to paint in milliseconds
               </caption>
               <thead className="bg-muted text-xs text-muted-foreground max-md:sr-only">
                 <tr className="*:px-4 *:py-3 *:font-medium">

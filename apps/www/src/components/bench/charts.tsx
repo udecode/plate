@@ -12,8 +12,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
+  formatLaneDescription,
   formatLaneLabel,
-  formatValue,
   groups,
   metrics,
   rank,
@@ -23,6 +23,8 @@ import {
 } from '@/lib/bench/results';
 import type { Benchmark } from '@/lib/bench/schema';
 import { cn } from '@/lib/utils';
+
+import { BenchmarkBars } from './bars';
 
 type Option = { id: string; label: string; description?: string };
 
@@ -94,77 +96,13 @@ function Picker<T extends Option>({
   );
 }
 
-function Bars({
-  rows,
-  metric,
-  versions,
-  minimum,
-  maximum,
-}: {
-  rows: ReturnType<typeof rank>;
-  metric: Metric;
-  versions: Record<string, string>;
-  minimum: number;
-  maximum: number;
-}) {
-  const range = maximum - minimum;
-  // Signed heap deltas need a visible floor on each side of zero.
-  const floor = minimum < 0 && maximum > 0 ? 12 : 6;
-  const extent = (amount: number) => {
-    if (!amount) return 0;
-    const ratio = Math.abs(amount) / range;
-    return `calc(${6 - floor * ratio}px + ${ratio * 100}%)`;
-  };
-  return (
-    <dl className="space-y-5 tabular-nums">
-      {rows.map(({ surface, value }) => {
-        const plate = surface.editor === 'plate';
-        return (
-          <div
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_6.5rem]"
-            key={surface.id}
-          >
-            <dt className="col-start-1 row-start-2 flex flex-col gap-x-1.5 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-baseline">
-              <span className="text-sm font-medium text-foreground">
-                {surface.label}
-              </span>
-              {versions[surface.package]} · {surface.mode}
-            </dt>
-            <dd className="contents">
-              <div
-                aria-hidden
-                className="relative col-span-2 row-start-1 h-2.5 rounded-xs bg-muted sm:col-span-1 sm:col-start-1 dark:bg-muted/80"
-              >
-                <div
-                  className={cn(
-                    'absolute h-full rounded-xs transition-[width] duration-300 ease-out motion-reduce:transition-none',
-                    plate
-                      ? 'bg-chart-3 dark:bg-chart-2'
-                      : 'bg-foreground/35 dark:bg-foreground/45'
-                  )}
-                  style={{
-                    left: value >= 0 ? extent(minimum) : undefined,
-                    right: value < 0 ? extent(maximum) : undefined,
-                    width: extent(value),
-                  }}
-                />
-              </div>
-              <span className="col-start-2 row-start-2 self-start text-right text-base font-medium whitespace-nowrap sm:row-span-2 sm:row-start-1 sm:self-center sm:text-lg">
-                {formatValue(value, metric.unit)}
-              </span>
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
-  );
-}
-
 export function Charts({
+  stamp,
   suites,
   surfaces,
   versions,
 }: Pick<Benchmark, 'suites' | 'surfaces'> & {
+  stamp: string;
   versions: Record<string, string>;
 }) {
   const [suiteId, setSuiteId] = useState<string>();
@@ -172,7 +110,8 @@ export function Charts({
   const suite = suites.find((row) => row.id === suiteId) ?? suites[0];
   const lane =
     suite.lanes.find((row) => row.id === laneId) ?? widestLane(suite);
-  const workloads = suite.lanes.map(({ id, label }) => ({
+  const workloads = suite.lanes.map(({ description, id, label }) => ({
+    description: formatLaneDescription(label, description),
     id,
     label: formatLaneLabel(label),
   }));
@@ -186,12 +125,39 @@ export function Charts({
   const charts = groups
     .map((group) => ({
       group,
-      rows: rows.filter((row) => row.surface.group === group),
+      rows: rows
+        .filter((row) => row.surface.group === group)
+        .map(({ surface, value }) => ({
+          highlight: surface.editor === 'plate',
+          id: surface.id,
+          label: surface.label,
+          meta: `${versions[surface.package]} · ${surface.mode}`,
+          value,
+        })),
     }))
     .filter((chart) => chart.rows.length);
 
   return (
-    <section aria-label="Compare a workload">
+    <section aria-labelledby="compare-workload">
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+        <div>
+          <h2
+            id="compare-workload"
+            className="text-xl font-semibold tracking-tight"
+          >
+            Compare every workload
+          </h2>
+          <p className="mt-1 text-sm text-pretty text-muted-foreground">
+            {suite.description}
+          </p>
+        </div>
+        <Link
+          className="extend-touch-target inline-flex shrink-0 items-center gap-1 text-sm font-medium hover:underline"
+          href={`/bench/${suite.id}`}
+        >
+          View suite <ArrowRightIcon aria-hidden className="size-4" />
+        </Link>
+      </div>
       <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
         <Picker
           label="Suite"
@@ -206,7 +172,7 @@ export function Charts({
           className="order-last col-span-2 sm:order-none sm:col-span-1"
           label="Workload"
           options={workloads}
-          selected={{ id: lane.id, label: formatLaneLabel(lane.label) }}
+          selected={workloads.find((row) => row.id === lane.id) ?? workloads[0]}
           onChange={(next) => setLaneId(next.id)}
         />
         <Picker
@@ -216,15 +182,9 @@ export function Charts({
           onChange={setChoice}
         />
       </div>
-      <div className="mb-4 flex items-baseline justify-between gap-4 text-sm">
-        <p className="text-pretty text-muted-foreground">{suite.description}</p>
-        <Link
-          className="extend-touch-target inline-flex shrink-0 items-center gap-1 font-medium hover:underline"
-          href={`/bench/${suite.id}`}
-        >
-          View suite <ArrowRightIcon aria-hidden className="size-4" />
-        </Link>
-      </div>
+      <p className="mb-4 text-sm text-pretty text-muted-foreground">
+        {formatLaneDescription(lane.label, lane.description)}
+      </p>
       <div
         aria-live="polite"
         className={cn(
@@ -235,36 +195,47 @@ export function Charts({
         {charts.map((chart) => (
           <figure
             key={chart.group}
-            className="grid min-w-0 content-start rounded-xl border bg-card p-5 sm:p-6 lg:row-span-2 lg:grid-rows-subgrid"
+            className="grid min-w-0 content-start rounded-xl border bg-card p-5 sm:p-7 lg:row-span-2 lg:grid-rows-subgrid"
           >
             <figcaption className="mb-6 border-b pb-4">
-              <h2 className="text-xl font-semibold tracking-tight">
+              <h3 className="text-xl font-semibold tracking-tight">
                 {chart.group} · {metric.label}
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {metric.description}{' '}
-                {metric.higherIsBetter ? 'Higher' : 'Lower'} is better.
+              </h3>
+              <p className="mt-1 text-sm text-pretty text-muted-foreground">
+                {metric.description}
               </p>
             </figcaption>
-            <Bars
+            <BenchmarkBars
               rows={chart.rows}
-              versions={versions}
-              metric={metric}
+              unit={metric.unit}
               maximum={maximum}
               minimum={minimum}
             />
           </figure>
         ))}
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-        <span
-          aria-hidden
-          className="mr-1.5 inline-block size-2 rounded-full bg-chart-3 dark:bg-chart-2"
-        />
-        Blue bars show Plate. Charts share a scale. Only configurations with a
-        value appear. Each suite opens on the workload with the widest gap
-        between editors.
-      </p>
+      <div className="mt-4 space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+        <p>
+          <span
+            aria-hidden
+            className="mr-1.5 inline-block size-2 rounded-full bg-chart-3 dark:bg-chart-2"
+          />
+          Blue bars mark Plate. Charts share one scale, and each suite opens on
+          the workload with the widest spread.
+        </p>
+        <p className="tabular-nums">
+          {stamp} ·{' '}
+          <a
+            href="#method"
+            className="font-medium text-foreground underline underline-offset-4"
+            onClick={() => {
+              document.getElementById('method')?.setAttribute('open', '');
+            }}
+          >
+            Methodology and raw data
+          </a>
+        </p>
+      </div>
     </section>
   );
 }

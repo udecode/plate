@@ -106,6 +106,24 @@ export function Matrix({
           {rows.length} {rows.length === 1 ? 'result' : 'results'}
         </span>
       </div>
+      <dl
+        aria-label="Metric guide"
+        className={cn(
+          'grid gap-x-6 gap-y-2.5 rounded-lg border bg-surface/50 px-4 py-3 text-xs',
+          metrics.length === 4
+            ? 'sm:grid-cols-2 lg:grid-cols-4'
+            : 'sm:grid-cols-2 lg:grid-cols-3'
+        )}
+      >
+        {metrics.map((metric) => (
+          <div key={metric.id} className="min-w-0">
+            <dt className="font-medium text-foreground">{metric.label}</dt>
+            <dd className="mt-0.5 text-pretty text-muted-foreground">
+              {metric.description}
+            </dd>
+          </div>
+        ))}
+      </dl>
       {!rows.length ? (
         <p className="rounded-lg border border-dashed p-6 text-center text-sm">
           No matching results.{' '}

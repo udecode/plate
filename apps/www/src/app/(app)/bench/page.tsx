@@ -1,20 +1,24 @@
 import Link from 'next/link';
 
-import { PeerWins, Summary } from '@/components/bench/benchmarks';
+import { PeerWins } from '@/components/bench/benchmarks';
 import { Charts } from '@/components/bench/charts';
 import { AllResults } from '@/components/bench/matrix';
+import { Overview } from '@/components/bench/overview';
 import { ReportPage, reportMetadata } from '@/components/bench/report';
 import { getBenchmark } from '@/lib/bench/loader';
+import { provenanceStamp } from '@/lib/bench/results';
 
 const title = 'Editor benchmarks';
 const description =
-  'Compare latency and memory use when opening, typing and editing tables.';
+  'Compare paint time, memory use, and bundle size across rich-text editors.';
 
 export const metadata = reportMetadata('bench', title, description);
 
 export default function BenchPage() {
-  const { suites, surfaces, provenance } = getBenchmark();
+  const report = getBenchmark();
+  const { downloads, provenance, suites, surfaces } = report;
   const data = { suites, surfaces, versions: provenance.versions };
+  const stamp = provenanceStamp(report).text;
   return (
     <ReportPage
       section="bench"
@@ -22,8 +26,8 @@ export default function BenchPage() {
       description={description}
       secondaryAction={<Link href="/compare">Compare editors</Link>}
     >
-      <Summary />
-      <Charts {...data} />
+      <Overview downloads={downloads} suites={suites} surfaces={surfaces} />
+      <Charts {...data} stamp={stamp} />
       <AllResults {...data} />
       <PeerWins />
     </ReportPage>

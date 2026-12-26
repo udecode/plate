@@ -1,42 +1,13 @@
 import Link from 'next/link';
 
 import { getBenchmark } from '@/lib/bench/loader';
-import { formatLaneLabel, formatValue, peerWins } from '@/lib/bench/results';
+import {
+  formatDownloadConditions,
+  formatLaneLabel,
+  formatValue,
+  peerWins,
+} from '@/lib/bench/results';
 import type { Suite } from '@/lib/bench/schema';
-
-export function Summary() {
-  const { suites, surfaces, downloads } = getBenchmark();
-  const stats = [
-    { label: 'Suites', value: suites.length },
-    {
-      label: 'Workloads',
-      value: suites.reduce((count, suite) => count + suite.lanes.length, 0),
-    },
-    {
-      label: 'Editors',
-      value: new Set(surfaces.map((row) => row.editor)).size,
-    },
-    {
-      label: 'Bundles',
-      value: downloads.length,
-    },
-  ];
-  return (
-    <dl className="grid grid-cols-4 border-y py-3 sm:py-4">
-      {stats.map(({ label, value }) => (
-        <div
-          key={label}
-          className="flex flex-col-reverse gap-0.5 border-l pl-2 first:border-0 first:pl-0 sm:pl-5"
-        >
-          <dt className="text-xs text-muted-foreground sm:text-sm">{label}</dt>
-          <dd className="text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
-            {value}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 export function PeerWins() {
   const report = getBenchmark();
@@ -53,9 +24,8 @@ export function PeerWins() {
       </div>
       <p className="mt-2 text-sm text-pretty text-muted-foreground">
         {report.provenance.draft ? 'In this sample, the' : 'The'} fastest peer
-        reached the second frame before every Plate configuration in its group
-        on these workloads. Small differences can fall within run-to-run
-        variation.
+        finished painting before every Plate configuration in its group on these
+        workloads. Small differences may fall within run-to-run variation.
       </p>
       <ul className="mt-4 max-h-84 scroll-fade-b divide-y overflow-auto border-y">
         {wins.map(({ suite, lane, group, best, plate }) => (
@@ -95,23 +65,17 @@ export function PeerWins() {
 function DownloadConditions({ conditions }: { conditions: string[] }) {
   return (
     <dl className="mt-3 flex flex-wrap gap-1.5 text-xs">
-      {conditions.map((line) => {
-        const [key, ...value] = line.split(': ');
-        return (
+      {Object.entries(formatDownloadConditions(conditions)).map(
+        ([label, value]) => (
           <div
-            key={line}
+            key={label}
             className="flex min-w-0 gap-1.5 rounded-md bg-muted px-2 py-1"
           >
-            <dt className="shrink-0 text-muted-foreground">{key}</dt>
-            <dd className="min-w-0 font-mono wrap-anywhere">
-              {value
-                .join(': ')
-                .replaceAll(/[[\]"]/g, '')
-                .replaceAll(',', ', ')}
-            </dd>
+            <dt className="shrink-0 text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 font-mono wrap-anywhere">{value}</dd>
           </div>
-        );
-      })}
+        )
+      )}
     </dl>
   );
 }

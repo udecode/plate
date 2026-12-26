@@ -32,36 +32,41 @@ export function matrixRows(suites: Suite[], surfaces: Surface[]) {
 export const metrics = [
   {
     id: 'frameMs',
-    label: 'Time to frame',
-    description: 'Time through two animation frames.',
+    label: 'Time to paint',
+    description:
+      'Time from the action until the browser finishes painting the screen. Lower is better.',
     unit: 'ms',
     higherIsBetter: false,
   },
   {
     id: 'syncMs',
-    label: 'Synchronous work',
-    description: 'Time before control returns to the browser.',
+    label: 'Main-thread work',
+    description:
+      'JavaScript time that blocks the browser before it can paint. Lower is better.',
     unit: 'ms',
     higherIsBetter: false,
   },
   {
     id: 'gap',
     label: 'Worst frame gap',
-    description: 'Longest wait between animation frame callbacks (rAF).',
+    description:
+      'Longest pause between painted frames. Anything over 16.7 ms drops below 60 fps. Lower is better.',
     unit: 'ms',
     higherIsBetter: false,
   },
   {
     id: 'retainedHeapBytes',
-    label: 'Retained heap',
-    description: 'Change in V8 heap after garbage collection.',
+    label: 'Memory kept',
+    description:
+      'JavaScript heap still held after garbage collection. Lower is better.',
     unit: 'B',
     higherIsBetter: false,
   },
   {
     id: 'grossAllocBytes',
-    label: 'Gross allocation',
-    description: 'Bytes allocated before memory is reclaimed.',
+    label: 'Memory allocated',
+    description:
+      'Total JavaScript bytes allocated during the action, including short-lived garbage. Lower is better.',
     unit: 'B',
     higherIsBetter: false,
   },
@@ -79,12 +84,21 @@ export function recordedMetrics(lanes: Lane[]) {
 
 const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
-export function formatValue(value: number, unit: Metric['unit'] = 'B') {
-  if (unit === 'ms') return `${decimal.format(value)} ms`;
+export function formatValueParts(value: number, unit: Metric['unit'] = 'B') {
+  if (unit === 'ms') return { amount: decimal.format(value), unit: 'ms' };
   const size = Math.abs(value);
-  if (size >= 1024 ** 2) return `${decimal.format(value / 1024 ** 2)} MiB`;
-  if (size >= 1024) return `${decimal.format(value / 1024)} KiB`;
-  return `${decimal.format(value)} B`;
+  if (size >= 1024 ** 2) {
+    return { amount: decimal.format(value / 1024 ** 2), unit: 'MiB' };
+  }
+  if (size >= 1024) {
+    return { amount: decimal.format(value / 1024), unit: 'KiB' };
+  }
+  return { amount: decimal.format(value), unit: 'B' };
+}
+
+export function formatValue(value: number, unit: Metric['unit'] = 'B') {
+  const parts = formatValueParts(value, unit);
+  return `${parts.amount} ${parts.unit}`;
 }
 
 export function rank(
@@ -230,6 +244,227 @@ export function formatLaneLabel(label: string) {
   const [subject, action] = label.split(':');
   if (!action) return formatSubject(label);
   return `${formatSubject(subject)} · ${ACTION_LABELS[action] ?? action.replaceAll('-', ' ')}`;
+}
+
+const STANDALONE_LANE_DESCRIPTIONS: Record<string, string> = {
+  'ai-stream-40-chunks': 'Append 40 streamed text chunks into the editor.',
+  'continuous-scroll-10k':
+    'Scroll continuously through a 10,000-block document.',
+  'hover-chrome-sweep-10k':
+    'Move the pointer across blocks in a 10,000-block document.',
+  'ime-composition-500': 'Commit an IME composition in a 500-block document.',
+  'paste-html-200-blocks':
+    'Paste 200 HTML paragraphs and headings from the clipboard.',
+  'paste-html-table-30x8': 'Paste a 30-by-8 HTML table from the clipboard.',
+  'paste-html-wrapped-200':
+    'Paste 200 HTML blocks wrapped in nested containers.',
+  'range-delete-400-blocks': 'Select and delete a 400-block range in one edit.',
+  'select-all-delete-500': 'Select all 500 blocks and delete the document.',
+  'select-all-format-bold-500':
+    'Select all 500 blocks and toggle bold formatting.',
+  'selection-sweep-500': 'Extend a text selection across a 500-block document.',
+  'type-burst-40-10k':
+    'Type 40 consecutive characters in a 10,000-block document.',
+};
+
+const ACTION_DESCRIPTIONS: Record<string, string> = {
+  apply: 'Highlight all search matches across the document.',
+  'backspace-char': 'Press Backspace to delete one character.',
+  'backspace-merge': 'Press Backspace at a block start to merge paragraphs.',
+  'cell-type': 'Type a character inside a table cell.',
+  clear: 'Clear all active search match highlights.',
+  cold: 'Parse initial data and mount a fresh editor.',
+  'delete-col': 'Delete a column from the table.',
+  'delete-row': 'Delete a row from the table.',
+  'enter-split': 'Press Enter to split a paragraph into two blocks.',
+  'format-bold': 'Toggle bold formatting on a selected text range.',
+  'insert-col': 'Insert a new column into the table.',
+  'insert-row': 'Insert a new row into the table.',
+  'multi-cell-select': 'Drag a selection across multiple table cells.',
+  'paste-large-32kb': 'Paste 32 KB of plain text into the document.',
+  'paste-plain': 'Paste plain text at the current cursor position.',
+  prebuilt: 'Mount an editor from a prebuilt document state.',
+  redo: 'Redo the last undone document edit.',
+  'replace-selection': 'Replace a selected text range with typed text.',
+  'scroll-sweep': 'Scroll across the viewport of a large document.',
+  'scroll-then-type': 'Scroll deep into the document, then type a character.',
+  'serialize-json': 'Convert the full document state into JSON.',
+  'toggle-hook-state':
+    'Toggle external React hook state across subscribed cards.',
+  'type-active': 'Type while search match highlights remain active.',
+  'type-end': 'Type a character at the end of the document.',
+  'type-in-node': 'Type inside a card subscribed to React hooks.',
+  'type-inside': 'Type inside a container with React hook subscribers.',
+  'type-middle': 'Type a character in the middle of the document.',
+  'type-sibling': 'Type in a sibling block next to subscribed cards.',
+  'type-start': 'Type a character at the start of the document.',
+  undo: 'Undo the previous document edit.',
+};
+
+const PLACEHOLDER_DESCRIPTION = /\bworkload\s*\([^)]+\)\.?$/i;
+
+export function formatLaneDescription(label: string, fallback?: string) {
+  if (fallback && !PLACEHOLDER_DESCRIPTION.test(fallback)) return fallback;
+  if (label in STANDALONE_LANE_DESCRIPTIONS) {
+    return STANDALONE_LANE_DESCRIPTIONS[label];
+  }
+  const [subject, action] = label.split(':');
+  if (action === 'mount') {
+    if (subject === 'table-in-doc-2k') {
+      return 'Mount a table inside a 2,000-block document.';
+    }
+    if (subject.startsWith('table-')) {
+      return 'Render a fresh table with all cells mounted.';
+    }
+    if (subject.startsWith('multi-')) {
+      return 'Mount all editor instances together on one page.';
+    }
+    if (subject.startsWith('hooks-cards-')) {
+      return 'Mount cards with live React hook subscribers.';
+    }
+    if (subject.startsWith('hooks-container-')) {
+      return 'Mount containers with live React hook subscribers.';
+    }
+    return 'Mount the editor and paint its initial content.';
+  }
+  if (action === 'type') {
+    if (subject.startsWith('multi-')) {
+      return 'Type a character in one of the mounted editors.';
+    }
+    if (subject === 'long-paragraph-10k') {
+      return 'Insert a character into one 10,000-character paragraph.';
+    }
+    return 'Type a single character into the document.';
+  }
+  if (action && action in ACTION_DESCRIPTIONS) {
+    return ACTION_DESCRIPTIONS[action];
+  }
+  return `Measure ${formatLaneLabel(label)}.`;
+}
+
+export function formatDocumentLabel(label: string) {
+  const [subject] = label.split(':');
+  return formatSubject(subject);
+}
+
+export type Group = (typeof groups)[number];
+
+/** Picks mount lanes with both paint and heap data, largest document first. */
+export function overviewLanes(suites: Suite[]) {
+  const mount = suites.find((suite) => suite.id === 'mount') ?? suites[0];
+  const withHeap = mount.lanes.filter((lane) =>
+    Object.values(lane.results).some((row) => row.retainedHeapBytes != null)
+  );
+  const candidates = withHeap.length ? withHeap : mount.lanes;
+  const rankWeight = (lane: Lane) => {
+    if (lane.id === 'mixed-10000:cold') return Number.MAX_SAFE_INTEGER;
+    const digits = /(\d+)/.exec(lane.id);
+    return digits ? Number(digits[1]) : 0;
+  };
+  return [...candidates].sort((a, b) => rankWeight(b) - rankWeight(a));
+}
+
+export type DownloadRow = {
+  bytes: number;
+  highlight: boolean;
+  id: string;
+  label: string;
+  meta: string;
+  tier: string;
+};
+
+export function downloadComparison(
+  { downloads, surfaces }: Pick<Benchmark, 'downloads' | 'surfaces'>,
+  group: Group,
+  selectedTier?: string
+) {
+  const byId = new Map(surfaces.map((surface) => [surface.id, surface]));
+  const joined = downloads.flatMap((row) => {
+    const surface = byId.get(row.surface);
+    return surface
+      ? [
+          {
+            ...row,
+            bytes: row.gzipBytes + row.cssGzipBytes,
+            surface,
+          },
+        ]
+      : [];
+  });
+  const groupRows = joined.filter((row) => row.surface.group === group);
+  const hasPeers = groupRows.some((row) => row.surface.editor !== 'plate');
+
+  if (hasPeers) {
+    const tiers = [...new Set(groupRows.map((row) => row.tier))];
+    const tier =
+      selectedTier && tiers.includes(selectedTier)
+        ? selectedTier
+        : tiers.reduce((best, candidate) => {
+            const countOf = (name: string) =>
+              groupRows.filter((row) => row.tier === name).length;
+            return countOf(candidate) > countOf(best) ? candidate : best;
+          }, tiers[0]);
+    const rows: DownloadRow[] = groupRows
+      .filter((row) => row.tier === tier)
+      .sort(
+        (a, b) =>
+          a.bytes - b.bytes || a.surface.label.localeCompare(b.surface.label)
+      )
+      .map((row) => ({
+        bytes: row.bytes,
+        highlight: row.surface.editor === 'plate',
+        id: `${row.surface.id}:${row.tier}`,
+        label: row.surface.label,
+        meta: `${row.tier} · ${row.surface.mode}`,
+        tier: row.tier,
+      }));
+    return { hasPeers: true, rows, tier, tiers };
+  }
+
+  const rows: DownloadRow[] = [...joined]
+    .sort(
+      (a, b) =>
+        a.bytes - b.bytes || a.surface.label.localeCompare(b.surface.label)
+    )
+    .map((row) => ({
+      bytes: row.bytes,
+      highlight: row.surface.group === group,
+      id: `${row.surface.id}:${row.tier}`,
+      label: `${row.surface.label} · ${row.tier}`,
+      meta: `${row.surface.group} · ${row.surface.mode}`,
+      tier: row.tier,
+    }));
+  return { hasPeers: false, rows, tier: undefined, tiers: [] as string[] };
+}
+
+const utcDate = new Intl.DateTimeFormat('en-US', {
+  day: 'numeric',
+  month: 'long',
+  timeZone: 'UTC',
+  year: 'numeric',
+});
+
+export function provenanceStamp({ provenance }: Pick<Benchmark, 'provenance'>) {
+  const date = utcDate.format(new Date(provenance.publishedAt));
+  const chromeMajor = provenance.chrome.split('.')[0];
+  const roundsLine = provenance.conditions.find((line) =>
+    line.startsWith('rounds:')
+  );
+  const roundsMatch = roundsLine ? /(\d+)/.exec(roundsLine) : null;
+  const rounds = roundsMatch ? Number(roundsMatch[1]) : undefined;
+  const parts = [
+    `Recorded ${date}`,
+    `Chrome ${chromeMajor}`,
+    provenance.cpu,
+    ...(rounds ? [`${rounds} ${rounds === 1 ? 'run' : 'runs'}`] : []),
+  ];
+  return {
+    chrome: chromeMajor,
+    cpu: provenance.cpu,
+    date,
+    rounds,
+    text: parts.join(' · '),
+  };
 }
 
 export function representativePeerSlices<

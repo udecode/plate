@@ -11,6 +11,7 @@ import {
   metrics,
   peerSlices,
   peerWins,
+  recordedMetrics,
   type Section,
   warning,
 } from './results';
@@ -60,12 +61,21 @@ export function renderBenchMarkdown(report: Report) {
         : [];
     }
   );
+  const usedMetrics = recordedMetrics(
+    report.suites.flatMap((suite) => suite.lanes)
+  );
   return [
     '# Editor benchmarks',
     '',
     warning(report),
     '',
     '[Interactive charts](/bench) · [Compare editors](/compare.md)',
+    '',
+    '## Metrics',
+    '',
+    ...usedMetrics.map(
+      (metric) => `- **${metric.label}** ${metric.description}`
+    ),
     '',
     ...report.suites.flatMap((suite) => [
       `## [${suite.label}](/bench/${suite.id})`,
@@ -97,7 +107,7 @@ export function renderBenchMarkdown(report: Report) {
     ]),
     '## Where peers win',
     '',
-    'Lower time to frame than the fastest Plate configuration in the same rendering group.',
+    'Lower time to paint than the fastest Plate configuration in the same rendering group.',
     '',
     ...peerWins(report).map(
       ({ suite, lane, group, best, plate }) =>
@@ -144,7 +154,7 @@ export function renderCompareMarkdown(report: Report) {
     '',
     `Plate · ${plateFeatures.model}. ${plateFeatures.ui}. ${plateFeatures.collaboration}.`,
     '',
-    '[All benchmarks](/bench.md) · Time to frame in matching rendering groups. Lower is better.',
+    '[All benchmarks](/bench.md) · Time to paint in matching rendering groups. Lower is better.',
     '',
     ...report.peers.flatMap((peer) => {
       const slices = peerSlices(report, peer);

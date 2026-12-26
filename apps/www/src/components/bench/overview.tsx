@@ -1,0 +1,296 @@
+'use client';
+
+import { ChevronsUpDownIcon } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  downloadComparison,
+  formatDocumentLabel,
+  formatLaneDescription,
+  groups,
+  metrics,
+  overviewLanes,
+  rank,
+  type Group,
+} from '@/lib/bench/results';
+import type { Benchmark } from '@/lib/bench/schema';
+import { cn } from '@/lib/utils';
+
+import { BenchmarkBars, type BarRow } from './bars';
+
+type CompactOption = { description?: string; id: string; label: string };
+
+function CompactMenu({
+  label,
+  onChange,
+  options,
+  selected,
+}: {
+  label: string;
+  onChange: (id: string) => void;
+  options: readonly CompactOption[];
+  selected: CompactOption;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`${label}, ${selected.label}`}
+        className="flex min-h-9 max-w-full min-w-0 items-center gap-2 rounded-lg border bg-background px-3 py-1.5 text-left text-xs shadow-xs outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="truncate font-medium text-foreground">
+          {selected.label}
+        </span>
+        <ChevronsUpDownIcon
+          aria-hidden
+          className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        collisionPadding={12}
+        className="w-72 max-w-[calc(100vw-2rem)] overscroll-contain"
+      >
+        <DropdownMenuRadioGroup value={selected.id} onValueChange={onChange}>
+          {options.map((option) => (
+            <DropdownMenuRadioItem
+              key={option.id}
+              value={option.id}
+              textValue={option.label}
+              className="py-2"
+            >
+              <span>
+                <span className="block font-medium">{option.label}</span>
+                {option.description && (
+                  <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+                    {option.description}
+                  </span>
+                )}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function OverviewCard({
+  children,
+  controls,
+  description,
+  id,
+  title,
+}: {
+  children: ReactNode;
+  controls: ReactNode;
+  description: string;
+  id: string;
+  title: string;
+}) {
+  return (
+    <figure
+      aria-labelledby={id}
+      className="flex min-w-0 flex-col rounded-xl border bg-card p-5 sm:p-6 lg:row-span-4 lg:grid lg:grid-rows-subgrid"
+    >
+      <figcaption className="min-w-0">
+        <h3 id={id} className="text-lg font-semibold tracking-tight">
+          {title}
+        </h3>
+        <p className="mt-1.5 text-sm text-pretty text-muted-foreground">
+          {description}
+        </p>
+      </figcaption>
+      <hr className="my-4 border-border" />
+      <div className="mb-5 flex min-h-9 min-w-0 items-center">{controls}</div>
+      <div aria-live="polite" aria-atomic="true" className="min-w-0">
+        {children}
+      </div>
+    </figure>
+  );
+}
+
+const paintMetric = metrics[0];
+const heapMetric = metrics[3];
+
+export function Overview({
+  downloads,
+  suites,
+  surfaces,
+}: Pick<Benchmark, 'downloads' | 'suites' | 'surfaces'>) {
+  const lanes = overviewLanes(suites);
+  const [group, setGroup] = useState<Group>('React');
+  const [laneId, setLaneId] = useState(lanes[0].id);
+  const [tierId, setTierId] = useState<string>();
+
+  const lane = lanes.find((row) => row.id === laneId) ?? lanes[0];
+  const groupSurfaces = surfaces.filter((surface) => surface.group === group);
+
+  const paintRows: BarRow[] = rank(lane, groupSurfaces, paintMetric).map(
+    ({ surface, value }) => ({
+      highlight: surface.editor === 'plate',
+      id: surface.id,
+      label: surface.label,
+      value,
+    })
+  );
+  const paintMax = Math.max(0, ...paintRows.map((row) => row.value));
+
+  const heapRows: BarRow[] = rank(lane, groupSurfaces, heapMetric).map(
+    ({ surface, value }) => ({
+      highlight: surface.editor === 'plate',
+      id: surface.id,
+      label: surface.label,
+      value,
+    })
+  );
+  const heapValues = heapRows.map((row) => row.value);
+  const heapMin = Math.min(0, ...heapValues);
+  const heapMax = Math.max(0, ...heapValues);
+
+  const downloadData = downloadComparison(
+    { downloads, surfaces },
+    group,
+    tierId
+  );
+  const downloadRows: BarRow[] = downloadData.rows.map((row) => ({
+    highlight: row.highlight,
+    id: row.id,
+    label: row.label,
+    meta: downloadData.hasPeers ? undefined : row.meta.split(' · ')[0],
+    value: row.bytes,
+  }));
+  const downloadMax = Math.max(0, ...downloadRows.map((row) => row.value));
+
+  const documentOptions: CompactOption[] = lanes.map((item) => ({
+    description: formatLaneDescription(item.label, item.description),
+    id: item.id,
+    label: formatDocumentLabel(item.label),
+  }));
+  const selectedDocument =
+    documentOptions.find((option) => option.id === lane.id) ??
+    documentOptions[0];
+
+  return (
+    <section aria-labelledby="bench-overview" className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2
+            id="bench-overview"
+            className="text-xl font-semibold tracking-tight"
+          >
+            At a glance
+          </h2>
+          <p className="mt-1 text-sm text-pretty text-muted-foreground">
+            Cold load, memory kept, and gzipped bundle size in one view.
+          </p>
+        </div>
+        <div
+          role="group"
+          aria-label="Rendering group"
+          className="inline-flex rounded-lg border bg-muted/50 p-0.5 text-sm"
+        >
+          {groups.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={group === option}
+              onClick={() => setGroup(option)}
+              className={cn(
+                'rounded-md px-3 py-1 font-medium transition-colors',
+                group === option
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid min-w-0 gap-4 lg:grid-cols-3 lg:gap-y-0">
+        <OverviewCard
+          id="overview-paint"
+          title="Opening a large doc"
+          description={paintMetric.description}
+          controls={
+            <CompactMenu
+              label="Document"
+              options={documentOptions}
+              selected={selectedDocument}
+              onChange={setLaneId}
+            />
+          }
+        >
+          <BenchmarkBars
+            rows={paintRows}
+            maximum={paintMax}
+            size="compact"
+            unit="ms"
+          />
+        </OverviewCard>
+
+        <OverviewCard
+          id="overview-memory"
+          title={heapMetric.label}
+          description={heapMetric.description}
+          controls={
+            <span className="truncate text-xs font-medium text-muted-foreground">
+              {selectedDocument.label} · V8 heap
+            </span>
+          }
+        >
+          <BenchmarkBars
+            rows={heapRows}
+            minimum={heapMin}
+            maximum={heapMax}
+            size="compact"
+            unit="B"
+          />
+        </OverviewCard>
+
+        <OverviewCard
+          id="overview-download"
+          title="Browser download"
+          description="Minified JavaScript and CSS transferred over the network, compressed with gzip. Lower is better."
+          controls={
+            downloadData.hasPeers && downloadData.tiers.length > 1 ? (
+              <CompactMenu
+                label="Bundle tier"
+                options={downloadData.tiers.map((tier) => ({
+                  id: tier,
+                  label: `${tier} tier`,
+                }))}
+                selected={{
+                  id: downloadData.tier ?? downloadData.tiers[0],
+                  label: `${downloadData.tier ?? downloadData.tiers[0]} tier`,
+                }}
+                onChange={setTierId}
+              />
+            ) : (
+              <span className="truncate text-xs font-medium text-muted-foreground">
+                {downloadData.hasPeers
+                  ? `${downloadData.tier} tier · React external`
+                  : 'Plate bundles · React external'}
+              </span>
+            )
+          }
+        >
+          <BenchmarkBars
+            rows={downloadRows}
+            maximum={downloadMax}
+            size="compact"
+            unit="B"
+          />
+        </OverviewCard>
+      </div>
+    </section>
+  );
+}
