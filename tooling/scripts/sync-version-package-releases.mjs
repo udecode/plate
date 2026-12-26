@@ -104,6 +104,14 @@ function getReleaseContentWithFooter({
   );
 }
 
+function getExistingReleaseTagUrl(release) {
+  if (!release?.tag) return undefined;
+
+  const releaseTagUrl = `${githubBaseUrl}/releases/tag/${encodeTag(release.tag)}`;
+
+  return release.url === releaseTagUrl ? releaseTagUrl : undefined;
+}
+
 export function mergeReleases(
   existingReleases,
   nextReleases,
@@ -116,9 +124,11 @@ export function mergeReleases(
 
   return releases.map((release, index) => {
     const previousRelease = releases[index + 1];
-    const releaseUrl = releaseUrlsByTag.get(release.tag);
+    const releaseUrl =
+      releaseUrlsByTag.get(release.tag) ?? getExistingReleaseTagUrl(release);
     const previousReleaseUrl = previousRelease
-      ? releaseUrlsByTag.get(previousRelease.tag)
+      ? (releaseUrlsByTag.get(previousRelease.tag) ??
+        getExistingReleaseTagUrl(previousRelease))
       : undefined;
     const url =
       releaseUrl ??
@@ -228,7 +238,7 @@ async function readGitHubReleaseUrls(tags) {
   if (tags.length === 0) return new Map();
 
   try {
-    const { stdout } = await execFile('gh', [
+    const args = [
       'release',
       'list',
       '--repo',
@@ -237,7 +247,13 @@ async function readGitHubReleaseUrls(tags) {
       String(Math.max(tags.length, 30)),
       '--json',
       'tagName',
-    ]);
+    ];
+
+    if (tags.every((tag) => !parseVersion(tag).prerelease)) {
+      args.push('--exclude-pre-releases');
+    }
+
+    const { stdout } = await execFile('gh', args);
     const requestedTags = new Set(tags);
 
     return new Map(
