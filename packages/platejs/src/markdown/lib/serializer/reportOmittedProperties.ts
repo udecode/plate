@@ -1,7 +1,6 @@
-import { isElementNode } from '../../../core';
-import { dequal, type Descendant } from '../internal/coreCompat';
+import { type Descendant, isElementNode, sameValue } from '../../../core';
+import type { SerializeMdContext } from '../internal/conversionTypes';
 import { isMarkdownPropertyPreserved } from '../internal/markdownPreservedProperties';
-import type { SerializeMdContext } from '../types';
 
 /**
  * Report persisted content properties that the encoder did not claim.
@@ -36,7 +35,7 @@ export const reportOmittedProperties = (
     if (!property || property.role === 'metadata') continue;
     const descriptor = property.value as Readonly<{ default?: unknown }>;
 
-    if ('default' in descriptor && dequal(descriptor.default, value)) {
+    if ('default' in descriptor && sameValue(descriptor.default, value)) {
       continue;
     }
     options.report({

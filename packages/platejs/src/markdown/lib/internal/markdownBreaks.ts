@@ -1,4 +1,9 @@
-import { isElementNode, isTextNode } from '../../../core';
+import {
+  type Descendant,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+} from '../../../core';
 import type {
   Html,
   Nodes,
@@ -7,8 +12,8 @@ import type {
   RootContent as MdRootContent,
   Text as MdText,
 } from '../mdast';
-import type { DeserializeMdContext, MarkdownMarks as MdMarks } from '../types';
-import type { Descendant, ElementNode } from './coreCompat';
+import type { MarkdownMarks as MdMarks } from '../types';
+import type { DeserializeMdContext } from './conversionTypes';
 
 const BR_TAG = /<br\s*\/?>/gi;
 const ONLY_BR_TAGS = /^(?:\s*<br\s*\/?>)+\s*$/i;

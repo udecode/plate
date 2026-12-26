@@ -1,16 +1,19 @@
-import { failInvariant, PLUGINS } from './coreCompat';
+import type { SerializeMdContext } from './conversionTypes';
 import { collectPlateMarkdownMappings } from './markdownBuiltinMappings';
 import { getMarkdownClipboardUnwrapTypes } from './markdownClipboardUnwrap';
-import { markdownIntrinsicDecoders } from './markdownIntrinsics';
 import {
-  createDecodeContext,
-  createEncoder,
   createMarkWriter,
-  createNodeResolver,
   decodeDerivedTag,
   encodeDerivedTag,
   markAcceptanceOverlaps,
-} from './markdownMappingsContext';
+} from './markdownDerivedMappings';
+import {
+  type CompiledMarkdownHost,
+  createPluginFormatOperationContext,
+  PLUGINS,
+} from './markdownHost';
+import { markdownIntrinsicDecoders } from './markdownIntrinsics';
+import { createDecodeContext, createEncoder } from './markdownMappingsContext';
 import {
   BLOCK_ID_TAG,
   compareMappings,
@@ -21,22 +24,79 @@ import {
   type MarkdownDecoder,
   type MarkdownEncoder,
   type MarkdownMarkWriter,
+  type NodeShape,
   scanMarkdownTagStyles,
+  type TagContent,
   UNRELATED_UNSAFE_STYLE,
   UNSAFE_MARK_STYLE,
   validateMapping,
 } from './markdownMappingsValidate';
 import type { MarkdownEncodeContext } from './markdownNodeMapping';
 import type { MarkdownTagElement, MarkdownTagKind } from './markdownTags';
-import {
-  type CompiledMarkdownHost,
-  createPluginFormatOperationContext,
-} from './vnextRuntimeAdapter';
 
-export {
-  type CompiledMarkdownMappings,
-  type MarkdownEncoded,
-} from './markdownMappingsValidate';
+export type { CompiledMarkdownMappings } from './markdownMappingsValidate';
+
+const createNodeResolver = (
+  type: string,
+  ownedPropertyKeys: ReadonlySet<string>,
+  aliases: ReadonlyMap<string, string>
+) => {
+  let resolved: NodeShape | undefined;
+
+  return (state: SerializeMdContext['state']): NodeShape => {
+    if (resolved) return resolved;
+    const element = state.schema.element(type);
+    if (!element) {
+      throw new Error(
+        `Markdown mapping target "${type}" has no schema element.`
+      );
+    }
+    const { inline } = element.behavior;
+    const content: TagContent = element.behavior.void
+      ? 'void'
+      : inline
+        ? 'phrasing'
+        : element.content?.allowsText
+          ? 'text'
+          : 'flow';
+
+    resolved = Object.freeze({
+      content,
+      inline,
+      owned: Object.freeze(
+        [...ownedPropertyKeys].flatMap((key) => {
+          const property = state.schema.property({
+            key,
+            placement: 'element',
+            type,
+          });
+
+          if (!property || property.role === 'metadata') return [];
+          const descriptor = property.value as Readonly<{
+            default?: unknown;
+            omitDefault?: boolean;
+            required?: boolean;
+          }>;
+
+          return [
+            Object.freeze({
+              attribute: aliases.get(key) ?? key,
+              key,
+              ...(Object.hasOwn(descriptor, 'default') &&
+              descriptor.omitDefault !== true
+                ? { materialized: Object.freeze({ value: descriptor.default }) }
+                : {}),
+              required: descriptor.required === true,
+            }),
+          ];
+        })
+      ),
+      type,
+    });
+
+    return resolved;
+  };
+};
 
 const intrinsicDecoder = (decode: MarkdownDecoder['decode']): MarkdownDecoder =>
   Object.freeze({
@@ -163,9 +223,12 @@ export const compileMarkdownMappingsFromHost = (
   ) => {
     const { mapping } = compiled;
 
+    const selector = mapping.tag ?? mapping.node;
+    if (selector === undefined) throw new Error('Expected a selector.');
+
     pushDecoder(
       mapping.tag === undefined ? decodeByNode : decodeByTag,
-      mapping.tag ?? mapping.node ?? failInvariant('Expected a selector.'),
+      selector,
       Object.freeze({
         decode,
         mark: compiled.targetKey !== null,
@@ -184,8 +247,8 @@ export const compileMarkdownMappingsFromHost = (
 
   const addElement = (compiled: CompiledMarkdownNodeMapping) => {
     const { mapping } = compiled;
-    const type =
-      compiled.targetType ?? failInvariant('Expected an element target.');
+    const type = compiled.targetType;
+    if (!type) throw new Error('Expected an element target.');
     const derived = !mapping.decode && !mapping.encode;
     const { decode, encode } = mapping;
 
@@ -224,8 +287,8 @@ export const compileMarkdownMappingsFromHost = (
 
   const addMark = (compiled: CompiledMarkdownNodeMapping) => {
     const { mapping } = compiled;
-    const key =
-      compiled.targetKey ?? failInvariant('Expected a mark target key.');
+    const key = compiled.targetKey;
+    if (!key) throw new Error('Expected a mark target key.');
     const { decode, style } = mapping;
 
     if (mapping.tag !== undefined || mapping.node !== undefined) {

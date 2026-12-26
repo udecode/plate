@@ -1,7 +1,11 @@
-import { isElementNode, isTextNode } from '../../../core';
+import {
+  type Descendant,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+} from '../../../core';
 import type { RootContent as MdRootContent } from '../mdast';
-import type { MarkdownDiagnostic, MarkdownWarningDiagnostic } from '../types';
-import { type Descendant, type ElementNode, PLUGINS } from './coreCompat';
+import type { MarkdownDiagnostic } from '../types';
 import type { MarkdownDiagnostics } from './markdownDiagnostics';
 import { BYTE_ORDER_MARK } from './markdownFrontmatter';
 import { landsMarkdownParagraph } from './markdownParagraph';
@@ -9,11 +13,12 @@ import {
   findMarkdownParagraph,
   reportSchemaInvalid,
   reportUnlandedParagraph,
-} from './markdownParse';
+} from './markdownParseCore';
 import type { MarkdownRuntime } from './markdownRuntime';
-import { type MarkdownTagRegistry, markdownTextEnd } from './markdownTags';
+import type { MarkdownTagRegistry } from './markdownTags';
 import {
   BLANK_RE,
+  countTrailingBackslashes,
   type HealedMarkdownTail,
   INDENTED_CODE_RE,
   isFenceClose,
@@ -22,21 +27,6 @@ import {
   scanMarkdownTailBlocks,
   trimIncompleteRegisteredTag,
 } from './markdownTailHeal';
-
-type MarkdownStreamMetrics = Readonly<{
-  appendCodeFastPaths: number;
-  appendTextFastPaths: number;
-  fullTailParses: number;
-  parsedChars: number;
-  parserCalls: number;
-  tableRowFastPaths: number;
-}>;
-
-export type MutableMetrics = {
-  -readonly [K in keyof MarkdownStreamMetrics]: MarkdownStreamMetrics[K];
-};
-
-export const streamMetrics = new WeakMap<object, MutableMetrics>();
 
 const LIST_RE = /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/;
 const LIST_START_RE = /^\d{1,9}$/;
@@ -54,34 +44,6 @@ export const NON_TABLE_LINE_START_RE =
 export const PROSE_TRIGGER_RE =
   /[\0*_~[\]()\\`<>:&|#$!@;\n\r]| {2}|www\.|http/i;
 export const PROSE_START_GUARD_RE = /^ {0,3}(?:[-+=]|\d{1,9}(?:[.)]|$))/;
-
-export type CommittedSegment = Readonly<{
-  diagnostics: readonly MarkdownWarningDiagnostic[];
-  lastRoot: MdRootContent | null;
-}>;
-
-export type IncrementalTableState = {
-  colCount: number;
-  committedRows: ElementNode[];
-  committedRowSyntaxNodes: number;
-  diagnostics: MarkdownWarningDiagnostic[];
-  headerLines: string;
-  headerSyntaxNodes: number;
-  nextRowLine: number;
-  nextRowOffset: number;
-  tableBase: ElementNode;
-  tableStart: number;
-  tableType: string;
-};
-
-export type IncrementalFenceState = {
-  char: '`' | '~';
-  codeBlock: ElementNode;
-  indent: number;
-  length: number;
-  pendingNewline: boolean;
-  processedEnd: number;
-};
 
 const getBlockTagNames = (
   tags: MarkdownTagRegistry
@@ -153,17 +115,7 @@ const updateBlockTagDepth = (
   return tagDepth;
 };
 
-export const isDefaultDecoder = (
-  runtime: MarkdownRuntime,
-  kind: string,
-  expectedOwner: string
-): boolean => {
-  const decoders = runtime.formats.decodeByNode.get(kind);
-
-  return decoders?.length === 1 && decoders[0].owner === expectedOwner;
-};
-
-const hasDefinitionMatching = (source: string, pattern: RegExp): boolean => {
+export const hasCompleteDefinitionOutsideCode = (source: string): boolean => {
   let offset = 0;
   let fence: Readonly<{ char: string; length: number }> | null = null;
   let afterBlank = true;
@@ -188,7 +140,7 @@ const hasDefinitionMatching = (source: string, pattern: RegExp): boolean => {
       } else {
         const isIndentedCode = afterBlank && INDENTED_CODE_RE.test(line);
 
-        if (!isIndentedCode && pattern.test(line)) {
+        if (!isIndentedCode && COMPLETE_DEFINITION_LINE_RE.test(line)) {
           return true;
         }
       }
@@ -200,24 +152,6 @@ const hasDefinitionMatching = (source: string, pattern: RegExp): boolean => {
   return false;
 };
 
-export const hasCompleteDefinitionOutsideCode = (source: string): boolean =>
-  hasDefinitionMatching(source, COMPLETE_DEFINITION_LINE_RE);
-
-export const deepFreezeNode = <T>(value: T): T => {
-  if (!value || typeof value !== 'object' || Object.isFrozen(value)) {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) deepFreezeNode(item);
-  } else {
-    for (const prop of Object.values(value as Record<string, unknown>)) {
-      deepFreezeNode(prop);
-    }
-  }
-
-  return Object.freeze(value);
-};
-
 export const proposeSegmentBoundaries = (
   source: string,
   from: number,
@@ -225,7 +159,7 @@ export const proposeSegmentBoundaries = (
 ): number[] => {
   const blockTags = getBlockTagNames(tags);
   const boundaries: number[] = [];
-  const textEnd = markdownTextEnd(source);
+  const textEnd = source.trimEnd().length;
   let fence: Readonly<{ char: string; length: number }> | null = null;
   let rawEnd: RegExp | null = null;
   let openList = false;
@@ -309,67 +243,6 @@ export const holdsSegmentOpen = (
   return last.position.end.line - lineShift > textLines;
 };
 
-const hasNonEmptyText = (node: Descendant): boolean => {
-  if (isTextNode(node)) return node.text.length > 0;
-
-  return node.children.some(hasNonEmptyText);
-};
-
-const stripHeldSuffixFromNode = (
-  node: Descendant,
-  suffix: string,
-  runtime: MarkdownRuntime
-): Descendant => {
-  if (isTextNode(node)) {
-    if (node[PLUGINS.code] === true || !node.text.endsWith(suffix)) {
-      return node;
-    }
-
-    return { ...node, text: node.text.slice(0, -suffix.length) };
-  }
-  if (
-    node.type === PLUGINS.codeBlock ||
-    runtime.state.schema.isVoid(node) ||
-    node.children.length === 0
-  ) {
-    return node;
-  }
-  // Walk backward past trailing empty children (such as padded GFM table cells)
-  // so held markers in an earlier active cell are stripped too.
-  let targetIndex = node.children.length - 1;
-
-  while (targetIndex > 0 && !hasNonEmptyText(node.children[targetIndex])) {
-    targetIndex -= 1;
-  }
-  const targetChild = node.children[targetIndex];
-  const updatedChild = stripHeldSuffixFromNode(targetChild, suffix, runtime);
-
-  if (updatedChild === targetChild) return node;
-  const nextChildren = node.children.slice();
-
-  nextChildren[targetIndex] = updatedChild;
-
-  return { ...node, children: nextChildren };
-};
-
-export const stripHeldSuffix = (
-  nodes: readonly Descendant[],
-  suffix: string,
-  runtime: MarkdownRuntime
-): readonly Descendant[] => {
-  if (!suffix || nodes.length === 0) return nodes;
-  const lastIndex = nodes.length - 1;
-  const lastNode = nodes[lastIndex];
-  const updated = stripHeldSuffixFromNode(lastNode, suffix, runtime);
-
-  if (updated === lastNode) return nodes;
-  const next = nodes.slice();
-
-  next[lastIndex] = updated;
-
-  return next;
-};
-
 export const hasUnclosedTagDiagnostic = (
   diagnostics: readonly MarkdownDiagnostic[]
 ): boolean =>
@@ -390,12 +263,8 @@ export const healDefinitionTail = (
     blocks.inMathBlock
       ? text
       : trimIncompleteRegisteredTag(text, tags, blocks.activeBlockStart);
-  let bs = 0;
-
-  for (let i = trimmed.length - 1; i >= 0 && trimmed[i] === '\\'; i--) {
-    bs += 1;
-  }
-  const heldSuffix = bs % 2 === 1 ? '\\' : '';
+  const heldSuffix =
+    countTrailingBackslashes(trimmed, trimmed.length) % 2 === 1 ? '\\' : '';
 
   return {
     healed: trimmed,
@@ -444,52 +313,6 @@ export const inSourceOrder = (roots: readonly MdRootContent[]): boolean => {
 
   return true;
 };
-
-export const stripLeadingIndent = (line: string, maxIndent: number): string => {
-  let stripped = 0;
-
-  while (
-    stripped < maxIndent &&
-    stripped < line.length &&
-    line[stripped] === ' '
-  ) {
-    stripped += 1;
-  }
-
-  return line.slice(stripped);
-};
-
-export const couldBeClosingFenceLine = (
-  line: string,
-  char: '`' | '~',
-  minLength: number,
-  isPartialEof: boolean
-): boolean => {
-  if (!line) return false;
-  let i = 0;
-
-  while (i < 3 && i < line.length && line[i] === ' ') i += 1;
-  if (i >= line.length) {
-    // A partial EOF line of 1..3 spaces could still be followed by fence chars.
-    return isPartialEof && i > 0;
-  }
-  if (line[i] !== char) return false;
-  let run = 0;
-
-  while (i < line.length && line[i] === char) {
-    run += 1;
-    i += 1;
-  }
-  if (isPartialEof && i === line.length) {
-    // A partial line of 1..minLength fence chars at EOF could still become a closer.
-    return true;
-  }
-
-  return run >= minLength && BLANK_RE.test(line.slice(i));
-};
-
-export const parseInlineWhitespace = (source: string): Descendant[] =>
-  source ? [{ text: source }] : [];
 
 export const validateStreamPreviewBlocks = (
   runtime: MarkdownRuntime,
@@ -554,3 +377,64 @@ export const rebaseStreamLimitDiagnostics = (
 
         return diagnostic;
       });
+
+const hasNonEmptyText = (node: Descendant): boolean => {
+  if (isTextNode(node)) return node.text.length > 0;
+
+  return node.children.some(hasNonEmptyText);
+};
+
+const stripHeldSuffixFromNode = (
+  node: Descendant,
+  suffix: string,
+  runtime: MarkdownRuntime
+): Descendant => {
+  if (isTextNode(node)) {
+    if (node.code === true || !node.text.endsWith(suffix)) {
+      return node;
+    }
+
+    return { ...node, text: node.text.slice(0, -suffix.length) };
+  }
+  if (
+    node.type === 'codeBlock' ||
+    runtime.state.schema.isVoid(node) ||
+    node.children.length === 0
+  ) {
+    return node;
+  }
+  // Walk backward past trailing empty children (such as padded GFM table cells)
+  // so held markers in an earlier active cell are stripped too.
+  let targetIndex = node.children.length - 1;
+
+  while (targetIndex > 0 && !hasNonEmptyText(node.children[targetIndex])) {
+    targetIndex -= 1;
+  }
+  const targetChild = node.children[targetIndex];
+  const updatedChild = stripHeldSuffixFromNode(targetChild, suffix, runtime);
+
+  if (updatedChild === targetChild) return node;
+  const nextChildren = node.children.slice();
+
+  nextChildren[targetIndex] = updatedChild;
+
+  return { ...node, children: nextChildren };
+};
+
+export const stripHeldSuffix = (
+  nodes: readonly Descendant[],
+  suffix: string,
+  runtime: MarkdownRuntime
+): readonly Descendant[] => {
+  if (!suffix || nodes.length === 0) return nodes;
+  const lastIndex = nodes.length - 1;
+  const lastNode = nodes[lastIndex];
+  const updated = stripHeldSuffixFromNode(lastNode, suffix, runtime);
+
+  if (updated === lastNode) return nodes;
+  const next = nodes.slice();
+
+  next[lastIndex] = updated;
+
+  return next;
+};

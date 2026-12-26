@@ -1,7 +1,7 @@
-import type { Descendant } from '../internal/coreCompat';
+import type { Descendant } from '../../../core';
+import type { DeserializeMdContext } from '../internal/conversionTypes';
 import { isSingleBrHtml } from '../internal/markdownBreaks';
 import type { Root } from '../mdast';
-import type { DeserializeMdContext } from '../types';
 import { buildSlateNode } from './convertNodesDeserialize';
 
 export const mdastToSlate = (

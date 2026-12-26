@@ -1,10 +1,3 @@
-import type { RootContent as MdRootContent } from '../mdast';
-import type { CompiledMarkdownMappings } from './markdownMappings';
-import {
-  getMarkdownParser,
-  type MarkdownRuntime,
-  samePlugins,
-} from './markdownRuntime';
 import type { MarkdownTagRegistry } from './markdownTags';
 
 export type MarkdownTailGrammar = Readonly<{
@@ -28,76 +21,35 @@ export type HealedMarkdownTail = Readonly<{
   rawHtmlTail: boolean;
 }>;
 
-const TAIL_GRAMMAR_PROBE =
-  'a**「b」**\n\n**b**\n\na~~「b」~~\n\n~~b~~\n\n$a$\n\n| a |\n| - |\n| b |';
-
-const tailGrammars = new WeakMap<
-  CompiledMarkdownMappings,
-  Readonly<{
-    grammar: MarkdownTailGrammar;
-    remarkPlugins: readonly unknown[];
-  }>
->();
-
-const hasNodeType = (
-  node: MdRootContent | undefined,
-  type: string
-): boolean => {
-  if (!node) return false;
-  if (node.type === type) return true;
-  if ('children' in node) {
-    return node.children.some((child) => hasNodeType(child, type));
-  }
-
-  return false;
-};
-
-export const probeMarkdownTailGrammar = (
-  runtime: MarkdownRuntime
-): MarkdownTailGrammar => {
-  const { remarkPlugins } = runtime.options;
-  const cached = tailGrammars.get(runtime.formats);
-
-  if (cached && samePlugins(cached, remarkPlugins)) return cached.grammar;
-
-  let grammar: MarkdownTailGrammar = {
-    attention: null,
-    math: false,
-    strikethrough: null,
-    table: false,
-  };
-
-  try {
-    const { children } = getMarkdownParser(runtime).parse(TAIL_GRAMMAR_PROBE);
-    const [cjkStrong, strong, cjkDelete, deleted, mathNode, tableNode] =
-      children;
-
-    grammar = {
-      attention: hasNodeType(strong, 'strong')
-        ? hasNodeType(cjkStrong, 'strong')
-          ? 'cjkFriendly'
-          : 'commonmark'
-        : null,
-      math: hasNodeType(mathNode, 'inlineMath'),
-      strikethrough: hasNodeType(deleted, 'delete')
-        ? hasNodeType(cjkDelete, 'delete')
-          ? 'cjkFriendly'
-          : 'gfm'
-        : null,
-      table: tableNode?.type === 'table',
-    };
-  } catch {
-    // Keep conservative default grammar if a custom parser rejects the probe.
-  }
-
-  tailGrammars.set(runtime.formats, { grammar, remarkPlugins });
-
-  return grammar;
-};
-
 const MAX_INCOMPLETE_TAG_LENGTH = 256;
 export const MAX_INLINE_HEAL_WINDOW = 4096;
 export const MAX_HELD_MARKERS = 3;
+
+export const countTrailingBackslashes = (
+  source: string,
+  endExclusive: number,
+  minIndex = 0
+): number => {
+  let count = 0;
+
+  for (let i = endExclusive - 1; i >= minIndex && source[i] === '\\'; i--) {
+    count += 1;
+  }
+
+  return count;
+};
+
+export const scanCodeTicks = (
+  source: string,
+  start: number,
+  limit: number
+): number => {
+  let end = start;
+
+  while (end < limit && source[end] === '`') end += 1;
+
+  return end;
+};
 
 const isInsideInlineCodeAt = (
   source: string,
@@ -129,9 +81,8 @@ const isInsideInlineCodeAt = (
 
     if (openTicks > 0) {
       if (ch === '`') {
-        let end = i;
+        const end = scanCodeTicks(source, i, limit);
 
-        while (end < limit && source[end] === '`') end += 1;
         if (end - i === openTicks) openTicks = 0;
         i = end - 1;
       }
@@ -142,9 +93,8 @@ const isInsideInlineCodeAt = (
       continue;
     }
     if (ch === '`') {
-      let end = i;
+      const end = scanCodeTicks(source, i, limit);
 
-      while (end < limit && source[end] === '`') end += 1;
       openTicks = end - i;
       i = end - 1;
     }
@@ -165,16 +115,11 @@ export const trimIncompleteRegisteredTag = (
     lt === -1 ||
     source.length - lt > MAX_INCOMPLETE_TAG_LENGTH ||
     /[>\n\r]/.test(source.slice(lt)) ||
-    isInsideInlineCodeAt(source, lt, blockStart)
+    isInsideInlineCodeAt(source, lt, blockStart) ||
+    countTrailingBackslashes(source, lt, blockStart) % 2 === 1
   ) {
     return source;
   }
-  let backslashes = 0;
-
-  for (let i = lt - 1; i >= blockStart && source[i] === '\\'; i--) {
-    backslashes += 1;
-  }
-  if (backslashes % 2 === 1) return source;
 
   const match = /^<\/?([A-Za-z][\w-]*)?/.exec(source.slice(lt));
 
@@ -238,6 +183,7 @@ export const isFenceClose = (
     BLANK_RE.test(line.slice(match[0].length))
   );
 };
+
 const TYPE6_HTML_TAG_RE =
   /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$)/i;
 export const THEMATIC_BREAK_LINE_RE =
@@ -490,79 +436,4 @@ export const scanMarkdownTailBlocks = (
     inRawHtmlBeforeTrailingNewlines,
     mathBodyStart: state.mathBodyStart,
   };
-};
-
-const countTableCells = (line: string): number => {
-  const trimmed = line.trim();
-
-  if (!trimmed.includes('|')) return 0;
-  let start = 0;
-  let end = trimmed.length;
-
-  if (trimmed.startsWith('|')) start += 1;
-  if (end > start && trimmed.endsWith('|') && !trimmed.endsWith('\\|')) {
-    end -= 1;
-  }
-  let count = 1;
-
-  for (let i = start; i < end; i++) {
-    if (trimmed[i] === '\\') {
-      i += 1;
-      continue;
-    }
-    if (trimmed[i] === '|') count += 1;
-  }
-
-  return count;
-};
-
-export const healIncompleteTableSeparator = (
-  source: string,
-  activeBlockStart: number
-): string | null => {
-  const block = source.slice(activeBlockStart);
-  const firstNl = block.indexOf('\n');
-
-  if (firstNl === -1) return null;
-  if (block.includes('\n', firstNl + 1)) return null;
-
-  const headerLine = block.slice(0, firstNl);
-  const sepLine = block.slice(firstNl + 1);
-
-  if (!sepLine.includes('---') && !/\|[ \t]*:?-{1,}:?[ \t]*\|/.test(sepLine)) {
-    return null;
-  }
-  if (!isPartialTableSeparator(sepLine)) {
-    return null;
-  }
-  const headerCols = countTableCells(headerLine);
-
-  if (headerCols === 0) return null;
-
-  const trimmedSep = sepLine.trim();
-  const hasLeadingPipe = trimmedSep.startsWith('|');
-  const inner = hasLeadingPipe ? trimmedSep.slice(1) : trimmedSep;
-  const parts = inner.split('|');
-
-  // Only heal once the separator already has all columns (avoid inventing
-  // columns before they arrive, which false-triggers on mismatched tables).
-  const activeCols =
-    parts.length > 1 && parts.at(-1)?.trim() === ''
-      ? parts.length - 1
-      : parts.length;
-
-  if (activeCols !== headerCols) return null;
-
-  const completed = Array.from({ length: headerCols }, (_, index) => {
-    const part = parts[index]?.trim() ?? '';
-
-    if (/^:?-{1,}:?$/.test(part)) return part;
-    if (part === ':') return ':---';
-
-    return '---';
-  });
-
-  const rebuilt = `${source.slice(0, activeBlockStart)}${headerLine}\n| ${completed.join(' | ')} |`;
-
-  return rebuilt === source ? null : rebuilt;
 };

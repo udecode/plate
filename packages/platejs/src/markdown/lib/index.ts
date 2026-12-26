@@ -1,4 +1,10 @@
 export {
+  decodeMdast,
+  encodeMdast,
+  parseMarkdown,
+  serializeMarkdown,
+} from './detached';
+export {
   markdownDecodeMdast,
   markdownDeserialize,
   markdownEncodeMdast,
@@ -9,11 +15,7 @@ export {
   markdownSerialize,
   markdownStream,
 } from './editor-markdown';
-export {
-  createMarkdownBridgeCodec,
-  type MarkdownBridgeCodecParseResult,
-  type MarkdownBridgeCodecSerializeResult,
-} from './internal/markdownBridgeCodec';
+export { createMarkdownBridgeCodec } from './internal/markdownBridgeCodec';
 export { getMarkdownFrontmatter } from './internal/markdownFrontmatter';
 export {
   parseMarkdownWithSpans,
@@ -37,16 +39,10 @@ export {
   type LiveMarkdownViewState,
 } from '../live/BaseLiveMarkdownPlugin';
 export {
-  createMarkdownStream,
-  decodeMdast,
-  deserializeMarkdown,
-  encodeMdast,
   type MarkdownApi,
   MarkdownPlugin,
   type MarkdownPluginOptions,
   type MarkdownPluginState,
-  parseMarkdown,
-  serializeMarkdown,
 } from './MarkdownPlugin';
 export type {
   MarkdownAstDecodeLimits,
@@ -54,7 +50,6 @@ export type {
   MarkdownAstDecodePolicy,
   MarkdownAstEditorEncodeOptions,
   MarkdownAstEncodeOptions,
-  MarkdownAstEncodePolicy,
   MarkdownAstEncodeResult,
   MarkdownBridgeCodecOptions,
   MarkdownDiagnostic,
@@ -88,8 +83,3 @@ export type {
   MdRoot,
   SerializeMarkdownPreservingSpansInput,
 } from './types';
-export type {
-  ContentSlice as MarkdownContentSlice,
-  ParsedBlockSpan as ParsedMarkdownBlockSpan,
-  TextSourceSpan as MarkdownTextSourceSpan,
-} from './internal/coreCompat';

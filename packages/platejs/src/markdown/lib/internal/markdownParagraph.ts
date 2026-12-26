@@ -1,20 +1,19 @@
-import { isElementNode } from '../../../core';
 import {
   type Descendant,
   type ElementNode,
+  isElementNode,
   type PluginFormatRegistry,
-  PLUGINS,
-} from './coreCompat';
+} from '../../../core';
 
 export const UNLANDED_MARKDOWN_PARAGRAPH_TYPE = 'markdown:paragraph';
 
 export const getMarkdownParagraphType = (
   registry: Pick<PluginFormatRegistry, 'type'>
-) => registry.type(PLUGINS.paragraph) ?? UNLANDED_MARKDOWN_PARAGRAPH_TYPE;
+) => registry.type('paragraph') ?? UNLANDED_MARKDOWN_PARAGRAPH_TYPE;
 
 export const landsMarkdownParagraph = (
   registry: Pick<PluginFormatRegistry, 'type'>
-) => registry.type(PLUGINS.paragraph) === undefined;
+) => registry.type('paragraph') === undefined;
 
 export const groupMarkdownInlineRuns = (
   children: readonly Descendant[],

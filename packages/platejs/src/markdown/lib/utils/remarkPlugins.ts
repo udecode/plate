@@ -1,6 +1,5 @@
 import type { Pluggable, Plugin, Settings } from 'unified';
 
-import type { NormalizePluginState } from '../internal/coreCompat';
 import { MarkdownPluginConfigurationError } from '../internal/markdownDiagnostics';
 import type {
   MarkdownSyncPluggable,
@@ -8,9 +7,7 @@ import type {
   MarkdownSyncTransformer,
 } from '../types';
 
-type MaterializableUnsafe = NormalizePluginState<
-  NonNullable<Settings['unsafe']>[number]
->;
+type MaterializableUnsafe = Readonly<NonNullable<Settings['unsafe']>[number]>;
 type MaterializableSettings = Omit<Settings, 'join' | 'unsafe'> &
   Readonly<{
     join?: ReadonlyArray<NonNullable<Settings['join']>[number]> | null;
@@ -293,7 +290,7 @@ const parseEntry = (value: unknown, index: number): ParsedPluginEntry => {
 };
 
 export const materializeRemarkPlugins = (
-  plugins: ReadonlyArray<NormalizePluginState<MarkdownSyncPluggable>>
+  plugins: ReadonlyArray<Readonly<MarkdownSyncPluggable>>
 ): MaterializedRemarkPlugins => {
   const wrappers = new Map<MarkdownSyncPlugin, Plugin>();
   const localByPlugin = new Map<MarkdownSyncPlugin, boolean>();

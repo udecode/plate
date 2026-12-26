@@ -1,29 +1,24 @@
-import { isTextNode } from '../../../core';
-import type { Descendant, ElementNode } from '../internal/coreCompat';
-import type { ListElement, ListType } from '../internal/listHelpers';
+import { type Descendant, type ElementNode, isTextNode } from '../../../core';
+import type { SerializeMdContext } from '../internal/conversionTypes';
 import {
-  isListType,
+  isListElement,
+  isSameMarkdownList,
   listItemDepth,
-  ownsMarkdownListType,
 } from '../internal/listHelpers';
 import { groupMarkdownInlineRuns } from '../internal/markdownDocument';
+import { continueMarkdownList } from '../internal/markdownEncodeScope';
 import {
   encodeMarkdownParagraph,
   getMarkdownParagraphLanding,
 } from '../internal/markdownIntrinsics';
-import type { MarkdownEncoded } from '../internal/markdownMappings';
+import type { MarkdownEncoded } from '../internal/markdownMappingsValidate';
 import {
   getMarkdownParagraphType,
   landsMarkdownParagraph,
 } from '../internal/markdownParagraph';
 import type { List as MdList, RootContent as MdRootContent } from '../mdast';
-import type { SerializeMdContext } from '../types';
 import { convertPhrasingSerialize } from './convertPhrasingSerialize';
-import {
-  continueMarkdownList,
-  isSameMarkdownList,
-  listToMdastTree,
-} from './listToMdastTree';
+import { listToMdastTree } from './listToMdastTree';
 import { reportOmittedProperties } from './reportOmittedProperties';
 
 const NO_CLAIMS: ReadonlySet<string> = new Set();
@@ -83,7 +78,7 @@ export const convertNodesSerialize = (
           typeof next.listRestart === 'number';
 
         if (!isNextIndent || isOtherList || hasExplicitRestart) {
-          const list = listToMdastTree(listBlock, options);
+          const list = listToMdastTree(listBlock, options, encodeMdastNode);
 
           if (restartedFrom) continueMarkdownList(options, list, restartedFrom);
           restartedFrom = hasExplicitRestart && !isOtherList ? list : undefined;
@@ -117,7 +112,7 @@ const isLandedParagraph = (node: ElementNode, options: SerializeMdContext) => {
 };
 
 /** Encode one element without reporting its unclaimed properties. */
-export const encodeMdastNode = (
+const encodeMdastNode = (
   node: ElementNode,
   options: SerializeMdContext
 ): MarkdownEncoded | undefined => {
@@ -209,18 +204,3 @@ const isListContinuation = (
     isListElement(owner, options)
   );
 };
-
-// Only blocks whose `listType` property is owned by BaseListPlugin are list items;
-// custom plugins with an unrelated `listType` property serialize on their own mapping.
-export const isListElement = (
-  node: Descendant | undefined,
-  options: Pick<SerializeMdContext, 'mappings' | 'state'>
-): node is ListElement & { listType: ListType } =>
-  !!node &&
-  !isTextNode(node) &&
-  isListType(node.listType) &&
-  ownsMarkdownListType(
-    options.state.schema,
-    node.type,
-    options.mappings.listTypePropertyId
-  );

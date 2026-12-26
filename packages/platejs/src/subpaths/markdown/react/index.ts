@@ -27,7 +27,6 @@ import {
 } from '../../../markdown';
 import {
   LiveMarkdownPlugin as CoreLiveMarkdownPlugin,
-  flushLiveMarkdownDeferred,
   liveMarkdownGetMode,
   type LiveMarkdownMode,
   type LiveMarkdownOptions,
@@ -35,12 +34,15 @@ import {
   liveMarkdownSetMode,
   type LiveMarkdownSyntaxOptions,
   type LiveMarkdownViewState,
+} from '../../../markdown/live/BaseLiveMarkdownPlugin';
+import {
+  flushLiveMarkdownDeferred,
   observeLiveMarkdownReadLock,
   setLiveMarkdownPointerDragging,
   subscribeLiveMarkdownMode,
   syncLiveMarkdownReadMode,
   syncLiveMarkdownViewStore,
-} from '../../../markdown/live/BaseLiveMarkdownPlugin';
+} from '../../../markdown/live/view-state.internal';
 import {
   type EditableSiblingProps,
   type Editor,

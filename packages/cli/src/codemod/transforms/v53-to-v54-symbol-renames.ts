@@ -351,7 +351,7 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   'platejs/markdown#serializeMd': {
     diagnostic: {
       code: 'v53-markdown-serialize',
-      hint: 'v54 serializeMarkdown(editor, options) returns MarkdownSerializeResult ({ ok, data, diagnostics }); serializeMarkdown(nodes) returns a string.',
+      hint: 'v54 serializeMarkdown(editor, options) or serializeMarkdown(document, { plugins }) returns MarkdownSerializeResult ({ ok, data, diagnostics }).',
       kind: 'warning',
       message:
         'Renamed serializeMd to serializeMarkdown from platejs/markdown; check v54 arguments and return shape.',

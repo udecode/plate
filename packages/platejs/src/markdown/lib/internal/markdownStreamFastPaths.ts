@@ -1,130 +1,92 @@
-import { isElementNode, isTextNode } from '../../../core';
-import type { RootContent as MdRootContent } from '../mdast';
-import type {
-  MarkdownParseLimits,
-  MarkdownStreamSnapshot,
-  MarkdownWarningDiagnostic,
-} from '../types';
-import { type Descendant, type ElementNode, PLUGINS } from './coreCompat';
-import { MarkdownDiagnostics } from './markdownDiagnostics';
+import {
+  type Descendant,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+} from '../../../core';
+import type { MarkdownStreamSnapshot } from '../types';
 import { getMarkdownParagraphType } from './markdownParagraph';
-import { knowsPluginSyntax } from './markdownParse';
+import { hasOnlyKnownLocalRemarkPlugins } from './markdownParser';
+import type { MarkdownRuntime } from './markdownRuntime';
 import {
-  hasOnlyKnownLocalRemarkPlugins,
-  type MarkdownRuntime,
-} from './markdownRuntime';
-import {
-  type CommittedSegment,
-  couldBeClosingFenceLine,
-  deepFreezeNode,
-  type IncrementalFenceState,
-  type IncrementalTableState,
-  isDefaultDecoder,
-  type MutableMetrics,
-  NON_TABLE_LINE_START_RE,
   PROSE_START_GUARD_RE,
   PROSE_TRIGGER_RE,
-  stripHeldSuffix,
-  stripLeadingIndent,
-  TABLE_SEPARATOR_LINE_RE,
 } from './markdownStreamBoundaries';
 import {
-  BLANK_RE,
-  healTableRowTail,
-  type MarkdownTailGrammar,
-  matchFenceOpen,
-} from './markdownTailHeal';
+  canUseLocalFastPath,
+  deepFreezeNode,
+  isDefaultDecoder,
+  knowsPluginSyntax,
+  publishPreviewOk,
+  type StreamState,
+} from './markdownStreamState';
+import { BLANK_RE, matchFenceOpen } from './markdownTailHeal';
 
-type StreamFastPathParseFragment = (
-  runtime: MarkdownRuntime,
-  text: string,
-  parseOpts: Readonly<{
-    inline?: boolean;
-    limits?: Partial<MarkdownParseLimits>;
-    lossPolicy: 'allow' | 'reject';
-    positionShift?: Readonly<{
-      lines: number;
-      minLine?: number;
-      offset: number;
-    }>;
-    previousRootSibling?: MdRootContent | null;
-    suppressEndTagRepair?: boolean;
-  }>,
-  diagnostics: MarkdownDiagnostics
-) => {
-  hasDefinition: boolean;
-  nodes: readonly Descendant[] | null;
-  roots: readonly MdRootContent[];
-  syntaxNodes: number;
+const stripLeadingIndent = (line: string, maxIndent: number): string => {
+  let stripped = 0;
+
+  while (
+    stripped < maxIndent &&
+    stripped < line.length &&
+    line[stripped] === ' '
+  ) {
+    stripped += 1;
+  }
+
+  return line.slice(stripped);
 };
 
-export type MarkdownStreamFastPathHost = Readonly<{
-  canUseLocalFastPath: (
-    runtime: MarkdownRuntime,
-    options?: Readonly<{ allowCr?: boolean; allowDefinition?: boolean }>
-  ) => boolean;
-  getCommittedBlocks: () => readonly Descendant[];
-  getCommittedEnd: () => number;
-  getCommittedLines: () => number;
-  getCommittedSegments: () => readonly CommittedSegment[];
-  getCommittedSyntaxNodes: () => number;
-  getFenceState: () => IncrementalFenceState | null;
-  getLastPreviewSnapshot: () => MarkdownStreamSnapshot | null;
-  getNormalizedSource: () => string;
-  getRawSource: () => string;
-  getTableBailedAt: () => number;
-  getTableState: () => IncrementalTableState | null;
-  getTailHealedLast: () => boolean;
-  incompleteLinks: 'placeholder' | 'text';
-  metrics: MutableMetrics;
-  parseFragment: StreamFastPathParseFragment;
-  policyLimits: MarkdownParseLimits;
-  publishPreviewOk: (
-    nextNodes: readonly Descendant[],
-    warnings: readonly MarkdownWarningDiagnostic[]
-  ) => MarkdownStreamSnapshot;
-  setFenceState: (next: IncrementalFenceState | null) => void;
-  setTableBailedAt: (next: number) => void;
-  setTableState: (next: IncrementalTableState | null) => void;
-  validatePreviewBlocks: (
-    runtime: MarkdownRuntime,
-    blocks: readonly Descendant[],
-    diagnostics: MarkdownDiagnostics
-  ) => Readonly<{ nodes: readonly Descendant[]; repaired: boolean }> | null;
-}>;
+const couldBeClosingFenceLine = (
+  line: string,
+  char: '`' | '~',
+  minLength: number,
+  isPartialEof: boolean
+): boolean => {
+  if (!line) return false;
+  let i = 0;
 
-const filterTableRowWarnings = (
-  diags: readonly MarkdownWarningDiagnostic[]
-): MarkdownWarningDiagnostic[] =>
-  diags.filter((diagnostic) => {
-    const source = 'source' in diagnostic ? diagnostic.source : undefined;
+  while (i < 3 && i < line.length && line[i] === ' ') i += 1;
+  if (i >= line.length) {
+    // A partial EOF line of 1..3 spaces could still be followed by fence chars.
+    return isPartialEof && i > 0;
+  }
+  if (line[i] !== char) return false;
+  let run = 0;
 
-    return !(source?.start && source.start.line < 3);
-  });
+  while (i < line.length && line[i] === char) {
+    run += 1;
+    i += 1;
+  }
+  if (isPartialEof && i === line.length) {
+    // A partial line of 1..minLength fence chars at EOF could still become a closer.
+    return true;
+  }
+
+  return run >= minLength && BLANK_RE.test(line.slice(i));
+};
 
 export const tryParagraphFastPath = (
-  host: MarkdownStreamFastPathHost,
+  state: StreamState,
   runtime: MarkdownRuntime,
   normChunk: string
 ): MarkdownStreamSnapshot | null => {
-  const lastPreviewSnapshot = host.getLastPreviewSnapshot();
+  const { lastPreviewSnapshot } = state;
 
   if (
     !lastPreviewSnapshot?.ok ||
     !normChunk ||
-    host.getTailHealedLast() ||
-    host.getTableState() ||
-    host.getFenceState() ||
-    !host.canUseLocalFastPath(runtime) ||
+    state.tailHealedLast ||
+    state.tableState ||
+    state.fenceState ||
+    !canUseLocalFastPath(state, runtime) ||
     !isDefaultDecoder(runtime, 'paragraph', 'markdown') ||
     PROSE_TRIGGER_RE.test(normChunk)
   ) {
     return null;
   }
   const prevNodes = lastPreviewSnapshot.nodes;
-  const committedBlocks = host.getCommittedBlocks();
 
-  if (prevNodes.length !== committedBlocks.length + 1) return null;
+  if (prevNodes.length !== state.committedBlocks.length + 1) return null;
   const tailBlock = prevNodes.at(-1);
   const paragraphType = getMarkdownParagraphType(runtime.registry);
 
@@ -139,7 +101,7 @@ export const tryParagraphFastPath = (
   const leaf = tailBlock.children[0];
 
   if (!isTextNode(leaf) || Object.keys(leaf).length !== 1) return null;
-  const tailSource = host.getNormalizedSource().slice(host.getCommittedEnd());
+  const tailSource = state.normalizedSource.slice(state.committedEnd);
 
   if (
     PROSE_TRIGGER_RE.test(tailSource) ||
@@ -158,7 +120,7 @@ export const tryParagraphFastPath = (
     return null;
   }
 
-  host.metrics.appendTextFastPaths += 1;
+  state.metrics.appendTextFastPaths += 1;
 
   if (nextDisplay === leaf.text) {
     return lastPreviewSnapshot;
@@ -168,35 +130,37 @@ export const tryParagraphFastPath = (
     ...tailBlock,
     children: [{ text: nextDisplay }],
   });
-  const nextNodes = [...committedBlocks, updatedParagraph];
 
-  return host.publishPreviewOk(nextNodes, lastPreviewSnapshot.diagnostics);
+  return publishPreviewOk(
+    state,
+    [...state.committedBlocks, updatedParagraph],
+    lastPreviewSnapshot.diagnostics
+  );
 };
 
 export const tryOpenFenceFastPath = (
-  host: MarkdownStreamFastPathHost,
+  state: StreamState,
   runtime: MarkdownRuntime,
   normChunk: string
 ): MarkdownStreamSnapshot | null => {
-  const fenceState = host.getFenceState();
-  const lastPreviewSnapshot = host.getLastPreviewSnapshot();
+  const { fenceState, lastPreviewSnapshot } = state;
 
   if (
     !fenceState ||
     !lastPreviewSnapshot?.ok ||
     !normChunk ||
     normChunk.includes('\0') ||
-    !host.canUseLocalFastPath(runtime) ||
-    !isDefaultDecoder(runtime, 'code', PLUGINS.codeBlock)
+    !canUseLocalFastPath(state, runtime) ||
+    !isDefaultDecoder(runtime, 'code', 'codeBlock')
   ) {
     return null;
   }
 
-  const normalizedSource = host.getNormalizedSource();
+  const { normalizedSource } = state;
   const tailSlice = normalizedSource.slice(fenceState.processedEnd);
 
   if (fenceState.indent > 0 && tailSlice.includes('\t')) {
-    host.setFenceState(null);
+    state.fenceState = null;
 
     return null;
   }
@@ -222,7 +186,7 @@ export const tryOpenFenceFastPath = (
         isLast
       )
     ) {
-      host.setFenceState(null);
+      state.fenceState = null;
 
       return null;
     }
@@ -279,313 +243,33 @@ export const tryOpenFenceFastPath = (
   });
 
   fenceState.codeBlock = updatedBlock;
-  const nextNodes = [...host.getCommittedBlocks(), updatedBlock];
+  state.metrics.appendCodeFastPaths += 1;
 
-  host.metrics.appendCodeFastPaths += 1;
-
-  return host.publishPreviewOk(nextNodes, lastPreviewSnapshot.diagnostics);
-};
-
-export const tryIncrementalTable = (
-  host: MarkdownStreamFastPathHost,
-  runtime: MarkdownRuntime,
-  grammar: MarkdownTailGrammar
-): MarkdownStreamSnapshot | null => {
-  const lastPreviewSnapshot = host.getLastPreviewSnapshot();
-  const committedEnd = host.getCommittedEnd();
-
-  if (
-    !grammar.table ||
-    (lastPreviewSnapshot !== null && !lastPreviewSnapshot.ok) ||
-    host.getTableBailedAt() === committedEnd ||
-    !host.canUseLocalFastPath(runtime, { allowCr: true }) ||
-    !isDefaultDecoder(runtime, 'table', PLUGINS.table)
-  ) {
-    host.setTableState(null);
-
-    return null;
-  }
-
-  const bailTable = () => {
-    host.setTableState(null);
-    host.setTableBailedAt(committedEnd);
-
-    return null;
-  };
-
-  const hasCr = host.getRawSource().includes('\r');
-  const tableType = runtime.registry.type(PLUGINS.table);
-  const normalizedSource = host.getNormalizedSource();
-  const tail = normalizedSource.slice(committedEnd);
-  const committedSyntaxNodes = host.getCommittedSyntaxNodes();
-  const committedLines = host.getCommittedLines();
-  let tableState = host.getTableState();
-
-  if (!tableState) {
-    const nl1 = tail.indexOf('\n');
-
-    if (nl1 === -1) return null;
-    const nl2 = tail.indexOf('\n', nl1 + 1);
-
-    if (nl2 === -1) return null;
-    const headerLine = tail.slice(0, nl1);
-    const sepLine = tail.slice(nl1 + 1, nl2);
-
-    if (!headerLine.includes('|') || !TABLE_SEPARATOR_LINE_RE.test(sepLine)) {
-      return null;
-    }
-    const headerLines = `${headerLine}\n${sepLine}`;
-    const headerDiag = new MarkdownDiagnostics();
-    const remainingNodes = Math.max(
-      1,
-      host.policyLimits.maxNodes - committedSyntaxNodes
-    );
-    const parsedHeader = host.parseFragment(
-      runtime,
-      headerLines,
-      {
-        limits: { ...host.policyLimits, maxNodes: remainingNodes },
-        lossPolicy: 'allow',
-        positionShift: { lines: committedLines, offset: committedEnd },
-      },
-      headerDiag
-    );
-
-    if (
-      !parsedHeader.nodes ||
-      headerDiag.failure() ||
-      parsedHeader.nodes.length !== 1 ||
-      parsedHeader.hasDefinition ||
-      (hasCr && headerDiag.all().length > 0)
-    ) {
-      return bailTable();
-    }
-    const tableNode = parsedHeader.nodes[0];
-
-    if (
-      !isElementNode(tableNode) ||
-      tableNode.type !== tableType ||
-      tableNode.children.length !== 1 ||
-      !isElementNode(tableNode.children[0])
-    ) {
-      return bailTable();
-    }
-
-    const headerRow = deepFreezeNode(tableNode.children[0]);
-
-    tableState = {
-      colCount: headerRow.children.length,
-      committedRows: [headerRow],
-      committedRowSyntaxNodes: 0,
-      diagnostics: [...headerDiag.warnings()],
-      headerLines,
-      headerSyntaxNodes: parsedHeader.syntaxNodes,
-      nextRowLine: committedLines + 2,
-      nextRowOffset: committedEnd + nl2 + 1,
-      tableBase: tableNode,
-      tableStart: committedEnd,
-      tableType,
-    };
-    host.setTableState(tableState);
-  }
-
-  const parseTableRow = (
-    state: IncrementalTableState,
-    rowSource: string,
-    rowOffset: number,
-    suppressEndTagRepair = false
-  ): Readonly<{
-    diagnostics: MarkdownWarningDiagnostic[];
-    row: ElementNode;
-    syntaxDelta: number;
-  }> | null => {
-    const rowDiag = new MarkdownDiagnostics();
-    const parsedRow = host.parseFragment(
-      runtime,
-      `${state.headerLines}\n${rowSource}`,
-      {
-        lossPolicy: 'allow',
-        positionShift: {
-          lines: state.nextRowLine - 2,
-          minLine: 3,
-          offset: rowOffset - (state.headerLines.length + 1),
-        },
-        ...(suppressEndTagRepair ? { suppressEndTagRepair: true } : {}),
-      },
-      rowDiag
-    );
-
-    if (
-      !parsedRow.nodes ||
-      rowDiag.failure() ||
-      parsedRow.nodes.length !== 1 ||
-      parsedRow.hasDefinition
-    ) {
-      return null;
-    }
-    const rowDiagnostics = filterTableRowWarnings(rowDiag.warnings());
-
-    if (hasCr && rowDiagnostics.length > 0) {
-      return null;
-    }
-    const syntaxDelta = Math.max(
-      0,
-      parsedRow.syntaxNodes - state.headerSyntaxNodes
-    );
-
-    if (
-      committedSyntaxNodes +
-        state.headerSyntaxNodes +
-        state.committedRowSyntaxNodes +
-        syntaxDelta >
-      host.policyLimits.maxNodes
-    ) {
-      return null;
-    }
-    const tableNode = parsedRow.nodes[0];
-
-    if (
-      !isElementNode(tableNode) ||
-      tableNode.type !== state.tableType ||
-      tableNode.children.length !== 2 ||
-      !isElementNode(tableNode.children[0]) ||
-      !isElementNode(tableNode.children[1])
-    ) {
-      return null;
-    }
-    // Widening row pads earlier rows in BaseTablePlugin -> fall back to full splice.
-    if (
-      tableNode.children[0].children.length > state.colCount ||
-      tableNode.children[1].children.length > state.colCount
-    ) {
-      return null;
-    }
-
-    return {
-      diagnostics: rowDiagnostics,
-      row: tableNode.children[1],
-      syntaxDelta,
-    };
-  };
-
-  const newlyValidatedRows: ElementNode[] = [];
-
-  while (tableState.nextRowOffset < normalizedSource.length) {
-    const rowOffset = tableState.nextRowOffset;
-    const nl = normalizedSource.indexOf('\n', rowOffset);
-
-    if (nl === -1) break;
-    const line = normalizedSource.slice(rowOffset, nl);
-
-    if (BLANK_RE.test(line) || NON_TABLE_LINE_START_RE.test(line)) {
-      return bailTable();
-    }
-    const parsed = parseTableRow(tableState, line, rowOffset);
-
-    if (!parsed) return bailTable();
-    const bodyRow = deepFreezeNode(parsed.row);
-
-    tableState.committedRows.push(bodyRow);
-    newlyValidatedRows.push(bodyRow);
-    tableState.committedRowSyntaxNodes += parsed.syntaxDelta;
-    if (parsed.diagnostics.length > 0) {
-      tableState.diagnostics.push(...parsed.diagnostics);
-    }
-    tableState.nextRowOffset = nl + 1;
-    tableState.nextRowLine += 1;
-    host.metrics.tableRowFastPaths += 1;
-  }
-
-  let nextInProgress: ElementNode | null = null;
-  let partialDiags: MarkdownWarningDiagnostic[] = [];
-  const partialOffset = tableState.nextRowOffset;
-  const partialLine = normalizedSource.slice(partialOffset);
-
-  if (partialLine.length > 0 && !/^ {1,3}$/.test(partialLine)) {
-    if (
-      BLANK_RE.test(partialLine) ||
-      NON_TABLE_LINE_START_RE.test(partialLine)
-    ) {
-      return bailTable();
-    }
-    const healedPartial = healTableRowTail(partialLine, {
-      grammar,
-      incompleteLinks: host.incompleteLinks,
-      mode: 'inline',
-      tags: runtime.formats.tags,
-    });
-    const parsed = parseTableRow(
-      tableState,
-      healedPartial.healed,
-      partialOffset,
-      true
-    );
-
-    if (!parsed) return bailTable();
-    partialDiags = parsed.diagnostics;
-    nextInProgress = deepFreezeNode(
-      stripHeldSuffix(
-        [parsed.row],
-        healedPartial.heldSuffix,
-        runtime
-      )[0] as ElementNode
-    );
-    newlyValidatedRows.push(nextInProgress);
-    host.metrics.tableRowFastPaths += 1;
-  }
-
-  const validationTarget: ElementNode = {
-    ...tableState.tableBase,
-    children:
-      newlyValidatedRows.length > 0
-        ? [tableState.committedRows[0], ...newlyValidatedRows]
-        : [tableState.committedRows[0]],
-  };
-  const tableCheckDiag = new MarkdownDiagnostics();
-  const validatedTable = host.validatePreviewBlocks(
-    runtime,
-    [validationTarget],
-    tableCheckDiag
+  return publishPreviewOk(
+    state,
+    [...state.committedBlocks, updatedBlock],
+    lastPreviewSnapshot.diagnostics
   );
-
-  if (!validatedTable || validatedTable.repaired) {
-    return bailTable();
-  }
-
-  const rows = nextInProgress
-    ? [...tableState.committedRows, nextInProgress]
-    : [...tableState.committedRows];
-  const tableElement: ElementNode = deepFreezeNode({
-    ...tableState.tableBase,
-    children: rows,
-  });
-  const nextNodes = [...host.getCommittedBlocks(), tableElement];
-
-  return host.publishPreviewOk(nextNodes, [
-    ...host.getCommittedSegments().flatMap((s) => s.diagnostics),
-    ...tableState.diagnostics,
-    ...partialDiags,
-  ]);
 };
 
 export const maybeTrackOpenFence = (
-  host: MarkdownStreamFastPathHost,
+  state: StreamState,
   runtime: MarkdownRuntime,
   tail: string,
   tailBlocks: readonly Descendant[]
 ) => {
-  host.setFenceState(null);
+  state.fenceState = null;
   if (
     tailBlocks.length !== 1 ||
     !knowsPluginSyntax(runtime) ||
     !hasOnlyKnownLocalRemarkPlugins(runtime) ||
-    !isDefaultDecoder(runtime, 'code', PLUGINS.codeBlock)
+    !isDefaultDecoder(runtime, 'code', 'codeBlock')
   ) {
     return;
   }
   const block = tailBlocks[0];
 
-  if (!isElementNode(block) || block.type !== PLUGINS.codeBlock) {
+  if (!isElementNode(block) || block.type !== 'codeBlock') {
     return;
   }
   const firstNl = tail.indexOf('\n');
@@ -616,12 +300,12 @@ export const maybeTrackOpenFence = (
     }
   }
 
-  host.setFenceState({
+  state.fenceState = {
     char: fenceChar,
     codeBlock: deepFreezeNode(block),
     indent,
     length: fenceLen,
     pendingNewline: body.endsWith('\n'),
-    processedEnd: host.getNormalizedSource().length,
-  });
+    processedEnd: state.normalizedSource.length,
+  };
 };

@@ -1,70 +1,46 @@
-import { isTextNode } from '../../../core';
-import type { Descendant, ElementNode, TextNode } from '../internal/coreCompat';
+import {
+  type Descendant,
+  type ElementNode,
+  isTextNode,
+  type TextNode,
+} from '../../../core';
+import type { SerializeMdContext } from '../internal/conversionTypes';
 import { encodeLiteralText } from '../internal/markdownBreaks';
+import {
+  getCachedLeafMark,
+  type MdContainer,
+  type ResolvedLeafMark,
+  setCachedLeafMark,
+} from '../internal/markdownEncodeScope';
 import type { RootContent as MdRootContent } from '../mdast';
-import type { MdMark, SerializeMdContext } from '../types';
+import {
+  isMdMarkContainer,
+  mergePhrasing,
+  type OwnContainers,
+  sameContainer,
+  withEdgesOutside,
+} from './mdastPhrasingPost';
 
-type MdContainer = Exclude<MdMark, { type: 'inlineCode' | 'text' }>;
 type Mark = Readonly<{ container: MdContainer; key: string }>;
 type Item = Readonly<{
   content: readonly MdRootContent[];
   marks: readonly Mark[];
 }>;
 
-type ResolvedLeafMark =
-  | Readonly<{ container: MdContainer; kind: 'container' }>
-  | Readonly<{ kind: 'inlineCode' }>
-  | Readonly<{ kind: 'omitted'; owner: string }>
-  | Readonly<{ kind: 'refused'; message: string; owner: string }>
-  | Readonly<{ kind: 'unsafe'; message: string; nodeType: string }>;
-
-const resolvedLeafMarksByOperation = new WeakMap<
-  object,
-  WeakMap<TextNode, Map<string, ResolvedLeafMark>>
->();
-
-const lookupCachedLeafMark = (
-  leaf: TextNode,
-  key: string,
-  options: SerializeMdContext
-): ResolvedLeafMark | undefined => {
-  let cursor = options.encodeScope;
-
-  while (cursor) {
-    const hit = resolvedLeafMarksByOperation.get(cursor)?.get(leaf)?.get(key);
-
-    if (hit) return hit;
-    cursor = cursor.parent;
-  }
-
-  return resolvedLeafMarksByOperation
-    .get(options.operation)
-    ?.get(leaf)
-    ?.get(key);
-};
+const SPANNING_KINDS: ReadonlySet<string> = new Set([
+  'delete',
+  'emphasis',
+  'strong',
+]);
 
 const resolveLeafMark = (
   leaf: TextNode,
   key: string,
   options: SerializeMdContext
 ): ResolvedLeafMark => {
-  const cached = lookupCachedLeafMark(leaf, key, options);
+  const cached = getCachedLeafMark(options, leaf, key);
 
   if (cached) return cached;
-
-  const scope = options.encodeScope ?? options.operation;
-  let byLeaf = resolvedLeafMarksByOperation.get(scope);
-
-  if (!byLeaf) {
-    byLeaf = new WeakMap();
-    resolvedLeafMarksByOperation.set(scope, byLeaf);
-  }
-  let byKey = byLeaf.get(leaf);
-
-  if (!byKey) {
-    byKey = new Map();
-    byLeaf.set(leaf, byKey);
-  }
 
   const value = leaf[key];
   const writers = options.mappings.markWriters.get(key) ?? [];
@@ -117,18 +93,10 @@ const resolveLeafMark = (
     owner: lastDeclinedOwner ?? key,
   };
 
-  byKey.set(key, finalResult);
+  setCachedLeafMark(options, leaf, key, finalResult);
 
   return finalResult;
 };
-
-const SPANNING_KINDS: ReadonlySet<string> = new Set([
-  'delete',
-  'emphasis',
-  'strong',
-]);
-const LEADING_SPACES = /^ +/;
-const TRAILING_SPACES = / +$/;
 
 const hasNonEmptyText = (nodes: readonly Descendant[]): boolean =>
   nodes.some((child) =>
@@ -137,23 +105,22 @@ const hasNonEmptyText = (nodes: readonly Descendant[]): boolean =>
 
 const hasInlineCodeMark = (
   leaf: TextNode,
-  options: SerializeMdContext
-): boolean => {
-  const plainMarkSet = new Set(options.plainMarks);
-
-  return Object.keys(leaf).some(
+  options: SerializeMdContext,
+  plainMarkSet: ReadonlySet<string>
+): boolean =>
+  Object.keys(leaf).some(
     (key) =>
       key !== 'text' &&
       Boolean(leaf[key]) &&
       !plainMarkSet.has(key) &&
       !options.enclosedMarks?.get(leaf)?.has(key) &&
-      resolveLeafMark(leaf, key, options)?.kind === 'inlineCode'
+      resolveLeafMark(leaf, key, options).kind === 'inlineCode'
   );
-};
 
 const collectSplitCrLeaves = (
   nodes: readonly Descendant[],
-  options: SerializeMdContext
+  options: SerializeMdContext,
+  plainMarkSet: ReadonlySet<string>
 ): WeakSet<TextNode> => {
   const split = new WeakSet<TextNode>();
   let previous: TextNode | undefined;
@@ -165,8 +132,8 @@ const collectSplitCrLeaves = (
         if (previous?.text.endsWith('\r') && child.text.startsWith('\n')) {
           const skipCodeBoundary =
             options.textWire === false &&
-            (hasInlineCodeMark(previous, options) ||
-              hasInlineCodeMark(child, options));
+            (hasInlineCodeMark(previous, options, plainMarkSet) ||
+              hasInlineCodeMark(child, options, plainMarkSet));
 
           if (!skipCodeBoundary) {
             split.add(previous);
@@ -191,6 +158,13 @@ const collectSplitCrLeaves = (
   return split;
 };
 
+const textsOf = (node: Descendant): TextNode[] =>
+  isTextNode(node)
+    ? [node]
+    : 'children' in node
+      ? node.children.flatMap(textsOf)
+      : [];
+
 export const convertPhrasingSerialize = (
   nodes: readonly Descendant[],
   options: SerializeMdContext,
@@ -200,13 +174,14 @@ export const convertPhrasingSerialize = (
   ) => readonly MdRootContent[],
   hardBreaks: boolean
 ): MdRootContent[] => {
+  const plainMarkSet = new Set(options.plainMarks);
   const splitCrLeaves =
-    options.splitCrLeaves ?? collectSplitCrLeaves(nodes, options);
+    options.splitCrLeaves ?? collectSplitCrLeaves(nodes, options, plainMarkSet);
   const phrasingOptions = options.splitCrLeaves
     ? options
     : { ...options, splitCrLeaves };
   const { mappings } = phrasingOptions;
-  const plainMarkSet = new Set(options.plainMarks);
+
   const ownResolutionOf = (leaf: TextNode, key: string) =>
     leaf[key] &&
     !plainMarkSet.has(key) &&
@@ -402,154 +377,4 @@ export const convertPhrasingSerialize = (
   });
 
   return mergePhrasing(withEdgesOutside(root, own), own);
-};
-
-type OwnContainers = WeakSet<MdRootContent>;
-
-const isOwn = (
-  own: OwnContainers,
-  node: MdRootContent | undefined
-): node is MdContainer => !!node && own.has(node);
-
-const copyOwn = (
-  own: OwnContainers,
-  node: MdContainer,
-  children: MdRootContent[]
-): MdContainer => {
-  const copy = { ...node, children } as MdContainer;
-
-  own.add(copy);
-
-  return copy;
-};
-
-const textsOf = (node: Descendant): TextNode[] =>
-  isTextNode(node)
-    ? [node]
-    : 'children' in node
-      ? node.children.flatMap(textsOf)
-      : [];
-
-const isMdMarkContainer = (node: MdRootContent): node is MdContainer =>
-  node.type === 'delete' ||
-  node.type === 'emphasis' ||
-  node.type === 'mdxJsxTextElement' ||
-  node.type === 'strong';
-
-const takeEdgeWhitespace = (
-  children: MdRootContent[],
-  end: 'end' | 'start'
-): MdRootContent[] => {
-  const taken: MdRootContent[] = [];
-
-  for (;;) {
-    const index = end === 'start' ? 0 : children.length - 1;
-    const edge = children[index];
-
-    if (edge?.type === 'break') {
-      children.splice(index, 1);
-      taken.push(edge);
-      continue;
-    }
-    if (edge?.type !== 'text') break;
-    const spaces = (end === 'start' ? LEADING_SPACES : TRAILING_SPACES).exec(
-      edge.value
-    )?.[0];
-
-    if (!spaces) break;
-    taken.push({ type: 'text', value: spaces });
-    const rest =
-      end === 'start'
-        ? edge.value.slice(spaces.length)
-        : edge.value.slice(0, -spaces.length);
-
-    if (rest) {
-      children[index] = { ...edge, value: rest };
-      break;
-    }
-    children.splice(index, 1);
-  }
-
-  return end === 'start' ? taken : taken.reverse();
-};
-
-/**
- * A delimiter run cannot open before or close after a space or a line break,
- * so the spaces and line breaks at the ends of a container are written
- * outside it.
- */
-const withEdgesOutside = (
-  nodes: readonly MdRootContent[],
-  own: OwnContainers
-): MdRootContent[] =>
-  nodes.flatMap((node): MdRootContent[] => {
-    if (!isOwn(own, node)) return [node];
-    const children = withEdgesOutside(node.children, own);
-    const before = takeEdgeWhitespace(children, 'start');
-    const after = takeEdgeWhitespace(children, 'end');
-
-    return [
-      ...before,
-      ...(children.some((child) => hasContent(child, own))
-        ? [copyOwn(own, node, children)]
-        : []),
-      ...after,
-    ];
-  });
-
-const hasContent = (node: MdRootContent, own: OwnContainers): boolean =>
-  node.type === 'text' || node.type === 'inlineCode'
-    ? node.value !== ''
-    : !isOwn(own, node) ||
-      (node.children as MdRootContent[]).some((child) =>
-        hasContent(child, own)
-      );
-
-const sameContainer = (left: MdRootContent, right: MdRootContent) =>
-  left.type === right.type &&
-  (left.type !== 'mdxJsxTextElement' ||
-    (left.name === (right as typeof left).name &&
-      JSON.stringify(left.attributes) ===
-        JSON.stringify((right as typeof left).attributes)));
-
-const mergePhrasing = (
-  nodes: readonly MdRootContent[],
-  own: OwnContainers
-): MdRootContent[] => {
-  const merged: MdRootContent[] = [];
-
-  for (const node of nodes) {
-    const last = merged.at(-1);
-
-    if (node.type === 'text' && node.value === '') continue;
-    // Two code spans side by side would read as one span holding backticks.
-    if (
-      (last?.type === 'text' && node.type === 'text') ||
-      (last?.type === 'inlineCode' && node.type === 'inlineCode')
-    ) {
-      merged[merged.length - 1] = { ...last, value: last.value + node.value };
-    } else if (
-      isOwn(own, last) &&
-      isOwn(own, node) &&
-      sameContainer(last, node)
-    ) {
-      merged[merged.length - 1] = copyOwn(
-        own,
-        last,
-        mergePhrasing(
-          [
-            ...(last.children as MdRootContent[]),
-            ...(node.children as MdRootContent[]),
-          ],
-          own
-        )
-      );
-    } else if (isOwn(own, node)) {
-      merged.push(copyOwn(own, node, mergePhrasing(node.children, own)));
-    } else {
-      merged.push(node);
-    }
-  }
-
-  return merged;
 };

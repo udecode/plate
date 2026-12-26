@@ -1,8 +1,19 @@
-import { isTextNode } from '../../../core';
-import { type ElementNode, failInvariant } from '../internal/coreCompat';
-import { getDocumentListOrdinal } from '../internal/listHelpers';
+import { type ElementNode, isTextNode } from '../../../core';
+import type { SerializeMdContext } from '../internal/conversionTypes';
+import {
+  getDocumentListOrdinal,
+  getSerializableListStyle,
+  isListElement,
+  isSameMarkdownList,
+  type SerializableListElement,
+} from '../internal/listHelpers';
+import {
+  getMarkdownListAudit,
+  peekMarkdownListAudit,
+  setMarkdownStructureKeys,
+} from '../internal/markdownEncodeScope';
 import { encodeMarkdownParagraph } from '../internal/markdownIntrinsics';
-import { setMarkdownStructureKeys } from '../internal/markdownMappingsValidate';
+import type { MarkdownEncoded } from '../internal/markdownMappingsValidate';
 import { getMarkdownParagraphType } from '../internal/markdownParagraph';
 import { walkMdast } from '../internal/walkMdast';
 import type {
@@ -11,8 +22,6 @@ import type {
   Root,
   RootContent as MdRootContent,
 } from '../mdast';
-import type { SerializeMdContext } from '../types';
-import { encodeMdastNode, isListElement } from './convertNodesSerialize';
 import { isMdFlowContent, isMdPhrasingContent } from './mdastContent';
 import { reportOmittedProperties } from './reportOmittedProperties';
 
@@ -28,63 +37,15 @@ const LIST_KEYS: ReadonlySet<string> = new Set([
   'listType',
 ]);
 const CONTINUATION_KEYS: ReadonlySet<string> = new Set(['indent']);
-
-type SerializableListElement = ElementNode & {
-  checked?: boolean;
-  indent?: number;
-  listId?: string;
-  listRestart?: number;
-  listStart?: number;
-  listStyle?: string;
-  listType: string;
-};
+const NO_KEYS: ReadonlySet<string> = new Set();
 
 // CommonMark reads at most nine digits in an ordered list marker.
 const MAX_LIST_MARKER = 999_999_999;
 
-type ListAudit = {
-  countsAs: Map<MdList, MdList>;
-  firstItems: Map<MdList, SerializableListElement>;
-  items: Array<
-    Readonly<{ id: string; list: MdList; node: SerializableListElement }>
-  >;
-};
-
-const listAudits = new WeakMap<object, ListAudit>();
-
-const auditScopeOf = (options: SerializeMdContext) =>
-  options.encodeScope ?? options.operation;
-
-const getListAudit = (options: SerializeMdContext) => {
-  const scope = auditScopeOf(options);
-  let audit = listAudits.get(scope);
-
-  if (!audit) {
-    audit = { countsAs: new Map(), firstItems: new Map(), items: [] };
-    listAudits.set(scope, audit);
-  }
-
-  return audit;
-};
-
-export const commitMarkdownListAudit = (fromScope: object, toScope: object) => {
-  const source = listAudits.get(fromScope);
-
-  if (!source) return;
-  let target = listAudits.get(toScope);
-
-  if (!target) {
-    target = { countsAs: new Map(), firstItems: new Map(), items: [] };
-    listAudits.set(toScope, target);
-  }
-  for (const [list, previous] of source.countsAs) {
-    target.countsAs.set(list, previous);
-  }
-  for (const [list, first] of source.firstItems) {
-    target.firstItems.set(list, first);
-  }
-  target.items.push(...source.items);
-};
+type ListNodeEncoder = (
+  node: ElementNode,
+  options: SerializeMdContext
+) => MarkdownEncoded | undefined;
 
 const reportListLoss = (
   options: SerializeMdContext,
@@ -104,19 +65,11 @@ const reportListLoss = (
     severity: 'warning',
   });
 
-export const continueMarkdownList = (
-  options: SerializeMdContext,
-  list: MdList,
-  previous: MdList
-) => {
-  getListAudit(options).countsAs.set(list, previous);
-};
-
 export const finishMarkdownLists = (
   tree: Root,
   options: SerializeMdContext
 ) => {
-  const audit = listAudits.get(auditScopeOf(options));
+  const audit = peekMarkdownListAudit(options);
 
   if (!audit) return;
 
@@ -228,38 +181,6 @@ const getListStart = (
   return start === 1 ? undefined : start;
 };
 
-const isListItemNode = (
-  node: ElementNode,
-  options: SerializeMdContext
-): node is SerializableListElement => isListElement(node, options);
-
-const encodeContinuation = (
-  node: ElementNode,
-  options: SerializeMdContext,
-  indentWritten: boolean
-) => {
-  const paragraphType = getMarkdownParagraphType(options.registry);
-  const written = indentWritten ? ['indent'] : [];
-
-  if (node.type === paragraphType) {
-    reportOmittedProperties(node, new Set(written), options, 'list');
-
-    return [encodeMarkdownParagraph(node, options)];
-  }
-  setMarkdownStructureKeys(options, node, CONTINUATION_KEYS);
-  const encoded = encodeMdastNode(node, options);
-
-  if (!encoded) return [];
-  reportOmittedProperties(
-    node,
-    new Set([...encoded.claimed, ...written]),
-    options,
-    encoded.owner
-  );
-
-  return encoded.nodes.flatMap(toListItemContent);
-};
-
 const toListItemContent = (node: MdRootContent): MdListItem['children'] =>
   isMdFlowContent(node)
     ? [node]
@@ -267,21 +188,37 @@ const toListItemContent = (node: MdRootContent): MdListItem['children'] =>
       ? [{ children: [node], type: 'paragraph' }]
       : [];
 
-const getSerializableListStyle = (
-  node: Pick<SerializableListElement, 'listStyle' | 'listType'>
-) =>
-  (node.listType === 'numbered' && node.listStyle === 'decimal') ||
-  (node.listType === 'bulleted' && node.listStyle === 'disc')
-    ? undefined
-    : node.listStyle;
+const encodeListNode = (
+  node: ElementNode,
+  options: SerializeMdContext,
+  encodeNode: ListNodeEncoder,
+  paragraphType: string,
+  structureKeys: ReadonlySet<string>,
+  represented: (isParagraph: boolean) => ReadonlySet<string>
+): MdListItem['children'] => {
+  if (node.type === paragraphType) {
+    reportOmittedProperties(node, represented(true), options, 'list');
 
-export const isSameMarkdownList = (
-  a: Pick<SerializableListElement, 'listId' | 'listStyle' | 'listType'>,
-  b: Pick<SerializableListElement, 'listId' | 'listStyle' | 'listType'>
-) =>
-  a.listId === b.listId &&
-  (a.listType === 'numbered') === (b.listType === 'numbered') &&
-  getSerializableListStyle(a) === getSerializableListStyle(b);
+    return [encodeMarkdownParagraph(node, options)];
+  }
+  setMarkdownStructureKeys(options, node, structureKeys);
+  const encoded = encodeNode(node, options);
+
+  if (!encoded) return [];
+  const content = encoded.nodes.flatMap(toListItemContent);
+
+  reportOmittedProperties(
+    node,
+    new Set([
+      ...encoded.claimed,
+      ...represented(content[0]?.type === 'paragraph'),
+    ]),
+    options,
+    encoded.owner
+  );
+
+  return content;
+};
 
 /**
  * The list properties Markdown carries for an item at `depth` that is (or is
@@ -317,32 +254,39 @@ const representedListProperties = (
 
 export const listToMdastTree = (
   nodes: readonly ElementNode[],
-  options: SerializeMdContext
+  options: SerializeMdContext,
+  encodeNode: ListNodeEncoder
 ): MdList => {
   const [firstNode] = nodes;
 
-  if (!firstNode || !isListItemNode(firstNode, options)) {
+  if (!firstNode || !isListElement(firstNode, options)) {
     throw new Error('Cannot create a list from empty nodes');
   }
 
   const paragraphType = getMarkdownParagraphType(options.registry);
-  const audit = getListAudit(options);
+  const audit = getMarkdownListAudit(options);
 
-  const root: MdList = {
-    children: [],
-    ordered: firstNode.listType === 'numbered',
-    spread: options.spread ?? false,
-    start: getListStart(firstNode, options),
-    type: 'list',
+  const createMdList = (first: SerializableListElement): MdList => {
+    const list: MdList = {
+      children: [],
+      ordered: first.listType === 'numbered',
+      spread: options.spread ?? false,
+      start: getListStart(first, options),
+      type: 'list',
+    };
+    audit.firstItems.set(list, first);
+    return list;
   };
+  const root = createMdList(firstNode);
 
-  const indentStack: Array<{
+  type StackFrame = {
     depth: number;
     indent: number;
+    item: SerializableListElement;
     list: MdList;
     parent: MdListItem | null;
-    item: SerializableListElement;
-  }> = [
+  };
+  const indentStack: StackFrame[] = [
     {
       depth: 0,
       indent: firstNode.indent ?? 1,
@@ -351,8 +295,17 @@ export const listToMdastTree = (
       parent: null,
     },
   ];
-
-  audit.firstItems.set(root, firstNode);
+  const unwindTo = (targetIndent: number): StackFrame => {
+    while (indentStack.length > 1) {
+      const top = indentStack.at(-1);
+      if (!top) throw new Error('Expected value to be defined');
+      if (top.indent <= targetIndent) break;
+      indentStack.pop();
+    }
+    const frame = indentStack.at(-1);
+    if (!frame) throw new Error('Stack should never be empty');
+    return frame;
+  };
 
   const openNestedList = (
     parent: MdListItem,
@@ -362,21 +315,14 @@ export const listToMdastTree = (
   ) => {
     if (
       !next ||
-      !isListItemNode(next, options) ||
+      !isListElement(next, options) ||
       (next.indent ?? 1) <= parentIndent
     ) {
       return;
     }
-    const nestedList: MdList = {
-      children: [],
-      ordered: next.listType === 'numbered',
-      spread: options.spread ?? false,
-      start: getListStart(next, options),
-      type: 'list',
-    };
+    const nestedList = createMdList(next);
 
     parent.children.push(nestedList);
-    audit.firstItems.set(nestedList, next);
     audit.countsAs.set(nestedList, frame.list);
     indentStack.push({
       depth: frame.depth + 1,
@@ -391,29 +337,23 @@ export const listToMdastTree = (
     const node = nodes[i];
     const nextNode = nodes[i + 1];
 
-    if (!isListItemNode(node, options)) {
+    if (!isListElement(node, options)) {
       const ownerIndent = Number(node.indent) - 1;
-
-      while (
-        indentStack.length > 1 &&
-        (indentStack.at(-1) ?? failInvariant('Expected value to be defined'))
-          .indent > ownerIndent
-      ) {
-        indentStack.pop();
-      }
-      const frame =
-        indentStack.at(-1) ?? failInvariant('Expected value to be defined');
-      const owner =
-        frame.list.children.at(-1) ??
-        failInvariant('Expected an open list item');
+      const frame = unwindTo(ownerIndent);
+      const owner = frame.list.children.at(-1);
+      if (!owner) throw new Error('Expected an open list item');
 
       // Markdown parsing gives a block inside an item at list depth d (0 for
       // the outer list) indent d + 2, so only that indent is written.
+      const indentWritten = Number(node.indent) === frame.depth + 2;
       owner.children.push(
-        ...encodeContinuation(
+        ...encodeListNode(
           node,
           options,
-          Number(node.indent) === frame.depth + 2
+          encodeNode,
+          paragraphType,
+          CONTINUATION_KEYS,
+          () => (indentWritten ? CONTINUATION_KEYS : NO_KEYS)
         )
       );
       owner.spread = true;
@@ -422,19 +362,7 @@ export const listToMdastTree = (
     }
 
     const currentIndent = node.indent ?? 1;
-
-    while (
-      indentStack.length > 1 &&
-      (indentStack.at(-1) ?? failInvariant('Expected value to be defined'))
-        .indent > currentIndent
-    ) {
-      indentStack.pop();
-    }
-
-    let stackTop = indentStack.at(-1);
-    if (!stackTop) {
-      throw new Error('Stack should never be empty');
-    }
+    let stackTop = unwindTo(currentIndent);
 
     const hasExplicitRestart =
       node.listType === 'numbered' &&
@@ -447,64 +375,33 @@ export const listToMdastTree = (
       !!stackTop.parent;
 
     if (hasSameIndentBoundary) {
-      const siblingList: MdList = {
-        children: [],
-        ordered: node.listType === 'numbered',
-        spread: options.spread ?? false,
-        start: getListStart(node, options),
-        type: 'list',
-      };
+      const siblingList = createMdList(node);
 
-      (
-        stackTop.parent ?? failInvariant('Expected value to be defined')
-      ).children.push(siblingList);
-      audit.firstItems.set(siblingList, node);
+      if (!stackTop.parent) throw new Error('Expected value to be defined');
+      stackTop.parent.children.push(siblingList);
       if (!isOtherList) audit.countsAs.set(siblingList, stackTop.list);
 
-      indentStack[indentStack.length - 1] = {
+      stackTop = {
         depth: stackTop.depth,
         indent: currentIndent,
         item: node,
         list: siblingList,
         parent: stackTop.parent,
       };
-
-      stackTop =
-        indentStack.at(-1) ?? failInvariant('Expected value to be defined');
+      indentStack[indentStack.length - 1] = stackTop;
     }
 
-    let content: MdListItem['children'];
-
-    if (node.type === paragraphType) {
-      reportOmittedProperties(
-        node,
-        representedListProperties(node, stackTop.list, stackTop.depth, true),
-        options,
-        'list'
-      );
-      content = [encodeMarkdownParagraph(node, options)];
-    } else {
-      setMarkdownStructureKeys(options, node, LIST_KEYS);
-      const encoded = encodeMdastNode(node, options);
-
-      content = encoded ? encoded.nodes.flatMap(toListItemContent) : [];
-      if (encoded) {
-        reportOmittedProperties(
-          node,
-          new Set([
-            ...encoded.claimed,
-            ...representedListProperties(
-              node,
-              stackTop.list,
-              stackTop.depth,
-              content[0]?.type === 'paragraph'
-            ),
-          ]),
-          options,
-          encoded.owner
-        );
-      }
-    }
+    const targetList = stackTop.list;
+    const targetDepth = stackTop.depth;
+    const content = encodeListNode(
+      node,
+      options,
+      encodeNode,
+      paragraphType,
+      LIST_KEYS,
+      (isParagraph) =>
+        representedListProperties(node, targetList, targetDepth, isParagraph)
+    );
 
     const listItem: MdListItem = {
       checked: null,
@@ -521,9 +418,9 @@ export const listToMdastTree = (
       listItem.checked = node.checked;
     }
 
-    stackTop.list.children.push(listItem);
+    targetList.children.push(listItem);
     if (typeof node.listId === 'string') {
-      audit.items.push({ id: node.listId, list: stackTop.list, node });
+      audit.items.push({ id: node.listId, list: targetList, node });
     }
 
     openNestedList(listItem, stackTop, currentIndent, nextNode);

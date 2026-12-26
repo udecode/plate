@@ -1,31 +1,21 @@
-import { isElementNode } from '../../../core';
-import { isResourceBearingCss, isSafeStyleValue } from '../../../interchange';
+import { type Descendant, isElementNode, type RootKey } from '../../../core';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type { RootContent as MdRootContent, UnistNode } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
-import { commitMarkdownListAudit } from '../serializer/listToMdastTree';
 import {
   isMdFlowContent,
   isMdPhrasingContent,
 } from '../serializer/mdastContent';
+import type { MarkdownDiagnostic, MarkdownMarks as MdMarks } from '../types';
 import type {
   DeserializeMdContext,
-  MarkdownDiagnostic,
   MarkdownEncodeScope,
-  MarkdownMarks as MdMarks,
   SerializeMdContext,
-} from '../types';
-import {
-  type Descendant,
-  failInvariant,
-  readNamedRootChildren,
-  type RootKey,
-} from './coreCompat';
+} from './conversionTypes';
 import {
   decodeMarkdownNodeProperties,
   encodeMarkdownNodeAttributes,
   encodeMarkdownTagAttributes,
-  readMarkdownStyleDeclarations,
   readMarkdownTagAttributes,
 } from './markdownAttributes';
 import {
@@ -33,101 +23,26 @@ import {
   readPlainMarkdownInlineContent,
   toMarkdownCaptionContent,
 } from './markdownDocument';
+import {
+  commitMarkdownListAudit,
+  getMarkdownStructureKeys,
+} from './markdownEncodeScope';
 import { decodeMarkdownLine, encodeMarkdownLine } from './markdownLine';
 import {
   type CompiledMarkdownNodeMapping,
-  type ErasedMarkdownNodeMapping,
-  getMarkdownStructureKeys,
   isScriptAttribute,
-  MARK_CONTAINERS,
-  type MarkdownDecoder,
   type MarkdownEncodeResult,
   type MarkdownEncoder,
-  type MarkdownMarkAcceptance,
-  type MarkdownMarkEncoder,
-  type MarkdownMarkWriter,
-  type NodeShape,
   refusalMessage,
   refuse,
   reportInvalidAttribute,
-  reportScriptAttribute,
-  sameValue,
-  type TagContent,
 } from './markdownMappingsValidate';
 import type {
   MarkdownDecodeContext,
   MarkdownEncodeContext,
   MarkdownMappingDiagnosticInput,
-  MarkdownMarkWrapper,
   MarkdownOmittedPropertyInput,
 } from './markdownNodeMapping';
-import { getMarkdownParagraphType } from './markdownParagraph';
-import type { MarkdownTagElement } from './markdownTags';
-import { createNodeFormatModelView as createPluginFormatModelView } from './vnextRuntimeAdapter';
-
-/**
- * The schema shape of an element target, resolved once per editor: content
- * kind from the element's content model, and the owner's own non-metadata
- * properties with their attribute names.
- */
-export const createNodeResolver = (
-  type: string,
-  ownedPropertyKeys: ReadonlySet<string>,
-  aliases: ReadonlyMap<string, string>
-) => {
-  let resolved: NodeShape | undefined;
-
-  return (state: SerializeMdContext['state']): NodeShape => {
-    if (resolved) return resolved;
-    const element =
-      state.schema.element(type) ??
-      failInvariant(`Markdown mapping target "${type}" has no schema element.`);
-    const { inline } = element.behavior;
-    const content: TagContent = element.behavior.void
-      ? 'void'
-      : inline
-        ? 'phrasing'
-        : element.content?.allowsText
-          ? 'text'
-          : 'flow';
-
-    resolved = Object.freeze({
-      content,
-      inline,
-      owned: Object.freeze(
-        [...ownedPropertyKeys].flatMap((key) => {
-          const property = state.schema.property({
-            key,
-            placement: 'element',
-            type,
-          });
-
-          if (!property || property.role === 'metadata') return [];
-          const descriptor = property.value as Readonly<{
-            default?: unknown;
-            omitDefault?: boolean;
-            required?: boolean;
-          }>;
-
-          return [
-            Object.freeze({
-              attribute: aliases.get(key) ?? key,
-              key,
-              ...(Object.hasOwn(descriptor, 'default') &&
-              descriptor.omitDefault !== true
-                ? { materialized: Object.freeze({ value: descriptor.default }) }
-                : {}),
-              required: descriptor.required === true,
-            }),
-          ];
-        })
-      ),
-      type,
-    });
-
-    return resolved;
-  };
-};
 
 const mappingDiagnostic = (
   compiled: CompiledMarkdownNodeMapping,
@@ -233,7 +148,7 @@ export const createDecodeContext = (
     }),
 });
 
-const createEncodeContext = (
+export const createEncodeContext = (
   compiled: CompiledMarkdownNodeMapping,
   node: Descendant,
   options: SerializeMdContext,
@@ -265,16 +180,24 @@ const createEncodeContext = (
       }
       options.readRoots.add(root);
 
-      return readNamedRootChildren(options.document.roots, root) ?? [];
+      const { roots } = options.document;
+      return roots && Object.hasOwn(roots, root) ? (roots[root] ?? []) : [];
     },
-    ...createPluginFormatModelView(
-      options.document,
-      node,
-      options.modelLocation(node)?.path ??
-        failInvariant('Markdown encode node is missing its model path.'),
-      options.modelLocation(node)?.root ?? 'main'
-    ),
+    document: options.document,
     encode: (children) => convertNodesSerialize(children, options),
+    encodeAttributes: (properties) =>
+      Object.entries(properties).flatMap(([key, value]) => {
+        const attributes = encodeMarkdownTagAttributes(
+          options.state,
+          'type' in node && typeof node.type === 'string' ? node.type : null,
+          { [key]: value },
+          compiled.aliases
+        );
+
+        for (const attribute of attributes) written.set(attribute, key);
+
+        return attributes;
+      }),
     encodeFlow: (children) => {
       const encoded = convertNodesSerialize(children, options);
 
@@ -292,6 +215,22 @@ const createEncodeContext = (
         report,
         options.textWire !== false
       ),
+    encodeNodeAttributes: () => {
+      const shape = compiled.resolveNode?.(options.state);
+
+      if (!shape) return [];
+      const { attributes, represented } = encodeMarkdownNodeAttributes(
+        options.state,
+        shape.type,
+        shape.owned,
+        node,
+        getMarkdownStructureKeys(options, node)
+      );
+
+      for (const key of represented) claimed.add(key);
+
+      return attributes;
+    },
     encodePhrasing: (children) => {
       const fallbackNode =
         isElementNode(node) &&
@@ -315,36 +254,14 @@ const createEncodeContext = (
 
       return encoded;
     },
-    encodeAttributes: (properties) =>
-      Object.entries(properties).flatMap(([key, value]) => {
-        const attributes = encodeMarkdownTagAttributes(
-          options.state,
-          'type' in node && typeof node.type === 'string' ? node.type : null,
-          { [key]: value },
-          compiled.aliases
-        );
-
-        for (const attribute of attributes) written.set(attribute, key);
-
-        return attributes;
-      }),
-    encodeNodeAttributes: () => {
-      const shape = compiled.resolveNode?.(options.state);
-
-      if (!shape) return [];
-      const { attributes, represented } = encodeMarkdownNodeAttributes(
-        options.state,
-        shape.type,
-        shape.owned,
-        node,
-        getMarkdownStructureKeys(options, node)
-      );
-
-      for (const key of represented) claimed.add(key);
-
-      return attributes;
-    },
     node,
+    path: (() => {
+      const p = options.modelLocation(node)?.path;
+      if (!p) {
+        throw new Error('Markdown encode node is missing its model path.');
+      }
+      return p;
+    })(),
     preserve: (...keys: readonly string[]) => {
       for (const key of keys) {
         const canClaimForeignTargetProperty =
@@ -370,6 +287,7 @@ const createEncodeContext = (
     readPlainInline: readPlainMarkdownInlineContent,
     refuse,
     report,
+    root: options.modelLocation(node)?.root ?? 'main',
   };
 };
 
@@ -378,7 +296,7 @@ type EncodeAttemptResult<T> =
   | Readonly<{ kind: 'refused'; message: string }>
   | Readonly<{ kind: 'value'; value: T }>;
 
-const runEncodeAttempt = <T>(
+export const runEncodeAttempt = <T>(
   options: SerializeMdContext,
   run: (attemptOptions: SerializeMdContext) => T | undefined
 ): EncodeAttemptResult<T> => {
@@ -412,6 +330,31 @@ const runEncodeAttempt = <T>(
   for (const diagnostic of attemptDiagnostics) options.report(diagnostic);
 
   return { kind: 'value', value: result };
+};
+
+const claimWrittenAttributes = (
+  node: unknown,
+  written: ReadonlyMap<object, string>,
+  claimed: Set<string>
+) => {
+  if (!node || typeof node !== 'object') return;
+  const { attributes, children } = node as {
+    attributes?: unknown;
+    children?: unknown;
+  };
+
+  if (Array.isArray(attributes)) {
+    for (const attribute of attributes) {
+      const key = written.get(attribute);
+
+      if (key !== undefined) claimed.add(key);
+    }
+  }
+  if (Array.isArray(children)) {
+    for (const child of children) {
+      claimWrittenAttributes(child, written, claimed);
+    }
+  }
 };
 
 /**
@@ -466,393 +409,3 @@ export const createEncoder =
 
     return { claimed, nodes, owner: compiled.owner };
   };
-
-const claimWrittenAttributes = (
-  node: unknown,
-  written: ReadonlyMap<object, string>,
-  claimed: Set<string>
-) => {
-  if (!node || typeof node !== 'object') return;
-  const { attributes, children } = node as {
-    attributes?: unknown;
-    children?: unknown;
-  };
-
-  if (Array.isArray(attributes)) {
-    for (const attribute of attributes) {
-      const key = written.get(attribute);
-
-      if (key !== undefined) claimed.add(key);
-    }
-  }
-  if (Array.isArray(children)) {
-    for (const child of children) {
-      claimWrittenAttributes(child, written, claimed);
-    }
-  }
-};
-
-const nodeShape = (
-  compiled: CompiledMarkdownNodeMapping,
-  state: SerializeMdContext['state']
-) =>
-  compiled.resolveNode?.(state) ??
-  failInvariant('Expected an element mapping.');
-
-/** What a removed callback-less tag leaves behind: its content, if any. */
-const decodeDerivedTagContent = (
-  tag: MarkdownTagElement,
-  content: TagContent,
-  marks: MdMarks,
-  options: DeserializeMdContext
-): Descendant[] => {
-  if (content === 'void' || tag.children.length === 0) return [];
-  const children = convertChildrenDeserialize(tag.children, marks, options);
-
-  if (content !== 'text') return children;
-  const text = toMarkdownCaptionContent(options, children);
-
-  return text && readPlainMarkdownInlineContent(text) !== ''
-    ? [
-        {
-          children: [...text],
-          type: getMarkdownParagraphType(options.registry),
-        },
-      ]
-    : [];
-};
-
-/** Build a callback-less tag's element from its attributes and content. */
-export const decodeDerivedTag =
-  (compiled: CompiledMarkdownNodeMapping): MarkdownDecoder['decode'] =>
-  (node, marks, options) => {
-    const tag = node as MarkdownTagElement;
-    const { content, owned, type } = nodeShape(compiled, options.state);
-    const invalid: string[] = [];
-    const properties = decodeMarkdownNodeProperties(
-      options.state,
-      type,
-      owned,
-      readMarkdownTagAttributes(tag),
-      (attribute) => invalid.push(attribute)
-    );
-    const missing = owned.find(
-      ({ key, required }) => required && !Object.hasOwn(properties, key)
-    );
-
-    if (missing && invalid.includes(missing.attribute)) {
-      // An unusable required value, such as an unsafe `src`, removes the
-      // element but not what it contains.
-      if (isScriptAttribute(tag, missing.attribute)) {
-        reportScriptAttribute(
-          tag,
-          missing.attribute,
-          `<${tag.name}> has a script "${missing.attribute}" value; the element was removed and its content kept.`,
-          options
-        );
-      } else {
-        options.report({
-          action: 'unwrapped',
-          code: 'markdown-unsupported-node',
-          impact: 'lossy',
-          message: `<${tag.name}> has an invalid "${missing.attribute}" value; the element was removed and its content kept.`,
-          nodeType: tag.name ?? type,
-          owner: compiled.owner,
-          phase: 'parse',
-          severity: options.lossPolicy === 'allow' ? 'warning' : 'error',
-          source: options.sourceLocation(tag),
-        });
-      }
-
-      return decodeDerivedTagContent(tag, content, marks, options);
-    }
-    if (missing) {
-      if (tag.name === 'audio' || tag.name === 'video') return undefined;
-
-      return refuse(
-        `<${tag.name}> requires the "${missing.attribute}" attribute.`
-      );
-    }
-    if (invalid.length > 0) {
-      const keyByAttribute = new Map(
-        owned.map((entry) => [entry.attribute, entry.key] as const)
-      );
-
-      for (const attribute of invalid) {
-        reportInvalidAttribute(
-          compiled,
-          tag,
-          attribute,
-          keyByAttribute.get(attribute) ?? attribute,
-          options
-        );
-      }
-    }
-    for (const { key, materialized } of owned) {
-      if (materialized && !Object.hasOwn(properties, key)) {
-        properties[key] = materialized.value;
-      }
-    }
-    if (content === 'void') {
-      return tag.children.length > 0
-        ? refuse(`<${tag.name}> cannot have content.`)
-        : { ...properties, children: [{ text: '' }], type };
-    }
-    const children = convertChildrenDeserialize(tag.children, marks, options);
-
-    if (content !== 'text') return { ...properties, children, type };
-    const text = toMarkdownCaptionContent(options, children);
-
-    return text
-      ? { ...properties, children: [...text], type }
-      : refuse(`<${tag.name}> content must be one Markdown paragraph.`);
-  };
-
-/** Write a callback-less tag: node attributes, content by the content model. */
-export const encodeDerivedTag =
-  (compiled: CompiledMarkdownNodeMapping) =>
-  (
-    context: MarkdownEncodeContext,
-    options: SerializeMdContext
-  ): MdRootContent => {
-    const name = compiled.mapping.tag ?? failInvariant('Expected a tag.');
-    const { content, inline } = nodeShape(compiled, options.state);
-    const { node } = context;
-    const children = isElementNode(node) ? node.children : [];
-    const attributes = context.encodeNodeAttributes();
-
-    if (inline) {
-      return {
-        attributes,
-        children: content === 'void' ? [] : context.encodePhrasing(children),
-        name,
-        type: 'mdxJsxTextElement',
-      };
-    }
-
-    return {
-      attributes,
-      children:
-        content === 'void'
-          ? []
-          : content === 'flow'
-            ? context.encodeFlow(children)
-            : context.readPlainInline(children) === ''
-              ? []
-              : [
-                  {
-                    children: context.encodePhrasing(children),
-                    type: 'paragraph',
-                  },
-                ],
-      name,
-      type: 'mdxJsxFlowElement',
-    };
-  };
-
-/** Run a mark's custom `wrap`; callers report refusal or final decline once per leaf. */
-const createMarkWrapper =
-  (
-    compiled: CompiledMarkdownNodeMapping,
-    wrap: NonNullable<ErasedMarkdownNodeMapping['wrap']>
-  ): MarkdownMarkEncoder =>
-  (node, options) => {
-    const key =
-      compiled.targetKey ?? failInvariant('Expected a mark target key.');
-    const attempt = runEncodeAttempt(options, (attemptOptions) =>
-      wrap({
-        ...createEncodeContext(compiled, node, attemptOptions, new Set()),
-        value: (node as Readonly<Record<string, unknown>>)[key],
-      })
-    );
-
-    if (attempt.kind === 'refused') {
-      return {
-        kind: 'refused',
-        message: attempt.message,
-        owner: compiled.owner,
-      };
-    }
-    if (attempt.kind === 'declined') return 'declined';
-
-    const resolvedWrapper = attempt.value as MarkdownMarkWrapper;
-
-    if (resolvedWrapper.type === 'mdxJsxTextElement') {
-      const tagName = resolvedWrapper.name ?? 'span';
-
-      for (const attr of resolvedWrapper.attributes ?? []) {
-        if (
-          !attr ||
-          typeof attr !== 'object' ||
-          !('name' in attr) ||
-          typeof attr.name !== 'string' ||
-          attr.name.toLowerCase() !== 'style'
-        ) {
-          continue;
-        }
-
-        if (typeof attr.value !== 'string') {
-          return {
-            kind: 'unsafe',
-            message: `Markdown style attribute on <${tagName}> is not safe and was removed.`,
-            nodeType: tagName,
-          };
-        }
-
-        const declarations = readMarkdownStyleDeclarations({
-          attributes: [
-            { name: 'style', type: 'mdxJsxAttribute', value: attr.value },
-          ],
-          name: tagName,
-          type: 'mdxJsxTextElement',
-        } as MarkdownTagElement);
-        const unsafeDecl = declarations.find(
-          (decl) => !isSafeStyleValue(decl.value)
-        );
-
-        if (unsafeDecl || isResourceBearingCss(attr.value)) {
-          return {
-            kind: 'unsafe',
-            message: unsafeDecl
-              ? `Markdown style "${unsafeDecl.property}" on <${tagName}> is not safe and was removed.`
-              : `Markdown style attribute on <${tagName}> is not safe and was removed.`,
-            nodeType: tagName,
-          };
-        }
-      }
-    }
-
-    const normalized =
-      resolvedWrapper.type === 'mdxJsxTextElement'
-        ? {
-            ...resolvedWrapper,
-            attributes: resolvedWrapper.attributes ?? [],
-            children: [],
-          }
-        : { ...resolvedWrapper, children: [] };
-
-    return { kind: 'node', node: normalized as MdRootContent };
-  };
-
-const createTagWrapper =
-  (name: string, key: string, style?: string): MarkdownMarkEncoder =>
-  (node) => {
-    if (style) {
-      const value = String((node as Readonly<Record<string, unknown>>)[key]);
-
-      if (!isSafeStyleValue(value)) {
-        return {
-          kind: 'unsafe',
-          message: `Markdown style "${style}" on <${name}> is not safe and was removed.`,
-          nodeType: name,
-        };
-      }
-
-      return {
-        kind: 'node',
-        node: {
-          attributes: [
-            {
-              name: 'style',
-              type: 'mdxJsxAttribute',
-              value: `${style}: ${value};`,
-            },
-          ],
-          children: [],
-          name,
-          type: 'mdxJsxTextElement',
-        },
-      };
-    }
-
-    return {
-      kind: 'node',
-      node: {
-        attributes: [],
-        children: [],
-        name,
-        type: 'mdxJsxTextElement',
-      },
-    };
-  };
-
-const isPresent = (value: unknown) =>
-  value !== undefined && value !== null && value !== false;
-
-export const markAcceptanceOverlaps = (
-  left: MarkdownMarkAcceptance,
-  right: MarkdownMarkAcceptance
-): boolean => {
-  if (left.kind === 'all' || right.kind === 'all') return true;
-  if (left.kind === 'nonEmptyString' && right.kind === 'nonEmptyString') {
-    return true;
-  }
-  if (left.kind === 'nonEmptyString' && right.kind === 'exact') {
-    return typeof right.value === 'string' && right.value !== '';
-  }
-  if (right.kind === 'nonEmptyString' && left.kind === 'exact') {
-    return typeof left.value === 'string' && left.value !== '';
-  }
-
-  return sameValue(
-    (left as Readonly<{ kind: 'exact'; value: unknown }>).value,
-    (right as Readonly<{ kind: 'exact'; value: unknown }>).value
-  );
-};
-
-export const createMarkWriter = (
-  compiled: CompiledMarkdownNodeMapping
-): MarkdownMarkWriter | undefined => {
-  const { mapping } = compiled;
-  const key =
-    compiled.targetKey ?? failInvariant('Expected a mark target key.');
-  const { owner } = compiled;
-  const priority = mapping.priority ?? 0;
-  const exactValue = mapping.value ?? true;
-  const accepts = (value: unknown) => sameValue(value, exactValue);
-
-  if (mapping.wrap) {
-    return {
-      acceptance:
-        mapping.value === undefined
-          ? { kind: 'all' }
-          : { kind: 'exact', value: mapping.value },
-      accepts:
-        mapping.value === undefined
-          ? isPresent
-          : (value) => sameValue(value, mapping.value),
-      canDecline: true,
-      kind: 'wrap',
-      owner,
-      priority,
-      wrap: createMarkWrapper(compiled, mapping.wrap),
-    };
-  }
-  if (mapping.node !== undefined) {
-    return MARK_CONTAINERS.has(mapping.node)
-      ? {
-          acceptance: { kind: 'exact', value: exactValue },
-          accepts,
-          canDecline: false,
-          kind: mapping.node as MarkdownMarkWriter['kind'],
-          owner,
-          priority,
-        }
-      : undefined;
-  }
-  if (mapping.tag === undefined) return undefined;
-
-  return {
-    acceptance: mapping.style
-      ? { kind: 'nonEmptyString' }
-      : { kind: 'exact', value: exactValue },
-    accepts: mapping.style
-      ? (value) => typeof value === 'string' && value !== ''
-      : accepts,
-    canDecline: false,
-    kind: 'wrap',
-    owner,
-    priority,
-    wrap: createTagWrapper(mapping.tag, key, mapping.style),
-  };
-};

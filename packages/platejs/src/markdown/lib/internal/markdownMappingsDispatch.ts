@@ -1,7 +1,7 @@
-import { isElementNode } from '../../../core';
+import { type Descendant, isElementNode } from '../../../core';
 import type { RootContent as MdRootContent, UnistNode } from '../mdast';
-import type { DeserializeMdContext, MarkdownMarks as MdMarks } from '../types';
-import { type Descendant, failInvariant } from './coreCompat';
+import type { MarkdownMarks as MdMarks } from '../types';
+import type { DeserializeMdContext } from './conversionTypes';
 import { isMdxJsxNode, serializeUnknownMdxNode } from './markdownDocument';
 import {
   type CompiledMarkdownMappings,
@@ -13,7 +13,7 @@ import {
 import { getMarkdownParagraphType } from './markdownParagraph';
 import type { MarkdownTagElement } from './markdownTags';
 
-const refusedTagText = (
+export const unknownTagToFallbackNodes = (
   node: MarkdownTagElement,
   marks: MdMarks,
   options: DeserializeMdContext
@@ -90,8 +90,8 @@ export const runMarkdownDecoders = (
     const claimedKeys = new Set<string>();
 
     for (const decoder of decoders) {
-      const key =
-        decoder.targetKey ?? failInvariant('Expected a mark target key.');
+      const key = decoder.targetKey;
+      if (!key) throw new Error('Expected a mark target key.');
 
       if (claimedKeys.has(key)) continue;
 
@@ -123,7 +123,7 @@ export const runMarkdownDecoders = (
     if (!marked && !strippedUnsafe) return undefined;
     if ('children' in node && Array.isArray(node.children)) {
       if (!convertChildren) {
-        failInvariant('Expected convertChildren callback for mark decoder.');
+        throw new Error('Expected convertChildren callback for mark decoder.');
       }
 
       return convertChildren(
@@ -166,7 +166,9 @@ export const runMarkdownDecoders = (
         source: options.sourceLocation(node),
       });
 
-      return isMdxJsxNode(node) ? refusedTagText(node, marks, options) : [];
+      return isMdxJsxNode(node)
+        ? unknownTagToFallbackNodes(node, marks, options)
+        : [];
     }
     if (decoded !== undefined) {
       return withInlineText(

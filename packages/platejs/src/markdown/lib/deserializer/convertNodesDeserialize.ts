@@ -1,16 +1,14 @@
-import type { Descendant } from '../internal/coreCompat';
-import {
-  isMdxJsxNode,
-  serializeUnknownMdxNode,
-} from '../internal/markdownDocument';
+import type { Descendant } from '../../../core';
+import type { DeserializeMdContext } from '../internal/conversionTypes';
+import { isMdxJsxNode } from '../internal/markdownDocument';
 import {
   getMarkdownDecoders,
   runMarkdownDecoders,
+  unknownTagToFallbackNodes,
 } from '../internal/markdownMappingsDispatch';
-import { getMarkdownParagraphType } from '../internal/markdownParagraph';
 import { getMarkdownTagRepair } from '../internal/markdownTags';
 import type { MdxJsxFlowElement, RootContent, UnistNode } from '../mdast';
-import type { DeserializeMdContext, MarkdownMarks } from '../types';
+import type { MarkdownMarks } from '../types';
 
 export const convertNodesDeserialize = (
   nodes: RootContent[],
@@ -118,16 +116,7 @@ export const buildSlateNode = (
     source: options.sourceLocation(mdastNode),
   });
 
-  const text = { ...marks, text: serializeUnknownMdxNode(mdastNode) };
-
-  return mdastNode.type === 'mdxJsxTextElement'
-    ? [text]
-    : [
-        {
-          children: [text],
-          type: getMarkdownParagraphType(options.registry),
-        },
-      ];
+  return unknownTagToFallbackNodes(mdastNode, marks, options);
 };
 
 const STANDARD_HTML_WRAPPER_TAGS = new Set(['figcaption', 'figure', 'span']);

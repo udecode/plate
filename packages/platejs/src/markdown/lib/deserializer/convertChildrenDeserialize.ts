@@ -1,6 +1,7 @@
-import type { Descendant } from '../internal/coreCompat';
+import type { Descendant } from '../../../core';
+import type { DeserializeMdContext } from '../internal/conversionTypes';
 import type { RootContent } from '../mdast';
-import type { DeserializeMdContext, MarkdownMarks } from '../types';
+import type { MarkdownMarks } from '../types';
 import { convertNodesDeserialize } from './convertNodesDeserialize';
 
 export const convertChildrenDeserialize = (

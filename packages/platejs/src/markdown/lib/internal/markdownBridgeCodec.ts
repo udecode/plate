@@ -1,25 +1,22 @@
 import { assertDetachedPlugins } from '../../../interchange/conversion-laws';
 import type {
+  BlockIdSpanMap,
+  BlockSpanEntry,
+  EditorDocumentValue,
   MarkdownBridgeCodecOptions,
   MarkdownParseOptions,
-  MarkdownSerializeOptions,
-} from '../types';
-import type {
-  WorkspaceDocumentCodec,
   MarkdownPluginReference,
-  EditorDocumentValue,
+  MarkdownSerializeOptions,
   ParsedBlockSpan,
   TextSourceSpan,
-} from './coreCompat';
+} from '../types';
 import {
   parseMarkdownWithSpans,
   serializeFreshMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
 } from './markdownSpans';
-import { isConfiguredPluginDescriptor } from './vnextRuntimeAdapter';
 
-/** Result returned by `createMarkdownBridgeCodec().parseWithSpans`. */
-export type MarkdownBridgeCodecParseResult =
+type BridgeCodecParseResult =
   | Readonly<{
       blockSpans: readonly ParsedBlockSpan[];
       document: EditorDocumentValue;
@@ -27,13 +24,9 @@ export type MarkdownBridgeCodecParseResult =
       ok: true;
       rawLineEnding: '\n' | '\r\n';
     }>
-  | Readonly<{
-      message: string;
-      ok: false;
-    }>;
+  | Readonly<{ message: string; ok: false }>;
 
-/** Result returned by `createMarkdownBridgeCodec()` serialization methods. */
-export type MarkdownBridgeCodecSerializeResult =
+type BridgeCodecSerializeResult =
   | Readonly<{
       blockSpans: readonly ParsedBlockSpan[];
       fellBackToFresh: boolean;
@@ -43,43 +36,20 @@ export type MarkdownBridgeCodecSerializeResult =
       rewrittenSpanCount: number;
       text: string;
     }>
-  | Readonly<{
-      message: string;
-      ok: false;
-    }>;
+  | Readonly<{ message: string; ok: false }>;
 
-const readDefaultReferenceMarkdownFormat = (
-  candidate: Readonly<{
-    defaultOptions?: unknown;
-    initialState?: Readonly<Record<string, unknown>>;
-    spec?: Readonly<{
-      initialState?: unknown;
-      options?: unknown;
-      stateFields?: (options?: unknown) => unknown;
-    }>;
-  }>
-): unknown => {
-  if (candidate.initialState && typeof candidate.initialState === 'object') {
-    return candidate.initialState.markdownFormat;
-  }
-
-  const { spec } = candidate;
-
-  if (!spec || typeof spec !== 'object') return undefined;
-
-  const baseState =
-    typeof spec.stateFields === 'function'
-      ? spec.stateFields(candidate.defaultOptions ?? spec.options)
-      : typeof spec.initialState === 'function'
-        ? (spec.initialState as () => unknown)()
-        : spec.initialState;
-
-  if (baseState && typeof baseState === 'object') {
-    return (baseState as Readonly<Record<string, unknown>>).markdownFormat;
-  }
-
-  return undefined;
-};
+type MarkdownBridgeCodec = Readonly<{
+  parseWithSpans: (source: string) => BridgeCodecParseResult;
+  serializeFresh: (document: EditorDocumentValue) => BridgeCodecSerializeResult;
+  serializePreservingSpans: (
+    input: Readonly<{
+      baseDoc: EditorDocumentValue;
+      baseSpans: BlockIdSpanMap | readonly BlockSpanEntry[];
+      baseText: string;
+      nextDoc: EditorDocumentValue;
+    }>
+  ) => BridgeCodecSerializeResult;
+}>;
 
 const withDefaultBridgeReferenceFormat = (
   plugins: readonly MarkdownPluginReference[],
@@ -91,51 +61,42 @@ const withDefaultBridgeReferenceFormat = (
     if (Array.isArray(plugin)) {
       return withDefaultBridgeReferenceFormat(plugin, defaultFormat);
     }
-
     const candidate = plugin as Readonly<{
       configure?: (config: unknown) => MarkdownPluginReference;
-      defaultOptions?: unknown;
-      initialState?: Readonly<Record<string, unknown>>;
+      definition?: unknown;
       key?: string;
       name?: string;
-      spec?: Readonly<{
-        initialState?: unknown;
-        options?: unknown;
-        stateFields?: (options?: unknown) => unknown;
-      }>;
+      options?: unknown;
     }>;
 
-    // Only flip unconfigured BaseReferencePlugin (still at its default `'ref'` state).
+    // Flip only unconfigured ReferencePlugin handles (configured nodes omit `configure`).
     if (
       candidate &&
       typeof candidate === 'object' &&
-      !isConfiguredPluginDescriptor(candidate) &&
+      !('definition' in candidate && 'options' in candidate) &&
       (candidate.key === 'reference' || candidate.name === 'reference') &&
-      typeof candidate.configure === 'function' &&
-      readDefaultReferenceMarkdownFormat(candidate) === 'ref'
+      typeof candidate.configure === 'function'
     ) {
       return candidate.configure({
         initialState: { markdownFormat: 'wikilink' },
       });
     }
-
     return plugin;
   });
 };
 
 /**
- * Creates a neutral `WorkspaceDocumentCodec` connecting `platejs/markdown`
+ * Creates a neutral bridge codec connecting `platejs/markdown`
  * (including span-preserving serialization and native `[[wikilink]]`/`![[embed]]`)
  * directly to `openWorkspaceFilesystemBridge`.
  */
 export const createMarkdownBridgeCodec = (
   options: MarkdownBridgeCodecOptions
-): WorkspaceDocumentCodec => {
+): MarkdownBridgeCodec => {
   assertDetachedPlugins('createMarkdownBridgeCodec', options);
-  const defaultReferenceFormat = options.defaultReferenceFormat ?? 'wikilink';
   const plugins = withDefaultBridgeReferenceFormat(
     options.plugins,
-    defaultReferenceFormat
+    options.defaultReferenceFormat ?? 'wikilink'
   );
   const parseOpts: MarkdownParseOptions = {
     lossPolicy: 'allow',
@@ -153,23 +114,17 @@ export const createMarkdownBridgeCodec = (
   return Object.freeze({
     parseWithSpans: (source) => {
       const parsed = parseMarkdownWithSpans(source, parseOpts);
-
-      if (!parsed.ok) {
-        return Object.freeze({
-          message: parsed.diagnostics[0].message,
-          ok: false,
-        });
-      }
-
-      return Object.freeze({
-        blockSpans: parsed.blockSpans,
-        document: parsed.document,
-        ...(parsed.frontmatterSpan
-          ? { frontmatterSpan: parsed.frontmatterSpan }
-          : {}),
-        ok: true,
-        rawLineEnding: parsed.rawLineEnding,
-      });
+      return parsed.ok
+        ? Object.freeze({
+            blockSpans: parsed.blockSpans,
+            document: parsed.document,
+            ...(parsed.frontmatterSpan
+              ? { frontmatterSpan: parsed.frontmatterSpan }
+              : {}),
+            ok: true,
+            rawLineEnding: parsed.rawLineEnding,
+          })
+        : Object.freeze({ message: parsed.diagnostics[0].message, ok: false });
     },
     serializeFresh: (document) => {
       const serialized = serializeFreshMarkdownWithSpans(
@@ -177,25 +132,22 @@ export const createMarkdownBridgeCodec = (
         serializeOpts,
         options.parseOptions
       );
-
-      if (!serialized.ok) {
-        return Object.freeze({
-          message: serialized.diagnostics[0].message,
-          ok: false,
-        });
-      }
-
-      return Object.freeze({
-        blockSpans: serialized.blockSpans,
-        fellBackToFresh: serialized.fellBackToFresh,
-        ...(serialized.frontmatterSpan
-          ? { frontmatterSpan: serialized.frontmatterSpan }
-          : {}),
-        ok: true,
-        preservedSpanCount: serialized.preservedSpanCount,
-        rewrittenSpanCount: serialized.rewrittenSpanCount,
-        text: serialized.text,
-      });
+      return serialized.ok
+        ? Object.freeze({
+            blockSpans: serialized.blockSpans,
+            fellBackToFresh: serialized.fellBackToFresh,
+            ...(serialized.frontmatterSpan
+              ? { frontmatterSpan: serialized.frontmatterSpan }
+              : {}),
+            ok: true,
+            preservedSpanCount: serialized.preservedSpanCount,
+            rewrittenSpanCount: serialized.rewrittenSpanCount,
+            text: serialized.text,
+          })
+        : Object.freeze({
+            message: serialized.diagnostics[0].message,
+            ok: false,
+          });
     },
     serializePreservingSpans: ({ baseDoc, baseSpans, baseText, nextDoc }) => {
       const serialized = serializeMarkdownPreservingSpans({
@@ -206,25 +158,22 @@ export const createMarkdownBridgeCodec = (
         options: serializeOpts,
         parseOptions: options.parseOptions,
       });
-
-      if (!serialized.ok) {
-        return Object.freeze({
-          message: serialized.diagnostics[0].message,
-          ok: false,
-        });
-      }
-
-      return Object.freeze({
-        blockSpans: serialized.blockSpans,
-        fellBackToFresh: serialized.fellBackToFresh,
-        ...(serialized.frontmatterSpan
-          ? { frontmatterSpan: serialized.frontmatterSpan }
-          : {}),
-        ok: true,
-        preservedSpanCount: serialized.preservedSpanCount,
-        rewrittenSpanCount: serialized.rewrittenSpanCount,
-        text: serialized.text,
-      });
+      return serialized.ok
+        ? Object.freeze({
+            blockSpans: serialized.blockSpans,
+            fellBackToFresh: serialized.fellBackToFresh,
+            ...(serialized.frontmatterSpan
+              ? { frontmatterSpan: serialized.frontmatterSpan }
+              : {}),
+            ok: true,
+            preservedSpanCount: serialized.preservedSpanCount,
+            rewrittenSpanCount: serialized.rewrittenSpanCount,
+            text: serialized.text,
+          })
+        : Object.freeze({
+            message: serialized.diagnostics[0].message,
+            ok: false,
+          });
     },
   });
 };

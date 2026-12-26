@@ -1,359 +1,27 @@
-import { resolvePositiveIntegerLimits } from '../../../interchange/conversion-laws';
 import type { Root } from '../mdast';
-import type {
-  MarkdownAstDecodeLimits,
-  MarkdownDiagnostic,
-  MarkdownFrontmatter,
-} from '../types';
-import type { EditorDocumentValue } from './coreCompat';
+import type { MarkdownAstDecodeLimits, MarkdownDiagnostic } from '../types';
 import {
-  hasMarkdownFrontmatterShape,
-  isMarkdownFrontmatter,
-  MARKDOWN_FRONTMATTER_KEY,
-  writeMarkdownFrontmatter,
+  assertMdastRootShape,
+  assertPlainObject,
+  cloneMdxAttributes,
+  cloneTableNode,
+  optionalReferenceType,
+  readBoundedDenseArray,
+  readOptionalBoolean,
+  readOptionalString,
+  readOwn,
+  requireString,
+} from './markdownAstGuards';
+
+export {
+  assertMdastRootShape,
+  resolveMdastDecodeLimits,
+} from './markdownAstGuards';
+export {
+  createFrontmatterMdastNode,
+  extractLeadingFrontmatterFromMdast,
+  prependFrontmatterNode,
 } from './markdownFrontmatter';
-
-const MAX_MDAST_DECODE_DEPTH = 512;
-
-const DEFAULT_MDAST_DECODE_LIMITS: MarkdownAstDecodeLimits = Object.freeze({
-  maxCharacters: 5_000_000,
-  maxDepth: 256,
-  maxNodes: 100_000,
-});
-
-export const resolveMdastDecodeLimits = (
-  overrides?: Partial<MarkdownAstDecodeLimits>
-): MarkdownAstDecodeLimits => {
-  const resolved = resolvePositiveIntegerLimits(
-    DEFAULT_MDAST_DECODE_LIMITS,
-    overrides,
-    {
-      invalidLimit: (key) =>
-        `Markdown AST decode limit "${key}" must be a positive safe integer.`,
-      notObject: 'Markdown AST decode limits must be an object.',
-    }
-  );
-
-  if (resolved.maxDepth > MAX_MDAST_DECODE_DEPTH) {
-    throw new TypeError(
-      `Markdown AST decode limit "maxDepth" cannot exceed ${MAX_MDAST_DECODE_DEPTH}.`
-    );
-  }
-
-  return resolved;
-};
-
-type FrontmatterNode = Readonly<{
-  type: 'toml' | 'yaml';
-  value: string;
-}>;
-
-export type FrontmatterAstEncodeResult =
-  | Readonly<{ node: FrontmatterNode }>
-  | Readonly<{ reason: 'format' | 'shape' | 'unreadable' }>
-  | null;
-
-export const createFrontmatterMdastNode = (
-  document: EditorDocumentValue
-): FrontmatterAstEncodeResult => {
-  const stored = document.meta?.[MARKDOWN_FRONTMATTER_KEY];
-
-  if (stored === undefined) return null;
-  if (!hasMarkdownFrontmatterShape(stored)) return { reason: 'shape' };
-  if (!isMarkdownFrontmatter(stored)) return { reason: 'format' };
-  if (writeMarkdownFrontmatter(stored) === null) {
-    return { reason: 'unreadable' };
-  }
-
-  return { node: { type: stored.format, value: stored.value } };
-};
-
-export const extractLeadingFrontmatterFromMdast = (
-  root: Root,
-  lossPolicy: 'allow' | 'reject',
-  report: (diagnostic: MarkdownDiagnostic) => void
-): MarkdownFrontmatter | null => {
-  const first = root.children[0] as
-    | { type?: unknown; value?: unknown }
-    | undefined;
-
-  if (!first || (first.type !== 'yaml' && first.type !== 'toml')) {
-    return null;
-  }
-
-  root.children = root.children.slice(1);
-  const rawValue = typeof first.value === 'string' ? first.value : '';
-  const value = rawValue.replaceAll(/\r\n?/g, '\n');
-  const candidate: MarkdownFrontmatter = { format: first.type, value };
-
-  if (writeMarkdownFrontmatter(candidate) === null) {
-    report({
-      code: 'markdown-frontmatter-omitted',
-      impact: 'lossy',
-      message: `Markdown omits the leading "${first.type}" front matter node: the block would not read back as the same value.`,
-      reason: 'unreadable',
-      severity: lossPolicy === 'allow' ? 'warning' : 'error',
-    });
-
-    return null;
-  }
-
-  return candidate;
-};
-
-const VALID_TABLE_ALIGNS = new Set<string | null>([
-  'center',
-  'left',
-  'right',
-  null,
-]);
-const VALID_REFERENCE_TYPES = new Set(['collapsed', 'full', 'shortcut']);
-
-const assertPlainObject = (
-  value: unknown,
-  label: string
-): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} must be a plain object.`);
-  }
-  const proto: unknown = Object.getPrototypeOf(value);
-
-  if (proto !== null && Object.getPrototypeOf(proto) !== null) {
-    throw new TypeError(`${label} must be a plain object.`);
-  }
-  const obj = value as Record<string, unknown>;
-
-  for (const key of Object.keys(obj)) {
-    const descriptor = Object.getOwnPropertyDescriptor(obj, key);
-
-    if (descriptor && !('value' in descriptor)) {
-      throw new TypeError(
-        `${label} property "${key}" must be an own data property.`
-      );
-    }
-  }
-
-  return obj;
-};
-
-const readOwn = (obj: Record<string, unknown>, key: string): unknown => {
-  const descriptor = Object.getOwnPropertyDescriptor(obj, key);
-
-  if (!descriptor) return undefined;
-  if (!('value' in descriptor)) {
-    throw new TypeError(
-      `Markdown AST property "${key}" must be an own data property.`
-    );
-  }
-
-  return descriptor.value;
-};
-
-const copyDenseArray = (value: unknown, label: string): unknown[] => {
-  if (!Array.isArray(value)) {
-    throw new TypeError(`${label} must be an array.`);
-  }
-  const copied: unknown[] = [];
-
-  for (let index = 0; index < value.length; index++) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, index);
-
-    if (!descriptor || !('value' in descriptor)) {
-      throw new TypeError(
-        descriptor
-          ? `${label} element at index ${index} must be an own data property.`
-          : `${label} must be a dense array.`
-      );
-    }
-    copied.push(descriptor.value);
-  }
-
-  return copied;
-};
-
-const readBoundedDenseArray = (
-  value: unknown,
-  label: string,
-  checkNodes: (delta: number) => boolean
-): unknown[] | null => {
-  if (!Array.isArray(value)) {
-    throw new TypeError(`${label} must be an array.`);
-  }
-  if (!checkNodes(value.length)) return null;
-
-  return copyDenseArray(value, label);
-};
-
-const requireString = (
-  obj: Record<string, unknown>,
-  key: string,
-  nodeType: string
-): string => {
-  const value = readOwn(obj, key);
-
-  if (typeof value !== 'string') {
-    throw new TypeError(
-      `Markdown AST "${nodeType}" node requires string "${key}".`
-    );
-  }
-
-  return value;
-};
-
-const optionalNullableString = (
-  obj: Record<string, unknown>,
-  key: string,
-  nodeType: string
-): string | null | undefined => {
-  const value = readOwn(obj, key);
-
-  if (value === undefined || value === null || typeof value === 'string') {
-    return value;
-  }
-
-  throw new TypeError(
-    `Markdown AST "${nodeType}" node "${key}" must be a string or null.`
-  );
-};
-
-const optionalString = (
-  obj: Record<string, unknown>,
-  key: string,
-  nodeType: string
-): string | undefined => {
-  const value = readOwn(obj, key);
-
-  if (value === undefined || typeof value === 'string') return value;
-
-  throw new TypeError(
-    `Markdown AST "${nodeType}" node "${key}" must be a string.`
-  );
-};
-
-const optionalNullableBoolean = (
-  obj: Record<string, unknown>,
-  key: string,
-  nodeType: string
-): boolean | null | undefined => {
-  const value = readOwn(obj, key);
-
-  if (value === undefined || value === null || typeof value === 'boolean') {
-    return value;
-  }
-
-  throw new TypeError(
-    `Markdown AST "${nodeType}" node "${key}" must be a boolean or null.`
-  );
-};
-
-const optionalBoolean = (
-  obj: Record<string, unknown>,
-  key: string,
-  nodeType: string
-): boolean | undefined => {
-  const value = readOwn(obj, key);
-
-  if (value === undefined || typeof value === 'boolean') return value;
-
-  throw new TypeError(
-    `Markdown AST "${nodeType}" node "${key}" must be a boolean.`
-  );
-};
-
-const optionalReferenceType = (
-  obj: Record<string, unknown>,
-  nodeType: string
-): 'collapsed' | 'full' | 'shortcut' | undefined => {
-  const value = readOwn(obj, 'referenceType');
-
-  if (value === undefined) return undefined;
-  if (typeof value === 'string' && VALID_REFERENCE_TYPES.has(value)) {
-    return value as 'collapsed' | 'full' | 'shortcut';
-  }
-
-  throw new TypeError(
-    `Markdown AST "${nodeType}" node "referenceType" must be "shortcut", "collapsed", or "full".`
-  );
-};
-
-const cloneMdxAttributes = (
-  raw: unknown,
-  nodeType: string,
-  checkNodes: (delta: number) => boolean,
-  addChars: (value: string) => boolean
-): unknown[] | null => {
-  const list = readBoundedDenseArray(
-    raw,
-    `Markdown AST "${nodeType}" node "attributes"`,
-    checkNodes
-  );
-
-  if (!list) return null;
-  const cloned: unknown[] = [];
-
-  for (const entry of list) {
-    const attr = assertPlainObject(
-      entry,
-      `Markdown AST "${nodeType}" attribute`
-    );
-    const attrType = readOwn(attr, 'type');
-
-    if (attrType === 'mdxJsxExpressionAttribute') {
-      const value = requireString(attr, 'value', attrType);
-
-      if (!addChars(value)) return null;
-      cloned.push({ type: 'mdxJsxExpressionAttribute', value });
-      continue;
-    }
-    if (attrType !== 'mdxJsxAttribute') {
-      throw new TypeError(
-        `Markdown AST "${nodeType}" attribute must have type "mdxJsxAttribute" or "mdxJsxExpressionAttribute".`
-      );
-    }
-    const name = requireString(attr, 'name', 'mdxJsxAttribute');
-
-    if (!addChars(name)) return null;
-    const rawValue = readOwn(attr, 'value');
-
-    if (rawValue === undefined || rawValue === null) {
-      cloned.push(
-        rawValue === null
-          ? { name, type: 'mdxJsxAttribute', value: null }
-          : { name, type: 'mdxJsxAttribute' }
-      );
-      continue;
-    }
-    if (typeof rawValue === 'string') {
-      if (!addChars(rawValue)) return null;
-      cloned.push({ name, type: 'mdxJsxAttribute', value: rawValue });
-      continue;
-    }
-    const expr = assertPlainObject(
-      rawValue,
-      `Markdown AST "${nodeType}" attribute value`
-    );
-
-    if (readOwn(expr, 'type') !== 'mdxJsxAttributeValueExpression') {
-      throw new TypeError(
-        `Markdown AST "${nodeType}" attribute "${name}" value must be a string, null, or mdxJsxAttributeValueExpression.`
-      );
-    }
-    const exprValue = requireString(
-      expr,
-      'value',
-      'mdxJsxAttributeValueExpression'
-    );
-
-    if (!addChars(exprValue)) return null;
-    cloned.push({
-      name,
-      type: 'mdxJsxAttribute',
-      value: { type: 'mdxJsxAttributeValueExpression', value: exprValue },
-    });
-  }
-
-  return cloned;
-};
 
 const SIMPLE_CONTAINERS = new Set([
   'blockquote',
@@ -376,6 +44,65 @@ const LITERAL_LEAVES = new Set([
   'yaml',
 ]);
 
+type UniformNodeSpec = Readonly<{
+  hasChildren?: true;
+  hasReferenceType?: true;
+  optionalBooleans?: readonly string[];
+  optionalNullableBooleans?: readonly string[];
+  optionalNullableStrings?: readonly string[];
+  optionalStrings?: readonly string[];
+  requiredStrings?: readonly string[];
+}>;
+
+const UNIFORM_NODE_SPECS: Record<string, UniformNodeSpec> = {
+  code: {
+    optionalNullableStrings: ['lang', 'meta'],
+    requiredStrings: ['value'],
+  },
+  definition: {
+    optionalNullableStrings: ['label', 'title'],
+    requiredStrings: ['identifier', 'url'],
+  },
+  footnoteDefinition: {
+    hasChildren: true,
+    optionalNullableStrings: ['label'],
+    requiredStrings: ['identifier'],
+  },
+  footnoteReference: {
+    optionalNullableStrings: ['label'],
+    requiredStrings: ['identifier'],
+  },
+  image: {
+    optionalNullableStrings: ['alt', 'title'],
+    requiredStrings: ['url'],
+  },
+  imageReference: {
+    hasReferenceType: true,
+    optionalNullableStrings: ['alt', 'label'],
+    requiredStrings: ['identifier'],
+  },
+  link: {
+    hasChildren: true,
+    optionalNullableStrings: ['title'],
+    requiredStrings: ['url'],
+  },
+  linkReference: {
+    hasChildren: true,
+    hasReferenceType: true,
+    optionalNullableStrings: ['label'],
+    requiredStrings: ['identifier'],
+  },
+  listItem: {
+    hasChildren: true,
+    optionalNullableBooleans: ['checked', 'spread'],
+  },
+  wikilink: {
+    optionalBooleans: ['embed'],
+    optionalStrings: ['alias', 'blockId', 'heading'],
+    requiredStrings: ['target'],
+  },
+};
+
 type CloneFrame =
   | Readonly<{
       depth: number;
@@ -389,25 +116,70 @@ type CloneFrame =
       node: object;
     }>;
 
-export const assertMdastRootShape = (
-  root: unknown
-): Record<string, unknown> => {
-  const rootObj = assertPlainObject(root, 'Markdown AST root');
-
-  if (readOwn(rootObj, 'type') !== 'root') {
-    throw new TypeError('Markdown AST root must have type "root".');
-  }
-  if (!Array.isArray(readOwn(rootObj, 'children'))) {
-    throw new TypeError('Markdown AST root children must be an array.');
-  }
-
-  return rootObj;
-};
-
 export type ClonedMdastResult = Readonly<{
   characters: number;
   root: Root;
 }>;
+
+const cloneUniformNode = (
+  obj: Record<string, unknown>,
+  type: string,
+  spec: UniformNodeSpec,
+  checkNodes: (delta: number) => boolean,
+  addChars: (value: string | null | undefined) => boolean
+): Readonly<{
+  cloned: Record<string, unknown>;
+  rawChildren: unknown[] | null;
+}> | null => {
+  const cloned: Record<string, unknown> = { type };
+
+  for (const key of spec.requiredStrings ?? []) {
+    const value = requireString(obj, key, type);
+
+    if (!addChars(value)) return null;
+    cloned[key] = value;
+  }
+  for (const key of spec.optionalNullableStrings ?? []) {
+    const value = readOptionalString(obj, key, type, true);
+
+    if (!addChars(value)) return null;
+    if (value !== undefined) cloned[key] = value;
+  }
+  for (const key of spec.optionalStrings ?? []) {
+    const value = readOptionalString(obj, key, type, false);
+
+    if (!addChars(value)) return null;
+    if (value !== undefined) cloned[key] = value;
+  }
+  for (const key of spec.optionalNullableBooleans ?? []) {
+    const value = readOptionalBoolean(obj, key, type, true);
+
+    if (value !== undefined) cloned[key] = value;
+  }
+  for (const key of spec.optionalBooleans ?? []) {
+    const value = readOptionalBoolean(obj, key, type, false);
+
+    if (value !== undefined) cloned[key] = value;
+  }
+  if (spec.hasReferenceType) {
+    const referenceType = optionalReferenceType(obj, type);
+
+    if (referenceType !== undefined) cloned.referenceType = referenceType;
+  }
+  let rawChildren: unknown[] | null = null;
+
+  if (spec.hasChildren) {
+    rawChildren = readBoundedDenseArray(
+      readOwn(obj, 'children'),
+      `Markdown AST "${type}" children`,
+      checkNodes
+    );
+    if (!rawChildren) return null;
+    cloned.children = [];
+  }
+
+  return { cloned, rawChildren };
+};
 
 /**
  * Validate and deep-clone an untrusted `mdast.Root` iteratively into fresh
@@ -530,83 +302,21 @@ export const cloneValidatedMdast = (
 
       if (!addChars(value)) return null;
       cloned = { type, value };
+    } else if (type === 'break' || type === 'thematicBreak') {
+      cloned = { type };
+    } else if (Object.hasOwn(UNIFORM_NODE_SPECS, type)) {
+      const uniform = cloneUniformNode(
+        obj,
+        type,
+        UNIFORM_NODE_SPECS[type],
+        checkNodes,
+        addChars
+      );
+
+      if (!uniform) return null;
+      ({ cloned, rawChildren } = uniform);
     } else {
       switch (type) {
-        case 'break':
-        case 'thematicBreak': {
-          cloned = { type };
-          break;
-        }
-        case 'code': {
-          const value = requireString(obj, 'value', type);
-          const lang = optionalNullableString(obj, 'lang', type);
-          const meta = optionalNullableString(obj, 'meta', type);
-
-          if (!addChars(value) || !addChars(lang) || !addChars(meta)) {
-            return null;
-          }
-          cloned = {
-            ...(lang === undefined ? {} : { lang }),
-            ...(meta === undefined ? {} : { meta }),
-            type,
-            value,
-          };
-          break;
-        }
-        case 'definition': {
-          const identifier = requireString(obj, 'identifier', type);
-          const url = requireString(obj, 'url', type);
-          const label = optionalNullableString(obj, 'label', type);
-          const title = optionalNullableString(obj, 'title', type);
-
-          if (
-            !addChars(identifier) ||
-            !addChars(url) ||
-            !addChars(label) ||
-            !addChars(title)
-          ) {
-            return null;
-          }
-          cloned = {
-            identifier,
-            ...(label === undefined ? {} : { label }),
-            ...(title === undefined ? {} : { title }),
-            type,
-            url,
-          };
-          break;
-        }
-        case 'footnoteDefinition': {
-          const identifier = requireString(obj, 'identifier', type);
-          const label = optionalNullableString(obj, 'label', type);
-
-          if (!addChars(identifier) || !addChars(label)) return null;
-          rawChildren = readBoundedDenseArray(
-            readOwn(obj, 'children'),
-            'Markdown AST "footnoteDefinition" children',
-            checkNodes
-          );
-          if (!rawChildren) return null;
-          cloned = {
-            children: [],
-            identifier,
-            ...(label === undefined ? {} : { label }),
-            type,
-          };
-          break;
-        }
-        case 'footnoteReference': {
-          const identifier = requireString(obj, 'identifier', type);
-          const label = optionalNullableString(obj, 'label', type);
-
-          if (!addChars(identifier) || !addChars(label)) return null;
-          cloned = {
-            identifier,
-            ...(label === undefined ? {} : { label }),
-            type,
-          };
-          break;
-        }
         case 'heading': {
           const depth = readOwn(obj, 'depth');
 
@@ -629,81 +339,9 @@ export const cloneValidatedMdast = (
           cloned = { children: [], depth, type };
           break;
         }
-        case 'image': {
-          const url = requireString(obj, 'url', type);
-          const alt = optionalNullableString(obj, 'alt', type);
-          const title = optionalNullableString(obj, 'title', type);
-
-          if (!addChars(url) || !addChars(alt) || !addChars(title)) return null;
-          cloned = {
-            ...(alt === undefined ? {} : { alt }),
-            ...(title === undefined ? {} : { title }),
-            type,
-            url,
-          };
-          break;
-        }
-        case 'imageReference': {
-          const identifier = requireString(obj, 'identifier', type);
-          const alt = optionalNullableString(obj, 'alt', type);
-          const label = optionalNullableString(obj, 'label', type);
-          const referenceType = optionalReferenceType(obj, type);
-
-          if (!addChars(identifier) || !addChars(alt) || !addChars(label)) {
-            return null;
-          }
-          cloned = {
-            ...(alt === undefined ? {} : { alt }),
-            identifier,
-            ...(label === undefined ? {} : { label }),
-            ...(referenceType === undefined ? {} : { referenceType }),
-            type,
-          };
-          break;
-        }
-        case 'link': {
-          const url = requireString(obj, 'url', type);
-          const title = optionalNullableString(obj, 'title', type);
-
-          if (!addChars(url) || !addChars(title)) return null;
-          rawChildren = readBoundedDenseArray(
-            readOwn(obj, 'children'),
-            'Markdown AST "link" children',
-            checkNodes
-          );
-          if (!rawChildren) return null;
-          cloned = {
-            children: [],
-            ...(title === undefined ? {} : { title }),
-            type,
-            url,
-          };
-          break;
-        }
-        case 'linkReference': {
-          const identifier = requireString(obj, 'identifier', type);
-          const label = optionalNullableString(obj, 'label', type);
-          const referenceType = optionalReferenceType(obj, type);
-
-          if (!addChars(identifier) || !addChars(label)) return null;
-          rawChildren = readBoundedDenseArray(
-            readOwn(obj, 'children'),
-            'Markdown AST "linkReference" children',
-            checkNodes
-          );
-          if (!rawChildren) return null;
-          cloned = {
-            children: [],
-            identifier,
-            ...(label === undefined ? {} : { label }),
-            ...(referenceType === undefined ? {} : { referenceType }),
-            type,
-          };
-          break;
-        }
         case 'list': {
-          const ordered = optionalNullableBoolean(obj, 'ordered', type);
-          const spread = optionalNullableBoolean(obj, 'spread', type);
+          const ordered = readOptionalBoolean(obj, 'ordered', type, true);
+          const spread = readOptionalBoolean(obj, 'spread', type, true);
           const start = readOwn(obj, 'start');
 
           if (
@@ -731,27 +369,9 @@ export const cloneValidatedMdast = (
           };
           break;
         }
-        case 'listItem': {
-          const checked = optionalNullableBoolean(obj, 'checked', type);
-          const spread = optionalNullableBoolean(obj, 'spread', type);
-
-          rawChildren = readBoundedDenseArray(
-            readOwn(obj, 'children'),
-            'Markdown AST "listItem" children',
-            checkNodes
-          );
-          if (!rawChildren) return null;
-          cloned = {
-            ...(checked === undefined ? {} : { checked }),
-            children: [],
-            ...(spread === undefined ? {} : { spread }),
-            type,
-          };
-          break;
-        }
         case 'mdxJsxFlowElement':
         case 'mdxJsxTextElement': {
-          const name = optionalNullableString(obj, 'name', type);
+          const name = readOptionalString(obj, 'name', type, true);
 
           if (name === undefined) {
             throw new TypeError(
@@ -777,110 +397,16 @@ export const cloneValidatedMdast = (
           break;
         }
         case 'table': {
-          const rawAlign = readOwn(obj, 'align');
-          let align:
-            | Array<'center' | 'left' | 'right' | null>
-            | null
-            | undefined;
-
-          if (rawAlign !== undefined && rawAlign !== null) {
-            const alignList = readBoundedDenseArray(
-              rawAlign,
-              'Markdown AST "table" align',
-              checkNodes
-            );
-
-            if (!alignList) return null;
-            align = alignList.map((entry) => {
-              if (
-                (typeof entry === 'string' || entry === null) &&
-                VALID_TABLE_ALIGNS.has(entry)
-              ) {
-                return entry as 'center' | 'left' | 'right' | null;
-              }
-              throw new TypeError(
-                'Markdown AST "table" align entries must be "left", "center", "right", or null.'
-              );
-            });
-          } else {
-            align = rawAlign;
-          }
-          rawChildren = readBoundedDenseArray(
-            readOwn(obj, 'children'),
-            'Markdown AST "table" children',
+          const table = cloneTableNode(
+            obj,
+            limits,
+            () => totalNodes,
             checkNodes
           );
-          if (!rawChildren) return null;
-          // Count projected padded cells before decoding so ragged tables
-          // cannot bypass `maxNodes` during row padding in `BaseTablePlugin`.
-          let maxRowWidth = 0;
-          let actualCells = 0;
 
-          for (const rawRow of rawChildren) {
-            const rowObj = assertPlainObject(
-              rawRow,
-              'Markdown AST "tableRow" node'
-            );
-
-            if (readOwn(rowObj, 'type') !== 'tableRow') {
-              throw new TypeError(
-                `Markdown AST expected "tableRow" child, got "${String(readOwn(rowObj, 'type'))}".`
-              );
-            }
-            const rawRowCells = readOwn(rowObj, 'children');
-
-            if (!Array.isArray(rawRowCells)) {
-              throw new TypeError(
-                'Markdown AST "tableRow" children must be an array.'
-              );
-            }
-            actualCells += rawRowCells.length;
-            if (totalNodes + actualCells > limits.maxNodes) {
-              checkNodes(actualCells);
-
-              return null;
-            }
-            if (rawRowCells.length > maxRowWidth) {
-              maxRowWidth = rawRowCells.length;
-            }
-          }
-          const extraPaddedCells =
-            rawChildren.length * maxRowWidth - actualCells;
-
-          if (extraPaddedCells > 0 && !checkNodes(extraPaddedCells)) {
-            return null;
-          }
+          if (!table) return null;
+          ({ cloned, rawChildren } = table);
           nextExpectedChildType = 'tableRow';
-          cloned = {
-            ...(align === undefined ? {} : { align }),
-            children: [],
-            type,
-          };
-          break;
-        }
-        case 'wikilink': {
-          const target = requireString(obj, 'target', type);
-          const alias = optionalString(obj, 'alias', type);
-          const blockId = optionalString(obj, 'blockId', type);
-          const heading = optionalString(obj, 'heading', type);
-          const embed = optionalBoolean(obj, 'embed', type);
-
-          if (
-            !addChars(target) ||
-            !addChars(alias) ||
-            !addChars(blockId) ||
-            !addChars(heading)
-          ) {
-            return null;
-          }
-          cloned = {
-            ...(alias === undefined ? {} : { alias }),
-            ...(blockId === undefined ? {} : { blockId }),
-            ...(embed === undefined ? {} : { embed }),
-            ...(heading === undefined ? {} : { heading }),
-            target,
-            type,
-          };
           break;
         }
         default: {
@@ -935,11 +461,3 @@ export const cloneValidatedMdast = (
     },
   };
 };
-
-export const prependFrontmatterNode = (
-  tree: Root,
-  frontmatter: FrontmatterNode
-): Root => ({
-  ...tree,
-  children: [frontmatter, ...tree.children],
-});

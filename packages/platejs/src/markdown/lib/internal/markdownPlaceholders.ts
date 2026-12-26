@@ -1,4 +1,4 @@
-import { isElementNode } from '../../../core';
+import { type ElementNode, isElementNode } from '../../../core';
 import {
   assertOptionsObject,
   resolveLossPolicy,
@@ -15,13 +15,12 @@ import type {
   MdxJsxTextElement,
 } from '../mdast';
 import type {
-  DeserializeMdContext,
   MarkdownParsePolicy,
   MarkdownPlaceholderParseOptions,
   MarkdownPlaceholderParseResult,
   MarkdownPlaceholderSegment,
 } from '../types';
-import type { ElementNode } from './coreCompat';
+import type { DeserializeMdContext } from './conversionTypes';
 import {
   checkMarkdownTreeLimits,
   createMarkdownSourceLocation,
@@ -36,8 +35,8 @@ import {
   reportByteLimit,
   validateMarkdownFragmentBlocks,
 } from './markdownParse';
+import { getMarkdownParser } from './markdownParser';
 import {
-  getMarkdownParser,
   getMergedOptionsDeserialize,
   type MarkdownRuntime,
 } from './markdownRuntime';

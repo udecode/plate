@@ -1,24 +1,23 @@
-import { isElementNode } from '../../core';
-import { assertDetachedPlugins } from '../../interchange/conversion-laws';
 import {
-  type BlockIdSpanMap,
-  type BlockSpanEntry,
   type Descendant,
-  type EditorDocumentValue,
-  type MarkdownPluginReference,
-  type ParsedBlockSpan,
+  isElementNode,
   type SchemaIdentityConfig,
-  deriveDocumentValue,
-} from './internal/coreCompat';
+} from '../../core';
+import { assertDetachedPlugins } from '../../interchange/conversion-laws';
 import {
   parseMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
 } from './internal/markdownSpans';
 import { semanticBlockHash } from './internal/markdownSpansHash';
 import type {
+  BlockIdSpanMap,
+  BlockSpanEntry,
+  EditorDocumentValue,
   MarkdownParseOptions,
+  MarkdownPluginReference,
   MarkdownSerializeOptions,
   MarkdownSpanSerializeResult,
+  ParsedBlockSpan,
 } from './types';
 
 /** Span-mapped Markdown base state shared across Rich <-> Source round-trips. */
@@ -263,9 +262,7 @@ const rebindSpanDocumentIds = (
 
   return Object.freeze({
     blockIdSpanMap: Object.freeze(blockIdSpanMap),
-    document: deriveDocumentValue(input.nextDoc, {
-      children: nextChildren,
-    }),
+    document: { ...input.nextDoc, children: nextChildren },
   });
 };
 
@@ -325,7 +322,7 @@ const parseSourceToSpanBase = (
   );
 
   return Object.freeze({
-    doc: deriveDocumentValue(rebound.document, { children }),
+    doc: { ...rebound.document, children },
     spans: rebound.blockIdSpanMap,
     text: source,
   });

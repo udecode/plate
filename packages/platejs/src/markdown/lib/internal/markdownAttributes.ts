@@ -1,20 +1,20 @@
+import { sameValue } from '../../../core';
 import {
   findTopLevelCssColon,
   splitCssDeclarations,
 } from '../../../interchange';
 import type { MdxJsxAttribute, MdxJsxExpressionAttribute } from '../mdast';
-import { dequal } from './coreCompat';
 import type {
-  EditorCoreStateView,
-  SchemaPropertyValueSpec,
-} from './coreCompat';
+  MarkdownHostState,
+  MarkdownPropertyValueSpec,
+} from './markdownHost';
 import type { MarkdownTagElement } from './markdownTags';
 
 /**
  * The Markdown wire form of tag attributes. The schema property kind selects
  * the rule; the schema still validates the decoded value.
  */
-type PropertyDescriptor = SchemaPropertyValueSpec &
+type PropertyDescriptor = MarkdownPropertyValueSpec &
   Readonly<{
     item?: PropertyDescriptor;
     values?: readonly string[];
@@ -156,7 +156,7 @@ const encodeValue = (
 };
 
 const describe = (
-  state: EditorCoreStateView,
+  state: MarkdownHostState,
   type: string | null,
   key: string
 ): PropertyDescriptor | undefined => {
@@ -218,14 +218,14 @@ export const readMarkdownStyleDeclarations = (
 const isElidedDefault = (
   descriptor: PropertyDescriptor | undefined,
   value: unknown
-) => descriptor?.omitDefault === true && dequal(descriptor.default, value);
+) => descriptor?.omitDefault === true && sameValue(descriptor.default, value);
 
 /**
  * Encode property values as tag attributes; defaults follow `omitDefault`.
  * `aliases` maps a property key to the attribute name it is written as.
  */
 export const encodeMarkdownTagAttributes = (
-  state: EditorCoreStateView,
+  state: MarkdownHostState,
   type: string | null,
   properties: Readonly<Record<string, unknown>>,
   aliases?: ReadonlyMap<string, string>
@@ -254,7 +254,7 @@ export type MarkdownOwnedAttribute = Readonly<{
 }>;
 
 const isNodeProperty = (
-  state: EditorCoreStateView,
+  state: MarkdownHostState,
   type: string,
   key: string
 ) => {
@@ -269,7 +269,7 @@ const isNodeProperty = (
  * values are reported through `omit` and left out.
  */
 export const decodeMarkdownNodeProperties = (
-  state: EditorCoreStateView,
+  state: MarkdownHostState,
   type: string,
   owned: readonly MarkdownOwnedAttribute[],
   attributes: MarkdownTagAttributes,
@@ -308,7 +308,7 @@ export const decodeMarkdownNodeProperties = (
  * elides because `omitDefault` restores them.
  */
 export const encodeMarkdownNodeAttributes = (
-  state: EditorCoreStateView,
+  state: MarkdownHostState,
   type: string,
   owned: readonly MarkdownOwnedAttribute[],
   node: Readonly<Record<string, unknown>>,

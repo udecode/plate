@@ -1138,6 +1138,7 @@
     "source-hash:partition:markdown-core": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:edge-crypto",
         "source-hash:partition:html",
         "source-hash:partition:markdown-live",
         "source-hash:tsconfig"

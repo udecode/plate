@@ -1,5 +1,9 @@
-import type { MarkdownFrontmatter } from '../types';
-import type { EditorDocumentValue } from './coreCompat';
+import type { Root } from '../mdast';
+import type {
+  EditorDocumentValue,
+  MarkdownDiagnostic,
+  MarkdownFrontmatter,
+} from '../types';
 
 export const MARKDOWN_FRONTMATTER_KEY = 'markdown.frontmatter';
 
@@ -158,3 +162,69 @@ export const getMarkdownFrontmatter = (
 
   return isMarkdownFrontmatter(stored) ? stored : undefined;
 };
+
+export type FrontmatterNode = Readonly<{
+  type: 'toml' | 'yaml';
+  value: string;
+}>;
+
+export type FrontmatterAstEncodeResult =
+  | Readonly<{ node: FrontmatterNode }>
+  | Readonly<{ reason: 'format' | 'shape' | 'unreadable' }>
+  | null;
+
+export const createFrontmatterMdastNode = (
+  document: EditorDocumentValue
+): FrontmatterAstEncodeResult => {
+  const stored = document.meta?.[MARKDOWN_FRONTMATTER_KEY];
+
+  if (stored === undefined) return null;
+  if (!hasMarkdownFrontmatterShape(stored)) return { reason: 'shape' };
+  if (!isMarkdownFrontmatter(stored)) return { reason: 'format' };
+  if (writeMarkdownFrontmatter(stored) === null) {
+    return { reason: 'unreadable' };
+  }
+
+  return { node: { type: stored.format, value: stored.value } };
+};
+
+export const extractLeadingFrontmatterFromMdast = (
+  root: Root,
+  lossPolicy: 'allow' | 'reject',
+  report: (diagnostic: MarkdownDiagnostic) => void
+): MarkdownFrontmatter | null => {
+  const first = root.children[0] as
+    | { type?: unknown; value?: unknown }
+    | undefined;
+
+  if (!first || (first.type !== 'yaml' && first.type !== 'toml')) {
+    return null;
+  }
+
+  root.children = root.children.slice(1);
+  const rawValue = typeof first.value === 'string' ? first.value : '';
+  const value = rawValue.replaceAll(/\r\n?/g, '\n');
+  const candidate: MarkdownFrontmatter = { format: first.type, value };
+
+  if (writeMarkdownFrontmatter(candidate) === null) {
+    report({
+      code: 'markdown-frontmatter-omitted',
+      impact: 'lossy',
+      message: `Markdown omits the leading "${first.type}" front matter node: the block would not read back as the same value.`,
+      reason: 'unreadable',
+      severity: lossPolicy === 'allow' ? 'warning' : 'error',
+    });
+
+    return null;
+  }
+
+  return candidate;
+};
+
+export const prependFrontmatterNode = (
+  tree: Root,
+  frontmatter: FrontmatterNode
+): Root => ({
+  ...tree,
+  children: [frontmatter, ...tree.children],
+});

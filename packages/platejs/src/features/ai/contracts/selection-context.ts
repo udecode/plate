@@ -214,7 +214,8 @@ function serializeNodesWithEditorMarkdown(
       }
     }
     try {
-      const result = serializeMarkdown(targetNodes, {
+      const result = serializeMarkdown(editor, {
+        document: doc,
         lossPolicy: 'allow',
         projection: 'proposed',
       });

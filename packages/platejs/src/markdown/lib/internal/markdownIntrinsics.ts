@@ -1,6 +1,10 @@
 import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 
-import { isElementNode } from '../../../core';
+import {
+  type Descendant,
+  type ElementNode,
+  isElementNode,
+} from '../../../core';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type {
   Html,
@@ -13,16 +17,11 @@ import type {
   Text as MdText,
 } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
+import type { MarkdownMarks as MdMarks } from '../types';
 import type {
   DeserializeMdContext,
-  MarkdownMarks as MdMarks,
   SerializeMdContext,
-} from '../types';
-import type {
-  Descendant,
-  EditorCoreStateView,
-  ElementNode,
-} from './coreCompat';
+} from './conversionTypes';
 import {
   createEmptyParagraphPlaceholder,
   decodeBrHtml,
@@ -38,6 +37,7 @@ import {
   withUnmarkedLineEndings,
 } from './markdownBreaks';
 import { copyEscapedTextSpans, recordEscapedTextSpan } from './markdownEscapes';
+import type { MarkdownSchemaView } from './markdownHost';
 import { getMarkdownParagraphType } from './markdownParagraph';
 import { getMarkdownTagRepair } from './markdownTags';
 
@@ -197,7 +197,7 @@ export const markdownIntrinsicDecoders = {
 };
 
 export const getMarkdownParagraphLanding = (
-  schema: EditorCoreStateView['schema'],
+  schema: MarkdownSchemaView,
   index: number
 ): ElementNode | null => {
   const block = schema.createDefaultChild({ at: [index] });

@@ -1,4 +1,9 @@
-import { isTextNode } from '../../../core';
+import {
+  type Descendant,
+  type ElementNode,
+  isTextNode,
+  type TextNode,
+} from '../../../core';
 import type {
   MdxJsxAttribute,
   MdxJsxExpressionAttribute,
@@ -6,8 +11,7 @@ import type {
   MdxJsxTextElement,
   UnistNode,
 } from '../mdast';
-import type { MarkdownConversionContext } from '../types';
-import type { Descendant, ElementNode, TextNode } from './coreCompat';
+import type { MarkdownConversionContext } from './conversionTypes';
 import {
   getMarkdownParagraphType,
   groupMarkdownInlineRuns,

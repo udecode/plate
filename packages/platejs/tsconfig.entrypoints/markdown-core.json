@@ -28,6 +28,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./edge-crypto.json"
+    },
+    {
       "path": "./html.json"
     },
     {

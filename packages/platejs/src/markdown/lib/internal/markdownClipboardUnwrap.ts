@@ -1,5 +1,5 @@
 import { pluginElementType } from '../../../core';
-import type { CompiledMarkdownHost } from './vnextRuntimeAdapter';
+import type { CompiledMarkdownHost } from './markdownHost';
 
 export const getMarkdownClipboardUnwrapTypes = ({
   editor,

@@ -60,7 +60,14 @@ export const platejsEntrypointsFS = {
   'markdown-core': headless(
     privateDirectory(
       'markdown',
-      ['authored', 'core', 'html', 'interchange', 'markdown/live'],
+      [
+        'authored',
+        'core',
+        'edge-crypto',
+        'html',
+        'interchange',
+        'markdown/live',
+      ],
       [],
       {
         peerDependencies: ['remark-parse', 'remark-stringify'],

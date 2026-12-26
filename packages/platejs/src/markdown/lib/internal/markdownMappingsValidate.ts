@@ -3,118 +3,34 @@ import {
   isSafeStyleValue,
   isScriptUrl,
 } from '../../../interchange';
-import type { RootContent, UnistNode } from '../mdast';
-import type {
-  DeserializeMdContext,
-  MarkdownMarks,
-  SerializeMdContext,
-} from '../types';
-import type { Descendant } from './coreCompat';
+import type { DeserializeMdContext } from './conversionTypes';
 import {
-  type MarkdownOwnedAttribute,
   readMarkdownStyleDeclarations,
   readMarkdownTagAttributes,
 } from './markdownAttributes';
 import type {
-  MarkdownDecodeContext,
-  MarkdownEncodeContext,
+  CompiledMarkdownMappings,
+  CompiledMarkdownNodeMapping,
+  ErasedMarkdownNodeMapping,
   MarkdownMappingContribution as NodeMappingContribution,
-  MarkdownMarkWrapper,
   MarkdownRefusal,
 } from './markdownNodeMapping';
-import {
-  MARKDOWN_TAG_NAME,
-  type MarkdownTagElement,
-  type MarkdownTagRegistry,
-} from './markdownTags';
-import type { createPluginFormatOperationContext } from './vnextRuntimeAdapter';
+import { MARKDOWN_TAG_NAME, type MarkdownTagElement } from './markdownTags';
 
-type BivariantCallback<TArgs extends readonly unknown[], TResult> = {
-  bivarianceHack(...args: TArgs): TResult;
-}['bivarianceHack'];
-
-export type MarkdownEncodeResult =
-  | RootContent
-  | readonly RootContent[]
-  | MarkdownRefusal
-  | undefined;
-
-export type ErasedMarkdownNodeMapping = Readonly<{
-  attributes?: Readonly<Record<string, string>>;
-  decode?: BivariantCallback<[MarkdownDecodeContext], unknown>;
-  encode?: BivariantCallback<[MarkdownEncodeContext], MarkdownEncodeResult>;
-  nestedTags?: readonly string[];
-  node?: string;
-  priority?: number;
-  style?: string;
-  tag?: string;
-  value?: unknown;
-  wrap?: BivariantCallback<
-    [MarkdownEncodeContext & Readonly<{ value: unknown }>],
-    MarkdownMarkWrapper | MarkdownRefusal | undefined
-  >;
-}>;
-
-export type CompiledMarkdownNodeMapping = Readonly<{
-  /** Owned property key → the attribute name it is written as. */
-  aliases: ReadonlyMap<string, string>;
-  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>;
-  mapping: ErasedMarkdownNodeMapping;
-  owner: string;
-  ownedPropertyKeys: ReadonlySet<string>;
-  plugin: string;
-  /** The element target's schema shape; `null` for marks. */
-  resolveNode: ((state: SerializeMdContext['state']) => NodeShape) | null;
-  targetKey: string | null;
-  targetPlugin: string;
-  targetType: string | null;
-}>;
-
-export type TagContent = 'flow' | 'phrasing' | 'text' | 'void';
-
-type NodeShapeProperty = MarkdownOwnedAttribute &
-  Readonly<{
-    /** Construction materializes this default when the attribute is absent. */
-    materialized?: Readonly<{ value: unknown }>;
-    required: boolean;
-  }>;
-
-export type NodeShape = Readonly<{
-  content: TagContent;
-  inline: boolean;
-  owned: readonly NodeShapeProperty[];
-  type: string;
-}>;
-
-/** One decoder on a selector: a feature mapping or a built-in. */
-export type MarkdownDecoder = Readonly<{
-  decode: (
-    node: UnistNode,
-    marks: MarkdownMarks,
-    options: DeserializeMdContext,
-    previousSibling: RootContent | null
-  ) => unknown;
-  mark: boolean;
-  owner: string;
-  priority: number;
-  targetKey: string | null;
-}>;
-
-/**
- * An element's Markdown output and the properties its encoder represents. The
- * caller reports unclaimed properties once, after composing the claims of
- * every owner that wrote the node, such as a list around an image.
- */
-export type MarkdownEncoded = Readonly<{
-  claimed: ReadonlySet<string>;
-  nodes: readonly RootContent[];
-  owner: string;
-}>;
-
-export type MarkdownEncoder = (
-  node: Descendant,
-  options: SerializeMdContext
-) => MarkdownEncoded | 'declined' | undefined;
+export type {
+  CompiledMarkdownMappings,
+  CompiledMarkdownNodeMapping,
+  ErasedMarkdownNodeMapping,
+  MarkdownDecoder,
+  MarkdownEncoded,
+  MarkdownEncoder,
+  MarkdownEncodeResult,
+  MarkdownMarkAcceptance,
+  MarkdownMarkEncoder,
+  MarkdownMarkWriter,
+  NodeShape,
+  TagContent,
+} from './markdownNodeMapping';
 
 export const UNSAFE_MARK_STYLE = Symbol('unsafe-mark-style');
 export const UNRELATED_UNSAFE_STYLE = Symbol('unrelated-unsafe-style');
@@ -124,6 +40,58 @@ export type ScannedTagStyles = Readonly<{
   safeValues: ReadonlyMap<string, string>;
   unsafeProperties: ReadonlySet<string>;
 }>;
+
+export type UnsafeStyleScan = ScannedTagStyles &
+  Readonly<{
+    unsafeMessages: readonly string[];
+  }>;
+
+export const findUnsafeStyleDeclarations = (
+  rawStyle: string | true | undefined,
+  tagName: string
+): UnsafeStyleScan => {
+  const safeValues = new Map<string, string>();
+  const unsafeProperties = new Set<string>();
+  const unsafeMessages: string[] = [];
+  let hasAnyUnsafe = false;
+
+  if (typeof rawStyle === 'string') {
+    const declarations = readMarkdownStyleDeclarations({
+      attributes: [{ name: 'style', type: 'mdxJsxAttribute', value: rawStyle }],
+      children: [],
+      name: tagName,
+      type: 'mdxJsxTextElement',
+    });
+
+    for (const declaration of declarations) {
+      if (!isSafeStyleValue(declaration.value)) {
+        hasAnyUnsafe = true;
+        unsafeProperties.add(declaration.property);
+        unsafeMessages.push(
+          `Markdown style "${declaration.property}" on <${tagName}> is not safe and was removed.`
+        );
+        continue;
+      }
+      if (!safeValues.has(declaration.property)) {
+        safeValues.set(declaration.property, declaration.value);
+      }
+    }
+
+    if (!hasAnyUnsafe && isResourceBearingCss(rawStyle)) {
+      hasAnyUnsafe = true;
+      unsafeMessages.push(
+        `Markdown style attribute on <${tagName}> is not safe and was removed.`
+      );
+    }
+  }
+
+  return {
+    hasAnyUnsafe,
+    safeValues,
+    unsafeMessages,
+    unsafeProperties,
+  };
+};
 
 const scannedTagStyleCache = new WeakMap<object, ScannedTagStyles>();
 
@@ -135,48 +103,21 @@ export const scanMarkdownTagStyles = (
 
   if (cached) return cached;
 
-  const safeValues = new Map<string, string>();
-  const unsafeProperties = new Set<string>();
-  const unsafeMessages: string[] = [];
-  const rawStyle = readMarkdownTagAttributes(tag).style;
-  let hasAnyUnsafe = false;
-
-  for (const declaration of readMarkdownStyleDeclarations(tag)) {
-    if (!isSafeStyleValue(declaration.value)) {
-      hasAnyUnsafe = true;
-      unsafeProperties.add(declaration.property);
-      unsafeMessages.push(
-        `Markdown style "${declaration.property}" on <${tag.name ?? 'span'}> is not safe and was removed.`
-      );
-      continue;
-    }
-    if (!safeValues.has(declaration.property)) {
-      safeValues.set(declaration.property, declaration.value);
-    }
-  }
-
-  if (
-    !hasAnyUnsafe &&
-    typeof rawStyle === 'string' &&
-    isResourceBearingCss(rawStyle)
-  ) {
-    hasAnyUnsafe = true;
-    unsafeMessages.push(
-      `Markdown style attribute on <${tag.name ?? 'span'}> is not safe and was removed.`
-    );
-  }
+  const tagName = tag.name ?? 'span';
+  const { hasAnyUnsafe, safeValues, unsafeMessages, unsafeProperties } =
+    findUnsafeStyleDeclarations(readMarkdownTagAttributes(tag).style, tagName);
 
   if (hasAnyUnsafe) {
     const message =
       unsafeMessages.length === 1
         ? (unsafeMessages[0] ?? '')
-        : `Markdown style attribute on <${tag.name ?? 'span'}> contains unsafe declarations that were removed.`;
+        : `Markdown style attribute on <${tagName}> contains unsafe declarations that were removed.`;
 
     options.report({
       code: 'markdown-unsafe-content',
       impact: 'lossy',
       message,
-      nodeType: tag.name ?? 'span',
+      nodeType: tagName,
       phase: 'parse',
       severity: options.lossPolicy === 'allow' ? 'warning' : 'error',
       source: options.sourceLocation(tag),
@@ -193,54 +134,6 @@ export const scanMarkdownTagStyles = (
 
   return result;
 };
-
-type MarkdownMarkWrapResult =
-  | Readonly<{ kind: 'node'; node: RootContent }>
-  | Readonly<{ kind: 'refused'; message: string; owner: string }>
-  | Readonly<{ kind: 'unsafe'; message: string; nodeType: string }>
-  | 'declined';
-
-export type MarkdownMarkEncoder = (
-  node: Descendant,
-  options: SerializeMdContext
-) => MarkdownMarkWrapResult;
-
-export type MarkdownMarkAcceptance =
-  | Readonly<{ kind: 'all' }>
-  | Readonly<{ kind: 'exact'; value: unknown }>
-  | Readonly<{ kind: 'nonEmptyString' }>;
-
-/**
- * How a mark value is written. Standard containers wrap the encoded text,
- * `inlineCode` turns the innermost text into code, and `wrap` writes a tag.
- */
-export type MarkdownMarkWriter = Readonly<{
-  /** Acceptance shape used for equal-priority cross-owner conflict checks. */
-  acceptance: MarkdownMarkAcceptance;
-  /** Whether this writer represents the mark value. */
-  accepts: (value: unknown) => boolean;
-  /** Whether this writer can return `undefined` to fall through to lower priorities. */
-  canDecline: boolean;
-  kind: 'delete' | 'emphasis' | 'inlineCode' | 'strong' | 'wrap';
-  owner: string;
-  priority: number;
-  wrap?: MarkdownMarkEncoder;
-}>;
-
-export type CompiledMarkdownMappings = Readonly<{
-  /** Lazily resolves element types unwrapped to their children on clipboard Markdown copy. */
-  getClipboardUnwrapTypes: () => ReadonlySet<string>;
-  decodeByNode: ReadonlyMap<string, readonly MarkdownDecoder[]>;
-  decodeByTag: ReadonlyMap<string, readonly MarkdownDecoder[]>;
-  encodeByType: ReadonlyMap<string, readonly MarkdownEncoder[]>;
-  /** Compiled property ID of `BaseListPlugin`'s `listType` property, if installed. */
-  listTypePropertyId: string | null;
-  /** Mark keys in writing order: standard containers first, then tag wrappers. */
-  markOrder: readonly string[];
-  /** Writers per mark key, in priority-descending order; the first that accepts and does not decline wins. */
-  markWriters: ReadonlyMap<string, readonly MarkdownMarkWriter[]>;
-  tags: MarkdownTagRegistry;
-}>;
 
 const MARKDOWN_MAPPING_FIELDS = new Set([
   'attributes',
@@ -278,9 +171,6 @@ const CSS_PROPERTY = /^-?[a-z][a-z0-9-]*$/;
 // The persisted block-identity wrapper; compatible reads only.
 export const BLOCK_ID_TAG = 'block';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const validateTagName = (owner: string, name: unknown) => {
   if (typeof name !== 'string' || !MARKDOWN_TAG_NAME.test(name)) {
     throw new Error(
@@ -293,6 +183,7 @@ const validateTagName = (owner: string, name: unknown) => {
     );
   }
 };
+
 export const compiledMarkdownMappingsCache = new WeakMap<
   object,
   CompiledMarkdownMappings
@@ -311,13 +202,19 @@ const validateAttributes = (
   attributes: unknown,
   fail: (message: string) => never
 ) => {
-  if (!isRecord(attributes)) {
+  if (
+    typeof attributes !== 'object' ||
+    attributes === null ||
+    Array.isArray(attributes)
+  ) {
     fail('attributes must map property keys to attribute names.');
   }
   const owned = new Set(contribution.ownedPropertyKeys);
   const names = new Set<string>();
 
-  for (const [key, name] of Object.entries(attributes as object)) {
+  for (const [key, name] of Object.entries(
+    attributes as Record<string, unknown>
+  )) {
     if (!owned.has(key)) {
       fail(
         `attributes names "${key}", which is not a property of "${contribution.targetPlugin}".`
@@ -470,9 +367,6 @@ export const refusalMessage = (value: unknown): string | undefined =>
     ? (value as { message: string }).message
     : undefined;
 
-export const sameValue = (left: unknown, right: unknown) =>
-  left === right || JSON.stringify(left) === JSON.stringify(right);
-
 export const isScriptAttribute = (
   tag: MarkdownTagElement,
   attribute: string
@@ -525,44 +419,3 @@ export const reportInvalidAttribute = (
         severity: 'warning',
         source: options.sourceLocation(tag),
       });
-
-const structureKeys = new WeakMap<
-  object,
-  WeakMap<Descendant, ReadonlySet<string>>
->();
-const NO_KEYS: ReadonlySet<string> = new Set();
-
-/**
- * Record properties of `node` that the enclosing Markdown structure writes,
- * such as list topology, so the node's own tag does not repeat them.
- */
-export const setMarkdownStructureKeys = (
-  options: SerializeMdContext,
-  node: Descendant,
-  keys: ReadonlySet<string>
-) => {
-  const scope = options.encodeScope ?? options.operation;
-  let byNode = structureKeys.get(scope);
-
-  if (!byNode) {
-    byNode = new WeakMap();
-    structureKeys.set(scope, byNode);
-  }
-  byNode.set(node, keys);
-};
-
-export const getMarkdownStructureKeys = (
-  options: SerializeMdContext,
-  node: Descendant
-): ReadonlySet<string> => {
-  let cursor = options.encodeScope;
-
-  while (cursor) {
-    const keys = structureKeys.get(cursor)?.get(node);
-
-    if (keys) return keys;
-    cursor = cursor.parent;
-  }
-
-  return structureKeys.get(options.operation)?.get(node) ?? NO_KEYS;
-};
