@@ -296,24 +296,26 @@ export function readPaginationScrollMetrics(
   const win = doc.defaultView;
   const editableRect = editable.getBoundingClientRect();
   const zoom = resolveZoomFromRect(editable, editableRect);
+  const winH = win?.innerHeight || doc.documentElement?.clientHeight || 900;
   if (scroller) {
     const scrollerRect = scroller.getBoundingClientRect();
     const scrollerZoom = resolveZoomFromRect(scroller, scrollerRect);
-    const rawVh =
+    const scrollerVh =
       scroller.clientHeight > 0
         ? scroller.clientHeight * scrollerZoom
         : scrollerRect.height > 0
           ? scrollerRect.height
-          : win?.innerHeight || 900;
+          : winH;
+    const visibleTop = Math.max(0, scrollerRect.top);
+    const rawVh = Math.max(1, Math.min(scrollerVh, winH));
     return {
-      scrollTop: Math.max(0, (scrollerRect.top - editableRect.top) / zoom),
+      scrollTop: Math.max(0, (visibleTop - editableRect.top) / zoom),
       viewportHeight: rawVh / zoom,
     };
   }
   return {
     scrollTop: Math.max(0, -editableRect.top / zoom),
-    viewportHeight:
-      (win?.innerHeight || doc.documentElement.clientHeight || 900) / zoom,
+    viewportHeight: winH / zoom,
   };
 }
 

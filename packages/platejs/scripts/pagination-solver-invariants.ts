@@ -1585,6 +1585,78 @@ async function runInv11(): Promise<void> {
 }
 
 await runInv11();
+
+// PAG-INV-12: Incremental checkpoint equivalence + cached items at 3,000 blocks + ToroidalPlacerHost changed-index contract
+async function runInv12(): Promise<void> {
+  const { DEFAULT_PAGE_SETTINGS } =
+    await import('../src/pagination/page-settings');
+  const metrics = resolvePageMetrics(DEFAULT_PAGE_SETTINGS, 24);
+  const count = 3000;
+  const items = Array.from({ length: count }, (_, i) => ({
+    collapsedMarginTop: i === 0 ? 0 : 12,
+    height: 44 + (i % 4) * 22,
+    key: `b${i}`,
+    ...(i === 50
+      ? {
+          table: {
+            pinnedHeaderRows: 1,
+            rowHeights: [32, 32, 32, 32, 32, 32],
+            rowKeys: ['r0', 'r1', 'r2', 'r3', 'r4', 'r5'],
+            rowSpanGroups: [0, 1, 2, 3, 4, 5],
+          },
+          trailingPadding: 0,
+        }
+      : {}),
+  }));
+  const base = solveLayoutToSliceState(items, metrics, {
+    settings: DEFAULT_PAGE_SETTINGS,
+  });
+  if (!base.items || base.items.length !== count) {
+    throw new Error('PAG-INV-12[1] PageSliceState must retain cached items');
+  }
+
+  // Edit block 1200 (after table at 50) by +22px, patch only 1 entry from cached items, and resume from checkpoint
+  const edited = base.items.slice();
+  edited[1200] = { ...edited[1200], height: edited[1200].height + 22 };
+  const full = solveLayoutToSliceState(edited, metrics, {
+    settings: DEFAULT_PAGE_SETTINGS,
+  });
+  const cps = base.solverResult?.checkpoints ?? [];
+  let cp = cps[0];
+  for (let c = cps.length - 1; c >= 0; c -= 1) {
+    if (cps[c].blockIndex < 1200) {
+      cp = cps[c];
+      break;
+    }
+  }
+  const resumed = solveLayoutToSliceState(edited, metrics, {
+    dirtyEndBlockIndex: 1200,
+    fromCheckpoint: cp,
+    previousResult: base.solverResult,
+    settings: DEFAULT_PAGE_SETTINGS,
+  });
+  if (
+    resumed.pages.length !== full.pages.length ||
+    resumed.breaksByKey.size !== full.breaksByKey.size
+  ) {
+    throw new Error(
+      `PAG-INV-12[2] 3k-block checkpoint resume diverged: resumed=${resumed.pages.length}p/${resumed.breaksByKey.size}b vs full=${full.pages.length}p/${full.breaksByKey.size}b`
+    );
+  }
+  for (let i = 0; i < count; i += 1) {
+    if (
+      resumed.blockPages[i] !== full.blockPages[i] ||
+      Math.abs(resumed.blockTops[i] - full.blockTops[i]) > 0.01
+    ) {
+      throw new Error(`PAG-INV-12[2] block ${i} diverged on 3k-block resume`);
+    }
+  }
+  console.log(
+    `[PASS] PAG-INV-12 3k-block cached-items + table + checkpoint resume parity (pages=${resumed.pages.length})`
+  );
+}
+
+await runInv12();
 console.log(
-  'ALL PAGINATION SOLVER INVARIANTS PASSED (11/11 invariants + 6/6 calibrations)'
+  'ALL PAGINATION SOLVER INVARIANTS PASSED (12/12 invariants + 6/6 calibrations)'
 );

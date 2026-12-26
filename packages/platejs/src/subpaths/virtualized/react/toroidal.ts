@@ -972,7 +972,15 @@ export function createToroidalSlotView(
     if (rebuilt) emitHolesSynced();
   };
 
+  let batchChangedIndices: number[] = [];
+
   const placerHostApi: ToroidalPlacerHost = {
+    consumeChangedIndices: () => {
+      if (batchChangedIndices.length === 0) return [];
+      const out = batchChangedIndices;
+      batchChangedIndices = [];
+      return out;
+    },
     getNaturalHeight: (index) => heights.getHeight(index),
     hasUnmeasuredBlocks: () => {
       const total = getTotalCount();
@@ -1021,6 +1029,7 @@ export function createToroidalSlotView(
             measuredBlocks.add(idx);
             if (Math.abs(heights.getHeight(idx) - naturalH) >= 0.5) {
               heights.setHeight(idx, naturalH);
+              batchChangedIndices.push(idx);
               anyChanged = true;
             }
           }
@@ -1057,6 +1066,7 @@ export function createToroidalSlotView(
             Math.abs(heights.getHeight(idx) - measuredH) >= 0.5
           ) {
             heights.setHeight(idx, measuredH);
+            batchChangedIndices.push(idx);
             anyChanged = true;
           }
         }

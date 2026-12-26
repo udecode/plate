@@ -38,6 +38,7 @@ import {
   runUnifiedLayoutPass,
   trySparseIncrementalLayoutPass,
   tryWarmSingleBlockFastPath,
+  tryWarmVirtualizedBlockFastPath,
 } from './layout-passes';
 import {
   createIdleSettlementController,
@@ -59,6 +60,7 @@ import {
   type InternalLayoutIntrospector,
   MAX_CONVERGENCE_PASSES,
   MAX_INCREMENTAL_DIRTY_INDICES,
+  type MeasuredTableMeta,
   type NormalizedFlowSnapshot,
   OBSERVED_VIEWPORT_BLOCK_OVERSCAN,
   type PageBreakEntry,
@@ -519,6 +521,9 @@ export function attachPaginationController(
   const probedLinesRef: RefObject<Map<string, CachedProbedBlock>> = {
     current: new Map(),
   };
+  const tableMetaByKeyRef: RefObject<Map<string, MeasuredTableMeta>> = {
+    current: new Map(),
+  };
   let disposed = false;
   let docVersion = 0;
   let composingBlockKey: string | null = null;
@@ -624,21 +629,30 @@ export function attachPaginationController(
           }
           const zoom = resolveZoom(editable);
           const changed: number[] = [];
-          let full = hasTableRef.current;
+          let full = false;
+          const placements = prev.solverResult?.placements;
           for (const e of entries) {
             if (!(e.target instanceof HTMLElement) || !e.target.isConnected) {
               continue;
             }
-            const idx = indexByKeyRef.current.get(
-              getDirectBlockKey(e.target, -1)
-            );
+            const key = getDirectBlockKey(e.target, -1);
+            const idx = indexByKeyRef.current.get(key);
             if (idx === undefined || idx < 0 || idx >= prev.heights.length) {
               continue;
             }
             const nextH =
               e.borderBoxSize?.[0]?.blockSize ??
               e.target.getBoundingClientRect().height / zoom;
-            if (Math.abs(nextH - (prev.heights[idx] ?? 0)) > 0.5) {
+            const prevNatH = prev.heights[idx] ?? 0;
+            const prevPl = placements?.[idx];
+            const prevRenderedH =
+              prevPl && prevPl.blockIndex === idx && prevPl.key === key
+                ? prevPl.height
+                : prevNatH;
+            if (
+              Math.abs(nextH - prevNatH) > 0.5 &&
+              Math.abs(nextH - prevRenderedH) > 1
+            ) {
               changed.push(idx);
               if (
                 !full &&
@@ -673,7 +687,10 @@ export function attachPaginationController(
       const host = getToroidalPlacerHost(editable);
       if (!host) return false;
       const more = host.measureNextBatch(budget);
-      if (!disposed) schedulePass('full');
+      const changed = host.consumeChangedIndices?.() ?? [];
+      if (!disposed && changed.length > 0) {
+        schedulePass('incremental', changed);
+      }
       return more;
     },
     onSettledChange: () => {
@@ -709,6 +726,7 @@ export function attachPaginationController(
     rowGapManager,
     scheduleOrRunResidualCorrection: residualCorrector.scheduleOrRun,
     scheduleSettlement: settlement.schedule,
+    scrollWindowRef,
     settings,
     sliceStateRef,
     syncBreakSignatures: (breaksByKey, resolveEl, resolvePrevEl) => {
@@ -725,6 +743,7 @@ export function attachPaginationController(
       }
     },
     syncObservedBlocks: blockWindowTracker.syncObservedBlocks,
+    tableMetaByKeyRef,
     win,
   };
 
@@ -740,25 +759,35 @@ export function attachPaginationController(
     const activeFlow = resolveFlowSource(flowPropRef.current, editor);
     flowSnapshotRef.current = activeFlow;
     const vChild = virtualizedChildRef.current;
+    const isVirtualized = Boolean(vChild && !vChild.printing && editor);
 
     if (
       mode === 'incremental' &&
       prev &&
       !hasInlineFlowInsertions(activeFlow) &&
-      !(vChild && !vChild.printing) &&
-      (tryWarmSingleBlockFastPath(
-        editable,
-        editableRect,
-        metrics,
-        breakMarginSigRef.current,
-        fragmentPort,
-        hasChromeChildrenRef.current,
-        dirtyIndices,
-        prev,
-        zoom
-      ) ||
+      ((isVirtualized
+        ? tryWarmVirtualizedBlockFastPath(
+            editable,
+            editor,
+            fragmentPort,
+            dirtyIndices,
+            prev,
+            zoom
+          )
+        : tryWarmSingleBlockFastPath(
+            editable,
+            editableRect,
+            metrics,
+            breakMarginSigRef.current,
+            fragmentPort,
+            hasChromeChildrenRef.current,
+            dirtyIndices,
+            prev,
+            zoom
+          )) ||
         trySparseIncrementalLayoutPass(
           passCtx,
+          vChild,
           editableRect,
           zoom,
           prev,
@@ -780,8 +809,28 @@ export function attachPaginationController(
         ? p
         : next
     );
-    blockWindowTracker.refreshForScroll(sliceStateRef.current);
-    residualCorrector.refreshForScroll(sliceStateRef.current);
+    const state = sliceStateRef.current;
+    blockWindowTracker.refreshForScroll(state);
+    residualCorrector.refreshForScroll(state);
+    if (state && state.pages.length > 24 && state.breaksByKey.size > 0) {
+      const overscanY = Math.max(1, metrics.pageStride) * 4;
+      const startY = Math.max(0, next.scrollTop - overscanY);
+      const endY =
+        Math.max(0, next.scrollTop) +
+        Math.max(1, next.viewportHeight) +
+        overscanY;
+      const unprobed: number[] = [];
+      for (const [k, br] of state.breaksByKey) {
+        if (probedLinesRef.current.has(k) || tableMetaByKeyRef.current.has(k)) {
+          continue;
+        }
+        const h = state.heights[br.index] ?? 0;
+        if (h <= 32) continue;
+        const top = state.blockTops[br.index] ?? 0;
+        if (top + h >= startY && top <= endY) unprobed.push(br.index);
+      }
+      if (unprobed.length > 0) schedulePass('incremental', unprobed);
+    }
   };
 
   const resizeTarget = scroller ?? editable;
@@ -797,6 +846,7 @@ export function attachPaginationController(
           }
           lastResizeW = nextW;
           probedLinesRef.current.clear();
+          tableMetaByKeyRef.current.clear();
           measuredHeightsRef.current.clear();
           blockMarginsRef.current.clear();
           updateScrollWindow();
@@ -958,6 +1008,7 @@ export function attachPaginationController(
     host?.setBreakHeightResolver?.(null);
     host?.setPlacer(null);
     probedLinesRef.current.clear();
+    tableMetaByKeyRef.current.clear();
     measuredHeightsRef.current.clear();
     blockMarginsRef.current.clear();
     editable.removeEventListener('keydown', onKeyDown);

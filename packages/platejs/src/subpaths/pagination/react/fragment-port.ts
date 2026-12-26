@@ -501,19 +501,42 @@ function applyExclusionsToDom(
         resumeY,
       };
     });
-    if (leafEl.getAttribute(CUT_ATTR) !== cutKind) {
-      leafEl.setAttribute(CUT_ATTR, cutKind);
+    const prevBands = prev?.cutBands.get(leafEl);
+    const unchangedCut =
+      leafEl.getAttribute(CUT_ATTR) === cutKind &&
+      prevBands !== undefined &&
+      prevBands.length === applied.length &&
+      prevBands.every(
+        (pb, bi) =>
+          Math.abs(pb.cutY - applied[bi].cutY) <= 0.25 &&
+          Math.abs(pb.resumeY - applied[bi].resumeY) <= 0.25
+      );
+    if (!unchangedCut) {
+      if (leafEl.getAttribute(CUT_ATTR) !== cutKind) {
+        leafEl.setAttribute(CUT_ATTR, cutKind);
+      }
+      writeBandPolygon(leafEl, applied);
     }
-    writeBandPolygon(leafEl, applied);
     cutElements.push(leafEl);
     cutBands.set(leafEl, applied);
   }
 
   const childGapElements: HTMLElement[] = [];
   const childGapEntries: ActiveChildGap[] = [];
+  const prevGapByEl =
+    prev && prev.childGapEntries.length > 0
+      ? new Map(prev.childGapEntries.map((entry) => [entry.el, entry.gapPx]))
+      : null;
   for (const [el, gapPx] of nextGaps) {
-    el.setAttribute(CHILD_GAP_ATTR, 'true');
-    setRuntimeStyle(el, 'pagination', { '--editor-child-gap': `${gapPx}px` });
+    const prevGap = prevGapByEl?.get(el);
+    if (
+      prevGap === undefined ||
+      Math.abs(prevGap - gapPx) > 0.25 ||
+      el.getAttribute(CHILD_GAP_ATTR) !== 'true'
+    ) {
+      el.setAttribute(CHILD_GAP_ATTR, 'true');
+      setRuntimeStyle(el, 'pagination', { '--editor-child-gap': `${gapPx}px` });
+    }
     childGapElements.push(el);
     childGapEntries.push({ el, gapPx });
   }

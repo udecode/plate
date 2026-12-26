@@ -131,6 +131,7 @@ export type PageSliceState = {
   collapsedMargins: number[];
   flowFlags: number[];
   heights: number[];
+  items?: readonly FlowBlockItem[];
   keys: string[];
   pages: PageLayoutPage[];
   placedInsertionPages: Map<string, number>;

@@ -2,6 +2,7 @@ import type { BlockPlacer } from './contracts';
 
 /** View-local bridge allowing pagination to attach a `BlockPlacer` and run idle settlement over live toroidal slots. */
 export interface ToroidalPlacerHost {
+  readonly consumeChangedIndices?: () => readonly number[];
   readonly getNaturalHeight: (index: number) => number;
   readonly hasUnmeasuredBlocks: () => boolean;
   readonly isBlockMeasured: (index: number) => boolean;

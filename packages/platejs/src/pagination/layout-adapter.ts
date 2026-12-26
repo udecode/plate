@@ -240,7 +240,14 @@ export function solveLayoutToSliceState(
   const blockEndPages = new Array<number>(count);
   const blockTops = new Array<number>(count);
   const breaksByKey = new Map<string, PageBreakEntry>();
-  const expandedFns = expandTransitiveFootnotes(items);
+  let hasAnyFootnotes = false;
+  for (let i = 0; i < count; i += 1) {
+    if (items[i]?.footnotes?.length) {
+      hasAnyFootnotes = true;
+      break;
+    }
+  }
+  const expandedFns = hasAnyFootnotes ? expandTransitiveFootnotes(items) : null;
 
   const solverBlocks: FlowSolverBlock[] = items.map((item, i) => {
     const h = Math.max(0, item.height);
@@ -249,7 +256,7 @@ export function solveLayoutToSliceState(
     collapsedMargins[i] = item.collapsedMarginTop;
     flowFlags[i] = blockFlowFlags(item);
     trailingPaddings[i] = Math.max(0, item.trailingPadding ?? 0);
-    const fns = expandedFns.get(item.key);
+    const fns = expandedFns?.get(item.key);
     return {
       collapsedMarginTop: item.collapsedMarginTop,
       ...(item.columnBreakBefore ? { columnBreakBefore: true } : {}),
@@ -353,9 +360,15 @@ export function solveLayoutToSliceState(
         })
       : [makeLayoutPage(0, 0, metrics, 0, 0)];
 
-  const plByIdx = new Map(
-    solverResult.placements.map((pl) => [pl.blockIndex, pl])
-  );
+  const { placements } = solverResult;
+  const densePlacements =
+    placements.length === count &&
+    (count === 0 ||
+      (placements[0]?.blockIndex === 0 &&
+        placements[count - 1]?.blockIndex === count - 1));
+  const plByIdx = densePlacements
+    ? null
+    : new Map(placements.map((pl) => [pl.blockIndex, pl]));
   const firstBodyStart =
     (pages[0]?.top ?? 0) + (pages[0]?.contentRect.top ?? metrics.margins.top);
   let domFlowBottom = firstBodyStart;
@@ -366,7 +379,9 @@ export function solveLayoutToSliceState(
 
   for (let i = 0; i < count; i += 1) {
     const key = keys[i];
-    const pl = plByIdx.get(i);
+    const directPl = densePlacements ? placements[i] : undefined;
+    const pl =
+      directPl && directPl.blockIndex === i ? directPl : plByIdx?.get(i);
     if (!pl) {
       blockPages[i] = 0;
       blockEndPages[i] = 0;
@@ -413,6 +428,7 @@ export function solveLayoutToSliceState(
     collapsedMargins,
     flowFlags,
     heights,
+    items,
     keys,
     pages,
     placedInsertionPages,
