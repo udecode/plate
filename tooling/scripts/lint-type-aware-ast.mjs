@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { AMBIENT_TYPE_RE } from './lint-type-aware-generated.mjs';
 import { REPO_ROOT } from './lint-type-aware-units.mjs';
-import { resolveAstParserStrict } from './vnext-esbuild.mjs';
+import { parseSourceAst, resolveAstParserStrict } from './vnext-esbuild.mjs';
 
 const GIT_BLOB_SHA_RE = /^[0-9a-f]{40}$/u;
 
@@ -270,6 +271,34 @@ export const collectPatternNames = (node, out) => {
       );
     }
   }
+};
+
+export const hasRealAmbientDeclaration = (source, filePath, root) => {
+  if (!AMBIENT_TYPE_RE.test(source)) return false;
+  const parser = getParser(root);
+  if (!parser) return true;
+  let ast;
+  try {
+    ast = parseSourceAst(parser, source, filePath, { attachComment: false });
+  } catch {
+    return true;
+  }
+  for (const stmt of ast.program.body) {
+    if (
+      stmt.type === 'TSModuleDeclaration' &&
+      (stmt.global || stmt.declare || stmt.id?.type === 'StringLiteral')
+    ) {
+      return true;
+    }
+    if (
+      (stmt.type === 'ExportNamedDeclaration' ||
+        stmt.type === 'ExportDefaultDeclaration') &&
+      stmt.declaration?.type === 'TSModuleDeclaration'
+    ) {
+      return true;
+    }
+  }
+  return false;
 };
 
 export const collectNormalizedIdentifiers = (node, out) => {

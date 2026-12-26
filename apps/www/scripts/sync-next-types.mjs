@@ -13,8 +13,11 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { restoreCachedDir, saveCachedDir } from './www-typecheck-cache.mjs';
+
 const ROUTE_FILE_EXT_RE = /\.(?:mdx?|jsx?|tsx?|mjs|mts|cjs|cts)$/u;
 const STAMP_VERSION = 1;
+const NEXT_TYPES_REQUIRED_FILES = ['validator.ts', 'routes.d.ts'];
 
 function collectFiles(dir, prefix = '') {
   const result = new Map();
@@ -165,6 +168,37 @@ export function syncNextTypes(
     return { skipped: true };
   }
 
+  const writeLocalStamp = () => {
+    try {
+      mkdirSync(path.dirname(stampPath), { recursive: true });
+      writeFileSync(
+        stampPath,
+        `${JSON.stringify({
+          inputHash,
+          outputs: collectFileStats(typesDir),
+          version: STAMP_VERSION,
+        })}\n`
+      );
+    } catch {
+      // Best-effort stamp write.
+    }
+  };
+
+  if (
+    process.env.PLATE_WWW_FORCE_TYPEGEN !== '1' &&
+    restoreCachedDir(
+      appRoot,
+      'next-types',
+      inputHash,
+      typesDir,
+      NEXT_TYPES_REQUIRED_FILES,
+      { preserveMtimes: true }
+    )
+  ) {
+    writeLocalStamp();
+    return { cached: true, skipped: true };
+  }
+
   const before = collectFiles(typesDir);
   rmSync(typesDir, { force: true, recursive: true });
 
@@ -189,19 +223,14 @@ export function syncNextTypes(
     }
   }
 
-  try {
-    mkdirSync(path.dirname(stampPath), { recursive: true });
-    writeFileSync(
-      stampPath,
-      `${JSON.stringify({
-        inputHash,
-        outputs: collectFileStats(typesDir),
-        version: STAMP_VERSION,
-      })}\n`
-    );
-  } catch {
-    // Best-effort stamp write.
-  }
+  saveCachedDir(
+    appRoot,
+    'next-types',
+    inputHash,
+    typesDir,
+    NEXT_TYPES_REQUIRED_FILES
+  );
+  writeLocalStamp();
 
   return { skipped: false };
 }

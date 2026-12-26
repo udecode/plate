@@ -3,12 +3,19 @@ import path from 'node:path';
 
 import { canonicalizePackageJson } from './lint-type-aware-cache.mjs';
 import {
-  AMBIENT_TYPE_RE,
   hasValidGeneratedDirHashes,
   loadPackageSubpathReverseMap,
   planGeneratedDirInvalidation,
 } from './lint-type-aware-generated.mjs';
 import {
+  readFileIfImportingTarget,
+  rgMentioningStems,
+  specMatchesTarget,
+  subtreeImportersOf,
+  targetImportKeysOf,
+} from './lint-type-aware-importers.mjs';
+import {
+  hasRealAmbientDeclaration,
   hasUnchangedExportSignature,
   importerLeaksTargetIntoExports,
   readGitBlob,
@@ -16,12 +23,7 @@ import {
 import {
   buildFileFingerprintState,
   readCleanSnapshot,
-  readFileIfImportingTarget,
   resolveGeneratedState,
-  rgMentioningStems,
-  specMatchesTarget,
-  subtreeImportersOf,
-  targetImportKeysOf,
   writeCleanSnapshot,
 } from './lint-type-aware-snapshot.mjs';
 import {
@@ -179,7 +181,7 @@ export const planIncrementalDeltaTargets = ({
       return null;
     }
     const curSource = readFileSync(absPath, 'utf-8');
-    if (AMBIENT_TYPE_RE.test(curSource)) return null;
+    if (hasRealAmbientDeclaration(curSource, filePath, root)) return null;
     closure.add(filePath);
     const prevExportSigEntry = previousSnapshot.dirtyExportSigs?.[filePath];
     const prevExportSig =
@@ -242,7 +244,14 @@ export const planIncrementalDeltaTargets = ({
   while (queue.length > 0) {
     const batch = queue.splice(0);
     const needles = new Set();
+    const pkgNeedles = new Set();
+    const tildeNeedles = new Set();
     const targetKeySet = new Set();
+    const addNeedle = (filePath, needle) => {
+      needles.add(needle);
+      if (filePath.startsWith('packages/')) pkgNeedles.add(needle);
+      else if (filePath.startsWith('apps/')) tildeNeedles.add(needle);
+    };
     for (const filePath of batch) {
       if (TEST_FILE_RE.test(filePath)) continue;
       if (
@@ -266,12 +275,12 @@ export const planIncrementalDeltaTargets = ({
           for (const spec of mappedSpecs) {
             if (ROOT_PACKAGE_SPECS.has(spec)) return null;
             targetKeySet.add(spec);
-            needles.add(spec);
+            addNeedle(filePath, spec);
           }
         }
         if (!enqueueSubtreeImporters(filePath, 'index', fileKeys)) return null;
         if (parentName.length >= 4 && !GENERIC_STEMS.has(parentName)) {
-          needles.add(parentName);
+          addNeedle(filePath, parentName);
         } else {
           const grandDir = path.posix.dirname(dir);
           const grandName = path.posix.basename(grandDir);
@@ -290,7 +299,7 @@ export const planIncrementalDeltaTargets = ({
           ) {
             return null;
           }
-          needles.add(`${grandName}/${parentName}`);
+          addNeedle(filePath, `${grandName}/${parentName}`);
         }
         continue;
       }
@@ -305,7 +314,7 @@ export const planIncrementalDeltaTargets = ({
           }
         }
         if (parentName && parentName !== '.' && !parentName.startsWith('(')) {
-          needles.add(`${parentName}/${stem}`);
+          addNeedle(filePath, `${parentName}/${stem}`);
         }
         continue;
       }
@@ -327,16 +336,20 @@ export const planIncrementalDeltaTargets = ({
           ) {
             return null;
           }
-          needles.add(parentName);
+          addNeedle(filePath, parentName);
         } else {
-          needles.add(`${parentName}/${stem}`);
+          addNeedle(filePath, `${parentName}/${stem}`);
         }
         continue;
       }
-      needles.add(stem);
+      addNeedle(filePath, stem);
     }
     if (needles.size === 0) continue;
     const needleList = [...needles];
+    const matchOptions = {
+      pkgNeedles: [...pkgNeedles],
+      tildeNeedles: [...tildeNeedles],
+    };
     const hits = rgMentioningStems(root, needleList);
     if (hits === null) return null;
     for (const hit of hits) {
@@ -347,7 +360,8 @@ export const planIncrementalDeltaTargets = ({
         hitAbs,
         hit,
         needleList,
-        targetKeySet
+        targetKeySet,
+        matchOptions
       );
       if (hitContent === null) continue;
       if (!addClosure(hit)) return null;
@@ -357,7 +371,13 @@ export const planIncrementalDeltaTargets = ({
           importerPath: hit,
           importerSource: hitContent,
           matchesSpec: (spec) =>
-            specMatchesTarget(hit, spec, needleList, targetKeySet),
+            specMatchesTarget(
+              hit,
+              spec,
+              needleList,
+              targetKeySet,
+              matchOptions
+            ),
           root,
         })
       ) {

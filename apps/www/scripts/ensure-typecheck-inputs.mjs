@@ -11,6 +11,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ensureRegistry } from './registry-cache.mjs';
+import {
+  ensureSourceDir,
+  ensureTypecheckRegistryInputs,
+  resolveWwwTypecheckCacheRoot,
+} from './www-typecheck-cache.mjs';
 
 function runPnpm(appRoot, args) {
   const result = spawnSync('pnpm', args, {
@@ -21,12 +26,6 @@ function runPnpm(appRoot, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-function hasCompleteSourceModule(filePath, marker, suffix) {
-  if (!existsSync(filePath)) return false;
-  const content = readFileSync(filePath, 'utf-8').trimEnd();
-  return content.includes(marker) && content.endsWith(suffix);
-}
-
 export function assertBunMatchesTypescript(appRoot = process.cwd()) {
   const bunBin = path.join(appRoot, '../../node_modules/.bin/bun');
   const { version: typescriptVersion } = JSON.parse(
@@ -35,7 +34,13 @@ export function assertBunMatchesTypescript(appRoot = process.cwd()) {
       'utf-8'
     )
   );
-  const stampPath = path.join(appRoot, '.next', '.plate-bun-ts-stamp.json');
+  const sharedCacheRoot = resolveWwwTypecheckCacheRoot(appRoot);
+  const stampPaths = [
+    ...(sharedCacheRoot
+      ? [path.join(sharedCacheRoot, 'bun-ts-stamp.json')]
+      : []),
+    path.join(appRoot, '.next', '.plate-bun-ts-stamp.json'),
+  ];
   let bunFingerprint = null;
   try {
     const resolvedBin = realpathSync(bunBin);
@@ -46,16 +51,21 @@ export function assertBunMatchesTypescript(appRoot = process.cwd()) {
       size: stat.size,
       typescriptVersion,
     };
-    if (existsSync(stampPath)) {
-      const cached = JSON.parse(readFileSync(stampPath, 'utf-8'));
-      if (
-        cached?.resolvedBin === bunFingerprint.resolvedBin &&
-        cached?.size === bunFingerprint.size &&
-        cached?.mtimeMs === bunFingerprint.mtimeMs &&
-        cached?.typescriptVersion === typescriptVersion &&
-        cached?.bunTypescript === typescriptVersion
-      ) {
-        return;
+    for (const stampPath of stampPaths) {
+      if (!existsSync(stampPath)) continue;
+      try {
+        const cached = JSON.parse(readFileSync(stampPath, 'utf-8'));
+        if (
+          cached?.resolvedBin === bunFingerprint.resolvedBin &&
+          cached?.size === bunFingerprint.size &&
+          cached?.mtimeMs === bunFingerprint.mtimeMs &&
+          cached?.typescriptVersion === typescriptVersion &&
+          cached?.bunTypescript === typescriptVersion
+        ) {
+          return;
+        }
+      } catch {
+        // Try next stamp path or fall through to live bun --print check.
       }
     }
   } catch {
@@ -82,14 +92,14 @@ export function assertBunMatchesTypescript(appRoot = process.cwd()) {
     );
   }
   if (bunFingerprint) {
-    try {
-      mkdirSync(path.dirname(stampPath), { recursive: true });
-      writeFileSync(
-        stampPath,
-        `${JSON.stringify({ ...bunFingerprint, bunTypescript, bunVersion })}\n`
-      );
-    } catch {
-      // Best-effort stamp write.
+    const payload = `${JSON.stringify({ ...bunFingerprint, bunTypescript, bunVersion })}\n`;
+    for (const stampPath of stampPaths) {
+      try {
+        mkdirSync(path.dirname(stampPath), { recursive: true });
+        writeFileSync(stampPath, payload);
+      } catch {
+        // Best-effort stamp write.
+      }
     }
   }
 }
@@ -98,25 +108,14 @@ export function ensureTypecheckInputs(
   appRoot = process.cwd(),
   { manifestsOnly = false } = {}
 ) {
-  ensureRegistry(appRoot, { onlyIfMissing: true, quiet: true });
-
-  if (
-    !manifestsOnly &&
-    (!hasCompleteSourceModule(
-      path.join(appRoot, '.source/browser.ts'),
-      'export default browserCollections;',
-      'export default browserCollections;'
-    ) ||
-      !hasCompleteSourceModule(
-        path.join(appRoot, '.source/server.ts'),
-        'export const docs =',
-        ');'
-      ))
-  ) {
-    runPnpm(appRoot, ['run', 'build:source']);
+  if (manifestsOnly) {
+    ensureRegistry(appRoot, { onlyIfMissing: true, quiet: true });
+  } else if (!ensureTypecheckRegistryInputs(appRoot)) {
+    ensureRegistry(appRoot, { onlyIfMissing: true, quiet: true });
   }
 
   if (!manifestsOnly) {
+    ensureSourceDir(appRoot);
     assertBunMatchesTypescript(appRoot);
   }
 

@@ -5,14 +5,20 @@ import {
   collectPatternNames,
   getParser,
   hasAnyTypeQuery,
+  hasRealAmbientDeclaration,
   jsxComponentReturnKind,
   normalizeNode,
   paramsExplicitlyTyped,
   readGitBlob,
 } from './lint-type-aware-ast.mjs';
+import { LINTABLE_FILE_RE } from './lint-type-aware-units.mjs';
 import { parseSourceAst } from './vnext-esbuild.mjs';
 
-export { readGitBlob };
+export { hasRealAmbientDeclaration, readGitBlob };
+
+const JS_LIKE_RE = /\.[cm]?jsx?$/u;
+const JSDOC_TYPE_TAG_RE =
+  /\/\*\*[\s\S]*?@(?:type|typedef|param|returns?|template|satisfies|callback|overload|enum|import)\b/u;
 
 const EXPORT_TYPES = new Set([
   'ExportAllDeclaration',
@@ -69,16 +75,7 @@ const expandoAssignmentRootName = (stmt) => {
  * explicitly typed functions/JSX components and explicitly typed variable
  * initializers. Returns null if the file cannot be parsed cleanly.
  */
-export const computeExportSignature = (source, filePath, root) => {
-  const parser = getParser(root);
-  if (!parser) return null;
-  let ast;
-  try {
-    ast = parseSourceAst(parser, source, filePath, { attachComment: false });
-  } catch {
-    return null;
-  }
-  const isTsx = filePath.endsWith('.tsx') || filePath.endsWith('.jsx');
+const collectExportReachable = (ast, isTsx) => {
   const imports = [];
   const entries = [];
   let hasOpaque = false;
@@ -153,6 +150,23 @@ export const computeExportSignature = (source, filePath, root) => {
   const statements = [...keptByIndex.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, normalized]) => normalized);
+  return { hasOpaque, imports, seenNames, statements };
+};
+
+export const computeExportSignature = (source, filePath, root) => {
+  if (JS_LIKE_RE.test(filePath) && JSDOC_TYPE_TAG_RE.test(source)) {
+    return null;
+  }
+  const parser = getParser(root);
+  if (!parser) return null;
+  let ast;
+  try {
+    ast = parseSourceAst(parser, source, filePath, { attachComment: false });
+  } catch {
+    return null;
+  }
+  const isTsx = filePath.endsWith('.tsx') || filePath.endsWith('.jsx');
+  const { imports, statements } = collectExportReachable(ast, isTsx);
   const bodyJson = JSON.stringify(statements);
   const usedImports = [];
   for (const stmt of imports) {
@@ -258,7 +272,9 @@ export const importerLeaksTargetIntoExports = ({
   matchesSpec,
   root,
 }) => {
-  if (!/\.[cm]?tsx?$/u.test(importerPath)) return true;
+  if (!LINTABLE_FILE_RE.test(importerPath)) return true;
+  const isJs = JS_LIKE_RE.test(importerPath);
+  if (isJs && JSDOC_TYPE_TAG_RE.test(importerSource)) return true;
   const parser = getParser(root);
   if (!parser) return true;
   let ast;
@@ -272,7 +288,6 @@ export const importerLeaksTargetIntoExports = ({
   const isTsx = importerPath.endsWith('.tsx') || importerPath.endsWith('.jsx');
   const importedFromTarget = new Set();
   const importedFromOther = new Set();
-  const normalizedExports = [];
   for (const stmt of ast.program.body) {
     if (stmt.type === 'ImportDeclaration') {
       const source = stmt.source?.value;
@@ -284,8 +299,31 @@ export const importerLeaksTargetIntoExports = ({
           if (spec.local?.name) bucket.add(spec.local.name);
         }
       }
-      continue;
     }
+  }
+  if (isJs) {
+    for (const stmt of ast.program.body) {
+      if (
+        EXPORT_TYPES.has(stmt.type) &&
+        stmt.source?.value &&
+        matchesSpec(stmt.source.value)
+      ) {
+        return true;
+      }
+    }
+    const { hasOpaque, seenNames, statements } = collectExportReachable(
+      ast,
+      isTsx
+    );
+    if (hasOpaque) return true;
+    if (statements.length === 0) return false;
+    for (const localName of importedFromTarget) {
+      if (seenNames.has(localName)) return true;
+    }
+    return false;
+  }
+  const normalizedExports = [];
+  for (const stmt of ast.program.body) {
     if (!EXPORT_TYPES.has(stmt.type)) continue;
     if (stmt.source?.value && matchesSpec(stmt.source.value)) return true;
     if (!isExplicitlyTypedExport(stmt, isTsx, importedFromOther)) return true;
@@ -301,7 +339,7 @@ export const importerLeaksTargetIntoExports = ({
 };
 
 export const computeExportSignatureHash = (source, filePath, root) => {
-  if (!/\.[cm]?tsx?$/u.test(filePath)) return null;
+  if (!LINTABLE_FILE_RE.test(filePath)) return null;
   const sig = computeExportSignature(source, filePath, root);
   if (sig === null) return null;
   return createHash('sha256').update(sig).digest('hex');
@@ -319,7 +357,7 @@ export const hasUnchangedExportSignature = ({
   prevHash,
   root,
 }) => {
-  if (!/\.[cm]?tsx?$/u.test(filePath)) return false;
+  if (!LINTABLE_FILE_RE.test(filePath)) return false;
   if (typeof prevExportSig === 'string' && prevExportSig.length === 64) {
     const curSigHash = computeExportSignatureHash(curSource, filePath, root);
     return curSigHash !== null && curSigHash === prevExportSig;
