@@ -7,6 +7,7 @@ import {
 } from '../../core';
 import { isStoredSchemaIdentity } from '../../core/persistence';
 import { utf8ByteLength } from '../local/blind-relay-core';
+import { canonicalAuditChange } from '../server/audit';
 import type {
   StoredRoom,
   SyncRoomUpdateResult,
@@ -1069,7 +1070,7 @@ export function sqliteStorage(
             : steps;
         return filtered.map((env) => ({
           at: env.timestamp,
-          change: env,
+          change: canonicalAuditChange(env),
           ...(env.entryMeta ? { entryMeta: cloneValue(env.entryMeta) } : {}),
           version: env.revision ?? 0,
           writer: env.actorId,

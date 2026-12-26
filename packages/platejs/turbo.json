@@ -2669,6 +2669,7 @@
         "test:partition:root",
         "test:partition:static",
         "test:partition:sync",
+        "test:partition:sync-cloudflare",
         "test:partition:table",
         "test:partition:table-react",
         "test:partition:toc",
@@ -5582,6 +5583,33 @@
         "!test/sync/server/**",
         "!test/sync/server.*",
         "!test/sync/server-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync-cloudflare": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-cloudflare",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/sync/cloudflare/**",
+        "test/sync/cloudflare/**",
+        "test/sync/cloudflare.*",
+        "test/sync/cloudflare-*"
       ],
       "env": [
         "BENCH_MEASURE",

@@ -749,6 +749,7 @@
     "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs root",
     "test:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs static",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync",
+    "test:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-cloudflare",
     "test:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table",
     "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",
     "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
