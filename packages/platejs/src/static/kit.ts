@@ -19,7 +19,9 @@ import { isPluginNode } from '../core/plugin-core';
 import {
   isUnsafeReactAttr,
   RESERVED_EDITOR_HOST_ATTRS,
+  SAFE_ATTR_NAME_RE,
   sanitizeReactStyle,
+  sanitizeUrlAttrValue,
 } from '../core/render-spec';
 import {
   type CompiledSchema,
@@ -192,6 +194,7 @@ export function mergeAttributes(
   for (const [k, v] of Object.entries(source)) {
     if (
       isUnsafeReactAttr(k) ||
+      !SAFE_ATTR_NAME_RE.test(k) ||
       v === undefined ||
       (skipReserved && RESERVED_EDITOR_HOST_ATTRS.has(k.toLowerCase()))
     ) {
@@ -210,6 +213,9 @@ export function mergeAttributes(
           target.style = { ...(target.style as object), ...safe };
         }
       }
+    } else if (typeof v === 'string') {
+      const safe = sanitizeUrlAttrValue(k, v);
+      if (safe !== null) target[k] = safe;
     } else target[k] = v;
   }
 }
@@ -690,7 +696,13 @@ export function toStaticReactProps(
   const out: Record<string, unknown> = {};
   if (attrs) {
     for (const [rawKey, val] of Object.entries(attrs)) {
-      if (val === undefined || isUnsafeReactAttr(rawKey)) continue;
+      if (
+        val === undefined ||
+        isUnsafeReactAttr(rawKey) ||
+        !SAFE_ATTR_NAME_RE.test(rawKey)
+      ) {
+        continue;
+      }
       const mappedKey = STATIC_REACT_ATTR_MAP[rawKey.toLowerCase()] ?? rawKey;
       if (isUnsafeReactAttr(mappedKey)) continue;
       if (mappedKey === 'style') {
@@ -716,7 +728,8 @@ export function toStaticReactProps(
             ? `${out.className} ${val}`
             : val;
       } else {
-        out[mappedKey] = val;
+        const safe = sanitizeUrlAttrValue(rawKey, val);
+        if (safe !== null) out[mappedKey] = safe;
       }
     }
   }

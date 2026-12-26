@@ -1,5 +1,4 @@
 import {
-  applyStepsToValue,
   type Descendant,
   type DocumentValue,
   type ElementNode,
@@ -168,7 +167,7 @@ export const resolvePointFromAt = (
   readonly root?: string;
 } | null => {
   if (Array.isArray(at)) {
-    const curVal = applyStepsToValue(ctx.session.host.getValue(), ctx.tx.steps);
+    const curVal = ctx.tx.getValue();
     const node = getNodeAtDoc(curVal, at as Path, optRoot);
     if (node && isTextNode(node)) {
       return {
@@ -223,7 +222,7 @@ export const recordExpandedRangeDelete = (
     }
     return start;
   }
-  const curVal = applyStepsToValue(ctx.session.host.getValue(), ctx.tx.steps);
+  const curVal = ctx.tx.getValue();
   const startLeaf = getNodeAtDoc(curVal, start.path, root);
   if (startLeaf && isTextNode(startLeaf)) {
     const tail = Math.max(0, startLeaf.text.length - start.offset);

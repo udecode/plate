@@ -51,7 +51,19 @@ export interface SyncWebSocketLike {
   readonly bufferedAmount?: number;
   readonly close: (code?: number, reason?: string) => void;
   readonly getBufferedAmount?: () => number;
+  readonly off?: (
+    type: 'close' | 'error' | 'message',
+    listener: (...args: readonly unknown[]) => void
+  ) => void;
   readonly on?: (
+    type: 'close' | 'error' | 'message',
+    listener: (...args: readonly unknown[]) => void
+  ) => void;
+  readonly removeEventListener?: (
+    type: 'close' | 'error' | 'message',
+    listener: (event: unknown) => void
+  ) => void;
+  readonly removeListener?: (
     type: 'close' | 'error' | 'message',
     listener: (...args: readonly unknown[]) => void
   ) => void;
@@ -111,10 +123,18 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
       }
     };
     let closed = false;
+    let detached = false;
+    let detachListeners = () => {};
+    const detach = () => {
+      if (detached) return;
+      detached = true;
+      detachListeners();
+    };
     const connection = server.connect(
       {
         close: (code, reason) => {
           closed = true;
+          detach();
           closeSocket(code, reason);
         },
         send: (data) => {
@@ -124,6 +144,7 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
             if (queued > MAX_PRESENCE_BUFFERED_BYTES) return;
           } else if (queued > MAX_DOCUMENT_BUFFERED_BYTES) {
             closed = true;
+            detach();
             closeSocket(
               SLOW_CONSUMER_CLOSE_CODE,
               'The socket buffered too much data.'
@@ -135,6 +156,7 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
             socket.send(data);
           } catch {
             closed = true;
+            detach();
             connection.close();
           }
         },
@@ -150,22 +172,47 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
       }
     };
     const onClose = () => {
+      detach();
       if (closed) return;
       closed = true;
       connection.close();
     };
 
-    if (typeof socket.on === 'function') {
-      socket.on('message', onMessage);
-      socket.on('close', onClose);
-      socket.on('error', onClose);
-    } else if (typeof socket.addEventListener === 'function') {
-      socket.addEventListener('message', onMessage);
-      socket.addEventListener('close', onClose);
-      socket.addEventListener('error', onClose);
+    if (!closed) {
+      if (typeof socket.on === 'function') {
+        socket.on('message', onMessage);
+        socket.on('close', onClose);
+        socket.on('error', onClose);
+        detachListeners = () => {
+          const remove = socket.off ?? socket.removeListener;
+          if (typeof remove === 'function') {
+            remove.call(socket, 'message', onMessage);
+            remove.call(socket, 'close', onClose);
+            remove.call(socket, 'error', onClose);
+          }
+        };
+      } else if (typeof socket.addEventListener === 'function') {
+        socket.addEventListener('message', onMessage);
+        socket.addEventListener('close', onClose);
+        socket.addEventListener('error', onClose);
+        detachListeners = () => {
+          if (typeof socket.removeEventListener === 'function') {
+            socket.removeEventListener('message', onMessage);
+            socket.removeEventListener('close', onClose);
+            socket.removeEventListener('error', onClose);
+          }
+        };
+      }
     }
 
-    return connection;
+    return {
+      ...connection,
+      close: () => {
+        closed = true;
+        detach();
+        connection.close();
+      },
+    };
   };
 
   return Object.assign(attach, {

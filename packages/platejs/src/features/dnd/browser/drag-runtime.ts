@@ -2559,7 +2559,14 @@ export function attachDragRuntime(
 
   return {
     destroy: () => {
-      resetDrag();
+      clearRestAndRepaint();
+      if (readActiveDragSession(doc)?.sourceEditable === editable) {
+        endActiveDragSession(doc);
+        stopDragAutoscroll(doc);
+      }
+      if (readDropIndicator(editable) !== null) {
+        dragApi.indicate(null);
+      }
       releaseCopyModifierTracker();
       ac.abort();
     },

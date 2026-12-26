@@ -37,6 +37,7 @@ type NavigationRootFeedback = {
   applied: NavigationAppliedSnapshot[];
   owner: CoreEditor | null;
   pulse: number;
+  readonly root: HTMLElement;
   targetKey: NodeKey | string | null;
   timeout: ReturnType<typeof setTimeout> | null;
   unsubscribeCommit: (() => void) | null;
@@ -122,6 +123,14 @@ function restoreNavigationFeedback(state: NavigationRootFeedback): void {
   state.applied = [];
   state.targetKey = null;
   restoreViewAttributes(snapshots);
+  state.owner?.getPort(NAV_FEEDBACK_PORT)?.untrackRoot(state.root);
+  if (
+    !state.root.isConnected &&
+    NAV_FEEDBACK_BY_ROOT.get(state.root) === state
+  ) {
+    NAV_FEEDBACK_BY_ROOT.delete(state.root);
+    NAV_CLEANUP_BY_ROOT.delete(state.root);
+  }
 }
 
 const NAV_SEMANTIC_SELECTOR =
@@ -373,6 +382,7 @@ export function navigationFeedbackFlashTarget(
       applied: [],
       owner: editor,
       pulse: 0,
+      root,
       targetKey: null,
       timeout: null,
       unsubscribeCommit: null,
@@ -387,12 +397,11 @@ export function navigationFeedbackFlashTarget(
       }
       editor.getPort(NAV_FEEDBACK_PORT)?.untrackRoot(root);
     });
-  } else {
-    feedback.owner = editor;
   }
-  editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
 
   restoreNavigationFeedback(feedback);
+  feedback.owner = editor;
+  editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
   feedback.pulse += 1;
   const { pulse } = feedback;
   feedback.targetKey = trackKey;
@@ -491,15 +500,15 @@ const BaseNavigationFeedbackPlugin =
         createSessionState: (host) => {
           const activeRoots = new Set<HTMLElement>();
           const pruneDisconnected = () => {
-            for (const tracked of activeRoots) {
+            for (const tracked of [...activeRoots]) {
               if (!tracked.isConnected) {
+                activeRoots.delete(tracked);
                 const active = NAV_FEEDBACK_BY_ROOT.get(tracked);
                 if (active) {
                   restoreNavigationFeedback(active);
                   NAV_FEEDBACK_BY_ROOT.delete(tracked);
                   NAV_CLEANUP_BY_ROOT.delete(tracked);
                 }
-                activeRoots.delete(tracked);
               }
             }
           };
@@ -510,11 +519,13 @@ const BaseNavigationFeedbackPlugin =
             },
             untrackRoot: (root: HTMLElement) => {
               activeRoots.delete(root);
+              pruneDisconnected();
             },
           });
           return {
             onDestroy: () => {
-              for (const root of activeRoots) {
+              for (const root of [...activeRoots]) {
+                activeRoots.delete(root);
                 const active = NAV_FEEDBACK_BY_ROOT.get(root);
                 if (
                   active &&

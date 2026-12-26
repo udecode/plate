@@ -1,5 +1,4 @@
 import {
-  applyStepsToValue,
   blocksDuplicate,
   blocksInsert,
   blocksReset,
@@ -432,7 +431,7 @@ export function handleInterceptTx(
       explicitlyTouched.add(step.id);
     }
   }
-  const afterRaw = applyStepsToValue(beforeValue, recordedSteps);
+  const afterRaw = ctx.rawTx.getValue();
   const remapSteps = buildRemapRecordSteps(
     beforeSuggestions,
     recordedSteps,

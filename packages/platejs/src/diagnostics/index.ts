@@ -2015,7 +2015,7 @@ export function createDiagnosticsController(
     return items;
   };
 
-  return {
+  const controller: DiagnosticsController = {
     acquire: () => {
       active = true;
       ensureInitialized();
@@ -2072,6 +2072,9 @@ export function createDiagnosticsController(
       for (const cleanup of actionProviderCleanups) cleanup();
       actionProviderCleanups = [];
       stateListeners.clear();
+      if (editor && DIAGNOSTICS_CONTROLLERS.get(editor) === controller) {
+        DIAGNOSTICS_CONTROLLERS.delete(editor);
+      }
     },
     docId: () => docId,
     getDiagnostics: () => {
@@ -2177,6 +2180,7 @@ export function createDiagnosticsController(
       };
     },
   };
+  return controller;
 }
 
 /** Creates a decoration source that renders stored diagnostics as editor highlights. */
@@ -2345,22 +2349,37 @@ export function createDiagnosticsPlugin(
   options: DiagnosticsPluginOptions = {}
 ) {
   const controllers = new WeakMap<Editor, DiagnosticsController>();
-  const getController = (editor: Editor): DiagnosticsController => {
-    let ctrl = controllers.get(editor);
-    if (!ctrl) {
-      ctrl = createDiagnosticsController(editor, options);
-      controllers.set(editor, ctrl);
-    }
-    return ctrl;
-  };
   const decorationSources = new WeakMap<
     Editor,
     ReturnType<typeof createDiagnosticDecorationSource>
   >();
-  const getDecorationSource = (editor: Editor) => {
+  const getController = (editor: Editor): DiagnosticsController => {
+    let ctrl = controllers.get(editor);
+    if (!ctrl) {
+      const raw = createDiagnosticsController(editor, options);
+      const created: DiagnosticsController = {
+        ...raw,
+        dispose: () => {
+          if (controllers.get(editor) === created) {
+            controllers.delete(editor);
+          }
+          if (DIAGNOSTICS_CONTROLLERS.get(editor) === created) {
+            DIAGNOSTICS_CONTROLLERS.delete(editor);
+          }
+          decorationSources.delete(editor);
+          raw.dispose();
+        },
+      };
+      controllers.set(editor, created);
+      ctrl = created;
+    }
+    return ctrl;
+  };
+  const getExistingDecorationSource = (editor: Editor) => {
+    const ctrl = controllers.get(editor);
+    if (!ctrl) return null;
     let src = decorationSources.get(editor);
     if (!src) {
-      const ctrl = getController(editor);
       src = createDiagnosticDecorationSource(ctrl.store, {
         ...(options.attributes ? { attributes: options.attributes } : {}),
         docId: ctrl.docId(),
@@ -2380,14 +2399,19 @@ export function createDiagnosticsPlugin(
           }: {
             readonly editor: Editor;
             readonly refresh: () => void;
-          }) => getDecorationSource(editor).observe({ editor, refresh }),
+          }) =>
+            getExistingDecorationSource(editor)?.observe({
+              editor,
+              refresh,
+            }) ?? (() => {}),
           read: ({
             editor,
             entry,
           }: {
             readonly editor: Editor;
             readonly entry: readonly [Descendant, Path];
-          }) => getDecorationSource(editor).read({ editor, entry }),
+          }) =>
+            getExistingDecorationSource(editor)?.read({ editor, entry }) ?? [],
           static: false,
         },
         pluginKey: 'diagnostics',
@@ -2402,9 +2426,7 @@ export function createDiagnosticsPlugin(
         },
       }),
       provide(commitListener, ({ commit, editor }) => {
-        const ctrl = getController(editor);
-        DIAGNOSTICS_CONTROLLERS.set(editor, ctrl);
-        ctrl.handleCommit(commit);
+        controllers.get(editor)?.handleCommit(commit);
       }),
     ],
     key: 'diagnostics',

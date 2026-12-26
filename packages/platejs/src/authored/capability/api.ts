@@ -205,6 +205,10 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
         });
       }
       entry.rewound = true;
+      const entryIdx = session.decisionRewindStack.indexOf(entry);
+      if (entryIdx !== -1) {
+        session.decisionRewindStack.splice(entryIdx, 1);
+      }
       const ed = getHostEditor(session);
       if (ed) {
         const outcomeMap = AUTHORED_OUTCOMES.get(

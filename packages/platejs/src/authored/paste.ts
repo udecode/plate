@@ -20,6 +20,7 @@ import { isPlainRecord } from './verdict-helpers';
 export interface PasteTracker {
   active: number;
   pendingHtml: number;
+  readonly pendingHtmlReleases: Set<() => void>;
 }
 
 export const PORT_PASTE_STATE = new WeakMap<AuthoredApi, PasteTracker>();

@@ -992,7 +992,7 @@ export function renderNodeToHtml(
             ? 'editor-heading'
             : '';
       const fastDir = getTextBlockDirection(el, schema);
-      return `<${fastTag}${fastClass ? ` class="${escapeHtmlAttr(fastClass)}"` : ''}${fastDir ? ` dir="${fastDir}"` : ''} data-editor-node="element"${nodeKeyAttribute(nodeKeyStr)} data-node-type="${el.type}">${inner}</${fastTag}>`;
+      return `<${fastTag}${fastClass ? ` class="${escapeHtmlAttr(fastClass)}"` : ''}${fastDir ? ` dir="${fastDir}"` : ''} data-editor-node="element"${nodeKeyAttribute(nodeKeyStr)} data-node-type="${escapeHtmlAttr(el.type)}">${inner}</${fastTag}>`;
     }
   }
 

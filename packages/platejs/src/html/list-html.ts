@@ -96,6 +96,7 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
         ];
   };
   const priorCodec = ed.getPort(HtmlCodecPort);
+  let disposed = false;
   let unregisterCodec: (() => void) | undefined;
   if (
     typeof portHost?.replacePort === 'function' &&
@@ -186,7 +187,11 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
             })
             .join('');
         } finally {
-          portHost.replacePort?.(HtmlCodecPort, listHtmlCodec);
+          if (!disposed) {
+            portHost.replacePort?.(HtmlCodecPort, listHtmlCodec);
+          } else if (priorCodec && ed.getPort(HtmlCodecPort) === undefined) {
+            portHost.replacePort?.(HtmlCodecPort, priorCodec);
+          }
         }
       },
     };
@@ -261,6 +266,7 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
     };
   }
   return () => {
+    disposed = true;
     unregisterHtmlPort?.();
     unregisterCodec?.();
   };

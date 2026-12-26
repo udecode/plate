@@ -6,6 +6,7 @@ import {
   isSafeObjectKey,
   isTextNode,
   type Path,
+  recordProjectedNodeOrigin,
   type TextNode,
 } from '../core';
 import {
@@ -161,7 +162,9 @@ export function resolveExtendedInlineProjectionNodes(
       if (revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
-      out.push(cleaned as unknown as TextNode);
+      const nextLeaf = cleaned as unknown as TextNode;
+      recordProjectedNodeOrigin(nextLeaf, node);
+      out.push(nextLeaf);
       continue;
     }
 
@@ -233,13 +236,15 @@ export function resolveExtendedInlineProjectionNodes(
         } else if (!prevIsContainer && curIsContainer) {
           const pulled = extractFirstProjectedContentBlock(nextChildren);
           if (pulled) {
-            out[out.length - 1] = {
+            const mergedEl: ElementNode = {
               ...prevEl,
               children: coalesceProjectedTextLeaves([
                 ...prevEl.children,
                 ...pulled.extracted,
               ]),
             };
+            recordProjectedNodeOrigin(mergedEl, prevEl);
+            out[out.length - 1] = mergedEl;
             if (pulled.remaining.length === 0) continue;
             projectedChildren = pulled.remaining;
           }
@@ -251,7 +256,12 @@ export function resolveExtendedInlineProjectionNodes(
             ...prevEl.children,
             ...nextChildren,
           ]);
-          out[out.length - 1] = { ...prevEl, children: mergedChildren };
+          const mergedEl: ElementNode = {
+            ...prevEl,
+            children: mergedChildren,
+          };
+          recordProjectedNodeOrigin(mergedEl, prevEl);
+          out[out.length - 1] = mergedEl;
           continue;
         }
       }
@@ -289,7 +299,9 @@ export function resolveExtendedInlineProjectionNodes(
         }
       }
       cleaned.children = projectedChildren;
-      out.push(cleaned as unknown as ElementNode);
+      const nextEl = cleaned as unknown as ElementNode;
+      recordProjectedNodeOrigin(nextEl, node);
+      out.push(nextEl);
     }
   }
 
