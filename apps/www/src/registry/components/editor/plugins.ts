@@ -1,6 +1,11 @@
 import { HistoryPlugin, TrailingBlockPlugin } from 'platejs';
 import { WordPastePlugin } from 'platejs/docx/paste';
 import { HtmlPlugin } from 'platejs/html';
+import { MarkdownPlugin } from 'platejs/markdown';
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
+import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 
 import { AIKit } from './ai';
 import { AlignKit } from './align';
@@ -26,7 +31,6 @@ import { FormattingKit } from './formatting';
 import { LineHeightKit } from './line-height';
 import { LinkKit } from './link';
 import { ListKit } from './list';
-import { MarkdownKit } from './markdown';
 import { MathKit } from './math';
 import { MediaKit } from './media';
 import { MentionKit } from './mention';
@@ -82,7 +86,16 @@ export const EditorKit = [
   HtmlPlugin,
   HistoryPlugin,
   WordPastePlugin,
-  ...MarkdownKit,
+  MarkdownPlugin.configure({
+    initialState: {
+      remarkPlugins: [
+        remarkMath,
+        remarkGfm,
+        remarkCjkFriendly,
+        remarkCjkFriendlyGfmStrikethrough,
+      ],
+    },
+  }),
 
   // UI
   ...BlockPlaceholderKit,

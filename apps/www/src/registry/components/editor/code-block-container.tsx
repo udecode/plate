@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
 import {
   BracesIcon,
   Check,
@@ -14,6 +13,7 @@ import {
   WrapTextIcon,
 } from 'lucide-react';
 import {
+  AuthoredPolicyPort,
   CodeBlockRules,
   type ElementNode,
   isElementNode,
@@ -30,10 +30,6 @@ import {
   pluginElementType,
   keymap,
 } from 'platejs';
-import {
-  AuthoredPlugin,
-  authoredView as plateAuthoredView,
-} from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   CodeBlockPlugin,
@@ -108,7 +104,7 @@ type CodeBlockContainerProps = {
 };
 
 const hasAuthoredPlugin = (editor: Editor): boolean =>
-  hasPlugin(editor, AuthoredPlugin);
+  hasPlugin(editor, 'authored');
 
 export function CodeBlockContainer(props: CodeBlockContainerProps) {
   const [authoredInstalled] = React.useState(() =>
@@ -414,9 +410,9 @@ const canEditCodeBlock = (
   path?: readonly number[] | null
 ) => {
   if (editor.state.readOnly) return false;
-  if (!hasPlugin(editor, AuthoredPlugin)) return true;
-  const authoredView = plateAuthoredView(editor);
-  if (authoredView && 'preview' in authoredView) return false;
+  if (!hasPlugin(editor, 'authored')) return true;
+  const viewMode = editor.getPort(AuthoredPolicyPort)?.getViewMode?.() ?? 'raw';
+  if (viewMode === 'accepted' || viewMode === 'proposed') return false;
 
   const resolvedPath = path ?? nodesPath(editor, element);
   if (!resolvedPath) return false;
@@ -461,45 +457,35 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
 
   if (formatted === text) return;
 
-  const diff = new DiffMatchPatch().diff_main(text, formatted, false);
-  const edits: Array<{ end: number; start: number; text: string }> = [];
-  let oldOffset = 0;
-  let start: number | null = null;
-  let replacement = '';
-
-  for (const [operation, value] of diff) {
-    if (operation === DiffOp.Equal) {
-      if (start !== null) {
-        edits.push({ start, end: oldOffset, text: replacement });
-        start = null;
-        replacement = '';
-      }
-      oldOffset += value.length;
-    } else if (operation === DiffOp.Delete) {
-      start ??= oldOffset;
-      oldOffset += value.length;
-    } else {
-      start ??= oldOffset;
-      replacement += value;
-    }
+  let prefix = 0;
+  const maxPrefix = Math.min(text.length, formatted.length);
+  while (prefix < maxPrefix && text[prefix] === formatted[prefix]) {
+    prefix += 1;
   }
 
-  if (start !== null) {
-    edits.push({ start, end: oldOffset, text: replacement });
+  let oldEnd = text.length;
+  let newEnd = formatted.length;
+  while (
+    oldEnd > prefix &&
+    newEnd > prefix &&
+    text[oldEnd - 1] === formatted[newEnd - 1]
+  ) {
+    oldEnd -= 1;
+    newEnd -= 1;
   }
+
+  const replacement = formatted.slice(prefix, newEnd);
 
   editor.update((tx) => {
-    for (const edit of edits.reverse()) {
-      const at = {
-        anchor: { path: [...blockPath, 0], offset: edit.start },
-        focus: { path: [...blockPath, 0], offset: edit.end },
-      };
+    const at = {
+      anchor: { path: [...blockPath, 0], offset: prefix },
+      focus: { path: [...blockPath, 0], offset: oldEnd },
+    };
 
-      if (edit.text) {
-        textInsert(tx, edit.text, { at });
-      } else {
-        textDelete(tx, { at });
-      }
+    if (replacement) {
+      textInsert(tx, replacement, { at });
+    } else {
+      textDelete(tx, { at });
     }
   });
 }
