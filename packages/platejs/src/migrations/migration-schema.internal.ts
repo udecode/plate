@@ -25,6 +25,7 @@ import {
   nodeText,
   pathEquals,
   pointEquals,
+  rangeIsBackward,
   schemaFacet,
   selectionRoot,
 } from '../core';
@@ -2926,6 +2927,19 @@ const collectTextRuns = (
   return out;
 };
 
+const runsToStreamText = (runs: readonly TextRunEntry[]): string => {
+  let text = '';
+
+  for (const run of runs) {
+    if (run.start > text.length) {
+      text += '\n'.repeat(run.start - text.length);
+    }
+    text += run.text;
+  }
+
+  return text;
+};
+
 /**
  * Maps a detached text/node selection from `before` to `after` across structural
  * top-level insertions/deletions/replacements and text edits.
@@ -2937,7 +2951,7 @@ export const mapDetachedSelectionThroughChange = (
   before: DocumentValue,
   after: DocumentValue,
   defaultRoot: string = MAIN_ROOT_KEY,
-  _options?: Readonly<{
+  options?: Readonly<{
     association?: 'backward' | 'inward';
     preferPositionMapping?: boolean;
   }>
@@ -3001,28 +3015,35 @@ export const mapDetachedSelectionThroughChange = (
   };
 
   if (isRange(selection)) {
-    const mapPoint = (pt: Point): Point | null => {
+    const association = options?.association ?? 'backward';
+    const isCollapsed = pointEquals(selection.anchor, selection.focus);
+    const backward = !isCollapsed && rangeIsBackward(selection);
+    const mapPoint = (
+      pt: Point,
+      role: 'end' | 'point' | 'start'
+    ): Point | null => {
       if (pt.path.length === 0) return null;
       const newTop = mapTopBlockIndex(pt.path[0]);
 
       if (newTop === null) return null;
-      const candidatePath = [newTop, ...pt.path.slice(1)];
-      const directNode = nodeAt(
-        { children: afterChildren, type: '' },
-        candidatePath
-      );
-
-      if (directNode && isTextNode(directNode)) {
-        return {
-          ...(pt.root !== undefined ? { root: pt.root } : {}),
-          offset: Math.min(pt.offset, directNode.text.length),
-          path: candidatePath,
-        };
-      }
-
-      // Fall back to mapping by block text offset inside the matched block
       const oldBlock = beforeChildren[pt.path[0]];
       const newBlock = afterChildren[newTop];
+      const candidatePath = [newTop, ...pt.path.slice(1)];
+
+      if (oldBlock && newBlock && sameValue(oldBlock, newBlock)) {
+        const directNode = nodeAt(
+          { children: afterChildren, type: '' },
+          candidatePath
+        );
+
+        if (directNode && isTextNode(directNode)) {
+          return {
+            ...(pt.root !== undefined ? { root: pt.root } : {}),
+            offset: Math.min(pt.offset, directNode.text.length),
+            path: candidatePath,
+          };
+        }
+      }
 
       if (!oldBlock || !newBlock) return null;
       const oldRuns = isElementNode(oldBlock)
@@ -3048,10 +3069,76 @@ export const mapDetachedSelectionThroughChange = (
           ];
 
       if (newRuns.length === 0) return null;
-      const targetOffset = oldRun ? oldRun.start + pt.offset : pt.offset;
+
+      if (!oldRun) {
+        const directNode = nodeAt(
+          { children: afterChildren, type: '' },
+          candidatePath
+        );
+
+        if (directNode && isTextNode(directNode)) {
+          return {
+            ...(pt.root !== undefined ? { root: pt.root } : {}),
+            offset: Math.min(pt.offset, directNode.text.length),
+            path: candidatePath,
+          };
+        }
+      }
+
+      const oldText = runsToStreamText(oldRuns);
+      const newText = runsToStreamText(newRuns);
+      const rawOffset = oldRun ? oldRun.start + pt.offset : pt.offset;
+      let targetOffset = rawOffset;
+
+      if (oldText !== newText) {
+        let commonPrefix = 0;
+        const maxPrefix = Math.min(oldText.length, newText.length);
+
+        while (
+          commonPrefix < maxPrefix &&
+          oldText.charCodeAt(commonPrefix) === newText.charCodeAt(commonPrefix)
+        ) {
+          commonPrefix += 1;
+        }
+        let commonSuffix = 0;
+        const maxSuffix = Math.min(
+          oldText.length - commonPrefix,
+          newText.length - commonPrefix
+        );
+
+        while (
+          commonSuffix < maxSuffix &&
+          oldText.charCodeAt(oldText.length - 1 - commonSuffix) ===
+            newText.charCodeAt(newText.length - 1 - commonSuffix)
+        ) {
+          commonSuffix += 1;
+        }
+
+        const oldSuffixStart = oldText.length - commonSuffix;
+        const newSuffixStart = newText.length - commonSuffix;
+
+        if (rawOffset <= commonPrefix) {
+          targetOffset = rawOffset;
+        } else if (rawOffset >= oldSuffixStart) {
+          targetOffset = newSuffixStart + (rawOffset - oldSuffixStart);
+        } else {
+          targetOffset =
+            role === 'start' && association === 'inward'
+              ? commonPrefix
+              : Math.min(rawOffset, newSuffixStart);
+        }
+      }
+
+      const preferNextRun =
+        role === 'start' ||
+        (role === 'point' &&
+          association === 'inward' &&
+          oldRun !== undefined &&
+          pt.offset === 0 &&
+          oldRun.text.length > 0);
 
       for (const run of newRuns) {
-        if (targetOffset <= run.end) {
+        if (preferNextRun ? targetOffset < run.end : targetOffset <= run.end) {
           return {
             ...(pt.root !== undefined ? { root: pt.root } : {}),
             offset: Math.max(0, targetOffset - run.start),
@@ -3070,8 +3157,18 @@ export const mapDetachedSelectionThroughChange = (
       };
     };
 
-    const anchor = mapPoint(selection.anchor);
-    const focus = mapPoint(selection.focus);
+    const anchorRole: 'end' | 'point' | 'start' = isCollapsed
+      ? 'point'
+      : backward
+        ? 'end'
+        : 'start';
+    const focusRole: 'end' | 'point' | 'start' = isCollapsed
+      ? 'point'
+      : backward
+        ? 'start'
+        : 'end';
+    const anchor = mapPoint(selection.anchor, anchorRole);
+    const focus = mapPoint(selection.focus, focusRole);
 
     if (!anchor || !focus) return null;
     if (

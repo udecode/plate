@@ -16,7 +16,7 @@ The preview runs two independent editors connected to a credential-free local sy
 ## Features
 
 - **Server-authoritative rooms:** `platejs/sync/server` validates every submitted change against the room schema, enforces per-connection `'read' | 'suggest' | 'edit'` grants with `meta`, `expiresAt`, and live `updateGrant`/`disconnect`, and sequences entries with monotonic `(epoch, head, revision)` CAS fencing.
-- **PostgreSQL and Cloudflare Durable Objects storage:** `platejs/sync/server` provides a driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper, and `platejs/sync/server` provides `syncRoom` for SQLite-backed Durable Objects with hibernatable WebSockets.
+- **PostgreSQL and Cloudflare Durable Objects storage:** `platejs/sync/server` provides a driver-free `postgresStorage(db, options?)` `SyncStorage` adapter and `postgresSyncSchemaSql()` DDL helper, and `platejs/sync/server` provides `syncRoom` for SQLite-backed Durable Objects with hibernatable WebSockets.
 - **Server hooks, scoped lens streams, capability auth, and read projection:** Configure `lens(grant, { room })` and declarative `SyncGrant.scope` (`roots`, `blocks`, `recordFields`, `lens`) for grant-bound bidirectional `EditorLens` streams (`'read'`, `'suggest'`, and `'edit'` peers in one canonical room with sub-block `text.mask`, ID-anchored projected deltas, server-side propose lifting, `txId` echo reconciliation, and presence coordinate remapping), `createCapabilityAuthorizer` + `isGrantRevoked` for offline-verifiable attenuated capability invocations (`pcapi1.`) with live revocation teardown, `createSyncAuditChain` for SHA-256 hash-chained settlement logs, `onAdmit` policy checks (`'policy'` refusals with custom `code`), `projectRead` read-only transforms with fail-closed `server.getDocument`, one-way `server.broadcast(room, event, match?)` room events (`SYNC_MAX_EVENT_BYTES = 16384`), per-room ordered out-of-turn `onSettled`/`onRefused` observers, and `retentionMs`/`onBeforeCompact` history archiving.
 - **Lineage schema evolution:** Named schemas (`schema: { id, version }`) upgrade ascending additive versions in place without rewrites, or run explicit `migrate` transforms (such as `platejs/migrations`) into a fresh room epoch.
 - **Online-first reconnect buffer and SSR hydration:** `platejs/sync` buffers unsent edits in memory across brief disconnects, attaches a `beforeunload` warning while `unsent > 0` (detaching when synced to preserve bfcache), hydrates initial paint from `initial?: SyncDocumentSnapshot` without redundant snapshots, tags full sync snapshot commits with `'collaboration-snapshot'`, and surfaces unmergeable edits with full text and lossless JSON export.
@@ -114,7 +114,7 @@ export function buildSyncServer(
 }
 ```
 
-`webSocketTransport` negotiates `Sec-WebSocket-Protocol: editor-sync.1` on upgrade and delivers auth tokens inside protocol v2 `hello` and `reauth` frames rather than in URLs or upgrade headers. Return `{ stop: 'auth' }` or `{ stop: 'room' }` from `token()` to stop reconnects immediately on permanent access loss (`SyncStatus.stoppedReason`), or throw to retry transient failures with backoff. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room })`.
+`webSocketTransport` negotiates `Sec-WebSocket-Protocol: editor-sync.v4` on upgrade and delivers auth tokens inside `hello` and `reauth` frames rather than in URLs or upgrade headers. Return `{ stop: 'auth' }` or `{ stop: 'room' }` from `token()` to stop reconnects immediately on permanent access loss (`SyncStatus.stoppedReason`), or throw to retry transient failures with backoff. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room })`.
 
 Use `syncServer.listPeers(room)` to inspect live joined peers and their grants, `syncServer.updateGrant(room, match, nextGrant)` to upgrade or downgrade active connections live (such as switching an editor to `access: 'read'`), and `syncServer.disconnect(room, match?)` to revoke matching sessions or all connections when `match` is omitted. Pass `onError` on `createSyncServer` to report server turn and observer errors instead of crashing the host process.
 
@@ -234,10 +234,11 @@ for (const item of syncKept(editor)) {
 
 ## PostgreSQL storage
 
-`platejs/sync/server` exports `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` and `postgresSyncSchemaSql(schema?)` with zero database driver dependencies. Wrap any PostgreSQL client (`pg`, `postgres`, `Bun.SQL`, or `@neondatabase/serverless`) in a `transaction` callback exposing `{ query(sql, params?) => Promise<{ rows }> }`.
+`platejs/sync/server` exports `postgresStorage(db, options?)` (implementing `SyncStorage` for `createSyncServer({ storage })`) and `postgresSyncSchemaSql(table?, snapshotTable?)` with zero database driver dependencies. Wrap any PostgreSQL client (`pg`, `postgres`, `Bun.SQL`, or `@neondatabase/serverless`) in a `PostgresQueryExecutor` exposing `{ query(sql, params?) => Promise<{ rows }>, withTransaction?(fn) }`.
 
 ```ts
 import {
+  createSyncServer,
   type PostgresQueryExecutor,
   postgresStorage,
   postgresSyncSchemaSql,
@@ -249,7 +250,7 @@ const ddl = postgresSyncSchemaSql(
   "editor_sync_snapshots"
 );
 
-export function createPostgresLogStore(db: PostgresQueryExecutor) {
+export function createPostgresSyncStorage(db: PostgresQueryExecutor) {
   return postgresStorage(db, {
     snapshotTable: "editor_sync_snapshots",
     table: "editor_sync_envelopes",
@@ -257,7 +258,7 @@ export function createPostgresLogStore(db: PostgresQueryExecutor) {
 }
 ```
 
-`postgresStorage` stores room state as canonical `TEXT` JSON, acquires `SELECT ... FOR SHARE` row locks on reads and `SELECT ... FOR UPDATE` row locks on writes for atomic snapshots and monotonic `(epoch, head, revision)` CAS fencing (so it must connect to a primary read-write database rather than a read-only replica), and serializes optional `autoMigrate` DDL under `pg_advisory_xact_lock`.
+`postgresStorage` stores room snapshots and committed step envelopes as `JSONB`, enforces monotonic snapshot upserts (`WHERE revision <= EXCLUDED.revision`), and runs room recovery and writes inside transactions (so connect it to a primary read-write database rather than a read-only replica).
 
 ## Cloudflare Durable Objects
 
@@ -489,7 +490,7 @@ Use `isSyncRefusal(value)` to narrow `updateResult(editor, ...)` refusals emitte
 
 - Verify every peer and the server `editor` factory share a named `schema: { id, version }` and matching plugins.
 - Verify sticky room routing directs all connections for one room to the same server instance during normal operation.
-- Verify the WebSocket upgrade handler validates `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol` and responds with `Sec-WebSocket-Protocol: editor-sync.1`.
+- Verify the WebSocket upgrade handler validates `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol` and responds with `Sec-WebSocket-Protocol: editor-sync.v4`.
 - Pass a distinct `userId` to `createEditor` for each collaborator so remote cursors and authored changes attribute cleanly.
 - Render `SyncReview` (or read `useSyncKept`) so offline conflicts and policy-refused edits are never silently dropped.
 

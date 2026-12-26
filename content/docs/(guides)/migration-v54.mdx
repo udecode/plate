@@ -468,7 +468,7 @@ export function migrateV53DocumentWithComments(
 
 ### Edge case 2: Legacy custom props, classic lists, and suggestions
 
-- **Undeclared custom props and classic `ul`/`ol`/`li` wrappers:** The default migration schema policy is `unknown: 'preserve'`, which keeps unknown element types and undeclared properties. With `unknown: 'reject'`, validation fails closed on undeclared v53 properties (such as inline text `style` objects, legacy `table.marginLeft`, or classic nested `ul`/`ol`/`li`/`lic` list trees) and missing plugins instead of stranding rows at version 54. Declare valid custom properties in your plugin's `schemaContribution`, or run a small pre-pass before `migrateDocument(..., { source: 53 })` to flatten classic lists and strip unsupported legacy props:
+- **Undeclared custom props and classic `ul`/`ol`/`li` wrappers:** The default migration schema policy is `unknown: 'preserve'`, which keeps unknown element types and undeclared properties. With `unknown: 'reject'`, validation fails closed on undeclared v53 properties (such as inline text `style` objects or classic nested `ul`/`ol`/`li`/`lic` list trees) and missing plugins instead of stranding rows at version 54. Declare valid custom properties in your plugin's `schemaContribution`, or run a small pre-pass before `migrateDocument(..., { source: 53 })` to flatten classic lists and strip unsupported legacy props:
 
 ```ts title="src/editor/prepass-v53.ts"
 import type { Descendant } from 'platejs';
@@ -525,9 +525,6 @@ export function prepassLegacyV53Nodes(
     }
 
     const next: LegacyNode = { ...node };
-    if (next.type === 'table' && 'marginLeft' in next) {
-      delete next.marginLeft;
-    }
     if (Array.isArray(next.children)) {
       next.children = prepassLegacyV53Nodes(next.children, indent);
     }

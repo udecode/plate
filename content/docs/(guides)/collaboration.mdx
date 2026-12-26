@@ -189,7 +189,7 @@ Before replacing an existing sync stack, run a spike against your production doc
 3. **Test disconnect, reload, and expired-base recovery.** Call `syncSetOnline(editor, false)`, edit both online and offline tabs including a tab reload with durable `storage` attached, compact the server past the offline client's base revision, reconnect, and verify clean rebases alongside `SyncReview` handling for hard conflicts (`'apply'`, `'suggest'`, `'discard'`).
 4. **Test offline 3-way cold merge for disconnected sessions.** If your product supports multi-day offline editing, attach `LocalSyncPlugin`, diverge two local copies, run `importBatch` or `mergeCold` with `'keep-conflicts'`, and verify your UI resolves conflicts through `resolveConflicts`.
 5. **Test one mixed-version deploy and one breaking cutover.** Add a new block plugin on the server and a newer client under `unknown: 'preserve'` while an older client stays connected, confirm the older client negotiates capability-subset admission, renders the new block through `unknownWidget`, and keeps editing sibling blocks, and exercise a `migrate` cutover for one breaking version bump.
-6. **Verify sticky room routing and WebSocket upgrade headers.** Confirm your deployment routes all connections for one room to one writer instance over Cloudflare Durable Objects or consistent-hashed pods backed by primary read-write PostgreSQL, and echoes `Sec-WebSocket-Protocol: editor-sync.1`.
+6. **Verify sticky room routing and WebSocket upgrade headers.** Confirm your deployment routes all connections for one room to one writer instance over Cloudflare Durable Objects or consistent-hashed pods backed by primary read-write PostgreSQL, and echoes `Sec-WebSocket-Protocol: editor-sync.v4`.
 
 ## Verified behavior
 
