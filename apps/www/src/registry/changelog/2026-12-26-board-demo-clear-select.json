@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-board-demo-clear-select",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-26-board-demo-clear-select.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-26",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Return Board demo to Select tool when clearing sketch callout",
+  "targets": [
+    {
+      "name": "board-demo",
+      "files": [
+        "apps/www/src/registry/examples/board-demo.tsx",
+        "apps/www/src/registry/examples/values/board-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-board-return-demo-select-tool-265f8b85",
+      "kind": "fix",
+      "summary": "Return to the Select tool and close the pen style panel when clearing the sketch callout.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-board-demo-clear-select",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -122,14 +122,19 @@ function BoardDemoChrome({
     };
   }, [editor, fit]);
 
-  const clearSketch = () => {
+  const removeSketch = () => {
     if (hasSketch) boardRemove(editor, sketch);
+  };
+
+  const clearSketch = () => {
+    removeSketch();
+    setTool('select');
   };
 
   const drawSketch = () => {
     setTouched(true);
     const board = editor.key(element);
-    clearSketch();
+    removeSketch();
     setTool('pen');
     setStyle({ opacity: 0.9, strokeColor: 'red', strokeWidth: 's' });
     if (!board) return;
