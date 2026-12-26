@@ -582,9 +582,22 @@ export function compileSchema(
       node,
     });
   }
+  const rawRoot = asO(cfg?.root);
+  const rootRule = exprRule(rawRoot);
+  const namedRules = new Map<string, CE.ParsedContentRule>();
+  for (const [k, sp] of entries(asO(cfg?.roots) ?? {})) {
+    const c = asO(sp)?.content;
+    const r = exprRule(c === undefined ? sp : c);
+    if (r) namedRules.set(k, r);
+  }
+  const deferRoot = Boolean(rootRule) || namedRules.size > 0 || hasCR;
   const base = compileBorderSchema(
     baseItems,
-    cfg?.unknown !== undefined ? { unknown: cfg.unknown } : undefined
+    cfg?.unknown !== undefined ? { unknown: cfg.unknown } : undefined,
+    undefined,
+    undefined,
+    undefined,
+    deferRoot
   ).schema;
   const map = base.nodes as Map<string, S.NodeSchema>;
   for (const [t, o] of orig) map.set(t, o);
@@ -598,14 +611,6 @@ export function compileSchema(
       (k !== undefined ? aliases?.get(k) : undefined) ?? (rKey(x.handle) || k)
     );
   };
-  const rawRoot = asO(cfg?.root);
-  const rootRule = exprRule(rawRoot);
-  const namedRules = new Map<string, CE.ParsedContentRule>();
-  for (const [k, sp] of entries(asO(cfg?.roots) ?? {})) {
-    const c = asO(sp)?.content;
-    const r = exprRule(c === undefined ? sp : c);
-    if (r) namedRules.set(k, r);
-  }
   const matchR = (r: CE.ParsedContentRule, t: string) => {
     if (t === 'text') return r.allowText;
     const d = map.get(t);
@@ -717,12 +722,7 @@ export function compileSchema(
       S.schemaError('Unknown record field.');
     }
   };
-  const extraWalk =
-    txtProps.size > 0 ||
-    hasPV ||
-    Boolean(rootRule) ||
-    namedRules.size > 0 ||
-    hasCR;
+  const extraWalk = txtProps.size > 0 || hasPV || deferRoot;
   const validate = (
     doc: unknown,
     opts?: PMap,
@@ -741,6 +741,14 @@ export function compileSchema(
     }
     if (extraWalk) {
       const owned = new Map<string, CE.ParsedContentRule>();
+      if (hasCR && isObj(valid.roots)) {
+        CP.visitAllRootRefs(valid.children, valid.roots, (root, owner, sl) => {
+          const rs = base.getElementContentRoots(owner.type);
+          const cr = exprRule(asO(getOwn(rs, sl))?.content);
+          if (cr) owned.set(root, cr);
+          return false;
+        });
+      }
       const chk = (
         nodes: readonly T.Descendant[],
         pt: string,
@@ -760,13 +768,6 @@ export function compileSchema(
             continue;
           }
           const t = n.type;
-          if (n.childRoots) {
-            const rs = base.getElementContentRoots(t);
-            for (const [sl, root] of entries(n.childRoots)) {
-              const cr = root ? exprRule(asO(getOwn(rs, sl))?.content) : null;
-              if (root && cr) owned.set(root, cr);
-            }
-          }
           if (
             pt === 'root' &&
             map.has(t) &&

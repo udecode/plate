@@ -87,7 +87,8 @@ export function compileBorderSchema(
   explicit?: SchemaIdentityConfig,
   pluginKeys?: ReadonlySet<string>,
   pluginOptions?: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
-  pluginDefs?: ReadonlyMap<string, unknown>
+  pluginDefs?: ReadonlyMap<string, unknown>,
+  skipRootCheck = false
 ): SchemaBorderResult {
   const dsl =
     probeDsl(items) ??
@@ -358,7 +359,7 @@ export function compileBorderSchema(
             ]
           );
         }
-        if (pt === 'root' && d && !allows('root', type)) {
+        if (!skipRootCheck && pt === 'root' && d && !allows('root', type)) {
           schemaError(`Root cannot contain "${type}".`);
         }
         if (hasPV) {
