@@ -705,6 +705,10 @@
   :where([data-slot='command-empty']):empty {
     display: none;
   }
+
+  :where(.cn-command-input)::placeholder {
+    color: var(--muted-foreground);
+  }
 }
 
 @keyframes template-embed-progress {

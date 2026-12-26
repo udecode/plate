@@ -192,6 +192,14 @@ export async function compileBaseUi(
                 'cn-command-empty': `${baseStyleMap['cn-command-empty']} empty:hidden`,
               }
             : {}),
+          ...(baseStyleMap['cn-command-input'] &&
+          !baseStyleMap['cn-command-input'].includes(
+            'placeholder:text-muted-foreground'
+          )
+            ? {
+                'cn-command-input': `${baseStyleMap['cn-command-input']} placeholder:text-muted-foreground`,
+              }
+            : {}),
           ...Object.fromEntries(
             UI_SDK_FLOATING_POPUP_MARKERS.flatMap((marker) =>
               baseStyleMap[marker]
