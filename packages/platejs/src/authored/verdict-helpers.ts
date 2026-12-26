@@ -6,13 +6,10 @@ import {
   isSafeObjectKey,
   type Step,
 } from '../core';
+import { isPlainObj as isPlainRecord } from '../core/plugin-utils';
 import type { SuggestionRecord } from './projection';
 
-export function isPlainRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export { isPlainRecord };
 
 export function isReviewMarkKey(key: string): boolean {
   return (

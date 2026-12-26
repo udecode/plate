@@ -540,6 +540,7 @@ export function createWorkspace<TEditor = Editor>(
   const commitListeners = new Set<(commit: WorkspaceCommit) => void>();
   const deltaListeners = new Set<(delta: WorkspaceDelta) => void>();
   const shapeNotifiers = new Set<() => void>();
+  const shapeTransportUnsubs = new Set<() => void>();
 
   const toSummary = (
     docId: DocId,
@@ -751,6 +752,9 @@ export function createWorkspace<TEditor = Editor>(
         set.add(listener);
         return () => {
           set?.delete(listener);
+          if (set && set.size === 0) {
+            handleListeners.delete(docId);
+          }
         };
       },
       summary: () => summaries.get(docId) ?? null,
@@ -1039,6 +1043,8 @@ export function createWorkspace<TEditor = Editor>(
         rev += 1;
         seq += 1;
         notifyHandle(docId);
+        handles.delete(docId);
+        handleListeners.delete(docId);
         emitCommitAndDelta(
           {
             added: [],
@@ -1060,6 +1066,12 @@ export function createWorkspace<TEditor = Editor>(
             grantGeneration: 0,
           }
         );
+      } else {
+        handles.delete(docId);
+        const listeners = handleListeners.get(docId);
+        if (!listeners || listeners.size === 0) {
+          handleListeners.delete(docId);
+        }
       }
       return existed;
     },
@@ -1067,6 +1079,8 @@ export function createWorkspace<TEditor = Editor>(
     destroy: () => {
       for (const unsub of editorUnsubs.values()) unsub();
       editorUnsubs.clear();
+      for (const unsub of [...shapeTransportUnsubs]) unsub();
+      shapeTransportUnsubs.clear();
       editors.clear();
       dirtyDocs.clear();
       dirtyCheckCache.clear();
@@ -1374,13 +1388,25 @@ export function createWorkspace<TEditor = Editor>(
       const transportUnsub = options?.transport?.subscribeShape?.(spec, () => {
         refresh();
       });
+      let releaseTransport: (() => void) | undefined;
+      if (transportUnsub) {
+        let transportReleased = false;
+        const release = () => {
+          if (transportReleased) return;
+          transportReleased = true;
+          shapeTransportUnsubs.delete(release);
+          transportUnsub();
+        };
+        releaseTransport = release;
+        shapeTransportUnsubs.add(release);
+      }
 
       return {
         close: () => {
           if (closed) return;
           closed = true;
           shapeNotifiers.delete(refresh);
-          transportUnsub?.();
+          releaseTransport?.();
           snap = Object.freeze({
             cursor: snap.cursor,
             docs: snap.docs,

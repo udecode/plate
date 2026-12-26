@@ -1,4 +1,10 @@
-import { isElementNode, nodeText } from '../../../core';
+import {
+  type Editor,
+  type ElementNode,
+  isElementNode,
+  type NodeKey,
+  nodeText,
+} from '../../../core';
 import type {
   BoardArrowAnchor,
   BoardArrowSide,
@@ -6,18 +12,59 @@ import type {
   BoardPlace,
 } from '../../../features/board';
 import { boardTypesOf } from '../../../features/board/boardTypes.internal';
-import {
-  announceBoardMessage,
-  type Editor,
-  type ElementNode,
-  type NodeKey,
-} from './boardCompat.internal';
 import type {
   BoardCorner,
   BoardIndex,
   BoardShapeLayout,
 } from './boardIndex.internal';
 import type { BoardTool } from './boardView.internal';
+
+const liveRegions = new WeakMap<
+  Document,
+  { element: HTMLElement; count: number }
+>();
+
+export const mountBoardLiveRegion = (doc: Document) => {
+  let region = liveRegions.get(doc);
+  if (!region) {
+    const element = doc.createElement('div');
+    element.dataset.boardLive = '';
+    element.setAttribute('role', 'status');
+    element.setAttribute('aria-live', 'polite');
+    Object.assign(element.style, {
+      border: '0',
+      clipPath: 'inset(50%)',
+      height: '1px',
+      left: '0',
+      margin: '-1px',
+      overflow: 'hidden',
+      padding: '0',
+      position: 'fixed',
+      top: '0',
+      whiteSpace: 'nowrap',
+      width: '1px',
+    });
+    doc.body.append(element);
+    region = { element, count: 0 };
+    liveRegions.set(doc, region);
+  }
+  region.count += 1;
+  return () => {
+    region.count -= 1;
+    if (region.count === 0) {
+      region.element.remove();
+      liveRegions.delete(doc);
+    }
+  };
+};
+
+const announceBoardMessage = (host: HTMLElement, text: string): void => {
+  const region = liveRegions.get(host.ownerDocument)?.element;
+  if (!region) return;
+  // Clear first if identical so screen readers and MutationObservers observe repeated utterances.
+  if (region.textContent === text) region.textContent = '';
+  region.textContent = text;
+};
 
 /**
  * A board shape as the board's words describe it. `kind` comes from the

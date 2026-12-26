@@ -21,6 +21,7 @@ import {
   selectionGet,
 } from '../../../core';
 import { getEditorViewAuthored } from '../../../core/scope';
+import { observeElementResizeSet } from '../../../dom/clip-rect';
 import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   type TableCellElement,
@@ -73,87 +74,10 @@ export function tableLockStateEqual(
   );
 }
 
-type SharedTableResizePool = {
-  listeners: Map<Element, Set<() => void>>;
-  observer: ResizeObserver;
-};
-
-const sharedTableResizePools = new WeakMap<
-  typeof ResizeObserver,
-  SharedTableResizePool
->();
-
-const resolveTableResizeObserverCtor = (
-  element: Element
-): typeof ResizeObserver | null => {
-  const view =
-    element.ownerDocument?.defaultView ??
-    (typeof window === 'undefined' ? null : window);
-  const ctor =
-    view && 'ResizeObserver' in view
-      ? view.ResizeObserver
-      : typeof globalThis.ResizeObserver === 'function'
-        ? globalThis.ResizeObserver
-        : null;
-  return typeof ctor === 'function' ? ctor : null;
-};
-
 export const observeTableElementResize = (
   targets: ReadonlyArray<Element | null | undefined>,
   listener: () => void
-): (() => void) => {
-  const cleanups: Array<() => void> = [];
-  for (const element of targets) {
-    if (!element) continue;
-    const ResizeObserverCtor = resolveTableResizeObserverCtor(element);
-    if (!ResizeObserverCtor) continue;
-    let pool = sharedTableResizePools.get(ResizeObserverCtor);
-    if (!pool) {
-      const listeners = new Map<Element, Set<() => void>>();
-      const observer = new ResizeObserverCtor((entries) => {
-        const toInvoke = new Set<() => void>();
-        for (const entry of entries) {
-          const set = listeners.get(entry.target);
-          if (!set) continue;
-          for (const cb of set) toInvoke.add(cb);
-        }
-        for (const cb of toInvoke) cb();
-      });
-      pool = { listeners, observer };
-      sharedTableResizePools.set(ResizeObserverCtor, pool);
-    }
-    let set = pool.listeners.get(element);
-    if (!set) {
-      set = new Set();
-      pool.listeners.set(element, set);
-      pool.observer.observe(element);
-    }
-    set.add(listener);
-    const activePool = pool;
-    let active = true;
-    cleanups.push(() => {
-      if (!active) return;
-      active = false;
-      const currentSet = activePool.listeners.get(element);
-      if (!currentSet) return;
-      currentSet.delete(listener);
-      if (currentSet.size === 0) {
-        activePool.listeners.delete(element);
-        activePool.observer.unobserve(element);
-        if (
-          activePool.listeners.size === 0 &&
-          sharedTableResizePools.get(ResizeObserverCtor) === activePool
-        ) {
-          activePool.observer.disconnect();
-          sharedTableResizePools.delete(ResizeObserverCtor);
-        }
-      }
-    });
-  }
-  return () => {
-    for (const cleanup of cleanups) cleanup();
-  };
-};
+): (() => void) => observeElementResizeSet(targets, listener);
 
 export function readActiveTableSelection(
   editor: Editor

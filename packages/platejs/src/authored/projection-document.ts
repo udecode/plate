@@ -194,25 +194,50 @@ export function projectDocumentAuthored(
 
   const rawVerdicts = value.records?.['authored-verdicts'];
   const verdicts =
-    rawVerdicts &&
-    typeof rawVerdicts === 'object' &&
-    Object.keys(rawVerdicts).length > 0
-      ? (rawVerdicts as Readonly<Record<string, unknown>>)
+    isPlainRec(rawVerdicts) && Object.keys(rawVerdicts).length > 0
+      ? rawVerdicts
       : undefined;
+
+  const needsExtended =
+    hasExtendedInlineMarks(value.children) ||
+    (value.roots !== undefined &&
+      Object.values(value.roots).some((nodes) =>
+        hasExtendedInlineMarks(nodes)
+      ));
+
+  const resolveNodes = (nodes: readonly Descendant[]) =>
+    needsExtended
+      ? resolveExtendedInlineProjectionNodes(
+          nodes,
+          mode,
+          schemaLess,
+          false,
+          verdicts
+        )
+      : resolveInlineAuthoredNodes(
+          nodes,
+          mode,
+          pendingIds,
+          counter,
+          verdicts,
+          schemaLess
+        );
 
   const afterRecordChildren = projectAuthoredNodes(
     value.children,
     suggestions,
     mode
   );
-  const children = resolveInlineAuthoredNodes(
-    afterRecordChildren,
-    mode,
-    pendingIds,
-    counter,
-    verdicts,
-    schemaLess
-  );
+  const children = resolveNodes(afterRecordChildren);
+  if (needsExtended) {
+    countExtendedPendingInlineIds(
+      value.children,
+      undefined,
+      [],
+      pendingIds,
+      verdicts
+    );
+  }
 
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
   if (value.roots) {
@@ -225,14 +250,16 @@ export function projectDocumentAuthored(
         mode,
         rKey
       );
-      nextRoots[rKey] = resolveInlineAuthoredNodes(
-        afterRecordRoot,
-        mode,
-        pendingIds,
-        counter,
-        verdicts,
-        schemaLess
-      );
+      nextRoots[rKey] = resolveNodes(afterRecordRoot);
+      if (needsExtended) {
+        countExtendedPendingInlineIds(
+          value.roots[rKey],
+          rKey,
+          [],
+          pendingIds,
+          verdicts
+        );
+      }
     }
     pruneHiddenRoots(value, children, nextRoots);
   }
@@ -300,88 +327,7 @@ export function projectAuthoredDocument(
   doc: DocumentValue,
   options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
 ): AuthoredDocumentProjection | AuthoredProjectionRefusal {
-  const needsExtended =
-    hasExtendedInlineMarks(doc.children) ||
-    (doc.roots !== undefined &&
-      Object.values(doc.roots).some((nodes) => hasExtendedInlineMarks(nodes)));
-  if (!needsExtended) {
-    return projectBaseAuthoredDocument(doc, options);
-  }
-  const rawVerdicts = doc.records?.['authored-verdicts'];
-  const verdicts = isPlainRec(rawVerdicts) ? rawVerdicts : undefined;
-  const suggestions = readSuggestionsFromValue(doc);
-  const afterMain = projectAuthoredNodes(
-    doc.children,
-    suggestions,
-    options.projection
-  );
-  const children = resolveExtendedInlineProjectionNodes(
-    afterMain,
-    options.projection,
-    !options.editor,
-    false,
-    verdicts
-  );
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
-  if (doc.roots) {
-    nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
-    for (const rKey of Object.keys(doc.roots)) {
-      if (!isSafeObjectKey(rKey) || !Object.hasOwn(doc.roots, rKey)) continue;
-      const afterRoot = projectAuthoredNodes(
-        doc.roots[rKey],
-        suggestions,
-        options.projection,
-        rKey
-      );
-      nextRoots[rKey] = resolveExtendedInlineProjectionNodes(
-        afterRoot,
-        options.projection,
-        !options.editor,
-        false,
-        verdicts
-      );
-    }
-    pruneHiddenRoots(doc, children, nextRoots);
-  }
-  const pendingInlineIds = new Set<string>();
-  countExtendedPendingInlineIds(
-    doc.children,
-    undefined,
-    [],
-    pendingInlineIds,
-    verdicts
-  );
-  if (doc.roots) {
-    for (const rKey of Object.keys(doc.roots)) {
-      if (!isSafeObjectKey(rKey) || !Object.hasOwn(doc.roots, rKey)) continue;
-      countExtendedPendingInlineIds(
-        doc.roots[rKey],
-        rKey,
-        [],
-        pendingInlineIds,
-        verdicts
-      );
-    }
-  }
-  const nextRecords = stripAuthoredRecords(doc.records);
-  const nextMeta = doc.meta ? cloneValue(doc.meta) : undefined;
-  return Object.freeze({
-    diagnostics: Object.freeze([]),
-    document: {
-      children: children as readonly ElementNode[],
-      ...(nextRoots
-        ? {
-            roots: nextRoots as Readonly<
-              Record<string, readonly ElementNode[]>
-            >,
-          }
-        : {}),
-      ...(nextRecords ? { records: nextRecords } : {}),
-      ...(nextMeta ? { meta: nextMeta } : {}),
-    },
-    ok: true as const,
-    pending: suggestions.length + pendingInlineIds.size,
-  });
+  return projectBaseAuthoredDocument(doc, options);
 }
 
 const hasInlineAuthoredCandidate = (nodes: readonly Descendant[]): boolean => {

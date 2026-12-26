@@ -10,15 +10,13 @@ import {
   type TextNode,
 } from '../core';
 import {
-  getProjectedCoalescedLeaves,
-  getProjectedNodeOrigin,
+  getProjectedLeafSources,
   recordProjectedCoalescedLeaves,
 } from '../core/clone';
+import { isPlainObj as isPlainRec } from '../core/plugin-utils';
 import { readVerdictOutcomeFromMap } from './verdict-helpers';
 
-export function isPlainRec(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export { isPlainRec };
 
 export function isTableCell(node: Descendant): boolean {
   return (
@@ -364,14 +362,11 @@ export function coalesceProjectedTextLeaves(nodes: Descendant[]): Descendant[] {
         ...prev,
         text: prev.text + node.text,
       } as unknown as TextNode;
-      const prevSources = getProjectedCoalescedLeaves(prev) ?? [
-        (getProjectedNodeOrigin(prev) ?? prev) as TextNode,
-      ];
-      const curSources = getProjectedCoalescedLeaves(node) ?? [
-        (getProjectedNodeOrigin(node) ?? node) as TextNode,
-      ];
       recordProjectedNodeOrigin(combined, prev);
-      recordProjectedCoalescedLeaves(combined, [...prevSources, ...curSources]);
+      recordProjectedCoalescedLeaves(combined, [
+        ...getProjectedLeafSources(prev),
+        ...getProjectedLeafSources(node),
+      ]);
       merged[merged.length - 1] = combined;
       continue;
     }

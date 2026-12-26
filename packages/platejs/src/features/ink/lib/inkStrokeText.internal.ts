@@ -1,18 +1,21 @@
-import { nodeText, nodesById } from '../../../core';
 import {
-  getRecordSetVersion,
+  type Editor as RuntimeAnyEditor,
   type NodeKey,
-  readRecord,
-  readShownRecords,
-  type RuntimeAnyEditor,
-} from '../headlessCompat.internal';
+  nodesById,
+  nodeText,
+} from '../../../core';
 import type {
   InkPlaybackStroke,
   InkStrokePlaybackPayload,
   InkStrokeTextBinding,
   InkStrokeTextMode,
 } from '../types';
-import { isValidInkBrush } from './inkCodec.internal';
+import {
+  getRecordSetVersion,
+  isValidInkBrush,
+  readRecord,
+} from './inkCodec.internal';
+import { readShownRecords } from './inkPlaces.internal';
 
 export const INK_STROKE_TEXT_RECORD_SET = 'ink-stroke-text' as const;
 

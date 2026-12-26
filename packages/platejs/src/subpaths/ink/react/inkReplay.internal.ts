@@ -1,6 +1,6 @@
+import type { Editor } from '../../../core';
 import type { InkSample } from '../../../features/ink';
 import type { InkPlaced } from './inkPlacement.internal';
-import type { Editor } from './vnextCompat.internal';
 
 /** Options for chronological animated playback of freehand ink marks. */
 export type InkReplayOptions = Readonly<{

@@ -14,6 +14,7 @@ import {
   type DocumentValue,
   domElementSpecFacet,
   type Editor,
+  EditorHtmlApiPort,
   type EditorLensPort,
   type ElementNode,
   facet,
@@ -73,6 +74,7 @@ import { escapeHtmlAttr } from '../../core/render-values';
 import { getEditorViewAuthored } from '../../core/scope';
 import { wrapProjectedTransaction } from '../../core/scope-projection';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
+import { compileHtmlToNodes } from '../../html/html-parse';
 
 /** Controls how footnote references and definitions derive their displayed label. */
 export type FootnoteNumbering = 'document' | 'literal' | 'page';
@@ -409,81 +411,67 @@ function getGithubFootnoteElement(
   return null;
 }
 
-function isWhitespaceOnlyHtmlNode(node: HtmlChildNodeLike): boolean {
-  if (node.nodeType === 8) return true;
-  if (node.nodeType === 3) {
-    return /^[ \t\r\n\u00A0]*$/u.test(node.textContent ?? '');
-  }
-  if (node.nodeType === 1) {
-    const el = node as HtmlElementLike;
-    return (
-      el.tagName === 'SPAN' &&
-      el.children.length === 0 &&
-      /^[ \t\r\n\u00A0]*$/u.test(el.textContent ?? '')
-    );
-  }
-  return false;
-}
+const WS_ONLY_HTML_RE = /^[ \t\r\n\u00A0]*$/u;
 
-function classifyTrailingBackref(
+const isWhitespaceOnlyHtmlNode = (node: HtmlChildNodeLike): boolean =>
+  node.nodeType === 8 ||
+  (node.nodeType === 3 && WS_ONLY_HTML_RE.test(node.textContent ?? '')) ||
+  (node.nodeType === 1 &&
+    (node as HtmlElementLike).tagName === 'SPAN' &&
+    (node as HtmlElementLike).children.length === 0 &&
+    WS_ONLY_HTML_RE.test(node.textContent ?? ''));
+
+function trimBackrefWhitespace(
+  previous: HtmlChildNodeLike | null,
   next: HtmlChildNodeLike | null
-): 'chain' | 'final' | false {
-  let cursor = next;
-  while (cursor) {
-    if (isWhitespaceOnlyHtmlNode(cursor)) {
-      cursor = cursor.nextSibling;
-      continue;
-    }
-    if (
-      cursor.nodeType === 1 &&
-      (cursor as HtmlElementLike).matches('[data-footnote-backref]')
-    ) {
-      return 'chain';
-    }
-    return false;
+): void {
+  let trailing: 'chain' | 'final' | false = 'final';
+  for (let cur = next; cur; cur = cur.nextSibling) {
+    if (isWhitespaceOnlyHtmlNode(cur)) continue;
+    trailing =
+      cur.nodeType === 1 &&
+      (cur as HtmlElementLike).matches('[data-footnote-backref]')
+        ? 'chain'
+        : false;
+    break;
   }
-  return 'final';
-}
+  if (!trailing) return;
 
-function trimTrailingBackrefSpace(next: HtmlChildNodeLike | null): void {
-  let cursor = next;
-  while (cursor) {
-    const following = cursor.nextSibling;
-    if (cursor.nodeType !== 8 && isWhitespaceOnlyHtmlNode(cursor)) {
-      cursor.remove();
-    }
-    cursor = following;
+  let cur = previous;
+  while (cur && isWhitespaceOnlyHtmlNode(cur)) {
+    const prev = cur.previousSibling;
+    if (cur.nodeType !== 8) cur.remove();
+    cur = prev;
   }
-}
-
-function trimBackrefSeparator(node: HtmlChildNodeLike | null): void {
-  let cursor = node;
-  while (cursor && isWhitespaceOnlyHtmlNode(cursor)) {
-    const previous = cursor.previousSibling;
-    if (cursor.nodeType !== 8) cursor.remove();
-    cursor = previous;
-  }
-  if (!cursor) return;
-
-  const textNode =
-    cursor.nodeType === 3
-      ? cursor
-      : cursor.nodeType === 1 &&
-          (cursor as HtmlElementLike).tagName === 'SPAN' &&
-          (cursor as HtmlElementLike).lastChild?.nodeType === 3
-        ? (cursor as HtmlElementLike).lastChild
+  if (cur) {
+    const last =
+      cur.nodeType === 1 && (cur as HtmlElementLike).tagName === 'SPAN'
+        ? ((cur as HtmlElementLike).lastChild ??
+          Array.from(cur.childNodes ?? []).at(-1) ??
+          null)
         : null;
-
-  if (!textNode?.textContent) return;
-
-  const trimmed = textNode.textContent.replace(/[ \t\u00A0]+$/u, '');
-  if (trimmed.length === 0) {
-    textNode.remove();
-    if (cursor !== textNode && (cursor.childNodes?.length ?? 0) === 0) {
-      cursor.remove();
+    const textNode =
+      cur.nodeType === 3 ? cur : last?.nodeType === 3 ? last : null;
+    if (textNode?.textContent) {
+      const trimmed = textNode.textContent.replace(/[ \t\u00A0]+$/u, '');
+      if (trimmed.length === 0) {
+        textNode.remove();
+        if (cur !== textNode && (cur.childNodes?.length ?? 0) === 0) {
+          cur.remove();
+        }
+      } else {
+        textNode.textContent = trimmed;
+      }
     }
-  } else {
-    textNode.textContent = trimmed;
+  }
+  if (trailing === 'final') {
+    for (let cursor = next; cursor;) {
+      const following = cursor.nextSibling;
+      if (cursor.nodeType !== 8 && isWhitespaceOnlyHtmlNode(cursor)) {
+        cursor.remove();
+      }
+      cursor = following;
+    }
   }
 }
 
@@ -494,66 +482,50 @@ function prepareGithubFootnoteHtmlDocument(doc: HtmlDocumentLike): void {
   )) {
     const target = getGithubFootnoteElement(doc, anchor.getAttribute('href'));
     const label = anchor.textContent?.trim();
-    if (target && label && !labels.has(target)) {
-      labels.set(target, label);
-    }
+    if (target && label && !labels.has(target)) labels.set(target, label);
   }
   const used = new Set<string>();
   for (const section of Array.from(
     doc.querySelectorAll('section[data-footnotes]')
   )) {
     const definitions: HtmlElementLike[] = [];
-    for (const list of Array.from(section.children).filter(
-      (child) => child.tagName === 'OL'
-    )) {
+    for (const list of Array.from(section.children)) {
+      if (list.tagName !== 'OL') continue;
       Array.from(list.children).forEach((item, position) => {
         if (item.tagName !== 'LI') return;
         const label = labels.get(item) ?? `${position + 1}`;
         let ref = label;
-        let suffix = 2;
-        while (used.has(ref)) {
+        for (let suffix = 2; used.has(ref); suffix += 1) {
           ref = `${label}-${suffix}`;
-          suffix += 1;
         }
         used.add(ref);
-        const definition = doc.createElement('div');
-        if (item.id) definition.id = item.id;
-        definition.setAttribute('data-editor-html-footnote-definition', ref);
-        if (item.childNodes) {
-          definition.append(...Array.from(item.childNodes));
-        }
-        definitions.push(definition);
+        const def = doc.createElement('div');
+        if (item.id) def.id = item.id;
+        def.setAttribute('data-editor-html-footnote-definition', ref);
+        if (item.childNodes) def.append(...Array.from(item.childNodes));
+        definitions.push(def);
       });
     }
     section.replaceWith(...definitions);
   }
-  for (const definition of Array.from(
+  for (const def of Array.from(
     doc.querySelectorAll('div[data-editor-html-footnote-definition]')
   )) {
     if (
-      definition.querySelector('[data-editor-footnote-body]') &&
-      !definition.querySelector('[data-editor-html-footnote-chrome="label"]')
+      def.querySelector('[data-editor-footnote-body]') &&
+      !def.querySelector('[data-editor-html-footnote-chrome="label"]')
     ) {
-      definition.removeAttribute('data-editor-html-footnote-definition');
+      def.removeAttribute('data-editor-html-footnote-definition');
     }
     for (const chrome of Array.from(
-      definition.querySelectorAll(
+      def.querySelectorAll(
         '[data-footnote-backref], [data-editor-html-footnote-chrome]'
       )
     )) {
       const isBackref = chrome.hasAttribute('data-footnote-backref');
-      const previous = chrome.previousSibling;
-      const next = chrome.nextSibling;
+      const { previousSibling: prev, nextSibling: next } = chrome;
       chrome.remove();
-      if (isBackref) {
-        const trailing = classifyTrailingBackref(next);
-        if (trailing) {
-          trimBackrefSeparator(previous);
-          if (trailing === 'final') {
-            trimTrailingBackrefSpace(next);
-          }
-        }
-      }
+      if (isBackref) trimBackrefWhitespace(prev, next);
     }
   }
   for (const anchor of Array.from(
@@ -568,10 +540,10 @@ function prepareGithubFootnoteHtmlDocument(doc: HtmlDocumentLike): void {
     ) {
       continue;
     }
-    const target = getGithubFootnoteElement(doc, href);
     const ref =
-      target?.getAttribute('data-editor-html-footnote-definition') ??
-      anchor.textContent?.trim();
+      getGithubFootnoteElement(doc, href)?.getAttribute(
+        'data-editor-html-footnote-definition'
+      ) ?? anchor.textContent?.trim();
     if (isNonBlankFootnoteRef(ref)) {
       anchor.setAttribute('data-editor-html-footnote-ref', ref);
     }
@@ -594,514 +566,92 @@ function prepareGithubFootnoteHtmlDocument(doc: HtmlDocumentLike): void {
   }
 }
 
-const HTML_BLOCK_TAGS = new Set([
-  'ARTICLE',
-  'ASIDE',
-  'BLOCKQUOTE',
-  'DIV',
-  'H1',
-  'H2',
-  'H3',
-  'H4',
-  'H5',
-  'H6',
-  'LI',
-  'MAIN',
-  'OL',
-  'P',
-  'PRE',
-  'SECTION',
-  'UL',
-]);
-
-function normalizeInlineChildren(nodes: Descendant[]): Descendant[] {
-  const out: Descendant[] = [];
-  for (const node of nodes) {
-    if (isTextNode(node)) {
-      const prev = out.at(-1);
-      if (
-        prev &&
-        isTextNode(prev) &&
-        Object.keys(prev).length === Object.keys(node).length &&
-        Object.keys(prev).every(
-          (k) =>
-            k === 'text' ||
-            (prev as Record<string, unknown>)[k] ===
-              (node as Record<string, unknown>)[k]
-        )
-      ) {
-        out[out.length - 1] = { ...prev, text: prev.text + node.text };
-      } else {
-        out.push(node);
-      }
-    } else {
-      if (out.length === 0 || !isTextNode(out.at(-1))) {
-        out.push({ text: '' });
-      }
-      out.push(node);
-    }
-  }
-  if (out.length === 0 || !isTextNode(out.at(-1))) {
-    out.push({ text: '' });
-  }
-  return out;
-}
-
-function decodeHtmlInlines(
-  parent: HtmlElementLike,
-  marks: Readonly<Record<string, unknown>>
-): Descendant[] {
-  const out: Descendant[] = [];
-  const children = Array.from(parent.childNodes ?? []);
-  for (const child of children) {
-    if (child.nodeType === 3) {
-      const raw = child.textContent ?? '';
-      if (raw.length === 0) continue;
-      if (/^[\r\n]+$/u.test(raw)) continue;
-      out.push({ ...marks, text: raw.replace(/[\r\n]+/gu, ' ') });
-    } else if (child.nodeType === 1) {
-      const el = child as HtmlElementLike;
-      const tag = el.tagName;
-      if (
-        tag === 'SPAN' &&
-        (el.childNodes?.length ?? 0) === 1 &&
-        el.textContent === '\u00A0' &&
-        ((el.getAttribute('class') ?? '')
-          .split(/\s+/u)
-          .includes('Apple-converted-space') ||
-          (el instanceof PureHtmlElement
-            ? el.attrs.size === 0
-            : !el.getAttribute('class') && !el.getAttribute('style')))
-      ) {
-        out.push({ ...marks, text: ' ' });
-        continue;
-      }
-      if (tag === 'A' && el.hasAttribute('data-editor-html-footnote-ref')) {
-        const ref = el.getAttribute('data-editor-html-footnote-ref');
-        if (isNonBlankFootnoteRef(ref)) {
-          out.push({
-            children: [{ text: '' }],
-            ref: ref.trim(),
-            type: 'footnoteReference',
-          });
-        }
-        continue;
-      }
-      if (tag === 'BR') {
-        out.push({ ...marks, text: '\n' });
-        continue;
-      }
-      if (tag === 'A') {
-        const href = el.getAttribute('href');
-        const linkChildren = decodeHtmlInlines(el, marks);
-        if (href && /^https?:|^mailto:|^#/iu.test(href)) {
-          out.push({
-            children: normalizeInlineChildren(linkChildren),
-            type: 'link',
-            url: href,
-          });
-        } else {
-          out.push(...linkChildren);
-        }
-        continue;
-      }
-      const nextMarks: Record<string, unknown> = { ...marks };
-      if (tag === 'STRONG' || tag === 'B') nextMarks.bold = true;
-      else if (tag === 'EM' || tag === 'I') nextMarks.italic = true;
-      else if (tag === 'U') nextMarks.underline = true;
-      else if (tag === 'S' || tag === 'DEL' || tag === 'STRIKE') {
-        nextMarks.strikethrough = true;
-      } else if (tag === 'CODE') nextMarks.code = true;
-      else if (tag === 'SUP') nextMarks.superscript = true;
-      else if (tag === 'SUB') nextMarks.subscript = true;
-      out.push(...decodeHtmlInlines(el, nextMarks));
-    }
-  }
-  return out;
-}
-
-function decodeHtmlBlocks(container: HtmlElementLike): Descendant[] {
-  const blocks: Descendant[] = [];
-  let inlineBuf: Descendant[] = [];
-
-  const flushInlines = () => {
-    const meaningful = inlineBuf.some((n) =>
-      isTextNode(n) ? n.text.trim().length > 0 : true
-    );
-    if (meaningful) {
-      blocks.push({
-        children: normalizeInlineChildren(inlineBuf),
-        type: 'paragraph',
-      });
-    }
-    inlineBuf = [];
-  };
-
-  for (const child of Array.from(container.childNodes ?? [])) {
-    if (child.nodeType === 3) {
-      const raw = child.textContent ?? '';
-      if (raw.trim().length > 0) {
-        inlineBuf.push({ text: raw.replace(/[\r\n]+/gu, ' ') });
-      }
-      continue;
-    }
-    if (child.nodeType !== 1) continue;
-    const el = child as HtmlElementLike;
-    const tag = el.tagName;
-
-    if (
-      tag === 'DIV' &&
-      el.hasAttribute('data-editor-html-footnote-definition')
-    ) {
-      flushInlines();
-      const ref = el.getAttribute('data-editor-html-footnote-definition');
-      if (isNonBlankFootnoteRef(ref)) {
-        const innerBlocks = decodeHtmlBlocks(el);
-        blocks.push({
-          children:
-            innerBlocks.length > 0
-              ? innerBlocks
-              : [{ children: [{ text: '' }], type: 'paragraph' }],
-          ref: ref.trim(),
-          type: 'footnoteDefinition',
-        });
-      }
-      continue;
-    }
-
-    if (!HTML_BLOCK_TAGS.has(tag)) {
-      const fake = { childNodes: [el] } as unknown as HtmlElementLike;
-      inlineBuf.push(...decodeHtmlInlines(fake, {}));
-      continue;
-    }
-
-    flushInlines();
-
-    if (tag === 'P') {
-      const inlines = decodeHtmlInlines(el, {});
-      blocks.push({
-        children: normalizeInlineChildren(inlines),
-        type: 'paragraph',
-      });
-    } else if (/^H[1-6]$/u.test(tag)) {
-      const inlines = decodeHtmlInlines(el, {});
-      blocks.push({
-        children: normalizeInlineChildren(inlines),
-        level: Number(tag.slice(1)),
-        type: 'heading',
-      });
-    } else if (tag === 'BLOCKQUOTE') {
-      const inner = decodeHtmlBlocks(el);
-      blocks.push({
-        children:
-          inner.length > 0
-            ? inner
-            : [{ children: [{ text: '' }], type: 'paragraph' }],
-        type: 'blockquote',
-      });
-    } else if (tag === 'PRE') {
-      blocks.push({
-        children: [{ text: el.textContent ?? '' }],
-        type: 'codeBlock',
-      });
-    } else {
-      blocks.push(...decodeHtmlBlocks(el));
-    }
-  }
-
-  flushInlines();
-  return blocks;
-}
-
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&nbsp;/giu, '\u00A0')
-    .replace(/&amp;/giu, '&')
-    .replace(/&lt;/giu, '<')
-    .replace(/&gt;/giu, '>')
-    .replace(/&quot;/giu, '"')
-    .replace(/&#39;|&apos;/giu, "'")
-    .replace(/&#x([0-9a-f]+);/giu, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16))
-    )
-    .replace(/&#(\d+);/gu, (_, dec: string) =>
-      String.fromCodePoint(Number.parseInt(dec, 10))
-    );
-}
-
-const VOID_HTML_TAGS = new Set([
-  'AREA',
-  'BASE',
-  'BR',
-  'COL',
-  'EMBED',
-  'HR',
-  'IMG',
-  'INPUT',
-  'LINK',
-  'META',
-  'PARAM',
-  'SOURCE',
-  'TRACK',
-  'WBR',
-]);
-
-class PureHtmlNode implements HtmlChildNodeLike {
-  readonly childNodes: PureHtmlNode[] = [];
-  readonly nodeType: number;
-  parent: PureHtmlElement | null = null;
-  private _text: string | null = null;
-
-  constructor(nodeType: number, text?: string) {
-    this.nodeType = nodeType;
-    if (text !== undefined) this._text = text;
-  }
-
-  get textContent(): string | null {
-    return this._text;
-  }
-
-  set textContent(val: string | null) {
-    this._text = val;
-  }
-
-  get nextSibling(): HtmlChildNodeLike | null {
-    if (!this.parent) return null;
-    const idx = this.parent.childNodes.indexOf(this);
-    return idx !== -1 && idx + 1 < this.parent.childNodes.length
-      ? this.parent.childNodes[idx + 1]
-      : null;
-  }
-
-  get previousSibling(): HtmlChildNodeLike | null {
-    if (!this.parent) return null;
-    const idx = this.parent.childNodes.indexOf(this);
-    return idx > 0 ? this.parent.childNodes[idx - 1] : null;
-  }
-
-  remove(): void {
-    if (!this.parent) return;
-    const idx = this.parent.childNodes.indexOf(this);
-    if (idx !== -1) this.parent.childNodes.splice(idx, 1);
-    this.parent = null;
-  }
-}
-
-class PureHtmlElement extends PureHtmlNode implements HtmlElementLike {
-  readonly attrs = new Map<string, string>();
-  readonly tagName: string;
-
-  constructor(tagName: string) {
-    super(1);
-    this.tagName = tagName.toUpperCase();
-  }
-
-  get children(): PureHtmlElement[] {
-    return this.childNodes.filter(
-      (n): n is PureHtmlElement => n instanceof PureHtmlElement
-    );
-  }
-
-  get id(): string {
-    return this.attrs.get('id') ?? '';
-  }
-
-  set id(val: string) {
-    if (val) this.attrs.set('id', val);
-    else this.attrs.delete('id');
-  }
-
-  get lastChild(): HtmlChildNodeLike | null {
-    return this.childNodes.at(-1) ?? null;
-  }
-
-  override get textContent(): string {
-    return this.childNodes.map((c) => c.textContent ?? '').join('');
-  }
-
-  override set textContent(val: string | null) {
-    for (const c of this.childNodes) c.parent = null;
-    this.childNodes.length = 0;
-    if (val) {
-      const t = new PureHtmlNode(3, val);
-      t.parent = this;
-      this.childNodes.push(t);
-    }
-  }
-
-  append(...nodes: HtmlChildNodeLike[]): void {
-    for (const raw of nodes) {
-      const n = raw as PureHtmlNode;
-      n.remove();
-      n.parent = this;
-      this.childNodes.push(n);
-    }
-  }
-
-  getAttribute(name: string): string | null {
-    const key = name.toLowerCase();
-    return this.attrs.has(key) ? (this.attrs.get(key) ?? '') : null;
-  }
-
-  hasAttribute(name: string): boolean {
-    return this.attrs.has(name.toLowerCase());
-  }
-
-  matches(selector: string): boolean {
-    for (const part of selector.split(',')) {
-      const s = part.trim();
-      if (!s) continue;
-      const m =
-        /^([a-zA-Z0-9_-]*)(?:\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\])?$/u.exec(s);
-      if (!m) continue;
-      const [, tag, attr, val] = m;
-      if (tag && this.tagName !== tag.toUpperCase()) continue;
-      if (attr) {
-        if (!this.hasAttribute(attr)) continue;
-        if (val !== undefined && this.getAttribute(attr) !== val) continue;
-      }
-      return true;
-    }
-    return false;
-  }
-
-  querySelector(selector: string): HtmlElementLike | null {
-    return this.querySelectorAll(selector)[0] ?? null;
-  }
-
-  querySelectorAll(selector: string): HtmlElementLike[] {
-    const out: HtmlElementLike[] = [];
-    const walk = (el: PureHtmlElement) => {
-      for (const child of el.childNodes) {
-        if (child instanceof PureHtmlElement) {
-          if (child.matches(selector)) out.push(child);
-          walk(child);
-        }
-      }
-    };
-    walk(this);
-    return out;
-  }
-
-  removeAttribute(name: string): void {
-    this.attrs.delete(name.toLowerCase());
-  }
-
-  replaceWith(...nodes: HtmlChildNodeLike[]): void {
-    if (!this.parent) return;
-    const { parent } = this;
-    const idx = parent.childNodes.indexOf(this);
-    if (idx === -1) return;
-    const incoming = nodes.map((raw) => {
-      const n = raw as PureHtmlNode;
-      n.remove();
-      n.parent = parent;
-      return n;
-    });
-    parent.childNodes.splice(idx, 1, ...incoming);
-    this.parent = null;
-  }
-
-  setAttribute(name: string, value: string): void {
-    this.attrs.set(name.toLowerCase(), value);
-  }
-}
-
-function parsePureHtmlDocument(html: string): HtmlDocumentLike {
-  const body = new PureHtmlElement('BODY');
-  const stack: PureHtmlElement[] = [body];
-  const tokenRe =
-    /<!--[\s\S]*?-->|<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>|<([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^<>'"=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|([^<]+)/gu;
-  const attrRe =
-    /([^\s"'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu;
-
-  let m: RegExpExecArray | null;
-  while ((m = tokenRe.exec(html)) !== null) {
-    const cur = stack.at(-1);
-    if (!cur) break;
-    if (m[5] !== undefined) {
-      const text = decodeHtmlEntities(m[5]);
-      if (text.length > 0) {
-        const node = new PureHtmlNode(3, text);
-        node.parent = cur;
-        cur.childNodes.push(node);
-      }
-    } else if (m[1] !== undefined) {
-      const closeTag = m[1].toUpperCase();
-      for (let i = stack.length - 1; i >= 1; i -= 1) {
-        if (stack[i].tagName === closeTag) {
-          stack.length = i;
-          break;
-        }
-      }
-    } else if (m[2] !== undefined) {
-      const openTag = m[2].toUpperCase();
-      if (openTag === 'HTML' || openTag === 'HEAD' || openTag === 'BODY') {
-        continue;
-      }
-      const el = new PureHtmlElement(openTag);
-      const rawAttrs = m[3] ?? '';
-      attrRe.lastIndex = 0;
-      let am: RegExpExecArray | null;
-      while ((am = attrRe.exec(rawAttrs)) !== null) {
-        const name = am[1].toLowerCase();
-        const val = decodeHtmlEntities(am[2] ?? am[3] ?? am[4] ?? '');
-        el.attrs.set(name, val);
-      }
-      el.parent = cur;
-      cur.childNodes.push(el);
-      if (!m[4] && !VOID_HTML_TAGS.has(openTag)) {
-        stack.push(el);
-      }
-    }
-  }
-
-  return {
-    body,
-    createElement: (tagName: string) => new PureHtmlElement(tagName),
-    getElementById: (id: string) => {
-      if (!id) return null;
-      const walk = (el: PureHtmlElement): HtmlElementLike | null => {
-        for (const child of el.childNodes) {
-          if (child instanceof PureHtmlElement) {
-            if (child.id === id) return child;
-            const hit = walk(child);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      return walk(body);
+const FOOTNOTE_SLICE_CODECS = new Map<string, unknown>([
+  [
+    'footnoteReference',
+    {
+      decode: ({ element }: { element: HtmlElementLike }) => {
+        const ref = element.getAttribute('data-editor-html-footnote-ref');
+        return isNonBlankFootnoteRef(ref)
+          ? {
+              children: [{ text: '' }],
+              ref: ref.trim(),
+              type: 'footnoteReference',
+            }
+          : undefined;
+      },
+      match: {
+        attributes: { 'data-editor-html-footnote-ref': true },
+        tag: 'a',
+      },
     },
-    querySelectorAll: (selector: string) => body.querySelectorAll(selector),
-  };
-}
+  ],
+  [
+    'footnoteDefinition',
+    {
+      decode: ({ element }: { element: HtmlElementLike }) => {
+        const ref = element.getAttribute(
+          'data-editor-html-footnote-definition'
+        );
+        return isNonBlankFootnoteRef(ref)
+          ? { ref: ref.trim(), type: 'footnoteDefinition' }
+          : undefined;
+      },
+      match: {
+        attributes: { 'data-editor-html-footnote-definition': true },
+        tag: 'div',
+      },
+    },
+  ],
+]);
 
-function decodeGithubFootnoteHtmlToSlice(html: string): {
+const FOOTNOTE_INLINE_TYPES = new Set(['footnoteReference']);
+
+const hasFootnoteNode = (nodes: readonly Descendant[]): boolean =>
+  nodes.some(
+    (n) =>
+      isElementNode(n) &&
+      (n.type === 'footnoteReference' ||
+        n.type === 'footnoteDefinition' ||
+        n.type === 'footnote' ||
+        n.type === 'footnote_definition' ||
+        hasFootnoteNode(n.children))
+  );
+
+function decodeGithubFootnoteHtmlToSlice(
+  html: string,
+  editor?: Editor
+): {
   readonly content: readonly Descendant[];
   readonly openEnd: number;
   readonly openStart: number;
 } | null {
-  const parsedDoc = parsePureHtmlDocument(html);
-  if (!parsedDoc.body) return null;
-  prepareGithubFootnoteHtmlDocument(parsedDoc);
-  const content = decodeHtmlBlocks(parsedDoc.body);
-  if (content.length === 0) return null;
-  const hasFootnoteNode = (nodes: readonly Descendant[]): boolean =>
-    nodes.some((n) => {
-      if (!isElementNode(n)) return false;
-      if (
-        n.type === 'footnoteReference' ||
-        n.type === 'footnoteDefinition' ||
-        n.type === 'footnote' ||
-        n.type === 'footnote_definition'
-      ) {
-        return true;
-      }
-      return hasFootnoteNode(n.children);
-    });
-  if (!hasFootnoteNode(content)) return null;
-  return { content, openEnd: 0, openStart: 0 };
+  const parsed = editor
+    ?.getPort(EditorHtmlApiPort)
+    ?.parseSlice?.(html, { lossPolicy: 'allow' });
+  const slice =
+    parsed?.ok && parsed.slice && typeof parsed.slice === 'object'
+      ? (parsed.slice as {
+          readonly content?: readonly Descendant[];
+          readonly openEnd?: number;
+          readonly openStart?: number;
+        })
+      : undefined;
+  if (Array.isArray(slice?.content) && hasFootnoteNode(slice.content)) {
+    return {
+      content: slice.content,
+      openEnd: slice.openEnd ?? 0,
+      openStart: slice.openStart ?? 0,
+    };
+  }
+  const content = compileHtmlToNodes(html, {
+    htmlCodecs: FOOTNOTE_SLICE_CODECS,
+    inlineElementTypes: FOOTNOTE_INLINE_TYPES,
+    voidElementTypes: FOOTNOTE_INLINE_TYPES,
+  });
+  return hasFootnoteNode(content)
+    ? { content, openEnd: 0, openStart: 0 }
+    : null;
 }
 
 function isEmptyParagraphNode(node: Descendant): boolean {
@@ -2426,8 +1976,10 @@ const defaultFootnoteTransferFormat: PluginDataTransferFormatDeclaration = {
     (data.includes('data-footnote-ref') ||
       data.includes('data-footnotes') ||
       data.includes('data-editor-html-footnote-')),
-  decode: ({ data }) =>
-    typeof data === 'string' ? decodeGithubFootnoteHtmlToSlice(data) : null,
+  decode: ({ data, editor }) =>
+    typeof data === 'string'
+      ? decodeGithubFootnoteHtmlToSlice(data, editor)
+      : null,
   mimeType: 'text/html',
   priority: 70,
 };

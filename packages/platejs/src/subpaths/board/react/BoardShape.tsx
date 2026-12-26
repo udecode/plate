@@ -1,16 +1,15 @@
 import * as React from 'react';
 
-import { selectionNodeEntries } from '../../../core';
+import { type ElementNode, selectionNodeEntries } from '../../../core';
 import type { BoardStrokePath } from '../../../features/board';
 import { shapeIdOf } from '../../../features/board/boardCopy.internal';
 import {
   EditorElement,
   type EditorElementProps,
-  type ElementNode,
   useComposedRef,
   useEditorSelector,
-  useElementSelected,
-} from './boardCompat.internal';
+} from '../../../react/primitives';
+import { useElementSelected } from '../../nodes/react/hooks';
 import type { BoardCorner, BoardShapeGrow } from './boardIndex.internal';
 import type {
   BoardArrowPlugin,

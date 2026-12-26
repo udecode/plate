@@ -1,21 +1,28 @@
 import * as React from 'react';
 
 import {
-  isElementNode,
-  isTextNode,
-  pathCompare,
-  pathEquals,
-  pathIsDescendant,
-  rangeEdges,
+  type Descendant,
+  type Editor,
   getEditableElement,
   indexGet,
+  isElementNode,
+  isTextNode,
+  nodeKey,
+  type NodeKey,
   nodesById,
   nodesGet,
   nodesPath,
+  type Path,
+  pathCompare,
+  pathEquals,
+  pathIsDescendant,
+  type Point,
+  type Range,
+  rangeEdges,
+  schemaGet,
   selectionGet,
   selectionSet,
-  nodeKey,
-  schemaGet,
+  type TextNode,
 } from '../../../core';
 import {
   type InkStrokeTextBinding,
@@ -23,6 +30,8 @@ import {
   inkStrokeTextBindingsIndex,
   sameStrokeTextBinding,
 } from '../../../features/ink/lib/inkStrokeText.internal';
+import { useEditableRef } from '../../../react/primitives';
+import { subscribeInkViewState } from './inkLayerHost.internal';
 import {
   bindInkStrokeView,
   clamp01,
@@ -35,18 +44,40 @@ import {
   subscribeStrokeRuntime,
   unbindInkStrokeView,
 } from './inkStrokePlayback.internal';
-import {
-  type Descendant,
-  type NodeEntry,
-  type NodeKey,
-  type Path,
-  subscribeEditorViewState,
-  type TextNode,
-  type Editor,
-  useEditableRef,
-  type InlineReplaceDecoration,
-  useTimelineFrame,
-} from './vnextCompat.internal';
+
+type NodeEntry<T extends Descendant = Descendant> = readonly [T, Path];
+
+type InlineReplaceDecoration<TContent = unknown> = Readonly<{
+  anchor?: Point;
+  attributes?: Readonly<Record<string, unknown>>;
+  content?: TContent;
+  focus?: Point;
+  key?: string;
+  kind?: string;
+  range?: Range;
+  render?: () => TContent;
+  value?: unknown;
+  [key: string]: unknown;
+}>;
+
+type TimelineLike<TSnap = Readonly<{ timeMs: number }>> = Readonly<{
+  getSnapshot: () => TSnap;
+  subscribe: (listener: (snapshot: TSnap) => void) => () => void;
+}>;
+
+function useTimelineFrame<TSnap = Readonly<{ timeMs: number }>>(
+  timeline: TimelineLike<TSnap> | null | undefined,
+  onFrame: (snapshot: TSnap) => void
+): void {
+  React.useEffect(() => {
+    if (!timeline) return undefined;
+    onFrame(timeline.getSnapshot());
+
+    return timeline.subscribe((snapshot) => {
+      onFrame(snapshot ?? timeline.getSnapshot());
+    });
+  }, [onFrame, timeline]);
+}
 
 export type {
   InkStrokeBlobStore,
@@ -585,7 +616,7 @@ export const createInkStrokeTextDecoration = () => ({
       }
       syncDiff();
     });
-    const stopViewState = subscribeEditorViewState(editor, (change) => {
+    const stopViewState = subscribeInkViewState(editor, (change) => {
       if (change === 'readOnly' && lastBindings.size > 0) syncDiff();
     });
 

@@ -74,7 +74,7 @@ const decodeBoxAttributes = <TPlace>(
   return { place, ...(shapeId ? { shapeId } : {}), size, zIndex };
 };
 
-export const decodeBoardShapeAttributes = (element: HtmlAttrReader) =>
+const decodeBoardShapeAttributes = (element: HtmlAttrReader) =>
   decodeBoxAttributes(element, isBoardShapePlace);
 
 const BOARD_SHAPE_ATTRIBUTES = [
@@ -104,7 +104,7 @@ const encodeBoardTextAttributes = (
     typeof node.autoSize === 'boolean' ? String(node.autoSize) : undefined,
 });
 
-export const decodeBoardTextAttributes = (
+const decodeBoardTextAttributes = (
   element: HtmlAttrReader,
   reportInvalid?: (raw: string) => void
 ) => {
@@ -139,7 +139,7 @@ const encodeBoardArrowAttributes = (
     typeof node.zIndex === 'string' ? node.zIndex : undefined,
 });
 
-export const decodeBoardArrowAttributes = (
+const decodeBoardArrowAttributes = (
   element: HtmlAttrReader
 ):
   | Readonly<{
@@ -187,7 +187,7 @@ const encodeBoardFrameAttributes = (
     typeof node.name === 'string' ? node.name : undefined,
 });
 
-export const decodeBoardFrameAttributes = (element: HtmlAttrReader) => {
+const decodeBoardFrameAttributes = (element: HtmlAttrReader) => {
   const frame = decodeBoxAttributes(element, isBoardFramePlace);
   const name = element.getAttribute('data-editor-html-board-name');
 
@@ -214,7 +214,7 @@ const encodeBoardStrokeAttributes = (
   'data-editor-html-board-points': JSON.stringify(node.points),
 });
 
-export const decodeBoardStrokeAttributes = (element: HtmlAttrReader) => {
+const decodeBoardStrokeAttributes = (element: HtmlAttrReader) => {
   const shape = decodeBoardShapeAttributes(element);
   const points = readJson(element, 'data-editor-html-board-points');
 

@@ -3,16 +3,16 @@ import * as React from 'react';
 import { BOARD_SHAPES_SLOT } from '../../../features/board/boardShape.internal';
 import { BOARD_STROKE_WIDTHS } from '../../../features/board/boardStroke.internal';
 import { PortalReadOnlyContext } from '../../../react/plate-view-shared';
-import { NestedContentRootSlot } from '../../roots/react/nested-roots';
 import {
   EditorElement,
   type EditorElementProps,
   useEditor,
-  useEditorHistory,
-  useElementSelected,
   useModelEditor,
   useRootEditor,
-} from './boardCompat.internal';
+} from '../../../react/primitives';
+import { useEditorHistory } from '../../history/react/hooks';
+import { useElementSelected } from '../../nodes/react/hooks';
+import { NestedContentRootSlot } from '../../roots/react/nested-roots';
 import { INK_SLOP_PX } from './boardInk.internal';
 import { keepToolbarArrowFromBrowser } from './boardKeys.internal';
 import type { BoardPlugin } from './BoardPlugin';

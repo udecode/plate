@@ -1,4 +1,5 @@
-import { selectionSet } from '../../../core';
+import { type Editor, type ElementNode, selectionSet } from '../../../core';
+import { runHistoryMeta } from '../../../core/queries/editor';
 import {
   boardRemove,
   boardShape,
@@ -8,11 +9,6 @@ import type {
   BoardCamera,
   BoardToolbarClearance,
 } from './boardCamera.internal';
-import {
-  type Editor,
-  type ElementNode,
-  runWithoutSaving,
-} from './boardCompat.internal';
 import type { BoardIndex, BoardShapeLayout } from './boardIndex.internal';
 import { elementOf, measuredTextSize } from './boardPreview.internal';
 
@@ -242,7 +238,7 @@ export const createBoardTextFit = ({
     const onlySelf =
       keepSelection && selected.length === 1 && selected[0]?.id === pending.id;
 
-    runWithoutSaving(mounted, () => {
+    runHistoryMeta(mounted, { save: false }, () => {
       mounted.update((tx) => {
         boardRemove(tx, [pending.id]);
         if (onlySelf) selectionSet(tx, null);

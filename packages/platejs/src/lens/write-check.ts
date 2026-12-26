@@ -10,6 +10,7 @@ import {
   isTextNode,
   type Step,
 } from '../core';
+import { isPlainRecord } from '../core/step-validate';
 import {
   inlineRunEnd,
   isInlineFlowNode,
@@ -20,12 +21,6 @@ import type {
   LensDefinition,
   RecordLensHandle,
 } from './types';
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value) as unknown;
-  return proto === Object.prototype || proto === null;
-}
 
 export function isRootAllowed(
   definition: LensDefinition<any>,

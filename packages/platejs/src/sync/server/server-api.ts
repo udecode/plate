@@ -568,6 +568,7 @@ export interface SyncServer<_TEditor = unknown> {
       envelope: WireEnvelopeV4
     ): number;
   };
+  readonly close: () => void;
   readonly connect: {
     (conn: SyncPeerConnection): () => void;
     (socket: SyncSocket, request: SyncRequest): SyncServerConnection;
@@ -576,6 +577,7 @@ export interface SyncServer<_TEditor = unknown> {
     roomOrPeerId: string,
     filter?: SyncDisconnectFilter | ((grant: SyncGrant) => boolean)
   ) => Promise<number>;
+  readonly evictRoom: (roomId: string) => void;
   readonly getDocument: (
     room?: string,
     options?: SyncGetDocumentOptions
@@ -768,6 +770,190 @@ interface RegisteredPeer {
   pendingAuthorization?: { retry: boolean };
 }
 
+interface MaskedSpan {
+  readonly cEnd: number;
+  readonly cStart: number;
+  readonly pEnd: number;
+  readonly pStart: number;
+}
+
+interface MaskDiffToken {
+  readonly end: number;
+  readonly start: number;
+  readonly text: string;
+}
+
+const MASK_TOKEN_RE = /\[[^\]\s]+\]|\s+|[\p{L}\p{N}_]+|([^\s\p{L}\p{N}_])\1*/gu;
+const BRACKET_PLACEHOLDER_RE = /^\[[^\]\s]+\]$/;
+
+function tokenizeForMaskDiff(text: string): MaskDiffToken[] {
+  const tokens: MaskDiffToken[] = [];
+  MASK_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MASK_TOKEN_RE.exec(text)) !== null) {
+    tokens.push({
+      end: match.index + match[0].length,
+      start: match.index,
+      text: match[0],
+    });
+  }
+  return tokens;
+}
+
+function refineMaskedSpan(
+  canonicalText: string,
+  projectedText: string,
+  cStart: number,
+  cEnd: number,
+  pStart: number,
+  pEnd: number
+): MaskedSpan | null {
+  if (cStart === cEnd && pStart === pEnd) return null;
+  if (BRACKET_PLACEHOLDER_RE.test(projectedText.slice(pStart, pEnd))) {
+    return { cEnd, cStart, pEnd, pStart };
+  }
+  const minLen = Math.min(cEnd - cStart, pEnd - pStart);
+  let pref = 0;
+  while (
+    pref < minLen &&
+    canonicalText.charCodeAt(cStart + pref) ===
+      projectedText.charCodeAt(pStart + pref)
+  ) {
+    pref += 1;
+  }
+  let suff = 0;
+  const maxSuff = minLen - pref;
+  while (
+    suff < maxSuff &&
+    canonicalText.charCodeAt(cEnd - 1 - suff) ===
+      projectedText.charCodeAt(pEnd - 1 - suff)
+  ) {
+    suff += 1;
+  }
+  const nextCStart = cStart + pref;
+  const nextCEnd = cEnd - suff;
+  const nextPStart = pStart + pref;
+  const nextPEnd = pEnd - suff;
+  if (nextCStart === nextCEnd && nextPStart === nextPEnd) return null;
+  return {
+    cEnd: nextCEnd,
+    cStart: nextCStart,
+    pEnd: nextPEnd,
+    pStart: nextPStart,
+  };
+}
+
+function computeMaskedSpans(
+  canonicalText: string,
+  projectedText: string
+): MaskedSpan[] {
+  const cTokens = tokenizeForMaskDiff(canonicalText);
+  const pTokens = tokenizeForMaskDiff(projectedText);
+  const minTok = Math.min(cTokens.length, pTokens.length);
+  let prefTok = 0;
+  while (prefTok < minTok && cTokens[prefTok].text === pTokens[prefTok].text) {
+    prefTok += 1;
+  }
+  let suffTok = 0;
+  const maxSuffTok = minTok - prefTok;
+  while (
+    suffTok < maxSuffTok &&
+    cTokens[cTokens.length - 1 - suffTok].text ===
+      pTokens[pTokens.length - 1 - suffTok].text
+  ) {
+    suffTok += 1;
+  }
+
+  const cMidStart = prefTok;
+  const cMidEnd = cTokens.length - suffTok;
+  const pMidStart = prefTok;
+  const pMidEnd = pTokens.length - suffTok;
+  const m = cMidEnd - cMidStart;
+  const n = pMidEnd - pMidStart;
+  const cBase =
+    cMidStart < cTokens.length
+      ? cTokens[cMidStart].start
+      : canonicalText.length;
+  const cLimit = cMidEnd === cMidStart ? cBase : cTokens[cMidEnd - 1].end;
+  const pBase =
+    pMidStart < pTokens.length
+      ? pTokens[pMidStart].start
+      : projectedText.length;
+  const pLimit = pMidEnd === pMidStart ? pBase : pTokens[pMidEnd - 1].end;
+
+  if (m === 0 || n === 0 || m * n > 250_000) {
+    const single = refineMaskedSpan(
+      canonicalText,
+      projectedText,
+      cBase,
+      cLimit,
+      pBase,
+      pLimit
+    );
+    return single ? [single] : [];
+  }
+
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+  for (let i = m - 1; i >= 0; i -= 1) {
+    const cText = cTokens[cMidStart + i].text;
+    const row = i * cols;
+    const nextRow = (i + 1) * cols;
+    for (let j = n - 1; j >= 0; j -= 1) {
+      if (cText === pTokens[pMidStart + j].text) {
+        dp[row + j] = dp[nextRow + j + 1] + 1;
+      } else {
+        const down = dp[nextRow + j];
+        const right = dp[row + j + 1];
+        dp[row + j] = down >= right ? down : right;
+      }
+    }
+  }
+
+  const spans: MaskedSpan[] = [];
+  let i = 0;
+  let j = 0;
+  let curCStart = cBase;
+  let curPStart = pBase;
+  while (i < m && j < n) {
+    if (cTokens[cMidStart + i].text === pTokens[pMidStart + j].text) {
+      const cTok = cTokens[cMidStart + i];
+      const pTok = pTokens[pMidStart + j];
+      if (curCStart < cTok.start || curPStart < pTok.start) {
+        const span = refineMaskedSpan(
+          canonicalText,
+          projectedText,
+          curCStart,
+          cTok.start,
+          curPStart,
+          pTok.start
+        );
+        if (span) spans.push(span);
+      }
+      curCStart = cTok.end;
+      curPStart = pTok.end;
+      i += 1;
+      j += 1;
+    } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  if (curCStart < cLimit || curPStart < pLimit) {
+    const span = refineMaskedSpan(
+      canonicalText,
+      projectedText,
+      curCStart,
+      cLimit,
+      curPStart,
+      pLimit
+    );
+    if (span) spans.push(span);
+  }
+  return spans;
+}
+
 function liftProjectedOffset(
   canonicalText: string,
   projectedText: string,
@@ -777,41 +963,32 @@ function liftProjectedOffset(
   if (canonicalText === projectedText) {
     return { offset, ok: true };
   }
-  let pref = 0;
-  const minLen = Math.min(canonicalText.length, projectedText.length);
-  while (
-    pref < minLen &&
-    canonicalText.charCodeAt(pref) === projectedText.charCodeAt(pref)
-  ) {
-    pref += 1;
-  }
-  let suff = 0;
-  const maxSuff = minLen - pref;
-  while (
-    suff < maxSuff &&
-    canonicalText.charCodeAt(canonicalText.length - 1 - suff) ===
-      projectedText.charCodeAt(projectedText.length - 1 - suff)
-  ) {
-    suff += 1;
-  }
-  const cStart = pref;
-  const cEnd = canonicalText.length - suff;
-  const pStart = pref;
-  const pEnd = projectedText.length - suff;
+  const spans = computeMaskedSpans(canonicalText, projectedText);
+  const delEnd = offset + deleteLength;
+  let delta = 0;
 
-  if (deleteLength > 0) {
-    const delEnd = offset + deleteLength;
-    if (offset < pEnd && delEnd > pStart) {
+  for (const span of spans) {
+    if (deleteLength > 0) {
+      if (offset < span.pEnd && delEnd > span.pStart) {
+        return { ok: false };
+      }
+    } else if (offset > span.pStart && offset < span.pEnd) {
       return { ok: false };
     }
-  } else if (offset > pStart && offset < pEnd) {
-    return { ok: false };
+
+    if (offset < span.pStart) {
+      break;
+    }
+    if (offset === span.pStart) {
+      if (span.pStart === span.pEnd && deleteLength > 0) {
+        delta += span.cEnd - span.cStart;
+        continue;
+      }
+      break;
+    }
+    delta += span.cEnd - span.cStart - (span.pEnd - span.pStart);
   }
 
-  if (offset <= pStart) {
-    return { offset, ok: true };
-  }
-  const delta = cEnd - cStart - (pEnd - pStart);
   return { offset: Math.max(0, offset + delta), ok: true };
 }
 
@@ -822,37 +999,64 @@ function liftProjectedStepsToCanonical(
 ):
   | { readonly ok: true; readonly steps: readonly Step[] }
   | { readonly ok: false; readonly reason: string } {
-  const canIndexById = new Map<string, number>();
-  for (let i = 0; i < canonicalDoc.children.length; i += 1) {
-    const node = canonicalDoc.children[i] as Record<string, unknown>;
-    if (typeof node?.id === 'string' && node.id.length > 0) {
-      canIndexById.set(node.id, i);
+  const rootMappers = new Map<
+    string,
+    {
+      readonly cNodes: readonly Descendant[];
+      readonly mapPath: (path: readonly number[]) => number[];
+      readonly mapTopIndex: (pIdx: number) => number;
+      readonly pNodes: readonly Descendant[];
     }
-  }
+  >();
 
-  const mapTopIndex = (pIdx: number): number => {
-    const pNode = projectedDoc.children[pIdx] as
-      | Record<string, unknown>
-      | undefined;
-    const mappedIdx =
-      typeof pNode?.id === 'string' ? canIndexById.get(pNode.id) : undefined;
-    if (mappedIdx !== undefined) {
-      return mappedIdx;
+  const getRootMapper = (root?: string) => {
+    const key = !root || root === 'main' ? 'main' : root;
+    const cached = rootMappers.get(key);
+    if (cached) return cached;
+    const pNodes =
+      key === 'main'
+        ? projectedDoc.children
+        : projectedDoc.roots && Object.hasOwn(projectedDoc.roots, key)
+          ? projectedDoc.roots[key]
+          : undefined;
+    const cNodes =
+      key === 'main'
+        ? canonicalDoc.children
+        : canonicalDoc.roots && Object.hasOwn(canonicalDoc.roots, key)
+          ? canonicalDoc.roots[key]
+          : undefined;
+    if (!pNodes || !cNodes) return null;
+    const canIndexById = new Map<string, number>();
+    for (let i = 0; i < cNodes.length; i += 1) {
+      const node = cNodes[i] as Record<string, unknown>;
+      if (typeof node?.id === 'string' && node.id.length > 0) {
+        canIndexById.set(node.id, i);
+      }
     }
-    return pIdx;
-  };
-
-  const mapPath = (path: readonly number[]): number[] => {
-    if (path.length === 0) return [];
-    return [mapTopIndex(path[0]), ...path.slice(1)];
+    const mapTopIndex = (pIdx: number): number => {
+      const pNode = pNodes[pIdx] as Record<string, unknown> | undefined;
+      const mappedIdx =
+        typeof pNode?.id === 'string' ? canIndexById.get(pNode.id) : undefined;
+      return mappedIdx !== undefined ? mappedIdx : pIdx;
+    };
+    const mapPath = (path: readonly number[]): number[] =>
+      path.length === 0 ? [] : [mapTopIndex(path[0]), ...path.slice(1)];
+    const mapper = { cNodes, mapPath, mapTopIndex, pNodes };
+    rootMappers.set(key, mapper);
+    return mapper;
   };
 
   const lifted: Step[] = [];
   for (const step of rawSteps) {
-    if (step.kind === 'spliceText' && (!step.root || step.root === 'main')) {
-      const cPath = mapPath(step.path);
-      const pLeaf = getNodeAt(projectedDoc.children, step.path);
-      const cLeaf = getNodeAt(canonicalDoc.children, cPath);
+    if (step.kind === 'spliceText') {
+      const mapper = getRootMapper(step.root);
+      if (!mapper) {
+        lifted.push(step);
+        continue;
+      }
+      const cPath = mapper.mapPath(step.path);
+      const pLeaf = getNodeAt(mapper.pNodes, step.path);
+      const cLeaf = getNodeAt(mapper.cNodes, cPath);
       if (pLeaf && isTextNode(pLeaf) && cLeaf && isTextNode(cLeaf)) {
         const mapped = liftProjectedOffset(
           cLeaf.text,
@@ -875,63 +1079,75 @@ function liftProjectedStepsToCanonical(
       !Array.isArray(step.next)
     ) {
       const sug = step.next as Record<string, unknown>;
-      if (
-        Array.isArray(sug.path) &&
-        typeof sug.offset === 'number' &&
-        (!sug.root || sug.root === 'main')
-      ) {
-        const pPath = sug.path as number[];
-        const cPath = mapPath(pPath);
-        const pLeaf = getNodeAt(projectedDoc.children, pPath);
-        const cLeaf = getNodeAt(canonicalDoc.children, cPath);
-        let nextOffset = sug.offset;
-        if (pLeaf && isTextNode(pLeaf) && cLeaf && isTextNode(cLeaf)) {
-          const delLen =
-            sug.kind === 'delete' && typeof sug.text === 'string'
-              ? sug.text.length
-              : 0;
-          const mapped = liftProjectedOffset(
-            cLeaf.text,
-            pLeaf.text,
-            sug.offset,
-            delLen
-          );
-          if (!mapped.ok) return { ok: false, reason: 'grant' };
-          nextOffset = mapped.offset;
+      if (Array.isArray(sug.path) && typeof sug.offset === 'number') {
+        const sugRoot = typeof sug.root === 'string' ? sug.root : undefined;
+        const mapper = getRootMapper(sugRoot);
+        if (mapper) {
+          const pPath = sug.path as number[];
+          const cPath = mapper.mapPath(pPath);
+          const pLeaf = getNodeAt(mapper.pNodes, pPath);
+          const cLeaf = getNodeAt(mapper.cNodes, cPath);
+          let nextOffset = sug.offset;
+          if (pLeaf && isTextNode(pLeaf) && cLeaf && isTextNode(cLeaf)) {
+            const delLen =
+              sug.kind === 'delete' && typeof sug.text === 'string'
+                ? sug.text.length
+                : 0;
+            const mapped = liftProjectedOffset(
+              cLeaf.text,
+              pLeaf.text,
+              sug.offset,
+              delLen
+            );
+            if (!mapped.ok) return { ok: false, reason: 'grant' };
+            nextOffset = mapped.offset;
+          }
+          lifted.push({
+            ...step,
+            next: {
+              ...sug,
+              offset: nextOffset,
+              path: cPath,
+            },
+          });
+          continue;
         }
-        lifted.push({
-          ...step,
-          next: {
-            ...sug,
-            offset: nextOffset,
-            path: cPath,
-          },
-        });
-        continue;
       }
     }
     if (
-      (step.kind === 'setProps' ||
-        step.kind === 'setLeafMarks' ||
-        step.kind === 'splitNode' ||
-        step.kind === 'joinNodes') &&
-      (!step.root || step.root === 'main')
+      step.kind === 'setProps' ||
+      step.kind === 'setLeafMarks' ||
+      step.kind === 'splitNode' ||
+      step.kind === 'joinNodes'
     ) {
-      lifted.push({ ...step, path: mapPath(step.path) });
+      const mapper = getRootMapper(step.root);
+      lifted.push(mapper ? { ...step, path: mapper.mapPath(step.path) } : step);
       continue;
     }
-    if (
-      step.kind === 'spliceChildren' &&
-      (!step.root || step.root === 'main')
-    ) {
+    if (step.kind === 'moveNode') {
+      const fromMapper = getRootMapper(step.fromRoot);
+      const toMapper = getRootMapper(step.toRoot);
+      lifted.push({
+        ...step,
+        from: fromMapper ? fromMapper.mapPath(step.from) : step.from,
+        to: toMapper ? toMapper.mapPath(step.to) : step.to,
+      });
+      continue;
+    }
+    if (step.kind === 'spliceChildren') {
+      const mapper = getRootMapper(step.root);
+      if (!mapper) {
+        lifted.push(step);
+        continue;
+      }
       if (step.path.length === 0) {
         const cIdx =
-          step.index < projectedDoc.children.length
-            ? mapTopIndex(step.index)
-            : canonicalDoc.children.length;
+          step.index < mapper.pNodes.length
+            ? mapper.mapTopIndex(step.index)
+            : mapper.cNodes.length;
         lifted.push({ ...step, index: cIdx });
       } else {
-        lifted.push({ ...step, path: mapPath(step.path) });
+        lifted.push({ ...step, path: mapper.mapPath(step.path) });
       }
       continue;
     }
@@ -2304,6 +2520,40 @@ export function createSyncServer<TEditor = unknown>(
       if (found) closePeer(rName, found);
     }
     return Promise.resolve(count);
+  };
+
+  const evictRoom = (roomId: string): void => {
+    const resolvedRoom = resolveRoomName(roomId);
+    const roomPeers = connections.get(resolvedRoom);
+    if (roomPeers) {
+      for (const peer of [...roomPeers.values()]) {
+        evictPeer(resolvedRoom, peer, true, 1001, 'room-evicted');
+      }
+    }
+    connections.delete(resolvedRoom);
+    rooms.delete(resolvedRoom);
+    roomEpochNums.delete(resolvedRoom);
+    roomEpochOverrides.delete(resolvedRoom);
+    loadedRooms.delete(resolvedRoom);
+    roomQueues.delete(resolvedRoom);
+    roomHolds.delete(resolvedRoom);
+    roomPresence.delete(resolvedRoom);
+  };
+
+  const close = (): void => {
+    for (const [roomName, roomPeers] of [...connections.entries()]) {
+      for (const peer of [...roomPeers.values()]) {
+        evictPeer(roomName, peer, true, 1001, 'server-closed');
+      }
+    }
+    connections.clear();
+    rooms.clear();
+    roomEpochNums.clear();
+    roomEpochOverrides.clear();
+    loadedRooms.clear();
+    roomQueues.clear();
+    roomHolds.clear();
+    roomPresence.clear();
   };
 
   const resetEpoch = (roomName?: string): Promise<void> => {
@@ -3721,6 +3971,8 @@ export function createSyncServer<TEditor = unknown>(
       }
       return r.getSnapshot({ ...safeOpts, room: resolvedRoom });
     },
+    close,
+    evictRoom,
     getSnapshotAsync,
     listPeers,
     resetEpoch,

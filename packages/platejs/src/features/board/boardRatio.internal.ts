@@ -1,7 +1,9 @@
 import type { Editor, ElementNode } from '../../core';
 import { BoardImagePlugin } from './BaseBoardImagePlugin';
-import type { BoardSize } from './boardGeometry.internal';
-import { readInstalledBoardNodeType } from './vnextBoardCore.internal';
+import {
+  type BoardSize,
+  readInstalledBoardNodeType,
+} from './boardGeometry.internal';
 
 export const MIN_SHAPE_SIZE = 8;
 

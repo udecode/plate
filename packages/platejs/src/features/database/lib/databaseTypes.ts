@@ -1,5 +1,9 @@
 import { customAlphabet } from 'nanoid';
 
+import { isPlainObj as isPlainRecord } from '../../../core/plugin-utils';
+
+export { isPlainRecord };
+
 /** Supported palette keys for select and multi-select option pills. */
 export const OPTION_COLORS = [
   'gray',
@@ -536,11 +540,6 @@ export const fail = (error: string): DatabaseParseResult<never> => ({
   error,
   ok: false,
 });
-
-export const isPlainRecord = (
-  value: unknown
-): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export const parseName = (
   raw: unknown,

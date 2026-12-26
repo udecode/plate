@@ -1,32 +1,20 @@
 import {
+  type Commit as EditorCommit,
+  type Descendant,
+  type Editor as RuntimeAnyEditor,
   isElementNode,
   isTextNode,
+  nodesById,
+  type Path,
   pathEquals,
   pathIsAncestor,
   pathNext,
   pathPrevious,
-  nodesById,
   recordDelete,
-  valueGet,
-} from '../../../core';
-import {
-  getInternalEditorRuntimeOwner,
-  getRecordSetVersion,
-  getValueRecords,
-  type EditorCommit,
-  type InkSchemaLike,
-  readEditorSyncAccess,
-  type Descendant,
-  type Path,
-  readRecord,
-  type RecordSetVersion,
-  type RuntimeAnyEditor,
-  schemaIsInline,
-  schemaIsObject,
-  schemaIsVoid,
   type Step,
   type Transaction,
-} from '../headlessCompat.internal';
+  valueGet,
+} from '../../../core';
 import type { InkMark, InkMarkInput } from '../types';
 import { matchMarkBlock } from './inkAnchor.internal';
 import {
@@ -36,12 +24,22 @@ import {
   copyIn,
   DIGITIZED,
   encodeMark,
+  getInternalEditorRuntimeOwner,
+  getRecordSetVersion,
+  getValueRecords,
+  type InkSchemaLike,
   isInkRefusal,
   isTextBlock,
   MARKS,
   markIn,
   pruneUnreferencedCopies,
+  readEditorSyncAccess,
   readEffectiveDigitized,
+  readRecord,
+  type RecordSetVersion,
+  schemaIsInline,
+  schemaIsObject,
+  schemaIsVoid,
   writeEncodedMark,
 } from './inkCodec.internal';
 import { INK_VOID, type InkText } from './inkDiff.internal';

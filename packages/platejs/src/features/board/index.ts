@@ -13,6 +13,6 @@ export type {
   BoardStyles,
   BoardStyleSize,
 } from './boardStyle.internal';
-export type { BoardUniqueHolder } from './vnextBoardCore.internal';
+export type { BoardUniqueHolder } from './boardMember.internal';
 
 export * from '../../spatial';

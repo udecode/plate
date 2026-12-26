@@ -1,3 +1,4 @@
+import { isPlainRecord } from '../core/step-validate';
 import {
   isElementNode,
   isTextNode,
@@ -83,15 +84,6 @@ export type ResolvedCommentAnchor = Readonly<{
   range: Range;
   tier: 1 | 2 | 3 | 4;
 }>;
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-
-  return proto === Object.prototype || proto === null;
-};
 
 const readOwnValue = (value: Record<string, unknown>, key: string) => {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);

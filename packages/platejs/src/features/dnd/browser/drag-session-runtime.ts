@@ -1,5 +1,11 @@
 import type { NodeKey } from '../../../core';
 import {
+  computeEdgeAutoScrollDelta,
+  type EdgeAutoScrollState,
+  getElementVisibleClipRect,
+  resolveEdgeScrollHit,
+} from '../../../dom/auto-scroll';
+import {
   AUTOSCROLL_BAND_PX,
   clearDropIndicators,
   DRAG_SESSION_MIME,
@@ -130,68 +136,114 @@ export function readDragOriginX(doc: Document): number | undefined {
   return getGlobalDragStore().byDoc.get(doc)?.originX;
 }
 
-function isScrollableDragContainer(
-  doc: Document,
-  el: HTMLElement | null | undefined
-): boolean {
-  if (!el || el === doc.body || el === doc.documentElement) return false;
-  const ov = doc.defaultView?.getComputedStyle?.(el)?.overflowY;
-  return (
-    (ov === 'auto' || ov === 'scroll' || ov === 'overlay') &&
-    el.scrollHeight > el.clientHeight + 1
-  );
-}
+const SCROLLABLE_Y_RE = /(auto|scroll|overlay)/;
 
-function findActiveDragScrollContainer(
+function findScrollableYContainer(
   doc: Document,
-  scrollContainer?: HTMLElement | null
+  start: HTMLElement | null | undefined
 ): HTMLElement | null {
-  if (scrollContainer && isScrollableDragContainer(doc, scrollContainer)) {
-    return scrollContainer;
-  }
-  let cur: HTMLElement | null = scrollContainer ?? null;
-  while (cur && cur !== doc.body && cur !== doc.documentElement) {
-    if (isScrollableDragContainer(doc, cur)) return cur;
-    cur = cur.parentElement;
+  for (
+    let cur = start ?? null;
+    cur && cur !== doc.body && cur !== doc.documentElement;
+    cur = cur.parentElement
+  ) {
+    if (
+      SCROLLABLE_Y_RE.test(
+        doc.defaultView?.getComputedStyle?.(cur)?.overflowY ?? ''
+      ) &&
+      cur.scrollHeight > cur.clientHeight + 1
+    ) {
+      return cur;
+    }
   }
   return null;
 }
 
-function getVisibleDragScrollBounds(
-  doc: Document,
-  container: HTMLElement
-): { readonly bottom: number; readonly top: number } | null {
-  const rect = container.getBoundingClientRect?.();
-  if (!rect || rect.height <= 0) return null;
-  const winObj = doc.defaultView;
-  let top = Math.max(rect.top, 0);
-  let bottom =
-    winObj && winObj.innerHeight > 0
-      ? Math.min(rect.bottom, winObj.innerHeight)
-      : rect.bottom;
-  let ancestor = container.parentElement;
-  while (
-    ancestor &&
-    ancestor !== doc.body &&
-    ancestor !== doc.documentElement
-  ) {
-    const ov = winObj?.getComputedStyle?.(ancestor)?.overflowY;
-    if (
-      ov === 'auto' ||
-      ov === 'clip' ||
-      ov === 'hidden' ||
-      ov === 'overlay' ||
-      ov === 'scroll'
-    ) {
-      const aRect = ancestor.getBoundingClientRect?.();
-      if (aRect) {
-        top = Math.max(top, aRect.top);
-        bottom = Math.min(bottom, aRect.bottom);
-      }
-    }
-    ancestor = ancestor.parentElement;
+function resolvePointerScrollTarget(doc: Document, editable: HTMLElement) {
+  const el = findScrollableYContainer(doc, editable);
+  if (el) {
+    const box = getElementVisibleClipRect(el, true);
+    if (!box) return null;
+    return {
+      bottom: box.bottom,
+      canDown: el.scrollTop + el.clientHeight < el.scrollHeight - 1,
+      canUp: el.scrollTop > 0,
+      scrollBy: (d: number) => {
+        const before = el.scrollTop;
+        el.scrollTop = Math.max(
+          0,
+          Math.min(el.scrollHeight - el.clientHeight, before + d)
+        );
+        return el.scrollTop !== before;
+      },
+      top: box.top,
+    };
   }
-  return bottom > top ? { bottom, top } : null;
+  const win = doc.defaultView;
+  const sc = doc.scrollingElement;
+  if (
+    !win ||
+    win.innerHeight <= 0 ||
+    !sc ||
+    sc.scrollHeight <= win.innerHeight + 1
+  ) {
+    return null;
+  }
+  return {
+    bottom: win.innerHeight,
+    canDown: win.scrollY + win.innerHeight < sc.scrollHeight - 1,
+    canUp: win.scrollY > 0,
+    scrollBy: (d: number) => {
+      const before = win.scrollY;
+      win.scrollBy(0, d);
+      return win.scrollY !== before;
+    },
+    top: 0,
+  };
+}
+
+export const isInPointerEdgeScrollBand = (
+  doc: Document,
+  editable: HTMLElement,
+  clientY: number
+): boolean => {
+  const t = resolvePointerScrollTarget(doc, editable);
+  return (
+    t !== null &&
+    resolveEdgeScrollHit(clientY, t.top, t.bottom, t.canUp, t.canDown) !== null
+  );
+};
+
+export function stepPointerEdgeAutoScroll(params: {
+  readonly clientY: number;
+  readonly doc: Document;
+  readonly editable: HTMLElement;
+  readonly now: number;
+  readonly state: EdgeAutoScrollState;
+}): {
+  readonly active: boolean;
+  readonly clampedY: number;
+  readonly moved: boolean;
+} {
+  const t = resolvePointerScrollTarget(params.doc, params.editable);
+  const hit =
+    t &&
+    resolveEdgeScrollHit(params.clientY, t.top, t.bottom, t.canUp, t.canDown);
+  if (!t || !hit) {
+    return { active: false, clampedY: params.clientY, moved: false };
+  }
+  return {
+    active: true,
+    clampedY: hit.clampedY,
+    moved: t.scrollBy(
+      computeEdgeAutoScrollDelta(
+        params.state,
+        hit.direction,
+        hit.intensity,
+        params.now
+      )
+    ),
+  };
 }
 
 export function stepDragAutoscroll(
@@ -202,45 +254,44 @@ export function stepDragAutoscroll(
   const win = doc.defaultView;
   if (!win) return;
   const state = getOrCreateDocDragState(doc);
-  const vh = win.innerHeight || 0;
   let velocity = 0;
   let container: HTMLElement | null = null;
-
-  const activeContainer = findActiveDragScrollContainer(doc, scrollContainer);
-  if (activeContainer) {
-    const bounds = getVisibleDragScrollBounds(doc, activeContainer);
-    if (bounds && clientY >= bounds.top && clientY <= bounds.bottom) {
-      // Leave space to target the first visible row in a short or clipped scroller.
-      const band = Math.min(
-        AUTOSCROLL_BAND_PX,
-        (bounds.bottom - bounds.top) / 12
-      );
-      const above = clientY - bounds.top;
-      const below = bounds.bottom - clientY;
-      const distance = Math.min(above, below);
-      if (distance > band) {
+  const active = findScrollableYContainer(doc, scrollContainer);
+  if (active) {
+    const b = getElementVisibleClipRect(active, true);
+    if (b && clientY >= b.top && clientY <= b.bottom) {
+      const band = Math.min(AUTOSCROLL_BAND_PX, (b.bottom - b.top) / 12);
+      const above = clientY - b.top;
+      const below = b.bottom - clientY;
+      const dist = Math.min(above, below);
+      if (dist > band) {
         stopDragAutoscroll(doc);
         return;
       }
       velocity =
         (above < below ? -1 : 1) *
-        Math.max(4, Math.ceil(((band - distance) / band) * 18));
-      container = activeContainer;
+        Math.max(4, Math.ceil(((band - dist) / band) * 18));
+      container = active;
     }
   }
-
+  const vh = win.innerHeight || 0;
   if (velocity === 0 && vh > 0) {
     if (clientY >= 0 && clientY < AUTOSCROLL_BAND_PX) {
-      const dist = Math.max(0, clientY);
       velocity = -Math.max(
         4,
-        Math.ceil(((AUTOSCROLL_BAND_PX - dist) / AUTOSCROLL_BAND_PX) * 18)
+        Math.ceil(
+          ((AUTOSCROLL_BAND_PX - Math.max(0, clientY)) / AUTOSCROLL_BAND_PX) *
+            18
+        )
       );
     } else if (clientY > vh - AUTOSCROLL_BAND_PX && clientY <= vh + 24) {
-      const dist = Math.max(0, vh - clientY);
       velocity = Math.max(
         4,
-        Math.ceil(((AUTOSCROLL_BAND_PX - dist) / AUTOSCROLL_BAND_PX) * 18)
+        Math.ceil(
+          ((AUTOSCROLL_BAND_PX - Math.max(0, vh - clientY)) /
+            AUTOSCROLL_BAND_PX) *
+            18
+        )
       );
     }
   }

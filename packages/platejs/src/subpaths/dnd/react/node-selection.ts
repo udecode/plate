@@ -16,6 +16,7 @@ import {
   type ElementNode,
   type Path,
   pathEquals,
+  pathIsAncestor,
   type Editor as CoreEditor,
   isElementNode,
   pathCompare,
@@ -40,6 +41,10 @@ import {
   selectionSetNodes,
   toPath,
 } from '../../../core';
+import {
+  getElementVisibleClipRect as nsGetVisibleRect,
+  stepElementEdgeAutoScroll as nsAutoScroll,
+} from '../../../dom/auto-scroll';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { readDropIndicator } from '../../../dom/drag-registry';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
@@ -71,26 +76,6 @@ const NS_EDITOR_ELEMENT_SELECTOR = '[data-editor-node="element"]';
 const NS_START_ATTRIBUTE = 'data-node-selection-start';
 
 const NS_DRAG_START_DISTANCE = 4;
-
-const NS_AUTOSCROLL_EDGE_SIZE = 48;
-
-const NS_AUTOSCROLL_BASE_FRAME_MS = 1000 / 60;
-
-const NS_AUTOSCROLL_MAX_SPEED = 28 * 60;
-
-const NS_AUTOSCROLL_MAX_DT_MS = 64;
-
-const NS_AUTOSCROLL_RESET_MS = 200;
-
-const NS_SCROLLABLE_OVERFLOW_RE = /(auto|scroll|overlay)/;
-
-const NS_CLIPPING_OVERFLOW_RE = /^(auto|clip|hidden|overlay|scroll)$/;
-
-const NS_POSITIONED_RE = /^(absolute|fixed|relative|sticky)$/;
-
-const NS_CONTAINING_CONTAIN_RE = /\b(content|layout|paint|strict)\b/;
-
-const NS_CONTAINING_WILL_CHANGE_RE = /\b(filter|perspective|transform)\b/;
 
 const NS_NON_BLOCK_CONTENT_TYPES = new Set([
   'boardArrow',
@@ -152,34 +137,11 @@ const NS_INVALIDATION_RANK = { none: 0, geometry: 1, candidates: 2 } as const;
 
 type NsInvalidation = keyof typeof NS_INVALIDATION_RANK;
 
-type NsAutoScrollState = Readonly<{
-  direction: -1 | 1;
-  lastTime: number;
-  remainder: number;
-}>;
-
-const NS_AUTOSCROLL_STATE = new WeakMap<Element, NsAutoScrollState>();
-
-function nsPathIsAncestor(ancestor: Path, descendant: Path): boolean {
-  if (ancestor.length >= descendant.length) return false;
-  for (let i = 0; i < ancestor.length; i += 1) {
-    if (ancestor[i] !== descendant[i]) return false;
-  }
-  return true;
-}
-
 function nsSamePaths(left: readonly Path[], right: readonly Path[]): boolean {
   return (
     left.length === right.length &&
     left.every((path, index) => pathEquals(path, right[index]))
   );
-}
-
-function nsGetFlatTreeParent(el: Element): Element | null {
-  if (el.assignedSlot) return el.assignedSlot;
-  if (el.parentElement) return el.parentElement;
-  const root = el.getRootNode();
-  return 'host' in root && root.host instanceof Element ? root.host : null;
 }
 
 function nsResolveDeepActiveElement(
@@ -313,213 +275,6 @@ function nsIsSelectionCandidate(
     | undefined;
   if (rawEl?.blockContent === false) return false;
   return true;
-}
-
-function nsIsContainingBlock(style: CSSStyleDeclaration): boolean {
-  const isSet = (value: string | undefined) => !!value && value !== 'none';
-  return (
-    isSet(style.transform) ||
-    isSet(style.perspective) ||
-    isSet(style.filter) ||
-    isSet(style.getPropertyValue('backdrop-filter')) ||
-    NS_CONTAINING_CONTAIN_RE.test(style.contain ?? '') ||
-    NS_CONTAINING_WILL_CHANGE_RE.test(style.willChange ?? '')
-  );
-}
-
-function nsGetVisibleRect(element: Element): NsBounds | null {
-  const doc = element.ownerDocument;
-  const view = doc.defaultView;
-  if (!view) return null;
-
-  const ownStyle = view.getComputedStyle(element);
-  let { position } = ownStyle;
-  let parent = nsGetFlatTreeParent(element);
-  const clipBoxes: Array<{
-    readonly clientHeight: number;
-    readonly clientLeft: number;
-    readonly clientTop: number;
-    readonly clientWidth: number;
-    readonly element: Element;
-    readonly offsetHeight: number | undefined;
-    readonly offsetWidth: number | undefined;
-    readonly x: boolean;
-    readonly y: boolean;
-  }> = [];
-
-  while (parent && parent !== doc.body && parent !== doc.documentElement) {
-    const next = nsGetFlatTreeParent(parent);
-    const style = view.getComputedStyle(parent);
-    const escapes =
-      (position === 'fixed' ||
-        (position === 'absolute' && !NS_POSITIONED_RE.test(style.position))) &&
-      !nsIsContainingBlock(style);
-    if (!escapes) {
-      const clips = style.display !== 'contents' && style.display !== 'inline';
-      const x = clips && NS_CLIPPING_OVERFLOW_RE.test(style.overflowX);
-      const y = clips && NS_CLIPPING_OVERFLOW_RE.test(style.overflowY);
-      if (x || y) {
-        const htmlParent = parent as Partial<HTMLElement>;
-        clipBoxes.push({
-          clientHeight: parent.clientHeight,
-          clientLeft: parent.clientLeft,
-          clientTop: parent.clientTop,
-          clientWidth: parent.clientWidth,
-          element: parent,
-          offsetHeight: htmlParent.offsetHeight,
-          offsetWidth: htmlParent.offsetWidth,
-          x,
-          y,
-        });
-      }
-      ({ position } = style);
-    }
-    parent = next;
-  }
-
-  const rect = element.getBoundingClientRect();
-  const docEl = doc.documentElement;
-  let left = Math.max(rect.left, 0);
-  let top = Math.max(rect.top, 0);
-  let right = Math.min(rect.right, docEl.clientWidth || view.innerWidth);
-  let bottom = Math.min(rect.bottom, docEl.clientHeight || view.innerHeight);
-
-  for (const box of clipBoxes) {
-    const clip = box.element.getBoundingClientRect();
-    const scaleX = box.offsetWidth ? clip.width / box.offsetWidth : 1;
-    const scaleY = box.offsetHeight ? clip.height / box.offsetHeight : 1;
-    if (box.x) {
-      const clipLeft = clip.left + box.clientLeft * scaleX;
-      left = Math.max(left, clipLeft);
-      right = Math.min(right, clipLeft + box.clientWidth * scaleX);
-    }
-    if (box.y) {
-      const clipTop = clip.top + box.clientTop * scaleY;
-      top = Math.max(top, clipTop);
-      bottom = Math.min(bottom, clipTop + box.clientHeight * scaleY);
-    }
-  }
-
-  return right > left && bottom > top ? { bottom, left, right, top } : null;
-}
-
-function nsAutoScroll(rootElement: HTMLElement, point: NsClientPoint): number {
-  const doc = rootElement.ownerDocument;
-  const win = doc.defaultView;
-  if (!win) return 0;
-
-  const timelineNow = doc.timeline?.currentTime;
-  const timestamp =
-    typeof timelineNow === 'number' && timelineNow > 0
-      ? timelineNow
-      : (win.performance?.now() ?? Date.now());
-
-  const tryScroller = (
-    scroller: Element,
-    box: NsBounds,
-    maxScrollTop: number,
-    readTop: () => number,
-    scrollBy: (delta: number) => void
-  ): number | null => {
-    if (point.x < box.left || point.x > box.right) return null;
-    const edgeSize = Math.min(
-      NS_AUTOSCROLL_EDGE_SIZE,
-      (box.bottom - box.top) / 2
-    );
-    if (edgeSize <= 0) return null;
-    const topDistance = point.y - box.top;
-    const bottomDistance = box.bottom - point.y;
-    let direction: -1 | 1;
-    let intensity: number;
-    if (topDistance < edgeSize) {
-      direction = -1;
-      intensity = 1 - Math.max(0, topDistance) / edgeSize;
-    } else if (bottomDistance < edgeSize) {
-      direction = 1;
-      intensity = 1 - Math.max(0, bottomDistance) / edgeSize;
-    } else {
-      return null;
-    }
-    const currentTop = readTop();
-    const canMove = direction < 0 ? currentTop > 0 : currentTop < maxScrollTop;
-    if (!canMove) return null;
-
-    const previous = NS_AUTOSCROLL_STATE.get(scroller);
-    const elapsed =
-      previous && previous.direction === direction
-        ? timestamp - previous.lastTime
-        : Number.POSITIVE_INFINITY;
-    const isContinuous = elapsed > 0 && elapsed <= NS_AUTOSCROLL_RESET_MS;
-    const dt = isContinuous
-      ? Math.min(elapsed, NS_AUTOSCROLL_MAX_DT_MS)
-      : NS_AUTOSCROLL_BASE_FRAME_MS;
-    const carry = isContinuous && previous ? previous.remainder : 0;
-    const exact =
-      direction * intensity * NS_AUTOSCROLL_MAX_SPEED * (dt / 1000) + carry;
-    const truncated = Math.trunc(exact);
-    const delta = truncated === 0 ? direction : truncated;
-    const remainder = truncated === 0 ? 0 : exact - truncated;
-
-    scrollBy(delta);
-    NS_AUTOSCROLL_STATE.set(scroller, {
-      direction,
-      lastTime: timestamp,
-      remainder,
-    });
-    return readTop() - currentTop;
-  };
-
-  for (
-    let parent: Element | null = rootElement;
-    parent;
-    parent = nsGetFlatTreeParent(parent)
-  ) {
-    const style = win.getComputedStyle(parent);
-    if (
-      !NS_SCROLLABLE_OVERFLOW_RE.test(style.overflowY ?? '') ||
-      parent.scrollHeight <= parent.clientHeight
-    ) {
-      continue;
-    }
-    const box = nsGetVisibleRect(parent);
-    if (!box) continue;
-    const scroller = parent;
-    const moved = tryScroller(
-      scroller,
-      box,
-      scroller.scrollHeight - scroller.clientHeight,
-      () => scroller.scrollTop,
-      (delta) => {
-        scroller.scrollTop += delta;
-      }
-    );
-    if (moved !== null) return moved;
-  }
-
-  const { scrollingElement } = doc;
-  if (
-    scrollingElement &&
-    scrollingElement.scrollHeight > scrollingElement.clientHeight
-  ) {
-    const docEl = doc.documentElement;
-    const moved = tryScroller(
-      scrollingElement,
-      {
-        bottom: docEl.clientHeight || win.innerHeight,
-        left: 0,
-        right: docEl.clientWidth || win.innerWidth,
-        top: 0,
-      },
-      scrollingElement.scrollHeight - scrollingElement.clientHeight,
-      () => scrollingElement.scrollTop,
-      (delta) => {
-        win.scrollBy(0, delta);
-      }
-    );
-    if (moved !== null) return moved;
-  }
-
-  return 0;
 }
 
 const nsRectFromPoints = (
@@ -791,7 +546,7 @@ function nsGetSelectableEntries(
     if (
       prev &&
       (pathEquals(prev.path, entry.path) ||
-        nsPathIsAncestor(prev.path, entry.path))
+        pathIsAncestor(prev.path, entry.path))
     ) {
       continue;
     }

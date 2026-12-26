@@ -1,12 +1,18 @@
 import {
+  type Descendant,
   DOMHostPort,
+  type Editor,
   isElementNode,
   isTextNode,
-  rangeEnd,
-  rangeStart,
   nodesAbove,
   nodesById,
+  type Path,
+  type Point,
+  type Range,
+  rangeEnd,
+  rangeStart,
   schemaGet,
+  type TextQuoteAnchor,
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { VIEW_LOCAL_PORTS } from '../../../core/view-local-ports';
@@ -21,14 +27,39 @@ import {
   type InkRun,
   type InkSample,
 } from '../../../features/ink';
-import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
+import {
+  captureTextQuoteAnchor,
+  isRelativeAnchorOffset,
+  type RelativeAnchorOffset,
+  relocateTextQuoteAnchor,
+  type TextQuoteSelector,
+} from '../../../features/ink/lib/inkAnchor.internal';
+import {
+  readShownPreview,
+  roundSample,
+} from '../../../features/ink/lib/inkCodec.internal';
 import { unionBoxes } from '../../../features/ink/lib/inkGeometry.internal';
 import {
   inkTouchedWords,
   inkWords,
   pointOffsetInBlock,
 } from '../../../features/ink/lib/inkMatch.internal';
-import { registerInkLayerHost, resolveInkHost } from './inkLayerHost.internal';
+import {
+  measureLineBoxAnchors,
+  measureRangeAnchors,
+} from '../../anchors/react/geometry';
+import type {
+  AnchorGeometry,
+  LineBox,
+  LineBoxAnchors,
+  RangeAnchorGeometry,
+} from '../../anchors/react/types';
+import {
+  measureElementAnchorGeometry,
+  registerInkLayerHost,
+  resolveAnchorElement,
+  resolveInkHost,
+} from './inkLayerHost.internal';
 import {
   type InkMeasuredBlock,
   inkElementSpans,
@@ -37,29 +68,10 @@ import {
   inkVoidBlockOf,
   measureInkBlock,
 } from './inkMeasure.internal';
-import {
-  captureTextQuoteAnchor,
-  type EditorUpdatePolicy,
-  isRelativeAnchorOffset,
-  type Descendant,
-  type Path,
-  type Point,
-  type Range,
-  readShownPreview,
-  type RelativeAnchorOffset,
-  relocateTextQuoteAnchor,
-  type TextQuoteAnchor,
-  type TextQuoteSelector,
-  type AnchorGeometry,
-  type LineBox,
-  type LineBoxAnchors,
-  measureElementAnchorGeometry,
-  measureLineBoxAnchors,
-  measureRangeAnchors,
-  type RangeAnchorGeometry,
-  resolveAnchorElement,
-  type Editor,
-} from './vnextCompat.internal';
+
+type EditorUpdatePolicy = Readonly<{
+  history?: 'isolate' | 'merge' | 'push' | 'skip';
+}>;
 
 /**
  * Target of a layout-relative ink anchor inside one leaf block:

@@ -1,12 +1,15 @@
 import type * as React from 'react';
 
 import {
+  type Editor,
   getEditableElement,
   getEditorRootElement,
   hasPlugin,
+  isEditorComposing,
   redo,
   undo,
 } from '../../../core';
+import { isComposingKeyEvent as domIsComposingKeyEvent } from '../../../dom';
 import {
   inkCanRemoveMark,
   inkMark,
@@ -18,12 +21,16 @@ import {
   type InkSample,
   type InkTool,
 } from '../../../features/ink';
-import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
+import {
+  readShownPreview,
+  roundSample,
+} from '../../../features/ink/lib/inkCodec.internal';
 import {
   boundsOfPolylines,
   pointToSegment,
 } from '../../../features/ink/lib/inkGeometry.internal';
 import { simulatedPressure } from '../../../features/ink/penStroke.internal';
+import { HistoryPlugin } from '../../../history';
 import { createDocumentAnchorResolver } from './inkAnchorCapture.internal';
 import {
   type InkLayerOrigin,
@@ -32,12 +39,27 @@ import {
 } from './inkMeasure.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { clipSegmentToRect, pointInClipRect } from './inkScrollClip.internal';
-import {
-  readShownPreview,
-  type Editor,
-  HistoryPlugin,
-  isComposingKeyEvent,
-} from './vnextCompat.internal';
+
+const isComposingKeyEvent = (
+  event:
+    | KeyboardEvent
+    | {
+        readonly isComposing?: boolean;
+        readonly key?: string;
+        readonly keyCode?: number;
+        readonly nativeEvent?: KeyboardEvent;
+      },
+  editorOrComposing?: Editor | boolean
+): boolean => {
+  const native =
+    'nativeEvent' in event && event.nativeEvent ? event.nativeEvent : event;
+  const isComposing =
+    typeof editorOrComposing === 'boolean'
+      ? editorOrComposing
+      : Boolean(editorOrComposing && isEditorComposing(editorOrComposing));
+
+  return domIsComposingKeyEvent(native, isComposing);
+};
 
 export type InkPlacedItem = InkPlaced['ink'][number];
 export type InkDragMove = (

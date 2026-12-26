@@ -1,32 +1,22 @@
+import { nanoid } from 'nanoid';
+
 import {
-  nodeText,
-  pathCompare,
   childrenGet,
+  type Editor,
+  type Editor as RuntimeAnyEditor,
   historySnapshot,
   nodesBlocks,
   nodesById,
   nodesGet,
+  nodeText,
+  pathCompare,
   recordDelete,
   recordPatch,
   recordSet,
+  type Transaction,
   valueGet,
 } from '../../../core';
 import { recordInkDigitization } from '../../../core/ink-admission';
-import {
-  inkNanoid as nanoid,
-  type Editor,
-  type EditorCoreStateView,
-  getRecordSetVersion,
-  getValueRecords,
-  type InkSchemaLike,
-  readEditorAuthor,
-  readRecord,
-  readShownElementById,
-  readShownRecords,
-  type RecordSetVersion,
-  type RuntimeAnyEditor,
-  type Transaction,
-} from '../headlessCompat.internal';
 import type {
   InkBrush,
   InkCopy,
@@ -60,13 +50,19 @@ import {
   DIGITIZED,
   encodeMark,
   encodeSamples,
+  getRecordSetVersion,
+  getValueRecords,
+  type InkSchemaLike,
   isVoidOrObjectBlock,
   MARKS,
   markIn,
   normalizeDigitizedMeta,
   parseInkBrushPatch,
   pruneUnreferencedCopies,
+  readEditorAuthor,
   readEffectiveDigitized,
+  readRecord,
+  type RecordSetVersion,
   recordSetIds,
   ROUNDS,
   roundSample,
@@ -84,11 +80,14 @@ import {
 } from './inkMatch.internal';
 import {
   byMark,
+  type EditorCoreStateView,
   readInkIndexedMark,
   readInkLiveMarks,
   readInkMarks,
   readInkPlace,
   readInkShownMarks,
+  readShownElementById,
+  readShownRecords,
 } from './inkPlaces.internal';
 import { classifyInkMark } from './inkReflow.internal';
 import {

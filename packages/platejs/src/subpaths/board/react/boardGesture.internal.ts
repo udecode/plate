@@ -1,3 +1,4 @@
+import type { NodeKey } from '../../../core';
 import {
   boardArrowInsert,
   boardStrokeInsert,
@@ -14,7 +15,6 @@ import {
   simulatedPressure,
   strokeOutline,
 } from '../../../features/board/penStroke.internal';
-import { isDOMElement, isDOMNode, type NodeKey } from './boardCompat.internal';
 import {
   CORNERS_CLOCKWISE,
   type BoardBox,
@@ -53,6 +53,7 @@ import {
   SHAPES_EDITABLE,
 } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
+import { isDOMElement, isDOMNode } from './boardWindow.internal';
 
 type Gesture = Readonly<{ pointerId: number }> &
   (

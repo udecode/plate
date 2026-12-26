@@ -1,25 +1,28 @@
+import { nanoid } from 'nanoid';
+
 import {
+  AuthoredPolicyPort,
+  type Descendant,
+  type Editor,
+  hasPlugin,
   isElementNode,
+  isSafeObjectKey,
   isTextNode,
   recordDelete,
   recordPatch,
   recordSet,
+  SyncPolicyPort,
   type Transaction,
 } from '../../../core';
 import {
-  inkNanoid as nanoid,
-  getRecordSetVersion,
-  getValueRecords,
-  isProposeOnlyView,
-  type Descendant,
-  type RecordSetVersion,
-  type RuntimeAnyEditor,
-  readAuthoredChangeBridge,
-  readEditorSyncAccess,
-  readRecord,
-  recordSetChanges,
-  readEditorAuthor,
-} from '../headlessCompat.internal';
+  getRawDocumentValue,
+  unwrapParentEditor,
+} from '../../../core/commit-pipeline';
+import {
+  getEditorViewAuthored,
+  isEditorViewProposeOnly,
+} from '../../../core/scope';
+import { getActiveViewCaretActor } from '../../../core/view-carets';
 import type {
   InkBrush,
   InkCopy,
@@ -36,6 +39,223 @@ import type {
 import { isInkBrushStyle } from './inkBrushStyle.internal';
 import { INK_VOID } from './inkDiff.internal';
 import { inkDecodeWork } from './inkWork.internal';
+
+export type InkSchemaLike = Readonly<{
+  identity?: () => object;
+  isInline: (node: any) => boolean;
+  isObject?: (node: any) => boolean;
+  isVoid: (node: any) => boolean;
+  property?: (query: any) => any;
+}>;
+
+export type RecordSetVersion = Readonly<Record<string, unknown>> | undefined;
+
+export const schemaIsInline = (
+  schema: InkSchemaLike,
+  node: Descendant
+): boolean => isElementNode(node) && Boolean(schema.isInline(node));
+
+export const schemaIsVoid = (
+  schema: InkSchemaLike,
+  node: Descendant
+): boolean => isElementNode(node) && Boolean(schema.isVoid(node));
+
+export const schemaIsObject = (
+  schema: InkSchemaLike,
+  node: Descendant
+): boolean => isElementNode(node) && Boolean(schema.isObject?.(node));
+
+export const getInternalEditorRuntimeOwner = (editor: Editor): Editor => {
+  let cur: unknown = unwrapParentEditor(editor);
+  for (let depth = 0; depth < 8; depth += 1) {
+    const next =
+      cur && typeof cur === 'object' && 'editor' in cur
+        ? (cur as { readonly editor?: unknown }).editor
+        : undefined;
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return cur as Editor;
+};
+
+const inkActor = (editor: Editor) =>
+  editor === getInternalEditorRuntimeOwner(editor)
+    ? getActiveViewCaretActor(editor)
+    : editor;
+
+export const readEditorAuthor = (editor: Editor): string =>
+  inkActor(editor).userId || 'local';
+
+export const getValueRecords = (
+  value: unknown
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined => {
+  const recs =
+    value && typeof value === 'object'
+      ? (value as { readonly records?: unknown }).records
+      : undefined;
+  return recs && typeof recs === 'object'
+    ? (recs as Readonly<Record<string, Readonly<Record<string, unknown>>>>)
+    : undefined;
+};
+
+export const getRecordSetVersion = (
+  records: Readonly<Record<string, unknown>> | undefined,
+  set: string
+): RecordSetVersion => {
+  const col = records && Object.hasOwn(records, set) ? records[set] : undefined;
+  return col && typeof col === 'object'
+    ? (col as Readonly<Record<string, unknown>>)
+    : undefined;
+};
+
+export const readRecord = (
+  setVersion: RecordSetVersion,
+  id: string
+): Readonly<Record<string, unknown>> | undefined => {
+  const value =
+    setVersion && Object.hasOwn(setVersion, id) ? setVersion[id] : undefined;
+  return value && typeof value === 'object'
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+};
+
+export const recordSetChanges = (
+  previous: RecordSetVersion | null,
+  next: RecordSetVersion | null
+): readonly string[] => {
+  const prev = previous ?? undefined;
+  const cur = next ?? undefined;
+  if (prev === cur) return [];
+  const changed: string[] = [];
+  if (cur) {
+    for (const id of Object.keys(cur)) {
+      if (!prev || prev[id] !== cur[id]) changed.push(id);
+    }
+  }
+  if (prev) {
+    for (const id of Object.keys(prev)) {
+      if (!cur || !Object.hasOwn(cur, id)) changed.push(id);
+    }
+  }
+  return changed;
+};
+
+export const readShownPreview = (
+  editor: Editor
+): 'accepted' | 'proposed' | undefined => {
+  try {
+    const preview =
+      getEditorViewAuthored(editor)?.preview ??
+      (
+        editor.getPort(AuthoredPolicyPort) as
+          | { readonly getViewMode?: () => string }
+          | undefined
+      )?.getViewMode?.();
+    return preview === 'accepted' || preview === 'proposed'
+      ? preview
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+export const isProposeOnlyView = (editor: Editor): boolean => {
+  try {
+    return isEditorViewProposeOnly(inkActor(editor));
+  } catch {
+    return false;
+  }
+};
+
+const normalizeOutcomeValue = (
+  raw: unknown
+): 'accepted' | 'pending' | 'rejected' | undefined => {
+  if (raw === 'accepted' || raw === 'accept') return 'accepted';
+  if (raw === 'rejected' || raw === 'reject') return 'rejected';
+  if (raw === 'pending') return 'pending';
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    return (
+      normalizeOutcomeValue(rec.outcome) ??
+      normalizeOutcomeValue(rec.verdict) ??
+      normalizeOutcomeValue(rec.status) ??
+      normalizeOutcomeValue(rec.action) ??
+      normalizeOutcomeValue(rec.decision)
+    );
+  }
+  return undefined;
+};
+
+const readAuthoredChangeBridge = (
+  editor: Editor
+):
+  | Readonly<{
+      outcome: (
+        changeId: string
+      ) => 'accepted' | 'pending' | 'rejected' | undefined;
+    }>
+  | undefined => {
+  try {
+    const owner = getInternalEditorRuntimeOwner(editor);
+    const hasAuthored = hasPlugin(owner, 'authored');
+    const rawRecords = getRawDocumentValue(owner).records;
+    if (
+      !hasAuthored &&
+      !(
+        rawRecords &&
+        (Object.hasOwn(rawRecords, 'authored-verdicts') ||
+          Object.hasOwn(rawRecords, 'authored-outcomes'))
+      )
+    ) {
+      return undefined;
+    }
+    return {
+      outcome: (changeId: string) => {
+        const port = owner.getPort(AuthoredPolicyPort) as
+          | {
+              readonly reviewBridge?: {
+                readonly outcome?: (id: string) => unknown;
+              };
+            }
+          | undefined;
+        const direct = hasAuthored
+          ? normalizeOutcomeValue(port?.reviewBridge?.outcome?.(changeId))
+          : undefined;
+        if (direct !== undefined || !isSafeObjectKey(changeId)) return direct;
+        const recs = getRawDocumentValue(owner).records;
+        for (const colKey of ['authored-verdicts', 'authored-outcomes']) {
+          const bucket = getRecordSetVersion(recs, colKey);
+          if (bucket && Object.hasOwn(bucket, changeId)) {
+            const parsed = normalizeOutcomeValue(bucket[changeId]);
+            if (parsed !== undefined) return parsed;
+          }
+        }
+        return undefined;
+      },
+    };
+  } catch {
+    return undefined;
+  }
+};
+
+export const readEditorSyncAccess = (
+  editor: Editor
+): 'edit' | 'read' | 'suggest' | undefined => {
+  try {
+    const syncPort =
+      getInternalEditorRuntimeOwner(editor).getPort(SyncPolicyPort);
+    if (!syncPort) return undefined;
+    const access = syncPort.getActorAccess?.();
+    if (access === 'edit' || access === 'read' || access === 'suggest') {
+      return access;
+    }
+    return syncPort.isReadOnly() ? 'read' : 'edit';
+  } catch {
+    return undefined;
+  }
+};
+
+type RuntimeAnyEditor = Editor;
 
 export const COPIES = 'ink-copies';
 export const DIGITIZED = 'ink-digitized';

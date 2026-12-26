@@ -1,3 +1,5 @@
+import { nanoid as inkNanoid } from 'nanoid';
+
 import {
   childrenGet,
   commitListener,
@@ -32,12 +34,6 @@ import { inkValidators, isInkWrite } from '../../core/ink-admission';
 import { isSafeStructuredValue } from '../../core/step-validate';
 import { inkDuplicateBlocks } from './api';
 import {
-  type InkSchemaLike,
-  inkNanoid,
-  readEditorAuthor,
-  schemaIsInline,
-} from './headlessCompat.internal';
-import {
   addedInkSteps,
   createBaseInkRead,
   createBaseInkUpdate,
@@ -55,9 +51,12 @@ import {
 import {
   COPIES,
   DIGITIZED,
+  type InkSchemaLike,
   MARKS,
+  readEditorAuthor,
   referencedCopyIds,
   ROUNDS,
+  schemaIsInline,
 } from './lib/inkCodec.internal';
 import {
   reconcileRemoteInk,

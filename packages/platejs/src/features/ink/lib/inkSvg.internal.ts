@@ -1,22 +1,21 @@
 import {
   type CompiledSchema,
+  type Descendant,
+  type Editor,
   isElementNode,
   isTextNode,
+  nodesBlocks,
+  type Path,
   rangeEnd,
   rangeStart,
-  nodesBlocks,
-} from '../../../core';
-import {
-  type Editor,
-  isRelativeAnchorOffset,
-  type Descendant,
-  type Path,
-  readShownElementById,
-  relocateTextQuoteAnchor,
   type TextQuoteAnchor,
-} from '../headlessCompat.internal';
+} from '../../../core';
 import type { InkCopy, InkLine, InkMark, InkPassage } from '../types';
-import { matchMarkBlock } from './inkAnchor.internal';
+import {
+  isRelativeAnchorOffset,
+  matchMarkBlock,
+  relocateTextQuoteAnchor,
+} from './inkAnchor.internal';
 import { inkBrushOutlinePath } from './inkBrushStyle.internal';
 import {
   INK_VOID,
@@ -47,6 +46,7 @@ import {
   resolvePassageScale,
   voidLabelOf,
 } from './inkPassageScene.internal';
+import { readShownElementById } from './inkPlaces.internal';
 import { rasterizeInkStrokesToPng } from './inkPng.internal';
 
 const DEFAULT_MAX_SIDE = 2048;

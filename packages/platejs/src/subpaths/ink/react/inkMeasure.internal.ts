@@ -1,10 +1,20 @@
 import {
+  type Descendant,
+  type Editor,
   isElementNode,
   isTextNode,
+  type NodeKey,
   nodesBlocks,
+  type Path,
   schemaGet,
 } from '../../../core';
 import type { InkLine } from '../../../features/ink';
+import {
+  type InkSchemaLike,
+  schemaIsInline,
+  schemaIsObject,
+  schemaIsVoid,
+} from '../../../features/ink/lib/inkCodec.internal';
 import {
   INK_VOID,
   type InkBox,
@@ -14,17 +24,9 @@ import {
   inkWords,
 } from '../../../features/ink/lib/inkMatch.internal';
 import {
-  type Editor,
-  type InkSchemaLike,
-  type Descendant,
-  type NodeKey,
-  type Path,
   readContainerFrameWithScale,
   resolveInkDOMNode,
-  schemaIsInline,
-  schemaIsObject,
-  schemaIsVoid,
-} from './vnextCompat.internal';
+} from './inkLayerHost.internal';
 
 export type InkLayerOrigin = Readonly<{
   height?: number;

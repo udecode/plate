@@ -1,3 +1,5 @@
+import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
+
 import {
   cloneValue,
   type Descendant,
@@ -9,13 +11,66 @@ import {
   sameValue,
 } from '../../core';
 
-export const DiffOp = {
-  Delete: -1,
-  Equal: 0,
-  Insert: 1,
-} as const;
+export { DiffOp };
 
-export type DiffOp = (typeof DiffOp)[keyof typeof DiffOp];
+const WORD_DIFF_TOKEN_RE =
+  /(?:\p{Sc})?\p{N}+(?:[.,]\p{N}+)*%?|[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\s+|./gsu;
+const MAX_TOKEN_CODE = 0xff_ff;
+
+let sharedDmp: DiffMatchPatch | undefined;
+
+const runDmp = (
+  a: string,
+  b: string
+): ReadonlyArray<readonly [DiffOp, string]> => {
+  if (!sharedDmp) {
+    sharedDmp = new DiffMatchPatch();
+    sharedDmp.Diff_Timeout = 0.2;
+  }
+  const chunks = sharedDmp.diff_main(a, b);
+  sharedDmp.diff_cleanupSemantic(chunks);
+  return chunks;
+};
+
+export const semanticWordDiff = (
+  beforeText: string,
+  afterText: string
+): ReadonlyArray<readonly [DiffOp, string]> => {
+  if (beforeText === afterText) {
+    return beforeText.length > 0 ? [[DiffOp.Equal, beforeText]] : [];
+  }
+  if (beforeText.length === 0) return [[DiffOp.Insert, afterText]];
+  if (afterText.length === 0) return [[DiffOp.Delete, beforeText]];
+
+  const tokens: string[] = [];
+  const codes = new Map<string, string>();
+  const encode = (text: string): string | null => {
+    let encoded = '';
+    for (const [token] of text.matchAll(WORD_DIFF_TOKEN_RE)) {
+      let code = codes.get(token);
+      if (code === undefined) {
+        if (tokens.length > MAX_TOKEN_CODE) return null;
+        code = String.fromCharCode(tokens.length);
+        tokens.push(token);
+        codes.set(token, code);
+      }
+      encoded += code;
+    }
+    return encoded;
+  };
+  const beforeCodes = encode(beforeText);
+  const afterCodes = encode(afterText);
+  if (beforeCodes === null || afterCodes === null) {
+    return runDmp(beforeText, afterText);
+  }
+  return runDmp(beforeCodes, afterCodes).map(([op, codesText]) => {
+    let text = '';
+    for (let i = 0; i < codesText.length; i += 1) {
+      text += tokens[codesText.charCodeAt(i)] ?? '';
+    }
+    return [op, text] as const;
+  });
+};
 
 const stripElementIds = (node: unknown): unknown => {
   if (Array.isArray(node)) return node.map(stripElementIds);
@@ -67,316 +122,6 @@ export const nonChildPropsPatch = (
     }
   }
   return patch;
-};
-
-const wordDiffTokenRe =
-  /(?:\p{Sc})?\p{N}+(?:[.,]\p{N}+)*%?|[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\s+|./gsu;
-
-const MYERS_MAX_EDITS = 512;
-
-type TokenChunk = [DiffOp, string[]];
-
-function tokenizeForWordDiff(text: string): string[] {
-  const tokens: string[] = [];
-  for (const [token] of text.matchAll(wordDiffTokenRe)) {
-    tokens.push(token);
-  }
-  return tokens;
-}
-
-function myersTokenDiff(
-  a: readonly string[],
-  b: readonly string[]
-): TokenChunk[] {
-  const n = a.length;
-  const m = b.length;
-  const maxD = Math.min(n + m, MYERS_MAX_EDITS);
-  const offset = maxD;
-  const v = new Int32Array(2 * maxD + 1);
-  const trace: Int32Array[] = [];
-
-  let foundD = -1;
-  for (let d = 0; d <= maxD; d += 1) {
-    if (d > 0) {
-      trace.push(v.slice(offset - (d - 1), offset + d));
-    }
-    for (let k = -d; k <= d; k += 2) {
-      let x: number;
-      if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) {
-        x = v[offset + k + 1];
-      } else {
-        x = v[offset + k - 1] + 1;
-      }
-      let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
-        x += 1;
-        y += 1;
-      }
-      v[offset + k] = x;
-      if (x >= n && y >= m) {
-        foundD = d;
-        break;
-      }
-    }
-    if (foundD !== -1) break;
-  }
-
-  if (foundD === -1) {
-    const fallback: TokenChunk[] = [];
-    if (n > 0) fallback.push([DiffOp.Delete, a.slice()]);
-    if (m > 0) fallback.push([DiffOp.Insert, b.slice()]);
-    return fallback;
-  }
-
-  const revOps: Array<readonly [DiffOp, string]> = [];
-  let x = n;
-  let y = m;
-  for (let d = foundD; d >= 1; d -= 1) {
-    const prev = trace[d - 1];
-    const prevOffset = d - 1;
-    const k = x - y;
-    const prevK =
-      k === -d ||
-      (k !== d && prev[k - 1 + prevOffset] < prev[k + 1 + prevOffset])
-        ? k + 1
-        : k - 1;
-    const prevX = prev[prevK + prevOffset];
-    const prevY = prevX - prevK;
-    while (x > prevX && y > prevY) {
-      revOps.push([DiffOp.Equal, a[x - 1]]);
-      x -= 1;
-      y -= 1;
-    }
-    if (x === prevX) {
-      revOps.push([DiffOp.Insert, b[y - 1]]);
-      y -= 1;
-    } else {
-      revOps.push([DiffOp.Delete, a[x - 1]]);
-      x -= 1;
-    }
-  }
-  while (x > 0 && y > 0) {
-    revOps.push([DiffOp.Equal, a[x - 1]]);
-    x -= 1;
-    y -= 1;
-  }
-
-  const chunks: TokenChunk[] = [];
-  for (let i = revOps.length - 1; i >= 0; i -= 1) {
-    const [op, token] = revOps[i];
-    const last = chunks.at(-1);
-    if (last && last[0] === op) {
-      last[1].push(token);
-    } else {
-      chunks.push([op, [token]]);
-    }
-  }
-  return chunks;
-}
-
-function mergeTokenChunks(input: TokenChunk[]): TokenChunk[] {
-  const chunks = input
-    .filter(([, toks]) => toks.length > 0)
-    .map(([op, toks]): TokenChunk => [op, toks.slice()]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    chunks.push([DiffOp.Equal, []]);
-    let pointer = 0;
-    let countDelete = 0;
-    let countInsert = 0;
-    const deleted: string[] = [];
-    const inserted: string[] = [];
-
-    while (pointer < chunks.length) {
-      const [op, toks] = chunks[pointer];
-      if (op === DiffOp.Insert) {
-        countInsert += 1;
-        inserted.push(...toks);
-        pointer += 1;
-      } else if (op === DiffOp.Delete) {
-        countDelete += 1;
-        deleted.push(...toks);
-        pointer += 1;
-      } else {
-        if (countDelete + countInsert > 1) {
-          if (countDelete > 0 && countInsert > 0) {
-            let prefix = 0;
-            const minLen = Math.min(deleted.length, inserted.length);
-            while (prefix < minLen && deleted[prefix] === inserted[prefix]) {
-              prefix += 1;
-            }
-            if (prefix > 0) {
-              const common = deleted.splice(0, prefix);
-              inserted.splice(0, prefix);
-              const beforeIdx = pointer - countDelete - countInsert - 1;
-              if (beforeIdx >= 0 && chunks[beforeIdx][0] === DiffOp.Equal) {
-                chunks[beforeIdx][1].push(...common);
-              } else {
-                chunks.unshift([DiffOp.Equal, common]);
-                pointer += 1;
-              }
-              changed = true;
-            }
-            let suffix = 0;
-            const remMin = Math.min(deleted.length, inserted.length);
-            while (
-              suffix < remMin &&
-              deleted[deleted.length - 1 - suffix] ===
-                inserted[inserted.length - 1 - suffix]
-            ) {
-              suffix += 1;
-            }
-            if (suffix > 0) {
-              const common = deleted.splice(deleted.length - suffix, suffix);
-              inserted.splice(inserted.length - suffix, suffix);
-              chunks[pointer][1].unshift(...common);
-              changed = true;
-            }
-          }
-          const spanStart = pointer - countDelete - countInsert;
-          const replacement: TokenChunk[] = [];
-          if (deleted.length > 0) {
-            replacement.push([DiffOp.Delete, deleted.slice()]);
-          }
-          if (inserted.length > 0) {
-            replacement.push([DiffOp.Insert, inserted.slice()]);
-          }
-          chunks.splice(spanStart, countDelete + countInsert, ...replacement);
-          pointer = spanStart + replacement.length + 1;
-        } else if (pointer > 0 && chunks[pointer - 1][0] === DiffOp.Equal) {
-          chunks[pointer - 1][1].push(...toks);
-          chunks.splice(pointer, 1);
-          if (toks.length > 0) changed = true;
-        } else {
-          pointer += 1;
-        }
-        countDelete = 0;
-        countInsert = 0;
-        deleted.length = 0;
-        inserted.length = 0;
-      }
-    }
-    const tail = chunks.at(-1);
-    if (tail && tail[1].length === 0) {
-      chunks.pop();
-    }
-  }
-  return chunks;
-}
-
-function cleanupSemanticTokens(chunks: TokenChunk[]): TokenChunk[] {
-  const work = mergeTokenChunks(chunks);
-  let changes = false;
-  const equalities: number[] = [];
-  let lastEquality: string[] | null = null;
-  let pointer = 0;
-  let lenIns1 = 0;
-  let lenDel1 = 0;
-  let lenIns2 = 0;
-  let lenDel2 = 0;
-
-  while (pointer < work.length) {
-    const [op, toks] = work[pointer];
-    if (op === DiffOp.Equal) {
-      equalities.push(pointer);
-      lenIns1 = lenIns2;
-      lenDel1 = lenDel2;
-      lenIns2 = 0;
-      lenDel2 = 0;
-      lastEquality = toks;
-    } else {
-      if (op === DiffOp.Insert) {
-        lenIns2 += toks.length;
-      } else {
-        lenDel2 += toks.length;
-      }
-      if (
-        lastEquality !== null &&
-        lastEquality.length <= Math.max(lenIns1, lenDel1) &&
-        lastEquality.length <= Math.max(lenIns2, lenDel2)
-      ) {
-        const eqIdx = equalities.pop();
-        if (eqIdx === undefined) break;
-        work.splice(
-          eqIdx,
-          1,
-          [DiffOp.Delete, lastEquality.slice()],
-          [DiffOp.Insert, lastEquality.slice()]
-        );
-        equalities.pop();
-        pointer = equalities.at(-1) ?? -1;
-        lenIns1 = 0;
-        lenDel1 = 0;
-        lenIns2 = 0;
-        lenDel2 = 0;
-        lastEquality = null;
-        changes = true;
-      }
-    }
-    pointer += 1;
-  }
-
-  return changes ? mergeTokenChunks(work) : work;
-}
-
-export const semanticWordDiff = (
-  beforeText: string,
-  afterText: string
-): ReadonlyArray<readonly [DiffOp, string]> => {
-  if (beforeText === afterText) {
-    return beforeText.length > 0 ? [[DiffOp.Equal, beforeText]] : [];
-  }
-  if (beforeText.length === 0) return [[DiffOp.Insert, afterText]];
-  if (afterText.length === 0) return [[DiffOp.Delete, beforeText]];
-
-  const beforeTokens = tokenizeForWordDiff(beforeText);
-  const afterTokens = tokenizeForWordDiff(afterText);
-
-  let prefixLen = 0;
-  const minLen = Math.min(beforeTokens.length, afterTokens.length);
-  while (
-    prefixLen < minLen &&
-    beforeTokens[prefixLen] === afterTokens[prefixLen]
-  ) {
-    prefixLen += 1;
-  }
-  let suffixLen = 0;
-  while (
-    suffixLen < minLen - prefixLen &&
-    beforeTokens[beforeTokens.length - 1 - suffixLen] ===
-      afterTokens[afterTokens.length - 1 - suffixLen]
-  ) {
-    suffixLen += 1;
-  }
-
-  const midBefore = beforeTokens.slice(
-    prefixLen,
-    beforeTokens.length - suffixLen
-  );
-  const midAfter = afterTokens.slice(prefixLen, afterTokens.length - suffixLen);
-
-  const chunks: TokenChunk[] = [];
-  if (prefixLen > 0) {
-    chunks.push([DiffOp.Equal, beforeTokens.slice(0, prefixLen)]);
-  }
-  if (midBefore.length === 0) {
-    if (midAfter.length > 0) chunks.push([DiffOp.Insert, midAfter]);
-  } else if (midAfter.length === 0) {
-    chunks.push([DiffOp.Delete, midBefore]);
-  } else {
-    chunks.push(...myersTokenDiff(midBefore, midAfter));
-  }
-  if (suffixLen > 0) {
-    chunks.push([
-      DiffOp.Equal,
-      beforeTokens.slice(beforeTokens.length - suffixLen),
-    ]);
-  }
-
-  return cleanupSemanticTokens(chunks)
-    .filter(([, toks]) => toks.length > 0)
-    .map(([op, toks]) => [op, toks.join('')] as const);
 };
 
 export type RootDiffOp =

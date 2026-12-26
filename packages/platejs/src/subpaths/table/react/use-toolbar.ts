@@ -19,6 +19,7 @@ import {
   nodesGet,
   selectionGet,
 } from '../../../core';
+import { TABLE_ROW_TYPES } from '../../../core/selected-cells';
 import {
   type TableElement,
   TableMap,
@@ -68,7 +69,7 @@ function serializeTable(
 ): string {
   const rows: string[][] = [];
   for (const child of table.children) {
-    if (!isElementNode(child) || child.type !== 'tr') continue;
+    if (!isElementNode(child) || !TABLE_ROW_TYPES.has(child.type)) continue;
     const rowCells: string[] = [];
     for (const cell of child.children) {
       rowCells.push(getPlainText([cell]).replace(/\r?\n/g, ' ').trim());

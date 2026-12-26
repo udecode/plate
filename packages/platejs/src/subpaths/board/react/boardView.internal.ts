@@ -1,32 +1,47 @@
 import * as React from 'react';
 
 import {
-  hasPlugin,
-  isElementNode,
-  pathIsAncestor,
-  pluginOptions,
-  selectionRoot,
+  AuthoredPolicyPort,
   childrenGet,
+  type Commit,
+  type ContentSlice,
+  createView,
+  type Descendant,
+  deselectEditor,
+  type Editor,
+  type ElementNode,
+  hasPlugin,
   historySnapshot,
+  isElementNode,
+  LockPolicyPort,
+  nodeKey,
+  type NodeKey,
   nodesGet,
   nodesIsContent,
   nodesIsEmpty,
   nodesPath,
+  type Path,
+  pathIsAncestor,
+  pluginOptions,
   pointsAfter,
   pointsBefore,
   pointsEnd,
   pointsStart,
+  resolveDOMPoint,
   rootsGet,
   selectionGet,
   selectionIsCollapsed,
   selectionNodeEntries,
   selectionNodeMode,
+  selectionRoot,
   selectionSet,
   selectionSetNodes,
+  subscribeEditorViewState,
+  type Transaction,
   valueGet,
-  nodeKey,
-  resolveDOMPoint,
 } from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { getEditorViewAuthored } from '../../../core/scope';
 import {
   BoardImagePlugin,
   boardFrameInsert,
@@ -48,45 +63,22 @@ import {
 } from '../../../features/board';
 import { shapeIdOf } from '../../../features/board/boardCopy.internal';
 import { frameTakes } from '../../../features/board/boardFrame.internal';
-import { lendBoardHeights } from '../../../features/board/boardHeights.internal';
+import {
+  getBoardPresentationToken,
+  lendBoardHeights,
+} from '../../../features/board/boardHeights.internal';
+import { findUniqueShapeHolder } from '../../../features/board/boardMember.internal';
 import { keepsBoardRatio } from '../../../features/board/boardRatio.internal';
 import {
   BOARD_SHAPES_SLOT,
   shapeSelectionMode,
 } from '../../../features/board/boardShape.internal';
 import { boardTypesOf } from '../../../features/board/boardTypes.internal';
-import { isBoardSchemaVoid } from '../../../features/board/vnextBoardCore.internal';
+import type { useEditorHistory } from '../../history/react/hooks';
+import type { BasePluginInput } from '../../root';
+import { HistoryPlugin } from '../../root/base';
 import { type BoardCamera, createBoardCamera } from './boardCamera.internal';
 import { attachBoardClipboard } from './boardClipboard.internal';
-import {
-  type BasePluginInput,
-  captureDOMSelection,
-  commitHasSnapshot,
-  commitHasTextInRoot,
-  commitReshaped,
-  commitTopLevelRanges,
-  type ContentSlice,
-  createView,
-  type Descendant,
-  deselectEditor,
-  type Editor,
-  type EditorHistoryController,
-  type ElementNode,
-  findUniqueShapeHolder,
-  getViewPresentation,
-  hasNonWritableAt,
-  hasNonWritableContributors,
-  HistoryPlugin,
-  isBoardRootNonWritable,
-  isDocumentView,
-  isElementFocused,
-  mountBoardLiveRegion,
-  type NodeKey,
-  readAuthoredView,
-  subscribeEditorViewState,
-  type Transaction,
-  writeEditableDOMSelection,
-} from './boardCompat.internal';
 import { attachBoardGestures } from './boardGesture.internal';
 import {
   type BoardBox,
@@ -108,8 +100,135 @@ import {
   type BoardMessages,
   type BoardVoice,
   createBoardVoice,
+  mountBoardLiveRegion,
 } from './boardVoice.internal';
-import { attachBoardWindow } from './boardWindow.internal';
+import {
+  attachBoardWindow,
+  captureDOMSelection,
+  isElementFocused,
+  writeEditableDOMSelection,
+} from './boardWindow.internal';
+
+type EditorHistoryController = ReturnType<typeof useEditorHistory>;
+
+const hasNonWritableContributors = (editor: Editor): boolean =>
+  editor.getPort(LockPolicyPort) !== undefined;
+
+const isBoardRootNonWritable = (
+  editor: Editor,
+  root: string,
+  boardKey: NodeKey
+): boolean => {
+  const lock = editor.getPort(LockPolicyPort);
+
+  if (!lock) return false;
+  if (lock.isRootLocked(root)) return true;
+  const boardPath = nodesPath(editor, boardKey);
+
+  return Boolean(boardPath && lock.isPathLocked(boardPath));
+};
+
+const hasNonWritableAt = (
+  editor: Editor,
+  target: NodeKey | Readonly<{ paths: readonly Path[]; root?: string }>
+): boolean => {
+  const lock = editor.getPort(LockPolicyPort);
+
+  if (!lock) return false;
+  if (typeof target !== 'string' && typeof target !== 'number') {
+    return target.paths.some((path) =>
+      lock.isPathLocked(path, target.root, { includeDescendants: true })
+    );
+  }
+  const roots = ['main', ...Object.keys(valueGet(editor).roots ?? {})];
+
+  for (const rootName of roots) {
+    const hit = nodesGet(editor, target, rootName);
+
+    if (!hit) continue;
+    const [node, path] = hit;
+
+    return (
+      (isElementNode(node) && (node as { locked?: boolean }).locked === true) ||
+      lock.isPathLocked(path, rootName)
+    );
+  }
+
+  return false;
+};
+
+const readAuthoredView = (
+  editor: Editor
+):
+  | Readonly<{
+      intent?: 'edit' | 'propose';
+      preview?: 'accepted' | 'proposed';
+    }>
+  | undefined => {
+  const viewAuthored = getEditorViewAuthored(editor);
+
+  if (viewAuthored) return viewAuthored;
+  try {
+    const port = editor.getPort(AuthoredPolicyPort) as
+      | { readonly getMode?: () => string; readonly getViewMode?: () => string }
+      | undefined;
+    const viewMode = port?.getViewMode?.();
+
+    if (viewMode === 'accepted' || viewMode === 'proposed') {
+      return { preview: viewMode };
+    }
+    if (port?.getMode?.() === 'suggesting') return { intent: 'propose' };
+  } catch {
+    // ignore
+  }
+
+  return undefined;
+};
+
+const commitHasSnapshot = (commit: Commit): boolean =>
+  Boolean(
+    commit.changed.document || commit.changed.selection || commit.steps?.length
+  );
+
+const commitReshaped = (commit: Commit): boolean =>
+  Boolean(commit.changed.document) &&
+  (!commit.steps?.length ||
+    commit.steps.some(
+      (step) => step.kind !== 'spliceText' && step.kind !== 'setSelection'
+    ));
+
+const commitHasTextInRoot = (commit: Commit, root: string): boolean =>
+  Boolean(commit.changed.document) &&
+  (!commit.steps?.length ||
+    commit.steps.some(
+      (step) =>
+        step.kind === 'spliceText' && 'root' in step && step.root === root
+    ));
+
+const commitTopLevelRanges = (
+  commit: Commit,
+  root: string
+): Array<readonly [number, number]> => {
+  const indices: number[] = [];
+
+  for (const step of commit.steps ?? []) {
+    if ('root' in step && step.root !== root) continue;
+    if ('path' in step && Array.isArray(step.path) && step.path.length > 0) {
+      indices.push(step.path[0]);
+    } else if (step.kind === 'moveNode') {
+      if (step.fromRoot === root && step.from.length > 0) {
+        indices.push(step.from[0]);
+      }
+      if (step.toRoot === root && step.to.length > 0) {
+        indices.push(step.to[0]);
+      }
+    }
+  }
+
+  return indices.length === 0
+    ? []
+    : [[Math.min(...indices), Math.max(...indices)] as const];
+};
 
 export type { BoardCamera } from './boardCamera.internal';
 export type { BoardArrowPath, BoardShapeLayout } from './boardIndex.internal';
@@ -669,8 +788,7 @@ export const createBoardView = (
 
   const shapeLocked = (key: NodeKey) =>
     hasNonWritableContributors(editor) &&
-    (rootNonWritable() ||
-      hasNonWritableAt(editor, key, { includeReadOnly: false }));
+    (rootNonWritable() || hasNonWritableAt(editor, key));
 
   const shapeWritable = (key: NodeKey) => viewWritable() && !shapeLocked(key);
 
@@ -806,7 +924,7 @@ export const createBoardView = (
     },
     previewCleared: (cleared) => textFit.previewCleared(cleared),
     takesText: (node) =>
-      !isBoardSchemaVoid(editor.state.schema, node) &&
+      !(isElementNode(node) && editor.state.schema.isVoid(node.type)) &&
       node.type !== types.image() &&
       node.type !== types.frame() &&
       node.type !== types.stroke(),
@@ -1595,14 +1713,10 @@ export const createBoardView = (
         paths.length === keys.size &&
         paths.every(
           (path) =>
-            !hasNonWritableAt(
-              editor,
-              {
-                paths: [path],
-                root,
-              },
-              { includeReadOnly: false }
-            )
+            !hasNonWritableAt(editor, {
+              paths: [path],
+              root,
+            })
         )
       );
     },
@@ -1900,8 +2014,8 @@ export const createBoardView = (
       const syncLending = () => {
         if (writable()) {
           if (!unlendMounted) {
-            const mountedPresentation = getViewPresentation(mounted);
-            const editorPresentation = getViewPresentation(editor);
+            const mountedPresentation = getBoardPresentationToken(mounted);
+            const editorPresentation = getBoardPresentationToken(editor);
 
             unlendMounted = lendBoardHeights(
               mountedPresentation,
@@ -1925,30 +2039,23 @@ export const createBoardView = (
         }
       };
 
-      const unsubscribeViewState = subscribeEditorViewState(
-        shapes,
-        (change) => {
-          if (change !== 'readOnly' && change !== 'authored') return;
-
-          lastMoveStep = undefined;
-          wasWritable = writable();
-          gestures?.refuseWrites();
-          if (!wasWritable) cancelInteraction();
-          syncLending();
-          unsubscribeRootText();
-          shownView = createView(mounted, { root });
-          unsubscribeRootText = subscribeRootText();
-          if (change === 'authored') {
-            // A preview switch can detach visible portals before their new refs mount.
-            index.dropUnmountedHeights((key) =>
-              mountedKeys.has(renderedKeyOf.get(key) ?? key)
-            );
-          }
-          follow();
-          textFit.queueConfirm(textFit.mountedTextIds());
-          showSelection();
-        }
-      );
+      const unsubscribeViewState = subscribeEditorViewState(shapes, () => {
+        lastMoveStep = undefined;
+        wasWritable = writable();
+        gestures?.refuseWrites();
+        if (!wasWritable) cancelInteraction();
+        syncLending();
+        unsubscribeRootText();
+        shownView = createView(mounted, { root });
+        unsubscribeRootText = subscribeRootText();
+        // A preview switch can detach visible portals before their new refs mount.
+        index.dropUnmountedHeights((key) =>
+          mountedKeys.has(renderedKeyOf.get(key) ?? key)
+        );
+        follow();
+        textFit.queueConfirm(textFit.mountedTextIds());
+        showSelection();
+      });
 
       syncLending();
       follow();
@@ -2045,7 +2152,7 @@ export const createBoardView = (
         for (const member of index.membersOf(id) ?? []) picked.add(member);
       }
 
-      const authored = isDocumentView(editor)
+      const authored = EDITOR_INTERNALS.get(editor)?.isView
         ? undefined
         : readAuthoredView(shapes);
 

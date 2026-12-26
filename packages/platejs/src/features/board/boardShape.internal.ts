@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   componentFacet,
   type Descendant,
@@ -8,6 +10,8 @@ import {
   type Plugin,
   type PluginHandle,
   provide,
+  type Reader,
+  rootGet,
   schemaContribution,
   type Transaction,
 } from '../../core';
@@ -31,13 +35,15 @@ import {
   BOARD_TEXT_TYPE,
   type BoardPlace,
   type BoardRestackDirection,
-  type BoardShapesRootReader,
   boardShapesRootOf,
   type BoardSize,
+  createBoardNode,
   definedProps,
   isBoardGeo,
   isBoardSize,
   isStackingKey,
+  readInstalledBoardNodeType,
+  resolveBoardTarget,
   restackKeys,
   shapeSelectionMode,
   stackingKeyAboveLayer,
@@ -55,13 +61,6 @@ import {
   boardStyleProperties,
   isBoardStyleKey,
 } from './boardStyle.internal';
-import {
-  boardNanoid as nanoid,
-  createBoardNode,
-  readInstalledBoardNodeType,
-  readTxRootChildren,
-  resolveBoardTarget,
-} from './vnextBoardCore.internal';
 
 export {
   BOARD_GEO_DEFAULT,
@@ -74,7 +73,6 @@ export {
   BOARD_TEXT_TYPE,
   type BoardPlace,
   type BoardRestackDirection,
-  type BoardShapesRootReader,
   boardShapesRootOf,
   type BoardSize,
   isBoardGeo,
@@ -86,7 +84,7 @@ export {
 
 /** The members of the board block `board`, in stored order. */
 export const boardShapesOf = (
-  reader: BoardShapesRootReader,
+  reader: Reader,
   members: Pick<BoardMembers, 'membersIn'>,
   board: NodeKey | string
 ): BoardMemberEntry[] => {
@@ -127,7 +125,7 @@ const insertShapeInTx = (
   if (!root) return undefined;
 
   const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
-  const shapes = readTxRootChildren(tx, root);
+  const shapes = rootGet(tx, root) ?? [];
   const place = placeAmong(
     boardFramesIn(shapes, frameType).values(),
     { place: { x, y }, size: { height, width } },

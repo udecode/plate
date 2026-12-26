@@ -1,3 +1,4 @@
+import { isPlainObj as isPlainRecord } from '../../core/plugin-utils';
 import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import type { ShortToolName } from './editorAgentDispatcher.internal';
 import type {
@@ -67,10 +68,7 @@ const WRITE_ANNOTATION: EditorToolAnnotation = Object.freeze({
   untrustedContentHint: true,
 });
 
-export const isPlainRecord = (
-  value: unknown
-): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+export { isPlainRecord };
 
 const isPositiveInteger = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 1;

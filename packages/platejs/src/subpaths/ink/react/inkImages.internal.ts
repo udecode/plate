@@ -1,4 +1,4 @@
-import { nodesById } from '../../../core';
+import { type Descendant, type Editor, nodesById } from '../../../core';
 import type { InkCopy, InkMark, InkPassage } from '../../../features/ink';
 import { createBaseInkRead } from '../../../features/ink/lib/baseInkRuntime.internal';
 import {
@@ -23,6 +23,7 @@ import {
   resolvePassageScale,
   voidLabelOf,
 } from '../../../features/ink/lib/inkPassageScene.internal';
+import { resolveInkDOMNode } from './inkLayerHost.internal';
 import {
   type InkLayerOrigin,
   type InkMeasuredBlock,
@@ -35,11 +36,6 @@ import {
 } from './inkMeasure.internal';
 import { inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkImagesOptions, InkPassageImages } from './inkPlugin.internal';
-import {
-  type Descendant,
-  type Editor,
-  resolveInkDOMNode,
-} from './vnextCompat.internal';
 
 const MAX_OFFSCREEN_CANDIDATES = 3;
 const SUBFRAME_DIVIDER_COLOR = '#e5e7eb';

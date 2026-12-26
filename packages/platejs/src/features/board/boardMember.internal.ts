@@ -1,4 +1,14 @@
-import { type ElementNode, isElementNode } from '../../core';
+import {
+  type DocumentValue,
+  type ElementNode,
+  isElementNode,
+  nodeKey,
+  type NodeKey,
+  type Path,
+  type Reader,
+  rootGet,
+  valueGet,
+} from '../../core';
 import {
   arrowEndsOf,
   type BoardArrowEnd,
@@ -20,13 +30,93 @@ import {
   type BoardSize,
   isBoardSize,
 } from './boardGeometry.internal';
-import {
-  type BoardStateLike,
-  type BoardUniqueHolder,
-  findUniqueShapeHolder,
-  getBoardShapeId,
-  readTxRootChildren,
-} from './vnextBoardCore.internal';
+
+/** Location descriptor identifying a unique board shape node in a root. */
+export type BoardUniqueHolder = Readonly<{
+  key: NodeKey;
+  path: Path;
+  root: string;
+}>;
+
+const getBoardShapeId = (node: ElementNode): string => {
+  if (typeof node.shapeId === 'string' && node.shapeId.length > 0) {
+    return node.shapeId;
+  }
+  if (typeof node.id === 'string' && node.id.length > 0) {
+    return node.id;
+  }
+
+  return '';
+};
+
+interface CachedShapeEntry {
+  readonly node: ElementNode;
+  readonly path: Path;
+  readonly root: string;
+}
+
+const SHAPE_INDEX_BY_DOC = new WeakMap<
+  DocumentValue,
+  Map<string, CachedShapeEntry>
+>();
+
+const getShapeIndex = (doc: DocumentValue): Map<string, CachedShapeEntry> => {
+  let index = SHAPE_INDEX_BY_DOC.get(doc);
+
+  if (!index) {
+    index = new Map();
+    const { roots } = doc;
+
+    if (roots) {
+      for (const rootName of Object.keys(roots)) {
+        if (!Object.hasOwn(roots, rootName)) continue;
+        const list = roots[rootName];
+
+        if (!Array.isArray(list)) continue;
+        for (let i = 0; i < list.length; i += 1) {
+          const child = list[i];
+
+          if (!isElementNode(child)) continue;
+          const id = getBoardShapeId(child);
+
+          if (id && !index.has(id)) {
+            index.set(id, { node: child, path: [i], root: rootName });
+          }
+        }
+      }
+    }
+    SHAPE_INDEX_BY_DOC.set(doc, index);
+  }
+
+  return index;
+};
+
+const resolveShapeKey = (
+  reader: Reader,
+  node: ElementNode,
+  path: Path,
+  root: string
+): NodeKey => nodeKey(reader, node) ?? (`${root}:${path.join(',')}` as NodeKey);
+
+/** O(1)-amortized lookup of a board member by `shapeId` across named roots. */
+export const findUniqueShapeHolder = (
+  reader: Reader,
+  id: string
+): readonly [BoardUniqueHolder, ElementNode] | undefined => {
+  if (!id) return undefined;
+  const hit = getShapeIndex(valueGet(reader)).get(id);
+
+  if (!hit) return undefined;
+
+  return [
+    {
+      key: resolveShapeKey(reader, hit.node, hit.path, hit.root),
+      path: hit.path,
+      root: hit.root,
+    },
+    hit.node,
+  ] as const;
+};
 
 /** Resolved shape member entry with geometry and stacking metadata. */
 export type BoardShapeEntry = BoardUniqueHolder &
@@ -75,7 +165,7 @@ export type BoardMemberTypes = Readonly<{
 }>;
 
 export const boardMembersOf = (
-  reader: BoardStateLike,
+  reader: Reader,
   memberTypes: BoardMemberTypes
 ) => {
   const nodeOf = (id: string) => findUniqueShapeHolder(reader, id);
@@ -149,7 +239,7 @@ export const boardMembersOf = (
   };
 
   const heldIn = (root: string) => {
-    const list = readTxRootChildren(reader, root);
+    const list = rootGet(reader, root) ?? [];
     const out: Array<readonly [BoardUniqueHolder, ElementNode]> = [];
 
     for (let i = 0; i < list.length; i += 1) {
@@ -159,15 +249,9 @@ export const boardMembersOf = (
       const id = getBoardShapeId(node);
 
       if (!id) continue;
-      const rawKey = typeof reader.key === 'function' ? reader.key(node) : null;
-      const key =
-        rawKey !== null && rawKey !== undefined && rawKey !== ''
-          ? (String(rawKey) as BoardUniqueHolder['key'])
-          : (`${root}:${i}` as BoardUniqueHolder['key']);
-
       out.push([
         {
-          key,
+          key: resolveShapeKey(reader, node, [i], root),
           path: [i],
           root,
         },
@@ -222,7 +306,7 @@ export const boardMembersOf = (
 export type BoardMembers = ReturnType<typeof boardMembersOf>;
 
 export const boardNodeMembersOf = (
-  reader: BoardStateLike,
+  reader: Reader,
   frameType: string | undefined
 ) => ({
   member: (id: string): BoardFrameEntry | BoardShapeEntry | null => {

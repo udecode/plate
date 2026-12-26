@@ -1,7 +1,25 @@
-import type { ElementNode, NodeKey } from '../../core';
+import type { Editor, ElementNode, NodeKey } from '../../core';
+import { unwrapParentEditor } from '../../core/commit-pipeline';
 import type { BoardSize } from './boardGeometry.internal';
 import type { BoardFrameEntry, BoardShapeEntry } from './boardMember.internal';
-import type { BoardPresentationToken } from './vnextBoardCore.internal';
+
+export type BoardPresentationToken = Readonly<{ __boardPresentation: true }>;
+
+const PRESENTATION_TOKENS = new WeakMap<object, BoardPresentationToken>();
+
+export const getBoardPresentationToken = (
+  editor: object
+): BoardPresentationToken => {
+  const canonical = unwrapParentEditor(editor as Editor);
+  let token = PRESENTATION_TOKENS.get(canonical);
+
+  if (!token) {
+    token = Object.freeze({ __boardPresentation: true as const });
+    PRESENTATION_TOKENS.set(canonical, token);
+  }
+
+  return token;
+};
 
 export type BoardNoteHeightStamp = Readonly<{
   autoSize: unknown;

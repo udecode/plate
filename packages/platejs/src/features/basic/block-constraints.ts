@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   AuthoredPolicyPort,
   blockAt,
@@ -195,26 +197,9 @@ function createSingleBlockCapability(
   };
 }
 
-const TRAILING_BLOCK_ID_ALPHABET =
-  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-';
-
 function allocateTrailingBlockId(claimed: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 32; attempt += 1) {
-    let id = '';
-    if (
-      globalThis.crypto !== undefined &&
-      typeof globalThis.crypto.getRandomValues === 'function'
-    ) {
-      const bytes = new Uint8Array(10);
-      globalThis.crypto.getRandomValues(bytes);
-      for (const byte of bytes) {
-        id += TRAILING_BLOCK_ID_ALPHABET[byte & 63] ?? '0';
-      }
-    } else {
-      for (let i = 0; i < 10; i += 1) {
-        id += TRAILING_BLOCK_ID_ALPHABET[Math.floor(Math.random() * 64)] ?? '0';
-      }
-    }
+    const id = nanoid(10);
     if (!claimed.has(id)) return id;
   }
   return `el_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;

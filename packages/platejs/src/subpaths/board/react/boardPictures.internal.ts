@@ -1,9 +1,5 @@
+import { type Editor, subscribeEditorViewState } from '../../../core';
 import type { BoardSize } from '../../../features/board';
-import {
-  type Editor,
-  subscribeEditorViewState,
-  UPLOAD_COMMIT_TAG,
-} from './boardCompat.internal';
 import { activeElementOf } from './boardVoice.internal';
 
 const LONGEST_SIDE = 480;
@@ -115,7 +111,7 @@ export const createPendingPictures = ({
       const isUploadCommit =
         origin === 'upload:complete' ||
         origin === 'upload:cancel' ||
-        (Array.isArray(tags) && tags.includes(UPLOAD_COMMIT_TAG));
+        (Array.isArray(tags) && tags.includes('upload'));
 
       if (
         !isUploadCommit &&

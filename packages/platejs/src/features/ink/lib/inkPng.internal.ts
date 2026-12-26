@@ -1,3 +1,4 @@
+import { crc32 } from '../../../core/crc32';
 import type { InkBrush, InkSample } from '../types';
 import { inkWorkMetrics } from './inkWork.internal';
 
@@ -5,21 +6,6 @@ const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_RASTER_SIDE = 800;
 const MAX_STORE_BLOCK = 65_535;
 const ADLER_MOD = 65_521;
-
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-
-  for (let i = 0; i < 256; i += 1) {
-    let c = i;
-
-    for (let k = 0; k < 8; k += 1) {
-      c = (c & 1) === 1 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-
-  return table;
-})();
 
 const writeU32BE = (buf: Uint8Array, offset: number, value: number) => {
   buf[offset] = (value >>> 24) & 0xff;
@@ -34,13 +20,7 @@ const makeChunk = (type: string, data: Uint8Array): Uint8Array => {
   writeU32BE(out, 0, data.length);
   for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
   out.set(data, 8);
-
-  let crc = 0xff_ff_ff_ff;
-
-  for (let i = 4; i < 8 + data.length; i += 1) {
-    crc = CRC32_TABLE[(crc ^ out[i]) & 0xff] ^ (crc >>> 8);
-  }
-  writeU32BE(out, 8 + data.length, (crc ^ 0xff_ff_ff_ff) >>> 0);
+  writeU32BE(out, 8 + data.length, crc32(out.subarray(4, 8 + data.length)));
 
   return out;
 };

@@ -1,4 +1,4 @@
-import { nodesGet, nodesById } from '../../../core';
+import { type Editor, type NodeKey, nodesById, nodesGet } from '../../../core';
 import {
   clipsCssAxes,
   getOwnerWindow,
@@ -12,13 +12,11 @@ import {
   placedPolylinesOf,
 } from '../../../features/ink/lib/inkMatch.internal';
 import { idOf } from '../../../features/ink/lib/inkPlaces.internal';
-import { type InkLayerOrigin, inkBoxIn } from './inkMeasure.internal';
 import {
-  type Editor,
-  type NodeKey,
   normalizeInkNodeKey,
   resolveInkDOMNode,
-} from './vnextCompat.internal';
+} from './inkLayerHost.internal';
+import { type InkLayerOrigin, inkBoxIn } from './inkMeasure.internal';
 
 export type InkClipRect = Readonly<{
   bottom: number;

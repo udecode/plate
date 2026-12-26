@@ -1,4 +1,5 @@
 import { type Editor, hasPlugin, SyncEventPort } from '../../core';
+import { isPlainObj as isPlainRecord } from '../../core/plugin-utils';
 import { commentsApplyRemote } from './api';
 import type { CommentsPlugin as BaseCommentsPlugin } from './plugin';
 import type { CommentRemoteUpdate } from './types';
@@ -47,9 +48,6 @@ export type BindSyncCommentUpdatesOptions = Readonly<{
 }>;
 
 const encoder = new TextEncoder();
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const isCommentId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0;

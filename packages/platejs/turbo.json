@@ -3103,15 +3103,17 @@
     "test:partition:board": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:board-react",
+        "source-hash:partition:board",
         "source-hash:partition:compiler",
         "source-hash:partition:find",
         "source-hash:partition:hyperscript",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
+        "source-hash:partition:react",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [

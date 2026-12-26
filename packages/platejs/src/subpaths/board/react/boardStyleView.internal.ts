@@ -1,29 +1,68 @@
-import { isElementNode, nodesGet, nodesSet } from '../../../core';
+import {
+  type CompiledSchema,
+  type Descendant,
+  type Editor,
+  type ElementNode,
+  isElementNode,
+  LockPolicyPort,
+  type NodeKey,
+  nodesGet,
+  nodesSet,
+  type Transaction,
+} from '../../../core';
 import {
   boardShapes,
   type BoardGeo,
   type BoardMemberEntry,
 } from '../../../features/board';
+import { findUniqueShapeHolder } from '../../../features/board/boardMember.internal';
 import { isBoardGeo } from '../../../features/board/boardShape.internal';
 import {
   BOARD_STYLE_KEYS,
   type BoardStyles,
   parseBoardStyle,
 } from '../../../features/board/boardStyle.internal';
-import {
-  getBoardNodeProperty,
-  getBoardPropertyDefault,
-  getBoardSchemaPropertyDef,
-} from '../../../features/board/vnextBoardCore.internal';
-import {
-  type Descendant,
-  type Editor,
-  type ElementNode,
-  findUniqueShapeHolder,
-  hasNonWritableContributors,
-  type NodeKey,
-  type Transaction,
-} from './boardCompat.internal';
+
+const getBoardSchemaPropertyDef = (
+  schema: CompiledSchema,
+  type: string,
+  key: string
+): Record<string, unknown> | undefined => {
+  const raw = schema.property?.(type, key) as
+    | Record<string, unknown>
+    | undefined;
+  if (raw) return raw;
+  const props = (
+    schema.element(type) as
+      | { readonly properties?: Readonly<Record<string, unknown>> }
+      | undefined
+  )?.properties;
+  const prop = props && Object.hasOwn(props, key) ? props[key] : undefined;
+  return prop && typeof prop === 'object'
+    ? (prop as Record<string, unknown>)
+    : undefined;
+};
+
+const getBoardPropertyDefault = (
+  schema: CompiledSchema,
+  type: string,
+  key: string
+): unknown => {
+  const def = getBoardSchemaPropertyDef(schema, type, key);
+  if (!def) return undefined;
+  if ('default' in def) return def.default;
+  return def.value && typeof def.value === 'object'
+    ? (def.value as Record<string, unknown>).default
+    : undefined;
+};
+
+const getBoardNodeProperty = (
+  schema: CompiledSchema,
+  node: ElementNode,
+  key: string
+): unknown =>
+  (node as Record<string, unknown>)[key] ??
+  getBoardPropertyDefault(schema, node.type, key);
 
 /**
  * Board styles by name, as a pick sets them or as the next shape a board view
@@ -188,7 +227,7 @@ export const createBoardStyleView = ({
         ? selected
         : [...selected, { id: edited.id, key: edited.key, node }];
 
-    return hasNonWritableContributors(editor)
+    return editor.getPort(LockPolicyPort) !== undefined
       ? all.filter(({ key }) => shapeWritable(key))
       : all;
   };

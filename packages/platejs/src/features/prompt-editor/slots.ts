@@ -8,7 +8,6 @@ import {
   isElementNode,
   isTextNode,
   type Path,
-  type Point,
   provide,
   type Range,
   rangeEnd,
@@ -17,19 +16,8 @@ import {
   selectionSet,
   type StateStore,
 } from '../../core';
+import { comparePoints } from '../../core/clone';
 import type { PromptEditorPluginState } from './runtime';
-
-const comparePoints = (a: Point, b: Point): number => {
-  const blockDiff = (a.path[0] ?? 0) - (b.path[0] ?? 0);
-
-  if (blockDiff !== 0) return blockDiff;
-
-  const childDiff = (a.path[1] ?? 0) - (b.path[1] ?? 0);
-
-  if (childDiff !== 0) return childDiff;
-
-  return a.offset - b.offset;
-};
 
 /** Builds the `decorationFacet` highlighting declared `{{slot}}` tokens outside code contexts. */
 export const createPromptSlotDecoration = () =>

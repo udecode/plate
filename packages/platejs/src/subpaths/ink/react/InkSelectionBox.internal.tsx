@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import type { Editor } from '../../../core';
 import type { InkBox } from '../../../features/ink';
 import {
   boundsOfPlacedItems,
@@ -8,7 +9,6 @@ import {
   startPointerDrag,
 } from './inkInput.internal';
 import type { InkPlaced } from './inkPlacement.internal';
-import type { Editor } from './vnextCompat.internal';
 
 const HANDLE_POS = (axis: -1 | 0 | 1) =>
   axis < 0 ? '-5px' : axis > 0 ? 'calc(100% - 5px)' : 'calc(50% - 5px)';

@@ -10,6 +10,7 @@ import {
   type Point,
   sameValue,
 } from '../../core';
+import { comparePoints } from '../../core/clone';
 import { countWork } from '../../core/ports';
 import { mapPoint } from '../../core/steps';
 import {
@@ -49,11 +50,6 @@ function getRootChildrenFromDoc(
 }
 
 type SpliceTextStep = Extract<Commit['steps'][number], { kind: 'spliceText' }>;
-
-function comparePoints(a: Point, b: Point): number {
-  const pc = pathCompare(a.path, b.path);
-  return pc !== 0 ? pc : a.offset - b.offset;
-}
 
 function isReplaceAllCommit(
   commit: Commit,

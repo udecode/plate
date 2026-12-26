@@ -1,4 +1,5 @@
 import { getEditableElement, getEditorRootElement } from '../../../core';
+import type { Editor } from '../../../core';
 import type {
   InkBox,
   InkBrush,
@@ -38,7 +39,6 @@ import {
   clipCandidateBox,
   type InkElementBoxes,
 } from './inkScrollClip.internal';
-import type { Editor } from './vnextCompat.internal';
 
 export type InkPoint2D = readonly [x: number, y: number];
 

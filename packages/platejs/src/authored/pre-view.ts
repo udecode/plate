@@ -5,13 +5,13 @@ import {
   type Editor,
   facet,
   getPlainText,
-  getProjectedNodeOrigin,
   type InternalSession,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
   type ReadView,
 } from '../core';
+import { walkProjectedOriginChain as walkOriginChain } from '../core/clone';
 import {
   EDITOR_INTERNALS,
   getRawDocumentValue,
@@ -24,22 +24,7 @@ import {
   type SuggestionRecord,
 } from './projection';
 
-export function walkOriginChain<T>(
-  node: unknown,
-  visit: (cur: object) => T | undefined
-): T | undefined {
-  let cur: unknown = node;
-  const seen = new WeakSet<object>();
-  while (cur && typeof cur === 'object' && !seen.has(cur)) {
-    seen.add(cur);
-    const hit = visit(cur);
-    if (hit !== undefined) return hit;
-    const origin = getProjectedNodeOrigin(cur);
-    if (!origin || origin === cur) break;
-    cur = origin;
-  }
-  return undefined;
-}
+export { walkOriginChain };
 
 export function buildRawIndexTables(rawNodes: readonly Descendant[]) {
   const rawIndexByRef = new Map<object, number>();
@@ -96,33 +81,26 @@ function findProjectedForRawIndex(
   if (projList === rawList) return projList[rawIdx] ?? null;
   const rawNode = rawList[rawIdx];
   const rawId = isElementNode(rawNode) && rawNode.id ? rawNode.id : null;
-  const rawIdUnique =
+  const uniqueId =
     rawId !== null &&
     rawList.filter((n) => isElementNode(n) && n.id === rawId).length === 1;
   for (const pNode of projList) {
     if (
       pNode === rawNode ||
-      walkOriginChain(pNode, (cur) => (cur === rawNode ? true : undefined)) ===
-        true ||
-      (rawIdUnique && isElementNode(pNode) && pNode.id === rawId)
+      walkOriginChain(pNode, (cur) => (cur === rawNode ? true : undefined)) ||
+      (uniqueId && isElementNode(pNode) && pNode.id === rawId)
     ) {
       return pNode;
     }
   }
-  if (projList.length === rawList.length) {
-    const pos = projList[rawIdx];
-    const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
-    if (
-      pos &&
-      isElementNode(pos) === isElementNode(rawNode) &&
-      (!isElementNode(pos) ||
-        pos.type === (rawNode as { type: string }).type) &&
-      (!rawId || !posId || rawId === posId)
-    ) {
-      return pos;
-    }
-  }
-  return null;
+  const pos = projList.length === rawList.length ? projList[rawIdx] : undefined;
+  const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
+  return pos &&
+    isElementNode(pos) === isElementNode(rawNode) &&
+    (!isElementNode(pos) || pos.type === (rawNode as { type: string }).type) &&
+    (!rawId || !posId || rawId === posId)
+    ? pos
+    : null;
 }
 
 function isRawPathVisibleUnmasked(
@@ -130,7 +108,7 @@ function isRawPathVisibleUnmasked(
   projList: readonly Descendant[],
   path: readonly number[]
 ): boolean {
-  if (path.length === 0) return false;
+  if (!path.length) return false;
   let curRaw = rawList;
   let curProj = projList;
   let parentRaw: Descendant | null = null;
@@ -143,14 +121,15 @@ function isRawPathVisibleUnmasked(
       ? findProjectedForRawIndex(curRaw, curProj, path[d])
       : null;
     if (!rawNode || !projNode) return false;
-    parentRaw = matchedRaw;
-    parentProj = matchedProj;
-    matchedRaw = rawNode;
-    matchedProj = projNode;
+    [parentRaw, parentProj, matchedRaw, matchedProj] = [
+      matchedRaw,
+      matchedProj,
+      rawNode,
+      projNode,
+    ];
     if (d + 1 < path.length) {
       if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
-      curRaw = rawNode.children;
-      curProj = projNode.children;
+      [curRaw, curProj] = [rawNode.children, projNode.children];
     }
   }
   if (!matchedRaw || !matchedProj) return false;

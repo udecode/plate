@@ -1,4 +1,4 @@
-import { isElementNode } from '../../../core';
+import { type ElementNode, isElementNode, type NodeKey } from '../../../core';
 import type {
   BoardFrameEntry,
   BoardMemberEntry,
@@ -52,7 +52,6 @@ import {
   createSpatialTree,
   type SpatialEntry,
 } from '../../../spatial';
-import type { ElementNode, NodeKey } from './boardCompat.internal';
 import { INK_SLOP_PX, onInk } from './boardInk.internal';
 
 export type BoardBox = BoardPlace & BoardSize;

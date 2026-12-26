@@ -1,11 +1,22 @@
 import * as React from 'react';
 
 import { focusEditor } from '../../../core';
+import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
   inkMark,
   type InkDigitizedMode,
   type InkTool,
 } from '../../../features/ink';
+import { readShownPreview } from '../../../features/ink/lib/inkCodec.internal';
+import {
+  useEditableRef,
+  useEditor,
+  useEditorSelector,
+  useModelEditor,
+  type WrapContentProps,
+} from '../../../react/primitives';
+import { requestMeasure } from '../../anchors/react/geometry';
+import { useViewStore } from '../../store/react/hooks';
 import { registerInkLayerHost } from './inkAnchor.internal';
 import { InkHoverCard } from './InkHoverCard.internal';
 import {
@@ -21,6 +32,10 @@ import {
   markActiveInkView,
   retainSharedInkFreezeStyles,
 } from './inkInput.internal';
+import {
+  applyInkFreezeToEditable,
+  subscribeInkViewState,
+} from './inkLayerHost.internal';
 import { createInkSurface } from './inkPaint.internal';
 import { attachInkRouter } from './inkPick.internal';
 import {
@@ -43,19 +58,16 @@ import {
 import { InkRuler } from './InkRuler.internal';
 import { InkSelectionBox } from './InkSelectionBox.internal';
 import { observeInkLayout } from './inkWatch.internal';
-import {
-  applyInkFreezeToEditable,
-  clearEditableDOMSelection,
-  readShownPreview,
-  requestMeasure,
-  subscribeEditorViewState,
-  useEditableRef,
-  useEditor,
-  useEditorSelector,
-  useModelEditor,
-  useViewStore,
-  type WrapContentProps,
-} from './vnextCompat.internal';
+
+const clearEditableDOMSelection = (editable: HTMLElement | null): void => {
+  if (!editable) return;
+  const selection = editable.ownerDocument?.defaultView?.getSelection?.();
+
+  if (!selection || selection.rangeCount === 0) return;
+  if (selection.anchorNode && editable.contains(selection.anchorNode)) {
+    clearDOMSelection(selection);
+  }
+};
 
 const ARRIVE_MS = 50;
 const SETTLE_MS = 250;
@@ -442,7 +454,7 @@ function InkLayer({
         ) {
           doc.activeElement.blur();
         }
-        clearEditableDOMSelection(editable, { policy: 'owned' });
+        clearEditableDOMSelection(editable);
       }
       if (
         isLasso &&
@@ -792,7 +804,7 @@ function InkLayer({
         setSelectionPainted(state.picked.length > 0 ? painted.ink : []);
       }
     });
-    const stopViewState = subscribeEditorViewState(view, (change) => {
+    const stopViewState = subscribeInkViewState(view, (change) => {
       if (
         (change === 'readOnly' && view.state.readOnly) ||
         (change === 'authored' && readShownPreview(view) !== undefined)

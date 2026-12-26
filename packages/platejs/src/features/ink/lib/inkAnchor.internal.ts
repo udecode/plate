@@ -1,3 +1,11 @@
+import {
+  captureTextQuoteAnchorInNodes,
+  childrenGet,
+  type Editor,
+  type Range as EditorRange,
+  relocateTextQuoteAnchorInNodes,
+  type TextQuoteAnchor,
+} from '../../../core';
 import type { InkCopy, InkLine, InkMark, InkMarkBlock } from '../types';
 import {
   INK_VOID,
@@ -11,6 +19,74 @@ import {
 import { inkWorkMetrics } from './inkWork.internal';
 
 export { INK_VOID, type InkText };
+
+export type TextQuoteSelector = Readonly<{
+  exact: string;
+  prefix?: string;
+  suffix?: string;
+}>;
+
+export type RelativeAnchorOffset = Readonly<{
+  dx: number;
+  dy: number;
+  textAnchor: TextQuoteAnchor | TextQuoteSelector;
+}>;
+
+export const isRelativeAnchorOffset = (
+  value: unknown
+): value is RelativeAnchorOffset =>
+  Boolean(
+    value &&
+    typeof value === 'object' &&
+    'dx' in value &&
+    'dy' in value &&
+    'textAnchor' in value
+  );
+
+export const captureTextQuoteAnchor = (
+  editor: Editor,
+  range: EditorRange
+): TextQuoteAnchor | null => {
+  const base = captureTextQuoteAnchorInNodes(childrenGet(editor), range);
+
+  if (!base) return null;
+
+  return {
+    ...base,
+    quote: {
+      exact: base.exact ?? '',
+      prefix: base.prefix,
+      suffix: base.suffix,
+    },
+  };
+};
+
+export const relocateTextQuoteAnchor = (
+  editor: Editor,
+  anchor: TextQuoteAnchor | TextQuoteSelector,
+  _options?: Record<string, unknown>
+):
+  | Readonly<{ range: EditorRange; status: 'exact' | 'fuzzy' }>
+  | Readonly<{ range?: undefined; status: 'orphaned' }> => {
+  const normalized: TextQuoteAnchor =
+    'exact' in anchor
+      ? ({
+          exact: anchor.exact,
+          ...(anchor.prefix !== undefined ? { prefix: anchor.prefix } : {}),
+          ...(anchor.suffix !== undefined ? { suffix: anchor.suffix } : {}),
+        } as TextQuoteAnchor)
+      : anchor;
+  const res = relocateTextQuoteAnchorInNodes(childrenGet(editor), normalized);
+
+  if ((res.status === 'found' || res.status === 'exact') && res.range) {
+    return { range: res.range, status: 'exact' };
+  }
+  if (res.status === 'fuzzy' && res.range) {
+    return { range: res.range, status: 'fuzzy' };
+  }
+
+  return { status: 'orphaned' };
+};
 
 export const inkHolds = (copy: InkText, now: InkText) =>
   now.text === copy.text && now.voids === copy.voids;

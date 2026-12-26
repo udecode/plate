@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   blocksInsert,
   componentFacet,
@@ -41,7 +43,6 @@ import {
   sliceReplace,
   type Transaction,
   transferVeto,
-  valueGet,
 } from '../../core';
 import { htmlParseSlice } from '../../core/api-html';
 import { collectNodeText } from '../../core/node-query';
@@ -70,6 +71,7 @@ import {
   shapeIdOf,
   withCarriedRootSlots,
   withFreshRootShapeIds,
+  withSliceContent,
   withSourcePaintOrder,
 } from './boardCopy.internal';
 import {
@@ -80,7 +82,13 @@ import {
   placeAmong,
 } from './boardFrame.internal';
 import {
+  getBoardMemberTypes,
+  readInstalledBoardNodeType,
+  resolveBoardTarget,
+} from './boardGeometry.internal';
+import {
   type BoardPictureMeasuredSize,
+  getBoardPresentationToken,
   isAutoSizeBoardText,
   lentBoardSizeFor,
   pictureBoardHeightsOf,
@@ -93,6 +101,7 @@ import {
   type BoardMemberEntry,
   boardMembersOf,
   type BoardShapeEntry,
+  findUniqueShapeHolder,
 } from './boardMember.internal';
 import {
   flooredSizeKeepingRatio,
@@ -116,17 +125,6 @@ import {
   boardStrokeWidthOf,
 } from './boardStroke.internal';
 import { boardTypesOf } from './boardTypes.internal';
-import {
-  boardNanoid as nanoid,
-  type BoardStateLike,
-  findUniqueShapeHolder,
-  getBoardMemberTypes,
-  getBoardPresentationToken,
-  readInstalledBoardNodeType,
-  readTxRootChildren,
-  resolveBoardTarget,
-  withSliceContent,
-} from './vnextBoardCore.internal';
 
 export type { BoardArrowEnds } from './boardArrow.internal';
 
@@ -288,7 +286,7 @@ const boardSliceTransform = Object.freeze({
       nodes.map((n) => String((n as ElementNode).shapeId))
     );
     if (!slice) return undefined;
-    const at = readTxRootChildren(tx, root).length;
+    const at = (rootGet(tx, root) ?? []).length;
     return boardInsertCopy(tx, slice, { board: root })?.length ? [at] : false;
   },
   diffNodeId: (node: ElementNode) =>
@@ -365,15 +363,6 @@ const makeBoardReader = (
 ): BoardPluginApi => {
   const types = boardTypesOf(editor);
   const memberTypes = () => ({ arrow: types.arrow(), frame: types.frame() });
-  const makeState = (): BoardStateLike => ({
-    key: (node) => viewEditor.key(node),
-    nodes: {
-      get: (target) => nodesGet(viewEditor, target),
-    },
-    root: (name) => rootGet(viewEditor, name) ?? [],
-    schema: viewEditor.state.schema,
-    value: () => valueGet(viewEditor),
-  });
   const sized = (
     entry: BoardMemberEntry,
     heights: ReadonlyMap<string, BoardPictureMeasuredSize> | undefined
@@ -387,7 +376,7 @@ const makeBoardReader = (
 
   return {
     arrowEnds: (id: string): BoardArrowEnds | null => {
-      const members = boardMembersOf(makeState(), memberTypes());
+      const members = boardMembersOf(viewEditor, memberTypes());
       const heights = pictureBoardHeightsOf(viewEditor);
 
       return members.arrowEnds(
@@ -405,23 +394,21 @@ const makeBoardReader = (
       return Object.values(col) as unknown as BoardCard[];
     },
     shape: (id: string): BoardMemberEntry | null => {
-      const members = boardMembersOf(makeState(), memberTypes());
+      const members = boardMembersOf(viewEditor, memberTypes());
       const entry = members.member(id);
 
       return entry ? sized(entry, pictureBoardHeightsOf(viewEditor)) : null;
     },
     shapes: (board: NodeKey | string): BoardMemberEntry[] => {
-      const state = makeState();
-      const members = boardMembersOf(state, memberTypes());
-      const entries = boardShapesOf(state, members, board);
+      const members = boardMembersOf(viewEditor, memberTypes());
+      const entries = boardShapesOf(viewEditor, members, board);
       const heights = pictureBoardHeightsOf(viewEditor);
 
       return heights ? entries.map((entry) => sized(entry, heights)) : entries;
     },
     slice: (ids: readonly string[]): ContentSlice | null => {
-      const state = makeState();
       const resolvedTypes = memberTypes();
-      const members = boardMembersOf(state, resolvedTypes);
+      const members = boardMembersOf(viewEditor, resolvedTypes);
       const found = ids.flatMap((id) => {
         const entry = members.member(id);
 
@@ -486,7 +473,7 @@ const makeBoardReader = (
       );
     },
     strokePath: (id: string): BoardStrokePath | null => {
-      const members = boardMembersOf(makeState(), memberTypes());
+      const members = boardMembersOf(viewEditor, memberTypes());
       const entry = members.member(id);
 
       if (entry?.kind !== 'shape') return null;
@@ -513,24 +500,7 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
       ? [...slice.content]
       : null;
 
-  const txState: BoardStateLike = {
-    getValue: () => tx.getValue(),
-    key: (node) => {
-      const raw = tx.key(node);
-
-      return raw !== null && raw !== undefined && raw !== ''
-        ? String(raw)
-        : null;
-    },
-    nodes: {
-      get: (target) => nodesGet(tx, target),
-    },
-    root: (name) => readTxRootChildren(tx, name),
-    get schema() {
-      return tx.schema;
-    },
-  };
-  const members = boardMembersOf(txState, resolvedTypes);
+  const members = boardMembersOf(tx, resolvedTypes);
   const keepsRatio = keepsBoardRatio(editor);
   const entriesOf = (ids: readonly string[]) =>
     ids.flatMap((id) => members.member(id) ?? []);
@@ -654,7 +624,7 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
         place,
       }: Readonly<{ board: NodeKey | string; place?: BoardPlace }>
     ): string[] | undefined => {
-      const root = boardShapesRootOf(txState, board);
+      const root = boardShapesRootOf(tx, board);
       const normalized = contentSliceFromJSON(slice);
       const shapes = shapesOf(normalized);
 
@@ -669,7 +639,7 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
         members.arrowEnds,
         resolvedTypes
       );
-      const count = readTxRootChildren(tx, root).length;
+      const count = (rootGet(tx, root) ?? []).length;
 
       const copies = landed.map((shape) => {
         const lists = new Map<string, string>();
@@ -702,7 +672,7 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
       ) {
         return undefined;
       }
-      const inserted = readTxRootChildren(tx, root)
+      const inserted = (rootGet(tx, root) ?? [])
         .slice(count)
         .filter(isElementNode);
       const paths = inserted.map((_, offset) => [count + offset] as Path);
@@ -926,7 +896,7 @@ const makeBoardTxOps = (editor: Editor, tx: Transaction, type = 'board') => {
     },
     shape: (id: string): BoardMemberEntry | null => members.member(id),
     shapes: (board: NodeKey | string): BoardMemberEntry[] =>
-      boardShapesOf(txState, members, board),
+      boardShapesOf(tx, members, board),
     upsertCard: (boardId: string, card: BoardCard) => {
       tx.setRecord(`board:${boardId}`, card.id, card);
     },
@@ -1153,16 +1123,7 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
           const isShape = (node: Descendant | undefined): node is ElementNode =>
             !!node && isElementNode(node) && memberTypeSet.has(node.type);
 
-          const state: BoardStateLike = {
-            key: (node) => editor.key(node),
-            nodes: {
-              get: (target) => nodesGet(editor, target),
-            },
-            root: (name) => rootGet(editor, name) ?? [],
-            schema: editor.state.schema,
-            value: () => valueGet(editor),
-          };
-          const members = boardMembersOf(state, resolvedTypes);
+          const members = boardMembersOf(editor, resolvedTypes);
           const sel = selectionGet(editor);
           let exported = contentSliceFromJSON(base);
 

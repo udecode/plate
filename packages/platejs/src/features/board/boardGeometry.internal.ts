@@ -8,18 +8,27 @@ import {
   type CompiledSchema,
   type Descendant,
   type DocumentValue,
+  type Editor,
   type ElementNode,
+  hasPlugin,
   isElementNode,
+  nodeKey,
   type NodeKey,
-  type Transaction,
-  nodesInsert,
   nodesGet,
+  nodesInsert,
+  pluginElementType,
+  pluginOptions,
+  type Reader,
+  readStateOf,
+  rootGet,
+  type Transaction,
 } from '../../core';
+import { getTxScope } from '../../core/scope-coords';
 import {
-  isBoardSchemaObject,
-  isBoardSchemaVoid,
-  readTxRootChildren,
-} from './vnextBoardCore.internal';
+  getTxDraft,
+  TX_DRAFT,
+  TX_SURFACE_EDITOR,
+} from '../../core/tx-internal';
 
 /** A point on a board, in board coordinates. */
 export type BoardPlace = Readonly<{ x: number; y: number }>;
@@ -69,12 +78,17 @@ export const boardLayerOf = (
 export const shapeSelectionMode = (
   rules: CompiledSchema,
   nodes: readonly Descendant[]
-) =>
-  nodes.length === 1 &&
-  isBoardSchemaObject(rules, nodes[0]) &&
-  !isBoardSchemaVoid(rules, nodes[0])
+) => {
+  const first = nodes[0];
+
+  return nodes.length === 1 &&
+    isElementNode(first) &&
+    (rules.element(first.type) as { readonly object?: boolean } | undefined)
+      ?.object === true &&
+    !rules.isVoid(first.type)
     ? ('object' as const)
     : ('block' as const);
+};
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
@@ -156,75 +170,42 @@ const scanDocShapesRoot = (
   return undefined;
 };
 
-export type BoardShapesRootReader = Readonly<{
-  getValue?: () => DocumentValue;
-  key?: (node: Descendant) => NodeKey | string | null | undefined;
-  nodes?: {
-    readonly get: (at: any) => readonly [Descendant, any] | undefined;
-  };
-  schema: CompiledSchema;
-  value?: () => DocumentValue;
-}>;
-
 /** The content root that holds the members of the board block `board`. */
 export const boardShapesRootOf = (
-  reader: BoardShapesRootReader,
+  reader: Reader,
   board: NodeKey | string
 ): string | undefined => {
   const target = String(board);
-  const owner = (
-    '~state' in reader
-      ? nodesGet(reader as unknown as import('../../core').Reader, board as any)
-      : reader.nodes?.get(board)
-  )?.[0];
-  const ownerSlot = owner ? shapesSlotOf(owner, reader.schema) : undefined;
+  const { doc, schema } = readStateOf(reader);
+  const owner = nodesGet(reader, board as NodeKey)?.[0];
+  const ownerSlot = owner ? shapesSlotOf(owner, schema) : undefined;
 
   if (owner && ownerSlot) {
-    if (typeof reader.key !== 'function') return ownerSlot;
+    const ownerKey = nodeKey(reader, owner);
 
-    const ownerKey = reader.key(owner);
-
-    if (
-      ownerKey !== null &&
-      ownerKey !== undefined &&
-      String(ownerKey) === target
-    ) {
+    if (ownerKey && String(ownerKey) === target) {
       return ownerSlot;
     }
   }
 
-  const doc =
-    typeof reader.getValue === 'function'
-      ? reader.getValue()
-      : typeof reader.value === 'function'
-        ? reader.value()
-        : undefined;
-
-  if (doc?.roots && Object.hasOwn(doc.roots, target)) {
+  if (doc.roots && Object.hasOwn(doc.roots, target)) {
     return target;
   }
 
-  if (doc && typeof reader.key === 'function') {
-    const byKey = scanDocShapesRoot(doc, reader.schema, (node) => {
-      const key = reader.key?.(node);
+  const byKey = scanDocShapesRoot(doc, schema, (node) => {
+    const key = nodeKey(reader, node);
 
-      return key !== null && key !== undefined && String(key) === target;
-    });
+    return Boolean(key && String(key) === target);
+  });
 
-    if (byKey) return byKey;
-  }
-
+  if (byKey) return byKey;
   if (ownerSlot) return ownerSlot;
 
-  if (doc) {
-    return scanDocShapesRoot(
-      doc,
-      reader.schema,
-      (node, slot) => node.id === target || slot === target
-    );
-  }
-
-  return undefined;
+  return scanDocShapesRoot(
+    doc,
+    schema,
+    (node, slot) => node.id === target || slot === target
+  );
 };
 
 /** Add `node` after the last member of the board root `root`. */
@@ -233,9 +214,106 @@ export const appendBoardMember = (
   root: string,
   node: ElementNode
 ) => {
-  const index = readTxRootChildren(tx, root).length;
+  const index = (rootGet(tx, root) ?? []).length;
 
   nodesInsert(tx, [node], { at: [index], root });
+};
+
+export const createBoardNode = (
+  schema: CompiledSchema,
+  type: string,
+  props: Readonly<Record<string, unknown>>,
+  children?: readonly Descendant[]
+): ElementNode => {
+  const elDef = schema.element(type) as
+    | {
+        readonly properties?: Readonly<Record<string, unknown>>;
+        readonly void?: boolean;
+      }
+    | undefined;
+  const defaults: Record<string, unknown> = {};
+
+  for (const [key, spec] of Object.entries(elDef?.properties ?? {})) {
+    if (props[key] !== undefined || !spec || typeof spec !== 'object') continue;
+    const rec = spec as Record<string, unknown>;
+    const def =
+      'default' in rec
+        ? rec.default
+        : rec.value && typeof rec.value === 'object'
+          ? (rec.value as Record<string, unknown>).default
+          : undefined;
+    if (def !== undefined) defaults[key] = def;
+  }
+
+  return {
+    ...defaults,
+    ...props,
+    children:
+      children && children.length > 0
+        ? [...children]
+        : schema.isVoid(type) || elDef?.void === true
+          ? [{ text: '' }]
+          : [{ children: [{ text: '' }], type: 'paragraph' }],
+    type,
+  };
+};
+
+export const resolveBoardTarget = (
+  target: Editor | Transaction
+): { readonly editor: Editor; readonly tx?: Transaction } => {
+  if (!(TX_DRAFT in target)) {
+    return { editor: target as Editor };
+  }
+  const tx = target as Transaction;
+  const editor =
+    getTxScope(tx)?.txEditor ??
+    (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
+    (getTxDraft(tx)?.params.editor as Editor | undefined);
+  if (!editor) {
+    throw new Error('Transaction is not bound to an editor.');
+  }
+  return { editor, tx };
+};
+
+const DEFAULT_BOARD_MEMBER_KEYS = [
+  'boardNote',
+  'boardText',
+  'boardGeo',
+  'boardImage',
+  'boardArrow',
+  'boardFrame',
+  'boardStroke',
+] as const;
+
+export const readInstalledBoardNodeType = (
+  editor: Editor,
+  key: string
+): string | undefined => {
+  if (!hasPlugin(editor, key)) return undefined;
+  const schemaType = editor.state.schema.element({ key } as any)?.type;
+  if (typeof schemaType === 'string' && schemaType.length > 0) {
+    return schemaType;
+  }
+  return pluginElementType(editor, key) ?? key;
+};
+
+export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
+  if (!hasPlugin(editor, 'board')) return [];
+  const opts = pluginOptions<{ readonly targetPlugins?: readonly unknown[] }>(
+    editor,
+    'board'
+  );
+  const rawTargets = opts?.targetPlugins ?? DEFAULT_BOARD_MEMBER_KEYS;
+  return rawTargets.flatMap((target) => {
+    const name =
+      typeof target === 'string'
+        ? target
+        : ((target as { readonly key?: string; readonly name?: string })?.key ??
+          (target as { readonly name?: string })?.name);
+    if (!name) return [];
+    const type = readInstalledBoardNodeType(editor, name);
+    return type ? [type] : [];
+  });
 };
 
 const BASE_62 = /^[\dA-Za-z]+$/;

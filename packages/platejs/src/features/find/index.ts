@@ -49,6 +49,7 @@ import {
   visibleRect,
   schemaGet,
 } from '../../core';
+import { comparePoints, pathCompare as comparePaths } from '../../core/clone';
 import { getTxScope } from '../../core/scope-coords';
 import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 import {
@@ -126,22 +127,6 @@ const DEFAULT_FIND_OPTIONS: FindPluginOptions = {
   regexp: false,
   wholeWord: false,
 };
-
-function comparePaths(a: Path, b: Path): number {
-  const len = Math.min(a.length, b.length);
-  for (let i = 0; i < len; i += 1) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return a.length - b.length;
-}
-
-function comparePoints(
-  a: Pick<Point, 'offset' | 'path'>,
-  b: Pick<Point, 'offset' | 'path'>
-): number {
-  const p = comparePaths(a.path, b.path);
-  return p !== 0 ? p : a.offset - b.offset;
-}
 
 function normalizeRootKey(root?: RootKey | null): string | undefined {
   return typeof root === 'string' && root.length > 0 && root !== 'main'

@@ -1,4 +1,5 @@
 import {
+  type Commit,
   type Descendant,
   type Editor as CoreEditor,
   isElementNode,
@@ -29,10 +30,11 @@ type TrackedEntry = {
   lastKey: string;
 };
 type Tracker = {
+  readonly appliedSteps: WeakSet<readonly Step[]>;
   readonly commitMovedCache: WeakMap<object, readonly unknown[]>;
   readonly customRanges: Set<CustomRange>;
   readonly entries: Set<TrackedEntry>;
-  stepSubInstalled: boolean;
+  stepUnsub: (() => void) | null;
 };
 
 const TRACKERS = new WeakMap<object, Tracker>();
@@ -137,6 +139,25 @@ const defineSafe = (obj: object, prop: string, value: unknown) => {
   }
 };
 
+const applyCustomRangesForCommit = (
+  tracker: Tracker,
+  root: CoreEditor,
+  commit: Commit
+) => {
+  if (
+    !commit.docChanged ||
+    !tracker.customRanges.size ||
+    !commit.steps.length ||
+    tracker.appliedSteps.has(commit.steps)
+  ) {
+    return;
+  }
+  tracker.appliedSteps.add(commit.steps);
+  for (const st of tracker.customRanges) {
+    applySteps(st, commit.steps, root);
+  }
+};
+
 export function installAnchorCommitTracking<T extends CoreEditor>(
   target: T,
   rootEditor: CoreEditor
@@ -155,26 +176,30 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
   let tracker = TRACKERS.get(root);
   if (!tracker) {
     tracker = {
+      appliedSteps: new WeakSet(),
       commitMovedCache: new WeakMap(),
       customRanges: new Set(),
       entries: new Set(),
-      stepSubInstalled: false,
+      stepUnsub: null,
     };
     TRACKERS.set(root, tracker);
   }
-  if (!tracker.stepSubInstalled && typeof root.subscribeCommit === 'function') {
-    tracker.stepSubInstalled = true;
-    root.subscribeCommit((commit) => {
-      if (
-        commit.docChanged &&
-        tracker.customRanges.size &&
-        commit.steps.length
-      ) {
-        for (const st of tracker.customRanges) {
-          applySteps(st, commit.steps, root);
-        }
-      }
+  const rawSub = target.subscribeCommit;
+  if (target === root && !tracker.stepUnsub && typeof rawSub === 'function') {
+    tracker.stepUnsub = rawSub.call(root, (commit) => {
+      applyCustomRangesForCommit(tracker, root, commit);
     });
+    const rawDestroy = root.destroy;
+    if (typeof rawDestroy === 'function') {
+      defineSafe(root, 'destroy', () => {
+        const unsub = tracker.stepUnsub;
+        tracker.stepUnsub = null;
+        unsub?.();
+        tracker.customRanges.clear();
+        tracker.entries.clear();
+        rawDestroy.call(root);
+      });
+    }
   }
 
   const rawAnchor = (target as { readonly anchor?: (...a: any[]) => any })
@@ -240,7 +265,6 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
     });
   }
 
-  const rawSub = target.subscribeCommit;
   if (typeof rawSub === 'function') {
     const wrappedSub: CoreEditor['subscribeCommit'] = (listener, options) =>
       rawSub.call(
@@ -250,6 +274,7 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
             listener(commit);
             return;
           }
+          applyCustomRangesForCommit(tracker, root, commit);
           let moved = tracker.commitMovedCache.get(commit);
           if (!moved) {
             const next: unknown[] = [];

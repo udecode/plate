@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import type { Editor } from '../../../core';
 import {
   inkCanRemoveMark,
   inkCopy,
@@ -10,7 +11,6 @@ import { afterDelay, hitTestPlacedMark, listen } from './inkInput.internal';
 import { inkLayerOriginOf, inkPointIn } from './inkMeasure.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { inkSetPicked, inkSetTool } from './inkPlugin.internal';
-import type { Editor } from './vnextCompat.internal';
 
 type HoveredMark = Readonly<{
   author: string;

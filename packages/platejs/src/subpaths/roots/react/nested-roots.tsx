@@ -6,6 +6,7 @@ import { createView, reviveEditorView } from '../../../core/scope';
 import { peerViews } from '../../../dom/options';
 import { registerMountedRootEditable } from '../../../dom/roots/state';
 import {
+  bindEditorPresentation,
   EditorContext,
   getEditorPresentation,
   useEditorPresentation,
@@ -57,7 +58,18 @@ export function NestedContentRootSlot({
     return () => rootView.destroy();
   }, [rootView]);
   const presentationStore = useEditorPresentation();
-  if (presentationStore) EDITOR_PRESENTATIONS.set(rootView, presentationStore);
+  bindEditorPresentation(rootView, presentationStore, true);
+  useLayoutEffect(() => {
+    bindEditorPresentation(rootView, presentationStore, true);
+    return () => {
+      if (
+        presentationStore &&
+        EDITOR_PRESENTATIONS.get(rootView) === presentationStore
+      ) {
+        EDITOR_PRESENTATIONS.delete(rootView);
+      }
+    };
+  }, [presentationStore, rootView]);
   const editableRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!presentationStore || !rootKey) return undefined;

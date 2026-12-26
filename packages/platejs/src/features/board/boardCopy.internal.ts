@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   type ContentSlice,
   contentSliceFromJSON,
@@ -32,10 +34,18 @@ import type {
   BoardMemberEntry,
   BoardMemberTypes,
 } from './boardMember.internal';
-import {
-  boardNanoid as nanoid,
-  withSliceContent,
-} from './vnextBoardCore.internal';
+
+export const withSliceContent = (
+  slice: ContentSlice,
+  content: readonly Descendant[]
+): ContentSlice =>
+  contentSliceFromJSON({
+    content,
+    openEnd: 0,
+    openStart: 0,
+    ...(slice.records ? { records: slice.records } : {}),
+    ...(slice.roots ? { roots: slice.roots } : {}),
+  });
 
 const BOARD_COPY_OFFSET = 24;
 

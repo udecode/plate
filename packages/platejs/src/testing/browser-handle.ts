@@ -39,6 +39,7 @@ import {
   valueGet,
   valueReplace,
 } from '../core';
+import { comparePoints } from '../core/clone';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { resolveSelectionRoot } from '../core/selection-root';
 import { fromDOMPoint } from '../dom/input/controller';
@@ -349,14 +350,6 @@ function isRangeSelection(
     'anchor' in (selection as object) &&
     'focus' in (selection as object)
   );
-}
-
-function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
-  const cmp = pathCompare(a.path, b.path);
-  if (cmp !== 0) return cmp;
-  if (a.offset < b.offset) return -1;
-  if (a.offset > b.offset) return 1;
-  return 0;
 }
 
 function collectNodeText(node: Descendant, schema?: CompiledSchema): string {
@@ -1605,7 +1598,7 @@ export function browserHandle(options: MountInspection): () => void {
 
   let isComposing = false;
   const syncTextHostsAndRepair = (restoreSelection: boolean): void => {
-    if (repairing || isComposing || !editable.isConnected) return;
+    if (destroyed || repairing || isComposing || !editable.isConnected) return;
     repairing = true;
     try {
       let repaired = false;
@@ -2471,6 +2464,7 @@ export function browserHandle(options: MountInspection): () => void {
     typeof MutationObserverCtor === 'function'
       ? new MutationObserverCtor(() => {
           if (
+            destroyed ||
             repairing ||
             isComposing ||
             nativeInputActive ||
@@ -2482,7 +2476,12 @@ export function browserHandle(options: MountInspection): () => void {
           repairScheduled = true;
           scheduleMicrotask(() => {
             repairScheduled = false;
-            if (!isComposing && !nativeInputActive && !skipSelectionSync) {
+            if (
+              !destroyed &&
+              !isComposing &&
+              !nativeInputActive &&
+              !skipSelectionSync
+            ) {
               syncTextHostsAndRepair(true);
             }
           });
@@ -2536,6 +2535,7 @@ export function browserHandle(options: MountInspection): () => void {
   );
 
   const unsub = editor.subscribe((commit) => {
+    if (destroyed) return;
     const tags = commit.meta?.tags;
     const isPaste =
       commit.meta?.origin === 'paste' ||

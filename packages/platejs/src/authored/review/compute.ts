@@ -7,8 +7,8 @@ import {
   type Path,
   pathEquals,
 } from '../../core';
+import { walkProjectedOriginChain as walkOriginChain } from '../../core/clone';
 import { normalizeRoot } from '../../core/step-validate';
-import { walkOriginChain } from '../pre-view';
 import type { SuggestionRecord } from '../projection';
 import type { AuthoredMark, AuthoredReview } from '../types';
 import {

@@ -22,12 +22,12 @@ import {
   resolveTextParseLimits,
   type TextParseLimits,
 } from '../interchange/conversion-laws';
-import type {
-  BaseHtmlCodecDescriptor,
-  BaseHtmlRuntimeApi,
-  ListHtmlDiagnostic,
-} from './list-html-ast';
-import { decodeListAwareHtml } from './list-html-decode';
+import {
+  type BaseHtmlCodecDescriptor,
+  type BaseHtmlRuntimeApi,
+  decodeListAwareHtml,
+  type ListHtmlDiagnostic,
+} from './list-html-decode';
 import {
   getBaseEditorHtmlApi,
   type ListMarkerReader,
@@ -35,23 +35,43 @@ import {
   resolveIndentOptions,
 } from './list-shared';
 
+type SessionPortHost = {
+  readonly replacePort?: <T>(token: any, impl: T) => void;
+  readonly unregisterPort?: <T>(token: any, expectedImpl?: T) => void;
+};
+
+const swapPort = <T>(
+  ed: Editor,
+  host: SessionPortHost,
+  token: any,
+  impl: T,
+  prior: T | undefined
+): (() => void) | undefined => {
+  if (
+    typeof host?.replacePort !== 'function' ||
+    typeof host?.unregisterPort !== 'function'
+  ) {
+    return undefined;
+  }
+  host.replacePort(token, impl);
+  return () => {
+    if (ed.getPort(token) !== impl) return;
+    if (prior) host.replacePort?.(token, prior);
+    else host.unregisterPort?.(token, impl);
+  };
+};
+
 export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
   if (!hasPlugin(ed, 'html')) return undefined;
-  type SessionPortHost = {
-    readonly getPort?: <T>(token: any) => T | undefined;
-    readonly replacePort?: <T>(token: any, impl: T) => void;
-    readonly unregisterPort?: <T>(token: any, expectedImpl?: T) => void;
-  };
   const priorHtmlPort = ed.getPort(EditorHtmlApiPort);
-  const htmlApi = {
-    ...priorHtmlPort,
-  } as Record<string | symbol, unknown>;
+  const htmlApi = { ...priorHtmlPort } as Record<string | symbol, unknown>;
   const getBaseHtmlApi = (): BaseHtmlRuntimeApi | undefined =>
     (getBaseEditorHtmlApi(ed) ?? priorHtmlPort) as unknown as
       | BaseHtmlRuntimeApi
       | undefined;
   const portHost = (getRawSession(ed) ??
     ed.getSession()) as unknown as SessionPortHost;
+
   const preparedTypes = new Set<string>();
   for (const [key, codec] of facet(ed, formatFacet).get('html') ?? []) {
     if ((codec as BaseHtmlCodecDescriptor)?.prepareDocument) {
@@ -59,26 +79,25 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
     }
   }
   const usesRoots = [...ed.state.schema.nodes.values()].some(
-    (nodeSchema) =>
-      nodeSchema.contentRoots && Object.keys(nodeSchema.contentRoots).length > 0
+    (s) => s.contentRoots && Object.keys(s.contentRoots).length > 0
   );
-  const hasPreparedElement = (items: readonly Descendant[]): boolean =>
+  const hasPrepared = (items: readonly Descendant[]): boolean =>
     items.some(
       (item) =>
         isElementNode(item) &&
-        (preparedTypes.has(item.type) || hasPreparedElement(item.children))
+        (preparedTypes.has(item.type) || hasPrepared(item.children))
     );
   const parsePrepared = (html: string, options?: Record<string, unknown>) => {
     if (!preparedTypes.size && !usesRoots) return undefined;
-    const baseHtmlParse = getBaseHtmlApi()?.parseDocument;
-    if (!baseHtmlParse) return undefined;
-    const result = baseHtmlParse(html, options);
-    return !result.ok ||
-      result.document?.roots ||
-      hasPreparedElement(result.document?.children ?? [])
+    const result = getBaseHtmlApi()?.parseDocument?.(html, options);
+    return result &&
+      (!result.ok ||
+        result.document?.roots ||
+        hasPrepared(result.document?.children ?? []))
       ? result
       : undefined;
   };
+
   const deserialize = (html = '') => {
     const source = typeof html === 'string' ? html : '';
     const result = parsePrepared(source);
@@ -95,112 +114,106 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
           ),
         ];
   };
+
   const priorCodec = ed.getPort(HtmlCodecPort);
-  let unregisterCodec: (() => void) | undefined;
-  if (
-    typeof portHost?.replacePort === 'function' &&
-    typeof portHost?.unregisterPort === 'function'
-  ) {
-    const listHtmlCodec: HtmlCodecPortApi = {
-      parse: deserialize,
-      serialize: (nodes) => {
-        const serialize = (items: readonly Descendant[]): string => {
-          if (priorCodec) return priorCodec.serialize(items);
-          const res = htmlSerialize(ed, { children: items });
-          return res.ok ? res.data : '';
-        };
-        portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
-        try {
-          const { offset, unit } = resolveIndentOptions(
-            pluginOptions(ed, 'indent')
-          );
-          return nodes
-            .map((node) => {
-              const body = serialize([node]);
-              if (!isElementNode(node)) return body;
-              const attrs: string[] = [];
-              const css: string[] = [];
-              const attr = (name: string, value: unknown) => {
-                if (
-                  typeof value === 'number' ||
-                  typeof value === 'boolean' ||
-                  typeof value === 'string'
-                ) {
-                  attrs.push(
-                    `data-editor-html-${name}="${escapeHtmlAttr(String(value))}"`
-                  );
-                }
-              };
-              const length = (key: string, value: unknown) => {
-                if (
-                  typeof value === 'number' &&
-                  Number.isFinite(value) &&
-                  /^[a-z%]+$/i.test(unit)
-                ) {
-                  css.push(`${key}: ${value}${unit}`);
-                }
-              };
-              attr('indent', node.indent);
-              attr('indent-start', node.indentStart);
-              length(
-                'margin-left',
-                node.indentStart ??
-                  (node.indent ? num(node.indent) * offset : undefined)
-              );
-              length('margin-right', node.indentEnd);
-              length('text-indent', node.firstLineIndent);
-              const marker = resolveMarker?.(nodes, node);
-              if (marker) {
-                const tag = marker.type === 'numbered' ? 'ol' : 'ul';
-                attr('list-type', marker.type);
-                attr('list-id', node.listId ?? 'default');
-                attr('list-start', node.listStart);
-                attr('list-restart', node.listRestart);
-                attr('checked', node.checked);
-                attr('list-style', node.listStyle);
-                if (node.listLevels) {
-                  attr('list-levels', JSON.stringify(node.listLevels));
-                }
-                const start =
-                  marker.ordinal === undefined
-                    ? ''
-                    : ` start="${marker.ordinal}"`;
-                if (/^[a-z0-9-]+$/i.test(marker.cssStyle)) {
-                  css.push(`list-style-type: ${marker.cssStyle}`);
-                }
-                return `<${tag}${start}><li ${attrs.join(
-                  ' '
-                )} style="${escapeHtmlAttr(css.join('; '))}">${body}</li></${
-                  tag
-                }>`;
+  let disposed = false;
+  const listHtmlCodec: HtmlCodecPortApi = {
+    parse: deserialize,
+    serialize: (nodes) => {
+      const serialize = (items: readonly Descendant[]): string => {
+        if (priorCodec) return priorCodec.serialize(items);
+        const res = htmlSerialize(ed, { children: items });
+        return res.ok ? res.data : '';
+      };
+      portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
+      try {
+        const { offset, unit } = resolveIndentOptions(
+          pluginOptions(ed, 'indent')
+        );
+        const validUnit = /^[a-z%]+$/i.test(unit);
+        return nodes
+          .map((node) => {
+            const body = serialize([node]);
+            if (!isElementNode(node)) return body;
+            const attrs: string[] = [];
+            const css: string[] = [];
+            const attr = (name: string, value: unknown) => {
+              if (
+                typeof value === 'number' ||
+                typeof value === 'boolean' ||
+                typeof value === 'string'
+              ) {
+                attrs.push(
+                  `data-editor-html-${name}="${escapeHtmlAttr(String(value))}"`
+                );
               }
-              if (css.length) {
-                attrs.push(`style="${escapeHtmlAttr(css.join('; '))}"`);
+            };
+            const length = (key: string, value: unknown) => {
+              if (
+                validUnit &&
+                typeof value === 'number' &&
+                Number.isFinite(value)
+              ) {
+                css.push(`${key}: ${value}${unit}`);
               }
-              return attrs.length
-                ? body.replace(
-                    /^<([a-z0-9]+)/i,
-                    (_: string, tag: string) => `<${tag} ${attrs.join(' ')}`
-                  )
-                : body;
-            })
-            .join('');
-        } finally {
-          portHost.replacePort?.(HtmlCodecPort, listHtmlCodec);
-        }
-      },
-    };
-    portHost.replacePort(HtmlCodecPort, listHtmlCodec);
-    unregisterCodec = () => {
-      if (ed.getPort(HtmlCodecPort) === listHtmlCodec) {
-        if (priorCodec) {
+            };
+            attr('indent', node.indent);
+            attr('indent-start', node.indentStart);
+            length(
+              'margin-left',
+              node.indentStart ??
+                (node.indent ? num(node.indent) * offset : undefined)
+            );
+            length('margin-right', node.indentEnd);
+            length('text-indent', node.firstLineIndent);
+            const marker = resolveMarker?.(nodes, node);
+            if (marker) {
+              const tag = marker.type === 'numbered' ? 'ol' : 'ul';
+              attr('list-type', marker.type);
+              attr('list-id', node.listId ?? 'default');
+              attr('list-start', node.listStart);
+              attr('list-restart', node.listRestart);
+              attr('checked', node.checked);
+              attr('list-style', node.listStyle);
+              if (node.listLevels) {
+                attr('list-levels', JSON.stringify(node.listLevels));
+              }
+              const start =
+                marker.ordinal === undefined
+                  ? ''
+                  : ` start="${marker.ordinal}"`;
+              if (/^[a-z0-9-]+$/i.test(marker.cssStyle)) {
+                css.push(`list-style-type: ${marker.cssStyle}`);
+              }
+              return `<${tag}${start}><li ${attrs.join(' ')} style="${escapeHtmlAttr(css.join('; '))}">${body}</li></${tag}>`;
+            }
+            if (css.length) {
+              attrs.push(`style="${escapeHtmlAttr(css.join('; '))}"`);
+            }
+            return attrs.length
+              ? body.replace(
+                  /^<([a-z0-9]+)/i,
+                  (_: string, tag: string) => `<${tag} ${attrs.join(' ')}`
+                )
+              : body;
+          })
+          .join('');
+      } finally {
+        if (!disposed) portHost.replacePort?.(HtmlCodecPort, listHtmlCodec);
+        else if (priorCodec && ed.getPort(HtmlCodecPort) === undefined) {
           portHost.replacePort?.(HtmlCodecPort, priorCodec);
-        } else {
-          portHost.unregisterPort?.(HtmlCodecPort, listHtmlCodec);
         }
       }
-    };
-  }
+    },
+  };
+  const unregisterCodec = swapPort(
+    ed,
+    portHost,
+    HtmlCodecPort,
+    listHtmlCodec,
+    priorCodec
+  );
+
   htmlApi[Symbol.for('platejs.vnext.listAwareHtml')] = true;
   const parse = (html = '', parseOptions?: Record<string, unknown>) => {
     assertOptionsObject('HTML parse', parseOptions, true);
@@ -243,24 +256,15 @@ export function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
     };
     return { data: slice, diagnostics: parsed.diagnostics, ok: true, slice };
   };
-  const typedHtmlApi = htmlApi as unknown as EditorHtmlPortApi;
-  let unregisterHtmlPort: (() => void) | undefined;
-  if (
-    typeof portHost?.replacePort === 'function' &&
-    typeof portHost?.unregisterPort === 'function'
-  ) {
-    portHost.replacePort(EditorHtmlApiPort, typedHtmlApi);
-    unregisterHtmlPort = () => {
-      if (ed.getPort(EditorHtmlApiPort) === typedHtmlApi) {
-        if (priorHtmlPort) {
-          portHost.replacePort?.(EditorHtmlApiPort, priorHtmlPort);
-        } else {
-          portHost.unregisterPort?.(EditorHtmlApiPort, typedHtmlApi);
-        }
-      }
-    };
-  }
+  const unregisterHtmlPort = swapPort(
+    ed,
+    portHost,
+    EditorHtmlApiPort,
+    htmlApi as unknown as EditorHtmlPortApi,
+    priorHtmlPort
+  );
   return () => {
+    disposed = true;
     unregisterHtmlPort?.();
     unregisterCodec?.();
   };

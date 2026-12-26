@@ -1,14 +1,23 @@
 import {
+  type ContentSlice,
   type Descendant,
+  type Editor,
+  type ElementNode,
   facet,
+  hasPlugin,
   indicateEditorDrag,
   inputRuleFacet,
+  insertClipboardData,
   isElementNode,
-  selectionSet,
+  type NodeKey,
   nodesInsert,
   nodesReplaceChildren,
+  readClipboardSlice,
+  selectionSet,
+  type Transaction,
 } from '../../../core';
 import { htmlParseSlice } from '../../../core/api-html';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import {
   boardImageInsert,
   boardInsertCopy,
@@ -16,21 +25,28 @@ import {
   type BoardPlace,
   type BoardSize,
 } from '../../../features/board';
-import {
-  type ContentSlice,
-  type Editor,
-  type ElementNode,
-  findUniqueShapeHolder,
-  insertClipboardData,
-  type NodeKey,
-  readSliceFromClipboard,
-  runWithHistoryMerge,
-  type Transaction,
-  uploadDraftsOf,
-} from './boardCompat.internal';
+import { findUniqueShapeHolder } from '../../../features/board/boardMember.internal';
+import { UploadPlugin, uploadAdmit } from '../../../features/upload';
 import { BOARD_PLACE_SIZE } from './boardPick.internal';
 import { createPendingPictures } from './boardPictures.internal';
 import type { BoardStyle } from './boardStyleView.internal';
+
+const runWithHistoryMerge = <T>(editor: Editor, fn: () => T): T => {
+  const controls = EDITOR_INTERNALS.get(editor);
+  const stack =
+    controls?.historyMetaStack ??
+    (controls?.parentEditor
+      ? EDITOR_INTERNALS.get(controls.parentEditor)?.historyMetaStack
+      : undefined);
+
+  if (!stack) return fn();
+  stack.push({ merge: true });
+  try {
+    return fn();
+  } finally {
+    stack.pop();
+  }
+};
 
 const PICTURE_GAP = 16;
 
@@ -136,9 +152,11 @@ export const createBoardLanding = ({
     if (!host || files.length === 0) return;
     pendingPictures.load(host, files, (sizes) => {
       const ids = write((tx) => {
-        const upload = uploadDraftsOf(editor, tx);
+        const hasUpload = hasPlugin(editor, UploadPlugin);
         let taken = files;
-        let batch = upload?.admit(taken, { kind: 'image' });
+        let batch = hasUpload
+          ? uploadAdmit(tx, taken, { kind: 'image' })
+          : undefined;
 
         if (
           batch &&
@@ -148,7 +166,9 @@ export const createBoardLanding = ({
           const others = new Set(batch.failure.files);
 
           taken = files.filter((file) => !others.has(file));
-          batch = upload?.admit(taken, { kind: 'image' });
+          batch = hasUpload
+            ? uploadAdmit(tx, taken, { kind: 'image' })
+            : undefined;
         }
         if (!batch || 'failure' in batch) return [];
 
@@ -369,7 +389,7 @@ export const createBoardLanding = ({
     }
     if (hasHtmlSlice) {
       if (event.type === 'drop') {
-        const read = readSliceFromClipboard(editor, data);
+        const read = readClipboardSlice(editor, data);
 
         if (read.kind !== 'slice' || !('slice' in read)) return;
         measure();

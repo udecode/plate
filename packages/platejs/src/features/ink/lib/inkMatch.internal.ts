@@ -1,10 +1,12 @@
-import { isElementNode, isTextNode, pathIsDescendant } from '../../../core';
-import type {
-  Descendant,
-  ElementNode,
-  Path,
-  Point as DocPoint,
-} from '../headlessCompat.internal';
+import {
+  type Descendant,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+  type Path,
+  pathIsDescendant,
+  type Point as DocPoint,
+} from '../../../core';
 import type {
   InkBox,
   InkCopy,

@@ -39,7 +39,6 @@ import {
 import type {
   InputHandlers,
   PendingBottomPaddingClick,
-  RichAutoScrollState,
 } from '../../dom/input/handler-types';
 import { isObjectBlock } from '../../dom/input/object-selection';
 import type { InputPointerDragContext } from '../../dom/input/pointer-types';
@@ -51,6 +50,10 @@ import {
   getCaretViewportRect,
 } from '../../dom/selection-writes';
 import type { EditorDomElement } from '../../dom/types';
+import {
+  isInPointerEdgeScrollBand,
+  stepPointerEdgeAutoScroll,
+} from './browser/drag-session-runtime';
 
 function isCaptionElementVisible(
   doc: Document,
@@ -272,84 +275,6 @@ export function objectArrow(
   return true;
 }
 
-function findActiveDragScrollContainer(
-  doc: Document,
-  editable: EditorDomElement
-): EditorDomElement | null {
-  const winObj = doc.defaultView;
-  let cur: EditorDomElement | null = editable;
-  while (cur && cur !== doc.body && cur !== doc.documentElement) {
-    const ov = winObj?.getComputedStyle?.(cur)?.overflowY;
-    if (
-      (ov === 'auto' || ov === 'scroll' || ov === 'overlay') &&
-      cur.scrollHeight > cur.clientHeight + 1
-    ) {
-      return cur;
-    }
-    cur = cur.parentElement;
-  }
-  return null;
-}
-
-function getVisibleDragScrollBounds(
-  doc: Document,
-  container: EditorDomElement
-): { readonly bottom: number; readonly top: number } | null {
-  const rect = container.getBoundingClientRect?.();
-  if (!rect || rect.height <= 0) return null;
-  const winObj = doc.defaultView;
-  let top = Math.max(rect.top, 0);
-  let bottom =
-    winObj && winObj.innerHeight > 0
-      ? Math.min(rect.bottom, winObj.innerHeight)
-      : rect.bottom;
-  let ancestor = container.parentElement;
-  while (
-    ancestor &&
-    ancestor !== doc.body &&
-    ancestor !== doc.documentElement
-  ) {
-    const ov = winObj?.getComputedStyle?.(ancestor)?.overflowY;
-    if (
-      ov === 'auto' ||
-      ov === 'clip' ||
-      ov === 'hidden' ||
-      ov === 'overlay' ||
-      ov === 'scroll'
-    ) {
-      const aRect = ancestor.getBoundingClientRect?.();
-      if (aRect) {
-        top = Math.max(top, aRect.top);
-        bottom = Math.min(bottom, aRect.bottom);
-      }
-    }
-    ancestor = ancestor.parentElement;
-  }
-  return bottom > top ? { bottom, top } : null;
-}
-
-function computeDragAutoScrollDelta(
-  state: RichAutoScrollState,
-  direction: -1 | 1,
-  intensity: number,
-  now: number
-): number {
-  const elapsed =
-    state.direction === direction && state.lastTime > 0
-      ? now - state.lastTime
-      : Number.POSITIVE_INFINITY;
-  const isContinuous = elapsed > 0 && elapsed <= 200;
-  const dt = isContinuous ? Math.min(elapsed, 64) : 1000 / 60;
-  const carry = isContinuous ? state.remainder : 0;
-  const exact = direction * intensity * (28 * 60) * (dt / 1000) + carry;
-  const truncated = Math.trunc(exact);
-  const delta = truncated === 0 ? direction : truncated;
-  state.direction = direction;
-  state.lastTime = now;
-  state.remainder = truncated === 0 ? 0 : exact - truncated;
-  return delta;
-}
-
 export const handlePointerMoveEdgeScroll: InputHandlers['handlePointerMoveEdgeScroll'] =
   ({
     applyClampedSelection,
@@ -370,138 +295,30 @@ export const handlePointerMoveEdgeScroll: InputHandlers['handlePointerMoveEdgeSc
       ) {
         return;
       }
-      const now = typeof timestamp === 'number' ? timestamp : performance.now();
-      const container = findActiveDragScrollContainer(doc, editable);
-      const winObj = doc.defaultView;
-      let delta = 0;
-      let clampedY = ps.lastDragClientY;
-      if (container) {
-        const box = getVisibleDragScrollBounds(doc, container);
-        if (!box) return;
-        const edgeSize = Math.min(48, (box.bottom - box.top) / 2);
-        if (edgeSize <= 0) return;
-        const topDist = ps.lastDragClientY - box.top;
-        const bottomDist = box.bottom - ps.lastDragClientY;
-        if (topDist < edgeSize && container.scrollTop > 0) {
-          delta = computeDragAutoScrollDelta(
-            state,
-            -1,
-            1 - Math.max(0, topDist) / edgeSize,
-            now
-          );
-          clampedY = Math.max(box.top + 4, ps.lastDragClientY);
-        } else if (
-          bottomDist < edgeSize &&
-          container.scrollTop + container.clientHeight <
-            container.scrollHeight - 1
-        ) {
-          delta = computeDragAutoScrollDelta(
-            state,
-            1,
-            1 - Math.max(0, bottomDist) / edgeSize,
-            now
-          );
-          clampedY = Math.min(box.bottom - 4, ps.lastDragClientY);
-        }
-        if (delta === 0) {
-          stopDragAutoScroll();
-          return;
-        }
-        const beforeTop = container.scrollTop;
-        container.scrollTop = Math.max(
-          0,
-          Math.min(
-            container.scrollHeight - container.clientHeight,
-            beforeTop + delta
-          )
-        );
-        if (container.scrollTop !== beforeTop) {
-          const nextFocus = resolveCaretPointFromCoords(
-            ps.lastDragClientX,
-            clampedY
-          );
-          if (nextFocus) {
-            applyClampedSelection(ps.pointerDownDragAnchor, nextFocus);
-          }
-          state.rafId = winObj?.requestAnimationFrame?.(step) ?? null;
-        }
+      const res = stepPointerEdgeAutoScroll({
+        clientY: ps.lastDragClientY,
+        doc,
+        editable,
+        now: typeof timestamp === 'number' ? timestamp : performance.now(),
+        state,
+      });
+      if (!res.active) {
+        stopDragAutoScroll();
         return;
       }
-      if (winObj && winObj.innerHeight > 0) {
-        const scrollingEl = doc.scrollingElement;
-        if (
-          !scrollingEl ||
-          scrollingEl.scrollHeight <= winObj.innerHeight + 1
-        ) {
-          return;
+      if (res.moved) {
+        const nextFocus = resolveCaretPointFromCoords(
+          ps.lastDragClientX,
+          res.clampedY
+        );
+        if (nextFocus) {
+          applyClampedSelection(ps.pointerDownDragAnchor, nextFocus);
         }
-        const edgeSize = Math.min(48, winObj.innerHeight / 2);
-        const topDist = ps.lastDragClientY;
-        const bottomDist = winObj.innerHeight - ps.lastDragClientY;
-        if (topDist < edgeSize && winObj.scrollY > 0) {
-          delta = computeDragAutoScrollDelta(
-            state,
-            -1,
-            1 - Math.max(0, topDist) / edgeSize,
-            now
-          );
-          clampedY = Math.max(4, ps.lastDragClientY);
-        } else if (
-          bottomDist < edgeSize &&
-          winObj.scrollY + winObj.innerHeight < scrollingEl.scrollHeight - 1
-        ) {
-          delta = computeDragAutoScrollDelta(
-            state,
-            1,
-            1 - Math.max(0, bottomDist) / edgeSize,
-            now
-          );
-          clampedY = Math.min(winObj.innerHeight - 4, ps.lastDragClientY);
-        }
-        if (delta === 0) {
-          stopDragAutoScroll();
-          return;
-        }
-        const beforeY = winObj.scrollY;
-        winObj.scrollBy(0, delta);
-        if (winObj.scrollY !== beforeY) {
-          const nextFocus = resolveCaretPointFromCoords(
-            ps.lastDragClientX,
-            clampedY
-          );
-          if (nextFocus) {
-            applyClampedSelection(ps.pointerDownDragAnchor, nextFocus);
-          }
-          state.rafId = winObj?.requestAnimationFrame?.(step) ?? null;
-        }
+        state.rafId = doc.defaultView?.requestAnimationFrame?.(step) ?? null;
       }
     };
 
-    const container = findActiveDragScrollContainer(doc, editable);
-    let inEdgeBand = false;
-    if (container) {
-      const box = getVisibleDragScrollBounds(doc, container);
-      if (box) {
-        const edgeSize = Math.min(48, (box.bottom - box.top) / 2);
-        inEdgeBand =
-          (ps.lastDragClientY - box.top < edgeSize &&
-            container.scrollTop > 0) ||
-          (box.bottom - ps.lastDragClientY < edgeSize &&
-            container.scrollTop + container.clientHeight <
-              container.scrollHeight - 1);
-      }
-    } else if (doc.defaultView && doc.defaultView.innerHeight > 0) {
-      const winObj = doc.defaultView;
-      const scrollingEl = doc.scrollingElement;
-      if (scrollingEl && scrollingEl.scrollHeight > winObj.innerHeight + 1) {
-        const edgeSize = Math.min(48, winObj.innerHeight / 2);
-        inEdgeBand =
-          (ps.lastDragClientY < edgeSize && winObj.scrollY > 0) ||
-          (winObj.innerHeight - ps.lastDragClientY < edgeSize &&
-            winObj.scrollY + winObj.innerHeight < scrollingEl.scrollHeight - 1);
-      }
-    }
-    if (inEdgeBand) {
+    if (isInPointerEdgeScrollBand(doc, editable, ps.lastDragClientY)) {
       state.rafId ??= doc.defaultView?.requestAnimationFrame?.(step) ?? null;
     } else {
       stopDragAutoScroll();

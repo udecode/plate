@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   componentFacet,
   type Editor,
@@ -8,6 +10,7 @@ import {
   nodeSchema,
   type Plugin,
   provide,
+  rootGet,
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
@@ -22,7 +25,10 @@ import {
   appendBoardMember,
   boardShapesRootOf,
   type BoardSize,
+  createBoardNode,
   definedProps,
+  readInstalledBoardNodeType,
+  resolveBoardTarget,
   stackingKeyAboveLayer,
 } from './boardGeometry.internal';
 import { createBoardStrokeHtmlCodec } from './boardHtml.internal';
@@ -39,13 +45,6 @@ import {
   type BoardStyleSize,
   boardStyleProperties,
 } from './boardStyle.internal';
-import {
-  boardNanoid as nanoid,
-  createBoardNode,
-  readInstalledBoardNodeType,
-  readTxRootChildren,
-  resolveBoardTarget,
-} from './vnextBoardCore.internal';
 
 const toFraction = (value: number, from: number, length: number) =>
   length > 0 ? Math.round(((value - from) / length) * 10_000) / 10_000 : 0.5;
@@ -109,7 +108,7 @@ const insertStrokeInTx = (
     width: extent.width + 2 * reach,
   };
   const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
-  const shapes = readTxRootChildren(tx, root);
+  const shapes = rootGet(tx, root) ?? [];
   const shapeId = nanoid();
 
   appendBoardMember(

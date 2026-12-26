@@ -30,6 +30,7 @@ import {
   textDeleteAt,
   textInsertAt,
 } from '../../core';
+import { comparePoints } from '../../core/clone';
 import { getRawSession } from '../../core/commit-pipeline';
 import {
   getTxDraft,
@@ -246,11 +247,6 @@ function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
     (typeof value === 'object' || typeof value === 'function') &&
     typeof (value as Partial<PromiseLike<T>>).then === 'function'
   );
-}
-
-function comparePoints(a: Point, b: Point): number {
-  const cmp = pathCompare(a.path, b.path);
-  return cmp !== 0 ? cmp : a.offset - b.offset;
 }
 
 function orderPoints(a: Point, b: Point): readonly [Point, Point] {

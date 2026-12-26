@@ -4,6 +4,9 @@ import {
   childrenGet,
   compilePlugins,
   componentFacet,
+  createView,
+  type Editor,
+  type ElementNode as EditorElement,
   facet,
   isElementNode,
   pluginElementType,
@@ -26,13 +29,7 @@ import {
 } from '../../../features/board/boardShape.internal';
 import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import { EditorStatic } from '../../../static';
-import {
-  type BasePluginInput,
-  createView,
-  type Editor,
-  type ElementNode as EditorElement,
-  getPluginNodeClass,
-} from './boardCompat.internal';
+import type { BasePluginInput } from '../../root';
 import { type BoardBox, spanOf } from './boardIndex.internal';
 import {
   PICTURE_ROOT,
@@ -1101,7 +1098,7 @@ export const drawBoardPicture = async (
 
         if (
           [...missing].some(([name, features]) => {
-            const cls = getPluginNodeClass(name);
+            const cls = name ? `editor-${name}` : undefined;
 
             return drawings.some(
               ({ drawing }) =>

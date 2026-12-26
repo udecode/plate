@@ -1,6 +1,7 @@
 import {
   decorationFacet,
   domEventFacet,
+  type Editor,
   getPluginViewStore,
   type InternalSession,
   lifecycleFacet,
@@ -23,7 +24,10 @@ import {
   type InkViewState,
 } from '../../../features/ink';
 import { INK_IMAGE_RENDERER_PORT } from '../../../features/ink/inkImageRendererPort.internal';
-import { isValidInkBrush } from '../../../features/ink/lib/inkCodec.internal';
+import {
+  isValidInkBrush,
+  readShownPreview,
+} from '../../../features/ink/lib/inkCodec.internal';
 import { withReactExtensions } from '../../../react/react-facets';
 import {
   addAnchoredInkMark,
@@ -35,6 +39,10 @@ import {
 } from './inkAnchor.internal';
 import { renderInkPassageImages } from './inkImages.internal';
 import { handleInkKeyDown } from './inkInput.internal';
+import {
+  setInkDrawOverlayActive,
+  subscribeInkViewState,
+} from './inkLayerHost.internal';
 import { normalizeRulerAngle } from './inkMeasure.internal';
 import {
   type InkReplayOptions,
@@ -54,12 +62,6 @@ import {
   setInkStrokePlaybackTimeline,
   storeInkStrokePayload,
 } from './inkStrokeText.internal';
-import {
-  type Editor,
-  readShownPreview,
-  setInkDrawOverlayActive,
-  subscribeEditorViewState,
-} from './vnextCompat.internal';
 
 /** Options for `InkPlugin`'s `api.images(passages, options)`. */
 export type InkImagesOptions = Readonly<{
@@ -236,7 +238,7 @@ const buildInkReactApi = (
 
     if (tool === null && next.tool !== null) {
       setInkDrawOverlayActive(ed, false);
-      const unsub = subscribeEditorViewState(ed, () => {
+      const unsub = subscribeInkViewState(ed, () => {
         if (ed.state.readOnly || readShownPreview(ed) !== undefined) {
           return;
         }

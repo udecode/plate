@@ -1,8 +1,91 @@
-import {
-  isComposingKeyEvent,
-  isDOMElement,
-  isDOMNode,
-} from './boardCompat.internal';
+import { isComposingKeyEvent } from '../../../dom';
+import { writeDOMSelectionPoints } from '../../../dom/selection-writes';
+
+export const isDOMNode = (value: unknown): value is globalThis.Node =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as { readonly nodeType?: unknown }).nodeType === 'number';
+
+export const isDOMElement = (value: unknown): value is globalThis.Element =>
+  isDOMNode(value) && value.nodeType === 1;
+
+export const isElementFocused = (
+  element: globalThis.Element | null
+): boolean => {
+  if (!element) return false;
+  const root = element.getRootNode();
+  const active =
+    root && 'activeElement' in root
+      ? (root as Document | ShadowRoot).activeElement
+      : element.ownerDocument?.activeElement;
+
+  return active === element;
+};
+
+export type DOMSelectionSnapshot = Readonly<{
+  anchorNode: globalThis.Node;
+  anchorOffset: number;
+  focusNode: globalThis.Node;
+  focusOffset: number;
+}>;
+
+export const selectionOfTree = (
+  tree: Document | ShadowRoot
+): globalThis.Selection | null => {
+  if ('getSelection' in tree && typeof tree.getSelection === 'function') {
+    return tree.getSelection();
+  }
+  const doc = 'ownerDocument' in tree ? tree.ownerDocument : (tree as Document);
+
+  return doc?.defaultView?.getSelection?.() ?? doc?.getSelection?.() ?? null;
+};
+
+export const captureDOMSelection = (
+  tree: Document | ShadowRoot
+): DOMSelectionSnapshot | null => {
+  const sel = selectionOfTree(tree);
+
+  if (!sel || sel.rangeCount === 0 || !sel.anchorNode || !sel.focusNode) {
+    return null;
+  }
+
+  return {
+    anchorNode: sel.anchorNode,
+    anchorOffset: sel.anchorOffset,
+    focusNode: sel.focusNode,
+    focusOffset: sel.focusOffset,
+  };
+};
+
+export const writeEditableDOMSelection = (
+  editable: HTMLElement,
+  range: Readonly<{
+    anchor: readonly [globalThis.Node, number];
+    focus: readonly [globalThis.Node, number];
+  }>
+): boolean => {
+  const root = editable.getRootNode();
+  const tree =
+    root.nodeType === 9 || root.nodeType === 11
+      ? (root as Document | ShadowRoot)
+      : editable.ownerDocument;
+  const sel = selectionOfTree(tree);
+
+  if (!sel) return false;
+  try {
+    writeDOMSelectionPoints(
+      sel,
+      range.anchor[0],
+      range.anchor[1],
+      range.focus[0],
+      range.focus[1]
+    );
+
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export const OPEN_POPUP =
   '[aria-expanded="true"], [popover], [role="dialog"], [role="listbox"], [role="menu"], dialog';

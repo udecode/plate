@@ -1,9 +1,13 @@
 import {
+  type Commit,
+  type Editor,
   hasPlugin,
-  pathCompare,
-  pathIsAncestor,
+  type NodeKey,
   nodesById,
   nodesGet,
+  type Path,
+  pathCompare,
+  pathIsAncestor,
 } from '../../../core';
 import {
   inkAdd,
@@ -18,10 +22,12 @@ import {
   isInkHighlighter,
 } from '../../../features/ink/lib/inkBrushStyle.internal';
 import {
+  readShownPreview,
   roundPixel,
   roundSample,
 } from '../../../features/ink/lib/inkCodec.internal';
 import { footprintEnters } from '../../../features/ink/lib/inkMatch.internal';
+import { HistoryPlugin } from '../../../history';
 import {
   type EnteredTextBlock,
   type EnteredVoidBlock,
@@ -39,6 +45,7 @@ import {
   markActiveInkView,
   trySetPointerCapture,
 } from './inkInput.internal';
+import { subscribeInkViewState } from './inkLayerHost.internal';
 import {
   inkBoxOf,
   inkLayerOriginOf,
@@ -71,14 +78,30 @@ import {
   snapHighlighterSamples,
 } from './inkShapes.internal';
 import { type InkLayoutChange, keepsLayouts } from './inkWatch.internal';
-import {
-  type NodeKey,
-  readCommitPaths,
-  readShownPreview,
-  subscribeSharedEditorViewState,
-  type Editor,
-  HistoryPlugin,
-} from './vnextCompat.internal';
+
+const readCommitPaths = (commit: Commit, root?: string): readonly Path[] => {
+  const out: Path[] = [];
+
+  for (const step of commit.steps ?? []) {
+    if ((('root' in step && step.root) || 'main') !== (root || 'main')) {
+      continue;
+    }
+    if (
+      step.kind === 'spliceText' ||
+      step.kind === 'spliceChildren' ||
+      step.kind === 'splitNode' ||
+      step.kind === 'joinNodes' ||
+      step.kind === 'setProps' ||
+      step.kind === 'setLeafMarks'
+    ) {
+      out.push(step.path);
+    } else if (step.kind === 'moveNode') {
+      out.push(step.from, step.to);
+    }
+  }
+
+  return out;
+};
 
 type Epoch = {
   readonly at: number;
@@ -736,15 +759,11 @@ export const createInkCaptureController = ({
       }
     }
   });
-  const unsubscribeView = subscribeSharedEditorViewState(
-    view,
-    'authored',
-    () => {
-      blocks = null;
-      voidTargets = null;
-      if (contact && readShownPreview(view) !== undefined) cancel();
-    }
-  );
+  const unsubscribeView = subscribeInkViewState(view, () => {
+    blocks = null;
+    voidTargets = null;
+    if (contact && readShownPreview(view) !== undefined) cancel();
+  });
 
   return {
     cancel,

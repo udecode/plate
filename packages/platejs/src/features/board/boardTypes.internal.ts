@@ -6,7 +6,7 @@ import { BoardImagePlugin } from './BaseBoardImagePlugin';
 import { BoardNotePlugin } from './BaseBoardNotePlugin';
 import { BoardStrokePlugin } from './BaseBoardStrokePlugin';
 import { BoardTextPlugin } from './BaseBoardTextPlugin';
-import { readInstalledBoardNodeType } from './vnextBoardCore.internal';
+import { readInstalledBoardNodeType } from './boardGeometry.internal';
 
 export const boardTypesOf = (editor: Editor) => ({
   arrow: () => readInstalledBoardNodeType(editor, BoardArrowPlugin.key),

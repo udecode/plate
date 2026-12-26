@@ -1,6 +1,7 @@
 import type * as React from 'react';
 
 import {
+  type Editor,
   hasPlugin,
   isElementNode,
   nodesGet,
@@ -8,20 +9,17 @@ import {
   selectionGet,
   nodesSet,
 } from '../../../core';
+import {
+  isComposingKeyEvent,
+  isHotkey,
+  usesAppleDOMHotkeys as isApple,
+} from '../../../dom';
 import type {
   BoardPlace,
   BoardRestackDirection,
   BoardSize,
 } from '../../../features/board';
 import type { BoardStyleSize } from '../../../features/board/boardStyle.internal';
-import {
-  type ComposingEditorLike,
-  Hotkeys,
-  isComposingKeyEvent,
-  isDOMElement,
-  isDOMNode,
-  usesAppleDOMHotkeys,
-} from './boardCompat.internal';
 import { attachBoardConnect } from './boardConnect.internal';
 import type { BoardBox, BoardShapeLayout } from './boardIndex.internal';
 import {
@@ -40,9 +38,22 @@ import type {
 import { activeElementOf } from './boardVoice.internal';
 import {
   boardLetterOf,
+  isDOMElement,
+  isDOMNode,
   isOpenPopupBlockingEscape,
   OPEN_POPUP,
 } from './boardWindow.internal';
+
+const usesAppleDOMHotkeys = (event: KeyboardEvent) =>
+  isApple(event.view ?? event.target);
+
+const Hotkeys = {
+  isRedo: (event: KeyboardEvent) =>
+    usesAppleDOMHotkeys(event)
+      ? isHotkey('mod+shift+z', event)
+      : isHotkey(['mod+shift+z', 'ctrl+y'], event),
+  isUndo: (event: KeyboardEvent) => isHotkey('mod+z', event),
+};
 
 const TOOL_KEYS: Readonly<Record<string, BoardTool>> = {
   a: 'arrow',
@@ -898,7 +909,7 @@ export const keepToolbarArrowFromBrowser = (event: React.KeyboardEvent) => {
 
 export const takeTextTab = (
   core: BoardViewCore,
-  _shapes: ComposingEditorLike,
+  _shapes: Editor,
   event: React.KeyboardEvent
 ) => {
   if (

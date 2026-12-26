@@ -46,11 +46,13 @@ import {
   subscribeEditorViewState,
 } from '../core';
 import { editOnly } from '../core/edit-only';
-import { VOID_TAGS } from '../core/render-spec';
+import { SAFE_HTML_TAGS, VOID_TAGS } from '../core/render-spec';
 import { getTextBlockDirection } from '../core/text-direction';
 import type { DOMSpec } from '../dom';
+import { applyAttrs } from '../dom/create-leaf';
 import { isEditableFocusedElement } from '../dom/editing-host';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../dom/platform';
+import { toTrustedHtml } from '../dom/trusted-html';
 import type { WidgetHoleHooks, WidgetHoleInfo } from '../dom/types';
 import {
   ContentDOMSliceHost,
@@ -1466,40 +1468,21 @@ function collectSelectionPins(
 
 const STATIC_SLOT_MARKER = '<span data-static-content-slot="true"></span>';
 
-const UNSAFE_STATIC_TAGS =
-  /*#__PURE__*/
-  new Set(
-    'BASE EMBED FORM IFRAME LINK MATH META NOSCRIPT OBJECT SCRIPT STYLE SVG TEMPLATE TEXTAREA TITLE XMP'.split(
-      ' '
-    )
-  );
-const URL_ATTRS =
-  /*#__PURE__*/
-  new Set('action formaction href src xlink:href'.split(' '));
-const UNSAFE_URL_RE = /^(?:javascript|vbscript|data\s*:\s*text\/html)/iu;
-const UNSAFE_STYLE_RE = /expression\s*\(|javascript\s*:|url\s*\(/iu;
-
 function sanitizeStaticFragment(root: ParentNode): void {
   for (const child of [...root.childNodes]) {
     if (child.nodeType === 8) child.remove();
     else if (child.nodeType === 1) {
-      const el = child as Element;
-      if (UNSAFE_STATIC_TAGS.has(el.tagName.toUpperCase())) {
+      const el = child as HTMLElement;
+      if (!SAFE_HTML_TAGS.has(el.tagName.toLowerCase())) {
         el.remove();
         continue;
       }
+      const attrs: Record<string, string> = {};
       for (const attr of [...el.attributes]) {
-        const name = attr.name.toLowerCase();
-        const val = attr.value.trim();
-        if (
-          name.startsWith('on') ||
-          name === 'srcdoc' ||
-          (URL_ATTRS.has(name) && UNSAFE_URL_RE.test(val)) ||
-          (name === 'style' && UNSAFE_STYLE_RE.test(val))
-        ) {
-          el.removeAttribute(attr.name);
-        }
+        attrs[attr.name] = attr.value;
+        el.removeAttribute(attr.name);
       }
+      applyAttrs(el, { attrs });
       sanitizeStaticFragment(el);
     }
   }
@@ -1510,7 +1493,7 @@ function replaceStaticPortalHtml(portal: HTMLElement, html: string): void {
     if (!isReactOwnedDomNode(ch)) ch.remove();
   }
   const tpl = portal.ownerDocument.createElement('template');
-  tpl.innerHTML = html;
+  tpl.innerHTML = toTrustedHtml(html, portal.ownerDocument.defaultView);
   sanitizeStaticFragment(tpl.content);
   portal.append(tpl.content);
 }

@@ -1,6 +1,8 @@
 import * as React from 'react';
 
+import type { Editor } from '../../../core';
 import type { InkRulerState, InkTool } from '../../../features/ink';
+import { useViewStore } from '../../store/react/hooks';
 import {
   type InkDragMove,
   listen,
@@ -8,7 +10,6 @@ import {
 } from './inkInput.internal';
 import { normalizeRulerAngle } from './inkMeasure.internal';
 import { getInkViewStore, InkPlugin, inkSetRuler } from './inkPlugin.internal';
-import { type Editor, useViewStore } from './vnextCompat.internal';
 
 const RULER_WIDTH = 440;
 const RULER_HEIGHT = 44;

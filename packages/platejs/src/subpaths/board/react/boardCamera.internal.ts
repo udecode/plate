@@ -1,10 +1,10 @@
 import type { BoardPlace, BoardSize } from '../../../features/board';
-import { isDOMElement } from './boardCompat.internal';
 import type {
   BoardBox,
   BoardIndex,
   BoardShapeLayout,
 } from './boardIndex.internal';
+import { isDOMElement } from './boardWindow.internal';
 
 /** Where a board view looks: the board point at its top left corner, and its zoom. */
 export type BoardCamera = Readonly<{ x: number; y: number; zoom: number }>;

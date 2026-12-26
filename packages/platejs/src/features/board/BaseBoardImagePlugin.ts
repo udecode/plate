@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   componentFacet,
   type Descendant,
@@ -9,6 +11,7 @@ import {
   type NodeKey,
   type Plugin,
   provide,
+  rootGet,
   schemaContribution,
   type Transaction,
 } from '../../core';
@@ -24,15 +27,11 @@ import {
   appendBoardMember,
   boardShapesRootOf,
   type BoardSize,
+  readInstalledBoardNodeType,
+  resolveBoardTarget,
   stackingKeyAboveLayer,
 } from './boardGeometry.internal';
 import { createBoardImageHtmlCodec } from './boardHtml.internal';
-import {
-  boardNanoid as nanoid,
-  readInstalledBoardNodeType,
-  readTxRootChildren,
-  resolveBoardTarget,
-} from './vnextBoardCore.internal';
 
 /** Element type identifier for board image elements. */
 export const BOARD_IMAGE_TYPE = 'boardImage';
@@ -86,7 +85,7 @@ const insertImageInTx = (
   if (!root) return undefined;
 
   const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
-  const shapes = readTxRootChildren(tx, root);
+  const shapes = rootGet(tx, root) ?? [];
   const size = { height, width };
   const place = placeAmong(
     boardFramesIn(shapes, frameType).values(),

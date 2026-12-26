@@ -1,6 +1,5 @@
 import { type DocumentValue, sameValue, type Step } from '../../../core';
 import { isPlainRecord } from '../../../core/step-validate';
-import { type InkSchemaLike, readRecord } from '../headlessCompat.internal';
 import type { InkMarkInput } from '../types';
 import { collectLowestInkBlocks } from './inkClipboard.internal';
 import {
@@ -9,9 +8,11 @@ import {
   DIGITIZED,
   encodeMark,
   encodeSamples,
+  type InkSchemaLike,
   MARKS,
   markIn,
   normalizeDigitizedMeta,
+  readRecord,
   readSaved,
 } from './inkCodec.internal';
 

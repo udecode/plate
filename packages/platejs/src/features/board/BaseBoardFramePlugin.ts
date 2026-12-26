@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   componentFacet,
   type Editor,
@@ -8,6 +10,7 @@ import {
   nodesSet,
   type Plugin,
   provide,
+  rootGet,
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
@@ -26,16 +29,12 @@ import {
   appendBoardMember,
   boardShapesRootOf,
   type BoardSize,
+  createBoardNode,
+  readInstalledBoardNodeType,
+  resolveBoardTarget,
   stackingKeyAboveLayer,
 } from './boardGeometry.internal';
 import { createBoardFrameHtmlCodec } from './boardHtml.internal';
-import {
-  boardNanoid as nanoid,
-  createBoardNode,
-  readInstalledBoardNodeType,
-  readTxRootChildren,
-  resolveBoardTarget,
-} from './vnextBoardCore.internal';
 
 /** Element node representing a grouping frame on a board. */
 export interface BoardFrameElement extends ElementNode {
@@ -75,7 +74,7 @@ const insertFrameInTx = (
 
   if (!root) return undefined;
 
-  const shapes = readTxRootChildren(tx, root);
+  const shapes = rootGet(tx, root) ?? [];
   const frames = boardFramesIn(shapes, type);
   const shapeId = nanoid();
   const origin = { x, y };

@@ -7,7 +7,6 @@ import {
   type Descendant,
   type DocumentValue,
   getPlainText,
-  getProjectedNodeOrigin,
   HOOK_BEFORE_COMMIT,
   HOOK_PROJECT_READ,
   isElementNode,
@@ -18,12 +17,13 @@ import {
   type TextNode,
 } from '../core';
 import {
-  getProjectedCoalescedLeaves,
+  getProjectedLeafSources,
   getProjectedMaskLayers,
   type ProjectedMaskSegment,
   recordProjectedCoalescedLeaves,
   recordProjectedMaskSegments,
   recordProjectedNodeOrigin,
+  walkProjectedOriginChain,
 } from '../core/clone';
 import { wrapProjectedTransaction } from '../core/scope-projection';
 import { projectSelectionForLens } from '../core/scope-selection';
@@ -124,40 +124,13 @@ const CANONICAL_RAW_LIST = new WeakMap<
 const LENS_PRODUCED_NODES = new WeakSet<object>();
 
 function unwrapPreLensOrigin(node: Descendant): Descendant {
-  if (LENS_PRODUCED_NODES.has(node)) return node;
-  let cur: unknown = node;
-  const seen = new WeakSet<object>();
-  while (cur && typeof cur === 'object' && !seen.has(cur)) {
-    seen.add(cur);
-    const origin = getProjectedNodeOrigin(cur);
-    if (!origin || origin === cur || LENS_PRODUCED_NODES.has(origin)) break;
-    cur = origin;
-  }
-  return cur as Descendant;
-}
-
-function matchesRawNode(
-  projNode: Descendant,
-  rawNode: Descendant,
-  rawIdUnique: boolean
-): boolean {
-  if (projNode === rawNode) return true;
-  let cur: unknown = projNode;
-  const seen = new WeakSet<object>();
-  while (cur && typeof cur === 'object' && !seen.has(cur)) {
-    seen.add(cur);
-    if (cur === rawNode) return true;
-    const origin = getProjectedNodeOrigin(cur);
-    if (!origin || origin === cur) break;
-    cur = origin;
-  }
-  return Boolean(
-    rawIdUnique &&
-    isElementNode(rawNode) &&
-    isElementNode(projNode) &&
-    rawNode.id &&
-    projNode.id === rawNode.id
-  );
+  let result = node;
+  walkProjectedOriginChain(node, (cur) => {
+    if (LENS_PRODUCED_NODES.has(cur)) return true;
+    result = cur as Descendant;
+    return undefined;
+  });
+  return result;
 }
 
 function findProjectedForRawIndex(
@@ -169,26 +142,28 @@ function findProjectedForRawIndex(
   if (projList === rawList) return projList[rawIdx] ?? null;
   const rawNode = rawList[rawIdx];
   const rawId = isElementNode(rawNode) && rawNode.id ? rawNode.id : null;
-  const rawIdUnique =
+  const uniqueId =
     rawId !== null &&
     rawList.filter((n) => isElementNode(n) && n.id === rawId).length === 1;
   for (const pNode of projList) {
-    if (matchesRawNode(pNode, rawNode, rawIdUnique)) return pNode;
-  }
-  if (projList.length === rawList.length) {
-    const pos = projList[rawIdx];
-    const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
     if (
-      pos &&
-      isElementNode(pos) === isElementNode(rawNode) &&
-      (!isElementNode(pos) ||
-        pos.type === (rawNode as { type: string }).type) &&
-      (!rawId || !posId || rawId === posId)
+      pNode === rawNode ||
+      walkProjectedOriginChain(pNode, (c) =>
+        c === rawNode ? true : undefined
+      ) ||
+      (uniqueId && isElementNode(pNode) && pNode.id === rawId)
     ) {
-      return pos;
+      return pNode;
     }
   }
-  return null;
+  const pos = projList.length === rawList.length ? projList[rawIdx] : undefined;
+  const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
+  return pos &&
+    isElementNode(pos) === isElementNode(rawNode) &&
+    (!isElementNode(pos) || pos.type === (rawNode as { type: string }).type) &&
+    (!rawId || !posId || rawId === posId)
+    ? pos
+    : null;
 }
 
 function isRawPathVisibleUnmasked(
@@ -196,7 +171,7 @@ function isRawPathVisibleUnmasked(
   projList: readonly Descendant[],
   path: readonly unknown[]
 ): boolean {
-  if (path.length === 0) return false;
+  if (!path.length) return false;
   let curRaw = rawList;
   let curProj = projList;
   let parentRaw: Descendant | null = null;
@@ -205,20 +180,23 @@ function isRawPathVisibleUnmasked(
   let matchedProj: Descendant | null = null;
   for (let d = 0; d < path.length; d += 1) {
     const idx = path[d];
-    if (typeof idx !== 'number' || !Number.isInteger(idx)) return false;
-    const rawNode = curRaw[idx];
+    const rawNode =
+      typeof idx === 'number' && Number.isInteger(idx)
+        ? curRaw[idx]
+        : undefined;
     const projNode = rawNode
-      ? findProjectedForRawIndex(curRaw, curProj, idx)
+      ? findProjectedForRawIndex(curRaw, curProj, idx as number)
       : null;
     if (!rawNode || !projNode) return false;
-    parentRaw = matchedRaw;
-    parentProj = matchedProj;
-    matchedRaw = rawNode;
-    matchedProj = projNode;
+    [parentRaw, parentProj, matchedRaw, matchedProj] = [
+      matchedRaw,
+      matchedProj,
+      rawNode,
+      projNode,
+    ];
     if (d + 1 < path.length) {
       if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
-      curRaw = rawNode.children;
-      curProj = projNode.children;
+      [curRaw, curProj] = [rawNode.children, projNode.children];
     }
   }
   if (!matchedRaw || !matchedProj) return false;
@@ -401,13 +379,10 @@ function pruneElementChildrenRecursive(
         ...prev,
         text: prev.text + child.text,
       };
-      const prevSources = getProjectedCoalescedLeaves(prev) ?? [
-        (getProjectedNodeOrigin(prev) ?? prev) as TextNode,
-      ];
-      const curSources = getProjectedCoalescedLeaves(child) ?? [
-        (getProjectedNodeOrigin(child) ?? child) as TextNode,
-      ];
-      recordProjectedCoalescedLeaves(merged, [...prevSources, ...curSources]);
+      recordProjectedCoalescedLeaves(merged, [
+        ...getProjectedLeafSources(prev),
+        ...getProjectedLeafSources(child),
+      ]);
       const prevMask = getProjectedMaskLayers(prev);
       const curMask = getProjectedMaskLayers(child);
       const layerCount = Math.max(prevMask?.length ?? 0, curMask?.length ?? 0);

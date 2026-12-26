@@ -1,4 +1,4 @@
-import { hasPlugin, redo, undo } from '../../../core';
+import { type Editor, hasPlugin, redo, undo } from '../../../core';
 import {
   inkAdd,
   inkCanRemoveMark,
@@ -12,7 +12,10 @@ import {
   type InkSample,
   type InkTool,
 } from '../../../features/ink';
-import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
+import {
+  readShownPreview,
+  roundSample,
+} from '../../../features/ink/lib/inkCodec.internal';
 import {
   boundsOfPolylines,
   densifySamples,
@@ -24,6 +27,7 @@ import {
   segmentGap,
   windsAround,
 } from '../../../features/ink/penStroke.internal';
+import { HistoryPlugin } from '../../../history';
 import { createDocumentAnchorResolver } from './inkAnchorCapture.internal';
 import { createInkCaptureController } from './inkCapture.internal';
 import {
@@ -62,11 +66,6 @@ import {
   pointInClipRect,
 } from './inkScrollClip.internal';
 import type { InkLayoutChange } from './inkWatch.internal';
-import {
-  readShownPreview,
-  type Editor,
-  HistoryPlugin,
-} from './vnextCompat.internal';
 
 type Point = Readonly<{ x: number; y: number }>;
 type Outline = Readonly<{

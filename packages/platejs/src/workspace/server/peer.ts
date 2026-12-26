@@ -5,6 +5,7 @@ import {
   isSafeObjectKey,
   sameValue,
 } from '../../core';
+import { isPlainRecord } from '../../core/step-validate';
 import {
   type DocId,
   type DocSummary,
@@ -33,12 +34,6 @@ import type {
 } from './types';
 
 type WorkspaceProjection = CreateWorkspaceSyncServerOptions['projection'];
-
-function isPlainRecord(v: unknown): v is Record<string, unknown> {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  const proto = Object.getPrototypeOf(v) as object | null;
-  return proto === Object.prototype || proto === null;
-}
 
 function projectDocSummaryFields(
   doc: DocumentValue,

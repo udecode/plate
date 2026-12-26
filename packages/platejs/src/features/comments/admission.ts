@@ -6,6 +6,7 @@ import {
   isElementNode,
   isTextNode,
 } from '../../core';
+import { isPlainObj as isPlainRecord } from '../../core/plugin-utils';
 import type {
   CommentAnchor,
   CommentBodyValue,
@@ -15,11 +16,7 @@ import type {
   CommentThread,
 } from './types';
 
-export function isPlainRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export { isPlainRecord };
 
 export const isPlainJsonValue = (
   value: unknown,

@@ -483,8 +483,29 @@ export const tableSliceExportHook: ReadHookFn<
       ? { colSizes: table.colSizes.slice(minCol, maxCol + 1) }
       : {}),
   };
+  const copiedRec = copied as Record<string, unknown>;
+  const filteredAuthored = Array.isArray(copiedRec.authored)
+    ? copiedRec.authored.filter(
+        (entry) =>
+          !(
+            entry &&
+            typeof entry === 'object' &&
+            (entry as Record<string, unknown>).kind === 'format' &&
+            ((entry as Record<string, unknown>).key === 'columnWidths' ||
+              (entry as Record<string, unknown>).key === 'colSizes')
+          )
+      )
+    : undefined;
+  const projectInput =
+    filteredAuthored !== undefined
+      ? filteredAuthored.length > 0
+        ? { ...copied, authored: filteredAuthored }
+        : (Object.fromEntries(
+            Object.entries(copiedRec).filter(([k]) => k !== 'authored')
+          ) as typeof copied)
+      : copied;
   const authored = editor.getPort(AuthoredPolicyPort);
-  const content = authored?.project({ children: [copied] }, 'proposed')
+  const content = authored?.project({ children: [projectInput] }, 'proposed')
     .children ?? [copied];
   return { ...base, content, openStart: 0, openEnd: 0 };
 };

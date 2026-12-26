@@ -1,40 +1,168 @@
-import { isElementNode, nodeKey, valueGet } from '../../../core';
 import {
-  type EditorCommit,
-  type EditorCoreStateView,
-  getActiveEditorUpdateId,
-  getEditorCommitValue,
-  getInternalEditorRuntimeOwner,
-  getRecordSetVersion,
-  getSnapshotVersion,
-  getValueRecords,
+  type Commit as EditorCommit,
   type Descendant,
+  type DocumentValue,
+  type Editor,
+  type ElementNode,
+  isElementNode,
+  nodeKey,
   type NodeKey,
-  readCommitNodeKeys,
-  type RecordSetVersion,
-  recordSetChanges,
-  readRecord,
-  readShownDocument,
-  readShownElementById,
-  readShownRecords,
-  type RuntimeAnyEditor,
-  withStoredAuthoredRead,
-} from '../headlessCompat.internal';
+  nodesById,
+  type Path,
+  recordsGet,
+  valueGet,
+} from '../../../core';
+import { getRawDocumentValue } from '../../../core/commit-pipeline';
 import type { InkCopy, InkCopyPlace, InkMark } from '../types';
 import { matchMarkBlock } from './inkAnchor.internal';
 import {
   cached,
   COPIES,
   DIGITIZED,
+  getInternalEditorRuntimeOwner,
+  getRecordSetVersion,
+  getValueRecords,
   hasChangeLinkedDigitized,
+  type InkSchemaLike,
   isLiveVoidBlock,
   MARKS,
   markIn,
   readEffectiveDigitized,
+  readRecord,
+  type RecordSetVersion,
+  recordSetChanges,
   recordSetIds,
   referencedCopyIds,
 } from './inkCodec.internal';
 import { type InkText, inkHolds, inkText } from './inkMatch.internal';
+
+type RuntimeAnyEditor = Editor;
+
+export type EditorCoreStateView = Readonly<{
+  nodes?: Readonly<{
+    blocks: (options?: any) => Iterable<readonly [ElementNode, Path]>;
+    byId: (
+      id: string
+    ) => Readonly<{ key: NodeKey; node: ElementNode; path: Path }> | undefined;
+    children: (root?: string) => readonly Descendant[];
+    get: (
+      target: any,
+      options?: any
+    ) => readonly [Descendant, Path] | undefined;
+  }>;
+  schema: InkSchemaLike;
+  value?: () => DocumentValue;
+}>;
+
+const STORED_AUTHORED_READ_DEPTH = new WeakMap<Editor, number>();
+
+const isInStoredAuthoredRead = (editor: Editor): boolean =>
+  (STORED_AUTHORED_READ_DEPTH.get(editor) ?? 0) > 0 ||
+  (STORED_AUTHORED_READ_DEPTH.get(getInternalEditorRuntimeOwner(editor)) ?? 0) >
+    0;
+
+const findElementByIdInNodes = (
+  nodes: readonly Descendant[],
+  id: string,
+  prefix: Path = []
+): Readonly<{ node: ElementNode; path: Path }> | undefined => {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const child = nodes[i];
+    if (!isElementNode(child)) continue;
+    const path = [...prefix, i];
+    if (child.id === id) return { node: child, path };
+    const nested = findElementByIdInNodes(child.children, id, path);
+    if (nested) return nested;
+  }
+  return undefined;
+};
+
+const readShownDocument = (editor: Editor): DocumentValue | undefined => {
+  if (isInStoredAuthoredRead(editor)) return undefined;
+  const shown = valueGet(editor);
+  return shown === getRawDocumentValue(getInternalEditorRuntimeOwner(editor))
+    ? undefined
+    : shown;
+};
+
+export const readShownRecords = (
+  editor: Editor
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> =>
+  isInStoredAuthoredRead(editor)
+    ? (getRawDocumentValue(getInternalEditorRuntimeOwner(editor)).records ?? {})
+    : recordsGet(editor);
+
+export const readShownElementById = (
+  editor: Editor,
+  id: string
+):
+  | Readonly<{
+      element: ElementNode;
+      key: NodeKey;
+      node: ElementNode;
+      path: Path;
+    }>
+  | undefined => {
+  if (isInStoredAuthoredRead(editor)) {
+    const owner = getInternalEditorRuntimeOwner(editor);
+    const rawDoc = getRawDocumentValue(owner);
+    let hit = findElementByIdInNodes(rawDoc.children, id);
+    if (!hit) {
+      for (const nodes of Object.values(rawDoc.roots ?? {})) {
+        hit = findElementByIdInNodes(nodes, id);
+        if (hit) break;
+      }
+    }
+    if (!hit) return undefined;
+    const shown = nodesById(editor, id);
+    const key =
+      shown?.key ?? nodeKey(owner, hit.node) ?? nodeKey(owner, hit.path) ?? id;
+    return {
+      element: hit.node,
+      key,
+      node: hit.node,
+      path: hit.path,
+    };
+  }
+  let found = nodesById(editor, id);
+  if (!found) {
+    for (const root of Object.keys(valueGet(editor).roots ?? {})) {
+      found = nodesById(editor, id, root);
+      if (found) break;
+    }
+  }
+
+  if (!found || !isElementNode(found.node)) return undefined;
+
+  return {
+    element: found.node,
+    key: found.key,
+    node: found.node,
+    path: found.path,
+  };
+};
+
+const withStoredAuthoredRead = <T>(editor: Editor, fn: () => T): T => {
+  const prev = STORED_AUTHORED_READ_DEPTH.get(editor) ?? 0;
+  STORED_AUTHORED_READ_DEPTH.set(editor, prev + 1);
+  try {
+    return fn();
+  } finally {
+    if (prev <= 0) {
+      STORED_AUTHORED_READ_DEPTH.delete(editor);
+    } else {
+      STORED_AUTHORED_READ_DEPTH.set(editor, prev);
+    }
+  }
+};
+
+const getSnapshotVersion = (editor: Editor): number => {
+  try {
+    return editor.state.version;
+  } catch {
+    return 0;
+  }
+};
 
 const isInkMarkShown = (digitized: RecordSetVersion | undefined, id: string) =>
   digitized === undefined || readRecord(digitized, id) === undefined;
@@ -160,10 +288,7 @@ export const readInkShownMarks = (
         (id) => readEffectiveDigitized(read.editor, digitized, id) === undefined
       );
 
-    if (
-      readShownDocument(read.editor) ||
-      getActiveEditorUpdateId(read.editor)
-    ) {
+    if (readShownDocument(read.editor)) {
       return build();
     }
 
@@ -197,13 +322,7 @@ const placesOf = (read: InkPlaceRead): InkPlaces => {
   const owner = getInternalEditorRuntimeOwner(read.editor);
   const version = getSnapshotVersion(owner);
   const identity = read.state.schema.identity?.() ?? read.state.schema;
-  const document =
-    readShownDocument(read.editor) ??
-    (getActiveEditorUpdateId(read.editor)
-      ? read.state.value
-        ? read.state.value()
-        : valueGet(read.editor)
-      : null);
+  const document = readShownDocument(read.editor);
 
   if (document) {
     const shown = shownPlaces.get(document);
@@ -335,7 +454,7 @@ export const advanceInkPlaces = (
 
   const { places, sets } = kept;
   const { changed } = commit;
-  const store = getValueRecords(getEditorCommitValue(commit));
+  const store = getValueRecords(commit.after);
   const changedIn = (set: keyof typeof sets) => {
     const before = sets[set];
 
@@ -375,7 +494,7 @@ export const advanceInkPlaces = (
       const block = places.blockOfKey.get(key);
       if (block !== undefined) dirty.add(block);
     };
-    for (const key of readCommitNodeKeys(commit)) trackKey(key);
+    for (const key of commit.changed?.nodeKeys?.() ?? []) trackKey(key);
     // Text steps can name only the leaf. The placement index keys its block.
     for (const step of commit.steps) {
       if (step.kind !== 'spliceText' && step.kind !== 'setLeafMarks') continue;

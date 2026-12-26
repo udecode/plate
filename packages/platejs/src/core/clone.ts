@@ -402,6 +402,32 @@ export function getProjectedNodeOrigin(
   return projectedNodeOrigins.get(projectedNode);
 }
 
+/** Walks a projected node's origin chain until `visit` returns a defined value or the chain ends. */
+export function walkProjectedOriginChain<T>(
+  node: unknown,
+  visit: (cur: object) => T | undefined
+): T | undefined {
+  const seen = new WeakSet<object>();
+  for (
+    let cur: unknown = node;
+    cur && typeof cur === 'object' && !seen.has(cur);
+  ) {
+    seen.add(cur);
+    const hit = visit(cur);
+    if (hit !== undefined) return hit;
+    const origin = projectedNodeOrigins.get(cur);
+    if (!origin || origin === cur) break;
+    cur = origin;
+  }
+  return undefined;
+}
+
+/** Returns the ordered raw TextNode sources behind a projected text leaf. */
+export const getProjectedLeafSources = (leaf: TextNode): readonly TextNode[] =>
+  projectedCoalescedLeaves.get(leaf) ?? [
+    (projectedNodeOrigins.get(leaf) ?? leaf) as TextNode,
+  ];
+
 const projectedCoalescedLeaves =
   /*#__PURE__*/
   new WeakMap<TextNode, readonly TextNode[]>();

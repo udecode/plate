@@ -105,7 +105,7 @@ export function clipsCssAxes(
 }
 
 export function walkClipChain(
-  element: HTMLElement,
+  element: Element,
   includeSelf: boolean,
   checkHidden: boolean,
   checkVisibilityHidden: boolean
@@ -213,8 +213,9 @@ export function readOverlayClipRect(
   );
 }
 
+type ResizeListener = (entries: readonly ResizeObserverEntry[]) => void;
 type SharedResizePool = {
-  readonly listeners: Map<Element, Set<() => void>>;
+  readonly listeners: Map<Element, Set<ResizeListener>>;
   readonly observer: ResizeObserver;
 };
 
@@ -222,9 +223,9 @@ const sharedResizePools =
   /*#__PURE__*/
   new WeakMap<typeof ResizeObserver, SharedResizePool>();
 
-function observeElementResize(
+export function observeElementResize(
   element: Element,
-  listener: () => void
+  listener: ResizeListener
 ): () => void {
   const ctor =
     element.ownerDocument?.defaultView?.ResizeObserver ??
@@ -232,24 +233,25 @@ function observeElementResize(
       ? globalThis.ResizeObserver
       : null);
   if (typeof ctor !== 'function') return () => {};
-
   let pool = sharedResizePools.get(ctor);
   if (!pool) {
-    const listeners = new Map<Element, Set<() => void>>();
+    const listeners = new Map<Element, Set<ResizeListener>>();
     pool = {
       listeners,
       observer: new ctor((entries) => {
-        const toInvoke = new Set<() => void>();
+        const grouped = new Map<ResizeListener, ResizeObserverEntry[]>();
         for (const entry of entries) {
-          const set = listeners.get(entry.target);
-          if (set) for (const cb of set) toInvoke.add(cb);
+          for (const cb of listeners.get(entry.target) ?? []) {
+            const list = grouped.get(cb);
+            if (list) list.push(entry);
+            else grouped.set(cb, [entry]);
+          }
         }
-        for (const cb of toInvoke) cb();
+        for (const [cb, list] of grouped) cb(list);
       }),
     };
     sharedResizePools.set(ctor, pool);
   }
-
   let set = pool.listeners.get(element);
   if (!set) {
     set = new Set();
@@ -257,28 +259,25 @@ function observeElementResize(
     pool.observer.observe(element);
   }
   set.add(listener);
-
   return () => {
     const cur = pool.listeners.get(element);
-    if (!cur?.delete(listener)) return;
-    if (cur.size === 0) {
-      pool.listeners.delete(element);
-      pool.observer.unobserve(element);
-      if (pool.listeners.size === 0 && sharedResizePools.get(ctor) === pool) {
-        pool.observer.disconnect();
-        sharedResizePools.delete(ctor);
-      }
+    if (!cur?.delete(listener) || cur.size > 0) return;
+    pool.listeners.delete(element);
+    pool.observer.unobserve(element);
+    if (pool.listeners.size === 0 && sharedResizePools.get(ctor) === pool) {
+      pool.observer.disconnect();
+      sharedResizePools.delete(ctor);
     }
   };
 }
 
 export function observeElementResizeSet(
-  targets: Iterable<Element>,
+  targets: Iterable<Element | null | undefined>,
   listener: () => void
 ): () => void {
   const cleanups: Array<() => void> = [];
-  for (const element of targets) {
-    cleanups.push(observeElementResize(element, listener));
+  for (const el of targets) {
+    if (el) cleanups.push(observeElementResize(el, listener));
   }
   return () => {
     for (const cleanup of cleanups) cleanup();

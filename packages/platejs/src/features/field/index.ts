@@ -1,3 +1,5 @@
+import { nanoid as fieldNanoid } from 'nanoid';
+
 import {
   applyStep,
   AuthoredPolicyPort,
@@ -156,32 +158,6 @@ export type {
 
 const FIELD_TYPE = 'field';
 const UNKNOWN_FILL_MODE = Symbol('unknown fill mode');
-
-const NANOID_ALPHABET =
-  'useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict';
-
-const fieldNanoid = (size = 21): string => {
-  const bytes = new Uint8Array(size);
-  const cryptoObj = (
-    globalThis as {
-      readonly crypto?: {
-        readonly getRandomValues?: (a: Uint8Array) => Uint8Array;
-      };
-    }
-  ).crypto;
-  if (cryptoObj?.getRandomValues) {
-    cryptoObj.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < size; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  let id = '';
-  for (let i = 0; i < size; i += 1) {
-    id += NANOID_ALPHABET[bytes[i] & 63];
-  }
-  return id;
-};
 
 // An attempted fill must reach admission even if it produced no document steps.
 const refusedFill = Symbol('field-fill:refused');

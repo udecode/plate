@@ -42,7 +42,7 @@ const MAX_CLIPBOARD_BYTES = 2 * 1024 * 1024;
 const MAX_CLIPBOARD_BLOCKS = 256;
 const MAX_CLIPBOARD_MARKS = 512;
 
-type InkClipboardSchema = import('../headlessCompat.internal').InkSchemaLike;
+type InkClipboardSchema = import('./inkCodec.internal').InkSchemaLike;
 
 export type InkClipboardBlockRef = Readonly<{
   id: string;

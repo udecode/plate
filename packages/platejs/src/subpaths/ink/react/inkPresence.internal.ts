@@ -1,7 +1,7 @@
 import { SyncApiPort, SyncApiResolverPort } from '../../../core';
+import type { Editor } from '../../../core';
 import type { InkBrush, InkSample } from '../../../features/ink';
 import { inkOutline } from './inkPaint.internal';
-import type { Editor } from './vnextCompat.internal';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const INK_PRESENCE_SURFACE = 'ink';

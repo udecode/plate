@@ -1,4 +1,10 @@
-import { nodesGet, schemaGet } from '../../../core';
+import {
+  type Commit as EditorCommit,
+  type Editor,
+  type NodeKey,
+  nodesGet,
+  schemaGet,
+} from '../../../core';
 import type {
   InkCopy,
   InkCopyPlace,
@@ -22,6 +28,10 @@ import {
   readInkIndexedMark,
 } from '../../../features/ink/lib/inkPlaces.internal';
 import { inkPlacementWork } from '../../../features/ink/lib/inkWork.internal';
+import {
+  normalizeInkNodeKey,
+  resolveInkDOMNode,
+} from './inkLayerHost.internal';
 import { createInkLayouts } from './inkLayout.internal';
 import {
   type InkBand,
@@ -58,14 +68,6 @@ import {
   touchedMarksOnMount,
 } from './inkScrollClip.internal';
 import type { InkLayoutChange } from './inkWatch.internal';
-import {
-  type EditorCommit,
-  type NodeKey,
-  normalizeInkNodeKey,
-  readCommitNodeKeys,
-  resolveInkDOMNode,
-  type Editor,
-} from './vnextCompat.internal';
 
 const visibleBox = (box: InkBox): InkBox | undefined =>
   box.width > 0 && box.height > 0 ? box : undefined;
@@ -1091,7 +1093,7 @@ export const createInkPlacer = ({
       }
 
       const markIndex = indexed(marks);
-      const keys = readCommitNodeKeys(commit);
+      const keys = commit.changed?.nodeKeys?.() ?? [];
 
       for (const key of keys) {
         if (markedKeys.has(key)) return true;

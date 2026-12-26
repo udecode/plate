@@ -28,7 +28,6 @@ import {
   setEditorReadOnly,
   setEditorViewing,
 } from '../../../core/editor-create';
-import { EDITOR_PRESENTATIONS } from '../../../core/presentation-bindings';
 import { createView, reviveEditorView } from '../../../core/scope';
 import { resolveSelectionRoot } from '../../../core/selection-root';
 import {
@@ -407,7 +406,7 @@ function ScopedContentHost({
   }, [areaEditor, ro]);
 
   const effEd = areaEditor ?? parentEd;
-  if (areaEditor && store) EDITOR_PRESENTATIONS.set(areaEditor, store);
+  bindEditorPresentation(areaEditor, store, true);
   useIsomorphicLayoutEffect(() => {
     if (isNested || !effEd || !store || !elRef.current) return undefined;
     const reg = store.registerStandalone(effEd, resolvedRoot ?? 'main');
@@ -462,20 +461,18 @@ function ScopedContentHost({
     rootEditor: parentEd,
   });
 
-  return areaEditor
-    ? createElement(
-        FollowCaretContext.Provider,
-        { value: false },
-        createElement(
-          Plate,
-          { editableRef: elRef, editor: areaEditor },
-          contentEl,
-          areaEditor === initView &&
-            meta &&
-            createElement(EditorLock, { contentReadOnly: ro, meta })
-        )
-      )
-    : contentEl;
+  return areaEditor ? (
+    <FollowCaretContext.Provider value={false}>
+      <Plate editableRef={elRef} editor={areaEditor}>
+        {contentEl}
+        {areaEditor === initView && meta && (
+          <EditorLock contentReadOnly={ro} meta={meta} />
+        )}
+      </Plate>
+    </FollowCaretContext.Provider>
+  ) : (
+    contentEl
+  );
 }
 
 /** Full scoped `EditorRoot` registered onto editors created by `platejs/react` `createEditor`. */
@@ -564,7 +561,7 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     () => createEditorPresentationStore(caretSource),
     [caretSource]
   );
-  if (effEd) EDITOR_PRESENTATIONS.set(effEd, store);
+  bindEditorPresentation(effEd, store, true);
   useIsomorphicLayoutEffect(
     () =>
       effEd && !root && !lens && editor

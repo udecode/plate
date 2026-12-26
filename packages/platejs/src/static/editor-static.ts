@@ -11,6 +11,7 @@ import {
 import {
   extractComponentDomSpec,
   isReactComponentLike,
+  sanitizeUrl,
 } from '../core/render-spec';
 import {
   type Descendant,
@@ -450,7 +451,8 @@ function renderStaticDescendant(
           ? 'div'
           : sanitizeTag(spec.tag, defaultStaticTag(el));
       if (tag === 'a' && typeof el.url === 'string' && !elementAttrs.href) {
-        elementAttrs.href = el.url;
+        const safeHref = sanitizeUrl(el.url);
+        if (safeHref !== null) elementAttrs.href = safeHref;
       }
       if (VOID_TAGS.has(tag)) {
         return extraRoots

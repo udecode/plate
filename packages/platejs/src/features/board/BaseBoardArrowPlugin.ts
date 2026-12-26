@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import {
   componentFacet,
   type Descendant,
@@ -10,6 +12,7 @@ import {
   nodesSet,
   type Plugin,
   provide,
+  rootGet,
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
@@ -29,11 +32,17 @@ import {
   appendBoardMember,
   type BoardPlace,
   boardShapesRootOf,
+  createBoardNode,
   definedProps,
+  readInstalledBoardNodeType,
+  resolveBoardTarget,
   stackingKeyAboveLayer,
 } from './boardGeometry.internal';
 import { createBoardArrowHtmlCodec } from './boardHtml.internal';
-import { boardNodeMembersOf } from './boardMember.internal';
+import {
+  boardNodeMembersOf,
+  findUniqueShapeHolder,
+} from './boardMember.internal';
 import {
   BOARD_ARROW_STYLES,
   type BoardDash,
@@ -41,14 +50,6 @@ import {
   type BoardStyleSize,
   boardStyleProperties,
 } from './boardStyle.internal';
-import {
-  boardNanoid as nanoid,
-  createBoardNode,
-  findUniqueShapeHolder,
-  readInstalledBoardNodeType,
-  readTxRootChildren,
-  resolveBoardTarget,
-} from './vnextBoardCore.internal';
 
 export type {
   BoardArrowAnchor,
@@ -157,7 +158,7 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
           ...written,
           shapeId,
           zIndex: stackingKeyAboveLayer(
-            readTxRootChildren(tx, root),
+            rootGet(tx, root) ?? [],
             boardLayerOf(type, resolvedFrameType),
             resolvedFrameType
           ),

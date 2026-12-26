@@ -1,4 +1,5 @@
-import { getEditableElement, indexGet } from '../../../core';
+import { type Editor, getEditableElement, indexGet } from '../../../core';
+import { getInternalEditorRuntimeOwner } from '../../../features/ink/lib/inkCodec.internal';
 import {
   assertValidInkStrokePayload,
   decodeInkStrokePayload,
@@ -9,13 +10,11 @@ import {
   inkStrokeTextBindingIndex,
   isInkStrokeBlobUri,
 } from '../../../features/ink/lib/inkStrokeText.internal';
+import type { AnchorGeometry } from '../../anchors/react/types';
 import {
-  getInternalEditorRuntimeOwner,
-  type AnchorGeometry,
   measureElementAnchorGeometry,
   resolveAnchorElement,
-  type Editor,
-} from './vnextCompat.internal';
+} from './inkLayerHost.internal';
 
 /**
  * Structural content-addressed blob store satisfied by `BlobStore`
