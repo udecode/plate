@@ -121,7 +121,10 @@ import {
   resolveWorkspaceAgentAccess,
   resolveWorkspaceApproval,
 } from '@/registry/components/editor/workspace-ai-drawer-static';
-import { REPLY_MARKDOWN_PLUGINS } from '@/registry/components/editor/workspace-ai-reply';
+import {
+  formatWorkspaceAiBlockedReason,
+  REPLY_MARKDOWN_PLUGINS,
+} from '@/registry/components/editor/workspace-ai-reply';
 
 const applyPendingDrawerEdits = ({
   authorId,
@@ -836,7 +839,10 @@ export function useWorkspaceAiDrawerController({
     );
 
     if (!resolution.allowed) {
-      return { kind: 'blocked', reason: resolution.reason };
+      return {
+        kind: 'blocked',
+        reason: formatWorkspaceAiBlockedReason(resolution.reason, entityLabel),
+      };
     }
     if (resolution.capability === 'read-only') {
       return {
@@ -938,7 +944,10 @@ export function useWorkspaceAiDrawerController({
     if (!receipt.ok || receipt.kind !== 'write') {
       return {
         kind: 'blocked',
-        reason: receipt.ok ? 'Unexpected edit response.' : receipt.reason,
+        reason: formatWorkspaceAiBlockedReason(
+          receipt.ok ? undefined : receipt.reason,
+          entityLabel
+        ),
       };
     }
 
@@ -1410,7 +1419,7 @@ export function useWorkspaceAiDrawerController({
           kind: 'blocked',
           reason: resolution.allowed
             ? `${agentName} can only read ${pageById(pending.pageId)?.title ?? `this ${entityTerms.singular}`}.`
-            : resolution.reason,
+            : formatWorkspaceAiBlockedReason(resolution.reason, entityLabel),
         };
       } else {
         const effectiveMode = clampDelivery(
@@ -1446,9 +1455,10 @@ export function useWorkspaceAiDrawerController({
               }
             : {
                 kind: 'blocked',
-                reason: receipt.ok
-                  ? 'Unexpected edit response.'
-                  : receipt.reason,
+                reason: formatWorkspaceAiBlockedReason(
+                  receipt.ok ? undefined : receipt.reason,
+                  entityLabel
+                ),
               };
       }
     }

@@ -79,6 +79,111 @@ export const ReplyCitationsContext = React.createContext<ReplyCitations | null>(
   null
 );
 
+const INTERNAL_REJECTION_CODE_RE = /^[a-z0-9]+(?:[-_:][a-z0-9]+)+$/i;
+const WRAPPED_ROOM_REJECTION_RE = /^rejected by room(?:\s*\(([^)]+)\))?$/i;
+
+export function formatWorkspaceAiBlockedReason(
+  reason: string | undefined,
+  entityLabel: WorkspaceEntityLabel = 'page'
+): string {
+  const raw = reason?.trim() ?? '';
+  const fallback = `AI couldn't apply these edits to this ${entityLabel}. Try asking again.`;
+
+  if (!raw) return fallback;
+
+  const roomMatch = WRAPPED_ROOM_REJECTION_RE.exec(raw);
+  const candidate = roomMatch ? (roomMatch[1]?.trim() ?? 'refused') : raw;
+  const normalized = candidate.toLowerCase();
+  const code = normalized.split(':')[0] ?? normalized;
+
+  if (
+    code === 'lens-read-only' ||
+    code === 'lens-blocks-read-only' ||
+    code === 'read-only-grant'
+  ) {
+    return `AI can only view this ${entityLabel}, not edit it.`;
+  }
+  if (code === 'suggest-grant-direct-edit-denied') {
+    return `AI can only suggest edits on this ${entityLabel}, not edit it directly.`;
+  }
+  if (code === 'lens-block-insert-denied') {
+    return `AI couldn't add that block type to this ${entityLabel}.`;
+  }
+  if (code === 'lens-block-remove-denied') {
+    return `AI can't remove protected content in this ${entityLabel}.`;
+  }
+  if (
+    code === 'lens-masked-block-write' ||
+    code === 'lens-masked-meta-write' ||
+    code === 'lens-masked-record-write' ||
+    code === 'lens-suggestion-masked-block'
+  ) {
+    return `AI can't edit protected or masked content in this ${entityLabel}.`;
+  }
+  if (
+    code === 'lens-step-apply-failed' ||
+    code === 'lens-unsupported-step' ||
+    code === 'lens-resolution-failed'
+  ) {
+    return fallback;
+  }
+  if (
+    code.startsWith('lens-') ||
+    code === 'block-locked' ||
+    code === 'policy' ||
+    code === 'policy-blocked' ||
+    code === 'admit-denied' ||
+    code === 'invalid-admit-decision'
+  ) {
+    return `AI couldn't apply edits to this ${entityLabel} because of editing restrictions.`;
+  }
+  if (
+    code.startsWith('doc-share-') ||
+    code === 'page-agent-access-disabled' ||
+    code === 'missing-grant' ||
+    code === 'missing-scheduled-grant' ||
+    code === 'grant-required' ||
+    code === 'grant-revoked' ||
+    code === 'grant-expired' ||
+    code === 'grant-binding-mismatch' ||
+    code === 'invalid-grant-access' ||
+    code === 'access-ceiling-none' ||
+    code === 'effective-access-none' ||
+    code === 'unauthorized' ||
+    code === 'actor-mismatch'
+  ) {
+    return `AI doesn't have permission to edit this ${entityLabel}.`;
+  }
+  if (
+    code === 'conflict' ||
+    code === 'admit-contention' ||
+    code === 'admit-contention-retry-exhausted' ||
+    code === 'base-revision-compacted' ||
+    code === 'room-head' ||
+    code === 'epoch' ||
+    code === 'stale'
+  ) {
+    return `This ${entityLabel} changed while AI was editing. Try asking again.`;
+  }
+  if (
+    code === 'disconnected' ||
+    code === 'unservable' ||
+    code === 'protocol' ||
+    code === 'stopped'
+  ) {
+    return `This ${entityLabel} is offline or reconnecting. Try again once it syncs.`;
+  }
+  if (
+    code === 'refused' ||
+    roomMatch ||
+    INTERNAL_REJECTION_CODE_RE.test(candidate)
+  ) {
+    return fallback;
+  }
+
+  return raw;
+}
+
 const ReplyStreamingContext = React.createContext(false);
 
 const MAX_REPLY_MERMAID_CACHE = 64;
@@ -866,7 +971,12 @@ export function AssistantMessage({
         />
       )}
       {outcome.kind === 'blocked' && (
-        <span className="text-xs text-muted-foreground">{outcome.reason}</span>
+        <span
+          className="text-xs text-muted-foreground"
+          data-workspace-ai-blocked=""
+        >
+          {formatWorkspaceAiBlockedReason(outcome.reason, entityLabel)}
+        </span>
       )}
       {outcome.kind === 'pending' && (
         <EditProposalCard
