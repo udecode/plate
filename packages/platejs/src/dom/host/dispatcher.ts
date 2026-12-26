@@ -106,7 +106,11 @@ function createHostDispatcher(root: Document | ShadowRoot): HostDispatcher {
       ) {
         const hit = find(getComposedEventTarget(ev));
         const prev = ptr;
-        ptr = t === 'pointerdown' ? hit : null;
+        ptr =
+          t === 'pointerdown' ||
+          (t === 'pointerup' && (ev as PointerEvent).pointerType === 'touch')
+            ? hit
+            : null;
         if (prev && prev !== hit) prev._ptr?.(ev, false);
         hit?._ptr?.(ev, true);
         return;

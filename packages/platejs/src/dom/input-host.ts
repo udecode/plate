@@ -3046,6 +3046,7 @@ const onCopyCut: EvFn = (h, ev) => {
 const WAKE_MAP: Record<string, EvFn> = {
   beforeinput: onBeforeInput,
   click: onClick,
+  compositionend: finishComp,
   compositionstart: startComp,
   copy: onCopyCut,
   cut: onCopyCut,
@@ -3061,7 +3062,6 @@ const WAKE_MAP: Record<string, EvFn> = {
 };
 const ACTIVE_MAP: Record<string, EvFn> = {
   blur: onBlur,
-  compositionend: finishComp,
   compositionupdate: (h, ev) => {
     if (h.cj) noteRejected(h);
     else h.cb = (ev as CompositionEvent).data;
