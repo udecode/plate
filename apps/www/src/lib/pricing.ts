@@ -553,7 +553,7 @@ export const DOCS_TIERS = [
   {
     ...getDocsTier('pro'),
     href: '/docs/pro',
-    includes: `Plate Space, Paper, Plate Agent, ${PRO_SLICE_COUNT} modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills.`,
+    includes: `3 web app templates (Plate Space, Paper, Plate Agent), ${PRO_SLICE_COUNT} source packs, and ${PRO_SKILL_COUNT} deploy and upgrade skills.`,
   },
   {
     ...getDocsTier('business'),

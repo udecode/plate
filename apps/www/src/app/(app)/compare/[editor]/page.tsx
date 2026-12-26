@@ -1,8 +1,10 @@
+import { ArrowRightIcon, ArrowUpRightIcon } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 import { Comparison, PeerResults } from '@/components/bench/comparison';
 import { ReportPage, reportMetadata } from '@/components/bench/report';
+import { Button } from '@/components/ui/button';
 import { getBenchmark } from '@/lib/bench/loader';
 
 type Props = { params: Promise<{ editor: string }> };
@@ -47,6 +49,18 @@ export default async function EditorPage(props: Props) {
       section="compare"
       title={`Plate vs ${peer.name}`}
       description={peer.tradeoff}
+      actions={
+        <>
+          <Button asChild className="shadow-none" size="sm">
+            <Link href="/docs/installation">Get started</Link>
+          </Button>
+          <Button asChild className="shadow-none" size="sm" variant="outline">
+            <Link href={migrateHref}>
+              {hasGuide ? `Migrate from ${peer.name}` : 'Migration guides'}
+            </Link>
+          </Button>
+        </>
+      }
     >
       <Comparison peers={[peer]} />
       <div className="grid gap-7 sm:grid-cols-2 sm:gap-10">
@@ -58,10 +72,16 @@ export default async function EditorPage(props: Props) {
             {peer.strength}
           </p>
           <a
-            className="mt-3 inline-block text-sm font-medium underline underline-offset-4"
+            className="mt-3 inline-flex items-center gap-1 text-sm font-medium underline underline-offset-4"
             href={peer.source}
+            rel="noreferrer"
+            target="_blank"
           >
             {peer.name} documentation
+            <ArrowUpRightIcon
+              aria-hidden
+              className="size-3.5 text-muted-foreground"
+            />
           </a>
         </section>
         <section>
@@ -72,12 +92,16 @@ export default async function EditorPage(props: Props) {
             {peer.migration}
           </p>
           <Link
-            className="mt-3 inline-block text-sm font-medium underline underline-offset-4"
+            className="mt-3 inline-flex items-center gap-1 text-sm font-medium underline underline-offset-4"
             href={migrateHref}
           >
             {hasGuide
               ? `${peer.name} migration guide`
               : 'Editor migration guides'}
+            <ArrowRightIcon
+              aria-hidden
+              className="size-3.5 text-muted-foreground"
+            />
           </Link>
         </section>
       </div>

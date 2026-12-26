@@ -1,5 +1,5 @@
 import {
-  ArrowUpRightIcon,
+  ArrowRightIcon,
   DownloadIcon,
   FileTextIcon,
   TriangleAlertIcon,
@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import { siteConfig } from '@/config/site';
 import { getBenchmark } from '@/lib/bench/loader';
 import { methodFields, warning } from '@/lib/bench/results';
+import { createOgImageUrl } from '@/lib/og-signature';
 import { cn } from '@/lib/utils';
 
 const sections = { bench: 'Benchmarks', compare: 'Compare editors' };
@@ -23,25 +24,43 @@ export function reportMetadata(
   id?: string
 ): Metadata {
   const url = `${siteConfig.url}/${section}`;
+  const canonical = id ? `${url}/${id}` : url;
+  const ogImage = createOgImageUrl(title, description);
   return {
     title,
     description,
     alternates: {
-      canonical: id ? `${url}/${id}` : url,
+      canonical,
       ...(!id && { types: { 'text/markdown': `${url}.md` } }),
     },
+    openGraph: {
+      description,
+      images: [{ url: ogImage }],
+      title,
+      url: canonical,
+    },
     robots: warning(getBenchmark()) ? { index: false } : undefined,
+    twitter: {
+      card: 'summary_large_image',
+      description,
+      images: [{ url: ogImage }],
+      title,
+    },
   };
 }
 
 export function ReportPage({
+  actions,
   section,
   title,
+  heading,
   description,
   children,
 }: {
+  actions?: ReactNode;
   section: Section;
   title: string;
+  heading?: ReactNode;
   description: string;
   children: ReactNode;
 }) {
@@ -79,11 +98,16 @@ export function ReportPage({
       </nav>
       <header className="pt-6 pb-5 sm:pt-10 sm:pb-7">
         <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
-          {title}
+          {heading ?? title}
         </h1>
         <p className="mt-3 max-w-2xl text-base leading-relaxed text-pretty text-muted-foreground">
           {description}
         </p>
+        {actions && (
+          <div className="mt-5 flex flex-wrap items-center gap-2.5">
+            {actions}
+          </div>
+        )}
         {message && (
           <p className="mt-5 flex items-start gap-2 rounded-md border border-amber-600/25 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-950 dark:text-amber-200">
             <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
@@ -119,7 +143,7 @@ function SuiteLinks() {
             >
               <span className="flex items-center justify-between font-medium">
                 {suite.label}
-                <ArrowUpRightIcon
+                <ArrowRightIcon
                   aria-hidden
                   className="size-4 text-muted-foreground"
                 />

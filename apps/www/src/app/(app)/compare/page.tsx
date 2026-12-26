@@ -14,7 +14,16 @@ export const metadata = reportMetadata('compare', title, description);
 export default function ComparePage() {
   const { peers } = getBenchmark();
   return (
-    <ReportPage section="compare" title={title} description={description}>
+    <ReportPage
+      section="compare"
+      title={title}
+      heading={
+        <>
+          Compare <span className="whitespace-nowrap">rich-text</span> editors
+        </>
+      }
+      description={description}
+    >
       <Comparison peers={peers} />
       <section>
         <h2 className="text-2xl font-semibold tracking-tight">

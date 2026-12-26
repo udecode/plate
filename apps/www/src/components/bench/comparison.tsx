@@ -1,9 +1,14 @@
-import { ArrowUpRightIcon } from 'lucide-react';
+import { ArrowRightIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { getBenchmark } from '@/lib/bench/loader';
 import { plateFeatures } from '@/lib/bench/peers';
-import { formatValue, peerSlices } from '@/lib/bench/results';
+import {
+  formatLaneLabel,
+  formatValue,
+  peerSlices,
+  representativePeerSlices,
+} from '@/lib/bench/results';
 import type { Peer } from '@/lib/bench/schema';
 import { cn } from '@/lib/utils';
 
@@ -40,7 +45,7 @@ export function Comparison({ peers }: { peers: Peer[] }) {
                 href={`/compare/${row.id}`}
               >
                 {row.name}{' '}
-                <ArrowUpRightIcon
+                <ArrowRightIcon
                   aria-hidden
                   className="size-4 text-muted-foreground"
                 />
@@ -66,6 +71,16 @@ export function Comparison({ peers }: { peers: Peer[] }) {
 export function PeerResults({ peer }: { peer: Peer }) {
   const report = getBenchmark();
   const slices = peerSlices(report, peer);
+  const featured = representativePeerSlices(slices);
+  const surfaceOrder = new Map(
+    report.surfaces.map((surface, index) => [surface.id, index])
+  );
+  const sortBySurface = <T extends { surface: { id: string } }>(rows: T[]) =>
+    [...rows].sort(
+      (a, b) =>
+        (surfaceOrder.get(a.surface.id) ?? 99) -
+        (surfaceOrder.get(b.surface.id) ?? 99)
+    );
   return (
     <section>
       <h2 className="text-xl font-semibold tracking-tight">Time to frame</h2>
@@ -82,15 +97,16 @@ export function PeerResults({ peer }: { peer: Peer }) {
       ) : (
         <>
           <p className="mt-2 text-sm text-muted-foreground">
-            Each row pairs the same workload and rendering group. Lower is
-            better. Open a suite for memory, synchronous work and frame gaps.
+            Heaviest paired workload per benchmark suite in the same rendering
+            group. Lower is better. Open a suite for memory, synchronous work
+            and frame gaps.
           </p>
-          <div className="mt-4 max-h-[34rem] overflow-auto rounded-lg border">
+          <div className="mt-4 overflow-x-auto rounded-lg border">
             <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
               <caption className="sr-only">
                 Paired time to frame in milliseconds
               </caption>
-              <thead className="sticky top-0 bg-muted text-xs text-muted-foreground max-md:sr-only">
+              <thead className="bg-muted text-xs text-muted-foreground max-md:sr-only">
                 <tr className="*:px-4 *:py-3 *:font-medium">
                   <th scope="col" className="text-left">
                     Workload
@@ -100,7 +116,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                 </tr>
               </thead>
               <tbody className="divide-y max-md:block">
-                {slices.map(({ suite, lane, group, matches, plate }) => (
+                {featured.map(({ suite, lane, group, matches, plate }) => (
                   <tr
                     key={`${suite.id}:${lane.id}:${group}`}
                     className="max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:*:px-4 md:*:py-3"
@@ -113,35 +129,52 @@ export function PeerResults({ peer }: { peer: Peer }) {
                         href={`/bench/${suite.id}`}
                         className="hover:underline"
                       >
-                        {lane.label}
+                        {formatLaneLabel(lane.label)}
                       </Link>
                       <span className="block text-xs font-normal text-muted-foreground">
                         {suite.label} · {group}
                       </span>
                     </th>
-                    {[plate, matches].map((rows) => (
-                      <td key={rows[0].surface.editor} className="space-y-2">
-                        <span className="text-xs text-muted-foreground md:hidden">
-                          {rows[0].surface.editor === 'plate'
-                            ? 'Plate'
-                            : peer.name}
-                        </span>
-                        {rows.map(({ surface, value }) => (
-                          <div key={surface.id}>
-                            {formatValue(value, 'ms')}
-                            <span className="block text-xs text-muted-foreground">
-                              {report.provenance.versions[surface.package]} ·{' '}
-                              {surface.mode}
-                            </span>
-                          </div>
-                        ))}
-                      </td>
-                    ))}
+                    {[sortBySurface(plate), sortBySurface(matches)].map(
+                      (rows) => (
+                        <td key={rows[0].surface.editor} className="space-y-2">
+                          <span className="text-xs text-muted-foreground md:hidden">
+                            {rows[0].surface.editor === 'plate'
+                              ? 'Plate'
+                              : peer.name}
+                          </span>
+                          {rows.map(({ surface, value }) => (
+                            <div key={surface.id}>
+                              {formatValue(value, 'ms')}
+                              <span className="block text-xs text-muted-foreground">
+                                {report.provenance.versions[surface.package]} ·{' '}
+                                {surface.mode}
+                              </span>
+                            </div>
+                          ))}
+                        </td>
+                      )
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {slices.length > featured.length && (
+            <p className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                Showing {featured.length} representative workloads of{' '}
+                {slices.length} paired runs.
+              </span>
+              <Link
+                className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                href="/bench"
+              >
+                View all {slices.length} workloads
+                <ArrowRightIcon aria-hidden className="size-3.5" />
+              </Link>
+            </p>
+          )}
         </>
       )}
     </section>
