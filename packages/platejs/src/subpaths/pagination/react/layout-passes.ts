@@ -10,7 +10,13 @@ import type {
   PageSettings,
   ResolvedPageMetrics,
 } from '../../../pagination';
-import { estimateBlockHeight } from '../../../pagination/estimate';
+import {
+  type BlockHeightCalibrator,
+  createBlockHeightCalibrator,
+  estimateBlockMetrics,
+  readAstBlockFlowHints,
+} from '../../../pagination/calibrator';
+import { measureWeightedTextUnits } from '../../../pagination/estimate';
 import {
   blockFlowFlags,
   buildInitialPageLayoutSnapshot,
@@ -60,6 +66,27 @@ import type {
   PaginationRenderFootnotesProps,
   ScrollWindowMetrics,
 } from './types';
+
+const EDITABLE_CALIBRATORS = new WeakMap<
+  HTMLElement,
+  { readonly calibrator: BlockHeightCalibrator; widthPx: number }
+>();
+
+function getCalibratorForEditable(
+  editable: HTMLElement,
+  contentWidthPx: number
+): BlockHeightCalibrator {
+  const w = Math.round(contentWidthPx);
+  let entry = EDITABLE_CALIBRATORS.get(editable);
+  if (!entry) {
+    entry = { calibrator: createBlockHeightCalibrator(), widthPx: w };
+    EDITABLE_CALIBRATORS.set(editable, entry);
+  } else if (Math.abs(entry.widthPx - w) > 1) {
+    entry.calibrator.reset();
+    entry.widthPx = w;
+  }
+  return entry.calibrator;
+}
 
 export interface CachedProbedBlock {
   readonly naturalHeight: number;
@@ -1250,6 +1277,36 @@ export function runUnifiedLayoutPass(
     settings.sections && settings.sections.length > 1
   );
   const estCtx = { contentWidthPx: metrics.contentWidth };
+  const calibrator = isVirtualized
+    ? getCalibratorForEditable(editable, metrics.contentWidth)
+    : undefined;
+  if (calibrator && !calibrator.isFrozen() && editor) {
+    const widthBucket = Math.round(metrics.contentWidth / 16);
+    for (const [idx, el] of mountedByIndex) {
+      if (calibrator.isFrozen()) break;
+      const md = measuredData.get(idx);
+      const lineCount = md?.probed?.lines.length ?? 0;
+      if (!md || lineCount < 2 || tableMetaByIndex.has(idx)) continue;
+      const node = blockAt(editor, idx, normRoot);
+      const blockType =
+        node &&
+        typeof node === 'object' &&
+        'type' in node &&
+        typeof node.type === 'string'
+          ? node.type
+          : el.tagName.toLowerCase();
+      const bm = blockMargins.get(allKeys[idx]);
+      calibrator.observe({
+        blockType,
+        heightPx: md.height,
+        lineCount,
+        marginBottomPx: bm?.marginBottom ?? 0,
+        marginTopPx: bm?.marginTop ?? 0,
+        weightedUnits: measureWeightedTextUnits(el.textContent ?? ''),
+        widthBucket,
+      });
+    }
+  }
   const items = new Array<FlowBlockItem>(totalCount);
 
   for (let i = 0; i < totalCount; i += 1) {
@@ -1260,17 +1317,24 @@ export function runUnifiedLayoutPass(
     const md = measuredData.get(i);
     let height = tableMeta ? tableMeta.naturalHeight : md?.height;
 
+    const blockNode = !el && editor ? blockAt(editor, i, normRoot) : undefined;
+    const estMetrics =
+      blockNode &&
+      height === undefined &&
+      measuredHeights.get(key) === undefined
+        ? estimateBlockMetrics(blockNode, estCtx, calibrator)
+        : undefined;
+
     if (height === undefined) {
       height = measuredHeights.get(key);
       if (height === undefined) {
         if (toroidalHost?.isBlockMeasured(i)) {
           height = toroidalHost.getNaturalHeight(i);
           measuredHeights.set(key, height);
+        } else if (estMetrics) {
+          ({ height } = estMetrics);
         } else if (editor) {
-          const blockNode = blockAt(editor, i, normRoot);
-          height = blockNode
-            ? estimateBlockHeight(blockNode, estCtx)
-            : (virtualizedChild?.estimatedBlockSize ?? 48);
+          height = virtualizedChild?.estimatedBlockSize ?? 48;
         } else height = 0;
       }
     }
@@ -1300,11 +1364,15 @@ export function runUnifiedLayoutPass(
             );
 
     const citations = activeFlow?.blockFootnotes.get(key);
+    const baseHints = el
+      ? readBlockFlowHints(el)
+      : estMetrics
+        ? estMetrics.flowHints
+        : blockNode
+          ? readAstBlockFlowHints(blockNode)
+          : {};
     items[i] = {
-      ...mergeHints(
-        el ? readBlockFlowHints(el) : {},
-        activeFlow?.blockHints.get(key)
-      ),
+      ...mergeHints(baseHints, activeFlow?.blockHints.get(key)),
       collapsedMarginTop,
       ...(md?.probed && !tableMeta
         ? {
@@ -1313,7 +1381,14 @@ export function runUnifiedLayoutPass(
             lines: md.probed.lines,
             splittable: true,
           }
-        : {}),
+        : estMetrics?.splittable && !tableMeta
+          ? {
+              splittable: true,
+              ...(estMetrics.syntheticLineHeight !== undefined
+                ? { syntheticLineHeight: estMetrics.syntheticLineHeight }
+                : {}),
+            }
+          : {}),
       ...(tableMeta
         ? { table: tableMeta, trailingPadding: tableMeta.trailingPadding }
         : {}),

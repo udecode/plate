@@ -1826,6 +1826,267 @@ async function runInv13(): Promise<void> {
 }
 
 await runInv13();
+
+// PAG-INV-14: R3 Wave-1 Solver Invariants (pinned oversized cantSplit, multi-page table continuation visBottom,
+// relaxed Δp!=0 checkpoint cellSplits shift, keepWithNext vs pageBreakBefore, multi-col footnote defs + domFlowBottom,
+// O(1) footnote checkpoint index, syntheticLineHeight + calibrator + bounded solve)
+async function runInv14(): Promise<void> {
+  const { createBlockHeightCalibrator, estimateBlockMetrics } =
+    await import('../src/pagination/calibrator');
+
+  const sec200: FlowSolverSection = {
+    contentHeight: 200,
+    contentLeft: 20,
+    contentTop: 20,
+    contentWidth: 400,
+    pageGap: 20,
+    pageHeight: 240,
+    pageWidth: 440,
+  };
+
+  // 1. Pinned header + oversized cantSplit first body row must not orphan header on Page 0
+  const pinnedRes = solvePages(
+    [
+      {
+        height: 220,
+        key: 'tbl-pinned',
+        table: {
+          firstGroupHeight: 220,
+          firstRowOffset: 0,
+          groupStartRow: [0, 1],
+          pinnedHeaderRowCount: 1,
+          pinnedOpeningHeight: 220,
+          rowCantSplit: [false, true],
+          rowHeights: [40, 180],
+          rowKeys: ['h0', 'r1'],
+        },
+      },
+    ],
+    [sec200]
+  );
+  if (pinnedRes.pages.length > 2) {
+    throw new Error(
+      `PAG-INV-14[1] pinned header + oversized cantSplit row exploded to ${pinnedRes.pages.length} pages`
+    );
+  }
+
+  // 2. Multi-page table continuation page must not inherit opening page fnUsed
+  const visBottomRes = solvePages(
+    [
+      { footnotes: [{ height: 60, id: 'fn-open' }], height: 60, key: 'p0' },
+      {
+        height: 220,
+        key: 'tbl-vis',
+        table: {
+          firstGroupHeight: 50,
+          firstRowOffset: 0,
+          groupStartRow: [0, 1],
+          pinnedHeaderRowCount: 0,
+          pinnedOpeningHeight: 50,
+          rowCantSplit: [true, true],
+          rowHeights: [50, 170],
+          rowKeys: ['r0', 'r1'],
+        },
+      },
+    ],
+    [sec200]
+  );
+  if (visBottomRes.placements[1]?.endPageIndex !== 1) {
+    throw new Error(
+      `PAG-INV-14[2] continuation page leaked opening fnUsed: endPageIndex=${visBottomRes.placements[1]?.endPageIndex}`
+    );
+  }
+
+  // 3. Relaxed checkpoint suffix reuse with Δp=+1 shifts cellSplits[].pageIndex and sectionPageIndex
+  const cellSplitBlocks: FlowSolverBlock[] = [
+    { height: 60, key: 'b0' },
+    { height: 60, key: 'b1' },
+    { height: 60, key: 'b2' },
+    { height: 60, key: 'b3' },
+    { height: 60, key: 'b4' },
+    {
+      height: 360,
+      key: 'b5-tbl',
+      table: {
+        firstGroupHeight: 40,
+        firstRowOffset: 0,
+        groupStartRow: [0, 1],
+        pinnedHeaderRowCount: 0,
+        pinnedOpeningHeight: 40,
+        rowCantSplit: [false, false],
+        rowHeights: [40, 320],
+        rowKeys: ['th', 'tall'],
+      },
+    },
+  ];
+  const baseCellRes = solvePages(cellSplitBlocks, [sec200]);
+  const grownBlocks = cellSplitBlocks.map((b, idx) =>
+    idx === 0 ? { ...b, height: 190 } : b
+  );
+  const fullCellRes = solvePages(grownBlocks, [sec200]);
+  const incCellRes = solvePages(grownBlocks, [sec200], {
+    dirtyEndBlockIndex: 0,
+    fromCheckpoint: baseCellRes.checkpoints[0],
+    previousResult: baseCellRes,
+  });
+  if (
+    JSON.stringify(incCellRes.placements) !==
+      JSON.stringify(fullCellRes.placements) ||
+    JSON.stringify(incCellRes.pages) !== JSON.stringify(fullCellRes.pages)
+  ) {
+    throw new Error(
+      'PAG-INV-14[3] Δp=+1 relaxed checkpoint suffix reuse diverged on cellSplits/sectionPageIndex'
+    );
+  }
+
+  // 4. keepWithNext before pageBreakBefore must not strand sticky block on an extra page
+  const kwnRes = solvePages(
+    [
+      { height: 60, key: 'p0' },
+      { height: 20, keepWithNext: true, key: 'h1' },
+      { height: 40, key: 'p2', pageBreakBefore: true },
+    ],
+    [{ ...sec200, contentHeight: 100, pageHeight: 140 }]
+  );
+  if (kwnRes.pages.length !== 2 || kwnRes.placements[1]?.pageIndex !== 0) {
+    throw new Error(
+      `PAG-INV-14[4] keepWithNext before pageBreakBefore stranded sticky block: pages=${kwnRes.pages.length}`
+    );
+  }
+
+  // 5. Multi-column section must skip reserved footnote definition block + zero bogus breaksByKey
+  const multiColSec: FlowSolverSection = {
+    ...sec200,
+    columnCount: 2,
+    columnGap: 20,
+  };
+  const mcRes = solvePages(
+    [
+      {
+        footnotes: [{ height: 24, id: 'fn-mc' }],
+        height: 40,
+        key: 'mc0',
+        sectionIndex: 0,
+      },
+      { height: 80, key: 'fn-mc', sectionIndex: 0 },
+      { height: 40, key: 's1', sectionIndex: 1 },
+    ],
+    [multiColSec, sec200]
+  );
+  const fnPl = mcRes.placements.find((p) => p.key === 'fn-mc');
+  if (!fnPl || fnPl.height !== 0) {
+    throw new Error(
+      `PAG-INV-14[5a] multi-col did not zero reserved footnote def: ${JSON.stringify(fnPl)}`
+    );
+  }
+  const mcSlice = solveLayoutToSliceState(
+    [
+      { collapsedMarginTop: 0, height: 120, key: 'c0', sectionIndex: 0 },
+      { collapsedMarginTop: 0, height: 120, key: 'c1', sectionIndex: 0 },
+      { collapsedMarginTop: 0, height: 40, key: 's1', sectionIndex: 1 },
+    ],
+    resolvePageMetrics({
+      margins: 20,
+      preset: 'letter',
+      sections: [
+        {
+          afterBlockIndex: 1,
+          columns: { count: 2, spacePx: 20 },
+          margins: 20,
+          preset: 'letter',
+        },
+        { margins: 20, preset: 'letter' },
+      ],
+      size: { heightPx: 240, widthPx: 440 },
+    }),
+    {
+      settings: {
+        margins: 20,
+        preset: 'letter',
+        sections: [
+          {
+            afterBlockIndex: 1,
+            columns: { count: 2, spacePx: 20 },
+            margins: 20,
+            preset: 'letter',
+          },
+          { margins: 20, preset: 'letter' },
+        ],
+        size: { heightPx: 240, widthPx: 440 },
+      },
+    }
+  );
+  if (mcSlice.breaksByKey.has('c0') || mcSlice.breaksByKey.has('c1')) {
+    throw new Error('PAG-INV-14[5b] multi-col page emitted bogus breaksByKey');
+  }
+
+  // 6. Synthetic uniform line splitting + calibrator + AST flow hints + bounded solve
+  const synthRes = solvePages(
+    [
+      { height: 150, key: 'lead' },
+      { height: 240, key: 'long-p', splittable: true, syntheticLineHeight: 24 },
+    ],
+    [sec200]
+  );
+  if (
+    synthRes.placements[1]?.pageIndex !== 0 ||
+    synthRes.placements[1]?.endPageIndex !== 1 ||
+    !synthRes.placements[1]?.lineBreaks[0]?.synthetic
+  ) {
+    throw new Error(
+      `PAG-INV-14[6a] syntheticLineHeight failed to split cleanly: ${JSON.stringify(synthRes.placements[1])}`
+    );
+  }
+  const cal = createBlockHeightCalibrator();
+  for (let s = 0; s < 10; s += 1) {
+    cal.observe({
+      blockType: 'p',
+      heightPx: 96,
+      lineCount: 4,
+      marginBottomPx: 0,
+      marginTopPx: 0,
+      weightedUnits: 140,
+      widthBucket: 20,
+    });
+  }
+  const est = estimateBlockMetrics(
+    {
+      children: [{ text: 'word '.repeat(50) }],
+      keepWithNext: true,
+      pageBreakBefore: true,
+      type: 'p',
+    },
+    { contentWidthPx: 320 },
+    cal
+  );
+  if (
+    !est.flowHints.pageBreakBefore ||
+    !est.flowHints.keepWithNext ||
+    !est.splittable ||
+    !est.syntheticLineHeight
+  ) {
+    throw new Error(
+      `PAG-INV-14[6b] estimateBlockMetrics dropped AST flow hints or syntheticLineHeight: ${JSON.stringify(est)}`
+    );
+  }
+
+  const bounded = solvePages(
+    Array.from({ length: 500 }, (_, idx) => ({ height: 60, key: `b${idx}` })),
+    [sec200],
+    { stopAfterBlockIndex: 20 }
+  );
+  if (bounded.placements.length > 40) {
+    throw new Error(
+      `PAG-INV-14[6c] stopAfterBlockIndex did not bound solve: placements=${bounded.placements.length}`
+    );
+  }
+
+  console.log(
+    '[PASS] PAG-INV-14 R3 Wave-1 solver invariants + O(1) footnote checkpoints + synthetic split + calibrator + bounded solve'
+  );
+}
+
+await runInv14();
 console.log(
-  'ALL PAGINATION SOLVER INVARIANTS PASSED (13/13 invariants + 6/6 calibrations)'
+  'ALL PAGINATION SOLVER INVARIANTS PASSED (14/14 invariants + 6/6 calibrations)'
 );

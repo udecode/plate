@@ -31,6 +31,7 @@ import {
 } from './page-settings';
 import {
   type FlowCheckpoint,
+  type FlowFootnoteBudget,
   type FlowSolverBlock,
   type FlowSolverResult,
   type FlowSolverSection,
@@ -219,11 +220,12 @@ function expandTransitiveFootnotes(
 }
 
 export interface SolveLayoutOptions {
-  readonly budget?: PageInsertionBudget;
+  readonly budget?: FlowFootnoteBudget | PageInsertionBudget;
   readonly dirtyEndBlockIndex?: number;
   readonly fromCheckpoint?: FlowCheckpoint;
   readonly previousResult?: FlowSolverResult;
   readonly settings?: PageSettings;
+  readonly stopAfterBlockIndex?: number;
 }
 
 /** Sole unified pagination layout entry point delegating directly to `solvePages()`. */
@@ -251,48 +253,34 @@ export function solveLayoutToSliceState(
   }
   const expandedFns = hasAnyFootnotes ? expandTransitiveFootnotes(items) : null;
 
-  const solverBlocks: FlowSolverBlock[] = items.map((item, i) => {
-    const h = Math.max(0, item.height);
+  for (let i = 0; i < count; i += 1) {
+    const item = items[i];
     keys[i] = item.key;
-    heights[i] = h;
+    heights[i] = Math.max(0, item.height);
     collapsedMargins[i] = item.collapsedMarginTop;
     flowFlags[i] = blockFlowFlags(item);
     trailingPaddings[i] = Math.max(0, item.trailingPadding ?? 0);
-    const fns = expandedFns?.get(item.key);
-    return {
-      collapsedMarginTop: item.collapsedMarginTop,
-      ...(item.columnBreakBefore ? { columnBreakBefore: true } : {}),
-      ...(item.columnSpan ? { columnSpan: item.columnSpan } : {}),
-      ...(item.containerPadBottom !== undefined
-        ? { containerPadBottom: item.containerPadBottom }
-        : {}),
-      ...(item.containerPadTop !== undefined
-        ? { containerPadTop: item.containerPadTop }
-        : {}),
-      ...(fns ? { footnotes: fns } : {}),
-      height: h,
-      ...(item.keepLinesTogether ? { keepLinesTogether: true } : {}),
-      ...(item.keepWithNext ? { keepWithNext: true } : {}),
-      key: item.key,
-      ...(item.lines ? { lines: item.lines } : {}),
-      ...(item.pageBreakAfter ? { pageBreakAfter: true } : {}),
-      ...(item.pageBreakBefore ? { pageBreakBefore: true } : {}),
-      ...(item.sectionIndex !== undefined
-        ? { sectionIndex: item.sectionIndex }
-        : {}),
-      ...(item.splittable ? { splittable: true } : {}),
-      ...(item.table ? { table: item.table } : {}),
-      ...(item.trailingPadding !== undefined
-        ? { trailingPadding: item.trailingPadding }
-        : {}),
-      ...(item.widowControl !== undefined
-        ? { widowControl: item.widowControl }
-        : {}),
-    };
-  });
+  }
+
+  const solverBlocks: readonly FlowSolverBlock[] = expandedFns
+    ? items.map((item, i) => {
+        const fns = expandedFns.get(item.key);
+        return fns
+          ? { ...item, footnotes: fns, height: heights[i] }
+          : { ...item, height: heights[i] };
+      })
+    : items;
 
   const solverSections = buildSolverSections(metrics, options?.settings);
+  const flowBudget: FlowFootnoteBudget | undefined =
+    options?.budget &&
+    ('footnoteGapPx' in options.budget ||
+      'footnoteSeparatorHeightPx' in options.budget ||
+      'maxFootnoteAreaRatio' in options.budget)
+      ? options.budget
+      : undefined;
   const solverResult = solvePages(solverBlocks, solverSections, {
+    ...(flowBudget ? { budget: flowBudget } : {}),
     ...(options?.dirtyEndBlockIndex !== undefined
       ? { dirtyEndBlockIndex: options.dirtyEndBlockIndex }
       : {}),
@@ -301,6 +289,9 @@ export function solveLayoutToSliceState(
       : {}),
     ...(options?.previousResult
       ? { previousResult: options.previousResult }
+      : {}),
+    ...(options?.stopAfterBlockIndex !== undefined
+      ? { stopAfterBlockIndex: options.stopAfterBlockIndex }
       : {}),
   });
 
@@ -359,15 +350,26 @@ export function solveLayoutToSliceState(
     };
   };
 
+  const sectionContentRects = solverSections.map((sec) =>
+    Object.freeze({
+      height: Math.max(1, sec.contentHeight),
+      left: sec.contentLeft ?? 0,
+      top: sec.contentTop ?? 0,
+      width: Math.max(1, sec.contentWidth),
+    })
+  );
+
   const pages: PageLayoutPage[] =
     solverResult.pages.length > 0
       ? solverResult.pages.map((p) => {
-          const contentRect: PageRect = Object.freeze({
-            height: p.contentHeight,
-            left: p.contentLeft,
-            top: p.contentTop,
-            width: p.contentWidth,
-          });
+          const contentRect: PageRect =
+            sectionContentRects[p.sectionIndex] ??
+            Object.freeze({
+              height: p.contentHeight,
+              left: p.contentLeft,
+              top: p.contentTop,
+              width: p.contentWidth,
+            });
           const colMeta = buildPageColumns(p);
           if (p.footnotes.length === 0) {
             return Object.freeze({
@@ -458,23 +460,24 @@ export function solveLayoutToSliceState(
     const mt = collapsedMargins[i] ?? 0;
     const flowNatTop = (seenVisible ? domFlowBottom : firstBodyStart) + mt;
     const pageCols = solverResult.pages[pl.pageIndex]?.columnCount ?? 1;
-    if (
-      seenVisible &&
-      pl.columnIndex === 0 &&
-      (pageCols === 1 || pl.top > flowNatTop + EPSILON) &&
-      pl.top - flowNatTop > EPSILON
-    ) {
-      const extraPush = pl.top - flowNatTop;
-      breaksByKey.set(key, {
-        appliedMarginTop: mt + extraPush,
-        extraPush,
-        index: i,
-        key,
-        pageIndex: pl.pageIndex,
-      });
+    if (pageCols === 1) {
+      if (
+        seenVisible &&
+        pl.columnIndex === 0 &&
+        pl.top - flowNatTop > EPSILON
+      ) {
+        const extraPush = pl.top - flowNatTop;
+        breaksByKey.set(key, {
+          appliedMarginTop: mt + extraPush,
+          extraPush,
+          index: i,
+          key,
+          pageIndex: pl.pageIndex,
+        });
+      }
+      domFlowBottom = Math.max(domFlowBottom, pl.top + pl.height);
+      seenVisible = true;
     }
-    domFlowBottom = Math.max(domFlowBottom, pl.top + pl.height);
-    seenVisible = true;
   }
 
   return {
@@ -547,7 +550,17 @@ export function buildSnapshotFromSliceState(
   const displayNum = (p: number): number | null =>
     p < 0 || p >= pageCount || (p === 0 && !showOnFirst) ? null : startAt + p;
 
-  const blockToPage = new Map<string, PageBlockLocation>();
+  let keyToIndex: Map<string, number> | null = null;
+  const ensureKeyIndex = () => {
+    if (!keyToIndex) {
+      keyToIndex = new Map<string, number>();
+      for (let i = 0; i < state.keys.length; i += 1) {
+        const k = state.keys[i];
+        if (k) keyToIndex.set(k, i);
+      }
+    }
+    return keyToIndex;
+  };
   const makeLoc = (s: number, e: number): PageBlockLocation => {
     const pg = state.pages[s];
     return Object.freeze({
@@ -559,27 +572,35 @@ export function buildSnapshotFromSliceState(
       sectionPageIndex: pg?.sectionPageIndex ?? s,
     });
   };
-  const locations = state.keys.map((k, i) => {
-    const loc = makeLoc(
-      state.blockPages[i] ?? 0,
-      state.blockEndPages[i] ?? state.blockPages[i] ?? 0
-    );
-    if (k) blockToPage.set(k, loc);
-    return loc;
-  });
-  locations.forEach((loc, i) => {
-    if (!blockToPage.has(String(i))) blockToPage.set(String(i), loc);
-  });
-  for (const [insKey, pp] of state.placedInsertionPages) {
-    if (!blockToPage.has(insKey)) blockToPage.set(insKey, makeLoc(pp, pp));
-  }
+  const lookupPageOfBlock = (
+    rawKey: NodeKey | string
+  ): PageBlockLocation | null => {
+    const k = String(rawKey);
+    const idx = ensureKeyIndex().get(k);
+    if (idx !== undefined) {
+      const s = state.blockPages[idx] ?? 0;
+      const e = state.blockEndPages[idx] ?? s;
+      return makeLoc(s, e);
+    }
+    const insPage = state.placedInsertionPages.get(k);
+    if (insPage !== undefined) return makeLoc(insPage, insPage);
+    if (/^\d+$/.test(k)) {
+      const numIdx = Number.parseInt(k, 10);
+      if (numIdx >= 0 && numIdx < state.keys.length) {
+        const s = state.blockPages[numIdx] ?? 0;
+        const e = state.blockEndPages[numIdx] ?? s;
+        return makeLoc(s, e);
+      }
+    }
+    return null;
+  };
 
   const hasPlacedFns = state.pages.some((p) => Boolean(p.footnotes?.length));
   const fnsByPage = new Map<number, PagePlacedFootnote[]>();
   if (!hasPlacedFns && flowSnapshot?.legacyFootnotes) {
     for (const fn of flowSnapshot.legacyFootnotes) {
       const pIdx = fn.originBlockKey
-        ? (blockToPage.get(fn.originBlockKey)?.pageIndex ?? 0)
+        ? (lookupPageOfBlock(fn.originBlockKey)?.pageIndex ?? 0)
         : 0;
       const list = fnsByPage.get(pIdx) ?? [];
       list.push(
@@ -613,7 +634,7 @@ export function buildSnapshotFromSliceState(
 
   const markersByPageAndKind = new Map<string, string[]>();
   for (const m of flowSnapshot?.markers ?? []) {
-    const mk = `${blockToPage.get(m.blockKey)?.pageIndex ?? 0}:${m.kind}`;
+    const mk = `${lookupPageOfBlock(m.blockKey)?.pageIndex ?? 0}:${m.kind}`;
     const list = markersByPageAndKind.get(mk) ?? [];
     list.push(m.value);
     markersByPageAndKind.set(mk, list);
@@ -621,12 +642,14 @@ export function buildSnapshotFromSliceState(
 
   return {
     introspector: Object.freeze({
-      _blockToPage: blockToPage,
+      _blockEndPages: state.blockEndPages,
+      _blockPages: state.blockPages,
+      _keys: state.keys,
       _markersByPageAndKind: markersByPageAndKind,
+      _placedInsertionPages: state.placedInsertionPages,
       converged: true,
       getDisplayPageNumber: displayNum,
-      getPageOfBlock: (key: NodeKey | string) =>
-        blockToPage.get(String(key)) ?? null,
+      getPageOfBlock: lookupPageOfBlock,
       getRunningMarker: (
         pageIndex: number,
         kind: string,

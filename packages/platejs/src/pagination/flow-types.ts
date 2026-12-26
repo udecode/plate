@@ -56,8 +56,11 @@ export type PaginationViewState = {
 
 export type InternalLayoutIntrospector = ReactLayoutIntrospector &
   Readonly<{
-    _blockToPage: ReadonlyMap<string, PageBlockLocation>;
+    _blockEndPages: readonly number[];
+    _blockPages: readonly number[];
+    _keys: readonly string[];
     _markersByPageAndKind: ReadonlyMap<string, readonly string[]>;
+    _placedInsertionPages: ReadonlyMap<string, number>;
   }>;
 export type DesiredBreakRowMirrors<TRow = unknown> = Readonly<{
   breakRowEl: TRow;
@@ -112,6 +115,7 @@ export type FlowBlockItem = BlockFlowHints & {
   lines?: readonly FlowLineBox[];
   sectionIndex?: number;
   splittable?: boolean;
+  syntheticLineHeight?: number;
   table?: FlowSolverTable;
   trailingPadding?: number;
 };

@@ -19,7 +19,6 @@ import {
   publishHostLayoutUpdate,
   type RefWatcher,
   registerPrimaryEditableRef,
-  samePaginationBlockLocation,
 } from './pagination-layout.internal';
 import type {
   ComputedPaginationModel,
@@ -243,13 +242,23 @@ export function sameLayoutIntrospector(
     l.pageCount !== r.pageCount ||
     l.converged !== r.converged ||
     l.iterations !== r.iterations ||
-    l._blockToPage.size !== r._blockToPage.size ||
+    l._keys.length !== r._keys.length ||
+    l._placedInsertionPages.size !== r._placedInsertionPages.size ||
     l._markersByPageAndKind.size !== r._markersByPageAndKind.size
   ) {
     return false;
   }
-  for (const [k, loc] of l._blockToPage) {
-    if (!samePaginationBlockLocation(loc, r._blockToPage.get(k))) return false;
+  for (let i = 0; i < l._keys.length; i += 1) {
+    if (
+      l._keys[i] !== r._keys[i] ||
+      l._blockPages[i] !== r._blockPages[i] ||
+      l._blockEndPages[i] !== r._blockEndPages[i]
+    ) {
+      return false;
+    }
+  }
+  for (const [k, pageIdx] of l._placedInsertionPages) {
+    if (r._placedInsertionPages.get(k) !== pageIdx) return false;
   }
   for (const [k, list] of l._markersByPageAndKind) {
     const other = r._markersByPageAndKind.get(k);

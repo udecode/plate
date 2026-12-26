@@ -9,11 +9,25 @@ import type { FlowSolverResult } from '../../../pagination/solver';
  */
 export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
   const { pages, placements, totalHeight } = result;
-  const placementByIndex = new Map<number, (typeof placements)[number]>();
-  for (const p of placements) placementByIndex.set(p.blockIndex, p);
+  const dense =
+    placements.length > 0 &&
+    placements[0]?.blockIndex === 0 &&
+    placements.at(-1)?.blockIndex === placements.length - 1;
+  let placementByIndex: Map<number, (typeof placements)[number]> | null = null;
+  const getPlacement = (index: number) => {
+    if (dense) {
+      const p = placements[index];
+      if (p && p.blockIndex === index) return p;
+    }
+    if (!placementByIndex) {
+      placementByIndex = new Map();
+      for (const p of placements) placementByIndex.set(p.blockIndex, p);
+    }
+    return placementByIndex.get(index);
+  };
 
   const rectOf = (index: number): BlockRect => {
-    const p = placementByIndex.get(index);
+    const p = getPlacement(index);
     return p
       ? { height: p.height, left: p.left, top: p.top, width: p.width }
       : { height: 0, left: 0, top: 0, width: 0 };
@@ -34,9 +48,9 @@ export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
     let maxBlock = -1;
     for (let pi = lo; pi < pages.length; pi += 1) {
       const page = pages[pi];
-      if (page.top > bottom && maxBlock >= 0) break;
+      if (page.top > bottom) break;
       for (const bi of page.blockIndices) {
-        const pl = placementByIndex.get(bi);
+        const pl = getPlacement(bi);
         if (!pl) continue;
         if (pl.top + Math.max(1, pl.height) >= top && pl.top <= bottom) {
           if (bi < minBlock) minBlock = bi;
@@ -61,9 +75,7 @@ export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
     rectOf,
     reveal: (point: Point) => {
       const idx = point.path[0];
-      return typeof idx === 'number' && placementByIndex.has(idx)
-        ? rectOf(idx)
-        : null;
+      return typeof idx === 'number' && getPlacement(idx) ? rectOf(idx) : null;
     },
     totalHeight: () => totalHeight,
   };

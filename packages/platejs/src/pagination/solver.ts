@@ -59,6 +59,7 @@ export interface FlowSolverBlock {
   readonly pageBreakBefore?: boolean;
   readonly sectionIndex?: number;
   readonly splittable?: boolean;
+  readonly syntheticLineHeight?: number;
   readonly table?: FlowSolverTable;
   readonly trailingPadding?: number;
   readonly widowControl?: boolean;
@@ -91,6 +92,7 @@ export interface FlowLineBreakPlan {
   readonly hyphen: boolean;
   readonly offset: number;
   readonly resumeY: number;
+  readonly synthetic?: boolean;
   readonly targetPageIndex: number;
 }
 
@@ -144,7 +146,7 @@ export interface FlowCheckpoint {
   readonly deferredFootnotes: readonly FlowPlacedFootnote[];
   readonly pageIndex: number;
   readonly pageTop: number;
-  readonly reservedFootnoteIds: readonly string[];
+  readonly reservedFootnoteCount: number;
   readonly sectionIndex: number;
   readonly sectionPageIndex: number;
 }
@@ -155,6 +157,7 @@ export interface FlowSolverResult {
   readonly pages: readonly FlowPagePlan[];
   readonly placedInsertionPages: ReadonlyMap<string, number>;
   readonly placements: readonly FlowBlockPlacement[];
+  readonly reservedFootnoteIds: readonly string[];
   readonly totalHeight: number;
 }
 
@@ -164,6 +167,45 @@ export interface SolvePagesOptions {
   readonly dirtyEndBlockIndex?: number;
   readonly fromCheckpoint?: FlowCheckpoint;
   readonly previousResult?: FlowSolverResult;
+  readonly stopAfterBlockIndex?: number;
+}
+
+const UNIFORM_GRID_CACHE = new Map<string, readonly FlowLineBox[]>();
+const MAX_UNIFORM_GRID_CACHE = 512;
+
+/** Returns a shared frozen uniform line grid for a block with even line pitch. */
+export function createUniformLineGrid(
+  height: number,
+  lineHeight: number,
+  padTop = 0,
+  padBottom = 0
+): readonly FlowLineBox[] {
+  const lh = Math.max(8, lineHeight);
+  const pt = Math.max(0, padTop);
+  const pb = Math.max(0, padBottom);
+  const bodyH = Math.max(0, height - pt - pb);
+  const count = Math.max(1, Math.round(bodyH / lh));
+  if (count <= 1) return [];
+  const step = bodyH / count;
+  const qStep = Math.round(step * 100) / 100;
+  const qPt = Math.round(pt * 10) / 10;
+  const cacheKey = `${count}:${qStep}:${qPt}`;
+  const cached = UNIFORM_GRID_CACHE.get(cacheKey);
+  if (cached) return cached;
+  const lines: FlowLineBox[] = new Array(count);
+  for (let idx = 0; idx < count; idx += 1) {
+    lines[idx] = Object.freeze({
+      breakOffset: -1,
+      height: step,
+      top: pt + idx * step,
+    });
+  }
+  const frozen = Object.freeze(lines);
+  if (UNIFORM_GRID_CACHE.size >= MAX_UNIFORM_GRID_CACHE) {
+    UNIFORM_GRID_CACHE.clear();
+  }
+  UNIFORM_GRID_CACHE.set(cacheKey, frozen);
+  return frozen;
 }
 
 const MAX_REPEATED_HEADER_SHARE = 0.5;
@@ -584,7 +626,11 @@ function placeTableRowsAcrossPages(
     if (r > 0 && cursorY + rowH > pageEnd(curPage) + EPSILON) {
       const brIdx = groupStartRow[r] ?? r;
       const brTop = brIdx === r ? cursorY : (rowStartY[brIdx] ?? cursorY);
-      const bodyOrigin = startOfPage + (pageHasRepHeader ? repHeaderH : 0);
+      const bodyOrigin =
+        startOfPage +
+        (pageHasRepHeader || (curPage === basePageIndex && effectivePinned > 0)
+          ? repHeaderH
+          : 0);
       const fitsFresh =
         rowH <= Math.max(1, contentHeight - repHeaderH) + EPSILON;
       if (
@@ -678,21 +724,35 @@ function placeTableRowsAcrossPages(
   };
 }
 
-function checkpointsMatch(a: FlowCheckpoint, b: FlowCheckpoint): boolean {
-  return (
-    a.blockIndex === b.blockIndex &&
-    a.sectionIndex === b.sectionIndex &&
-    a.sectionPageIndex === b.sectionPageIndex &&
-    a.deferredFootnotes.length === b.deferredFootnotes.length &&
-    a.reservedFootnoteIds.length === b.reservedFootnoteIds.length &&
-    a.deferredFootnotes.every(
-      (f, k) =>
-        f.id === b.deferredFootnotes[k].id &&
-        f.originBlockKey === b.deferredFootnotes[k].originBlockKey &&
-        Math.abs(f.height - b.deferredFootnotes[k].height) <= EPSILON
-    ) &&
-    a.reservedFootnoteIds.every((id, k) => id === b.reservedFootnoteIds[k])
-  );
+function checkpointsMatch(
+  a: FlowCheckpoint,
+  b: FlowCheckpoint,
+  curReserved: readonly string[],
+  prevReserved: readonly string[]
+): boolean {
+  if (
+    a.blockIndex !== b.blockIndex ||
+    a.sectionIndex !== b.sectionIndex ||
+    a.deferredFootnotes.length !== b.deferredFootnotes.length ||
+    a.reservedFootnoteCount !== b.reservedFootnoteCount
+  ) {
+    return false;
+  }
+  for (let k = 0; k < a.deferredFootnotes.length; k += 1) {
+    const af = a.deferredFootnotes[k];
+    const bf = b.deferredFootnotes[k];
+    if (
+      af.id !== bf.id ||
+      af.originBlockKey !== bf.originBlockKey ||
+      Math.abs(af.height - bf.height) > EPSILON
+    ) {
+      return false;
+    }
+  }
+  for (let k = 0; k < a.reservedFootnoteCount; k += 1) {
+    if (curReserved[k] !== prevReserved[k]) return false;
+  }
+  return true;
 }
 
 /** Pure headless pagination flow solver (blocks, prose line splits, tables, footnotes, columns, sections, checkpoint resume). */
@@ -709,6 +769,7 @@ export function solvePages(
   const cp = options?.fromCheckpoint;
   const prevResult = options?.previousResult;
   const dirtyEnd = options?.dirtyEndBlockIndex;
+  const stopAfter = options?.stopAfterBlockIndex;
 
   const pages: FlowPagePlan[] =
     cp && prevResult ? prevResult.pages.slice(0, cp.pageIndex) : [];
@@ -734,7 +795,15 @@ export function solvePages(
   let deferredFns: FlowPlacedFootnote[] = cp
     ? cp.deferredFootnotes.slice()
     : [];
-  const reservedIds = new Set<string>(cp ? cp.reservedFootnoteIds : []);
+  const prevReservedIds = prevResult?.reservedFootnoteIds ?? [];
+  const reservedList: string[] =
+    cp && prevResult ? prevReservedIds.slice(0, cp.reservedFootnoteCount) : [];
+  const reservedIds = new Set<string>(reservedList);
+  const reserveFootnoteId = (id: string) => {
+    if (reservedIds.has(id)) return;
+    reservedIds.add(id);
+    reservedList.push(id);
+  };
   const placedInsertionPages = new Map<string, number>();
   for (const p of pages) {
     for (const fn of p.footnotes) placedInsertionPages.set(fn.id, p.index);
@@ -780,7 +849,7 @@ export function solvePages(
       } else {
         deferredFns.push({ height: h, id: fn.id, originBlockKey: originKey });
       }
-      reservedIds.add(fn.id);
+      reserveFootnoteId(fn.id);
     }
     return cur;
   };
@@ -828,6 +897,14 @@ export function solvePages(
         `solvePages exceeded max guard steps (${maxGuardSteps}) at block ${i}`
       );
     }
+    if (
+      stopAfter !== undefined &&
+      i > stopAfter &&
+      pendingTail === null &&
+      deferredFns.length === 0
+    ) {
+      break;
+    }
     if (!pendingTail && i < blocks.length) {
       const nextSec = blocks[i].sectionIndex ?? 0;
       if (nextSec !== activeSectionIndex) {
@@ -853,7 +930,7 @@ export function solvePages(
         deferredFootnotes: deferredFns.slice(),
         pageIndex,
         pageTop,
-        reservedFootnoteIds: Array.from(reservedIds),
+        reservedFootnoteCount: reservedList.length,
         sectionIndex: activeSectionIndex,
         sectionPageIndex,
       };
@@ -865,25 +942,52 @@ export function solvePages(
         pageIndex > cp.pageIndex
       ) {
         const matched = prevCpByBlock.get(i);
-        if (matched && checkpointsMatch(currentCp, matched)) {
+        if (
+          matched &&
+          checkpointsMatch(currentCp, matched, reservedList, prevReservedIds)
+        ) {
           const pDelta = pageIndex - matched.pageIndex;
           const yDelta = pageTop - matched.pageTop;
+          const zeroShift = pDelta === 0 && yDelta === 0;
+          for (
+            let k = matched.reservedFootnoteCount;
+            k < prevReservedIds.length;
+            k += 1
+          ) {
+            reserveFootnoteId(prevReservedIds[k]);
+          }
           for (const oc of prevResult.checkpoints) {
             if (oc.pageIndex >= matched.pageIndex) {
-              checkpoints.push({
-                ...oc,
-                pageIndex: oc.pageIndex + pDelta,
-                pageTop: oc.pageTop + yDelta,
-              });
+              checkpoints.push(
+                zeroShift
+                  ? oc
+                  : {
+                      ...oc,
+                      pageIndex: oc.pageIndex + pDelta,
+                      pageTop: oc.pageTop + yDelta,
+                      sectionPageIndex:
+                        oc.sectionIndex === matched.sectionIndex
+                          ? oc.sectionPageIndex + pDelta
+                          : oc.sectionPageIndex,
+                    }
+              );
             }
           }
           for (let p = matched.pageIndex; p < prevResult.pages.length; p += 1) {
             const op = prevResult.pages[p];
-            pages.push({
-              ...op,
-              index: op.index + pDelta,
-              top: op.top + yDelta,
-            });
+            pages.push(
+              zeroShift
+                ? op
+                : {
+                    ...op,
+                    index: op.index + pDelta,
+                    sectionPageIndex:
+                      op.sectionIndex === matched.sectionIndex
+                        ? op.sectionPageIndex + pDelta
+                        : op.sectionPageIndex,
+                    top: op.top + yDelta,
+                  }
+            );
           }
           for (const opl of prevResult.placements) {
             if (opl.blockIndex < matched.blockIndex) continue;
@@ -895,14 +999,26 @@ export function solvePages(
                 pageIndex: pp,
                 top: pages[pp]?.top ?? opl.top,
               });
+            } else if (zeroShift) {
+              placements.push(opl);
             } else {
               placements.push({
                 ...opl,
+                ...(opl.cellSplits?.length
+                  ? {
+                      cellSplits: opl.cellSplits.map((cs) => ({
+                        ...cs,
+                        pageIndex: cs.pageIndex + pDelta,
+                      })),
+                    }
+                  : {}),
                 endPageIndex: opl.endPageIndex + pDelta,
-                lineBreaks: opl.lineBreaks.map((lb) => ({
-                  ...lb,
-                  targetPageIndex: lb.targetPageIndex + pDelta,
-                })),
+                lineBreaks: opl.lineBreaks.length
+                  ? opl.lineBreaks.map((lb) => ({
+                      ...lb,
+                      targetPageIndex: lb.targetPageIndex + pDelta,
+                    }))
+                  : opl.lineBreaks,
                 pageIndex: opl.pageIndex + pDelta,
                 top: opl.top + yDelta,
               });
@@ -945,6 +1061,24 @@ export function solvePages(
       let bandTop = used;
       while (i < blocks.length) {
         const b = blocks[i];
+        if (reservedIds.has(b.key)) {
+          const pp = placedInsertionPages.get(b.key) ?? pageIndex;
+          placements.push({
+            blockIndex: i,
+            columnIndex: 0,
+            endPageIndex: pp,
+            height: 0,
+            key: b.key,
+            left: contentLeft,
+            lineBreaks: [],
+            pageIndex: pp,
+            sectionIndex: activeSectionIndex,
+            top: pages[pp]?.top ?? pageTop,
+            width: contentWidth,
+          });
+          i += 1;
+          continue;
+        }
         if (
           (b.sectionIndex ?? 0) !== activeSectionIndex ||
           (b.pageBreakBefore && pageHasBody)
@@ -997,12 +1131,15 @@ export function solvePages(
         const runStart = i;
         const runH: number[] = [];
         const breakIdxs = new Set<number>();
+        const runReserved = new Set<string>();
         let runNoteCost = 0;
         let runNoteCount = pageFns.length;
         let overflowed = false;
         while (i < blocks.length) {
           const cur = blocks[i];
           if (
+            reservedIds.has(cur.key) ||
+            runReserved.has(cur.key) ||
             (cur.sectionIndex ?? 0) !== activeSectionIndex ||
             cur.columnSpan === 'all'
           ) {
@@ -1014,7 +1151,7 @@ export function solvePages(
           }
           const curH = Math.max(0, cur.height);
           const cn = (cur.footnotes ?? []).filter(
-            (fn) => !reservedIds.has(fn.id)
+            (fn) => !reservedIds.has(fn.id) && !runReserved.has(fn.id)
           );
           const cc = fnCostFor(runNoteCount, cn, budget);
           const avail = Math.max(
@@ -1043,6 +1180,7 @@ export function solvePages(
             break;
           }
           runH.push(curH);
+          for (const fn of cn) runReserved.add(fn.id);
           if (cur.columnBreakBefore && runH.length > 1) {
             breakIdxs.add(runH.length - 1);
           }
@@ -1216,10 +1354,11 @@ export function solvePages(
             blockAbsTop + totalH - Math.max(0, b.trailingPadding ?? 0)
           );
           let extra = solved.extraPages;
-          while (
-            visBottom > openingBottom + extra * stride + EPSILON &&
-            extra < 500
-          ) {
+          const contBottom = (e: number) =>
+            e === 0
+              ? openingBottom
+              : pageTop + e * stride + contentTop + contentHeight;
+          while (visBottom > contBottom(extra) + EPSILON && extra < 500) {
             extra += 1;
           }
           placements.push({
@@ -1278,17 +1417,31 @@ export function solvePages(
         }
       }
 
+      const effectiveLines =
+        b.lines && b.lines.length > 1
+          ? b.lines
+          : b.syntheticLineHeight &&
+              b.syntheticLineHeight > 0 &&
+              height > b.syntheticLineHeight * 1.5
+            ? createUniformLineGrid(
+                height,
+                b.syntheticLineHeight,
+                b.containerPadTop ?? 0,
+                b.containerPadBottom ?? 0
+              )
+            : undefined;
+      const isSyntheticSplit = !(b.lines && b.lines.length > 1);
       const impossibleKeepLines =
         keepLines &&
         !pageHasRegionContent &&
         height > contentHeight + EPSILON &&
-        Boolean(b.lines && b.lines.length > 1);
+        Boolean(effectiveLines && effectiveLines.length > 1);
       if (
         overflowsBody &&
         (b.splittable || impossibleKeepLines) &&
         (!keepLines || impossibleKeepLines) &&
-        b.lines &&
-        b.lines.length > 1
+        effectiveLines &&
+        effectiveLines.length > 1
       ) {
         const placed = placeLinesAcrossPages(
           b,
@@ -1300,12 +1453,12 @@ export function solvePages(
           fnUsed,
           pageHasRegionContent,
           Math.max(0, bodyLimit - (used + marginTop)),
-          b.lines,
+          effectiveLines,
           b.widowControl !== false
         );
         if (placed.fitsOpeningPage && placed.chunks.length > 1) {
           const { chunks } = placed;
-          const baseTop = b.lines[0].top;
+          const baseTop = effectiveLines[0].top;
           const padTop = Math.max(0, b.containerPadTop ?? 0);
           const blockAbsTop = pageTop + contentTop + used + marginTop;
           const stride = sec.pageHeight + sec.pageGap;
@@ -1322,8 +1475,8 @@ export function solvePages(
           );
 
           for (let c = 1; c < chunks.length; c += 1) {
-            const prevL = b.lines[chunks[c - 1].endLineExclusive - 1];
-            const nextL = b.lines[chunks[c].startLine];
+            const prevL = effectiveLines[chunks[c - 1].endLineExclusive - 1];
+            const nextL = effectiveLines[chunks[c].startLine];
             const cutY = padTop + (prevL.top - baseTop + prevL.height) + cumAdv;
             const resumeY = pageTop + c * stride + contentTop - blockAbsTop;
             const advance = Math.max(
@@ -1337,6 +1490,7 @@ export function solvePages(
               hyphen: Boolean(prevL.hyphenated),
               offset: nextL.breakOffset,
               resumeY,
+              ...(isSyntheticSplit ? { synthetic: true } : {}),
               targetPageIndex: pageIndex + c,
             });
           }
@@ -1393,7 +1547,7 @@ export function solvePages(
                 id: fn.id,
                 originBlockKey: b.key,
               });
-              reservedIds.add(fn.id);
+              reserveFootnoteId(fn.id);
             }
           }
           const doneIdx = i;
@@ -1442,7 +1596,7 @@ export function solvePages(
               id: fn.id,
               originBlockKey: b.key,
             });
-            reservedIds.add(fn.id);
+            reserveFootnoteId(fn.id);
           }
         }
       }
@@ -1473,12 +1627,19 @@ export function solvePages(
     }
 
     if (splitProducedContinuation) continue;
-    if (stickySnap !== null && i < blocks.length) {
+    const nextAfterPage = i < blocks.length ? blocks[i] : undefined;
+    const nextForcesBreak = Boolean(
+      nextAfterPage &&
+      (nextAfterPage.pageBreakBefore ||
+        (nextAfterPage.sectionIndex ?? 0) !== activeSectionIndex)
+    );
+    if (stickySnap !== null && nextAfterPage && !nextForcesBreak) {
       ({ blockIndex: i, fnUsed, pageBlockIndices, pageFns, used } = stickySnap);
       placements.length = stickySnap.placementsLen;
       deferredFns = stickySnap.deferredSnap;
       reservedIds.clear();
-      for (const id of stickySnap.reservedIdsSnap) reservedIds.add(id);
+      reservedList.length = 0;
+      for (const id of stickySnap.reservedIdsSnap) reserveFootnoteId(id);
     }
     emitPage(sec, 1, pageBlockIndices, pageFns, fnUsed);
   }
@@ -1492,6 +1653,7 @@ export function solvePages(
     pages,
     placedInsertionPages,
     placements,
+    reservedFootnoteIds: reservedList,
     totalHeight: lastPage ? lastPage.top + lastPage.height : 0,
   };
 }

@@ -66,7 +66,7 @@ export const ALL_REF_WATCHERS = new Set<RefWatcher>();
 export const PaginationLayoutContext =
   createContext<PaginationLayoutContextValue | null>(null);
 
-export const samePaginationBlockLocation = (
+const samePaginationBlockLocation = (
   a: PaginationLayoutBlockLocation | null | undefined,
   b: PaginationLayoutBlockLocation | null | undefined
 ): boolean =>
