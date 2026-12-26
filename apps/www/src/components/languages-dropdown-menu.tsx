@@ -1,6 +1,6 @@
 'use client';
 
-import { LanguagesIcon } from 'lucide-react';
+import { CheckIcon, LanguagesIcon } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
@@ -10,10 +10,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import { hasCnPage, hrefWithLocale } from '@/lib/withLocale';
 
 const CN_PREFIX_REGEX = /^\/cn(?=\/|$)/;
+
+const LANGUAGES = [
+  { id: 'en', label: 'English' },
+  { id: 'cn', label: '中文' },
+] as const;
 
 export function resolveLocaleSwitchHref(
   pathname: string,
@@ -30,11 +36,12 @@ export function resolveLocaleSwitchHref(
 
 export function LanguagesDropdownMenu({ className }: { className?: string }) {
   const pathname = usePathname() ?? '/';
+  const currentLocale = useLocale();
 
   const handleClick = (locale: 'cn' | 'en') => {
     const target = resolveLocaleSwitchHref(pathname, locale);
 
-    if (target !== pathname) window.location.href = target;
+    if (target !== pathname) window.location.assign(target);
   };
 
   return (
@@ -49,29 +56,33 @@ export function LanguagesDropdownMenu({ className }: { className?: string }) {
           <span className="sr-only">Language</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="z-60 py-1">
-        <DropdownMenuItem asChild>
-          <button
-            type="button"
-            className="m-0 w-full cursor-pointer"
-            onClick={() => {
-              handleClick('en');
-            }}
-          >
-            English
-          </button>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <button
-            type="button"
-            className="w-full cursor-pointer"
-            onClick={() => {
-              handleClick('cn');
-            }}
-          >
-            中文
-          </button>
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" className="z-60 space-y-0.5 p-1">
+        {LANGUAGES.map((option) => {
+          const active = currentLocale === option.id;
+
+          return (
+            <DropdownMenuItem
+              key={option.id}
+              aria-current={active ? 'true' : undefined}
+              className={cn(
+                'cursor-pointer justify-between',
+                active && 'bg-accent/60 font-medium'
+              )}
+              data-state={active ? 'active' : 'inactive'}
+              onSelect={() => {
+                handleClick(option.id);
+              }}
+            >
+              <span>{option.label}</span>
+              {active ? (
+                <CheckIcon
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-foreground"
+                />
+              ) : null}
+            </DropdownMenuItem>
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );

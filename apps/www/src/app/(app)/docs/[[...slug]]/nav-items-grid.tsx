@@ -41,6 +41,16 @@ import { NavItemsSectionStrip } from './nav-items-section-strip';
 /** A shorter list is faster to read than to filter. */
 const FILTER_MIN_ITEMS = 7;
 
+function clearStaleHash() {
+  if (window.location.hash) {
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}`
+    );
+  }
+}
+
 const CATEGORY_HEADERS: Record<
   string,
   { description: string; descriptionCn: string; title: string; titleCn: string }
@@ -203,6 +213,7 @@ export function NavItemsGrid({
   const showFilter = totalCount >= FILTER_MIN_ITEMS;
 
   const clearFilter = () => {
+    clearStaleHash();
     setFilter('');
     filterRef.current?.focus();
   };
@@ -250,12 +261,17 @@ export function NavItemsGrid({
                 spellCheck={false}
                 value={filter}
                 onChange={(event) => {
+                  clearStaleHash();
                   setFilter(event.target.value);
                 }}
                 onKeyDown={(event) => {
                   if (event.key !== 'Escape') return;
-                  if (filter) setFilter('');
-                  else event.currentTarget.blur();
+                  if (filter) {
+                    clearStaleHash();
+                    setFilter('');
+                  } else {
+                    event.currentTarget.blur();
+                  }
                 }}
               />
               {filter ? (

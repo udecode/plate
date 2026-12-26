@@ -18,8 +18,10 @@ export function useActiveHeading(itemIds: string[]) {
     const updateActive = () => {
       frame = 0;
       const hashId = window.location.hash.replace(/^#/, '');
+      const isScrollable =
+        document.documentElement.scrollHeight > window.innerHeight + 2;
       const isAtPageBottom =
-        document.documentElement.scrollHeight > window.innerHeight + 2 &&
+        isScrollable &&
         window.innerHeight + window.scrollY >=
           document.documentElement.scrollHeight - 2;
       let nextActive: string | null = null;
@@ -39,7 +41,7 @@ export function useActiveHeading(itemIds: string[]) {
         }
       }
 
-      if (!nextActive && hashId && itemIds.includes(hashId)) {
+      if (!nextActive && !isScrollable && hashId && itemIds.includes(hashId)) {
         nextActive = hashId;
       }
 
