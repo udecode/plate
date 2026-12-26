@@ -61,7 +61,7 @@ import {
   aiStop,
   aiSuggest,
   aiToggleShowChanges,
-  aiHide,
+  getAIOwnerEditor,
 } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -88,6 +88,11 @@ import {
   useAIConfig,
   useWorkspaceAiHandoff,
 } from '@/registry/components/editor/ai-config';
+import {
+  closeInlineAI,
+  dismissInlineAI,
+  registerInlineAIMenuClose,
+} from '@/registry/components/editor/ai-kit-core';
 import {
   Command,
   CommandGroup,
@@ -445,24 +450,8 @@ type AIMenuHostStore = {
 
 const menuHostStores = new WeakMap<Editor, AIMenuHostStore>();
 
-const resolveOwnerEditor = (editor: Editor): Editor => {
-  let current = editor;
-  const seen = new Set<Editor>([current]);
-
-  while (true) {
-    const parent = (current as { readonly editor?: Editor }).editor;
-
-    if (!parent || seen.has(parent)) break;
-
-    seen.add(parent);
-    current = parent;
-  }
-
-  return current;
-};
-
 const getMenuHostStore = (editor: Editor) => {
-  const owner = resolveOwnerEditor(editor);
+  const owner = getAIOwnerEditor(editor);
   let store = menuHostStores.get(owner);
 
   if (!store) {
@@ -977,23 +966,19 @@ export function AIMenu() {
     statusStopRef.current?.focus({ preventScroll: true });
   }, [inlineHost, statusVisible]);
 
-  const close = () => {
-    aiHide(editor);
-    if (getPluginStore(editor, AIPlugin).get('open')) return false;
-
+  const resetMenuState = React.useCallback(() => {
     allowPresetHighlightRef.current = true;
     lastMatchedValueRef.current = null;
     setInput('');
     setSubMenu(null);
+  }, []);
 
-    return true;
-  };
-  const dismiss = () => {
-    if (busy) chat?.stop();
-    else if (close()) {
-      focusEditor(editor);
-    }
-  };
+  useIsomorphicLayoutEffect(
+    () => registerInlineAIMenuClose(editor, resetMenuState),
+    [editor, resetMenuState]
+  );
+
+  const close = () => closeInlineAI(editor);
   const closeRef = React.useRef(close);
   const pendingEditorClickCloseRef = React.useRef(false);
 
@@ -1199,18 +1184,6 @@ export function AIMenu() {
           '[&_[data-slot=command-item][data-highlighted]]:bg-transparent [&_[data-slot=command-item][data-highlighted]]:text-foreground'
       )}
       data-state={busy ? 'busy' : reviewing ? 'reviewing' : 'idle'}
-      onKeyDown={
-        inlineHost
-          ? (event) => {
-              if (event.key !== 'Escape' || isComposingKeyEvent(event)) {
-                return;
-              }
-
-              event.preventDefault();
-              dismiss();
-            }
-          : undefined
-      }
       query={input}
       value={value}
       onQueryChange={(next) => {
@@ -1302,13 +1275,6 @@ export function AIMenu() {
             ref={statusStopRef}
             className="gap-1.5 text-xs"
             onClick={() => chat.stop()}
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
-
-              event.preventDefault();
-              event.stopPropagation();
-              dismiss();
-            }}
             size="sm"
             variant="ghost"
           >
@@ -1334,13 +1300,6 @@ export function AIMenu() {
             className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
             onKeyDown={(event) => {
               if (isComposingKeyEvent(event)) {
-                return;
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                dismiss();
-
                 return;
               }
               if (
@@ -1485,7 +1444,7 @@ export function AIMenu() {
         data-editor-keep-selection-visible=""
         onEscapeKeyDown={(event) => {
           event.preventDefault();
-          dismiss();
+          dismissInlineAI(editor);
         }}
         onInitialFocus={(event) => {
           if (!inputRef.current) return;
@@ -1947,8 +1906,7 @@ const discardDraftItem: AIMenuItem = {
   icon: <X />,
   label: 'Discard',
   run: ({ editor }) => {
-    aiHide(editor);
-    if (!getPluginStore(editor, AIPlugin).get('open')) focusEditor(editor);
+    closeInlineAI(editor, { restoreFocus: true });
   },
   value: 'discard',
 };
@@ -2162,53 +2120,6 @@ export function AILoadingBar() {
     stopRef.current?.focus({ preventScroll: true });
   }, [active]);
 
-  React.useEffect(() => {
-    if (!active) return undefined;
-
-    const doc = stopRef.current?.ownerDocument ?? document;
-    const view = doc.defaultView ?? window;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.key !== 'Escape' ||
-        isComposingKeyEvent(event)
-      ) {
-        return;
-      }
-
-      const activeEl = doc.activeElement;
-      const ownerEditable = getEditableElement(editor);
-      const focusedEditor = activeEl?.closest('[data-editor="true"]');
-      if (focusedEditor && focusedEditor !== ownerEditable) return;
-
-      const focusedOverlay = activeEl?.closest(
-        'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
-      );
-      if (
-        focusedOverlay &&
-        !focusedOverlay.hasAttribute('data-editor-ai-surface') &&
-        !focusedOverlay.closest('[data-editor-ai-surface]') &&
-        !focusedOverlay.contains(stopRef.current)
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      event.stopPropagation();
-      if (chat) {
-        chat.stop();
-      } else {
-        aiStop(editor);
-      }
-    };
-
-    view.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      view.removeEventListener('keydown', onKeyDown);
-    };
-  }, [active, chat, editor]);
-
   if (!active) return null;
 
   const stop = () => {
@@ -2259,12 +2170,6 @@ export function AILoadingBar() {
         size="sm"
         variant="ghost"
         className="h-7 gap-1.5 rounded-full text-xs"
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          stop();
-        }}
         onClick={stop}
       >
         <SquareIcon className="size-3 fill-current" />

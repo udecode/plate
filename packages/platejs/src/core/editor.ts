@@ -19,6 +19,7 @@ import {
   projectSessionReadView,
   runReadProjectionCaps,
   runWithInternalReadOnlyBypass,
+  SPECULATIVE_TX_HOOKS,
   SURFACE_RUNTIMES,
   type TxProjectorContext,
   viewToDocumentValue,
@@ -679,6 +680,7 @@ export function createEditor(
   const txProjectorStack: TxProjectorContext[] = [];
   const pendingDeliveries: Array<{
     readonly commit: Commit;
+    readonly laneToken: number;
     readonly skipCapabilities?: boolean;
     readonly targetSession: InternalSession;
   }> = [];
@@ -882,6 +884,7 @@ export function createEditor(
   };
 
   const abortCapabilities = (targetSession: InternalSession): void => {
+    SPECULATIVE_TX_HOOKS.get(targetSession)?.onAbort();
     for (const inst of targetSession.capabilityInstances.values()) {
       bestEffort(() => inst.onAbort?.());
     }
@@ -892,7 +895,14 @@ export function createEditor(
     commit: Commit,
     skipCapabilities = false
   ): void => {
-    pendingDeliveries.push({ commit, skipCapabilities, targetSession });
+    const laneToken =
+      SPECULATIVE_TX_HOOKS.get(targetSession)?.captureCommitToken() ?? 0;
+    pendingDeliveries.push({
+      commit,
+      laneToken,
+      skipCapabilities,
+      targetSession,
+    });
     if (deliveringCommit) return;
     deliveringCommit = true;
     try {
@@ -902,7 +912,12 @@ export function createEditor(
         const d = pendingDeliveries.shift();
         if (!d) break;
         try {
-          const callbacks: Array<(c: Commit) => void> = [];
+          const laneCbs = SPECULATIVE_TX_HOOKS.get(d.targetSession)?.onCommit(
+            d.laneToken
+          );
+          const callbacks: Array<(c: Commit) => void> = laneCbs
+            ? [...laneCbs]
+            : [];
           const lifecycles = runtime.plugins.getFacet(lifecycleFacet);
           const pushLc = (
             key: 'onCommit' | 'onNodeChange' | 'onTextChange'
@@ -2117,6 +2132,7 @@ export function createEditor(
       session = next;
       clearReadCache();
       resetPluginStores(editor);
+      SPECULATIVE_TX_HOOKS.get(prev)?.onSwap(editor);
       let detachErr: Error | undefined;
       if (isSessionOwned(prev)) {
         try {

@@ -21,10 +21,19 @@
   "include": ["../src/features/ai/**/*"],
   "references": [
     {
+      "path": "./ai-blocks.json"
+    },
+    {
       "path": "./authored.json"
     },
     {
       "path": "./core.json"
+    },
+    {
+      "path": "./diff.json"
+    },
+    {
+      "path": "./explainer.json"
     },
     {
       "path": "./ink.json"

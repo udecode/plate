@@ -663,3 +663,15 @@ export const getBranchSourceMeta = (
 export const clearBranchSourceMeta = (branch: Editor): void => {
   BRANCH_SOURCE_META.delete(branch);
 };
+
+export const SPECULATIVE_TX_HOOKS =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    Readonly<{
+      captureCommitToken: () => number;
+      onAbort: () => void;
+      onCommit: (token: number) => Array<() => void> | undefined;
+      onSwap: (editor: Editor) => void;
+    }>
+  >();

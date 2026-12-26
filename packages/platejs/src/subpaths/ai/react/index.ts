@@ -1,21 +1,29 @@
-import * as React from 'react';
+import type * as React from 'react';
 
-import type { Descendant, Editor, ElementNode, NodeKey } from '../../../core';
-import {
-  type AILockedBlockRef,
-  type AIVisibilityLens,
-  type EditorAgent,
-  type EditorToolDefinition,
-  registerEditorTools as registerHeadlessEditorTools,
-  type RegisterEditorToolsOptions,
-  type WebMCPProducerContext,
+import type { Descendant, Editor, NodeKey } from '../../../core';
+import type {
+  AIVisibilityLens,
+  RegisterEditorToolsOptions,
 } from '../../../features/ai';
+import type {
+  AIDraftActionResult,
+  AIDraftCommentMatch,
+  AIDraftMode,
+  AIDraftSessionOptions,
+  AIDraftSnapshot,
+  AIDraftTableCellRecord,
+  AIPluginStatus,
+} from '../../../features/ai/aiDraftSession';
 
-/** Mode controlling whether AI edits apply as detached drafts or tracked suggestions. */
-export type AIDraftMode = 'detached' | 'suggestion';
-
-/** Lifecycle status of an active AI plugin draft session. */
-export type AIPluginStatus = 'idle' | 'reviewing' | 'streaming';
+export type {
+  AIDraftActionResult,
+  AIDraftCommentMatch,
+  AIDraftMode,
+  AIDraftSessionOptions,
+  AIDraftSnapshot,
+  AIDraftTableCellRecord,
+  AIPluginStatus,
+};
 
 /** Lifecycle status of a workspace AI chat and edit session. */
 export type WorkspaceAiSessionStatus =
@@ -23,63 +31,6 @@ export type WorkspaceAiSessionStatus =
   | 'idle'
   | 'review'
   | 'streaming';
-
-/** Outcome returned when applying, aborting, or refusing an AI draft action. */
-export type AIDraftActionResult =
-  | Readonly<{ changeId?: string; status: 'applied' }>
-  | Readonly<{
-      refusal?: unknown;
-      status: 'aborted' | 'empty' | 'refused' | 'stale';
-    }>;
-
-/** Immutable snapshot of the active AI draft anchor, nodes, error, and status. */
-export type AIDraftSnapshot = Readonly<{
-  anchorKey: NodeKey | null;
-  changeId: string | null;
-  draftNodes: readonly ElementNode[];
-  error: string | null;
-  mode: AIDraftMode | null;
-  root: string | undefined;
-  sourceText: string;
-  status: AIPluginStatus;
-}>;
-
-/** Markdown payload paired with a table cell reference for AI draft edits. */
-export type AIDraftTableCellRecord = Readonly<{
-  markdown: string;
-  ref: string;
-}>;
-
-/** Comment content and optional block reference matched during an AI draft. */
-export type AIDraftCommentMatch = Readonly<{
-  blockRef?: string;
-  content: string;
-}>;
-
-/** Options configuring an AI draft session, author, mode, and locked targets. */
-export type AIDraftSessionOptions = Readonly<{
-  allowRemoteMediaUrl?: (url: string) => boolean;
-  authorId: string;
-  lens?: AIVisibilityLens;
-  lockedBlocks?: readonly AILockedBlockRef[];
-  mode: AIDraftMode;
-  tableCells?: readonly AILockedBlockRef[];
-}>;
-
-/** Mutable React plugin state for the AI popover, active draft, and preview flags. */
-export type AIPluginState = {
-  anchorKey: NodeKey | null;
-  authorId: string;
-  changeId: string | null;
-  draftNodes: readonly ElementNode[];
-  error: string | null;
-  mode: AIDraftMode | null;
-  open: boolean;
-  showChanges: boolean;
-  sourceText: string;
-  status: AIPluginStatus;
-  turnCount: number;
-};
 
 /** Options passed when starting a new AI draft session through the plugin. */
 export type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> &
@@ -199,11 +150,11 @@ export {
   aiApply,
   type AIDefinition,
   aiDiscard,
-  aiExportContextMarkdown,
   aiFindCommentRange,
   aiFinish,
   aiHide,
   AIPlugin,
+  type AIPluginState,
   aiPush,
   aiPushTableCell,
   aiReject,
@@ -216,76 +167,22 @@ export {
   aiStop,
   aiSuggest,
   aiToggleShowChanges,
+  getAIOwnerEditor,
+  getAIPluginState,
 } from './AIPlugin';
 
 export {
   copilotAccept,
   copilotAcceptNextWord,
-  copilotIsSuggested,
   CopilotPlugin,
   copilotReject,
   copilotSetBlockSuggestion,
   copilotStop,
   copilotTriggerSuggestion,
 } from './CopilotPlugin';
-export { getSuggestionPlainText } from './copilotInline.internal';
-
-/** Entry describing an editor agent tool registered with WebMCP. */
-export interface RegisteredWebMCPTool {
-  readonly agent: EditorAgent;
-  readonly definition: EditorToolDefinition;
-  readonly execute: (
-    input: Readonly<Record<string, unknown>>
-  ) => Promise<unknown>;
-  readonly name: string;
-}
-
-const WEB_MCP_TOOL_REGISTRY = new Map<string, RegisteredWebMCPTool>();
-
-/** Returns the map of editor agent tools currently registered with WebMCP. */
-export function getRegisteredWebMCPTools(): ReadonlyMap<
-  string,
-  RegisteredWebMCPTool
-> {
-  return WEB_MCP_TOOL_REGISTRY;
-}
-
-const isWebMCPProducerContext = (
-  value: unknown
-): value is WebMCPProducerContext =>
-  typeof value === 'object' &&
-  value !== null &&
-  'registerTool' in value &&
-  typeof (value as { registerTool?: unknown }).registerTool === 'function';
-
-function resolveDefaultBrowserModelContext(): WebMCPProducerContext | null {
-  if (typeof document !== 'undefined') {
-    const docContext: unknown = Reflect.get(document, 'modelContext');
-    if (isWebMCPProducerContext(docContext)) return docContext;
-  }
-  if (typeof navigator !== 'undefined') {
-    const navContext: unknown = Reflect.get(navigator, 'modelContext');
-    if (isWebMCPProducerContext(navContext)) return navContext;
-  }
-  return null;
-}
-
-/** Browser-aware WebMCP tool registration resolving document/navigator modelContext when omitted. */
-export function registerEditorTools(
-  agent: EditorAgent,
-  options: RegisterEditorToolsOptions
-): () => void {
-  const modelContext =
-    options.modelContext === undefined
-      ? resolveDefaultBrowserModelContext()
-      : options.modelContext;
-  return registerHeadlessEditorTools(agent, {
-    ...options,
-    modelContext,
-  });
-}
 
 export {
+  registerEditorTools,
   useEditorAgent,
   useEditorAgentCaretGeometry,
   useEditorAgentPresence,

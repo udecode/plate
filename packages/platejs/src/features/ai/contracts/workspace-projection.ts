@@ -65,22 +65,6 @@ export type RegisterEditorToolsOptions = Readonly<{
 export type WorkspaceAiSnapshotBlock = EditorReadBlock &
   Readonly<{ hasPendingSuggestion?: boolean }>;
 
-/** Projected workspace snapshot containing blocks, markdown, and context record refs. */
-export type WorkspaceAiEditorSnapshot = Readonly<{
-  blocks: readonly WorkspaceAiSnapshotBlock[];
-  markdown: string;
-  recordRefs: readonly AIContextRecordRef[];
-}>;
-
-/** Options configuring lens, author, and providers for a workspace AI snapshot. */
-export type ReadWorkspaceAiEditorSnapshotOptions = Readonly<{
-  authorId: string;
-  lens: AIVisibilityLens;
-  limit?: number;
-  maxRecords?: number;
-  recordProviders?: readonly AIContextRecordProvider[];
-}>;
-
 /** Live editor instance or static document snapshot targeted by an editor agent. */
 export type EditorAgentTarget =
   | Editor
@@ -538,25 +522,4 @@ export function readWorkspaceAiRecordRefs(
   };
   walk(topBlocks, []);
   return refs;
-}
-
-/** Captures a projected workspace snapshot of blocks, markdown, and context refs. */
-export function readWorkspaceAiEditorSnapshot(
-  editor: Editor,
-  options: ReadWorkspaceAiEditorSnapshotOptions
-): WorkspaceAiEditorSnapshot {
-  const rawBlocks = readWorkspaceAiEditableBlocks(editor, options);
-  const blocks = annotatePendingAuthoredBlocks(editor, rawBlocks, {
-    lens: options.lens,
-  });
-  const recordRefs = readWorkspaceAiRecordRefs(editor, options);
-  const markdown = rawBlocks
-    .map((block) => block.markdown)
-    .filter(Boolean)
-    .join('\n\n');
-  return {
-    blocks,
-    markdown,
-    recordRefs,
-  };
 }

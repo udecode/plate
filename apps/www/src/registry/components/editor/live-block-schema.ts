@@ -8,24 +8,19 @@ import {
   type Spec,
   type StateModel,
 } from '@json-render/core';
+import type { Editor, ElementNode, Path } from 'platejs';
 import {
-  type CodecEntry,
-  definePlugin,
-  defineRecordSet,
-  type Editor,
-  type ElementNode,
-  markdownRule,
-  type Path,
-  plainTextRule,
-  property,
-  nodesInsert,
-  nodesReplace,
-  valueGet,
-  recordGet,
-  recordSet,
-  schemaContribution,
-} from 'platejs';
-import type { EditorBlockToolAdapter, EditorBlockToolSchema } from 'platejs/ai';
+  createBaseLiveBlockPlugin,
+  createLiveBlockAgentAdapter,
+  type EditorBlockToolAdapter,
+  insertLiveBlock as insertHeadlessLiveBlock,
+  LIVE_BLOCK_DOC_STATE_SET_NAME,
+  LIVE_BLOCK_SESSION_STATE_SET_NAME,
+  LIVE_BLOCK_TYPE,
+  liveBlockDocStateSet,
+  liveBlockSessionStateSet,
+  liveBlockToolSchema,
+} from 'platejs/ai';
 import {
   applySafeLiveBlockSpecPatchesCore,
   createLiveBlockSpecStreamCore,
@@ -33,17 +28,20 @@ import {
   type LiveBlockStateMode,
   liveBlockSpecToMarkdownCore,
   liveBlockSpecToPlainTextCore,
-  mergeLiveBlockState,
   normalizeLiveBlockSpec,
   sanitizeExplainerBindings,
   sanitizeLiveBlockSpecCore,
 } from 'platejs/explainer';
 import { z } from 'zod';
 
-export const LIVE_BLOCK_TYPE = 'liveBlock' as const;
-export const LIVE_BLOCK_DOC_STATE_SET_NAME = 'liveBlockStateDoc' as const;
-export const LIVE_BLOCK_SESSION_STATE_SET_NAME =
-  'liveBlockStateSession' as const;
+export {
+  LIVE_BLOCK_DOC_STATE_SET_NAME,
+  LIVE_BLOCK_SESSION_STATE_SET_NAME,
+  LIVE_BLOCK_TYPE,
+  liveBlockDocStateSet,
+  liveBlockSessionStateSet,
+  liveBlockToolSchema,
+};
 
 export type LiveBlockSpec = Spec &
   Readonly<{
@@ -61,27 +59,6 @@ export type LiveBlockElement = ElementNode &
     title?: string;
     type: typeof LIVE_BLOCK_TYPE;
   }>;
-
-export const liveBlockDocStateSet = defineRecordSet(
-  LIVE_BLOCK_DOC_STATE_SET_NAME,
-  {
-    mutable: true,
-    scope: 'document',
-    unknownFields: 'preserve',
-  }
-);
-
-export const liveBlockSessionStateSet = defineRecordSet(
-  LIVE_BLOCK_SESSION_STATE_SET_NAME,
-  {
-    mutable: true,
-    scope: 'session',
-    unknownFields: 'preserve',
-  }
-);
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * Core-only `@json-render/core` schema definition (zero `@json-render/react`
@@ -519,60 +496,13 @@ export const createExplainerLiveBlockSpec = (
 };
 
 /**
- * Headless `BaseLiveBlockPlugin`: declares the `liveBlock` void element, its
- * paired mutable typed CRDT record sets (`liveBlockStateDoc` and
- * `liveBlockStateSession`), `render.readsDocument`, and Markdown/plain-text codecs.
+ * Catalog-aware `BaseLiveBlockPlugin`: configures the hoisted headless
+ * `BaseLiveBlockPlugin` from `platejs/ai` with catalog/visibility Markdown and
+ * plain-text exporters.
  */
-export const BaseLiveBlockPlugin = definePlugin({
-  key: LIVE_BLOCK_TYPE,
-  options: {
-    render: {
-      readsDocument: true,
-    },
-  },
-  build() {
-    return [
-      schemaContribution(
-        {
-          element: {
-            properties: {
-              bindings: property.json(),
-              spec: property.json(),
-              stateMode: property.string({ default: 'document' }),
-              stateVersion: property.number({ default: 1 }),
-              title: property.string({ default: '' }),
-            },
-            type: LIVE_BLOCK_TYPE,
-            void: 'block',
-          },
-          records: {
-            [liveBlockDocStateSet.name]: liveBlockDocStateSet.spec,
-            [liveBlockSessionStateSet.name]: liveBlockSessionStateSet.spec,
-          },
-        },
-        LIVE_BLOCK_TYPE
-      ),
-      markdownRule(LIVE_BLOCK_TYPE, {
-        encode: ({ node }: { node: ElementNode }) => {
-          const el = node as Partial<LiveBlockElement>;
-          const md = liveBlockSpecToMarkdown(el.spec);
-
-          return {
-            type: 'html',
-            value: md.length > 0 ? md : (el.title ?? 'Live block'),
-          };
-        },
-      } as unknown as CodecEntry),
-      plainTextRule(LIVE_BLOCK_TYPE, {
-        encode: ({ node }: { node: ElementNode }) => {
-          const el = node as Partial<LiveBlockElement>;
-          const text = liveBlockSpecToPlainText(el.spec);
-
-          return text.length > 0 ? text : (el.title ?? 'Live block');
-        },
-      } as unknown as CodecEntry),
-    ];
-  },
+export const BaseLiveBlockPlugin = createBaseLiveBlockPlugin({
+  toMarkdown: liveBlockSpecToMarkdown,
+  toPlainText: liveBlockSpecToPlainText,
 });
 
 /**
@@ -589,204 +519,20 @@ export const insertLiveBlock = (
     replace?: boolean;
     stateMode?: LiveBlockStateMode;
   }>
-): string | null => {
-  const sanitized = sanitizeLiveBlockSpec(rawSpec);
-
-  if (!sanitized) return null;
-
-  const sanitizedBindings = sanitizeExplainerBindings(options?.bindings ?? []);
-  const blockId =
-    options?.id ?? `live-${Math.random().toString(36).slice(2, 10)}`;
-  const stateMode: LiveBlockStateMode =
-    options?.stateMode === 'local' ? 'local' : 'document';
-  const node: LiveBlockElement = {
-    ...(sanitizedBindings.length > 0 ? { bindings: sanitizedBindings } : {}),
-    children: [{ text: '' }],
-    id: blockId,
-    spec: sanitized,
-    stateMode,
-    stateVersion: 1,
-    title: sanitized.title ?? 'Live block',
-    type: LIVE_BLOCK_TYPE,
-  };
-
-  editor.update((tx) => {
-    const targetPath = options?.at ?? [valueGet(editor).children.length];
-
-    if (options?.replace && options.at) {
-      nodesReplace(tx, [node], { at: options.at });
-    } else if (options?.at) {
-      nodesInsert(tx, [node], { at: targetPath });
-    } else {
-      nodesInsert(tx, [node], { at: targetPath, root: 'main' });
-    }
-    if (stateMode === 'document') {
-      recordSet(tx, liveBlockDocStateSet, blockId, { $v: 1 });
-    }
+): string | null =>
+  insertHeadlessLiveBlock(editor, rawSpec, {
+    ...options,
+    sanitizeSpec: sanitizeLiveBlockSpec,
   });
-
-  return blockId;
-};
-
-/** Pure JSON Schema descriptor for stateless `getEditorTools({ blocks: { liveBlock } })`. */
-export const liveBlockToolSchema: EditorBlockToolSchema = Object.freeze({
-  description:
-    'Interactive CSP-safe generative UI block (root, elements, optional state, title, stateMode, optional $record bindings).',
-  inputSchema: Object.freeze({
-    additionalProperties: false,
-    properties: Object.freeze({
-      bindings: Object.freeze({
-        description:
-          'Optional $record workbook bindings (cell, summary, chart, diagramStatus) mapping Records tables into liveBlock state paths.',
-        items: Object.freeze({ type: 'object' }),
-        type: 'array',
-      }),
-      patches: Object.freeze({
-        description:
-          'Optional RFC 6902 patches applied to the current liveBlock spec when patching.',
-        items: Object.freeze({
-          properties: Object.freeze({
-            op: Object.freeze({
-              enum: ['add', 'remove', 'replace'],
-              type: 'string',
-            }),
-            path: Object.freeze({ type: 'string' }),
-            value: Object.freeze({}),
-          }),
-          required: Object.freeze(['op', 'path']),
-          type: 'object',
-        }),
-        type: 'array',
-      }),
-      spec: Object.freeze({
-        properties: Object.freeze({
-          elements: Object.freeze({ type: 'object' }),
-          root: Object.freeze({ type: 'string' }),
-          state: Object.freeze({ type: 'object' }),
-          subtitle: Object.freeze({ type: 'string' }),
-          title: Object.freeze({ type: 'string' }),
-        }),
-        required: Object.freeze(['root', 'elements']),
-        type: 'object',
-      }),
-      stateMode: Object.freeze({ enum: ['document', 'local'], type: 'string' }),
-    }),
-    type: 'object',
-  }),
-});
 
 /**
  * Runtime `EditorBlockToolAdapter` wiring `liveBlock` into unified `editor_edit`
- * and `editor_read` with sanitization, `allowRemoteMediaUrl`, `$record` bindings,
- * and CRDT state read.
+ * and `editor_read` with catalog sanitization, `allowRemoteMediaUrl`, `$record`
+ * bindings, and CRDT state read.
  */
-export const liveBlockAgentAdapter: EditorBlockToolAdapter = Object.freeze({
-  ...liveBlockToolSchema,
-  build: (input, ctx) => {
-    if (!isPlainRecord(input)) return null;
-
-    const candidate = isPlainRecord(input.spec) ? input.spec : input;
-    const sanitized = sanitizeLiveBlockSpec(candidate, {
-      allowRemoteMediaUrl: ctx.allowRemoteMediaUrl,
-    });
-
-    if (!sanitized) return null;
-
-    const bindings = sanitizeExplainerBindings(input.bindings);
-
-    return {
-      ...(bindings.length > 0 ? { bindings } : {}),
-      spec: sanitized,
-      stateMode: input.stateMode === 'local' ? 'local' : 'document',
-      stateVersion: 1,
-      title: sanitized.title ?? 'Live block',
-    };
-  },
-  patch: (current, input, ctx) => {
-    if (!isPlainRecord(input)) return null;
-
-    const currentEl = current as Partial<LiveBlockElement>;
-    const currentSpec = sanitizeLiveBlockSpec(currentEl.spec);
-    const currentVersion =
-      typeof currentEl.stateVersion === 'number' &&
-      Number.isFinite(currentEl.stateVersion)
-        ? currentEl.stateVersion
-        : 1;
-
-    let nextSpec: LiveBlockSpec | null = null;
-    let stateUpdated = false;
-
-    if (Array.isArray(input.patches) && currentSpec) {
-      nextSpec = applySafeLiveBlockSpecPatches(currentSpec, input.patches, {
-        allowRemoteMediaUrl: ctx.allowRemoteMediaUrl,
-      });
-      stateUpdated = input.patches.some(
-        (patch) =>
-          isPlainRecord(patch) &&
-          typeof patch.path === 'string' &&
-          patch.path.startsWith('/state')
-      );
-    } else if (isPlainRecord(input.spec)) {
-      nextSpec = sanitizeLiveBlockSpec(input.spec, {
-        allowRemoteMediaUrl: ctx.allowRemoteMediaUrl,
-      });
-      stateUpdated = input.spec.state !== undefined;
-    } else if (
-      currentSpec &&
-      (input.stateMode !== undefined || input.bindings !== undefined)
-    ) {
-      nextSpec = currentSpec;
-    }
-
-    if (!nextSpec) return null;
-
-    const nextMode: LiveBlockStateMode =
-      input.stateMode === 'local' || input.stateMode === 'document'
-        ? input.stateMode
-        : currentEl.stateMode === 'local'
-          ? 'local'
-          : 'document';
-    const nextBindings =
-      input.bindings !== undefined
-        ? sanitizeExplainerBindings(input.bindings)
-        : sanitizeExplainerBindings(currentEl.bindings);
-
-    return {
-      ...(nextBindings.length > 0 ? { bindings: nextBindings } : {}),
-      spec: nextSpec,
-      stateMode: nextMode,
-      stateVersion: stateUpdated ? currentVersion + 1 : currentVersion,
-      title: nextSpec.title ?? currentEl.title ?? 'Live block',
-    };
-  },
-  read: (element, ctx) => {
-    const el = element as Partial<LiveBlockElement>;
-    const spec = sanitizeLiveBlockSpec(el.spec);
-
-    if (!spec) return null;
-
-    const blockId = typeof el.id === 'string' ? el.id : '';
-    const stateMode: LiveBlockStateMode =
-      el.stateMode === 'local' ? 'local' : 'document';
-    const stateVersion =
-      typeof el.stateVersion === 'number' ? el.stateVersion : 1;
-    const docRecord =
-      stateMode === 'document' && blockId
-        ? recordGet(ctx.read, liveBlockDocStateSet, blockId)
-        : undefined;
-    const effectiveState = mergeLiveBlockState(
-      spec.state,
-      docRecord,
-      stateVersion
-    );
-    const bindings = sanitizeExplainerBindings(el.bindings);
-
-    return {
-      ...(bindings.length > 0 ? { bindings } : {}),
-      spec,
-      state: effectiveState,
-      stateMode,
-      stateVersion,
-    };
-  },
-});
+export const liveBlockAgentAdapter: EditorBlockToolAdapter =
+  createLiveBlockAgentAdapter({
+    applyPatches: (spec, patches, opts) =>
+      applySafeLiveBlockSpecPatches(spec as LiveBlockSpec, patches, opts),
+    sanitizeSpec: sanitizeLiveBlockSpec,
+  });

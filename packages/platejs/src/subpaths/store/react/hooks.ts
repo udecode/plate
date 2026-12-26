@@ -5,9 +5,12 @@ import {
   fieldGet,
   getPluginStore,
   getPluginViewStore,
+  getSpeculativeLane,
+  getSpeculativeLanes,
   hasPlugin,
   indexGet,
   isEditorViewing,
+  subscribeSpeculativeLanes,
 } from '../../../core';
 import { subscribeReactCommits } from '../../../react/context';
 import {
@@ -341,46 +344,41 @@ export function useSetStateField<T>(
   );
 }
 
-/** Subscribes to snapshots or a selected slice from an active speculative editing lane. */
-export function useSpeculativeLane(
-  editorOrLane?: any,
-  laneOrSelector?: any,
-  selectorOrOptions?: (snapshot: SpeculativeLaneSnapshot) => any,
-  _opts?: any
-): any {
-  const lane =
-    editorOrLane && typeof editorOrLane.snapshot === 'function'
-      ? editorOrLane
-      : laneOrSelector && typeof laneOrSelector.snapshot === 'function'
-        ? laneOrSelector
-        : null;
-  const selector =
-    typeof selectorOrOptions === 'function'
-      ? selectorOrOptions
-      : typeof laneOrSelector === 'function'
-        ? laneOrSelector
-        : undefined;
+const EMPTY_SPECULATIVE_LANES: readonly SpeculativeLaneSnapshot[] =
+  Object.freeze([]);
+const NOOP_UNSUB = () => {};
 
+/** Subscribes to the active snapshot of a speculative editing lane by id. */
+export function useSpeculativeLane(
+  laneId: string,
+  editor?: Editor
+): SpeculativeLaneSnapshot | null {
+  const targetEditor = useContextOrControllerEditor(editor);
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
-      typeof lane?.subscribe === 'function'
-        ? (lane.subscribe(onStoreChange) as () => void)
-        : NOOP,
-    [lane]
+      targetEditor
+        ? subscribeSpeculativeLanes(targetEditor, onStoreChange)
+        : NOOP_UNSUB,
+    [targetEditor]
   );
-  return useCachedExternalStore(subscribe, (): any => {
-    const snap = (
-      lane
-        ? lane.snapshot()
-        : { active: false, id: '', value: { children: [] } }
-    ) as SpeculativeLaneSnapshot;
-    return selector ? selector(snap) : lane ? snap : null;
-  });
+  return useCachedExternalStore(subscribe, () =>
+    targetEditor ? getSpeculativeLane(targetEditor, laneId) : null
+  );
 }
 
-const EMPTY_SPECULATIVE_LANES: readonly unknown[] = Object.freeze([]);
-
-/** Returns the list of active speculative editing lanes for an editor. */
-export function useSpeculativeLanes(_editor?: Editor): readonly unknown[] {
-  return useMemo(() => EMPTY_SPECULATIVE_LANES, []);
+/** Subscribes to all active speculative editing lane snapshots on an editor. */
+export function useSpeculativeLanes(
+  editor?: Editor
+): readonly SpeculativeLaneSnapshot[] {
+  const targetEditor = useContextOrControllerEditor(editor);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      targetEditor
+        ? subscribeSpeculativeLanes(targetEditor, onStoreChange)
+        : NOOP_UNSUB,
+    [targetEditor]
+  );
+  return useCachedExternalStore(subscribe, () =>
+    targetEditor ? getSpeculativeLanes(targetEditor) : EMPTY_SPECULATIVE_LANES
+  );
 }

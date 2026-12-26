@@ -15,18 +15,16 @@ import {
   nodesBlock,
   nodesGet,
   selectionGet,
-} from '../../../core';
+} from '../../core';
+import { markdownSerialize } from '../../markdown';
+import { createAIEditorView } from './aiDraftRuntime.internal';
 import {
   type AIVisibilityLens,
   buildSerializeDocument,
-  isAIPathNonWritable,
   sanitizeRemoteMediaNodes,
   tryResolveAILensView,
-} from '../../../features/ai/aiPolicy.internal';
-import {
-  createAIEditorView,
-  markdownSerialize,
-} from '../../../features/ai/copilotRuntime.internal';
+} from './aiPolicy.internal';
+import { isAIPathNonWritable } from './lockedContext.internal';
 
 const PLUGINS = Object.freeze({
   codeBlock: 'codeBlock',

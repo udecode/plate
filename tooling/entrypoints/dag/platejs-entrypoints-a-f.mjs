@@ -4,7 +4,16 @@ export const platejsEntrypointsAF = {
   ai: headless(
     directory(
       'features/ai',
-      ['authored', 'core', 'ink', 'lens', 'markdown-core'],
+      [
+        'ai/blocks',
+        'authored',
+        'core',
+        'diff',
+        'explainer',
+        'ink',
+        'lens',
+        'markdown-core',
+      ],
       []
     )
   ),
@@ -28,7 +37,7 @@ export const platejsEntrypointsAF = {
   'ai/react': client(
     directory(
       'subpaths/ai/react',
-      ['ai', 'core', 'dom', 'react', 'react-core'],
+      ['ai', 'ai/workspace', 'core', 'dom', 'react', 'react-core'],
       [],
       {
         peerDependencies: ['react', 'react-dom'],

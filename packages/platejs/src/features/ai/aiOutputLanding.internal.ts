@@ -23,12 +23,12 @@ import {
   type NodeReader,
 } from './aiDraftRuntime.internal';
 
-type TokenDiffChunk = {
+export type TokenDiffChunk = {
   items: string[];
   kind: 'delete' | 'equal' | 'insert';
 };
 
-const diffTokenSequences = (
+export const diffTokenSequences = (
   before: readonly string[],
   after: readonly string[],
   maxCells: number

@@ -63,7 +63,8 @@ function resolveDefaultBrowserModelContext(): WebMCPProducerContext | null {
   return null;
 }
 
-const registerEditorTools = (
+/** Browser-aware WebMCP tool registration resolving document/navigator modelContext when omitted. */
+export const registerEditorTools = (
   agent: EditorAgent,
   options: RegisterEditorToolsOptions
 ): (() => void) =>

@@ -258,12 +258,16 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/ai-kit-core.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/ai.tsx',
         type: 'registry:component',
       },
     ],
     name: 'ai',
-    registryDependencies: ['@plate/ai-toolbar-button', '@plate/ai-api'],
+    registryDependencies: ['@plate/ai-api'],
     type: 'registry:component',
     description: 'Streaming edits and command menu.',
     title: 'AI',

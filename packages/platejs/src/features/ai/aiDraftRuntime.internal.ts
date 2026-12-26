@@ -1,31 +1,24 @@
 import { authoredViewMode, projectAuthoredDocument } from '../../authored';
 import {
+  childrenGet,
   cloneValue,
   type Descendant,
   type DocumentValue,
   type Editor,
   type ElementNode,
   getNodeAtDoc,
-  getPlainText,
   getProjectedNodeOrigin,
   hasPlugin,
-  LockPolicyPort,
-  type NodeEntry,
-  type NodeKey,
-  type Path,
-  pluginElementType,
-  type Point,
-  sameValue,
-  type Transaction,
   isElementNode,
   isRange,
-  pathParent,
-  rangeEdges,
-  childrenGet,
+  LockPolicyPort,
   nodeGet,
+  type NodeKey,
   nodesGet,
+  type Path,
+  rangeEdges,
+  sameValue,
   valueGet,
-  nodesChildren,
 } from '../../core';
 import {
   EDITOR_INTERNALS,
@@ -67,7 +60,15 @@ export const isRefusalLikeError = (
     'refusal' in error &&
     (error as { readonly refusal?: unknown }).refusal !== undefined);
 
-const getRootOwner = (editor: Editor): Editor => {
+export const isLockRefusalRecord = (record: unknown): boolean => {
+  if (!record || typeof record !== 'object') return false;
+
+  const { reason } = record as { reason?: unknown };
+
+  return reason === 'block-locked' || reason === 'node-write-veto';
+};
+
+export const getRootOwner = (editor: Editor): Editor => {
   let cur = editor;
   const seen = new Set<Editor>();
   while (!seen.has(cur)) {
@@ -468,359 +469,14 @@ export const hasHiddenAuthoredChangeOccurrence = (
   );
 };
 
-export const getParagraphType = (editor: Editor): string => {
-  const type = pluginElementType(editor, 'paragraph');
-  return typeof type === 'string' && type.length > 0 ? type : 'paragraph';
-};
-
-export const getHeadingType = (editor: Editor): string | undefined => {
-  if (!hasPlugin(editor, 'heading')) return undefined;
-  const type = pluginElementType(editor, 'heading');
-  return typeof type === 'string' && type.length > 0 ? type : undefined;
-};
-
-export const isListItem = (
-  node: unknown
-): node is ElementNode &
-  (Readonly<{ listType: string }> | Readonly<{ listStyleType: string }>) =>
-  isElementNode(node) &&
-  (typeof node.listType === 'string' ||
-    typeof (node as { readonly listStyleType?: unknown }).listStyleType ===
-      'string');
-
-const listItemDepth = (node: ElementNode): number =>
-  typeof node.indent === 'number' &&
-  Number.isFinite(node.indent) &&
-  node.indent > 0
-    ? Math.floor(node.indent)
-    : 1;
-
-const listStyleOf = (node: ElementNode): string | undefined => {
-  const raw =
-    (node as { readonly listStyleType?: unknown }).listStyleType ??
-    node.listType;
-  return typeof raw === 'string' ? raw : undefined;
-};
-
-const listTypeOf = (node: ElementNode): string | undefined => {
-  if (typeof node.listType === 'string') return node.listType;
-  const style = (node as { readonly listStyleType?: unknown }).listStyleType;
-  if (typeof style !== 'string') return undefined;
-  if (
-    style === 'disc' ||
-    style === 'circle' ||
-    style === 'square' ||
-    style === 'bulleted'
-  ) {
-    return 'bulleted';
-  }
-  if (style === 'todo' || style === 'task') return 'todo';
-  return 'numbered';
-};
-
-let freshListSeq = 0;
-const createFreshListId = (): string => {
-  freshListSeq += 1;
-  return `ai_list_${freshListSeq.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-};
-
-export type NodeReader =
-  | import('../../core').Reader
-  | Readonly<{
-      children?: (root?: string) => readonly Descendant[];
-      nodes: Readonly<{
-        children?: (at: Path) => readonly Descendant[];
-        get: (
-          at?: Path,
-          options?: Record<string, unknown>
-        ) => readonly [Descendant, Path] | undefined;
-      }>;
-    }>;
-
-const readNodeChildren = (
-  state: NodeReader,
-  at: Path
-): readonly Descendant[] => {
-  if ('~state' in state) {
-    return nodesChildren(state, at);
-  }
-  const bag = state as Readonly<{
-    children?: (root?: string) => readonly Descendant[];
-    nodes: Readonly<{
-      children?: (at: Path) => readonly Descendant[];
-      get: (
-        at?: Path,
-        options?: Record<string, unknown>
-      ) => readonly [Descendant, Path] | undefined;
-    }>;
-  }>;
-  if (typeof bag.nodes.children === 'function') {
-    return bag.nodes.children(at);
-  }
-  if (at.length === 0) {
-    return typeof bag.children === 'function' ? bag.children() : [];
-  }
-  const entry = bag.nodes.get(at);
-  return entry && isElementNode(entry[0]) ? entry[0].children : [];
-};
-
-export type ListLanding =
-  | Readonly<{
-      block: ElementNode | undefined;
-      kind: 'kept' | 'replaced';
-    }>
-  | Readonly<{
-      kind: 'line';
-      line: NodeEntry<ElementNode>;
-    }>;
-
-export const landListContent = <N extends Descendant>(
-  state: NodeReader,
-  content: readonly N[],
-  landing: ListLanding,
-  {
-    headingType,
-    placement,
-  }: Readonly<{
-    headingType: string | undefined;
-    placement: 'land' | 'move' | 'paste';
-  }>
-): ReadonlyArray<ElementNode | N> => {
-  const sourceOf = (node: ElementNode) =>
-    typeof node.listId === 'string' ? node.listId : '';
-  const heads = new Map<string, ElementNode>();
-  let first: ElementNode | undefined;
-  const scan = (nodes: readonly Descendant[], top: boolean) => {
-    for (const node of nodes) {
-      if (!isElementNode(node)) continue;
-      if (isListItem(node)) {
-        const source = sourceOf(node);
-        if (!heads.has(source)) heads.set(source, node);
-        if (top) first ??= node;
-      }
-      scan(node.children, false);
-    }
-  };
-  scan(content, true);
-
-  const into = landing.kind === 'line' ? landing.line[0] : landing.block;
-  const land = placement === 'land';
-  const shift = land && into && isListItem(into) ? listItemDepth(into) - 1 : 0;
-
-  if (heads.size === 0 && shift === 0) return content;
-
-  const joinedSource = first ? sourceOf(first) : undefined;
-  let anchor: ElementNode | undefined;
-
-  const isCompatibleList = (
-    candidate: ElementNode,
-    target: ElementNode
-  ): boolean => {
-    if (!isListItem(candidate)) return false;
-    const candType = listTypeOf(candidate);
-    const targetType = listTypeOf(target);
-    if (candType !== targetType) return false;
-    const targetHeading =
-      headingType !== undefined && target.type === headingType;
-    const candHeading =
-      headingType !== undefined && candidate.type === headingType;
-    if (targetHeading !== candHeading) return false;
-    if (land) {
-      const candStyle = listStyleOf(candidate);
-      const targetStyle = listStyleOf(target);
-      if (candStyle && targetStyle && candStyle !== targetStyle) return false;
-    }
-    return true;
-  };
-
-  if (first) {
-    if (landing.kind === 'line') {
-      const linePath = landing.line[1];
-      const parentPath = linePath.length > 0 ? pathParent(linePath) : [];
-      const lineIdx = linePath.at(-1) ?? 0;
-      const siblings = readNodeChildren(state, parentPath);
-      for (let i = lineIdx - 1; i >= 0 && lineIdx - i <= 64; i -= 1) {
-        const sib = siblings[i];
-        if (!sib || !isElementNode(sib) || !isListItem(sib)) break;
-        if (isCompatibleList(sib, first)) {
-          anchor = sib;
-          break;
-        }
-      }
-    } else if (into && isCompatibleList(into, first)) {
-      anchor = into;
-    }
-  }
-
-  const joinedListId =
-    anchor && typeof anchor.listId === 'string' ? anchor.listId : undefined;
-  const joinedLevels =
-    anchor && anchor.listLevels !== undefined ? anchor.listLevels : undefined;
-
-  const fresh = new Map(
-    [...heads.keys()].map((source) => [source, createFreshListId()])
-  );
-
-  const landElement = (node: ElementNode, top: boolean): ElementNode => {
-    const children = node.children.map((child) =>
-      isElementNode(child) ? landElement(child, false) : child
-    );
-    if (!isListItem(node)) {
-      return { ...node, children };
-    }
-    const source = sourceOf(node);
-    const nextIndent = Math.max(1, listItemDepth(node) + (top ? shift : 0));
-    const isJoined = anchor !== undefined && source === joinedSource;
-    const nextListId = isJoined ? joinedListId : fresh.get(source);
-    const next: Record<string, unknown> = {
-      ...node,
-      children,
-      indent: nextIndent,
-    };
-    if (nextListId !== undefined) {
-      next.listId = nextListId;
-    } else {
-      delete next.listId;
-    }
-    if (isJoined && joinedLevels !== undefined) {
-      next.listLevels = joinedLevels;
-    }
-    return next as ElementNode;
-  };
-
-  return content.map((node) =>
-    isElementNode(node) ? landElement(node, true) : node
-  );
-};
-
-export type SpeculativeAnchorInput =
-  | Readonly<{ at: Path; kind: 'block'; root?: string }>
-  | Readonly<{ from: Path; kind: 'blocks'; root?: string; to: Path }>
-  | Readonly<{ at: Point; kind: 'point'; root?: string }>;
-
-type AIDraftSpeculativeLaneSnapshot<
-  TTail = readonly Descendant[],
-  TMeta = Record<string, unknown>,
-> = Readonly<{
-  active: boolean;
-  anchor: SpeculativeAnchorInput;
-  hypothesisTail: TTail;
-  id: string;
-  meta: TMeta;
-  stablePrefix: TTail;
-  status: 'aborted' | 'active' | 'committed' | 'stale';
-}>;
-
-export interface AIDraftSpeculativeLane<
-  TTail = readonly Descendant[],
-  TMeta = Record<string, unknown>,
-> {
-  readonly abort: (opts?: { readonly tx?: object }) => void;
-  readonly promote: (opts: {
-    readonly apply: (tx: Transaction) => void;
-    readonly tx: Transaction;
-  }) => Readonly<{ status: 'aborted' | 'staged' }>;
-  readonly revise: (patch: {
-    readonly hypothesisTail?: TTail;
-    readonly stablePrefix?: TTail;
-  }) => void;
-  readonly snapshot: (
-    editor?: Editor
-  ) => AIDraftSpeculativeLaneSnapshot<TTail, TMeta>;
-}
-
-const DRAFT_LANES_BY_EDITOR = new WeakMap<
-  Editor,
-  Set<AIDraftSpeculativeLane<any, any>>
->();
-
-let draftLaneSeq = 0;
-
-export const openAIDraftSpeculativeLane = Object.assign(
-  <TTail = readonly Descendant[], TMeta = Record<string, unknown>>(
-    editor: Editor,
-    options: Readonly<{
-      anchor: SpeculativeAnchorInput;
-      hypothesisTail: TTail;
-      id?: string;
-      meta: TMeta;
-      onConflict?: 'abort' | 'remap';
-      stablePrefix: TTail;
-    }>
-  ): AIDraftSpeculativeLane<TTail, TMeta> => {
-    const owner = getRootOwner(editor);
-    let set = DRAFT_LANES_BY_EDITOR.get(owner);
-    if (!set) {
-      set = new Set();
-      DRAFT_LANES_BY_EDITOR.set(owner, set);
-    }
-    draftLaneSeq += 1;
-    const id = options.id ?? `ai-draft-lane-${draftLaneSeq}`;
-    let snap: AIDraftSpeculativeLaneSnapshot<TTail, TMeta> = Object.freeze({
-      active: true,
-      anchor: options.anchor,
-      hypothesisTail: options.hypothesisTail,
-      id,
-      meta: options.meta,
-      stablePrefix: options.stablePrefix,
-      status: 'active' as const,
-    });
-
-    const lane: AIDraftSpeculativeLane<TTail, TMeta> = {
-      abort: () => {
-        if (snap.status !== 'active') return;
-        snap = Object.freeze({
-          ...snap,
-          active: false,
-          status: 'aborted' as const,
-        });
-        set.delete(lane);
-      },
-      promote: ({ apply, tx }) => {
-        if (snap.status !== 'active') {
-          return { status: 'aborted' as const };
-        }
-        apply(tx);
-        snap = Object.freeze({
-          ...snap,
-          active: false,
-          status: 'committed' as const,
-        });
-        set.delete(lane);
-        return { status: 'staged' as const };
-      },
-      revise: (patch) => {
-        if (snap.status !== 'active') return;
-        snap = Object.freeze({
-          ...snap,
-          ...(patch.hypothesisTail !== undefined
-            ? { hypothesisTail: patch.hypothesisTail }
-            : {}),
-          ...(patch.stablePrefix !== undefined
-            ? { stablePrefix: patch.stablePrefix }
-            : {}),
-        });
-      },
-      snapshot: () => snap,
-    };
-
-    set.add(lane);
-    return lane;
-  },
-  {
-    getActive: (editor: Editor): readonly AIDraftSpeculativeLaneSnapshot[] => {
-      const owner = getRootOwner(editor);
-      const set = DRAFT_LANES_BY_EDITOR.get(owner);
-      if (!set) return [];
-      const active: AIDraftSpeculativeLaneSnapshot[] = [];
-      for (const lane of set) {
-        const s = lane.snapshot();
-        if (s.status === 'active') active.push(s);
-      }
-      return active;
-    },
-  }
-);
+export {
+  getHeadingType,
+  getParagraphType,
+  isListItem,
+  landListContent,
+  type ListLanding,
+  type NodeReader,
+} from './aiDraftListLanding.internal';
 
 export const hashBlock = (node: unknown): string =>
   hashString(canonicalJson(node));
@@ -976,163 +632,11 @@ export const getEditorAuthoredDocumentCapability = (editor: Editor) => {
   };
 };
 
-export type MutationBudget = Readonly<{
-  maxBytes?: number;
-  maxDeletedBytes?: number;
-  maxInsertedBytes?: number;
-  maxOps?: number;
-  maxSteps?: number;
-  maxTouchedBlocks?: number;
-}>;
-
-type MutationBudgetKey = keyof MutationBudget;
-
-export const validateMutationBudget = (
-  budget: MutationBudget
-): MutationBudget => {
-  if (typeof budget !== 'object' || budget === null) {
-    throw new RangeError('MutationBudget must be an object.');
-  }
-  const keys: MutationBudgetKey[] = [
-    'maxBytes',
-    'maxDeletedBytes',
-    'maxInsertedBytes',
-    'maxOps',
-    'maxSteps',
-    'maxTouchedBlocks',
-  ];
-  const normalized: Record<string, number> = {};
-  for (const key of keys) {
-    const value = budget[key];
-    if (value === undefined) continue;
-    if (
-      typeof value !== 'number' ||
-      !Number.isFinite(value) ||
-      !Number.isInteger(value) ||
-      value < 0
-    ) {
-      throw new RangeError(
-        `MutationBudget.${key} must be a non-negative integer.`
-      );
-    }
-    normalized[key] = value;
-  }
-  return Object.freeze(normalized);
-};
-
-const utf8Bytes = (text: string): number =>
-  new TextEncoder().encode(text).length;
-
-export type MutationBudgetMetricKey =
-  | 'bytes'
-  | 'deletedBytes'
-  | 'insertedBytes'
-  | 'ops'
-  | 'steps'
-  | 'touchedBlocks';
-
-export const evaluateMutationBudget = (
-  change: {
-    readonly deletedBytes?: number;
-    readonly insertedBytes?: number;
-    readonly ops?: number;
-    readonly steps?: number;
-    readonly touchedBlocks?: number;
-  },
-  budget: MutationBudget,
-  options?: Readonly<{
-    after?: DocumentValue;
-    before?: DocumentValue;
-    schema?: unknown;
-  }>
-):
-  | Readonly<{ ok: true }>
-  | Readonly<{
-      exceeded: MutationBudgetMetricKey;
-      limit: number;
-      ok: false;
-      usage: Record<MutationBudgetMetricKey, number>;
-    }> => {
-  let insertedBytes = change.insertedBytes ?? 0;
-  let deletedBytes = change.deletedBytes ?? 0;
-  let touchedBlocks = change.touchedBlocks ?? 0;
-
-  if (
-    options?.before &&
-    options?.after &&
-    touchedBlocks === 0 &&
-    insertedBytes === 0 &&
-    deletedBytes === 0
-  ) {
-    const beforeChildren = options.before.children;
-    const afterChildren = options.after.children;
-    const beforeById = new Map<string, Descendant>();
-    const afterById = new Map<string, Descendant>();
-    for (let i = 0; i < beforeChildren.length; i += 1) {
-      const n = beforeChildren[i];
-      const id = isElementNode(n) && typeof n.id === 'string' ? n.id : `#${i}`;
-      beforeById.set(id, n);
-    }
-    for (let i = 0; i < afterChildren.length; i += 1) {
-      const n = afterChildren[i];
-      const id = isElementNode(n) && typeof n.id === 'string' ? n.id : `#${i}`;
-      afterById.set(id, n);
-    }
-    for (const [id, bNode] of beforeById) {
-      const aNode = afterById.get(id);
-      if (!aNode) {
-        touchedBlocks += 1;
-        deletedBytes += utf8Bytes(getPlainText([bNode]));
-      } else if (!sameValue(bNode, aNode)) {
-        touchedBlocks += 1;
-        const bText = getPlainText([bNode]);
-        const aText = getPlainText([aNode]);
-        if (aText.length >= bText.length) {
-          insertedBytes += utf8Bytes(aText) - utf8Bytes(bText);
-        } else {
-          deletedBytes += utf8Bytes(bText) - utf8Bytes(aText);
-        }
-        if (aText === bText) {
-          insertedBytes += Math.max(1, utf8Bytes(aText));
-        }
-      }
-    }
-    for (const [id, aNode] of afterById) {
-      if (!beforeById.has(id)) {
-        touchedBlocks += 1;
-        insertedBytes += utf8Bytes(getPlainText([aNode]));
-      }
-    }
-  }
-
-  const totalBytes = insertedBytes + deletedBytes;
-  const usage: Record<MutationBudgetMetricKey, number> = {
-    bytes: totalBytes,
-    deletedBytes,
-    insertedBytes,
-    ops: change.ops ?? Math.max(1, touchedBlocks),
-    steps: change.steps ?? Math.max(1, touchedBlocks),
-    touchedBlocks,
-  };
-
-  const checks: ReadonlyArray<
-    readonly [MutationBudgetKey, MutationBudgetMetricKey]
-  > = [
-    ['maxSteps', 'steps'],
-    ['maxOps', 'ops'],
-    ['maxTouchedBlocks', 'touchedBlocks'],
-    ['maxInsertedBytes', 'insertedBytes'],
-    ['maxDeletedBytes', 'deletedBytes'],
-    ['maxBytes', 'bytes'],
-  ];
-  for (const [budgetKey, metricKey] of checks) {
-    const limit = budget[budgetKey];
-    if (limit !== undefined && usage[metricKey] > limit) {
-      return { exceeded: metricKey, limit, ok: false, usage };
-    }
-  }
-  return { ok: true };
-};
+export {
+  evaluateMutationBudget,
+  type MutationBudget,
+  validateMutationBudget,
+} from './aiMutationBudget.internal';
 
 export const AI_CORE_PLUGINS = Object.freeze({
   codeBlock: 'codeBlock',

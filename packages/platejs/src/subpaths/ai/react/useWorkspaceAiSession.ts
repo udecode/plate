@@ -8,18 +8,6 @@ import {
 } from 'react';
 
 import {
-  type AIContextRecordProvider,
-  type AIContextRecordRef,
-  type AIVisibilityLens,
-  annotatePendingAuthoredBlocks,
-  type EditorEditItem,
-  type EditorReadBlock,
-  parseEditorEdits,
-  readWorkspaceAiEditableBlocks,
-  readWorkspaceAiRecordRefs,
-} from '../../../features/ai';
-import type { Editor } from '../../../react/primitives';
-import {
   buildWorkspaceAiContextPages,
   classifyWorkspaceAiTurnError,
   createWorkspaceAiSessionRuntime,
@@ -46,7 +34,21 @@ import {
   type WorkspaceAiToolsBundle,
   type WorkspaceAiToolsField,
   type WorkspaceContextPage,
-} from './workspaceAiSession.internal';
+} from '../../../ai/workspace';
+import {
+  type AIContextRecordProvider,
+  type AIContextRecordRef,
+  type AIVisibilityLens,
+  type EditorEditItem,
+  type EditorReadBlock,
+  parseEditorEdits,
+} from '../../../features/ai';
+import {
+  annotatePendingAuthoredBlocks,
+  readWorkspaceAiEditableBlocks,
+  readWorkspaceAiRecordRefs,
+} from '../../../features/ai/contracts/workspace-projection';
+import type { Editor } from '../../../react/primitives';
 
 /** Structural Workspace AI turn request accepted by `useWorkspaceAiSession().respond`. */
 type WorkspaceAiSessionTurnRequest<

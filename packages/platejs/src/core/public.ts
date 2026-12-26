@@ -130,6 +130,11 @@ export {
 } from './debug';
 export * from './editor';
 export * from './editor-anchors';
+export type {
+  SpeculativeLane,
+  SpeculativeLaneAnchor,
+  SpeculativeLaneSnapshot,
+} from './public-types';
 export {
   createBranch,
   createCoreBranch,

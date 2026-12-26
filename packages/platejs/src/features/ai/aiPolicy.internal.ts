@@ -2,11 +2,8 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  LockPolicyPort,
-  type Path,
   isElementNode,
   isTextNode,
-  nodeGet,
   valueGet,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
@@ -29,24 +26,6 @@ export const isEditorLensView = (editor: Editor): boolean =>
       ?.getViewScopeChain?.()
       ?.some((s) => Boolean(s.lens))
   );
-
-const hasLockedFlagInNode = (node: Descendant | null | undefined): boolean => {
-  if (!node || !isElementNode(node)) return false;
-  if ((node as { readonly locked?: unknown }).locked === true) return true;
-  return node.children.some((child) => hasLockedFlagInNode(child));
-};
-
-export const isAIPathNonWritable = (editor: Editor, path: Path): boolean => {
-  const { root } = editor.state;
-  const normalizedRoot = root && root !== 'main' ? root : undefined;
-  const node = nodeGet(editor, path, normalizedRoot);
-  if (hasLockedFlagInNode(node)) return true;
-  if (isEditorLensView(editor)) return false;
-  const lockPort = editor.getPort(LockPolicyPort);
-  return Boolean(
-    lockPort?.isPathLocked(path, normalizedRoot, { includeDescendants: true })
-  );
-};
 
 const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
   const lensAny = lens as unknown as {

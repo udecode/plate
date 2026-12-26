@@ -24,6 +24,9 @@
       "path": "./ai.json"
     },
     {
+      "path": "./ai-workspace.json"
+    },
+    {
       "path": "./core.json"
     },
     {

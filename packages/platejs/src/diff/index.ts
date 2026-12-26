@@ -3,6 +3,7 @@ import {
   cloneValue,
   type Descendant,
   getPlainText,
+  isElementNode,
   isSafeObjectKey,
   nodesInsert,
   nodesReplaceChildren,
@@ -115,25 +116,58 @@ export function diffDocumentBlocks(
     return hunks;
   }
 
+  const blockIdOf = (node: Descendant | undefined): string | null =>
+    node &&
+    isElementNode(node) &&
+    typeof node.id === 'string' &&
+    node.id.length > 0
+      ? node.id
+      : null;
+
   if (bLen * aLen <= 250_000) {
+    const beforeIds = Array.from({ length: bLen }, (_, i) =>
+      blockIdOf(before[prefix + i])
+    );
+    const afterIds = Array.from({ length: aLen }, (_, j) =>
+      blockIdOf(after[prefix + j])
+    );
+    const countIds = (ids: ReadonlyArray<string | null>) => {
+      const counts = new Map<string, number>();
+      for (const id of ids) if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+      return counts;
+    };
+    const bCounts = countIds(beforeIds);
+    const aCounts = countIds(afterIds);
+    const matchWeight = (i: number, j: number): number => {
+      if (sameValue(before[prefix + i], after[prefix + j])) return 3;
+      const id = beforeIds[i];
+      return id &&
+        id === afterIds[j] &&
+        bCounts.get(id) === 1 &&
+        aCounts.get(id) === 1
+        ? 2
+        : 0;
+    };
     const dp = new Int32Array((bLen + 1) * (aLen + 1));
     const stride = aLen + 1;
     for (let i = bLen - 1; i >= 0; i -= 1) {
       for (let j = aLen - 1; j >= 0; j -= 1) {
-        if (sameValue(before[prefix + i], after[prefix + j])) {
-          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
-        } else {
-          const down = dp[(i + 1) * stride + j];
-          const right = dp[i * stride + (j + 1)];
-          dp[i * stride + j] = down >= right ? down : right;
-        }
+        const w = matchWeight(i, j);
+        const diag = w > 0 ? dp[(i + 1) * stride + (j + 1)] + w : -1;
+        const down = dp[(i + 1) * stride + j];
+        const right = dp[i * stride + (j + 1)];
+        dp[i * stride + j] =
+          diag >= down && diag >= right ? diag : down >= right ? down : right;
       }
     }
-    const flushRegion = (
-      removedRun: DiffHunk[],
-      addedRun: DiffHunk[]
-    ): void => {
-      const pairs = Math.min(removedRun.length, addedRun.length);
+    const flushGap = (removedRun: DiffHunk[], addedRun: DiffHunk[]): void => {
+      const pairs =
+        removedRun.length > 0 &&
+        addedRun.length > 0 &&
+        removedRun.every((r) => blockIdOf(r.beforeNode) === null) &&
+        addedRun.every((a) => blockIdOf(a.afterNode) === null)
+          ? Math.min(removedRun.length, addedRun.length)
+          : 0;
       for (let p = 0; p < pairs; p += 1) {
         hunks.push({
           afterIndex: addedRun[p].afterIndex,
@@ -157,12 +191,18 @@ export function diffDocumentBlocks(
     let i = 0;
     let j = 0;
     while (i < bLen || j < aLen) {
-      if (
-        i < bLen &&
-        j < aLen &&
-        sameValue(before[prefix + i], after[prefix + j])
-      ) {
-        flushRegion(removedRun, addedRun);
+      const w = i < bLen && j < aLen ? matchWeight(i, j) : 0;
+      if (w > 0 && dp[i * stride + j] === dp[(i + 1) * stride + (j + 1)] + w) {
+        flushGap(removedRun, addedRun);
+        if (w < 3) {
+          hunks.push({
+            afterIndex: prefix + j,
+            afterNode: after[prefix + j],
+            beforeIndex: prefix + i,
+            beforeNode: before[prefix + i],
+            kind: 'modified',
+          });
+        }
         i += 1;
         j += 1;
       } else if (
@@ -186,7 +226,7 @@ export function diffDocumentBlocks(
         i += 1;
       }
     }
-    flushRegion(removedRun, addedRun);
+    flushGap(removedRun, addedRun);
     return hunks;
   }
 
@@ -209,13 +249,32 @@ export function diffDocumentBlocks(
         kind: 'removed',
       });
     } else if (b !== undefined && a !== undefined && !sameValue(b, a)) {
-      hunks.push({
-        afterIndex: prefix + k,
-        afterNode: a,
-        beforeIndex: prefix + k,
-        beforeNode: b,
-        kind: 'modified',
-      });
+      const bId = blockIdOf(b);
+      const aId = blockIdOf(a);
+      if (bId && aId && bId !== aId) {
+        hunks.push(
+          {
+            afterIndex: prefix + k,
+            beforeIndex: prefix + k,
+            beforeNode: b,
+            kind: 'removed',
+          },
+          {
+            afterIndex: prefix + k,
+            afterNode: a,
+            beforeIndex: prefix + k,
+            kind: 'added',
+          }
+        );
+      } else {
+        hunks.push({
+          afterIndex: prefix + k,
+          afterNode: a,
+          beforeIndex: prefix + k,
+          beforeNode: b,
+          kind: 'modified',
+        });
+      }
     }
   }
   return hunks;

@@ -580,22 +580,69 @@ export interface SnapshotInput {
   readonly children: readonly Descendant[];
 }
 
-/** Current state and document snapshot of an active speculative editing lane. */
+/** Target point or block anchor attached to a speculative editing lane. */
+export type SpeculativeLaneAnchor =
+  | Readonly<{
+      association?: 'backward' | 'forward';
+      at: Point;
+      deletion?: 'drop' | 'keep';
+      kind: 'point';
+      nodeKey?: NodeKey | null;
+      root?: string;
+      side?: number;
+    }>
+  | Readonly<{ at: Path; kind: 'block'; root?: string }>
+  | Readonly<{ from: Path; kind: 'blocks'; root?: string; to: Path }>;
+
+/** Current state snapshot of a speculative editing lane. */
 export interface SpeculativeLaneSnapshot<
   TTail = any,
-  _TMeta = any,
+  TMeta = Record<string, unknown>,
 > extends ExtraRec {
   readonly active: boolean;
-  readonly hypothesisTail?: TTail;
+  readonly anchor?: SpeculativeLaneAnchor;
+  readonly hypothesisTail: TTail;
   readonly id: string;
-  readonly status?: string;
-  readonly value: DocumentValue;
+  readonly meta: TMeta;
+  readonly stablePrefix?: TTail;
+  readonly status: 'aborted' | 'active' | 'committed' | 'stale';
 }
 
-/** Handle for revising, committing, or aborting a speculative document edit lane. */
-export interface SpeculativeLane extends ExtraRec {
-  readonly abort: () => void;
-  readonly commit: () => boolean;
-  readonly revise: (...args: any[]) => any;
-  readonly snapshot: () => SpeculativeLaneSnapshot;
+/** Handle for revising, promoting, committing, or aborting a speculative lane. */
+export interface SpeculativeLane<
+  TTail = any,
+  TMeta = Record<string, unknown>,
+> extends ExtraRec {
+  readonly abort: (opts?: {
+    readonly meta?: Partial<TMeta>;
+    readonly tx?: object;
+  }) => SpeculativeLaneSnapshot<TTail, TMeta>;
+  readonly commit: (opts?: {
+    readonly meta?: Partial<TMeta>;
+    readonly tx?: object;
+  }) => SpeculativeLaneSnapshot<TTail, TMeta>;
+  readonly promote: (opts: {
+    readonly apply: (
+      targetTx: any,
+      ctx: Readonly<{ payload: TTail }>
+    ) => unknown;
+    readonly history?: string;
+    readonly selection?: string;
+    readonly tx: object;
+  }) => Readonly<{ status: 'aborted' | 'staged' }>;
+  readonly revise: (
+    patch:
+      | string
+      | Readonly<{
+          readonly anchor?: SpeculativeLaneAnchor;
+          readonly hypothesisTail?: TTail;
+          readonly meta?: Partial<TMeta>;
+          readonly stablePrefix?: TTail;
+        }>,
+    opts?: { readonly tx?: object }
+  ) => SpeculativeLaneSnapshot<TTail, TMeta>;
+  readonly snapshot: (tx?: object) => SpeculativeLaneSnapshot<TTail, TMeta>;
+  readonly subscribe: (
+    listener: (snap: SpeculativeLaneSnapshot<TTail, TMeta>) => void
+  ) => () => void;
 }

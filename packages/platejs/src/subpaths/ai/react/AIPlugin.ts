@@ -17,9 +17,8 @@ import {
   nodesBlock,
   selectionGet,
   selectionNodeEntries,
-  valueGet,
 } from '../../../core';
-import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { getRootOwner } from '../../../features/ai/aiDraftRuntime.internal';
 import {
   type AIDraftActionResult,
   type AIDraftCommentMatch,
@@ -31,7 +30,6 @@ import {
   type AIPluginStatus,
   createAIDraftSession,
 } from '../../../features/ai/aiDraftSession';
-import { serializeMarkdown } from '../../../features/ai/copilotRuntime.internal';
 
 type Value = readonly ElementNode[];
 
@@ -176,20 +174,12 @@ const AI_PLUGIN_RUNTIMES =
   /*#__PURE__*/
   new WeakMap<Editor, AIPluginRuntime>();
 
-const getRootOwnerEditor = (editor: Editor): Editor => {
-  let cur = editor;
-  const seen = new Set<Editor>();
-  while (!seen.has(cur)) {
-    seen.add(cur);
-    const parent = EDITOR_INTERNALS.get(cur)?.parentEditor;
-    if (!parent || parent === cur) break;
-    cur = parent;
-  }
-  return cur;
-};
+/** Returns the root owner editor for `editor` by climbing view parent links. */
+export const getAIOwnerEditor = (editor: Editor): Editor =>
+  getRootOwner(editor);
 
 const getAIPluginRuntime = (editor: Editor): AIPluginRuntime => {
-  const owner = getRootOwnerEditor(editor);
+  const owner = getRootOwner(editor);
   let rt = AI_PLUGIN_RUNTIMES.get(owner);
   if (!rt) {
     rt = {
@@ -206,7 +196,7 @@ const getAIPluginRuntime = (editor: Editor): AIPluginRuntime => {
 };
 
 const ensureAIRootStore = (editor: Editor): AIStoreLike => {
-  const owner = getRootOwnerEditor(editor);
+  const owner = getRootOwner(editor);
   const rt = getAIPluginRuntime(owner);
   if (!rt.rootStore) {
     rt.rootStore = getPluginStore<AIPluginState>(
@@ -218,7 +208,7 @@ const ensureAIRootStore = (editor: Editor): AIStoreLike => {
 };
 
 const bindAIRootStore = (editor: Editor, state: AIStoreLike): void => {
-  const owner = getRootOwnerEditor(editor);
+  const owner = getRootOwner(editor);
   const rt = getAIPluginRuntime(owner);
   if (editor !== owner) return;
   if (rt.rootStore && rt.rootStore !== state) {
@@ -236,7 +226,7 @@ function createAIPluginOperations(
   commandEditor: Editor,
   localStore?: AIStoreLike
 ) {
-  const owner = getRootOwnerEditor(commandEditor);
+  const owner = getRootOwner(commandEditor);
   const rt = getAIPluginRuntime(owner);
   if (localStore && commandEditor === owner) {
     bindAIRootStore(commandEditor, localStore);
@@ -392,13 +382,6 @@ function createAIPluginOperations(
 
       return result;
     },
-    exportContextMarkdown: (): string => {
-      const result = serializeMarkdown(valueGet(commandEditor), {
-        lossPolicy: 'allow',
-        projection: 'proposed',
-      });
-      return result.ok ? result.data : '';
-    },
     findCommentRange: (match: AIDraftCommentMatch): Range | null =>
       rt.session ? rt.session.findCommentRange(match) : null,
     finish: (sessionId?: number): AIDraftActionResult => {
@@ -548,7 +531,8 @@ function createAIPluginOperations(
         options?.anchorKey ??
         (rt.session
           ? rt.session.getSnapshot().anchorKey
-          : resolveAnchorKey(commandEditor));
+          : (resolveAnchorKey(commandEditor) ??
+            (commandEditor !== owner ? resolveAnchorKey(owner) : null)));
 
       store.set({
         anchorKey,
@@ -673,10 +657,6 @@ export const aiApply = (
 export const aiDiscard = (editor: Editor): AIDraftActionResult =>
   createAIPluginOperations(editor).discard();
 
-/** Exports `editor`'s proposed document projection as Markdown context for AI prompts. */
-export const aiExportContextMarkdown = (editor: Editor): string =>
-  createAIPluginOperations(editor).exportContextMarkdown();
-
 /** Locates a comment target range inside the active AI session's captured selection on `editor`. */
 export const aiFindCommentRange = (
   editor: Editor,
@@ -766,13 +746,18 @@ export const aiSuggest = (
 export const aiToggleShowChanges = (editor: Editor): boolean =>
   createAIPluginOperations(editor).toggleShowChanges();
 
-const BaseAIReactPlugin = definePlugin({
+/**
+ * React plugin holding the inline AI menu and streaming draft session store.
+ * Manages draft parsing, detached previews, minimal-diff suggestions, and
+ * comment range resolution.
+ */
+export const AIPlugin = definePlugin({
   build: () => [
     provide(pluginStoreFacet, { initialState, key: 'ai' }),
     provide(lifecycleFacet, {
       key: 'ai',
       mount: ({ editor }) => {
-        const owner = getRootOwnerEditor(editor);
+        const owner = getRootOwner(editor);
         const rt = getAIPluginRuntime(owner);
         if (editor === owner) {
           bindAIRootStore(editor, getPluginStore<AIPluginState>(editor, 'ai'));
@@ -791,14 +776,6 @@ const BaseAIReactPlugin = definePlugin({
   ],
   key: 'ai',
 });
-
-/**
- * React plugin holding the inline AI menu and streaming draft session store.
- * Manages draft parsing, detached previews, minimal-diff suggestions, and
- * comment range resolution.
- */
-// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
-export const AIPlugin = BaseAIReactPlugin;
 
 /** Type definition of `AIPlugin`. */
 export type AIDefinition = typeof AIPlugin;
