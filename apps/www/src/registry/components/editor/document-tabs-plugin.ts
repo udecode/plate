@@ -6,6 +6,8 @@ import {
   type EditorDocumentValue,
   type EditorUpdateTransaction,
   type ElementNode,
+  type Point,
+  type Range,
   type Value,
   definePlugin,
   property,
@@ -15,6 +17,7 @@ import {
   rootsCreate,
   rootsDelete,
   rootsReplace,
+  selectionRoot,
   valueGet,
   hasPlugin,
   schemaContribution,
@@ -32,11 +35,13 @@ import {
   type DocumentTabManifestElement,
   type DocumentTabPagePreset,
   type DocumentTabPageSettings,
+  type DocumentTabRecord,
   type DocumentTabsExtractionResult,
   extractDocumentTabs,
   isValidDocumentTabId,
   mintUniqueTabId,
   planSplitDocumentIntoTabs,
+  projectTabDocument,
   sanitizeTabTitle,
   type SplitDocumentIntoTabsOptions,
   toDocumentTabRootKey,
@@ -626,4 +631,347 @@ export function splitDocumentIntoTabs(
   });
 
   return plan.manifestEntries.length;
+}
+
+export type DocumentTabExportScope = 'all' | 'current';
+
+export type AssembledDocumentTabsExport = Readonly<{
+  /** Single-root document ready for DOCX, HTML, Markdown, CSV, or print export. */
+  document: EditorDocumentValue;
+  /** Starting top-level block index in `document.children` for each included tab root (`'main'` or `'tab:<id>'`). */
+  offsetsByRoot: Readonly<Record<string, number>>;
+  /** Ordered tabs included in the assembled document. */
+  tabs: readonly DocumentTabRecord[];
+}>;
+
+const isStoryRootKey = (rootKey: string): boolean =>
+  rootKey.startsWith('header:') || rootKey.startsWith('footer:');
+
+const readNodePlainText = (node: unknown): string => {
+  if (!node || typeof node !== 'object') return '';
+  const record = node as Record<string, unknown>;
+  if (typeof record.text === 'string') return record.text;
+  if (Array.isArray(record.children)) {
+    return record.children.map(readNodePlainText).join('');
+  }
+  return '';
+};
+
+const isHeadingBlock = (node: unknown): boolean => {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
+  const { type } = node as Record<string, unknown>;
+  return (
+    type === 'heading' || (typeof type === 'string' && /^h[1-6]$/.test(type))
+  );
+};
+
+const formatTabExportHeadingText = (tab: DocumentTabRecord): string =>
+  tab.iconEmoji ? `${tab.iconEmoji} ${tab.title}` : tab.title;
+
+/**
+ * Returns `true` when exporting multiple tabs should prepend a heading for
+ * `tab` because its first block is not already a heading matching the tab title.
+ */
+export function shouldPrependTabExportHeading(
+  tab: DocumentTabRecord,
+  nodes: readonly Descendant[]
+): boolean {
+  const first = nodes[0];
+  if (!first || !isHeadingBlock(first)) return true;
+
+  const firstText = readNodePlainText(first).trim().toLowerCase();
+  const titleText = tab.title.trim().toLowerCase();
+  const decoratedText = formatTabExportHeadingText(tab).trim().toLowerCase();
+
+  return firstText !== titleText && firstText !== decoratedText;
+}
+
+const shiftLayoutPageValueSections = (
+  layoutPage: unknown,
+  mainOffset: number
+): unknown => {
+  if (
+    !layoutPage ||
+    typeof layoutPage !== 'object' ||
+    Array.isArray(layoutPage)
+  ) {
+    return layoutPage;
+  }
+  const { sections } = layoutPage as Record<string, unknown>;
+  if (!Array.isArray(sections) || sections.length === 0) return layoutPage;
+
+  const shifted = sections.map((section) => {
+    if (!section || typeof section !== 'object' || Array.isArray(section)) {
+      return section;
+    }
+    const rec = section as Record<string, unknown>;
+    if (typeof rec.startBlockIndex === 'number' && rec.startBlockIndex > 0) {
+      return { ...rec, startBlockIndex: rec.startBlockIndex + mainOffset };
+    }
+    return rec;
+  });
+
+  return {
+    ...(layoutPage as Record<string, unknown>),
+    sections: shifted,
+  };
+};
+
+const shiftLayoutPageSections = (
+  meta: EditorDocumentValue['meta'],
+  mainOffset: number
+): EditorDocumentValue['meta'] => {
+  if (!meta || mainOffset <= 0 || !('layout.page' in meta)) return meta;
+
+  return {
+    ...meta,
+    'layout.page': shiftLayoutPageValueSections(
+      meta['layout.page'],
+      mainOffset
+    ),
+  };
+};
+
+const shiftLayoutPageRecordSections = (
+  records: EditorDocumentValue['records'],
+  mainOffset: number
+): EditorDocumentValue['records'] => {
+  if (!records || mainOffset <= 0) return records;
+  const sharedState = records['shared-state'];
+  if (
+    !sharedState ||
+    typeof sharedState !== 'object' ||
+    Array.isArray(sharedState)
+  ) {
+    return records;
+  }
+  const entry = (sharedState as Record<string, unknown>)['layout.page'];
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    return records;
+  }
+  const entryRec = entry as Record<string, unknown>;
+  const outerVal = entryRec.value;
+  if (!outerVal || typeof outerVal !== 'object' || Array.isArray(outerVal)) {
+    return records;
+  }
+  const outerRec = outerVal as Record<string, unknown>;
+
+  return {
+    ...records,
+    'shared-state': {
+      ...(sharedState as Record<string, unknown>),
+      'layout.page': {
+        ...entryRec,
+        value: {
+          ...outerRec,
+          value: shiftLayoutPageValueSections(outerRec.value, mainOffset),
+        },
+      },
+    },
+  };
+};
+
+/**
+ * Assemble either the active tab (`scope: 'current'`) or all document tabs in
+ * tree reading order (`scope: 'all'`) into one standalone single-root Plate
+ * document while preserving document headers/footers and transitive child roots
+ * (footnotes, embedded boards) and stripping `'doc-tabs'` / `'tab:*'` roots.
+ */
+export function assembleDocumentTabsForExport(
+  doc: EditorDocumentValue,
+  options: Readonly<{
+    activeTabId?: string;
+    includeTabHeadings?: boolean;
+    pageBreakBetweenTabs?: boolean;
+    scope: DocumentTabExportScope;
+  }>
+): AssembledDocumentTabsExport {
+  const extracted = extractDocumentTabs(doc);
+  const targets =
+    options.scope === 'current'
+      ? [
+          (options.activeTabId
+            ? extracted.byId.get(options.activeTabId)
+            : undefined) ?? extracted.flat[0],
+        ].filter((tab): tab is DocumentTabRecord => Boolean(tab))
+      : [...extracted.flat];
+
+  const mergedRoots: Record<string, Value> = {};
+  if (doc.roots) {
+    for (const [rootKey, rootNodes] of Object.entries(doc.roots)) {
+      if (isStoryRootKey(rootKey) && Array.isArray(rootNodes)) {
+        mergedRoots[rootKey] = structuredClone(rootNodes) as Value;
+      }
+    }
+  }
+
+  const mergedChildren: Descendant[] = [];
+  const offsetsByRoot: Record<string, number> = {};
+  const includeHeadings = options.includeTabHeadings !== false;
+  const pageBreakBetweenTabs = options.pageBreakBetweenTabs !== false;
+  const isMultiTabExport = targets.length > 1;
+
+  for (let tabIndex = 0; tabIndex < targets.length; tabIndex += 1) {
+    const tab = targets[tabIndex];
+    if (!tab) continue;
+    const projected = projectTabDocument(doc, tab.tabId);
+    if (!projected) continue;
+
+    if (projected.roots) {
+      for (const [rootKey, rootNodes] of Object.entries(projected.roots)) {
+        if (Array.isArray(rootNodes)) {
+          mergedRoots[rootKey] = structuredClone(rootNodes) as Value;
+        }
+      }
+    }
+
+    const tabNodes = structuredClone(projected.children) as Descendant[];
+    const needsPageBreak =
+      isMultiTabExport && tabIndex > 0 && pageBreakBetweenTabs;
+
+    if (
+      isMultiTabExport &&
+      includeHeadings &&
+      shouldPrependTabExportHeading(tab, tabNodes)
+    ) {
+      const headingBlock: ElementNode = {
+        children: [{ text: formatTabExportHeadingText(tab) }],
+        level: Math.min(tab.nestingLevel + 1, 3),
+        ...(needsPageBreak ? { pageBreakBefore: true } : {}),
+        type: 'heading',
+      };
+      mergedChildren.push(headingBlock);
+    } else if (needsPageBreak) {
+      const firstNode = tabNodes[0];
+      if (firstNode && !('text' in firstNode)) {
+        tabNodes[0] = {
+          ...firstNode,
+          pageBreakBefore: true,
+        };
+      }
+    }
+
+    offsetsByRoot[tab.rootKey] = mergedChildren.length;
+    mergedChildren.push(...tabNodes);
+  }
+
+  const finalChildren: Value =
+    mergedChildren.length > 0
+      ? mergedChildren
+      : ([{ children: [{ text: '' }], type: 'paragraph' }] as Value);
+
+  const mainOffset = offsetsByRoot.main ?? 0;
+  const nextMeta =
+    doc.meta !== undefined
+      ? shiftLayoutPageSections(structuredClone(doc.meta), mainOffset)
+      : undefined;
+  const nextRecords =
+    doc.records !== undefined
+      ? shiftLayoutPageRecordSections(structuredClone(doc.records), mainOffset)
+      : undefined;
+
+  const assembledDoc: EditorDocumentValue = {
+    children: finalChildren,
+    ...(nextMeta !== undefined ? { meta: nextMeta } : {}),
+    ...(nextRecords !== undefined ? { records: nextRecords } : {}),
+    ...(Object.keys(mergedRoots).length > 0 ? { roots: mergedRoots } : {}),
+  };
+
+  return Object.freeze({
+    document: assembledDoc,
+    offsetsByRoot: Object.freeze(offsetsByRoot),
+    tabs: Object.freeze(targets),
+  });
+}
+
+const remapPointToMain = (point: Point, offset: number): Point => {
+  const { root: _root, ...rest } = point;
+  const [first, ...tail] = point.path;
+
+  return {
+    ...rest,
+    path: first === undefined ? [] : [first + offset, ...tail],
+  };
+};
+
+/**
+ * Remap comment or annotation target ranges from `'main'` and `'tab:*'` roots
+ * into the single-root coordinates produced by `assembleDocumentTabsForExport`.
+ * Keeps `header:*` and `footer:*` ranges intact and omits targets on tabs
+ * excluded from the export.
+ */
+export function remapExportRangesForAssembledTabs<
+  T extends Readonly<{
+    id?: string;
+    parentId?: string | null;
+    target?: Readonly<{ range: Range }> | null;
+  }>,
+>(
+  items: readonly T[],
+  offsetsByRoot: Readonly<Record<string, number>>
+): readonly T[] {
+  const excludedIds = new Set<string>();
+  const kept: T[] = [];
+
+  for (const item of items) {
+    if (!item.target) {
+      kept.push(item);
+      continue;
+    }
+
+    const { range } = item.target;
+    let rangeRoot: string;
+    try {
+      rangeRoot = selectionRoot(range) ?? 'main';
+    } catch {
+      if (item.id) excludedIds.add(item.id);
+      continue;
+    }
+
+    if (isStoryRootKey(rangeRoot)) {
+      kept.push(item);
+      continue;
+    }
+
+    const offset = offsetsByRoot[rangeRoot];
+    if (offset === undefined) {
+      if (item.id) excludedIds.add(item.id);
+      continue;
+    }
+
+    kept.push({
+      ...item,
+      target: {
+        ...item.target,
+        range: {
+          anchor: remapPointToMain(range.anchor, offset),
+          focus: remapPointToMain(range.focus, offset),
+        },
+      },
+    });
+  }
+
+  if (excludedIds.size === 0) return kept;
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of kept) {
+      if (
+        item.id &&
+        item.parentId &&
+        excludedIds.has(item.parentId) &&
+        !excludedIds.has(item.id)
+      ) {
+        excludedIds.add(item.id);
+        changed = true;
+      }
+    }
+  }
+
+  return kept.filter(
+    (item) =>
+      !(item.id && excludedIds.has(item.id)) &&
+      !(item.parentId && excludedIds.has(item.parentId))
+  );
 }
