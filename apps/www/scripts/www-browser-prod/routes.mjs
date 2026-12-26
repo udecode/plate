@@ -3,7 +3,9 @@ export const BROWSER_PROD_MANIFEST_VERSION = 'v3';
 
 export const WWW_BROWSER_PROD_BUILD_PATHS = [
   'app/(app)/page.tsx',
+  'app/(app)/bench/page.tsx',
   'app/(app)/blocks/page.tsx',
+  'app/(app)/compare/page.tsx',
   'app/(app)/pricing/page.tsx',
   'app/(app)/privacy/page.tsx',
   'app/(app)/security/page.tsx',
@@ -39,9 +41,11 @@ export const WWW_BROWSER_PROD_BUILD_PATHS = [
 const EXACT_COVERED_ROUTES = new Set([
   '/',
   '/account',
+  '/bench',
   '/blocks',
   '/blocks/document-migration',
   '/blocks/playground',
+  '/compare',
   '/create',
   '/dev/clipboard-upload-proof',
   '/dev/ink-qa',

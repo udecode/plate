@@ -341,12 +341,14 @@ export function runDecidePhase3And4(
       }
     }
   }
-  for (const [vid, batchOutcome] of appliedVerdictOutcomes) {
-    const recordKey = `${vid}:${batchOutcome}`;
-    tx.setRecord('authored-verdicts', recordKey, {
-      change: vid,
-      changeId: vid,
-      outcome: batchOutcome,
-    });
+  if (ctx.intent === 'decide') {
+    for (const [vid, batchOutcome] of appliedVerdictOutcomes) {
+      const recordKey = `${vid}:${batchOutcome}`;
+      tx.setRecord('authored-verdicts', recordKey, {
+        change: vid,
+        changeId: vid,
+        outcome: batchOutcome,
+      });
+    }
   }
 }

@@ -379,8 +379,5 @@ export const BaseAiBlockPlugin =
     key: 'aiBlock',
   });
 
-/** Headless kit containing `BaseAiBlockPlugin`. */
-export const BaseAiBlockKit = [BaseAiBlockPlugin] as const;
-
 /** Element node shape for `BaseAiBlockPlugin`. */
 export type AiBlockElement = ElementOf<typeof BaseAiBlockPlugin>;

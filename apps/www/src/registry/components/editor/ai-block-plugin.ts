@@ -1,8 +1,9 @@
+import { BaseAiBlockPlugin } from 'platejs/ai';
+
 export {
   AI_BLOCK_TYPE,
   type AiBlockConfig,
   type AiBlockElement,
-  BaseAiBlockKit,
   BaseAiBlockPlugin,
   flattenNestedAiBlocks,
   insertAiBlock,
@@ -10,3 +11,5 @@ export {
   sanitizeAiBlockProps,
   setAiBlockConfig,
 } from 'platejs/ai';
+
+export const BaseAiBlockKit = [BaseAiBlockPlugin] as const;

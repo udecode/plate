@@ -467,8 +467,8 @@ export function startDictation(editor: Editor) {
   });
 
   lane.revise({
-    appendStable: 'Ship the release ',
     hypothesisTail: 'tomorrow morning',
+    stablePrefix: 'Ship the release ',
   });
 
   const active = getSpeculativeLane(editor, 'voice-dictation');
@@ -674,7 +674,7 @@ Imported from `platejs`. Opens an anchored ephemeral lane and returns a `Specula
 | `ttlMs` | `number` | Optional positive inactivity timeout in milliseconds before the lane auto-aborts. |
 | `tx` | `SpeculativeTransaction` | Stage lane opening onto an active transaction or spec builder. |
 
-`lane.revise(input, { tx }?)` updates `stablePrefix`, `appendStable` (cannot be combined with `stablePrefix`), `hypothesisTail`, or `meta`. `lane.promote(options?)` writes one atomic commit (or authored suggestion on a propose-only view) supporting `scope: 'all' | 'stable'`, `history` (default `'isolate'`), `selection: 'preserve' | 'after' | 'unchanged'` (default `'preserve'`), `target`, `tx`, and custom `apply` / `nextAnchor` callbacks. `lane.abort({ tx }?)` closes the lane without mutating the document.
+`lane.revise(input, { tx }?)` updates `stablePrefix`, `hypothesisTail`, `anchor`, or `meta`. `lane.promote(options?)` writes one atomic commit (or authored suggestion on a propose-only view) supporting `scope: 'all' | 'stable'`, `history` (default `'isolate'`), `selection: 'preserve' | 'after' | 'unchanged'` (default `'preserve'`), `target`, `tx`, and custom `apply` / `nextAnchor` callbacks. `lane.abort({ tx }?)` closes the lane without mutating the document.
 
 ### `getSpeculativeLane(editor, id)`
 

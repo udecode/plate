@@ -8,3 +8,4 @@
 - Enforce `LockPolicyPort` locks on lens views across `aiDraftSession`, `editorAgentEdit`, and `BaseCopilotPlugin`.
 - Fix `diffDocumentBlocks` to use monotone weighted LCS over exact matches and unique block IDs so cross-boundary edits emit separate deletes and inserts.
 - Dispose headless `BaseCopilotPlugin` timers, in-flight completions, lanes, and subscriptions on `editor.destroy()`.
+- Fix `authoredWithdraw` not to record a settled `authored-verdicts` entry so re-proposed tracked changes retain authored review marks.
