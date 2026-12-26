@@ -1,10 +1,9 @@
 export {
   compileHtmlToNodes,
   HtmlPlugin,
-  parseHtml,
-  serializeHtml,
-  serializeNodesToHtml,
-} from '../compiler';
+  SEMANTIC_BLOCK_RULES,
+} from '../browser-codec';
+export { serializeHtml, serializeNodesToHtml } from '../serialize';
 export type {
   HtmlApi,
   HtmlAuthoredProjectionDiagnostic,
@@ -23,4 +22,4 @@ export type {
   HtmlWarningDiagnostic,
 } from '../types';
 
-export { parseHtml as parseHtmlWithDiagnostics } from './parse';
+export { parseHtml, parseHtml as parseHtmlWithDiagnostics } from './parse';

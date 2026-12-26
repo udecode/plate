@@ -271,7 +271,8 @@ const applySafetyPolicy = (
   source: string,
   parent: AstParent,
   removals: HtmlWarningDiagnostic[],
-  mathml?: HtmlMathmlPlace
+  mathml?: HtmlMathmlPlace,
+  allowUploadBlobs = false
 ) => {
   const children = kidsOf(parent);
   const kept: AstChild[] = [];
@@ -302,7 +303,7 @@ const applySafetyPolicy = (
       continue;
     }
     if (!VALID_DOM_NAME.test(node.tagName)) {
-      applySafetyPolicy(source, node, removals, place);
+      applySafetyPolicy(source, node, removals, place, allowUploadBlobs);
       removals.push({
         action: 'unwrapped',
         code: 'html-unsupported-content',
@@ -327,9 +328,20 @@ const applySafetyPolicy = (
     let removedSrc = false;
     const nextAttrs: typeof node.attrs = [];
     for (const attr of node.attrs) {
-      const d = decideHtmlAttribute(tag, attr.name, attr.value, readAsMathml);
+      const d = decideHtmlAttribute(
+        tag,
+        attr.name,
+        attr.value,
+        readAsMathml,
+        allowUploadBlobs
+      );
       if (d && 'removal' in d) {
         removals.push(unsafeDiag(source, node, d.removal));
+        if (d.safeStyle) {
+          attr.value = d.safeStyle;
+          nextAttrs.push(attr);
+          continue;
+        }
         removedSrc ||= attr.name.toLowerCase() === 'src';
         continue;
       }
@@ -360,12 +372,14 @@ const applySafetyPolicy = (
       }
       continue;
     }
+    if (removedSrc && tag === 'iframe') continue;
     kept.push(node);
     applySafetyPolicy(
       source,
       node,
       removals,
-      place === 'outside' && readAsMathml ? 'inside' : place
+      place === 'outside' && readAsMathml ? 'inside' : place,
+      allowUploadBlobs
     );
     if (tag === 'template') {
       applySafetyPolicy(
@@ -373,7 +387,9 @@ const applySafetyPolicy = (
         defaultTreeAdapter.getTemplateContent(
           node as DefaultTreeAdapterTypes.Template
         ),
-        removals
+        removals,
+        undefined,
+        allowUploadBlobs
       );
     }
   }
@@ -395,10 +411,12 @@ export const parseHtmlAst = (
   kind: 'document' | 'slice',
   {
     admitsMathml = false,
+    allowUploadBlobs = false,
     limits: limitOverrides,
     skipMaxBytes = false,
   }: Readonly<{
     admitsMathml?: boolean;
+    allowUploadBlobs?: boolean;
     limits?: Partial<HtmlParseLimits>;
     skipMaxBytes?: boolean;
   }> = {}
@@ -441,7 +459,8 @@ export const parseHtmlAst = (
       source,
       tree,
       removals,
-      admitsMathml ? 'outside' : undefined
+      admitsMathml ? 'outside' : undefined,
+      allowUploadBlobs
     );
     const sourceDiagnostics = [...removals, ...diagnostics];
     let nodes: readonly AstChild[] = kidsOf(tree);

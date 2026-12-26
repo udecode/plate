@@ -43,6 +43,7 @@ import {
   resolvePlainTextNodeEncoder,
 } from '../core/clipboard';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { isObj as isRecord } from '../core/plugin-utils';
 import {
   CLIPBOARD_FRAGMENT_MIME,
   CLIPBOARD_SLICE_MIME,
@@ -85,9 +86,9 @@ import {
   FORM_CONTROL_TAGS,
   isOwnedBlockVoidContentNode,
 } from '../dom/selection-writes';
-import { listKind, serializeEditorNodesToHtml } from './compiler';
+import { serializeEditorNodesToHtml } from './browser-codec';
 import { applyRichHtmlPasteInPlace } from './html-insert';
-import { isRecord } from './htmlRules.internal';
+import { listKind } from './list-shared';
 
 const isSafeVal = (v: unknown, depth: number, node = false): boolean => {
   if (depth > 64) return false;

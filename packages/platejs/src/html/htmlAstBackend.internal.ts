@@ -1,326 +1,335 @@
-import { decideInterchangeUrl } from '../interchange/url-policy';
-import {
-  decodeHtmlEntities,
-  parseHtmlAttrs,
-  RAW_SKIP_HTML_TAGS,
-  scanHtmlTokens,
-  VOID_HTML_TAGS,
-} from './html-scan';
 import {
   getHtmlAstPlainText,
   materializeHtmlAst,
   parseHtmlAst,
 } from './htmlAst';
-import type {
-  CodecHtmlAstElement,
-  CodecHtmlAstNode,
-  HtmlPrepareDocumentLike,
-  HtmlPrepareElementLike,
-  HtmlPrepareNodeLike,
-  ParseHtmlToCodecAst,
-  ParseHtmlToRoot,
-  PrepareCodecHtmlAst,
-} from './htmlParserBackend.types.internal';
+import type { ParseHtmlToRoot } from './htmlParserBackend.types.internal';
 
-export const parseHtmlToCodecAst: ParseHtmlToCodecAst = (
-  source,
-  allowEmbed,
-  skipRawTags = RAW_SKIP_HTML_TAGS
-) => {
-  const root: CodecHtmlAstNode[] = [];
-  const stack: Array<{
-    readonly children: CodecHtmlAstNode[];
-    readonly tag: string;
-  }> = [{ children: root, tag: '__root__' }];
-  scanHtmlTokens(source, {
-    onSkipRawTag: (tag, rawAttrs, isClose) => {
-      if (!allowEmbed || tag !== 'iframe' || isClose) return;
-      const raw = parseHtmlAttrs(rawAttrs).src;
-      const d =
-        typeof raw === 'string'
-          ? decideInterchangeUrl('embed', raw)
-          : undefined;
-      stack.at(-1)?.children.push({
-        attrs: d?.ok ? { src: d.url } : {},
-        children: [],
-        kind: 'element',
-        tag,
-      });
-    },
-    onTag: (tag, rawAttrs, isClose, isSelfClose) => {
-      if (isClose) {
-        for (let i = stack.length - 1; i >= 1; i -= 1) {
-          if (stack[i].tag === tag) {
-            stack.length = i;
-            break;
-          }
-        }
-        return;
+interface MinNode {
+  childNodes: MinNode[];
+  data?: string;
+  nodeType: 1 | 3 | 11;
+  nodeValue: string | null;
+  ownerDocument: MinDoc;
+  parentNode: MinNode | null;
+  tag?: string;
+  attrs?: Map<string, string>;
+  content?: MinNode;
+}
+interface MinDoc {
+  body: MinEl;
+  createElement: (tag: string) => MinEl;
+  createTextNode: (text: string) => MinTxt;
+  documentElement: MinEl;
+  getElementById: (id: string) => MinEl | null;
+  nodeType: 9;
+  querySelector: (sel: string) => MinEl | null;
+  querySelectorAll: (sel: string) => MinEl[];
+}
+type MinEl = MinNode & Record<string, unknown>;
+type MinTxt = MinNode & Record<string, unknown>;
+
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
+
+const matchesSimple = (el: MinNode, part: string): boolean => {
+  if (el.nodeType !== 1 || !el.attrs) return false;
+  let rest = part;
+  const tagM = /^([a-z][a-z0-9-]*|\*)/i.exec(rest);
+  if (tagM) {
+    if (tagM[1] !== '*' && el.tag !== tagM[1].toLowerCase()) return false;
+    rest = rest.slice(tagM[0].length);
+  }
+  while (rest) {
+    const idM = /^#([^.#[\s>+~]+)/.exec(rest);
+    if (idM) {
+      if (el.attrs.get('id') !== idM[1]) return false;
+      rest = rest.slice(idM[0].length);
+      continue;
+    }
+    const clsM = /^\.([^.#[\s>+~]+)/.exec(rest);
+    if (clsM) {
+      const cls = el.attrs.get('class')?.split(/\s+/) ?? [];
+      if (!cls.includes(clsM[1])) return false;
+      rest = rest.slice(clsM[0].length);
+      continue;
+    }
+    const attrM =
+      /^\[\s*([^\s=~|^$*\]]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\s*\]/.exec(
+        rest
+      );
+    if (attrM) {
+      const k = attrM[1].toLowerCase();
+      if (!el.attrs.has(k)) return false;
+      const expected = attrM[2] ?? attrM[3] ?? attrM[4];
+      if (expected !== undefined && el.attrs.get(k) !== expected) return false;
+      rest = rest.slice(attrM[0].length);
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
+const matchesSel = (el: MinNode, sel: string): boolean =>
+  sel.split(',').some((branch) => {
+    const tokens = branch
+      .trim()
+      .replace(/\s*>\s*/g, ' > ')
+      .split(/\s+/)
+      .filter(Boolean);
+    const last = tokens.at(-1);
+    if (!last || !matchesSimple(el, last)) {
+      return false;
+    }
+    let cur = el.parentNode;
+    for (let i = tokens.length - 2; i >= 0; i -= 1) {
+      if (tokens[i] === '>') {
+        i -= 1;
+        if (!cur || !matchesSimple(cur, tokens[i])) return false;
+      } else {
+        while (cur && !matchesSimple(cur, tokens[i])) cur = cur.parentNode;
+        if (!cur) return false;
       }
-      const top = stack.at(-1)?.tag;
-      if (
-        (tag === top && (tag === 'p' || tag === 'li' || tag === 'tr')) ||
-        ((tag === 'td' || tag === 'th') && (top === 'td' || top === 'th'))
-      ) {
-        stack.pop();
-      }
-      const el: CodecHtmlAstElement = {
-        attrs: rawAttrs.length ? parseHtmlAttrs(rawAttrs) : {},
-        children: [],
-        kind: 'element',
-        tag,
-      };
-      stack.at(-1)?.children.push(el);
-      if (!isSelfClose && !VOID_HTML_TAGS.has(tag) && stack.length < 256) {
-        stack.push(el);
-      }
-    },
-    onText: (raw) => {
-      const text = decodeHtmlEntities(raw);
-      if (text) stack.at(-1)?.children.push({ kind: 'text', text });
-    },
-    skipRawTags,
-    voidTags: VOID_HTML_TAGS,
+      cur = cur.parentNode;
+    }
+    return true;
   });
-  return root;
-};
 
-const isAstEl = (n: CodecHtmlAstNode | undefined): n is CodecHtmlAstElement =>
-  n?.kind === 'element';
-const astText = (nodes: readonly CodecHtmlAstNode[]): string =>
-  nodes.map((n) => (n.kind === 'text' ? n.text : astText(n.children))).join('');
-
-const matchesPart = (el: CodecHtmlAstElement, raw: string): boolean => {
-  const part = raw.trim();
-  if (part.startsWith('#')) return el.attrs.id === part.slice(1);
-  const m = /^([a-z0-9_-]*)?\[([^=\]]+)(?:=["']?([^"'\]]*)["']?)?\]$/i.exec(
-    part
-  );
-  if (!m) return el.tag.toLowerCase() === part.toLowerCase();
-  const [, tag, attr, val] = m;
-  const k = attr.toLowerCase();
-  return (
-    (!tag || el.tag.toLowerCase() === tag.toLowerCase()) &&
-    Object.hasOwn(el.attrs, k) &&
-    (val === undefined || el.attrs[k] === val)
-  );
-};
-
-export const prepareCodecHtmlAst: PrepareCodecHtmlAst = (
-  source,
-  allowEmbed,
-  prepareFns,
-  parseAst = parseHtmlToCodecAst
-) => {
-  const rootChildren = parseAst(source, allowEmbed);
-  if (!prepareFns.length) return rootChildren;
-  const astByW = new WeakMap<object, CodecHtmlAstNode>();
-  const wByAst = new WeakMap<CodecHtmlAstNode, HtmlPrepareNodeLike>();
-  const unwrap = (
-    v: CodecHtmlAstNode | HtmlPrepareNodeLike
-  ): CodecHtmlAstNode | null =>
-    !v || typeof v !== 'object'
-      ? null
-      : (astByW.get(v) ??
-        ('kind' in v && (v.kind === 'element' || v.kind === 'text')
-          ? v
-          : null));
-  const locate = (
-    t: CodecHtmlAstNode,
-    list: CodecHtmlAstNode[] = rootChildren
-  ): [CodecHtmlAstNode[], number] | null => {
-    const i = list.indexOf(t);
-    if (i !== -1) return [list, i];
-    for (const c of list) {
-      if (isAstEl(c)) {
-        const hit = locate(t, c.children);
-        if (hit) return hit;
-      }
+const createMinimalHtmlDocument = (): Document => {
+  const detach = (n: MinNode) => {
+    const p = n.parentNode;
+    if (!p) return;
+    const i = p.childNodes.indexOf(n);
+    if (i !== -1) p.childNodes.splice(i, 1);
+    n.parentNode = null;
+  };
+  const insertAt = (
+    p: MinNode,
+    idx: number,
+    items: Array<MinNode | string>
+  ) => {
+    const nodes = items.map((x) =>
+      typeof x === 'string' ? makeTxt(x) : (detach(x), x)
+    );
+    for (const n of nodes) n.parentNode = p;
+    p.childNodes.splice(idx, 0, ...nodes);
+  };
+  const sib = (n: MinNode, d: -1 | 1): MinNode | null => {
+    const p = n.parentNode;
+    if (!p) return null;
+    const i = p.childNodes.indexOf(n);
+    return i !== -1 ? (p.childNodes[i + d] ?? null) : null;
+  };
+  const elSib = (n: MinNode, d: -1 | 1): MinNode | null => {
+    for (let c = sib(n, d); c; c = sib(c, d)) {
+      if (c.nodeType === 1) return c;
     }
     return null;
   };
-  const detach = (n: CodecHtmlAstNode) => {
-    const loc = locate(n);
-    if (loc) loc[0].splice(loc[1], 1);
-  };
-  const siblingOf = (n: CodecHtmlAstNode, delta: -1 | 1) => {
-    const loc = locate(n);
-    const nb = loc?.[0][loc[1] + delta];
-    return nb ? wrapNode(nb) : null;
-  };
-  const matchesChain = (
-    el: CodecHtmlAstElement,
-    anc: readonly CodecHtmlAstElement[],
-    sel: string
-  ) =>
-    sel.split(',').some((branch) => {
-      const parts = branch.trim().split(/\s+/).filter(Boolean);
-      const last = parts.at(-1);
-      if (!last || !matchesPart(el, last)) return false;
-      let p = parts.length - 2;
-      for (let a = anc.length - 1; a >= 0 && p >= 0; a -= 1) {
-        if (matchesPart(anc[a], parts[p])) p -= 1;
-      }
-      return p < 0;
-    });
-  const query = (
-    scope: readonly CodecHtmlAstNode[],
-    sel: string,
-    first: boolean
-  ): HtmlPrepareElementLike[] => {
-    const out: HtmlPrepareElementLike[] = [];
-    const visit = (
-      nodes: readonly CodecHtmlAstNode[],
-      anc: readonly CodecHtmlAstElement[]
-    ) => {
-      for (const n of nodes) {
+  const textOf = (n: MinNode): string =>
+    n.nodeType === 3 ? (n.nodeValue ?? '') : n.childNodes.map(textOf).join('');
+  const query = (root: MinNode, sel: string, first: boolean): MinEl[] => {
+    const out: MinEl[] = [];
+    const walk = (p: MinNode) => {
+      for (const c of p.childNodes) {
         if (first && out.length) return;
-        if (!isAstEl(n)) continue;
-        if (matchesChain(n, anc, sel)) {
-          out.push(wrapEl(n));
-          if (first) return;
+        if (c.nodeType === 1) {
+          if (matchesSel(c, sel)) {
+            out.push(c as MinEl);
+            if (first) return;
+          }
+          walk(c);
         }
-        visit(n.children, [...anc, n]);
       }
     };
-    visit(scope, []);
+    walk(root);
     return out;
   };
-  const spliceEl = (
-    el: CodecHtmlAstElement,
-    nodes: ReadonlyArray<CodecHtmlAstNode | HtmlPrepareNodeLike>,
-    del: 0 | 1
-  ) => {
-    if (!locate(el)) return;
-    const ins: CodecHtmlAstNode[] = [];
-    for (const raw of nodes) {
-      const n = unwrap(raw);
-      if (n && (del === 0 || n !== el)) {
-        detach(n);
-        ins.push(n);
-      }
-    }
-    const next = locate(el);
-    if (next) next[0].splice(next[1], del, ...ins);
+
+  const makeTxt = (text: string): MinTxt => {
+    const n: MinTxt = {
+      childNodes: [],
+      get data() {
+        return n.nodeValue ?? '';
+      },
+      set data(v: string) {
+        n.nodeValue = String(v);
+      },
+      isSameNode: (o: unknown) => o === n,
+      get nextSibling() {
+        return sib(n, 1);
+      },
+      nodeName: '#text',
+      nodeType: 3,
+      nodeValue: text,
+      ownerDocument: doc,
+      get parentElement() {
+        return n.parentNode?.nodeType === 1 ? n.parentNode : null;
+      },
+      parentNode: null,
+      get previousSibling() {
+        return sib(n, -1);
+      },
+      remove: () => detach(n),
+      replaceWith: (...xs: Array<MinNode | string>) => {
+        const p = n.parentNode;
+        if (!p) return;
+        const i = p.childNodes.indexOf(n);
+        if (i === -1) return;
+        p.childNodes.splice(i, 1);
+        n.parentNode = null;
+        insertAt(p, i, xs);
+      },
+      get textContent() {
+        return n.nodeValue ?? '';
+      },
+      set textContent(v: string) {
+        n.nodeValue = String(v);
+      },
+    };
+    return n;
   };
-  const wrapEl = (el: CodecHtmlAstElement): HtmlPrepareElementLike => {
-    let w = wByAst.get(el) as HtmlPrepareElementLike | undefined;
-    if (!w) {
-      w = {
-        append: (...ns) => {
-          for (const r of ns) {
-            const n = unwrap(r);
-            if (n) {
-              detach(n);
-              el.children.push(n);
-            }
-          }
-        },
-        before: (...ns) => spliceEl(el, ns, 0),
-        get childNodes() {
-          return el.children.map(wrapNode);
-        },
-        get children() {
-          return el.children.filter(isAstEl).map(wrapEl);
-        },
-        get firstChild() {
-          return el.children[0] ? wrapNode(el.children[0]) : null;
-        },
-        getAttribute: (name) => {
-          const k = name.toLowerCase();
-          return Object.hasOwn(el.attrs, k) ? el.attrs[k] : null;
-        },
-        hasAttribute: (name) => Object.hasOwn(el.attrs, name.toLowerCase()),
-        get id() {
-          return el.attrs.id ?? '';
-        },
-        set id(v: string) {
-          el.attrs.id = String(v);
-        },
-        matches: (sel) => matchesChain(el, [], sel),
-        get nextSibling() {
-          return siblingOf(el, 1);
-        },
-        nodeType: 1,
-        get previousSibling() {
-          return siblingOf(el, -1);
-        },
-        querySelector: (sel) => query(el.children, sel, true)[0] ?? null,
-        querySelectorAll: (sel) => query(el.children, sel, false),
-        remove: () => detach(el),
-        removeAttribute: (name) => {
-          delete el.attrs[name.toLowerCase()];
-        },
-        replaceWith: (...ns) => spliceEl(el, ns, 1),
-        setAttribute: (name, v) => {
-          el.attrs[name.toLowerCase()] = String(v);
-        },
-        get tagName() {
-          return el.tag.toUpperCase();
-        },
-        get textContent() {
-          return astText(el.children);
-        },
-        set textContent(v: string) {
-          el.children.length = 0;
-          if (v) el.children.push({ kind: 'text', text: String(v) });
-        },
+
+  const makeEl = (rawTag: string): MinEl => {
+    const tag = rawTag.toLowerCase();
+    const attrs = new Map<string, string>();
+    const el: MinEl = {
+      append: (...xs: Array<MinNode | string>) =>
+        insertAt(el, el.childNodes.length, xs),
+      appendChild: (c: MinNode) => {
+        insertAt(el, el.childNodes.length, [c]);
+        return c;
+      },
+      get attributes() {
+        return [...attrs.entries()].map(([name, value]) => ({ name, value }));
+      },
+      attrs,
+      before: (...xs: Array<MinNode | string>) => {
+        const p = el.parentNode;
+        if (!p) return;
+        const i = p.childNodes.indexOf(el);
+        if (i !== -1) insertAt(p, i, xs);
+      },
+      childNodes: [],
+      get children() {
+        return el.childNodes.filter((c) => c.nodeType === 1);
+      },
+      get className() {
+        return attrs.get('class') ?? '';
+      },
+      set className(v: string) {
+        attrs.set('class', String(v));
+      },
+      closest: (sel: string) => {
+        for (let c: MinNode | null = el; c; c = c.parentNode) {
+          if (c.nodeType === 1 && matchesSel(c, sel)) return c;
+        }
+        return null;
+      },
+      get firstChild() {
+        return el.childNodes[0] ?? null;
+      },
+      getAttribute: (k: string) => attrs.get(k.toLowerCase()) ?? null,
+      getAttributeNames: () => [...attrs.keys()],
+      hasAttribute: (k: string) => attrs.has(k.toLowerCase()),
+      get id() {
+        return attrs.get('id') ?? '';
+      },
+      set id(v: string) {
+        attrs.set('id', String(v));
+      },
+      isSameNode: (o: unknown) => o === el,
+      get lastChild() {
+        return el.childNodes.at(-1) ?? null;
+      },
+      localName: tag,
+      matches: (sel: string) => matchesSel(el, sel),
+      namespaceURI: HTML_NS,
+      get nextElementSibling() {
+        return elSib(el, 1);
+      },
+      get nextSibling() {
+        return sib(el, 1);
+      },
+      nodeName: tag.toUpperCase(),
+      nodeType: 1,
+      nodeValue: null,
+      ownerDocument: doc,
+      get parentElement() {
+        return el.parentNode?.nodeType === 1 ? el.parentNode : null;
+      },
+      parentNode: null,
+      get previousElementSibling() {
+        return elSib(el, -1);
+      },
+      get previousSibling() {
+        return sib(el, -1);
+      },
+      querySelector: (sel: string) => query(el, sel, true)[0] ?? null,
+      querySelectorAll: (sel: string) => query(el, sel, false),
+      remove: () => detach(el),
+      removeAttribute: (k: string) => {
+        attrs.delete(k.toLowerCase());
+      },
+      replaceChildren: (...xs: Array<MinNode | string>) => {
+        for (const c of el.childNodes) c.parentNode = null;
+        el.childNodes.length = 0;
+        insertAt(el, 0, xs);
+      },
+      replaceWith: (...xs: Array<MinNode | string>) => {
+        const p = el.parentNode;
+        if (!p) return;
+        const i = p.childNodes.indexOf(el);
+        if (i === -1) return;
+        p.childNodes.splice(i, 1);
+        el.parentNode = null;
+        insertAt(p, i, xs);
+      },
+      setAttribute: (k: string, v: string) => {
+        attrs.set(k.toLowerCase(), String(v));
+      },
+      tag,
+      tagName: tag.toUpperCase(),
+      get textContent() {
+        return textOf(el);
+      },
+      set textContent(v: string) {
+        for (const c of el.childNodes) c.parentNode = null;
+        el.childNodes.length = 0;
+        if (v) insertAt(el, 0, [String(v)]);
+      },
+    };
+    if (tag === 'template') {
+      const frag: MinNode & {
+        append: (...xs: Array<MinNode | string>) => void;
+      } = {
+        append: (...xs: Array<MinNode | string>) =>
+          insertAt(frag, frag.childNodes.length, xs),
+        childNodes: [],
+        nodeType: 11,
+        nodeValue: null,
+        ownerDocument: doc,
+        parentNode: null,
       };
-      astByW.set(w, el);
-      wByAst.set(el, w);
+      el.content = frag;
     }
-    return w;
+    return el;
   };
-  const wrapNode = (n: CodecHtmlAstNode): HtmlPrepareNodeLike => {
-    if (isAstEl(n)) return wrapEl(n);
-    let w = wByAst.get(n);
-    if (!w) {
-      w = {
-        get nextSibling() {
-          return siblingOf(n, 1);
-        },
-        nodeType: 3,
-        get previousSibling() {
-          return siblingOf(n, -1);
-        },
-        remove: () => detach(n),
-        get textContent() {
-          return n.text;
-        },
-        set textContent(v: string) {
-          n.text = String(v);
-        },
-      };
-      astByW.set(w, n);
-      wByAst.set(n, w);
-    }
-    return w;
+
+  const doc = {
+    body: null as unknown as MinEl,
+    createElement: makeEl,
+    createTextNode: makeTxt,
+    documentElement: null as unknown as MinEl,
+    getElementById: (id: string) => query(doc.body, `#${id}`, true)[0] ?? null,
+    nodeType: 9 as const,
+    querySelector: (sel: string) => query(doc.body, sel, true)[0] ?? null,
+    querySelectorAll: (sel: string) => query(doc.body, sel, false),
   };
-  const doc: HtmlPrepareDocumentLike = {
-    createElement: (tag) =>
-      wrapEl({
-        attrs: {},
-        children: [],
-        kind: 'element',
-        tag: tag.toLowerCase(),
-      }),
-    getElementById: (id) => query(rootChildren, `#${id}`, true)[0] ?? null,
-    querySelector: (sel) => query(rootChildren, sel, true)[0] ?? null,
-    querySelectorAll: (sel) => query(rootChildren, sel, false),
-  };
-  const seen = new Set<unknown>();
-  for (const fn of prepareFns) {
-    const key = String(fn);
-    if (seen.has(fn) || seen.has(key)) continue;
-    seen.add(fn);
-    seen.add(key);
-    try {
-      fn({ document: doc });
-    } catch {
-      // ignore prepareDocument errors on unsupported DOM methods
-    }
-  }
-  return rootChildren;
+  doc.documentElement = makeEl('html');
+  doc.body = makeEl('body');
+  insertAt(doc.documentElement, 0, [doc.body]);
+  return doc as unknown as Document;
 };
 
 export const parseHtmlToRoot: ParseHtmlToRoot = (
@@ -344,10 +353,11 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
       skippedPlainTextMatch: true,
     };
   }
+  const targetDoc = getTargetDocument() ?? createMinimalHtmlDocument();
   return {
     diagnostics: parsed.ast.diagnostics,
     ok: true,
     plainText,
-    root: materializeHtmlAst(parsed.ast, getTargetDocument()),
+    root: materializeHtmlAst(parsed.ast, targetDoc),
   };
 };

@@ -1,10 +1,10 @@
-import { parseHtml as parseSemanticHtml } from '../compiler';
 import { parseHtmlAst } from '../htmlAst';
 import {
   assertOptionsObject,
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../htmlLimits.internal';
+import { parseHtml as parseSemanticHtml } from '../parse';
 import type { HtmlDocumentParseResult, HtmlParseOptions } from '../types';
 
 /** Include parse5 recovery diagnostics alongside semantic conversion losses. */

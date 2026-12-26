@@ -1,6 +1,5 @@
 import { getHtmlDocument } from '../dom/html-platform';
 import { toTrustedHtml } from '../dom/trusted-html';
-import { decideInterchangeUrl } from '../interchange/url-policy';
 import {
   domCreateElement,
   domDocumentBody,
@@ -20,7 +19,6 @@ import {
   getDomPlainText,
   withinDomParseLimits,
 } from './html-dom.internal';
-import { RAW_SKIP_HTML_TAGS } from './html-scan';
 import {
   forEachStyleRule,
   MAX_CSS_MATCHED_DECLARATIONS,
@@ -38,19 +36,14 @@ import {
   resolveTextParseLimits,
 } from './htmlLimits.internal';
 import type {
-  CodecHtmlAstElement,
-  CodecHtmlAstNode,
   HtmlBackendParseResult,
-  HtmlPrepareDocumentLike,
-  ParseHtmlToCodecAst,
   ParseHtmlToRoot,
-  PrepareCodecHtmlAst,
 } from './htmlParserBackend.types.internal';
 import {
   htmlTreeLocation,
+  sanitizeHtmlDom,
   unsafeContentDiagnostic,
-} from './htmlRules.internal';
-import { sanitizeHtmlDom } from './htmlSafety';
+} from './htmlSafety';
 import type {
   HtmlDiagnostic,
   HtmlErrorDiagnostic,
@@ -60,11 +53,6 @@ import type {
 
 const HAS_STYLE_TAG_RE = /<style\b/i;
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
-
-const getParser = () => {
-  const win = getHtmlDocument()?.defaultView;
-  return { Parser: win?.DOMParser, win };
-};
 
 const selectorSpecificity = (raw: string): number | null => {
   const s = raw.trim().replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
@@ -211,123 +199,13 @@ const limitError = (
     severity: 'error',
   });
 
-const domChildrenToCodecAst = (
-  parent: Node,
-  allowEmbed: boolean,
-  skipRawTags: ReadonlySet<string>,
-  normalizeNbsp = false,
-  depth = 0
-): CodecHtmlAstNode[] => {
-  if (depth >= 256) return [];
-  const out: CodecHtmlAstNode[] = [];
-  for (let c = parent.firstChild; c; c = c.nextSibling) {
-    if (c.nodeType === 3) {
-      if (c.nodeValue) {
-        out.push({
-          kind: 'text',
-          text: normalizeNbsp
-            ? c.nodeValue.replaceAll('\u00A0', ' ')
-            : c.nodeValue,
-        });
-      }
-      continue;
-    }
-    if (c.nodeType !== 1) continue;
-    const el = c as Element;
-    const tag = el.localName;
-    if (skipRawTags.has(tag)) {
-      if (allowEmbed && tag === 'iframe') {
-        const raw = el.getAttribute('src');
-        const d =
-          typeof raw === 'string'
-            ? decideInterchangeUrl('embed', raw)
-            : undefined;
-        out.push({
-          attrs: d?.ok ? { src: d.url } : {},
-          children: [],
-          kind: 'element',
-          tag,
-        });
-      }
-      continue;
-    }
-    const attrs: Record<string, string> = {};
-    for (const a of Array.from(el.attributes)) {
-      attrs[a.name.toLowerCase()] = a.value;
-    }
-    out.push({
-      attrs,
-      children: domChildrenToCodecAst(
-        el,
-        allowEmbed,
-        skipRawTags,
-        normalizeNbsp,
-        depth + 1
-      ),
-      kind: 'element',
-      tag,
-    } satisfies CodecHtmlAstElement);
-  }
-  return out;
-};
-
-export const parseHtmlToCodecAst: ParseHtmlToCodecAst = (
-  source,
-  allowEmbed,
-  skipRawTags = RAW_SKIP_HTML_TAGS
-) => {
-  const { Parser, win } = getParser();
-  if (!Parser) return [];
-  const doc = new Parser().parseFromString(
-    toTrustedHtml(source, win),
-    'text/html'
-  );
-  return doc.body
-    ? domChildrenToCodecAst(
-        doc.body,
-        allowEmbed,
-        skipRawTags,
-        /&nbsp\b|Apple-converted-space/i.test(source)
-      )
-    : [];
-};
-
-export const prepareCodecHtmlAst: PrepareCodecHtmlAst = (
-  source,
-  allowEmbed,
-  prepareFns,
-  parseAst = parseHtmlToCodecAst
-) => {
-  if (!prepareFns.length) return parseAst(source, allowEmbed);
-  const { Parser, win } = getParser();
-  if (!Parser) return parseAst(source, allowEmbed);
-  const doc = new Parser().parseFromString(
-    toTrustedHtml(source, win),
-    'text/html'
-  );
-  const seen = new Set<unknown>();
-  for (const fn of prepareFns) {
-    const key = String(fn);
-    if (seen.has(fn) || seen.has(key)) continue;
-    seen.add(fn);
-    seen.add(key);
-    try {
-      fn({ document: doc as unknown as HtmlPrepareDocumentLike });
-    } catch {
-      // ignore prepareDocument errors on unsupported DOM methods
-    }
-  }
-  return doc.body
-    ? domChildrenToCodecAst(doc.body, allowEmbed, RAW_SKIP_HTML_TAGS, true)
-    : [];
-};
-
 export const parseHtmlToRoot: ParseHtmlToRoot = (
   source,
   kind,
   getTargetDocument,
   {
     admitsMathml = false,
+    allowUploadBlobs = false,
     limits: limitOverrides,
     skipMaxBytes = false,
     skipWhenPlainTextEquals,
@@ -352,7 +230,15 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     const BrowserDOMParser =
       kind === 'document' ? getHtmlDocument()?.defaultView?.DOMParser : null;
     const useDocParser = Boolean(BrowserDOMParser);
-    const targetDocument = getTargetDocument();
+    const targetDocument = getTargetDocument() ?? getHtmlDocument();
+    if (!targetDocument) {
+      return fail({
+        code: 'html-invalid-source',
+        message: 'HTML DOM adapter must provide a document.',
+        reason: 'parser-failure',
+        severity: 'error',
+      });
+    }
     let needsImport: boolean;
     let sanitizeTarget: Element | null;
     let locationBase: Element | null;
@@ -360,8 +246,12 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     let includeSelf = true;
 
     if (BrowserDOMParser) {
+      const bareTable = /^\s*<(?:tr|td|th|thead|tbody|tfoot)\b/i.test(source);
       const parsedDoc = new BrowserDOMParser().parseFromString(
-        toTrustedHtml(source, getHtmlDocument()?.defaultView),
+        toTrustedHtml(
+          bareTable ? `<table>${source}</table>` : source,
+          getHtmlDocument()?.defaultView
+        ),
         'text/html'
       );
       const err = checkLimits(parsedDoc);
@@ -409,7 +299,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
             ) as HtmlWarningDiagnostic
           );
         },
-        { admitsMathml }
+        { admitsMathml, allowUploadBlobs }
       );
     }
 

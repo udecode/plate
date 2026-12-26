@@ -1,42 +1,40 @@
-import { isUnsafeCssValue } from './core-html';
+import { isUnsafeCssValue } from '../core/render-spec';
+import { canvasWhite } from './html-inline-style';
 
 export { parseStyleDeclarations as parseInlineStyleDecls } from './html-parse';
 
-type StyleKeys = { has: (key: string) => boolean };
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+const BORDER_RE = /^([\d.]+)(px|pt)\s+(solid|dashed|dotted|double)\s+(.+)$/;
+const px = (n: string, u: string) => Number(n) * (u === 'pt' ? 4 / 3 : 1);
 
 export function encodeParagraphStyle(
   node: Readonly<Record<string, unknown>>,
-  keys: StyleKeys
+  keys: { has: (k: string) => boolean }
 ) {
   const declarations: string[] = [];
   let between = false;
   let stroke: string | undefined;
-  if (
+  const b =
     keys.has('paragraphBorder') &&
     node.paragraphBorder &&
     typeof node.paragraphBorder === 'object' &&
     !Array.isArray(node.paragraphBorder)
-  ) {
-    const b = node.paragraphBorder as Record<string, unknown>;
-    const color =
-      typeof b.color === 'string' && !isUnsafeCssValue(b.color)
-        ? b.color
-        : 'currentColor';
-    const width = typeof b.width === 'number' ? b.width : 1;
-    const style =
+      ? (node.paragraphBorder as Record<string, unknown>)
+      : null;
+  if (b) {
+    stroke = `${typeof b.width === 'number' ? b.width : 1}px ${
       typeof b.style === 'string' &&
-      /^(solid|dashed|dotted|double)$/.test(b.style)
+      /^(?:solid|dashed|dotted|double)$/.test(b.style)
         ? b.style
-        : 'solid';
-    stroke = `${width}px ${style} ${color}`;
-    for (const side of SIDES) {
-      if (b[side]) declarations.push(`border-${side}: ${stroke}`);
+        : 'solid'
+    } ${typeof b.color === 'string' && !isUnsafeCssValue(b.color) ? b.color : 'currentColor'}`;
+    for (const s of SIDES) {
+      if (b[s]) declarations.push(`border-${s}: ${stroke}`);
     }
     if (typeof b.padding === 'number') {
       declarations.push(`padding: ${b.padding}px`);
     }
-    if (b.between) between = true;
+    between = Boolean(b.between);
   }
   if (
     keys.has('paragraphShading') &&
@@ -50,35 +48,36 @@ export function encodeParagraphStyle(
 
 export function decodeParagraphStyle(
   css: Readonly<Record<string, string>>,
-  keys: StyleKeys,
+  keys: { has: (k: string) => boolean },
   between: boolean,
-  betweenStroke?: string
+  betweenStroke?: string,
+  clipboard = false
 ) {
   const props: Record<string, unknown> = {};
+  const bg = css['background-color'];
   if (
     keys.has('paragraphShading') &&
-    css['background-color'] &&
-    css['background-color'] !== 'transparent'
+    bg &&
+    bg !== 'transparent' &&
+    !(clipboard && canvasWhite(bg))
   ) {
-    props.paragraphShading = css['background-color'];
+    props.paragraphShading = bg;
   }
   if (keys.has('paragraphBorder')) {
     const border: Record<string, unknown> = {};
-    const px = (size: string, unit: string) =>
-      Number(size) * (unit === 'pt' ? 4 / 3 : 1);
-    for (const side of [...SIDES, 'between'] as const) {
-      const m = (
-        side === 'between' && between ? betweenStroke : css[`border-${side}`]
-      )?.match(/^([\d.]+)(px|pt)\s+(solid|dashed|dotted|double)\s+(.+)$/);
+    for (const s of [...SIDES, 'between'] as const) {
+      const m = BORDER_RE.exec(
+        (s === 'between' && between ? betweenStroke : css[`border-${s}`]) ?? ''
+      );
       if (!m || isUnsafeCssValue(m[4])) continue;
-      border[side] = true;
+      border[s] = true;
       border.width = px(m[1], m[2]);
       border.style = m[3];
       border.color = m[4];
     }
     if (border.width) {
       if (between) border.between = true;
-      const pad = css.padding?.match(/^([\d.]+)(px|pt)$/);
+      const pad = /^([\d.]+)(px|pt)$/.exec(css.padding ?? '');
       if (pad) border.padding = px(pad[1], pad[2]);
       props.paragraphBorder = border;
     }
