@@ -1631,7 +1631,7 @@ function InkToolPill({
       <div
         aria-hidden={collapsed || undefined}
         className={cn(
-          'flex h-full w-max shrink-0 items-center gap-0.5 px-1.5 transition-[opacity,filter,transform] ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none sm:gap-1 sm:px-2.5',
+          'flex h-full w-max shrink-0 items-center gap-0.5 px-1 transition-[opacity,filter,transform] ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none sm:gap-1 sm:px-2.5',
           collapsed
             ? 'pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 scale-[0.92] opacity-0 blur-[6px] duration-200'
             : 'relative scale-100 opacity-100 blur-0 delay-75 duration-[340ms]'
@@ -1639,14 +1639,14 @@ function InkToolPill({
         inert={collapsed || undefined}
         ref={expandedRowRef}
       >
-        <div className="flex h-full items-end gap-0.5 overflow-hidden px-0.5">
+        <div className="flex h-full items-end gap-0 overflow-hidden sm:gap-0.5 sm:px-0.5">
           {tools.map((item) => (
             <ToolbarButton
               aria-label={item.label}
               className={cn(
                 item.kind === 'lasso' || item.kind === 'laser'
-                  ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
-                  : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none',
+                  ? 'my-auto size-7 rounded-full p-0 aria-pressed:bg-muted/80 sm:size-8 [&_svg]:size-4.5!'
+                  : 'h-11 w-7 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent sm:w-8 [&_svg]:h-11! [&_svg]:w-6! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none sm:[&_svg]:w-6.5!',
                 item.kind === 'laser' &&
                   activeKind !== 'laser' &&
                   'max-sm:hidden'
@@ -1706,7 +1706,7 @@ function InkToolPill({
           <ToolbarButton
             aria-expanded={showFlyout}
             aria-label={hasBrushOptions ? 'Brush options' : 'Ink options'}
-            className="size-8 rounded-full p-0 [&_svg]:size-5!"
+            className="size-7 rounded-full p-0 sm:size-8 [&_svg]:size-4.5! sm:[&_svg]:size-5!"
             onClick={(event) =>
               onToggleFlyout(event.detail === 0, event.currentTarget)
             }
@@ -1730,7 +1730,7 @@ function InkToolPill({
         {hasDigitized && (
           <ToolbarButton
             aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
-            className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+            className="h-8 gap-1 rounded-full px-2 max-sm:size-7 max-sm:gap-0 max-sm:p-0"
             data-digitized-mode={digitizedMode}
             data-slot="ink-dim-toggle"
             onClick={onCycleDigitizedMode}
@@ -1752,7 +1752,7 @@ function InkToolPill({
         {hasApproveHandler && (
           <ToolbarButton
             aria-label="Approve answers"
-            className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+            className="h-8 gap-1 rounded-full px-2 max-sm:size-7 max-sm:gap-0 max-sm:p-0"
             data-slot="ink-approve-button"
             disabled={!canEdit}
             onClick={onApprove}
@@ -1765,7 +1765,7 @@ function InkToolPill({
         {hasSendHandler && (
           <ToolbarButton
             aria-label={sentFlash ? 'Ink sent to agent' : 'Send ink to agent'}
-            className="h-8 gap-1 rounded-full bg-primary px-2.5 text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:bg-transparent disabled:text-muted-foreground max-[359px]:size-8 max-[359px]:gap-0 max-[359px]:p-0"
+            className="h-8 gap-1 rounded-full bg-primary px-2 text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:bg-transparent disabled:text-muted-foreground max-[359px]:size-7 max-[359px]:gap-0 max-[359px]:p-0 sm:px-2.5"
             data-slot="ink-send-button"
             data-state={sentFlash ? 'sent' : undefined}
             disabled={!canEdit || ownLiveCount === 0}
@@ -1779,19 +1779,19 @@ function InkToolPill({
           </ToolbarButton>
         )}
         <ToolbarButton
-          className="size-8 rounded-full p-0"
+          className="size-7 rounded-full p-0 sm:size-8"
           onClick={onCollapse}
           tooltip="Collapse ink tools"
         >
           <ChevronDownIcon />
         </ToolbarButton>
         <ToolbarButton
-          className="h-8 gap-1 rounded-full px-2"
+          className="h-8 gap-0 rounded-full px-1.5 sm:gap-1 sm:px-2"
           onClick={onDoneClick}
           onPointerDown={onDonePointerDown}
           tooltip="Done"
         >
-          <CheckIcon />
+          <CheckIcon className="hidden sm:block" />
           <span className="text-xs font-medium">Done</span>
         </ToolbarButton>
       </div>
