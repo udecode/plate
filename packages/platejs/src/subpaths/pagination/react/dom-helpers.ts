@@ -2,7 +2,7 @@ import type { Editor } from '../../../core';
 import { getEditableElement } from '../../../core';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { ResolvedPageMetrics } from '../../../pagination';
-import { totalPagesHeight } from '../../../pagination/layout-adapter';
+import { totalPagesHeight } from '../../../pagination/page-geometry';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import type {
   BlockFlowHints,
@@ -176,7 +176,6 @@ export function readBreakMarginSignature(
 export function clearEditablePaginationAttrs(editable: HTMLElement): void {
   editable.removeAttribute('data-editor-paged');
   editable.removeAttribute('data-editor-paged-id');
-  editable.removeAttribute('data-editor-paged-placer');
   editable.removeAttribute('data-editor-pagination-measuring');
   for (const child of Array.from(editable.children)) {
     if (child instanceof HTMLElement) {
@@ -185,27 +184,9 @@ export function clearEditablePaginationAttrs(editable: HTMLElement): void {
         continue;
       }
       child.removeAttribute('data-editor-page-gap');
-      child.removeAttribute('data-editor-cut');
-      child.removeAttribute('data-editor-cut-measuring');
-      setRuntimeStyle(child, 'pagination', {
-        '--editor-cut-h': null,
-        '--editor-cut-poly': null,
-        '--editor-page-gap': null,
-      });
+      setRuntimeStyle(child, 'pagination', { '--editor-page-gap': null });
       child.removeAttribute('data-editor-page-col');
     }
-  }
-  for (const cutEl of editable.querySelectorAll<HTMLElement>(
-    '[data-editor-cut], [data-editor-child-gap="true"]'
-  )) {
-    cutEl.removeAttribute('data-editor-cut');
-    cutEl.removeAttribute('data-editor-cut-measuring');
-    cutEl.removeAttribute('data-editor-child-gap');
-    setRuntimeStyle(cutEl, 'pagination', {
-      '--editor-child-gap': null,
-      '--editor-cut-h': null,
-      '--editor-cut-poly': null,
-    });
   }
   const placed = editable.querySelectorAll<HTMLElement>(
     '[data-editor-page-placed-insertion="true"]'

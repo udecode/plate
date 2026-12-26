@@ -1,24 +1,9 @@
 import { type Editor, type Path, selectionGet } from '../../../core';
 import type { MountedEditorHandle } from '../../../dom';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
-import { findChildRootOwnerInEditor } from '../../../dom/roots/normalize';
 import type { PageGapSnapshot } from '../../../react/pagination-bridge';
-
-const normalizeRoot = (root: string | undefined): string | undefined =>
-  root && root !== 'main' ? root : undefined;
-
-function mainOwnerBlockIndex(editor: Editor, childRoot: string): number | null {
-  let root = childRoot;
-  const seen = new Set<string>();
-  while (root && root !== 'main' && !seen.has(root)) {
-    seen.add(root);
-    const owner = findChildRootOwnerInEditor(editor, root);
-    if (!owner?.ownerPath.length) return null;
-    if (owner.ownerRoot === 'main') return owner.ownerPath[0] ?? null;
-    root = owner.ownerRoot;
-  }
-  return null;
-}
+import { normalizeRoot } from '../../../react/plate-view-shared';
+import { mainOwnerBlockIndex } from '../../../react/view-interactions';
 
 const readDomNodeKeyAttr = (el: Element) =>
   el.getAttribute('data-editor-node-key') ??

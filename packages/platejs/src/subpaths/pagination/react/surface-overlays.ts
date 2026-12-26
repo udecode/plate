@@ -147,7 +147,7 @@ export function PageBreaksOverlay({
         position: 'absolute',
         top: 0,
         width: surfaceWidth,
-        zIndex: 3,
+        zIndex: 1,
       },
     },
     visiblePages.map((pageItem) => {
