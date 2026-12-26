@@ -53,6 +53,7 @@ import {
   resolvePageNumberDisplay,
   type PageChromeSectionBreakEntry,
   DEFAULT_PAGE_SETTINGS,
+  PAGE_PRESETS,
   type PageNumberPosition,
   type PageSectionSettings,
   type PageSettings,
@@ -75,6 +76,7 @@ import {
   usePageLayout,
   usePageOfBlock,
   paginationSetEnabled,
+  paginationSetPageGap,
 } from 'platejs/pagination/react';
 import {
   BookmarkPlugin as PlateBookmarkPlugin,
@@ -242,6 +244,7 @@ type ChromeState = Readonly<{
   cover: PageChromeConfig['cover'];
   lineNumbers: PageLineNumbersConfig;
   pagelessWidth: PagelessWidthPreset;
+  printLayout: boolean;
   watermark: NonNullable<PageChromeConfig['watermark']>;
 }>;
 /** View-only chrome held by `PageChromeWorkspace`. */
@@ -257,6 +260,7 @@ const DEFAULT_CHROME: ChromeState = {
   cover: null,
   lineNumbers: DEFAULT_LINE_NUMBERS_CONFIG,
   pagelessWidth: 'medium',
+  printLayout: true,
   watermark: DEFAULT_WATERMARK_CONFIG,
 };
 const LINE_PITCH_PX = 24;
@@ -296,6 +300,7 @@ export function PageChromeWorkspace({
     cover: initialChrome?.cover ?? null,
     lineNumbers: initialChrome?.lineNumbers ?? DEFAULT_LINE_NUMBERS_CONFIG,
     pagelessWidth: initialChrome?.pagelessWidth ?? 'medium',
+    printLayout: true,
     watermark: initialChrome?.watermark ?? DEFAULT_WATERMARK_CONFIG,
   }));
   const [active, setActive] = React.useState<ActiveStory | null>(null);
@@ -1282,12 +1287,13 @@ function PageChromeMainContent({
       className="relative mx-auto w-full min-w-0"
       data-layout={paged ? 'paged' : 'pageless'}
       data-pageless-width={chrome.pagelessWidth}
+      data-print-layout={chrome.printLayout ? 'true' : 'false'}
       data-slot="page-chrome-content"
       data-story-editing={active ? active.area : undefined}
       style={containerStyle}
     >
       <style>{PAGE_CHROME_PRINT_CSS}</style>
-      <style>{`@media screen { [data-slot="page-chrome-content"][data-story-editing] [data-editor-paged-id] { opacity: 0.55; transition: opacity 150ms ease; } }${extraStyle ? `\n${extraStyle}` : ''}`}</style>
+      <style>{`@media screen { [data-slot="page-chrome-content"][data-story-editing] [data-editor-paged-id] { opacity: 0.55; transition: opacity 150ms ease; } [data-slot="page-chrome-content"][data-print-layout="false"] [data-editor-page-surface="true"] { box-shadow: none !important; border-bottom: 1px dashed var(--border, #cbd5e1) !important; } [data-slot="page-chrome-content"][data-print-layout="false"] [data-editor-page-gutter] { background: transparent !important; } }${extraStyle ? `\n${extraStyle}` : ''}`}</style>
       <style data-slot="page-chrome-print-style">{printCss}</style>
       {!paged && cover && isSafeCoverImageUrl(cover.url) ? (
         // oxlint-disable-next-line nextjs/no-img-element -- Copied UI renders the vetted cover URL without the Next image loader.
@@ -1425,7 +1431,8 @@ export function PageSetupPopover({
                 value={page.preset}
                 onValueChange={(value) => {
                   if (!value) return;
-                  setPage({ preset: value === 'a4' ? 'a4' : 'letter' });
+                  const next = PAGE_PRESETS.find((p) => p === value);
+                  if (next) setPage({ preset: next });
                 }}
               >
                 <SelectTrigger
@@ -1434,14 +1441,81 @@ export function PageSetupPopover({
                   size="sm"
                 >
                   <SelectValue>
-                    {page.preset === 'a4' ? 'A4' : 'Letter'}
+                    {page.preset.length <= 2
+                      ? page.preset.toUpperCase()
+                      : page.preset.charAt(0).toUpperCase() +
+                        page.preset.slice(1)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="letter">Letter</SelectItem>
-                  <SelectItem value="a4">A4</SelectItem>
+                  {PAGE_PRESETS.map((preset) => (
+                    <SelectItem key={preset} value={preset}>
+                      {preset.length <= 2
+                        ? preset.toUpperCase()
+                        : preset.charAt(0).toUpperCase() + preset.slice(1)}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
+            </Row>
+            <Row label="Columns">
+              <Select
+                value={String(page.columns?.count ?? 1)}
+                onValueChange={(value) => {
+                  const count = Number(value);
+                  if (count === 1) {
+                    setPage({ columns: undefined });
+                  } else if (count === 2 || count === 3) {
+                    setPage({
+                      columns: {
+                        count,
+                        separator: page.columns?.separator ?? false,
+                        spacePx: page.columns?.spacePx ?? 24,
+                      },
+                    });
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="Columns" className="w-28" size="sm">
+                  <SelectValue>
+                    {(page.columns?.count ?? 1) === 1
+                      ? '1 column'
+                      : `${page.columns?.count ?? 1} columns`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">1 column</SelectItem>
+                  <SelectItem value="2">2 columns</SelectItem>
+                  <SelectItem value="3">3 columns</SelectItem>
+                </SelectContent>
+              </Select>
+            </Row>
+            {(page.columns?.count ?? 1) > 1 && (
+              <Row label="Line between columns">
+                <Switch
+                  checked={page.columns?.separator === true}
+                  onCheckedChange={(separator) =>
+                    setPage({
+                      columns: {
+                        count: page.columns?.count ?? 2,
+                        separator,
+                        spacePx: page.columns?.spacePx ?? 24,
+                      },
+                    })
+                  }
+                />
+              </Row>
+            )}
+            <Row label="Show print layout">
+              <Switch
+                checked={chrome.printLayout}
+                onCheckedChange={(printLayout) => {
+                  setChrome({ printLayout });
+                  if (hasPlugin(editor, PaginationPlugin)) {
+                    paginationSetPageGap(editor, printLayout ? 24 : 0);
+                  }
+                }}
+              />
             </Row>
             <Row label="Orientation">
               <Select
@@ -1675,6 +1749,28 @@ export function SectionBreakElement(
               }
             >
               {element.orientation === 'landscape' ? 'Portrait' : 'Landscape'}
+            </Button>
+            <Button
+              className="h-6 px-2 text-[11px]"
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                updateSectionBreak(
+                  editor,
+                  path,
+                  {
+                    linkFooterToPrevious:
+                      element.linkHeaderToPrevious === false,
+                    linkHeaderToPrevious:
+                      element.linkHeaderToPrevious === false,
+                  },
+                  { root: currentRoot }
+                )
+              }
+            >
+              {element.linkHeaderToPrevious === false
+                ? 'Link to previous'
+                : 'Unlink header/footer'}
             </Button>
             <Button
               className="h-6 px-2 text-[11px]"

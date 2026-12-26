@@ -7,8 +7,23 @@ export const DEFAULT_PAGE_GAP = 24;
 /** Maximum pagination convergence passes allowed during layout introspection. */
 export const MAX_LAYOUT_INTROSPECTION_ITERS = 6;
 
+/** All 11 Google Docs paper size presets supported by pagination. */
+export const PAGE_PRESETS = [
+  'letter',
+  'tabloid',
+  'legal',
+  'statement',
+  'executive',
+  'folio',
+  'a3',
+  'a4',
+  'a5',
+  'b4',
+  'b5',
+] as const;
+
 /** Standard paper size preset identifier. */
-export type PagePreset = 'a4' | 'letter';
+export type PagePreset = (typeof PAGE_PRESETS)[number];
 /** Page orientation controlling width and height swapping. */
 export type PageOrientation = 'landscape' | 'portrait';
 /** Column balancing mode for multi-column sections. */
@@ -61,8 +76,12 @@ export type PageSectionSettings = Readonly<{
   breakType?: PageSectionBreak;
   columns?: PageColumns;
   differentFirstPage?: boolean;
+  footerMarginPx?: number;
   footerRoots?: PageStoryRoots;
+  headerMarginPx?: number;
   headerRoots?: PageStoryRoots;
+  linkFooterToPrevious?: boolean;
+  linkHeaderToPrevious?: boolean;
   margins?: PageMargins;
   orientation?: PageOrientation;
   pageNumbering?: PageNumbering;
@@ -77,7 +96,9 @@ export type PageSettings = Readonly<{
   columns?: PageColumns;
   differentFirstPage?: boolean;
   differentOddEven?: boolean;
+  footerMarginPx?: number;
   footerRoots?: PageStoryRoots;
+  headerMarginPx?: number;
   headerRoots?: PageStoryRoots;
   margins: PageMargins;
   orientation?: PageOrientation;
@@ -287,11 +308,24 @@ export const DEFAULT_PAGE_INSERTION_BUDGET: PageInsertionBudget = Object.freeze(
   { maxInsertionsPerPass: 64, maxPasses: 16 }
 );
 
+const PAGE_PRESET_SET: ReadonlySet<string> = new Set(PAGE_PRESETS);
+const isPagePreset = (v: unknown): v is PagePreset =>
+  typeof v === 'string' && PAGE_PRESET_SET.has(v);
+
 const PAGE_PRESET_SIZES: Readonly<
   Record<PagePreset, Readonly<{ height: number; width: number }>>
 > = Object.freeze({
+  a3: Object.freeze({ height: 1587, width: 1123 }),
   a4: Object.freeze({ height: 1123, width: 794 }),
+  a5: Object.freeze({ height: 794, width: 559 }),
+  b4: Object.freeze({ height: 1334, width: 945 }),
+  b5: Object.freeze({ height: 945, width: 665 }),
+  executive: Object.freeze({ height: 1008, width: 696 }),
+  folio: Object.freeze({ height: 1248, width: 816 }),
+  legal: Object.freeze({ height: 1344, width: 816 }),
   letter: Object.freeze({ height: 1056, width: 816 }),
+  statement: Object.freeze({ height: 816, width: 528 }),
+  tabloid: Object.freeze({ height: 1632, width: 1056 }),
 });
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -598,8 +632,15 @@ export const tryDecodePageSectionSettings = (
       ? raw.orientation
       : undefined;
   const pageNumbering = normalizePageNumbering(raw.pageNumbering);
-  const preset =
-    raw.preset === 'a4' || raw.preset === 'letter' ? raw.preset : undefined;
+  const preset = isPagePreset(raw.preset) ? raw.preset : undefined;
+  const headerMarginPx =
+    isNonNeg(raw.headerMarginPx) && raw.headerMarginPx <= 288
+      ? raw.headerMarginPx
+      : undefined;
+  const footerMarginPx =
+    isNonNeg(raw.footerMarginPx) && raw.footerMarginPx <= 288
+      ? raw.footerMarginPx
+      : undefined;
   return {
     ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
     ...(breakType ? { breakType } : {}),
@@ -607,8 +648,16 @@ export const tryDecodePageSectionSettings = (
     ...(typeof raw.differentFirstPage === 'boolean'
       ? { differentFirstPage: raw.differentFirstPage }
       : {}),
+    ...(footerMarginPx !== undefined ? { footerMarginPx } : {}),
     ...(footerRoots ? { footerRoots } : {}),
+    ...(headerMarginPx !== undefined ? { headerMarginPx } : {}),
     ...(headerRoots ? { headerRoots } : {}),
+    ...(typeof raw.linkFooterToPrevious === 'boolean'
+      ? { linkFooterToPrevious: raw.linkFooterToPrevious }
+      : {}),
+    ...(typeof raw.linkHeaderToPrevious === 'boolean'
+      ? { linkHeaderToPrevious: raw.linkHeaderToPrevious }
+      : {}),
     ...(margins !== undefined ? { margins } : {}),
     ...(orientation ? { orientation } : {}),
     ...(pageNumbering ? { pageNumbering } : {}),
@@ -620,8 +669,7 @@ export const tryDecodePageSectionSettings = (
 /** Safely decodes an unknown value into `PageSettings`, or null if invalid. */
 export const tryDecodePageSettings = (raw: unknown): PageSettings | null => {
   if (!isRecord(raw)) return null;
-  const preset =
-    raw.preset === 'a4' || raw.preset === 'letter' ? raw.preset : null;
+  const preset = isPagePreset(raw.preset) ? raw.preset : null;
   const margins = tryMargins(raw.margins);
   if (!preset || margins === undefined) return null;
   const base = tryDecodePageSectionSettings(raw);
@@ -638,7 +686,13 @@ export const tryDecodePageSettings = (raw: unknown): PageSettings | null => {
     ...(typeof raw.differentOddEven === 'boolean'
       ? { differentOddEven: raw.differentOddEven }
       : {}),
+    ...(base?.footerMarginPx !== undefined
+      ? { footerMarginPx: base.footerMarginPx }
+      : {}),
     ...(base?.footerRoots ? { footerRoots: base.footerRoots } : {}),
+    ...(base?.headerMarginPx !== undefined
+      ? { headerMarginPx: base.headerMarginPx }
+      : {}),
     ...(base?.headerRoots ? { headerRoots: base.headerRoots } : {}),
     margins,
     ...(base?.orientation ? { orientation: base.orientation } : {}),
@@ -710,8 +764,18 @@ export const projectPageSections = (
       : undefined;
     const cols = cur?.columns ?? base.columns;
     const diffFirst = cur?.differentFirstPage ?? base.differentFirstPage;
-    const fRoots = cur?.footerRoots ?? base.footerRoots;
-    const hRoots = cur?.headerRoots ?? base.headerRoots;
+    const linkHeader = cur?.linkHeaderToPrevious;
+    const linkFooter = cur?.linkFooterToPrevious;
+    const fRoots =
+      linkFooter === false
+        ? cur?.footerRoots
+        : (cur?.footerRoots ?? base.footerRoots);
+    const hRoots =
+      linkHeader === false
+        ? cur?.headerRoots
+        : (cur?.headerRoots ?? base.headerRoots);
+    const headerMarginPx = cur?.headerMarginPx ?? base.headerMarginPx;
+    const footerMarginPx = cur?.footerMarginPx ?? base.footerMarginPx;
     const orient = cur?.orientation ?? base.orientation;
     const sz = cur?.size ?? base.size;
     const pNum = isFollow ? (cur?.pageNumbering ?? inhNum) : base.pageNumbering;
@@ -720,8 +784,12 @@ export const projectPageSections = (
       ...(isFollow ? { breakType: cur?.breakType ?? 'nextPage' } : {}),
       ...(cols ? { columns: cols } : {}),
       ...(diffFirst !== undefined ? { differentFirstPage: diffFirst } : {}),
+      ...(footerMarginPx !== undefined ? { footerMarginPx } : {}),
       ...(fRoots ? { footerRoots: fRoots } : {}),
+      ...(headerMarginPx !== undefined ? { headerMarginPx } : {}),
       ...(hRoots ? { headerRoots: hRoots } : {}),
+      ...(linkFooter !== undefined ? { linkFooterToPrevious: linkFooter } : {}),
+      ...(linkHeader !== undefined ? { linkHeaderToPrevious: linkHeader } : {}),
       margins: cur?.margins ?? base.margins,
       ...(orient ? { orientation: orient } : {}),
       ...(pNum ? { pageNumbering: pNum } : {}),

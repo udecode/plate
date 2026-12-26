@@ -17,6 +17,8 @@ import {
 import {
   type PageBlockLocation,
   type PageInsertionBudget,
+  type PageLayoutColumn,
+  type PageLayoutColumnSeparator,
   type PageLayoutPage,
   type PageLayoutSnapshot,
   type PagePlacedFootnote,
@@ -289,21 +291,73 @@ export function solveLayoutToSliceState(
     };
   });
 
-  const solverResult = solvePages(
-    solverBlocks,
-    buildSolverSections(metrics, options?.settings),
-    {
-      ...(options?.dirtyEndBlockIndex !== undefined
-        ? { dirtyEndBlockIndex: options.dirtyEndBlockIndex }
-        : {}),
-      ...(options?.fromCheckpoint
-        ? { fromCheckpoint: options.fromCheckpoint }
-        : {}),
-      ...(options?.previousResult
-        ? { previousResult: options.previousResult }
-        : {}),
+  const solverSections = buildSolverSections(metrics, options?.settings);
+  const solverResult = solvePages(solverBlocks, solverSections, {
+    ...(options?.dirtyEndBlockIndex !== undefined
+      ? { dirtyEndBlockIndex: options.dirtyEndBlockIndex }
+      : {}),
+    ...(options?.fromCheckpoint
+      ? { fromCheckpoint: options.fromCheckpoint }
+      : {}),
+    ...(options?.previousResult
+      ? { previousResult: options.previousResult }
+      : {}),
+  });
+
+  const buildPageColumns = (
+    p: (typeof solverResult.pages)[number]
+  ): Readonly<{
+    columns?: readonly PageLayoutColumn[];
+    columnSeparators?: readonly PageLayoutColumnSeparator[];
+  }> => {
+    if (p.columnCount <= 1) return {};
+    const secCfg = options?.settings?.sections?.[p.sectionIndex];
+    const colCfg = secCfg?.columns ?? options?.settings?.columns;
+    const gap = Math.max(
+      0,
+      colCfg?.spacePx ?? solverSections[p.sectionIndex]?.columnGap ?? 24
+    );
+    const colW = Math.max(
+      1,
+      (p.contentWidth - (p.columnCount - 1) * gap) / p.columnCount
+    );
+    const fnH = Math.min(p.contentHeight, Math.max(0, p.footnoteHeight));
+    const colH = Math.max(0, p.contentHeight - fnH);
+    const columns: PageLayoutColumn[] = [];
+    for (let c = 0; c < p.columnCount; c += 1) {
+      columns.push(
+        Object.freeze({
+          bandIndex: 0,
+          columnIndex: c,
+          rect: Object.freeze({
+            height: colH,
+            left: p.contentLeft + c * (colW + gap),
+            top: p.contentTop,
+            width: colW,
+          }),
+        })
+      );
     }
-  );
+    const separators: PageLayoutColumnSeparator[] = [];
+    if (colCfg?.separator) {
+      for (let c = 0; c < p.columnCount - 1; c += 1) {
+        separators.push(
+          Object.freeze({
+            bandIndex: 0,
+            height: colH,
+            top: p.contentTop,
+            x: p.contentLeft + (c + 1) * colW + c * gap + gap / 2,
+          })
+        );
+      }
+    }
+    return {
+      columns: Object.freeze(columns),
+      ...(separators.length > 0
+        ? { columnSeparators: Object.freeze(separators) }
+        : {}),
+    };
+  };
 
   const pages: PageLayoutPage[] =
     solverResult.pages.length > 0
@@ -314,9 +368,11 @@ export function solveLayoutToSliceState(
             top: p.contentTop,
             width: p.contentWidth,
           });
+          const colMeta = buildPageColumns(p);
           if (p.footnotes.length === 0) {
             return Object.freeze({
               bodyRect: contentRect,
+              ...colMeta,
               contentRect,
               height: p.height,
               index: p.index,
@@ -334,6 +390,7 @@ export function solveLayoutToSliceState(
               top: p.contentTop,
               width: p.contentWidth,
             }),
+            ...colMeta,
             contentRect,
             footnoteRect: Object.freeze({
               height: fnH,

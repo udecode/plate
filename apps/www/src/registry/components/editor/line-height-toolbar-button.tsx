@@ -10,7 +10,10 @@ import {
   lineHeightSet,
   lineHeightSetSpacing,
   nodesBlocks,
+  pageFlowSetKeepLinesTogether,
   pageFlowSetKeepWithNext,
+  pageFlowSetPageBreakBefore,
+  pageFlowSetWidowControl,
   pointsEnd,
   selectionGet,
   selectionSet,
@@ -92,40 +95,49 @@ export function LineHeightToolbarButton({
   const beforeInputId = React.useId();
   const afterInputId = React.useId();
 
-  const { canReset, keepWithNext, lineHeight, spaceAfter, spaceBefore } =
-    useEditorSelector(
-      (current) => {
-        const blocks = getTargetBlocks(current).map(([node]) => node);
-        const first = blocks[0];
-        const firstLineHeight = first?.lineHeight ?? 'default';
+  const {
+    canReset,
+    keepLinesTogether,
+    keepWithNext,
+    lineHeight,
+    pageBreakBefore,
+    spaceAfter,
+    spaceBefore,
+    widowControl,
+  } = useEditorSelector(
+    (current) => {
+      const blocks = getTargetBlocks(current).map(([node]) => node);
+      const first = blocks[0];
+      const firstLineHeight = first?.lineHeight ?? 'default';
 
-        return {
-          canReset: blocks.some(
-            (node) =>
-              node.spaceBefore !== undefined || node.spaceAfter !== undefined
-          ),
-          keepWithNext: first?.keepWithNext === true,
-          lineHeight:
-            first &&
-            (typeof firstLineHeight === 'number' ||
-              firstLineHeight === 'default') &&
-            blocks.every(
-              (node) => (node.lineHeight ?? 'default') === firstLineHeight
-            )
-              ? firstLineHeight
-              : undefined,
-          spaceAfter:
-            typeof first?.spaceAfter === 'number'
-              ? first.spaceAfter
-              : undefined,
-          spaceBefore:
-            typeof first?.spaceBefore === 'number'
-              ? first.spaceBefore
-              : undefined,
-        };
-      },
-      { dependsOn: ['document', 'selection'] }
-    );
+      return {
+        canReset: blocks.some(
+          (node) =>
+            node.spaceBefore !== undefined || node.spaceAfter !== undefined
+        ),
+        keepLinesTogether: first?.keepLinesTogether === true,
+        keepWithNext: first?.keepWithNext === true,
+        lineHeight:
+          first &&
+          (typeof firstLineHeight === 'number' ||
+            firstLineHeight === 'default') &&
+          blocks.every(
+            (node) => (node.lineHeight ?? 'default') === firstLineHeight
+          )
+            ? firstLineHeight
+            : undefined,
+        pageBreakBefore: first?.pageBreakBefore === true,
+        spaceAfter:
+          typeof first?.spaceAfter === 'number' ? first.spaceAfter : undefined,
+        spaceBefore:
+          typeof first?.spaceBefore === 'number'
+            ? first.spaceBefore
+            : undefined,
+        widowControl: first?.widowControl !== false,
+      };
+    },
+    { dependsOn: ['document', 'selection'] }
+  );
 
   const [open, setOpen] = React.useState(false);
   const [draftBefore, setDraftBefore] = React.useState('');
@@ -288,6 +300,42 @@ export function LineHeightToolbarButton({
               }}
             >
               Keep with next
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={keepLinesTogether}
+              className="py-1"
+              onCheckedChange={(checked) => {
+                if (editor.state.readOnly) return;
+
+                ensureSelection(editor);
+                pageFlowSetKeepLinesTogether(editor, checked ? true : null);
+              }}
+            >
+              Keep lines together
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={widowControl}
+              className="py-1"
+              onCheckedChange={(checked) => {
+                if (editor.state.readOnly) return;
+
+                ensureSelection(editor);
+                pageFlowSetWidowControl(editor, checked ? null : false);
+              }}
+            >
+              Prevent single lines
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={pageBreakBefore}
+              className="py-1"
+              onCheckedChange={(checked) => {
+                if (editor.state.readOnly) return;
+
+                ensureSelection(editor);
+                pageFlowSetPageBreakBefore(editor, checked ? true : null);
+              }}
+            >
+              Add page break before
             </DropdownMenuCheckboxItem>
           </>
         )}

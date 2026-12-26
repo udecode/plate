@@ -1657,6 +1657,175 @@ async function runInv12(): Promise<void> {
 }
 
 await runInv12();
+
+// PAG-INV-13: Google Docs parity — 11 paper presets, multi-col page geometry + separators, tall row cellSplits vs cantSplit, link-to-previous, and multi-section print @page
+async function runInv13(): Promise<void> {
+  const {
+    DEFAULT_PAGE_SETTINGS,
+    PAGE_PRESETS,
+    projectPageSections,
+    tryDecodePageSettings,
+  } = await import('../src/pagination/page-settings');
+  const { compilePageChromeBrowserPrintCss } =
+    await import('../src/page-chrome/page-chrome-03');
+
+  // 1. All 11 paper presets decode, resolve exact metrics, and compile to CSS/Typst
+  const presetCount: number = PAGE_PRESETS.length;
+  if (presetCount !== 11) {
+    throw new Error(`PAG-INV-13[1] expected 11 presets, got ${presetCount}`);
+  }
+  for (const preset of PAGE_PRESETS) {
+    const decoded = tryDecodePageSettings({
+      footerMarginPx: 32,
+      headerMarginPx: 28,
+      margins: 72,
+      preset,
+    });
+    if (!decoded || decoded.preset !== preset) {
+      throw new Error(`PAG-INV-13[1] preset ${preset} failed decode`);
+    }
+    const m = resolvePageMetrics(decoded, 24);
+    if (m.pageWidth < 400 || m.pageHeight < 700) {
+      throw new Error(`PAG-INV-13[1] invalid metrics for ${preset}`);
+    }
+    const typst = compilePageChromeToTypst(
+      [{ children: [{ text: preset }], type: 'paragraph' }],
+      { pageSettings: decoded }
+    );
+    if (!typst.typst.includes('paper:')) {
+      throw new Error(`PAG-INV-13[1] Typst missing paper for ${preset}`);
+    }
+  }
+
+  // 2. Multi-column layout populates page.columns and page.columnSeparators
+  const colSettings = {
+    ...DEFAULT_PAGE_SETTINGS,
+    columns: { count: 2, separator: true, spacePx: 24 },
+  };
+  const colMetrics = resolvePageMetrics(colSettings, 24);
+  const colState = solveLayoutToSliceState(
+    [
+      { collapsedMarginTop: 0, height: 120, key: 'c0' },
+      { collapsedMarginTop: 12, height: 120, key: 'c1' },
+      { collapsedMarginTop: 12, height: 120, key: 'c2' },
+    ],
+    colMetrics,
+    { settings: colSettings }
+  );
+  const p0 = colState.pages[0];
+  if (
+    !p0?.columns ||
+    p0.columns.length !== 2 ||
+    !p0.columnSeparators ||
+    p0.columnSeparators.length !== 1
+  ) {
+    throw new Error(
+      `PAG-INV-13[2] expected 2 columns + 1 separator, got cols=${p0?.columns?.length} seps=${p0?.columnSeparators?.length}`
+    );
+  }
+
+  // 3. Tall non-cantSplit row emits cellSplits across pages; cantSplit row stays atomic
+  const sec: FlowSolverSection = {
+    contentHeight: 200,
+    contentTop: 20,
+    contentWidth: 400,
+    pageGap: 20,
+    pageHeight: 240,
+    pageWidth: 440,
+  };
+  const splitRowRes = solvePages(
+    [
+      {
+        height: 460,
+        key: 't-split',
+        table: {
+          firstGroupHeight: 40,
+          firstRowOffset: 0,
+          groupStartRow: [0, 1],
+          pinnedHeaderRowCount: 0,
+          pinnedOpeningHeight: 40,
+          rowCantSplit: [false, false],
+          rowHeights: [40, 420],
+          rowKeys: ['h0', 'tall1'],
+        },
+      },
+    ],
+    [sec]
+  );
+  const splits = splitRowRes.placements[0]?.cellSplits ?? [];
+  if (splits.length < 2 || splits[0].rowKey !== 'tall1') {
+    throw new Error(
+      `PAG-INV-13[3a] expected >=2 cellSplits on 420px tall row, got ${JSON.stringify(splits)}`
+    );
+  }
+  const cantSplitRes = solvePages(
+    [
+      {
+        height: 460,
+        key: 't-cant',
+        table: {
+          firstGroupHeight: 40,
+          firstRowOffset: 0,
+          groupStartRow: [0, 1],
+          pinnedHeaderRowCount: 0,
+          pinnedOpeningHeight: 40,
+          rowCantSplit: [false, true],
+          rowHeights: [40, 420],
+          rowKeys: ['h0', 'tall1'],
+        },
+      },
+    ],
+    [sec]
+  );
+  if ((cantSplitRes.placements[0]?.cellSplits?.length ?? 0) !== 0) {
+    throw new Error('PAG-INV-13[3b] cantSplit row must not emit cellSplits');
+  }
+
+  // 4. Link-to-previous false unlinks header/footer roots + multi-section print @page rules
+  const projected = projectPageSections(
+    {
+      ...DEFAULT_PAGE_SETTINGS,
+      headerRoots: { default: 'header:default' },
+    },
+    [
+      {
+        blockIndex: 5,
+        override: {
+          linkHeaderToPrevious: false,
+          orientation: 'landscape',
+          preset: 'legal',
+        },
+      },
+    ]
+  );
+  if (
+    projected.length !== 2 ||
+    projected[0].headerRoots?.default !== 'header:default' ||
+    projected[1].headerRoots !== undefined
+  ) {
+    throw new Error(
+      `PAG-INV-13[4a] linkHeaderToPrevious=false failed: ${JSON.stringify(projected)}`
+    );
+  }
+  const printCss = compilePageChromeBrowserPrintCss({
+    pageSettings: { ...DEFAULT_PAGE_SETTINGS, sections: projected },
+  });
+  if (
+    !printCss.includes('@page editor-sec-1') ||
+    !printCss.includes('legal landscape') ||
+    !printCss.includes('[data-editor-page-section="1"]')
+  ) {
+    throw new Error(
+      `PAG-INV-13[4b] multi-section print CSS missing: ${printCss}`
+    );
+  }
+
+  console.log(
+    '[PASS] PAG-INV-13 11 paper presets + multi-col geometry/separators + tall row cellSplits vs cantSplit + link-to-previous + multi-section @page'
+  );
+}
+
+await runInv13();
 console.log(
-  'ALL PAGINATION SOLVER INVARIANTS PASSED (12/12 invariants + 6/6 calibrations)'
+  'ALL PAGINATION SOLVER INVARIANTS PASSED (13/13 invariants + 6/6 calibrations)'
 );

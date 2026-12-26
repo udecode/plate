@@ -22,6 +22,7 @@ export interface FlowSolverTable {
   readonly groupStartRow: readonly number[];
   readonly pinnedHeaderRowCount: number;
   readonly pinnedOpeningHeight: number;
+  readonly rowCantSplit?: readonly boolean[];
   readonly rowHeights: readonly number[];
   readonly rowKeys: ReadonlyArray<string | null>;
 }
@@ -30,6 +31,14 @@ export interface FlowSolverTable {
 export interface FlowTableRowBreakPlan {
   readonly gapHeight: number;
   readonly repeatHeaderCount: number;
+  readonly rowKey: string;
+}
+
+/** Solved mid-row cell exclusion band when a tall non-cantSplit row overflows a page. */
+export interface FlowTableCellSplitPlan {
+  readonly cutLocalY: number;
+  readonly pageIndex: number;
+  readonly resumeLocalY: number;
   readonly rowKey: string;
 }
 
@@ -95,6 +104,7 @@ export interface FlowPlacedFootnote {
 /** Placed block geometry in paged surface coordinates. */
 export interface FlowBlockPlacement {
   readonly blockIndex: number;
+  readonly cellSplits?: readonly FlowTableCellSplitPlan[];
   readonly columnIndex: number;
   readonly effectivePinnedHeaderRows?: number;
   readonly endPageIndex: number;
@@ -472,11 +482,18 @@ function placeTableRowsAcrossPages(
   pageStride: number
 ): Readonly<{
   addedHeight: number;
+  cellSplits: readonly FlowTableCellSplitPlan[];
   effectivePinnedHeaderRows: number;
   extraPages: number;
   tableBreaks: readonly FlowTableRowBreakPlan[];
 }> {
-  const { groupStartRow, pinnedHeaderRowCount, rowHeights, rowKeys } = table;
+  const {
+    groupStartRow,
+    pinnedHeaderRowCount,
+    rowCantSplit,
+    rowHeights,
+    rowKeys,
+  } = table;
   const rowCount = rowHeights.length;
   let effectivePinned = 0;
   let repHeaderH = 0;
@@ -512,6 +529,7 @@ function placeTableRowsAcrossPages(
   const rowStartY = new Array<number>(rowCount);
   const seenKeys = new Set<string>();
   const tableBreaks: FlowTableRowBreakPlan[] = [];
+  const cellSplits: FlowTableCellSplitPlan[] = [];
 
   const advancePages = () => {
     while (cursorY > pageEnd(curPage) + EPSILON) {
@@ -559,11 +577,21 @@ function placeTableRowsAcrossPages(
     ) {
       continue;
     }
+    const isSpanGroup =
+      (groupStartRow[r] ?? r) !== r ||
+      (r + 1 < rowCount && (groupStartRow[r + 1] ?? r + 1) === r);
+    const canSplitThisRow = !isSpanGroup && !rowCantSplit?.[r];
     if (r > 0 && cursorY + rowH > pageEnd(curPage) + EPSILON) {
       const brIdx = groupStartRow[r] ?? r;
       const brTop = brIdx === r ? cursorY : (rowStartY[brIdx] ?? cursorY);
       const bodyOrigin = startOfPage + (pageHasRepHeader ? repHeaderH : 0);
-      if (brIdx > 0 && brTop > bodyOrigin + EPSILON) {
+      const fitsFresh =
+        rowH <= Math.max(1, contentHeight - repHeaderH) + EPSILON;
+      if (
+        (fitsFresh || !canSplitThisRow) &&
+        brIdx > 0 &&
+        brTop > bodyOrigin + EPSILON
+      ) {
         const nextTop = pageStart(curPage + 1);
         const key = rowKeys[brIdx];
         if (key && !seenKeys.has(key) && Math.round(nextTop - brTop) > 0) {
@@ -572,11 +600,78 @@ function placeTableRowsAcrossPages(
         }
       }
     }
+    if (canSplitThisRow && cursorY + rowH > pageEnd(curPage) + EPSILON) {
+      const rowKey = rowKeys[r];
+      let remaining = rowH;
+      let localOffset = 0;
+      const maxSplitHops = 32;
+      let hops = 0;
+      if (rowKey) {
+        while (
+          remaining > EPSILON &&
+          cursorY + remaining > pageEnd(curPage) + EPSILON &&
+          hops < maxSplitHops
+        ) {
+          const avail = pageEnd(curPage) - cursorY;
+          if (avail < 24 && localOffset === 0) {
+            const nextTop = pageStart(curPage + 1);
+            if (
+              r > 0 &&
+              Math.round(nextTop - cursorY) > 0 &&
+              !seenKeys.has(rowKey)
+            ) {
+              curPage += 1;
+              const rep =
+                effectivePinned > 0 && r >= effectivePinned
+                  ? effectivePinned
+                  : 0;
+              const reserve = rep > 0 ? repHeaderH : 0;
+              seenKeys.add(rowKey);
+              const gapH = Math.round(nextTop - cursorY);
+              tableBreaks.push({
+                gapHeight: gapH,
+                repeatHeaderCount: rep,
+                rowKey,
+              });
+              addedHeight += gapH + reserve;
+              cursorY = nextTop + reserve;
+              rowStartY[r] = cursorY;
+              pageHasRepHeader = rep > 0;
+              hops += 1;
+              continue;
+            }
+            break;
+          }
+          const keep = Math.max(24, Math.min(remaining, Math.floor(avail)));
+          const nextPageTop = pageStart(curPage + 1);
+          const cutLocalY = localOffset + keep;
+          const jump = Math.max(0, nextPageTop - (cursorY + keep));
+          const resumeLocalY = cutLocalY + jump;
+          cellSplits.push({
+            cutLocalY,
+            pageIndex: curPage + 1,
+            resumeLocalY,
+            rowKey,
+          });
+          addedHeight += jump;
+          localOffset = resumeLocalY;
+          remaining -= keep;
+          cursorY = nextPageTop;
+          curPage += 1;
+          pageHasRepHeader = false;
+          hops += 1;
+        }
+      }
+      cursorY += remaining;
+      advancePages();
+      continue;
+    }
     cursorY += rowH;
     advancePages();
   }
   return {
     addedHeight,
+    cellSplits,
     effectivePinnedHeaderRows: effectivePinned,
     extraPages: Math.max(0, curPage - basePageIndex),
     tableBreaks,
@@ -1129,6 +1224,9 @@ export function solvePages(
           }
           placements.push({
             blockIndex: i,
+            ...(solved.cellSplits.length > 0
+              ? { cellSplits: solved.cellSplits }
+              : {}),
             columnIndex: 0,
             effectivePinnedHeaderRows: solved.effectivePinnedHeaderRows,
             endPageIndex: pageIndex + extra,

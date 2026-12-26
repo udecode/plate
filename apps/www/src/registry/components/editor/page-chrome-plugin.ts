@@ -64,8 +64,11 @@ import {
   parseCrossRefInstruction,
   UNRESOLVED_CROSS_REF_LABEL,
   DEFAULT_PAGE_SETTINGS,
+  PAGE_PRESETS,
+  type PageColumns,
   type PageNumberPosition,
   type PageNumbering,
+  type PagePreset,
   type PageSettings,
   type PageStoryRoots,
   pageSettingsCodec,
@@ -113,20 +116,25 @@ export const PAGE_CHROME_PRINT_CSS = `@media print {
 
 export type SectionBreakProps = Readonly<{
   breakType?: (typeof SECTION_BREAK_TYPES)[number];
+  columns?: PageColumns;
   differentFirstPage?: boolean;
+  footerMarginPx?: number;
   footerRoots?: PageStoryRoots;
+  headerMarginPx?: number;
   headerRoots?: PageStoryRoots;
   lineNumbers?: PageLineNumbersConfig;
+  linkFooterToPrevious?: boolean;
+  linkHeaderToPrevious?: boolean;
   margins?: PageSettings['margins'];
   orientation?: 'landscape' | 'portrait';
   pageNumbering?: PageNumbering;
-  preset?: 'a4' | 'letter';
+  preset?: PagePreset;
 }>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isMargin = (value: unknown) =>
+const isMargin = (value: unknown): value is number =>
   typeof value === 'number' &&
   Number.isFinite(value) &&
   value >= 0 &&
@@ -171,22 +179,44 @@ const pickEnum = <const T extends readonly string[]>(
 ): T[number] | undefined =>
   values.find((entry): entry is T[number] => entry === value);
 
+const isPageColumns = (value: unknown): value is PageColumns =>
+  isRecord(value) &&
+  isIntInRange(value.count, 1, 12) &&
+  (value.fill === undefined ||
+    value.fill === 'auto' ||
+    value.fill === 'balance') &&
+  (value.separator === undefined || typeof value.separator === 'boolean') &&
+  (value.spacePx === undefined || isMargin(value.spacePx));
+
 /** Keep only the valid `sectionBreak` settings from untrusted input. */
 export function readSectionBreakProps(raw: unknown): SectionBreakProps {
   if (!isRecord(raw)) return {};
   const breakType = pickEnum(SECTION_BREAK_TYPES, raw.breakType);
   const orientation = pickEnum(['landscape', 'portrait'], raw.orientation);
-  const preset = pickEnum(['a4', 'letter'], raw.preset);
+  const preset = pickEnum(PAGE_PRESETS, raw.preset);
 
   return {
     ...(breakType ? { breakType } : {}),
+    ...(isPageColumns(raw.columns) ? { columns: raw.columns } : {}),
     ...(typeof raw.differentFirstPage === 'boolean'
       ? { differentFirstPage: raw.differentFirstPage }
       : {}),
+    ...(isMargin(raw.footerMarginPx)
+      ? { footerMarginPx: raw.footerMarginPx }
+      : {}),
     ...(isStoryRoots(raw.footerRoots) ? { footerRoots: raw.footerRoots } : {}),
+    ...(isMargin(raw.headerMarginPx)
+      ? { headerMarginPx: raw.headerMarginPx }
+      : {}),
     ...(isStoryRoots(raw.headerRoots) ? { headerRoots: raw.headerRoots } : {}),
     ...(isRecord(raw.lineNumbers)
       ? { lineNumbers: normalizeLineNumbersConfig(raw.lineNumbers) }
+      : {}),
+    ...(typeof raw.linkFooterToPrevious === 'boolean'
+      ? { linkFooterToPrevious: raw.linkFooterToPrevious }
+      : {}),
+    ...(typeof raw.linkHeaderToPrevious === 'boolean'
+      ? { linkHeaderToPrevious: raw.linkHeaderToPrevious }
       : {}),
     ...(isPageMargins(raw.margins) ? { margins: raw.margins } : {}),
     ...(orientation ? { orientation } : {}),
@@ -322,11 +352,17 @@ export const BaseSectionBreakPlugin = definePlugin({
           element: {
             properties: {
               breakType: property.enum(SECTION_BREAK_TYPES),
+              columns: property.json({
+                validate: isPageColumns,
+                validationVersion: 1,
+              }),
               differentFirstPage: property.boolean(),
+              footerMarginPx: property.number(),
               footerRoots: property.json({
                 validate: isStoryRoots,
                 validationVersion: 1,
               }),
+              headerMarginPx: property.number(),
               headerRoots: property.json({
                 validate: isStoryRoots,
                 validationVersion: 1,
@@ -335,6 +371,8 @@ export const BaseSectionBreakPlugin = definePlugin({
                 validate: isLineNumbersConfig,
                 validationVersion: 1,
               }),
+              linkFooterToPrevious: property.boolean(),
+              linkHeaderToPrevious: property.boolean(),
               margins: property.json({
                 validate: isPageMargins,
                 validationVersion: 1,
@@ -344,7 +382,7 @@ export const BaseSectionBreakPlugin = definePlugin({
                 validate: isPageNumbering,
                 validationVersion: 1,
               }),
-              preset: property.enum(['a4', 'letter']),
+              preset: property.enum(PAGE_PRESETS),
             },
             void: 'block',
           },

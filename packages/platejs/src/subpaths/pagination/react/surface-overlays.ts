@@ -109,7 +109,23 @@ export function PageSurfacesOverlay({
                 height: '100%',
                 width: '100%',
               },
-            })
+            }),
+        ...(pageItem.columnSeparators ?? []).map((sep, si) =>
+          React.createElement('div', {
+            'aria-hidden': 'true',
+            'data-editor-column-separator': 'true',
+            key: `col-sep-${si}`,
+            style: {
+              backgroundColor: 'var(--border, rgba(148, 163, 184, 0.45))',
+              height: sep.height,
+              left: sep.x,
+              pointerEvents: 'none',
+              position: 'absolute',
+              top: sep.top,
+              width: 1,
+            },
+          })
+        )
       );
     })
   );
@@ -161,6 +177,8 @@ export function PageBreaksOverlay({
       );
       const rp = buildRenderProps(p, pageCount, settings, introspector);
       const section = settings.sections?.[p.sectionIndex];
+      const headerMarginPx = section?.headerMarginPx ?? settings.headerMarginPx;
+      const footerMarginPx = section?.footerMarginPx ?? settings.footerMarginPx;
 
       return React.createElement(
         React.Fragment,
@@ -171,9 +189,16 @@ export function PageBreaksOverlay({
               {
                 'data-editor-page-header': p.index,
                 style: {
+                  ...(headerMarginPx !== undefined
+                    ? { '--editor-header-margin': `${headerMarginPx}px` }
+                    : {}),
                   height: headerH,
                   left,
                   overflow: 'hidden',
+                  paddingTop:
+                    headerMarginPx !== undefined
+                      ? Math.min(headerMarginPx, Math.max(0, headerH - 16))
+                      : undefined,
                   pointerEvents: 'auto',
                   position: 'absolute',
                   top: p.top,
@@ -227,9 +252,16 @@ export function PageBreaksOverlay({
               {
                 'data-editor-page-footer': p.index,
                 style: {
+                  ...(footerMarginPx !== undefined
+                    ? { '--editor-footer-margin': `${footerMarginPx}px` }
+                    : {}),
                   height: footerH,
                   left,
                   overflow: 'hidden',
+                  paddingBottom:
+                    footerMarginPx !== undefined
+                      ? Math.min(footerMarginPx, Math.max(0, footerH - 16))
+                      : undefined,
                   pointerEvents: 'auto',
                   position: 'absolute',
                   top: p.top + p.height - footerH,

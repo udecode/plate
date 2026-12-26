@@ -44,6 +44,7 @@ import { createSolverBlockPlacer } from './placer';
 import type { InstanceGapSheet } from './stylesheets';
 import {
   measureTableMeta,
+  syncTableCellSplits,
   type TableHeaderMirrorManager,
   type TableRowGapManager,
 } from './table-dom';
@@ -381,6 +382,94 @@ function buildBreakMaps(
     }
   }
   return { breakIndexByKey, breakMargins };
+}
+
+function syncMultiColAndSectionAttrs(
+  editable: HTMLElement,
+  state: PageSliceState,
+  resolveEl: (index: number) => HTMLElement | undefined,
+  hasSections: boolean,
+  isToroidal: boolean
+): void {
+  const sr = state.solverResult;
+  if (!sr) return;
+  const { pages } = sr;
+  const hasMultiCol = pages.some((p) => p.columnCount > 1);
+  if (!hasMultiCol && !hasSections) {
+    for (const prev of editable.querySelectorAll<HTMLElement>(
+      '[data-editor-page-col="true"], [data-editor-page-section]'
+    )) {
+      prev.removeAttribute('data-editor-page-col');
+      prev.removeAttribute('data-editor-page-section');
+      setRuntimeStyle(prev, 'pagination', {
+        '--editor-col-left': null,
+        '--editor-col-top': null,
+        '--editor-col-width': null,
+      });
+    }
+    return;
+  }
+  for (const pl of sr.placements) {
+    const el = resolveEl(pl.blockIndex);
+    if (!el) continue;
+    if (hasSections) {
+      const secStr = String(pl.sectionIndex);
+      if (el.getAttribute('data-editor-page-section') !== secStr) {
+        el.setAttribute('data-editor-page-section', secStr);
+      }
+    } else if (el.hasAttribute('data-editor-page-section')) {
+      el.removeAttribute('data-editor-page-section');
+    }
+    if (!isToroidal) {
+      const pageCols = pages[pl.pageIndex]?.columnCount ?? 1;
+      if (pageCols > 1) {
+        if (el.getAttribute('data-editor-page-col') !== 'true') {
+          el.setAttribute('data-editor-page-col', 'true');
+        }
+        setRuntimeStyle(el, 'pagination', {
+          '--editor-col-left': `${pl.left}px`,
+          '--editor-col-top': `${pl.top}px`,
+          '--editor-col-width': `${pl.width}px`,
+        });
+      } else if (el.hasAttribute('data-editor-page-col')) {
+        el.removeAttribute('data-editor-page-col');
+        setRuntimeStyle(el, 'pagination', {
+          '--editor-col-left': null,
+          '--editor-col-top': null,
+          '--editor-col-width': null,
+        });
+      }
+    }
+  }
+}
+
+function syncColumnWidthMeasurementAttr(
+  editable: HTMLElement,
+  settings: PageSettings,
+  metrics: ResolvedPageMetrics
+): void {
+  const cols = Math.max(
+    1,
+    settings.sections?.[0]?.columns?.count ?? settings.columns?.count ?? 1
+  );
+  if (cols > 1) {
+    const gap = Math.max(
+      0,
+      settings.sections?.[0]?.columns?.spacePx ??
+        settings.columns?.spacePx ??
+        24
+    );
+    const colW = Math.max(1, (metrics.contentWidth - (cols - 1) * gap) / cols);
+    editable.setAttribute('data-editor-col-width', String(cols));
+    setRuntimeStyle(editable, 'pagination', {
+      '--editor-col-width-default': `${colW}px`,
+    });
+  } else if (editable.hasAttribute('data-editor-col-width')) {
+    editable.removeAttribute('data-editor-col-width');
+    setRuntimeStyle(editable, 'pagination', {
+      '--editor-col-width-default': null,
+    });
+  }
 }
 
 const mergeHints = (
@@ -953,6 +1042,14 @@ export function trySparseIncrementalLayoutPass(
     tableMetaByIndex.size > 0
       ? ctx.headerMirrorManager.sync(desiredTableMirrors)
       : false;
+  syncTableCellSplits(editable, nextState.solverResult, tableMetaByIndex);
+  syncMultiColAndSectionAttrs(
+    editable,
+    nextState,
+    resolveElByIdx,
+    hasSections,
+    Boolean(toroidalHost)
+  );
 
   if (!toroidalHost) {
     ctx.scheduleOrRunResidualCorrection(
@@ -1019,6 +1116,7 @@ export function runUnifiedLayoutPass(
     publishEmptyLayoutState(ctx, activeFlow);
     return;
   }
+  syncColumnWidthMeasurementAttr(editable, settings, metrics);
 
   const allKeys = new Array<string>(totalCount);
   const nextIndexMap = ctx.indexByKeyRef.current;
@@ -1307,6 +1405,14 @@ export function runUnifiedLayoutPass(
     tableMetaByIndex.size > 0
       ? ctx.headerMirrorManager.sync(desiredTableMirrors)
       : (ctx.headerMirrorManager.clearAll(), false);
+  syncTableCellSplits(editable, nextState.solverResult, tableMetaByIndex);
+  syncMultiColAndSectionAttrs(
+    editable,
+    nextState,
+    (idx) => mountedByIndex.get(idx),
+    hasSections,
+    Boolean(toroidalHost)
+  );
 
   if (!toroidalHost) {
     ctx.scheduleOrRunResidualCorrection(

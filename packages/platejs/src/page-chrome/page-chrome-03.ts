@@ -206,6 +206,15 @@ export function compilePageChromePrintHtml(
     ? { definitionsByRef, emittedRefs: new Set<string>() }
     : undefined;
 
+  const CSS_NAMED_PRESETS = new Set([
+    'a3',
+    'a4',
+    'a5',
+    'b4',
+    'b5',
+    'legal',
+    'letter',
+  ]);
   const pageCssRules: string[] = [];
   for (let s = 0; s < sections.length; s += 1) {
     const sec = sections[s];
@@ -214,12 +223,13 @@ export function compilePageChromePrintHtml(
     const orientation =
       sec.orientation ?? pageSettings.orientation ?? 'portrait';
     const secSize = sec.size ?? pageSettings.size;
-    const sizeDecl = secSize
-      ? (() => {
-          const metrics = resolveSectionPageMetrics(pageSettings, sec);
-          return `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`;
-        })()
-      : `${preset} ${orientation}`;
+    const sizeDecl =
+      secSize || !CSS_NAMED_PRESETS.has(preset)
+        ? (() => {
+            const metrics = resolveSectionPageMetrics(pageSettings, sec);
+            return `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`;
+          })()
+        : `${preset} ${orientation}`;
     const m = normalizeCssMargins(sec.margins ?? pageSettings.margins);
     const resolvedRoots = resolvePageHeaderFooterRoots({
       pageIndex: 0,
@@ -577,11 +587,24 @@ export function compilePageChromeToTypst(
     captionByBlock.set(c.blockIndex, c);
   }
 
+  const TYPST_PAPER_MAP: Readonly<Record<string, string>> = {
+    a3: 'a3',
+    a4: 'a4',
+    a5: 'a5',
+    b4: 'iso-b4',
+    b5: 'iso-b5',
+    executive: 'us-executive',
+    folio: 'us-foolscap-folio',
+    legal: 'us-legal',
+    letter: 'us-letter',
+    statement: 'us-statement',
+    tabloid: 'us-tabloid',
+  };
   for (let s = 0; s < sections.length; s += 1) {
     const sec = sections[s];
     if (!sec) continue;
-    const preset =
-      (sec.preset ?? pageSettings.preset) === 'a4' ? 'a4' : 'us-letter';
+    const rawPreset = sec.preset ?? pageSettings.preset ?? 'letter';
+    const preset = TYPST_PAPER_MAP[rawPreset] ?? 'us-letter';
     const flipped =
       (sec.orientation ?? pageSettings.orientation) === 'landscape';
     const secSize = sec.size ?? pageSettings.size;
@@ -857,12 +880,30 @@ export function compilePageChromeBrowserPrintCss(
   const roots = options.roots ?? {};
   const m = normalizeCssMargins(settings.margins);
   const orientation = settings.orientation ?? 'portrait';
-  const sizeDecl = settings.size
-    ? (() => {
-        const metrics = resolvePageMetrics(settings);
-        return `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`;
-      })()
-    : `${settings.preset === 'a4' ? 'A4' : 'letter'} ${orientation}`;
+  const cssNamedPresets = new Set([
+    'a3',
+    'a4',
+    'a5',
+    'b4',
+    'b5',
+    'legal',
+    'letter',
+  ]);
+  const formatPageSize = (
+    preset: string | undefined,
+    orient: string,
+    hasExplicitSize: boolean,
+    metrics: ReturnType<typeof resolvePageMetrics>
+  ) =>
+    hasExplicitSize || !preset || !cssNamedPresets.has(preset)
+      ? `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`
+      : `${preset === 'a4' ? 'A4' : preset} ${orient}`;
+  const sizeDecl = formatPageSize(
+    settings.preset,
+    orientation,
+    Boolean(settings.size),
+    resolvePageMetrics(settings)
+  );
 
   const defaultHeaderKey = settings.headerRoots?.default;
   const defaultFooterKey = settings.footerRoots?.default;
@@ -898,6 +939,24 @@ export function compilePageChromeBrowserPrintCss(
       defaultHeaderBox ? ` ${defaultHeaderBox}` : ''
     }${defaultFooterBox ? ` ${defaultFooterBox}` : ''} }`,
   ];
+  if (settings.sections && settings.sections.length > 1) {
+    for (let s = 0; s < settings.sections.length; s += 1) {
+      const sec = settings.sections[s];
+      if (!sec) continue;
+      const sm = normalizeCssMargins(sec.margins ?? settings.margins);
+      const secOrient = sec.orientation ?? orientation;
+      const secSizeDecl = formatPageSize(
+        sec.preset ?? settings.preset,
+        secOrient,
+        Boolean(sec.size ?? settings.size),
+        resolveSectionPageMetrics(settings, sec)
+      );
+      rules.push(
+        `@page editor-sec-${s} { size: ${secSizeDecl}; margin: ${sm.top}px ${sm.right}px ${sm.bottom}px ${sm.left}px; }`,
+        `[data-editor-page-section="${s}"] { page: editor-sec-${s}; }`
+      );
+    }
+  }
 
   if (settings.differentFirstPage || !showOnFirstPage) {
     const firstHeaderKey = settings.differentFirstPage

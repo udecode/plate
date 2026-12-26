@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import {
   type EditorDocumentValue,
+  indexGet,
   provide,
+  selectionGet,
   slotFacet,
   TrailingBlockPlugin,
 } from 'platejs';
@@ -115,7 +117,9 @@ import {
 } from '@/registry/components/editor/page-chrome';
 import {
   insertSectionBreak,
+  pageChromeSectionBreaksIndex,
   refreshPageChrome,
+  updateSectionBreak,
 } from '@/registry/components/editor/page-chrome-plugin';
 import { PageRuler } from '@/registry/components/editor/page-ruler';
 import {
@@ -542,14 +546,54 @@ function PagedEditorSurface({
       setActive(null);
     }
     paginationSetEnabled(editor, payload.mode === 'paged');
-    paginationSetPage(editor, {
-      ...currentPage,
-      differentFirstPage: payload.differentFirstPage,
-      differentOddEven: payload.differentOddEven,
-      margins: payload.margins,
-      orientation: payload.orientation,
-      preset: payload.preset,
-    });
+    if (payload.applyTo === 'section') {
+      const breaks = indexGet(editor, pageChromeSectionBreaksIndex, 'main');
+      const sel = selectionGet(editor);
+      const focusIdx = sel?.kind === 'text' ? (sel.focus.path[0] ?? 0) : 0;
+      const activeBreak = [...breaks]
+        .reverse()
+        .find((entry) => entry.index <= focusIdx);
+      if (activeBreak) {
+        updateSectionBreak(
+          editor,
+          [activeBreak.index],
+          {
+            columns: payload.columns,
+            differentFirstPage: payload.differentFirstPage,
+            footerMarginPx: payload.footerMarginPx,
+            headerMarginPx: payload.headerMarginPx,
+            margins: payload.margins,
+            orientation: payload.orientation,
+            preset: payload.preset,
+          },
+          { root: 'main' }
+        );
+      } else {
+        paginationSetPage(editor, {
+          ...currentPage,
+          columns: payload.columns,
+          differentFirstPage: payload.differentFirstPage,
+          differentOddEven: payload.differentOddEven,
+          footerMarginPx: payload.footerMarginPx,
+          headerMarginPx: payload.headerMarginPx,
+          margins: payload.margins,
+          orientation: payload.orientation,
+          preset: payload.preset,
+        });
+      }
+    } else {
+      paginationSetPage(editor, {
+        ...currentPage,
+        columns: payload.columns,
+        differentFirstPage: payload.differentFirstPage,
+        differentOddEven: payload.differentOddEven,
+        footerMarginPx: payload.footerMarginPx,
+        headerMarginPx: payload.headerMarginPx,
+        margins: payload.margins,
+        orientation: payload.orientation,
+        preset: payload.preset,
+      });
+    }
     onPageColorChange(payload.pageColor);
     setChrome({
       lineNumbers: {
@@ -757,8 +801,11 @@ function PagedEditorSurface({
 
       <PageSetupDialog
         defaultValues={{
+          columns: currentPage.columns,
           differentFirstPage: Boolean(currentPage.differentFirstPage),
           differentOddEven: Boolean(currentPage.differentOddEven),
+          footerMarginPx: currentPage.footerMarginPx,
+          headerMarginPx: currentPage.headerMarginPx,
           lineNumbers: {
             enabled: chrome.lineNumbers.enabled,
             restart: chrome.lineNumbers.restart,
@@ -769,7 +816,7 @@ function PagedEditorSurface({
           orientation: currentPage.orientation ?? 'portrait',
           pageColor,
           pagelessWidth: chrome.pagelessWidth,
-          preset: currentPage.preset === 'a4' ? 'a4' : 'letter',
+          preset: currentPage.preset,
           watermark: {
             enabled: chrome.watermark.enabled,
             layout: chrome.watermark.layout,

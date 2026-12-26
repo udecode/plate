@@ -7,13 +7,15 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
 } from 'lucide-react';
-import { hasPlugin } from 'platejs';
+import { hasPlugin, indexGet } from 'platejs';
 import type {
   LineNumberRestartMode,
+  PageColumns,
+  PagePreset,
   PagelessWidthPreset,
   WatermarkLayout,
 } from 'platejs/pagination';
-import { paginationGetPage } from 'platejs/pagination';
+import { PAGE_PRESETS, paginationGetPage } from 'platejs/pagination';
 import { PaginationPlugin } from 'platejs/pagination/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -40,19 +42,26 @@ import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-import { refreshPageChrome } from './page-chrome-plugin';
+import {
+  pageChromeSectionBreaksIndex,
+  refreshPageChrome,
+} from './page-chrome-plugin';
 
 export type PageSetupMode = 'paged' | 'pageless';
 export type PageSetupOrientation = 'landscape' | 'portrait';
-export type PageSetupPreset = 'a4' | 'letter';
+export type PageSetupPreset = PagePreset;
 /** Page margins in CSS pixels (96 per inch). */
 export type PageSetupMargins = Readonly<
   Record<'bottom' | 'left' | 'right' | 'top', number>
 >;
 
 export type PageSetupApplyPayload = Readonly<{
+  applyTo?: 'section' | 'whole';
+  columns?: PageColumns;
   differentFirstPage: boolean;
   differentOddEven: boolean;
+  footerMarginPx?: number;
+  headerMarginPx?: number;
   lineNumbers: Readonly<{
     enabled: boolean;
     restart: LineNumberRestartMode;
@@ -129,8 +138,17 @@ export const PAGE_COLOR_SWATCHES: ReadonlyArray<
 ];
 
 const PAPER_SIZE_LABELS: Record<PageSetupPreset, string> = {
+  a3: 'A3 (11.69 × 16.54 in)',
   a4: 'A4 (8.27 × 11.69 in)',
+  a5: 'A5 (5.83 × 8.27 in)',
+  b4: 'B4 (9.84 × 13.90 in)',
+  b5: 'B5 (6.93 × 9.84 in)',
+  executive: 'Executive (7.25 × 10.5 in)',
+  folio: 'Folio (8.5 × 13 in)',
+  legal: 'Legal (8.5 × 14 in)',
   letter: 'Letter (8.5 × 11 in)',
+  statement: 'Statement (5.5 × 8.5 in)',
+  tabloid: 'Tabloid (11 × 17 in)',
 };
 
 const ORIENTATION_OPTIONS: ReadonlyArray<
@@ -198,8 +216,15 @@ const parseInchMargin = (raw: string): number | null => {
 const lineStepLabel = (step: number) =>
   step === 1 ? 'Every line' : `Every ${step} lines`;
 
-type FormState = Omit<PageSetupApplyPayload, 'margins'> &
-  Readonly<{ margins: Record<keyof PageSetupMargins, string> }>;
+type FormState = Omit<
+  PageSetupApplyPayload,
+  'footerMarginPx' | 'headerMarginPx' | 'margins'
+> &
+  Readonly<{
+    footerMarginIn: string;
+    headerMarginIn: string;
+    margins: Record<keyof PageSetupMargins, string>;
+  }>;
 
 const toFormState = (
   values: Partial<PageSetupApplyPayload> | undefined
@@ -207,8 +232,12 @@ const toFormState = (
   const margins = values?.margins ?? DEFAULT_PAGE_MARGINS;
 
   return {
+    applyTo: values?.applyTo ?? 'whole',
+    columns: values?.columns,
     differentFirstPage: values?.differentFirstPage ?? false,
     differentOddEven: values?.differentOddEven ?? false,
+    footerMarginIn: pxToInchInput(values?.footerMarginPx ?? 36),
+    headerMarginIn: pxToInchInput(values?.headerMarginPx ?? 36),
     lineNumbers: values?.lineNumbers ?? {
       enabled: false,
       restart: 'newPage',
@@ -250,6 +279,10 @@ export function PageSetupDialogContent({
   const [saving, setSaving] = React.useState(false);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const disabled = saving || readOnly;
+  const hasSections = Boolean(
+    editor &&
+    indexGet(editor, pageChromeSectionBreaksIndex, root ?? 'main').length > 0
+  );
 
   // Move initial dialog auto-focus off the first segmented tab onto the dialog
   // container so pointer opens do not paint a focus ring on "Pages".
@@ -293,7 +326,17 @@ export function PageSetupDialogContent({
     const left = parseInchMargin(form.margins.left);
     const right = parseInchMargin(form.margins.right);
 
-    if (top === null || bottom === null || left === null || right === null) {
+    const headerMarginPx = parseInchMargin(form.headerMarginIn);
+    const footerMarginPx = parseInchMargin(form.footerMarginIn);
+
+    if (
+      top === null ||
+      bottom === null ||
+      left === null ||
+      right === null ||
+      headerMarginPx === null ||
+      footerMarginPx === null
+    ) {
       setMarginError(MARGIN_ERROR);
       return;
     }
@@ -302,7 +345,13 @@ export function PageSetupDialogContent({
     setSaving(true);
 
     try {
-      await onApply({ ...form, margins: { bottom, left, right, top } });
+      const { footerMarginIn: _f, headerMarginIn: _h, ...restForm } = form;
+      await onApply({
+        ...restForm,
+        footerMarginPx,
+        headerMarginPx,
+        margins: { bottom, left, right, top },
+      });
     } finally {
       setSaving(false);
     }
@@ -552,6 +601,35 @@ export function PageSetupDialogContent({
           </TabsList>
 
           <TabsContent className="space-y-4 pt-4" value="paged">
+            {hasSections && (
+              <div className="space-y-1.5">
+                <Label htmlFor="page-setup-apply-to">Apply to</Label>
+                <Select
+                  disabled={disabled}
+                  value={form.applyTo ?? 'whole'}
+                  onValueChange={(value) => {
+                    if (value === 'whole' || value === 'section') {
+                      update({ applyTo: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    className="w-full data-[size=default]:h-8"
+                    id="page-setup-apply-to"
+                  >
+                    <SelectValue>
+                      {form.applyTo === 'section'
+                        ? 'This section'
+                        : 'Whole document'}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="whole">Whole document</SelectItem>
+                    <SelectItem value="section">This section</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Orientation</Label>
@@ -590,9 +668,8 @@ export function PageSetupDialogContent({
                   disabled={disabled}
                   value={form.preset}
                   onValueChange={(value) => {
-                    if (value === 'letter' || value === 'a4') {
-                      update({ preset: value });
-                    }
+                    const next = PAGE_PRESETS.find((p) => p === value);
+                    if (next) update({ preset: next });
                   }}
                 >
                   <SelectTrigger
@@ -602,10 +679,11 @@ export function PageSetupDialogContent({
                     <SelectValue>{PAPER_SIZE_LABELS[form.preset]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="letter">
-                      {PAPER_SIZE_LABELS.letter}
-                    </SelectItem>
-                    <SelectItem value="a4">{PAPER_SIZE_LABELS.a4}</SelectItem>
+                    {PAGE_PRESETS.map((preset) => (
+                      <SelectItem key={preset} value={preset}>
+                        {PAPER_SIZE_LABELS[preset]}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -735,7 +813,114 @@ export function PageSetupDialogContent({
                       }
                     />
                   </div>
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <div className="space-y-1">
+                      <Label
+                        className="text-xs font-normal text-muted-foreground"
+                        htmlFor="page-setup-header-margin"
+                      >
+                        Header from top (in)
+                      </Label>
+                      <Input
+                        className="h-8 text-base tabular-nums sm:text-sm pointer-coarse:text-base"
+                        disabled={disabled}
+                        id="page-setup-header-margin"
+                        inputMode="decimal"
+                        lang="en-US"
+                        type="text"
+                        value={form.headerMarginIn}
+                        onChange={(event) => {
+                          setMarginError(null);
+                          update({ headerMarginIn: event.target.value });
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label
+                        className="text-xs font-normal text-muted-foreground"
+                        htmlFor="page-setup-footer-margin"
+                      >
+                        Footer from bottom (in)
+                      </Label>
+                      <Input
+                        className="h-8 text-base tabular-nums sm:text-sm pointer-coarse:text-base"
+                        disabled={disabled}
+                        id="page-setup-footer-margin"
+                        inputMode="decimal"
+                        lang="en-US"
+                        type="text"
+                        value={form.footerMarginIn}
+                        onChange={(event) => {
+                          setMarginError(null);
+                          update({ footerMarginIn: event.target.value });
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
+              </div>
+
+              <div className="space-y-2.5 p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="page-setup-columns">Columns</Label>
+                  <Select
+                    disabled={disabled}
+                    value={String(form.columns?.count ?? 1)}
+                    onValueChange={(value) => {
+                      const count = Number(value);
+                      if (count === 1) update({ columns: undefined });
+                      else if (count === 2 || count === 3) {
+                        update({
+                          columns: {
+                            count,
+                            separator: form.columns?.separator ?? false,
+                            spacePx: form.columns?.spacePx ?? 24,
+                          },
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      className="w-32 data-[size=default]:h-8"
+                      id="page-setup-columns"
+                    >
+                      <SelectValue>
+                        {(form.columns?.count ?? 1) === 1
+                          ? '1 column'
+                          : `${form.columns?.count ?? 1} columns`}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 column</SelectItem>
+                      <SelectItem value="2">2 columns</SelectItem>
+                      <SelectItem value="3">3 columns</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {(form.columns?.count ?? 1) > 1 && (
+                  <div className="flex items-center justify-between gap-3">
+                    <Label
+                      className="cursor-pointer text-sm font-normal text-foreground"
+                      htmlFor="page-setup-column-separator"
+                    >
+                      Line between columns
+                    </Label>
+                    <Switch
+                      checked={form.columns?.separator === true}
+                      disabled={disabled}
+                      id="page-setup-column-separator"
+                      onCheckedChange={(separator) =>
+                        update({
+                          columns: {
+                            count: form.columns?.count ?? 2,
+                            separator,
+                            spacePx: form.columns?.spacePx ?? 24,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-3 p-3">

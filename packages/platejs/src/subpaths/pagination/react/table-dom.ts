@@ -1,6 +1,10 @@
 import type { Editor, NodeKey } from '../../../core';
 import { nodesGet, pointsEnd } from '../../../core';
-import { computeTableRowSpanGroups } from '../../../pagination/solver';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
+import {
+  computeTableRowSpanGroups,
+  type FlowSolverResult,
+} from '../../../pagination/solver';
 import { findOwnedTable, isVirtualSpacerElement } from './dom-helpers';
 import type { DesiredTableMirrors, MeasuredTableMeta } from './types';
 
@@ -175,6 +179,9 @@ export function measureTableMeta(
     naturalHeight: Math.max(0, blockRect.height / zoom - spacerH - mirrorH),
     pinnedHeaderRowCount,
     pinnedOpeningHeight,
+    rowCantSplit: contentRows.map(
+      (tr) => tr.getAttribute('data-editor-cant-split') === 'true'
+    ),
     rowElements: contentRows,
     rowHeights,
     rowIndexByKey,
@@ -182,6 +189,75 @@ export function measureTableMeta(
     table,
     trailingPadding: Math.max(0, (blockRect.bottom - tableRect.bottom) / zoom),
   };
+}
+
+/** Applies or clears synchronized CSS exclusion cuts inside tall non-cantSplit table rows. */
+export function syncTableCellSplits(
+  editable: HTMLElement,
+  solverResult: FlowSolverResult | undefined,
+  tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta>
+): void {
+  const activeCells = new Set<HTMLElement>();
+  if (solverResult && tableMetaByIndex.size > 0) {
+    for (const pl of solverResult.placements) {
+      if (!pl.cellSplits?.length) continue;
+      const meta = tableMetaByIndex.get(pl.blockIndex);
+      if (!meta) continue;
+      const byRow = new Map<
+        string,
+        Array<{ cutLocalY: number; resumeLocalY: number }>
+      >();
+      for (const sp of pl.cellSplits) {
+        const list = byRow.get(sp.rowKey) ?? [];
+        list.push({ cutLocalY: sp.cutLocalY, resumeLocalY: sp.resumeLocalY });
+        byRow.set(sp.rowKey, list);
+      }
+      for (const [rowKey, bands] of byRow) {
+        const rowIdx = meta.rowIndexByKey.get(rowKey);
+        if (rowIdx === undefined) continue;
+        const tr = meta.rowElements[rowIdx] as HTMLTableRowElement | undefined;
+        if (!tr) continue;
+        bands.sort((a, b) => a.cutLocalY - b.cutLocalY);
+        const maxH = bands.at(-1)?.resumeLocalY ?? 0;
+        if (maxH <= 0.5) continue;
+        const pts: string[] = ['0 0'];
+        for (const b of bands) {
+          pts.push(
+            `0 ${b.cutLocalY}px`,
+            `100% ${b.cutLocalY}px`,
+            `100% ${b.resumeLocalY}px`,
+            `0 ${b.resumeLocalY}px`
+          );
+        }
+        const poly = `polygon(${pts.join(', ')})`;
+        for (const cell of Array.from(tr.cells)) {
+          if (cell.getAttribute('data-editor-node') !== 'element') continue;
+          const target =
+            cell.firstElementChild instanceof HTMLElement
+              ? cell.firstElementChild
+              : cell;
+          activeCells.add(target);
+          target.setAttribute('data-editor-page-cut', 'p');
+          target.setAttribute('data-editor-table-cell-cut', 'true');
+          setRuntimeStyle(target, 'pagination', {
+            '--editor-cut-h': `${maxH}px`,
+            '--editor-cut-poly': poly,
+          });
+        }
+      }
+    }
+  }
+  for (const prev of editable.querySelectorAll<HTMLElement>(
+    '[data-editor-table-cell-cut="true"]'
+  )) {
+    if (activeCells.has(prev)) continue;
+    prev.removeAttribute('data-editor-table-cell-cut');
+    prev.removeAttribute('data-editor-page-cut');
+    setRuntimeStyle(prev, 'pagination', {
+      '--editor-cut-h': null,
+      '--editor-cut-poly': null,
+    });
+  }
 }
 
 function syncHeaderMirrorRow(

@@ -48,12 +48,30 @@ export function watermarkImageSrc(config: PageWatermarkConfig): string | null {
     : null;
 }
 
+const PRESET_SHORT_LABELS: Readonly<Record<string, string>> = {
+  a3: 'A3',
+  a4: 'A4',
+  a5: 'A5',
+  b4: 'B4',
+  b5: 'B5',
+  executive: 'Executive',
+  folio: 'Folio',
+  legal: 'Legal',
+  letter: 'Letter',
+  statement: 'Statement',
+  tabloid: 'Tabloid',
+};
+
 export function describeSectionBreak(node: unknown): string {
   const props = readSectionBreakProps(node);
   return [
     BREAK_LABELS[props.breakType ?? 'nextPage'],
     props.orientation === 'landscape' ? 'Landscape' : null,
-    props.preset === 'a4' ? 'A4' : props.preset === 'letter' ? 'Letter' : null,
+    props.preset ? (PRESET_SHORT_LABELS[props.preset] ?? props.preset) : null,
+    props.columns && props.columns.count > 1
+      ? `${props.columns.count} columns`
+      : null,
+    props.linkHeaderToPrevious === false ? 'Unlinked header' : null,
     props.lineNumbers?.enabled ? 'Line numbers' : null,
   ]
     .filter(Boolean)

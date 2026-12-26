@@ -16,6 +16,8 @@ const finitePx = (v: number, fb = 0) => (Number.isFinite(v) ? v : fb);
 const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-paged-id] { position: relative !important; box-sizing: border-box !important; max-width: none !important; height: auto !important; margin-inline: auto !important; background-color: transparent !important; overflow-anchor: none !important; }
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]):not([data-editor-paged-placer="true"]) > [data-editor-page-gap] { margin-top: var(--editor-page-gap) !important; }
+  [data-editor-paged-id][data-editor-col-width] > :not([data-editor-col-span="all"]):not([data-editor-root-chrome-ignore="true"]) { width: var(--editor-col-width-default) !important; box-sizing: border-box !important; }
+  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]):not([data-editor-paged-placer="true"]) > [data-editor-page-col="true"] { position: absolute !important; left: var(--editor-col-left) !important; top: var(--editor-col-top) !important; width: var(--editor-col-width) !important; margin-top: 0 !important; box-sizing: border-box !important; }
   :not([data-editor-pagination-measuring="true"]) > [data-editor-child-gap="true"],
   [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) [data-editor-child-gap="true"] { margin-top: var(--editor-child-gap) !important; }
   [data-editor-page-cut="p"] { display: flow-root !important; }
@@ -36,7 +38,9 @@ const BASE_PAGINATION_CSS = `@media screen {
 @media print {
   [data-editor-pagination-shell="true"] { min-height: 0 !important; height: auto !important; overflow: visible !important; }
   [data-editor-paged-id] { width: auto !important; height: auto !important; min-height: 0 !important; padding: 0 !important; }
-  [data-editor-page-surfaces="true"], [data-editor-page-breaks="true"], [data-editor-page-gap-row="true"], [data-editor-page-header-mirror="true"], [data-editor-page-cut]::before { display: none !important; }
+  [data-editor-page-surfaces="true"], [data-editor-page-breaks="true"], [data-editor-page-gap-row="true"], [data-editor-page-header-mirror="true"], [data-editor-column-separator="true"], [data-editor-page-cut]::before { display: none !important; }
+  [data-editor-page-col="true"] { position: static !important; left: auto !important; top: auto !important; width: auto !important; }
+  [data-editor-paged-id][data-editor-col-width] > :not([data-editor-root-chrome-ignore="true"]) { width: auto !important; }
   [data-editor-child-gap="true"] { margin-top: 0 !important; }
   [data-editor-paged-id] > [data-virtual-slot="true"] { position: static !important; left: auto !important; right: auto !important; top: auto !important; width: auto !important; transform: none !important; visibility: visible !important; }
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] { display: block !important; left: 0 !important; width: 100% !important; height: auto !important; }

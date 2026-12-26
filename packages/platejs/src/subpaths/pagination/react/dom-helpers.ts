@@ -215,7 +215,11 @@ export function clearEditablePaginationAttrs(editable: HTMLElement): void {
   editable.removeAttribute('data-editor-paged');
   editable.removeAttribute('data-editor-paged-id');
   editable.removeAttribute('data-editor-paged-placer');
+  editable.removeAttribute('data-editor-col-width');
   editable.removeAttribute('data-editor-pagination-measuring');
+  setRuntimeStyle(editable, 'pagination', {
+    '--editor-col-width-default': null,
+  });
   for (const child of Array.from(editable.children)) {
     if (!(child instanceof HTMLElement)) continue;
     if (child.getAttribute('data-editor-paged-spacer') === 'true') {
@@ -223,20 +227,26 @@ export function clearEditablePaginationAttrs(editable: HTMLElement): void {
       continue;
     }
     child.removeAttribute('data-editor-page-gap');
+    child.removeAttribute('data-editor-page-col');
+    child.removeAttribute('data-editor-page-section');
     child.removeAttribute('data-editor-page-cut');
     child.removeAttribute('data-editor-page-cut-measuring');
     setRuntimeStyle(child, 'pagination', {
+      '--editor-col-left': null,
+      '--editor-col-top': null,
+      '--editor-col-width': null,
       '--editor-cut-h': null,
       '--editor-cut-poly': null,
       '--editor-page-gap': null,
     });
   }
   for (const cutEl of editable.querySelectorAll<HTMLElement>(
-    '[data-editor-page-cut], [data-editor-child-gap="true"]'
+    '[data-editor-page-cut], [data-editor-child-gap="true"], [data-editor-table-cell-cut="true"]'
   )) {
     cutEl.removeAttribute('data-editor-page-cut');
     cutEl.removeAttribute('data-editor-page-cut-measuring');
     cutEl.removeAttribute('data-editor-child-gap');
+    cutEl.removeAttribute('data-editor-table-cell-cut');
     setRuntimeStyle(cutEl, 'pagination', {
       '--editor-child-gap': null,
       '--editor-cut-h': null,
