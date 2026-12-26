@@ -21,6 +21,7 @@ import {
 } from '../core';
 import { failErr, getOrInit } from '../core/plugin-utils';
 import { EDITOR_PRESENTATIONS } from '../core/presentation-bindings';
+import { notifyDomRuntime } from './dom-state';
 import {
   isValidReactComponent,
   NOOP,
@@ -81,7 +82,7 @@ export interface EditorPresentationStore {
 const NESTED_EDITORS =
   /*#__PURE__*/
   new WeakMap<Editor, number>();
-const normRoot = (r: string | undefined) => (!r || r === 'main' ? 'main' : r);
+const normRoot = (r?: string) => r || 'main';
 
 export function createEditorPresentationStore(
   source?: Editor | null
@@ -158,20 +159,16 @@ export function createEditorPresentationStore(
       const entry = { editor };
       getOrInit(nestedByRoot, k, () => new Set()).add(entry);
       notify();
-      let active = true;
       return () => {
-        if (!active) return;
-        active = false;
+        const cur = nestedByRoot.get(k);
+        if (!cur?.delete(entry)) return;
         drop(interacted, k, editor);
         drop(caret, k, editor);
         const rem = (NESTED_EDITORS.get(editor) ?? 0) - 1;
         if (rem <= 0) NESTED_EDITORS.delete(editor);
         else NESTED_EDITORS.set(editor, rem);
-        const cur = nestedByRoot.get(k);
-        if (cur?.delete(entry)) {
-          if (!cur.size) nestedByRoot.delete(k);
-          notify();
-        }
+        if (!cur.size) nestedByRoot.delete(k);
+        notify();
       };
     },
     registerStandalone(editor, root) {
@@ -247,11 +244,40 @@ export function subscribeCaretView(
 export const useEditorPresentation = () =>
   useContext(EditorPresentationContext);
 
+const PRESENTATION_STACKS =
+  /*#__PURE__*/
+  new WeakMap<Editor, EditorPresentationStore[]>();
+
 export function bindEditorPresentation(
   editor: Editor | null | undefined,
-  store: EditorPresentationStore | null | undefined
-): void {
-  if (editor && store) EDITOR_PRESENTATIONS.set(editor, store);
+  store: EditorPresentationStore | null | undefined,
+  direct?: boolean
+): () => void {
+  if (!editor || !store) return NOOP;
+  if (direct) {
+    EDITOR_PRESENTATIONS.set(editor, store);
+    return NOOP;
+  }
+  const stack = getOrInit(PRESENTATION_STACKS, editor, () => []);
+  const sync = () => {
+    const next = stack[0];
+    if (EDITOR_PRESENTATIONS.get(editor) !== next) {
+      if (next) EDITOR_PRESENTATIONS.set(editor, next);
+      else EDITOR_PRESENTATIONS.delete(editor);
+      notifyDomRuntime(editor);
+    }
+  };
+  stack.push(store);
+  sync();
+  let cur: EditorPresentationStore | null = store;
+  return () => {
+    const i = cur ? stack.indexOf(cur) : -1;
+    cur = null;
+    if (i !== -1) {
+      stack.splice(i, 1);
+      sync();
+    }
+  };
 }
 
 export const getEditorPresentation = (

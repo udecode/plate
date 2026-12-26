@@ -28,6 +28,7 @@ import {
   setEditorReadOnly,
   setEditorViewing,
 } from '../../../core/editor-create';
+import { EDITOR_PRESENTATIONS } from '../../../core/presentation-bindings';
 import { createView, reviveEditorView } from '../../../core/scope';
 import { resolveSelectionRoot } from '../../../core/selection-root';
 import {
@@ -406,7 +407,7 @@ function ScopedContentHost({
   }, [areaEditor, ro]);
 
   const effEd = areaEditor ?? parentEd;
-  if (effEd && store) bindEditorPresentation(effEd, store);
+  if (areaEditor && store) EDITOR_PRESENTATIONS.set(areaEditor, store);
   useIsomorphicLayoutEffect(() => {
     if (isNested || !effEd || !store || !elRef.current) return undefined;
     const reg = store.registerStandalone(effEd, resolvedRoot ?? 'main');
@@ -536,7 +537,13 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
           root: root ?? editor.state.root ?? 'main',
         })
       : null;
-    if (view && readOnly === true) setEditorViewing(view, true);
+    if (view) {
+      if (readOnly === true) setEditorViewing(view, true);
+      const effInternals = EDITOR_INTERNALS.get(view);
+      if (effInternals && editorRootHostRef.current) {
+        effInternals.reactViewHost = editorRootHostRef.current;
+      }
+    }
     return { generation, key: scopeKey, view };
   };
   const [scope, setScope] = useState(() => createScope(0));
@@ -557,13 +564,14 @@ export function ScopedEditorRoot(props: EditorRootProps): ReactElement {
     () => createEditorPresentationStore(caretSource),
     [caretSource]
   );
-  if (effEd) {
-    const effInternals = EDITOR_INTERNALS.get(effEd);
-    if (effInternals && editorRootHostRef.current) {
-      effInternals.reactViewHost = editorRootHostRef.current;
-    }
-    bindEditorPresentation(effEd, store);
-  }
+  if (effEd) EDITOR_PRESENTATIONS.set(effEd, store);
+  useIsomorphicLayoutEffect(
+    () =>
+      effEd && !root && !lens && editor
+        ? bindEditorPresentation(editor, store)
+        : undefined,
+    [editor, effEd, lens, root, store]
+  );
   const isNested = Boolean(nested);
   const meta = useMemo<EditorControllerRootMeta | null>(
     () =>

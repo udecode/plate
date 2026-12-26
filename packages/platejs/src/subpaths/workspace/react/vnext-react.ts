@@ -11,12 +11,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import {
-  type Editor,
-  type HistoryReplayPortApi,
-  type Range,
-  sameValue,
-} from '../../../core';
+import { type Editor, type Range, sameValue } from '../../../core';
 import type {
   DocHandleSnapshot,
   DocId,
@@ -36,36 +31,23 @@ import type {
 } from '../../../workspace/multibuffer';
 import type {
   WorkspaceTransclusionController,
-  WorkspaceTransclusionHost,
   WorkspaceTransclusionSnapshot,
 } from '../../../workspace/transclusion';
 
 const WorkspaceContext = createContext<Workspace | null>(null);
-const WorkspaceTransclusionHostContext =
-  createContext<WorkspaceTransclusionHost | null>(null);
 
-/** Provides a Workspace instance and optional transclusion host via React context. */
+/** Provides a Workspace instance via React context. */
 export function WorkspaceProvider<TEditor = Editor>({
   children,
-  transclusionHost,
   workspace,
 }: {
   readonly children?: ReactNode;
-  readonly transclusionHost?: WorkspaceTransclusionHost | null;
   readonly workspace: Workspace<TEditor>;
 }): ReactElement {
-  const inner =
-    transclusionHost !== undefined
-      ? React.createElement(
-          WorkspaceTransclusionHostContext.Provider,
-          { value: transclusionHost },
-          children
-        )
-      : children;
   return React.createElement(
     WorkspaceContext.Provider,
     { value: workspace as unknown as Workspace },
-    inner
+    children
   );
 }
 
@@ -361,31 +343,11 @@ export function useWorkspaceShape<TEditor = Editor>(
 /** Fallback renderer invoked for unrecognized document element types. */
 export type RenderUnknownElementRenderer = (props: any) => ReactNode;
 
-/** Imperative flush and status subscription handle for saving a workspace page. */
-export type WorkspacePageSaveHandle = Readonly<{
-  flush: () => void;
-  isSaving: () => boolean;
-  subscribe: (listener: () => void) => () => void;
-}>;
-
-/** Coordinator interface attaching document editors to shared workspace undo history. */
-export type WorkspaceHistoryCoordinatorLike = Readonly<{
-  attach: (
-    key: string,
-    target: Editor | HistoryReplayPortApi,
-    options?: { preserve?: boolean }
-  ) => () => void;
-  getRetainedKeys?: () => readonly string[];
-}>;
-
-/** Connection, lock, and read-only flags for a synced workspace document. */
-export type WorkspaceDocumentSyncState = Readonly<{
-  effectiveReadOnly: boolean;
-  shouldEvictToken: boolean;
-  sseStopped: boolean;
-  syncConnected: boolean;
-  syncLocked: boolean;
-}>;
+export type { WorkspacePageSaveHandle } from '../document-saver';
+export type {
+  WorkspaceDocumentSyncState,
+  WorkspaceHistoryCoordinatorLike,
+} from '../document-session';
 
 /** Options customizing excerpt headers, footers, and cursors for a multibuffer. */
 export interface MultiBufferDecorationOptions {
@@ -679,25 +641,26 @@ type WorkspaceQueryHookSnapshot<TData> = Readonly<{
   status: 'error' | 'idle' | 'loading' | 'ready';
 }>;
 
+type WorkspaceQuerySpecLike = Readonly<{
+  readonly kind?: string;
+  readonly [key: string]: unknown;
+}>;
+
 function createWorkspaceQuerySubscription<TData>(
   store: WorkspaceQueryStoreLike<TData> | null | undefined,
-  specKey: string | null
+  spec: WorkspaceQuerySpecLike | null | undefined
 ) {
   const idleSnap: WorkspaceQueryHookSnapshot<TData> = Object.freeze({
     data: undefined,
     error: undefined,
     status: 'idle' as const,
   });
-  if (!store || !specKey) {
+  if (!store || !spec) {
     return {
       getSnapshot: () => idleSnap,
       subscribe: () => () => {},
     };
   }
-  const parsedSpec = JSON.parse(specKey) as Readonly<{
-    readonly kind?: string;
-    readonly [key: string]: unknown;
-  }>;
   let current: WorkspaceQueryHookSnapshot<TData> = Object.freeze({
     data: undefined,
     error: undefined,
@@ -713,28 +676,31 @@ function createWorkspaceQuerySubscription<TData>(
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       let cancelled = false;
+      let requestSeq = 0;
       const run = async () => {
+        requestSeq += 1;
+        const seq = requestSeq;
         try {
           let data: TData | undefined;
-          switch (parsedSpec.kind) {
+          switch (spec.kind) {
             case 'aggregate': {
-              data = await store.aggregateRecords?.(parsedSpec);
+              data = await store.aggregateRecords?.(spec);
               break;
             }
             case 'records': {
-              data = await store.queryRecords?.(parsedSpec);
+              data = await store.queryRecords?.(spec);
               break;
             }
             case 'search': {
-              data = await store.searchDocs?.(parsedSpec);
+              data = await store.searchDocs?.(spec);
               break;
             }
             default: {
-              data = await store.queryDocs?.(parsedSpec);
+              data = await store.queryDocs?.(spec);
               break;
             }
           }
-          if (!cancelled) {
+          if (!cancelled && seq === requestSeq) {
             emit(
               Object.freeze({
                 data,
@@ -744,7 +710,7 @@ function createWorkspaceQuerySubscription<TData>(
             );
           }
         } catch (error) {
-          if (!cancelled) {
+          if (!cancelled && seq === requestSeq) {
             emit(
               Object.freeze({
                 data: undefined,
@@ -771,19 +737,28 @@ function createWorkspaceQuerySubscription<TData>(
 /** Subscribes a React component to reactive queries against a `WorkspaceQueryStore`. */
 export function useWorkspaceQuery(
   store: WorkspaceQueryStoreLike<unknown> | null | undefined,
-  spec:
-    | Readonly<{ readonly kind?: string; readonly [key: string]: unknown }>
-    | null
-    | undefined
+  spec: WorkspaceQuerySpecLike | null | undefined
 ): WorkspaceQueryHookSnapshot<unknown> {
   const specKey = useMemo(
-    () => (store != null && spec != null ? JSON.stringify(spec) : null),
+    () =>
+      store != null && spec != null
+        ? serializeShapeValue(spec, new WeakSet())
+        : null,
     [spec, store]
   );
 
+  const [specEntry, setSpecEntry] = useState<{
+    readonly key: string | null;
+    readonly spec: WorkspaceQuerySpecLike | null | undefined;
+  }>(() => ({ key: specKey, spec }));
+  if (specEntry.key !== specKey) {
+    setSpecEntry({ key: specKey, spec });
+  }
+  const stableSpec = specEntry.key === specKey ? specEntry.spec : spec;
+
   const querySub = useMemo(
-    () => createWorkspaceQuerySubscription(store, specKey),
-    [specKey, store]
+    () => createWorkspaceQuerySubscription(store, specKey ? stableSpec : null),
+    [specKey, stableSpec, store]
   );
 
   return useSyncExternalStore(

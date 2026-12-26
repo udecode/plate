@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type { Editor, Path } from '../../../core';
+import { EDITOR_PRESENTATIONS } from '../../../core/presentation-bindings';
 import { createView, reviveEditorView } from '../../../core/scope';
 import { peerViews } from '../../../dom/options';
 import { registerMountedRootEditable } from '../../../dom/roots/state';
 import {
-  bindEditorPresentation,
   EditorContext,
   getEditorPresentation,
   useEditorPresentation,
@@ -57,7 +57,7 @@ export function NestedContentRootSlot({
     return () => rootView.destroy();
   }, [rootView]);
   const presentationStore = useEditorPresentation();
-  if (presentationStore) bindEditorPresentation(rootView, presentationStore);
+  if (presentationStore) EDITOR_PRESENTATIONS.set(rootView, presentationStore);
   const editableRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!presentationStore || !rootKey) return undefined;

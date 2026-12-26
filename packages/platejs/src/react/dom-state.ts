@@ -19,6 +19,7 @@ import {
   assignRef,
   isInsideNonEditableDescendant,
   isNativeTextControlElement,
+  notifySetSafe,
   setLastFocusedModelEditor,
   subscribeSet,
   syncAttr,
@@ -142,7 +143,7 @@ export const getOrCreateDomRuntime = (
 
 export function notifyDomRuntime(editor: CoreEditor): void {
   const state = EDITOR_DOM_RUNTIME.get(editor);
-  if (state) for (const fn of state.listeners) fn();
+  if (state) notifySetSafe(state.listeners);
 }
 
 export const subscribeDomRuntime = (
@@ -246,7 +247,7 @@ const syncOverlay = (editor: CoreEditor, [listeners, tokens]: OverlayRec) => {
       open ? 'true' : null
     );
   }
-  for (const fn of listeners) fn();
+  notifySetSafe(listeners);
 };
 
 /** Registers an open modal or popover overlay with the active editor while mounted. */

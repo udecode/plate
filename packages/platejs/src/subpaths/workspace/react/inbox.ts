@@ -9,6 +9,10 @@ import {
 } from 'react';
 
 import {
+  hasOpenBlockingOverlay,
+  isTypingTarget,
+} from '../../../react/shortcuts';
+import {
   groupWorkspaceInboxItems,
   resolveWorkspaceInboxKeyAction,
   resolveWorkspaceInboxSelection,
@@ -18,7 +22,6 @@ import {
   type WorkspaceInboxItemLike,
   type WorkspaceInboxSelection,
 } from '../inbox';
-import { hasOpenBlockingOverlay, isTypingTarget } from './shortcuts';
 
 /** Options configuring `useWorkspaceInbox`. */
 export type UseWorkspaceInboxOptions<

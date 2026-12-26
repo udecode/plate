@@ -5,7 +5,6 @@ import {
   type ReactElement,
   type ReactNode,
   useContext,
-  useEffect,
   useInsertionEffect,
   useMemo,
   useRef,
@@ -358,6 +357,8 @@ function LeanEditorRoot(
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- intent and preview sync in place via setEditorViewAuthored
     [editor, root, lens, authorId, mode, proposeOnly, readOnly]
   );
+  const viewInternals = EDITOR_INTERNALS.get(view);
+  if (viewInternals) viewInternals.reactViewHost = EditorRootContentHost;
   useInsertionEffect(() => {
     reviveEditorView(view);
     return () => EDITOR_INTERNALS.get(view)?.retireView?.();
@@ -419,7 +420,7 @@ function LeanEditorRoot(
     [cbRef, hasObs, isLensed, root, view]
   );
   const isNested = Boolean(nested);
-  useEffect(
+  useIsomorphicLayoutEffect(
     () =>
       isNested && parentEditor && parentEditor !== view
         ? bindNestedExitKeys(view, parentEditor, nestedRef, parentElCtxRef)
@@ -430,9 +431,12 @@ function LeanEditorRoot(
     () => createEditorPresentationStore(root || isLensed ? view : editor),
     [editor, isLensed, root, view]
   );
-  const viewInternals = EDITOR_INTERNALS.get(view);
-  if (viewInternals) viewInternals.reactViewHost = EditorRootContentHost;
-  bindEditorPresentation(view, store);
+  bindEditorPresentation(view, store, true);
+  useIsomorphicLayoutEffect(
+    () =>
+      !root && !isLensed ? bindEditorPresentation(editor, store) : undefined,
+    [editor, isLensed, root, store]
+  );
   const rootContext = useMemo(
     () => ({
       authored,

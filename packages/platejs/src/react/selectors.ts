@@ -89,7 +89,11 @@ export function useCachedExternalStore<T>(
       });
       seenInitRef.current = true;
       const last = committed.current;
-      if (last?.[0] && !Object.is(last[2], last[0]())) bump();
+      if (!last?.[0]) {
+        verRef.current += 1;
+      } else if (!Object.is(last[2], last[0]())) {
+        bump();
+      }
       return () => {
         notifyRef.current = null;
         unsub();

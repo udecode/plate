@@ -11,6 +11,7 @@ import {
 
 import type { ElementNode, Selection } from '../../../core';
 import { nodeKey as plateNodeKey, selectionGet } from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { resolveParkedViewCaret } from '../../../core/view-carets';
 import { recordFocusedRootEditable } from '../../../dom/roots/normalize';
 import { saveRootSelection } from '../../../dom/roots/state';
@@ -24,7 +25,12 @@ import {
   type EditorRootAreas,
   useContextOrControllerEditor,
 } from '../../../react/controller';
-import { isObj, setLastFocusedEditor, NOOP } from '../../../react/dom-state';
+import {
+  isObj,
+  setLastFocusedEditor,
+  subscribeDomRuntime,
+  NOOP,
+} from '../../../react/dom-state';
 import {
   writeSelectionToMountedEditable,
   resolveLineEdgePointInEditable,
@@ -408,9 +414,32 @@ export function useEditorRootAreas(
   const ctxEditor = useContextOrControllerEditor();
   const ctxPresentation = useEditorPresentation();
   const target = resolveOptionalTargetEditor(explicitEditor, ctxEditor);
-  const presentationStore = resolvePresentationForEditor(
-    target,
-    ctxPresentation
+  const subscribeBinding = useCallback(
+    (onStoreChange: () => void) => {
+      const unsubs: Array<() => void> = [];
+      const seen = new Set<Editor>();
+      for (
+        let cur = target;
+        cur && !seen.has(cur);
+        cur = (EDITOR_INTERNALS.get(cur)?.parentEditor as Editor | null) ?? null
+      ) {
+        seen.add(cur);
+        unsubs.push(subscribeDomRuntime(cur, onStoreChange));
+      }
+      return () => {
+        for (const unsub of unsubs) unsub();
+      };
+    },
+    [target]
+  );
+  const getBoundPresentation = useCallback(
+    () => resolvePresentationForEditor(target, ctxPresentation),
+    [ctxPresentation, target]
+  );
+  const presentationStore = useSyncExternalStore(
+    subscribeBinding,
+    getBoundPresentation,
+    getBoundPresentation
   );
   const cacheRef = useRef<EditorPresentationAreasSnapshot>(
     EMPTY_ROOT_AREAS_SNAPSHOT
