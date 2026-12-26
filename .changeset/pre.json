@@ -151,6 +151,7 @@
     "fix-ime-node-decorations-and-board-shape-origin",
     "fix-indexeddb-missing-object-store",
     "fix-ink-hold-snap-shapes",
+    "fix-ink-image-void-and-suggestion-styles",
     "fix-ink-replay-settle",
     "fix-ink-void-box-clip",
     "fix-inline-void-insert-suggestions",
