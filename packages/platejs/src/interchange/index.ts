@@ -4,7 +4,6 @@ export {
   findTopLevelCssColon,
   isResourceBearingCss,
   isSafeStyleValue,
-  parseCssDeclaration,
   parseCssDeclarationPriority,
   splitCssDeclarations,
 } from './css-safety';

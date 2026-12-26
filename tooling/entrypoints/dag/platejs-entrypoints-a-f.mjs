@@ -252,7 +252,9 @@ export const platejsEntrypointsAF = {
       []
     )
   ),
-  'docx/paste': client(directory('docx/paste', ['core', 'docx-core'], [])),
+  'docx/paste': client(
+    directory('docx/paste', ['core', 'docx-core', 'html'], [])
+  ),
   dom: client(directory('dom', ['core'], [])),
   'e2ee-vault': headless(directory('e2ee-vault', [], [], { edgeSafe: true })),
   'edge-cron': headless(

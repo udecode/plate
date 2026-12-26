@@ -37,7 +37,7 @@ import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { registerCollabHistory } from '../../history/rebase';
 import { normalizeCommentBody } from './admission';
-import { refreshSharedCommentAnchors } from './anchors';
+import { encodeCommentAnchor, refreshSharedCommentAnchors } from './anchors';
 import {
   applyRemoteUpdate,
   beginPendingComment,
@@ -390,6 +390,7 @@ export const CommentsPlugin = defineBuiltinPlugin<CommentsPluginOptions>({
                 ReturnType<typeof getCommentsEditorRuntime>['edit']
               >[3]
             ),
+          encodeAnchor: (ed, range) => encodeCommentAnchor(ed, range),
           getThread: (ed, id) => getCommentsEditorRuntime(ed).getThread(id),
           getThreads: (ed) => getCommentsEditorRuntime(ed).getThreads(),
           idsAt: (ed, at) =>

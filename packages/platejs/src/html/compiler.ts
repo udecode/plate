@@ -15,6 +15,7 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  type ElementNode,
   EditorHtmlApiPort,
   type EditorHtmlPortApi,
   formatFacet,
@@ -38,7 +39,6 @@ import { flattenNestedGroups } from '../core/flatten-nested-groups';
 import {
   defaultElementSpec,
   isUnsafeCssValue,
-  isUnsafeStyleAttr,
   sanitizeUrl,
 } from '../core/render-spec';
 import { escapeHtmlAttr } from '../core/render-values';
@@ -1002,6 +1002,7 @@ type HtmlImportIssue = {
   action: 'removed' | 'unwrapped';
   impact: 'lossless' | 'lossy';
   kind: 'attribute' | 'element' | 'style' | 'unsupported' | 'url';
+  message?: string;
   tag: string;
 };
 
@@ -1017,7 +1018,8 @@ function inspectHtmlSecurityAndDepth(
     tag: string,
     kind: HtmlImportIssue['kind'],
     impact: 'lossless' | 'lossy' = 'lossy',
-    action: 'removed' | 'unwrapped' = 'removed'
+    action: 'removed' | 'unwrapped' = 'removed',
+    message?: string
   ) => {
     const key = `${tag}:${kind}`;
     const existing = issues.get(key);
@@ -1030,7 +1032,13 @@ function inspectHtmlSecurityAndDepth(
     ) {
       return;
     }
-    issues.set(key, { action, impact, kind, tag });
+    issues.set(key, {
+      action,
+      impact,
+      kind,
+      ...(message ? { message } : {}),
+      tag,
+    });
   };
   const inspectAttrs = (tag: string, rawAttrs: string) => {
     if (!rawAttrs.length) return;
@@ -1041,7 +1049,8 @@ function inspectHtmlSecurityAndDepth(
           tag,
           decision.removal.kind,
           decision.removal.impact,
-          decision.removal.action
+          decision.removal.action,
+          decision.removal.message
         );
       } else if (
         (attrName === 'href' || attrName === 'xlink:href') &&
@@ -1049,8 +1058,6 @@ function inspectHtmlSecurityAndDepth(
         sanitizeUrl(attrVal) === null
       ) {
         report(tag, 'url', 'lossy', tag === 'a' ? 'unwrapped' : 'removed');
-      } else if (attrName === 'style' && isUnsafeStyleAttr(attrVal)) {
-        report(tag, 'style', 'lossy', 'removed');
       }
       return true;
     });
@@ -1547,7 +1554,12 @@ function decodeHtmlWithCodecs(
       const matched = matchElementCodec(node);
       if (matched?.decode) {
         const decoded = decodeElement(node, matched);
-        if (decoded === null) continue;
+        if (decoded === null) {
+          if (node.tag === 'img' && node.attrs.alt) {
+            out.push({ ...marks, text: node.attrs.alt });
+          }
+          continue;
+        }
         if (isRecord(decoded)) {
           const label =
             matched.type === 'reference'
@@ -1570,6 +1582,14 @@ function decodeHtmlWithCodecs(
       }
       if (node.tag === 'br') {
         out.push({ ...marks, text: '\n' });
+        continue;
+      }
+      if (node.tag === 'img') {
+        const rawSrc = node.attrs.src?.trim();
+        const decision = rawSrc ? decideInterchangeUrl('image', rawSrc) : null;
+        if (!decision?.ok && node.attrs.alt) {
+          out.push({ ...marks, text: node.attrs.alt });
+        }
         continue;
       }
       const mc = codecs.markList.find(
@@ -1624,17 +1644,24 @@ function decodeHtmlWithCodecs(
   const decodeBlocks = (
     nodes: readonly HtmlAstNode[],
     listDepth = 1,
-    parentListId?: string
+    parentListId?: string,
+    inheritedMarks: Readonly<Record<string, unknown>> = {},
+    inheritedWeight = 400
   ): Descendant[] => {
     const out: Descendant[] = [];
     let pending: HtmlAstNode[] = [];
     const flushInline = () => {
       if (!pending.length) return;
       if (pending.some((n) => isAstEl(n) || n.text.trim())) {
-        out.push({
-          children: normalizeInlineVoidSpacers(decodeInline(pending, {})),
-          type: 'paragraph',
-        });
+        const inlineChildren = normalizeInlineVoidSpacers(
+          decodeInline(pending, inheritedMarks, inheritedWeight)
+        );
+        if (inlineChildren.some((c) => isElementNode(c) || c.text.length > 0)) {
+          out.push({
+            children: inlineChildren,
+            type: 'paragraph',
+          });
+        }
       }
       pending = [];
     };
@@ -1783,12 +1810,15 @@ function decodeHtmlWithCodecs(
         }
       }
       if (tag === 'img' && knownKeys.has('image')) {
-        const url = node.attrs.src ? sanitizeUrl(node.attrs.src) : null;
-        if (url) {
+        const rawSrc = node.attrs.src?.trim();
+        const decision = rawSrc ? decideInterchangeUrl('image', rawSrc) : null;
+        if (decision?.ok) {
           pushBlock('image', [leaf()], {
             ...(node.attrs.alt ? { alt: node.attrs.alt } : {}),
-            url,
+            url: decision.url,
           });
+        } else if (node.attrs.alt) {
+          pending.push({ kind: 'text', text: node.attrs.alt });
         }
         continue;
       }
@@ -1842,7 +1872,34 @@ function decodeHtmlWithCodecs(
         continue;
       }
       if (tag === 'table' && codecs.useTableSchema) {
-        out.push({ ...extraProps, ...decodeHtmlTable(node, decodeBlocks) });
+        out.push({
+          ...extraProps,
+          ...decodeHtmlTable(node, (cellChildren, cell) => {
+            if (!cell) {
+              return decodeBlocks(
+                cellChildren,
+                listDepth,
+                parentListId,
+                inheritedMarks,
+                inheritedWeight
+              );
+            }
+            const styled = inlineStyle(
+              inheritedMarks,
+              cell,
+              inheritedWeight,
+              0,
+              false
+            );
+            return decodeBlocks(
+              cellChildren,
+              listDepth,
+              parentListId,
+              styled.marks,
+              styled.computed
+            );
+          }),
+        });
         continue;
       }
       if (tag === 'table' || tag === 'tr' || tag === 'ul' || tag === 'ol') {
@@ -1868,18 +1925,45 @@ function decodeHtmlWithCodecs(
           langOf(node.attrs) ||
           (isAstEl(code) ? langOf(code.attrs) : undefined);
         const meta = node.attrs['data-editor-html-code-meta'];
-        const collect = (c: HtmlAstNode): string =>
-          !isAstEl(c)
-            ? c.text
-            : c.tag === 'select'
-              ? ''
-              : c.tag === 'br'
-                ? '\n'
-                : c.children.map(collect).join('');
+        const PRE_BLOCK_TAGS = new Set([
+          'div',
+          'h1',
+          'h2',
+          'h3',
+          'h4',
+          'h5',
+          'h6',
+          'li',
+          'p',
+        ]);
+        const collectNodes = (list: readonly HtmlAstNode[]): string => {
+          const parts: string[] = [];
+          for (let i = 0; i < list.length; i += 1) {
+            const c = list[i];
+            if (!isAstEl(c)) {
+              parts.push(c.text);
+            } else if (c.tag === 'select') {
+              continue;
+            } else if (c.tag === 'br') {
+              parts.push('\n');
+            } else if (PRE_BLOCK_TAGS.has(c.tag)) {
+              if (parts.length > 0 && !parts.at(-1)?.endsWith('\n')) {
+                parts.push('\n');
+              }
+              parts.push(collectNodes(c.children));
+              if (i + 1 < list.length && !parts.at(-1)?.endsWith('\n')) {
+                parts.push('\n');
+              }
+            } else {
+              parts.push(collectNodes(c.children));
+            }
+          }
+          return parts.join('');
+        };
         out.push({
           ...(language ? { language } : {}),
           ...(meta ? { meta } : {}),
-          children: [leaf(node.children.map(collect).join(''))],
+          children: [leaf(collectNodes(node.children))],
           type: 'codeBlock',
         });
         continue;
@@ -1951,6 +2035,8 @@ function decodeHtmlWithCodecs(
         for (const attribute of Object.keys(node.attrs)) {
           if (
             !attribute.startsWith('data-editor-html-') ||
+            (knownKeys.has('indent') &&
+              attribute === 'data-editor-html-indent') ||
             (knownKeys.has('paragraphBorder') &&
               /^data-editor-html-paragraph-border-(between|stroke)$/.test(
                 attribute
@@ -1967,33 +2053,88 @@ function decodeHtmlWithCodecs(
             { attribute, tag }
           );
         }
+        const indentAttr = knownKeys.has('indent')
+          ? Number(node.attrs['data-editor-html-indent'])
+          : Number.NaN;
+        const indentProps =
+          Number.isSafeInteger(indentAttr) &&
+          indentAttr > 0 &&
+          extraProps.indent === undefined
+            ? { indent: indentAttr }
+            : undefined;
         const stripMonoCode = /consolas|monospace/i.test(
           node.attrs.style ?? ''
         );
-        pushBlock(
-          'paragraph',
-          normalizeInlineVoidSpacers(
-            decodeInline(
-              node.children,
-              inlineStyle({}, node, 400, 0).marks
-            ).map((n) => {
-              if (!isElementNode(n) && n.code && stripMonoCode) {
-                const { code: _code, ...rest } = n;
-                return rest;
-              }
-              return n;
-            })
-          )
-        );
+        const pStyle = inlineStyle(inheritedMarks, node, inheritedWeight, 0);
+        const decodedChildren = decodeInline(
+          node.children,
+          pStyle.marks,
+          pStyle.computed
+        ).map((n) => {
+          if (!isElementNode(n) && n.code && stripMonoCode) {
+            const { code: _code, ...rest } = n;
+            return rest;
+          }
+          return n;
+        });
+        const isBlockElem = (child: Descendant): child is ElementNode =>
+          isElementNode(child) &&
+          child.type !== 'link' &&
+          child.type !== 'a' &&
+          !codecs.elementByType.get(child.type)?.isInline;
+        if (decodedChildren.some(isBlockElem)) {
+          let run: Descendant[] = [];
+          let appliedFirst = false;
+          const flushRun = () => {
+            if (!run.length) return;
+            if (run.some((n) => isElementNode(n) || n.text.trim())) {
+              pushBlock(
+                'paragraph',
+                normalizeInlineVoidSpacers(run),
+                !appliedFirst ? indentProps : undefined
+              );
+              appliedFirst = true;
+            }
+            run = [];
+          };
+          for (const child of decodedChildren) {
+            if (isBlockElem(child)) {
+              flushRun();
+              out.push(child);
+            } else {
+              run.push(child);
+            }
+          }
+          flushRun();
+        } else {
+          pushBlock(
+            'paragraph',
+            normalizeInlineVoidSpacers(decodedChildren),
+            indentProps
+          );
+        }
         continue;
       }
       if (CONTAINER_TAGS.has(tag)) {
+        const containerStyle = inlineStyle(
+          inheritedMarks,
+          node,
+          inheritedWeight,
+          0,
+          false
+        );
         const hasBlockChild =
           node.attrs['data-editor'] === 'true' ||
           node.attrs['data-editor-node'] === 'value' ||
           node.children.some((c) => !isInlineNode(c));
         if (hasBlockChild) {
-          const inner = decodeBlocks(node.children);
+          const inner = decodeBlocks(
+            node.children,
+            listDepth,
+            parentListId,
+            containerStyle.marks,
+            containerStyle.computed
+          );
           if (
             Object.keys(extraProps).length &&
             inner.length === 1 &&
@@ -2006,7 +2147,13 @@ function decodeHtmlWithCodecs(
         } else {
           pushBlock(
             'paragraph',
-            normalizeInlineVoidSpacers(decodeInline(node.children, {}))
+            normalizeInlineVoidSpacers(
+              decodeInline(
+                node.children,
+                containerStyle.marks,
+                containerStyle.computed
+              )
+            )
           );
         }
         continue;
@@ -2117,7 +2264,7 @@ function parseHtmlNodesBounded(
   const codecs = resolvePluginHtmlCodecs(options);
   const scan = inspectHtmlSecurityAndDepth(source, codecs);
 
-  for (const { action, impact, kind, tag } of scan.issues.values()) {
+  for (const { action, impact, kind, message, tag } of scan.issues.values()) {
     if (kind === 'unsupported') {
       warnings.push({
         action: 'unwrapped',
@@ -2137,7 +2284,7 @@ function parseHtmlNodesBounded(
       code: 'html-unsafe-content' as const,
       impact,
       kind,
-      message: `Removed unsafe HTML ${kind} on <${tag}>.`,
+      message: message ?? `Removed unsafe HTML ${kind} on <${tag}>.`,
       source: { kind: 'tree' as const, path: [] as readonly number[], tag },
     };
     if (isRejectedRemoval({ action, impact }, lossPolicy)) {

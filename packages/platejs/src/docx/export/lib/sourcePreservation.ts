@@ -43,13 +43,14 @@ import {
   activePart,
   appendRelationshipElement,
   attachFinalReviewPart,
+  collectMainPartsMatching,
   collectTransitiveSourceParts,
   commitTransitiveParts,
+  createOmissionDiagnoser,
   CUSTOM_PROPERTIES_RELATIONSHIP,
   encodeXml,
   nextDocumentRelationshipId,
   OFFICE_RELATIONSHIPS_NAMESPACE,
-  omissionDiagnostic,
   relativeTargetFrom,
   sanitizeCustomPropertiesXml,
   sourceUnavailableOverlayDiagnostic,
@@ -165,48 +166,16 @@ const collectMainPartsByDisposition = (
   sourceEntries: ReadonlyMap<string, Uint8Array>,
   sourceMainPart: string,
   disposition: 'drop' | 'regenerate'
-): Set<string> => {
-  const collected = new Set<string>(
-    disposition === 'regenerate'
-      ? [
-          '[Content_Types].xml',
-          '_rels/.rels',
-          sourceMainPart,
-          relationshipPartFor(sourceMainPart),
-        ]
-      : []
+): Set<string> =>
+  collectMainPartsMatching(
+    sourceEntries,
+    sourceMainPart,
+    (relType) => docxMainPartOnEdit(relType) === disposition,
+    {
+      includeChildRels: disposition === 'regenerate',
+      seedCoreParts: disposition === 'regenerate',
+    }
   );
-
-  const queue: string[] = [];
-
-  for (const rel of readRelationships(sourceEntries, sourceMainPart)) {
-    if (!rel.targetPart) continue;
-    if (docxMainPartOnEdit(rel.type) === disposition) {
-      queue.push(rel.targetPart);
-    }
-  }
-
-  while (queue.length > 0) {
-    const part = queue.shift();
-
-    if (!part || collected.has(part)) continue;
-    collected.add(part);
-    const relsPart = relationshipPartFor(part);
-
-    if (sourceEntries.has(relsPart)) {
-      collected.add(relsPart);
-      if (disposition === 'regenerate') {
-        for (const childRel of readRelationships(sourceEntries, part)) {
-          if (!childRel.external && childRel.targetPart) {
-            queue.push(childRel.targetPart);
-          }
-        }
-      }
-    }
-  }
-
-  return collected;
-};
 
 const yieldFooterNameToSource = (
   sourceEntries: ReadonlyMap<string, Uint8Array>,
@@ -378,18 +347,7 @@ export const preserveDocxSource = async (
   const copiedParts = new Set<string>();
   const copiedContentTypes = new Map<string, string>();
   const replacements = new Map<string, Uint8Array>();
-  const diagnostics: DocxDiagnostic[] = [];
-  const diagnosed = new Set<string>();
-  const diagnose = (
-    part: string,
-    reason: Extract<DocxDiagnostic, { code: 'source-part-omitted' }>['reason']
-  ) => {
-    const key = `${reason}:${part}`;
-
-    if (diagnosed.has(key)) return;
-    diagnosed.add(key);
-    diagnostics.push(omissionDiagnostic(part, reason));
-  };
+  const { diagnose, diagnostics } = createOmissionDiagnoser();
   const collectOverlayCandidate = (start: string) =>
     collectTransitiveSourceParts(
       start,

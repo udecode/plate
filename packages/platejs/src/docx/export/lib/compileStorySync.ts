@@ -124,13 +124,13 @@ export const compileStorySync = (
   const lowerer = createStoryLowerer(state);
   const { compileBlockList } = createStoryBlockCompiler(state, lowerer);
 
-  const mainOccurrence = nextOccurrence(MAIN_ROOT_KEY);
+  const mainOccurrence = nextOccurrence(storyRootKey);
   const rawBlocks = compileBlockList(
     storyDocument.children,
-    MAIN_ROOT_KEY,
+    storyRootKey,
     [],
     mainOccurrence,
-    [MAIN_ROOT_KEY],
+    [storyRootKey],
     new Set<string>()
   );
   const extractedFootnotes =

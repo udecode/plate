@@ -4,6 +4,22 @@ export const canvasWhite = (value: string) =>
 
 const HEADING_PT = ['11pt', '20pt', '16pt', '14pt', '12pt', '11pt', '11pt'];
 
+const normalizeFontFamily = (value: string): string =>
+  value
+    .split(',')
+    .map((part) => {
+      const trimmed = part.trim();
+      const single = /^'([^']+)'$/.exec(trimmed);
+      if (single) {
+        return /\s/.test(single[1]) ? `"${single[1]}"` : single[1];
+      }
+      return trimmed.replace(/^([\w-]+(?: [\w-]+)+)$/, '"$1"');
+    })
+    .join(', ');
+
+const MONOSPACE_FONT_RE = /^(?:['"]?)(?:consolas|courier\s+new|monospace)\b/i;
+const BOLD_FONT_NAME_RE = /\bbold\b/i;
+
 export function htmlInlineMarks(
   base: Readonly<Record<string, unknown>>,
   tag: string,
@@ -43,6 +59,19 @@ export function htmlInlineMarks(
   if (semantic === 'bold' || weight) {
     if (computed >= 600) marks.bold = true;
     else delete marks.bold;
+  } else if (
+    keys.has('bold') &&
+    css['font-family'] &&
+    BOLD_FONT_NAME_RE.test(css['font-family'])
+  ) {
+    marks.bold = true;
+  }
+  if (
+    keys.has('code') &&
+    css['font-family'] &&
+    MONOSPACE_FONT_RE.test(css['font-family'].trim())
+  ) {
+    marks.code = true;
   }
   if (css['font-style'] === 'italic') marks.italic = true;
   if (css['font-style'] === 'normal') delete marks.italic;
@@ -61,7 +90,8 @@ export function htmlInlineMarks(
     delete marks.subscript;
     delete marks.superscript;
   }
-  const background = keys.has('backgroundColor') && css['background-color'];
+  const background =
+    keys.has('backgroundColor') && (css['background-color'] ?? css.background);
   const hasBg = background && background !== 'transparent';
   const computedStyle =
     css['-webkit-text-stroke-width'] || css['font-variant-ligatures'];
@@ -73,9 +103,24 @@ export function htmlInlineMarks(
   ]) {
     if (!keys.has(key)) continue;
     if (docs && !tab) delete marks[key];
-    const value = css[name];
-    if (!value || value === 'transparent') continue;
+    const value =
+      key === 'backgroundColor'
+        ? (css['background-color'] ?? css.background)
+        : css[name];
+    if (!value) continue;
     const c = norm(value);
+    if (
+      (key === 'backgroundColor' &&
+        (c === 'transparent' ||
+          c === 'none' ||
+          c === 'initial' ||
+          c === 'unset')) ||
+      (key === 'color' &&
+        (c === 'windowtext' || c === 'initial' || c === 'unset'))
+    ) {
+      delete marks[key];
+      continue;
+    }
     if (docs) {
       if (key === 'fontFamily' && (c === 'arial' || c === 'arial,sans-serif')) {
         continue;
@@ -126,10 +171,7 @@ export function htmlInlineMarks(
         continue;
       }
     }
-    marks[key] =
-      key === 'fontFamily'
-        ? value.replace(/^([\w-]+(?: [\w-]+)+)(?=,|$)/, '"$1"')
-        : value;
+    marks[key] = key === 'fontFamily' ? normalizeFontFamily(value) : value;
   }
   return { computed, marks };
 }

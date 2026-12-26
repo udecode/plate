@@ -30,8 +30,6 @@ import {
   getReaderRange,
   MAIN_ROOT_KEY,
   projectEditorView,
-  withDocumentViewRead,
-  withEditorDocumentProjection,
   getCompiledPlateModel,
   getPlateRuntime,
   getPlateDecorationSources,
@@ -417,18 +415,13 @@ export const createDocxStoryRuntime = (
               `DOCX format owner "${ownerName}" is not installed.`
             );
           }
-          const resolved = withEditorDocumentProjection(
-            editor,
-            storyDocument,
-            () =>
-              getOperationContext(
-                ownerPlugin,
-                Object.freeze({
-                  schema: storySchema,
-                  value: () => storyDocument,
-                }),
-                operationKey
-              )
+          const resolved = getOperationContext(
+            ownerPlugin,
+            Object.freeze({
+              schema: storySchema,
+              value: () => storyDocument,
+            }),
+            operationKey
           );
 
           formatContextCache.set(ownerName, resolved);
@@ -514,37 +507,35 @@ export const createDocxStoryRuntime = (
         const keyView = getRootView(loc?.root ?? root);
 
         try {
-          return withDocumentViewRead(keyView, () => {
-            let direct: string | undefined;
-            try {
-              const raw = nodeKey(keyView, loc?.path ?? target);
-              direct =
-                raw !== null && raw !== undefined ? String(raw) : undefined;
-            } catch {
-              direct = undefined;
-            }
-            if (direct) return direct;
-            const viewNode = loc ? nodesGet(keyView, loc.path)?.[0] : undefined;
+          let direct: string | undefined;
+          try {
+            const raw = nodeKey(keyView, loc?.path ?? target);
+            direct =
+              raw !== null && raw !== undefined ? String(raw) : undefined;
+          } catch {
+            direct = undefined;
+          }
+          if (direct) return direct;
+          const viewNode = loc ? nodesGet(keyView, loc.path)?.[0] : undefined;
 
-            if (isElementNode(viewNode)) {
-              const rawPath = nodeKey(keyView, viewNode);
-              const viaPath =
-                rawPath !== null && rawPath !== undefined
-                  ? String(rawPath)
-                  : undefined;
-              if (viaPath) return viaPath;
-            }
-            if (
-              isElementNode(target) &&
-              typeof target.id === 'string' &&
-              target.id.length > 0
-            ) {
-              return target.id;
-            }
-            return loc
-              ? `${storyName}:${loc.root}:${loc.path.join('.')}`
-              : undefined;
-          });
+          if (isElementNode(viewNode)) {
+            const rawPath = nodeKey(keyView, viewNode);
+            const viaPath =
+              rawPath !== null && rawPath !== undefined
+                ? String(rawPath)
+                : undefined;
+            if (viaPath) return viaPath;
+          }
+          if (
+            isElementNode(target) &&
+            typeof target.id === 'string' &&
+            target.id.length > 0
+          ) {
+            return target.id;
+          }
+          return loc
+            ? `${storyName}:${loc.root}:${loc.path.join('.')}`
+            : undefined;
         } catch {
           return loc
             ? `${storyName}:${loc.root}:${loc.path.join('.')}`
@@ -569,8 +560,10 @@ export const createDocxStoryRuntime = (
         if (!ownerPlugin) {
           throw new Error(`DOCX format owner "${ownerName}" is not installed.`);
         }
-        const resolved = withDocumentViewRead(view, () =>
-          getOperationContext(ownerPlugin, view.state, operationKey)
+        const resolved = getOperationContext(
+          ownerPlugin,
+          view.state,
+          operationKey
         );
 
         byOwner.set(ownerName, resolved);
@@ -578,7 +571,7 @@ export const createDocxStoryRuntime = (
         return resolved;
       },
       readPlugin: () => undefined,
-      runInRoot: (root, fn) => withDocumentViewRead(getRootView(root), fn),
+      runInRoot: (_root, fn) => fn(),
       schema: createDetachedEditorSchema(
         getCompiledEditorSchema(baseView),
         storyDocument

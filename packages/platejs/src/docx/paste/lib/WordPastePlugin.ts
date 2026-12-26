@@ -1,12 +1,16 @@
 import {
+  type ContentSlice,
   dataTransferFormatFacet,
   definePlugin,
   type Descendant,
-  type Editor,
+  EditorHtmlApiPort,
   type ElementNode as EditorElement,
+  isElementNode,
+  isTextNode,
   type PluginDataTransferFormatDeclaration,
   provide,
 } from '../../../core';
+import { HtmlPlugin } from '../../../html';
 import {
   getHtmlComments,
   isHtmlComment,
@@ -16,11 +20,14 @@ import {
 } from '../../../html/html-dom.internal';
 import {
   cleanWordHtmlDocument,
+  DEFAULT_TEXT_PARSE_LIMITS,
+  decideInterchangeUrl,
+  hasAsciiControl,
   inlineHtmlDocumentStyleRules,
   isWordHtml,
   normalizeWordClipboardHtml,
+  utf8ByteLength,
 } from '../../html/cleanWordHtml.internal';
-import { fitsHtmlByteLimit } from '../../html/htmlLimits.internal';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
 import {
   type EquationMarkers,
@@ -28,7 +35,9 @@ import {
   parseClipboardEquation,
 } from '../../internal/wordMath';
 import { hasDocxDomParser, parseDocxHtml } from '../parser';
-import { decodeWordHtmlSlice } from './decodeWordHtmlSlice.internal';
+
+const fitsHtmlByteLimit = (source: string) =>
+  utf8ByteLength(source) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes;
 
 const WORD_EQUATION_PATTERN =
   /^\[if gte msEquation \d+\]>([\s\S]*)<!\[endif\]$/;
@@ -238,14 +247,143 @@ const hasSupportListsComment = (element: Element): boolean => {
   return found;
 };
 
+const exceedsDomLimits = (root: Node): boolean => {
+  let nodes = 0;
+  const stack: Array<{ depth: number; node: Node }> = [
+    { depth: 0, node: root },
+  ];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) break;
+    nodes += 1;
+    if (
+      nodes > DEFAULT_TEXT_PARSE_LIMITS.maxNodes ||
+      current.depth > DEFAULT_TEXT_PARSE_LIMITS.maxDepth
+    ) {
+      return true;
+    }
+    const { childNodes } = current.node;
+    for (let i = childNodes.length - 1; i >= 0; i -= 1) {
+      stack.push({ depth: current.depth + 1, node: childNodes[i] });
+    }
+  }
+
+  return false;
+};
+
+const detectLeftOutQuick = (body: HTMLElement): string[] => {
+  const elements = Array.from(body.querySelectorAll<HTMLElement>('*'));
+  const comments = getHtmlComments(body);
+  const leftOut: string[] = [];
+
+  for (const { matches, message, range, unwrap } of WORD_LEFT_OUT_PAYLOADS) {
+    const hasMatch =
+      (matches && elements.some(matches)) ||
+      (unwrap && body.querySelector(unwrap) !== null) ||
+      Boolean(range && comments.includes(range));
+    if (hasMatch) leftOut.push(message);
+  }
+
+  return leftOut;
+};
+
+const isAllowedUploadBlobUrl = (rawSrc: string): boolean => {
+  const trimmed = rawSrc.trim();
+  if (!/^blob:/i.test(trimmed)) return false;
+  if (hasAsciiControl(trimmed) || /\s/.test(trimmed)) return false;
+
+  const pageOrigin =
+    typeof globalThis.location?.origin === 'string'
+      ? globalThis.location.origin
+      : undefined;
+  if (pageOrigin && /^https?:\/\//i.test(pageOrigin)) {
+    return decideInterchangeUrl('image', trimmed, { origin: pageOrigin }).ok;
+  }
+
+  const inner = trimmed.slice('blob:'.length);
+  try {
+    const parsed = new URL(inner);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.host.length > 0
+    );
+  } catch {
+    return false;
+  }
+};
+
+const stashUploadBlobImages = (
+  body: HTMLElement,
+  allowUploadBlobs: boolean
+): Readonly<{
+  blobMap: Map<string, string>;
+  rejectedBlobCount: number;
+}> => {
+  const blobMap = new Map<string, string>();
+  let rejectedBlobCount = 0;
+
+  traverseHtmlElements(body, (element) => {
+    if (element.tagName !== 'IMG') return true;
+    const rawSrc = element.getAttribute('src');
+    if (!rawSrc || !/^blob:/i.test(rawSrc.trim())) return true;
+    if (!allowUploadBlobs || !isAllowedUploadBlobUrl(rawSrc)) {
+      element.removeAttribute('src');
+      rejectedBlobCount += 1;
+      return true;
+    }
+
+    const token = `https://editor-blob-image.invalid/${blobMap.size}`;
+    blobMap.set(token, rawSrc.trim());
+    element.setAttribute('src', token);
+    return true;
+  });
+
+  return { blobMap, rejectedBlobCount };
+};
+
+const restoreBlobUrls = (
+  nodes: readonly Descendant[],
+  blobMap: ReadonlyMap<string, string>
+): readonly Descendant[] => {
+  if (blobMap.size === 0) return nodes;
+  return nodes.map((node) => {
+    if (!isElementNode(node)) return node;
+    const restored =
+      typeof node.url === 'string' ? blobMap.get(node.url) : undefined;
+    const children = restoreBlobUrls(node.children, blobMap);
+    if (!restored && children === node.children) return node;
+    return {
+      ...node,
+      ...(restored ? { url: restored } : {}),
+      children,
+    };
+  });
+};
+
 const prepareWordHtml = (
   document: Document,
   input: string,
   rtf: string,
-  markers: EquationMarkers
-) => {
-  inlineHtmlDocumentStyleRules(document);
+  markers: EquationMarkers,
+  allowUploadBlobs: boolean
+): {
+  blobMap: Map<string, string>;
+  exceededLimits: boolean;
+  html: string;
+  leftOut: string[];
+} => {
   const { body } = document;
+  if (exceedsDomLimits(body)) {
+    return {
+      blobMap: new Map(),
+      exceededLimits: true,
+      html: '',
+      leftOut: detectLeftOutQuick(body),
+    };
+  }
+
+  inlineHtmlDocumentStyleRules(document);
   const elements = Array.from(body.querySelectorAll<HTMLElement>('*'));
   const comments = getHtmlComments(body);
   const found = WORD_LEFT_OUT_PAYLOADS.map(
@@ -407,7 +545,7 @@ const prepareWordHtml = (
         count.last[indent] = ordinal ?? expected;
         count.open[indent] = true;
       }
-      listItem.innerHTML = clonedElement.innerHTML;
+      listItem.replaceChildren(...clonedElement.childNodes);
       element.replaceWith(listItem);
 
       return;
@@ -418,8 +556,18 @@ const prepareWordHtml = (
     if (indent) {
       htmlElement.setAttribute('data-editor-html-indent', String(indent));
     }
+    if (htmlElement.style.textIndent) {
+      htmlElement.style.removeProperty('text-indent');
+    }
   });
 
+  const { blobMap, rejectedBlobCount } = stashUploadBlobImages(
+    body,
+    allowUploadBlobs
+  );
+  if (rejectedBlobCount > 0) {
+    leftOut.push('Unsafe or cross-origin blob images were left out.');
+  }
   let oversizedImage = false;
   const html = cleanWordHtmlDocument(document, rtf, {
     forceOffice: true,
@@ -432,24 +580,24 @@ const prepareWordHtml = (
     leftOut.push('Oversized Word pictures were left out.');
   }
 
-  return { html, leftOut };
+  return { blobMap, exceededLimits: false, html, leftOut };
 };
 
-type WordPasteSlice = Readonly<{
-  content: readonly Descendant[];
-  openEnd: number;
-  openStart: number;
-  roots?: Readonly<Record<string, readonly Descendant[]>>;
-}>;
+const hasSlicePayload = (nodes: readonly Descendant[]): boolean =>
+  nodes.some((node) => {
+    if (isTextNode(node)) return node.text.length > 0;
+    if (node.type !== 'paragraph') return true;
+    return hasSlicePayload(node.children);
+  });
 
-const EMPTY_SLICE: WordPasteSlice = Object.freeze({
+const EMPTY_SLICE: ContentSlice = Object.freeze({
   content: Object.freeze([]),
   openEnd: 0,
   openStart: 0,
 });
 
 const cleanWordSlice = (
-  slice: WordPasteSlice,
+  slice: ContentSlice,
   markers: EquationMarkers,
   equationKinds: Readonly<{
     allowsBlockReplacement: (node: EditorElement) => boolean;
@@ -459,7 +607,7 @@ const cleanWordSlice = (
     inline: boolean;
     inlineType?: string;
   }>
-): WordPasteSlice => {
+): ContentSlice => {
   const clean = (nodes: readonly Descendant[]) =>
     materializeEquations(nodes, markers, equationKinds);
 
@@ -479,117 +627,178 @@ const cleanWordSlice = (
   };
 };
 
-type WordPasteTransferContext = Readonly<{
-  data: string;
-  editor?: Editor;
-  registry?: Readonly<{
-    has: (key: string) => boolean;
-    type: (key: string) => string | undefined;
-  }>;
-  report?: (diagnostic: Readonly<{ impact: 'lossy'; message: string }>) => void;
-  snapshot?: Readonly<{ getData: (mime: string) => string }>;
+type ParsedHtmlSliceResult = Readonly<{
+  diagnostics?: ReadonlyArray<
+    Readonly<{ impact?: 'lossless' | 'lossy'; message?: string }>
+  >;
+  ok?: boolean;
+  slice?: ContentSlice;
 }>;
 
-const wordPasteDataTransferFormats = [
-  {
-    accept: ({ data }: WordPasteTransferContext) =>
-      typeof data === 'string' &&
-      fitsHtmlByteLimit(data) &&
-      OFFICE_HTML_MARKER_PATTERN.test(data),
-    decode: (context: WordPasteTransferContext) => {
-      const { data, editor, registry, report, snapshot } = context;
-      if (!hasDocxDomParser()) return null;
-      const document = parseDocxHtml(normalizeWordClipboardHtml(data));
+const wordPasteDataTransferFormats: readonly PluginDataTransferFormatDeclaration[] =
+  [
+    {
+      accept: ({ data }) =>
+        typeof data === 'string' &&
+        fitsHtmlByteLimit(data) &&
+        OFFICE_HTML_MARKER_PATTERN.test(data),
+      decode: (context) => {
+        const { data, editor, registry, report, snapshot } = context;
+        if (!hasDocxDomParser()) return null;
+        const document = parseDocxHtml(normalizeWordClipboardHtml(data));
 
-      if (!isOfficeDocument(document)) return null;
-      const markers = createEquationMarkers(data);
-      const prepared = prepareWordHtml(
-        document,
-        data,
-        snapshot?.getData('text/rtf') ?? '',
-        markers
-      );
-      const slice: WordPasteSlice | null = editor
-        ? decodeWordHtmlSlice(editor, prepared.html, report)
-        : null;
+        if (!isOfficeDocument(document)) return null;
+        const markers = createEquationMarkers(data);
+        const allowUploadBlobs = Boolean(
+          editor?.state.plugins.pluginKeys.has('upload')
+        );
+        const prepared = prepareWordHtml(
+          document,
+          data,
+          snapshot?.getData('text/rtf') ?? '',
+          markers,
+          allowUploadBlobs
+        );
 
-      const leftSomethingOut = prepared.leftOut.length > 0;
-
-      if (!leftSomethingOut && !slice?.content.length) return null;
-      for (const message of prepared.leftOut) {
-        report?.({ impact: 'lossy', message });
-      }
-      if (!slice) {
-        report?.({
-          impact: 'lossy',
-          message: 'Word content is too large or too deeply nested to paste.',
-        });
-
-        return EMPTY_SLICE;
-      }
-
-      const hasRegistry = typeof registry?.has === 'function';
-      const blockType =
-        hasRegistry && registry.has('equation')
-          ? registry.type('equation')
-          : editor?.state.plugins.pluginKeys.has('equation')
-            ? 'equation'
-            : undefined;
-      const inlineType =
-        hasRegistry && registry.has('inlineEquation')
-          ? registry.type('inlineEquation')
-          : editor?.state.plugins.pluginKeys.has('inlineEquation')
-            ? 'inlineEquation'
-            : undefined;
-      const compiledSchema = editor?.state.schema;
-      const rootAdmission = new Map<string, boolean>();
-      const allowsChild = (
-        parentType: string | undefined,
-        childType: string
-      ) => {
-        if (!compiledSchema) return true;
-        if (parentType !== undefined) {
-          if (parentType === 'codeBlock' || parentType === 'code_block') {
-            return false;
+        const leftSomethingOut = prepared.leftOut.length > 0;
+        if (prepared.exceededLimits) {
+          if (!leftSomethingOut) return null;
+          for (const message of prepared.leftOut) {
+            report?.({ impact: 'lossy', message });
           }
-          return compiledSchema.allowsElementType(parentType, childType);
+          report?.({
+            impact: 'lossy',
+            message: 'Word content is too large or too deeply nested to paste.',
+          });
+          return EMPTY_SLICE;
         }
-        const cached = rootAdmission.get(childType);
 
-        if (cached !== undefined) return cached;
-        const allowed = compiledSchema.element(childType) !== undefined;
-        rootAdmission.set(childType, allowed);
+        const htmlPort = editor?.getPort(EditorHtmlApiPort);
+        const parsed = htmlPort?.parseSlice(prepared.html, {
+          limits: { maxBytes: Number.MAX_SAFE_INTEGER },
+          lossPolicy: 'allow',
+        }) as ParsedHtmlSliceResult | null | undefined;
 
-        return allowed;
-      };
+        const rawSlice = parsed?.ok ? parsed.slice : null;
+        const restoredContent = rawSlice
+          ? restoreBlobUrls(rawSlice.content, prepared.blobMap)
+          : null;
+        const hasContent =
+          restoredContent !== null && hasSlicePayload(restoredContent);
+        const slice: ContentSlice | null =
+          rawSlice && restoredContent
+            ? {
+                ...rawSlice,
+                content: hasContent ? restoredContent : Object.freeze([]),
+                ...(rawSlice.roots
+                  ? {
+                      roots: Object.fromEntries(
+                        Object.entries(rawSlice.roots).map(
+                          ([root, children]) => [
+                            root,
+                            restoreBlobUrls(children, prepared.blobMap),
+                          ]
+                        )
+                      ),
+                    }
+                  : {}),
+              }
+            : null;
 
-      return cleanWordSlice(slice, markers, {
-        allowsBlockReplacement: (node) =>
-          compiledSchema
-            ? !compiledSchema.isVoid(node.type) &&
-              !compiledSchema.isInline(node.type)
-            : true,
-        allowsChild,
-        block: blockType !== undefined,
-        ...(blockType ? { blockType } : {}),
-        inline: inlineType !== undefined,
-        ...(inlineType ? { inlineType } : {}),
-      });
+        if (!leftSomethingOut && !slice?.content.length) return null;
+        for (const message of prepared.leftOut) {
+          report?.({ impact: 'lossy', message });
+        }
+        if (parsed?.diagnostics) {
+          for (const diagnostic of parsed.diagnostics) {
+            if (typeof diagnostic.message === 'string') {
+              report?.({
+                impact: diagnostic.impact ?? 'lossy',
+                message: diagnostic.message,
+              });
+            }
+          }
+        }
+        if (!slice) {
+          report?.({
+            impact: 'lossy',
+            message: 'Word content is too large or too deeply nested to paste.',
+          });
+
+          return EMPTY_SLICE;
+        }
+
+        const hasRegistry = typeof registry?.has === 'function';
+        const blockType =
+          hasRegistry && registry.has('equation')
+            ? registry.type('equation')
+            : editor?.state.plugins.pluginKeys.has('equation')
+              ? 'equation'
+              : undefined;
+        const inlineType =
+          hasRegistry && registry.has('inlineEquation')
+            ? registry.type('inlineEquation')
+            : editor?.state.plugins.pluginKeys.has('inlineEquation')
+              ? 'inlineEquation'
+              : undefined;
+        const compiledSchema = editor?.state.schema;
+        const rootAdmission = new Map<string, boolean>();
+        const allowsChild = (
+          parentType: string | undefined,
+          childType: string
+        ) => {
+          if (!compiledSchema) return true;
+          if (parentType !== undefined) {
+            if (
+              parentType === 'codeBlock' ||
+              parentType === 'code_block' ||
+              compiledSchema.getElementSlicePolicy?.(parentType)?.plainText
+            ) {
+              return false;
+            }
+            return compiledSchema.allowsElementType(parentType, childType);
+          }
+          const cached = rootAdmission.get(childType);
+
+          if (cached !== undefined) return cached;
+          const allowed =
+            typeof compiledSchema.canInsert === 'function'
+              ? compiledSchema.canInsert('root', childType)
+              : compiledSchema.element(childType) !== undefined &&
+                !compiledSchema.isInline(childType);
+          rootAdmission.set(childType, allowed);
+
+          return allowed;
+        };
+
+        return cleanWordSlice(slice, markers, {
+          allowsBlockReplacement: (node) =>
+            compiledSchema
+              ? !compiledSchema.isVoid(node.type) &&
+                !compiledSchema.isInline(node.type) &&
+                !compiledSchema.getElementSlicePolicy?.(node.type)?.plainText &&
+                node.type !== 'codeBlock' &&
+                node.type !== 'code_block'
+              : true,
+          allowsChild,
+          block: blockType !== undefined,
+          ...(blockType ? { blockType } : {}),
+          inline: inlineType !== undefined,
+          ...(inlineType ? { inlineType } : {}),
+        });
+      },
+      mimeType: 'text/html',
+      priority: 100,
+      scope: 'document',
     },
-    mimeType: 'text/html',
-    priority: 100,
-    scope: 'document',
-  },
-];
+  ];
 
 /** Normalizes Word clipboard payloads before the installed HTML parser runs. */
 export const WordPastePlugin = definePlugin({
   build: () =>
     wordPasteDataTransferFormats.map((format) =>
-      provide(
-        dataTransferFormatFacet,
-        format as PluginDataTransferFormatDeclaration
-      )
+      provide(dataTransferFormatFacet, format)
     ),
   key: 'wordPaste',
+  requires: [HtmlPlugin],
 });

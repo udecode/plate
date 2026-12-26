@@ -1,5 +1,6 @@
 import type { Descendant, ElementNode } from '../core';
 import { isUnsafeCssValue } from '../core/render-spec';
+import { isSafeStyleValue } from '../interchange/css-safety';
 import { serializeAttrs } from './core-html';
 import { parseStyleDeclarations as parseInlineStyleDecls } from './html-parse';
 
@@ -83,7 +84,10 @@ function solveWidths(exact: Array<number | null>, spans: WidthConstraint[]) {
 
 export function decodeHtmlTable(
   table: HtmlElement,
-  decodeBlocks: (children: readonly HtmlNode[]) => Descendant[]
+  decodeBlocks: (
+    children: readonly HtmlNode[],
+    cell?: HtmlElement
+  ) => Descendant[]
 ): ElementNode {
   const groups: HtmlElement[][] = [];
   let direct: HtmlElement[] = [];
@@ -167,16 +171,45 @@ export function decodeHtmlTable(
           work += colSpan;
           constraints.push({ count: colSpan, start: col, total: width });
         }
-        const content = decodeBlocks(cell.children);
+        const content = decodeBlocks(cell.children, cell);
         const va = style['vertical-align'];
         const bg = style['background-color'] ?? style.background;
         const borders: Record<string, unknown> = {};
         for (const side of SIDES) {
+          const shorthand = style[`border-${side}`] ?? style.border ?? '';
           const m = /^([\d.]+)px\s+(solid|dashed|dotted|double)\s+(.+)$/i.exec(
-            style[`border-${side}`] ?? style.border ?? ''
+            shorthand
           );
-          if (m && pos(Number(m[1])) && !isUnsafeCssValue(m[3])) {
+          if (
+            m &&
+            pos(Number(m[1])) &&
+            !isUnsafeCssValue(m[3]) &&
+            isSafeStyleValue(m[3])
+          ) {
             borders[side] = { color: m[3], style: m[2], width: Number(m[1]) };
+            continue;
+          }
+          const sideStyle = style[`border-${side}-style`]?.toLowerCase();
+          const sideWidth = px(style[`border-${side}-width`]);
+          const sideColor = style[`border-${side}-color`];
+          if (
+            sideStyle &&
+            /^(?:solid|dashed|dotted|double|groove|ridge|inset|outset)$/.test(
+              sideStyle
+            ) &&
+            pos(sideWidth)
+          ) {
+            const safeColor =
+              sideColor &&
+              !isUnsafeCssValue(sideColor) &&
+              isSafeStyleValue(sideColor)
+                ? sideColor
+                : undefined;
+            borders[side] = {
+              ...(safeColor ? { color: safeColor } : {}),
+              style: sideStyle,
+              width: sideWidth,
+            };
           }
         }
         cells.push({
@@ -188,7 +221,9 @@ export function decodeHtmlTable(
           ...(colSpan > 1 ? { colSpan } : {}),
           ...(rowSpan > 1 ? { rowSpan } : {}),
           ...(va === 'middle' || va === 'bottom' ? { verticalAlign: va } : {}),
-          ...(bg && !isUnsafeCssValue(bg) ? { backgroundColor: bg } : {}),
+          ...(bg && !isUnsafeCssValue(bg) && isSafeStyleValue(bg)
+            ? { backgroundColor: bg }
+            : {}),
           ...(Object.keys(borders).length ? { borders } : {}),
         });
         col += colSpan;

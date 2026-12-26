@@ -527,9 +527,30 @@ export const substituteReviewBindings = (
     resultNodes.push(remapUnreplacedNodeListId(decoded.nodes[i]));
   }
 
-  const pathEquals = (left: Path, right: Path) =>
-    left.length === right.length &&
-    left.every((value, index) => value === right[index]);
+  const pathKey = (path: Path) => path.join(',');
+  const groupEntryByOldTop = new Map<
+    number,
+    Readonly<{
+      group: (typeof groupRecords)[number];
+      groupIdx: number;
+      sourceLeafByPath: ReadonlyMap<
+        string,
+        (typeof groupRecords)[number]['sourceLeaves'][number]
+      >;
+    }>
+  >();
+
+  for (let groupIdx = 0; groupIdx < groupRecords.length; groupIdx += 1) {
+    const group = groupRecords[groupIdx];
+    const sourceLeafByPath = new Map(
+      group.sourceLeaves.map((leaf) => [pathKey(leaf.path), leaf] as const)
+    );
+    const entry = { group, groupIdx, sourceLeafByPath };
+
+    for (let oldTop = group.from; oldTop <= group.to; oldTop += 1) {
+      groupEntryByOldTop.set(oldTop, entry);
+    }
+  }
 
   const remappedEndpoints = new Map<
     string,
@@ -552,14 +573,16 @@ export const substituteReviewBindings = (
         return { offset: pt.offset, path: [nextTop, ...pt.path.slice(1)] };
       }
 
-      const group = groupRecords.find(
-        (candidate) => oldTop >= candidate.from && oldTop <= candidate.to
-      );
+      const groupEntry = groupEntryByOldTop.get(oldTop);
 
-      if (!group || group.sourceText !== group.targetText) return undefined;
-      const sourceLeaf = group.sourceLeaves.find((leaf) =>
-        pathEquals(leaf.path, pt.path)
-      );
+      if (
+        !groupEntry ||
+        groupEntry.group.sourceText !== groupEntry.group.targetText
+      ) {
+        return undefined;
+      }
+      const { group, sourceLeafByPath } = groupEntry;
+      const sourceLeaf = sourceLeafByPath.get(pathKey(pt.path));
 
       if (!sourceLeaf || group.targetLeaves.length === 0) return undefined;
       const absoluteOffset = sourceLeaf.start + pt.offset;
@@ -623,19 +646,16 @@ export const substituteReviewBindings = (
           if (direct + 1 > maxEnd) maxEnd = direct + 1;
           continue;
         }
-        const groupRecord = groupRecords.find(
-          (record) => i >= record.from && i <= record.to
-        );
+        const groupEntry = groupEntryByOldTop.get(i);
 
-        if (groupRecord) {
-          const groupIdx = groupRecords.indexOf(groupRecord);
-          const groupNodeCount = groups[groupIdx]?.nodes.length ?? 0;
+        if (groupEntry) {
+          const groupNodeCount = groups[groupEntry.groupIdx]?.nodes.length ?? 0;
 
-          if (groupRecord.resultStart < minStart) {
-            minStart = groupRecord.resultStart;
+          if (groupEntry.group.resultStart < minStart) {
+            minStart = groupEntry.group.resultStart;
           }
-          if (groupRecord.resultStart + groupNodeCount > maxEnd) {
-            maxEnd = groupRecord.resultStart + groupNodeCount;
+          if (groupEntry.group.resultStart + groupNodeCount > maxEnd) {
+            maxEnd = groupEntry.group.resultStart + groupNodeCount;
           }
         }
       }

@@ -62,12 +62,34 @@ const resolveTarget = (owner: string, target: string): string | null => {
   return path.length > 0 ? path.join('/') : null;
 };
 
+export const findEntryKey = (
+  entries: ReadonlyMap<string, Uint8Array>,
+  target: string
+): string | undefined => {
+  if (entries.has(target)) return target;
+  const lower = target.toLowerCase();
+  for (const key of entries.keys()) {
+    if (key.toLowerCase() === lower) return key;
+  }
+  return undefined;
+};
+
+export const getEntryCaseInsensitive = (
+  entries: ReadonlyMap<string, Uint8Array>,
+  target: string
+): Uint8Array | undefined => {
+  const direct = entries.get(target);
+  if (direct !== undefined) return direct;
+  const key = findEntryKey(entries, target);
+  return key !== undefined ? entries.get(key) : undefined;
+};
+
 /** Read the relationships a part owns; the package root is the empty part. */
 export const readRelationships = (
   entries: ReadonlyMap<string, Uint8Array>,
   owner: string
 ): readonly DocxRelationship[] => {
-  const source = entries.get(relationshipPartFor(owner));
+  const source = getEntryCaseInsensitive(entries, relationshipPartFor(owner));
 
   if (!source) return Object.freeze([]);
   const document = parseXmlTree(decodeXml(source));

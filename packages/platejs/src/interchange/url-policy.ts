@@ -353,11 +353,12 @@ export const sanitizeInterchangeSrcset = (
 };
 
 /**
- * Whether `value` is a canonical content-addressed blob URI (`blob:<64-lowercase-hex>`),
- * disjoint from ephemeral browser `URL.createObjectURL` strings.
+ * Whether `value` is a canonical content-addressed blob URI (`blob:<64-lowercase-hex>`
+ * or `blob:sha256:<64-lowercase-hex>`), disjoint from ephemeral browser `URL.createObjectURL` strings.
  */
 export const isCanonicalBlobUri = (value: unknown): value is string =>
-  typeof value === 'string' && CANONICAL_BLOB_URI.test(value);
+  typeof value === 'string' &&
+  (CANONICAL_BLOB_URI.test(value) || SHA256_BLOB_URI.test(value));
 
 export const isWellFormedBlobUrl = (url: string): boolean => {
   if (!/^blob:/i.test(url)) return false;

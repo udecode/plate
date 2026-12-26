@@ -1,5 +1,6 @@
 import {
   type DocxRelationship,
+  findEntryKey,
   readRelationships,
 } from '../../internal/packageParts';
 
@@ -74,11 +75,12 @@ const firstInternalTarget = (
     (rel) => !rel.external && rel.targetPart && types.has(rel.type)
   );
 
-  if (match?.targetPart && entries.has(match.targetPart)) {
-    return match.targetPart;
+  if (match?.targetPart) {
+    const found = findEntryKey(entries, match.targetPart);
+    if (found) return found;
   }
 
-  return fallback && entries.has(fallback) ? fallback : undefined;
+  return fallback ? findEntryKey(entries, fallback) : undefined;
 };
 
 const allInternalTargets = (
@@ -90,17 +92,15 @@ const allInternalTargets = (
   const seen = new Set<string>();
 
   for (const rel of relationships) {
-    if (
-      rel.external ||
-      !rel.targetPart ||
-      !types.has(rel.type) ||
-      !entries.has(rel.targetPart) ||
-      seen.has(rel.targetPart)
-    ) {
+    if (rel.external || !rel.targetPart || !types.has(rel.type)) {
       continue;
     }
-    seen.add(rel.targetPart);
-    result.push(rel.targetPart);
+    const found = findEntryKey(entries, rel.targetPart);
+    if (!found || seen.has(found)) {
+      continue;
+    }
+    seen.add(found);
+    result.push(found);
   }
 
   return Object.freeze(result);
@@ -116,15 +116,18 @@ export const resolveDocxPackageParts = (
   preferredMainPart?: string
 ): ResolvedDocxParts => {
   const rootRels = safeReadRelationships(entries, '');
+  const resolvedPreferred = preferredMainPart
+    ? findEntryKey(entries, preferredMainPart)
+    : undefined;
   const mainDocumentPart =
-    preferredMainPart && entries.has(preferredMainPart)
-      ? preferredMainPart
-      : (firstInternalTarget(
-          rootRels,
-          OFFICE_DOCUMENT_TYPES,
-          entries,
-          'word/document.xml'
-        ) ?? 'word/document.xml');
+    resolvedPreferred ??
+    firstInternalTarget(
+      rootRels,
+      OFFICE_DOCUMENT_TYPES,
+      entries,
+      'word/document.xml'
+    ) ??
+    'word/document.xml';
   const mainRels = safeReadRelationships(entries, mainDocumentPart);
 
   const headerParts = new Set<string>(
@@ -137,9 +140,10 @@ export const resolveDocxPackageParts = (
   // Also include unlinked default-named header/footer entries so malformed
   // packages with orphaned header/footer parts are still inspected honestly.
   for (const name of entries.keys()) {
-    if (name.startsWith('word/header') && !name.includes('/_rels/')) {
+    const lower = name.toLowerCase();
+    if (lower.startsWith('word/header') && !lower.includes('/_rels/')) {
       headerParts.add(name);
-    } else if (name.startsWith('word/footer') && !name.includes('/_rels/')) {
+    } else if (lower.startsWith('word/footer') && !lower.includes('/_rels/')) {
       footerParts.add(name);
     }
   }

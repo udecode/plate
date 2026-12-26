@@ -26,6 +26,18 @@ export type StoredZipEntry = Readonly<{
   name: string;
 }>;
 
+/** Prepared entry payload for pure-TS PKZIP STORE or DEFLATE archive generation. */
+export type ZipArchiveEntry = Readonly<{
+  compressedData: Uint8Array;
+  crc32: number;
+  method: 0 | 8;
+  name: string;
+  uncompressedSize: number;
+}>;
+
+const MAX_UINT16 = 0xff_ff;
+const MAX_UINT32 = 0xff_ff_ff_ff;
+
 /** Pure ES2023+DOM IEEE 802.3 CRC-32 checksum with zero Node dependencies. */
 export function computeCrc32(bytes: Uint8Array): number {
   let crc = 0xff_ff_ff_ff;
@@ -37,28 +49,63 @@ export function computeCrc32(bytes: Uint8Array): number {
 }
 
 /**
- * Pure ES2023+DOM deterministic PKZIP STORE archive builder with UTF-8 filenames
- * and fixed DOS timestamp (1980-01-01 00:00:00).
+ * Pure ES2023+DOM PKZIP archive builder supporting STORE (0) and DEFLATE (8)
+ * entries with strict 16/32-bit header bounds validation.
  */
-export function buildStoredZip(entries: readonly StoredZipEntry[]): Uint8Array {
+export function buildZipArchive(
+  entries: readonly ZipArchiveEntry[],
+  options?: Readonly<{ dosDate?: number; dosTime?: number }>
+): Uint8Array {
+  if (entries.length > MAX_UINT16) {
+    throw new RangeError(
+      `ZIP entry count ${String(entries.length)} exceeds 16-bit header limit.`
+    );
+  }
+  const dosDate = options?.dosDate ?? ZIP_DOS_DATE;
+  const dosTime = options?.dosTime ?? ZIP_DOS_TIME;
+
   const prepared = entries.map((entry) => {
     const nameBytes = UTF8_ENCODER.encode(entry.name);
-    const dataBytes = entry.data;
+    if (nameBytes.byteLength > MAX_UINT16) {
+      throw new RangeError(
+        `ZIP entry name length ${String(nameBytes.byteLength)} exceeds 16-bit header limit.`
+      );
+    }
+    if (
+      entry.compressedData.byteLength > MAX_UINT32 ||
+      entry.uncompressedSize > MAX_UINT32
+    ) {
+      throw new RangeError(
+        `ZIP entry "${entry.name}" size exceeds 32-bit header limit.`
+      );
+    }
 
     return {
-      crc: computeCrc32(dataBytes),
-      dataBytes,
+      compBytes: entry.compressedData,
+      crc: entry.crc32 >>> 0,
+      method: entry.method,
       nameBytes,
       offset: 0,
+      uncompLen: entry.uncompressedSize,
     };
   });
 
   let localTotal = 0;
   let cdTotal = 0;
   for (const item of prepared) {
+    if (localTotal > MAX_UINT32) {
+      throw new RangeError(
+        'ZIP local header offset exceeds 32-bit header limit.'
+      );
+    }
     item.offset = localTotal;
-    localTotal += 30 + item.nameBytes.byteLength + item.dataBytes.byteLength;
+    localTotal += 30 + item.nameBytes.byteLength + item.compBytes.byteLength;
     cdTotal += 46 + item.nameBytes.byteLength;
+  }
+  if (localTotal > MAX_UINT32 || cdTotal > MAX_UINT32) {
+    throw new RangeError(
+      'ZIP central directory bounds exceed 32-bit header limit.'
+    );
   }
 
   const out = new Uint8Array(localTotal + cdTotal + 22);
@@ -69,17 +116,17 @@ export function buildStoredZip(entries: readonly StoredZipEntry[]): Uint8Array {
     view.setUint32(cursor, ZIP_LFH_SIG, true);
     view.setUint16(cursor + 4, 20, true);
     view.setUint16(cursor + 6, ZIP_UTF8_FLAG, true);
-    view.setUint16(cursor + 8, 0, true);
-    view.setUint16(cursor + 10, ZIP_DOS_TIME, true);
-    view.setUint16(cursor + 12, ZIP_DOS_DATE, true);
+    view.setUint16(cursor + 8, item.method, true);
+    view.setUint16(cursor + 10, dosTime, true);
+    view.setUint16(cursor + 12, dosDate, true);
     view.setUint32(cursor + 14, item.crc, true);
-    view.setUint32(cursor + 18, item.dataBytes.byteLength, true);
-    view.setUint32(cursor + 22, item.dataBytes.byteLength, true);
+    view.setUint32(cursor + 18, item.compBytes.byteLength, true);
+    view.setUint32(cursor + 22, item.uncompLen, true);
     view.setUint16(cursor + 26, item.nameBytes.byteLength, true);
     view.setUint16(cursor + 28, 0, true);
     out.set(item.nameBytes, cursor + 30);
-    out.set(item.dataBytes, cursor + 30 + item.nameBytes.byteLength);
-    cursor += 30 + item.nameBytes.byteLength + item.dataBytes.byteLength;
+    out.set(item.compBytes, cursor + 30 + item.nameBytes.byteLength);
+    cursor += 30 + item.nameBytes.byteLength + item.compBytes.byteLength;
   }
 
   const cdStart = cursor;
@@ -88,12 +135,12 @@ export function buildStoredZip(entries: readonly StoredZipEntry[]): Uint8Array {
     view.setUint16(cursor + 4, 20, true);
     view.setUint16(cursor + 6, 20, true);
     view.setUint16(cursor + 8, ZIP_UTF8_FLAG, true);
-    view.setUint16(cursor + 10, 0, true);
-    view.setUint16(cursor + 12, ZIP_DOS_TIME, true);
-    view.setUint16(cursor + 14, ZIP_DOS_DATE, true);
+    view.setUint16(cursor + 10, item.method, true);
+    view.setUint16(cursor + 12, dosTime, true);
+    view.setUint16(cursor + 14, dosDate, true);
     view.setUint32(cursor + 16, item.crc, true);
-    view.setUint32(cursor + 20, item.dataBytes.byteLength, true);
-    view.setUint32(cursor + 24, item.dataBytes.byteLength, true);
+    view.setUint32(cursor + 20, item.compBytes.byteLength, true);
+    view.setUint32(cursor + 24, item.uncompLen, true);
     view.setUint16(cursor + 28, item.nameBytes.byteLength, true);
     view.setUint16(cursor + 30, 0, true);
     view.setUint16(cursor + 32, 0, true);
@@ -115,6 +162,22 @@ export function buildStoredZip(entries: readonly StoredZipEntry[]): Uint8Array {
   view.setUint16(cursor + 20, 0, true);
 
   return out;
+}
+
+/**
+ * Pure ES2023+DOM deterministic PKZIP STORE archive builder with UTF-8 filenames
+ * and fixed DOS timestamp (1980-01-01 00:00:00).
+ */
+export function buildStoredZip(entries: readonly StoredZipEntry[]): Uint8Array {
+  return buildZipArchive(
+    entries.map((entry) => ({
+      compressedData: entry.data,
+      crc32: computeCrc32(entry.data),
+      method: 0,
+      name: entry.name,
+      uncompressedSize: entry.data.byteLength,
+    }))
+  );
 }
 
 /** Locate the End of Central Directory (EOCD) signature scanning backwards with exact trailing length. */
@@ -140,6 +203,8 @@ export type BoundedDeflateOptions = Readonly<{
   maxEntryBytes: number;
   maxExpandedBytes: number;
   minRatioCheckBytes: number;
+  onprogress?: (entryBytes: number) => void;
+  signal?: AbortSignal;
   totalExpandedBefore?: number;
 }>;
 
@@ -210,12 +275,19 @@ export async function inflateDeflateRawBounded(
 
   try {
     while (true) {
+      if (options.signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw (
+          options.signal.reason ?? new DOMException('Aborted', 'AbortError')
+        );
+      }
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
 
       entryBytes += value.byteLength;
       const totalExpanded = totalExpandedBefore + entryBytes;
+      options.onprogress?.(entryBytes);
 
       if (entryBytes > options.maxEntryBytes) {
         await reader.cancel().catch(() => {});
@@ -259,8 +331,16 @@ export async function inflateDeflateRawBounded(
 
       chunks.push(value);
     }
-  } catch {
+  } catch (error) {
     await reader.cancel().catch(() => {});
+    if (
+      options.signal?.aborted ||
+      (options.onprogress &&
+        error instanceof Error &&
+        error.name === 'DocxPackageError')
+    ) {
+      throw error;
+    }
     return {
       kind: 'invalid',
       message: 'Failed to decompress DEFLATE ZIP entry.',

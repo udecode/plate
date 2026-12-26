@@ -529,7 +529,7 @@ export const createStoryBlockCompiler = (
       previousProps = collectElementProperties(prevElement, root, path);
       previousListItem = listItemOf(
         listInstalled,
-        () => storyRuntime.listOrdinal(root, element, path),
+        () => storyRuntime.listOrdinal(root, prevElement, path),
         prevElement,
         {
           id: typeof prevElement.listId === 'string' ? prevElement.listId : '',

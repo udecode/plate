@@ -209,13 +209,18 @@ export class DocxNumberingRegistry {
       listState = this.createPlateList(type, levels);
       this.plateLists.set(listId, listState);
     }
+    const primaryState = listState;
     if ((listState.definition.firstKindByLevel.get(level) ?? type) !== type) {
       const otherKey = `${type}:${listId}`;
-      const other =
-        this.plateListsOfOtherKind.get(otherKey) ??
-        this.createPlateList(type, levels);
+      let other = this.plateListsOfOtherKind.get(otherKey);
 
-      this.plateListsOfOtherKind.set(otherKey, other);
+      if (
+        !other ||
+        (other.definition.firstKindByLevel.get(level) ?? type) !== type
+      ) {
+        other = this.createPlateList(type, levels);
+        this.plateListsOfOtherKind.set(otherKey, other);
+      }
       listState = other;
     }
 
@@ -229,15 +234,24 @@ export class DocxNumberingRegistry {
         explicitStyles.set(level, marker.explicitStyle);
       }
     }
-    for (
-      let deeper = level + 1;
-      deeper < listState.counters.length;
-      deeper += 1
-    ) {
-      if (level + 1 <= (rules.get(deeper)?.restartAfter ?? deeper)) {
-        listState.counters[deeper] = undefined;
+    const resetDeeperCounters = (state: PlateListNumbering | undefined) => {
+      if (!state) return;
+      for (
+        let deeper = level + 1;
+        deeper < state.counters.length;
+        deeper += 1
+      ) {
+        if (
+          level + 1 <=
+          (state.definition.rules.get(deeper)?.restartAfter ?? deeper)
+        ) {
+          state.counters[deeper] = undefined;
+        }
       }
-    }
+    };
+    resetDeeperCounters(primaryState);
+    resetDeeperCounters(this.plateListsOfOtherKind.get(`ol:${listId}`));
+    resetDeeperCounters(this.plateListsOfOtherKind.get(`ul:${listId}`));
 
     const start = marker.kind === 'numbered' ? marker.number : 1;
     const restart = marker.kind === 'numbered' && marker.restart;

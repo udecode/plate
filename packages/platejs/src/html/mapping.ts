@@ -508,7 +508,7 @@ export function compileMappings(editor: Editor) {
         }
         return name === 'bold'
           ? !/^(?:normal|[1-4]00)$/.test(element.style.fontWeight)
-          : true;
+          : element.style.fontStyle !== 'normal';
       },
       encode: ({ value }: { value: unknown }) =>
         name === 'color' ? { style: { color: value }, tag } : { tag },

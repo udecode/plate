@@ -1,7 +1,7 @@
 import {
+  CommentsPort,
   type Descendant,
   type Editor,
-  hasPlugin,
   isElementNode,
   isTextNode,
   pointCompare,
@@ -11,11 +11,10 @@ import {
   rangeIsCollapsed,
   valueGet,
 } from '../../../core';
-import {
-  CommentsPlugin,
-  commentsAttachment,
-  commentsGetThreads,
-} from '../../../features/comments';
+import type {
+  CommentAttachment,
+  CommentThread,
+} from '../../../features/comments/types';
 import {
   getStoredDocxCommentEditor,
   isWordCommentUserId,
@@ -201,8 +200,9 @@ export const toDocxComments = (
   options: ToDocxCommentsOptions
 ): ExportedDocxComments => {
   const storedEditor = getStoredDocxCommentEditor(editor);
+  const commentsPort = storedEditor.getPort(CommentsPort);
 
-  if (!hasPlugin(storedEditor, CommentsPlugin)) {
+  if (!commentsPort) {
     return Object.freeze({
       comments: Object.freeze([]),
       omittedCount: 0,
@@ -228,95 +228,101 @@ export const toDocxComments = (
   > = [];
   let omittedCount = 0;
 
-  commentsGetThreads(storedEditor).forEach((thread) => {
-    const attachment = commentsAttachment(storedEditor, thread.id);
-    let targetRange: Range | null = null;
+  (commentsPort.getThreads(storedEditor) as readonly CommentThread[]).forEach(
+    (thread) => {
+      const attachment = commentsPort.attachment(
+        storedEditor,
+        thread.id
+      ) as CommentAttachment | null;
+      let targetRange: Range | null = null;
 
-    if (attachment?.type === 'range' && attachment.status === 'attached') {
-      targetRange = attachment.range;
-    } else if (
-      attachment?.type === 'change' &&
-      projection === 'review' &&
-      attachment.status === 'pending' &&
-      attachment.ranges.length > 0
-    ) {
-      const sorted = [...attachment.ranges].sort(compareRanges);
+      if (attachment?.type === 'range' && attachment.status === 'attached') {
+        targetRange = attachment.range;
+      } else if (
+        attachment?.type === 'change' &&
+        projection === 'review' &&
+        attachment.status === 'pending' &&
+        attachment.ranges.length > 0
+      ) {
+        const sorted = [...attachment.ranges].sort(compareRanges);
 
-      targetRange =
-        sorted.find((candidate) => !rangeIsCollapsed(candidate)) ?? null;
-    }
+        targetRange =
+          sorted.find((candidate) => !rangeIsCollapsed(candidate)) ?? null;
+      }
 
-    if (!targetRange) {
-      omittedCount += 1;
+      if (!targetRange) {
+        omittedCount += 1;
 
-      return;
-    }
+        return;
+      }
 
-    if (thread.messages.length === 0) {
-      omittedCount += 1;
+      if (thread.messages.length === 0) {
+        omittedCount += 1;
 
-      return;
-    }
+        return;
+      }
 
-    const rootMessage = thread.messages[0];
-    const rootOriginal = rootMessage
-      ? originals?.get(`${thread.id}:${rootMessage.id}`)
-      : undefined;
-    const parentId = rootMessage
-      ? (rootOriginal?.id ?? `${thread.id}:${rootMessage.id}`)
-      : null;
-    const rootRangeUnchanged = Boolean(
-      rootOriginal?.target?.range &&
-      rangeEquals(rootOriginal.target.range, targetRange)
-    );
+      const rootMessage = thread.messages[0];
+      const rootOriginal = rootMessage
+        ? originals?.get(`${thread.id}:${rootMessage.id}`)
+        : undefined;
+      const parentId = rootMessage
+        ? (rootOriginal?.id ?? `${thread.id}:${rootMessage.id}`)
+        : null;
+      const rootRangeUnchanged = Boolean(
+        rootOriginal?.target?.range &&
+        rangeEquals(rootOriginal.target.range, targetRange)
+      );
 
-    thread.messages.forEach((message, index) => {
-      const key = `${thread.id}:${message.id}`;
-      const original = originals?.get(key);
-      const authorProfile = getAuthor?.(message.userId);
-      const name = authorProfile?.name.trim() || 'Unknown';
-      const initials = authorProfile?.initials?.trim() || deriveInitials(name);
-      const author =
-        original && isWordCommentUserId(message.userId)
-          ? original.author
-          : Object.freeze({
-              ...(initials ? { initials } : {}),
-              name,
-            });
-      const resolved =
-        index === 0
-          ? thread.resolution !== null
-            ? true
-            : original?.resolved === null
-              ? null
-              : false
-          : null;
-      const reactions = readMessageReactions(message.data, getAuthor);
-      const comment: DocxComment = Object.freeze({
-        author,
-        body: message.body,
-        createdAt: original ? original.createdAt : message.createdAt,
-        durableId: original?.durableId ?? null,
-        id: original?.id ?? key,
-        parentId: index === 0 ? null : parentId,
-        ...(reactions ? { reactions } : {}),
-        resolved,
-        target:
-          index > 0 &&
-          original?.target &&
-          rootRangeUnchanged &&
-          isValidStoredRange(storedDocument, original.target.range)
-            ? original.target
-            : Object.freeze({ range: targetRange }),
+      thread.messages.forEach((message, index) => {
+        const key = `${thread.id}:${message.id}`;
+        const original = originals?.get(key);
+        const authorProfile = getAuthor?.(message.userId);
+        const name = authorProfile?.name.trim() || 'Unknown';
+        const initials =
+          authorProfile?.initials?.trim() || deriveInitials(name);
+        const author =
+          original && isWordCommentUserId(message.userId)
+            ? original.author
+            : Object.freeze({
+                ...(initials ? { initials } : {}),
+                name,
+              });
+        const resolved =
+          index === 0
+            ? thread.resolution !== null
+              ? true
+              : original?.resolved === null
+                ? null
+                : false
+            : null;
+        const reactions = readMessageReactions(message.data, getAuthor);
+        const comment: DocxComment = Object.freeze({
+          author,
+          body: message.body,
+          createdAt: original ? original.createdAt : message.createdAt,
+          durableId: original?.durableId ?? null,
+          id: original?.id ?? key,
+          parentId: index === 0 ? null : parentId,
+          ...(reactions ? { reactions } : {}),
+          resolved,
+          target:
+            index > 0 &&
+            original?.target &&
+            rootRangeUnchanged &&
+            isValidStoredRange(storedDocument, original.target.range)
+              ? original.target
+              : Object.freeze({ range: targetRange }),
+        });
+
+        emitted.push({
+          comment,
+          emitIndex: emitted.length,
+          originalIndex: originalOrder.get(key) ?? Number.MAX_SAFE_INTEGER,
+        });
       });
-
-      emitted.push({
-        comment,
-        emitIndex: emitted.length,
-        originalIndex: originalOrder.get(key) ?? Number.MAX_SAFE_INTEGER,
-      });
-    });
-  });
+    }
+  );
 
   if (originalOrder.size > 0) {
     emitted.sort((left, right) =>

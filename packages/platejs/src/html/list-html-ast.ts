@@ -162,9 +162,7 @@ export const parseHtmlStyleDeclarations = (
   return map;
 };
 
-export const parseCssPxNumber = (
-  raw: string | undefined
-): number | undefined => {
+const parseCssPxNumber = (raw: string | undefined): number | undefined => {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   const pxMatch = /^(-?\d+(?:\.\d+)?)px$/i.exec(trimmed);
@@ -372,19 +370,6 @@ export const findFirstAstElementByTag = (
     if (nested) return nested;
   }
   return null;
-};
-
-export const collectAstElementsByTag = (
-  nodes: readonly HtmlAstNode[],
-  tag: string,
-  out: HtmlAstElement[] = []
-): HtmlAstElement[] => {
-  for (const n of nodes) {
-    if (n.kind !== 'element') continue;
-    if (n.tag === tag) out.push(n);
-    collectAstElementsByTag(n.children, tag, out);
-  }
-  return out;
 };
 
 export const ensureTrailingCodeNewlines = (

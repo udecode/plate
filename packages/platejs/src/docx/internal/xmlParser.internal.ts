@@ -41,11 +41,10 @@ const isValidXmlChar = (cp: number): boolean =>
   (cp >= 0xe0_00 && cp <= 0xff_fd) ||
   (cp >= 0x1_00_00 && cp <= 0x10_ff_ff);
 
-const isNameStartChar = (cp: number): boolean =>
+const isNcNameStartChar = (cp: number): boolean =>
   (cp >= 0x41 && cp <= 0x5a) ||
   cp === 0x5f ||
   (cp >= 0x61 && cp <= 0x7a) ||
-  cp === 0x3a ||
   (cp >= 0xc0 && cp <= 0xd6) ||
   (cp >= 0xd8 && cp <= 0xf6) ||
   (cp >= 0xf8 && cp <= 0x2_ff) ||
@@ -58,6 +57,9 @@ const isNameStartChar = (cp: number): boolean =>
   (cp >= 0xf9_00 && cp <= 0xfd_cf) ||
   (cp >= 0xfd_f0 && cp <= 0xff_fd) ||
   (cp >= 0x1_00_00 && cp <= 0xe_ff_ff);
+
+const isNameStartChar = (cp: number): boolean =>
+  cp === 0x3a || isNcNameStartChar(cp);
 
 const isNameChar = (cp: number): boolean =>
   isNameStartChar(cp) ||
@@ -131,15 +133,32 @@ const decodeXmlEntities = (
   return out;
 };
 
+const XML_DECL_BODY_PATTERN =
+  /^version\s*=\s*(?:"1\.[0-9]+"|'1\.[0-9]+')(?:\s+encoding\s*=\s*(?:"[A-Za-z][A-Za-z0-9._-]*"|'[A-Za-z][A-Za-z0-9._-]*'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?$/;
+
 const splitQName = (name: string): { local: string; prefix: string } | null => {
   const colon = name.indexOf(':');
-  if (colon === -1) return { local: name, prefix: '' };
+  if (colon === -1) {
+    const first = name.codePointAt(0);
+    return first !== undefined && isNcNameStartChar(first)
+      ? { local: name, prefix: '' }
+      : null;
+  }
   if (colon === 0 || colon === name.length - 1) return null;
   if (name.includes(':', colon + 1)) return null;
-  return {
-    local: name.slice(colon + 1),
-    prefix: name.slice(0, colon),
-  };
+  const prefix = name.slice(0, colon);
+  const local = name.slice(colon + 1);
+  const prefixFirst = prefix.codePointAt(0);
+  const localFirst = local.codePointAt(0);
+  if (
+    prefixFirst === undefined ||
+    !isNcNameStartChar(prefixFirst) ||
+    localFirst === undefined ||
+    !isNcNameStartChar(localFirst)
+  ) {
+    return null;
+  }
+  return { local, prefix };
 };
 
 const validateXmlChars = (xml: string): boolean => {
@@ -221,6 +240,7 @@ export class XmlStreamParser {
       xmlns: XMLNS_NS,
     });
     let sawRoot = false;
+    let sawDoctype = false;
     let sawContentBeforeDecl = false;
 
     const readName = (): string | null => {
@@ -332,8 +352,8 @@ export class XmlStreamParser {
             this.fail('Misplaced or invalid XML declaration.');
             return;
           }
-          if (!/^version\s*=\s*(?:"1\.[0-9]+"|'1\.[0-9]+')/.test(body)) {
-            this.fail('Invalid XML declaration version.');
+          if (!XML_DECL_BODY_PATTERN.test(body)) {
+            this.fail('Invalid XML declaration.');
             return;
           }
           sawContentBeforeDecl = true;
@@ -382,10 +402,28 @@ export class XmlStreamParser {
         }
 
         if (xml.startsWith('<!DOCTYPE', pos)) {
+          if (stack.length > 0 || sawRoot || sawDoctype) {
+            this.fail('Misplaced DOCTYPE declaration.');
+            return;
+          }
+          if (pos + 9 >= len || !isXmlWhitespace(xml.charCodeAt(pos + 9))) {
+            this.fail('Malformed DOCTYPE declaration.');
+            return;
+          }
+          sawDoctype = true;
           let depth = 1;
           let inQuote = 0;
           let cursor = pos + 9;
           while (cursor < len && depth > 0) {
+            if (inQuote === 0 && xml.startsWith('<!--', cursor)) {
+              const commentEnd = xml.indexOf('-->', cursor + 4);
+              if (commentEnd === -1) {
+                this.fail('Unterminated comment inside DOCTYPE declaration.');
+                return;
+              }
+              cursor = commentEnd + 3;
+              continue;
+            }
             const c = xml.charCodeAt(cursor);
             if (inQuote !== 0) {
               if (c === inQuote) inQuote = 0;
@@ -552,8 +590,11 @@ export class XmlStreamParser {
           ns[''] = attr.value;
         } else if (attr.name.startsWith('xmlns:')) {
           const boundPrefix = attr.name.slice(6);
+          const boundFirst = boundPrefix.codePointAt(0);
           if (
             !boundPrefix ||
+            boundFirst === undefined ||
+            !isNcNameStartChar(boundFirst) ||
             boundPrefix.includes(':') ||
             boundPrefix === 'xmlns'
           ) {

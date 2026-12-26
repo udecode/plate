@@ -1872,6 +1872,3 @@ export async function exportDocx(
     return failedDocxExport(diagnostic, diagnostics);
   }
 }
-
-/** Serializes a Plate document or node array into minimal WordprocessingML XML. */
-export { exportDocxXml } from '../../xml';

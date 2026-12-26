@@ -21,7 +21,6 @@ import {
   isScriptCapableUrl,
   isScriptUrl,
 } from '../../interchange/url-policy';
-import type { DocxBorder, DocxTableCell } from './docxMappingTypes.internal';
 
 export { isCanonicalBlobUri, isScriptCapableUrl, isScriptUrl };
 
@@ -265,19 +264,6 @@ export const getDocumentListOrdinal = (
   return searchChildren(rootChildren);
 };
 
-type TableCellBorder = {
-  color?: string;
-  style?: 'dashed' | 'dotted' | 'double' | 'none' | 'solid';
-  width?: number;
-};
-
-export type TableCellBorders = {
-  bottom?: TableCellBorder;
-  left?: TableCellBorder;
-  right?: TableCellBorder;
-  top?: TableCellBorder;
-};
-
 export type TableWidthState = {
   defaultTableWidth: number | null;
   minColumnWidth: number;
@@ -335,17 +321,20 @@ export const getResolvedColumnWidthsForReview = (
   state: TableWidthState
 ): readonly number[] => {
   const columnCount = getTableColumnCount(table);
-  const rawStored = (table as Record<string, unknown>).columnWidths;
+  const tableRec = table as Record<string, unknown>;
+  const rawStored = tableRec.columnWidths ?? tableRec.colSizes;
   const stored = isTableColumnSizes(rawStored) ? rawStored : undefined;
 
   let columnWidths = stored;
   if (reviewOf && 'authored' in table) {
     const review = reviewOf(table);
     const write = review.marks.find(
-      (mark) => mark.kind === 'format' && mark.key === 'columnWidths'
+      (mark) =>
+        mark.kind === 'format' &&
+        (mark.key === 'columnWidths' || mark.key === 'colSizes')
     );
     if (write) {
-      const accepted = review.accepted.columnWidths;
+      const accepted = review.accepted.columnWidths ?? review.accepted.colSizes;
       const replaced = isTableColumnSizes(accepted) ? accepted : undefined;
       if (
         replaced &&
@@ -370,137 +359,6 @@ export const getResolvedColumnWidthsForReview = (
     { length: columnCount },
     (_, index) => columnWidths?.[index] ?? fallbackWidth
   );
-};
-
-const toDocxBorderStyle = (style: string | undefined): DocxBorder['style'] => {
-  switch (style?.trim().toLowerCase()) {
-    case 'dashed': {
-      return 'dashed';
-    }
-    case 'dotted': {
-      return 'dotted';
-    }
-    case 'double': {
-      return 'double';
-    }
-    case 'none': {
-      return 'none';
-    }
-    case 'solid':
-    case 'single': {
-      return 'single';
-    }
-    default: {
-      return undefined;
-    }
-  }
-};
-
-const toDocxCellBorder = (
-  border: TableCellBorder | undefined
-): DocxBorder | undefined => {
-  if (!border) return undefined;
-  const style = toDocxBorderStyle(border.style);
-  const sizePt =
-    typeof border.width === 'number' && Number.isFinite(border.width)
-      ? border.width * 0.75
-      : undefined;
-
-  return {
-    ...(border.color ? { color: border.color } : {}),
-    ...(sizePt === undefined ? {} : { sizePt }),
-    ...(style === undefined ? {} : { style }),
-  };
-};
-
-export const toDocxCellBorders = (
-  borders: unknown
-): DocxTableCell['borders'] | undefined => {
-  if (!borders || typeof borders !== 'object') return undefined;
-  const source = borders as TableCellBorders;
-  const bottom = toDocxCellBorder(source.bottom);
-  const left = toDocxCellBorder(source.left);
-  const right = toDocxCellBorder(source.right);
-  const top = toDocxCellBorder(source.top);
-
-  if (!(bottom || left || right || top)) return undefined;
-
-  return {
-    ...(bottom ? { bottom } : {}),
-    ...(left ? { left } : {}),
-    ...(right ? { right } : {}),
-    ...(top ? { top } : {}),
-  };
-};
-
-const fromDocxBorderStyle = (
-  style: DocxBorder['style']
-): TableCellBorder['style'] | undefined => {
-  switch (style) {
-    case 'dashed':
-    case 'dotted':
-    case 'double':
-    case 'none': {
-      return style;
-    }
-    case 'single': {
-      return 'solid';
-    }
-    default: {
-      return undefined;
-    }
-  }
-};
-
-const fromDocxCellBorder = (
-  border: DocxBorder | undefined
-): TableCellBorder | undefined => {
-  if (!border) return undefined;
-  const style = fromDocxBorderStyle(border.style);
-  const color =
-    border.color && border.color.toLowerCase() !== 'auto'
-      ? border.color
-      : undefined;
-
-  if (style === 'none' || border.sizePt === 0) {
-    return { style: 'none', width: 0 };
-  }
-
-  const width =
-    typeof border.sizePt === 'number' &&
-    Number.isFinite(border.sizePt) &&
-    border.sizePt > 0
-      ? Math.round((border.sizePt / 0.75) * 100) / 100
-      : undefined;
-
-  if (color === undefined && style === undefined && width === undefined) {
-    return undefined;
-  }
-
-  return {
-    ...(color === undefined ? {} : { color }),
-    ...(style === undefined ? {} : { style }),
-    ...(width === undefined ? {} : { width }),
-  };
-};
-
-export const fromDocxCellBorders = (
-  borders: DocxTableCell['borders'] | undefined
-): TableCellBorders | undefined => {
-  if (!borders) return undefined;
-  const bottom = fromDocxCellBorder(borders.bottom);
-  const left = fromDocxCellBorder(borders.left);
-  const right = fromDocxCellBorder(borders.right);
-  const top = fromDocxCellBorder(borders.top);
-
-  if (!(bottom || left || right || top)) return undefined;
-
-  return {
-    ...(bottom ? { bottom } : {}),
-    ...(left ? { left } : {}),
-    ...(right ? { right } : {}),
-    ...(top ? { top } : {}),
-  };
 };
 
 const sameTextMarks = (a: TextNode, b: TextNode): boolean => {

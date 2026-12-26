@@ -11,16 +11,13 @@ import { sanitizeUrl } from '../core/render-spec';
 import {
   type BaseHtmlCodecDescriptor,
   type BaseHtmlRuntimeApi,
-  collectAstElementsByTag,
   createSyntheticHtmlAstElement,
   ensureTrailingCodeNewlines,
   HTML_MARK_TAGS,
   type HtmlAstElement,
   type HtmlAstNode,
-  isWhitespaceAst,
   type ListHtmlDiagnostic,
   matchesBaseHtmlCodec,
-  parseCssPxNumber,
   parseHtmlStyleDeclarations,
   parseHtmlToAst,
   parseSafeIntAttr,
@@ -43,8 +40,54 @@ import {
   NUMBERED_ONLY_LIST_STYLES,
 } from './list-shared';
 import { collectSchemaMarkKeys } from './mapping';
+import { decodeHtmlTable } from './table.internal';
 
 let parsedHtmlListIdSeq = 0;
+
+const isWhitespaceOnlyAst = (node: HtmlAstNode): boolean =>
+  node.kind === 'text'
+    ? /^\s*$/.test(node.text)
+    : (node.tag === 'span' || node.tag === 'br') &&
+      node.children.every(isWhitespaceOnlyAst);
+
+const collectCodeBlockText = (nodes: readonly HtmlAstNode[]): string => {
+  const parts: string[] = [];
+  const BLOCK_SEPARATORS = new Set([
+    'div',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'li',
+    'p',
+  ]);
+  const walk = (list: readonly HtmlAstNode[]) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      if (node.kind === 'text') {
+        parts.push(node.text);
+      } else if (node.tag === 'br') {
+        parts.push('\n');
+      } else if (node.tag === 'select') {
+        continue;
+      } else if (BLOCK_SEPARATORS.has(node.tag)) {
+        if (parts.length > 0 && !parts.at(-1)?.endsWith('\n')) {
+          parts.push('\n');
+        }
+        walk(node.children);
+        if (i + 1 < list.length && !parts.at(-1)?.endsWith('\n')) {
+          parts.push('\n');
+        }
+      } else {
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return parts.join('');
+};
 
 export const decodeListAwareHtml = (
   html: string,
@@ -243,7 +286,7 @@ export const decodeListAwareHtml = (
     let inlineRun: HtmlAstNode[] = [];
     const flushInline = () => {
       if (inlineRun.length === 0) return;
-      if (!inlineRun.every(isWhitespaceAst)) {
+      if (!inlineRun.every(isWhitespaceOnlyAst)) {
         const decoded = inline.decodeInline(inlineRun, {});
         if (decoded.length > 0) {
           out.push({ children: decoded, type: 'paragraph' });
@@ -566,7 +609,8 @@ export const decodeListAwareHtml = (
             })
           );
         } else {
-          const rawChildren = inline.decodeInline(node.children, {}, true);
+          const codeText = collectCodeBlockText(node.children);
+          const rawChildren: Descendant[] = [{ text: codeText }];
           const children =
             trailingNewlines !== undefined && trailingNewlines > 0
               ? ensureTrailingCodeNewlines(rawChildren, trailingNewlines)
@@ -593,71 +637,43 @@ export const decodeListAwareHtml = (
         continue;
       }
       if (tag === 'table') {
-        const tableStyle = parseHtmlStyleDeclarations(node.attrs.style);
-        const marginLeft = parseCssPxNumber(tableStyle['margin-left']);
-        const colEls = collectAstElementsByTag(
-          node.children.filter(
-            (c) =>
-              c.kind === 'element' && (c.tag === 'colgroup' || c.tag === 'col')
-          ),
-          'col'
-        );
-        const parsedColWidths = colEls.map((col) => {
-          const colStyle = parseHtmlStyleDeclarations(col.attrs.style);
-          return (
-            parseCssPxNumber(colStyle.width) ??
-            parseSafePositiveNumber(col.attrs.width) ??
-            0
+        const decodedTable = decodeHtmlTable(node, (cellChildren, cell) => {
+          const cellMarks = cell?.attrs.style
+            ? inline.applyInlineStyleMarks({}, cell.attrs.style)
+            : {};
+          const blocks = decodeBlocks(cellChildren);
+          if (!Object.keys(cellMarks).length) return blocks;
+          return blocks.map((b) =>
+            isElementNode(b) && b.type === 'paragraph'
+              ? {
+                  ...b,
+                  children: b.children.map((c) =>
+                    isElementNode(c) ? c : { ...cellMarks, ...c }
+                  ),
+                }
+              : b
           );
         });
-        const hasColWidths = parsedColWidths.some((w) => w > 0);
-        const rows = decodeBlocks(node.children);
         out.push({
-          ...blockListProps,
-          children: rows.length > 0 ? rows : [{ text: '' }],
-          ...(hasColWidths ? { columnWidths: parsedColWidths } : {}),
-          ...(marginLeft !== undefined ? { marginLeft } : {}),
-          type: 'table',
-        });
-        continue;
-      }
-      if (tag === 'tbody' || tag === 'thead' || tag === 'tfoot') {
-        out.push(...decodeBlocks(node.children));
-        continue;
-      }
-      if (tag === 'tr') {
-        const trStyle = parseHtmlStyleDeclarations(node.attrs.style);
-        const rowHeight = parseCssPxNumber(trStyle.height);
-        const cells = decodeBlocks(node.children);
-        out.push({
-          children: cells.length > 0 ? cells : [{ text: '' }],
-          ...(rowHeight !== undefined && rowHeight > 0
-            ? { height: rowHeight }
-            : {}),
-          type: useTableRow ? 'tableRow' : 'tr',
-        });
-        continue;
-      }
-      if (tag === 'td' || tag === 'th') {
-        const cs = parseSafeIntAttr(node.attrs.colspan);
-        const rs = parseSafeIntAttr(node.attrs.rowspan);
-        const cellStyle = parseHtmlStyleDeclarations(node.attrs.style);
-        const bgColor = cellStyle['background-color'];
-        const cellChildren = decodeBlocks(node.children);
-        out.push({
-          ...(bgColor ? { backgroundColor: bgColor } : {}),
-          ...(cs !== undefined && cs > 1
-            ? { colSpan: Math.min(1000, cs) }
-            : {}),
-          ...(rs !== undefined && rs > 1
-            ? { rowSpan: Math.min(1000, rs) }
-            : {}),
-          ...(useTableCell && tag === 'th' ? { header: true } : {}),
-          children:
-            cellChildren.length > 0
-              ? cellChildren
-              : [{ children: [{ text: '' }], type: 'paragraph' }],
-          type: useTableCell ? 'tableCell' : tag,
+          ...(blockListProps && listTargets.has('table') ? blockListProps : {}),
+          ...decodedTable,
+          children: useTableRow
+            ? decodedTable.children
+            : decodedTable.children.map((row) =>
+                isElementNode(row)
+                  ? {
+                      ...row,
+                      children: useTableCell
+                        ? row.children
+                        : row.children.map((cell) =>
+                            isElementNode(cell)
+                              ? { ...cell, type: cell.header ? 'th' : 'td' }
+                              : cell
+                          ),
+                      type: 'tr',
+                    }
+                  : row
+              ),
         });
         continue;
       }
@@ -675,6 +691,21 @@ export const decodeListAwareHtml = (
             out.push(
               ...decodeListContainer(ctx, wrappedList, 1, { type: 'paragraph' })
             );
+            continue;
+          }
+          const pStyleMap = parseHtmlStyleDeclarations(node.attrs.style);
+          const isWordCodeBlock =
+            knownMarkKeys.has('codeBlock') &&
+            (/(?:^|\s)SourceCode(?:\s|$)/i.test(node.attrs.class ?? '') ||
+              /consolas/i.test(pStyleMap['font-family'] ?? ''));
+          if (isWordCodeBlock) {
+            out.push({
+              ...(blockListProps && listTargets.has('codeBlock')
+                ? blockListProps
+                : {}),
+              children: [{ text: collectCodeBlockText(node.children) }],
+              type: 'codeBlock',
+            });
             continue;
           }
         }
@@ -713,7 +744,11 @@ export const decodeListAwareHtml = (
             Object.keys(blockStyleProps).length > 0 || blockListProps !== null
               ? { ...blockStyleProps, ...blockListProps }
               : null;
-          const children = inline.decodeInline(node.children, {});
+          const pInitialMarks =
+            tag === 'p' && node.attrs.style
+              ? inline.applyInlineStyleMarks({}, node.attrs.style)
+              : {};
+          const children = inline.decodeInline(node.children, pInitialMarks);
           out.push(
             ...inline.splitInlineIntoBlocks(
               children,

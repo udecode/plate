@@ -1,8 +1,8 @@
 import {
   cloneValue,
+  CommentsPort,
   type Descendant,
   type Editor,
-  hasPlugin,
   isElementNode,
   isTextNode,
   nodeGet,
@@ -10,13 +10,12 @@ import {
   type Point,
   type Range,
 } from '../../../core';
-import {
-  CommentsPlugin,
-  type CommentData,
-  type CommentRemoteUpsert,
-  type CommentThread,
-  encodeCommentAnchor,
-} from '../../../features/comments';
+import type {
+  CommentAnchor,
+  CommentData,
+  CommentRemoteUpsert,
+  CommentThread,
+} from '../../../features/comments/types';
 import {
   type DocxCommentUser,
   formatWordCommentUser,
@@ -93,8 +92,9 @@ export const fromDocxComments = (
   source: readonly DocxComment[]
 ): ImportedDocxComments => {
   const storedEditor = getStoredDocxCommentEditor(editor);
+  const commentsPort = storedEditor.getPort(CommentsPort);
 
-  if (!hasPlugin(storedEditor, CommentsPlugin) || source.length === 0) {
+  if (!commentsPort?.encodeAnchor || source.length === 0) {
     return Object.freeze({
       imported: 0,
       originals: new Map(),
@@ -215,7 +215,10 @@ export const fromDocxComments = (
     }
     if (!range) return;
 
-    const encodedAnchor = encodeCommentAnchor(storedEditor, range);
+    const encodedAnchor = commentsPort.encodeAnchor?.(storedEditor, range) as
+      | CommentAnchor
+      | null
+      | undefined;
     if (!encodedAnchor) return;
 
     const messages = kept.map((comment) => {

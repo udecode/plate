@@ -421,9 +421,6 @@ const resolveBlocksAsync = async (
             rest.reviewBlockEnd
           ) {
             out.push({
-              ...(rest.commentMarkers
-                ? { commentMarkers: rest.commentMarkers }
-                : {}),
               ...(rest.isCheckedTaskContinuation
                 ? { isCheckedTaskContinuation: true }
                 : {}),

@@ -3747,6 +3747,7 @@
         "source-hash:partition:ink",
         "source-hash:partition:markdown-core",
         "source-hash:partition:math",
+        "source-hash:partition:media",
         "source-hash:partition:mention",
         "source-hash:partition:pagination",
         "source-hash:partition:react",
@@ -3822,6 +3823,7 @@
         "source-hash:partition:media",
         "source-hash:partition:react",
         "source-hash:partition:table",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [

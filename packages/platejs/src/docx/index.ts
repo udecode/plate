@@ -1,2 +1,1 @@
-export { exportDocxXml } from './xml';
-export { importDocxHtml } from './html/importDocxHtml';
+export * from './internal/types';

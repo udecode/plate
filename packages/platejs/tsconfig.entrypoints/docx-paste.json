@@ -25,6 +25,9 @@
     },
     {
       "path": "./docx-core.json"
+    },
+    {
+      "path": "./html.json"
     }
   ]
 }

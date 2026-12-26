@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   type Descendant,
   type DocumentValue,
@@ -9,6 +7,7 @@ import {
   type RootKey,
   isElementNode,
 } from '../../core';
+import { decideInterchangeUrl as decideUrl } from '../../interchange/url-policy';
 import { isValidBookmarkSlug } from '../../page-chrome';
 import type {
   DocxBlock,
@@ -25,11 +24,7 @@ import type {
   PluginFormatRegistry,
   PluginFormatSchemaView,
 } from './docxMappingTypes.internal';
-import {
-  decideUrl,
-  fromDocxCellBorders,
-  toDocxCellBorders,
-} from './listAndTableHelpers.internal';
+import { fromDocxCellBorders, toDocxCellBorders } from './tableBorders';
 
 export type StandardDocxMappingEntry = Readonly<{
   decode?: (ctx: any) => any;
@@ -249,19 +244,6 @@ const readDetachedTocHeadings = ({
   return headings;
 };
 
-const fieldText = ({ node }: { node: Record<string, unknown> }): string => {
-  if (typeof node.value === 'string' && node.value.length > 0) {
-    return node.value;
-  }
-  if (typeof node.placeholder === 'string' && node.placeholder.length > 0) {
-    return node.placeholder;
-  }
-  if (typeof node.label === 'string' && node.label.length > 0) {
-    return node.label;
-  }
-  return '';
-};
-
 const buildDatabaseExportTable = (
   snapshot: unknown,
   _viewId?: unknown
@@ -425,7 +407,6 @@ export const getStandardDocxMappingsForPlugin = (
               : {}),
             isCodeBlock: true,
             kind: 'paragraph',
-            preserveWhitespace: true,
           }),
           node: 'codeBlock',
         },
@@ -1098,7 +1079,9 @@ export const getStandardDocxMappingsForPlugin = (
 
             const rawSizes = Array.isArray(node.columnWidths)
               ? (node.columnWidths as unknown[])
-              : undefined;
+              : Array.isArray(node.colSizes)
+                ? (node.colSizes as unknown[])
+                : undefined;
             const columnWidthsPx =
               rawSizes &&
               rawSizes.length > 0 &&
@@ -1221,53 +1204,6 @@ export const getStandardDocxMappingsForPlugin = (
       ];
     }
 
-    case 'equation': {
-      return [
-        {
-          decode: ({ node }: DocxDecodeContext<'blockEquation'>) => ({
-            children: [{ text: '' }],
-            latex: node.latex,
-            type,
-          }),
-          encode: ({ node }: DocxEncodeContext) =>
-            typeof node.latex === 'string' && node.latex
-              ? { kind: 'blockEquation', latex: node.latex }
-              : {
-                  children: [
-                    {
-                      kind: 'text',
-                      placeholder: 'equation',
-                      text: '[Empty equation]',
-                    },
-                  ],
-                  kind: 'paragraph',
-                },
-          node: 'blockEquation',
-        },
-      ];
-    }
-
-    case 'inlineEquation': {
-      return [
-        {
-          decode: ({ node }: DocxDecodeContext<'inlineEquation'>) => ({
-            children: [{ text: '' }],
-            latex: node.latex,
-            type,
-          }),
-          encode: ({ node }: DocxEncodeContext) =>
-            typeof node.latex === 'string' && node.latex
-              ? { kind: 'inlineEquation', latex: node.latex }
-              : {
-                  kind: 'text',
-                  placeholder: 'equation',
-                  text: '[equation]',
-                },
-          node: 'inlineEquation',
-        },
-      ];
-    }
-
     case 'footnoteDefinition': {
       return [
         {
@@ -1282,7 +1218,12 @@ export const getStandardDocxMappingsForPlugin = (
           encode: ({ encodeBlocks, node }: DocxEncodeContext) => ({
             children: encodeBlocks(),
             kind: 'footnoteDefinition',
-            ref: typeof node.ref === 'string' ? node.ref : '',
+            ref:
+              typeof node.ref === 'string' && node.ref.length > 0
+                ? node.ref
+                : typeof node.footnoteId === 'string'
+                  ? node.footnoteId
+                  : '',
           }),
           node: 'footnoteDefinition',
         },
@@ -1300,7 +1241,12 @@ export const getStandardDocxMappingsForPlugin = (
           }),
           encode: ({ node }: DocxEncodeContext) => ({
             kind: 'footnoteReference',
-            ref: typeof node.ref === 'string' ? node.ref : '',
+            ref:
+              typeof node.ref === 'string' && node.ref.length > 0
+                ? node.ref
+                : typeof node.footnoteId === 'string'
+                  ? node.footnoteId
+                  : '',
           }),
           node: 'footnoteReference',
         },
@@ -1321,59 +1267,19 @@ export const getStandardDocxMappingsForPlugin = (
               type,
             };
           },
-          encode: ({ node }: DocxEncodeContext) => ({
-            kind: 'mention',
-            ...(isNonBlankString(node.label) ? { label: node.label } : {}),
-            ref: typeof node.ref === 'string' ? node.ref : '',
-          }),
+          encode: ({ node }: DocxEncodeContext) => {
+            const label = isNonBlankString(node.label)
+              ? node.label
+              : isNonBlankString(node.value)
+                ? node.value
+                : undefined;
+            return {
+              kind: 'mention',
+              ...(label ? { label } : {}),
+              ref: typeof node.ref === 'string' ? node.ref : '',
+            };
+          },
           node: 'mention',
-        },
-      ];
-    }
-
-    case 'field': {
-      return [
-        {
-          decode: ({ node }: DocxDecodeContext<'wordField'>) => {
-            const instruction = node.instruction.trim();
-            if (!instruction) return undefined;
-            const keyword =
-              instruction.split(/\s+/, 1)[0]?.toUpperCase() ?? 'FIELD';
-            return {
-              children: [{ text: '' }],
-              fieldId: nanoid(),
-              kind: 'text' as const,
-              label: keyword,
-              role: 'word',
-              type,
-              ...(node.text ? { value: node.text } : {}),
-              wordInstruction: instruction,
-            };
-          },
-          encode: ({ node, report }: DocxEncodeContext) => {
-            if (
-              typeof node.wordInstruction === 'string' &&
-              node.wordInstruction.trim()
-            ) {
-              return {
-                instruction: node.wordInstruction.trim(),
-                kind: 'wordField' as const,
-                text: typeof node.value === 'string' ? node.value : '',
-              };
-            }
-            report({
-              code: 'property-dropped',
-              feature: 'field',
-              impact: 'lossy',
-              message:
-                'Word keeps each field answer and drops its name and settings.',
-            });
-            return {
-              kind: 'text' as const,
-              text: fieldText({ node }),
-            };
-          },
-          node: 'wordField',
         },
       ];
     }

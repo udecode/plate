@@ -1,9 +1,10 @@
-import { computeCrc32 } from '../../internal/edge-zip';
 import { throwIfDocxAborted } from './abort';
 import {
   contentTypeFor,
+  findEntryKey,
   readContentTypes,
   readRelationships,
+  relationshipPartFor,
 } from './packageParts';
 import { resolvePositiveIntegerLimits } from './plateAdapter.internal';
 import {
@@ -30,355 +31,6 @@ import {
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-const isValidZipExtraField = (
-  headerId: number,
-  bytes: Uint8Array,
-  view: DataView,
-  dataOffset: number,
-  dataSize: number,
-  rawNameBytes: Uint8Array,
-  isCentral: boolean,
-  hasZip64Sentinel: boolean
-): boolean => {
-  switch (headerId) {
-    case 0x00_01: {
-      if (!hasZip64Sentinel) return false;
-
-      return dataSize <= 28 && (dataSize % 8 === 0 || dataSize % 8 === 4);
-    }
-    case 0x00_0a: {
-      return (
-        dataSize === 32 &&
-        view.getUint32(dataOffset, true) === 0 &&
-        view.getUint16(dataOffset + 4, true) === 0x00_01 &&
-        view.getUint16(dataOffset + 6, true) === 24
-      );
-    }
-    case 0x54_55: {
-      if (dataSize < 1 || dataSize > 13) return false;
-      const flags = bytes[dataOffset];
-
-      if ((flags & ~0x07) !== 0) return false;
-      if (isCentral) return dataSize === 1 || dataSize === 5;
-      if ((dataSize - 1) % 4 !== 0) return false;
-      const flagBits = (flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1);
-
-      return (dataSize - 1) / 4 <= flagBits;
-    }
-    case 0x70_75: {
-      if (dataSize < 5 || bytes[dataOffset] !== 1) return false;
-      const expectedCrc = view.getUint32(dataOffset + 1, true);
-
-      if (expectedCrc !== computeCrc32(rawNameBytes)) return false;
-      const unicodeBytes = bytes.subarray(
-        dataOffset + 5,
-        dataOffset + dataSize
-      );
-
-      if (unicodeBytes.length !== rawNameBytes.length) return false;
-      for (let i = 0; i < unicodeBytes.length; i += 1) {
-        if (unicodeBytes[i] !== rawNameBytes[i]) return false;
-      }
-
-      return true;
-    }
-    case 0x78_75: {
-      if (dataSize < 3 || bytes[dataOffset] !== 1) return false;
-      const uidSize = bytes[dataOffset + 1];
-
-      if (uidSize > 8 || 2 + uidSize >= dataSize) return false;
-      const gidSize = bytes[dataOffset + 2 + uidSize];
-
-      return gidSize <= 8 && 3 + uidSize + gidSize === dataSize;
-    }
-    case 0xa2_20: {
-      if (isCentral || dataSize < 4) return false;
-      const signature = view.getUint16(dataOffset, true);
-      const padVal = view.getUint16(dataOffset + 2, true);
-      const padBytes = dataSize - 4;
-
-      if (
-        signature !== 0xa0_28 ||
-        (padVal !== 0x00_00 && padVal !== padBytes)
-      ) {
-        return false;
-      }
-      for (let i = 4; i < dataSize; i += 1) {
-        if (bytes[dataOffset + i] !== 0) return false;
-      }
-
-      return true;
-    }
-    default: {
-      return false;
-    }
-  }
-};
-
-const hasDisallowedExtraFields = (
-  bytes: Uint8Array,
-  start: number,
-  length: number,
-  rawNameBytes: Uint8Array,
-  isCentral: boolean,
-  hasZip64Sentinel: boolean
-): boolean => {
-  const end = start + length;
-
-  if (end > bytes.byteLength) return true;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let offset = start;
-
-  while (offset < end) {
-    if (offset + 4 > end) return true;
-    const headerId = view.getUint16(offset, true);
-    const dataSize = view.getUint16(offset + 2, true);
-
-    offset += 4;
-    if (offset + dataSize > end) return true;
-    if (
-      !isValidZipExtraField(
-        headerId,
-        bytes,
-        view,
-        offset,
-        dataSize,
-        rawNameBytes,
-        isCentral,
-        hasZip64Sentinel
-      )
-    ) {
-      return true;
-    }
-    offset += dataSize;
-  }
-
-  return false;
-};
-
-const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
-  const len = bytes.byteLength;
-
-  if (len < 22) return true;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, len);
-
-  // Locate EOCD (0x06054b50) scanning backward from end (max comment 65535).
-  const minEocd = Math.max(0, len - 22 - 65_535);
-  let eocdOffset = -1;
-
-  for (let pos = len - 22; pos >= minEocd; pos -= 1) {
-    if (view.getUint32(pos, true) === 0x06_05_4b_50) {
-      const commentLen = view.getUint16(pos + 20, true);
-
-      if (pos + 22 + commentLen === len) {
-        eocdOffset = pos;
-        break;
-      }
-    }
-  }
-  if (eocdOffset < 0) return true;
-  if (view.getUint16(eocdOffset + 20, true) !== 0) return true;
-
-  let cdSize = view.getUint32(eocdOffset + 12, true);
-  let cdOffset = view.getUint32(eocdOffset + 16, true);
-  let cdEndExpected = eocdOffset;
-
-  // Handle ZIP64 EOCD Locator (20 bytes right before EOCD) + ZIP64 EOCD.
-  if (
-    eocdOffset >= 20 &&
-    view.getUint32(eocdOffset - 20, true) === 0x07_06_4b_50
-  ) {
-    const zip64Offset = Number(view.getBigUint64(eocdOffset - 12, true));
-
-    if (
-      !Number.isSafeInteger(zip64Offset) ||
-      zip64Offset < 0 ||
-      zip64Offset + 56 > eocdOffset - 20 ||
-      view.getUint32(zip64Offset, true) !== 0x06_06_4b_50
-    ) {
-      return true;
-    }
-    const zip64RecordSize = Number(view.getBigUint64(zip64Offset + 4, true));
-
-    if (zip64Offset + 12 + zip64RecordSize !== eocdOffset - 20) return true;
-    cdSize = Number(view.getBigUint64(zip64Offset + 40, true));
-    cdOffset = Number(view.getBigUint64(zip64Offset + 48, true));
-    cdEndExpected = zip64Offset;
-  }
-
-  if (
-    !Number.isSafeInteger(cdOffset) ||
-    !Number.isSafeInteger(cdSize) ||
-    cdOffset < 0 ||
-    cdSize < 0 ||
-    cdOffset + cdSize !== cdEndExpected
-  ) {
-    return true;
-  }
-
-  // Walk central directory records and collect local header offsets, CRC & sizes.
-  const cdEntries: Array<{
-    compressedSize: number;
-    crc32: number;
-    flags: number;
-    localOffset: number;
-    uncompressedSize: number;
-  }> = [];
-  let cdPos = cdOffset;
-
-  while (cdPos < cdEndExpected) {
-    if (cdPos + 46 > cdEndExpected) return true;
-    if (view.getUint32(cdPos, true) !== 0x02_01_4b_50) return true;
-    const flags = view.getUint16(cdPos + 8, true);
-    const crc32 = view.getUint32(cdPos + 16, true);
-    let compressedSize = view.getUint32(cdPos + 20, true);
-    let uncompressedSize = view.getUint32(cdPos + 24, true);
-    const nameLen = view.getUint16(cdPos + 28, true);
-    const extraLen = view.getUint16(cdPos + 30, true);
-    const commentLen = view.getUint16(cdPos + 32, true);
-    let localOffset = view.getUint32(cdPos + 42, true);
-
-    if (commentLen !== 0) return true;
-    const extraStart = cdPos + 46 + nameLen;
-    const rawNameBytes = bytes.subarray(cdPos + 46, extraStart);
-    const hasCdZip64Sentinel =
-      compressedSize === 0xff_ff_ff_ff ||
-      localOffset === 0xff_ff_ff_ff ||
-      uncompressedSize === 0xff_ff_ff_ff ||
-      view.getUint16(cdPos + 34, true) === 0xff_ff;
-
-    if (extraStart + extraLen > cdEndExpected) return true;
-    if (
-      hasDisallowedExtraFields(
-        bytes,
-        extraStart,
-        extraLen,
-        rawNameBytes,
-        true,
-        hasCdZip64Sentinel
-      )
-    ) {
-      return true;
-    }
-
-    // Resolve ZIP64 sizes/offset if sentinel 0xffffffff is used.
-    if (
-      compressedSize === 0xff_ff_ff_ff ||
-      localOffset === 0xff_ff_ff_ff ||
-      uncompressedSize === 0xff_ff_ff_ff
-    ) {
-      let ex = extraStart;
-      const exEnd = extraStart + extraLen;
-
-      while (ex + 4 <= exEnd) {
-        const id = view.getUint16(ex, true);
-        const sz = view.getUint16(ex + 2, true);
-
-        ex += 4;
-        if (id === 0x00_01) {
-          let z = ex;
-
-          if (uncompressedSize === 0xff_ff_ff_ff) {
-            if (z + 8 > ex + sz) return true;
-            uncompressedSize = Number(view.getBigUint64(z, true));
-            z += 8;
-          }
-          if (compressedSize === 0xff_ff_ff_ff) {
-            if (z + 8 > ex + sz) return true;
-            compressedSize = Number(view.getBigUint64(z, true));
-            z += 8;
-          }
-          if (localOffset === 0xff_ff_ff_ff) {
-            if (z + 8 > ex + sz) return true;
-            localOffset = Number(view.getBigUint64(z, true));
-          }
-          break;
-        }
-        ex += sz;
-      }
-    }
-
-    cdEntries.push({
-      compressedSize,
-      crc32,
-      flags,
-      localOffset,
-      uncompressedSize,
-    });
-    cdPos = extraStart + extraLen + commentLen;
-  }
-
-  if (cdPos !== cdEndExpected) return true;
-
-  // Verify contiguous local file records from offset 0 to cdOffset with zero gaps.
-  cdEntries.sort((a, b) => a.localOffset - b.localOffset);
-  let expectedOffset = 0;
-
-  for (const entry of cdEntries) {
-    if (entry.localOffset !== expectedOffset) return true;
-    if (expectedOffset + 30 > cdOffset) return true;
-    if (view.getUint32(expectedOffset, true) !== 0x04_03_4b_50) return true;
-    const nameLen = view.getUint16(expectedOffset + 26, true);
-    const extraLen = view.getUint16(expectedOffset + 28, true);
-    const extraStart = expectedOffset + 30 + nameLen;
-    const rawLocalNameBytes = bytes.subarray(expectedOffset + 30, extraStart);
-    const hasLocalZip64Sentinel =
-      view.getUint32(expectedOffset + 18, true) === 0xff_ff_ff_ff ||
-      view.getUint32(expectedOffset + 22, true) === 0xff_ff_ff_ff;
-
-    if (extraStart + extraLen > cdOffset) return true;
-    if (
-      hasDisallowedExtraFields(
-        bytes,
-        extraStart,
-        extraLen,
-        rawLocalNameBytes,
-        false,
-        hasLocalZip64Sentinel
-      )
-    ) {
-      return true;
-    }
-
-    let nextOffset = extraStart + extraLen + entry.compressedSize;
-
-    // Validate bit-3 (0x0008) data descriptor against Central Directory fields.
-    if ((entry.flags & 0x00_08) !== 0) {
-      const hasZip64 =
-        entry.compressedSize >= 0xff_ff_ff_ff ||
-        entry.uncompressedSize >= 0xff_ff_ff_ff;
-      const descriptorBodySize = hasZip64 ? 20 : 12;
-      const hasSig =
-        nextOffset + 4 <= cdOffset &&
-        view.getUint32(nextOffset, true) === 0x08_07_4b_50;
-      const descStart = hasSig ? nextOffset + 4 : nextOffset;
-
-      if (descStart + descriptorBodySize > cdOffset) return true;
-      const descCrc = view.getUint32(descStart, true);
-      const descComp = hasZip64
-        ? Number(view.getBigUint64(descStart + 4, true))
-        : view.getUint32(descStart + 4, true);
-      const descUncomp = hasZip64
-        ? Number(view.getBigUint64(descStart + 12, true))
-        : view.getUint32(descStart + 8, true);
-
-      if (
-        descCrc !== entry.crc32 ||
-        descComp !== entry.compressedSize ||
-        descUncomp !== entry.uncompressedSize
-      ) {
-        return true;
-      }
-      nextOffset = descStart + descriptorBodySize;
-    }
-
-    if (nextOffset > cdOffset) return true;
-    expectedOffset = nextOffset;
-  }
-
-  return expectedOffset !== cdOffset;
-};
-
 export const writeDocxPackage = async (
   entries: ReadonlyMap<string, Uint8Array | string>,
   options?: Readonly<{ lastModDate?: Date; signal?: AbortSignal }>
@@ -398,11 +50,29 @@ export const readRawZipEntries = async (
   throwIfDocxAborted(signal);
   const archive = parseStrictZipArchive(rawBytes, { strict: false });
   const map = new Map<string, Uint8Array>();
+  let totalExpanded = 0;
 
   for (const entry of archive.entries) {
     if (entry.directory) continue;
     throwIfDocxAborted(signal);
-    map.set(entry.filename, await entry.getData({ signal }));
+    const data = await entry.getData({
+      maxEntryBytes: DEFAULT_DOCX_IMPORT_LIMITS.maxEntryBytes,
+      onprogress: (bytes) => {
+        if (
+          totalExpanded + bytes >
+          DEFAULT_DOCX_IMPORT_LIMITS.maxExpandedBytes
+        ) {
+          throw limitError(
+            'maxExpandedBytes',
+            DEFAULT_DOCX_IMPORT_LIMITS.maxExpandedBytes,
+            totalExpanded + bytes
+          );
+        }
+      },
+      signal,
+    });
+    totalExpanded += data.byteLength;
+    map.set(entry.filename, data);
   }
 
   return map;
@@ -652,14 +322,15 @@ const resolveMainDocumentPart = (
         OFFICE_DOCUMENT_RELATIONSHIPS.has(rel.type)
     );
 
-    if (main?.targetPart && entries.has(main.targetPart)) {
-      return main.targetPart;
+    if (main?.targetPart) {
+      const found = findEntryKey(entries, main.targetPart);
+      if (found) return found;
     }
   } catch {
     // Malformed _rels/.rels is reported when inspectXml validates all XML entries.
   }
 
-  return 'word/document.xml';
+  return findEntryKey(entries, 'word/document.xml') ?? 'word/document.xml';
 };
 
 const inspectXml = (
@@ -846,8 +517,7 @@ export const readBoundedDocxPackage = async (
     if (sourceEntries.length > limits.maxEntries) {
       throw limitError('maxEntries', limits.maxEntries, sourceEntries.length);
     }
-    let hasUninspectedZipMetadata =
-      archive.commentLength > 0 || inspectRawZipMetadata(rawBytes);
+    let { hasUninspectedZipMetadata } = archive;
     let declaredExpandedBytes = 0;
     const seenPartNames = new Set<string>();
 
@@ -917,6 +587,7 @@ export const readBoundedDocxPackage = async (
       if (entry.directory) continue;
       throwIfDocxAborted(signal, abortError);
       const value = await entry.getData({
+        maxEntryBytes: limits.maxEntryBytes,
         onprogress(index) {
           if (index > limits.maxEntryBytes) {
             throw limitError('maxEntryBytes', limits.maxEntryBytes, index);
@@ -1003,10 +674,10 @@ export const readBoundedDocxPackage = async (
           if (
             !rel.external &&
             rel.targetPart &&
-            entries.has(rel.targetPart) &&
             isXmlRelationshipType(rel.type)
           ) {
-            opcXmlParts.add(rel.targetPart);
+            const found = findEntryKey(entries, rel.targetPart);
+            if (found) opcXmlParts.add(found);
           }
         }
       } catch {
@@ -1015,12 +686,13 @@ export const readBoundedDocxPackage = async (
     };
 
     collectOpcXmlTargets('');
-    const mainRelsPart = mainDocumentPart.includes('/')
-      ? `${mainDocumentPart.slice(0, mainDocumentPart.lastIndexOf('/'))}/_rels/${mainDocumentPart.slice(mainDocumentPart.lastIndexOf('/') + 1)}.rels`
-      : `_rels/${mainDocumentPart}.rels`;
-    const mainRelsEntry = entries.get(mainRelsPart);
+    const mainRelsPart = findEntryKey(
+      entries,
+      relationshipPartFor(mainDocumentPart)
+    );
+    const mainRelsEntry = mainRelsPart ? entries.get(mainRelsPart) : undefined;
 
-    if (mainRelsEntry) {
+    if (mainRelsPart && mainRelsEntry) {
       inspectPart(mainRelsPart, mainRelsEntry, mainDocumentPart);
       collectOpcXmlTargets(mainDocumentPart);
     }

@@ -1,4 +1,4 @@
-import { projectAuthoredDocument } from '../../../authored';
+import { projectAuthoredDocument } from '../../../authored/projection-document';
 import { type Descendant, isElementNode } from '../../../core';
 import type {
   DocxDecodeContext,
@@ -7,6 +7,7 @@ import type {
 import { decideUrl } from '../../internal/listAndTableHelpers.internal';
 import {
   dequal,
+  stripMovedStandingDocument,
   type Value,
   type EditorDocumentRecords,
   type EditorDocumentValue,
@@ -338,7 +339,9 @@ export const verifyRestoredReviewDocument = <V extends Value>(
   ) =>
     authored
       ? authored.projectDecided(doc, projection, compiled)
-      : projectAuthoredDocument(doc, { projection });
+      : projectAuthoredDocument(stripMovedStandingDocument(doc), {
+          projection,
+        });
 
   const projectedProposed = project(review, 'proposed');
   const projectedAccepted = project(review, 'accepted');
@@ -407,26 +410,72 @@ export const verifyRestoredReviewDocument = <V extends Value>(
           Boolean(set) && typeof set === 'object' && Object.keys(set).length > 0
       )
     );
+  const ALLOWED_VERDICT_KEYS = new Set([
+    'change',
+    'changeId',
+    'decision',
+    'order',
+    'outcome',
+  ]);
+  const ALLOWED_VERDICT_OUTCOMES = new Set([
+    'accepted',
+    'contested',
+    'rejected',
+  ]);
+  const parseValidVerdictChange = (
+    verdictKey: string,
+    entry: unknown,
+    maxOrder: number
+  ): string | null => {
+    if (!verdictKey) return null;
+    if (entry === 'accepted' || entry === 'rejected') {
+      return verdictKey;
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return null;
+    }
+    const rec = entry as Record<string, unknown>;
+
+    for (const key of Object.keys(rec)) {
+      if (!ALLOWED_VERDICT_KEYS.has(key)) return null;
+    }
+    if (typeof rec.change !== 'string' || rec.change.length === 0) return null;
+    if (rec.changeId !== undefined && rec.changeId !== rec.change) return null;
+    if (
+      rec.outcome !== undefined &&
+      (typeof rec.outcome !== 'string' ||
+        !ALLOWED_VERDICT_OUTCOMES.has(rec.outcome))
+    ) {
+      return null;
+    }
+    if (rec.decision !== undefined && typeof rec.decision !== 'string') {
+      return null;
+    }
+    if (rec.outcome === undefined && rec.decision === undefined) {
+      return null;
+    }
+    if (
+      rec.order !== undefined &&
+      (typeof rec.order !== 'number' ||
+        !Number.isSafeInteger(rec.order) ||
+        rec.order < 1 ||
+        rec.order > maxOrder)
+    ) {
+      return null;
+    }
+
+    return rec.change;
+  };
   const admitsZeroRevisionRecords = (
     records: EditorDocumentRecords | undefined
   ): boolean => {
     if (!records) return true;
-    const decidedChanges = new Set<string>();
     const verdicts = records['authored-verdicts'];
 
     if (verdicts && typeof verdicts === 'object') {
       for (const [verdictKey, entry] of Object.entries(verdicts)) {
-        const rawEntry: unknown = entry;
-        if (rawEntry === 'accepted' || rawEntry === 'rejected') {
-          decidedChanges.add(verdictKey);
-        } else if (
-          entry &&
-          typeof entry === 'object' &&
-          typeof (entry as Record<string, unknown>).change === 'string'
-        ) {
-          decidedChanges.add(
-            (entry as Record<string, unknown>).change as string
-          );
+        if (!parseValidVerdictChange(verdictKey, entry, 0)) {
+          return false;
         }
       }
     }
@@ -438,20 +487,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
       ) {
         continue;
       }
-      if (bucketKey === 'authored-verdicts') continue;
-      if (bucketKey !== 'authored-events') return false;
-      for (const entry of Object.values(bucket)) {
-        if (
-          !entry ||
-          typeof entry !== 'object' ||
-          typeof (entry as Record<string, unknown>).change !== 'string' ||
-          !decidedChanges.has(
-            (entry as Record<string, unknown>).change as string
-          )
-        ) {
-          return false;
-        }
-      }
+      if (bucketKey !== 'authored-verdicts') return false;
     }
 
     return true;
@@ -537,6 +573,21 @@ export const verifyRestoredReviewDocument = <V extends Value>(
     };
 
     collectLiveRefs(review.children);
+    if (reserveRecords && typeof reserveRecords === 'object') {
+      for (const entry of Object.values(reserveRecords)) {
+        if (
+          entry &&
+          typeof entry === 'object' &&
+          !Array.isArray(entry) &&
+          'node' in entry &&
+          entry.node &&
+          typeof entry.node === 'object' &&
+          !Array.isArray(entry.node)
+        ) {
+          collectLiveRefs([entry.node as Descendant]);
+        }
+      }
+    }
 
     const contexts = review.records?.['authored-contexts'];
 
@@ -606,29 +657,12 @@ export const verifyRestoredReviewDocument = <V extends Value>(
     const eventEntries =
       events && typeof events === 'object' ? Object.values(events) : [];
     const verdicts = review.records?.['authored-verdicts'];
-    const allowedEventChanges = new Set<string>(liveChanges);
 
     if (verdicts && typeof verdicts === 'object') {
       for (const [verdictKey, entry] of Object.entries(verdicts)) {
-        const rawEntry: unknown = entry;
-        if (rawEntry === 'accepted' || rawEntry === 'rejected') {
-          allowedEventChanges.add(verdictKey);
-          continue;
-        }
-        if (
-          !entry ||
-          typeof entry !== 'object' ||
-          Array.isArray(entry) ||
-          typeof entry.change !== 'string' ||
-          (entry.order !== undefined &&
-            (typeof entry.order !== 'number' ||
-              !Number.isSafeInteger(entry.order) ||
-              entry.order < 1 ||
-              entry.order > eventEntries.length))
-        ) {
+        if (!parseValidVerdictChange(verdictKey, entry, eventEntries.length)) {
           return false;
         }
-        allowedEventChanges.add(entry.change);
       }
     }
 
@@ -676,7 +710,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
           Array.isArray(entry) ||
           typeof entry.author !== 'string' ||
           typeof entry.change !== 'string' ||
-          !allowedEventChanges.has(entry.change) ||
+          !liveChanges.has(entry.change) ||
           typeof entry.scope !== 'string' ||
           typeof entry.clock !== 'number' ||
           !Number.isSafeInteger(entry.clock) ||
@@ -690,7 +724,7 @@ export const verifyRestoredReviewDocument = <V extends Value>(
         }
         const expectedAuthors = nodeAuthorsByChange.get(entry.change);
 
-        if (expectedAuthors && !expectedAuthors.has(entry.author)) {
+        if (!expectedAuthors || !expectedAuthors.has(entry.author)) {
           return false;
         }
         let clocks = scopeClocks.get(entry.scope);

@@ -9,11 +9,23 @@ import {
   traverseHtmlNode,
 } from '../../html/html-dom.internal';
 import { inlineHtmlDocumentStyleRules as inlineHtmlDocumentStyleRulesImpl } from '../../html/htmlStyleInlineCore.internal';
-import { decideUrl } from '../internal/listAndTableHelpers.internal';
 import {
+  DEFAULT_TEXT_PARSE_LIMITS,
+  decideInterchangeUrl as decideUrl,
+  isSafeStyleValue,
+  isScriptCapableUrl,
   parseCssDeclarationPriority,
   splitCssDeclarations,
-} from './cssLexer.internal';
+  utf8ByteLength,
+} from '../../interchange';
+import { hasAsciiControl } from '../../interchange/url-policy';
+
+export {
+  DEFAULT_TEXT_PARSE_LIMITS,
+  decideUrl as decideInterchangeUrl,
+  hasAsciiControl,
+  utf8ByteLength,
+};
 
 export const inlineHtmlDocumentStyleRules = (
   target: Document | Element
@@ -32,11 +44,12 @@ const WEB_URL_PATTERN = /^https?:\/\/[^\s/]/i;
 const V_SHAPE_OPEN_TAG = /<v:shape\b[^>]*>/gi;
 const V_SHAPE_SPID = /\bo:spid="([^"]+)"/i;
 const MAX_MSO_TAB_COUNT = 32;
+const MAX_RTF_INPUT_CHARS = 48 * 1024 * 1024;
 
 const replaceTagName = (element: Element, tagName: string): Element => {
   const replacement = element.ownerDocument.createElement(tagName);
 
-  replacement.innerHTML = element.innerHTML;
+  replacement.replaceChildren(...element.childNodes);
   for (const { name, value } of element.attributes) {
     replacement.setAttribute(name, value);
   }
@@ -96,6 +109,7 @@ const getRtfImagesByType = (
 
 const getRtfImagesMap = (rtf: string): Map<string, RtfImage> => {
   const images = new Map<string, RtfImage>();
+  if (rtf.length > MAX_RTF_INPUT_CHARS) return images;
 
   for (const image of getRtfImagesByType(rtf, 'i', String.raw`\shppict`)) {
     images.set(image.spid, image);
@@ -261,7 +275,10 @@ const cleanWordHtmlImageElements = (
       const alt = element.getAttribute('alt');
 
       if (element.tagName !== 'IMG') {
-        replaceShapeWithImage(element.getAttribute('src') ?? '');
+        const fallbackSrc = element.getAttribute('src') ?? '';
+        replaceShapeWithImage(
+          isScriptCapableUrl(fallbackSrc) ? '' : fallbackSrc
+        );
       } else if (
         alt &&
         WEB_URL_PATTERN.test(alt) &&
@@ -372,28 +389,38 @@ const cleanWordHtmlSpans = (rootNode: Node): void => {
   traverseHtmlElements(rootNode, (element) => {
     if (element.nodeName !== 'SPAN') return true;
 
-    const style = element.getAttribute('style') ?? '';
+    const style = element.getAttribute('style');
+    if (!style) return true;
 
-    if (['mso-spacerun: yes', 'mso-spacerun:yes'].includes(style)) {
-      element.replaceWith(
-        element.ownerDocument.createTextNode(
-          ' '.repeat((element.textContent ?? '').length)
-        )
-      );
+    for (const declaration of splitCssDeclarations(style, {
+      stripComments: true,
+    })) {
+      const colon = declaration.indexOf(':');
+      if (colon === -1) continue;
+      const prop = declaration.slice(0, colon).trim().toLowerCase();
+      const val = declaration.slice(colon + 1).trim();
+      if (prop === 'mso-spacerun' && val.toLowerCase() === 'yes') {
+        element.replaceWith(
+          element.ownerDocument.createTextNode(
+            ' '.repeat((element.textContent ?? '').length)
+          )
+        );
 
-      return true;
-    }
-    if (style.startsWith('mso-tab-count:')) {
-      const [, count = '0'] = style.split(':');
-      const parsedCount = Number.parseInt(count, 10);
-      const safeCount =
-        Number.isFinite(parsedCount) && parsedCount > 0
-          ? Math.min(parsedCount, MAX_MSO_TAB_COUNT)
-          : 0;
+        return true;
+      }
+      if (prop === 'mso-tab-count') {
+        const parsedCount = Number.parseInt(val, 10);
+        const safeCount =
+          Number.isFinite(parsedCount) && parsedCount > 0
+            ? Math.min(parsedCount, MAX_MSO_TAB_COUNT)
+            : 0;
 
-      element.replaceWith(
-        element.ownerDocument.createTextNode('\t'.repeat(safeCount))
-      );
+        element.replaceWith(
+          element.ownerDocument.createTextNode('\t'.repeat(safeCount))
+        );
+
+        return true;
+      }
     }
 
     return true;
@@ -604,6 +631,7 @@ const normalizeWordBorderColor = (
     return undefined;
   }
   if (lower === 'windowtext') return '#000000';
+  if (!isSafeStyleValue(trimmed)) return undefined;
 
   return trimmed;
 };
@@ -753,7 +781,9 @@ const normalizeWordTableStyles = (body: HTMLElement): void => {
           kept.push(`${prop}: #000000`);
           continue;
         }
-        kept.push(`${prop}: ${value}`);
+        if (isSafeStyleValue(value)) {
+          kept.push(`${prop}: ${value}`);
+        }
         continue;
       }
 
@@ -822,7 +852,9 @@ const normalizeWordTableStyles = (body: HTMLElement): void => {
         }
       }
 
-      kept.push(`${prop}: ${value}`);
+      if (isSafeStyleValue(value)) {
+        kept.push(`${prop}: ${value}`);
+      }
     }
 
     for (const prop of ['width', 'height', 'margin-left'] as const) {
@@ -994,11 +1026,10 @@ export const cleanWordHtmlDocument = (
     const href = element.getAttribute('href');
 
     if (!href || href.startsWith('#')) {
-      element.outerHTML = element.innerHTML;
-    }
-    if (href && element.querySelector('img')) {
+      element.replaceWith(...element.childNodes);
+    } else if (element.querySelector('img')) {
       for (const span of element.querySelectorAll('span')) {
-        if (!span.textContent) span.outerHTML = span.innerHTML;
+        if (!span.textContent) span.replaceWith(...span.childNodes);
       }
     }
 
@@ -1058,18 +1089,25 @@ export const cleanWordHtmlDocument = (
 
     const span = document.createElement('span');
 
-    if (!['inherit', 'initial'].includes(color)) span.style.color = color;
+    if (
+      !['inherit', 'initial', 'transparent', 'windowtext'].includes(
+        color.toLowerCase()
+      )
+    ) {
+      span.style.color = color;
+    }
 
     span.style.fontFamily = fontFamily;
     span.style.fontSize = fontSize;
 
-    if (!['inherit', 'initial', 'normal'].includes(fontStyle)) {
+    if (!['inherit', 'initial', 'normal'].includes(fontStyle.toLowerCase())) {
       span.style.fontStyle = fontStyle;
     }
 
     span.style.textDecoration = textDecoration;
-    span.innerHTML = htmlElement.innerHTML;
-    element.innerHTML = span.outerHTML;
+
+    span.replaceChildren(...htmlElement.childNodes);
+    htmlElement.replaceChildren(span);
 
     return true;
   });
@@ -1086,7 +1124,7 @@ export const cleanWordHtmlDocument = (
 
   const preformattedWrapper = document.createElement('div');
   preformattedWrapper.style.whiteSpace = 'pre-wrap';
-  preformattedWrapper.innerHTML = body.innerHTML;
+  preformattedWrapper.replaceChildren(...body.childNodes);
 
   return postCleanHtml(preformattedWrapper.outerHTML);
 };

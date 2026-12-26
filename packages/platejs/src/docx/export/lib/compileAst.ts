@@ -745,26 +745,32 @@ export const compileDocxAstSync = (
     const compactedVerdicts =
       verdicts && typeof verdicts === 'object'
         ? Object.fromEntries(
-            Object.entries(verdicts).flatMap(([k, entry]) => {
-              if (!entry || typeof entry !== 'object') return [];
-              const rec = entry as Record<string, unknown>;
+            Object.entries(verdicts).flatMap<readonly [string, unknown]>(
+              ([k, entry]) => {
+                const rawEntry: unknown = entry;
+                if (rawEntry === 'accepted' || rawEntry === 'rejected') {
+                  return [[k, rawEntry]];
+                }
+                if (!entry || typeof entry !== 'object') return [];
+                const rec = entry as Record<string, unknown>;
 
-              if (typeof rec.order !== 'number') return [[k, entry]];
-              let mappedOrder = lamportMap.get(rec.order);
+                if (typeof rec.order !== 'number') return [[k, entry]];
+                let mappedOrder = lamportMap.get(rec.order);
 
-              if (mappedOrder === undefined) {
-                mappedOrder = 0;
-                for (const [origL, nextL] of lamportMap) {
-                  if (origL <= rec.order && nextL > mappedOrder) {
-                    mappedOrder = nextL;
+                if (mappedOrder === undefined) {
+                  mappedOrder = 0;
+                  for (const [origL, nextL] of lamportMap) {
+                    if (origL <= rec.order && nextL > mappedOrder) {
+                      mappedOrder = nextL;
+                    }
                   }
                 }
-              }
 
-              return mappedOrder > 0
-                ? [[k, { ...rec, order: mappedOrder }]]
-                : [];
-            })
+                return mappedOrder > 0
+                  ? [[k, { ...rec, order: mappedOrder }]]
+                  : [];
+              }
+            )
           )
         : undefined;
 

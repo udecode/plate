@@ -428,7 +428,7 @@ const stripDroppedReviewNode = <T extends Descendant>(
   droppedKeys: ReadonlySet<string>
 ): T => {
   if (droppedKeys.size === 0) return node;
-  const record = node as unknown as Record<string, unknown>;
+  const record: Record<string, unknown> = { ...node };
   const next: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(record)) {
@@ -448,7 +448,7 @@ const stripDroppedReviewNode = <T extends Descendant>(
     next[key] = value;
   }
 
-  return next as unknown as T;
+  return next as T;
 };
 
 const canonicalReserveJsonKey = (value: unknown): string => {

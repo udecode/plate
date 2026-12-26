@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { createZipArchive } from '../src/docx/zip';
+import { buildStoredZip } from '../src/internal/edge-zip';
 
 const SHARD = 'DOCX_IMPORT_REPORT_SHARD';
 
@@ -225,7 +225,7 @@ const docx = (story: Story): Uint8Array => {
       .join('')}</w:sectPr></w:body></w:document>`
   );
 
-  return createZipArchive(
+  return buildStoredZip(
     Array.from(entries, ([name, text]) => ({
       data: textEncoder.encode(text),
       name,

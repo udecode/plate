@@ -2067,9 +2067,44 @@ function decodePreparedBodyToNodes(
           });
         }
       }
+      const PRE_BLOCK_TAGS = new Set([
+        'div',
+        'h1',
+        'h2',
+        'h3',
+        'h4',
+        'h5',
+        'h6',
+        'li',
+        'p',
+      ]);
+      const collectPreText = (nodes: readonly HtmlTreeNode[]): string => {
+        const parts: string[] = [];
+        for (let i = 0; i < nodes.length; i += 1) {
+          const child = nodes[i];
+          if (!(child instanceof HtmlTreeElement)) {
+            parts.push(child.textContent ?? '');
+          } else if (child.localName === 'select') {
+            continue;
+          } else if (child.localName === 'br') {
+            parts.push('\n');
+          } else if (PRE_BLOCK_TAGS.has(child.localName)) {
+            if (parts.length > 0 && !parts.at(-1)?.endsWith('\n')) {
+              parts.push('\n');
+            }
+            parts.push(collectPreText(child._rawChildNodes));
+            if (i + 1 < nodes.length && !parts.at(-1)?.endsWith('\n')) {
+              parts.push('\n');
+            }
+          } else {
+            parts.push(collectPreText(child._rawChildNodes));
+          }
+        }
+        return parts.join('');
+      };
       return [
         {
-          children: [{ text: el.textContent }],
+          children: [{ text: collectPreText(el._rawChildNodes) }],
           type: 'codeBlock',
         },
       ];

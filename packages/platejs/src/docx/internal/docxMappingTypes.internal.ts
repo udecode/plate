@@ -202,7 +202,6 @@ export type DocxBlock =
       lineHeight?: number;
       namedBookmark?: string;
       pageBreakBefore?: boolean;
-      preserveWhitespace?: boolean;
       spaceAfterPx?: number;
       spaceBeforePx?: number;
       style?:

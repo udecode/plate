@@ -1,6 +1,7 @@
 import {
   contentTypeFor,
   decodeXml,
+  getEntryCaseInsensitive,
   readRelationships,
   relationshipPartFor,
   type DocxContentTypeIndex,
@@ -50,7 +51,7 @@ export const activeClaim = (value: string): boolean =>
     value
   );
 
-export const omissionDiagnostic = (
+const omissionDiagnostic = (
   part: string,
   reason: Extract<DocxDiagnostic, { code: 'source-part-omitted' }>['reason']
 ): DocxDiagnostic => ({
@@ -269,7 +270,7 @@ export const collectTransitiveSourceParts = (
     if (visited.has(key) || copiedParts.has(key)) continue;
     visited.add(key);
 
-    const rawBytes = sourceEntries.get(part);
+    const rawBytes = getEntryCaseInsensitive(sourceEntries, part);
 
     if (!rawBytes) return { ok: false, part, reason: 'unreachable' };
     if (activePart(part)) return { ok: false, part, reason: 'active-content' };
@@ -304,7 +305,7 @@ export const collectTransitiveSourceParts = (
     stagedContentTypes.set(part, ct);
 
     const relsPart = relationshipPartFor(part);
-    const relsBytes = sourceEntries.get(relsPart);
+    const relsBytes = getEntryCaseInsensitive(sourceEntries, relsPart);
 
     if (relsBytes) {
       if (activePart(relsPart)) {
@@ -470,4 +471,138 @@ export const attachFinalReviewPart = (
   }
 
   return true;
+};
+
+export type OmissionReason = Extract<
+  DocxDiagnostic,
+  { code: 'source-part-omitted' }
+>['reason'];
+
+export const createOmissionDiagnoser = (): Readonly<{
+  diagnose: (part: string, reason: OmissionReason) => void;
+  diagnostics: DocxDiagnostic[];
+}> => {
+  const diagnostics: DocxDiagnostic[] = [];
+  const diagnosed = new Set<string>();
+
+  return {
+    diagnose: (part, reason) => {
+      const key = `${reason}:${part}`;
+
+      if (diagnosed.has(key)) return;
+      diagnosed.add(key);
+      diagnostics.push(omissionDiagnostic(part, reason));
+    },
+    diagnostics,
+  };
+};
+
+export const collectMainPartsMatching = (
+  sourceEntries: ReadonlyMap<string, Uint8Array>,
+  sourceMainPart: string,
+  matchesType: (relType: string) => boolean,
+  options?: Readonly<{
+    includeChildRels?: boolean;
+    seedCoreParts?: boolean;
+  }>
+): Set<string> => {
+  const collected = new Set<string>(
+    options?.seedCoreParts
+      ? [
+          '[Content_Types].xml',
+          '_rels/.rels',
+          sourceMainPart,
+          relationshipPartFor(sourceMainPart),
+        ]
+      : []
+  );
+  const queue: string[] = [];
+
+  for (const rel of readRelationships(sourceEntries, sourceMainPart)) {
+    if (rel.targetPart && matchesType(rel.type)) {
+      queue.push(rel.targetPart);
+    }
+  }
+  while (queue.length > 0) {
+    const part = queue.shift();
+
+    if (!part || collected.has(part)) continue;
+    collected.add(part);
+    const relsPart = relationshipPartFor(part);
+
+    if (sourceEntries.has(relsPart)) {
+      collected.add(relsPart);
+      if (options?.includeChildRels) {
+        for (const childRel of readRelationships(sourceEntries, part)) {
+          if (!childRel.external && childRel.targetPart) {
+            queue.push(childRel.targetPart);
+          }
+        }
+      }
+    }
+  }
+
+  return collected;
+};
+
+export const buildPrunedContentTypesXml = (
+  finalEntries: ReadonlyMap<string, Uint8Array>,
+  generatedContentTypes: DocxContentTypeIndex,
+  sourceContentTypes: DocxContentTypeIndex,
+  copiedContentTypes: ReadonlyMap<string, string>
+): Uint8Array => {
+  const finalCtDoc: XmlDocument = {
+    root: xmlCreateElement('Types', generatedContentTypes.document.root.uri, [
+      xmlAttr(
+        'xmlns',
+        generatedContentTypes.document.root.uri,
+        XMLNS_NAMESPACE
+      ),
+    ]),
+  };
+  const defaults = new Map<string, string>(generatedContentTypes.defaults);
+
+  for (const part of finalEntries.keys()) {
+    const dot = part.lastIndexOf('.');
+
+    if (dot === -1) continue;
+    const ext = part.slice(dot + 1).toLowerCase();
+
+    if (!defaults.has(ext)) {
+      const srcDef = sourceContentTypes.defaults.get(ext);
+
+      if (srcDef && !activeClaim(srcDef)) defaults.set(ext, srcDef);
+    }
+  }
+  for (const [ext, ct] of defaults) {
+    xmlAppendChild(
+      finalCtDoc.root,
+      xmlCreateElement('Default', finalCtDoc.root.uri, [
+        xmlAttr('Extension', ext),
+        xmlAttr('ContentType', ct),
+      ])
+    );
+  }
+  for (const part of finalEntries.keys()) {
+    if (part === '[Content_Types].xml') continue;
+    const overrideCt =
+      copiedContentTypes.get(part) ??
+      generatedContentTypes.overrides.get(part.toLowerCase()) ??
+      sourceContentTypes.overrides.get(part.toLowerCase());
+    const dot = part.lastIndexOf('.');
+    const ext = dot !== -1 ? part.slice(dot + 1).toLowerCase() : '';
+    const defaultCt = ext ? defaults.get(ext) : undefined;
+
+    if (overrideCt && overrideCt !== defaultCt) {
+      xmlAppendChild(
+        finalCtDoc.root,
+        xmlCreateElement('Override', finalCtDoc.root.uri, [
+          xmlAttr('PartName', `/${part}`),
+          xmlAttr('ContentType', overrideCt),
+        ])
+      );
+    }
+  }
+
+  return encodeXml(serializeXmlTree(finalCtDoc, true));
 };

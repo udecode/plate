@@ -1,4 +1,4 @@
-import type { AuthoredMark } from '../../../authored';
+import type { AuthoredMark } from '../../../authored/types';
 import {
   type Descendant,
   type ElementNode as EditorElement,
@@ -168,8 +168,15 @@ const createGridReviewChecker = (
     'authored' in node && node.authored ? reviewOf(node).marks : [];
   const isPlacement = ({ kind }: AuthoredDocumentReviewMark) =>
     kind === 'insert' || kind === 'delete';
-  const placementOf = ({ change, inc, kind }: AuthoredDocumentReviewMark) =>
-    JSON.stringify([kind, change, inc ?? null]);
+  const placementOf = (mark: AuthoredDocumentReviewMark) => {
+    const rec = mark as Record<string, unknown>;
+    return JSON.stringify([
+      mark.kind,
+      mark.change,
+      rec.inc ?? null,
+      rec.droppedAt ?? null,
+    ]);
+  };
   const holdsGridChange = (table: EditorElement) => {
     const wholeTableChanges = new Set(
       marksOf(table).filter(isPlacement).map(placementOf)

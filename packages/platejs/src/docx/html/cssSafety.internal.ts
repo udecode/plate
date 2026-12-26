@@ -1,1 +1,0 @@
-export { isSafeStyleValue } from '../../interchange';

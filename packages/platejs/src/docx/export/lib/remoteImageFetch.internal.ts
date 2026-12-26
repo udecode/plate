@@ -191,10 +191,24 @@ const parseIpv6Hextets = (raw: string): Ipv6Hextets | null => {
     return out;
   };
 
+  const toHextets = (values: readonly number[]): Ipv6Hextets | null =>
+    values.length === 8
+      ? [
+          values[0],
+          values[1],
+          values[2],
+          values[3],
+          values[4],
+          values[5],
+          values[6],
+          values[7],
+        ]
+      : null;
+
   const left = parseSide(parts[0] ?? '');
   if (!left) return null;
   if (parts.length === 1) {
-    return left.length === 8 ? (left as unknown as Ipv6Hextets) : null;
+    return toHextets(left);
   }
 
   const right = parseSide(parts[1] ?? '');
@@ -202,11 +216,7 @@ const parseIpv6Hextets = (raw: string): Ipv6Hextets | null => {
   const missing = 8 - (left.length + right.length);
   if (missing < 1) return null;
 
-  return [
-    ...left,
-    ...new Array<number>(missing).fill(0),
-    ...right,
-  ] as unknown as Ipv6Hextets;
+  return toHextets([...left, ...new Array<number>(missing).fill(0), ...right]);
 };
 
 // Allow only IANA Global Unicast (2000::/3 excluding special-purpose sub-blocks)
@@ -667,6 +677,14 @@ const readBoundedFetchBytes = async (
   }
 
   if (!response.body) {
+    const contentLength = response.headers.get('content-length');
+    if (contentLength === null || !/^\d+$/.test(contentLength.trim())) {
+      return null;
+    }
+    const declared = Number(contentLength.trim());
+    if (!Number.isSafeInteger(declared) || declared > MAX_REMOTE_IMAGE_BYTES) {
+      return null;
+    }
     const bytes = new Uint8Array(
       await raceAbort(response.arrayBuffer(), hopSignal)
     );

@@ -1,4 +1,5 @@
 import type { Editor, Transaction } from './editor';
+import type { Range } from './tree';
 import type {
   Commit,
   CommitAdmission,
@@ -128,6 +129,7 @@ export interface AuthoredPolicyPortApi {
       readonly kind?: string;
     }>;
   };
+  readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
 }
 
 /** API surface registered under SyncPolicyPort. */
@@ -294,6 +296,7 @@ export interface CommentsPortApi {
     body: unknown,
     options?: unknown
   ) => Promise<unknown>;
+  readonly encodeAnchor?: (editor: Editor, range: Range) => unknown;
   readonly getThread: (editor: Editor, id: string) => unknown;
   readonly getThreads: (editor: Editor) => readonly unknown[];
   readonly idsAt: (editor: Editor, at: unknown) => readonly string[];

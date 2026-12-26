@@ -79,8 +79,13 @@ export function createBlockStyleExtractor(
     }
     if (hasLineHeightPlugin) {
       const rawLh = styleMap['line-height']?.trim();
-      if (rawLh && /^\d+(?:\.\d+)?$/.test(rawLh)) {
-        const parsedLh = Number(rawLh);
+      if (rawLh) {
+        const pct = /^(\d+(?:\.\d+)?)%$/.exec(rawLh);
+        const parsedLh = pct
+          ? Math.round(Number(pct[1])) / 100
+          : /^\d+(?:\.\d+)?$/.test(rawLh)
+            ? Number(rawLh)
+            : Number.NaN;
         if (Number.isFinite(parsedLh) && parsedLh > 0) {
           out.lineHeight = parsedLh;
         }
@@ -247,11 +252,15 @@ export function createListHtmlInlineHelpers(opts: {
             ? n.attrs.target
             : undefined;
         const inner = decodeInline(n.children, marks, inCodeBlock);
+        if (!href) {
+          out.push(...inner);
+          continue;
+        }
         out.push({
           children: inner.length > 0 ? inner : [{ text: '' }],
           ...(safeTarget ? { target: safeTarget } : {}),
           type: 'link',
-          ...(href ? { url: href } : {}),
+          url: href,
         });
         continue;
       }
@@ -261,12 +270,15 @@ export function createListHtmlInlineHelpers(opts: {
       }
       if (Object.hasOwn(HTML_MARK_TAGS, n.tag)) {
         const m = HTML_MARK_TAGS[n.tag];
-        const nextMarks =
+        const baseMark =
           n.tag === 'b' &&
           n.attrs.style &&
           /font-weight\s*:\s*(?:normal|[1-4]\d\d)\b/i.test(n.attrs.style)
             ? marks
             : { ...marks, [m]: true as const };
+        const nextMarks = n.attrs.style
+          ? applyInlineStyleMarks(baseMark, n.attrs.style, heading)
+          : baseMark;
         out.push(...decodeInline(n.children, nextMarks, inCodeBlock));
         continue;
       }

@@ -538,7 +538,6 @@ export const createStoryLowerer = (state: StoryCompileState) => {
             ...(block.pageBreakBefore !== undefined
               ? { pageBreakBefore: block.pageBreakBefore }
               : {}),
-            ...(block.preserveWhitespace ? { preserveWhitespace: true } : {}),
             roots: blockRoots,
             ...(block.style !== undefined ? { style: block.style } : {}),
             ...(block.tabStops !== undefined

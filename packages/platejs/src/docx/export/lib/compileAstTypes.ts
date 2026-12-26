@@ -211,7 +211,6 @@ type ParagraphProps = {
   namedBookmark?: string;
   pageBreakBefore?: boolean;
   paragraphBreakRevision?: ParagraphBreakRevision;
-  preserveWhitespace?: boolean;
   previousAlign?: DocxBlockProps['align'];
   previousFirstLineIndentPx?: number;
   previousIndentEndPx?: number;
