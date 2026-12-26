@@ -70,20 +70,33 @@ A custom Markdown mapping at priority `10` overrides both built-in mappings.
 Wrap an editor in `CalloutActionProvider` from `@/components/editor/callout` to handle clickable workflow buttons, runtime disabled or completed states, and inline confirmation prompts. Set `mode="run"` to hide author-only variant, color, emoji, and action-editing controls while keeping workflow buttons interactive inside a read-only run view.
 
 ```tsx
-import { CalloutActionProvider } from '@/components/editor/callout';
+import type * as React from 'react';
 
-<CalloutActionProvider
-  mode="run"
-  getActionState={(calloutId, action) => ({
-    disabled: false,
-    status: 'idle',
-  })}
-  onAction={async ({ action, calloutId }) => {
-    await runWorkflowAction(calloutId, action);
-  }}
->
-  {children}
-</CalloutActionProvider>
+import {
+  type CalloutActionHandler,
+  CalloutActionProvider,
+} from '@/components/editor/callout';
+
+export function CalloutRunWrapper({
+  children,
+  onRunAction,
+}: {
+  children: React.ReactNode;
+  onRunAction: CalloutActionHandler;
+}) {
+  return (
+    <CalloutActionProvider
+      mode="run"
+      getActionState={(_calloutId, _action) => ({
+        disabled: false,
+        status: 'idle',
+      })}
+      onAction={onRunAction}
+    >
+      {children}
+    </CalloutActionProvider>
+  );
+}
 ```
 
 For repeatable checklists, diagnostic branches, and runbooks whose runs stay separate from the authored template, install [Procedure Runner](/docs/components/procedure-runner) (`@plate/procedure-runner`, exporting `ProcedureRunView` and pure runner helpers) alongside `CalloutKit`, `ListKit`, `DetailsKit`, and `FieldKit`.

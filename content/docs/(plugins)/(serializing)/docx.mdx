@@ -120,18 +120,24 @@ An expected file, package, limit, or decode failure returns `{ ok: false, diagno
 Import decodes embedded raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, and `AVIF`) through `ImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`, and decodes `HTML Preformatted` paragraphs through `CodeBlockPlugin`. External image links, non-raster or spoofed image parts, images inside comments, oversized images, and images without `ImagePlugin` report `resource-omitted` (`impact: "lossy"`). Import also omits endnotes, headers and footers that hold content, hidden text (`w:vanish` and `w:webHidden`), footnotes when footnote plugins are not installed or a footnote reference cannot be resolved, and checkboxes or block elements (`heading`, `link`, `table`, `blockquote`, `codeBlock`, `horizontalRule`) whose plugins are not installed (unwrapping `table`, `blockquote`, and `toc` children into fallback blocks when their plugins are absent). A text box keeps its visible text when DrawingML or VML exposes it and still reports an `unsupported-content` diagnostic. Each of these losses fails strict import (`ok: false`), as do comments without a complete range, unsupported math constructs, or tracked revisions that installed plugins cannot keep. Set `lossPolicy: "allow"` to import the rest of the file and receive the same losses as warnings:
 
 ```tsx
-const result = await importDocx(file, {
-  lossPolicy: "allow",
-  plugins: BaseEditorKit,
-});
+export async function importLossyFile(file: File) {
+  return importDocx(file, {
+    lossPolicy: "allow",
+    plugins: BaseEditorKit,
+  });
+}
 ```
 
 An attribute or formatting property that import cannot represent warns under both policies and never fails the import. It returns a `property-dropped` warning whose `feature` names what was lost, such as `font-size`, `font-family`, `background-color`, or `listType`, and whose `count` is the number of runs, paragraphs, or cells affected. When a link destination is refused by the navigation URL policy, the link keeps its label text and reports `impact: "lossless"` if the destination could run script, or a warning otherwise. When schema fitting drops one property between two exclusive marks (`resolve-exclusive-property`), import returns a warning-only `schema-repair` diagnostic without failing strict import.
 
 ```tsx
-for (const diagnostic of result.diagnostics) {
-  if (diagnostic.code === "property-dropped") {
-    console.warn(diagnostic.feature, diagnostic.count);
+import type { DocxDiagnostic } from "platejs/docx";
+
+export function warnDroppedProperties(diagnostics: readonly DocxDiagnostic[]) {
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.code === "property-dropped") {
+      console.warn(diagnostic.feature, diagnostic.count);
+    }
   }
 }
 ```
@@ -153,27 +159,38 @@ Word footnotes resolved through the document's `footnotes` relationship import a
 Set `retainSource: true` when the same editor imports, edits, and exports a Word file. A successful import then includes `source`. It is a `DocxSource` when the package passes passive admission for exact reuse or source-aware envelope patching. Otherwise it is `null`, with a `source-unavailable` warning that names the first part admission refused. Keep the source in application state, pass it to `exportDocx`, and dispose it when the document closes or another file replaces it.
 
 ```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
-import { exportDocx } from "platejs/docx";
-import { importDocx } from "platejs/docx";
-import { valueReplace } from 'platejs';
+import { valueReplace } from "platejs";
+import {
+  type DocxCommentAuthor,
+  exportDocx,
+  importDocx,
+} from "platejs/docx";
 
-const imported = await importDocx(file, {
-  getAuthor: (userId) => users[userId],
-  plugins: BaseEditorKit,
-  retainSource: true,
-});
+export async function roundtripDocx(
+  file: File,
+  users: Readonly<Record<string, DocxCommentAuthor>>
+) {
+  const imported = await importDocx(file, {
+    getAuthor: (userId) => users[userId],
+    plugins: BaseEditorKit,
+    retainSource: true,
+  });
 
-if (!imported.ok) return imported.diagnostics;
+  if (!imported.ok) return imported.diagnostics;
 
-editor.update((tx) => { valueReplace(tx, imported.document); });
+  editor.update((tx) => {
+    valueReplace(tx, imported.document);
+  });
 
-const exported = await exportDocx(editor, {
-  getAuthor: (userId) => users[userId],
-  projection: "review",
-  source: imported.source,
-});
+  const exported = await exportDocx(editor, {
+    getAuthor: (userId) => users[userId],
+    projection: "review",
+    source: imported.source,
+  });
 
-imported.source?.dispose();
+  imported.source?.dispose();
+  return exported;
+}
 ```
 
 Source admission accepts a closed set of passive Transitional and Strict Open XML package content, including Word for Mac `0xa220` zero-padded ZIP growth hints and Central-Directory-verified bit-3 data descriptors:
@@ -197,15 +214,20 @@ The importer returns comment format facts without writing app comment storage. E
 Use `fromDocxComments(editor, result.comments)` from `platejs/docx` to map imported Word comments (including `reactions` on `message.data.reactions`) onto an editor that installs `CommentsPlugin`, returning `{ imported, originals, skipped, upserts, users }` ready for `applyRemote({ upserts })`, `toDocxComments`, and `UserDirectoryProvider`:
 
 ```ts
-import { CommentsPlugin, commentsApplyRemote } from "platejs/comments";
+import { valueReplace } from "platejs";
+import { commentsApplyRemote } from "platejs/comments";
 import { fromDocxComments, importDocx } from "platejs/docx";
-import { valueReplace } from 'platejs';
 
-const imported = await importDocx(file, { plugins: BaseEditorKit });
-if (imported.ok) {
-  editor.update((tx) => { valueReplace(tx, imported.document); });
-  const { upserts, users } = fromDocxComments(editor, imported.comments);
-  commentsApplyRemote(editor, { upserts });
+export async function importDocxWithComments(file: File) {
+  const imported = await importDocx(file, { plugins: BaseEditorKit });
+  if (imported.ok) {
+    editor.update((tx) => {
+      valueReplace(tx, imported.document);
+    });
+    const { upserts, users } = fromDocxComments(editor, imported.comments);
+    commentsApplyRemote(editor, { upserts });
+    return users;
+  }
 }
 ```
 
@@ -320,11 +342,15 @@ const LockPlugin = definePlugin({ key: 'lock', build() { return [schemaContribut
 `exportDocx` rejects lossy content drops by default. Every policy-judged diagnostic (`lossy-content`, `resource-omitted`, `unsupported-content`, and `schema-repair`) declares `impact: "lossy" | "lossless"`. When an image cannot be embedded with `impact: "lossy"`, a supplied comment has no representable range, or an element or mark plugin has no `formats.docx` mapping, the result is `ok: false` with the loss as an error diagnostic. Set `lossPolicy: "allow"` to download the file and receive the same loss as warnings:
 
 ```tsx
-const result = await exportDocx(editor, {
-  comments,
-  lossPolicy: "allow",
-  projection: "review",
-});
+import type { DocxComment } from "platejs/docx";
+
+export async function exportAllowingLoss(comments: readonly DocxComment[]) {
+  return exportDocx(editor, {
+    comments,
+    lossPolicy: "allow",
+    projection: "review",
+  });
+}
 ```
 
 Unrendered named roots (stored roots not emitted by any `formats.docx` encoder), document metadata, removed link destinations, and other properties DOCX cannot represent are warnings under both policies. Named roots emitted through `contentRoot(slot)` export without a `named-root` warning. An `accepted` export omits a comment whose annotated content that projection excludes, and reports a warning, as Word does when the annotated suggestion is rejected.
@@ -375,20 +401,34 @@ When regeneration or patching runs, omitted `comments` means that no comments ar
 Pass comments whose ranges address the editor's stored document, the value `valueGet(editor)` returns. Export maps those ranges into accepted or proposed output before compiling. Use `toDocxComments(editor, { getAuthor, originals, projection })` from `platejs/docx` to convert live `CommentsPlugin` threads into `DocxComment[]` in stored coordinates:
 
 ```tsx
-import { exportDocx, toDocxComments } from "platejs/docx";
+import {
+  type DocxComment,
+  type DocxCommentAuthor,
+  type DocxSource,
+  exportDocx,
+  toDocxComments,
+} from "platejs/docx";
 
-const { comments, omittedCount } = toDocxComments(editor, {
-  getAuthor: (userId) => ({ name: users[userId]?.name ?? userId }),
-  originals: importedOriginals,
-  projection: "review",
-});
+export async function exportReviewDocx(
+  users: Readonly<Record<string, DocxCommentAuthor>>,
+  importedOriginals: ReadonlyMap<string, DocxComment>,
+  importedSource: DocxSource | null
+) {
+  const { comments, omittedCount } = toDocxComments(editor, {
+    getAuthor: (userId) => ({ name: users[userId]?.name ?? userId }),
+    originals: importedOriginals,
+    projection: "review",
+  });
 
-const result = await exportDocx(editor, {
-  comments,
-  getAuthor: (userId) => users[userId],
-  projection: "review",
-  source: importedSource,
-});
+  const result = await exportDocx(editor, {
+    comments,
+    getAuthor: (userId) => users[userId],
+    projection: "review",
+    source: importedSource,
+  });
+
+  return { omittedCount, result };
+}
 ```
 
 Pass the same `getAuthor` callback to `toDocxComments`, `exportDocx`, and `importDocx` using the shared `DocxCommentAuthor` shape (`{ name: string; initials?: string }`). `exportDocx` resolves each tracked-change author ID synchronously once before async serialization, writes human display names to `w:author` and deduplicated MS-DOCX `word/people.xml`, falls back to the raw user ID when `getAuthor` returns null or a blank name, and emits a `revision-author` warning when two distinct user IDs resolve to the same display name.

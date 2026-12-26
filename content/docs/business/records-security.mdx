@@ -21,9 +21,28 @@ description: Compose withRecordsSecurity(policy) onto Security Kernel for record
 
 ## Quickstart
 
+Import `createPlateSecurity` from your installed `@/server/plate-security/security-kernel` copy and `withRecordsSecurity` from `@/server/plate-security/records-security`, then compose them with your policies:
+
 ```ts
-import { withRecordsSecurity } from '@/server/plate-security/records-security';
-import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+import {
+  type RecordsSecurityPolicy,
+  withRecordsSecurity,
+} from '@/server/plate-security/records-security';
+import {
+  createPlateSecurity,
+  type PlateSecurityPolicy,
+} from '@/server/plate-security/security-kernel';
+
+const corePolicy: PlateSecurityPolicy = { policyVersion: '2026-01' };
+const recordsPolicy: RecordsSecurityPolicy = {
+  recordsAccess: {
+    canReadField: (grant, field) =>
+      field !== 'salary' || grant.meta?.role === 'hr',
+    canReadRow: (grant, row) =>
+      row.properties.tenantId === grant.meta?.tenantId,
+    deniedFieldMode: 'omit',
+  },
+};
 
 export const kernel = createPlateSecurity(
   corePolicy,

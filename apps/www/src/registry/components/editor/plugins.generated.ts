@@ -239,6 +239,7 @@ export interface FileElement extends ElementNode {
   readonly spaceAfter?: number;
   readonly spaceBefore?: number;
   readonly tabStops?: unknown;
+  readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
   readonly widowControl?: boolean;
   readonly width?: EditorJsonValue;
 }

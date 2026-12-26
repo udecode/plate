@@ -127,13 +127,15 @@ TabbablePlugin.configure({
 If you keep Indent's shortcuts enabled, restrict Tabbable to selections containing specific node types such as voids:
 
 ```tsx
+import { isElementNode, nodesSome } from 'platejs';
 import type { TabbableEventContext } from 'platejs/tabbable/react';
 
 TabbablePlugin.configure({
   initialState: {
     query: ({ editor }: TabbableEventContext) =>
       nodesSome(editor, {
-        match: (node) => editor.state.schema.isVoid(node),
+        match: (node) =>
+          isElementNode(node) && editor.state.schema.isVoid(node),
       }),
   },
 });
@@ -149,14 +151,17 @@ By default, `isTabbable` returns `true` only for entries inside void Plate nodes
 import { isElementNode } from 'platejs';
 import type { TabbableEntry, TabbableEventContext } from 'platejs/tabbable/react';
 
+const CUSTOM_ELEMENT = 'custom';
+
 TabbablePlugin.configure({
   initialState: {
     isTabbable: ({
       editor,
       entry,
     }: TabbableEventContext & { entry: TabbableEntry }) =>
-      entry.node.type === CUSTOM_ELEMENT ||
-      (isElementNode(entry.node) && editor.state.schema.isVoid(entry.node)),
+      isElementNode(entry.node) &&
+      (entry.node.type === CUSTOM_ELEMENT ||
+        editor.state.schema.isVoid(entry.node)),
   },
 });
 ```
@@ -168,6 +173,7 @@ To let users tab from the editor to a DOM element rendered outside it (such as a
 Set `initialState.globalEventListener` to `true` so Tabbable can return focus from the external DOM element back into the editor. For a popover tied to a selected link, pass the link's path:
 
 ```tsx showLineNumbers
+import { nodesAbove } from 'platejs';
 import type { TabbableEventContext } from 'platejs/tabbable/react';
 
 TabbablePlugin.configure({

@@ -8,11 +8,11 @@ const INLINE_CODE_REGEX = /(`+)([^\n]+?)\1/g;
 const STRING_LITERAL_REGEX = /"([^"]+)"|'([^']+)'/g;
 
 export function readTagAttribute(attributes: string, name: string) {
-  const match = new RegExp(`\\b${name}=(?:"([^"]+)"|'([^']+)')`).exec(
-    attributes
-  );
+  const match = new RegExp(
+    `\\b${name}\\s*=\\s*(?:"([^"]+)"|'([^']+)'|\\{\\s*(?:"([^"]+)"|'([^']+)')\\s*\\})`
+  ).exec(attributes);
 
-  return match?.[1] ?? match?.[2];
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4];
 }
 
 export function readTagBooleanAttribute(attributes: string, name: string) {

@@ -305,9 +305,17 @@ export const ImmediateCodeBlockPlugin = CodeBlockPlugin.configure({
 If you need to suppress code blocks inside a specific context, pass `enabled`:
 
 ```tsx
+import { CodeBlockRules, type Editor, isElementNode, nodesSome } from 'platejs';
+
+const isInsideSomeCustomContainer = (editor: Editor) =>
+  nodesSome(editor, {
+    match: (node) => isElementNode(node) && node.type === 'customContainer',
+  });
+
 const codeBlockRule = CodeBlockRules.markdown({
   on: 'space',
-  enabled: ({ editor }) => !isInsideSomeCustomContainer(editor),
+  enabled: ({ editor }: { editor: Editor }) =>
+    !isInsideSomeCustomContainer(editor),
 });
 ```
 
@@ -508,9 +516,21 @@ instance.
 The same pattern works for `enabled`. If a family ships with a sensible default but you need stricter gating in one app, spread the rule and override:
 
 ```tsx
+import {
+  BlockquoteRules,
+  type Editor,
+  isElementNode,
+  nodesSome,
+} from 'platejs';
+
+const isInsideCallout = (editor: Editor) =>
+  nodesSome(editor, {
+    match: (node) => isElementNode(node) && node.type === 'callout',
+  });
+
 const gatedBlockquoteRule = {
   ...BlockquoteRules.markdown(),
-  enabled: ({ editor }) => !isInsideCallout(editor),
+  enabled: ({ editor }: { editor: Editor }) => !isInsideCallout(editor),
 };
 ```
 
@@ -524,10 +544,14 @@ group.
 
 ```tsx showLineNumbers
 import {
-  ListPlugin,
   defineInputRule,
+  type InsertTextInputRuleReadContext,
+  ListPlugin,
+  listSet,
   matchBlockStart,
-  type InsertTextInputRuleReadContext, pathParent, textDelete } from 'platejs';
+  pathParent,
+  textDelete,
+} from 'platejs';
 
 export const BulletedListRules = {
   markdown: ({
@@ -548,7 +572,7 @@ export const BulletedListRules = {
       apply: ({ decline, tx }, match) => {
         const blockPath = pathParent(match.range.anchor.path);
         textDelete(tx, { at: match.range });
-        if (!tx.list.set({ at: blockPath, type: 'bulleted' })) return decline();
+        if (!listSet(tx, { at: blockPath, type: 'bulleted' })) return decline();
       },
     }),
 };
@@ -764,8 +788,14 @@ Types a rule inline. Pass an owner descriptor when the rule needs that plugin's
 transaction group, reads, store, or schema identity.
 
 ```ts
-defineInputRule(rule);
-defineInputRule(owner, rule);
+import { defineInputRule, ListPlugin } from 'platejs';
+
+type StandaloneRule = Parameters<typeof defineInputRule>[0];
+type OwnedRule = Parameters<typeof defineInputRule>[1];
+
+export function registerRules(standalone: StandaloneRule, owned: OwnedRule) {
+  return [defineInputRule(standalone), defineInputRule(ListPlugin, owned)];
+}
 ```
 
 ```ts
@@ -798,16 +828,24 @@ from `defineInputRule`. The owner-bound overload also exposes the owner's typed
 Delimited inline marks (`**bold**`, `` `code` ``, `~~strike~~`).
 
 ```ts
-function createMarkInputRule(config: {
+import type {
+  createMarkInputRule,
+  InsertTextInputRuleReadContext,
+  PluginHandle,
+} from 'platejs';
+
+type MarkInputRuleConfig = {
   start: string;
   end?: string;
   trigger: string;
-  mark?: PluginReference | string;
-  marks?: readonly (PluginReference | string)[];
+  mark?: PluginHandle | string;
+  marks?: readonly (PluginHandle | string)[];
   trim?: 'allow' | 'reject';
   enabled?: (context: InsertTextInputRuleReadContext) => boolean;
   priority?: number;
-}): InsertTextInputRule;
+};
+
+type MarkInputRuleResult = ReturnType<typeof createMarkInputRule>;
 ```
 
 ```ts
@@ -831,23 +869,15 @@ which mark(s) the rule applies.
 Fenced block patterns like triple-backtick code fences or `$$` math fences.
 
 ```ts
-function createBlockFenceInputRule<TMatch>(config: {
-  fence: string;
-  on: 'break' | 'match';
-  apply: (
-    context: SelectionInputRuleContext & TransformInputRuleContext,
-    match: TMatch
-  ) => ReturnType<TransformInputRuleContext['decline']> | undefined;
-  block?: PluginReference | string;
-  resolveMatch?: (args: {
-    fence: string;
-    path: Path;
-    range: Range;
-    text: string;
-  }) => TMatch | undefined;
-  enabled?: (context: SelectionInputRuleContext) => boolean;
-  priority?: number;
-}): InsertTextInputRule<TMatch> | InsertBreakInputRule<TMatch>;
+import type {
+  createBlockFenceInputRule,
+  Path,
+  PluginHandle,
+  Range,
+} from 'platejs';
+
+type BlockFenceConfig = Parameters<typeof createBlockFenceInputRule>[0];
+type BlockFenceResult = ReturnType<typeof createBlockFenceInputRule>;
 ```
 
 ```ts
@@ -895,7 +925,12 @@ performs the replacement. The returned rule targets `insertText` when
 Glyph-for-glyph substitutions.
 
 ```ts
-function createTextSubstitutionInputRule(config: {
+import type {
+  createTextSubstitutionInputRule,
+  InsertTextInputRuleReadContext,
+} from 'platejs';
+
+type TextSubstitutionConfig = {
   patterns: Array<{
     format: readonly [string, string] | string;
     match: readonly string[] | string;
@@ -903,7 +938,11 @@ function createTextSubstitutionInputRule(config: {
   }>;
   enabled?: (context: InsertTextInputRuleReadContext) => boolean;
   priority?: number;
-}): InsertTextInputRule;
+};
+
+type TextSubstitutionResult = ReturnType<
+  typeof createTextSubstitutionInputRule
+>;
 ```
 
 ```ts
@@ -932,8 +971,15 @@ contributes `{ element: context.schema.type }`, and `CodePlugin`
 contributes `{ mark: context.schema.key }`.
 
 ```ts
-contributions: [inputRuleVeto.of({ element: context.schema.type })];
-contributions: [inputRuleVeto.of({ mark: context.schema.key })];
+import { definePlugin, inputRuleVeto } from 'platejs';
+
+export const VetoExamplesPlugin = definePlugin({
+  key: 'vetoExamples',
+  build: () => [
+    inputRuleVeto.of({ element: 'codeBlock' }),
+    inputRuleVeto.of({ mark: 'code' }),
+  ],
+});
 ```
 
 See [Where rules run](#where-rules-run) for a custom element that contributes
@@ -949,11 +995,15 @@ marks, or `undefined`.
 ```ts
 import { matchDelimitedInline } from 'platejs';
 
-const match = matchDelimitedInline(context, {
-  open: '$',
-  requireClosingDelimiter: false,
-  trim: 'reject',
-});
+type DelimitedContext = Parameters<typeof matchDelimitedInline>[0];
+
+export function matchInlineMath(context: DelimitedContext) {
+  return matchDelimitedInline(context, {
+    open: '$',
+    requireClosingDelimiter: false,
+    trim: 'reject',
+  });
+}
 ```
 
 Use it when authoring a custom `insertText` rule that replaces a delimited
@@ -970,7 +1020,11 @@ block-start rules like `# ` or `> `. Fence matching stays owned by
 ```ts
 import { matchBlockStart } from 'platejs';
 
-const startMatch = matchBlockStart(context, { match: '>' });
+type BlockStartContext = Parameters<typeof matchBlockStart>[0];
+
+export function matchQuoteStart(context: BlockStartContext) {
+  return matchBlockStart(context, { match: '>' });
+}
 ```
 
 ### Package rule families

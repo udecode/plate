@@ -64,9 +64,10 @@ export const HashtagPlugin = definePlugin({ key: 'hashtag', build() { return [sc
 
 ### Create the popup
 
-The popup renders next to the editor and owns the trigger policy. Its content reads the query typed after the trigger and ranks the tags with `rankOptions`, best match first:
+The popup renders next to the editor and owns the trigger policy. Place these in the same module (or import `HashtagPlugin` from `hashtag-plugin.tsx`). Its content reads the query typed after the trigger and ranks the tags with `rankOptions`, best match first:
 
 ```tsx title="hashtag-components.tsx" showLineNumbers
+import { nodesInsert } from 'platejs';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
@@ -80,7 +81,6 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from '@/components/editor/inline-combobox';
-import { HashtagPlugin } from './hashtag-plugin';
 
 const tags = ['Frontend', 'Backend', 'Design', 'Urgent'].map((label) => ({
   label,
@@ -113,7 +113,7 @@ function HashtagComboboxContent() {
           onSelect={(tx) => {
             nodesInsert(tx, {
               children: [{ text: '' }],
-              type: HashtagPlugin.elementType,
+              type: HashtagPlugin.key,
               value: label,
             });
           }}
@@ -144,10 +144,8 @@ export function HashtagElement(props: EditorElementProps<typeof HashtagPlugin>) 
 Mount the popup in the plugin's `afterEditable` slot, which receives each editor's `editableRef`:
 
 ```tsx showLineNumbers
-import { createEditor, nodeView } from 'platejs/react';
-import { HashtagPlugin } from './hashtag-plugin';
-import { HashtagCombobox, HashtagElement } from './hashtag-components';
 import { provide, slotFacet } from 'platejs';
+import { createEditor, nodeView } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [

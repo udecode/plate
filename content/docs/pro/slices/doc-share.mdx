@@ -21,25 +21,33 @@ description: Run a self-hosted Cloudflare Worker with D1 and Durable Object room
 ## Quickstart
 
 ```ts
-import { createD1DocShareStore } from '@/lib/doc-share/doc-share-store';
-import { createDocShareWorker } from '@/lib/doc-share/doc-share-worker';
+import {
+  createD1DocShareStore,
+  type D1DatabaseLike,
+} from '@/lib/doc-share/doc-share-store';
+import {
+  type BusinessDocShareWorkerGuard,
+  createDocShareWorker,
+  type DocShareWorkerOptions,
+} from '@/lib/doc-share/doc-share-worker';
 
-function buildWorker(env: { DB: D1Database; ROOM_TOKEN_SECRET: string }) {
+export function buildDocShareWorker(deps: {
+  readonly authenticate: DocShareWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDocShareWorkerGuard;
+  readonly env: {
+    readonly DB: D1DatabaseLike;
+    readonly ROOM_TOKEN_SECRET: string;
+  };
+}) {
   return createDocShareWorker({
     allowedOrigins: ['https://app.example.com'],
-    authenticate: async (req) => verifySession(req),
-    businessGuard: securityKernel.createBusinessDocShareGuard(),
+    authenticate: deps.authenticate,
+    businessGuard: deps.businessGuard,
     requireBusinessGuard: true,
-    roomTokenSecret: env.ROOM_TOKEN_SECRET,
-    store: createD1DocShareStore(env.DB),
+    roomTokenSecret: deps.env.ROOM_TOKEN_SECRET,
+    store: createD1DocShareStore(deps.env.DB),
   });
 }
-
-export default {
-  fetch(request: Request, env: { DB: D1Database; ROOM_TOKEN_SECRET: string }) {
-    return buildWorker(env).fetch(request);
-  },
-};
 ```
 
 ## Private reference included

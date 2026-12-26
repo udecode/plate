@@ -6,7 +6,7 @@ Read `node_modules/platejs/dist/docs/plugin.md`, `plugin-methods.md`, and `plugi
 
 1. **Define:** `definePlugin({ key, options?, requires?, conflicts?, build })` from `platejs` returning facets and command overrides (`nodeSchema`, `markSchema`, `propertySchema`, `schemaContribution`, `keymap`, `override`, `provide`).
 2. **Configure:** `.configure({ component, ... })` sets plugin options or presentation overrides (no `.extend()`).
-3. **React views & factories:** `nodeView(...)`, `markView(...)`, `withReactExtensions(BasePlugin, () => [...])` (`platejs/react`); frozen factories (`SyncPlugin.create(opts)`) for per-editor resources.
+3. **React views & factories:** `nodeView(...)`, `markView(...)`, `withReactExtensions(MyPlugin, () => [...])` (`platejs/react`); frozen factories (`SyncPlugin.create(opts)`) for per-editor resources.
 4. **Read & mutate:** `createEditor({ plugins })` (`platejs`) or `useCreateEditor` + `EditorRoot` + `PlateView` (`platejs/react`). Read via standalone queries (`valueGet`, `childrenGet`, `selectionGet`, `hasPlugin`, `pluginOptions`, `getPluginStore`), `usePluginStore`, `useElement(MyPlugin)`, or `useElementSelector` (`EditorElementProps<typeof MyPlugin>`). Mutate via `editor.update((tx) => ...)` and standalone verbs/commands (`textInsert`, `toggleMark`, `tx.run(Command, input)`).
 5. **Shortcuts:** fail-closed by default; `readOnly: true` only on viewer-safe shortcut handlers in `keymap(key, { ... })`.
 

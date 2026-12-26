@@ -159,6 +159,8 @@ every other view. Pass `select: true` to place the selection in the Summary and
 An explicit `at` keeps node-insertion placement; `after` identifies the source block.
 
 ```tsx
+import { detailsInsert } from 'platejs/details';
+
 detailsInsert(editor, {}, { select: true });
 ```
 
@@ -167,6 +169,8 @@ detailsInsert(editor, {}, { select: true });
 Wrap selected sibling blocks and return `true` when applied, or `false` with no mutation when the schema or a lock refuses the wrap (such as targeting a Summary). The first text block becomes the Summary; structural first blocks get an empty Summary before them. The new Details is open in the view that wraps it.
 
 ```tsx
+import { detailsWrap } from 'platejs/details';
+
 detailsWrap(editor);
 ```
 
@@ -175,6 +179,8 @@ detailsWrap(editor);
 Unwrap the selected Details nodes and return `true` when applied, or `false` with no mutation when refused. A heading Summary becomes a Heading of the same level when the Heading plugin is installed. Other summaries become Paragraphs before the body blocks.
 
 ```tsx
+import { detailsUnwrap } from 'platejs/details';
+
 detailsUnwrap(editor);
 ```
 
@@ -183,6 +189,8 @@ detailsUnwrap(editor);
 Unwrap when every selected block is inside a Details node; otherwise wrap the selected blocks in a Details node. Returns `true` when applied and `false` otherwise.
 
 ```tsx
+import { detailsToggle } from 'platejs/details';
+
 detailsToggle(editor);
 ```
 
@@ -195,15 +203,29 @@ Every `EditorRoot` is one view. The `PlateView` areas inside one `EditorRoot` sh
 Read and update the open state through the view editor that `useEditor()` returns:
 
 ```tsx
-const key = editor.key(detailsElement);
+import type { Location } from 'platejs';
+import {
+  type DetailsElement,
+  detailsIsOpen,
+  detailsReveal,
+  detailsSetOpen,
+} from 'platejs/details';
 
-if (key !== undefined) {
-  detailsSetOpen(editor, key, true);
-  const open = detailsIsOpen(editor, key);
+export function openAndRevealDetails(
+  detailsElement: DetailsElement,
+  target: Location
+) {
+  const key = editor.key(detailsElement);
+
+  if (key !== undefined) {
+    detailsSetOpen(editor, key, true);
+    const open = detailsIsOpen(editor, key);
+    void open;
+  }
+
+  // Open every closed ancestor Details holding a target location or NodeKey in this view.
+  return detailsReveal(editor, target);
 }
-
-// Open every closed ancestor Details holding a target location or NodeKey in this view.
-const revealed = detailsReveal(editor, target);
 ```
 
 `detailsReveal(editor, target)` opens every closed ancestor Details whose body holds `target` (`Location | NodeKey`) in the calling view only, following named-root owners (such as a footnote or nested root inside a closed Details). It leaves a Summary's own Details closed, works in read-only views, and returns `true` only when at least one Details opened. `TocKit` and `FindKit` call `detailsReveal` before scrolling to headings or search matches inside closed sections.

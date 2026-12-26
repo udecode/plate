@@ -12,14 +12,18 @@ persistent, while `tx.anchor` is limited to one transaction callback.
 #### `editor.anchor(value, options) => Anchor`
 
 ```typescript
-const selection = selectionGet(editor);
+import { type Editor, selectionGet } from "platejs";
 
-if (!selection) return;
+export function captureSelectionAnchor(editor: Editor) {
+  const selection = selectionGet(editor);
 
-const target = editor.anchor(selection, {
-  association: "inward",
-  deletion: "drop",
-});
+  if (!selection) return null;
+
+  return editor.anchor(selection, {
+    association: "inward",
+    deletion: "drop",
+  });
+}
 ```
 
 `deletion` is required:
@@ -60,9 +64,18 @@ different locations, or be unavailable, across projected views; resolving it
 does not create another anchor or change either view's projection.
 
 ```typescript
-const current = target.resolve();
-const inOtherView = target.resolve(otherView);
-const finalValue = target.release();
+import type { Anchor, Editor, Selection } from "platejs";
+
+export function resolveAndRelease(
+  target: Anchor<Selection>,
+  otherView: Editor
+) {
+  const current = target.resolve();
+  const inOtherView = target.resolve(otherView);
+  const finalValue = target.release();
+
+  return { current, finalValue, inOtherView };
+}
 ```
 
 Here, `otherView` is another view of the same model and root. `resolve` reads

@@ -27,7 +27,7 @@ Plugin rules use specific action names to define behavior:
 
 Standard Plate behavior. For `rules.break`, splits the block. For `rules.delete`, merges with the previous block.
 
-```tsx
+```xml
 <p>
   Hello world|
 </p>
@@ -35,7 +35,7 @@ Standard Plate behavior. For `rules.break`, splits the block. For `rules.delete`
 
 After pressing `Enter`:
 
-```tsx
+```xml
 <p>Hello world</p>
 <p>
   |
@@ -44,7 +44,7 @@ After pressing `Enter`:
 
 After pressing `Backspace`:
 
-```tsx
+```xml
 <p>Hello world|</p>
 ```
 
@@ -52,7 +52,7 @@ After pressing `Backspace`:
 
 Converts the current block to a default paragraph while preserving content. Custom properties are removed.
 
-```tsx
+```xml
 <h3 listStyleType="disc">
   |
 </h3>
@@ -60,7 +60,7 @@ Converts the current block to a default paragraph while preserving content. Cust
 
 After pressing `Enter` with `rules: { break: { empty: 'reset' } }`:
 
-```tsx
+```xml
 <p>
   |
 </p>
@@ -70,7 +70,7 @@ After pressing `Enter` with `rules: { break: { empty: 'reset' } }`:
 
 Leaves the nearest structure and inserts its parent's default block after it, as [Exit Break](/docs/exit-break) describes.
 
-```tsx
+```xml
 <blockquote>
   |
 </blockquote>
@@ -78,7 +78,7 @@ Leaves the nearest structure and inserts its parent's default block after it, as
 
 After pressing `Enter` with `rules: { break: { empty: 'exit' } }`:
 
-```tsx
+```xml
 <blockquote>
   <text />
 </blockquote>
@@ -91,7 +91,7 @@ After pressing `Enter` with `rules: { break: { empty: 'exit' } }`:
 
 Lifts the current block out of the nearest matching ancestor container.
 
-```tsx
+```xml
 <blockquote>
   <p>
     |
@@ -101,7 +101,7 @@ Lifts the current block out of the nearest matching ancestor container.
 
 After pressing `Enter` with `rules: { break: { empty: 'lift' } }`:
 
-```tsx
+```xml
 <p>
   |
 </p>
@@ -111,7 +111,7 @@ After pressing `Enter` with `rules: { break: { empty: 'lift' } }`:
 
 Deletes backward, then exits as `'exit'` does.
 
-```tsx
+```xml
 <blockquote>
   line1
   |
@@ -120,7 +120,7 @@ Deletes backward, then exits as `'exit'` does.
 
 After pressing `Enter` with `rules: { break: { emptyLineEnd: 'deleteExit' } }`:
 
-```tsx
+```xml
 <blockquote>line1</blockquote>
 <p>
   |
@@ -131,7 +131,7 @@ After pressing `Enter` with `rules: { break: { emptyLineEnd: 'deleteExit' } }`:
 
 Inserts a soft line break (`\n`) instead of splitting the block.
 
-```tsx
+```xml
 <blockquote>
   Hello|
 </blockquote>
@@ -139,7 +139,7 @@ Inserts a soft line break (`\n`) instead of splitting the block.
 
 After pressing `Enter` with `rules: { break: { default: 'lineBreak' } }`:
 
-```tsx
+```xml
 <blockquote>
   Hello
   |
@@ -222,7 +222,7 @@ const plugins = [
 
 Before pressing `Enter`:
 
-```tsx
+```xml
 <h1>
   Heading|text
 </h1>
@@ -230,7 +230,7 @@ Before pressing `Enter`:
 
 After (split and reset):
 
-```tsx
+```xml
 <h1>
   Heading
 </h1>
@@ -246,25 +246,28 @@ import { CalloutPlugin } from 'platejs/callout';
 import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
   CalloutPlugin,
-    provide(editingRuleFacet, { break: {
-            default: 'lineBreak',
-            empty: 'reset',
-            emptyLineEnd: 'deleteExit',
-          }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
+  provide(editingRuleFacet, {
+    break: {
+      default: 'lineBreak',
+      empty: 'reset',
+      emptyLineEnd: 'deleteExit',
+    },
+    pluginKey: CalloutPlugin.key,
+    type: CalloutPlugin.key,
+  }),
 ];
 ```
 
 Before pressing `Enter` in callout:
-```tsx
+```xml
 <callout>
   Quote text|
 </callout>
 ```
 
 After (line break):
-```tsx
+```xml
 <callout>
   Quote text
   |
@@ -281,12 +284,18 @@ Controls what happens when users press `Backspace` at specific positions.
 import { HeadingPlugin, withReactExtensions } from 'platejs/react';
 import { provide, editingRuleFacet } from 'platejs';
 
-withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
-      // Action when Backspace is pressed at block start
-      start: 'default' | 'reset' | 'lift',
-      // Action when Backspace is pressed in empty block
-      empty: 'default' | 'reset',
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+withReactExtensions(HeadingPlugin, () => [
+  provide(editingRuleFacet, {
+    delete: {
+      // 'default' | 'reset' | 'lift'
+      start: 'reset',
+      // 'default' | 'reset'
+      empty: 'reset',
+    },
+    pluginKey: HeadingPlugin.key,
+    type: HeadingPlugin.key,
+  }),
+]);
 ```
 
 Each property controls a specific scenario:
@@ -316,14 +325,14 @@ const plugins = [
 ```
 
 Before pressing `Backspace` at start:
-```tsx
+```xml
 <callout>
   |Callout content
 </callout>
 ```
 
 After (reset):
-```tsx
+```xml
 <p>
   |Callout content
 </p>
@@ -333,27 +342,30 @@ After (reset):
 
 ```tsx
 import { ListPlugin } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { type ElementNode, provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
   ListPlugin,
-    provide(editingRuleFacet, { delete: {
-            start: ({ node }) =>
-              node.listStyleType ? 'reset' : undefined,
-          }, pluginKey: ListPlugin.key, type: ListPlugin.key })
+  provide(editingRuleFacet, {
+    delete: {
+      start: ({ node }: { node: ElementNode }) =>
+        node.listType ? 'reset' : undefined,
+    },
+    pluginKey: ListPlugin.key,
+    type: ListPlugin.key,
+  }),
 ];
 ```
 
 Before pressing `Backspace` at start of list item:
-```tsx
-<p listStyleType="disc">
+```xml
+<p listType="bulleted">
   |List item content
 </p>
 ```
 
 After (reset):
-```tsx
+```xml
 <p>
   |List item content
 </p>
@@ -362,28 +374,31 @@ After (reset):
 **Code block with custom empty handling:**
 
 ```tsx
-import { nodeText, provide, editingRuleFacet } from 'platejs';
+import { type ElementNode, nodeText, provide, editingRuleFacet } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
-  // ...otherPlugins,
   CodeBlockPlugin,
-    provide(editingRuleFacet, { delete: {
-            empty: ({ node }) =>
-              nodeText(node).length === 0 ? 'reset' : undefined,
-          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
+  provide(editingRuleFacet, {
+    delete: {
+      empty: ({ node }: { node: ElementNode }) =>
+        nodeText(node).length === 0 ? 'reset' : undefined,
+    },
+    pluginKey: CodeBlockPlugin.key,
+    type: CodeBlockPlugin.key,
+  }),
 ];
 ```
 
 Before pressing `Backspace` in empty code block:
-```tsx
+```xml
 <codeBlock>
   |
 </codeBlock>
 ```
 
 After (reset):
-```tsx
+```xml
 <paragraph>
   |
 </paragraph>
@@ -427,7 +442,7 @@ const plugins = [
 ```
 
 Before pressing `Backspace` at start:
-```tsx
+```xml
 <h1>
   <text />
 </h1>
@@ -437,7 +452,7 @@ Before pressing `Backspace` at start:
 ```
 
 After (empty heading removed):
-```tsx
+```xml
 <p>
   |Paragraph content
 </p>
@@ -471,7 +486,7 @@ const plugins = [
 ```
 
 Before pressing `Backspace` at start:
-```tsx
+```xml
 <callout>
   <text />
 </callout>
@@ -481,7 +496,7 @@ Before pressing `Backspace` at start:
 ```
 
 After (empty callout preserved):
-```tsx
+```xml
 <callout>
   |Paragraph content
 </callout>
@@ -499,7 +514,7 @@ const plugins = [
 ```
 
 Before pressing `Delete` at end of paragraph:
-```tsx
+```xml
 <p>
   Content|
 </p>
@@ -516,7 +531,7 @@ Before pressing `Delete` at end of paragraph:
 ```
 
 After (cell content merged, structure preserved):
-```tsx
+```xml
 <p>
   Content|Cell data
 </p>
@@ -576,7 +591,7 @@ const plugins = [
 ```
 
 Before normalization:
-```tsx
+```xml
 <p>
   <a href="http://google.com">
     <text />
@@ -586,7 +601,7 @@ Before normalization:
 ```
 
 After normalization (empty link removed):
-```tsx
+```xml
 <p>
   <cursor />
 </p>
@@ -602,19 +617,23 @@ contributor decide it. Boolean `false` is a terminal value for boolean leaves.
 Use a resolver on the exact behavior that needs a condition:
 
 ```tsx
-import { nodeText, provide, editingRuleFacet } from 'platejs';
+import { type ElementNode, nodeText, provide, editingRuleFacet } from 'platejs';
 import { CodeBlockPlugin } from 'platejs/react';
 
 const plugins = [
-  // ...otherPlugins,
   CodeBlockPlugin,
-    provide(editingRuleFacet, { delete: {
-            empty: ({ node }) =>
-              nodeText(node).length === 0 ? 'reset' : undefined,
-          }, merge: {
-            removeEmpty: ({ node }) =>
-              node.keepDuringMerge ? false : undefined,
-          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
+  provide(editingRuleFacet, {
+    delete: {
+      empty: ({ node }: { node: ElementNode }) =>
+        nodeText(node).length === 0 ? 'reset' : undefined,
+    },
+    merge: {
+      removeEmpty: ({ node }: { node: ElementNode }) =>
+        node.keepDuringMerge ? false : undefined,
+    },
+    pluginKey: CodeBlockPlugin.key,
+    type: CodeBlockPlugin.key,
+  }),
 ];
 ```
 
@@ -665,14 +684,14 @@ const plugins = [
 ```
 
 **Line break behavior (default):**
-```tsx
+```xml
 <blockquote>
   Hello|
 </blockquote>
 ```
 
 After `Enter`:
-```tsx
+```xml
 <blockquote>
   Hello
   |
@@ -680,27 +699,27 @@ After `Enter`:
 ```
 
 **Empty reset behavior:**
-```tsx
+```xml
 <blockquote>
   |
 </blockquote>
 ```
 
 After `Enter`:
-```tsx
+```xml
 <p>
   |
 </p>
 ```
 
 **Start reset behavior:**
-```tsx
+```xml
 <blockquote>
   |Quote content
 </blockquote>
 ```
 After `Backspace`:
-```tsx
+```xml
 <p>
   |Quote content
 </p>
@@ -755,7 +774,7 @@ The `affinity` property determines how the cursor behaves when positioned at the
 Uses Plate's default behavior. For marks, the cursor has outward affinity at the start edge (typing before the mark doesn't apply it) and inward affinity at the end edge (typing after the mark extends it).
 
 **At end of mark (inward affinity):**
-```tsx
+```xml
 <p>
   <text bold>Bold text|</text><text>Normal text</text>
 </p>
@@ -764,7 +783,7 @@ Uses Plate's default behavior. For marks, the cursor has outward affinity at the
 Typing would extend the bold formatting to new text.
 
 **At start of mark (outward affinity):**
-```tsx
+```xml
 <p>
   <text>Normal text|</text><text bold>Bold text</text>
 </p>
@@ -781,21 +800,24 @@ import { BoldPlugin } from 'platejs/react';
 import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
   BoldPlugin,
-    provide(editingRuleFacet, { selection: { affinity: 'directional' }, pluginKey: BoldPlugin.key, type: BoldPlugin.key })
+  provide(editingRuleFacet, {
+    selection: { affinity: 'directional' },
+    pluginKey: BoldPlugin.key,
+    type: BoldPlugin.key,
+  }),
 ];
 ```
 
 **Movement from right (inward affinity):**
-```tsx
+```xml
 <p>
   <text>Normal</text><text bold>B|old text</text>
 </p>
 ```
 
 After pressing `←`:
-```tsx
+```xml
 <p>
   <text>Normal</text><text bold>|Bold text</text>
 </p>
@@ -812,21 +834,24 @@ import { HighlightPlugin } from 'platejs/react';
 import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
   HighlightPlugin,
-    provide(editingRuleFacet, { selection: { affinity: 'outward' }, pluginKey: HighlightPlugin.key, type: HighlightPlugin.key })
+  provide(editingRuleFacet, {
+    selection: { affinity: 'outward' },
+    pluginKey: HighlightPlugin.key,
+    type: HighlightPlugin.key,
+  }),
 ];
 ```
 
 **At end of marked text:**
-```tsx
+```xml
 <p>
   <text highlight>Highlighted text|</text><text>Normal</text>
 </p>
 ```
 
 After typing:
-```tsx
+```xml
 <p>
   <text highlight>Highlighted text</text><text>x|Normal</text>
 </p>
@@ -843,28 +868,31 @@ import { CodePlugin } from 'platejs/react';
 import { provide, editingRuleFacet } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
   CodePlugin,
-    provide(editingRuleFacet, { selection: { affinity: 'hard' }, pluginKey: CodePlugin.key, type: CodePlugin.key })
+  provide(editingRuleFacet, {
+    selection: { affinity: 'hard' },
+    pluginKey: CodePlugin.key,
+    type: CodePlugin.key,
+  }),
 ];
 ```
 
 **Moving across hard edges:**
-```tsx
+```xml
 <p>
   <text>Before</text><text code>code|</text><text>After</text>
 </p>
 ```
 
 First `→` press changes affinity:
-```tsx
+```xml
 <p>
   <text>Before</text><text code>code</text>|<text>After</text>
 </p>
 ```
 
 Second `→` press moves cursor:
-```tsx
+```xml
 <p>
   <text>Before</text><text code>code</text><text>A|fter</text>
 </p>

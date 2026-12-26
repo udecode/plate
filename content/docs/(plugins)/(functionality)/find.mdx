@@ -180,12 +180,12 @@ In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongsid
 
 Search controls call standalone helpers from `platejs/find` (`findSearch`, `findMove`, `findReplace`, `findReplaceAll`, `findMatches`). Controls that display results can subscribe with `usePluginStore(FindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
 
-## Streaming search and structural matching
+## Search cursors, controllers, and decorations
 
-Import `platejs/find` directly for block-streaming cursors, structural AST pattern queries, incremental controllers, and virtualized highlight bridges without installing `FindKit`:
+Import `platejs/find` directly for compiled search queries, stateless node matching, stateful match cursors, reactive controllers, and decoration sources without installing `FindKit`:
 
 ```ts
-import { createEditor } from 'platejs';
+import { createEditor, valueGet } from 'platejs';
 import {
   compileSearchQuery,
   createSearchController,
@@ -195,29 +195,30 @@ import {
   revealSearchMatch,
 } from 'platejs/find';
 
-const editor = createEditor({ initialValue });
+const editor = createEditor({
+  initialValue: [
+    { type: 'paragraph', children: [{ text: 'First draft and final draft.' }] },
+  ],
+});
 const compiled = compileSearchQuery('draft', { wholeWord: true });
 
-for (const match of createSearchCursor(editor, compiled, { allRoots: true })) {
-  console.log(match.blockIndex, match.text, match.range);
-}
+const matches = matchNodes(valueGet(editor).children, compiled);
+const cursor = createSearchCursor(valueGet(editor).children, compiled);
 
-for (const nodeMatch of matchNodes(editor, {
-  ancestor: { capture: 'section', type: 'callout' },
-  props: { url: { op: 'regex', pattern: /^https?:\/\// } },
-  type: 'link',
-})) {
-  console.log(nodeMatch.path, nodeMatch.captures.section);
+for (const match of cursor.matches()) {
+  console.log(match.text, match.anchor, match.focus);
 }
 
 const controller = createSearchController(editor);
-const decorations = createSearchDecorationSource(controller, { viewport });
-controller.search('draft');
-const active = controller.activeMatch();
-if (active) revealSearchMatch(active, virtualizer);
+const decorations = createSearchDecorationSource(controller, 'search-matches');
+controller.setQuery('draft', { wholeWord: true });
+const active = controller.next();
+
+if (active) revealSearchMatch(editor, active);
+console.log(matches.length, decorations.getDecorations().length);
 ```
 
-`createSearchCursor` streams block-by-block without building a full-document string copy, isolates each text run so concurrent iterators never share `RegExp.lastIndex`, and skips zero-width matches cleanly. `matchNodes` evaluates own-property `ValueMatcher` predicates (blocking prototype keys such as `__proto__` and `constructor`), leaf `marks`, streaming `text` patterns, and structural combinators (`hasChild`, `hasDescendant`, `parent`, `ancestor`, `allOf`, `anyOf`, `not`) with branch-isolated captures and `range: null` on empty elements. `createSearchDecorationSource` narrows invalidations to mounted virtualized blocks when `options.viewport` is supplied and refreshes off-screen blocks lazily when they scroll into view.
+`compileSearchQuery` bundles a query string with `SearchOptions` (`caseSensitive`, `wholeWord`, `regexp`, `maxMatches`). `matchNodes` returns `readonly SearchMatch[]` (`anchor`, `focus`, `text`, and optional regex `groups` / `namedGroups`), while `createSearchCursor` wraps those matches with `current()`, `next()`, `previous()`, and `matches()`. `createSearchController` tracks query, matches, and active index over an `Editor` and pairs with `createSearchDecorationSource` and `revealSearchMatch`.
 
 ## Keyboard behavior
 

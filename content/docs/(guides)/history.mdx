@@ -45,7 +45,7 @@ import { useGlobalHistoryShortcuts } from "platejs/react";
 function DocumentShell({
   containerRef,
 }: {
-  containerRef: React.RefObject<HTMLElement | null>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
 }) {
   useGlobalHistoryShortcuts({ scope: containerRef });
 
@@ -82,40 +82,53 @@ function DatabaseSurface({ databaseId }: { databaseId: string }) {
 Declare a `history: "session"` effect when undo and redo must replay state outside the document, then bind live `replay` and optional synchronous pre-replay `flush` owners on each editor instance with `historyRegister`:
 
 ```tsx showLineNumbers {5-9,12-30,33-34}
-import { createEditor, defineEffect, historyRecord, historyRegister } from "platejs";
+import {
+  createEditor,
+  defineEffect,
+  historyRecord,
+  historyRegister,
+} from 'platejs';
 
 type TitleStep = Readonly<{ after: string; before: string }>;
 
 const titleEffect = defineEffect<TitleStep>({
-  history: "session",
+  history: 'session',
   invert: ({ after, before }) => ({ after: before, before: after }),
-  key: "document.title",
+  key: 'document.title',
 });
 
-const editor = createEditor();
-const dispose = historyRegister(editor, titleEffect, {
-  flush: () => flushDebouncedTitleEdit(),
-  replay: async ({ after, before }) => {
-    if (store.title !== before) {
-      return { reason: "title-diverged", status: "skipped" };
-    }
+export function bindTitleHistory(
+  store: { title: string },
+  flushDebouncedTitleEdit: () => void,
+  saveTitle: (title: string) => Promise<Response>
+) {
+  const editor = createEditor();
+  const dispose = historyRegister(editor, titleEffect, {
+    flush: () => flushDebouncedTitleEdit(),
+    replay: async ({ after, before }) => {
+      if (store.title !== before) {
+        return { reason: 'title-diverged', status: 'skipped' };
+      }
 
-    const res = await saveTitle(after);
-    if (res.status === 409) {
-      return { reason: "title-conflict", status: "blocked" };
-    }
-    if (!res.ok) {
-      throw new Error(`Title save failed with ${res.status}.`);
-    }
+      const res = await saveTitle(after);
+      if (res.status === 409) {
+        return { reason: 'title-conflict', status: 'blocked' };
+      }
+      if (!res.ok) {
+        throw new Error(`Title save failed with ${res.status}.`);
+      }
 
-    store.title = after;
-    return { status: "applied", value: { after, before } };
-  },
-});
+      store.title = after;
+      return { status: 'applied', value: { after, before } };
+    },
+  });
 
-const previous = store.title;
-store.title = "Roadmap";
-historyRecord(editor, titleEffect, { after: "Roadmap", before: previous });
+  const previous = store.title;
+  store.title = 'Roadmap';
+  historyRecord(editor, titleEffect, { after: 'Roadmap', before: previous });
+
+  return { dispose, editor };
+}
 ```
 
 Apply the local state change before calling `record`, and call `dispose()` on component unmount or editor teardown.
@@ -132,11 +145,38 @@ Session registration rules:
 Pass `options.update` to `historyRecord` when a session step must also commit synchronous document changes (blocks, records, shared state fields, or named roots) in one atomic undoable batch:
 
 ```typescript
-historyRecord(editor, pageSetupEffect, step, {
-  update: (tx) => {
-    tx.setField(layoutField, nextLayout);
-  },
+import {
+  defineEffect,
+  defineStateField,
+  type Editor,
+  historyRecord,
+  type Transaction,
+} from 'platejs';
+
+type PageSetupStep = Readonly<{ after: string; before: string }>;
+
+const pageSetupEffect = defineEffect<PageSetupStep>({
+  history: 'session',
+  invert: ({ after, before }) => ({ after: before, before: after }),
+  key: 'document.pageSetup',
 });
+
+const layoutField = defineStateField<string>({
+  initial: () => 'portrait',
+  key: 'document.layout',
+});
+
+export function recordPageSetup(
+  editor: Editor,
+  step: PageSetupStep,
+  nextLayout: string
+) {
+  historyRecord(editor, pageSetupEffect, step, {
+    update: (tx: Transaction) => {
+      tx.setField(layoutField, nextLayout);
+    },
+  });
+}
 ```
 
 History preflights companion edits against view permissions, lens confinement, admission checks, and transaction guards before calling `replay`, then rebases and re-validates them at settlement.
@@ -144,13 +184,32 @@ History preflights companion edits against view permissions, lens confinement, a
 When an external write is already in flight and the server can refuse it (for example a database cell save), pass its promise as `options.firstWrite` instead (mutually exclusive with `options.update`):
 
 ```typescript
-import { historyRecord } from 'platejs';
+import { defineEffect, type Editor, historyRecord } from 'platejs';
 import type { EditorEffectHistoryReplayResult } from 'platejs/history';
 
-const firstWrite: Promise<EditorEffectHistoryReplayResult<CellStep>> =
-  writeCell(step);
+type CellStep = Readonly<{ after: string; before: string; cellId: string }>;
 
-historyRecord(editor, cellEffect, step, { firstWrite });
+const cellEffect = defineEffect<CellStep>({
+  history: 'session',
+  invert: ({ after, before, cellId }) => ({
+    after: before,
+    before: after,
+    cellId,
+  }),
+  key: 'database.cell',
+});
+
+export function recordCellWrite(
+  editor: Editor,
+  step: CellStep,
+  writeCell: (
+    next: CellStep
+  ) => Promise<EditorEffectHistoryReplayResult<CellStep>>
+) {
+  const firstWrite = writeCell(step);
+
+  historyRecord(editor, cellEffect, step, { firstWrite });
+}
 ```
 
 `record` returns `{ status: "recorded" }` immediately while History tracks `firstWrite`, holds any cleared redo (`hasRedo()` returns `false`, `redo()` returns `{ status: "busy" }`) until the write settles, withdraws the step and restores held redos when `firstWrite` resolves `{ status: "blocked" }` or `{ status: "skipped" }` (cascading a waiting undo unless `cascade: false`), keeps the step on `{ status: "applied", value }` or rejection, and passes `context.firstWrite` to `replay` on undo (and `null` on redo).
@@ -167,23 +226,35 @@ Install `AuthoredPlugin` from `platejs/authored` to share History with review pr
 
 ### Controlled previews
 
-Register a local `defineStateField` with `history: "skip"` in your plugin's `stateFields`, clear it on cancel, and clear it alongside the real document edit in one update on accept:
+Register a local `defineStateField` with `history: "ignore"` in your plugin's `stateFields`, clear it on cancel, and clear it alongside the real document edit in one update on accept:
 
 ```typescript
-import { definePlugin, defineStateField, textInsert } from "platejs";
+import {
+  definePlugin,
+  defineStateField,
+  type Editor,
+  type Range,
+  textInsert,
+} from 'platejs';
 
 const previewReplacement = defineStateField<string | null>({
-  history: "skip",
+  history: 'ignore',
   initial: () => null,
-  key: "local.preview.replacement",
+  key: 'local.preview.replacement',
 });
 
-const PreviewPlugin = definePlugin({ key: "preview", build() { return []; } });
+const PreviewPlugin = definePlugin({ key: 'preview', build: () => [] });
 
-editor.update((tx) => {
-  tx.setField(previewReplacement, null);
-  textInsert(tx, acceptedText, { at: selectedRange });
-});
+export function acceptPreviewReplacement(
+  editor: Editor,
+  acceptedText: string,
+  selectedRange: Range
+) {
+  editor.update((tx) => {
+    tx.setField(previewReplacement, null);
+    textInsert(tx, acceptedText, { at: selectedRange });
+  });
+}
 ```
 
 ## Scoped undo, revert, and multi-document workspaces
@@ -191,11 +262,17 @@ editor.update((tx) => {
 Attach `author` and `origin` to `editor.update(...)` to isolate undo scopes inside one editor. Consecutive edits merge only when `(author, origin)` match, and new edits clear only redo entries from the same scope.
 
 ```typescript
-editor.update({ author: "alice", origin: "user" }, (tx) => { tx.run(InsertText, { text: "Hello" }); });
-editor.update({ author: "agent-b", origin: "ai" }, (tx) => { tx.run(InsertText, { text: " world" }); });
+import { historyRevert, InsertText, undo } from 'platejs';
 
-undo(editor, { authors: ["alice"], onMissingParent: "block" });
-historyRevert(editor, { author: "agent-b", kind: "author" });
+editor.update({ author: 'alice', origin: 'user' }, (tx) => {
+  tx.run(InsertText, { text: 'Hello' });
+});
+editor.update({ author: 'agent-b', origin: 'ai' }, (tx) => {
+  tx.run(InsertText, { text: ' world' });
+});
+
+undo(editor, { authors: ['alice'], onMissingParent: 'block' });
+historyRevert(editor, { author: 'agent-b', kind: 'author' });
 ```
 
 Use `onMissingParent: "block"` (default) to inspect `missingParents` when a concurrent edit deleted a target container, or `"skip"` to drop orphaned steps and apply surviving steps. `revert()` returns `{ status: "blocked", reason: "session-effect-unsupported" }` when any matching batch carries a session effect.
@@ -203,14 +280,18 @@ Use `onMissingParent: "block"` (default) to inspect `missingParents` when a conc
 For atomic undo, redo, and selective revert across multiple workspace documents, use `createWorkspaceUndoManager`:
 
 ```typescript
-import { createWorkspaceUndoManager } from "platejs/workspace";
+import { createWorkspaceUndoManager } from 'platejs/workspace';
 
-const undoManager = createWorkspaceUndoManager(workspace, {
-  ignoredOrigins: ["background-sync"],
-});
+export async function runWorkspaceUndo(
+  workspace: Parameters<typeof createWorkspaceUndoManager>[0]
+) {
+  const undoManager = createWorkspaceUndoManager(workspace, {
+    ignoredOrigins: ['background-sync'],
+  });
 
-await undoManager.undo();
-await undoManager.revert({ author: "agent-b", kind: "author" });
+  await undoManager.undo();
+  await undoManager.revert({ author: 'agent-b', kind: 'author' });
+}
 ```
 
 ### App-level workspace history and cross-mount retention
@@ -218,40 +299,65 @@ await undoManager.revert({ author: "agent-b", kind: "author" });
 To coordinate chronological undo/redo across mounted editors and app-level workspace actions (such as sidebar moves, renames, or trash) while retaining each detached editor's history across route switches, create a `HistoryCoordinator` from `platejs/history` and bind it to `useGlobalHistoryShortcuts({ scope, target })`:
 
 ```tsx
-import { createHistoryCoordinator } from "platejs/history";
-import { useGlobalHistoryShortcuts } from "platejs/react";
+import type * as React from 'react';
+import type { Editor } from 'platejs';
+import { createHistoryCoordinator } from 'platejs/history';
+import { useGlobalHistoryShortcuts } from 'platejs/react';
+import { toast } from 'sonner';
 
-const historyCoordinator = createHistoryCoordinator({
-  ensureMounted: async (key) => {
-    await navigateToDocument(key);
-    return "revealed";
-  },
-  id: "workspace-history",
-  maxRetainedBytes: 4 * 1024 * 1024,
-  maxRetainedEditors: 24,
-  onStep: ({ direction, entry, status }) => {
-    if (status === "applied" && entry.kind === "action" && entry.label) {
-      toast.message(
-        direction === "undo" ? `Undid: ${entry.label}` : `Redid: ${entry.label}`
-      );
-    }
-  },
-});
+export function useWorkspaceHistory({
+  archivePage,
+  documentId,
+  editor,
+  navigateToDocument,
+  pageId,
+  restorePage,
+  shellRef,
+}: {
+  archivePage: (id: string) => void;
+  documentId: string;
+  editor: Editor;
+  navigateToDocument: (key: string) => Promise<void>;
+  pageId: string;
+  restorePage: (id: string) => void;
+  shellRef: React.RefObject<HTMLElement | null>;
+}) {
+  const historyCoordinator = createHistoryCoordinator({
+    ensureMounted: async (key) => {
+      await navigateToDocument(key);
+      return 'revealed' as const;
+    },
+    id: 'workspace-history',
+    maxRetainedBytes: 4 * 1024 * 1024,
+    maxRetainedEditors: 24,
+    onStep: ({ direction, entry, status }) => {
+      if (status === 'applied' && entry.kind === 'action' && entry.label) {
+        toast.message(
+          direction === 'undo'
+            ? `Undid: ${entry.label}`
+            : `Redid: ${entry.label}`
+        );
+      }
+    },
+  });
 
-const detach = historyCoordinator.attach(documentId, editor, {
-  preserve: true,
-});
+  const detach = historyCoordinator.attach(documentId, editor, {
+    preserve: true,
+  });
 
-historyCoordinator.record({
-  label: "Move page to Trash",
-  redo: () => archivePage(pageId),
-  undo: () => restorePage(pageId),
-});
+  historyCoordinator.record({
+    label: 'Move page to Trash',
+    redo: () => archivePage(pageId),
+    undo: () => restorePage(pageId),
+  });
 
-useGlobalHistoryShortcuts({
-  scope: shellRef,
-  target: historyCoordinator,
-});
+  useGlobalHistoryShortcuts({
+    scope: shellRef,
+    target: historyCoordinator,
+  });
+
+  return { detach, historyCoordinator };
+}
 ```
 
 `target` accepts any `GlobalHistoryTarget` (`{ canUndo?, canRedo?, id?, matchesEditorId?, undo, redo }`), including `HistoryCoordinator` and `WorkspaceUndoManager`.

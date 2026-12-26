@@ -74,6 +74,25 @@ Select shapes, or pick a drawing tool, and the panel at the board's top right sh
 The copied `board.tsx` renders the panel in the surface's `toolbar`, next to `BoardToolbar`, and uses the class constants from `board.tsx` and `board-styles.tsx` (such as `BOARD_COLORS`):
 
 ```tsx
+import { cn } from 'cn';
+import { BoardPlugin, BoardSurface } from 'platejs/board/react';
+import type { EditorElementProps } from 'platejs/react';
+
+import {
+  BoardStylePanel,
+  BoardToolbar,
+  boardMessages,
+} from '@/components/editor/board';
+import { BOARD_COLORS } from '@/components/editor/board-styles';
+
+const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
+const BOARD_FOCUS_RING =
+  'has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-[3px] has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-ring/50';
+const BOARD_GRID =
+  'bg-muted/40 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]';
+const BOARD_RESIZE_HANDLE =
+  '[&_[data-board-handle]]:z-10 [&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background';
+
 const boardToolbar = (
   <>
     <BoardToolbar />
@@ -180,23 +199,30 @@ Every resize of an image shape keeps its proportions, with or without Shift. A s
 To add a picture from code, pass the image element as the shape's one child. The shape is 320 by 240 unless `width` and `height` say otherwise.
 
 ```ts
-import { BoardImagePlugin, boardImageInsert } from 'platejs/board';
+import type { NodeKey } from 'platejs';
+import { boardImageInsert } from 'platejs/board';
 
-editor.update((tx) => {
-  boardImageInsert(tx, {
-      children: [
-        {
-          children: [{ text: '' }],
-          type: 'image',
-          url: 'https://example.com/plan.png',
-        },
-      ],
-      height: 320,
-      width: 480,
-      x: 300,
-      y: 40,
-    }, { board });
-});
+export function addBoardImage(board: NodeKey) {
+  editor.update((tx) => {
+    boardImageInsert(
+      tx,
+      {
+        children: [
+          {
+            children: [{ text: '' }],
+            type: 'image',
+            url: 'https://example.com/plan.png',
+          },
+        ],
+        height: 320,
+        width: 480,
+        x: 300,
+        y: 40,
+      },
+      { board }
+    );
+  });
+}
 ```
 
 ### Picture files
@@ -425,7 +451,63 @@ The board says what happens through the editor's one status region, in the words
 `shape`, `aim`, `connecting`, `starting`, `resizing`, `picking` and `pick` get a `BoardShapeDescription`. Its `kind` is `note`, `text`, `geo`, `image`, `arrow`, `frame`, `stroke`, or `shape` for a shape your app defines, and its `text` is the shape's text, a frame's name, or an image shape's caption or `alt` text. An arrow's `ends` describe the shapes its ends attach to, or `null` for a free end. A resize's `corner` is a `BoardCorner`, one of `topLeft`, `topRight`, `bottomRight` and `bottomLeft`, and `picking` and `pick` also get a `BoardPickState`. The copied board passes:
 
 ```tsx
-const boardMessages: BoardMessages = {
+import type {
+  BoardCorner,
+  BoardMessages,
+  BoardPickState,
+  BoardShapeDescription,
+  BoardTool,
+} from 'platejs/board/react';
+
+const KINDS: Readonly<Record<BoardShapeDescription['kind'], string>> = {
+  arrow: 'Arrow',
+  frame: 'Frame',
+  geo: 'Shape',
+  image: 'Image',
+  note: 'Note',
+  shape: 'Shape',
+  stroke: 'Line',
+  text: 'Text',
+};
+
+const TOOL_NAMES: Readonly<Record<BoardTool, string>> = {
+  arrow: 'Arrow tool',
+  eraser: 'Eraser tool',
+  frame: 'Frame tool',
+  geo: 'Shape tool',
+  hand: 'Hand tool',
+  note: 'Note tool',
+  pen: 'Pen tool',
+  select: 'Select tool',
+  text: 'Text tool',
+};
+
+const CORNERS: Readonly<Record<BoardCorner, string>> = {
+  bottomLeft: 'bottom left',
+  bottomRight: 'bottom right',
+  topLeft: 'top left',
+  topRight: 'top right',
+};
+
+const nameOf = (shape: BoardShapeDescription): string => {
+  if (shape.kind === 'arrow') {
+    const end = (side: BoardShapeDescription | null) =>
+      side ? nameOf(side) : 'nothing';
+    const ends = `Arrow from ${end(shape.ends.start)} to ${end(shape.ends.end)}`;
+
+    return shape.text ? `${shape.text}, ${ends}` : ends;
+  }
+
+  return shape.text ? `${shape.text}, ${KINDS[shape.kind]}` : KINDS[shape.kind];
+};
+
+const pickOf = (
+  shape: BoardShapeDescription,
+  { count, position, selected, total }: BoardPickState
+) =>
+  `${nameOf(shape)}, ${selected ? 'selected' : 'not selected'}. ${position} of ${total}. ${count} selected`;
+
+export const customBoardMessages: BoardMessages = {
   label: 'Board',
   instructions:
     'Enter selects the first shape. Tab moves between shapes and leaves them after the last. Command with an arrow on a Mac, or Control with an arrow elsewhere, picks the nearest shape. With the note, text, shape or frame tool, Enter places one, and with the arrow tool and one shape selected that is not an arrow, Enter connects it to another, whose end the arrow keys then move. With the arrow tool and nothing selected, Enter starts an arrow whose start the arrow keys move until a second Enter keeps it. With one shape selected that is not an arrow, S resizes it: Tab picks a corner, the arrow keys move it and Enter keeps the new size. Space starts picking shapes: Tab moves, Space adds or removes the shape and Enter keeps the selection. Q keeps the drawing tool picked after each shape until a second Q, and Command+D on a Mac, or Control+D elsewhere, copies the selected shapes. Shift+Enter reaches the toolbar.',
@@ -488,24 +570,38 @@ editor.update((tx) => {
 Move, resize, restack and remove shapes by id:
 
 ```ts
-editor.update((tx) => {
-  boardMove(tx, [noteId], { x: 40, y: 0 });
-  boardResize(tx, noteId, { height: 240, width: 240, x: 160, y: 80 });
-  boardRestack(tx, [noteId], 'front');
-  boardRemove(tx, [rectId]);
-});
+import {
+  boardMove,
+  boardRemove,
+  boardResize,
+  boardRestack,
+} from 'platejs/board';
+
+export function arrangeShapes(noteId: string, rectId: string) {
+  editor.update((tx) => {
+    boardMove(tx, [noteId], { x: 40, y: 0 });
+    boardResize(tx, noteId, { height: 240, width: 240, x: 160, y: 80 });
+    boardRestack(tx, [noteId], 'front');
+    boardRemove(tx, [rectId]);
+  });
+}
 ```
 
 A style change is a plain property write on the shape's key, with a style its shape type takes, as [Value shape](#value-shape) lists:
 
 ```ts
-editor.update((tx) => {
-  const shape = boardShape(tx, rectId);
+import { nodesSet } from 'platejs';
+import { boardShape } from 'platejs/board';
 
-  if (shape) {
-    nodesSet(tx, { fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
-  }
-});
+export function styleShape(rectId: string) {
+  editor.update((tx) => {
+    const shape = boardShape(tx, rectId);
+
+    if (shape) {
+      nodesSet(tx, { fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
+    }
+  });
+}
 ```
 
 In a toolbar, `setStyle` writes the selected shapes, as [Style panel](#style-panel) shows.
@@ -629,16 +725,18 @@ export const EditorMigrations = defineDocumentMigrations({
 Read the document and its schema identity from an editor bound to the old room, with the old plugins and schema, then migrate it.
 
 ```ts
+import { type Editor, valueGet } from 'platejs';
 import { migrateDocument } from 'platejs/migrations';
-import { valueGet } from 'platejs';
 
-const current = migrateDocument(
-  {
-    document: valueGet(oldEditor),
-    schema: oldEditor.state.schema.identity(),
-  },
-  { migrations: EditorMigrations }
-).output;
+export function migrateRoomDocument(oldEditor: Editor) {
+  return migrateDocument(
+    {
+      document: valueGet(oldEditor),
+      schema: oldEditor.state.schema.identity(),
+    },
+    { migrations: EditorMigrations }
+  ).output;
+}
 ```
 
 ### Start the new room
@@ -646,25 +744,38 @@ const current = migrateDocument(
 Configure the new sync room's server `editor` factory with the migrated document, new plugins, and `EditorSchema`, then connect peers with `SyncReactPlugin`:
 
 ```tsx
+import type { DocumentValue } from 'platejs';
 import { createEditor } from 'platejs/react';
 import { webSocketTransport } from 'platejs/sync';
 import { SyncReactPlugin } from 'platejs/sync/react';
 
-const editor = createEditor({
-  initialValue: current,
-  plugins: [
-    ...EditorPlugins,
-    SyncReactPlugin.create({
-      room: newRoomId,
-      transport: webSocketTransport({
-        token: () => fetchSyncToken(newRoomId),
-        url: `wss://sync.example.com/rooms/${newRoomId}`,
+export function createSyncedBoardEditor({
+  current,
+  currentUser,
+  fetchSyncToken,
+  newRoomId,
+}: {
+  current: DocumentValue;
+  currentUser: { id: string };
+  fetchSyncToken: (roomId: string) => Promise<string>;
+  newRoomId: string;
+}) {
+  return createEditor({
+    initialValue: current,
+    plugins: [
+      ...EditorPlugins,
+      SyncReactPlugin.create({
+        room: newRoomId,
+        transport: webSocketTransport({
+          token: () => fetchSyncToken(newRoomId),
+          url: `wss://sync.example.com/rooms/${newRoomId}`,
+        }),
       }),
-    }),
-  ],
-  schema: EditorSchema,
-  userId: currentUser.id,
-});
+    ],
+    schema: EditorSchema,
+    userId: currentUser.id,
+  });
+}
 ```
 
 </Steps>

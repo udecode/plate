@@ -38,6 +38,8 @@ Use `[]` for the root itself. Passing `[]` to `selectionSet(tx, [])` selects the
 entire current root.
 
 ```ts
+import { selectionSet } from 'platejs';
+
 editor.update((tx) => {
   selectionSet(tx, []);
 });
@@ -59,6 +61,8 @@ or an `ElementIdTarget` (`{ id: string }`) for elements that carry a stored
 `id`.
 
 ```ts
+import type { Descendant, ElementNode, Location, NodeKey } from 'platejs';
+
 type ElementIdTarget = Readonly<{ id: string }>;
 type TextTarget<N extends Descendant = Descendant> = Location | N | NodeKey;
 type NodeTarget<N extends Descendant = Descendant> =
@@ -72,9 +76,23 @@ addressing an element by its persisted ID. Plate resolves the current path
 before running the read or update.
 
 ```ts
-editor.update((tx) => { nodesSet(tx, { icon: 'info' }, { at: calloutElement }); });
-editor.update((tx) => { nodesSet(tx, { icon: 'info' }, { at: calloutKey }); });
-editor.update((tx) => { nodesSet(tx, { icon: 'info' }, { at: { id: 'callout-1' } }); });
+import { type Editor, type ElementNode, type NodeKey, nodesSet } from 'platejs';
+
+export function updateCallout(
+  editor: Editor,
+  calloutElement: ElementNode,
+  calloutKey: NodeKey
+) {
+  editor.update((tx) => {
+    nodesSet(tx, { icon: 'info' }, { at: calloutElement });
+  });
+  editor.update((tx) => {
+    nodesSet(tx, { icon: 'info' }, { at: calloutKey });
+  });
+  editor.update((tx) => {
+    nodesSet(tx, { icon: 'info' }, { at: { id: 'callout-1' } });
+  });
+}
 ```
 
 An object is treated as an `ElementIdTarget` only when `id` is its sole key,
@@ -89,7 +107,11 @@ Use `nodesPath(editor, ...)` when you need the resolved path itself. It
 returns `undefined` when the target does not resolve.
 
 ```ts
-const path = nodesPath(editor, calloutElement);
+import { type Editor, type ElementNode, nodesPath } from 'platejs';
+
+export function getCalloutPath(editor: Editor, calloutElement: ElementNode) {
+  return nodesPath(editor, calloutElement);
+}
 ```
 
 `Location` remains `Path | Point | Range`. Live nodes, node keys, and element
@@ -148,11 +170,19 @@ backward range has an anchor after its focus in document order.
 Use flat range helpers (`rangeEdges`, `rangeIsCollapsed`, `rangeIsBackward`) when you need ordered edges or direction checks.
 
 ```ts
-import { rangeEdges, rangeIsBackward, rangeIsCollapsed } from 'platejs';
+import {
+  type Range,
+  rangeEdges,
+  rangeIsBackward,
+  rangeIsCollapsed,
+} from 'platejs';
 
-const [start, end] = rangeEdges(range);
-const collapsed = rangeIsCollapsed(range);
-const backward = rangeIsBackward(range);
+export function inspectRange(range: Range) {
+  const [start, end] = rangeEdges(range);
+  const collapsed = rangeIsCollapsed(range);
+  const backward = rangeIsBackward(range);
+  return { backward, collapsed, end, start };
+}
 ```
 
 Both points in a range must resolve inside the same root. For named roots, put
@@ -182,6 +212,8 @@ const selection = selectionGet(editor);
 ```
 
 ```ts
+import { selectionSet } from 'platejs';
+
 editor.update((tx) => {
   selectionSet(tx, {
     anchor: { path: [0, 0], offset: 0 },
@@ -193,6 +225,8 @@ editor.update((tx) => {
 Set the selection to `null` to clear it.
 
 ```ts
+import { selectionSet } from 'platejs';
+
 editor.update((tx) => {
   selectionSet(tx, null);
 });
@@ -235,17 +269,21 @@ anchor.release();
 Use `editor.anchor` inside an update when a mapped location should stay tracked across mutations and be released when done.
 
 ```ts
-const target = editor.anchor(range);
+import { nodesUnwrap, selectionSet } from 'platejs';
 
-editor.update((tx) => {
-  nodesUnwrap(tx);
+if (range) {
+  const target = editor.anchor(range);
 
-  const mapped = target.resolve();
+  editor.update((tx) => {
+    nodesUnwrap(tx);
 
-  if (mapped) selectionSet(tx, mapped);
-});
+    const mapped = target.resolve();
 
-target.release();
+    if (mapped) selectionSet(tx, mapped);
+  });
+
+  target.release();
+}
 ```
 
 See [Anchor API](/docs/api/anchor) for the two handle contracts.

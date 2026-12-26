@@ -295,7 +295,11 @@ must validate against that schema; they are not accepted for later repair.
 ### Whole-document repair
 
 ```ts
-editor.update((tx) => { valueRepair(tx); });
+import { valueRepair } from 'platejs';
+
+editor.update((tx) => {
+  valueRepair(tx);
+});
 ```
 
 Call this when loaded data or an installed correction needs an all-root

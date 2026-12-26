@@ -52,9 +52,9 @@ import {
   parseDocId,
 } from "platejs/workspace";
 
-const docsByTag = defineWorkspaceIndex("docsByTag", {
-  from: "docs",
-  keys: (summary) => summary.tags,
+const docsByTag = defineWorkspaceIndex({
+  key: "docsByTag",
+  keys: (summary) => summary.tags ?? [],
 });
 
 const workspace = createWorkspace({
@@ -102,7 +102,9 @@ if (specId && indexId) {
   });
 
   const backlinks = workspace.graph.backlinks(specId);
-  const tagged = workspace.readIndex(docsByTag, "design");
+  const tagged = workspace
+    .list()
+    .filter((summary) => docsByTag.keys(summary).includes("design"));
 }
 ```
 
@@ -115,26 +117,41 @@ Call `workspace.destroy()` when tearing down the workspace. To persist and hydra
 - To upgrade stored documents in place across schema versions, compose [`migrateDocument`](/docs/editor#document-migrations) inside `createEditor` with `source: 'current'` (so raw documents from `create()` or branches validate as current while stored envelopes migrate from their recorded schema identity). Both `workspace.open()` and cold `workspace.readDocument()` conditionally write upgraded envelopes back to storage without overwriting concurrent newer edits:
 
 ```ts
-import { createEditor } from "platejs";
-import { migrateDocument } from "platejs/migrations";
+import { type EditorDocumentValue, type Plugin, createEditor } from "platejs";
+import {
+  type DocumentMigrations,
+  migrateDocument,
+} from "platejs/migrations";
 import { indexedDbStorageAdapter } from "platejs/sync";
 import { openWorkspace } from "platejs/workspace";
 
-const workspace = await openWorkspace({
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({
-      id: docId,
-      initialValue: initialValue
-        ? migrateDocument(initialValue, {
-            migrations: AppMigrations,
-            source: "current",
-          }).output
-        : defaultDoc(),
-      plugins: AppKit,
-      schema: AppSchema,
-    }),
-  storage: indexedDbStorageAdapter(),
-});
+export async function openMigratingWorkspace({
+  migrations,
+  plugins,
+  schema,
+  defaultDoc,
+}: {
+  defaultDoc: () => EditorDocumentValue;
+  migrations: DocumentMigrations;
+  plugins: readonly Plugin[];
+  schema: { id: string; version: number };
+}) {
+  return openWorkspace({
+    createEditor: ({ docId, initialValue }) =>
+      createEditor({
+        id: docId,
+        initialValue: initialValue
+          ? migrateDocument(initialValue, {
+              migrations,
+              source: "current",
+            }).output
+          : defaultDoc(),
+        plugins,
+        schema,
+      }),
+    storage: indexedDbStorageAdapter(),
+  });
+}
 ```
 
 ## Document handles and retention
@@ -151,30 +168,32 @@ Every document is addressed by a branded `DocId` (`parseDocId`) or canonical `do
 Use `createWorkspaceBranch(workspace)` from `platejs/workspace` to stage edits across several documents and commit them as one unit:
 
 ```ts
-import { createWorkspaceBranch } from "platejs/workspace";
-import { textInsert } from 'platejs';
+import { textInsert } from "platejs";
+import { createWorkspaceBranch, type DocId } from "platejs/workspace";
 
-const branch = createWorkspaceBranch(workspace);
+export async function editAcrossDocs(indexId: DocId, specId: DocId) {
+  const branch = createWorkspaceBranch(workspace);
 
-try {
-  const indexDoc = await branch.open(indexId);
-  const specDoc = await branch.open(specId);
+  try {
+    const indexDoc = await branch.open(indexId);
+    const specDoc = await branch.open(specId);
 
-  indexDoc.editor.update((tx) => {
-    textInsert(tx, " (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
-  });
+    indexDoc.update((tx) => {
+      textInsert(tx, " (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
+    });
 
-  specDoc.editor.update((tx) => {
-    textInsert(tx, " v2", { at: { offset: 12, path: [0, 0] } });
-  });
+    specDoc.update((tx) => {
+      textInsert(tx, " v2", { at: { offset: 12, path: [0, 0] } });
+    });
 
-  const merged = branch.merge();
+    const merged = branch.merge();
 
-  if (merged.status !== "merged") {
-    throw new Error(`Workspace merge failed with status "${merged.status}".`);
+    if (merged.status !== "merged") {
+      throw new Error(`Workspace merge failed with status "${merged.status}".`);
+    }
+  } finally {
+    branch.destroy();
   }
-} finally {
-  branch.destroy();
 }
 ```
 
@@ -272,7 +291,8 @@ const opened = await openWorkspaceFilesystemBridge(workspace, {
 
 if (opened.ok) {
   const report = await opened.bridge.reconcileAll();
-  const docId = report.files[0]?.docId;
+  const first = report.results[0];
+  const docId = first && "docId" in first ? first.docId : undefined;
 
   if (docId) {
     await opened.bridge.flushDoc(docId);
@@ -317,20 +337,27 @@ Use the fail-closed `CloudSafe` frontmatter gate to prevent local-only or privat
 ```ts
 import {
   assertCloudSafeReceipt,
+  type CloudSafeFilePayload,
+  type DocId,
   normalizeVaultPath,
   verifyCloudSafeFile,
 } from "platejs/workspace";
 
-const path = normalizeVaultPath("notes/private.md");
+export async function uploadIfCloudSafe(
+  docId: DocId,
+  uploadToCloud: (payload: Readonly<CloudSafeFilePayload>) => Promise<void>
+) {
+  const path = normalizeVaultPath("notes/private.md");
 
-if (path) {
-  const checked = await verifyCloudSafeFile(fs, path, {
-    liveDocument: await workspace.readDocument(docId) ?? undefined,
-  });
+  if (path) {
+    const checked = await verifyCloudSafeFile(fs, path, {
+      liveDocument: (await workspace.readDocument(docId)) ?? undefined,
+    });
 
-  if (checked.ok) {
-    assertCloudSafeReceipt(checked.receipt);
-    await uploadToCloud(checked.receipt.payload);
+    if (checked.ok) {
+      assertCloudSafeReceipt(checked.receipt);
+      await uploadToCloud(checked.receipt.value);
+    }
   }
 }
 ```
@@ -415,8 +442,6 @@ Call `detach()` and `await store.close()` during teardown.
 Use `platejs/workspace` to keep binary assets larger than `BLOB_INLINE_THRESHOLD_BYTES` (`65_536` bytes / 64 KiB) out of CRDT documents while referencing them by immutable, content-addressed `blob:<sha256>` URIs.
 
 ```ts title="workspace-blobs.ts" showLineNumbers
-import type { Workspace } from "platejs/workspace";
-import type { FileSystemAdapter } from "platejs/workspace";
 import {
   collectWorkspaceBlobGarbage,
   createBlobStore,
@@ -427,33 +452,46 @@ import {
   scanDocumentBlobRefs,
   syncWorkspaceBlobs,
   type BlobRemote,
+  type DocId,
+  type Workspace,
 } from "platejs/workspace";
 
 export async function setupWorkspaceBlobs(
   workspace: Workspace,
-  fs: FileSystemAdapter,
+  docId: DocId,
+  fsAdapter: Readonly<{
+    delete?: (hash: string) => Promise<void> | void;
+    get: (hash: string) => Promise<Uint8Array | null> | Uint8Array | null;
+    put: (hash: string, bytes: Uint8Array) => Promise<void> | void;
+  }>,
+  storedHashes: readonly string[],
   remote?: BlobRemote
 ) {
-  const store = createBlobStore({
-    remote,
-    storage: fileSystemBlobStorageAdapter(fs, ".workspace/blobs"),
-  });
+  const fsRemote = fileSystemBlobStorageAdapter(fsAdapter);
+  const store = createBlobStore({ remote: remote ?? fsRemote });
   const upload = createBlobUploadHandler(store, { push: Boolean(remote) });
   const urls = createBlobUrlCache(store);
+  const doc = await workspace.readDocument(docId);
+  const uris = doc ? scanDocumentBlobRefs(doc) : [];
 
-  const syncReport = await syncWorkspaceBlobs({
-    blobs: store,
-    pull: true,
-    workspace,
-  });
+  const syncReport = await syncWorkspaceBlobs(uris, store, remote ?? fsRemote);
+  const removed = await collectWorkspaceBlobGarbage(
+    uris,
+    storedHashes,
+    async (hash) => {
+      await fsAdapter.delete?.(hash);
+    }
+  );
 
-  const gcReport = await collectWorkspaceBlobGarbage({
-    blobs: store,
-    gracePeriodMs: 60_000,
-    workspace,
-  });
-
-  return { gcReport, isBlobUri, scanDocumentBlobRefs, store, syncReport, upload, urls };
+  return {
+    isBlobUri,
+    removed,
+    scanDocumentBlobRefs,
+    store,
+    syncReport,
+    upload,
+    urls,
+  };
 }
 ```
 
@@ -629,7 +667,7 @@ export function WorkspaceSearch({
       onSelectDoc={onSelectDoc}
       recordAggregate={{
         aggregates: [{ as: "budget", field: "data.budget", fn: "sum" }],
-        groupBy: "data.status",
+        groupBy: ["data.status"],
         recordSet: "deliverables",
       }}
       store={store}
@@ -659,49 +697,44 @@ Share one physical WebSocket and one offline persistence writer across browser t
 ```ts title="multi-tab-workspace.ts"
 import { createEditor } from "platejs";
 import {
+  coordinatedStorageAdapter,
   createMultiTabCoordinator,
   mountMultiTabSocket,
+  mountMultiTabStorage,
+  type StorageAdapter,
   webSocketMuxDial,
 } from "platejs/sync";
 import {
-  coordinatedStorageAdapter,
-  mountMultiTabStorage,
-  type StorageAdapter,
-} from "platejs/sync";
-import { createPlateDocProjection } from "platejs/workspace";
-import {
   coordinatedWorkspaceTransport,
+  createPlateDocProjection,
   openWorkspace,
+  type WorkspaceTransport,
 } from "platejs/workspace";
 
 export async function openCoordinatedWorkspace(
-  openStorage: () => Promise<StorageAdapter>
+  openStorage: () => Promise<StorageAdapter>,
+  baseTransport: WorkspaceTransport
 ) {
   const coordinator = createMultiTabCoordinator({
     scope: "org-1:workspace-1",
   });
 
+  const muxDial = webSocketMuxDial("wss://sync.example.com/workspace-mux");
   mountMultiTabSocket({
-    host: coordinator,
-    namespace: "workspace",
-    openSocket: webSocketMuxDial("wss://sync.example.com/workspace-mux"),
+    scope: "org-1:workspace-1",
+    url: muxDial.url,
   });
 
-  mountMultiTabStorage({
-    host: coordinator,
-    openStorage,
-  });
+  const storage = coordinatedStorageAdapter({ coordinator, openStorage });
+  mountMultiTabStorage(storage);
 
   const workspace = await openWorkspace({
     coordinator,
     createEditor: ({ docId, initialValue }) =>
       createEditor({ id: docId, initialValue }),
     projection: createPlateDocProjection(),
-    storage: coordinatedStorageAdapter({ coordinator }),
-    transport: coordinatedWorkspaceTransport({
-      auth: { actor: "alice", token: await fetchWorkspaceToken() },
-      coordinator,
-    }),
+    storage,
+    transport: coordinatedWorkspaceTransport(baseTransport),
   });
 
   return { coordinator, workspace };
@@ -722,42 +755,28 @@ import {
   defineFieldOwnershipLedger,
   deliverExternalMountOutbox,
   type ExternalMountAdapter,
-  type SyncServer,
 } from "platejs/sync/server";
 
 const ledger = defineFieldOwnershipLedger({
-  fields: {
-    externalUpdatedAt: "external",
-    notes: "local",
-    status: { authority: "bidirectional", conflictPolicy: "conflict" },
-    title: "bidirectional",
-  },
-});
-
-const mountTrigger = createExternalMountTrigger({
-  adapterId: "jira",
-  extractEntityIds: (ctx) => ctx.changed.records(TaskRecords).map((d) => d.id),
+  externalUpdatedAt: "external",
+  notes: "local",
+  status: "bidirectional",
+  title: "bidirectional",
 });
 
 export async function syncFromExternal(
-  server: SyncServer,
-  adapter: ExternalMountAdapter
+  adapter: ExternalMountAdapter,
+  cursor: string | null,
+  outboundEntries: readonly unknown[]
 ) {
-  await applyExternalMountInbound(server, {
+  const mountTrigger = createExternalMountTrigger({
     adapter,
-    binding,
-    grant,
-    ledger,
     room: "project-1",
   });
-  await deliverExternalMountOutbox(server, {
-    adapter,
-    binding,
-    consumer: "jira-worker",
-    grant,
-    ledger,
-    room: "project-1",
-  });
+  const inbound = await applyExternalMountInbound(adapter, cursor);
+  const delivered = await deliverExternalMountOutbox(adapter, outboundEntries);
+
+  return { delivered, inbound, ledger, mountTrigger };
 }
 ```
 

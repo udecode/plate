@@ -398,19 +398,23 @@ export const steps = [
     invariant:
       'English content/docs/**/*.mdx and skills/plate/**/*.md TypeScript/JavaScript code fences parse and typecheck cleanly against live workspace source without growing the shrink-only baseline or pseudo/legacy caps.',
     affected: touches(
+      'api/pro/registry/',
       'apps/www/src/components/',
       'apps/www/src/lib/',
       'apps/www/src/registry/',
       'apps/www/tsconfig.json',
+      'business/src/registry/',
       'content/docs/',
       'packages/platejs/src/',
       'packages/test/src/',
       'skills/plate/',
       'tooling/config/doc-code-ambient.d.ts',
+      'tooling/config/doc-code-external-modules.d.ts',
       'tooling/config/doc-code-typecheck-baseline.json',
       'tooling/config/tsconfig.type-tests.json',
       'tooling/scripts/check-doc-code-typecheck.mjs',
       'tooling/scripts/check-doc-code-typecheck.test.mjs',
+      'tooling/scripts/doc-code-typecheck-paths.mjs',
       'tooling/scripts/doc-fence-meta.mjs',
       'tooling/scripts/finding-baseline.mjs'
     ),

@@ -188,7 +188,14 @@ export const rewriteExportNamedDeclaration = (
         `${importedName}: ${removedReason}`
       );
       if (todo) todoInsertions.push(todo);
-      kept.push({ importKind: kind, importedName, localName: exportedName });
+      if (mapped) {
+        changedAny = true;
+        const list = grouped.get(mapped) ?? [];
+        list.push({ importKind: kind, importedName, localName: exportedName });
+        grouped.set(mapped, list);
+      } else {
+        kept.push({ importKind: kind, importedName, localName: exportedName });
+      }
       continue;
     }
 

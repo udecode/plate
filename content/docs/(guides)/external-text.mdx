@@ -25,8 +25,10 @@ Newlines stay in the block's Text. Whole-Text properties survive offset edits. T
 Implement the `ExternalTextAdapter` interface from `platejs/react` in your application and pass that `adapter` to the element slot. Keep its identity stable across renders and install the configured plugin in the editor. The following example assumes that adapter implementation.
 
 ```tsx
-import type { EditorElementProps } from 'platejs/react';
+import type { EditorElementProps, ExternalTextAdapter } from 'platejs/react';
 import { nodeView, withReactExtensions } from 'platejs/react';
+
+declare const adapter: ExternalTextAdapter;
 
 const ExternalSourcePlugin = withReactExtensions(SourcePlugin, () => [nodeView({ component: ({ attributes, slots }: EditorElementProps) => (
     <pre {...attributes}>

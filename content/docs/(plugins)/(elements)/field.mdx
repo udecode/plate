@@ -283,9 +283,13 @@ const utilitiesId = fieldInsert(editor, {
 `update` changes the settings or value of the field that holds a `fieldId`. A setting given as `undefined` is removed. A `value` also goes to every other field of the role and name.
 
 ```tsx
-editor.update((tx) => {
-  fieldUpdate(tx, fieldId, { value: 'Ada Lovelace' });
-});
+import { fieldUpdate } from 'platejs/field';
+
+if (fieldId) {
+  editor.update((tx) => {
+    fieldUpdate(tx, fieldId, { value: 'Ada Lovelace' });
+  });
+}
 ```
 
 `update` throws, and changes nothing, when:
@@ -308,16 +312,24 @@ A condition says when a field applies. It is either one test, `{ ref, test, valu
 The demo's Pet name field, which the tenant fills, applies when the landlord's Pets allowed choice is `yes` and the tenant ticked I have a pet:
 
 ```tsx
-editor.update((tx) => {
-  fieldUpdate(tx, petNameId, {
-    condition: {
-      all: [
-        { ref: petsId, test: 'equals', value: 'yes' },
-        { ref: hasPetId, test: 'equals', value: true },
-      ],
-    },
+import { fieldUpdate } from 'platejs/field';
+
+export function linkPetCondition(
+  petNameId: string,
+  petsId: string,
+  hasPetId: string
+) {
+  editor.update((tx) => {
+    fieldUpdate(tx, petNameId, {
+      condition: {
+        all: [
+          { ref: petsId, test: 'equals', value: 'yes' },
+          { ref: hasPetId, test: 'equals', value: true },
+        ],
+      },
+    });
   });
-});
+}
 ```
 
 In the registry UI, the popover's Show when section reads its target choices from `read.conditionTargets(fieldId)`. A target owned by another role shows that role after its label. Its test list offers only the tests that field's kind takes. Click Add rule to build an `all` or `any` list, switch between Match all and Match any, or remove rules down to one to save a single test.
@@ -345,11 +357,16 @@ A list folds its tests over three states: holds, fails and waits.
 `read.conditionTargets(fieldId)` returns, in document order, every other field with no path of conditions leading back to `fieldId`, plus every field the condition already names (the field itself included when a test names it). An id that names no field returns an empty list.
 
 ```tsx
-import { FieldPlugin, fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
-const tenant = fieldRead(editor, tenantId);
-const broken = fieldList(editor).filter((field) => field.problems.length > 0);
-const skipped = fieldList(editor).filter((field) => field.applies === false);
-const targets = fieldConditionTargets(editor, petNameId);
+import { fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
+
+export function readLeaseFields(tenantId: string, petNameId: string) {
+  const tenant = fieldRead(editor, tenantId);
+  const broken = fieldList(editor).filter((field) => field.problems.length > 0);
+  const skipped = fieldList(editor).filter((field) => field.applies === false);
+  const targets = fieldConditionTargets(editor, petNameId);
+
+  return { broken, skipped, targets, tenant };
+}
 ```
 
 | Problem | When |
@@ -374,13 +391,18 @@ A field whose condition names a skipped field is decided, even when another role
 In React, `useFieldRead(fieldId)` from `platejs/field/react` returns `(FieldRead & FieldAccess) | null`: the field, its problems, whether it applies, and its live editor access state (`locked` and `waitsForReview`). The hook subscribes only to the commit kinds the field needs and renders again only when the field, its problems, `applies`, `locked` or `waitsForReview` changes. The registry chip uses it to show a warning when the field its condition names is deleted, mute a field whose `applies` is `false` and mark it skipped, fill a field inside a locked section while authoring, and block fills while a field waits for review. The chip of a field that waits on another role's answer is not muted.
 
 ```tsx
+import type { FieldElement } from 'platejs/field';
 import { useFieldRead } from 'platejs/field/react';
 
-const field = useFieldRead(element.fieldId);
-const problems = field?.problems ?? [];
-const skipped = field?.applies === false;
-const locked = field?.locked ?? false;
-const waitsForReview = field?.waitsForReview ?? false;
+export function useFieldStatus(element: FieldElement) {
+  const field = useFieldRead(element.fieldId);
+  const problems = field?.problems ?? [];
+  const skipped = field?.applies === false;
+  const locked = field?.locked ?? false;
+  const waitsForReview = field?.waitsForReview ?? false;
+
+  return { locked, problems, skipped, waitsForReview };
+}
 ```
 
 ## Fill as one role
@@ -388,19 +410,26 @@ const waitsForReview = field?.waitsForReview ?? false;
 Set `fillRole` to open a fill-only view of one role. The editor then takes answers for that role's fields and refuses every other local change, so a tenant fills the tenant's fields and changes nothing else.
 
 ```tsx
+import type { Value } from 'platejs';
 import { FieldPlugin } from 'platejs/field/react';
-import { useCreateEditor, nodeView } from 'platejs/react';
+import { nodeView, useCreateEditor } from 'platejs/react';
 
 import { FieldElement } from '@/components/editor/field';
 
-const editor = useCreateEditor({
-  initialValue: template,
-  plugins: [
-    // ...otherPlugins,
-    FieldPlugin.configure({ initialState: { fillRole: 'tenant' } }),
-      nodeView({ component: FieldElement, hydrate: 'eager', type: FieldPlugin.key })
-],
-});
+export function useTenantFillEditor(template: Value) {
+  return useCreateEditor({
+    initialValue: template,
+    plugins: [
+      // ...otherPlugins,
+      FieldPlugin.configure({ initialState: { fillRole: 'tenant' } }),
+      nodeView({
+        component: FieldElement,
+        hydrate: 'eager',
+        type: FieldPlugin.key,
+      }),
+    ],
+  });
+}
 ```
 
 The role-scoped fill example switches one editor between authoring and each role through the plugin store, and `null` returns to authoring:
@@ -453,15 +482,24 @@ Fields of one name keep their own keys, so the submission holds the answer once 
 `applyFieldValues(template, submissions, options?)` from `platejs/field` checks each role's answers and builds the filled document. It imports no React and checks each submission's shape itself, so a server passes parsed JSON straight in. In this route, `frozenTemplate` is the template your app saved, `accepted` holds the submissions it accepted before, and `saveFilled` stores the result.
 
 ```ts
-import { applyFieldValues } from 'platejs/field';
+import type { Value } from 'platejs';
+import { type FieldSubmission, applyFieldValues } from 'platejs/field';
 
-const result = applyFieldValues(frozenTemplate, [...accepted, submission]);
+export async function handleSubmission(
+  frozenTemplate: Value,
+  accepted: readonly FieldSubmission[],
+  submission: FieldSubmission,
+  saveFilled: (document: Value) => Promise<void>
+) {
+  const result = applyFieldValues(frozenTemplate, [...accepted, submission]);
 
-if (!result.ok) {
-  return Response.json({ refusals: result.refusals }, { status: 400 });
+  if (!result.ok) {
+    return Response.json({ refusals: result.refusals }, { status: 400 });
+  }
+
+  await saveFilled(result.document);
+  return Response.json({ ok: true });
 }
-
-await saveFilled(result.document);
 ```
 
 - `template` is the authored document as your app saved it, with its `fieldId`s and no answers, so the fill view and `applyFieldValues` start from the same ids. It takes a `Value` or a document with named roots, and `result.document` has the same shape. `applyFieldValues` reads fields in the main root and each named root, never in `meta` or records.
@@ -495,13 +533,18 @@ On a refusal, `result` is `{ ok: false, refusals }` with at least one refusal. W
 In a template whose landlord's Rent field is named `rent`, and whose tenant's two name fields share `tenant_name`:
 
 ```ts
-applyFieldValues(template, [{ role: 'landlord', values: {} }]);
-// { ok: false, refusals: [{ code: 'missing-required', fieldId: 'rent', name: 'rent', role: 'landlord' }] }
+import type { Value } from 'platejs';
+import { applyFieldValues } from 'platejs/field';
 
-applyFieldValues(template, [
-  { role: 'tenant', values: { tenant: 'Ada Lovelace', 'tenant-again': 'Ada' } },
-]);
-// { ok: false, refusals: [{ code: 'answer-conflict', fieldIds: ['tenant', 'tenant-again'], name: 'tenant_name', role: 'tenant' }] }
+export function checkLeaseRefusals(template: Value) {
+  applyFieldValues(template, [{ role: 'landlord', values: {} }]);
+  // { ok: false, refusals: [{ code: 'missing-required', fieldId: 'rent', name: 'rent', role: 'landlord' }] }
+
+  applyFieldValues(template, [
+    { role: 'tenant', values: { tenant: 'Ada Lovelace', 'tenant-again': 'Ada' } },
+  ]);
+  // { ok: false, refusals: [{ code: 'answer-conflict', fieldIds: ['tenant', 'tenant-again'], name: 'tenant_name', role: 'tenant' }] }
+}
 ```
 
 In the submission example, Pet name applies when the landlord's Pets allowed is `yes`. Submitting as the tenant before the landlord gives a `waiting` refusal because Pet name waits on the landlord's Pets allowed. When the landlord submits No, a pet name the tenant typed is refused as `skipped` until it is cleared. When a condition uses an `all` list that also tests the tenant's own checkbox, leaving that checkbox unticked makes `all` fail without waiting on the landlord, so Pet name skips and the tenant can submit first.
@@ -513,20 +556,23 @@ A template where two roles each wait on the other passes, because a third role's
 Render the filled document with `BaseFieldKit` through `platejs/static`, and make its PDF from that output. Static output shows a field other than a checkbox as a blank line when it has no filled answer, while `htmlSerialize(editor)` writes the label in brackets for a field with no answer.
 
 ```tsx
-import { createEditor } from 'platejs';
+import { type Value, createEditor } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 
 import { BaseFieldKit } from '@/components/editor/field-static';
 
-const filled = createEditor({
-  initialValue: result.document,
-  plugins: [
-    // ...otherPlugins,
-    ...BaseFieldKit,
-  ],
-});
+export async function renderFilledDocument(filledDocument: Value) {
+  const filled = createEditor({
+    initialValue: filledDocument,
+    plugins: [
+      // ...otherPlugins,
+      ...BaseFieldKit,
+    ],
+  });
 
-const { data } = await renderStaticHtml(filled);
+  const { data } = await renderStaticHtml(filled);
+  return data;
+}
 ```
 
 [Static Rendering](/docs/static) covers `EditorStatic` and `renderStaticHtml`.
@@ -538,40 +584,44 @@ Give the fields your app fills itself a role of their own, such as `app`, and su
 In a lease whose `app` role holds fields named `address` and `rent`, and whose tenant's two name fields share `tenant_name`, the app fills its own fields and starts the tenant's name from the same record:
 
 ```ts
+import type { Value } from 'platejs';
 import {
   applyFieldValues,
-  FieldPlugin,
+  fieldGetSubmission,
   fieldSubmission,
   readFieldAnswers,
-  startFieldValues, fieldGetSubmission } from 'platejs/field';
+  startFieldValues,
+} from 'platejs/field';
 
-const record = {
-  address: '1 Main St',
-  rent: 1200,
-  tenant_name: 'Ada Lovelace',
-};
+export function runLeaseFlow(template: Value) {
+  const record = {
+    address: '1 Main St',
+    rent: 1200,
+    tenant_name: 'Ada Lovelace',
+  };
 
-// The app's own role fills locked values before anyone signs.
-const app = fieldSubmission(template, 'app', record);
+  // The app's own role fills locked values before anyone signs.
+  const app = fieldSubmission(template, 'app', record);
 
-// The tenant's fill view opens on the app's answers, with the record's values as a start.
-const start = startFieldValues(
-  template,
-  [app],
-  fieldSubmission(template, 'tenant', record)
-);
-if (!start.ok) throw new Error(start.refusals[0].code);
+  // The tenant's fill view opens on the app's answers, with the record's values as a start.
+  const start = startFieldValues(
+    template,
+    [app],
+    fieldSubmission(template, 'tenant', record)
+  );
+  if (!start.ok) throw new Error(start.refusals[0].code);
 
-// The tenant fills start.document in an editor whose fillRole is 'tenant'.
-const tenant = fieldGetSubmission(editor, 'tenant');
+  // The tenant fills start.document in an editor whose fillRole is 'tenant'.
+  const tenant = fieldGetSubmission(editor, 'tenant');
 
-// The server applies every role.
-const result = applyFieldValues(template, [app, tenant]);
-if (!result.ok) throw new Error(result.refusals[0].code);
+  // The server applies every role.
+  const result = applyFieldValues(template, [app, tenant]);
+  if (!result.ok) throw new Error(result.refusals[0].code);
 
-// The saved document reads back by name.
-readFieldAnswers(result.document).tenant?.tenant_name;
-// { kind: 'text', value: 'Ada Lovelace' } when the tenant kept the starting name
+  // The saved document reads back by name.
+  return readFieldAnswers(result.document).tenant?.tenant_name;
+  // { kind: 'text', value: 'Ada Lovelace' } when the tenant kept the starting name
+}
 ```
 
 #### Build a submission by name
@@ -612,10 +662,15 @@ Each answer is a `FieldAnswer`:
 Check `'problem' in answer` first, then narrow on `kind` to read `value`:
 
 ```ts
-const rent = readFieldAnswers(result.document).app?.rent;
+import type { Value } from 'platejs';
+import { readFieldAnswers } from 'platejs/field';
 
-if (rent && !('problem' in rent) && rent.kind === 'number') {
-  rent.value; // number | undefined
+export function readAppRent(filledDocument: Value) {
+  const rent = readFieldAnswers(filledDocument).app?.rent;
+
+  if (rent && !('problem' in rent) && rent.kind === 'number') {
+    return rent.value; // number | undefined
+  }
 }
 ```
 
@@ -628,15 +683,20 @@ The read keeps no record of submissions, so it says nothing of which fields appl
 `assertPreservedFieldIds(before, after, options?)` compares the manifests of `before` and `after` by `fieldId` so prose, translation, or AI rewrites cannot silently drop or mutate fields. Every field in `before` (except ids in `options.allowRemovedFieldIds`) must exist in `after` with the same `kind`, `role`, `Boolean(required)`, `name`, option `value`s, and structurally equal `condition`. Rewriting a field's `label` or an option's `label` is allowed. New fields are allowed by default (`options.allowAdded` defaults to `true`); pass `allowAdded: false` to report `added-field` violations as well.
 
 ```ts
+import type { Value } from 'platejs';
 import { assertPreservedFieldIds, extractFieldManifest } from 'platejs/field';
 
-const manifest = extractFieldManifest(before);
-const check = assertPreservedFieldIds(before, after, { allowAdded: false });
+export function verifyPreservedFields(before: Value, after: Value) {
+  const manifest = extractFieldManifest(before);
+  const check = assertPreservedFieldIds(before, after, { allowAdded: false });
 
-if (!check.ok) {
-  // check.violations lists missing-field, added-field, kind-changed,
-  // role-changed, required-changed, name-changed, condition-changed,
-  // or option-values-changed entries.
+  if (!check.ok) {
+    // check.violations lists missing-field, added-field, kind-changed,
+    // role-changed, required-changed, name-changed, condition-changed,
+    // or option-values-changed entries.
+  }
+
+  return { check, manifest };
 }
 ```
 

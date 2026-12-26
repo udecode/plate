@@ -18,9 +18,22 @@ description: Compose withAgentSecurity(policy) onto Security Kernel to enforce A
 
 ## Quickstart
 
+Import `createPlateSecurity` from your installed `@/server/plate-security/security-kernel` copy and `withAgentSecurity` from `@/server/plate-security/agent-security`, then compose them with your policies:
+
 ```ts
-import { withAgentSecurity } from '@/server/plate-security/agent-security';
-import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+import {
+  type AgentPolicy,
+  withAgentSecurity,
+} from '@/server/plate-security/agent-security';
+import {
+  createPlateSecurity,
+  type PlateSecurityPolicy,
+} from '@/server/plate-security/security-kernel';
+
+const corePolicy: PlateSecurityPolicy = { policyVersion: '2026-01' };
+const agentPolicy: AgentPolicy = {
+  runtime: { maxRuntimeMode: 'propose-only' },
+};
 
 export const kernel = createPlateSecurity(
   corePolicy,

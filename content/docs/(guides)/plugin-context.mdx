@@ -42,6 +42,7 @@ import {
 export type CounterPluginState = {
   count: number;
   enabled: boolean;
+  label: string;
 };
 
 export const CounterPlugin = definePlugin({
@@ -51,6 +52,7 @@ export const CounterPlugin = definePlugin({
       initialState: {
         count: 0,
         enabled: true,
+        label: 'Counter',
       } satisfies CounterPluginState,
       key: 'counter',
     }),
@@ -94,22 +96,18 @@ import {
   provide,
 } from 'platejs';
 
-export type CounterPluginState = {
-  count: number;
-};
-
-export const CounterPlugin = definePlugin({
+export const SimpleCounterPlugin = definePlugin({
   key: 'counter',
   build: () => [
     provide(pluginStoreFacet, {
-      initialState: { count: 0 } satisfies CounterPluginState,
+      initialState: { count: 0 } satisfies { count: number },
       key: 'counter',
     }),
   ],
 });
 
 export const isCounterEmpty = (editor: Editor) =>
-  getPluginStore<CounterPluginState>(editor, CounterPlugin).get('count') === 0;
+  getPluginStore<{ count: number }>(editor, SimpleCounterPlugin).get('count') === 0;
 ```
 
 ## Schema contributions
@@ -210,8 +208,6 @@ Use `useEditor()` inside `<EditorRoot>` together with `hasPlugin`,
 import { hasPlugin } from 'platejs';
 import { useEditor, usePluginStore } from 'platejs/react';
 
-import { CounterPlugin } from './counter-plugin';
-
 export function CounterBadge() {
   const editor = useEditor();
   const count = usePluginStore(CounterPlugin, 'count');
@@ -233,8 +229,6 @@ state fields:
 ```tsx title="counter-status.tsx" showLineNumbers
 import { usePluginStore } from 'platejs/react';
 
-import { CounterPlugin } from './counter-plugin';
-
 export function CounterStatus() {
   const status = usePluginStore(CounterPlugin, (state) =>
     state.count === 0 ? 'empty' : 'active'
@@ -251,8 +245,6 @@ pass `editor` as the first argument to `usePluginStore`:
 import type { Editor } from 'platejs/react';
 
 import { usePluginStore } from 'platejs/react';
-
-import { CounterPlugin } from './counter-plugin';
 
 export function CounterBadge({ editor }: { editor: Editor }) {
   const count = usePluginStore(
@@ -284,13 +276,6 @@ export const CounterPluginWithInitialCount = CounterPlugin.configure({
 
 ```ts title="counter-actions.ts" showLineNumbers
 import { type Editor, getPluginStore } from 'platejs';
-
-import { CounterPlugin } from './counter-plugin';
-
-type CounterPluginState = {
-  count: number;
-  enabled: boolean;
-};
 
 export function resetCounter(editor: Editor) {
   const store = getPluginStore<CounterPluginState>(editor, CounterPlugin);
@@ -373,12 +358,6 @@ as the first argument). A write in another view runs no selector here.
 ```tsx title="focus-mode-button.tsx" showLineNumbers
 import { getPluginViewStore } from 'platejs';
 import { useEditor, useViewStore } from 'platejs/react';
-
-import { FocusModePlugin } from './focus-mode-plugin';
-
-type FocusModeViewState = {
-  enabled: boolean;
-};
 
 export function FocusModeButton() {
   const viewStore = getPluginViewStore<FocusModeViewState>(

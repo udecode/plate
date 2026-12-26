@@ -133,16 +133,23 @@ editor.update((tx) => {
 Use `extractDocumentReferences` and `evaluateReferenceDrift` on detached `EditorDocumentValue` payloads without constructing a live editor.
 
 ```ts
+import type { DocumentValue } from 'platejs';
 import {
   evaluateReferenceDrift,
   extractDocumentReferences,
 } from 'platejs/reference';
 
-const references = extractDocumentReferences(sourceDocument);
-const drift = evaluateReferenceDrift(references[0], {
-  document: targetDocument,
-  revision: targetRevision,
-});
+export function checkCitationDrift(
+  sourceDocument: DocumentValue,
+  targetDocument: DocumentValue,
+  targetRevision: string
+) {
+  const references = extractDocumentReferences(sourceDocument);
+  return evaluateReferenceDrift(references[0], {
+    document: targetDocument,
+    revision: targetRevision,
+  });
+}
 ```
 
 </Steps>

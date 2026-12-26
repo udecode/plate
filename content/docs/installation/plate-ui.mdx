@@ -184,45 +184,28 @@ With Plate UI's core installed, follow [Installation](/docs/installation) to wir
 
 ## Sync copied files
 
-Plate UI components live in your app after installation. Use this workflow when
-an agent needs to merge upstream registry file changes into local copies while
-keeping app-specific edits.
-
-For release review, use [Releases](/docs/releases). For scoped sync data, use
-the raw registry JSON.
-
-<Steps>
-
-### Install the skill
+Plate UI components live in your app after installation. Run `plate sync` to
+merge upstream registry updates into local copies while preserving your edits:
 
 ```bash
-npx skills add udecode/plate --skill plate
+npx @platejs/cli@beta sync @plate/<name>
 ```
 
-### Pick the JSON source
+`plate sync` resolves path aliases from `components.json` and `tsconfig.json`,
+records transformed output hashes in `.plate-ui-sync/last-sync.json`,
+auto-updates untouched files, auto-merges non-overlapping edits when a recorded
+base exists, and writes upstream unified diffs under `.plate-ui-sync/review/`
+whenever edits overlap or a file has no baseline yet. After merging a review
+diff, run `npx @platejs/cli@beta sync --accept` to advance the baseline, or run
+`npx @platejs/cli@beta sync --check` in CI to detect drift.
 
-Use the index for ordered update events. Use the component map when you need the
-events for one copied registry item.
+Upgrading from Plate v53 to v54? Follow [Upgrade to v54](/docs/migration-v54).
 
-- [Index JSON](/registry/changelog/index.json)
-- [Components JSON](/registry/changelog/components.json)
+For release review, see [Releases](/docs/releases). Coding agents can also read
+the raw registry changelog feeds directly:
 
-### Prompt your agent
-
-```text
-Use the plate skill to sync code-block from:
-https://beta.platejs.org/registry/changelog/index.json
-```
-
-</Steps>
-
-### Agent contract
-
-- Use `/registry/changelog/index.json` for ordered Plate UI update events.
-- Use `/registry/changelog/components.json` to find events by registry item.
-- Open event JSON for the PR, release dependency, target files, and migration
-  notes.
-- Merge upstream file changes into the app copy; keep intentional local changes.
+- [Index JSON](/registry/changelog/index.json) for ordered Plate UI update events.
+- [Components JSON](/registry/changelog/components.json) to find events by registry item.
 
 ## Component types
 

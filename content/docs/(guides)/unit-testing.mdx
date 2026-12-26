@@ -28,39 +28,37 @@ npm install -D react react-dom @testing-library/react
 
 ## Setting up tests
 
-Use a `.tsx` file with the classic JSX pragma so `<editor>`, `<hp>`, and selection tags compile through `jsx`. Keep a `void jsx;` statement so linters do not prune the pragma import:
+Import `jsx` and `projectTestSelectionRange` from `@platejs/test` to build typed editor fixtures in plain `.ts` files with Node's built-in test runner (`node:test`), Vitest, or Bun:
 
-```tsx
-/** @jsxRuntime classic */
-/** @jsx jsx */
-
+```ts
+import assert from 'node:assert/strict';
+import { describe, it, mock } from 'node:test';
 import {
   jsx,
   projectTestSelectionRange,
   type TestEditorFixture,
 } from '@platejs/test';
-
-void jsx;
 ```
+
+In `.tsx` files configured for the classic JSX pragma (`/** @jsxRuntime classic */` and `/** @jsx jsx */`), you can also author the same fixtures with JSX tags (`<editor>`, `<hp>`, `<cursor />`, `<anchor />`, `<focus />`).
 
 ## Testing React components
 
 Use `@platejs/test/react` when a test mounts `PlateView` or drives DOM input:
 
 ```tsx showLineNumbers
+import assert from 'node:assert/strict';
 import { createTestEditor } from '@platejs/test/react';
-import { ParagraphPlugin } from 'platejs/react';
 import { childrenGet } from 'platejs';
+import { ParagraphPlugin } from 'platejs/react';
 
 const [editor, actions] = await createTestEditor({
-  initialValue: [
-    { children: [{ text: '' }], type: 'paragraph' },
-  ],
+  initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
   plugins: [ParagraphPlugin],
 });
 
 await actions.type('Hello');
-expect(childrenGet(editor)).toEqual([
+assert.deepEqual(childrenGet(editor), [
   { children: [{ text: 'Hello' }], type: 'paragraph' },
 ]);
 ```
@@ -69,19 +67,17 @@ expect(childrenGet(editor)).toEqual([
 
 ### Editor state representation
 
-Use JSX to declare editor trees and selection points:
+Use `jsx` to declare editor trees and selection points:
 
-```tsx
-const input = (
-  <editor>
-    <hp>
-      Hello<cursor /> world
-    </hp>
-  </editor>
-) as TestEditorFixture;
+```ts
+const input: TestEditorFixture = jsx(
+  'editor',
+  null,
+  jsx('hp', null, 'Hello', jsx('cursor'), ' world')
+);
 ```
 
-Node elements such as `<hp />`, `<hheading />`, and `<htable />` represent document nodes. Special elements `<cursor />`, `<anchor />`, and `<focus />` represent selection endpoints. Pass a fixture directly to `createEditorFromFixture(input)` or pass `input.children` and `input.selection` to `createEditor(...)`.
+Node tags such as `'hp'`, `'hheading'`, and `'htable'` represent document nodes. Special tags `'cursor'`, `'anchor'`, and `'focus'` represent selection endpoints. Pass a fixture directly to `createEditorFromFixture(input)` or pass `input.children` and `input.selection` to `createEditor(...)`.
 
 ### Testing transforms
 
@@ -90,27 +86,21 @@ Node elements such as `<hp />`, `<hheading />`, and `<htable />` represent docum
 3. Run the transform inside `editor.update(...)` or its direct update method.
 4. Assert `childrenGet(editor)` and, when relevant, `selectionGet(editor)`.
 
-```tsx showLineNumbers
-import { BoldPlugin, createEditor, childrenGet, toggleMark } from 'platejs';
+```ts showLineNumbers
+import { BoldPlugin, childrenGet, createEditor, toggleMark } from 'platejs';
 
 it('applies bold formatting', () => {
-  const input = (
-    <editor>
-      <hp>
-        Hello <anchor />
-        world
-        <focus />
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+  const input: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'Hello ', jsx('anchor'), 'world', jsx('focus'))
+  );
 
-  const output = (
-    <editor>
-      <hp>
-        Hello <htext bold>world</htext>
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+  const output: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'Hello ', jsx('htext', { bold: true }, 'world'))
+  );
 
   const editor = createEditor({
     plugins: [BoldPlugin],
@@ -122,7 +112,7 @@ it('applies bold formatting', () => {
     toggleMark(tx, 'bold');
   });
 
-  expect(childrenGet(editor)).toEqual(output.children);
+  assert.deepEqual(childrenGet(editor), output.children);
 });
 ```
 
@@ -130,35 +120,34 @@ it('applies bold formatting', () => {
 
 Compare `selectionGet(editor)` against `projectTestSelectionRange(output.selection)`:
 
-```tsx showLineNumbers
-import { createEditor, childrenGet, DeleteSlice, selectionGet } from 'platejs';
+```ts showLineNumbers
+import { childrenGet, createEditor, DeleteSlice, selectionGet } from 'platejs';
 
 it('collapses selection on backward delete', () => {
-  const input = (
-    <editor>
-      <hp>
-        He<anchor />llo wor<focus />ld
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+  const input: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'He', jsx('anchor'), 'llo wor', jsx('focus'), 'ld')
+  );
 
-  const output = (
-    <editor>
-      <hp>
-        He<cursor />ld
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+  const output: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'He', jsx('cursor'), 'ld')
+  );
 
   const editor = createEditor({
     initialValue: input.children,
     initialSelection: input.selection,
   });
 
-  editor.update((tx) => { tx.run(DeleteSlice, { direction: 'backward' }); });
+  editor.update((tx) => {
+    tx.run(DeleteSlice, { direction: 'backward' });
+  });
 
-  expect(childrenGet(editor)).toEqual(output.children);
-  expect(selectionGet(editor)).toEqual(
+  assert.deepEqual(childrenGet(editor), output.children);
+  assert.deepEqual(
+    selectionGet(editor),
     projectTestSelectionRange(output.selection)
   );
 });
@@ -166,27 +155,33 @@ it('collapses selection on backward delete', () => {
 
 ## Testing key events
 
-Mount the editor with `createTestEditor` and drive key presses through `actions.triggerKeyboardEvent`. Substitute `vi.fn()` or `mock()` if you run Vitest or Bun instead of Jest:
+Mount the editor with `createTestEditor` and drive key presses through `actions.triggerKeyboardEvent`. Substitute `vi.fn()` or `jest.fn()` if you run Vitest or Jest:
 
-```tsx showLineNumbers
-import { domEventFacet, provide } from 'platejs';
+```ts showLineNumbers
 import { createTestEditor } from '@platejs/test/react';
+import { domEventFacet, provide } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 it('calls the keyDown handler', async () => {
-  const input = (
-    <editor>
-      <hp>
-        Hello <anchor />world<focus />
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+  const input: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'Hello ', jsx('anchor'), 'world', jsx('focus'))
+  );
 
-  const keyDownMock = jest.fn();
+  const keyDownMock = mock.fn();
 
-  const TestPlugin = definePlugin({ key: 'test', build() { return [provide(domEventFacet, { on: {
-        keyDown: keyDownMock,
-      }, pluginKey: 'test' })]; } });
+  const TestPlugin = definePlugin({
+    key: 'test',
+    build: () => [
+      provide(domEventFacet, {
+        on: {
+          keyDown: keyDownMock,
+        },
+        pluginKey: 'test',
+      }),
+    ],
+  });
 
   const [, actions] = await createTestEditor({
     initialValue: input.children,
@@ -196,7 +191,7 @@ it('calls the keyDown handler', async () => {
 
   await actions.triggerKeyboardEvent('Enter');
 
-  expect(keyDownMock).toHaveBeenCalled();
+  assert.equal(keyDownMock.mock.callCount(), 1);
 });
 ```
 
@@ -204,45 +199,39 @@ it('calls the keyDown handler', async () => {
 
 For multi-node plugins such as tables, assert both the resulting document tree and projected selection:
 
-```tsx showLineNumbers
-import { createEditor, childrenGet, selectionGet } from 'platejs';
+```ts showLineNumbers
+import { childrenGet, createEditor, selectionGet } from 'platejs';
 import { TablePlugin, tableInsert } from 'platejs/table';
 
 describe('Table plugin', () => {
   it('inserts a table', () => {
-    const input = (
-      <editor>
-        <hp>
-          Test<cursor />
-        </hp>
-      </editor>
-    ) as TestEditorFixture;
+    const input: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx('hp', null, 'Test', jsx('cursor'))
+    );
 
-    const output = (
-      <editor>
-        <hp>Test</hp>
-        <htable>
-          <htr>
-            <htd>
-              <hp>
-                <cursor />
-              </hp>
-            </htd>
-            <htd>
-              <hp><htext /></hp>
-            </htd>
-          </htr>
-          <htr>
-            <htd>
-              <hp><htext /></hp>
-            </htd>
-            <htd>
-              <hp><htext /></hp>
-            </htd>
-          </htr>
-        </htable>
-      </editor>
-    ) as TestEditorFixture;
+    const output: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx('hp', null, 'Test'),
+      jsx(
+        'htable',
+        null,
+        jsx(
+          'htr',
+          null,
+          jsx('htd', null, jsx('hp', null, jsx('cursor'))),
+          jsx('htd', null, jsx('hp', null, jsx('htext')))
+        ),
+        jsx(
+          'htr',
+          null,
+          jsx('htd', null, jsx('hp', null, jsx('htext'))),
+          jsx('htd', null, jsx('hp', null, jsx('htext')))
+        )
+      )
+    );
 
     const editor = createEditor({
       initialValue: input.children,
@@ -254,8 +243,9 @@ describe('Table plugin', () => {
       tableInsert(tx, { columns: 2, rows: 2 }, { select: true });
     });
 
-    expect(childrenGet(editor)).toEqual(output.children);
-    expect(selectionGet(editor)).toEqual(
+    assert.deepEqual(childrenGet(editor), output.children);
+    assert.deepEqual(
+      selectionGet(editor),
       projectTestSelectionRange(output.selection)
     );
   });
@@ -266,30 +256,42 @@ describe('Table plugin', () => {
 
 Use `createDataTransfer` from `@platejs/test` when testing clipboard paste behavior with configured plugin state:
 
-```tsx showLineNumbers
+```ts showLineNumbers
 import { createDataTransfer } from '@platejs/test';
-import { LinkPlugin, createEditor, LinkRules, childrenGet, insertClipboardData } from 'platejs';
+import {
+  childrenGet,
+  createEditor,
+  insertClipboardData,
+  LinkPlugin,
+  LinkRules,
+} from 'platejs';
 
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
-    const input = (
-      <editor>
-        <hp>
-          start <anchor />
-          of regular text
-          <focus />
-        </hp>
-      </editor>
-    ) as TestEditorFixture;
+    const input: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx(
+        'hp',
+        null,
+        'start ',
+        jsx('anchor'),
+        'of regular text',
+        jsx('focus')
+      )
+    );
 
-    const output = (
-      <editor>
-        <hp>
-          start <ha url="https://google.com">https://google.com</ha>
-          <htext />
-        </hp>
-      </editor>
-    ) as TestEditorFixture;
+    const output: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx(
+        'hp',
+        null,
+        'start ',
+        jsx('ha', { url: 'https://google.com' }, 'https://google.com'),
+        jsx('htext')
+      )
+    );
 
     const editor = createEditor({
       plugins: [
@@ -304,9 +306,12 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
       initialSelection: input.selection,
     });
 
-    insertClipboardData(editor, createDataTransfer(new Map([['text/plain', 'https://google.com']])));
+    insertClipboardData(
+      editor,
+      createDataTransfer(new Map([['text/plain', 'https://google.com']]))
+    );
 
-    expect(childrenGet(editor)).toEqual(output.children);
+    assert.deepEqual(childrenGet(editor), output.children);
   });
 });
 ```

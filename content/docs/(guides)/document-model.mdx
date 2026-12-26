@@ -32,18 +32,24 @@ A document's top level holds only `children`, `roots`, `meta` and `records`. `re
 Persistence uses a named envelope read from `persistedGet(editor)`. Validate unknown JSON at persistence boundaries with `isPersistedDocument(value)` from `platejs`:
 
 ~~~ts
+import type { Selection } from 'platejs';
+
 type PersistedDocument = {
   document: EditorDocumentValue;
   schema:
     | { kind: 'derived'; fingerprint: string }
     | { kind: 'named'; id: string; version: number; fingerprint: string };
-  selection?: PersistedSelection;
+  selection?: Selection | null;
 };
 ~~~
 
 The application schema decides which element types, marks, properties, content, roots, and unknown-node policy (`unknown?: 'preserve' | 'reject'`) are valid. Named schemas (`id` and `version`) default to `unknown: 'preserve'` so unrecognized remote nodes round-trip opaquely while local writes stay closed; unnamed derived schemas default to `unknown: 'reject'`. Omit `root` for Plate's standard nonempty paragraph grammar. Declare a custom primary root with the existing descriptor-aware content builders:
 
 ~~~ts
+import { definePlugin, schema } from 'platejs';
+
+const SectionPlugin = definePlugin({ key: 'section', build: () => [] });
+
 const EditorSchema = {
   root: schema.content.element(SectionPlugin, { min: 1 }),
 } as const;
@@ -151,9 +157,16 @@ const stripTree = (node: Json, mayDrawBold: boolean): Json => {
   return next;
 };
 
+import { type DocumentMigrations, migrateDocument } from 'platejs/migrations';
+
 const stripNode = (node: Json) => stripTree(node, false);
 
-migrateDocument(value.map(stripNode), { migrations, source: 53 });
+export function migrateWeightedV53Value(
+  rawValue: readonly Json[],
+  migrations: DocumentMigrations
+) {
+  return migrateDocument(rawValue.map(stripNode), { migrations, source: 53 });
+}
 ~~~
 
 A raw v53 value takes `source: 53`. A persisted envelope maps
@@ -193,9 +206,14 @@ const stripEnvelope = (stored: Json): Json => {
   };
 };
 
-migrateDocument(stripEnvelope(stored), {
-  migrations,
-});
+export function migrateWeightedEnvelope(
+  stored: Json,
+  migrations: DocumentMigrations
+) {
+  return migrateDocument(stripEnvelope(stored), {
+    migrations,
+  });
+}
 ~~~
 
 A weighted leaf inside a pending insertion or removal converts, because
@@ -391,9 +409,10 @@ for pure tree checks and location math. Inside editor callbacks, grouped `state`
 and `tx` methods also understand the active root, schema, and draft.
 
 ```ts
-import { isElementNode, nodeText, nodesAbove } from 'platejs';
+import { isElementNode, nodesAbove, nodesBlock, nodeText } from 'platejs';
 
-const label = nodeText(element);
+const block = nodesBlock(editor)?.[0];
+const label = block ? nodeText(block) : '';
 const isElement = isElementNode(value);
 const link = nodesAbove(editor, { type: 'link' });
 ```

@@ -145,10 +145,19 @@ Only paragraphs and headings change type, so a paint never adds or removes a lis
 Headless code uses the capture and apply methods of `FormattingPlugin`. `capture` takes the look at the start of a range, and `apply` clears the target and gives it that look in one undo step. The captured format is opaque, so pass it back to `apply` and never read it.
 
 ```tsx
-const format = formatPainterCapture(editor, { at: source });
+import {
+  type Editor,
+  type Range,
+  formattingApply,
+  formattingCapture,
+} from "platejs";
 
-if (format) {
-  formattingApply(editor, format, { at: target });
+export function copyFormat(editor: Editor, source: Range, target: Range) {
+  const format = formattingCapture(editor, { at: source });
+
+  if (format) {
+    formattingApply(editor, format, { at: target });
+  }
 }
 ```
 

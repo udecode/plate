@@ -149,3 +149,17 @@ export const buildLegacyUdecodePackageJsonDiagnostic = (
   line: findDependencyLine(packageJsonPath, packages[0] ?? ''),
   message: `Legacy pre-v53 dependencies in package.json require manual migration: ${packages.join(', ')}.`,
 });
+
+export const buildUnbumpedPlatejsPackageJsonDiagnostic = (
+  packageJsonPath: string,
+  currentVersion: string,
+  residualPackages: readonly string[]
+): CodemodDiagnostic => ({
+  code: 'platejs-version-unbumped',
+  column: 1,
+  file: packageJsonPath,
+  hint: 'Upgrade `platejs` once residual legacy files clear, or run `npm install platejs@beta` (or `platejs` on stable) now so v54 exports and docs are installed.',
+  kind: 'warning',
+  line: findDependencyLine(packageJsonPath, 'platejs'),
+  message: `Kept "platejs" at "${currentVersion}" in package.json because residual legacy packages remain (${residualPackages.join(', ')}).`,
+});

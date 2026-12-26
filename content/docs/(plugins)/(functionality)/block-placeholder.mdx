@@ -44,6 +44,8 @@ export const editor = createEditor({
 The registry kit uses a pointer-inert `before:` pseudo-element that reads the rendered `placeholder` attribute.
 
 ```tsx
+import { BlockPlaceholderPlugin } from 'platejs/react';
+
 BlockPlaceholderPlugin.configure({
   initialState: {
     className:

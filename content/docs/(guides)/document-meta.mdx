@@ -16,6 +16,8 @@ render their anchors through annotations.
 The full persisted value is `EditorDocumentValue`.
 
 ```ts
+import type { Descendant } from 'platejs';
+
 type EditorDocumentValue = {
   children: Descendant[];
   roots?: Record<string, Descendant[]>;
@@ -45,14 +47,22 @@ it as `{ children, meta: { title } }`. It also refuses a `meta` key named
 Read the full document value from `valueGet(editor)`.
 
 ```tsx
-const documentValue = valueGet(editor);
+import { type Editor, valueGet } from 'platejs';
 
-await saveDocument(JSON.stringify(documentValue));
+export async function persistDocument(
+  editor: Editor,
+  saveDocument: (payload: string) => Promise<void>
+) {
+  const documentValue = valueGet(editor);
+
+  await saveDocument(JSON.stringify(documentValue));
+}
 ```
 
 `EditorRoot` passes the full `EditorDocumentValue` to `onValueChange`, including changes to named roots and persistent metadata. Use `onCommit` when a consumer also needs commit tags, selection changes, or changed-field information.
 
 ```tsx
+import { valueGet } from 'platejs';
 import { EditorRoot, PlateView } from 'platejs/react';
 
 <EditorRoot
@@ -107,6 +117,8 @@ The document value does not embed its schema. Read the compiled identity when
 documents can move between schema deployments.
 
 ```ts
+import { valueGet } from 'platejs';
+
 const persisted = {
   document: valueGet(editor),
   schema: editor.state.schema.identity(),
@@ -163,14 +175,16 @@ editor.update((tx) => {
 In React, use `useStateFieldValue` and `useSetStateField` for UI controls.
 
 ```tsx
-import { useSetStateField, useStateFieldValue } from "platejs/react";
+import { useSetStateField, useStateFieldValue } from 'platejs/react';
 
-const title = useStateFieldValue(documentTitle);
-const setTitle = useSetStateField(documentTitle);
+export function DocumentTitleInput() {
+  const title = useStateFieldValue(documentTitle);
+  const setTitle = useSetStateField(documentTitle);
 
-return (
-  <input value={title} onChange={(event) => setTitle(event.target.value)} />
-);
+  return (
+    <input value={title} onChange={(event) => setTitle(event.target.value)} />
+  );
+}
 ```
 
 The setter accepts the same typed update policy as its editor. It always adds
@@ -178,10 +192,25 @@ Plate React's selection-preservation tags, so an external input can control
 history without stealing focus from itself.
 
 ```tsx
-setTitle("Imported title", {
-  history: "skip",
-  tags: "import",
-});
+import { useSetStateField } from 'platejs/react';
+
+export function ImportTitleButton() {
+  const setTitle = useSetStateField(documentTitle);
+
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        setTitle('Imported title', {
+          history: 'skip',
+          tags: 'import',
+        })
+      }
+    >
+      Import title
+    </button>
+  );
+}
 ```
 
 Use state fields for title, layout settings, spellcheck, page settings, or
@@ -196,7 +225,7 @@ through `state.getField(field)` and omits it from `valueGet(editor)`.
 ```tsx
 const sidePanel = defineStateField({
   key: "ui.side-panel",
-  history: "skip",
+  history: "ignore",
   initial: () => "closed",
 });
 ```
@@ -211,6 +240,8 @@ steps. Concurrent writes converge in room order, and undo guards its write
 identity so one peer's undo never overwrites another peer's newer value.
 
 ```tsx
+import { lastCommitGet } from 'platejs';
+
 editor.update((tx) => {
   tx.setField(documentTitle, "Remote Q2 Brief");
 });

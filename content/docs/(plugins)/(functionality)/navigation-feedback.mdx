@@ -74,6 +74,9 @@ Check `hasPlugin(editor, NavigationFeedbackPlugin)` when the plugin may be disab
 To highlight a specific inline quote instead of a whole block, pass a non-collapsed `Range` on the calling view:
 
 ```tsx title="flash-inline-range.tsx" showLineNumbers
+import { selectionGet } from 'platejs';
+import { navigationFeedbackFlashTarget } from 'platejs/react';
+
 const selection = selectionGet(editor);
 
 if (selection) {
@@ -131,6 +134,8 @@ export function FootnoteReferenceElement(
 ### Clear feedback
 
 ```tsx
+import { navigationFeedbackClear } from 'platejs/react';
+
 navigationFeedbackClear(editor);
 ```
 

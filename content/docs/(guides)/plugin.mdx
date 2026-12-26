@@ -95,7 +95,12 @@ const RowPlugin = definePlugin({ key: 'row', build() { return [schemaContributio
 Read the compiled classification through the schema API:
 
 ```ts
-editor.state.schema.isBlockContent(element);
+import { nodesBlock } from 'platejs';
+
+const entry = nodesBlock(editor);
+if (entry) {
+  editor.state.schema.isBlockContent(entry[0]);
+}
 ```
 
 This classification is independent of `nodesIsSelectable(editor, element)`. Content containers use `plugins.blockContent(...)` when they declare which normal-flow blocks they accept.
@@ -280,7 +285,7 @@ import { defineStateField, lifecycleFacet, provide } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 const enabledField = defineStateField({
-  initial: false,
+  initial: () => false,
   key: 'customState.enabled',
 });
 
@@ -309,20 +314,37 @@ An independently reusable headless descriptor uses `definePlugin` from `platejs`
 Each plugin owns an editor-shared store initialized from `initialState` (and an optional per-view store initialized from `initialViewState` and read with `useViewStore`):
 
 ```ts showLineNumbers
-import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+import {
+  type StateStore,
+  domEventFacet,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 type MyPluginState = {
   count: number;
 };
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: {
-    count: 0,
-  } satisfies MyPluginState }), provide(domEventFacet, { on: {
-    click: ({ store }) => {
-      store.set({ count: 1 });
-    },
-  }, pluginKey: 'myPlugin' })]; } });
+const MyPlugin = definePlugin({
+  key: 'myPlugin',
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: 'myPlugin',
+      initialState: {
+        count: 0,
+      } satisfies MyPluginState,
+    }),
+    provide(domEventFacet, {
+      on: {
+        click: ({ store }: { store: StateStore<MyPluginState> }) => {
+          store.set({ count: 1 });
+        },
+      },
+      pluginKey: 'myPlugin',
+    }),
+  ],
+});
 ```
 
 Read, replace, or draft-update the store through `getPluginStore(editor, MyPlugin)`:
@@ -398,6 +420,9 @@ Omit `CodeHighlightPlugin` for plain code blocks. The host does not install opti
 Dependencies load before their dependents. Independent plugins keep the order provided by the application:
 
 ```ts
+import { HighlightPlugin, LinkPlugin } from 'platejs/react';
+import { MentionPlugin } from 'platejs/mention';
+
 const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 ```
 
@@ -539,25 +564,25 @@ state.syntaxPopularFirst;
 
 ### Parameterized plugin factories
 
-Resource-bound plugins such as `SyncPlugin` expose a frozen factory with `.create(options)`, `.require(...keys)` (to make optional options required), and `.map(stage)`:
+Resource-bound plugins such as `SyncPlugin` expose `.create(options)` (and `.configure(options)`) to bind transport, room, and storage per editor instance:
 
 ```ts showLineNumbers
+import { lifecycleFacet, provide } from 'platejs';
 import { createEditor } from 'platejs/react';
 import { SyncPlugin, type SyncPluginOptions } from 'platejs/sync';
-
-const CustomSyncPlugin = SyncPlugin.require('storage').map({
-  on: {
-    commit: ({ commit }) => {
-      console.info(commit.version);
-    },
-  },
-});
 
 export function createSyncedEditor(
   options: Pick<SyncPluginOptions, 'room' | 'storage' | 'transport'>
 ) {
   return createEditor({
-    plugins: [CustomSyncPlugin.create(options)],
+    plugins: [
+      SyncPlugin.create(options),
+      provide(lifecycleFacet, {
+        onCommit: ({ commit }) => {
+          console.info(commit.changed);
+        },
+      }),
+    ],
   });
 }
 ```

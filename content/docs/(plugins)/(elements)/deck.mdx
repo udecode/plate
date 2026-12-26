@@ -122,12 +122,21 @@ Board-frame slides mount live editable `BoardSurface` canvases inside `DeckLiveS
 To build a live multi-document slide deck across a `Workspace`, pass projected slides from one or more documents to `createDeckMultiBuffer`:
 
 ```ts
+import type { DeckSlide } from 'platejs/deck';
+import type { Workspace } from 'platejs/workspace';
+
 import { createDeckMultiBuffer } from '@/components/editor/deck-lenses';
 
-const deckBuffer = createDeckMultiBuffer(workspace, [
-  { doc: 'doc://roadmap', slide: roadmapSlide },
-  { doc: 'doc://metrics', slide: metricsSlide },
-]);
+export function buildMultiDocDeck(
+  workspace: Workspace,
+  roadmapSlide: DeckSlide,
+  metricsSlide: DeckSlide
+) {
+  return createDeckMultiBuffer(workspace, [
+    { doc: 'doc://roadmap', slide: roadmapSlide },
+    { doc: 'doc://metrics', slide: metricsSlide },
+  ]);
+}
 ```
 
 ## Slide boundaries

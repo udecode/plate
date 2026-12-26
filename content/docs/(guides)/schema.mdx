@@ -122,8 +122,8 @@ Schema `readOnly` is an editing refusal (no-op or leaf skip) rather than an auth
 ## Validate a document
 
 ```ts
-editor.state.schema.assertDocument(document);
-editor.state.schema.assertFragment(children);
+editor.state.schema.assertDocument(doc);
+editor.state.schema.assertFragment(doc.children);
 ```
 
 Validation checks the complete document or closed children against the compiled schema. It does not publish content. A top-level field other than `children`, `roots`, `meta` and `records`, unknown vocabulary, invalid property values, illegal root ownership, and grammar violations cannot become a partially accepted document.

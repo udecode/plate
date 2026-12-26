@@ -189,8 +189,10 @@ LinkPlugin.configure({
 
   LinkPlugin.configure({
     initialState: {
-      parseUrl: (text, defaultParseUrl) =>
-        text === 'example' ? 'https://example.com' : defaultParseUrl(text),
+      parseUrl: (
+        text: string,
+        defaultParseUrl: (text: string) => string | undefined
+      ) => (text === 'example' ? 'https://example.com' : defaultParseUrl(text)),
     },
   });
   ```
@@ -200,6 +202,8 @@ LinkPlugin.configure({
 `LinkPlugin` installs link updates on the editor. Types are inferred from the configured editor, so no editor argument or transaction helper is required.
 
 ```tsx
+import { linkUnwrap, linkUpsert } from 'platejs';
+
 linkUpsert(editor, {
   target: '_blank',
   text: 'Plate',
@@ -216,8 +220,12 @@ linkUnwrap(editor, { split: true });
 `upsert` encodes unescaped URI characters and checks the result against `allowedSchemes` before changing the document. It keeps valid percent escapes, stores a scheme-less URL as a relative link, and skips scheme admission when updating only `text` or `target` on an existing link whose URL is unchanged.
 
 ```tsx
-if (!linkUpsert(editor, { url })) {
-  // The URL is not allowed, there is no selection, or a link cannot go there.
+import { linkUpsert } from 'platejs';
+
+export function insertUserLink(url: string) {
+  if (!linkUpsert(editor, { url })) {
+    // The URL is not allowed, there is no selection, or a link cannot go there.
+  }
 }
 ```
 
@@ -240,8 +248,12 @@ Returns the href a link may navigate to. The link feature runs the same check be
 import { getLinkHref } from 'platejs';
 import { LinkPlugin, usePluginStore } from 'platejs/react';
 
-const allowedSchemes = usePluginStore(LinkPlugin, 'allowedSchemes');
-const href = getLinkHref(url, { allowedSchemes });
+export function SafeLink({ url }: { url: string }) {
+  const allowedSchemes = usePluginStore(LinkPlugin, 'allowedSchemes');
+  const href = getLinkHref(url, { allowedSchemes });
+
+  return href ? <a href={href}>{url}</a> : <span>{url}</span>;
+}
 ```
 
 `usePluginStore` throws when the editor does not install `LinkPlugin`. Code that may run without it checks `hasPlugin(editor, LinkPlugin)` first, reads the store in a child component when installed, and otherwise calls `getLinkHref(url)` with the default schemes.

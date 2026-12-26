@@ -144,7 +144,7 @@ import {
 const selected = selectionGet(editor);
 
 if (selected) {
-  tableInsertRow(editor, { at: selected.focus, before: true });
+  tableInsertRow(editor, { at: selected.focus.path, before: true });
 
   const cell = tableCell(editor, { at: selected.anchor });
   if (cell) {
@@ -162,6 +162,8 @@ if (selected) {
 Group related changes in one update:
 
 ```tsx
+import { tableSetBorders, tableSetCellBackground } from 'platejs/table';
+
 editor.update((tx) => {
   tableSetCellBackground(tx, { color: '#fef9c3' });
   tableSetBorders(tx, {

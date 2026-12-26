@@ -58,18 +58,20 @@ Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) =
 Extract all properties from a node except for its content-related fields (`children` for elements and `text` for text leaves).
 
 ```typescript
+import { nodeExtractProps } from "platejs";
+
 // For an Element node
 const element = {
   type: "paragraph",
   align: "center",
   children: [{ text: "Try it out for yourself!" }],
 };
-const props = nodeExtractProps(element);
+const elementProps = nodeExtractProps(element);
 // Returns: { type: 'paragraph', align: "center" }
 
 // For a Text node
 const text = { text: "Hello", bold: true };
-const props = nodeExtractProps(text);
+const textProps = nodeExtractProps(text);
 // Returns: { bold: true }
 ```
 
@@ -94,6 +96,8 @@ its draft. `at` limits the search to one node and its descendants, at a path
 that must exist; the ranges keep their paths from the root.
 
 ```ts
+import { nodeFindTextRanges } from "platejs";
+
 editor.update((tx) => {
   const ranges = nodeFindTextRanges(tx, /\s+,/g, {
     at: [2],
@@ -107,11 +111,14 @@ editor.update((tx) => {
 Get a descendant node at a specific `path`, returning `undefined` if the node does not exist. Use `nodeDescendant(root, path)` when a missing path should throw.
 
 ```typescript
-const node = nodeAt(root, [0, 1]);
-if (node) {
-  // node exists at path [0, 1]
-} else {
-  // no node exists at path [0, 1]
+import { type NodeRoot, nodeAt } from "platejs";
+
+export function inspectNode(root: NodeRoot) {
+  const node = nodeAt(root, [0, 1]);
+  if (node) {
+    return node;
+  }
+  return undefined;
 }
 ```
 
@@ -183,9 +190,21 @@ Check a node with a predicate. The predicate receives the node's path and
 preserves type narrowing.
 
 ```typescript
-nodeMatches(node, (candidate, path) => {
-  return path.length === 1 && isElementNode(candidate)
-}, path)
+import {
+  type Descendant,
+  type Path,
+  isElementNode,
+  nodeMatches,
+} from "platejs";
+
+export function isTopLevelElement(node: Descendant, path: Path) {
+  return nodeMatches(
+    node,
+    (candidate, candidatePath) =>
+      candidatePath.length === 1 && isElementNode(candidate),
+    path
+  );
+}
 ```
 
 ## NodeEntry
@@ -196,6 +215,8 @@ They are generics meaning that sometimes they will return a subset of `Descendan
 
 
 ```typescript
+import type { Descendant, Path } from "platejs";
+
 type NodeEntry<T = Descendant> = readonly [T, Path];
 ```
 

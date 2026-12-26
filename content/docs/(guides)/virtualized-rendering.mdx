@@ -16,22 +16,25 @@ npm install platejs react react-dom
 Pass `virtualized` (either `true` or an `EditorVirtualizationOptions` object) on `PlateView` from `platejs/react`. Give it a bounded scroll surface on the editable itself or on an ancestor.
 
 ```tsx
-import { PlateView, EditorRoot, useCreateEditor } from "platejs/react";
+import type { Value } from 'platejs';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
 
-const editor = useCreateEditor({ initialValue });
+export function VirtualizedEditor({ initialValue }: { initialValue: Value }) {
+  const editor = useCreateEditor({ initialValue });
 
-return (
-  <EditorRoot editor={editor}>
-    <PlateView
-      style={{ height: 480, overflowY: "auto" }}
-      virtualized={{
-        estimatedBlockSize: 32,
-        overscan: 4,
-        threshold: 500,
-      }}
-    />
-  </EditorRoot>
-);
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        style={{ height: 480, overflowY: 'auto' }}
+        virtualized={{
+          estimatedBlockSize: 32,
+          overscan: 4,
+          threshold: 500,
+        }}
+      />
+    </EditorRoot>
+  );
+}
 ```
 
 - `threshold` defaults to `0` (always virtualize when `virtualized` is enabled). When set above `0`, `PlateView` renders the complete document below the threshold and activates viewport omission once the top-level block count reaches `threshold` (with hysteresis and IME composition hold so crossing the threshold never remounts the editor host or drops focus).
@@ -58,20 +61,34 @@ virtualize 2D table and sheet cells (`[rowStart..rowEnd] x [colStart..colEnd]`)
 across large row and column counts without mounting offscreen DOM cells.
 
 ```tsx
-import { useGridWindow } from "platejs/react";
+import type * as React from 'react';
+import type { Editor, Path } from 'platejs';
+import { useGridWindow } from 'platejs/react';
 
-const grid = useGridWindow({
-  colCount: 50,
-  defaultColWidth: 140,
-  defaultRowHeight: 36,
+export function useVirtualizedTable({
   editor,
   gridPath,
-  pinnedCols: 1,
-  pinnedRows: 1,
-  rowCount: 50_000,
   scrollElement,
   tableRef,
-});
+}: {
+  editor: Editor;
+  gridPath: Path;
+  scrollElement: HTMLElement | null;
+  tableRef: React.RefObject<HTMLTableElement | null>;
+}) {
+  return useGridWindow({
+    colCount: 50,
+    defaultColWidth: 140,
+    defaultRowHeight: 36,
+    editor,
+    gridPath,
+    pinnedCols: 1,
+    pinnedRows: 1,
+    rowCount: 50_000,
+    scrollElement,
+    tableRef,
+  });
+}
 ```
 
 - `window.rowSegments` and `window.colSegments` return canonical interleaved
@@ -110,7 +127,15 @@ For custom 1D sparse viewport surfaces outside `PlateView`, `platejs/react` also
 ```tsx
 <PlateView
   virtualized={{
-    announceViewportJump: ({ endIndex, startIndex, totalCount }) =>
+    announceViewportJump: ({
+      endIndex,
+      startIndex,
+      totalCount,
+    }: {
+      endIndex: number;
+      startIndex: number;
+      totalCount: number;
+    }) =>
       `Showing blocks ${startIndex + 1} to ${endIndex + 1} of ${totalCount}`,
     estimatedBlockSize: 32,
     overscan: 4,

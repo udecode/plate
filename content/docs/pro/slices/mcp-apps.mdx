@@ -22,20 +22,28 @@ description: Self-host a cross-origin Cloudflare Worker double-iframe Sandbox Pr
 ## Quickstart
 
 ```ts
-import { createMcpAppsSandboxWorkerHandler } from '@/lib/mcp-apps/mcp-apps-sandbox-worker';
+import {
+  createMcpAppsSandboxWorkerHandler,
+  type McpAppsSandboxWorkerOptions,
+} from '@/lib/mcp-apps/mcp-apps-sandbox-worker';
 
-export default {
-  fetch(request: Request, env: { SANDBOX_LAUNCH_SECRET: string }) {
+export function createMcpAppsFetch(
+  authenticate: McpAppsSandboxWorkerOptions['authenticate']
+) {
+  return (
+    request: Request,
+    env: { readonly SANDBOX_LAUNCH_SECRET: string }
+  ) => {
     const handler = createMcpAppsSandboxWorkerHandler({
       allowedHostOrigins: ['https://app.example.com'],
-      authenticate: async (req) => verifySession(req),
+      authenticate,
       launchTokenSecret: env.SANDBOX_LAUNCH_SECRET,
       proxyOrigin: 'https://sandbox.example.com',
     });
 
     return handler(request);
-  },
-};
+  };
+}
 ```
 
 ## Private reference included

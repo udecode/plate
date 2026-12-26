@@ -128,11 +128,14 @@ const editor = createEditor({
 You can add this item to the [Insert Toolbar Button](/docs/toolbar#insert-toolbar-button) to insert table of contents elements:
 
 ```tsx
-{
+import { TableOfContentsIcon } from 'lucide-react';
+import { PLUGINS } from 'platejs';
+
+export const tocInsertItem = {
   icon: <TableOfContentsIcon />,
   label: 'Table of contents',
   value: PLUGINS.toc,
-}
+};
 ```
 
 ### Scroll container setup

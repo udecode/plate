@@ -84,10 +84,35 @@ For large documents or fast typing, debounce `field.onChange` or sync on blur in
 Wrap the `<Controller>` render output in shadcn/ui `Field`, `FieldLabel`, and `FieldError` components for consistent layout and error display:
 
 ```tsx showLineNumbers
+import type * as React from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import type { EditorDocumentValue } from 'platejs';
-import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
+import { Label } from '@/components/ui/label';
+
+function Field({
+  children,
+  ...props
+}: React.ComponentProps<'div'>) {
+  return <div {...props}>{children}</div>;
+}
+
+function FieldLabel({ children }: { children: React.ReactNode }) {
+  return <Label>{children}</Label>;
+}
+
+function FieldDescription({ children }: { children: React.ReactNode }) {
+  return <p className="text-sm text-muted-foreground">{children}</p>;
+}
+
+function FieldError({
+  errors,
+}: {
+  errors?: Array<{ message?: string } | undefined>;
+}) {
+  const message = errors?.find((e) => e?.message)?.message;
+  return message ? <p className="text-sm text-destructive">{message}</p> : null;
+}
 
 type FormValues = {
   content: EditorDocumentValue;
@@ -150,13 +175,24 @@ export function EditorForm() {
 When you only need the final document when the user leaves the editor, clicks Save, or submits the form, read `valueGet(editor)` inside `onBlur` instead of updating form state on every keystroke:
 
 ```tsx
-<EditorRoot editor={editor}>
-  <PlateView
-    onBlur={() => {
-      setValue('content', valueGet(editor));
-    }}
-  />
-</EditorRoot>
+import { type EditorDocumentValue, valueGet } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
+
+export function BlurSyncEditor({
+  setValue,
+}: {
+  setValue: (name: 'content', value: EditorDocumentValue) => void;
+}) {
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        onBlur={() => {
+          setValue('content', valueGet(editor));
+        }}
+      />
+    </EditorRoot>
+  );
+}
 ```
 
 Form state stays untouched while the user types and updates when focus leaves the editor.
@@ -166,7 +202,13 @@ Form state stays untouched while the user types and updates when focus leaves th
 To replace the editor with an explicit external snapshot (see [Controlled Value](/docs/controlled)), call `editor.update((tx) => valueReplace(tx, ...))` (or `valueReplace(tx, ...)` inside a transaction):
 
 ```ts
-editor.update((tx) => { valueReplace(tx, formStateValue); });
+import { type EditorDocumentValue, valueReplace } from 'platejs';
+
+export function syncExternalValue(formStateValue: EditorDocumentValue) {
+  editor.update((tx) => {
+    valueReplace(tx, formStateValue);
+  });
+}
 ```
 
 A snapshot holds `children`, `roots`, `meta`, `records`, and `selection` (or a `PersistedDocument` envelope). Replacement applies the supplied selection or clears it when omitted, resets local history, removes omitted roots, and resets omitted persisted meta. Pass `{ records: 'replace' }` as the second argument to replace existing keyed records instead of merging them (the default is `'merge'`, which keeps existing records when `records` is omitted).
@@ -242,25 +284,36 @@ To replace a `<Textarea>` inside a shadcn/ui [Field](https://ui.shadcn.com/docs/
 ### Start from the textarea field
 
 ```tsx showLineNumbers
-<Controller
-  control={form.control}
-  name="bio"
-  render={({ field, fieldState }) => (
-    <Field data-invalid={fieldState.invalid}>
-      <FieldLabel>Bio</FieldLabel>
-      <Textarea
-        aria-invalid={fieldState.invalid}
-        className="resize-none"
-        placeholder="Tell us a bit about yourself"
-        {...field}
-      />
-      <FieldDescription>
-        You can <span>@mention</span> other users and organizations.
-      </FieldDescription>
-      <FieldError errors={[fieldState.error]} />
-    </Field>
-  )}
-/>
+import { Controller, useForm } from 'react-hook-form';
+import { Textarea } from '@/components/ui/textarea';
+
+export function BioTextareaForm() {
+  const form = useForm<{ bio: string }>({
+    defaultValues: { bio: '' },
+  });
+
+  return (
+    <Controller
+      control={form.control}
+      name="bio"
+      render={({ field, fieldState }) => (
+        <Field data-invalid={fieldState.invalid}>
+          <FieldLabel>Bio</FieldLabel>
+          <Textarea
+            aria-invalid={fieldState.invalid}
+            className="resize-none"
+            placeholder="Tell us a bit about yourself"
+            {...field}
+          />
+          <FieldDescription>
+            You can <span>@mention</span> other users and organizations.
+          </FieldDescription>
+          <FieldError errors={[fieldState.error]} />
+        </Field>
+      )}
+    />
+  );
+}
 ```
 
 ### Create a reusable `EditorField` component
@@ -318,14 +371,7 @@ Validate the complete `EditorDocumentValue` with Zod and wire `EditorField` into
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { type EditorDocumentValue, isNodeList, nodeText } from 'platejs';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from '@/components/ui/field';
-import { EditorField } from './EditorField';
+import { isNodeList, nodeText } from 'platejs';
 
 const hasDocumentText = (value: unknown): value is EditorDocumentValue =>
   typeof value === 'object' &&

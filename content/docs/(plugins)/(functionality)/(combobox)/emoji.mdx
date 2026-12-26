@@ -169,12 +169,19 @@ selection after a pick) and outside an editor. `EmojiToolbarButton` inserts the
 pick; another component, such as a callout, can use the emoji any other way.
 
 ```tsx
+import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { EmojiPicker } from '@/components/editor/emoji-picker';
 
-<EmojiPicker onEmojiSelect={setIcon}>
-  <Button>Choose icon</Button>
-</EmojiPicker>;
+export function IconPicker() {
+  const [icon, setIcon] = React.useState('🔥');
+
+  return (
+    <EmojiPicker onEmojiSelect={setIcon}>
+      <Button>{icon} Choose icon</Button>
+    </EmojiPicker>
+  );
+}
 ```
 
 While the search box is empty, the picker shows a category jump bar, a

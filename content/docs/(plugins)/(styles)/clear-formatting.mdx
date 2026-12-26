@@ -88,6 +88,8 @@ export const editor = createEditor({
 `clear` works on the selection, or on the range you pass as `at`.
 
 ```tsx
+import { formattingClear } from "platejs";
+
 formattingClear(editor);
 formattingClear(editor, {
   at: {

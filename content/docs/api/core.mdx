@@ -112,11 +112,19 @@ Defines one target-version migration chain for a named application schema.
 Each numeric key is the schema version produced by that step.
 
 ```ts
+import { type DocumentValue, ParagraphPlugin } from "platejs";
 import { defineDocumentMigrations } from "platejs/migrations";
 
-const migrations = defineDocumentMigrations({
-  plugins: EditorKit,
-  schema: EditorSchema,
+const migrateDocumentV2 = ({ document }: { document: DocumentValue }) => ({
+  document,
+});
+const migrateDocumentV3 = ({ document }: { document: DocumentValue }) => ({
+  document,
+});
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin],
+  schema: { id: "app-document", version: 3 },
   steps: {
     2: migrateDocumentV2,
     3: migrateDocumentV3,
@@ -146,14 +154,21 @@ operation does not create or publish an editor.
 ```ts
 import { migrateDocument } from "platejs/migrations";
 
-const { output, applied, source } = migrateDocument(persisted, {
-  migrations: EditorMigrations,
-});
+export function migrateStoredDocuments(
+  persisted: unknown,
+  legacyDocument: unknown
+) {
+  const { output, applied, source } = migrateDocument(persisted, {
+    migrations: EditorMigrations,
+  });
 
-const imported = migrateDocument(legacyDocument, {
-  migrations: EditorMigrations,
-  source: 1,
-});
+  const imported = migrateDocument(legacyDocument, {
+    migrations: EditorMigrations,
+    source: 1,
+  });
+
+  return { applied, imported, output, source };
+}
 ```
 
 `output` contains `{ document, schema, selection? }` (`PersistedDocument`) and can be saved or
@@ -229,18 +244,29 @@ and `scrollEditor(editor)` act on that element. Without it,
 `useCreateEditor` or `useEditor()`; both register for the whole document.
 
 ```tsx
-const editor = useCreateEditor({ plugins });
-const scrollRef = useEditorScrollElementRef(editor);
+import { ParagraphPlugin } from "platejs";
+import {
+  EditorRoot,
+  useCreateEditor,
+  useEditorScrollElementRef,
+} from "platejs/react";
 
-return (
-  <main ref={scrollRef} className="h-screen overflow-y-auto">
-    <EditorRoot editor={editor}>
-      <EditorContainer>
-        <Editor />
-      </EditorContainer>
-    </EditorRoot>
-  </main>
-);
+import { Editor, EditorContainer } from "@/components/editor/editor";
+
+export function ScrollableEditorPage() {
+  const editor = useCreateEditor({ plugins: [ParagraphPlugin] });
+  const scrollRef = useEditorScrollElementRef(editor);
+
+  return (
+    <main ref={scrollRef} className="h-screen overflow-y-auto">
+      <EditorRoot editor={editor}>
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+      </EditorRoot>
+    </main>
+  );
+}
 ```
 
 **Options** (`object`)
@@ -327,13 +353,44 @@ selector callback, `equalityFn` replaces that comparison.
 | `...args` | `any[]` *(optional)* | Arguments for a named selector. A selector callback instead takes `{ equalityFn? }` as the final options object. |
 
 ```tsx
-const value = usePluginStore(plugin, "value");
-const doubleValue = usePluginStore(plugin, "doubleValue", 2);
-const state = usePluginStore(plugin, (state) => state);
-const pair = usePluginStore(
-  plugin,
-  (state) => [state.value, state.label] as const
-);
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
+import { usePluginStore } from "platejs/react";
+
+type CounterState = {
+  label: string;
+  value: number;
+};
+
+const CounterPlugin = definePlugin({
+  key: "counter",
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { label: "Count", value: 0 } satisfies CounterState,
+      key: "counter",
+    }),
+  ],
+});
+
+export function CounterSummary() {
+  const value = usePluginStore<typeof CounterPlugin, number>(
+    CounterPlugin,
+    "value"
+  );
+  const state = usePluginStore(
+    CounterPlugin,
+    (current: CounterState) => current
+  );
+  const pair = usePluginStore(
+    CounterPlugin,
+    (current: CounterState) => [current.value, current.label] as const
+  );
+
+  return (
+    <span>
+      {pair[1]}: {value} ({state.value})
+    </span>
+  );
+}
 ```
 
 ### `useViewStore`
@@ -362,14 +419,24 @@ describes. Pass `{ equalityFn }` to replace that comparison.
 | `options` | `{ equalityFn?: (a: T, b: T) => boolean }` *(optional)* | Comparison options when passing a selector callback. |
 
 ```tsx
-import { DetailsPlugin } from 'platejs/details';
+import { DetailsPlugin } from "platejs/details";
+import { FormatPainterPlugin, useViewStore } from "platejs/react";
 
-const open = useViewStore(
-  DetailsPlugin,
-  (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
-);
-const armed = useViewStore(FormatPainterPlugin, "armed");
-const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
+export function ViewStoreExample({ detailsKey }: { detailsKey?: string }) {
+  const open = useViewStore(
+    DetailsPlugin,
+    (viewState: { openKeys: Set<string> }) =>
+      detailsKey !== undefined && viewState.openKeys.has(detailsKey)
+  );
+  const armed = useViewStore(FormatPainterPlugin, "armed");
+  const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
+
+  return (
+    <span>
+      {String(open)} / {String(armed)} / {String(explicitArmed)}
+    </span>
+  );
+}
 ```
 
 ### `useElement`
@@ -417,18 +484,32 @@ managed by the editor core (never text nodes). Core mints each `id` as
 No plugin is needed, and schemas cannot declare an element property named `id`.
 
 ```ts
+import {
+  ParagraphPlugin,
+  childrenGet,
+  isElementNode,
+  nodesById,
+  nodesMove,
+  nodesRemove,
+} from "platejs";
 import { createEditor } from "platejs/react";
-import { childrenGet, nodesById, nodesMove, nodesRemove } from 'platejs';
 
 const editor = createEditor({
-  plugins: EditorKit,
+  plugins: [ParagraphPlugin],
 });
 
 const block = childrenGet(editor)[0];
-const entry = nodesById(editor, block.id);
+const entry = isElementNode(block) ? nodesById(editor, block.id) : null;
+const intro = nodesById(editor, "intro");
 
-editor.update((tx) => { nodesMove(tx, { at: { id: "intro" }, to: [0] }); });
-editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
+if (intro) {
+  editor.update((tx) => {
+    nodesMove(tx, { at: intro.path, to: [0] });
+  });
+  editor.update((tx) => {
+    nodesRemove(tx, { at: intro.path });
+  });
+}
 ```
 
 Every editor finds and targets an element by its ID:

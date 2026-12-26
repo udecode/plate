@@ -18,13 +18,14 @@ Every `platejs` release ships version-matched Markdown docs in `node_modules/pla
 
 ## Pick your path
 
-1. **Setup or v53 upgrade:** [references/setup.md](references/setup.md), `dist/docs/migration-v54.md`.
-2. **Plugins, schemas, transforms, codecs:** [references/plugins.md](references/plugins.md).
-3. **Copied Plate UI kits and sync:** [references/ui-and-sync.md](references/ui-and-sync.md).
-4. **Realtime sync, offline E2EE, workspaces:** [references/sync-and-workspace.md](references/sync-and-workspace.md).
-5. **Runtime AI, streaming drafts, WebMCP:** [references/ai-and-agents.md](references/ai-and-agents.md).
-6. **Testing and browser verification:** [references/testing.md](references/testing.md).
-7. **Pricing and editor comparison:** [references/pricing.md](references/pricing.md).
+1. **Setup:** [references/setup.md](references/setup.md).
+2. **Upgrade from v53 or switch editors:** [references/migrate.md](references/migrate.md), `dist/docs/migration-v54.md`, `dist/docs/migrate/index.md`.
+3. **Plugins, schemas, transforms, codecs:** [references/plugins.md](references/plugins.md).
+4. **Copied Plate UI kits and sync:** [references/ui-and-sync.md](references/ui-and-sync.md).
+5. **Realtime sync, offline E2EE, workspaces:** [references/sync-and-workspace.md](references/sync-and-workspace.md).
+6. **Runtime AI, streaming drafts, WebMCP:** [references/ai-and-agents.md](references/ai-and-agents.md).
+7. **Testing and browser verification:** [references/testing.md](references/testing.md).
+8. **Pricing and editor comparison:** [references/pricing.md](references/pricing.md).
 
 ## Rules for every path
 

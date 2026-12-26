@@ -215,7 +215,7 @@ CopilotPlugin.configure({
 Configure different AI models and providers in your streaming API route:
 
 ```tsx title="app/api/ai/copilot/route.ts"
-import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { streamText } from 'ai';
 import type { NextRequest } from 'next/server';
@@ -236,8 +236,8 @@ export async function POST(req: NextRequest) {
   }
 
   const aiProvider =
-    provider === 'anthropic'
-      ? createAnthropic({ apiKey })
+    provider === 'google'
+      ? createGoogleGenerativeAI({ apiKey })
       : createOpenAI({ apiKey });
 
   const result = streamText({
@@ -340,24 +340,31 @@ For local completion engines, browser-native models, or custom providers that do
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
 
-CopilotPlugin.configure({
-  initialState: {
-    completeOptions: {
-      complete: async function* ({
-        prompt,
-        signal,
-      }: {
-        prompt: string;
-        signal: AbortSignal;
-      }) {
-        for await (const delta of streamLocalModel(prompt, { signal })) {
-          if (signal.aborted) return;
-          yield delta;
-        }
+export function createLocalCopilotPlugin(
+  streamLocalModel: (
+    prompt: string,
+    options: { signal: AbortSignal }
+  ) => AsyncIterable<string>
+) {
+  return CopilotPlugin.configure({
+    initialState: {
+      completeOptions: {
+        complete: async function* ({
+          prompt,
+          signal,
+        }: {
+          prompt: string;
+          signal: AbortSignal;
+        }) {
+          for await (const delta of streamLocalModel(prompt, { signal })) {
+            if (signal.aborted) return;
+            yield delta;
+          }
+        },
       },
     },
-  },
-});
+  });
+}
 ```
 
 `complete` receives `{ editor, prompt, signal }` and accepts a `string`, `AsyncIterable<string>`, `null`, `undefined`, or a `Promise` resolving to any of those. Aborting, rejecting, or hitting a newline cutoff closes an active `AsyncIterable` cleanly via `iterator.return()`.
@@ -444,8 +451,8 @@ export function startDictation(editor: Editor) {
 
   if (!selection) return null;
 
-  const unsubscribe = subscribeSpeculativeLanes(editor, (lanes) => {
-    void lanes.length;
+  const unsubscribe = subscribeSpeculativeLanes(editor, () => {
+    void getSpeculativeLanes(editor).length;
   });
 
   const lane = openSpeculativeLane(editor, {
@@ -467,29 +474,27 @@ export function startDictation(editor: Editor) {
   const active = getSpeculativeLane(editor, 'voice-dictation');
   const allLanes = getSpeculativeLanes(editor);
 
-  // Promote only stablePrefix and keep the lane open at the post-insert edge.
-  lane.promote({ scope: 'stable', selection: 'after' });
-
-  // Promote the remaining hypothesisTail and close the lane in one commit.
-  const result = lane.promote({ history: 'isolate', scope: 'all' });
+  // Commit the remaining hypothesisTail and close the lane in one commit.
+  const committed = lane.commit();
 
   unsubscribe();
 
-  return { active, allLanes, result };
+  return { active, allLanes, committed };
 }
 ```
 
-Commits created by `lane.promote()` carry the `speculativePromotion` annotation so commit listeners can tell promoted edits apart from normal typing:
+Use `speculativePromotion` to mark promoted lane transactions in commit metadata so commit listeners can tell promoted edits apart from normal typing:
 
 ```tsx
-import { speculativePromotion, type Editor } from 'platejs';
+import { type Editor, speculativePromotion } from 'platejs';
 
-export function watchPromotions(editor: Editor) {
+export function watchPromotions(editor: Editor, laneId: string) {
+  const marker = speculativePromotion(laneId);
+
   return editor.subscribeCommit((commit) => {
-    const promoted = commit.annotation(speculativePromotion);
+    const promoted = commit.meta[marker.kind];
 
     if (promoted) {
-      // promoted is readonly SpeculativePromotionRecord[] ({ laneId, revision, scope })
       void promoted;
     }
   });
@@ -523,7 +528,7 @@ const dictationDecoration = createSpeculativeDecorationSource<
   presentation: 'widget',
   render: (lane) => (
     <span className="text-muted-foreground">
-      {lane.stablePrefix}
+      {typeof lane.stablePrefix === 'string' ? lane.stablePrefix : null}
       {lane.hypothesisTail}
     </span>
   ),

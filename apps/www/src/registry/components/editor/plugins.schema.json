@@ -48,7 +48,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
-            "element:textAlign@871f1e8366351f0d",
+            "element:textAlign@321627ab13d435e3",
             "element:widowControl@b842c9ba2eca07a2",
             "element:width@d289fcde94c1475e"
           ]
@@ -71,7 +71,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
-          "element:textAlign@871f1e8366351f0d",
+          "element:textAlign@321627ab13d435e3",
           "element:widowControl@b842c9ba2eca07a2",
           "element:width@d289fcde94c1475e"
         ],
@@ -819,6 +819,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
+            "element:textAlign@321627ab13d435e3",
             "element:widowControl@b842c9ba2eca07a2",
             "element:width@b3737226e8fe3a6e"
           ]
@@ -841,6 +842,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
+          "element:textAlign@321627ab13d435e3",
           "element:widowControl@b842c9ba2eca07a2",
           "element:width@b3737226e8fe3a6e"
         ],
@@ -1051,7 +1053,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
-            "element:textAlign@871f1e8366351f0d",
+            "element:textAlign@321627ab13d435e3",
             "element:widowControl@b842c9ba2eca07a2"
           ]
         },
@@ -1073,7 +1075,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
-          "element:textAlign@871f1e8366351f0d",
+          "element:textAlign@321627ab13d435e3",
           "element:widowControl@b842c9ba2eca07a2"
         ],
         "slice": {
@@ -1204,7 +1206,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
-            "element:textAlign@871f1e8366351f0d",
+            "element:textAlign@321627ab13d435e3",
             "element:title@d5a05c180883db8d",
             "element:url@c30b8cbe3fb07184",
             "element:widowControl@b842c9ba2eca07a2",
@@ -1236,7 +1238,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
-          "element:textAlign@871f1e8366351f0d",
+          "element:textAlign@321627ab13d435e3",
           "element:title@d5a05c180883db8d",
           "element:url@c30b8cbe3fb07184",
           "element:widowControl@b842c9ba2eca07a2",
@@ -1438,7 +1440,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
-            "element:textAlign@871f1e8366351f0d",
+            "element:textAlign@321627ab13d435e3",
             "element:url@d3baa48b6dc124c6",
             "element:widowControl@b842c9ba2eca07a2",
             "element:width@9adf5c8c51056453"
@@ -1462,7 +1464,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
-          "element:textAlign@871f1e8366351f0d",
+          "element:textAlign@321627ab13d435e3",
           "element:url@d3baa48b6dc124c6",
           "element:widowControl@b842c9ba2eca07a2",
           "element:width@9adf5c8c51056453"
@@ -1590,7 +1592,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
-            "element:textAlign@871f1e8366351f0d",
+            "element:textAlign@321627ab13d435e3",
             "element:widowControl@b842c9ba2eca07a2"
           ]
         },
@@ -1612,7 +1614,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
-          "element:textAlign@871f1e8366351f0d",
+          "element:textAlign@321627ab13d435e3",
           "element:widowControl@b842c9ba2eca07a2"
         ],
         "slice": {
@@ -2030,7 +2032,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
-            "element:textAlign@871f1e8366351f0d",
+            "element:textAlign@321627ab13d435e3",
             "element:widowControl@b842c9ba2eca07a2"
           ]
         },
@@ -2052,7 +2054,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
-          "element:textAlign@871f1e8366351f0d",
+          "element:textAlign@321627ab13d435e3",
           "element:widowControl@b842c9ba2eca07a2"
         ],
         "slice": {
@@ -2109,7 +2111,7 @@
             "element:spaceAfter@56c6c02ae5046981",
             "element:spaceBefore@7276c544a789aa2c",
             "element:tabStops@492fc1aff401e7e1",
-            "element:textAlign@871f1e8366351f0d",
+            "element:textAlign@321627ab13d435e3",
             "element:widowControl@b842c9ba2eca07a2",
             "element:width@cf5e67ed73c5a82d"
           ]
@@ -2132,7 +2134,7 @@
           "element:spaceAfter@56c6c02ae5046981",
           "element:spaceBefore@7276c544a789aa2c",
           "element:tabStops@492fc1aff401e7e1",
-          "element:textAlign@871f1e8366351f0d",
+          "element:textAlign@321627ab13d435e3",
           "element:widowControl@b842c9ba2eca07a2",
           "element:width@cf5e67ed73c5a82d"
         ],
@@ -3134,7 +3136,7 @@
           ]
         },
         "exclusiveGroupIds": [],
-        "id": "element:textAlign@871f1e8366351f0d",
+        "id": "element:textAlign@321627ab13d435e3",
         "key": "textAlign",
         "lifecycle": {},
         "owner": "textAlign",
@@ -3147,6 +3149,7 @@
             "image",
             "mediaEmbed",
             "audio",
+            "file",
             "upload",
             "video"
           ]

@@ -72,6 +72,7 @@ import type {
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import {
+  type AgentTaskRunProducer,
   ScheduledTasksPanel,
   SkillPluginStudio,
   ToolApprovalCard,
@@ -81,13 +82,13 @@ import { BasicNodesKit } from '@/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/components/editor/editor';
 import { SuggestionKit } from '@/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
-import { produceReleaseBrief } from '@/lib/release-brief-producer';
 
 const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
 
 export function ReleaseBriefEditor(props: {
   connectors: readonly AgentConnectorManifest[];
   orgPolicy: OrgAutomationManagedPolicy;
+  produce: AgentTaskRunProducer;
   skills: readonly AgentSkillSpec[];
   tasks: readonly ScheduledAgentTaskSpec[];
 }) {
@@ -96,7 +97,7 @@ export function ReleaseBriefEditor(props: {
     connectors: props.connectors,
     editor,
     orgPolicy: props.orgPolicy,
-    produce: produceReleaseBrief,
+    produce: props.produce,
     skills: props.skills,
     tasks: props.tasks,
   });
@@ -129,7 +130,7 @@ export function ReleaseBriefEditor(props: {
         onApprovalDecide={automations.decide}
         onRunComplete={automations.recordRun}
         onTasksChange={automations.setTasks}
-        produce={produceReleaseBrief}
+        produce={props.produce}
         skills={automations.skills}
         tasks={automations.tasks}
       />
@@ -151,7 +152,24 @@ For docked workspace chat, `@/components/editor/workspace-ai-drawer` also export
 `compileSkillToPromptSkill` turns a skill into the `PromptSkill` shape that `PromptEditor` lists under `$`:
 
 ```tsx
-<PromptEditor skills={automations.skills.map((skill) => compileSkillToPromptSkill(skill))} />
+import {
+  type AgentSkillSpec,
+  compileSkillToPromptSkill,
+} from 'platejs/ai/automations';
+
+import { PromptEditor } from '@/components/editor/prompt-editor';
+
+export function SkillPromptField({
+  skills,
+}: {
+  skills: readonly AgentSkillSpec[];
+}) {
+  return (
+    <PromptEditor
+      skills={skills.map((skill) => compileSkillToPromptSkill(skill))}
+    />
+  );
+}
 ```
 
 ### Server-rendered summary

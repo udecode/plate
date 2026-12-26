@@ -52,11 +52,11 @@ export const editor = createEditor({
 The registry insert toolbar maps `PLUGINS.date` to the plugin-owned update.
 
 ```tsx title="components/editor/transforms.ts"
-import { DatePlugin, dateInsert } from 'platejs/date';
-import { PLUGINS } from 'platejs';
+import { type Editor, PLUGINS } from 'platejs';
+import { dateInsert } from 'platejs/date';
 
 export const insertInlineMap = {
-  [PLUGINS.date]: (editor) =>
+  [PLUGINS.date]: (editor: Editor) =>
     dateInsert(editor, {}, { select: true }),
 };
 ```

@@ -50,6 +50,7 @@ Connect your local state (or the `@plate-pro/agent-runtime` Worker client) to `P
 import * as React from 'react';
 
 import {
+  type AgentWorkspaceThreadItem,
   applyMemoryAction,
   MemoryPanelSheet,
   ProjectWorkspaceShell,
@@ -67,14 +68,24 @@ export function ProjectAgentWorkspace(props: {
   ownerId: string;
   projects: AgentProject[];
   tenantId: string;
+  threads: readonly AgentWorkspaceThreadItem[];
 }) {
-  const [projectId, setProjectId] = React.useState(props.projects[0]?.id ?? '');
+  const [projectId, setProjectId] = React.useState<string | null>(
+    props.projects[0]?.id ?? null
+  );
+  const [activeThreadId, setActiveThreadId] = React.useState<string | null>(
+    props.threads[0]?.id ?? null
+  );
+  const [activeBranchId, setActiveBranchId] = React.useState(
+    props.branches[0]?.id ?? 'main'
+  );
   const [incognito, setIncognito] = React.useState(false);
   const [memories, setMemories] = React.useState(props.memories);
 
   return (
     <ProjectWorkspaceShell
       activeProjectId={projectId}
+      activeThreadId={activeThreadId}
       headerActions={
         <MemoryPanelSheet
           allowGlobalMemory
@@ -97,12 +108,15 @@ export function ProjectAgentWorkspace(props: {
       incognito={incognito}
       onIncognitoChange={setIncognito}
       onSelectProject={setProjectId}
+      onSelectThread={setActiveThreadId}
       projects={props.projects}
+      threads={props.threads}
     >
       <ThreadBranchTree
-        activeBranchId={props.branches[0]?.id ?? 'main'}
+        activeBranchId={activeBranchId}
         branches={props.branches}
         incognito={incognito}
+        onSelectBranch={setActiveBranchId}
       />
     </ProjectWorkspaceShell>
   );

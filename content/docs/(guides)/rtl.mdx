@@ -26,14 +26,14 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl">
       <body>
-        <DirectionProvider direction="rtl">{children}</DirectionProvider>
+        <DirectionProvider dir="rtl">{children}</DirectionProvider>
       </body>
     </html>
   );
 }
 ```
 
-In a Radix style, pass `dir="rtl"` instead, because Radix's types require it.
+In a Base UI style, pass `direction="rtl"` instead of `dir="rtl"`.
 
 Plate's editor UI uses start and end classes, so it needs no `rtl` setting in `components.json` and works the same with one. shadcn's [RTL guide](https://ui.shadcn.com/docs/rtl) covers fonts and the rest of your app.
 

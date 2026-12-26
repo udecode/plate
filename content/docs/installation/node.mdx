@@ -82,12 +82,18 @@ Install `MarkdownPlugin` when several operations should reuse one editor's
 compiled target:
 
 ```ts
-import { MarkdownPlugin, markdownParse, markdownSerialize } from 'platejs/markdown';
+import { BoldPlugin, HeadingPlugin, createEditor } from 'platejs';
+import {
+  MarkdownPlugin,
+  markdownParse,
+  markdownSerialize,
+} from 'platejs/markdown';
 
 const editor = createEditor({
   plugins: [HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
+const source = '# Title\n\n**Body**';
 const parsed = markdownParse(editor, source);
 const output = markdownSerialize(editor, { projection: 'proposed' });
 ```
@@ -99,6 +105,7 @@ import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
 
 const plugins = [HeadingPlugin, BoldPlugin] as const;
+const source = '<h1>Title</h1><p><strong>Body</strong></p>';
 const result = parseHtml(source, { plugins });
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
@@ -122,10 +129,12 @@ target in `options`; do not pass an editor.
 import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { importDocx } from 'platejs/docx';
 
-const result = await importDocx(file, {
-  plugins: [HeadingPlugin, BoldPlugin],
-  signal,
-});
+export async function parseDocxFile(file: File, signal?: AbortSignal) {
+  return importDocx(file, {
+    plugins: [HeadingPlugin, BoldPlugin],
+    signal,
+  });
+}
 ```
 
 Use a browser or client worker for that operation. Server-side DOCX conversion

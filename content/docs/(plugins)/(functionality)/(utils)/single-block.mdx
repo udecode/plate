@@ -57,10 +57,10 @@ package remains correct even when it cannot control the consumer's broad kit:
 import { SingleBlockPlugin } from "platejs";
 import { createEditor } from "platejs/react";
 
-import { plugins as editorPlugins } from "@/components/editor/editor";
+import { EditorKit } from "@/components/editor/plugins";
 
 export const editor = createEditor({
-  plugins: [...editorPlugins, SingleBlockPlugin],
+  plugins: [...EditorKit, SingleBlockPlugin],
 });
 ```
 

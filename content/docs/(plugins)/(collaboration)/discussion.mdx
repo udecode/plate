@@ -121,11 +121,17 @@ Discussion groups unresolved records by block and sorts each block chronological
 Review cards decide the card they show:
 
 ```tsx
-import { AuthoredPlugin, authoredDecide } from 'platejs/authored';
-const result = authoredDecide(editor, {
-  action: 'accept',
-  groups: [card],
-});
+import {
+  type AuthoredChangeGroup,
+  authoredDecide,
+} from 'platejs/authored';
+
+export function acceptReviewCard(card: AuthoredChangeGroup) {
+  return authoredDecide(editor, {
+    action: 'accept',
+    groups: [card],
+  });
+}
 ```
 
 Use `action: 'reject'` to reject the card. Keep a card open for `stale` or `blocked` results so the reviewer can read it again or decide the related changes `result.with` names together with it.
@@ -147,17 +153,25 @@ Resolved conversations also leave Floating Discussion and remain available throu
 Target an authored change ID to attach a conversation:
 
 ```tsx
-import { CommentsPlugin } from 'platejs/comments/react';
-import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
+import {
+  type CommentBodyValue,
+  commentsCreateThread,
+  commentsSetActive,
+} from 'platejs/comments';
 
-const result = await commentsCreateThread(editor, {
-  body,
-  excerpt: 'insert suggestion',
-  target: { id: changeId, type: 'change' },
-});
+export async function createChangeComment(
+  body: CommentBodyValue,
+  changeId: string
+) {
+  const result = await commentsCreateThread(editor, {
+    body,
+    excerpt: 'insert suggestion',
+    target: { id: changeId, type: 'change' },
+  });
 
-if (result.status === 'applied') {
-  commentsSetActive(editor, [result.value]);
+  if (result.status === 'applied') {
+    commentsSetActive(editor, [result.value]);
+  }
 }
 ```
 

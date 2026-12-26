@@ -7,6 +7,7 @@ export const alignConfig = {
     PLUGINS.image,
     PLUGINS.mediaEmbed,
     PLUGINS.audio,
+    PLUGINS.file,
     PLUGINS.upload,
     PLUGINS.video,
   ],

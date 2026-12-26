@@ -225,8 +225,13 @@ when another plugin contributes persisted element properties to the rendered
 node.
 
 ```tsx title="components/quote-element.tsx"
-import { QuotePlugin } from "@/components/editor/quote-plugin";
+import { definePlugin, schemaContribution } from "platejs";
 import { EditorElement, type EditorElementProps } from "platejs/react";
+
+const QuotePlugin = definePlugin({
+  key: "quote",
+  build: () => [schemaContribution({ elements: { quote: {} } }, "quote")],
+});
 
 export function QuoteElement(props: EditorElementProps<typeof QuotePlugin>) {
   return <EditorElement as="blockquote" {...props} />;
@@ -252,8 +257,24 @@ When a schema element owns a named content root, render it through the typed
 static rendering; Plate chooses an editable root view or static root children.
 
 ```tsx title="components/figure-element.tsx"
-import { FigurePlugin } from "@/components/editor/figure-plugin";
+import { definePlugin, schemaContribution } from "platejs";
 import type { EditorElementProps } from "platejs/react";
+
+const FigurePlugin = definePlugin({
+  key: "figure",
+  build: () => [
+    schemaContribution(
+      {
+        elements: {
+          figure: {
+            contentRoots: { caption: {} },
+          },
+        },
+      },
+      "figure"
+    ),
+  ],
+});
 
 export function FigureElement({
   attributes,

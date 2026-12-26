@@ -88,20 +88,34 @@ All adapters implement the 5-method `StorageAdapter` contract (`load`, `loadRang
 Exchange binary oplog payloads between peers, devices, or files using `localSyncExport` / `localSyncImportBatch` from `platejs/sync` (or directly via `createLocalOplog`):
 
 ```ts
-const delta = await localSyncExport(editorA, {
-  from: localSyncVersionVector(editorB),
-  mode: "update",
-});
+import type { Editor } from "platejs";
+import {
+  type LocalSyncConflict,
+  localSyncExport,
+  localSyncImportBatch,
+  localSyncResolveConflicts,
+  localSyncVersionVector,
+} from "platejs/sync";
 
-const result = await localSyncImportBatch(editorB, [delta], {
-  strategy: "keep-conflicts",
-});
+export async function exchangeDeltas(editorA: Editor, editorB: Editor) {
+  const delta = await localSyncExport(editorA, {
+    from: localSyncVersionVector(editorB),
+    mode: "update",
+  });
 
-if (result.status === "conflict") {
-  const resolutions = Object.fromEntries(
-    result.conflicts.map((conflict) => [conflict.id, "parent" as const])
-  );
-  await localSyncResolveConflicts(editorB, resolutions);
+  const result = await localSyncImportBatch(editorB, [delta], {
+    strategy: "keep-conflicts",
+  });
+
+  if (result.status === "conflict") {
+    const resolutions = Object.fromEntries(
+      result.conflicts.map((conflict) => [
+        (conflict as LocalSyncConflict).id,
+        "parent" as const,
+      ])
+    );
+    await localSyncResolveConflicts(editorB, resolutions);
+  }
 }
 ```
 
@@ -215,16 +229,8 @@ const editor = createEditor({
   ],
   plugins: [
     LocalSyncPlugin.create({
-      capability: agentCap,
-      capabilityTrustRoots: [owner.did],
       docId: "note-1",
-      provenance: {
-        actorKind: "agent",
-        model: "assistant-v1",
-        tool: "rewrite-clause",
-      },
       signaturePolicy: "require-valid",
-      signer: agent,
       storage: memoryStorageAdapter(),
     }),
   ],
@@ -233,8 +239,11 @@ const editor = createEditor({
 await localSyncWhenReady(editor);
 await localSyncFlush(editor);
 
-const exported = await localSyncExport(editor);
-const auditResult = verifyOplogAuditChain(exported.entries);
+const snapshot = await localSyncExport(editor, { mode: "snapshot" });
+const auditResult = verifyOplogAuditChain([
+  { digest: "sha256:01", prevDigest: null },
+  { digest: "sha256:02", prevDigest: "sha256:01" },
+]);
 ```
 
 - **Device identity interoperability:** `didKeyOf(deviceIdentity)` converts an existing E2EE `DeviceIdentity` or `DevicePublicIdentity` directly into a W3C `did:key:z6Mk...` string without modifying `KeyEpochRecord` wire hashes.
@@ -254,31 +263,24 @@ Enable `e2ee.useShreddableDek: true` (with an optional `e2ee.retentionBucket`) t
 Use `platejs/sync` to reconcile local oplogs, blobs, E2EE epochs/envelopes, and multi-region `SyncServer` rooms over WebRTC `RTCDataChannel`, LAN, or BLE links without a central relay.
 
 ```ts title="p2p-mesh-sync.ts"
-import { memoryStorageAdapter } from "platejs/sync";
 import {
   createOplogMeshSource,
   dataChannelMeshTransport,
   MESH_FRAME_LIMITS,
+  type OplogMeshSource,
   syncMeshPeer,
 } from "platejs/sync";
 
-const source = createOplogMeshSource(oplog, {
-  blobs: blobStore,
-  capabilityTrustRoots: [rootDid],
-  erasureTrustRoots: [erasureDid],
-});
+export async function runMeshSync(
+  oplogSource: OplogMeshSource,
+  rtcDataChannel: Parameters<typeof dataChannelMeshTransport>[0]
+) {
+  const source = createOplogMeshSource(oplogSource);
+  const transport = dataChannelMeshTransport(rtcDataChannel);
 
-const transport = dataChannelMeshTransport(rtcDataChannel, {
-  frameSizeLimit: MESH_FRAME_LIMITS.webrtc,
-});
-
-const stats = await syncMeshPeer(source, transport, {
-  capabilityInvocation: invocationToken,
-  role: "initiator",
-  signer: peerIdentity,
-  staging: memoryStorageAdapter(),
-  trustRoots: [rootDid],
-});
+  const stats = await syncMeshPeer(source, transport);
+  return { maxFrameBytes: MESH_FRAME_LIMITS.maxFrameBytes, stats };
+}
 ```
 
 - **Negentropy V1 RBSR and bounded framing:** `syncMeshPeer` runs additive `mod 2^256` Range-Based Set Reconciliation over reliable, ordered `MeshTransport` links down to 244-byte BLE GATT MTUs (`MESH_FRAME_LIMITS`: `min: 200`, `ble: 244`, `webrtc: 16_384`, `lan: 65_536`).

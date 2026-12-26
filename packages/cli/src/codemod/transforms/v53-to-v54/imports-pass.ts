@@ -4,6 +4,7 @@ import {
   getNodeStart,
   isAstNode,
   makeDiagnostic,
+  unwrapTsExpr,
   walkAst,
 } from '../../ast';
 import {
@@ -60,25 +61,170 @@ const EDITABLE_VIEW_IMPORT_NAMES = new Set([
   'PlateView',
 ]);
 
-const WRAPPER_CHILD_RE = /^(?:[a-z]|.*Provider$)/;
+const HTML_TAG_RE = /^[a-z]/;
+const NATIVE_CONTROL_TAG_RE = /^(?:a|button|input|label|select|textarea)$/;
+
+const EDITOR_SURFACE_DESCENDANT_NAMES = new Set([
+  'Editor',
+  'EditorContainer',
+  'EditorContent',
+  'PlateContent',
+  'PlateView',
+]);
 
 const KNOWN_CONTROL_CHILD_RE =
   /(?:Toolbar|Bar|Control|Controls|Menu|Button|Popover|Panel|Sidebar|Header|Footer|Status|Probe|Reader|Counter|Trigger|Toggle|Badge|Icon|Picker|Select|Input|Dialog|Modal|Tooltip)$/;
 
+const hasEditorSurfaceDescendant = (root: AstNode): boolean => {
+  let found = false;
+  walkAst(root, (desc) => {
+    if (found || desc === root) return;
+    if (desc.type === 'JSXElement' && isAstNode(desc.openingElement)) {
+      const name = jsxElementName(desc.openingElement);
+      if (
+        name &&
+        (EDITOR_SURFACE_DESCENDANT_NAMES.has(name) || name.endsWith('Editor'))
+      ) {
+        found = true;
+      }
+    }
+  });
+  return found;
+};
+
+const collectUnboundReferencedIdentifiers = (
+  program: AstNode,
+  topLevelBound: ReadonlySet<string>
+): Set<string> => {
+  const unbound = new Set<string>();
+  walkAst(program, (node, walk) => {
+    if (node.type !== 'Identifier' || typeof node.name !== 'string') return;
+    const { name } = node;
+    if (topLevelBound.has(name) || walk.isShadowed(name)) return;
+    const { parent } = walk;
+    if (!parent) return;
+    if (
+      parent.type === 'ImportSpecifier' ||
+      parent.type === 'ImportDefaultSpecifier' ||
+      parent.type === 'ImportNamespaceSpecifier' ||
+      parent.type === 'ExportSpecifier' ||
+      parent.type === 'LabeledStatement' ||
+      parent.type === 'BreakStatement' ||
+      parent.type === 'ContinueStatement' ||
+      parent.type === 'JSXAttribute' ||
+      parent.type === 'TSParameterProperty'
+    ) {
+      return;
+    }
+    if (
+      (parent.type === 'MemberExpression' ||
+        parent.type === 'OptionalMemberExpression') &&
+      !parent.computed &&
+      parent.property === node
+    ) {
+      return;
+    }
+    if (
+      (parent.type === 'ObjectProperty' ||
+        parent.type === 'ObjectMethod' ||
+        parent.type === 'ClassProperty' ||
+        parent.type === 'PropertyDefinition' ||
+        parent.type === 'ClassMethod' ||
+        parent.type === 'MethodDefinition' ||
+        parent.type === 'TSPropertySignature' ||
+        parent.type === 'TSMethodSignature') &&
+      !parent.computed &&
+      parent.key === node &&
+      !(parent.type === 'ObjectProperty' && parent.shorthand)
+    ) {
+      return;
+    }
+    if (
+      (parent.type === 'VariableDeclarator' ||
+        parent.type === 'FunctionDeclaration' ||
+        parent.type === 'FunctionExpression' ||
+        parent.type === 'ClassDeclaration' ||
+        parent.type === 'ClassExpression' ||
+        parent.type === 'TSTypeAliasDeclaration' ||
+        parent.type === 'TSInterfaceDeclaration' ||
+        parent.type === 'TSEnumDeclaration' ||
+        parent.type === 'TSEnumMember' ||
+        parent.type === 'TSModuleDeclaration' ||
+        parent.type === 'TSDeclareFunction' ||
+        parent.type === 'TSImportEqualsDeclaration') &&
+      parent.id === node
+    ) {
+      return;
+    }
+    if (parent.type === 'TSQualifiedName' && parent.right === node) {
+      return;
+    }
+    unbound.add(name);
+  });
+  return unbound;
+};
+
+const inspectControlExpression = (
+  expr: AstNode,
+  insideHtml: boolean
+): { ok: boolean; sawControl: boolean } => {
+  const unwrapped = unwrapTsExpr(expr);
+  if (!unwrapped) return { ok: false, sawControl: false };
+  if (
+    unwrapped.type === 'JSXEmptyExpression' ||
+    unwrapped.type === 'NullLiteral' ||
+    (unwrapped.type === 'BooleanLiteral' && unwrapped.value === false) ||
+    (unwrapped.type === 'Identifier' && unwrapped.name === 'undefined')
+  ) {
+    return { ok: true, sawControl: false };
+  }
+  if (unwrapped.type === 'JSXElement' || unwrapped.type === 'JSXFragment') {
+    return inspectControlChildren([unwrapped], insideHtml);
+  }
+  if (
+    unwrapped.type === 'LogicalExpression' &&
+    unwrapped.operator === '&&' &&
+    isAstNode(unwrapped.right)
+  ) {
+    return inspectControlExpression(unwrapped.right, insideHtml);
+  }
+  if (
+    unwrapped.type === 'ConditionalExpression' &&
+    isAstNode(unwrapped.consequent) &&
+    isAstNode(unwrapped.alternate)
+  ) {
+    const left = inspectControlExpression(unwrapped.consequent, insideHtml);
+    if (!left.ok) return { ok: false, sawControl: false };
+    const right = inspectControlExpression(unwrapped.alternate, insideHtml);
+    if (!right.ok) return { ok: false, sawControl: false };
+    return { ok: true, sawControl: left.sawControl || right.sawControl };
+  }
+  return { ok: false, sawControl: false };
+};
+
 const inspectControlChildren = (
-  children: readonly AstNode[]
+  children: readonly AstNode[],
+  insideHtml = false
 ): { ok: boolean; sawControl: boolean } => {
   let sawControl = false;
   for (const ch of children) {
-    if (
-      ch.type === 'JSXText' &&
-      typeof ch.value === 'string' &&
-      ch.value.trim() === ''
-    ) {
+    if (ch.type === 'JSXText' && typeof ch.value === 'string') {
+      if (ch.value.trim() === '' || insideHtml) {
+        continue;
+      }
+      return { ok: false, sawControl: false };
+    }
+    if (ch.type === 'JSXExpressionContainer' && isAstNode(ch.expression)) {
+      const sub = inspectControlExpression(ch.expression, insideHtml);
+      if (!sub.ok) return { ok: false, sawControl: false };
+      if (sub.sawControl) sawControl = true;
       continue;
     }
     if (ch.type === 'JSXFragment') {
-      const sub = inspectControlChildren((ch.children as AstNode[]) ?? []);
+      const sub = inspectControlChildren(
+        (ch.children as AstNode[]) ?? [],
+        insideHtml
+      );
       if (!sub.ok) return { ok: false, sawControl: false };
       if (sub.sawControl) sawControl = true;
       continue;
@@ -86,13 +232,35 @@ const inspectControlChildren = (
     if (ch.type === 'JSXElement' && isAstNode(ch.openingElement)) {
       const chName = jsxElementName(ch.openingElement);
       if (!chName) return { ok: false, sawControl: false };
-      if (WRAPPER_CHILD_RE.test(chName)) {
-        const sub = inspectControlChildren((ch.children as AstNode[]) ?? []);
+      if (NATIVE_CONTROL_TAG_RE.test(chName)) {
+        if (hasEditorSurfaceDescendant(ch)) {
+          return { ok: false, sawControl: false };
+        }
+        sawControl = true;
+        continue;
+      }
+      if (HTML_TAG_RE.test(chName)) {
+        const sub = inspectControlChildren(
+          (ch.children as AstNode[]) ?? [],
+          true
+        );
+        if (!sub.ok) return { ok: false, sawControl: false };
+        if (sub.sawControl) sawControl = true;
+        continue;
+      }
+      if (chName.endsWith('Provider')) {
+        const sub = inspectControlChildren(
+          (ch.children as AstNode[]) ?? [],
+          insideHtml
+        );
         if (!sub.ok) return { ok: false, sawControl: false };
         if (sub.sawControl) sawControl = true;
         continue;
       }
       if (KNOWN_CONTROL_CHILD_RE.test(chName)) {
+        if (hasEditorSurfaceDescendant(ch)) {
+          return { ok: false, sawControl: false };
+        }
         sawControl = true;
         continue;
       }
@@ -238,8 +406,10 @@ export type Pass1Result = Readonly<{
   baseUploadLocalNames: ReadonlySet<string>;
   code: string;
   editsCount: number;
+  hasPlateImport: boolean;
   namespaceImports: ReadonlyMap<string, string>;
   plateEditorCreators: ReadonlySet<string>;
+  platePluginBuilders: ReadonlySet<string>;
   plateRootComponents: ReadonlySet<string>;
 }>;
 
@@ -253,15 +423,21 @@ export const runPass1 = (
   const body = (program.body as AstNode[]) ?? [];
 
   const allTopLevelNames = collectTopLevelBoundNames(body);
+  const unboundReferencedNames = collectUnboundReferencedIdentifiers(
+    program,
+    allTopLevelNames
+  );
   const edits: CodemodEdit[] = [];
   const localRenames = new Map<string, string>();
   const existingTargetImports = collectExistingTargetImports(body, source);
   const newTargetImports = new Map<string, NewTargetImport>();
   const todoInsertions: CodemodEdit[] = [];
   const plateEditorCreators = new Set<string>();
+  const platePluginBuilders = new Set<string>();
   const plateRootComponents = new Set<string>();
   const baseUploadLocalNames = new Set<string>();
   const namespaceImports = new Map<string, string>();
+  let hasPlateImport = false;
   let firstLegacyImportNode: AstNode | null = null;
 
   const reactPlateLocalNames = new Set<string>();
@@ -333,6 +509,12 @@ export const runPass1 = (
     ) {
       plateEditorCreators.add(localName);
     }
+    if (
+      (targetModule === 'platejs' || targetModule === 'platejs/react') &&
+      targetName === 'definePlugin'
+    ) {
+      platePluginBuilders.add(localName);
+    }
     if (targetModule === 'platejs/react' && targetName === 'EditorRoot') {
       plateRootComponents.add(localName);
     }
@@ -349,6 +531,7 @@ export const runPass1 = (
       const declKind = stmt.importKind === 'type' ? 'type' : 'value';
 
       if (isLegacyUdecodePlateSpecifier(mod)) {
+        hasPlateImport = true;
         recordLegacyUdecodeTodo(
           source,
           stmt,
@@ -365,6 +548,7 @@ export const runPass1 = (
       const isPlateDirect = mod === 'platejs' || mod.startsWith('platejs/');
 
       if (!isLegacy && !isPlateDirect) continue;
+      hasPlateImport = true;
 
       if (isPlateDirect) {
         for (const spec of specifiers) {
@@ -489,6 +673,7 @@ export const runPass1 = (
           const canRenameLocal =
             !isAliased &&
             renameRule.targetName !== importedName &&
+            !unboundReferencedNames.has(renameRule.targetName) &&
             (!allTopLevelNames.has(renameRule.targetName) ||
               localRenames.get(importedName) === renameRule.targetName);
 
@@ -550,11 +735,23 @@ export const runPass1 = (
             `${importedName}: ${removedReason}`
           );
           if (todo) todoInsertions.push(todo);
-          keptSpecifiers.push({
-            importKind: specKind,
-            importedName,
-            localName,
-          });
+          if (mappedModule) {
+            addImportedEntry(
+              mappedModule,
+              {
+                importKind: specKind,
+                importedName,
+                localName,
+              },
+              quote
+            );
+          } else {
+            keptSpecifiers.push({
+              importKind: specKind,
+              importedName,
+              localName,
+            });
+          }
           continue;
         }
 
@@ -622,6 +819,17 @@ export const runPass1 = (
     }
 
     if (stmt.type === 'ExportAllDeclaration') {
+      if (isAstNode(stmt.source) && typeof stmt.source.value === 'string') {
+        const exportMod = stmt.source.value;
+        if (
+          isLegacyScopedSpecifier(exportMod) ||
+          isLegacyUdecodePlateSpecifier(exportMod) ||
+          exportMod === 'platejs' ||
+          exportMod.startsWith('platejs/')
+        ) {
+          hasPlateImport = true;
+        }
+      }
       rewriteExportAllDeclaration(
         source,
         stmt,
@@ -633,6 +841,17 @@ export const runPass1 = (
     }
 
     if (stmt.type === 'ExportNamedDeclaration') {
+      if (isAstNode(stmt.source) && typeof stmt.source.value === 'string') {
+        const exportMod = stmt.source.value;
+        if (
+          isLegacyScopedSpecifier(exportMod) ||
+          isLegacyUdecodePlateSpecifier(exportMod) ||
+          exportMod === 'platejs' ||
+          exportMod.startsWith('platejs/')
+        ) {
+          hasPlateImport = true;
+        }
+      }
       rewriteExportNamedDeclaration(
         source,
         stmt,
@@ -663,8 +882,10 @@ export const runPass1 = (
     baseUploadLocalNames,
     code: applyCodemodEdits(source, allEdits),
     editsCount: allEdits.length,
+    hasPlateImport,
     namespaceImports,
     plateEditorCreators,
+    platePluginBuilders,
     plateRootComponents,
   };
 };

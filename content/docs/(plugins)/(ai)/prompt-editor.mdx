@@ -18,20 +18,15 @@ The registry item adds `prompt-editor.tsx` (with its modular chip, menu, and con
 
 ### Vite and TanStack Start
 
-`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and server-safe message codecs directly from `platejs/ai/prompt`:
+`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and server-safe message codecs directly from `platejs/ai/prompt`, then wire `ChatRoute` into your router (for example `createFileRoute('/chat')({ component: ChatRoute })` in `@tanstack/react-router`):
 
 ```tsx title="src/routes/chat.tsx"
-import * as React from 'react';
-import { createFileRoute } from '@tanstack/react-router';
 import { parsePromptMessage } from 'platejs/ai/prompt';
+import * as React from 'react';
 
 import { PromptEditor } from '@/components/editor/prompt-editor';
 
-export const Route = createFileRoute('/chat')({
-  component: ChatRoute,
-});
-
-function ChatRoute() {
+export function ChatRoute() {
   const [message, setMessage] = React.useState('');
 
   return (
@@ -146,14 +141,31 @@ Pass `sources` for grouped `@` categories (`Files`, `Diffs`, `Docs`, `People`) w
 Pass `complete` to enable inline ghost-text completion across multiline drafts and `<mention>` chips. `complete` accepts either an async or streaming function `({ prefix, suffix, message, signal }) => string | AsyncIterable<string> | null` or `CopilotCompleteOptions` (`{ api: '/api/ai/copilot' }`):
 
 ```tsx
-<PromptEditor
-  aria-label="Message"
-  complete={({ prefix, signal }) => suggestContinuation(prefix, { signal })}
-  completionDebounceMs={250}
-  items={items}
-  value={message}
-  onChange={setMessage}
-/>
+import * as React from 'react';
+
+import { PromptEditor } from '@/components/editor/prompt-editor';
+
+export function GhostPromptField({
+  suggestContinuation,
+}: {
+  suggestContinuation: (
+    prefix: string,
+    options: { signal: AbortSignal }
+  ) => Promise<string | null> | AsyncIterable<string>;
+}) {
+  const [message, setMessage] = React.useState('');
+
+  return (
+    <PromptEditor
+      aria-label="Message"
+      complete={({ prefix, signal }) => suggestContinuation(prefix, { signal })}
+      completionDebounceMs={250}
+      items={items}
+      value={message}
+      onChange={setMessage}
+    />
+  );
+}
 ```
 
 Ghost completions stay suppressed while an `@`, `/`, `$`, or `#` menu is open, inside code contexts, and during controlled `value` updates. Pressing `Tab` accepts the full suggestion (`Mod+Right` accepts the next word, `Escape` dismisses, `Ctrl+Space` triggers manually). Unaccepted ghost text is never included in `onChange`, `FormData`, or submitted messages.
@@ -181,69 +193,116 @@ The demo sends messages, inline citations, and attached files through the AI SDK
 
 ### AI Elements
 
-AI Elements' `PromptInput` reads the message from the form's data under `message`, the name its own text area uses. Give the field that `name` and put it where `PromptInputTextarea` goes:
+AI Elements' `PromptInput` (from `@/components/ai-elements/prompt-input`) reads the message from the form's data under `message`, the name its own text area uses. Give the field that `name` and put it where `PromptInputTextarea` goes:
 
 ```tsx
-import {
-  PromptInput,
-  PromptInputBody,
-  PromptInputFooter,
-  PromptInputSubmit,
-  PromptInputTools,
-} from '@/components/ai-elements/prompt-input';
+import type * as React from 'react';
+
 import { PromptEditor } from '@/components/editor/prompt-editor';
 
-<PromptInput onSubmit={({ text }) => sendMessage({ text })}>
-  <PromptInputBody>
-    <PromptEditor
-      aria-label="Message"
-      items={items}
-      name="message"
-      placeholder="Ask anything..."
-    />
-  </PromptInputBody>
-  <PromptInputFooter>
-    <PromptInputTools />
-    <PromptInputSubmit status={status} />
-  </PromptInputFooter>
-</PromptInput>;
+type PromptInputComponents = Readonly<{
+  PromptInput: React.ComponentType<{
+    children: React.ReactNode;
+    onSubmit: (payload: { text: string }) => void;
+  }>;
+  PromptInputBody: React.ComponentType<{ children: React.ReactNode }>;
+  PromptInputFooter: React.ComponentType<{ children: React.ReactNode }>;
+  PromptInputSubmit: React.ComponentType<{ status?: string }>;
+  PromptInputTools: React.ComponentType;
+}>;
+
+export function AiElementsPromptForm({
+  components: {
+    PromptInput,
+    PromptInputBody,
+    PromptInputFooter,
+    PromptInputSubmit,
+    PromptInputTools,
+  },
+  sendMessage,
+  status,
+}: {
+  components: PromptInputComponents;
+  sendMessage: (payload: { text: string }) => void;
+  status?: string;
+}) {
+  return (
+    <PromptInput onSubmit={({ text }) => sendMessage({ text })}>
+      <PromptInputBody>
+        <PromptEditor
+          aria-label="Message"
+          items={items}
+          name="message"
+          placeholder="Ask anything..."
+        />
+      </PromptInputBody>
+      <PromptInputFooter>
+        <PromptInputTools />
+        <PromptInputSubmit status={status} />
+      </PromptInputFooter>
+    </PromptInput>
+  );
+}
 ```
 
 `PromptInput` attaches the files dropped on its form itself. For pasted files, pass `add` from `usePromptInputAttachments()` as `onFiles`, in a component inside `PromptInput`.
 
 ### AI Elements with its provider
 
-Under `PromptInputProvider`, `PromptInput` reads the message from the provider instead of the form's data. Connect the field through `value` and `onChange`:
+Under `PromptInputProvider` (from `@/components/ai-elements/prompt-input`), `PromptInput` reads the message from the provider instead of the form's data. Connect the field through `value` and `onChange`:
 
 ```tsx
-import {
-  PromptInput,
-  PromptInputBody,
-  PromptInputProvider,
-  usePromptInputController,
-} from '@/components/ai-elements/prompt-input';
+import type * as React from 'react';
+
 import { PromptEditor } from '@/components/editor/prompt-editor';
 
-function MessageField() {
-  const { textInput } = usePromptInputController();
+type ControlledPromptInputComponents = Readonly<{
+  PromptInput: React.ComponentType<{
+    children: React.ReactNode;
+    onSubmit: (payload: { text: string }) => void;
+  }>;
+  PromptInputBody: React.ComponentType<{ children: React.ReactNode }>;
+  PromptInputProvider: React.ComponentType<{ children: React.ReactNode }>;
+  usePromptInputController: () => {
+    textInput: { setInput: (value: string) => void; value: string };
+  };
+}>;
+
+export function ControlledAiElementsForm({
+  components: {
+    PromptInput,
+    PromptInputBody,
+    PromptInputProvider,
+    usePromptInputController,
+  },
+  sendMessage,
+}: {
+  components: ControlledPromptInputComponents;
+  sendMessage: (payload: { text: string }) => void;
+}) {
+  function MessageField() {
+    const { textInput } = usePromptInputController();
+
+    return (
+      <PromptEditor
+        aria-label="Message"
+        items={items}
+        value={textInput.value}
+        onChange={textInput.setInput}
+      />
+    );
+  }
 
   return (
-    <PromptEditor
-      aria-label="Message"
-      items={items}
-      value={textInput.value}
-      onChange={textInput.setInput}
-    />
+    <PromptInputProvider>
+      <PromptInput onSubmit={({ text }) => sendMessage({ text })}>
+        <PromptInputBody>
+          <MessageField />
+        </PromptInputBody>
+      </PromptInput>
+    </PromptInputProvider>
   );
 }
-
-<PromptInputProvider>
-  <PromptInput onSubmit={({ text }) => sendMessage({ text })}>
-    <PromptInputBody>
-      <MessageField />
-    </PromptInputBody>
-  </PromptInput>
-</PromptInputProvider>;
 ```
 
 ## Message

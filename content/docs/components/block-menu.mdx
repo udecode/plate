@@ -47,9 +47,15 @@ Disable the menu on a specific surface with
 `data-editor-open-context-menu={false}`:
 
 ```tsx
-<EditorElement data-editor-open-context-menu={false} {...props}>
-  {children}
-</EditorElement>
+import { EditorElement, type EditorElementProps } from 'platejs/react';
+
+export function StaticBlockElement(props: EditorElementProps) {
+  return (
+    <EditorElement data-editor-open-context-menu={false} {...props}>
+      {props.children}
+    </EditorElement>
+  );
+}
 ```
 
 ## Actions

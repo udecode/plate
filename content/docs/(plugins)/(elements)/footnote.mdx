@@ -117,6 +117,8 @@ withReactExtensions(FootnotePlugin, () => [
 Press `Mod+Alt+F` (`Cmd+Option+F` on macOS, `Ctrl+Alt+F` on Windows/Linux) or call `tx.footnote.insert` at the current selection. It inserts the reference, creates a matching definition at the end of the document, and moves the caret into the definition body so you can start writing. Press `Escape` inside any definition (in Pageless or Paged mode) to jump back to its inline reference:
 
 ```tsx
+import { footnoteInsert } from 'platejs/footnote';
+
 editor.update((tx) => footnoteInsert(tx));
 ```
 
@@ -125,6 +127,8 @@ When the selection is expanded, the expanded fragment seeds the definition body 
 Pass `focusDefinition: false` when the reference should stay inline (for example, inside a larger template):
 
 ```tsx
+import { footnoteInsert } from 'platejs/footnote';
+
 editor.update((tx) => footnoteInsert(tx, { focusDefinition: false }));
 ```
 
@@ -156,6 +160,8 @@ In `'page'` mode with `PaginationPlugin` active, each paginated page restarts nu
 When you want to rewrite stored `ref` IDs to sequential `'1'`, `'2'`, `'3'` in a single-author session, call `tx.footnote.renumber()`. It refuses by default when `SyncPlugin` is installed (pass `{ allowSynced: true }` to override) or in suggestion (`propose`) views, pins locked or tracked-deletion ref groups so links never split, and keeps `reorderDefinitions` opt-in (`{ reorderDefinitions: true }`):
 
 ```tsx
+import { footnoteRenumber } from 'platejs/footnote';
+
 editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
 ```
 
@@ -164,12 +170,16 @@ editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
 When a reference points at a ref with no definition (e.g. pasted from elsewhere), use `tx.footnote.createDefinition` to create just the definition, without inserting another reference:
 
 ```tsx
+import { footnoteCreateDefinition } from 'platejs/footnote';
+
 editor.update((tx) => footnoteCreateDefinition(tx, { ref: '3' }));
 ```
 
 Pass `focus: false` when you want to leave the caret where it was:
 
 ```tsx
+import { footnoteCreateDefinition } from 'platejs/footnote';
+
 editor.update((tx) =>
   footnoteCreateDefinition(tx, { focus: false, ref: '3' })
 );
@@ -185,6 +195,11 @@ selection and focus stay where they are. Call them from the mounted editor
 returned by `useEditor()`:
 
 ```tsx
+import {
+  footnoteFocusDefinition,
+  footnoteFocusReference,
+} from 'platejs/footnote/react';
+
 footnoteFocusDefinition(editor, { ref: '3' });
 footnoteFocusReference(editor, { ref: '3' });
 ```
@@ -193,6 +208,8 @@ When several references share a definition, pass `index` to choose a reference
 in document order:
 
 ```tsx
+import { footnoteFocusReference } from 'platejs/footnote/react';
+
 footnoteFocusReference(editor, { ref: '3', index: 1 });
 ```
 
@@ -227,11 +244,16 @@ show the `Duplicate` badge in read-only views without the renumber button.
 When definitions share a ref, the first definition in document order stays canonical; later ones are flagged as duplicates. Renumber a later duplicate with:
 
 ```tsx
-editor.update((tx) =>
-  footnoteNormalizeDuplicateDefinition(tx, {
-    path: duplicatePath,
-  })
-);
+import type { Path } from 'platejs';
+import { footnoteNormalizeDuplicateDefinition } from 'platejs/footnote';
+
+export function normalizeDuplicateFootnote(duplicatePath: Path) {
+  editor.update((tx) =>
+    footnoteNormalizeDuplicateDefinition(tx, {
+      path: duplicatePath,
+    })
+  );
+}
 ```
 
 The transform returns the newly assigned ref string on success, or `false` when the path isn't a duplicate definition or the requested ref is already taken. Pass `ref` to target a specific free ref instead of the next available one.

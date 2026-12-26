@@ -41,11 +41,16 @@ treat an editor marker as complete-document authority. The slice carries
 [content root](#content-roots).
 
 ```ts
+import { sliceReplace } from 'platejs';
+import { htmlParseSlice } from 'platejs/html';
+
 const result = htmlParseSlice(editor, '<p>Paste me</p>');
 
 if (result.ok) {
-  editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
-  showDiagnostics(result.diagnostics);
+  editor.update((tx) => {
+    sliceReplace(tx, result.slice);
+  });
+  console.warn(result.diagnostics);
 }
 ```
 
@@ -60,6 +65,9 @@ Pass the plugins that define the document schema and HTML mappings.
 ```ts
 import { parseHtml } from 'platejs/html';
 
+import { EditorKit } from '@/components/editor/plugins';
+
+const source = '<p>Hello <strong>world</strong>.</p>';
 const documentResult = parseHtml(source, {
   plugins: EditorKit,
 });
@@ -123,17 +131,22 @@ mappings run.
 ### Installed editor
 
 ```ts
+import { htmlSerialize } from 'platejs/html';
+
 const result = htmlSerialize(editor, {
   projection: 'proposed',
 });
 
-showDiagnostics(result.diagnostics);
-if (result.ok) downloadHtml(result.data);
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+if (result.ok) console.log(result.data);
 ```
 
 Pass `document` to serialize a captured document through the installed target:
 
 ```ts
+import { valueGet } from 'platejs';
+import { htmlSerialize } from 'platejs/html';
+
 const document = valueGet(editor);
 const result = htmlSerialize(editor, { document, projection: 'accepted' });
 ```
@@ -310,12 +323,19 @@ holds one paragraph.
 Parse success contains warning diagnostics and exactly one carrier:
 
 ```ts
-type HtmlDocumentParseResult<V> =
+import type { ContentSlice, EditorDocumentValue, Value } from 'platejs';
+import type {
+  HtmlDiagnostic,
+  HtmlErrorDiagnostic,
+  HtmlWarningDiagnostic,
+} from 'platejs/html';
+
+type HtmlDocumentParseResult<V extends Value = Value> =
   | { ok: true; document: EditorDocumentValue<V>; diagnostics: HtmlWarningDiagnostic[] }
   | { ok: false; diagnostics: [HtmlErrorDiagnostic, ...HtmlDiagnostic[]] };
 
-type HtmlSliceParseResult<V> =
-  | { ok: true; slice: ContentSlice<V>; diagnostics: HtmlWarningDiagnostic[] }
+type HtmlSliceParseResult =
+  | { ok: true; slice: ContentSlice; diagnostics: HtmlWarningDiagnostic[] }
   | { ok: false; diagnostics: [HtmlErrorDiagnostic, ...HtmlDiagnostic[]] };
 ```
 

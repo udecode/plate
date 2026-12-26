@@ -45,10 +45,14 @@ Use `readEditorSchemaContract` to extract a contract from a plugin array or read
 ```ts
 import { readEditorSchemaContract } from "platejs/compiler";
 
-const contract = readEditorSchemaContract(storedPayload);
+export function loadContract(storedPayload: unknown) {
+  const contract = readEditorSchemaContract(storedPayload);
 
-if (!contract) {
-  throw new Error("Invalid schema contract");
+  if (!contract) {
+    throw new Error("Invalid schema contract");
+  }
+
+  return contract;
 }
 ```
 
@@ -59,12 +63,22 @@ Passing an array of plugins compiles and returns an `EditorSchemaContract`. Pass
 Use `diffEditorSchemaContracts` to compare a previous `EditorSchemaContract` against a next contract and detect changes that require a document migration.
 
 ```ts
-import { diffEditorSchemaContracts } from "platejs/compiler";
+import {
+  type EditorSchemaContract,
+  diffEditorSchemaContracts,
+} from "platejs/compiler";
 
-const diff = diffEditorSchemaContracts(previousContract, nextContract);
+export function checkSchemaDiff(
+  previousContract: EditorSchemaContract,
+  nextContract: EditorSchemaContract
+) {
+  const diff = diffEditorSchemaContracts(previousContract, nextContract);
 
-if (diff.requiresMigration) {
-  console.log(diff.changes);
+  if (diff.requiresMigration) {
+    console.log(diff.changes);
+  }
+
+  return diff;
 }
 ```
 

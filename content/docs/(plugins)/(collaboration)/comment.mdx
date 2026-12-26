@@ -158,11 +158,17 @@ Read placement through the exact view's plugin API. In this example, `editor` is
 import { selectionSet } from 'platejs';
 import { commentsAttachment, commentsGetThread } from 'platejs/comments';
 
-const thread = commentsGetThread(editor, threadId);
-const attachment = commentsAttachment(editor, threadId);
+export function selectCommentThread(threadId: string) {
+  const thread = commentsGetThread(editor, threadId);
+  const attachment = commentsAttachment(editor, threadId);
 
-if (attachment?.type === "range" && attachment.status === "attached") {
-  editor.update((tx) => { selectionSet(tx, attachment.range); });
+  if (attachment?.type === 'range' && attachment.status === 'attached') {
+    editor.update((tx) => {
+      selectionSet(tx, attachment.range);
+    });
+  }
+
+  return thread;
 }
 ```
 
@@ -186,13 +192,30 @@ A thread can sit in a named root, such as the text of a [board](/docs/board) not
 A thread and each of its messages can carry `data`, a JSON object your application owns, such as reactions or the model that wrote a comment. Comments checks that it is JSON, stores a frozen copy with the record, and never reads its keys. Set it when you create a thread or reply, and change it with `setData`:
 
 ```ts
-import { commentsCreateThread, commentsReply, commentsSetData } from 'platejs/comments';
+import {
+  type CommentBodyValue,
+  type CommentTarget,
+  commentsCreateThread,
+  commentsReply,
+  commentsSetData,
+} from 'platejs/comments';
 
-await commentsCreateThread(editor, { body, data: { priority: "high" }, target });
-await commentsReply(editor, threadId, body, { data: { reactions: [] } });
-await commentsSetData(editor, threadId, { priority: "low" });
-await commentsSetData(editor, threadId, { reactions: ["+1"] }, { messageId });
-await commentsSetData(editor, threadId, null);
+export async function attachCommentData(
+  threadId: string,
+  messageId: string,
+  body: CommentBodyValue,
+  target: CommentTarget
+) {
+  await commentsCreateThread(editor, {
+    body,
+    data: { priority: 'high' },
+    target,
+  });
+  await commentsReply(editor, threadId, body, { data: { reactions: [] } });
+  await commentsSetData(editor, threadId, { priority: 'low' });
+  await commentsSetData(editor, threadId, { reactions: ['+1'] }, { messageId });
+  await commentsSetData(editor, threadId, null);
+}
 ```
 
 The `data` passed to `createThread` belongs to the thread; its first message gets none. `setData` replaces the data of a thread, or of one message when you pass `messageId`, and `null` removes it. It runs through `mutate` with the operation `'setData'` and stays outside document history. Replies, message edits and resolution keep the data a record already has. A value that is not a JSON object answers `invalid`. A saved row or a record `mutate` returns with `data: null` reads as one without data, such as a nullable JSON column. A saved row whose `data` is any other value that is not a JSON object drops with an `'invalid-thread'` issue.
@@ -210,16 +233,31 @@ Only the mounted page resolves targets. **Show in document** works only for an a
 Comments keeps each conversation in two parts. The thread row holds what people wrote. Store it in your own tables and change it through `mutate`. The anchor describes where the thread sits using stable block IDs, character offsets, quote text with surrounding context, and the document revision. Save `commentsAnchors(editor)` alongside the document revision:
 
 ```ts
-import { valueGet } from 'platejs';
-import { commentsAnchors } from 'platejs/comments';
+import { type EditorDocumentValue, valueGet } from 'platejs';
+import { type CommentAnchors, commentsAnchors } from 'platejs/comments';
 
-const revision = {
-  commentAnchors: commentsAnchors(editor),
-  document: valueGet(editor),
-  revisionId,
-};
+export async function saveRevision(
+  revisionId: string,
+  previousRevision: string,
+  repository: {
+    put: (
+      revision: {
+        commentAnchors: CommentAnchors;
+        document: EditorDocumentValue;
+        revisionId: string;
+      },
+      options: { ifMatch: string }
+    ) => Promise<void>;
+  }
+) {
+  const revision = {
+    commentAnchors: commentsAnchors(editor),
+    document: valueGet(editor),
+    revisionId,
+  };
 
-await repository.put(revision, { ifMatch: previousRevision });
+  await repository.put(revision, { ifMatch: previousRevision });
+}
 ```
 
 In this example, `repository` is your application's storage adapter. It checks the expected revision before it commits.
@@ -279,10 +317,12 @@ Creating a comment changes no document value, so `EditorRoot`'s `onValueChange` 
 import * as React from "react";
 import { commentsSubscribeAnchors } from 'platejs/comments';
 
-React.useEffect(
-  () => commentsSubscribeAnchors(editor, scheduleSave),
-  [editor, scheduleSave]
-);
+export function useAutosaveCommentAnchors(scheduleSave: () => void) {
+  React.useEffect(
+    () => commentsSubscribeAnchors(editor, scheduleSave),
+    [scheduleSave]
+  );
+}
 ```
 
 #### Save on unmount
@@ -290,15 +330,22 @@ React.useEffect(
 Anchors stay readable in every React layout and passive effect cleanup when the editor unmounts. `anchors()` throws once the editor is destroyed. A queued save that runs after unmount must capture the revision in a cleanup:
 
 ```tsx
-React.useEffect(
-  () => () => {
-    queueSave({
-      commentAnchors: commentsAnchors(editor),
-      document: valueGet(editor),
-    });
-  },
-  [editor]
-);
+export function useSaveCommentsOnUnmount(
+  queueSave: (payload: {
+    commentAnchors: CommentAnchors;
+    document: EditorDocumentValue;
+  }) => void
+) {
+  React.useEffect(
+    () => () => {
+      queueSave({
+        commentAnchors: commentsAnchors(editor),
+        document: valueGet(editor),
+      });
+    },
+    [queueSave]
+  );
+}
 ```
 
 `scheduleSave` and `queueSave` are your application's save functions.
@@ -306,24 +353,40 @@ React.useEffect(
 For an explicit full-document import, construct the complete replacement editor with the imported document, override any pre-configured `initialComments` to `null`, seed imported threads via `applyRemote({ upserts })` using `encodeCommentAnchor(editor, range)`, and swap the mounted editor instance only after preparation succeeds. Then merge imported author profiles with `useUserDirectory().mergeUsers(importedUsers)`.
 
 ```ts
-import { createEditor } from 'platejs';
-import { CommentsPlugin, commentsApplyRemote } from 'platejs/comments';
+import {
+  type Editor,
+  type EditorDocumentValue,
+  type Plugin,
+  createEditor,
+} from 'platejs';
+import {
+  type CommentRemoteUpsert,
+  CommentsPlugin,
+  commentsApplyRemote,
+} from 'platejs/comments';
 
-const candidate = createEditor({
-  initialValue: importedDocument,
-  plugins: [
-    ...documentPlugins,
-    CommentsPlugin.configure({
-      initialState: {
-        initialComments: null,
-      },
-    }),
-  ],
-  userId: editor.userId,
-});
+export function importDocumentWithComments(
+  importedDocument: EditorDocumentValue,
+  documentPlugins: readonly Plugin[],
+  upserts: readonly CommentRemoteUpsert[],
+  setEditor: (next: Editor) => void
+) {
+  const candidate = createEditor({
+    initialValue: importedDocument,
+    plugins: [
+      ...documentPlugins,
+      CommentsPlugin.configure({
+        initialState: {
+          initialComments: null,
+        },
+      }),
+    ],
+    userId: editor.userId,
+  });
 
-commentsApplyRemote(candidate, { upserts });
-setEditor(candidate);
+  commentsApplyRemote(candidate, { upserts });
+  setEditor(candidate);
+}
 ```
 
 Authored remains optional for ordinary range comments. Ordinary reload starts fresh local undo. `getThreads()` reads the live thread records; your tables keep their durable copy.
@@ -363,16 +426,18 @@ Comments publishes only after commit. Rejection, abort, or a thrown error preser
 Comments records each thread, reply, edit, and resolution as the author of the editor or view the action runs through. To comment as someone other than the editor's user, such as an AI, run the action through a view that names that author:
 
 ```ts
-import { createView } from "platejs";
-import { commentsCreateThread } from 'platejs/comments';
+import { type Range, createView } from 'platejs';
+import { type CommentBodyValue, commentsCreateThread } from 'platejs/comments';
 
-const ai = createView(editor, { authorId: "ai" });
+export async function commentAsAi(body: CommentBodyValue, range: Range) {
+  const ai = createView(editor, { authorId: 'ai' });
 
-await commentsCreateThread(ai, {
-  body,
-  history: "skip",
-  target: { range, type: "range" },
-});
+  await commentsCreateThread(ai, {
+    body,
+    history: 'skip',
+    target: { range, type: 'range' },
+  });
+}
 ```
 
 The new thread, its first message, and `request.actorId` record `'ai'`. The editor and views without an `authorId` keep the editor's user. Add the author to `UserDirectoryProvider` so the comment UI shows its name. A view's author is a client claim; check `request.actorId` inside `mutate` before persisting.
@@ -388,12 +453,17 @@ Accepting or rejecting a suggestion is a document action that can be undone. The
 For a read-only version preview, load the current thread rows with the anchors saved for that exact document revision. This example reads `currentThreads` from your table:
 
 ```ts
-import type { SavedComments } from "platejs/comments";
+import type { CommentAnchors, CommentThread, SavedComments } from 'platejs/comments';
 
-const initialComments: SavedComments = {
-  anchors: revision.commentAnchors,
-  threads: currentThreads,
-};
+export function buildVersionComments(
+  anchors: CommentAnchors,
+  currentThreads: readonly CommentThread[]
+): SavedComments {
+  return {
+    anchors,
+    threads: currentThreads,
+  };
+}
 ```
 
 Open a fresh read-only editor with `revision.document` and this `initialComments`. Newer threads without a saved anchor are unavailable. A saved anchor whose thread has since been deleted loads as an orphan and paints nothing. Change targets can be located only when their IDs exist in that revision's Authored document.
@@ -405,12 +475,23 @@ Restoring a version creates a new application revision under a document-head che
 Push live server updates into a mounted editor with `commentsApplyRemote(editor, { upserts, deletes })`:
 
 ```ts
-import { commentsApplyRemote } from 'platejs/comments';
+import {
+  type CommentAnchor,
+  type CommentThread,
+  commentsApplyRemote,
+} from 'platejs/comments';
 
-commentsApplyRemote(editor, {
-  upserts: [{ anchor, mutationId, thread }],
-  deletes: [{ id: deletedId, mutationId, version: 4 }],
-});
+export function applyServerCommentUpdate(
+  anchor: CommentAnchor,
+  mutationId: string,
+  thread: CommentThread,
+  deletedId: string
+) {
+  commentsApplyRemote(editor, {
+    upserts: [{ anchor, mutationId, thread }],
+    deletes: [{ id: deletedId, mutationId, version: 4 }],
+  });
+}
 ```
 
 - **Monotonic versions and tombstones:** Assign an increasing integer `version` per thread on the server. `applyRemote` ignores stale upserts and stale deletes whose `version` is older than local state or a recorded delete tombstone.
@@ -462,18 +543,34 @@ npm install platejs
 ```
 
 ```ts
-import { ParagraphPlugin, createEditor } from "platejs";
-import { CommentsPlugin } from "platejs/comments";
+import {
+  type EditorDocumentValue,
+  ParagraphPlugin,
+  createEditor,
+} from 'platejs';
+import {
+  type CommentAnchors,
+  type CommentThread,
+  CommentsPlugin,
+} from 'platejs/comments';
 
-const editor = createEditor({
-  plugins: [ParagraphPlugin, CommentsPlugin.configure({
-    initialState: {
-      initialComments: { anchors: revision.commentAnchors, threads },
-    },
-  })],
-  initialValue: revision.document,
-  userId: "alice",
-});
+export function createHeadlessCommentEditor(
+  revision: { commentAnchors: CommentAnchors; document: EditorDocumentValue },
+  threads: readonly CommentThread[]
+) {
+  return createEditor({
+    plugins: [
+      ParagraphPlugin,
+      CommentsPlugin.configure({
+        initialState: {
+          initialComments: { anchors: revision.commentAnchors, threads },
+        },
+      }),
+    ],
+    initialValue: revision.document,
+    userId: 'alice',
+  });
+}
 ```
 
 For stored documents with inline comment properties, see [Import comment annotations](/docs/editor#import-comment-annotations).
@@ -483,25 +580,34 @@ For stored documents with inline comment properties, see [Import comment annotat
 Before loading documents that contain `comment`, `comment_*`, `comment_draft`, or `commentTransient` properties, run `extractLegacyCommentRanges` and pass its document and ranges to one `migrateDocument` call:
 
 ```ts
+import type { Descendant } from 'platejs';
 import {
+  type DocumentMigrations,
   extractLegacyCommentRanges,
   migrateDocument,
-} from "platejs/migrations";
+} from 'platejs/migrations';
 
-const {
-  document: cleanDocument,
-  ranges,
-  report,
-} = extractLegacyCommentRanges(legacyDocument, {
-  threadIds: storedThreads.map((thread) => thread.id),
-});
-const migrated = migrateDocument(cleanDocument, {
-  migrations: EditorMigrations,
-  ranges,
-  source: 53,
-});
+export function migrateLegacyComments(
+  legacyDocument: readonly Descendant[],
+  storedThreads: readonly { id: string }[],
+  migrations: DocumentMigrations
+) {
+  const {
+    document: cleanDocument,
+    ranges,
+    report,
+  } = extractLegacyCommentRanges(legacyDocument, {
+    threadIds: storedThreads.map((thread) => thread.id),
+  });
+  const migrated = migrateDocument(cleanDocument, {
+    migrations,
+    ranges,
+    source: 53,
+  });
 
-console.table(report);
+  console.table(report);
+  return migrated;
+}
 ```
 
 Review every report row, then save `migrated.output` together with the non-null entries of `migrated.anchors` as its `CommentAnchors`. A thread split by visible text without its mark gets no range and a `split-group` row that lists each part's range. The extractor never invents missing thread IDs. Run the migration offline; the runtime plugin has no legacy fallback. See [Migrate comment anchors](/docs/editor#migrate-comment-anchors).

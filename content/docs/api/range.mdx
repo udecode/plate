@@ -10,6 +10,8 @@ multiple nodes. Text selections use a range; the editor also supports
 ## Shape
 
 ```typescript
+import type { Point } from "platejs";
+
 interface Range {
   anchor: Point;
   focus: Point;
@@ -101,7 +103,16 @@ Check whether a `range` is collapsed (anchor equals focus), or read the visible
 text spanned by a range with `textString(editor, range)`.
 
 ```typescript
-const covers = !rangeIsCollapsed(range) && textString(editor, range).length > 0;
+import {
+  type Editor,
+  type Range,
+  rangeIsCollapsed,
+  textString,
+} from "platejs";
+
+export function rangeHasText(editor: Editor, range: Range) {
+  return !rangeIsCollapsed(range) && textString(editor, range).length > 0;
+}
 ```
 
 ## Point

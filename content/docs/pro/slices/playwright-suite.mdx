@@ -17,14 +17,14 @@ Ships 16 runnable Playwright proof suites across 18 files (including a shared wo
 
 ## Quickstart
 
-```ts
+```ts title="tests/editor.spec.ts"
 import { expect, test } from '@playwright/test';
 
 import {
   runMobileViewportProof,
   runSlashCommandProof,
   runTypingAndImeProof,
-} from '../tests/e2e/plate-proof-suite';
+} from './e2e/plate-proof-suite';
 
 const config = { baseUrl: 'http://localhost:3000', editorPath: '/editor' };
 
@@ -39,10 +39,10 @@ test('verifies core editor flows', async ({ page }) => {
 
 ### Local-first workspace, E2EE relay, FTS5 search, and branch review
 
-```ts
+```ts title="tests/workspace-local-sync.spec.ts"
 import { test } from '@playwright/test';
 
-import { defineWorkspaceLocalSyncProofSuite } from '../tests/e2e/workspace-local-sync-proof-suite';
+import { defineWorkspaceLocalSyncProofSuite } from './e2e/workspace-local-sync-proof-suite';
 
 defineWorkspaceLocalSyncProofSuite({
   baseUrl: 'http://localhost:3000',

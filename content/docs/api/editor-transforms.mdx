@@ -7,7 +7,9 @@ Transforms are transaction helpers used inside `editor.update(...)`.
 
 ## Basic usage
 
-```javascript
+```typescript
+import { textInsert } from "platejs";
+
 editor.update((tx) => {
   textInsert(tx, "Hello");
 });
@@ -36,6 +38,14 @@ Node methods accept method-specific `options` objects. These options appear
 across most node methods:
 
 ```typescript
+import type { Descendant, NodeTarget, Path } from "platejs";
+
+type NodeTypeSelector = string | readonly string[];
+type NodeMatch<N extends Descendant = Descendant> = (
+  node: N,
+  path: Path
+) => boolean;
+
 type NodeSelectorOptions = {
   at?: NodeTarget;
   type?: NodeTypeSelector;
@@ -69,10 +79,14 @@ Options: `at`, `mode`, `hanging`, `select`, `split`, `voids`.
 - `select?: boolean`: Select the inserted nodes.
 - `split?: { type?, match? }`: Select which ancestor to split before insertion.
 
-```javascript
-editor.update((tx) => {
-  nodesInsert(tx, { type: targetType, children: [{ text: "" }] }, { at: [0] });
-});
+```typescript
+import { type Editor, nodesInsert } from "platejs";
+
+export function insertEmptyBlock(editor: Editor, targetType: string) {
+  editor.update((tx) => {
+    nodesInsert(tx, { type: targetType, children: [{ text: "" }] }, { at: [0] });
+  });
+}
 ```
 
 #### `nodesRemove(tx, options?)`
@@ -114,7 +128,11 @@ Options: `at`, `type`, `match`, `mode`, `split`, `voids`.
 Set properties on matching nodes. Use `tx.run(SetNodes, { props, options })` when installed plugin command overrides must also run.
 
 ```ts
-nodesSet(tx, props: Partial<Descendant>, options?);
+import { nodesSet } from "platejs";
+
+editor.update((tx) => {
+  nodesSet(tx, { align: "center" }, { at: [0] });
+});
 ```
 
 Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`, `compare`,
@@ -126,20 +144,34 @@ Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`, `compare`,
 Pass an exact node as `at` to preserve its property inference.
 
 ```typescript
-editor.update((tx) => { nodesSet(tx, { icon: "🔥" }, { at: calloutElement }); });
+import { type Editor, type ElementNode, nodesSet } from "platejs";
+
+export function setCalloutIcon(editor: Editor, calloutElement: ElementNode) {
+  editor.update((tx) => {
+    nodesSet(tx, { icon: "🔥" }, { at: calloutElement });
+  });
+}
 ```
 
 Set one or several properties in the same patch. Their values are inferred from
 the editor's closed `Value` type:
 
 ```ts
-editor.update((tx) => { nodesSet(tx, { indent: 2 }); });
+import { nodesSet } from "platejs";
+
+editor.update((tx) => {
+  nodesSet(tx, { indent: 2 });
+});
 ```
 
 Use `undefined` to remove a property in the same atomic patch:
 
 ```ts
-editor.update((tx) => { nodesSet(tx, { indent: undefined, listStyle: undefined }); });
+import { nodesSet } from "platejs";
+
+editor.update((tx) => {
+  nodesSet(tx, { indent: undefined, listStyle: undefined });
+});
 ```
 
 For an aliased persisted property, use its exact schema key as a computed object
@@ -150,7 +182,11 @@ key. Prefix handles cannot address one property.
 Unset properties on matching nodes.
 
 ```ts
-nodesUnset(tx, keyOrKeys, options?);
+import { nodesUnset } from "platejs";
+
+editor.update((tx) => {
+  nodesUnset(tx, ["indent", "align"], { at: [0] });
+});
 ```
 
 Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`.
@@ -206,17 +242,30 @@ Options:
   remain intact.
 
 ```typescript
-const inserted = editor.update((tx) => blocksInsert(tx, {
-    type: "callout",
-    children: [{ type: "paragraph", children: [{ text: "" }] }],
-  }, { after: calloutElement, select: true }));
+import {
+  type Editor,
+  type Path,
+  blocksInsert,
+  nodesSet,
+} from "platejs";
 
-if (!inserted) {
-  // The callout does not fit next to calloutElement.
-} else {
-  const [callout] = inserted;
+export function insertCalloutAfter(editor: Editor, targetPath: Path) {
+  const inserted = editor.update((tx) =>
+    blocksInsert(
+      tx,
+      {
+        type: "callout",
+        children: [{ type: "paragraph", children: [{ text: "" }] }],
+      },
+      { after: targetPath, select: true }
+    )
+  );
 
-  editor.update((tx) => { nodesSet(tx, { icon: "💡" }, { at: callout }); });
+  if (inserted) {
+    editor.update((tx) => {
+      nodesSet(tx, { icon: "💡" }, { at: inserted });
+    });
+  }
 }
 ```
 
@@ -260,6 +309,8 @@ Options:
   its parent's default.
 
 ```typescript
+import { blocksReset, listClear } from "platejs";
+
 editor.update((tx) => {
   if (!blocksReset(tx, { unset: ["level"] })) return;
   listClear(tx);
@@ -278,8 +329,11 @@ the selection changes as a whole or not at all. Returns `false` when a patch is
 not allowed or nothing changes.
 
 ```typescript
-editor.update((tx) => blocksSet(tx, (node) =>
-  node.type === "summary" ? { level: 2 } : { level: 2, type: "heading" }));
+import { blocksSet } from "platejs";
+
+editor.update((tx) => {
+  blocksSet(tx, { level: 2, type: "heading" });
+});
 ```
 
 Pass `{ wrap: true }` to wrap or unwrap the targeted blocks instead. Adjacent
@@ -312,7 +366,11 @@ The method inserts the new block after the structure, or before it with
 `before: true`, and selects it.
 
 ```typescript
-editor.update((tx) => { breakExit(tx); });
+import { breakExit } from "platejs";
+
+editor.update((tx) => {
+  breakExit(tx);
+});
 ```
 
 Returns `false` without changing the document when the selection is not a
@@ -412,7 +470,9 @@ Options:
 - `hanging?: boolean`: Preserve hanging range edges instead of un-hanging first.
 - `voids?: boolean`: Allow deletion inside void elements.
 
-```javascript
+```typescript
+import { textDelete } from "platejs";
+
 editor.update((tx) => {
   textDelete(tx, { reverse: true, unit: "word" });
 });
@@ -447,7 +507,9 @@ Import pure selection query helpers (`selectionGet`, `selectionContains`,
 
 Set the selection to a new target.
 
-```javascript
+```typescript
+import { selectionSet } from "platejs";
+
 editor.update((tx) => {
   selectionSet(tx, {
     anchor: { path: [0, 0], offset: 0 },
@@ -462,11 +524,23 @@ Select live nodes in the transaction draft. The transaction resolves every
 target in one root and canonicalizes exact membership. An empty collection
 clears the selection.
 
-```javascript
-editor.update((tx) => {
-  nodesInsert(tx, blocks, { at: [2] });
-  selectionSetNodes(tx, blocks);
-});
+```typescript
+import {
+  type Descendant,
+  type Editor,
+  nodesInsert,
+  selectionSetNodes,
+} from "platejs";
+
+export function insertAndSelectBlocks(
+  editor: Editor,
+  blocks: readonly Descendant[]
+) {
+  editor.update((tx) => {
+    nodesInsert(tx, blocks, { at: [2] });
+    selectionSetNodes(tx, blocks);
+  });
+}
 ```
 
 `options` takes `{ anchor, focus }` to keep direction and `mode`, which
@@ -529,11 +603,17 @@ typing commands should use `textInsert`, `nodesInsert`, `fragmentGet`, or
 
 For one-shot snapshot imports, call `valueReplace` inside `editor.update(...)`:
 
-```javascript
-editor.update({ history: "skip" }, (tx) => { valueReplace(tx, {
-  children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
-  selection: "end",
-}); });
+```typescript
+import { valueReplace } from "platejs";
+
+editor.update({ save: false }, (tx) => {
+  valueReplace(tx, {
+    document: {
+      children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
+    },
+    selection: null,
+  });
+});
 ```
 
 `selection` accepts a range, `null`, `"start"`, or `"end"`. Configure history
@@ -543,10 +623,14 @@ and tags through the commit meta argument of `editor.update(meta, (tx) => ...)`.
 
 Replace the complete serializable document inside a larger transaction.
 
-```javascript
+```typescript
+import { valueReplace } from "platejs";
+
 editor.update((tx) => {
   valueReplace(tx, {
-    children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
+    document: {
+      children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
+    },
     selection: null,
   });
 });
@@ -594,7 +678,14 @@ Delete an extra root. The primary document is not deleted through `rootsDelete`.
 
 Write a registered state field.
 
-```javascript
+```typescript
+import { defineStateField } from "platejs";
+
+const documentTitle = defineStateField({
+  key: "document.title",
+  initial: () => "Untitled",
+});
+
 editor.update((tx) => {
   tx.setField(documentTitle, "Q3 Launch Brief");
 });

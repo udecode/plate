@@ -238,15 +238,23 @@ Keep the asset DOM non-editable and render the media element's ordinary child
 slot as the caption:
 
 ```tsx
-<figure>
-  <div contentEditable={false}>{/* media chrome */}</div>
-  <figcaption>{props.children}</figcaption>
-</figure>
+import type * as React from 'react';
+
+export function MediaFrame(props: { children: React.ReactNode }) {
+  return (
+    <figure>
+      <div contentEditable={false}>{/* media chrome */}</div>
+      <figcaption>{props.children}</figcaption>
+    </figure>
+  );
+}
 ```
 
 Pass a string or inline children through the construction-only `caption` field:
 
 ```tsx
+import { imageInsert } from 'platejs/media';
+
 imageInsert(editor, {
   url: 'https://example.com/image.png',
   caption: 'Plain caption',
@@ -265,21 +273,21 @@ The insert command compiles `caption` into direct children. Persist only the
 resulting media element:
 
 ```ts
-{
+const imageNode = {
   type: 'image',
   url: 'https://example.com/image.png',
   children: [{ text: 'Plain caption' }],
-}
+};
 ```
 
 An empty text child is the canonical absent-caption state:
 
 ```ts
-{
+const emptyCaptionImageNode = {
   type: 'image',
   url: 'https://example.com/image.png',
   children: [{ text: '' }],
-}
+};
 ```
 
 The renderer keeps that empty caption hidden until the caret enters it, so
@@ -363,11 +371,14 @@ You can add [`MediaToolbarButton`](/docs/components/media-toolbar-button) to you
 You can add these items to the [Insert Toolbar Button](/docs/toolbar#insert-toolbar-button) to insert media elements:
 
 ```tsx
-{
+import { ImageIcon } from 'lucide-react';
+import { PLUGINS } from 'platejs';
+
+export const imageInsertItem = {
   icon: <ImageIcon />,
   label: 'Image',
   value: PLUGINS.image,
-}
+};
 ```
 
 </Steps>
@@ -575,7 +586,16 @@ It returns `false` for cancelled or invalid input or a removed target. A rejecte
 resolver promise propagates to the caller.
 
 ```tsx
-const inserted = await imageInsertUrl(editor, getUrlFromDialog, { caption: 'An optional caption', select: true });
+import { imageInsertUrl } from 'platejs/media';
+
+export async function insertImageFromDialog(
+  getUrlFromDialog: () => Promise<string | null>
+) {
+  return imageInsertUrl(editor, getUrlFromDialog, {
+    caption: 'An optional caption',
+    select: true,
+  });
+}
 ```
 
 `getUrlFromDialog` is an application function returning a URL, `null`, or a promise

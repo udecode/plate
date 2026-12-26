@@ -12,8 +12,10 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -60,6 +62,24 @@ export {
   parseFenceMeta,
 };
 
+const BUSINESS_PRIVATE_IMPORT_RE = /['"]@\/server\/plate-security\/[^'"]+['"]/u;
+const PRO_PRIVATE_IMPORT_RE =
+  /['"](?:@\/lib\/(?:agent-starter|board|deck|deep-research|doc-share|live-blocks|mcp-apps)\/[^'"]+|\.\/e2e\/[^'"]+)['"]/u;
+
+function ensureDirectorySymlink(linkPath, targetPath) {
+  mkdirSync(path.dirname(linkPath), { recursive: true });
+  try {
+    const stat = lstatSync(linkPath);
+    if (stat.isSymbolicLink() && readlinkSync(linkPath) === targetPath) {
+      return;
+    }
+    rmSync(linkPath, { force: true, recursive: true });
+  } catch {
+    // Link does not exist yet.
+  }
+  symlinkSync(targetPath, linkPath, 'dir');
+}
+
 export function checkDocCodeTypecheck({
   ambientPath,
   cacheDir,
@@ -104,6 +124,18 @@ export function checkDocCodeTypecheck({
     ? toPosix(resolvedAmbient).replace(/\.d\.ts$/u, '')
     : null;
 
+  const hasBusinessRegistry = existsSync(
+    path.join(resolvedRoot, 'business/src/registry')
+  );
+  const proPlaywrightDir = path.join(
+    resolvedRoot,
+    'api/pro/registry/playwright-suite'
+  );
+  const hasProRegistry = existsSync(
+    path.join(resolvedRoot, 'api/pro/registry')
+  );
+  const hasProPlaywright = existsSync(proPlaywrightDir);
+
   const files = collectFiles(resolvedRoot);
   const legacyFenceFindings = [];
   const pseudoFenceFindings = [];
@@ -112,8 +144,15 @@ export function checkDocCodeTypecheck({
   const emittedMap = new Map();
   const keepFiles = new Set();
 
+  if (!pathsOverride && hasProPlaywright) {
+    const e2eLinkPath = path.join(fencesDir, 'content/docs/pro/slices/e2e');
+    ensureDirectorySymlink(e2eLinkPath, proPlaywrightDir);
+    keepFiles.add(e2eLinkPath);
+  }
+
   let totalFences = 0;
   let parseableFences = 0;
+  let privateSkippedCount = 0;
   let pseudoCount = 0;
   let legacyCount = 0;
 
@@ -176,6 +215,16 @@ export function checkDocCodeTypecheck({
           message: 'Legacy v53/legacy code fence exemption',
           rule: 'legacy-fence',
         });
+        continue;
+      }
+
+      if (
+        !pathsOverride &&
+        ((!hasBusinessRegistry &&
+          BUSINESS_PRIVATE_IMPORT_RE.test(fence.code)) ||
+          (!hasProRegistry && PRO_PRIVATE_IMPORT_RE.test(fence.code)))
+      ) {
+        privateSkippedCount += 1;
         continue;
       }
 
@@ -273,6 +322,7 @@ export function checkDocCodeTypecheck({
     legacyFenceFindings,
     mode,
     parseableFences,
+    privateSkippedCount,
     pseudoCount,
     pseudoFenceFindings,
     pseudoFindings,
@@ -337,7 +387,11 @@ function main(argv = process.argv.slice(2)) {
 
   if (json || noBaseline) {
     const result = checkDocCodeTypecheck({ cold, root: DEFAULT_ROOT });
-    const timingLine = `[doc-code-typecheck] mode=${result.mode} files=${result.fileCount} fences=${result.totalFences} parseable=${result.parseableFences} syntax=${result.syntaxFindings.length} type=${result.typeFindings.length} pseudo=${result.pseudoCount} legacy=${result.legacyCount} pseudoErrors=${result.pseudoFindings.length} compile=${result.compileMs}ms total=${result.totalMs}ms`;
+    const privateNote =
+      result.privateSkippedCount > 0
+        ? ` privateSkipped=${result.privateSkippedCount}`
+        : '';
+    const timingLine = `[doc-code-typecheck] mode=${result.mode} files=${result.fileCount} fences=${result.totalFences} parseable=${result.parseableFences}${privateNote} syntax=${result.syntaxFindings.length} type=${result.typeFindings.length} pseudo=${result.pseudoCount} legacy=${result.legacyCount} pseudoErrors=${result.pseudoFindings.length} compile=${result.compileMs}ms total=${result.totalMs}ms`;
 
     if (json) {
       console.info(

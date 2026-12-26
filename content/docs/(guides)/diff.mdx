@@ -29,14 +29,21 @@ npx shadcn@latest add @plate/diff @plate/merge-view
 Pass `before`, `after`, and the editor's compiled `schema` to `compare`:
 
 ```ts
-import { compare } from "platejs/diff";
+import type { DocumentValue, Editor } from 'platejs';
+import { compare } from 'platejs/diff';
 
-const comparison = await compare({
-  before: previousDocument,
-  after: nextDocument,
-  identity: "authoritative",
-  schema: editor.state.schema,
-});
+export async function compareRevisions(
+  editor: Editor,
+  previousDocument: DocumentValue,
+  nextDocument: DocumentValue
+) {
+  return compare({
+    before: previousDocument,
+    after: nextDocument,
+    identity: 'authoritative',
+    schema: editor.state.schema,
+  });
+}
 ```
 
 Each returned `Comparison` contains:
@@ -53,27 +60,33 @@ Pass `identity: "authoritative"` when both snapshots come from the same document
 Compile an opaque `PreparedDiff` with `prepareDiff` and commit it in one undoable update with `applyDiff` without installing `AuthoredPlugin`:
 
 ```ts
-import { applyDiff, compare, prepareDiff } from "platejs/diff";
-import { valueGet } from 'platejs';
+import { type DocumentValue, type Editor, valueGet } from 'platejs';
+import { applyDiff, compare, prepareDiff } from 'platejs/diff';
 
-const comparison = await compare({
-  before: valueGet(editor),
-  after: savedRevision,
-  identity: "authoritative",
-  schema: editor.state.schema,
-});
-
-const prepared = prepareDiff({
-  comparison,
-  groupIds: selectedGroupIds,
-  schema: editor.state.schema,
-});
-
-if (prepared.kind === "ready") {
-  const outcome = await applyDiff({
-    editor,
-    diff: prepared.diff,
+export async function restoreRevision(
+  editor: Editor,
+  savedRevision: DocumentValue,
+  selectedGroupIds?: readonly string[]
+) {
+  const comparison = await compare({
+    before: valueGet(editor),
+    after: savedRevision,
+    identity: 'authoritative',
+    schema: editor.state.schema,
   });
+
+  const prepared = prepareDiff({
+    comparison,
+    groupIds: selectedGroupIds,
+    schema: editor.state.schema,
+  });
+
+  if (prepared.kind === 'ready') {
+    return applyDiff({
+      editor,
+      diff: prepared.diff,
+    });
+  }
 }
 ```
 
@@ -87,19 +100,26 @@ Open the standalone [Version History demo](/blocks/version-history-demo) for Uni
 Combine a common `base` snapshot, a live `current` snapshot, and an `incoming` draft (including ID-less AI or Markdown output) with `merge`:
 
 ```ts
-import { applyDiff, merge, type MergeResolution } from "platejs/diff";
-import { valueGet } from 'platejs';
+import { type DocumentValue, type Editor, valueGet } from 'platejs';
+import { applyDiff, merge, type MergeResolution } from 'platejs/diff';
 
-const result = await merge({
-  base,
-  current: valueGet(editor),
-  incoming: aiDraft,
-  resolutions: selectedResolutions as readonly MergeResolution[],
-  schema: editor.state.schema,
-});
+export async function mergeIncomingDraft(
+  editor: Editor,
+  base: DocumentValue,
+  aiDraft: DocumentValue,
+  selectedResolutions: readonly MergeResolution[]
+) {
+  const result = await merge({
+    base,
+    current: valueGet(editor),
+    incoming: aiDraft,
+    resolutions: selectedResolutions,
+    schema: editor.state.schema,
+  });
 
-if (result.kind === "ready") {
-  await applyDiff({ diff: result.diff, editor });
+  if (result.kind === 'ready') {
+    return applyDiff({ diff: result.diff, editor });
+  }
 }
 ```
 

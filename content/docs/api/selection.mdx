@@ -9,8 +9,16 @@ selection, canonical multi-range text selection, 2D grid cell selection, or
 rootless record selection. Plugins cannot add selection kinds.
 
 ```typescript
+import type {
+  GridSelection,
+  MultiRangeSelection,
+  NodeSelection,
+  RecordSelection,
+  TextSelection,
+} from "platejs";
+
 type EditorSelection =
-  | GridCellSelection
+  | GridSelection
   | MultiRangeSelection
   | NodeSelection
   | RecordSelection
@@ -104,7 +112,13 @@ must hold one selectable element that is not void and whose schema marks it
 `object` or `atom`; any other target rejects the update.
 
 ```typescript
-editor.update((tx) => { selectionSetNodes(tx, [image], { mode: "object" }); });
+import { type Editor, type ElementNode, selectionSetNodes } from "platejs";
+
+export function selectObject(editor: Editor, image: ElementNode) {
+  editor.update((tx) => {
+    selectionSetNodes(tx, [image], { mode: "object" });
+  });
+}
 ```
 
 ## Static helpers
@@ -167,8 +181,10 @@ must both be exact members. Live editor code uses
 `selectionSetNodes(tx, targets, { anchor, focus, mode })` instead.
 
 ```typescript
-selectionNodes([[0], [2]], { mode: "block" });
-selectionNodes([[1]], { mode: "object", root: "header" });
+import { selectionNodes } from "platejs";
+
+const blockSelection = selectionNodes([[0], [2]], { mode: "block" });
+const objectSelection = selectionNodes([[1]], { mode: "object", root: "header" });
 ```
 
 Mapping keeps an object selection while its node survives as an object, and
@@ -188,16 +204,21 @@ validated `EditorSelection | null`.
 
 ```typescript
 import {
+  type Commit,
+  type Editor,
   createSelectionBookmark,
   mapSelectionBookmark,
   resolveSelectionBookmark,
+  selectionGet,
 } from "platejs";
 
-const bookmark = createSelectionBookmark(editor);
+export function restoreSelectionAfterCommit(editor: Editor, commit: Commit) {
+  const bookmark = createSelectionBookmark(selectionGet(editor));
 
-if (bookmark) {
-  const mapped = mapSelectionBookmark(bookmark, commit.changes);
-  const restored = mapped ? resolveSelectionBookmark(editor, mapped) : null;
+  if (!bookmark) return null;
+
+  const mapped = mapSelectionBookmark(bookmark, commit.steps);
+  return mapped ? resolveSelectionBookmark(editor, mapped) : null;
 }
 ```
 
@@ -211,8 +232,19 @@ Pass `{ base }` to `mapSelectionBookmark` when mapping through an unbound
 Validate a complete built-in selection against the current document.
 
 ```typescript
-if (selectionIsValid(editor, input)) {
-  editor.update((tx) => { selectionSet(tx, input); });
+import {
+  type Editor,
+  isSelection,
+  selectionIsValid,
+  selectionSet,
+} from "platejs";
+
+export function applyValidatedSelection(editor: Editor, input: unknown) {
+  if (isSelection(input) && selectionIsValid(editor, input)) {
+    editor.update((tx) => {
+      selectionSet(tx, input);
+    });
+  }
 }
 ```
 

@@ -31,6 +31,11 @@ const CORE_HEADLESS_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
     targetModule: 'platejs',
     targetName: 'ElementNode',
   },
+  TRange: {
+    isTypeOnly: true,
+    targetModule: 'platejs',
+    targetName: 'Range',
+  },
   TText: {
     isTypeOnly: true,
     targetModule: 'platejs',
@@ -50,9 +55,18 @@ const V53_ONLY_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
 
 const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   ...CORE_HEADLESS_RENAMES,
+  CreatePlateEditorOptions: {
+    isTypeOnly: true,
+    targetModule: 'platejs/react',
+    targetName: 'CreateEditorOptions',
+  },
   createPlatePlugin: {
     targetModule: 'platejs/react',
     targetName: 'definePlugin',
+  },
+  isDefined: {
+    targetModule: 'platejs',
+    targetName: 'isDefined',
   },
   PlateContainer: {
     targetModule: 'platejs/react',
@@ -175,6 +189,7 @@ const SCRIPT_DIAGNOSTIC = {
 };
 
 export const V53_REACT_SIGNAL_IMPORTS: ReadonlySet<string> = new Set([
+  'CreatePlateEditorOptions',
   'PlateContainer',
   'PlateContent',
   'PlateContentProps',
@@ -186,20 +201,26 @@ export const V53_REACT_SIGNAL_IMPORTS: ReadonlySet<string> = new Set([
   'PlateLeafProps',
   'PlateText',
   'PlateTextProps',
+  'TPlateEditor',
   'createPlateEditor',
   'createPlatePlugin',
   'createSlateEditor',
   'createSlatePlugin',
+  'createTPlatePlugin',
   'toPlatePlugin',
+  'toTPlatePlugin',
+  'useEditorMounted',
   'useEditorPlugin',
   'useEditorRef',
   'useEditorState',
+  'useEditorVersion',
   'useFocused',
   'usePlateEditor',
   'usePluginOption',
   'usePluginOptions',
   'useReadOnly',
   'useSelected',
+  'withHOC',
 ]);
 
 export const V53_PLATE_ROOT_PROPS: ReadonlySet<string> = new Set([
@@ -294,9 +315,42 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetModule: 'platejs/docx',
     targetName: 'exportDocx',
   },
+  '@platejs/docx-io#exportToDocx': {
+    diagnostic: {
+      code: 'v53-docx-export',
+      hint: 'v54 exportDocx(editor, { projection: "accepted" }) returns Promise<DocxExportResult> ({ ok, blob, diagnostics }).',
+      kind: 'warning',
+      message:
+        'Renamed exportToDocx to exportDocx from platejs/docx; check v54 arguments and return shape.',
+    },
+    targetModule: 'platejs/docx',
+    targetName: 'exportDocx',
+  },
   '@platejs/docx-io#importDocx': {
     targetModule: 'platejs/docx',
     targetName: 'importDocx',
+  },
+  'platejs/markdown#deserializeMd': {
+    diagnostic: {
+      code: 'v53-markdown-deserialize',
+      hint: 'v54 parseMarkdown(markdown, { plugins }) returns MarkdownDocumentParseResult ({ ok, document, diagnostics }) instead of taking (editor, markdown).',
+      kind: 'warning',
+      message:
+        'Renamed deserializeMd to parseMarkdown from platejs/markdown; check v54 arguments and return shape.',
+    },
+    targetModule: 'platejs/markdown',
+    targetName: 'parseMarkdown',
+  },
+  'platejs/markdown#serializeMd': {
+    diagnostic: {
+      code: 'v53-markdown-serialize',
+      hint: 'v54 serializeMarkdown(editor, options) returns MarkdownSerializeResult ({ ok, data, diagnostics }); serializeMarkdown(nodes) returns a string.',
+      kind: 'warning',
+      message:
+        'Renamed serializeMd to serializeMarkdown from platejs/markdown; check v54 arguments and return shape.',
+    },
+    targetModule: 'platejs/markdown',
+    targetName: 'serializeMarkdown',
   },
   '@platejs/excalidraw#BaseExcalidrawPlugin': {
     targetModule: 'platejs/board',
@@ -325,6 +379,10 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   '@platejs/suggestion/react#SuggestionPlugin': {
     targetModule: 'platejs/authored/react',
     targetName: 'AuthoredReactPlugin',
+  },
+  '@platejs/test-utils#jsx': {
+    targetModule: 'platejs/hyperscript',
+    targetName: 'jsx',
   },
   '@platejs/toggle#BaseTogglePlugin': {
     targetModule: 'platejs/details',

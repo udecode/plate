@@ -160,11 +160,29 @@ Plate exposes DOM clipboard helpers as standalone functions from `platejs/dom`
 and `platejs/react`.
 
 ```ts
-await cutClipboard(editor, { at });
-insertClipboardData(editor, dataTransfer);
-readClipboardSlice(editor, dataTransfer);
-writeClipboardSelection(editor, dataTransfer);
-writeClipboardSlice(editor, dataTransfer, { slice });
+import {
+  type ContentSlice,
+  cutClipboard,
+  type Editor,
+  insertClipboardData,
+  type Range,
+  readClipboardSlice,
+  writeClipboardSelection,
+  writeClipboardSlice,
+} from 'platejs';
+
+export async function runClipboardHelpers(
+  editor: Editor,
+  at: Range,
+  dataTransfer: DataTransfer,
+  slice: ContentSlice
+) {
+  await cutClipboard(editor, { at });
+  insertClipboardData(editor, dataTransfer);
+  readClipboardSlice(editor, dataTransfer);
+  writeClipboardSelection(editor, dataTransfer);
+  writeClipboardSlice(editor, dataTransfer, { slice });
+}
 ```
 
 Use these APIs from framework bridges, tests, or low-level event code that
@@ -249,15 +267,31 @@ content is left out or loses meaning, `'lossless'` for harmless cleanup such
 as dropped metadata. `report` works only while the callback runs.
 
 ```ts
-decode: ({ data, report }) => {
-  const { droppedEmbeds, slice } = parseNotes(data);
+import { ContentSlice } from 'platejs';
 
-  if (droppedEmbeds > 0) {
-    report({ impact: 'lossy', message: 'Embedded notes were left out.' });
-  }
+declare function parseNotes(data: string): {
+  droppedEmbeds: number;
+  slice: ContentSlice;
+};
 
-  return slice;
-},
+export const notesFormat = {
+  mimeType: 'application/x-plate-notes',
+  decode: ({
+    data,
+    report,
+  }: {
+    data: string;
+    report: (diagnostic: { impact: 'lossless' | 'lossy'; message: string }) => void;
+  }) => {
+    const { droppedEmbeds, slice } = parseNotes(data);
+
+    if (droppedEmbeds > 0) {
+      report({ impact: 'lossy', message: 'Embedded notes were left out.' });
+    }
+
+    return slice;
+  },
+};
 ```
 
 Returning `null` or `false` without reporting stays silent. If `accept` or
@@ -292,14 +326,36 @@ adds nothing where it lands, so refusing it is not a loss.
   is reported the same way.
 
 ```ts
-const editor = createEditor({
-  plugins: [NotesTransferPlugin],
-  lifecycleErrorSink: (error) => {
-    if ("source" in error && error.source === "data-transfer-format") {
-      reportBug(error.cause, { key: error.key, phase: error.phase });
-    }
-  },
-});
+import { createEditor } from 'platejs';
+
+export function createNotesEditor(
+  reportBug: (
+    cause: unknown,
+    meta: { key?: unknown; phase?: unknown }
+  ) => void
+) {
+  return createEditor({
+    plugins: [NotesTransferPlugin],
+    lifecycleErrorSink: (error: unknown) => {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'source' in error &&
+        error.source === 'data-transfer-format'
+      ) {
+        const formatError = error as {
+          cause?: unknown;
+          key?: unknown;
+          phase?: unknown;
+        };
+        reportBug(formatError.cause, {
+          key: formatError.key,
+          phase: formatError.phase,
+        });
+      }
+    },
+  });
+}
 ```
 
 A format error carries `key`, `mimeType`, `pluginName`, and `phase`
@@ -360,6 +416,7 @@ the payload or a format claimed it with an empty slice.
 
 ```tsx
 import { PlateView } from 'platejs/react';
+import { toast } from 'sonner';
 
 <PlateView
   onPasteResult={({ diagnostics, inserted }) => {
@@ -429,33 +486,50 @@ can declare `slice: { plainText: true }` so semantic paste and copy-drag flatten
 rich slices to text before fitting while keeping lossy drag-moves refused.
 
 ```ts
+import { ContentSlice, sliceReplace } from 'platejs';
+
 editor.update((tx) => {
-  sliceReplace(tx, ContentSlice.closed([
+  sliceReplace(
+    tx,
+    ContentSlice.closed([
       {
-        type: "paragraph",
-        children: [{ text: "Pasted paragraph" }],
+        type: 'paragraph',
+        children: [{ text: 'Pasted paragraph' }],
       },
-    ]));
+    ])
+  );
 });
 ```
 
 DataTransfer formats and transport boundaries preserve open edges with `ContentSlice`.
 
 ```ts
-import { ContentSlice, ReplaceSlice, type Transaction } from "platejs";
+import {
+  ContentSlice,
+  type Descendant,
+  type Editor,
+  ReplaceSlice,
+  type Transaction,
+} from 'platejs';
 
-const slice = ContentSlice.fromJSON({
-  content: decodedContent,
-  openEnd: 1,
-  openStart: 1,
-  roots: {
-    "note:1": decodedNote,
-  },
-});
+export function insertDecodedSlice(
+  editor: Editor,
+  decodedContent: Descendant[],
+  decodedNote: Descendant[]
+) {
+  const slice = ContentSlice.fromJSON({
+    content: decodedContent,
+    openEnd: 1,
+    openStart: 1,
+    roots: {
+      'note:1': decodedNote,
+    },
+  });
 
-editor.update((tx: Transaction) => {
-  tx.run(ReplaceSlice, { slice });
-});
+  editor.update((tx: Transaction) => {
+    tx.run(ReplaceSlice, { slice });
+  });
+}
 ```
 
 `ContentSlice` has one transport shape:

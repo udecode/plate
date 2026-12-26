@@ -57,11 +57,14 @@ user ID whenever more than one person writes the document.
 An editing view applies ordinary updates as written. Begin a proposal inside the transaction before applying its document mutation:
 
 ```tsx
-let changeId = "";
+import { textInsert } from 'platejs';
+import { authoredPropose } from 'platejs/authored';
+
+let changeId = '';
 
 editor.update((tx) => {
   changeId = authoredPropose(tx);
-  textInsert(tx, " reviewed", {
+  textInsert(tx, ' reviewed', {
     at: { offset: 8, path: [0, 0] },
   });
 });
@@ -148,15 +151,22 @@ The editor must install `AuthoredPlugin` or `AuthoredReactPlugin`. Changing the 
 For an interactive mode control, set the intent on the mounted view, which `useEditor()` returns inside `EditorRoot`. The mounted view keeps its own mode, so `setView` on the editor passed to `EditorRoot` does not change what it shows:
 
 ```tsx
-const editor = useEditor();
+import { authoredSetView } from 'platejs/authored';
+import { useEditor } from 'platejs/react';
 
-authoredSetView(editor, { intent: "propose" });
+export function useProposeMode() {
+  const editor = useEditor();
+
+  return () => authoredSetView(editor, { intent: 'propose' });
+}
 ```
 
 To read the document with every pending change decided, switch the view to a preview:
 
 ```tsx
-authoredSetView(editor, { preview: "proposed" });
+import { authoredSetView } from 'platejs/authored';
+
+authoredSetView(editor, { preview: 'proposed' });
 ```
 
 | View                     | Visible content                                       | Writes                                         |
@@ -204,11 +214,13 @@ A view's policy belongs to that exact view. Selection, clipboard input, commands
 Read a page of pending changes, then decide the records you read:
 
 ```tsx
-const page = authoredChanges(editor, { authorId: "alice", limit: 50 });
+import { authoredChanges, authoredDecide } from 'platejs/authored';
+
+const page = authoredChanges(editor, { authorId: 'alice', limit: 50 });
 const result = authoredDecide(editor, {
-          action: "accept",
-          changes: page.items,
-        });
+  action: 'accept',
+  changes: page.items,
+});
 ```
 
 Use `action: 'reject'` to reject changes. `changes(query)` reads pending changes in document order, 50 at a time by default and at most 200. Pass a non-null page `cursor` to read the next page; a cursor whose changes have all left throws as stale. Narrow a page to a place with `at`, to one author with `authorId`, to one card with `group`, or to one exact `kind` (`'insert' | 'delete' | 'format' | 'move' | 'structure' | 'mixed'`). Pass `{ action, at, authorId? }` to `decide` to accept or reject every pending change touching a location or node key in one update, or `{ action, all: true, authorId? }` for the whole document. On a preview view, `at` takes a node key or path (a point or range throws `AuthoredPlaceError`) and runs before any other mutation in the same update.
@@ -222,12 +234,16 @@ Except for a split or join inside a top-level block, no revision covers where a 
 A decision names the changes as they were read, and a change whose revision moved since returns `stale`. A decision never waits on another author's pending change, which stays pending on what the decision leaves. Accepting a change can still need other changes of the same author accepted with it, such as a link that author split and then changed on one half, and rejecting one can need its dependants rejected. The result is then `blocked`, `with` names the changes it needs, and nothing applies. By default, the editor never decides a change you did not name, with one exception: in an editor with no shared sync room, an Editing write that replaces a selection holding another author's whole pending deletion accepts that deletion in the same undo step. Accepting a line someone typed right after another author's pending join applies without waiting for that join. The line stays where it is stored, and accepting the join later places it after the joined line, as deciding both at once does. Between different authors, the order of decisions can still change where such a line ends. It can also change where a line someone moved in Editing ends when the split that made it is rejected. Several decisions in one call decide together:
 
 ```tsx
-if (result.status === "blocked") {
-  const related = result.with.flatMap((id) => authoredChange(editor, id) ?? []);
+import { authoredChange } from 'platejs/authored';
+
+if (result?.status === 'blocked') {
+  const related = result.with.flatMap(
+    (id: string) => authoredChange(editor, id) ?? []
+  );
 
   authoredDecide(editor, [
-    { action: "accept", changes: page.items },
-    { action: "accept", changes: related },
+    { action: 'accept', changes: page.items },
+    { action: 'accept', changes: related },
   ]);
 }
 ```
@@ -235,11 +251,17 @@ if (result.status === "blocked") {
 Pass `cascade: true` on an `at`, `changes`, or `groups` decision to include required same-author dependencies atomically in the same update and undo step:
 
 ```tsx
-const decided = authoredDecide(editor, {
-  action: "accept",
-  groups: [card],
-  cascade: true,
-});
+import { authoredDecide, authoredGroups } from 'platejs/authored';
+
+const [firstCard] = authoredGroups(editor);
+
+if (firstCard) {
+  const decided = authoredDecide(editor, {
+    action: 'accept',
+    groups: [firstCard],
+    cascade: true,
+  });
+}
 ```
 
 Cascading activates only when every contributing decision in the call sets `cascade: true` and all matched changes share one author and one action. Foreign-author dependencies or opposite-verdict requirements fail closed as `blocked` with no document mutation, and `result.with` lists the blockers discovered so far. `authoredWithdraw` does not cascade.
@@ -247,10 +269,12 @@ Cascading activates only when every contributing decision in the call sets `casc
 Read semantic detail when the reviewer opens one change:
 
 ```tsx
+import { authoredDetails } from 'platejs/authored';
+
 const details = authoredDetails(editor, changeId);
 
 for (const part of details?.parts ?? []) {
-  // Render content, boundary, enclosure, grid, or property parts in review UI.
+  console.info(part.kind);
 }
 ```
 
@@ -300,17 +324,19 @@ Always inspect the result of `decide`:
 Read competing cross-author pending suggestions in document order with `authoredConflicts(editor, query?)` (`{ changeId?, groupId? }`):
 
 ```tsx
-import { authoredConflicts, authoredDecide } from "platejs/authored";
+import { authoredConflicts, authoredDecide } from 'platejs/authored';
 
 const conflicts = authoredConflicts(editor);
-const decided = authoredDecide(editor, {
-  action: "accept",
-  groups: [card],
-  onConflict: "either-or",
-});
+const decided = card
+  ? authoredDecide(editor, {
+      action: 'accept',
+      groups: [card],
+      onConflict: 'either-or',
+    })
+  : undefined;
 
-if (decided.status === "applied" && decided.dropped?.length) {
-  console.log("Dropped competing changes:", decided.dropped);
+if (decided && decided.status === 'applied' && decided.dropped?.length) {
+  console.log('Dropped competing changes:', decided.dropped);
 }
 ```
 
@@ -329,8 +355,10 @@ Moving another author's pending insertion in Editing mode attaches an Editing-ow
 Check `authoredCanRewind(editor, target?)` and call `authoredRewind(editor, target?)` (`{ changeId: string } | { stepId: string }`) to roll back a single review decision step back to pending without reverting unrelated intervening edits:
 
 ```tsx
+import { authoredCanRewind, authoredRewind } from 'platejs/authored';
+
 if (
-  decided?.status === "applied" &&
+  decided?.status === 'applied' &&
   decided.ids[0] &&
   authoredCanRewind(editor, { changeId: decided.ids[0] })
 ) {
@@ -345,7 +373,11 @@ Rewinding an either-or conflict accept restores both the accepted change and its
 `authoredChange(editor, id)` returns `null` once a change is no longer pending, whatever happened to it. Read `authoredOutcome(editor, id, incarnation?)` to learn what happened, such as inside a `authoredSubscribeChanges` listener over `delta.removed` or to label a comment thread on a suggestion:
 
 ```tsx
-const outcome = authoredOutcome(editor, changeId, incarnation);
+import { authoredOutcome } from 'platejs/authored';
+
+export function readChangeOutcome(changeId: string, incarnation?: number) {
+  return authoredOutcome(editor, changeId, incarnation);
+}
 ```
 
 | Result | Meaning |
@@ -420,13 +452,19 @@ editor applies the installed application schema and the review checks.
 ### Plain text and Markdown
 
 ```tsx
-import { serializePlainText } from "platejs";
+import { type Editor, serializePlainText } from 'platejs';
 import { markdownSerialize } from 'platejs/markdown';
 
-const text = serializePlainText(editor, { projection: "accepted" }).data;
-const markdown = markdownSerialize(editor, { projection: "proposed" });
+export function exportCleanContent(
+  editor: Editor,
+  downloadMarkdown: (markdown: string) => void
+) {
+  const text = serializePlainText(editor, { projection: 'accepted' }).data;
+  const markdown = markdownSerialize(editor, { projection: 'proposed' });
 
-if (markdown.ok) downloadMarkdown(markdown.data);
+  if (markdown.ok) downloadMarkdown(markdown.data);
+  return text;
+}
 ```
 
 Plain text and Markdown carry visible content only. Feature-owned format

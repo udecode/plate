@@ -55,40 +55,63 @@ import {
   webSocketHandler,
 } from "platejs/sync/server";
 
-const syncServer = createSyncServer({
-  authorize: async ({ room, token }) => {
-    const session = await verifySessionToken(token, room);
-    if (!session) return null;
+import { BaseEditorKit } from "@/components/editor/plugins-static";
 
-    if (!session.canEdit && !session.canSuggest) {
+type VerifiedSession = {
+  canDecide: boolean;
+  canEdit: boolean;
+  canSuggest: boolean;
+  expiresAt: number;
+  role: string;
+  userId: string;
+};
+
+export function buildSyncServer(
+  verifySessionToken: (
+    token: string | undefined,
+    room: string
+  ) => Promise<VerifiedSession | null>
+) {
+  const syncServer = createSyncServer({
+    authorize: async ({ room, token }) => {
+      const session = await verifySessionToken(token, room);
+      if (!session) return null;
+
+      if (!session.canEdit && !session.canSuggest) {
+        return {
+          access: "read",
+          actor: session.userId,
+          decide: false,
+          expiresAt: session.expiresAt,
+          meta: { role: session.role },
+        };
+      }
+
       return {
-        access: "read",
+        access: session.canEdit ? "edit" : "suggest",
         actor: session.userId,
-        decide: false,
+        decide: session.canDecide,
         expiresAt: session.expiresAt,
         meta: { role: session.role },
       };
-    }
+    },
+    editor: () =>
+      createEditor({
+        plugins: BaseEditorKit,
+        schema: { id: "workspace-doc", version: 1 },
+      }),
+    storage: memoryStorage(),
+    unload: "idle",
+  });
 
-    return {
-      access: session.canEdit ? "edit" : "suggest",
-      actor: session.userId,
-      decide: session.canDecide,
-      expiresAt: session.expiresAt,
-      meta: { role: session.role },
-    };
-  },
-  checkpointEvery: 64,
-  editor: () =>
-    createEditor({
-      plugins: BaseEditorKit,
-      schema: { id: "workspace-doc", version: 1 },
-    }),
-  storage: memoryStorage(),
-  unload: "idle",
-});
-
-const handleSocket = webSocketHandler(syncServer);
+  const handleSocket = webSocketHandler(syncServer);
+  return {
+    handleSocket,
+    parseSyncUpgradeProtocol,
+    SYNC_WEBSOCKET_PROTOCOL,
+    syncServer,
+  };
+}
 ```
 
 `webSocketTransport` negotiates `Sec-WebSocket-Protocol: editor-sync.1` on upgrade and delivers auth tokens inside protocol v2 `hello` and `reauth` frames rather than in URLs or upgrade headers. Return `{ stop: 'auth' }` or `{ stop: 'room' }` from `token()` to stop reconnects immediately on permanent access loss (`SyncStatus.stoppedReason`), or throw to retry transient failures with backoff. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room })`.
@@ -106,28 +129,43 @@ For server-side reads and mutations against a room head (including background ag
 Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId` (defaulting to `'local'` when omitted).
 
 ```tsx
+import type { DocumentValue } from "platejs";
 import { createEditor } from "platejs/react";
 import { webSocketTransport } from "platejs/sync";
+
+import { EditorKit } from "@/components/editor/plugins";
 import { CollaborationPlugin } from "@/components/editor/remote-cursor-overlay";
 
-const transport = webSocketTransport({
-  url: `wss://sync.example.com/rooms/${roomId}`,
-  token: () => fetchSyncToken(roomId),
-});
+export function createCollaborativeEditor({
+  currentUser,
+  fetchSyncToken,
+  initialSnapshot,
+  roomId,
+}: {
+  currentUser: { id: string };
+  fetchSyncToken: (roomId: string) => Promise<string>;
+  initialSnapshot?: DocumentValue;
+  roomId: string;
+}) {
+  const transport = webSocketTransport({
+    url: `wss://sync.example.com/rooms/${roomId}`,
+    token: () => fetchSyncToken(roomId),
+  });
 
-const editor = createEditor({
-  id: `doc-${roomId}`,
-  plugins: [
-    ...EditorKit,
-    CollaborationPlugin.create({
-      initial: initialSnapshot,
-      room: roomId,
-      transport,
-    }),
-  ],
-  schema: { id: "workspace-doc", version: 1 },
-  userId: currentUser.id,
-});
+  return createEditor({
+    id: `doc-${roomId}`,
+    plugins: [
+      ...EditorKit,
+      CollaborationPlugin.create({
+        initial: initialSnapshot,
+        room: roomId,
+        transport,
+      }),
+    ],
+    schema: { id: "workspace-doc", version: 1 },
+    userId: currentUser.id,
+  });
+}
 ```
 
 Give every production room a named `schema: { id, version }` identity. A peer whose compiled schema does not match the room stops with `stoppedReason: 'schema'` instead of corrupting the room.
@@ -139,13 +177,14 @@ Give every production room a named `schema: { id, version }` identity. A peer wh
 Subscribe to connection, access, decision rights, and outbox state with `useSyncStatus(editor)`. `SyncPlugin` enforces write admission in core while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and when `access === 'read'`, automatically exposing read-only state to the editor without overriding your own `readOnly` prop and clamping `AuthoredPlugin` to Suggesting mode under `access === 'suggest'`. Transient `'connecting'` and `'offline'` states remain writable so local edits queue into the reconnect buffer. Render `SyncStatusIndicator` and `SyncReview` to show live connection and grant badges, preview kept edits inline, and apply, suggest, recover, or discard edits that could not rebase automatically.
 
 ```tsx
+import type { Editor as PlateEditor } from "platejs";
 import { EditorRoot } from "platejs/react";
 import { useSyncStatus } from "platejs/sync/react";
 import { Editor, EditorContainer } from "@/components/editor/editor";
 import { SyncReview } from "@/components/editor/sync-review";
 import { SyncStatusIndicator } from "@/components/editor/sync-status-indicator";
 
-function CollaborativeEditor({ editor }: { editor: AppEditor }) {
+function CollaborativeEditor({ editor }: { editor: PlateEditor }) {
   const status = useSyncStatus(editor);
 
   return (
@@ -165,6 +204,15 @@ function CollaborativeEditor({ editor }: { editor: AppEditor }) {
 Use standalone sync helpers from `platejs/sync` to toggle online state, await convergence, recover from terminal stops, or resolve kept conflict items programmatically:
 
 ```tsx
+import {
+  syncDecide,
+  syncKept,
+  syncRecover,
+  syncRestart,
+  syncSetOnline,
+  syncWhenSynced,
+} from "platejs/sync";
+
 // Pause and resume sync, then wait until caught up with unsent === 0
 syncSetOnline(editor, false);
 syncSetOnline(editor, true);
@@ -189,30 +237,24 @@ for (const item of syncKept(editor)) {
 `platejs/sync/server` exports `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` and `postgresSyncSchemaSql(schema?)` with zero database driver dependencies. Wrap any PostgreSQL client (`pg`, `postgres`, `Bun.SQL`, or `@neondatabase/serverless`) in a `transaction` callback exposing `{ query(sql, params?) => Promise<{ rows }> }`.
 
 ```ts
-import { createSyncServer } from "platejs/sync/server";
-import { postgresStorage, postgresSyncSchemaSql } from "platejs/sync/server";
+import {
+  type PostgresQueryExecutor,
+  postgresStorage,
+  postgresSyncSchemaSql,
+} from "platejs/sync/server";
 
 // Optional: inspect or run DDL in your migration pipeline
-const ddl = postgresSyncSchemaSql("public");
+const ddl = postgresSyncSchemaSql(
+  "editor_sync_envelopes",
+  "editor_sync_snapshots"
+);
 
-const storage = postgresStorage({
-  autoMigrate: true,
-  schema: "public",
-  transaction: (fn) =>
-    sql.begin(async (tx) =>
-      fn({
-        query: async (text, params = []) => ({
-          rows: await tx.unsafe(text, [...params]),
-        }),
-      })
-    ),
-});
-
-const syncServer = createSyncServer({
-  authorize,
-  editor,
-  storage,
-});
+export function createPostgresLogStore(db: PostgresQueryExecutor) {
+  return postgresStorage(db, {
+    snapshotTable: "editor_sync_snapshots",
+    table: "editor_sync_envelopes",
+  });
+}
 ```
 
 `postgresStorage` stores room state as canonical `TEXT` JSON, acquires `SELECT ... FOR SHARE` row locks on reads and `SELECT ... FOR UPDATE` row locks on writes for atomic snapshots and monotonic `(epoch, head, revision)` CAS fencing (so it must connect to a primary read-write database rather than a read-only replica), and serializes optional `autoMigrate` DDL under `pg_advisory_xact_lock`.
@@ -225,23 +267,32 @@ const syncServer = createSyncServer({
 import { createEditor } from "platejs";
 import { syncRoom } from "platejs/sync/server";
 
-export const DocumentRoom = syncRoom({
-  authorize: async ({ room, token }) => {
-    const session = await verifySessionToken(token, room);
-    if (!session) return null;
+import { BaseEditorKit } from "@/components/editor/plugins-static";
 
-    return {
-      access: session.canEdit ? "edit" : "suggest",
-      actor: session.userId,
-      decide: session.canDecide,
-    };
-  },
-  editor: () =>
-    createEditor({
-      plugins: BaseEditorKit,
-      schema: { id: "workspace-doc", version: 1 },
-    }),
-});
+export function createDocumentRoom(
+  verifySessionToken: (
+    token: string | undefined,
+    room: string
+  ) => Promise<VerifiedSession | null>
+) {
+  return syncRoom({
+    authorize: async ({ room, token }) => {
+      const session = await verifySessionToken(token, room);
+      if (!session) return null;
+
+      return {
+        access: session.canEdit ? "edit" : "suggest",
+        actor: session.userId,
+        decide: session.canDecide,
+      };
+    },
+    editor: () =>
+      createEditor({
+        plugins: BaseEditorKit,
+        schema: { id: "workspace-doc", version: 1 },
+      }),
+  });
+}
 ```
 
 ## Server hooks and read projection
@@ -300,37 +351,47 @@ Coordinate multiple browser tabs under one exclusive leader so one upstream WebS
 
 ```ts title="multi-tab-sync.ts"
 import {
+  coordinatedStorageAdapter,
   coordinatedSyncTransport,
   createMultiTabCoordinator,
   mountMultiTabSocket,
-  webSocketMuxDial,
-} from "platejs/sync";
-import {
-  coordinatedStorageAdapter,
   mountMultiTabStorage,
+  type StorageAdapter,
+  webSocketMuxDial,
+  webSocketTransport,
 } from "platejs/sync";
 
-const coordinator = createMultiTabCoordinator({
-  scope: "org-1:user-1",
-});
+export function setupMultiTabSync(
+  openStorage: () => Promise<StorageAdapter>,
+  fetchSyncToken: (room: string) => Promise<string>
+) {
+  const coordinator = createMultiTabCoordinator({
+    scope: "org-1:user-1",
+  });
 
-mountMultiTabSocket({
-  host: coordinator,
-  openSocket: webSocketMuxDial("wss://sync.example.com/mux"),
-});
+  const muxDial = webSocketMuxDial("wss://sync.example.com/mux");
+  const socket = mountMultiTabSocket({
+    room: "article-1",
+    scope: "org-1:user-1",
+    url: muxDial.url,
+  });
 
-mountMultiTabStorage({
-  host: coordinator,
-  openStorage: () => openLocalSqliteStorage(),
-});
+  const storage = coordinatedStorageAdapter({
+    coordinator,
+    openStorage,
+  });
+  mountMultiTabStorage(storage);
 
-const transport = coordinatedSyncTransport({
-  coordinator,
-  room: "article-1",
-  token: () => fetchSyncToken("article-1"),
-});
+  const transport = coordinatedSyncTransport(
+    webSocketTransport({
+      token: () => fetchSyncToken("article-1"),
+      url: "wss://sync.example.com/rooms/article-1",
+    }),
+    { coordinator, scope: "org-1:user-1" }
+  );
 
-const storage = coordinatedStorageAdapter({ coordinator });
+  return { coordinator, socket, storage, transport };
+}
 ```
 
 Pair `webSocketMuxDial` with `multiplexWebSocketHandler(syncServer)` from `platejs/sync/server` on the WebSocket upgrade endpoint to multiplex up to `SYNC_MAX_MUX_CHANNELS` (`512`) independent virtual channels over one physical socket while keeping per-peer grants, projections, cursors, and echo suppression isolated.

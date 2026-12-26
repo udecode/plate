@@ -330,6 +330,7 @@ editor kit installs no renderer. An app that draws diagrams adds one to its copy
 of the insert menu:
 
 ```tsx
+import { WorkflowIcon } from 'lucide-react';
 import { CodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
@@ -488,6 +489,7 @@ For the runtime model, see [Plugin Input Rules](/docs/plugin-input-rules).
 Add a structural action that calls `CodeBlockPlugin` directly. Enable it only for a contiguous sibling selection with one homogeneous active state.
 
 ```tsx
+import { FileCodeIcon } from 'lucide-react';
 import { CodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
 
 const turnIntoItem = {
@@ -507,6 +509,7 @@ const turnIntoItem = {
 Add an item whose callback calls the installed code-block feature:
 
 ```tsx
+import { FileCodeIcon } from 'lucide-react';
 import { CodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
@@ -545,6 +548,14 @@ Produces transient syntax decorations with Lowlight. Syntax tokens are not store
 Install `CodeBlockPlugin`, then mutate code blocks through its command group.
 
 ```tsx
+import {
+  codeBlockInsert,
+  codeBlockSelectAll,
+  codeBlockTab,
+  codeBlockToggle,
+  codeBlockUntab,
+} from 'platejs';
+
 codeBlockInsert(editor);
 codeBlockToggle(editor);
 codeBlockTab(editor);

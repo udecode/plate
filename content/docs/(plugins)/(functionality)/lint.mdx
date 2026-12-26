@@ -101,6 +101,10 @@ store's `error` holds the failure.
 Set the rules through `initialState`, or pass new rules to `api.run`:
 
 ```ts
+import { lintRun } from 'platejs/lint';
+
+import { fillerWords } from '@/components/editor/lint';
+
 lintRun(editor, [commaSpacing, fillerWords]);
 ```
 
@@ -275,7 +279,9 @@ import { createEditor } from 'platejs';
 import { LintPlugin, lintFindings, lintFix } from 'platejs/lint';
 
 const editor = createEditor({
-  initialValue,
+  initialValue: [
+    { type: 'paragraph', children: [{ text: 'Hello , world' }] },
+  ],
   plugins: [
     LintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
   ],

@@ -30,7 +30,11 @@ import {
   getDocsTier,
 } from './pricing.ts';
 import { renderReleaseIndexMarkdown } from './releases.ts';
-import { buildSetupPrompt } from './setup-prompts.ts';
+import {
+  buildSetupPrompt,
+  QUICKSTART_MIGRATE_SOURCES,
+  QUICKSTART_MODES,
+} from './setup-prompts.ts';
 import { getTemplateSpotlight, TEMPLATE_DEMOS } from './template-demos.ts';
 
 export { proseChunks, type MarkdownChunk } from './docs-markdown-tokens.ts';
@@ -67,7 +71,7 @@ const COMPONENT_TAG_REGEX =
   /<Component(Preview|Source|Installation)\b([\s\S]*?)\/>/g;
 const REFERENCE_TAG_REGEX =
   /<(ApiReference|ComponentProps|SpecList)\b([\s\S]*?)\/>/g;
-const QUICKSTART_PROMPT_TAG_REGEX = /<QuickstartPrompt\b[^>]*\/>/g;
+const QUICKSTART_PROMPT_TAG_REGEX = /<QuickstartPrompt\b([^>]*)\/>/g;
 const DEVELOPMENT_ONLY_TAG_REGEX =
   /<DevelopmentOnly\b[^>]*>[\s\S]*?<\/DevelopmentOnly>/g;
 const STEPS_TAG_REGEX = /<Steps\b[^>]*>([\s\S]*?)<\/Steps>/g;
@@ -99,11 +103,31 @@ const EDITOR_COMPARISON_RENDERERS = {
 };
 const RAW_JSX_TAG_REGEX = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g;
 
-const DEFAULT_QUICKSTART_MARKDOWN = `\`\`\`text\n${buildSetupPrompt({
-  channel: 'beta',
-  framework: 'next',
-  setup: 'plate-ui',
-})}\n\`\`\``;
+function renderQuickstartPromptMarkdown(attributes: string) {
+  const defaultMode = readTagAttribute(attributes, 'defaultMode') ?? 'new';
+  const defaultFrom = readTagAttribute(attributes, 'defaultFrom') ?? 'v53';
+  const mode = QUICKSTART_MODES.find(({ id }) => id === defaultMode)?.id;
+  const from = QUICKSTART_MIGRATE_SOURCES.find(
+    ({ id }) => id === defaultFrom
+  )?.id;
+
+  if (!mode) {
+    throw new Error(`Invalid QuickstartPrompt defaultMode: ${defaultMode}`);
+  }
+  if (!from) {
+    throw new Error(`Invalid QuickstartPrompt defaultFrom: ${defaultFrom}`);
+  }
+
+  const prompt = buildSetupPrompt({
+    channel: 'beta',
+    framework: 'next',
+    from,
+    mode,
+    setup: 'plate-ui',
+  });
+
+  return `\`\`\`text\n${prompt}\n\`\`\``;
+}
 
 export function replaceComponentTags(
   markdown: string,
@@ -124,7 +148,11 @@ export function replaceComponentTags(
                   src: readTagAttribute(attributes, 'src'),
                 })
             )
-            .replace(QUICKSTART_PROMPT_TAG_REGEX, DEFAULT_QUICKSTART_MARKDOWN)
+            .replace(
+              QUICKSTART_PROMPT_TAG_REGEX,
+              (_match, attributes: string) =>
+                renderQuickstartPromptMarkdown(attributes)
+            )
         : text
     )
     .join('\n');

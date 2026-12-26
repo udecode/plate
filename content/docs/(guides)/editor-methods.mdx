@@ -48,6 +48,9 @@ handlers, effects, commands, and reads that should not cause a render. It
 throws when no matching editor is active.
 
 ```tsx title="components/insert-paragraph-button.tsx"
+import { nodesInsert } from 'platejs';
+import { useEditor } from 'platejs/react';
+
 const editor = useEditor();
 
 editor.update((tx) => {
@@ -69,6 +72,9 @@ selector may return an object or a list.
 that comparison and how `equalityFn` replaces it.
 
 ```tsx title="components/selection-state.tsx"
+import { selectionIsExpanded } from 'platejs';
+import { useEditorSelector } from 'platejs/react';
+
 const isSelectionExpanded = useEditorSelector(
   (editor) => selectionIsExpanded(editor),
   { dependsOn: 'selection' }

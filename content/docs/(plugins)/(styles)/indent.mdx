@@ -180,6 +180,8 @@ Sets a positive integer `indent` level on matching non-list blocks, clamped to `
 Sets or clears continuous paragraph indents in CSS pixels on matching blocks and returns `true` when at least one writable block changed. Setting a positive `indentStart` replaces discrete `indent` on non-list blocks and clamps to `indentMax * offset` when `indentMax` is configured. List items and continuation blocks inside a list family ignore `indentStart` and `firstLineIndent` writes while still accepting `indentEnd`.
 
 ```tsx
+import { indentSetParagraphIndent } from "platejs";
+
 indentSetParagraphIndent(editor, {
   indentStart: 36,
   indentEnd: 24,
@@ -254,9 +256,16 @@ Flat options for targeting blocks to indent, outdent, set, or clear.
 ```tsx
 import { indentDecrease, indentIncrease, useEditor } from 'platejs/react';
 
-const editor = useEditor();
-<>
-  <ToolbarButton onClick={() => indentIncrease(editor)}>Indent</ToolbarButton>
-  <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>
-</>
+import { ToolbarButton } from '@/components/editor/toolbar';
+
+export function IndentButtons() {
+  const editor = useEditor();
+
+  return (
+    <>
+      <ToolbarButton onClick={() => indentIncrease(editor)}>Indent</ToolbarButton>
+      <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>
+    </>
+  );
+}
 ```

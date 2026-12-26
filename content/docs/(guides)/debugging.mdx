@@ -70,13 +70,13 @@ const editor = createEditor({
       initialState: {
         logLevel: 'info',
         logger: {
-          error: (message, type, details) => {
+          error: (message: string, type?: string, details?: unknown) => {
             console.error(`Custom Error: ${message}`, type, details);
           },
-          warn: (message, type, details) => {
+          warn: (message: string, type?: string, details?: unknown) => {
             console.warn(`Custom Warn: ${message}`, type, details);
           },
-          info: (message, type, details) => {
+          info: (message: string, type?: string, details?: unknown) => {
             console.info(`Custom Info: ${message}`, type, details);
           },
         },
@@ -197,13 +197,14 @@ fields also need redaction:
 ```ts
 import { setDebugValueScrubber } from 'platejs';
 
-setDebugValueScrubber((key, value) => {
-  if (key === 'text' || key === 'src') return '[redacted]';
+setDebugValueScrubber((value: unknown) => {
+  if (typeof value === 'object' && value !== null && 'src' in value) {
+    return { ...value, src: '[redacted]' };
+  }
   return value;
 });
 ```
 
-The callback has type `(key: string, value: unknown) => unknown` and runs
-before default text redaction. Returning the exact original `value` preserves
-that default processing. Pass `null` or `undefined` to restore the default
-scrubber.
+The callback has type `(value: unknown) => unknown` and runs before default
+text redaction. Returning the exact original `value` preserves that default
+processing. Pass `null` to restore the default scrubber.

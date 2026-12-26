@@ -19,22 +19,50 @@ description: Render irreversibly redacted, zero-network, metadata-scrubbed, and 
 
 ## Quickstart
 
-```ts
-import { createPlaywrightRenderer, renderCompliancePdf } from '@/server/plate-security/compliance-pdf';
-import { kernel, syncServer } from '@/server/security';
+Import `createPlaywrightRenderer` and `renderCompliancePdf` from your installed `@/server/plate-security/compliance-pdf` copy alongside your application's `kernel`, `syncServer`, and base `plugins`:
 
-export const result = await renderCompliancePdf({
-  attestationKey: { algorithm: 'hmac-sha256', secret: process.env.PDF_SIGNING_SECRET! },
-  auditStore: kernel.auditStore,
-  grant,
-  plugins: editorPlugins,
-  policyVersion: kernel.profile.policyVersion,
-  redaction: kernel.redactionPolicy ?? {},
-  renderer: createPlaywrightRenderer({ browser }),
-  room: 'contract-42',
-  server: syncServer,
-  watermark: { recipient: 'auditor@acme.com' },
-});
+```ts
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import type { SyncGrant, SyncServer } from 'platejs/sync/server';
+
+import {
+  createPlaywrightRenderer,
+  type PlaywrightBrowserLike,
+  renderCompliancePdf,
+} from '@/server/plate-security/compliance-pdf';
+import type {
+  AuditStore,
+  RedactionPolicy,
+} from '@/server/plate-security/security-kernel';
+
+const editorPlugins = [ParagraphPlugin, HeadingPlugin, BoldPlugin] as const;
+
+export async function exportContractPdf(params: {
+  readonly browser: PlaywrightBrowserLike;
+  readonly grant: SyncGrant;
+  readonly kernel: {
+    readonly auditStore: AuditStore;
+    readonly profile: { readonly policyVersion: string };
+    readonly redactionPolicy?: RedactionPolicy;
+  };
+  readonly syncServer: SyncServer;
+}) {
+  return renderCompliancePdf({
+    attestationKey: {
+      algorithm: 'hmac-sha256',
+      secret: process.env.PDF_SIGNING_SECRET!,
+    },
+    auditStore: params.kernel.auditStore,
+    grant: params.grant,
+    plugins: editorPlugins,
+    policyVersion: params.kernel.profile.policyVersion,
+    redaction: params.kernel.redactionPolicy ?? {},
+    renderer: createPlaywrightRenderer({ browser: params.browser }),
+    room: 'contract-42',
+    server: params.syncServer,
+    watermark: { recipient: 'auditor@acme.com' },
+  });
+}
 ```
 
 ## Private reference included

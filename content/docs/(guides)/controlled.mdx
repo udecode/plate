@@ -141,12 +141,20 @@ To extract plain text inside `onValueChange`, pass the live `editor` to
 ```tsx title="components/editor.tsx"
 import { EditorRoot, serializePlainText } from 'platejs/react';
 
-<EditorRoot
-  editor={editor}
-  onValueChange={({ editor }) => {
-    onPlainTextChange(serializePlainText(editor).data);
-  }}
-/>
+export function PlainTextEditor({
+  onPlainTextChange,
+}: {
+  onPlainTextChange: (text: string) => void;
+}) {
+  return (
+    <EditorRoot
+      editor={editor}
+      onValueChange={({ editor }) => {
+        onPlainTextChange(serializePlainText(editor).data);
+      }}
+    />
+  );
+}
 ```
 
 Import `serializePlainText` from `platejs` or `platejs/react`. It returns

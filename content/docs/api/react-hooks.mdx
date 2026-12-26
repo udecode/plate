@@ -34,28 +34,55 @@ editor's document and comment anchors before you switch users. Thread rows come
 from your tables:
 
 ```tsx
-const [userId, setUserId] = useState(session.user.id);
-const [snapshot, setSnapshot] = useState(saved);
-const editor = useCreateEditor({
-  initialValue: snapshot.document,
-  plugins: [
-    ...plugins,
-    CommentsPlugin.configure({
-      initialState: {
-        initialComments: { anchors: snapshot.commentAnchors, threads },
-      },
-    }),
-  ],
-  userId,
-});
+import { useState } from "react";
+import { type DocumentValue, type Plugin, valueGet } from "platejs";
+import {
+  type CommentAnchors,
+  type CommentThread,
+  CommentsPlugin,
+  commentsAnchors,
+} from "platejs/comments";
+import { useCreateEditor } from "platejs/react";
 
-const switchUser = (nextUserId: string) => {
-  setSnapshot({
-    commentAnchors: commentsAnchors(editor),
-    document: valueGet(editor),
-  });
-  setUserId(nextUserId);
+type SavedDocument = {
+  commentAnchors: CommentAnchors;
+  document: DocumentValue;
 };
+
+export function useSwitchableUserEditor(params: {
+  plugins: readonly Plugin[];
+  saved: SavedDocument;
+  session: { user: { id: string } };
+  threads: readonly CommentThread[];
+}) {
+  const [userId, setUserId] = useState(params.session.user.id);
+  const [snapshot, setSnapshot] = useState(params.saved);
+  const editor = useCreateEditor({
+    initialValue: snapshot.document,
+    plugins: [
+      ...params.plugins,
+      CommentsPlugin.configure({
+        initialState: {
+          initialComments: {
+            anchors: snapshot.commentAnchors,
+            threads: params.threads,
+          },
+        },
+      }),
+    ],
+    userId,
+  });
+
+  const switchUser = (nextUserId: string) => {
+    setSnapshot({
+      commentAnchors: commentsAnchors(editor),
+      document: valueGet(editor),
+    });
+    setUserId(nextUserId);
+  };
+
+  return { editor, switchUser };
+}
 ```
 
 A comment change still waiting on `mutate` at the switch reaches your tables
@@ -114,9 +141,14 @@ an explicit editor instance. The selector runs inside a read callback (`editor.r
 UI does not need to open a read boundary by hand.
 
 ```typescript
-const isBold = useEditorSelector((editor) => {
-  return marksGet(editor)?.bold === true;
-});
+import { marksGet } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useIsBold() {
+  return useEditorSelector((current) => {
+    return marksGet(current)?.bold === true;
+  });
+}
 ```
 
 Pass an explicit editor as the first argument for toolbars, containers, root
@@ -124,12 +156,17 @@ readers, or app chrome that receives an editor directly or renders outside that
 editor's `EditorRoot` provider:
 
 ```typescript
-const rootEditor = useRootEditor("header");
-const headerCount = useEditorSelector(
-  rootEditor,
-  (editor) => childrenGet(editor).length,
-  { dependsOn: "document" }
-);
+import { childrenGet } from "platejs";
+import { useEditorSelector, useRootEditor } from "platejs/react";
+
+export function useHeaderCount() {
+  const rootEditor = useRootEditor("header");
+  return useEditorSelector(
+    rootEditor,
+    (current) => childrenGet(current).length,
+    { dependsOn: "document" }
+  );
+}
 ```
 
 A selector may return an object or a list. The hook renders the component again
@@ -137,10 +174,15 @@ only when a value inside it changes, as
 [Selector results](/docs/api/react-hooks#selector-results) describes.
 
 ```typescript
-const marks = useEditorSelector((editor) => ({
-  bold: marksGet(editor)?.bold === true,
-  italic: marksGet(editor)?.italic === true,
-}));
+import { marksGet } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useActiveMarks() {
+  return useEditorSelector((current) => ({
+    bold: marksGet(current)?.bold === true,
+    italic: marksGet(current)?.italic === true,
+  }));
+}
 ```
 
 Use `options.dependsOn` to scope invalidation to a single dependency or a
@@ -160,16 +202,22 @@ open and updates on every commit. Passing an empty array (`dependsOn: []`) or an
 invalid entry throws `TypeError` synchronously during render.
 
 ```typescript
-// Include "document" when reading selection because a block
-// selection's end offset follows the selected block's text length.
-const selection = useEditorSelector((editor) => selectionGet(editor), {
-  dependsOn: ["selection", "document"],
-});
+import { selectionGet } from "platejs";
+import { useEditorSelector } from "platejs/react";
 
-const readOnly = useEditorSelector(
-  (editor) => editor.state.readOnly,
-  { dependsOn: "readOnly" }
-);
+export function useSelectionAndReadOnly() {
+  // Include "document" when reading selection because a block
+  // selection's end offset follows the selected block's text length.
+  const selection = useEditorSelector((current) => selectionGet(current), {
+    dependsOn: ["selection", "document"],
+  });
+
+  const readOnly = useEditorSelector((current) => current.state.readOnly, {
+    dependsOn: "readOnly",
+  });
+
+  return { readOnly, selection };
+}
 ```
 
 Selectors always call the latest render's function, so they can close over
@@ -178,9 +226,14 @@ component props without a dependency list. Prefer the
 rendering editor content.
 
 ```typescript
-const matchingText = useEditorSelector((editor) =>
-  textString(editor, []).includes(query)
-);
+import { textString } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useHasMatchingText(query: string) {
+  return useEditorSelector((current) =>
+    textString(current, []).includes(query)
+  );
+}
 ```
 
 #### `useStateFieldValue<T>(field, options?): T`
@@ -188,7 +241,17 @@ const matchingText = useEditorSelector((editor) =>
 Subscribe to one `defineStateField` value.
 
 ```tsx
-const title = useStateFieldValue(documentTitle);
+import { defineStateField } from "platejs";
+import { useStateFieldValue } from "platejs/react";
+
+const documentTitle = defineStateField({
+  key: "document.title",
+  initial: () => "Untitled",
+});
+
+export function useDocumentTitle() {
+  return useStateFieldValue(documentTitle);
+}
 ```
 
 The hook re-evaluates when that field key appears in `change.dirtyStateKeys`
@@ -202,9 +265,14 @@ document meta controls.
 Create a setter for one `defineStateField` value.
 
 ```tsx
-const setTitle = useSetStateField(documentTitle);
+import { useSetStateField } from "platejs/react";
 
-setTitle("Q3 Launch Brief", { history: "new-batch", tags: "title-input" });
+export function useRenameDocument() {
+  const setTitle = useSetStateField(documentTitle);
+
+  return () =>
+    setTitle("Q3 Launch Brief", { history: "new-batch", tags: "title-input" });
+}
 ```
 
 The setter writes through `editor.update` and preserves DOM selection by
@@ -220,8 +288,19 @@ callback on the active editor or an explicit editor passed as the first
 argument.
 
 ```tsx
-const status = usePluginStore(AIPlugin, "status");
-const mode = usePluginStore(editor, AIPlugin, (state) => state.mode);
+import { AIPlugin } from "platejs/ai";
+import { usePluginStore } from "platejs/react";
+
+export function useAIStatus() {
+  const status = usePluginStore(AIPlugin, "status");
+  const mode = usePluginStore(
+    editor,
+    AIPlugin,
+    (pluginState: { mode?: string }) => pluginState.mode
+  );
+
+  return { mode, status };
+}
 ```
 
 #### `useViewStore(plugin, key | selector, options?)`
@@ -236,9 +315,19 @@ from `useEditor()` when UI rendered outside `EditorRoot` must share that
 `EditorRoot`'s view state. Writes in another view do not run this selector.
 
 ```tsx
-const open = useViewStore(DetailsPlugin, (state) => state.openKeys.has(key));
-const armed = useViewStore(FormatPainterPlugin, "armed");
-const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
+import { DetailsPlugin } from "platejs/details";
+import { FormatPainterPlugin, useViewStore } from "platejs/react";
+
+export function useViewFlags(key: string) {
+  const open = useViewStore(
+    DetailsPlugin,
+    (viewState: { openKeys: Set<string> }) => viewState.openKeys.has(key)
+  );
+  const armed = useViewStore(FormatPainterPlugin, "armed");
+  const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
+
+  return { armed, explicitArmed, open };
+}
 ```
 
 Pass `options.equalityFn` with a selector callback to replace the default
@@ -254,17 +343,21 @@ fragment, re-evaluating on selection and document commits.
 Create undo/redo commands and keyboard handling.
 
 ```tsx
-const history = useEditorHistory();
+import { useEditorHistory } from "platejs/react";
 
-return (
-  <button
-    aria-busy={history.pending !== null}
-    disabled={!history.canUndo}
-    onClick={history.undo}
-  >
-    Undo
-  </button>
-);
+export function UndoButton() {
+  const history = useEditorHistory();
+
+  return (
+    <button
+      aria-busy={history.pending !== null}
+      disabled={!history.canUndo}
+      onClick={history.undo}
+    >
+      Undo
+    </button>
+  );
+}
 ```
 
 Pass `options.root` to bind history controls to one root in the current
@@ -320,8 +413,12 @@ the rule above, so it replays a change no view shows. It returns synchronously;
 only a live-session replay returns `pending` with a `settled` promise:
 
 ```typescript
-const result = undo(editor);
-const outcome = result.status === "pending" ? await result.settled : result;
+import { type Editor, undo } from "platejs";
+
+export async function undoAndSettle(editor: Editor) {
+  const result = undo(editor);
+  return result.status === "pending" ? await result.settled : result;
+}
 ```
 
 Mounted controls deliver every final outcome to the exact initiating editor
@@ -329,18 +426,24 @@ surface. Handle expected outcomes such as `blocked`, `busy`, `empty`,
 `failed`, and `unavailable` on `PlateView`:
 
 ```tsx
-import { PlateView } from 'platejs/react';
+import { PlateView } from "platejs/react";
 
-<PlateView
-  onHistoryReplay={({ direction, result }) => {
-    if (result?.status === "blocked") {
-      showHistoryConflict(direction, result);
-    }
-    if (result?.status === "unavailable" && result.reason === "hidden") {
-      console.info(direction, result.reason);
-    }
-  }}
-/>
+declare function showHistoryConflict(direction: string, result: unknown): void;
+
+export function HistorySurface() {
+  return (
+    <PlateView
+      onHistoryReplay={({ direction, result }) => {
+        if (result?.status === "blocked") {
+          showHistoryConflict(direction, result);
+        }
+        if (result?.status === "unavailable" && result.reason === "hidden") {
+          console.info(direction, result.reason);
+        }
+      }}
+    />
+  );
+}
 ```
 
 When the rule above refuses the undo shortcut or a native history input, the
@@ -462,9 +565,14 @@ Its DOM helper calls (`focusEditor`, `toDOMNode`, `getEditableElement`, etc.) ru
 view it edits, even after focus moves to the button:
 
 ```tsx
-const note = useRootEditor("note");
+import { focusEditor } from "platejs";
+import { useRootEditor } from "platejs/react";
 
-return <button onClick={() => focusEditor(note)}>Edit note</button>;
+export function EditNoteButton() {
+  const note = useRootEditor("note");
+
+  return <button onClick={() => focusEditor(note)}>Edit note</button>;
+}
 ```
 
 While no `PlateView` in its `EditorRoot` shows the root, `editable()`
@@ -516,9 +624,14 @@ Create root chrome props for mouse interaction outside the editable content,
 such as margin clicks and drag selection around a root.
 
 ```tsx
-const chrome = useRootChrome("body");
+import type { ReactNode } from "react";
+import { useRootChrome } from "platejs/react";
 
-return <div {...chrome.props}>{children}</div>;
+export function BodyChrome({ children }: { children: ReactNode }) {
+  const chrome = useRootChrome("body");
+
+  return <div {...chrome.props}>{children}</div>;
+}
 ```
 
 Pass `selection: 'end'` for chrome that should place the caret at the end of a
@@ -562,6 +675,8 @@ inline elements use `text`, so they stay off under a selected parent block.
 Caption or descendant editing UI uses `intersects`.
 
 ```ts
+import type { NodeKey, Path } from "platejs";
+
 type UseElementSelectedOptions = {
   at?: NodeKey | Path | null;
   mode?: "intersects" | "collapsed" | "node" | "object" | "text";
@@ -576,7 +691,12 @@ called outside a matching element provider. Pass a plugin descriptor before the
 selector to read that plugin's ancestor element with its exact schema type.
 
 ```tsx
-const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);
+import { TableRowPlugin } from "platejs/table";
+import { useElementSelector } from "platejs/react";
+
+export function useTableRowHeight() {
+  return useElementSelector(TableRowPlugin, (node) => node.height);
+}
 ```
 
 Pass `options.equalityFn` to replace the default
@@ -590,7 +710,11 @@ UI that displays or derives live path state during render; event handlers can
 call `nodesPath(editor, element)` and return early when it is not mounted.
 
 ```tsx
-const depth = usePath((path) => path.length);
+import { usePath } from "platejs/react";
+
+export function useElementDepth() {
+  return usePath((path) => path.length);
+}
 ```
 
 Without a selector, the hook compares paths with `pathEquals`. With one,
@@ -607,8 +731,15 @@ returns `null` during server rendering or when the ref is unmounted, belongs to
 another editor, or has no native selection range.
 
 ```tsx
-const geometry = useSelectionGeometry({ editableRef });
-const referenceRect = geometry?.boundingRect ?? null;
+import type { RefObject } from "react";
+import { useSelectionGeometry } from "platejs/react";
+
+export function useToolbarReferenceRect(
+  editableRef: RefObject<HTMLElement | null>
+) {
+  const geometry = useSelectionGeometry({ editableRef });
+  return geometry?.boundingRect ?? null;
+}
 ```
 
 `RangeGeometry` contains `boundingRect`, `focusRect`, `rects`, `clipRect` and
@@ -631,10 +762,21 @@ overflow. Either way it never paints over controls outside the editor. A
 `position: fixed` caret escapes that box.
 
 ```tsx
-const geometry = useSelectionGeometry({ editableRef });
-const caret = geometry?.visible?.focusRect;
+import type { RefObject } from "react";
+import { useSelectionGeometry } from "platejs/react";
 
-if (!caret || !geometry.clipRect) return null;
+export function CaretOverlay({
+  editableRef,
+}: {
+  editableRef: RefObject<HTMLElement | null>;
+}) {
+  const geometry = useSelectionGeometry({ editableRef });
+  const caret = geometry?.visible?.focusRect;
+
+  if (!caret || !geometry.clipRect) return null;
+
+  return <div style={{ left: caret.left, top: caret.top }} />;
+}
 ```
 
 The geometry updates on scroll, resize and layout changes, and when a `class`
@@ -654,9 +796,17 @@ the ref is unmounted. Call it while measuring, such as inside a virtual anchor's
 `getBoundingClientRect`.
 
 ```tsx
-const clip = useEditableClip({ editableRef });
-const lines = clip(element.getClientRects());
-const hidden = lines.length === 0;
+import type { RefObject } from "react";
+import { useEditableClip } from "platejs/react";
+
+export function useIsElementHidden(
+  editableRef: RefObject<HTMLElement | null>,
+  element: Element
+) {
+  const clip = useEditableClip({ editableRef });
+  const lines = clip(element.getClientRects());
+  return lines.length === 0;
+}
 ```
 
 Cuts made before the next `await` share one read of the visible area. Mounting
@@ -700,18 +850,28 @@ value. Use it too when the component must render each time the selector builds
 a new object.
 
 ```typescript
-const children = useEditorSelector((editor) => childrenGet(editor), {
-  equalityFn: Object.is,
-});
+import { childrenGet } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useDocumentChildren() {
+  return useEditorSelector((current) => childrenGet(current), {
+    equalityFn: Object.is,
+  });
+}
 ```
 
 To render after every commit, select the commit's version number. Each commit
 increases it by one:
 
 ```typescript
-const version = useEditorSelector(
-  (editor) => lastCommitGet(editor)?.version ?? 0
-);
+import { lastCommitGet } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useCommitVersion() {
+  return useEditorSelector(
+    (current) => lastCommitGet(current)?.version ?? 0
+  );
+}
 ```
 
 ## Feature subpath hooks

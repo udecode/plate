@@ -80,6 +80,7 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/components/editor/basic-nodes';
 import {
+  type DeepResearchRunProducer,
   DeepResearchCitationKit,
   DeepResearchWorkspace,
   ResearchPlanCard,
@@ -89,7 +90,6 @@ import {
 import { Editor, EditorContainer } from '@/components/editor/editor';
 import { SuggestionKit } from '@/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
-import { runResearchBrief } from '@/lib/research-producer';
 
 const PLUGINS = [
   ...BasicNodesKit,
@@ -100,6 +100,7 @@ const PLUGINS = [
 export function ResearchBriefEditor(props: {
   orgPolicy: OrgDeepResearchManagedPolicy;
   plan: ResearchPlan;
+  produce: DeepResearchRunProducer;
   report: ResearchReportDraft;
   sources: readonly ResearchSourceRecord[];
   steps: readonly ResearchStepRecord[];
@@ -115,7 +116,7 @@ export function ResearchBriefEditor(props: {
     initialSources: props.sources,
     initialSteps: props.steps,
     orgPolicy: props.orgPolicy,
-    produce: runResearchBrief,
+    produce: props.produce,
   });
 
   return (
@@ -136,7 +137,7 @@ export function ResearchBriefEditor(props: {
           onApprove={() => void research.runPlan()}
           onEffortChange={research.setEffort}
           onPlanChange={research.setPlan}
-          orgPolicy={FIXTURES.orgPolicy}
+          orgPolicy={props.orgPolicy}
           plan={research.plan}
           running={research.running}
         />

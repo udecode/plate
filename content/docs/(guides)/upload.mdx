@@ -152,15 +152,29 @@ the active `documentId`, as in the configuration above.
 ## Submit, retry, and observe files
 
 ```tsx
-import { getPluginStore } from 'platejs';
+import { type Editor, getPluginStore, type NodeKey } from 'platejs';
+import {
+  uploadCancel,
+  uploadFitsAfter,
+  UploadPlugin,
+  uploadRetry,
+  uploadSubmit,
+} from 'platejs/upload';
 
-uploadSubmit(editor, files, { after: blockKey });
-uploadSubmit(editor, files, { kind: 'image' });
-uploadSubmit(editor, files, { slot: draftKey });
-uploadRetry(editor, draftKey);
-uploadCancel(editor, draftKey);
-getPluginStore(editor, UploadPlugin).get('accept', 'image');
-uploadFitsAfter(editor, draftKey);
+export function manageUploads(
+  editor: Editor,
+  files: FileList | File[],
+  blockKey: NodeKey,
+  draftKey: NodeKey
+) {
+  uploadSubmit(editor, files, { after: blockKey });
+  uploadSubmit(editor, files, { kind: 'image' });
+  uploadSubmit(editor, files, { slot: draftKey });
+  uploadRetry(editor, draftKey);
+  uploadCancel(editor, draftKey);
+  getPluginStore(editor, UploadPlugin).get('accept', 'image');
+  uploadFitsAfter(editor, draftKey);
+}
 ```
 
 `submit` accepts `File[]` or `FileList`. It validates the whole batch before
@@ -212,19 +226,25 @@ update, check the batch with `admit`, insert the drafts it returns, then name
 each file's draft with `fill`:
 
 ```ts
-import { UploadPlugin, uploadAdmit } from 'platejs/upload';
-import { blocksInsert } from 'platejs';
+import { blocksInsert, type Editor } from 'platejs';
+import { uploadAdmit } from 'platejs/upload';
 
-editor.update((tx) => {
-  const batch = uploadAdmit(tx, files, { kind: 'image' });
+export function insertImageCards(editor: Editor, files: FileList | File[]) {
+  editor.update((tx) => {
+    const batch = uploadAdmit(tx, files, { kind: 'image' });
 
-  if (!batch || 'failure' in batch) return;
+    if (!batch || 'failure' in batch) return;
 
-  blocksInsert(tx, batch.drafts.map((draft) => ({ children: [draft], type: 'card' })), { at: [0] });
-  batch.fill(
-    batch.drafts.flatMap((_draft, index) => tx.key([index, 0]) ?? [])
-  );
-});
+    blocksInsert(
+      tx,
+      batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
+      { at: [0] }
+    );
+    batch.fill(
+      batch.drafts.flatMap((_draft, index) => tx.key([index, 0]) ?? [])
+    );
+  });
+}
 ```
 
 Here `card` is an element of your app whose content takes one `image` or
@@ -293,20 +313,27 @@ import { definePlugin } from 'platejs/react';
 const carriesFiles = (event: React.DragEvent) =>
   event.dataTransfer.types.includes('Files');
 
-export const MyFileDropPlugin = definePlugin({ key: 'myFileDrop', build() { return [provide(domEventFacet, { on: {
-    dragOver: ({ event }) => {
-      if (!carriesFiles(event)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-      return true;
-    },
-    drop: ({ event }) => {
-      if (!carriesFiles(event)) return;
-      event.preventDefault();
-      // Handle event.dataTransfer.files here.
-      return true;
-    },
-  }, pluginKey: 'myFileDrop' })]; } });
+export const MyFileDropPlugin = definePlugin({
+  key: 'myFileDrop',
+  build: () => [
+    provide(domEventFacet, {
+      on: {
+        dragOver: ({ event }: { event: React.DragEvent }) => {
+          if (!carriesFiles(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          return true;
+        },
+        drop: ({ event }: { event: React.DragEvent }) => {
+          if (!carriesFiles(event)) return;
+          event.preventDefault();
+          return true;
+        },
+      },
+      pluginKey: 'myFileDrop',
+    }),
+  ],
+});
 ```
 
 ## Pasted pictures
@@ -385,12 +412,13 @@ export function createLocalBlobEditor() {
   const editor = createEditor({
     plugins: [
       ...MediaKit,
-      UploadPlugin.configure({ initialState: {
-                  upload: createBlobUploadHandler(store, {
-                    maxBytes: 16 * 1024 * 1024,
-                    push: false,
-                  }),
-                } }),
+      UploadPlugin.configure({
+        initialState: {
+          upload: createBlobUploadHandler(store, {
+            push: false,
+          }),
+        },
+      }),
           nodeView({ component: UploadElement, hydrate: 'eager', type: UploadPlugin.key })
     ],
   });

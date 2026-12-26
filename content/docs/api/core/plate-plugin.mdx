@@ -120,9 +120,18 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   `useViewStore`. See [View state](/docs/plugin-context#view-state).
 
   ```ts
-  initialViewState: (): BaseDetailsViewState => ({
-    openKeys: new Set(),
-  }),
+  import { pluginStoreFacet, provide } from 'platejs';
+
+  type DetailsViewState = {
+    openKeys: Set<string>;
+  };
+
+  provide(pluginStoreFacet, {
+    initialViewState: (): DetailsViewState => ({
+      openKeys: new Set(),
+    }),
+    key: 'details',
+  });
   ```
 - `component` (`NodeComponent | keyof HTMLElementTagNameMap` *(optional)*):
 

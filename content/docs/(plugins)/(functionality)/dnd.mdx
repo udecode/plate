@@ -141,32 +141,50 @@ The indicator moves on every `dragover`, so position it with `transform`, which 
 `drag.start` also returns inert clones of the dragged blocks (stripping `iframe`, `embed`, and `object` descendants so embeds never stall drag start) and the pointer's offset from the first one. The kit's `startBlockDrag` places up to three blocks over the dragged block at half opacity (appending a `+N more` pill when more blocks are selected), with no background, and hands them to the browser as the drag image:
 
 ```tsx
-onDragStart={(event) => {
-  const drag = startEditorDrag(editor, event.nativeEvent, { node: element });
+import { resolveDOMNode, startEditorDrag } from 'platejs';
+import type { RenderNodeWrapperProps } from 'platejs/react';
 
-  if (!drag) {
-    event.preventDefault();
-    return;
-  }
+function DragImageButton({ editor, element }: RenderNodeWrapperProps) {
+  return (
+    <button
+      draggable
+      type="button"
+      onDragStart={(event) => {
+        const drag = startEditorDrag(editor, event.nativeEvent, {
+          node: element,
+        }) as {
+          origin: { x: number; y: number };
+          previews: readonly HTMLElement[];
+        } | null;
 
-  const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
-  const image = document.createElement('div');
+        if (!drag) {
+          event.preventDefault();
+          return;
+        }
 
-  image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
-  image.className = 'flow-root opacity-50';
-  image.append(...drag.previews.slice(0, 3));
+        const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
+        const image = document.createElement('div');
 
-  if (drag.previews.length > 3) {
-    const more = document.createElement('div');
-    more.textContent = `+${drag.previews.length - 3} more`;
-    image.append(more);
-  }
+        image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
+        image.className = 'flow-root opacity-50';
+        image.append(...drag.previews.slice(0, 3));
 
-  document.body.append(image);
-  event.dataTransfer.setDragImage(image, drag.origin.x, drag.origin.y);
-  // The browser snapshots the image during dragstart.
-  requestAnimationFrame(() => image.remove());
-}}
+        if (drag.previews.length > 3) {
+          const more = document.createElement('div');
+          more.textContent = `+${drag.previews.length - 3} more`;
+          image.append(more);
+        }
+
+        document.body.append(image);
+        event.dataTransfer.setDragImage(image, drag.origin.x, drag.origin.y);
+        // The browser snapshots the image during dragstart.
+        requestAnimationFrame(() => image.remove());
+      }}
+    >
+      ⠿
+    </button>
+  );
+}
 ```
 
 Only the faded blocks follow the pointer. A block that paints its own background, such as a code block or a table cell, keeps that background at half opacity.
@@ -176,13 +194,21 @@ Only the faded blocks follow the pointer. A block that paints its own background
 `transferMove` runs the same rules as a drop. Each call is one undo step and returns its outcome.
 
 ```tsx
-const outcome = transferMove(editor, {
-  nodes: [editor.key(element)],
-  to: { edge: 'after', key: editor.key(target) },
-});
+import { type ElementNode, transferMove } from 'platejs';
 
-if (outcome.status === 'refused') {
-  console.warn(outcome.reason);
+function moveBlockAfter(element: ElementNode, target: ElementNode) {
+  const nodeKey = editor.key(element);
+  const targetKey = editor.key(target);
+  if (!nodeKey || !targetKey) return;
+
+  const outcome = transferMove(editor, {
+    nodes: [nodeKey],
+    to: { edge: 'after', key: targetKey },
+  });
+
+  if (outcome.status === 'refused') {
+    console.warn(outcome.reason);
+  }
 }
 ```
 
@@ -199,10 +225,18 @@ Text moved or copied to a `point` lands there as a paste would. [`sliceLandingFa
 `to` also accepts a block's side, `{ key, side: 'start' | 'end' }`, which places the blocks beside it when a feature builds side landings, such as the Column plugin. A side takes only a move inside one document; a copy refuses with `policy`. Ask before offering the action, as the handle menu does:
 
 ```tsx
-const to = { key: editor.key(previous), side: 'end' } as const;
+import { type ElementNode, transferCheck, transferMove } from 'platejs';
 
-if (transferCheck(editor, { nodes: [editor.key(element)], to }).admitted) {
-  transferMove(editor, { announce: 'Moved beside', nodes: [editor.key(element)], to });
+function moveBlockBeside(element: ElementNode, previous: ElementNode) {
+  const nodeKey = editor.key(element);
+  const previousKey = editor.key(previous);
+  if (!nodeKey || !previousKey) return;
+
+  const to = { key: previousKey, side: 'end' } as const;
+
+  if (transferCheck(editor, { nodes: [nodeKey], to }).admitted) {
+    transferMove(editor, { announce: 'Moved beside', nodes: [nodeKey], to });
+  }
 }
 ```
 

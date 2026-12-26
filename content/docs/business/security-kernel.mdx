@@ -24,32 +24,51 @@ description: Run the core composable Plate Business security kernel for wire red
 
 ## Composing extensions
 
+Import `createPlateSecurity` and `createPostgresWormAuditStore` from your installed `@/server/plate-security/security-kernel` copy and `withAgentSecurity` from `@/server/plate-security/agent-security`, then spread `kernel.syncServerHooks()` into `createSyncServer`:
+
 ```ts
-import { createSyncServer } from 'platejs/sync/server';
-import { withAgentSecurity } from '@/server/plate-security/agent-security';
+import {
+  createSyncServer,
+  type SyncServerOptions,
+} from 'platejs/sync/server';
+
+import {
+  type AgentPolicy,
+  withAgentSecurity,
+} from '@/server/plate-security/agent-security';
 import {
   createPlateSecurity,
   createPostgresWormAuditStore,
+  type PostgresQueryFn,
 } from '@/server/plate-security/security-kernel';
 
-export const kernel = createPlateSecurity(
-  {
-    agent: { proposeOnly: true },
-    audit: { storage, store: createPostgresWormAuditStore(query) },
-    budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
-    policyVersion: '2026-01',
-    redaction: {
-      canReadBlock: ({ block, grant }) =>
-        block.visibility !== 'internal' || grant.meta?.internal === true,
+export function createSecuredSyncServer(params: {
+  readonly agentPolicy: AgentPolicy;
+  readonly query: PostgresQueryFn;
+  readonly storage: NonNullable<SyncServerOptions['storage']>;
+}) {
+  const kernel = createPlateSecurity(
+    {
+      agent: { proposeOnly: true },
+      audit: {
+        storage: params.storage,
+        store: createPostgresWormAuditStore(params.query),
+      },
+      budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
+      policyVersion: '2026-01',
+      redaction: {
+        canReadBlock: ({ block, grant }) =>
+          block.visibility !== 'internal' || grant.meta?.internal === true,
+      },
     },
-  },
-  withAgentSecurity(agentPolicy)
-);
+    withAgentSecurity(params.agentPolicy)
+  );
 
-export const syncServer = createSyncServer({
-  ...kernel.syncServerHooks(),
-  storage,
-});
+  return createSyncServer({
+    ...kernel.syncServerHooks(),
+    storage: params.storage,
+  });
+}
 ```
 
 Omit `withAgentSecurity(...)` (and any other extension arguments) when running Core alone, as in Space and Paper.

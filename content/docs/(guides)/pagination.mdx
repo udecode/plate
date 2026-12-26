@@ -160,6 +160,8 @@ Each entry in `page.sections` (`PageSectionSettings`) can override `orientation`
 `breakType` (`"nextPage"`, `"continuous"`, `"oddPage"`, or `"evenPage"`):
 
 ```ts
+import { paginationSetPage } from 'platejs/pagination';
+
 paginationSetPage(editor, {
   margins: 72,
   preset: 'letter',

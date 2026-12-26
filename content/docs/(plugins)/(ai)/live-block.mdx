@@ -185,14 +185,16 @@ import {
 } from '@/components/editor/live-block-schema';
 
 const tools = getEditorTools({
+  access: 'suggest',
   blocks: { [LIVE_BLOCK_TYPE]: liveBlockToolSchema },
-  mode: 'suggest',
 });
 
 const agent = createEditorAgent(editor, {
+  access: 'suggest',
   allowRemoteMediaUrl: (url) => url.startsWith('https://cdn.example.com/'),
+  authorId: 'ai',
   blocks: { [LIVE_BLOCK_TYPE]: liveBlockAgentAdapter },
-  mode: 'suggest',
+  lens: 'allow-all',
 });
 ```
 
@@ -205,10 +207,14 @@ Apply newline-delimited RFC 6902 JSON patches from a streaming endpoint with `ap
 ```ts
 import { applyLiveBlockSpecStreamLine } from '@/components/editor/live-block';
 
-const nextSpec = applyLiveBlockSpecStreamLine(
-  currentSpec,
-  '{"op":"replace","path":"/title","value":"Enterprise Pricing"}'
-);
+export function applyPatchLine(
+  currentSpec: Parameters<typeof applyLiveBlockSpecStreamLine>[0]
+) {
+  return applyLiveBlockSpecStreamLine(
+    currentSpec,
+    '{"op":"replace","path":"/title","value":"Enterprise Pricing"}'
+  );
+}
 ```
 
 ## Zero-JS React Server Components and static export

@@ -29,10 +29,25 @@ diagnostics, loss policy, limits, and retained source.
 metadata.
 
 ```ts
-const document = valueGet(editor);
-const schema = editor.state.schema.identity();
+import {
+  type DocumentValue,
+  type Editor,
+  type SchemaIdentity,
+  valueGet,
+} from 'platejs';
 
-await saveDocument({ document, schema });
+export async function saveEditorDocument(
+  editor: Editor,
+  saveDocument: (payload: {
+    document: DocumentValue;
+    schema: SchemaIdentity;
+  }) => Promise<void>
+) {
+  const document = valueGet(editor);
+  const schema = editor.state.schema.identity();
+
+  await saveDocument({ document, schema });
+}
 ```
 
 Saving only `children` drops roots and metadata. Persist an application schema
@@ -70,12 +85,20 @@ Pass a live `editor` to serialize the current editor state, such as inside
 ```tsx
 import { EditorRoot, serializePlainText } from 'platejs/react';
 
-<EditorRoot
-  editor={editor}
-  onValueChange={({ editor }) => {
-    setPlainText(serializePlainText(editor).data);
-  }}
-/>
+export function PlainTextPreviewEditor({
+  setPlainText,
+}: {
+  setPlainText: (text: string) => void;
+}) {
+  return (
+    <EditorRoot
+      editor={editor}
+      onValueChange={({ editor }) => {
+        setPlainText(serializePlainText(editor).data);
+      }}
+    />
+  );
+}
 ```
 
 Pass `projection: 'accepted'` or `'proposed'` when the document has pending
@@ -84,9 +107,10 @@ authored changes. Outside a mounted editor, pass a detached
 
 ```ts
 import { serializePlainText } from 'platejs';
+import { EditorKit } from '@/components/editor/plugins';
 
 const fromEditor = serializePlainText(editor, { projection: 'accepted' });
-const fromDocument = serializePlainText(document, {
+const fromDocument = serializePlainText(doc, {
   plugins: EditorKit,
   projection: 'accepted',
 });
@@ -125,12 +149,16 @@ Use direct functions for detached work:
 
 ```ts
 import { parseHtml, serializeHtml } from 'platejs/html';
+import { EditorKit } from '@/components/editor/plugins';
 
-const parsed = parseHtml(source, { plugins: EditorKit });
-const output = serializeHtml(document, {
-  plugins: EditorKit,
-  projection: 'accepted',
-});
+export function convertHtml(source: string) {
+  const parsed = parseHtml(source, { plugins: EditorKit });
+  const output = serializeHtml(doc, {
+    plugins: EditorKit,
+    projection: 'accepted',
+  });
+  return { output, parsed };
+}
 ```
 
 In Node.js, import `parseHtml` and `serializeHtml` from `platejs/html/server`.
@@ -143,12 +171,16 @@ Install `HtmlPlugin` when a configured editor should expose
 
 ```ts
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
+import { EditorKit } from '@/components/editor/plugins';
 
-const parsed = parseMarkdown(source, { plugins: EditorKit });
-const output = serializeMarkdown(document, {
-  plugins: EditorKit,
-  projection: 'proposed',
-});
+export function convertMarkdown(source: string) {
+  const parsed = parseMarkdown(source, { plugins: EditorKit });
+  const output = serializeMarkdown(doc, {
+    plugins: EditorKit,
+    projection: 'proposed',
+  });
+  return { output, parsed };
+}
 ```
 
 Install `MarkdownPlugin` for `markdownParse`, `parseSlice`,
@@ -162,13 +194,19 @@ DOCX import is detached. Supply the complete plugin target before the operation
 starts, then publish a successful document explicitly.
 
 ```ts
+import { type Editor, valueReplace } from 'platejs';
 import { importDocx } from 'platejs/docx';
-import { valueReplace } from 'platejs';
+import { EditorKit } from '@/components/editor/plugins';
 
-const result = await importDocx(file, { plugins: EditorKit });
+export async function importDocxFile(
+  editor: Editor,
+  file: ArrayBuffer | Blob | Uint8Array
+) {
+  const result = await importDocx(file, { plugins: EditorKit });
 
-if (result.ok) {
-  editor.update((tx) => valueReplace(tx, result.document));
+  if (result.ok) {
+    editor.update((tx) => valueReplace(tx, result.document));
+  }
 }
 ```
 
@@ -177,8 +215,9 @@ editor:
 
 ```ts
 import { exportDocx } from 'platejs/docx';
+import { EditorKit } from '@/components/editor/plugins';
 
-const detached = await exportDocx(document, {
+const detached = await exportDocx(doc, {
   plugins: EditorKit,
   projection: 'accepted',
 });
@@ -208,7 +247,7 @@ source.
 import { renderStaticHtml } from 'platejs/static';
 import { BaseEditorKit } from '@/components/editor/plugins-static';
 
-const detached = await renderStaticHtml(document, {
+const detached = await renderStaticHtml(doc, {
   plugins: BaseEditorKit,
   projection: 'accepted',
 });
@@ -225,12 +264,21 @@ warnings and the requested document, slice, string, or Blob. Failure carries a
 nonempty error-first diagnostic tuple and no publishable carrier.
 
 ```ts
-const result = markdownSerialize(editor, { projection: 'accepted' });
+import type { Editor } from 'platejs';
+import { markdownSerialize } from 'platejs/markdown';
 
-showDiagnostics(result.diagnostics);
-if (!result.ok) return;
+export function exportMarkdownDocument(
+  editor: Editor,
+  showDiagnostics: (diagnostics: readonly unknown[]) => void,
+  downloadMarkdown: (markdown: string) => void
+) {
+  const result = markdownSerialize(editor, { projection: 'accepted' });
 
-downloadMarkdown(result.data);
+  showDiagnostics(result.diagnostics);
+  if (!result.ok) return;
+
+  downloadMarkdown(result.data);
+}
 ```
 
 Expected source failure and representational loss return diagnostics.
@@ -257,9 +305,18 @@ parsing returns a closed, rootless `ContentSlice`. The insertion owner fits that
 slice once the destination is known.
 
 ```ts
-const result = markdownParseSlice(editor, source);
+import { type Editor, ReplaceSlice } from 'platejs';
+import { markdownParseSlice } from 'platejs/markdown';
 
-if (result.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
+export function insertMarkdownSlice(editor: Editor, source: string) {
+  const result = markdownParseSlice(editor, source);
+
+  if (result.ok) {
+    editor.update((tx) => {
+      tx.run(ReplaceSlice, { slice: result.slice });
+    });
+  }
+}
 ```
 
 Do not turn a complete document into `children` before replacement; that drops

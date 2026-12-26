@@ -9,7 +9,7 @@ import { runPass2 } from './v53-to-v54/ast-pass';
 import { runPass1 } from './v53-to-v54/imports-pass';
 
 const QUICK_V53_CHECK =
-  /(?:@platejs\/|@udecode\/plate(?:[-/'"]|$)|['"]platejs(?:\/[^'"]+)?['"]|\b(?:usePlateEditor|createPlateEditor|createSlateEditor|createPlatePlugin|createSlatePlugin|toPlatePlugin|usePluginOption|usePluginOptions|useEditorPlugin|PlateContent|PlateElement|PlateLeaf|PlateText|PlateStatic|SlateElement|SlateLeaf|serializePlainText)\b|\.withComponent\s*\(|\.tf\b|\??\.(?:getOption|setOption|getOptions)\s*\(|\b[A-Za-z0-9_$]*[Ee]ditor\??\.api\.)/;
+  /(?:@platejs\/|@udecode\/plate(?:[-/'"]|$)|['"]platejs(?:\/[^'"]+)?['"]|\b(?:usePlateEditor|createPlateEditor|createSlateEditor|createPlatePlugin|createSlatePlugin|toPlatePlugin|usePluginOption|usePluginOptions|useEditorPlugin|PlateContent|PlateElement|PlateLeaf|PlateText|PlateStatic|serializePlainText)\b|\.(?:withComponent|overrideEditor)\s*\(|\.tf\b|\??\.(?:getOption|setOption|getOptions)\s*\(|\b[A-Za-z0-9_$]*[Ee]ditor\??\.api\.)/;
 
 export const transformV53ToV54 = ({
   filePath,

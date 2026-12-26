@@ -35,7 +35,7 @@ const result = markdownParse(editor, '# Hello\n\n**Plate** document');
 if (result.ok) {
   editor.update((tx) => valueReplace(tx, result.document));
 }
-showDiagnostics(result.diagnostics);
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
 ```
 
 `parse` returns one complete `EditorDocumentValue`, including the roots that
@@ -45,11 +45,14 @@ mappings read and a leading [front matter](#front-matter) block in `meta`. Use
 `ContentSlice`.
 
 ```ts
+import { sliceReplace } from 'platejs';
+import { markdownParseInline, markdownParseSlice } from 'platejs/markdown';
+
 const blocks = markdownParseSlice(editor, '- One\n- Two');
 const inline = markdownParseInline(editor, 'Hello **world**');
 
-if (blocks.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: blocks.slice }); });
-if (inline.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: inline.slice }); });
+if (blocks.ok) editor.update((tx) => sliceReplace(tx, blocks.slice));
+if (inline.ok) editor.update((tx) => sliceReplace(tx, inline.slice));
 ```
 
 `parseInline` accepts one paragraph of content; block content fails with
@@ -64,6 +67,7 @@ import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseMarkdown } from 'platejs/markdown';
 
 const plugins = [HeadingPlugin, BoldPlugin] as const;
+const source = '# Hello\n\n**Plate** document';
 
 const result = parseMarkdown(source, { plugins });
 ```
@@ -77,17 +81,22 @@ hooks. Parse slices and inline content through an installed editor.
 ### Installed editor
 
 ```ts
+import { markdownSerialize } from 'platejs/markdown';
+
 const result = markdownSerialize(editor, {
   projection: 'proposed',
 });
 
-showDiagnostics(result.diagnostics);
-if (result.ok) downloadMarkdown(result.data);
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+if (result.ok) console.log(result.data);
 ```
 
 Pass a captured document when the operation should not read the current value:
 
 ```ts
+import { valueGet } from 'platejs';
+import { markdownSerialize } from 'platejs/markdown';
+
 const result = markdownSerialize(editor, {
   document: valueGet(editor),
   projection: 'accepted',
@@ -99,7 +108,7 @@ const result = markdownSerialize(editor, {
 ```ts
 import { serializeMarkdown } from 'platejs/markdown';
 
-const result = serializeMarkdown(document, {
+const result = serializeMarkdown(doc, {
   plugins,
   projection: 'accepted',
 });
@@ -145,24 +154,31 @@ const plugins = [
   LinkPlugin,
 ] as const;
 
-const exported = encodeMdast(document, {
-  plugins,
-  projection: 'accepted',
-});
+export function convertViaMdast(
+  externalAst: MdRoot,
+  compileToSlackMrkdwn: (ast: MdRoot) => string
+) {
+  const exported = encodeMdast(doc, {
+    plugins,
+    projection: 'accepted',
+  });
 
-if (exported.ok) {
-  const mrkdwn = compileToSlackMrkdwn(exported.ast);
+  if (exported.ok) {
+    compileToSlackMrkdwn(exported.ast);
+  }
+
+  return decodeMdast(externalAst, {
+    lossPolicy: 'allow',
+    plugins,
+  });
 }
-
-const imported = decodeMdast(externalAst satisfies MdRoot, {
-  lossPolicy: 'allow',
-  plugins,
-});
 ```
 
 ### Installed editor
 
 ```ts
+import { markdownDecodeMdast, markdownEncodeMdast } from 'platejs/markdown';
+
 const exported = markdownEncodeMdast(editor, {
   projection: 'accepted',
 });
@@ -422,12 +438,22 @@ value first, because the last line of a YAML block scalar keeps its line break
 only when one follows:
 
 ```ts
-import { parse as parseToml } from 'smol-toml';
-import { parse as parseYaml } from 'yaml';
+import type { EditorDocumentValue } from 'platejs';
+import { getMarkdownFrontmatter } from 'platejs/markdown';
 
-const frontmatter = getMarkdownFrontmatter(result.document);
-const text = frontmatter?.value ? `${frontmatter.value}\n` : '';
-const data = frontmatter?.format === 'toml' ? parseToml(text) : parseYaml(text);
+export function parseFrontmatter(
+  parsedDoc: EditorDocumentValue,
+  parsers: {
+    toml: (input: string) => unknown;
+    yaml: (input: string) => unknown;
+  }
+) {
+  const frontmatter = getMarkdownFrontmatter(parsedDoc);
+  const text = frontmatter?.value ? `${frontmatter.value}\n` : '';
+  return frontmatter?.format === 'toml'
+    ? parsers.toml(text)
+    : parsers.yaml(text);
+}
 ```
 
 To change the block, change it on the copy of the document you pass to
@@ -438,26 +464,25 @@ exactly one final line ending. Never trim it, because a `|+` block scalar keeps
 its trailing line breaks:
 
 ```ts
-import { getMarkdownFrontmatter, markdownSerialize } from 'platejs/markdown';
-import { parseDocument } from 'yaml';
 import { valueGet } from 'platejs';
+import { getMarkdownFrontmatter, markdownSerialize } from 'platejs/markdown';
 
-const document = valueGet(editor);
-const frontmatter = getMarkdownFrontmatter(document);
+export function serializeWithUpdatedFrontmatter(
+  updateYaml: (text: string) => string
+) {
+  const currentDoc = valueGet(editor);
+  const frontmatter = getMarkdownFrontmatter(currentDoc);
 
-if (frontmatter?.format === 'yaml') {
-  const yaml = parseDocument(frontmatter.value ? `${frontmatter.value}\n` : '');
+  if (frontmatter?.format !== 'yaml') return;
 
-  yaml.set('draft', false);
-
-  const text = yaml.toString();
+  const text = updateYaml(frontmatter.value ? `${frontmatter.value}\n` : '');
   const value = text.endsWith('\n') ? text.slice(0, -1) : text;
 
-  const result = markdownSerialize(editor, {
+  return markdownSerialize(editor, {
     document: {
-      ...document,
+      ...currentDoc,
       meta: {
-        ...document.meta,
+        ...currentDoc.meta,
         'markdown.frontmatter': { format: 'yaml', value },
       },
     },
@@ -482,16 +507,27 @@ chunks with `append()` (or full prefixes with `set()`), and call `finish()`
 when the stream ends or the user stops it:
 
 ```ts
-const stream = markdownStream(editor);
+import type { Descendant } from 'platejs';
+import { markdownStream } from 'platejs/markdown';
 
-const snapshot = stream.append(chunk);
-if (snapshot.ok) {
-  renderPreview(snapshot.nodes);
+const stream = markdownStream(editor);
+const snapshot = stream.append('# Streaming');
+
+export function handleStreamChunk(
+  chunk: string,
+  renderPreview: (nodes: readonly Descendant[]) => void
+) {
+  const next = stream.append(chunk);
+  if (next.ok) {
+    renderPreview(next.nodes);
+  }
 }
 
-const final = stream.finish();
-if (final.ok) {
-  applyFinalSlice(final.slice);
+export function finishStream() {
+  const final = stream.finish();
+  if (final.ok) {
+    editor.update((tx) => sliceReplace(tx, final.slice));
+  }
 }
 ```
 
@@ -534,7 +570,13 @@ renders empty previews such as an incomplete tag or comment); the editor
 supplies the plugins and is not edited:
 
 ```tsx
-<EditorStatic editor={editor} fragment={snapshot.nodes} />
+import { EditorStatic } from '@/components/editor/editor-static';
+
+export function StreamPreview() {
+  return snapshot.ok ? (
+    <EditorStatic editor={editor} fragment={snapshot.nodes} />
+  ) : null;
+}
 ```
 
 To publish a stream into an editable editor outside undo history, compare
@@ -605,9 +647,14 @@ const plugins = [
   }),
 ] as const;
 
-const parsed = parseMarkdownWithSpans(baseText, { plugins });
+export function roundtripMarkdownFile(
+  baseText: string,
+  nextDoc: EditorDocumentValue
+) {
+  const parsed = parseMarkdownWithSpans(baseText, { plugins });
 
-if (parsed.ok) {
+  if (!parsed.ok) return null;
+
   const baseDoc: EditorDocumentValue = {
     ...parsed.document,
     children: parsed.document.children.map((block, index) => ({
@@ -622,7 +669,7 @@ if (parsed.ok) {
     ])
   );
 
-  const out = serializeMarkdownPreservingSpans({
+  return serializeMarkdownPreservingSpans({
     baseDoc,
     baseSpans,
     baseText,
@@ -675,7 +722,9 @@ This mapping reads and writes `<callout tone="info">Text</callout>`.
 - `attributes` renames the plugin's own properties on the wire:
 
 ```ts
-markdown: { tag: type, attributes: { url: 'src' } }
+const imageFormat = {
+  markdown: { tag: 'img', attributes: { url: 'src' } },
+};
 ```
 
 - An attribute value is decoded by the property's kind and checked by its
@@ -691,19 +740,21 @@ where the mark comes from and how it is written:
 
 ```ts
 // A standard Markdown container.
-markdown: { node: 'strong' }
+const strongMark = { markdown: { node: 'strong' } };
 
 // A tag: `<kbd>` reads as `true` and a `true` mark writes `<kbd>`.
-markdown: { tag: 'kbd' }
+const kbdMark = { markdown: { tag: 'kbd' } };
 
 // One tag per value of an enum mark.
-markdown: [
-  { tag: 'sub', value: 'sub' },
-  { tag: 'sup', value: 'sup' },
-]
+const scriptMarks = {
+  markdown: [
+    { tag: 'sub', value: 'sub' },
+    { tag: 'sup', value: 'sup' },
+  ],
+};
 
 // A CSS-valued mark: `<span style="color: red;">` reads as `'red'`.
-markdown: { tag: 'span', style: 'color' }
+const colorMark = { markdown: { tag: 'span', style: 'color' } };
 ```
 
 - `node` accepts `'strong'`, `'emphasis'`, `'delete'`, and `'inlineCode'`.
@@ -723,23 +774,41 @@ Use `decode` and `encode` for a real format difference. Image chooses between
 as text.
 
 ```ts
-markdown: {
-  node: 'heading',
-  decode: ({ decode, marks, node }) => ({
-    children: decode(node.children, marks),
-    level: node.depth,
-    type,
-  }),
-  encode: ({ encodePhrasing, node, preserve }) => {
-    preserve('level');
-
-    return {
-      children: encodePhrasing(node.children),
-      depth: node.level,
+const headingFormat = {
+  markdown: {
+    node: 'heading',
+    decode: ({
+      decode,
+      marks,
+      node,
+    }: {
+      decode: (children: unknown, marks: unknown) => unknown;
+      marks: unknown;
+      node: { children: unknown; depth: number };
+    }) => ({
+      children: decode(node.children, marks),
+      level: node.depth,
       type: 'heading',
-    };
+    }),
+    encode: ({
+      encodePhrasing,
+      node,
+      preserve,
+    }: {
+      encodePhrasing: (children: unknown) => unknown;
+      node: { children: unknown; level: number };
+      preserve: (...keys: string[]) => void;
+    }) => {
+      preserve('level');
+
+      return {
+        children: encodePhrasing(node.children),
+        depth: node.level,
+        type: 'heading',
+      };
+    },
   },
-}
+};
 ```
 
 - `node` selects a standard Markdown node kind, such as `'blockquote'`,
@@ -836,6 +905,8 @@ and CJK emphasis:
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
 import remarkGfm from 'remark-gfm';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 
 const plugins = [
   ...BasicBlocksKit,
@@ -934,13 +1005,19 @@ nonempty error-first diagnostic tuple and no carrier. Serialization follows the
 same rule for `data`.
 
 ```ts
-if (!result.ok) {
-  reportImportFailure(result.diagnostics);
-  return;
-}
+import type { MarkdownDocumentParseResult } from 'platejs/markdown';
 
-useDocument(result.document);
-reportWarnings(result.diagnostics);
+export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
+  if (!parsedResult.ok) {
+    console.error(parsedResult.diagnostics);
+    return;
+  }
+
+  editor.update((tx) => valueReplace(tx, parsedResult.document));
+  if (parsedResult.diagnostics.length > 0) {
+    console.warn(parsedResult.diagnostics);
+  }
+}
 ```
 
 | Code | Severity | Reports |

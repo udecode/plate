@@ -1147,10 +1147,11 @@ function PositionedFloatingToolbar({
     outsidePress: (event) => {
       const ElementCtor =
         floating.elements.floating?.ownerDocument.defaultView?.Element;
+      const { target } = event;
       return (
         !ElementCtor ||
-        !(event.target instanceof ElementCtor) ||
-        !event.target.closest('[class~="ignore-click-outside/toolbar"]')
+        !(target instanceof ElementCtor) ||
+        !target.closest('[class~="ignore-click-outside/toolbar"]')
       );
     },
   });

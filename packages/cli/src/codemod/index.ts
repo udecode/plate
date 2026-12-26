@@ -7,6 +7,7 @@ import { createCodemodCommandRegistrar, toCodemodJsonOutput } from './cli';
 import {
   buildLegacyUdecodePackageJsonDiagnostic,
   buildSlateOverridesPackageJsonDiagnostic,
+  buildUnbumpedPlatejsPackageJsonDiagnostic,
   collectSourceFiles,
   inspectOwningPackageJsonForV54,
   type PackageJsonSwapResult,
@@ -195,24 +196,51 @@ export const runCodemod = async (
         codemod.packageJsonPolicy,
         { targetStats, transformedContents }
       );
-
-      if (
-        !dry &&
-        packageJson.updated &&
-        packageJson.packageJsonPath &&
-        options.install !== false
-      ) {
-        const packageRoot = dirname(packageJson.packageJsonPath);
-        const pm = await getPackageManager(packageRoot);
-        execFileSync(pm, ['install'], {
-          cwd: packageRoot,
-          // In --json mode, route package manager stdout to stderr so stdout
-          // remains a single parseable JSON document.
-          stdio: options.json ? ['ignore', 2, 2] : 'inherit',
-        });
-      }
     } else if (codemod.packageJsonPolicy === 'v53-to-v54') {
-      packageJson = inspectOwningPackageJsonForV54(targetPath, targetStats);
+      const scannedSet = new Set(files);
+      const hasPendingPackageChanges = (packageRoot: string): boolean => {
+        for (const pkgFile of collectSourceFiles(packageRoot)) {
+          if (scannedSet.has(pkgFile)) continue;
+          let pkgSource: string;
+          try {
+            pkgSource = readFileSync(pkgFile, 'utf-8');
+          } catch {
+            continue;
+          }
+          try {
+            const check = codemod.transform({
+              filePath: pkgFile,
+              source: pkgSource,
+            });
+            if (check.changed) return true;
+          } catch {
+            return true;
+          }
+        }
+        return false;
+      };
+      packageJson = inspectOwningPackageJsonForV54(
+        targetPath,
+        targetStats,
+        dry,
+        hasPendingPackageChanges
+      );
+    }
+
+    if (
+      !dry &&
+      packageJson.updated &&
+      packageJson.packageJsonPath &&
+      options.install !== false
+    ) {
+      const packageRoot = dirname(packageJson.packageJsonPath);
+      const pm = await getPackageManager(packageRoot);
+      execFileSync(pm, ['install'], {
+        cwd: packageRoot,
+        // In --json mode, route package manager stdout to stderr so stdout
+        // remains a single parseable JSON document.
+        stdio: options.json ? ['ignore', 2, 2] : 'inherit',
+      });
     }
   }
 
@@ -238,6 +266,16 @@ export const runCodemod = async (
       buildSlateOverridesPackageJsonDiagnostic(
         packageJson.packageJsonPath,
         packageJson.slateOverrides
+      )
+    );
+  }
+
+  if (packageJson.packageJsonPath && packageJson.unbumpedPlatejsVersion) {
+    diagnostics.push(
+      buildUnbumpedPlatejsPackageJsonDiagnostic(
+        packageJson.packageJsonPath,
+        packageJson.unbumpedPlatejsVersion,
+        packageJson.unbumpedPlatejsReasons ?? []
       )
     );
   }

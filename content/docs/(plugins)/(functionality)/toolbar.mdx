@@ -89,11 +89,21 @@ Place the editor container in an `EditorFrame`. The fixed toolbar and scroll
 container then occupy separate rows inside the same bounded layout.
 
 ```tsx
-<EditorFrame className="h-[650px]">
-  <EditorContainer>
-    <Editor />
-  </EditorContainer>
-</EditorFrame>
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/components/editor/editor';
+
+export function FramedEditor() {
+  return (
+    <EditorFrame className="h-[650px]">
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorFrame>
+  );
+}
 ```
 
 The floating toolbar hides when its text scrolls out of the editor's visible
@@ -109,7 +119,7 @@ and follow the same clipping rule (`hideWhenClipped` defaults to `true`):
 ```tsx
 import { useEditableRef, useSelectionGeometry } from 'platejs/react';
 
-import { useFloatingRect } from '@/hooks/use-floating-rect';
+import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
 function SelectionPopover({ keepShown = false }: { keepShown?: boolean }) {
   const editableRef = useEditableRef();
@@ -182,7 +192,7 @@ This example shows a button that inserts custom text into the editor.
 
 ```tsx
 import { useEditor } from 'platejs/react';
-import { CustomIcon } from 'lucide-react';
+import { SparklesIcon } from 'lucide-react';
 import { ToolbarButton } from '@/components/editor/toolbar';
 import { textInsert } from 'platejs';
 
@@ -192,14 +202,13 @@ export function CustomToolbarButton() {
   return (
     <ToolbarButton
       onClick={() => {
-        // Custom action
         editor.update((tx) => {
           textInsert(tx, 'Custom text');
         });
       }}
       tooltip="Custom Action"
     >
-      <CustomIcon />
+      <SparklesIcon />
     </ToolbarButton>
   );
 }
@@ -260,13 +269,16 @@ The [`InsertToolbarButton`](/docs/components/insert-toolbar-button) provides a d
 To add an insertable item, define its typed operation in `getGroups`. The local `value` identifies the menu item; it does not dispatch the edit.
 
 ```tsx
-{
+import { Heading2Icon } from 'lucide-react';
+import { type Transaction, headingInsert } from 'platejs';
+
+const heading2Item = {
   icon: <Heading2Icon />,
   label: 'Heading 2',
   value: 'heading-2',
-  insert: (tx) =>
+  insert: (tx: Transaction) =>
     headingInsert(tx, { level: 2 }, { select: true }),
-}
+};
 ```
 
 </Steps>

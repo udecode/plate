@@ -98,6 +98,8 @@ export const editor = createEditor({
 Use the bound update methods. `set` saves every value it receives, `start` included, and `clear` removes the property.
 
 ```tsx
+import { textAlignClear, textAlignSet } from "platejs";
+
 textAlignSet(editor, "center");
 textAlignClear(editor, { at: [] });
 ```

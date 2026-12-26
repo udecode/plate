@@ -113,16 +113,32 @@ export const editor = createEditor({
 Call the mention update from the item's `onSelect`. The popup removes the typed `@` and query in the same transaction. Pass `{ trailingSpace: true }` to insert a trailing space when the mention lands at the end of a block; otherwise `insert()` places the cursor right after the mention.
 
 ```tsx
-<InlineComboboxItem
-  onSelect={(tx) => {
-    mentionInsert(tx, {
-        label: item.label,
-        ref: item.ref,
-      }, { trailingSpace: true });
-  }}
->
-  {item.label}
-</InlineComboboxItem>
+import { mentionInsert } from 'platejs/mention';
+
+import { InlineComboboxItem } from '@/components/editor/inline-combobox';
+
+export function MentionOption({
+  item,
+}: {
+  item: { label: string; ref: string };
+}) {
+  return (
+    <InlineComboboxItem
+      onSelect={(tx) => {
+        mentionInsert(
+          tx,
+          {
+            label: item.label,
+            ref: item.ref,
+          },
+          { trailingSpace: true }
+        );
+      }}
+    >
+      {item.label}
+    </InlineComboboxItem>
+  );
+}
 ```
 
 </Steps>

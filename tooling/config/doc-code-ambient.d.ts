@@ -1,3 +1,5 @@
+/// <reference path="./doc-code-external-modules.d.ts" />
+
 import type {
   DocumentValue,
   Editor,

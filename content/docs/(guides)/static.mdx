@@ -101,7 +101,7 @@ If your interactive editor uses client-side components (e.g., with `use client` 
 
 ```tsx title="components/editor/paragraph-static.tsx"
 import React from 'react';
-import type { ParagraphPlugin } from 'platejs';
+import { ParagraphPlugin } from 'platejs';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 export function ParagraphElementStatic(
@@ -121,9 +121,17 @@ Create similar static components for headings, images, links, etc.
 Configure each server-safe component on its owning base plugin.
 
 ```ts title="components/static-editor-kit.ts"
-import { HeadingPlugin, ParagraphPlugin } from 'platejs';
-import { ParagraphElementStatic } from './ui/paragraph-static';
-import { HeadingElementStatic } from './ui/heading-static';
+import { HeadingPlugin } from 'platejs';
+
+export function HeadingElementStatic(
+  props: EditorElementProps<typeof HeadingPlugin>
+) {
+  return (
+    <EditorElement {...props} as="h1">
+      {props.children}
+    </EditorElement>
+  );
+}
 
 export const StaticEditorKit = [
   ParagraphPlugin.configure({ component: ParagraphElementStatic }),
@@ -138,7 +146,6 @@ Use `<EditorStatic>` with an editor whose plugin descriptors own their static co
 ```tsx title="app/my-static-page/page.tsx (RSC Example)"
 import { createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
-import { StaticEditorKit } from '@/components/static-editor-kit';
 
 export default async function MyStaticPage() {
   // Example: Fetch or define editor value
@@ -182,7 +189,18 @@ editing the editor: no transaction, history or selection change. One configured
 editor can render a stored revision or preview this way:
 
 ```tsx
-<EditorStatic editor={editor} document={{ children: blocks }} />
+import type { Editor, Value } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+
+export function StoredRevisionPreview({
+  blocks,
+  editor,
+}: {
+  blocks: Value;
+  editor: Editor;
+}) {
+  return <EditorStatic editor={editor} document={{ children: blocks }} />;
+}
 ```
 
 Pass `fragment` instead of `document` to render a block array (such as a
@@ -197,12 +215,26 @@ live editor keeps the document, schema, and plugin settings. Pass
 checking `isInertRemoteMedia` keep remote URLs inert:
 
 ```tsx
-<EditorStatic
-  editor={editor}
-  fragment={draftNodes}
-  presentation={BaseEditorKit}
-  inertRemoteMedia
-/>
+import type { Editor, Value } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+export function StreamedDraftPreview({
+  draftNodes,
+  editor,
+}: {
+  draftNodes: Value;
+  editor: Editor;
+}) {
+  return (
+    <EditorStatic
+      editor={editor}
+      fragment={draftNodes}
+      presentation={BaseEditorKit}
+      inertRemoteMedia
+    />
+  );
+}
 ```
 
 `EditorPreview` accepts the same `document`, `fragment`, `presentation`, and
@@ -217,9 +249,12 @@ re-renders for other reasons, such as each streamed chunk, should memoize the
 element on its document:
 
 ```tsx
+import { useMemo } from 'react';
+import { EditorStatic } from 'platejs/static';
+
 const preview = useMemo(
-  () => <EditorStatic editor={editor} document={document} />,
-  [editor, document]
+  () => <EditorStatic editor={editor} document={doc} />,
+  [editor, doc]
 );
 ```
 
@@ -236,16 +271,35 @@ through its `editor` prop.
 
 For cases where you need **minimal interactivity** with static content, use `<EditorPreview>`. This component wraps `<EditorStatic>` and adds client-side event handlers for user interactions while maintaining the performance benefits of static rendering.
 
+### Example: client component with EditorPreview
+
+```tsx title="app/document/interactive-viewer.tsx"
+'use client';
+
+import type { Value } from 'platejs';
+import { EditorPreview, useCreateEditor } from 'platejs/react';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+export function InteractiveViewer({ value }: { value: Value }) {
+  const editor = useCreateEditor({
+    plugins: BaseEditorKit,
+    initialValue: value,
+  });
+
+  return <EditorPreview editor={editor} />;
+}
+```
+
 ### Example: server component with both static views
 
 ```tsx title="app/document/page.tsx"
 import { createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
-import { BaseEditorKit } from '@/components/editor/plugins-static';
-import { InteractiveViewer } from './interactive-viewer';
+
+declare function fetchDocument(): Promise<Value>;
 
 export default async function DocumentPage() {
-  const content = await fetchDocument(); // Your document data
+  const content = await fetchDocument();
   const editor = createEditor({
     plugins: BaseEditorKit,
     initialValue: content,
@@ -266,24 +320,6 @@ export default async function DocumentPage() {
       </div>
     </div>
   );
-}
-```
-
-### Example: client component with EditorPreview
-
-```tsx title="app/document/interactive-viewer.tsx"
-'use client';
-
-import { EditorPreview, useCreateEditor } from 'platejs/react';
-import { BaseEditorKit } from '@/components/editor/plugins-static';
-
-export function InteractiveViewer({ value }) {
-  const editor = useCreateEditor({
-    plugins: BaseEditorKit,
-    initialValue: value,
-  });
-
-  return <EditorPreview editor={editor} />;
 }
 ```
 

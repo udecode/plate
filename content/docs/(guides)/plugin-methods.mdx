@@ -66,8 +66,6 @@ only what they use and compose directly inside transactions:
 ```ts title="counter-helpers.ts" showLineNumbers
 import { type Editor, type Transaction, textInsert, getPluginStore } from 'platejs';
 
-import { CounterPlugin } from './counter-plugin';
-
 export function counterIsEmpty(editor: Editor): boolean {
   return getPluginStore(editor, CounterPlugin).get('value') === 0;
 }

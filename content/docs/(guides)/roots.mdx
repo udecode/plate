@@ -14,8 +14,10 @@ The shortest editor value is still an array of blocks. Plate treats it as the
 primary document.
 
 ```tsx
+import { createEditor } from 'platejs';
+
 const editor = createEditor({
-  initialValue: [{ type: "paragraph", children: [{ text: "Body" }] }],
+  initialValue: [{ type: 'paragraph', children: [{ text: 'Body' }] }],
 });
 ```
 
@@ -23,12 +25,14 @@ Pass `initialValue.children` plus `initialValue.roots` when the editor owns
 extra roots.
 
 ```tsx
+import { createEditor } from 'platejs';
+
 const editor = createEditor({
   initialValue: {
-    children: [{ type: "paragraph", children: [{ text: "Body" }] }],
+    children: [{ type: 'paragraph', children: [{ text: 'Body' }] }],
     roots: {
-      header: [{ type: "paragraph", children: [{ text: "Draft" }] }],
-      footer: [{ type: "paragraph", children: [{ text: "Internal" }] }],
+      header: [{ type: 'paragraph', children: [{ text: 'Draft' }] }],
+      footer: [{ type: 'paragraph', children: [{ text: 'Internal' }] }],
     },
   },
 });
@@ -58,16 +62,20 @@ Use `tx.roots.*` only for a targeted named-root change.
 Read the primary document with `childrenGet(editor)`. Read an extra root by key.
 
 ```tsx
+import { childrenGet, rootGet } from 'platejs';
+
 const body = childrenGet(editor);
-const header = rootGet(editor, "header");
+const header = rootGet(editor, 'header');
 ```
 
 Create, fork, replace, or delete extra roots inside `editor.update`.
 
 ```tsx
+import { rootsCreate } from 'platejs';
+
 editor.update((tx) => {
-  rootsCreate(tx, "aside:1", [
-    { type: "paragraph", children: [{ text: "Aside" }] },
+  rootsCreate(tx, 'aside:1', [
+    { type: 'paragraph', children: [{ text: 'Aside' }] },
   ]);
 });
 ```
@@ -95,13 +103,15 @@ in mouse selection and focus restoration for that root.
 ```tsx
 import { PlateView, useRootChrome } from 'platejs/react';
 
-const chrome = useRootChrome("header");
+export function HeaderRootSection() {
+  const chrome = useRootChrome('header');
 
-return (
-  <section {...chrome.props}>
-    <PlateView root="header" />
-  </section>
-);
+  return (
+    <section {...chrome.props}>
+      <PlateView root="header" />
+    </section>
+  );
+}
 ```
 
 Pair `useRootEditor(root)` with `useEditorSelector(rootEditor, selector, options?)`
@@ -144,16 +154,18 @@ Create a persistent content root by storing the root key on the owning element
 and creating the named root in the same transaction.
 
 ```tsx
+import { nodesInsert, rootsCreate } from 'platejs';
+
 const bodyRoot = `synced-block:${crypto.randomUUID()}:body`;
 
 editor.update((tx) => {
   rootsCreate(tx, bodyRoot, [
-    { type: "paragraph", children: [{ text: "Synced body" }] },
+    { type: 'paragraph', children: [{ text: 'Synced body' }] },
   ]);
   nodesInsert(tx, {
-    type: "syncedBlock",
+    type: 'syncedBlock',
     childRoots: { body: bodyRoot },
-    children: [{ text: "" }],
+    children: [{ text: '' }],
   });
 });
 ```
@@ -191,9 +203,17 @@ copied nested exclusive root) moves into the fork at the same path and offset,
 while a selection in a nested shared root stays put.
 
 ```tsx
-editor.update((tx) => {
-  rootsFork(tx, nextRoot, { at: path, slot: "body" });
-});
+import { type Editor, type Path, rootsFork } from 'platejs';
+
+export function forkSyncedBlock(
+  editor: Editor,
+  nextRoot: string,
+  path: Path
+) {
+  editor.update((tx) => {
+    rootsFork(tx, nextRoot, { at: path, slot: 'body' });
+  });
+}
 ```
 
 ### Copy, paste, and drag
@@ -324,12 +344,14 @@ writes, so the orphan rule above still applies to it.
 Render the child root from the plugin component with `slots.contentRoot(slot)`.
 
 ```tsx
-const SyncedBlock = ({ attributes, element, slots }) => (
+import type { EditorElementProps } from 'platejs/react';
+
+const SyncedBlock = ({ attributes, slots }: EditorElementProps) => (
   <section {...attributes}>
     <header>Synced block</header>
-    {slots.contentRoot("body", {
-      ariaLabel: "Synced block body",
-      placeholder: "Empty synced block",
+    {slots.contentRoot('body', {
+      ariaLabel: 'Synced block body',
+      placeholder: 'Empty synced block',
     })}
   </section>
 );
@@ -372,7 +394,10 @@ caret in the document. An undo pressed on the board of a step made in the
 document leaves them on the board.
 
 ```tsx
-const Board = ({ attributes, children, slots }) => {
+import { useRef } from 'react';
+import { type EditorElementProps, useEditorHistory } from 'platejs/react';
+
+const Board = ({ attributes, children, slots }: EditorElementProps) => {
   const focusTarget = useRef<HTMLDivElement>(null);
   const history = useEditorHistory();
 
@@ -384,7 +409,7 @@ const Board = ({ attributes, children, slots }) => {
         contentEditable={false}
         onKeyDown={history.onKeyDown}
       />
-      {slots.contentRoot("shapes", { nodeSelectionFocus: focusTarget })}
+      {slots.contentRoot('shapes', { nodeSelectionFocus: focusTarget })}
       {children}
     </div>
   );

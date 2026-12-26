@@ -50,14 +50,3 @@ before writing editor code.
 ## Verify first run
 
 Run typecheck and production build, then open the route in a real browser and test `# Heading`, `Cmd/Ctrl+B`, Rich/Source toggle, and zero console errors.
-
-## Upgrading from v53
-
-Read `node_modules/platejs/dist/docs/migration-v54.md` (or `https://beta.platejs.org/docs/migration-v54.md`) and run:
-
-```bash
-npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --print
-npx @platejs/cli@beta codemod v53-to-v54 ./src
-```
-
-For incremental route upgrades, install `"platejs-v54": "npm:platejs@beta"` side by side and pass `--no-package-json`.

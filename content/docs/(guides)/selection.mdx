@@ -26,19 +26,37 @@ Use `selectionNodes(editor)`, `selectionRanges(editor)`, or `selectionGridCells(
 for exact membership instead of treating that representative range as exact membership.
 
 ```tsx title="selection.ts" showLineNumbers
+import {
+  selectionCollapse,
+  selectionGet,
+  selectionIsExpanded,
+  selectionNodeEntries,
+  selectionRanges,
+  selectionSet,
+  selectionSetNodes,
+} from 'platejs';
+
 const range = selectionGet(editor);
 const expanded = selectionIsExpanded(editor);
 const selectedNodes = selectionNodeEntries(editor);
 const exactRanges = selectionRanges(editor);
 
-editor.update((tx) => { selectionSet(tx, {
-  anchor: { path: [0, 0], offset: 0 },
-  focus: { path: [0, 0], offset: 5 },
-}); });
+editor.update((tx) => {
+  selectionSet(tx, {
+    anchor: { path: [0, 0], offset: 0 },
+    focus: { path: [0, 0], offset: 5 },
+  });
+});
 
-editor.update((tx) => { selectionSetNodes(tx, [[0], [2]]); });
-editor.update((tx) => { selectionCollapse(tx, { edge: 'end' }); });
-editor.update((tx) => { selectionSet(tx, null); });
+editor.update((tx) => {
+  selectionSetNodes(tx, [[0], [2]]);
+});
+editor.update((tx) => {
+  selectionCollapse(tx, { edge: 'end' });
+});
+editor.update((tx) => {
+  selectionSet(tx, null);
+});
 ```
 
 | Model state | `selection()` | Exact membership | Browser presentation |
@@ -62,7 +80,13 @@ without a node selection. An object selection holds exactly one selectable eleme
 whose schema marks it `object` or `atom`.
 
 ```tsx
-editor.update((tx) => { selectionSetNodes(tx, [imagePath], { mode: 'object' }); });
+import { type Path, selectionNodeMode, selectionSetNodes } from 'platejs';
+
+const imagePath: Path = [0];
+
+editor.update((tx) => {
+  selectionSetNodes(tx, [imagePath], { mode: 'object' });
+});
 selectionNodeMode(editor); // 'object'
 ```
 
@@ -82,7 +106,11 @@ an action should return input to the editor, set the selection and focus the
 mounted editor explicitly:
 
 ```tsx
-editor.update((tx) => { selectionSet(tx, range); });
+import { focusEditor, selectionSet } from 'platejs';
+
+editor.update((tx) => {
+  selectionSet(tx, range);
+});
 focusEditor(editor);
 ```
 

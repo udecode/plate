@@ -8,6 +8,8 @@ description: "Inspect and match element nodes, schema behavior, and void renderi
 ## Interface
 
 ```typescript
+import type { Descendant } from "platejs";
+
 interface ElementNode {
   readonly type: string;
   readonly children: readonly Descendant[];

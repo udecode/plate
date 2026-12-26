@@ -21,28 +21,36 @@ description: Ship a complete, self-hosted Next.js 16, AI SDK v7, and @shadcn/rea
 ## Quickstart
 
 ```ts
-import { createAgentStarterHandler } from '@/lib/agent-starter/starter-api';
+import {
+  type AgentStarterHandlerOptions,
+  createAgentStarterHandler,
+} from '@/lib/agent-starter/starter-api';
 import {
   MemoryAgentStarterStore,
   MemoryRateLimiter,
 } from '@/lib/agent-starter/starter-store';
 
-export const handler = createAgentStarterHandler({
-  allowedModels: [
-    {
-      id: 'anthropic/claude-sonnet-5',
-      label: 'Claude Sonnet 5',
-      maxOutputTokens: 8192,
-      provider: 'anthropic',
-    },
-  ],
-  authenticate: (request) => getAuthenticatedPrincipal(request),
-  basePath: '/api/agent',
-  rateLimiter: new MemoryRateLimiter(),
-  roomSigningSecret: process.env.ROOM_SIGNING_SECRET,
-  runChatTurn,
-  store: new MemoryAgentStarterStore(),
-});
+export function buildAgentStarterHandler(deps: {
+  readonly authenticate: AgentStarterHandlerOptions['authenticate'];
+  readonly runChatTurn: AgentStarterHandlerOptions['runChatTurn'];
+}) {
+  return createAgentStarterHandler({
+    allowedModels: [
+      {
+        id: 'anthropic/claude-sonnet-5',
+        label: 'Claude Sonnet 5',
+        maxOutputTokens: 8192,
+        provider: 'anthropic',
+      },
+    ],
+    authenticate: deps.authenticate,
+    basePath: '/api/agent',
+    rateLimiter: new MemoryRateLimiter(),
+    roomSigningSecret: process.env.ROOM_SIGNING_SECRET,
+    runChatTurn: deps.runChatTurn,
+    store: new MemoryAgentStarterStore(),
+  });
+}
 ```
 
 ## Private reference included

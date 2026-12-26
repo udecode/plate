@@ -102,7 +102,8 @@ import { LockPlugin, lockNodes, toggleLock, unlockNodes } from 'platejs/lock';
 editor.update((tx) => {
   lockNodes(tx);
   unlockNodes(tx, { at: [0] });
-  toggleLock(tx, { at: blockKey });
+  const blockKey = editor.key([0]);
+  if (blockKey) toggleLock(tx, { at: blockKey });
 });
 ```
 
@@ -113,6 +114,7 @@ Direct property writes such as `nodesSet(tx, { locked: true })` or `nodesUnset(t
 Use `isLocked` when deciding whether an action can mutate a block (it includes ancestor and parent-root locks). Use `containsLocked` when checking whether removing, moving, or cutting a container or multi-block selection would touch any locked self, ancestor, descendant, or owned content root. Use `isOwnLocked` for toggle buttons and own-lock badges so a child inside a locked container shows **Locked by parent** instead of offering an unlock toggle that cannot clear the parent's flag.
 
 ```tsx
+import type { NodeKey } from 'platejs';
 import { LockPlugin, containsLocked, isLocked, isOwnLocked } from 'platejs/lock';
 import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
@@ -122,8 +124,20 @@ const subtreeLocked = containsLocked(editor, [0]);
 const own = isOwnLocked(editor, [0]);
 
 // React hooks (pass a NodeKey to scope re-renders to that block)
-const isSelectionLocked = useIsLocked();
-const isBlockOwnLocked = useIsOwnLocked(elementKey);
+export function LockBadge({ elementKey }: { elementKey: NodeKey }) {
+  const isSelectionLocked = useIsLocked();
+  const isBlockOwnLocked = useIsOwnLocked(elementKey);
+
+  return (
+    <span>
+      {isBlockOwnLocked
+        ? 'Locked'
+        : isSelectionLocked
+          ? 'Locked by parent'
+          : 'Unlocked'}
+    </span>
+  );
+}
 ```
 
 ### Custom write exemptions
@@ -183,7 +197,8 @@ import { LockPlugin } from 'platejs/lock';
 import { createSyncServer, memoryStorage } from 'platejs/sync/server';
 
 const server = createSyncServer({
-  authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),
+  authorize: ({ token }) =>
+    token ? { access: 'edit', actor: token, decide: true } : null,
   editor: () =>
     createEditor({
       plugins: [FieldPlugin, LockPlugin],

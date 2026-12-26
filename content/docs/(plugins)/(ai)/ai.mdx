@@ -54,7 +54,10 @@ import { createEditor } from 'platejs/react';
 import { AIKit } from '@/components/editor/ai';
 
 const editor = createEditor({
-  plugins: [...otherPlugins, ...AIKit],
+  plugins: [
+    // ...otherPlugins,
+    ...AIKit,
+  ],
 });
 ```
 
@@ -154,21 +157,38 @@ Edit `aiVisibilityFilter` in `ai-config.ts` to hide restricted blocks from every
 For AI comments, install `DiscussionKit`, pass the current user to `createEditor({ userId })`, configure `CommentsPlugin` with `initialComments: { anchors, threads }`, and include `aiUser` from `use-chat` in `UserDirectoryProvider` above `EditorRoot`:
 
 ```tsx
+import type { CommentAnchors, CommentThread } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot } from 'platejs/react';
 
 import { aiUser } from '@/components/editor/use-chat';
-import { UserDirectoryProvider } from '@/components/editor/user-directory';
+import {
+  type UserProfile,
+  UserDirectoryProvider,
+} from '@/components/editor/user-directory';
 
-CommentsPlugin.configure({
-  initialState: {
-    initialComments: { anchors, threads },
-  },
-});
+export function createAICommentsPlugin(
+  anchors: CommentAnchors,
+  threads: readonly CommentThread[]
+) {
+  return CommentsPlugin.configure({
+    initialState: {
+      initialComments: { anchors, threads },
+    },
+  });
+}
 
-<UserDirectoryProvider initialUsers={{ ...users, [aiUser.id]: aiUser }}>
-  <EditorRoot editor={editor}>{/* ... */}</EditorRoot>
-</UserDirectoryProvider>;
+export function AIEditorWithUsers({
+  users,
+}: {
+  users: Readonly<Record<string, UserProfile>>;
+}) {
+  return (
+    <UserDirectoryProvider initialUsers={{ ...users, [aiUser.id]: aiUser }}>
+      <EditorRoot editor={editor}>{/* ... */}</EditorRoot>
+    </UserDirectoryProvider>
+  );
+}
 ```
 
 `useInlineAIChat` writes each generated comment through a view with `authorId: aiUser.id` and `data: { requestedBy: editor.userId }`, skipping undo history. Generated comments publish directly as ordinary threads through `CommentsPlugin.configure({ initialState: { mutate } })`; check authorization for publishing as the AI inside `mutate`. See [Comments](/docs/comment) for persistence details.
@@ -360,21 +380,26 @@ Browser WebMCP registrations stay confined to `'suggest'` regardless of agent `a
 To run a background agent directly against a collaborative room on `createSyncServer` (`platejs/sync/server`), pass the server instance to `createSyncServerAgent`. Pass `access: 'suggest'` (default) or `access: 'edit'`. Every call runs inside one serialized room turn under `{ access, actor: authorId, decide: false }`, publishes versioned presence leases (`server.setPresence`) while reading or writing, and persists accepted commits and `authored-meta` rationale through server admission.
 
 ```ts
-import { createSyncServerAgent } from 'platejs/ai';
+import {
+  type SyncServerAgentHost,
+  createSyncServerAgent,
+} from 'platejs/ai';
 import { defineLens } from 'platejs/lens';
 
-const visibilityLens = defineLens({
-  blocks: { where: (block) => block.type !== 'secretNote' },
-});
+export async function readSyncedDocument(syncServer: SyncServerAgentHost) {
+  const visibilityLens = defineLens({
+    blocks: { where: (block) => block.type !== 'secretNote' },
+  });
 
-const serverAgent = createSyncServerAgent(syncServer, {
-  access: 'edit',
-  authorId: 'review-bot',
-  lens: visibilityLens,
-  room: 'article-1',
-});
+  const serverAgent = createSyncServerAgent(syncServer, {
+    access: 'edit',
+    authorId: 'review-bot',
+    lens: visibilityLens,
+    room: 'article-1',
+  });
 
-const readResult = await serverAgent.execute('editor_read', { limit: 10 });
+  return serverAgent.execute('editor_read', { limit: 10 });
+}
 ```
 
 Browser-side agents sharing a human collaborator's sync session use `SyncGrant.delegatedActors` on the server grant (a string actor ID defaults to `'suggest'`, or `{ access: 'edit', actor }` allows delegated direct edits) and `delegatedActors` on `SyncPlugin.create(...)`. Because comments live in application tables outside the sync room, `createSyncServerAgent` exposes the document tools without comment tools; wire server-side comment writes through your application comment API beside document sync.
@@ -396,84 +421,96 @@ import {
 } from 'platejs/ai';
 import { defineLens } from 'platejs/lens';
 
-const visibilityLens = defineLens({
-  blocks: { where: (block) => block.type !== 'secretNote' },
-});
-
-const databaseProvider: AIContextRecordProvider = {
-  extract: ({ blockId, node }) =>
-    node.type === 'database' && typeof node.databaseId === 'string'
-      ? { blockId, id: node.databaseId, kind: 'database' }
-      : null,
-  kind: 'database',
-  resolve: async (refs) =>
-    refs.map((ref) => ({
-      blockId: ref.blockId,
-      id: ref.id,
-      kind: 'database',
-      markdown: loadDatabaseMarkdownForUser(ref.id),
-    })),
-};
-
-const agent = createEditorAgent(editor, {
-  access: 'suggest',
-  authorId: 'ai',
-  lens: visibilityLens,
-  recordProviders: [databaseProvider],
-});
-
-const snapshot = agent.executeSync('editor_read', {
-  includeSelection: true,
-  limit: 200,
-});
-
-if (snapshot.ok && snapshot.kind === 'read') {
-  const records = await resolveAIContextRecords(
-    snapshot.recordRefs ?? [],
-    [databaseProvider],
-    { maxRecords: 20 }
-  );
-
-  const editTool = getEditorTools({ access: 'edit' }).find(
-    (tool) => tool.name === 'editor_edit'
-  );
-  const rawOutput = await callModelWithSchema({
-    editSchema: editTool?.inputSchema,
-    records,
-    snapshot,
+export async function runStagedAgentEdit({
+  callModelWithSchema,
+  loadDatabaseMarkdownForUser,
+}: {
+  callModelWithSchema: (input: {
+    editSchema: Readonly<Record<string, unknown>> | undefined;
+    records: unknown;
+    snapshot: unknown;
+  }) => Promise<unknown>;
+  loadDatabaseMarkdownForUser: (databaseId: string) => string;
+}) {
+  const visibilityLens = defineLens({
+    blocks: { where: (block) => block.type !== 'secretNote' },
   });
-  const parsed = parseEditorEdits(rawOutput);
 
-  if (parsed.ok) {
-    const confinedView = createView(editor, { lens: visibilityLens });
-    const branch = createBranch(confinedView);
-    const branchAgent = createEditorAgent(branch, {
-      access: 'edit',
-      authorId: 'ai',
-      lens: 'allow-all',
-    });
-    const staged = branchAgent.executeSync('editor_edit', {
-      delivery: 'direct',
-      edits: parsed.edits.map((edit) => ({ ...edit })),
-    });
-    branchAgent.dispose();
+  const databaseProvider: AIContextRecordProvider = {
+    extract: ({ blockId, node }) =>
+      node.type === 'database' && typeof node.databaseId === 'string'
+        ? { blockId, id: node.databaseId, kind: 'database' }
+        : null,
+    kind: 'database',
+    resolve: async (refs) =>
+      refs.map((ref) => ({
+        blockId: ref.blockId,
+        id: ref.id,
+        kind: 'database',
+        markdown: loadDatabaseMarkdownForUser(ref.id),
+      })),
+  };
 
-    if (staged.ok) {
-      const receipt = agent.commitBranch(branch, {
-        delivery: 'suggest',
-        expectedRevisions: Object.fromEntries(
-          parsed.edits.map((edit) => [edit.blockId, edit.expectedRevision])
-        ),
-        reason: 'Apply workspace AI edits',
+  const agent = createEditorAgent(editor, {
+    access: 'suggest',
+    authorId: 'ai',
+    lens: visibilityLens,
+    recordProviders: [databaseProvider],
+  });
+
+  const snapshot = agent.executeSync('editor_read', {
+    includeSelection: true,
+    limit: 200,
+  });
+
+  if (snapshot.ok && snapshot.kind === 'read') {
+    const records = await resolveAIContextRecords(
+      snapshot.recordRefs ?? [],
+      [databaseProvider],
+      { maxRecords: 20 }
+    );
+
+    const editTool = getEditorTools({ access: 'edit' }).find(
+      (tool) => tool.name === 'editor_edit'
+    );
+    const rawOutput = await callModelWithSchema({
+      editSchema: editTool?.inputSchema,
+      records,
+      snapshot,
+    });
+    const parsed = parseEditorEdits(rawOutput);
+
+    if (parsed.ok) {
+      const confinedView = createView(editor, { lens: visibilityLens });
+      const branch = createBranch(confinedView);
+      const branchAgent = createEditorAgent(branch, {
+        access: 'edit',
+        authorId: 'ai',
+        lens: 'allow-all',
       });
-      void receipt;
+      const staged = branchAgent.executeSync('editor_edit', {
+        delivery: 'direct',
+        edits: parsed.edits.map((edit) => ({ ...edit })),
+      });
+      branchAgent.dispose();
+
+      if (staged.ok) {
+        const receipt = agent.commitBranch(branch, {
+          delivery: 'suggest',
+          expectedRevisions: Object.fromEntries(
+            parsed.edits.map((edit) => [edit.blockId, edit.expectedRevision])
+          ),
+          reason: 'Apply workspace AI edits',
+        });
+        void receipt;
+      }
+
+      branch.destroy();
     }
-
-    branch.destroy();
   }
-}
 
-agent.dispose();
+  agent.dispose();
+}
 ```
 
 Key protocol guarantees:
@@ -528,16 +565,28 @@ When multiple editors register against the same `(modelContext, prefix)` pair, `
 
 ### Durable streams with `@ai-sdk/workflow`
 
-Swap `DefaultChatTransport` in `agent-chat.tsx` for `WorkflowChatTransport` when a multi-step agent turn must survive page reloads:
+Swap `DefaultChatTransport` in `agent-chat.tsx` for `WorkflowChatTransport` (from `@ai-sdk/workflow`) when a multi-step agent turn must survive page reloads:
 
 ```tsx
 import { useChat } from '@ai-sdk/react';
-import { WorkflowChatTransport } from '@ai-sdk/workflow';
-import { lastAssistantMessageIsCompleteWithToolCalls } from 'ai';
+import {
+  type ChatTransport,
+  type UIMessage,
+  lastAssistantMessageIsCompleteWithToolCalls,
+} from 'ai';
 import { useEditorAgent } from 'platejs/ai/react';
 import * as React from 'react';
 
-export function DurableAgentChat() {
+type WorkflowChatTransportCtor = new (options: {
+  api: string;
+  body: () => Record<string, unknown>;
+}) => ChatTransport<UIMessage>;
+
+export function DurableAgentChat({
+  WorkflowChatTransport,
+}: {
+  WorkflowChatTransport: WorkflowChatTransportCtor;
+}) {
   const agent = useEditorAgent({ authorId: 'ai', lens: 'allow-all' });
   const [transport] = React.useState(
     () =>
@@ -558,7 +607,10 @@ export function DurableAgentChat() {
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     transport,
     onToolCall: async ({ toolCall }) => {
-      const output = await agent.execute(toolCall.toolName, toolCall.input);
+      const output = await agent.execute(
+        toolCall.toolName,
+        toolCall.input as Readonly<Record<string, unknown>>
+      );
 
       void chat.addToolOutput({
         output,
@@ -574,14 +626,25 @@ export function DurableAgentChat() {
 
 ### Mastra
 
-Wrap `agent.tools` into Mastra tools that forward each call to `agent.execute`:
+Wrap `agent.tools` with `createTool` from `@mastra/core/tools` so each tool forwards calls to `agent.execute`:
 
 ```ts
-import { createTool } from '@mastra/core/tools';
 import { jsonSchema } from 'ai';
 import { createEditorAgent } from 'platejs/ai';
 
-export function createMastraEditorTools(editor: Parameters<typeof createEditorAgent>[0]) {
+type MastraCreateTool = <TTool>(config: {
+  description: string;
+  execute: (params: {
+    context: Readonly<Record<string, unknown>>;
+  }) => Promise<unknown>;
+  id: string;
+  inputSchema: ReturnType<typeof jsonSchema>;
+}) => TTool;
+
+export function createMastraEditorTools<TTool>(
+  editor: Parameters<typeof createEditorAgent>[0],
+  createTool: MastraCreateTool
+) {
   const agent = createEditorAgent(editor, {
     authorId: 'mastra-agent',
     comments: true,
@@ -591,7 +654,7 @@ export function createMastraEditorTools(editor: Parameters<typeof createEditorAg
   return Object.fromEntries(
     agent.tools.map((def) => [
       def.name,
-      createTool({
+      createTool<TTool>({
         description: def.description,
         id: def.name,
         inputSchema: jsonSchema(def.inputSchema),
@@ -613,7 +676,7 @@ export function bindLibfxEditorTools(
   editor: Parameters<typeof createEditorAgent>[0],
   register: (tool: {
     description: string;
-    execute: (input: unknown) => Promise<unknown>;
+    execute: (input: Readonly<Record<string, unknown>>) => Promise<unknown>;
     inputSchema: Readonly<Record<string, unknown>>;
     name: string;
   }) => void
@@ -667,13 +730,23 @@ export function mountEveMcpEditor(
 
 ### CopilotKit v2
 
-Bind each tool from `useEditorAgent` into CopilotKit v2's frontend tool hook:
+Bind each tool from `useEditorAgent` into CopilotKit v2's `useFrontendTool` hook (from `@copilotkit/react-core/v2`):
 
 ```tsx
-import { useFrontendTool } from '@copilotkit/react-core/v2';
 import { useEditorAgent } from 'platejs/ai/react';
 
-export function CopilotKitEditorTools() {
+type UseFrontendTool = (tool: {
+  description: string;
+  handler: (args: Readonly<Record<string, unknown>>) => Promise<unknown>;
+  name: string;
+  parameters: Readonly<Record<string, unknown>>;
+}) => void;
+
+export function CopilotKitEditorTools({
+  useFrontendTool,
+}: {
+  useFrontendTool: UseFrontendTool;
+}) {
   const agent = useEditorAgent({
     authorId: 'copilotkit',
     comments: true,
@@ -695,16 +768,25 @@ export function CopilotKitEditorTools() {
 
 ### assistant-ui
 
-Create assistant-ui tool components from `getEditorTools` and execute them through `useEditorAgent`:
+Create assistant-ui tool components with `makeAssistantTool` (from `@assistant-ui/react`) and `getEditorTools`, executing them through `useEditorAgent`:
 
 ```tsx
-import { makeAssistantTool } from '@assistant-ui/react';
 import { jsonSchema } from 'ai';
 import { type EditorAgent, getEditorTools } from 'platejs/ai';
 
-export function createAssistantUIEditorTools(agent: EditorAgent) {
+type MakeAssistantTool = <TTool>(config: {
+  description: string;
+  execute: (args: Readonly<Record<string, unknown>>) => Promise<unknown>;
+  parameters: ReturnType<typeof jsonSchema>;
+  toolName: string;
+}) => TTool;
+
+export function createAssistantUIEditorTools<TTool>(
+  agent: EditorAgent,
+  makeAssistantTool: MakeAssistantTool
+) {
   return getEditorTools({ comments: true }).map((def) =>
-    makeAssistantTool({
+    makeAssistantTool<TTool>({
       description: def.description,
       parameters: jsonSchema(def.inputSchema),
       toolName: def.name,
@@ -744,63 +826,114 @@ If you integrate directly with `@modelcontextprotocol/ext-apps`'s `App` client w
 Expose a server-side `createSyncServerAgent` through a stateless Streamable HTTP MCP route (`vercel/mcp-handler` with `experimental_webMcp`, or Cloudflare `registerWebMcp`). Always give the server agent a distinct `prefix` (such as `'server_editor'`) so its tools never collide with in-page `editor_*` registrations, construct `authorId` and `lens` from the authenticated request inside each tool callback, and pass both a shared `idempotencyStore` and a per-request `idempotencyKey` across stateless invocations:
 
 ```ts
-import { createMcpHandler, withMcpAuth } from 'mcp-handler';
-import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
-import { z } from 'zod';
+import {
+  type EditorIdempotencyStore,
+  type SyncServerAgentHost,
+  createSyncServerAgent,
+  getEditorTools,
+} from 'platejs/ai';
 import { defineLens } from 'platejs/lens';
+import { z } from 'zod';
 
-const tools = getEditorTools({ prefix: 'server_editor' });
-const visibilityLens = defineLens({
-  blocks: { where: (block) => block.type !== 'secretNote' },
-});
+type McpToolExtra = {
+  authInfo?: { extra?: Record<string, unknown> };
+  requestId?: string | number;
+};
 
-const baseHandler = createMcpHandler(
-  (server) => {
-    for (const def of tools) {
-      server.registerTool(
-        def.name,
-        {
-          description: def.description,
-          inputSchema: z.fromJSONSchema(def.inputSchema),
-          title: def.title,
-        },
-        async (args, extra) => {
-          const userId = String(extra.authInfo?.extra?.userId ?? 'anonymous');
-          const room = String(extra.authInfo?.extra?.roomId ?? 'default');
-          const agent = createSyncServerAgent(syncServer, {
-            authorId: `bot:${userId}`,
-            idempotencyStore: sharedIdempotencyStore,
-            lens: visibilityLens,
-            onTrace: (event) => {
-              void syncServer
-                .broadcast(room, {
-                  name: 'agent-trace',
-                  payload: event,
-                })
-                .catch(() => {});
-            },
-            prefix: 'server_editor',
-            room,
-          });
-          const result = await agent.execute(def.name, args, {
-            idempotencyKey: extra.requestId ? String(extra.requestId) : undefined,
-          });
+type McpServerLike = {
+  registerTool: (
+    name: string,
+    config: { description: string; inputSchema: unknown; title?: string },
+    handler: (
+      args: Readonly<Record<string, unknown>>,
+      extra: McpToolExtra
+    ) => Promise<{ content: Array<{ text: string; type: 'text' }> }>
+  ) => void;
+};
 
-          return {
-            content: [{ text: JSON.stringify(result), type: 'text' }],
-          };
-        }
-      );
-    }
-  },
-  {
-    experimental_webMcp: {
-      tools: tools.map((def) => def.name),
+type CreateMcpHandler<THandler> = (
+  setup: (server: McpServerLike) => void,
+  options: { experimental_webMcp: { tools: string[] } }
+) => THandler;
+
+type SyncServerWithBroadcast = SyncServerAgentHost & {
+  broadcast: (
+    room: string,
+    message: { name: string; payload: unknown }
+  ) => Promise<void>;
+};
+
+export function createPlateMcpRoute<THandler, TAuthHandler>({
+  createMcpHandler,
+  sharedIdempotencyStore,
+  syncServer,
+  verifyAuthToken,
+  withMcpAuth,
+}: {
+  createMcpHandler: CreateMcpHandler<THandler>;
+  sharedIdempotencyStore: EditorIdempotencyStore;
+  syncServer: SyncServerWithBroadcast;
+  verifyAuthToken: (req: Request, bearerToken?: string) => Promise<unknown>;
+  withMcpAuth: (
+    handler: THandler,
+    verify: (req: Request, bearerToken?: string) => Promise<unknown>
+  ) => TAuthHandler;
+}) {
+  const tools = getEditorTools({ prefix: 'server_editor' });
+  const visibilityLens = defineLens({
+    blocks: { where: (block) => block.type !== 'secretNote' },
+  });
+
+  const baseHandler = createMcpHandler(
+    (server) => {
+      for (const def of tools) {
+        server.registerTool(
+          def.name,
+          {
+            description: def.description,
+            inputSchema: z.fromJSONSchema(def.inputSchema),
+            title: def.title,
+          },
+          async (args, extra) => {
+            const userId = String(extra.authInfo?.extra?.userId ?? 'anonymous');
+            const room = String(extra.authInfo?.extra?.roomId ?? 'default');
+            const agent = createSyncServerAgent(syncServer, {
+              authorId: `bot:${userId}`,
+              idempotencyStore: sharedIdempotencyStore,
+              lens: visibilityLens,
+              onTrace: (event) => {
+                void syncServer
+                  .broadcast(room, {
+                    name: 'agent-trace',
+                    payload: event,
+                  })
+                  .catch(() => {});
+              },
+              prefix: 'server_editor',
+              room,
+            });
+            const result = await agent.execute(def.name, args, {
+              idempotencyKey: extra.requestId
+                ? String(extra.requestId)
+                : undefined,
+            });
+
+            return {
+              content: [{ text: JSON.stringify(result), type: 'text' }],
+            };
+          }
+        );
+      }
     },
-  }
-);
+    {
+      experimental_webMcp: {
+        tools: tools.map((def) => def.name),
+      },
+    }
+  );
 
-export const handler = withMcpAuth(baseHandler, verifyAuthToken);
+  return withMcpAuth(baseHandler, verifyAuthToken);
+}
 ```
 
 ### Agent execution traces and drawer
@@ -814,9 +947,11 @@ npx shadcn@latest add @plate/agent-trace-drawer
 ```
 
 ```tsx
+import type { Editor } from 'platejs';
+
 import { AgentTraceDrawer } from '@/components/editor/agent-trace-drawer';
 
-export function CollaborativeRoom({ editor }: { editor: AppEditor }) {
+export function CollaborativeRoom({ editor }: { editor: Editor }) {
   return <AgentTraceDrawer editor={editor} />;
 }
 ```
@@ -869,16 +1004,12 @@ import { PageAiMenu } from '@/components/editor/page-ai-menu';
 import { SlashKit } from '@/components/editor/slash';
 import { SuggestionKit } from '@/components/editor/suggestion';
 
-const onRefresh: AiBlockRefreshHandler = async ({
-  spotlitContext,
-  spotlitPrompt,
-  systemPreamble,
-}) => fetchBlockDigest({ spotlitContext, spotlitPrompt, systemPreamble });
-
 export function RefreshableAiEditor({
   docMeta,
+  onRefresh,
 }: {
   docMeta?: Readonly<Record<string, unknown>> | null;
+  onRefresh: AiBlockRefreshHandler;
 }) {
   const editor = useCreateEditor({
     plugins: [...AIBlockKit, ...SuggestionKit, ...MarkdownKit, ...SlashKit],
@@ -945,11 +1076,11 @@ Import standalone helpers from `platejs/ai/react`:
 ```tsx
 import { createAIKit } from '@/components/editor/ai';
 import { EditorKit as PlateEditorKit } from '@/components/editor/plugins';
-import { EditorStaticKit } from '@/components/editor/plugins-static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
 
 export const EditorKit = [
   ...PlateEditorKit,
-  ...createAIKit({ presentation: EditorStaticKit }),
+  ...createAIKit({ presentation: BaseEditorKit }),
 ];
 ```
 

@@ -77,7 +77,27 @@ export function loadWorkspacePaths(root) {
     paths
   );
 
-  // 3. Wildcard fallbacks for copied registry imports in docs.
+  // 3. Optional private Business / Pro registry paths when present on disk so
+  // commercial docs compile directly against the real registry source.
+  const businessRegistryDir = path.join(root, 'business/src/registry');
+  if (existsSync(businessRegistryDir)) {
+    const businessRegistryRoot = toPosix(businessRegistryDir);
+    paths['@/server/plate-security/*'] = [`${businessRegistryRoot}/*`];
+  }
+
+  const proRegistryDir = path.join(root, 'api/pro/registry');
+  if (existsSync(proRegistryDir)) {
+    const proRegistryRoot = toPosix(proRegistryDir);
+    paths['@/lib/agent-starter/*'] = [`${proRegistryRoot}/agent-starter/*`];
+    paths['@/lib/board/*'] = [`${proRegistryRoot}/board-workspace/*`];
+    paths['@/lib/deck/*'] = [`${proRegistryRoot}/deck/*`];
+    paths['@/lib/deep-research/*'] = [`${proRegistryRoot}/deep-research/*`];
+    paths['@/lib/doc-share/*'] = [`${proRegistryRoot}/doc-share/*`];
+    paths['@/lib/live-blocks/*'] = [`${proRegistryRoot}/live-blocks/*`];
+    paths['@/lib/mcp-apps/*'] = [`${proRegistryRoot}/mcp-apps/*`];
+  }
+
+  // 4. Wildcard fallbacks for copied registry imports in docs.
   paths['@/components/editor/*'] = [`${registryRoot}/components/editor/*`];
   paths['@/components/*'] = [
     `${wwwSrc}/components/*`,

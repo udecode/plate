@@ -100,6 +100,7 @@ const editor = createEditor({
 Add a structural action that calls `ColumnGroupPlugin` directly. Enable it only when exactly one eligible block outside a column is selected.
 
 ```tsx
+import { Columns3Icon } from 'lucide-react';
 import { hasPlugin } from 'platejs';
 import { ColumnGroupPlugin, columnGroupToggle } from 'platejs/column';
 
@@ -148,18 +149,38 @@ Extends `ElementNode`.
 The group plugin owns group operations. The item plugin owns item operations:
 
 ```tsx
-columnGroupInsert(editor, { columns: 3 }, { select: true });
-columnGroupUpsert(editor, { columns: 2 }, { select: true });
-columnGroupSetColumns(editor, { at: columnGroupPath, widths: [1, 2] });
-columnGroupResizeColumns(editor, {
-  columns: [leftColumnKey, rightColumnKey],
-  widths: [1.5, 0.5],
-});
-columnGroupInsertColumn(editor, { at: columnPath, side: 'after' });
-columnGroupRemoveColumn(editor, { at: columnPath });
-columnGroupUnwrap(editor, { at: columnGroupPath });
-columnGroupToggle(editor, { columns: 2 });
-columnItemSelectAll(editor);
+import type { NodeKey, Path } from 'platejs';
+import {
+  columnGroupInsert,
+  columnGroupInsertColumn,
+  columnGroupRemoveColumn,
+  columnGroupResizeColumns,
+  columnGroupSetColumns,
+  columnGroupToggle,
+  columnGroupUnwrap,
+  columnGroupUpsert,
+  columnItemSelectAll,
+} from 'platejs/column';
+
+export function manageColumns(
+  columnGroupPath: Path,
+  columnPath: Path,
+  leftColumnKey: NodeKey,
+  rightColumnKey: NodeKey
+) {
+  columnGroupInsert(editor, { columns: 3 }, { select: true });
+  columnGroupUpsert(editor, { columns: 2 }, { select: true });
+  columnGroupSetColumns(editor, { at: columnGroupPath, widths: [1, 2] });
+  columnGroupResizeColumns(editor, {
+    columns: [leftColumnKey, rightColumnKey],
+    widths: [1.5, 0.5],
+  });
+  columnGroupInsertColumn(editor, { at: columnPath, side: 'after' });
+  columnGroupRemoveColumn(editor, { at: columnPath });
+  columnGroupUnwrap(editor, { at: columnGroupPath });
+  columnGroupToggle(editor, { columns: 2 });
+  columnItemSelectAll(editor);
+}
 ```
 
 Group commands are exported as `columnGroup*` helpers (`columnGroupInsert`, `columnGroupSetColumns`, `columnGroupResizeColumns`, etc.) from `platejs/column`; item

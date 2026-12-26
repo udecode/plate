@@ -127,24 +127,51 @@ export const FormatMentionKit = [
 Render `<BuildingBlocksPicker>` in your toolbar. Render `<FormatAiComposer>` after the editor in the same flex container. Set `dockMode` to `'bottom-bar'` for a bar below the editor, or to `'side-panel'` for a panel beside it. The bottom bar takes its own space, so its container needs `flex-col`. On small screens, the side panel opens over the editor, so keep the container `relative`:
 
 ```tsx
-<BuildingBlocksPicker blocks={blocks} onBlocksChange={setBlocks} />
+import { cn } from 'cn';
 
-<div
-  className={cn(
-    'relative flex min-h-0 flex-1',
-    dockMode === 'bottom-bar' && 'flex-col'
-  )}
->
-  <EditorContainer className="min-h-0 flex-1">
-    <Editor />
-  </EditorContainer>
-  <FormatAiComposer
-    dockMode={dockMode}
-    exemplar={exemplar}
-    onDockModeChange={setDockMode}
-    rewriteStyle={rewriteStyle}
-  />
-</div>
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import {
+  type BuildingBlocksPickerProps,
+  type FormatAiComposerProps,
+  BuildingBlocksPicker,
+  FormatAiComposer,
+} from '@/components/editor/format-blocks';
+
+export function FormatWorkspace({
+  blocks,
+  dockMode,
+  exemplar,
+  onBlocksChange,
+  onDockModeChange,
+  rewriteStyle,
+}: Pick<BuildingBlocksPickerProps, 'blocks' | 'onBlocksChange'> &
+  Pick<
+    FormatAiComposerProps,
+    'dockMode' | 'exemplar' | 'onDockModeChange' | 'rewriteStyle'
+  >) {
+  return (
+    <>
+      <BuildingBlocksPicker blocks={blocks} onBlocksChange={onBlocksChange} />
+
+      <div
+        className={cn(
+          'relative flex min-h-0 flex-1',
+          dockMode === 'bottom-bar' && 'flex-col'
+        )}
+      >
+        <EditorContainer className="min-h-0 flex-1">
+          <Editor />
+        </EditorContainer>
+        <FormatAiComposer
+          dockMode={dockMode}
+          exemplar={exemplar}
+          onDockModeChange={onDockModeChange}
+          rewriteStyle={rewriteStyle}
+        />
+      </div>
+    </>
+  );
+}
 ```
 
 `Match writing style` needs a `rewriteStyle` function that calls your model. The function gets the exemplar-free prompt from `buildSafeFormatTransferPrompt` and the target blocks. It returns the same blocks with rewritten text. If you omit `rewriteStyle`, the button is disabled.

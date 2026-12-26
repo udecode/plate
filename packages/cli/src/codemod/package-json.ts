@@ -12,6 +12,7 @@ import { dirname, extname, join } from 'node:path';
 import {
   buildLegacyUdecodePackageJsonDiagnostic,
   buildSlateOverridesPackageJsonDiagnostic,
+  buildUnbumpedPlatejsPackageJsonDiagnostic,
   collectKeptPlatePackages,
   collectLegacyUdecodeDependencies,
   collectSlateOverrides,
@@ -24,6 +25,7 @@ import type { CodemodPackageJsonPolicy } from './types';
 export {
   buildLegacyUdecodePackageJsonDiagnostic,
   buildSlateOverridesPackageJsonDiagnostic,
+  buildUnbumpedPlatejsPackageJsonDiagnostic,
 };
 
 const SOURCE_EXTENSIONS = new Set([
@@ -63,6 +65,8 @@ export type PackageJsonSwapResult = Readonly<{
   removedPackages?: readonly string[];
   residualFiles: readonly string[];
   slateOverrides?: readonly string[];
+  unbumpedPlatejsReasons?: readonly string[];
+  unbumpedPlatejsVersion?: string;
   updated: boolean;
 }>;
 
@@ -206,7 +210,9 @@ const hasPlatejsReference = (
 
 export const inspectOwningPackageJsonForV54 = (
   targetPath: string,
-  targetStats?: Stats
+  targetStats?: Stats,
+  dry = true,
+  hasPendingPackageChanges?: (packageRoot: string) => boolean
 ): PackageJsonSwapResult => {
   const packageJsonPath = findNearestPackageJson(targetPath, targetStats);
   if (!packageJsonPath) {
@@ -218,22 +224,87 @@ export const inspectOwningPackageJsonForV54 = (
     };
   }
 
+  const packageRoot = dirname(packageJsonPath);
+  const { packages: residualPackages, residualFiles } =
+    scanPackageForResidualLegacyPlate(packageRoot);
   const pkg = JSON.parse(
     readFileSync(packageJsonPath, 'utf-8')
   ) as PackageJsonDoc;
   const legacyUdecodePackages = collectLegacyUdecodeDependencies(pkg);
   const slateOverrides = collectSlateOverrides(pkg);
-  const keptPackages = collectKeptPlatePackages(pkg, new Set());
+
+  const existingPlatejsSection = DEP_SECTIONS.find(
+    (section) => typeof pkg[section]?.platejs === 'string'
+  );
+  const existingPlatejsSpec = existingPlatejsSection
+    ? pkg[existingPlatejsSection]?.platejs
+    : undefined;
+
+  const removedPackageSet = new Set<string>();
+  let addedPlatejs = false;
+  let unbumpedPlatejsVersion: string | undefined;
+  let unbumpedPlatejsReasons: readonly string[] | undefined;
+
+  if (
+    existingPlatejsSection &&
+    existingPlatejsSpec &&
+    isPreV54VersionSpec(existingPlatejsSpec)
+  ) {
+    if (residualPackages.size === 0 && legacyUdecodePackages.length === 0) {
+      if (!hasPendingPackageChanges || !hasPendingPackageChanges(packageRoot)) {
+        for (const section of DEP_SECTIONS) {
+          const deps = pkg[section];
+          if (!deps) continue;
+          for (const depName of Object.keys(deps)) {
+            if (
+              !depName.startsWith('@platejs/') ||
+              V54_KEPT_SCOPED_PACKAGES.has(depName)
+            ) {
+              continue;
+            }
+            delete deps[depName];
+            removedPackageSet.add(depName);
+          }
+        }
+        pkg[existingPlatejsSection] = {
+          ...pkg[existingPlatejsSection],
+          platejs: `^${readCliVersion()}`,
+        };
+        addedPlatejs = true;
+      }
+    } else {
+      unbumpedPlatejsVersion = existingPlatejsSpec;
+      unbumpedPlatejsReasons = [
+        ...new Set([...residualPackages, ...legacyUdecodePackages]),
+      ].sort();
+    }
+  }
+
+  const removedPackages = [...removedPackageSet].sort();
+  const keptPackages = collectKeptPlatePackages(pkg, removedPackageSet);
+  const updated = addedPlatejs || removedPackages.length > 0;
+
+  if (updated && !dry) {
+    sortPackageDeps(pkg);
+    writeFileSync(
+      packageJsonPath,
+      `${JSON.stringify(pkg, null, 2)}\n`,
+      'utf-8'
+    );
+  }
 
   return {
-    addedPlatejs: false,
+    addedPlatejs,
     keptPackages,
     ...(legacyUdecodePackages.length > 0 ? { legacyUdecodePackages } : {}),
     packageJsonPath,
-    removedPackages: [],
-    residualFiles: [],
+    removedPackages,
+    residualFiles,
     ...(slateOverrides.length > 0 ? { slateOverrides } : {}),
-    updated: false,
+    ...(unbumpedPlatejsVersion
+      ? { unbumpedPlatejsReasons, unbumpedPlatejsVersion }
+      : {}),
+    updated,
   };
 };
 
@@ -281,6 +352,8 @@ const updateOwningPackageJsonForV54 = (
     hasPlatejsReference(packageRoot, transformedContents);
 
   let addedPlatejs = false;
+  let unbumpedPlatejsVersion: string | undefined;
+  let unbumpedPlatejsReasons: readonly string[] | undefined;
   if (!existingPlatejsSection && shouldEnsurePlatejs) {
     pkg.dependencies = {
       ...pkg.dependencies,
@@ -291,15 +364,20 @@ const updateOwningPackageJsonForV54 = (
     existingPlatejsSection &&
     existingPlatejsSpec &&
     isPreV54VersionSpec(existingPlatejsSpec) &&
-    residualPackages.size === 0 &&
-    legacyUdecodePackages.length === 0 &&
     shouldEnsurePlatejs
   ) {
-    pkg[existingPlatejsSection] = {
-      ...pkg[existingPlatejsSection],
-      platejs: `^${readCliVersion()}`,
-    };
-    addedPlatejs = true;
+    if (residualPackages.size === 0 && legacyUdecodePackages.length === 0) {
+      pkg[existingPlatejsSection] = {
+        ...pkg[existingPlatejsSection],
+        platejs: `^${readCliVersion()}`,
+      };
+      addedPlatejs = true;
+    } else {
+      unbumpedPlatejsVersion = existingPlatejsSpec;
+      unbumpedPlatejsReasons = [
+        ...new Set([...residualPackages, ...legacyUdecodePackages]),
+      ].sort();
+    }
   }
 
   const updated = addedPlatejs || removedPackages.length > 0;
@@ -320,6 +398,9 @@ const updateOwningPackageJsonForV54 = (
     removedPackages,
     residualFiles,
     ...(slateOverrides.length > 0 ? { slateOverrides } : {}),
+    ...(unbumpedPlatejsVersion
+      ? { unbumpedPlatejsReasons, unbumpedPlatejsVersion }
+      : {}),
     updated,
   };
 };

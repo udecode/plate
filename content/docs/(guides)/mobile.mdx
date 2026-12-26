@@ -141,7 +141,7 @@ Install `react-native-webview` in your Expo app:
 npx expo install react-native-webview
 ```
 
-Wrap `WebView` with `createMobileBridgeHostController` and forward keyboard height to `setInset`:
+Copy `mobile-webview-bridge.ts` into your Expo app (for example `components/editor/mobile-webview-bridge.ts`, mapped to `@/*` in `tsconfig.json`), wrap `WebView` with `createMobileBridgeHostController`, and forward keyboard height to `setInset`:
 
 ```tsx title="app/components/PlateWebViewEditor.tsx"
 import * as React from 'react';
@@ -153,7 +153,7 @@ import {
   createMobileBridgeHostController,
   encodeHostMessageForInjectJavaScript,
   type MobileEditorStateSnapshot,
-} from './mobile-webview-bridge';
+} from '@/components/editor/mobile-webview-bridge';
 
 export function PlateWebViewEditor({
   authToken,
@@ -399,20 +399,28 @@ Every message crosses the WebView boundary as serialized JSON through `window.__
 `attachEditorMobileBridge` ships built-in handlers for `bold`, `italic`, `underline`, `strikethrough`, `code`, `highlight`, `paragraph`, `heading` (`{ level: 1..6 }`), `h1` through `h6`, `blockquote`, `bulletedList`, `numberedList`, `todoList`, `undo`, `redo`, `focus`, `blur`, and `setValue`. Extend or override commands with `options.commands` and expose custom active flags with `options.readActive`:
 
 ```ts
-const customCommands = {
-  insertDivider: (currentEditor) => {
-    currentEditor.update((tx) => {
-      nodesInsert(tx, { children: [{ text: '' }], type: 'horizontalRule' });
-    });
-  },
-};
+import { type Editor, nodesInsert } from 'platejs';
+import { attachEditorMobileBridge } from '@/components/editor/mobile-webview-bridge';
 
-attachEditorMobileBridge(editor, {
-  commands: customCommands,
-  onAuthToken: (token) => {
-    setBearerToken(token);
-  },
-});
+export function attachCustomMobileBridge(
+  editor: Editor,
+  setBearerToken: (token: string | undefined) => void
+) {
+  const customCommands = {
+    insertDivider: (currentEditor: Editor) => {
+      currentEditor.update((tx) => {
+        nodesInsert(tx, { children: [{ text: '' }], type: 'horizontalRule' });
+      });
+    },
+  };
+
+  return attachEditorMobileBridge(editor, {
+    commands: customCommands,
+    onAuthToken: (token) => {
+      setBearerToken(token);
+    },
+  });
+}
 ```
 
 ## Limits

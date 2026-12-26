@@ -21,47 +21,63 @@ description: Run multi-step resumable Deep Research workflows on your own Cloudf
 ## Quickstart
 
 ```ts
-import { D1DeepResearchStore } from '@/lib/deep-research/deep-research-store';
-import { createDeepResearchWorker } from '@/lib/deep-research/deep-research-worker';
+import {
+  type DeepResearchD1Database,
+  D1DeepResearchStore,
+} from '@/lib/deep-research/deep-research-store';
+import {
+  type BusinessDeepResearchWorkerGuard,
+  createDeepResearchWorker,
+  type DeepResearchWorkerOptions,
+} from '@/lib/deep-research/deep-research-worker';
 
-function buildWorker(env: {
-  TAVILY_API_KEY: string;
-  WORKSPACE_DB: D1Database;
+export function buildDeepResearchWorker(deps: {
+  readonly authenticate: DeepResearchWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDeepResearchWorkerGuard;
+  readonly env: {
+    readonly TAVILY_API_KEY: string;
+    readonly WORKSPACE_DB: DeepResearchD1Database;
+  };
 }) {
   return createDeepResearchWorker({
     allowedOrigins: ['https://app.example.com'],
-    authenticate: async (req) => verifySession(req),
-    businessGuard: securityKernel.createBusinessDeepResearchGuard(),
+    authenticate: deps.authenticate,
+    businessGuard: deps.businessGuard,
     providers: {
       tavily: {
-        apiKey: env.TAVILY_API_KEY,
+        apiKey: deps.env.TAVILY_API_KEY,
         provider: 'tavily',
       },
     },
     requireBusinessGuard: true,
-    store: new D1DeepResearchStore(env.WORKSPACE_DB),
+    store: new D1DeepResearchStore(deps.env.WORKSPACE_DB),
   });
 }
 
-export default {
-  fetch(
-    request: Request,
-    env: { TAVILY_API_KEY: string; WORKSPACE_DB: D1Database }
-  ) {
-    return buildWorker(env).fetch(request);
-  },
-  scheduled(
-    controller: ScheduledController,
-    env: { TAVILY_API_KEY: string; WORKSPACE_DB: D1Database },
-    ctx: ExecutionContext
-  ) {
-    ctx.waitUntil(
-      buildWorker(env).handleScheduled({
-        scheduledTime: controller.scheduledTime,
-      })
-    );
-  },
-};
+export function createCloudflareDeepResearchHandlers(deps: {
+  readonly authenticate: DeepResearchWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDeepResearchWorkerGuard;
+}) {
+  return {
+    fetch(
+      request: Request,
+      env: { TAVILY_API_KEY: string; WORKSPACE_DB: DeepResearchD1Database }
+    ) {
+      return buildDeepResearchWorker({ ...deps, env }).fetch(request);
+    },
+    scheduled(
+      controller: { readonly scheduledTime: number },
+      env: { TAVILY_API_KEY: string; WORKSPACE_DB: DeepResearchD1Database },
+      ctx: { waitUntil(promise: Promise<unknown>): void }
+    ) {
+      ctx.waitUntil(
+        buildDeepResearchWorker({ ...deps, env }).handleScheduled({
+          scheduledTime: controller.scheduledTime,
+        })
+      );
+    },
+  };
+}
 ```
 
 ## Private reference included

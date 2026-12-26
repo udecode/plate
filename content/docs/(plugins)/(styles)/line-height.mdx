@@ -99,6 +99,16 @@ export const editor = createEditor({
 Use the standalone helpers from `platejs` (or `platejs/react`). Passing `null` for `before` or `after` in `lineHeightSetSpacing` clears that side; `lineHeightClear` removes `lineHeight`, and `lineHeightClearSpacing` removes both `spaceBefore` and `spaceAfter`.
 
 ```tsx
+import {
+  lineHeightClear,
+  lineHeightClearSpacing,
+  lineHeightSet,
+  lineHeightSetSpacing,
+  pageFlowClear,
+  pageFlowSetKeepLinesTogether,
+  pageFlowSetKeepWithNext,
+} from "platejs";
+
 lineHeightSet(editor, 2);
 lineHeightSetSpacing(editor, { before: 12, after: 16 });
 lineHeightClearSpacing(editor);
