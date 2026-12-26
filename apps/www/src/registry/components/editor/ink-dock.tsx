@@ -1786,13 +1786,13 @@ function InkToolPill({
           <ChevronDownIcon />
         </ToolbarButton>
         <ToolbarButton
-          className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+          className="h-8 gap-1 rounded-full px-2"
           onClick={onDoneClick}
           onPointerDown={onDonePointerDown}
           tooltip="Done"
         >
           <CheckIcon />
-          <span className="text-xs font-medium max-sm:sr-only">Done</span>
+          <span className="text-xs font-medium">Done</span>
         </ToolbarButton>
       </div>
     </Toolbar>

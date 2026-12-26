@@ -122,9 +122,9 @@ const PTR = {
   pressure: 0.6,
 } as const;
 const EDITOR_CLS =
-  'mx-auto max-w-2xl px-6 pt-14 pb-36 text-[17px] leading-[1.85] sm:px-12 [&_.editor-paragraph]:mb-3 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--editor-suggestion-1)_12%,var(--background))]! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:px-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-[var(--editor-suggestion-1)]! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-[var(--editor-suggestion-1)]! [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-6 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground';
+  'mx-auto max-w-2xl px-6 pt-14 pb-44 text-[15.5px] leading-[1.65] sm:px-12 sm:text-[16.5px] sm:leading-[1.68] [&_.editor-paragraph]:mb-2 [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-4 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground';
 const REVIEW_CLS =
-  '[container-type:normal] absolute bottom-20 left-1/2 z-40 w-fit max-w-[calc(100%-2rem)] -translate-x-1/2 gap-x-1.5 rounded-xl border bg-background/95 px-2.5 shadow-lg backdrop-blur-md [&_[data-slot=button]]:px-1.5 [&_[data-slot=suggestion-review-counter]]:min-w-9 [&>*]:order-none [&>*]:ml-0 [&>[data-slot=suggestion-review-meta]]:min-w-0 [&>[data-slot=suggestion-review-meta]]:flex-none';
+  '[container-type:normal] pointer-events-auto w-fit max-w-full flex-nowrap gap-x-1.5 rounded-xl border bg-background/95 px-2 py-1 shadow-lg backdrop-blur-md md:min-h-0 md:py-1 [&_button]:h-7 [&_button]:min-h-0 [&_button]:min-w-7 [&_button]:px-1.5 [&_[data-slot=suggestion-review-author]]:max-sm:hidden [&_[data-slot=suggestion-review-counter]]:min-w-9 [&>*]:order-none [&>*]:ml-0 [&>[data-slot=suggestion-review-meta]]:min-w-0 [&>[data-slot=suggestion-review-meta]]:flex-none';
 
 const createInitialValue = (): Value => [
   {
@@ -154,6 +154,7 @@ const TOUR = [
     color: '#d55e00',
     glyph: 'M3 12L7 6L10 14L14 6L17 12',
     label: 'Try scratch-out',
+    multiLine: true,
     name: 'Scratch out',
     stroke: (r: InkBox, t: number): [number, number] => [
       r.left + 3 + (r.width - 6) * (1 - Math.abs(((t * 4) % 2) - 1)),
@@ -167,10 +168,11 @@ const TOUR = [
     color: '#0072b2',
     glyph: 'M12.5 3.5L7.5 16.5',
     label: 'Try split',
+    multiLine: false,
     name: 'Slice down',
     stroke: (r: InkBox, t: number): [number, number] => [
-      r.left + 6 - 16 * t + Math.sin(t * Math.PI) * 1.5,
-      r.top - 16 + (r.height + 34) * t,
+      r.left + 6 - 12 * t + Math.sin(t * Math.PI) * 1.5,
+      r.top - 8 + (r.height + 18) * t,
     ],
   },
   {
@@ -181,10 +183,11 @@ const TOUR = [
     glyph:
       'M16.5 9.5C16.5 13 13.6 15.2 10 15.2C6.2 15.2 3.5 12.9 3.5 10C3.5 6.9 6.3 4.8 10.2 4.8C13.9 4.8 16.5 6.8 16.5 9.5Z',
     label: 'Try circle',
+    multiLine: false,
     name: 'Circle phrase',
     stroke: (r: InkBox, t: number): [number, number] => [
-      r.left + r.width / 2 + (r.width / 2 + 7) * Math.cos(t * 7.5 - 1.9),
-      r.top + r.height / 2 + (r.height / 2 + 6) * Math.sin(t * 7.5 - 1.9),
+      r.left + r.width / 2 + (r.width / 2 + 4) * Math.cos(t * 7.5 - 1.9),
+      r.top + r.height / 2 + (r.height / 2 + 5) * Math.sin(t * 7.5 - 1.9),
     ],
   },
 ] as const;
@@ -264,11 +267,47 @@ const playTourStep = async (
       occurrence: 0,
       text: item.anchor,
     });
-    const rect = a?.rangeGeometry?.rects[0] ?? a?.geometry.viewportRect;
+    const lineRects = (a?.rangeGeometry?.rects ?? []).filter(
+      (r) => r.width > 0 && r.height > 0
+    );
+    const rects =
+      lineRects.length > 0
+        ? item.multiLine
+          ? lineRects
+          : [lineRects[0]]
+        : a?.geometry.viewportRect &&
+            a.geometry.viewportRect.width > 0 &&
+            a.geometry.viewportRect.height > 0
+          ? [a.geometry.viewportRect]
+          : [];
 
-    if (!rect || rect.width <= 0 || rect.height <= 0) continue;
-    for (let i = 0; i <= 48; i += 1) {
-      const [clientX, clientY] = item.stroke(rect, i / 48);
+    if (rects.length === 0) continue;
+    const points: Array<[number, number]> = [];
+    const stepsPerRect = Math.max(24, Math.round(48 / rects.length));
+
+    for (let rIdx = 0; rIdx < rects.length; rIdx += 1) {
+      const rect = rects[rIdx];
+
+      const prev = points.at(-1);
+
+      if (rIdx > 0 && prev) {
+        const prevRect = rects[rIdx - 1];
+        const start = item.stroke(rect, 0);
+        // Route horizontally through the inter-line leading gap so wrapped
+        // phrases never clip unrelated words on either line.
+        const gapY = (prevRect.top + prevRect.height + rect.top) / 2;
+
+        points.push([prev[0], gapY]);
+        points.push([(prev[0] + start[0]) / 2, gapY]);
+        points.push([start[0], gapY]);
+      }
+      for (let i = 0; i <= stepsPerRect; i += 1) {
+        points.push(item.stroke(rect, i / stepsPerRect));
+      }
+    }
+
+    for (let i = 0; i < points.length; i += 1) {
+      const [clientX, clientY] = points[i];
 
       if (i > 0) await nextFrame();
       layer.dispatchEvent(
@@ -662,7 +701,10 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
         </div>
       </FixedToolbar>
 
-      <div className="relative min-h-0 min-w-0 flex-1" ref={canvasRef}>
+      <div
+        className={`relative min-h-0 min-w-0 flex-1 ${circle ? '[&_[data-ink-ui]:has([data-ink-dock])]:hidden' : ''}`}
+        ref={canvasRef}
+      >
         <EditorFrame className="h-full">
           <EditorContainer className="bg-background">
             <Editor
@@ -854,7 +896,14 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
           </EditorContainer>
         </EditorFrame>
 
-        <SuggestionReviewBar className={REVIEW_CLS} showViewToggle={false} />
+        {!circle && (
+          <div className="pointer-events-none absolute inset-x-3 bottom-[4.5rem] z-40 flex justify-center sm:bottom-[4.5rem]">
+            <SuggestionReviewBar
+              className={REVIEW_CLS}
+              showViewToggle={false}
+            />
+          </div>
+        )}
 
         {showCue && cuePaths.length > 0 && (
           <StrokeSvg className="z-20" slot="ink-gesture-cue">
@@ -871,7 +920,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
         )}
 
         <div
-          className="absolute top-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border bg-background/95 py-1 ps-3 pe-1 text-xs shadow-xs backdrop-blur-sm"
+          className={`absolute top-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border bg-background/95 py-1 ps-3 text-xs shadow-xs backdrop-blur-sm ${step < TOUR.length || !circle ? 'pe-1' : 'pe-3'}`}
           data-ink-ui=""
           data-slot="ink-gesture-status"
         >
@@ -910,14 +959,26 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
               </span>
             )}
           </span>
-          <Button
-            className="h-6 shrink-0 rounded-full px-2.5 text-xs"
-            disabled={playing}
-            onClick={step < TOUR.length ? playNext : onReset}
-            size="sm"
-          >
-            {step < TOUR.length ? TOUR[step].label : 'Reset draft'}
-          </Button>
+          {step < TOUR.length ? (
+            <Button
+              className="h-6 shrink-0 rounded-full px-2.5 text-xs"
+              disabled={playing}
+              onClick={playNext}
+              size="sm"
+            >
+              {TOUR[step].label}
+            </Button>
+          ) : !circle ? (
+            <Button
+              className="h-6 shrink-0 rounded-full px-2.5 text-xs"
+              disabled={playing}
+              onClick={onReset}
+              size="sm"
+              variant="outline"
+            >
+              Reset draft
+            </Button>
+          ) : null}
         </div>
       </div>
     </>

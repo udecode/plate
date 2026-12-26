@@ -75,6 +75,7 @@ export const buildActiveSuggestionCss = ({
   const delRing = 'color-mix(in oklab, var(--destructive) 75%, transparent)';
   const groupSel = `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
   const textSel = `${scope} [data-editor-node=text][data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
+  const breakSel = `${scope} [data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join])[data-editor-authored-groups~="${escaped}"]:not([data-editor-inline])`;
   const rowSel = `${scope} tr[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
   const delRowSel = `${scope} tr[data-editor-authored-kind~=delete][data-editor-authored-groups~="${escaped}"]`;
 
@@ -82,6 +83,7 @@ export const buildActiveSuggestionCss = ({
     `${groupSel}{--suggestion-bg:${activeBg};--suggestion-fg:${activeFg};--suggestion-hover:${activeBg};}`,
     `${textSel}:not([data-editor-authored-kind~=delete]){color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:0 0 0 1.5px ${activeRing};border-radius:3px;}`,
     `${textSel}[data-editor-authored-kind~=delete]{background-color:${delBg};box-shadow:0 0 0 1.5px ${delRing};border-radius:3px;}`,
+    `${breakSel}::after{color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:0 0 0 1.5px ${activeRing};border-radius:3px;padding:0 2px;}`,
     `${rowSel}>:is(td,th){box-shadow:inset 0 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
     `${rowSel}>:is(td,th):first-child{box-shadow:inset 1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
     `${rowSel}>:is(td,th):last-child{box-shadow:inset -1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
