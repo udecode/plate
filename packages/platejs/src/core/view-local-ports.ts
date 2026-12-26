@@ -7,9 +7,6 @@ export const VIEW_LOCAL_PORTS =
 export const VIEW_REVIVERS =
   /*#__PURE__*/
   new WeakMap<Editor, () => boolean>();
-export const SCOPE_VIEW_FACTORY =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.scopeViewFactory');
 
 /** Reconnects a view before its mounted DOM subscribes again. */
 export function reviveEditorView(editor: Editor): boolean {

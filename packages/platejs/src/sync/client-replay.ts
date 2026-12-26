@@ -8,6 +8,7 @@ import {
 } from '../core';
 import { cloneDocument } from '../core/clone';
 import { invertSteps } from '../core/step-invert';
+import { applyStepsToValue } from '../core/steps';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import {
   applyTrustedRemoteSteps,
@@ -26,16 +27,15 @@ import {
   stripNoOpSteps,
   type SyncRuntimeContext,
 } from './client-types';
-import type {
-  EgWalkerMergeOptions,
-  EgWalkerMergeResult,
-  SerializedEgWalkerDag,
+import {
+  EgWalkerBranchSession,
+  type EgWalkerMergeOptions,
+  type EgWalkerMergeResult,
+  type SerializedEgWalkerDag,
 } from './local/eg-walker';
 import { buildDocumentDiffSteps, transformStepLists } from './ot';
-import { applyPlainSteps as applyStepsToValue } from './plain-step';
 import {
   type E2EECipher,
-  EG_WALKER_CTOR,
   isEncryptedEnvelope,
   packWireV4,
   unpackWireV4,
@@ -764,33 +764,43 @@ export async function mergeOfflineBranch(
   remoteDag: SerializedEgWalkerDag,
   mergeOptions?: EgWalkerMergeOptions
 ): Promise<EgWalkerMergeResult> {
-  const runner = (
-    remoteDag as unknown as Record<
-      symbol,
-      | ((
-          ctx: SyncRuntimeContext,
-          remoteDag: SerializedEgWalkerDag,
-          readSteps: typeof readEnvSteps,
-          persist: () => void,
-          update: () => void,
-          opts?: EgWalkerMergeOptions
-        ) => Promise<EgWalkerMergeResult>)
-      | undefined
-    >
-  )[EG_WALKER_CTOR];
-  if (!runner) {
-    throw new Error(
-      'mergeOfflineBranch requires a SerializedEgWalkerDag produced by platejs/sync/local.'
-    );
+  const { options, state } = ctx;
+  const currentDoc = ctx.host.getValue();
+  const session = new EgWalkerBranchSession({
+    actorId: state.actorId,
+    baseAnchor: remoteDag.baseAnchor,
+    baseDocument: remoteDag.baseDocument,
+    verifier: mergeOptions?.verifier,
+  });
+  const pendingKeys = new Set(state.pendingOutbound.map(envKey));
+  const committedAfterAnchor = state.committedLog
+    .filter(
+      (env) =>
+        (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
+        !pendingKeys.has(envKey(env))
+    )
+    .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
+  for (const env of [...committedAfterAnchor, ...state.pendingOutbound]) {
+    const envSteps = readEnvSteps(env, options.cipher);
+    if (envSteps.length > 0) session.appendLocal(envSteps, env.timestamp);
   }
-  return runner(
-    ctx,
-    remoteDag,
-    readEnvSteps,
-    () => persistLocalState(ctx),
-    () => updateSyncStatus(ctx),
-    mergeOptions
-  );
+  const replayedLocal = session.getDocument();
+  if (!sameValue(replayedLocal, currentDoc)) {
+    const localDiff = buildDocumentDiffSteps(replayedLocal, currentDoc, {
+      fineGrained: true,
+    });
+    if (localDiff.length > 0) session.appendLocal(localDiff);
+  }
+  const result = await session.mergeBranch(remoteDag, mergeOptions);
+  const deltaSteps = buildDocumentDiffSteps(currentDoc, result.document, {
+    fineGrained: true,
+  });
+  if (deltaSteps.length > 0) {
+    ctx.host.applySteps(deltaSteps, { origin: 'sync:offline-merge' });
+  }
+  persistLocalState(ctx);
+  updateSyncStatus(ctx);
+  return result;
 }
 
 export function applyIncomingSnapshot(

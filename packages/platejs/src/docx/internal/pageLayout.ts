@@ -429,15 +429,19 @@ export const resolveDocxSectionsFromPageSettings = (
     const headerRoots =
       index === 0
         ? (section.headerRoots ?? settings.headerRoots)
-        : section.linkHeaderToPrevious === false
-          ? section.headerRoots
-          : (section.headerRoots ?? prevHeaderRoots);
+        : section.linkHeaderToPrevious === true
+          ? (section.headerRoots ?? prevHeaderRoots)
+          : section.linkHeaderToPrevious === false
+            ? section.headerRoots
+            : (section.headerRoots ?? settings.headerRoots);
     const footerRoots =
       index === 0
         ? (section.footerRoots ?? settings.footerRoots)
-        : section.linkFooterToPrevious === false
-          ? section.footerRoots
-          : (section.footerRoots ?? prevFooterRoots);
+        : section.linkFooterToPrevious === true
+          ? (section.footerRoots ?? prevFooterRoots)
+          : section.linkFooterToPrevious === false
+            ? section.footerRoots
+            : (section.footerRoots ?? settings.footerRoots);
     prevHeaderRoots = headerRoots;
     prevFooterRoots = footerRoots;
     const pageNumbering = section.pageNumbering ?? settings.pageNumbering;

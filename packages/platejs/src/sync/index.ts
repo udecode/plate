@@ -97,7 +97,6 @@ export {
   type Descendant,
   deserializeWireEnvelope,
   type E2EECipher,
-  EG_WALKER_CTOR,
   isEncryptedEnvelope,
   isValidWireSteps,
   isWireEnvelopeV4,

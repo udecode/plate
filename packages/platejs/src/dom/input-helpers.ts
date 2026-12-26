@@ -1,7 +1,6 @@
 import {
   type Descendant,
   type Editor,
-  getNodeAtDoc,
   isElementNode,
   isTextNode,
   type Path,
@@ -174,53 +173,6 @@ export const isInlineTypeName = (
   type === 'inlineEquation' ||
   type === 'inline_equation' ||
   isInline?.(type) === true;
-
-export function textBlockPath(
-  path: Path,
-  readNode: (path: Path) => Descendant | null | undefined,
-  isInline: (type: string) => boolean
-): Path {
-  let parent = path.slice(0, -1);
-  while (parent.length > 1) {
-    const node = readNode(parent);
-    if (isElementNode(node) && !isInlineTypeName(node.type, isInline)) break;
-    parent = parent.slice(0, -1);
-  }
-  return parent;
-}
-
-export function removeInlineAndMergeSiblings(
-  { root }: { readonly root?: string },
-  tx: Transaction,
-  enclosingPath: Path,
-  inlineIdx: number,
-  fallbackPt: Point,
-  fallbackFirstLeaf = false
-): Point {
-  tx.removeNodes(enclosingPath, inlineIdx, 1, root);
-  const block = getNodeAtDoc(tx.getValue(), enclosingPath, root);
-  if (!isElementNode(block)) return fallbackPt;
-  const prev = block.children[inlineIdx - 1];
-  const next = block.children[inlineIdx];
-  if (isTextNode(prev)) {
-    if (
-      isTextNode(next) &&
-      hasSameLeafMarks(prev, next) &&
-      !tx.tags.has?.('defer-composition-merge')
-    ) {
-      tx.joinNodes([...enclosingPath, inlineIdx], root);
-    }
-    return {
-      offset: prev.text.length,
-      path: [...enclosingPath, inlineIdx - 1],
-    };
-  }
-  return isTextNode(next)
-    ? { offset: 0, path: [...enclosingPath, inlineIdx] }
-    : fallbackFirstLeaf
-      ? firstLeafPoint(block.children, enclosingPath)
-      : fallbackPt;
-}
 
 export function isInsideNestedEditorRoot(
   editable: HTMLElement,

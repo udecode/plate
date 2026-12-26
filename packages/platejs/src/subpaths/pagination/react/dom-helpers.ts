@@ -1,7 +1,7 @@
 import type { Editor } from '../../../core';
 import { getEditableElement } from '../../../core';
 import { observeElementResize } from '../../../dom/clip-rect';
-import { setRuntimeStyle } from '../../../dom/runtime-styles';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { VirtualizedPaginationChildConfig } from '../../../react/pagination-bridge';
 import type { BlockFlowHints, ScrollWindowMetrics } from './types';
 

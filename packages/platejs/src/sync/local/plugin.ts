@@ -12,18 +12,15 @@ import {
 } from '../../core';
 import { createPortToken } from '../../core/ports';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
+import { rotateKeyEpoch, verifyKeyEpochGraph } from '../e2ee/e2ee';
+import { compareEpochsByDepth } from '../e2ee/ratchet-geometry';
 import type {
   EncryptedEnvelope,
   KeyEpochId,
   KeyEpochRecord,
   VerifiedKeyEpochGraph,
 } from '../e2ee/types';
-import {
-  cmpStr,
-  createAsyncQueue,
-  resolveE2eeRuntimeOps,
-  UTF8_ENCODER,
-} from '../e2ee/utf8';
+import { createAsyncQueue, UTF8_ENCODER } from '../e2ee/utf8';
 import { createInternalLocalOplog } from './oplog';
 import { memoryStorageAdapter } from './storage-adapters';
 import type {
@@ -151,13 +148,9 @@ function createDefaultLocalSyncApi(
   const ingestEpochs = async (remote: readonly KeyEpochRecord[]) => {
     if (destroyed || !remote.length) return false;
     const known = new Set(oplog.getEpochs().map((e) => e.epochId));
-    const cmp = options?.e2ee
-      ? resolveE2eeRuntimeOps(options.e2ee, remote).compareEpochsByDepth
-      : (a: KeyEpochRecord, b: KeyEpochRecord) =>
-          a.depth - b.depth || cmpStr(a.epochId, b.epochId);
     const pending = remote
       .filter((r) => !known.has(r.epochId) && (known.add(r.epochId), true))
-      .sort(cmp);
+      .sort(compareEpochsByDepth);
     if (!pending.length) return false;
     try {
       const v = await oplog.addEpochs(pending);
@@ -215,10 +208,7 @@ function createDefaultLocalSyncApi(
       await oplog.hydrateFromStorage();
       const eps = oplog.getEpochs();
       if (eps.length && options?.e2ee) {
-        const v = await resolveE2eeRuntimeOps(
-          options.e2ee,
-          eps
-        ).verifyKeyEpochGraph(eps, scope);
+        const v = await verifyKeyEpochGraph(eps, scope);
         if (v.ok) applyHeads(v);
       }
       await pullRelay();
@@ -280,10 +270,9 @@ function createDefaultLocalSyncApi(
     mergeEpochs: afterReady(async (o?: MergeEpochsOptions) => {
       const eps = oplog.getEpochs();
       if (!options?.e2ee || !scope || !eps.length) return null;
-      const ops = resolveE2eeRuntimeOps(options.e2ee, eps);
-      const v = await ops.verifyKeyEpochGraph(eps, scope);
+      const v = await verifyKeyEpochGraph(eps, scope);
       if (!v.ok) return null;
-      const rot = await ops.rotateKeyEpoch({
+      const rot = await rotateKeyEpoch({
         ...o,
         adminIdentity: options.e2ee.identity,
         parentEpochIds: v.heads.map((h) => h.epochId),

@@ -7,6 +7,12 @@ import {
   valueGet,
 } from '../../core';
 import { validateSharedStateRecords } from '../../core/persistence';
+import {
+  decryptEnvelope,
+  encryptEnvelope,
+  unwrapEpochKey,
+  verifyKeyEpochGraph,
+} from '../e2ee/e2ee';
 import type {
   EncryptedEnvelope,
   KeyEpochRecord,
@@ -17,7 +23,6 @@ import type {
 import {
   cmpStr,
   createAsyncQueue,
-  resolveE2eeRuntimeOps,
   UTF8_DECODER,
   UTF8_ENCODER,
 } from '../e2ee/utf8';
@@ -123,7 +128,7 @@ export function createInternalLocalOplog(
     cands: readonly KeyEpochRecord[]
   ): Promise<VerifyKeyEpochGraphResult> =>
     e2eeScope
-      ? resolveE2eeRuntimeOps(e2ee, cands).verifyKeyEpochGraph(cands, e2eeScope)
+      ? verifyKeyEpochGraph(cands, e2eeScope)
       : Promise.resolve({ message: 'No E2EE', ok: false, reason: 'invalid' });
 
   const liveState = (): OplogState => ({
@@ -151,8 +156,7 @@ export function createInternalLocalOplog(
     const v = await verifyEpochs(epochs);
     if (!v.ok) throw new Error(v.message);
     if (!v.safeWriteHead) throw new Error('Concurrent heads');
-    const e2eeOps = resolveE2eeRuntimeOps(e2ee, epochs);
-    const u = await e2eeOps.unwrapEpochKey(v.safeWriteHead, e2ee.identity, {
+    const u = await unwrapEpochKey(v.safeWriteHead, e2ee.identity, {
       expectedDocId: docId,
       expectedSpaceId: e2eeScope.spaceId,
       trustedGenesisEpochId: e2eeScope.trustedGenesisEpochId,
@@ -161,7 +165,7 @@ export function createInternalLocalOplog(
     if (!u.ok || u.role === 'read') throw new Error('Cannot encrypt frame');
     return UTF8_ENCODER.encode(
       JSON.stringify(
-        await e2eeOps.encryptEnvelope({
+        await encryptEnvelope({
           docId,
           epochKey: u.epochKey,
           epochRecord: v.safeWriteHead,
@@ -204,7 +208,7 @@ export function createInternalLocalOplog(
     if (e2ee && e2eeScope) {
       if (!isEnvLike(raw)) return [false, 'Unencrypted payload under E2EE'];
       const v = await verifyEpochs(epochs);
-      const dec = await resolveE2eeRuntimeOps(e2ee, epochs).decryptEnvelope({
+      const dec = await decryptEnvelope({
         allowRevokedWithCutoff: true,
         envelope: raw,
         epochs,

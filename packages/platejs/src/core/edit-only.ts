@@ -1,4 +1,5 @@
-import { getFacetByName } from './plugin-core';
+import { facet } from './facet';
+import { editOnlyFacet } from './facets';
 import type { Reader } from './reader';
 
 /** Checks whether `pluginKey`'s `part` is suppressed in read-only views via `editOnlyFacet`. */
@@ -15,9 +16,7 @@ export function editOnly(
     source instanceof Map
       ? source
       : '~state' in source
-        ? getFacetByName<
-            ReadonlyMap<string, boolean | Readonly<Record<string, unknown>>>
-          >(source['~state'].plugins, 'platejs:editOnly')
+        ? facet(source, editOnlyFacet)
         : undefined;
   const flag = map?.get(pluginKey);
   return (

@@ -1,4 +1,3 @@
-import * as CR from '../child-roots';
 import { chunkedGet, getDocMainChunks } from '../chunk-list';
 import {
   assertSafeObjectKey as assertKey,
@@ -629,7 +628,7 @@ const copyWithRoots = (
       list,
       (ref, n, slot) => {
         const src =
-          safeKey(ref) && !CR.isSharedChildRootSlot(d, n.type, slot)
+          safeKey(ref) && !TO.isSharedChildRootSlot(d, n.type, slot)
             ? readR(d.curValue.roots, ref)
             : undefined;
         if (!src) return undefined;
@@ -1905,7 +1904,7 @@ export const nodesReplace = (
       }
     }
     if (d.curValue.roots) {
-      CR.collectExclusiveChildRoots(
+      TO.collectExclusiveChildRoots(
         d,
         [removed],
         (d.removedChildRootCandidates ??= new Set())
@@ -2913,7 +2912,7 @@ export const sliceReplace = (tx: Tx, slice: any, opts?: Rec): boolean => {
       slice.content.some((n: Desc) => isEl(n) && n.listType);
     const shared = new Set<string>();
     TU.visitAllRootRefs(rawNodes, sliceRoots, (ref, n, slot) => {
-      if (CR.isSharedChildRootSlot(d, n.type, slot)) shared.add(ref);
+      if (TO.isSharedChildRootSlot(d, n.type, slot)) shared.add(ref);
     });
     const used = new Set(keysOf(d.curValue.roots ?? {}));
     const reserved = new Set(keysOf(sliceRoots));

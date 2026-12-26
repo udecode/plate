@@ -9,10 +9,13 @@ import {
 import { getOrInit } from '../../core/plugin-utils';
 import { normalizeRoot } from '../../core/step-validate';
 import {
+  ATTR_WIDGET_CONTENT,
+  ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
   childIndex,
   clampOffset,
   collectTextNodesInSubtree,
+  elOf,
   getAttr,
   hasAttr,
   isDecorationChrome,
@@ -23,8 +26,8 @@ import {
   isZeroWidth,
   resolveContainerPoint,
   resolveTextHostPoint,
-  WIDGET_DOM_HOOKS,
 } from '../dom-tree';
+import { findWidgetChild } from '../hole-tracker.internal';
 import {
   findEnclosingBlockEl,
   findLastLeafPoint,
@@ -76,16 +79,6 @@ export interface InlineDecoOps {
     offset: number,
     preferAfter: boolean
   ) => readonly [Node, number] | null;
-  readonly vertEntry?: (
-    el: HTMLElement,
-    p: Point,
-    forward: boolean,
-    blk: (i: number) => Descendant | null,
-    get: (path: Path) => Descendant | null,
-    getBlockEl: (i: number) => HTMLElement | null,
-    toDOM: (p: Point) => readonly [Node, number] | null,
-    hitPoint: (x: number, y: number) => Point | null
-  ) => Point | null;
 }
 
 let decoOps: InlineDecoOps | null = null;
@@ -218,35 +211,55 @@ export function fromDOMPoint(
       : firstLeafPoint(r.model.children, r.path));
   const chain = (startEl: HTMLElement | null) => {
     if (!startEl || !isElementNode(blockNode)) return null;
-    const wChain = WIDGET_DOM_HOOKS.resolveDomChain?.(
-      blockEl,
-      blockNode,
-      blockIdx,
-      startEl,
-      isElOrWidgetDom,
-      elemIdx,
-      getContentContainer,
-      collectDirectChildElements
-    );
-    if (wChain !== undefined) return wChain;
     const stack: HTMLElement[] = [];
+    const bc = getContentContainer(blockEl);
+    const stop =
+      bc !== blockEl && !hasAttr(bc, ATTR_WIDGET_CONTENT) ? bc : null;
     for (
       let cur: HTMLElement | null = startEl;
-      cur && cur !== blockEl;
-      cur = cur.parentElement
+      cur && cur !== blockEl && cur !== stop;
     ) {
-      if (isElOrWidgetDom(cur) && !isSelfHostWrapper(cur, blockEl)) {
-        stack.push(cur);
+      const lp: HTMLElement | null | undefined = (
+        cur as { readonly __edLogicalParent?: HTMLElement | null }
+      ).__edLogicalParent;
+      if (lp) {
+        cur = lp.contains(cur) ? lp : cur.parentElement;
+        continue;
       }
+      if (
+        getAttr(cur, ATTR_WIDGET_CONTENT) !== 'true' &&
+        !hasAttr(cur, 'data-editor-content-slice') &&
+        getAttr(cur, ATTR_WIDGET_PORTAL) !== 'true' &&
+        isElOrWidgetDom(cur) &&
+        !isSelfHostWrapper(cur, blockEl)
+      ) {
+        const enc: HTMLElement | null | undefined =
+          cur.parentElement?.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`);
+        if (
+          !(
+            enc &&
+            enc !== cur &&
+            blockEl.contains(enc) &&
+            isSelfHostWrapper(cur, enc)
+          )
+        ) {
+          stack.push(cur);
+        }
+      }
+      cur = cur.parentElement;
     }
     let m: ElementNode = blockNode;
     let d: HTMLElement = blockEl;
     const path = [blockIdx];
     for (let i = stack.length - 1; i >= 0; i -= 1) {
       const t = stack[i];
-      const ord = collectDirectChildElements(getContentContainer(d), d).indexOf(
+      let ord = collectDirectChildElements(getContentContainer(d), d).indexOf(
         t
       );
+      if (ord < 0) {
+        const portal = findWidgetChild(d, ATTR_WIDGET_PORTAL);
+        if (portal) ord = collectDirectChildElements(portal, d).indexOf(t);
+      }
       const ci = elemIdx(m.children, ord);
       if (ci < 0) return null;
       path.push(ci);
@@ -256,8 +269,18 @@ export function fromDOMPoint(
     return { domEl: d, model: m, path };
   };
 
-  const covPt = WIDGET_DOM_HOOKS.resolveCoveragePoint?.(editable, node, chain);
-  if (covPt) return covPt;
+  const boundary = elOf(node)?.closest<HTMLElement>(`[${COV_ATTR}]`);
+  if (boundary && editable.contains(boundary)) {
+    const edge = getAttr(boundary, 'data-editor-dom-coverage-edge');
+    const owner = chain(
+      edge === 'owner'
+        ? boundary
+        : edge === 'anchor'
+          ? boundary.querySelector<HTMLElement>(`[${HIDDEN_SLOT_ATTR}="true"]`)
+          : null
+    );
+    if (owner) return firstLeafPoint(owner.model.children, owner.path);
+  }
   const sliceHit = decoOps?.fromDOM(blockEl, node, offset, chain);
   if (sliceHit) return sliceHit;
 

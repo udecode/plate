@@ -137,9 +137,6 @@ export function startClosureBuilds({
       promise: esbuild
         .build({
           absWorkingDir: rootDir,
-          alias: {
-            nanoid: resolve(vnextRoot, 'core/nanoid.ts'),
-          },
           bundle: true,
           entryPoints,
           external: baseExternal,
@@ -165,9 +162,6 @@ export function startClosureBuilds({
       promise: esbuild
         .build({
           absWorkingDir: rootDir,
-          alias: {
-            nanoid: resolve(vnextRoot, 'core/nanoid.ts'),
-          },
           bundle: true,
           entryPoints: { 'entry-0': testingTarget.entry },
           external: [...baseExternal, browserHandle],

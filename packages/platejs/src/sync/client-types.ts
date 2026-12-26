@@ -9,7 +9,9 @@ import {
   type Step,
 } from '../core';
 import type {
+  SyncKeptAction,
   SyncKeptItem,
+  SyncKeptResult,
   SyncPendingWireBinding,
   SyncPresenceMeta,
   SyncRemoteCursor,
@@ -91,6 +93,11 @@ export interface SyncControllerApi {
     envelope: WireEnvelopeV4,
     cipher?: E2EECipher
   ) => Commit | null;
+  readonly decide: (
+    id: string,
+    action: SyncKeptAction
+  ) => Promise<SyncKeptResult>;
+  readonly disconnect: () => void;
   readonly flushOutbound: () => readonly WireEnvelopeV4[];
   readonly getActorId: () => string;
   readonly getCommittedLog: () => readonly WireEnvelopeV4[];
@@ -117,6 +124,7 @@ export interface SyncControllerApi {
     envelope: WireEnvelopeV4,
     cipher?: E2EECipher
   ) => Commit | null;
+  readonly recover: () => Promise<void>;
   readonly rejectPendingEnvelope: (
     actorId: string,
     clientSeq: number
@@ -127,6 +135,7 @@ export interface SyncControllerApi {
   readonly remoteCursor: (peer: string) => SyncRemoteCursor | null;
   readonly remoteCursors: () => readonly SyncRemoteCursor[];
   readonly resolveKept: (id: string) => boolean;
+  readonly restart: () => void;
   readonly selectiveUndoForActor: (actorId: string) => boolean;
   readonly sendableUpdate: () => WireEnvelopeV4 | null;
   readonly setOnline: (online: boolean) => void;

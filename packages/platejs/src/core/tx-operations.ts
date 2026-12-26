@@ -4,6 +4,8 @@ import {
   cloneValue,
   getOwn,
   hasSameLeafMarks,
+  isSafeObjectKey,
+  sameValue,
 } from './clone';
 import {
   captureStepNodeKeys,
@@ -12,11 +14,19 @@ import {
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { findEdgeTextPointIn } from './node-query';
-import { failErr, failType, isString } from './plugin-utils';
+import { asObject, failErr, failType, isString } from './plugin-utils';
 import { countWork } from './ports';
 import { isInline } from './repair';
-import { schemaError } from './schema';
-import type { RawPath, RawPoint, RawStep } from './scope-coords';
+import { applyTreePropertyDefaults, schemaError } from './schema';
+import {
+  mintRawPoint,
+  rawChild,
+  rawParent,
+  rawParentAndIndex,
+  type RawPath,
+  type RawPoint,
+  type RawStep,
+} from './scope-coords';
 import { explicitRootOf, resolveSelectionRoot } from './selection-root';
 import { normalizeRoot } from './step-validate';
 import { applyStep, getNodeAtDoc, mapSelection } from './steps';
@@ -27,7 +37,8 @@ import {
   copyOwnSafeProps,
   diffObjectPatch,
   EMPTY_META,
-  parentAndIndex,
+  findLockedUnknownChildRootNode,
+  isUnknownPreserveSchema,
   readRecordSafe,
   readRootSafe,
   resolveCollectionKey,
@@ -41,6 +52,72 @@ import {
 } from './types';
 
 export { isSetContentRoot, isSetRootInDoc } from './set-root-storage';
+
+const { entries: objEntries, hasOwn, keys: objKeys } = Object;
+
+export const isSharedChildRootSlot = (
+  draft: TxDraft,
+  elType: string,
+  slot: string
+) =>
+  asObject(getOwn(draft.activeSchema.getElementContentRoots(elType), slot))
+    ?.ownership === 'shared';
+
+const walkChildRefs = (
+  nodes: readonly Descendant[],
+  visit: (ref: string, node: ElementNode, slot: string) => void
+): void => {
+  for (const n of nodes) {
+    if (!isElementNode(n)) continue;
+    if (n.childRoots) {
+      for (const [slot, ref] of objEntries(n.childRoots)) {
+        if (isString(ref)) visit(ref, n, slot);
+      }
+    }
+    if (n.children.length) walkChildRefs(n.children, visit);
+  }
+};
+
+export const collectExclusiveChildRoots = (
+  draft: TxDraft,
+  nodes: readonly Descendant[],
+  out: Set<string>
+): void =>
+  walkChildRefs(nodes, (ref, node, slot) => {
+    if (
+      isSafeObjectKey(ref) &&
+      !isSharedChildRootSlot(draft, node.type, slot)
+    ) {
+      out.add(ref);
+    }
+  });
+
+export const gcOrphanedChildRoots = (draft: TxDraft): void => {
+  while (draft.removedChildRootCandidates?.size && draft.curValue.roots) {
+    const cands = draft.removedChildRootCandidates;
+    const refs = new Set<string>();
+    walkChildRefs(draft.curValue.children, (r) => refs.add(r));
+    for (const [owner, list] of objEntries(draft.curValue.roots)) {
+      if (Array.isArray(list)) {
+        walkChildRefs(list, (r) => {
+          if (r !== owner) refs.add(r);
+        });
+      }
+    }
+    const del: string[] = [];
+    for (const c of cands) {
+      if (!hasOwn(draft.curValue.roots, c)) cands.delete(c);
+      else if (!refs.has(c)) del.push(c);
+    }
+    if (!del.length) break;
+    for (const rn of del) {
+      const prev = readRootSafe(draft.curValue.roots, rn);
+      if (prev) collectExclusiveChildRoots(draft, prev, cands);
+      cands.delete(rn);
+      deleteRoot(draft, rn);
+    }
+  }
+};
 
 export const assertOpen = (draft: TxDraft) => {
   if (draft.sealed) failErr('Transaction handle cannot be used after commit');
@@ -131,7 +208,7 @@ export const findEdgeTextPoint = (
     isLast,
     normalizeRoot(root)
   );
-  return pt as RawPoint | null;
+  return pt ? mintRawPoint(pt) : null;
 };
 
 export const cloneInsertedNodes = (
@@ -157,7 +234,7 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
     draft.activeSchema.validateRecord?.(step.collection, step.next);
   }
   let eff: Step = step;
-  if (draft.activeSchema.applyTreePropertyDefaults) {
+  if (draft.activeSchema.hasPropertyDefaults) {
     const list =
       step.kind === 'spliceChildren' && step.insert.length
         ? step.insert
@@ -165,7 +242,7 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
           ? step.next
           : null;
     if (list) {
-      const def = draft.activeSchema.applyTreePropertyDefaults(list);
+      const def = applyTreePropertyDefaults(list, draft.activeSchema);
       if (def !== list) {
         eff =
           step.kind === 'spliceChildren'
@@ -302,14 +379,22 @@ export const removeNodes = (
     removed = parentChildren.slice(index, index + count);
   }
   if (!removed.length) return;
-  const cr = (draft.activeSchema as any).childRootsRunner;
-  cr?.checkRemoved(draft, removed);
+  if (isUnknownPreserveSchema(draft.activeSchema)) {
+    const locked = findLockedUnknownChildRootNode(removed, draft.activeSchema);
+    if (locked) failErr(`Cannot delete preserved unknown "${locked.type}"`);
+  }
   pushRootStep(
     draft,
     { index, insert: [], kind: 'spliceChildren', path, removed },
     nr
   );
-  cr?.collect(draft, removed);
+  if (draft.curValue.roots) {
+    collectExclusiveChildRoots(
+      draft,
+      removed,
+      (draft.removedChildRootCandidates ??= new Set())
+    );
+  }
 };
 
 export const setNodeProps = (
@@ -328,10 +413,7 @@ export const setNodeProps = (
     props.type &&
     props.type !== node.type
   ) {
-    const parent =
-      path.length > 1
-        ? getNode(draft, path.slice(0, -1) as unknown as RawPath, nr)
-        : null;
+    const parent = path.length > 1 ? getNode(draft, rawParent(path), nr) : null;
     if (
       (path.length === 1 &&
         nr === undefined &&
@@ -341,8 +423,22 @@ export const setNodeProps = (
     ) {
       return;
     }
-    if (draft.activeSchema.prepareSetProps) {
-      eff = draft.activeSchema.prepareSetProps(node, props);
+    if (
+      draft.activeSchema.hasPropertyDefaults &&
+      draft.activeSchema.applyNodePropertyDefaults
+    ) {
+      const cand = { ...node, ...props };
+      const def = draft.activeSchema.applyNodePropertyDefaults(cand);
+      if (def !== cand) {
+        const merged: Record<string, unknown> = { ...props };
+        const defRec: Readonly<Record<string, unknown>> = def;
+        for (const k of objKeys(defRec)) {
+          if (k !== 'children' && k !== 'type' && !hasOwn(cand, k)) {
+            merged[k] = defRec[k];
+          }
+        }
+        eff = merged;
+      }
     }
   }
   const diff = diffObjectPatch(
@@ -355,8 +451,19 @@ export const setNodeProps = (
       (k !== 'type' || (isElementNode(node) && isString(v) && Boolean(v)))
   );
   if (!diff.hasChanges) return;
-  if (draft.activeSchema.validateSetProps && isElementNode(node)) {
-    draft.activeSchema.validateSetProps(node, eff, diff.next);
+  const lost = (k: string) => !sameValue(eff[k], diff.next[k]);
+  if (
+    draft.activeSchema.hasPropertyValidators &&
+    isElementNode(node) &&
+    objKeys(diff.next).some(lost)
+  ) {
+    draft.activeSchema.validateNodeProps?.({ ...node, ...eff }, (k) => {
+      if (hasOwn(diff.next, k) && lost(k)) {
+        schemaError(
+          `Editor element property "${k}" fails custom property validation.`
+        );
+      }
+    });
   }
   pushRootStep(
     draft,
@@ -512,9 +619,9 @@ export const splitNode = (
   if (isTextNode(node)) {
     splitLeaf(draft, path, position, nr);
     if (path.length < 2) return;
-    const [bp, idx] = parentAndIndex(path);
-    const bn = getNode(draft, bp as RawPath, nr);
-    tPath = bp as RawPath;
+    const [bp, idx] = rawParentAndIndex(path);
+    const bn = getNode(draft, bp, nr);
+    tPath = bp;
     tPos = idx + 1;
     tNode = isElementNode(bn) ? bn : null;
   }
@@ -532,7 +639,7 @@ export const splitNode = (
     pruneRedundantEmptyLeaves(draft, tPath, nr);
     pruneRedundantEmptyLeaves(
       draft,
-      [...tPath.slice(0, -1), (tPath.at(-1) ?? 0) + 1] as unknown as RawPath,
+      rawChild(rawParent(tPath), (tPath.at(-1) ?? 0) + 1),
       nr
     );
   }
@@ -560,7 +667,7 @@ export const mergeTextAt = (
     if (removeEmptyRight && !right.text.length) {
       ops.removeNodes(parentPath, rightIdx, 1, nr);
     } else if (hasSameLeafMarks(left, right)) {
-      ops.joinNodes([...parentPath, rightIdx], nr);
+      ops.joinNodes(rawChild(parentPath, rightIdx), nr);
     }
   }
   return left.text.length;

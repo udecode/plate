@@ -1,15 +1,19 @@
 import { isSafeObjectKey } from './clone';
-import type { DOMElementSpecHint } from './facets';
-import { isFunction, isNumber, isObj, isString } from './plugin-utils';
+import { editOnly } from './edit-only';
+import {
+  type DOMElementSpecHint,
+  type DOMLeafSpecHint,
+  editOnlyFacet,
+  injectFacet,
+  slotFacet,
+} from './facets';
+import { injectedAnchors } from './injected-anchor';
+import type { CompiledPlugins } from './plugin-core';
+import { failErr, isFunction, isNumber, isObj, isString } from './plugin-utils';
 import * as RV from './render-values';
 import type { CompiledSchema } from './schema';
-import type { ElementNode } from './types';
+import type { Descendant, ElementNode, Path } from './types';
 
-export {
-  applyInjectsToSpec,
-  forEachInjectProp,
-  injectProps,
-} from './render-injects';
 export { isUnsafeCssValue } from './render-values';
 export const joinCls = (a: string, b?: string): string =>
   b ? (a ? `${a} ${b}` : b) : a;
@@ -149,20 +153,6 @@ const checkUrl = (raw: string, rejectAmp = false): string | null => {
   }
   return u;
 };
-/** Lightweight URL validator for live DOM attributes without HTML entity decoding tables. */
-function sanitizeDomUrl(raw: string): string | null {
-  if (!isString(raw)) return null;
-  const u = checkUrl(raw);
-  if (!u) return null;
-  if (
-    u.includes('&') &&
-    !URL_SCHEME_RE.test(u) &&
-    RV.urlHead(u).includes('&')
-  ) {
-    return null;
-  }
-  return u;
-}
 /** Validates a URL against the allowlist (http, https, mailto, tel, or relative). */
 export function sanitizeUrl(raw: string): string | null {
   if (!isString(raw)) return null;
@@ -171,40 +161,19 @@ export function sanitizeUrl(raw: string): string | null {
     ? u
     : null;
 }
-const checkUrlAttr = (
+/** Sanitizes a URL-bearing HTML or React attribute value, returning null when unsafe and value unchanged otherwise. */
+export function sanitizeUrlAttrValue(
   attrName: string,
-  value: string,
-  check: (u: string) => string | null,
-  srcset: (raw: string) => string | null
-): string | null => {
+  value: string
+): string | null {
   const l = attrName.toLowerCase();
   if (l === 'srcdoc') return null;
-  if (l === 'srcset') return srcset(value);
-  if (l === 'xlinkhref') return check(value);
+  if (l === 'srcset') return sanitizeSrcset(value);
+  if (l === 'xlinkhref') return sanitizeUrl(value);
   return URL_ATTRS.has(l)
-    ? (check(value) ?? (l === 'src' ? safeRasterImg(value) : null))
+    ? (sanitizeUrl(value) ?? (l === 'src' ? safeRasterImg(value) : null))
     : value;
-};
-/** Sanitizes a URL-bearing DOM attribute without HTML entity decoding or srcset parsing overhead. */
-const sanitizeDomUrlAttrValue = (
-  attrName: string,
-  value: string
-): string | null =>
-  checkUrlAttr(attrName, value, sanitizeDomUrl, (raw) => {
-    if (!isString(raw) || RV.hasAsciiControl(raw)) return null;
-    const parts = raw
-      .split(',')
-      .map((s) => s.trim().split(/\s+/)[0])
-      .filter(Boolean);
-    return !parts.length || parts.some((u) => sanitizeDomUrl(u) === null)
-      ? null
-      : raw.trim();
-  });
-/** Sanitizes a URL-bearing HTML or React attribute value, returning null when unsafe and value unchanged otherwise. */
-export const sanitizeUrlAttrValue = (
-  attrName: string,
-  value: string
-): string | null => checkUrlAttr(attrName, value, sanitizeUrl, sanitizeSrcset);
+}
 /** Validates every candidate URL in an HTML srcset attribute. */
 export function sanitizeSrcset(raw: string): string | null {
   if (!isString(raw) || RV.hasAsciiControl(raw)) return null;
@@ -336,13 +305,16 @@ export function resolveSanitizedAttrs(
       ) {
         continue;
       } else if (URL_ATTRS.has(l)) {
-        const safe = sanitizeDomUrlAttrValue(l, v);
+        const safe = sanitizeUrlAttrValue(l, v);
         if (safe !== null) set(l, safe);
       } else set(k, v, l);
     }
   }
   return { attrs: emitted, className: cls, style: css };
 }
+/** Returns true for internal editor/widget/reserved attribute names that DOM patching must never strip. */
+export const isProtectedEditorAttr = (attrName: string): boolean =>
+  isReserved(attrName.toLowerCase());
 const CORE_INTERNAL =
   /*#__PURE__*/
   prefWords(
@@ -376,7 +348,7 @@ export function defaultElementSpec(
     readonly schema?: CompiledSchema;
   }
 ): DOMElementSpecHint {
-  const t = el.type;
+  const { type: t } = el;
   const mapped =
     DEFAULT_TAGS[t] ??
     DEFAULT_TAGS[t.replace(/[-_]([a-z])/g, (_, c) => c.toUpperCase())];
@@ -408,7 +380,7 @@ export function defaultElementSpec(
     };
   }
   if (t === 'a' || t === 'link') {
-    const href = isString(el.url) ? sanitizeDomUrl(el.url) : null;
+    const href = isString(el.url) ? sanitizeUrl(el.url) : null;
     return {
       attrs: { 'data-semantic-link': 'true', ...(href && { href }) },
       tag: 'a',
@@ -416,7 +388,7 @@ export function defaultElementSpec(
   }
   if (t === 'img' || t === 'image') {
     const raw = isString(el.url) ? el.url : isString(el.src) ? el.src : '';
-    const src = raw ? (sanitizeDomUrl(raw) ?? safeRasterImg(raw)) : null;
+    const src = raw ? (sanitizeUrl(raw) ?? safeRasterImg(raw)) : null;
     return {
       attrs: { ...(src && { src }), ...(isString(el.alt) && { alt: el.alt }) },
       tag: 'img',
@@ -428,17 +400,208 @@ export function defaultElementSpec(
     ...(opts?.schema?.isVoid(t) && { void: true }),
   };
 }
+const runSafe = <T>(fn: () => T): T | undefined => {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+};
+/** Visit the props that installed plugins contribute to a rendered element or text leaf. */
+export function forEachInjectProp(
+  plugins: CompiledPlugins,
+  schema: CompiledSchema,
+  node: Descendant,
+  path: Path,
+  isEl: boolean,
+  readOnly: boolean | undefined,
+  editor: unknown,
+  getBaseProps: () => Record<string, unknown>,
+  onEntry: (k: string, v: unknown) => void
+): void {
+  const injects = plugins.getFacet(injectFacet);
+  if (!injects.length) return;
+  const eoMap = plugins.getFacet(editOnlyFacet);
+  const elType = isEl ? (node as ElementNode).type : '';
+  for (const e of injects) {
+    const inj = e.inject;
+    if (readOnly && e.pluginKey && editOnly(eoMap, e.pluginKey, 'inject')) {
+      continue;
+    }
+    if (isEl ? inj.isLeaf === true : inj.isElement === true) continue;
+    if (inj.isBlock === true && (!isEl || schema.isInline(elType))) continue;
+    const tp =
+      e.targetPlugins ?? (inj.targetPlugins as readonly string[] | undefined);
+    if (Array.isArray(tp) && tp.length && (!isEl || !tp.includes(elType))) {
+      continue;
+    }
+    const cfg = inj.nodeProps as
+      | ((ctx: Record<string, unknown>) => unknown)
+      | {
+          readonly nodeKey?: string;
+          readonly query?: (ctx: Record<string, unknown>) => boolean;
+          readonly styleKey?: string;
+          readonly transformProps?: (ctx: Record<string, unknown>) => unknown;
+        }
+      | undefined;
+    if (!cfg) continue;
+    const obj = isObj(cfg) ? cfg : undefined;
+    const nk = isString(obj?.nodeKey) ? obj.nodeKey : undefined;
+    const nodeValue = nk ? (node as Record<string, unknown>)[nk] : undefined;
+    if (nk && nodeValue === undefined) continue;
+    const props = getBaseProps();
+    const role = isEl ? { element: node } : { leaf: node, text: node };
+    const ctx: Record<string, unknown> = {
+      ...(editor !== undefined && { editor }),
+      ...role,
+      node,
+      nodeProps: { ...props, ...role, node, path },
+      nodeValue,
+      ...(e.options && { options: e.options }),
+      path,
+      props,
+      schema,
+    };
+    const q = obj?.query;
+    if (isFunction(q) && !runSafe(() => q(ctx))) continue;
+    if (obj?.styleKey && nodeValue != null && !obj.transformProps) {
+      onEntry('style', { [obj.styleKey]: nodeValue });
+    }
+    const fn = isFunction(cfg) ? cfg : obj?.transformProps;
+    const extra = isFunction(fn) ? runSafe(() => fn(ctx)) : null;
+    if (!isObj(extra) || Array.isArray(extra)) continue;
+    for (const [k, v] of Object.entries(extra)) {
+      if (v == null || !isSafeObjectKey(k.toLowerCase())) continue;
+      if (v === false && k !== 'contentEditable' && k !== 'spellCheck') {
+        continue;
+      }
+      if (/^data-editor-(selected|selection-mode)$/i.test(k)) {
+        failErr(`${k} is reserved by the editor`);
+      }
+      onEntry(k, v === false ? 'false' : v);
+    }
+  }
+}
+export function injectProps(
+  spec: DOMLeafSpecHint,
+  node: Descendant,
+  path: Path,
+  plugins: CompiledPlugins,
+  schema: CompiledSchema,
+  editor: unknown,
+  readOnly: boolean | undefined,
+  leafAttr?: (key: string, value: unknown) => boolean
+) {
+  let attrs: Record<string, string | undefined> | undefined;
+  let { className } = spec;
+  let style: Record<string, string | number | undefined> | undefined;
+  let modified = false;
+  const isEl = !('text' in node);
+  forEachInjectProp(
+    plugins,
+    schema,
+    node,
+    path,
+    isEl,
+    readOnly,
+    editor,
+    () => ({
+      ...spec.attrs,
+      ...attrs,
+      ...(className && { className }),
+      ...((spec.style || style) && { style: { ...spec.style, ...style } }),
+    }),
+    (k, v) => {
+      if (leafAttr && isFunction(v)) {
+        leafAttr(k, v);
+        modified = true;
+        return;
+      }
+      if (k === 'className' || k === 'class') {
+        if (isString(v) && v) {
+          className = leafAttr
+            ? joinCls(className ?? '', v)
+            : mergeClassName(className, v);
+          modified = true;
+        }
+      } else if (k === 'style') {
+        if (isString(v)) {
+          attrs ??= { ...spec.attrs };
+          attrs.style = attrs.style ? `${attrs.style};${v}` : v;
+          modified = true;
+        } else if (isObj(v) && !Array.isArray(v)) {
+          for (const [sk, sv] of Object.entries(v)) {
+            if (isSafeObjectKey(sk) && (isString(sv) || isNumber(sv))) {
+              (style ??= { ...spec.style })[sk] = sv;
+              modified = true;
+            }
+          }
+        }
+      } else if (v === true || isString(v) || isNumber(v)) {
+        if (leafAttr?.(k, v)) return;
+        (attrs ??= { ...spec.attrs })[k] = String(v);
+        if (isEl && !leafAttr && k === 'id') {
+          if (isString(v) && /^[a-zA-Z]\w{0,31}-[\w-]{1,80}$/.test(v)) {
+            injectedAnchors.set(attrs, v);
+          } else injectedAnchors.delete(attrs);
+        }
+        modified = true;
+      }
+    }
+  );
+  return { attrs, className, modified, style };
+}
+/** Applies plugin inject `nodeProps.transformProps` and `wrapNodeChildren` slots to a DOMElementSpecHint safely. */
+export function applyInjectsToSpec(
+  spec: DOMElementSpecHint,
+  el: ElementNode,
+  path: Path,
+  plugins?: CompiledPlugins,
+  schema?: CompiledSchema,
+  editor?: unknown,
+  readOnly?: boolean
+): DOMElementSpecHint {
+  if (!plugins || !schema) return spec;
+  const wrapSlots = plugins.getFacet(slotFacet).get('wrapNodeChildren');
+  const inj = injectProps(spec, el, path, plugins, schema, editor, readOnly);
+  let { modified } = inj;
+  let wrappers:
+    | Array<NonNullable<DOMElementSpecHint['wrappers']>[number]>
+    | undefined;
+  if (wrapSlots?.length && editor !== undefined) {
+    const eoMap = plugins.getFacet(editOnlyFacet);
+    for (let i = wrapSlots.length - 1; i >= 0; i -= 1) {
+      const { component, pluginKey } = wrapSlots[i];
+      if (readOnly && pluginKey && editOnly(eoMap, pluginKey, 'slots')) {
+        continue;
+      }
+      const fn = (component as { readonly domSpec?: unknown } | undefined)
+        ?.domSpec;
+      const res = isFunction(fn)
+        ? runSafe(() => fn({ editor, element: el, path }))
+        : null;
+      if (!Array.isArray(res)) continue;
+      for (const w of res) {
+        if (isObj(w) && isString(w.tag)) {
+          (wrappers ??= spec.wrappers ? [...spec.wrappers] : []).push(
+            w as unknown as NonNullable<DOMElementSpecHint['wrappers']>[number]
+          );
+          modified = true;
+        }
+      }
+    }
+  }
+  return modified
+    ? {
+        ...spec,
+        ...(inj.attrs !== undefined && { attrs: inj.attrs }),
+        ...(inj.className !== undefined && { className: inj.className }),
+        ...(inj.style !== undefined && { style: inj.style }),
+        ...(wrappers !== undefined && { wrappers }),
+      }
+    : spec;
+}
 /** Allowed block text-alignment attribute values. */
 export const VALID_ALIGNS =
   /*#__PURE__*/
   RV.words('left center right justify');
-
-export const RENDER_SPEC_RUNNER =
-  /*#__PURE__*/
-  Object.freeze({
-    defaultElementSpec,
-    resolveSanitizedAttrs,
-    sanitizeDomUrlAttrValue,
-    sanitizeStyleString,
-    sanitizeTag,
-  });

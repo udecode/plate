@@ -201,6 +201,7 @@ export async function runVnextDagCheck({
   const dynamicImports = { core: 0, dom: 0, react: 0 };
   let substrateLoc = 0;
   let fullSubstrateLoc = 0;
+  let totalSrcLoc = 0;
 
   for (const item of scannedFiles) {
     const { domain, file, specs } = item;
@@ -210,6 +211,7 @@ export async function runVnextDagCheck({
     else if (item.cached) stats.sourceCacheHits += 1;
     substrateLoc += item.substrateLoc;
     fullSubstrateLoc += item.fullSubstrateLoc;
+    totalSrcLoc += item.totalLoc ?? 0;
     if (Object.hasOwn(dynamicImports, domain)) {
       dynamicImports[domain] += item.dynamicImportCount;
     }
@@ -311,6 +313,14 @@ export async function runVnextDagCheck({
       fail(
         `[Full substrate] ${fullSubstrateLoc} lines exceed ${ratchet.fullSubstrateLoc}`
       );
+    }
+    if (typeof ratchet.totalSrcLoc === 'number') {
+      emitLog(
+        `[vnext-dag] total src LOC ${totalSrcLoc}/${ratchet.totalSrcLoc}`
+      );
+      if (!(totalSrcLoc <= ratchet.totalSrcLoc)) {
+        fail(`[Total src] ${totalSrcLoc} lines exceed ${ratchet.totalSrcLoc}`);
+      }
     }
   }
   for (const [domain, count] of Object.entries(dynamicImports)) {

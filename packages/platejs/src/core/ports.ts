@@ -30,11 +30,6 @@ export const HOOK_ON_COMMIT = 1 << 3;
 /** Bitmask flag enabling read-projection transformation hooks. */
 export const HOOK_PROJECT_READ = 1 << 4;
 
-/** Symbol attaching persisted state-field read and write helpers onto descriptors. */
-export const PERSISTED_FIELD_RUNNER =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.persistedFieldRunner');
-
 /** Host bridge passed to capability instances for reading and replaying steps. */
 export interface SessionHost {
   readonly steps: typeof import('./session').sessionSteps;
@@ -376,6 +371,14 @@ export const PromptEditorPolicyPort =
   /*#__PURE__*/
   createPortToken<PromptEditorPolicyPortApi>('PromptEditorPolicyPort');
 /** Port token exposing sync room event subscriptions across entrypoints. */
+export const EDITOR_PLUGIN_STORES =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    Map<string, import('./facets').StateStore<Record<string, unknown>>>
+  >();
+
+/** Editor port token subscribing to collaborative sync room events. */
 export const SyncEventPort =
   /*#__PURE__*/
   createPortToken<SyncEventPortApi>('SyncEventPort');
@@ -563,116 +566,6 @@ export interface PaginationLayoutPortApi {
 export const PaginationLayoutPort =
   /*#__PURE__*/
   createPortToken<PaginationLayoutPortApi>('PaginationLayoutPort');
-
-/** Opt-in port API for dry-run speculative `can()` transaction evaluation. */
-export interface CanPortApi {
-  readonly canUpdate: (run: (tx: Transaction) => void) => boolean;
-}
-
-/** Opt-in port API for structured database record collections. */
-export interface RecordSetPortApi {
-  readonly get: (collection: string, id: string) => unknown;
-  readonly list: (collection: string) => readonly unknown[];
-}
-
-/** Opt-in port API for scoped ACL redaction and read/transaction projections. */
-export interface ScopePortApi {
-  readonly projectRead: (view: ReadView) => ReadView;
-}
-
-/** Opt-in port API for lazy or eager durable element ID allocation and indexing. */
-export interface ElementIdPortApi {
-  readonly allocateId: () => string;
-  readonly lookupById: (id: string) => NodeKey | undefined;
-}
-
-/** Opt-in port API for AI speculative lanes and document branches. */
-export interface BranchPortApi {
-  readonly getLane: (id: string) => unknown;
-  readonly listLanes: () => readonly unknown[];
-}
-
-/** Opt-in port API for SchemaDSL target expressions and schema fingerprinting. */
-export interface SchemaDslPortApi {
-  readonly fingerprint: () => string;
-  readonly matches: (expr: unknown, node: Descendant) => boolean;
-}
-
-/** Opt-in port API for custom vertical caret motion geometry. */
-export interface MotionPortApi {
-  readonly moveVertical: (direction: -1 | 1, goalX?: number) => boolean;
-}
-
-/** Opt-in port API for view-level drag runtime and auto-scroll coordination. */
-export interface DragPortApi {
-  readonly isDragging: () => boolean;
-}
-
-/** Opt-in port API for embedded foreign DOM surfaces and nested editors. */
-export interface ForeignSurfacePortApi {
-  readonly contains: (target: unknown) => boolean;
-}
-
-/** Opt-in port API for custom framework widget portal hosts. */
-export interface WidgetHostPortApi {
-  readonly hasWidgets: () => boolean;
-}
-
-/** Opt-in port API for virtualized toroidal block slot views. */
-export interface VirtualizedPortApi {
-  readonly isVirtualized: () => boolean;
-  readonly revealIndex: (index: number) => boolean;
-}
-
-/** Symbol attaching read-projection runtime helpers onto read-projecting capability slots. */
-export const READ_PROJECTION_RUNNER =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.readProjectionRunner');
-
-/** Opt-in capability port token for evicted dry-run `can()` evaluation. */
-export const CanPort =
-  /*#__PURE__*/
-  createPortToken<CanPortApi>('CanPort');
-/** Opt-in capability port token for evicted database RecordSet storage. */
-export const RecordSetPort =
-  /*#__PURE__*/
-  createPortToken<RecordSetPortApi>('RecordSetPort');
-/** Opt-in capability port token for evicted Scope ACL projection stacks. */
-export const ScopePort =
-  /*#__PURE__*/
-  createPortToken<ScopePortApi>('ScopePort');
-/** Opt-in capability port token for evicted eager elementIdServices. */
-export const ElementIdPort =
-  /*#__PURE__*/
-  createPortToken<ElementIdPortApi>('ElementIdPort');
-/** Opt-in capability port token for evicted SpeculativeLane / createBranch staging. */
-export const BranchPort =
-  /*#__PURE__*/
-  createPortToken<BranchPortApi>('BranchPort');
-/** Opt-in capability port token for evicted SchemaDSL expression matching. */
-export const SchemaDslPort =
-  /*#__PURE__*/
-  createPortToken<SchemaDslPortApi>('SchemaDslPort');
-/** Opt-in capability port token for evicted custom vertical motion geometry. */
-export const MotionPort =
-  /*#__PURE__*/
-  createPortToken<MotionPortApi>('MotionPort');
-/** Opt-in capability port token for evicted drag-registry and auto-scroll runtime. */
-export const DragPort =
-  /*#__PURE__*/
-  createPortToken<DragPortApi>('DragPort');
-/** Opt-in capability port token for evicted foreign surface registries. */
-export const ForeignSurfacePort =
-  /*#__PURE__*/
-  createPortToken<ForeignSurfacePortApi>('ForeignSurfacePort');
-/** Opt-in capability port token for evicted custom widget portal hosts. */
-export const WidgetHostPort =
-  /*#__PURE__*/
-  createPortToken<WidgetHostPortApi>('WidgetHostPort');
-/** Opt-in capability port token for evicted virtualized slot machinery. */
-export const VirtualizedPort =
-  /*#__PURE__*/
-  createPortToken<VirtualizedPortApi>('VirtualizedPort');
 
 export type {
   BatchSpliceGroup,

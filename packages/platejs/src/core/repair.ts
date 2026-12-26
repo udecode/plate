@@ -1,17 +1,8 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
 import { cloneValue } from './clone';
-import {
-  mapDirtyTargetsAcrossStep,
-  mapInitialTrees,
-  scopedPathKey,
-} from './commit-pipeline';
+import { mapDirtyTargetsAcrossStep, scopedPathKey } from './commit-pipeline';
 import { isString } from './plugin-utils';
-import {
-  type CompiledSchema,
-  mapElements,
-  normalizeElementChildren,
-} from './schema';
-import type { RawPath } from './scope-coords';
+import { mintRawPath, rawChild, type RawPath } from './scope-coords';
 import { advanceTarget } from './step-mapping';
 import { normalizeRoot } from './step-validate';
 import {
@@ -25,27 +16,11 @@ import { setCollapsedSelection } from './tx-selection';
 import type { TxDraft } from './tx-types';
 import {
   type Descendant,
-  type DocumentValue,
   type ElementNode,
   isElementNode,
   isTextNode,
   type Path,
 } from './types';
-
-export const normalizeInlineDoc = (
-  doc: DocumentValue | readonly Descendant[],
-  schema: CompiledSchema
-): DocumentValue | readonly Descendant[] =>
-  mapInitialTrees(
-    doc,
-    (nodes) =>
-      mapElements(nodes, (n) => {
-        if (schema.isVoid(n.type) || !n.children.length) return n;
-        const c = normalizeElementChildren(n.children, schema, true);
-        return c === n.children ? n : { ...n, children: c };
-      }),
-    true
-  );
 
 const parentOf = (p: Path) => p.slice(0, -1);
 export const isInline = (d: TxDraft, n: unknown): n is ElementNode =>
@@ -83,7 +58,7 @@ export const repairEmptyElements = (d: TxDraft): void => {
   }
   d.pendingEmptyRepairForceSel?.clear();
   for (const [pp, root, fs] of tgts.values()) {
-    const rp = pp as RawPath;
+    const rp = mintRawPath(pp);
     const nr = normalizeRoot(root);
     const par = getNode(d, rp, nr);
     if (
@@ -96,7 +71,7 @@ export const repairEmptyElements = (d: TxDraft): void => {
     }
     insertNodes(d, rp, 0, [createDefaultChildForElement(d, par.type)], nr);
     if (fs || d.curSel === null) {
-      const cp = [...rp, 0] as unknown as RawPath;
+      const cp = rawChild(rp, 0);
       setCollapsedSelection(
         d,
         findEdgeTextPoint(d, cp, false, nr) ?? { offset: 0, path: cp },
@@ -148,11 +123,7 @@ export const repairInlineBoundaries = (d: TxDraft): void => {
     const live = p.length ? getNode(d, p, nr) : null;
     if (p.length && !nonVoid(live)) return;
     const init = isElementNode(live) ? live.children : getRootChildren(d, nr);
-    if (rec) {
-      init.forEach(
-        (c, i) => nonVoid(c) && go([...p, i] as unknown as RawPath, nr, true)
-      );
-    }
+    if (rec) init.forEach((c, i) => nonVoid(c) && go(rawChild(p, i), nr, true));
     if (!p.length || !init.length) return;
     const ch = rec ? childrenAt(d, p, nr) : init;
     for (let i = ch.length - 1; i >= 0; i -= 1) {
@@ -162,7 +133,7 @@ export const repairInlineBoundaries = (d: TxDraft): void => {
     }
   };
   for (const t of [...byK.values()].sort((a, b) => b[0].length - a[0].length)) {
-    go(t[0] as RawPath, normalizeRoot(t[1]), t[2]);
+    go(mintRawPath(t[0]), normalizeRoot(t[1]), t[2]);
   }
 };
 

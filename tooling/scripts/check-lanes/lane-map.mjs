@@ -4,7 +4,6 @@ export const FROZEN_PATTERNS = Object.freeze([
   'benchmarks/**',
   'packages/platejs/scripts/r2/contracts.spec.ts',
   'packages/platejs/src/core/contracts.ts',
-  'packages/platejs/src/sync/op.ts',
   'packages/platejs/src/core/plugin-points.ts',
   'packages/platejs/src/core/ports.ts',
   'packages/platejs/src/core/public-types.ts',

@@ -3,19 +3,22 @@ import {
   type CompiledSchema,
   type Descendant,
   type Editor,
+  injectFacet,
   isElementNode,
+  isTextNode,
   type NodeKey,
   type Path,
 } from '../core';
-import { getFacetByName } from '../core/plugin-core';
 import { hydrateNewBlockElement, resolveTile, TileFlag } from './create-dom';
 import {
+  ATTR_NODE,
   ATTR_NODE_KEY,
   ATTR_TYPE,
   ATTR_WIDGET_KEY,
   getAttr,
   hasAttr,
   isEditorElementHost,
+  isOutsideContent,
   syncAttr,
 } from './dom-tree';
 import { collectDirectChildElements, getContentContainer } from './reconciler';
@@ -46,9 +49,7 @@ export function adoptLinearDom(
   const curSchema = opts.getSchema?.();
   const curRo = opts.isReadOnly?.() ?? false;
   const needsTile = Boolean(
-    getFacetByName<readonly unknown[]>(curKit, 'platejs:inject')?.length ||
-    domSpec?.element ||
-    widgets
+    curKit?.getFacet(injectFacet).length || domSpec?.element || widgets
   );
   const adopt = (
     el: EditorDomElement | undefined,
@@ -88,8 +89,32 @@ export function adoptLinearDom(
       syncAttr(el, ATTR_NODE_KEY, k);
     }
     widgetHooks?.adoptElement?.({ el, node, path, resolveKey, widget });
+    const container = getContentContainer(el);
+    if (resolveKey && node.children.some(isTextNode)) {
+      const textHosts: EditorDomElement[] = [];
+      const scanText = (parent: HTMLElement): void => {
+        for (const ch of parent.children) {
+          const ce = ch as EditorDomElement;
+          if (isOutsideContent(ce) || isEditorElementHost(ce)) continue;
+          if (getAttr(ce, ATTR_NODE) === 'text') textHosts.push(ce);
+          else scanText(ce);
+        }
+      };
+      scanText(container);
+      let ti = 0;
+      for (const ch of node.children) {
+        if (!isTextNode(ch)) continue;
+        const th = textHosts[ti];
+        if (!th) break;
+        ti += 1;
+        const tk = resolveKey(ch);
+        th.__edKey = tk;
+        th.__edNode = ch;
+        if (hasAttr(th, ATTR_NODE_KEY)) syncAttr(th, ATTR_NODE_KEY, String(tk));
+      }
+    }
     if (!node.children.some(isElementNode)) return true;
-    const elements = collectDirectChildElements(getContentContainer(el), el);
+    const elements = collectDirectChildElements(container, el);
     let idx = 0;
     const inline = Boolean(tileFlags & (TileFlag.Inline | TileFlag.Phrasing));
     for (let i = 0; i < node.children.length; i += 1) {

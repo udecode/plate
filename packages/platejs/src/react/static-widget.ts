@@ -26,7 +26,6 @@ import {
   getContentContainer,
 } from '../dom/reconciler';
 import type { WidgetHoleInfo } from '../dom/types';
-import { installWidgetDomHooks } from '../dom/widget-dom';
 
 const stripWs = (s: string) => s.replace(/\s+/g, '');
 const STATIC_PORTAL_SEL = `[${ATTR_WIDGET_PORTAL}="true"][data-widget-static="true"]`;
@@ -431,8 +430,7 @@ export const syncReactWidgetContentReadOnly = (
   readOnly: boolean,
   activeHoles?: ReadonlyMap<NodeKey, WidgetHoleInfo>,
   initialMount = false
-): void => {
-  installWidgetDomHooks();
+): void =>
   syncWidgetContentReadOnly(
     editable,
     readOnly,
@@ -440,4 +438,3 @@ export const syncReactWidgetContentReadOnly = (
     initialMount,
     syncStaticPortalEditable
   );
-};

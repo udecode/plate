@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   type CompiledSchema,
   type Descendant,
@@ -17,6 +15,7 @@ import {
   selectionRoot,
   type TextNode,
 } from '../../core';
+import { nanoid } from '../../core/nanoid';
 import type { PluginFormatSchemaView } from './docxMappingTypes.internal';
 import {
   deriveDocumentValue,

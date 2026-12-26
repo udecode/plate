@@ -188,6 +188,7 @@ export class AnchorRegistry {
             ci += remap(byI, cs, ci, s, re);
           }
           if (!cs.length) byR.delete(rk);
+          else if (cs.length > 1) cs.sort((a, b) => a.b - b.b);
         }
       } else if (
         k === 'spliceText' ||

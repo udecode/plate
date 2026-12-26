@@ -3,13 +3,11 @@ import {
   cloneValue,
   type DocumentValue,
   pathEquals,
-  sameValue,
   type Step,
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
 import { encodeInjectiveFields } from '../e2ee/utf8';
 import { buildDocumentDiffSteps, transformStepLists } from '../ot';
-import { EG_WALKER_CTOR } from '../wire';
 
 /** Globally unique causal event identifier pairing an actor ID with a monotonic sequence number. */
 export interface EgWalkerEventId {
@@ -699,7 +697,7 @@ export class EgWalkerBranchSession {
   }
 
   serialize(): SerializedEgWalkerDag {
-    const out: SerializedEgWalkerDag = {
+    return {
       baseAnchor: cloneValue(this.baseAnchor),
       baseDocument: cloneDocument(this.baseDocument),
       criticalFrontiers: cloneValue(this.criticalFrontiers),
@@ -707,60 +705,6 @@ export class EgWalkerBranchSession {
       spans: cloneValue(this.spans),
       version: 1,
     };
-    Object.defineProperty(out, EG_WALKER_CTOR, {
-      configurable: false,
-      enumerable: false,
-      value: async (
-        ctx: any,
-        remoteDag: SerializedEgWalkerDag,
-        readEnvSteps: (env: any, cipher?: any) => readonly Step[],
-        persist: () => void,
-        update: () => void,
-        mergeOptions?: EgWalkerMergeOptions
-      ) => {
-        const { options, state } = ctx;
-        const currentDoc = ctx.host.getValue();
-        const session = new EgWalkerBranchSession({
-          actorId: state.actorId,
-          baseAnchor: remoteDag.baseAnchor,
-          baseDocument: remoteDag.baseDocument,
-          verifier: mergeOptions?.verifier,
-        });
-        const ek = (e: { actorId: string; clientSeq: number }) =>
-          `${e.actorId}:${e.clientSeq}`;
-        const pendingKeys = new Set(state.pendingOutbound.map(ek));
-        const committedAfterAnchor = state.committedLog
-          .filter(
-            (env: any) =>
-              (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
-              !pendingKeys.has(ek(env))
-          )
-          .sort((a: any, b: any) => (a.revision ?? 0) - (b.revision ?? 0));
-        for (const env of [...committedAfterAnchor, ...state.pendingOutbound]) {
-          const envSteps = readEnvSteps(env, options.cipher);
-          if (envSteps.length > 0) session.appendLocal(envSteps, env.timestamp);
-        }
-        const replayedLocal = session.getDocument();
-        if (!sameValue(replayedLocal, currentDoc)) {
-          const localDiff = buildDocumentDiffSteps(replayedLocal, currentDoc, {
-            fineGrained: true,
-          });
-          if (localDiff.length > 0) session.appendLocal(localDiff);
-        }
-        const result = await session.mergeBranch(remoteDag, mergeOptions);
-        const deltaSteps = buildDocumentDiffSteps(currentDoc, result.document, {
-          fineGrained: true,
-        });
-        if (deltaSteps.length > 0) {
-          ctx.host.applySteps(deltaSteps, { origin: 'sync:offline-merge' });
-        }
-        persist();
-        update();
-        return result;
-      },
-      writable: false,
-    });
-    return out;
   }
 
   async mergeBranch(

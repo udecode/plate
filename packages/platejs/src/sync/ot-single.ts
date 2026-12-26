@@ -12,17 +12,281 @@ import {
   mapPoint,
   transformSpliceInterval,
 } from '../core/step-mapping';
-import {
-  applyBoxOp,
-  applyBoxOps,
-  type BoxNode,
-  type BoxOp,
-  findBox,
-  prevBoxGap,
-  resolveBoxIdAtPath,
-  transformBoxOpLists,
-} from './op-container';
-import { applyPlainSteps as applyStepsToValue } from './plain-step';
+import { applyStepsToValue } from '../core/steps';
+
+interface BoxNode {
+  readonly children: readonly BoxNode[];
+  readonly id: string;
+}
+
+interface BoxGap {
+  readonly after: string | null;
+  readonly parent: string;
+}
+
+type BoxOp =
+  | Readonly<{
+      readonly nodes: readonly BoxNode[];
+      readonly to: BoxGap;
+      readonly type: 'insert';
+    }>
+  | Readonly<{ readonly id: string; readonly type: 'remove' }>
+  | Readonly<{
+      readonly from: BoxGap;
+      readonly id: string;
+      readonly to: BoxGap;
+      readonly type: 'move';
+    }>;
+
+interface BoxLoc {
+  readonly index: number;
+  readonly node: BoxNode;
+  readonly parent: BoxNode | null;
+  readonly path: readonly number[];
+}
+
+const sameGap = (a: BoxGap, b: BoxGap) =>
+  a.parent === b.parent && a.after === b.after;
+
+function findBox(root: BoxNode, id: string): BoxLoc | null {
+  if (root.id === id) return { index: -1, node: root, parent: null, path: [] };
+  const path: number[] = [];
+  const walk = (cur: BoxNode): BoxLoc | null => {
+    for (let i = 0; i < cur.children.length; i += 1) {
+      const c = cur.children[i];
+      path.push(i);
+      if (c.id === id) {
+        return { index: i, node: c, parent: cur, path: [...path] };
+      }
+      const hit = walk(c);
+      if (hit) return hit;
+      path.pop();
+    }
+    return null;
+  };
+  return walk(root);
+}
+
+function resolveBoxIdAtPath(
+  root: BoxNode,
+  path: readonly number[]
+): string | null {
+  let cur: BoxNode = root;
+  for (const i of path) {
+    const next = cur.children[i];
+    if (!next) return null;
+    cur = next;
+  }
+  return cur.id;
+}
+
+function prevBoxGap(root: BoxNode, id: string): BoxGap {
+  const loc = findBox(root, id);
+  if (!loc?.parent) throw new Error(`Missing box ${id}`);
+  return {
+    after: loc.index > 0 ? loc.parent.children[loc.index - 1].id : null,
+    parent: loc.parent.id,
+  };
+}
+
+function isInsideBox(root: BoxNode, target: string, ancestor: string): boolean {
+  if (target === ancestor) return false;
+  const a = findBox(root, ancestor);
+  return a ? findBox(a.node, target) !== null : false;
+}
+
+function spliceAtPath(
+  cur: BoxNode,
+  path: readonly number[],
+  depth: number,
+  index: number,
+  del: number,
+  ins: readonly BoxNode[]
+): BoxNode {
+  if (depth === path.length) {
+    return {
+      ...cur,
+      children: [
+        ...cur.children.slice(0, index),
+        ...ins,
+        ...cur.children.slice(index + del),
+      ],
+    };
+  }
+  const idx = path[depth];
+  const next = cur.children.slice();
+  next[idx] = spliceAtPath(cur.children[idx], path, depth + 1, index, del, ins);
+  return { ...cur, children: next };
+}
+
+function boxGapIndex(
+  root: BoxNode,
+  gap: BoxGap
+): { index: number; loc: BoxLoc } {
+  const loc = findBox(root, gap.parent);
+  if (!loc) throw new Error(`Missing parent ${gap.parent}`);
+  if (gap.after === null) return { index: 0, loc };
+  const idx = loc.node.children.findIndex((c) => c.id === gap.after);
+  if (idx === -1) throw new Error(`Missing anchor ${gap.after}`);
+  return { index: idx + 1, loc };
+}
+
+function applyBoxOp(root: BoxNode, op: BoxOp): BoxNode {
+  if (op.type === 'insert') {
+    if (!op.nodes.length) return root;
+    const { index, loc } = boxGapIndex(root, op.to);
+    return spliceAtPath(root, loc.path, 0, index, 0, op.nodes);
+  }
+  if (op.type === 'remove') {
+    const loc = findBox(root, op.id);
+    if (!loc?.parent) throw new Error(`Missing box ${op.id}`);
+    return spliceAtPath(root, loc.path.slice(0, -1), 0, loc.index, 1, []);
+  }
+  if (op.to.after === op.id) return root;
+  const loc = findBox(root, op.id);
+  if (!loc?.parent) throw new Error(`Missing box ${op.id}`);
+  if (op.to.parent === op.id || isInsideBox(root, op.to.parent, op.id)) {
+    throw new Error(`Cycle move ${op.id}`);
+  }
+  if (sameGap(op.to, prevBoxGap(root, op.id))) return root;
+  const removed = spliceAtPath(
+    root,
+    loc.path.slice(0, -1),
+    0,
+    loc.index,
+    1,
+    []
+  );
+  const { index, loc: pl } = boxGapIndex(removed, op.to);
+  return spliceAtPath(removed, pl.path, 0, index, 0, [loc.node]);
+}
+
+function applyBoxOps(root: BoxNode, ops: readonly BoxOp[]): BoxNode {
+  let cur = root;
+  for (const op of ops) cur = applyBoxOp(cur, op);
+  return cur;
+}
+
+function isNoOpBoxMove(root: BoxNode, op: BoxOp): boolean {
+  if (op.type !== 'move') return false;
+  return op.to.after === op.id || sameGap(op.to, prevBoxGap(root, op.id));
+}
+
+function xfBoxOp(a: BoxOp, b: BoxOp, s: BoxNode, first: boolean): BoxOp[] {
+  if (isNoOpBoxMove(s, a)) return [];
+  if (isNoOpBoxMove(s, b)) return [a];
+  const xfGap = (g: BoxGap): BoxGap | null => {
+    if (b.type === 'remove') {
+      if (g.parent === b.id || isInsideBox(s, g.parent, b.id)) return null;
+      if (g.after === b.id) return prevBoxGap(s, b.id);
+    }
+    if (b.type === 'move' && g.after === b.id) return prevBoxGap(s, b.id);
+    if (b.type === 'insert' && b.nodes.length && sameGap(b.to, g) && !first) {
+      const last = b.nodes.at(-1);
+      if (last) return { after: last.id, parent: g.parent };
+    }
+    if (
+      b.type === 'move' &&
+      sameGap(b.to, g) &&
+      !first &&
+      b.to.after !== b.id
+    ) {
+      return { after: b.id, parent: g.parent };
+    }
+    return g;
+  };
+  if (a.type === 'insert') {
+    const to = xfGap(a.to);
+    return to ? [{ ...a, to }] : [];
+  }
+  if (b.type === 'remove' && (a.id === b.id || isInsideBox(s, a.id, b.id))) {
+    return [];
+  }
+  if (a.type === 'remove') {
+    if (b.type === 'move') {
+      const sb = applyBoxOp(s, b);
+      if (isInsideBox(s, b.id, a.id) && !isInsideBox(sb, b.id, a.id)) {
+        return [a, { id: b.id, type: 'remove' }];
+      }
+      if (
+        b.id !== a.id &&
+        !isInsideBox(s, b.id, a.id) &&
+        isInsideBox(sb, b.id, a.id)
+      ) {
+        return [
+          { from: b.to, id: b.id, to: prevBoxGap(sb, a.id), type: 'move' },
+          a,
+        ];
+      }
+    }
+    return [a];
+  }
+  if (b.type === 'move' && b.id === a.id) {
+    if (!first) return [];
+    const to = xfGap(a.to);
+    return to ? [{ from: b.to, id: a.id, to, type: 'move' }] : [];
+  }
+  if (b.type === 'move') {
+    const t = applyBoxOp(s, b);
+    if (a.to.parent === a.id || isInsideBox(t, a.to.parent, a.id)) {
+      return first
+        ? [{ from: b.to, id: b.id, to: prevBoxGap(s, b.id), type: 'move' }, a]
+        : [];
+    }
+  }
+  if (
+    b.type === 'remove' &&
+    (a.to.parent === b.id || isInsideBox(s, a.to.parent, b.id))
+  ) {
+    return [
+      {
+        from: a.from,
+        id: a.id,
+        to: prevBoxGap(applyBoxOp(s, a), b.id),
+        type: 'move',
+      },
+    ];
+  }
+  const to = xfGap(a.to);
+  return to ? [{ ...a, to }] : [];
+}
+
+/** Transforms two concurrent BoxOp sequences symmetrically over `base` so apply(A, B') === apply(B, A'). */
+function transformBoxOpLists(
+  aOps: readonly BoxOp[],
+  bOps: readonly BoxOp[],
+  base: BoxNode,
+  aFirst: boolean
+): readonly [BoxOp[], BoxOp[]] {
+  if (!aOps.length) return [[], [...bOps]];
+  if (!bOps.length) return [[...aOps], []];
+  if (aOps.length === 1 && bOps.length === 1) {
+    return [
+      xfBoxOp(aOps[0], bOps[0], base, aFirst),
+      xfBoxOp(bOps[0], aOps[0], base, !aFirst),
+    ];
+  }
+  if (bOps.length > 1) {
+    const [b0, ...bRest] = bOps;
+    const [a1, b0Prime] = transformBoxOpLists(aOps, [b0], base, aFirst);
+    const [aFinal, bRestPrime] = transformBoxOpLists(
+      a1,
+      bRest,
+      applyBoxOp(base, b0),
+      aFirst
+    );
+    return [aFinal, [...b0Prime, ...bRestPrime]];
+  }
+  const [a0, ...aRest] = aOps;
+  const [a0Prime, b1] = transformBoxOpLists([a0], bOps, base, aFirst);
+  const [aRestPrime, bFinal] = transformBoxOpLists(
+    aRest,
+    b1,
+    applyBoxOp(base, a0),
+    aFirst
+  );
+  return [[...a0Prime, ...aRestPrime], bFinal];
+}
 
 export type SpliceChildrenStep = Extract<Step, { kind: 'spliceChildren' }>;
 export type MoveNodeStep = Extract<Step, { kind: 'moveNode' }>;
@@ -184,7 +448,7 @@ export function transformChildrenSplice(
   }));
 }
 
-/** Delegates concurrent container `moveNode` / `spliceChildren` pairs to `./op-container.ts`. */
+/** Transforms concurrent container `moveNode` / `spliceChildren` pairs via structural box OT. */
 export function transformContainerPairViaOp(
   a: MoveNodeStep | SpliceChildrenStep,
   b: MoveNodeStep | SpliceChildrenStep,

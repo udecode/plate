@@ -1,5 +1,3 @@
-import { nanoid } from 'nanoid';
-
 import {
   cloneValue,
   type CompiledSchema,
@@ -20,6 +18,7 @@ import {
   sameValue,
   schemaFacet,
 } from '../../core';
+import { nanoid } from '../../core/nanoid';
 import { collectSchemaContributions } from '../../core/validate';
 import {
   assertDetachedPlugins,

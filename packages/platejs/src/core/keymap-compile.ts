@@ -1,5 +1,4 @@
 import type { CompiledShortcutEntry, PluginShortcutBinding } from './facets';
-import { KEYMAP_STORES } from './plugin-core';
 import {
   asString,
   failType,
@@ -155,10 +154,7 @@ export function compileKeymap(
     }
     freeze(list);
   }
-  const ro: Record<PropertyKey, unknown> = {
-    [KEYMAP_STORES]: true,
-    size: out.size,
-  };
+  const ro: Record<PropertyKey, unknown> = { size: out.size };
   for (const m of [
     Symbol.iterator,
     ...'entries forEach get has keys values'.split(' '),

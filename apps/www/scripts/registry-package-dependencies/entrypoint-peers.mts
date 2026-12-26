@@ -122,11 +122,15 @@ function resolveEntrypointSourceFile(
 
   if (!entryTarget) return null;
 
-  const resolved = resolvePackageSourceFile(
-    sourceRoot,
-    entryTarget,
-    resolvedFileCache
-  );
+  const resolved =
+    resolvePackageSourceFile(sourceRoot, entryTarget, resolvedFileCache) ??
+    (entrypoint.sourceKind === 'root'
+      ? resolvePackageSourceFile(
+          sourceRoot,
+          'subpaths/root/index',
+          resolvedFileCache
+        )
+      : null);
 
   if (!resolved) {
     throw new Error(

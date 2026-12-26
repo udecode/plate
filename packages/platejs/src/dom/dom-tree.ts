@@ -16,15 +16,6 @@ export const getAttr = (el: Element, k: string): string | null =>
   el.getAttribute(k);
 export const hasAttr = (el: Element, k: string): boolean =>
   getAttr(el, k) !== null;
-export const findWidgetChild = (
-  el: HTMLElement,
-  attr: string
-): HTMLElement | null => {
-  for (const c of el.children) {
-    if (getAttr(c, attr) === 'true') return c as HTMLElement;
-  }
-  return null;
-};
 export function syncAttr(el: Element, name: string, value: string | null) {
   if (getAttr(el, name) === value) return;
   if (value !== null) el.setAttribute(name, value);
@@ -51,7 +42,9 @@ export const clampOffset = (offset: number, length: number) =>
   Math.max(0, Math.min(offset, length));
 
 export function isReparentedCellContent(el: HTMLElement): boolean {
-  return WIDGET_DOM_HOOKS.isReparentedCell?.(el) ?? false;
+  const lp = (el as { readonly __edLogicalParent?: HTMLElement | null })
+    .__edLogicalParent;
+  return Boolean(lp && !lp.contains(el));
 }
 
 export const isEditorElementHost = (el: Element): boolean =>
@@ -125,9 +118,26 @@ export function resolveTextHostPoint(
   if (!first.length || !isZeroWidth(span)) {
     return [first, clampOffset(offset, first.length)];
   }
-  if (allowInlineVoidEscape && finalContainer) {
-    const escaped = WIDGET_DOM_HOOKS.resolveInlineVoidEscape?.(finalContainer);
-    if (escaped) return escaped;
+  const vh =
+    allowInlineVoidEscape &&
+    finalContainer &&
+    hasAttr(finalContainer, ATTR_WIDGET_CONTENT)
+      ? finalContainer.closest<HTMLElement>('[data-editor-void="true"]')
+      : null;
+  if (
+    vh?.parentNode &&
+    (hasAttr(vh, 'data-editor-inline') || finalContainer?.tagName === 'SPAN')
+  ) {
+    const next = vh.nextSibling;
+    if (isTextDOM(next)) return [next, 0];
+    const s =
+      next?.nodeType === 1 && isTextHost(next as Element)
+        ? stringHost(next as Element)
+        : null;
+    if (s && isTextDOM(s.firstChild)) {
+      return [s.firstChild, isZeroWidth(s) ? 1 : 0];
+    }
+    return [vh.parentNode, childIndex(vh.parentNode, vh) + 1];
   }
   return [first, 1];
 }
@@ -183,78 +193,98 @@ export const withEditorClass = (className?: string) =>
 
 export type RuntimeStyleLayer = 'chrome' | 'pagination' | 'virtual';
 
-export const RUNTIME_STYLE_HOOK: {
-  preserve?: (el: HTMLElement, next: HTMLElement, virtual: boolean) => void;
-  sync?: (el: HTMLElement, virtual: boolean, spec?: string) => boolean;
-} = {};
+const VIRT_PROPS =
+  /*#__PURE__*/
+  'position --editor-page-gap left right top margin-top margin-bottom transform inset-inline'.split(
+    ' '
+  );
+const RUNTIME_STYLES =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, Record<string, Array<string | undefined>>>();
+const topStyle = (s: Array<string | undefined> | undefined) =>
+  s?.[2] ?? s?.[1] ?? s?.[0];
 
-export const WIDGET_DOM_HOOKS: {
-  buildRichContainer?: (
-    doc: Document,
-    el: HTMLElement,
-    hostTag: string,
-    spec: any,
-    figure: boolean,
-    plugins: any
-  ) => HTMLElement;
-  createWidgetSlots?: (
-    el: HTMLElement,
-    doc: Document,
-    hostTag: string,
-    specTag: string,
-    node: any,
-    kids: readonly any[],
-    phrasing: boolean,
-    isVoid: boolean,
-    bv: boolean,
-    ios: boolean,
-    tablePart: boolean,
-    readOnly: boolean
-  ) => readonly [HTMLElement, HTMLElement];
-  findWidgetParts?: (
-    el: any
-  ) => readonly [HTMLElement | null, HTMLElement | null];
-  holeChildren?: (el: HTMLElement) => Iterable<Element>;
-  isReparentedCell?: (el: HTMLElement) => boolean;
-  isSelfHostKey?: (el: HTMLElement, hostEl?: HTMLElement) => boolean;
-  isTableSection?: (tag: string) => boolean;
-  nonWidgetContentContainer?: (el: HTMLElement) => HTMLElement;
-  openWidgetPatch?: (
-    el: HTMLElement,
-    shell: HTMLElement,
-    content: HTMLElement,
-    target: HTMLElement,
-    widget: boolean,
-    wrapped: boolean,
-    syncAttrFn: (e: Element, k: string, v: string | null) => void,
-    patchAttrsFn: (e: HTMLElement, n: HTMLElement) => void,
-    openTarget: () => any
-  ) => any;
-  openWrappedPatch?: (
-    el: HTMLElement,
-    shell: HTMLElement,
-    content: HTMLElement,
-    target: HTMLElement
-  ) => boolean;
-  resolveCoveragePoint?: (
-    editable: HTMLElement,
-    node: Node,
-    chain: (startEl: HTMLElement | null) => any
-  ) => any;
-  resolveDomChain?: (
-    blockEl: HTMLElement,
-    blockNode: any,
-    blockIdx: number,
-    startEl: HTMLElement,
-    isElOrWidgetDom: (el: Element) => boolean,
-    elemIdx: (children: readonly any[], ord: number) => number,
-    getContentContainer: (el: HTMLElement) => HTMLElement,
-    collectDirectChildElements: (
-      container: HTMLElement,
-      hostEl?: HTMLElement
-    ) => HTMLElement[]
-  ) => { domEl: HTMLElement; model: any; path: number[] } | null;
-  resolveInlineVoidEscape?: (
-    finalContainer: HTMLElement
-  ) => readonly [Node, number] | null;
-} = {};
+export function setRuntimeStyle(
+  el: HTMLElement,
+  layer: RuntimeStyleLayer,
+  props: Readonly<Record<string, string | null | undefined>>
+): void {
+  const li = layer === 'virtual' ? 2 : layer === 'pagination' ? 1 : 0;
+  let m = RUNTIME_STYLES.get(el);
+  const st = el.style;
+  for (const [p, raw] of Object.entries(props)) {
+    let s = m?.[p];
+    if (raw) {
+      if (!m) {
+        m = {};
+        RUNTIME_STYLES.set(el, m);
+      }
+      if (!s) {
+        s = [];
+        m[p] = s;
+      }
+      s[li] = raw;
+    } else if (s) s[li] = undefined;
+    const eff = topStyle(s);
+    if (eff) st.setProperty(p, eff);
+    else {
+      st.removeProperty(p);
+      if (m) delete m[p];
+    }
+  }
+}
+
+const collectRuntimeStyles = (
+  el: HTMLElement,
+  virtual: boolean,
+  onEntry: (p: string, v: string, force: boolean) => void
+) => {
+  const m = RUNTIME_STYLES.get(el);
+  const st = el.style;
+  for (let i = 0; i < (virtual ? 9 : 2); i += 1) {
+    const p = VIRT_PROPS[i];
+    const v = !m?.[p] && st.getPropertyValue(p);
+    if (v) onEntry(p, v, virtual);
+  }
+  if (m) {
+    for (const [p, s] of Object.entries(m)) {
+      const v = topStyle(s);
+      if (v) onEntry(p, v, virtual || Boolean(s[2]));
+    }
+  }
+};
+
+export function syncRuntimeStyle(
+  el: HTMLElement,
+  virtual: boolean,
+  spec?: string
+): boolean {
+  const st = el.style;
+  let n = 0;
+  let same = !spec;
+  collectRuntimeStyles(el, virtual, (p, v) => {
+    n += 1;
+    if (same && st.getPropertyValue(p) !== v) same = false;
+  });
+  if (!n) {
+    if (spec !== undefined) syncAttr(el, 'style', spec);
+    return false;
+  }
+  if (same && st.length === n) return true;
+  const s = el.ownerDocument.createElement('div');
+  if (spec) s.setAttribute('style', spec);
+  preserveRuntimeStyles(el, s, virtual);
+  syncAttr(el, 'style', getAttr(s, 'style'));
+  return true;
+}
+
+export function preserveRuntimeStyles(
+  el: HTMLElement,
+  next: HTMLElement,
+  virtual: boolean
+): void {
+  const ns = next.style;
+  collectRuntimeStyles(el, virtual, (p, v, force) => {
+    if (force || !ns.getPropertyValue(p)) ns.setProperty(p, v);
+  });
+}

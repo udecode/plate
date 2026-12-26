@@ -127,11 +127,11 @@ import {
   type TableViewHostLike,
   toLeafSpecHint,
   ViewAttributesContext,
+  withViewFacetKind,
 } from './plate-view-shared';
 import { type ReactRenderEntry, reactRenderFacet } from './react-facets';
 import { syncStaticPortalEditable } from './static-widget';
 import { adaptUnknownWidget } from './unknown-widget';
-import { registerFullPlateView, withViewFacetKind } from './view-facet-kind';
 import type { ViewFeature } from './view-features';
 import { attachViewInteractions } from './view-interactions';
 import { isReactOwnedDomNode, syncHostNodeKey } from './widget-host';
@@ -1785,7 +1785,6 @@ export function nodeView(
 
 /** View feature binding ad-hoc React node view components, wrappers, and injects onto `nativeNodeViewHost`. */
 export function nodeViews(options?: RegistryWidgetAdapterOptions): ViewFeature {
-  registerFullPlateView();
   return {
     configure(ctx, editor) {
       ctx.registry ??= nativeNodeViewHost;

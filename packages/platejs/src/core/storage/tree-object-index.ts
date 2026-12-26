@@ -24,6 +24,7 @@ const idxDesc = (
   for (let i = 0; i < list.length; i += 1) {
     const ch = list[i];
     const p = pre.length ? [...pre, i] : [i];
+    m[0].delete(ch);
     m[2].set(ch, [top, p]);
     if (isElementNode(ch) && ch.children.length) {
       idxDesc(m, top, ch.children, p);
@@ -80,21 +81,15 @@ export function ensureTreeIndexed(tree: CountOrderTree<any, any>): void {
   }
 }
 
-export function locateTreeObject(
+function locateTop(
   tree: CountOrderTree<any, any>,
-  target: object
-): Path | null {
-  const l = tree._lin;
-  const m = l.o === tree ? (l.m as LinMaps | undefined) : undefined;
-  if (!m) return null;
-  let top = target;
-  let rel: Path | null = null;
-  let leaf = m[0].get(top);
-  if (!leaf) {
-    const o = m[2].get(target);
-    if (!o || !(leaf = m[0].get((top = o[0])))) return null;
-    rel = o[1];
-  }
+  m: LinMaps,
+  top: object
+): number | null {
+  const leaf = m[0].get(top);
+  if (!leaf) return null;
+  const li = leaf.items.indexOf(top);
+  if (li === -1) return null;
   let cur: OrderNode<any, any> = leaf;
   let off = 0;
   while (cur !== tree.root) {
@@ -103,6 +98,20 @@ export function locateTreeObject(
     off += e[0].prefix[e[1]];
     cur = e[0];
   }
-  const li = leaf.items.indexOf(top);
-  return li === -1 ? null : rel ? [off + li, ...rel] : [off + li];
+  return off + li;
+}
+
+export function locateTreeObject(
+  tree: CountOrderTree<any, any>,
+  target: object
+): Path | null {
+  const l = tree._lin;
+  const m = l.o === tree ? (l.m as LinMaps | undefined) : undefined;
+  if (!m) return null;
+  const topIdx = locateTop(tree, m, target);
+  if (topIdx !== null) return [topIdx];
+  const o = m[2].get(target);
+  if (!o) return null;
+  const ownerIdx = locateTop(tree, m, o[0]);
+  return ownerIdx === null ? null : [ownerIdx, ...o[1]];
 }

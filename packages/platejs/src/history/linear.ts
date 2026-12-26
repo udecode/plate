@@ -1,4 +1,10 @@
-import { capabilityFacet, definePlugin, keymapFacet, provide } from '../core';
+import {
+  capabilityFacet,
+  definePlugin,
+  keymapFacet,
+  pluginStoreFacet,
+  provide,
+} from '../core';
 import { pathEquals, pathStartsWith } from '../core/clone';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import type { Editor } from '../core/editor-types';
@@ -531,8 +537,16 @@ export const HistoryPlugin =
   definePlugin<HistoryOptions>({
     build: ({ options }) => {
       const redo = replayKey('redo');
+      const cfgInit = {
+        ignoredOrigins: null as readonly string[] | null,
+        maxDepth: options.maxDepth ?? 100,
+        newBatchDelay: options.mergeWindowMs ?? 500,
+        trackedOrigins: null as readonly string[] | null,
+        ...options.initialState,
+      };
       return [
         provide(capabilityFacet, linearHistory(options)),
+        provide(pluginStoreFacet, { initialState: cfgInit, key: 'history' }),
         provide(keymapFacet, {
           pluginKey: 'history',
           shortcuts: {
@@ -545,13 +559,7 @@ export const HistoryPlugin =
     },
     key: 'history',
     options: {
-      defaultState: (o: HistoryOptions) => ({
-        ignoredOrigins: null,
-        maxDepth: o.maxDepth ?? 100,
-        newBatchDelay: o.mergeWindowMs ?? 500,
-        trackedOrigins: null,
-      }),
       maxDepth: 100,
       mergeWindowMs: 500,
-    } as HistoryOptions,
+    },
   });

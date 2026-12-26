@@ -8,6 +8,7 @@ import {
   facet,
   isElementNode,
   type NodeKey,
+  nodesPath,
   type Path,
   pathCompare,
   pathEquals,
@@ -35,7 +36,6 @@ import type {
   MountOptions,
 } from '../dom';
 import { getFlatTreeParentElement } from '../dom/clip-rect';
-import { domLocatePath as nodesPath } from '../dom/doc-read';
 import { isIdleEl, syncAttr } from '../dom/dom-tree';
 import {
   type ContentRootViewport,
@@ -574,17 +574,10 @@ export const VIEW_FACET_KIND =
   /*#__PURE__*/
   Symbol.for('platejs.react.viewFacetKind');
 
-export const VIEW_HOST_FACET =
-  /*#__PURE__*/
-  Symbol.for('platejs.react.viewHost');
-
-export const FULL_VIEW_HOOK: {
-  core?: React.ComponentType<PlateViewProps>;
-} = {};
-
-export const ViewEditableContext =
-  /*#__PURE__*/
-  createContext<HTMLElement | null>(null);
+export const withViewFacetKind = <T extends import('../core').Facet<any, any>>(
+  base: T,
+  handler: (val: any, ctx: NativeViewFacetCtx, editor: Editor) => void
+): T => Object.freeze({ ...base, [VIEW_FACET_KIND]: handler });
 
 export interface MarkHostSnapshot {
   readonly hosts: readonly HTMLElement[];

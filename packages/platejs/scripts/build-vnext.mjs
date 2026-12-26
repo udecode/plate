@@ -303,12 +303,6 @@ function buildLiveVnext() {
             if (!target) fail();
             edges.push(target);
           }
-        } else if (name === 'nanoid') {
-          const target = resolve(esmDir, 'core/nanoid.js');
-          if (!jsFiles.has(target)) fail();
-          pending.add(target);
-          edges.push(target);
-          replacement = specifier(filePath, target);
         } else if (VENDOR_PACKAGES.has(name)) {
           const target = resolve(STAGE_DIST_DIR, 'vendor', `${name}.js`);
           vendors.add(name);

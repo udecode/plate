@@ -12,7 +12,7 @@ import {
   unwrapEpochKey,
   verifyKeyEpochGraph,
 } from './epochs';
-import { compareEpochsByDepth, type E2eeMemberRole } from './ratchet-geometry';
+import type { E2eeMemberRole } from './ratchet-geometry';
 import type {
   DeviceIdentity,
   E2eeEpochMember,
@@ -22,7 +22,6 @@ import type {
   KeyEpochResult,
   VersionVector,
 } from './types';
-import { attachE2eeRuntimeOps, type LocalE2eeRuntimeOps } from './utf8';
 
 export {
   decryptEnvelope,
@@ -68,17 +67,6 @@ export type {
   VersionVector,
 } from './types';
 
-let cachedE2eeOps: LocalE2eeRuntimeOps | undefined;
-const getE2eeOps = (): LocalE2eeRuntimeOps =>
-  (cachedE2eeOps ??= Object.freeze({
-    compareEpochsByDepth,
-    decryptEnvelope,
-    encryptEnvelope,
-    rotateKeyEpoch,
-    unwrapEpochKey,
-    verifyKeyEpochGraph,
-  }));
-
 /** Generates a new device identity with Ed25519 signing and X25519 agreement keys. */
 export async function generateDeviceIdentity(
   options?: string | Readonly<{ deviceId?: string; extractable?: boolean }>
@@ -95,24 +83,21 @@ export async function generateDeviceIdentity(
     generateKeyPairRaw('Ed25519', ext),
     generateKeyPairRaw('X25519', ext),
   ]);
-  return attachE2eeRuntimeOps(
-    {
-      agreementKeyPair,
+  return {
+    agreementKeyPair,
+    deviceId,
+    publicIdentity: {
+      agreementPublicKey,
+      algorithm: 'ed25519-x25519',
       deviceId,
-      publicIdentity: {
-        agreementPublicKey,
-        algorithm: 'ed25519-x25519',
-        deviceId,
-        signingPublicKey,
-      },
-      signingKeyPair,
+      signingPublicKey,
     },
-    getE2eeOps()
-  );
+    signingKeyPair,
+  };
 }
 
 /** Creates and signs the genesis v2 E2EE key epoch for a document. */
-export async function createGenesisKeyEpoch(
+export function createGenesisKeyEpoch(
   options: Readonly<{
     adminIdentity: DeviceIdentity;
     createdAt?: number;
@@ -121,13 +106,11 @@ export async function createGenesisKeyEpoch(
     spaceId: string;
   }>
 ): Promise<KeyEpochResult> {
-  const result = await createGenesisKeyEpochCore(options);
-  attachE2eeRuntimeOps(result.epochRecord, getE2eeOps());
-  return result;
+  return createGenesisKeyEpochCore(options);
 }
 
 /** Rotates membership or keys to produce a signed successor key epoch. */
-export async function rotateKeyEpoch(
+export function rotateKeyEpoch(
   options: Readonly<{
     addMembers?: readonly E2eeMemberInput[];
     adminIdentity: DeviceIdentity;
@@ -144,7 +127,5 @@ export async function rotateKeyEpoch(
     updateRoles?: Readonly<Record<string, E2eeMemberRole>>;
   }>
 ): Promise<KeyEpochResult> {
-  const result = await rotateKeyEpochCore(options);
-  attachE2eeRuntimeOps(result.epochRecord, getE2eeOps());
-  return result;
+  return rotateKeyEpochCore(options);
 }

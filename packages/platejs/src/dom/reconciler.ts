@@ -4,8 +4,11 @@ import {
   type Commit,
   type CompiledPlugins,
   type CompiledSchema,
+  childrenGet,
   chunkedGet,
   chunkedToArray,
+  chunksGet,
+  contributionFacet,
   type Descendant,
   diffArraySpans,
   diffChunkedListSpans,
@@ -28,11 +31,11 @@ import {
   KIT_INJECT_UNKEYED_NODE,
   kitInjectFlags,
 } from './create-leaf';
-import { domChildren as childrenGet, domChunks as chunksGet } from './doc-read';
 import {
   ATTR_FOREIGN,
   ATTR_NODE,
   ATTR_NODE_KEY,
+  ATTR_TYPE,
   ATTR_WIDGET_KEY,
   ATTR_WIDGET_PORTAL,
   ATTR_WRAPPERS,
@@ -43,6 +46,7 @@ import {
   hasAttr,
   isDecorationChrome,
   isEditorElementHost,
+  isElDom,
   isIdleEl,
   isOutsideContent,
   isReparentedCellContent,
@@ -50,13 +54,18 @@ import {
   isTextHost,
   isWidgetHost,
   isZeroWidth,
+  setRuntimeStyle,
   syncAttr,
-  WIDGET_DOM_HOOKS,
 } from './dom-tree';
+import {
+  createBaseHoleTracker,
+  extractWidgetParts,
+} from './hole-tracker.internal';
 import * as points from './input/points';
 import { getActiveElement } from './platform';
 import { createDOMSlot } from './render/dom-slot';
 import {
+  createCompiledTileTable,
   isPlainBlockProps,
   patchAttrs,
   resolveBlockDirAttr,
@@ -76,6 +85,9 @@ import {
 
 export { kitInjectFlags };
 
+const TABLE_SECTIONS =
+  /*#__PURE__*/
+  new Set(['TBODY', 'TFOOT', 'THEAD']);
 const SYNC_REASON = 'data-editor-dom-sync-reason';
 const PRESERVED_TEXT_HOST_ATTR_RE =
   /^data-editor-(?:node(?:-key)?|dom-sync|leaf|length|string|text-flow(?:-host)?)$/;
@@ -294,37 +306,60 @@ export function findDescendantEl(
   return null;
 }
 
-const EMPTY_HOLES =
-  /*#__PURE__*/
-  new Map<NodeKey, import('./types').WidgetHoleInfo>();
-const NOOP_TRACKER: WidgetHoleTracker =
-  /*#__PURE__*/
-  Object.freeze({
-    activeHoles: EMPTY_HOLES,
-    clearHoles: () => false,
-    emitHolesSynced: () => {},
-    removeHolesInSubtree: () => false,
-    syncHolesInSubtree: () => false,
-  });
+const findWidgetParts = (el: EditorDomElement) => {
+  const { contentDOM, portalEl } = extractWidgetParts(el);
+  return [contentDOM ?? el.__edWidgetContent ?? null, portalEl] as const;
+};
 
-const findWidgetParts = (el: EditorDomElement) =>
-  WIDGET_DOM_HOOKS.findWidgetParts?.(el) ?? ([null, null] as const);
+const isIgnoredWrapperSibling = (el: Element): boolean =>
+  el.tagName === 'COLGROUP' ||
+  isRootChrome(el) ||
+  hasAttr(el, 'data-table-overlay') ||
+  hasAttr(el, 'data-table-floating-toolbar') ||
+  hasAttr(el, 'data-editor-ignore');
 
-const nonWidgetContentContainer = (el: HTMLElement): HTMLElement =>
-  WIDGET_DOM_HOOKS.nonWidgetContentContainer?.(el) ?? el;
+const findContent = (parent: HTMLElement, wrapped: boolean) =>
+  findDescendantEl(
+    parent,
+    (c) =>
+      isEditorElementHost(c) ||
+      (wrapped ? isIgnoredWrapperSibling(c) : isOutsideContent(c)),
+    (c) =>
+      wrapped
+        ? getAttr(c, 'data-dom-content') === 'true'
+        : isReparentedCellContent(c)
+  );
+
+const nonWidgetContentContainer = (el: HTMLElement): HTMLElement => {
+  if (hasAttr(el, ATTR_WRAPPERS)) return findContent(el, true) ?? el;
+  if (el.tagName === 'TABLE') {
+    for (const c of el.children as unknown as Iterable<HTMLElement>) {
+      if (!isIgnoredWrapperSibling(c)) return c.tagName === 'TBODY' ? c : el;
+    }
+  }
+  return /^(?:TD|TH)$/i.test(el.tagName || getAttr(el, ATTR_TYPE) || '') &&
+    isElDom(el) &&
+    !isReparentedCellContent(el)
+    ? (findContent(el, false) ?? el)
+    : el;
+};
 
 export const getContentContainer = (el: HTMLElement): HTMLElement =>
   (isWidgetHost(el) ? findWidgetParts(el)[0] : null) ??
   nonWidgetContentContainer(el);
 
+const domKey = (el: Element) =>
+  getAttr(el, ATTR_NODE_KEY) ??
+  getAttr(el, 'data-node-key') ??
+  getAttr(el, ATTR_WIDGET_KEY);
+
 export function isSelfHostWrapper(
   el: HTMLElement,
   hostEl?: HTMLElement
 ): boolean {
-  return Boolean(
-    WIDGET_DOM_HOOKS.isTableSection?.(el.tagName) ||
-    WIDGET_DOM_HOOKS.isSelfHostKey?.(el, hostEl)
-  );
+  if (TABLE_SECTIONS.has(el.tagName)) return true;
+  const hostKey = hostEl && domKey(hostEl);
+  return Boolean(hostKey && domKey(el) === hostKey);
 }
 
 export function collectDirectChildElements(
@@ -804,10 +839,33 @@ const subtreeContainsAnyType = (
   (types.has(node.type) ||
     node.children.some((c) => subtreeContainsAnyType(c, types)));
 
-export { collectContentDOMChildren, type SlicedContentDOM } from './widget-dom';
+interface SlicedContentState {
+  ordered: HTMLElement[];
+  readonly reslice: () => void;
+  readonly restore: () => void;
+  readonly slices: Set<{
+    readonly from: number;
+    readonly host: HTMLElement;
+    readonly to: number;
+  }>;
+}
+
+export interface SlicedContentDOM extends HTMLElement {
+  __edSliceState?: SlicedContentState;
+}
+
+export function collectContentDOMChildren(
+  contentDOM: HTMLElement
+): HTMLElement[] {
+  const state = (contentDOM as SlicedContentDOM).__edSliceState;
+  const children = Array.from(contentDOM.children) as HTMLElement[];
+  return state ? [...new Set([...state.ordered, ...children])] : children;
+}
 
 const holeChildren = (el: HTMLElement): Iterable<Element> =>
-  WIDGET_DOM_HOOKS.holeChildren?.(el) ?? el.children;
+  (el as SlicedContentDOM).__edSliceState
+    ? collectContentDOMChildren(el)
+    : el.children;
 
 export interface DomReconcilerCore extends WidgetHoleTracker {
   readonly buildBlock: (
@@ -861,12 +919,11 @@ function createCore(
   };
   const tracker = widgetHooks?.createHoleTracker
     ? widgetHooks.createHoleTracker({
-        collectChildren: holeChildren,
         getSchema,
         hooks: widgetHooks,
         isReadOnly,
       })
-    : NOOP_TRACKER;
+    : createBaseHoleTracker(widgetHooks, holeChildren);
   const hasActiveWidgets = () =>
     Boolean(widgetHooks) && widgetHooks?.widgetTypes?.()?.size !== 0;
   const removeHoles = (c: ChildNode) => {
@@ -997,31 +1054,38 @@ function createCore(
           hasAttr(el, 'data-editor-void') !==
             hasAttr(shell, 'data-editor-void') ||
           wrapped !== hasAttr(shell, ATTR_WRAPPERS) ||
-          el.tagName === 'FIGURE'
+          el.tagName === 'FIGURE' ||
+          (widget &&
+            ((el.firstElementChild &&
+              hasAttr(el.firstElementChild, 'data-widget-static')) ||
+              (target === el && content !== shell && shell.contains(content))))
         ) {
           return undefined;
         }
-        if (widget) {
-          return WIDGET_DOM_HOOKS.openWidgetPatch?.(
-            el,
-            shell,
-            content,
-            target,
-            widget,
-            wrapped,
-            syncAttr,
-            patchAttrs,
-            openTarget
-          );
-        }
-        if (
-          wrapped &&
-          !WIDGET_DOM_HOOKS.openWrappedPatch?.(el, shell, content, target)
-        ) {
-          return undefined;
+        if (wrapped) {
+          for (
+            let f: HTMLElement | null = content, t: HTMLElement | null = target;
+            f !== shell || t !== el;
+            f = f.parentElement, t = t.parentElement
+          ) {
+            if (
+              !f ||
+              !t ||
+              f === shell ||
+              t === el ||
+              f.tagName !== t.tagName
+            ) {
+              return undefined;
+            }
+            for (const { name, value } of f.attributes) {
+              syncAttr(t, name, value);
+            }
+          }
         }
         patchAttrs(el, shell);
-        return openTarget();
+        return widget && !shell.contains(content)
+          ? { finish() {}, place() {}, take: () => undefined }
+          : openTarget();
       },
       refresh,
     });
@@ -1216,11 +1280,12 @@ export function createLinearSlotView(
       range.place(el, Boolean(pinned));
       if (!old && lastResolveKey) syncHolesInSubtree(el, node, lastResolveKey);
       if (mounted) {
-        const st = el.style;
-        st.position = 'absolute';
-        st.top = '0';
-        st.insetInline = '0';
-        st.transform = `translateY(${y}px)`;
+        setRuntimeStyle(el, 'virtual', {
+          'inset-inline': '0',
+          position: 'absolute',
+          top: '0',
+          transform: `translateY(${y}px)`,
+        });
         y += step * (el.textContent ?? '').split('\n').length;
         el.setAttribute('data-virtual-slot', 'true');
         mounted.set(i, el);
@@ -1264,6 +1329,21 @@ export function createLinearSlotView(
           canRenderPlainText(domSpec, plugins, schema, editor, isReadOnly?.())
             ? Object.create(null)
             : null;
+        const tileTable =
+          protos &&
+          plugins
+            ?.getFacet(contributionFacet)
+            .some((e) => e.id === 'view.block-spec')
+            ? createCompiledTileTable(
+                doc,
+                domSpec,
+                plugins,
+                schema,
+                widgetHooks,
+                isReadOnly?.(),
+                editor
+              )
+            : null;
         const insideRtl = isInsideRtl();
         const hasWidgets = hasActiveWidgets();
         const frag = doc.createDocumentFragment();
@@ -1291,7 +1371,12 @@ export function createLinearSlotView(
                   ? `${elNode.type}${elNode.level}`
                   : elNode.type
                 : '';
-            const proto = tk && elNode ? (protos?.[tk] ?? null) : null;
+            const proto =
+              tk && elNode
+                ? (protos?.[tk] ??
+                  tileTable?.resolvePlain(elNode)?.proto ??
+                  null)
+                : null;
             let el: EditorDomElement;
             if (proto) {
               el = proto.cloneNode(false) as EditorDomElement;

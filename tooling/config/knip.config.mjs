@@ -15,7 +15,6 @@ const PLATFORM_SOURCE_MAP = JSON.parse(
 
 // Frozen Wave 0C/0D cross-lane contract and kernel modules consumed by Wave 1 lanes.
 const wave0dContractEntries = [
-  'src/sync/op.ts!',
   'src/dom/contracts.ts!',
   'src/features/table/contracts.ts!',
   'src/react/contracts.ts!',

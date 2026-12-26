@@ -16,6 +16,7 @@ export const platejsEntrypointsFS = {
   history: headless(directory('history', ['core'], [])),
   html: client(
     directory('html', ['authored', 'core', 'dom', 'interchange'], [], {
+      peerDependencies: ['parse5'],
       runtimeProof: 'plate-plugin-client',
     })
   ),
@@ -26,6 +27,7 @@ export const platejsEntrypointsFS = {
   ),
   ink: headless(
     directory('features/ink', ['core', 'timeline'], [], {
+      peerDependencies: ['perfect-freehand'],
       runtimeProof: 'plate-plugin',
     })
   ),
@@ -68,7 +70,7 @@ export const platejsEntrypointsFS = {
       ],
       [],
       {
-        peerDependencies: ['remark-parse', 'remark-stringify'],
+        peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
       }
     )
   ),

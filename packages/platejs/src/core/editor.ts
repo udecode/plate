@@ -1,4 +1,7 @@
-import type { CapabilityRuntime } from './capability-runtime';
+import {
+  CAPABILITY_RUNTIME,
+  type CapabilityRuntime,
+} from './capability-runtime';
 import { isSnapshotReader } from './chunk-list';
 import { isSafeObjectKey, pathStartsWith } from './clone';
 import {
@@ -17,12 +20,14 @@ import {
   inputSteps,
   isInternalReadOnlyBypassActive,
   isMeaningfulDocStep,
-  KIT_DIFF_HOOK,
   localAnnotationChecks,
+  mapInitialTrees,
+  pendingInputCommits,
   SPECULATIVE_TX_HOOKS,
   SURFACE_RUNTIMES,
   type TxProjectorContext,
   VIEW_CARET_HOOKS,
+  viewToDocumentValue,
 } from './commit-pipeline';
 import type {
   CreateEditorOptions,
@@ -46,21 +51,21 @@ import {
 import { findEdgeTextPointIn } from './node-query';
 import {
   assertEnvelopeSchema,
+  DEFAULT_RECORD_SETS,
   isStoredSchemaIdentity,
+  normalizeInitialRecords,
   validateSharedStateRecords,
 } from './persistence';
 import { compilePlugins } from './plugin';
 import {
   type CompiledPlugins,
-  getFacetEntryByName,
   SET_PLUGINS_SYMBOL,
   setPluginAliases,
-  STORE_RESET_HOOK,
 } from './plugin-core';
+import { getPluginStore, resetPluginStores } from './plugin-stores';
 import * as U from './plugin-utils';
 import {
   AuthoredPolicyPort,
-  CanPort,
   type CapabilityInstance,
   type CapabilitySlot,
   countWork,
@@ -72,7 +77,6 @@ import {
   HOOK_PREPARE_COMMIT,
   HOOK_PROJECT_READ,
   type PortToken,
-  READ_PROJECTION_RUNNER,
   SyncPolicyPort,
 } from './ports';
 import {
@@ -83,7 +87,6 @@ import {
   resolveCommitTags,
   runEditorUpdate,
 } from './publish';
-import type { ReadProjectionApi } from './read-projection';
 import {
   type EditorState,
   type ReaderCacheEntry,
@@ -96,8 +99,10 @@ import {
 } from './reader';
 import { repairEmptyElements } from './repair';
 import {
+  applyTreePropertyDefaults,
   assertValidRootKey,
   type CompiledSchema,
+  mapElements,
   type SchemaBorderResult,
   schemaError,
   type SchemaIdentityConfig,
@@ -114,7 +119,11 @@ import {
   type StagedNodeTracker,
 } from './session';
 import { normalizeMappedRoot } from './step-mapping';
-import { isPlainRecord, normalizeRoot } from './step-validate';
+import {
+  isPlainRecord,
+  isValidSelectionValue,
+  normalizeRoot,
+} from './step-validate';
 import { applyStep, getNodeAtDoc, mapPoint, mapSelection } from './steps';
 import { withOrderTreeIndexSuppressed } from './storage/count-tree';
 import {
@@ -128,6 +137,7 @@ import {
   createTransactionHandle,
   type Transaction,
 } from './tx';
+import { gcOrphanedChildRoots } from './tx-operations';
 import type { TxDraft } from './tx-types';
 import type {
   Commit,
@@ -144,7 +154,7 @@ import type {
   Step,
 } from './types';
 import { isTextNode } from './types';
-import { compileBorderSchema } from './validate-core';
+import { compileBorderSchema } from './validate';
 
 export { bindHistoryCoordinator, type HistoryCoordinatorBinding };
 export { decodePluginTransferFormats } from './transfer-formats';
@@ -214,22 +224,17 @@ interface Runtime {
   ) => void;
   readonly cr?: CapabilityRuntime;
   readonly cs: ReadonlyArray<CapabilitySlot<any, any>>;
-  readonly dc?: SchemaBorderResult['defaultChildren'];
-  readonly gs?: (
-    editor: Editor,
-    plugin: string | { readonly key: string }
-  ) => any;
+  readonly fr?: SchemaBorderResult['fillMissingContentRoots'];
   readonly hm: number;
   readonly ic: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly ir: boolean;
   readonly iv: readonly InvariantEntry[];
   readonly lc: readonly PluginLifecycle[];
-  readonly nd?: SchemaBorderResult['normalizeInitialDoc'];
+  readonly nr?: SchemaBorderResult['normalizeInitialRecords'];
   readonly ob: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly pj: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly pl: CompiledPlugins;
   readonly pr: ReadonlyArray<CapabilitySlot<any, any>>;
-  readonly prr?: ReadProjectionApi;
   readonly sc: CompiledSchema;
   readonly vc?: SchemaBorderResult['validateCommitSteps'];
   readonly vp?: SchemaBorderResult['validateStepsProps'];
@@ -249,7 +254,6 @@ function buildRuntime(
   let co: readonly unknown[] = EMPTY;
   let cor: Runtime['cor'];
   let lc: readonly PluginLifecycle[] = EMPTY;
-  let gs: Runtime['gs'];
   let iv: readonly InvariantEntry[] = EMPTY;
   let cl: Runtime['cl'] = EMPTY;
   let ir = false;
@@ -261,11 +265,9 @@ function buildRuntime(
     if (k === 'schema') schemaItems = pl.getFacet(tok);
     else if (k === 'capability') {
       cs = pl.getFacet(tok);
-      cr = run;
-    } else if (k === 'lifecycle') {
-      lc = pl.getFacet(tok);
-      gs = run;
-    } else if (k === 'invariant') iv = pl.getFacet(tok);
+      cr = run ?? CAPABILITY_RUNTIME;
+    } else if (k === 'lifecycle') lc = pl.getFacet(tok);
+    else if (k === 'invariant') iv = pl.getFacet(tok);
     else if (k === 'commitListener') cl = pl.getFacet(tok);
     else if (k === 'correction') {
       co = pl.getFacet(tok);
@@ -284,13 +286,6 @@ function buildRuntime(
   for (const c of cs) hm |= c.hookMask;
   const by = (m: number) =>
     hm & m ? cs.filter((s) => (s.hookMask & m) !== 0) : EMPTY;
-  const pj = by(HOOK_PROJECT_READ);
-  let prr: ReadProjectionApi | undefined;
-  for (const c of pj) {
-    prr ??= (c as unknown as Record<symbol, ReadProjectionApi | undefined>)[
-      READ_PROJECTION_RUNNER
-    ];
-  }
   return freeze({
     ad: by(HOOK_BEFORE_COMMIT),
     ae: res.authoringError,
@@ -301,39 +296,60 @@ function buildRuntime(
     cor,
     cr,
     cs,
-    dc: res.defaultChildren,
-    gs,
+    fr: res.fillMissingContentRoots,
     hm,
     ic: by(HOOK_INTERCEPT_TX),
     ir,
     iv,
     lc,
-    nd: res.normalizeInitialDoc,
+    nr: res.normalizeInitialRecords,
     ob: by(HOOK_ON_COMMIT),
-    pj,
+    pj: by(HOOK_PROJECT_READ),
     pl,
     pr: by(HOOK_PREPARE_COMMIT),
-    prr,
     sc: res.schema,
     vc: res.validateCommitSteps,
     vp: res.validateStepsProps,
   });
 }
 
-const defaultChildren = (rt: Runtime) =>
-  rt.dc ? rt.dc() : [{ children: [{ text: '' }], type: 'paragraph' }];
+function defaultChildren(rt: Runtime) {
+  const rule = isPlainRecord(rt.cfg?.root) ? rt.cfg.root : {};
+  const seed = isPlainRecord(rule.default) ? rule.default : {};
+  let { allowed } = rule;
+  while (
+    isPlainRecord(allowed) &&
+    allowed.kind === 'not' &&
+    isPlainRecord(allowed.rule) &&
+    allowed.rule.kind === 'not'
+  ) {
+    allowed = allowed.rule.rule;
+  }
+  const tgt =
+    seed.type ??
+    (isPlainRecord(allowed)
+      ? (allowed.type ??
+        (Array.isArray(allowed.types) ? allowed.types[0] : undefined))
+      : undefined);
+  const type = isString(tgt) ? tgt : 'paragraph';
+  const pre = rt.sc.rootConstraint?.prefix;
+  const props = isPlainRecord(seed.properties) ? seed.properties : {};
+  return Array.from({ length: rt.sc.rootMin ?? 1 }, (_, i) =>
+    rt.sc.create(pre?.[i]?.type ?? type, pre?.[i]?.properties ?? props)
+  );
+}
 
 function checkInitFields(input: unknown) {
   if (!isPlainRecord(input)) return;
   if ('children' in input) {
-    const ds = Object.getOwnPropertyDescriptors(input);
-    for (const [k, d] of entries(ds)) {
+    const descs = Object.getOwnPropertyDescriptors(input);
+    for (const [k, d] of entries(descs)) {
       if (
         (k === 'children' && d.enumerable && isSnapshotReader(d.get)) ||
         (k === 'metadata' &&
           !d.enumerable &&
           d.value !== undefined &&
-          d.value === ds.meta?.value)
+          d.value === descs.meta?.value)
       ) {
         continue;
       }
@@ -355,107 +371,40 @@ function checkInitFields(input: unknown) {
   }
 }
 
+const isSafeJson = (v: unknown, d = 0): boolean =>
+  d <= 64 &&
+  (v == null ||
+    typeof v === 'boolean' ||
+    isString(v) ||
+    (U.isNumber(v)
+      ? Number.isFinite(v)
+      : isObj(v) &&
+        (Array.isArray(v)
+          ? v.every((x, i) => hasOwn(v, i) && isSafeJson(x, d + 1))
+          : isPlainRecord(v) &&
+            keys(v).every(
+              (k) => isSafeObjectKey(k) && isSafeJson(v[k], d + 1)
+            ))));
+
 const edgeLeaf = (
   doc: DocumentValue,
   base: Path,
-  side: 'end' | 'start' = 'start',
+  edge: 'start' | 'end',
   root?: string
-): Point | null => {
-  const nr = normalizeRoot(root);
-  const pt = findEdgeTextPointIn(
+): Point | null =>
+  findEdgeTextPointIn(
     (p, r) => getNodeAtDoc(doc, p, r),
     (r) => getDocRootNodes(doc, r),
     base,
-    side === 'end',
-    nr
+    edge === 'end',
+    normalizeRoot(root)
   );
-  return pt && nr ? { ...pt, root: nr } : pt;
-};
-
-function isValidSel(v: unknown): v is Selection | null {
-  if (v == null) return true;
-  if (!isPlainRecord(v)) return false;
-  const k = v.kind ?? 'text';
-  const nni = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
-  const arr = (a: unknown, fn: (x: unknown) => boolean) =>
-    Array.isArray(a) && a.every((x, i) => hasOwn(a, i) && fn(x));
-  const sr = (r: unknown, nul?: boolean) =>
-    r === undefined ||
-    (nul && r === null) ||
-    (isString(r) && Boolean(r.trim()) && isSafeObjectKey(r));
-  const okK = (o: Record<string, unknown>, ks: string, ak?: boolean) =>
-    keys(o).every((f) => (ak && f === 'kind') || ks.split(' ').includes(f));
-  const okP = (p: unknown): p is Path =>
-    Array.isArray(p) && p.length > 0 && p.length <= 256 && arr(p, nni);
-  const okPt = (p: unknown) =>
-    isPlainRecord(p) &&
-    okK(p, 'offset path root') &&
-    okP(p.path) &&
-    nni(p.offset) &&
-    sr(p.root);
-  if (k === 'text') {
-    return (
-      okK(v, 'anchor focus root', true) &&
-      sr(v.root) &&
-      okPt(v.anchor) &&
-      okPt(v.focus)
-    );
-  }
-  if (k === 'node') {
-    return (
-      okK(v, 'anchorPath focusPath mode paths root', true) &&
-      sr(v.root, true) &&
-      arr(v.paths, okP) &&
-      (v.anchorPath === undefined || okP(v.anchorPath)) &&
-      (v.focusPath === undefined || okP(v.focusPath)) &&
-      (v.mode === undefined || isString(v.mode))
-    );
-  }
-  if (k === 'multi-range') {
-    return (
-      okK(v, 'ranges root', true) &&
-      sr(v.root) &&
-      arr(
-        v.ranges,
-        (r) =>
-          isPlainRecord(r) &&
-          okK(r, 'anchor focus') &&
-          okPt(r.anchor) &&
-          okPt(r.focus)
-      )
-    );
-  }
-  if (k === 'grid') {
-    return (
-      okK(
-        v,
-        'anchorCell anchorCellPath anchorPath focusCell focusCellPath focusPath paths root tablePath',
-        true
-      ) &&
-      sr(v.root) &&
-      okP(v.tablePath) &&
-      arr(v.anchorCell, nni) &&
-      (v.anchorCell as unknown[]).length === 2 &&
-      arr(v.focusCell, nni) &&
-      (v.focusCell as unknown[]).length === 2
-    );
-  }
-  return (
-    k === 'record' &&
-    okK(v, 'collection ids', true) &&
-    isString(v.collection) &&
-    sr(v.collection) &&
-    arr(v.ids, isString)
-  );
-}
 
 function fitSel(editor: Editor, input: unknown): Selection | null {
-  try {
-    JSON.stringify(input);
-  } catch {
+  if (!isSafeJson(input)) {
     failType('editor selection must encode to JSON-compatible data.');
   }
-  if (!isValidSel(input)) {
+  if (!isValidSelectionValue(input)) {
     const k = isPlainRecord(input) ? input.kind : undefined;
     failType(
       `Invalid ${k === 'node' || k === 'text' ? `${k} ` : ''}editor selection.`
@@ -492,33 +441,43 @@ function normInitDoc(
   unkRecs?: 'omit' | 'reject'
 ): DocumentValue | readonly Descendant[] {
   let doc = input;
-  if (isPlainObj(doc) && isObj(doc.roots)) {
-    for (const k of keys(doc.roots)) assertValidRootKey(k);
-  }
-  if (rt.nd) doc = rt.nd(doc, rt.sc, unkRecs);
-  else if (unkRecs && isPlainObj(doc) && isObj(doc.records)) {
-    const ks = keys(doc.records);
-    const bad = ks.filter((n) => n !== 'record-meta' && n !== 'shared-state');
-    if (bad.length) {
-      if (unkRecs !== 'omit') {
-        fail(`Undeclared record set "${bad[0]}" in editor schema.`);
-      }
-      if (bad.length === ks.length) {
-        const { records: _d, ...rest } = doc as DocumentValue;
-        doc = rest;
-      } else {
-        const kept = { ...doc.records };
-        for (const n of bad) delete kept[n];
-        doc = {
-          ...(doc as DocumentValue),
-          records: kept as DocumentValue['records'],
-        };
+  if (isPlainObj(doc)) {
+    if (isObj(doc.roots)) {
+      for (const k of keys(doc.roots)) assertValidRootKey(k);
+    }
+    if ('children' in doc) {
+      if (rt.nr) doc = rt.nr(doc as DocumentValue, unkRecs);
+      else if (unkRecs) {
+        doc = normalizeInitialRecords(
+          doc as DocumentValue,
+          DEFAULT_RECORD_SETS,
+          EMPTY,
+          unkRecs
+        );
       }
     }
   }
-  return rt.sc.inlineRepair?.normalizeDoc
-    ? rt.sc.inlineRepair.normalizeDoc(doc, rt.sc)
-    : doc;
+  const { sc: schema } = rt;
+  if (rt.fr && [...schema.nodes.values()].some((d) => d.contentRoots)) {
+    doc = rt.fr(doc, schema);
+  }
+  const defs = schema.hasPropertyDefaults && schema.applyNodePropertyDefaults;
+  const inl = schema.inlineRepair?.normalize;
+  if (!defs && !inl) return doc;
+  return mapInitialTrees(
+    doc,
+    (nodes) => {
+      const nx = defs ? applyTreePropertyDefaults(nodes, schema) : nodes;
+      return inl
+        ? mapElements(nx, (n) => {
+            if (schema.isVoid(n.type) || !n.children.length) return n;
+            const c = inl(n.children, schema, true);
+            return c === n.children ? n : { ...n, children: c };
+          })
+        : nx;
+    },
+    true
+  );
 }
 
 /** Returns the active HistoryCoordinator binding for an editor (or its parent view editor), if any. */
@@ -598,14 +557,12 @@ function getProjRead(e: CoreEditor): ReadView {
   ) {
     return rc.view;
   }
-  const proj = (r.hm & HOOK_PROJECT_READ) !== 0 && r.prr;
+  const proj = (r.hm & HOOK_PROJECT_READ) !== 0 && r.cr;
   const view = proj
     ? proj.projectSessionReadView(s, s.valueRef, r.pj, r.hm)
     : rawReadView(s, s.valueRef);
   e._rc = {
-    doc: proj
-      ? proj.viewToDocumentValue(view)
-      : attachMetadataAlias(s.valueRef),
+    doc: proj ? viewToDocumentValue(view) : attachMetadataAlias(s.valueRef),
     ep: s.readEpoch,
     p: r.pl,
     s,
@@ -717,38 +674,37 @@ function deliverCommit(
       const d = q.shift();
       if (!d) break;
       const { cl, lc, ob } = e._r;
-      const cbs: Array<(c: Commit) => void> = [
-        ...(SPECULATIVE_TX_HOOKS.get(d.s)?.onCommit(d.t, d.c) ?? EMPTY),
-      ];
-      const pushLc = (k: 'onCommit' | 'onNodeChange' | 'onTextChange') => {
-        for (const l of lc) {
-          const fn = l[k];
-          if (fn) cbs.push((c) => fn({ commit: c, editor: e }));
-        }
-      };
-      const pushSet = (set?: Set<(c: Commit) => void>) => {
-        if (set?.size) {
-          countWork('subscriber.visit', set.size);
-          cbs.push(...set);
-        }
-      };
       try {
+        const cbs: Array<(c: Commit) => void> = [
+          ...(SPECULATIVE_TX_HOOKS.get(d.s)?.onCommit(d.t, d.c) ?? EMPTY),
+        ];
+        const addLc = (k: 'onCommit' | 'onNodeChange' | 'onTextChange') => {
+          for (const l of lc) {
+            if (l[k]) cbs.push((c) => l[k]?.({ commit: c, editor: e }));
+          }
+        };
+        const addSet = (set?: Set<(c: Commit) => void>) => {
+          if (set?.size) {
+            countWork('subscriber.visit', set.size);
+            cbs.push(...set);
+          }
+        };
         if (!d.sc) {
           eachCap(d.s, ob, (i) => {
             if (i.onCommit) cbs.push(i.onCommit);
           });
-          pushLc('onCommit');
+          addLc('onCommit');
           for (const fn of cl) cbs.push((c) => fn({ commit: c, editor: e }));
         }
         if (d.c.changed.hasAny('structure', 'properties')) {
-          pushLc('onNodeChange');
-          pushSet(e._x.nc);
+          addLc('onNodeChange');
+          addSet(e._x.nc);
         }
         if (d.c.changed.has('text')) {
-          pushLc('onTextChange');
-          pushSet(e._x.tc);
+          addLc('onTextChange');
+          addSet(e._x.tc);
         }
-        pushSet(e._x.ln);
+        addSet(e._x.ln);
         if (cbs.length) {
           runCollectingFirstError(cbs, (cb) => {
             try {
@@ -802,11 +758,10 @@ function admitDraft(
   }
   e._lr = undefined;
   for (const list of [e._x.ac, e._x.sa]) {
-    if (list) {
-      for (const chk of [...list]) {
-        const res = chk(draft);
-        if (isRefused(res)) return reject(e, res);
-      }
+    if (!list) continue;
+    for (const chk of [...list]) {
+      const res = chk(draft);
+      if (isRefused(res)) return reject(e, res);
     }
   }
   if (r.iv.length) {
@@ -822,8 +777,9 @@ function admitDraft(
     }
   }
   return eachCap(s, r.ad, (inst) => {
-    const res = inst.beforeCommit?.(draft);
-    return !res || res.allow ? true : reject(e, res.refusal ?? res);
+    if (!inst.beforeCommit) return true;
+    const res = inst.beforeCommit(draft);
+    return res.allow ? true : reject(e, res.refusal ?? res);
   });
 }
 
@@ -845,12 +801,15 @@ function commitSteps(
 ): Commit | null {
   const { _r: r } = e;
   const owned = () => isOwned(e, s) && e._s === s;
-  const veto = (count = true): null => {
-    if (count) countWork('commit.veto');
+  const abort = (): null => {
     abortCaps(s);
     return null;
   };
-  if (!owned()) return veto(false);
+  const veto = (): null => {
+    countWork('commit.veto');
+    return abort();
+  };
+  if (!owned()) return abort();
   const docCh = steps.some(isMeaningfulDocStep) && av !== bv;
   const selCh = as !== bs || steps.some((x) => x.kind === 'setSelection');
   const mkCh = am !== s.storedMarks;
@@ -859,7 +818,7 @@ function commitSteps(
   const valRep =
     replaced || Boolean(xTags?.has('replace') || xTags?.has('value:replace'));
   if (!docCh && !selCh && !mkCh && !fldCh && !fx.length && !valRep) {
-    return veto(false);
+    return abort();
   }
   const fSteps = freeze(steps.slice());
   const bTags = normTags(meta.tags);
@@ -874,13 +833,12 @@ function commitSteps(
     selectionBefore: bs,
     steps: fSteps,
   };
-  const orig = meta.origin;
-  const isRem = orig === 'sync:remote' && isTrustedRemoteActive(s);
+  const isRem = meta.origin === 'sync:remote' && isTrustedRemoteActive(s);
   const isHist =
-    (orig === 'history:undo' || orig === 'history:redo') &&
-    isTrustedInternalOriginActive(s, orig);
+    (meta.origin === 'history:undo' || meta.origin === 'history:redo') &&
+    isTrustedInternalOriginActive(s, meta.origin);
   if (docCh) {
-    const err = r.vc?.(av, fSteps, orig, isHist, isRem);
+    const err = r.vc?.(av, fSteps, meta.origin, isHist, isRem);
     if (err) {
       veto();
       throw err;
@@ -888,7 +846,7 @@ function commitSteps(
     if (r.vp) {
       const thr = !(
         isRem ||
-        (orig === 'sync:selective-undo' && isTrustedRemoteActive(s))
+        (meta.origin === 'sync:selective-undo' && isTrustedRemoteActive(s))
       );
       let bad: string | undefined;
       if (!r.vp(fSteps, av, thr ? (p) => (bad = p) : undefined)) {
@@ -907,12 +865,13 @@ function commitSteps(
   if (!admitDraft(e, s, draft, docCh, docCh || mkCh || fldCh, false)) {
     return veto();
   }
-  if (!owned()) return veto(false);
+  if (!owned()) return abort();
   eachCap(s, r.pr, (i) => {
     i.prepareCommit?.(draft);
   });
   for (const lc of r.lc) {
-    const res = lc.beforePublish?.({
+    if (!lc.beforePublish) continue;
+    const res = lc.beforePublish({
       commit: draft,
       draft,
       editor: e,
@@ -923,7 +882,7 @@ function commitSteps(
       return veto();
     }
   }
-  if (!owned()) return veto(false);
+  if (!owned()) return abort();
   if (docCh) {
     if (s.mapAnchorSteps) s.mapAnchorSteps(fSteps);
     else s.anchors.mapSteps(fSteps);
@@ -940,11 +899,9 @@ function commitSteps(
     isHist || xTags?.size
       ? [
           ...new Set([
-            ...(isHist
-              ? ['semantic-command', 'history-skip', 'historic']
-              : EMPTY),
+            ...(isHist ? ['semantic-command', 'history-skip', 'historic'] : []),
             ...bTags,
-            ...(xTags ?? EMPTY),
+            ...(xTags ?? []),
           ]),
         ]
       : meta.tags === undefined
@@ -972,15 +929,21 @@ function commitSteps(
       storedMarksChanged: mkCh,
     }
   );
-  if (orig === 'editor:init') consumeTrustedEditorInitForCommit(s, commit);
+  if (meta.origin === 'editor:init') {
+    consumeTrustedEditorInitForCommit(s, commit);
+  }
   e._lc = commit;
   VIEW_CARET_HOOKS.onCommit?.(e, commit);
   deliverCommit(e, s, commit);
-  (
-    getFacetEntryByName(e._r.pl, 'platejs:inputRule') as
-      | Record<symbol, { flushPending?: (c: Commit) => void }>
-      | undefined
-  )?.[FACET_RUNNER]?.flushPending?.(commit);
+  if (commit.tags.includes('paste')) {
+    for (const st of commit.steps) {
+      const cb = pendingInputCommits.get(st);
+      if (cb) {
+        pendingInputCommits.delete(st);
+        cb(commit);
+      }
+    }
+  }
   return commit;
 }
 
@@ -1096,11 +1059,11 @@ function prepTx(
   ) {
     proj = e._x.tp?.length
       ? e._x.tp.at(-1)
-      : (r.hm & HOOK_PROJECT_READ) !== 0 && r.prr
+      : (r.hm & HOOK_PROJECT_READ) !== 0 && r.cr
         ? (s.getPort(AuthoredPolicyPort) as any)?.createTxProjector?.(
             s,
             r.pj,
-            r.prr.runReadProjectionCaps
+            r.cr.runReadProjectionCaps
           )
         : undefined;
   }
@@ -1167,12 +1130,16 @@ function finalizeMeta(
           : base.merge);
     for (const m of e._x.hm ?? EMPTY) {
       if (m.save === false) save = false;
-      if (m.merge === false || (m.merge === true && merge === undefined)) {
-        ({ merge } = m);
-      }
+      const mm = m.merge;
+      if (mm === false || (mm === true && merge === undefined)) merge = mm;
     }
     if (save !== undefined && save !== base.save) p.save = save;
-    if (merge !== undefined && merge !== base.merge) p.merge = merge;
+    if (
+      merge !== undefined &&
+      merge !== (base as Record<string, unknown>).merge
+    ) {
+      p.merge = merge;
+    }
   }
   if (r.emittedEffects?.length) {
     p.effects = [
@@ -1228,7 +1195,7 @@ function runTxBody(
       rt.sc.inlineRepair?.repair(r);
       rt.sc.rootConstraint?.repair?.(r);
     }
-    (r.activeSchema as any).childRootsRunner?.gc(r);
+    gcOrphanedChildRoots(r);
     return pureRep;
   });
 }
@@ -1417,17 +1384,19 @@ function execApplySteps(
       }
       cs = ns;
     }
-    if (isRem) {
-      const rec =
-        (s.getPort(AuthoredPolicyPort) as any)?.recoverRemoteReplay ??
-        (s.getPort(SyncPolicyPort) as any)?.recoverRemoteReplay;
-      if (rec) {
-        [cv, cs] = rec(e._r.sc, bv, cv, bs, cs, steps, prep, st, ids, {
-          applyStep,
-          getNodeAtDoc,
-          mapSelection,
-        });
-      }
+    if (isRem && e._r.cr) {
+      [cv, cs] = e._r.cr.recoverRemoteReplay(
+        s,
+        e._r.sc,
+        bv,
+        cv,
+        bs,
+        cs,
+        steps,
+        prep,
+        st,
+        ids
+      );
     }
     return commitSteps(
       e,
@@ -1449,8 +1418,6 @@ function execApplySteps(
 
 function execCan(e: CoreEditor, fn: (tx: Transaction) => unknown): boolean {
   const { _s: s } = e;
-  const port = s.getPort(CanPort);
-  if (port) return port.canUpdate(fn);
   if (!isOwned(e, s)) return false;
   let res: unknown;
   try {
@@ -1499,15 +1466,12 @@ function syncLifecycles(e: CoreEditor, rt: Runtime) {
       bestEffort(fn);
     }
   }
-  const { gs } = rt;
-  const getStore = gs
-    ? <_T extends object = Record<string, unknown>>(
-        p: string | { readonly key: string }
-      ) => gs(e, p)
-    : undefined;
+  const getStore = <T extends object = Record<string, unknown>>(
+    p: string | { readonly key: string }
+  ) => getPluginStore<T>(e, p);
   for (const lc of lcs) {
     if (lc.mount && !clean.has(lc)) {
-      const fn = lc.mount({ editor: e, ...(getStore && { getStore }) });
+      const fn = lc.mount({ editor: e, getStore });
       clean.set(lc, isFn(fn) ? fn : noop);
     }
   }
@@ -1549,7 +1513,31 @@ function applyPlugins(
   }
   const aff = new Set<string>();
   const [pp, np] = [prev.pl, next.pl];
-  const newLeaf = KIT_DIFF_HOOK.diff?.(pp, np, next.sc, aff) ?? false;
+  let newLeaf = false;
+  for (const tok of new Set([
+    ...pp.facetValues.keys(),
+    ...np.facetValues.keys(),
+  ])) {
+    const k = tok.name.startsWith('platejs:') ? tok.name.slice(8) : '';
+    if (k === 'domElementSpec' || k === 'renderStatic' || k === 'component') {
+      const pm = pp.getFacet(tok) as ReadonlyMap<string, any>;
+      for (const [t, v] of np.getFacet(tok) as ReadonlyMap<string, any>) {
+        if (
+          (k === 'renderStatic' ? pm.get(t)?.render : pm.get(t)) !==
+          (k === 'renderStatic' ? v?.render : v)
+        ) {
+          aff.add(t);
+          if (k === 'component' && !next.sc.element(t)) newLeaf = true;
+        }
+      }
+    } else if (k === 'domLeafSpec' || k === 'inject') {
+      const [a, b] = [np.getFacet(tok), pp.getFacet(tok)] as [
+        readonly unknown[],
+        readonly unknown[],
+      ];
+      if (a.length !== b.length || a.some((v, i) => b[i] !== v)) newLeaf = true;
+    }
+  }
   for (const k of new Set([...pp.pluginKeys, ...np.pluginKeys])) {
     if (
       pp.pluginKeys.has(k) !== np.pluginKeys.has(k) ||
@@ -1585,7 +1573,7 @@ function execSwap(e: CoreEditor, nextArg: DocumentSession) {
   }
   e._s = next;
   clrCache(e);
-  STORE_RESET_HOOK.reset?.(e);
+  resetPluginStores(e);
   SPECULATIVE_TX_HOOKS.get(prev)?.onSwap(e);
   let err: Error | undefined;
   if (isOwned(e, prev)) {
@@ -1844,6 +1832,9 @@ class CoreEditor
   getProjectedRead() {
     return getProjRead(this);
   }
+  getRawSession() {
+    return this._s;
+  }
   getSession() {
     return this._s;
   }
@@ -1852,6 +1843,9 @@ class CoreEditor
   }
   getHistoryPort() {
     return this._s.getPort(HistoryReplayPort);
+  }
+  getLastCommit() {
+    return this._lc ?? null;
   }
   lastCommit() {
     return this._lc ?? null;
@@ -1912,7 +1906,7 @@ class CoreEditor
   }
   isProjected() {
     return (
-      this._r.prr?.hasActiveReadProjection(this._r.cs, this._r.hm, (t) =>
+      this._r.cr?.hasActiveReadProjection(this._r.cs, this._r.hm, (t) =>
         this._s.getPort(t)
       ) ?? false
     );
@@ -1979,14 +1973,8 @@ class CoreEditor
   projectRawReadView(skip?: ReadonlySet<symbol>) {
     if (isDead(this)) return DESTROYED_READ_VIEW;
     const r = this._r;
-    return r.prr
-      ? r.prr.projectSessionReadView(
-          this._s,
-          this._s.valueRef,
-          r.pj,
-          r.hm,
-          skip
-        )
+    return r.cr
+      ? r.cr.projectSessionReadView(this._s, this._s.valueRef, r.pj, r.hm, skip)
       : rawReadView(this._s, this._s.valueRef);
   }
   admitStandaloneChange(meta: CommitMeta) {
@@ -2056,17 +2044,19 @@ class CoreEditor
     let rel = false;
     const root =
       opts?.root ??
-      (isObj(target) ? resolveSelectionRoot(target as any) : undefined);
+      (isObj(target)
+        ? resolveSelectionRoot(target as unknown as Selection)
+        : undefined);
     const a = !isObj(target)
       ? null
       : 'anchor' in target && 'focus' in target
-        ? this._s.anchors.createRange(
+        ? this.createRangeAnchor(
             target.anchor as Point,
             target.focus as Point,
             root
           )
         : 'path' in target
-          ? this._s.anchors.createPoint(target as unknown as Point, root)
+          ? this.createAnchor(target as unknown as Point, root)
           : null;
     return {
       release: () => {
@@ -2123,12 +2113,6 @@ class CoreEditor
   destroy() {
     execDestroy(this);
   }
-  getRawSession() {
-    return this.getSession();
-  }
-  getLastCommit() {
-    return this.lastCommit();
-  }
 }
 
 /** Creates a headless Plate editor configured with unified AX `plugins`. */
@@ -2168,6 +2152,27 @@ export function createEditor(
     }
   }
   const basePlugins: Plugin[] = [...(options.plugins ?? EMPTY)];
+  const defHist =
+    options.defaultHistoryPlugin ?? defaults?.defaultHistoryPlugin;
+  if (options.history !== false && defHist) {
+    const seen = new Set<unknown>();
+    const hasH = (x: unknown): boolean =>
+      Array.isArray(x)
+        ? x.some(hasH)
+        : isObj(x) &&
+          !seen.has(x) &&
+          (seen.add(x),
+          x.key === 'history' ||
+            hasH(x.definition) ||
+            (isObj(x.spec) && hasH(x.spec.requires)));
+    if (!hasH(basePlugins)) {
+      const cfg = (defHist as unknown as { configure?: (o: unknown) => Plugin })
+        .configure;
+      basePlugins.push(
+        isObj(options.history) && isFn(cfg) ? cfg(options.history) : defHist
+      );
+    }
+  }
   const mkRt = () => buildRuntime(compilePlugins(basePlugins), options.schema);
   const rt =
     !options.schema && basePlugins.every((p) => isObj(p) && !Array.isArray(p))

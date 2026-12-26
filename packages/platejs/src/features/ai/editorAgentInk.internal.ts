@@ -10,21 +10,16 @@ import {
   isTextNode,
   updateResult as runUpdateResult,
 } from '../../core';
-import {
-  type InkDigitizedMeta,
-  type InkMark,
-  type InkPassage,
-  type InkPassageSvgSuggestion,
-  inkCopy,
-  inkDigitized,
-  inkMark,
-  inkMarks,
-  inkPassages,
-  inkRenderPassageSvg,
-  inkRound,
-  inkSetDigitized,
-  inkShownMarks,
+import type {
+  InkDigitizedMeta,
+  InkMark,
+  InkPassage,
+  InkPassageSvgSuggestion,
 } from '../ink';
+import {
+  INK_AGENT_PORT,
+  type InkAgentRuntime,
+} from '../ink/inkImageRendererPort.internal';
 import {
   isEditorDraftView,
   isLensPathPrunedContainer,
@@ -52,7 +47,8 @@ import {
 } from './editorToolSchema.internal';
 import { isAIPathNonWritable } from './lockedContext.internal';
 
-const getInstalledInk = (editor: Editor): boolean => hasPlugin(editor, 'ink');
+const getInstalledInk = (editor: Editor): InkAgentRuntime | null =>
+  editor.getPort(INK_AGENT_PORT) ?? null;
 
 const isInkBlockVisible = (
   ctx: EditorAgentRuntimeContext,
@@ -90,7 +86,7 @@ const inspectInkMarkBlocks = (
   if (mark.blocks.length === 0) return null;
 
   for (const block of mark.blocks) {
-    const saved = inkCopy(editor, block.copy);
+    const saved = ink.copy(editor, block.copy);
 
     if (!saved) return null;
 
@@ -275,7 +271,7 @@ const prepareReadInkSync = (
   let requestedIds: string[];
 
   if (roundId !== undefined) {
-    const round = inkRound(editor, roundId);
+    const round = ink.round(editor, roundId);
 
     if (!round) {
       return makeError(
@@ -297,7 +293,7 @@ const prepareReadInkSync = (
   } else if (Array.isArray(input.markIds)) {
     requestedIds = [...new Set(input.markIds as string[])];
   } else {
-    requestedIds = inkShownMarks(editor).map((mark) => mark.id);
+    requestedIds = ink.shownMarks(editor).map((mark) => mark.id);
   }
 
   const activeMarkIds: string[] = [];
@@ -305,7 +301,7 @@ const prepareReadInkSync = (
   const activeBlockIds = new Set<string>();
 
   for (const markId of requestedIds) {
-    const mark = inkMark(editor, markId);
+    const mark = ink.mark(editor, markId);
 
     if (!mark) continue;
     if (authorFilter !== undefined && mark.author !== authorFilter) continue;
@@ -325,9 +321,9 @@ const prepareReadInkSync = (
   const priorMarkIdSet = new Set<string>();
 
   if (includePrior && activeBlockIds.size > 0) {
-    for (const mark of inkMarks(ctx.editor)) {
+    for (const mark of ink.marks(ctx.editor)) {
       if (activeMarkIdSet.has(mark.id)) continue;
-      if (inkDigitized(ctx.editor, mark.id) === undefined) continue;
+      if (ink.digitized(ctx.editor, mark.id) === undefined) continue;
       if (authorFilter !== undefined && mark.author !== authorFilter) {
         continue;
       }
@@ -349,7 +345,7 @@ const prepareReadInkSync = (
       ? [...activeMarkIds, ...priorMarkIds]
       : activeMarkIds;
   const rawPassages =
-    activeMarkIds.length > 0 ? inkPassages(editor, passageInputIds) : [];
+    activeMarkIds.length > 0 ? ink.passages(editor, passageInputIds) : [];
   const visiblePassages: Array<
     Readonly<{
       node: ElementNode;
@@ -431,7 +427,7 @@ const finalizeReadInkResult = (
     const svg =
       image === null || image === undefined
         ? ink
-          ? inkRenderPassageSvg(editor, item.passage, {
+          ? ink.renderPassageSvg(editor, item.passage, {
               maxSide: prepared.maxSide,
               ...(item.priorMarkIds.length > 0
                 ? { priorMarkIds: item.priorMarkIds }
@@ -466,7 +462,7 @@ const finalizeReadInkResult = (
   for (const passage of passages) {
     blockRevisions[passage.blockId] = passage.revision;
     for (const entry of passage.marks) {
-      const mark = ink ? inkMark(editor, entry.id) : undefined;
+      const mark = ink ? ink.mark(editor, entry.id) : undefined;
 
       if (!mark) continue;
 
@@ -588,7 +584,7 @@ export const validateInkMarkTargets = (
   const touchedBlocks = new Map<string, ElementNode>();
 
   for (const markId of markIds) {
-    const mark = inkMark(editor, markId);
+    const mark = ink.mark(editor, markId);
 
     if (!mark) {
       return makeError(
@@ -734,7 +730,7 @@ export const runSetInkDigitized = (
     updateResult = runUpdateResult(editor, (tx) => {
       tx.history.skip();
       if (inkInstalled) {
-        inkSetDigitized(tx, markIds, digitizedValue);
+        inkInstalled.setDigitized(tx, markIds, digitizedValue);
       }
     });
   } catch (error) {

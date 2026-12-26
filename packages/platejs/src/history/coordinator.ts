@@ -44,7 +44,8 @@ const readEditorHistoryJSON = (editor: Editor): HistoryJSON => {
 
 const restoreEditorHistorySnapshot = (
   editor: Editor,
-  snapshot: HistorySnapshot
+  snapshot: HistorySnapshot,
+  preserveActiveBatch = false
 ): boolean => {
   const port = getHistoryPort(editor);
   if (port?.restore) return port.restore(snapshot);
@@ -79,7 +80,7 @@ const restoreEditorHistorySnapshot = (
       });
     }
   }
-  lin.markSeparate?.();
+  if (!preserveActiveBatch) lin.markSeparate?.();
   for (const fn of lin.listeners) fn();
   return true;
 };
@@ -531,12 +532,16 @@ export function createHistoryCoordinator(
       const retained = retainedSnapshots.get(key);
       if (retained && editor) {
         const cur = readEditorHistoryJSON(editor);
-        restoreEditorHistorySnapshot(editor, {
-          redos: cur.undos.length ? cur.redos : [...retained.redos],
-          revision: 0,
-          schema: retained.schema,
-          undos: [...retained.undos, ...cur.undos],
-        });
+        restoreEditorHistorySnapshot(
+          editor,
+          {
+            redos: cur.undos.length ? cur.redos : [...retained.redos],
+            revision: 0,
+            schema: retained.schema,
+            undos: [...retained.undos, ...cur.undos],
+          },
+          cur.undos.length > 0
+        );
       }
       retainedSnapshots.delete(key);
       if (editor) syncEditorUndoEntries(editor, key, attachOptions?.label);

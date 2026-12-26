@@ -552,12 +552,10 @@ const CJK = String.raw`[\u2E80-\u2FFF\u3007\u3040-\u312F\u31A0-\u31BF\u31F0-\u31
 const COMB = String.raw`[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\u302A-\u302F\u3099-\u309A\uFE00-\uFE0F\uFE20-\uFE2F\u{16FE4}\u{16FF0}-\u{16FF1}\u{E0100}-\u{E01EF}]`;
 const EM = String.raw`[\u00A9\u00AE\u203C\u2049\u2122\u2139\u2194-\u21FF\u2300-\u23FF\u2500-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FAFF}]`;
 const CORE = `(?!${CJK}|${EM}|[\\u0000-\\u002F\\u003A-\\u0040\\u005B-\\u0060\\u007B-\\u00BF\\u00D7\\u00F7\\u2000-\\u20CF\\u2100-\\u23FF\\u2500-\\u2BFF\\u2E00-\\u2E7F\\u3000-\\u303F\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65\\uFFF0-\\uFFFF]).`;
-const WORD_RE =
-  /*#__PURE__*/
-  new RegExp(
-    `(?:[#*0-9]\\uFE0F?\\u20E3|${EM}(?:[\\u20E3\\uFE00-\\uFE0F\\u{1F3FB}-\\u{1F3FF}\\u{E0020}-\\u{E007F}]|\\u200d${EM})*)+|${CJK}${COMB}*|${CORE}(?:${COMB}|['\u2019]?${CORE})*`,
-    'gu'
-  );
+const WORD_RE = new RegExp(
+  `(?:[#*0-9]\\uFE0F?\\u20E3|${EM}(?:[\\u20E3\\uFE00-\\uFE0F\\u{1F3FB}-\\u{1F3FF}\\u{E0020}-\\u{E007F}]|\\u200d${EM})*)+|${CJK}${COMB}*|${CORE}(?:${COMB}|['\u2019]?${CORE})*`,
+  'gu'
+);
 type Seg = readonly [P, number, number, string];
 function wordPts(rs: readonly Seg[], rev: boolean): Pt[] {
   const txt = rs.map((x) => x[3]).join('');

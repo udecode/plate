@@ -112,6 +112,8 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'e2ee-vault',
       'sync',
       'sync-cloudflare',
+      'sync-e2ee',
+      'sync-local',
       'sync-postgres',
       'sync-react',
       'sync-server-core',

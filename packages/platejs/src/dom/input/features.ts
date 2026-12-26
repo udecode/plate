@@ -1,15 +1,15 @@
-import type {
-  CompiledPlugins,
-  Descendant,
-  Editor,
-  ElementNode,
-  Path,
-  Point,
-  Selection,
-  TextSelection,
-  Transaction,
+import {
+  type CompiledPlugins,
+  type Descendant,
+  type Editor,
+  type ElementNode,
+  type Path,
+  type Point,
+  type Selection,
+  slotFacet,
+  type TextSelection,
+  type Transaction,
 } from '../../core';
-import { getFacetByName } from '../../core/plugin-core';
 import { getOrInit } from '../../core/plugin-utils';
 import { type Binding, compileIntents } from '../intents';
 import type { toDOMPoint } from '../reconciler';
@@ -170,10 +170,9 @@ export function inputFeatures(editor: Editor): Features {
   const { plugins } = editor.state;
   return getOrInit(compiled, plugins, () => {
     const entries: Array<FeatureStage | InputStage> =
-      getFacetByName<
-        ReadonlyMap<string, ReadonlyArray<{ readonly component: unknown }>>
-      >(plugins, 'platejs:slot')
-        ?.get('inputStages')
+      plugins
+        .getFacet(slotFacet)
+        .get('inputStages')
         ?.flatMap(({ component }) =>
           Array.isArray(component) ? component : []
         ) ?? [];

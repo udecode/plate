@@ -1,9 +1,5 @@
 import type { PluginNode, Precedence } from './facet';
-import {
-  BUILTIN_CMD_RUNNER,
-  CMD_OVERRIDE_RUNNER,
-  PLUGIN_NODE,
-} from './plugin-core';
+import { BUILTIN_CMD_RUNNER, PLUGIN_NODE } from './plugin-core';
 import * as U from './plugin-utils';
 import { getTxDraft } from './tx-internal';
 import type { Transaction } from './tx-types';
@@ -72,12 +68,11 @@ export function override<In, Out>(
     U.failType('override() requires a handler function.');
   }
   return freeze({
-    [CMD_OVERRIDE_RUNNER]: runCommandWithBase,
     [PLUGIN_NODE]: 'command' as const,
     command,
     handler,
     precedence: o?.precedence ?? 'default',
-  } as CommandPluginNode<In, Out>);
+  } satisfies CommandPluginNode<In, Out>);
 }
 
 export const hasCommandOverrides = (

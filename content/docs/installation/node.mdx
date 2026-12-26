@@ -27,14 +27,14 @@ Install the optional Markdown peers only when the process converts Markdown:
 npm install remark-parse remark-stringify unified
 ```
 
-Install the optional HTML server DOM peer only when the process parses HTML:
+Install the optional HTML server parser and DOM peers only when the process parses HTML:
 
 ```bash
-npm install linkedom
+npm install parse5 linkedom
 ```
 
-`platejs/html/server` is ESM. `parse5` is a direct Plate dependency;
-`linkedom` remains server-only and does not enter browser bundles.
+`platejs/html/server` is ESM. Both `parse5` and `linkedom` are optional peers
+and do not enter browser bundles unless imported explicitly.
 
 ### Create a headless editor
 

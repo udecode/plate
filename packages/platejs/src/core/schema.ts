@@ -142,9 +142,6 @@ export interface CompiledSchema {
     childType: string
   ) => boolean;
   readonly applyNodePropertyDefaults?: <T extends Descendant>(node: T) => T;
-  readonly applyTreePropertyDefaults?: (
-    nodes: readonly Descendant[]
-  ) => readonly Descendant[];
   readonly assertDocument: (
     doc: unknown,
     options?: Readonly<Record<string, unknown>>
@@ -219,15 +216,6 @@ export interface CompiledSchema {
     node: ElementNode,
     report?: (property: string) => void
   ) => boolean;
-  readonly prepareSetProps?: (
-    node: ElementNode,
-    props: Readonly<Record<string, unknown>>
-  ) => Readonly<Record<string, unknown>>;
-  readonly validateSetProps?: (
-    node: ElementNode,
-    eff: Readonly<Record<string, unknown>>,
-    next: Readonly<Record<string, unknown>>
-  ) => void;
   readonly [key: string]: unknown;
 }
 
@@ -298,10 +286,6 @@ export const ROOT_PREFIX_REPAIR =
 
 export interface InlineRepairHooks {
   readonly normalize: typeof normalizeElementChildren;
-  readonly normalizeDoc?: (
-    doc: DocumentValue | readonly Descendant[],
-    schema: CompiledSchema
-  ) => DocumentValue | readonly Descendant[];
   readonly repair: (draft: import('./tx-types').TxDraft) => void;
 }
 
@@ -311,19 +295,10 @@ export const INLINE_REPAIR_HOOKS =
 export const EXCLUDED_CONTENT_TYPES =
   /*#__PURE__*/
   Symbol('platejs.excludedContentTypes');
-export const SCHEMA_DSL_HOOK =
-  /*#__PURE__*/
-  Symbol('platejs.schemaDsl');
 
 export interface SchemaBorderResult {
   readonly aliases: ReadonlyMap<string, string>;
   readonly authoringError?: string;
-  readonly defaultChildren?: () => Descendant[];
-  readonly normalizeInitialDoc?: (
-    doc: DocumentValue | readonly Descendant[],
-    schema: CompiledSchema,
-    unknownRecords?: 'omit' | 'reject'
-  ) => DocumentValue | readonly Descendant[];
   readonly fillMissingContentRoots?: (
     doc: DocumentValue | readonly Descendant[],
     schema: CompiledSchema
@@ -346,16 +321,6 @@ export interface SchemaBorderResult {
     afterValue: DocumentValue,
     report?: (property: string) => void
   ) => boolean;
-}
-
-export interface SchemaDslHook {
-  readonly compile: (
-    items: ReadonlyArray<import('./facets').SchemaContribution>,
-    explicitSchema?: SchemaIdentityConfig,
-    pluginKeys?: ReadonlySet<string>,
-    pluginOptions?: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
-    pluginDefs?: ReadonlyMap<string, unknown>
-  ) => SchemaBorderResult;
 }
 
 /** Extracted document fragment with open start and end depths for clipboard ops. */

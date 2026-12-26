@@ -120,7 +120,6 @@ export interface WidgetHoleHooks {
     fromEnd?: boolean
   ) => Point | null | undefined;
   readonly createHoleTracker?: (ctx: {
-    readonly collectChildren?: (el: HTMLElement) => Iterable<Element>;
     readonly getSchema: () => CompiledSchema | undefined;
     readonly hooks: WidgetHoleHooks;
     readonly isReadOnly: () => boolean;
@@ -420,8 +419,6 @@ export interface MountOptions {
   ) => DragRuntimeHandle;
   readonly adopt?: boolean;
   readonly adoptDom?: typeof import('./adopt').adoptLinearDom;
-  readonly extendedInput?: import('./input/extended-host').ExtendedInputHost;
-  readonly extendHostPort?: typeof import('./host-queries').extendDomHostPort;
   readonly runtimeDecoratorOps?: typeof runtimeDecoratorOps;
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;

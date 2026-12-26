@@ -4,8 +4,9 @@ import {
   snapshotDocument,
 } from './chunk-list';
 import { DESTROYED_DOC_VALUE, DESTROYED_READ_VIEW } from './commit-pipeline';
+import { persistedFieldKey, readPersistedStateField } from './persistence';
 import { type CompiledPlugins, SET_PLUGINS_SYMBOL } from './plugin-core';
-import { countWork, PERSISTED_FIELD_RUNNER } from './ports';
+import { countWork } from './ports';
 import {
   type EditorState,
   type EditorView,
@@ -57,8 +58,15 @@ export function readSurfaceField<F = unknown>(
   }
 ): F {
   if (dead(surface)) return field.initial();
-  const pf = (field as unknown as Record<symbol, any>)[PERSISTED_FIELD_RUNNER];
-  if (pf) return pf.read(surface.getProjectedRead(), 'read');
+  const key = persistedFieldKey(field);
+  if (key) {
+    return readPersistedStateField(
+      surface.getProjectedRead(),
+      key,
+      field,
+      'read'
+    );
+  }
   const fields = session?.stateFields;
   return fields?.has(field) ? (fields.get(field) as F) : field.initial();
 }

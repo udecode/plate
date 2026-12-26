@@ -1,3 +1,6 @@
+import { childrenGet, type Editor as CoreEditor } from '../core';
+import { findLastLeafPoint } from '../dom/input-helpers';
+
 export type TrailingBlockPointerDown =
   | Readonly<{ eligible: true; x: number; y: number }>
   | Readonly<{ eligible: false }>;
@@ -67,4 +70,24 @@ export const isTrailingBlockScrollbarClick = (
     (el.scrollHeight > el.clientHeight && (x < 0 || x >= el.clientWidth)) ||
     (el.scrollWidth > el.clientWidth && y >= el.clientHeight)
   );
+};
+
+export const selectLastTextPoint = (
+  editor: CoreEditor,
+  root?: string
+): boolean => {
+  const kids = childrenGet(editor, root);
+  const last = kids.at(-1);
+  if (!last) return false;
+  const base = findLastLeafPoint(last, [kids.length - 1]);
+  const end = root !== undefined ? { ...base, root } : base;
+  editor.update((tx) =>
+    tx.setSelection({
+      anchor: end,
+      focus: end,
+      kind: 'text',
+      ...(root !== undefined && { root }),
+    })
+  );
+  return true;
 };

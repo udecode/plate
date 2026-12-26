@@ -30,6 +30,9 @@ const DISPATCHERS =
   /*#__PURE__*/
   new WeakMap<Document | ShadowRoot, HostDispatcher>();
 const BASE = ['selectionchange', 'keydown', 'copy'] as const;
+const BASE_SET =
+  /*#__PURE__*/
+  new Set<string>(BASE);
 const PTR = ['pointerdown', 'pointerup', 'pointercancel'] as const;
 
 function createHostDispatcher(root: Document | ShadowRoot): HostDispatcher {
@@ -60,7 +63,10 @@ function createHostDispatcher(root: Document | ShadowRoot): HostDispatcher {
   ) => {
     if (Boolean(flags & bit) === on) return false;
     flags = on ? flags | bit : flags & ~bit;
-    for (const ev of evs) listen(target, ev, l, on, cap);
+    for (const ev of evs) {
+      if (bit === 1 && !on && subs.has(ev)) continue;
+      listen(target, ev, l, on, cap);
+    }
     return true;
   };
   const notify = (
@@ -69,6 +75,10 @@ function createHostDispatcher(root: Document | ShadowRoot): HostDispatcher {
   ) => {
     for (const x of targets) x?._doc?.(ev);
   };
+  const notifySubs = (t: string, ev: Event) => {
+    const f = subs.get(t);
+    if (f) for (const fn of [...f]) fn(ev);
+  };
 
   const l: EventListenerObject = {
     handleEvent(ev: Event) {
@@ -76,15 +86,16 @@ function createHostDispatcher(root: Document | ShadowRoot): HostDispatcher {
       if (t === 'selectionchange') {
         if (m.size <= 4) {
           notify(m.values(), ev);
-          return;
+        } else {
+          const sel = od.getSelection?.();
+          const t1 = find(sel?.anchorNode ?? null);
+          const t2 = find(sel?.focusNode ?? null);
+          const t3 = find(getActiveElement(od));
+          const prev = ls;
+          ls = t1 ?? t2 ?? t3;
+          notify(new Set([...st, prev, t1, t2, t3]), ev);
         }
-        const sel = od.getSelection?.();
-        const t1 = find(sel?.anchorNode ?? null);
-        const t2 = find(sel?.focusNode ?? null);
-        const t3 = find(getActiveElement(od));
-        const prev = ls;
-        ls = t1 ?? t2 ?? t3;
-        notify(new Set([...st, prev, t1, t2, t3]), ev);
+        notifySubs(t, ev);
         return;
       }
       if (t === 'keydown') {
@@ -98,6 +109,7 @@ function createHostDispatcher(root: Document | ShadowRoot): HostDispatcher {
             ev
           );
         }
+        notifySubs(t, ev);
         return;
       }
       if (
@@ -121,30 +133,31 @@ function createHostDispatcher(root: Document | ShadowRoot): HostDispatcher {
           find(getActiveElement(od))
         )?.wake?.();
       }
-      const f = subs.get(t);
-      if (f) for (const fn of [...f]) fn(ev);
+      notifySubs(t, ev);
     },
   };
 
   const on = (ev: string, fn: EventListener) => {
     const f = getOrInit(subs, ev, () => {
-      if (ev !== 'copy') listen(root, ev, l, true);
+      if (!(BASE_SET.has(ev) && flags & 1)) listen(root, ev, l, true);
       return new Set();
     });
     f.add(fn);
     return () => {
       if (f.delete(fn) && !f.size) {
         subs.delete(ev);
-        if (ev !== 'copy') listen(root, ev, l, false);
+        if (!(BASE_SET.has(ev) && flags & 1)) listen(root, ev, l, false);
       }
     };
   };
 
   const destroy = () => {
+    for (const ev of subs.keys()) {
+      if (!(BASE_SET.has(ev) && flags & 1)) listen(root, ev, l, false);
+    }
+    subs.clear();
     bind(1, root, BASE, false);
     bind(2, winTarget, PTR, false, true);
-    for (const ev of subs.keys()) if (ev !== 'copy') listen(root, ev, l, false);
-    subs.clear();
     m.clear();
     st.clear();
     ls = null;

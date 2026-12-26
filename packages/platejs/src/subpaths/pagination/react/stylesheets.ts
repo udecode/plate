@@ -1,4 +1,4 @@
-import { setRuntimeStyle } from '../../../dom/runtime-styles';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { ResolvedPageMetrics } from '../../../pagination';
 import { NOOP } from './types';
 

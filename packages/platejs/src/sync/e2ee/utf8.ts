@@ -1,23 +1,12 @@
-import type {
-  decryptEnvelope,
-  DeviceIdentity,
-  encryptEnvelope,
-  KeyEpochRecord,
-  rotateKeyEpoch,
-  unwrapEpochKey,
-  verifyKeyEpochGraph,
-} from './e2ee';
-import type { compareEpochsByDepth } from './ratchet-geometry';
-
 /** Shared UTF-8 `TextEncoder` instance used by local sync helpers. */
 export const UTF8_ENCODER =
   /*#__PURE__*/
   new TextEncoder();
 
-/** Shared UTF-8 `TextDecoder` instance used by local sync helpers. */
+/** Shared fatal UTF-8 `TextDecoder` instance used by local sync helpers. */
 export const UTF8_DECODER =
   /*#__PURE__*/
-  new TextDecoder();
+  new TextDecoder('utf-8', { fatal: true });
 
 export const decodeUtf8 = (bytes: Uint8Array): string =>
   UTF8_DECODER.decode(bytes);
@@ -90,53 +79,3 @@ export function createAsyncQueue() {
     return task;
   };
 }
-
-export interface LocalE2eeRuntimeOps {
-  readonly compareEpochsByDepth: typeof compareEpochsByDepth;
-  readonly decryptEnvelope: typeof decryptEnvelope;
-  readonly encryptEnvelope: typeof encryptEnvelope;
-  readonly rotateKeyEpoch: typeof rotateKeyEpoch;
-  readonly unwrapEpochKey: typeof unwrapEpochKey;
-  readonly verifyKeyEpochGraph: typeof verifyKeyEpochGraph;
-}
-
-const E2EE_RUNTIME_OPS = Symbol.for('platejs.sync.e2eeRuntimeOps');
-
-export function attachE2eeRuntimeOps<T extends object>(
-  target: T,
-  ops: LocalE2eeRuntimeOps
-): T {
-  Object.defineProperty(target, E2EE_RUNTIME_OPS, {
-    configurable: true,
-    enumerable: false,
-    value: ops,
-  });
-  return target;
-}
-
-export function resolveE2eeRuntimeOps(
-  e2ee:
-    | Readonly<{
-        readonly identity?: DeviceIdentity;
-        readonly initialEpochs?: readonly KeyEpochRecord[];
-      }>
-    | undefined,
-  extraEpochs?: readonly KeyEpochRecord[]
-): LocalE2eeRuntimeOps {
-  const fromObj = (v: unknown): LocalE2eeRuntimeOps | undefined =>
-    v && typeof v === 'object'
-      ? (v as Record<symbol, LocalE2eeRuntimeOps | undefined>)[E2EE_RUNTIME_OPS]
-      : undefined;
-  const found =
-    fromObj(e2ee?.identity) ??
-    e2ee?.initialEpochs?.map(fromObj).find(Boolean) ??
-    extraEpochs?.map(fromObj).find(Boolean);
-  if (!found) {
-    throw new Error(
-      'E2EE runtime ops missing; create device identity and key epochs via platejs/e2ee-vault.'
-    );
-  }
-  return found;
-}
-
-export type { DeviceIdentity, KeyEpochRecord };

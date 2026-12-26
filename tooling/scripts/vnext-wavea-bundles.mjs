@@ -178,6 +178,15 @@ const waveAEntries = [
     name: 'sync',
     code: `export * from './sync/index.ts';`,
   },
+  {
+    allowHistoryRebase: true,
+    name: 'syncLocal',
+    code: `export * from './sync/local/index.ts';`,
+  },
+  {
+    name: 'e2eeVault',
+    code: `export * from './e2ee-vault/index.ts';`,
+  },
 ];
 
 const hasReachableDynamicImport = (metaInputs, outMeta) => {

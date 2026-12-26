@@ -1,4 +1,5 @@
 import {
+  capabilityFacet,
   childrenGet,
   commitListener,
   contributionFacet,
@@ -31,7 +32,22 @@ import { localAnnotationChecks } from '../../core/commit-pipeline';
 import { inkValidators, isInkWrite } from '../../core/ink-admission';
 import { nanoid as inkNanoid } from '../../core/nanoid';
 import { isSafeStructuredValue } from '../../core/step-validate';
-import { inkDuplicateBlocks } from './api';
+import {
+  inkCopy,
+  inkDigitized,
+  inkDuplicateBlocks,
+  inkMark,
+  inkMarks,
+  inkPassages,
+  inkRenderPassageSvg,
+  inkRound,
+  inkSetDigitized,
+  inkShownMarks,
+} from './api';
+import {
+  INK_AGENT_PORT,
+  type InkAgentRuntime,
+} from './inkImageRendererPort.internal';
 import {
   addedInkSteps,
   createBaseInkRead,
@@ -285,6 +301,24 @@ function ensureInkBlockIdsInTx(tx: Transaction, deterministic: boolean): void {
 
 const inkCorrectionLastStepCount = new WeakMap<Transaction, number>();
 
+const INK_AGENT_CAP_ID =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.ink.agentRuntime');
+
+const INK_AGENT_RUNTIME: InkAgentRuntime =
+  /*#__PURE__*/
+  Object.freeze({
+    copy: inkCopy,
+    digitized: inkDigitized,
+    mark: inkMark,
+    marks: inkMarks,
+    passages: inkPassages,
+    renderPassageSvg: inkRenderPassageSvg,
+    round: inkRound,
+    setDigitized: inkSetDigitized,
+    shownMarks: inkShownMarks,
+  });
+
 /** Headless plugin providing anchored document ink annotations and stroke commands. */
 export const InkPlugin = definePlugin({
   build: () => [
@@ -347,6 +381,14 @@ export const InkPlugin = definePlugin({
       },
       mimeType: INK_CLIPBOARD_MIME,
       scope: 'document',
+    }),
+    provide(capabilityFacet, {
+      createSessionState: (host) => {
+        host.registerPort(INK_AGENT_PORT, INK_AGENT_RUNTIME);
+        return { api: undefined, state: undefined };
+      },
+      hookMask: 0,
+      id: INK_AGENT_CAP_ID,
     }),
     provide(contributionFacet, {
       id: 'ink.documentPassagesExport',

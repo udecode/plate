@@ -1,9 +1,9 @@
 import type { StateStore } from '../core/facets';
-import { LIVE_PLUGIN_STORES } from '../core/plugin-core';
 import {
   type AuthoredPolicyPortApi,
   type CapabilitySlot,
   createPortToken,
+  EDITOR_PLUGIN_STORES,
   type HistoryReplayPortApi,
   type SessionHost,
 } from '../core/ports';
@@ -29,7 +29,7 @@ export const getLiveHistoryConfig = (
   (editor
     ? (liveHistoryConfig.get(editor)?.get() ??
       (
-        LIVE_PLUGIN_STORES.get(editor)?.get('history') as
+        EDITOR_PLUGIN_STORES.get(editor)?.get('history') as
           | StateStore<HistoryConfig>
           | undefined
       )?.get())

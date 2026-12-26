@@ -5,11 +5,7 @@ import { definePlugin } from './plugin';
 import { resolveTargetTypeName as targetName } from './plugin-points';
 import * as U from './plugin-utils';
 import type * as PT from './public-types';
-import {
-  normalizeInlineDoc,
-  repairInlineBoundaries,
-  repairRootPrefix,
-} from './repair';
+import { repairInlineBoundaries, repairRootPrefix } from './repair';
 import * as S from './schema';
 import {
   computeSchemaPropertyId,
@@ -19,7 +15,6 @@ import {
 } from './schema-targets';
 import { setRootStorageContract } from './set-root-storage';
 import type { EditorJsonValue } from './tree';
-import { FULL_SCHEMA_DSL_HOOK } from './validate';
 
 const { freeze } = Object;
 const {
@@ -46,8 +41,7 @@ export const compileSchema = (
   S.compileSchema(defs, cfg, aliases, setRootStorageContract);
 const tagSym = <T extends object>(o: T, s: symbol, v: unknown, e = true): T =>
   Object.defineProperty(o, s, { enumerable: e, value: v });
-const dsl = <T extends object>(o: T): Readonly<T> =>
-  freeze(tagSym(o, S.SCHEMA_DSL_HOOK, FULL_SCHEMA_DSL_HOOK, false));
+const dsl = <T extends object>(o: T): Readonly<T> => freeze(o);
 /** Contributes a raw `schema.element` / `schema.document` / `schema.property` descriptor to `schemaFacet`. */
 export function schemaContribution<const TSchema = unknown>(
   rawSchema: TSchema,
@@ -56,10 +50,8 @@ export function schemaContribution<const TSchema = unknown>(
   return provide(schemaFacet, {
     [S.INLINE_REPAIR_HOOKS]: {
       normalize: S.normalizeElementChildren,
-      normalizeDoc: normalizeInlineDoc,
       repair: repairInlineBoundaries,
     },
-    [S.SCHEMA_DSL_HOOK]: FULL_SCHEMA_DSL_HOOK,
     [S.STORAGE_CONTRACT_BUILDER]: setRootStorageContract,
     kind: 'raw',
     ...(pluginKey !== undefined && { pluginKey }),
@@ -390,12 +382,7 @@ export const schema =
           freeze({ kind: 'prefix' as const, prefix }),
       }),
     override: (...args: unknown[]) =>
-      tagSym(
-        { args, kind: 'override' as const },
-        S.SCHEMA_DSL_HOOK,
-        FULL_SCHEMA_DSL_HOOK,
-        false
-      ),
+      freeze({ args, kind: 'override' as const }),
     property:
       /*#__PURE__*/
       Object.freeze({

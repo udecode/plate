@@ -54,9 +54,9 @@ import {
   NOOP,
   normalizeRoot,
   toLeafSpecHint,
+  withViewFacetKind,
 } from './plate-view-shared';
 import { type ReactRenderEntry, reactRenderFacet } from './react-facets';
-import { withViewFacetKind } from './view-facet-kind';
 import { isReactOwnedDomNode } from './widget-host';
 
 export const readRenderAttrs = (

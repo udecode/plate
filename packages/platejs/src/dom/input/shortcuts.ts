@@ -1,15 +1,12 @@
-import type {
-  CompiledShortcutEntry,
-  Editor,
-  PluginShortcutHandler,
+import {
+  type Editor,
+  facet,
+  getPluginStore,
+  getPluginViewStore,
+  keymapFacet,
+  type PluginShortcutHandler,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { FACET_RUNNER } from '../../core/facet';
-import {
-  getFacetByName,
-  getFacetEntryByName,
-  STORE_RESET_HOOK,
-} from '../../core/plugin-core';
 import { asObject } from '../../core/plugin-utils';
 import { eventHotkeyKeys, isAltGraphEvent } from '../hotkey-match.internal';
 import { usesAppleDOMHotkeys } from '../platform';
@@ -21,10 +18,8 @@ export function runShortcut(
   event: KeyboardEvent,
   readOnly: boolean
 ) {
-  const shortcuts = getFacetByName<
-    ReadonlyMap<string, readonly CompiledShortcutEntry[]>
-  >(editor.state.plugins, 'platejs:keymap');
-  if (!shortcuts?.size || isAltGraphEvent(event)) return false;
+  const shortcuts = facet(editor, keymapFacet);
+  if (!shortcuts.size || isAltGraphEvent(event)) return false;
   const { altKey, ctrlKey, metaKey, shiftKey } = event;
   const apple = usesAppleDOMHotkeys(editable.ownerDocument);
   const extra = (altKey ? 'Alt+' : '') + (shiftKey ? 'Shift+' : '');
@@ -68,34 +63,15 @@ export function runShortcut(
           }
           if (blocked) continue;
         }
-        const psTok = getFacetEntryByName(
-          editor.state.plugins,
-          'platejs:pluginStore'
-        );
-        const stores =
-          (
-            psTok as unknown as
-              | Record<
-                  symbol,
-                  | readonly [
-                      (e: Editor, k: string) => any,
-                      (e: Editor, k: string) => any,
-                    ]
-                  | undefined
-                >
-              | undefined
-          )?.[FACET_RUNNER] ?? STORE_RESET_HOOK.get;
-        const store = stores?.[0](editor, pluginKey);
+        const store = getPluginStore(editor, pluginKey);
         if (
           handler({
             editor,
             event,
             options: editor.state.plugins.pluginOptions.get(pluginKey),
-            ...(store && {
-              state: store,
-              store,
-              viewStore: stores?.[1](editor, pluginKey),
-            }),
+            state: store,
+            store,
+            viewStore: getPluginViewStore(editor, pluginKey),
           }) !== false
         ) {
           return true;

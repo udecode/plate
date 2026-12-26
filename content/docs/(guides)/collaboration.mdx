@@ -30,7 +30,7 @@ Build collaborative editing by composing independent layers instead of coupling 
 | --- | --- | --- |
 | Real-time rooms, reconnect buffer, multi-tab coordination, and remote cursors | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | [Sync](/docs/sync) |
 | PostgreSQL or Cloudflare Durable Objects room storage | `platejs/sync/server` | [Sync](/docs/sync) |
-| Offline persistence, causal oplog, cold merge, and WebCrypto E2EE | `platejs/sync` (`LocalSyncPlugin`, `createLocalOplog`, `createBlindRelay`) | [Local Sync](/docs/local-sync) |
+| Offline persistence, causal oplog, cold merge, and WebCrypto E2EE | `platejs/sync/local` (`LocalSyncPlugin`, `createLocalOplog`), `platejs/e2ee-vault` (`createBlindRelay`) | [Local Sync](/docs/local-sync) |
 | Multi-document graph, backlinks, indexes, transactions, Shape sync, and live IVM queries | `platejs/workspace`, `platejs/workspace/query`, `platejs/workspace/react`, `platejs/workspace/server` | [Workspace](/docs/workspace) |
 | Proposed edits and review decisions in the document | `platejs/authored`, `SuggestionKit` | [Suggestions](/docs/suggestion), [Authored Changes](/docs/authored-changes) |
 | Anchored comment threads, replies, and range/line-box anchor geometry | `platejs/comments`, `platejs/comments/react`, `platejs/react` | [Comments](/docs/comment) |
@@ -154,7 +154,7 @@ Do not rely on UI mode or client-side plugins for access control:
 
 ### Offline 3-way cold merge
 
-Use `platejs/sync` (`LocalSyncPlugin` or `createLocalOplog`) when users edit offline across reloads or long disconnects. Lock-free `indexedDbStorageAdapter`, `opfsStorageAdapter`, and `sqliteStorageAdapter` persist a causal oplog (`OpId`, `Frontiers`, `VersionVector`) and exchange binary `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads.
+Use `platejs/sync/local` (`LocalSyncPlugin` or `createLocalOplog`) when users edit offline across reloads or long disconnects. Lock-free `indexedDbStorageAdapter`, `opfsStorageAdapter`, and `sqliteStorageAdapter` persist a causal oplog (`OpId`, `Frontiers`, `VersionVector`) and exchange binary `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads.
 
 - **Deterministic convergence:** Concurrent text inserts preserve every peer's text across all delivery orders, and colliding block IDs remint so both blocks survive.
 - **Explicit 3-way conflict boundaries:** Call `importBatch` or `mergeCold({ base, remote, strategy: 'auto' | 'keep-conflicts' })` to reconcile diverged offline copies. Under `'keep-conflicts'`, hard conflicts return structured records for `resolveConflicts` instead of overwriting text silently. `mergeCold` requires explicit `base` and `remote` documents; omitting either throws `LocalSyncError` with code `'missing-base'`. When the two schemas have incompatible wire contracts, `mergeCold` returns `{ status: 'schema-mismatch' }`.

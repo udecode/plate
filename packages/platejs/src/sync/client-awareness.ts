@@ -8,6 +8,7 @@ import {
   type Step,
 } from '../core';
 import { cloneDocument } from '../core/clone';
+import { applyStepsToValue, getNodeAtDoc } from '../core/steps';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import {
   collectPendingWireBindings,
@@ -30,10 +31,6 @@ import {
   previewKeptStepsDocuments,
 } from './kept-preview.internal';
 import { buildDocumentDiffSteps } from './ot';
-import {
-  applyPlainSteps as applyStepsToValue,
-  getPlainNodeAt as getNodeAtDoc,
-} from './plain-step';
 import { isEncryptedEnvelope, type WireEnvelopeV4 } from './wire';
 
 function recordMatches(

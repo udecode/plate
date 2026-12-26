@@ -1,6 +1,6 @@
 import type { Editor, NodeKey } from '../../../core';
 import { nodesGet, pointsEnd } from '../../../core';
-import { setRuntimeStyle } from '../../../dom/runtime-styles';
+import { setRuntimeStyle } from '../../../dom/dom-tree';
 import {
   computeTableRowSpanGroups,
   type FlowSolverResult,

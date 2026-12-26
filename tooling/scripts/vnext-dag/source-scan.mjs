@@ -43,7 +43,8 @@ const SKIP_AST_KEYS = new Set([
 ]);
 
 const DYNAMIC_IMPORT_DOMAINS = new Set(['core', 'dom', 'react']);
-const BASELINE_SUBSTRATE_RE = /^(?:core|dom|react|subpaths\/(?:root|react))\//;
+const SUBSTRATE_DOMAINS = new Set(['core', 'dom', 'react']);
+const SUBSTRATE_SUBPATH_RE = /^subpaths\/(?:root|react)\//;
 const EXTRA_SUBSTRATE_RE = /^(?:view-stages|framework)\//;
 const SINGLE_HOST_VIOLATION_RE =
   /contentEditable=\{false\}[^>]*>[\s\S]{0,120}data-widget-content/;
@@ -71,11 +72,12 @@ export function analyzeSourceFile({ astParser, file, vnextRoot }) {
   if (!domain) return null;
   const content = readFileSync(file, 'utf-8');
   const relPath = relative(vnextRoot, file).replaceAll('\\', '/');
-  const isBaseline = BASELINE_SUBSTRATE_RE.test(relPath);
+  const lines = content.split('\n').length;
+  const isBaseline =
+    SUBSTRATE_DOMAINS.has(domain) || SUBSTRATE_SUBPATH_RE.test(relPath);
   let substrateLoc = 0;
   let fullSubstrateLoc = 0;
   if (isBaseline || EXTRA_SUBSTRATE_RE.test(relPath)) {
-    const lines = content.split('\n').length;
     if (isBaseline) substrateLoc = lines;
     fullSubstrateLoc = lines;
   }
@@ -128,6 +130,7 @@ export function analyzeSourceFile({ astParser, file, vnextRoot }) {
     singleHostViolation,
     specs,
     substrateLoc,
+    totalLoc: lines,
   };
 }
 

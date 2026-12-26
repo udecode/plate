@@ -37,12 +37,12 @@ const RECORDS =
 const LAST_SELECTION_ASSOC =
   /*#__PURE__*/
   new WeakMap<Document | ShadowRoot, -1 | 1>();
-const VIRTUAL_HIDE_SUPPRESS =
-  /*#__PURE__*/
-  new WeakMap<HTMLElement, number>();
 const UNLOCKED_INLINE_VOIDS =
   /*#__PURE__*/
   new WeakMap<HTMLElement, Set<HTMLElement>>();
+const VIRTUAL_HIDE_SUPPRESS =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, number>();
 
 export const getTreeForEditable = (
   editable: HTMLElement

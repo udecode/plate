@@ -12,7 +12,7 @@ import {
 } from '../../../core';
 import type { BlockPlacer, BlockRect } from '../../../dom/contracts';
 import { createBlockElement } from '../../../dom/create-dom';
-import { syncAttr } from '../../../dom/dom-tree';
+import { setRuntimeStyle, syncAttr } from '../../../dom/dom-tree';
 import {
   registerToroidalPlacerHost,
   type ToroidalPlacerHost,
@@ -30,7 +30,6 @@ import {
   kitInjectFlags,
   resolvePinnedKeys,
 } from '../../../dom/reconciler';
-import { setRuntimeStyle } from '../../../dom/runtime-styles';
 import {
   adjustVirtualHideSuppress,
   clearDOMSelection,

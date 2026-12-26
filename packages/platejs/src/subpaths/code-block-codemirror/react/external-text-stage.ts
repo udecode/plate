@@ -1,4 +1,3 @@
-import { registerFullPlateView } from '../../../react/view-facet-kind';
 import type { ViewFeature } from '../../../react/view-features';
 import { attachViewInteractions } from '../../../react/view-interactions';
 import { externalTextHost } from './external-text-host';
@@ -7,7 +6,6 @@ import { externalTextHost } from './external-text-host';
 export function externalText(options?: {
   readonly selector?: string;
 }): ViewFeature {
-  registerFullPlateView();
   const selector = options?.selector ?? '[data-editor-external-text]';
   return {
     mount: (view) => {

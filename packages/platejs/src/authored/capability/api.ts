@@ -4,10 +4,8 @@ import {
   type Selection,
   type Step,
 } from '../../core';
-import { decisionRepairs, recoverRemoteReplay } from '../../core/element-ids';
-import { createView } from '../../core/scope';
+import { decisionRepairs } from '../../core/element-ids';
 import type { ViewAuthoredState } from '../../core/view-authored-state';
-import { SCOPE_VIEW_FACTORY } from '../../core/view-local-ports';
 import { wrapProjectedTransaction } from '../../lens/scope-projection';
 import { clampSelectionForDoc } from '../../lens/scope-selection';
 import {
@@ -268,7 +266,6 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
 
   Object.assign(api, {
     decisionRepairs,
-    recoverRemoteReplay,
     createTxProjector: (
       sessionArg: unknown,
       stages: readonly any[],
@@ -410,7 +407,6 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
       return wrapPlainPort(
         api,
         {
-          [SCOPE_VIEW_FACTORY]: createView,
           getMode: () => avMode(false),
           getViewMode: () => avMode(true),
         },
@@ -425,12 +421,6 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
     },
   });
 
-  Object.defineProperty(api, SCOPE_VIEW_FACTORY, {
-    configurable: false,
-    enumerable: false,
-    value: createView,
-    writable: false,
-  });
   PORT_PASTE_STATE.set(api, session.pasteState);
   session.host.registerPort(AuthoredPolicyPort, api);
   return api;

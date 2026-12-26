@@ -56,6 +56,7 @@ import {
   isIdleEl,
   isTextDOM,
   isWidgetHost,
+  setRuntimeStyle,
 } from '../dom/dom-tree';
 import { getMountedViewsForEditor } from '../dom/drag-registry';
 import {
@@ -87,7 +88,6 @@ import {
   notifyRootFocusListeners,
   registerMountedRootEditable,
 } from '../dom/roots/state';
-import { setRuntimeStyle } from '../dom/runtime-styles';
 import { isVirtualHideSuppressed } from '../dom/selection-writes';
 import type {
   EditorDomElement,
@@ -131,6 +131,7 @@ import {
   subscribeSet,
   syncAttr,
   syncAttrs,
+  withViewFacetKind,
 } from './plate-view-shared';
 import {
   canCrossStaticWidget,
@@ -140,7 +141,6 @@ import {
   syncReactWidgetContentReadOnly,
   syncStaticWidgetNav,
 } from './static-widget';
-import { withViewFacetKind } from './view-facet-kind';
 import { isReactOwnedDomNode } from './widget-host';
 import { getPortalContainerId, WidgetErrorBoundary } from './widget-portals';
 import { isSelectionInTargetRoot } from './widget-subscriptions';

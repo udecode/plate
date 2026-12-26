@@ -16,6 +16,8 @@ interface AsyncE2EECipher {
 const DOMAIN_AEAD_KEY = 'local-sync-aead-v2';
 const DOMAIN_AEAD_SIG = 'local-sync-aead-sig-v2';
 const B64URL_RE = /^[A-Za-z0-9_-]*$/;
+const B64URL_CHARS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const X25519_PKCS8_PREFIX =
   /*#__PURE__*/
   new Uint8Array([
@@ -58,17 +60,26 @@ export function toBase64Url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** Strictly decodes canonical unpadded base64url (rejects +, /, =, whitespace). */
+/** Strictly decodes canonical unpadded base64url (rejects +, /, =, whitespace, and non-zero trailing bits). */
 export function fromBase64Url(encoded: string): Uint8Array<ArrayBuffer> {
-  if (
-    typeof encoded !== 'string' ||
-    !B64URL_RE.test(encoded) ||
-    encoded.length % 4 === 1
-  ) {
+  if (typeof encoded !== 'string' || !B64URL_RE.test(encoded)) {
     throw new Error('Invalid base64url');
   }
+  const rem = encoded.length % 4;
+  if (rem === 1) throw new Error('Invalid base64url');
+  if (rem === 2) {
+    const lastVal = B64URL_CHARS.indexOf(encoded.at(-1) ?? '');
+    if (lastVal === -1 || (lastVal & 0x0f) !== 0) {
+      throw new Error('Invalid base64url');
+    }
+  } else if (rem === 3) {
+    const lastVal = B64URL_CHARS.indexOf(encoded.at(-1) ?? '');
+    if (lastVal === -1 || (lastVal & 0x03) !== 0) {
+      throw new Error('Invalid base64url');
+    }
+  }
   const b64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
-  const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+  const bin = atob(b64 + '='.repeat((4 - rem) % 4));
   const out = new Uint8Array(new ArrayBuffer(bin.length));
   for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
   return out;

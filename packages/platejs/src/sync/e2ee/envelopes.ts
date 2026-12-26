@@ -63,7 +63,9 @@ export function isValidRelayBaseVersionAnchor(
     (dd === undefined || (typeof dd === 'string' && dd.length > 0)) &&
     (bf === undefined ||
       (Array.isArray(bf) &&
-        bf.every((f) => typeof f === 'string' && f.length > 0)))
+        bf.every(
+          (f) => typeof f === 'string' && f.length > 0 && !f.includes('\0')
+        )))
   );
 }
 
@@ -97,6 +99,9 @@ function buildEnvelopeSigData(e: EnvelopeCore): Uint8Array<ArrayBuffer> {
   ];
   const a = e.baseAnchor;
   if (a !== undefined) {
+    if (a.baseFrontiers?.some((frontier) => frontier.includes('\0'))) {
+      throw new TypeError('Invalid baseFrontiers');
+    }
     f.push(
       DOMAIN_ENV_ANCHOR,
       a.revision !== undefined ? String(a.revision) : '',
@@ -308,6 +313,12 @@ export async function verifyEnvelopeAuthAndAccess<
   const heads = graph.heads.map((h) => h.epochId);
   if (env.version !== 1 && env.version !== 2) {
     return [false, 'unsupported-version', 'Unsupported version', heads];
+  }
+  if (
+    env.baseAnchor !== undefined &&
+    !isValidRelayBaseVersionAnchor(env.baseAnchor)
+  ) {
+    return [false, malformedReason, 'Invalid baseAnchor', heads];
   }
   const ep = graph.epochs.find((e) => e.epochId === env.epochId);
   if (!ep) return [false, 'key-pending', 'Unknown key epoch', heads];

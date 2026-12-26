@@ -1,4 +1,6 @@
 import {
+  AuthoredPolicyPort,
+  type AuthoredPolicyPortApi,
   capabilityFacet,
   type CapabilitySlot,
   cloneValue,
@@ -61,11 +63,17 @@ import {
 } from './client-types';
 import {
   matchesDelegatedActorList,
+  type SyncKeptAction,
   type SyncKeptItem,
+  type SyncKeptResult,
   type SyncPresenceMeta,
 } from './contracts';
 import { UTF8_DECODER, UTF8_ENCODER } from './e2ee/utf8';
-import { appendComposedSteps, transformStepLists } from './ot';
+import {
+  appendComposedSteps,
+  buildDocumentDiffSteps,
+  transformStepLists,
+} from './ot';
 import { isEncryptedEnvelope, packWireV4, type WireEnvelopeV4 } from './wire';
 
 function rebaseSyncHistorySteps(
@@ -329,6 +337,113 @@ export function createSyncCapability(
           acknowledgeServerEnvelope(ctx, envelope),
         applyRemoteEnvelope: (envelope, cipher) =>
           applyRemoteEnvelope(ctx, envelope, cipher),
+        decide: (
+          id: string,
+          action: SyncKeptAction
+        ): Promise<SyncKeptResult> => {
+          const refuse = (
+            reason: Extract<
+              SyncKeptResult,
+              { readonly status: 'refused' }
+            >['reason']
+          ): Promise<SyncKeptResult> =>
+            Promise.resolve({ reason, status: 'refused' });
+          if (ctx.syncStatus.connection === 'stopped') return refuse('stopped');
+          if (
+            isReadOnlyAccess(ctx) ||
+            ctx.syncStatus.access === 'read' ||
+            ctx.syncStatus.access === 'none'
+          ) {
+            return refuse('blocked');
+          }
+          const entry = ctx.keptEntries.find((e) => e.item.id === id) ?? null;
+          if (!entry) return refuse('missing');
+          if (action === 'discard') {
+            resolveKeptEntry(ctx, id);
+            return Promise.resolve({ status: 'discarded' });
+          }
+          if (action === 'apply' && ctx.syncStatus.access === 'suggest') {
+            return refuse('blocked');
+          }
+          const authoredPort:
+            | (AuthoredPolicyPortApi & {
+                readonly withViewAuthored?: <T>(
+                  view: { readonly intent: 'direct' | 'edit' | 'propose' },
+                  fn: () => T
+                ) => T;
+              })
+            | undefined = host.getPort(AuthoredPolicyPort);
+          if (action === 'apply' && authoredPort?.getMode() === 'suggesting') {
+            return refuse('suggesting');
+          }
+          const withViewAuthored =
+            typeof authoredPort?.withViewAuthored === 'function'
+              ? authoredPort.withViewAuthored.bind(authoredPort)
+              : null;
+          if (action === 'suggest' && !withViewAuthored) {
+            return refuse('suggesting');
+          }
+          const runForAction = (fn: () => boolean): boolean =>
+            action === 'suggest'
+              ? Boolean(withViewAuthored?.({ intent: 'propose' }, fn))
+              : fn();
+          const origin =
+            action === 'suggest' ? 'sync:kept:suggest' : 'sync:kept:apply';
+          const preview = entry.item.previewDocuments?.();
+          let committed = false;
+          try {
+            const entrySteps = entry.steps;
+            if (entrySteps && entrySteps.length > 0) {
+              committed = runForAction(
+                () => host.applySteps(entrySteps, { origin }) !== null
+              );
+            } else if (action !== 'suggest' && preview?.after) {
+              const diffSteps = buildDocumentDiffSteps(
+                host.getValue(),
+                preview.after
+              );
+              committed =
+                diffSteps.length === 0 ||
+                runForAction(
+                  () => host.applySteps(diffSteps, { origin }) !== null
+                );
+            } else if (entry.item.text) {
+              const val = host.getValue();
+              committed = runForAction(
+                () =>
+                  host.applySteps(
+                    [
+                      {
+                        index: val.children.length,
+                        insert: [
+                          {
+                            children: [{ text: entry.item.text }],
+                            type: 'paragraph',
+                          },
+                        ],
+                        kind: 'spliceChildren',
+                        path: [],
+                        removed: [],
+                      },
+                    ],
+                    { origin }
+                  ) !== null
+              );
+            } else {
+              committed = action !== 'suggest';
+            }
+          } catch {
+            return refuse('stale');
+          }
+          if (!committed) return refuse('failed');
+          resolveKeptEntry(ctx, id);
+          scheduleOutboundDrain(ctx);
+          return Promise.resolve({
+            seq: state.revision + 1,
+            status: action === 'suggest' ? 'suggested' : 'applied',
+          });
+        },
+        disconnect: () => setOnline(ctx, false),
         flushOutbound: () => cloneValue(state.pendingOutbound),
         getActorId: () => state.actorId,
         getCommittedLog: () => cloneValue(state.committedLog),
@@ -373,11 +488,20 @@ export function createSyncCapability(
         pushKept: (item, steps) => pushKeptEntry(ctx, item, steps),
         receiveRemote: (envelope, cipher) =>
           api.applyRemoteEnvelope(envelope, cipher),
+        recover: () => {
+          setOnline(ctx, false);
+          setOnline(ctx, true);
+          return Promise.resolve();
+        },
         rejectPendingEnvelope: (targetActorId, targetClientSeq) =>
           rejectPendingEnvelope(ctx, targetActorId, targetClientSeq),
         remoteCursor: (peer: string) => ctx.remoteCursorsMap.get(peer) ?? null,
         remoteCursors: () => [...ctx.remoteCursorsMap.values()],
         resolveKept: (id: string) => resolveKeptEntry(ctx, id),
+        restart: () => {
+          setOnline(ctx, false);
+          setOnline(ctx, true);
+        },
         selectiveUndoForActor: (targetActorId) =>
           selectiveUndoForActor(ctx, targetActorId),
         sendableUpdate: () => {
