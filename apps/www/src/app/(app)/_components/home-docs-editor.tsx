@@ -18,10 +18,10 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
       editorAriaLabel="Docs editor"
       editorClassName={cn(
         '[&_h1]:mt-0',
-        // The start padding clears the block gutter, which hangs 22px left of
-        // each block and holds the lock on §8.4.
+        // The sm+ start padding clears the 22px block gutter plus the -8px
+        // locked-block margin on §8.4; mobile uses the inline corner lock icon.
         compact
-          ? 'ps-6 pe-5 pt-4 pb-12 text-base sm:text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
+          ? 'ps-5 pe-4 pt-4 pb-12 text-base sm:ps-8 sm:pe-3 sm:text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
           : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8'
       )}
       editorVariant="none"

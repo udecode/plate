@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { toast } from 'sonner';
 
 import { TemplateEmbedFrame } from '@/components/template-embed-modal';
 import type { PlaygroundPreviewData } from '@/lib/playground-preview-data';
@@ -43,6 +44,7 @@ export function HomeStage({
   const open = (next: HomeAppId) => {
     if (next === app) return;
 
+    toast.dismiss();
     selectApp(next);
 
     // Smoothly bring the stage frame under the sticky header on mobile only.

@@ -89,20 +89,27 @@ export function SpaceGlimpse({
             Live sync
           </span>
         </div>
-        <p
+        <div
           className={cn(
-            'mt-1.5 rounded-md border bg-sky-500/8 text-pretty text-muted-foreground dark:bg-sky-500/12',
+            'mt-1.5 flex items-start gap-1.5 rounded-md border bg-sky-500/8 text-muted-foreground dark:bg-sky-500/12',
             comfortable
               ? 'px-2.5 py-1.5 text-xs leading-[1.45]'
-              : 'truncate px-2 py-1 text-[10.5px] leading-[1.4]'
+              : 'px-2 py-1 text-[10.5px] leading-[1.4]'
           )}
         >
-          <PlateAiIcon className="mr-1 inline size-2.5 align-[-1px] text-foreground" />
-          <span className="font-medium text-foreground">
-            Local-first workspace
-          </span>
-          {comfortable && ' built on Plate.'}
-        </p>
+          <PlateAiIcon
+            className={cn(
+              'shrink-0 text-foreground',
+              comfortable ? 'mt-[3px] size-3' : 'mt-[2.5px] size-2.5'
+            )}
+          />
+          <p className="min-w-0">
+            <span className="font-medium text-foreground">
+              Local-first workspace
+            </span>
+            {comfortable && ' built on Plate.'}
+          </p>
+        </div>
         <ul
           className={cn(
             'leading-none',

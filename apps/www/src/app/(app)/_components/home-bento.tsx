@@ -178,6 +178,7 @@ export function HomeBento({
   const copy = COPY[locale];
   const docs = starter('docs');
   const docsWrapperRef = React.useRef<HTMLDivElement>(null);
+  const prevExpandedRef = React.useRef(expanded);
   const [docsAtBottom, setDocsAtBottom] = React.useState(false);
 
   const syncDocsAtBottom = React.useCallback((target?: HTMLElement | null) => {
@@ -191,7 +192,19 @@ export function HomeBento({
   }, []);
 
   React.useEffect(() => {
-    syncDocsAtBottom();
+    const scroller = docsWrapperRef.current?.querySelector<HTMLElement>(
+      '[data-slot="editor-container"]'
+    );
+
+    if (prevExpandedRef.current !== expanded) {
+      prevExpandedRef.current = expanded;
+
+      if (scroller) {
+        scroller.scrollTop = 0;
+      }
+    }
+
+    syncDocsAtBottom(scroller);
 
     const wrapper = docsWrapperRef.current;
 

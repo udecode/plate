@@ -152,7 +152,9 @@ export default function RootLayout({
 
         {!isEditorShellMode && <TailwindIndicator />}
 
-        <Toaster />
+        <React.Suspense fallback={null}>
+          <Toaster />
+        </React.Suspense>
         {driveDirectory() && (
           <>
             <DriveBeacon />
