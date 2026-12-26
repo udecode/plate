@@ -66,25 +66,19 @@ export function serializeClipboardSliceHtml(
 ): string {
   const codec = !basePath.length && editor.getPort(HtmlCodecPort);
   if (codec && nodes.some(hasClipboardIndent)) return codec.serialize(nodes);
-  const renderList = (list: readonly Descendant[], parentPath: Path): string =>
-    list
-      .map((node, i) => {
-        const path = [...parentPath, i];
-        if (isTextNode(node)) {
-          return renderBasicNodeToHtml(
-            node,
-            path,
-            false,
-            editor.state.plugins,
-            undefined,
-            false,
-            editor.state.schema
-          ).replaceAll('\uFEFF', '');
-        }
-        return renderClipboardElement(editor, node, path);
-      })
-      .join('');
-  return renderList(nodes, basePath);
+  return nodes
+    .map((node, i) =>
+      renderBasicNodeToHtml(
+        node,
+        [...basePath, i],
+        false,
+        editor.state.plugins,
+        isTextNode(node) ? undefined : sanitizeHtmlFragment,
+        false,
+        editor.state.schema
+      ).replaceAll('\uFEFF', '')
+    )
+    .join('');
 }
 
 const hasClipboardIndent = (node: Descendant) =>

@@ -1,13 +1,18 @@
 import { type Descendant, type Editor, isElementNode } from '../core';
 import {
   editorHtmlTransfers,
-  getTransferFormats,
-  reportTransferError,
+  encodePluginTransferFormats,
 } from '../core/transfer-formats';
 import {
   encodeEditorFragment,
   serializeClipboardSliceHtml,
 } from './html-clipboard';
+
+type TransferSliceInput = {
+  readonly content?: readonly Descendant[];
+  readonly fragment?: readonly Descendant[];
+  readonly toJSON?: () => unknown;
+};
 
 function collectTransferPlainText(nodes: readonly Descendant[]): string {
   const walk = (n: Descendant): string =>
@@ -22,34 +27,17 @@ function collectTransferPlainText(nodes: readonly Descendant[]): string {
 export function writeDataTransferFragment(
   editor: Editor,
   dataTransfer: DataTransfer,
-  sliceOrNodes:
-    | readonly Descendant[]
-    | {
-        readonly content?: readonly Descendant[];
-        readonly fragment?: readonly Descendant[];
-        readonly toJSON?: () => unknown;
-      },
+  sliceOrNodes: readonly Descendant[] | TransferSliceInput,
   options?: Readonly<{ readonly mimeType?: string }>
 ): readonly string[] {
-  const isArray = Array.isArray(sliceOrNodes);
-  const sliceObj = isArray
+  const sliceObj = Array.isArray(sliceOrNodes)
     ? null
-    : (sliceOrNodes as {
-        readonly content?: readonly Descendant[];
-        readonly fragment?: readonly Descendant[];
-        readonly toJSON?: () => unknown;
-      });
+    : (sliceOrNodes as TransferSliceInput);
   const payload =
-    sliceObj && typeof sliceObj.toJSON === 'function'
-      ? sliceObj.toJSON()
-      : sliceOrNodes;
-  const nodes: readonly Descendant[] = isArray
-    ? (sliceOrNodes as readonly Descendant[])
-    : Array.isArray(sliceObj?.content)
-      ? sliceObj.content
-      : Array.isArray(sliceObj?.fragment)
-        ? sliceObj.fragment
-        : [];
+    typeof sliceObj?.toJSON === 'function' ? sliceObj.toJSON() : sliceOrNodes;
+  const nodes: readonly Descendant[] = sliceObj
+    ? (sliceObj.content ?? sliceObj.fragment ?? [])
+    : (sliceOrNodes as readonly Descendant[]);
   const mapped = editorHtmlTransfers.get(editor)?.encode(nodes);
   const htmlBody =
     mapped === undefined ? serializeClipboardSliceHtml(editor, nodes) : mapped;
@@ -64,15 +52,7 @@ export function writeDataTransferFragment(
   } catch {
     /* Some clipboard hosts only support text MIME types. */
   }
-  for (const { format, context } of getTransferFormats(editor)) {
-    if (!format.encode || written.has(format.mimeType)) continue;
-    try {
-      const data = format.encode({ ...context, slice: payload });
-      if (typeof data === 'string' && data.length) write(format.mimeType, data);
-    } catch (error) {
-      reportTransferError(error);
-    }
-  }
+  encodePluginTransferFormats(editor, dataTransfer, payload, written);
   if (htmlBody !== null && !written.has('text/html')) {
     write('text/html', htmlBody);
   }

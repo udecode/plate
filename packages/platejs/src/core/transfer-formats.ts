@@ -203,6 +203,29 @@ export const reportTransferError = (error: unknown) => {
   else console.error(error);
 };
 
+export function encodePluginTransferFormats(
+  editor: Editor,
+  dt: { readonly setData?: (type: string, value: string) => void },
+  slice: unknown,
+  written = new Set<string>()
+): void {
+  if (!dt.setData) return;
+  for (const { context, format } of getTransferFormats(editor)) {
+    if (!format.encode || !format.mimeType || written.has(format.mimeType)) {
+      continue;
+    }
+    try {
+      const encoded = format.encode({ ...context, slice });
+      if (isString(encoded) && encoded) {
+        dt.setData(format.mimeType, encoded);
+        written.add(format.mimeType);
+      }
+    } catch (error) {
+      reportTransferError(error);
+    }
+  }
+}
+
 /** Try registered clipboard decoders in priority order and return the first accepted content slice. */
 export function decodePluginTransferFormats(
   editor: Editor,

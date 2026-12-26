@@ -1265,7 +1265,6 @@ export function renderNodeToHtml(
   return `<${tag}${attrs}>${inner}</${tag}>`;
 }
 
-/** Lean fallback HTML serializer for `HtmlPlugin` & clipboard codecs (no static SSR/widget/decoration machinery). */
 export function renderBasicNodeToHtml(
   node: Descendant,
   path: Path,
@@ -1282,57 +1281,50 @@ export function renderBasicNodeToHtml(
       if (isString(node[k])) style[k] = node[k];
     }
     let cls = '';
-    const customAttrs: Record<string, string | undefined> = {};
-    const leafSpecs = plugins?.getFacet(domLeafSpecFacet);
-    if (leafSpecs?.length) {
-      for (const fn of leafSpecs) {
-        const s = fn(node, node, path);
-        if (s.tags) {
-          for (const t of s.tags) {
-            const safe = sanitizeTag(isString(t) ? t : t.tag, 'span');
-            if (!VOID_TAGS.has(safe)) {
-              const a = isString(t) ? '' : serializeSpecAttrs(t);
-              out = `<${safe}${a}>${out}</${safe}>`;
-            }
-          }
+    const attrs: Record<string, string | undefined> = {};
+    for (const fn of plugins?.getFacet(domLeafSpecFacet) ?? []) {
+      const s = fn(node, node, path);
+      for (const t of s.tags ?? []) {
+        const safe = sanitizeTag(isString(t) ? t : t.tag, 'span');
+        if (!VOID_TAGS.has(safe)) {
+          out = `<${safe}${isString(t) ? '' : serializeSpecAttrs(t)}>${out}</${safe}>`;
         }
-        if (s.className) cls = joinCls(cls, s.className);
-        if (s.style) Object.assign(style, s.style);
-        if (s.attrs) Object.assign(customAttrs, s.attrs);
       }
+      if (s.className) cls = joinCls(cls, s.className);
+      if (s.style) Object.assign(style, s.style);
+      if (s.attrs) Object.assign(attrs, s.attrs);
     }
-    for (const [key, tag] of LEAF_MARK_TAGS) {
-      if (node[key] != null && node[key] !== false) {
-        out = `<${tag}>${out}</${tag}>`;
-      }
+    for (const [k, tag] of LEAF_MARK_TAGS) {
+      if (node[k] != null && node[k] !== false) out = `<${tag}>${out}</${tag}>`;
     }
     const sem: Record<string, string> = {};
     if (includeEditorAttrs && node.authored) {
       assignAuthoredAttrs(sem, node.authored, true);
     }
     const spanAttrs = serializeAttrs(
-      Object.keys(customAttrs).length ? customAttrs : undefined,
+      Object.keys(attrs).length ? attrs : undefined,
       cls || undefined,
       Object.keys(style).length ? style : undefined,
       Object.keys(sem).length ? sem : undefined
     );
     return spanAttrs ? `<span${spanAttrs}>${out}</span>` : out;
   }
-
-  const kitElFn = plugins?.getFacet(domElementSpecFacet).get(node.type);
   const baseSpec =
-    kitElFn?.(node, path) ??
+    plugins?.getFacet(domElementSpecFacet).get(node.type)?.(node, path) ??
     defaultElementSpec(node, { includeEditorAttrs, insideInline, schema });
   const spec =
     plugins?.getFacet(injectFacet).length && schema
       ? applyInjectsToSpec(baseSpec, node, path, plugins, schema)
       : baseSpec;
-  const fallbackTag =
-    insideInline || schema?.isInline(node.type) ? 'span' : 'div';
-  const tag = sanitizeTag(spec.tag, fallbackTag);
-  const inline =
-    INLINE_CONTENT_TAGS.has(tag) || schema?.isInline(node.type) === true;
-  const childInline = insideInline || BLOCK_PHRASING_TAGS.has(tag) || inline;
+  const tag = sanitizeTag(
+    spec.tag,
+    insideInline || schema?.isInline(node.type) ? 'span' : 'div'
+  );
+  const childInline =
+    insideInline ||
+    BLOCK_PHRASING_TAGS.has(tag) ||
+    INLINE_CONTENT_TAGS.has(tag) ||
+    schema?.isInline(node.type) === true;
   let childrenHtml = '';
   for (let i = 0; i < node.children.length; i += 1) {
     childrenHtml += renderBasicNodeToHtml(
@@ -1346,16 +1338,10 @@ export function renderBasicNodeToHtml(
     );
   }
   if (!includeEditorAttrs) {
-    const customStatic = plugins?.getFacet(renderStaticFacet).get(node.type);
-    if (customStatic) {
-      const rendered = customStatic.render(
-        node,
-        childrenHtml,
-        customStatic.options
-      );
-      if (isString(rendered)) {
-        return sanitizeCustom(rendered, { sanitizeCustomHtml });
-      }
+    const custom = plugins?.getFacet(renderStaticFacet).get(node.type);
+    const rendered = custom?.render(node, childrenHtml, custom.options);
+    if (isString(rendered)) {
+      return sanitizeCustom(rendered, { sanitizeCustomHtml });
     }
   }
   const prot: Record<string, string | undefined> = includeEditorAttrs
