@@ -25,9 +25,6 @@ Verify exports in `node_modules/platejs/package.json` (`exports`) and `.d.ts`. D
 
 ## Anti-traps
 
-- **No legacy packages or `plitejs`:** never install `@udecode/plate-*`, retired `@platejs/*` feature packages, or `plitejs`.
-- **No `.withComponent()`:** pass `component` via `.configure({ component })` or `provide(componentFacet, ...)` in `build`.
-- **No Slate 0.x transforms:** use `valueGet`/`selectionGet` and `editor.update((tx) => ...)`, never `Transforms.*`/`Editor.*`.
-- **No custom codecs:** use `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/static`.
-- **No normalizer migrations:** migrate at storage boundaries via `platejs/migrations`.
-- **No render-loop mutations:** store plugin state in `initialState`, view state in `initialViewState`.
+- **No `.withComponent()` or retired `@platejs/*` / `@udecode/plate-*` / `plitejs` packages:** attach views via `.configure({ component })` or `provide(componentFacet, ...)` in `build`.
+- **No Slate 0.x transforms:** mutate through `editor.update((tx) => ...)`, never `Transforms.*` or `Editor.*`.
+- **No normalizer migrations or render-loop mutations:** migrate at storage boundaries via `platejs/migrations`; store plugin state in `initialState` and view state in `initialViewState`.

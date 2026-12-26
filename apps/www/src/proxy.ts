@@ -9,13 +9,37 @@ const DOCS_REDIRECT_MAP = new Map<string, string>(
   Object.entries(docsRedirects)
 );
 const UNSTYLED_REGISTRY_ITEM_REGEX = /^\/r\/([a-z0-9-]+\.json)$/;
-const AGENT_DISCOVERY_LINK =
-  '</llms.txt>; rel="describedby"; type="text/plain", </.well-known/skills/index.json>; rel="service-meta"';
+const AGENT_DISCOVERY_LINKS = [
+  '</llms.txt>; rel="describedby"; type="text/plain"',
+  '</.well-known/skills/index.json>; rel="service-meta"',
+];
 const markdownRewrites = [
   rewritePath('/cn/docs{/*path}', '/cn/llm{/*path}'),
   rewritePath('/docs{/*path}', '/llm{/*path}'),
 ];
-const PRICING_MARKDOWN_PATHS = new Set(['/pricing', '/cn/pricing']);
+const TOP_LEVEL_MARKDOWN_PATHS = new Map<string, string>([
+  ['/bench', '/bench.md'],
+  ['/cn/pricing', '/pricing.md'],
+  ['/compare', '/compare.md'],
+  ['/pricing', '/pricing.md'],
+]);
+
+function normalizePathname(pathname: string): string {
+  return pathname.length > 1
+    ? pathname.replace(TRAILING_SLASH_REGEX, '')
+    : pathname;
+}
+
+function getHtmlDiscoveryLinkHeader(normalizedRequestPathname: string): string {
+  const alternatePath =
+    TOP_LEVEL_MARKDOWN_PATHS.get(normalizedRequestPathname) ??
+    `${normalizedRequestPathname}.md`;
+
+  return [
+    `<${alternatePath}>; rel="alternate"; type="text/markdown"`,
+    ...AGENT_DISCOVERY_LINKS,
+  ].join(', ');
+}
 
 function parseMediaQuality(header: string, targetType: string): number | null {
   let best: number | null = null;
@@ -57,13 +81,15 @@ export function prefersMarkdown(acceptHeader: string | null): boolean {
 }
 
 export function getMarkdownRewrite(pathname: string) {
-  const hasMarkdownExtension = pathname.endsWith('.md');
+  const normalizedPathname = normalizePathname(pathname);
+  const hasMarkdownExtension = normalizedPathname.endsWith('.md');
   const docsPathname = hasMarkdownExtension
-    ? pathname.replace(MARKDOWN_EXTENSION_REGEX, '')
-    : pathname;
+    ? normalizedPathname.replace(MARKDOWN_EXTENSION_REGEX, '')
+    : normalizedPathname;
 
-  if (PRICING_MARKDOWN_PATHS.has(docsPathname)) {
-    return '/pricing.md';
+  const topLevelTarget = TOP_LEVEL_MARKDOWN_PATHS.get(docsPathname);
+  if (topLevelTarget) {
+    return topLevelTarget;
   }
 
   for (const rewriteEntry of markdownRewrites) {
@@ -152,24 +178,30 @@ export function proxy(request: NextRequest) {
     return NextResponse.rewrite(url);
   }
 
-  const pathname = getMarkdownRewrite(requestPathname);
+  const normalizedRequestPathname = normalizePathname(requestPathname);
+  const pathname = getMarkdownRewrite(normalizedRequestPathname);
 
-  if (!pathname || pathname === requestPathname) {
+  if (!pathname || pathname === normalizedRequestPathname) {
     return NextResponse.next();
   }
 
-  const isNegotiatedRoute = !requestPathname.endsWith('.md');
+  const isNegotiatedRoute = !normalizedRequestPathname.endsWith('.md');
 
   if (isNegotiatedRoute && !prefersMarkdown(request.headers.get('accept'))) {
     const response = NextResponse.next();
     response.headers.set('Vary', 'Accept');
-    response.headers.set('Link', AGENT_DISCOVERY_LINK);
+    response.headers.set(
+      'Link',
+      getHtmlDiscoveryLinkHeader(normalizedRequestPathname)
+    );
 
     return response;
   }
 
-  const url = request.nextUrl.clone();
-  url.pathname = pathname;
+  const url = new URL(pathname, request.url);
+  if (request.nextUrl.search) {
+    url.search = request.nextUrl.search;
+  }
 
   const response = NextResponse.rewrite(url);
 
@@ -194,6 +226,8 @@ export const config = {
     '/cn/docs/:path*',
     '/llm/:path*',
     '/cn/llm/:path*',
+    '/bench',
+    '/compare',
     '/pricing',
     '/cn/pricing',
     '/cn/pricing.md',

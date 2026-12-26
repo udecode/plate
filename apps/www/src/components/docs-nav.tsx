@@ -42,6 +42,16 @@ const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
       title: 'pricing.md',
       titleCn: 'pricing.md',
     },
+    {
+      href: '/bench.md',
+      title: 'bench.md',
+      titleCn: 'bench.md',
+    },
+    {
+      href: '/compare.md',
+      title: 'compare.md',
+      titleCn: 'compare.md',
+    },
   ],
   title: 'Markdown Exports',
   titleCn: 'Markdown 导出',

@@ -270,6 +270,8 @@ export async function checkSkillByteBudgets() {
   const refEntries = rawRefEntries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const skillsDocPath = path.join(CONTENT_DIR, 'agents/skills.mdx');
+  const skillsDocSource = await readCachedFile(skillsDocPath);
 
   for (const entry of refEntries) {
     const refPath = path.join(refsDir, entry.name);
@@ -282,6 +284,16 @@ export async function checkSkillByteBudgets() {
         `skills/plate/references/${entry.name} is ${refBytes} bytes (max ${SKILL_REFERENCE_MAX_BYTES} bytes)`
       );
     }
+
+    const refRel = `references/${entry.name}`;
+    if (!entrySource.includes(refRel)) {
+      findings.push(`skills/plate/SKILL.md omits reference guide "${refRel}"`);
+    }
+    if (!skillsDocSource.includes(refRel)) {
+      findings.push(
+        `content/docs/agents/skills.mdx omits reference guide "${refRel}"`
+      );
+    }
   }
 
   if (totalBytes > SKILL_TOTAL_MAX_BYTES) {
@@ -292,7 +304,7 @@ export async function checkSkillByteBudgets() {
 
   assert(
     findings.length === 0,
-    `Plate consumer skill byte-budget check found ${findings.length} violation(s):\n${findings
+    `Plate consumer skill check found ${findings.length} violation(s):\n${findings
       .map((line) => `- ${line}`)
       .join('\n')}`
   );

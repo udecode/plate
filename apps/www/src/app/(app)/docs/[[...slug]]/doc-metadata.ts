@@ -97,6 +97,9 @@ export async function generateDocMetadata(
         en: enPath,
         'zh-CN': localizeDocsUrl(enPath, 'cn'),
       },
+      types: {
+        'text/markdown': `${slug}.md`,
+      },
     },
     description,
     openGraph: {
@@ -147,6 +150,9 @@ export function createDocsIndexMetadata({
       languages: {
         en: enPath,
         'zh-CN': localizeDocsUrl(enPath, 'cn'),
+      },
+      types: {
+        'text/markdown': `${slug}.md`,
       },
     },
     description,
