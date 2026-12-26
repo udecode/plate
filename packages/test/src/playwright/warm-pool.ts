@@ -42,6 +42,70 @@ export type WarmPagePool = {
 const detachSession = (session: CDPSession | null) =>
   session?.detach().catch(() => {});
 
+const IMAGE_URL_RE = /\.(?:avif|gif|ico|jpe?g|png|svg|webp)(?:[?#]|$)/i;
+const IMAGE_DIMENSIONS_RE = /\/(\d{1,4})\/(\d{1,4})(?:\.[a-z0-9]+)?(?:[?#]|$)/i;
+
+const buildStubExternalImageSvgBase64 = (url: string) => {
+  const match = IMAGE_DIMENSIONS_RE.exec(url);
+  const width = match ? Number(match[1]) : 160;
+  const height = match ? Number(match[2]) : 90;
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`
+  ).toString('base64');
+};
+
+const installCdpHttpsStub = async (
+  cdpSession: CDPSession,
+  entry: WarmPageEntry
+) => {
+  cdpSession.on(
+    'Fetch.requestPaused',
+    ({
+      request,
+      requestId,
+      resourceType,
+    }: {
+      request: { url: string };
+      requestId: string;
+      resourceType?: string;
+    }) => {
+      if (entry.hasPageRoutes) {
+        void cdpSession
+          .send('Fetch.continueRequest', { requestId })
+          .catch(() => {});
+        return;
+      }
+      if (resourceType === 'Image' || IMAGE_URL_RE.test(request.url)) {
+        void cdpSession
+          .send('Fetch.fulfillRequest', {
+            body: buildStubExternalImageSvgBase64(request.url),
+            requestId,
+            responseCode: 200,
+            responseHeaders: [
+              { name: 'access-control-allow-origin', value: '*' },
+              { name: 'content-type', value: 'image/svg+xml' },
+            ],
+          })
+          .catch(() => {});
+        return;
+      }
+      void cdpSession
+        .send('Fetch.fulfillRequest', {
+          body: '',
+          requestId,
+          responseCode: 204,
+          responseHeaders: [],
+        })
+        .catch(() => {});
+    }
+  );
+  await cdpSession
+    .send('Fetch.enable', {
+      patterns: [{ requestStage: 'Request', urlPattern: 'https://*' }],
+    })
+    .catch(() => {});
+};
+
 export const createWarmPagePool = (): WarmPagePool => {
   const pool: WarmPagePool = {
     entry: null,
@@ -147,7 +211,9 @@ export const acquireWarmPageEntry = async (params: {
       if (opened !== page) entry.tainted = true;
     });
     page.on('framenavigated', (frame) => {
-      if (typeof page.mainFrame !== 'function' || frame === page.mainFrame()) {
+      const isMainFrame =
+        typeof page.mainFrame !== 'function' || frame === page.mainFrame();
+      if (isMainFrame) {
         entry.resetPending = false;
         entry.installedOpSlots.clear();
       }
@@ -168,6 +234,13 @@ export const acquireWarmPageEntry = async (params: {
     entry.contextListeners = snapshotListeners(context);
     entry.pageListeners = snapshotListeners(page);
     instrumentWarmEntry(entry);
+    if (
+      cdpSession &&
+      process.env.PLATE_BROWSER_STUB_EXTERNAL_HTTPS === '1' &&
+      typeof (cdpSession as { on?: unknown }).on === 'function'
+    ) {
+      await installCdpHttpsStub(cdpSession, entry);
+    }
     pool.entry = entry;
   }
 

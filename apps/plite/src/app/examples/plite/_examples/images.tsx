@@ -1,6 +1,5 @@
 import imageExtensions from 'image-extensions';
 import isUrl from 'is-url';
-import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import {
   InsertData,
   definePlugin,
@@ -33,12 +32,9 @@ import { cn } from '@/utils/cn';
 
 import { Button, Icon, Toolbar } from './components';
 import type { CustomElement, ImageElement } from './custom-types.d';
-import { replaceQueryOptions } from './query-controls';
 import { richTextBlock } from './rich-text-dom';
 
-const imageExampleCases = ['default', 'adjacent-voids', 'edge-voids'] as const;
-
-type ImageExampleCase = (typeof imageExampleCases)[number];
+type ImageExampleCase = 'adjacent-voids' | 'default' | 'edge-voids';
 
 const firstExampleImageUrl = 'https://picsum.photos/id/1015/160/90.jpg';
 const secondExampleImageUrl = 'https://picsum.photos/id/1025/160/90.jpg';
@@ -130,13 +126,14 @@ const createInitialValue = (exampleCase: ImageExampleCase): CustomElement[] => {
   ];
 };
 
+const readImageExampleCase = (): ImageExampleCase => {
+  if (typeof window === 'undefined') return 'default';
+  const raw = new URLSearchParams(window.location.search).get('case');
+  return raw === 'adjacent-voids' || raw === 'edge-voids' ? raw : 'default';
+};
+
 const ImagesExample = () => {
-  const [exampleCase] = useQueryState(
-    'case',
-    parseAsStringLiteral(imageExampleCases)
-      .withDefault('default')
-      .withOptions(replaceQueryOptions)
-  );
+  const exampleCase = readImageExampleCase();
 
   return <ImagesEditor exampleCase={exampleCase} key={exampleCase} />;
 };

@@ -65,6 +65,7 @@ export const isNonDocumentRoutePattern = (
 export const tryRemountInPlace = async (entry: WarmPageEntry, url: string) => {
   const currentUrl = entry.page.url();
   let sameRoute = false;
+  let samePathname = false;
   let crossExampleSlug: string | null = null;
   let targetHref = '';
   try {
@@ -72,9 +73,11 @@ export const tryRemountInPlace = async (entry: WarmPageEntry, url: string) => {
       const current = new URL(currentUrl);
       const target = new URL(url, current.origin);
       targetHref = target.href;
-      sameRoute =
+      samePathname =
         target.origin === current.origin &&
-        target.pathname === current.pathname &&
+        target.pathname === current.pathname;
+      sameRoute =
+        samePathname &&
         target.search === current.search &&
         target.hash === current.hash;
       if (!sameRoute && target.origin === current.origin) {
@@ -102,10 +105,11 @@ export const tryRemountInPlace = async (entry: WarmPageEntry, url: string) => {
     }
   } catch {
     sameRoute = false;
+    samePathname = false;
     crossExampleSlug = null;
   }
 
-  if (!sameRoute && !crossExampleSlug) return null;
+  if (!sameRoute && !samePathname && !crossExampleSlug) return null;
 
   entry.resetPending = false;
   const remounted = await entry.page
@@ -113,9 +117,11 @@ export const tryRemountInPlace = async (entry: WarmPageEntry, url: string) => {
       async ({
         exampleId,
         href,
+        requiresQuerySupport,
       }: {
         exampleId: string | null;
         href: string;
+        requiresQuerySupport: boolean;
       }) => {
         const controller = (
           window as {
@@ -126,6 +132,7 @@ export const tryRemountInPlace = async (entry: WarmPageEntry, url: string) => {
                 url?: string;
               }) => Promise<void> | void;
               supportsExample?: (id: string) => boolean;
+              supportsQueryChange?: boolean;
             };
           }
         ).__EDITOR_EXAMPLE_RESET__;
@@ -133,6 +140,9 @@ export const tryRemountInPlace = async (entry: WarmPageEntry, url: string) => {
           typeof controller?.mount !== 'function' ||
           controller.isMounted?.() === true
         ) {
+          return false;
+        }
+        if (requiresQuerySupport && controller.supportsQueryChange !== true) {
           return false;
         }
         if (
@@ -149,7 +159,11 @@ export const tryRemountInPlace = async (entry: WarmPageEntry, url: string) => {
         });
         return true;
       },
-      { exampleId: crossExampleSlug, href: targetHref }
+      {
+        exampleId: crossExampleSlug,
+        href: targetHref,
+        requiresQuerySupport: !sameRoute && !crossExampleSlug && samePathname,
+      }
     )
     .catch(() => false);
 

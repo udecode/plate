@@ -17,7 +17,17 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const INITIAL_TEXT = 'This is some text here about. there';
-const ASYNC_DECORATION_DELAY_MS = 500;
+const DEFAULT_ASYNC_DECORATION_DELAY_MS = 500;
+
+const readAsyncDecorationDelayMs = () => {
+  if (typeof window === 'undefined') return DEFAULT_ASYNC_DECORATION_DELAY_MS;
+  const raw = new URLSearchParams(window.location.search).get('delay');
+  if (!raw) return DEFAULT_ASYNC_DECORATION_DELAY_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 20
+    ? parsed
+    : DEFAULT_ASYNC_DECORATION_DELAY_MS;
+};
 
 const getDocumentText = (value: readonly Descendant[]) =>
   nodeText({ children: value });
@@ -73,6 +83,7 @@ const AsyncDecorationsExample = () => {
   });
   const [decoratedLength, setDecoratedLength] = useState(INITIAL_TEXT.length);
   const timeoutRef = useRef<number | null>(null);
+  const pendingFlushRef = useRef<(() => void) | null>(null);
 
   const decorationSource = useMemo<DecorationSource>(
     () => ({
@@ -93,22 +104,39 @@ const AsyncDecorationsExample = () => {
         window.clearTimeout(timeoutRef.current);
       }
 
-      timeoutRef.current = window.setTimeout(() => {
+      const commitDecoratedLength = () => {
+        if (timeoutRef.current !== null) {
+          window.clearTimeout(timeoutRef.current);
+          timeoutRef.current = null;
+        }
+        pendingFlushRef.current = null;
         setDecoratedLength(nextLength);
-        timeoutRef.current = null;
-      }, ASYNC_DECORATION_DELAY_MS);
+      };
+
+      pendingFlushRef.current = commitDecoratedLength;
+      timeoutRef.current = window.setTimeout(
+        commitDecoratedLength,
+        readAsyncDecorationDelayMs()
+      );
     },
     []
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const flush = () => {
+      pendingFlushRef.current?.();
+    };
+    Reflect.set(window, '__flushAsyncDecorations', flush);
+    return () => {
+      if (Reflect.get(window, '__flushAsyncDecorations') === flush) {
+        Reflect.deleteProperty(window, '__flushAsyncDecorations');
+      }
+      pendingFlushRef.current = null;
       if (timeoutRef.current !== null) {
         window.clearTimeout(timeoutRef.current);
       }
-    },
-    []
-  );
+    };
+  }, []);
 
   return (
     <div className="editor-decorations-async-container">

@@ -1,4 +1,3 @@
-import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import {
   Delete,
   definePlugin,
@@ -31,12 +30,9 @@ import type {
   CheckListItemElement as CheckListItemType,
   ParagraphElement as ParagraphElementType,
 } from './custom-types.d';
-import { replaceQueryOptions } from './query-controls';
 import { paragraphDOM } from './rich-text-dom';
 
-const checklistExampleCases = ['default', 'leading-item'] as const;
-
-type ChecklistExampleCase = (typeof checklistExampleCases)[number];
+type ChecklistExampleCase = 'default' | 'leading-item';
 
 const createInitialValue = (
   exampleCase: ChecklistExampleCase
@@ -106,13 +102,14 @@ const createInitialValue = (
   ];
 };
 
+const readChecklistExampleCase = (): ChecklistExampleCase => {
+  if (typeof window === 'undefined') return 'default';
+  const raw = new URLSearchParams(window.location.search).get('case');
+  return raw === 'leading-item' ? 'leading-item' : 'default';
+};
+
 const CheckListsExample = () => {
-  const [exampleCase] = useQueryState(
-    'case',
-    parseAsStringLiteral(checklistExampleCases)
-      .withDefault('default')
-      .withOptions(replaceQueryOptions)
-  );
+  const exampleCase = readChecklistExampleCase();
 
   return <CheckListsEditor exampleCase={exampleCase} key={exampleCase} />;
 };

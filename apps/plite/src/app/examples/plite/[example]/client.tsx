@@ -83,11 +83,9 @@ const IN_PAGE_RESET_EXAMPLES = new Set<PliteExampleId>([
 
 const NUQS_QUERY_EXAMPLES = new Set<PliteExampleId>([
   'android-tests',
-  'check-lists',
   'dom-coverage-boundaries',
   'hidden-content-blocks',
   'huge-document',
-  'images',
   'pagination',
   'search-highlighting',
 ]);
@@ -247,11 +245,7 @@ export function PliteExampleClient({
             return next;
           });
         });
-        if (
-          NUQS_QUERY_EXAMPLES.has(previousExampleId) ||
-          window.location.search !== '' ||
-          observedSearchRef.current !== ''
-        ) {
+        if (NUQS_QUERY_EXAMPLES.has(previousExampleId)) {
           window.dispatchEvent(new PopStateEvent('popstate'));
         }
         const main = mainRef.current;

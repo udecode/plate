@@ -51,3 +51,7 @@
 [data-editor-example='hidden-content-blocks'] [data-slot='accordion-content'] {
   animation: none !important;
 }
+
+.editor-hovering-toolbar-menu {
+  transition: none !important;
+}
