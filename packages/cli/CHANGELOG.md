@@ -1,5 +1,13 @@
 # @platejs/cli
 
+## 54.0.0-beta.175
+
+### Patch Changes
+
+- [`0c44b23`](https://github.com/udecode/plate/commit/0c44b2306f5c59202a6392a7a7b2505463a8d926) by [@zbeyens](https://github.com/zbeyens) – Speed up `plate generate` by lazily loading other subcommands and evaluating editor modules directly under Bun.
+
+- [`a313dac`](https://github.com/udecode/plate/commit/a313dac630b776dc2c1afbf12339b3cd0d34f9c0) by [@zbeyens](https://github.com/zbeyens) – Rewrite canonical `@/components/*`, `@/hooks/*`, and `@/lib/*` registry imports cleanly under custom `components.json` aliases in `plate sync`
+
 ## 54.0.0-beta.174
 
 ## 54.0.0-beta.173

@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.175
+
+### Patch Changes
+
+- [`27f3fb0`](https://github.com/udecode/plate/commit/27f3fb017e26469c18c3e25dd604a2c46439647d) by [@zbeyens](https://github.com/zbeyens) – Collapse fragmented sentence rewrites into one whole-sentence deletion and insertion in `diffWords` and shift leading boundary whitespace off edited spans to prevent wrapped line slivers.
+
+- [`a6213d5`](https://github.com/udecode/plate/commit/a6213d57d77471ee806e4b1c0585a2445dfaee39) by [@zbeyens](https://github.com/zbeyens) – Normalize `sqliteStorage.entries()` in `platejs/sync/cloudflare` with `canonicalAuditChange` so audit reconciliation and compaction digests match `onAdmit` across Durable Object cold restarts
+
 ## 54.0.0-beta.174
 
 ### Patch Changes
