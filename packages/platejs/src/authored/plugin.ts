@@ -109,16 +109,17 @@ const decideAllInlineChanges = (
   listAllChanges: () => readonly AuthoredChange[],
   action: 'accept' | 'reject'
 ): void => {
-  for (let pass = 0; pass < 8; pass += 1) {
-    const pending = listAllChanges();
-    if (pending.length === 0) break;
+  let pending = listAllChanges();
+  for (let pass = 0; pass < 8 && pending.length > 0; pass += 1) {
     resolveAuthoredDecisions(
       editor,
       AuthoredPlugin,
       { action, changes: pending },
       'decide'
     );
-    if (listAllChanges().length >= pending.length) break;
+    const next = listAllChanges();
+    if (next.length >= pending.length) break;
+    pending = next;
   }
 };
 

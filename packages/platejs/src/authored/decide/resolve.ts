@@ -403,6 +403,15 @@ function applyDecisionConflicts(
     readonly id: string;
     readonly kind: AuthoredConflict['kind'];
   }> = [];
+  if (indexes.pendingOrder.size < 2) return { droppedChanges };
+  let hasAccept = false;
+  for (const act of actions.values()) {
+    if (act === 'accept') {
+      hasAccept = true;
+      break;
+    }
+  }
+  if (!hasAccept) return { droppedChanges };
   const activeConflicts =
     authInst.installed && typeof authInst.api?.conflicts === 'function'
       ? authInst.api.conflicts()

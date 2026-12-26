@@ -198,7 +198,8 @@ const ELEMENT_EDGE_STATES =
 
 export function stepElementEdgeAutoScroll(
   rootElement: HTMLElement,
-  point: Readonly<{ x: number; y: number }>
+  point: Readonly<{ x: number; y: number }>,
+  allowedDirection?: -1 | 0 | 1
 ): number {
   const doc = rootElement.ownerDocument;
   const win = doc.defaultView;
@@ -219,8 +220,8 @@ export function stepElementEdgeAutoScroll(
       point.y,
       box.top,
       box.bottom,
-      cur > 0,
-      cur < el.scrollHeight - el.clientHeight
+      cur > 0 && allowedDirection !== 1,
+      cur < el.scrollHeight - el.clientHeight && allowedDirection !== -1
     );
     if (!hit) return null;
     const st = getOrInit<Element, EdgeAutoScrollState>(

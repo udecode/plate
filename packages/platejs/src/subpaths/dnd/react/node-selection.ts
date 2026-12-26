@@ -1244,6 +1244,7 @@ export function NodeSelectionDrag({
             baseEntries: readonly NsSelectionEntry[];
             candidates: readonly NsSelectionCandidate[];
             clip: HTMLElement;
+            dragDirectionY: -1 | 0 | 1;
             invalid: NsInvalidation;
             lastAnchorPath?: Path;
             lastFocusPath?: Path;
@@ -1388,7 +1389,11 @@ export function NodeSelectionDrag({
           return;
         }
 
-        if (autoScroll && nsAutoScroll(editable, gesture.pointer) !== 0) {
+        if (
+          autoScroll &&
+          gesture.dragDirectionY !== 0 &&
+          nsAutoScroll(editable, gesture.pointer, gesture.dragDirectionY) !== 0
+        ) {
           scheduleUpdate('geometry');
         }
 
@@ -1629,6 +1634,7 @@ export function NodeSelectionDrag({
             : [],
           candidates,
           clip,
+          dragDirectionY: 0,
           invalid: 'none',
           lastPaths: null,
           modifiers,
@@ -1666,6 +1672,9 @@ export function NodeSelectionDrag({
 
       const moveGesture = (point: NsClientPoint) => {
         if (!gesture) return;
+        if (point.y !== gesture.pointer.y) {
+          gesture.dragDirectionY = point.y > gesture.pointer.y ? 1 : -1;
+        }
         if (
           !gesture.moved &&
           Math.max(
