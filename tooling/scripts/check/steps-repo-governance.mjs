@@ -1,6 +1,22 @@
 import { PRIVATE_FILES_INPUTS, TEST, touches } from './affected.mjs';
 import { createDocsGovernanceSteps } from './steps-repo-governance-docs.mjs';
 
+const NO_PUBLIC_PLITE_ROOTS = [
+  '.github/ISSUE_TEMPLATE/',
+  'apps/www/src/',
+  'packages/cli/src/',
+  'packages/platejs/src/',
+  'skills/plate/',
+];
+const isPublicPliteFile = (file) =>
+  NO_PUBLIC_PLITE_ROOTS.some((prefix) => file.startsWith(prefix)) &&
+  !file.startsWith('apps/www/src/generated/') &&
+  !file.startsWith('apps/www/src/registry/changelog/') &&
+  !file.endsWith('/CHANGELOG.md') &&
+  !file.includes('/__registry__/') &&
+  !file.includes('/__tests__/') &&
+  !TEST.test(file);
+
 const UI_SLOP_ROOTS = [
   'apps/www/src/',
   'apps/plite/src/',
@@ -221,14 +237,9 @@ export const steps = [
     fix: 'Remove user-facing plite/Plite/plitejs identifiers, routes, and strings from the flagged public files and rerun pnpm check no-public-plite',
     invariant:
       'Public GitHub issue templates, published package sources, www app sources, and public Plate skill docs contain no word-boundary plite/Plite/plitejs leaks.',
-    affected: touches(
-      '.github/ISSUE_TEMPLATE/',
-      'apps/www/src/',
-      'packages/cli/src/',
-      'packages/platejs/src/',
-      'skills/plate/',
-      'tooling/scripts/check-no-public-plite.mjs'
-    ),
+    affected: (files) =>
+      touches('tooling/scripts/check-no-public-plite.mjs')(files) ||
+      files.some(isPublicPliteFile),
     key: [],
   },
   {
@@ -240,13 +251,14 @@ export const steps = [
     fix: 'Resolve overlapping lane globs in tooling/scripts/check-lanes.mjs and rerun pnpm check lanes',
     invariant:
       'All 9 parallel Wave 1 lane write-sets in tooling/scripts/check-lanes.mjs are pairwise disjoint across tracked repository files.',
-    affected: touches(
-      'apps/plite/',
-      'apps/www/src/registry/',
-      'content/docs/guides/',
-      'packages/platejs/',
-      'tooling/scripts/check-lanes.mjs'
-    ),
+    affected: (files, retargeted = []) =>
+      touches('tooling/scripts/check-lanes.mjs')(files) ||
+      touches(
+        'apps/plite/',
+        'apps/www/src/registry/',
+        'content/docs/guides/',
+        'packages/platejs/'
+      )(retargeted),
     key: [],
   },
   {
