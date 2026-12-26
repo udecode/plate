@@ -4,7 +4,7 @@ import {
   failType,
   getOrInit,
   isFunction,
-  isPlainRecord,
+  isPlainObj,
   isString,
   parsePairs,
 } from './plugin-utils';
@@ -64,7 +64,7 @@ export function compileKeymap(
 ): ReadonlyMap<string, readonly CompiledShortcutEntry[]> {
   const byPlugin = new Map<string, Record<string, PluginShortcutBinding>>();
   for (const { pluginKey, shortcuts } of entries) {
-    if (!isPlainRecord(shortcuts)) continue;
+    if (!isPlainObj(shortcuts)) continue;
     const dst = getOrInit(
       byPlugin,
       pluginKey,
@@ -84,7 +84,7 @@ export function compileKeymap(
       const isFn = isFunction(raw);
       const b = isFn ? { handler: raw } : raw;
       const lbl = `"${pluginKey}.${rk}"`;
-      if (!isPlainRecord(b)) failType(`Invalid shortcut ${lbl}`);
+      if (!isPlainObj(b)) failType(`Invalid shortcut ${lbl}`);
       for (const k of objKeys(b)) {
         if (!VALID_SPEC.test(k)) {
           failType(`Unknown shortcut key "${k}" on ${lbl}`);
@@ -95,12 +95,12 @@ export function compileKeymap(
       }
       const prev = hasOwn(dst, rk) ? dst[rk] : undefined;
       const named =
-        !isFn && isPlainRecord(prev) && 'keys' in prev ? prev : undefined;
+        !isFn && isPlainObj(prev) && 'keys' in prev ? prev : undefined;
       if (!isFn && ('keys' in b || named)) {
         if (
           b.readOnly === true &&
           named &&
-          named.readOnly !== true &&
+          !named.readOnly &&
           !isFunction(b.handler)
         ) {
           failType(

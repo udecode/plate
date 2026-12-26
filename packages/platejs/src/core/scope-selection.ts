@@ -134,8 +134,11 @@ export function projectSelectionForLens(
     const ids = col
       ? rawSel.ids.filter((id) => getOwn(col, id) !== undefined)
       : [];
-    if (!ids.length) return null;
-    return ids.length === rawSel.ids.length ? rawSel : { ...rawSel, ids };
+    return !ids.length
+      ? null
+      : ids.length === rawSel.ids.length
+        ? rawSel
+        : { ...rawSel, ids };
   }
   const sr = rawSel.root ?? 'main';
   const rb = rootBlocks(rawView, sr) ?? EMPTY_CHILDREN;
@@ -143,10 +146,10 @@ export function projectSelectionForLens(
   if (!pb) return null;
   const mapPath = (path: Path): Path | null => {
     const depth = parent === undefined ? 0 : 1;
-    if (path.length <= depth) return null;
     if (
-      parent !== undefined &&
-      (sr !== 'main' || path[0] !== parent || parent < 0)
+      path.length <= depth ||
+      (parent !== undefined &&
+        (sr !== 'main' || path[0] !== parent || parent < 0))
     ) {
       return null;
     }
@@ -195,13 +198,12 @@ export function projectSelectionForLens(
     if (pm?.length) off = mapMaskLayers(pm, off, true);
     if (srcs?.length && isTextNode(rl)) {
       const m = makeNodeMatcher(rl, session);
-      let cum = 0;
-      for (const s of srcs) {
-        if (m(s)) {
+      for (let cum = 0, i = 0; i < srcs.length; i += 1) {
+        if (m(srcs[i])) {
           off += cum;
           break;
         }
-        cum += s.text.length;
+        cum += srcs[i].text.length;
       }
     }
     if (masks?.length) off = mapMaskLayers(masks, off, false);
@@ -213,10 +215,10 @@ export function projectSelectionForLens(
       ? { ...r, anchor: clampPt(r.anchor, a), focus: clampPt(r.focus, f) }
       : null;
   };
+  const keep = <T, R>(list: readonly T[], fn: (x: T) => R | null) =>
+    list.map(fn).filter((x): x is R => Boolean(x));
   if (rawSel.kind === 'node') {
-    const paths = rawSel.paths
-      .map(mapPath)
-      .filter((p): p is Path => Boolean(p));
+    const paths = keep(rawSel.paths, mapPath);
     return paths.length ? { ...rawSel, paths } : null;
   }
   if (rawSel.kind === 'grid') {
@@ -224,9 +226,7 @@ export function projectSelectionForLens(
     return tablePath ? { ...rawSel, tablePath } : null;
   }
   if (rawSel.kind !== 'multi-range') return mapRange(rawSel);
-  const ranges = rawSel.ranges
-    .map(mapRange)
-    .filter((r): r is Range => Boolean(r));
+  const ranges = keep(rawSel.ranges, mapRange);
   return ranges.length ? { ...rawSel, ranges } : null;
 }
 

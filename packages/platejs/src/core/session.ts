@@ -248,13 +248,14 @@ const walkTree = (fn: (n: object) => void) => {
 };
 
 function inCurrentDoc(s: CoreSession, node: object): boolean {
-  if (s._dn?.has(node)) return false;
-  if (s._ln?.has(node)) return true;
+  const { _x: x } = s;
+  if (x.dn?.has(node)) return false;
+  if (x.ln?.has(node)) return true;
   const doc = s.valueRef;
   const check = (tr: ReturnType<typeof getDocMainChunks>) => {
     tr.ensureIndexed();
     if (tr.locateObject(node) === null) return false;
-    (s._ln ??= new WeakSet()).add(node);
+    (x.ln ??= new WeakSet()).add(node);
     return true;
   };
   if (check(getDocMainChunks(doc))) return true;
@@ -292,7 +293,7 @@ function regPort<T>(
     );
   }
   ports.set(token.id, impl);
-  if (owner !== null) (s._po ??= new Map()).set(token.id, owner);
+  if (owner !== null) (s._x.po ??= new Map()).set(token.id, owner);
 }
 
 function rmOwnedPorts(
@@ -300,12 +301,13 @@ function rmOwnedPorts(
   owner: symbol,
   saved?: Array<readonly [symbol, unknown]>
 ): void {
-  if (!s._po?.size) return;
-  for (const [pid, ow] of s._po) {
+  const { p, po } = s._x;
+  if (!po?.size) return;
+  for (const [pid, ow] of po) {
     if (ow === owner) {
-      saved?.push([pid, s._p?.get(pid)]);
-      s._po.delete(pid);
-      s._p?.delete(pid);
+      saved?.push([pid, p?.get(pid)]);
+      po.delete(pid);
+      p?.delete(pid);
     }
   }
 }
@@ -314,17 +316,18 @@ const runHook = (
   s: CoreSession,
   name: 'onDestroy' | 'onDetach' | 'onResume'
 ) => {
-  if (s._c?.size) {
-    runCollectingFirstError(s._c.values(), (inst) => inst[name]?.(), true);
+  if (s._x.c?.size) {
+    runCollectingFirstError(s._x.c.values(), (inst) => inst[name]?.(), true);
   }
 };
 
 function makeStagedTracker(s: CoreSession): StagedNodeTracker {
+  const { _x: x } = s;
   const sk = new Map<object, NodeKey>();
   const sl = new Map<object, boolean>();
   const so = new Map<NodeKey, object | null>();
-  const keyOf = (n: object) => sk.get(n) ?? s._nk?.get(n);
-  const ownerOf = (k: NodeKey) => (so.has(k) ? so.get(k) : s._ko?.get(k));
+  const keyOf = (n: object) => sk.get(n) ?? x.nk?.get(n);
+  const ownerOf = (k: NodeKey) => (so.has(k) ? so.get(k) : x.ko?.get(k));
   const stage = (n: object, live: boolean) => {
     sl.set(n, live);
     const k = keyOf(n);
@@ -336,22 +339,22 @@ function makeStagedTracker(s: CoreSession): StagedNodeTracker {
   return {
     commit: () => {
       if (sk.size) {
-        s._nk ??= new WeakMap();
-        for (const [n, k] of sk) s._nk.set(n, k);
+        x.nk ??= new WeakMap();
+        for (const [n, k] of sk) x.nk.set(n, k);
       }
       if (sl.size) {
-        s._ln ??= new WeakSet();
-        s._dn ??= new WeakSet();
+        x.ln ??= new WeakSet();
+        x.dn ??= new WeakSet();
         for (const [n, live] of sl) {
-          (live ? s._ln : s._dn).add(n);
-          (live ? s._dn : s._ln).delete(n);
+          (live ? x.ln : x.dn).add(n);
+          (live ? x.dn : x.ln).delete(n);
         }
       }
       if (so.size) {
-        s._ko ??= new Map();
+        x.ko ??= new Map();
         for (const [k, o] of so) {
-          if (o) s._ko.set(k, o);
-          else s._ko.delete(k);
+          if (o) x.ko.set(k, o);
+          else x.ko.delete(k);
         }
       }
     },
@@ -365,7 +368,7 @@ function makeStagedTracker(s: CoreSession): StagedNodeTracker {
       if (sl.get(n) === true && ownerOf(k) === undefined) so.set(k, n);
       return k;
     },
-    hasNodeKey: (n) => sk.has(n) || Boolean(s._nk?.has(n)),
+    hasNodeKey: (n) => sk.has(n) || Boolean(x.nk?.has(n)),
     isLiveNode: (n) => {
       const st = sl.get(n);
       if (st !== undefined) return st;
@@ -388,6 +391,18 @@ function makeStagedTracker(s: CoreSession): StagedNodeTracker {
   };
 }
 
+interface SessionBag {
+  a?: AnchorRegistry;
+  c?: Map<symbol, CapabilityInstance<unknown>>;
+  dn?: WeakSet<object>;
+  ko?: Map<NodeKey, object>;
+  ln?: WeakSet<object>;
+  nk?: WeakMap<object, NodeKey>;
+  p?: Map<symbol, unknown>;
+  po?: Map<symbol, symbol>;
+  sf?: Map<object, unknown>;
+}
+
 class CoreSession implements InternalSession {
   readonly [SESSION_BRAND] = true as const;
   readonly id: string;
@@ -402,15 +417,7 @@ class CoreSession implements InternalSession {
   valueRef: DocumentValue;
   version = 0;
   _h: InternalSessionHost | null = null;
-  _a?: AnchorRegistry;
-  _c?: Map<symbol, CapabilityInstance<unknown>>;
-  _p?: Map<symbol, unknown>;
-  _po?: Map<symbol, symbol>;
-  _sf?: Map<object, unknown>;
-  _nk?: WeakMap<object, NodeKey>;
-  _ln?: WeakSet<object>;
-  _dn?: WeakSet<object>;
-  _ko?: Map<NodeKey, object>;
+  readonly _x: SessionBag = {};
 
   constructor(initial: DocumentValue | readonly Descendant[], id?: string) {
     this.id = id ?? `session_${(seqSession += 1)}`;
@@ -426,19 +433,19 @@ class CoreSession implements InternalSession {
     return this._h;
   }
   get anchors() {
-    return (this._a ??= new AnchorRegistry());
+    return (this._x.a ??= new AnchorRegistry());
   }
   get capabilityInstances() {
-    return (this._c ??= new Map());
+    return (this._x.c ??= new Map());
   }
   get ports() {
-    return (this._p ??= new Map());
+    return (this._x.p ??= new Map());
   }
   get stateFields() {
-    return (this._sf ??= new Map());
+    return (this._x.sf ??= new Map());
   }
   mapAnchorSteps(steps: readonly Step[]) {
-    this._a?.mapSteps(steps);
+    this._x.a?.mapSteps(steps);
   }
   value() {
     return this.valueRef;
@@ -450,29 +457,30 @@ class CoreSession implements InternalSession {
     this.readEpoch += 1;
   }
   getNodeKey(node: object): NodeKey {
-    const k = getOrInit((this._nk ??= new WeakMap()), node, nextKey);
-    if (!this._dn?.has(node)) {
-      this._ko ??= new Map();
-      if (!this._ko.has(k)) this._ko.set(k, node);
+    const { _x: x } = this;
+    const k = getOrInit((x.nk ??= new WeakMap()), node, nextKey);
+    if (!x.dn?.has(node)) {
+      x.ko ??= new Map();
+      if (!x.ko.has(k)) x.ko.set(k, node);
     }
     return k;
   }
   hasNodeKey(node: object) {
-    return Boolean(this._nk?.has(node));
+    return Boolean(this._x.nk?.has(node));
   }
   getLiveNodeByKey(key: NodeKey) {
-    return this._ko?.get(key);
+    return this._x.ko?.get(key);
   }
   copyNodeKey(prev: object, next: object) {
     if (prev !== next) {
-      (this._nk ??= new WeakMap()).set(next, this.getNodeKey(prev));
+      (this._x.nk ??= new WeakMap()).set(next, this.getNodeKey(prev));
     }
   }
   createStagedTracker() {
     return makeStagedTracker(this);
   }
   getPort<T>(t: PortToken<T>) {
-    return this._p?.get(t.id) as T | undefined;
+    return this._x.p?.get(t.id) as T | undefined;
   }
   registerPort<T>(t: PortToken<T>, impl: T) {
     regPort(this, null, t, impl);
@@ -489,17 +497,18 @@ class CoreSession implements InternalSession {
   ) {
     for (const [pid, impl] of saved) {
       this.ports.set(pid, impl);
-      (this._po ??= new Map()).set(pid, owner);
+      (this._x.po ??= new Map()).set(pid, owner);
     }
   }
   replacePort<T>(t: PortToken<T>, impl: T) {
     this.ports.set(t.id, impl);
-    this._po?.delete(t.id);
+    this._x.po?.delete(t.id);
   }
   unregisterPort<T>(t: PortToken<T>, exp?: T) {
-    if (this._p && (exp === undefined || this._p.get(t.id) === exp)) {
-      this._p.delete(t.id);
-      this._po?.delete(t.id);
+    const { p, po } = this._x;
+    if (p && (exp === undefined || p.get(t.id) === exp)) {
+      p.delete(t.id);
+      po?.delete(t.id);
     }
   }
   mountCapabilities(
@@ -513,8 +522,8 @@ class CoreSession implements InternalSession {
     if (slots.length) capRun?.mountSessionCapabilities(this, slots, rep);
   }
   removeCapability(id: symbol) {
-    const inst = this._c?.get(id);
-    this._c?.delete(id);
+    const inst = this._x.c?.get(id);
+    this._x.c?.delete(id);
     rmOwnedPorts(this, id);
     bestEffort(() => inst?.onDestroy?.());
   }
@@ -564,12 +573,8 @@ class CoreSession implements InternalSession {
       this.valueRef = DESTROYED_DOC_VALUE;
       this.selection = null;
       this.storedMarks = null;
-      this._c?.clear();
-      this._sf?.clear();
-      this._p?.clear();
-      this._po?.clear();
-      this._ko?.clear();
-      this._a?.clear();
+      const { _x: x } = this;
+      for (const m of [x.c, x.sf, x.p, x.po, x.ko, x.a]) m?.clear();
     }
   }
 }

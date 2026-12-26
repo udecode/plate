@@ -12,16 +12,14 @@ type LeafSpec = NonNullable<PluginDOMConfig['leaf']>;
 type ElSpecEntry = { readonly renderer: ElSpec | null; readonly type: string };
 type EoMap = ReadonlyMap<string, boolean | Readonly<Record<string, unknown>>>;
 const facetEntry = (c: CompiledPlugins | undefined, name: string) =>
-  c && [...c.facetValues].find(([t]) => t.name === name);
+  c && [...c.facetValues].find(([t]) => t.name === `platejs:${name}`);
 const findCompDom = (comp: unknown): ((ctx: any) => any) | null => {
-  for (
-    let cur: any = comp, i = 0;
-    i < 4 && (isFunction(cur) || isObj(cur));
-    i += 1
-  ) {
+  let cur = comp;
+  for (let i = 0; i < 4 && (isFunction(cur) || isObj(cur)); i += 1) {
     if ('domSpec' in cur) return isFunction(cur.domSpec) ? cur.domSpec : null;
-    const rec = cur as Record<string, unknown>;
-    cur = rec.type ?? rec.render;
+    cur =
+      (cur as Record<string, unknown>).type ??
+      (cur as Record<string, unknown>).render;
   }
   return null;
 };
@@ -35,13 +33,13 @@ const forEachSynth = (
     dom: ((ctx: any) => any) | null
   ) => void
 ) => {
-  const comps = facetEntry(compiled, 'platejs:component')?.[1] as
+  const comps = facetEntry(compiled, 'component')?.[1] as
     | readonly ComponentFacetEntry[]
     | undefined;
   if (!compiled || !comps?.length) return;
   const types = new Set(['paragraph', 'p', ...(existing ?? [])]);
   if (!existing) {
-    for (const v of (facetEntry(compiled, 'platejs:domElementSpec')?.[1] ??
+    for (const v of (facetEntry(compiled, 'domElementSpec')?.[1] ??
       []) as readonly ElSpecEntry[]) {
       if (v.renderer === null) types.delete(v.type);
       else types.add(v.type);
@@ -56,8 +54,9 @@ const forEachSynth = (
     }
   };
   const empty = () => ({});
-  for (const s of (facetEntry(compiled, 'platejs:schema')?.[1] ??
-    []) as ReadonlyArray<Record<string, any>>) {
+  for (const s of (facetEntry(compiled, 'schema')?.[1] ?? []) as ReadonlyArray<
+    Record<string, any>
+  >) {
     if (s.kind === 'node') add(s.pluginKey, s.node?.type);
     else if (s.kind === 'raw') {
       let raw: Record<string, unknown> | undefined;
@@ -69,7 +68,7 @@ const forEachSynth = (
             })
           : s.schema;
       } catch {
-        // Schema builders may require runtime options unavailable during static inspection.
+        // Ignore builders that require runtime options during static inspection.
       }
       if (isObj(raw?.element)) add(s.pluginKey, raw.element.type);
       if (isObj(raw?.nodes)) {
@@ -127,7 +126,7 @@ export function combineDomLeafSpecs(
   values: readonly LeafSpec[],
   compiled?: CompiledPlugins
 ): readonly LeafSpec[] {
-  const tok = facetEntry(compiled, 'platejs:editOnly')?.[0];
+  const tok = facetEntry(compiled, 'editOnly')?.[0];
   const eoMap = compiled && tok ? (compiled.getFacet(tok) as EoMap) : undefined;
   const out: LeafSpec[] = values.map((fn) => {
     const k = (fn as { readonly __ownerKey?: string }).__ownerKey;

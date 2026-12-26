@@ -49,15 +49,19 @@ export class PersistentOrderTree<T, S = number>
   constructor(
     root: OrderNode<T, S>,
     monoid: SummaryMonoid<T, S>,
-    lin?: TreeLineage,
-    flatCache?: readonly T[]
+    flatCache?: readonly T[],
+    lin?: TreeLineage
   ) {
-    super(root, lin, flatCache);
+    super(root, flatCache, lin);
     this.monoid = monoid;
   }
 
-  protected override _spawn(root: OrderNode<T, S>, flat?: readonly T[]): this {
-    return new PersistentOrderTree(root, this.monoid, this._lin, flat) as this;
+  override _c(
+    root: OrderNode<T, S>,
+    flat?: readonly T[],
+    lin?: TreeLineage
+  ): this {
+    return new PersistentOrderTree(root, this.monoid, flat, lin) as this;
   }
 
   get summary(): S {
@@ -151,13 +155,11 @@ export class PersistentOrderTree<T, S = number>
       ? new PersistentOrderTree(
           { height: 0, items: EMPTY_ARR, size: 0 },
           monoid,
-          undefined,
           EMPTY_ARR
         )
       : new PersistentOrderTree(
           buildRoot<T, S>(items),
           monoid,
-          undefined,
           items.length <= LEAF_MAX ? items : undefined
         );
   }

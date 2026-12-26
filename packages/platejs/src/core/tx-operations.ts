@@ -264,14 +264,6 @@ export const pushStep = (draft: TxDraft, step: RawStep) => {
     draft.curValue = applyStep(prevValue, eff, draft.params.onReplaceNode);
     captureStepNodeKeys(draft, eff);
     draft.curSel = mapSelection(draft.curSel, eff);
-    if (draft.txNodeIndex?.size) {
-      draft.patchTxNodeIndex?.(
-        draft.txNodeIndex,
-        prevValue,
-        draft.curValue,
-        eff
-      );
-    }
   }
   draft.recordedSteps.push(eff);
   countWork('tx.step');

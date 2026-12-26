@@ -103,10 +103,7 @@ export function readChunkedRoot(
     get: (a, k, r) => {
       if (k === Symbol.iterator) {
         return function* get() {
-          for (let i = 0; i < len; i += 1) {
-            const item = tree.at(i);
-            if (item !== undefined) yield item;
-          }
+          for (const c of tree.chunks) yield* c;
         };
       }
       const i = idx(k);
@@ -180,7 +177,10 @@ export function createChunkedDocValue(
     configurable: true,
     enumerable: true,
     get: snapshotReader(() => {
-      const n = chunkedToArray(mainChunks);
+      const n =
+        tree.root.height > 0
+          ? readChunkedRoot(tree)
+          : chunkedToArray(mainChunks);
       ownedSequences.add(n);
       return n;
     }),

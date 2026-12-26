@@ -13,7 +13,6 @@ import type {
   ElementNode,
   NodeKey,
   Path,
-  Step,
 } from './types';
 import { isElementNode as isEl } from './types';
 
@@ -31,7 +30,6 @@ type KeyFns = {
   readonly hasNodeKey?: (n: object) => boolean;
 };
 type PropCache = Map<string, Map<unknown, readonly [E, P]>>;
-export type TxNodeIndexMap = Map<string, unknown>;
 
 function scanNodes(
   list: readonly N[],
@@ -77,7 +75,7 @@ function locateInOrderTree(
   }
   const obj = U.isString(target) ? liveByKey?.(target) : target;
   if (!obj) return undefined;
-  if (!tree.indexed) {
+  if (!tree.isIndexFresh()) {
     if (tree.length < THRESH) return undefined;
     tree.ensureIndexed();
   }
@@ -120,7 +118,7 @@ export function searchDocEntries(
     ((mode === 'id' && hasTreeIdIndex(tree)) ||
     (auth &&
       mode === 'key' &&
-      tree.indexed &&
+      tree.isIndexFresh() &&
       (!U.isString(target) || Boolean(live)))
       ? null
       : undefined);
@@ -168,17 +166,12 @@ export function searchDocEntries(
   );
 }
 
-export function patchTxNodeIndex(
-  _i: TxNodeIndexMap,
-  _b: Doc,
-  _a: Doc,
-  _s: Step
-): void {}
-
-export const EDITOR_NODE_LOOKUPS = new WeakMap<
-  object,
-  (at: unknown, root?: string, idOnly?: boolean) => Hit | undefined
->();
+export const EDITOR_NODE_LOOKUPS =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    (at: unknown, root?: string, idOnly?: boolean) => Hit | undefined
+  >();
 
 export function findInTxDraft(
   draft: TxDraft,

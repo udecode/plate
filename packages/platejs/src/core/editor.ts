@@ -126,6 +126,7 @@ import {
   normalizeRoot,
 } from './step-validate';
 import { applyStep, getNodeAtDoc, mapPoint, mapSelection } from './steps';
+import { withOrderTreeIndexSuppressed } from './storage/count-tree';
 import {
   consumeTrustedEditorInitForCommit,
   isTrustedInternalOriginActive,
@@ -258,18 +259,20 @@ function buildRuntime(
   let ir = false;
   for (const [tok, vals] of pl.facetValues) {
     const nm = tok.name;
+    if (!nm.startsWith('platejs:')) continue;
+    const k = nm.slice(8);
     const run = (tok as unknown as Record<symbol, any>)[FACET_RUNNER];
-    if (nm === 'platejs:schema') schemaItems = pl.getFacet(tok);
-    else if (nm === 'platejs:capability') {
+    if (k === 'schema') schemaItems = pl.getFacet(tok);
+    else if (k === 'capability') {
       cs = pl.getFacet(tok);
       cr = run ?? CAPABILITY_RUNTIME;
-    } else if (nm === 'platejs:lifecycle') lc = pl.getFacet(tok);
-    else if (nm === 'platejs:invariant') iv = pl.getFacet(tok);
-    else if (nm === 'platejs:commitListener') cl = pl.getFacet(tok);
-    else if (nm === 'platejs:correction') {
+    } else if (k === 'lifecycle') lc = pl.getFacet(tok);
+    else if (k === 'invariant') iv = pl.getFacet(tok);
+    else if (k === 'commitListener') cl = pl.getFacet(tok);
+    else if (k === 'correction') {
       co = pl.getFacet(tok);
       cor = run;
-    } else if (nm === 'platejs:inputRule' && vals.length) ir = true;
+    } else if (k === 'inputRule' && vals.length) ir = true;
   }
   const res = compileBorderSchema(
     schemaItems,
@@ -520,9 +523,9 @@ const roBlocked = (e: CoreEditor, s: InternalSession, g = false) =>
   !isInternalReadOnlyBypassActive(s) &&
   !isTrustedRemoteActive(s);
 const getIdIdx = (e: CoreEditor, s: InternalSession) => {
-  const svc = e.idService;
+  const svc = e._x.idSvc;
   return svc
-    ? getOrInit((e._id ??= new WeakMap()), s, () =>
+    ? getOrInit((e._x.id ??= new WeakMap()), s, () =>
         svc.createElementIdIndex(s.valueRef)
       )
     : undefined;
@@ -575,8 +578,8 @@ const getEntry = (e: CoreEditor): ReaderCacheEntry =>
     e._s,
     e._r.sc,
     e._r.pl,
-    (e._gf ??= (f) => readSurfaceField(e, e._s, f)),
-    (e._gc ??= (rt) => readSurfaceChunks(e, e._s, rt))
+    (e._x.gf ??= (f) => readSurfaceField(e, e._s, f)),
+    (e._x.gc ??= (rt) => readSurfaceChunks(e, e._s, rt))
   ));
 
 function setFlags(e: CoreEditor, p: ViewPatch) {
@@ -602,8 +605,8 @@ function setFlags(e: CoreEditor, p: ViewPatch) {
   if ('viewing' in p) flip(F_VW, F_VW_S, p.viewing);
   if ('root' in p) {
     const nx = normalizeMappedRoot(p.root);
-    if (e._vr !== nx) {
-      e._vr = nx;
+    if (e._x.vr !== nx) {
+      e._x.vr = nx;
       ch = true;
     }
   }
@@ -635,9 +638,9 @@ function invRead(e: CoreEditor) {
   if (isDead(e) || e._s.detached || (e._f & F_TX) !== 0) return;
   const c = makeCommit(e, 'read:invalidate', {}, { hasFieldUpdates: true });
   e.notifyViewState();
-  if (e._ln?.size) {
-    countWork('subscriber.visit', e._ln.size);
-    runCollectingFirstError([...e._ln], (l) => l(c));
+  if (e._x.ln?.size) {
+    countWork('subscriber.visit', e._x.ln.size);
+    runCollectingFirstError([...e._x.ln], (l) => l(c));
   }
 }
 
@@ -654,8 +657,8 @@ function deliverCommit(
   commit: Commit,
   skipCaps = false
 ) {
-  e._pd ??= [];
-  const q = e._pd;
+  e._x.pd ??= [];
+  const q = e._x.pd;
   q.push({
     c: commit,
     s,
@@ -671,12 +674,12 @@ function deliverCommit(
       if (!d) break;
       const { cl, lc, ob } = e._r;
       try {
-        const lane = SPECULATIVE_TX_HOOKS.get(d.s)?.onCommit(d.t, d.c);
-        const cbs: Array<(c: Commit) => void> = lane ? [...lane] : [];
+        const cbs: Array<(c: Commit) => void> = [
+          ...(SPECULATIVE_TX_HOOKS.get(d.s)?.onCommit(d.t, d.c) ?? EMPTY),
+        ];
         const addLc = (k: 'onCommit' | 'onNodeChange' | 'onTextChange') => {
           for (const l of lc) {
-            const fn = l[k];
-            if (fn) cbs.push((c) => fn({ commit: c, editor: e }));
+            if (l[k]) cbs.push((c) => l[k]?.({ commit: c, editor: e }));
           }
         };
         const addSet = (set?: Set<(c: Commit) => void>) => {
@@ -694,20 +697,20 @@ function deliverCommit(
         }
         if (d.c.changed.hasAny('structure', 'properties')) {
           addLc('onNodeChange');
-          addSet(e._nc);
+          addSet(e._x.nc);
         }
         if (d.c.changed.has('text')) {
           addLc('onTextChange');
-          addSet(e._tc);
+          addSet(e._x.tc);
         }
-        addSet(e._ln);
+        addSet(e._x.ln);
         if (cbs.length) {
           runCollectingFirstError(cbs, (cb) => {
             try {
               cb(d.c);
             } catch (error) {
-              if (!e._es) throw error;
-              e._es(error);
+              if (!e._x.es) throw error;
+              e._x.es(error);
             }
           });
         }
@@ -753,7 +756,7 @@ function admitDraft(
     return reject(e, { allow: false, reason: 'schema-validation' });
   }
   e._lr = undefined;
-  for (const list of [e._ac, e._sa]) {
+  for (const list of [e._x.ac, e._x.sa]) {
     if (!list) continue;
     for (const chk of [...list]) {
       const res = chk(draft);
@@ -984,9 +987,9 @@ function guardWrite(
     isSteps ? r.txHandle : (u ?? r.txHandle);
   if (!isOwned(e, e._s) || (isSteps && e._gd > 0)) return false;
   if (e._dd > 0) {
-    const dr = e._dr;
+    const { dr, du } = e._x;
     if (!dr) return fail(`${label}() in editor.can()`);
-    nested(pick(dr, e._du));
+    nested(pick(dr, du));
     return false;
   }
   if (e._gd > 0) return false;
@@ -1017,16 +1020,17 @@ const withDry = <T>(
   u: Transaction,
   fn: () => T
 ): T => {
-  const [pr, pu] = [e._dr, e._du];
+  const { _x: x } = e;
+  const [pr, pu] = [x.dr, x.du];
   e._dd += 1;
-  e._dr = r;
-  e._du = u;
+  x.dr = r;
+  x.du = u;
   try {
-    return fn();
+    return withOrderTreeIndexSuppressed(fn);
   } finally {
     r.sealed = true;
-    e._dr = pr;
-    e._du = pu;
+    x.dr = pr;
+    x.du = pu;
     e._dd -= 1;
   }
 };
@@ -1048,12 +1052,12 @@ function prepTx(
     !src &&
     !(
       isInternalReadOnlyBypassActive(s) &&
-      !e._tp?.length &&
+      !e._x.tp?.length &&
       r.pj.every((c) => c.id === AUTHORED_CAPABILITY_ID)
     )
   ) {
-    proj = e._tp?.length
-      ? e._tp.at(-1)
+    proj = e._x.tp?.length
+      ? e._x.tp.at(-1)
       : (r.hm & HOOK_PROJECT_READ) !== 0 && r.cr
         ? (s.getPort(AuthoredPolicyPort) as any)?.createTxProjector?.(
             s,
@@ -1075,7 +1079,7 @@ function prepTx(
     ids,
     isSuggesting: () =>
       s.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting',
-    maxLength: e._ml,
+    maxLength: e._x.ml,
     onReplaceNode: rep,
     plugins: r.pl,
     schema: r.sc,
@@ -1123,10 +1127,10 @@ function finalizeMeta(
         : h === 'merge' || tags?.has('history-merge')
           ? true
           : base.merge);
-    for (const m of e._hm ?? EMPTY) {
+    for (const m of e._x.hm ?? EMPTY) {
       if (m.save === false) save = false;
-      if (m.merge === false) merge = false;
-      else if (m.merge === true && merge === undefined) merge = true;
+      const mm = m.merge;
+      if (mm === false || (mm === true && merge === undefined)) merge = mm;
     }
     if (save !== undefined && save !== base.save) p.save = save;
     if (
@@ -1453,9 +1457,9 @@ function execCan(e: CoreEditor, fn: (tx: Transaction) => unknown): boolean {
 
 function syncLifecycles(e: CoreEditor, rt: Runtime) {
   const { lc: lcs } = rt;
-  if (!lcs.length && !e._lf?.size) return;
-  e._lf ??= new Map();
-  const clean = e._lf;
+  if (!lcs.length && !e._x.lf?.size) return;
+  e._x.lf ??= new Map();
+  const clean = e._x.lf;
   const act = new Set<object>(lcs);
   for (const [lc, fn] of [...clean]) {
     if (!act.has(lc)) {
@@ -1480,7 +1484,7 @@ function applyPlugins(
   origin: 'kit:attach' | 'kit:reconfigure'
 ): Commit | null {
   const { _r: prev, _s: s } = e;
-  const next = buildRuntime(nextPlugins, e._xs);
+  const next = buildRuntime(nextPlugins, e._x.xs);
   const pIds = new Set(s.capabilityInstances.keys());
   const nIds = new Set(next.cs.map((c) => c.id));
   const rmIds = [...pIds].filter((id) => !nIds.has(id));
@@ -1515,25 +1519,23 @@ function applyPlugins(
     ...pp.facetValues.keys(),
     ...np.facetValues.keys(),
   ])) {
-    const nm = tok.name;
-    if (
-      nm === 'platejs:domElementSpec' ||
-      nm === 'platejs:renderStatic' ||
-      nm === 'platejs:component'
-    ) {
-      const st = nm === 'platejs:renderStatic';
+    const k = tok.name.startsWith('platejs:') ? tok.name.slice(8) : '';
+    if (k === 'domElementSpec' || k === 'renderStatic' || k === 'component') {
       const pm = pp.getFacet(tok) as ReadonlyMap<string, any>;
       for (const [t, v] of np.getFacet(tok) as ReadonlyMap<string, any>) {
-        if ((st ? pm.get(t)?.render : pm.get(t)) !== (st ? v?.render : v)) {
+        if (
+          (k === 'renderStatic' ? pm.get(t)?.render : pm.get(t)) !==
+          (k === 'renderStatic' ? v?.render : v)
+        ) {
           aff.add(t);
-          if (nm === 'platejs:component' && !next.sc.element(t)) {
-            newLeaf = true;
-          }
+          if (k === 'component' && !next.sc.element(t)) newLeaf = true;
         }
       }
-    } else if (nm === 'platejs:domLeafSpec' || nm === 'platejs:inject') {
-      const a = np.getFacet(tok) as readonly unknown[];
-      const b = pp.getFacet(tok) as readonly unknown[];
+    } else if (k === 'domLeafSpec' || k === 'inject') {
+      const [a, b] = [np.getFacet(tok), pp.getFacet(tok)] as [
+        readonly unknown[],
+        readonly unknown[],
+      ];
       if (a.length !== b.length || a.some((v, i) => b[i] !== v)) newLeaf = true;
     }
   }
@@ -1602,20 +1604,27 @@ function execDestroy(e: CoreEditor) {
     c.detach = undefined;
     c.binding = null;
   }
-  if (e._lf?.size) {
-    for (const fn of [...e._lf.values()].reverse()) bestEffort(fn);
-    e._lf.clear();
+  const { _x: x } = e;
+  if (x.lf?.size) {
+    for (const fn of [...x.lf.values()].reverse()) bestEffort(fn);
+    x.lf.clear();
   }
   e._f = (e._f & ~F_DYING) | F_DEAD;
   clrCache(e);
   e._lc = undefined;
-  e._ln?.clear();
-  e._nc?.clear();
-  e._tc?.clear();
-  e._vs?.clear();
-  if (e._pd) e._pd.length = 0;
+  for (const set of [x.ln, x.nc, x.tc, x.vs]) set?.clear();
+  if (x.pd) x.pd.length = 0;
   if (!e._s.detached && e._s.getActiveHost() === e) e._s.destroy();
 }
+
+const pushRun = <T, R>(arr: T[], x: T, fn: () => R): R => {
+  arr.push(x);
+  try {
+    return fn();
+  } finally {
+    arr.pop();
+  }
+};
 
 const OWN_STATE_PROPS: PropertyDescriptorMap = {
   state: {
@@ -1634,6 +1643,39 @@ const OWN_STATE_PROPS: PropertyDescriptorMap = {
   },
 };
 
+interface CoreBag {
+  ac?: Set<EditorAdmissionCheck>;
+  bs?: (listener: (commit: Commit) => void) => () => void;
+  dr?: TxDraft;
+  du?: Transaction;
+  es?: (error: unknown) => void;
+  gc?: ReadState['getChunks'];
+  gf?: ReadState['getField'];
+  hm?: Array<{ readonly merge?: boolean; readonly save?: boolean }>;
+  id?: WeakMap<
+    InternalSession,
+    ReturnType<typeof elementIdServices.createElementIdIndex>
+  >;
+  idSvc?: typeof elementIdServices;
+  kh?: EditorKeyHelper;
+  lf?: Map<object, () => void>;
+  ln?: Set<(c: Commit) => void>;
+  ml?: number;
+  nc?: Set<(c: Commit) => void>;
+  pd?: Array<{
+    readonly c: Commit;
+    readonly s: InternalSession;
+    readonly sc: boolean;
+    readonly t: number;
+  }>;
+  sa?: EditorAdmissionCheck[];
+  tc?: Set<(c: Commit) => void>;
+  tp?: TxProjectorContext[];
+  vr?: string;
+  vs?: Set<() => void>;
+  xs?: SchemaIdentityConfig;
+}
+
 /** Class-based flat-slot Plate core microkernel. */
 class CoreEditor
   implements
@@ -1642,45 +1684,19 @@ class CoreEditor
     EditorInternalControls,
     InternalSessionHost
 {
-  declare readonly state: EditorState;
-  declare readonly '~state': ReadState;
+  readonly state!: EditorState;
+  readonly '~state'!: ReadState;
   readonly id: string;
   readonly userId!: string;
-  readonly idService?: typeof elementIdServices;
   _r: Runtime;
   _s: InternalSession;
   _f = 0;
   _dd = 0;
   _gd = 0;
-  _vr?: string;
   _tr?: TxDraft;
   _ut?: Transaction;
-  _dr?: TxDraft;
-  _du?: Transaction;
   _lc?: Commit;
   _lr?: unknown;
-  _es?: (error: unknown) => void;
-  _ml?: number;
-  _xs?: SchemaIdentityConfig;
-  _id?: WeakMap<
-    InternalSession,
-    ReturnType<typeof elementIdServices.createElementIdIndex>
-  >;
-  _ln?: Set<(c: Commit) => void>;
-  _nc?: Set<(c: Commit) => void>;
-  _tc?: Set<(c: Commit) => void>;
-  _vs?: Set<() => void>;
-  _lf?: Map<object, () => void>;
-  _ac?: Set<EditorAdmissionCheck>;
-  _sa?: EditorAdmissionCheck[];
-  _tp?: TxProjectorContext[];
-  _hm?: Array<{ readonly merge?: boolean; readonly save?: boolean }>;
-  _pd?: Array<{
-    readonly c: Commit;
-    readonly s: InternalSession;
-    readonly sc: boolean;
-    readonly t: number;
-  }>;
   _rc?: {
     doc: DocumentValue;
     ep: number;
@@ -1690,10 +1706,7 @@ class CoreEditor
     view: ReadView;
   };
   _ec?: ReaderCacheEntry;
-  _kh?: EditorKeyHelper;
-  _bs?: (listener: (commit: Commit) => void) => () => void;
-  _gf?: ReadState['getField'];
-  _gc?: ReadState['getChunks'];
+  readonly _x: CoreBag;
 
   constructor(
     rt: Runtime,
@@ -1704,16 +1717,20 @@ class CoreEditor
     this._r = rt;
     this._s = s;
     this.id = opts.id ?? `ed_${s.id}`;
-    this._es = opts.lifecycleErrorSink;
-    this._ml = opts.maxLength;
-    this._xs = opts.schema;
-    this.idService = idSvc;
-    Object.defineProperties(this, OWN_STATE_PROPS);
-    Object.defineProperty(this, 'userId', {
-      configurable: false,
-      enumerable: true,
-      value: opts.userId || 'local',
-      writable: false,
+    this._x = {
+      es: opts.lifecycleErrorSink,
+      idSvc,
+      ml: opts.maxLength,
+      xs: opts.schema,
+    };
+    Object.defineProperties(this, {
+      ...OWN_STATE_PROPS,
+      userId: {
+        configurable: false,
+        enumerable: true,
+        value: opts.userId || 'local',
+        writable: false,
+      },
     });
     if (idSvc) getIdIdx(this, s);
     if (s.detached) s.resume(rt.cs, this, rt.cr);
@@ -1728,14 +1745,17 @@ class CoreEditor
     }
   }
 
+  get idService() {
+    return this._x.idSvc;
+  }
   get admissionChecks() {
-    return (this._ac ??= new Set());
+    return (this._x.ac ??= new Set());
   }
   get historyMetaStack() {
-    return (this._hm ??= []);
+    return (this._x.hm ??= []);
   }
   get key(): EditorKeyHelper {
-    return (this._kh ??= Object.assign(
+    return (this._x.kh ??= Object.assign(
       (n?: Descendant | Path) => {
         if (!n) return this.id;
         const t = Array.isArray(n)
@@ -1746,8 +1766,11 @@ class CoreEditor
       { id: this.id }
     ));
   }
+  private _sub<T>(k: 'ln' | 'nc' | 'tc' | 'vs', l: T) {
+    return U.makeSub((this._x[k] ??= new Set()) as Set<T>)(l);
+  }
   get subscribe() {
-    return (this._bs ??= (l) => U.makeSub((this._ln ??= new Set()))(l));
+    return (this._x.bs ??= (l) => this._sub('ln', l));
   }
   [SET_PLUGINS_SYMBOL](next: CompiledPlugins) {
     if (isDead(this)) return;
@@ -1785,7 +1808,7 @@ class CoreEditor
     return (this._f & F_TX) !== 0 || Boolean(this._tr);
   }
   reportError(err: unknown) {
-    return this._es ? (this._es(err), true) : false;
+    return this._x.es ? (this._x.es(err), true) : false;
   }
   isDestroyed() {
     return (this._f & (F_DYING | F_DEAD)) !== 0 || this._s.destroyed;
@@ -1859,10 +1882,10 @@ class CoreEditor
     return this._tr ? (this._tr.emittedEffects?.length ?? 0) : undefined;
   }
   queuedCommits() {
-    return this._pd?.map((d) => d.c) ?? EMPTY;
+    return this._x.pd?.map((d) => d.c) ?? EMPTY;
   }
   rootName() {
-    return this._vr;
+    return this._x.vr;
   }
   isFocused() {
     return this._s.getPort(DOMHostPort)?.isFocused() ?? (this._f & F_FOC) !== 0;
@@ -1903,23 +1926,21 @@ class CoreEditor
     return {
       focused: (this._f & F_FOC) !== 0,
       readOnly: (this._f & F_RO_S) !== 0 ? (this._f & F_RO) !== 0 : undefined,
-      root: this._vr,
+      root: this._x.vr,
       viewing: (this._f & F_VW_S) !== 0 ? (this._f & F_VW) !== 0 : undefined,
     };
   }
   notifyViewState() {
-    if (this._vs?.size) for (const l of [...this._vs]) l();
+    if (this._x.vs?.size) for (const l of [...this._x.vs]) l();
   }
   setViewFlags(p: ViewPatch) {
     setFlags(this, p);
   }
   subscribeChange(ev: 'nodeChange' | 'textChange', l: (c: Commit) => void) {
-    return U.makeSub(
-      ev === 'nodeChange' ? (this._nc ??= new Set()) : (this._tc ??= new Set())
-    )(l);
+    return this._sub(ev === 'nodeChange' ? 'nc' : 'tc', l);
   }
   subscribeViewState(l: () => void) {
-    return U.makeSub((this._vs ??= new Set()))(l);
+    return this._sub('vs', l);
   }
   subscribeCommit(
     l: (c: Commit) => void,
@@ -1945,24 +1966,10 @@ class CoreEditor
     }
   }
   runWithAdmissionCheck<T>(c: EditorAdmissionCheck, fn: () => T): T {
-    this._sa ??= [];
-    const s = this._sa;
-    s.push(c);
-    try {
-      return fn();
-    } finally {
-      s.pop();
-    }
+    return pushRun((this._x.sa ??= []), c, fn);
   }
   runWithTxProjector<T>(p: TxProjectorContext, fn: () => T): T {
-    this._tp ??= [];
-    const s = this._tp;
-    s.push(p);
-    try {
-      return fn();
-    } finally {
-      s.pop();
-    }
+    return pushRun((this._x.tp ??= []), p, fn);
   }
   projectRawReadView(skip?: ReadonlySet<symbol>) {
     if (isDead(this)) return DESTROYED_READ_VIEW;
@@ -2044,13 +2051,13 @@ class CoreEditor
     const a = !isObj(target)
       ? null
       : 'anchor' in target && 'focus' in target
-        ? this._s.anchors.createRange(
+        ? this.createRangeAnchor(
             target.anchor as Point,
             target.focus as Point,
             root
           )
         : 'path' in target
-          ? this._s.anchors.createPoint(target as unknown as Point, root)
+          ? this.createAnchor(target as unknown as Point, root)
           : null;
     return {
       release: () => {
@@ -2060,15 +2067,17 @@ class CoreEditor
       resolve: () => {
         const raw = rel ? null : a ? a.read() : target;
         if (!raw || !root || root === 'main' || !isObj(raw)) return raw as T;
-        return isObj(raw.anchor) && isObj(raw.focus)
-          ? ({
-              ...raw,
-              anchor: { ...raw.anchor, root },
-              focus: { ...raw.focus, root },
-            } as T)
-          : 'path' in raw
-            ? ({ ...raw, root } as T)
-            : (raw as T);
+        return (
+          isObj(raw.anchor) && isObj(raw.focus)
+            ? {
+                ...raw,
+                anchor: { ...raw.anchor, root },
+                focus: { ...raw.focus, root },
+              }
+            : 'path' in raw
+              ? { ...raw, root }
+              : raw
+        ) as T;
       },
     };
   }
@@ -2089,13 +2098,12 @@ class CoreEditor
       if (dead || isDead(this)) return;
       noTx(this, 'install() disposer');
       dead = true;
-      const prev = this._r.pl.rawPlugins;
-      const rem = prev.slice();
+      const rem = this._r.pl.rawPlugins.slice();
       for (const p of plugins) {
         const i = rem.lastIndexOf(p);
         if (i !== -1) rem.splice(i, 1);
       }
-      if (rem.length !== prev.length) {
+      if (rem.length !== this._r.pl.rawPlugins.length) {
         applyPlugins(this, compilePlugins(rem), 'kit:reconfigure');
       }
     };
@@ -2239,12 +2247,12 @@ export function createEditor(
     const rawFn = unwrapDoc(initArg({ editor, schema: rt.sc }));
     if (rawFn !== undefined) {
       initTx((t) => {
-        const isArr = Array.isArray(rawFn);
-        const nodes = isArr ? rawFn : (rawFn as DocumentValue).children;
+        const arr = Array.isArray(rawFn);
+        const nodes = arr ? rawFn : (rawFn as DocumentValue).children;
         const len = t.children().length;
         if (len) t.removeNodes([], 0, len);
         if (nodes.length) t.insertNodes([], 0, nodes);
-        if (isArr || !isObj(rawFn)) return;
+        if (arr || !isObj(rawFn)) return;
         const { meta, records, roots } = rawFn as DocumentValue;
         if (meta) t.setMeta(meta);
         for (const [k, v] of entries(roots ?? {})) {

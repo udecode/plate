@@ -1,4 +1,4 @@
-import { chunkedGet, readChunkedRoot, snapshotDocument } from '../chunk-list';
+import { chunkedGet, snapshotDocument } from '../chunk-list';
 import { getNodeAt, getOwn, isSafeObjectKey } from '../clone';
 import { getDocRootNodes } from '../commit-pipeline';
 import { findInTxDraft, searchDocEntries } from '../node-index';
@@ -55,10 +55,8 @@ export const valueGet = (r: R): DocEl => {
 
 /** Returns the visible top-level children for `root` (defaults to the active root). */
 export const childrenGet = (r: R, root?: OptR): ElList => {
-  const x = resolve(r, root);
-  return (
-    x ? (x[2] ? readChunkedRoot(x[2]) : getDocRootNodes(x[0].doc, x[1])) : []
-  ) as ElList;
+  const s = live(r);
+  return (s ? getDocRootNodes(s.doc, normR(s, root)) : []) as ElList;
 };
 
 /** Returns the visible children of a named root (or `'main'`), or `undefined` if absent. */

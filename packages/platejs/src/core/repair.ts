@@ -87,17 +87,18 @@ export const repairInlineBoundaries = (d: TxDraft): void => {
   const tgts: Tgt[] = [];
   const push = (p: Path, r: string | undefined, rec = false) =>
     tgts.push([p, normalizeRoot(r), rec]);
+  const nonVoid = (n: unknown): n is ElementNode =>
+    isElementNode(n) && !d.activeSchema.isVoid(n.type);
   for (const s of d.recordedSteps) {
     mapDirtyTargetsAcrossStep(tgts, s, false);
-    if (s.kind === 'spliceChildren') {
+    const k = s.kind;
+    if (k === 'spliceChildren') {
       if (s.path.length) push(s.path, s.root);
       s.insert.forEach((x, j) => {
-        if (isElementNode(x) && !d.activeSchema.isVoid(x.type)) {
-          push([...s.path, s.index + j], s.root, true);
-        }
+        if (nonVoid(x)) push([...s.path, s.index + j], s.root, true);
       });
-    } else if (s.kind === 'splitNode' || s.kind === 'joinNodes') {
-      const sp = s.kind === 'splitNode';
+    } else if (k === 'splitNode' || k === 'joinNodes') {
+      const sp = k === 'splitNode';
       const par = parentOf(s.path);
       const i = s.path.at(-1);
       if (s.path.length > 1) push(par, s.root);
@@ -105,11 +106,11 @@ export const repairInlineBoundaries = (d: TxDraft): void => {
       if (i !== undefined && (sp || i > 0)) {
         push([...par, i + (sp ? 1 : -1)], s.root);
       }
-    } else if (s.kind === 'moveNode') {
+    } else if (k === 'moveNode') {
       if (s.from.length > 1) push(parentOf(s.from), s.fromRoot);
       if (s.to.length > 1) push(parentOf(s.to), s.toRoot);
       push(s.to, s.toRoot, true);
-    } else if (s.kind === 'rootOp' && s.op === 'create') {
+    } else if (k === 'rootOp' && s.op === 'create') {
       push([], s.root, true);
     }
   }
@@ -120,20 +121,9 @@ export const repairInlineBoundaries = (d: TxDraft): void => {
   }
   const go = (p: RawPath, nr: string | undefined, rec: boolean): void => {
     const live = p.length ? getNode(d, p, nr) : null;
-    if (
-      p.length &&
-      (!isElementNode(live) || d.activeSchema.isVoid(live.type))
-    ) {
-      return;
-    }
+    if (p.length && !nonVoid(live)) return;
     const init = isElementNode(live) ? live.children : getRootChildren(d, nr);
-    if (rec) {
-      init.forEach((c, i) => {
-        if (isElementNode(c) && !d.activeSchema.isVoid(c.type)) {
-          go(rawChild(p, i), nr, true);
-        }
-      });
-    }
+    if (rec) init.forEach((c, i) => nonVoid(c) && go(rawChild(p, i), nr, true));
     if (!p.length || !init.length) return;
     const ch = rec ? childrenAt(d, p, nr) : init;
     for (let i = ch.length - 1; i >= 0; i -= 1) {

@@ -43,27 +43,19 @@ function assignIds(
 }
 function fillElementIds(doc: DocumentValue): DocumentValue {
   const reserved = collectIds(doc);
+  const seen = reserved.size ? new Set<string>() : undefined;
   let seq = 0;
-  const nextFill = () => {
-    const id = `fill.${seq}`;
-    seq += 1;
+  const claim = (orig?: string) => {
+    let id = orig;
+    if (!seen || !id || seen.has(id)) {
+      do {
+        id = `fill.${seq}`;
+        seq += 1;
+      } while (reserved.has(id));
+    }
+    seen?.add(id);
     return id;
   };
-  let claim: (orig?: string) => string;
-  if (reserved.size === 0) {
-    claim = nextFill;
-  } else {
-    const seen = new Set<string>();
-    claim = (orig?: string) => {
-      let id = orig;
-      if (!id || seen.has(id)) {
-        do id = nextFill();
-        while (reserved.has(id));
-      }
-      seen.add(id);
-      return id;
-    };
-  }
   const children = assignIds(doc.children, claim);
   const roots = doc.roots
     ? Object.fromEntries(

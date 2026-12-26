@@ -53,11 +53,6 @@ const probeDsl = (v: unknown): SchemaDslHook | undefined => {
   return undefined;
 };
 
-const pVal = (r: Record<string, unknown>) =>
-  r.placement === 'element' || r.placement === 'text'
-    ? (U.asObject(r.value) ?? r)
-    : r;
-
 const exprRule = (raw: unknown): ParsedContentRule | null => {
   const e = U.isString(raw)
     ? raw
@@ -67,30 +62,31 @@ const exprRule = (raw: unknown): ParsedContentRule | null => {
   return e === undefined ? null : parseContentExpression(e);
 };
 
-function checkVal(raw: unknown, v: unknown): boolean {
-  if (!U.isObj(raw)) return true;
-  const d = pVal(raw);
+function checkVal(raw: unknown, v: unknown): string | null {
+  if (!U.isObj(raw)) return null;
+  const vo = U.asObject(raw.value);
+  const d =
+    raw.placement === 'element' ||
+    raw.placement === 'text' ||
+    (vo && U.isString(vo.kind))
+      ? (vo ?? raw)
+      : raw;
   const o = U.asObject(d.opts) ?? d;
-  if (v === undefined) return !(o.required === true || d.required === true);
-  const k = d.kind;
-  if (
-    (k === 'string' && !U.isString(v)) ||
-    (k === 'number' && !Number.isFinite(v)) ||
-    (k === 'boolean' && typeof v !== 'boolean') ||
-    (k === 'array' && !Array.isArray(v)) ||
-    (k === 'object' && !U.isPlainObj(v)) ||
-    (k === 'enum' && Array.isArray(d.values) && !d.values.includes(v))
-  ) {
-    return false;
-  }
-  const fn = U.isFunction(d.opts)
-    ? d.opts
-    : U.isFunction(o.validate)
-      ? o.validate
-      : U.isFunction(d.validate)
-        ? d.validate
-        : undefined;
-  return !fn || Boolean(fn(v));
+  const k = U.asString(d.kind) ?? '';
+  if (v === undefined) return o.required || d.required ? k : null;
+  const bad =
+    k === 'string' || k === 'boolean'
+      ? typeof v !== k
+      : k === 'number'
+        ? !Number.isFinite(v)
+        : k === 'array'
+          ? !Array.isArray(v)
+          : k === 'object'
+            ? !U.isPlainObj(v)
+            : k === 'enum' && Array.isArray(d.values) && !d.values.includes(v);
+  if (bad) return k;
+  const fn = [d.opts, o.validate, d.validate].find(U.isFunction);
+  return !fn || fn(v) ? null : k;
 }
 
 /** Border-only structural schema compiler; delegates to `validate.ts` when DSL hooks are present. */
@@ -199,7 +195,8 @@ export function compileBorderSchema(
     }
   }
 
-  const tOf = (x: ElementNode | string) => (U.isString(x) ? x : x.type);
+  const tOf = (x: ElementNode | string) =>
+    U.isString(x) ? x : (x?.type ?? '');
   const isInl = (x: ElementNode | string) => map.get(tOf(x))?.inline === true;
   const isVd = (x: ElementNode | string) => map.get(tOf(x))?.void === true;
 
@@ -237,14 +234,14 @@ export function compileBorderSchema(
 
   const beh: CompiledSchema['getElementBehavior'] = (x) => {
     const d = map.get(tOf(x));
-    const v = d?.void === true;
-    const inl = d?.inline === true;
-    const mv = d?.markableVoid === true;
+    const v = Boolean(d?.void);
+    const inl = Boolean(d?.inline);
+    const mv = Boolean(d?.markableVoid);
     return {
       atom: v,
       inline: inl,
       markableVoid: mv,
-      readOnly: d?.readOnly === true,
+      readOnly: Boolean(d?.readOnly),
       selectable: d?.selectable !== false,
       void: v,
       voidKind: v
@@ -310,13 +307,14 @@ export function compileBorderSchema(
   const hasPV = props.size > 0;
   const valProps = (
     n: ElementNode,
-    rep?: (p: string, kind?: string) => void
+    rep?: (p: string, kind: string) => void
   ): boolean => {
     const pm = props.get(n.type);
     if (!pm) return true;
     for (const [k, d] of entries(pm)) {
-      if (!checkVal(d, getOwn(n, k))) {
-        rep?.(k, U.isObj(d) ? U.asString(pVal(d).kind) : undefined);
+      const badKind = checkVal(d, getOwn(n, k));
+      if (badKind !== null) {
+        rep?.(k, badKind);
         return false;
       }
     }
@@ -337,15 +335,10 @@ export function compileBorderSchema(
       U.failErr('Invalid document: expected "children" array');
     }
     const pol = (v: unknown) => U.asObject(v)?.elements ?? v;
-    const up = pol(explicit?.unknown);
-    const allowU =
-      opts?.unknown !== 'reject' &&
-      opts?.unknownElements !== 'reject' &&
-      up !== 'reject' &&
-      (up === 'preserve' ||
-        pol(opts?.unknown) === 'preserve' ||
-        opts?.unknownElements === 'preserve' ||
-        !map.size);
+    const ps = new Set(
+      [opts?.unknown, opts?.unknownElements, explicit?.unknown].map(pol)
+    );
+    const allowU = !ps.has('reject') && (ps.has('preserve') || !map.size);
     const sp = opts?.strictParagraph === true;
     const valid = c as unknown as DocumentValue;
     const st: number[] = [];
@@ -361,7 +354,13 @@ export function compileBorderSchema(
         const d = map.get(type);
         if (!allowU && (sp || type !== 'paragraph') && !d) {
           const path = [...st, i];
-          const msg = `Unknown editor element type "${type}" at [${path.join(',')}].`;
+          const hint =
+            type === 'p'
+              ? ' Use "paragraph" instead of "p" (renamed in v54; migrate legacy values with migrateV54).'
+              : type === 'paragraph'
+                ? ' Ensure ParagraphPlugin (or a "paragraph" element) is registered in the editor schema.'
+                : '';
+          const msg = `Unknown editor element type "${type}" at [${path.join(',')}].${hint}`;
           throw new EditorSchemaValidationError(
             `Persisted document does not match current schema: ${msg}`,
             [
@@ -583,10 +582,10 @@ export function compileBorderSchema(
     }) as CompiledSchema['getElementContentRoots'],
     getElementSlicePolicy: (x) => {
       const s = map.get(tOf(x))?.slice;
-      const pc = s?.preserveContext === true;
+      const pc = Boolean(s?.preserveContext);
       return {
-        endMatter: s?.endMatter === true,
-        plainText: s?.plainText === true,
+        endMatter: Boolean(s?.endMatter),
+        plainText: Boolean(s?.plainText),
         preserveContext: pc,
         replaceWhenCovered: s?.replaceWhenCovered ?? !pc,
       };
@@ -643,42 +642,32 @@ export function compileBorderSchema(
     }),
     ...(hasPV && {
       validateStepsProps: (steps, after, rep) => {
+        const badIn = (ns: readonly Descendant[]) =>
+          Boolean(findElement(ns, (n) => (valProps(n, rep) ? null : n)));
         const ck = (
-          path: Path,
+          p: Path,
           root: string | undefined,
           sub: boolean
         ): boolean => {
-          if (!path.length) {
-            return !findElement(getDocRootNodes(after, root), (n) =>
-              valProps(n, rep) ? null : n
-            );
-          }
-          const n = getNodeAtDoc(after, path, root);
+          if (!p.length) return !badIn(getDocRootNodes(after, root));
+          const n = getNodeAtDoc(after, p, root);
           return (
             !isElementNode(n) ||
-            (valProps(n, rep) &&
-              (!sub ||
-                !findElement(n.children, (c) => (valProps(c, rep) ? null : c))))
+            (valProps(n, rep) && (!sub || !badIn(n.children)))
           );
         };
         for (const s of steps) {
-          if (s.kind === 'setProps' && !ck(s.path, s.root, false)) return false;
-          if (s.kind === 'spliceChildren') {
+          const k = s.kind;
+          if (k === 'spliceChildren') {
             for (let j = 0; j < s.insert.length; j += 1) {
               if (!ck([...s.path, s.index + j], s.root, true)) return false;
             }
-          }
-          if (
-            s.kind === 'splitNode' &&
-            !ck(nextSiblingPath(s.path), s.root, false)
-          ) {
-            return false;
-          }
-          if (s.kind === 'moveNode' && !ck(s.to, s.toRoot, true)) return false;
-          if (
-            s.kind === 'rootOp' &&
-            s.op === 'create' &&
-            !ck([], s.root, true)
+          } else if (
+            (k === 'setProps' && !ck(s.path, s.root, false)) ||
+            (k === 'splitNode' &&
+              !ck(nextSiblingPath(s.path), s.root, false)) ||
+            (k === 'moveNode' && !ck(s.to, s.toRoot, true)) ||
+            (k === 'rootOp' && s.op === 'create' && !ck([], s.root, true))
           ) {
             return false;
           }

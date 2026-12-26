@@ -537,19 +537,6 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   const slots = new Array<unknown>(getFacetSlotCount()).fill(UNSET);
   let extraCache: Map<object, unknown> | undefined;
 
-  const combineFacet = (
-    token: {
-      readonly combine: (
-        values: readonly any[],
-        compiled?: CompiledPlugins
-      ) => any;
-    },
-    vals: readonly any[]
-  ) =>
-    (token as unknown) === keymapFacet
-      ? compileKeymap(vals as readonly KeymapEntry[])
-      : token.combine(vals, compiled);
-
   const compiled: CompiledPlugins = freeze({
     ...(builtinCmds.size && { builtinCommands: builtinCmds }),
     commandOverrides: rankTable(cmds),
@@ -563,19 +550,18 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       readonly id?: number;
     }) => {
       const { id } = token;
+      const run = () => {
+        const vals = facetValues.get(token as Facet<any, any>) ?? EMPTY_ARR;
+        return (token as unknown) === keymapFacet
+          ? compileKeymap(vals as readonly KeymapEntry[])
+          : token.combine(vals, compiled);
+      };
       if (id !== undefined) {
-        if (id < slots.length && slots[id] !== UNSET) return slots[id] as Out;
-        return (slots[id] = combineFacet(
-          token,
-          facetValues.get(token as Facet<any, any>) ?? EMPTY_ARR
-        )) as Out;
+        return id < slots.length && slots[id] !== UNSET
+          ? (slots[id] as Out)
+          : ((slots[id] = run()) as Out);
       }
-      return getOrInit((extraCache ??= new Map()), token, () =>
-        combineFacet(
-          token,
-          facetValues.get(token as Facet<any, any>) ?? EMPTY_ARR
-        )
-      ) as Out;
+      return getOrInit((extraCache ??= new Map()), token, run) as Out;
     },
     pluginDefs: passDefs,
     pluginKeys: activeKeys,

@@ -52,20 +52,22 @@ export const AUTHORED_CAPABILITY_ID =
   Symbol.for('platejs.vnext.authored');
 
 const { entries: objEntries, freeze, hasOwn, keys: objKeys } = Object;
-const hasK = (o: object | undefined) => Boolean(o && objKeys(o).length);
+const isEmpty = (o: object | undefined) => !o || !objKeys(o).length;
+const defMeta = (d: Record<string, unknown>, value: unknown) =>
+  Object.defineProperty(d, 'metadata', {
+    configurable: true,
+    enumerable: false,
+    value,
+    writable: false,
+  });
 
 export function viewToDocumentValue(v: ReadView): DocumentValue {
   const d: Record<string, unknown> = { children: v.children };
-  if (hasK(v.roots)) d.roots = v.roots;
-  if (hasK(v.records)) d.records = v.records;
-  if (hasK(v.meta)) {
+  if (!isEmpty(v.roots)) d.roots = v.roots;
+  if (!isEmpty(v.records)) d.records = v.records;
+  if (!isEmpty(v.meta)) {
     d.meta = v.meta;
-    Object.defineProperty(d, 'metadata', {
-      configurable: true,
-      enumerable: false,
-      value: v.meta,
-      writable: false,
-    });
+    defMeta(d, v.meta);
   }
   return d as unknown as DocumentValue;
 }
@@ -319,12 +321,7 @@ export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
   });
   if (doc.roots !== undefined) w.roots = doc.roots;
   if (doc.records !== undefined) w.records = doc.records;
-  Object.defineProperty(w, 'metadata', {
-    configurable: true,
-    enumerable: false,
-    value: meta,
-    writable: false,
-  });
+  defMeta(w, meta);
   return w as unknown as DocumentValue;
 }
 

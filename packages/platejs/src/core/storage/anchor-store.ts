@@ -37,6 +37,11 @@ interface AnchorChunk {
 }
 
 const rkOf = (r?: string) => r ?? 'main';
+const clrEntry = (e: ChunkedAnchorEntry): void => {
+  e.anchor = null;
+  e.focus = null;
+  e.chunk = null;
+};
 const shiftPt = (p: Point, d: number): Point =>
   p.path.length ? { ...p, path: [p.path[0] + d, ...p.path.slice(1)] } : p;
 const bounds = (a: Point, f?: Point | null): readonly [number, number] => {
@@ -149,9 +154,7 @@ function remapChunk(
       } else surv.push(e);
     } else {
       byId.delete(e.id);
-      e.anchor = null;
-      e.focus = null;
-      e.chunk = null;
+      clrEntry(e);
     }
   }
   if (!surv.length) {
@@ -191,16 +194,10 @@ export class ChunkedAnchorStore {
         if (cs && !cs.length) this._r.delete(rk);
       }
     }
-    e.anchor = null;
-    e.focus = null;
-    e.chunk = null;
+    clrEntry(e);
   }
   clear(): void {
-    for (const e of this._i.values()) {
-      e.anchor = null;
-      e.focus = null;
-      e.chunk = null;
-    }
+    for (const e of this._i.values()) clrEntry(e);
     this._i.clear();
     this._r.clear();
   }
@@ -238,10 +235,8 @@ export class ChunkedAnchorStore {
         const p0 = step.path[0] ?? 0;
         const lo = isSpl
           ? step.index
-          : isSJ
-            ? k === 'joinNodes'
-              ? Math.max(0, p0 - 1)
-              : p0
+          : isSJ && k === 'joinNodes'
+            ? Math.max(0, p0 - 1)
             : p0;
         const hi = isSpl
           ? step.index + step.removed.length
