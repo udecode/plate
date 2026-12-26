@@ -31,7 +31,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 
-import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-static';
+import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-shell';
 import {
   type AgentWorkspaceApi,
   type AgentWorkspaceShareRenderContext,

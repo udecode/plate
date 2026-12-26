@@ -9,7 +9,7 @@ import type {
 import {
   type RowAutomationColumnDef,
   formatRowCellValue,
-} from '@/registry/components/editor/row-automations-static';
+} from '@/registry/components/editor/row-automations-shell';
 
 export type RowAutomationsPerson = RowAutomationActor &
   Readonly<{ printedName: string; role: string }>;

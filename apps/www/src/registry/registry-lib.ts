@@ -116,6 +116,19 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
+      'Port-based optional sync status hook and refusal check without importing platejs/sync.',
+    files: [
+      {
+        path: 'lib/sync-status.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'sync-status',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
       'Spoken editorial feedback clause parser, word timing helper, and fuzzy span matcher.',
     files: [
       {

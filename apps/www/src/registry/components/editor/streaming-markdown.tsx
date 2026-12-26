@@ -20,7 +20,7 @@ import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 
-import { EditorStatic } from './editor-static';
+import { EditorStatic } from './editor-shell';
 import { InertRemoteMediaPlugin } from './inert-remote-media';
 import { BaseEditorKit } from './plugins-static';
 

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { assertReached } from '../../../tooling/scripts/oracle-assertions';
-import { EDITOR_EXPORT_PADDING } from '../src/registry/components/editor/editor-static';
+import { EDITOR_EXPORT_PADDING } from '../src/registry/components/editor/editor-shell';
 import { runCalibrations } from './mobile-layout-invariants/calibrations';
 import { checkHtmlExportPaddingFormula } from './mobile-layout-invariants/css-and-zoom-oracles';
 import { runPaperZoomChecks } from './mobile-layout-invariants/paper-zoom-suite';

@@ -48,9 +48,9 @@ import {
   formatRowCellValue,
   ROW_STATUS_TONE,
   RUN_STATUS_TONE,
-} from './row-automations-static';
+} from './row-automations-shell';
 
-export type { RowAutomationColumnDef } from './row-automations-static';
+export type { RowAutomationColumnDef } from './row-automations-shell';
 
 type RowValues = Readonly<Record<string, RowScalarValue>>;
 

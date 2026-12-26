@@ -3,24 +3,23 @@ import { HtmlPlugin } from 'platejs/html';
 import { UploadPlugin } from 'platejs/upload';
 
 import { alignConfig } from './align-config';
-import { BaseBasicBlocksKit } from './basic-blocks-static';
-import { BaseBasicMarksKit } from './basic-marks-static';
-import { BaseCalloutKit } from './callout-static';
-import { BaseCodeBlockKit } from './code-block-static';
-import { BaseColumnKit } from './column-static';
-import { BaseDateKit } from './date-static';
-import { BaseDetailsKit } from './details-static';
-import { BaseFontKit } from './font-static';
-import { BaseFootnoteKit } from './footnote-static';
+import { BaseBasicBlocksKit } from './basic-blocks-spec';
+import { BaseBasicMarksKit, BaseFontKit } from './basic-marks-spec';
+import { BaseCalloutKit } from './callout-shell';
+import { BaseCodeBlockKit } from './code-block-shell';
+import { BaseColumnKit } from './column-shell';
+import { BaseDateKit } from './date-shell';
+import { BaseDetailsKit } from './details-shell';
+import { BaseFootnoteKit } from './footnote-shell';
 import { LineHeightKit } from './line-height';
-import { BaseLinkKit } from './link-static';
-import { BaseListKit } from './list-static';
+import { BaseLinkKit } from './link-shell';
+import { BaseListKit } from './list-shell';
 import { MarkdownKit } from './markdown';
-import { BaseMathKit } from './math-static';
-import { BaseMediaKit } from './media-static';
-import { BaseMentionKit } from './mention-static';
-import { BaseTableKit } from './table-static';
-import { BaseTocKit } from './toc-static';
+import { BaseMathKit } from './math-shell';
+import { BaseMediaKit } from './media-shell';
+import { BaseMentionKit } from './mention-shell';
+import { BaseTableKit } from './table-shell';
+import { BaseTocKit } from './toc-shell';
 
 export const BaseEditorKit = [
   HtmlPlugin,

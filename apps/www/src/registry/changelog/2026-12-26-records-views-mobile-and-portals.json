@@ -23,7 +23,7 @@
         "apps/www/src/registry/components/editor/records-dataviz.tsx",
         "apps/www/src/registry/components/editor/records-plugin.ts",
         "apps/www/src/registry/components/editor/records-query.tsx",
-        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records-shell.tsx",
         "apps/www/src/registry/components/editor/records-workbook.ts",
         "apps/www/src/registry/components/editor/records.tsx"
       ],
@@ -34,7 +34,7 @@
       "name": "records-static",
       "files": [
         "apps/www/src/registry/components/editor/records-plugin.ts",
-        "apps/www/src/registry/components/editor/records-static.tsx"
+        "apps/www/src/registry/components/editor/records-shell.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -49,7 +49,7 @@
       "name": "records-autofill-views",
       "files": [
         "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
-        "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "apps/www/src/registry/components/editor/records-autofill-views-shell.tsx",
         "apps/www/src/registry/components/editor/records-autofill-views.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

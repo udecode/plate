@@ -15,7 +15,7 @@ import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import * as records from '@/registry/components/editor/records-static';
+import * as records from '@/registry/components/editor/records-shell';
 import { useIsMobile } from '@/registry/hooks/use-mobile';
 
 import * as data from './sql-notebook-datasets';

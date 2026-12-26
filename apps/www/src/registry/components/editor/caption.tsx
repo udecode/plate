@@ -26,9 +26,9 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 
-import type { getMediaTextAlign } from './caption-static';
+import type { getMediaTextAlign } from './media-shell';
 
-export { getMediaTextAlign } from './caption-static';
+export { getMediaTextAlign } from './media-shell';
 
 const captionVariants = cva('max-w-full', {
   defaultVariants: {

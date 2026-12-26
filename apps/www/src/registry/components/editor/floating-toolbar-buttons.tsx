@@ -115,7 +115,6 @@ import {
   textAlignClear,
   textAlignSet,
 } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import { UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
 
@@ -139,6 +138,10 @@ import {
 } from '@/registry/components/editor/toolbar-overlay';
 import { useHorizontalScrollFades } from '@/registry/hooks/use-horizontal-scroll-fades';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 import { AIToolbarButton } from './ai-toolbar-button';
 import {
@@ -149,7 +152,7 @@ import {
 } from './block-meta';
 import { createCommentValue } from './comment';
 import { CommentToolbarButton } from './comment-toolbar-button';
-import { useEditorActionGuard } from './editor';
+import { useEditorActionGuard } from './editor-action-guard';
 import { InlineEquationToolbarButton } from './equation-toolbar-button';
 import {
   FloatingToolbar,
@@ -535,8 +538,8 @@ function MobileImageToolbarButtonView({
 function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const [open, setOpen] = React.useState(false);
   const commentsInstalled = useEditorSelector(
     (current) => hasPlugin(current, CommentsPlugin),
@@ -625,8 +628,8 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
 function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const snapshot = useEditorSelector(readMobileBlockActions, {
     dependsOn: ['structure', 'selection', 'properties'],
   });
@@ -1416,8 +1419,8 @@ function FloatingMoreToolbarButton({
   const isCoarsePointer = useCoarsePointer();
   const showShortcuts = !isKeyboardToolbar && !isCoarsePointer;
   const guard = useEditorActionGuard();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const [open, setOpen] = React.useState(false);
   const formatShortcut = useFormatShortcut();
   const installed = useEditorSelector(
@@ -1715,8 +1718,8 @@ function MarkState({
 
 export function FloatingToolbarSlot() {
   const editor = useEditor();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const guard = useEditorActionGuard();
   const commentsInstalled = useEditorSelector(
     (current) => hasPlugin(current, CommentsPlugin),

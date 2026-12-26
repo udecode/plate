@@ -1,6 +1,6 @@
 /**
  * Shared layout, formatting, safety, and diff-tone constants for both the
- * interactive `live-block.tsx` renderer and the zero-JS `live-block-static.tsx`
+ * interactive `live-block.tsx` renderer and the zero-JS `live-block-shell.tsx`
  * RSC/HTML renderer. Must stay free of `@json-render/react` and client hooks.
  */
 

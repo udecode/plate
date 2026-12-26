@@ -1,7 +1,7 @@
 import {
   type AgentCanvasThread,
   svgToDataUrl,
-} from '@/registry/components/editor/agent-canvas-static';
+} from '@/registry/components/editor/agent-canvas-shell';
 
 const FONT = 'ui-sans-serif, system-ui, -apple-system, sans-serif';
 

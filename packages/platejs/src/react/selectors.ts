@@ -59,14 +59,12 @@ export function useCachedExternalStore<T>(
   filtered = false
 ): T {
   'use no memo';
-
   const verRef = useRef(0);
   const notifyRef = useRef<(() => void) | null>(null);
   const seenInitRef = useRef(false);
   const committed = useRef<
     readonly [(() => unknown) | undefined, unknown, unknown, T] | null
   >(null);
-
   const wrappedSub = useCallback(
     (notify: () => void) => {
       notifyRef.current = notify;
@@ -98,7 +96,6 @@ export function useCachedExternalStore<T>(
     },
     [subscribe]
   );
-
   // Each selector gets its own cache so a suspended render cannot publish its result.
   const snapshot = useMemo(() => {
     let cached: readonly [unknown, T, number] | undefined;
@@ -122,7 +119,6 @@ export function useCachedExternalStore<T>(
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- A new selector or subscription invalidates the snapshot.
   }, [eq, scopeKey, selectorKey, subscribe]);
-
   const stamp = getStoreStamp?.();
   const value = useStore(wrappedSub, () =>
     snapshot(
@@ -167,11 +163,8 @@ function parseDependsOn(dependsOn: unknown): ParsedDeps {
   let [all, authored, dom, view, commits] = [false, false, false, false, false];
   for (const item of items) {
     if (typeof item === 'string') {
-      if (item === 'authored') {
-        view = true;
-        authored = true;
-        commits = true;
-      } else if (item === 'readOnly' || item === 'view') view = true;
+      if (item === 'authored') [view, authored, commits] = [true, true, true];
+      else if (item === 'readOnly' || item === 'view') view = true;
       else if (item === 'focused' || item === 'composing') dom = true;
       else {
         kinds.push(item);
@@ -273,14 +266,13 @@ function subscribeChannels(
   }
   if (dom) unsubs.push(subscribeDomRuntime(editor, onStoreChange));
   if (all) {
-    type SubPort = { readonly subscribe?: (fn: () => void) => () => void };
     for (const p of [
       editor.getPort(HistoryReplayPort),
       getEditorHistoryCoordinator(editor),
     ]) {
-      const stop = (p as SubPort | null | undefined)?.subscribe?.(
-        onStoreChange
-      );
+      const stop = (
+        p as { readonly subscribe?: (fn: () => void) => () => void } | null
+      )?.subscribe?.(onStoreChange);
       if (stop) unsubs.push(stop);
     }
   }

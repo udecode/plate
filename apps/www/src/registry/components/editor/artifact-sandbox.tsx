@@ -65,7 +65,7 @@ import {
   ArtifactModalityShell,
   useArtifactHostChrome,
 } from './artifact-modality-shell';
-import { ArtifactSandboxSource } from './artifact-sandbox-static';
+import { ArtifactSandboxSource } from './artifact-sandbox-shell';
 import {
   ArtifactStatusDot,
   type ArtifactStatusTone,

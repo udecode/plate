@@ -8,7 +8,9 @@ import {
   MarkComboRules,
   ScriptRules,
   StrikethroughRules,
+  domLeafSpecFacet,
   keymap,
+  provide,
 } from 'platejs';
 import {
   BoldPlugin,
@@ -20,12 +22,13 @@ import {
   StrikethroughPlugin,
   UnderlinePlugin,
   scriptToggle,
-  markView,
 } from 'platejs/react';
 
-import { CodeLeaf } from '@/registry/components/editor/code';
-import { HighlightLeaf } from '@/registry/components/editor/highlight';
-import { KbdLeaf } from '@/registry/components/editor/kbd';
+import {
+  CODE_LEAF_DOM_SPEC,
+  HIGHLIGHT_DOM_SPEC,
+  KBD_LEAF_DOM_SPEC,
+} from '@/registry/components/editor/basic-marks-spec';
 
 export const BasicMarksKit = [
   BoldPlugin.configure({
@@ -46,7 +49,7 @@ export const BasicMarksKit = [
   }),
   UnderlinePlugin,
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
-  markView({ mark: CodePlugin.key, spec: () => CodeLeaf.domSpec() }),
+  provide(domLeafSpecFacet, (marks) => (marks.code ? CODE_LEAF_DOM_SPEC : {})),
   keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   StrikethroughPlugin.configure({
     inputRules: [StrikethroughRules.markdown()],
@@ -83,8 +86,10 @@ export const BasicMarksKit = [
   HighlightPlugin.configure({
     inputRules: [HighlightRules.markdown({ variant: '==' })],
   }),
-  markView({ mark: HighlightPlugin.key, spec: () => HighlightLeaf.domSpec() }),
+  provide(domLeafSpecFacet, (marks) =>
+    marks.highlight ? HIGHLIGHT_DOM_SPEC : {}
+  ),
   keymap(HighlightPlugin.key, { toggle: { keys: 'ctrl+shift+h' } }),
   KbdPlugin,
-  markView({ mark: KbdPlugin.key, spec: () => KbdLeaf.domSpec() }),
+  provide(domLeafSpecFacet, (marks) => (marks.kbd ? KBD_LEAF_DOM_SPEC : {})),
 ] as const;

@@ -8,10 +8,13 @@ import {
   schemaContribution,
 } from 'platejs';
 import { target } from 'platejs/core';
+import { LockPlugin } from 'platejs/lock';
 import {
   type TemplateClauseRule,
   isTemplateClauseRule,
 } from 'platejs/template';
+
+import { BaseFieldKit } from './field-shell';
 
 export const TEMPLATE_RULE_KEY = 'templateRule' as const;
 
@@ -92,3 +95,14 @@ export const BaseTemplateRulePlugin = definePlugin({
     } as unknown as CodecEntry),
   ],
 });
+
+/**
+ * Server-safe static kit combining `BaseTemplateRulePlugin`, `BaseFieldKit`,
+ * and `LockPlugin` for rendering templates or compiled agreements with
+ * `EditorStatic` and `renderStaticHtml`.
+ */
+export const BaseTemplateKit = [
+  ...BaseFieldKit,
+  LockPlugin,
+  BaseTemplateRulePlugin,
+];

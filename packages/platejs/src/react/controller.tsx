@@ -44,7 +44,6 @@ function createEditorControllerStore() {
   const listeners = new Set<() => void>();
   let useSeq = 0;
   let cached: CoreEditor | null = null;
-
   const notify = () => {
     let picked: EditorControllerEntry | null = null;
     let pickedAt = 0;
@@ -56,12 +55,12 @@ function createEditorControllerStore() {
       } else if (!picked && e.primary) picked = e;
     }
     const next = picked?.widgetOwner ?? picked?.editor ?? null;
-    if (next === cached) return;
-    cached = next;
-    notifySetSafe(listeners);
+    if (next !== cached) {
+      cached = next;
+      notifySetSafe(listeners);
+    }
   };
-
-  const store = {
+  return {
     attachRoot(entry: EditorControllerEntry) {
       if (!entries.has(entry)) {
         entries.add(entry);
@@ -99,9 +98,8 @@ function createEditorControllerStore() {
         notify();
       }
     },
-    subscribe: (listener: () => void) => subscribeSet(listeners, listener),
+    subscribe: (l: () => void) => subscribeSet(listeners, l),
   };
-  return store;
 }
 
 export const EditorControllerContext =
@@ -137,17 +135,16 @@ export const editorRootHostRef: {
   current?: React.ComponentType<PlateViewProps>;
 } = {};
 
-export function EditorControllerHost({
+export const EditorControllerHost = ({
   children,
 }: {
   readonly children?: ReactNode;
-}): ReactElement {
-  return createElement(
+}): ReactElement =>
+  createElement(
     EditorControllerContext.Provider,
     { value: useState(createEditorControllerStore)[0] },
     children
   );
-}
 
 /** Metadata and helpers describing primary and standalone secondary roots on an editor. */
 export type EditorRootAreas<T = any> = {
@@ -166,41 +163,38 @@ const RET_NULL = () => null;
 export function useContextOrControllerEditor(
   explicitEditor?: CoreEditor | null
 ): CoreEditor | null {
-  const rawCtxEditor = useContext(EditorContext);
-  const controller = useContext(EditorControllerContext);
-  const useCtrl = explicitEditor === undefined && rawCtxEditor === undefined;
-  const subscribe = useCallback(
-    (fn: () => void) =>
-      useCtrl && controller ? controller.subscribe(fn) : NOOP,
-    [controller, useCtrl]
+  const rawCtx = useContext(EditorContext);
+  const ctrl = useContext(EditorControllerContext);
+  const useCtrl = explicitEditor === undefined && rawCtx === undefined;
+  const sub = useCallback(
+    (fn: () => void) => (useCtrl && ctrl ? ctrl.subscribe(fn) : NOOP),
+    [ctrl, useCtrl]
   );
-  const getSnapshot = useCallback(
-    () => (useCtrl && controller ? controller.getSnapshot() : null),
-    [controller, useCtrl]
+  const snap = useCallback(
+    () => (useCtrl && ctrl ? ctrl.getSnapshot() : null),
+    [ctrl, useCtrl]
   );
-  const ctrlEditor = useSyncExternalStore(subscribe, getSnapshot, RET_NULL);
+  const ctrlEd = useSyncExternalStore(sub, snap, RET_NULL);
   return explicitEditor !== undefined
     ? explicitEditor
-    : rawCtxEditor !== undefined
-      ? rawCtxEditor
-      : ctrlEditor;
+    : rawCtx !== undefined
+      ? rawCtx
+      : ctrlEd;
 }
 
 export function useCaretView(root?: string | null) {
   const editor = useContextOrControllerEditor();
   const follow = useContext(FollowCaretContext);
   const store = useEditorPresentation();
-  const presentation = follow ? store : null;
-  const subscribe = useCallback(
-    (notify: () => void) =>
-      editor && presentation
-        ? subscribeCaretView(editor, presentation, notify)
-        : NOOP,
-    [editor, presentation]
+  const pres = follow ? store : null;
+  const sub = useCallback(
+    (fn: () => void) =>
+      editor && pres ? subscribeCaretView(editor, pres, fn) : NOOP,
+    [editor, pres]
   );
-  return useStore(subscribe, () =>
-    editor && presentation
-      ? presentation.resolveView(
+  return useStore(sub, () =>
+    editor && pres
+      ? pres.resolveView(
           editor,
           root ??
             (follow === 'root' ? (editor.state.root ?? 'main') : undefined)
@@ -213,9 +207,9 @@ export function useCaretView(root?: string | null) {
 export function useEditor(): Editor;
 export function useEditor(...args: unknown[]): Editor {
   if (args.length) failType('useEditor() takes no arguments.');
-  const editor = useCaretView();
-  if (!editor) failErr('useEditor() requires an active Plate editor.');
-  return editor;
+  const ed = useCaretView();
+  if (!ed) failErr('useEditor() requires an active Plate editor.');
+  return ed;
 }
 
 /** Returns the active Plate editor from context, or null when none is present. */

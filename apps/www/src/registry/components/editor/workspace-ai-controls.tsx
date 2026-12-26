@@ -55,7 +55,7 @@ import {
 import {
   type describeApproval,
   CAPABILITY_TONE,
-} from '@/registry/components/editor/workspace-ai-drawer-static';
+} from '@/registry/components/editor/workspace-ai-drawer-shell';
 import {
   TOOL_PROPOSAL_BADGES,
   describeRead,

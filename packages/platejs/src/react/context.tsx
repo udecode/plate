@@ -35,58 +35,40 @@ export const EditorContext =
 export const EditableRefContext =
   /*#__PURE__*/
   createContext<RefObject<HTMLDivElement | null> | null>(null);
+export const FollowCaretContext =
+  /*#__PURE__*/
+  createContext<boolean | 'root'>(false);
+export const EditorPresentationContext =
+  /*#__PURE__*/
+  createContext<EditorPresentationStore | null>(null);
 
 export const usePlateEditableRef = () => useContext(EditableRefContext);
+export const useEditorPresentation = () =>
+  useContext(EditorPresentationContext);
 
 export interface EditorPresentationAreasSnapshot {
   readonly isPrimaryForRoot: boolean;
   readonly standaloneRoots: readonly string[];
 }
-
 export interface EditorPresentationStandaloneEntry {
   readonly editor: Editor;
   lastUsed: number;
   readonly order: number;
   readonly root: string;
 }
-
-export const FollowCaretContext =
-  /*#__PURE__*/
-  createContext<boolean | 'root'>(false);
-
-export interface EditorPresentationStore {
-  readonly getNestedView: (root: string) => Editor | null;
-  readonly identity: object;
-  readonly markNestedUsed: (editor: Editor, content: boolean) => void;
-  readonly markStandaloneUsed: (
-    entry: EditorPresentationStandaloneEntry,
-    content?: boolean
-  ) => void;
-  readonly readSnapshot: (view: Editor) => EditorPresentationAreasSnapshot;
-  readonly registerNested: (editor: Editor, root: string) => () => void;
-  readonly registerStandalone: (
-    editor: Editor,
-    root: string
-  ) => Readonly<{
-    readonly entry: EditorPresentationStandaloneEntry;
-    readonly unregister: () => void;
-  }>;
-  readonly resolveView: (
-    editor: Editor,
-    root?: string,
-    area?: HTMLElement | null
-  ) => Editor;
-  readonly subscribe: (listener: () => void) => () => void;
-}
+export type EditorPresentationStore = ReturnType<
+  typeof createEditorPresentationStore
+>;
 
 const NESTED_EDITORS =
   /*#__PURE__*/
   new WeakMap<Editor, number>();
+const PRESENTATION_STACKS =
+  /*#__PURE__*/
+  new WeakMap<Editor, EditorPresentationStore[]>();
 const normRoot = (r?: string) => r || 'main';
 
-export function createEditorPresentationStore(
-  source?: Editor | null
-): EditorPresentationStore {
+export function createEditorPresentationStore(source?: Editor | null) {
   const standalone = new Set<EditorPresentationStandaloneEntry>();
   const nestedByRoot = new Map<string, Set<{ readonly editor: Editor }>>();
   const listeners = new Set<() => void>();
@@ -113,10 +95,10 @@ export function createEditorPresentationStore(
     return best;
   };
   return {
-    getNestedView: (root) =>
+    getNestedView: (root: string) =>
       [...(nestedByRoot.get(normRoot(root)) ?? [])].at(-1)?.editor ?? null,
     identity: {},
-    markNestedUsed(editor, content) {
+    markNestedUsed(editor: Editor, content: boolean) {
       const { root } = editor.state;
       if (
         !root ||
@@ -129,7 +111,10 @@ export function createEditorPresentationStore(
       if (content) caret.set(root, editor);
       notify();
     },
-    markStandaloneUsed(entry, content = true) {
+    markStandaloneUsed(
+      entry: EditorPresentationStandaloneEntry,
+      content = true
+    ) {
       if (!standalone.has(entry)) return;
       if (!content) interacted.set(entry.root, entry.editor);
       else {
@@ -140,7 +125,7 @@ export function createEditorPresentationStore(
       }
       notify();
     },
-    readSnapshot(view) {
+    readSnapshot(view: Editor): EditorPresentationAreasSnapshot {
       const roots = new Set<string>();
       for (const e of standalone) if (e.root !== 'main') roots.add(e.root);
       const primary =
@@ -153,7 +138,7 @@ export function createEditorPresentationStore(
         standaloneRoots: [...roots].sort(),
       };
     },
-    registerNested(editor, root) {
+    registerNested(editor: Editor, root: string) {
       const k = normRoot(root);
       NESTED_EDITORS.set(editor, (NESTED_EDITORS.get(editor) ?? 0) + 1);
       const entry = { editor };
@@ -171,7 +156,7 @@ export function createEditorPresentationStore(
         notify();
       };
     },
-    registerStandalone(editor, root) {
+    registerStandalone(editor: Editor, root: string) {
       const k = normRoot(root);
       orderSeq += 1;
       const entry: EditorPresentationStandaloneEntry = {
@@ -185,13 +170,18 @@ export function createEditorPresentationStore(
       return {
         entry,
         unregister: () => {
-          if (!standalone.delete(entry)) return;
-          drop(interacted, k, editor);
-          notify();
+          if (standalone.delete(entry)) {
+            drop(interacted, k, editor);
+            notify();
+          }
         },
       };
     },
-    resolveView(editor, root, area) {
+    resolveView(
+      editor: Editor,
+      root?: string,
+      area?: HTMLElement | null
+    ): Editor {
       const sel = selectionGet(source ?? editor);
       const key =
         root ??
@@ -220,13 +210,9 @@ export function createEditorPresentationStore(
       }
       return target;
     },
-    subscribe: (listener) => subscribeSet(listeners, listener),
+    subscribe: (listener: () => void) => subscribeSet(listeners, listener),
   };
 }
-
-export const EditorPresentationContext =
-  /*#__PURE__*/
-  createContext<EditorPresentationStore | null>(null);
 
 export function subscribeCaretView(
   editor: Editor,
@@ -240,13 +226,6 @@ export function subscribeCaretView(
     detach?.();
   };
 }
-
-export const useEditorPresentation = () =>
-  useContext(EditorPresentationContext);
-
-const PRESENTATION_STACKS =
-  /*#__PURE__*/
-  new WeakMap<Editor, EditorPresentationStore[]>();
 
 export function bindEditorPresentation(
   editor: Editor | null | undefined,
@@ -441,9 +420,7 @@ export function usePluginState<
       return val;
     }
     const next = (selector ? selector(snap) : snap) as TSelected;
-    if (has && key === store && isEqual(val, next)) {
-      return val;
-    }
+    if (has && key === store && isEqual(val, next)) return val;
     cacheRef.current = [true, store, snap, selector ?? null, next];
     return next;
   };

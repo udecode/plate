@@ -12,14 +12,16 @@ import { createPortal } from 'react-dom';
 import type { CompiledPlugins, Editor, NodeKey } from '../core';
 import { getOrInit } from '../core/plugin-utils';
 import type { WidgetHoleInfo } from '../dom/types';
-import type {
-  BlockDecorationBundle,
-  EditableChromeAdapter,
-  PlaceholderSlotConfig,
-  SyncRegistryHostFn,
+import {
+  type BlockDecorationBundle,
+  type EditableChromeAdapter,
+  type PlaceholderSlotConfig,
+  PortalContainerContext,
+  PortalPlaceholderContext,
+  type SyncRegistryHostFn,
 } from './plate-view-shared';
 import { syncWidgetHostElementAttr } from './widget-host';
-import { getConfiguredBridge, shallowEqualObj } from './widget-map';
+import { shallowEqualObj } from './widget-map';
 import type { WidgetComponentProps } from './widgets';
 
 export const sameHole = (
@@ -104,8 +106,20 @@ export function wrapProviders(
 
 function PortalSlotInner(p: PortalSlotProps) {
   'use no memo';
-  const { comp: C, editor, env, hole: init, reg } = p;
-  const [hs, onMount, , syncReg] = env;
+  const {
+    comp: C,
+    deco,
+    editor,
+    env,
+    gen,
+    hole: init,
+    idx,
+    ownsPh,
+    ph,
+    reg,
+    ro,
+  } = p;
+  const [hs, onMount, Deco, syncReg, chrome] = env;
   const { key } = init;
   const sub = useCallback((fn: () => void) => hs[2](key, fn), [key, hs]);
   const snap = () => hs[0](key, init);
@@ -118,24 +132,48 @@ function PortalSlotInner(p: PortalSlotProps) {
   useLayoutEffect(() => {
     if (reg) syncWidgetHostElementAttr(hole, editor, syncReg);
   });
-  const b = getConfiguredBridge();
-  let node: React.ReactNode;
-  if (b) {
-    node = b.portal(hole, p);
-  } else {
-    node = createElement(C, {
-      contentDOM: hole.contentDOM,
-      editor,
-      node: hole.node,
-      nodeKey: hole.key,
-    });
-    if ((C as { $$typeof?: symbol } | null)?.$$typeof === REACT_LAZY_TYPE) {
-      node = createElement(Suspense, { fallback: null }, node);
-    }
-    node = createElement(WidgetErrorBoundary, null, node);
+  let node: React.ReactNode =
+    deco && Deco
+      ? createElement(Deco, {
+          WidgetComponent: C,
+          blockDeco: deco,
+          blockIndex: idx ?? 0,
+          editor,
+          hole,
+          readOnly: ro,
+          redrawGen: gen,
+        })
+      : createElement(C, {
+          contentDOM: hole.contentDOM,
+          editor,
+          node: hole.node,
+          nodeKey: hole.key,
+        });
+  if (ph && !ownsPh && chrome?.[8]) {
+    node = createElement(
+      chrome[8],
+      { ...ph, renderPlaceholder: ph.renderPlaceholder ?? chrome[2] },
+      node
+    );
+  }
+  if (
+    reg ||
+    ph !== undefined ||
+    (C as { $$typeof?: symbol } | null)?.$$typeof === REACT_LAZY_TYPE
+  ) {
+    node = createElement(Suspense, { fallback: null }, node);
   }
   return createPortal(
-    node,
+    wrapProviders(
+      [
+        (reg || deco !== undefined) && [
+          PortalContainerContext.Provider,
+          container,
+        ],
+        ownsPh && ph !== undefined && [PortalPlaceholderContext.Provider, ph],
+      ],
+      createElement(WidgetErrorBoundary, null, node)
+    ),
     container,
     `${key}:${getPortalContainerId(container)}`
   );

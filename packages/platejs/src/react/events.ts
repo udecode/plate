@@ -47,11 +47,11 @@ const OWNED_STOP =
 const DRAG_EVENTS = ['dragLeave', 'dragOver', 'drop'] as const;
 const onProp = <K extends string>(k: K) =>
   `on${k[0].toUpperCase()}${k.slice(1)}` as `on${Capitalize<K>}`;
-const TAP_ORDER_MOUNT =
+const TAP_MOUNT =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.tapOrderMount');
 
-type CompiledHandler = readonly [
+type Handler = readonly [
   (ctx: {
     readonly commit?: Commit;
     readonly editor: Editor;
@@ -61,25 +61,24 @@ type CompiledHandler = readonly [
   }) => unknown,
   string,
 ];
-
-const HANDLERS_CACHE =
+const CACHE =
   /*#__PURE__*/
   new WeakMap<
     Editor,
-    readonly [CompiledPlugins, ReadonlyMap<string, readonly CompiledHandler[]>]
+    readonly [CompiledPlugins, ReadonlyMap<string, readonly Handler[]>]
   >();
-const EMPTY: ReadonlyMap<string, readonly CompiledHandler[]> =
+const EMPTY: ReadonlyMap<string, readonly Handler[]> =
   /*#__PURE__*/
   new Map();
 
 function getHandlers(
   editor: Editor | null | undefined
-): ReadonlyMap<string, readonly CompiledHandler[]> {
+): ReadonlyMap<string, readonly Handler[]> {
   const plugins = editor?.state?.plugins;
   if (!editor || !plugins) return EMPTY;
-  const c = HANDLERS_CACHE.get(editor);
+  const c = CACHE.get(editor);
   if (c?.[0] === plugins) return c[1];
-  const byEv = new Map<string, CompiledHandler[]>();
+  const byEv = new Map<string, Handler[]>();
   for (const { on, pluginKey } of plugins.getFacet(domEventFacet)) {
     if (!isObj(on)) continue;
     for (const [k, raw] of Object.entries(on)) {
@@ -87,12 +86,12 @@ function getHandlers(
         if (typeof fn !== 'function') continue;
         const list = getOrInit(byEv, k, () => []);
         if (!list.some((x) => x[0] === fn && x[1] === pluginKey)) {
-          list.push([fn as CompiledHandler[0], pluginKey]);
+          list.push([fn as Handler[0], pluginKey]);
         }
       }
     }
   }
-  HANDLERS_CACHE.set(editor, [plugins, byEv]);
+  CACHE.set(editor, [plugins, byEv]);
   return byEv;
 }
 
@@ -100,7 +99,6 @@ export type DragBridge = (
   kind: 0 | 1 | 2,
   event: ReactDragEvent<HTMLDivElement>
 ) => void;
-
 export type ContentBindings = {
   controller: EditorControllerStore | null;
   controllerEntry: EditorControllerEntry | null;
@@ -112,7 +110,7 @@ export type ContentBindings = {
   onInteract?: (target?: EventTarget | null) => void;
 };
 
-const wrapEvent = <T extends object, O extends Record<string, unknown>>(
+const wrapEv = <T extends object, O extends Record<string, unknown>>(
   ev: T,
   over: O
 ): T & O =>
@@ -122,7 +120,7 @@ const wrapEvent = <T extends object, O extends Record<string, unknown>>(
       const v = Reflect.get(target, prop, target);
       return typeof v === 'function' ? v.bind(target) : v;
     },
-    set: (target, prop, val) => Reflect.set(target, prop, val, target),
+    set: (t, p, v) => Reflect.set(t, p, v, t),
   }) as T & O;
 
 const consumeEv = (ev: Event) => {
@@ -131,17 +129,16 @@ const consumeEv = (ev: Event) => {
   if ((ev as KeyboardEvent).key === 'Escape') ev.stopPropagation();
 };
 
-export function bindContentEvents(options: ContentBindings) {
-  const {
-    controller,
-    controllerEntry,
-    dragBridgeRef,
-    editor,
-    el,
-    getWidgetOwner,
-    handlersRef,
-    onInteract,
-  } = options;
+export function bindContentEvents({
+  controller,
+  controllerEntry,
+  dragBridgeRef,
+  editor,
+  el,
+  getWidgetOwner,
+  handlersRef,
+  onInteract,
+}: ContentBindings) {
   const h = () => handlersRef.current;
   const isRo = () => Boolean(editor?.state.readOnly);
   const setFlag = (key: 'composing' | 'focused', val: boolean) => {
@@ -160,7 +157,7 @@ export function bindContentEvents(options: ContentBindings) {
     let prevented = false;
     const cur = ev.currentTarget ?? el;
     const isPrev = () => prevented || (!(flags & 2) && ev.defaultPrevented);
-    return wrapEvent(ev, {
+    return wrapEv(ev, {
       get currentTarget() {
         return ev.currentTarget ?? cur;
       },
@@ -219,30 +216,20 @@ export function bindContentEvents(options: ContentBindings) {
   };
   const inEl = (t: EventTarget | null) =>
     elOf(t)?.closest('[data-editor="true"]') === el;
-  const isOwned = (t: EventTarget | null): boolean => {
+  const isOwned = (t: EventTarget | null) => {
     if (!(t instanceof Node) || t === el) return true;
     const m = elOf(t)?.closest(OWNED_STOP);
     return !m || m === el;
   };
-  const wOwner = getWidgetOwner ?? (() => undefined);
   const markContent = (t?: EventTarget | null) => {
     onInteract?.(t);
     if (controller && controllerEntry) {
-      controller.markUsed(controllerEntry, wOwner(t));
+      controller.markUsed(controllerEntry, getWidgetOwner?.(t));
     }
   };
   const fwd =
     (
-      key:
-        | 'onBlur'
-        | 'onCopy'
-        | 'onCut'
-        | 'onDragEnd'
-        | 'onFocus'
-        | 'onInput'
-        | 'onInputCapture'
-        | 'onKeyDownCapture'
-        | 'onPaste',
+      key: keyof PlateViewProps,
       before?: (ev: Event) => void,
       own = false,
       plg?: string,
@@ -251,10 +238,10 @@ export function bindContentEvents(options: ContentBindings) {
     (ev) => {
       if (own && !isOwned(ev.target)) return;
       before?.(ev);
-      const fn = h()[key];
+      const fn = h()[key] as ((...args: any[]) => unknown) | undefined;
       const synth = fn || plg ? toSynth(ev, deferStop ? 1 : 0) : undefined;
       if (plg && dispatchOn(plg, ev, synth)) return;
-      if (fn && synth) fn(synth as any, { editor });
+      if (fn && synth) fn(synth, { editor });
     };
   const ownedPlg =
     (name: string, comp?: boolean): EventListener =>
@@ -265,10 +252,7 @@ export function bindContentEvents(options: ContentBindings) {
   const dispatchDrag = (
     kind: 0 | 1 | 2,
     ev: Event,
-    event: Event & {
-      readonly isDefaultPrevented: () => boolean;
-      readonly preventDefault: () => void;
-    },
+    event: any,
     byEd: boolean
   ) => {
     if (hasFlag(ev, 8)) return;
@@ -298,7 +282,7 @@ export function bindContentEvents(options: ContentBindings) {
     dispatchDrag(
       kind,
       event.nativeEvent,
-      event as any,
+      event,
       kind === 1 && hasFlag(event.nativeEvent, 4)
     );
   const onNativeDrag =
@@ -308,13 +292,10 @@ export function bindContentEvents(options: ContentBindings) {
       let portal = false;
       for (
         let c = ev.target instanceof Node ? ev.target : null;
-        c && c !== el;
+        c && c !== el && !portal;
         c = c.parentNode
       ) {
-        if (isReactOwnedDomNode(c)) {
-          portal = true;
-          break;
-        }
+        portal = isReactOwnedDomNode(c);
       }
       if (!ev.bubbles || portal) {
         dispatchDrag(kind, ev, toSynth(ev, byEd ? 2 : 0), byEd);
@@ -343,9 +324,7 @@ export function bindContentEvents(options: ContentBindings) {
     if (
       replay &&
       isRedo !== undefined &&
-      (
-        editor?.getPort(HistoryReplayPort) as { readonly pending?: () => any }
-      )?.pending?.() != null
+      (editor?.getPort(HistoryReplayPort) as any)?.pending?.() != null
     ) {
       replay({
         direction: isRedo ? 'redo' : 'undo',
@@ -354,17 +333,12 @@ export function bindContentEvents(options: ContentBindings) {
     }
   });
 
-  const mountTap = (
-    globalThis as Record<
-      symbol,
-      | ((view: Window | null | undefined) => (() => void) | undefined)
-      | undefined
-    >
-  )[TAP_ORDER_MOUNT];
+  const mountTap = (globalThis as Record<symbol, any>)[TAP_MOUNT] as
+    | ((v: Window | null | undefined) => (() => void) | undefined)
+    | undefined;
+  const pKeys = editor?.state.plugins.pluginKeys;
   const stopTap =
-    mountTap &&
-    (editor?.state.plugins.pluginKeys.has('authored') ||
-      editor?.state.plugins.pluginKeys.has('comments'))
+    mountTap && (pKeys?.has('authored') || pKeys?.has('comments'))
       ? mountTap(el.ownerDocument.defaultView)
       : undefined;
   let trailDown: TrailingBlockPointerDown | null = null;
@@ -387,7 +361,7 @@ export function bindContentEvents(options: ContentBindings) {
   if (controller && controllerEntry) {
     const markCtrl = (ev: Event) =>
       isOwned(ev.target) &&
-      controller.markUsed(controllerEntry, wOwner(ev.target));
+      controller.markUsed(controllerEntry, getWidgetOwner?.(ev.target));
     on('focusin', markCtrl, true);
     on('click', markCtrl, true);
     on(

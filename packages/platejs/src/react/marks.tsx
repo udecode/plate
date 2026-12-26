@@ -40,8 +40,11 @@ import { editOnly as isEditOnly } from '../core/edit-only';
 import { isFunction, isObj } from '../core/plugin-utils';
 import { forEachInjectProp } from '../core/render-spec';
 import type { DOMSpec } from '../dom';
-import { isContractMarkViewSpec, markViewContractPlugin } from './block-slots';
-import { ContentHole } from './content-hole';
+import {
+  isContractMarkViewSpec,
+  markViewContractPlugin,
+  SlotContent,
+} from './block-slots';
 import type { MarkViewSpec as ContractMarkViewSpec } from './contracts';
 import {
   EMPTY_MARK_HOSTS,
@@ -246,7 +249,7 @@ function evaluateMarkLeaf(
   const text: Record<string, unknown> = { 'data-editor-node': 'text' };
   const attrs: Record<string, unknown> = { 'data-editor-leaf': true };
   let child: ReactNode = contentDOM
-    ? createElement(ContentHole, { contentDOM, path, readOnly })
+    ? createElement(SlotContent, { contentDOM, path, readOnly })
     : null;
   let authored: Record<string, string> | undefined;
   let placement: 'custom-leaf' | 'custom-text' | undefined;
@@ -496,7 +499,7 @@ function CodeMarkBoundaries({
   return null;
 }
 
-export function MarkPortalsBody({
+function MarkPortalsBody({
   editor,
   markHostStore,
   markViews: explicitMarkViews,

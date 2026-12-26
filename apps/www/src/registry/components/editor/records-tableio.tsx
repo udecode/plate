@@ -50,7 +50,7 @@ import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import {
   TableMergeDiffRows,
   TableMergeSummaryPills,
-} from './records-tableio-static';
+} from './records-tableio-shell';
 
 /** A one-click import source the workbench can load and preview. */
 export type TableIoSource = Readonly<{

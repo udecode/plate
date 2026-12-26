@@ -96,7 +96,7 @@ export function useRootEditor(
   return scoped;
 }
 
-/** Diagnostic counters tracking decoration source reads, wakes, and drops. */
+/** Diagnostic counters returned by `useDecorationManager()`. */
 export interface DecorationManagerMetrics {
   readonly changedBucketCount: number;
   readonly failureCount: number;

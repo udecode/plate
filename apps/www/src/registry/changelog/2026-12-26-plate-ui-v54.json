@@ -37,7 +37,7 @@
     },
     {
       "name": "editor-static",
-      "files": ["apps/www/src/registry/components/editor/editor-static.tsx"],
+      "files": ["apps/www/src/registry/components/editor/editor-shell.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },

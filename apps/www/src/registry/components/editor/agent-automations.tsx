@@ -79,7 +79,7 @@ import {
   describeAutomationCron,
   formatAutomationUtc,
   shortAutomationDigest,
-} from './agent-automations-static';
+} from './agent-automations-shell';
 
 export const AGENT_AUTOMATION_AUTHOR_ID = 'automation:scheduled-task';
 

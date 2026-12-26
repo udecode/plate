@@ -38,7 +38,7 @@ import {
   DROPDOWN_DOT_CLASSES,
   DROPDOWN_TONE_CLASSES,
   dropdownPillClassName,
-} from './dropdown-chip-static';
+} from './dropdown-chip-shell';
 
 export const DropdownChipPlugin = BaseDropdownChipPlugin;
 

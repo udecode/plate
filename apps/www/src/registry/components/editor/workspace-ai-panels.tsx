@@ -39,7 +39,7 @@ import {
   findActivePageGrant,
   formatUtcRun,
   GRANTOR_POLICY_LABELS,
-} from '@/registry/components/editor/workspace-ai-drawer-static';
+} from '@/registry/components/editor/workspace-ai-drawer-shell';
 import { sanitizePlainSnippet } from '@/registry/components/editor/workspace-ai-formatting';
 
 export { ConnectionsPanel };

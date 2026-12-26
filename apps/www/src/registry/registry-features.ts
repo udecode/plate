@@ -4,7 +4,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/basic-blocks-static.tsx',
+        path: 'components/editor/basic-blocks-spec.ts',
         type: 'registry:component',
       },
     ],
@@ -14,7 +14,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/basic-marks-static.tsx',
+        path: 'components/editor/basic-marks-spec.ts',
         type: 'registry:component',
       },
     ],
@@ -24,7 +24,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/callout-static.tsx',
+        path: 'components/editor/callout-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -47,7 +47,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/code-block-static.tsx',
+        path: 'components/editor/code-block-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -61,7 +61,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/column-static.tsx',
+        path: 'components/editor/column-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -71,7 +71,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/database-static.tsx',
+        path: 'components/editor/database-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -81,7 +81,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/date-static.tsx',
+        path: 'components/editor/date-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -91,7 +91,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/field-static.tsx',
+        path: 'components/editor/field-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -108,7 +108,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/footnote-static.tsx',
+        path: 'components/editor/footnote-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -118,17 +118,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/font-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'font-static',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
-        path: 'components/editor/indent-static.tsx',
+        path: 'components/editor/indent-config.ts',
         type: 'registry:component',
       },
     ],
@@ -138,7 +128,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/link-static.tsx',
+        path: 'components/editor/link-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -148,7 +138,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/lock-static.tsx',
+        path: 'components/editor/lock-config.ts',
         type: 'registry:component',
       },
     ],
@@ -162,7 +152,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/list-static.tsx',
+        path: 'components/editor/list-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -173,7 +163,7 @@ export const registryStaticFeatures: Registry['items'] = [
     dependencies: ['katex@0.19.1'],
     files: [
       {
-        path: 'components/editor/math-static.tsx',
+        path: 'components/editor/math-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -183,7 +173,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/media-static.tsx',
+        path: 'components/editor/media-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -193,7 +183,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/mention-static.tsx',
+        path: 'components/editor/mention-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -203,7 +193,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/reference-static.tsx',
+        path: 'components/editor/reference-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -213,7 +203,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/table-static.tsx',
+        path: 'components/editor/table-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -223,7 +213,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/toc-static.tsx',
+        path: 'components/editor/toc-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -233,7 +223,7 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/details-static.tsx',
+        path: 'components/editor/details-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -415,7 +405,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/database-static.tsx',
+        path: 'components/editor/database-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -616,7 +606,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/board-static.tsx',
+        path: 'components/editor/board-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -796,10 +786,6 @@ export const registryFeatures: Registry['items'] = [
     files: [
       {
         path: 'components/editor/code-block-diagram.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/code-block-diagram-static.tsx',
         type: 'registry:component',
       },
     ],
@@ -1701,7 +1687,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/records-static.tsx',
+        path: 'components/editor/records-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1722,7 +1708,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/records-static.tsx',
+        path: 'components/editor/records-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1756,7 +1742,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-portal-static.tsx',
+        path: 'components/editor/records-portal-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1773,7 +1759,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/row-automations-static.tsx',
+        path: 'components/editor/row-automations-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -1794,7 +1780,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/row-automations-static.tsx',
+        path: 'components/editor/row-automations-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1811,7 +1797,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-tableio-static.tsx',
+        path: 'components/editor/records-tableio-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -1832,7 +1818,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-tableio-static.tsx',
+        path: 'components/editor/records-tableio-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1853,7 +1839,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/records-autofill-views-static.tsx',
+        path: 'components/editor/records-autofill-views-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -1878,7 +1864,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/records-autofill-views-static.tsx',
+        path: 'components/editor/records-autofill-views-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1895,7 +1881,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/agent-canvas-static.tsx',
+        path: 'components/editor/agent-canvas-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -1916,7 +1902,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/agent-canvas-static.tsx',
+        path: 'components/editor/agent-canvas-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1934,7 +1920,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/agent-artifact-workspace-static.tsx',
+        path: 'components/editor/agent-artifact-workspace-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -1999,7 +1985,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/agent-artifact-workspace-static.tsx',
+        path: 'components/editor/agent-artifact-workspace-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2016,7 +2002,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/artifact-sandbox-static.tsx',
+        path: 'components/editor/artifact-sandbox-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -2037,7 +2023,7 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/artifact-sandbox-static.tsx',
+        path: 'components/editor/artifact-sandbox-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2096,7 +2082,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/playbook-static.tsx',
+        path: 'components/editor/playbook-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2158,10 +2144,6 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/template.tsx',
         type: 'registry:component',
       },
-      {
-        path: 'components/editor/template-static.tsx',
-        type: 'registry:component',
-      },
     ],
     name: 'template',
     type: 'registry:component',
@@ -2184,7 +2166,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/document-tabs-static.tsx',
+        path: 'components/editor/document-tabs-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2212,7 +2194,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/emailpress-static.tsx',
+        path: 'components/editor/emailpress-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2237,7 +2219,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/synced-block-static.tsx',
+        path: 'components/editor/synced-block-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2262,7 +2244,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/citation-static.tsx',
+        path: 'components/editor/citation-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2284,7 +2266,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/citation-static.tsx',
+        path: 'components/editor/citation-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2309,7 +2291,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/smart-chip-static.tsx',
+        path: 'components/editor/smart-chip-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2329,10 +2311,6 @@ export const registryFeatures: Registry['items'] = [
       'Multi-doc agent WorkspaceBranch review inbox with live MultiBuffer excerpts, cross-doc workspace undo/redo, collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.',
     files: [
       {
-        path: 'components/editor/workspace-branch-inbox-static.tsx',
-        type: 'registry:component',
-      },
-      {
         path: 'components/editor/workspace-branch-inbox.tsx',
         type: 'registry:component',
       },
@@ -2348,17 +2326,13 @@ export const registryFeatures: Registry['items'] = [
   {
     description:
       'Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.',
-    files: [
-      {
-        path: 'components/editor/workspace-branch-inbox-static.tsx',
-        type: 'registry:component',
-      },
-    ],
+    files: [],
     meta: {
       docs: [{ route: '/docs/diff', title: 'Diff' }],
       examples: ['branch-review-inbox-demo'],
     },
     name: 'workspace-branch-inbox-static',
+    registryDependencies: ['@plate/workspace-branch-inbox'],
     title: 'Workspace Branch Inbox Static',
     type: 'registry:component',
   },
@@ -2367,7 +2341,7 @@ export const registryFeatures: Registry['items'] = [
       'Granola-style meeting notes: Enhance expands bold shorthand into tracked proposals with clickable transcript citations and vault links, push-to-talk or typed spoken edits, and a diarized transcript drawer.',
     files: [
       {
-        path: 'components/editor/meeting-notes-workspace-static.tsx',
+        path: 'components/editor/meeting-notes-workspace-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -2387,7 +2361,7 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS server renderer for meeting notes with transcript citation links that jump to and highlight the cited turn.',
     files: [
       {
-        path: 'components/editor/meeting-notes-workspace-static.tsx',
+        path: 'components/editor/meeting-notes-workspace-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2505,7 +2479,7 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS server snapshot of the workspace AI companion: active page, approval mode, linked instructions and skills, scheduled task cadence, and the page agent access policy.',
     files: [
       {
-        path: 'components/editor/workspace-ai-drawer-static.tsx',
+        path: 'components/editor/workspace-ai-drawer-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2543,7 +2517,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/inline-tabs-static.tsx',
+        path: 'components/editor/inline-tabs-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2619,7 +2593,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/page-chrome-static.tsx',
+        path: 'components/editor/page-chrome-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2657,7 +2631,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/doc-audio-static.tsx',
+        path: 'components/editor/doc-audio-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2691,7 +2665,7 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS React Server Component summary rendering Project instructions, pinned files, active memories with provenance citations, and thread branch lineage.',
     files: [
       {
-        path: 'components/editor/agent-memory-static.tsx',
+        path: 'components/editor/agent-memory-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2725,7 +2699,7 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS React Server Component summary (<AgentAutomationsSummaryStatic>) and shared neutral badges/formatters for skills, connectors, scheduled tasks, and Org Managed Policy locks.',
     files: [
       {
-        path: 'components/editor/agent-automations-static.tsx',
+        path: 'components/editor/agent-automations-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2759,7 +2733,7 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS React Server Component summary (<DeepResearchSummaryStatic>) and neutral source/verification badges for approved research plans, effort budgets, and verified source ledgers.',
     files: [
       {
-        path: 'components/editor/deep-research-static.tsx',
+        path: 'components/editor/deep-research-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2801,7 +2775,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/ai-block-static.tsx',
+        path: 'components/editor/ai-block-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2838,7 +2812,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/web-bookmark-static.tsx',
+        path: 'components/editor/web-bookmark-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2874,7 +2848,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/breadcrumb-static.tsx',
+        path: 'components/editor/breadcrumb-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2928,7 +2902,7 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS server snapshot of document sharing access: active role, collaborator list, expiring guest links, disableExport policy, open comment tasks, and named version milestones.',
     files: [
       {
-        path: 'components/editor/doc-share-static.tsx',
+        path: 'components/editor/doc-share-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -2949,10 +2923,6 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/supertags-static.tsx',
-        type: 'registry:component',
-      },
-      {
         path: 'components/editor/supertags.tsx',
         type: 'registry:component',
       },
@@ -2968,32 +2938,6 @@ export const registryFeatures: Registry['items'] = [
     },
     name: 'supertags',
     title: 'Workspace Supertags',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.',
-    files: [
-      {
-        path: 'components/editor/supertags-plugin.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/supertags-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        {
-          route: '/docs/pro/slices/database-block',
-          title: 'Workspace Supertags',
-        },
-      ],
-      examples: ['supertags-demo'],
-    },
-    name: 'supertags-static',
-    title: 'Workspace Supertags Static',
     type: 'registry:component',
   },
   {
@@ -3033,17 +2977,13 @@ export const registryFeatures: Registry['items'] = [
   {
     description:
       'Server-safe blank recovery kit with 12 numbered boxes to fill in by hand, the space ID, and the offline restore command. Never takes a recovery phrase.',
-    files: [
-      {
-        path: 'components/editor/recovery-kit-sheet-static.tsx',
-        type: 'registry:component',
-      },
-    ],
+    files: [],
     meta: {
       docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
       examples: ['local-sync-demo'],
     },
     name: 'recovery-kit-sheet-static',
+    registryDependencies: ['@plate/recovery-kit-sheet'],
     title: 'Recovery Kit Sheet Static',
     type: 'registry:component',
   },
@@ -3057,10 +2997,6 @@ export const registryFeatures: Registry['items'] = [
       },
       {
         path: 'components/editor/workspace-migrator-review.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/workspace-migrator-static.tsx',
         type: 'registry:component',
       },
       {
@@ -3083,28 +3019,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Zero-JS server renderer for batch workspace migration summaries, migrated vault document lists, and Loss & Fidelity Ledgers.',
-    files: [
-      {
-        path: 'components/editor/workspace-migrator-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        {
-          route: '/docs/pro/slices/connectors',
-          title: 'Workspace Migrator',
-        },
-      ],
-      examples: ['workspace-migrator-demo'],
-    },
-    name: 'workspace-migrator-static',
-    title: 'Workspace Migrator Static',
-    type: 'registry:component',
-  },
-  {
-    description:
       'Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.',
     files: [
       {
@@ -3112,7 +3026,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/dropdown-chip-static.tsx',
+        path: 'components/editor/dropdown-chip-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -3137,7 +3051,7 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
-        path: 'components/editor/dropdown-chip-static.tsx',
+        path: 'components/editor/dropdown-chip-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -3154,7 +3068,7 @@ export const registryFeatures: Registry['items'] = [
       'Building Blocks picker with save-selection-as-block, @ mention sources for status pills and blocks, and a bottom-bar or side-panel Format AI composer that proposes Match doc format and Match writing style as tracked suggestions.',
     files: [
       {
-        path: 'components/editor/format-blocks-static.tsx',
+        path: 'components/editor/format-blocks-shell.tsx',
         type: 'registry:component',
       },
       {
@@ -3176,7 +3090,7 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS server summary of a style blueprint, approved org Building Blocks, and dropdown status presets.',
     files: [
       {
-        path: 'components/editor/format-blocks-static.tsx',
+        path: 'components/editor/format-blocks-shell.tsx',
         type: 'registry:component',
       },
     ],

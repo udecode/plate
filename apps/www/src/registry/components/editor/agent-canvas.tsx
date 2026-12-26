@@ -60,9 +60,9 @@ import {
   evaluateChatTable,
   formatChatTableTotal,
   svgToDataUrl,
-} from './agent-canvas-static';
+} from './agent-canvas-shell';
 import { RecordsPivotView, RecordsTimelineView } from './records-dataviz';
-import { RecordsChartSvg } from './records-static';
+import { RecordsChartSvg } from './records-shell';
 
 /** What `InkSteerCard` hands back when the user sends a steer turn. */
 export type InkSteerTurn = Readonly<{

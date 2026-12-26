@@ -14,11 +14,11 @@ import {
   type SavedComments,
 } from 'platejs/comments';
 
-import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
-import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
+import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
+import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 import { createCommentValue } from '@/registry/components/editor/comment';
-import { BaseLinkKit } from '@/registry/components/editor/link-static';
-import { BaseListKit } from '@/registry/components/editor/list-static';
+import { BaseLinkKit } from '@/registry/components/editor/link-shell';
+import { BaseListKit } from '@/registry/components/editor/list-shell';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
 
 export const commentStaticKits = [

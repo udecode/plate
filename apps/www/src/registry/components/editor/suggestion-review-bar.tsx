@@ -44,7 +44,6 @@ import {
   useEditorRootAreas,
   useEditorSelector,
 } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -86,6 +85,10 @@ import {
   type SuggestionDecisionAction,
   type SuggestionDecisionOutcome,
 } from '@/registry/lib/suggestion-review';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 const PREV_HUNK_KEYS = [
   'shift+f7',
@@ -904,8 +907,8 @@ function SuggestionReviewBarContent({
       ? outcomeState
       : null;
 
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
   const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
   const isOwnActive =

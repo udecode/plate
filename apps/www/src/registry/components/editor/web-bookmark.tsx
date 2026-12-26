@@ -42,7 +42,7 @@ import {
   WEB_BOOKMARK_TYPE,
   type WebBookmarkProps,
 } from './web-bookmark-plugin';
-import { WebBookmarkCard, WebBookmarkEmptyState } from './web-bookmark-static';
+import { WebBookmarkCard, WebBookmarkEmptyState } from './web-bookmark-shell';
 
 export const WebBookmarkPlugin = BaseWebBookmarkPlugin;
 

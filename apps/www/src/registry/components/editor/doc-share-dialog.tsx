@@ -95,7 +95,7 @@ import { DocumentDiff } from '@/registry/components/editor/diff';
 import {
   DOC_SHARE_ROLE_LABELS,
   formatDocShareRelative,
-} from '@/registry/components/editor/doc-share-static';
+} from '@/registry/components/editor/doc-share-shell';
 import {
   Tooltip,
   TooltipContent,

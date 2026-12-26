@@ -63,7 +63,7 @@ import type { MentionContextSource } from '@/registry/components/editor/mention'
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import { insertDropdownChip } from './dropdown-chip-plugin';
-import { StyleBlueprintTokens } from './format-blocks-static';
+import { StyleBlueprintTokens } from './format-blocks-shell';
 
 type JsonNode = Record<string, unknown>;
 

@@ -99,16 +99,16 @@ import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import { BasicBlocksKit } from './basic-blocks';
-import { BaseBasicBlocksKit } from './basic-blocks-static';
+import { BaseBasicBlocksKit } from './basic-blocks-spec';
 import { BasicMarksKit } from './basic-marks';
-import { BaseBasicMarksKit } from './basic-marks-static';
+import { BaseBasicMarksKit } from './basic-marks-spec';
 import { DetailsKit } from './details';
-import { BaseDetailsKit, DetailsElementStatic } from './details-static';
+import { BaseDetailsKit, DetailsElementStatic } from './details-shell';
 import { FieldKit } from './field';
-import { BaseFieldKit } from './field-static';
+import { BaseFieldKit } from './field-shell';
 import { LockKit } from './lock';
 import { TableKit } from './table';
-import { BaseTableKit } from './table-static';
+import { BaseTableKit } from './table-shell';
 import { BaseTemplateRulePlugin, TEMPLATE_RULE_KEY } from './template-plugin';
 
 /** A signer has to read every clause, so an agreement never folds one shut. */

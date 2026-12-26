@@ -5,10 +5,13 @@ import { isEditorViewing, hasPlugin } from 'platejs';
 import { authoredView, authoredSetView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 
-import { useEditorActionGuard } from '@/registry/components/editor/editor';
+import { useEditorActionGuard } from '@/registry/components/editor/editor-action-guard';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 export function SuggestionToolbarButton({ className }: { className?: string }) {
   const installed = useEditorSelector(
@@ -24,8 +27,8 @@ export function SuggestionToolbarButton({ className }: { className?: string }) {
 function SuggestionToolbarButtonContent({ className }: { className?: string }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const guard = useEditorActionGuard();
   const view = useEditorSelector((current) => authoredView(current), {
     dependsOn: 'authored',

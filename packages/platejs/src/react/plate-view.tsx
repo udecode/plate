@@ -62,7 +62,6 @@ import {
   EditorReadOnlyContext,
   EditorViewFeatures,
   EMPTY_MARK_HOSTS,
-  hasAnyNodeWrappers,
   HiddenBoundaryRegistryContext,
   type HydrationBridgeLike,
   isTargetInEl,
@@ -90,14 +89,11 @@ import {
 } from './plate-view-shared';
 import { isReactOwnedDomNode, syncWidgetHostElementAttr } from './widget-host';
 import {
-  attachConfiguredMarks,
   buildSharedWidgetHookPreds,
   compileWidgetMap,
-  ConfiguredWrapWidget,
   hasDynamicWidgetPreds,
   NativeBlockContent,
   shallowEqualObj,
-  subscribeConfiguredWrappers,
 } from './widget-map';
 import {
   getPortalContainerId,
@@ -126,8 +122,8 @@ const CLEANUP_ATTRS =
     .map((s) => `data-editor-${s}`);
 const DIV_FWD_RE =
   /^(aria-|data-|autoC|(id|title|role|dir|lang|hidden|spellCheck|inputMode|enterKeyHint|translate|draggable|accessKey|on(Blur|Click|Drag(Leave|Over)|Drop|Focus|(Key|Mouse|Pointer)(Down|Up))(Capture)?)$)/;
-const NATIVE_VIEW_EVENTS = 'Copy Cut Paste Input DragStart DragEnd'.split(' ');
-const DEFAULT_VIEW_STYLE: React.CSSProperties = {
+const NATIVE_EVS = 'Copy Cut Paste Input DragStart DragEnd'.split(' ');
+const DEFAULT_STYLE: React.CSSProperties = {
   outline: 'none',
   overflowWrap: 'break-word',
   position: 'relative',
@@ -195,7 +191,7 @@ const computeEffectiveRo = (
       );
 };
 
-const hasPlaceholderUi = (p: {
+const hasPhUi = (p: {
   readonly editableChrome?: unknown;
   readonly placeholder?: string;
   readonly renderPlaceholder?: unknown;
@@ -206,7 +202,7 @@ const hasPlaceholderUi = (p: {
       (isString(p.placeholder) && p.placeholder))
   );
 
-const getSlotDecoOps = (editor: Editor) =>
+const getDecoOps = (editor: Editor) =>
   facet(editor, slotFacet).get('runtimeDecorators')?.[0]?.component as
     | import('../dom').MountOptions['runtimeDecoratorOps']
     | undefined;
@@ -218,7 +214,7 @@ const buildDomSpec = (
   live: boolean,
   skipLeaf?: (path: Path) => boolean
 ): DOMSpec => {
-  const ops = () => getSlotDecoOps(editor);
+  const ops = () => getDecoOps(editor);
   const d = () => getProps().domSpec;
   const base: DOMSpec = live
     ? {
@@ -234,29 +230,46 @@ const buildDomSpec = (
     return overlay.decorateDomSpec(base, getProps, ops, live, skipLeaf);
   }
   let rtCache: DOMSpec['decorateTextLeaf'] | null | undefined;
-  return Object.defineProperties(base, {
-    decorateTextLeaf: {
-      enumerable: true,
-      get() {
-        const fn =
-          d()?.decorateTextLeaf ??
-          (rtCache ??= ops()?.createTextLeaf(editor, getProps().root) ?? null);
-        const tr = viewRangeDecorations.get(editor);
-        return fn || tr
-          ? (leaf: TextNode, path: Path) => {
-              if (skipLeaf?.(path)) return [];
-              const a = fn?.(leaf, path);
-              const b = tr?.(leaf, path);
-              return !b?.length ? (a ?? []) : a?.length ? [...a, ...b] : b;
-            }
-          : undefined;
-      },
-    },
-    renderDecoratedLeaf: {
-      enumerable: true,
-      get: () => ops()?.renderLeaf ?? viewRangeDecorations.get(editor)?.render,
-    },
-  });
+  const getDeco = () => {
+    const fn =
+      d()?.decorateTextLeaf ??
+      (rtCache ??= ops()?.createTextLeaf(editor, getProps().root) ?? null);
+    const tr = viewRangeDecorations.get(editor);
+    return fn || tr
+      ? (leaf: TextNode, path: Path) => {
+          if (skipLeaf?.(path)) return [];
+          const a = fn?.(leaf, path);
+          const b = tr?.(leaf, path);
+          return !b?.length ? (a ?? []) : a?.length ? [...a, ...b] : b;
+        }
+      : undefined;
+  };
+  const getRender = () =>
+    ops()?.renderLeaf ?? viewRangeDecorations.get(editor)?.render;
+  return live
+    ? {
+        get decorateTextLeaf() {
+          return getDeco();
+        },
+        get element() {
+          return d()?.element;
+        },
+        get leaf() {
+          return d()?.leaf;
+        },
+        get renderDecoratedLeaf() {
+          return getRender();
+        },
+      }
+    : {
+        ...base,
+        get decorateTextLeaf() {
+          return getDeco();
+        },
+        get renderDecoratedLeaf() {
+          return getRender();
+        },
+      };
 };
 
 interface SurfaceState {
@@ -271,13 +284,7 @@ interface SurfaceState {
   hx: ReturnType<NonNullable<ResolvedViewProps['interactions']>> | null;
   l: MountedEditorHandle | null;
   m: WeakSet<HTMLElement>;
-  pw: readonly [
-    ResolvedViewProps['components'],
-    PlateViewProps['widgets'],
-    ResolvedViewProps['widgetConfigs'],
-    NonNullable<ResolvedViewProps['domSpec']>['element'],
-    NonNullable<ResolvedViewProps['domSpec']>['leaf'],
-  ];
+  pw: readonly unknown[];
   ro: boolean;
   sc: (() => void) | null;
 }
@@ -298,7 +305,7 @@ const getSt = (ref: React.RefObject<SurfaceState | null>, editor: Editor) =>
     hx: null,
     l: null,
     m: new WeakSet(),
-    pw: [] as unknown as SurfaceState['pw'],
+    pw: [],
     ro: false,
     sc: null,
   });
@@ -323,7 +330,7 @@ const compileWidgets = (
     map.size && !(registry && map.has('table'))
       ? new Set(map.keys())
       : undefined,
-    hasAnyNodeWrappers(editor),
+    Boolean(registry?.hasAnyNodeWrappers?.(editor)),
   ] as const;
 };
 
@@ -356,23 +363,22 @@ function useViewSession(input: PlateViewProps) {
   const kit = useEditorKit(editor);
   const ext = EDITOR_INTERNALS.get(editor)?.getPlugins?.() ?? kit ?? undefined;
   const shared = useContext(EditorViewFeatures);
-  const rawFeatures =
+  const rawFeat =
     shared && input.features
       ? [...shared, ...input.features]
       : (shared ?? input.features);
-  const [curFeat, setCurFeat] = useState(rawFeatures);
+  const [curFeat, setCurFeat] = useState(rawFeat);
   const sameFeat =
-    curFeat === rawFeatures ||
+    curFeat === rawFeat ||
     Boolean(
       curFeat &&
-      rawFeatures?.length === curFeat.length &&
-      curFeat.every((f, i) => sameFeature(f, rawFeatures[i], true))
+      rawFeat?.length === curFeat.length &&
+      curFeat.every((f, i) => sameFeature(f, rawFeat[i], true))
     );
-  if (!sameFeat) setCurFeat(rawFeatures);
-  const activeFeatures = sameFeat ? curFeat : rawFeatures;
-
+  if (!sameFeat) setCurFeat(rawFeat);
+  const activeFeat = sameFeat ? curFeat : rawFeat;
   const { domSpec, nodeViews } = input;
-  const [native, compiledNodeViews] = useMemo(() => {
+  const [native, compiled] = useMemo(() => {
     let c: NativeViewFacetCtx | null = null;
     const ensure = (): NativeViewFacetCtx =>
       (c ??= {
@@ -387,10 +393,9 @@ function useViewSession(input: PlateViewProps) {
         (tok as any)[VIEW_FACET_KIND]?.(ext.getFacet(tok), ensure(), editor);
       }
     }
-    for (const f of activeFeatures ?? []) {
+    for (const f of activeFeat ?? []) {
       const ctx = ensure();
       ctx.features.push(f);
-      ctx.createHiddenBoundaryRegistry ??= f.createHiddenBoundaryRegistry;
       if (f.createHiddenBoundaryRegistry) {
         ctx.createHiddenBoundaryRegistry = f.createHiddenBoundaryRegistry;
       }
@@ -398,9 +403,6 @@ function useViewSession(input: PlateViewProps) {
     (c as NativeViewFacetCtx | null)?.features.forEach((f) =>
       f.configure?.(c as NativeViewFacetCtx, editor)
     );
-    if (ext && !(c as NativeViewFacetCtx | null)?.portals.length) {
-      attachConfiguredMarks(ext, editor, ensure);
-    }
     if (!c && !nodeViews?.length) return [null, null] as const;
     const out = ensure();
     for (const { chrome, eager, node, renderStatic, spec } of nodeViews ?? []) {
@@ -433,15 +435,16 @@ function useViewSession(input: PlateViewProps) {
         widgetConfigs: out.widgets,
       },
     ] as const;
-  }, [activeFeatures, domSpec, editor, ext, nodeViews]);
-  const props: ResolvedViewProps = { ...input, ...compiledNodeViews };
-  const { externalTextHost, root, slotView, toroidal, virtualize } = props;
+  }, [activeFeat, domSpec, editor, ext, nodeViews]);
+  const props: ResolvedViewProps = { ...input, ...compiled };
   const externalTextRuntime = useMemo(
     () =>
       (
-        externalTextHost as { createBridge?: (ed: Editor, r?: string) => any }
-      )?.createBridge?.(editor, root) ?? null,
-    [editor, root, externalTextHost]
+        props.externalTextHost as {
+          createBridge?: (ed: Editor, r?: string) => any;
+        }
+      )?.createBridge?.(editor, props.root) ?? null,
+    [editor, props.root, props.externalTextHost]
   );
   const [mountedEditable, setMountedEditable] = useState<HTMLElement | null>(
     null
@@ -470,7 +473,7 @@ function useViewSession(input: PlateViewProps) {
     bump,
     editor,
     effectiveVirtualize: Boolean(
-      virtualize && (slotView ?? toroidal) && !isPrinting
+      props.virtualize && (props.slotView ?? props.toroidal) && !isPrinting
     ),
     externalTextRuntime,
     isPrinting,
@@ -490,12 +493,12 @@ export function PlateViewCore(input: PlateViewProps): React.ReactElement {
   const HydSync = session.native?.hydration?.Sync;
   const ChromeSync = session.props.editableChrome?.[7];
   const OvLayer = session.props.overlayHost?.OverlayLayer;
-  const syncProps = { onBump: session.bump, session };
+  const sp = { onBump: session.bump, session };
   return createElement(
     Fragment,
     null,
-    HydSync && createElement(HydSync, syncProps),
-    ChromeSync && createElement(ChromeSync, syncProps),
+    HydSync && createElement(HydSync, sp),
+    ChromeSync && createElement(ChromeSync, sp),
     OvLayer
       ? createElement(OvLayer, { Surface: PlateSurface, session })
       : createElement(PlateSurface, { session })
@@ -516,10 +519,7 @@ export function PlateView(input: PlateViewProps): React.ReactElement {
 function PlateSurface({
   overlay,
   session,
-}: {
-  overlay?: OverlayStateLike;
-  session: ViewSession;
-}) {
+}: Readonly<{ overlay?: OverlayStateLike; session: ViewSession }>) {
   const {
     bare,
     chromeBox,
@@ -538,13 +538,10 @@ function PlateSurface({
   } = session;
   const {
     attributes,
-    className,
     components,
-    decorations,
     domSpec,
     editableChrome,
     isNestedContentRoot = false,
-    nestedRoots,
     overlayHost,
     placeholder,
     registry,
@@ -559,14 +556,13 @@ function PlateSurface({
   const isPaged = overlay?.isPagedVirtualized ?? false;
   const ctxInspect = useContext(EditorInspectorContext);
   const inspect = props.inspect ?? ctxInspect;
-  const hasPh = hasPlaceholderUi(props);
+  const hasPh = hasPhUi(props);
   const tableView = props.tableView ?? registry?.tableView;
   const kit = editor.state.plugins;
-  const hasNativeMarkPortals = Boolean(native?.portals.length);
-  const resolvedCreateHbr =
+  const hasMarks = Boolean(native?.portals.length);
+  const createHbr =
     props.createHiddenBoundaryRegistry ?? native?.createHiddenBoundaryRegistry;
-  const hbr = useMemo(() => resolvedCreateHbr?.() ?? null, [resolvedCreateHbr]);
-
+  const hbr = useMemo(() => createHbr?.() ?? null, [createHbr]);
   const sharedRef = usePlateEditableRef();
   const propsRef = useRef(props);
   const ownPortRef = useRef<unknown>(null);
@@ -588,7 +584,6 @@ function PlateSurface({
   const [portalState, setPortalState] = useState(() =>
     emptyPortalState(editor)
   );
-
   const compiled = useMemo(
     () =>
       compileWidgets(editor, kit, registry, {
@@ -605,11 +600,10 @@ function PlateSurface({
     (registry && (kit.getFacet(componentFacet).size || widgetConfigs?.size)) ||
     hasWrap
   );
-
   const liveSnap = {
     b: hbr,
     h: sharedRef,
-    m: hasNativeMarkPortals,
+    m: hasMarks,
     n: needsReg,
     o: overlay,
     p: portalState,
@@ -617,7 +611,6 @@ function PlateSurface({
     w: compiled,
   };
   const liveRef = useRef(liveSnap);
-
   useInsertionEffect(() => {
     liveRef.current = liveSnap;
     propsRef.current = props;
@@ -659,7 +652,6 @@ function PlateSurface({
     isEditorFocused(editor) ||
     isTargetInEl(nsf, nsf?.ownerDocument?.activeElement)
   );
-
   useLayoutEffect(
     () =>
       subscribeEditorViewState(editor, () => {
@@ -704,7 +696,6 @@ function PlateSurface({
       },
     ];
   }, [editor, stRef]);
-
   const markHostStore = useMemo(() => createMarkHostStore(), []);
 
   const onPortalMount = useCallback(
@@ -764,7 +755,7 @@ function PlateSurface({
       domSpec ||
       overlay?.hasMarkDecoSources ||
       overlayHost?.runtimeDecoratorOps ||
-      getSlotDecoOps(editor)
+      getDecoOps(editor)
     );
     return [
       editor,
@@ -805,8 +796,7 @@ function PlateSurface({
       const S = liveRef.current.s;
       const setRefs = (v: HTMLDivElement | null) => {
         internalEditableRef.current = v;
-        if (v) S.setMountedEditable(v);
-        else S.setMountedEditable((prev) => (prev === el ? null : prev));
+        S.setMountedEditable(v ? v : (prev) => (prev === el ? null : prev));
         if (
           liveRef.current.h &&
           (!root || root === 'main') &&
@@ -856,9 +846,6 @@ function PlateSurface({
       const onCleanup = (fn: () => void) => cleanups.push(fn);
 
       const handledHoles = new WeakSet<WidgetHoleInfo>();
-      let dirtyStruct = false;
-      const dirtyUpd: WidgetHoleInfo[] = [];
-
       const adoptHole = (hole: WidgetHoleInfo, mode: 0 | 1 | 2 = 0) => {
         const saved = sameAct ? prevAct[1].get(hole.key) : null;
         if (saved) {
@@ -890,7 +877,7 @@ function PlateSurface({
         }
       };
 
-      const hasLivePh = () => hasPlaceholderUi(curP());
+      const hasLivePh = () => hasPhUi(curP());
       let prevEmpty = Boolean(chrome?.[3](editor, root));
       let pendFlush = false;
       const viewRootKey = root ?? 'main';
@@ -921,7 +908,7 @@ function PlateSurface({
 
       addListener(el, 'compositionstart', () => setComp(true), true);
       if (S.bare) {
-        for (const n of NATIVE_VIEW_EVENTS) {
+        for (const n of NATIVE_EVS) {
           addListener(el, n.toLowerCase(), (e) =>
             (curP() as Record<string, any>)[`on${n}`]?.(e)
           );
@@ -954,7 +941,6 @@ function PlateSurface({
         chrome?.[5](el, curP().scrollContainer, effectiveVirtualize) ??
         curP().scrollContainer;
       resolvedScrollRef.current = resolvedScroll;
-
       const checkRo = (port: unknown, p: ResolvedViewProps) => {
         if (computeEffectiveRo(editor, port, p) !== roRef.current) {
           EDITOR_INTERNALS.get(editor)?.notifyViewState?.();
@@ -997,32 +983,34 @@ function PlateSurface({
         S.bump();
       }
 
-      const hasCustom = () =>
-        liveRef.current.n ||
-        Boolean(curP().unknownWidget) ||
-        hasLivePh() ||
-        Boolean(liveRef.current.o?.compiledDecorations.hasAny);
       const getPredOpts = (incPh = true) => ({
         decos: liveRef.current.o?.compiledDecorations.decoratedBlockIndices,
         hasPh: incPh && hasLivePh() && Boolean(curP().editableChrome?.[8]),
         hasWrap: liveRef.current.w[3],
         props: curP(),
       });
-      const isFast = () => !hasCustom() && !curP().domSpec?.element;
+      const isFast = () =>
+        !(
+          liveRef.current.n ||
+          curP().unknownWidget ||
+          hasLivePh() ||
+          liveRef.current.o?.compiledDecorations.hasAny ||
+          curP().domSpec?.element
+        );
 
       const markHosts = new Set<HTMLElement>();
-      const syncReasonAttr = 'data-editor-dom-sync-reason';
+      const syncAttrName = 'data-editor-dom-sync-reason';
       const flushMarkHosts = (seed = false) => {
         if (!liveRef.current.m) return;
         const own = (h: HTMLElement) => h.closest('[data-editor]') === el;
         if (seed) {
-          el.querySelectorAll<HTMLElement>(`[${syncReasonAttr}]`).forEach(
+          el.querySelectorAll<HTMLElement>(`[${syncAttrName}]`).forEach(
             (h) => own(h) && markHosts.add(h)
           );
         }
         const active: HTMLElement[] = [];
         for (const h of markHosts) {
-          if (h.isConnected && hasAttr(h, syncReasonAttr) && own(h)) {
+          if (h.isConnected && hasAttr(h, syncAttrName) && own(h)) {
             active.push(h);
           } else markHosts.delete(h);
         }
@@ -1046,50 +1034,13 @@ function PlateSurface({
           Boolean(registry && facet(editor, componentFacet).size) ||
           hasDynamicWidgetPreds(editor, getPredOpts(true)),
         isFrameworkNode: isReactOwnedDomNode,
-        onHoleAdded: (hole) => {
-          dirtyStruct = true;
-          adoptHole(hole, 1);
-        },
-        onHoleRemoved: () => {
-          dirtyStruct = true;
-        },
-        onHoleUpdated: (hole) => {
-          adoptHole(hole, 2);
-          dirtyUpd.push(hole);
-        },
+        onHoleAdded: (hole) => adoptHole(hole, 1),
+        onHoleUpdated: (hole) => adoptHole(hole, 2),
         onSyncHoles: (next) => {
           flushMarkHosts();
           const prev = curHoles();
           const sameLen = st.h[0] === editor && prev.size === next.size;
-          const L = liveRef.current;
-          if (
-            !dirtyStruct &&
-            sameLen &&
-            L.p.editor === editor &&
-            L.p.map.size === next.size &&
-            !curP().unknownWidget &&
-            !hasLivePh() &&
-            !L.o?.compiledDecorations.hasAny &&
-            dirtyUpd.every((v) => {
-              const q = prev.get(v.key);
-              return (
-                next.get(v.key) === v &&
-                q?.container === v.container &&
-                q.node.type === v.node.type &&
-                st.m.has(v.container)
-              );
-            })
-          ) {
-            let need = false;
-            for (const v of dirtyUpd.splice(0)) {
-              st.h[1].set(v.key, v);
-              if (!holeStore[1](v.key)) need = true;
-            }
-            if (need) pushMap(new Map(st.h[1]));
-            return;
-          }
-          dirtyStruct = false;
-          dirtyUpd.length = 0;
+          if (sameLen && !next.size) return;
           const merged = new Map<NodeKey, WidgetHoleInfo>();
           const changedKeys: NodeKey[] = [];
           let changed = !sameLen;
@@ -1141,9 +1092,12 @@ function PlateSurface({
         inspect,
         ...hostExt?.pagedMountOpts,
         nestedRoots:
-          nestedRoots &&
+          curP().nestedRoots &&
           ((ctx) =>
-            nestedRoots({ ...ctx, sharedCtx: hostExt?.sharedCtx } as any)),
+            curP().nestedRoots?.({
+              ...ctx,
+              sharedCtx: hostExt?.sharedCtx,
+            } as any) ?? NOOP),
         placeholder: hasLivePh() ? undefined : curP().placeholder,
         readOnly: roRef.current,
         runtimeDecoratorOps: overlayHost?.runtimeDecoratorOps,
@@ -1183,7 +1137,7 @@ function PlateSurface({
         ownPortRef.current = editor.getPort(DOMHostPort);
         checkRo(ownPortRef.current, curP());
       }
-      const syncRuntimeControllers = () => {
+      const syncRt = () => {
         const fn = curP().interactions;
         if (hostExt) hostExt.sync?.();
         else if (fn) {
@@ -1192,7 +1146,7 @@ function PlateSurface({
           hostExt.attach?.(handle);
         }
       };
-      st.sc = syncRuntimeControllers;
+      st.sc = syncRt;
 
       onCleanup(
         editor.subscribeCommit((commit) => {
@@ -1214,8 +1168,7 @@ function PlateSurface({
           }
         })
       );
-
-      subscribeConfiguredWrappers(editor, onCleanup, () => {
+      registry?.subscribeWrappers?.(editor, onCleanup, () => {
         if (handleRef.current === handle) schedFlush();
       });
       handleRef.current = handle;
@@ -1230,9 +1183,8 @@ function PlateSurface({
           );
         }
       };
-
       return () => {
-        if (st.sc === syncRuntimeControllers) st.sc = null;
+        if (st.sc === syncRt) st.sc = null;
         ac.abort();
         cleanups.forEach((fn) => fn());
         const lastHostExt = hostExt;
@@ -1244,7 +1196,6 @@ function PlateSurface({
         handleRef.current = null;
         hydBox.v?.sync?.();
         curP().onMounted?.(null);
-
         const finalize = () => {
           unregisterRoot?.();
           handle.destroy();
@@ -1287,7 +1238,6 @@ function PlateSurface({
       isPaged,
       markHostStore,
       native?.hooks,
-      nestedRoots,
       overlayHost,
       registry,
       resolvedScrollRef,
@@ -1326,17 +1276,17 @@ function PlateSurface({
     ).__EDITOR_REACT_RENDER_PROFILER__?.record?.({ kind: 'editable' });
     st.sc?.();
     const handle = handleRef.current;
-    if (!hasNativeMarkPortals) markHostStore.publish([], -1);
+    if (!hasMarks) markHostStore.publish([], -1);
     const nextPw = [
       components,
       widgets,
       widgetConfigs,
       domSpec?.element,
       domSpec?.leaf,
-    ] as const;
+    ];
     if (
-      !shallowEqualObj(st.pw[1], widgets) ||
-      !shallowEqualObj(st.pw[0], components) ||
+      !shallowEqualObj(st.pw[1] as any, widgets) ||
+      !shallowEqualObj(st.pw[0] as any, components) ||
       nextPw.some((v, i) => i > 1 && v !== st.pw[i])
     ) {
       const hadPrev = st.pw.length > 0;
@@ -1350,12 +1300,14 @@ function PlateSurface({
     }
     handle.updateOptions?.({
       ...propsRef.current,
-      decorations: isFunction(decorations) ? decorations : undefined,
+      decorations: isFunction(props.decorations)
+        ? props.decorations
+        : undefined,
       placeholder: hasPh ? undefined : placeholder,
       readOnly: effectiveRo,
     });
     if (
-      (hasNativeMarkPortals || facet(editor, injectFacet).length > 0) &&
+      (hasMarks || facet(editor, injectFacet).length > 0) &&
       st.ro !== effectiveRo &&
       !isComposingRef.current
     ) {
@@ -1440,7 +1392,6 @@ function PlateSurface({
     scrollContainer,
     stRef,
   ]);
-
   useLayoutEffect(
     () => clearFeatures,
     [clearFeatures, editor, mountedEditable, root]
@@ -1452,7 +1403,6 @@ function PlateSurface({
   const portals: React.ReactElement[] = [];
   let phInHole = false;
   const mountedKeys = props.viewport?.mountedKeys;
-
   const slotEnv = useMemo<PortalSlotEnv>(
     () => [
       holeStore,
@@ -1507,7 +1457,7 @@ function PlateSurface({
           hasPh,
           editor
         ) ??
-        (hasWrap ? ConfiguredWrapWidget : NativeBlockContent));
+        NativeBlockContent);
     if (!comp) continue;
     const bd = overlay?.getBlockDeco(hole, key);
     const ownsPh = registry?.ownsPlaceholder(comp) ?? false;
@@ -1533,7 +1483,6 @@ function PlateSurface({
       })
     );
   }
-
   if (!phInHole) {
     const phPortal = chromeState?.[7]();
     if (phPortal) portals.push(phPortal);
@@ -1548,11 +1497,10 @@ function PlateSurface({
       })
     );
   const wrapContent = chromeState?.[3] ?? [];
-
   const rawTab = props.tabIndex ?? attributes?.tabIndex;
   const baseStyle = props.disableDefaultStyles
     ? style
-    : { ...DEFAULT_VIEW_STYLE, ...style };
+    : { ...DEFAULT_STYLE, ...style };
   const roAttr = effectiveRo ? 'true' : undefined;
   const divProps: Record<string, unknown> = {
     role: 'textbox',
@@ -1560,7 +1508,7 @@ function PlateSurface({
     ...attributes,
     'aria-disabled': props.disabled ? 'true' : undefined,
     'aria-readonly': roAttr,
-    className: withEditorClass(className),
+    className: withEditorClass(props.className),
     contentEditable: effectiveRo ? 'false' : 'true',
     dangerouslySetInnerHTML: frozenHtml,
     'data-editor': 'true',
@@ -1591,7 +1539,6 @@ function PlateSurface({
     (ch, { component: W, key }) => createElement(W, { key }, ch),
     React.createElement('div', divProps)
   );
-
   const { dragRuntime, highlights, peerViews, rootComponent, toroidal } = props;
   const renderers = useMemo(
     () => ({
@@ -1628,7 +1575,6 @@ function PlateSurface({
       widgets,
     ]
   );
-
   const markPortals =
     mountedEditable && native
       ? native.portals.map((fn) =>
@@ -1671,7 +1617,6 @@ function PlateSurface({
       f.wrap ? createElement(f.wrap, { key: f.name ?? i }, ch) : ch,
     tree
   );
-
   const WrapDisp = needsReg ? registry?.WrapDispatcher : null;
   const wrappedTree = wrapProviders(
     [

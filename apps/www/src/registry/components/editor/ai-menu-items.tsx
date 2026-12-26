@@ -36,7 +36,6 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { MarkdownPlugin, markdownParseSlice } from 'platejs/markdown';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -46,19 +45,29 @@ import {
   useAIConfig,
 } from '@/registry/components/editor/ai-config';
 import { closeInlineAI } from '@/registry/components/editor/ai-kit-core';
+import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
+import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 import {
   CommandGroup,
   CommandItem,
 } from '@/registry/components/editor/command';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import type {
   InlineAIAsk,
   InlineAIChat,
   InlineAIIntent,
 } from '@/registry/components/editor/use-chat';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
-import { EditorStatic } from './editor-static';
+import { EditorStatic } from './editor-shell';
+
+const AI_ASK_PRESENTATION = [
+  ...BaseBasicBlocksKit,
+  ...BaseBasicMarksKit,
+] as const;
 
 export type AISubMenu = 'tone' | 'translate';
 
@@ -86,9 +95,9 @@ export function AIAskAnswer({
 }) {
   const editor = useEditor();
   const { model } = useAIConfig();
-  const syncApi = useSyncApi(editor);
+  const syncApi = getOptionalSyncApi(editor);
   const suggestOnly =
-    useSyncStatus(syncApi ? editor : null).access === 'suggest';
+    useOptionalSyncStatus(syncApi ? editor : null).access === 'suggest';
   const [copied, setCopied] = React.useState(false);
   const deferredAnswer = React.useDeferredValue(ask.answer);
   const streaming = ask.status === 'streaming';
@@ -170,7 +179,7 @@ export function AIAskAnswer({
             editor={editor}
             fragment={fragment}
             inertRemoteMedia
-            presentation={BaseEditorKit}
+            presentation={AI_ASK_PRESENTATION}
             variant="none"
           />
         ) : (
@@ -606,9 +615,9 @@ export function AIMenuItems({
   const editor = useEditor();
   const commentsInstalled = hasPlugin(editor, CommentsPlugin);
   const canSuggest = hasPlugin(editor, AuthoredPlugin);
-  const syncApi = useSyncApi(editor);
+  const syncApi = getOptionalSyncApi(editor);
   const suggestOnly =
-    useSyncStatus(syncApi ? editor : null).access === 'suggest';
+    useOptionalSyncStatus(syncApi ? editor : null).access === 'suggest';
   const reviewing = hasSuggestion || hasDraft;
   const activeSubMenu = reviewing ? null : subMenu;
 

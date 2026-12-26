@@ -40,7 +40,7 @@ import {
   toggleId,
   workspaceEntityTerms,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
-import { APPROVAL_MODE_LABELS } from '@/registry/components/editor/workspace-ai-drawer-static';
+import { APPROVAL_MODE_LABELS } from '@/registry/components/editor/workspace-ai-drawer-shell';
 
 export function WorkspaceAiComposer({
   drawer,

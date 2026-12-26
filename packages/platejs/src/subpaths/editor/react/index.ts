@@ -4,7 +4,6 @@ import type { CreateEditorOptions as CoreCreateEditorOptions } from '../../../co
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import { wrapViewAttributes } from '../../../react/attributes';
 import { viewAttributeWrappers } from '../../../react/dom-state';
-import { ensureConfiguredBridge } from '../../../react/legacy-configured';
 import type { Editor } from '../../../react/types';
 import { installAnchorCommitTracking } from '../../anchors/react/tracking';
 import { NavigationFeedbackPlugin } from '../../navigation/react/feedback';
@@ -82,7 +81,6 @@ export function createEditor(options: CreateEditorOptions = {}): Editor {
   } else if (Object.getPrototypeOf(opts) !== Object.prototype) {
     resolved = flattenOptions(opts, {});
   }
-  ensureConfiguredBridge();
   const ed = createRootEditor(resolved);
   viewAttributeWrappers.set(ed, wrapViewAttributes);
   return installAnchorCommitTracking(ed, ed);

@@ -137,6 +137,7 @@ interface RegistryHostModuleLike {
   readonly createPortalViewDispatcher: (...args: any[]) => PortalViewDispatcher;
   readonly detachHiddenTableWrapper: AnyFn;
   readonly detachTableHoleIfMounted?: AnyFn;
+  readonly hasAnyNodeWrappers?: (editor: Editor) => boolean;
   readonly hasDynamicDomSpecRegistryComponent: AnyFn;
   readonly hasRegistryComponent: AnyFn;
   readonly isRegistryHole: AnyFn;
@@ -145,6 +146,11 @@ interface RegistryHostModuleLike {
   readonly ownsPlaceholder: (component: object) => boolean;
   readonly resolveFallbackWidget: AnyFn;
   readonly shouldSkipTableInlineChildHole?: AnyFn;
+  readonly subscribeWrappers?: (
+    editor: Editor,
+    onCleanup: (fn: () => void) => void,
+    flush: () => void
+  ) => void;
   readonly syncPortalMountSelection: AnyFn;
   readonly syncRegistryHost: SyncRegistryHostFn;
   readonly tableView?: TableViewHostLike;
@@ -797,6 +803,60 @@ export const hasAnyNodeWrappers = (editor: Editor): boolean => {
     s.get('wrapNode')?.length || s.get('wrapNodeChildren')?.length
   );
 };
+
+export const matchesWrapperDesc = (
+  d: NodeWrapperDescriptor,
+  editor: Editor,
+  node: ElementNode,
+  path: Path
+): boolean => {
+  try {
+    return (
+      !d.match ||
+      Boolean(d.match({ editor, element: node, node, path, renderPath: path }))
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const hasMatchingNodeWrapper = (
+  editor: Editor,
+  el: ElementNode,
+  path: Path
+): boolean =>
+  (['wrapNode', 'wrapNodeChildren'] as const).some((slot) =>
+    collectNodeWrapperDescriptors(editor, slot).some((d) => {
+      const fn =
+        slot === 'wrapNodeChildren' &&
+        (d.component as { readonly domSpec?: (c: any) => unknown })?.domSpec;
+      if (!isFunction(fn)) return matchesWrapperDesc(d, editor, el, path);
+      try {
+        return fn({ editor, element: el, path }) === null;
+      } catch {
+        return false;
+      }
+    })
+  );
+
+export const StableNodeWrapperProxy = ({
+  impl,
+  wrapperProps,
+  ...extra
+}: {
+  readonly impl: (p: any) => React.ReactNode;
+  readonly wrapperProps: Record<string, unknown>;
+  readonly [key: string]: unknown;
+}): React.ReactNode =>
+  impl(
+    Object.defineProperties(
+      {},
+      {
+        ...Object.getOwnPropertyDescriptors(wrapperProps),
+        ...Object.getOwnPropertyDescriptors(extra),
+      }
+    )
+  );
 
 export interface ExternalTextBridgeLike {
   readonly host?: ExternalTextHostModuleLike;

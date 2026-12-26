@@ -51,7 +51,6 @@ import {
   useEditorSelector,
   useRootEditor,
 } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -68,10 +67,14 @@ import {
   isOwnCommentThread,
   matchesCommentQuery,
 } from '@/registry/components/editor/comment';
-import { useEditorActionGuard } from '@/registry/components/editor/editor';
+import { useEditorActionGuard } from '@/registry/components/editor/editor-action-guard';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 const PAGE_SIZE = 20;
 type CommentFilter = 'all' | 'mine' | 'open' | 'resolved';
@@ -179,8 +182,8 @@ export function CommentToolbarButton({
 }) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const hasSelection = useEditorSelector(
     (innerEditor) => selectionGet(innerEditor) !== null,
     { dependsOn: 'selection' }

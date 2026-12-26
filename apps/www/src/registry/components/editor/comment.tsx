@@ -45,7 +45,7 @@ import * as React from 'react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
+import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 import {
   CommentReactionPickerOptions,
   CommentReactionPills,
@@ -57,7 +57,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { BaseLinkKit } from '@/registry/components/editor/link-static';
+import { BaseLinkKit } from '@/registry/components/editor/link-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {

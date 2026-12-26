@@ -1,4 +1,5 @@
-import React, { createElement, useContext, useLayoutEffect } from 'react';
+import type React from 'react';
+import { createElement, useContext, useLayoutEffect } from 'react';
 
 import { isElementNode, isTextNode, nodeGet } from '../core';
 import {
@@ -13,7 +14,7 @@ export function adaptUnknownWidget(
   unknownWidget: (props: any) => React.ReactNode,
   root: string | undefined
 ): React.ComponentType<WidgetComponentProps<any>> {
-  return ({ contentDOM, editor, node, nodeKey }) => {
+  return function AdaptedUnknownWidget({ contentDOM, editor, node, nodeKey }) {
     const portal = useContext(PortalContainerContext);
     const path = resolveNodePath(editor, node, nodeKey, root) ?? [0];
     const parent =
@@ -24,45 +25,33 @@ export function adaptUnknownWidget(
     useLayoutEffect(() => {
       const host =
         portal?.parentElement ??
-        (contentDOM?.closest?.('[data-widget-key]') as HTMLElement | null) ??
+        contentDOM?.closest<HTMLElement>('[data-widget-key]') ??
         null;
       const saved: Array<() => void> = [];
-      const setDisp = (el: HTMLElement | null, disp: string) => {
+      const set = (
+        el: HTMLElement | null,
+        disp: string | null,
+        attrs?: ReadonlyArray<readonly [string, string | null]>
+      ) => {
         if (!el) return;
-        const prev = el.style.display;
-        el.style.display = disp;
+        const prevD = disp !== null ? el.style.display : null;
+        if (disp !== null) el.style.display = disp;
+        const prevA = attrs?.map(([k]) => [k, el.getAttribute(k)] as const);
+        if (attrs) syncAttrs(el, attrs);
         saved.push(() => {
-          el.style.display = prev;
+          if (prevD !== null) el.style.display = prevD;
+          if (prevA) syncAttrs(el, prevA);
         });
       };
-      if (contentDOM) {
-        const prevCe = contentDOM.getAttribute('contenteditable');
-        setDisp(contentDOM, 'none');
-        syncAttrs(contentDOM, [
-          ['contenteditable', 'false'],
-          ['aria-hidden', 'true'],
-        ]);
-        saved.push(() =>
-          syncAttrs(contentDOM, [
-            ['aria-hidden', null],
-            ['contenteditable', prevCe],
-          ])
-        );
-      }
-      if (host) {
-        syncAttrs(host, [
-          ['contenteditable', 'false'],
-          ['data-editor-void', 'true'],
-        ]);
-        if (inline) setDisp(host, 'inline');
-        saved.push(() =>
-          syncAttrs(host, [
-            ['contenteditable', null],
-            ['data-editor-void', null],
-          ])
-        );
-      }
-      if (inline) setDisp(portal, 'inline');
+      set(contentDOM, 'none', [
+        ['contenteditable', 'false'],
+        ['aria-hidden', 'true'],
+      ]);
+      set(host, inline ? 'inline' : null, [
+        ['contenteditable', 'false'],
+        ['data-editor-void', 'true'],
+      ]);
+      if (inline) set(portal, 'inline');
       return () => saved.forEach((fn) => fn());
     }, [contentDOM, inline, portal]);
     const keyStr = String(nodeKey);

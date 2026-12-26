@@ -29,7 +29,8 @@ const isRenderFunctionName = (name) =>
   /^[A-Z]/.test(name) || /^use[A-Z]/.test(name);
 
 const isStoreHook = (name) => /^use\w*Store$/.test(name ?? '');
-const isStaticRenderer = (file) => file.endsWith('-static.tsx');
+const isStaticRenderer = (file) =>
+  file.endsWith('-static.tsx') || file.endsWith('-shell.tsx');
 
 const chainOf = (expression, { getMemberName, unwrapExpression }) => {
   const called = [];

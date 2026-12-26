@@ -14,21 +14,13 @@ import {
   isElementNode,
   nodesBlocks,
   nodesSet,
-  pluginShortcuts,
   provide,
   resolveDOMNode,
   selectionGet,
-  selectionNodeEntries,
   selectionRoot,
   slotFacet,
   startEditorDrag,
 } from 'platejs';
-import {
-  isLocked as plateIsLocked,
-  isOwnLocked,
-  lockNodes,
-  unlockNodes,
-} from 'platejs/lock';
 import {
   BoldPlugin,
   type Editor,
@@ -100,7 +92,6 @@ import {
   useToolbarOverlayHold,
 } from '@/registry/components/editor/toolbar-overlay';
 import { useHorizontalScrollFades } from '@/registry/hooks/use-horizontal-scroll-fades';
-import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import { createSharedResizeObserver } from '@/registry/lib/resize-observer';
 
 type TableGlyphNode = readonly [
@@ -264,14 +255,6 @@ const TABLE_GLYPHS = {
     ['line', { x1: '14', x2: '5', y1: '20', y2: '20' }],
     ['line', { x1: '15', x2: '9', y1: '4', y2: '20' }],
   ],
-  Lock: [
-    ['rect', { height: '11', rx: '2', ry: '2', width: '18', x: '3', y: '11' }],
-    ['path', { d: 'M7 11V7a5 5 0 0 1 10 0v4' }],
-  ],
-  LockOpen: [
-    ['rect', { height: '11', rx: '2', ry: '2', width: '18', x: '3', y: '11' }],
-    ['path', { d: 'M7 11V7a5 5 0 0 1 9.9-1' }],
-  ],
   Minus: [['path', { d: 'M5 12h14' }]],
   PaintBucket: [
     [
@@ -409,8 +392,6 @@ const Grid2X2Icon = makeTableGlyph('Grid2x2');
 const GripHorizontal = makeTableGlyph('GripHorizontal');
 const GripVertical = makeTableGlyph('GripVertical');
 const ItalicIcon = makeTableGlyph('Italic');
-const LockIcon = makeTableGlyph('Lock');
-const LockOpenIcon = makeTableGlyph('LockOpen');
 const MinusIcon = makeTableGlyph('Minus');
 const PaintBucketIcon = makeTableGlyph('PaintBucket');
 const PinIcon = makeTableGlyph('Pin');
@@ -1485,8 +1466,10 @@ type TableSlotExtensionEntry = Readonly<{
   allowWrite?: (tableKey: NodeKey) => boolean;
   kind?: string;
   render?: (ctx: {
+    readonly disabled?: boolean;
     readonly element?: ElementNode;
     readonly event?: React.DragEvent;
+    readonly getSelectedCellKeys?: (current: Editor) => readonly NodeKey[];
     readonly readOnly: boolean;
     readonly tableKey: NodeKey;
   }) => unknown;
@@ -1943,160 +1926,6 @@ function TableMultiCellFormattingGroup() {
   );
 }
 
-function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
-  const editor = useEditor();
-  const lockKeys = hasPlugin(editor, 'lock')
-    ? pluginShortcuts(editor, 'lock').toggle?.keys
-    : undefined;
-  const snapshot = useEditorSelector(
-    (current) => {
-      const selection = tableSelection(current);
-
-      if (
-        !hasPlugin(current, 'lock') ||
-        !selection ||
-        selection.tableKey !== tableNodeKey ||
-        selection.cells.length === 0
-      ) {
-        return null;
-      }
-
-      // Whole-table NodeSelection targets the table itself, not individual cells.
-      const selectedNodes = selectionNodeEntries(current);
-
-      if (selectedNodes.some(([node]) => current.key(node) === tableNodeKey)) {
-        return null;
-      }
-
-      const eligibleKeys: NodeKey[] = [];
-      let inheritedCount = 0;
-
-      for (const [cell] of selection.cells) {
-        const key = current.key(cell);
-
-        if (!key) continue;
-
-        if (isOwnLocked(current, key) || !plateIsLocked(current, key)) {
-          eligibleKeys.push(key);
-        } else {
-          inheritedCount += 1;
-        }
-      }
-      const authoredIntent = hasPlugin(current, 'authored')
-        ? (current.getPort(AuthoredPolicyPort)?.getMode?.() ?? null)
-        : null;
-
-      if (eligibleKeys.length === 0) {
-        return {
-          allOwnLocked: false,
-          authoredIntent,
-          eligibleKeys,
-          inherited: inheritedCount > 0,
-          readOnly: current.state.readOnly,
-        };
-      }
-
-      const allOwnLocked = eligibleKeys.every((key) =>
-        isOwnLocked(current, key)
-      );
-
-      return {
-        allOwnLocked,
-        authoredIntent,
-        eligibleKeys,
-        inherited: false,
-        readOnly: current.state.readOnly,
-      };
-    },
-    {
-      dependsOn: [
-        'configuration',
-        'properties',
-        'structure',
-        'selection',
-        'replace',
-        'readOnly',
-        'authored',
-      ],
-      equalityFn: (left, right) =>
-        left === right ||
-        (left !== null &&
-          right !== null &&
-          left.allOwnLocked === right.allOwnLocked &&
-          left.authoredIntent === right.authoredIntent &&
-          left.inherited === right.inherited &&
-          left.readOnly === right.readOnly &&
-          left.eligibleKeys.length === right.eligibleKeys.length &&
-          left.eligibleKeys.every(
-            (key, index) => key === right.eligibleKeys[index]
-          )),
-    }
-  );
-
-  // Run dry-run admission only when the cell-lock snapshot changes, not on
-  // every keystroke inside the same cell.
-  const canToggle = React.useMemo(() => {
-    if (
-      !snapshot ||
-      snapshot.inherited ||
-      snapshot.readOnly ||
-      snapshot.eligibleKeys.length === 0
-    ) {
-      return false;
-    }
-
-    return editor.can((tx) => {
-      for (const key of snapshot.eligibleKeys) {
-        if (snapshot.allOwnLocked) unlockNodes(tx, { at: key });
-        else lockNodes(tx, { at: key });
-      }
-    });
-  }, [editor, snapshot]);
-
-  const disabled = !snapshot || snapshot.inherited || !canToggle;
-  const lockShortcut = useFormatShortcut()(disabled ? undefined : lockKeys);
-
-  if (!snapshot) return null;
-
-  const isMulti = snapshot.eligibleKeys.length > 1;
-  const baseLabel = snapshot.inherited
-    ? 'Locked by parent'
-    : snapshot.allOwnLocked
-      ? isMulti
-        ? 'Unlock cells'
-        : 'Unlock cell'
-      : isMulti
-        ? 'Lock cells'
-        : 'Lock cell';
-  const tooltip = lockShortcut
-    ? `${baseLabel} (${lockShortcut.label})`
-    : baseLabel;
-
-  return (
-    <ToolbarButton
-      aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
-      aria-label={baseLabel}
-      className={TABLE_TOOLBAR_BUTTON_CLASS}
-      disabled={disabled}
-      pressed={snapshot.allOwnLocked}
-      tooltip={tooltip}
-      onClick={() => {
-        if (disabled || snapshot.eligibleKeys.length === 0) return;
-
-        editor.update((tx) => {
-          for (const key of snapshot.eligibleKeys) {
-            if (snapshot.allOwnLocked) unlockNodes(tx, { at: key });
-            else lockNodes(tx, { at: key });
-          }
-        });
-        focusEditor(editor);
-      }}
-    >
-      {snapshot.allOwnLocked ? <LockOpenIcon /> : <LockIcon />}
-    </ToolbarButton>
-  );
-}
-
 function TableFloatingToolbarContent({
   barRef,
   onOverlayOpenChange,
@@ -2322,15 +2151,29 @@ function TableFloatingToolbarContent({
             )}
 
           <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
-            {hasPlugin(editor, 'lock') && !toolbar.isDisabled && (
-              <TableCellLockButton tableNodeKey={tableNodeKey} />
-            )}
             {readTableSlotExtensions(editor, 'table.toolbar').map(
               (ext, index) =>
                 typeof ext.render === 'function' ? (
                   <React.Fragment key={index}>
                     {
                       ext.render({
+                        disabled: toolbar.isDisabled,
+                        getSelectedCellKeys: (current) => {
+                          const selection = tableSelection(current);
+                          if (
+                            !selection ||
+                            selection.tableKey !== tableNodeKey ||
+                            selection.cells.length === 0
+                          ) {
+                            return [];
+                          }
+                          const keys: NodeKey[] = [];
+                          for (const [cell] of selection.cells) {
+                            const key = current.key(cell);
+                            if (key) keys.push(key);
+                          }
+                          return keys;
+                        },
                         readOnly: editor.state.readOnly,
                         tableKey: tableNodeKey,
                       }) as React.ReactNode

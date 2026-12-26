@@ -40,7 +40,6 @@ import {
   useEditorSelector,
   useModelEditor,
 } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import { UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -55,6 +54,10 @@ import {
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 const loadDocx = () => import('platejs/docx');
 
@@ -221,8 +224,8 @@ function useDocumentImportController({
   const editor = useEditor();
   const model = useModelEditor();
   const readOnly = useEditorReadOnly();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const authoredState = useEditorSelector(
     (current) => {
       if (!hasPlugin(current, AuthoredPlugin)) return 'none';

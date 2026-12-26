@@ -7,7 +7,7 @@ import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 
 import { htmlExportValue } from '@/registry/blocks/html-export/components/editor/html-export-value';
-import { EditorStatic } from '@/registry/components/editor/editor-static';
+import { EditorStatic } from '@/registry/components/editor/editor-shell';
 import {
   EditorClient,
   EditorViewClient,

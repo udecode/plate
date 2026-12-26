@@ -5,7 +5,7 @@ import {
   LIVE_BLOCK_TYPE,
   liveBlockDocStateSet,
 } from '@/registry/components/editor/live-block-schema';
-import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
+import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-shell';
 import {
   createPricingLiveBlockSpec,
   createTrackerLiveBlockSpec,

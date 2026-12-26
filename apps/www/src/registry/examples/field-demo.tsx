@@ -28,11 +28,11 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/hooks/useLocale';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
+import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 import { DateKit } from '@/registry/components/editor/date';
-import { BaseDateKit } from '@/registry/components/editor/date-static';
+import { BaseDateKit } from '@/registry/components/editor/date-shell';
 import {
   Editor,
   EditorContainer,
@@ -45,7 +45,7 @@ import {
   focusField,
   focusNextRequiredField,
 } from '@/registry/components/editor/field';
-import { FieldElementStatic } from '@/registry/components/editor/field-static';
+import { FieldElementStatic } from '@/registry/components/editor/field-shell';
 import { FieldToolbarButton } from '@/registry/components/editor/field-toolbar-button';
 import {
   RedoToolbarButton,
@@ -53,10 +53,10 @@ import {
 } from '@/registry/components/editor/history-toolbar-button';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { MentionKit } from '@/registry/components/editor/mention';
-import { BaseMentionKit } from '@/registry/components/editor/mention-static';
+import { BaseMentionKit } from '@/registry/components/editor/mention-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { TableKit } from '@/registry/components/editor/table';
-import { BaseTableKit } from '@/registry/components/editor/table-static';
+import { BaseTableKit } from '@/registry/components/editor/table-shell';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 
 import {

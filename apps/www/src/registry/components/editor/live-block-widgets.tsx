@@ -39,7 +39,7 @@ import {
   SVG_SOURCE_RE,
 } from './live-block-shared';
 import { LiveBlockRuntimeContext } from './live-block-store';
-import { RecordsChartSvg } from './records-static';
+import { RecordsChartSvg } from './records-shell';
 
 export function LiveBlockSlider({
   bindings,

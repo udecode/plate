@@ -13,7 +13,7 @@ import {
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
-import { useEditorActionGuard } from '@/registry/components/editor/editor';
+import { useEditorActionGuard } from '@/registry/components/editor/editor-action-guard';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';

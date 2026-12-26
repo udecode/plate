@@ -16,7 +16,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import { EditorStatic } from '@/registry/components/editor/editor-static';
+import { EditorStatic } from '@/registry/components/editor/editor-shell';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 import { plural } from '../preview-utils';

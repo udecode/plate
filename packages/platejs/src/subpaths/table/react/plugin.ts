@@ -25,7 +25,7 @@ import {
   tablePasteCells,
 } from '../../../features/table';
 import { withReactExtensions } from '../../../react/react-facets';
-import { tableViewFeature } from '../../../react/table-view-feature';
+import { tableViewFeature } from '../../../react/table-view';
 import { provideViewFeature } from '../../../react/view-features';
 import {
   buildGridSelection,

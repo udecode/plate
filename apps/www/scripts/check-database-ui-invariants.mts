@@ -33,7 +33,7 @@ const MIT_DATABASE_FILES = [
   'database-list.tsx',
   'database-pickers.tsx',
   'database-row-properties.tsx',
-  'database-static.tsx',
+  'database-shell.tsx',
   'database-table.tsx',
   'database-table-parts.tsx',
   'database-timeline.tsx',
@@ -60,7 +60,7 @@ const ROOTS = [
   },
   {
     dir: 'private-apps/agent/src/registry/components/editor',
-    omit: new Set<string>(['database-static.tsx']),
+    omit: new Set<string>(['database-shell.tsx']),
     required: false,
   },
 ] as const;

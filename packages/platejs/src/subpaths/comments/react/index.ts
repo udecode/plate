@@ -52,7 +52,7 @@ import {
   buildCommentRootStream,
   resolveCommentAnchor,
 } from '../../../interchange/comment-anchor.internal';
-import { nodeViews } from '../../../react/node-views-feature';
+import { nodeViews } from '../../../react/node-view';
 import { type Editor, useOptionalEditor } from '../../../react/primitives';
 import { withReactExtensions } from '../../../react/react-facets';
 import { runtimeDecoratorOps } from '../../../react/runtime-decorators.internal';

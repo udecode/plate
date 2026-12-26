@@ -24,7 +24,7 @@ import {
   ACCESS_LABELS,
   APPROVAL_MODE_LABELS,
   formatUtcRun,
-} from '@/registry/components/editor/workspace-ai-drawer-static';
+} from '@/registry/components/editor/workspace-ai-drawer-shell';
 import { ConnectionsPanel } from '@/registry/components/editor/workspace-ai-panels';
 import { useHorizontalScrollFades } from '@/registry/hooks/use-horizontal-scroll-fades';
 

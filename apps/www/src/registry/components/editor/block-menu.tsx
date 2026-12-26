@@ -68,7 +68,6 @@ import { authoredSetView, authoredView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { commentsBegin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { InkPlugin } from 'platejs/ink/react';
 import {
   LockPlugin as CoreLockPlugin,
   lockNodes,
@@ -94,7 +93,6 @@ import {
   fontColorClear,
   fontColorSet,
 } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- ContextMenu disabled state must flush synchronously before contextmenu bubbles to React's delegated listener
 import { flushSync } from 'react-dom';
@@ -147,7 +145,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { useEditorActionGuard } from '@/registry/components/editor/editor';
+import { useEditorActionGuard } from '@/registry/components/editor/editor-action-guard';
 import {
   BACKGROUND_COLORS,
   ScrollableMenuArea,
@@ -157,6 +155,10 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import { recordRecentEditorColor } from '@/registry/lib/editor-colors';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 import {
   getConfiguredHeadingLevels,
   getHeadingLeafFormats,
@@ -847,8 +849,8 @@ function SuggestEditsItem({ Item }: { Item: MenuParts['Item'] }) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
   const readOnly = useEditorReadOnly();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const view = useEditorSelector((current) => authoredView(current), {
     dependsOn: 'authored',
   });
@@ -1261,8 +1263,13 @@ function dispatchForwardedContextMenu(
   }
 }
 
+const INK_PLUGIN_REF = { key: 'ink' } as const;
+
 function BlockContextMenuWithInk({ children }: WrapContentProps) {
-  const inkDrawActive = useViewStore(InkPlugin, (state) => state.tool !== null);
+  const inkDrawActive = useViewStore(
+    INK_PLUGIN_REF,
+    (state: { tool?: unknown }) => state.tool !== null
+  );
 
   return (
     <BlockContextMenuInner inkDrawActive={inkDrawActive}>
@@ -1274,7 +1281,7 @@ function BlockContextMenuWithInk({ children }: WrapContentProps) {
 export function BlockContextMenu({ children }: WrapContentProps) {
   const editor = useEditor();
 
-  if (hasPlugin(editor, InkPlugin)) {
+  if (hasPlugin(editor, 'ink')) {
     return <BlockContextMenuWithInk>{children}</BlockContextMenuWithInk>;
   }
 

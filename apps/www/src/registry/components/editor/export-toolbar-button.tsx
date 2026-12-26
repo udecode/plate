@@ -57,7 +57,7 @@ import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
-import { EditorStatic } from './editor-static';
+import { EditorStatic } from './editor-shell';
 
 type CleanProjection = 'accepted' | 'proposed';
 type ExportFormat = 'docx' | 'html' | 'markdown' | 'pdf';

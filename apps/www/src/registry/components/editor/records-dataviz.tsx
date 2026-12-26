@@ -60,7 +60,7 @@ import {
   resolveRecordsChartConfig,
   resolveRecordsPivotConfig,
 } from './records-plugin';
-import { RecordsChartSvg, RecordsDataTable } from './records-static';
+import { RecordsChartSvg, RecordsDataTable } from './records-shell';
 import {
   formatLedgerDisplayValue,
   isCurrencyLedgerColumn,

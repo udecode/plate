@@ -23,13 +23,13 @@ import {
   PromptInlineCitationChip,
 } from '@/registry/components/editor/chat-inline-citations';
 import { mermaidRenderer } from '@/registry/components/editor/code-block-diagram-mermaid';
-import { CodeBlockElementStatic } from '@/registry/components/editor/code-block-static';
+import { CodeBlockElementStatic } from '@/registry/components/editor/code-block-shell';
 import {
   type DeckLayoutPlan,
   compileSlidePlanToPlateBlocks,
 } from '@/registry/components/editor/deck';
-import { EditorStatic } from '@/registry/components/editor/editor-static';
-import { LinkElementStatic } from '@/registry/components/editor/link-static';
+import { EditorStatic } from '@/registry/components/editor/editor-shell';
+import { LinkElementStatic } from '@/registry/components/editor/link-shell';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
   createStreamingMarkdownPlugins,

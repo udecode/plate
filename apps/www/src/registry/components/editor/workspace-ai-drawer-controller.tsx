@@ -40,7 +40,7 @@ import {
   describeApproval,
   resolveWorkspaceAgentAccess,
   resolveWorkspaceApproval,
-} from '@/registry/components/editor/workspace-ai-drawer-static';
+} from '@/registry/components/editor/workspace-ai-drawer-shell';
 import {
   buildWorkspacePromptCatalog,
   useDrawerOpenShortcut,

@@ -85,7 +85,7 @@ import {
   getBranchVersionLabel,
   MemoryProvenancePill,
   memoryPillClassName,
-} from './agent-memory-static';
+} from './agent-memory-shell';
 
 const SCREEN_REFUSALS = [
   [

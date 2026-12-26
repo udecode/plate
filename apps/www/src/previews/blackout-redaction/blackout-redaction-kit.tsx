@@ -31,9 +31,9 @@ import {
 import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
+import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 
 import { isRedacted, RedactionPlugin } from './blackout-redaction-model';
 import type { SensitiveSpan } from './blackout-redaction-scan';

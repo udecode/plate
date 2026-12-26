@@ -44,7 +44,7 @@ import {
 import { changedListMarkers } from '../../../features/list/lib/listNumbering.internal';
 import { useIsomorphicLayoutEffect } from '../../../react/dom-state';
 import type { EditableSiblingProps } from '../../../react/element';
-import { nodeViews } from '../../../react/node-views-feature';
+import { nodeViews } from '../../../react/node-view';
 import { withReactExtensions } from '../../../react/react-facets';
 import { provideViewFeature } from '../../../react/view-features';
 import { ListPlugin as CoreListPlugin } from '../../root/base';

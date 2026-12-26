@@ -53,7 +53,7 @@ import {
   sameStringArray,
 } from '@/registry/lib/suggestion-review';
 
-import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-static';
+import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-shell';
 import { cancelDetachedPreviewMedia } from './agent-workspace-shell';
 import {
   type AgentWorkspaceLayout,

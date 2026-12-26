@@ -1,5 +1,9 @@
 export { type NavigationFlashTargetOptions } from './attributes';
-export { defineBlockView, defineMarkView } from './block-slots';
+export {
+  defineBlockView,
+  defineMarkView,
+  retainHiddenContentDOMDetach,
+} from './block-slots';
 export type {
   BlockControlSlotProps,
   BlockControlSlotSpec,
@@ -11,22 +15,6 @@ export type {
 } from './contracts';
 export * from './container';
 export type { ContentHistoryReplayEvent } from './plate-view-shared';
-export {
-  ContentBoundaryHost,
-  type ContentBoundaryProps,
-  ContentDOMSliceHost,
-  ContentHole,
-  type ContentHoleProps,
-  detachHiddenTableWrapper,
-  getTableChildContainer,
-  invertNonEditableAncestor,
-  invertWidgetChromeEditable,
-  isEditableFocusedElement,
-  nativeWidgetHostHooks,
-  retainHiddenContentDOMDetach,
-  syncContentDOMEditable,
-  syncWidgetContentReadOnly,
-} from './content-hole';
 export {
   type EditorRootAreas,
   useEditor,
@@ -77,6 +65,7 @@ export {
   type ElementAttributes,
   nodeView,
   nodeViewFacet,
+  nodeViews,
   type NodeViewHydrateMode,
   type NodeViewProps,
   type NodeViewSpec,
@@ -84,7 +73,6 @@ export {
   type ProgressiveHydrationController,
   type ResolvedNodeViewTier,
 } from './node-view';
-export { nodeViews } from './node-views-feature';
 export { Plate, type PlateProps } from './plate';
 export {
   EditorInspectorContext,
@@ -121,7 +109,6 @@ export {
   isEditableTarget,
   isInsideEditor,
   isTypingTarget,
-  matchesShortcut,
   matchShortcut,
   type ShortcutDocumentLike,
   type ShortcutEventLike,

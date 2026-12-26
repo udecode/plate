@@ -441,7 +441,7 @@ const downloadBlob = (blob: Blob, filename: string) => {
 };
 
 const loadPictureKit = () =>
-  import('@/registry/components/editor/board-static').then(
+  import('@/registry/components/editor/board-shell').then(
     ({ BoardPictureKit }) => BoardPictureKit
   );
 

@@ -87,7 +87,7 @@ import { Button } from '@/components/ui/button';
 import {
   BoardImageStaticKit,
   BoardStaticKit,
-} from '@/registry/components/editor/board-static';
+} from '@/registry/components/editor/board-shell';
 import {
   DECK_DESIGN_RECORD_ID,
   DECK_DESIGN_RECORD_SET,

@@ -8,7 +8,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { commentDecorationAttributes } from '@/registry/components/editor/comment-static';
-import { EditorStatic } from '@/registry/components/editor/editor-static';
+import { EditorStatic } from '@/registry/components/editor/editor-shell';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import {

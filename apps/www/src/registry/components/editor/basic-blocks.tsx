@@ -4,9 +4,10 @@ import {
   BlockquoteRules,
   HeadingRules,
   HorizontalRuleRules,
-  provide,
+  domElementSpecFacet,
   editingRuleFacet,
   keymap,
+  provide,
 } from 'platejs';
 import {
   BlockquotePlugin,
@@ -14,23 +15,24 @@ import {
   HorizontalRulePlugin,
   ParagraphPlugin,
   headingToggle,
-  nodeView,
 } from 'platejs/react';
 
-import { BlockquoteElement } from '@/registry/components/editor/blockquote';
-import { HeadingElement } from '@/registry/components/editor/heading';
-import { HrElement } from '@/registry/components/editor/horizontal-rule';
-import { ParagraphElement } from '@/registry/components/editor/paragraph';
+import {
+  BLOCKQUOTE_DOM_SPEC,
+  getHeadingDomSpec,
+  HR_DOM_SPEC,
+  PARAGRAPH_DOM_SPEC,
+} from '@/registry/components/editor/basic-blocks-spec';
 
 export const BasicBlocksKit = [
   ParagraphPlugin,
-  nodeView({
-    spec: () => ParagraphElement.domSpec(),
+  provide(domElementSpecFacet, {
+    renderer: () => PARAGRAPH_DOM_SPEC,
     type: ParagraphPlugin.key,
   }),
   HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
-  nodeView({
-    spec: (element) => HeadingElement.domSpec({ element }),
+  provide(domElementSpecFacet, {
+    renderer: (element) => getHeadingDomSpec(element),
     type: HeadingPlugin.key,
   }),
   provide(editingRuleFacet, {
@@ -77,16 +79,16 @@ export const BasicBlocksKit = [
     },
   }),
   BlockquotePlugin.configure({ inputRules: [BlockquoteRules.markdown()] }),
-  nodeView({
-    spec: () => BlockquoteElement.domSpec(),
+  provide(domElementSpecFacet, {
+    renderer: () => BLOCKQUOTE_DOM_SPEC,
     type: BlockquotePlugin.key,
   }),
   keymap(BlockquotePlugin.key, { toggle: { keys: 'mod+shift+period' } }),
   HorizontalRulePlugin.configure({
     inputRules: [HorizontalRuleRules.markdown()],
   }),
-  nodeView({
-    spec: () => HrElement.domSpec(),
+  provide(domElementSpecFacet, {
+    renderer: () => HR_DOM_SPEC,
     type: HorizontalRulePlugin.key,
   }),
 ] as const;

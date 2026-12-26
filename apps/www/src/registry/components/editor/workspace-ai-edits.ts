@@ -33,7 +33,7 @@ import {
   type WorkspaceAiAccessModel,
   type WorkspaceAiPolicy,
   resolveWorkspaceApproval,
-} from '@/registry/components/editor/workspace-ai-drawer-static';
+} from '@/registry/components/editor/workspace-ai-drawer-shell';
 import {
   clampDelivery,
   editsDeniedMessage,

@@ -97,7 +97,7 @@ import {
   SourceKindBadge,
   formatResearchCostUsd,
   shortResearchDigest,
-} from './deep-research-static';
+} from './deep-research-shell';
 
 export const DEEP_RESEARCH_AUTHOR_ID = 'agent:research:deep-research';
 

@@ -43,34 +43,37 @@ export type PaginationLayoutContextValue = Readonly<{
   layout: unknown;
 }>;
 
-type LayoutListener = () => void;
+type Listener = () => void;
 
 export type HostLayoutStore = {
   introspector: PaginationLayoutIntrospector | null;
-  introspectorListeners: Set<LayoutListener>;
-  keyListeners: Map<string, Set<LayoutListener>>;
-  listeners: Set<LayoutListener>;
-  markerListeners: Set<LayoutListener>;
+  introspectorListeners: Set<Listener>;
+  keyListeners: Map<string, Set<Listener>>;
+  listeners: Set<Listener>;
+  markerListeners: Set<Listener>;
   snapshot: unknown;
 };
 
 export type RefWatcher = {
   key?: string;
   kind: 'introspector' | 'key' | 'marker' | 'snapshot';
-  listener: LayoutListener;
+  listener: Listener;
   ref: RefObject<HTMLElement | null>;
 };
 
 export const HOST_LAYOUT_STORES = new WeakMap<HTMLElement, HostLayoutStore>();
 export const ALL_REF_WATCHERS = new Set<RefWatcher>();
+export const PaginationLayoutContext =
+  createContext<PaginationLayoutContextValue | null>(null);
 
-export function samePaginationBlockLocation(
+export const samePaginationBlockLocation = (
   a: PaginationLayoutBlockLocation | null | undefined,
   b: PaginationLayoutBlockLocation | null | undefined
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return (
+): boolean =>
+  a === b ||
+  Boolean(
+    a &&
+    b &&
     a.pageIndex === b.pageIndex &&
     a.endPageIndex === b.endPageIndex &&
     a.displayPageNumber === b.displayPageNumber &&
@@ -78,7 +81,6 @@ export function samePaginationBlockLocation(
     a.sectionIndex === b.sectionIndex &&
     a.sectionPageIndex === b.sectionPageIndex
   );
-}
 
 export const getHostLayoutStore = (host: HTMLElement): HostLayoutStore =>
   getOrInit(HOST_LAYOUT_STORES, host, () => ({
@@ -99,69 +101,62 @@ export function publishHostLayoutUpdate(
 ): void {
   if (!snapshotChanged && !introspectorChanged) return;
   const store = getHostLayoutStore(host);
-  const prevIntrospector = store.introspector;
+  const prev = store.introspector;
   if (snapshotChanged) store.snapshot = nextSnapshot;
   if (introspectorChanged) store.introspector = nextIntrospector;
-
-  const notified = new Set<LayoutListener>();
-  const notifyOnce = (listener: LayoutListener) => {
-    if (notified.has(listener)) return;
-    notified.add(listener);
-    listener();
+  const seen = new Set<Listener>();
+  const ping = (fn: Listener) => {
+    if (!seen.has(fn)) {
+      seen.add(fn);
+      fn();
+    }
   };
-  const blockLocChanged = (key: string) =>
+  const blockMoved = (k: string) =>
     !samePaginationBlockLocation(
-      prevIntrospector?.getPageOfBlock(key) ?? null,
-      nextIntrospector?.getPageOfBlock(key) ?? null
+      prev?.getPageOfBlock(k),
+      nextIntrospector?.getPageOfBlock(k)
     );
-
-  if (snapshotChanged) store.listeners.forEach(notifyOnce);
+  if (snapshotChanged) store.listeners.forEach(ping);
   if (introspectorChanged) {
-    store.introspectorListeners.forEach(notifyOnce);
-    store.markerListeners.forEach(notifyOnce);
-    for (const [key, keySubs] of store.keyListeners) {
-      if (blockLocChanged(key)) keySubs.forEach(notifyOnce);
+    store.introspectorListeners.forEach(ping);
+    store.markerListeners.forEach(ping);
+    for (const [k, subs] of store.keyListeners) {
+      if (blockMoved(k)) subs.forEach(ping);
     }
   }
-  for (const watcher of ALL_REF_WATCHERS) {
-    if (nextSnapshot !== null && watcher.ref.current !== host) continue;
+  for (const w of ALL_REF_WATCHERS) {
+    if (nextSnapshot !== null && w.ref.current !== host) continue;
     if (
-      (watcher.kind === 'snapshot' && snapshotChanged) ||
+      (w.kind === 'snapshot' && snapshotChanged) ||
       (introspectorChanged &&
-        (watcher.kind === 'introspector' ||
-          watcher.kind === 'marker' ||
-          (watcher.kind === 'key' &&
-            Boolean(watcher.key && blockLocChanged(watcher.key)))))
+        (w.kind === 'introspector' ||
+          w.kind === 'marker' ||
+          (w.kind === 'key' && Boolean(w.key && blockMoved(w.key)))))
     ) {
-      notifyOnce(watcher.listener);
+      ping(w.listener);
     }
   }
 }
 
-export const PaginationLayoutContext =
-  createContext<PaginationLayoutContextValue | null>(null);
-
-type PrimaryEditableRefEntry = {
-  listeners: Set<() => void>;
+type RefEntry = {
+  listeners: Set<Listener>;
   refs: Array<RefObject<HTMLElement | null>>;
 };
+const PRIMARY_REFS = new WeakMap<object, RefEntry>();
+const EMPTY_REF: RefObject<HTMLElement | null> = { current: null };
+const GET_EMPTY_REF = () => EMPTY_REF;
 
-const PRIMARY_EDITABLE_REFS = new WeakMap<object, PrimaryEditableRefEntry>();
-const EMPTY_EDITABLE_REF: RefObject<HTMLElement | null> = { current: null };
-const GET_EMPTY_EDITABLE_REF = () => EMPTY_EDITABLE_REF;
-
-function unwrapPrimaryEditableEditor(editor: object): object {
-  let cur = editor;
-  for (let depth = 0; depth < 16; depth += 1) {
-    const parent = EDITOR_INTERNALS.get(cur as Editor)?.parentEditor;
-    if (!parent || parent === cur) break;
-    cur = parent;
+const unwrapEd = (ed: object): object => {
+  let cur = ed;
+  for (let i = 0; i < 16; i += 1) {
+    const p = EDITOR_INTERNALS.get(cur as Editor)?.parentEditor;
+    if (!p || p === cur) break;
+    cur = p;
   }
   return cur;
-}
-
-const getPrimaryEditableRefEntry = (editor: object): PrimaryEditableRefEntry =>
-  getOrInit(PRIMARY_EDITABLE_REFS, unwrapPrimaryEditableEditor(editor), () => ({
+};
+const getPrimaryEntry = (ed: object): RefEntry =>
+  getOrInit(PRIMARY_REFS, unwrapEd(ed), () => ({
     listeners: new Set(),
     refs: [],
   }));
@@ -170,69 +165,53 @@ export function registerPrimaryEditableRef(
   editor: object,
   ref: RefObject<HTMLElement | null>
 ): () => void {
-  const entry = getPrimaryEditableRefEntry(editor);
-  entry.refs = entry.refs.filter((existing) => existing !== ref);
-  entry.refs.push(ref);
-  entry.listeners.forEach((listener) => listener());
+  const e = getPrimaryEntry(editor);
+  e.refs = [...e.refs.filter((r) => r !== ref), ref];
+  e.listeners.forEach((fn) => fn());
   return () => {
-    const nextRefs = entry.refs.filter((existing) => existing !== ref);
-    if (nextRefs.length !== entry.refs.length) {
-      entry.refs = nextRefs;
-      entry.listeners.forEach((listener) => listener());
+    const next = e.refs.filter((r) => r !== ref);
+    if (next.length !== e.refs.length) {
+      e.refs = next;
+      e.listeners.forEach((fn) => fn());
     }
   };
 }
 
-export function notifyPrimaryEditableRefListeners(editor: object | null): void {
-  if (!editor) return;
-  PRIMARY_EDITABLE_REFS.get(
-    unwrapPrimaryEditableEditor(editor)
-  )?.listeners.forEach((listener) => listener());
-}
+export const notifyPrimaryEditableRefListeners = (ed: object | null): void => {
+  if (ed) PRIMARY_REFS.get(unwrapEd(ed))?.listeners.forEach((fn) => fn());
+};
 
 export function useResolvedPaginationEditableRef(
   editableRef?: RefObject<HTMLElement | null>
 ): RefObject<HTMLElement | null> | undefined {
-  const ctx = useContext(PaginationLayoutContext);
+  const ctxHost = useContext(PaginationLayoutContext)?.hostRef;
   const editor = useOptionalEditor();
-  const editorEditableRef = useEditableRef();
-
-  const ctxHostRef = ctx?.hostRef;
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (editableRef || ctxHostRef || !editor) return NOOP;
-      const entry = getPrimaryEditableRefEntry(editor);
-      entry.listeners.add(onStoreChange);
+  const edRef = useEditableRef();
+  const sub = useCallback(
+    (fn: Listener) => {
+      if (editableRef || ctxHost || !editor) return NOOP;
+      const { listeners } = getPrimaryEntry(editor);
+      listeners.add(fn);
       return () => {
-        entry.listeners.delete(onStoreChange);
+        listeners.delete(fn);
       };
     },
-    [ctxHostRef, editableRef, editor]
+    [ctxHost, editableRef, editor]
   );
-
-  const getSnapshot = useCallback((): RefObject<HTMLElement | null> => {
-    if (editableRef) return editableRef;
-    if (ctxHostRef) return ctxHostRef;
-    if (!editor) return EMPTY_EDITABLE_REF;
-    const refs = PRIMARY_EDITABLE_REFS.get(
-      unwrapPrimaryEditableEditor(editor)
-    )?.refs;
-    return refs?.at(-1) ?? EMPTY_EDITABLE_REF;
-  }, [ctxHostRef, editableRef, editor]);
-
-  const primaryRef = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    GET_EMPTY_EDITABLE_REF
+  const snap = useCallback(
+    () =>
+      editableRef ??
+      ctxHost ??
+      (editor
+        ? (PRIMARY_REFS.get(unwrapEd(editor))?.refs.at(-1) ?? EMPTY_REF)
+        : EMPTY_REF),
+    [ctxHost, editableRef, editor]
   );
+  const primary = useSyncExternalStore(sub, snap, GET_EMPTY_REF);
   return (
     editableRef ??
-    ctxHostRef ??
-    (primaryRef !== EMPTY_EDITABLE_REF
-      ? primaryRef
-      : editor
-        ? editorEditableRef
-        : undefined)
+    ctxHost ??
+    (primary !== EMPTY_REF ? primary : editor ? edRef : undefined)
   );
 }
 
@@ -244,63 +223,52 @@ function usePaginationStoreValue<T>(
   const ctx = useContext(PaginationLayoutContext);
   const targetRef = useResolvedPaginationEditableRef(editableRef);
   const active = kind !== 'key' || Boolean(keyStr);
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
+  const sub = useCallback(
+    (fn: Listener) => {
       if (!active || !targetRef) return NOOP;
-      const watcher: RefWatcher =
+      const w: RefWatcher =
         kind === 'key'
-          ? { key: keyStr, kind, listener: onStoreChange, ref: targetRef }
-          : { kind, listener: onStoreChange, ref: targetRef };
-      ALL_REF_WATCHERS.add(watcher);
-      const host = targetRef.current;
-      const store = host ? getHostLayoutStore(host) : null;
-      let subs: Set<LayoutListener> | undefined;
-      if (store) {
-        subs =
-          kind === 'snapshot'
-            ? store.listeners
-            : kind === 'introspector'
-              ? store.introspectorListeners
-              : getOrInit(store.keyListeners, keyStr, () => new Set());
-        subs.add(onStoreChange);
-      }
+          ? { key: keyStr, kind, listener: fn, ref: targetRef }
+          : { kind, listener: fn, ref: targetRef };
+      ALL_REF_WATCHERS.add(w);
+      const store = targetRef.current
+        ? getHostLayoutStore(targetRef.current)
+        : null;
+      const subs = store
+        ? kind === 'snapshot'
+          ? store.listeners
+          : kind === 'introspector'
+            ? store.introspectorListeners
+            : getOrInit(store.keyListeners, keyStr, () => new Set())
+        : undefined;
+      subs?.add(fn);
       return () => {
-        ALL_REF_WATCHERS.delete(watcher);
-        subs?.delete(onStoreChange);
-        if (kind === 'key' && store && subs?.size === 0) {
+        ALL_REF_WATCHERS.delete(w);
+        subs?.delete(fn);
+        if (kind === 'key' && store && !subs?.size) {
           store.keyListeners.delete(keyStr);
         }
       };
     },
     [active, keyStr, kind, targetRef]
   );
-
-  const getSnapshot = useCallback((): T | null => {
+  const snap = useCallback((): T | null => {
     if (!active) return null;
     const host = targetRef?.current;
+    const store = host ? HOST_LAYOUT_STORES.get(host) : undefined;
     if (kind === 'snapshot') {
-      return (
-        ((host
-          ? HOST_LAYOUT_STORES.get(host)?.snapshot
-          : editableRef
-            ? null
-            : ctx?.layout) as T | null) ?? null
-      );
+      return ((host ? store?.snapshot : editableRef ? null : ctx?.layout) ??
+        null) as T | null;
     }
     const intro = host
-      ? HOST_LAYOUT_STORES.get(host)?.introspector
+      ? store?.introspector
       : editableRef
         ? null
         : ctx?.introspector;
-    return (
-      ((kind === 'introspector'
-        ? intro
-        : intro?.getPageOfBlock(keyStr)) as T | null) ?? null
-    );
+    return ((kind === 'introspector' ? intro : intro?.getPageOfBlock(keyStr)) ??
+      null) as T | null;
   }, [active, ctx, editableRef, keyStr, kind, targetRef]);
-
-  return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
+  return useSyncExternalStore(sub, snap, GET_NULL);
 }
 
 export const usePaginationLayoutSnapshot = <TSnapshot = unknown>(

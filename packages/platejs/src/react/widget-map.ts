@@ -1,29 +1,19 @@
 import {
-  type ComponentType,
-  createElement,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
-
-import type {
-  CompiledPlugins,
-  CompiledSchema,
-  Editor,
-  ElementNode,
-  Path,
+  type CompiledPlugins,
+  type CompiledSchema,
+  componentFacet,
+  type Editor,
+  type ElementNode,
+  isElementNode,
+  type Path,
+  renderStaticFacet,
 } from '../core';
-import type { WidgetHoleInfo } from '../dom/types';
 import {
   isUnknownPreservedElement,
-  type NativeViewFacetCtx,
   type PlateViewProps,
   type ResolvedViewProps,
 } from './plate-view-shared';
-import {
-  type BoundWidgetConfig,
-  getBoundWidgetMap,
-  type WidgetComponentProps,
-} from './widgets';
+import { type BoundWidgetConfig, getBoundWidgetMap } from './widgets';
 
 export function shallowEqualObj(
   a: Readonly<Record<string, unknown>> | undefined,
@@ -47,72 +37,7 @@ export interface WidgetPredOpts {
   readonly props: ResolvedViewProps;
 }
 
-export interface ConfiguredHostBridge {
-  readonly WrapWidget: ComponentType<WidgetComponentProps<any>>;
-  readonly attachMarks: (
-    kit: CompiledPlugins,
-    editor: Editor,
-    ensure: () => NativeViewFacetCtx
-  ) => void;
-  readonly compile: (
-    base: ReadonlyMap<string, BoundWidgetConfig<any>>,
-    kit: CompiledPlugins,
-    schema: CompiledSchema,
-    registry: ResolvedViewProps['registry'],
-    widgets: PlateViewProps['widgets'],
-    components: ResolvedViewProps['components']
-  ) => Map<string, BoundWidgetConfig<any>> | null;
-  readonly hasDynamic: (editor: Editor, opts: WidgetPredOpts) => boolean;
-  readonly portal: (hole: WidgetHoleInfo, props: any) => ReactNode;
-  readonly preds: (
-    editor: Editor,
-    root: string | undefined,
-    getMap: () => ReadonlyMap<string, BoundWidgetConfig<any>>,
-    getOpts: () => WidgetPredOpts,
-    isFast?: () => boolean
-  ) => {
-    readonly hasWidgetComponent: (el: ElementNode) => boolean;
-    readonly isWidgetElement: (el: ElementNode, path?: Path) => boolean;
-    readonly renderWidgetStatic: (
-      el: ElementNode,
-      html: string
-    ) => string | undefined;
-  };
-  readonly subscribeWrappers: (
-    editor: Editor,
-    onCleanup: (fn: () => void) => void,
-    flush: () => void
-  ) => void;
-}
-
-let bridge: ConfiguredHostBridge | null = null;
-export const registerConfiguredBridge = (b: ConfiguredHostBridge): void => {
-  bridge = b;
-};
-export const getConfiguredBridge = (): ConfiguredHostBridge | null => bridge;
-
 export const NativeBlockContent = () => null;
-
-export const ConfiguredWrapWidget = (
-  props: WidgetComponentProps<any>
-): ReactElement | null =>
-  bridge ? createElement(bridge.WrapWidget, props) : null;
-
-export const attachConfiguredMarks = (
-  kit: CompiledPlugins,
-  editor: Editor,
-  ensure: () => NativeViewFacetCtx
-): void => {
-  bridge?.attachMarks(kit, editor, ensure);
-};
-
-export const subscribeConfiguredWrappers = (
-  editor: Editor,
-  onCleanup: (fn: () => void) => void,
-  flush: () => void
-): void => {
-  bridge?.subscribeWrappers(editor, onCleanup, flush);
-};
 
 export function compileWidgetMap(
   kit: CompiledPlugins,
@@ -122,68 +47,114 @@ export function compileWidgetMap(
   components: ResolvedViewProps['components'],
   widgetConfigs?: ResolvedViewProps['widgetConfigs']
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
-  const m = getBoundWidgetMap(kit);
-  let out: Map<string, BoundWidgetConfig<any>> | null = null;
-  const ensure = () => (out ??= new Map(m));
-  if (widgetConfigs?.size) {
-    const dst = ensure();
-    widgetConfigs.forEach((c, t) => dst.set(t, c));
+  const base = getBoundWidgetMap(kit);
+  const statics = kit.getFacet(renderStaticFacet);
+  const configured = kit.getFacet(componentFacet);
+  if (
+    !widgetConfigs?.size &&
+    !statics.size &&
+    !configured.size &&
+    !components &&
+    !widgets
+  ) {
+    return base;
   }
-  const compiled = bridge?.compile(
-    out ?? m,
-    kit,
-    schema,
-    registry,
-    widgets,
-    components
-  );
-  if (compiled) return compiled;
-  if (widgets) {
-    const dst = ensure();
-    for (const [t, w] of Object.entries(widgets)) {
-      const p = dst.get(t);
-      dst.set(t, {
-        component: w,
-        eager: p?.eager ?? true,
-        renderStatic: p?.renderStatic,
-      });
+  const merged = new Map(base);
+  widgetConfigs?.forEach((c, t) => merged.set(t, c));
+  registry?.mergeComponentsIntoWidgetMap(kit, schema, merged, components);
+  for (const [t, w] of Object.entries(widgets ?? {})) {
+    const p = merged.get(t);
+    merged.set(t, {
+      component: w,
+      eager: p?.eager ?? true,
+      renderStatic: p?.renderStatic,
+    });
+  }
+  if (statics.size) {
+    for (const [t, cfg] of merged) {
+      const st = cfg.renderStatic ? undefined : statics.get(t);
+      if (!st) continue;
+      const opts =
+        st.options && Object.keys(st.options).length
+          ? st.options
+          : kit.pluginOptions.get(t);
+      merged.set(t, { ...cfg, renderStatic: (n, h) => st.render(n, h, opts) });
     }
   }
-  return out ?? m;
+  return merged;
 }
 
 export const hasDynamicWidgetPreds = (
   editor: Editor,
-  opts: WidgetPredOpts
+  { decos, hasPh, hasWrap, props: p }: WidgetPredOpts
 ): boolean =>
   Boolean(
-    opts.props.unknownWidget ||
-    opts.decos?.size ||
-    bridge?.hasDynamic(editor, opts)
+    p.unknownWidget ||
+    decos?.size ||
+    p.components?.['*'] ||
+    p.registry?.hasDynamicDomSpecRegistryComponent(editor.state.plugins) ||
+    hasPh ||
+    hasWrap
   );
 
-export const buildSharedWidgetHookPreds = (
+export function buildSharedWidgetHookPreds(
   editor: Editor,
   root: string | undefined,
   getMap: () => ReadonlyMap<string, BoundWidgetConfig<any>>,
   getOpts: () => WidgetPredOpts,
   isFast?: () => boolean
-) =>
-  bridge
-    ? bridge.preds(editor, root, getMap, getOpts, isFast)
-    : {
-        hasWidgetComponent: (el: ElementNode) =>
-          getMap().get(el.type)?.eager !== false,
-        isWidgetElement: (el: ElementNode, path: Path = [0]) => {
-          const o = getOpts();
-          return (
-            getMap().has(el.type) ||
-            Boolean(
-              o.props.unknownWidget && isUnknownPreservedElement(editor, el)
-            ) ||
-            (path.length === 1 && Boolean(o.decos?.has(path[0])))
-          );
-        },
-        renderWidgetStatic: (el: ElementNode, html: string) =>
-          getMap().get(el.type)?.renderStatic?.(el, html),
-      };
+) {
+  const unk = (el: ElementNode, p: ResolvedViewProps) =>
+    Boolean(p.unknownWidget) && isUnknownPreservedElement(editor, el);
+  return {
+    hasWidgetComponent: (el: ElementNode) => {
+      const c = getMap().get(el.type);
+      if (c) return c.eager !== false;
+      if (isFast?.()) return false;
+      const { hasPh, hasWrap, props: p } = getOpts();
+      return Boolean(
+        p.components?.['*'] ||
+        hasPh ||
+        hasWrap ||
+        unk(el, p) ||
+        p.registry?.hasRegistryComponent(editor, el, Boolean(p.unknownWidget))
+      );
+    },
+    isWidgetElement: (el: ElementNode, path: Path = [0]) => {
+      const m = getMap();
+      const { decos, hasPh, hasWrap, props: p } = getOpts();
+      const reg = p.registry;
+      if (isFast?.()) return m.has(el.type) && !reg;
+      const w = Boolean(p.components?.['*']);
+      const be = p.domSpec?.element;
+      const rr = reg?.isRegistryHole(
+        editor,
+        el,
+        path,
+        root,
+        m.has('table') || w,
+        Boolean(p.unknownWidget),
+        hasWrap,
+        p.tableView ?? reg.tableView
+      );
+      return (
+        rr !== 'skip' &&
+        Boolean(
+          rr ||
+          m.has(el.type) ||
+          unk(el, p) ||
+          (w && be?.(el, path) == null) ||
+          (path.length === 1 && decos?.has(path[0])) ||
+          (hasPh &&
+            path.length === 1 &&
+            !path[0] &&
+            !be &&
+            p.editableChrome?.[3]?.(editor, root) &&
+            !el.children.some(isElementNode))
+        )
+      );
+    },
+    renderWidgetStatic: (el: ElementNode, html: string) =>
+      getMap().get(el.type)?.renderStatic?.(el, html),
+  };
+}

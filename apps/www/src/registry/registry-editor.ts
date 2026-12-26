@@ -27,10 +27,22 @@ export const editorComponents: Registry['items'] = [
   },
   {
     dependencies: [],
+    description: 'Lightweight host action-guard context for editor actions.',
+    files: [
+      {
+        path: 'components/editor/editor-action-guard.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-action-guard',
+    type: 'registry:component',
+  },
+  {
+    dependencies: [],
     description: 'Server-safe static editor component.',
     files: [
       {
-        path: 'components/editor/editor-static.tsx',
+        path: 'components/editor/editor-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -249,17 +261,6 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'caption',
     title: 'Caption',
-    type: 'registry:component',
-  },
-  {
-    dependencies: [],
-    files: [
-      {
-        path: 'components/editor/caption-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'caption-static',
     type: 'registry:component',
   },
   {
@@ -833,7 +834,7 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/live-block-static.tsx',
+        path: 'components/editor/live-block-shell.tsx',
         type: 'registry:component',
       },
     ],
@@ -1343,16 +1344,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    files: [
-      {
-        path: 'components/editor/block-list-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'block-list-static',
-    type: 'registry:component',
-  },
-  {
     description: 'A quote component for block quotes.',
     files: [
       {
@@ -1369,16 +1360,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    files: [
-      {
-        path: 'components/editor/blockquote-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'blockquote-static',
-    type: 'registry:component',
-  },
-  {
     description: 'An inline component for code snippets.',
     files: [{ path: 'components/editor/code.tsx', type: 'registry:component' }],
     meta: {
@@ -1387,13 +1368,6 @@ export const editorNodes: Registry['items'] = [
     },
     name: 'code',
     title: 'Code',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      { path: 'components/editor/code-static.tsx', type: 'registry:component' },
-    ],
-    name: 'code-static',
     type: 'registry:component',
   },
   {
@@ -1467,16 +1441,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    files: [
-      {
-        path: 'components/editor/heading-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'heading-static',
-    type: 'registry:component',
-  },
-  {
     description: 'A text highlighter with customizable colors.',
     files: [
       {
@@ -1490,16 +1454,6 @@ export const editorNodes: Registry['items'] = [
     },
     name: 'highlight',
     title: 'Highlight',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
-        path: 'components/editor/highlight-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'highlight-static',
     type: 'registry:component',
   },
   {
@@ -1519,16 +1473,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    files: [
-      {
-        path: 'components/editor/horizontal-rule-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'horizontal-rule-static',
-    type: 'registry:component',
-  },
-  {
     description:
       'Image element with lazy loading, resizing capabilities, and optional caption.',
     files: [
@@ -1543,16 +1487,6 @@ export const editorNodes: Registry['items'] = [
     },
     name: 'media-image',
     title: 'Media Image',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
-        path: 'components/editor/media-image-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'media-image-static',
     type: 'registry:component',
   },
   {
@@ -1600,13 +1534,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    files: [
-      { path: 'components/editor/kbd-static.tsx', type: 'registry:component' },
-    ],
-    name: 'kbd-static',
-    type: 'registry:component',
-  },
-  {
     description: 'An audio player component with caption support.',
     files: [
       {
@@ -1620,16 +1547,6 @@ export const editorNodes: Registry['items'] = [
     },
     name: 'media-audio',
     title: 'Media Audio',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
-        path: 'components/editor/media-audio-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'media-audio-static',
     type: 'registry:component',
   },
   {
@@ -1650,16 +1567,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    files: [
-      {
-        path: 'components/editor/media-embed-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'media-embed-static',
-    type: 'registry:component',
-  },
-  {
     description:
       'A file attachment component with download capability and caption.',
     files: [
@@ -1674,16 +1581,6 @@ export const editorNodes: Registry['items'] = [
     },
     name: 'media-file',
     title: 'Media File',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
-        path: 'components/editor/media-file-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'media-file-static',
     type: 'registry:component',
   },
   {
@@ -1704,16 +1601,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    files: [
-      {
-        path: 'components/editor/media-video-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'media-video-static',
-    type: 'registry:component',
-  },
-  {
     dependencies: [],
     description: 'A paragraph block with background color support.',
     files: [
@@ -1728,17 +1615,6 @@ export const editorNodes: Registry['items'] = [
     },
     name: 'paragraph',
     title: 'Paragraph',
-    type: 'registry:component',
-  },
-  {
-    dependencies: [],
-    files: [
-      {
-        path: 'components/editor/paragraph-static.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'paragraph-static',
     type: 'registry:component',
   },
   {

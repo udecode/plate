@@ -160,7 +160,7 @@ import {
   StoryPreview,
   describeSectionBreak,
   watermarkImageSrc,
-} from './page-chrome-static';
+} from './page-chrome-shell';
 
 export const SectionBreakPlugin = BaseSectionBreakPlugin;
 export const PageFlowPlugin = PlatePageFlowPlugin;

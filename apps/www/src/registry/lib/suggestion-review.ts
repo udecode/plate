@@ -36,7 +36,8 @@ import {
 import { CommentsPlugin } from 'platejs/comments/react';
 import { LockPlugin, isLockRefusal, isLocked } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
-import { isSyncRefusal } from 'platejs/sync';
+
+import { isSyncRefusal } from '@/registry/lib/sync-status';
 
 export const EMPTY_CONFLICT_AUTHORS: readonly string[] = Object.freeze([]);
 

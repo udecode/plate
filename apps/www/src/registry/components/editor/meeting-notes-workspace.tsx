@@ -58,7 +58,7 @@ import {
   MEETING_CONSENT_LABEL,
   meetingCitationPillClassName,
   meetingSpeakerTone,
-} from '@/registry/components/editor/meeting-notes-workspace-static';
+} from '@/registry/components/editor/meeting-notes-workspace-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';

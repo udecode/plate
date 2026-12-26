@@ -19,14 +19,20 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
+import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
   type InlineAIChat,
   InlineAIChatContext,
 } from '@/registry/components/editor/use-chat';
 
-import { EditorStatic } from './editor-static';
+import { EditorStatic } from './editor-shell';
+
+const DEFAULT_AI_PREVIEW_PRESENTATION = [
+  ...BaseBasicBlocksKit,
+  ...BaseBasicMarksKit,
+] as const;
 
 export const isInlineChatBusy = (chat: InlineAIChat | null) =>
   chat?.status === 'submitted' || chat?.status === 'streaming';
@@ -222,7 +228,7 @@ export function AIChatEditor({
   // skipping drafts that were never shown.
   const deferredDraftNodes = React.useDeferredValue(draftNodes);
   const activeDraftNodes = streaming ? deferredDraftNodes : draftNodes;
-  const previewPresentation = presentation ?? BaseEditorKit;
+  const previewPresentation = presentation ?? DEFAULT_AI_PREVIEW_PRESENTATION;
   const hasDraft = activeDraftNodes.length > 0;
   const lastEntry = hasDraft
     ? nodeLast({ children: activeDraftNodes, type: '' }, [])

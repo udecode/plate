@@ -39,7 +39,7 @@ import {
   BaseLinkedViewPlugin,
   parseLinkedViewSpecJson,
 } from './records-autofill-views-plugin';
-import { LinkedViewMapSvgStatic } from './records-autofill-views-static';
+import { LinkedViewMapSvgStatic } from './records-autofill-views-shell';
 
 const LINKED_CURRENCY_RE =
   /\(\$\)|\b(?:arr|mrr|usd|price|budget|amount|revenue|cost)\b/iu;

@@ -149,7 +149,7 @@ export const isEditableFocusedElement = (
  * Removes `contenteditable="false"` from an ancestor of an editable content hole
  * and marks sibling chrome nodes non-editable individually so the single editing host stays intact.
  */
-export function invertNonEditableAncestor(
+function invertNonEditableAncestor(
   ancestor: HTMLElement,
   contentEl: HTMLElement
 ): void {

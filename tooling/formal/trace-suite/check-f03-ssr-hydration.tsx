@@ -8,7 +8,7 @@ import {
   type ElementNode,
   nodeSchema,
 } from '../../../packages/platejs/src/core';
-import { ContentHole } from '../../../packages/platejs/src/react/content-hole';
+import { SlotContent } from '../../../packages/platejs/src/react/block-slots';
 import { nodeView } from '../../../packages/platejs/src/react/node-view';
 import { Plate } from '../../../packages/platejs/src/react/plate';
 import { PlateView } from '../../../packages/platejs/src/react/plate-view';
@@ -192,7 +192,7 @@ export function checkF03(): string {
     assert.equal(widgetEl.getAttribute('data-card-label'), 'v1');
     assert.ok(
       widgetEl.textContent?.includes('card-body'),
-      'ContentHole must keep card-body inside portal'
+      'SlotContent must keep card-body inside portal'
     );
 
     // Verify subscriptions remain alive after StrictMode hydration (no dropped subscriptions)
@@ -216,7 +216,7 @@ export function checkF03(): string {
     );
     assert.ok(
       widgetAfter.textContent?.includes('card-body-updated'),
-      'ContentHole must reflect post-hydration text commits'
+      'SlotContent must reflect post-hydration text commits'
     );
   } finally {
     cleanupRoot(root, container);
@@ -279,7 +279,7 @@ export function checkF03(): string {
     cleanupRoot(strictMountRoot, strictMountContainer);
   }
 
-  // 4. ContentHole StrictMode mount -> cleanup -> remount restores contentDOM cleanly
+  // 4. SlotContent StrictMode mount -> cleanup -> remount restores contentDOM cleanly
   const holeEditor = createParagraphEditor('hole-check');
   const hostParent = document.createElement('div');
   hostParent.setAttribute('data-widget-key', 'k1');
@@ -300,7 +300,7 @@ export function checkF03(): string {
           createElement(
             Plate,
             { editor: holeEditor },
-            createElement(ContentHole, {
+            createElement(SlotContent, {
               contentDOM,
               path: [0],
               readOnly: false,
@@ -311,17 +311,17 @@ export function checkF03(): string {
     });
     assert.ok(
       holeContainer.contains(contentDOM),
-      'ContentHole must mount contentDOM inside host under StrictMode'
+      'SlotContent must mount contentDOM inside host under StrictMode'
     );
   } finally {
     cleanupRoot(holeRoot, holeContainer);
     assert.equal(
       contentDOM.parentElement,
       hostParent,
-      'ContentHole cleanup must restore contentDOM to restoreParent on unmount'
+      'SlotContent cleanup must restore contentDOM to restoreParent on unmount'
     );
     hostParent.remove();
   }
 
-  return 'StrictMode SSR hydration preserved hk/portals/subscriptions + ContentHole restore verified';
+  return 'StrictMode SSR hydration preserved hk/portals/subscriptions + SlotContent restore verified';
 }

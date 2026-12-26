@@ -13,7 +13,7 @@ import type { Editor } from 'platejs/react';
 import { toast } from 'sonner';
 
 import type { ArtifactFileFormat } from './agent-workspace-types';
-import { EditorStatic } from './editor-static';
+import { EditorStatic } from './editor-shell';
 import {
   escapeHtml,
   printHtmlDocument,

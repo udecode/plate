@@ -8,20 +8,7 @@ import {
   useEditorReadOnly,
 } from 'platejs/react';
 
-const HR_DOM_SPEC = Object.freeze({
-  attrs: { draggable: 'true', role: 'separator' },
-  className:
-    'editor-horizontalRule group/selected py-3 after:block after:h-0.5 after:rounded-sm after:bg-border after:transition-colors in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:after:ring-2 in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:after:ring-ring in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:after:ring-offset-2 in-[[contenteditable=true]]:cursor-pointer in-[[contenteditable=true]]:hover:after:bg-muted-foreground/40',
-  tag: 'div',
-  wrappers: [
-    {
-      attrs: { 'data-editor-spacer': 'true' },
-      className:
-        'h-0 overflow-hidden pointer-events-none caret-transparent text-transparent text-[0px] leading-none',
-      tag: 'div',
-    },
-  ],
-});
+import { HR_DOM_SPEC } from './basic-blocks-spec';
 
 export function HrElement(
   props: EditorElementProps<typeof HorizontalRulePlugin>

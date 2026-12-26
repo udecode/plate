@@ -20,12 +20,12 @@ import {
   fieldUpdate,
 } from 'platejs/field';
 
-import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
-import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
-import { BaseDateKit } from '@/registry/components/editor/date-static';
-import { BaseFieldKit } from '@/registry/components/editor/field-static';
-import { BaseMentionKit } from '@/registry/components/editor/mention-static';
-import { BaseTableKit } from '@/registry/components/editor/table-static';
+import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
+import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
+import { BaseDateKit } from '@/registry/components/editor/date-shell';
+import { BaseFieldKit } from '@/registry/components/editor/field-shell';
+import { BaseMentionKit } from '@/registry/components/editor/mention-shell';
+import { BaseTableKit } from '@/registry/components/editor/table-shell';
 
 jsx;
 

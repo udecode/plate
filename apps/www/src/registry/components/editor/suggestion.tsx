@@ -41,7 +41,6 @@ import {
   useIsomorphicLayoutEffect,
   reactRenderFacet,
 } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -69,6 +68,10 @@ import {
   snapshotConflictAuthorById,
   type SuggestionDecisionAction,
 } from '@/registry/lib/suggestion-review';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 const HOVER_REASON_LIMIT = 16;
 
@@ -900,8 +903,8 @@ function SuggestionHoverPill({
   const readOnly = useEditorReadOnly();
   const { activeId, setActiveId } = useActiveAuthored();
   const commentsInstalled = hasPlugin(editor, CommentsPlugin);
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
   const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
   const isOwnGroup =

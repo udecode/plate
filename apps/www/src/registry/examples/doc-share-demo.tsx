@@ -31,7 +31,7 @@ import {
   NamedVersionHistoryPanel,
   TwoDocCompareDialog,
 } from '@/registry/components/editor/doc-share-dialog';
-import { DOC_SHARE_ROLE_LABELS } from '@/registry/components/editor/doc-share-static';
+import { DOC_SHARE_ROLE_LABELS } from '@/registry/components/editor/doc-share-shell';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';

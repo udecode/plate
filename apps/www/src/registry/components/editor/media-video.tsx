@@ -25,10 +25,7 @@ import {
   isInertRemoteMedia,
   PendingRemoteMediaCard,
 } from './inert-remote-media';
-import {
-  getMediaEmbedAspectClass,
-  resolveMediaEmbed,
-} from './media-embed-static';
+import { getMediaEmbedAspectClass, resolveMediaEmbed } from './media-shell';
 import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,

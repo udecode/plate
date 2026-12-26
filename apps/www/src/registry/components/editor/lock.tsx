@@ -1,12 +1,16 @@
 'use client';
 
+import { LockIcon, LockOpenIcon } from 'lucide-react';
 import {
+  AuthoredPolicyPort,
   type ElementNode,
   type Location,
   type NodeKey,
+  focusEditor,
   isElementNode,
   isMultiRangeSelection,
   isRange,
+  pluginShortcuts,
   rangeIsExpanded,
   getEditableElement,
   nodesGet,
@@ -30,13 +34,22 @@ import {
   type LockRefusal,
   isLocked,
   isOwnLocked,
+  lockNodes,
   subscribeLockRefusals,
   unlockNodes,
 } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
-import { useEditor, reactRenderFacet } from 'platejs/react';
+import {
+  type Editor,
+  useEditor,
+  useEditorSelector,
+  reactRenderFacet,
+} from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
+
+import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 const LOCK_REFUSAL_PULSE_MS = 420;
 const LOCK_REFUSAL_TOAST_COOLDOWN_MS = 800;
@@ -412,7 +425,173 @@ export const createLockKit = (options: LockKitOptions = {}) => {
       name: 'afterEditable',
       pluginKey: LockPlugin.key,
     }),
+    provide(slotFacet, {
+      component: {
+        kind: 'lock',
+        render: (ctx: {
+          readonly disabled?: boolean;
+          readonly getSelectedCellKeys?: (
+            current: Editor
+          ) => readonly NodeKey[];
+          readonly tableKey: NodeKey;
+        }) =>
+          ctx.disabled || !ctx.getSelectedCellKeys ? null : (
+            <TableCellLockToolbarButton
+              getSelectedCellKeys={ctx.getSelectedCellKeys}
+              tableNodeKey={ctx.tableKey}
+            />
+          ),
+      },
+      name: 'table.toolbar',
+      pluginKey: LockPlugin.key,
+    }),
   ];
 };
+
+function TableCellLockToolbarButton({
+  getSelectedCellKeys,
+  tableNodeKey,
+}: Readonly<{
+  getSelectedCellKeys: (current: Editor) => readonly NodeKey[];
+  tableNodeKey: NodeKey;
+}>) {
+  const editor = useEditor();
+  const lockKeys = hasPlugin(editor, 'lock')
+    ? pluginShortcuts(editor, 'lock').toggle?.keys
+    : undefined;
+  const snapshot = useEditorSelector(
+    (current) => {
+      if (!hasPlugin(current, 'lock')) return null;
+
+      const cellKeys = getSelectedCellKeys(current);
+      if (cellKeys.length === 0) return null;
+
+      const selectedNodes = selectionNodeEntries(current);
+      if (selectedNodes.some(([node]) => current.key(node) === tableNodeKey)) {
+        return null;
+      }
+
+      const eligibleKeys: NodeKey[] = [];
+      let inheritedCount = 0;
+
+      for (const key of cellKeys) {
+        if (isOwnLocked(current, key) || !isLocked(current, key)) {
+          eligibleKeys.push(key);
+        } else {
+          inheritedCount += 1;
+        }
+      }
+      const authoredIntent = hasPlugin(current, 'authored')
+        ? (current.getPort(AuthoredPolicyPort)?.getMode?.() ?? null)
+        : null;
+
+      if (eligibleKeys.length === 0) {
+        return {
+          allOwnLocked: false,
+          authoredIntent,
+          eligibleKeys,
+          inherited: inheritedCount > 0,
+          readOnly: current.state.readOnly,
+        };
+      }
+
+      const allOwnLocked = eligibleKeys.every((key) =>
+        isOwnLocked(current, key)
+      );
+
+      return {
+        allOwnLocked,
+        authoredIntent,
+        eligibleKeys,
+        inherited: false,
+        readOnly: current.state.readOnly,
+      };
+    },
+    {
+      dependsOn: [
+        'configuration',
+        'properties',
+        'structure',
+        'selection',
+        'replace',
+        'readOnly',
+        'authored',
+      ],
+      equalityFn: (left, right) =>
+        left === right ||
+        (left !== null &&
+          right !== null &&
+          left.allOwnLocked === right.allOwnLocked &&
+          left.authoredIntent === right.authoredIntent &&
+          left.inherited === right.inherited &&
+          left.readOnly === right.readOnly &&
+          left.eligibleKeys.length === right.eligibleKeys.length &&
+          left.eligibleKeys.every(
+            (key, index) => key === right.eligibleKeys[index]
+          )),
+    }
+  );
+
+  const canToggle = React.useMemo(() => {
+    if (
+      !snapshot ||
+      snapshot.inherited ||
+      snapshot.readOnly ||
+      snapshot.eligibleKeys.length === 0
+    ) {
+      return false;
+    }
+
+    return editor.can((tx) => {
+      for (const key of snapshot.eligibleKeys) {
+        if (snapshot.allOwnLocked) unlockNodes(tx, { at: key });
+        else lockNodes(tx, { at: key });
+      }
+    });
+  }, [editor, snapshot]);
+
+  const disabled = !snapshot || snapshot.inherited || !canToggle;
+  const lockShortcut = useFormatShortcut()(disabled ? undefined : lockKeys);
+
+  if (!snapshot) return null;
+
+  const isMulti = snapshot.eligibleKeys.length > 1;
+  const baseLabel = snapshot.inherited
+    ? 'Locked by parent'
+    : snapshot.allOwnLocked
+      ? isMulti
+        ? 'Unlock cells'
+        : 'Unlock cell'
+      : isMulti
+        ? 'Lock cells'
+        : 'Lock cell';
+  const tooltip = lockShortcut
+    ? `${baseLabel} (${lockShortcut.label})`
+    : baseLabel;
+
+  return (
+    <ToolbarButton
+      aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
+      aria-label={baseLabel}
+      className="size-8 sm:size-7 max-lg:pointer-coarse:size-9"
+      disabled={disabled}
+      pressed={snapshot.allOwnLocked}
+      tooltip={tooltip}
+      onClick={() => {
+        if (disabled || snapshot.eligibleKeys.length === 0) return;
+
+        editor.update((tx) => {
+          for (const key of snapshot.eligibleKeys) {
+            if (snapshot.allOwnLocked) unlockNodes(tx, { at: key });
+            else lockNodes(tx, { at: key });
+          }
+        });
+        focusEditor(editor);
+      }}
+    >
+      {snapshot.allOwnLocked ? <LockOpenIcon /> : <LockIcon />}
+    </ToolbarButton>
+  );
+}
 
 export const LockKit = createLockKit();

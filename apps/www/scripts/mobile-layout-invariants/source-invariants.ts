@@ -325,7 +325,7 @@ export const collectGuardedMobileFiles = (rootDir: string): string[] => {
     'apps/www/src/components/code-block-command.tsx',
     'apps/www/src/components/demo-hosts/pagination-host.tsx',
     'apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx',
-    'apps/www/src/registry/components/editor/editor-static.tsx',
+    'apps/www/src/registry/components/editor/editor-shell.tsx',
     'apps/www/src/registry/components/editor/floating-toolbar.tsx',
     'apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx',
     'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',

@@ -32,8 +32,7 @@ import {
 } from '../../../dom/mount-decorators';
 import { highlights } from '../../../dom/options';
 import type { WidgetHoleInfo } from '../../../dom/types';
-import { editableChromeAdapter } from '../../../react/editable-chrome';
-import { ensureConfiguredBridge } from '../../../react/legacy-configured';
+import { editableChromeAdapter } from '../../../react/block-slots';
 import {
   type PageGapSnapshot,
   type PaginationViewportBridge,
@@ -52,7 +51,7 @@ import {
   subscribeSet,
   viewRangeDecorations,
 } from '../../../react/plate-view-shared';
-import { fullNodeViewHost } from '../../../react/table-view-feature';
+import { fullNodeViewHost } from '../../../react/table-view';
 import { mountOverlays, type ViewFeature } from '../../../react/view-features';
 import {
   attachViewInteractions,
@@ -837,7 +836,6 @@ const decorationsOverlayHost = {
 
 /** Opt-in `ViewFeature` enabling structural/runtime decorations, inactive selection overlays, external drop, and view-local UI. */
 export function decorations(): ViewFeature {
-  ensureConfiguredBridge();
   return {
     createHiddenBoundaryRegistry,
     mount: (view) => mountOverlays([externalDropOverlay], view),

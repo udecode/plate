@@ -34,7 +34,7 @@
     {
       "name": "agent-artifact-workspace",
       "files": [
-        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-shell.tsx",
         "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
         "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
         "apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx",

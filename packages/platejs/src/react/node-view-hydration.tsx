@@ -16,7 +16,7 @@ import type {
   CompiledNodeViewEntry,
   ProgressiveHydrationController,
 } from './node-view';
-import { applyStaticFallback } from './node-view-host-sync';
+import { applyStaticFallback } from './node-view';
 import {
   type HydrationBridgeLike,
   type NativeHydrationControllerLike,
@@ -26,34 +26,44 @@ import {
   subscribeSet,
 } from './plate-view-shared';
 
-interface SelectionPinSnapshot {
+type SelectionPins = {
   readonly keys: Set<NodeKey>;
-  readonly topBlockRanges: ReadonlyArray<readonly [number, number]>;
-}
+  readonly ranges: ReadonlyArray<readonly [number, number]>;
+};
+type KeyParkMeta = {
+  h?: number;
+  locked?: boolean;
+  oscCount?: number;
+  oscScroll?: number;
+  restoredAt?: number;
+};
+
+const isProg = (
+  entry: CompiledNodeViewEntry<any> | undefined
+): entry is CompiledNodeViewEntry<any> =>
+  Boolean(entry && (entry.tier === 'viewport' || entry.tier === 'interact'));
 
 function collectSelectionPins(
   editor: Editor,
   root: string | undefined
-): SelectionPinSnapshot {
+): SelectionPins {
   const keys = new Set<NodeKey>();
-  const topBlockRanges: Array<readonly [number, number]> = [];
+  const ranges: Array<readonly [number, number]> = [];
   const sel = selectionGet(editor);
   if (
     !sel ||
     sel.kind === 'record' ||
     normalizeRoot(sel.root) !== normalizeRoot(root)
   ) {
-    return { keys, topBlockRanges };
+    return { keys, ranges };
   }
   const addKey = (p: Path) => {
     const k = plateNodeKey(editor, p, root);
     if (k !== null) keys.add(k);
   };
-  const add = (p?: Path) => {
+  const addAnc = (p?: Path) => {
     if (!p) return;
-    for (let len = 1; len <= p.length; len += 1) {
-      addKey(len === p.length ? p : p.slice(0, len));
-    }
+    for (let len = 1; len <= p.length; len += 1) addKey(p.slice(0, len));
   };
   const addDesc = (node: Descendant, path: Path) => {
     if (!isElementNode(node)) return;
@@ -61,42 +71,450 @@ function collectSelectionPins(
     node.children.forEach((c, i) => addDesc(c, [...path, i]));
   };
   const addRange = (a: Path, f: Path) => {
-    add(a);
-    add(f);
+    addAnc(a);
+    addAnc(f);
     if (a[0] === undefined || f[0] === undefined) return;
     const [lo, hi] = a[0] <= f[0] ? [a[0], f[0]] : [f[0], a[0]];
-    topBlockRanges.push([lo, hi]);
+    ranges.push([lo, hi]);
     if (lo === hi) return;
-    const children = childrenGet(editor, root);
-    const end = Math.min(hi, children.length - 1);
+    const kids = childrenGet(editor, root);
+    const end = Math.min(hi, kids.length - 1);
     if (end - lo > 1024) return;
     for (let i = lo; i <= end; i += 1) {
-      if (i === lo || i === hi) add([i]);
-      else if (children[i]) addDesc(children[i], [i]);
+      if (i === lo || i === hi) addKey([i]);
+      else if (kids[i]) addDesc(kids[i], [i]);
     }
   };
-  if (sel.kind === 'node') sel.paths.forEach(add);
+  if (sel.kind === 'node') sel.paths.forEach(addAnc);
   else if (sel.kind === 'grid') {
-    [sel.tablePath, sel.anchorCellPath, sel.focusCellPath].forEach(add);
+    [sel.tablePath, sel.anchorCellPath, sel.focusCellPath].forEach(addAnc);
   } else if (sel.kind === 'multi-range') {
     sel.ranges.forEach((r) => addRange(r.anchor.path, r.focus.path));
   } else addRange(sel.anchor.path, sel.focus.path);
-  return { keys, topBlockRanges };
+  return { keys, ranges };
 }
 
-interface HydrationControllerCtx {
+function createProgressiveHydrationController(ctx: {
   readonly editable: HTMLElement;
   readonly editor: Editor;
   readonly entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>;
   readonly isComposing: () => boolean;
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;
-}
+}): ProgressiveHydrationController {
+  const { editable, editor, isComposing, root, scrollContainer } = ctx;
+  let currentEntries = ctx.entries;
+  const hydrated = new Set<NodeKey>();
+  const parkable = new Set<NodeKey>();
+  const intersecting = new Set<NodeKey>();
+  const holesByKey = new Map<NodeKey, WidgetHoleInfo>();
+  const hostByKey = new Map<NodeKey, HTMLElement>();
+  const keyByHost = new Map<HTMLElement, NodeKey>();
+  const keyByContainer = new Map<HTMLElement, NodeKey>();
+  const keyMeta = new Map<NodeKey, KeyParkMeta>();
+  const savedH = new Map<HTMLElement, string>();
+  const obsMargin = new Map<HTMLElement, string>();
+  const observers = new Map<string, IntersectionObserver>();
+  const listeners = new Set<() => void>();
+  const ac = new AbortController();
+  const win = editable.ownerDocument.defaultView;
+  const printMql = win?.matchMedia?.('print') ?? null;
+  let isPrinting = Boolean(printMql?.matches);
+  let version = 0;
+  let dragging = false;
+  let destroyed = false;
 
-const isProgEntry = (
-  entry: CompiledNodeViewEntry<any> | undefined
-): entry is CompiledNodeViewEntry<any> =>
-  Boolean(entry && (entry.tier === 'viewport' || entry.tier === 'interact'));
+  const notify = () => {
+    if (destroyed) return;
+    version += 1;
+    notifySetSafe(listeners);
+  };
+  const hostOf = (h: WidgetHoleInfo) =>
+    h.container.parentElement?.hasAttribute('data-widget-key')
+      ? h.container.parentElement
+      : h.container;
+  const entryOf = (h: WidgetHoleInfo | undefined) =>
+    h ? currentEntries.get(h.node.type) : undefined;
+  const metaOf = (k: NodeKey) => getOrInit(keyMeta, k, (): KeyParkMeta => ({}));
+  const markHydrated = (k: NodeKey, e?: CompiledNodeViewEntry<any>) => {
+    if (hydrated.has(k)) return false;
+    hydrated.add(k);
+    if (e?.tier === 'viewport' && e.parkOffscreen) parkable.add(k);
+    return true;
+  };
+  const applyMinH = (k: NodeKey, host: HTMLElement) => {
+    const h = keyMeta.get(k)?.h;
+    if (!h || h <= 0) return;
+    if (!savedH.has(host)) savedH.set(host, host.style.minHeight);
+    host.style.minHeight = `${h}px`;
+  };
+  const restoreMinH = (host: HTMLElement) => {
+    const prev = savedH.get(host);
+    if (prev === undefined) return false;
+    host.style.minHeight = prev;
+    return savedH.delete(host);
+  };
+  const tryPark = (
+    k: NodeKey,
+    e: CompiledNodeViewEntry<any>,
+    hole: WidgetHoleInfo,
+    selPins?: SelectionPins
+  ) => {
+    const meta = keyMeta.get(k);
+    if (
+      !e.parkOffscreen ||
+      e.tier !== 'viewport' ||
+      isPrinting ||
+      isComposing() ||
+      dragging ||
+      meta?.locked
+    ) {
+      return false;
+    }
+    const host = hostOf(hole);
+    const active = editable.ownerDocument.activeElement;
+    const pins = selPins ?? collectSelectionPins(editor, root);
+    const topIdx =
+      !pins.keys.has(k) && pins.ranges.length
+        ? resolveNodePath(editor, hole.node, k, root)?.[0]
+        : undefined;
+    if (
+      editable.hasAttribute('data-editor-dragging') ||
+      host.closest('[data-editor-dragging]') ||
+      (active && host.contains(active)) ||
+      pins.keys.has(k) ||
+      (topIdx !== undefined &&
+        pins.ranges.some(([lo, hi]) => topIdx >= lo && topIdx <= hi)) ||
+      e.isDirty?.(hole.node, k)
+    ) {
+      return false;
+    }
+    if (meta?.restoredAt !== undefined && Date.now() - meta.restoredAt < 250) {
+      const scrollTop = scrollContainer?.scrollTop ?? win?.scrollY ?? 0;
+      if (meta.oscScroll === scrollTop) {
+        meta.oscCount = (meta.oscCount ?? 0) + 1;
+        if (meta.oscCount >= 2) {
+          meta.locked = true;
+          return false;
+        }
+      } else {
+        meta.oscScroll = scrollTop;
+        meta.oscCount = 1;
+      }
+    }
+    const h = host.getBoundingClientRect().height;
+    if (h > 0) metaOf(k).h = h;
+    parkable.delete(k);
+    return hydrated.delete(k);
+  };
+  const parkIdle = (selPins?: SelectionPins) => {
+    let changed = false;
+    for (const k of [...parkable]) {
+      if (intersecting.has(k)) continue;
+      const hole = holesByKey.get(k);
+      const e = entryOf(hole);
+      if (!hole || e?.tier !== 'viewport' || !e.parkOffscreen) {
+        parkable.delete(k);
+      } else if (tryPark(k, e, hole, selPins)) changed = true;
+    }
+    return changed;
+  };
+  const getObserver = (margin: string) => {
+    const IO =
+      win?.IntersectionObserver ??
+      (typeof IntersectionObserver !== 'undefined'
+        ? IntersectionObserver
+        : undefined);
+    if (!IO) return null;
+    return getOrInit(
+      observers,
+      margin,
+      () =>
+        new IO(
+          (ioEntries) => {
+            if (destroyed) return;
+            let changed = false;
+            let pins: SelectionPins | undefined;
+            for (const io of ioEntries) {
+              const k = keyByHost.get(io.target as HTMLElement);
+              const hole = k !== undefined ? holesByKey.get(k) : undefined;
+              const e = entryOf(hole);
+              if (k === undefined || !hole || e?.tier !== 'viewport') continue;
+              if (io.isIntersecting) {
+                intersecting.add(k);
+                if (markHydrated(k, e)) changed = true;
+              } else {
+                intersecting.delete(k);
+                if (
+                  hydrated.has(k) &&
+                  tryPark(
+                    k,
+                    e,
+                    hole,
+                    (pins ??= collectSelectionPins(editor, root))
+                  )
+                ) {
+                  changed = true;
+                }
+              }
+            }
+            if (changed) notify();
+          },
+          { root: scrollContainer ?? null, rootMargin: margin }
+        )
+    );
+  };
+  const unobserve = (host: HTMLElement) => {
+    const m = obsMargin.get(host);
+    if (m !== undefined) {
+      observers.get(m)?.unobserve(host);
+      obsMargin.delete(host);
+    }
+    restoreMinH(host);
+    keyByHost.delete(host);
+  };
+  const hydrateKey = (k: NodeKey) => {
+    const e = entryOf(holesByKey.get(k));
+    return !hydrated.has(k) && isProg(e) && markHydrated(k, e);
+  };
+  const applyStatic = (
+    c: HTMLElement,
+    host: HTMLElement,
+    hole: WidgetHoleInfo,
+    e: CompiledNodeViewEntry<any>
+  ) =>
+    e.renderStatic &&
+    applyStaticFallback(
+      c,
+      host,
+      hole.contentDOM,
+      hole.node,
+      editor.state.schema.isVoid(hole.node.type),
+      Boolean(editor.state.readOnly),
+      e.renderStatic
+    );
+  const setPrinting = (next: boolean) => {
+    isPrinting = next;
+    let changed = false;
+    if (next) {
+      for (const [k, hole] of holesByKey) {
+        const e = entryOf(hole);
+        if (isProg(e) && markHydrated(k, e)) changed = true;
+      }
+    } else changed = parkIdle();
+    if (changed) notify();
+  };
+  const on = (
+    t: EventTarget | null | undefined,
+    names: readonly string[],
+    fn: EventListener,
+    passive = false,
+    capture = true
+  ) => {
+    for (const n of t ? names : []) {
+      t?.addEventListener(n, fn, {
+        capture,
+        ...(passive && { passive: true }),
+        signal: ac.signal,
+      });
+    }
+  };
+  printMql?.addEventListener?.('change', () => setPrinting(printMql.matches), {
+    signal: ac.signal,
+  });
+  on(win, ['beforeprint'], () => setPrinting(true), false, false);
+  on(win, ['afterprint'], () => setPrinting(false), false, false);
+  on(
+    editable,
+    ['pointerover', 'pointerenter', 'pointerdown', 'focusin', 'focus'],
+    (ev) => {
+      const t = ev.target;
+      let cur: HTMLElement | null =
+        t && typeof t === 'object' && 'nodeType' in t
+          ? (t as Node).nodeType === 1
+            ? (t as HTMLElement)
+            : (t as Node).parentElement
+          : null;
+      let changed = false;
+      for (; cur && cur !== editable; cur = cur.parentElement) {
+        const hit = keyByHost.get(cur);
+        if (hit !== undefined && hydrateKey(hit)) changed = true;
+      }
+      if (changed) notify();
+    }
+  );
+  on(editable, ['focusout'], () => parkIdle() && notify());
+  on(editable, ['dragstart'], () => (dragging = true));
+  on(win ?? editable.ownerDocument, ['dragend', 'drop'], () => {
+    if (dragging) {
+      dragging = false;
+      if (parkIdle()) notify();
+    }
+  });
+  on(
+    scrollContainer ?? editable.ownerDocument,
+    ['scroll'],
+    () =>
+      keyMeta.forEach((m) => {
+        m.locked = false;
+        m.oscCount = 0;
+      }),
+    true
+  );
+  const unsub = editor.subscribe((c) => {
+    if (
+      destroyed ||
+      !(c.selectionChanged || c.docChanged || c.sessionSwapped)
+    ) {
+      return;
+    }
+    const pins = collectSelectionPins(editor, root);
+    let changed = false;
+    for (const k of pins.keys) if (hydrateKey(k)) changed = true;
+    if (parkIdle(pins) || changed) notify();
+  });
+
+  const syncHoles = (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => {
+    if (destroyed) return;
+    for (const [k, prevHost] of [...hostByKey]) {
+      const nextHole = holes.get(k);
+      const stillProg = isProg(entryOf(nextHole));
+      if (nextHole && stillProg && hostOf(nextHole) === prevHost) continue;
+      const prevHole = holesByKey.get(k);
+      if (prevHole) keyByContainer.delete(prevHole.container);
+      unobserve(prevHost);
+      hostByKey.delete(k);
+      holesByKey.delete(k);
+      if (!nextHole || !stillProg) {
+        for (const s of [hydrated, parkable, intersecting, keyMeta]) {
+          s.delete(k);
+        }
+      }
+    }
+    const pins = collectSelectionPins(editor, root);
+    let changed = false;
+    for (const [k, hole] of holes) {
+      const e = entryOf(hole);
+      if (!isProg(e)) continue;
+      const prevHole = holesByKey.get(k);
+      if (prevHole && prevHole.container !== hole.container) {
+        keyByContainer.delete(prevHole.container);
+      }
+      holesByKey.set(k, hole);
+      keyByContainer.set(hole.container, k);
+      const host = hostOf(hole);
+      const prevHost = hostByKey.get(k);
+      if (prevHost !== host) {
+        if (prevHost) unobserve(prevHost);
+        hostByKey.set(k, host);
+        keyByHost.set(host, k);
+      }
+      if (!hydrated.has(k)) {
+        if (
+          hole.container.getAttribute('data-widget-static') !== 'true' &&
+          !hole.container.childNodes.length
+        ) {
+          applyStatic(hole.container, host, hole, e);
+        }
+        applyMinH(k, host);
+      }
+      if (e.tier === 'viewport') {
+        const observer = getObserver(e.rootMargin);
+        if (!observer) {
+          if (markHydrated(k, e)) changed = true;
+        } else if (obsMargin.get(host) !== e.rootMargin) {
+          const prevM = obsMargin.get(host);
+          if (prevM !== undefined) observers.get(prevM)?.unobserve(host);
+          observer.observe(host);
+          obsMargin.set(host, e.rootMargin);
+        }
+      }
+      if (
+        !hydrated.has(k) &&
+        (isPrinting || pins.keys.has(k)) &&
+        markHydrated(k, e)
+      ) {
+        changed = true;
+      }
+    }
+    if (changed) notify();
+  };
+
+  const isHydratedEntry = (k: NodeKey, e?: CompiledNodeViewEntry<any>) =>
+    !e || e.tier === 'eager'
+      ? true
+      : e.tier === 'dom'
+        ? false
+        : isPrinting || hydrated.has(k);
+
+  return {
+    destroy() {
+      destroyed = true;
+      ac.abort();
+      unsub();
+      observers.forEach((o) => o.disconnect());
+      savedH.forEach((prev, host) => (host.style.minHeight = prev));
+      for (const c of [
+        savedH,
+        observers,
+        obsMargin,
+        keyByHost,
+        keyByContainer,
+        hostByKey,
+        holesByKey,
+        listeners,
+        hydrated,
+        parkable,
+        intersecting,
+        keyMeta,
+      ]) {
+        c.clear();
+      }
+    },
+    getSnapshot: () => version,
+    hydrateKey(k) {
+      if (!destroyed && markHydrated(k, entryOf(holesByKey.get(k)))) notify();
+    },
+    isHydrated: (hole) => isHydratedEntry(hole.key, entryOf(hole)),
+    isHydratedEntry,
+    onPortalMount(container) {
+      const k = keyByContainer.get(container);
+      if (k === undefined) return;
+      const m = keyMeta.get(k);
+      if (m) m.h = undefined;
+      const hole = holesByKey.get(k);
+      if (hole && restoreMinH(hostOf(hole))) metaOf(k).restoredAt = Date.now();
+    },
+    onPortalUnmount(container) {
+      if (destroyed || !container.isConnected) return;
+      const k = keyByContainer.get(container);
+      const hole = k !== undefined ? holesByKey.get(k) : undefined;
+      const e = entryOf(hole);
+      if (
+        k === undefined ||
+        !hole ||
+        !e ||
+        e.tier === 'eager' ||
+        hydrated.has(k)
+      ) {
+        return;
+      }
+      const host = hostOf(hole);
+      applyStatic(container, host, hole, e);
+      applyMinH(k, host);
+    },
+    subscribe: (l) => subscribeSet(listeners, l),
+    syncHoles,
+    updateEntries(nextEntries) {
+      if (destroyed) return;
+      currentEntries = nextEntries as ReadonlyMap<
+        string,
+        CompiledNodeViewEntry<any>
+      >;
+      if (holesByKey.size) syncHoles(new Map(holesByKey));
+    },
+  };
+}
 
 function createNativeHydrationStore() {
   let ctrl: NativeHydrationControllerLike | null = null;
@@ -135,7 +553,7 @@ function createNativeHydrationStore() {
       if (ctrl && owner?.some((v, i) => v !== nextOwner[i])) teardown();
       if (ctrl) ctrl.updateEntries(ctx.entries);
       else if (
-        [...ctx.entries.values()].some(isProgEntry) &&
+        [...ctx.entries.values()].some(isProg) &&
         (ctrl = createProgressiveHydrationController(ctx))
       ) {
         owner = nextOwner;
@@ -219,453 +637,4 @@ export function NativeHydrationSync({
   ]);
   useLayoutEffect(() => () => store.destroy(), [store]);
   return null;
-}
-
-interface KeyParkMeta {
-  h?: number;
-  locked?: boolean;
-  oscCount?: number;
-  oscScroll?: number;
-  restoredAt?: number;
-}
-
-function createProgressiveHydrationController(
-  ctx: HydrationControllerCtx
-): ProgressiveHydrationController {
-  const { editable, editor, isComposing, root, scrollContainer } = ctx;
-  let currentEntries = ctx.entries;
-  const hydratedKeys = new Set<NodeKey>();
-  const parkableKeys = new Set<NodeKey>();
-  const intersectingKeys = new Set<NodeKey>();
-  const holesByKey = new Map<NodeKey, WidgetHoleInfo>();
-  const hostByKey = new Map<NodeKey, HTMLElement>();
-  const keyByHost = new Map<HTMLElement, NodeKey>();
-  const keyByContainer = new Map<HTMLElement, NodeKey>();
-  const keyMeta = new Map<NodeKey, KeyParkMeta>();
-  const savedMinHeights = new Map<HTMLElement, string>();
-  const observedHostMargin = new Map<HTMLElement, string>();
-  const observersByMargin = new Map<string, IntersectionObserver>();
-  const listeners = new Set<() => void>();
-  const ac = new AbortController();
-  const win = editable.ownerDocument.defaultView;
-  const printMql = win?.matchMedia?.('print') ?? null;
-  let isPrinting = Boolean(printMql?.matches);
-  let version = 0;
-  let draggingActive = false;
-  let destroyed = false;
-
-  const notify = () => {
-    if (destroyed) return;
-    version += 1;
-    notifySetSafe(listeners);
-  };
-  const getHostEl = (hole: WidgetHoleInfo): HTMLElement =>
-    hole.container.parentElement?.hasAttribute('data-widget-key')
-      ? hole.container.parentElement
-      : hole.container;
-  const entryOf = (hole: WidgetHoleInfo | undefined) =>
-    hole ? currentEntries.get(hole.node.type) : undefined;
-  const metaOf = (key: NodeKey) =>
-    getOrInit(keyMeta, key, (): KeyParkMeta => ({}));
-  const markHydrated = (key: NodeKey, entry?: CompiledNodeViewEntry<any>) => {
-    if (hydratedKeys.has(key)) return false;
-    hydratedKeys.add(key);
-    if (entry?.tier === 'viewport' && entry.parkOffscreen) {
-      parkableKeys.add(key);
-    }
-    return true;
-  };
-  const applyParkedMinHeight = (key: NodeKey, host: HTMLElement) => {
-    const h = keyMeta.get(key)?.h;
-    if (!h || h <= 0) return;
-    if (!savedMinHeights.has(host)) {
-      savedMinHeights.set(host, host.style.minHeight);
-    }
-    host.style.minHeight = `${h}px`;
-  };
-  const restoreSavedMinHeight = (host: HTMLElement) => {
-    const prev = savedMinHeights.get(host);
-    if (prev === undefined) return false;
-    host.style.minHeight = prev;
-    return savedMinHeights.delete(host);
-  };
-  const tryParkKey = (
-    key: NodeKey,
-    entry: CompiledNodeViewEntry<any>,
-    hole: WidgetHoleInfo,
-    selPins?: SelectionPinSnapshot
-  ): boolean => {
-    const meta = keyMeta.get(key);
-    if (
-      !entry.parkOffscreen ||
-      entry.tier !== 'viewport' ||
-      isPrinting ||
-      isComposing() ||
-      draggingActive ||
-      meta?.locked
-    ) {
-      return false;
-    }
-    const host = getHostEl(hole);
-    const active = editable.ownerDocument.activeElement;
-    const pins = selPins ?? collectSelectionPins(editor, root);
-    const topIdx =
-      !pins.keys.has(key) && pins.topBlockRanges.length
-        ? resolveNodePath(editor, hole.node, key, root)?.[0]
-        : undefined;
-    if (
-      editable.hasAttribute('data-editor-dragging') ||
-      host.closest('[data-editor-dragging]') ||
-      (active && host.contains(active)) ||
-      pins.keys.has(key) ||
-      (topIdx !== undefined &&
-        pins.topBlockRanges.some(([lo, hi]) => topIdx >= lo && topIdx <= hi)) ||
-      entry.isDirty?.(hole.node, key)
-    ) {
-      return false;
-    }
-    if (meta?.restoredAt !== undefined && Date.now() - meta.restoredAt < 250) {
-      const scrollTop = scrollContainer?.scrollTop ?? win?.scrollY ?? 0;
-      if (meta.oscScroll === scrollTop) {
-        meta.oscCount = (meta.oscCount ?? 0) + 1;
-        if (meta.oscCount >= 2) {
-          meta.locked = true;
-          return false;
-        }
-      } else {
-        meta.oscScroll = scrollTop;
-        meta.oscCount = 1;
-      }
-    }
-    const h = host.getBoundingClientRect().height;
-    if (h > 0) metaOf(key).h = h;
-    parkableKeys.delete(key);
-    return hydratedKeys.delete(key);
-  };
-  const tryParkIdle = (selPins?: SelectionPinSnapshot) => {
-    let changed = false;
-    for (const key of [...parkableKeys]) {
-      if (intersectingKeys.has(key)) continue;
-      const hole = holesByKey.get(key);
-      const entry = entryOf(hole);
-      if (!hole || entry?.tier !== 'viewport' || !entry.parkOffscreen) {
-        parkableKeys.delete(key);
-      } else if (tryParkKey(key, entry, hole, selPins)) changed = true;
-    }
-    return changed;
-  };
-  const getObserver = (margin: string): IntersectionObserver | null => {
-    const IO =
-      win?.IntersectionObserver ??
-      (typeof IntersectionObserver !== 'undefined'
-        ? IntersectionObserver
-        : undefined);
-    if (!IO) return null;
-    return getOrInit(
-      observersByMargin,
-      margin,
-      () =>
-        new IO(
-          (ioEntries) => {
-            if (destroyed) return;
-            let changed = false;
-            let selPins: SelectionPinSnapshot | undefined;
-            for (const ioEntry of ioEntries) {
-              const key = keyByHost.get(ioEntry.target as HTMLElement);
-              const hole = key !== undefined ? holesByKey.get(key) : undefined;
-              const entry = entryOf(hole);
-              if (key === undefined || !hole || entry?.tier !== 'viewport') {
-                continue;
-              }
-              if (ioEntry.isIntersecting) {
-                intersectingKeys.add(key);
-                if (markHydrated(key, entry)) changed = true;
-              } else {
-                intersectingKeys.delete(key);
-                if (
-                  hydratedKeys.has(key) &&
-                  tryParkKey(
-                    key,
-                    entry,
-                    hole,
-                    (selPins ??= collectSelectionPins(editor, root))
-                  )
-                ) {
-                  changed = true;
-                }
-              }
-            }
-            if (changed) notify();
-          },
-          { root: scrollContainer ?? null, rootMargin: margin }
-        )
-    );
-  };
-  const unobserveHost = (host: HTMLElement) => {
-    const margin = observedHostMargin.get(host);
-    if (margin !== undefined) {
-      observersByMargin.get(margin)?.unobserve(host);
-      observedHostMargin.delete(host);
-    }
-    restoreSavedMinHeight(host);
-    keyByHost.delete(host);
-  };
-  const hydrateKey = (key: NodeKey) => {
-    const entry = entryOf(holesByKey.get(key));
-    return (
-      !hydratedKeys.has(key) && isProgEntry(entry) && markHydrated(key, entry)
-    );
-  };
-  const applyStaticForHole = (
-    container: HTMLElement,
-    host: HTMLElement,
-    hole: WidgetHoleInfo,
-    entry: CompiledNodeViewEntry<any>
-  ) =>
-    entry.renderStatic &&
-    applyStaticFallback(
-      container,
-      host,
-      hole.contentDOM,
-      hole.node,
-      editor.state.schema.isVoid(hole.node.type),
-      Boolean(editor.state.readOnly),
-      entry.renderStatic
-    );
-  const setPrinting = (next: boolean) => {
-    isPrinting = next;
-    let changed = false;
-    if (next) {
-      for (const [key, hole] of holesByKey) {
-        const entry = entryOf(hole);
-        if (isProgEntry(entry) && markHydrated(key, entry)) changed = true;
-      }
-    } else changed = tryParkIdle();
-    if (changed) notify();
-  };
-  const on = (
-    target: EventTarget | null | undefined,
-    names: readonly string[],
-    fn: EventListener,
-    passive = false,
-    capture = true
-  ) => {
-    for (const n of target ? names : []) {
-      target?.addEventListener(n, fn, {
-        capture,
-        ...(passive && { passive: true }),
-        signal: ac.signal,
-      });
-    }
-  };
-  printMql?.addEventListener?.('change', () => setPrinting(printMql.matches), {
-    signal: ac.signal,
-  });
-  on(win, ['beforeprint'], () => setPrinting(true), false, false);
-  on(win, ['afterprint'], () => setPrinting(false), false, false);
-  on(
-    editable,
-    ['pointerover', 'pointerenter', 'pointerdown', 'focusin', 'focus'],
-    (event) => {
-      const t = event.target;
-      let cur: HTMLElement | null =
-        t && typeof t === 'object' && 'nodeType' in t
-          ? (t as Node).nodeType === 1
-            ? (t as HTMLElement)
-            : (t as Node).parentElement
-          : null;
-      let changed = false;
-      for (; cur && cur !== editable; cur = cur.parentElement) {
-        const hit = keyByHost.get(cur);
-        if (hit !== undefined && hydrateKey(hit)) changed = true;
-      }
-      if (changed) notify();
-    }
-  );
-  on(editable, ['focusout'], () => tryParkIdle() && notify());
-  on(editable, ['dragstart'], () => (draggingActive = true));
-  on(win ?? editable.ownerDocument, ['dragend', 'drop'], () => {
-    if (draggingActive) {
-      draggingActive = false;
-      if (tryParkIdle()) notify();
-    }
-  });
-  on(
-    scrollContainer ?? editable.ownerDocument,
-    ['scroll'],
-    () =>
-      keyMeta.forEach((m) => {
-        m.locked = false;
-        m.oscCount = 0;
-      }),
-    true
-  );
-
-  const unsubCommit = editor.subscribe((commit) => {
-    if (
-      destroyed ||
-      !(commit.selectionChanged || commit.docChanged || commit.sessionSwapped)
-    ) {
-      return;
-    }
-    const selPins = collectSelectionPins(editor, root);
-    let changed = false;
-    for (const key of selPins.keys) if (hydrateKey(key)) changed = true;
-    if (tryParkIdle(selPins) || changed) notify();
-  });
-
-  const syncHoles = (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => {
-    if (destroyed) return;
-    for (const [key, prevHost] of [...hostByKey]) {
-      const nextHole = holes.get(key);
-      const stillProg = isProgEntry(entryOf(nextHole));
-      if (nextHole && stillProg && getHostEl(nextHole) === prevHost) continue;
-      const prevHole = holesByKey.get(key);
-      if (prevHole) keyByContainer.delete(prevHole.container);
-      unobserveHost(prevHost);
-      hostByKey.delete(key);
-      holesByKey.delete(key);
-      if (!nextHole || !stillProg) {
-        for (const s of [
-          hydratedKeys,
-          parkableKeys,
-          intersectingKeys,
-          keyMeta,
-        ]) {
-          s.delete(key);
-        }
-      }
-    }
-    const selPins = collectSelectionPins(editor, root);
-    let changed = false;
-    for (const [key, hole] of holes) {
-      const entry = entryOf(hole);
-      if (!isProgEntry(entry)) continue;
-      const prevHole = holesByKey.get(key);
-      if (prevHole && prevHole.container !== hole.container) {
-        keyByContainer.delete(prevHole.container);
-      }
-      holesByKey.set(key, hole);
-      keyByContainer.set(hole.container, key);
-      const host = getHostEl(hole);
-      const prevHost = hostByKey.get(key);
-      if (prevHost !== host) {
-        if (prevHost) unobserveHost(prevHost);
-        hostByKey.set(key, host);
-        keyByHost.set(host, key);
-      }
-      if (!hydratedKeys.has(key)) {
-        if (
-          hole.container.getAttribute('data-widget-static') !== 'true' &&
-          !hole.container.childNodes.length
-        ) {
-          applyStaticForHole(hole.container, host, hole, entry);
-        }
-        applyParkedMinHeight(key, host);
-      }
-      if (entry.tier === 'viewport') {
-        const observer = getObserver(entry.rootMargin);
-        if (!observer) {
-          if (markHydrated(key, entry)) changed = true;
-        } else if (observedHostMargin.get(host) !== entry.rootMargin) {
-          const prevMargin = observedHostMargin.get(host);
-          if (prevMargin !== undefined) {
-            observersByMargin.get(prevMargin)?.unobserve(host);
-          }
-          observer.observe(host);
-          observedHostMargin.set(host, entry.rootMargin);
-        }
-      }
-      if (
-        !hydratedKeys.has(key) &&
-        (isPrinting || selPins.keys.has(key)) &&
-        markHydrated(key, entry)
-      ) {
-        changed = true;
-      }
-    }
-    if (changed) notify();
-  };
-
-  const isHydratedEntry = (key: NodeKey, entry?: CompiledNodeViewEntry<any>) =>
-    !entry || entry.tier === 'eager'
-      ? true
-      : entry.tier === 'dom'
-        ? false
-        : isPrinting || hydratedKeys.has(key);
-
-  return {
-    destroy() {
-      destroyed = true;
-      ac.abort();
-      unsubCommit();
-      observersByMargin.forEach((o) => o.disconnect());
-      savedMinHeights.forEach((prev, host) => (host.style.minHeight = prev));
-      for (const c of [
-        savedMinHeights,
-        observersByMargin,
-        observedHostMargin,
-      ]) {
-        c.clear();
-      }
-      for (const c of [keyByHost, keyByContainer, hostByKey, holesByKey]) {
-        c.clear();
-      }
-      for (const c of [
-        listeners,
-        hydratedKeys,
-        parkableKeys,
-        intersectingKeys,
-        keyMeta,
-      ]) {
-        c.clear();
-      }
-    },
-    getSnapshot: () => version,
-    hydrateKey(key) {
-      if (!destroyed && markHydrated(key, entryOf(holesByKey.get(key)))) {
-        notify();
-      }
-    },
-    isHydrated: (hole) => isHydratedEntry(hole.key, entryOf(hole)),
-    isHydratedEntry,
-    onPortalMount(container) {
-      const key = keyByContainer.get(container);
-      if (key === undefined) return;
-      const m = keyMeta.get(key);
-      if (m) m.h = undefined;
-      const hole = holesByKey.get(key);
-      if (hole && restoreSavedMinHeight(getHostEl(hole))) {
-        metaOf(key).restoredAt = Date.now();
-      }
-    },
-    onPortalUnmount(container) {
-      if (destroyed || !container.isConnected) return;
-      const key = keyByContainer.get(container);
-      const hole = key !== undefined ? holesByKey.get(key) : undefined;
-      const entry = entryOf(hole);
-      if (
-        key === undefined ||
-        !hole ||
-        !entry ||
-        entry.tier === 'eager' ||
-        hydratedKeys.has(key)
-      ) {
-        return;
-      }
-      const host = getHostEl(hole);
-      applyStaticForHole(container, host, hole, entry);
-      applyParkedMinHeight(key, host);
-    },
-    subscribe: (listener) => subscribeSet(listeners, listener),
-    syncHoles,
-    updateEntries(nextEntries) {
-      if (destroyed) return;
-      currentEntries = nextEntries as ReadonlyMap<
-        string,
-        CompiledNodeViewEntry<any>
-      >;
-      if (holesByKey.size) syncHoles(new Map(holesByKey));
-    },
-  };
 }

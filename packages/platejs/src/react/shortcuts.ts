@@ -212,5 +212,3 @@ export const matchShortcut = (
   (options.platform
     ? isHotkey(keys, { platform: options.platform }, event)
     : isHotkey(keys, event)) && shouldHandleShortcut(event, options);
-
-export { matchShortcut as matchesShortcut };

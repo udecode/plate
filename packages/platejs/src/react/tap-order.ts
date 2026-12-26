@@ -1,31 +1,24 @@
-const TAP_ORDER_SYMBOL = Symbol.for('platejs.vnext.tapOrder');
-const TAP_ORDER_MOUNT_SYMBOL = Symbol.for('platejs.vnext.tapOrderMount');
-
-interface TapOrderSharedState {
-  readonly latePresses: WeakSet<Event>;
-  readonly strayClicks: WeakSet<Event>;
-  readonly unreleasedPresses: WeakMap<Event, { dragOrMenu: Event | null }>;
-}
-
+const TAP_SYM = Symbol.for('platejs.vnext.tapOrder');
+const TAP_MOUNT_SYM = Symbol.for('platejs.vnext.tapOrderMount');
+type State = {
+  readonly late: WeakSet<Event>;
+  readonly stray: WeakSet<Event>;
+  readonly unreleased: WeakMap<Event, Event | null>;
+};
 const holder = globalThis as Record<symbol, any>;
-const getTapOrderState = (): TapOrderSharedState | undefined =>
-  holder[TAP_ORDER_SYMBOL];
-
-const isHeldIn = (shared: TapOrderSharedState, press: Event): boolean => {
-  const state = shared.unreleasedPresses.get(press);
-  return Boolean(
-    state && (!state.dragOrMenu || state.dragOrMenu.defaultPrevented)
-  );
+const getState = (): State | undefined => holder[TAP_SYM];
+const isHeldIn = (s: State, p: Event) => {
+  const m = s.unreleased.get(p);
+  return s.unreleased.has(p) && (!m || m.defaultPrevented);
 };
-
 export const isHeldPress = (press: Event, buttons: number): boolean => {
-  const shared = getTapOrderState();
-  return shared ? isHeldIn(shared, press) : (buttons & 1) !== 0;
+  const s = getState();
+  return s ? isHeldIn(s, press) : (buttons & 1) !== 0;
 };
-export const isLatePress = (event: Event): boolean =>
-  Boolean(getTapOrderState()?.latePresses.has(event));
-export const isStrayClick = (event: Event): boolean =>
-  Boolean(getTapOrderState()?.strayClicks.has(event));
+export const isLatePress = (ev: Event): boolean =>
+  Boolean(getState()?.late.has(ev));
+export const isStrayClick = (ev: Event): boolean =>
+  Boolean(getState()?.stray.has(ev));
 
 const RECORDERS =
   /*#__PURE__*/
@@ -37,24 +30,22 @@ function mountTapOrder(
   if (!view) return undefined;
   let rec = RECORDERS.get(view);
   if (!rec) {
-    if (!holder[TAP_ORDER_SYMBOL]) {
-      holder[TAP_ORDER_SYMBOL] = {
-        latePresses: new WeakSet<Event>(),
-        strayClicks: new WeakSet<Event>(),
-        unreleasedPresses: new WeakMap(),
+    if (!holder[TAP_SYM]) {
+      holder[TAP_SYM] = {
+        late: new WeakSet(),
+        stray: new WeakSet(),
+        unreleased: new WeakMap(),
       };
     }
-    const shared: TapOrderSharedState = holder[TAP_ORDER_SYMBOL];
+    const s: State = holder[TAP_SYM];
     let held: Event | null = null;
     let last: { at: number; paired: boolean } | null = null;
-    const release = () => {
-      if (held) shared.unreleasedPresses.delete(held);
+    const rel = () => {
+      if (held) s.unreleased.delete(held);
       held = null;
     };
-    const noteDrag: EventListener = (ev) => {
-      if (held && isHeldIn(shared, held)) {
-        shared.unreleasedPresses.set(held, { dragOrMenu: ev });
-      }
+    const markDrag: EventListener = (ev) => {
+      if (held && isHeldIn(s, held)) s.unreleased.set(held, ev);
     };
     const ac = new AbortController();
     const cap = { capture: true, passive: true, signal: ac.signal };
@@ -63,42 +54,37 @@ function mountTapOrder(
     on('click', (ev) => {
       const m = ev as MouseEvent;
       if (!m.detail) return;
-      if (m.isTrusted) release();
-      if (last && !last.paired && m.timeStamp === last.at) {
-        shared.strayClicks.add(m);
-      }
+      if (m.isTrusted) rel();
+      if (last && !last.paired && m.timeStamp === last.at) s.stray.add(m);
     });
-    on('contextmenu', noteDrag);
-    on('dragstart', noteDrag);
+    on('contextmenu', markDrag);
+    on('dragstart', markDrag);
     on('mousedown', (ev) => {
       if ((ev as MouseEvent).button !== 0) return;
-      release();
+      rel();
       if (
         last &&
         (ev.timeStamp < last.at || (!last.paired && ev.timeStamp === last.at))
       ) {
         last.paired = true;
-        shared.latePresses.add(ev);
+        s.late.add(ev);
       } else {
         held = ev;
-        shared.unreleasedPresses.set(ev, { dragOrMenu: null });
+        s.unreleased.set(ev, null);
       }
     });
     on('mouseup', (ev) => {
       if ((ev as MouseEvent).button !== 0) return;
-      last = {
-        at: ev.timeStamp,
-        paired: Boolean(held && isHeldIn(shared, held)),
-      };
-      release();
+      last = { at: ev.timeStamp, paired: Boolean(held && isHeldIn(s, held)) };
+      rel();
     });
-    on('blur', release, { signal: ac.signal } as any);
+    on('blur', rel, { signal: ac.signal } as any);
     RECORDERS.set(
       view,
       (rec = {
         mounts: 0,
         stop: () => {
-          release();
+          rel();
           ac.abort();
         },
       })
@@ -117,6 +103,6 @@ function mountTapOrder(
   };
 }
 
-export function registerTapOrder(): void {
-  holder[TAP_ORDER_MOUNT_SYMBOL] = mountTapOrder;
-}
+export const registerTapOrder = (): void => {
+  holder[TAP_MOUNT_SYM] = mountTapOrder;
+};

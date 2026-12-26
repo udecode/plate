@@ -1,6 +1,4 @@
 import React, {
-  createElement,
-  Fragment,
   type HTMLAttributes,
   type ReactElement,
   type Ref,
@@ -10,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 
+import { facet, trailingBlockClickFacet } from '../core';
 import {
   collectPluginSlotComponents,
   FollowCaretContext,
@@ -27,7 +26,6 @@ import {
   isEligibleTrailingBlockClick,
   isTrailingBlockScrollbarClick,
   type TrailingBlockPointerDown,
-  tryFocusOrAppendTrailingBlockBelow,
 } from './trailing-block';
 
 /** Renders a layout wrapper container connected to the active editor kit. */
@@ -62,76 +60,87 @@ export function EditorContainer({
 
   useEffect(() => {
     if (!node) return undefined;
-    const onFocus = (ev: FocusEvent) => {
-      if (ev.target !== node) return;
-      const from = ev.relatedTarget;
-      if (from instanceof Node && node.contains(from)) return;
-      const editable = node.querySelector<HTMLElement>(
-        '[data-editor="true"][contenteditable="true"]'
-      );
-      editable?.focus({ preventScroll: true });
-    };
-    node.addEventListener('focus', onFocus);
-    return () => node.removeEventListener('focus', onFocus);
-  }, [node]);
-
-  useEffect(() => {
-    if (!node || !editor?.state.plugins.pluginKeys.has('trailingBlock')) {
-      return undefined;
-    }
-    let down: TrailingBlockPointerDown | null = null;
     const ac = new AbortController();
+    const { signal } = ac;
     node.addEventListener(
-      'pointerdown',
+      'focus',
       (ev) => {
-        down = captureTrailingBlockPointerDown(ev, node);
-      },
-      { capture: true, signal: ac.signal }
-    );
-    node.addEventListener(
-      'pointerdown',
-      (ev) => {
-        if (ev.defaultPrevented) down = { eligible: false };
-      },
-      { signal: ac.signal }
-    );
-    node.addEventListener(
-      'click',
-      (ev) => {
-        const prev = down;
-        down = null;
-        const ed = editorRef.current;
         if (
-          ed &&
-          isEligibleTrailingBlockClick(prev, ev, node) &&
-          !isTrailingBlockScrollbarClick(node, ev.clientX, ev.clientY)
+          ev.target === node &&
+          !(ev.relatedTarget instanceof Node && node.contains(ev.relatedTarget))
         ) {
-          tryFocusOrAppendTrailingBlockBelow(ed, ev.clientY);
+          node
+            .querySelector<HTMLElement>(
+              '[data-editor="true"][contenteditable="true"]'
+            )
+            ?.focus({ preventScroll: true });
         }
       },
-      { signal: ac.signal }
+      { signal }
     );
+    const trailingClick = editor
+      ? facet(editor, trailingBlockClickFacet)
+      : undefined;
+    if (trailingClick) {
+      let down: TrailingBlockPointerDown | null = null;
+      node.addEventListener(
+        'pointerdown',
+        (ev) => {
+          down = captureTrailingBlockPointerDown(ev, node);
+        },
+        { capture: true, signal }
+      );
+      node.addEventListener(
+        'pointerdown',
+        (ev) => {
+          if (ev.defaultPrevented) down = { eligible: false };
+        },
+        { signal }
+      );
+      node.addEventListener(
+        'click',
+        (ev) => {
+          const prev = down;
+          down = null;
+          const ed = editorRef.current;
+          if (
+            ed &&
+            isEligibleTrailingBlockClick(prev, ev, node) &&
+            !isTrailingBlockScrollbarClick(node, ev.clientX, ev.clientY)
+          ) {
+            trailingClick(ed, ev.clientY);
+          }
+        },
+        { signal }
+      );
+    }
     return () => ac.abort();
-  }, [node, editor, editorRef]);
+  }, [editor, editorRef, node]);
 
   const before = collectPluginSlotComponents(editor, 'beforeContainer');
   const after = collectPluginSlotComponents(editor, 'afterContainer');
-  const el = React.createElement(
-    'div',
-    { ...props, className, 'data-editor-container': 'true', ref: handleRef },
-    createElement(FollowCaretContext.Provider, { value: 'root' }, children)
+  const el = (
+    <div
+      {...props}
+      className={className}
+      data-editor-container="true"
+      ref={handleRef}
+    >
+      <FollowCaretContext.Provider value="root">
+        {children}
+      </FollowCaretContext.Provider>
+    </div>
   );
-  return !before.length && !after.length
-    ? el
-    : createElement(
-        Fragment,
-        null,
-        ...before.map(({ component: Comp, key }) =>
-          React.createElement(Comp, { containerRef, key })
-        ),
-        el,
-        ...after.map(({ component: Comp, key }) =>
-          React.createElement(Comp, { containerRef, key })
-        )
-      );
+  if (!before.length && !after.length) return el;
+  return (
+    <>
+      {before.map(({ component: Comp, key }) => (
+        <Comp containerRef={containerRef} key={key} />
+      ))}
+      {el}
+      {after.map(({ component: Comp, key }) => (
+        <Comp containerRef={containerRef} key={key} />
+      ))}
+    </>
+  );
 }

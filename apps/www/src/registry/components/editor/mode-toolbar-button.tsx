@@ -30,7 +30,6 @@ import {
 } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -54,6 +53,10 @@ import {
   decideSuggestionBatch,
   type SuggestionDecisionAction,
 } from '@/registry/lib/suggestion-review';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 const MODE_ITEMS = {
   editing: {
@@ -111,8 +114,8 @@ function ModeToolbarButtonContent({
   authoredMode: 'editing' | 'preview' | 'suggestion' | null;
 }) {
   const editor = useEditor();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const viewing = useEditorSelector((current) => isEditorViewing(current), {
     dependsOn: 'readOnly',
   });

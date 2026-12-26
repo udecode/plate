@@ -25,7 +25,7 @@ import {
   getMediaEmbedAspectClass,
   parseGenericEmbedUrl,
   resolveMediaEmbed,
-} from './media-embed-static';
+} from './media-shell';
 import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,

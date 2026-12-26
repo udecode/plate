@@ -1,5 +1,5 @@
 import { BoardPlugin as CoreBoardPlugin } from '../../../features/board';
-import { nodeViews } from '../../../react/node-views-feature';
+import { nodeViews } from '../../../react/node-view';
 import { withReactExtensions } from '../../../react/react-facets';
 import { provideViewFeature } from '../../../react/view-features';
 

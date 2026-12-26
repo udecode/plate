@@ -32,7 +32,7 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { EditorStatic } from '@/registry/components/editor/editor-static';
+import { EditorStatic } from '@/registry/components/editor/editor-shell';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
 import {
   RedoToolbarButton,

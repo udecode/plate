@@ -16,7 +16,7 @@ import {
 } from '@/registry/components/editor/editor';
 import { InkKit } from '@/registry/components/editor/ink';
 import { LiveBlockKit } from '@/registry/components/editor/live-block';
-import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
+import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-shell';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 import { aiUser } from '@/registry/components/editor/use-chat';

@@ -159,8 +159,8 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
     template: 'components/editor/editor.tsx',
   },
   {
-    canonical: 'components/editor/editor-static.tsx',
-    template: 'components/editor/editor-static.tsx',
+    canonical: 'components/editor/editor-shell.tsx',
+    template: 'components/editor/editor-shell.tsx',
   },
   {
     canonical: 'components/editor/floating-popover.tsx',

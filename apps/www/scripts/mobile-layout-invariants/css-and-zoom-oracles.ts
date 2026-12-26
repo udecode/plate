@@ -121,7 +121,7 @@ const extractHorizontalExportPaddingExpr = (
 
 export const checkHtmlExportPaddingFormula = (
   paddingShorthand: string,
-  file = 'apps/www/src/registry/components/editor/editor-static.tsx'
+  file = 'apps/www/src/registry/components/editor/editor-shell.tsx'
 ): MobileLayoutViolation[] => {
   const violations: MobileLayoutViolation[] = [];
   const horizontalExpr = extractHorizontalExportPaddingExpr(paddingShorthand);

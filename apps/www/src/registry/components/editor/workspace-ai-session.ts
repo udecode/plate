@@ -42,7 +42,7 @@ import {
 import type {
   WorkspaceAiAccessModel,
   WorkspaceAiPolicy,
-} from '@/registry/components/editor/workspace-ai-drawer-static';
+} from '@/registry/components/editor/workspace-ai-drawer-shell';
 
 export type WorkspaceAiDrawerTools = WorkspaceAiToolsBundle<
   AgentConnectorManifest,
