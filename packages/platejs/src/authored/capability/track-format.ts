@@ -3,44 +3,64 @@ import {
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
   type Path,
   pluginElementType,
   sameValue,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
-import {
-  GRID_PENDING_MESSAGE,
-  GRID_UNSUPPORTED_MESSAGE,
-  GRID_DELETED_MESSAGE,
-} from '../contracts';
-import { getTableGridPending } from '../grid-pending';
+import { GRID_UNSUPPORTED_MESSAGE } from '../contracts';
 import {
   getAuthoredEntries,
   getMarkAuthor,
   getMarkChangeId,
+  isFormatMark,
+  isSafePropKey,
+  isSingleTextElement,
   isTableCellElement,
   isTableElement,
   isTableRowElement,
-  isSingleTextElement,
   isVoidElementLike,
+  readMarkBeforeValue,
+  toAuthoredProp,
 } from '../node-helpers';
 import { markPastedNodesInserted } from '../paste';
-import { isPlainRecord } from '../verdict-helpers';
 import { currentAuthorId, getHostEditor, isTargetLocked } from './session';
 import { applyInlineWrap } from './track-structure';
 import {
   type AuthoredTxContext,
   emitGridRefusal,
   getTxIgnoreGridIds,
-  getTxSharedFormatId,
-  getTxSharedGridId,
+  getTxSharedChangeId,
   makeInlineMark,
   makeSugId,
 } from './tx-context';
 import { refuseSingleTextEdit } from './tx-nav';
-import { checkInsideStruckTable, markSubtreeDeleted } from './tx-table';
+import {
+  checkInsideStruckTable,
+  markSubtreeDeleted,
+  readCellSpan,
+  refuseTablePendingOrStruck,
+} from './tx-table';
+
+const isSpanPropValid = (
+  cellRec: Readonly<Record<string, unknown>>,
+  props: Readonly<Record<string, unknown>>,
+  key: 'colSpan' | 'rowSpan'
+): boolean => {
+  if (!Object.hasOwn(props, key)) return true;
+  const cur = readCellSpan(cellRec, key);
+  const next = props[key];
+  return (
+    (next == null && cur > 1) ||
+    (typeof next === 'number' && Number.isSafeInteger(next) && next > cur)
+  );
+};
+
+const toFormatWrite = (value: unknown) =>
+  value === undefined
+    ? { kind: 'unset' }
+    : { kind: 'set', value: cloneValue(value) };
 
 const buildFormatPropMarks = (
   ctx: AuthoredTxContext,
@@ -53,77 +73,52 @@ const buildFormatPropMarks = (
   readonly nextAuthored: Array<Record<string, unknown>>;
   readonly nextProps: Record<string, unknown>;
 } => {
-  const existing = getAuthoredEntries(curNode).map((m) => cloneValue(m));
+  const existing = getAuthoredEntries(curNode).map(cloneValue);
   const nextProps: Record<string, unknown> = {};
   let changed = false;
 
   const normalizeFalse = isTextNode(curNode);
+  const normVal = (v: unknown) =>
+    normalizeFalse && v === false ? undefined : v;
   const orderedKeys = Object.keys(props).sort((a, b) =>
     a === 'type' ? -1 : b === 'type' ? 1 : 0
   );
   for (const k of orderedKeys) {
-    if (
-      k === 'authored' ||
-      k === 'children' ||
-      k === 'text' ||
-      !isSafeObjectKey(k)
-    ) {
-      continue;
-    }
-    const rawPrev = Object.hasOwn(curNode, k) ? curNode[k] : undefined;
-    const prevNorm = normalizeFalse && rawPrev === false ? undefined : rawPrev;
+    if (!isSafePropKey(k)) continue;
+    const prevNorm = normVal(
+      Object.hasOwn(curNode, k) ? curNode[k] : undefined
+    );
     const rawNext = props[k];
-    const nextNorm = normalizeFalse && rawNext === false ? undefined : rawNext;
+    const nextNorm = normVal(rawNext);
     if (sameValue(prevNorm, nextNorm)) continue;
     changed = true;
     nextProps[k] = rawNext;
 
-    // If reversing an existing own-author pending format mark for this key back to its before value, withdraw it.
     let ownIdx = -1;
+    let priorFormatId: string | undefined;
     for (let i = existing.length - 1; i >= 0; i -= 1) {
       const m = existing[i];
-      if (
-        (m.kind === 'format' || m.kind === 'update') &&
-        m.key === k &&
-        getMarkAuthor(m) === actor
-      ) {
+      if (!isFormatMark(m) || m.key !== k) continue;
+      priorFormatId ??= getMarkChangeId(m) || undefined;
+      if (getMarkAuthor(m) === actor) {
         ownIdx = i;
         break;
       }
     }
     if (ownIdx >= 0) {
       const ownMark = existing[ownIdx];
-      const ownBefore = Object.hasOwn(ownMark, 'before')
-        ? ownMark.before
-        : isPlainRecord(ownMark.prev) && Object.hasOwn(ownMark.prev, k)
-          ? ownMark.prev[k]
-          : undefined;
-      const ownBeforeNorm =
-        normalizeFalse && ownBefore === false ? undefined : ownBefore;
-      if (sameValue(ownBeforeNorm, nextNorm)) {
+      if (sameValue(normVal(readMarkBeforeValue(ownMark, k).value), nextNorm)) {
         existing.splice(ownIdx, 1);
-        continue;
+      } else {
+        existing[ownIdx] = {
+          ...ownMark,
+          ...(isTableRowElement(curNode) && k === 'height'
+            ? { change: sharedId }
+            : {}),
+          write: toFormatWrite(nextNorm),
+        };
       }
-      existing[ownIdx] = {
-        ...ownMark,
-        ...(isTableRowElement(curNode) && k === 'height'
-          ? { change: sharedId }
-          : {}),
-        write:
-          nextNorm === undefined
-            ? { kind: 'unset' }
-            : { kind: 'set', value: cloneValue(nextNorm) },
-      };
       continue;
-    }
-
-    let priorFormatId: string | undefined;
-    for (let i = existing.length - 1; i >= 0; i -= 1) {
-      const m = existing[i];
-      if ((m.kind === 'format' || m.kind === 'update') && m.key === k) {
-        priorFormatId = getMarkChangeId(m) || undefined;
-        break;
-      }
     }
 
     existing.push(
@@ -136,10 +131,7 @@ const buildFormatPropMarks = (
           ...(priorFormatId ? { after: priorFormatId } : {}),
           ...(prevNorm === undefined ? {} : { before: prevNorm }),
           key: k,
-          write:
-            nextNorm === undefined
-              ? { kind: 'unset' }
-              : { kind: 'set', value: cloneValue(nextNorm) },
+          write: toFormatWrite(nextNorm),
         }
       )
     );
@@ -171,7 +163,7 @@ export const applyInlineSetLeafMarks = (
     return;
   }
   const actor = currentAuthorId(ctx.session);
-  const fmtId = getTxSharedFormatId(ctx);
+  const fmtId = getTxSharedChangeId(ctx);
   const { changed, nextAuthored, nextProps } = buildFormatPropMarks(
     ctx,
     curNode,
@@ -184,10 +176,7 @@ export const applyInlineSetLeafMarks = (
   ctx.session.allowInternalInlineAuthored = true;
   ctx.origSetLeafMarks(
     path,
-    {
-      ...nextProps,
-      authored: nextAuthored.length > 0 ? nextAuthored : undefined,
-    },
+    { ...nextProps, authored: toAuthoredProp(nextAuthored) },
     docRoot
   );
 };
@@ -280,20 +269,7 @@ export const applyInlineSetNodeProps = (
     if (ctx.txTableWidthUpdated) return;
     const ignored = getTxIgnoreGridIds(ctx);
     if (ctx.withdrawingColumn) ignored.add(ctx.withdrawingColumn);
-    const pending = getTableGridPending(curNode, ignored);
-    if (pending.hasStruckTable) {
-      emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
-      return;
-    }
-    if (
-      pending.hasPendingColumn ||
-      pending.hasPendingRow ||
-      pending.hasPendingColumnWidths ||
-      pending.hasPendingSpan
-    ) {
-      emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
-      return;
-    }
+    if (refuseTablePendingOrStruck(ctx, curNode, ignored)) return;
     ctx.txTableWidthUpdated = true;
   }
   const touchesSpan =
@@ -301,31 +277,10 @@ export const applyInlineSetNodeProps = (
     (Object.hasOwn(props, 'colSpan') || Object.hasOwn(props, 'rowSpan'));
   if (touchesSpan) {
     const cellRec = curNode as Readonly<Record<string, unknown>>;
-    const curColSpan =
-      typeof cellRec.colSpan === 'number' &&
-      Number.isFinite(cellRec.colSpan) &&
-      cellRec.colSpan > 1
-        ? Math.floor(cellRec.colSpan)
-        : 1;
-    const curRowSpan =
-      typeof cellRec.rowSpan === 'number' &&
-      Number.isFinite(cellRec.rowSpan) &&
-      cellRec.rowSpan > 1
-        ? Math.floor(cellRec.rowSpan)
-        : 1;
-    const colSpanValid =
-      !Object.hasOwn(props, 'colSpan') ||
-      (props.colSpan == null && curColSpan > 1) ||
-      (typeof props.colSpan === 'number' &&
-        Number.isSafeInteger(props.colSpan) &&
-        props.colSpan > curColSpan);
-    const rowSpanValid =
-      !Object.hasOwn(props, 'rowSpan') ||
-      (props.rowSpan == null && curRowSpan > 1) ||
-      (typeof props.rowSpan === 'number' &&
-        Number.isSafeInteger(props.rowSpan) &&
-        props.rowSpan > curRowSpan);
-    if (!colSpanValid || !rowSpanValid) {
+    if (
+      !isSpanPropValid(cellRec, props, 'colSpan') ||
+      !isSpanPropValid(cellRec, props, 'rowSpan')
+    ) {
       emitGridRefusal(ctx, GRID_UNSUPPORTED_MESSAGE);
       return;
     }
@@ -333,21 +288,12 @@ export const applyInlineSetNodeProps = (
     const tableNode = tablePath
       ? getNodeAtDoc(curDoc, tablePath, docRoot)
       : null;
-    if (tableNode && isTableElement(tableNode)) {
-      const pending = getTableGridPending(tableNode, getTxIgnoreGridIds(ctx));
-      if (pending.hasStruckTable) {
-        emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
-        return;
-      }
-      if (
-        pending.hasPendingColumn ||
-        pending.hasPendingRow ||
-        pending.hasPendingColumnWidths ||
-        pending.hasPendingSpan
-      ) {
-        emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
-        return;
-      }
+    if (
+      tableNode &&
+      isTableElement(tableNode) &&
+      refuseTablePendingOrStruck(ctx, tableNode, getTxIgnoreGridIds(ctx))
+    ) {
+      return;
     }
     ctx.session.txCellSpanExpanded = true;
   }
@@ -372,10 +318,7 @@ export const applyInlineSetNodeProps = (
       return;
     }
   }
-  const fmtId =
-    touchesTableWidths || touchesSpan
-      ? getTxSharedGridId(ctx)
-      : getTxSharedFormatId(ctx);
+  const fmtId = getTxSharedChangeId(ctx);
   let effectiveProps: Readonly<Record<string, unknown>> =
     touchesTableWidths && 'columnWidths' in props && 'colSizes' in props
       ? { columnWidths: props.columnWidths }
@@ -445,10 +388,7 @@ export const applyInlineSetNodeProps = (
   ctx.session.allowInternalInlineAuthored = true;
   ctx.origSetNodeProps(
     path,
-    {
-      ...nextProps,
-      authored: nextAuthored.length > 0 ? nextAuthored : undefined,
-    },
+    { ...nextProps, authored: toAuthoredProp(nextAuthored) },
     docRoot
   );
 };

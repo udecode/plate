@@ -6,12 +6,12 @@ import {
   type Path,
   type Step,
 } from '../core';
-import { getTableGridPending } from './grid-pending';
+import { getTableGridPending, hasAnyPendingGrid } from './grid-pending';
 import {
   getAuthoredEntries,
   isStruckNode,
-  isTableCellElement,
   isTableElement,
+  isTablePart,
   isTableRowElement,
 } from './node-helpers';
 
@@ -29,13 +29,7 @@ export function conflictsWithGridEdit(
       if (!isTableElement(table)) continue;
       if (removingRows && depth === 0) return false;
       const pending = getTableGridPending(table);
-      return (
-        pending.hasPendingColumn ||
-        pending.hasPendingRow ||
-        pending.hasPendingColumnWidths ||
-        pending.hasPendingSpan ||
-        pending.hasStruckTable
-      );
+      return hasAnyPendingGrid(pending) || pending.hasStruckTable;
     }
     return false;
   };
@@ -138,14 +132,7 @@ export function editsStruckGrid(
     if (!('path' in step)) return false;
     for (let depth = 1; depth <= step.path.length; depth++) {
       const part = getNodeAtDoc(doc, step.path.slice(0, depth), step.root);
-      if (
-        (isTableElement(part) ||
-          isTableRowElement(part) ||
-          isTableCellElement(part)) &&
-        isStruckNode(part)
-      ) {
-        return true;
-      }
+      if (isTablePart(part) && isStruckNode(part)) return true;
     }
     return false;
   });

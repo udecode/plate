@@ -2,6 +2,7 @@ import type { ElementNode } from '../core';
 import {
   getAuthoredEntries,
   getMarkChangeId,
+  isFormatMark,
   isTableCellElement,
   isTableRowElement,
 } from './node-helpers';
@@ -37,9 +38,7 @@ export function getTableGridPending(
       .map(getMarkChangeId)
   );
   const hasPendingColumnWidths = activeEntries(table).some(
-    (m) =>
-      (m.kind === 'format' || m.kind === 'update') &&
-      (m.key === 'columnWidths' || m.key === 'colSizes')
+    (m) => isFormatMark(m) && (m.key === 'columnWidths' || m.key === 'colSizes')
   );
 
   let hasStruckRow = false;
@@ -65,10 +64,7 @@ export function getTableGridPending(
     for (const cell of row.children) {
       if (!isTableCellElement(cell)) continue;
       for (const m of activeEntries(cell)) {
-        if (
-          (m.kind === 'format' || m.kind === 'update') &&
-          (m.key === 'colSpan' || m.key === 'rowSpan')
-        ) {
+        if (isFormatMark(m) && (m.key === 'colSpan' || m.key === 'rowSpan')) {
           hasPendingSpan = true;
         }
         const cid = getMarkChangeId(m);
@@ -92,44 +88,39 @@ export function getTableGridPending(
   };
 }
 
+export type TableGridPending = ReturnType<typeof getTableGridPending>;
+
+export function hasAnyPendingGrid(pending: TableGridPending): boolean {
+  return (
+    pending.hasPendingRow ||
+    pending.hasPendingColumn ||
+    pending.hasPendingColumnWidths ||
+    pending.hasPendingSpan
+  );
+}
+
 export function collectTableGridMarkIds(table: ElementNode): Set<string> {
   const ids = new Set<string>();
-  const addId = (entry: Readonly<Record<string, unknown>>) => {
-    ids.add(getMarkChangeId(entry) ?? '__anon__');
-  };
-  for (const m of getAuthoredEntries(table)) {
-    if (
-      m.kind === 'delete' ||
-      m.kind === 'insert' ||
-      ((m.kind === 'format' || m.kind === 'update') &&
-        (m.key === 'columnWidths' || m.key === 'colSizes'))
-    ) {
-      addId(m);
-    }
-  }
-  for (const row of table.children) {
-    if (!isTableRowElement(row)) continue;
-    for (const m of getAuthoredEntries(row)) {
+  const addNodeMarks = (node: unknown, formatKeys: readonly string[]) => {
+    for (const m of getAuthoredEntries(node)) {
       if (
         m.kind === 'delete' ||
         m.kind === 'insert' ||
-        ((m.kind === 'format' || m.kind === 'update') &&
-          (m.key === 'height' || m.key === 'size'))
+        (isFormatMark(m) &&
+          typeof m.key === 'string' &&
+          formatKeys.includes(m.key))
       ) {
-        addId(m);
+        ids.add(getMarkChangeId(m) ?? '__anon__');
       }
     }
+  };
+  addNodeMarks(table, ['columnWidths', 'colSizes']);
+  for (const row of table.children) {
+    if (!isTableRowElement(row)) continue;
+    addNodeMarks(row, ['height', 'size']);
     for (const cell of row.children) {
-      if (!isTableCellElement(cell)) continue;
-      for (const m of getAuthoredEntries(cell)) {
-        if (
-          m.kind === 'delete' ||
-          m.kind === 'insert' ||
-          ((m.kind === 'format' || m.kind === 'update') &&
-            (m.key === 'colSpan' || m.key === 'rowSpan'))
-        ) {
-          addId(m);
-        }
+      if (isTableCellElement(cell)) {
+        addNodeMarks(cell, ['colSpan', 'rowSpan']);
       }
     }
   }

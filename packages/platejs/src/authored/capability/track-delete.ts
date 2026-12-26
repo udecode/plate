@@ -4,19 +4,24 @@ import {
   isTextNode,
   type Path,
   type Point,
+  type TextNode,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
   getAuthoredEntries,
   getMarkAuthor,
-  isStruckNode,
-  makeCollapsedTextSel,
-  isSingleTextElement,
   getSingleInlineAuthor,
+  isSingleTextElement,
+  isStruckNode,
   sameNonReviewMarks,
 } from '../node-helpers';
-import { currentAuthorId, isTargetLocked, getHostEditor } from './session';
-import { type AuthoredTxContext, makeInlineMark } from './tx-context';
+import { currentAuthorId, getHostEditor, isTargetLocked } from './session';
+import {
+  appendAuthoredMark,
+  type AuthoredTxContext,
+  makeInlineMark,
+  setRedirectedCaret,
+} from './tx-context';
 import {
   findNearestLiveLeafInParent,
   mergeAdjacentEqualTextLeaves,
@@ -87,8 +92,7 @@ export const applyInlineDelete = (
     const pt: Point = preferForward
       ? { offset: end, path }
       : { offset: start, path };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    return setRedirectedCaret(ctx, pt, docRoot);
   }
 
   // 2. Own [insert:actor] leaf (including nested inside another author's insert): delete characters directly.
@@ -125,28 +129,24 @@ export const applyInlineDelete = (
             pt
           ) ?? pt;
         recordInlineDeleteRedirect(ctx, path, start, docRoot, pt);
-        ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-        return pt;
+        return setRedirectedCaret(ctx, pt, docRoot);
       }
     }
     const pt: Point = { offset: start, path };
     recordInlineDeleteRedirect(ctx, path, start, docRoot, pt);
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    return setRedirectedCaret(ctx, pt, docRoot);
   }
 
   const deletedText = leaf.text.slice(start, end);
   const nextSib = parent.children[leafIdx + 1];
   const prevSib = leafIdx > 0 ? parent.children[leafIdx - 1] : undefined;
+  const isOwnAdjacentDelete = (sib: unknown): sib is TextNode =>
+    isTextNode(sib) &&
+    getSingleInlineAuthor(sib, 'delete') === actor &&
+    sameNonReviewMarks(sib, leaf);
 
   // 3. Coalesce backward into adjacent trailing [delete:actor] leaf (contiguous Backspaces -> 1 proposal).
-  if (
-    end === leaf.text.length &&
-    nextSib &&
-    isTextNode(nextSib) &&
-    getSingleInlineAuthor(nextSib, 'delete') === actor &&
-    sameNonReviewMarks(nextSib, leaf)
-  ) {
+  if (end === leaf.text.length && isOwnAdjacentDelete(nextSib)) {
     const nextPath = [...parentPath, leafIdx + 1];
     const mergedLen = deletedText.length + nextSib.text.length;
     ctx.origDeleteText(path, start, delLen, docRoot);
@@ -157,33 +157,23 @@ export const applyInlineDelete = (
         offset: mergedLen,
         path: [...parentPath, leafIdx],
       });
-      const pt: Point =
-        prevSib && isTextNode(prevSib)
-          ? {
-              offset: prevSib.text.length,
-              path: [...parentPath, leafIdx - 1],
-            }
-          : { offset: 0, path: [...parentPath, leafIdx] };
-      ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-      return pt;
+      return setRedirectedCaret(
+        ctx,
+        isTextNode(prevSib)
+          ? { offset: prevSib.text.length, path: [...parentPath, leafIdx - 1] }
+          : { offset: 0, path: [...parentPath, leafIdx] },
+        docRoot
+      );
     }
     recordInlineDeleteRedirect(ctx, path, start, docRoot, {
       offset: mergedLen,
       path: nextPath,
     });
-    const pt: Point = { offset: start, path };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    return setRedirectedCaret(ctx, { offset: start, path }, docRoot);
   }
 
   // 4. Coalesce forward into adjacent preceding [delete:actor] leaf (contiguous Delete keys -> 1 proposal).
-  if (
-    start === 0 &&
-    prevSib &&
-    isTextNode(prevSib) &&
-    getSingleInlineAuthor(prevSib, 'delete') === actor &&
-    sameNonReviewMarks(prevSib, leaf)
-  ) {
+  if (start === 0 && isOwnAdjacentDelete(prevSib)) {
     const prevPath = [...parentPath, leafIdx - 1];
     const prevLen = prevSib.text.length;
     const afterStruck: Point = {
@@ -195,12 +185,9 @@ export const applyInlineDelete = (
     recordInlineDeleteRedirect(ctx, path, start, docRoot, afterStruck);
     if (end === leaf.text.length && parent.children.length > 1) {
       ctx.origRemoveNodes(parentPath, leafIdx, 1, docRoot);
-      ctx.redirectedSelection = makeCollapsedTextSel(afterStruck, docRoot);
-      return afterStruck;
+      return setRedirectedCaret(ctx, afterStruck, docRoot);
     }
-    const pt: Point = { offset: 0, path };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    return setRedirectedCaret(ctx, { offset: 0, path }, docRoot);
   }
 
   // Split in place so the proposal never removes and reinserts unchanged text.
@@ -212,10 +199,11 @@ export const applyInlineDelete = (
     offset: deletedText.length,
     path: [...parentPath, struckIndex],
   };
-  const deleteMark = makeInlineMark(ctx, 'delete', undefined, forcedId);
-  ctx.origSetNodeProps(
+  appendAuthoredMark(
+    ctx,
     struckEnd.path,
-    { authored: [...getAuthoredEntries(leaf), deleteMark] },
+    leaf,
+    makeInlineMark(ctx, 'delete', undefined, forcedId),
     docRoot
   );
   recordInlineDeleteRedirect(ctx, path, start, docRoot, struckEnd);
@@ -230,6 +218,5 @@ export const applyInlineDelete = (
       path: [...parentPath, leafIdx - 1],
     };
   }
-  ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-  return pt;
+  return setRedirectedCaret(ctx, pt, docRoot);
 };

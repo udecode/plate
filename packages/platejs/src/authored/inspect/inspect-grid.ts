@@ -8,6 +8,7 @@ import {
   pathIsAncestor,
 } from '../../core';
 import {
+  isPathPrefix,
   isTableCellElement,
   isTableElement,
   isTableRowElement,
@@ -80,6 +81,17 @@ const moveIndices = (deleted: number[], inserted: number[]) => ({
   toIndex: inserted[0] - (deleted[0] < inserted[0] ? deleted.length : 0),
 });
 
+const makeGridPart = (
+  memberPaths: readonly Path[],
+  root: string | undefined,
+  part: Extract<AuthoredGroupPart, { kind: 'grid' }>
+): ClassifiedGridPart => ({ memberPaths, part, root });
+
+const isCellPropEdit = (e: CollectedInlineAuthoredEntry) =>
+  (e.kind === 'format' || e.kind === 'update') &&
+  isElementNode(e.node) &&
+  isTableCellElement(e.node);
+
 function createCoversAll(
   active: readonly CollectedInlineAuthoredEntry[]
 ): CoversAllFn {
@@ -126,25 +138,22 @@ function createCoversAll(
       }
       if (
         allowCellSpanFormat &&
-        (e.kind === 'format' || e.kind === 'update') &&
-        e.node &&
-        isElementNode(e.node) &&
-        isTableCellElement(e.node) &&
+        isCellPropEdit(e) &&
         pathIsAncestor(gridPath, e.path)
       ) {
         const diff = effectivePropDiff(e);
-        if (!diff) return true;
-        return Object.keys(diff.after).every(
-          (k) => k === 'colSpan' || k === 'rowSpan'
+        return (
+          !diff ||
+          Object.keys(diff.after).every(
+            (k) => k === 'colSpan' || k === 'rowSpan'
+          )
         );
       }
       return (
         (allowsBoth
           ? e.kind === 'delete' || e.kind === 'insert'
           : e.kind === action) &&
-        memberPaths.some(
-          (mp) => pathEquals(mp, e.path) || pathIsAncestor(mp, e.path)
-        )
+        memberPaths.some((mp) => isPathPrefix(mp, e.path))
       );
     });
   };
@@ -164,20 +173,25 @@ function scanGridRowsAndColumns(
     }
   }
   const rowMarks = allRows.map(({ path }) => directContentMarkKindAt(path));
-  const deletedRowIndices: number[] = [];
-  const insertedRowIndices: number[] = [];
-  const deletedRowPaths: Path[] = [];
-  const insertedRowPaths: Path[] = [];
-  const deletedRowNodes: ElementNode[] = [];
-  const insertedRowNodes: ElementNode[] = [];
-  const deletedCellPaths: Path[] = [];
-  const insertedCellPaths: Path[] = [];
+  const rows = {
+    delete: {
+      idx: [] as number[],
+      nodes: [] as ElementNode[],
+      paths: [] as Path[],
+    },
+    insert: {
+      idx: [] as number[],
+      nodes: [] as ElementNode[],
+      paths: [] as Path[],
+    },
+  };
+  const cellPaths = { delete: [] as Path[], insert: [] as Path[] };
   let deletedColsSig: string | null = null;
   let insertedColsSig: string | null = null;
   let lone = false;
   let markedCellSpanned = false;
   let crossesRowMerge = false;
-  const occupied: Array<Set<number>> = Array.from(
+  const occupied = Array.from(
     { length: allRows.length },
     () => new Set<number>()
   );
@@ -185,19 +199,14 @@ function scanGridRowsAndColumns(
   for (let rowIndex = 0; rowIndex < allRows.length; rowIndex += 1) {
     const { node: row, path: rowPath } = allRows[rowIndex];
     const rowMark = rowMarks[rowIndex];
-    const rowDeletedCols: number[] = [];
-    const rowInsertedCols: number[] = [];
+    const rowCols = { delete: [] as number[], insert: [] as number[] };
     const rowOccupied = occupied[rowIndex];
     let visualCol = 0;
 
-    if (rowMark === 'delete') {
-      deletedRowIndices.push(rowIndex);
-      deletedRowPaths.push(rowPath);
-      deletedRowNodes.push(row);
-    } else if (rowMark === 'insert') {
-      insertedRowIndices.push(rowIndex);
-      insertedRowPaths.push(rowPath);
-      insertedRowNodes.push(row);
+    if (rowMark) {
+      rows[rowMark].idx.push(rowIndex);
+      rows[rowMark].paths.push(rowPath);
+      rows[rowMark].nodes.push(row);
     }
 
     for (let ci = 0; ci < row.children.length; ci += 1) {
@@ -227,19 +236,15 @@ function scanGridRowsAndColumns(
         }
       }
       const cellMark = rowMark ? undefined : directContentMarkKindAt(cellPath);
-      if (cellMark === 'delete') {
+      if (cellMark) {
         if (cs > 1 || rs > 1) markedCellSpanned = true;
-        rowDeletedCols.push(visualCol);
-        deletedCellPaths.push(cellPath);
-      } else if (cellMark === 'insert') {
-        if (cs > 1 || rs > 1) markedCellSpanned = true;
-        rowInsertedCols.push(visualCol);
-        insertedCellPaths.push(cellPath);
+        rowCols[cellMark].push(visualCol);
+        cellPaths[cellMark].push(cellPath);
       }
       visualCol += cs;
     }
-    const delSig = rowDeletedCols.join(',');
-    const insSig = rowInsertedCols.join(',');
+    const delSig = rowCols.delete.join(',');
+    const insSig = rowCols.insert.join(',');
     lone ||=
       (deletedColsSig !== null && deletedColsSig !== delSig) ||
       (insertedColsSig !== null && insertedColsSig !== insSig);
@@ -250,16 +255,16 @@ function scanGridRowsAndColumns(
   return {
     allRows,
     crossesRowMerge,
-    deletedCellPaths,
+    deletedCellPaths: cellPaths.delete,
     deletedCols: deletedColsSig ? deletedColsSig.split(',').map(Number) : [],
-    deletedRowIndices,
-    deletedRowNodes,
-    deletedRowPaths,
-    insertedCellPaths,
+    deletedRowIndices: rows.delete.idx,
+    deletedRowNodes: rows.delete.nodes,
+    deletedRowPaths: rows.delete.paths,
+    insertedCellPaths: cellPaths.insert,
     insertedCols: insertedColsSig ? insertedColsSig.split(',').map(Number) : [],
-    insertedRowIndices,
-    insertedRowNodes,
-    insertedRowPaths,
+    insertedRowIndices: rows.insert.idx,
+    insertedRowNodes: rows.insert.nodes,
+    insertedRowPaths: rows.insert.paths,
     lone,
     markedCellSpanned,
   };
@@ -275,14 +280,7 @@ function classifyCellSpanSplit(
   coversAll: CoversAllFn
 ): ClassifiedGridPart | null {
   const hasCellSpanFormat = active.some((e) => {
-    if (
-      (e.kind !== 'format' && e.kind !== 'update') ||
-      !e.node ||
-      !isElementNode(e.node) ||
-      !isTableCellElement(e.node)
-    ) {
-      return false;
-    }
+    if (!isCellPropEdit(e)) return false;
     const diff = effectivePropDiff(e);
     return Boolean(
       diff &&
@@ -302,7 +300,7 @@ function classifyCellSpanSplit(
   for (const rp of scan.insertedRowPaths) {
     splitCoverPaths.push(rp);
     const rNode = getNodeAtDoc(preDoc, rp, root);
-    if (rNode && isElementNode(rNode)) {
+    if (isElementNode(rNode)) {
       for (let ci = 0; ci < rNode.children.length; ci += 1) {
         if (isTableCellElement(rNode.children[ci])) {
           splitCellKeys.add([...rp, ci].join(','));
@@ -328,18 +326,14 @@ function classifyCellSpanSplit(
   ) {
     return null;
   }
-  return {
-    memberPaths: splitCoverPaths,
-    part: {
-      action: 'split',
-      count: splitCellKeys.size,
-      kind: 'grid',
-      path: gridPath,
-      type: gridType,
-      unit: 'cell',
-    },
-    root,
-  };
+  return makeGridPart(splitCoverPaths, root, {
+    action: 'split',
+    count: splitCellKeys.size,
+    kind: 'grid',
+    path: gridPath,
+    type: gridType,
+    unit: 'cell',
+  });
 }
 
 function classifyRowGridChange(
@@ -360,35 +354,23 @@ function classifyRowGridChange(
     insertedRowPaths,
   } = scan;
   if (crossesRowMerge) return null;
-  if (insertedRowIndices.length === 0) {
-    if (!coversAll(gridPath, 'delete', deletedRowPaths, null)) return null;
-    return {
-      memberPaths: deletedRowPaths,
-      part: {
-        action: 'delete',
-        count: deletedRowIndices.length,
-        kind: 'grid',
-        path: gridPath,
-        type: gridType,
-        unit: 'row',
-      },
-      root,
-    };
-  }
-  if (deletedRowIndices.length === 0) {
-    if (!coversAll(gridPath, 'insert', insertedRowPaths, null)) return null;
-    return {
-      memberPaths: insertedRowPaths,
-      part: {
-        action: 'insert',
-        count: insertedRowIndices.length,
-        kind: 'grid',
-        path: gridPath,
-        type: gridType,
-        unit: 'row',
-      },
-      root,
-    };
+  if (insertedRowIndices.length === 0 || deletedRowIndices.length === 0) {
+    const action = insertedRowIndices.length === 0 ? 'delete' : 'insert';
+    const paths = action === 'delete' ? deletedRowPaths : insertedRowPaths;
+    const count =
+      action === 'delete'
+        ? deletedRowIndices.length
+        : insertedRowIndices.length;
+    return coversAll(gridPath, action, paths, null)
+      ? makeGridPart(paths, root, {
+          action,
+          count,
+          kind: 'grid',
+          path: gridPath,
+          type: gridType,
+          unit: 'row',
+        })
+      : null;
   }
   if (insertedRowIndices.length < deletedRowIndices.length) return null;
   const delWidth = rectangularWidthOf(deletedRowNodes);
@@ -411,14 +393,13 @@ function classifyRowGridChange(
       return null;
     }
     const widens = insWidth > delWidth;
-    const addsRows = insertedRowIndices.length > deletedRowIndices.length;
     if (
-      widens &&
-      deletedRowIndices.length + insertedRowIndices.length !== allRows.length
+      (widens &&
+        deletedRowIndices.length + insertedRowIndices.length !==
+          allRows.length) ||
+      ((insertedRowIndices.length > deletedRowIndices.length || widens) &&
+        insStats.cells <= delStats.cells)
     ) {
-      return null;
-    }
-    if ((addsRows || widens) && insStats.cells <= delStats.cells) {
       return null;
     }
     const action = insStats.cells < delStats.cells ? 'merge' : 'split';
@@ -426,35 +407,30 @@ function classifyRowGridChange(
       action === 'split' && widens
         ? { action: 'split', extraColumns: insWidth - delWidth }
         : null;
-    if (!coversAll(gridPath, action, memberPaths, colInfo)) return null;
-    return {
-      memberPaths,
-      part: {
-        action,
-        count:
-          Math.abs(delStats.cells - insStats.cells) || deletedRowIndices.length,
+    return coversAll(gridPath, action, memberPaths, colInfo)
+      ? makeGridPart(memberPaths, root, {
+          action,
+          count:
+            Math.abs(delStats.cells - insStats.cells) ||
+            deletedRowIndices.length,
+          kind: 'grid',
+          path: gridPath,
+          type: gridType,
+          unit: 'cell',
+        })
+      : null;
+  }
+  return coversAll(gridPath, 'move', memberPaths, null)
+    ? makeGridPart(memberPaths, root, {
+        action: 'move',
+        count: deletedRowIndices.length,
+        ...moveIndices(deletedRowIndices, insertedRowIndices),
         kind: 'grid',
         path: gridPath,
         type: gridType,
-        unit: 'cell',
-      },
-      root,
-    };
-  }
-  if (!coversAll(gridPath, 'move', memberPaths, null)) return null;
-  return {
-    memberPaths,
-    part: {
-      action: 'move',
-      count: deletedRowIndices.length,
-      ...moveIndices(deletedRowIndices, insertedRowIndices),
-      kind: 'grid',
-      path: gridPath,
-      type: gridType,
-      unit: 'row',
-    },
-    root,
-  };
+        unit: 'row',
+      })
+    : null;
 }
 
 function classifyColumnGridChange(
@@ -466,39 +442,25 @@ function classifyColumnGridChange(
 ): ClassifiedGridPart | null {
   const { deletedCellPaths, deletedCols, insertedCellPaths, insertedCols } =
     scan;
-  if (insertedCols.length === 0 && isContiguousNums(deletedCols)) {
-    const colInfo: ColumnInfo = { action: 'delete', places: deletedCols };
-    if (coversAll(gridPath, 'delete', deletedCellPaths, colInfo)) {
-      return {
-        memberPaths: deletedCellPaths,
-        part: {
-          action: 'delete',
-          count: deletedCols.length,
+  if (
+    (insertedCols.length === 0 && isContiguousNums(deletedCols)) ||
+    (deletedCols.length === 0 && isContiguousNums(insertedCols))
+  ) {
+    const action = insertedCols.length === 0 ? 'delete' : 'insert';
+    const places = action === 'delete' ? deletedCols : insertedCols;
+    const paths = action === 'delete' ? deletedCellPaths : insertedCellPaths;
+    return coversAll(gridPath, action, paths, { action, places })
+      ? makeGridPart(paths, root, {
+          action,
+          count: places.length,
           kind: 'grid',
           path: gridPath,
           type: gridType,
           unit: 'column',
-        },
-        root,
-      };
-    }
-  } else if (deletedCols.length === 0 && isContiguousNums(insertedCols)) {
-    const colInfo: ColumnInfo = { action: 'insert', places: insertedCols };
-    if (coversAll(gridPath, 'insert', insertedCellPaths, colInfo)) {
-      return {
-        memberPaths: insertedCellPaths,
-        part: {
-          action: 'insert',
-          count: insertedCols.length,
-          kind: 'grid',
-          path: gridPath,
-          type: gridType,
-          unit: 'column',
-        },
-        root,
-      };
-    }
-  } else if (
+        })
+      : null;
+  }
+  if (
     deletedCols.length > 0 &&
     deletedCols.length === insertedCols.length &&
     isContiguousNums(deletedCols) &&
@@ -510,19 +472,15 @@ function classifyColumnGridChange(
       count: deletedCols.length,
       ...moveIndices(deletedCols, insertedCols),
     };
-    if (coversAll(gridPath, 'move', memberPaths, colInfo)) {
-      return {
-        memberPaths,
-        part: {
+    return coversAll(gridPath, 'move', memberPaths, colInfo)
+      ? makeGridPart(memberPaths, root, {
           ...colInfo,
           kind: 'grid',
           path: gridPath,
           type: gridType,
           unit: 'column',
-        },
-        root,
-      };
-    }
+        })
+      : null;
   }
   return null;
 }
@@ -546,10 +504,8 @@ export const classifyGridChange = (
   const directContentMarkKindAt = (
     path: Path
   ): 'delete' | 'insert' | undefined => {
-    const entries = marksByPath.get(path.join(','));
-    if (!entries) return undefined;
     let found: 'delete' | 'insert' | undefined;
-    for (const e of entries) {
+    for (const e of marksByPath.get(path.join(',')) ?? []) {
       if (e.kind === 'insert' || e.kind === 'delete') {
         if (found && found !== e.kind) return undefined;
         found = e.kind;
@@ -563,7 +519,7 @@ export const classifyGridChange = (
   for (let depth = 1; depth <= firstPath.length; depth += 1) {
     const candidatePath = firstPath.slice(0, depth);
     const candidate = getNodeAtDoc(preDoc, candidatePath, root);
-    if (candidate && isElementNode(candidate) && isTableElement(candidate)) {
+    if (isElementNode(candidate) && isTableElement(candidate)) {
       grids.push({ node: candidate, path: candidatePath });
     }
   }
@@ -571,29 +527,19 @@ export const classifyGridChange = (
   const coversAll = createCoversAll(active);
 
   for (const { node: gridNode, path: gridPath } of grids) {
-    if (
-      !active.every(
-        (e) => pathEquals(gridPath, e.path) || pathIsAncestor(gridPath, e.path)
-      )
-    ) {
-      continue;
-    }
+    if (!active.every((e) => isPathPrefix(gridPath, e.path))) continue;
     const gridType = gridNode.type || 'table';
     const gridAction = directContentMarkKindAt(gridPath);
     if (gridAction) {
       if (coversAll(gridPath, gridAction, [gridPath], null)) {
-        return {
-          memberPaths: [gridPath],
-          part: {
-            action: gridAction,
-            count: 1,
-            kind: 'grid',
-            path: gridPath,
-            type: gridType,
-            unit: 'grid',
-          },
-          root,
-        };
+        return makeGridPart([gridPath], root, {
+          action: gridAction,
+          count: 1,
+          kind: 'grid',
+          path: gridPath,
+          type: gridType,
+          unit: 'grid',
+        });
       }
       continue;
     }

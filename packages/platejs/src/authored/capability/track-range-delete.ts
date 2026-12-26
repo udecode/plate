@@ -6,6 +6,7 @@ import {
   isElementNode,
   isTextNode,
   type Path,
+  pathCompare,
   pathEquals,
   type Point,
   pathNext,
@@ -16,12 +17,12 @@ import {
   GRID_DELETED_MESSAGE,
   GRID_PENDING_MESSAGE,
 } from '../contracts';
-import { getTableGridPending } from '../grid-pending';
+import { getTableGridPending, hasAnyPendingGrid } from '../grid-pending';
 import {
   collectLeafPathsBetween,
   containsTableElement,
-  getAuthoredEntries,
   hasAuthoredKind,
+  isEmptyTextBlock,
   isStruckNode,
   isTableElement,
   isTableRowElement,
@@ -32,20 +33,22 @@ import { getHostEditor, isTargetLocked } from './session';
 import { applyInlineDelete } from './track-delete';
 import { applyInlineJoin } from './track-join';
 import {
+  appendAuthoredMark,
+  appendJoinMark,
   type AuthoredTxContext,
   emitGridRefusal,
-  getTxSharedDeleteId,
+  getTxSharedChangeId,
   makeInlineMark,
-  mintBoundaryKey,
+  setRedirectedCaret,
 } from './tx-context';
 import {
-  comparePaths,
   findBlockAncestorPath,
   findFirstTextPath,
   findFirstTextPoint,
   findLastTextPoint,
   getSiblingsAtParent,
-  isBlockEmptyPlain,
+  isCollapsedTextSel,
+  orderRangePoints,
 } from './tx-nav';
 import {
   checkInsideStruckTable,
@@ -81,10 +84,7 @@ function refuseTableSpanConflict(
       if (
         spanStartTop !== spanEndTop &&
         !pending.hasStruckTable &&
-        (pending.hasPendingColumn ||
-          pending.hasPendingRow ||
-          pending.hasPendingSpan ||
-          pending.hasPendingColumnWidths)
+        hasAnyPendingGrid(pending)
       ) {
         emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
         return true;
@@ -106,6 +106,42 @@ function refuseTableSpanConflict(
   }
   return false;
 }
+
+const makeInsertedEmptyPara = (
+  ctx: AuthoredTxContext,
+  rangeId: string
+): ElementNode => ({
+  authored: [makeInlineMark(ctx, 'insert', undefined, rangeId)],
+  children: [
+    { authored: [makeInlineMark(ctx, 'insert', undefined, rangeId)], text: '' },
+  ],
+  type: 'paragraph',
+});
+
+const matchesFullDocSelectAll = (
+  ctx: AuthoredTxContext,
+  doc: DocumentValue,
+  rootNodes: readonly Descendant[],
+  start: Point,
+  end: Point,
+  docRoot: string | undefined
+): boolean => {
+  if (rootNodes.length <= 1 || start.offset !== 0) return false;
+  const docFirstPt = findFirstTextPoint(ctx, doc, [0], docRoot);
+  const docLastPt = findLastTextPoint(
+    ctx,
+    doc,
+    [rootNodes.length - 1],
+    docRoot
+  );
+  return Boolean(
+    docFirstPt &&
+    docLastPt &&
+    pathEquals(start.path, docFirstPt.path) &&
+    pathEquals(end.path, docLastPt.path) &&
+    end.offset === docLastPt.offset
+  );
+};
 
 function applyMultiCellRangeDelete(
   ctx: AuthoredTxContext,
@@ -130,8 +166,8 @@ function applyMultiCellRangeDelete(
       for (let c = 0; c < row.children.length; c += 1) {
         const cp = [...startTableAnc.tablePath, r, c];
         if (
-          comparePaths(cp, startTableAnc.cellPath) >= 0 &&
-          comparePaths(cp, endTableAnc.cellPath) <= 0
+          pathCompare(cp, startTableAnc.cellPath) >= 0 &&
+          pathCompare(cp, endTableAnc.cellPath) <= 0
         ) {
           cellPaths.push(cp);
         }
@@ -148,21 +184,15 @@ function applyMultiCellRangeDelete(
     const liveCell = getNodeAtDoc(ctx.tx.getValue(), cp, docRoot);
     const insIdx =
       liveCell && isElementNode(liveCell) ? liveCell.children.length : 1;
-    const emptyPara: ElementNode = {
-      authored: [makeInlineMark(ctx, 'insert', undefined, rangeId)],
-      children: [
-        {
-          authored: [makeInlineMark(ctx, 'insert', undefined, rangeId)],
-          text: '',
-        },
-      ],
-      type: 'paragraph',
-    };
-    ctx.origInsertNodes(cp, insIdx, [emptyPara], docRoot);
+    ctx.origInsertNodes(
+      cp,
+      insIdx,
+      [makeInsertedEmptyPara(ctx, rangeId)],
+      docRoot
+    );
     lastInsertedPt = { offset: 0, path: [...cp, insIdx, 0] };
   }
-  ctx.redirectedSelection = makeCollapsedTextSel(lastInsertedPt, docRoot);
-  return lastInsertedPt;
+  return setRedirectedCaret(ctx, lastInsertedPt, docRoot);
 }
 
 function applyFullDocumentSelectAllDelete(
@@ -186,20 +216,13 @@ function applyFullDocumentSelectAllDelete(
     [],
     docRoot
   ).length;
-  const replacementPara: ElementNode = {
-    authored: [makeInlineMark(ctx, 'insert', undefined, rangeId)],
-    children: [
-      {
-        authored: [makeInlineMark(ctx, 'insert', undefined, rangeId)],
-        text: '',
-      },
-    ],
-    type: 'paragraph',
-  };
-  ctx.origInsertNodes([], insertIdx, [replacementPara], docRoot);
-  const nextPt: Point = { offset: 0, path: [insertIdx, 0] };
-  ctx.redirectedSelection = makeCollapsedTextSel(nextPt, docRoot);
-  return nextPt;
+  ctx.origInsertNodes(
+    [],
+    insertIdx,
+    [makeInsertedEmptyPara(ctx, rangeId)],
+    docRoot
+  );
+  return setRedirectedCaret(ctx, { offset: 0, path: [insertIdx, 0] }, docRoot);
 }
 
 function applyCrossBlockBoundaryMarks(
@@ -234,15 +257,11 @@ function applyCrossBlockBoundaryMarks(
     const startBlock = getNodeAtDoc(ctx.tx.getValue(), startBlockPath, docRoot);
     if (startBlock && isElementNode(startBlock)) {
       if (!hasAuthoredKind(startBlock, 'delete')) {
-        const existing = getAuthoredEntries(startBlock);
-        ctx.origSetNodeProps(
+        appendAuthoredMark(
+          ctx,
           startBlockPath,
-          {
-            authored: [
-              ...existing,
-              makeInlineMark(ctx, 'delete', undefined, rangeId),
-            ],
-          },
+          startBlock,
+          makeInlineMark(ctx, 'delete', undefined, rangeId),
           docRoot
         );
       }
@@ -276,19 +295,7 @@ function applyCrossBlockBoundaryMarks(
       applyInlineJoin(ctx, right, docRoot, rangeId);
       return;
     }
-    const existing = getAuthoredEntries(endBlock);
-    ctx.origSetNodeProps(
-      endBlockPath,
-      {
-        authored: [
-          ...existing,
-          makeInlineMark(ctx, 'join', undefined, rangeId, {
-            key: mintBoundaryKey(ctx),
-          }),
-        ],
-      },
-      docRoot
-    );
+    appendJoinMark(ctx, endBlockPath, endBlock, docRoot, rangeId);
   }
 }
 
@@ -300,10 +307,7 @@ export const applyInlineRangeDelete = (
   preferAfterStruck = false
 ): Point => {
   const docRoot = normalizeRoot(root);
-  const cmp = comparePaths(anchor.path, focus.path);
-  const ordered = cmp < 0 || (cmp === 0 && anchor.offset <= focus.offset);
-  const start = ordered ? anchor : focus;
-  const end = ordered ? focus : anchor;
+  const [start, end] = orderRangePoints(anchor, focus);
   if (ctx.txRefused) return start;
   if (pathEquals(start.path, end.path)) {
     const len = Math.max(0, end.offset - start.offset);
@@ -328,7 +332,7 @@ export const applyInlineRangeDelete = (
   ) {
     return start;
   }
-  const rangeId = getTxSharedDeleteId(ctx);
+  const rangeId = getTxSharedChangeId(ctx);
   const startBlockPath = findBlockAncestorPath(
     ctx,
     curDocBefore,
@@ -376,24 +380,9 @@ export const applyInlineRangeDelete = (
 
   // Detect full-document Select-All range delete.
   const rootNodes = getSiblingsAtParent(ctx, curDocBefore, [], docRoot);
-  const docFirstPt =
-    rootNodes.length > 0
-      ? findFirstTextPoint(ctx, curDocBefore, [0], docRoot)
-      : null;
-  const docLastPt =
-    rootNodes.length > 0
-      ? findLastTextPoint(ctx, curDocBefore, [rootNodes.length - 1], docRoot)
-      : null;
-  const isSelectAll = Boolean(
-    rootNodes.length > 1 &&
-    docFirstPt &&
-    docLastPt &&
-    pathEquals(start.path, docFirstPt.path) &&
-    start.offset === 0 &&
-    pathEquals(end.path, docLastPt.path) &&
-    end.offset === docLastPt.offset
-  );
-  if (isSelectAll) {
+  if (
+    matchesFullDocSelectAll(ctx, curDocBefore, rootNodes, start, end, docRoot)
+  ) {
     return applyFullDocumentSelectAllDelete(ctx, rootNodes, docRoot, rangeId);
   }
 
@@ -432,7 +421,7 @@ export const applyInlineRangeDelete = (
       sIdx > 0 &&
       eIdx === sIdx + 1 &&
       isElementNode(first) &&
-      isBlockEmptyPlain(first) &&
+      isEmptyTextBlock(first) &&
       !isVoidElementLike(getHostEditor(ctx.session), first)
     ) {
       applyInlineJoin(ctx, startBlockPath, docRoot, rangeId);
@@ -444,15 +433,14 @@ export const applyInlineRangeDelete = (
         markSubtreeDeleted(ctx, bp, docRoot, rangeId);
       }
     }
-    ctx.redirectedSelection = makeCollapsedTextSel(end, docRoot);
-    return end;
+    return setRedirectedCaret(ctx, end, docRoot);
   }
 
   const targets = collectLeafPathsBetween(
     curDocBefore,
     start.path,
     end.path,
-    comparePaths,
+    pathCompare,
     docRoot
   );
   ctx.session.allowInternalInlineAuthored = true;
@@ -463,15 +451,11 @@ export const applyInlineRangeDelete = (
     if (item.isElement) {
       const node = getNodeAtDoc(ctx.tx.getValue(), item.path, docRoot);
       if (node && !isStruckNode(node)) {
-        const existing = getAuthoredEntries(node);
-        ctx.origSetNodeProps(
+        appendAuthoredMark(
+          ctx,
           item.path,
-          {
-            authored: [
-              ...existing,
-              makeInlineMark(ctx, 'delete', undefined, rangeId),
-            ],
-          },
+          node,
+          makeInlineMark(ctx, 'delete', undefined, rangeId),
           docRoot
         );
       }
@@ -530,8 +514,7 @@ export const applyInlineRangeDelete = (
       rangeId
     );
   }
-  ctx.redirectedSelection = makeCollapsedTextSel(finalStart, docRoot);
-  return finalStart;
+  return setRedirectedCaret(ctx, finalStart, docRoot);
 };
 
 export const tryConsumeInitialSelectAll = (
@@ -541,45 +524,28 @@ export const tryConsumeInitialSelectAll = (
 ): boolean => {
   if (ctx.txSelectAllConsumed) return true;
   if (ctx.tx.steps.length > 0) return false;
-  if (!ctx.txInitialSel || ctx.txInitialSel.kind !== 'text') return false;
-  const selRoot = normalizeRoot(ctx.txInitialSel.root);
-  if (selRoot !== docRoot) return false;
   if (
-    pathEquals(ctx.txInitialSel.anchor.path, ctx.txInitialSel.focus.path) &&
-    ctx.txInitialSel.anchor.offset === ctx.txInitialSel.focus.offset
+    !ctx.txInitialSel ||
+    ctx.txInitialSel.kind !== 'text' ||
+    isCollapsedTextSel(ctx.txInitialSel)
   ) {
     return false;
   }
-  const [start, end] =
-    (comparePaths(ctx.txInitialSel.anchor.path, ctx.txInitialSel.focus.path) ||
-      ctx.txInitialSel.anchor.offset - ctx.txInitialSel.focus.offset) <= 0
-      ? [ctx.txInitialSel.anchor, ctx.txInitialSel.focus]
-      : [ctx.txInitialSel.focus, ctx.txInitialSel.anchor];
+  if (normalizeRoot(ctx.txInitialSel.root) !== docRoot) return false;
+  const [start, end] = orderRangePoints(
+    ctx.txInitialSel.anchor,
+    ctx.txInitialSel.focus
+  );
   const curDoc = ctx.tx.getValue();
   const rootNodes = getSiblingsAtParent(ctx, curDoc, [], docRoot);
-  if (rootNodes.length <= 1) return false;
-  const docFirstPt = findFirstTextPoint(ctx, curDoc, [0], docRoot);
-  const docLastPt = findLastTextPoint(
-    ctx,
-    curDoc,
-    [rootNodes.length - 1],
-    docRoot
-  );
-  if (
-    !docFirstPt ||
-    !docLastPt ||
-    !pathEquals(start.path, docFirstPt.path) ||
-    start.offset !== 0 ||
-    !pathEquals(end.path, docLastPt.path) ||
-    end.offset !== docLastPt.offset
-  ) {
+  if (!matchesFullDocSelectAll(ctx, curDoc, rootNodes, start, end, docRoot)) {
     return false;
   }
   if (editing) {
     if (!rootNodes.some((node) => isTableElement(node) && isStruckNode(node))) {
       return false;
     }
-    for (let i = rootNodes.length - 1; i >= 0; i--) {
+    for (let i = rootNodes.length - 1; i >= 0; i -= 1) {
       const node = rootNodes[i];
       if (
         !(isTableElement(node) && isStruckNode(node)) &&

@@ -10,19 +10,27 @@ import {
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  nodeGet,
   type Path,
+  pathCompare,
+  pathEquals,
+  pathHasPrevious,
+  pathPrevious,
   type Point,
   sameValue,
   schemaFacet,
   type Selection,
   type TextNode,
-  pathHasPrevious,
-  pathPrevious,
-  nodeGet,
+  type TextSelection,
 } from '../core';
-import { isPlainRecord, isReviewMarkKey } from './verdict-helpers';
+import {
+  firstNonEmptyString,
+  getDocRootNodes,
+  isPlainRecord,
+  isReviewMarkKey,
+} from './verdict-helpers';
 
-export { isReviewMarkKey };
+export { getDocRootNodes, isReviewMarkKey };
 
 export function getAuthoredEntries(
   node: unknown
@@ -41,6 +49,165 @@ export function hasAuthoredKind(node: unknown, kind: string): boolean {
 
 export function isStruckNode(node: unknown): boolean {
   return hasAuthoredKind(node, 'delete');
+}
+
+export function isFormatMark(mark: Readonly<Record<string, unknown>>): boolean {
+  return mark.kind === 'format' || mark.kind === 'update';
+}
+
+export function isSafePropKey(key: string): boolean {
+  return (
+    isSafeObjectKey(key) &&
+    key !== 'children' &&
+    key !== 'text' &&
+    key !== 'authored'
+  );
+}
+
+export function readMarkBeforeValue(
+  mark: Readonly<Record<string, unknown>>,
+  key: string
+): { readonly has: boolean; readonly value: unknown } {
+  if (Object.hasOwn(mark, 'before')) return { has: true, value: mark.before };
+  if (isPlainRecord(mark.prev) && Object.hasOwn(mark.prev, key)) {
+    return { has: true, value: mark.prev[key] };
+  }
+  return { has: false, value: undefined };
+}
+
+export function toAuthoredProp(
+  entries: ReadonlyArray<Record<string, unknown>>
+): ReadonlyArray<Record<string, unknown>> | undefined {
+  return entries.length > 0 ? entries : undefined;
+}
+
+export function isEmptyTextBlock(node: unknown): boolean {
+  return (
+    isElementNode(node) &&
+    node.children.length === 1 &&
+    isTextNode(node.children[0]) &&
+    node.children[0].text.length === 0
+  );
+}
+
+export function isVoidLikeHeuristic(node: unknown): boolean {
+  return (
+    isElementNode(node) &&
+    isEmptyTextBlock(node) &&
+    node.type !== 'paragraph' &&
+    node.type !== 'p'
+  );
+}
+
+export function isInlineOrLinkType(
+  editor: Editor | undefined,
+  type: string
+): boolean {
+  return (
+    type === 'link' ||
+    type === 'a' ||
+    Boolean(editor?.state.schema.isInline(type))
+  );
+}
+
+export function isTablePart(node: unknown): boolean {
+  return (
+    isTableElement(node) || isTableRowElement(node) || isTableCellElement(node)
+  );
+}
+
+export function getChildrenAt(
+  doc: DocumentValue,
+  parentPath: Path,
+  root?: string
+): readonly Descendant[] {
+  if (parentPath.length === 0) return getDocRootNodes(doc, root);
+  const parent = getNodeAtDoc(doc, parentPath, root);
+  return parent && isElementNode(parent) ? parent.children : [];
+}
+
+export function isRequiredPrefixSlot(
+  editor: Editor | undefined,
+  doc: DocumentValue,
+  parentPath: Path,
+  idx: number,
+  root: string | undefined
+): boolean {
+  if (!editor) return false;
+  if (parentPath.length === 0) {
+    return !root && Boolean(editor.state.schema.rootConstraint?.prefix[idx]);
+  }
+  const parent = getNodeAtDoc(doc, parentPath, root);
+  return (
+    isElementNode(parent) &&
+    Boolean(editor.state.schema.nodes.get(parent.type)?.contentPrefix?.[idx])
+  );
+}
+
+export function isPathPrefix(prefix: Path, target: Path): boolean {
+  return (
+    prefix.length <= target.length &&
+    prefix.every((seg, i) => target[i] === seg)
+  );
+}
+
+export function isNextSiblingPath(left: Path, right: Path): boolean {
+  return (
+    left.length === right.length &&
+    left.length > 0 &&
+    pathEquals(left.slice(0, -1), right.slice(0, -1)) &&
+    (right.at(-1) ?? 0) === (left.at(-1) ?? 0) + 1
+  );
+}
+
+export function findFirstTextPath(
+  nodes: readonly Descendant[],
+  prefix: readonly number[] = []
+): Path | null {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const cur = nodes[i];
+    const path = [...prefix, i];
+    if (isTextNode(cur)) return path;
+    if (isElementNode(cur)) {
+      const hit = findFirstTextPath(cur.children, path);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export function isCollapsedTextSel(
+  sel: Selection | null | undefined
+): sel is TextSelection & {
+  readonly __collapsed: true;
+  readonly kind: 'text';
+} {
+  return Boolean(
+    sel?.kind === 'text' &&
+    pathEquals(sel.anchor.path, sel.focus.path) &&
+    sel.anchor.offset === sel.focus.offset
+  );
+}
+
+export function orderRangePoints<
+  T extends { readonly offset: number; readonly path: Path },
+>(anchor: T, focus: T): readonly [T, T] {
+  const cmp = pathCompare(anchor.path, focus.path);
+  return cmp < 0 || (cmp === 0 && anchor.offset <= focus.offset)
+    ? [anchor, focus]
+    : [focus, anchor];
+}
+
+export function getSelectionRoot(
+  sel: Selection | null | undefined,
+  explicitRoot?: string
+): string | undefined {
+  return (
+    explicitRoot ??
+    (sel && 'root' in sel && typeof sel.root === 'string'
+      ? sel.root
+      : undefined)
+  );
 }
 
 export function compositionPoint(
@@ -67,6 +234,26 @@ export function compositionPoint(
     : point;
 }
 
+const findRawSchemaElement = (
+  editor: Editor | undefined,
+  type: string
+): Readonly<Record<string, unknown>> | undefined => {
+  if (!editor) return undefined;
+  for (const item of facet(editor, schemaFacet)) {
+    if (item.kind !== 'raw') continue;
+    const rawSchema =
+      item.schema && typeof item.schema === 'object'
+        ? (item.schema as {
+            readonly elements?: Record<string, Record<string, unknown>>;
+          })
+        : undefined;
+    if (rawSchema?.elements && Object.hasOwn(rawSchema.elements, type)) {
+      return rawSchema.elements[type];
+    }
+  }
+  return undefined;
+};
+
 export function isSingleTextElement(
   editor: Editor | undefined,
   type: string
@@ -76,36 +263,20 @@ export function isSingleTextElement(
   if (nodeDef?.content === 'text' && nodeDef.contentMax === 1) {
     return true;
   }
-  for (const item of facet(editor, schemaFacet)) {
-    if (item.kind !== 'raw') continue;
-    const rawSchema =
-      item.schema && typeof item.schema === 'object'
-        ? (item.schema as {
-            readonly elements?: Record<
-              string,
-              {
-                readonly content?: {
-                  readonly allowed?: { readonly kind?: string };
-                  readonly max?: number;
-                };
-              }
-            >;
-          })
-        : undefined;
-    const elSpec =
-      rawSchema?.elements && Object.hasOwn(rawSchema.elements, type)
-        ? rawSchema.elements[type]
-        : undefined;
-    if (
-      elSpec?.content &&
-      typeof elSpec.content === 'object' &&
-      elSpec.content.allowed?.kind === 'text' &&
-      elSpec.content.max === 1
-    ) {
-      return true;
-    }
-  }
-  return false;
+  const elSpec = findRawSchemaElement(editor, type) as
+    | {
+        readonly content?: {
+          readonly allowed?: { readonly kind?: string };
+          readonly max?: number;
+        };
+      }
+    | undefined;
+  return Boolean(
+    elSpec?.content &&
+    typeof elSpec.content === 'object' &&
+    elSpec.content.allowed?.kind === 'text' &&
+    elSpec.content.max === 1
+  );
 }
 
 export function isVoidElementLike(
@@ -115,32 +286,10 @@ export function isVoidElementLike(
   if (!isElementNode(node)) return false;
   if (editor?.state.schema.isVoid(node.type)) return true;
   if (editor) {
-    for (const item of facet(editor, schemaFacet)) {
-      if (item.kind !== 'raw') continue;
-      const rawSchema =
-        item.schema && typeof item.schema === 'object'
-          ? (item.schema as {
-              readonly elements?: Record<string, { readonly void?: unknown }>;
-            })
-          : undefined;
-      const elSpec =
-        rawSchema?.elements && Object.hasOwn(rawSchema.elements, node.type)
-          ? rawSchema.elements[node.type]
-          : undefined;
-      if (elSpec && Boolean(elSpec.void)) return true;
-    }
-    if (editor.state.schema.nodes.has(node.type)) {
-      return false;
-    }
+    if (findRawSchemaElement(editor, node.type)?.void) return true;
+    if (editor.state.schema.nodes.has(node.type)) return false;
   }
-  return (
-    node.children.length === 1 &&
-    isTextNode(node.children[0]) &&
-    node.children[0].text === '' &&
-    node.type !== 'paragraph' &&
-    node.type !== 'p' &&
-    node.type !== 'code'
-  );
+  return isVoidLikeHeuristic(node) && node.type !== 'code';
 }
 
 export function isTableElement(
@@ -156,11 +305,7 @@ export function isBlockContainerElement(
   if (!isElementNode(node) || node.children.length === 0) return false;
   if (isTableElement(node) || isVoidElementLike(editor, node)) return false;
   return node.children.every(
-    (child) =>
-      isElementNode(child) &&
-      !editor?.state.schema.isInline(child.type) &&
-      child.type !== 'link' &&
-      child.type !== 'a'
+    (child) => isElementNode(child) && !isInlineOrLinkType(editor, child.type)
   );
 }
 
@@ -187,19 +332,12 @@ export function findEdgeContentBlockPath(
       return curPath;
     }
     let childIdx = -1;
-    if (edge === 'first') {
-      for (let i = 0; i < cur.children.length; i += 1) {
-        if (!skipStruck || !isStruckNode(cur.children[i])) {
-          childIdx = i;
-          break;
-        }
-      }
-    } else {
-      for (let i = cur.children.length - 1; i >= 0; i -= 1) {
-        if (!skipStruck || !isStruckNode(cur.children[i])) {
-          childIdx = i;
-          break;
-        }
+    const start = edge === 'first' ? 0 : cur.children.length - 1;
+    const step = edge === 'first' ? 1 : -1;
+    for (let i = start; i >= 0 && i < cur.children.length; i += step) {
+      if (!skipStruck || !isStruckNode(cur.children[i])) {
+        childIdx = i;
+        break;
       }
     }
     if (childIdx < 0) return null;
@@ -227,35 +365,19 @@ export function isTableCellElement(node: unknown): node is ElementNode & {
 
 export function containsTableElement(node: unknown): boolean {
   if (!isElementNode(node)) return false;
-  if (isTableElement(node)) return true;
-  return node.children.some((ch) => containsTableElement(ch));
+  return isTableElement(node) || node.children.some(containsTableElement);
 }
 
 export function getMarkAuthor(
   entry: Readonly<Record<string, unknown>>
 ): string | null {
-  if (typeof entry.author === 'string' && entry.author.length > 0) {
-    return entry.author;
-  }
-  if (typeof entry.authorId === 'string' && entry.authorId.length > 0) {
-    return entry.authorId;
-  }
-  return null;
+  return firstNonEmptyString(entry.author, entry.authorId) ?? null;
 }
 
 export function getMarkChangeId(
   entry: Readonly<Record<string, unknown>>
 ): string | null {
-  if (typeof entry.change === 'string' && entry.change.length > 0) {
-    return entry.change;
-  }
-  if (typeof entry.id === 'string' && entry.id.length > 0) {
-    return entry.id;
-  }
-  if (typeof entry.groupId === 'string' && entry.groupId.length > 0) {
-    return entry.groupId;
-  }
-  return null;
+  return firstNonEmptyString(entry.change, entry.id, entry.groupId) ?? null;
 }
 
 export function sanitizeStoredMarks(
@@ -286,12 +408,12 @@ export function hasOtherAuthorMarksInSubtree(
     const author = getMarkAuthor(entry);
     if (author && author !== actor) return true;
   }
-  if (isElementNode(node)) {
-    return node.children.some((ch) =>
+  return (
+    isElementNode(node) &&
+    node.children.some((ch) =>
       hasOtherAuthorMarksInSubtree(ch, actor, ignoreChangeIds)
-    );
-  }
-  return false;
+    )
+  );
 }
 
 export function getSingleInlineAuthor(
@@ -314,37 +436,33 @@ export function getSingleInlineAuthor(
   for (const entry of entries) {
     if (entry.kind !== kind) return null;
     const cur = getMarkAuthor(entry);
-    if (!cur) return null;
-    if (author !== null && author !== cur) return null;
+    if (!cur || (author !== null && author !== cur)) return null;
     author = cur;
   }
   return author;
 }
 
+export function isStruckBlockWithoutJoin(node: unknown): node is ElementNode {
+  return (
+    isElementNode(node) && isStruckNode(node) && !hasAuthoredKind(node, 'join')
+  );
+}
+
+export function samePropsObj(
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>
+): boolean {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  return aKeys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
+}
+
 export function nonReviewLeafProps(leaf: TextNode): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(leaf)) {
-    if (key === 'text' || isReviewMarkKey(key) || !isSafeObjectKey(key)) {
-      continue;
-    }
-    const val = leaf[key];
-    if (val !== undefined && val !== false) {
-      out[key] = cloneValue(val);
-    }
-  }
-  return out;
+  return sanitizeStoredMarks(leaf) ?? {};
 }
 
 export function sameNonReviewMarks(a: TextNode, b: TextNode): boolean {
-  const pa = nonReviewLeafProps(a);
-  const pb = nonReviewLeafProps(b);
-  const aKeys = Object.keys(pa);
-  const bKeys = Object.keys(pb);
-  if (aKeys.length !== bKeys.length) return false;
-  for (const k of aKeys) {
-    if (!Object.hasOwn(pb, k) || !sameValue(pa[k], pb[k])) return false;
-  }
-  return true;
+  return samePropsObj(nonReviewLeafProps(a), nonReviewLeafProps(b));
 }
 
 export function sameAllLeafProps(a: TextNode, b: TextNode): boolean {
@@ -354,11 +472,10 @@ export function sameAllLeafProps(a: TextNode, b: TextNode): boolean {
   const bKeys = Object.keys(b).filter(
     (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
   );
-  if (aKeys.length !== bKeys.length) return false;
-  for (const k of aKeys) {
-    if (!Object.hasOwn(b, k) || !sameValue(a[k], b[k])) return false;
-  }
-  return true;
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
+  );
 }
 
 export function stripReviewMarksFromNode<T extends Descendant>(node: T): T {
@@ -367,8 +484,8 @@ export function stripReviewMarksFromNode<T extends Descendant>(node: T): T {
     if (isReviewMarkKey(key) || !isSafeObjectKey(key)) continue;
     const val = (node as Record<string, unknown>)[key];
     if (key === 'children' && Array.isArray(val)) {
-      out.children = (val as readonly Descendant[]).map((child) =>
-        stripReviewMarksFromNode(child)
+      out.children = (val as readonly Descendant[]).map(
+        stripReviewMarksFromNode
       );
     } else if (val !== undefined) {
       out[key] = cloneValue(val);
@@ -393,10 +510,6 @@ export function collectLeafPathsBetween(
   compare: (a: Path, b: Path) => number,
   root?: string
 ): Array<{ readonly isElement: boolean; readonly path: Path }> {
-  const rootNodes =
-    root && doc.roots && Object.hasOwn(doc.roots, root)
-      ? doc.roots[root]
-      : doc.children;
   const out: Array<{ readonly isElement: boolean; readonly path: Path }> = [];
   const walk = (nodes: readonly Descendant[], prefix: readonly number[]) => {
     for (let i = 0; i < nodes.length; i += 1) {
@@ -407,14 +520,8 @@ export function collectLeafPathsBetween(
           out.push({ isElement: false, path });
         }
       } else if (isElementNode(node)) {
-        const isVoidLike =
-          node.children.length === 1 &&
-          isTextNode(node.children[0]) &&
-          node.children[0].text === '' &&
-          node.type !== 'paragraph' &&
-          node.type !== 'p';
         if (
-          isVoidLike &&
+          isVoidLikeHeuristic(node) &&
           compare(path, startPath) > 0 &&
           compare(path, endPath) < 0
         ) {
@@ -425,6 +532,6 @@ export function collectLeafPathsBetween(
       }
     }
   };
-  walk(rootNodes, []);
+  walk(getDocRootNodes(doc, root), []);
   return out;
 }

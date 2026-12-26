@@ -623,6 +623,27 @@ export function createEditorSyncEntry(
     return true;
   };
 
+  const rejectWaiters = (message: string) => {
+    if (!syncedWaiters.size) return;
+    const err = new Error(message);
+    for (const waiter of [...syncedWaiters]) waiter.reject(err);
+    syncedWaiters.clear();
+  };
+
+  const resolveConnectedState = (
+    ctrl: SyncControllerApi | null,
+    transport: ExtendedSyncTransport | undefined
+  ): SyncConnectionState => {
+    const tStatus = transport?.getStatus?.();
+    return ctrl && controllerOwnsTransport()
+      ? ctrl.status().connection
+      : tStatus
+        ? tStatus.connection
+        : transport
+          ? 'connecting'
+          : 'connected';
+  };
+
   const connectImpl = () => {
     const ctrl = getController();
     const transport = getTransport();
@@ -630,24 +651,11 @@ export function createEditorSyncEntry(
     awaitingHeadKey = null;
     boundTransport = transport;
     attachTransportSubscriptions();
-    if (ctrl) {
-      ctrl.setOnline(true);
-    } else {
-      transport?.connect?.();
-    }
-    const tStatus = transport?.getStatus?.();
-    connection =
-      ctrl && controllerOwnsTransport()
-        ? ctrl.status().connection
-        : tStatus
-          ? tStatus.connection
-          : transport
-            ? 'connecting'
-            : 'connected';
+    if (ctrl) ctrl.setOnline(true);
+    else transport?.connect?.();
+    connection = resolveConnectedState(ctrl, transport);
     refreshStatus();
-    if (!ctrl) {
-      flushOutboundToTransport();
-    }
+    if (!ctrl) flushOutboundToTransport();
     emitEvent({ name: 'connected', type: 'status' });
   };
 
@@ -660,18 +668,9 @@ export function createEditorSyncEntry(
     consecutiveTransientFailures = 0;
     detachTransportSubscriptions();
     presence.clearRemotePresence();
-    if (ctrl) {
-      ctrl.setOnline(false);
-    } else {
-      transport?.disconnect?.();
-    }
-    if (syncedWaiters.size > 0) {
-      const err = new Error('Sync disconnected before flushing outbound work.');
-      for (const waiter of [...syncedWaiters]) {
-        waiter.reject(err);
-      }
-      syncedWaiters.clear();
-    }
+    if (ctrl) ctrl.setOnline(false);
+    else transport?.disconnect?.();
+    rejectWaiters('Sync disconnected before flushing outbound work.');
     refreshStatus();
     emitEvent({ name: 'disconnected', type: 'status' });
   };
@@ -700,19 +699,9 @@ export function createEditorSyncEntry(
       attachTransportSubscriptions();
       transport?.connect?.();
     }
-    const tStatus = transport?.getStatus?.();
-    connection =
-      ctrl && controllerOwnsTransport()
-        ? ctrl.status().connection
-        : tStatus
-          ? tStatus.connection
-          : transport
-            ? 'connecting'
-            : 'connected';
+    connection = resolveConnectedState(ctrl, transport);
     refreshStatus();
-    if (!ctrl) {
-      flushOutboundToTransport();
-    }
+    if (!ctrl) flushOutboundToTransport();
     emitEvent({ name: eventName, type: 'status' });
   };
 
@@ -822,25 +811,10 @@ export function createEditorSyncEntry(
     disposed = true;
     bumpFlushEpoch();
     editorUnsub();
-    ctrlEventUnsub?.();
-    ctrlEventUnsub = null;
-    ctrlStatusUnsub?.();
-    ctrlStatusUnsub = null;
-    ctrlKeptUnsub?.();
-    ctrlKeptUnsub = null;
+    attachCtrlSubscriptions(null);
     detachTransportSubscriptions();
-    if (syncedWaiters.size > 0) {
-      const err = new Error(
-        'Sync session disposed before flushing outbound work.'
-      );
-      for (const waiter of [...syncedWaiters]) {
-        waiter.reject(err);
-      }
-      syncedWaiters.clear();
-    }
-    if (hub.current?.api === api) {
-      hub.current = null;
-    }
+    rejectWaiters('Sync session disposed before flushing outbound work.');
+    if (hub.current?.api === api) hub.current = null;
   };
 
   return {

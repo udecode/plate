@@ -1,5 +1,12 @@
 import { cloneValue, type DocumentValue } from '../../core';
 import { cloneDocument } from '../../core/clone';
+import {
+  getOrInit,
+  isFunction,
+  isObj,
+  isString,
+  nonEmptyString,
+} from '../../core/plugin-utils';
 import type { SyncRoomEvent } from '../compat-contracts';
 import type { WireEnvelopeV4 } from '../wire';
 import {
@@ -15,12 +22,15 @@ import {
 } from './server-policy';
 import type { RoomStore } from './server-storage';
 import {
+  formatLeavePresenceFrame,
+  grantFrameFields,
   isActiveGrant,
   isActivePeer,
   isThenable,
   type RegisteredPeer,
   type RoomPresenceEntry,
   safeCloseConn,
+  sendJson,
   type SyncBroadcastMatch,
   type SyncDisconnectFilter,
   type SyncPeerConnection,
@@ -28,6 +38,7 @@ import {
   type SyncServer,
   type SyncServerCallOptions,
   type SyncServerOptions,
+  tryIgnore,
 } from './server-types';
 import type {
   SyncAdmitCallOptions,
@@ -52,23 +63,57 @@ export function createPeerRegistry(
     epoch: string,
     revision: number,
     peerId: string
-  ): string => {
-    projectionTokenSeq += 1;
-    return `pt_${epoch}_${revision}_${peerId}_${projectionTokenSeq}`;
-  };
+  ): string => `pt_${epoch}_${revision}_${peerId}_${(projectionTokenSeq += 1)}`;
 
+  const getRoomPeers = (roomName: string) => [
+    ...(connections.get(roomName)?.values() ?? []),
+  ];
   const getPeerActor = (peer: RegisteredPeer): string =>
     peer.grant?.actor ?? peer.actorId ?? peer.conn.id;
-
-  const matchesPeerActor = (peer: RegisteredPeer, actor: string): boolean => {
-    if (peer.grant) return peer.grant.actor === actor;
-    return peer.actorId === actor || peer.conn.id === actor;
-  };
-
+  const matchesPeerActor = (peer: RegisteredPeer, actor: string): boolean =>
+    peer.grant
+      ? peer.grant.actor === actor
+      : peer.actorId === actor || peer.conn.id === actor;
   const findRegisteredPeer = (
     roomName: string,
     peerId: string
   ): RegisteredPeer | undefined => connections.get(roomName)?.get(peerId);
+  const deletePresenceEntry = (roomName: string, key: string) => {
+    const active = roomPresence.get(roomName);
+    if (!active) return;
+    active.delete(key);
+    if (!active.size) roomPresence.delete(roomName);
+  };
+  const sendOrEvict = (
+    roomName: string,
+    peer: RegisteredPeer,
+    msg: string | WireEnvelopeV4
+  ): boolean => {
+    try {
+      peer.conn.send(msg);
+      return true;
+    } catch {
+      evictPeer(roomName, peer, false);
+      return false;
+    }
+  };
+  const buildAuthReq = (
+    room: string,
+    src?: Readonly<{
+      readonly grant?: SyncGrant;
+      readonly headers?: Readonly<Record<string, string | undefined>>;
+      readonly token?: string;
+    }>,
+    includeActor = false
+  ): SyncRequest => ({
+    room,
+    ...(src?.headers && { headers: src.headers }),
+    ...(src?.token !== undefined && { token: src.token }),
+    ...(src?.grant && {
+      ...(includeActor && { actor: src.grant.actor }),
+      grant: src.grant,
+    }),
+  });
 
   const evictPeer = (
     roomName: string,
@@ -84,23 +129,15 @@ export function createPeerRegistry(
     const roomPeers = connections.get(roomName);
     if (roomPeers && roomPeers.get(peer.conn.id) === peer) {
       roomPeers.delete(peer.conn.id);
-      const activePresence = roomPresence.get(roomName);
-      if (activePresence) {
-        activePresence.delete(peer.conn.id);
-        if (activePresence.size === 0) roomPresence.delete(roomName);
-      }
-      if (roomPeers.size === 0) {
+      deletePresenceEntry(roomName, peer.conn.id);
+      if (!roomPeers.size) {
         connections.delete(roomName);
         roomPresence.delete(roomName);
         roomStore.maybeUnloadRoom(roomName);
       }
     }
-    if (wasAuthorized && roomPeers && roomPeers.size > 0) {
-      const leaveFrame = `p:${JSON.stringify({
-        kind: 'peer:leave',
-        peer: peer.conn.id,
-        selection: null,
-      })}`;
+    if (wasAuthorized && roomPeers?.size) {
+      const leaveFrame = formatLeavePresenceFrame(peer.conn.id);
       for (const other of [...roomPeers.values()]) {
         if (!isActivePeer(other, roomName)) continue;
         try {
@@ -114,16 +151,10 @@ export function createPeerRegistry(
   };
 
   const registerPeer = (roomName: string, entry: RegisteredPeer) => {
-    let roomPeers = connections.get(roomName);
-    if (!roomPeers) {
-      roomPeers = new Map();
-      connections.set(roomName, roomPeers);
-    }
+    const roomPeers = getOrInit(connections, roomName, () => new Map());
     const existing = roomPeers.get(entry.conn.id);
     roomPeers.set(entry.conn.id, entry);
-    if (existing && existing !== entry) {
-      evictPeer(roomName, existing, true);
-    }
+    if (existing && existing !== entry) evictPeer(roomName, existing, true);
   };
 
   const deliverPresenceToPeer = (
@@ -146,9 +177,11 @@ export function createPeerRegistry(
       version ??= revision;
       if (selection) {
         try {
-          const source = presenceView(value, sender?.lens);
-          const target = presenceView(value, resolved.lens);
-          selection = projectPresenceSelection(selection, source, target);
+          selection = projectPresenceSelection(
+            selection,
+            presenceView(value, sender?.lens),
+            presenceView(value, resolved.lens)
+          );
           if (!selection) return;
         } catch {
           return;
@@ -164,11 +197,7 @@ export function createPeerRegistry(
           version,
         }
       : { actor, peer: leaseId, removed: true, selection: null };
-    try {
-      peer.conn.send(`p:${JSON.stringify(frame)}`);
-    } catch {
-      evictPeer(roomName, peer, false);
-    }
+    sendOrEvict(roomName, peer, `p:${JSON.stringify(frame)}`);
   };
 
   const sanitizeCallOpts = (
@@ -199,10 +228,9 @@ export function createPeerRegistry(
         return null;
       }
     }
-    if (fallbackGrant !== undefined) {
-      return isActiveGrant(fallbackGrant, roomName) ? fallbackGrant : null;
-    }
-    return null;
+    return fallbackGrant !== undefined && isActiveGrant(fallbackGrant, roomName)
+      ? fallbackGrant
+      : null;
   };
 
   const emptySnapshot = (r: SyncServerRoom) => ({
@@ -223,41 +251,35 @@ export function createPeerRegistry(
     ) {
       return null;
     }
-    const {
-      grant: _droppedGrant,
-      headers: _droppedHeaders,
-      peerId: _droppedPeerId,
-      token: _droppedToken,
-      ...rest
-    } = safeOpts;
+    const { grant: _g, headers: _h, peerId: _p, token: _t, ...rest } = safeOpts;
     const lensPatch =
       !effectiveLensResolver && registeredPeer.conn.lens !== undefined
         ? { lens: registeredPeer.conn.lens }
         : {};
     if (registeredPeer.grant) {
-      if (!isActiveGrant(registeredPeer.grant, resolvedRoom)) {
-        return null;
-      }
-      return {
-        ...rest,
-        ...lensPatch,
-        grant: registeredPeer.grant,
-        room: resolvedRoom,
-      };
+      return isActiveGrant(registeredPeer.grant, resolvedRoom)
+        ? {
+            ...rest,
+            ...lensPatch,
+            grant: registeredPeer.grant,
+            room: resolvedRoom,
+          }
+        : null;
     }
-    if (options.authorize) return null;
-    return { ...rest, ...lensPatch, room: resolvedRoom };
+    return options.authorize
+      ? null
+      : { ...rest, ...lensPatch, room: resolvedRoom };
   };
 
-  const buildSnapshotAuthReq = (
+  const snapshotForGrant = (
+    r: SyncServerRoom,
     resolvedRoom: string,
-    safeOpts: SyncServerCallOptions | undefined
-  ): SyncRequest => ({
-    room: resolvedRoom,
-    ...(safeOpts?.headers ? { headers: safeOpts.headers } : {}),
-    ...(safeOpts?.token !== undefined ? { token: safeOpts.token } : {}),
-    ...(safeOpts?.grant ? { grant: safeOpts.grant } : {}),
-  });
+    safeOpts: SyncServerCallOptions | undefined,
+    grant: unknown
+  ) =>
+    isActiveGrant(grant, resolvedRoom)
+      ? r.getSnapshot({ ...safeOpts, grant, room: resolvedRoom })
+      : emptySnapshot(r);
 
   const getSnapshotAsync: SyncServer['getSnapshotAsync'] = (
     roomName,
@@ -268,30 +290,19 @@ export function createPeerRegistry(
     return roomStore.enqueueRoom(resolvedRoom, async () => {
       const r = await roomStore.ensureRoomLoaded(resolvedRoom);
       if (safeOpts?.peerId !== undefined) {
-        const registeredPeer = findRegisteredPeer(
-          resolvedRoom,
-          safeOpts.peerId
-        );
-        if (!registeredPeer || registeredPeer.closed) return emptySnapshot(r);
-        if (!registeredPeer.authorized && registeredPeer.authPromise) {
-          await registeredPeer.authPromise;
-        }
-        const peerOpts = buildPeerSnapshotOpts(
-          resolvedRoom,
-          registeredPeer,
-          safeOpts
-        );
+        const peer = findRegisteredPeer(resolvedRoom, safeOpts.peerId);
+        if (!peer || peer.closed) return emptySnapshot(r);
+        if (!peer.authorized && peer.authPromise) await peer.authPromise;
+        const peerOpts = buildPeerSnapshotOpts(resolvedRoom, peer, safeOpts);
         return peerOpts ? r.getSnapshot(peerOpts) : emptySnapshot(r);
       }
       if (options.authorize && !isTrustedSyncRoomGrant(safeOpts?.grant)) {
         const grant = await resolveAuthorizedGrant(
           resolvedRoom,
-          buildSnapshotAuthReq(resolvedRoom, safeOpts),
+          buildAuthReq(resolvedRoom, safeOpts),
           safeOpts?.grant
         );
-        return grant
-          ? r.getSnapshot({ ...safeOpts, grant, room: resolvedRoom })
-          : emptySnapshot(r);
+        return snapshotForGrant(r, resolvedRoom, safeOpts, grant);
       }
       return r.getSnapshot({ ...safeOpts, room: resolvedRoom });
     });
@@ -305,35 +316,26 @@ export function createPeerRegistry(
     }
     const r = roomStore.getRoom(resolvedRoom);
     if (safeOpts?.peerId !== undefined) {
-      const registeredPeer = findRegisteredPeer(resolvedRoom, safeOpts.peerId);
-      if (!registeredPeer || registeredPeer.closed) return emptySnapshot(r);
-      if (!registeredPeer.authorized && registeredPeer.authPromise) {
+      const peer = findRegisteredPeer(resolvedRoom, safeOpts.peerId);
+      if (!peer || peer.closed) return emptySnapshot(r);
+      if (!peer.authorized && peer.authPromise) {
         return getSnapshotAsync(resolvedRoom, safeOpts);
       }
-      const peerOpts = buildPeerSnapshotOpts(
-        resolvedRoom,
-        registeredPeer,
-        safeOpts
-      );
+      const peerOpts = buildPeerSnapshotOpts(resolvedRoom, peer, safeOpts);
       return peerOpts ? r.getSnapshot(peerOpts) : emptySnapshot(r);
     }
     if (options.authorize && !isTrustedSyncRoomGrant(safeOpts?.grant)) {
       try {
         const resolved = options.authorize(
-          buildSnapshotAuthReq(resolvedRoom, safeOpts)
+          buildAuthReq(resolvedRoom, safeOpts)
         );
         if (isThenable(resolved)) {
           return Promise.resolve(resolved).then(
-            (grant) =>
-              isActiveGrant(grant, resolvedRoom)
-                ? r.getSnapshot({ ...safeOpts, grant, room: resolvedRoom })
-                : emptySnapshot(r),
+            (grant) => snapshotForGrant(r, resolvedRoom, safeOpts, grant),
             () => emptySnapshot(r)
           );
         }
-        return isActiveGrant(resolved, resolvedRoom)
-          ? r.getSnapshot({ ...safeOpts, grant: resolved, room: resolvedRoom })
-          : emptySnapshot(r);
+        return snapshotForGrant(r, resolvedRoom, safeOpts, resolved);
       } catch {
         return emptySnapshot(r);
       }
@@ -343,23 +345,17 @@ export function createPeerRegistry(
 
   const listPeers = (roomName?: string): readonly SyncPeerInfo[] => {
     const out: SyncPeerInfo[] = [];
-    const targetRooms =
-      roomName !== undefined ? [roomName] : [...connections.keys()];
-    for (const rName of targetRooms) {
-      const roomPeers = connections.get(rName);
-      if (!roomPeers) continue;
-      for (const peer of roomPeers.values()) {
+    for (const rName of roomName !== undefined
+      ? [roomName]
+      : [...connections.keys()]) {
+      for (const peer of connections.get(rName)?.values() ?? []) {
         if (peer.closed || !peer.authorized) continue;
-        const effectiveActor = getPeerActor(peer);
-        const grant: SyncGrant = peer.grant
-          ? cloneValue(peer.grant)
-          : {
-              access: 'read',
-              actor: effectiveActor,
-            };
+        const actor = getPeerActor(peer);
         out.push({
-          actor: effectiveActor,
-          grant,
+          actor,
+          grant: peer.grant
+            ? cloneValue(peer.grant)
+            : { access: 'read', actor },
           id: peer.conn.id,
           peerId: peer.conn.id,
           room: rName,
@@ -374,58 +370,48 @@ export function createPeerRegistry(
     filter?: SyncDisconnectFilter | ((grant: SyncGrant) => boolean)
   ): Promise<number> => {
     let count = 0;
-    const closePeer = (roomName: string, peer: RegisteredPeer) => {
-      evictPeer(roomName, peer, true, 4403, 'revoked');
-      count += 1;
+    const closeMatching = (
+      roomName: string,
+      pred: (peer: RegisteredPeer) => boolean
+    ) => {
+      for (const peer of getRoomPeers(roomName)) {
+        if (pred(peer)) {
+          evictPeer(roomName, peer, true, 4403, 'revoked');
+          count += 1;
+        }
+      }
     };
 
-    if (typeof filter === 'function') {
-      const roomPeers = connections.get(roomOrPeerId);
-      if (roomPeers) {
-        for (const peer of [...roomPeers.values()]) {
-          if (!peer.grant) continue;
-          let matched = false;
-          try {
-            matched = Boolean(filter(peer.grant));
-          } catch {
-            matched = false;
-          }
-          if (matched) {
-            closePeer(roomOrPeerId, peer);
-          }
+    if (isFunction(filter)) {
+      closeMatching(roomOrPeerId, (peer) => {
+        if (!peer.grant) return false;
+        try {
+          return Boolean(filter(peer.grant));
+        } catch {
+          return false;
+        }
+      });
+    } else if (filter) {
+      closeMatching(
+        roomOrPeerId,
+        (peer) =>
+          (filter.actor === undefined ||
+            matchesPeerActor(peer, filter.actor)) &&
+          (filter.peerId === undefined || peer.conn.id === filter.peerId)
+      );
+    } else if (
+      connections.get(roomOrPeerId)?.size ||
+      roomStore.hasRoom(roomOrPeerId)
+    ) {
+      closeMatching(roomOrPeerId, () => true);
+    } else {
+      for (const [rName, peers] of [...connections.entries()]) {
+        const found = peers.get(roomOrPeerId);
+        if (found) {
+          evictPeer(rName, found, true, 4403, 'revoked');
+          count += 1;
         }
       }
-      return Promise.resolve(count);
-    }
-
-    if (filter) {
-      const roomPeers = connections.get(roomOrPeerId);
-      if (roomPeers) {
-        for (const peer of [...roomPeers.values()]) {
-          const actorMatch =
-            filter.actor === undefined || matchesPeerActor(peer, filter.actor);
-          const idMatch =
-            filter.peerId === undefined || peer.conn.id === filter.peerId;
-          if (actorMatch && idMatch) closePeer(roomOrPeerId, peer);
-        }
-      }
-      return Promise.resolve(count);
-    }
-
-    // Prefer exact room match before falling back to peerId lookup.
-    const roomPeers = connections.get(roomOrPeerId);
-    if ((roomPeers && roomPeers.size > 0) || roomStore.hasRoom(roomOrPeerId)) {
-      if (roomPeers) {
-        for (const peer of [...roomPeers.values()]) {
-          closePeer(roomOrPeerId, peer);
-        }
-      }
-      return Promise.resolve(count);
-    }
-
-    for (const [rName, peers] of [...connections.entries()]) {
-      const found = peers.get(roomOrPeerId);
-      if (found) closePeer(rName, found);
     }
     return Promise.resolve(count);
   };
@@ -435,26 +421,22 @@ export function createPeerRegistry(
     filter: SyncDisconnectFilter,
     grant: SyncGrant
   ): Promise<number> => {
-    const hasActor =
-      typeof filter?.actor === 'string' && filter.actor.length > 0;
-    const hasPeer =
-      typeof filter?.peerId === 'string' && filter.peerId.length > 0;
+    const hasActor = Boolean(nonEmptyString(filter?.actor));
+    const hasPeer = Boolean(nonEmptyString(filter?.peerId));
     if ((!hasActor && !hasPeer) || !isActiveGrant(grant, roomName)) {
       return Promise.resolve(0);
     }
-    const roomPeers = connections.get(roomName);
-    if (!roomPeers) return Promise.resolve(0);
+    if (!connections.get(roomName)) return Promise.resolve(0);
     const epoch = roomStore.getRoomEpoch(roomName);
-    const r = roomStore.getExistingRoom(roomName);
-    const persisted = r?.getPersistedState();
+    const persisted = roomStore.getExistingRoom(roomName)?.getPersistedState();
     let updated = 0;
-    for (const peer of [...roomPeers.values()]) {
+    for (const peer of getRoomPeers(roomName)) {
       if (peer.closed) continue;
       if (!peer.authorized) {
         if (hasPeer && peer.conn.id !== filter.peerId) continue;
         peer.pendingGrantUpdates ??= [];
         peer.pendingGrantUpdates.push({
-          ...(hasActor ? { actor: filter.actor } : {}),
+          ...(hasActor && { actor: filter.actor }),
           grant: cloneValue(grant),
         });
         if (hasPeer && (!hasActor || peer.conn.grant?.actor === filter.actor)) {
@@ -463,53 +445,44 @@ export function createPeerRegistry(
         continue;
       }
       if (
-        (!hasActor || matchesPeerActor(peer, filter.actor)) &&
-        (!hasPeer || peer.conn.id === filter.peerId)
+        (hasActor && !matchesPeerActor(peer, filter.actor as string)) ||
+        (hasPeer && peer.conn.id !== filter.peerId)
       ) {
-        const nextGrant = cloneValue(grant);
-        peer.grant = nextGrant;
-        peer.actorId = nextGrant.actor;
-        const resolved = resolvePeerLens(effectiveLensResolver, peer, roomName);
-        const isProjected = Boolean(resolved.allowed && resolved.lens);
-        const rotatedToken = isProjected
-          ? nextProjectionToken(epoch, persisted?.revision ?? 0, peer.conn.id)
-          : undefined;
-        peer.lastProjectionToken = rotatedToken;
-        if (isProjected && resolved.lens && persisted) {
-          peer.lastCanonicalDoc = cloneDocument(persisted.value);
-          peer.lastProjectedDoc = resolved.lens.projectValue(
-            cloneDocument(persisted.value)
-          );
-        } else {
-          peer.lastCanonicalDoc = undefined;
-          peer.lastProjectedDoc = undefined;
-        }
-        try {
-          peer.conn.onGrantUpdate?.(cloneValue(nextGrant));
-        } catch {
-          // Ignore grant update callback errors
-        }
-        try {
-          peer.conn.send(
-            JSON.stringify({
-              access: nextGrant.access,
-              actor: nextGrant.actor,
-              ...(nextGrant.decide !== undefined
-                ? { decide: nextGrant.decide }
-                : {}),
-              grant: nextGrant,
-              ...(isProjected
-                ? { projected: true, projectionToken: rotatedToken }
-                : {}),
-              room: roomName,
-              type: 'grant',
-            })
-          );
-        } catch {
-          safeCloseConn(peer.conn);
-        }
-        updated += 1;
+        continue;
       }
+      const nextGrant = cloneValue(grant);
+      peer.grant = nextGrant;
+      peer.actorId = nextGrant.actor;
+      const resolved = resolvePeerLens(effectiveLensResolver, peer, roomName);
+      const isProjected = Boolean(resolved.allowed && resolved.lens);
+      const rotatedToken = isProjected
+        ? nextProjectionToken(epoch, persisted?.revision ?? 0, peer.conn.id)
+        : undefined;
+      peer.lastProjectionToken = rotatedToken;
+      if (isProjected && resolved.lens && persisted) {
+        peer.lastCanonicalDoc = cloneDocument(persisted.value);
+        peer.lastProjectedDoc = resolved.lens.projectValue(
+          cloneDocument(persisted.value)
+        );
+      } else {
+        peer.lastCanonicalDoc = undefined;
+        peer.lastProjectedDoc = undefined;
+      }
+      tryIgnore(() => peer.conn.onGrantUpdate?.(cloneValue(nextGrant)));
+      try {
+        sendJson(peer.conn, {
+          ...grantFrameFields(nextGrant),
+          ...(isProjected && {
+            projected: true,
+            projectionToken: rotatedToken,
+          }),
+          room: roomName,
+          type: 'grant',
+        });
+      } catch {
+        safeCloseConn(peer.conn);
+      }
+      updated += 1;
     }
     return Promise.resolve(updated);
   };
@@ -526,9 +499,7 @@ export function createPeerRegistry(
     peer.pendingAuthorization = pending;
     try {
       const initial = await result;
-      if (peer.closed || !isActiveGrant(initial, request.room)) {
-        return null;
-      }
+      if (peer.closed || !isActiveGrant(initial, request.room)) return null;
       if (!pending.retry) return initial;
       const fresh = await resolveAuthorizedGrant(request.room, request);
       return fresh?.actor === initial.actor ? fresh : null;
@@ -551,18 +522,21 @@ export function createPeerRegistry(
     const rejectUnauthorized = () => {
       entry.closed = true;
       entry.authorized = false;
-      try {
-        conn.send(
-          JSON.stringify({
-            message: 'Unauthorized sync connection.',
-            reason: 'unauthorized',
-            type: 'error',
-          })
-        );
-      } catch {
-        // Ignore send failure
-      }
+      tryIgnore(() =>
+        sendJson(conn, {
+          message: 'Unauthorized sync connection.',
+          reason: 'unauthorized',
+          type: 'error',
+        })
+      );
       evictPeer(conn.room, entry, true, 4401, 'unauthorized');
+    };
+
+    const authorizeEntry = (nextGrant: SyncGrant | undefined) => {
+      entry.grant = nextGrant;
+      entry.actorId = nextGrant?.actor;
+      entry.authorized = true;
+      registerPeer(conn.room, entry);
     };
 
     if (isTrustedSyncRoomGrant(conn.grant)) {
@@ -570,10 +544,7 @@ export function createPeerRegistry(
         rejectUnauthorized();
         return { disconnect: () => {}, entry };
       }
-      entry.grant = conn.grant;
-      entry.actorId = conn.grant.actor;
-      entry.authorized = true;
-      registerPeer(conn.room, entry);
+      authorizeEntry(conn.grant);
     } else if (options.authorize) {
       const hasConnectCredentials =
         conn.token !== undefined ||
@@ -582,12 +553,7 @@ export function createPeerRegistry(
       if (deferAuthIfNoCredentials && !hasConnectCredentials) {
         registerPeer(conn.room, entry);
       } else {
-        const req: SyncRequest = {
-          room: conn.room,
-          ...(conn.headers ? { headers: conn.headers } : {}),
-          ...(conn.token !== undefined ? { token: conn.token } : {}),
-          ...(conn.grant ? { actor: conn.grant.actor, grant: conn.grant } : {}),
-        };
+        const req = buildAuthReq(conn.room, conn, true);
         try {
           const authResult = options.authorize(req);
           if (isThenable(authResult)) {
@@ -596,51 +562,36 @@ export function createPeerRegistry(
               entry,
               req,
               authResult
-            ).then(
-              (resolved) => {
-                if (entry.closed || !isActiveGrant(resolved, conn.room)) {
-                  rejectUnauthorized();
-                  return;
-                }
-                let finalGrant = cloneValue(resolved);
-                let grantUpdated = false;
-                if (entry.pendingGrantUpdates) {
-                  for (const pending of entry.pendingGrantUpdates) {
-                    if (
-                      pending.actor === undefined ||
-                      finalGrant.actor === pending.actor
-                    ) {
-                      finalGrant = cloneValue(pending.grant);
-                      grantUpdated = true;
-                    }
-                  }
-                  entry.pendingGrantUpdates = undefined;
-                }
-                if (entry.closed || !isActiveGrant(finalGrant, conn.room)) {
-                  rejectUnauthorized();
-                  return;
-                }
-                entry.grant = finalGrant;
-                entry.actorId = finalGrant.actor;
-                entry.authorized = true;
-                if (grantUpdated) {
-                  try {
-                    conn.onGrantUpdate?.(cloneValue(finalGrant));
-                  } catch {
-                    // Ignore grant update callback errors
-                  }
-                }
-              },
-              () => {
+            ).then((resolved) => {
+              if (entry.closed || !isActiveGrant(resolved, conn.room)) {
                 rejectUnauthorized();
+                return;
               }
-            );
+              let finalGrant = cloneValue(resolved);
+              let grantUpdated = false;
+              for (const pending of entry.pendingGrantUpdates ?? []) {
+                if (
+                  pending.actor === undefined ||
+                  finalGrant.actor === pending.actor
+                ) {
+                  finalGrant = cloneValue(pending.grant);
+                  grantUpdated = true;
+                }
+              }
+              entry.pendingGrantUpdates = undefined;
+              if (entry.closed || !isActiveGrant(finalGrant, conn.room)) {
+                rejectUnauthorized();
+                return;
+              }
+              entry.grant = finalGrant;
+              entry.actorId = finalGrant.actor;
+              entry.authorized = true;
+              if (grantUpdated) {
+                tryIgnore(() => conn.onGrantUpdate?.(cloneValue(finalGrant)));
+              }
+            }, rejectUnauthorized);
           } else if (isActiveGrant(authResult, conn.room)) {
-            const clonedGrant = cloneValue(authResult);
-            entry.grant = clonedGrant;
-            entry.actorId = clonedGrant.actor;
-            entry.authorized = true;
-            registerPeer(conn.room, entry);
+            authorizeEntry(cloneValue(authResult));
           } else {
             rejectUnauthorized();
             return { disconnect: () => {}, entry };
@@ -655,10 +606,7 @@ export function createPeerRegistry(
         rejectUnauthorized();
         return { disconnect: () => {}, entry };
       }
-      entry.grant = conn.grant ? cloneValue(conn.grant) : undefined;
-      entry.actorId = entry.grant?.actor;
-      entry.authorized = true;
-      registerPeer(conn.room, entry);
+      authorizeEntry(conn.grant ? cloneValue(conn.grant) : undefined);
     }
 
     if (options.storage && !roomStore.isRoomLoaded(conn.room)) {
@@ -668,9 +616,7 @@ export function createPeerRegistry(
     }
 
     return {
-      disconnect: () => {
-        evictPeer(conn.room, entry, false);
-      },
+      disconnect: () => evictPeer(conn.room, entry, false),
       entry,
     };
   };
@@ -682,15 +628,14 @@ export function createPeerRegistry(
     envelopeOrEvent: WireEnvelopeV4 | SyncRoomEvent,
     optionalMatch?: SyncBroadcastMatch
   ): number | Promise<void> => {
-    if (typeof matchOrRoom === 'string') {
+    if (isString(matchOrRoom)) {
       const roomName = roomStore.resolveRoomName(matchOrRoom);
-      const roomPeers = connections.get(roomName);
-      if (!roomPeers) return Promise.resolve();
+      if (!connections.get(roomName)) return Promise.resolve();
       const serialized = JSON.stringify({
         event: envelopeOrEvent,
         type: 'event',
       });
-      for (const peer of [...roomPeers.values()]) {
+      for (const peer of getRoomPeers(roomName)) {
         if (!isActivePeer(peer, roomName)) continue;
         const resolvedPeer = resolvePeerLens(
           effectiveLensResolver,
@@ -698,15 +643,12 @@ export function createPeerRegistry(
           roomName
         );
         if (!resolvedPeer.allowed) continue;
-        const isProjectedPeer = Boolean(resolvedPeer.lens);
-        if (optionalMatch === undefined && isProjectedPeer) {
-          continue;
-        }
-        const peerGrant: SyncGrant = peer.grant ?? {
-          access: 'read',
-          actor: getPeerActor(peer),
-        };
-        if (typeof optionalMatch === 'function') {
+        if (optionalMatch === undefined && resolvedPeer.lens) continue;
+        if (isFunction(optionalMatch)) {
+          const peerGrant: SyncGrant = peer.grant ?? {
+            access: 'read',
+            actor: getPeerActor(peer),
+          };
           let allowed = false;
           try {
             allowed = Boolean(optionalMatch(peerGrant, peer.conn.id));
@@ -716,49 +658,39 @@ export function createPeerRegistry(
           if (!allowed) continue;
         } else if (optionalMatch) {
           const targetActor = optionalMatch.actor ?? optionalMatch.actorId;
+          const targetPeer = optionalMatch.peer ?? optionalMatch.peerId;
           if (
-            targetActor !== undefined &&
-            !matchesPeerActor(peer, targetActor)
+            (targetActor !== undefined &&
+              !matchesPeerActor(peer, targetActor)) ||
+            (targetPeer !== undefined && peer.conn.id !== targetPeer)
           ) {
             continue;
           }
-          const targetPeer = optionalMatch.peer ?? optionalMatch.peerId;
-          if (targetPeer !== undefined && peer.conn.id !== targetPeer) {
-            continue;
-          }
         }
-        try {
-          peer.conn.send(serialized);
-        } catch {
-          evictPeer(roomName, peer, false);
-        }
+        sendOrEvict(roomName, peer, serialized);
       }
       return Promise.resolve();
     }
 
-    const match = matchOrRoom;
     const envelope = envelopeOrEvent as WireEnvelopeV4;
-    const roomPeers = connections.get(match.room);
-    if (!roomPeers) return 0;
     let count = 0;
-    for (const peer of [...roomPeers.values()]) {
-      if (!peer.authorized || peer.closed) continue;
-      if (match.actorId && !matchesPeerActor(peer, match.actorId)) continue;
+    for (const peer of getRoomPeers(matchOrRoom.room)) {
+      if (
+        !peer.authorized ||
+        peer.closed ||
+        (matchOrRoom.actorId && !matchesPeerActor(peer, matchOrRoom.actorId))
+      ) {
+        continue;
+      }
       const payload = projectEnvelopeForPeer(
         effectiveLensResolver,
         peer,
-        match.room,
+        matchOrRoom.room,
         envelope,
         null,
         null
       );
-      if (!payload) continue;
-      try {
-        peer.conn.send(payload);
-        count += 1;
-      } catch {
-        evictPeer(match.room, peer, false);
-      }
+      if (payload && sendOrEvict(matchOrRoom.room, peer, payload)) count += 1;
     }
     return count;
   }) as SyncServer['broadcast'];
@@ -771,19 +703,16 @@ export function createPeerRegistry(
   ) => {
     const resolvedRoom = roomStore.resolveRoomName(roomName);
     const grantFromOpts =
-      'grant' in grantOrOptions &&
-      grantOrOptions.grant &&
-      typeof grantOrOptions.grant === 'object'
+      'grant' in grantOrOptions && isObj(grantOrOptions.grant)
         ? (grantOrOptions.grant as SyncGrant)
         : undefined;
     const actor =
-      'actor' in grantOrOptions && typeof grantOrOptions.actor === 'string'
+      'actor' in grantOrOptions && isString(grantOrOptions.actor)
         ? grantOrOptions.actor
         : (grantFromOpts?.actor ?? 'server');
-    const leaseId =
-      typeof presenceOptions?.leaseId === 'string'
-        ? presenceOptions.leaseId
-        : actor;
+    const leaseId = isString(presenceOptions?.leaseId)
+      ? presenceOptions.leaseId
+      : actor;
     let clonedPayload: PresencePayload | null = null;
     if (payload != null) {
       try {
@@ -793,19 +722,17 @@ export function createPeerRegistry(
       }
       if (!clonedPayload) return;
     }
-    let map = roomPresence.get(resolvedRoom);
-    if (!map) {
-      map = new Map();
-      roomPresence.set(resolvedRoom, map);
-    }
     if (clonedPayload === null) {
-      map.delete(leaseId);
-      if (map.size === 0) roomPresence.delete(resolvedRoom);
+      deletePresenceEntry(resolvedRoom, leaseId);
     } else {
-      map.set(leaseId, { actor, leaseId, payload: clonedPayload });
+      getOrInit(roomPresence, resolvedRoom, () => new Map()).set(leaseId, {
+        actor,
+        leaseId,
+        payload: clonedPayload,
+      });
     }
-    const roomPeers = connections.get(resolvedRoom);
-    if (!roomPeers || roomPeers.size === 0) return;
+    const roomPeers = getRoomPeers(resolvedRoom);
+    if (!roomPeers.length) return;
     const r =
       options.storage && !roomStore.isRoomLoaded(resolvedRoom)
         ? await roomStore.enqueueRoom(resolvedRoom, () =>
@@ -813,7 +740,7 @@ export function createPeerRegistry(
           )
         : roomStore.getRoom(resolvedRoom);
     const persisted = r.getRawSnapshot();
-    for (const peer of [...roomPeers.values()]) {
+    for (const peer of roomPeers) {
       deliverPresenceToPeer(
         resolvedRoom,
         peer,
@@ -832,9 +759,7 @@ export function createPeerRegistry(
       afterDoc: DocumentValue,
       originPeerId?: string
     ) => {
-      const roomPeers = connections.get(roomName);
-      if (!roomPeers) return;
-      for (const peer of [...roomPeers.values()]) {
+      for (const peer of getRoomPeers(roomName)) {
         const payload = projectEnvelopeForPeer(
           effectiveLensResolver,
           peer,
@@ -844,20 +769,15 @@ export function createPeerRegistry(
           afterDoc,
           originPeerId
         );
-        if (!payload) continue;
-        try {
-          peer.conn.send(payload);
-        } catch {
-          evictPeer(roomName, peer, false);
-        }
+        if (payload) sendOrEvict(roomName, peer, payload);
       }
     },
     clearRoomPresence: (roomName: string) => {
       roomPresence.delete(roomName);
     },
     closeAllPeers: () => {
-      for (const [roomName, roomPeers] of [...connections.entries()]) {
-        for (const peer of [...roomPeers.values()]) {
+      for (const roomName of [...connections.keys()]) {
+        for (const peer of getRoomPeers(roomName)) {
           evictPeer(roomName, peer, true, 1001, 'server-closed');
         }
       }
@@ -867,11 +787,8 @@ export function createPeerRegistry(
     disconnect,
     evictPeer,
     evictRoomPeers: (resolvedRoom: string) => {
-      const roomPeers = connections.get(resolvedRoom);
-      if (roomPeers) {
-        for (const peer of [...roomPeers.values()]) {
-          evictPeer(resolvedRoom, peer, true, 1001, 'room-evicted');
-        }
+      for (const peer of getRoomPeers(resolvedRoom)) {
+        evictPeer(resolvedRoom, peer, true, 1001, 'room-evicted');
       }
       connections.delete(resolvedRoom);
       roomPresence.delete(resolvedRoom);
@@ -886,8 +803,7 @@ export function createPeerRegistry(
       rawPayload: string,
       assertGrantActive: () => boolean
     ) => {
-      const roomPeers = connections.get(roomName);
-      if (!roomPeers) return;
+      if (!connections.get(roomName)) return;
       const payload = parsePresence(rawPayload);
       if (!payload) return;
       const room = roomStore.isRoomLoaded(roomName)
@@ -903,25 +819,18 @@ export function createPeerRegistry(
         leaseId: peerId,
         payload,
       };
-      const isLeave =
-        (payload as Record<string, unknown>).removed === true ||
-        (payload as Record<string, unknown>).kind === 'peer:leave';
-      let activePresence = roomPresence.get(roomName);
-      if (isLeave) {
-        if (activePresence) {
-          activePresence.delete(peerId);
-          if (activePresence.size === 0) roomPresence.delete(roomName);
-        }
+      const rawRec = payload as Record<string, unknown>;
+      if (rawRec.removed === true || rawRec.kind === 'peer:leave') {
+        deletePresenceEntry(roomName, peerId);
       } else {
-        if (!activePresence) {
-          activePresence = new Map();
-          roomPresence.set(roomName, activePresence);
-        }
-        activePresence.set(peerId, { ...presence, sender });
+        getOrInit(roomPresence, roomName, () => new Map()).set(peerId, {
+          ...presence,
+          sender,
+        });
       }
       let snapshot: ReturnType<SyncServerRoom['getRawSnapshot']> | undefined;
       const getRawSnap = () => (snapshot ??= room.getRawSnapshot());
-      for (const peer of [...roomPeers.values()]) {
+      for (const peer of getRoomPeers(roomName)) {
         if (peer !== entry) {
           deliverPresenceToPeer(roomName, peer, presence, getRawSnap, sender);
         }
@@ -930,14 +839,12 @@ export function createPeerRegistry(
     listPeers,
     nextProjectionToken,
     notifyEpochReset: (resolvedRoom: string, nextEpoch: string) => {
-      const roomPeers = connections.get(resolvedRoom);
-      if (!roomPeers) return;
       const frame = JSON.stringify({
         epoch: nextEpoch,
         reason: 'epoch',
         type: 'refused',
       });
-      for (const peer of [...roomPeers.values()]) {
+      for (const peer of getRoomPeers(resolvedRoom)) {
         // The authorizer can reset the room when its owner changes. A pending
         // handshake must obtain a fresh grant for the replacement room.
         if (
@@ -967,17 +874,16 @@ export function createPeerRegistry(
       entry: RegisteredPeer,
       persisted: ReturnType<SyncServerRoom['getPersistedState']>
     ) => {
-      const activePresence = roomPresence.get(roomName);
-      if (!activePresence || activePresence.size === 0) return;
-      for (const presenceEntry of activePresence.values()) {
-        if (presenceEntry.leaseId === peerId) continue;
-        deliverPresenceToPeer(
-          roomName,
-          entry,
-          presenceEntry,
-          () => persisted,
-          presenceEntry.sender
-        );
+      for (const presenceEntry of roomPresence.get(roomName)?.values() ?? []) {
+        if (presenceEntry.leaseId !== peerId) {
+          deliverPresenceToPeer(
+            roomName,
+            entry,
+            presenceEntry,
+            () => persisted,
+            presenceEntry.sender
+          );
+        }
       }
     },
     resolveAuthorizedGrant,

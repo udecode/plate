@@ -8,7 +8,6 @@ import {
   nodesReplaceChildren,
   nodesUnwrap,
   nodesWrap,
-  type Path,
   type Point,
   type Selection,
   selectionRoot,
@@ -21,19 +20,22 @@ import {
 import { countWork } from '../../core/ports';
 import { normalizeRoot } from '../../core/step-validate';
 import { GRID_PENDING_MESSAGE, GRID_UNSUPPORTED_MESSAGE } from '../contracts';
-import { getTableGridPending } from '../grid-pending';
+import { getTableGridPending, hasAnyPendingGrid } from '../grid-pending';
 import {
   getAuthoredEntries,
   getMarkChangeId,
   getSingleInlineAuthor,
-  hasAuthoredKind,
-  isStruckNode,
   isTableElement,
   isTableRowElement,
   makeCollapsedTextSel,
 } from '../node-helpers';
 import { getBlockPlainText } from '../review/inline';
 import { isLockPropOnlySetProps } from '../verdict-helpers';
+import {
+  consumeRedirectedSelection,
+  tryStruckBreakEnter,
+  trySuppressSplitForPaste,
+} from './intercept-editing';
 import { createSuggestTextDeleteHandlers } from './intercept-suggest-delete';
 import { createSuggestTextCoreHandlers } from './intercept-suggest-text';
 import { currentAuthorId, isTargetLocked } from './session';
@@ -48,8 +50,8 @@ import {
   applyInlineRangeDelete,
   tryConsumeInitialSelectAll,
 } from './track-range-delete';
-import { applyInlineRemoveNodes } from './track-remove';
-import { applyInlineSplit, applyStruckBlockEnter } from './track-split';
+import { applyInlineRemoveNodes, deleteNodeSelection } from './track-remove';
+import { applyInlineSplit } from './track-split';
 import {
   applyInlineMoveNode,
   applyInlineUnwrap,
@@ -65,28 +67,22 @@ import {
   overrideVerb,
   recordTextDelete,
   recordTextInsert,
+  setRedirectedCaret,
 } from './tx-context';
 import {
-  comparePaths,
   detectCrossContainerBackwardJoin,
-  findBlockAncestorPath,
+  getSelectionRoot,
+  isCollapsedTextSel,
   isForwardDeleteFromSelection,
   isInlineReviewMode,
   recordExpandedRangeDelete,
   resolvePostDeleteInsertPoint,
 } from './tx-nav';
-import { checkInsideStruckTable } from './tx-table';
 
 function installSuggestTextInterception(ctx: AuthoredTxContext): void {
   countWork('command.baseline');
   overrideMethod(ctx, 'setSelection', (sel) => {
-    if (ctx.redirectedSelection !== null) {
-      const nextSel = ctx.redirectedSelection;
-      ctx.redirectedSelection = null;
-      ctx.origSetSelection(nextSel);
-      return;
-    }
-    ctx.origSetSelection(sel);
+    consumeRedirectedSelection(ctx, () => ctx.origSetSelection(sel));
   });
   overrideMethod(ctx, 'insertText', (path, offset, text, root) => {
     if (isInlineReviewMode(ctx)) {
@@ -102,10 +98,7 @@ function installSuggestTextInterception(ctx: AuthoredTxContext): void {
           offset: ctx.txSelectAllInsertPt.offset + text.length,
           path: ctx.txSelectAllInsertPt.path,
         };
-        ctx.redirectedSelection = makeCollapsedTextSel(
-          ctx.txSelectAllInsertPt,
-          docRoot
-        );
+        setRedirectedCaret(ctx, ctx.txSelectAllInsertPt, docRoot);
         return;
       }
       if (path.length >= 3 && text.length > 0) {
@@ -211,31 +204,12 @@ function installSuggestTextInterception(ctx: AuthoredTxContext): void {
           );
       ctx.tx.setSelection(makeCollapsedTextSel(nextPt, selRoot));
     } else if (targetSel.kind === 'node' && inline) {
-      const selRoot =
-        typeof targetSel.root === 'string' ? targetSel.root : undefined;
-      const sorted = [...targetSel.paths].sort((a, b) => comparePaths(b, a));
-      for (const p of sorted) {
-        if (p.length > 0) {
-          applyInlineRemoveNodes(
-            ctx,
-            p.slice(0, -1),
-            p.at(-1) ?? 0,
-            1,
-            selRoot
-          );
-        }
-      }
+      deleteNodeSelection(ctx, targetSel.paths, getSelectionRoot(targetSel));
     }
   });
   overrideMethod(ctx, 'pushStep', (step) => {
     if (step.kind === 'setSelection') {
-      if (ctx.redirectedSelection !== null) {
-        const nextSel = ctx.redirectedSelection;
-        ctx.redirectedSelection = null;
-        ctx.origSetSelection(nextSel);
-        return;
-      }
-      ctx.origPushStep(step);
+      consumeRedirectedSelection(ctx, () => ctx.origPushStep(step));
       return;
     }
     if (step.kind === 'spliceText') {
@@ -336,12 +310,8 @@ function installSuggestNodesOverride(ctx: AuthoredTxContext): void {
       ? getNodeAtDoc(ctx.tx.getValue(), opts.at, opts.root)
       : null;
     if (isTableElement(table)) {
-      const pending = getTableGridPending(table, getTxIgnoreGridIds(ctx));
       if (
-        pending.hasPendingRow ||
-        pending.hasPendingColumn ||
-        pending.hasPendingColumnWidths ||
-        pending.hasPendingSpan
+        hasAnyPendingGrid(getTableGridPending(table, getTxIgnoreGridIds(ctx)))
       ) {
         emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
         return;
@@ -375,36 +345,11 @@ function installSuggestNodesOverride(ctx: AuthoredTxContext): void {
 
 function installSuggestBreakOverride(ctx: AuthoredTxContext): void {
   overrideVerb(ctx, breakInsert, (next, tx, opts) => {
-    if (ctx.txRefused) return;
-    const curSel = ctx.tx.selection();
+    if (ctx.txRefused || tryStruckBreakEnter(ctx, opts, true)) return;
     const selRoot = normalizeRoot(
-      opts?.root ??
-        (curSel && 'root' in curSel && typeof curSel.root === 'string'
-          ? curSel.root
-          : undefined)
+      getSelectionRoot(ctx.tx.selection(), opts?.root)
     );
     const curDoc = ctx.tx.getValue();
-    const targetPath = Array.isArray(opts?.at)
-      ? (opts.at as Path)
-      : curSel?.kind === 'text'
-        ? curSel.anchor.path
-        : null;
-    if (targetPath) {
-      if (checkInsideStruckTable(ctx, curDoc, targetPath, selRoot)) {
-        return;
-      }
-      const blockPath = findBlockAncestorPath(ctx, curDoc, targetPath, selRoot);
-      const blockNode = getNodeAtDoc(curDoc, blockPath, selRoot);
-      if (
-        blockNode &&
-        isElementNode(blockNode) &&
-        isStruckNode(blockNode) &&
-        !hasAuthoredKind(blockNode, 'join')
-      ) {
-        applyStruckBlockEnter(ctx, blockPath, selRoot, true);
-        return;
-      }
-    }
     if (
       !opts?.at &&
       tryConsumeInitialSelectAll(ctx, selRoot) &&
@@ -433,8 +378,7 @@ function installSuggestBreakOverride(ctx: AuthoredTxContext): void {
     if (
       !opts?.at &&
       afterSel?.kind === 'text' &&
-      (comparePaths(afterSel.anchor.path, afterSel.focus.path) !== 0 ||
-        afterSel.anchor.offset !== afterSel.focus.offset)
+      !isCollapsedTextSel(afterSel)
     ) {
       const nextPt = isInlineReviewMode(ctx)
         ? applyInlineRangeDelete(
@@ -465,14 +409,7 @@ function installInlineStructuralMethods(
     if (ctx.txRefused) return;
     const docRoot = normalizeRoot(root);
     if (isTargetLocked(ctx.session, path, docRoot)) return;
-    const leaf = getNodeAtDoc(ctx.tx.getValue(), path, docRoot);
-    if (ctx.isPaste && leaf && isTextNode(leaf) && isStruckNode(leaf)) {
-      ctx.suppressedSplitForPaste = {
-        leafIdx: path.at(-1) ?? 0,
-        parentPath: path.slice(0, -1),
-      };
-      return;
-    }
+    if (trySuppressSplitForPaste(ctx, path, docRoot)) return;
     ctx.session.allowInternalInlineAuthored = true;
     ctx.origSplitLeaf(path, offset, docRoot);
   });

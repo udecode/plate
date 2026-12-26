@@ -16,9 +16,19 @@ import {
   type Step,
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
-import { buildDocumentDiffSteps } from '../ot-primitives';
+import {
+  getOrInit,
+  isFunction,
+  isNumber,
+  isObj,
+  isPlainObj,
+  isString,
+  nonEmptyString,
+} from '../../core/plugin-utils';
+import { normalizeRoot } from '../../core/step-validate';
+import { buildDocumentDiffSteps } from '../ot';
 import type { WireEnvelopeV4 } from '../wire';
-import { redactWireEnvelope } from './room';
+import { getRootBlocks, redactWireEnvelope } from './room';
 import {
   isActivePeer,
   type RegisteredPeer,
@@ -41,6 +51,9 @@ interface MaskDiffToken {
 
 const MASK_TOKEN_RE = /\[[^\]\s]+\]|\s+|[\p{L}\p{N}_]+|([^\s\p{L}\p{N}_])\1*/gu;
 const BRACKET_PLACEHOLDER_RE = /^\[[^\]\s]+\]$/;
+const SERVER_LOCK_EXEMPTION_TAG = Symbol.for(
+  'platejs.vnext.lock.writeExemption'
+);
 
 function tokenizeForMaskDiff(text: string): MaskDiffToken[] {
   const tokens: MaskDiffToken[] = [];
@@ -56,6 +69,20 @@ function tokenizeForMaskDiff(text: string): MaskDiffToken[] {
   return tokens;
 }
 
+function commonAffixLengths(
+  aLen: number,
+  bLen: number,
+  eq: (aIdx: number, bIdx: number) => boolean
+): readonly [number, number] {
+  const minLen = Math.min(aLen, bLen);
+  let pref = 0;
+  while (pref < minLen && eq(pref, pref)) pref += 1;
+  let suff = 0;
+  const maxSuff = minLen - pref;
+  while (suff < maxSuff && eq(aLen - 1 - suff, bLen - 1 - suff)) suff += 1;
+  return [pref, suff];
+}
+
 function refineMaskedSpan(
   canonicalText: string,
   projectedText: string,
@@ -68,35 +95,25 @@ function refineMaskedSpan(
   if (BRACKET_PLACEHOLDER_RE.test(projectedText.slice(pStart, pEnd))) {
     return { cEnd, cStart, pEnd, pStart };
   }
-  const minLen = Math.min(cEnd - cStart, pEnd - pStart);
-  let pref = 0;
-  while (
-    pref < minLen &&
-    canonicalText.charCodeAt(cStart + pref) ===
-      projectedText.charCodeAt(pStart + pref)
-  ) {
-    pref += 1;
-  }
-  let suff = 0;
-  const maxSuff = minLen - pref;
-  while (
-    suff < maxSuff &&
-    canonicalText.charCodeAt(cEnd - 1 - suff) ===
-      projectedText.charCodeAt(pEnd - 1 - suff)
-  ) {
-    suff += 1;
-  }
+  const [pref, suff] = commonAffixLengths(
+    cEnd - cStart,
+    pEnd - pStart,
+    (ai, bi) =>
+      canonicalText.charCodeAt(cStart + ai) ===
+      projectedText.charCodeAt(pStart + bi)
+  );
   const nextCStart = cStart + pref;
   const nextCEnd = cEnd - suff;
   const nextPStart = pStart + pref;
   const nextPEnd = pEnd - suff;
-  if (nextCStart === nextCEnd && nextPStart === nextPEnd) return null;
-  return {
-    cEnd: nextCEnd,
-    cStart: nextCStart,
-    pEnd: nextPEnd,
-    pStart: nextPStart,
-  };
+  return nextCStart === nextCEnd && nextPStart === nextPEnd
+    ? null
+    : {
+        cEnd: nextCEnd,
+        cStart: nextCStart,
+        pEnd: nextPEnd,
+        pStart: nextPStart,
+      };
 }
 
 function computeMaskedSpans(
@@ -105,37 +122,21 @@ function computeMaskedSpans(
 ): MaskedSpan[] {
   const cTokens = tokenizeForMaskDiff(canonicalText);
   const pTokens = tokenizeForMaskDiff(projectedText);
-  const minTok = Math.min(cTokens.length, pTokens.length);
-  let prefTok = 0;
-  while (prefTok < minTok && cTokens[prefTok].text === pTokens[prefTok].text) {
-    prefTok += 1;
-  }
-  let suffTok = 0;
-  const maxSuffTok = minTok - prefTok;
-  while (
-    suffTok < maxSuffTok &&
-    cTokens[cTokens.length - 1 - suffTok].text ===
-      pTokens[pTokens.length - 1 - suffTok].text
-  ) {
-    suffTok += 1;
-  }
-
-  const cMidStart = prefTok;
+  const [prefTok, suffTok] = commonAffixLengths(
+    cTokens.length,
+    pTokens.length,
+    (ai, bi) => cTokens[ai].text === pTokens[bi].text
+  );
   const cMidEnd = cTokens.length - suffTok;
-  const pMidStart = prefTok;
   const pMidEnd = pTokens.length - suffTok;
-  const m = cMidEnd - cMidStart;
-  const n = pMidEnd - pMidStart;
+  const m = cMidEnd - prefTok;
+  const n = pMidEnd - prefTok;
   const cBase =
-    cMidStart < cTokens.length
-      ? cTokens[cMidStart].start
-      : canonicalText.length;
-  const cLimit = cMidEnd === cMidStart ? cBase : cTokens[cMidEnd - 1].end;
+    prefTok < cTokens.length ? cTokens[prefTok].start : canonicalText.length;
+  const cLimit = m === 0 ? cBase : cTokens[cMidEnd - 1].end;
   const pBase =
-    pMidStart < pTokens.length
-      ? pTokens[pMidStart].start
-      : projectedText.length;
-  const pLimit = pMidEnd === pMidStart ? pBase : pTokens[pMidEnd - 1].end;
+    prefTok < pTokens.length ? pTokens[prefTok].start : projectedText.length;
+  const pLimit = n === 0 ? pBase : pTokens[pMidEnd - 1].end;
 
   if (m === 0 || n === 0 || m * n > 250_000) {
     const single = refineMaskedSpan(
@@ -152,39 +153,32 @@ function computeMaskedSpans(
   const cols = n + 1;
   const dp = new Int32Array((m + 1) * cols);
   for (let i = m - 1; i >= 0; i -= 1) {
-    const cText = cTokens[cMidStart + i].text;
+    const cText = cTokens[prefTok + i].text;
     const row = i * cols;
     const nextRow = (i + 1) * cols;
     for (let j = n - 1; j >= 0; j -= 1) {
-      if (cText === pTokens[pMidStart + j].text) {
-        dp[row + j] = dp[nextRow + j + 1] + 1;
-      } else {
-        const down = dp[nextRow + j];
-        const right = dp[row + j + 1];
-        dp[row + j] = down >= right ? down : right;
-      }
+      dp[row + j] =
+        cText === pTokens[prefTok + j].text
+          ? dp[nextRow + j + 1] + 1
+          : Math.max(dp[nextRow + j], dp[row + j + 1]);
     }
   }
 
   const spans: MaskedSpan[] = [];
+  const pushSpan = (cs: number, ce: number, ps: number, pe: number) => {
+    const span = refineMaskedSpan(canonicalText, projectedText, cs, ce, ps, pe);
+    if (span) spans.push(span);
+  };
   let i = 0;
   let j = 0;
   let curCStart = cBase;
   let curPStart = pBase;
   while (i < m && j < n) {
-    if (cTokens[cMidStart + i].text === pTokens[pMidStart + j].text) {
-      const cTok = cTokens[cMidStart + i];
-      const pTok = pTokens[pMidStart + j];
+    if (cTokens[prefTok + i].text === pTokens[prefTok + j].text) {
+      const cTok = cTokens[prefTok + i];
+      const pTok = pTokens[prefTok + j];
       if (curCStart < cTok.start || curPStart < pTok.start) {
-        const span = refineMaskedSpan(
-          canonicalText,
-          projectedText,
-          curCStart,
-          cTok.start,
-          curPStart,
-          pTok.start
-        );
-        if (span) spans.push(span);
+        pushSpan(curCStart, cTok.start, curPStart, pTok.start);
       }
       curCStart = cTok.end;
       curPStart = pTok.end;
@@ -197,15 +191,7 @@ function computeMaskedSpans(
     }
   }
   if (curCStart < cLimit || curPStart < pLimit) {
-    const span = refineMaskedSpan(
-      canonicalText,
-      projectedText,
-      curCStart,
-      cLimit,
-      curPStart,
-      pLimit
-    );
-    if (span) spans.push(span);
+    pushSpan(curCStart, cLimit, curPStart, pLimit);
   }
   return spans;
 }
@@ -216,25 +202,18 @@ function liftProjectedOffset(
   offset: number,
   deleteLength = 0
 ): { readonly offset: number; readonly ok: true } | { readonly ok: false } {
-  if (canonicalText === projectedText) {
-    return { offset, ok: true };
-  }
-  const spans = computeMaskedSpans(canonicalText, projectedText);
+  if (canonicalText === projectedText) return { offset, ok: true };
   const delEnd = offset + deleteLength;
   let delta = 0;
-
-  for (const span of spans) {
-    if (deleteLength > 0) {
-      if (offset < span.pEnd && delEnd > span.pStart) {
-        return { ok: false };
-      }
-    } else if (offset > span.pStart && offset < span.pEnd) {
+  for (const span of computeMaskedSpans(canonicalText, projectedText)) {
+    if (
+      deleteLength > 0
+        ? offset < span.pEnd && delEnd > span.pStart
+        : offset > span.pStart && offset < span.pEnd
+    ) {
       return { ok: false };
     }
-
-    if (offset < span.pStart) {
-      break;
-    }
+    if (offset < span.pStart) break;
     if (offset === span.pStart) {
       if (span.pStart === span.pEnd && deleteLength > 0) {
         delta += span.cEnd - span.cStart;
@@ -244,7 +223,6 @@ function liftProjectedOffset(
     }
     delta += span.cEnd - span.cStart - (span.pEnd - span.pStart);
   }
-
   return { offset: Math.max(0, offset + delta), ok: true };
 }
 
@@ -255,51 +233,66 @@ export function liftProjectedStepsToCanonical(
 ):
   | { readonly ok: true; readonly steps: readonly Step[] }
   | { readonly ok: false; readonly reason: string } {
-  const rootMappers = new Map<
-    string,
-    {
-      readonly cNodes: readonly Descendant[];
-      readonly mapPath: (path: readonly number[]) => number[];
-      readonly mapTopIndex: (pIdx: number) => number;
-      readonly pNodes: readonly Descendant[];
-    }
-  >();
+  interface RootMapper {
+    readonly cNodes: readonly Descendant[];
+    readonly mapPath: (path: readonly number[]) => number[];
+    readonly mapTopIndex: (pIdx: number) => number;
+    readonly pNodes: readonly Descendant[];
+  }
+  const rootMappers = new Map<string, RootMapper | null>();
 
-  const getRootMapper = (root?: string) => {
-    const key = !root || root === 'main' ? 'main' : root;
-    const cached = rootMappers.get(key);
-    if (cached) return cached;
+  const getRootMapper = (root?: string): RootMapper | null => {
+    const normRoot = normalizeRoot(root);
+    const key = normRoot ?? 'main';
+    if (rootMappers.has(key)) return rootMappers.get(key) ?? null;
     const pNodes =
-      key === 'main'
+      normRoot === undefined
         ? projectedDoc.children
-        : projectedDoc.roots && Object.hasOwn(projectedDoc.roots, key)
-          ? projectedDoc.roots[key]
+        : projectedDoc.roots && Object.hasOwn(projectedDoc.roots, normRoot)
+          ? projectedDoc.roots[normRoot]
           : undefined;
     const cNodes =
-      key === 'main'
+      normRoot === undefined
         ? canonicalDoc.children
-        : canonicalDoc.roots && Object.hasOwn(canonicalDoc.roots, key)
-          ? canonicalDoc.roots[key]
+        : canonicalDoc.roots && Object.hasOwn(canonicalDoc.roots, normRoot)
+          ? canonicalDoc.roots[normRoot]
           : undefined;
-    if (!pNodes || !cNodes) return null;
+    if (!pNodes || !cNodes) {
+      rootMappers.set(key, null);
+      return null;
+    }
     const canIndexById = new Map<string, number>();
     for (let i = 0; i < cNodes.length; i += 1) {
-      const node = cNodes[i] as Record<string, unknown>;
-      if (typeof node?.id === 'string' && node.id.length > 0) {
-        canIndexById.set(node.id, i);
-      }
+      const id = nonEmptyString((cNodes[i] as Record<string, unknown>)?.id);
+      if (id) canIndexById.set(id, i);
     }
     const mapTopIndex = (pIdx: number): number => {
-      const pNode = pNodes[pIdx] as Record<string, unknown> | undefined;
-      const mappedIdx =
-        typeof pNode?.id === 'string' ? canIndexById.get(pNode.id) : undefined;
-      return mappedIdx !== undefined ? mappedIdx : pIdx;
+      const id = (pNodes[pIdx] as Record<string, unknown> | undefined)?.id;
+      return isString(id) ? (canIndexById.get(id) ?? pIdx) : pIdx;
     };
-    const mapPath = (path: readonly number[]): number[] =>
-      path.length === 0 ? [] : [mapTopIndex(path[0]), ...path.slice(1)];
-    const mapper = { cNodes, mapPath, mapTopIndex, pNodes };
+    const mapper: RootMapper = {
+      cNodes,
+      mapPath: (path) =>
+        path.length ? [mapTopIndex(path[0]), ...path.slice(1)] : [],
+      mapTopIndex,
+      pNodes,
+    };
     rootMappers.set(key, mapper);
     return mapper;
+  };
+
+  const liftLeafOffset = (
+    mapper: RootMapper,
+    pPath: Path,
+    cPath: Path,
+    offset: number,
+    deleteLen: number
+  ) => {
+    const pLeaf = getNodeAt(mapper.pNodes, pPath);
+    const cLeaf = getNodeAt(mapper.cNodes, cPath);
+    return pLeaf && isTextNode(pLeaf) && cLeaf && isTextNode(cLeaf)
+      ? liftProjectedOffset(cLeaf.text, pLeaf.text, offset, deleteLen)
+      : { offset, ok: true as const };
   };
 
   const lifted: Step[] = [];
@@ -311,66 +304,45 @@ export function liftProjectedStepsToCanonical(
         continue;
       }
       const cPath = mapper.mapPath(step.path);
-      const pLeaf = getNodeAt(mapper.pNodes, step.path);
-      const cLeaf = getNodeAt(mapper.cNodes, cPath);
-      if (pLeaf && isTextNode(pLeaf) && cLeaf && isTextNode(cLeaf)) {
-        const mapped = liftProjectedOffset(
-          cLeaf.text,
-          pLeaf.text,
-          step.offset,
-          step.removed.length
-        );
-        if (!mapped.ok) return { ok: false, reason: 'grant' };
-        lifted.push({ ...step, offset: mapped.offset, path: cPath });
-        continue;
-      }
-      lifted.push({ ...step, path: cPath });
-      continue;
-    }
-    if (
+      const mapped = liftLeafOffset(
+        mapper,
+        step.path,
+        cPath,
+        step.offset,
+        step.removed.length
+      );
+      if (!mapped.ok) return { ok: false, reason: 'grant' };
+      lifted.push({ ...step, offset: mapped.offset, path: cPath });
+    } else if (
       step.kind === 'recordOp' &&
       step.collection === 'suggestions' &&
-      step.next &&
-      typeof step.next === 'object' &&
-      !Array.isArray(step.next)
+      isPlainObj(step.next) &&
+      Array.isArray(step.next.path) &&
+      isNumber(step.next.offset)
     ) {
-      const sug = step.next as Record<string, unknown>;
-      if (Array.isArray(sug.path) && typeof sug.offset === 'number') {
-        const sugRoot = typeof sug.root === 'string' ? sug.root : undefined;
-        const mapper = getRootMapper(sugRoot);
-        if (mapper) {
-          const pPath = sug.path as number[];
-          const cPath = mapper.mapPath(pPath);
-          const pLeaf = getNodeAt(mapper.pNodes, pPath);
-          const cLeaf = getNodeAt(mapper.cNodes, cPath);
-          let nextOffset = sug.offset;
-          if (pLeaf && isTextNode(pLeaf) && cLeaf && isTextNode(cLeaf)) {
-            const delLen =
-              sug.kind === 'delete' && typeof sug.text === 'string'
-                ? sug.text.length
-                : 0;
-            const mapped = liftProjectedOffset(
-              cLeaf.text,
-              pLeaf.text,
-              sug.offset,
-              delLen
-            );
-            if (!mapped.ok) return { ok: false, reason: 'grant' };
-            nextOffset = mapped.offset;
-          }
-          lifted.push({
-            ...step,
-            next: {
-              ...sug,
-              offset: nextOffset,
-              path: cPath,
-            },
-          });
-          continue;
-        }
+      const sug = step.next;
+      const mapper = getRootMapper(isString(sug.root) ? sug.root : undefined);
+      if (!mapper) {
+        lifted.push(step);
+        continue;
       }
-    }
-    if (
+      const pPath = sug.path as number[];
+      const cPath = mapper.mapPath(pPath);
+      const delLen =
+        sug.kind === 'delete' && isString(sug.text) ? sug.text.length : 0;
+      const mapped = liftLeafOffset(
+        mapper,
+        pPath,
+        cPath,
+        sug.offset as number,
+        delLen
+      );
+      if (!mapped.ok) return { ok: false, reason: 'grant' };
+      lifted.push({
+        ...step,
+        next: { ...sug, offset: mapped.offset, path: cPath },
+      });
+    } else if (
       step.kind === 'setProps' ||
       step.kind === 'setLeafMarks' ||
       step.kind === 'splitNode' ||
@@ -378,9 +350,7 @@ export function liftProjectedStepsToCanonical(
     ) {
       const mapper = getRootMapper(step.root);
       lifted.push(mapper ? { ...step, path: mapper.mapPath(step.path) } : step);
-      continue;
-    }
-    if (step.kind === 'moveNode') {
+    } else if (step.kind === 'moveNode') {
       const fromMapper = getRootMapper(step.fromRoot);
       const toMapper = getRootMapper(step.toRoot);
       lifted.push({
@@ -388,26 +358,23 @@ export function liftProjectedStepsToCanonical(
         from: fromMapper ? fromMapper.mapPath(step.from) : step.from,
         to: toMapper ? toMapper.mapPath(step.to) : step.to,
       });
-      continue;
-    }
-    if (step.kind === 'spliceChildren') {
+    } else if (step.kind === 'spliceChildren') {
       const mapper = getRootMapper(step.root);
-      if (!mapper) {
-        lifted.push(step);
-        continue;
-      }
-      if (step.path.length === 0) {
-        const cIdx =
-          step.index < mapper.pNodes.length
-            ? mapper.mapTopIndex(step.index)
-            : mapper.cNodes.length;
-        lifted.push({ ...step, index: cIdx });
+      if (!mapper) lifted.push(step);
+      else if (!step.path.length) {
+        lifted.push({
+          ...step,
+          index:
+            step.index < mapper.pNodes.length
+              ? mapper.mapTopIndex(step.index)
+              : mapper.cNodes.length,
+        });
       } else {
         lifted.push({ ...step, path: mapper.mapPath(step.path) });
       }
-      continue;
+    } else {
+      lifted.push(step);
     }
-    lifted.push(step);
   }
   return { ok: true, steps: lifted };
 }
@@ -420,18 +387,17 @@ export function unifyLensResolver(
   return (grant, ctx) => {
     const baseLens = lens?.(grant, ctx) ?? null;
     if (!projectRead || grant.access !== 'read') return baseLens;
-    if (!baseLens) {
-      return {
-        checkWrite: () => ({ allow: true }),
-        name: 'project-read',
-        projectValue: (val) => projectRead(val, grant),
-        readOnly: false,
-      };
-    }
-    return {
-      ...baseLens,
-      projectValue: (val) => projectRead(baseLens.projectValue(val), grant),
-    };
+    return baseLens
+      ? {
+          ...baseLens,
+          projectValue: (val) => projectRead(baseLens.projectValue(val), grant),
+        }
+      : {
+          checkWrite: () => ({ allow: true }),
+          name: 'project-read',
+          projectValue: (val) => projectRead(val, grant),
+          readOnly: false,
+        };
   };
 }
 
@@ -440,18 +406,18 @@ export function resolvePeerLens(
   peer: RegisteredPeer,
   roomName: string
 ): { readonly allowed: boolean; readonly lens: EditorLensPort | null } {
-  if (effectiveLensResolver) {
-    if (!peer.grant) return { allowed: false, lens: null };
-    try {
-      return {
-        allowed: true,
-        lens: effectiveLensResolver(peer.grant, { room: roomName }),
-      };
-    } catch {
-      return { allowed: false, lens: null };
-    }
+  if (!effectiveLensResolver) {
+    return { allowed: true, lens: peer.conn.lens ?? null };
   }
-  return { allowed: true, lens: peer.conn.lens ?? null };
+  if (!peer.grant) return { allowed: false, lens: null };
+  try {
+    return {
+      allowed: true,
+      lens: effectiveLensResolver(peer.grant, { room: roomName }),
+    };
+  } catch {
+    return { allowed: false, lens: null };
+  }
 }
 
 export function projectEnvelopeForPeer(
@@ -464,31 +430,29 @@ export function projectEnvelopeForPeer(
   originPeerId?: string
 ): WireEnvelopeV4 | null {
   if (!isActivePeer(peer, roomName)) return null;
-
   const resolved = resolvePeerLens(effectiveLensResolver, peer, roomName);
   if (!resolved.allowed) return null;
-  const peerLens = resolved.lens;
-  if (!peerLens) return cloneValue(committed);
+  if (!resolved.lens) return cloneValue(committed);
   if (!beforeDoc || !afterDoc) {
     return redactWireEnvelope(committed, 'foreign-redacted');
   }
   try {
-    const projBefore = peerLens.projectValue(cloneDocument(beforeDoc));
-    const projAfter = peerLens.projectValue(cloneDocument(afterDoc));
-    const projectedSteps = buildDocumentDiffSteps(projBefore, projAfter);
+    const projectedSteps = buildDocumentDiffSteps(
+      resolved.lens.projectValue(cloneDocument(beforeDoc)),
+      resolved.lens.projectValue(cloneDocument(afterDoc))
+    );
     if (projectedSteps.length > 0) {
       return {
         ...redactWireEnvelope(committed, 'self-ack-stripped'),
-        ...(committed.entryMeta
-          ? { entryMeta: cloneValue(committed.entryMeta) }
-          : {}),
+        ...(committed.entryMeta && {
+          entryMeta: cloneValue(committed.entryMeta),
+        }),
         steps: projectedSteps,
       };
     }
-    const isSelfPeer =
-      originPeerId !== undefined && peer.conn.id === originPeerId;
-    if (!isSelfPeer) return null;
-    return redactWireEnvelope(committed, 'self-ack-stripped');
+    return originPeerId !== undefined && peer.conn.id === originPeerId
+      ? redactWireEnvelope(committed, 'self-ack-stripped')
+      : null;
   } catch {
     return null;
   }
@@ -501,24 +465,15 @@ export function createPresenceViewProjector() {
     DocumentValue,
     WeakMap<EditorLensPort, DocumentValue>
   >();
-  return (value: DocumentValue, lens?: EditorLensPort | null) => {
-    if (!lens) return value;
-    let views = presenceViews.get(value);
-    if (!views) {
-      views = new WeakMap();
-      presenceViews.set(value, views);
-    }
-    const cached = views.get(lens);
-    if (cached) return cached;
-    const projected = lens.projectValue(cloneDocument(value));
-    views.set(lens, projected);
-    return projected;
-  };
+  return (value: DocumentValue, lens?: EditorLensPort | null) =>
+    lens
+      ? getOrInit(
+          getOrInit(presenceViews, value, () => new WeakMap()),
+          lens,
+          () => lens.projectValue(cloneDocument(value))
+        )
+      : value;
 }
-
-const SERVER_LOCK_EXEMPTION_TAG = Symbol.for(
-  'platejs.vnext.lock.writeExemption'
-);
 
 interface ServerLockExemptionSpec {
   readonly [SERVER_LOCK_EXEMPTION_TAG]?: true;
@@ -531,74 +486,76 @@ interface ServerLockExemptionSpec {
   readonly properties?: readonly string[];
 }
 
-function isServerNodeLocked(node: Descendant | null | undefined): boolean {
-  return Boolean(
+const isServerNodeLocked = (node: Descendant | null | undefined): boolean =>
+  Boolean(
     node &&
     isElementNode(node) &&
     (node as { readonly locked?: unknown }).locked === true
   );
-}
 
-function serverTreeHasLocked(nodes: readonly Descendant[]): boolean {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    if (isServerNodeLocked(node) || serverTreeHasLocked(node.children)) {
-      return true;
-    }
-  }
-  return false;
-}
+const serverTreeHasLocked = (nodes: readonly Descendant[]): boolean =>
+  nodes.some(
+    (node) =>
+      isElementNode(node) &&
+      (isServerNodeLocked(node) || serverTreeHasLocked(node.children))
+  );
+
+const hasLockedChildren = (
+  node: Descendant | null | undefined,
+  fromIndex = 0
+): boolean =>
+  Boolean(
+    node &&
+    isElementNode(node) &&
+    serverTreeHasLocked(
+      fromIndex > 0 ? node.children.slice(fromIndex) : node.children
+    )
+  );
 
 function isServerNamedRootLocked(
   doc: DocumentValue,
   rootName: string | undefined,
   visited = new Set<string>()
 ): boolean {
-  if (!rootName || rootName === 'main') return false;
-  if (visited.has(rootName)) return false;
+  if (!rootName || rootName === 'main' || visited.has(rootName)) return false;
   visited.add(rootName);
 
   const searchNodes = (
     nodes: readonly Descendant[],
     ancestorLocked: boolean,
     ownerRoot?: string
-  ): boolean => {
-    for (const node of nodes) {
-      if (!isElementNode(node)) continue;
+  ): boolean =>
+    nodes.some((node) => {
+      if (!isElementNode(node)) return false;
       const lockedHere = ancestorLocked || isServerNodeLocked(node);
       const cr = (node as { readonly childRoots?: unknown }).childRoots;
-      if (cr && typeof cr === 'object' && !Array.isArray(cr)) {
-        for (const refKey of Object.values(cr as Record<string, unknown>)) {
-          if (refKey === rootName) {
-            if (lockedHere) return true;
-            if (ownerRoot && isServerNamedRootLocked(doc, ownerRoot, visited)) {
-              return true;
-            }
-          }
-        }
-      }
       if (
-        node.children.length > 0 &&
-        searchNodes(node.children, lockedHere, ownerRoot)
+        isPlainObj(cr) &&
+        Object.values(cr).some(
+          (refKey) =>
+            refKey === rootName &&
+            (lockedHere ||
+              Boolean(
+                ownerRoot && isServerNamedRootLocked(doc, ownerRoot, visited)
+              ))
+        )
       ) {
         return true;
       }
-    }
-    return false;
-  };
+      return (
+        node.children.length > 0 &&
+        searchNodes(node.children, lockedHere, ownerRoot)
+      );
+    });
 
-  if (searchNodes(doc.children, false, undefined)) return true;
-  if (doc.roots) {
-    for (const [rKey, rNodes] of Object.entries(doc.roots)) {
-      if (!Array.isArray(rNodes)) continue;
-      if (searchNodes(rNodes, false, rKey)) return true;
-    }
-  }
-  return false;
-}
-
-function normalizeDocRoot(root: string | undefined): string | undefined {
-  return root === 'main' ? undefined : root;
+  if (searchNodes(doc.children, false)) return true;
+  return Boolean(
+    doc.roots &&
+    Object.entries(doc.roots).some(
+      ([rKey, rNodes]) =>
+        Array.isArray(rNodes) && searchNodes(rNodes, false, rKey)
+    )
+  );
 }
 
 function hasServerLockedAncestor(
@@ -607,7 +564,7 @@ function hasServerLockedAncestor(
   root: string | undefined,
   strictlyAbove = false
 ): boolean {
-  const docRoot = normalizeDocRoot(root);
+  const docRoot = normalizeRoot(root);
   if (docRoot && isServerNamedRootLocked(doc, docRoot)) return true;
   const limit = strictlyAbove ? path.length - 1 : path.length;
   for (let depth = 1; depth <= limit; depth += 1) {
@@ -618,40 +575,34 @@ function hasServerLockedAncestor(
   return false;
 }
 
-function isServerLockPropTouched(step: Step): boolean {
-  return (
-    step.kind === 'setProps' &&
-    (Object.hasOwn(step.next, 'locked') ||
-      Object.hasOwn(step.prev ?? {}, 'locked'))
-  );
-}
+const touchedPropKeys = (step: Extract<Step, { readonly kind: 'setProps' }>) =>
+  new Set([...Object.keys(step.next), ...Object.keys(step.prev ?? {})]);
 
-function isServerLockPropOnlyStep(
+const isServerLockPropTouched = (step: Step): boolean =>
+  step.kind === 'setProps' &&
+  (Object.hasOwn(step.next, 'locked') ||
+    Object.hasOwn(step.prev ?? {}, 'locked'));
+
+const isServerLockPropOnlyStep = (
   step: Step
-): step is Extract<Step, { readonly kind: 'setProps' }> {
+): step is Extract<Step, { readonly kind: 'setProps' }> => {
   if (step.kind !== 'setProps') return false;
-  const allKeys = new Set<string>([
-    ...Object.keys(step.next),
-    ...Object.keys(step.prev ?? {}),
-  ]);
-  return allKeys.size === 1 && allKeys.has('locked');
-}
+  const keys = touchedPropKeys(step);
+  return keys.size === 1 && keys.has('locked');
+};
 
 function isServerSetPropsExempt(
   step: Extract<Step, { readonly kind: 'setProps' }>,
   targetNode: Descendant | null | undefined,
   exemptions: readonly ServerLockExemptionSpec[]
 ): boolean {
-  if (!targetNode || !isElementNode(targetNode) || exemptions.length === 0) {
+  if (!targetNode || !isElementNode(targetNode) || !exemptions.length) {
     return false;
   }
-  const touched = new Set<string>([
-    ...Object.keys(step.next),
-    ...Object.keys(step.prev ?? {}),
-  ]);
-  if (touched.size === 0 || touched.has('locked')) return false;
-  for (const ex of exemptions) {
-    if (typeof ex.allow === 'function') {
+  const touched = touchedPropKeys(step);
+  if (!touched.size || touched.has('locked')) return false;
+  return exemptions.some((ex) => {
+    if (isFunction(ex.allow)) {
       try {
         if (
           ex.allow({
@@ -669,17 +620,10 @@ function isServerSetPropsExempt(
     }
     if (Array.isArray(ex.properties) && ex.properties.length > 0) {
       const allowed = new Set(ex.properties);
-      let ok = true;
-      for (const k of touched) {
-        if (!allowed.has(k)) {
-          ok = false;
-          break;
-        }
-      }
-      if (ok) return true;
+      return [...touched].every((k) => allowed.has(k));
     }
-  }
-  return false;
+    return false;
+  });
 }
 
 function isServerNodePendingAuthoredInsert(
@@ -688,45 +632,30 @@ function isServerNodePendingAuthoredInsert(
   if (!node || !isElementNode(node)) return false;
   const hasInsertMark = (target: Descendant): boolean => {
     const rec = target as Readonly<Record<string, unknown>>;
-    const { authored } = rec;
     if (
-      Array.isArray(authored) &&
-      authored.some(
+      Array.isArray(rec.authored) &&
+      rec.authored.some(
         (entry) =>
-          entry &&
-          typeof entry === 'object' &&
-          ((entry as { readonly kind?: unknown }).kind === 'insert' ||
-            (entry as { readonly kind?: unknown }).kind === 'block-insert')
+          isObj(entry) &&
+          (entry.kind === 'insert' || entry.kind === 'block-insert')
       )
     ) {
       return true;
     }
-    for (const key of Object.keys(rec)) {
-      if (!key.startsWith('suggestion_')) continue;
-      const val = rec[key];
-      if (
-        val &&
-        typeof val === 'object' &&
-        (val as { readonly type?: unknown }).type === 'insert'
-      ) {
-        return true;
-      }
-    }
-    return false;
+    return Object.entries(rec).some(
+      ([key, val]) =>
+        key.startsWith('suggestion_') && isObj(val) && val.type === 'insert'
+    );
   };
-  if (hasInsertMark(node)) {
-    return true;
-  }
+  if (hasInsertMark(node)) return true;
   let sawText = false;
   let allTextInserted = true;
   const walk = (children: readonly Descendant[]): void => {
     for (const child of children) {
       if (isTextNode(child)) {
-        if (child.text.length === 0) continue;
+        if (!child.text.length) continue;
         sawText = true;
-        if (!hasInsertMark(child)) {
-          allTextInserted = false;
-        }
+        if (!hasInsertMark(child)) allTextInserted = false;
       } else if (isElementNode(child) && !hasInsertMark(child)) {
         walk(child.children);
       }
@@ -735,6 +664,21 @@ function isServerNodePendingAuthoredInsert(
   walk(node.children);
   return sawText && allTextInserted;
 }
+
+const isSuggestionOnLocked = (doc: DocumentValue, rec: unknown): boolean =>
+  isPlainObj(rec) &&
+  Array.isArray(rec.path) &&
+  hasServerLockedAncestor(
+    doc,
+    rec.path as Path,
+    isString(rec.root) ? rec.root : undefined
+  );
+
+const LOCK_DENY = {
+  allow: false,
+  code: 'block-locked',
+  reason: 'policy',
+} as const;
 
 function evaluateServerLockPeerAdmission(
   ctx: {
@@ -748,46 +692,33 @@ function evaluateServerLockPeerAdmission(
   readonly code: string;
   readonly reason: string;
 } | null {
-  const deny = () =>
-    ({ allow: false, code: 'block-locked', reason: 'policy' }) as const;
   const { before, grant, steps } = ctx;
   const isSuggest = grant?.access === 'suggest';
-
   const nonSelectionSteps = steps.filter((s) => s.kind !== 'setSelection');
-  if (nonSelectionSteps.length === 0) return null;
+  if (!nonSelectionSteps.length) return null;
 
   // Suggest peers may never lock/unlock, insert locked nodes, or forge locked props.
   if (isSuggest) {
     for (const step of nonSelectionSteps) {
-      if (isServerLockPropTouched(step)) {
-        return deny();
-      }
-      if (step.kind === 'spliceChildren' && serverTreeHasLocked(step.insert)) {
-        return deny();
+      if (
+        isServerLockPropTouched(step) ||
+        (step.kind === 'spliceChildren' && serverTreeHasLocked(step.insert))
+      ) {
+        return LOCK_DENY;
       }
       if (step.kind === 'recordOp' && step.collection === 'suggestions') {
-        const nextRec = step.next as Record<string, unknown> | undefined;
-        if (nextRec) {
-          const recPath = Array.isArray(nextRec.path)
-            ? (nextRec.path as Path)
-            : null;
-          const recRoot =
-            typeof nextRec.root === 'string' ? nextRec.root : undefined;
-          if (recPath && hasServerLockedAncestor(before, recPath, recRoot)) {
-            return deny();
-          }
-          const propsObj =
-            nextRec.props ??
+        const nextRec = isObj(step.next) ? step.next : null;
+        const propsObj =
+          nextRec &&
+          (nextRec.props ??
             nextRec.nextProps ??
             nextRec.format ??
-            nextRec.after;
-          if (
-            propsObj &&
-            typeof propsObj === 'object' &&
-            Object.hasOwn(propsObj, 'locked')
-          ) {
-            return deny();
-          }
+            nextRec.after);
+        if (
+          isSuggestionOnLocked(before, nextRec) ||
+          (isObj(propsObj) && Object.hasOwn(propsObj, 'locked'))
+        ) {
+          return LOCK_DENY;
         }
       }
     }
@@ -796,95 +727,59 @@ function evaluateServerLockPeerAdmission(
   const isPureLockToggle =
     !isSuggest && nonSelectionSteps.every(isServerLockPropOnlyStep);
 
-  if (isPureLockToggle) {
-    let curDoc = before;
-    for (let i = 0; i < steps.length; i += 1) {
-      const step = steps[i];
-      if (!isServerLockPropOnlyStep(step)) continue;
-      const docRoot = normalizeDocRoot(step.root);
-      if (hasServerLockedAncestor(curDoc, step.path, docRoot, true)) {
-        return deny();
-      }
-      if (step.next.locked === true) {
-        const target = getNodeAtDoc(curDoc, step.path, docRoot);
-        if (isServerNodePendingAuthoredInsert(target)) {
-          return deny();
-        }
-      }
-      if (i + 1 < steps.length) {
-        curDoc = applyStep(curDoc, step);
-      }
-    }
-    return null;
-  }
-
   let curDoc = before;
   for (let i = 0; i < steps.length; i += 1) {
     const step = steps[i];
     if (step.kind === 'setSelection') continue;
 
-    if (isServerLockPropTouched(step)) {
-      // Combined unlock/lock with other mutations in a peer submit is refused.
-      return deny();
-    }
-
-    if (step.kind === 'moveNode') {
-      const fromRoot = normalizeDocRoot(step.fromRoot);
-      const toRoot = normalizeDocRoot(step.toRoot);
-      const movedNode = getNodeAtDoc(curDoc, step.from, fromRoot);
+    if (isPureLockToggle && isServerLockPropOnlyStep(step)) {
+      const docRoot = normalizeRoot(step.root);
+      if (
+        hasServerLockedAncestor(curDoc, step.path, docRoot, true) ||
+        (step.next.locked === true &&
+          isServerNodePendingAuthoredInsert(
+            getNodeAtDoc(curDoc, step.path, docRoot)
+          ))
+      ) {
+        return LOCK_DENY;
+      }
+    } else if (isServerLockPropTouched(step)) {
+      return LOCK_DENY;
+    } else if (step.kind === 'moveNode') {
+      const fromRoot = normalizeRoot(step.fromRoot);
+      const toRoot = normalizeRoot(step.toRoot);
+      const toParent = step.to.slice(0, -1);
       if (
         hasServerLockedAncestor(curDoc, step.from, fromRoot) ||
         hasServerLockedAncestor(before, step.from, fromRoot) ||
-        (movedNode &&
-          isElementNode(movedNode) &&
-          serverTreeHasLocked(movedNode.children))
-      ) {
-        return deny();
-      }
-      const toParent = step.to.slice(0, -1);
-      if (
+        hasLockedChildren(getNodeAtDoc(curDoc, step.from, fromRoot)) ||
         (toRoot && isServerNamedRootLocked(curDoc, toRoot)) ||
         (toParent.length > 0 &&
           hasServerLockedAncestor(curDoc, toParent, toRoot))
       ) {
-        return deny();
+        return LOCK_DENY;
       }
     } else if (step.kind === 'rootOp') {
-      const docRoot = normalizeDocRoot(step.root);
-      if (docRoot && isServerNamedRootLocked(curDoc, docRoot)) return deny();
-      const existing =
-        step.root === 'main'
-          ? curDoc.children
-          : curDoc.roots && Object.hasOwn(curDoc.roots, step.root)
-            ? curDoc.roots[step.root]
-            : undefined;
-      if (existing && serverTreeHasLocked(existing)) return deny();
+      const docRoot = normalizeRoot(step.root);
+      if (
+        (docRoot && isServerNamedRootLocked(curDoc, docRoot)) ||
+        serverTreeHasLocked(getRootBlocks(curDoc, docRoot))
+      ) {
+        return LOCK_DENY;
+      }
     } else if (step.kind === 'recordOp') {
-      if (step.collection === 'suggestions') {
-        for (const rec of [
+      if (
+        step.collection === 'suggestions' &&
+        [
           step.next,
           before.records?.suggestions?.[step.id],
           curDoc.records?.suggestions?.[step.id],
-        ]) {
-          if (
-            rec &&
-            typeof rec === 'object' &&
-            !Array.isArray(rec) &&
-            Array.isArray((rec as { readonly path?: unknown }).path)
-          ) {
-            const sugPath = (rec as { readonly path: Path }).path;
-            const sugRoot =
-              typeof (rec as { readonly root?: unknown }).root === 'string'
-                ? (rec as { readonly root: string }).root
-                : undefined;
-            if (hasServerLockedAncestor(curDoc, sugPath, sugRoot)) {
-              return deny();
-            }
-          }
-        }
+        ].some((rec) => isSuggestionOnLocked(curDoc, rec))
+      ) {
+        return LOCK_DENY;
       }
     } else if (step.kind === 'setProps') {
-      const docRoot = normalizeDocRoot(step.root);
+      const docRoot = normalizeRoot(step.root);
       const targetNode = getNodeAtDoc(curDoc, step.path, docRoot);
       const isIdOnly =
         Object.keys(step.next).length === 1 &&
@@ -894,73 +789,58 @@ function evaluateServerLockPeerAdmission(
         !isIdOnly &&
         !isServerSetPropsExempt(step, targetNode, exemptions) &&
         (hasServerLockedAncestor(curDoc, step.path, docRoot) ||
-          (targetNode &&
-            isElementNode(targetNode) &&
-            serverTreeHasLocked(targetNode.children)))
+          hasLockedChildren(targetNode))
       ) {
-        return deny();
+        return LOCK_DENY;
       }
     } else if (step.kind === 'spliceChildren') {
-      const docRoot = normalizeDocRoot(step.root);
-      if (docRoot && isServerNamedRootLocked(curDoc, docRoot)) return deny();
+      const docRoot = normalizeRoot(step.root);
       if (
-        step.path.length > 0 &&
-        hasServerLockedAncestor(curDoc, step.path, docRoot)
+        (docRoot && isServerNamedRootLocked(curDoc, docRoot)) ||
+        (step.path.length > 0 &&
+          hasServerLockedAncestor(curDoc, step.path, docRoot)) ||
+        serverTreeHasLocked(step.removed) ||
+        step.removed.some((_, r) =>
+          hasServerLockedAncestor(
+            curDoc,
+            [...step.path, step.index + r],
+            docRoot
+          )
+        )
       ) {
-        return deny();
-      }
-      if (step.removed.length > 0 && serverTreeHasLocked(step.removed)) {
-        return deny();
-      }
-      for (let r = 0; r < step.removed.length; r += 1) {
-        const remPath = [...step.path, step.index + r];
-        if (hasServerLockedAncestor(curDoc, remPath, docRoot)) {
-          return deny();
-        }
+        return LOCK_DENY;
       }
     } else if (step.kind === 'joinNodes') {
-      const docRoot = normalizeDocRoot(step.root);
+      const docRoot = normalizeRoot(step.root);
       const prevIdx = (step.path.at(-1) ?? 0) - 1;
       const prevPath =
         prevIdx >= 0 ? [...step.path.slice(0, -1), prevIdx] : null;
       if (
         hasServerLockedAncestor(curDoc, step.path, docRoot) ||
-        (prevPath && hasServerLockedAncestor(curDoc, prevPath, docRoot))
+        (prevPath && hasServerLockedAncestor(curDoc, prevPath, docRoot)) ||
+        hasLockedChildren(getNodeAtDoc(curDoc, step.path, docRoot))
       ) {
-        return deny();
-      }
-      const target = getNodeAtDoc(curDoc, step.path, docRoot);
-      if (
-        target &&
-        isElementNode(target) &&
-        serverTreeHasLocked(target.children)
-      ) {
-        return deny();
+        return LOCK_DENY;
       }
     } else if (step.kind === 'splitNode') {
-      const docRoot = normalizeDocRoot(step.root);
-      if (hasServerLockedAncestor(curDoc, step.path, docRoot)) return deny();
-      const target = getNodeAtDoc(curDoc, step.path, docRoot);
+      const docRoot = normalizeRoot(step.root);
       if (
-        target &&
-        isElementNode(target) &&
-        serverTreeHasLocked(target.children.slice(step.position))
+        hasServerLockedAncestor(curDoc, step.path, docRoot) ||
+        hasLockedChildren(
+          getNodeAtDoc(curDoc, step.path, docRoot),
+          step.position
+        )
       ) {
-        return deny();
+        return LOCK_DENY;
       }
     } else if ('path' in step && Array.isArray(step.path)) {
-      const docRoot =
-        'root' in step && typeof step.root === 'string' && step.root !== 'main'
-          ? step.root
-          : undefined;
-      if (hasServerLockedAncestor(curDoc, step.path, docRoot)) {
-        return deny();
-      }
+      const docRoot = normalizeRoot(
+        'root' in step && isString(step.root) ? step.root : undefined
+      );
+      if (hasServerLockedAncestor(curDoc, step.path, docRoot)) return LOCK_DENY;
     }
 
-    if (i + 1 < steps.length) {
-      curDoc = applyStep(curDoc, step);
-    }
+    if (i + 1 < steps.length) curDoc = applyStep(curDoc, step);
   }
 
   return null;
@@ -972,15 +852,13 @@ export function composeLockPolicyAdmitHook(
 ): SyncServerRoomOptions['admit'] {
   if (!editorFactory) return userAdmitHook;
 
-  let lockPolicyInit = false;
   let lockPolicyConfig: {
     readonly enabled: boolean;
     readonly exemptions: readonly ServerLockExemptionSpec[];
-  } = { enabled: false, exemptions: [] };
+  } | null = null;
 
   const getLockPolicyConfig = () => {
-    if (lockPolicyInit) return lockPolicyConfig;
-    lockPolicyInit = true;
+    if (lockPolicyConfig) return lockPolicyConfig;
     try {
       const probe = editorFactory();
       const hasLock = hasPlugin(probe, 'lock');
@@ -989,8 +867,7 @@ export function composeLockPolicyAdmitHook(
         for (const item of facet(probe, contributionFacet)) {
           const val = item.value;
           if (
-            val &&
-            typeof val === 'object' &&
+            isObj(val) &&
             (item.id === 'lock.writeExemption' ||
               (val as ServerLockExemptionSpec)[SERVER_LOCK_EXEMPTION_TAG] ===
                 true)
@@ -1019,7 +896,7 @@ export function composeLockPolicyAdmitHook(
         const refused = evaluateServerLockPeerAdmission(
           {
             before: ctx.before,
-            ...(ctx.grant ? { grant: ctx.grant } : {}),
+            ...(ctx.grant && { grant: ctx.grant }),
             steps: ctx.steps,
           },
           cfg.exemptions

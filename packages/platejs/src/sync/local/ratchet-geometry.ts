@@ -1,10 +1,14 @@
 import {
+  cmpStr,
+  decodeX25519PubKey,
   encodeInjectiveFields,
   encodeInjectiveKey,
   fromBase64Url,
+  generateKeyPairRaw,
   getSubtle,
   hkdfExpandBytes,
   isAllZero,
+  randomBytes,
   sha256HexFields,
   signEd25519,
   toBase64Url,
@@ -12,19 +16,9 @@ import {
   verifyEd25519,
 } from './crypto';
 
-const DOMAIN_LEAF_HASH = 'local-sync-beekem-v2:leaf';
-const DOMAIN_NODE_HASH = 'local-sync-beekem-v2:node';
-const DOMAIN_EMPTY_HASH = 'local-sync-beekem-v2:empty';
-const DOMAIN_DERIVE_PARENT = 'local-sync-beekem-v2:derive-parent';
-const DOMAIN_WRAP = 'local-sync-beekem-v2:wrap';
-const DOMAIN_EPOCH_KEY = 'local-sync-beekem-v2:epoch-key';
-const DOMAIN_SECRET_COMMIT = 'local-sync-beekem-v2:secret-commit';
-const DOMAIN_EPOCH_SIG = 'local-sync-beekem-v2:epoch-sig';
-
-/** Maximum supported leaf capacity for a BeeKEM ratchet tree. */
-export const MAX_RATCHET_CAPACITY = 1 << 20;
-/** Upper bound on cached Merkle subtree hash entries retained in memory. */
-export const MAX_HASH_CACHE_ENTRIES = 50_000;
+const BEEKEM = 'local-sync-beekem-v2:';
+const MAX_CAP = 1 << 20;
+const MAX_CACHE = 50_000;
 
 /** Access role assigned to a member in an E2EE key epoch. */
 export type E2eeMemberRole = 'admin' | 'edit' | 'read';
@@ -106,6 +100,7 @@ export interface RatchetEpochLike {
   readonly parentEpochIds: readonly string[];
   readonly revokedCutoff?: Readonly<Record<string, number>>;
   readonly revokedDeviceIds: readonly string[];
+  readonly sig?: string;
   readonly signature?: string;
   readonly signerDeviceId: string;
   readonly spaceId: string;
@@ -129,12 +124,100 @@ export interface ReconstructedRatchetTree {
   readonly treeHash: string;
 }
 
+export const compareEpochsByDepth = (
+  a: Pick<RatchetEpochLike, 'depth' | 'epochId'>,
+  b: Pick<RatchetEpochLike, 'depth' | 'epochId'>
+): number => a.depth - b.depth || cmpStr(a.epochId, b.epochId);
+
+export function collectAncestorEpochIds(
+  startIds: readonly string[],
+  epochsById: ReadonlyMap<string, Pick<RatchetEpochLike, 'parentEpochIds'>>
+): Set<string> {
+  const seen = new Set<string>();
+  const stack = [...startIds];
+  while (stack.length) {
+    const id = stack.pop();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const ep = epochsById.get(id);
+    if (ep) for (const p of ep.parentEpochIds) stack.push(p);
+  }
+  return seen;
+}
+
+export function validateEpochDag<
+  T extends Pick<RatchetEpochLike, 'depth' | 'epochId' | 'parentEpochIds'>,
+>(
+  epochsById: ReadonlyMap<string, T>,
+  tipEpochIds: readonly string[] | undefined,
+  trustedGenesis: string | undefined,
+  computeAnc: boolean,
+  noDupParents: boolean
+):
+  | readonly [true, T[], T | undefined, Map<string, Set<string>>]
+  | readonly [false, string, string | undefined] {
+  const reach = new Map<string, T>();
+  if (tipEpochIds) {
+    const stack = [...tipEpochIds];
+    while (stack.length) {
+      const id = stack.pop();
+      if (!id || reach.has(id)) continue;
+      const ep = epochsById.get(id);
+      if (!ep) return [false, `Unknown epoch "${id}"`, id];
+      reach.set(id, ep);
+      for (const p of ep.parentEpochIds) stack.push(p);
+    }
+  } else {
+    for (const [id, ep] of epochsById) reach.set(id, ep);
+  }
+  const ordered = [...reach.values()].sort(compareEpochsByDepth);
+  const ancs = new Map<string, Set<string>>();
+  if (!ordered.length) return [true, ordered, undefined, ancs];
+
+  const gens = ordered.filter((e) => !e.parentEpochIds.length);
+  if (gens.length !== 1 || gens[0].depth !== 0) {
+    return [false, 'Invalid genesis epoch', gens[0]?.epochId];
+  }
+  const gen = gens[0];
+  if (trustedGenesis !== undefined && gen.epochId !== trustedGenesis) {
+    return [false, 'Untrusted genesis epoch', gen.epochId];
+  }
+
+  for (const ep of ordered) {
+    if (ep.epochId === gen.epochId) {
+      if (computeAnc) ancs.set(ep.epochId, new Set());
+      continue;
+    }
+    const seen = noDupParents ? new Set<string>() : undefined;
+    const anc = computeAnc ? new Set<string>() : undefined;
+    let maxD = -1;
+    for (const pid of ep.parentEpochIds) {
+      if (seen) {
+        if (seen.has(pid)) return [false, 'Duplicate parent', ep.epochId];
+        seen.add(pid);
+      }
+      const p = reach.get(pid);
+      if (!p) return [false, 'Missing parent', ep.epochId];
+      if (p.depth >= ep.depth) return [false, 'Invalid depth', ep.epochId];
+      if (p.depth > maxD) maxD = p.depth;
+      if (anc) {
+        anc.add(pid);
+        for (const a of ancs.get(pid) ?? []) anc.add(a);
+      }
+    }
+    if (ep.depth !== maxD + 1) return [false, 'Invalid depth', ep.epochId];
+    if (anc) {
+      if (anc.has(ep.epochId)) return [false, 'Cyclic epoch', ep.epochId];
+      ancs.set(ep.epochId, anc);
+    }
+  }
+  return [true, ordered, gen, ancs];
+}
+
 /** Returns the smallest power of two greater than or equal to `n`. */
 export function nextPowerOfTwo(n: number): number {
-  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_RATCHET_CAPACITY) {
-    throw new RangeError(
-      `Ratchet capacity request ${String(n)} out of safe range [1, ${MAX_RATCHET_CAPACITY}]`
-    );
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_CAP) {
+    throw new RangeError('Capacity out of range');
   }
   let cap = 1;
   while (cap < n) cap *= 2;
@@ -142,74 +225,30 @@ export function nextPowerOfTwo(n: number): number {
 }
 
 /** Returns true when `n` is a valid power-of-two ratchet tree capacity. */
-export function isPowerOfTwo(n: number): boolean {
-  return (
-    Number.isSafeInteger(n) &&
-    n >= 1 &&
-    n <= MAX_RATCHET_CAPACITY &&
-    (n & (n - 1)) === 0
-  );
-}
+export const isPowerOfTwo = (n: number): boolean =>
+  Number.isSafeInteger(n) && n >= 1 && n <= MAX_CAP && (n & (n - 1)) === 0;
 
-/** Converts a zero-based leaf index into its left-balanced tree node index. */
-export function leafToNodeIndex(leafIndex: number): number {
-  return leafIndex * 2;
-}
+export const isLeafNodeIndex = (i: number): boolean => (i & 1) === 0;
 
-/** Converts an even leaf node index back to its zero-based leaf index. */
-export function nodeToLeafIndex(nodeIndex: number): number {
-  return Math.floor(nodeIndex / 2);
-}
-
-/** Returns true when a tree node index refers to a leaf node. */
-export function isLeafNodeIndex(nodeIndex: number): boolean {
-  return (nodeIndex & 1) === 0;
-}
-
-/** Returns the binary tree level of a left-balanced node index. */
-export function nodeLevel(nodeIndex: number): number {
+export function nodeLevel(i: number): number {
   let k = 0;
-  let v = nodeIndex;
-  while ((v & 1) === 1) {
-    v >>= 1;
-    k += 1;
-  }
+  for (let v = i; (v & 1) === 1; v >>= 1) k += 1;
   return k;
 }
 
-/** Returns the left child node index of an internal tree node. */
-export function leftChild(nodeIndex: number): number {
-  return nodeIndex ^ (1 << (nodeLevel(nodeIndex) - 1));
+export const leftChild = (i: number): number => i ^ (1 << (nodeLevel(i) - 1));
+export const rightChild = (i: number): number => i ^ (3 << (nodeLevel(i) - 1));
+
+function parentNodeIndex(i: number, cap: number): number {
+  if (i === cap - 1) return -1;
+  const k = nodeLevel(i);
+  return (i | (1 << k)) ^ (((i >> (k + 1)) & 1) << (k + 1));
 }
 
-/** Returns the right child node index of an internal tree node. */
-export function rightChild(nodeIndex: number): number {
-  return nodeIndex ^ (3 << (nodeLevel(nodeIndex) - 1));
-}
-
-/** Returns the root node index for a tree of the given capacity. */
-export function rootNodeIndex(capacity: number): number {
-  return capacity - 1;
-}
-
-/** Returns the parent node index, or `-1` for the tree root. */
-export function parentNodeIndex(nodeIndex: number, capacity: number): number {
-  if (nodeIndex === rootNodeIndex(capacity)) return -1;
-  const k = nodeLevel(nodeIndex);
-  const b = (nodeIndex >> (k + 1)) & 1;
-  return (nodeIndex | (1 << k)) ^ (b << (k + 1));
-}
-
-/** Collects ancestor node indices walking upward from a node to `stopIndex`. */
-export function ancestorsUpTo(
-  nodeIndex: number,
-  stopIndex: number,
-  capacity: number
-): number[] {
+export function ancestorsUpTo(i: number, stop: number, cap: number): number[] {
   const out: number[] = [];
-  let cur = nodeIndex;
-  while (cur !== stopIndex) {
-    const p = parentNodeIndex(cur, capacity);
+  for (let cur = i; cur !== stop;) {
+    const p = parentNodeIndex(cur, cap);
     if (p < 0) break;
     out.push(p);
     cur = p;
@@ -217,588 +256,487 @@ export function ancestorsUpTo(
   return out;
 }
 
-/** Returns true when `nodeIndex` equals or descends from `ancestorIndex`. */
-export function isDescendantOrEqual(
-  nodeIndex: number,
-  ancestorIndex: number,
-  capacity: number
-): boolean {
-  let cur = nodeIndex;
-  while (cur >= 0) {
-    if (cur === ancestorIndex) return true;
-    cur = parentNodeIndex(cur, capacity);
+export function isDescendantOrEqual(i: number, anc: number, cap: number) {
+  for (let cur = i; cur >= 0; cur = parentNodeIndex(cur, cap)) {
+    if (cur === anc) return true;
   }
   return false;
 }
 
-/** Computes the lowest common ancestor node covering all active leaf indices. */
 export function computeActiveRootIndex(
-  activeLeafIndices: readonly number[],
-  capacity: number
+  leaves: readonly number[],
+  cap: number
 ): number {
-  if (activeLeafIndices.length === 0) return -1;
-  if (activeLeafIndices.length === 1) {
-    return leafToNodeIndex(activeLeafIndices[0]);
-  }
-  let cur = leafToNodeIndex(activeLeafIndices[0]);
-  const lastLeaf = activeLeafIndices.at(-1);
+  if (!leaves.length) return -1;
+  let cur = leaves[0] * 2;
+  if (leaves.length === 1) return cur;
+  const lastLeaf = leaves.at(-1);
   if (lastLeaf === undefined) return cur;
-  const last = leafToNodeIndex(lastLeaf);
-  while (!isDescendantOrEqual(last, cur, capacity)) {
-    const p = parentNodeIndex(cur, capacity);
-    if (p < 0) return rootNodeIndex(capacity);
+  const last = lastLeaf * 2;
+  while (!isDescendantOrEqual(last, cur, cap)) {
+    const p = parentNodeIndex(cur, cap);
+    if (p < 0) return cap - 1;
     cur = p;
   }
   return cur;
 }
 
-/** Counts active leaf descendants beneath every populated ratchet tree node. */
 export function computeActiveCounts(
-  leavesByIndex: ReadonlyMap<number, RatchetEpochMember>,
-  capacity: number
+  leaves: ReadonlyMap<number, RatchetEpochMember>,
+  cap: number
 ): Map<number, number> {
   const counts = new Map<number, number>();
-  for (const leafIndex of leavesByIndex.keys()) {
-    let cur = leafToNodeIndex(leafIndex);
-    while (cur >= 0) {
-      counts.set(cur, (counts.get(cur) ?? 0) + 1);
-      cur = parentNodeIndex(cur, capacity);
+  for (const li of leaves.keys()) {
+    for (let c = li * 2; c >= 0; c = parentNodeIndex(c, cap)) {
+      counts.set(c, (counts.get(c) ?? 0) + 1);
     }
   }
   return counts;
 }
 
-/** Descends a single-occupied subtree to find its concrete populated node index. */
 export function resolveSingleNode(
-  nodeIndex: number,
-  activeCounts: ReadonlyMap<number, number>,
-  internalNodes: ReadonlyMap<number, RatchetInternalNode>
+  i: number,
+  counts: ReadonlyMap<number, number>,
+  nodes: ReadonlyMap<number, RatchetInternalNode>
 ): number {
-  let cur = nodeIndex;
-  while (true) {
-    if (isLeafNodeIndex(cur) || internalNodes.has(cur)) return cur;
-    const left = leftChild(cur);
-    const right = rightChild(cur);
-    if ((activeCounts.get(left) ?? 0) > 0) cur = left;
-    else if ((activeCounts.get(right) ?? 0) > 0) cur = right;
-    else throw new Error(`Empty subtree at node ${cur}`);
+  for (let c = i; ;) {
+    if (isLeafNodeIndex(c) || nodes.has(c)) return c;
+    const l = leftChild(c);
+    const r = rightChild(c);
+    if ((counts.get(l) ?? 0) > 0) c = l;
+    else if ((counts.get(r) ?? 0) > 0) c = r;
+    else throw new Error('Empty subtree');
   }
 }
 
-const emptySubtreeHashPromises = new Map<number, Promise<string>>();
-
-function getEmptySubtreeHash(level: number): Promise<string> {
-  const cached = emptySubtreeHashPromises.get(level);
-  if (cached) return cached;
-  const p = sha256HexFields([DOMAIN_EMPTY_HASH, String(level)]).catch(
-    (error: unknown) => {
-      emptySubtreeHashPromises.delete(level);
-      throw error;
-    }
-  );
-  emptySubtreeHashPromises.set(level, p);
+const emptyHashP = new Map<number, Promise<string>>();
+const emptyHash = (lvl: number): Promise<string> => {
+  let p = emptyHashP.get(lvl);
+  if (!p) {
+    p = sha256HexFields([`${BEEKEM}empty`, String(lvl)]).catch(
+      (error: unknown) => {
+        emptyHashP.delete(lvl);
+        throw error;
+      }
+    );
+    emptyHashP.set(lvl, p);
+  }
   return p;
-}
+};
 
-/** Merges staged Merkle hash entries into a bounded FIFO cache map. */
 export function mergeBoundedCache(
   target: Map<string, string> | undefined,
   staged: ReadonlyMap<string, string>
 ): void {
   if (!target) return;
-  for (const [k, v] of staged) {
-    target.set(k, v);
-  }
-  while (target.size > MAX_HASH_CACHE_ENTRIES) {
+  for (const [k, v] of staged) target.set(k, v);
+  while (target.size > MAX_CACHE) {
     const first = target.keys().next();
     if (first.done) break;
     target.delete(first.value);
   }
 }
 
-/** Computes the domain-separated Merkle tree hash over all active ratchet nodes. */
 export async function computeMerkleTreeHash(
-  capacity: number,
-  leavesByIndex: ReadonlyMap<number, RatchetEpochMember>,
-  internalNodes: ReadonlyMap<number, RatchetInternalNode>,
-  activeCounts: ReadonlyMap<number, number>,
-  scope: { readonly docId: string; readonly spaceId: string },
+  cap: number,
+  leaves: ReadonlyMap<number, RatchetEpochMember>,
+  nodes: ReadonlyMap<number, RatchetInternalNode>,
+  counts: ReadonlyMap<number, number>,
+  spaceId: string,
+  docId: string,
   readCache?: ReadonlyMap<string, string>,
-  writeStage?: Map<string, string>
+  stage?: Map<string, string>
 ): Promise<string> {
-  const lookup = (key: string): string | undefined =>
-    writeStage?.get(key) ?? readCache?.get(key);
-
-  const hashSubtree = async (nodeIndex: number): Promise<string> => {
-    const level = nodeLevel(nodeIndex);
-    if ((activeCounts.get(nodeIndex) ?? 0) === 0) {
-      return getEmptySubtreeHash(level);
-    }
-    if (level === 0) {
-      const leaf = leavesByIndex.get(nodeToLeafIndex(nodeIndex));
-      if (!leaf) return getEmptySubtreeHash(0);
-      const leafKey = encodeInjectiveKey([
+  const get = (k: string) => stage?.get(k) ?? readCache?.get(k);
+  const walk = async (idx: number): Promise<string> => {
+    const lvl = nodeLevel(idx);
+    if ((counts.get(idx) ?? 0) === 0) return emptyHash(lvl);
+    if (lvl === 0) {
+      const m = leaves.get(idx >> 1);
+      if (!m) return emptyHash(0);
+      const k = encodeInjectiveKey([
         'L',
-        scope.spaceId,
-        scope.docId,
-        String(leaf.leafIndex),
-        leaf.deviceId,
-        leaf.role,
-        leaf.signingPublicKey,
-        leaf.agreementPublicKey,
+        spaceId,
+        docId,
+        String(m.leafIndex),
+        m.deviceId,
+        m.role,
+        m.signingPublicKey,
+        m.agreementPublicKey,
       ]);
-      const hit = lookup(leafKey);
+      const hit = get(k);
       if (hit !== undefined) return hit;
-      const digest = await sha256HexFields([
-        DOMAIN_LEAF_HASH,
-        String(nodeIndex),
-        leaf.deviceId,
-        leaf.role,
-        leaf.agreementPublicKey,
-        leaf.signingPublicKey,
+      const d = await sha256HexFields([
+        `${BEEKEM}leaf`,
+        String(idx),
+        m.deviceId,
+        m.role,
+        m.agreementPublicKey,
+        m.signingPublicKey,
       ]);
-      writeStage?.set(leafKey, digest);
-      return digest;
+      stage?.set(k, d);
+      return d;
     }
 
-    const internal = internalNodes.get(nodeIndex);
-    const epochTag = internal?.epochId ?? '';
-    const isIntact =
-      internal !== undefined &&
-      epochTag !== 'self' &&
-      epochTag !== '' &&
-      epochTag !== 'pending';
-    const intactKey = isIntact
-      ? encodeInjectiveKey([
-          'S',
-          scope.spaceId,
-          scope.docId,
-          String(capacity),
-          String(nodeIndex),
-          epochTag,
-          internal.publicKey,
-          internal.setterDeviceId,
-        ])
-      : '';
+    const n = nodes.get(idx);
+    const tag = n?.epochId ?? '';
+    const intactKey =
+      n && tag && tag !== 'self' && tag !== 'pending'
+        ? encodeInjectiveKey([
+            'S',
+            spaceId,
+            docId,
+            String(cap),
+            String(idx),
+            tag,
+            n.publicKey,
+            n.setterDeviceId,
+          ])
+        : '';
     if (intactKey) {
-      const hit = lookup(intactKey);
+      const hit = get(intactKey);
       if (hit !== undefined) return hit;
     }
 
-    const [lHash, rHash] = await Promise.all([
-      hashSubtree(leftChild(nodeIndex)),
-      hashSubtree(rightChild(nodeIndex)),
+    const [lh, rh] = await Promise.all([
+      walk(leftChild(idx)),
+      walk(rightChild(idx)),
     ]);
-
-    const nodeKey = encodeInjectiveKey([
-      'N',
-      scope.spaceId,
-      scope.docId,
-      String(nodeIndex),
-      epochTag,
-      internal?.publicKey ?? '',
-      internal?.setterDeviceId ?? '',
-      lHash,
-      rHash,
-    ]);
-    const hit = lookup(nodeKey);
+    const nf = [
+      String(idx),
+      tag,
+      n?.publicKey ?? '',
+      n?.setterDeviceId ?? '',
+      lh,
+      rh,
+    ];
+    const nk = encodeInjectiveKey(['N', spaceId, docId, ...nf]);
+    const hit = get(nk);
     if (hit !== undefined) {
-      if (intactKey) writeStage?.set(intactKey, hit);
+      if (intactKey) stage?.set(intactKey, hit);
       return hit;
     }
-    const computed = await sha256HexFields([
-      DOMAIN_NODE_HASH,
-      String(nodeIndex),
-      epochTag,
-      internal?.publicKey ?? '',
-      internal?.setterDeviceId ?? '',
-      lHash,
-      rHash,
-    ]);
-    writeStage?.set(nodeKey, computed);
-    if (intactKey) writeStage?.set(intactKey, computed);
-    return computed;
+    const d = await sha256HexFields([`${BEEKEM}node`, ...nf]);
+    stage?.set(nk, d);
+    if (intactKey) stage?.set(intactKey, d);
+    return d;
   };
-  return hashSubtree(rootNodeIndex(capacity));
+  return walk(cap - 1);
 }
 
-function buildWrapFields(
+const wrapAad = (
   spaceId: string,
   docId: string,
   depth: number,
-  parentEpochIds: readonly string[],
-  sourceNodeIndex: number,
-  targetNodeIndex: number,
-  targetNodeEpochId: string,
-  targetPublicKeyB64: string,
-  ephemeralPublicKey: string
-): Uint8Array<ArrayBuffer> {
-  const sortedParents = parentEpochIds.slice().sort();
+  parents: readonly string[],
+  srcIdx: number,
+  tgtIdx: number,
+  tgtEpoch: string,
+  tgtPub: string,
+  ephPub: string
+) => {
+  const sp = parents.slice().sort();
   return encodeInjectiveFields([
-    DOMAIN_WRAP,
+    `${BEEKEM}wrap`,
     spaceId,
     docId,
     String(depth),
-    String(sortedParents.length),
-    ...sortedParents,
-    String(sourceNodeIndex),
-    String(targetNodeIndex),
-    targetNodeEpochId,
-    targetPublicKeyB64,
-    ephemeralPublicKey,
+    String(sp.length),
+    ...sp,
+    String(srcIdx),
+    String(tgtIdx),
+    tgtEpoch,
+    tgtPub,
+    ephPub,
   ]);
-}
+};
 
-/** Derives a parent node path secret from a child secret via HKDF. */
-export function deriveParentSecret(
-  childSecret: Uint8Array,
+export const deriveParentSecret = (
+  child: Uint8Array,
   parentIdx: number,
   spaceId: string,
   docId: string
-): Promise<Uint8Array<ArrayBuffer>> {
-  const info = encodeInjectiveFields([
-    DOMAIN_DERIVE_PARENT,
-    spaceId,
-    docId,
-    String(parentIdx),
-  ]);
-  const salt = encodeInjectiveFields([DOMAIN_DERIVE_PARENT, spaceId, docId]);
-  return hkdfExpandBytes(childSecret, info, 32, salt);
-}
+): Promise<Uint8Array<ArrayBuffer>> =>
+  hkdfExpandBytes(
+    child,
+    encodeInjectiveFields([
+      `${BEEKEM}derive-parent`,
+      spaceId,
+      docId,
+      String(parentIdx),
+    ]),
+    32,
+    encodeInjectiveFields([`${BEEKEM}derive-parent`, spaceId, docId])
+  );
 
-/** Computes a SHA-256 commitment hash binding a node index and secret. */
-export function commitNodeSecret(
-  nodeIndex: number,
+export const commitNodeSecret = (
+  idx: number,
   secret: Uint8Array
-): Promise<string> {
-  return sha256HexFields([
-    DOMAIN_SECRET_COMMIT,
-    String(nodeIndex),
-    toBase64Url(secret),
-  ]);
-}
+): Promise<string> =>
+  sha256HexFields([`${BEEKEM}secret-commit`, String(idx), toBase64Url(secret)]);
 
-/** Derives an HKDF `CryptoKey` for an epoch from the root secret. */
 export async function deriveEpochCryptoKey(
   rootSecret: Uint8Array,
-  ctx: {
-    readonly depth: number;
-    readonly docId: string;
-    readonly parentEpochIds: readonly string[];
-    readonly signerDeviceId: string;
-    readonly spaceId: string;
-    readonly treeHash: string;
-  }
+  spaceId: string,
+  docId: string,
+  depth: number,
+  signer: string,
+  treeHash: string,
+  parents: readonly string[]
 ): Promise<CryptoKey> {
-  const sortedParents = ctx.parentEpochIds.slice().sort();
-  const info = encodeInjectiveFields([
-    DOMAIN_EPOCH_KEY,
-    ctx.spaceId,
-    ctx.docId,
-    String(ctx.depth),
-    ctx.signerDeviceId,
-    ctx.treeHash,
-    String(sortedParents.length),
-    ...sortedParents,
-  ]);
-  const salt = encodeInjectiveFields([DOMAIN_EPOCH_KEY, ctx.treeHash]);
-  const raw = await hkdfExpandBytes(rootSecret, info, 32, salt);
+  const sp = parents.slice().sort();
+  const raw = await hkdfExpandBytes(
+    rootSecret,
+    encodeInjectiveFields([
+      `${BEEKEM}epoch-key`,
+      spaceId,
+      docId,
+      String(depth),
+      signer,
+      treeHash,
+      String(sp.length),
+      ...sp,
+    ]),
+    32,
+    encodeInjectiveFields([`${BEEKEM}epoch-key`, treeHash])
+  );
   return getSubtle().importKey('raw', raw, 'HKDF', false, [
     'deriveBits',
     'deriveKey',
   ]);
 }
 
-/** Encrypts a ratchet node secret to a target X25519 public key. */
-export async function wrapSecretToPublicKey(
-  secret: Uint8Array,
-  targetPublicKeyB64: string,
-  ctx: {
-    readonly depth: number;
-    readonly docId: string;
-    readonly parentEpochIds: readonly string[];
-    readonly sourceNodeIndex: number;
-    readonly spaceId: string;
-    readonly targetNodeEpochId: string;
-    readonly targetNodeIndex: number;
-  }
-): Promise<RatchetPathCiphertext> {
-  const subtle = getSubtle();
-  const targetRaw = fromBase64Url(targetPublicKeyB64);
-  if (targetRaw.byteLength !== 32 || isAllZero(targetRaw)) {
-    throw new Error(
-      `Invalid X25519 public key for node ${ctx.targetNodeIndex}`
-    );
-  }
-  const [ephemeral, targetPub] = await Promise.all([
-    subtle.generateKey('X25519', true, ['deriveBits']),
-    subtle.importKey('raw', targetRaw, { name: 'X25519' }, false, []),
-  ]);
-  const [ephPubRawBuf, sharedBitsBuf] = await Promise.all([
-    subtle.exportKey('raw', ephemeral.publicKey),
-    subtle.deriveBits(
-      { name: 'X25519', public: targetPub },
-      ephemeral.privateKey,
-      256
-    ),
-  ]);
-  const sharedBits = new Uint8Array(sharedBitsBuf);
-  if (isAllZero(sharedBits)) {
-    throw new Error('X25519 shared secret is all-zero (low-order public key)');
-  }
-  const ephemeralPublicKey = toBase64Url(new Uint8Array(ephPubRawBuf));
-  const aad = buildWrapFields(
-    ctx.spaceId,
-    ctx.docId,
-    ctx.depth,
-    ctx.parentEpochIds,
-    ctx.sourceNodeIndex,
-    ctx.targetNodeIndex,
-    ctx.targetNodeEpochId,
-    targetPublicKeyB64,
-    ephemeralPublicKey
-  );
-  const iv = new Uint8Array(new ArrayBuffer(12));
-  globalThis.crypto.getRandomValues(iv);
-  const wrapKeyBytes = await hkdfExpandBytes(sharedBits, aad, 32, iv);
-  const aesKey = await subtle.importKey(
-    'raw',
-    wrapKeyBytes,
-    { name: 'AES-GCM' },
-    false,
-    ['encrypt']
-  );
-  const ct = new Uint8Array(
-    await subtle.encrypt(
-      { additionalData: aad, iv, name: 'AES-GCM' },
-      aesKey,
-      toBytes(secret)
-    )
-  );
-  return {
-    ciphertext: toBase64Url(ct),
-    ephemeralPublicKey,
-    iv: toBase64Url(iv),
-    targetNodeEpochId: ctx.targetNodeEpochId,
-    targetNodeIndex: ctx.targetNodeIndex,
-  };
-}
-
-/** Decrypts a wrapped ratchet node secret using the recipient X25519 private key. */
-export async function unwrapSecretWithPrivateKey(
-  wrapped: RatchetPathCiphertext,
-  privateKey: CryptoKey,
-  targetPublicKeyB64: string,
-  ctx: {
-    readonly depth: number;
-    readonly docId: string;
-    readonly parentEpochIds: readonly string[];
-    readonly sourceNodeIndex: number;
-    readonly spaceId: string;
-  }
+async function runWrapCipher(
+  mode: 'decrypt' | 'encrypt',
+  priv: CryptoKey,
+  peerPubRaw: Uint8Array<ArrayBuffer>,
+  aad: Uint8Array<ArrayBuffer>,
+  iv: Uint8Array<ArrayBuffer>,
+  data: Uint8Array<ArrayBuffer>
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const subtle = getSubtle();
-  const iv = fromBase64Url(wrapped.iv);
-  if (iv.byteLength !== 12) {
-    throw new Error(`Invalid ratchet wrap IV length ${iv.byteLength}`);
-  }
-  const ephRaw = fromBase64Url(wrapped.ephemeralPublicKey);
-  if (ephRaw.byteLength !== 32 || isAllZero(ephRaw)) {
-    throw new Error('Invalid ratchet wrap ephemeral public key');
-  }
-  const ephPub = await subtle.importKey(
+  const s = getSubtle();
+  const pub = await s.importKey(
     'raw',
-    ephRaw,
+    peerPubRaw,
     { name: 'X25519' },
     false,
     []
   );
-  const sharedBits = new Uint8Array(
-    await subtle.deriveBits({ name: 'X25519', public: ephPub }, privateKey, 256)
+  const shared = new Uint8Array(
+    await s.deriveBits({ name: 'X25519', public: pub }, priv, 256)
   );
-  if (isAllZero(sharedBits)) {
-    throw new Error('X25519 shared secret is all-zero');
-  }
-  const aad = buildWrapFields(
-    ctx.spaceId,
-    ctx.docId,
-    ctx.depth,
-    ctx.parentEpochIds,
-    ctx.sourceNodeIndex,
-    wrapped.targetNodeIndex,
-    wrapped.targetNodeEpochId,
-    targetPublicKeyB64,
-    wrapped.ephemeralPublicKey
-  );
-  const wrapKeyBytes = await hkdfExpandBytes(sharedBits, aad, 32, iv);
-  const aesKey = await subtle.importKey(
+  if (isAllZero(shared)) throw new Error('Zero X25519 shared');
+  const key = await s.importKey(
     'raw',
-    wrapKeyBytes,
+    await hkdfExpandBytes(shared, aad, 32, iv),
     { name: 'AES-GCM' },
     false,
-    ['decrypt']
+    [mode]
   );
-  const pt = await subtle.decrypt(
-    { additionalData: aad, iv, name: 'AES-GCM' },
-    aesKey,
-    fromBase64Url(wrapped.ciphertext)
+  const p = { additionalData: aad, iv, name: 'AES-GCM' };
+  return new Uint8Array(
+    mode === 'encrypt'
+      ? await s.encrypt(p, key, data)
+      : await s.decrypt(p, key, data)
   );
-  return new Uint8Array(pt);
 }
 
-function appendWrapFields(
+export async function wrapSecretToPublicKey(
+  secret: Uint8Array,
+  tgtPub: string,
+  spaceId: string,
+  docId: string,
+  depth: number,
+  parents: readonly string[],
+  srcIdx: number,
+  tgtIdx: number,
+  tgtEpoch: string
+): Promise<RatchetPathCiphertext> {
+  const tgtRaw = decodeX25519PubKey(tgtPub);
+  const [eph, ephPub] = await generateKeyPairRaw('X25519', true);
+  const iv = randomBytes(12);
+  const ct = await runWrapCipher(
+    'encrypt',
+    eph.privateKey,
+    tgtRaw,
+    wrapAad(
+      spaceId,
+      docId,
+      depth,
+      parents,
+      srcIdx,
+      tgtIdx,
+      tgtEpoch,
+      tgtPub,
+      ephPub
+    ),
+    iv,
+    toBytes(secret)
+  );
+  return {
+    ciphertext: toBase64Url(ct),
+    ephemeralPublicKey: ephPub,
+    iv: toBase64Url(iv),
+    targetNodeEpochId: tgtEpoch,
+    targetNodeIndex: tgtIdx,
+  };
+}
+
+export async function unwrapSecretWithPrivateKey(
+  w: RatchetPathCiphertext,
+  priv: CryptoKey,
+  tgtPub: string,
+  ep: RatchetEpochLike,
+  srcIdx: number
+): Promise<Uint8Array<ArrayBuffer>> {
+  const iv = fromBase64Url(w.iv);
+  if (iv.byteLength !== 12) throw new Error('Invalid wrap IV');
+  return runWrapCipher(
+    'decrypt',
+    priv,
+    decodeX25519PubKey(w.ephemeralPublicKey),
+    wrapAad(
+      ep.spaceId,
+      ep.docId,
+      ep.depth,
+      ep.parentEpochIds,
+      srcIdx,
+      w.targetNodeIndex,
+      w.targetNodeEpochId,
+      tgtPub,
+      w.ephemeralPublicKey
+    ),
+    iv,
+    fromBase64Url(w.ciphertext)
+  );
+}
+
+function pushWrap(
   fields: string[],
-  wrap: RatchetTreeUpdatePayload['senderWrap']
+  w: RatchetTreeUpdatePayload['senderWrap']
 ): void {
-  if (!wrap) {
-    fields.push('0');
-    return;
+  if (!w) fields.push('0');
+  else {
+    fields.push(
+      '1',
+      String(w.targetNodeIndex),
+      w.targetNodeEpochId,
+      w.ephemeralPublicKey,
+      w.iv,
+      w.ciphertext
+    );
   }
-  fields.push(
-    '1',
-    String(wrap.targetNodeIndex),
-    wrap.targetNodeEpochId,
-    wrap.ephemeralPublicKey,
-    wrap.iv,
-    wrap.ciphertext
-  );
 }
 
-function epochSigningData(epoch: RatchetEpochLike): Uint8Array<ArrayBuffer> {
-  const parents = epoch.parentEpochIds.slice().sort();
-  const sortedOps = sortMembershipOps(epoch.ops);
-  const revoked = Array.isArray(epoch.revokedDeviceIds)
-    ? [...epoch.revokedDeviceIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+function epochSigningData(ep: RatchetEpochLike): Uint8Array<ArrayBuffer> {
+  const parents = ep.parentEpochIds.slice().sort();
+  const ops = sortMembershipOps(ep.ops);
+  const revoked = Array.isArray(ep.revokedDeviceIds)
+    ? [...ep.revokedDeviceIds].sort(cmpStr)
     : [];
-  const fields: string[] = [
-    DOMAIN_EPOCH_SIG,
-    epoch.spaceId,
-    epoch.docId,
-    epoch.epochId,
-    String(epoch.depth),
-    epoch.signerDeviceId,
-    epoch.membersHash,
-    epoch.tree.treeHash,
-    String(epoch.tree.capacity),
-    String(epoch.tree.activeRootIndex),
-    String(epoch.tree.senderLeafIndex),
+  const f: string[] = [
+    `${BEEKEM}epoch-sig`,
+    ep.spaceId,
+    ep.docId,
+    ep.epochId,
+    String(ep.depth),
+    ep.signerDeviceId,
+    ep.membersHash,
+    ep.tree.treeHash,
+    String(ep.tree.capacity),
+    String(ep.tree.activeRootIndex),
+    String(ep.tree.senderLeafIndex),
     String(parents.length),
     ...parents,
     String(revoked.length),
     ...revoked,
-    String(sortedOps.length),
+    String(ops.length),
   ];
 
-  for (const op of sortedOps) {
-    fields.push(op.kind);
+  for (const op of ops) {
+    f.push(op.kind);
     if (op.kind === 'add') {
-      fields.push(
-        op.member.deviceId,
-        op.member.role,
-        op.member.agreementPublicKey,
-        op.member.signingPublicKey
-      );
-    } else if (op.kind === 'revoke') {
-      fields.push(op.deviceId);
-    } else if (op.kind === 'set-role') {
-      fields.push(op.deviceId, op.role);
-    } else if (op.kind === 'rotate-leaf-key') {
-      fields.push(op.deviceId, op.agreementPublicKey);
+      const m = op.member;
+      f.push(m.deviceId, m.role, m.agreementPublicKey, m.signingPublicKey);
+    } else if (op.kind === 'revoke') f.push(op.deviceId);
+    else if (op.kind === 'set-role') f.push(op.deviceId, op.role);
+    else if (op.kind === 'rotate-leaf-key') {
+      f.push(op.deviceId, op.agreementPublicKey);
     }
   }
 
-  appendWrapFields(fields, epoch.tree.senderWrap);
-
-  fields.push(String(epoch.tree.path.length));
-  for (const entry of epoch.tree.path) {
-    fields.push(
-      String(entry.nodeIndex),
-      entry.publicKey,
-      entry.secretCommit,
-      entry.derivedFromChild !== undefined ? String(entry.derivedFromChild) : ''
+  pushWrap(f, ep.tree.senderWrap);
+  f.push(String(ep.tree.path.length));
+  for (const e of ep.tree.path) {
+    f.push(
+      String(e.nodeIndex),
+      e.publicKey,
+      e.secretCommit,
+      e.derivedFromChild !== undefined ? String(e.derivedFromChild) : ''
     );
-    const sortedCts = entry.ciphertexts
+    const cts = e.ciphertexts
       .slice()
       .sort((a, b) => a.targetNodeIndex - b.targetNodeIndex);
-    fields.push(String(sortedCts.length));
-    for (const ct of sortedCts) {
-      appendWrapFields(fields, ct);
-    }
+    f.push(String(cts.length));
+    for (const ct of cts) pushWrap(f, ct);
   }
 
-  fields.push(
-    epoch.checkpointEnvelopeId !== undefined ? '1' : '0',
-    epoch.checkpointEnvelopeId ?? '',
-    epoch.createdAt !== undefined ? '1' : '0',
-    epoch.createdAt !== undefined ? String(epoch.createdAt) : ''
+  f.push(
+    ep.checkpointEnvelopeId !== undefined ? '1' : '0',
+    ep.checkpointEnvelopeId ?? '',
+    ep.createdAt !== undefined ? '1' : '0',
+    ep.createdAt !== undefined ? String(ep.createdAt) : ''
   );
 
-  if (epoch.revokedCutoff !== undefined) {
-    const cutoffKeys = Object.keys(epoch.revokedCutoff).sort();
-    fields.push('1', String(cutoffKeys.length));
-    for (const k of cutoffKeys) {
-      fields.push(k, String(epoch.revokedCutoff[k]));
-    }
-  } else {
-    fields.push('0');
-  }
+  if (ep.revokedCutoff !== undefined) {
+    const keys = Object.keys(ep.revokedCutoff).sort();
+    f.push('1', String(keys.length));
+    for (const k of keys) f.push(k, String(ep.revokedCutoff[k]));
+  } else f.push('0');
 
-  if (epoch.conflictResolutions !== undefined) {
-    const sortedRes = epoch.conflictResolutions.slice().sort((a, b) => {
-      const ka = `${a.kind}:${a.deviceId}:${a.winningEpochId}`;
-      const kb = `${b.kind}:${b.deviceId}:${b.winningEpochId}`;
-      return ka < kb ? -1 : ka > kb ? 1 : 0;
-    });
-    fields.push('1', String(sortedRes.length));
-    for (const res of sortedRes) {
-      fields.push(res.kind, res.deviceId, res.winningEpochId);
-    }
-  } else {
-    fields.push('0');
-  }
+  if (ep.conflictResolutions !== undefined) {
+    const res = ep.conflictResolutions
+      .slice()
+      .sort((a, b) =>
+        cmpStr(
+          `${a.kind}:${a.deviceId}:${a.winningEpochId}`,
+          `${b.kind}:${b.deviceId}:${b.winningEpochId}`
+        )
+      );
+    f.push('1', String(res.length));
+    for (const r of res) f.push(r.kind, r.deviceId, r.winningEpochId);
+  } else f.push('0');
 
-  return encodeInjectiveFields(fields);
+  return encodeInjectiveFields(f);
 }
 
 /** Signs the canonical fields of a ratchet epoch using Ed25519. */
-export function signRatchetEpoch(
+export const signRatchetEpoch = (
   epoch: RatchetEpochLike,
   signingPrivateKey: CryptoKey
-): Promise<string> {
-  return signEd25519(signingPrivateKey, epochSigningData(epoch));
-}
+): Promise<string> => signEd25519(signingPrivateKey, epochSigningData(epoch));
 
-/** Verifies the Ed25519 signature over a ratchet epoch's canonical fields. */
-export function verifyRatchetEpochSignature(
+export const verifyRatchetEpochSignature = (
   epoch: RatchetEpochLike,
-  signerSigningPublicKey: string
-): Promise<boolean> {
-  if (!epoch.signature) return Promise.resolve(false);
-  return verifyEd25519(
-    signerSigningPublicKey,
-    epoch.signature,
-    epochSigningData(epoch)
-  );
-}
+  pubKey: string
+): Promise<boolean> => {
+  const sig = epoch.signature ?? epoch.sig;
+  return sig
+    ? verifyEd25519(pubKey, sig, epochSigningData(epoch))
+    : Promise.resolve(false);
+};
 
 /** Computes a deterministic SHA-256 digest of sorted epoch member records. */
 export function computeMembersHash(
   members: readonly RatchetEpochMember[]
 ): Promise<string> {
-  const sorted = members
+  const f = ['local-sync-members-v2'];
+  for (const m of members
     .slice()
-    .sort((a, b) =>
-      a.leafIndex !== b.leafIndex
-        ? a.leafIndex - b.leafIndex
-        : a.deviceId < b.deviceId
-          ? -1
-          : a.deviceId > b.deviceId
-            ? 1
-            : 0
-    );
-  const fields: string[] = ['local-sync-members-v2'];
-  for (const m of sorted) {
-    fields.push(
+    .sort(
+      (a, b) => a.leafIndex - b.leafIndex || cmpStr(a.deviceId, b.deviceId)
+    )) {
+    f.push(
       String(m.leafIndex),
       m.deviceId,
       m.role,
@@ -806,187 +744,144 @@ export function computeMembersHash(
       m.signingPublicKey
     );
   }
-  return sha256HexFields(fields);
+  return sha256HexFields(f);
 }
+
+const opSortKey = (op: EpochMembershipOp): string =>
+  op.kind === 'add'
+    ? `0:${op.member.deviceId}:${op.member.role}:${op.member.agreementPublicKey}`
+    : op.kind === 'set-role'
+      ? `1:${op.deviceId}:${op.role}`
+      : op.kind === 'rotate-leaf-key'
+        ? `2:${op.deviceId}:${op.agreementPublicKey}`
+        : op.kind === 'revoke'
+          ? `3:${op.deviceId}`
+          : '';
 
 /** Sorts epoch membership operations into canonical deterministic evaluation order. */
-export function sortMembershipOps(
+export const sortMembershipOps = (
   ops: readonly EpochMembershipOp[]
-): EpochMembershipOp[] {
-  const opKey = (op: EpochMembershipOp): string => {
-    switch (op.kind) {
-      case 'add': {
-        return `0:${op.member.deviceId}:${op.member.role}:${op.member.agreementPublicKey}`;
-      }
-      case 'set-role': {
-        return `1:${op.deviceId}:${op.role}`;
-      }
-      case 'rotate-leaf-key': {
-        return `2:${op.deviceId}:${op.agreementPublicKey}`;
-      }
-      case 'revoke': {
-        return `3:${op.deviceId}`;
-      }
-      default: {
-        return '';
-      }
-    }
-  };
-  return ops.slice().sort((a, b) => {
-    const ka = opKey(a);
-    const kb = opKey(b);
-    return ka < kb ? -1 : ka > kb ? 1 : 0;
-  });
-}
+): EpochMembershipOp[] =>
+  ops.slice().sort((a, b) => cmpStr(opSortKey(a), opSortKey(b)));
 
-/** Identifies changed leaf slots and invalidated internal node setters across parent trees. */
-export function computeChangedLeavesAndSetters(
+export function collectDirtySubtreeNodes(
   parentTrees: readonly ReconstructedRatchetTree[],
-  nextLeavesByIndex: ReadonlyMap<number, RatchetEpochMember>,
-  nextLeavesByDeviceId: ReadonlyMap<string, RatchetEpochMember>,
-  senderLeafIndex: number
-): {
-  readonly dirtyLeaves: Set<number>;
-  readonly invalidatedSetters: Set<string>;
-} {
+  leavesByIndex: ReadonlyMap<number, RatchetEpochMember>,
+  leavesByDeviceId: ReadonlyMap<string, RatchetEpochMember>,
+  senderLeafIndex: number,
+  revokedOrExcluded: readonly string[],
+  cap: number,
+  rootIdx: number,
+  counts: ReadonlyMap<number, number>
+): readonly [number[], Map<number, RatchetInternalNode>] {
   const dirtyLeaves = new Set<number>([senderLeafIndex]);
-  const invalidatedSetters = new Set<string>();
-  if (parentTrees.length === 0) {
-    for (const idx of nextLeavesByIndex.keys()) dirtyLeaves.add(idx);
-    return { dirtyLeaves, invalidatedSetters };
-  }
-  const allIndices = new Set<number>(nextLeavesByIndex.keys());
-  for (const pt of parentTrees) {
-    for (const idx of pt.leavesByIndex.keys()) allIndices.add(idx);
-    for (const [devId, prevMem] of pt.leavesByDeviceId) {
-      const nextMem = nextLeavesByDeviceId.get(devId);
-      // PCS guarantee: blank any internal node whose setter rotated leaf key or left the group.
-      if (
-        !nextMem ||
-        nextMem.agreementPublicKey !== prevMem.agreementPublicKey ||
-        nextMem.signingPublicKey !== prevMem.signingPublicKey
-      ) {
-        invalidatedSetters.add(devId);
-      }
-    }
-  }
-  for (const idx of allIndices) {
-    const next = nextLeavesByIndex.get(idx);
+  const badSetters = new Set<string>(revokedOrExcluded);
+
+  if (!parentTrees.length) {
+    for (const idx of leavesByIndex.keys()) dirtyLeaves.add(idx);
+  } else {
+    const allIdx = new Set<number>(leavesByIndex.keys());
     for (const pt of parentTrees) {
-      const prev = pt.leavesByIndex.get(idx);
-      if (
-        Boolean(prev) !== Boolean(next) ||
-        (prev &&
-          next &&
-          (prev.deviceId !== next.deviceId ||
-            prev.role !== next.role ||
-            prev.agreementPublicKey !== next.agreementPublicKey ||
-            prev.signingPublicKey !== next.signingPublicKey))
-      ) {
-        dirtyLeaves.add(idx);
-        break;
+      for (const idx of pt.leavesByIndex.keys()) allIdx.add(idx);
+      for (const [devId, prev] of pt.leavesByDeviceId) {
+        const next = leavesByDeviceId.get(devId);
+        // PCS guarantee: blank any internal node whose setter rotated leaf key or left.
+        if (
+          !next ||
+          next.agreementPublicKey !== prev.agreementPublicKey ||
+          next.signingPublicKey !== prev.signingPublicKey
+        ) {
+          badSetters.add(devId);
+        }
       }
     }
-  }
-  return { dirtyLeaves, invalidatedSetters };
-}
-
-/** Merges surviving internal ratchet nodes from parent trees and marks dirty nodes. */
-export function mergeBaseInternalNodes(
-  parentTrees: readonly ReconstructedRatchetTree[],
-  capacity: number,
-  invalidatedSetters: ReadonlySet<string>,
-  dirtyLeaves: ReadonlySet<number>,
-  activeRootIndex: number,
-  activeCounts: ReadonlyMap<number, number>
-): {
-  readonly baseNodes: Map<number, RatchetInternalNode>;
-  readonly dirtyInternalNodes: Set<number>;
-} {
-  const baseNodes = new Map<number, RatchetInternalNode>();
-  const dirtyInternalNodes = new Set<number>();
-
-  if (parentTrees.length === 1) {
-    for (const [idx, node] of parentTrees[0].internalNodes) {
-      baseNodes.set(idx, node);
-    }
-  } else if (parentTrees.length > 1) {
-    const first = parentTrees[0].internalNodes;
-    for (const [idx, node] of first) {
-      let allAgree = true;
-      for (let i = 1; i < parentTrees.length; i += 1) {
-        const other = parentTrees[i].internalNodes.get(idx);
+    for (const idx of allIdx) {
+      const n = leavesByIndex.get(idx);
+      for (const pt of parentTrees) {
+        const p = pt.leavesByIndex.get(idx);
         if (
-          !other ||
-          other.epochId !== node.epochId ||
-          other.publicKey !== node.publicKey ||
-          other.setterDeviceId !== node.setterDeviceId
+          Boolean(p) !== Boolean(n) ||
+          (p &&
+            n &&
+            (p.deviceId !== n.deviceId ||
+              p.role !== n.role ||
+              p.agreementPublicKey !== n.agreementPublicKey ||
+              p.signingPublicKey !== n.signingPublicKey))
         ) {
-          allAgree = false;
+          dirtyLeaves.add(idx);
           break;
         }
       }
-      if (allAgree) baseNodes.set(idx, node);
     }
   }
 
-  if (activeRootIndex < 0 || isLeafNodeIndex(activeRootIndex)) {
-    baseNodes.clear();
-    return { baseNodes, dirtyInternalNodes };
-  }
-
-  for (const leafIndex of dirtyLeaves) {
-    const leafNode = leafToNodeIndex(leafIndex);
-    if (leafNode >= 2 * capacity - 1) continue;
-    for (const anc of ancestorsUpTo(leafNode, activeRootIndex, capacity)) {
-      dirtyInternalNodes.add(anc);
-    }
-  }
-
-  for (const [idx, node] of baseNodes) {
-    if (invalidatedSetters.has(node.setterDeviceId)) {
-      dirtyInternalNodes.add(idx);
-      if (isDescendantOrEqual(idx, activeRootIndex, capacity)) {
-        for (const anc of ancestorsUpTo(idx, activeRootIndex, capacity)) {
-          dirtyInternalNodes.add(anc);
-        }
+  const baseNodes = new Map<number, RatchetInternalNode>();
+  const dirty = new Set<number>();
+  if (parentTrees.length >= 1) {
+    for (const [idx, node] of parentTrees[0].internalNodes) {
+      if (
+        parentTrees.every((pt, i) => {
+          if (i === 0) return true;
+          const o = pt.internalNodes.get(idx);
+          return (
+            o !== undefined &&
+            o.epochId === node.epochId &&
+            o.publicKey === node.publicKey &&
+            o.setterDeviceId === node.setterDeviceId
+          );
+        })
+      ) {
+        baseNodes.set(idx, node);
       }
     }
   }
 
+  if (rootIdx < 0 || isLeafNodeIndex(rootIdx)) return [[], new Map()];
+
+  const markAnc = (n: number) => {
+    for (const a of ancestorsUpTo(n, rootIdx, cap)) dirty.add(a);
+  };
+  for (const li of dirtyLeaves) {
+    if (li * 2 < 2 * cap - 1) markAnc(li * 2);
+  }
+  for (const [idx, node] of baseNodes) {
+    if (badSetters.has(node.setterDeviceId)) {
+      dirty.add(idx);
+      if (isDescendantOrEqual(idx, rootIdx, cap)) markAnc(idx);
+    }
+  }
   for (const idx of [...baseNodes.keys()]) {
     if (
-      dirtyInternalNodes.has(idx) ||
-      !isDescendantOrEqual(idx, activeRootIndex, capacity)
-    ) {
-      baseNodes.delete(idx);
-      continue;
-    }
-    if (
-      (activeCounts.get(leftChild(idx)) ?? 0) === 0 ||
-      (activeCounts.get(rightChild(idx)) ?? 0) === 0
+      dirty.has(idx) ||
+      !isDescendantOrEqual(idx, rootIdx, cap) ||
+      !counts.get(leftChild(idx)) ||
+      !counts.get(rightChild(idx))
     ) {
       baseNodes.delete(idx);
     }
   }
 
-  const visitPopulate = (nodeIndex: number): void => {
-    if (isLeafNodeIndex(nodeIndex)) return;
-    const left = leftChild(nodeIndex);
-    const right = rightChild(nodeIndex);
-    const lc = activeCounts.get(left) ?? 0;
-    const rc = activeCounts.get(right) ?? 0;
-    if (lc > 0 && rc > 0 && !baseNodes.has(nodeIndex)) {
-      dirtyInternalNodes.add(nodeIndex);
-      for (const anc of ancestorsUpTo(nodeIndex, activeRootIndex, capacity)) {
-        dirtyInternalNodes.add(anc);
-      }
+  const visit = (idx: number): void => {
+    if (isLeafNodeIndex(idx)) return;
+    const l = leftChild(idx);
+    const r = rightChild(idx);
+    const lc = counts.get(l) ?? 0;
+    const rc = counts.get(r) ?? 0;
+    if (lc > 0 && rc > 0 && !baseNodes.has(idx)) {
+      dirty.add(idx);
+      markAnc(idx);
     }
-    if (lc > 0) visitPopulate(left);
-    if (rc > 0) visitPopulate(right);
+    if (lc > 0) visit(l);
+    if (rc > 0) visit(r);
   };
-  visitPopulate(activeRootIndex);
+  visit(rootIdx);
 
-  for (const idx of dirtyInternalNodes) baseNodes.delete(idx);
-  return { baseNodes, dirtyInternalNodes };
+  for (const idx of dirty) baseNodes.delete(idx);
+  const activeDirty = [...dirty].filter(
+    (idx) =>
+      isDescendantOrEqual(idx, rootIdx, cap) &&
+      (counts.get(leftChild(idx)) ?? 0) > 0 &&
+      (counts.get(rightChild(idx)) ?? 0) > 0
+  );
+  return [activeDirty, baseNodes];
 }

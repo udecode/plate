@@ -23,7 +23,7 @@ import {
   type AuthoredState,
 } from '../contracts';
 import type { PasteTracker } from '../paste';
-import { prepareAuthoredProjection } from '../pre-view';
+import { prepareAuthoredProjection, toReadView } from '../pre-view';
 import { readSuggestionsFromValue, type SuggestionRecord } from '../projection';
 import { buildRemapRecordSteps, seedNextSuggestionId } from '../remap';
 import type {
@@ -141,6 +141,28 @@ export function createAuthoredSession(
     txRefusedAbort: false,
     viewAuthoredStack: [],
   };
+}
+
+export function resetSessionTxFlags(session: AuthoredSession): void {
+  session.allowInternalSuggestRecord = false;
+  session.allowInternalInlineAuthored = false;
+  session.allowInternalDecide = false;
+  session.txCollaborationBypass = false;
+  session.txRefusedAbort = false;
+  session.txCellSpanExpanded = false;
+  session.txGridInsertedInTx = false;
+}
+
+export function emitGridRefusalOnSession(
+  session: AuthoredSession,
+  message: string
+): { readonly allow: false; readonly reason: 'authored-refusal' } {
+  emitRefusal(session, {
+    code: 'unrepresentable',
+    message,
+    reasons: ['grid'],
+  });
+  return { allow: false, reason: 'authored-refusal' };
 }
 
 export function getHostEditor(session: AuthoredSession): Editor | undefined {
@@ -304,18 +326,23 @@ export function commitAuthoredSteps(
   return committed !== null;
 }
 
+export function collectTouchedSuggestionIds(
+  steps: readonly Step[]
+): Set<string> {
+  const touched = new Set<string>();
+  for (const step of steps) {
+    if (step.kind === 'recordOp' && step.collection === 'suggestions') {
+      touched.add(step.id);
+    }
+  }
+  return touched;
+}
+
 export function getVisibleLiveSuggestions(
   session: AuthoredSession
 ): SuggestionRecord[] {
   const raw = session.host.getValue();
-  const rawView: ReadView = {
-    children: raw.children,
-    meta: raw.meta ?? {},
-    records: raw.records ?? {},
-    roots: raw.roots ?? {},
-    selection: null,
-    storedMarks: null,
-  };
+  const rawView = toReadView(raw, null, null);
   const preView = runPreLens(session, rawView);
   if (!preView || preView === rawView) return getLiveSuggestions(session);
   return prepareAuthoredProjection(raw.children, raw.roots, preView)
@@ -413,35 +440,17 @@ export function canApplyDecisionRewind(
       : false;
   if (!stillDecided) return false;
   for (const step of entry.inverseSteps) {
+    const stepRec = step as Readonly<Record<string, unknown>>;
     const stepRoot =
-      'root' in step && typeof step.root === 'string' ? step.root : undefined;
-    if (
-      'path' in step &&
-      Array.isArray(step.path) &&
-      isTargetLocked(session, step.path, stepRoot)
-    ) {
-      return false;
-    }
-    if (
-      'parentPath' in step &&
-      Array.isArray(step.parentPath) &&
-      isTargetLocked(session, step.parentPath, stepRoot)
-    ) {
-      return false;
-    }
-    if (
-      'from' in step &&
-      Array.isArray(step.from) &&
-      isTargetLocked(session, step.from, stepRoot)
-    ) {
-      return false;
-    }
-    if (
-      'to' in step &&
-      Array.isArray(step.to) &&
-      isTargetLocked(session, step.to, stepRoot)
-    ) {
-      return false;
+      typeof stepRec.root === 'string' ? stepRec.root : undefined;
+    for (const key of ['path', 'parentPath', 'from', 'to'] as const) {
+      const candidate = stepRec[key];
+      if (
+        Array.isArray(candidate) &&
+        isTargetLocked(session, candidate as Path, stepRoot)
+      ) {
+        return false;
+      }
     }
   }
   try {

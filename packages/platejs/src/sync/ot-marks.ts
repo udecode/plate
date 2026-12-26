@@ -2,10 +2,6 @@ import { cloneValue, pathEquals, sameValue, type Step } from '../core';
 
 /**
  * Wordgard-style disjoint `{ rem, add }` mark modification.
- *
- * For set-valued marks (`set: true`), `rem` and `add` are disjoint arrays of
- * removed and added elements. For scalar marks, `hasRem`/`hasAdd` distinguish
- * cleared marks from explicit values so `undefined`/`null`/`false` stay unambiguous.
  */
 export interface MarkModification {
   readonly add: unknown;
@@ -16,143 +12,95 @@ export interface MarkModification {
   readonly set?: boolean;
 }
 
-const SET_VALUED_MARK_KEYS = new Set(['authored']);
-
-function isSetValuedMarkKey(
-  key: string,
-  prevVal: unknown,
-  nextVal: unknown
-): boolean {
-  if (SET_VALUED_MARK_KEYS.has(key)) {
-    return (
-      (prevVal === undefined || prevVal === null || Array.isArray(prevVal)) &&
-      (nextVal === undefined || nextVal === null || Array.isArray(nextVal))
-    );
-  }
-  return false;
-}
+const asList = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
+const isSetOrEmpty = (v: unknown): boolean =>
+  v === undefined || v === null || Array.isArray(v);
 
 export function setValuedMarkElementKey(item: unknown): string {
-  return setElementKey(item);
-}
-
-function setElementKey(item: unknown): string {
   if (item && typeof item === 'object' && !Array.isArray(item)) {
-    const rec = item as Record<string, unknown>;
-    if (typeof rec.change === 'string' && rec.change.length > 0) {
-      return `change:${rec.change}`;
-    }
-    if (typeof rec.id === 'string' && rec.id.length > 0) {
-      return `id:${rec.id}`;
-    }
+    const r = item as Record<string, unknown>;
+    if (typeof r.change === 'string' && r.change) return `change:${r.change}`;
+    if (typeof r.id === 'string' && r.id) return `id:${r.id}`;
   }
   return `val:${JSON.stringify(item)}`;
 }
 
-function unionSetElements(
-  a: readonly unknown[],
-  b: readonly unknown[]
-): unknown[] {
+const toKeyMap = (items: readonly unknown[]) => {
+  const m = new Map<string, unknown>();
+  for (const x of items) m.set(setValuedMarkElementKey(x), x);
+  return m;
+};
+
+function unionSet(a: readonly unknown[], b: readonly unknown[]): unknown[] {
   const out: unknown[] = [];
   const seen = new Set<string>();
-  for (const item of a) {
-    const k = setElementKey(item);
-    if (!seen.has(k)) {
-      seen.add(k);
-      out.push(item);
-    }
-  }
-  for (const item of b) {
-    const k = setElementKey(item);
-    if (!seen.has(k)) {
-      seen.add(k);
-      out.push(item);
+  for (const list of [a, b]) {
+    for (const x of list) {
+      const k = setValuedMarkElementKey(x);
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(x);
+      }
     }
   }
   return out;
 }
 
-function subtractSetElements(
-  base: readonly unknown[],
-  toRemove: readonly unknown[]
-): unknown[] {
-  if (base.length === 0 || toRemove.length === 0) return base.slice();
-  const removeKeys = new Set(toRemove.map(setElementKey));
-  return base.filter((item) => !removeKeys.has(setElementKey(item)));
+function subSet(base: readonly unknown[], rem: readonly unknown[]): unknown[] {
+  if (!base.length || !rem.length) return base.slice();
+  const drop = new Set(rem.map(setValuedMarkElementKey));
+  return base.filter((x) => !drop.has(setValuedMarkElementKey(x)));
 }
 
-/**
- * Computes minimal disjoint `{ rem, add }` mark modifications from a leaf mark
- * `prev` -> `next` transition.
- */
+const makeSetMod = (
+  key: string,
+  rem: unknown[],
+  add: unknown[]
+): MarkModification => ({
+  add,
+  hasAdd: add.length > 0,
+  hasRem: rem.length > 0,
+  key,
+  rem,
+  set: true,
+});
+
+/** Computes minimal disjoint `{ rem, add }` mark modifications from `prev` -> `next`. */
 export function diffMarkRecords(
   prev: Readonly<Record<string, unknown>>,
   next: Readonly<Record<string, unknown>>
 ): readonly MarkModification[] {
-  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
   const mods: MarkModification[] = [];
-
-  for (const key of keys) {
-    const prevVal = Object.hasOwn(prev, key) ? prev[key] : undefined;
-    const nextVal = Object.hasOwn(next, key) ? next[key] : undefined;
-    if (sameValue(prevVal, nextVal)) continue;
-
-    if (isSetValuedMarkKey(key, prevVal, nextVal)) {
-      const prevArr = Array.isArray(prevVal) ? prevVal : [];
-      const nextArr = Array.isArray(nextVal) ? nextVal : [];
-      const prevByKey = new Map(
-        prevArr.map((item) => [setElementKey(item), item])
-      );
-      const nextByKey = new Map(
-        nextArr.map((item) => [setElementKey(item), item])
-      );
-
+  for (const key of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+    const pv = Object.hasOwn(prev, key) ? prev[key] : undefined;
+    const nv = Object.hasOwn(next, key) ? next[key] : undefined;
+    if (sameValue(pv, nv)) continue;
+    if (key === 'authored' && isSetOrEmpty(pv) && isSetOrEmpty(nv)) {
+      const pm = toKeyMap(asList(pv));
+      const nm = toKeyMap(asList(nv));
       const rem: unknown[] = [];
       const add: unknown[] = [];
-      for (const [k, item] of prevByKey) {
-        const nextItem = nextByKey.get(k);
-        if (nextItem === undefined || !sameValue(item, nextItem)) {
-          rem.push(item);
-        }
+      for (const [k, v] of pm) {
+        if (!nm.has(k) || !sameValue(v, nm.get(k))) rem.push(v);
       }
-      for (const [k, item] of nextByKey) {
-        const prevItem = prevByKey.get(k);
-        if (prevItem === undefined || !sameValue(prevItem, item)) {
-          add.push(item);
-        }
+      for (const [k, v] of nm) {
+        if (!pm.has(k) || !sameValue(pm.get(k), v)) add.push(v);
       }
-      // Always emit a set-valued mod when `null` clears an empty/existing list
-      // so transform/patch canonicalizes `null` -> `undefined` cleanly.
-      if (
-        rem.length > 0 ||
-        add.length > 0 ||
-        prevVal === null ||
-        nextVal === null
-      ) {
-        mods.push({
-          add,
-          hasAdd: add.length > 0,
-          hasRem: rem.length > 0,
-          key,
-          rem,
-          set: true,
-        });
+      if (rem.length || add.length || pv === null || nv === null) {
+        mods.push(makeSetMod(key, rem, add));
       }
       continue;
     }
-
-    const hasRem = prevVal !== undefined;
-    const hasAdd = nextVal !== undefined;
-    if (!hasRem && !hasAdd) continue;
-    mods.push({
-      add: nextVal,
-      hasAdd,
-      hasRem,
-      key,
-      rem: prevVal,
-    });
+    if (pv !== undefined || nv !== undefined) {
+      mods.push({
+        add: nv,
+        hasAdd: nv !== undefined,
+        hasRem: pv !== undefined,
+        key,
+        rem: pv,
+      });
+    }
   }
-
   return mods;
 }
 
@@ -160,220 +108,129 @@ export function diffMarkRecords(
 export function invertMarkModifications(
   mods: readonly MarkModification[]
 ): readonly MarkModification[] {
-  return mods.map((mod) => ({
-    add: mod.rem,
-    hasAdd: mod.hasRem,
-    hasRem: mod.hasAdd,
-    key: mod.key,
-    rem: mod.add,
-    ...(mod.set ? { set: true } : {}),
+  return mods.map((m) => ({
+    add: m.rem,
+    hasAdd: m.hasRem,
+    hasRem: m.hasAdd,
+    key: m.key,
+    rem: m.add,
+    ...(m.set ? { set: true } : {}),
   }));
 }
 
-/**
- * Composes two sequential mark modification lists into one minimal disjoint list
- * (Wordgard `combineModifications`). Opposite edits cancel cleanly.
- */
+/** Composes two sequential mark modification lists into one minimal disjoint list. */
 export function composeMarkModifications(
   a: readonly MarkModification[],
   b: readonly MarkModification[]
 ): readonly MarkModification[] {
-  if (a.length === 0) return b;
-  if (b.length === 0) return a;
-
-  const result = a.slice();
+  if (!a.length) return b;
+  if (!b.length) return a;
+  const out = a.slice();
   for (const mod of b) {
-    const matchIdx = result.findIndex((m) => m.key === mod.key);
-    if (matchIdx === -1) {
-      result.push(mod);
+    const idx = out.findIndex((m) => m.key === mod.key);
+    if (idx === -1) {
+      out.push(mod);
       continue;
     }
-    const prev = result[matchIdx];
+    const prev = out[idx];
     if (mod.set && prev.set) {
-      const prevAdd = Array.isArray(prev.add) ? prev.add : [];
-      const prevRem = Array.isArray(prev.rem) ? prev.rem : [];
-      const modAdd = Array.isArray(mod.add) ? mod.add : [];
-      const modRem = Array.isArray(mod.rem) ? mod.rem : [];
-
-      let plus = unionSetElements(subtractSetElements(prevAdd, modRem), modAdd);
-      let minus = unionSetElements(
-        subtractSetElements(prevRem, modAdd),
-        modRem
+      let plus = unionSet(
+        subSet(asList(prev.add), asList(mod.rem)),
+        asList(mod.add)
       );
-      const sharedKeys = new Set(
-        plus.map(setElementKey).filter((k) =>
-          minus.some(
-            (m) =>
-              setElementKey(m) === k &&
-              sameValue(
-                plus.find((p) => setElementKey(p) === k),
-                m
-              )
-          )
-        )
+      let minus = unionSet(
+        subSet(asList(prev.rem), asList(mod.add)),
+        asList(mod.rem)
       );
-      if (sharedKeys.size > 0) {
-        plus = plus.filter((item) => !sharedKeys.has(setElementKey(item)));
-        minus = minus.filter((item) => !sharedKeys.has(setElementKey(item)));
+      const pm = toKeyMap(plus);
+      const shared = new Set(
+        minus
+          .map((x) => [setValuedMarkElementKey(x), x] as const)
+          .filter(([k, x]) => pm.has(k) && sameValue(pm.get(k), x))
+          .map(([k]) => k)
+      );
+      if (shared.size) {
+        plus = plus.filter((x) => !shared.has(setValuedMarkElementKey(x)));
+        minus = minus.filter((x) => !shared.has(setValuedMarkElementKey(x)));
       }
-      if (plus.length > 0 || minus.length > 0) {
-        result[matchIdx] = {
-          add: plus,
-          hasAdd: plus.length > 0,
-          hasRem: minus.length > 0,
-          key: mod.key,
-          rem: minus,
-          set: true,
-        };
-      } else {
-        result.splice(matchIdx, 1);
-      }
-      continue;
-    }
-
-    if (!prev.hasRem && !mod.hasAdd) {
-      result.splice(matchIdx, 1);
-    } else if (prev.hasRem && mod.hasAdd && sameValue(prev.rem, mod.add)) {
-      result.splice(matchIdx, 1);
+      if (plus.length || minus.length) {
+        out[idx] = makeSetMod(mod.key, minus, plus);
+      } else out.splice(idx, 1);
+    } else if (
+      (!prev.hasRem && !mod.hasAdd) ||
+      (prev.hasRem && mod.hasAdd && sameValue(prev.rem, mod.add))
+    ) {
+      out.splice(idx, 1);
     } else {
-      result[matchIdx] = {
-        add: mod.add,
-        hasAdd: mod.hasAdd,
-        hasRem: prev.hasRem,
-        key: mod.key,
-        rem: prev.rem,
-      };
+      out[idx] = { ...mod, hasRem: prev.hasRem, rem: prev.rem };
     }
   }
-  return result;
+  return out;
 }
 
-/**
- * Transforms `mods` across concurrent `over` starting from the same leaf
- * (Wordgard `transformModifications`), ensuring TP1 convergence for scalar
- * and set-valued marks without shifting text offsets.
- */
+/** Transforms `mods` across concurrent `over` starting from the same leaf. */
 export function transformMarkModifications(
   mods: readonly MarkModification[],
   over: readonly MarkModification[],
   before: boolean
 ): readonly MarkModification[] {
-  if (mods.length === 0 || over.length === 0) return mods;
-
+  if (!mods.length || !over.length) return mods;
   const overByKey = new Map(over.map((m) => [m.key, m]));
-  const result: MarkModification[] = [];
+  const out: MarkModification[] = [];
   for (const mod of mods) {
     const other = overByKey.get(mod.key);
     if (!other) {
-      result.push(mod);
+      out.push(mod);
       continue;
     }
-
     if (mod.set && other.set) {
-      const modAdd = Array.isArray(mod.add) ? mod.add : [];
-      const modRem = Array.isArray(mod.rem) ? mod.rem : [];
-      const otherAdd = Array.isArray(other.add) ? other.add : [];
-      const otherRem = Array.isArray(other.rem) ? other.rem : [];
-
-      const modAddByKey = new Map(modAdd.map((it) => [setElementKey(it), it]));
-      const modRemByKey = new Map(modRem.map((it) => [setElementKey(it), it]));
-      const otherAddByKey = new Map(
-        otherAdd.map((it) => [setElementKey(it), it])
-      );
-      const otherRemByKey = new Map(
-        otherRem.map((it) => [setElementKey(it), it])
-      );
-
-      const touchedKeys = new Set([
-        ...modAddByKey.keys(),
-        ...modRemByKey.keys(),
-      ]);
+      const mAdd = toKeyMap(asList(mod.add));
+      const mRem = toKeyMap(asList(mod.rem));
+      const oAdd = toKeyMap(asList(other.add));
+      const oRem = toKeyMap(asList(other.rem));
       const plus: unknown[] = [];
       const minus: unknown[] = [];
-
-      for (const k of touchedKeys) {
-        const modHasAdd = modAddByKey.has(k);
-        const modHasRem = modRemByKey.has(k);
-        const otherHasAdd = otherAddByKey.has(k);
-        const otherHasRem = otherRemByKey.has(k);
-        const modAddVal = modAddByKey.get(k);
-        const modRemVal = modRemByKey.get(k);
-        const otherAddVal = otherAddByKey.get(k);
-
-        if (!otherHasAdd && !otherHasRem) {
-          if (modHasRem) minus.push(modRemVal);
-          if (modHasAdd) plus.push(modAddVal);
+      for (const k of new Set([...mAdd.keys(), ...mRem.keys()])) {
+        const ha = mAdd.has(k);
+        const hr = mRem.has(k);
+        const oa = oAdd.has(k);
+        const or = oRem.has(k);
+        if (!oa && !or) {
+          if (hr) minus.push(mRem.get(k));
+          if (ha) plus.push(mAdd.get(k));
+        } else if (or && !oa) {
           continue;
-        }
-
-        // Remove-wins semantics matching authored mark lists: if `other`
-        // purely removed `k`, any concurrent update or removal of `k` yields.
-        if (otherHasRem && !otherHasAdd) {
-          continue;
-        }
-
-        // If `mod` purely removed `k` while `other` added/updated `k`, remove
-        // `other`'s added value so both orders converge to removed.
-        if (modHasRem && !modHasAdd) {
-          if (otherHasAdd) minus.push(otherAddVal);
-          continue;
-        }
-
-        // Both `mod` and `other` added or updated `k`.
-        if (modHasAdd && otherHasAdd) {
-          if (sameValue(modAddVal, otherAddVal)) {
-            continue;
-          }
-          if (!before) {
-            minus.push(otherAddVal);
-            plus.push(modAddVal);
-          }
+        } else if (hr && !ha) {
+          if (oa) minus.push(oAdd.get(k));
+        } else if (
+          ha &&
+          oa &&
+          !sameValue(mAdd.get(k), oAdd.get(k)) &&
+          !before
+        ) {
+          minus.push(oAdd.get(k));
+          plus.push(mAdd.get(k));
         }
       }
-
-      if (plus.length > 0 || minus.length > 0) {
-        result.push({
-          add: plus,
-          hasAdd: plus.length > 0,
-          hasRem: minus.length > 0,
-          key: mod.key,
-          rem: minus,
-          set: true,
-        });
-      } else {
-        // Emit an empty set-mod so markModificationsToPatch canonicalizes `null` -> `undefined`
-        // (and emits nothing when baseVal is already `undefined` or an array).
-        result.push({
-          add: [],
-          hasAdd: false,
-          hasRem: false,
-          key: mod.key,
-          rem: [],
-          set: true,
-        });
-      }
+      out.push(makeSetMod(mod.key, minus, plus));
       continue;
     }
-
     if (
       mod.hasAdd === other.hasAdd &&
       (!mod.hasAdd || sameValue(mod.add, other.add))
     ) {
       continue;
     }
-
-    if (!before) {
-      if ((mod.hasAdd || !other.hasAdd) && (mod.hasAdd || other.hasAdd)) {
-        result.push({
-          add: mod.add,
-          hasAdd: mod.hasAdd,
-          hasRem: other.hasAdd,
-          key: mod.key,
-          rem: other.add,
-        });
-      }
-    } else if (mod.hasAdd && !other.hasAdd) {
-      result.push({
+    if (!before && (mod.hasAdd || other.hasAdd)) {
+      out.push({
+        add: mod.add,
+        hasAdd: mod.hasAdd,
+        hasRem: other.hasAdd,
+        key: mod.key,
+        rem: other.add,
+      });
+    } else if (before && mod.hasAdd && !other.hasAdd) {
+      out.push({
         add: mod.add,
         hasAdd: true,
         hasRem: false,
@@ -382,14 +239,10 @@ export function transformMarkModifications(
       });
     }
   }
-
-  return result;
+  return out;
 }
 
-/**
- * Projects disjoint mark modifications back onto a `setLeafMarks` `{ prev, next }`
- * pair relative to the leaf's pre-step record values.
- */
+/** Projects disjoint mark modifications back onto a `setLeafMarks` `{ prev, next }` pair. */
 export function markModificationsToPatch(
   baseValues: Readonly<Record<string, unknown>>,
   mods: readonly MarkModification[],
@@ -404,206 +257,158 @@ export function markModificationsToPatch(
   const prev: Record<string, unknown> = {};
   const next: Record<string, unknown> = {};
   let hasChanges = false;
-
   for (const mod of mods) {
-    const baseVal = Object.hasOwn(baseValues, mod.key)
+    const bv = Object.hasOwn(baseValues, mod.key)
       ? baseValues[mod.key]
       : undefined;
+    let nv: unknown;
     if (mod.set) {
-      const baseArr = Array.isArray(baseVal) ? baseVal : [];
-      const remArr = Array.isArray(mod.rem) ? mod.rem : [];
-      const addArr = Array.isArray(mod.add) ? mod.add : [];
-      const afterRem = subtractSetElements(baseArr, remArr);
-      const baseOrder = options?.baseOrderByKey?.get(mod.key);
-      const combined = unionSetElements(afterRem, addArr);
-      const finalArr = combined.sort((x, y) => {
-        const kx = setElementKey(x);
-        const ky = setElementKey(y);
-        if (baseOrder) {
-          const ox = baseOrder.get(kx);
-          const oy = baseOrder.get(ky);
-          if (ox !== undefined && oy !== undefined) return ox - oy;
-          if (ox !== undefined) return -1;
-          if (oy !== undefined) return 1;
+      const ord = options?.baseOrderByKey?.get(mod.key);
+      const arr = unionSet(
+        subSet(asList(bv), asList(mod.rem)),
+        asList(mod.add)
+      ).sort((x, y) => {
+        const kx = setValuedMarkElementKey(x);
+        const ky = setValuedMarkElementKey(y);
+        if (ord) {
+          const ox = ord.get(kx);
+          const oy = ord.get(ky);
+          if (ox !== undefined || oy !== undefined) {
+            return ox === undefined ? 1 : oy === undefined ? -1 : ox - oy;
+          }
         }
         return kx < ky ? -1 : kx > ky ? 1 : 0;
       });
-      const nextVal = finalArr.length > 0 ? finalArr : undefined;
-      if (!sameValue(baseVal, nextVal)) {
-        prev[mod.key] = baseVal;
-        next[mod.key] = nextVal;
-        hasChanges = true;
-      }
-      continue;
+      nv = arr.length ? arr : undefined;
+    } else {
+      nv = mod.hasAdd ? mod.add : undefined;
     }
-
-    const nextVal = mod.hasAdd ? mod.add : undefined;
-    if (!sameValue(baseVal, nextVal)) {
-      prev[mod.key] = baseVal;
-      next[mod.key] = nextVal;
+    if (!sameValue(bv, nv)) {
+      prev[mod.key] = bv;
+      next[mod.key] = nv;
       hasChanges = true;
     }
   }
-
   return { hasChanges, next, prev };
 }
 
 function tryComposeAdjacentSteps(a: Step, b: Step): readonly Step[] | null {
   if (
-    a.kind === 'spliceText' &&
-    b.kind === 'spliceText' &&
-    a.root === b.root &&
-    pathEquals(a.path, b.path)
+    a.kind !== b.kind ||
+    !('path' in a) ||
+    !('path' in b) ||
+    a.root !== b.root ||
+    !pathEquals(a.path, b.path)
   ) {
-    // Contiguous forward insert: insert 'a' at 0, then insert 'b' at 1 -> insert 'ab' at 0.
-    if (
-      a.removed.length === 0 &&
-      b.removed.length === 0 &&
-      b.offset === a.offset + a.insert.length
-    ) {
-      return [
-        {
-          ...a,
-          insert: a.insert + b.insert,
-        },
-      ];
+    return null;
+  }
+  if (a.kind === 'spliceText' && b.kind === 'spliceText') {
+    if (!a.removed && !b.removed && b.offset === a.offset + a.insert.length) {
+      return [{ ...a, insert: a.insert + b.insert }];
     }
-    // Contiguous backspace: delete at k, then delete immediately before k.
-    if (
-      a.insert.length === 0 &&
-      b.insert.length === 0 &&
-      b.offset + b.removed.length === a.offset
-    ) {
-      return [
-        {
-          ...b,
-          removed: b.removed + a.removed,
-        },
-      ];
+    if (!a.insert && !b.insert) {
+      if (b.offset + b.removed.length === a.offset) {
+        return [{ ...b, removed: b.removed + a.removed }];
+      }
+      if (b.offset === a.offset) {
+        return [{ ...a, removed: a.removed + b.removed }];
+      }
     }
-    // Contiguous forward delete at same offset.
     if (
-      a.insert.length === 0 &&
-      b.insert.length === 0 &&
-      b.offset === a.offset
-    ) {
-      return [
-        {
-          ...a,
-          removed: a.removed + b.removed,
-        },
-      ];
-    }
-    // Backspace immediately erasing tail of prior insert.
-    if (
-      a.removed.length === 0 &&
-      b.insert.length === 0 &&
+      !a.removed &&
+      !b.insert &&
       b.offset >= a.offset &&
       b.offset + b.removed.length <= a.offset + a.insert.length
     ) {
       const rel = b.offset - a.offset;
       const sliced =
         a.insert.slice(0, rel) + a.insert.slice(rel + b.removed.length);
-      if (sliced.length === 0) return [];
-      return [{ ...a, insert: sliced }];
+      return sliced ? [{ ...a, insert: sliced }] : [];
     }
     return null;
   }
-
-  if (
-    a.kind === 'setLeafMarks' &&
-    b.kind === 'setLeafMarks' &&
-    a.root === b.root &&
-    pathEquals(a.path, b.path)
-  ) {
+  if (a.kind === 'setLeafMarks' && b.kind === 'setLeafMarks') {
     const composed = composeMarkModifications(
       diffMarkRecords(a.prev, a.next),
       diffMarkRecords(b.prev, b.next)
     );
-    if (composed.length === 0) return [];
-    const baseValues: Record<string, unknown> = { ...b.prev };
-    for (const key of Object.keys(a.next)) {
-      if (!Object.hasOwn(a.prev, key)) baseValues[key] = undefined;
+    if (!composed.length) return [];
+    const base: Record<string, unknown> = { ...b.prev };
+    for (const k of Object.keys(a.next)) {
+      if (!Object.hasOwn(a.prev, k)) base[k] = undefined;
     }
-    for (const key of Object.keys(a.prev)) {
-      baseValues[key] = a.prev[key];
-    }
-    const patch = markModificationsToPatch(baseValues, composed);
-    if (!patch.hasChanges) return [];
-    return [{ ...a, next: patch.next, prev: patch.prev }];
+    Object.assign(base, a.prev);
+    const patch = markModificationsToPatch(base, composed);
+    return patch.hasChanges
+      ? [{ ...a, next: patch.next, prev: patch.prev }]
+      : [];
   }
-
   if (
     a.kind === 'setProps' &&
     b.kind === 'setProps' &&
-    a.root === b.root &&
-    pathEquals(a.path, b.path) &&
     !Object.hasOwn(a.prev, 'authored') &&
     !Object.hasOwn(a.next, 'authored') &&
     !Object.hasOwn(b.prev, 'authored') &&
     !Object.hasOwn(b.next, 'authored')
   ) {
-    const keys = new Set([
+    const prev: Record<string, unknown> = {};
+    const next: Record<string, unknown> = {};
+    let hasChanges = false;
+    for (const k of new Set([
       ...Object.keys(a.prev),
       ...Object.keys(a.next),
       ...Object.keys(b.prev),
       ...Object.keys(b.next),
-    ]);
-    const prev: Record<string, unknown> = {};
-    const next: Record<string, unknown> = {};
-    let hasChanges = false;
-    for (const key of keys) {
-      const initialVal = Object.hasOwn(a.prev, key)
-        ? a.prev[key]
-        : Object.hasOwn(a.next, key)
+    ])) {
+      const iv = Object.hasOwn(a.prev, k)
+        ? a.prev[k]
+        : Object.hasOwn(a.next, k)
           ? undefined
-          : b.prev[key];
-      const finalVal = Object.hasOwn(b.next, key)
-        ? b.next[key]
-        : Object.hasOwn(b.prev, key)
+          : b.prev[k];
+      const fv = Object.hasOwn(b.next, k)
+        ? b.next[k]
+        : Object.hasOwn(b.prev, k)
           ? undefined
-          : Object.hasOwn(a.next, key)
-            ? a.next[key]
+          : Object.hasOwn(a.next, k)
+            ? a.next[k]
             : undefined;
-      if (!sameValue(initialVal, finalVal)) {
-        prev[key] = initialVal;
-        next[key] = finalVal;
+      if (!sameValue(iv, fv)) {
+        prev[k] = iv;
+        next[k] = fv;
         hasChanges = true;
       }
     }
-    if (!hasChanges) return [];
-    return [{ ...a, next, prev }];
+    return hasChanges ? [{ ...a, next, prev }] : [];
   }
-
   return null;
 }
 
-/**
- * Losslessly composes two sequential step lists for dual-bucket `openUpdate`
- * accumulation and run-length Eg-walker event span coalescing.
- */
-export function composeStepLists(
-  first: readonly Step[],
-  second: readonly Step[]
+/** Appends and composes `steps` onto mutable `out` in O(steps) without re-cloning `out`. */
+export function appendComposedSteps(
+  out: Step[],
+  steps: readonly Step[],
+  cloneIncoming = true
 ): Step[] {
-  if (first.length === 0) return cloneValue([...second]);
-  if (second.length === 0) return cloneValue([...first]);
-
-  const out: Step[] = cloneValue([...first]);
-  for (const rawNext of second) {
-    const step = cloneValue(rawNext);
+  for (const raw of steps) {
+    const step = cloneIncoming ? cloneValue(raw) : raw;
     const prev = out.at(-1);
-    if (!prev) {
-      out.push(step);
-      continue;
-    }
-    const merged = tryComposeAdjacentSteps(prev, step);
+    const merged = prev ? tryComposeAdjacentSteps(prev, step) : null;
     if (merged !== null) {
       out.pop();
-      for (const item of merged) out.push(item);
+      out.push(...merged);
     } else {
       out.push(step);
     }
   }
   return out;
+}
+
+/** Losslessly composes two sequential step lists. */
+export function composeStepLists(
+  first: readonly Step[],
+  second: readonly Step[]
+): Step[] {
+  if (!first.length) return cloneValue([...second]);
+  if (!second.length) return cloneValue([...first]);
+  return appendComposedSteps(cloneValue([...first]), second, true);
 }

@@ -1,4 +1,15 @@
 import type { DocumentValue, Range, SchemaIdentity } from '../core';
+import {
+  getOrInit,
+  isFunction,
+  isNumber,
+  isObj,
+  isPlainObj,
+  isString,
+  makeSub,
+  nonEmptyString,
+} from '../core/plugin-utils';
+import { UTF8_DECODER } from './local/crypto';
 import type { WireEnvelopeV4 } from './wire';
 
 /** Persisted local-to-wire sequence binding for an unsent envelope across reload/tabs. */
@@ -301,39 +312,65 @@ export interface SyncApi {
   readonly whenSynced: () => Promise<void>;
 }
 
-const SYNC_STOPPED_REASONS = new Set<string>([
-  'access-revoked',
-  'ahead',
-  'auth',
-  'closed',
-  'epoch',
-  'error',
-  'invalid',
-  'manual',
-  'open-failed',
-  'protocol',
-  'protocol-mismatch',
-  'room',
-  'room-deleted',
-  'size',
-  'unservable',
-]);
+const SYNC_STOPPED_REASONS = new Set(
+  'access-revoked ahead auth closed epoch error invalid manual open-failed protocol protocol-mismatch room room-deleted size unservable'.split(
+    ' '
+  )
+);
+const VALID_ACCESS = new Set('edit none read suggest write'.split(' '));
+const AUTH_STOP_CLOSE_CODES = new Set([4001, 4003, 4401, 4403]);
+const PROACTIVE_REFRESH_LEAD_MS = 15_000;
+const MAX_TIMEOUT_MS = 0x7f_ff_ff_ff;
+const VALID_WS_PROTOCOL_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const ENVELOPE_CH = Symbol('env');
+const PEER_CH = Symbol('peer');
+const PHASE_INIT = 0;
+const PHASE_CATCHUP = 1;
+const PHASE_SNAPSHOT = 2;
+const PHASE_READY = 3;
+const TIMER_RECONNECT = 0;
+const TIMER_REFRESH = 1;
+
+const posSafeInt = (v: unknown): v is number =>
+  Number.isSafeInteger(v) && (v as number) > 0;
+const tryOr = <T>(fn: () => T): T | undefined => {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+};
+const parseJson = (text: string) => tryOr(() => JSON.parse(text) as unknown);
+const emitSet = <T>(set: Set<(value: T) => void>, value?: T): void => {
+  for (const listener of [...set]) listener(value as T);
+};
+const sendJson = (ws: WebSocketLike, body: unknown, prefix = '') =>
+  ws.send(prefix + JSON.stringify(body));
+const parseRev = (msg: Record<string, unknown>) =>
+  isNumber(msg.revision)
+    ? msg.revision
+    : isNumber(msg.version)
+      ? msg.version
+      : null;
+const errMsg = (error: unknown, fallback?: string) =>
+  error instanceof Error ? error.message : (fallback ?? String(error));
+const resolveValidExpiresAt = (v: unknown): number | undefined =>
+  isNumber(v) && Number.isFinite(v) && v > 0 ? v : undefined;
+const isWireEnvelopeCandidate = (v: unknown): v is WireEnvelopeV4 =>
+  isObj(v) && v.version === 4 && isString(v.actorId) && isNumber(v.clientSeq);
+const wireKey = (actor: string, seq: number) => `${actor}:${seq}`;
 
 /** Type guard checking whether a value is a structured `SyncRefusal`. */
 export function isSyncRefusal(value: unknown): value is SyncRefusal {
-  if (typeof value !== 'object' || value === null) return false;
-  const candidate = value as { reason?: unknown; stoppedReason?: unknown };
-  if (
-    candidate.reason === 'sync-opening' ||
-    candidate.reason === 'sync-read-only' ||
-    candidate.reason === 'sync-decide-denied'
-  ) {
-    return true;
-  }
+  if (!isObj(value)) return false;
+  const { reason, stoppedReason } = value;
   return (
-    candidate.reason === 'sync-stopped' &&
-    typeof candidate.stoppedReason === 'string' &&
-    SYNC_STOPPED_REASONS.has(candidate.stoppedReason)
+    reason === 'sync-opening' ||
+    reason === 'sync-read-only' ||
+    reason === 'sync-decide-denied' ||
+    (reason === 'sync-stopped' &&
+      isString(stoppedReason) &&
+      SYNC_STOPPED_REASONS.has(stoppedReason))
   );
 }
 
@@ -364,196 +401,107 @@ export interface MultiTabCoordinator {
 }
 
 interface MultiTabHub {
-  readonly envelopeListeners: Set<(envelope: WireEnvelopeV4) => void>;
-  readonly peerListeners: Set<
-    (peers: ReadonlyArray<{ state: unknown; tabId: string }>) => void
-  >;
   readonly peerStates: Map<string, unknown>;
-  readonly topicListeners: Map<
-    string,
-    Set<
-      (message: { readonly payload: unknown; readonly tabId: string }) => void
-    >
+  readonly subs: Map<
+    string | symbol,
+    Set<readonly [string, (value: unknown) => void]>
   >;
 }
 
 const MULTI_TAB_HUBS = new Map<string, MultiTabHub>();
 let nextMultiTabId = 0;
 
-function getOrCreateMultiTabHub(channelName: string): MultiTabHub {
-  let hub = MULTI_TAB_HUBS.get(channelName);
-  if (!hub) {
-    hub = {
-      envelopeListeners: new Set(),
-      peerListeners: new Set(),
-      peerStates: new Map(),
-      topicListeners: new Map(),
-    };
-    MULTI_TAB_HUBS.set(channelName, hub);
-  }
-  return hub;
-}
-
-function cleanupMultiTabHub(channelName: string, hub: MultiTabHub): void {
-  if (
-    hub.envelopeListeners.size === 0 &&
-    hub.peerListeners.size === 0 &&
-    hub.peerStates.size === 0 &&
-    hub.topicListeners.size === 0
-  ) {
-    MULTI_TAB_HUBS.delete(channelName);
-  }
-}
-
 /** Creates an in-process multi-tab coordinator bound to a named channel scope. */
 export function createMultiTabCoordinator(
   channelOrOptions: string | Readonly<{ scope: string; [key: string]: unknown }>
 ): MultiTabCoordinator {
-  const channelName =
-    typeof channelOrOptions === 'string'
-      ? channelOrOptions
-      : channelOrOptions.scope;
-  nextMultiTabId += 1;
-  const tabId = `tab-${nextMultiTabId}`;
-  const ownEnvelopes = new Set<(envelope: WireEnvelopeV4) => void>();
-  const ownTopicListeners = new Map<
-    string,
-    Set<
-      (message: { readonly payload: unknown; readonly tabId: string }) => void
-    >
-  >();
-  const ownPeerListeners = new Set<
-    (peers: ReadonlyArray<{ state: unknown; tabId: string }>) => void
-  >();
+  const channelName = isString(channelOrOptions)
+    ? channelOrOptions
+    : channelOrOptions.scope;
+  const tabId = `tab-${(nextMultiTabId += 1)}`;
+  const unsubs = new Set<() => void>();
 
-  const snapshotPeers = (
-    hub: MultiTabHub
-  ): ReadonlyArray<{ state: unknown; tabId: string }> => {
-    const out: Array<{ state: unknown; tabId: string }> = [];
-    for (const [id, state] of hub.peerStates) {
-      if (id !== tabId) out.push({ state, tabId: id });
+  const getHub = () =>
+    getOrInit(MULTI_TAB_HUBS, channelName, () => ({
+      peerStates: new Map(),
+      subs: new Map(),
+    }));
+  const cleanup = (hub: MultiTabHub) => {
+    if (!hub.subs.size && !hub.peerStates.size) {
+      MULTI_TAB_HUBS.delete(channelName);
     }
-    return out;
   };
-
-  const notifyPeers = (hub: MultiTabHub) => {
-    const snapshot = snapshotPeers(hub);
-    for (const listener of [...hub.peerListeners]) {
-      if (!ownPeerListeners.has(listener)) {
-        try {
-          listener(snapshot);
-        } catch {
-          hub.peerListeners.delete(listener);
-        }
+  const snapshotPeers = (hub = MULTI_TAB_HUBS.get(channelName)) =>
+    hub
+      ? [...hub.peerStates]
+          .filter(([id]) => id !== tabId)
+          .map(([id, state]) => ({ state, tabId: id }))
+      : [];
+  const emitOther = (
+    key: string | symbol,
+    value: unknown,
+    hub = MULTI_TAB_HUBS.get(channelName),
+    prune = false
+  ) => {
+    const set = hub?.subs.get(key);
+    if (!set) return;
+    for (const entry of [...set]) {
+      if (entry[0] === tabId) continue;
+      try {
+        entry[1](value);
+      } catch (error) {
+        if (prune) set.delete(entry);
+        else throw error;
       }
     }
+    if (!set.size) hub?.subs.delete(key);
   };
-
-  getOrCreateMultiTabHub(channelName);
-
-  const subscribe = ((
-    topicOrListener: string | ((envelope: WireEnvelopeV4) => void),
-    maybeListener?: (message: { readonly payload: unknown }) => void
-  ): (() => void) => {
-    const hub = getOrCreateMultiTabHub(channelName);
-    if (typeof topicOrListener === 'function') {
-      hub.envelopeListeners.add(topicOrListener);
-      ownEnvelopes.add(topicOrListener);
-      return () => {
-        hub.envelopeListeners.delete(topicOrListener);
-        ownEnvelopes.delete(topicOrListener);
-        cleanupMultiTabHub(channelName, hub);
-      };
-    }
-    const topic = topicOrListener;
-    if (!maybeListener) return () => {};
-    const wrapped = (msg: {
-      readonly payload: unknown;
-      readonly tabId: string;
-    }) => {
-      if (msg.tabId !== tabId) maybeListener({ payload: msg.payload });
+  const emitPeers = (hub: MultiTabHub) =>
+    emitOther(PEER_CH, snapshotPeers(hub), hub, true);
+  const addSub = (key: string | symbol, fn?: (value: unknown) => void) => {
+    if (!fn) return () => undefined;
+    const hub = getHub();
+    const set = getOrInit(hub.subs, key, () => new Set());
+    const entry = [tabId, fn] as const;
+    set.add(entry);
+    const unsub = () => {
+      unsubs.delete(unsub);
+      set.delete(entry);
+      if (!set.size) hub.subs.delete(key);
+      cleanup(hub);
     };
-    let set = hub.topicListeners.get(topic);
-    if (!set) {
-      set = new Set();
-      hub.topicListeners.set(topic, set);
-    }
-    set.add(wrapped);
-    let ownSet = ownTopicListeners.get(topic);
-    if (!ownSet) {
-      ownSet = new Set();
-      ownTopicListeners.set(topic, ownSet);
-    }
-    ownSet.add(wrapped);
-    return () => {
-      set?.delete(wrapped);
-      if (set && set.size === 0) hub.topicListeners.delete(topic);
-      ownSet?.delete(wrapped);
-      if (ownSet && ownSet.size === 0) ownTopicListeners.delete(topic);
-      cleanupMultiTabHub(channelName, hub);
-    };
-  }) as MultiTabCoordinator['subscribe'];
+    unsubs.add(unsub);
+    return unsub;
+  };
 
   return {
-    broadcast: (envelope) => {
+    broadcast: (envelope) => emitOther(ENVELOPE_CH, envelope),
+    close: () => {
+      for (const unsub of [...unsubs]) unsub();
       const hub = MULTI_TAB_HUBS.get(channelName);
       if (!hub) return;
-      for (const listener of [...hub.envelopeListeners]) {
-        if (!ownEnvelopes.has(listener)) listener(envelope);
-      }
+      if (hub.peerStates.delete(tabId)) emitPeers(hub);
+      cleanup(hub);
     },
-    close: () => {
-      const hub = MULTI_TAB_HUBS.get(channelName);
-      if (hub) {
-        for (const l of ownEnvelopes) hub.envelopeListeners.delete(l);
-        for (const [topic, listeners] of ownTopicListeners) {
-          const set = hub.topicListeners.get(topic);
-          if (set) {
-            for (const l of listeners) set.delete(l);
-            if (set.size === 0) hub.topicListeners.delete(topic);
-          }
-        }
-        for (const l of ownPeerListeners) hub.peerListeners.delete(l);
-        const hadState = hub.peerStates.delete(tabId);
-        if (hadState) notifyPeers(hub);
-        cleanupMultiTabHub(channelName, hub);
-      }
-      ownEnvelopes.clear();
-      ownTopicListeners.clear();
-      ownPeerListeners.clear();
-    },
-    peers: () => {
-      const hub = MULTI_TAB_HUBS.get(channelName);
-      return hub ? snapshotPeers(hub) : [];
-    },
-    publish: (topic, payload) => {
-      const hub = MULTI_TAB_HUBS.get(channelName);
-      const set = hub?.topicListeners.get(topic);
-      if (!set) return;
-      for (const listener of [...set]) {
-        listener({ payload, tabId });
-      }
-    },
+    peers: () => snapshotPeers(),
+    publish: (topic, payload) => emitOther(topic, { payload }),
     setPeerState: (state) => {
-      const hub = getOrCreateMultiTabHub(channelName);
-      if (state === null || state === undefined) {
-        hub.peerStates.delete(tabId);
-      } else {
-        hub.peerStates.set(tabId, state);
-      }
-      notifyPeers(hub);
+      const hub = getHub();
+      if (state == null) hub.peerStates.delete(tabId);
+      else hub.peerStates.set(tabId, state);
+      emitPeers(hub);
+      cleanup(hub);
     },
-    subscribe,
-    subscribePeers: (listener) => {
-      const hub = getOrCreateMultiTabHub(channelName);
-      hub.peerListeners.add(listener);
-      ownPeerListeners.add(listener);
-      return () => {
-        hub.peerListeners.delete(listener);
-        ownPeerListeners.delete(listener);
-        cleanupMultiTabHub(channelName, hub);
-      };
-    },
+    subscribe: (
+      a: string | ((envelope: WireEnvelopeV4) => void),
+      b?: (message: { readonly payload: unknown }) => void
+    ) =>
+      addSub(
+        isFunction(a) ? ENVELOPE_CH : a,
+        (isFunction(a) ? a : b) as ((v: unknown) => void) | undefined
+      ),
+    subscribePeers: (listener) =>
+      addSub(PEER_CH, listener as (v: unknown) => void),
     tabId,
   };
 }
@@ -592,104 +540,29 @@ export interface WebSocketTransportOptions {
   readonly WebSocket?: WebSocketConstructorLike;
 }
 
-const WS_CONNECTING = 0;
-const WS_OPEN = 1;
-const DEFAULT_RECONNECT_DELAY_MS = 500;
-const DEFAULT_MAX_RECONNECT_DELAY_MS = 15_000;
-const PROACTIVE_REFRESH_LEAD_MS = 15_000;
-const MAX_TIMEOUT_MS = 0x7f_ff_ff_ff;
-const DEFAULT_SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.v4';
-const VALID_WS_PROTOCOL_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const AUTH_STOP_CLOSE_CODES = new Set([4001, 4003, 4401, 4403]);
-
-function resolveValidExpiresAt(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
-}
-
-function pickEarlierExpiresAt(
-  a: number | undefined,
-  b: number | undefined
-): number | undefined {
-  if (a === undefined) return b;
-  if (b === undefined) return a;
-  return Math.min(a, b);
-}
-
-function createTransportSeqOffset(): number {
-  const cryptoObj = globalThis.crypto as
-    | { getRandomValues?: (arr: Uint32Array) => Uint32Array }
-    | undefined;
-  if (typeof cryptoObj?.getRandomValues === 'function') {
-    const buf = new Uint32Array(1);
-    cryptoObj.getRandomValues(buf);
-    return ((buf[0] % 8_000_000) + 1) * 1_000_000;
-  }
-  return (Math.floor(Math.random() * 8_000_000) + 1) * 1_000_000;
-}
-
-function isWireEnvelopeCandidate(value: unknown): value is WireEnvelopeV4 {
-  if (typeof value !== 'object' || value === null) return false;
-  const rec = value as Record<string, unknown>;
-  return (
-    rec.version === 4 &&
-    typeof rec.actorId === 'string' &&
-    typeof rec.clientSeq === 'number'
-  );
-}
-
-function readFrameText(raw: unknown): string | null {
-  if (typeof raw === 'string') return raw;
-  if (raw instanceof Uint8Array) {
-    return new TextDecoder().decode(raw);
-  }
-  if (raw instanceof ArrayBuffer) {
-    return new TextDecoder().decode(new Uint8Array(raw));
-  }
-  return null;
-}
-
-function resolveSocketProtocols(
-  configured: WebSocketTransportOptions['protocols'],
-  token?: string
-): string[] {
-  const base =
-    configured === undefined
-      ? [DEFAULT_SYNC_WEBSOCKET_PROTOCOL]
-      : typeof configured === 'string'
-        ? [configured]
-        : [...configured];
-  if (typeof token === 'string' && token.length > 0) {
-    const bearerProto = `bearer.${token}`;
-    if (
-      VALID_WS_PROTOCOL_TOKEN_RE.test(bearerProto) &&
-      !base.includes(bearerProto)
-    ) {
-      base.push(bearerProto);
-    }
-  }
-  return base;
-}
-
-function isValidAccess(value: unknown): value is SyncAccess {
-  return (
-    value === 'edit' ||
-    value === 'none' ||
-    value === 'read' ||
-    value === 'suggest' ||
-    value === 'write'
-  );
+/** Checks whether an actor ID matches any entry or prefix in a delegated-actor list. */
+export function matchesDelegatedActorList(
+  list: readonly unknown[] | undefined,
+  actorId: string,
+  minPrefixLen = 1
+): boolean {
+  if (!Array.isArray(list) || !actorId) return false;
+  return list.some((entry) => {
+    if (isString(entry)) return entry === actorId;
+    if (!isObj(entry)) return false;
+    if (entry.actor === actorId || entry.actorId === actorId) return true;
+    const { prefix } = entry;
+    return (
+      isString(prefix) &&
+      prefix.length >= minPrefixLen &&
+      actorId.length > prefix.length &&
+      actorId.startsWith(prefix)
+    );
+  });
 }
 
 interface QueuedFrame {
   readonly env: WireEnvelopeV4;
-  readonly reject: (error: Error) => void;
-  readonly resolve: (value: unknown) => void;
-}
-
-interface PendingReceipt {
-  readonly localEnv: WireEnvelopeV4;
   readonly reject: (error: Error) => void;
   readonly resolve: (value: unknown) => void;
 }
@@ -719,30 +592,30 @@ export function webSocketTransport(
   >();
   const statusListeners = new Set<() => void>();
   const queue: QueuedFrame[] = [];
-  const pendingReceipts = new Map<number, PendingReceipt>();
-  const pendingAckQueue: PendingReceipt[] = [];
-  let seqOffset = createTransportSeqOffset();
+  const pendingReceipts = new Map<number, QueuedFrame>();
+  const pendingAckQueue: QueuedFrame[] = [];
+  const cryptoObj = globalThis.crypto;
+  let seqOffset =
+    (((cryptoObj?.getRandomValues
+      ? cryptoObj.getRandomValues(new Uint32Array(1))[0]
+      : Math.floor(Math.random() * 8_000_000)) %
+      8_000_000) +
+      1) *
+    1_000_000;
   const pendingWireBindingsByKey = new Map<string, SyncPendingWireBinding>();
   const wireSeqByLocalKey = new Map<string, number>();
-  const localEnvByWireKey = new Map<
-    string,
-    { readonly actorId: string; readonly clientSeq: number }
-  >();
+  const localEnvByWireKey = new Map<string, readonly [string, number]>();
+  const timers: Array<ReturnType<typeof setTimeout> | undefined> = [];
   let socket: WebSocketLike | null = null;
   let detachSocketListeners: (() => void) | null = null;
   let manualClose = false;
   let reconnectAttempt = 0;
-  let reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
-  let refreshTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   let connectGeneration = 0;
-  let connectingInFlight = false;
-  let refreshInFlight = false;
+  let tokenInFlight = false;
   let lastProactiveRefreshAt = 0;
   let authRetryPending = false;
   let rejectedAuthToken: string | undefined;
-  let welcomed = false;
-  let awaitingCatchupBatch = false;
-  let awaitingInitialSnapshot = false;
+  let phase = PHASE_INIT;
   let lastKnownRevision: number | null = null;
   let activeToken: string | undefined;
   let activeExpiresAt: number | undefined;
@@ -752,1165 +625,723 @@ export function webSocketTransport(
   let pendingPresence: Readonly<Record<string, unknown>> | null = null;
 
   const tokenGetter =
-    options.getToken ??
-    (typeof options.token === 'function' ? options.token : undefined);
+    options.getToken ?? (isFunction(options.token) ? options.token : undefined);
+  const baseDelay = Math.max(50, options.reconnectDelayMs ?? 500);
+  const maxDelay = Math.max(baseDelay, options.maxReconnectDelayMs ?? 15_000);
 
-  const baseDelay = Math.max(
-    50,
-    options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS
-  );
-  const maxDelay = Math.max(
-    baseDelay,
-    options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS
-  );
-
-  const setStatus = (next: Partial<SyncStatus>) => {
-    status = Object.freeze({
-      ...status,
-      ...next,
-      unsent: queue.length,
-    });
-    for (const listener of [...statusListeners]) {
-      listener();
+  const setStatus = (next?: Partial<SyncStatus>) => {
+    status = Object.freeze({ ...status, ...next, unsent: queue.length });
+    emitSet(statusListeners);
+  };
+  const setConn = (
+    connection: SyncConnectionState,
+    stalled = false,
+    stoppedReason?: SyncStoppedReason
+  ) => setStatus({ connection, stalled, stoppedReason });
+  const clearTimer = (slot?: 0 | 1) => {
+    for (const idx of slot === undefined ? ([0, 1] as const) : [slot]) {
+      clearTimeout(timers[idx]);
+      timers[idx] = undefined;
     }
   };
-
-  const clearReconnectTimer = () => {
-    if (reconnectTimer !== null) {
-      globalThis.clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
+  const setTimer = (slot: 0 | 1, ms: number, fn: () => void) => {
+    clearTimer(slot);
+    timers[slot] = setTimeout(() => {
+      timers[slot] = undefined;
+      fn();
+    }, ms);
   };
-
-  const clearRefreshTimer = () => {
-    if (refreshTimer !== null) {
-      globalThis.clearTimeout(refreshTimer);
-      refreshTimer = null;
-    }
+  const failConn = (
+    connection: SyncConnectionState,
+    reason: SyncStoppedReason,
+    message: string,
+    stalled = false
+  ) => {
+    for (const item of queue.splice(0)) item.reject(new Error(message));
+    setConn(connection, stalled, reason);
   };
-
-  const rejectQueue = (reason: string) => {
-    if (queue.length === 0) return;
-    const pending = queue.splice(0);
-    for (const item of pending) {
-      item.reject(new Error(reason));
-    }
+  const setManualOffline = () =>
+    failConn('offline', 'manual', 'WebSocket transport disconnected');
+  const resetAuth = () => {
+    authRetryPending = false;
+    rejectedAuthToken = undefined;
   };
-
+  const closeSocket = (
+    target: WebSocketLike | null,
+    reason?: string,
+    settle = true
+  ) => {
+    if (socket === target) {
+      socket = null;
+      phase = PHASE_INIT;
+      detachSocketListeners?.();
+      detachSocketListeners = null;
+    }
+    if (reason) tryOr(() => target?.close(1000, reason));
+    if (!settle) return;
+    for (const entry of [
+      ...pendingReceipts.values(),
+      ...pendingAckQueue.splice(0),
+    ]) {
+      entry.resolve({
+        accepted: false,
+        reason: 'disconnected',
+        retryable: true,
+        revision: lastKnownRevision ?? 0,
+        status: 'refused',
+      });
+    }
+    pendingReceipts.clear();
+  };
+  const resetRun = (clearAll = true) => {
+    connectGeneration += 1;
+    tokenInFlight = false;
+    clearTimer(clearAll ? undefined : TIMER_REFRESH);
+  };
   const stopTransport = (
     reason: SyncStoppedReason,
     message: string,
     stalled = false
   ) => {
-    connectGeneration += 1;
-    clearReconnectTimer();
-    clearRefreshTimer();
-    connectingInFlight = false;
-    refreshInFlight = false;
-    authRetryPending = false;
-    rejectedAuthToken = undefined;
-    rejectQueue(message);
-    setStatus({
-      connection: 'stopped',
-      stalled,
-      stoppedReason: reason,
-    });
+    resetRun();
+    resetAuth();
+    failConn('stopped', reason, message, stalled);
   };
 
-  const detachAndCloseSocket = (
-    target: WebSocketLike | null,
-    code: number,
-    reason: string
-  ) => {
-    if (socket === target) {
-      socket = null;
-      welcomed = false;
-      awaitingCatchupBatch = false;
-      awaitingInitialSnapshot = false;
-      detachSocketListeners?.();
-      detachSocketListeners = null;
+  const activeWs = () =>
+    socket && socket.readyState === 1 && phase === PHASE_READY ? socket : null;
+  const advanceRev = (rev: number | null, force = false): boolean => {
+    if (
+      rev === null ||
+      (!force && lastKnownRevision !== null && rev <= lastKnownRevision)
+    ) {
+      return false;
     }
-    if (target) {
-      try {
-        target.close(code, reason);
-      } catch {
-        // Ignore close errors on already-closing sockets.
-      }
-    }
+    lastKnownRevision = rev;
+    return true;
   };
-
-  const settlePendingReceiptsAsDisconnected = (reason: string) => {
-    if (pendingReceipts.size > 0) {
-      for (const [, entry] of pendingReceipts) {
-        entry.resolve({
-          accepted: false,
-          reason,
-          retryable: true,
-          revision: lastKnownRevision ?? 0,
-          status: 'refused',
-        });
+  const syncRev = (rev: number | null, allowPull = true) => {
+    if (
+      allowPull &&
+      rev !== null &&
+      lastKnownRevision !== null &&
+      rev > lastKnownRevision + 1
+    ) {
+      const ws = activeWs();
+      if (ws) {
+        tryOr(() => sendJson(ws, { since: lastKnownRevision, type: 'pull' }));
       }
-      pendingReceipts.clear();
+      return;
     }
-    if (pendingAckQueue.length > 0) {
-      const items = pendingAckQueue.splice(0);
-      for (const entry of items) {
-        entry.resolve({
-          accepted: false,
-          reason,
-          retryable: true,
-          revision: lastKnownRevision ?? 0,
-          status: 'refused',
-        });
-      }
-    }
+    if (advanceRev(rev)) setStatus({ version: lastKnownRevision });
   };
-
-  const remapInboundEnvelope = (env: WireEnvelopeV4): WireEnvelopeV4 => {
-    const mapped = localEnvByWireKey.get(`${env.actorId}:${env.clientSeq}`);
-    if (!mapped) return env;
-    return {
-      ...env,
-      actorId: mapped.actorId,
-      clientSeq: mapped.clientSeq,
-    };
-  };
+  const resolveWireActor = (actorId: string) =>
+    welcomeActor &&
+    !matchesDelegatedActorList(welcomeDelegatedActors, actorId, 2) &&
+    welcomeActor !== actorId
+      ? welcomeActor
+      : actorId;
+  const bindWire = (
+    wireActor: string,
+    wireSeq: number,
+    actorId: string,
+    clientSeq: number
+  ) => localEnvByWireKey.set(wireKey(wireActor, wireSeq), [actorId, clientSeq]);
 
   const emitEnvelope = (rawEnv: WireEnvelopeV4) => {
-    const env = remapInboundEnvelope(rawEnv);
-    if (
-      typeof env.revision === 'number' &&
-      (lastKnownRevision === null || env.revision > lastKnownRevision)
-    ) {
-      if (
-        lastKnownRevision !== null &&
-        env.revision > lastKnownRevision + 1 &&
-        socket &&
-        socket.readyState === WS_OPEN &&
-        welcomed
-      ) {
-        try {
-          socket.send(
-            JSON.stringify({ since: lastKnownRevision, type: 'pull' })
-          );
-        } catch {
-          // Ignore pull errors on closing socket.
-        }
-      }
-      if (
-        lastKnownRevision === null ||
-        env.revision === lastKnownRevision + 1
-      ) {
-        lastKnownRevision = env.revision;
-        setStatus({ version: lastKnownRevision });
-      }
-    }
-    for (const listener of [...listeners]) {
-      listener(env);
-    }
+    const mapped = localEnvByWireKey.get(
+      wireKey(rawEnv.actorId, rawEnv.clientSeq)
+    );
+    const env = mapped
+      ? { ...rawEnv, actorId: mapped[0], clientSeq: mapped[1] }
+      : rawEnv;
+    if (isNumber(env.revision)) syncRev(env.revision);
+    emitSet(listeners, env);
   };
-
-  const emitPresence = (frame: unknown) => {
-    for (const listener of [...presenceListeners]) {
-      listener(frame);
-    }
+  const emitIfEnvelope = (raw: unknown) => {
+    const candidate = isWireEnvelopeCandidate(raw)
+      ? raw
+      : isObj(raw) && isWireEnvelopeCandidate(raw.envelope)
+        ? raw.envelope
+        : null;
+    if (candidate) emitEnvelope(candidate);
   };
-
   const sendPresenceOnSocket = (
     ws: WebSocketLike,
     frame: Readonly<Record<string, unknown>>
-  ) => {
-    try {
-      const payload: Record<string, unknown> = {
-        ...frame,
-        ...(welcomeActor ? { actor: welcomeActor } : {}),
-        ...(status.peer ? { peer: status.peer } : {}),
-      };
-      ws.send(`p:${JSON.stringify(payload)}`);
-    } catch {
-      // Presence frames are best-effort.
-    }
-  };
-
-  const isDelegatedActorMatch = (
-    list: readonly unknown[] | undefined,
-    actorId: string
-  ): boolean => {
-    if (!Array.isArray(list) || actorId.length === 0) return false;
-    for (const entry of list) {
-      if (typeof entry === 'string') {
-        if (entry === actorId) return true;
-        continue;
-      }
-      if (!entry || typeof entry !== 'object') continue;
-      const rec = entry as {
-        readonly actor?: unknown;
-        readonly actorId?: unknown;
-        readonly prefix?: unknown;
-      };
-      if (rec.actor === actorId || rec.actorId === actorId) return true;
-      if (
-        typeof rec.prefix === 'string' &&
-        rec.prefix.length >= 2 &&
-        actorId.startsWith(rec.prefix) &&
-        actorId.length > rec.prefix.length
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
+  ) =>
+    tryOr(() =>
+      sendJson(
+        ws,
+        {
+          ...frame,
+          ...(welcomeActor && { actor: welcomeActor }),
+          ...(status.peer && { peer: status.peer }),
+        },
+        'p:'
+      )
+    );
 
   const sendEnvelopeOnSocket = (ws: WebSocketLike, item: QueuedFrame) => {
     const { env } = item;
-    const localKey = `${env.actorId}:${env.clientSeq}`;
-    let wireClientSeq = wireSeqByLocalKey.get(localKey);
-    if (wireClientSeq === undefined) {
-      wireClientSeq = seqOffset + env.clientSeq;
-      wireSeqByLocalKey.set(localKey, wireClientSeq);
-    }
-    const isDelegatedActor = isDelegatedActorMatch(
-      welcomeDelegatedActors,
-      env.actorId
+    const wireSeq = getOrInit(
+      wireSeqByLocalKey,
+      wireKey(env.actorId, env.clientSeq),
+      () => seqOffset + env.clientSeq
     );
-    const wireActorId =
-      welcomeActor && !isDelegatedActor && welcomeActor !== env.actorId
-        ? welcomeActor
-        : env.actorId;
-    localEnvByWireKey.set(`${wireActorId}:${wireClientSeq}`, {
-      actorId: env.actorId,
-      clientSeq: env.clientSeq,
-    });
-
+    const wireActor = resolveWireActor(env.actorId);
+    bindWire(wireActor, wireSeq, env.actorId, env.clientSeq);
     const isEncrypted =
       'ciphertext' in env || env.encryptedPayload !== undefined;
-
     try {
-      if (isEncrypted) {
-        const wireEnv: WireEnvelopeV4 = {
-          ...env,
-          actorId: wireActorId,
-          clientSeq: wireClientSeq,
-        };
-        pendingAckQueue.push({
-          localEnv: env,
-          reject: item.reject,
-          resolve: item.resolve,
-        });
-        ws.send(JSON.stringify(wireEnv));
-      } else {
-        const submitFrame = JSON.stringify({
-          actor: wireActorId,
-          base: env.baseRevision,
-          change: { steps: env.steps, version: 4 },
-          ...(welcomeProjectionToken !== undefined
-            ? { projectionToken: welcomeProjectionToken }
-            : {}),
-          seq: wireClientSeq,
-          txId: `${wireActorId}:${wireClientSeq}`,
-          type: 'submit',
-          writer: wireActorId,
-        });
-        pendingReceipts.set(wireClientSeq, {
-          localEnv: env,
-          reject: item.reject,
-          resolve: item.resolve,
-        });
-        ws.send(submitFrame);
-      }
-    } catch (error) {
-      pendingReceipts.delete(wireClientSeq);
-      const ackIdx = pendingAckQueue.findIndex(
-        (entry) => entry.localEnv === env
+      if (isEncrypted) pendingAckQueue.push(item);
+      else pendingReceipts.set(wireSeq, item);
+      sendJson(
+        ws,
+        isEncrypted
+          ? { ...env, actorId: wireActor, clientSeq: wireSeq }
+          : {
+              actor: wireActor,
+              base: env.baseRevision,
+              change: { steps: env.steps, version: 4 },
+              ...(welcomeProjectionToken !== undefined && {
+                projectionToken: welcomeProjectionToken,
+              }),
+              seq: wireSeq,
+              txId: wireKey(wireActor, wireSeq),
+              type: 'submit',
+              writer: wireActor,
+            }
       );
+    } catch (error) {
+      pendingReceipts.delete(wireSeq);
+      const ackIdx = pendingAckQueue.indexOf(item);
       if (ackIdx !== -1) pendingAckQueue.splice(ackIdx, 1);
       item.reject(error instanceof Error ? error : new Error(String(error)));
     }
   };
 
-  const flushQueue = (ws: WebSocketLike) => {
-    if (!welcomed || ws.readyState !== WS_OPEN) return;
+  const scheduleReconnect = (
+    delay?: number,
+    authRecovery = authRetryPending
+  ) => {
+    if (manualClose || timers[TIMER_RECONNECT]) return;
+    const ms =
+      delay ??
+      Math.min(maxDelay, baseDelay * 2 ** Math.min(reconnectAttempt, 10));
+    if (delay === undefined) reconnectAttempt += 1;
+    setTimer(TIMER_RECONNECT, ms, () => {
+      if (!manualClose) startConnect(authRecovery);
+    });
+  };
+
+  const scheduleProactiveRefresh = (expiresAt: number | undefined) => {
+    clearTimer(TIMER_REFRESH);
+    if (!tokenGetter || manualClose || phase !== PHASE_READY || !expiresAt) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = expiresAt - now;
+    if (
+      remaining <= 0 ||
+      (lastProactiveRefreshAt > 0 &&
+        now - lastProactiveRefreshAt < PROACTIVE_REFRESH_LEAD_MS &&
+        remaining <= PROACTIVE_REFRESH_LEAD_MS)
+    ) {
+      return;
+    }
+    const delay = Math.max(
+      1,
+      remaining - Math.min(PROACTIVE_REFRESH_LEAD_MS, Math.floor(remaining / 4))
+    );
+    setTimer(TIMER_REFRESH, Math.min(delay, MAX_TIMEOUT_MS), () => {
+      if (manualClose || !activeWs()) return;
+      if (delay <= MAX_TIMEOUT_MS) runProactiveRefresh();
+      else scheduleProactiveRefresh(activeExpiresAt);
+    });
+  };
+
+  const tryAuthRecovery = (): boolean => {
+    if (!tokenGetter || authRetryPending) return false;
+    authRetryPending = true;
+    rejectedAuthToken = activeToken;
+    startConnect(true);
+    return true;
+  };
+
+  const resolveToken = (authRecovery = false, targetSocket?: WebSocketLike) => {
+    if (!tokenGetter) return;
+    const generation = connectGeneration;
+    Promise.resolve()
+      .then(() => tokenGetter())
+      .then((raw) => {
+        if (
+          generation !== connectGeneration ||
+          manualClose ||
+          (targetSocket &&
+            (activeWs() !== targetSocket || status.connection === 'stopped'))
+        ) {
+          return;
+        }
+        tokenInFlight = false;
+        const isStr = isString(raw);
+        if (!isStr) {
+          if ('stop' in raw) {
+            if (targetSocket) closeSocket(socket, 'auth-stopped');
+            stopTransport(raw.stop, `Sync stopped (${raw.stop})`);
+            return;
+          }
+          if ('retryAfterMs' in raw) {
+            const delay = Math.max(50, raw.retryAfterMs);
+            if (targetSocket) {
+              if (!activeExpiresAt || Date.now() + delay < activeExpiresAt) {
+                setTimer(
+                  TIMER_REFRESH,
+                  Math.min(delay, MAX_TIMEOUT_MS),
+                  runProactiveRefresh
+                );
+              }
+            } else {
+              scheduleReconnect(delay, authRecovery);
+              setConn('offline', true);
+            }
+            return;
+          }
+        }
+        const token = isStr ? raw : raw.token;
+        const expiresAt = isStr
+          ? undefined
+          : resolveValidExpiresAt(raw.expiresAt);
+        if (targetSocket) {
+          if (
+            token === activeToken &&
+            (!expiresAt ||
+              (activeExpiresAt !== undefined && expiresAt <= activeExpiresAt))
+          ) {
+            return;
+          }
+          lastProactiveRefreshAt = Date.now();
+          connectGeneration += 1;
+          closeSocket(socket, 'token-refresh');
+          setConn('connecting');
+        } else if (
+          authRetryPending &&
+          rejectedAuthToken !== undefined &&
+          token === rejectedAuthToken
+        ) {
+          stopTransport('auth', 'Sync stopped (auth)');
+          return;
+        }
+        openSocket(token, expiresAt);
+      })
+      .catch((error: unknown) => {
+        if (generation !== connectGeneration || manualClose) return;
+        if (targetSocket) {
+          if (socket === targetSocket) tokenInFlight = false;
+        } else {
+          stopTransport(
+            'auth',
+            errMsg(error, 'Failed to resolve sync token'),
+            true
+          );
+        }
+      });
+  };
+
+  const runProactiveRefresh = () => {
+    const ws = activeWs();
+    if (
+      tokenGetter &&
+      !manualClose &&
+      !tokenInFlight &&
+      ws &&
+      status.connection !== 'stopped'
+    ) {
+      tokenInFlight = true;
+      resolveToken(false, ws);
+    }
+  };
+
+  const completeWelcome = (ws: WebSocketLike) => {
+    if (socket !== ws || manualClose) return;
+    phase = PHASE_READY;
+    resetAuth();
+    setStatus({
+      connection: 'connected',
+      stalled: false,
+      stoppedReason: undefined,
+      ...(lastKnownRevision !== null && { version: lastKnownRevision }),
+    });
+    scheduleProactiveRefresh(activeExpiresAt);
     if (pendingPresence) {
       const nextPresence = pendingPresence;
       pendingPresence = null;
       sendPresenceOnSocket(ws, nextPresence);
     }
-    while (queue.length > 0 && ws.readyState === WS_OPEN) {
-      if (!welcomed) break;
+    while (queue.length > 0 && activeWs() === ws) {
       const next = queue.shift();
-      if (!next) break;
-      sendEnvelopeOnSocket(ws, next);
+      if (next) sendEnvelopeOnSocket(ws, next);
     }
-    setStatus({ unsent: queue.length });
+    setStatus();
   };
 
-  const scheduleReconnect = () => {
-    if (manualClose || reconnectTimer !== null) return;
-    const delay = Math.min(
-      maxDelay,
-      baseDelay * 2 ** Math.min(reconnectAttempt, 10)
-    );
-    reconnectAttempt += 1;
-    reconnectTimer = globalThis.setTimeout(() => {
-      reconnectTimer = null;
-      if (!manualClose) {
-        startConnect({ authRecovery: authRetryPending });
-      }
-    }, delay);
-  };
-
-  const scheduleProactiveRefresh = (expiresAt: number | undefined) => {
-    clearRefreshTimer();
-    if (!tokenGetter || manualClose || !welcomed || expiresAt === undefined) {
-      return;
-    }
-    const now = Date.now();
-    const remaining = expiresAt - now;
-    if (remaining <= 0) {
-      return;
-    }
-    if (
-      lastProactiveRefreshAt > 0 &&
-      now - lastProactiveRefreshAt < PROACTIVE_REFRESH_LEAD_MS &&
-      remaining <= PROACTIVE_REFRESH_LEAD_MS
-    ) {
-      return;
-    }
-    const leadMs = Math.min(
-      PROACTIVE_REFRESH_LEAD_MS,
-      Math.floor(remaining / 4)
-    );
-    const delay = Math.max(1, remaining - leadMs);
-    const isFinalWake = delay <= MAX_TIMEOUT_MS;
-    refreshTimer = globalThis.setTimeout(
-      () => {
-        refreshTimer = null;
-        if (
-          manualClose ||
-          !welcomed ||
-          !socket ||
-          socket.readyState !== WS_OPEN
-        ) {
-          return;
-        }
-        if (!isFinalWake) {
-          scheduleProactiveRefresh(activeExpiresAt);
-          return;
-        }
-        runProactiveRefresh();
-      },
-      Math.min(delay, MAX_TIMEOUT_MS)
-    );
-  };
-
-  const invokeTokenGetter = async (
-    getter: () => Promise<SyncTokenResult | string> | SyncTokenResult | string
-  ): Promise<SyncTokenResult | string> => getter();
-
-  const runProactiveRefresh = () => {
-    if (
-      !tokenGetter ||
-      manualClose ||
-      refreshInFlight ||
-      connectingInFlight ||
-      !socket ||
-      socket.readyState !== WS_OPEN ||
-      !welcomed ||
-      status.connection === 'stopped'
-    ) {
-      return;
-    }
-    const generation = connectGeneration;
-    const targetSocket = socket;
-    refreshInFlight = true;
-    invokeTokenGetter(tokenGetter)
-      .then((result) => {
-        if (
-          generation !== connectGeneration ||
-          manualClose ||
-          socket !== targetSocket ||
-          !welcomed ||
-          status.connection === 'stopped'
-        ) {
-          return;
-        }
-        refreshInFlight = false;
-        if (typeof result === 'object' && 'stop' in result) {
-          detachAndCloseSocket(socket, 1000, 'auth-stopped');
-          settlePendingReceiptsAsDisconnected('disconnected');
-          stopTransport(result.stop, `Sync stopped (${result.stop})`);
-          return;
-        }
-        if (typeof result === 'object' && 'retryAfterMs' in result) {
-          const retryDelay = Math.max(50, result.retryAfterMs);
-          if (
-            !manualClose &&
-            socket === targetSocket &&
-            socket.readyState === WS_OPEN &&
-            welcomed &&
-            (activeExpiresAt === undefined ||
-              Date.now() + retryDelay < activeExpiresAt)
-          ) {
-            clearRefreshTimer();
-            refreshTimer = globalThis.setTimeout(
-              () => {
-                refreshTimer = null;
-                runProactiveRefresh();
-              },
-              Math.min(retryDelay, MAX_TIMEOUT_MS)
-            );
-          }
-          return;
-        }
-        const nextToken = typeof result === 'string' ? result : result.token;
-        const nextExpiresAt =
-          typeof result === 'string'
-            ? undefined
-            : resolveValidExpiresAt(result.expiresAt);
-        if (
-          nextToken === activeToken &&
-          (nextExpiresAt === undefined ||
-            (activeExpiresAt !== undefined && nextExpiresAt <= activeExpiresAt))
-        ) {
-          return;
-        }
-        lastProactiveRefreshAt = Date.now();
-        const nextGeneration = connectGeneration + 1;
-        connectGeneration = nextGeneration;
-        detachAndCloseSocket(socket, 1000, 'token-refresh');
-        settlePendingReceiptsAsDisconnected('disconnected');
-        setStatus({
-          connection: 'connecting',
-          stalled: false,
-          stoppedReason: undefined,
-        });
-        openSocket(options.url, nextGeneration, nextToken, nextExpiresAt);
-      })
-      .catch(() => {
-        if (
-          generation !== connectGeneration ||
-          manualClose ||
-          socket !== targetSocket
-        ) {
-          return;
-        }
-        refreshInFlight = false;
-      });
-  };
-
-  const resolveWsConstructor = (): WebSocketConstructorLike | null => {
-    if (options.WebSocket) return options.WebSocket;
-    if (typeof WebSocket === 'function') {
-      return WebSocket;
-    }
-    return null;
-  };
-
-  const openSocket = (
-    resolvedUrl: string,
-    generation: number,
-    token?: string,
-    expiresAt?: number
+  const applyWelcomeOrGrant = (
+    ws: WebSocketLike,
+    msg: Record<string, unknown>
   ) => {
-    if (manualClose || generation !== connectGeneration) return;
-    connectingInFlight = false;
-    activeToken = token;
-    activeExpiresAt = expiresAt;
-    clearRefreshTimer();
-    const WsCtor = resolveWsConstructor();
-    if (!WsCtor) {
-      stopTransport(
-        'open-failed',
-        'WebSocket is not available in this runtime',
-        true
+    const isWelcome = msg.type === 'welcome';
+    const grant = isObj(msg.grant) ? msg.grant : null;
+    const grantExp = resolveValidExpiresAt(grant?.expiresAt);
+    if (grantExp !== undefined) {
+      activeExpiresAt =
+        isWelcome && activeExpiresAt !== undefined
+          ? Math.min(activeExpiresAt, grantExp)
+          : grantExp;
+      if (!isWelcome && phase === PHASE_READY) {
+        scheduleProactiveRefresh(activeExpiresAt);
+      }
+    }
+    const projToken = isString(msg.projectionToken)
+      ? msg.projectionToken
+      : undefined;
+    if (isWelcome || projToken !== undefined) {
+      welcomeProjectionToken = projToken;
+    }
+    if (!isWelcome && !grant) return;
+    const pick = <T>(k: string, ok: (v: unknown) => v is T) =>
+      isWelcome && ok(msg[k])
+        ? msg[k]
+        : grant && ok(grant[k])
+          ? grant[k]
+          : undefined;
+    const actor =
+      nonEmptyString(grant?.actor) ??
+      (isWelcome ? nonEmptyString(msg.actor) : undefined);
+    const delegatedActors = Array.isArray(grant?.delegatedActors)
+      ? (grant.delegatedActors as readonly unknown[])
+      : undefined;
+    if (isWelcome || actor !== undefined) welcomeActor = actor;
+    welcomeDelegatedActors = delegatedActors;
+    const access = pick(
+      'access',
+      (v): v is SyncAccess => isString(v) && VALID_ACCESS.has(v)
+    );
+    const decide = pick('decide', (v): v is boolean => typeof v === 'boolean');
+    const statusActor = isWelcome
+      ? actor
+      : isString(grant?.actor)
+        ? grant.actor
+        : undefined;
+    const patch: Record<string, unknown> = {
+      ...(access !== undefined && { access }),
+      ...(statusActor !== undefined && { actor: statusActor }),
+      ...(decide !== undefined && { decide }),
+      ...((!isWelcome || delegatedActors !== undefined) && { delegatedActors }),
+    };
+    if (!isWelcome) {
+      setStatus(patch);
+      return;
+    }
+    const peer = nonEmptyString(msg.peer);
+    if (peer) patch.peer = peer;
+    for (const b of pendingWireBindingsByKey.values()) {
+      bindWire(
+        resolveWireActor(b.actorId),
+        b.wireClientSeq,
+        b.actorId,
+        b.clientSeq
+      );
+    }
+    const nextPhase =
+      msg.hasCatchup === true
+        ? PHASE_CATCHUP
+        : msg.hasSnapshot === true
+          ? PHASE_SNAPSHOT
+          : PHASE_READY;
+    if (nextPhase === PHASE_READY) advanceRev(parseRev(msg));
+    if (lastKnownRevision !== null) patch.version = lastKnownRevision;
+    setStatus(patch);
+    if (nextPhase === PHASE_READY) completeWelcome(ws);
+    else phase = nextPhase;
+  };
+
+  const handleOpen = (ws: WebSocketLike) => {
+    if (socket !== ws || manualClose) return;
+    reconnectAttempt = 0;
+    tryOr(() =>
+      sendJson(ws, {
+        epoch: null,
+        protocol: 5,
+        schema: null,
+        ...(activeToken !== undefined && { token: activeToken }),
+        type: 'hello',
+        version: lastKnownRevision,
+      })
+    );
+  };
+
+  const handleMessage = (ws: WebSocketLike, event: unknown) => {
+    if (socket !== ws) return;
+    const rawData = isObj(event) && 'data' in event ? event.data : event;
+    const text = isString(rawData)
+      ? rawData
+      : rawData instanceof Uint8Array || rawData instanceof ArrayBuffer
+        ? UTF8_DECODER.decode(rawData)
+        : null;
+    if (text === null) {
+      emitIfEnvelope(rawData);
+      return;
+    }
+    if (text === 'pong') return;
+    if (text.startsWith('p:')) {
+      const p = parseJson(text.slice(2));
+      if (isPlainObj(p)) tryOr(() => emitSet(presenceListeners, p));
+      return;
+    }
+    const msg = parseJson(text);
+    if (!isObj(msg)) return;
+
+    const { type } = msg;
+    if (type === 'error') {
+      resetRun(false);
+      const isUnauth = msg.reason === 'unauthorized';
+      closeSocket(
+        ws,
+        isUnauth && tokenGetter && !authRetryPending
+          ? 'auth-refresh'
+          : 'server-error'
+      );
+      if (!isUnauth || !tryAuthRecovery()) {
+        stopTransport(
+          isUnauth ? 'auth' : 'error',
+          isString(msg.message) ? msg.message : 'Sync server error'
+        );
+      }
+      return;
+    }
+
+    if (type === 'welcome' || type === 'grant') {
+      applyWelcomeOrGrant(ws, msg);
+      return;
+    }
+
+    if (type === 'batch' || type === 'snapshot') {
+      const isBatch = type === 'batch';
+      if (!isBatch && phase === PHASE_CATCHUP) return;
+      const rev = parseRev(msg);
+      if (isBatch && Array.isArray(msg.envelopes)) {
+        for (const item of msg.envelopes) {
+          if (isWireEnvelopeCandidate(item)) emitEnvelope(item);
+        }
+      } else if (
+        !isBatch &&
+        isPlainObj(msg.document) &&
+        Array.isArray(msg.document.children)
+      ) {
+        emitSet(snapshotListeners, {
+          revision: rev ?? 0,
+          value: msg.document as unknown as DocumentValue,
+        });
+      }
+      const changed = advanceRev(rev, !isBatch && phase === PHASE_SNAPSHOT);
+      if (phase !== PHASE_READY) completeWelcome(ws);
+      else if (lastKnownRevision !== null && (isBatch || changed)) {
+        setStatus({ version: lastKnownRevision });
+      }
+      return;
+    }
+
+    const isReceipt = type === 'receipt';
+    const seq = isReceipt && isNumber(msg.seq) ? msg.seq : null;
+    if (seq !== null || type === 'ack') {
+      const pending =
+        seq !== null ? pendingReceipts.get(seq) : pendingAckQueue.shift();
+      if (!pending) return;
+      if (seq !== null) pendingReceipts.delete(seq);
+      const rawResult = isObj(msg.result)
+        ? msg.result
+        : isReceipt
+          ? null
+          : { accepted: true };
+      const accepted = rawResult
+        ? rawResult.accepted === true
+        : msg.ok === true || msg.status === 'accepted';
+      const rev = isNumber(rawResult?.revision)
+        ? rawResult.revision
+        : isReceipt && isNumber(msg.version)
+          ? msg.version
+          : null;
+      if (accepted && (!isReceipt || (rev !== null && rev > 0))) {
+        syncRev(rev, isReceipt);
+      }
+      pending.resolve(
+        accepted && rawResult && isWireEnvelopeCandidate(rawResult.committed)
+          ? {
+              ...rawResult,
+              committed: {
+                ...rawResult.committed,
+                actorId: pending.env.actorId,
+                clientSeq: pending.env.clientSeq,
+              },
+            }
+          : (rawResult ?? {
+              accepted,
+              ...(isString(msg.code) && { code: msg.code }),
+              ...(isString(msg.reason) && { reason: msg.reason }),
+              revision: rev ?? 0,
+              status: accepted ? 'accepted' : 'refused',
+            })
       );
       return;
     }
 
-    const protocols = resolveSocketProtocols(options.protocols, token);
+    if (type === 'event' && isObj(msg.event)) {
+      emitSet(eventListeners, msg.event as unknown as SyncRoomEvent);
+      return;
+    }
 
+    emitIfEnvelope(msg);
+  };
+
+  const handleClose = (ws: WebSocketLike, event: unknown) => {
+    if (socket !== ws) return;
+    resetRun(false);
+    closeSocket(ws);
+    if (manualClose) {
+      setManualOffline();
+      return;
+    }
+    const closeCode =
+      isObj(event) && isNumber(event.code) ? event.code : undefined;
+    if (closeCode !== undefined && AUTH_STOP_CLOSE_CODES.has(closeCode)) {
+      if (!tryAuthRecovery()) {
+        stopTransport('auth', `Sync stopped (auth: ${closeCode})`);
+      }
+      return;
+    }
+    failConn(
+      'offline',
+      'closed',
+      'WebSocket connection closed before frame could be delivered',
+      true
+    );
+    scheduleReconnect();
+  };
+
+  const openSocket = (token?: string, expiresAt?: number) => {
+    if (manualClose) return;
+    tokenInFlight = false;
+    activeToken = token;
+    activeExpiresAt = expiresAt;
+    clearTimer(TIMER_REFRESH);
+    const WsCtor =
+      options.WebSocket ?? (typeof WebSocket === 'function' ? WebSocket : null);
     let ws: WebSocketLike;
     try {
-      ws =
-        protocols.length > 0
-          ? new WsCtor(resolvedUrl, protocols)
-          : new WsCtor(resolvedUrl);
+      if (!WsCtor) {
+        throw new Error('WebSocket is not available in this runtime');
+      }
+      const protocols = isString(options.protocols)
+        ? [options.protocols]
+        : [...(options.protocols ?? ['editor-sync.v4'])];
+      const bearer = nonEmptyString(token) ? `bearer.${token}` : '';
+      if (
+        bearer &&
+        VALID_WS_PROTOCOL_TOKEN_RE.test(bearer) &&
+        !protocols.includes(bearer)
+      ) {
+        protocols.push(bearer);
+      }
+      ws = protocols.length
+        ? new WsCtor(options.url, protocols)
+        : new WsCtor(options.url);
     } catch (error) {
       stopTransport(
         'open-failed',
-        error instanceof Error ? error.message : 'Failed to open WebSocket',
+        errMsg(error, 'Failed to open WebSocket'),
         true
       );
       return;
     }
 
     socket = ws;
-    welcomed = false;
-    awaitingCatchupBatch = false;
-    awaitingInitialSnapshot = false;
-
-    const sendHello = () => {
-      try {
-        ws.send(
-          JSON.stringify({
-            epoch: null,
-            protocol: 5,
-            schema: null,
-            ...(activeToken !== undefined ? { token: activeToken } : {}),
-            type: 'hello',
-            version: lastKnownRevision,
-          })
-        );
-      } catch {
-        // Close handler will trigger reconnect if sending hello failed.
-      }
-    };
-
-    const completeWelcome = () => {
-      if (socket !== ws || manualClose) return;
-      welcomed = true;
-      awaitingCatchupBatch = false;
-      awaitingInitialSnapshot = false;
-      authRetryPending = false;
-      rejectedAuthToken = undefined;
-      setStatus({
-        connection: 'connected',
-        stalled: false,
-        stoppedReason: undefined,
-        ...(lastKnownRevision !== null ? { version: lastKnownRevision } : {}),
-      });
-      scheduleProactiveRefresh(activeExpiresAt);
-      flushQueue(ws);
-    };
-
-    const handleOpen = () => {
-      if (socket !== ws || manualClose) return;
-      reconnectAttempt = 0;
-      sendHello();
-    };
-
-    const handleMessage = (event: unknown) => {
-      if (socket !== ws) return;
-      const rawData =
-        typeof event === 'object' && event !== null && 'data' in event
-          ? (event as { readonly data: unknown }).data
-          : event;
-      const text = readFrameText(rawData);
-      if (text === null) {
-        if (isWireEnvelopeCandidate(rawData)) {
-          emitEnvelope(rawData);
-        } else if (
-          typeof rawData === 'object' &&
-          rawData !== null &&
-          'envelope' in rawData &&
-          isWireEnvelopeCandidate((rawData as { envelope?: unknown }).envelope)
-        ) {
-          emitEnvelope((rawData as { envelope: WireEnvelopeV4 }).envelope);
-        }
-        return;
-      }
-      if (text === 'pong') return;
-      if (text.startsWith('p:')) {
-        try {
-          const parsedPresence: unknown = JSON.parse(text.slice(2));
-          if (
-            parsedPresence &&
-            typeof parsedPresence === 'object' &&
-            !Array.isArray(parsedPresence)
-          ) {
-            emitPresence(parsedPresence);
-          }
-        } catch {
-          // Ignore malformed presence frames.
-        }
-        return;
-      }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        return;
-      }
-      if (!parsed || typeof parsed !== 'object') return;
-      const msg = parsed as Record<string, unknown>;
-
-      if (msg.type === 'error') {
-        clearRefreshTimer();
-        settlePendingReceiptsAsDisconnected('disconnected');
-        if (msg.reason === 'unauthorized' && tokenGetter && !authRetryPending) {
-          detachAndCloseSocket(ws, 1000, 'auth-refresh');
-          authRetryPending = true;
-          rejectedAuthToken = activeToken;
-          startConnect({ authRecovery: true });
-          return;
-        }
-        detachAndCloseSocket(ws, 1000, 'server-error');
-        stopTransport(
-          msg.reason === 'unauthorized' ? 'auth' : 'error',
-          typeof msg.message === 'string' ? msg.message : 'Sync server error'
-        );
-        return;
-      }
-
-      if (msg.type === 'welcome') {
-        const grant =
-          msg.grant && typeof msg.grant === 'object'
-            ? (msg.grant as Record<string, unknown>)
-            : null;
-        const grantExpiresAt = resolveValidExpiresAt(grant?.expiresAt);
-        if (grantExpiresAt !== undefined) {
-          activeExpiresAt = pickEarlierExpiresAt(
-            activeExpiresAt,
-            grantExpiresAt
-          );
-        }
-        const access = isValidAccess(msg.access)
-          ? msg.access
-          : isValidAccess(grant?.access)
-            ? grant.access
-            : undefined;
-        const actor =
-          typeof grant?.actor === 'string' && grant.actor.length > 0
-            ? grant.actor
-            : typeof msg.actor === 'string' && msg.actor.length > 0
-              ? msg.actor
-              : undefined;
-        const decide =
-          typeof msg.decide === 'boolean'
-            ? msg.decide
-            : typeof grant?.decide === 'boolean'
-              ? grant.decide
-              : undefined;
-        const delegatedActors = Array.isArray(grant?.delegatedActors)
-          ? (grant.delegatedActors as readonly unknown[])
-          : undefined;
-        const peer =
-          typeof msg.peer === 'string' && msg.peer.length > 0
-            ? msg.peer
-            : undefined;
-        welcomeActor = actor;
-        welcomeDelegatedActors = delegatedActors;
-        welcomeProjectionToken =
-          typeof msg.projectionToken === 'string'
-            ? msg.projectionToken
-            : undefined;
-        for (const binding of pendingWireBindingsByKey.values()) {
-          const isDelegated = isDelegatedActorMatch(
-            welcomeDelegatedActors,
-            binding.actorId
-          );
-          const resolvedWireActor =
-            welcomeActor && !isDelegated && welcomeActor !== binding.actorId
-              ? welcomeActor
-              : binding.actorId;
-          localEnvByWireKey.set(
-            `${resolvedWireActor}:${binding.wireClientSeq}`,
-            { actorId: binding.actorId, clientSeq: binding.clientSeq }
-          );
-        }
-
-        const welcomeRev =
-          typeof msg.revision === 'number'
-            ? msg.revision
-            : typeof msg.version === 'number'
-              ? msg.version
-              : null;
-        const hasCatchup = msg.hasCatchup === true;
-        const hasSnapshot = msg.hasSnapshot === true;
-
-        if (
-          !hasCatchup &&
-          !hasSnapshot &&
-          welcomeRev !== null &&
-          (lastKnownRevision === null || welcomeRev > lastKnownRevision)
-        ) {
-          lastKnownRevision = welcomeRev;
-        }
-
-        const metaPatch: Partial<SyncStatus> = {
-          ...(access !== undefined ? { access } : {}),
-          ...(actor !== undefined ? { actor } : {}),
-          ...(decide !== undefined ? { decide } : {}),
-          ...(delegatedActors !== undefined ? { delegatedActors } : {}),
-          ...(peer !== undefined ? { peer } : {}),
-          ...(lastKnownRevision !== null ? { version: lastKnownRevision } : {}),
-        };
-
-        if (hasCatchup) {
-          awaitingCatchupBatch = true;
-          setStatus(metaPatch);
-        } else if (hasSnapshot) {
-          awaitingInitialSnapshot = true;
-          setStatus(metaPatch);
-        } else {
-          setStatus(metaPatch);
-          completeWelcome();
-        }
-        return;
-      }
-
-      if (msg.type === 'grant') {
-        const grant =
-          msg.grant && typeof msg.grant === 'object'
-            ? (msg.grant as Record<string, unknown>)
-            : null;
-        if (grant) {
-          if (typeof grant.actor === 'string' && grant.actor.length > 0) {
-            welcomeActor = grant.actor;
-          }
-          welcomeDelegatedActors = Array.isArray(grant.delegatedActors)
-            ? (grant.delegatedActors as readonly unknown[])
-            : undefined;
-          setStatus({
-            ...(isValidAccess(grant.access) ? { access: grant.access } : {}),
-            ...(typeof grant.actor === 'string' ? { actor: grant.actor } : {}),
-            ...(typeof grant.decide === 'boolean'
-              ? { decide: grant.decide }
-              : {}),
-            delegatedActors: welcomeDelegatedActors,
-          });
-          const grantExpiresAt = resolveValidExpiresAt(grant.expiresAt);
-          if (grantExpiresAt !== undefined) {
-            activeExpiresAt = grantExpiresAt;
-            if (welcomed) {
-              scheduleProactiveRefresh(activeExpiresAt);
-            }
-          }
-        }
-        if (typeof msg.projectionToken === 'string') {
-          welcomeProjectionToken = msg.projectionToken;
-        }
-        return;
-      }
-
-      if (msg.type === 'batch') {
-        const envelopes = Array.isArray(msg.envelopes) ? msg.envelopes : [];
-        for (const item of envelopes) {
-          if (isWireEnvelopeCandidate(item)) {
-            emitEnvelope(item);
-          }
-        }
-        const batchRev =
-          typeof msg.revision === 'number'
-            ? msg.revision
-            : typeof msg.version === 'number'
-              ? msg.version
-              : null;
-        if (
-          batchRev !== null &&
-          (lastKnownRevision === null || batchRev > lastKnownRevision)
-        ) {
-          lastKnownRevision = batchRev;
-        }
-        if (awaitingCatchupBatch || !welcomed) {
-          completeWelcome();
-        } else if (lastKnownRevision !== null) {
-          setStatus({ version: lastKnownRevision });
-        }
-        return;
-      }
-
-      if (msg.type === 'snapshot') {
-        const snapRev =
-          typeof msg.revision === 'number'
-            ? msg.revision
-            : typeof msg.version === 'number'
-              ? msg.version
-              : null;
-        if (
-          !awaitingCatchupBatch &&
-          msg.document &&
-          typeof msg.document === 'object' &&
-          !Array.isArray(msg.document) &&
-          Array.isArray(
-            (msg.document as { readonly children?: unknown }).children
-          )
-        ) {
-          const snap = {
-            revision: snapRev ?? 0,
-            value: msg.document as DocumentValue,
-          };
-          for (const listener of [...snapshotListeners]) {
-            listener(snap);
-          }
-        }
-        if (
-          !awaitingCatchupBatch &&
-          snapRev !== null &&
-          (awaitingInitialSnapshot ||
-            lastKnownRevision === null ||
-            snapRev > lastKnownRevision)
-        ) {
-          lastKnownRevision = snapRev;
-          if (!awaitingInitialSnapshot && welcomed) {
-            setStatus({ version: lastKnownRevision });
-          }
-        }
-        if (!awaitingCatchupBatch && (awaitingInitialSnapshot || !welcomed)) {
-          completeWelcome();
-        }
-        return;
-      }
-
-      if (msg.type === 'receipt' && typeof msg.seq === 'number') {
-        const pending = pendingReceipts.get(msg.seq);
-        if (!pending) return;
-        pendingReceipts.delete(msg.seq);
-        const rawResult =
-          msg.result && typeof msg.result === 'object'
-            ? (msg.result as Record<string, unknown>)
-            : null;
-        const accepted =
-          rawResult !== null
-            ? rawResult.accepted === true
-            : msg.ok === true || msg.status === 'accepted';
-        const revision =
-          rawResult && typeof rawResult.revision === 'number'
-            ? rawResult.revision
-            : typeof msg.version === 'number'
-              ? msg.version
-              : 0;
-        if (
-          accepted &&
-          revision > 0 &&
-          (lastKnownRevision === null || revision > lastKnownRevision)
-        ) {
-          if (
-            lastKnownRevision !== null &&
-            revision > lastKnownRevision + 1 &&
-            socket &&
-            socket.readyState === WS_OPEN &&
-            welcomed
-          ) {
-            try {
-              socket.send(
-                JSON.stringify({ since: lastKnownRevision, type: 'pull' })
-              );
-            } catch {
-              // Ignore pull errors on closing socket.
-            }
-          } else {
-            lastKnownRevision = revision;
-            setStatus({ version: lastKnownRevision });
-          }
-        }
-        if (
-          accepted &&
-          rawResult &&
-          isWireEnvelopeCandidate(rawResult.committed)
-        ) {
-          pending.resolve({
-            ...rawResult,
-            committed: {
-              ...rawResult.committed,
-              actorId: pending.localEnv.actorId,
-              clientSeq: pending.localEnv.clientSeq,
-            },
-          });
-          return;
-        }
-        if (rawResult) {
-          pending.resolve(rawResult);
-          return;
-        }
-        pending.resolve({
-          accepted,
-          ...(typeof msg.code === 'string' ? { code: msg.code } : {}),
-          ...(typeof msg.reason === 'string' ? { reason: msg.reason } : {}),
-          revision,
-          status: accepted ? 'accepted' : 'refused',
-        });
-        return;
-      }
-
-      if (msg.type === 'ack') {
-        const pending = pendingAckQueue.shift();
-        if (!pending) return;
-        const rawResult =
-          msg.result && typeof msg.result === 'object'
-            ? (msg.result as Record<string, unknown>)
-            : { accepted: true };
-        if (
-          rawResult.accepted === true &&
-          typeof rawResult.revision === 'number' &&
-          (lastKnownRevision === null || rawResult.revision > lastKnownRevision)
-        ) {
-          lastKnownRevision = rawResult.revision;
-          setStatus({ version: lastKnownRevision });
-        }
-        if (
-          rawResult.accepted === true &&
-          isWireEnvelopeCandidate(rawResult.committed)
-        ) {
-          pending.resolve({
-            ...rawResult,
-            committed: {
-              ...rawResult.committed,
-              actorId: pending.localEnv.actorId,
-              clientSeq: pending.localEnv.clientSeq,
-            },
-          });
-          return;
-        }
-        pending.resolve(rawResult);
-        return;
-      }
-
-      if (msg.type === 'event' && msg.event && typeof msg.event === 'object') {
-        const roomEvent = msg.event as SyncRoomEvent;
-        for (const listener of [...eventListeners]) {
-          listener(roomEvent);
-        }
-        return;
-      }
-
-      if (isWireEnvelopeCandidate(msg)) {
-        emitEnvelope(msg);
-        return;
-      }
-      if ('envelope' in msg && isWireEnvelopeCandidate(msg.envelope)) {
-        emitEnvelope(msg.envelope);
-      }
-    };
-
-    const handleError = () => {
-      if (socket !== ws || manualClose) return;
-      setStatus({ stalled: true });
-    };
-
-    const handleClose = (event: unknown) => {
-      if (socket !== ws) return;
-      connectGeneration += 1;
-      connectingInFlight = false;
-      detachSocketListeners?.();
-      detachSocketListeners = null;
-      socket = null;
-      welcomed = false;
-      awaitingCatchupBatch = false;
-      refreshInFlight = false;
-      clearRefreshTimer();
-      const closeCode =
-        typeof event === 'object' &&
-        event !== null &&
-        'code' in event &&
-        typeof (event as { readonly code?: unknown }).code === 'number'
-          ? (event as { readonly code: number }).code
-          : undefined;
-
-      settlePendingReceiptsAsDisconnected('disconnected');
-
-      if (manualClose) {
-        rejectQueue('WebSocket transport disconnected');
-        setStatus({
-          connection: 'offline',
-          stalled: false,
-          stoppedReason: 'manual',
-        });
-        return;
-      }
-      if (closeCode !== undefined && AUTH_STOP_CLOSE_CODES.has(closeCode)) {
-        if (tokenGetter && !authRetryPending) {
-          authRetryPending = true;
-          rejectedAuthToken = activeToken;
-          startConnect({ authRecovery: true });
-          return;
-        }
-        stopTransport('auth', `Sync stopped (auth: ${closeCode})`);
-        return;
-      }
-      rejectQueue(
-        'WebSocket connection closed before frame could be delivered'
-      );
-      setStatus({
-        connection: 'offline',
-        stalled: true,
-        stoppedReason: 'closed',
-      });
-      scheduleReconnect();
-    };
-
-    ws.addEventListener('open', handleOpen);
-    ws.addEventListener('message', handleMessage);
-    ws.addEventListener('error', handleError);
-    ws.addEventListener('close', handleClose);
+    phase = PHASE_INIT;
+    const handlers = [
+      ['open', () => handleOpen(ws)],
+      ['message', (e: unknown) => handleMessage(ws, e)],
+      [
+        'error',
+        () => {
+          if (socket === ws && !manualClose) setStatus({ stalled: true });
+        },
+      ],
+      ['close', (e: unknown) => handleClose(ws, e)],
+    ] as const;
+    for (const [type, fn] of handlers) ws.addEventListener(type, fn);
     detachSocketListeners = () => {
-      ws.removeEventListener?.('open', handleOpen);
-      ws.removeEventListener?.('message', handleMessage);
-      ws.removeEventListener?.('error', handleError);
-      ws.removeEventListener?.('close', handleClose);
+      for (const [type, fn] of handlers) ws.removeEventListener?.(type, fn);
     };
-
-    if (ws.readyState === WS_OPEN) {
-      reconnectAttempt = 0;
-      sendHello();
-    }
+    if (ws.readyState === 1) handleOpen(ws);
   };
 
-  const startConnect = (connectOptions?: {
-    readonly authRecovery?: boolean;
-  }) => {
-    const isAuthRecovery = connectOptions?.authRecovery === true;
+  const startConnect = (authRecovery = false) => {
     manualClose = false;
     if (
-      connectingInFlight ||
-      (socket &&
-        (socket.readyState === WS_CONNECTING || socket.readyState === WS_OPEN))
+      tokenInFlight ||
+      (socket && (socket.readyState === 0 || socket.readyState === 1))
     ) {
       return;
     }
-    if (socket) {
-      detachAndCloseSocket(socket, 1000, 'reconnect');
-    }
-    clearReconnectTimer();
-    clearRefreshTimer();
-    if (!isAuthRecovery) {
-      authRetryPending = false;
-      rejectedAuthToken = undefined;
+    if (socket) closeSocket(socket, 'reconnect', false);
+    resetRun();
+    if (!authRecovery) {
+      resetAuth();
       lastProactiveRefreshAt = 0;
     }
-    const generation = connectGeneration + 1;
-    connectGeneration = generation;
-    connectingInFlight = true;
-    refreshInFlight = false;
-    setStatus({
-      connection: 'connecting',
-      stalled: false,
-      stoppedReason: undefined,
-    });
-
-    if (!options.getToken && typeof options.token === 'string') {
-      openSocket(options.url, generation, options.token);
-      return;
+    tokenInFlight = true;
+    setConn('connecting');
+    if (tokenGetter) {
+      resolveToken(authRecovery);
+    } else {
+      openSocket(isString(options.token) ? options.token : undefined);
     }
-    if (!tokenGetter) {
-      openSocket(options.url, generation);
-      return;
-    }
-
-    invokeTokenGetter(tokenGetter)
-      .then((result) => {
-        if (generation !== connectGeneration || manualClose) return;
-        if (typeof result === 'string') {
-          if (
-            authRetryPending &&
-            rejectedAuthToken !== undefined &&
-            result === rejectedAuthToken
-          ) {
-            stopTransport('auth', 'Sync stopped (auth)');
-            return;
-          }
-          openSocket(options.url, generation, result);
-          return;
-        }
-        if ('stop' in result) {
-          stopTransport(result.stop, `Sync stopped (${result.stop})`);
-          return;
-        }
-        if ('retryAfterMs' in result) {
-          connectingInFlight = false;
-          const retryDelay = Math.max(50, result.retryAfterMs);
-          if (!manualClose && reconnectTimer === null) {
-            reconnectTimer = globalThis.setTimeout(() => {
-              reconnectTimer = null;
-              if (!manualClose) {
-                startConnect({ authRecovery: isAuthRecovery });
-              }
-            }, retryDelay);
-          }
-          setStatus({
-            connection: 'offline',
-            stalled: true,
-          });
-          return;
-        }
-        if (
-          authRetryPending &&
-          rejectedAuthToken !== undefined &&
-          result.token === rejectedAuthToken
-        ) {
-          stopTransport('auth', 'Sync stopped (auth)');
-          return;
-        }
-        openSocket(
-          options.url,
-          generation,
-          result.token,
-          resolveValidExpiresAt(result.expiresAt)
-        );
-      })
-      .catch((error: unknown) => {
-        if (generation !== connectGeneration || manualClose) return;
-        stopTransport(
-          'auth',
-          error instanceof Error
-            ? error.message
-            : 'Failed to resolve sync token',
-          true
-        );
-      });
   };
 
   const connect = (connectOpts?: SyncTransportConnectOptions) => {
-    const nextSeqOffset = connectOpts?.seqOffset;
-    if (
-      typeof nextSeqOffset === 'number' &&
-      Number.isSafeInteger(nextSeqOffset) &&
-      nextSeqOffset > 0
-    ) {
-      seqOffset = nextSeqOffset;
-    }
-    if (Array.isArray(connectOpts?.pendingWireBindings)) {
-      for (const binding of connectOpts.pendingWireBindings) {
-        if (
-          typeof binding.actorId !== 'string' ||
-          binding.actorId.length === 0 ||
-          typeof binding.clientSeq !== 'number' ||
-          typeof binding.wireClientSeq !== 'number' ||
-          !Number.isSafeInteger(binding.wireClientSeq) ||
-          binding.wireClientSeq <= 0
-        ) {
-          continue;
-        }
-        const localKey = `${binding.actorId}:${binding.clientSeq}`;
-        pendingWireBindingsByKey.set(localKey, binding);
-        wireSeqByLocalKey.set(localKey, binding.wireClientSeq);
-        localEnvByWireKey.set(`${binding.actorId}:${binding.wireClientSeq}`, {
-          actorId: binding.actorId,
-          clientSeq: binding.clientSeq,
-        });
+    const {
+      pendingWireBindings,
+      seqOffset: nextSeqOffset,
+      version: nextVersion,
+    } = connectOpts ?? {};
+    if (posSafeInt(nextSeqOffset)) seqOffset = nextSeqOffset;
+    for (const b of Array.isArray(pendingWireBindings)
+      ? pendingWireBindings
+      : []) {
+      if (
+        nonEmptyString(b.actorId) &&
+        isNumber(b.clientSeq) &&
+        posSafeInt(b.wireClientSeq)
+      ) {
+        const localKey = wireKey(b.actorId, b.clientSeq);
+        pendingWireBindingsByKey.set(localKey, b);
+        wireSeqByLocalKey.set(localKey, b.wireClientSeq);
+        bindWire(b.actorId, b.wireClientSeq, b.actorId, b.clientSeq);
       }
     }
-    if (
-      lastKnownRevision === null &&
-      typeof connectOpts?.version === 'number' &&
-      Number.isSafeInteger(connectOpts.version) &&
-      connectOpts.version > 0
-    ) {
-      lastKnownRevision = connectOpts.version;
+    if (lastKnownRevision === null && posSafeInt(nextVersion)) {
+      lastKnownRevision = nextVersion;
     }
     startConnect();
   };
 
   const disconnect = () => {
     manualClose = true;
-    connectingInFlight = false;
-    refreshInFlight = false;
     lastProactiveRefreshAt = 0;
-    authRetryPending = false;
-    rejectedAuthToken = undefined;
     activeExpiresAt = undefined;
-    connectGeneration += 1;
-    clearReconnectTimer();
-    clearRefreshTimer();
-    detachAndCloseSocket(socket, 1000, 'disconnect');
-    settlePendingReceiptsAsDisconnected('disconnected');
-    rejectQueue('WebSocket transport disconnected');
-    setStatus({
-      connection: 'offline',
-      stalled: false,
-      stoppedReason: 'manual',
-    });
+    resetAuth();
+    resetRun();
+    closeSocket(socket, 'disconnect');
+    setManualOffline();
   };
 
   return {
@@ -1918,71 +1349,36 @@ export function webSocketTransport(
     connect,
     disconnect,
     getStatus: () => status,
-    onEnvelope: (listener: (env: WireEnvelopeV4) => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    onEvent: (listener: (event: SyncRoomEvent) => void) => {
-      eventListeners.add(listener);
-      return () => {
-        eventListeners.delete(listener);
-      };
-    },
-    onPresence: (listener: (frame: unknown) => void) => {
-      presenceListeners.add(listener);
-      return () => {
-        presenceListeners.delete(listener);
-      };
-    },
-    onSnapshot: (
-      listener: (snap: {
-        readonly revision: number;
-        readonly value: DocumentValue;
-      }) => void
-    ) => {
-      snapshotListeners.add(listener);
-      return () => {
-        snapshotListeners.delete(listener);
-      };
-    },
-    send: (env: WireEnvelopeV4) => {
-      if (manualClose || status.connection === 'stopped') {
-        return Promise.reject(
-          new Error(
-            `WebSocket transport cannot send while ${status.connection}`
+    onEnvelope: makeSub(listeners),
+    onEvent: makeSub(eventListeners),
+    onPresence: makeSub(presenceListeners),
+    onSnapshot: makeSub(snapshotListeners),
+    send: (env: WireEnvelopeV4) =>
+      manualClose || status.connection === 'stopped'
+        ? Promise.reject(
+            new Error(
+              `WebSocket transport cannot send while ${status.connection}`
+            )
           )
-        );
-      }
-      const activeSocket = socket;
-      if (activeSocket && activeSocket.readyState === WS_OPEN && welcomed) {
-        return new Promise((resolve, reject) => {
-          sendEnvelopeOnSocket(activeSocket, { env, reject, resolve });
-        });
-      }
-      return new Promise((resolve, reject) => {
-        queue.push({ env, reject, resolve });
-        setStatus({ unsent: queue.length });
-        if (status.connection === 'offline' && reconnectTimer === null) {
-          connect();
-        }
-      });
-    },
+        : new Promise((resolve, reject) => {
+            const item: QueuedFrame = { env, reject, resolve };
+            const ws = activeWs();
+            if (ws) sendEnvelopeOnSocket(ws, item);
+            else {
+              queue.push(item);
+              setStatus();
+              if (status.connection === 'offline' && !timers[TIMER_RECONNECT]) {
+                startConnect();
+              }
+            }
+          }),
     sendPresence: (frame: Readonly<Record<string, unknown>>) => {
       if (manualClose || status.connection === 'stopped') return;
-      if (socket && socket.readyState === WS_OPEN && welcomed) {
-        sendPresenceOnSocket(socket, frame);
-        return;
-      }
-      pendingPresence = frame;
+      const ws = activeWs();
+      if (ws) sendPresenceOnSocket(ws, frame);
+      else pendingPresence = frame;
     },
-    subscribeStatus: (listener: () => void) => {
-      statusListeners.add(listener);
-      return () => {
-        statusListeners.delete(listener);
-      };
-    },
+    subscribeStatus: makeSub(statusListeners),
     url: options.url,
   };
 }

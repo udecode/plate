@@ -1,7 +1,8 @@
 import type { Editor } from '../core/editor';
 import { bindHistoryCoordinator } from '../core/history-coordinator-binding';
 import { HistoryReplayPort, type HistoryReplayPortApi } from '../core/ports';
-import type { Commit } from '../core/types';
+import type { Commit, HistoryEntryView, Selection, Step } from '../core/types';
+import { type LinearEntry, linearRecorders } from './runtime';
 import type { HistoryJSON, HistorySnapshot } from './snapshot-types';
 
 type SnapshotCapableHistoryPort = HistoryReplayPortApi & {
@@ -16,30 +17,72 @@ const EMPTY_HISTORY_JSON: HistoryJSON = {
   version: 9,
 };
 
-function readEditorHistoryJSON(editor: Editor): HistoryJSON {
-  const port = (
-    editor as {
-      readonly getPort?: (
-        token: typeof HistoryReplayPort
-      ) => SnapshotCapableHistoryPort | undefined;
-    }
-  ).getPort?.(HistoryReplayPort);
-  return port?.toJSON ? (port.toJSON() as HistoryJSON) : EMPTY_HISTORY_JSON;
-}
+const getHistoryPort = (editor: Editor) =>
+  editor.getPort(HistoryReplayPort) as SnapshotCapableHistoryPort | undefined;
 
-function restoreEditorHistorySnapshot(
+const readEditorHistoryJSON = (editor: Editor): HistoryJSON => {
+  const port = getHistoryPort(editor);
+  if (port?.toJSON) return port.toJSON() as HistoryJSON;
+  const lin = port ? linearRecorders.get(port) : undefined;
+  if (!lin) return EMPTY_HISTORY_JSON;
+  const inv = lin.host.steps.invertSteps;
+  const ser = (st: readonly LinearEntry[], flip: boolean) =>
+    st.map((e) => ({
+      ...e.view,
+      effects: e.effects.map(({ label }) => ({ label })),
+      selectionAfter: e.selectionAfter,
+      selectionBefore: e.selectionBefore,
+      steps: flip ? inv(e.steps) : e.steps,
+    }));
+  return {
+    redos: ser(lin.instance.state.redoStack, false),
+    schema: {},
+    undos: ser(lin.instance.state.undoStack, true),
+    version: 9,
+  };
+};
+
+const restoreEditorHistorySnapshot = (
   editor: Editor,
   snapshot: HistorySnapshot
-): boolean {
-  const port = (
-    editor as {
-      readonly getPort?: (
-        token: typeof HistoryReplayPort
-      ) => SnapshotCapableHistoryPort | undefined;
+): boolean => {
+  const port = getHistoryPort(editor);
+  if (port?.restore) return port.restore(snapshot);
+  const lin = port ? linearRecorders.get(port) : undefined;
+  if (!lin) return false;
+  const inv = lin.host.steps.invertSteps;
+  const { redoStack, undoStack } = lin.instance.state;
+  const limit = Math.max(0, Math.floor(lin.options.maxDepth ?? 100));
+  lin.effects.length = 0;
+  undoStack.length = 0;
+  redoStack.length = 0;
+  for (const [st, flip, raw] of [
+    [undoStack, true, snapshot.undos],
+    [redoStack, false, snapshot.redos],
+  ] as const) {
+    if (limit <= 0) continue;
+    for (const item of raw.slice(-limit)) {
+      const r = (item ?? {}) as Record<string, unknown>;
+      const s = Array.isArray(r.steps) ? (r.steps as Step[]).slice() : [];
+      st.push({
+        effects: [],
+        selectionAfter: (r.selectionAfter as Selection | null) ?? null,
+        selectionBefore: (r.selectionBefore as Selection | null) ?? null,
+        steps: flip ? inv(s) : s,
+        view: {
+          effects: [],
+          id: lin.nextId?.() ?? 0,
+          ...(typeof r.origin === 'string' && { origin: r.origin }),
+          timestamp: typeof r.timestamp === 'number' ? r.timestamp : 0,
+          ...(typeof r.userId === 'string' && { userId: r.userId }),
+        } as HistoryEntryView,
+      });
     }
-  ).getPort?.(HistoryReplayPort);
-  return port?.restore ? port.restore(snapshot) : false;
-}
+  }
+  lin.markSeparate?.();
+  for (const fn of lin.listeners) fn();
+  return true;
+};
 
 /** Return value reported by a custom history coordinator action callback. */
 export type HistoryCoordinatorActionResult =
@@ -175,8 +218,6 @@ interface AttachedScope {
   readonly editorId?: string;
   readonly history: HistoryReplayPortApi;
   readonly key: string;
-  readonly label?: string;
-  readonly preserve?: boolean;
   readonly unsubscribe?: () => void;
 }
 
@@ -185,97 +226,69 @@ interface InternalEntry {
   entry: HistoryCoordinatorEntry;
 }
 
-function isEditorLike(value: unknown): value is Editor {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Editor).subscribeCommit === 'function'
-  );
+interface HistoryLike {
+  readonly canRedo?: () => boolean;
+  readonly canUndo?: () => boolean;
+  readonly clear?: () => void;
+  readonly redo?: () => boolean | { readonly status?: string };
+  readonly undo?: () => boolean | { readonly status?: string };
 }
 
 function toHistoryPort(
-  editorOrHistory: Editor | HistoryReplayPortApi | Record<string, unknown>
+  target: Editor | HistoryReplayPortApi | Record<string, unknown>
 ): HistoryReplayPortApi {
-  if (
-    editorOrHistory &&
-    typeof (editorOrHistory as HistoryReplayPortApi).undo === 'function' &&
-    typeof (editorOrHistory as HistoryReplayPortApi).redo === 'function'
-  ) {
-    return editorOrHistory as HistoryReplayPortApi;
-  }
-  const ed = editorOrHistory as any;
-  const rawPort = ed?.getPort?.(HistoryReplayPort) as
-    | HistoryReplayPortApi
-    | undefined;
-  const hist = rawPort ?? ed?.history;
+  const t = target as HistoryReplayPortApi & {
+    readonly getPort?: (
+      token: typeof HistoryReplayPort
+    ) => HistoryLike | undefined;
+    readonly history?: HistoryLike;
+  };
+  if (typeof t?.undo === 'function' && typeof t.redo === 'function') return t;
+  const hist = t?.getPort?.(HistoryReplayPort) ?? t?.history;
+  const run = (dir: 'redo' | 'undo') => () => {
+    const r = hist?.[dir]?.();
+    return typeof r === 'boolean'
+      ? r
+      : r?.status === 'applied' || r?.status === 'pending';
+  };
   return {
     canRedo: () => Boolean(hist?.canRedo?.()),
     canUndo: () => Boolean(hist?.canUndo?.()),
-    clear: () => {
-      hist?.clear?.();
-    },
-    redo: () => {
-      const r = hist?.redo?.();
-      return typeof r === 'boolean'
-        ? r
-        : r?.status === 'applied' || r?.status === 'pending';
-    },
-    undo: () => {
-      const r = hist?.undo?.();
-      return typeof r === 'boolean'
-        ? r
-        : r?.status === 'applied' || r?.status === 'pending';
-    },
+    clear: () => hist?.clear?.(),
+    redo: run('redo'),
+    undo: run('undo'),
   };
 }
 
-function normalizeActionResult(
-  raw: HistoryCoordinatorActionResult
-): 'applied' | 'blocked' | 'skipped' {
-  if (raw === 'blocked' || raw === false) return 'blocked';
-  if (raw === 'skipped') return 'skipped';
-  return 'applied';
-}
+const SKIP_COMMIT_ORIGINS = new Set<string>([
+  'editor:init',
+  'history:redo',
+  'history:undo',
+  'session:swap',
+  'sync:hydrate',
+  'sync:remote',
+]);
 
-function isRecordableEditorCommit(commit: Commit): boolean {
-  if (!commit.docChanged) return false;
-  const origin = commit.meta?.origin;
+function isRecordableEditorCommit({
+  docChanged,
+  meta,
+  steps,
+}: Commit): boolean {
+  if (!docChanged) return false;
   if (
-    origin === 'history:undo' ||
-    origin === 'history:redo' ||
-    origin === 'session:swap' ||
-    origin === 'sync:remote' ||
-    origin === 'sync:hydrate' ||
-    origin === 'editor:init'
+    typeof meta?.origin === 'string' &&
+    SKIP_COMMIT_ORIGINS.has(meta.origin)
   ) {
     return false;
   }
-  const rawMeta = (commit.meta ?? {}) as Record<string, unknown>;
-  if (
-    commit.meta?.save === false ||
-    rawMeta.skipHistory === true ||
-    rawMeta.history === 'skip' ||
-    rawMeta.history === false
-  ) {
-    return false;
-  }
-  return commit.steps.some((s) => s.kind !== 'setSelection');
-}
-
-function mergeRetainedSnapshotIntoEditor(
-  editor: Editor,
-  retained: HistoryJSON
-): void {
-  const current = readEditorHistoryJSON(editor);
-  const mergedUndos = [...retained.undos, ...current.undos];
-  const mergedRedos =
-    current.undos.length > 0 ? current.redos : [...retained.redos];
-  restoreEditorHistorySnapshot(editor, {
-    redos: mergedRedos,
-    revision: 0,
-    schema: retained.schema,
-    undos: mergedUndos,
-  });
+  const m = meta as Record<string, unknown> | undefined;
+  return (
+    meta?.save !== false &&
+    m?.skipHistory !== true &&
+    m?.history !== 'skip' &&
+    m?.history !== false &&
+    steps.some((s) => s.kind !== 'setSelection')
+  );
 }
 
 /** Creates a history coordinator that synchronizes undo/redo across multiple scopes. */
@@ -288,263 +301,218 @@ export function createHistoryCoordinator(
   const redoStack: InternalEntry[] = [];
   const listeners = new Set<() => void>();
   let activeKey: string | null = null;
-  let replayingEditorKey: string | null = null;
+  let replayingKey: string | null = null;
   let seq = 0;
   let busy = false;
   const maxDepth = Math.max(1, options.maxDepth ?? 200);
 
   const notify = () => {
-    for (const listener of [...listeners]) listener();
+    for (const fn of [...listeners]) fn();
   };
-
-  const resolveActiveScope = (): AttachedScope | null => {
-    if (activeKey !== null) {
-      const found = scopes.get(activeKey);
-      if (found) return found;
+  const activeScope = () =>
+    (activeKey !== null ? scopes.get(activeKey) : undefined) ??
+    scopes.values().next().value ??
+    null;
+  const canScope = (s: AttachedScope, d: 'redo' | 'undo') =>
+    d === 'undo' ? s.history.canUndo() : s.history.canRedo();
+  const replayScope = (s: AttachedScope, d: 'redo' | 'undo') => {
+    replayingKey = s.key;
+    try {
+      return s.history[d]();
+    } finally {
+      replayingKey = null;
     }
-    return scopes.values().next().value ?? null;
+  };
+  const pushCapped = (stack: InternalEntry[], item: InternalEntry) => {
+    stack.push(item);
+    if (stack.length > maxDepth) stack.splice(0, stack.length - maxDepth);
+  };
+  const pruneStacks = (pred: (item: InternalEntry) => boolean) => {
+    for (const stack of [undoStack, redoStack]) {
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (pred(stack[i])) stack.splice(i, 1);
+      }
+    }
+  };
+  const stepResult = (
+    entry: HistoryCoordinatorEntry,
+    status: HistoryCoordinatorStepEvent['status'],
+    scopeId?: string,
+    emitDir?: 'redo' | 'undo'
+  ): HistoryCoordinatorResult => {
+    if (emitDir) options.onStep?.({ direction: emitDir, entry, status });
+    return {
+      entry,
+      handled: status === 'applied' || status === 'revealed',
+      ...(scopeId !== undefined && { scopeId }),
+      status,
+    };
   };
 
   const canTopEntryRun = (
     stack: readonly InternalEntry[],
-    direction: 'redo' | 'undo'
+    dir: 'redo' | 'undo'
   ): boolean => {
-    if (stack.length > 0) {
-      const top = stack.at(-1);
-      if (!top) return false;
-      if (top.entry.kind === 'action') return true;
-      const { key } = top.entry;
-      if (!key) return false;
-      const mounted = scopes.get(key);
-      if (mounted) {
-        if (activeKey !== null && key !== activeKey && !options.ensureMounted) {
-          return false;
-        }
-        return direction === 'undo'
-          ? mounted.history.canUndo()
-          : mounted.history.canRedo();
-      }
-      const snap = retainedSnapshots.get(key);
-      if (snap) {
-        const hasSteps =
-          direction === 'undo' ? snap.undos.length > 0 : snap.redos.length > 0;
-        return hasSteps && typeof options.ensureMounted === 'function';
-      }
-      return false;
+    const top = stack.at(-1);
+    if (!top) {
+      const s = activeScope();
+      return Boolean(s && canScope(s, dir));
     }
-    const scope = resolveActiveScope();
-    if (!scope) return false;
-    return direction === 'undo'
-      ? scope.history.canUndo()
-      : scope.history.canRedo();
+    if (top.entry.kind === 'action') return true;
+    const { key } = top.entry;
+    if (!key) return false;
+    const mounted = scopes.get(key);
+    if (mounted) {
+      return (
+        (activeKey === null ||
+          key === activeKey ||
+          Boolean(options.ensureMounted)) &&
+        canScope(mounted, dir)
+      );
+    }
+    const snap = retainedSnapshots.get(key);
+    return Boolean(
+      snap?.[dir === 'undo' ? 'undos' : 'redos'].length &&
+      typeof options.ensureMounted === 'function'
+    );
+  };
+
+  const syncEditorUndoEntries = (
+    editor: Editor,
+    key: string,
+    label?: string
+  ): boolean => {
+    const undoCount =
+      getHistoryPort(editor)?.getSnapshot?.().undos.length ??
+      readEditorHistoryJSON(editor).undos.length;
+    let existing = 0;
+    for (const i of undoStack) {
+      if (i.entry.kind === 'editor' && i.entry.key === key) existing += 1;
+    }
+    if (undoCount <= existing) return false;
+    for (let i = 0; i < undoCount - existing; i += 1) {
+      pushCapped(undoStack, {
+        entry: {
+          id: `editor-${(seq += 1)}`,
+          key,
+          kind: 'editor',
+          ...(label !== undefined && { label }),
+          timestamp: Date.now(),
+        },
+      });
+    }
+    return true;
   };
 
   const runAction = async (
     item: InternalEntry,
-    direction: 'redo' | 'undo'
+    dir: 'redo' | 'undo'
   ): Promise<HistoryCoordinatorResult> => {
-    if (!item.action) {
-      return { entry: item.entry, handled: false, status: 'skipped' };
-    }
+    if (!item.action) return stepResult(item.entry, 'skipped');
     try {
-      const res = await (direction === 'undo'
-        ? item.action.undo()
-        : item.action.redo());
-      const status = normalizeActionResult(res);
-      options.onStep?.({ direction, entry: item.entry, status });
-      return {
-        entry: item.entry,
-        handled: status === 'applied',
-        scopeId: item.entry.key,
-        status,
-      };
+      const raw = await item.action[dir]();
+      const status =
+        raw === 'blocked' || raw === false
+          ? 'blocked'
+          : raw === 'skipped'
+            ? 'skipped'
+            : 'applied';
+      return stepResult(item.entry, status, item.entry.key, dir);
     } catch {
-      options.onStep?.({ direction, entry: item.entry, status: 'failed' });
-      return {
-        entry: item.entry,
-        handled: false,
-        scopeId: item.entry.key,
-        status: 'failed',
-      };
+      return stepResult(item.entry, 'failed', item.entry.key, dir);
     }
   };
 
-  const runEditorStep = async (
-    item: InternalEntry,
-    direction: 'redo' | 'undo'
-  ): Promise<HistoryCoordinatorResult> => {
-    const { key } = item.entry;
-    if (!key) {
-      return { entry: item.entry, handled: false, status: 'skipped' };
+  const ensureScopeReady = async (
+    key: string,
+    entry: HistoryCoordinatorEntry,
+    dir: 'redo' | 'undo',
+    allowSkipped: boolean
+  ): Promise<HistoryCoordinatorResult | null> => {
+    if (typeof options.ensureMounted !== 'function') {
+      return stepResult(entry, 'blocked', key);
     }
+    const ensured = await options.ensureMounted(key, { direction: dir, entry });
+    if (ensured === 'revealed') return stepResult(entry, 'revealed', key, dir);
+    if (allowSkipped && (ensured as unknown) === 'skipped') {
+      return stepResult(entry, 'skipped', key);
+    }
+    const mountedObj =
+      typeof ensured === 'object' && ensured !== null ? ensured.mounted : null;
+    const ok = allowSkipped
+      ? ensured === true || mountedObj === true
+      : ensured !== false &&
+        (ensured as unknown) !== 'blocked' &&
+        mountedObj !== false;
+    return ok ? null : stepResult(entry, 'blocked', key, dir);
+  };
+
+  const runEditorStep = async (
+    { entry }: InternalEntry,
+    dir: 'redo' | 'undo'
+  ): Promise<HistoryCoordinatorResult> => {
+    const { key } = entry;
+    if (!key) return stepResult(entry, 'skipped');
     let scope = scopes.get(key);
     if (!scope) {
-      if (typeof options.ensureMounted === 'function') {
-        const ensured = await options.ensureMounted(key, {
-          direction,
-          entry: item.entry,
-        });
-        if (ensured === 'revealed') {
-          options.onStep?.({
-            direction,
-            entry: item.entry,
-            status: 'revealed',
-          });
-          return {
-            entry: item.entry,
-            handled: true,
-            scopeId: key,
-            status: 'revealed',
-          };
-        }
-        if ((ensured as unknown) === 'skipped') {
-          return {
-            entry: item.entry,
-            handled: false,
-            scopeId: key,
-            status: 'skipped',
-          };
-        }
-        const mounted =
-          ensured === true ||
-          (typeof ensured === 'object' && ensured !== null && ensured.mounted);
-        if (!mounted) {
-          options.onStep?.({
-            direction,
-            entry: item.entry,
-            status: 'blocked',
-          });
-          return {
-            entry: item.entry,
-            handled: false,
-            scopeId: key,
-            status: 'blocked',
-          };
-        }
-        scope = scopes.get(key);
-      }
-      if (!scope) {
-        return {
-          entry: item.entry,
-          handled: false,
-          scopeId: key,
-          status: 'blocked',
-        };
-      }
+      const early = await ensureScopeReady(key, entry, dir, true);
+      if (early) return early;
+      scope = scopes.get(key);
+      if (!scope) return stepResult(entry, 'blocked', key);
     }
     if (activeKey !== null && key !== activeKey) {
-      if (typeof options.ensureMounted !== 'function') {
-        return {
-          entry: item.entry,
-          handled: false,
-          scopeId: key,
-          status: 'blocked',
-        };
-      }
-      const ensured = await options.ensureMounted(key, {
-        direction,
-        entry: item.entry,
-      });
-      if (ensured === 'revealed') {
-        options.onStep?.({ direction, entry: item.entry, status: 'revealed' });
-        return {
-          entry: item.entry,
-          handled: true,
-          scopeId: key,
-          status: 'revealed',
-        };
-      }
-      if (
-        ensured === false ||
-        (ensured as unknown) === 'blocked' ||
-        (typeof ensured === 'object' && ensured !== null && !ensured.mounted)
-      ) {
-        options.onStep?.({ direction, entry: item.entry, status: 'blocked' });
-        return {
-          entry: item.entry,
-          handled: false,
-          scopeId: key,
-          status: 'blocked',
-        };
-      }
+      const early = await ensureScopeReady(key, entry, dir, false);
+      if (early) return early;
     }
-    replayingEditorKey = key;
     try {
-      const ok =
-        direction === 'undo' ? scope.history.undo() : scope.history.redo();
-      const status = ok ? 'applied' : 'skipped';
-      options.onStep?.({ direction, entry: item.entry, status });
-      return {
-        entry: item.entry,
-        handled: ok,
-        scopeId: key,
-        status,
-      };
+      return stepResult(
+        entry,
+        replayScope(scope, dir) ? 'applied' : 'skipped',
+        key,
+        dir
+      );
     } catch {
-      options.onStep?.({ direction, entry: item.entry, status: 'failed' });
-      return {
-        entry: item.entry,
-        handled: false,
-        scopeId: key,
-        status: 'failed',
-      };
-    } finally {
-      replayingEditorKey = null;
+      return stepResult(entry, 'failed', key, dir);
     }
   };
 
   const executeStack = async (
-    direction: 'redo' | 'undo'
+    dir: 'redo' | 'undo'
   ): Promise<HistoryCoordinatorResult> => {
     if (busy) return { handled: false, status: 'busy' };
     busy = true;
-    const sourceStack = direction === 'undo' ? undoStack : redoStack;
-    const targetStack = direction === 'undo' ? redoStack : undoStack;
+    const src = dir === 'undo' ? undoStack : redoStack;
+    const dst = dir === 'undo' ? redoStack : undoStack;
     try {
-      while (sourceStack.length > 0) {
-        const top = sourceStack.pop();
+      while (src.length) {
+        const top = src.pop();
         if (!top) break;
-        const result =
-          top.entry.kind === 'action'
-            ? await runAction(top, direction)
-            : await runEditorStep(top, direction);
+        const result = await (top.entry.kind === 'action'
+          ? runAction(top, dir)
+          : runEditorStep(top, dir));
         if (result.status === 'applied') {
-          targetStack.push(top);
-          if (targetStack.length > maxDepth) {
-            targetStack.splice(0, targetStack.length - maxDepth);
-          }
+          pushCapped(dst, top);
           notify();
           return result;
         }
-        if (
-          result.status === 'blocked' ||
-          result.status === 'failed' ||
-          result.status === 'revealed'
-        ) {
-          sourceStack.push(top);
+        if (result.status !== 'skipped') {
+          src.push(top);
           notify();
           return result;
         }
-        // 'skipped': drop permanently and cascade to next entry
       }
-      const scope = resolveActiveScope();
+      const scope = activeScope();
       if (!scope) {
         notify();
         return { handled: false, status: 'empty' };
       }
-      replayingEditorKey = scope.key;
-      try {
-        const ok =
-          direction === 'undo' ? scope.history.undo() : scope.history.redo();
-        notify();
-        return {
-          handled: ok,
-          scopeId: scope.key,
-          status: ok ? 'applied' : 'empty',
-        };
-      } finally {
-        replayingEditorKey = null;
-      }
+      const ok = replayScope(scope, dir);
+      notify();
+      return {
+        handled: ok,
+        scopeId: scope.key,
+        status: ok ? 'applied' : 'empty',
+      };
     } finally {
       busy = false;
     }
@@ -553,102 +521,54 @@ export function createHistoryCoordinator(
   const coordinator: HistoryCoordinator = {
     attach: (key, editorOrHistory, attachOptions) => {
       const history = toHistoryPort(editorOrHistory);
-      const editor = isEditorLike(editorOrHistory)
-        ? editorOrHistory
-        : undefined;
-      const editorId =
-        typeof (editorOrHistory as { id?: unknown })?.id === 'string'
-          ? (editorOrHistory as { id: string }).id
+      const editor =
+        typeof editorOrHistory === 'object' &&
+        editorOrHistory !== null &&
+        typeof (editorOrHistory as Editor).subscribeCommit === 'function'
+          ? (editorOrHistory as Editor)
           : undefined;
-
-      // Restore any retained history snapshot for this key into the newly attached editor.
+      const rawId = (editorOrHistory as { id?: unknown })?.id;
       const retained = retainedSnapshots.get(key);
       if (retained && editor) {
-        mergeRetainedSnapshotIntoEditor(editor, retained);
+        const cur = readEditorHistoryJSON(editor);
+        restoreEditorHistorySnapshot(editor, {
+          redos: cur.undos.length ? cur.redos : [...retained.redos],
+          revision: 0,
+          schema: retained.schema,
+          undos: [...retained.undos, ...cur.undos],
+        });
       }
       retainedSnapshots.delete(key);
+      if (editor) syncEditorUndoEntries(editor, key, attachOptions?.label);
 
-      // If this editor already recorded early local edits before attaching, mirror them onto the timeline.
-      if (editor) {
-        const existingSnap = readEditorHistoryJSON(editor);
-        const alreadyOnStack = undoStack.filter(
-          (item) => item.entry.kind === 'editor' && item.entry.key === key
-        ).length;
-        const missing = existingSnap.undos.length - alreadyOnStack;
-        for (let i = 0; i < missing; i += 1) {
-          seq += 1;
-          undoStack.push({
-            entry: {
-              id: `editor-${seq}`,
-              key,
-              kind: 'editor',
-              ...(attachOptions?.label !== undefined
-                ? { label: attachOptions.label }
-                : {}),
-              timestamp: Date.now(),
-            },
-          });
-        }
-        if (undoStack.length > maxDepth) {
-          undoStack.splice(0, undoStack.length - maxDepth);
-        }
-      }
-
-      const unsubscribe = editor?.subscribeCommit((commit) => {
-        if (replayingEditorKey === key) return;
-        if (!isRecordableEditorCommit(commit)) return;
-        const snap = readEditorHistoryJSON(editor);
-        const existingCount = undoStack.filter(
-          (item) => item.entry.kind === 'editor' && item.entry.key === key
-        ).length;
-        if (snap.undos.length > existingCount) {
-          const toAdd = snap.undos.length - existingCount;
-          for (let i = 0; i < toAdd; i += 1) {
-            seq += 1;
-            undoStack.push({
-              entry: {
-                id: `editor-${seq}`,
-                key,
-                kind: 'editor',
-                ...(attachOptions?.label !== undefined
-                  ? { label: attachOptions.label }
-                  : {}),
-                timestamp: Date.now(),
-              },
-            });
-          }
-          if (undoStack.length > maxDepth) {
-            undoStack.splice(0, undoStack.length - maxDepth);
-          }
+      const unsubCommit = editor?.subscribeCommit((commit) => {
+        if (
+          replayingKey !== key &&
+          isRecordableEditorCommit(commit) &&
+          syncEditorUndoEntries(editor, key, attachOptions?.label)
+        ) {
           redoStack.length = 0;
           notify();
         }
       });
-
-      const unbindCoordinator = editor
+      const unbind = editor
         ? bindHistoryCoordinator(editor, {
-            canRedo: () => coordinator.canRedo(),
-            canUndo: () => coordinator.canUndo(),
-            redo: () => coordinator.redo(),
-            subscribe: (listener) => coordinator.subscribe(listener),
-            undo: () => coordinator.undo(),
+            canRedo: coordinator.canRedo,
+            canUndo: coordinator.canUndo,
+            redo: coordinator.redo,
+            subscribe: coordinator.subscribe,
+            undo: coordinator.undo,
           })
         : undefined;
 
       const scope: AttachedScope = {
-        ...(editor !== undefined ? { editor } : {}),
-        ...(editorId !== undefined ? { editorId } : {}),
+        editor,
+        editorId: typeof rawId === 'string' ? rawId : undefined,
         history,
         key,
-        ...(attachOptions?.label !== undefined
-          ? { label: attachOptions.label }
-          : {}),
-        ...(attachOptions?.preserve !== undefined
-          ? { preserve: attachOptions.preserve }
-          : {}),
         unsubscribe: () => {
-          unsubscribe?.();
-          unbindCoordinator?.();
+          unsubCommit?.();
+          unbind?.();
         },
       };
       scopes.set(key, scope);
@@ -660,31 +580,16 @@ export function createHistoryCoordinator(
           scopes.delete(key);
           if (attachOptions?.preserve && editor) {
             const snap = readEditorHistoryJSON(editor);
-            if (snap.undos.length > 0 || snap.redos.length > 0) {
+            if (snap.undos.length || snap.redos.length) {
               retainedSnapshots.set(key, snap);
             }
           } else if (!attachOptions?.preserve) {
-            for (let i = undoStack.length - 1; i >= 0; i -= 1) {
-              if (
-                undoStack[i]?.entry.kind === 'editor' &&
-                undoStack[i]?.entry.key === key
-              ) {
-                undoStack.splice(i, 1);
-              }
-            }
-            for (let i = redoStack.length - 1; i >= 0; i -= 1) {
-              if (
-                redoStack[i]?.entry.kind === 'editor' &&
-                redoStack[i]?.entry.key === key
-              ) {
-                redoStack.splice(i, 1);
-              }
-            }
+            pruneStacks(
+              (i) => i.entry.kind === 'editor' && i.entry.key === key
+            );
           }
         }
-        if (activeKey === key) {
-          activeKey = scopes.keys().next().value ?? null;
-        }
+        if (activeKey === key) activeKey = scopes.keys().next().value ?? null;
         notify();
       };
     },
@@ -696,20 +601,13 @@ export function createHistoryCoordinator(
         redoStack.length = 0;
         retainedSnapshots.clear();
       } else {
-        for (let i = undoStack.length - 1; i >= 0; i -= 1) {
-          if (undoStack[i]?.entry.key === key) undoStack.splice(i, 1);
-        }
-        for (let i = redoStack.length - 1; i >= 0; i -= 1) {
-          if (redoStack[i]?.entry.key === key) redoStack.splice(i, 1);
-        }
+        pruneStacks((i) => i.entry.key === key);
         retainedSnapshots.delete(key);
       }
       notify();
     },
     destroy: () => {
-      for (const scope of scopes.values()) {
-        scope.unsubscribe?.();
-      }
+      for (const s of scopes.values()) s.unsubscribe?.();
       scopes.clear();
       retainedSnapshots.clear();
       undoStack.length = 0;
@@ -718,75 +616,52 @@ export function createHistoryCoordinator(
       activeKey = null;
     },
     ensureMounted: (scopeId) =>
-      Promise.resolve({
-        mounted: scopes.has(scopeId),
-        scopeId,
-      }),
+      Promise.resolve({ mounted: scopes.has(scopeId), scopeId }),
     entries: (branch = 'undo') =>
       [...(branch === 'redo' ? redoStack : undoStack)]
         .reverse()
-        .map((item) => item.entry),
+        .map((i) => i.entry),
     getActiveKey: () => activeKey,
     getRetainedKeys: () => [...retainedSnapshots.keys()],
-    ...(options.id !== undefined ? { id: options.id } : {}),
-    matchesEditorId: (editorId) => {
-      if (options.id !== undefined && options.id === editorId) return true;
-      for (const scope of scopes.values()) {
-        if (scope.editorId === editorId || scope.key === editorId) return true;
-      }
-      return false;
-    },
+    ...(options.id !== undefined && { id: options.id }),
+    matchesEditorId: (editorId) =>
+      options.id === editorId ||
+      [...scopes.values()].some(
+        (s) => s.editorId === editorId || s.key === editorId
+      ),
     record: (action) => {
       const now = Date.now();
-      const mergeKey =
-        typeof action.mergeKey === 'string' && action.mergeKey.length > 0
-          ? action.mergeKey
-          : undefined;
-      if (mergeKey && undoStack.length > 0) {
-        const top = undoStack.at(-1);
-        const mergeWindowMs =
-          action.mergeWindowMs ?? top?.action?.mergeWindowMs ?? 500;
-        if (
-          top &&
-          top.entry.kind === 'action' &&
-          top.action &&
-          top.action.mergeKey === mergeKey &&
-          top.action.scopeKey === action.scopeKey &&
-          mergeWindowMs > 0 &&
-          now - top.entry.timestamp <= mergeWindowMs
-        ) {
-          top.action = {
-            ...top.action,
-            ...action,
-            id: top.entry.id,
-            redo: action.redo,
-            undo: top.action.undo,
-          };
-          top.entry = {
-            ...top.entry,
-            ...(action.label !== undefined ? { label: action.label } : {}),
+      const mergeKey = action.mergeKey || undefined;
+      const top = mergeKey ? undoStack.at(-1) : undefined;
+      const win = action.mergeWindowMs ?? top?.action?.mergeWindowMs ?? 500;
+      let id: string;
+      if (
+        mergeKey &&
+        top?.entry.kind === 'action' &&
+        top.action?.mergeKey === mergeKey &&
+        top.action.scopeKey === action.scopeKey &&
+        win > 0 &&
+        now - top.entry.timestamp <= win
+      ) {
+        ({ id } = top.entry);
+        top.action = { ...top.action, ...action, id, undo: top.action.undo };
+        top.entry = {
+          ...top.entry,
+          ...(action.label !== undefined && { label: action.label }),
+          timestamp: now,
+        };
+      } else {
+        id = action.id ?? `action-${(seq += 1)}`;
+        pushCapped(undoStack, {
+          action,
+          entry: {
+            id,
+            ...(action.scopeKey !== undefined && { key: action.scopeKey }),
+            kind: 'action',
+            ...(action.label !== undefined && { label: action.label }),
             timestamp: now,
-          };
-          redoStack.length = 0;
-          notify();
-          return top.entry.id;
-        }
-      }
-      let { id } = action;
-      if (id === undefined) {
-        seq += 1;
-        id = `action-${seq}`;
-      }
-      const entry: HistoryCoordinatorEntry = {
-        id,
-        ...(action.scopeKey !== undefined ? { key: action.scopeKey } : {}),
-        kind: 'action',
-        ...(action.label !== undefined ? { label: action.label } : {}),
-        timestamp: now,
-      };
-      undoStack.push({ action, entry });
-      if (undoStack.length > maxDepth) {
-        undoStack.splice(0, undoStack.length - maxDepth);
+          },
+        });
       }
       redoStack.length = 0;
       notify();
@@ -794,17 +669,13 @@ export function createHistoryCoordinator(
     },
     redo: () => executeStack('redo'),
     remove: (id) => {
-      const uIdx = undoStack.findIndex((i) => i.entry.id === id);
-      if (uIdx !== -1) {
-        undoStack.splice(uIdx, 1);
-        notify();
-        return true;
-      }
-      const rIdx = redoStack.findIndex((i) => i.entry.id === id);
-      if (rIdx !== -1) {
-        redoStack.splice(rIdx, 1);
-        notify();
-        return true;
+      for (const stack of [undoStack, redoStack]) {
+        const idx = stack.findIndex((i) => i.entry.id === id);
+        if (idx !== -1) {
+          stack.splice(idx, 1);
+          notify();
+          return true;
+        }
       }
       return false;
     },
@@ -822,8 +693,7 @@ export function createHistoryCoordinator(
     undoAction: async (id) => {
       if (busy) return { handled: false, status: 'busy' };
       const idx = undoStack.findIndex((i) => i.entry.id === id);
-      if (idx === -1) return { handled: false, status: 'empty' };
-      const item = undoStack[idx];
+      const item = idx !== -1 ? undoStack[idx] : undefined;
       if (!item) return { handled: false, status: 'empty' };
       const isTop = idx === undoStack.length - 1;
       busy = true;
@@ -834,15 +704,8 @@ export function createHistoryCoordinator(
           return result;
         }
         const curIdx = undoStack.indexOf(item);
-        if (curIdx !== -1) {
-          undoStack.splice(curIdx, 1);
-        }
-        if (result.status === 'applied' && isTop) {
-          redoStack.push(item);
-          if (redoStack.length > maxDepth) {
-            redoStack.splice(0, redoStack.length - maxDepth);
-          }
-        }
+        if (curIdx !== -1) undoStack.splice(curIdx, 1);
+        if (result.status === 'applied' && isTop) pushCapped(redoStack, item);
         notify();
         return result;
       } finally {

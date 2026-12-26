@@ -3,46 +3,42 @@ import {
   type Descendant,
   type ElementNode,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
   type Path,
   recordProjectedNodeOrigin,
   type TextNode,
 } from '../core';
+import { getAuthoredEntries, isFormatMark } from './node-helpers';
 import {
-  applyAcceptedReverts,
+  applyNodeProjectionReverts,
   coalesceProjectedTextLeaves,
-  extractFirstProjectedContentBlock,
   getAuthoredMarkVerdictOutcome,
-  getExtendedAuthoredEntries,
   isAuthoredMarkVerdictSettled,
-  isExtendedReviewMarkKey,
   isPlainRec,
-  isProjectedBlockContainer,
-  isProjectedEmptyTextBlock,
   isTableCell,
+  mergeProjectedSiblingIntoPrev,
   stripInlineAuthoredProps,
 } from './projection-inline-helpers';
 import type { AuthoredFormatProjection } from './projection-suggestions';
+import { COLLECTED_INLINE_KINDS } from './review/inline';
+import { firstNonEmptyString } from './verdict-helpers';
+
+const EXTENDED_MARK_KINDS = new Set<string>([
+  'end',
+  'format',
+  'reserve',
+  'unwrap',
+  'wrap',
+]);
 
 export function hasExtendedInlineMarks(nodes: readonly Descendant[]): boolean {
-  for (const node of nodes) {
-    for (const m of getExtendedAuthoredEntries(node)) {
-      if (
-        m.kind === 'wrap' ||
-        m.kind === 'unwrap' ||
-        m.kind === 'format' ||
-        m.kind === 'end' ||
-        m.kind === 'reserve'
-      ) {
-        return true;
-      }
-    }
-    if (isElementNode(node) && hasExtendedInlineMarks(node.children)) {
-      return true;
-    }
-  }
-  return false;
+  return nodes.some(
+    (node) =>
+      getAuthoredEntries(node).some(
+        (m) => typeof m.kind === 'string' && EXTENDED_MARK_KINDS.has(m.kind)
+      ) ||
+      (isElementNode(node) && hasExtendedInlineMarks(node.children))
+  );
 }
 
 export function countExtendedPendingInlineIds(
@@ -55,30 +51,20 @@ export function countExtendedPendingInlineIds(
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
     const path = [...prefix, i];
-    const entries = getExtendedAuthoredEntries(node);
+    const entries = getAuthoredEntries(node);
     for (let j = 0; j < entries.length; j += 1) {
       const entry = entries[j];
-      if (isAuthoredMarkVerdictSettled(entry, verdicts)) continue;
-      const { kind } = entry;
       if (
-        kind !== 'insert' &&
-        kind !== 'delete' &&
-        kind !== 'format' &&
-        kind !== 'update' &&
-        kind !== 'unwrap' &&
-        kind !== 'wrap' &&
-        kind !== 'split' &&
-        kind !== 'join'
+        isAuthoredMarkVerdictSettled(entry, verdicts) ||
+        typeof entry.kind !== 'string' ||
+        !COLLECTED_INLINE_KINDS.has(entry.kind)
       ) {
         continue;
       }
-      const id =
-        typeof entry.change === 'string' && entry.change.length > 0
-          ? entry.change
-          : typeof entry.id === 'string' && entry.id.length > 0
-            ? entry.id
-            : `inline_${root ?? 'main'}_${path.join('_')}_${j}`;
-      out.add(id);
+      out.add(
+        firstNonEmptyString(entry.change, entry.id) ??
+          `inline_${root ?? 'main'}_${path.join('_')}_${j}`
+      );
     }
     if (isElementNode(node)) {
       countExtendedPendingInlineIds(node.children, root, path, out, verdicts);
@@ -95,7 +81,6 @@ export function resolveExtendedInlineProjectionNodes(
 ): Descendant[] {
   const out: Descendant[] = [];
   for (const node of nodes) {
-    const entries = getExtendedAuthoredEntries(node);
     let hasDelete = false;
     let hasInsert = false;
     let hasWrap = false;
@@ -106,7 +91,7 @@ export function resolveExtendedInlineProjectionNodes(
     let settledLift = false;
     const settledRevertEntries: Array<Record<string, unknown>> = [];
     const pendingEntries: Array<Record<string, unknown>> = [];
-    for (const m of entries) {
+    for (const m of getAuthoredEntries(node)) {
       const outcome = getAuthoredMarkVerdictOutcome(m, verdicts);
       if (outcome !== null) {
         if (outcome === 'accepted') {
@@ -115,9 +100,7 @@ export function resolveExtendedInlineProjectionNodes(
         } else if (outcome === 'rejected') {
           if (m.kind === 'insert') settledOmit = true;
           else if (m.kind === 'wrap') settledLift = true;
-          else if (m.kind === 'format' || m.kind === 'update') {
-            settledRevertEntries.push(m);
-          }
+          else if (isFormatMark(m)) settledRevertEntries.push(m);
         }
         continue;
       }
@@ -149,19 +132,15 @@ export function resolveExtendedInlineProjectionNodes(
     }
 
     const revertEntries =
-      mode === 'accepted'
-        ? pendingEntries.filter(
-            (m) => m.kind === 'format' || m.kind === 'update'
-          )
-        : [];
+      mode === 'accepted' ? pendingEntries.filter(isFormatMark) : [];
     if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(node);
-      if (settledRevertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, settledRevertEntries);
-      }
-      if (revertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, revertEntries);
-      }
+      applyNodeProjectionReverts(
+        cleaned,
+        mode,
+        settledRevertEntries,
+        revertEntries
+      );
       const nextLeaf = cleaned as unknown as TextNode;
       recordProjectedNodeOrigin(nextLeaf, node);
       out.push(nextLeaf);
@@ -169,7 +148,7 @@ export function resolveExtendedInlineProjectionNodes(
     }
 
     if (isElementNode(node)) {
-      const hadInlineChild = node.children.some((c) => isTextNode(c));
+      const hadInlineChild = node.children.some(isTextNode);
       const nextChildren = resolveExtendedInlineProjectionNodes(
         node.children,
         mode,
@@ -179,110 +158,44 @@ export function resolveExtendedInlineProjectionNodes(
       );
       if (retainInserts && !nextChildren.length) continue;
 
-      // Accepted wrap lifts children; proposed unwrap lifts children.
-      const shouldLift =
+      if (
         settledLift ||
         (mode === 'accepted' && hasWrap) ||
-        (mode === 'proposed' && hasUnwrap);
-      if (shouldLift) {
+        (mode === 'proposed' && hasUnwrap)
+      ) {
         out.push(...nextChildren);
         continue;
       }
 
       if (node.children.length > 0 && nextChildren.length === 0) {
-        if (hadInlineChild) {
-          nextChildren.push({ text: '' });
-        } else {
-          continue;
-        }
+        if (hadInlineChild) nextChildren.push({ text: '' });
+        else continue;
       }
 
-      const shouldMergeIntoPrev =
+      let projectedChildren = nextChildren;
+      if (
         ((mode === 'accepted' && hasSplit) ||
           (mode === 'proposed' && hasJoin)) &&
         out.length > 0 &&
-        isElementNode(out.at(-1));
-      let projectedChildren = nextChildren;
-      if (shouldMergeIntoPrev) {
-        const prevEl = out.at(-1) as ElementNode;
-        const isProposedJoin = mode === 'proposed' && hasJoin;
-        const prevIsEmpty = isProjectedEmptyTextBlock(prevEl);
-        const prevIsContainer = isProjectedBlockContainer(
-          prevEl.type,
-          prevEl.children
+        isElementNode(out.at(-1))
+      ) {
+        const merged = mergeProjectedSiblingIntoPrev(
+          out,
+          node,
+          nextChildren,
+          mode === 'proposed' && hasJoin
         );
-        const curIsContainer = isProjectedBlockContainer(
-          node.type,
-          nextChildren
-        );
-        if (node.type === 'table' || prevEl.type === 'table') {
-          if (
-            isProposedJoin &&
-            node.type === 'table' &&
-            prevEl.type === 'paragraph' &&
-            prevIsEmpty
-          ) {
-            out.pop();
-          }
-        } else if (
-          isProposedJoin &&
-          prevIsEmpty &&
-          !prevIsContainer &&
-          !curIsContainer &&
-          prevEl.type !== node.type &&
-          prevEl.type !== 'summary'
-        ) {
-          out.pop();
-        } else if (!prevIsContainer && curIsContainer) {
-          const pulled = extractFirstProjectedContentBlock(nextChildren);
-          if (pulled) {
-            const mergedEl: ElementNode = {
-              ...prevEl,
-              children: coalesceProjectedTextLeaves([
-                ...prevEl.children,
-                ...pulled.extracted,
-              ]),
-            };
-            recordProjectedNodeOrigin(mergedEl, prevEl);
-            out[out.length - 1] = mergedEl;
-            if (pulled.remaining.length === 0) continue;
-            projectedChildren = pulled.remaining;
-          }
-        } else if (
-          !prevIsContainer ||
-          (curIsContainer && prevEl.type === node.type)
-        ) {
-          const mergedChildren = coalesceProjectedTextLeaves([
-            ...prevEl.children,
-            ...nextChildren,
-          ]);
-          const mergedEl: ElementNode = {
-            ...prevEl,
-            children: mergedChildren,
-          };
-          recordProjectedNodeOrigin(mergedEl, prevEl);
-          out[out.length - 1] = mergedEl;
-          continue;
-        }
+        if (merged.consumed) continue;
+        ({ projectedChildren } = merged);
       }
 
-      const cleaned: Record<string, unknown> = {};
-      for (const key of Object.keys(node)) {
-        if (
-          key === 'children' ||
-          isExtendedReviewMarkKey(key) ||
-          !isSafeObjectKey(key)
-        ) {
-          continue;
-        }
-        cleaned[key] = cloneValue((node as Record<string, unknown>)[key]);
-      }
-      if (settledRevertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, settledRevertEntries);
-      }
-      if (revertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, revertEntries);
-      }
+      const cleaned = stripInlineAuthoredProps(node, true);
+      applyNodeProjectionReverts(
+        cleaned,
+        mode,
+        settledRevertEntries,
+        revertEntries
+      );
       if (mode === 'proposed') {
         for (const entry of pendingEntries) {
           if (

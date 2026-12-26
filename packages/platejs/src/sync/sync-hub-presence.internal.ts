@@ -390,42 +390,48 @@ export function createSyncPresenceStore(deps: {
       );
     }
 
-    if (kind === 'reservation' || (peer && 'reservation' in frame)) {
+    const upsertSimple = <TVal, TEntry>(
+      map: Map<string, TEntry>,
+      val: TVal | null | undefined,
+      wrap: (v: TVal, peerId: string) => TEntry
+    ) => {
       if (!peer) return false;
-      const reservation = frame.reservation as
-        | SyncRemoteReservation['reservation']
-        | null
-        | undefined;
-      if (!reservation) reservations.delete(peer);
-      else {
-        reservations.set(peer, {
-          actor,
-          meta: extractMeta(frame),
-          peer,
-          reservation,
-        });
-      }
+      if (!val) map.delete(peer);
+      else map.set(peer, wrap(val, peer));
       notifyAll(cursorListeners);
       return true;
+    };
+
+    if (kind === 'reservation' || (peer && 'reservation' in frame)) {
+      return upsertSimple(
+        reservations,
+        frame.reservation as
+          | SyncRemoteReservation['reservation']
+          | null
+          | undefined,
+        (reservation, peerId) => ({
+          actor,
+          meta: extractMeta(frame),
+          peer: peerId,
+          reservation,
+        })
+      );
     }
 
     if (kind === 'recordSelection' || (peer && 'recordSelection' in frame)) {
-      if (!peer) return false;
-      const recordSelection = frame.recordSelection as
-        | SyncRemoteRecordSelection['recordSelection']
-        | null
-        | undefined;
-      if (!recordSelection) recordSelections.delete(peer);
-      else {
-        recordSelections.set(peer, {
+      return upsertSimple(
+        recordSelections,
+        frame.recordSelection as
+          | SyncRemoteRecordSelection['recordSelection']
+          | null
+          | undefined,
+        (recordSelection, peerId) => ({
           actor,
           meta: extractMeta(frame),
-          peer,
+          peer: peerId,
           recordSelection,
-        });
-      }
-      notifyAll(cursorListeners);
-      return true;
+        })
+      );
     }
 
     if (kind === 'follow' || (peer && 'follow' in frame)) {
@@ -454,6 +460,22 @@ export function createSyncPresenceStore(deps: {
     }
 
     return false;
+  };
+
+  const setLocalSurface = <T extends { readonly surface?: string }>(
+    kind: 'pointer' | 'viewport',
+    map: Map<string, T>,
+    listeners: Map<string, Set<() => void>>,
+    value: T | null
+  ) => {
+    if (value === null) map.clear();
+    else map.set(value.surface ?? '*', value);
+    emitPresence(
+      kind,
+      { [kind]: value, surface: value?.surface },
+      { [kind]: value }
+    );
+    notifySurfaceMap(listeners, value?.surface);
   };
 
   return {
@@ -507,42 +529,26 @@ export function createSyncPresenceStore(deps: {
     setPresenceMeta: (meta: SyncPresenceMeta | null) => {
       localPresenceMeta = meta;
       if (controllerOwnsTransport() && setControllerPresenceMeta(meta)) {
-        emitEvent({
-          data: { meta },
-          name: 'presence:meta',
-          type: 'presence',
-        });
+        emitEvent({ data: { meta }, name: 'presence:meta', type: 'presence' });
       } else {
         emitPresence('meta', { meta }, { meta });
       }
       notifyAll(cursorListeners);
     },
-    setPresencePointer: (pointer: SyncPresencePointer | null) => {
-      if (pointer === null) {
-        localPresencePointers.clear();
-      } else {
-        localPresencePointers.set(pointer.surface ?? '*', pointer);
-      }
-      emitPresence(
+    setPresencePointer: (pointer: SyncPresencePointer | null) =>
+      setLocalSurface(
         'pointer',
-        { pointer, surface: pointer?.surface },
-        { pointer }
-      );
-      notifySurfaceMap(pointerListeners, pointer?.surface);
-    },
-    setPresenceViewport: (viewport: SyncPresenceViewport | null) => {
-      if (viewport === null) {
-        localPresenceViewports.clear();
-      } else {
-        localPresenceViewports.set(viewport.surface ?? '*', viewport);
-      }
-      emitPresence(
+        localPresencePointers,
+        pointerListeners,
+        pointer
+      ),
+    setPresenceViewport: (viewport: SyncPresenceViewport | null) =>
+      setLocalSurface(
         'viewport',
-        { surface: viewport?.surface, viewport },
-        { viewport }
-      );
-      notifySurfaceMap(viewportListeners, viewport?.surface);
-    },
+        localPresenceViewports,
+        viewportListeners,
+        viewport
+      ),
     updatePresence: (meta: SyncPresenceMeta) => {
       localPresenceMeta = { ...localPresenceMeta, ...meta };
       if (

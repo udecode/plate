@@ -107,10 +107,43 @@ export function createPendingConflictTracker(deps: {
     }
   };
 
+  const pushStepsKept = (
+    env: Pick<WireEnvelopeV4, 'actorId' | 'clientSeq'>,
+    id: string,
+    stepsCopy: readonly Step[],
+    text: string,
+    fallbackPreview: string,
+    reason: SyncKeptItem['reason']
+  ) => {
+    pushKeptItem(
+      {
+        createdAt: Date.now(),
+        exportChange: () => ({
+          actorId: env.actorId,
+          clientSeq: env.clientSeq,
+          steps: stepsCopy,
+        }),
+        id,
+        preview: clipKeptPreview(text) || fallbackPreview,
+        ...(stepsCopy.length > 0
+          ? {
+              previewDocuments: () =>
+                previewKeptStepsDocuments(
+                  () => cloneValue(valueGet(editor)),
+                  stepsCopy
+                ),
+            }
+          : {}),
+        reason,
+        text,
+      },
+      stepsCopy
+    );
+  };
+
   const detectWipedPendingConflicts = (ctrl: SyncControllerApi | null) => {
     if (!ctrl || pendingSnapshots.size === 0) return;
-    const pendingList = [...ctrl.getPendingOutbound()];
-    for (const pending of pendingList) {
+    for (const pending of [...ctrl.getPendingOutbound()]) {
       if (pending.encryptedPayload !== undefined) continue;
       if (Array.isArray(pending.steps) && pending.steps.length > 0) continue;
       const key = `${pending.actorId}:${pending.clientSeq}`;
@@ -122,27 +155,13 @@ export function createPendingConflictTracker(deps: {
       } catch {
         // Ignore if already removed.
       }
-      const stepsCopy = cloneValue(saved.env.steps);
-      const preview = clipKeptPreview(saved.text) || 'Conflicting edit';
-      pushKeptItem(
-        {
-          createdAt: Date.now(),
-          exportChange: () => ({
-            actorId: saved.env.actorId,
-            clientSeq: saved.env.clientSeq,
-            steps: stepsCopy,
-          }),
-          id: `kept:${key}`,
-          preview,
-          previewDocuments: () =>
-            previewKeptStepsDocuments(
-              () => cloneValue(valueGet(editor)),
-              stepsCopy
-            ),
-          reason: { kind: 'conflict' },
-          text: saved.text,
-        },
-        stepsCopy
+      pushStepsKept(
+        saved.env,
+        `kept:${key}`,
+        cloneValue(saved.env.steps),
+        saved.text,
+        'Conflicting edit',
+        { kind: 'conflict' }
       );
     }
   };
@@ -160,41 +179,22 @@ export function createPendingConflictTracker(deps: {
       return;
     }
     if (!result.rejected) return;
-
     const reasonText = typeof rec.reason === 'string' ? rec.reason : 'refused';
     const stepsCopy = cloneValue(result.steps);
-    const stepsText = extractStepsText(stepsCopy);
-    const preview = clipKeptPreview(stepsText) || reasonText;
     pendingSnapshots.delete(key);
-    pushKeptItem(
+    pushStepsKept(
+      env,
+      typeof rec.id === 'string' ? rec.id : `kept:${key}`,
+      stepsCopy,
+      extractStepsText(stepsCopy),
+      reasonText,
       {
-        createdAt: Date.now(),
-        exportChange: () => ({
-          actorId: env.actorId,
-          clientSeq: env.clientSeq,
-          steps: stepsCopy,
-        }),
-        id: typeof rec.id === 'string' ? rec.id : `kept:${key}`,
-        preview,
-        ...(stepsCopy.length > 0
-          ? {
-              previewDocuments: () =>
-                previewKeptStepsDocuments(
-                  () => cloneValue(valueGet(editor)),
-                  stepsCopy
-                ),
-            }
+        ...(typeof rec.code === 'string' && rec.code.length > 0
+          ? { code: rec.code }
           : {}),
-        reason: {
-          ...(typeof rec.code === 'string' && rec.code.length > 0
-            ? { code: rec.code }
-            : {}),
-          kind: 'refused',
-          reason: reasonText,
-        },
-        text: stepsText,
-      },
-      stepsCopy
+        kind: 'refused',
+        reason: reasonText,
+      }
     );
   };
 
@@ -229,34 +229,31 @@ export function decideSyncKeptAction(params: {
     resolveKeptItem,
     viewEditor,
   } = params;
+  const refuse = (
+    reason: Extract<SyncKeptResult, { readonly status: 'refused' }>['reason']
+  ): Promise<SyncKeptResult> => Promise.resolve({ reason, status: 'refused' });
 
-  if (cachedStatus.connection === 'stopped') {
-    return Promise.resolve({ reason: 'stopped', status: 'refused' });
-  }
-
+  if (cachedStatus.connection === 'stopped') return refuse('stopped');
   if (
     viewEditor.state.readOnly ||
     ctrl?.isReadOnly() ||
     cachedStatus.access === 'read' ||
     cachedStatus.access === 'none'
   ) {
-    return Promise.resolve({ reason: 'blocked', status: 'refused' });
+    return refuse('blocked');
   }
 
   const entry = ctrl
     ? ctrl.getKeptEntry(id)
     : (fallbackKeptEntries.find((candidate) => candidate.item.id === id) ??
       null);
-  if (!entry) {
-    return Promise.resolve({ reason: 'missing', status: 'refused' });
-  }
+  if (!entry) return refuse('missing');
   if (action === 'discard') {
     resolveKeptItem(id, action);
     return Promise.resolve({ status: 'discarded' });
   }
-
   if (action === 'apply' && cachedStatus.access === 'suggest') {
-    return Promise.resolve({ reason: 'blocked', status: 'refused' });
+    return refuse('blocked');
   }
 
   const authoredPort:
@@ -269,21 +266,18 @@ export function decideSyncKeptAction(params: {
     | undefined = viewEditor.getPort(AuthoredPolicyPort);
 
   if (action === 'apply' && authoredPort?.getMode() === 'suggesting') {
-    return Promise.resolve({ reason: 'suggesting', status: 'refused' });
+    return refuse('suggesting');
   }
   const withViewAuthored =
     typeof authoredPort?.withViewAuthored === 'function'
       ? authoredPort.withViewAuthored.bind(authoredPort)
       : null;
-  if (action === 'suggest' && !withViewAuthored) {
-    return Promise.resolve({ reason: 'suggesting', status: 'refused' });
-  }
+  if (action === 'suggest' && !withViewAuthored) return refuse('suggesting');
 
-  const runForAction = (fn: () => boolean): boolean => {
-    if (action !== 'suggest') return fn();
-    if (!withViewAuthored) return false;
-    return withViewAuthored({ intent: 'propose' }, fn);
-  };
+  const runForAction = (fn: () => boolean): boolean =>
+    action === 'suggest'
+      ? Boolean(withViewAuthored?.({ intent: 'propose' }, fn))
+      : fn();
 
   let committed = false;
   const origin = action === 'suggest' ? 'sync:kept:suggest' : 'sync:kept:apply';
@@ -292,62 +286,50 @@ export function decideSyncKeptAction(params: {
     if (entry.steps && entry.steps.length > 0) {
       if (action === 'suggest') {
         const replaySteps = entry.steps;
-        committed = runForAction(() => {
-          const result = editor.tx(
-            (tx) => {
-              for (const step of replaySteps) {
-                tx.pushStep(step);
-              }
-            },
-            { origin }
-          );
-          return result !== null;
-        });
+        committed = runForAction(
+          () =>
+            editor.tx(
+              (tx) => {
+                for (const step of replaySteps) tx.pushStep(step);
+              },
+              { origin }
+            ) !== null
+        );
       } else {
-        const result = editor.applySteps(entry.steps, { origin });
-        committed = result !== null;
+        committed = editor.applySteps(entry.steps, { origin }) !== null;
       }
     } else if (action !== 'suggest' && preview?.after) {
-      committed = runForAction(() => {
-        const result = editor.tx(
-          (tx) => {
-            valueReplace(tx, preview.after);
-          },
-          { origin }
-        );
-        return result !== null;
-      });
+      committed = runForAction(
+        () =>
+          editor.tx((tx) => valueReplace(tx, preview.after), { origin }) !==
+          null
+      );
     } else if (entry.item.text) {
-      committed = runForAction(() => {
-        const result = editor.tx(
-          (tx) => {
-            const count = plateBlockCount(editor);
-            nodesInsert(
-              tx,
-              [{ children: [{ text: entry.item.text }], type: 'paragraph' }],
-              { at: [count] }
-            );
-          },
-          { origin }
-        );
-        return result !== null;
-      });
+      committed = runForAction(
+        () =>
+          editor.tx(
+            (tx) => {
+              nodesInsert(
+                tx,
+                [{ children: [{ text: entry.item.text }], type: 'paragraph' }],
+                { at: [plateBlockCount(editor)] }
+              );
+            },
+            { origin }
+          ) !== null
+      );
     } else {
       committed = action !== 'suggest';
     }
   } catch {
-    return Promise.resolve({ reason: 'stale', status: 'refused' });
+    return refuse('stale');
   }
 
-  if (!committed) {
-    return Promise.resolve({ reason: 'failed', status: 'refused' });
-  }
-
+  if (!committed) return refuse('failed');
   resolveKeptItem(id, action);
   flushOutboundToTransport();
-  const seq = (readController()?.getRevision() ?? 0) + 1;
   return Promise.resolve({
-    seq,
+    seq: (readController()?.getRevision() ?? 0) + 1,
     status: action === 'suggest' ? 'suggested' : 'applied',
   });
 }

@@ -44,43 +44,36 @@ export const waitForHistoryCoordinatorAttachment = (
   key: string,
   options?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>
 ): Promise<boolean> => {
-  const isAttached = () =>
+  const attached = () =>
     coordinator.getActiveKey() === key || coordinator.matchesEditorId(key);
-
-  if (isAttached()) return Promise.resolve(true);
-  if (!coordinator.getRetainedKeys().includes(key)) {
+  if (attached()) return Promise.resolve(true);
+  if (
+    options?.signal?.aborted ||
+    !coordinator.getRetainedKeys().includes(key)
+  ) {
     return Promise.resolve(false);
   }
-  if (options?.signal?.aborted) return Promise.resolve(false);
-
   return new Promise<boolean>((resolve) => {
-    let settled = false;
+    let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe: (() => void) | null = null;
-
-    const finish = (value: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
+    let unsub: (() => void) | null = null;
+    const finish = (v: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       options?.signal?.removeEventListener('abort', onAbort);
-      unsubscribe?.();
-      unsubscribe = null;
-      resolve(value);
+      unsub?.();
+      unsub = null;
+      resolve(v);
     };
-
     const onAbort = () => finish(false);
-
     const check = () => {
-      if (isAttached()) {
-        finish(true);
-      } else if (!coordinator.getRetainedKeys().includes(key)) {
-        finish(false);
-      }
+      if (attached()) finish(true);
+      else if (!coordinator.getRetainedKeys().includes(key)) finish(false);
     };
-
-    unsubscribe = coordinator.subscribe(check);
+    unsub = coordinator.subscribe(check);
     options?.signal?.addEventListener('abort', onAbort, { once: true });
-    timer = setTimeout(() => finish(false), options?.timeoutMs ?? 8000);
+    timer = setTimeout(onAbort, options?.timeoutMs ?? 8000);
     check();
   });
 };

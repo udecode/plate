@@ -10,9 +10,8 @@ import {
 import type { AuthoredApi } from './contracts';
 import {
   isReviewMarkKey,
-  isTableCellElement,
-  isTableElement,
-  isTableRowElement,
+  isTablePart,
+  isVoidLikeHeuristic,
   stripReviewMarksFromNode,
 } from './node-helpers';
 import { isPlainRecord } from './verdict-helpers';
@@ -32,30 +31,11 @@ export function markPastedNodesInserted(
 ): Descendant[] {
   return nodes.map((node) => {
     const clean = stripReviewMarksFromNode(node);
-    if (isTextNode(clean)) {
-      return {
-        ...clean,
-        authored: [makeMark()],
-      };
+    if (isTextNode(clean) || isVoidLikeHeuristic(clean)) {
+      return { ...clean, authored: [makeMark()] };
     }
     if (isElementNode(clean)) {
-      const isVoidLike =
-        clean.children.length === 1 &&
-        isTextNode(clean.children[0]) &&
-        clean.children[0].text === '' &&
-        clean.type !== 'paragraph' &&
-        clean.type !== 'p';
-      if (isVoidLike) {
-        return {
-          ...clean,
-          authored: [makeMark()],
-        };
-      }
-      const isGridPart =
-        isTableElement(clean) ||
-        isTableRowElement(clean) ||
-        isTableCellElement(clean);
-      const shouldTagEl = markElements || isGridPart;
+      const shouldTagEl = markElements || isTablePart(clean);
       return {
         ...clean,
         ...(shouldTagEl ? { authored: [makeMark()] } : {}),
@@ -70,47 +50,50 @@ export function markPastedNodesInserted(
   });
 }
 
+const copySafeDecodedProps = (
+  raw: Readonly<Record<string, unknown>>,
+  target: Record<string, unknown>,
+  skipKeys: ReadonlySet<string>
+): void => {
+  for (const key of Object.keys(raw)) {
+    if (skipKeys.has(key) || isReviewMarkKey(key) || !isSafeObjectKey(key)) {
+      continue;
+    }
+    const val = raw[key];
+    if (val !== undefined && typeof val !== 'function') {
+      target[key] = cloneValue(val);
+    }
+  }
+};
+
+const TEXT_SKIP = new Set(['text']);
+const ELEMENT_SKIP = new Set(['children', 'type']);
+
 function sanitizeDecodedNode(raw: unknown): Descendant | null {
   if (!isPlainRecord(raw)) return null;
   if (typeof raw.text === 'string') {
     const leaf: Record<string, unknown> = { text: raw.text };
-    for (const key of Object.keys(raw)) {
-      if (key === 'text' || isReviewMarkKey(key) || !isSafeObjectKey(key)) {
-        continue;
-      }
-      const val = raw[key];
-      if (val !== undefined && typeof val !== 'function') {
-        leaf[key] = cloneValue(val);
-      }
-    }
+    copySafeDecodedProps(raw, leaf, TEXT_SKIP);
     return leaf as unknown as TextNode;
   }
   if (typeof raw.type === 'string' && Array.isArray(raw.children)) {
-    const children: Descendant[] = [];
-    for (const child of raw.children) {
-      const parsed = sanitizeDecodedNode(child);
-      if (parsed) children.push(parsed);
-    }
+    const children = sanitizeNodeList(raw.children);
     if (children.length === 0) children.push({ text: '' });
     const el: Record<string, unknown> = { children, type: raw.type };
-    for (const key of Object.keys(raw)) {
-      if (
-        key === 'type' ||
-        key === 'children' ||
-        isReviewMarkKey(key) ||
-        !isSafeObjectKey(key)
-      ) {
-        continue;
-      }
-      const val = raw[key];
-      if (val !== undefined && typeof val !== 'function') {
-        el[key] = cloneValue(val);
-      }
-    }
+    copySafeDecodedProps(raw, el, ELEMENT_SKIP);
     return el as unknown as ElementNode;
   }
   return null;
 }
+
+const sanitizeNodeList = (items: readonly unknown[]): Descendant[] => {
+  const out: Descendant[] = [];
+  for (const item of items) {
+    const clean = sanitizeDecodedNode(item);
+    if (clean) out.push(clean);
+  }
+  return out;
+};
 
 export interface DecodedEditorFragmentSlice {
   readonly content: readonly Descendant[];
@@ -125,12 +108,11 @@ export function decodeEditorFragmentHtml(
 ): DecodedEditorFragmentSlice | null {
   const match = /data-editor-fragment=(?:"([^"]+)"|'([^']+)')/i.exec(html);
   const rawEncoded = match?.[1] ?? match?.[2];
-  if (!rawEncoded) return null;
+  if (!rawEncoded || typeof globalThis.atob !== 'function') return null;
   try {
-    if (typeof globalThis.atob !== 'function') return null;
-    const decodedStr = globalThis.atob(rawEncoded);
-    const json = decodeURIComponent(decodedStr);
-    const parsed = JSON.parse(json) as {
+    const parsed = JSON.parse(
+      decodeURIComponent(globalThis.atob(rawEncoded))
+    ) as {
       readonly slice?: {
         readonly content?: readonly unknown[];
         readonly openEnd?: unknown;
@@ -140,44 +122,28 @@ export function decodeEditorFragmentHtml(
       };
     };
     const rawSlice = parsed?.slice;
-    const content = rawSlice?.content;
-    if (!Array.isArray(content) || content.length === 0) return null;
-    const nodes: Descendant[] = [];
-    for (const item of content) {
-      const clean = sanitizeDecodedNode(item);
-      if (clean) nodes.push(clean);
+    if (!Array.isArray(rawSlice?.content) || rawSlice.content.length === 0) {
+      return null;
     }
+    const nodes = sanitizeNodeList(rawSlice.content);
     if (nodes.length === 0) return null;
     let sanitizedRoots: Record<string, readonly Descendant[]> | undefined;
-    if (isPlainRecord(rawSlice?.roots)) {
+    if (isPlainRecord(rawSlice.roots)) {
       const rootsOut: Record<string, readonly Descendant[]> = {};
       for (const [rootKey, rawRootNodes] of Object.entries(rawSlice.roots)) {
-        if (!isSafeObjectKey(rootKey) || !Array.isArray(rawRootNodes)) continue;
-        const cleanRootNodes: Descendant[] = [];
-        for (const item of rawRootNodes) {
-          const clean = sanitizeDecodedNode(item);
-          if (clean) cleanRootNodes.push(clean);
+        if (isSafeObjectKey(rootKey) && Array.isArray(rawRootNodes)) {
+          rootsOut[rootKey] = sanitizeNodeList(rawRootNodes);
         }
-        rootsOut[rootKey] = cleanRootNodes;
       }
-      if (Object.keys(rootsOut).length > 0) {
-        sanitizedRoots = rootsOut;
-      }
+      if (Object.keys(rootsOut).length > 0) sanitizedRoots = rootsOut;
     }
-    const openStart =
-      typeof rawSlice?.openStart === 'number' &&
-      Number.isFinite(rawSlice.openStart)
-        ? rawSlice.openStart
-        : 0;
-    const openEnd =
-      typeof rawSlice?.openEnd === 'number' && Number.isFinite(rawSlice.openEnd)
-        ? rawSlice.openEnd
-        : 0;
+    const readEdge = (v: unknown) =>
+      typeof v === 'number' && Number.isFinite(v) ? v : 0;
     return {
       content: nodes,
-      openEnd,
-      openStart,
-      ...(isPlainRecord(rawSlice?.records)
+      openEnd: readEdge(rawSlice.openEnd),
+      openStart: readEdge(rawSlice.openStart),
+      ...(isPlainRecord(rawSlice.records)
         ? { records: cloneValue(rawSlice.records) }
         : {}),
       ...(sanitizedRoots ? { roots: sanitizedRoots } : {}),

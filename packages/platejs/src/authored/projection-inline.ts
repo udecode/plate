@@ -7,19 +7,17 @@ import {
   type TextNode,
 } from '../core';
 import { getProjectedNodeOrigin } from '../core/clone';
+import { getAuthoredEntries } from './node-helpers';
 import { resolveExtendedInlineProjectionNodes } from './projection-extended';
 import {
-  applyAcceptedReverts,
+  applyNodeProjectionReverts,
   BLOCK_LIKE_TYPES,
   coalesceProjectedTextLeaves,
   collectInlineMarkKinds,
   countDescendantInlinePending,
-  extractFirstProjectedContentBlock,
-  getExtendedAuthoredEntries,
   hasOwnInlineAuthoredProps,
-  isProjectedBlockContainer,
-  isProjectedEmptyTextBlock,
   isTableCell,
+  mergeProjectedSiblingIntoPrev,
   stripInlineAuthoredProps,
 } from './projection-inline-helpers';
 import type { AuthoredFormatProjection } from './projection-suggestions';
@@ -43,6 +41,15 @@ const RESOLVED_INLINE_NODE_CACHE: Readonly<
 };
 
 const EMPTY_STRING_ARRAY: readonly string[] = Object.freeze([]);
+const NO_MARKS = {
+  hasDelete: false,
+  hasInsert: false,
+  hasJoin: false,
+  hasSplit: false,
+  revertEntries: [] as ReadonlyArray<Readonly<Record<string, unknown>>>,
+  settledOmit: false,
+  settledRevertEntries: [] as ReadonlyArray<Readonly<Record<string, unknown>>>,
+};
 
 function resolveInlineAuthoredNodesInternal(
   nodes: readonly Descendant[],
@@ -94,27 +101,24 @@ function resolveInlineAuthoredNodesInternal(
     } =
       ownProps || (isElementNode(node) && node.type === 'suggestion')
         ? collectInlineMarkKinds(node, localNamed, localAnon, verdicts)
-        : {
-            hasDelete: false,
-            hasInsert: false,
-            hasJoin: false,
-            hasSplit: false,
-            revertEntries: [] as ReadonlyArray<
-              Readonly<Record<string, unknown>>
-            >,
-            settledOmit: false,
-            settledRevertEntries: [] as ReadonlyArray<
-              Readonly<Record<string, unknown>>
-            >,
-          };
+        : NO_MARKS;
 
-    const emitLocalPending = (): readonly string[] => {
+    const emitAndCache = (
+      resolved: Descendant | null,
+      omitted: boolean,
+      cacheable = true
+    ) => {
       const list = localNamed.size > 0 ? [...localNamed] : EMPTY_STRING_ARRAY;
-      for (const pendingId of list) {
-        namedPendingIds.add(pendingId);
-      }
+      for (const pendingId of list) namedPendingIds.add(pendingId);
       anonCount.value += localAnon.value;
-      return list;
+      if (cacheable) {
+        modeCache?.set(node, {
+          anonymousPendingCount: localAnon.value,
+          namedPendingIds: list,
+          omitted,
+          resolved,
+        });
+      }
     };
 
     if (
@@ -135,9 +139,7 @@ function resolveInlineAuthoredNodesInternal(
         schemaLess &&
         mode === 'proposed' &&
         isTableCell(node) &&
-        getExtendedAuthoredEntries(node).some(
-          (entry) => entry.kind === 'delete'
-        )
+        getAuthoredEntries(node).some((entry) => entry.kind === 'delete')
           ? resolveExtendedInlineProjectionNodes(
               [node],
               mode,
@@ -147,41 +149,28 @@ function resolveInlineAuthoredNodesInternal(
             )[0]
           : null;
       if (retained) out.push(retained);
-      const pendingList = emitLocalPending();
-      modeCache?.set(node, {
-        anonymousPendingCount: localAnon.value,
-        namedPendingIds: pendingList,
-        omitted: !retained,
-        resolved: retained ?? null,
-      });
+      emitAndCache(retained ?? null, !retained);
       continue;
     }
 
     if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(node);
-      if (settledRevertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, settledRevertEntries);
-      }
-      if (mode === 'accepted' && revertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, revertEntries);
-      }
+      applyNodeProjectionReverts(
+        cleaned,
+        mode,
+        settledRevertEntries,
+        revertEntries
+      );
       const nextLeaf = cleaned as unknown as TextNode;
       recordProjectedNodeOrigin(nextLeaf, node);
-      const pendingList = emitLocalPending();
-      modeCache?.set(node, {
-        anonymousPendingCount: localAnon.value,
-        namedPendingIds: pendingList,
-        omitted: false,
-        resolved: nextLeaf,
-      });
+      emitAndCache(nextLeaf, false);
       out.push(nextLeaf);
       continue;
     }
 
     if (isElementNode(node)) {
       const hadInlineChild =
-        node.children.some((c) => isTextNode(c)) ||
-        BLOCK_LIKE_TYPES.has(node.type);
+        node.children.some(isTextNode) || BLOCK_LIKE_TYPES.has(node.type);
       const nextChildren = resolveInlineAuthoredNodesInternal(
         node.children,
         mode,
@@ -194,123 +183,52 @@ function resolveInlineAuthoredNodesInternal(
         if (hadInlineChild) {
           nextChildren.push({ text: '' });
         } else {
-          const pendingList = emitLocalPending();
-          modeCache?.set(node, {
-            anonymousPendingCount: localAnon.value,
-            namedPendingIds: pendingList,
-            omitted: true,
-            resolved: null,
-          });
+          emitAndCache(null, true);
           continue;
         }
       }
 
       const isSiblingMergeCandidate =
         (mode === 'accepted' && hasSplit) || (mode === 'proposed' && hasJoin);
-      const shouldMergeIntoPrev =
-        isSiblingMergeCandidate && out.length > 0 && isElementNode(out.at(-1));
       let projectedChildren = nextChildren;
-      if (shouldMergeIntoPrev) {
-        const prevEl = out.at(-1) as ElementNode;
-        const isProposedJoin = mode === 'proposed' && hasJoin;
-        const prevIsEmpty = isProjectedEmptyTextBlock(prevEl);
-        const prevIsContainer = isProjectedBlockContainer(
-          prevEl.type,
-          prevEl.children
+      if (
+        isSiblingMergeCandidate &&
+        out.length > 0 &&
+        isElementNode(out.at(-1))
+      ) {
+        const merged = mergeProjectedSiblingIntoPrev(
+          out,
+          node,
+          nextChildren,
+          mode === 'proposed' && hasJoin
         );
-        const curIsContainer = isProjectedBlockContainer(
-          node.type,
-          nextChildren
-        );
-        if (node.type === 'table' || prevEl.type === 'table') {
-          if (
-            isProposedJoin &&
-            node.type === 'table' &&
-            prevEl.type === 'paragraph' &&
-            prevIsEmpty
-          ) {
-            out.pop();
-          }
-        } else if (
-          isProposedJoin &&
-          prevIsEmpty &&
-          !prevIsContainer &&
-          !curIsContainer &&
-          prevEl.type !== node.type &&
-          prevEl.type !== 'summary'
-        ) {
-          out.pop();
-        } else if (!prevIsContainer && curIsContainer) {
-          const pulled = extractFirstProjectedContentBlock(nextChildren);
-          if (pulled) {
-            const mergedEl: ElementNode = {
-              ...prevEl,
-              children: coalesceProjectedTextLeaves([
-                ...prevEl.children,
-                ...pulled.extracted,
-              ]),
-            };
-            recordProjectedNodeOrigin(mergedEl, prevEl);
-            out[out.length - 1] = mergedEl;
-            if (pulled.remaining.length === 0) {
-              emitLocalPending();
-              continue;
-            }
-            projectedChildren = pulled.remaining;
-          }
-        } else if (
-          !prevIsContainer ||
-          (curIsContainer && prevEl.type === node.type)
-        ) {
-          emitLocalPending();
-          const combinedChildren = coalesceProjectedTextLeaves([
-            ...prevEl.children,
-            ...nextChildren,
-          ]);
-          const mergedEl: ElementNode = {
-            ...prevEl,
-            children: combinedChildren,
-          };
-          recordProjectedNodeOrigin(mergedEl, prevEl);
-          out[out.length - 1] = mergedEl;
+        if (merged.consumed) {
+          emitAndCache(null, false, false);
           continue;
         }
+        ({ projectedChildren } = merged);
       }
 
       const childrenUnchanged =
         projectedChildren.length === node.children.length &&
         projectedChildren.every((child, idx) => child === node.children[idx]);
       if (!ownProps && !isSiblingMergeCandidate && childrenUnchanged) {
-        const pendingList = emitLocalPending();
-        modeCache?.set(node, {
-          anonymousPendingCount: localAnon.value,
-          namedPendingIds: pendingList,
-          omitted: false,
-          resolved: node,
-        });
+        emitAndCache(node, false);
         out.push(node);
         continue;
       }
 
       const cleaned = stripInlineAuthoredProps(node, true);
-      if (settledRevertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, settledRevertEntries);
-      }
-      if (mode === 'accepted' && revertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, revertEntries);
-      }
+      applyNodeProjectionReverts(
+        cleaned,
+        mode,
+        settledRevertEntries,
+        revertEntries
+      );
       cleaned.children = projectedChildren;
       const nextEl = cleaned as unknown as ElementNode;
       recordProjectedNodeOrigin(nextEl, node);
-      const pendingList = emitLocalPending();
-      if (!isSiblingMergeCandidate) {
-        modeCache?.set(node, {
-          anonymousPendingCount: localAnon.value,
-          namedPendingIds: pendingList,
-          omitted: false,
-          resolved: nextEl,
-        });
-      }
+      emitAndCache(nextEl, false, !isSiblingMergeCandidate);
       out.push(nextEl);
     }
   }

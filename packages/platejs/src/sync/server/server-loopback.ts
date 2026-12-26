@@ -1,6 +1,14 @@
 import type { SchemaIdentity } from '../../core';
+import {
+  getOrInit,
+  isFunction,
+  isNumber,
+  isObj,
+  isString,
+  makeSub,
+  nonEmptyString,
+} from '../../core/plugin-utils';
 import type {
-  SyncPresenceMeta,
   SyncRemoteCursor,
   SyncRoomEvent,
   SyncStatus,
@@ -12,11 +20,14 @@ import type {
 import type { WireEnvelopeV4 } from '../wire';
 import {
   isThenable,
+  isValidAccess,
   isValidGrant,
   type LoopbackTransportRequest,
+  refusedResult,
   type SyncServer,
   type SyncServerCallOptions,
   type SyncServerConnection,
+  tryIgnore,
 } from './server-types';
 import type { ServerAdmissionResult, SyncGrant } from './types';
 
@@ -24,22 +35,58 @@ type ResolvedLoopbackToken =
   | { readonly kind: 'stop'; readonly stop: 'auth' | 'room' }
   | { readonly kind: 'token'; readonly token: string | undefined };
 
+const DIRECT_STOP_REASONS = new Set(['epoch', 'protocol', 'unservable']);
+let loopbackSessionCounter = 0;
+
+const emitSet = <T>(set: Set<(value: T) => void>, value?: T) => {
+  for (const l of [...set]) l(value as T);
+};
+
 function unwrapTokenResult(
   raw: SyncTokenResult | undefined
 ): ResolvedLoopbackToken {
-  if (typeof raw === 'string') return { kind: 'token', token: raw };
-  if (raw && typeof raw === 'object') {
+  if (isString(raw)) return { kind: 'token', token: raw };
+  if (isObj(raw)) {
     if ('stop' in raw && (raw.stop === 'auth' || raw.stop === 'room')) {
       return { kind: 'stop', stop: raw.stop };
     }
-    if ('token' in raw && typeof raw.token === 'string') {
+    if ('token' in raw && isString(raw.token)) {
       return { kind: 'token', token: raw.token };
     }
   }
   return { kind: 'token', token: undefined };
 }
 
-let loopbackSessionCounter = 0;
+function normalizePresenceCursor(
+  p: Record<string, unknown>
+): SyncRemoteCursor & Record<string, unknown> {
+  return {
+    ...p,
+    actor: nonEmptyString(p.actor) ?? nonEmptyString(p.peer) ?? 'remote',
+    ...(isString(p.kind) && { kind: p.kind }),
+    ...(isObj(p.meta) && { meta: p.meta }),
+    peer: nonEmptyString(p.peer) ?? 'remote',
+    ...(typeof p.removed === 'boolean' && { removed: p.removed }),
+    ...('selection' in p && {
+      selection: (p.selection as SyncRemoteCursor['selection']) ?? null,
+    }),
+  } as SyncRemoteCursor & Record<string, unknown>;
+}
+
+function parseReceiptResult(
+  parsed: Record<string, unknown>
+): ServerAdmissionResult {
+  if (isObj(parsed.result)) {
+    return parsed.result as unknown as ServerAdmissionResult;
+  }
+  return {
+    accepted: parsed.ok === true,
+    ...(isString(parsed.code) && { code: parsed.code }),
+    ...(isString(parsed.reason) && { reason: parsed.reason }),
+    revision: isNumber(parsed.version) ? parsed.version : 0,
+    status: parsed.status === 'accepted' ? 'accepted' : 'refused',
+  };
+}
 
 /** Creates an in-process `SyncTransport` wired directly to a `SyncServer`. */
 export function loopbackTransport(
@@ -47,27 +94,29 @@ export function loopbackTransport(
   roomOrRequest: string | LoopbackTransportRequest,
   options?: SyncServerCallOptions
 ): SyncTransport {
-  loopbackSessionCounter += 1;
-  const seqOffset = loopbackSessionCounter * 1_000_000;
+  const seqOffset = (loopbackSessionCounter += 1) * 1_000_000;
   const localEnvByWireKey = new Map<
     string,
     { readonly actorId: string; readonly clientSeq: number }
   >();
-  let welcomeGrant: SyncGrant | undefined;
-  let welcomePromise: Promise<void> | null = null;
-  let resolveWelcome: (() => void) | null = null;
-  const room =
-    typeof roomOrRequest === 'string' ? roomOrRequest : roomOrRequest.room;
-  const reqHeaders =
-    typeof roomOrRequest === 'string'
-      ? options?.headers
-      : (roomOrRequest.headers ?? options?.headers);
-  const rawToken =
-    typeof roomOrRequest === 'string' ? options?.token : roomOrRequest.token;
+  const room = isString(roomOrRequest) ? roomOrRequest : roomOrRequest.room;
+  const reqHeaders = isString(roomOrRequest)
+    ? options?.headers
+    : (roomOrRequest.headers ?? options?.headers);
+  const rawToken = isString(roomOrRequest)
+    ? options?.token
+    : roomOrRequest.token;
   const listeners = new Set<(env: WireEnvelopeV4) => void>();
   const eventListeners = new Set<(event: SyncRoomEvent) => void>();
   const presenceListeners = new Set<(cursor: SyncRemoteCursor) => void>();
   const statusListeners = new Set<() => void>();
+  const pendingReceipts = new Map<
+    number,
+    Array<(res: ServerAdmissionResult) => void>
+  >();
+  let welcomeGrant: SyncGrant | undefined;
+  let welcomePromise: Promise<void> | null = null;
+  let resolveWelcome: (() => void) | null = null;
   let activeConn: SyncServerConnection | null = null;
   let activePeerId: string | null = null;
   let connectAttempted = false;
@@ -78,33 +127,8 @@ export function loopbackTransport(
   let awaitingCatchupBatch = false;
   let lastKnownRevision: number | null = null;
   let pendingWelcomeStatus: Partial<SyncStatus> | null = null;
-  const advanceRevision = (rev: unknown) => {
-    if (
-      typeof rev === 'number' &&
-      (lastKnownRevision === null || rev > lastKnownRevision)
-    ) {
-      lastKnownRevision = rev;
-    }
-  };
   let welcomeProjectionToken: string | undefined;
   let lastSchemaIdentity: SchemaIdentity | null = null;
-  const pendingReceipts = new Map<
-    number,
-    Array<(res: ServerAdmissionResult) => void>
-  >();
-  const flushPendingReceipts = (reason: string) => {
-    for (const [, resolvers] of pendingReceipts) {
-      for (const resolve of resolvers) {
-        resolve({
-          accepted: false,
-          reason,
-          revision: 0,
-          status: 'refused',
-        });
-      }
-    }
-    pendingReceipts.clear();
-  };
   let status: SyncStatus = Object.freeze({
     connection: 'offline',
     stalled: false,
@@ -112,46 +136,153 @@ export function loopbackTransport(
     version: null,
   });
 
+  const advanceRevision = (rev: unknown) => {
+    if (
+      isNumber(rev) &&
+      (lastKnownRevision === null || rev > lastKnownRevision)
+    ) {
+      lastKnownRevision = rev;
+    }
+  };
+  const flushPendingReceipts = (reason: string) => {
+    for (const resolvers of pendingReceipts.values()) {
+      for (const resolve of resolvers) resolve(refusedResult(reason));
+    }
+    pendingReceipts.clear();
+  };
   const setStatus = (patch: Partial<SyncStatus>) => {
     status = Object.freeze({ ...status, ...patch });
-    for (const listener of [...statusListeners]) {
-      listener();
-    }
+    emitSet(statusListeners);
   };
-
-  const stopTransport = (stoppedReason: SyncStoppedReason, stalled = false) => {
+  const stopTransport = (stoppedReason: SyncStoppedReason, stalled = false) =>
     setStatus({ connection: 'stopped', stalled, stoppedReason });
+  const completeWelcome = (patch: Partial<SyncStatus>) => {
+    awaitingCatchupBatch = false;
+    pendingWelcomeStatus = null;
+    setStatus({
+      ...patch,
+      connection: 'connected',
+      stalled: false,
+      stoppedReason: undefined,
+      ...(lastKnownRevision !== null && { version: lastKnownRevision }),
+    });
+    resolveWelcome?.();
   };
-
+  const buildServerOpts = (
+    peerId: string | null,
+    token?: string
+  ): SyncServerCallOptions => ({
+    ...options,
+    ...(reqHeaders && { headers: reqHeaders }),
+    ...(peerId && { peerId }),
+    ...(token !== undefined && { token }),
+  });
   const dispatchWireEnvelope = (rawEnv: unknown): void => {
-    if (
-      !rawEnv ||
-      typeof rawEnv !== 'object' ||
-      (rawEnv as Record<string, unknown>).version !== 4 ||
-      typeof (rawEnv as Record<string, unknown>).actorId !== 'string'
-    ) {
+    if (!isObj(rawEnv) || rawEnv.version !== 4 || !isString(rawEnv.actorId)) {
       return;
     }
-    let env = rawEnv as WireEnvelopeV4;
+    let env = rawEnv as unknown as WireEnvelopeV4;
     advanceRevision(env.revision);
     const mapped = localEnvByWireKey.get(`${env.actorId}:${env.clientSeq}`);
     if (mapped) {
-      env = {
-        ...env,
-        actorId: mapped.actorId,
-        clientSeq: mapped.clientSeq,
-      };
+      env = { ...env, actorId: mapped.actorId, clientSeq: mapped.clientSeq };
     }
-    for (const l of [...listeners]) {
-      l(env);
-    }
+    emitSet(listeners, env);
   };
+  const resolveTokenResult = async (): Promise<ResolvedLoopbackToken> =>
+    isFunction(rawToken)
+      ? unwrapTokenResult(await rawToken())
+      : { kind: 'token', token: rawToken ?? options?.token };
 
-  const resolveTokenResult = async (): Promise<ResolvedLoopbackToken> => {
-    if (typeof rawToken === 'function') {
-      return unwrapTokenResult(await rawToken());
+  const handleServerFrame = (frame: string): void => {
+    if (!isString(frame)) return;
+    if (frame.startsWith('p:')) {
+      tryIgnore(() => {
+        const p: unknown = JSON.parse(frame.slice(2));
+        if (isObj(p)) emitSet(presenceListeners, normalizePresenceCursor(p));
+      });
+      return;
     }
-    return { kind: 'token', token: rawToken ?? options?.token };
+    tryIgnore(() => {
+      const parsed: unknown = JSON.parse(frame);
+      if (!isObj(parsed)) return;
+      const { type } = parsed;
+      if (type === 'error' || type === 'refused') {
+        awaitingCatchupBatch = false;
+        pendingWelcomeStatus = null;
+        if (parsed.reason === 'epoch') lastKnownRevision = null;
+        stopTransport(
+          parsed.reason === 'unauthorized'
+            ? 'auth'
+            : isString(parsed.reason) && DIRECT_STOP_REASONS.has(parsed.reason)
+              ? (parsed.reason as SyncStoppedReason)
+              : 'error'
+        );
+        resolveWelcome?.();
+      } else if (type === 'welcome') {
+        receivedWelcome = true;
+        if (isValidGrant(parsed.grant)) welcomeGrant = parsed.grant;
+        welcomeProjectionToken = isString(parsed.projectionToken)
+          ? parsed.projectionToken
+          : undefined;
+        const access = isValidAccess(parsed.access)
+          ? parsed.access
+          : welcomeGrant?.access;
+        const actor =
+          welcomeGrant?.actor ??
+          (isString(parsed.actor) ? parsed.actor : undefined);
+        const hasCatchup = parsed.hasCatchup === true;
+        if (!hasCatchup) advanceRevision(parsed.revision ?? parsed.version);
+        const metaPatch: Partial<SyncStatus> = {
+          ...(access && { access }),
+          ...(actor !== undefined && { actor }),
+          ...(typeof parsed.decide === 'boolean' && { decide: parsed.decide }),
+          ...(welcomeGrant?.delegatedActors !== undefined && {
+            delegatedActors: welcomeGrant.delegatedActors,
+          }),
+          ...(isString(parsed.peer) && { peer: parsed.peer }),
+        };
+        if (hasCatchup) {
+          awaitingCatchupBatch = true;
+          pendingWelcomeStatus = metaPatch;
+        } else {
+          completeWelcome(metaPatch);
+        }
+      } else if (type === 'grant') {
+        if (isValidGrant(parsed.grant)) {
+          welcomeGrant = parsed.grant;
+          setStatus({
+            access: welcomeGrant.access,
+            actor: welcomeGrant.actor,
+            ...(welcomeGrant.decide !== undefined && {
+              decide: welcomeGrant.decide,
+            }),
+            delegatedActors: welcomeGrant.delegatedActors,
+          });
+        }
+        if (isString(parsed.projectionToken)) {
+          welcomeProjectionToken = parsed.projectionToken;
+        }
+      } else if (type === 'receipt' && isNumber(parsed.seq)) {
+        const resolvers = pendingReceipts.get(parsed.seq);
+        if (resolvers?.length) {
+          pendingReceipts.delete(parsed.seq);
+          const rawRes = parseReceiptResult(parsed);
+          for (const resolver of resolvers) resolver(rawRes);
+        }
+      } else if (type === 'event' && parsed.event) {
+        emitSet(eventListeners, parsed.event as SyncRoomEvent);
+      } else if (type === 'batch' && Array.isArray(parsed.envelopes)) {
+        for (const rawEnv of parsed.envelopes) dispatchWireEnvelope(rawEnv);
+        advanceRevision(parsed.revision ?? parsed.version);
+        if (awaitingCatchupBatch) completeWelcome(pendingWelcomeStatus ?? {});
+        else if (lastKnownRevision !== null) {
+          setStatus({ version: lastKnownRevision });
+        }
+      } else {
+        dispatchWireEnvelope(parsed);
+      }
+    });
   };
 
   return {
@@ -210,224 +341,15 @@ export function loopbackTransport(
               }
               resolveWelcome?.();
             },
-            send: (frame: string) => {
-              if (typeof frame !== 'string') return;
-              if (frame.startsWith('p:')) {
-                try {
-                  const p = JSON.parse(frame.slice(2)) as Record<
-                    string,
-                    unknown
-                  >;
-                  if (p && typeof p === 'object') {
-                    const hasSelection = 'selection' in p;
-                    const cursor: SyncRemoteCursor & Record<string, unknown> = {
-                      ...p,
-                      actor:
-                        typeof p.actor === 'string' && p.actor.length > 0
-                          ? p.actor
-                          : typeof p.peer === 'string'
-                            ? p.peer
-                            : 'remote',
-                      ...(typeof p.kind === 'string' ? { kind: p.kind } : {}),
-                      ...(p.meta && typeof p.meta === 'object'
-                        ? { meta: p.meta as SyncPresenceMeta }
-                        : {}),
-                      peer:
-                        typeof p.peer === 'string' && p.peer.length > 0
-                          ? p.peer
-                          : 'remote',
-                      ...(typeof p.removed === 'boolean'
-                        ? { removed: p.removed }
-                        : {}),
-                      ...(hasSelection
-                        ? {
-                            selection:
-                              (p.selection as SyncRemoteCursor['selection']) ??
-                              null,
-                          }
-                        : {}),
-                    } as SyncRemoteCursor & Record<string, unknown>;
-                    for (const l of [...presenceListeners]) {
-                      l(cursor);
-                    }
-                  }
-                } catch {
-                  // Ignore malformed presence frame
-                }
-                return;
-              }
-              try {
-                const parsed = JSON.parse(frame) as Record<string, unknown>;
-                if (parsed?.type === 'error' || parsed?.type === 'refused') {
-                  awaitingCatchupBatch = false;
-                  pendingWelcomeStatus = null;
-                  if (parsed.reason === 'epoch') {
-                    lastKnownRevision = null;
-                  }
-                  const stoppedReason: SyncStoppedReason =
-                    parsed.reason === 'unauthorized'
-                      ? 'auth'
-                      : parsed.reason === 'epoch' ||
-                          parsed.reason === 'protocol' ||
-                          parsed.reason === 'unservable'
-                        ? parsed.reason
-                        : 'error';
-                  stopTransport(stoppedReason);
-                  resolveWelcome?.();
-                  return;
-                }
-                if (parsed?.type === 'welcome') {
-                  receivedWelcome = true;
-                  if (isValidGrant(parsed.grant)) {
-                    welcomeGrant = parsed.grant;
-                  }
-                  if (typeof parsed.projectionToken === 'string') {
-                    welcomeProjectionToken = parsed.projectionToken;
-                  } else {
-                    welcomeProjectionToken = undefined;
-                  }
-                  const access =
-                    parsed.access === 'edit' ||
-                    parsed.access === 'read' ||
-                    parsed.access === 'suggest'
-                      ? parsed.access
-                      : welcomeGrant?.access;
-                  const hasCatchup = parsed.hasCatchup === true;
-                  if (!hasCatchup) {
-                    advanceRevision(parsed.revision ?? parsed.version);
-                  }
-                  const metaPatch: Partial<SyncStatus> = {
-                    ...(access ? { access } : {}),
-                    ...(welcomeGrant?.actor
-                      ? { actor: welcomeGrant.actor }
-                      : typeof parsed.actor === 'string'
-                        ? { actor: parsed.actor }
-                        : {}),
-                    ...(typeof parsed.decide === 'boolean'
-                      ? { decide: parsed.decide }
-                      : {}),
-                    ...(welcomeGrant?.delegatedActors !== undefined
-                      ? { delegatedActors: welcomeGrant.delegatedActors }
-                      : {}),
-                    ...(typeof parsed.peer === 'string'
-                      ? { peer: parsed.peer }
-                      : {}),
-                  };
-                  if (hasCatchup) {
-                    awaitingCatchupBatch = true;
-                    pendingWelcomeStatus = metaPatch;
-                  } else {
-                    awaitingCatchupBatch = false;
-                    pendingWelcomeStatus = null;
-                    setStatus({
-                      ...metaPatch,
-                      connection: 'connected',
-                      stalled: false,
-                      stoppedReason: undefined,
-                      ...(lastKnownRevision !== null
-                        ? { version: lastKnownRevision }
-                        : {}),
-                    });
-                    resolveWelcome?.();
-                  }
-                  return;
-                }
-                if (parsed?.type === 'grant') {
-                  if (isValidGrant(parsed.grant)) {
-                    welcomeGrant = parsed.grant;
-                    setStatus({
-                      access: welcomeGrant.access,
-                      actor: welcomeGrant.actor,
-                      ...(welcomeGrant.decide !== undefined
-                        ? { decide: welcomeGrant.decide }
-                        : {}),
-                      delegatedActors: welcomeGrant.delegatedActors,
-                    });
-                  }
-                  if (typeof parsed.projectionToken === 'string') {
-                    welcomeProjectionToken = parsed.projectionToken;
-                  }
-                  return;
-                }
-                if (
-                  parsed?.type === 'receipt' &&
-                  typeof parsed.seq === 'number'
-                ) {
-                  const resolvers = pendingReceipts.get(parsed.seq);
-                  if (resolvers && resolvers.length > 0) {
-                    pendingReceipts.delete(parsed.seq);
-                    const rawRes =
-                      parsed.result && typeof parsed.result === 'object'
-                        ? (parsed.result as ServerAdmissionResult)
-                        : ({
-                            accepted: parsed.ok === true,
-                            ...(typeof parsed.code === 'string'
-                              ? { code: parsed.code }
-                              : {}),
-                            ...(typeof parsed.reason === 'string'
-                              ? { reason: parsed.reason }
-                              : {}),
-                            revision:
-                              typeof parsed.version === 'number'
-                                ? parsed.version
-                                : 0,
-                            status:
-                              parsed.status === 'accepted'
-                                ? 'accepted'
-                                : 'refused',
-                          } as ServerAdmissionResult);
-                    for (const resolver of resolvers) {
-                      resolver(rawRes);
-                    }
-                  }
-                  return;
-                }
-                if (parsed?.type === 'event' && parsed.event) {
-                  for (const l of [...eventListeners]) {
-                    l(parsed.event as SyncRoomEvent);
-                  }
-                  return;
-                }
-                if (
-                  parsed?.type === 'batch' &&
-                  Array.isArray(parsed.envelopes)
-                ) {
-                  for (const rawEnv of parsed.envelopes) {
-                    dispatchWireEnvelope(rawEnv);
-                  }
-                  advanceRevision(parsed.revision ?? parsed.version);
-                  if (awaitingCatchupBatch) {
-                    awaitingCatchupBatch = false;
-                    const welcomePatch = pendingWelcomeStatus ?? {};
-                    pendingWelcomeStatus = null;
-                    setStatus({
-                      ...welcomePatch,
-                      connection: 'connected',
-                      stalled: false,
-                      stoppedReason: undefined,
-                      ...(lastKnownRevision !== null
-                        ? { version: lastKnownRevision }
-                        : {}),
-                    });
-                    resolveWelcome?.();
-                  } else if (lastKnownRevision !== null) {
-                    setStatus({ version: lastKnownRevision });
-                  }
-                  return;
-                }
-                dispatchWireEnvelope(parsed);
-              } catch {
-                // Ignore non-JSON string messages
-              }
-            },
+            send: handleServerFrame,
           },
           {
-            ...(options?.grant ? { grant: options.grant } : {}),
-            ...(reqHeaders ? { headers: reqHeaders } : {}),
-            ...(options?.lens !== undefined ? { lens: options.lens } : {}),
+            ...(options?.grant && { grant: options.grant }),
+            ...(reqHeaders && { headers: reqHeaders }),
+            ...(options?.lens !== undefined && { lens: options.lens }),
             peerId,
             room,
-            ...(token !== undefined ? { token } : {}),
+            ...(token !== undefined && { token }),
           }
         );
         if (disconnected || gen !== connectGen) {
@@ -443,7 +365,7 @@ export function loopbackTransport(
               protocol: 5,
               room,
               schema: lastSchemaIdentity,
-              ...(token !== undefined ? { token } : {}),
+              ...(token !== undefined && { token }),
               type: 'hello',
               version: lastKnownRevision,
             })
@@ -451,7 +373,13 @@ export function loopbackTransport(
         }
       };
 
-      if (typeof rawToken === 'function') {
+      const failToken = () => {
+        connectPromise = null;
+        activePeerId = null;
+        if (!disconnected) stopTransport('auth', true);
+        resolveWelcome?.();
+      };
+      if (isFunction(rawToken)) {
         try {
           const res = rawToken();
           if (isThenable(res)) {
@@ -462,11 +390,7 @@ export function loopbackTransport(
                 attach(unwrapTokenResult(val));
               },
               () => {
-                if (gen !== connectGen) return;
-                connectPromise = null;
-                activePeerId = null;
-                if (!disconnected) stopTransport('auth', true);
-                resolveWelcome?.();
+                if (gen === connectGen) failToken();
               }
             );
           } else {
@@ -474,10 +398,7 @@ export function loopbackTransport(
             attach(unwrapTokenResult(res));
           }
         } catch {
-          connectPromise = null;
-          activePeerId = null;
-          if (!disconnected) stopTransport('auth', true);
-          resolveWelcome?.();
+          failToken();
         }
       } else {
         connectPromise = null;
@@ -503,51 +424,29 @@ export function loopbackTransport(
     },
     getInitialSnapshot: async () => {
       if (connectPromise) await connectPromise;
-      if (welcomePromise) {
-        await welcomePromise;
-      }
+      if (welcomePromise) await welcomePromise;
       if (status.connection === 'stopped') {
         throw new Error(
           `Sync transport stopped: ${status.stoppedReason ?? 'auth'}`
         );
       }
       if (activePeerId) {
-        return server.getSnapshotAsync(room, {
-          ...options,
-          ...(reqHeaders ? { headers: reqHeaders } : {}),
-          peerId: activePeerId,
-        });
+        return server.getSnapshotAsync(room, buildServerOpts(activePeerId));
       }
       const resolved = await resolveTokenResult();
       if (resolved.kind === 'stop') {
         stopTransport(resolved.stop);
         return null;
       }
-      return server.getSnapshotAsync(room, {
-        ...options,
-        ...(reqHeaders ? { headers: reqHeaders } : {}),
-        ...(resolved.token !== undefined ? { token: resolved.token } : {}),
-      });
+      return server.getSnapshotAsync(
+        room,
+        buildServerOpts(null, resolved.token)
+      );
     },
     getStatus: () => status,
-    onEnvelope: (listener: (env: WireEnvelopeV4) => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    onEvent: (listener: (event: SyncRoomEvent) => void) => {
-      eventListeners.add(listener);
-      return () => {
-        eventListeners.delete(listener);
-      };
-    },
-    onPresence: (listener: (cursor: SyncRemoteCursor) => void) => {
-      presenceListeners.add(listener);
-      return () => {
-        presenceListeners.delete(listener);
-      };
-    },
+    onEnvelope: makeSub(listeners),
+    onEvent: makeSub(eventListeners),
+    onPresence: makeSub(presenceListeners),
     sendPresence: (payload) => {
       if (!activeConn || disconnected || status.connection === 'stopped') {
         return;
@@ -559,57 +458,36 @@ export function loopbackTransport(
           actor: welcomeGrant?.actor ?? payload.actor,
           ...(payload.meta ? { meta: payload.meta } : {}),
           ...(status.peer ? { peer: status.peer } : {}),
-          ...('selection' in raw ? { selection: payload.selection } : {}),
+          ...('selection' in raw && { selection: payload.selection }),
         })}`
       );
     },
     send: async (env: WireEnvelopeV4) => {
       const makeDisconnected = () => ({
-        accepted: false,
-        reason: 'disconnected',
+        ...refusedResult('disconnected', server.getRoom(room).getRevision()),
         retryable: true,
-        revision: server.getRoom(room).getRevision(),
-        status: 'refused' as const,
       });
       if (connectPromise) await connectPromise;
       const sendGen = connectGen;
-      if (disconnected || (connectAttempted && !activePeerId)) {
-        return makeDisconnected();
-      }
-      if (welcomePromise) {
-        await welcomePromise;
-      }
-      if (
+      const isStale = () =>
         disconnected ||
         sendGen !== connectGen ||
-        (connectAttempted && !activePeerId)
-      ) {
-        return makeDisconnected();
-      }
+        (connectAttempted && !activePeerId);
+      if (isStale()) return makeDisconnected();
+      if (welcomePromise) await welcomePromise;
+      if (isStale()) return makeDisconnected();
       const peerId = activePeerId;
       const resolved: ResolvedLoopbackToken = peerId
         ? { kind: 'token', token: undefined }
         : await resolveTokenResult();
       if (resolved.kind === 'stop') {
         stopTransport(resolved.stop);
-        return {
-          accepted: false,
-          reason: resolved.stop,
-          revision: 0,
-          status: 'refused',
-        };
+        return refusedResult(resolved.stop);
       }
-      if (
-        disconnected ||
-        sendGen !== connectGen ||
-        (connectAttempted && !activePeerId)
-      ) {
-        return makeDisconnected();
-      }
+      if (isStale()) return makeDisconnected();
       const grant = welcomeGrant ?? options?.grant;
-      const hasDelegation = Boolean(grant?.delegatedActors?.length);
       const wireActorId =
-        grant && !hasDelegation && grant.actor !== env.actorId
+        grant && !grant.delegatedActors?.length && grant.actor !== env.actorId
           ? grant.actor
           : env.actorId;
       const wireClientSeq = seqOffset + env.clientSeq;
@@ -622,87 +500,61 @@ export function loopbackTransport(
         actorId: env.actorId,
         clientSeq: env.clientSeq,
       });
-      let res: ServerAdmissionResult;
       const conn = activeConn;
-      if (
+      const res =
         conn &&
         !disconnected &&
         status.connection !== 'stopped' &&
         !('ciphertext' in wireEnv) &&
         wireEnv.encryptedPayload === undefined
-      ) {
-        const submitFrame = JSON.stringify({
-          actor: wireActorId,
-          base: wireEnv.baseRevision,
-          change: { steps: wireEnv.steps, version: 4 },
-          ...(welcomeProjectionToken !== undefined
-            ? { projectionToken: welcomeProjectionToken }
-            : {}),
-          seq: wireClientSeq,
-          txId: `${wireActorId}:${wireClientSeq}`,
-          type: 'submit',
-          writer: wireActorId,
-        });
-        res = await new Promise<ServerAdmissionResult>((resolve) => {
-          let list = pendingReceipts.get(wireClientSeq);
-          if (!list) {
-            list = [];
-            pendingReceipts.set(wireClientSeq, list);
-          }
-          list.push(resolve);
-          const settlePending = (reason: string) => {
-            const current = pendingReceipts.get(wireClientSeq);
-            if (!current) return;
-            const idx = current.indexOf(resolve);
-            if (idx !== -1) {
-              current.splice(idx, 1);
-              if (current.length === 0) pendingReceipts.delete(wireClientSeq);
-              resolve({
-                accepted: false,
-                reason,
-                revision: 0,
-                status: 'refused',
-              });
-            }
-          };
-          void Promise.resolve(conn.receive(submitFrame)).then(
-            () => {
-              // If the server closed or silently dropped the frame without sending a receipt, settle cleanly.
-              settlePending('refused');
+          ? await new Promise<ServerAdmissionResult>((resolve) => {
+              getOrInit(pendingReceipts, wireClientSeq, () => []).push(resolve);
+              const settlePending = (reason: string) => {
+                const current = pendingReceipts.get(wireClientSeq);
+                const idx = current ? current.indexOf(resolve) : -1;
+                if (current && idx !== -1) {
+                  current.splice(idx, 1);
+                  if (!current.length) pendingReceipts.delete(wireClientSeq);
+                  resolve(refusedResult(reason));
+                }
+              };
+              void Promise.resolve(
+                conn.receive(
+                  JSON.stringify({
+                    actor: wireActorId,
+                    base: wireEnv.baseRevision,
+                    change: { steps: wireEnv.steps, version: 4 },
+                    ...(welcomeProjectionToken !== undefined && {
+                      projectionToken: welcomeProjectionToken,
+                    }),
+                    seq: wireClientSeq,
+                    txId: `${wireActorId}:${wireClientSeq}`,
+                    type: 'submit',
+                    writer: wireActorId,
+                  })
+                )
+              ).then(
+                () => settlePending('refused'),
+                () => settlePending('error')
+              );
+            })
+          : await server.admit(
+              room,
+              wireEnv,
+              buildServerOpts(peerId, resolved.token)
+            );
+      if (res.accepted) advanceRevision(res.revision);
+      return res.accepted && res.committed
+        ? {
+            ...res,
+            committed: {
+              ...res.committed,
+              actorId: env.actorId,
+              clientSeq: env.clientSeq,
             },
-            () => {
-              settlePending('error');
-            }
-          );
-        });
-      } else {
-        res = await server.admit(room, wireEnv, {
-          ...options,
-          ...(reqHeaders ? { headers: reqHeaders } : {}),
-          ...(peerId ? { peerId } : {}),
-          ...(resolved.token !== undefined ? { token: resolved.token } : {}),
-        });
-      }
-      if (res.accepted) {
-        advanceRevision(res.revision);
-      }
-      if (res.accepted && res.committed) {
-        return {
-          ...res,
-          committed: {
-            ...res.committed,
-            actorId: env.actorId,
-            clientSeq: env.clientSeq,
-          },
-        };
-      }
-      return res;
+          }
+        : res;
     },
-    subscribeStatus: (listener: () => void) => {
-      statusListeners.add(listener);
-      return () => {
-        statusListeners.delete(listener);
-      };
-    },
+    subscribeStatus: makeSub(statusListeners),
   };
 }

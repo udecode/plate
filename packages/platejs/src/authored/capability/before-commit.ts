@@ -7,8 +7,6 @@ import {
   getNodeAtDoc,
   isElementNode,
   type Path,
-  pathEquals,
-  pathIsAncestor,
   type Selection,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
@@ -26,6 +24,7 @@ import {
 import { conflictsWithGridEdit } from '../grid-conflicts';
 import {
   getAuthoredEntries,
+  isPathPrefix,
   isStruckNode,
   isTableElement,
 } from '../node-helpers';
@@ -36,6 +35,7 @@ import {
 import {
   type AuthoredSession,
   effectiveMode,
+  emitGridRefusalOnSession,
   emitRefusal,
   getHostEditor,
   isPreviewViewActive,
@@ -48,6 +48,15 @@ type AuthoredSessionHooks = ReturnType<
 type BeforeCommitDraft = Parameters<
   NonNullable<AuthoredSessionHooks['beforeCommit']>
 >[0];
+
+const BYPASS_ORIGINS = new Set<string | undefined>([
+  'authored:accept',
+  'authored:reject',
+  'authored:rewind',
+  'history:redo',
+  'history:undo',
+  'read:invalidate',
+]);
 
 export function handleBeforeCommit(
   session: AuthoredSession,
@@ -69,8 +78,10 @@ export function handleBeforeCommit(
       ) {
         continue;
       }
-      const targets = [step.next, draft.before.records?.suggestions?.[step.id]];
-      for (const rec of targets) {
+      for (const rec of [
+        step.next,
+        draft.before.records?.suggestions?.[step.id],
+      ]) {
         if (
           rec &&
           typeof rec === 'object' &&
@@ -93,12 +104,7 @@ export function handleBeforeCommit(
     return { allow: false, reason: 'authored-refusal' };
   }
   if (session.txCellSpanExpanded && !session.txGridInsertedInTx) {
-    emitRefusal(session, {
-      code: 'unrepresentable',
-      message: GRID_UNSUPPORTED_MESSAGE,
-      reasons: ['grid'],
-    });
-    return { allow: false, reason: 'authored-refusal' };
+    return emitGridRefusalOnSession(session, GRID_UNSUPPORTED_MESSAGE);
   }
   const isCollaborationTag =
     session.txCollaborationBypass ||
@@ -128,25 +134,20 @@ export function handleBeforeCommit(
       for (let len = 1; len <= nextSel.anchor.path.length; len += 1) {
         const p = nextSel.anchor.path.slice(0, len);
         const n = getNodeAtDoc(draft.before, p, nextRoot);
-        if (n && isElementNode(n) && isTableElement(n) && isStruckNode(n)) {
+        if (isTableElement(n) && isStruckNode(n)) {
           struckTablePath = p;
           break;
         }
       }
-      if (struckTablePath) {
-        const prevInSameTable =
+      if (
+        struckTablePath &&
+        !(
           prevSel?.kind === 'text' &&
           normalizeRoot(prevSel.root) === nextRoot &&
-          (pathEquals(struckTablePath, prevSel.anchor.path) ||
-            pathIsAncestor(struckTablePath, prevSel.anchor.path));
-        if (!prevInSameTable) {
-          emitRefusal(session, {
-            code: 'unrepresentable',
-            message: GRID_DELETED_MESSAGE,
-            reasons: ['grid'],
-          });
-          return { allow: false, reason: 'authored-refusal' };
-        }
+          isPathPrefix(struckTablePath, prevSel.anchor.path)
+        )
+      ) {
+        return emitGridRefusalOnSession(session, GRID_DELETED_MESSAGE);
       }
     }
   }
@@ -167,38 +168,18 @@ export function handleBeforeCommit(
       return { allow: false, reason: 'authored-trailing-block' };
     }
   }
-  if (isPreviewViewActive(session)) {
-    if (
-      isTrustedRemote ||
-      isTrustedRemap ||
-      isCollaborationTag ||
-      session.decidingDepth > 0 ||
-      origin === 'authored:accept' ||
-      origin === 'authored:reject' ||
-      origin === 'authored:rewind' ||
-      origin === 'history:undo' ||
-      origin === 'history:redo' ||
-      origin === 'read:invalidate' ||
-      draft.steps.every((s) => s.kind === 'setSelection')
-    ) {
-      return { allow: true };
-    }
-    return { allow: false, reason: 'authored-preview-read-only' };
-  }
-  if (
+  const isBypassed =
     isTrustedRemote ||
     isTrustedRemap ||
     isCollaborationTag ||
     session.decidingDepth > 0 ||
-    origin === 'authored:accept' ||
-    origin === 'authored:reject' ||
-    origin === 'authored:rewind' ||
-    origin === 'history:undo' ||
-    origin === 'history:redo' ||
-    origin === 'read:invalidate'
-  ) {
-    return { allow: true };
+    BYPASS_ORIGINS.has(origin);
+  if (isPreviewViewActive(session)) {
+    return isBypassed || draft.steps.every((s) => s.kind === 'setSelection')
+      ? { allow: true }
+      : { allow: false, reason: 'authored-preview-read-only' };
   }
+  if (isBypassed) return { allow: true };
   if (effectiveMode(session) !== 'suggesting') {
     if (
       !session.allowInternalDecide &&
@@ -207,12 +188,7 @@ export function handleBeforeCommit(
         hasAnyRecordSuggestions(draft.before)) &&
       conflictsWithGridEdit(draft.before, draft.steps)
     ) {
-      emitRefusal(session, {
-        code: 'unrepresentable',
-        message: GRID_PENDING_MESSAGE,
-        reasons: ['grid'],
-      });
-      return { allow: false, reason: 'authored-refusal' };
+      return emitGridRefusalOnSession(session, GRID_PENDING_MESSAGE);
     }
     return { allow: true };
   }
@@ -225,36 +201,28 @@ export function handleBeforeCommit(
   }
   if (session.options.vetoes !== false && !session.allowInternalDecide) {
     const hostEditor = getHostEditor(session);
-    const vetoes: Array<
-      (
-        element: Readonly<Record<string, unknown>>,
-        touch: 'boundary' | 'content' | 'inside' | 'properties' | 'whole'
-      ) => string | null
-    > = [];
-    if (hostEditor) {
-      for (const item of facet(hostEditor, contributionFacet)) {
-        if (item.id === 'authored.veto' && typeof item.value === 'function') {
-          vetoes.push(
-            item.value as (
-              element: Readonly<Record<string, unknown>>,
-              touch: 'boundary' | 'content' | 'inside' | 'properties' | 'whole'
-            ) => string | null
-          );
-        }
-      }
-    }
+    type VetoFn = (
+      element: Readonly<Record<string, unknown>>,
+      touch: 'boundary' | 'content' | 'inside' | 'properties' | 'whole'
+    ) => string | null;
+    const vetoes: VetoFn[] = hostEditor
+      ? facet(hostEditor, contributionFacet)
+          .filter(
+            (item): item is typeof item & { readonly value: VetoFn } =>
+              item.id === 'authored.veto' && typeof item.value === 'function'
+          )
+          .map((item) => item.value)
+      : [];
     if (vetoes.length > 0) {
       const vetoReasons = new Set<string>();
       const checkEl = (
         el: Descendant | null | undefined,
         touch: 'boundary' | 'content' | 'inside' | 'properties' | 'whole'
       ): void => {
-        if (!el || !isElementNode(el)) return;
+        if (!isElementNode(el)) return;
         for (const vetoFn of vetoes) {
           const res = vetoFn(el, touch);
-          if (typeof res === 'string' && res.length > 0) {
-            vetoReasons.add(res);
-          }
+          if (typeof res === 'string' && res.length > 0) vetoReasons.add(res);
         }
       };
       const checkSubtree = (
@@ -264,9 +232,7 @@ export function handleBeforeCommit(
         for (const item of list) {
           if (!isElementNode(item)) continue;
           checkEl(item, touch);
-          if (item.children.length > 0) {
-            checkSubtree(item.children, 'inside');
-          }
+          if (item.children.length > 0) checkSubtree(item.children, 'inside');
         }
       };
       const checkAncestors = (
@@ -279,9 +245,7 @@ export function handleBeforeCommit(
         }
       };
       for (const step of draft.steps) {
-        if (step.kind === 'setSelection' || step.kind === 'recordOp') {
-          continue;
-        }
+        if (step.kind === 'setSelection' || step.kind === 'recordOp') continue;
         if (step.kind === 'setProps') {
           checkEl(
             getNodeAtDoc(draft.before, step.path, step.root),
@@ -297,12 +261,8 @@ export function handleBeforeCommit(
         } else if (step.kind === 'spliceChildren') {
           checkEl(getNodeAtDoc(draft.before, step.path, step.root), 'content');
           checkAncestors(draft.before, step.path, step.root);
-          if (step.insert.length > 0) {
-            checkSubtree(step.insert, 'whole');
-          }
-          if (step.removed.length > 0) {
-            checkSubtree(step.removed, 'whole');
-          }
+          if (step.insert.length > 0) checkSubtree(step.insert, 'whole');
+          if (step.removed.length > 0) checkSubtree(step.removed, 'whole');
         } else if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
           checkEl(getNodeAtDoc(draft.before, step.path, step.root), 'boundary');
           checkAncestors(draft.before, step.path, step.root);
@@ -326,16 +286,12 @@ export function handleBeforeCommit(
       }
     }
   }
-  if (session.allowInternalInlineAuthored || session.allowInternalDecide) {
-    return { allow: true };
-  }
   if (
+    session.allowInternalInlineAuthored ||
+    session.allowInternalDecide ||
     draft.steps.every((s) => s.kind === 'setSelection' || s.kind === 'recordOp')
   ) {
     return { allow: true };
   }
-  return {
-    allow: false,
-    reason: 'authored-suggesting-direct-write-denied',
-  };
+  return { allow: false, reason: 'authored-suggesting-direct-write-denied' };
 }

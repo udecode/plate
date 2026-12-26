@@ -2,20 +2,23 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
-  type ElementNode,
   getNodeAtDoc,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
   type Path,
   pathEquals,
   pathIsAncestor,
   type Range,
-  type TextNode,
   selectionRoot,
 } from '../../core';
+import { isNextSiblingPath, isPathPrefix } from '../node-helpers';
 import { readPreAuthoredView } from '../pre-view';
-import { resolveNodeLeafRange } from '../review/groups';
+import {
+  buildLeafSpanIndex,
+  type DocLeafSpan,
+  leafSpansTouch,
+  resolveNodeLeafRange,
+} from '../review/groups';
 import {
   collectAllInlineAuthored,
   type CollectedInlineAuthoredEntry,
@@ -25,16 +28,8 @@ import { classifyGridChange } from './inspect-grid';
 import {
   canonicalPropKey,
   effectivePropDiff,
-  isNextSiblingPath,
   writesNothing,
 } from './inspect-grid-helpers';
-
-type LeafSpan = {
-  readonly edgeFirstPath: Path;
-  readonly edgeLastPath: Path;
-  readonly first: number;
-  readonly last: number;
-};
 
 type ContentItem = {
   readonly contentNode: Descendant;
@@ -50,116 +45,43 @@ type MoveBucket = {
   to: CollectedInlineAuthoredEntry[];
 };
 
-function unmarkedNode(node: Descendant): Descendant {
-  if (isTextNode(node)) {
-    const { authored: _a, ...rest } = node as TextNode & {
-      authored?: unknown;
-    };
-    return rest;
-  }
-  const { authored: _a, ...rest } = node as ElementNode & {
-    authored?: unknown;
-  };
-  return {
-    ...rest,
-    children: node.children.map(unmarkedNode),
-  };
-}
+const isPathCoveredBy = (
+  items: ReadonlyArray<{ readonly path: Path; readonly root?: string }>,
+  root: string | undefined,
+  path: Path
+): boolean => items.some((c) => c.root === root && isPathPrefix(c.path, path));
 
-function buildLeafSpanIndex(preDoc: DocumentValue): Map<string, LeafSpan> {
-  const leafSpanByKey = new Map<string, LeafSpan>();
-  const indexRootLeaves = (nodes: readonly Descendant[], root?: string) => {
-    let units = 0;
-    const walk = (
-      node: Descendant,
-      path: Path
-    ): { readonly edgeFirstPath: Path; readonly edgeLastPath: Path } => {
-      const start = units;
-      let edgeFirstPath = path;
-      let edgeLastPath = path;
-      if (isTextNode(node)) {
-        if (node.text.length > 0) units += 1;
-      } else {
-        let sawFirst = false;
-        for (let i = 0; i < node.children.length; i += 1) {
-          const child = node.children[i];
-          if (!child) continue;
-          const sub = walk(child, [...path, i]);
-          if (!sawFirst) {
-            ({ edgeFirstPath } = sub);
-            sawFirst = true;
-          }
-          ({ edgeLastPath } = sub);
-        }
-        if (units === start) units += 1;
-      }
-      leafSpanByKey.set(`${root ?? ''}:${path.join(',')}`, {
-        edgeFirstPath,
-        edgeLastPath,
-        first: start,
-        last: units - 1,
-      });
-      return { edgeFirstPath, edgeLastPath };
-    };
-    for (let i = 0; i < nodes.length; i += 1) {
-      const block = nodes[i];
-      if (block) walk(block, [i]);
-    }
-  };
-  indexRootLeaves(preDoc.children);
-  if (preDoc.roots) {
-    for (const rk of Object.keys(preDoc.roots)) {
-      if (!isSafeObjectKey(rk) || !Object.hasOwn(preDoc.roots, rk)) continue;
-      const rNodes = preDoc.roots[rk];
-      if (Array.isArray(rNodes)) indexRootLeaves(rNodes, rk);
-    }
-  }
-  return leafSpanByKey;
+function unmarkedNode(node: Descendant): Descendant {
+  const { authored: _a, ...rest } = node as Descendant & { authored?: unknown };
+  return isTextNode(node)
+    ? rest
+    : { ...rest, children: node.children.map(unmarkedNode) };
 }
 
 function createContentRunAccumulator(
   parts: AuthoredChangePart[],
-  leafSpanByKey: ReadonlyMap<string, LeafSpan>,
+  leafSpanByKey: ReadonlyMap<string, DocLeafSpan>,
   deletedInlinePaths: ReadonlyArray<{
     readonly path: Path;
     readonly root?: string;
   }>
 ) {
-  const isPathDeleted = (path: Path, root?: string): boolean =>
-    deletedInlinePaths.some(
-      (d) =>
-        d.root === root &&
-        (pathEquals(d.path, path) || pathIsAncestor(d.path, path))
-    );
-
   const contentItemsTouch = (
     left: ContentItem,
     right: ContentItem
   ): boolean => {
     if (left.root !== right.root) return false;
     if (left.isRecord && right.isRecord) return true;
-    if (
-      pathEquals(left.path, right.path) ||
-      isNextSiblingPath(left.path, right.path)
-    ) {
-      return true;
-    }
-    const lSpan = leafSpanByKey.get(
-      `${left.root ?? ''}:${left.path.join(',')}`
-    );
-    const rSpan = leafSpanByKey.get(
-      `${right.root ?? ''}:${right.path.join(',')}`
-    );
-    if (!lSpan || !rSpan || rSpan.first !== lSpan.last + 1) return false;
-    const endParent = lSpan.edgeLastPath.slice(0, -1);
-    const startParent = rSpan.edgeFirstPath.slice(0, -1);
     return (
-      (startParent.length > 0 &&
-        (pathEquals(startParent, lSpan.edgeLastPath) ||
-          pathIsAncestor(startParent, lSpan.edgeLastPath))) ||
-      (endParent.length > 0 &&
-        (pathEquals(endParent, rSpan.edgeFirstPath) ||
-          pathIsAncestor(endParent, rSpan.edgeFirstPath)))
+      pathEquals(left.path, right.path) ||
+      isNextSiblingPath(left.path, right.path) ||
+      leafSpansTouch(
+        leafSpanByKey,
+        left.root,
+        left.path,
+        right.root,
+        right.path
+      )
     );
   };
 
@@ -188,7 +110,11 @@ function createContentRunAccumulator(
       lastDeleteEnd &&
       contentItemsTouch(lastDeleteEnd, openRun.first) &&
       contentItemsApart(lastDeleteEnd, openRun.first) &&
-      !isPathDeleted(openRun.first.path, openRun.first.root)
+      !isPathCoveredBy(
+        deletedInlinePaths,
+        openRun.first.root,
+        openRun.first.path
+      )
     ) {
       parts[parts.length - 1] = {
         action: 'replace',
@@ -221,10 +147,7 @@ function createContentRunAccumulator(
     ) {
       openRun.nodes.push(item.contentNode);
       openRun.last = item;
-      openRun.range = {
-        anchor: openRun.range.anchor,
-        focus: item.range.focus,
-      };
+      openRun.range = { anchor: openRun.range.anchor, focus: item.range.focus };
     } else {
       flushContentRun();
       openRun = {
@@ -247,10 +170,7 @@ function collectPairedMoveGroups(
     action: 'delete' | 'insert',
     path: Path
   ) => boolean
-): {
-  readonly moveGroups: Map<string, MoveBucket>;
-  readonly pairedMoveIds: Set<string>;
-} {
+) {
   const moveGroups = new Map<string, MoveBucket>();
   for (const entry of list) {
     if (writesNothing(entry) || !entry.move) continue;
@@ -258,16 +178,7 @@ function collectPairedMoveGroups(
     if (hasCoveredAncestor(entry.root, entry.kind, entry.path)) continue;
     const bucket = moveGroups.get(entry.move) ?? { from: [], to: [] };
     const side = entry.kind === 'delete' ? bucket.from : bucket.to;
-    if (
-      side.some(
-        (prev) =>
-          prev.root === entry.root &&
-          (pathEquals(prev.path, entry.path) ||
-            pathIsAncestor(prev.path, entry.path))
-      )
-    ) {
-      continue;
-    }
+    if (isPathCoveredBy(side, entry.root, entry.path)) continue;
     side.push(entry);
     moveGroups.set(entry.move, bucket);
   }
@@ -294,32 +205,11 @@ function buildMovePart(
 ): AuthoredChangePart {
   for (const f of bucket.from) markSeen(f.root, 'delete', f.path);
   for (const t of bucket.to) markSeen(t.root, 'insert', t.path);
-  const firstFrom = bucket.from[0];
-  const lastFrom = bucket.from.at(-1) ?? firstFrom;
-  const firstTo = bucket.to[0];
-  const lastTo = bucket.to.at(-1) ?? firstTo;
-  const firstFromRange = resolveNodeLeafRange(
-    firstFrom.node,
-    firstFrom.path,
-    firstFrom.root
-  );
-  const lastFromRange = resolveNodeLeafRange(
-    lastFrom.node,
-    lastFrom.path,
-    lastFrom.root
-  );
-  const firstToRange = resolveNodeLeafRange(
-    firstTo.node,
-    firstTo.path,
-    firstTo.root
-  );
-  const lastToRange = resolveNodeLeafRange(
-    lastTo.node,
-    lastTo.path,
-    lastTo.root
-  );
+  const rangeOf = (e: CollectedInlineAuthoredEntry) =>
+    resolveNodeLeafRange(e.node, e.path, e.root);
+  const [firstFrom] = bucket.from;
+  const [firstTo] = bucket.to;
   const sourceId =
-    firstFrom.node &&
     isElementNode(firstFrom.node) &&
     typeof firstFrom.node.id === 'string' &&
     firstFrom.node.id.length > 0
@@ -330,24 +220,22 @@ function buildMovePart(
     parentPath.length > 0
       ? getNodeAtDoc(preDoc, parentPath, firstFrom.root)
       : null;
-  const unit =
-    firstFrom.node && isTextNode(firstFrom.node)
-      ? ('text' as const)
-      : parentNode &&
-          isElementNode(parentNode) &&
-          parentNode.children.some(isTextNode)
-        ? ('inline' as const)
-        : ('block' as const);
-  const moveNodes = bucket.from
-    .map((occ) => occ.node)
-    .filter((n): n is Descendant => n !== undefined)
-    .map(unmarkedNode);
+  const unit = isTextNode(firstFrom.node)
+    ? ('text' as const)
+    : isElementNode(parentNode) && parentNode.children.some(isTextNode)
+      ? ('inline' as const)
+      : ('block' as const);
   return {
-    content: { content: moveNodes },
+    content: {
+      content: bucket.from
+        .map((occ) => occ.node)
+        .filter((n): n is Descendant => n !== undefined)
+        .map(unmarkedNode),
+    },
     fromPath: firstFrom.path,
     fromRange: {
-      anchor: firstFromRange.anchor,
-      focus: lastFromRange.focus,
+      anchor: rangeOf(firstFrom).anchor,
+      focus: rangeOf(bucket.from.at(-1) ?? firstFrom).focus,
     },
     fromRoot: firstFrom.root ?? 'main',
     kind: 'move',
@@ -355,8 +243,8 @@ function buildMovePart(
     ...(sourceId !== undefined ? { sourceId } : {}),
     toPath: firstTo.path,
     toRange: {
-      anchor: firstToRange.anchor,
-      focus: lastToRange.focus,
+      anchor: rangeOf(firstTo).anchor,
+      focus: rangeOf(bucket.to.at(-1) ?? firstTo).focus,
     },
     toRoot: firstTo.root ?? 'main',
     unit,
@@ -393,12 +281,7 @@ export function inspectAuthoredParts(
     root: string | undefined,
     action: 'delete' | 'insert',
     path: Path
-  ): boolean =>
-    seenCoverage[action].some(
-      (c) =>
-        c.root === root &&
-        (pathEquals(c.path, path) || pathIsAncestor(c.path, path))
-    );
+  ): boolean => isPathCoveredBy(seenCoverage[action], root, path);
   const markSeen = (
     root: string | undefined,
     action: 'delete' | 'insert',
@@ -436,9 +319,7 @@ export function inspectAuthoredParts(
         );
         if (uncovered.length > 0) {
           for (const mp of uncovered) {
-            for (const act of gridActions) {
-              markSeen(gridPart.root, act, mp);
-            }
+            for (const act of gridActions) markSeen(gridPart.root, act, mp);
           }
           parts.push(gridPart.part);
         }
@@ -473,19 +354,16 @@ export function inspectAuthoredParts(
 
         const range = resolveNodeLeafRange(entry.node, entry.path, entry.root);
         if (entry.kind === 'insert' || entry.kind === 'delete') {
-          if (typeof entry.text === 'string' && entry.text.length > 0) {
+          const contentNode =
+            typeof entry.text === 'string' && entry.text.length > 0
+              ? { text: entry.text }
+              : isElementNode(entry.node)
+                ? (markSeen(entry.root, entry.kind, entry.path),
+                  unmarkedNode(entry.node))
+                : null;
+          if (contentNode) {
             pushContentItem({
-              contentNode: { text: entry.text },
-              isRecord: false,
-              kind: entry.kind,
-              path: entry.path,
-              range,
-              ...(entry.root !== undefined ? { root: entry.root } : {}),
-            });
-          } else if (entry.node && isElementNode(entry.node)) {
-            markSeen(entry.root, entry.kind, entry.path);
-            pushContentItem({
-              contentNode: unmarkedNode(entry.node),
+              contentNode,
               isRecord: false,
               kind: entry.kind,
               path: entry.path,
@@ -544,27 +422,26 @@ export function inspectAuthoredParts(
     if (change.kind === 'insert' || change.kind === 'delete') {
       const itemPath = change.path ?? [0, 0];
       const itemRoot = selectionRoot(range);
-      if (typeof change.text === 'string' && change.text.length > 0) {
+      const targetNode =
+        !(typeof change.text === 'string' && change.text.length > 0) &&
+        change.path
+          ? getNodeAtDoc(preDoc, change.path, itemRoot)
+          : null;
+      const contentNode =
+        typeof change.text === 'string' && change.text.length > 0
+          ? { text: change.text }
+          : targetNode
+            ? unmarkedNode(targetNode)
+            : null;
+      if (contentNode) {
         pushContentItem({
-          contentNode: { text: change.text },
+          contentNode,
           isRecord: true,
           kind: change.kind,
           path: itemPath,
           range,
           ...(itemRoot !== undefined ? { root: itemRoot } : {}),
         });
-      } else if (change.path) {
-        const targetNode = getNodeAtDoc(preDoc, change.path, itemRoot);
-        if (targetNode) {
-          pushContentItem({
-            contentNode: unmarkedNode(targetNode),
-            isRecord: true,
-            kind: change.kind,
-            path: itemPath,
-            range,
-            ...(itemRoot !== undefined ? { root: itemRoot } : {}),
-          });
-        }
       }
     }
     flushContentRun();

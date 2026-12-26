@@ -1,21 +1,26 @@
 import {
+  cloneValue,
   type Descendant,
   getNodeAtDoc,
-  isElementNode,
   isSafeObjectKey,
   isTextNode,
   type Path,
+  pathEquals,
   type Point,
   type Selection,
   type Transaction,
-  pathEquals,
-  cloneValue,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import { interceptTxVerb } from '../../core/tx-internal';
-import { getAuthoredEntries, sanitizeStoredMarks } from '../node-helpers';
+import {
+  getAuthoredEntries,
+  makeCollapsedTextSel,
+  sanitizeStoredMarks,
+  toAuthoredProp,
+} from '../node-helpers';
 import { readSuggestionsFromValue, type SuggestionRecord } from '../projection';
 import { planProposedDeleteOps, resolveProposedInsertTarget } from '../remap';
+import { walkDocPreOrder } from '../verdict-helpers';
 import {
   type AuthoredSession,
   currentAuthorId,
@@ -196,27 +201,14 @@ const collectUsedInlineAuthoredIds = (ctx: AuthoredTxContext): Set<string> => {
       }
     }
   }
-  const walkIds = (nodes: readonly Descendant[]): void => {
-    for (const n of nodes) {
-      for (const m of getAuthoredEntries(n)) {
-        for (const field of ['change', 'groupId', 'id']) {
-          const v = m[field];
-          if (typeof v === 'string' && v.length > 0) used.add(v);
-        }
-      }
-      if (isElementNode(n) && n.children.length > 0) {
-        walkIds(n.children);
+  walkDocPreOrder(docVal, (n) => {
+    for (const m of getAuthoredEntries(n)) {
+      for (const field of ['change', 'groupId', 'id']) {
+        const v = m[field];
+        if (typeof v === 'string' && v.length > 0) used.add(v);
       }
     }
-  };
-  walkIds(docVal.children);
-  if (docVal.roots) {
-    for (const rKey of Object.keys(docVal.roots)) {
-      if (isSafeObjectKey(rKey) && Object.hasOwn(docVal.roots, rKey)) {
-        walkIds(docVal.roots[rKey]);
-      }
-    }
-  }
+  });
   return used;
 };
 
@@ -446,22 +438,12 @@ export const recordTextDelete = (
   }
 };
 
-const getTxSharedChangeId = (ctx: AuthoredTxContext): string => {
+export const getTxSharedChangeId = (ctx: AuthoredTxContext): string => {
   if (!ctx.txSharedChangeId) {
     ctx.txSharedChangeId = ctx.txProposeGroupId ?? makeSugId(ctx);
   }
   return ctx.txSharedChangeId;
 };
-export const getTxSharedDeleteId = (ctx: AuthoredTxContext): string =>
-  getTxSharedChangeId(ctx);
-export const getTxSharedInsertId = (ctx: AuthoredTxContext): string =>
-  getTxSharedChangeId(ctx);
-export const getTxSharedFormatId = (ctx: AuthoredTxContext): string =>
-  getTxSharedChangeId(ctx);
-export const getTxSharedSplitId = (ctx: AuthoredTxContext): string =>
-  getTxSharedChangeId(ctx);
-export const getTxSharedGridId = (ctx: AuthoredTxContext): string =>
-  getTxSharedChangeId(ctx);
 export const getTxIgnoreGridIds = (ctx: AuthoredTxContext): Set<string> => {
   const set = new Set<string>();
   if (ctx.txSharedChangeId) set.add(ctx.txSharedChangeId);
@@ -472,6 +454,82 @@ export const mintBoundaryKey = (ctx: AuthoredTxContext): string => {
   const k = `k${ctx.session.state.nextSugId}`;
   ctx.session.state.nextSugId += 1;
   return k;
+};
+
+export const setAuthoredEntries = (
+  ctx: AuthoredTxContext,
+  path: Path,
+  entries: ReadonlyArray<Record<string, unknown>>,
+  docRoot: string | undefined
+): void => {
+  ctx.origSetNodeProps(path, { authored: toAuthoredProp(entries) }, docRoot);
+};
+
+export const appendAuthoredMark = (
+  ctx: AuthoredTxContext,
+  path: Path,
+  node: Descendant,
+  mark: Record<string, unknown>,
+  docRoot: string | undefined
+): void => {
+  setAuthoredEntries(ctx, path, [...getAuthoredEntries(node), mark], docRoot);
+};
+
+export const consumeSuppressedPasteSplitIndex = (
+  ctx: AuthoredTxContext,
+  parentPath: Path,
+  index: number
+): number => {
+  if (
+    ctx.suppressedSplitForPaste &&
+    pathEquals(ctx.suppressedSplitForPaste.parentPath, parentPath)
+  ) {
+    const targetIdx = ctx.suppressedSplitForPaste.leafIdx + 1;
+    ctx.suppressedSplitForPaste = null;
+    return targetIdx;
+  }
+  return index;
+};
+
+export const consumeActiveStoredMarks = (
+  ctx: AuthoredTxContext
+): Record<string, unknown> | null => {
+  const active = readActiveStoredMarks(ctx);
+  if (active !== null) {
+    ctx.txStoredMarks = null;
+    ctx.origSetStoredMarks(null);
+  }
+  return active;
+};
+
+export const appendJoinMark = (
+  ctx: AuthoredTxContext,
+  path: Path,
+  node: Descendant,
+  docRoot: string | undefined,
+  forcedId?: string
+): void => {
+  appendAuthoredMark(
+    ctx,
+    path,
+    node,
+    makeInlineMark(ctx, 'join', undefined, forcedId, {
+      key: mintBoundaryKey(ctx),
+    }),
+    docRoot
+  );
+};
+
+export const setRedirectedCaret = (
+  ctx: AuthoredTxContext,
+  point: Point,
+  docRoot: string | undefined,
+  applyNow = false
+): Point => {
+  const sel = makeCollapsedTextSel(point, docRoot);
+  ctx.redirectedSelection = sel;
+  if (applyNow) ctx.origSetSelection(sel);
+  return point;
 };
 
 export const makeInlineMark = (

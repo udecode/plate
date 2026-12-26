@@ -343,6 +343,25 @@ export class PostgresSyncLogStore implements SyncStorage {
     return this.listSince(room, sinceRevision);
   }
 
+  private upsertSnapshot(
+    exec: PostgresQueryExecutor,
+    room: string,
+    revision: number,
+    payload: unknown
+  ) {
+    return exec.query(
+      `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
+      [room, revision, JSON.stringify(payload)]
+    );
+  }
+
+  private async deleteRoomRows(exec: PostgresQueryExecutor, room: string) {
+    await exec.query(`DELETE FROM ${this.table} WHERE room_id = $1`, [room]);
+    await exec.query(`DELETE FROM ${this.snapshotTable} WHERE room_id = $1`, [
+      room,
+    ]);
+  }
+
   async saveSnapshot(
     roomId: string,
     snapshot: PostgresSnapshotRecord
@@ -352,9 +371,11 @@ export class PostgresSyncLogStore implements SyncStorage {
         `Invalid snapshot revision "${String(snapshot.revision)}"`
       );
     }
-    await this.db.query(
-      `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
-      [roomId, snapshot.revision, JSON.stringify(snapshot.value)]
+    await this.upsertSnapshot(
+      this.db,
+      roomId,
+      snapshot.revision,
+      snapshot.value
     );
   }
 
@@ -364,12 +385,9 @@ export class PostgresSyncLogStore implements SyncStorage {
 
   async loadCheckpoint(room: string): Promise<SyncCheckpointRecord | null> {
     const row = await this.readSnapshotRow(this.db, room);
-    if (!row) return null;
-    return {
-      at: row.at,
-      document: row.document,
-      version: row.revision,
-    };
+    return row
+      ? { at: row.at, document: row.document, version: row.revision }
+      : null;
   }
 
   async saveCheckpoint(
@@ -390,10 +408,7 @@ export class PostgresSyncLogStore implements SyncStorage {
         schema: existing?.schema,
         schemaIdentity: existing?.schemaIdentity,
       });
-      await exec.query(
-        `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
-        [room, checkpoint.version, JSON.stringify(payload)]
-      );
+      await this.upsertSnapshot(exec, room, checkpoint.version, payload);
     });
   }
 
@@ -408,17 +423,16 @@ export class PostgresSyncLogStore implements SyncStorage {
   async load(room: string, create?: any): Promise<StoredRoom> {
     const existing = await this.loadRoom(room);
     if (existing) return existing;
-
-    const raw = typeof create === 'function' ? await create() : create;
-    const created = makeDefaultRoom(room, raw);
-
+    const created = makeDefaultRoom(
+      room,
+      typeof create === 'function' ? await create() : create
+    );
     return this.runInTransaction(async (exec) => {
       const raced = await this.loadRoomWith(exec, room);
       if (raced) return raced;
-      const payload = encodeRoomSnapshot(created);
       await exec.query(
         `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO NOTHING`,
-        [room, created.revision, JSON.stringify(payload)]
+        [room, created.revision, JSON.stringify(encodeRoomSnapshot(created))]
       );
       await this.appendEnvelopesWith(exec, room, created.log);
       return (await this.loadRoomWith(exec, room)) ?? created;
@@ -432,10 +446,7 @@ export class PostgresSyncLogStore implements SyncStorage {
     const payload = encodeRoomSnapshot(stored);
     await this.runInTransaction(async (exec) => {
       await this.appendEnvelopesWith(exec, stored.room, stored.log);
-      await exec.query(
-        `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
-        [stored.room, stored.revision, JSON.stringify(payload)]
-      );
+      await this.upsertSnapshot(exec, stored.room, stored.revision, payload);
     });
   }
 
@@ -468,45 +479,33 @@ export class PostgresSyncLogStore implements SyncStorage {
     readonly version: number;
   }> | null> {
     const stored = await this.loadRoom(room);
-    if (!stored) return null;
-    return {
-      document: cloneDocument(stored.document ?? { children: [] }),
-      room: stored,
-      version: stored.version ?? stored.revision,
-    };
+    return stored
+      ? {
+          document: cloneDocument(stored.document ?? { children: [] }),
+          room: stored,
+          version: stored.version ?? stored.revision,
+        }
+      : null;
   }
 
   async reset(room: string, create?: any): Promise<SyncRoomUpdateResult> {
-    const raw = typeof create === 'function' ? await create() : create;
-    const created = makeDefaultRoom(room, raw);
-    const payload = encodeRoomSnapshot(created);
-
+    const created = makeDefaultRoom(
+      room,
+      typeof create === 'function' ? await create() : create
+    );
     await this.runInTransaction(async (exec) => {
-      await exec.query(`DELETE FROM ${this.table} WHERE room_id = $1`, [room]);
-      await exec.query(`DELETE FROM ${this.snapshotTable} WHERE room_id = $1`, [
-        room,
-      ]);
+      await this.deleteRoomRows(exec, room);
       await exec.query(
         `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3)`,
-        [room, created.revision, JSON.stringify(payload)]
+        [room, created.revision, JSON.stringify(encodeRoomSnapshot(created))]
       );
       await this.appendEnvelopesWith(exec, room, created.log);
     });
-
-    return {
-      ok: true,
-      revision: created.revision,
-      room: created,
-    };
+    return { ok: true, revision: created.revision, room: created };
   }
 
   async deleteRoom(room: string): Promise<void> {
-    await this.runInTransaction(async (exec) => {
-      await exec.query(`DELETE FROM ${this.table} WHERE room_id = $1`, [room]);
-      await exec.query(`DELETE FROM ${this.snapshotTable} WHERE room_id = $1`, [
-        room,
-      ]);
-    });
+    await this.runInTransaction((exec) => this.deleteRoomRows(exec, room));
   }
 
   async clearRoom(room: string): Promise<void> {
@@ -519,9 +518,7 @@ export class PostgresSyncLogStore implements SyncStorage {
   ): Promise<SyncRoomUpdateResult> {
     return this.runInTransaction(async (exec) => {
       const existing = await this.loadRoomWith(exec, room);
-      if (!existing) {
-        return { actual: null, ok: false, reason: 'missing' };
-      }
+      if (!existing) return { actual: null, ok: false, reason: 'missing' };
       const next: StoredRoom = {
         ...existing,
         ...(update?.document
@@ -534,16 +531,13 @@ export class PostgresSyncLogStore implements SyncStorage {
           ? { schemaIdentity: cloneValue(update.schemaIdentity) }
           : {}),
       };
-      const payload = encodeRoomSnapshot(next);
-      await exec.query(
-        `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
-        [room, next.revision, JSON.stringify(payload)]
+      await this.upsertSnapshot(
+        exec,
+        room,
+        next.revision,
+        encodeRoomSnapshot(next)
       );
-      return {
-        ok: true,
-        revision: next.revision,
-        room: next,
-      };
+      return { ok: true, revision: next.revision, room: next };
     });
   }
 

@@ -13,21 +13,12 @@ import {
 
 export { DiffOp };
 
-const WORD_DIFF_TOKEN_RE =
-  /(?:\p{Sc})?\p{N}+(?:[.,]\p{N}+)*%?|[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\s+|./gsu;
-const MAX_TOKEN_CODE = 0xff_ff;
+const sharedDmp = new DiffMatchPatch();
+const TEXT_TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu;
+const MAX_TOKEN_CODE = 0xd7_ff;
 
-let sharedDmp: DiffMatchPatch | undefined;
-
-const runDmp = (
-  a: string,
-  b: string
-): ReadonlyArray<readonly [DiffOp, string]> => {
-  if (!sharedDmp) {
-    sharedDmp = new DiffMatchPatch();
-    sharedDmp.Diff_Timeout = 0.2;
-  }
-  const chunks = sharedDmp.diff_main(a, b);
+const semanticDiff = (beforeText: string, afterText: string) => {
+  const chunks = sharedDmp.diff_main(beforeText, afterText, false);
   sharedDmp.diff_cleanupSemantic(chunks);
   return chunks;
 };
@@ -39,14 +30,13 @@ export const semanticWordDiff = (
   if (beforeText === afterText) {
     return beforeText.length > 0 ? [[DiffOp.Equal, beforeText]] : [];
   }
-  if (beforeText.length === 0) return [[DiffOp.Insert, afterText]];
-  if (afterText.length === 0) return [[DiffOp.Delete, beforeText]];
-
+  if (!beforeText.length) return [[DiffOp.Insert, afterText]];
+  if (!afterText.length) return [[DiffOp.Delete, beforeText]];
   const tokens: string[] = [];
   const codes = new Map<string, string>();
   const encode = (text: string): string | null => {
     let encoded = '';
-    for (const [token] of text.matchAll(WORD_DIFF_TOKEN_RE)) {
+    for (const [token] of text.matchAll(TEXT_TOKEN)) {
       let code = codes.get(token);
       if (code === undefined) {
         if (tokens.length > MAX_TOKEN_CODE) return null;
@@ -61,12 +51,12 @@ export const semanticWordDiff = (
   const beforeCodes = encode(beforeText);
   const afterCodes = encode(afterText);
   if (beforeCodes === null || afterCodes === null) {
-    return runDmp(beforeText, afterText);
+    return semanticDiff(beforeText, afterText);
   }
-  return runDmp(beforeCodes, afterCodes).map(([op, codesText]) => {
+  return semanticDiff(beforeCodes, afterCodes).map(([op, codesText]) => {
     let text = '';
-    for (let i = 0; i < codesText.length; i += 1) {
-      text += tokens[codesText.charCodeAt(i)] ?? '';
+    for (let at = 0; at < codesText.length; at += 1) {
+      text += tokens[codesText.charCodeAt(at)] ?? '';
     }
     return [op, text] as const;
   });
@@ -183,25 +173,16 @@ export function planComparisonOps(
   const ops: RootDiffOp[] = [];
   const indexMaps = new Map<string, number[]>();
 
+  const rootBlocks = (doc: DocumentValue, root: string | undefined) =>
+    root === undefined
+      ? doc.children
+      : doc.roots && Object.hasOwn(doc.roots, root)
+        ? doc.roots[root]
+        : [];
   for (const root of rootNames) {
-    const bBlocks =
-      root === undefined
-        ? beforeDoc.children
-        : beforeDoc.roots && Object.hasOwn(beforeDoc.roots, root)
-          ? beforeDoc.roots[root]
-          : [];
-    const aBlocks =
-      root === undefined
-        ? afterDoc.children
-        : afterDoc.roots && Object.hasOwn(afterDoc.roots, root)
-          ? afterDoc.roots[root]
-          : [];
-    const liveBlocks =
-      root === undefined
-        ? liveDoc.children
-        : liveDoc.roots && Object.hasOwn(liveDoc.roots, root)
-          ? liveDoc.roots[root]
-          : [];
+    const bBlocks = rootBlocks(beforeDoc, root);
+    const aBlocks = rootBlocks(afterDoc, root);
+    const liveBlocks = rootBlocks(liveDoc, root);
     if (sameNodeIgnoringId(bBlocks, aBlocks)) continue;
     if (
       liveBlocks.length === 0 &&
@@ -256,29 +237,17 @@ export function planComparisonOps(
     const anchors: Array<readonly [number, number]> = [];
 
     if (m > 0 && n > 0 && m * n <= 250_000) {
-      const bIds = bBlocks
-        .slice(bStart, bEnd)
-        .map((b) =>
-          isElementNode(b) && typeof b.id === 'string' && b.id.length > 0
-            ? b.id
-            : null
-        );
-      const aIds = aBlocks
-        .slice(aStart, aEnd)
-        .map((a) =>
-          isElementNode(a) && typeof a.id === 'string' && a.id.length > 0
-            ? a.id
-            : null
-        );
-      const bStripped = bBlocks
-        .slice(bStart, bEnd)
-        .map((b) => stripElementIds(b));
-      const aStripped = aBlocks
-        .slice(aStart, aEnd)
-        .map((a) => stripElementIds(a));
-      const bNonEmpty = bBlocks
-        .slice(bStart, bEnd)
-        .map((b) => !isEmptyTextBlock(b));
+      const readBlockId = (node: Descendant) =>
+        isElementNode(node) && typeof node.id === 'string' && node.id.length > 0
+          ? node.id
+          : null;
+      const bSlice = bBlocks.slice(bStart, bEnd);
+      const aSlice = aBlocks.slice(aStart, aEnd);
+      const bIds = bSlice.map(readBlockId);
+      const aIds = aSlice.map(readBlockId);
+      const bStripped = bSlice.map(stripElementIds);
+      const aStripped = aSlice.map(stripElementIds);
+      const bNonEmpty = bSlice.map((b) => !isEmptyTextBlock(b));
 
       const dp: Uint32Array[] = Array.from(
         { length: m + 1 },
@@ -371,19 +340,14 @@ export function planComparisonOps(
       }
     }
 
-    // Emit newly inserted after blocks at their relative position.
+    const afterToBefore = new Map<number, number>();
+    for (const [bi, ai] of beforeToAfter) afterToBefore.set(ai, bi);
     for (let ai = 0; ai < aBlocks.length; ai += 1) {
       if (matchedAfter.has(ai)) continue;
       let targetBeforeIdx = bBlocks.length;
       for (let scanAi = ai + 1; scanAi < aBlocks.length; scanAi += 1) {
-        let foundBi = -1;
-        for (const [bi, mappedAi] of beforeToAfter) {
-          if (mappedAi === scanAi) {
-            foundBi = bi;
-            break;
-          }
-        }
-        if (foundBi !== -1) {
+        const foundBi = afterToBefore.get(scanAi);
+        if (foundBi !== undefined) {
           targetBeforeIdx = foundBi;
           break;
         }

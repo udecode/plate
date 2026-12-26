@@ -7,17 +7,21 @@ import {
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
+  pathEquals,
+  pathIsAncestor,
   type PluginHandle,
   provide,
+  type Step,
   SyncEventPort,
   SyncPolicyPort,
 } from '../core';
 import { decisionRepairs } from '../core/element-ids';
 import { isTrustedEditorInit } from '../core/trusted-remote';
-import { registerCollabHistory } from '../history/rebase';
+import { registerSyncHistory } from '../history/sync-history';
 import { SyncApiPort, SyncApiResolverPort } from './api';
 import {
   persistLocalState,
+  publishCurrentPresence,
   pushKeptEntry,
   resolveKeptEntry,
   updateSyncStatus,
@@ -47,6 +51,7 @@ import {
   EMPTY_KEPT_ITEMS,
   envelopeKey,
   isReadOnlyAccess,
+  isSyncIdle,
   matchesDelegatedActorList,
   resolveEffectiveActorAccess,
   SYNC_CAPABILITY_ID,
@@ -62,7 +67,8 @@ import type {
   SyncPresenceMeta,
   SyncTransport,
 } from './compat-contracts';
-import { composeStepLists } from './ot';
+import { UTF8_DECODER, UTF8_ENCODER } from './local/crypto';
+import { appendComposedSteps, transformStepLists } from './ot';
 import { isEncryptedEnvelope, packWireV4, type WireEnvelopeV4 } from './wire';
 
 export * from './api';
@@ -77,6 +83,91 @@ export {
 export * from './compat-contracts';
 export * from './ot';
 export * from './wire';
+
+function rebaseSyncHistorySteps(
+  entrySteps: Step[],
+  remoteSteps: readonly Step[]
+): Step[] {
+  if (!entrySteps.length) return entrySteps;
+  const affected = remoteSteps.some((r) => {
+    if (r.kind === 'setSelection') return false;
+    if (r.kind === 'spliceChildren') {
+      return entrySteps.some((l) => {
+        if (l.kind === 'setMeta' || l.kind === 'recordOp') return false;
+        if (l.kind === 'moveNode') {
+          return l.fromRoot === r.root || l.toRoot === r.root;
+        }
+        if (!('path' in l)) return true;
+        if (l.root !== r.root) return false;
+        if (l.kind === 'spliceChildren') {
+          if (pathEquals(l.path, r.path)) {
+            return l.index + l.removed.length >= r.index;
+          }
+          if (pathIsAncestor(l.path, r.path)) return l.removed.length > 0;
+        }
+        const d = r.path.length;
+        if (l.path.length <= d) return false;
+        for (let i = 0; i < d; i += 1) {
+          if (l.path[i] !== r.path[i]) return false;
+        }
+        return l.path[d] >= r.index;
+      });
+    }
+    if (
+      r.kind === 'spliceText' ||
+      r.kind === 'setProps' ||
+      r.kind === 'setLeafMarks'
+    ) {
+      return entrySteps.some(
+        (l) =>
+          (l.kind === r.kind &&
+            l.root === r.root &&
+            pathEquals(l.path, r.path)) ||
+          (l.kind === 'spliceChildren' &&
+            l.removed.length > 0 &&
+            l.root === r.root &&
+            pathIsAncestor(l.path, r.path)) ||
+          (l.kind === 'joinNodes' &&
+            r.kind === 'spliceText' &&
+            l.root === r.root)
+      );
+    }
+    return true;
+  });
+  if (!affected) return entrySteps;
+  let cur = entrySteps;
+  for (const r of remoteSteps) {
+    if (r.kind === 'setSelection') continue;
+    const filtered = cur.filter((l) => {
+      if (
+        l.kind === 'joinNodes' &&
+        r.kind === 'spliceChildren' &&
+        l.root === r.root
+      ) {
+        const idx = l.path.at(-1) ?? 0;
+        if (
+          idx > 0 &&
+          pathEquals(r.path, l.path.slice(0, -1)) &&
+          ((r.index <= idx - 1 && r.index + r.removed.length > idx - 1) ||
+            (r.index === idx && r.insert.length > 0))
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+    cur = transformStepLists(filtered, [r], false).aPrime.filter(
+      (s) =>
+        !(
+          s.kind === 'moveNode' &&
+          s.fromRoot === s.toRoot &&
+          pathEquals(s.from, s.to)
+        )
+    );
+    if (!cur.length) break;
+  }
+  return cur;
+}
 
 /** Creates the sync capability slot attached by `SyncPlugin`. */
 export function createSyncCapability(
@@ -181,8 +272,8 @@ export function createSyncCapability(
           unsent: state.pendingOutbound.length,
           version: state.revision,
         }),
-        textDecoder: new TextDecoder(),
-        textEncoder: new TextEncoder(),
+        textDecoder: UTF8_DECODER,
+        textEncoder: UTF8_ENCODER,
         transportReady: !options.transport,
         transportStarted: false,
         undoneKeys: new Set<string>(seed?.undoneKeys),
@@ -193,7 +284,7 @@ export function createSyncCapability(
         unsubTransportStatus: null,
       };
 
-      registerCollabHistory(host);
+      registerSyncHistory(host, rebaseSyncHistorySteps);
       host.registerPort(SyncPolicyPort, {
         decisionRepairs,
         getActorAccess: (targetActor?: string) =>
@@ -201,6 +292,15 @@ export function createSyncCapability(
         getRevision: () => state.revision,
         isReadOnly: () => isReadOnlyAccess(ctx),
       } as any);
+
+      const sub =
+        <T>(set: Set<T>) =>
+        (listener: T) => {
+          set.add(listener);
+          return () => {
+            set.delete(listener);
+          };
+        };
 
       const api: SyncControllerApi = {
         acknowledgeServerEnvelope: (envelope) =>
@@ -260,66 +360,20 @@ export function createSyncCapability(
           selectiveUndoForActor(ctx, targetActorId),
         sendableUpdate: () => {
           const head = state.pendingOutbound[0];
-          if (!head) {
-            syncDualBucketView(ctx);
-            return null;
-          }
-          const headKey = envelopeKey(head.actorId, head.clientSeq);
-          ctx.lockedNextKey = headKey;
-          syncDualBucketView(ctx);
+          if (!head) return null;
+          ctx.lockedNextKey = envelopeKey(head.actorId, head.clientSeq);
           return cloneValue(head);
         },
         setOnline: (online: boolean) => setOnline(ctx, online),
         setPresenceMeta: (meta: SyncPresenceMeta | null) => {
           ctx.localPresenceMeta = meta;
-          if (
-            !ctx.destroyed &&
-            !ctx.manualOffline &&
-            options.transport?.sendPresence
-          ) {
-            const sel = host.getSelection();
-            const range =
-              sel && sel.kind === 'text'
-                ? {
-                    anchor: sel.anchor,
-                    focus: sel.focus,
-                    ...(sel.root && sel.root !== 'main'
-                      ? { root: sel.root }
-                      : {}),
-                  }
-                : null;
-            options.transport.sendPresence({
-              actor: state.actorId,
-              ...(ctx.localPresenceMeta ? { meta: ctx.localPresenceMeta } : {}),
-              selection: range,
-            });
-          }
+          publishCurrentPresence(ctx, true);
         },
         status: () => ctx.syncStatus,
-        subscribeEvent: (listener) => {
-          ctx.eventListeners.add(listener);
-          return () => {
-            ctx.eventListeners.delete(listener);
-          };
-        },
-        subscribeKept: (listener) => {
-          ctx.keptListeners.add(listener);
-          return () => {
-            ctx.keptListeners.delete(listener);
-          };
-        },
-        subscribeRemoteCursors: (listener) => {
-          ctx.remoteCursorListeners.add(listener);
-          return () => {
-            ctx.remoteCursorListeners.delete(listener);
-          };
-        },
-        subscribeStatus: (listener) => {
-          ctx.statusListeners.add(listener);
-          return () => {
-            ctx.statusListeners.delete(listener);
-          };
-        },
+        subscribeEvent: sub(ctx.eventListeners),
+        subscribeKept: sub(ctx.keptListeners),
+        subscribeRemoteCursors: sub(ctx.remoteCursorListeners),
+        subscribeStatus: sub(ctx.statusListeners),
         whenSynced: () => {
           if (ctx.destroyed) return Promise.resolve();
           if (ctx.syncStatus.connection === 'stopped') {
@@ -329,21 +383,7 @@ export function createSyncCapability(
               )
             );
           }
-          const outboundIdle =
-            !options.transport ||
-            ctx.manualOffline ||
-            (ctx.inFlightSends === 0 &&
-              !ctx.drainScheduled &&
-              ctx.retryTimer === null &&
-              state.pendingOutbound.length === 0);
-          if (
-            ctx.storageReady &&
-            ctx.transportReady &&
-            outboundIdle &&
-            ctx.syncStatus.connection === 'connected'
-          ) {
-            return Promise.resolve();
-          }
+          if (isSyncIdle(ctx)) return Promise.resolve();
           return new Promise<void>((resolve, reject) => {
             ctx.syncedWaiters.push({ reject, resolve });
           });
@@ -427,14 +467,22 @@ export function createSyncCapability(
               !isEncryptedEnvelope(committedOutbound) &&
               !ctx.selectiveUndoKeys.has(tailKey ?? '');
             if (canCoalesce && tail) {
-              const composedSteps = composeStepLists(
-                tail.steps,
-                committedOutbound.steps
+              const composedSteps = appendComposedSteps(
+                [...tail.steps],
+                committedOutbound.steps,
+                false
               );
-              const logIdx = state.committedLog.findIndex(
-                (e) =>
-                  e.actorId === tail.actorId && e.clientSeq === tail.clientSeq
-              );
+              let logIdx = -1;
+              for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
+                const e = state.committedLog[i];
+                if (
+                  e.actorId === tail.actorId &&
+                  e.clientSeq === tail.clientSeq
+                ) {
+                  logIdx = i;
+                  break;
+                }
+              }
               if (composedSteps.length === 0) {
                 state.pendingOutbound.pop();
                 if (logIdx !== -1) state.committedLog.splice(logIdx, 1);
@@ -447,9 +495,7 @@ export function createSyncCapability(
                 };
                 state.pendingOutbound[state.pendingOutbound.length - 1] =
                   merged;
-                if (logIdx !== -1) {
-                  state.committedLog[logIdx] = cloneValue(merged);
-                }
+                if (logIdx !== -1) state.committedLog[logIdx] = merged;
               }
             } else {
               state.pendingOutbound.push(committedOutbound);
@@ -459,35 +505,14 @@ export function createSyncCapability(
               recordCommittedLogEntry(ctx, committedOutbound);
               state.seenKeys.add(key);
             }
-            syncDualBucketView(ctx);
             ctx.stagedOutbound = null;
             ctx.stagedIsSelectiveUndo = false;
             persistLocalState(ctx);
             updateSyncStatus(ctx);
             scheduleOutboundDrain(ctx);
           }
-          if (
-            !ctx.destroyed &&
-            !ctx.manualOffline &&
-            options.transport?.sendPresence &&
-            commit.steps.some((s) => s.kind === 'setSelection')
-          ) {
-            const sel = host.getSelection();
-            const range =
-              sel && sel.kind === 'text'
-                ? {
-                    anchor: sel.anchor,
-                    focus: sel.focus,
-                    ...(sel.root && sel.root !== 'main'
-                      ? { root: sel.root }
-                      : {}),
-                  }
-                : null;
-            options.transport.sendPresence({
-              actor: state.actorId,
-              ...(ctx.localPresenceMeta ? { meta: ctx.localPresenceMeta } : {}),
-              selection: range,
-            });
+          if (commit.steps.some((s) => s.kind === 'setSelection')) {
+            publishCurrentPresence(ctx, true);
           }
         },
         onDestroy: () => {
@@ -647,117 +672,80 @@ export function createWebLocks(
   hold: (name: string, signal?: AbortSignal) => Promise<(() => void) | null>;
   holdIfFree: (name: string) => Promise<(() => void) | null>;
 }> {
-  const held = new Map<string, Array<() => void>>();
+  const once = (fn: () => void) => {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      fn();
+    };
+  };
   const manager = options?.manager;
-  if (manager && typeof manager.request === 'function') {
-    const request = manager.request.bind(manager);
-    return Object.freeze({
-      hold: (name, signal) =>
-        new Promise<(() => void) | null>((resolve) => {
-          if (signal?.aborted) {
-            resolve(null);
+  if (typeof manager?.request === 'function') {
+    const req = manager.request.bind(manager);
+    const acquire = (
+      name: string,
+      opts: Record<string, unknown>,
+      checkLock: boolean
+    ) =>
+      new Promise<(() => void) | null>((resolve) => {
+        let settled = false;
+        const done = (v: (() => void) | null) => {
+          if (settled) return;
+          settled = true;
+          resolve(v);
+        };
+        void req(name, opts, async (lock) => {
+          if (checkLock && !lock) {
+            done(null);
             return;
           }
-          let settled = false;
-          void request(
-            name,
-            signal ? { signal } : {},
-            () =>
-              new Promise<void>((resolveLock) => {
-                settled = true;
-                let released = false;
-                resolve(() => {
-                  if (released) return;
-                  released = true;
-                  resolveLock();
-                });
-              })
-          ).catch(() => {
-            if (!settled) {
-              settled = true;
-              resolve(null);
-            }
+          await new Promise<void>((resolveLock) => {
+            done(once(resolveLock));
           });
-        }),
-      holdIfFree: (name) =>
-        new Promise<(() => void) | null>((resolve) => {
-          let settled = false;
-          void request(name, { ifAvailable: true }, async (lock) => {
-            if (!lock) {
-              settled = true;
-              resolve(null);
-              return;
-            }
-            await new Promise<void>((resolveLock) => {
-              settled = true;
-              let released = false;
-              resolve(() => {
-                if (released) return;
-                released = true;
-                resolveLock();
-              });
-            });
-          }).catch(() => {
-            if (!settled) {
-              settled = true;
-              resolve(null);
-            }
-          });
-        }),
+        }).catch(() => done(null));
+      });
+    return Object.freeze({
+      hold: (name, signal) =>
+        signal?.aborted
+          ? Promise.resolve(null)
+          : acquire(name, signal ? { signal } : {}, false),
+      holdIfFree: (name) => acquire(name, { ifAvailable: true }, true),
     });
   }
-  const releaseKey = (name: string) => {
-    const queue = held.get(name);
-    if (!queue) return;
-    const next = queue.shift();
-    if (next) {
-      next();
-    } else {
-      held.delete(name);
-    }
+  const held = new Map<string, Array<() => void>>();
+  const release = (name: string) => {
+    const q = held.get(name);
+    if (!q) return;
+    const next = q.shift();
+    if (next) next();
+    else held.delete(name);
+  };
+  const acquireNow = (name: string) => {
+    held.set(name, []);
+    return Promise.resolve(once(() => release(name)));
   };
   return Object.freeze({
     hold: (name, signal) => {
       if (signal?.aborted) return Promise.resolve(null);
-      const existingQueue = held.get(name);
-      if (!existingQueue) {
-        held.set(name, []);
-        let released = false;
-        return Promise.resolve(() => {
-          if (released) return;
-          released = true;
-          releaseKey(name);
-        });
-      }
+      const q = held.get(name);
+      if (!q) return acquireNow(name);
       return new Promise<(() => void) | null>((resolve) => {
         const grant = () => {
           signal?.removeEventListener('abort', onAbort);
-          let released = false;
-          resolve(() => {
-            if (released) return;
-            released = true;
-            releaseKey(name);
-          });
+          resolve(once(() => release(name)));
         };
         const onAbort = () => {
-          const idx = existingQueue.indexOf(grant);
-          if (idx !== -1) existingQueue.splice(idx, 1);
+          const i = q.indexOf(grant);
+          if (i !== -1) q.splice(i, 1);
           resolve(null);
         };
         signal?.addEventListener('abort', onAbort, { once: true });
-        existingQueue.push(grant);
+        q.push(grant);
       });
     },
-    holdIfFree: (name) => {
-      if (held.has(name)) return Promise.resolve(null);
-      held.set(name, []);
-      let released = false;
-      return Promise.resolve(() => {
-        if (released) return;
-        released = true;
-        releaseKey(name);
-      });
-    },
+    holdIfFree: (name) =>
+      held.has(name) ? Promise.resolve(null) : acquireNow(name),
   });
 }
 

@@ -9,28 +9,27 @@ import {
   prepareViewBlocksForAuthored,
   remapSuggestionsToViewIndices,
   restoreStubbedBlocks,
+  toReadView,
 } from '../pre-view';
 import {
-  projectAuthoredNodes,
   readSuggestionsFromRecords,
   readSuggestionsFromValue,
-  resolveInlineAuthoredNodes,
   type SuggestionRecord,
 } from '../projection';
-import {
-  hasExtendedInlineMarks,
-  resolveExtendedInlineProjectionNodes,
-} from '../projection-extended';
+import { resolveProjectedAuthoredList } from '../projection-document';
 import { buildRemapRecordSteps, stepAffectsPositions } from '../remap';
 import {
+  getDocVerdicts,
   isPlainRecord,
   stepIntroducesInlineAuthored,
 } from '../verdict-helpers';
 import { AUTHORED_OUTCOMES, resolveAuthoredOutcomeEditor } from '../view-state';
 import {
   type AuthoredSession,
+  collectTouchedSuggestionIds,
   getHostEditor,
   pushDecisionRewindEntry,
+  resetSessionTxFlags,
   runPreLens,
 } from './session';
 
@@ -38,14 +37,18 @@ type AuthoredSessionHooks = ReturnType<
   CapabilitySlot<AuthoredState, AuthoredApi>['createSessionState']
 >;
 
+const SKIP_REMAP_ORIGINS = new Set<string | undefined>([
+  'authored:accept',
+  'authored:reject',
+  'authored:remap',
+  'authored:rewind',
+  'history:redo',
+  'history:undo',
+  'read:invalidate',
+]);
+
 export function handleOnAbort(session: AuthoredSession): void {
-  session.allowInternalSuggestRecord = false;
-  session.allowInternalInlineAuthored = false;
-  session.allowInternalDecide = false;
-  session.txCollaborationBypass = false;
-  session.txRefusedAbort = false;
-  session.txCellSpanExpanded = false;
-  session.txGridInsertedInTx = false;
+  resetSessionTxFlags(session);
 }
 
 export function handleOnCommit(
@@ -55,13 +58,7 @@ export function handleOnCommit(
   const wasCollaboration =
     session.txCollaborationBypass ||
     Boolean(commit.tags?.includes('collaboration'));
-  session.allowInternalSuggestRecord = false;
-  session.allowInternalInlineAuthored = false;
-  session.allowInternalDecide = false;
-  session.txCollaborationBypass = false;
-  session.txRefusedAbort = false;
-  session.txCellSpanExpanded = false;
-  session.txGridInsertedInTx = false;
+  resetSessionTxFlags(session);
   if (commit.sessionSwapped) {
     session.sessionHasInlineAuthored = null;
   } else if (session.sessionHasInlineAuthored === false) {
@@ -81,9 +78,7 @@ export function handleOnCommit(
     session.sessionHasInlineAuthored = null;
   }
   const { origin } = commit.meta;
-  if (isTrustedEditorInit(commit)) {
-    return;
-  }
+  if (isTrustedEditorInit(commit)) return;
   if (
     wasCollaboration ||
     origin === 'history:undo' ||
@@ -132,36 +127,22 @@ export function handleOnCommit(
       }
     }
   }
-  if (commit.steps.some((step) => session.remappedStepObjects.has(step))) {
-    return;
-  }
   if (
-    origin === 'authored:remap' ||
-    origin === 'authored:accept' ||
-    origin === 'authored:reject' ||
-    origin === 'authored:rewind' ||
-    origin === 'read:invalidate' ||
-    origin === 'history:undo' ||
-    origin === 'history:redo' ||
-    Boolean(commit.tags?.includes('collaboration-snapshot'))
+    commit.steps.some((step) => session.remappedStepObjects.has(step)) ||
+    SKIP_REMAP_ORIGINS.has(origin) ||
+    Boolean(commit.tags?.includes('collaboration-snapshot')) ||
+    !commit.steps.some(stepAffectsPositions)
   ) {
     return;
   }
-  if (!commit.steps.some(stepAffectsPositions)) return;
   const liveSuggestions = readSuggestionsFromValue(commit.after);
   if (liveSuggestions.length === 0) return;
 
-  const explicitlyTouched = new Set<string>();
-  for (const step of commit.steps) {
-    if (step.kind === 'recordOp' && step.collection === 'suggestions') {
-      explicitlyTouched.add(step.id);
-    }
-  }
   const remapSteps = buildRemapRecordSteps(
     liveSuggestions,
     commit.steps,
     commit.after,
-    explicitlyTouched
+    collectTouchedSuggestionIds(commit.steps)
   );
   if (remapSteps.length > 0) {
     session.inInternalRemap = true;
@@ -182,14 +163,7 @@ export function handleProjectRead(
 ): ReadView {
   if (session.state.viewMode === 'raw') return view;
   const rawDoc = session.host.getValue();
-  const rawView: ReadView = {
-    children: rawDoc.children,
-    meta: rawDoc.meta ?? {},
-    records: rawDoc.records ?? {},
-    roots: rawDoc.roots ?? {},
-    selection: view.selection,
-    storedMarks: view.storedMarks,
-  };
+  const rawView = toReadView(rawDoc, view.selection, view.storedMarks);
   const preView = runPreLens(session, rawView);
   const preChanged = preView !== null && preView !== rawView;
   const viewRootsEmpty = !view.roots || Object.keys(view.roots).length === 0;
@@ -199,41 +173,25 @@ export function handleProjectRead(
     (!(viewRootsEmpty && rawRootsEmpty) && view.roots !== rawDoc.roots);
 
   const activeViewMode = session.state.viewMode;
-  const rawVerdicts = view.records?.['authored-verdicts'];
-  const verdicts =
-    isPlainRecord(rawVerdicts) && Object.keys(rawVerdicts).length > 0
-      ? rawVerdicts
-      : undefined;
+  const verdicts = getDocVerdicts(view.records);
   const pendingIds = new Set<string>();
   const counter = { value: 1 };
   const projectList = (
     nodes: readonly Descendant[],
     sugs: readonly SuggestionRecord[],
     rootKey?: string
-  ) => {
-    const afterRecord = projectAuthoredNodes(
+  ) =>
+    resolveProjectedAuthoredList(
       nodes,
       sugs,
       activeViewMode,
-      rootKey
-    );
-    if (hasExtendedInlineMarks(afterRecord)) {
-      return resolveExtendedInlineProjectionNodes(
-        afterRecord,
-        activeViewMode,
-        false,
-        false,
-        verdicts
-      );
-    }
-    return resolveInlineAuthoredNodes(
-      afterRecord,
-      activeViewMode,
       pendingIds,
       counter,
-      verdicts
+      verdicts,
+      undefined,
+      false,
+      rootKey
     );
-  };
 
   if (!preChanged && !viewShiftedFromRaw) {
     const viewSugs = readSuggestionsFromRecords(view.records);

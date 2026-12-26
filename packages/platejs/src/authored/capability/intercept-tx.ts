@@ -42,18 +42,20 @@ import { installEditingReviewInterception } from './intercept-editing';
 import { installSuggestInterception } from './intercept-suggest';
 import {
   type AuthoredSession,
-  effectiveMode,
-  isPreviewViewActive,
+  collectTouchedSuggestionIds,
   currentAuthorId,
-  emitRefusal,
+  effectiveMode,
+  emitGridRefusalOnSession,
+  isPreviewViewActive,
 } from './session';
 import {
+  type AuthoredTxContext,
   createTxContext,
+  makeSugId,
+  type MutableTx,
   overrideMethod,
   overrideVerb,
   restoreSavedEntries,
-  type MutableTx,
-  makeSugId,
 } from './tx-context';
 
 const PREVIEW_DROP_VERBS = [
@@ -85,6 +87,116 @@ const PREVIEW_DROP_VERBS = [
   valueReplace,
 ] as const;
 
+const createRawTxRestorer = (ctx: AuthoredTxContext) => () => {
+  const snapshot = new Map<keyof MutableTx, unknown>();
+  for (const [key, orig] of ctx.savedEntries) {
+    snapshot.set(key, ctx.tx[key]);
+    (ctx.tx as unknown as Record<string, unknown>)[key] = orig;
+  }
+  const draft = getTxDraft(ctx.rawTx);
+  const savedInterceptors = draft.verbInterceptors;
+  const savedHasInterceptors = draft.hasInterceptors;
+  draft.verbInterceptors = undefined;
+  draft.hasInterceptors = false;
+  return () => {
+    for (const [key, fn] of snapshot) {
+      (ctx.tx as unknown as Record<string, unknown>)[key] = fn;
+    }
+    draft.verbInterceptors = savedInterceptors;
+    draft.hasInterceptors = savedHasInterceptors;
+  };
+};
+
+const activateProposeOnCtx = (
+  ctx: AuthoredTxContext,
+  addTag: ((tag: string) => void) | undefined,
+  opts?: AuthoredProposeOptions
+): string => {
+  const explicit =
+    typeof opts?.changeId === 'string' && opts.changeId.length > 0
+      ? opts.changeId
+      : typeof opts?.id === 'string' && opts.id.length > 0
+        ? opts.id
+        : undefined;
+  const rawOptsRec = opts as Readonly<Record<string, unknown>> | undefined;
+  const authorId =
+    typeof rawOptsRec?.authorId === 'string' && rawOptsRec.authorId.length > 0
+      ? rawOptsRec.authorId
+      : currentAuthorId(ctx.session);
+  const resolvedId = explicit ?? makeSugId(ctx, authorId);
+  addTag?.('authored:propose');
+  ctx.txProposeActive = true;
+  ctx.txProposeGroupId = resolvedId;
+  ctx.txProposeData =
+    opts?.data && isPlainRecord(opts.data) ? opts.data : undefined;
+  if (ctx.interceptionMode !== 'full') {
+    installSuggestInterception(ctx, true);
+  }
+  return resolvedId;
+};
+
+const runWithSessionTx = (
+  session: AuthoredSession,
+  rawTx: Transaction,
+  origPushStep: Transaction['pushStep'],
+  activator: (opts?: AuthoredProposeOptions) => string,
+  restorer: (() => () => void) | null,
+  getCtx: () => AuthoredTxContext | null,
+  next: () => void,
+  onCleanup?: () => void
+): void => {
+  const prevActiveTx = session.activeTx;
+  const prevRawTxRestorer = session.activeRawTxRestorer;
+  const prevActivator = session.activeTxProposeActivator;
+  session.activeTx = { pushStep: origPushStep, tx: rawTx };
+  session.activeRawTxRestorer = restorer;
+  session.activeTxProposeActivator = activator;
+  try {
+    next();
+    const ctx = getCtx();
+    if (ctx && ctx.redirectedSelection !== null) {
+      const nextSel = ctx.redirectedSelection;
+      ctx.redirectedSelection = null;
+      ctx.origSetSelection(nextSel);
+    }
+  } finally {
+    onCleanup?.();
+    session.txCollaborationBypass = false;
+    session.activeTx = prevActiveTx;
+    session.activeRawTxRestorer = prevRawTxRestorer;
+    session.activeTxProposeActivator = prevActivator;
+    const ctx = getCtx();
+    if (ctx) restoreSavedEntries(ctx);
+  }
+};
+
+const handleInterceptTagAdd = (
+  session: AuthoredSession,
+  tag: string,
+  getCtx: () => AuthoredTxContext | null,
+  activatePropose: () => string
+): void => {
+  if (tag === 'collaboration') {
+    session.txCollaborationBypass = true;
+    const ctx = getCtx();
+    if (ctx) restoreSavedEntries(ctx);
+  } else if (tag === 'authored:propose') {
+    const ctx = getCtx();
+    if (!ctx || (!ctx.txProposeActive && ctx.interceptionMode !== 'full')) {
+      activatePropose();
+    }
+  }
+};
+
+const markDecideStepsRemapped = (
+  session: AuthoredSession,
+  rawTx: Transaction
+): boolean => {
+  if (!session.allowInternalDecide) return false;
+  for (const step of rawTx.steps) session.remappedStepObjects.add(step);
+  return true;
+};
+
 export function handleInterceptTx(
   session: AuthoredSession,
   rawTx: Transaction,
@@ -96,15 +208,11 @@ export function handleInterceptTx(
     isTrustedEditorInit(session.host)
   ) {
     const wasCollab = rawTx.tags?.has?.('collaboration') === true;
-    if (wasCollab) {
-      session.txCollaborationBypass = true;
-    }
+    if (wasCollab) session.txCollaborationBypass = true;
     try {
       next();
     } finally {
-      if (wasCollab) {
-        session.txCollaborationBypass = false;
-      }
+      if (wasCollab) session.txCollaborationBypass = false;
     }
     return undefined;
   }
@@ -123,120 +231,48 @@ export function handleInterceptTx(
     }
     if (!hasBeforeSugs && !session.sessionHasInlineAuthored) {
       const tx = rawTx as MutableTx;
-      const origTags = tx.tags;
-      const origPushStep = tx.pushStep;
-      const prevActiveTx = session.activeTx;
-      const prevRawTxRestorer = session.activeRawTxRestorer;
-      const prevActivator = session.activeTxProposeActivator;
-      const mutableTags = origTags as
+      const mutableTags = tx.tags as
         | { add?: (tag: string) => void; has?: (tag: string) => boolean }
         | undefined;
       const origTagsAdd =
         typeof mutableTags?.add === 'function' ? mutableTags.add : null;
-      const lazy: { ctx: ReturnType<typeof createTxContext> | null } = {
-        ctx: null,
-      };
+      const lazy: { ctx: AuthoredTxContext | null } = { ctx: null };
       const ensureCtx = () => {
         if (!lazy.ctx) {
           if (mutableTags && origTagsAdd) mutableTags.add = origTagsAdd;
-          const created = createTxContext(session, rawTx);
-          lazy.ctx = created;
-          session.activeRawTxRestorer = () => {
-            const snapshot = new Map<keyof MutableTx, unknown>();
-            for (const [key, orig] of created.savedEntries) {
-              snapshot.set(key, created.tx[key]);
-              (created.tx as unknown as Record<string, unknown>)[key] = orig;
-            }
-            const draft = getTxDraft(created.rawTx);
-            const savedInterceptors = draft.verbInterceptors;
-            const savedHasInterceptors = draft.hasInterceptors;
-            draft.verbInterceptors = undefined;
-            draft.hasInterceptors = false;
-            return () => {
-              for (const [key, fn] of snapshot) {
-                (created.tx as unknown as Record<string, unknown>)[key] = fn;
-              }
-              draft.verbInterceptors = savedInterceptors;
-              draft.hasInterceptors = savedHasInterceptors;
-            };
-          };
+          lazy.ctx = createTxContext(session, rawTx);
+          session.activeRawTxRestorer = createRawTxRestorer(lazy.ctx);
         }
         return lazy.ctx;
       };
-      const activatePropose = (opts?: AuthoredProposeOptions): string => {
-        const activeCtx = ensureCtx();
-        const explicit =
-          typeof opts?.changeId === 'string' && opts.changeId.length > 0
-            ? opts.changeId
-            : typeof opts?.id === 'string' && opts.id.length > 0
-              ? opts.id
-              : undefined;
-        const rawOptsRec = opts as
-          | Readonly<Record<string, unknown>>
-          | undefined;
-        const authorId =
-          typeof rawOptsRec?.authorId === 'string' &&
-          rawOptsRec.authorId.length > 0
-            ? rawOptsRec.authorId
-            : currentAuthorId(session);
-        const resolvedId = explicit ?? makeSugId(activeCtx, authorId);
-        origTagsAdd?.('authored:propose');
-        activeCtx.txProposeActive = true;
-        activeCtx.txProposeGroupId = resolvedId;
-        activeCtx.txProposeData =
-          opts?.data && isPlainRecord(opts.data) ? opts.data : undefined;
-        if (activeCtx.interceptionMode !== 'full') {
-          installSuggestInterception(activeCtx, true);
-        }
-        return resolvedId;
-      };
+      const activatePropose = (opts?: AuthoredProposeOptions): string =>
+        activateProposeOnCtx(ensureCtx(), origTagsAdd ?? undefined, opts);
       if (mutableTags && origTagsAdd) {
         mutableTags.add = (tag: string) => {
           origTagsAdd(tag);
-          if (tag === 'collaboration') {
-            session.txCollaborationBypass = true;
-            if (lazy.ctx) restoreSavedEntries(lazy.ctx);
-          } else if (
-            tag === 'authored:propose' &&
-            (!lazy.ctx ||
-              (!lazy.ctx.txProposeActive &&
-                lazy.ctx.interceptionMode !== 'full'))
-          ) {
-            activatePropose();
-          }
+          handleInterceptTagAdd(session, tag, () => lazy.ctx, activatePropose);
         };
       }
-      session.activeTx = { pushStep: origPushStep, tx: rawTx };
-      session.activeRawTxRestorer = null;
-      session.activeTxProposeActivator = activatePropose;
-      try {
-        next();
-        if (lazy.ctx && lazy.ctx.redirectedSelection !== null) {
-          const nextSel = lazy.ctx.redirectedSelection;
-          lazy.ctx.redirectedSelection = null;
-          lazy.ctx.origSetSelection(nextSel);
+      runWithSessionTx(
+        session,
+        rawTx,
+        tx.pushStep,
+        activatePropose,
+        null,
+        () => lazy.ctx,
+        next,
+        () => {
+          if (mutableTags && origTagsAdd) mutableTags.add = origTagsAdd;
         }
-      } finally {
-        if (mutableTags && origTagsAdd) mutableTags.add = origTagsAdd;
-        session.txCollaborationBypass = false;
-        session.activeTx = prevActiveTx;
-        session.activeRawTxRestorer = prevRawTxRestorer;
-        session.activeTxProposeActivator = prevActivator;
-        if (lazy.ctx) restoreSavedEntries(lazy.ctx);
-      }
-      if (session.allowInternalDecide) {
-        for (const step of rawTx.steps) {
-          session.remappedStepObjects.add(step);
-        }
-      }
+      );
+      markDecideStepsRemapped(session, rawTx);
       return undefined;
     }
   }
 
   const ctx = createTxContext(session, rawTx);
-
-  let activateProposeRef: ((opts?: AuthoredProposeOptions) => string) | null =
-    null;
+  const activatePropose = (opts?: AuthoredProposeOptions): string =>
+    activateProposeOnCtx(ctx, ctx.origTags?.add?.bind(ctx.origTags), opts);
 
   if (ctx.origTags && typeof ctx.origTags.add === 'function') {
     const origTagsAdd = ctx.origTags.add.bind(ctx.origTags);
@@ -244,16 +280,7 @@ export function handleInterceptTx(
       ...ctx.origTags,
       add: (tag: string) => {
         origTagsAdd(tag);
-        if (tag === 'collaboration') {
-          ctx.session.txCollaborationBypass = true;
-          restoreSavedEntries(ctx);
-        } else if (
-          tag === 'authored:propose' &&
-          !ctx.txProposeActive &&
-          ctx.interceptionMode !== 'full'
-        ) {
-          activateProposeRef?.();
-        }
+        handleInterceptTagAdd(ctx.session, tag, () => ctx, activatePropose);
       },
       has: (tag: string) => ctx.origTags.has?.(tag) ?? false,
     });
@@ -263,12 +290,7 @@ export function handleInterceptTx(
     return { allow: false, reason: 'authored-refusal' };
   }
   if (ctx.session.txCellSpanExpanded && !ctx.session.txGridInsertedInTx) {
-    emitRefusal(ctx.session, {
-      code: 'unrepresentable',
-      message: GRID_UNSUPPORTED_MESSAGE,
-      reasons: ['grid'],
-    });
-    return { allow: false, reason: 'authored-refusal' };
+    return emitGridRefusalOnSession(ctx.session, GRID_UNSUPPORTED_MESSAGE);
   }
   if (isPreviewViewActive(ctx.session)) {
     let attemptedMutation = false;
@@ -317,72 +339,19 @@ export function handleInterceptTx(
     return undefined;
   }
 
-  const activatePropose = (opts?: AuthoredProposeOptions): string => {
-    const explicit =
-      typeof opts?.changeId === 'string' && opts.changeId.length > 0
-        ? opts.changeId
-        : typeof opts?.id === 'string' && opts.id.length > 0
-          ? opts.id
-          : undefined;
-    const rawOptsRec = opts as Readonly<Record<string, unknown>> | undefined;
-    const authorId =
-      typeof rawOptsRec?.authorId === 'string' && rawOptsRec.authorId.length > 0
-        ? rawOptsRec.authorId
-        : currentAuthorId(ctx.session);
-    const resolvedId = explicit ?? makeSugId(ctx, authorId);
-    ctx.origTags?.add?.('authored:propose');
-    ctx.txProposeActive = true;
-    ctx.txProposeGroupId = resolvedId;
-    ctx.txProposeData =
-      opts?.data && isPlainRecord(opts.data) ? opts.data : undefined;
-    if (ctx.interceptionMode !== 'full') {
-      installSuggestInterception(ctx, true);
-    }
-    return resolvedId;
-  };
-  activateProposeRef = activatePropose;
-
-  const prevActiveTx = ctx.session.activeTx;
-  ctx.session.activeTx = { pushStep: ctx.origPushStep, tx: ctx.rawTx };
-  const prevRawTxRestorer = ctx.session.activeRawTxRestorer;
-  ctx.session.activeRawTxRestorer = () => {
-    const snapshot = new Map<keyof MutableTx, unknown>();
-    for (const [key, orig] of ctx.savedEntries) {
-      snapshot.set(key, ctx.tx[key]);
-      (ctx.tx as unknown as Record<string, unknown>)[key] = orig;
-    }
-    const draft = getTxDraft(ctx.rawTx);
-    const savedInterceptors = draft.verbInterceptors;
-    const savedHasInterceptors = draft.hasInterceptors;
-    draft.verbInterceptors = undefined;
-    draft.hasInterceptors = false;
-    return () => {
-      for (const [key, fn] of snapshot) {
-        (ctx.tx as unknown as Record<string, unknown>)[key] = fn;
-      }
-      draft.verbInterceptors = savedInterceptors;
-      draft.hasInterceptors = savedHasInterceptors;
-    };
-  };
-  const prevActivator = ctx.session.activeTxProposeActivator;
-  ctx.session.activeTxProposeActivator = activatePropose;
+  const restorer = createRawTxRestorer(ctx);
 
   if (effectiveMode(ctx.session) === 'suggesting') {
     installSuggestInterception(ctx, false);
-    try {
-      next();
-      if (ctx.redirectedSelection !== null) {
-        const nextSel = ctx.redirectedSelection;
-        ctx.redirectedSelection = null;
-        ctx.origSetSelection(nextSel);
-      }
-    } finally {
-      ctx.session.txCollaborationBypass = false;
-      ctx.session.activeTx = prevActiveTx;
-      ctx.session.activeRawTxRestorer = prevRawTxRestorer;
-      ctx.session.activeTxProposeActivator = prevActivator;
-      restoreSavedEntries(ctx);
-    }
+    runWithSessionTx(
+      session,
+      rawTx,
+      ctx.origPushStep,
+      activatePropose,
+      restorer,
+      () => ctx,
+      next
+    );
     return undefined;
   }
 
@@ -399,44 +368,30 @@ export function handleInterceptTx(
   const beforeSuggestions = hasBeforeSugs
     ? readSuggestionsFromValue(beforeValue)
     : [];
-  try {
-    next();
-    if (ctx.redirectedSelection !== null) {
-      const nextSel = ctx.redirectedSelection;
-      ctx.redirectedSelection = null;
-      ctx.origSetSelection(nextSel);
-    }
-  } finally {
-    ctx.session.txCollaborationBypass = false;
-    ctx.session.activeTx = prevActiveTx;
-    ctx.session.activeRawTxRestorer = prevRawTxRestorer;
-    ctx.session.activeTxProposeActivator = prevActivator;
-    restoreSavedEntries(ctx);
-  }
-  if (ctx.session.allowInternalDecide) {
-    for (const step of ctx.rawTx.steps) {
-      ctx.session.remappedStepObjects.add(step);
-    }
-    return undefined;
-  }
-  if (ctx.txProposeActive || beforeSuggestions.length === 0) {
+  runWithSessionTx(
+    session,
+    rawTx,
+    ctx.origPushStep,
+    activatePropose,
+    restorer,
+    () => ctx,
+    next
+  );
+  if (
+    markDecideStepsRemapped(ctx.session, ctx.rawTx) ||
+    ctx.txProposeActive ||
+    beforeSuggestions.length === 0
+  ) {
     return undefined;
   }
   const recordedSteps = ctx.rawTx.steps;
   if (!recordedSteps.some(stepAffectsPositions)) return undefined;
 
-  const explicitlyTouched = new Set<string>();
-  for (const step of recordedSteps) {
-    if (step.kind === 'recordOp' && step.collection === 'suggestions') {
-      explicitlyTouched.add(step.id);
-    }
-  }
-  const afterRaw = ctx.rawTx.getValue();
   const remapSteps = buildRemapRecordSteps(
     beforeSuggestions,
     recordedSteps,
-    afterRaw,
-    explicitlyTouched
+    ctx.rawTx.getValue(),
+    collectTouchedSuggestionIds(recordedSteps)
   );
   const beforeRemapLen = ctx.rawTx.steps.length;
   for (const rs of remapSteps) {

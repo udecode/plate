@@ -11,8 +11,7 @@ export const UTF8_DECODER =
 
 const DOMAIN_AEAD_KEY = 'local-sync-aead-v2';
 const DOMAIN_AEAD_SIG = 'local-sync-aead-sig-v2';
-const CANONICAL_B64URL_RE = /^[A-Za-z0-9_-]*$/;
-
+const B64URL_RE = /^[A-Za-z0-9_-]*$/;
 const X25519_PKCS8_PREFIX =
   /*#__PURE__*/
   new Uint8Array([
@@ -20,32 +19,41 @@ const X25519_PKCS8_PREFIX =
     0x04, 0x22, 0x04, 0x20,
   ]);
 
-const X25519_BASEPOINT_RAW =
-  /*#__PURE__*/
-  new Uint8Array([
-    9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0,
-  ]);
+let basepointKeyP: Promise<CryptoKey> | null = null;
 
-let cachedBasepointKeyPromise: Promise<CryptoKey> | null = null;
+export const cmpStr = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
 
-/** Returns `globalThis.crypto.subtle` or throws if WebCrypto is unavailable. */
-export function getSubtle(): SubtleCrypto {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) {
-    throw new Error('WebCrypto (globalThis.crypto.subtle) is unavailable');
-  }
-  return subtle;
+export function createAsyncQueue() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const task = tail.then(fn);
+    tail = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return task;
+  };
 }
 
-/** Copies a `Uint8Array` into a fresh `ArrayBuffer`-backed byte array. */
+export function getSubtle(): SubtleCrypto {
+  const s = globalThis.crypto?.subtle;
+  if (!s) throw new Error('WebCrypto unavailable');
+  return s;
+}
+
 export function toBytes(input: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(new ArrayBuffer(input.byteLength));
   out.set(input);
   return out;
 }
 
-/** Returns true when every byte in the input buffer is zero. */
+export function randomBytes(len: number): Uint8Array<ArrayBuffer> {
+  return globalThis.crypto.getRandomValues(
+    new Uint8Array(new ArrayBuffer(len))
+  );
+}
+
 export function isAllZero(bytes: Uint8Array): boolean {
   let acc = 0;
   for (let i = 0; i < bytes.byteLength; i += 1) acc |= bytes[i];
@@ -54,66 +62,96 @@ export function isAllZero(bytes: Uint8Array): boolean {
 
 /** Encodes raw bytes as an unpadded base64url string. */
 export function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
+  let bin = '';
   for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
+    bin += String.fromCharCode(bytes[i]);
   }
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /** Strictly decodes canonical unpadded base64url (rejects +, /, =, whitespace). */
 export function fromBase64Url(encoded: string): Uint8Array<ArrayBuffer> {
   if (
     typeof encoded !== 'string' ||
-    !CANONICAL_B64URL_RE.test(encoded) ||
+    !B64URL_RE.test(encoded) ||
     encoded.length % 4 === 1
   ) {
-    throw new Error('Invalid canonical base64url encoding');
+    throw new Error('Invalid base64url');
   }
-  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
-  const padLen = (4 - (padded.length % 4)) % 4;
-  const binary = atob(padded + '='.repeat(padLen));
-  const out = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i += 1) {
-    out[i] = binary.charCodeAt(i);
-  }
+  const b64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+  const out = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
   return out;
 }
 
-/** Encodes string fields with 32-bit length prefixes into injective bytes. */
+export function decodeX25519PubKey(encoded: string): Uint8Array<ArrayBuffer> {
+  const raw = fromBase64Url(encoded);
+  if (raw.byteLength !== 32 || isAllZero(raw)) {
+    throw new Error('Invalid X25519 key');
+  }
+  return raw;
+}
+
+export function isValidX25519PubKey(encoded: string): boolean {
+  try {
+    decodeX25519PubKey(encoded);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function decodeAeadParams(
+  ivB64: string,
+  saltB64: string,
+  ctB64: string
+): readonly [
+  Uint8Array<ArrayBuffer>,
+  Uint8Array<ArrayBuffer>,
+  Uint8Array<ArrayBuffer>,
+] {
+  if (
+    typeof ivB64 !== 'string' ||
+    typeof saltB64 !== 'string' ||
+    typeof ctB64 !== 'string'
+  ) {
+    throw new Error('Invalid AEAD');
+  }
+  const iv = fromBase64Url(ivB64);
+  const salt = fromBase64Url(saltB64);
+  const ct = fromBase64Url(ctB64);
+  if (iv.byteLength !== 12 || salt.byteLength !== 16 || isAllZero(salt)) {
+    throw new Error('Invalid AEAD');
+  }
+  return [iv, salt, ct];
+}
+
 export function encodeInjectiveFields(
   fields: readonly string[]
 ): Uint8Array<ArrayBuffer> {
-  const encoded = fields.map((f) => UTF8_ENCODER.encode(f));
+  const parts = fields.map((f) => UTF8_ENCODER.encode(f));
   let total = 0;
-  for (const part of encoded) total += 4 + part.byteLength;
+  for (const p of parts) total += 4 + p.byteLength;
   const buf = new ArrayBuffer(total);
   const view = new DataView(buf);
   const bytes = new Uint8Array(buf);
-  let offset = 0;
-  for (const part of encoded) {
-    view.setUint32(offset, part.byteLength, false);
-    offset += 4;
-    bytes.set(part, offset);
-    offset += part.byteLength;
+  let off = 0;
+  for (const p of parts) {
+    view.setUint32(off, p.byteLength, false);
+    bytes.set(p, off + 4);
+    off += 4 + p.byteLength;
   }
   return bytes;
 }
 
-/** Length-prefixed injective string key immune to delimiter collisions. */
 export function encodeInjectiveKey(fields: readonly string[]): string {
   let out = '';
   for (const f of fields) out += `${f.length}:${f}|`;
   return out;
 }
 
-/** Computes the lowercase hexadecimal SHA-256 digest of raw bytes. */
-export async function sha256Hex(
-  bytes: Uint8Array<ArrayBuffer>
-): Promise<string> {
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = new Uint8Array(await getSubtle().digest('SHA-256', bytes));
   let out = '';
   for (let i = 0; i < digest.byteLength; i += 1) {
@@ -122,27 +160,21 @@ export async function sha256Hex(
   return out;
 }
 
-/** Computes the SHA-256 hex digest of length-prefixed string fields. */
-export function sha256HexFields(fields: readonly string[]): Promise<string> {
-  return sha256Hex(encodeInjectiveFields(fields));
-}
+export const sha256HexFields = (fields: readonly string[]): Promise<string> =>
+  sha256Hex(encodeInjectiveFields(fields));
 
 function getBasepointKey(): Promise<CryptoKey> {
-  if (!cachedBasepointKeyPromise) {
-    cachedBasepointKeyPromise = getSubtle()
-      .importKey(
-        'raw',
-        toBytes(X25519_BASEPOINT_RAW),
-        { name: 'X25519' },
-        false,
-        []
-      )
+  if (!basepointKeyP) {
+    const bp = new Uint8Array(new ArrayBuffer(32));
+    bp[0] = 9;
+    basepointKeyP = getSubtle()
+      .importKey('raw', bp, { name: 'X25519' }, false, [])
       .catch((error: unknown) => {
-        cachedBasepointKeyPromise = null;
+        basepointKeyP = null;
         throw error;
       });
   }
-  return cachedBasepointKeyPromise;
+  return basepointKeyP;
 }
 
 /**
@@ -156,22 +188,15 @@ export async function deriveX25519KeyPairFromSecret(
   readonly publicKey: CryptoKey;
   readonly publicKeyRaw: string;
 }> {
-  if (secret.byteLength !== 32) {
-    throw new Error('X25519 secret must be 32 bytes');
+  if (secret.byteLength !== 32 || isAllZero(secret)) {
+    throw new Error('Invalid X25519 secret');
   }
-  if (isAllZero(secret)) {
-    throw new Error('X25519 secret cannot be all-zero');
-  }
-  const clamped = new Uint8Array(32);
-  clamped.set(secret);
-  clamped[0] &= 248;
-  clamped[31] = (clamped[31] & 127) | 64;
-
-  const pkcs8 = new Uint8Array(
-    new ArrayBuffer(X25519_PKCS8_PREFIX.length + 32)
-  );
-  pkcs8.set(X25519_PKCS8_PREFIX, 0);
-  pkcs8.set(clamped, X25519_PKCS8_PREFIX.length);
+  const pLen = X25519_PKCS8_PREFIX.length;
+  const pkcs8 = new Uint8Array(new ArrayBuffer(pLen + 32));
+  pkcs8.set(X25519_PKCS8_PREFIX);
+  pkcs8.set(secret, pLen);
+  pkcs8[pLen] &= 248;
+  pkcs8[pLen + 31] = (pkcs8[pLen + 31] & 127) | 64;
 
   const subtle = getSubtle();
   const privateKey = await subtle.importKey(
@@ -181,15 +206,14 @@ export async function deriveX25519KeyPairFromSecret(
     false,
     ['deriveBits']
   );
-  const pubBits = await subtle.deriveBits(
-    { name: 'X25519', public: await getBasepointKey() },
-    privateKey,
-    256
+  const pubBytes = new Uint8Array(
+    await subtle.deriveBits(
+      { name: 'X25519', public: await getBasepointKey() },
+      privateKey,
+      256
+    )
   );
-  const pubBytes = new Uint8Array(pubBits);
-  if (isAllZero(pubBytes)) {
-    throw new Error('Derived X25519 public key is all-zero');
-  }
+  if (isAllZero(pubBytes)) throw new Error('Zero X25519 pubkey');
   const publicKey = await subtle.importKey(
     'raw',
     toBytes(pubBytes),
@@ -197,11 +221,23 @@ export async function deriveX25519KeyPairFromSecret(
     true,
     []
   );
-  return {
-    privateKey,
-    publicKey,
-    publicKeyRaw: toBase64Url(pubBytes),
-  };
+  return { privateKey, publicKey, publicKeyRaw: toBase64Url(pubBytes) };
+}
+
+export async function generateKeyPairRaw(
+  alg: 'Ed25519' | 'X25519',
+  extractable = false
+): Promise<readonly [CryptoKeyPair, string]> {
+  const subtle = getSubtle();
+  const kp = (await subtle.generateKey(
+    alg,
+    extractable,
+    alg === 'Ed25519' ? ['sign', 'verify'] : ['deriveBits']
+  )) as CryptoKeyPair;
+  return [
+    kp,
+    toBase64Url(new Uint8Array(await subtle.exportKey('raw', kp.publicKey))),
+  ];
 }
 
 /** Generates an Ed25519 signing key pair with raw base64url public key export. */
@@ -210,26 +246,19 @@ export async function generateEd25519KeyPair(): Promise<{
   readonly publicKey: CryptoKey;
   readonly publicKeyRaw: string;
 }> {
-  const subtle = getSubtle();
-  const kp = await subtle.generateKey('Ed25519', false, ['sign', 'verify']);
-  const pubRaw = new Uint8Array(await subtle.exportKey('raw', kp.publicKey));
-  return {
-    privateKey: kp.privateKey,
-    publicKey: kp.publicKey,
-    publicKeyRaw: toBase64Url(pubRaw),
-  };
+  const [kp, publicKeyRaw] = await generateKeyPairRaw('Ed25519');
+  return { privateKey: kp.privateKey, publicKey: kp.publicKey, publicKeyRaw };
 }
 
-/** Signs bytes with an Ed25519 private key and returns base64url. */
 export async function signEd25519(
   privateKey: CryptoKey,
   data: Uint8Array<ArrayBuffer>
 ): Promise<string> {
-  const sig = await getSubtle().sign('Ed25519', privateKey, data);
-  return toBase64Url(new Uint8Array(sig));
+  return toBase64Url(
+    new Uint8Array(await getSubtle().sign('Ed25519', privateKey, data))
+  );
 }
 
-/** Verifies a base64url Ed25519 signature against raw public key bytes. */
 export async function verifyEd25519(
   publicKeyRawB64: string,
   signatureB64: string,
@@ -239,20 +268,20 @@ export async function verifyEd25519(
     const rawPub = fromBase64Url(publicKeyRawB64);
     const sig = fromBase64Url(signatureB64);
     if (rawPub.byteLength !== 32 || sig.byteLength !== 64) return false;
-    const pubKey = await getSubtle().importKey(
+    const subtle = getSubtle();
+    const pub = await subtle.importKey(
       'raw',
       rawPub,
       { name: 'Ed25519' },
       false,
       ['verify']
     );
-    return await getSubtle().verify('Ed25519', pubKey, sig, data);
+    return await subtle.verify('Ed25519', pub, sig, data);
   } catch {
     return false;
   }
 }
 
-/** Derives key material of requested length using HKDF-SHA-256. */
 export async function hkdfExpandBytes(
   secret: Uint8Array,
   info: Uint8Array<ArrayBuffer>,
@@ -260,19 +289,43 @@ export async function hkdfExpandBytes(
   salt: Uint8Array<ArrayBuffer>
 ): Promise<Uint8Array<ArrayBuffer>> {
   const subtle = getSubtle();
-  const baseKey = await subtle.importKey(
-    'raw',
-    toBytes(secret),
-    'HKDF',
-    false,
-    ['deriveBits']
+  const key = await subtle.importKey('raw', toBytes(secret), 'HKDF', false, [
+    'deriveBits',
+  ]);
+  return new Uint8Array(
+    await subtle.deriveBits(
+      { hash: 'SHA-256', info, name: 'HKDF', salt },
+      key,
+      byteLength * 8
+    )
   );
-  const bits = await subtle.deriveBits(
-    { hash: 'SHA-256', info, name: 'HKDF', salt },
-    baseKey,
-    byteLength * 8
+}
+
+export async function aesGcmHkdf(
+  mode: 'decrypt' | 'encrypt',
+  baseKey: CryptoKey,
+  info: Uint8Array<ArrayBuffer>,
+  salt: Uint8Array<ArrayBuffer>,
+  iv: Uint8Array<ArrayBuffer>,
+  data: Uint8Array<ArrayBuffer>
+): Promise<Uint8Array<ArrayBuffer>> {
+  const subtle = getSubtle();
+  const aesKey =
+    baseKey.algorithm.name === 'HKDF'
+      ? await subtle.deriveKey(
+          { hash: 'SHA-256', info, name: 'HKDF', salt },
+          baseKey,
+          { length: 256, name: 'AES-GCM' },
+          false,
+          [mode]
+        )
+      : baseKey;
+  const p = { additionalData: info, iv, name: 'AES-GCM' };
+  return new Uint8Array(
+    mode === 'encrypt'
+      ? await subtle.encrypt(p, aesKey, data)
+      : await subtle.decrypt(p, aesKey, data)
   );
-  return new Uint8Array(bits);
 }
 
 /** Encrypted AES-GCM envelope payload with salt, IV, and optional signature. */
@@ -283,124 +336,78 @@ export interface AeadEnvelopePayload {
   readonly signature?: string;
 }
 
-/**
- * Encrypts plaintext with AES-256-GCM using a fresh 128-bit random HKDF salt,
- * strict 96-bit IV, injective AAD, and optional Ed25519 Encrypt-then-Sign.
- */
+/** Encrypts plaintext with AES-256-GCM, random salt/IV, injective AAD, and optional Ed25519 signature. */
 export async function encryptAeadPayload(
   epochKey: CryptoKey,
   aad: string,
   plaintext: string,
   signingPrivateKey?: CryptoKey
 ): Promise<AeadEnvelopePayload> {
-  const subtle = getSubtle();
-  const salt = new Uint8Array(new ArrayBuffer(16));
-  const iv = new Uint8Array(new ArrayBuffer(12));
-  globalThis.crypto.getRandomValues(salt);
-  globalThis.crypto.getRandomValues(iv);
-
-  const info = encodeInjectiveFields([DOMAIN_AEAD_KEY, aad]);
-  const aesKey = await subtle.deriveKey(
-    { hash: 'SHA-256', info, name: 'HKDF', salt },
-    epochKey,
-    { length: 256, name: 'AES-GCM' },
-    false,
-    ['encrypt']
-  );
-  const ct = new Uint8Array(
-    await subtle.encrypt(
-      { additionalData: info, iv, name: 'AES-GCM' },
-      aesKey,
-      UTF8_ENCODER.encode(plaintext)
+  const salt = randomBytes(16);
+  if (isAllZero(salt)) salt[0] = 1;
+  const iv = randomBytes(12);
+  const ciphertext = toBase64Url(
+    await aesGcmHkdf(
+      'encrypt',
+      epochKey,
+      encodeInjectiveFields([DOMAIN_AEAD_KEY, aad]),
+      salt,
+      iv,
+      toBytes(UTF8_ENCODER.encode(plaintext))
     )
   );
-  const ciphertext = toBase64Url(ct);
   const ivB64 = toBase64Url(iv);
   const saltB64 = toBase64Url(salt);
-  if (signingPrivateKey) {
-    const sigData = encodeInjectiveFields([
-      DOMAIN_AEAD_SIG,
-      aad,
-      saltB64,
-      ivB64,
-      ciphertext,
-    ]);
-    const signature = await signEd25519(signingPrivateKey, sigData);
-    return { ciphertext, iv: ivB64, salt: saltB64, signature };
-  }
-  return { ciphertext, iv: ivB64, salt: saltB64 };
+  if (!signingPrivateKey) return { ciphertext, iv: ivB64, salt: saltB64 };
+  const signature = await signEd25519(
+    signingPrivateKey,
+    encodeInjectiveFields([DOMAIN_AEAD_SIG, aad, saltB64, ivB64, ciphertext])
+  );
+  return { ciphertext, iv: ivB64, salt: saltB64, signature };
 }
 
-/**
- * Decrypts AES-256-GCM payload enforcing strict 12-byte IV, 16-byte non-zero salt,
- * and optional Ed25519 Encrypt-then-Sign verification before decryption.
- */
+/** Decrypts an AES-256-GCM payload enforcing 12-byte IV, 16-byte non-zero salt, and optional Ed25519 signature. */
 export async function decryptAeadPayload(
   epochKey: CryptoKey,
   aad: string,
   payload: AeadEnvelopePayload,
   expectedSignerPublicKey?: string
 ): Promise<string> {
+  const [iv, salt, ct] = decodeAeadParams(
+    payload.iv,
+    payload.salt,
+    payload.ciphertext
+  );
   if (
-    typeof payload.iv !== 'string' ||
-    typeof payload.salt !== 'string' ||
-    typeof payload.ciphertext !== 'string'
+    expectedSignerPublicKey &&
+    (!payload.signature ||
+      !(await verifyEd25519(
+        expectedSignerPublicKey,
+        payload.signature,
+        encodeInjectiveFields([
+          DOMAIN_AEAD_SIG,
+          aad,
+          payload.salt,
+          payload.iv,
+          payload.ciphertext,
+        ])
+      )))
   ) {
-    throw new Error('Invalid AEAD payload fields');
+    throw new Error('Invalid AEAD signature');
   }
-  const iv = fromBase64Url(payload.iv);
-  if (iv.byteLength !== 12) {
-    throw new Error(`Invalid AES-GCM IV length ${iv.byteLength}; expected 12`);
-  }
-  const salt = fromBase64Url(payload.salt);
-  if (salt.byteLength !== 16 || isAllZero(salt)) {
-    throw new Error(
-      `Invalid AEAD HKDF salt (length=${salt.byteLength}); expected 16 random bytes`
-    );
-  }
-  if (expectedSignerPublicKey) {
-    if (!payload.signature) {
-      throw new Error(
-        'Missing Ed25519 Encrypt-then-Sign signature on AEAD payload'
-      );
-    }
-    const sigData = encodeInjectiveFields([
-      DOMAIN_AEAD_SIG,
-      aad,
-      payload.salt,
-      payload.iv,
-      payload.ciphertext,
-    ]);
-    const ok = await verifyEd25519(
-      expectedSignerPublicKey,
-      payload.signature,
-      sigData
-    );
-    if (!ok) {
-      throw new Error('Invalid Ed25519 signature on AEAD payload');
-    }
-  }
-  const subtle = getSubtle();
-  const info = encodeInjectiveFields([DOMAIN_AEAD_KEY, aad]);
-  const aesKey = await subtle.deriveKey(
-    { hash: 'SHA-256', info, name: 'HKDF', salt },
-    epochKey,
-    { length: 256, name: 'AES-GCM' },
-    false,
-    ['decrypt']
+  return UTF8_DECODER.decode(
+    await aesGcmHkdf(
+      'decrypt',
+      epochKey,
+      encodeInjectiveFields([DOMAIN_AEAD_KEY, aad]),
+      salt,
+      iv,
+      ct
+    )
   );
-  const pt = await subtle.decrypt(
-    { additionalData: info, iv, name: 'AES-GCM' },
-    aesKey,
-    fromBase64Url(payload.ciphertext)
-  );
-  return UTF8_DECODER.decode(pt);
 }
 
-/**
- * Wires an epoch CryptoKey (+ optional Ed25519 signing keys) directly to
- * AsyncE2EECipher for transport/outbox wire encryption (`packWireV4Async` / `unpackWireV4Async`).
- */
+/** Wires an epoch CryptoKey and optional Ed25519 signing keys to `AsyncE2EECipher`. */
 export function createEpochAeadCipher(
   epochKey: CryptoKey,
   signing?: {
@@ -409,23 +416,16 @@ export function createEpochAeadCipher(
   }
 ): AsyncE2EECipher {
   return {
-    decrypt: async (ciphertext: string, aad: string) => {
-      const parsed = JSON.parse(ciphertext) as AeadEnvelopePayload;
-      return decryptAeadPayload(
+    decrypt: (ct, aad) =>
+      decryptAeadPayload(
         epochKey,
         aad,
-        parsed,
+        JSON.parse(ct) as AeadEnvelopePayload,
         signing?.expectedSignerPublicKey
-      );
-    },
-    encrypt: async (plaintext: string, aad: string) => {
-      const env = await encryptAeadPayload(
-        epochKey,
-        aad,
-        plaintext,
-        signing?.signingPrivateKey
-      );
-      return JSON.stringify(env);
-    },
+      ),
+    encrypt: async (pt, aad) =>
+      JSON.stringify(
+        await encryptAeadPayload(epochKey, aad, pt, signing?.signingPrivateKey)
+      ),
   };
 }

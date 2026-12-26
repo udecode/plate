@@ -106,7 +106,7 @@ function findProjectedForRawIndex(
 function isRawPathVisibleUnmasked(
   rawList: readonly Descendant[],
   projList: readonly Descendant[],
-  path: readonly number[]
+  path: readonly unknown[]
 ): boolean {
   if (!path.length) return false;
   let curRaw = rawList;
@@ -116,9 +116,13 @@ function isRawPathVisibleUnmasked(
   let matchedRaw: Descendant | null = null;
   let matchedProj: Descendant | null = null;
   for (let d = 0; d < path.length; d += 1) {
-    const rawNode = curRaw[path[d]];
+    const idx = path[d];
+    const rawNode =
+      typeof idx === 'number' && Number.isInteger(idx)
+        ? curRaw[idx]
+        : undefined;
     const projNode = rawNode
-      ? findProjectedForRawIndex(curRaw, curProj, path[d])
+      ? findProjectedForRawIndex(curRaw, curProj, idx as number)
       : null;
     if (!rawNode || !projNode) return false;
     [parentRaw, parentProj, matchedRaw, matchedProj] = [
@@ -447,6 +451,35 @@ const EMPTY_PRE_RECORDS: ReadView['records'] = Object.freeze({});
 const EMPTY_PRE_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
   Object.freeze({});
 
+export function toReadView(
+  doc: DocumentValue,
+  selection: ReadView['selection'],
+  storedMarks: ReadView['storedMarks']
+): ReadView {
+  return {
+    children: doc.children,
+    meta: doc.meta ?? EMPTY_PRE_META,
+    records: doc.records ?? EMPTY_PRE_RECORDS,
+    roots: doc.roots ?? EMPTY_PRE_ROOTS,
+    selection,
+    storedMarks,
+  };
+}
+
+export function toDocumentValue(
+  children: readonly Descendant[],
+  meta: Readonly<Record<string, unknown>> | undefined,
+  records: ReadView['records'] | undefined,
+  roots: Readonly<Record<string, readonly Descendant[]>> | undefined
+): DocumentValue {
+  return {
+    children,
+    ...(meta && Object.keys(meta).length > 0 ? { meta } : {}),
+    ...(records && Object.keys(records).length > 0 ? { records } : {}),
+    ...(roots && Object.keys(roots).length > 0 ? { roots } : {}),
+  };
+}
+
 export function runNonAuthoredCapsAndViewLenses(
   editor: Editor,
   rawSession: InternalSession,
@@ -460,20 +493,10 @@ export function runNonAuthoredCapsAndViewLenses(
     skipCapIds
   );
   for (const lens of viewLenses) {
-    const lensDoc = lens.projectValue({
-      children: out.children,
-      ...(Object.keys(out.meta).length > 0 ? { meta: out.meta } : {}),
-      ...(Object.keys(out.records).length > 0 ? { records: out.records } : {}),
-      ...(Object.keys(out.roots).length > 0 ? { roots: out.roots } : {}),
-    });
-    out = {
-      children: lensDoc.children,
-      meta: lensDoc.meta ?? EMPTY_PRE_META,
-      records: lensDoc.records ?? EMPTY_PRE_RECORDS,
-      roots: lensDoc.roots ?? EMPTY_PRE_ROOTS,
-      selection: out.selection,
-      storedMarks: out.storedMarks,
-    };
+    const lensDoc = lens.projectValue(
+      toDocumentValue(out.children, out.meta, out.records, out.roots)
+    );
+    out = toReadView(lensDoc, out.selection, out.storedMarks);
   }
   return out;
 }
@@ -487,16 +510,16 @@ export function readPreAuthoredView(editor: Editor): {
   const rawSession =
     controls?.getRawSession() ?? (editor.getSession() as InternalSession);
   const rawDoc = getRawDocumentValue(editor);
-  const rawView: ReadView = {
-    children: rawDoc.children,
-    meta: rawDoc.meta ?? EMPTY_PRE_META,
-    records: rawDoc.records ?? EMPTY_PRE_RECORDS,
-    roots: rawDoc.roots ?? EMPTY_PRE_ROOTS,
-    selection: rawSession.selection ?? null,
-    storedMarks: rawSession.storedMarks ?? null,
-  };
   return {
-    preView: runNonAuthoredCapsAndViewLenses(editor, rawSession, rawView),
+    preView: runNonAuthoredCapsAndViewLenses(
+      editor,
+      rawSession,
+      toReadView(
+        rawDoc,
+        rawSession.selection ?? null,
+        rawSession.storedMarks ?? null
+      )
+    ),
     rawDoc,
     rawSession,
   };

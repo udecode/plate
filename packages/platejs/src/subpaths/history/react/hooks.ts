@@ -199,30 +199,66 @@ export function useGlobalHistoryShortcuts(
   ]);
 }
 
-function isTopEntryVisibleInMountedRoots(
+function getTopHistoryEntry(
   ed: CoreEditor,
   direction: 'redo' | 'undo'
-): boolean {
-  const mountedRoots = getMountedRootKeys(ed);
-  if (mountedRoots.size === 0) return true;
+):
+  | {
+      readonly selectionAfter?: { readonly root?: string } | null;
+      readonly selectionBefore?: { readonly root?: string } | null;
+      readonly steps?: ReadonlyArray<{
+        readonly kind?: string;
+        readonly name?: string;
+        readonly root?: string;
+      }>;
+    }
+  | undefined {
   const port = ed.getPort(HistoryReplayPort) as
     | {
         readonly toJSON?: () => {
           readonly redos?: readonly unknown[];
           readonly undos?: readonly unknown[];
         };
+        readonly topEntry?: (d: 'redo' | 'undo') => unknown;
       }
     | undefined;
-  const json = port?.toJSON?.();
+  if (!port) return undefined;
+  if (port.topEntry) {
+    return port.topEntry(direction) as
+      | {
+          readonly selectionAfter?: { readonly root?: string } | null;
+          readonly selectionBefore?: { readonly root?: string } | null;
+          readonly steps?: ReadonlyArray<{
+            readonly kind?: string;
+            readonly name?: string;
+            readonly root?: string;
+          }>;
+        }
+      | undefined;
+  }
+  const json = port.toJSON?.();
   const stack = direction === 'undo' ? json?.undos : json?.redos;
-  if (!Array.isArray(stack) || stack.length === 0) return true;
-  const top = stack.at(-1) as
+  if (!Array.isArray(stack) || stack.length === 0) return undefined;
+  return stack.at(-1) as
     | {
         readonly selectionAfter?: { readonly root?: string } | null;
         readonly selectionBefore?: { readonly root?: string } | null;
-        readonly steps?: ReadonlyArray<{ readonly root?: string }>;
+        readonly steps?: ReadonlyArray<{
+          readonly kind?: string;
+          readonly name?: string;
+          readonly root?: string;
+        }>;
       }
     | undefined;
+}
+
+function isTopEntryVisibleInMountedRoots(
+  ed: CoreEditor,
+  direction: 'redo' | 'undo'
+): boolean {
+  const mountedRoots = getMountedRootKeys(ed);
+  if (mountedRoots.size === 0) return true;
+  const top = getTopHistoryEntry(ed, direction);
   if (!top) return true;
   const touchedRoots = new Set<string>();
   if (Array.isArray(top.steps)) {
@@ -254,28 +290,7 @@ function getTopEntryTouchedRoots(
   ed: CoreEditor,
   direction: 'redo' | 'undo'
 ): ReadonlySet<string> | null {
-  const port = ed.getPort(HistoryReplayPort) as
-    | {
-        readonly toJSON?: () => {
-          readonly redos?: readonly unknown[];
-          readonly undos?: readonly unknown[];
-        };
-      }
-    | undefined;
-  const json = port?.toJSON?.();
-  const stack = direction === 'undo' ? json?.undos : json?.redos;
-  if (!Array.isArray(stack) || stack.length === 0) return null;
-  const top = stack.at(-1) as
-    | {
-        readonly selectionAfter?: { readonly root?: string } | null;
-        readonly selectionBefore?: { readonly root?: string } | null;
-        readonly steps?: ReadonlyArray<{
-          readonly kind?: string;
-          readonly name?: string;
-          readonly root?: string;
-        }>;
-      }
-    | undefined;
+  const top = getTopHistoryEntry(ed, direction);
   if (!top) return null;
   const touchedRoots = new Set<string>();
   if (Array.isArray(top.steps)) {

@@ -1,5 +1,4 @@
 import {
-  AuthoredPolicyPort,
   type Descendant,
   type DocumentValue,
   type Editor,
@@ -8,13 +7,12 @@ import {
   selectionRoot,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { getEditorViewAuthored } from '../../core/view-authored-state';
-import type { AuthoredApi } from '../contracts';
 import {
   readPreAuthoredView,
   readVisibleEditorSuggestionsFromPreView,
 } from '../pre-view';
 import type { AuthoredChange, AuthoredChangeGroup } from '../types';
+import { getEffectiveAuthoredViewMode } from './filter';
 import {
   assignLiveGroups,
   inlineToAuthoredChange,
@@ -37,6 +35,18 @@ function getSessionVersion(editor: Editor): number {
     : 1;
 }
 
+const getOrCreateSubMap = <V>(
+  outer: Map<string, Map<string, V>>,
+  key: string
+): Map<string, V> => {
+  let inner = outer.get(key);
+  if (!inner) {
+    inner = new Map();
+    outer.set(key, inner);
+  }
+  return inner;
+};
+
 export interface AuthoredEditorCache {
   readonly getChangesCache: () => AuthoredChangesCache;
   readonly getGroupsCache: () => {
@@ -49,8 +59,8 @@ export interface AuthoredEditorCache {
 }
 
 type AuthoredChangesCache = {
-  changes: readonly AuthoredChange[];
   byIncarnation: Map<string, Map<string, AuthoredChange>>;
+  changes: readonly AuthoredChange[];
   groupByChangeId: Map<string, AuthoredChangeGroup> | null;
   groupById: Map<string, AuthoredChangeGroup> | null;
   groups: readonly AuthoredChangeGroup[] | null;
@@ -61,17 +71,13 @@ type AuthoredChangesCache = {
   sessionVersion: number;
   viewMode: 'accepted' | 'proposed' | 'raw';
 };
+
 export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
-  const getPort = () =>
-    editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   let changesCache: AuthoredChangesCache | null = null;
   const getChangesCache = (): AuthoredChangesCache => {
     const { preView, rawDoc } = readPreAuthoredView(editor);
     const sessionVersion = getSessionVersion(editor);
-    const viewMode =
-      getEditorViewAuthored(editor)?.preview ??
-      getPort()?.getViewMode?.() ??
-      'raw';
+    const viewMode = getEffectiveAuthoredViewMode(editor);
     if (
       changesCache !== null &&
       changesCache.rawDoc === rawDoc &&
@@ -103,40 +109,27 @@ export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
       const r = resolveNodeLeafRange(entry.node, entry.path, entry.root);
       const rRoot = selectionRoot(r) ?? 'main';
       if (isTextNode(entry.node)) {
-        let byRoot = leafSpanByIdAndRoot.get(entry.id);
-        if (!byRoot) {
-          byRoot = new Map();
-          leafSpanByIdAndRoot.set(entry.id, byRoot);
-        }
+        const byRoot = getOrCreateSubMap(leafSpanByIdAndRoot, entry.id);
         const existing = byRoot.get(rRoot);
-        if (!existing) {
-          byRoot.set(rRoot, { first: r, last: r });
-        } else {
-          existing.last = r;
-        }
+        if (existing) existing.last = r;
+        else byRoot.set(rRoot, { first: r, last: r });
       } else {
-        let byRoot = fallbackRangeByIdAndRoot.get(entry.id);
-        if (!byRoot) {
-          byRoot = new Map();
-          fallbackRangeByIdAndRoot.set(entry.id, byRoot);
-        }
-        if (!byRoot.has(rRoot)) {
-          byRoot.set(rRoot, r);
-        }
+        const byRoot = getOrCreateSubMap(fallbackRangeByIdAndRoot, entry.id);
+        if (!byRoot.has(rRoot)) byRoot.set(rRoot, r);
       }
     }
-    const fromInlineRaw = inlineCollected.map((entry) =>
-      inlineToAuthoredChange(entry, sessionVersion)
-    );
     const groupedAll = assignLiveGroups(
-      [...fromRecords, ...fromInlineRaw],
+      [
+        ...fromRecords,
+        ...inlineCollected.map((entry) =>
+          inlineToAuthoredChange(entry, sessionVersion)
+        ),
+      ],
       preDoc
     );
     const byIncarnation = new Map<string, Map<string, AuthoredChange>>();
     for (const item of groupedAll) {
-      const incarnations =
-        byIncarnation.get(item.id) ?? new Map<string, AuthoredChange>();
-      byIncarnation.set(item.id, incarnations);
+      const incarnations = getOrCreateSubMap(byIncarnation, item.id);
       const key = item.incarnations[0];
       const previous = incarnations.get(key);
       incarnations.set(
@@ -150,11 +143,11 @@ export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
     const deduped: AuthoredChange[] = [];
     for (const change of groupedAll) {
       if (seenIds.has(change.id)) continue;
+      seenIds.add(change.id);
       const item = {
         ...change,
         incarnations: [...(byIncarnation.get(change.id)?.keys() ?? [])],
       };
-      seenIds.add(item.id);
       const leafByRoot = leafSpanByIdAndRoot.get(item.id);
       const fallbackByRoot = fallbackRangeByIdAndRoot.get(item.id);
       if (leafByRoot || fallbackByRoot) {
@@ -165,15 +158,10 @@ export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
         const mergedRanges: Range[] = [];
         for (const rk of allRootKeys) {
           const span = leafByRoot?.get(rk);
-          if (span) {
-            mergedRanges.push({
-              anchor: span.first.anchor,
-              focus: span.last.focus,
-            });
-          } else {
-            const fb = fallbackByRoot?.get(rk);
-            if (fb) mergedRanges.push(fb);
-          }
+          const range = span
+            ? { anchor: span.first.anchor, focus: span.last.focus }
+            : fallbackByRoot?.get(rk);
+          if (range) mergedRanges.push(range);
         }
         deduped.push(
           mergedRanges.length > 0 ? { ...item, ranges: mergedRanges } : item
@@ -197,33 +185,18 @@ export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
     };
     return changesCache;
   };
-  const getGroupsCache = (): {
-    readonly allGroups: readonly AuthoredChangeGroup[];
-    readonly allItems: readonly AuthoredChange[];
-    readonly groupByChangeId: ReadonlyMap<string, AuthoredChangeGroup>;
-    readonly groupById: ReadonlyMap<string, AuthoredChangeGroup>;
-  } => {
+  const getGroupsCache = () => {
     const cache = getChangesCache();
-    if (
-      cache.groups === null ||
-      cache.groupById === null ||
-      cache.groupByChangeId === null
-    ) {
+    if (!cache.groups || !cache.groupById || !cache.groupByChangeId) {
       const allGroups = Object.freeze(
         groupAllAuthoredItems(cache.changes, cache.sessionVersion)
       );
-      const groupById = new Map<string, AuthoredChangeGroup>();
-      for (const g of allGroups) {
-        groupById.set(g.id, g);
-      }
+      const groupById = new Map(allGroups.map((g) => [g.id, g]));
       const groupByChangeId = new Map<string, AuthoredChangeGroup>();
       for (const c of cache.changes) {
-        const targetGroupId = c.groupId || c.id;
-        const grp = groupById.get(targetGroupId);
+        const grp = groupById.get(c.groupId || c.id);
         if (!grp) continue;
-        if (!groupByChangeId.has(c.id)) {
-          groupByChangeId.set(c.id, grp);
-        }
+        if (!groupByChangeId.has(c.id)) groupByChangeId.set(c.id, grp);
         if (c.groupId && !groupByChangeId.has(c.groupId)) {
           groupByChangeId.set(c.groupId, grp);
         }

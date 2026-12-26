@@ -16,11 +16,19 @@ import {
   allowSuggestedInk,
   isPluginDigitization,
 } from '../../core/ink-admission';
+import {
+  isNumber,
+  isObj,
+  isPlainObj,
+  isString,
+  nonEmptyString,
+} from '../../core/plugin-utils';
 import type { WireEnvelopeV4 } from '../wire';
 import { resolveDelegatedActorGrant } from './audit';
 import {
   bindServerDigitizations,
   isTrustedSyncRoomGrant,
+  type SyncServerRoom,
   trustSyncRoomGrant,
 } from './room';
 import { createPeerRegistry } from './server-peers';
@@ -30,6 +38,7 @@ import { createRoomStore, digestDocumentValue } from './server-storage';
 import {
   isActiveGrant,
   isGrantScopeActive,
+  refusedResult,
   type RegisteredPeer,
   type SyncDocumentSnapshot,
   type SyncGetDocumentOptions,
@@ -98,28 +107,24 @@ function parseGrantAndCallOpts(
   readonly callOpts: SyncServerCallOptions;
   readonly grant: SyncGrant | undefined;
 } {
-  const rawGrantObj = grantOrOptions as Record<string, unknown>;
-  const isDirectGrant =
-    typeof rawGrantObj.actor === 'string' &&
-    typeof rawGrantObj.access === 'string';
-  const isActorIdGrant =
-    !isDirectGrant &&
-    typeof rawGrantObj.actorId === 'string' &&
-    typeof rawGrantObj.access === 'string';
-  const grant: SyncGrant | undefined = isDirectGrant
-    ? (grantOrOptions as SyncGrant)
-    : isActorIdGrant
-      ? {
-          ...rawGrantObj,
-          access: rawGrantObj.access as SyncAccess,
-          actor: rawGrantObj.actorId as string,
-        }
-      : (grantOrOptions as SyncServerCallOptions).grant;
-  const callOpts: SyncServerCallOptions =
-    isDirectGrant || isActorIdGrant
-      ? { ...extraOpts, grant }
-      : { ...grantOrOptions, ...extraOpts };
-  return { callOpts, grant };
+  const raw = grantOrOptions as Record<string, unknown>;
+  const hasAccess = isString(raw.access);
+  if (hasAccess && isString(raw.actor)) {
+    const grant = grantOrOptions as SyncGrant;
+    return { callOpts: { ...extraOpts, grant }, grant };
+  }
+  if (hasAccess && isString(raw.actorId)) {
+    const grant: SyncGrant = {
+      ...raw,
+      access: raw.access as SyncAccess,
+      actor: raw.actorId,
+    };
+    return { callOpts: { ...extraOpts, grant }, grant };
+  }
+  return {
+    callOpts: { ...grantOrOptions, ...extraOpts },
+    grant: (grantOrOptions as SyncServerCallOptions).grant,
+  };
 }
 
 function createRoomEditorView(
@@ -127,40 +132,26 @@ function createRoomEditorView(
   value: DocumentValue,
   initOrigin: string
 ): Editor {
-  const editor = editorFactory
-    ? editorFactory()
-    : createEditor({
-        plugins: [],
-        value: cloneDocument(value),
-      });
-  if (editorFactory) {
-    editor.tx(
-      (t) => {
-        valueReplace(t, cloneDocument(value));
-      },
-      { origin: initOrigin, save: false }
-    );
+  if (!editorFactory) {
+    return createEditor({ plugins: [], value: cloneDocument(value) });
   }
+  const editor = editorFactory();
+  editor.tx((t) => valueReplace(t, cloneDocument(value)), {
+    origin: initOrigin,
+    save: false,
+  });
   return editor;
 }
 
-function isIfHeadMismatch(
+const isIfHeadMismatch = (
   ifHead: unknown,
   currentEpoch: string,
   currentRev: number
-): boolean {
-  if (!ifHead || typeof ifHead !== 'object') return false;
-  const head = ifHead as {
-    readonly epoch?: unknown;
-    readonly revision?: unknown;
-    readonly version?: unknown;
-  };
-  return (
-    (typeof head.epoch === 'string' && head.epoch !== currentEpoch) ||
-    (typeof head.version === 'number' && head.version !== currentRev) ||
-    (typeof head.revision === 'number' && head.revision !== currentRev)
-  );
-}
+): boolean =>
+  isObj(ifHead) &&
+  ((isString(ifHead.epoch) && ifHead.epoch !== currentEpoch) ||
+    (isNumber(ifHead.version) && ifHead.version !== currentRev) ||
+    (isNumber(ifHead.revision) && ifHead.revision !== currentRev));
 
 async function emitRefusedEvent(
   onRefused: SyncServerOptions['onRefused'],
@@ -187,101 +178,36 @@ export function createSyncServer<TEditor = unknown>(
   );
   const roomOptions: SyncServerRoomOptions = {
     ...options,
-    ...(composedAdmitHook ? { admit: composedAdmitHook } : {}),
-    ...(effectiveLensResolver ? { lens: effectiveLensResolver } : {}),
+    ...(composedAdmitHook && { admit: composedAdmitHook }),
+    ...(effectiveLensResolver && { lens: effectiveLensResolver }),
   };
 
   const roomStore = createRoomStore(options, roomOptions);
   const peers = createPeerRegistry(options, effectiveLensResolver, roomStore);
   let socketPeerCounter = 0;
 
-  const evictRoom = (roomId: string): void => {
-    const resolvedRoom = roomStore.resolveRoomName(roomId);
-    peers.evictRoomPeers(resolvedRoom);
-    roomStore.evictRoom(resolvedRoom);
+  const ensureRoomForWrite = async (resolvedRoom: string) => {
+    if (options.storage && !roomStore.isRoomLoaded(resolvedRoom)) {
+      await roomStore.enqueueRoom(resolvedRoom, () =>
+        roomStore.ensureRoomLoaded(resolvedRoom)
+      );
+    }
+    return roomStore.getRoom(resolvedRoom);
   };
 
-  const close = (): void => {
-    peers.closeAllPeers();
-    roomStore.clearAll();
-  };
-
-  const resetEpoch = (roomName?: string): Promise<void> => {
-    const resolvedRoom = roomStore.resolveRoomName(roomName);
-    return roomStore.enqueueRoom(resolvedRoom, async () => {
-      const nextEpoch = await roomStore.resetEpochState(resolvedRoom);
-      peers.clearRoomPresence(resolvedRoom);
-      peers.notifyEpochReset(resolvedRoom, nextEpoch);
-    });
-  };
-
-  const getDocument = (
-    roomName?: string,
-    docOpts?: SyncGetDocumentOptions
-  ): Promise<SyncDocumentSnapshot | null> => {
-    const resolvedRoom = roomStore.resolveRoomName(roomName);
-    return roomStore.enqueueRoom(resolvedRoom, async () => {
-      const raw = docOpts?.raw === true;
-      let effectiveGrant = docOpts?.grant;
-      if (!raw) {
-        if (effectiveGrant !== undefined) {
-          if (!isActiveGrant(effectiveGrant, resolvedRoom)) {
-            return null;
-          }
-        } else if (
-          options.authorize &&
-          (docOpts?.token !== undefined ||
-            docOpts?.headers !== undefined ||
-            effectiveLensResolver !== undefined)
-        ) {
-          const resolved = await peers.resolveAuthorizedGrant(
-            resolvedRoom,
-            {
-              room: resolvedRoom,
-              ...(docOpts?.headers ? { headers: docOpts.headers } : {}),
-              ...(docOpts?.token !== undefined ? { token: docOpts.token } : {}),
-            },
-            undefined
-          );
-          if (!resolved) return null;
-          effectiveGrant = resolved;
-        }
-      }
-
-      const r = options.storage
-        ? await roomStore.hydrateRoomIfPresent(resolvedRoom)
-        : await roomStore.ensureRoomLoaded(resolvedRoom);
-      if (!r) return null;
-
-      const epoch = roomStore.getRoomEpoch(resolvedRoom);
-      let resolvedDocLens: EditorLensPort | null = null;
-      if (!raw && effectiveLensResolver) {
-        if (!effectiveGrant) return null;
-        resolvedDocLens = effectiveLensResolver(effectiveGrant, {
-          room: resolvedRoom,
-        });
-      }
-      const hasProjection = Boolean(resolvedDocLens);
-      const rawSnap = r.getRawSnapshot();
-      const snap =
-        raw || !resolvedDocLens
-          ? rawSnap
-          : {
-              revision: rawSnap.revision,
-              value: resolvedDocLens.projectValue(rawSnap.value),
-            };
-      const digest = await digestDocumentValue(snap.value);
-      return {
-        digest,
-        document: snap.value,
-        epoch,
-        ...(hasProjection ? { projected: true as const } : {}),
-        revision: snap.revision,
-        schema: 'vnext',
-        version: snap.revision,
-      };
-    });
-  };
+  const buildServerEnvelope = (
+    r: SyncServerRoom,
+    actorId: string,
+    baseRevision: number,
+    steps: readonly Step[]
+  ): WireEnvelopeV4 => ({
+    actorId,
+    baseRevision,
+    clientSeq: roomStore.nextServerClientSeqFor(r, actorId),
+    steps,
+    timestamp: Date.now(),
+    version: 4,
+  });
 
   const server: SyncServer<TEditor> = {
     admit: (roomName, envelope, callOpts) => {
@@ -296,7 +222,7 @@ export function createSyncServer<TEditor = unknown>(
         const emitRefused = (reason: string, actor: string, code?: string) =>
           emitRefusedEvent(options.onRefused, {
             actor,
-            ...(code ? { code } : {}),
+            ...(code && { code }),
             epoch: currentEpoch,
             kind: 'submit',
             principal: actor,
@@ -307,12 +233,7 @@ export function createSyncServer<TEditor = unknown>(
           });
         const refuse = async (reason: string, actor: string) => {
           await emitRefused(reason, actor);
-          return {
-            accepted: false,
-            reason,
-            revision: r.getRevision(),
-            status: 'refused' as const,
-          };
+          return refusedResult(reason, r.getRevision());
         };
 
         if (isIfHeadMismatch(safeOpts?.ifHead, currentEpoch, r.getRevision())) {
@@ -334,54 +255,39 @@ export function createSyncServer<TEditor = unknown>(
         };
 
         if (boundPeerId !== undefined) {
-          const registeredPeer = peers.findRegisteredPeer(
-            resolvedRoom,
-            boundPeerId
-          );
-          if (!registeredPeer || registeredPeer.closed) {
+          const peer = peers.findRegisteredPeer(resolvedRoom, boundPeerId);
+          if (!peer || peer.closed) {
             return refuse(
               'disconnected',
               safeOpts?.actorId ?? envelope.actorId
             );
           }
-          if (!registeredPeer.authorized && registeredPeer.authPromise) {
-            await registeredPeer.authPromise;
-          }
+          if (!peer.authorized && peer.authPromise) await peer.authPromise;
           if (
-            registeredPeer.closed ||
-            !registeredPeer.authorized ||
-            peers.findRegisteredPeer(resolvedRoom, boundPeerId) !==
-              registeredPeer
+            peer.closed ||
+            !peer.authorized ||
+            peers.findRegisteredPeer(resolvedRoom, boundPeerId) !== peer
           ) {
             return refuse(
-              registeredPeer.closed ? 'disconnected' : 'unauthorized',
+              peer.closed ? 'disconnected' : 'unauthorized',
               safeOpts?.actorId ?? envelope.actorId
             );
           }
-          boundPeer = registeredPeer;
-          boundGrantAtStart = registeredPeer.grant;
-          if (registeredPeer.grant) {
+          boundPeer = peer;
+          boundGrantAtStart = peer.grant;
+          if (peer.grant) {
             effectiveCallOpts = {
-              ...callOptsWithoutPeerId,
-              actorId: registeredPeer.grant.actor,
-              epoch: currentEpoch,
-              grant: registeredPeer.grant,
-              room: resolvedRoom,
-              source,
+              ...effectiveCallOpts,
+              actorId: peer.grant.actor,
+              grant: peer.grant,
             };
           } else {
             if (options.authorize) {
               return refuse('unauthorized', envelope.actorId);
             }
-            registeredPeer.actorId ??= envelope.actorId;
-            const { grant: _droppedGrant, ...withoutGrant } =
-              callOptsWithoutPeerId;
-            effectiveCallOpts = {
-              ...withoutGrant,
-              epoch: currentEpoch,
-              room: resolvedRoom,
-              source,
-            };
+            peer.actorId ??= envelope.actorId;
+            const { grant: _droppedGrant, ...withoutGrant } = effectiveCallOpts;
+            effectiveCallOpts = withoutGrant;
           }
         } else if (
           options.authorize &&
@@ -393,24 +299,14 @@ export function createSyncServer<TEditor = unknown>(
               actorId: envelope.actorId,
               envelope,
               room: resolvedRoom,
-              ...(safeOpts?.headers ? { headers: safeOpts.headers } : {}),
-              ...(safeOpts?.token !== undefined
-                ? { token: safeOpts.token }
-                : {}),
-              ...(safeOpts?.grant ? { grant: safeOpts.grant } : {}),
+              ...(safeOpts?.headers && { headers: safeOpts.headers }),
+              ...(safeOpts?.token !== undefined && { token: safeOpts.token }),
+              ...(safeOpts?.grant && { grant: safeOpts.grant }),
             },
             safeOpts?.grant
           );
-          if (!resolved) {
-            return refuse('unauthorized', envelope.actorId);
-          }
-          effectiveCallOpts = {
-            ...callOptsWithoutPeerId,
-            epoch: currentEpoch,
-            grant: resolved,
-            room: resolvedRoom,
-            source,
-          };
+          if (!resolved) return refuse('unauthorized', envelope.actorId);
+          effectiveCallOpts = { ...effectiveCallOpts, grant: resolved };
         }
 
         const delegation =
@@ -461,12 +357,13 @@ export function createSyncServer<TEditor = unknown>(
                   ? 'read-only-grant'
                   : 'grant-changed';
               }
-              if (
-                !isGrantScopeActive(boundPeer.grant, resolvedRoom, Date.now())
-              ) {
-                return 'grant-expired';
-              }
-              return null;
+              return isGrantScopeActive(
+                boundPeer.grant,
+                resolvedRoom,
+                Date.now()
+              )
+                ? null
+                : 'grant-expired';
             }
           : undefined;
 
@@ -486,16 +383,15 @@ export function createSyncServer<TEditor = unknown>(
         }
         if (res.committed) {
           const nextState = r.getPersistedState();
-          const advanced = nextState.revision !== prevState.revision;
-          if (advanced && options.storage) {
-            await roomStore.persistCommittedRoom(
-              resolvedRoom,
-              currentEpoch,
-              nextState,
-              res.committed
-            );
-          }
-          if (advanced) {
+          if (nextState.revision !== prevState.revision) {
+            if (options.storage) {
+              await roomStore.persistCommittedRoom(
+                resolvedRoom,
+                currentEpoch,
+                nextState,
+                res.committed
+              );
+            }
             peers.broadcastCommitted(
               resolvedRoom,
               res.committed,
@@ -505,18 +401,17 @@ export function createSyncServer<TEditor = unknown>(
             );
             const principal =
               effectiveCallOpts.grant?.actor ?? envelope.actorId;
-            const isDelegated = Boolean(
-              delegation?.allowed && delegation.delegated
-            );
-            const actor = isDelegated ? res.committed.actorId : principal;
             try {
               await options.onSettled?.({
-                actor,
+                actor:
+                  delegation?.allowed && delegation.delegated
+                    ? res.committed.actorId
+                    : principal,
                 at: Date.now(),
                 change: res.committed,
-                ...(res.committed.entryMeta
-                  ? { entryMeta: cloneValue(res.committed.entryMeta) }
-                  : {}),
+                ...(res.committed.entryMeta && {
+                  entryMeta: cloneValue(res.committed.entryMeta),
+                }),
                 epoch: currentEpoch,
                 principal,
                 revision: nextState.revision,
@@ -536,41 +431,104 @@ export function createSyncServer<TEditor = unknown>(
       });
     },
     applyHoldRecord: roomStore.applyHoldRecord,
-    ...(options.authorize ? { authorize: options.authorize } : {}),
+    ...(options.authorize && { authorize: options.authorize }),
     broadcast: peers.broadcast,
-    close,
+    close: () => {
+      peers.closeAllPeers();
+      roomStore.clearAll();
+    },
     connect: ((
       connOrSocket: SyncPeerConnection | SyncSocket,
       opts?: SyncRequest
-    ) => {
-      if (opts && typeof opts === 'object' && typeof opts.room === 'string') {
-        return attachSocketConnection({
-          admit: server.admit,
-          effectiveLensResolver,
-          nextPeerId: () => {
-            socketPeerCounter += 1;
-            return `peer_${socketPeerCounter}`;
-          },
-          options,
-          peers,
-          request: opts,
-          roomStore,
-          socket: connOrSocket,
-        });
-      }
-      return peers.registerPeerConnWithEntry(
-        connOrSocket as SyncPeerConnection,
-        false
-      ).disconnect;
-    }) as SyncServer['connect'],
+    ) =>
+      isObj(opts) && isString(opts.room)
+        ? attachSocketConnection({
+            admit: server.admit,
+            effectiveLensResolver,
+            nextPeerId: () => `peer_${(socketPeerCounter += 1)}`,
+            options,
+            peers,
+            request: opts,
+            roomStore,
+            socket: connOrSocket,
+          })
+        : peers.registerPeerConnWithEntry(
+            connOrSocket as SyncPeerConnection,
+            false
+          ).disconnect) as SyncServer['connect'],
     disconnect: peers.disconnect,
-    evictRoom,
-    getDocument,
+    evictRoom: (roomId: string) => {
+      const resolvedRoom = roomStore.resolveRoomName(roomId);
+      peers.evictRoomPeers(resolvedRoom);
+      roomStore.evictRoom(resolvedRoom);
+    },
+    getDocument: (
+      roomName?: string,
+      docOpts?: SyncGetDocumentOptions
+    ): Promise<SyncDocumentSnapshot | null> => {
+      const resolvedRoom = roomStore.resolveRoomName(roomName);
+      return roomStore.enqueueRoom(resolvedRoom, async () => {
+        const raw = docOpts?.raw === true;
+        let effectiveGrant = docOpts?.grant;
+        if (!raw) {
+          if (effectiveGrant !== undefined) {
+            if (!isActiveGrant(effectiveGrant, resolvedRoom)) return null;
+          } else if (
+            options.authorize &&
+            (docOpts?.token !== undefined ||
+              docOpts?.headers !== undefined ||
+              effectiveLensResolver !== undefined)
+          ) {
+            const resolved = await peers.resolveAuthorizedGrant(resolvedRoom, {
+              room: resolvedRoom,
+              ...(docOpts?.headers && { headers: docOpts.headers }),
+              ...(docOpts?.token !== undefined && { token: docOpts.token }),
+            });
+            if (!resolved) return null;
+            effectiveGrant = resolved;
+          }
+        }
+
+        const r = options.storage
+          ? await roomStore.hydrateRoomIfPresent(resolvedRoom)
+          : await roomStore.ensureRoomLoaded(resolvedRoom);
+        if (!r) return null;
+
+        let resolvedDocLens: EditorLensPort | null = null;
+        if (!raw && effectiveLensResolver) {
+          if (!effectiveGrant) return null;
+          resolvedDocLens = effectiveLensResolver(effectiveGrant, {
+            room: resolvedRoom,
+          });
+        }
+        const rawSnap = r.getRawSnapshot();
+        const docValue =
+          raw || !resolvedDocLens
+            ? rawSnap.value
+            : resolvedDocLens.projectValue(rawSnap.value);
+        return {
+          digest: await digestDocumentValue(docValue),
+          document: docValue,
+          epoch: roomStore.getRoomEpoch(resolvedRoom),
+          ...(resolvedDocLens && { projected: true as const }),
+          revision: rawSnap.revision,
+          schema: 'vnext',
+          version: rawSnap.revision,
+        };
+      });
+    },
     getRoom: roomStore.getRoom,
     getSnapshot: peers.getSnapshot,
     getSnapshotAsync: peers.getSnapshotAsync,
     listPeers: peers.listPeers,
-    resetEpoch,
+    resetEpoch: (roomName?: string): Promise<void> => {
+      const resolvedRoom = roomStore.resolveRoomName(roomName);
+      return roomStore.enqueueRoom(resolvedRoom, async () => {
+        const nextEpoch = await roomStore.resetEpochState(resolvedRoom);
+        peers.clearRoomPresence(resolvedRoom);
+        peers.notifyEpochReset(resolvedRoom, nextEpoch);
+      });
+    },
     run: async <T = unknown>(
       roomName: string,
       grantOrOptions: SyncGrant | SyncServerCallOptions,
@@ -578,17 +536,8 @@ export function createSyncServer<TEditor = unknown>(
       extraOpts?: SyncServerCallOptions
     ): Promise<SyncServerRunResult<T>> => {
       const resolvedRoom = roomStore.resolveRoomName(roomName);
-      if (options.storage && !roomStore.isRoomLoaded(resolvedRoom)) {
-        await roomStore.enqueueRoom(resolvedRoom, () =>
-          roomStore.ensureRoomLoaded(resolvedRoom)
-        );
-      }
-      const r = roomStore.getRoom(resolvedRoom);
-      const persistedRun = r.getPersistedState();
-      const snap = {
-        revision: persistedRun.revision,
-        value: persistedRun.value,
-      };
+      const r = await ensureRoomForWrite(resolvedRoom);
+      const snap = r.getPersistedState();
       const { callOpts, grant } = parseGrantAndCallOpts(
         grantOrOptions,
         extraOpts
@@ -598,7 +547,10 @@ export function createSyncServer<TEditor = unknown>(
         snap.value,
         'sync:server-run-init'
       );
-      if (grant?.access === 'suggest') {
+      const isSuggest = grant?.access === 'suggest';
+      let refusedInk = false;
+      let removeInkGuard: (() => void) | undefined;
+      if (isSuggest) {
         const authoredPort = view.getPort(AuthoredPolicyPort) as
           | {
               readonly setAuthor?: (authorId?: string) => void;
@@ -607,54 +559,46 @@ export function createSyncServer<TEditor = unknown>(
           | undefined;
         authoredPort?.setAuthor?.(grant.actor);
         authoredPort?.setMode?.('suggesting');
+        const check: EditorAdmissionCheck = (draft) => {
+          if (
+            !allowSuggestedInk(
+              view.state.schema,
+              draft.before,
+              draft.steps,
+              grant.actor,
+              (step) => isPluginDigitization(draft.after, step)
+            )
+          ) {
+            refusedInk = true;
+            return {
+              allow: false,
+              reason: 'suggest-grant-direct-edit-denied',
+            };
+          }
+          return true;
+        };
+        const internals = EDITOR_INTERNALS.get(view);
+        if (internals?.registerAdmissionCheck) {
+          removeInkGuard = internals.registerAdmissionCheck(check);
+        } else {
+          internals?.admissionChecks.add(check);
+          removeInkGuard = () => internals?.admissionChecks.delete(check);
+        }
       }
-      let refusedInk = false;
-      const removeInkGuard =
-        grant?.access === 'suggest'
-          ? (() => {
-              const check: EditorAdmissionCheck = (draft) => {
-                if (
-                  !allowSuggestedInk(
-                    view.state.schema,
-                    draft.before,
-                    draft.steps,
-                    grant.actor,
-                    (step) => isPluginDigitization(draft.after, step)
-                  )
-                ) {
-                  refusedInk = true;
-                  return {
-                    allow: false,
-                    reason: 'suggest-grant-direct-edit-denied',
-                  };
-                }
-                return true;
-              };
-              const internals = EDITOR_INTERNALS.get(view);
-              if (internals?.registerAdmissionCheck) {
-                return internals.registerAdmissionCheck(check);
-              }
-              internals?.admissionChecks.add(check);
-              return () => {
-                internals?.admissionChecks.delete(check);
-              };
-            })()
-          : undefined;
       const proofs = new Map<string, Step>();
       const recordedSteps: Step[] = [];
       const unsub = view.subscribeCommit((commit) => {
         if (commit.meta.origin === 'sync:server-run-init') return;
         for (const step of commit.steps) {
-          if (step.kind !== 'setSelection') {
-            if (
-              grant?.access === 'suggest' &&
-              step.kind === 'recordOp' &&
-              isPluginDigitization(commit.after, step)
-            ) {
-              proofs.set(step.id, cloneValue(step));
-            }
-            recordedSteps.push(step);
+          if (step.kind === 'setSelection') continue;
+          if (
+            isSuggest &&
+            step.kind === 'recordOp' &&
+            isPluginDigitization(commit.after, step)
+          ) {
+            proofs.set(step.id, cloneValue(step));
           }
+          recordedSteps.push(step);
         }
       });
       let value: T;
@@ -665,7 +609,7 @@ export function createSyncServer<TEditor = unknown>(
         unsub();
       }
       const epoch = roomStore.getRoomEpoch(resolvedRoom);
-      if (recordedSteps.length === 0) {
+      if (!recordedSteps.length) {
         await roomStore.persistInitialRoomIfMissing(
           resolvedRoom,
           epoch,
@@ -681,87 +625,57 @@ export function createSyncServer<TEditor = unknown>(
       }
       const actorId = grant?.actor ?? callOpts.actorId ?? 'server';
       const normalizedSteps: Step[] =
-        grant?.access === 'suggest' && grant.actor
+        isSuggest && grant.actor
           ? recordedSteps.map((step) => {
               if (
                 step.kind === 'recordOp' &&
                 (step.collection === 'suggestions' ||
                   step.collection === 'authored-changes') &&
-                step.next &&
-                typeof step.next === 'object' &&
-                !Array.isArray(step.next)
+                isPlainObj(step.next) &&
+                (!step.next.authorId ||
+                  step.next.authorId === 'anon' ||
+                  step.next.author === 'anon')
               ) {
-                const rec = step.next as Record<string, unknown>;
-                if (
-                  !rec.authorId ||
-                  rec.authorId === 'anon' ||
-                  rec.author === 'anon'
-                ) {
-                  return {
-                    ...step,
-                    next: {
-                      ...rec,
-                      ...(step.collection === 'authored-changes'
-                        ? { author: grant.actor }
-                        : {}),
-                      authorId: grant.actor,
-                    },
-                  };
-                }
+                return {
+                  ...step,
+                  next: {
+                    ...step.next,
+                    ...(step.collection === 'authored-changes' && {
+                      author: grant.actor,
+                    }),
+                    authorId: grant.actor,
+                  },
+                };
               }
               return step;
             })
           : recordedSteps;
-      const envelope: WireEnvelopeV4 = {
+      const envelope = buildServerEnvelope(
+        r,
         actorId,
-        baseRevision: snap.revision,
-        clientSeq: roomStore.nextServerClientSeqFor(r, actorId),
-        steps: normalizedSteps,
-        timestamp: Date.now(),
-        version: 4,
-      };
-      if (grant?.access === 'suggest') {
-        bindServerDigitizations(envelope, proofs);
-      }
+        snap.revision,
+        normalizedSteps
+      );
+      if (isSuggest) bindServerDigitizations(envelope, proofs);
       const receipt = await server.admit(resolvedRoom, envelope, {
         ...callOpts,
-        ...(grant ? { grant: trustSyncRoomGrant(grant) } : {}),
+        ...(grant && { grant: trustSyncRoomGrant(grant) }),
         source: 'server',
       });
-      if (!receipt.accepted) {
-        return { ok: false, receipt };
-      }
-      return {
-        epoch,
-        ok: true,
-        receipt,
-        value,
-        version: receipt.revision,
-      };
+      return receipt.accepted
+        ? { epoch, ok: true, receipt, value, version: receipt.revision }
+        : { ok: false, receipt };
     },
     setPresence: peers.setPresence,
     update: async (roomName, grantOrOptions, fn, extraOpts) => {
       const resolvedRoom = roomStore.resolveRoomName(roomName);
-      if (options.storage && !roomStore.isRoomLoaded(resolvedRoom)) {
-        try {
-          await roomStore.enqueueRoom(resolvedRoom, () =>
-            roomStore.ensureRoomLoaded(resolvedRoom)
-          );
-        } catch {
-          return {
-            accepted: false,
-            reason: 'unservable',
-            revision: 0,
-            status: 'refused',
-          };
-        }
+      let r: SyncServerRoom;
+      try {
+        r = await ensureRoomForWrite(resolvedRoom);
+      } catch {
+        return refusedResult('unservable');
       }
-      const r = roomStore.getRoom(resolvedRoom);
-      const persistedUpdate = r.getPersistedState();
-      const snap = {
-        revision: persistedUpdate.revision,
-        value: persistedUpdate.value,
-      };
+      const snap = r.getPersistedState();
       const { callOpts, grant } = parseGrantAndCallOpts(
         grantOrOptions,
         extraOpts
@@ -778,31 +692,20 @@ export function createSyncServer<TEditor = unknown>(
         callOpts.epoch ?? roomStore.getRoomEpoch(resolvedRoom);
       const currentRev = r.getRevision();
       if (isIfHeadMismatch(callOpts.ifHead, currentEpoch, currentRev)) {
-        return {
-          accepted: false,
-          reason: 'room-head',
-          revision: currentRev,
-          status: 'refused',
-        };
+        return refusedResult('room-head', currentRev);
       }
+      const actorId = grant?.actor ?? callOpts.actorId ?? 'server';
       if (!commit) {
         const refusal = EDITOR_INTERNALS.get(tempEditor)?.getLastRefusal?.() as
           | { readonly code?: string; readonly reason?: string }
           | null
           | undefined;
         if (refusal) {
-          const reason =
-            typeof refusal.reason === 'string' && refusal.reason.length > 0
-              ? refusal.reason
-              : 'refused';
-          const code =
-            typeof refusal.code === 'string' && refusal.code.length > 0
-              ? refusal.code
-              : undefined;
-          const actorId = grant?.actor ?? callOpts.actorId ?? 'server';
+          const reason = nonEmptyString(refusal.reason) ?? 'refused';
+          const code = nonEmptyString(refusal.code);
           await emitRefusedEvent(options.onRefused, {
             actor: actorId,
-            ...(code ? { code } : {}),
+            ...(code && { code }),
             epoch: currentEpoch,
             kind: 'submit',
             principal: actorId,
@@ -810,34 +713,28 @@ export function createSyncServer<TEditor = unknown>(
             room: resolvedRoom,
             writer: actorId,
           });
-          return {
-            accepted: false,
-            ...(code ? { code } : {}),
+          return refusedResult(
             reason,
-            revision: snap.revision,
-            status: 'refused',
-          };
+            snap.revision,
+            code ? { code } : undefined
+          );
         }
         return { accepted: true, revision: snap.revision, status: 'accepted' };
       }
-      if (commit.steps.length === 0) {
+      if (!commit.steps.length) {
         return { accepted: true, revision: snap.revision, status: 'accepted' };
       }
-      const actorId = grant?.actor ?? callOpts.actorId ?? 'server';
-      const envelope: WireEnvelopeV4 = {
-        actorId,
-        baseRevision: snap.revision,
-        clientSeq: roomStore.nextServerClientSeqFor(r, actorId),
-        steps: commit.steps,
-        timestamp: Date.now(),
-        version: 4,
-      };
-      return server.admit(resolvedRoom, envelope, {
-        ...callOpts,
-        ...(grant
-          ? { grant: trustSyncRoomGrant(grant), source: 'server' as const }
-          : {}),
-      });
+      return server.admit(
+        resolvedRoom,
+        buildServerEnvelope(r, actorId, snap.revision, commit.steps),
+        {
+          ...callOpts,
+          ...(grant && {
+            grant: trustSyncRoomGrant(grant),
+            source: 'server' as const,
+          }),
+        }
+      );
     },
     updateGrant: peers.updateGrant,
   };

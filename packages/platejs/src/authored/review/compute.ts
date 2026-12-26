@@ -2,25 +2,32 @@ import {
   cloneValue,
   type DocumentValue,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
   type Path,
   pathEquals,
 } from '../../core';
 import { walkProjectedOriginChain as walkOriginChain } from '../../core/clone';
 import { normalizeRoot } from '../../core/step-validate';
+import {
+  getAuthoredEntries,
+  isFormatMark,
+  isSafePropKey,
+  readMarkBeforeValue,
+} from '../node-helpers';
 import type { SuggestionRecord } from '../projection';
 import type { AuthoredMark, AuthoredReview } from '../types';
 import {
   firstNonEmptyString,
+  getAuthoredMarkVerdictOutcome,
+  getDocVerdicts,
   isPlainRecord,
-  readVerdictOutcomeFromMap,
 } from '../verdict-helpers';
 import {
   type AuthoredDocIndex,
   buildDocNodeLocationMap,
   findNodeLocationInDoc,
 } from './doc-index';
+import { COLLECTED_INLINE_KINDS } from './inline';
 
 export function computeAuthoredReview(
   rawDoc: DocumentValue,
@@ -41,13 +48,11 @@ export function computeAuthoredReview(
       marks: Object.freeze([]),
     });
   }
-  if (docIndex) {
-    const cached = docIndex.reviewCache.get(rawNode);
-    if (cached) return cached;
-  }
+  const cached = docIndex?.reviewCache.get(rawNode);
+  if (cached) return cached;
+
   // Follow projection origin chains ONLY to locate records.suggestions in rawDoc;
-  // read inline authored / suggestion_* marks and `prev` strictly from `rawNode`
-  // so sensitivity-lens redactions are never unwrapped.
+  // read inline marks strictly from rawNode so sensitivity-lens redactions stay intact.
   let origin: unknown = rawNode;
   walkOriginChain(rawNode, (cur) => {
     origin = cur;
@@ -64,105 +69,60 @@ export function computeAuthoredReview(
   let hasInlineInsert = false;
   let hasInlineDelete = false;
   let hasSettledDelete = false;
+  const verdicts = getDocVerdicts(rawDoc.records);
 
-  const rawVerdicts = rawDoc.records?.['authored-verdicts'];
-  const verdicts =
-    rawVerdicts && typeof rawVerdicts === 'object'
-      ? (rawVerdicts as Readonly<Record<string, unknown>>)
-      : undefined;
-
-  if (Array.isArray(inspected.authored)) {
-    for (const entry of inspected.authored) {
-      if (!isPlainRecord(entry)) continue;
-      if (verdicts) {
-        const entryId = firstNonEmptyString(entry.change, entry.id);
-        const entryGroupId =
-          typeof entry.groupId === 'string' && entry.groupId.length > 0
-            ? entry.groupId
-            : undefined;
-        if (
-          (entryId && readVerdictOutcomeFromMap(verdicts, entryId) !== null) ||
-          (entryGroupId &&
-            readVerdictOutcomeFromMap(verdicts, entryGroupId) !== null)
-        ) {
-          continue;
-        }
+  for (const entry of getAuthoredEntries(inspected)) {
+    if (getAuthoredMarkVerdictOutcome(entry, verdicts) !== null) continue;
+    const { kind } = entry;
+    if (typeof kind !== 'string' || !COLLECTED_INLINE_KINDS.has(kind)) continue;
+    if (kind === 'insert') hasInlineInsert = true;
+    if (kind === 'delete') {
+      hasInlineDelete = true;
+      if (entry.settled === true || entry.hidden === true) {
+        hasSettledDelete = true;
       }
-      const { kind } = entry;
-      if (
-        kind !== 'insert' &&
-        kind !== 'delete' &&
-        kind !== 'format' &&
-        kind !== 'update' &&
-        kind !== 'unwrap' &&
-        kind !== 'wrap' &&
-        kind !== 'split' &&
-        kind !== 'join'
-      ) {
-        continue;
-      }
-      if (kind === 'insert') hasInlineInsert = true;
-      if (kind === 'delete') {
-        hasInlineDelete = true;
-        if (entry.settled === true || entry.hidden === true) {
-          hasSettledDelete = true;
-        }
-      }
-      if (kind === 'update' || kind === 'format') {
-        if (
-          typeof entry.key === 'string' &&
-          isSafeObjectKey(entry.key) &&
-          entry.key !== 'children' &&
-          entry.key !== 'text' &&
-          !Object.hasOwn(accepted, entry.key)
-        ) {
-          if (Object.hasOwn(entry, 'before')) {
-            accepted[entry.key] = cloneValue(entry.before);
-          } else {
-            accepted[entry.key] =
-              isPlainRecord(entry.prev) && Object.hasOwn(entry.prev, entry.key)
-                ? cloneValue(entry.prev[entry.key])
-                : undefined;
-          }
-        }
-        if (isPlainRecord(entry.prev)) {
-          for (const k of Object.keys(entry.prev)) {
-            if (
-              isSafeObjectKey(k) &&
-              k !== 'children' &&
-              k !== 'text' &&
-              !Object.hasOwn(accepted, k)
-            ) {
-              accepted[k] = cloneValue(entry.prev[k]);
-            }
-          }
-        }
-      }
-      const author =
-        firstNonEmptyString(entry.author, entry.authorId) ?? 'local';
-      const id = firstNonEmptyString(entry.change, entry.id);
-      const entryCreatedAt =
-        typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
-          ? entry.createdAt
-          : typeof entry.at === 'number' && Number.isFinite(entry.at)
-            ? entry.at
-            : undefined;
-      pushMark({
-        ...(typeof entry.at === 'number' ? { at: entry.at } : {}),
-        author,
-        authorId: typeof entry.authorId === 'string' ? entry.authorId : author,
-        ...(id ? { change: id, id } : {}),
-        ...(entryCreatedAt !== undefined ? { createdAt: entryCreatedAt } : {}),
-        ...(typeof entry.groupId === 'string'
-          ? { groupId: entry.groupId }
-          : id
-            ? { groupId: id }
-            : {}),
-        ...(typeof entry.key === 'string' ? { key: entry.key } : {}),
-        kind: kind as AuthoredMark['kind'],
-        ...(typeof entry.move === 'string' ? { move: entry.move } : {}),
-      });
     }
+    if (isFormatMark(entry)) {
+      if (
+        typeof entry.key === 'string' &&
+        isSafePropKey(entry.key) &&
+        !Object.hasOwn(accepted, entry.key)
+      ) {
+        const before = readMarkBeforeValue(entry, entry.key).value;
+        accepted[entry.key] =
+          before === undefined ? undefined : cloneValue(before);
+      }
+      if (isPlainRecord(entry.prev)) {
+        for (const k of Object.keys(entry.prev)) {
+          if (isSafePropKey(k) && !Object.hasOwn(accepted, k)) {
+            accepted[k] = cloneValue(entry.prev[k]);
+          }
+        }
+      }
+    }
+    const author = firstNonEmptyString(entry.author, entry.authorId) ?? 'local';
+    const id = firstNonEmptyString(entry.change, entry.id);
+    const entryCreatedAt =
+      typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
+        ? entry.createdAt
+        : typeof entry.at === 'number' && Number.isFinite(entry.at)
+          ? entry.at
+          : undefined;
+    pushMark({
+      ...(typeof entry.at === 'number' ? { at: entry.at } : {}),
+      author,
+      authorId: typeof entry.authorId === 'string' ? entry.authorId : author,
+      ...(id ? { change: id, id } : {}),
+      ...(entryCreatedAt !== undefined ? { createdAt: entryCreatedAt } : {}),
+      ...(typeof entry.groupId === 'string'
+        ? { groupId: entry.groupId }
+        : id
+          ? { groupId: id }
+          : {}),
+      ...(typeof entry.key === 'string' ? { key: entry.key } : {}),
+      kind: kind as AuthoredMark['kind'],
+      ...(typeof entry.move === 'string' ? { move: entry.move } : {}),
+    });
   }
 
   let hasBareSuggestion = inspected.suggestion === true;
@@ -219,18 +179,20 @@ export function computeAuthoredReview(
     let loc: { readonly path: Path; readonly root?: string } | null = null;
     if (docIndex) {
       docIndex.rawNodeLocations ??= buildDocNodeLocationMap(rawDoc);
-      if (originNode !== rawNode) {
-        loc = docIndex.rawNodeLocations.get(originNode) ?? null;
-      }
-      if (loc === null) {
-        loc = docIndex.rawNodeLocations.get(rawNode) ?? null;
-      }
+      loc =
+        (originNode !== rawNode
+          ? docIndex.rawNodeLocations.get(originNode)
+          : undefined) ??
+        docIndex.rawNodeLocations.get(rawNode) ??
+        null;
       if (loc === null) {
         docIndex.readNodeLocations ??= buildDocNodeLocationMap(readDoc);
-        loc = docIndex.readNodeLocations.get(rawNode) ?? null;
-        if (loc === null && originNode !== rawNode) {
-          loc = docIndex.readNodeLocations.get(originNode) ?? null;
-        }
+        loc =
+          docIndex.readNodeLocations.get(rawNode) ??
+          (originNode !== rawNode
+            ? docIndex.readNodeLocations.get(originNode)
+            : undefined) ??
+          null;
       }
     } else {
       loc =
@@ -251,12 +213,9 @@ export function computeAuthoredReview(
           const byPath = new Map<string, SuggestionRecord[]>();
           for (const s of suggestions) {
             const k = `${normalizeRoot(s.root) ?? ''}:${s.path.join(',')}`;
-            let bucket = byPath.get(k);
-            if (!bucket) {
-              bucket = [];
-              byPath.set(k, bucket);
-            }
-            bucket.push(s);
+            const bucket = byPath.get(k);
+            if (bucket) bucket.push(s);
+            else byPath.set(k, [s]);
           }
           docIndex.suggestionsByPath = byPath;
         }
@@ -314,9 +273,7 @@ export function computeAuthoredReview(
               .sort((a, b) => a.start - b.start || a.end - b.end);
             let covered = 0;
             for (const iv of delIntervals) {
-              if (iv.start <= covered && iv.end > covered) {
-                covered = iv.end;
-              }
+              if (iv.start <= covered && iv.end > covered) covered = iv.end;
             }
             if (covered >= textLen) coversFullLeafDelete = true;
           }
@@ -335,8 +292,6 @@ export function computeAuthoredReview(
     hidden,
     marks: Object.freeze(marks),
   });
-  if (docIndex) {
-    docIndex.reviewCache.set(rawNode, result);
-  }
+  docIndex?.reviewCache.set(rawNode, result);
   return result;
 }

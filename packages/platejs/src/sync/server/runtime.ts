@@ -1,3 +1,5 @@
+import { decodeUtf8 } from '../local/blind-relay-core';
+import { safeCloseConn } from './server-types';
 import type {
   PersistedSyncRoomState,
   ServerAdmissionResult,
@@ -72,25 +74,24 @@ export interface SyncWebSocketLike {
 
 function textFromWebSocketMessage(payload: unknown): string | null {
   if (typeof payload === 'string') return payload;
-  if (payload instanceof Uint8Array) {
-    return new TextDecoder().decode(payload);
-  }
+  if (payload instanceof Uint8Array) return decodeUtf8(payload);
   if (payload instanceof ArrayBuffer) {
-    return new TextDecoder().decode(new Uint8Array(payload));
+    return decodeUtf8(new Uint8Array(payload));
   }
   if (Array.isArray(payload)) {
     const chunks = payload.filter(
       (part): part is Uint8Array => part instanceof Uint8Array
     );
     if (chunks.length !== payload.length) return null;
-    const total = chunks.reduce((sum, part) => sum + part.byteLength, 0);
-    const merged = new Uint8Array(total);
+    const merged = new Uint8Array(
+      chunks.reduce((sum, part) => sum + part.byteLength, 0)
+    );
     let offset = 0;
     for (const part of chunks) {
       merged.set(part, offset);
       offset += part.byteLength;
     }
-    return new TextDecoder().decode(merged);
+    return decodeUtf8(merged);
   }
   if (
     typeof payload === 'object' &&
@@ -115,13 +116,6 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
       typeof socket.getBufferedAmount === 'function'
         ? socket.getBufferedAmount()
         : (socket.bufferedAmount ?? 0);
-    const closeSocket = (code?: number, reason?: string) => {
-      try {
-        socket.close?.(code, reason);
-      } catch {
-        // Ignore teardown throws from already-closed sockets.
-      }
-    };
     let closed = false;
     let detached = false;
     let detachListeners = () => {};
@@ -135,7 +129,7 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
         close: (code, reason) => {
           closed = true;
           detach();
-          closeSocket(code, reason);
+          safeCloseConn(socket, code, reason);
         },
         send: (data) => {
           if (closed) return;
@@ -145,7 +139,8 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
           } else if (queued > MAX_DOCUMENT_BUFFERED_BYTES) {
             closed = true;
             detach();
-            closeSocket(
+            safeCloseConn(
+              socket,
               SLOW_CONSUMER_CLOSE_CODE,
               'The socket buffered too much data.'
             );
@@ -179,27 +174,31 @@ export function webSocketHandler(server: import('./server-api').SyncServer) {
     };
 
     if (!closed) {
-      if (typeof socket.on === 'function') {
-        socket.on('message', onMessage);
-        socket.on('close', onClose);
-        socket.on('error', onClose);
+      const bindings: ReadonlyArray<
+        readonly [
+          'close' | 'error' | 'message',
+          (...args: readonly unknown[]) => void,
+        ]
+      > = [
+        ['message', onMessage],
+        ['close', onClose],
+        ['error', onClose],
+      ];
+      const add =
+        typeof socket.on === 'function'
+          ? socket.on
+          : typeof socket.addEventListener === 'function'
+            ? socket.addEventListener
+            : undefined;
+      const remove =
+        typeof socket.on === 'function'
+          ? (socket.off ?? socket.removeListener)
+          : socket.removeEventListener;
+      if (add) {
+        for (const [ev, fn] of bindings) add.call(socket, ev, fn);
         detachListeners = () => {
-          const remove = socket.off ?? socket.removeListener;
           if (typeof remove === 'function') {
-            remove.call(socket, 'message', onMessage);
-            remove.call(socket, 'close', onClose);
-            remove.call(socket, 'error', onClose);
-          }
-        };
-      } else if (typeof socket.addEventListener === 'function') {
-        socket.addEventListener('message', onMessage);
-        socket.addEventListener('close', onClose);
-        socket.addEventListener('error', onClose);
-        detachListeners = () => {
-          if (typeof socket.removeEventListener === 'function') {
-            socket.removeEventListener('message', onMessage);
-            socket.removeEventListener('close', onClose);
-            socket.removeEventListener('error', onClose);
+            for (const [ev, fn] of bindings) remove.call(socket, ev, fn);
           }
         };
       }

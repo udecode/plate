@@ -4,20 +4,30 @@ import {
   type DocumentValue,
   getNodeAtDoc,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
   type Path,
   type Transaction,
 } from '../../core';
 import { DECIDE_NON_PROGRESS_ABORT } from '../contracts';
-import { getAuthoredEntries, getMarkChangeId } from '../node-helpers';
 import {
-  countDocElements,
+  getAuthoredEntries,
+  getMarkChangeId,
+  isFormatMark,
+  isSafePropKey,
+  readMarkBeforeValue,
+  toAuthoredProp,
+} from '../node-helpers';
+import {
+  getDocVerdicts,
   isPlainRecord,
   readVerdictOutcomeFromMap,
 } from '../verdict-helpers';
 import type { DecideBatchContext } from './inline-batch-remove';
-import { walkDocPostOrder, walkDocPreOrder } from './inline-helpers';
+import {
+  runDecideFixpoint,
+  walkDocPostOrder,
+  walkDocPreOrder,
+} from './inline-helpers';
 import { mergeNeighborsInTx } from './merge-neighbors';
 
 export function runDecidePhase3And4(
@@ -34,10 +44,6 @@ export function runDecidePhase3And4(
     recordAppliedMark,
   } = ctx;
 
-  type LiftHit = {
-    readonly path: Path;
-    readonly root?: string;
-  };
   const shouldLift = (node: Descendant) =>
     isElementNode(node) &&
     getAuthoredEntries(node).some(
@@ -53,55 +59,38 @@ export function runDecidePhase3And4(
     }
     return node.children.flatMap(liftChildren);
   };
-  const findNextLiftTarget = (doc: DocumentValue): LiftHit | null => {
-    let hit: LiftHit | null = null;
+  const findNextLiftTarget = (
+    doc: DocumentValue
+  ): { readonly path: Path; readonly root?: string } | null => {
+    let hit: { readonly path: Path; readonly root?: string } | null = null;
     walkDocPreOrder(doc, (node, path, root) => {
       if (!hit && shouldLift(node)) hit = { path, root };
       return hit !== null;
     });
     return hit;
   };
-  const phase3Budget = countDocElements(tx.getValue()) + 16;
-  for (let guard = 0; guard < phase3Budget; guard += 1) {
-    const docBefore = tx.getValue();
-    const liftTarget = findNextLiftTarget(docBefore);
-    if (!liftTarget) break;
-    const { path, root } = liftTarget;
+  runDecideFixpoint(tx, findNextLiftTarget, ({ path, root }, docBefore) => {
     const target = getNodeAtDoc(docBefore, path, root);
-    if (!target || !isElementNode(target)) {
-      throw DECIDE_NON_PROGRESS_ABORT;
-    }
-    const stepsBefore = tx.steps.length;
+    if (!isElementNode(target)) throw DECIDE_NON_PROGRESS_ABORT;
     const parentPath = path.slice(0, -1);
     const idx = path.at(-1) ?? 0;
     const children = liftChildren(target);
     tx.removeNodes(parentPath, idx, 1, root);
-    if (children.length > 0) {
-      tx.insertNodes(parentPath, idx, children, root);
-    }
+    if (children.length > 0) tx.insertNodes(parentPath, idx, children, root);
     if (parentPath.length > 0) {
       mergeNeighborsInTx(editor, tx, parentPath, Math.max(0, idx - 1), root);
     }
-    if (tx.steps.length === stepsBefore && tx.getValue() === docBefore) {
-      throw DECIDE_NON_PROGRESS_ABORT;
-    }
-  }
-  if (findNextLiftTarget(tx.getValue()) !== null) {
-    throw DECIDE_NON_PROGRESS_ABORT;
-  }
+  });
 
-  // Phase 4: Property/format resolution and stripping all remaining matched marks
-  // (including accept insert, reject delete, accept split/end, reject join, accept wrap/reserve, reject unwrap, format/update).
   const remainingUpdates: Array<{
     readonly isText: boolean;
     readonly patch: Record<string, unknown>;
     readonly path: Path;
     readonly root?: string;
   }> = [];
-  const docVerdicts = tx.getValue().records?.['authored-verdicts'];
+  const docVerdicts = getDocVerdicts(tx.getValue().records);
   walkDocPostOrder(tx.getValue(), (node, path, root) => {
     const entries = getAuthoredEntries(node);
-    if (entries.length === 0) return;
     const matched = entries.filter(matchesMark);
     if (matched.length === 0) return;
     for (const m of matched) recordAppliedMark(m);
@@ -111,156 +100,102 @@ export function runDecidePhase3And4(
       readonly origIdx: number;
     }> = [];
     const acceptedMatched: Array<Record<string, unknown>> = [];
-    for (let ei = 0; ei < entries.length; ei += 1) {
-      const act = actionForMark(entries[ei]);
-      if (act === 'reject') {
-        rejectedMatched.push({ mark: entries[ei], origIdx: ei });
-      } else if (act === 'accept') {
-        acceptedMatched.push(entries[ei]);
-      }
-    }
-    if (
-      rejectedMatched.length === 0 &&
-      acceptedMatched.length === matched.length &&
-      docVerdicts &&
-      typeof docVerdicts === 'object' &&
-      acceptedMatched.every(
-        (m) =>
-          (m.kind === 'format' || m.kind === 'update') &&
-          m.key !== 'columnWidths' &&
-          m.key !== 'colSizes' &&
-          typeof m.after === 'string' &&
-          readVerdictOutcomeFromMap(
-            docVerdicts as Readonly<Record<string, unknown>>,
-            m.after
-          ) === 'rejected'
-      )
-    ) {
-      return;
-    }
-
     const remainingIndexed: Array<{
       readonly origIdx: number;
       mark: Record<string, unknown>;
     }> = [];
     for (let ei = 0; ei < entries.length; ei += 1) {
-      if (!matchesMark(entries[ei])) {
-        remainingIndexed.push({
-          mark: { ...entries[ei] },
-          origIdx: ei,
-        });
-      }
+      const entry = entries[ei];
+      const act = actionForMark(entry);
+      if (act === 'reject') rejectedMatched.push({ mark: entry, origIdx: ei });
+      else if (act === 'accept') acceptedMatched.push(entry);
+      else remainingIndexed.push({ mark: { ...entry }, origIdx: ei });
     }
-    const patch: Record<string, unknown> = {};
+    if (
+      rejectedMatched.length === 0 &&
+      acceptedMatched.length === matched.length &&
+      docVerdicts &&
+      acceptedMatched.every(
+        (m) =>
+          isFormatMark(m) &&
+          m.key !== 'columnWidths' &&
+          m.key !== 'colSizes' &&
+          typeof m.after === 'string' &&
+          readVerdictOutcomeFromMap(docVerdicts, m.after) === 'rejected'
+      )
+    ) {
+      return;
+    }
 
+    const patch: Record<string, unknown> = {};
     const touchesPropKey = (m: Record<string, unknown>, key: string): boolean =>
-      (m.kind === 'format' || m.kind === 'update') &&
+      isFormatMark(m) &&
       (m.key === key || (isPlainRecord(m.prev) && Object.hasOwn(m.prev, key)));
 
-    const relinkNextSurvivingBefore = (
+    const revertKey = (
       rejectedIdx: number,
       key: string,
-      hasInheritedBefore: boolean,
-      inheritedBefore: unknown
+      hasBefore: boolean,
+      beforeVal: unknown,
+      applyLatestWrite: boolean
     ): void => {
       for (const item of remainingIndexed) {
-        if (item.origIdx <= rejectedIdx) continue;
-        if (!touchesPropKey(item.mark, key)) continue;
+        if (item.origIdx <= rejectedIdx || !touchesPropKey(item.mark, key)) {
+          continue;
+        }
         if (item.mark.key === key) {
-          if (hasInheritedBefore) {
-            item.mark.before = cloneValue(inheritedBefore);
-          } else {
-            delete item.mark.before;
-          }
+          if (hasBefore) item.mark.before = cloneValue(beforeVal);
+          else delete item.mark.before;
         }
         if (
           isPlainRecord(item.mark.prev) &&
           Object.hasOwn(item.mark.prev, key)
         ) {
           const nextPrev = { ...item.mark.prev };
-          if (hasInheritedBefore) {
-            nextPrev[key] = cloneValue(inheritedBefore);
-          } else {
-            delete nextPrev[key];
-          }
+          if (hasBefore) nextPrev[key] = cloneValue(beforeVal);
+          else delete nextPrev[key];
           item.mark.prev = nextPrev;
         }
         break;
       }
+      const remainingForKey = remainingIndexed
+        .map((r) => r.mark)
+        .filter((r) => touchesPropKey(r, key));
+      if (remainingForKey.length > 0) {
+        if (applyLatestWrite) {
+          const latest = remainingForKey.at(-1);
+          if (latest && isPlainRecord(latest.write)) {
+            patch[key] =
+              latest.write.kind === 'set'
+                ? cloneValue(latest.write.value)
+                : undefined;
+          }
+        }
+      } else {
+        patch[key] = hasBefore ? cloneValue(beforeVal) : undefined;
+      }
     };
 
-    if (rejectedMatched.length > 0) {
-      for (let i = rejectedMatched.length - 1; i >= 0; i -= 1) {
-        const { mark: m, origIdx } = rejectedMatched[i];
-        if (!m || (m.kind !== 'format' && m.kind !== 'update')) {
-          continue;
-        }
-        if (
-          typeof m.key === 'string' &&
-          isSafeObjectKey(m.key) &&
-          m.key !== 'children' &&
-          m.key !== 'text'
-        ) {
-          const { key } = m;
-          const hasBefore = Object.hasOwn(m, 'before');
-          const hasPrevKey =
-            isPlainRecord(m.prev) && Object.hasOwn(m.prev, key);
-          const inheritedVal = hasBefore
-            ? m.before
-            : hasPrevKey
-              ? (m.prev as Record<string, unknown>)[key]
-              : undefined;
-          relinkNextSurvivingBefore(
-            origIdx,
-            key,
-            hasBefore || hasPrevKey,
-            inheritedVal
-          );
-          const remainingForKey = remainingIndexed
-            .map((r) => r.mark)
-            .filter((r) => touchesPropKey(r, key));
-          if (remainingForKey.length > 0) {
-            const latest = remainingForKey.at(-1);
-            if (latest && isPlainRecord(latest.write)) {
-              patch[key] =
-                latest.write.kind === 'set'
-                  ? cloneValue(latest.write.value)
-                  : undefined;
-            }
-          } else if (hasBefore) {
-            patch[key] = cloneValue(m.before);
-          } else if (hasPrevKey) {
-            patch[key] = cloneValue((m.prev as Record<string, unknown>)[key]);
-          } else {
-            patch[key] = undefined;
-          }
-        } else if (isPlainRecord(m.prev)) {
-          for (const k of Object.keys(m.prev)) {
-            if (!isSafeObjectKey(k) || k === 'children' || k === 'text') {
-              continue;
-            }
-            relinkNextSurvivingBefore(origIdx, k, true, m.prev[k]);
-            const remainingForKey = remainingIndexed
-              .map((r) => r.mark)
-              .filter((r) => touchesPropKey(r, k));
-            if (remainingForKey.length === 0) {
-              patch[k] = cloneValue(m.prev[k]);
-            }
-          }
+    for (let i = rejectedMatched.length - 1; i >= 0; i -= 1) {
+      const { mark: m, origIdx } = rejectedMatched[i];
+      if (!m || !isFormatMark(m)) continue;
+      if (typeof m.key === 'string' && isSafePropKey(m.key)) {
+        const { has, value } = readMarkBeforeValue(m, m.key);
+        revertKey(origIdx, m.key, has, value, true);
+      } else if (isPlainRecord(m.prev)) {
+        for (const k of Object.keys(m.prev)) {
+          if (isSafePropKey(k)) revertKey(origIdx, k, true, m.prev[k], false);
         }
       }
     }
-    if (acceptedMatched.length > 0) {
-      // Accept: apply deferred format writes (such as columnWidths after Delete column).
-      for (const m of acceptedMatched) {
-        if (
-          (m.kind === 'format' || m.kind === 'update') &&
-          (m.key === 'columnWidths' || m.key === 'colSizes') &&
-          isPlainRecord(m.write)
-        ) {
-          patch[m.key] =
-            m.write.kind === 'set' ? cloneValue(m.write.value) : undefined;
-        }
+    for (const m of acceptedMatched) {
+      if (
+        isFormatMark(m) &&
+        (m.key === 'columnWidths' || m.key === 'colSizes') &&
+        isPlainRecord(m.write)
+      ) {
+        patch[m.key] =
+          m.write.kind === 'set' ? cloneValue(m.write.value) : undefined;
       }
     }
 
@@ -278,14 +213,8 @@ export function runDecidePhase3And4(
         nextRemaining.push({ ...mark, kind: 'held' });
       }
     }
-    patch.authored = nextRemaining.length > 0 ? nextRemaining : undefined;
-
-    remainingUpdates.push({
-      isText: isTextNode(node),
-      patch,
-      path,
-      root,
-    });
+    patch.authored = toAuthoredProp(nextRemaining);
+    remainingUpdates.push({ isText: isTextNode(node), patch, path, root });
   });
 
   const touchedContainers = new Map<
@@ -295,19 +224,13 @@ export function runDecidePhase3And4(
   const recordContainer = (path: Path, root?: string) => {
     if (path.length === 0) return;
     const key = `${root ?? ''}:${path.join(',')}`;
-    if (!touchedContainers.has(key)) {
-      touchedContainers.set(key, { path, root });
-    }
+    if (!touchedContainers.has(key)) touchedContainers.set(key, { path, root });
   };
 
   for (const upd of remainingUpdates) {
     tx.setNodeProps(upd.path, upd.patch, upd.root);
-    if (!upd.isText) {
-      recordContainer(upd.path, upd.root);
-    }
-    if (upd.path.length > 1) {
-      recordContainer(upd.path.slice(0, -1), upd.root);
-    }
+    if (!upd.isText) recordContainer(upd.path, upd.root);
+    if (upd.path.length > 1) recordContainer(upd.path.slice(0, -1), upd.root);
   }
 
   const sortedContainers = [...touchedContainers.values()].sort(
@@ -320,9 +243,7 @@ export function runDecidePhase3And4(
         container.path,
         container.root
       );
-      if (!parent || !isElementNode(parent) || parent.children.length < 2) {
-        break;
-      }
+      if (!isElementNode(parent) || parent.children.length < 2) break;
       const beforeLen = parent.children.length;
       for (let idx = parent.children.length - 2; idx >= 0; idx -= 1) {
         mergeNeighborsInTx(editor, tx, container.path, idx, container.root);
@@ -333,7 +254,6 @@ export function runDecidePhase3And4(
         container.root
       );
       if (
-        !afterParent ||
         !isElementNode(afterParent) ||
         afterParent.children.length >= beforeLen
       ) {
@@ -343,8 +263,7 @@ export function runDecidePhase3And4(
   }
   if (ctx.intent === 'decide') {
     for (const [vid, batchOutcome] of appliedVerdictOutcomes) {
-      const recordKey = `${vid}:${batchOutcome}`;
-      tx.setRecord('authored-verdicts', recordKey, {
+      tx.setRecord('authored-verdicts', `${vid}:${batchOutcome}`, {
         change: vid,
         changeId: vid,
         outcome: batchOutcome,

@@ -9,8 +9,14 @@ import {
   pathIsAncestor,
   type Step,
 } from '../core';
+import {
+  classifyMarkBoundary,
+  makeTextChange,
+  mapOffsetThroughSections,
+} from '../core/op';
 import { normalizeRoot } from '../core/step-validate';
 import { buildLeafProposedSegments, type SuggestionRecord } from './projection';
+import { buildMergedDeleteIntervals } from './projection-suggestions';
 
 const MAX_SEEDED_SUG_SEQ = 1_000_000_000_000;
 
@@ -63,11 +69,11 @@ function remapSuggestionAcrossSteps(
       : null;
   let root = normalizeRoot(sug.root);
 
+  const bounded = classifyMarkBoundary('authored') === 'bounded';
+
   for (const step of steps) {
     if (!stepAffectsPositions(step)) continue;
 
-    // Peritext bounded mark law: delete suggestions attach after(end) so trailing
-    // inserts never expand into the suggestion even past deleted tombstones.
     if (
       endPoint &&
       step.kind === 'spliceText' &&
@@ -75,35 +81,46 @@ function remapSuggestionAcrossSteps(
       pathEquals(step.path, startPoint.path) &&
       pathEquals(startPoint.path, endPoint.path)
     ) {
-      if (step.offset >= endPoint.offset) {
-        continue;
-      }
-      if (
-        step.insert.length > 0 &&
-        step.offset > startPoint.offset &&
-        step.offset < endPoint.offset
-      ) {
-        endPoint = { offset: step.offset, path: startPoint.path };
-        continue;
-      }
-      if (
-        step.removed.length > 0 &&
-        step.insert.length > 0 &&
-        step.offset <= endPoint.offset &&
-        step.offset + step.removed.length >= endPoint.offset
-      ) {
-        if (step.offset <= startPoint.offset) {
-          return null;
+      if (step.offset >= endPoint.offset) continue;
+      if (step.insert.length > 0) {
+        if (step.offset > startPoint.offset && step.offset < endPoint.offset) {
+          endPoint = { offset: step.offset, path: startPoint.path };
+          continue;
         }
-        endPoint = {
-          offset: step.offset,
-          path: startPoint.path,
-        };
-        continue;
+        if (
+          step.removed.length > 0 &&
+          step.offset + step.removed.length >= endPoint.offset
+        ) {
+          if (step.offset <= startPoint.offset) return null;
+          endPoint = { offset: step.offset, path: startPoint.path };
+          continue;
+        }
       }
+      const baseLen = Math.max(
+        endPoint.offset,
+        step.offset + step.removed.length
+      );
+      const chg = makeTextChange(
+        baseLen,
+        step.offset,
+        step.offset + step.removed.length,
+        step.insert ? [{ kind: 'text', text: step.insert }] : []
+      );
+      startPoint = {
+        offset: mapOffsetThroughSections(startPoint.offset, chg.sections, 1),
+        path: startPoint.path,
+      };
+      endPoint = {
+        offset: mapOffsetThroughSections(
+          endPoint.offset,
+          chg.sections,
+          bounded ? -1 : 1
+        ),
+        path: endPoint.path,
+      };
+      continue;
     }
 
-    // Handle splitNode touching a delete suggestion on the same leaf cleanly.
     if (
       endPoint &&
       step.kind === 'splitNode' &&
@@ -115,10 +132,7 @@ function remapSuggestionAcrossSteps(
         const rightPath = step.path.slice();
         rightPath[rightPath.length - 1] += 1;
         startPoint = { offset: 0, path: rightPath };
-        endPoint = {
-          offset: endPoint.offset - step.position,
-          path: rightPath,
-        };
+        endPoint = { offset: endPoint.offset - step.position, path: rightPath };
         continue;
       }
       if (
@@ -233,31 +247,6 @@ export type ProposedInsertTarget =
       readonly kind: 'split-insert';
       readonly target: SuggestionRecord;
     };
-
-function buildMergedDeleteIntervals(
-  baseText: string,
-  leafSuggestions: readonly SuggestionRecord[]
-): Array<{ end: number; start: number }> {
-  const len = baseText.length;
-  const raw: Array<{ end: number; start: number }> = [];
-  for (const sug of leafSuggestions) {
-    if (sug.kind !== 'delete') continue;
-    const start = Math.max(0, Math.min(Math.floor(sug.offset), len));
-    const end = Math.max(start, Math.min(start + sug.text.length, len));
-    if (end > start) raw.push({ end, start });
-  }
-  raw.sort((a, b) => a.start - b.start || a.end - b.end);
-  const merged: Array<{ end: number; start: number }> = [];
-  for (const del of raw) {
-    const prev = merged.at(-1);
-    if (prev && del.start <= prev.end) {
-      if (del.end > prev.end) prev.end = del.end;
-    } else {
-      merged.push(del);
-    }
-  }
-  return merged;
-}
 
 /**
  * Resolves a proposed-view insertion at `propOffset` using the unified segment

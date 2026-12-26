@@ -115,6 +115,31 @@ export function readSuggestionsFromValue(
   return readSuggestionsFromRecords(value.records);
 }
 
+export function buildMergedDeleteIntervals(
+  baseText: string,
+  sugs: readonly SuggestionRecord[]
+): Array<{ end: number; start: number }> {
+  const len = baseText.length;
+  const rawDeletes: Array<{ end: number; start: number }> = [];
+  for (const sug of sugs) {
+    if (sug.kind !== 'delete') continue;
+    const start = Math.max(0, Math.min(Math.floor(sug.offset), len));
+    const end = Math.max(start, Math.min(start + sug.text.length, len));
+    if (end > start) rawDeletes.push({ end, start });
+  }
+  rawDeletes.sort((a, b) => a.start - b.start || a.end - b.end);
+  const deletes: Array<{ end: number; start: number }> = [];
+  for (const del of rawDeletes) {
+    const prev = deletes.at(-1);
+    if (prev && del.start <= prev.end) {
+      if (del.end > prev.end) prev.end = del.end;
+    } else {
+      deletes.push(del);
+    }
+  }
+  return deletes;
+}
+
 /**
  * Single unified segment builder shared by proposed rendering and proposed-offset
  * editing so surviving base slices and pending inserts always match 1:1.
@@ -124,30 +149,17 @@ export function buildLeafProposedSegments(
   sugs: readonly SuggestionRecord[]
 ): ProposedLeafSegment[] {
   const len = baseText.length;
-  const rawDeletes: Array<{ end: number; start: number }> = [];
+  const deletes = buildMergedDeleteIntervals(baseText, sugs);
   const inserts: Array<{
     readonly clampedOffset: number;
     readonly sug: SuggestionRecord;
   }> = [];
-
   for (const sug of sugs) {
-    const start = Math.max(0, Math.min(Math.floor(sug.offset), len));
-    if (sug.kind === 'delete') {
-      const end = Math.max(start, Math.min(start + sug.text.length, len));
-      if (end > start) rawDeletes.push({ end, start });
-    } else if (sug.text.length > 0) {
-      inserts.push({ clampedOffset: start, sug });
-    }
-  }
-
-  rawDeletes.sort((a, b) => a.start - b.start || a.end - b.end);
-  const deletes: Array<{ end: number; start: number }> = [];
-  for (const del of rawDeletes) {
-    const prev = deletes.at(-1);
-    if (prev && del.start <= prev.end) {
-      if (del.end > prev.end) prev.end = del.end;
-    } else {
-      deletes.push(del);
+    if (sug.kind === 'insert' && sug.text.length > 0) {
+      inserts.push({
+        clampedOffset: Math.max(0, Math.min(Math.floor(sug.offset), len)),
+        sug,
+      });
     }
   }
 

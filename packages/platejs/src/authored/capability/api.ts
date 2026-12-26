@@ -16,6 +16,7 @@ import {
 } from '../contracts';
 import { captureGridReplay } from '../grid-replay';
 import { PORT_PASTE_STATE } from '../paste';
+import { toReadView } from '../pre-view';
 import {
   projectDocumentAuthored,
   readSuggestionsFromValue,
@@ -271,18 +272,7 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
       runCaps: (s: any, v: any, c: readonly any[]) => any
     ) => ({
       projectView: (val: DocumentValue, sel: any, marks: any) =>
-        runCaps(
-          sessionArg,
-          {
-            children: val.children,
-            meta: val.meta ?? {},
-            records: val.records ?? {},
-            roots: val.roots ?? {},
-            selection: sel,
-            storedMarks: marks,
-          },
-          stages
-        ),
+        runCaps(sessionArg, toReadView(val, sel, marks), stages),
       wrap: api.projectTransaction,
     }),
     prepareScopedTx: (
@@ -356,18 +346,11 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
           mode
         );
         return runCapsAndLenses(
-          {
-            children: authoredDoc.children,
-            meta: authoredDoc.meta ?? {},
-            records: authoredDoc.records ?? {},
-            roots: authoredDoc.roots ?? {},
-            selection: clampSelectionForDoc(
-              rawSelection,
-              authoredDoc,
-              rawValue
-            ),
-            storedMarks: rawStoredMarks,
-          },
+          toReadView(
+            authoredDoc,
+            clampSelectionForDoc(rawSelection, authoredDoc, rawValue),
+            rawStoredMarks
+          ),
           false
         );
       }

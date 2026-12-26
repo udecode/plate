@@ -1,4 +1,13 @@
 import type { DocumentValue } from '../../core';
+import {
+  isFunction,
+  isNumber,
+  isObj,
+  isPlainObj,
+  isString,
+  nonEmptyString,
+} from '../../core/plugin-utils';
+import { isPlainRecord } from '../../core/step-validate';
 import { trustSyncRoomGrant } from '../server/room';
 import {
   createSyncServer,
@@ -9,14 +18,31 @@ import {
   type SyncAdmitResult,
   type SyncGrant,
   type SyncPeerConnection,
-  type SyncServerConnection,
   type SyncServer,
   type SyncServerCallOptions,
+  type SyncServerConnection,
   type SyncServerOptions,
   SyncServerRoom,
   type SyncServerRoomOptions,
   type SyncStorage,
 } from '../server/runtime';
+import {
+  analyzeCatchup,
+  buildBatchFrame,
+  buildReceiptFrame,
+  buildSnapshotFrame,
+  buildWelcomeFrame,
+  createSerialQueue,
+  formatLeavePresenceFrame,
+  isActiveGrant,
+  isExpiredTimestamp,
+  isValidAccess,
+  isValidGrant,
+  nonNegSafeInt,
+  parseSubmitFrame,
+  sendJson,
+  tryIgnore,
+} from '../server/server-types';
 import type { WireEnvelopeV4 } from '../wire';
 import {
   assertValidRoomName,
@@ -55,44 +81,28 @@ declare const WebSocketRequestResponsePair:
 
 const DEFAULT_MAX_MESSAGE_BYTES = 1024 * 1024;
 const PEER_GRANTS_TABLE = '_sync_host_peer_grants';
-const ATTACHMENT_PERSISTED_GRANT_KEYS = new Set([
-  'access',
-  'actor',
-  'decide',
-  'expiresAt',
-  'room',
-]);
+const ATTACHMENT_PERSISTED_GRANT_KEYS = new Set(
+  'access actor decide expiresAt room'.split(' ')
+);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
 
 function assertStrictJsonSerializable(
   value: unknown,
   path: string,
   seen = new Set<object>()
 ): void {
-  if (
-    value === null ||
-    typeof value === 'boolean' ||
-    typeof value === 'string'
-  ) {
-    return;
+  function fail(detail: string): never {
+    throw new TypeError(`SyncRoomHost grant field "${path}" ${detail}.`);
   }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      throw new TypeError(
-        `SyncRoomHost grant field "${path}" contains non-finite number.`
-      );
-    }
+  if (value === null || typeof value === 'boolean' || isString(value)) return;
+  if (isNumber(value)) {
+    if (!Number.isFinite(value)) fail('contains non-finite number');
     return;
   }
   if (typeof value !== 'object') {
-    throw new TypeError(
-      `SyncRoomHost grant field "${path}" contains non-JSON value (${typeof value}).`
-    );
+    fail(`contains non-JSON value (${typeof value})`);
   }
-  if (seen.has(value)) {
-    throw new TypeError(
-      `SyncRoomHost grant field "${path}" contains a circular reference.`
-    );
-  }
+  if (seen.has(value)) fail('contains a circular reference');
   seen.add(value);
   try {
     if (Array.isArray(value)) {
@@ -106,26 +116,15 @@ function assertStrictJsonSerializable(
       }
       return;
     }
-    const proto = Object.getPrototypeOf(value) as unknown;
-    if (proto !== Object.prototype && proto !== null) {
-      throw new TypeError(
-        `SyncRoomHost grant field "${path}" contains non-plain object.`
-      );
-    }
+    if (!isPlainRecord(value)) fail('contains non-plain object');
     if (Object.getOwnPropertySymbols(value).length > 0) {
-      throw new TypeError(
-        `SyncRoomHost grant field "${path}" contains symbol keys.`
-      );
+      fail('contains symbol keys');
     }
-    const record = value as Record<string, unknown>;
-    if (typeof record.toJSON === 'function') {
-      throw new TypeError(
-        `SyncRoomHost grant field "${path}" defines a custom toJSON serializer.`
-      );
-    }
-    for (const [key, propVal] of Object.entries(record)) {
-      if (propVal === undefined) continue;
-      assertStrictJsonSerializable(propVal, `${path}.${key}`, seen);
+    if (isFunction(value.toJSON)) fail('defines a custom toJSON serializer');
+    for (const [key, propVal] of Object.entries(value)) {
+      if (propVal !== undefined) {
+        assertStrictJsonSerializable(propVal, `${path}.${key}`, seen);
+      }
     }
   } finally {
     seen.delete(value);
@@ -167,27 +166,9 @@ interface SocketAuthState {
 }
 
 function createUniquePeerId(): string {
-  const cryptoObj = globalThis.crypto as
-    | { randomUUID?: () => string }
-    | undefined;
-  if (typeof cryptoObj?.randomUUID === 'function') {
-    return `peer_${cryptoObj.randomUUID()}`;
-  }
-  return `peer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
-}
-
-function isValidRole(value: unknown): value is SyncAccess {
-  return value === 'edit' || value === 'read' || value === 'suggest';
-}
-
-function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.toLowerCase();
-  return (
-    normalized === '127.0.0.1' ||
-    normalized === 'localhost' ||
-    normalized === '::1' ||
-    normalized === '[::1]'
-  );
+  return typeof globalThis.crypto?.randomUUID === 'function'
+    ? `peer_${globalThis.crypto.randomUUID()}`
+    : `peer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
 function isOriginAllowed(
@@ -196,7 +177,7 @@ function isOriginAllowed(
   allowedOrigins: SyncRoomHostOptions['allowedOrigins']
 ): boolean {
   if (allowedOrigins) {
-    return typeof allowedOrigins === 'function'
+    return isFunction(allowedOrigins)
       ? Boolean(allowedOrigins(origin, request))
       : allowedOrigins.includes(origin);
   }
@@ -206,20 +187,32 @@ function isOriginAllowed(
     const originUrl = new URL(origin);
     return (
       (originUrl.protocol === 'http:' || originUrl.protocol === 'https:') &&
-      isLoopbackHostname(originUrl.hostname) &&
-      isLoopbackHostname(reqUrl.hostname)
+      LOOPBACK_HOSTS.has(originUrl.hostname.toLowerCase()) &&
+      LOOPBACK_HOSTS.has(reqUrl.hostname.toLowerCase())
     );
   } catch {
     return false;
   }
 }
 
-function collectHeaders(request: Request): Record<string, string> {
-  const out: Record<string, string> = {};
-  request.headers.forEach((value, key) => {
-    out[key] = value;
-  });
-  return out;
+function extractUpgradeToken(
+  request: Request,
+  parsed: ReturnType<typeof parseSyncUpgradeProtocol>
+): string | null {
+  if (parsed?.token) return parsed.token;
+  const rawWsProto = request.headers.get('sec-websocket-protocol');
+  const bearerPart = rawWsProto
+    ?.split(',')
+    .map((p) => p.trim())
+    .find((p) => p.toLowerCase().startsWith('bearer.'));
+  if (bearerPart) {
+    const t = bearerPart.slice('bearer.'.length).trim();
+    if (t) return t;
+  }
+  const authHeader = request.headers.get('authorization');
+  return authHeader && /^bearer\s+/i.test(authHeader)
+    ? authHeader.replace(/^bearer\s+/i, '').trim() || null
+    : null;
 }
 
 /**
@@ -264,10 +257,9 @@ export class SyncRoomHost<
         ? Math.max(1, Math.floor(hostOptions.maxMessageBytes))
         : DEFAULT_MAX_MESSAGE_BYTES;
 
-    this.server =
-      typeof serverOrFactory === 'function'
-        ? serverOrFactory({}).server
-        : serverOrFactory;
+    this.server = isFunction(serverOrFactory)
+      ? serverOrFactory({}).server
+      : serverOrFactory;
 
     if (
       typeof state?.setWebSocketAutoResponse === 'function' &&
@@ -281,7 +273,7 @@ export class SyncRoomHost<
     const room = state?.id?.name ?? '';
     const existingSockets =
       typeof state?.getWebSockets === 'function' ? state.getWebSockets() : [];
-    const requiresAuth = typeof this.server?.authorize === 'function';
+    const requiresAuth = isFunction(this.server?.authorize);
     const activePeerIds = new Set<string>();
     for (const socket of existingSockets) {
       const restored = room ? this.#readSocketAuth(socket, room) : null;
@@ -292,9 +284,7 @@ export class SyncRoomHost<
       activePeerIds.add(restored.peerId);
       this.#attachSocket(socket, restored);
     }
-    if (room) {
-      this.#pruneOrphanedPeerGrants(room, activePeerIds);
-    }
+    if (room) this.#pruneOrphanedPeerGrants(room, activePeerIds);
   }
 
   #hasSqlStorage(): boolean {
@@ -330,34 +320,16 @@ export class SyncRoomHost<
           peerId
         )
         .toArray()[0];
-      if (!row || typeof row.grant_json !== 'string') return null;
-      const parsed = JSON.parse(row.grant_json) as Record<string, unknown>;
+      if (!row || !isString(row.grant_json)) return null;
+      const parsed: unknown = JSON.parse(row.grant_json);
       if (
-        !parsed ||
-        typeof parsed !== 'object' ||
-        Array.isArray(parsed) ||
-        typeof parsed.actor !== 'string' ||
-        parsed.actor.length === 0 ||
-        !isValidRole(parsed.access)
+        !isPlainObj(parsed) ||
+        !isActiveGrant(parsed, room) ||
+        (parsed.decide !== undefined && typeof parsed.decide !== 'boolean')
       ) {
         return null;
       }
-      if (parsed.room !== undefined && parsed.room !== room) return null;
-      if (parsed.decide !== undefined && typeof parsed.decide !== 'boolean') {
-        return null;
-      }
-      if (
-        parsed.expiresAt !== undefined &&
-        (typeof parsed.expiresAt !== 'number' ||
-          !Number.isFinite(parsed.expiresAt) ||
-          Date.now() >= parsed.expiresAt)
-      ) {
-        return null;
-      }
-      return trustSyncRoomGrant({
-        ...(parsed as unknown as SyncGrant),
-        room,
-      });
+      return trustSyncRoomGrant({ ...parsed, room });
     } catch {
       return null;
     }
@@ -365,16 +337,14 @@ export class SyncRoomHost<
 
   #deletePeerGrant(room: string | undefined, peerId: string | undefined): void {
     if (!room || !peerId || !this.#hasSqlStorage()) return;
-    try {
+    tryIgnore(() => {
       this.#ensurePeerGrantsTable();
       this.#state.storage.sql.exec(
         `DELETE FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ? AND peer_id = ?`,
         room,
         peerId
       );
-    } catch {
-      // Ignore cleanup errors on closing sockets.
-    }
+    });
   }
 
   #pruneOrphanedPeerGrants(
@@ -382,43 +352,41 @@ export class SyncRoomHost<
     activePeerIds: ReadonlySet<string>
   ): void {
     if (!room || !this.#hasSqlStorage()) return;
-    try {
-      const exists = this.#state.storage.sql
-        .exec(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
-          PEER_GRANTS_TABLE
-        )
-        .toArray();
-      if (exists.length === 0) return;
+    tryIgnore(() => {
+      const { sql } = this.#state.storage;
+      if (
+        !sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+            PEER_GRANTS_TABLE
+          )
+          .toArray().length
+      ) {
+        return;
+      }
       this.#peerGrantsTableReady = true;
-      if (activePeerIds.size === 0) {
-        this.#state.storage.sql.exec(
+      if (!activePeerIds.size) {
+        sql.exec(
           `DELETE FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ?`,
           room
         );
         return;
       }
-      const rows = this.#state.storage.sql
+      for (const row of sql
         .exec(
           `SELECT peer_id FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ?`,
           room
         )
-        .toArray();
-      for (const row of rows) {
-        if (
-          typeof row.peer_id === 'string' &&
-          !activePeerIds.has(row.peer_id)
-        ) {
-          this.#state.storage.sql.exec(
+        .toArray()) {
+        if (isString(row.peer_id) && !activePeerIds.has(row.peer_id)) {
+          sql.exec(
             `DELETE FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ? AND peer_id = ?`,
             room,
             row.peer_id
           );
         }
       }
-    } catch {
-      // Ignore orphan cleanup errors during wake.
-    }
+    });
   }
 
   #persistAttachment(socket: RoomSocket, auth: SocketAuthState): void {
@@ -439,46 +407,41 @@ export class SyncRoomHost<
       }
     }
     const payload: SyncSocketAttachment = {
-      ...(auth.actorId !== undefined ? { actorId: auth.actorId } : {}),
-      ...(auth.grant?.decide !== undefined
-        ? { decide: auth.grant.decide }
-        : {}),
-      ...(auth.grant?.expiresAt !== undefined
-        ? { expiresAt: auth.grant.expiresAt }
-        : {}),
-      ...(grantStored ? { grantStored: true as const } : {}),
+      ...(auth.actorId !== undefined && { actorId: auth.actorId }),
+      ...(auth.grant?.decide !== undefined && { decide: auth.grant.decide }),
+      ...(auth.grant?.expiresAt !== undefined && {
+        expiresAt: auth.grant.expiresAt,
+      }),
+      ...(grantStored && { grantStored: true as const }),
       peer: auth.peerId,
-      ...(auth.role !== undefined ? { role: auth.role } : {}),
+      ...(auth.role !== undefined && { role: auth.role }),
       room: auth.room,
       version: 3,
     };
     try {
       socket.serializeAttachment(payload);
     } catch (error) {
-      if (grantStored) {
-        this.#deletePeerGrant(auth.room, auth.peerId);
-      }
+      if (grantStored) this.#deletePeerGrant(auth.room, auth.peerId);
       throw error;
     }
   }
 
-  #clearAttachment(socket: RoomSocket): void {
-    try {
-      socket.serializeAttachment(null);
-    } catch {
-      // Ignore already-closed socket attachment clear errors.
-    }
+  #clearLocalState(
+    socket: RoomSocket,
+    room: string | undefined,
+    peerId: string | undefined
+  ): void {
+    this.#closedSockets.add(socket);
+    this.#deletePeerGrant(room, peerId);
+    this.#authBySocket.delete(socket);
+    this.#connectionBySocket.delete(socket);
+    this.#peerIdBySocket.delete(socket);
   }
 
   #closeSocket(socket: RoomSocket, code?: number, reason?: string): void {
-    this.#closedSockets.add(socket);
     this.#dropSocket(socket);
-    this.#clearAttachment(socket);
-    try {
-      socket.close(code, reason);
-    } catch {
-      // Ignore already-closed sockets.
-    }
+    tryIgnore(() => socket.serializeAttachment(null));
+    tryIgnore(() => socket.close(code, reason));
   }
 
   #readSocketAuth(
@@ -488,55 +451,32 @@ export class SyncRoomHost<
     if (this.#closedSockets.has(socket)) return null;
     const cached = this.#authBySocket.get(socket);
     if (cached) {
-      if (cached.room !== expectedRoom) return null;
-      if (
-        cached.grant?.expiresAt !== undefined &&
-        (!Number.isFinite(cached.grant.expiresAt) ||
-          Date.now() >= cached.grant.expiresAt)
-      ) {
-        return null;
-      }
-      return cached;
+      return cached.room === expectedRoom &&
+        !isExpiredTimestamp(cached.grant?.expiresAt)
+        ? cached
+        : null;
     }
-    const raw = socket.deserializeAttachment?.() as
-      | Readonly<Record<string, unknown>>
-      | null
-      | undefined;
+    const raw = socket.deserializeAttachment?.();
+    const peer = isObj(raw) ? nonEmptyString(raw.peer) : undefined;
     if (
-      !raw ||
-      typeof raw !== 'object' ||
+      !isObj(raw) ||
       raw.version !== 3 ||
-      typeof raw.room !== 'string' ||
       raw.room !== expectedRoom ||
-      typeof raw.peer !== 'string' ||
-      raw.peer.length === 0
+      !peer ||
+      isExpiredTimestamp(raw.expiresAt) ||
+      (raw.decide !== undefined && typeof raw.decide !== 'boolean')
     ) {
       return null;
     }
-    if (
-      raw.expiresAt !== undefined &&
-      (typeof raw.expiresAt !== 'number' ||
-        !Number.isFinite(raw.expiresAt) ||
-        Date.now() >= raw.expiresAt)
-    ) {
-      return null;
-    }
-    if (raw.decide !== undefined && typeof raw.decide !== 'boolean') {
-      return null;
-    }
-    const expiresAt =
-      typeof raw.expiresAt === 'number' ? raw.expiresAt : undefined;
-    const actorId =
-      typeof raw.actorId === 'string' && raw.actorId.length > 0
-        ? raw.actorId
-        : undefined;
-    const role = isValidRole(raw.role) ? raw.role : undefined;
+    const expiresAt = isNumber(raw.expiresAt) ? raw.expiresAt : undefined;
+    const actorId = nonEmptyString(raw.actorId);
+    const role = isValidAccess(raw.role) ? raw.role : undefined;
 
     let grant: SyncGrant | undefined;
     if (raw.grantStored === true) {
-      const loaded = this.#loadPeerGrant(expectedRoom, raw.peer);
-      if (!loaded) return null;
+      const loaded = this.#loadPeerGrant(expectedRoom, peer);
       if (
+        !loaded ||
         (actorId !== undefined && loaded.actor !== actorId) ||
         (role !== undefined && loaded.access !== role)
       ) {
@@ -547,8 +487,8 @@ export class SyncRoomHost<
       grant = trustSyncRoomGrant({
         access: role,
         actor: actorId,
-        ...(typeof raw.decide === 'boolean' ? { decide: raw.decide } : {}),
-        ...(expiresAt !== undefined ? { expiresAt } : {}),
+        ...(typeof raw.decide === 'boolean' && { decide: raw.decide }),
+        ...(expiresAt !== undefined && { expiresAt }),
         room: expectedRoom,
       });
     }
@@ -557,10 +497,10 @@ export class SyncRoomHost<
       ...(grant
         ? { actorId: grant.actor, grant, role: grant.access }
         : {
-            ...(actorId !== undefined ? { actorId } : {}),
-            ...(role !== undefined ? { role } : {}),
+            ...(actorId !== undefined && { actorId }),
+            ...(role !== undefined && { role }),
           }),
-      peerId: raw.peer,
+      peerId: peer,
       room: expectedRoom,
     };
     this.#authBySocket.set(socket, restored);
@@ -570,22 +510,14 @@ export class SyncRoomHost<
   #attachSocket(socket: RoomSocket, auth: SocketAuthState): void {
     this.#peerIdBySocket.set(socket, auth.peerId);
     this.#authBySocket.set(socket, auth);
-    if (typeof this.server?.connect !== 'function') return;
+    if (!isFunction(this.server?.connect)) return;
     const peer: SyncPeerConnection = {
       close: () => {
-        this.#closedSockets.add(socket);
-        this.#deletePeerGrant(auth.room, auth.peerId);
-        this.#clearAttachment(socket);
-        this.#authBySocket.delete(socket);
-        this.#connectionBySocket.delete(socket);
-        this.#peerIdBySocket.delete(socket);
-        try {
-          socket.close();
-        } catch {
-          // Ignore already-closed sockets.
-        }
+        this.#clearLocalState(socket, auth.room, auth.peerId);
+        tryIgnore(() => socket.serializeAttachment(null));
+        tryIgnore(() => socket.close());
       },
-      ...(auth.grant ? { grant: auth.grant } : {}),
+      ...(auth.grant && { grant: auth.grant }),
       id: auth.peerId,
       onGrantUpdate: (nextGrant) => {
         if (this.#closedSockets.has(socket)) return;
@@ -610,18 +542,20 @@ export class SyncRoomHost<
       room: auth.room,
       send: (msg) => {
         try {
-          socket.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+          socket.send(isString(msg) ? msg : JSON.stringify(msg));
         } catch {
           this.#closeSocket(socket);
         }
       },
     };
-    const connection = this.server.connect(peer, {
-      grant: auth.grant,
-      peerId: auth.peerId,
-      room: auth.room,
-    });
-    this.#connectionBySocket.set(socket, connection);
+    this.#connectionBySocket.set(
+      socket,
+      this.server.connect(peer, {
+        grant: auth.grant,
+        peerId: auth.peerId,
+        room: auth.room,
+      })
+    );
   }
 
   #broadcastRawToOtherSockets(
@@ -631,11 +565,9 @@ export class SyncRoomHost<
   ): void {
     const targets = new Set<RoomSocket>(this.#authBySocket.keys());
     if (typeof this.#state?.getWebSockets === 'function') {
-      for (const ws of this.#state.getWebSockets()) {
-        targets.add(ws);
-      }
+      for (const ws of this.#state.getWebSockets()) targets.add(ws);
     }
-    const requiresAuth = typeof this.server?.authorize === 'function';
+    const requiresAuth = isFunction(this.server?.authorize);
     for (const target of targets) {
       if (target === sender || this.#closedSockets.has(target)) continue;
       const targetAuth = this.#readSocketAuth(target, room);
@@ -649,47 +581,28 @@ export class SyncRoomHost<
   }
 
   #dropSocket(socket: RoomSocket): void {
-    this.#closedSockets.add(socket);
     const connection = this.#connectionBySocket.get(socket);
     const cachedAuth = this.#authBySocket.get(socket);
     let peerId = this.#peerIdBySocket.get(socket) ?? cachedAuth?.peerId;
     let room = cachedAuth?.room ?? this.#state?.id?.name;
     if (!peerId) {
-      try {
-        const raw = socket.deserializeAttachment?.() as
-          | Readonly<Record<string, unknown>>
-          | null
-          | undefined;
-        if (raw && typeof raw === 'object') {
-          if (typeof raw.peer === 'string' && raw.peer.length > 0) {
-            peerId = raw.peer;
-          }
-          if (!room && typeof raw.room === 'string' && raw.room.length > 0) {
-            ({ room } = raw);
-          }
+      tryIgnore(() => {
+        const raw = socket.deserializeAttachment?.();
+        if (isObj(raw)) {
+          peerId = nonEmptyString(raw.peer);
+          if (!room) room = nonEmptyString(raw.room);
         }
-      } catch {
-        // Ignore attachment read errors during teardown.
-      }
+      });
     }
-    this.#deletePeerGrant(room, peerId);
-    this.#authBySocket.delete(socket);
-    this.#connectionBySocket.delete(socket);
-    this.#peerIdBySocket.delete(socket);
+    this.#clearLocalState(socket, room, peerId);
     if (!connection && room && peerId) {
       this.#broadcastRawToOtherSockets(
         socket,
         room,
-        `p:${JSON.stringify({ kind: 'peer:leave', peer: peerId, selection: null })}`
+        formatLeavePresenceFrame(peerId)
       );
     }
-    if (connection) {
-      try {
-        connection.close();
-      } catch {
-        // Ignore disconnect callback errors.
-      }
-    }
+    if (connection) tryIgnore(() => connection.close());
   }
 
   async alarm(): Promise<void> {
@@ -708,57 +621,35 @@ export class SyncRoomHost<
       return new Response(null, { status: 426 });
     }
     const room = this.#state?.id?.name;
-    if (!room) {
-      return new Response(null, { status: 400 });
-    }
+    if (!room) return new Response(null, { status: 400 });
 
     const origin = request.headers.get('origin');
     if (origin && !isOriginAllowed(origin, request, this.#allowedOrigins)) {
       return new Response('Origin forbidden', { status: 403 });
     }
 
-    const rawWsProto = request.headers.get('sec-websocket-protocol');
-    const parsed = parseSyncUpgradeProtocol(rawWsProto);
-    const bearerProtoPart = rawWsProto
-      ?.split(',')
-      .map((p) => p.trim())
-      .find((p) => p.toLowerCase().startsWith('bearer.'));
-    const fallbackProtoToken = bearerProtoPart
-      ? bearerProtoPart.slice('bearer.'.length).trim() || null
-      : null;
-    const authHeader = request.headers.get('authorization');
-    const token =
-      parsed?.token ??
-      fallbackProtoToken ??
-      (authHeader && /^bearer\s+/i.test(authHeader)
-        ? authHeader.replace(/^bearer\s+/i, '').trim() || null
-        : null);
+    const parsed = parseSyncUpgradeProtocol(
+      request.headers.get('sec-websocket-protocol')
+    );
+    const token = extractUpgradeToken(request, parsed);
 
     let verifiedGrant: SyncGrant | undefined;
-    if (typeof this.server?.authorize === 'function') {
+    if (isFunction(this.server?.authorize)) {
+      const headers: Record<string, string> = {};
+      request.headers.forEach((value, key) => {
+        headers[key] = value;
+      });
       let resolved: SyncGrant | null = null;
       try {
         resolved = await this.server.authorize({
-          headers: collectHeaders(request),
+          headers,
           room,
-          ...(token ? { token } : {}),
+          ...(token && { token }),
         });
       } catch {
         resolved = null;
       }
-      if (
-        !resolved ||
-        typeof resolved.actor !== 'string' ||
-        resolved.actor.length === 0 ||
-        !isValidRole(resolved.access)
-      ) {
-        return new Response('Unauthorized', { status: 401 });
-      }
-      if (
-        resolved.expiresAt !== undefined &&
-        (!Number.isFinite(resolved.expiresAt) ||
-          Date.now() >= resolved.expiresAt)
-      ) {
+      if (!isValidGrant(resolved) || isExpiredTimestamp(resolved.expiresAt)) {
         return new Response('Unauthorized', { status: 401 });
       }
       if (resolved.room !== undefined && resolved.room !== room) {
@@ -774,13 +665,13 @@ export class SyncRoomHost<
     const pair = new WebSocketPair();
     const client = pair[0];
     const socket = pair[1];
-    const peerId = createUniquePeerId();
-
     const auth: SocketAuthState = {
-      ...(verifiedGrant ? { actorId: verifiedGrant.actor } : {}),
-      ...(verifiedGrant ? { grant: verifiedGrant } : {}),
-      peerId,
-      ...(verifiedGrant ? { role: verifiedGrant.access } : {}),
+      ...(verifiedGrant && {
+        actorId: verifiedGrant.actor,
+        grant: verifiedGrant,
+        role: verifiedGrant.access,
+      }),
+      peerId: createUniquePeerId(),
       room,
     };
 
@@ -795,19 +686,19 @@ export class SyncRoomHost<
     this.#attachSocket(socket, auth);
 
     const headers: Record<string, string> = {};
+    const proto = parsed?.protocol;
     if (
-      parsed?.protocol &&
-      !parsed.protocol.toLowerCase().startsWith('bearer.') &&
-      !parsed.protocol.toLowerCase().startsWith('relay-auth.')
+      proto &&
+      !proto.toLowerCase().startsWith('bearer.') &&
+      !proto.toLowerCase().startsWith('relay-auth.')
     ) {
-      headers['Sec-WebSocket-Protocol'] = parsed.protocol;
+      headers['Sec-WebSocket-Protocol'] = proto;
     }
-    const init: ResponseInit & { webSocket: unknown } = {
+    return new Response(null, {
       headers,
       status: 101,
       webSocket: client,
-    };
-    return new Response(null, init);
+    } as ResponseInit & { webSocket: unknown });
   }
 
   async webSocketMessage(
@@ -815,13 +706,12 @@ export class SyncRoomHost<
     data: ArrayBuffer | string
   ): Promise<void> {
     if (this.#closedSockets.has(socket)) return;
-    const byteLength =
-      typeof data === 'string' ? utf8ByteLength(data) : data.byteLength;
+    const byteLength = isString(data) ? utf8ByteLength(data) : data.byteLength;
     if (byteLength > this.#maxMessageBytes) {
       this.#closeSocket(socket, 1009, 'Message too large.');
       return;
     }
-    if (typeof data !== 'string') {
+    if (!isString(data)) {
       this.#closeSocket(socket, 1003, 'Binary frames are not supported');
       return;
     }
@@ -832,86 +722,67 @@ export class SyncRoomHost<
     const room = this.#state?.id?.name;
     if (!room) return;
 
-    const hasKnownPeer = this.#peerIdBySocket.has(socket);
-    let rawAttachment: unknown = undefined;
-    let attachmentReadFailed = false;
-    if (!hasKnownPeer && typeof socket.deserializeAttachment === 'function') {
+    if (
+      !this.#peerIdBySocket.has(socket) &&
+      typeof socket.deserializeAttachment === 'function'
+    ) {
       try {
-        rawAttachment = socket.deserializeAttachment();
+        if (socket.deserializeAttachment() == null) return;
       } catch {
-        attachmentReadFailed = true;
+        // Proceed to #readSocketAuth so malformed attachments fail closed with 4003.
       }
     }
-    if (!hasKnownPeer && !attachmentReadFailed && rawAttachment == null) {
-      return;
-    }
     const auth = this.#readSocketAuth(socket, room);
-    if (!auth || (typeof this.server.authorize === 'function' && !auth.grant)) {
+    if (!auth || (isFunction(this.server.authorize) && !auth.grant)) {
       this.#closeSocket(socket, 4003, 'Unauthorized socket.');
       return;
     }
-    if (!this.#peerIdBySocket.has(socket)) {
-      this.#attachSocket(socket, auth);
-    }
+    if (!this.#peerIdBySocket.has(socket)) this.#attachSocket(socket, auth);
 
     if (data.startsWith('p:')) {
       await this.#connectionBySocket.get(socket)?.receive(data);
       return;
     }
 
-    let parsed: unknown;
+    let msg: Record<string, unknown>;
     try {
-      parsed = JSON.parse(data);
+      const parsed: unknown = JSON.parse(data);
+      if (!isObj(parsed)) return;
+      msg = parsed;
     } catch {
       return;
     }
-    if (!parsed || typeof parsed !== 'object') return;
-    const msg = parsed as Record<string, unknown>;
 
-    const buildCallOpts = (): SyncServerCallOptions => {
-      const boundActorId = auth.actorId ?? auth.grant?.actor;
-      return {
-        ...(boundActorId !== undefined ? { actorId: boundActorId } : {}),
-        ...(auth.grant !== undefined ? { grant: auth.grant } : {}),
-        ...(typeof this.server.connect === 'function'
-          ? { peerId: auth.peerId }
-          : {}),
-        room,
-      };
+    const boundActorId = auth.actorId ?? auth.grant?.actor;
+    const callOpts: SyncServerCallOptions = {
+      ...(boundActorId !== undefined && { actorId: boundActorId }),
+      ...(auth.grant !== undefined && { grant: auth.grant }),
+      ...(isFunction(this.server.connect) && { peerId: auth.peerId }),
+      room,
     };
+    const getServerRoom = () =>
+      isFunction(this.server.getRoom) ? this.server.getRoom(room) : null;
 
     if (msg.type === 'hello') {
-      const callOpts = buildCallOpts();
-      const snap =
-        typeof this.server.getSnapshotAsync === 'function'
-          ? await this.server.getSnapshotAsync(room, callOpts)
-          : typeof this.server.getSnapshot === 'function'
-            ? await this.server.getSnapshot(room, callOpts)
-            : null;
+      const snap = isFunction(this.server.getSnapshotAsync)
+        ? await this.server.getSnapshotAsync(room, callOpts)
+        : isFunction(this.server.getSnapshot)
+          ? await this.server.getSnapshot(room, callOpts)
+          : null;
       if (this.#closedSockets.has(socket)) return;
-      const serverRoom =
-        typeof this.server.getRoom === 'function'
-          ? this.server.getRoom(room)
-          : null;
+      const serverRoom = getServerRoom();
       const currentRev = snap?.revision ?? serverRoom?.getRevision() ?? 0;
-      const clientVersion =
-        typeof msg.version === 'number' &&
-        Number.isSafeInteger(msg.version) &&
-        msg.version >= 0
-          ? msg.version
-          : null;
+      const clientVersion = nonNegSafeInt(msg.version);
       const sinceRev = clientVersion ?? 0;
       const missed =
         serverRoom && currentRev > sinceRev
           ? serverRoom.getEnvelopesSince(sinceRev, callOpts)
           : [];
-      const isEncryptedCatchup = missed.some(
-        (env) => 'ciphertext' in env || env.encryptedPayload !== undefined
+      const { hasCompleteCatchup, isEncryptedCatchup } = analyzeCatchup(
+        currentRev,
+        clientVersion,
+        missed
       );
-      const hasCompleteCatchup =
-        currentRev > sinceRev &&
-        missed.length > 0 &&
-        (missed[0].revision ?? 0) === sinceRev + 1;
       const shouldSendSnapshot =
         snap !== null &&
         !isEncryptedCatchup &&
@@ -919,229 +790,117 @@ export class SyncRoomHost<
           (currentRev > sinceRev && !hasCompleteCatchup) ||
           clientVersion > currentRev);
       const hasCatchup = !shouldSendSnapshot && hasCompleteCatchup;
-      const actor = auth.grant?.actor ?? auth.actorId;
-      socket.send(
-        JSON.stringify({
-          ...(auth.grant?.access ? { access: auth.grant.access } : {}),
-          ...(actor ? { actor } : {}),
-          ...(auth.grant?.decide !== undefined
-            ? { decide: auth.grant.decide }
-            : {}),
-          ...(auth.grant ? { grant: auth.grant } : {}),
-          ...(hasCatchup ? { hasCatchup: true } : {}),
-          ...(shouldSendSnapshot ? { hasSnapshot: true } : {}),
+      sendJson(
+        socket,
+        buildWelcomeFrame({
+          actor: auth.actorId,
+          grant: auth.grant,
+          hasCatchup,
+          hasSnapshot: shouldSendSnapshot,
           peer: auth.peerId,
           revision: currentRev,
           room,
-          schema: 'vnext',
-          type: 'welcome',
-          version: currentRev,
         })
       );
       if (shouldSendSnapshot) {
-        socket.send(
-          JSON.stringify({
+        sendJson(
+          socket,
+          buildSnapshotFrame({
             document: snap.value,
             revision: currentRev,
             room,
-            schema: 'vnext',
-            type: 'snapshot',
-            version: currentRev,
           })
         );
       } else if (hasCatchup) {
-        socket.send(
-          JSON.stringify({
-            envelopes: missed,
-            revision: currentRev,
-            room,
-            type: 'batch',
-            version: currentRev,
-          })
+        sendJson(
+          socket,
+          buildBatchFrame({ envelopes: missed, revision: currentRev, room })
         );
       }
       return;
     }
 
     if (msg.type === 'pull') {
-      const callOpts = buildCallOpts();
-      if (typeof this.server.getSnapshotAsync === 'function') {
+      if (isFunction(this.server.getSnapshotAsync)) {
         await this.server.getSnapshotAsync(room, callOpts);
       }
       if (this.#closedSockets.has(socket)) return;
-      const serverRoom =
-        typeof this.server.getRoom === 'function'
-          ? this.server.getRoom(room)
-          : null;
-      const since =
-        typeof msg.since === 'number' &&
-        Number.isSafeInteger(msg.since) &&
-        msg.since >= 0
-          ? msg.since
-          : 0;
-      const envelopes = serverRoom
-        ? serverRoom.getEnvelopesSince(since, callOpts)
-        : [];
+      const serverRoom = getServerRoom();
       const currentRev = serverRoom?.getRevision() ?? 0;
-      socket.send(
-        JSON.stringify({
-          envelopes,
+      sendJson(
+        socket,
+        buildBatchFrame({
+          envelopes: serverRoom
+            ? serverRoom.getEnvelopesSince(
+                nonNegSafeInt(msg.since) ?? 0,
+                callOpts
+              )
+            : [],
           revision: currentRev,
           room,
-          type: 'batch',
-          version: currentRev,
         })
       );
       return;
     }
 
-    if (msg.type === 'submit') {
-      if (typeof this.server?.admit !== 'function') return;
-      const changeObj =
-        msg.change && typeof msg.change === 'object'
-          ? (msg.change as Record<string, unknown>)
-          : null;
-      const rawSteps = Array.isArray(changeObj?.steps)
-        ? (changeObj.steps as WireEnvelopeV4['steps'])
-        : [];
-      const seqNum =
-        typeof msg.seq === 'number' && Number.isSafeInteger(msg.seq)
-          ? msg.seq
-          : 1;
-      const baseRev =
-        typeof msg.base === 'number' && Number.isSafeInteger(msg.base)
-          ? msg.base
-          : 0;
-      const boundActorId = auth.actorId ?? auth.grant?.actor;
-      const claimedActor =
-        typeof msg.actor === 'string' && msg.actor.length > 0
-          ? msg.actor
-          : undefined;
-      const actorId =
-        claimedActor ??
-        boundActorId ??
-        (typeof msg.writer === 'string' && msg.writer.length > 0
-          ? msg.writer
-          : auth.peerId);
+    if (msg.type === 'submit' || (msg.version === 4 && isString(msg.actorId))) {
+      if (!isFunction(this.server?.admit)) return;
+      const isSubmit = msg.type === 'submit';
+      let env: WireEnvelopeV4;
+      let seqNum = 1;
+      if (isSubmit) {
+        const parsedSubmit = parseSubmitFrame(
+          msg,
+          boundActorId,
+          auth.peerId,
+          false
+        );
+        ({ seqNum } = parsedSubmit);
+        env = {
+          actorId: parsedSubmit.actorId,
+          baseRevision: parsedSubmit.baseRev,
+          clientSeq: seqNum,
+          steps: parsedSubmit.rawSteps,
+          timestamp: Date.now(),
+          version: 4,
+        };
+      } else {
+        env = msg as unknown as WireEnvelopeV4;
+      }
+
+      const currentRev = () => getServerRoom()?.getRevision() ?? 0;
       const delegatedAllowed =
         auth.grant !== undefined &&
-        resolveDelegatedActorGrant(auth.grant, actorId).allowed;
+        resolveDelegatedActorGrant(auth.grant, env.actorId).allowed;
+      let res: SyncAdmitResult;
       if (
         boundActorId !== undefined &&
-        actorId !== boundActorId &&
+        env.actorId !== boundActorId &&
         !delegatedAllowed
       ) {
-        const currentRev =
-          typeof this.server.getRoom === 'function'
-            ? this.server.getRoom(room).getRevision()
-            : 0;
-        socket.send(
-          JSON.stringify({
-            ok: false,
-            reason: 'actor-mismatch',
-            result: {
-              accepted: false,
-              reason: 'actor-mismatch',
-              revision: currentRev,
-            },
-            seq: seqNum,
-            status: 'refused',
-            type: 'receipt',
-          })
-        );
-        return;
-      }
-
-      const env: WireEnvelopeV4 = {
-        actorId,
-        baseRevision: baseRev,
-        clientSeq: seqNum,
-        steps: rawSteps,
-        timestamp: Date.now(),
-        version: 4,
-      };
-      let res: SyncAdmitResult;
-      try {
-        res = await this.server.admit(room, env, buildCallOpts());
-      } catch (error) {
-        const currentRev =
-          typeof this.server.getRoom === 'function'
-            ? this.server.getRoom(room).getRevision()
-            : 0;
         res = {
           accepted: false,
-          reason: error instanceof Error ? error.message : 'admit-failed',
-          revision: currentRev,
+          reason: 'actor-mismatch',
+          revision: currentRev(),
         };
+      } else {
+        try {
+          res = await this.server.admit(room, env, callOpts);
+        } catch (error) {
+          res = {
+            accepted: false,
+            reason: error instanceof Error ? error.message : 'admit-failed',
+            revision: currentRev(),
+          };
+        }
       }
       if (!this.#closedSockets.has(socket)) {
-        socket.send(
-          JSON.stringify({
-            ...(res.accepted
-              ? { version: res.revision }
-              : {
-                  ...(res.code ? { code: res.code } : {}),
-                  reason: res.reason ?? 'refused',
-                }),
-            ok: res.accepted,
-            result: res,
-            seq: seqNum,
-            status: res.accepted ? 'accepted' : 'refused',
-            type: 'receipt',
-          })
+        sendJson(
+          socket,
+          isSubmit
+            ? buildReceiptFrame(seqNum, res)
+            : { result: res, type: 'ack' }
         );
-      }
-      return;
-    }
-
-    if (msg.version === 4 && typeof msg.actorId === 'string') {
-      if (typeof this.server?.admit !== 'function') return;
-      const boundActorId = auth.actorId ?? auth.grant?.actor;
-      const delegatedAllowed =
-        auth.grant !== undefined &&
-        resolveDelegatedActorGrant(auth.grant, msg.actorId).allowed;
-      if (
-        boundActorId !== undefined &&
-        msg.actorId !== boundActorId &&
-        !delegatedAllowed
-      ) {
-        const currentRev =
-          typeof this.server.getRoom === 'function'
-            ? this.server.getRoom(room).getRevision()
-            : 0;
-        socket.send(
-          JSON.stringify({
-            result: {
-              accepted: false,
-              reason: 'actor-mismatch',
-              revision: currentRev,
-            },
-            type: 'ack',
-          })
-        );
-        return;
-      }
-
-      let res: SyncAdmitResult;
-      try {
-        res = await this.server.admit(
-          room,
-          msg as unknown as WireEnvelopeV4,
-          buildCallOpts()
-        );
-      } catch (error) {
-        const currentRev =
-          typeof this.server.getRoom === 'function'
-            ? this.server.getRoom(room).getRevision()
-            : 0;
-        res = {
-          accepted: false,
-          reason: error instanceof Error ? error.message : 'admit-failed',
-          revision: currentRev,
-        };
-      }
-      if (!this.#closedSockets.has(socket)) {
-        socket.send(JSON.stringify({ result: res, type: 'ack' }));
       }
     }
   }
@@ -1211,9 +970,9 @@ export function syncRoom<TEditor = unknown>(
       maxMessageBytes !== undefined ||
       onOutboxPending !== undefined
         ? {
-            ...(allowedOrigins !== undefined ? { allowedOrigins } : {}),
-            ...(maxMessageBytes !== undefined ? { maxMessageBytes } : {}),
-            ...(onOutboxPending !== undefined ? { onOutboxPending } : {}),
+            ...(allowedOrigins !== undefined && { allowedOrigins }),
+            ...(maxMessageBytes !== undefined && { maxMessageBytes }),
+            ...(onOutboxPending !== undefined && { onOutboxPending }),
           }
         : undefined;
     return class SyncRoom extends SyncRoomHost<SyncServer<TEditor>> {
@@ -1245,16 +1004,7 @@ export function syncRoom<TEditor = unknown>(
     options.storage ?? sqliteStorage(roomName, options.state.storage);
   const fallback: DocumentValue = options.initialDocument ?? { children: [] };
   let room: SyncServerRoom | null = null;
-  let queue: Promise<unknown> = Promise.resolve();
-
-  const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
-    const task = queue.then(fn);
-    queue = task.then(
-      () => undefined,
-      () => undefined
-    );
-    return task;
-  };
+  const enqueue = createSerialQueue();
 
   const ensureLoaded = async (): Promise<SyncServerRoom> => {
     if (room) return room;
@@ -1268,7 +1018,7 @@ export function syncRoom<TEditor = unknown>(
         : fallback;
     room = new SyncServerRoom(baseDoc, {
       ...options,
-      ...(stored?.epoch ? { epoch: stored.epoch } : {}),
+      ...(stored?.epoch && { epoch: stored.epoch }),
       initialLog: stored?.log ?? [],
       initialRevision: stored?.revision ?? 0,
       room: roomName,

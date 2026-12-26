@@ -4,37 +4,30 @@ import {
   isTextNode,
   type Path,
   pathEquals,
-  type Point,
   textDeleteBackward,
   textDeleteForward,
   textInsert,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
-  getAuthoredEntries,
-  hasAuthoredKind,
+  isCollapsedTextSel,
+  isStruckBlockWithoutJoin,
   isStruckNode,
   isTableElement,
-  isVoidElementLike,
   makeCollapsedTextSel,
 } from '../node-helpers';
-import { getHostEditor } from './session';
-import { applyInlineInsert } from './track-insert';
+import { markWaitingJoinAndJump } from './intercept-editing';
+import { applyInlineInsert, tryInsertIntoAllStruckRoot } from './track-insert';
 import { backspaceAtReviewedBoundary } from './track-remove';
 import {
   type AuthoredTxContext,
-  makeInlineMark,
-  mintBoundaryKey,
   overrideVerb,
   readActiveStoredMarks,
+  setRedirectedCaret,
 } from './tx-context';
 import {
   findBlockAncestorPath,
-  findFirstTextPoint,
-  findLastNonStruckTextPoint,
-  findLastTextPoint,
   findNearestLiveBlockAfter,
-  findNearestLiveBlockBefore,
   findNearestLiveLeafInParent,
   getSiblingsAtParent,
 } from './tx-nav';
@@ -46,265 +39,114 @@ type TextDeleteOpts = {
   readonly unit?: 'character' | 'line' | 'word';
 };
 
-function handleEditingDeleteBackward(
+function handleEditingDeleteDirection(
   ctx: AuthoredTxContext,
+  dir: -1 | 1,
   opts: TextDeleteOpts | undefined,
   fallback: () => void
 ): void {
   const curSel = ctx.tx.selection();
-  if (curSel?.kind === 'text') {
+  if (isCollapsedTextSel(curSel)) {
     const selRoot = normalizeRoot(opts?.root ?? curSel.root);
-    const isCollapsed =
-      pathEquals(curSel.anchor.path, curSel.focus.path) &&
-      curSel.anchor.offset === curSel.focus.offset;
-    if (isCollapsed) {
-      const curDoc = ctx.tx.getValue();
-      if (checkInsideStruckTable(ctx, curDoc, curSel.anchor.path, selRoot)) {
-        return;
-      }
-      const leaf = getNodeAtDoc(curDoc, curSel.anchor.path, selRoot);
-      const parentPath = curSel.anchor.path.slice(0, -1);
-      const leafIdx = curSel.anchor.path.at(-1) ?? 0;
-      if (
-        backspaceAtReviewedBoundary(
+    const curDoc = ctx.tx.getValue();
+    if (checkInsideStruckTable(ctx, curDoc, curSel.anchor.path, selRoot)) {
+      return;
+    }
+    const forward = dir > 0;
+    if (
+      !forward &&
+      backspaceAtReviewedBoundary(
+        ctx,
+        curSel.anchor,
+        selRoot,
+        false,
+        opts,
+        () => handleEditingDeleteDirection(ctx, -1, opts, fallback)
+      )
+    ) {
+      return;
+    }
+    const leaf = getNodeAtDoc(curDoc, curSel.anchor.path, selRoot);
+    const parentPath = curSel.anchor.path.slice(0, -1);
+    const leafIdx = curSel.anchor.path.at(-1) ?? 0;
+    const parent = getNodeAtDoc(curDoc, parentPath, selRoot);
+    const adjSib =
+      isElementNode(parent) &&
+      leafIdx + dir >= 0 &&
+      leafIdx + dir < parent.children.length
+        ? parent.children[leafIdx + dir]
+        : undefined;
+    const insideStruckLeaf = isTextNode(leaf) && isStruckNode(leaf);
+    const atEdgeOfLeaf = forward
+      ? isTextNode(leaf) && curSel.anchor.offset >= leaf.text.length
+      : curSel.anchor.offset === 0;
+    const atEdgeAdjacentToStruck =
+      atEdgeOfLeaf && isTextNode(adjSib) && isStruckNode(adjSib);
+    if (insideStruckLeaf || atEdgeAdjacentToStruck) {
+      const liveAdj = findNearestLiveLeafInParent(
+        ctx,
+        curDoc,
+        parentPath,
+        leafIdx,
+        dir,
+        selRoot
+      );
+      if (liveAdj) {
+        const delOff = forward ? 0 : liveAdj.leaf.text.length - 1;
+        ctx.origDeleteText(liveAdj.path, delOff, 1, selRoot);
+        setRedirectedCaret(
           ctx,
-          curSel.anchor,
+          forward && atEdgeAdjacentToStruck
+            ? { offset: curSel.anchor.offset, path: curSel.anchor.path }
+            : { offset: delOff, path: liveAdj.path },
           selRoot,
-          false,
-          opts,
-          () => handleEditingDeleteBackward(ctx, opts, fallback)
-        )
-      ) {
+          true
+        );
         return;
-      }
-      // Inside a struck leaf or right after a struck leaf: remove nearest preceding live char.
-      const prevSib =
-        leafIdx > 0
-          ? getNodeAtDoc(curDoc, [...parentPath, leafIdx - 1], selRoot)
-          : undefined;
-      const insideStruckLeaf = Boolean(
-        leaf && isTextNode(leaf) && isStruckNode(leaf)
-      );
-      const atEdgeAfterStruck = Boolean(
-        curSel.anchor.offset === 0 &&
-        prevSib &&
-        isTextNode(prevSib) &&
-        isStruckNode(prevSib)
-      );
-      if (insideStruckLeaf || atEdgeAfterStruck) {
-        const livePrev = findNearestLiveLeafInParent(
-          ctx,
-          curDoc,
-          parentPath,
-          leafIdx,
-          -1,
-          selRoot
-        );
-        if (livePrev) {
-          const delOff = livePrev.leaf.text.length - 1;
-          ctx.origDeleteText(livePrev.path, delOff, 1, selRoot);
-          const pt: Point = { offset: delOff, path: livePrev.path };
-          ctx.redirectedSelection = makeCollapsedTextSel(pt, selRoot);
-          ctx.origSetSelection(ctx.redirectedSelection);
-          return;
-        }
-      }
-      // At start of block right after a struck block: record waiting join and jump caret before struck block.
-      if (curSel.anchor.offset === 0 && leafIdx === 0) {
-        const blockPath = findBlockAncestorPath(
-          ctx,
-          curDoc,
-          curSel.anchor.path,
-          selRoot
-        );
-        const blockIdx = blockPath.at(-1) ?? 0;
-        if (blockPath.length > 0 && blockIdx > 0) {
-          const prevBlockPath = [...blockPath.slice(0, -1), blockIdx - 1];
-          const prevBlock = getNodeAtDoc(curDoc, prevBlockPath, selRoot);
-          if (
-            prevBlock &&
-            isElementNode(prevBlock) &&
-            isStruckNode(prevBlock)
-          ) {
-            const curBlock = getNodeAtDoc(curDoc, blockPath, selRoot);
-            if (curBlock && isElementNode(curBlock)) {
-              if (!hasAuthoredKind(curBlock, 'join')) {
-                ctx.origSetNodeProps(
-                  blockPath,
-                  {
-                    authored: [
-                      ...getAuthoredEntries(curBlock),
-                      makeInlineMark(ctx, 'join', undefined, undefined, {
-                        key: mintBoundaryKey(ctx),
-                      }),
-                    ],
-                  },
-                  selRoot
-                );
-              }
-              const livePrevBlock = findNearestLiveBlockBefore(
-                ctx,
-                ctx.tx.getValue(),
-                blockPath,
-                selRoot
-              );
-              const endPt = livePrevBlock
-                ? (findLastNonStruckTextPoint(
-                    ctx,
-                    ctx.tx.getValue(),
-                    livePrevBlock,
-                    selRoot
-                  ) ??
-                  findLastTextPoint(
-                    ctx,
-                    ctx.tx.getValue(),
-                    livePrevBlock,
-                    selRoot
-                  ))
-                : null;
-              if (endPt) {
-                ctx.redirectedSelection = makeCollapsedTextSel(endPt, selRoot);
-                ctx.origSetSelection(ctx.redirectedSelection);
-              }
-              return;
-            }
-          }
-        }
       }
     }
-  }
-  fallback();
-}
-
-function handleEditingDeleteForward(
-  ctx: AuthoredTxContext,
-  opts: TextDeleteOpts | undefined,
-  fallback: () => void
-): void {
-  const curSel = ctx.tx.selection();
-  if (curSel?.kind === 'text') {
-    const selRoot = normalizeRoot(opts?.root ?? curSel.root);
-    const isCollapsed =
-      pathEquals(curSel.anchor.path, curSel.focus.path) &&
-      curSel.anchor.offset === curSel.focus.offset;
-    if (isCollapsed) {
-      const curDoc = ctx.tx.getValue();
-      if (checkInsideStruckTable(ctx, curDoc, curSel.anchor.path, selRoot)) {
-        return;
-      }
-      const leaf = getNodeAtDoc(curDoc, curSel.anchor.path, selRoot);
-      const parentPath = curSel.anchor.path.slice(0, -1);
-      const leafIdx = curSel.anchor.path.at(-1) ?? 0;
-      const parent = getNodeAtDoc(curDoc, parentPath, selRoot);
-      const nextSib =
-        parent && isElementNode(parent) && leafIdx + 1 < parent.children.length
-          ? parent.children[leafIdx + 1]
-          : undefined;
-      const insideStruckLeaf = Boolean(
-        leaf && isTextNode(leaf) && isStruckNode(leaf)
-      );
-      const atEdgeBeforeStruck = Boolean(
-        leaf &&
-        isTextNode(leaf) &&
-        curSel.anchor.offset >= leaf.text.length &&
-        nextSib &&
-        isTextNode(nextSib) &&
-        isStruckNode(nextSib)
-      );
-      if (insideStruckLeaf || atEdgeBeforeStruck) {
-        const liveNext = findNearestLiveLeafInParent(
-          ctx,
-          curDoc,
-          parentPath,
-          leafIdx,
-          1,
-          selRoot
-        );
-        if (liveNext) {
-          ctx.origDeleteText(liveNext.path, 0, 1, selRoot);
-          const pt: Point = {
-            offset: curSel.anchor.offset,
-            path: curSel.anchor.path,
-          };
-          ctx.redirectedSelection = makeCollapsedTextSel(
-            atEdgeBeforeStruck ? pt : { offset: 0, path: liveNext.path },
-            selRoot
-          );
-          ctx.origSetSelection(ctx.redirectedSelection);
-          return;
-        }
-      }
-      // At end of block right before a struck block: record waiting join on next live block.
-      const isAtEndOfLeaf = Boolean(
-        leaf && isTextNode(leaf) && curSel.anchor.offset >= leaf.text.length
-      );
-      const isLastChild = Boolean(
-        parent &&
+    const atBlockLeafEdge = forward
+      ? atEdgeOfLeaf &&
         isElementNode(parent) &&
         leafIdx === parent.children.length - 1
+      : curSel.anchor.offset === 0 && leafIdx === 0;
+    if (atBlockLeafEdge) {
+      const blockPath = findBlockAncestorPath(
+        ctx,
+        curDoc,
+        curSel.anchor.path,
+        selRoot
       );
-      if (isAtEndOfLeaf && isLastChild) {
-        const blockPath = findBlockAncestorPath(
+      const blockParentPath = blockPath.slice(0, -1);
+      const blockIdx = blockPath.at(-1) ?? 0;
+      const siblings = getSiblingsAtParent(
+        ctx,
+        curDoc,
+        blockParentPath,
+        selRoot
+      );
+      const adjBlock = siblings[blockIdx + dir];
+      if (isElementNode(adjBlock) && isStruckNode(adjBlock)) {
+        if (!forward) {
+          markWaitingJoinAndJump(ctx, blockPath, 'before', selRoot, true);
+          return;
+        }
+        const liveNextPath = findNearestLiveBlockAfter(
           ctx,
           curDoc,
-          curSel.anchor.path,
+          blockPath,
           selRoot
         );
-        const blockParentPath = blockPath.slice(0, -1);
-        const blockIdx = blockPath.at(-1) ?? 0;
-        const siblings = getSiblingsAtParent(
-          ctx,
-          curDoc,
-          blockParentPath,
-          selRoot
-        );
-        if (blockIdx + 1 < siblings.length) {
-          const nextBlock = siblings[blockIdx + 1];
-          if (isElementNode(nextBlock) && isStruckNode(nextBlock)) {
-            const liveNextPath = findNearestLiveBlockAfter(
-              ctx,
-              curDoc,
-              blockPath,
-              selRoot
-            );
-            if (liveNextPath) {
-              const liveNext = getNodeAtDoc(curDoc, liveNextPath, selRoot);
-              if (
-                liveNext &&
-                isElementNode(liveNext) &&
-                !isTableElement(liveNext)
-              ) {
-                if (!hasAuthoredKind(liveNext, 'join')) {
-                  ctx.origSetNodeProps(
-                    liveNextPath,
-                    {
-                      authored: [
-                        ...getAuthoredEntries(liveNext),
-                        makeInlineMark(ctx, 'join', undefined, undefined, {
-                          key: mintBoundaryKey(ctx),
-                        }),
-                      ],
-                    },
-                    selRoot
-                  );
-                }
-                const firstPt = findFirstTextPoint(
-                  ctx,
-                  ctx.tx.getValue(),
-                  liveNextPath,
-                  selRoot
-                );
-                if (firstPt) {
-                  ctx.redirectedSelection = makeCollapsedTextSel(
-                    firstPt,
-                    selRoot
-                  );
-                  ctx.origSetSelection(ctx.redirectedSelection);
-                }
-                return;
-              }
-            }
-          }
+        const liveNext = liveNextPath
+          ? getNodeAtDoc(curDoc, liveNextPath, selRoot)
+          : undefined;
+        if (
+          liveNextPath &&
+          isElementNode(liveNext) &&
+          !isTableElement(liveNext)
+        ) {
+          markWaitingJoinAndJump(ctx, liveNextPath, 'after', selRoot, true);
+          return;
         }
       }
     }
@@ -322,8 +164,6 @@ function handleEditingTextInsert(
         readonly root?: string;
       }
     | undefined,
-  text: string | undefined,
-  root: string | undefined,
   fallback: () => void
 ): void {
   if (typeof pathOrText === 'string' && pathOrText.length > 0) {
@@ -340,28 +180,22 @@ function handleEditingTextInsert(
       if (checkInsideStruckTable(ctx, curDoc, curSel.anchor.path, selRoot)) {
         return;
       }
-      const curBlockPath = findBlockAncestorPath(
-        ctx,
+      const curBlock = getNodeAtDoc(
         curDoc,
-        curSel.anchor.path,
+        findBlockAncestorPath(ctx, curDoc, curSel.anchor.path, selRoot),
         selRoot
       );
-      const curBlock = getNodeAtDoc(curDoc, curBlockPath, selRoot);
       const leaf = getNodeAtDoc(curDoc, curSel.anchor.path, selRoot);
-      const isCollapsed =
-        pathEquals(curSel.anchor.path, curSel.focus.path) &&
-        curSel.anchor.offset === curSel.focus.offset;
+      const isCollapsed = isCollapsedTextSel(curSel);
       // Replacing a complete leaf must not inherit the adjacent deletion.
       if (
         !isCollapsed &&
-        leaf &&
         isTextNode(leaf) &&
         !isStruckNode(leaf) &&
         pathEquals(curSel.anchor.path, curSel.focus.path) &&
         Math.min(curSel.anchor.offset, curSel.focus.offset) === 0 &&
         Math.max(curSel.anchor.offset, curSel.focus.offset) ===
           leaf.text.length &&
-        curBlock &&
         isElementNode(curBlock) &&
         !isStruckNode(curBlock) &&
         isStruckNode(curBlock.children[(curSel.anchor.path.at(-1) ?? 0) + 1]) &&
@@ -377,11 +211,8 @@ function handleEditingTextInsert(
       }
       if (
         isCollapsed &&
-        ((curBlock &&
-          isElementNode(curBlock) &&
-          isStruckNode(curBlock) &&
-          !hasAuthoredKind(curBlock, 'join')) ||
-          (leaf && isTextNode(leaf) && isStruckNode(leaf)))
+        (isStruckBlockWithoutJoin(curBlock) ||
+          (isTextNode(leaf) && isStruckNode(leaf)))
       ) {
         const pt = applyInlineInsert(
           ctx,
@@ -391,45 +222,16 @@ function handleEditingTextInsert(
           selRoot,
           false
         );
-        if (pt) {
-          ctx.origSetSelection(makeCollapsedTextSel(pt, selRoot));
-        }
+        if (pt) ctx.origSetSelection(makeCollapsedTextSel(pt, selRoot));
         return;
       }
     }
-    if (!opts?.at && (!curSel || curSel.kind !== 'text')) {
-      const selRoot =
-        typeof opts?.root === 'string'
-          ? opts.root
-          : curSel && 'root' in curSel && typeof curSel.root === 'string'
-            ? curSel.root
-            : undefined;
-      const docRoot = normalizeRoot(selRoot);
-      const curVal = ctx.tx.getValue();
-      const rootNodes =
-        docRoot && curVal.roots && Object.hasOwn(curVal.roots, docRoot)
-          ? curVal.roots[docRoot]
-          : curVal.children;
-      if (
-        rootNodes.every(
-          (n) =>
-            isVoidElementLike(getHostEditor(ctx.session), n) || isStruckNode(n)
-        )
-      ) {
-        ctx.origInsertNodes(
-          [],
-          0,
-          [{ children: [{ text: pathOrText }], type: 'paragraph' }],
-          docRoot
-        );
-        ctx.tx.setSelection(
-          makeCollapsedTextSel(
-            { offset: pathOrText.length, path: [0, 0] },
-            docRoot
-          )
-        );
-        return;
-      }
+    if (
+      !opts?.at &&
+      (!curSel || curSel.kind !== 'text') &&
+      tryInsertIntoAllStruckRoot(ctx, pathOrText, curSel, opts?.root, false)
+    ) {
+      return;
     }
   }
   fallback();
@@ -437,20 +239,16 @@ function handleEditingTextInsert(
 
 export function installEditingTextOverrides(ctx: AuthoredTxContext): void {
   overrideVerb(ctx, textDeleteBackward, (next, tx, opts) => {
-    handleEditingDeleteBackward(ctx, opts, () => {
-      next(tx, opts);
-    });
+    handleEditingDeleteDirection(ctx, -1, opts, () => next(tx, opts));
   });
   overrideVerb(ctx, textDeleteForward, (next, tx, opts) => {
-    handleEditingDeleteForward(ctx, opts, () => {
-      next(tx, opts);
-    });
+    handleEditingDeleteDirection(ctx, 1, opts, () => next(tx, opts));
   });
   overrideVerb(
     ctx,
     textInsert,
     (next, tx, pathOrText, offsetOrOpts, text, root) => {
-      handleEditingTextInsert(ctx, pathOrText, offsetOrOpts, text, root, () => {
+      handleEditingTextInsert(ctx, pathOrText, offsetOrOpts, () => {
         (next as (...a: unknown[]) => void)(
           tx,
           pathOrText,

@@ -6,24 +6,79 @@ import {
   type Path,
   type ElementNode,
 } from '../../core';
-import { GRID_DELETED_MESSAGE } from '../contracts';
+import { GRID_DELETED_MESSAGE, GRID_PENDING_MESSAGE } from '../contracts';
+import { getTableGridPending, hasAnyPendingGrid } from '../grid-pending';
 import {
   getAuthoredEntries,
   getMarkAuthor,
   getMarkChangeId,
   isTableCellElement,
   isTableElement,
+  isTablePart,
   isTableRowElement,
   nonReviewLeafProps,
 } from '../node-helpers';
 import { currentAuthorId } from './session';
 import {
+  appendAuthoredMark,
   type AuthoredTxContext,
   emitGridRefusal,
   makeInlineMark,
   getTxIgnoreGridIds,
 } from './tx-context';
 import { samePropsObj } from './tx-nav';
+
+export const readCellSpan = (
+  cell: Readonly<Record<string, unknown>>,
+  key: 'colSpan' | 'rowSpan'
+): number => {
+  const raw = cell[key];
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 1
+    ? Math.floor(raw)
+    : 1;
+};
+
+export const refuseTablePendingOrStruck = (
+  ctx: AuthoredTxContext,
+  tableNode: ElementNode,
+  ignoreIds?: ReadonlySet<string>,
+  opts?: {
+    readonly checkStruckRowOnly?: boolean;
+    readonly pendingBeforeStruck?: boolean;
+  }
+): boolean => {
+  const pending = getTableGridPending(tableNode, ignoreIds);
+  if (opts?.pendingBeforeStruck) {
+    if (hasAnyPendingGrid(pending)) {
+      emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
+      return true;
+    }
+    if (pending.hasStruckTable) {
+      emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
+      return true;
+    }
+    return false;
+  }
+  if (pending.hasStruckTable) {
+    emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
+    return true;
+  }
+  if (
+    opts?.checkStruckRowOnly &&
+    pending.hasStruckRow &&
+    !pending.hasPendingColumn &&
+    !pending.hasPendingColumnWidths &&
+    !pending.hasPendingSpan
+  ) {
+    emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
+    return true;
+  }
+  if (hasAnyPendingGrid(pending)) {
+    emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
+    return true;
+  }
+  return false;
+};
 
 export const findTableAncestors = (
   ctx: AuthoredTxContext,
@@ -125,23 +180,11 @@ export const markSubtreeDeleted = (
         (m.move === undefined && getMarkAuthor(m) === actor))
   );
   if (!alreadyMarked) {
-    ctx.origSetNodeProps(
-      nodePath,
-      {
-        authored: [...existing, delMark],
-      },
-      docRoot
-    );
+    appendAuthoredMark(ctx, nodePath, cur, delMark, docRoot);
   }
   // A grid part is removed atomically. Its descendants may carry
   // independent text, row or column decisions.
-  if (
-    isTableElement(cur) ||
-    isTableRowElement(cur) ||
-    isTableCellElement(cur)
-  ) {
-    return;
-  }
+  if (isTablePart(cur)) return;
   if (isElementNode(cur)) {
     for (let i = cur.children.length - 1; i >= 0; i -= 1) {
       markSubtreeDeleted(ctx, [...nodePath, i], docRoot, changeId, delMark);

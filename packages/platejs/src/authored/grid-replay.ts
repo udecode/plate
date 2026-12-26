@@ -14,6 +14,7 @@ import {
 } from './grid-conflicts';
 import { collectTableGridMarkIds, getTableGridPending } from './grid-pending';
 import {
+  getDocRootNodes,
   isStruckNode,
   isTableCellElement,
   isTableElement,
@@ -90,10 +91,9 @@ export function captureGridReplay(
       const current = getNodeAtDoc(doc, path, root);
       const moved =
         path.length === 1 && expected?.id && expected.id !== current?.id
-          ? (root && doc.roots && Object.hasOwn(doc.roots, root)
-              ? doc.roots[root]
-              : doc.children
-            )?.find((n) => isTableElement(n) && n.id === expected.id)
+          ? getDocRootNodes(doc, root).find(
+              (n) => isTableElement(n) && n.id === expected.id
+            )
           : null;
       const live = isTableElement(moved)
         ? moved

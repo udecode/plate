@@ -6,6 +6,16 @@ import {
   type SchemaIdentity,
 } from '../../core';
 import { isStoredSchemaIdentity } from '../../core/persistence';
+import {
+  getOrInit,
+  isFunction,
+  isNumber,
+  isObj,
+  isPlainObj,
+  isString,
+  nonEmptyString,
+} from '../../core/plugin-utils';
+import { isNonNegativeSafeInt } from '../../core/step-validate';
 import { utf8ByteLength } from '../local/blind-relay-core';
 import { canonicalAuditChange } from '../server/audit';
 import type {
@@ -13,6 +23,7 @@ import type {
   SyncRoomUpdateResult,
   SyncStorage,
 } from '../server/runtime';
+import { isPosInt, tryOr } from '../server/server-types';
 import {
   isEncryptedEnvelope,
   isValidWireSteps,
@@ -112,6 +123,32 @@ const DO_SQLITE_PART_BYTES = 1_500_000;
 const DEFAULT_LOAD_LOG_WINDOW = 10_000;
 const CHUNKED_PAYLOAD_SENTINEL = '__chunked_parts__';
 const OUTBOX_DEFAULT_MAX_ATTEMPTS = 8;
+const CLEAR_TABLES =
+  'checkpoint_parts checkpoints entry_parts entries marks receipt_parts receipts owners scopes deleted_ids room'.split(
+    ' '
+  );
+const AUTHORED_COLLECTIONS = new Set([
+  'authored-changes',
+  'authored-events',
+  'suggestions',
+]);
+const COLUMN_MIGRATIONS: ReadonlyArray<readonly [string, string, string]> = [
+  ['room', 'room_name', "TEXT NOT NULL DEFAULT ''"],
+  ['room', 'schema_identity', 'TEXT'],
+  ['room', 'schema_boundaries', 'TEXT'],
+  ['room', 'wire_contract', 'TEXT'],
+  ['room', 'rules', 'INTEGER NOT NULL DEFAULT 0'],
+  ['room', 'upgrade_version', 'INTEGER NOT NULL DEFAULT 0'],
+  ['room', 'revision', 'INTEGER NOT NULL DEFAULT 0'],
+  ['entries', 'principal', 'TEXT'],
+  ['entries', 'entry_meta', 'TEXT'],
+  ['entries', 'origin', 'TEXT'],
+  ['entries', 'hop_depth', 'INTEGER'],
+  ['entries', 'split_right_bias_at', 'TEXT'],
+  ['projection_cursors', 'schema', 'TEXT'],
+  ['receipts', 'tx_id', 'TEXT'],
+  ['actor_leases', 'reservation', 'TEXT'],
+];
 
 const textEncoder = new TextEncoder();
 
@@ -145,11 +182,8 @@ export function createSqlAtomicRunner(
 ): <T>(fn: () => T) => T {
   let seq = 0;
   return <T>(fn: () => T): T => {
-    if (typeof storage.transactionSync === 'function') {
-      return storage.transactionSync(fn);
-    }
-    seq += 1;
-    const sp = `${savepointPrefix}_${seq}`;
+    if (isFunction(storage.transactionSync)) return storage.transactionSync(fn);
+    const sp = `${savepointPrefix}_${(seq += 1)}`;
     storage.sql.exec(`SAVEPOINT ${sp}`);
     try {
       const res = fn();
@@ -160,7 +194,7 @@ export function createSqlAtomicRunner(
         storage.sql.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
         storage.sql.exec(`RELEASE SAVEPOINT ${sp}`);
       } catch {
-        // Ignore secondary rollback failure
+        // Ignore secondary rollback failure.
       }
       throw error;
     }
@@ -169,9 +203,7 @@ export function createSqlAtomicRunner(
 
 function encodeToBlobParts(text: string, maxBytes: number): ArrayBuffer[] {
   const bytes = textEncoder.encode(text);
-  if (bytes.byteLength === 0) {
-    return [new ArrayBuffer(0)];
-  }
+  if (!bytes.byteLength) return [new ArrayBuffer(0)];
   const chunkSize = Math.max(256, maxBytes);
   const parts: ArrayBuffer[] = [];
   for (let start = 0; start < bytes.byteLength; start += chunkSize) {
@@ -184,34 +216,20 @@ function decodeBlobParts(
   partRows: ReadonlyArray<Record<string, SqlValue>>
 ): string {
   const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  for (const row of partRows) {
-    const raw = row.bytes;
-    if (typeof raw === 'string') {
-      chunks.push(raw);
-    } else if (raw instanceof Uint8Array) {
-      chunks.push(decoder.decode(raw, { stream: true }));
-    } else if (raw instanceof ArrayBuffer) {
-      chunks.push(decoder.decode(new Uint8Array(raw), { stream: true }));
-    } else if (ArrayBuffer.isView(raw)) {
-      const view = raw as ArrayBufferView;
-      chunks.push(
-        decoder.decode(
-          new Uint8Array(view.buffer, view.byteOffset, view.byteLength),
-          { stream: true }
-        )
-      );
+  let out = '';
+  for (const { bytes: raw } of partRows) {
+    if (isString(raw)) out += raw;
+    else if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+      out += decoder.decode(raw, { stream: true });
     }
   }
-  const tail = decoder.decode();
-  if (tail.length > 0) chunks.push(tail);
-  return chunks.join('');
+  return out + decoder.decode();
 }
 
 export function assertValidRoomName(roomName: string): void {
   if (
-    typeof roomName !== 'string' ||
-    roomName.length === 0 ||
+    !isString(roomName) ||
+    !roomName.length ||
     roomName.length > MAX_ROOM_NAME_LEN ||
     roomName.includes('\0')
   ) {
@@ -221,70 +239,7 @@ export function assertValidRoomName(roomName: string): void {
   }
 }
 
-function assertValidStoredEnvelope(env: WireEnvelopeV4): void {
-  if (!env || typeof env !== 'object') {
-    throw new TypeError('Invalid WireEnvelopeV4 object');
-  }
-  if (env.version !== 4) {
-    throw new TypeError(
-      `Expected WireEnvelopeV4 version 4, got ${String(env.version)}`
-    );
-  }
-  if (typeof env.actorId !== 'string' || env.actorId.length === 0) {
-    throw new TypeError('WireEnvelopeV4 requires a non-empty actorId');
-  }
-  if (
-    typeof env.revision !== 'number' ||
-    !Number.isSafeInteger(env.revision) ||
-    env.revision <= 0
-  ) {
-    throw new TypeError(
-      `WireEnvelopeV4 requires a positive integer revision, got ${String(env.revision)}`
-    );
-  }
-  if (
-    typeof env.clientSeq !== 'number' ||
-    !Number.isSafeInteger(env.clientSeq) ||
-    env.clientSeq < 1
-  ) {
-    throw new TypeError('WireEnvelopeV4 requires a positive integer clientSeq');
-  }
-  if (
-    typeof env.baseRevision !== 'number' ||
-    !Number.isSafeInteger(env.baseRevision) ||
-    env.baseRevision < 0
-  ) {
-    throw new TypeError(
-      'WireEnvelopeV4 requires a non-negative integer baseRevision'
-    );
-  }
-  if (
-    typeof env.timestamp !== 'number' ||
-    !Number.isFinite(env.timestamp) ||
-    env.timestamp < 0
-  ) {
-    throw new TypeError(
-      'WireEnvelopeV4 requires a non-negative finite timestamp'
-    );
-  }
-  if (env.encryptedPayload !== undefined) {
-    if (
-      typeof env.encryptedPayload !== 'string' ||
-      env.encryptedPayload.length === 0
-    ) {
-      throw new TypeError(
-        'Encrypted WireEnvelopeV4 requires a non-empty string encryptedPayload'
-      );
-    }
-  } else {
-    if (!Array.isArray(env.steps)) {
-      throw new TypeError('Plaintext WireEnvelopeV4 requires a steps array');
-    }
-    validateWireSteps(env.steps);
-  }
-}
-
-const asAsync = <T>(fn: () => T): Promise<T> =>
+export const asAsync = <T>(fn: () => T): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     try {
       resolve(fn());
@@ -292,6 +247,67 @@ const asAsync = <T>(fn: () => T): Promise<T> =>
       reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
+
+const assertType = (ok: boolean, message: string): void => {
+  if (!ok) throw new TypeError(message);
+};
+
+function assertValidStoredEnvelope(env: WireEnvelopeV4): void {
+  assertType(isObj(env), 'Invalid WireEnvelopeV4 object');
+  assertType(
+    env.version === 4,
+    `Expected WireEnvelopeV4 version 4, got ${String(env.version)}`
+  );
+  assertType(
+    Boolean(nonEmptyString(env.actorId)),
+    'WireEnvelopeV4 requires a non-empty actorId'
+  );
+  assertType(
+    isPosInt(env.revision),
+    `WireEnvelopeV4 requires a positive integer revision, got ${String(env.revision)}`
+  );
+  assertType(
+    isPosInt(env.clientSeq),
+    'WireEnvelopeV4 requires a positive integer clientSeq'
+  );
+  assertType(
+    isNonNegativeSafeInt(env.baseRevision),
+    'WireEnvelopeV4 requires a non-negative integer baseRevision'
+  );
+  assertType(
+    isNumber(env.timestamp) &&
+      Number.isFinite(env.timestamp) &&
+      env.timestamp >= 0,
+    'WireEnvelopeV4 requires a non-negative finite timestamp'
+  );
+  if (env.encryptedPayload !== undefined) {
+    assertType(
+      Boolean(nonEmptyString(env.encryptedPayload)),
+      'Encrypted WireEnvelopeV4 requires a non-empty string encryptedPayload'
+    );
+  } else {
+    assertType(
+      Array.isArray(env.steps),
+      'Plaintext WireEnvelopeV4 requires a steps array'
+    );
+    validateWireSteps(env.steps);
+  }
+}
+
+const nodeHasAuthored = (node: unknown): boolean =>
+  isObj(node) &&
+  (('authored' in node && node.authored !== undefined) ||
+    (Array.isArray(node.children) && node.children.some(nodeHasAuthored)));
+
+const serializeWireContract = (raw: unknown): string | null =>
+  nonEmptyString(raw) ??
+  (isObj(raw) ? tryOr(() => JSON.stringify(raw), null) : null);
+
+const synthesizeWireContract = (
+  identity: SchemaIdentity | null,
+  schema: string
+): string =>
+  JSON.stringify(identity ? { schema, schemaIdentity: identity } : { schema });
 
 /**
  * Creates a room-isolated Cloudflare Durable Object SQLite storage adapter
@@ -307,7 +323,7 @@ export function sqliteStorage(
   assertValidRoomName(roomName);
   if (
     options?.maxCellBytes !== undefined &&
-    (typeof options.maxCellBytes !== 'number' ||
+    (!isNumber(options.maxCellBytes) ||
       !Number.isFinite(options.maxCellBytes) ||
       options.maxCellBytes <= 0)
   ) {
@@ -324,55 +340,74 @@ export function sqliteStorage(
     )
   );
   const runAtomic = createSqlAtomicRunner(storage, 'sp_room');
-
-  const ensureColumn = (table: string, column: string, definition: string) => {
-    const cols = sql
-      .exec(`PRAGMA table_info(${table})`)
-      .toArray()
-      .map((c) => c.name);
-    if (!cols.includes(column)) {
-      sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  const queryAll = (query: string, ...bindings: SqlValue[]) =>
+    sql.exec(query, ...bindings).toArray();
+  const queryOne = (query: string, ...bindings: SqlValue[]) =>
+    queryAll(query, ...bindings)[0];
+  const queryNum = (query: string, ...bindings: SqlValue[]): number => {
+    const row = queryOne(query, ...bindings);
+    const val = row ? Object.values(row)[0] : 0;
+    return isNumber(val) ? val : 0;
+  };
+  const writeParts = (
+    table: 'checkpoint_parts' | 'entry_parts',
+    version: number,
+    serialized: string
+  ) => {
+    const parts = encodeToBlobParts(serialized, maxCellBytes);
+    for (let i = 0; i < parts.length; i += 1) {
+      sql.exec(
+        `INSERT INTO ${table} (version, part, bytes) VALUES (?, ?, ?)`,
+        version,
+        i,
+        parts[i]
+      );
     }
+  };
+  const readParts = (
+    table: 'checkpoint_parts' | 'entry_parts',
+    version: number
+  ): string => {
+    const partRows = queryAll(
+      `SELECT bytes FROM ${table} WHERE version = ? ORDER BY part ASC`,
+      version
+    );
+    if (!partRows.length) {
+      const label =
+        table === 'entry_parts'
+          ? `step payload for room "${roomName}" revision`
+          : `checkpoint payload for room "${roomName}" version`;
+      throw new Error(`Corrupted chunked ${label} ${version}`);
+    }
+    return decodeBlobParts(partRows);
   };
 
   runAtomic(() => {
     for (const stmt of CANONICAL_TABLES.split(';')) {
       const trimmed = stmt.trim();
-      if (trimmed.length > 0) {
-        sql.exec(trimmed);
+      if (trimmed) sql.exec(trimmed);
+    }
+    const colsByTable = new Map<string, Set<unknown>>();
+    for (const [table, column, definition] of COLUMN_MIGRATIONS) {
+      const cols = getOrInit(
+        colsByTable,
+        table,
+        () =>
+          new Set(queryAll(`PRAGMA table_info(${table})`).map((c) => c.name))
+      );
+      if (!cols.has(column)) {
+        sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        cols.add(column);
       }
     }
-    ensureColumn('room', 'room_name', "TEXT NOT NULL DEFAULT ''");
-    ensureColumn('room', 'schema_identity', 'TEXT');
-    ensureColumn('room', 'schema_boundaries', 'TEXT');
-    ensureColumn('room', 'wire_contract', 'TEXT');
-    ensureColumn('room', 'rules', 'INTEGER NOT NULL DEFAULT 0');
-    ensureColumn('room', 'upgrade_version', 'INTEGER NOT NULL DEFAULT 0');
-    ensureColumn('room', 'revision', 'INTEGER NOT NULL DEFAULT 0');
-    ensureColumn('entries', 'principal', 'TEXT');
-    ensureColumn('entries', 'entry_meta', 'TEXT');
-    ensureColumn('entries', 'origin', 'TEXT');
-    ensureColumn('entries', 'hop_depth', 'INTEGER');
-    ensureColumn('entries', 'split_right_bias_at', 'TEXT');
-    ensureColumn('projection_cursors', 'schema', 'TEXT');
-    ensureColumn('receipts', 'tx_id', 'TEXT');
-    ensureColumn('actor_leases', 'reservation', 'TEXT');
 
-    const bindingRows = sql
-      .exec('SELECT room_name FROM room_binding WHERE id = 0')
-      .toArray();
-    const roomRows = sql
-      .exec('SELECT room_name FROM room WHERE id = 0')
-      .toArray();
     const persistedRoom =
-      (typeof bindingRows[0]?.room_name === 'string' &&
-      bindingRows[0].room_name.length > 0
-        ? bindingRows[0].room_name
-        : undefined) ??
-      (typeof roomRows[0]?.room_name === 'string' &&
-      roomRows[0].room_name.length > 0
-        ? roomRows[0].room_name
-        : undefined);
+      nonEmptyString(
+        queryOne('SELECT room_name FROM room_binding WHERE id = 0')?.room_name
+      ) ??
+      nonEmptyString(
+        queryOne('SELECT room_name FROM room WHERE id = 0')?.room_name
+      );
     if (persistedRoom !== undefined && persistedRoom !== roomName) {
       throw new Error(
         `Durable Object SQLite storage is bound to room "${persistedRoom}", refusing access for "${roomName}"`
@@ -392,156 +427,77 @@ export function sqliteStorage(
     }
   };
 
-  const ensureCountersSync = (): void => {
-    sql.exec(
-      'INSERT OR IGNORE INTO room_counters (id, outbox_seq, lease_generation) VALUES (0, 0, 0)'
-    );
-  };
-
-  const readEntryPayload = (rawChange: string, version: number): string => {
-    if (rawChange !== CHUNKED_PAYLOAD_SENTINEL) return rawChange;
-    const partRows = sql
-      .exec(
-        'SELECT bytes FROM entry_parts WHERE version = ? ORDER BY part ASC',
-        version
-      )
-      .toArray();
-    if (partRows.length === 0) {
-      throw new Error(
-        `Corrupted chunked step payload for room "${roomName}" revision ${version}`
-      );
-    }
-    return decodeBlobParts(partRows);
-  };
+  const readEntryPayload = (rawChange: string, version: number): string =>
+    rawChange === CHUNKED_PAYLOAD_SENTINEL
+      ? readParts('entry_parts', version)
+      : rawChange;
 
   const decodeEntryRow = (row: Record<string, SqlValue>): WireEnvelopeV4 => {
-    if (
-      typeof row.change !== 'string' ||
-      typeof row.version !== 'number' ||
-      !Number.isSafeInteger(row.version) ||
-      row.version <= 0
-    ) {
-      throw new TypeError(
-        `Corrupted entry row for room "${roomName}": expected valid version and JSON change payload`
-      );
-    }
-    const rawJson = readEntryPayload(row.change, row.version);
+    assertType(
+      isString(row.change) && isPosInt(row.version),
+      `Corrupted entry row for room "${roomName}": expected valid version and JSON change payload`
+    );
+    const ver = row.version as number;
+    const rawJson = readEntryPayload(row.change as string, ver);
     let parsed: unknown;
     try {
       parsed = JSON.parse(rawJson);
     } catch {
       throw new TypeError(
-        `Corrupted entry JSON for room "${roomName}" revision ${row.version}`
+        `Corrupted entry JSON for room "${roomName}" revision ${ver}`
       );
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new TypeError(
-        `Unsupported or corrupted entry payload for room "${roomName}" revision ${row.version}: expected WireEnvelopeV4 or valid vNext wire steps`
-      );
-    }
+    assertType(
+      isPlainObj(parsed),
+      `Unsupported or corrupted entry payload for room "${roomName}" revision ${ver}: expected WireEnvelopeV4 or valid vNext wire steps`
+    );
     const record = parsed as Record<string, unknown>;
     if (
       record.version === 4 &&
-      typeof record.actorId === 'string' &&
-      typeof record.clientSeq === 'number'
+      isString(record.actorId) &&
+      isNumber(record.clientSeq)
     ) {
       const envelope = record as unknown as WireEnvelopeV4;
       assertValidStoredEnvelope(envelope);
-      if (envelope.revision !== row.version) {
-        throw new TypeError(
-          `Corrupted entry payload for room "${roomName}" revision ${row.version}: envelope revision ${String(envelope.revision)} does not match row version`
-        );
-      }
+      assertType(
+        envelope.revision === ver,
+        `Corrupted entry payload for room "${roomName}" revision ${ver}: envelope revision ${String(envelope.revision)} does not match row version`
+      );
       return envelope;
     }
-    const writer =
-      typeof row.writer === 'string' && row.writer.length > 0
-        ? row.writer
-        : 'legacy';
-    const seq =
-      typeof row.seq === 'number' &&
-      Number.isSafeInteger(row.seq) &&
-      row.seq > 0
-        ? row.seq
-        : row.version;
-    const at =
-      typeof row.at === 'number' && Number.isFinite(row.at) && row.at >= 0
-        ? row.at
-        : 0;
-    let entryMeta: Readonly<Record<string, unknown>> | undefined;
-    if (typeof row.entry_meta === 'string' && row.entry_meta.length > 0) {
-      try {
-        entryMeta = JSON.parse(row.entry_meta) as Readonly<
-          Record<string, unknown>
-        >;
-      } catch {
-        entryMeta = undefined;
-      }
-    }
-    const hasLegacyRecords =
-      record.records !== undefined && record.records !== null;
+    const entryMeta = nonEmptyString(row.entry_meta)
+      ? tryOr(
+          () =>
+            JSON.parse(row.entry_meta as string) as Readonly<
+              Record<string, unknown>
+            >,
+          undefined
+        )
+      : undefined;
     if (
-      !hasLegacyRecords &&
+      record.records == null &&
       Array.isArray(record.steps) &&
       isValidWireSteps(record.steps)
     ) {
       const envelope: WireEnvelopeV4 = {
-        actorId: writer,
-        baseRevision: Math.max(0, row.version - 1),
-        clientSeq: seq,
-        ...(entryMeta ? { entryMeta } : {}),
-        revision: row.version,
+        actorId: nonEmptyString(row.writer) ?? 'legacy',
+        baseRevision: Math.max(0, ver - 1),
+        clientSeq: isPosInt(row.seq) ? row.seq : ver,
+        ...(entryMeta && { entryMeta }),
+        revision: ver,
         steps: record.steps,
-        timestamp: at,
+        timestamp:
+          isNumber(row.at) && Number.isFinite(row.at) && row.at >= 0
+            ? row.at
+            : 0,
         version: 4,
       };
       assertValidStoredEnvelope(envelope);
       return envelope;
     }
     throw new TypeError(
-      `Unsupported or legacy entry payload for room "${roomName}" revision ${row.version}: expected WireEnvelopeV4 or valid vNext wire steps`
+      `Unsupported or legacy entry payload for room "${roomName}" revision ${ver}: expected WireEnvelopeV4 or valid vNext wire steps`
     );
-  };
-
-  const decodeEntryRows = (
-    rows: Array<Record<string, SqlValue>>
-  ): WireEnvelopeV4[] => rows.map(decodeEntryRow);
-
-  const readStepsSinceSync = (
-    targetRoom: string,
-    sinceRevision: number
-  ): readonly WireEnvelopeV4[] => {
-    assertRoomMatch(targetRoom);
-    if (
-      typeof sinceRevision !== 'number' ||
-      !Number.isSafeInteger(sinceRevision) ||
-      sinceRevision < 0
-    ) {
-      throw new TypeError(
-        `Invalid sinceRevision "${String(sinceRevision)}": expected non-negative integer`
-      );
-    }
-    const decoded = decodeEntryRows(
-      sql
-        .exec(
-          'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? ORDER BY version ASC',
-          sinceRevision
-        )
-        .toArray()
-    );
-    const cp = loadCheckpointSync();
-    let prevRev: number | undefined =
-      cp !== null && sinceRevision >= cp.version ? sinceRevision : undefined;
-    for (const envelope of decoded) {
-      const itemRev = envelope.revision ?? 0;
-      if (prevRev !== undefined && itemRev !== prevRev + 1) {
-        throw new TypeError(
-          `Non-contiguous log revision ${itemRev}: expected ${prevRev + 1}`
-        );
-      }
-      prevRev = itemRev;
-    }
-    return decoded;
   };
 
   let cachedSchema = 'vnext';
@@ -550,47 +506,10 @@ export function sqliteStorage(
   let cachedEpoch = 'epoch-1';
   let cachedRevision = 0;
 
-  const serializeWireContract = (raw: unknown): string | null => {
-    if (typeof raw === 'string' && raw.length > 0) return raw;
-    if (raw && typeof raw === 'object') {
-      try {
-        return JSON.stringify(raw);
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  };
-
-  const synthesizeWireContract = (
-    identity: SchemaIdentity | null,
-    schema: string
-  ): string =>
-    JSON.stringify(
-      identity
-        ? {
-            schema,
-            schemaIdentity: identity,
-          }
-        : {
-            schema,
-          }
+  const readRoomMetaSync = () => {
+    const row = queryOne(
+      'SELECT epoch, schema, schema_identity, wire_contract, revision FROM room WHERE id = 0'
     );
-
-  const readRoomMetaSync = (): {
-    readonly epoch: string;
-    readonly exists: boolean;
-    readonly revision: number;
-    readonly schema: string;
-    readonly schemaIdentity: SchemaIdentity | null;
-    readonly schemaIdentityState?: 'corrupt';
-    readonly wireContract: string | null;
-  } => {
-    const row = sql
-      .exec(
-        'SELECT epoch, schema, schema_identity, wire_contract, revision FROM room WHERE id = 0'
-      )
-      .toArray()[0];
     if (!row) {
       return {
         epoch: cachedEpoch,
@@ -601,54 +520,39 @@ export function sqliteStorage(
         wireContract: cachedWireContract,
       };
     }
-    let parsedIdentity: SchemaIdentity | null = null;
-    if (typeof row.schema_identity === 'string') {
-      try {
-        const identity: unknown = JSON.parse(row.schema_identity);
-        if (isStoredSchemaIdentity(identity)) parsedIdentity = identity;
-      } catch {
-        parsedIdentity = null;
-      }
-    }
-    const wireContract =
-      typeof row.wire_contract === 'string' && row.wire_contract.length > 0
-        ? row.wire_contract
-        : row.wire_contract === null
-          ? null
-          : cachedWireContract;
-    const epoch =
-      typeof row.epoch === 'string' && row.epoch.length > 0
-        ? row.epoch
-        : cachedEpoch;
-    const schema =
-      typeof row.schema === 'string' && row.schema.length > 0
-        ? row.schema
-        : cachedSchema;
-    const revision =
-      typeof row.revision === 'number' && Number.isSafeInteger(row.revision)
-        ? row.revision
-        : cachedRevision;
-    cachedEpoch = epoch;
-    cachedSchema = schema;
+    const parsedIdentity = isString(row.schema_identity)
+      ? tryOr(() => {
+          const id: unknown = JSON.parse(row.schema_identity as string);
+          return isStoredSchemaIdentity(id) ? id : null;
+        }, null)
+      : null;
+    cachedWireContract =
+      nonEmptyString(row.wire_contract) ??
+      (row.wire_contract === null ? null : cachedWireContract);
+    cachedEpoch = nonEmptyString(row.epoch) ?? cachedEpoch;
+    cachedSchema = nonEmptyString(row.schema) ?? cachedSchema;
+    cachedRevision = Number.isSafeInteger(row.revision)
+      ? (row.revision as number)
+      : cachedRevision;
     cachedSchemaIdentity = parsedIdentity;
-    cachedWireContract = wireContract;
-    cachedRevision = revision;
     return {
-      epoch,
+      epoch: cachedEpoch,
       exists: true,
-      revision,
-      schema,
+      revision: cachedRevision,
+      schema: cachedSchema,
       schemaIdentity: parsedIdentity,
       ...(row.schema_identity != null && !parsedIdentity
         ? { schemaIdentityState: 'corrupt' as const }
         : {}),
-      wireContract,
+      wireContract: cachedWireContract,
     };
   };
 
   const writeRoomMetaSync = (revision?: number): void => {
     if (revision !== undefined) cachedRevision = revision;
-    ensureCountersSync();
+    sql.exec(
+      'INSERT OR IGNORE INTO room_counters (id, outbox_seq, lease_generation) VALUES (0, 0, 0)'
+    );
     sql.exec(
       'INSERT INTO room (id, room_name, epoch, schema, floor, schema_identity, wire_contract, revision) VALUES (0, ?, ?, ?, 0, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET room_name = excluded.room_name, epoch = excluded.epoch, schema = excluded.schema, schema_identity = excluded.schema_identity, wire_contract = excluded.wire_contract, revision = excluded.revision',
       roomName,
@@ -660,22 +564,119 @@ export function sqliteStorage(
     );
   };
 
+  const loadCheckpointSync = (): RoomCheckpoint | null => {
+    const row = queryOne(
+      'SELECT version, at FROM checkpoints ORDER BY version DESC LIMIT 1'
+    );
+    if (!row || !isNumber(row.version)) return null;
+    return {
+      at: isNumber(row.at) ? row.at : 0,
+      document: cloneValue(
+        JSON.parse(readParts('checkpoint_parts', row.version)) as DocumentValue
+      ),
+      version: row.version,
+    };
+  };
+
+  const writeCheckpointPartsSync = (
+    version: number,
+    at: number,
+    serialized: string
+  ): void => {
+    sql.exec(
+      'INSERT OR REPLACE INTO checkpoints (version, at) VALUES (?, ?)',
+      version,
+      at
+    );
+    sql.exec('DELETE FROM checkpoint_parts WHERE version = ?', version);
+    writeParts('checkpoint_parts', version, serialized);
+  };
+
+  const saveCheckpointSync = (checkpoint: RoomCheckpoint): void => {
+    assertType(
+      isNonNegativeSafeInt(checkpoint.version),
+      `Invalid checkpoint version ${String(checkpoint.version)}`
+    );
+    const serialized = JSON.stringify(checkpoint.document);
+    const at = Number.isFinite(checkpoint.at)
+      ? Math.floor(checkpoint.at)
+      : Date.now();
+    if (
+      queryOne(
+        'SELECT version FROM checkpoints WHERE version = ? LIMIT 1',
+        checkpoint.version
+      )
+    ) {
+      const existingDoc = tryOr(
+        () => JSON.parse(readParts('checkpoint_parts', checkpoint.version)),
+        null
+      );
+      if (sameValue(existingDoc, JSON.parse(serialized))) return;
+      throw new Error(
+        `Checkpoint conflict: version ${checkpoint.version} already persisted in room "${roomName}"`
+      );
+    }
+
+    if (
+      queryNum(
+        'SELECT COALESCE(MAX(version), -1) AS max_ver FROM checkpoints'
+      ) > checkpoint.version
+    ) {
+      return;
+    }
+
+    sql.exec(
+      'DELETE FROM checkpoint_parts WHERE version <= ?',
+      checkpoint.version
+    );
+    sql.exec('DELETE FROM checkpoints WHERE version < ?', checkpoint.version);
+    writeCheckpointPartsSync(checkpoint.version, at, serialized);
+    if (checkpoint.version > cachedRevision) {
+      cachedRevision = checkpoint.version;
+    }
+    writeRoomMetaSync(cachedRevision);
+  };
+
+  const readStepsSinceSync = (
+    targetRoom: string,
+    sinceRevision: number
+  ): readonly WireEnvelopeV4[] => {
+    assertRoomMatch(targetRoom);
+    assertType(
+      isNonNegativeSafeInt(sinceRevision),
+      `Invalid sinceRevision "${String(sinceRevision)}": expected non-negative integer`
+    );
+    const decoded = queryAll(
+      'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? ORDER BY version ASC',
+      sinceRevision
+    ).map(decodeEntryRow);
+    const cp = loadCheckpointSync();
+    let prevRev: number | undefined =
+      cp !== null && sinceRevision >= cp.version ? sinceRevision : undefined;
+    for (const envelope of decoded) {
+      const itemRev = envelope.revision ?? 0;
+      assertType(
+        prevRev === undefined || itemRev === prevRev + 1,
+        `Non-contiguous log revision ${itemRev}: expected ${(prevRev ?? 0) + 1}`
+      );
+      prevRev = itemRev;
+    }
+    return decoded;
+  };
+
   const appendStepsSync = (
     envelopes: readonly WireEnvelopeV4[],
     allowInitialCompactedOffset: boolean,
     targetCheckpointVersion?: number
   ): void => {
-    if (envelopes.length === 0) return;
-    const maxVal = sql
-      .exec('SELECT COALESCE(MAX(version), 0) AS max_rev FROM entries')
-      .toArray()[0]?.max_rev;
-    const maxCpVal = sql
-      .exec('SELECT COALESCE(MAX(version), 0) AS max_ver FROM checkpoints')
-      .toArray()[0]?.max_ver;
-    const currentMaxStepRev = typeof maxVal === 'number' ? maxVal : 0;
-    const currentMaxCpVer = typeof maxCpVal === 'number' ? maxCpVal : 0;
-    const currentMaxRev = Math.max(currentMaxStepRev, currentMaxCpVer);
-    let expectedNextRev = currentMaxRev + 1;
+    if (!envelopes.length) return;
+    const currentMaxStepRev = queryNum(
+      'SELECT COALESCE(MAX(version), 0) AS max_rev FROM entries'
+    );
+    const currentMaxCpVer = queryNum(
+      'SELECT COALESCE(MAX(version), 0) AS max_ver FROM checkpoints'
+    );
+    let expectedNextRev = Math.max(currentMaxStepRev, currentMaxCpVer) + 1;
     let seededInitialOffset = false;
 
     for (const env of envelopes) {
@@ -683,19 +684,15 @@ export function sqliteStorage(
       const rev = env.revision as number;
       const serialized = JSON.stringify(env);
       const byteLength = utf8ByteLength(serialized);
-      const existing = sql
-        .exec(
-          'SELECT writer, seq, change FROM entries WHERE version = ? LIMIT 1',
-          rev
-        )
-        .toArray()[0];
-      if (existing && typeof existing.change === 'string') {
-        let existingObj: unknown = null;
-        try {
-          existingObj = JSON.parse(readEntryPayload(existing.change, rev));
-        } catch {
-          existingObj = null;
-        }
+      const existing = queryOne(
+        'SELECT writer, seq, change FROM entries WHERE version = ? LIMIT 1',
+        rev
+      );
+      if (existing && isString(existing.change)) {
+        const existingObj = tryOr(
+          () => JSON.parse(readEntryPayload(existing.change as string, rev)),
+          null
+        );
         if (
           existing.writer === env.actorId &&
           existing.seq === env.clientSeq &&
@@ -713,10 +710,9 @@ export function sqliteStorage(
         !seededInitialOffset
       ) {
         const lastRaw = envelopes.at(-1)?.revision;
-        const lastRev =
-          typeof lastRaw === 'number' && Number.isSafeInteger(lastRaw)
-            ? lastRaw
-            : rev;
+        const lastRev = Number.isSafeInteger(lastRaw)
+          ? (lastRaw as number)
+          : rev;
         const canSeedOffset =
           currentMaxCpVer === 0
             ? rev >= 1
@@ -747,163 +743,30 @@ export function sqliteStorage(
         chunked ? CHUNKED_PAYLOAD_SENTINEL : serialized,
         env.entryMeta ? JSON.stringify(env.entryMeta) : null
       );
-      if (chunked) {
-        const parts = encodeToBlobParts(serialized, maxCellBytes);
-        for (let i = 0; i < parts.length; i += 1) {
-          sql.exec(
-            'INSERT INTO entry_parts (version, part, bytes) VALUES (?, ?, ?)',
-            rev,
-            i,
-            parts[i]
-          );
-        }
-      }
-      const nodeHasAuthored = (node: unknown): boolean => {
-        if (!node || typeof node !== 'object') return false;
-        const rec = node as Record<string, unknown>;
-        if ('authored' in rec && rec.authored !== undefined) return true;
-        if (Array.isArray(rec.children)) {
-          return rec.children.some(nodeHasAuthored);
-        }
-        return false;
-      };
-      const touchesAuthored = env.steps.some((step) => {
-        if (
-          step.kind === 'recordOp' &&
-          (step.collection === 'suggestions' ||
-            step.collection === 'authored-changes' ||
-            step.collection === 'authored-events')
-        ) {
-          return true;
-        }
-        if (step.kind === 'setProps' && step.next && 'authored' in step.next) {
-          return true;
-        }
-        if (step.kind === 'spliceChildren' && Array.isArray(step.insert)) {
-          return step.insert.some(nodeHasAuthored);
-        }
-        return false;
-      });
+      if (chunked) writeParts('entry_parts', rev, serialized);
+      const touchesAuthored = env.steps.some(
+        (step) =>
+          (step.kind === 'recordOp' &&
+            AUTHORED_COLLECTIONS.has(step.collection)) ||
+          (step.kind === 'setProps' &&
+            Boolean(step.next) &&
+            'authored' in step.next) ||
+          (step.kind === 'spliceChildren' &&
+            Array.isArray(step.insert) &&
+            step.insert.some(nodeHasAuthored))
+      );
       if (touchesAuthored && env.actorId.length > 0) {
         const writer = env.actorId.startsWith('server:')
           ? env.actorId
           : `server:${env.actorId}`;
-        const scope = `ev:${writer}`;
-        const counter = Math.max(1, env.clientSeq);
         sql.exec(
           'INSERT INTO scopes (scope, writer, max_counter) VALUES (?, ?, ?) ON CONFLICT (scope) DO UPDATE SET writer = COALESCE(scopes.writer, excluded.writer), max_counter = MAX(scopes.max_counter, excluded.max_counter)',
-          scope,
+          `ev:${writer}`,
           writer,
-          counter
+          Math.max(1, env.clientSeq)
         );
       }
       if (rev > cachedRevision) cachedRevision = rev;
-    }
-    writeRoomMetaSync(cachedRevision);
-  };
-
-  const loadCheckpointSync = (): RoomCheckpoint | null => {
-    const row = sql
-      .exec('SELECT version, at FROM checkpoints ORDER BY version DESC LIMIT 1')
-      .toArray()[0];
-    if (!row || typeof row.version !== 'number') {
-      return null;
-    }
-    const partRows = sql
-      .exec(
-        'SELECT bytes FROM checkpoint_parts WHERE version = ? ORDER BY part ASC',
-        row.version
-      )
-      .toArray();
-    if (partRows.length === 0) {
-      throw new Error(
-        `Corrupted chunked checkpoint payload for room "${roomName}" version ${row.version}`
-      );
-    }
-    const rawPayload = decodeBlobParts(partRows);
-    return {
-      at: typeof row.at === 'number' ? row.at : 0,
-      document: cloneValue(JSON.parse(rawPayload) as DocumentValue),
-      version: row.version,
-    };
-  };
-
-  const writeCheckpointPartsSync = (
-    version: number,
-    at: number,
-    serialized: string
-  ): void => {
-    sql.exec(
-      'INSERT OR REPLACE INTO checkpoints (version, at) VALUES (?, ?)',
-      version,
-      at
-    );
-    sql.exec('DELETE FROM checkpoint_parts WHERE version = ?', version);
-    const parts = encodeToBlobParts(serialized, maxCellBytes);
-    for (let i = 0; i < parts.length; i += 1) {
-      sql.exec(
-        'INSERT INTO checkpoint_parts (version, part, bytes) VALUES (?, ?, ?)',
-        version,
-        i,
-        parts[i]
-      );
-    }
-  };
-
-  const saveCheckpointSync = (checkpoint: RoomCheckpoint): void => {
-    if (
-      typeof checkpoint.version !== 'number' ||
-      !Number.isSafeInteger(checkpoint.version) ||
-      checkpoint.version < 0
-    ) {
-      throw new TypeError(
-        `Invalid checkpoint version ${String(checkpoint.version)}`
-      );
-    }
-    const serialized = JSON.stringify(checkpoint.document);
-    const at = Number.isFinite(checkpoint.at)
-      ? Math.floor(checkpoint.at)
-      : Date.now();
-    const existingSame = sql
-      .exec(
-        'SELECT version FROM checkpoints WHERE version = ? LIMIT 1',
-        checkpoint.version
-      )
-      .toArray()[0];
-    if (existingSame) {
-      let existingDoc: unknown = null;
-      try {
-        const partRows = sql
-          .exec(
-            'SELECT bytes FROM checkpoint_parts WHERE version = ? ORDER BY part ASC',
-            checkpoint.version
-          )
-          .toArray();
-        if (partRows.length > 0) {
-          existingDoc = JSON.parse(decodeBlobParts(partRows));
-        }
-      } catch {
-        existingDoc = null;
-      }
-      if (sameValue(existingDoc, JSON.parse(serialized))) return;
-      throw new Error(
-        `Checkpoint conflict: version ${checkpoint.version} already persisted in room "${roomName}"`
-      );
-    }
-
-    const maxVer = sql
-      .exec('SELECT MAX(version) AS max_ver FROM checkpoints')
-      .toArray()[0]?.max_ver;
-    if (typeof maxVer === 'number' && maxVer > checkpoint.version) return;
-
-    sql.exec(
-      'DELETE FROM checkpoint_parts WHERE version <= ?',
-      checkpoint.version
-    );
-    sql.exec('DELETE FROM checkpoints WHERE version < ?', checkpoint.version);
-    writeCheckpointPartsSync(checkpoint.version, at, serialized);
-    if (checkpoint.version > cachedRevision) {
-      cachedRevision = checkpoint.version;
     }
     writeRoomMetaSync(cachedRevision);
   };
@@ -912,23 +775,11 @@ export function sqliteStorage(
     asAsync(() => {
       assertRoomMatch(targetRoom);
       runAtomic(() => {
-        sql.exec('DELETE FROM checkpoint_parts');
-        sql.exec('DELETE FROM checkpoints');
-        sql.exec('DELETE FROM entry_parts');
-        sql.exec('DELETE FROM entries');
-        sql.exec('DELETE FROM marks');
-        sql.exec('DELETE FROM receipt_parts');
-        sql.exec('DELETE FROM receipts');
-        sql.exec('DELETE FROM owners');
-        sql.exec('DELETE FROM scopes');
-        sql.exec('DELETE FROM deleted_ids');
-        sql.exec('DELETE FROM room');
+        for (const table of CLEAR_TABLES) sql.exec(`DELETE FROM ${table}`);
         if (
-          sql
-            .exec(
-              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sync_host_peer_grants' LIMIT 1"
-            )
-            .toArray().length > 0
+          queryOne(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sync_host_peer_grants' LIMIT 1"
+          )
         ) {
           sql.exec(
             'DELETE FROM "_sync_host_peer_grants" WHERE room_name = ?',
@@ -940,65 +791,40 @@ export function sqliteStorage(
       });
     });
 
-  const loadCheckpointImpl = (
-    targetRoom: string
-  ): Promise<RoomCheckpoint | null> =>
-    asAsync(() => {
-      assertRoomMatch(targetRoom);
-      return loadCheckpointSync();
-    });
-
-  const saveCheckpointImpl = (
-    targetRoom: string,
-    checkpoint: RoomCheckpoint
-  ): Promise<void> =>
-    asAsync(() => {
-      assertRoomMatch(targetRoom);
-      runAtomic(() => saveCheckpointSync(checkpoint));
-    });
-
   const loadRoomImpl = (targetRoom: string): Promise<StoredRoom | null> =>
     asAsync(() => {
       assertRoomMatch(targetRoom);
       const cp = loadCheckpointSync();
       const cpVer = cp?.version ?? 0;
-      const recentDesc = sql
-        .exec(
-          'SELECT version, at, writer, seq, change, entry_meta FROM entries ORDER BY version DESC LIMIT ?',
-          DEFAULT_LOAD_LOG_WINDOW
-        )
-        .toArray();
+      const recentDesc = queryAll(
+        'SELECT version, at, writer, seq, change, entry_meta FROM entries ORDER BY version DESC LIMIT ?',
+        DEFAULT_LOAD_LOG_WINDOW
+      );
       let decoded: WireEnvelopeV4[] = [];
       for (const row of recentDesc.reverse()) {
-        const rowVer = typeof row.version === 'number' ? row.version : 0;
+        const rowVer = isNumber(row.version) ? row.version : 0;
         if (cp !== null && rowVer > 0 && rowVer <= cpVer) {
           try {
             decoded.push(decodeEntryRow(row));
           } catch {
-            // Skip pre-vNext rows already covered by the durable checkpoint while
-            // dropping earlier log history so stored.log stays contiguous.
+            // Drop pre-vNext rows already covered by the checkpoint so stored.log stays contiguous.
             decoded = [];
           }
         } else {
           decoded.push(decodeEntryRow(row));
         }
       }
-      const firstEntry = decoded[0];
-      const firstRev = firstEntry?.revision;
+      const firstRev = decoded[0]?.revision;
       if (firstRev !== undefined && firstRev > cpVer + 1) {
-        const tail = decodeEntryRows(
-          sql
-            .exec(
-              'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? AND version < ? ORDER BY version ASC',
-              cpVer,
-              firstRev
-            )
-            .toArray()
-        );
+        const tail = queryAll(
+          'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? AND version < ? ORDER BY version ASC',
+          cpVer,
+          firstRev
+        ).map(decodeEntryRow);
         decoded = [...tail, ...decoded];
       }
       const meta = readRoomMetaSync();
-      if (!meta.exists && !cp && decoded.length === 0) return null;
+      if (!meta.exists && !cp && !decoded.length) return null;
 
       let document = cloneValue(cp?.document ?? { children: [] });
       let docRevision = cpVer;
@@ -1010,13 +836,11 @@ export function sqliteStorage(
       for (const envelope of decoded) {
         const itemRev = envelope.revision ?? 0;
         if (itemRev > 0) lastDecodedRev = itemRev;
-
         if (itemRev > expectedTailRev) {
-          if (itemRev !== expectedTailRev + 1) {
-            throw new TypeError(
-              `Non-contiguous log revision ${itemRev}: expected ${expectedTailRev + 1}`
-            );
-          }
+          assertType(
+            itemRev === expectedTailRev + 1,
+            `Non-contiguous log revision ${itemRev}: expected ${expectedTailRev + 1}`
+          );
           expectedTailRev = itemRev;
           if (cp !== null && !isEncryptedEnvelope(envelope)) {
             if (envelope.steps.length > 0) {
@@ -1024,9 +848,7 @@ export function sqliteStorage(
             }
             docRevision = itemRev;
           }
-          if (envelope.timestamp > 0) {
-            effectiveAt = envelope.timestamp;
-          }
+          if (envelope.timestamp > 0) effectiveAt = envelope.timestamp;
         }
         steps.push(envelope);
       }
@@ -1035,23 +857,61 @@ export function sqliteStorage(
         cp !== null || lastDecodedRev !== undefined
           ? Math.max(cpVer, lastDecodedRev ?? 0)
           : meta.revision;
-      const revision =
-        cp === null && steps.length > 0 ? docRevision : durableHead;
       return {
         at: effectiveAt || steps.at(-1)?.timestamp || 0,
         document,
         epoch: meta.epoch,
         log: steps,
-        revision,
+        revision: cp === null && steps.length > 0 ? docRevision : durableHead,
         room: targetRoom,
         schema: meta.schema,
         schemaIdentity: meta.schemaIdentity,
-        ...(meta.schemaIdentityState
-          ? { schemaIdentityState: meta.schemaIdentityState }
-          : {}),
+        ...(meta.schemaIdentityState && {
+          schemaIdentityState: meta.schemaIdentityState,
+        }),
         version: durableHead,
       };
     });
+
+  const seedRoomAsync = async (
+    targetRoom: string,
+    create: unknown,
+    preserveExistingContract: boolean
+  ): Promise<StoredRoom> => {
+    const raw = isFunction(create) ? await create() : create;
+    const rec = isObj(raw) ? raw : null;
+    const doc: DocumentValue = cloneValue(
+      (rec?.document as DocumentValue | undefined) ?? { children: [] }
+    );
+    const ver = isNumber(rec?.version) ? rec.version : 0;
+    if (isString(rec?.schema)) cachedSchema = rec.schema;
+    if (rec?.schemaIdentity !== undefined) {
+      cachedSchemaIdentity = rec.schemaIdentity as SchemaIdentity | null;
+    }
+    if (isString(rec?.epoch)) cachedEpoch = rec.epoch;
+    cachedWireContract =
+      serializeWireContract(rec?.wireContract) ??
+      (preserveExistingContract ? cachedWireContract : null) ??
+      synthesizeWireContract(cachedSchemaIdentity, cachedSchema);
+    cachedRevision = ver;
+    await asAsync(() => {
+      runAtomic(() => {
+        saveCheckpointSync({ at: Date.now(), document: doc, version: ver });
+        writeRoomMetaSync(ver);
+      });
+    });
+    return {
+      at: Date.now(),
+      document: doc,
+      epoch: cachedEpoch,
+      log: [],
+      revision: ver,
+      room: targetRoom,
+      schema: cachedSchema,
+      schemaIdentity: cachedSchemaIdentity,
+      version: ver,
+    };
+  };
 
   return {
     appendSteps: (targetRoom, envelopes) =>
@@ -1071,127 +931,66 @@ export function sqliteStorage(
         return filtered.map((env) => ({
           at: env.timestamp,
           change: canonicalAuditChange(env),
-          ...(env.entryMeta ? { entryMeta: cloneValue(env.entryMeta) } : {}),
+          ...(env.entryMeta && { entryMeta: cloneValue(env.entryMeta) }),
           version: env.revision ?? 0,
           writer: env.actorId,
         }));
       }),
-    load: async (targetRoom, create) => {
-      const existing = await loadRoomImpl(targetRoom);
-      if (existing) return existing;
-      const raw = typeof create === 'function' ? await create() : create;
-      const doc: DocumentValue = cloneValue(raw?.document ?? { children: [] });
-      const ver = typeof raw?.version === 'number' ? raw.version : 0;
-      if (typeof raw?.schema === 'string') cachedSchema = raw.schema;
-      if (raw?.schemaIdentity !== undefined) {
-        cachedSchemaIdentity = raw.schemaIdentity;
-      }
-      if (typeof raw?.epoch === 'string') cachedEpoch = raw.epoch;
-      cachedWireContract =
-        serializeWireContract(raw?.wireContract) ??
-        cachedWireContract ??
-        synthesizeWireContract(cachedSchemaIdentity, cachedSchema);
-      cachedRevision = ver;
-      await asAsync(() => {
-        runAtomic(() => {
-          saveCheckpointSync({ at: Date.now(), document: doc, version: ver });
-          writeRoomMetaSync(ver);
-        });
-      });
-      return {
-        at: Date.now(),
-        document: doc,
-        epoch: cachedEpoch,
-        log: [],
-        revision: ver,
-        room: targetRoom,
-        schema: cachedSchema,
-        schemaIdentity: cachedSchemaIdentity,
-        version: ver,
-      };
-    },
-    loadCheckpoint: loadCheckpointImpl,
+    load: async (targetRoom, create) =>
+      (await loadRoomImpl(targetRoom)) ??
+      seedRoomAsync(targetRoom, create, true),
+    loadCheckpoint: (targetRoom) =>
+      asAsync(() => {
+        assertRoomMatch(targetRoom);
+        return loadCheckpointSync();
+      }),
     loadRoom: loadRoomImpl,
     loadStepsSince: (targetRoom, sinceRevision) =>
       asAsync(() => readStepsSinceSync(targetRoom, sinceRevision)),
     peek: loadRoomImpl,
     readSnapshot: async (targetRoom) => {
       const loaded = await loadRoomImpl(targetRoom);
-      if (!loaded) return null;
-      return {
-        document: cloneValue(loaded.document),
-        room: loaded,
-        version: loaded.version ?? loaded.revision,
-      };
+      return loaded
+        ? {
+            document: cloneValue(loaded.document),
+            room: loaded,
+            version: loaded.version ?? loaded.revision,
+          }
+        : null;
     },
     reset: async (targetRoom, create): Promise<SyncRoomUpdateResult> => {
       await clearRoomImpl(targetRoom);
-      const raw = typeof create === 'function' ? await create() : create;
-      const doc: DocumentValue = cloneValue(raw?.document ?? { children: [] });
-      const ver = typeof raw?.version === 'number' ? raw.version : 0;
-      if (typeof raw?.schema === 'string') cachedSchema = raw.schema;
-      if (raw?.schemaIdentity !== undefined) {
-        cachedSchemaIdentity = raw.schemaIdentity;
-      }
-      if (typeof raw?.epoch === 'string') cachedEpoch = raw.epoch;
-      cachedWireContract =
-        serializeWireContract(raw?.wireContract) ??
-        synthesizeWireContract(cachedSchemaIdentity, cachedSchema);
-      cachedRevision = ver;
-      await asAsync(() => {
-        runAtomic(() => {
-          saveCheckpointSync({ at: Date.now(), document: doc, version: ver });
-          writeRoomMetaSync(ver);
-        });
-      });
-      const stored: StoredRoom = {
-        at: Date.now(),
-        document: doc,
-        epoch: cachedEpoch,
-        log: [],
-        revision: ver,
-        room: targetRoom,
-        schema: cachedSchema,
-        schemaIdentity: cachedSchemaIdentity,
-        version: ver,
-      };
-      return { ok: true, revision: ver, room: stored };
+      const stored = await seedRoomAsync(targetRoom, create, false);
+      return { ok: true, revision: stored.revision, room: stored };
     },
     roomName,
-    saveCheckpoint: saveCheckpointImpl,
+    saveCheckpoint: (targetRoom, checkpoint) =>
+      asAsync(() => {
+        assertRoomMatch(targetRoom);
+        runAtomic(() => saveCheckpointSync(checkpoint));
+      }),
     saveRoom: (stored) =>
       asAsync(() => {
         assertRoomMatch(stored.room);
         runAtomic(() => {
-          if (typeof stored.epoch === 'string' && stored.epoch.length > 0) {
-            cachedEpoch = stored.epoch;
-          }
-          if (typeof stored.schema === 'string' && stored.schema.length > 0) {
-            cachedSchema = stored.schema;
-          }
+          cachedEpoch = nonEmptyString(stored.epoch) ?? cachedEpoch;
+          cachedSchema = nonEmptyString(stored.schema) ?? cachedSchema;
           if (stored.schemaIdentity !== undefined) {
             cachedSchemaIdentity = stored.schemaIdentity;
           }
-          const storedContract = serializeWireContract(
-            (stored as StoredRoom & { readonly wireContract?: unknown })
-              .wireContract
+          cachedWireContract =
+            serializeWireContract(
+              (stored as StoredRoom & { readonly wireContract?: unknown })
+                .wireContract
+            ) ??
+            cachedWireContract ??
+            synthesizeWireContract(cachedSchemaIdentity, cachedSchema);
+          const currentMax = queryNum(
+            'SELECT COALESCE(MAX(version), 0) AS max_rev FROM entries'
           );
-          if (storedContract !== null) {
-            cachedWireContract = storedContract;
-          } else if (cachedWireContract === null) {
-            cachedWireContract = synthesizeWireContract(
-              cachedSchemaIdentity,
-              cachedSchema
-            );
-          }
-          const maxRev = sql
-            .exec('SELECT COALESCE(MAX(version), 0) AS max_rev FROM entries')
-            .toArray()[0]?.max_rev;
-          const currentMax = typeof maxRev === 'number' ? maxRev : 0;
           appendStepsSync(
             stored.log.filter(
-              (env) =>
-                typeof env.revision === 'number' && env.revision > currentMax
+              (env) => isNumber(env.revision) && env.revision > currentMax
             ),
             true,
             stored.document !== undefined ? stored.revision : undefined
@@ -1208,10 +1007,8 @@ export function sqliteStorage(
       }),
     updateSchema: async (targetRoom, update): Promise<SyncRoomUpdateResult> => {
       const existing = await loadRoomImpl(targetRoom);
-      if (!existing) {
-        return { actual: null, ok: false, reason: 'missing' };
-      }
-      if (typeof update?.schema === 'string') cachedSchema = update.schema;
+      if (!existing) return { actual: null, ok: false, reason: 'missing' };
+      if (isString(update?.schema)) cachedSchema = update.schema;
       if (update?.schemaIdentity !== undefined) {
         cachedSchemaIdentity = update.schemaIdentity;
       }

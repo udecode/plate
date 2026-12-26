@@ -1,26 +1,13 @@
-import {
-  AuthoredPolicyPort,
-  type Editor,
-  isElementNode,
-  type NodeKey,
-  selectionRoot,
-  childrenGet,
-  nodeKey,
-} from '../../core';
-import { getRawDocumentValue } from '../../core/commit-pipeline';
-import { getEditorViewAuthored } from '../../core/view-authored-state';
-import type { AuthoredApi } from '../contracts';
-import { buildRawIndexTables, resolveRawBlockIndex } from '../pre-view';
+import type { Editor, NodeKey } from '../../core';
 import type { AuthoredChangesDelta } from '../types';
 import type { AuthoredEditorCache } from './cache';
+import { createReviewViewContext } from './filter';
 
 export function subscribeAuthoredChanges(
   editor: Editor,
   cache: AuthoredEditorCache,
   listener: (delta: AuthoredChangesDelta) => void
 ): () => void {
-  const getPort = () =>
-    editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   const { listAllChanges } = cache;
   type ChangeSnap = {
     readonly blockKeys: ReadonlyMap<string, NodeKey | string>;
@@ -33,33 +20,8 @@ export function subscribeAuthoredChanges(
     const items = listAllChanges();
     const changeGroups = new Map<string, string>();
     const membersByGroup = new Map<string, string[]>();
-    const viewRoot = editor.state.root ?? 'main';
-    const children = childrenGet(editor);
-    const rawDoc = getRawDocumentValue(editor);
-    const rawChildren =
-      viewRoot === 'main'
-        ? rawDoc.children
-        : rawDoc.roots && Object.hasOwn(rawDoc.roots, viewRoot)
-          ? rawDoc.roots[viewRoot]
-          : [];
-    const viewMode =
-      getEditorViewAuthored(editor)?.preview ??
-      getPort()?.getViewMode?.() ??
-      'raw';
-    const isPreview = viewMode !== 'raw';
-    const { rawIdCounts, rawIndexByRef } = buildRawIndexTables(rawChildren);
-    const rawToProjIdx = new Map<number, number>();
-    for (let pi = 0; pi < children.length; pi += 1) {
-      const ri = resolveRawBlockIndex(
-        children[pi],
-        rawChildren,
-        rawIndexByRef,
-        rawIdCounts
-      );
-      if (ri >= 0 && !rawToProjIdx.has(ri)) {
-        rawToProjIdx.set(ri, pi);
-      }
-    }
+    const { blockKeyAt, children, forEachChangeRawBlock, resolveProjBlockIdx } =
+      createReviewViewContext(editor);
 
     const blocksByItem = new Map<string, Set<number>>();
     const firstBlockByGroup = new Map<string, number>();
@@ -75,35 +37,11 @@ export function subscribeAuthoredChanges(
       }
       mList.push(item.id);
 
-      const primaryRoot = selectionRoot(item.ranges?.[0]) ?? 'main';
       const touched = new Set<number>();
-      const addRaw = (rawIdx: number) => {
-        const p =
-          rawToProjIdx.get(rawIdx) ??
-          (!isPreview && rawIdx >= 0 && rawIdx < children.length ? rawIdx : -1);
-        if (p >= 0 && p < children.length) touched.add(p);
-      };
-      if (
-        primaryRoot === viewRoot &&
-        Array.isArray(item.path) &&
-        item.path.length > 0
-      ) {
-        addRaw(item.path[0]);
-      }
-      if (item.ranges) {
-        for (const r of item.ranges) {
-          if ((selectionRoot(r) ?? 'main') !== viewRoot) continue;
-          const lo = Math.min(
-            r.anchor.path[0] ?? 0,
-            r.focus.path[0] ?? r.anchor.path[0] ?? 0
-          );
-          const hi = Math.max(
-            r.anchor.path[0] ?? 0,
-            r.focus.path[0] ?? r.anchor.path[0] ?? 0
-          );
-          for (let b = lo; b <= hi; b += 1) addRaw(b);
-        }
-      }
+      forEachChangeRawBlock(item, (rawIdx) => {
+        const p = resolveProjBlockIdx(rawIdx, false);
+        if (p !== null && p >= 0 && p < children.length) touched.add(p);
+      });
       if (touched.size === 0) continue;
       blocksByItem.set(item.id, touched);
       for (const b of touched) {
@@ -141,13 +79,7 @@ export function subscribeAuthoredChanges(
     const blockSigs = new Map<string, string>();
     const blockKeys = new Map<string, NodeKey | string>();
     for (let i = 0; i < children.length; i += 1) {
-      const block = children[i];
-      const rawKey =
-        nodeKey(editor, block) ??
-        nodeKey(editor, [i]) ??
-        (isElementNode(block) && typeof block.id === 'string' && block.id
-          ? block.id
-          : `block-${i}`);
+      const rawKey = blockKeyAt(i);
       const keyStr = String(rawKey);
       blockKeys.set(keyStr, rawKey);
       const entries = blockEntries.get(i);
@@ -208,20 +140,14 @@ export function subscribeAuthoredChanges(
       }
     }
     for (const gId of nextSnap.groupMembers.keys()) {
-      if (!prevSnap.groupMembers.has(gId)) {
-        groupsSet.add(gId);
-      }
+      if (!prevSnap.groupMembers.has(gId)) groupsSet.add(gId);
     }
 
     if (commit.sessionSwapped) {
-      for (const keyStr of nextSnap.blockSigs.keys()) {
-        addBlock(keyStr);
-      }
+      for (const keyStr of nextSnap.blockSigs.keys()) addBlock(keyStr);
     } else {
       for (const [keyStr, sig] of nextSnap.blockSigs) {
-        if (prevSnap.blockSigs.get(keyStr) !== sig) {
-          addBlock(keyStr);
-        }
+        if (prevSnap.blockSigs.get(keyStr) !== sig) addBlock(keyStr);
       }
       for (const keyStr of prevSnap.blockSigs.keys()) {
         if (!nextSnap.blockSigs.has(keyStr) && nextSnap.blockKeys.has(keyStr)) {

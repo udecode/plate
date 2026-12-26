@@ -1,22 +1,29 @@
 import {
   applyStepsToValue,
   cloneValue,
-  type Descendant,
   type CompiledSchema,
+  type Descendant,
   type DocumentValue,
   type EditorLensPort,
   getNodeAtDoc,
-  getProjectedNodeOrigin,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
   sameValue,
   type Step,
 } from '../../core';
-import { cloneDocument } from '../../core/clone';
+import { cloneDocument, walkProjectedOriginChain } from '../../core/clone';
 import { decisionRepairs } from '../../core/element-ids';
 import { allowSuggestedInk, isInkWrite } from '../../core/ink-admission';
+import {
+  getOrInit,
+  isNumber,
+  isObj,
+  isString,
+  nonEmptyString,
+} from '../../core/plugin-utils';
 import { validateRecordSets } from '../../core/schema';
+import { isNonNegativeSafeInt, isPlainRecord } from '../../core/step-validate';
 import {
   isEncryptedEnvelope,
   validateWireSteps,
@@ -26,10 +33,15 @@ import {
   rebasePipelinedPlaintextSteps,
   type SymmetricCorrectionFn,
 } from './rebase';
+import {
+  createSerialQueue,
+  isPosInt,
+  isThenable,
+  isValidAccess,
+} from './server-types';
 import type {
   PersistedSyncRoomState,
   ServerAdmissionResult,
-  SyncAccess,
   SyncAdmitCallOptions,
   SyncAdmitDecision,
   SyncAdmitHook,
@@ -39,13 +51,58 @@ import type {
 } from './types';
 
 const DEFAULT_MAX_LOG_SIZE = 10_000;
-const VALID_SYNC_ACCESS = new Set<SyncAccess>(['edit', 'read', 'suggest']);
 const SUGGEST_ALLOWED_COLLECTIONS = new Set([
   'authored-changes',
   'comments',
   'suggestions',
 ]);
+const PROPOSE_INSERT_OR_DELETE_KINDS = new Set(['delete', 'insert']);
+const PROPOSE_INSERT_ONLY_KINDS = new Set(['insert']);
+const QUOTE_KEYS = new Set(['exact', 'prefix', 'suffix']);
 const serverDigitizations = new WeakMap<WireEnvelopeV4, Map<string, Step>>();
+const TRUSTED_ROOM_GRANTS = new WeakSet<SyncGrant>();
+
+function buildRawIndexTables(rawNodes: readonly Descendant[]) {
+  const rawIndexByRef = new Map<object, number>();
+  const rawIdCounts = new Map<string, number>();
+  for (let i = 0; i < rawNodes.length; i += 1) {
+    const raw = rawNodes[i];
+    rawIndexByRef.set(raw, i);
+    const rawId = isElementNode(raw) ? nonEmptyString(raw.id) : undefined;
+    if (rawId) rawIdCounts.set(rawId, (rawIdCounts.get(rawId) ?? 0) + 1);
+  }
+  return { rawIdCounts, rawIndexByRef };
+}
+
+function resolveRawBlockIndex(
+  node: Descendant,
+  rawNodes: readonly Descendant[],
+  rawIndexByRef?: ReadonlyMap<object, number>,
+  rawIdCounts?: ReadonlyMap<string, number>,
+  claimed?: ReadonlySet<number>
+): number {
+  const byRef = walkProjectedOriginChain(node, (cur) => {
+    const idx = rawIndexByRef
+      ? rawIndexByRef.get(cur)
+      : rawNodes.indexOf(cur as Descendant);
+    return idx !== undefined && idx >= 0 && !claimed?.has(idx)
+      ? idx
+      : undefined;
+  });
+  if (byRef !== undefined) return byRef;
+  const nodeId = isElementNode(node) ? nonEmptyString(node.id) : undefined;
+  if (nodeId) {
+    const count = rawIdCounts
+      ? (rawIdCounts.get(nodeId) ?? 0)
+      : rawNodes.filter((n) => isElementNode(n) && n.id === nodeId).length;
+    if (count === 1) {
+      return rawNodes.findIndex(
+        (n, i) => !claimed?.has(i) && isElementNode(n) && n.id === nodeId
+      );
+    }
+  }
+  return -1;
+}
 
 export function bindServerDigitizations(
   envelope: WireEnvelopeV4,
@@ -54,11 +111,8 @@ export function bindServerDigitizations(
   if (proofs.size) serverDigitizations.set(envelope, proofs);
 }
 
-const TRUSTED_ROOM_GRANTS = new WeakSet<SyncGrant>();
-
 function deepFreezeGrant<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value;
-  if (Object.isFrozen(value)) return value;
+  if (!isObj(value) || Object.isFrozen(value)) return value;
   Object.freeze(value);
   for (const key of Object.keys(value)) {
     deepFreezeGrant((value as Record<string, unknown>)[key]);
@@ -76,86 +130,42 @@ export function isTrustedSyncRoomGrant(grant: SyncGrant | undefined): boolean {
   return grant !== undefined && TRUSTED_ROOM_GRANTS.has(grant);
 }
 
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as { then?: unknown }).then === 'function'
-  );
-}
-
 export function getRootBlocks(
   doc: DocumentValue,
   rootOpt: string | undefined
 ): readonly Descendant[] {
   if (rootOpt === undefined) return doc.children;
-  if (
-    doc.roots &&
+  return doc.roots &&
     isSafeObjectKey(rootOpt) &&
     Object.hasOwn(doc.roots, rootOpt)
-  ) {
-    return doc.roots[rootOpt];
-  }
-  return [];
+    ? doc.roots[rootOpt]
+    : [];
 }
 
 function computeVisibleBlockIndices(
   rawBlocks: readonly Descendant[],
   projBlocks: readonly Descendant[]
 ): { readonly isFiltered: boolean; readonly visible: Set<number> } {
-  const rawIndexByRef = new Map<object, number>();
-  const rawIdCounts = new Map<string, number>();
-  for (let i = 0; i < rawBlocks.length; i += 1) {
-    const node = rawBlocks[i];
-    if (node && typeof node === 'object') rawIndexByRef.set(node, i);
-    if (
-      isElementNode(node) &&
-      typeof node.id === 'string' &&
-      node.id.length > 0
-    ) {
-      rawIdCounts.set(node.id, (rawIdCounts.get(node.id) ?? 0) + 1);
-    }
-  }
+  const { rawIdCounts, rawIndexByRef } = buildRawIndexTables(rawBlocks);
   const visible = new Set<number>();
   for (const pNode of projBlocks) {
-    let matched = -1;
-    let cur: unknown = pNode;
-    const seen = new WeakSet<object>();
-    while (cur && typeof cur === 'object' && !seen.has(cur)) {
-      seen.add(cur);
-      const idx = rawIndexByRef.get(cur);
-      if (idx !== undefined && !visible.has(idx)) {
-        matched = idx;
-        break;
-      }
-      const origin = getProjectedNodeOrigin(cur);
-      if (!origin || origin === cur) break;
-      cur = origin;
-    }
-    if (
-      matched === -1 &&
-      isElementNode(pNode) &&
-      typeof pNode.id === 'string' &&
-      pNode.id.length > 0 &&
-      rawIdCounts.get(pNode.id) === 1
-    ) {
-      matched = rawBlocks.findIndex(
-        (n, i) => !visible.has(i) && isElementNode(n) && n.id === pNode.id
-      );
-    }
+    const matched = resolveRawBlockIndex(
+      pNode,
+      rawBlocks,
+      rawIndexByRef,
+      rawIdCounts,
+      visible
+    );
     if (matched >= 0) visible.add(matched);
   }
-  return {
-    isFiltered: visible.size < rawBlocks.length,
-    visible,
-  };
+  return { isFiltered: visible.size < rawBlocks.length, visible };
 }
 
-function isInsertIndexVisible(visible: Set<number>, index: number): boolean {
-  if (!Number.isSafeInteger(index) || index < 0) return false;
-  if (visible.size === 0) return index === 0;
-  return visible.has(index) || visible.has(index - 1);
-}
+const isInsertIndexVisible = (visible: Set<number>, index: number): boolean =>
+  isNonNegativeSafeInt(index) &&
+  (visible.size === 0
+    ? index === 0
+    : visible.has(index) || visible.has(index - 1));
 
 function isStepBlockedByVisibleRange(
   lens: EditorLensPort,
@@ -171,108 +181,82 @@ function isStepBlockedByVisibleRange(
     return false;
   }
   const projected = lens.projectValue(curDoc);
-  const getRootVisibility = (rootOpt: string | undefined) =>
+  const getRootVis = (rootOpt: string | undefined) =>
     computeVisibleBlockIndices(
       getRootBlocks(curDoc, rootOpt),
       getRootBlocks(projected, rootOpt)
     );
+  const blockHidden = (visible: Set<number>, idx: unknown) =>
+    !isNumber(idx) || !visible.has(idx);
 
   if (step.kind === 'moveNode') {
-    const fromVis = getRootVisibility(step.fromRoot);
-    if (
-      fromVis.isFiltered &&
-      (typeof step.from[0] !== 'number' || !fromVis.visible.has(step.from[0]))
-    ) {
+    const fromVis = getRootVis(step.fromRoot);
+    if (fromVis.isFiltered && blockHidden(fromVis.visible, step.from[0])) {
       return true;
     }
-    const toVis = getRootVisibility(step.toRoot);
-    if (toVis.isFiltered) {
-      if (step.to.length > 1) {
-        if (typeof step.to[0] !== 'number' || !toVis.visible.has(step.to[0])) {
-          return true;
-        }
-      } else if (
-        typeof step.to[0] !== 'number' ||
-        !isInsertIndexVisible(toVis.visible, step.to[0])
-      ) {
-        return true;
-      }
-    }
-    return false;
+    const toVis = getRootVis(step.toRoot);
+    if (!toVis.isFiltered) return false;
+    return step.to.length > 1
+      ? blockHidden(toVis.visible, step.to[0])
+      : !isNumber(step.to[0]) ||
+          !isInsertIndexVisible(toVis.visible, step.to[0]);
   }
 
   if (!('path' in step)) return false;
-
-  const vis = getRootVisibility('root' in step ? step.root : undefined);
+  const vis = getRootVis('root' in step ? step.root : undefined);
   if (!vis.isFiltered) return false;
 
   if (step.kind === 'spliceChildren' && step.path.length === 0) {
-    if (step.removed.length > 0) {
-      for (let k = 0; k < step.removed.length; k += 1) {
-        if (!vis.visible.has(step.index + k)) return true;
-      }
+    for (let k = 0; k < step.removed.length; k += 1) {
+      if (!vis.visible.has(step.index + k)) return true;
     }
     return !isInsertIndexVisible(vis.visible, step.index);
   }
 
   const blockIdx = step.path[0];
-  if (typeof blockIdx !== 'number' || !vis.visible.has(blockIdx)) {
-    return true;
-  }
-  if (
-    step.kind === 'joinNodes' &&
-    step.path.length === 1 &&
-    !vis.visible.has(blockIdx - 1)
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function isPreservedStructuralLensReason(reason: string): boolean {
   return (
-    reason.startsWith('lens-record-') ||
-    reason.startsWith('lens-root-') ||
-    reason.startsWith('lens-read-only:')
+    blockHidden(vis.visible, blockIdx) ||
+    (step.kind === 'joinNodes' &&
+      step.path.length === 1 &&
+      !vis.visible.has(blockIdx - 1))
   );
 }
 
-function isPlainObjectRecord(
-  value: unknown
-): value is Readonly<Record<string, unknown>> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const isPreservedStructuralLensReason = (reason: string): boolean =>
+  reason.startsWith('lens-record-') ||
+  reason.startsWith('lens-root-') ||
+  reason.startsWith('lens-read-only:');
 
 function getAuthoredArray(
   node: unknown
 ): ReadonlyArray<Readonly<Record<string, unknown>>> | null {
-  if (!isPlainObjectRecord(node)) return null;
+  if (!isPlainRecord(node)) return null;
   const raw = node.authored;
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) return null;
-  for (const entry of raw) {
-    if (
-      !isPlainObjectRecord(entry) ||
-      typeof entry.kind !== 'string' ||
-      !entry.kind
-    ) {
-      return null;
-    }
-  }
-  return raw;
+  return raw.every(
+    (entry) => isPlainRecord(entry) && Boolean(nonEmptyString(entry.kind))
+  )
+    ? raw
+    : null;
 }
 
 function isAuthoredEntryOwnedBy(
   entry: Readonly<Record<string, unknown>>,
   actor: string
 ): boolean {
-  const hasAuthorId = typeof entry.authorId === 'string';
-  const hasAuthor = typeof entry.author === 'string';
-  if (!hasAuthorId && !hasAuthor) return false;
-  if (hasAuthorId && entry.authorId !== actor) return false;
-  if (hasAuthor && entry.author !== actor) return false;
-  return true;
+  const hasAuthorId = isString(entry.authorId);
+  const hasAuthor = isString(entry.author);
+  return (
+    (hasAuthorId || hasAuthor) &&
+    (!hasAuthorId || entry.authorId === actor) &&
+    (!hasAuthor || entry.author === actor)
+  );
 }
+
+const isOwnedRecordIfPresent = (value: unknown, actor: string): boolean =>
+  value === undefined ||
+  (isPlainRecord(value) && isAuthoredEntryOwnedBy(value, actor));
 
 function isNodeAuthoredProposalBy(
   node: Descendant,
@@ -281,12 +265,12 @@ function isNodeAuthoredProposalBy(
   requireMark = true
 ): boolean {
   const entries = getAuthoredArray(node);
-  if (!entries || (requireMark && entries.length === 0)) return false;
+  if (!entries || (requireMark && !entries.length)) return false;
   return (
     entries.every(
       (entry) =>
         isAuthoredEntryOwnedBy(entry, actor) &&
-        typeof entry.kind === 'string' &&
+        isString(entry.kind) &&
         allowedKinds.has(entry.kind)
     ) &&
     (!isElementNode(node) ||
@@ -296,8 +280,12 @@ function isNodeAuthoredProposalBy(
   );
 }
 
-const PROPOSE_INSERT_OR_DELETE_KINDS = new Set(['delete', 'insert']);
-const PROPOSE_INSERT_ONLY_KINDS = new Set(['insert']);
+const nonTextDefinedProps = (
+  obj: Readonly<Record<string, unknown>>
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(obj).filter(([k, v]) => k !== 'text' && v !== undefined)
+  );
 
 function isSuggestAllowedStep(
   step: Step,
@@ -305,6 +293,9 @@ function isSuggestAllowedStep(
   doc: DocumentValue,
   deletionBalance: Map<string, number>
 ): boolean {
+  const addBalance = (key: string, delta: number) =>
+    deletionBalance.set(key, (deletionBalance.get(key) ?? 0) + delta);
+
   if (step.kind === 'setSelection') return true;
   if (step.kind === 'recordOp') {
     if (
@@ -313,87 +304,65 @@ function isSuggestAllowedStep(
     ) {
       return grant.decide === true;
     }
-    if (!SUGGEST_ALLOWED_COLLECTIONS.has(step.collection)) {
-      return false;
-    }
+    if (!SUGGEST_ALLOWED_COLLECTIONS.has(step.collection)) return false;
     if (
       step.collection === 'comments' &&
-      isPlainObjectRecord(step.next) &&
+      isPlainRecord(step.next) &&
       'generation' in step.next &&
       step.next.generation !== doc.records?.comments?.[step.id]?.generation
     ) {
       return false;
     }
     if (grant.decide === true) return true;
-    const existing = doc.records?.[step.collection]?.[step.id] as
-      | { readonly author?: unknown; readonly authorId?: unknown }
-      | undefined;
-    if (
-      existing !== undefined &&
-      (typeof existing !== 'object' ||
-        existing === null ||
-        Array.isArray(existing) ||
-        !isAuthoredEntryOwnedBy(existing, grant.actor))
-    ) {
-      return false;
-    }
-    if (
-      step.next !== undefined &&
-      (typeof step.next !== 'object' ||
-        step.next === null ||
-        Array.isArray(step.next) ||
-        !isAuthoredEntryOwnedBy(
-          step.next as Readonly<Record<string, unknown>>,
-          grant.actor
-        ))
-    ) {
-      return false;
-    }
-    return true;
+    return (
+      isOwnedRecordIfPresent(
+        doc.records?.[step.collection]?.[step.id],
+        grant.actor
+      ) && isOwnedRecordIfPresent(step.next, grant.actor)
+    );
   }
 
-  // Inline AuthoredPlugin proposal steps (authored-marked inserts, deletes, format/prop marks).
   if (step.kind === 'spliceChildren') {
-    const allInsertsAuthored = step.insert.every((node) =>
-      isNodeAuthoredProposalBy(
-        node,
-        grant.actor,
-        PROPOSE_INSERT_OR_DELETE_KINDS
+    if (
+      !step.insert.every((node) =>
+        isNodeAuthoredProposalBy(
+          node,
+          grant.actor,
+          PROPOSE_INSERT_OR_DELETE_KINDS
+        )
       )
-    );
-    if (!allInsertsAuthored) return false;
+    ) {
+      return false;
+    }
     for (const node of step.insert) {
       if (
         isTextNode(node) &&
         getAuthoredArray(node)?.every((entry) => entry.kind === 'delete')
       ) {
-        const key = JSON.stringify([step.root, step.path, node.text]);
-        deletionBalance.set(key, (deletionBalance.get(key) ?? 0) + 1);
+        addBalance(JSON.stringify([step.root, step.path, node.text]), 1);
       }
     }
-    if (step.removed.length === 0) return true;
-    const allRemovedOwnInserts = step.removed.every((node) =>
-      isNodeAuthoredProposalBy(node, grant.actor, PROPOSE_INSERT_ONLY_KINDS)
-    );
-    if (allRemovedOwnInserts) return true;
-    if (grant.decide === true) {
-      return step.removed.every((node) => getAuthoredArray(node)?.length);
+    if (!step.removed.length) return true;
+    if (
+      step.removed.every((node) =>
+        isNodeAuthoredProposalBy(node, grant.actor, PROPOSE_INSERT_ONLY_KINDS)
+      )
+    ) {
+      return true;
     }
-    return false;
+    return (
+      grant.decide === true &&
+      step.removed.every((node) => Boolean(getAuthoredArray(node)?.length))
+    );
   }
 
   if (step.kind === 'setProps' || step.kind === 'setLeafMarks') {
     const nextKeys = Object.keys(step.next);
     const prevKeys = Object.keys(step.prev);
-    const hasAuthoredKey =
-      nextKeys.includes('authored') || prevKeys.includes('authored');
     const targetNode = getNodeAtDoc(doc, step.path, step.root);
-    if (!targetNode) return false;
-    const prevEntries = getAuthoredArray(targetNode);
-    if (!prevEntries) return false;
-    if (!hasAuthoredKey) {
-      // Allow setting props (e.g. NodeId normalization) on a node that is already
-      // an insert-authored proposal owned exclusively by grant.actor.
+    const prevEntries = targetNode ? getAuthoredArray(targetNode) : null;
+    if (!targetNode || !prevEntries) return false;
+    if (!nextKeys.includes('authored') && !prevKeys.includes('authored')) {
       return (
         prevEntries.some((entry) => entry.kind === 'insert') &&
         prevEntries.every((entry) => isAuthoredEntryOwnedBy(entry, grant.actor))
@@ -406,10 +375,12 @@ function isSuggestAllowedStep(
     const added = nextEntries.filter(
       (entry) => !prevEntries.some((prev) => sameValue(entry, prev))
     );
-    if (!added.every((entry) => isAuthoredEntryOwnedBy(entry, grant.actor))) {
+    if (
+      !added.every((entry) => isAuthoredEntryOwnedBy(entry, grant.actor)) ||
+      (!added.length && nextEntries.length >= prevEntries.length)
+    ) {
       return false;
     }
-    if (!added.length && nextEntries.length >= prevEntries.length) return false;
     const isEmptyTextTarget = isTextNode(targetNode) && targetNode.text === '';
     if (added.some((entry) => entry.kind === 'insert' && !isEmptyTextTarget)) {
       return false;
@@ -420,51 +391,43 @@ function isSuggestAllowedStep(
     const normalize = (value: unknown) =>
       isTextNode(targetNode) && value === false ? undefined : value;
 
-    // Clearing an insertion or property mark keeps the proposed edit.
     for (const entry of prevEntries) {
       if (nextEntries.some((next) => sameValue(next, entry))) continue;
       if (!isAuthoredEntryOwnedBy(entry, grant.actor)) return false;
-      if (entry.kind === 'delete') continue;
       if (
-        (entry.kind === 'end' || entry.kind === 'split') &&
-        props.size === 0
+        entry.kind === 'delete' ||
+        ((entry.kind === 'end' || entry.kind === 'split') && !props.size)
       ) {
         continue;
       }
       const { key } = entry;
       if (
         (entry.kind !== 'format' && entry.kind !== 'update') ||
-        typeof key !== 'string' ||
+        !isString(key) ||
         !props.has(key)
       ) {
         return false;
       }
-
       const value = normalize(step.next[key]);
       const rawBefore = Object.hasOwn(entry, 'before')
         ? entry.before
-        : entry.prev &&
-            typeof entry.prev === 'object' &&
-            Object.hasOwn(entry.prev, key)
-          ? (entry.prev as Record<string, unknown>)[key]
+        : isObj(entry.prev) && Object.hasOwn(entry.prev, key)
+          ? entry.prev[key]
           : undefined;
-      const entryBefore = normalize(rawBefore);
-      const hasReplacementForKey = added.some(
+      const hasReplacement = added.some(
         (next) =>
           (next.kind === 'format' || next.kind === 'update') && next.key === key
       );
-      if (!hasReplacementForKey && sameValue(value, entryBefore)) {
+      if (!hasReplacement && sameValue(value, normalize(rawBefore))) {
         props.delete(key);
         continue;
       }
-
-      // The editor revises the pending write (and may refresh change ID on table layout marks), keeping the original before value.
       const write =
         value === undefined ? { kind: 'unset' } : { kind: 'set', value };
       const matchesRevision = added.some(
         (next) =>
           sameValue(next, { ...entry, write }) ||
-          (typeof next.change === 'string' &&
+          (isString(next.change) &&
             sameValue(next, { ...entry, change: next.change, write }))
       );
       if (!matchesRevision) return false;
@@ -480,40 +443,28 @@ function isSuggestAllowedStep(
     ) {
       return true;
     }
-    for (const key of props) {
+    return [...props].every((key) => {
       const before = normalize(targetNode[key]);
-      if (
-        !added.some(
-          (entry) =>
-            (entry.kind === 'format' || entry.kind === 'update') &&
-            entry.key === key &&
-            sameValue(normalize(entry.before), before)
-        )
-      ) {
-        return false;
-      }
-    }
-    return true;
+      return added.some(
+        (entry) =>
+          (entry.kind === 'format' || entry.kind === 'update') &&
+          entry.key === key &&
+          sameValue(normalize(entry.before), before)
+      );
+    });
   }
 
   if (step.kind === 'splitNode') {
     const targetNode = getNodeAtDoc(doc, step.path, step.root);
-    if (
-      !targetNode ||
-      !isTextNode(targetNode) ||
-      !getAuthoredArray(targetNode)
-    ) {
-      return false;
-    }
-    const targetProps: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(targetNode)) {
-      if (k !== 'text' && v !== undefined) targetProps[k] = v;
-    }
-    const splitProps: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(step.props)) {
-      if (k !== 'text' && v !== undefined) splitProps[k] = v;
-    }
-    return sameValue(targetProps, splitProps);
+    return Boolean(
+      targetNode &&
+      isTextNode(targetNode) &&
+      getAuthoredArray(targetNode) &&
+      sameValue(
+        nonTextDefinedProps(targetNode),
+        nonTextDefinedProps(step.props)
+      )
+    );
   }
 
   if (step.kind === 'spliceText') {
@@ -530,12 +481,10 @@ function isSuggestAllowedStep(
       return true;
     }
     if (step.insert !== '' || !step.removed) return false;
-    const key = JSON.stringify([
-      step.root,
-      step.path.slice(0, -1),
-      step.removed,
-    ]);
-    deletionBalance.set(key, (deletionBalance.get(key) ?? 0) - 1);
+    addBalance(
+      JSON.stringify([step.root, step.path.slice(0, -1), step.removed]),
+      -1
+    );
     return true;
   }
 
@@ -561,96 +510,87 @@ function isInitialComment(
     doc.records?.comments?.[thread.id] !== undefined ||
     doc.records?.commentMessages?.[row.id] !== undefined ||
     doc.records?.commentMessageData?.[row.id] !== undefined ||
-    !isPlainObjectRecord(thread.next) ||
-    !isPlainObjectRecord(row.next)
+    !isPlainRecord(thread.next) ||
+    !isPlainRecord(row.next)
   ) {
     return false;
   }
-  const { generation, createdAt, anchor, excerpt } = thread.next;
+  const { anchor, createdAt, excerpt, generation } = thread.next;
   const { message } = row.next;
   if (
-    typeof generation !== 'string' ||
-    !generation ||
-    typeof createdAt !== 'string' ||
+    !nonEmptyString(generation) ||
+    !isString(createdAt) ||
     !Number.isFinite(Date.parse(createdAt)) ||
-    !isPlainObjectRecord(message) ||
+    !isPlainRecord(message) ||
     message.id !== `${thread.id}-msg-0` ||
     row.id !== JSON.stringify([generation, message.id]) ||
     !sameValue(thread.next, {
-      id: thread.id,
-      generation,
-      createdAt,
       anchor,
-      excerpt,
-      userId: actor,
       authorId: actor,
+      createdAt,
+      excerpt,
+      generation,
+      id: thread.id,
       resolved: false,
       target: { type: 'range' },
+      userId: actor,
     }) ||
     !sameValue(row.next, {
-      threadId: thread.id,
       generation,
-      order: 0,
       message,
+      order: 0,
+      threadId: thread.id,
     }) ||
     !sameValue(message, {
-      id: message.id,
       body: message.body,
       createdAt,
+      id: message.id,
       userId: actor,
     }) ||
     !Array.isArray(message.body) ||
     !message.body.length ||
     !message.body.every(
       (block) =>
-        isPlainObjectRecord(block) &&
+        isPlainRecord(block) &&
         block.type === 'paragraph' &&
         Array.isArray(block.children) &&
-        block.children.length &&
+        block.children.length > 0 &&
         block.children.every(
           (leaf: unknown) =>
-            isPlainObjectRecord(leaf) &&
-            typeof leaf.text === 'string' &&
-            !('children' in leaf)
+            isPlainRecord(leaf) && isString(leaf.text) && !('children' in leaf)
         )
     ) ||
     !message.body.some((block) =>
       block.children.some((leaf: { text: string }) => leaf.text.trim())
     ) ||
-    !isPlainObjectRecord(anchor) ||
-    !isPlainObjectRecord(anchor.start) ||
-    !isPlainObjectRecord(anchor.end) ||
-    !isPlainObjectRecord(anchor.quote) ||
+    !isPlainRecord(anchor) ||
+    !isPlainRecord(anchor.start) ||
+    !isPlainRecord(anchor.end) ||
+    !isPlainRecord(anchor.quote) ||
     !sameValue(anchor, {
-      start: anchor.start,
       end: anchor.end,
       quote: anchor.quote,
       revision: anchor.revision,
+      start: anchor.start,
     }) ||
-    typeof anchor.revision !== 'string' ||
-    !anchor.revision ||
+    !nonEmptyString(anchor.revision) ||
     Object.entries(anchor.quote).some(
-      ([key, value]) =>
-        !['exact', 'prefix', 'suffix'].includes(key) ||
-        typeof value !== 'string'
+      ([k, v]) => !QUOTE_KEYS.has(k) || !isString(v)
     ) ||
-    anchor.quote.exact !== excerpt ||
-    typeof excerpt !== 'string' ||
-    !excerpt
+    !isString(excerpt) ||
+    !excerpt ||
+    anchor.quote.exact !== excerpt
   ) {
     return false;
   }
-  const { start, end } = anchor;
+  const { end, start } = anchor;
   if (
     !sameValue(start, { elementId: start.elementId, offset: start.offset }) ||
     !sameValue(end, { elementId: end.elementId, offset: end.offset }) ||
-    typeof start.elementId !== 'string' ||
-    !start.elementId ||
+    !nonEmptyString(start.elementId) ||
     start.elementId !== end.elementId ||
-    typeof start.offset !== 'number' ||
-    typeof end.offset !== 'number' ||
-    !Number.isSafeInteger(start.offset) ||
-    start.offset < 0 ||
+    !isNonNegativeSafeInt(start.offset) ||
+    !isNonNegativeSafeInt(end.offset) ||
     end.offset !== start.offset + excerpt.length
   ) {
     return false;
@@ -670,9 +610,7 @@ function isInitialComment(
   return ![
     ...Object.values(doc.records?.comments ?? {}),
     ...Object.values(doc.records?.commentMessages ?? {}),
-  ].some(
-    (entry) => isPlainObjectRecord(entry) && entry.generation === generation
-  );
+  ].some((entry) => isPlainRecord(entry) && entry.generation === generation);
 }
 
 function areSuggestStepsAllowed(
@@ -723,21 +661,6 @@ function areSuggestStepsAllowed(
   return [...deletionBalance.values()].every((count) => count === 0);
 }
 
-function decisionRejection(
-  decision: Extract<SyncAdmitDecision, { readonly allow: false }>,
-  revision: number
-): ServerAdmissionResult {
-  return {
-    accepted: false,
-    ...(decision.code ? { code: decision.code } : {}),
-    reason: decision.reason || 'admit-denied',
-    ...(decision.retryAfterMs !== undefined
-      ? { retryAfterMs: decision.retryAfterMs }
-      : {}),
-    revision,
-  };
-}
-
 function validateAdmitDecisionShape(
   raw: unknown,
   revision: number
@@ -747,23 +670,26 @@ function validateAdmitDecisionShape(
       readonly entryMeta?: Readonly<Record<string, unknown>>;
     }
   | { readonly allow: false; readonly result: ServerAdmissionResult } {
-  if (
-    !raw ||
-    typeof raw !== 'object' ||
-    typeof (raw as { allow?: unknown }).allow !== 'boolean'
-  ) {
+  if (!isObj(raw) || typeof raw.allow !== 'boolean') {
+    return {
+      allow: false,
+      result: { accepted: false, reason: 'invalid-admit-decision', revision },
+    };
+  }
+  const decision = raw as unknown as SyncAdmitDecision;
+  if (!decision.allow) {
     return {
       allow: false,
       result: {
         accepted: false,
-        reason: 'invalid-admit-decision',
+        ...(decision.code && { code: decision.code }),
+        reason: decision.reason || 'admit-denied',
+        ...(decision.retryAfterMs !== undefined && {
+          retryAfterMs: decision.retryAfterMs,
+        }),
         revision,
       },
     };
-  }
-  const decision = raw as SyncAdmitDecision;
-  if (!decision.allow) {
-    return { allow: false, result: decisionRejection(decision, revision) };
   }
   return { allow: true, entryMeta: decision.entryMeta };
 }
@@ -777,9 +703,7 @@ export function redactWireEnvelope(
     actorId: scrubIdentity ? 'redacted' : committed.actorId,
     baseRevision: committed.baseRevision,
     clientSeq: scrubIdentity ? 0 : committed.clientSeq,
-    ...(committed.revision !== undefined
-      ? { revision: committed.revision }
-      : {}),
+    ...(committed.revision !== undefined && { revision: committed.revision }),
     steps: [],
     timestamp: scrubIdentity ? 0 : committed.timestamp,
     version: 4,
@@ -814,10 +738,10 @@ interface PreparedAdmitPlan {
  */
 export class SyncServerRoom {
   private readonly admitHook?: SyncAdmitHook;
-  private admitQueue: Promise<unknown> = Promise.resolve();
   private readonly correctFn?: SymmetricCorrectionFn;
   private readonly defaultEpoch: string;
   private encryptedMode: boolean | null;
+  private readonly enqueueAdmit = createSerialQueue();
   private readonly lensResolver?: (
     grant: SyncGrant,
     ctx: SyncLensContext
@@ -828,10 +752,10 @@ export class SyncServerRoom {
   private minLogRevision: number;
   private revision: number;
   private readonly roomName?: string;
+  private readonly schema?: CompiledSchema;
   private readonly seenByActor = new Map<string, Map<number, WireEnvelopeV4>>();
   private value: DocumentValue;
 
-  private readonly schema?: CompiledSchema;
   constructor(
     initialValue: DocumentValue,
     options?: SyncServerRoomOptions,
@@ -846,11 +770,7 @@ export class SyncServerRoom {
     this.lensResolver = options?.lens;
     this.roomName = options?.room;
     const initRev = options?.initialRevision ?? 0;
-    if (
-      typeof initRev !== 'number' ||
-      !Number.isSafeInteger(initRev) ||
-      initRev < 0
-    ) {
+    if (!isNonNegativeSafeInt(initRev)) {
       throw new RangeError(`Invalid initialRevision "${String(initRev)}"`);
     }
     this.revision = initRev;
@@ -929,16 +849,13 @@ export class SyncServerRoom {
     seenInit.add(key);
     if (
       env.revision !== undefined &&
-      (!Number.isSafeInteger(env.revision) ||
-        env.revision <= 0 ||
-        env.revision <= lastRev)
+      (!isPosInt(env.revision) || env.revision <= lastRev)
     ) {
       throw new TypeError('Invalid initialLog entry: non-monotonic revision');
     }
     if (
       env.clientBaseRevision !== undefined &&
-      (!Number.isSafeInteger(env.clientBaseRevision) ||
-        env.clientBaseRevision < 0)
+      !isNonNegativeSafeInt(env.clientBaseRevision)
     ) {
       throw new TypeError(
         'Invalid initialLog entry: invalid clientBaseRevision'
@@ -956,29 +873,19 @@ export class SyncServerRoom {
     envelope: WireEnvelopeV4,
     enforceUpperBase: boolean
   ): string | null {
-    if (!envelope || typeof envelope !== 'object') return 'invalid-envelope';
+    if (!isObj(envelope)) return 'invalid-envelope';
     if (envelope.version !== 4) return 'unsupported-wire-version';
-    if (typeof envelope.actorId !== 'string' || envelope.actorId.length === 0) {
-      return 'invalid-actor-id';
-    }
+    if (!nonEmptyString(envelope.actorId)) return 'invalid-actor-id';
+    if (!isPosInt(envelope.clientSeq)) return 'invalid-client-seq';
     if (
-      typeof envelope.clientSeq !== 'number' ||
-      !Number.isSafeInteger(envelope.clientSeq) ||
-      envelope.clientSeq <= 0
-    ) {
-      return 'invalid-client-seq';
-    }
-    if (
-      typeof envelope.timestamp !== 'number' ||
+      !isNumber(envelope.timestamp) ||
       !Number.isFinite(envelope.timestamp) ||
       envelope.timestamp < 0
     ) {
       return 'invalid-timestamp';
     }
     if (
-      typeof envelope.baseRevision !== 'number' ||
-      !Number.isSafeInteger(envelope.baseRevision) ||
-      envelope.baseRevision < 0 ||
+      !isNonNegativeSafeInt(envelope.baseRevision) ||
       (enforceUpperBase && envelope.baseRevision > this.revision)
     ) {
       return 'invalid-base-revision';
@@ -986,8 +893,7 @@ export class SyncServerRoom {
     if (
       Object.hasOwn(envelope, 'encryptedPayload') &&
       envelope.encryptedPayload !== undefined &&
-      (typeof envelope.encryptedPayload !== 'string' ||
-        envelope.encryptedPayload.length === 0)
+      !nonEmptyString(envelope.encryptedPayload)
     ) {
       return 'invalid-encrypted-payload';
     }
@@ -1009,12 +915,10 @@ export class SyncServerRoom {
 
   private recordCommitted(committed: WireEnvelopeV4): void {
     this.log.push(committed);
-    let actorMap = this.seenByActor.get(committed.actorId);
-    if (!actorMap) {
-      actorMap = new Map<number, WireEnvelopeV4>();
-      this.seenByActor.set(committed.actorId, actorMap);
-    }
-    actorMap.set(committed.clientSeq, committed);
+    getOrInit(this.seenByActor, committed.actorId, () => new Map()).set(
+      committed.clientSeq,
+      committed
+    );
 
     while (this.activeLogLength() > this.maxLogSize) {
       const evicted = this.log[this.logHead];
@@ -1024,7 +928,7 @@ export class SyncServerRoom {
         const map = this.seenByActor.get(evicted.actorId);
         if (map) {
           map.delete(evicted.clientSeq);
-          if (map.size === 0) this.seenByActor.delete(evicted.actorId);
+          if (!map.size) this.seenByActor.delete(evicted.actorId);
         }
       }
     }
@@ -1040,7 +944,7 @@ export class SyncServerRoom {
 
   getNextClientSeqForActor(actorId: string): number {
     const actorMap = this.seenByActor.get(actorId);
-    if (!actorMap || actorMap.size === 0) return 1;
+    if (!actorMap?.size) return 1;
     let maxSeq = 0;
     for (const seq of actorMap.keys()) {
       if (seq > maxSeq) maxSeq = seq;
@@ -1073,9 +977,7 @@ export class SyncServerRoom {
     }
     const grant = options?.grant;
     if (!grant) return null;
-    if (!VALID_SYNC_ACCESS.has(grant.access)) {
-      return 'invalid-grant-access';
-    }
+    if (!isValidAccess(grant.access)) return 'invalid-grant-access';
     if (grant.expiresAt !== undefined) {
       const now = options?.now ?? Date.now();
       if (!Number.isFinite(grant.expiresAt) || now >= grant.expiresAt) {
@@ -1085,8 +987,7 @@ export class SyncServerRoom {
     const expectedRoom = this.roomName ?? options?.room;
     if (
       grant.room !== undefined &&
-      expectedRoom !== undefined &&
-      expectedRoom.length > 0 &&
+      expectedRoom &&
       grant.room !== expectedRoom
     ) {
       return 'room-mismatch';
@@ -1099,56 +1000,44 @@ export class SyncServerRoom {
   ):
     | { readonly lens: EditorLensPort | null; readonly ok: true }
     | { readonly ok: false; readonly reason: string } {
-    if (this.lensResolver) {
-      if (!options?.grant) {
-        return { ok: false, reason: 'grant-required' };
-      }
-      try {
-        return {
-          lens: this.lensResolver(options.grant, {
-            room: this.roomName ?? options.room,
-          }),
-          ok: true,
-        };
-      } catch {
-        return { ok: false, reason: 'lens-resolution-failed' };
-      }
+    if (!this.lensResolver) return { lens: options?.lens ?? null, ok: true };
+    if (!options?.grant) return { ok: false, reason: 'grant-required' };
+    try {
+      return {
+        lens: this.lensResolver(options.grant, {
+          room: this.roomName ?? options.room,
+        }),
+        ok: true,
+      };
+    } catch {
+      return { ok: false, reason: 'lens-resolution-failed' };
     }
-    return { lens: options?.lens ?? null, ok: true };
   }
 
   getRawSnapshot(): {
     readonly revision: number;
     readonly value: DocumentValue;
   } {
-    return {
-      revision: this.revision,
-      value: cloneDocument(this.value),
-    };
+    return { revision: this.revision, value: cloneDocument(this.value) };
   }
 
   getSnapshot(options?: SyncAdmitCallOptions): {
     readonly revision: number;
     readonly value: DocumentValue;
   } {
-    if (this.validateGrantScope(options) !== null) {
-      return { revision: this.revision, value: { children: [] } };
-    }
+    const empty = () => ({ revision: this.revision, value: { children: [] } });
+    if (this.validateGrantScope(options) !== null) return empty();
     const resolved = this.resolveLens(options);
-    if (!resolved.ok) {
-      return { revision: this.revision, value: { children: [] } };
-    }
+    if (!resolved.ok) return empty();
     const cloned = cloneDocument(this.value);
-    if (!resolved.lens) {
-      return { revision: this.revision, value: cloned };
-    }
+    if (!resolved.lens) return { revision: this.revision, value: cloned };
     try {
       return {
         revision: this.revision,
         value: resolved.lens.projectValue(cloned),
       };
     } catch {
-      return { revision: this.revision, value: { children: [] } };
+      return empty();
     }
   }
 
@@ -1156,13 +1045,33 @@ export class SyncServerRoom {
     sinceRevision: number,
     options?: SyncAdmitCallOptions
   ): readonly WireEnvelopeV4[] {
-    if (!Number.isSafeInteger(sinceRevision)) return [];
-    if (this.validateGrantScope(options) !== null) return [];
+    if (
+      !Number.isSafeInteger(sinceRevision) ||
+      this.validateGrantScope(options) !== null
+    ) {
+      return [];
+    }
     const resolved = this.resolveLens(options);
     if (!resolved.ok || resolved.lens !== null) return [];
     return cloneValue(
       this.activeLogSlice().filter((e) => (e.revision ?? 0) > sinceRevision)
     );
+  }
+
+  private commitEnvelope(
+    encrypted: boolean,
+    nextValue: DocumentValue | null,
+    committed: WireEnvelopeV4
+  ): SyncAdmitResult {
+    if (this.encryptedMode === null) this.encryptedMode = encrypted;
+    if (nextValue) this.value = nextValue;
+    this.revision = committed.revision as number;
+    this.recordCommitted(committed);
+    return {
+      accepted: true,
+      committed: cloneValue(committed),
+      revision: this.revision,
+    };
   }
 
   private buildAdmitPlan(
@@ -1178,10 +1087,8 @@ export class SyncServerRoom {
 
     const headerErr = this.validateEnvelopeHeader(envelope, true);
     if (headerErr) return reject(headerErr);
-
     const grantScopeErr = this.validateGrantScope(options);
     if (grantScopeErr) return reject(grantScopeErr);
-
     const lensResolved = this.resolveLens(options);
     if (!lensResolved.ok) return reject(lensResolved.reason);
     const { lens } = lensResolved;
@@ -1204,40 +1111,43 @@ export class SyncServerRoom {
       return reject('actor-mismatch');
     }
 
+    const makePlan = (
+      after: DocumentValue,
+      before: DocumentValue,
+      steps: readonly Step[],
+      commit: PreparedAdmitPlan['commit']
+    ) => ({
+      kind: 'plan' as const,
+      plan: {
+        after,
+        before,
+        commit,
+        epoch: effectiveEpoch,
+        grant: effectiveGrant,
+        lens,
+        principal,
+        resolvedRoom,
+        source: effectiveSource,
+        steps,
+      },
+    });
+
     if (grant?.access === 'read') {
       const snap = cloneDocument(this.value);
-      return {
-        kind: 'plan',
-        plan: {
-          after: snap,
-          before: snap,
-          commit: () => ({
-            accepted: false,
-            reason: 'read-only-grant',
-            revision: this.revision,
-          }),
-          epoch: effectiveEpoch,
-          grant: effectiveGrant,
-          lens,
-          principal,
-          resolvedRoom,
-          source: effectiveSource,
-          steps: [],
-        },
-      };
+      return makePlan(snap, snap, [], () => ({
+        accepted: false,
+        reason: 'read-only-grant',
+        revision: this.revision,
+      }));
     }
-
-    if (lens?.readOnly) {
-      return reject(`lens-read-only:${lens.name}`);
-    }
+    if (lens?.readOnly) return reject(`lens-read-only:${lens.name}`);
 
     const existing = this.seenByActor
       .get(envelope.actorId)
       ?.get(envelope.clientSeq);
     if (existing) {
       const existingEncrypted = isEncryptedEnvelope(existing);
-      const incomingEncrypted = isEncryptedEnvelope(envelope);
-      if (existingEncrypted !== incomingEncrypted) {
+      if (existingEncrypted !== isEncryptedEnvelope(envelope)) {
         return reject('client-seq-conflict');
       }
       if (existingEncrypted) {
@@ -1263,28 +1173,14 @@ export class SyncServerRoom {
       }
       const restricted = lens !== null || grant?.access === 'suggest';
       const snap = cloneDocument(this.value);
-      return {
-        kind: 'plan',
-        plan: {
-          after: snap,
-          before: snap,
-          commit: () => ({
-            accepted: true,
-            committed: restricted
-              ? redactWireEnvelope(existing, 'self-ack-stripped')
-              : cloneValue(existing),
-            deduplicated: true,
-            revision: existing.revision ?? this.revision,
-          }),
-          epoch: effectiveEpoch,
-          grant: effectiveGrant,
-          lens,
-          principal,
-          resolvedRoom,
-          source: effectiveSource,
-          steps: restricted ? [] : existing.steps,
-        },
-      };
+      return makePlan(snap, snap, restricted ? [] : existing.steps, () => ({
+        accepted: true,
+        committed: restricted
+          ? redactWireEnvelope(existing, 'self-ack-stripped')
+          : cloneValue(existing),
+        deduplicated: true,
+        revision: existing.revision ?? this.revision,
+      }));
     }
 
     const encrypted = isEncryptedEnvelope(envelope);
@@ -1305,42 +1201,19 @@ export class SyncServerRoom {
         return reject('e2ee-cas-conflict');
       }
       const snap = cloneDocument(this.value);
-      return {
-        kind: 'plan',
-        plan: {
-          after: snap,
-          before: snap,
-          commit: (entryMeta) => {
-            if (this.encryptedMode === null) this.encryptedMode = true;
-            const nextRev = this.revision + 1;
-            const committed: WireEnvelopeV4 = {
-              actorId: envelope.actorId,
-              baseRevision: envelope.baseRevision,
-              clientSeq: envelope.clientSeq,
-              encryptedPayload: envelope.encryptedPayload,
-              ...(entryMeta ? { entryMeta: cloneValue(entryMeta) } : {}),
-              revision: nextRev,
-              steps: [],
-              timestamp: envelope.timestamp,
-              version: 4,
-            };
-            this.revision = nextRev;
-            this.recordCommitted(committed);
-            return {
-              accepted: true,
-              committed: cloneValue(committed),
-              revision: nextRev,
-            };
-          },
-          epoch: effectiveEpoch,
-          grant: effectiveGrant,
-          lens,
-          principal,
-          resolvedRoom,
-          source: effectiveSource,
+      return makePlan(snap, snap, [], (entryMeta) =>
+        this.commitEnvelope(true, null, {
+          actorId: envelope.actorId,
+          baseRevision: envelope.baseRevision,
+          clientSeq: envelope.clientSeq,
+          encryptedPayload: envelope.encryptedPayload,
+          ...(entryMeta && { entryMeta: cloneValue(entryMeta) }),
+          revision: this.revision + 1,
           steps: [],
-        },
-      };
+          timestamp: envelope.timestamp,
+          version: 4,
+        })
+      );
     }
 
     const logFloor =
@@ -1382,44 +1255,25 @@ export class SyncServerRoom {
     }
     const beforeClone = cloneDocument(this.value);
 
-    const buildPlaintextCommitPlan = (nextValue: DocumentValue) => ({
-      kind: 'plan' as const,
-      plan: {
-        after: cloneDocument(nextValue),
-        before: beforeClone,
-        commit: (entryMeta?: Readonly<Record<string, unknown>>) => {
-          if (this.encryptedMode === null) this.encryptedMode = false;
-          const nextRev = this.revision + 1;
-          const committed: WireEnvelopeV4 = {
+    const buildPlaintextCommitPlan = (nextValue: DocumentValue) =>
+      makePlan(
+        cloneDocument(nextValue),
+        beforeClone,
+        rebasedSteps,
+        (entryMeta) =>
+          this.commitEnvelope(false, nextValue, {
             actorId: envelope.actorId,
             baseRevision: this.revision,
             clientBaseRevision: envelope.baseRevision,
             clientSeq: envelope.clientSeq,
-            ...(entryMeta ? { entryMeta: cloneValue(entryMeta) } : {}),
+            ...(entryMeta && { entryMeta: cloneValue(entryMeta) }),
             originalSteps: validatedSteps,
-            revision: nextRev,
+            revision: this.revision + 1,
             steps: cloneValue(rebasedSteps),
             timestamp: envelope.timestamp,
             version: 4,
-          };
-          this.value = nextValue;
-          this.revision = nextRev;
-          this.recordCommitted(committed);
-          return {
-            accepted: true,
-            committed: cloneValue(committed),
-            revision: nextRev,
-          };
-        },
-        epoch: effectiveEpoch,
-        grant: effectiveGrant,
-        lens,
-        principal,
-        resolvedRoom,
-        source: effectiveSource,
-        steps: rebasedSteps,
-      },
-    });
+          })
+      );
 
     const isSuggestDenied = (): boolean => {
       if (grant?.access !== 'suggest') return false;
@@ -1463,11 +1317,10 @@ export class SyncServerRoom {
         return reject('lens-write-denied');
       }
 
-      const afterClone = cloneDocument(nextValue);
       let writeCheck: { readonly allow: boolean; readonly reason?: string };
       try {
         writeCheck = lens.checkWrite({
-          after: afterClone,
+          after: cloneDocument(nextValue),
           before: beforeClone,
           meta: { origin: 'sync:server', userId: principal },
           selectionAfter: null,
@@ -1482,26 +1335,19 @@ export class SyncServerRoom {
       }
       if (!writeCheck.allow) {
         const reason = writeCheck.reason ?? 'lens-write-denied';
-        if (
+        return reject(
           reason.startsWith('lens-step-apply-failed') ||
-          (lens.definition?.allowWrite !== undefined &&
-            !isPreservedStructuralLensReason(reason))
-        ) {
-          return reject('lens-write-denied');
-        }
-        return reject(reason);
+            (lens.definition?.allowWrite !== undefined &&
+              !isPreservedStructuralLensReason(reason))
+            ? 'lens-write-denied'
+            : reason
+        );
       }
-
-      if (isSuggestDenied()) {
-        return reject('suggest-grant-direct-edit-denied');
-      }
-
+      if (isSuggestDenied()) return reject('suggest-grant-direct-edit-denied');
       return buildPlaintextCommitPlan(nextValue);
     }
 
-    if (isSuggestDenied()) {
-      return reject('suggest-grant-direct-edit-denied');
-    }
+    if (isSuggestDenied()) return reject('suggest-grant-direct-edit-denied');
 
     let nextValue: DocumentValue;
     try {
@@ -1525,21 +1371,20 @@ export class SyncServerRoom {
     plan: PreparedAdmitPlan,
     rev: number
   ) {
-    const canonicalChange: WireEnvelopeV4 = {
-      actorId: envelope.actorId,
-      baseRevision: rev,
-      clientSeq: envelope.clientSeq,
-      ...(envelope.encryptedPayload !== undefined
-        ? { encryptedPayload: envelope.encryptedPayload }
-        : {}),
-      steps: plan.steps,
-      timestamp: envelope.timestamp,
-      version: 4,
-    };
     return {
       after: plan.after,
       before: plan.before,
-      change: canonicalChange,
+      change: {
+        actorId: envelope.actorId,
+        baseRevision: rev,
+        clientSeq: envelope.clientSeq,
+        ...(envelope.encryptedPayload !== undefined && {
+          encryptedPayload: envelope.encryptedPayload,
+        }),
+        steps: plan.steps,
+        timestamp: envelope.timestamp,
+        version: 4 as const,
+      },
       envelope,
       epoch: plan.epoch,
       grant: plan.grant,
@@ -1561,11 +1406,10 @@ export class SyncServerRoom {
     const startRev = this.revision;
     const prep = this.buildAdmitPlan(envelope, options);
     if (prep.kind === 'done') return prep.result;
-    const { plan } = prep;
     let entryMeta: Readonly<Record<string, unknown>> | undefined;
     if (this.admitHook) {
       const raw = this.admitHook(
-        this.buildAdmitHookContext(envelope, plan, this.revision)
+        this.buildAdmitHookContext(envelope, prep.plan, this.revision)
       );
       if (isThenable(raw)) {
         return {
@@ -1578,14 +1422,9 @@ export class SyncServerRoom {
       if (!checked.allow) return checked.result;
       ({ entryMeta } = checked);
     }
-    if (this.revision !== startRev) {
-      return {
-        accepted: false,
-        reason: 'admit-contention',
-        revision: this.revision,
-      };
-    }
-    return plan.commit(entryMeta);
+    return this.revision !== startRev
+      ? { accepted: false, reason: 'admit-contention', revision: this.revision }
+      : prep.plan.commit(entryMeta);
   }
 
   /** Serialized async admission supporting Promise-returning admit hooks without race conditions. */
@@ -1594,54 +1433,37 @@ export class SyncServerRoom {
     options?: SyncAdmitCallOptions,
     validateBeforeCommit?: () => string | null
   ): Promise<SyncAdmitResult> {
-    const run = async (): Promise<SyncAdmitResult> => {
+    return this.enqueueAdmit(async (): Promise<SyncAdmitResult> => {
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const startRev = this.revision;
         const prep = this.buildAdmitPlan(envelope, options);
         if (prep.kind === 'done') return prep.result;
-        const { plan } = prep;
         let entryMeta: Readonly<Record<string, unknown>> | undefined;
         if (this.admitHook) {
           const raw = await this.admitHook(
-            this.buildAdmitHookContext(envelope, plan, startRev)
+            this.buildAdmitHookContext(envelope, prep.plan, startRev)
           );
           const checked = validateAdmitDecisionShape(raw, this.revision);
           if (!checked.allow) return checked.result;
           ({ entryMeta } = checked);
         }
         if (this.revision !== startRev) continue;
-        const postScopeErr = this.validateGrantScope(options);
-        if (postScopeErr) {
+        const invalidReason =
+          this.validateGrantScope(options) ?? validateBeforeCommit?.() ?? null;
+        if (invalidReason !== null) {
           return {
             accepted: false,
-            reason: postScopeErr,
+            reason: invalidReason,
             revision: this.revision,
           };
         }
-        if (validateBeforeCommit) {
-          const invalidReason = validateBeforeCommit();
-          if (invalidReason !== null) {
-            return {
-              accepted: false,
-              reason: invalidReason,
-              revision: this.revision,
-            };
-          }
-        }
-        return plan.commit(entryMeta);
+        return prep.plan.commit(entryMeta);
       }
       return {
         accepted: false,
         reason: 'admit-contention-retry-exhausted',
         revision: this.revision,
       };
-    };
-
-    const task = this.admitQueue.then(run);
-    this.admitQueue = task.then(
-      () => {},
-      () => {}
-    );
-    return task;
+    });
   }
 }

@@ -6,10 +6,10 @@ import {
   isElementNode,
   isTextNode,
   type Path,
-  pathCompare,
   pathEquals,
   pathIsAncestor,
   type Point,
+  type Selection,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
@@ -17,33 +17,71 @@ import {
   GRID_PENDING_MESSAGE,
   GRID_UNSUPPORTED_MESSAGE,
 } from '../contracts';
-import { getTableGridPending } from '../grid-pending';
+import { getTableGridPending, hasAnyPendingGrid } from '../grid-pending';
 import {
   containsTableElement,
   getAuthoredEntries,
   getMarkAuthor,
+  hasAuthoredKind,
   isTableCellElement,
   isTableElement,
   isTableRowElement,
   stripReviewMarksFromNode,
-  hasAuthoredKind,
 } from '../node-helpers';
 import { markPastedNodesInserted } from '../paste';
 import { currentAuthorId, isTargetLocked } from './session';
 import {
+  appendAuthoredMark,
   type AuthoredTxContext,
   emitGridRefusal,
   getTxIgnoreGridIds,
-  getTxSharedGridId,
+  getTxSharedChangeId,
   makeInlineMark,
   makeSugId,
 } from './tx-context';
-import { findBlockAncestorPath, isPathPrefix } from './tx-nav';
+import {
+  findBlockAncestorPath,
+  getSelectionRoot,
+  isPathPrefix,
+  orderRangePoints,
+} from './tx-nav';
 import {
   checkInsideStruckTable,
   findTableAncestors,
   markSubtreeDeleted,
+  readCellSpan,
 } from './tx-table';
+
+const remapRedirectedTextSel = (
+  ctx: AuthoredTxContext,
+  prevSel: Selection | null,
+  docRoot: string | undefined,
+  remapPt: (pt: Point) => Point
+): void => {
+  if (prevSel?.kind !== 'text') return;
+  ctx.redirectedSelection = {
+    anchor: remapPt(prevSel.anchor),
+    focus: remapPt(prevSel.focus),
+    kind: 'text',
+    ...(docRoot !== undefined ? { root: docRoot } : {}),
+  };
+};
+
+const makeWrappedElement = (
+  ctx: AuthoredTxContext,
+  wrapper: ElementNode,
+  children: readonly Descendant[]
+): ElementNode => {
+  const wrapId = ctx.txProposeGroupId ?? makeSugId(ctx);
+  return {
+    ...stripReviewMarksFromNode(wrapper),
+    authored: [
+      makeInlineMark(ctx, 'reserve', undefined, wrapId, { type: wrapper.type }),
+      makeInlineMark(ctx, 'wrap', undefined, wrapId),
+    ],
+    children,
+  };
+};
 
 const resolveWrapOrUnwrapPath = (
   ctx: AuthoredTxContext,
@@ -58,12 +96,7 @@ const resolveWrapOrUnwrapPath = (
   readonly root: string | undefined;
 } | null => {
   const curSel = ctx.redirectedSelection ?? ctx.tx.selection();
-  const selRoot = normalizeRoot(
-    opts?.root ??
-      (curSel && 'root' in curSel && typeof curSel.root === 'string'
-        ? curSel.root
-        : undefined)
-  );
+  const selRoot = normalizeRoot(getSelectionRoot(curSel, opts?.root));
   const curDoc = ctx.tx.getValue();
   if (Array.isArray(opts?.at)) {
     return { path: opts.at as Path, root: selRoot };
@@ -83,9 +116,13 @@ const resolveWrapOrUnwrapPath = (
       typeof atRec.anchor === 'object' &&
       Array.isArray((atRec.anchor as { path?: unknown }).path)
     ) {
-      const ap = (atRec.anchor as { path: Path }).path;
       return {
-        path: findBlockAncestorPath(ctx, curDoc, ap, selRoot),
+        path: findBlockAncestorPath(
+          ctx,
+          curDoc,
+          (atRec.anchor as { path: Path }).path,
+          selRoot
+        ),
         root: selRoot,
       };
     }
@@ -112,6 +149,38 @@ const resolveWrapOrUnwrapPath = (
     return { path: curSel.paths[0], root: selRoot };
   }
   return null;
+};
+
+const resolveWrappableTarget = (
+  ctx: AuthoredTxContext,
+  opts?: {
+    readonly at?: unknown;
+    readonly match?: (node: Descendant, path: Path) => boolean;
+    readonly root?: string;
+    readonly type?: string;
+  },
+  requireElement = false
+): {
+  readonly docRoot: string | undefined;
+  readonly target: Descendant;
+  readonly targetPath: Path;
+} | null => {
+  const resolved = resolveWrapOrUnwrapPath(ctx, opts);
+  if (!resolved || resolved.path.length === 0) return null;
+  const { path: targetPath, root: docRoot } = resolved;
+  if (isTargetLocked(ctx.session, targetPath, docRoot)) return null;
+  const curDoc = ctx.tx.getValue();
+  if (checkInsideStruckTable(ctx, curDoc, targetPath, docRoot)) return null;
+  const target = getNodeAtDoc(curDoc, targetPath, docRoot);
+  if (!target || (requireElement && !isElementNode(target))) return null;
+  if (requireElement && opts?.match && !opts.match(target, targetPath)) {
+    return null;
+  }
+  if (containsTableElement(target)) {
+    emitGridRefusal(ctx, GRID_CONTAINER_MESSAGE);
+    return null;
+  }
+  return { docRoot, target, targetPath };
 };
 
 export const applyInlineWrap = (
@@ -158,14 +227,12 @@ export const applyInlineWrap = (
           : null;
     if (rangeSource) {
       const docRoot = normalizeRoot(opts.root ?? rangeSource.root);
-      const cmp = pathCompare(rangeSource.anchor.path, rangeSource.focus.path);
-      const [startPt, endPt] =
-        cmp < 0 ||
-        (cmp === 0 && rangeSource.anchor.offset <= rangeSource.focus.offset)
-          ? [rangeSource.anchor, rangeSource.focus]
-          : [rangeSource.focus, rangeSource.anchor];
+      const [startPt, endPt] = orderRangePoints(
+        rangeSource.anchor,
+        rangeSource.focus
+      );
       if (
-        pathCompare(startPt.path, endPt.path) === 0 &&
+        pathEquals(startPt.path, endPt.path) &&
         endPt.offset > startPt.offset &&
         startPt.path.length >= 2
       ) {
@@ -196,17 +263,9 @@ export const applyInlineWrap = (
               ? parentNode.children[baseLeafIdx + 1]
               : undefined;
           ctx.session.allowInternalInlineAuthored = true;
-          const wrapId = ctx.txProposeGroupId ?? makeSugId(ctx);
-          const wrappedNode: ElementNode = {
-            ...stripReviewMarksFromNode(wrapper),
-            authored: [
-              makeInlineMark(ctx, 'reserve', undefined, wrapId, {
-                type: wrapper.type,
-              }),
-              makeInlineMark(ctx, 'wrap', undefined, wrapId),
-            ],
-            children: [{ ...leafMarks, text: selectedText }],
-          };
+          const wrappedNode = makeWrappedElement(ctx, wrapper, [
+            { ...leafMarks, text: selectedText },
+          ]);
           const replacement: Descendant[] = [];
           if (prefixText.length > 0) {
             replacement.push({ ...leafMarks, text: prefixText });
@@ -226,52 +285,24 @@ export const applyInlineWrap = (
       }
     }
   }
-  const resolved = resolveWrapOrUnwrapPath(ctx, opts);
-  if (!resolved || resolved.path.length === 0) return false;
-  const { path: targetPath, root: docRoot } = resolved;
-  if (isTargetLocked(ctx.session, targetPath, docRoot)) return false;
-  const curDoc = ctx.tx.getValue();
-  if (checkInsideStruckTable(ctx, curDoc, targetPath, docRoot)) {
-    return false;
-  }
-  const target = getNodeAtDoc(curDoc, targetPath, docRoot);
-  if (!target) return false;
-  if (containsTableElement(target)) {
-    emitGridRefusal(ctx, GRID_CONTAINER_MESSAGE);
-    return false;
-  }
+  const found = resolveWrappableTarget(ctx, opts);
+  if (!found) return false;
+  const { docRoot, target, targetPath } = found;
   ctx.session.allowInternalInlineAuthored = true;
-  const wrapId = ctx.txProposeGroupId ?? makeSugId(ctx);
   const parentPath = targetPath.slice(0, -1);
   const idx = targetPath.at(-1) ?? 0;
   const prevSel = ctx.redirectedSelection ?? ctx.tx.selection();
-  const wrappedNode: ElementNode = {
-    ...stripReviewMarksFromNode(wrapper),
-    authored: [
-      makeInlineMark(ctx, 'reserve', undefined, wrapId, {
-        type: wrapper.type,
-      }),
-      makeInlineMark(ctx, 'wrap', undefined, wrapId),
-    ],
-    children: [cloneValue(target)],
-  };
+  const wrappedNode = makeWrappedElement(ctx, wrapper, [cloneValue(target)]);
   ctx.origRemoveNodes(parentPath, idx, 1, docRoot);
   ctx.origInsertNodes(parentPath, idx, [wrappedNode], docRoot);
-  if (prevSel?.kind === 'text') {
-    const remapPt = (pt: Point): Point =>
-      isPathPrefix(targetPath, pt.path)
-        ? {
-            offset: pt.offset,
-            path: [...targetPath, 0, ...pt.path.slice(targetPath.length)],
-          }
-        : pt;
-    ctx.redirectedSelection = {
-      anchor: remapPt(prevSel.anchor),
-      focus: remapPt(prevSel.focus),
-      kind: 'text',
-      ...(docRoot !== undefined ? { root: docRoot } : {}),
-    };
-  }
+  remapRedirectedTextSel(ctx, prevSel, docRoot, (pt) =>
+    isPathPrefix(targetPath, pt.path)
+      ? {
+          offset: pt.offset,
+          path: [...targetPath, 0, ...pt.path.slice(targetPath.length)],
+        }
+      : pt
+  );
   return true;
 };
 
@@ -286,21 +317,9 @@ export const applyInlineUnwrap = (
   }
 ): boolean => {
   if (ctx.txRefused) return false;
-  const resolved = resolveWrapOrUnwrapPath(ctx, opts);
-  if (!resolved || resolved.path.length === 0) return false;
-  const { path: targetPath, root: docRoot } = resolved;
-  if (isTargetLocked(ctx.session, targetPath, docRoot)) return false;
-  const curDoc = ctx.tx.getValue();
-  if (checkInsideStruckTable(ctx, curDoc, targetPath, docRoot)) {
-    return false;
-  }
-  const target = getNodeAtDoc(curDoc, targetPath, docRoot);
-  if (!target || !isElementNode(target)) return false;
-  if (opts?.match && !opts.match(target, targetPath)) return false;
-  if (containsTableElement(target)) {
-    emitGridRefusal(ctx, GRID_CONTAINER_MESSAGE);
-    return false;
-  }
+  const found = resolveWrappableTarget(ctx, opts, true);
+  if (!found || !isElementNode(found.target)) return false;
+  const { docRoot, target, targetPath } = found;
   ctx.session.allowInternalInlineAuthored = true;
   const actor = currentAuthorId(ctx.session);
   const entries = getAuthoredEntries(target);
@@ -321,33 +340,26 @@ export const applyInlineUnwrap = (
     if (children.length > 0) {
       ctx.origInsertNodes(parentPath, idx, children, docRoot);
     }
-    if (prevSel?.kind === 'text') {
-      const remapPt = (pt: Point): Point =>
-        isPathPrefix(targetPath, pt.path) && pt.path.length > targetPath.length
-          ? {
-              offset: pt.offset,
-              path: [
-                ...parentPath,
-                idx + pt.path[targetPath.length],
-                ...pt.path.slice(targetPath.length + 1),
-              ],
-            }
-          : pt;
-      ctx.redirectedSelection = {
-        anchor: remapPt(prevSel.anchor),
-        focus: remapPt(prevSel.focus),
-        kind: 'text',
-        ...(docRoot !== undefined ? { root: docRoot } : {}),
-      };
-    }
+    remapRedirectedTextSel(ctx, prevSel, docRoot, (pt) =>
+      isPathPrefix(targetPath, pt.path) && pt.path.length > targetPath.length
+        ? {
+            offset: pt.offset,
+            path: [
+              ...parentPath,
+              idx + pt.path[targetPath.length],
+              ...pt.path.slice(targetPath.length + 1),
+            ],
+          }
+        : pt
+    );
     return true;
   }
   if (!hasAuthoredKind(target, 'unwrap')) {
-    ctx.origSetNodeProps(
+    appendAuthoredMark(
+      ctx,
       targetPath,
-      {
-        authored: [...entries, makeInlineMark(ctx, 'unwrap')],
-      },
+      target,
+      makeInlineMark(ctx, 'unwrap'),
       docRoot
     );
   }
@@ -365,11 +377,7 @@ const rowMoveBreaksVerticalSpan = (
     if (!isTableRowElement(row)) continue;
     for (const cell of row.children) {
       if (!isTableCellElement(cell)) continue;
-      const raw = (cell as Readonly<Record<string, unknown>>).rowSpan;
-      const rs =
-        typeof raw === 'number' && Number.isFinite(raw) && raw > 1
-          ? Math.floor(raw)
-          : 1;
+      const rs = readCellSpan(cell, 'rowSpan');
       if (rs <= 1) continue;
       const end = r + rs;
       if ((r <= fromIdx && end > fromIdx) || (r < gap && end > gap)) {
@@ -402,13 +410,7 @@ export const applyInlineMoveNode = (
     pathEquals(from.slice(0, -1), to.slice(0, -1))
   ) {
     const pending = getTableGridPending(anc.table, getTxIgnoreGridIds(ctx));
-    if (
-      pending.hasStruckTable ||
-      pending.hasPendingRow ||
-      pending.hasPendingColumn ||
-      pending.hasPendingSpan ||
-      pending.hasPendingColumnWidths
-    ) {
+    if (pending.hasStruckTable || hasAnyPendingGrid(pending)) {
       emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
       return;
     }
@@ -446,7 +448,7 @@ export const applyInlineMoveNode = (
     return;
   }
   const moveChangeId = gridMove
-    ? getTxSharedGridId(ctx)
+    ? getTxSharedChangeId(ctx)
     : (ctx.txProposeGroupId ?? makeSugId(ctx));
   const moveId = `move_${ctx.session.state.nextSugId}`;
   ctx.session.state.nextSugId += 1;
@@ -456,11 +458,7 @@ export const applyInlineMoveNode = (
   });
   ctx.session.allowInternalInlineAuthored = true;
   if (gridMove) {
-    ctx.origSetNodeProps(
-      from,
-      { authored: [...getAuthoredEntries(target), delMark] },
-      docFromRoot
-    );
+    appendAuthoredMark(ctx, from, target, delMark, docFromRoot);
   } else {
     markSubtreeDeleted(ctx, from, docFromRoot, moveChangeId, delMark);
   }

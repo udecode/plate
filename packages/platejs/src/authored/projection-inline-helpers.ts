@@ -6,7 +6,6 @@ import {
   isSafeObjectKey,
   isTextNode,
   recordProjectedNodeOrigin,
-  sameValue,
   type TextNode,
 } from '../core';
 import {
@@ -14,9 +13,29 @@ import {
   recordProjectedCoalescedLeaves,
 } from '../core/clone';
 import { isPlainObj as isPlainRec } from '../core/plugin-utils';
-import { readVerdictOutcomeFromMap } from './verdict-helpers';
+import {
+  getAuthoredEntries,
+  isEmptyTextBlock,
+  isFormatMark,
+  isSafePropKey,
+  readMarkBeforeValue,
+  sameAllLeafProps,
+} from './node-helpers';
+import type { AuthoredFormatProjection } from './projection-suggestions';
+import {
+  firstNonEmptyString,
+  getAuthoredMarkVerdictOutcome,
+  hasOwnInlineAuthoredProps,
+  isAuthoredMarkVerdictSettled,
+  isReviewMarkKey,
+} from './verdict-helpers';
 
-export { isPlainRec };
+export {
+  getAuthoredMarkVerdictOutcome,
+  hasOwnInlineAuthoredProps,
+  isAuthoredMarkVerdictSettled,
+  isPlainRec,
+};
 
 export function isTableCell(node: Descendant): boolean {
   return (
@@ -25,97 +44,14 @@ export function isTableCell(node: Descendant): boolean {
   );
 }
 
-export function getExtendedAuthoredEntries(
-  node: Descendant
-): Array<Record<string, unknown>> {
-  const raw = (node as { readonly authored?: unknown }).authored;
-  if (!Array.isArray(raw)) return [];
-  const out: Array<Record<string, unknown>> = [];
-  for (const item of raw) {
-    if (isPlainRec(item)) out.push(item);
-  }
-  return out;
-}
-
-export function hasOwnInlineAuthoredProps(
-  node: Readonly<Record<string, unknown>>
-): boolean {
-  if (Object.hasOwn(node, 'authored') || Object.hasOwn(node, 'suggestion')) {
-    return true;
-  }
-  for (const key of Object.keys(node)) {
-    if (key.startsWith('suggestion_')) return true;
-  }
-  return false;
-}
-
-function hasVerdictForId(
-  verdicts: Readonly<Record<string, unknown>>,
-  id: string
-): boolean {
-  if (
-    Object.hasOwn(verdicts, id) ||
-    Object.hasOwn(verdicts, `${id}:accepted`) ||
-    Object.hasOwn(verdicts, `${id}:rejected`) ||
-    Object.hasOwn(verdicts, `${id}:contested`)
-  ) {
-    return true;
-  }
-  for (const val of Object.values(verdicts)) {
-    if (!isPlainRec(val)) continue;
-    if (val.change === id || val.changeId === id || val.groupId === id) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function getAuthoredMarkVerdictOutcome(
-  entry: Readonly<Record<string, unknown>>,
-  verdicts: Readonly<Record<string, unknown>> | undefined
-): 'accepted' | 'contested' | 'rejected' | null {
-  if (!verdicts) return null;
-  const changeId =
-    typeof entry.change === 'string' && entry.change.length > 0
-      ? entry.change
-      : typeof entry.id === 'string' && entry.id.length > 0
-        ? entry.id
-        : undefined;
-  const groupId =
-    typeof entry.groupId === 'string' && entry.groupId.length > 0
-      ? entry.groupId
-      : undefined;
-  if (changeId !== undefined) {
-    const out = readVerdictOutcomeFromMap(verdicts, changeId);
-    if (out !== null) return out;
-  }
-  if (groupId !== undefined) {
-    const out = readVerdictOutcomeFromMap(verdicts, groupId);
-    if (out !== null) return out;
-  }
-  return null;
-}
-
-export function isAuthoredMarkVerdictSettled(
-  entry: Readonly<Record<string, unknown>>,
-  verdicts: Readonly<Record<string, unknown>> | undefined
-): boolean {
-  if (!verdicts) return false;
-  const changeId =
-    typeof entry.change === 'string' && entry.change.length > 0
-      ? entry.change
-      : typeof entry.id === 'string' && entry.id.length > 0
-        ? entry.id
-        : undefined;
-  const groupId =
-    typeof entry.groupId === 'string' && entry.groupId.length > 0
-      ? entry.groupId
-      : undefined;
-  return (
-    (changeId !== undefined && hasVerdictForId(verdicts, changeId)) ||
-    (groupId !== undefined && hasVerdictForId(verdicts, groupId))
-  );
-}
+const COUNTED_INLINE_KINDS = new Set<string>([
+  'delete',
+  'format',
+  'insert',
+  'join',
+  'split',
+  'update',
+]);
 
 export function collectInlineMarkKinds(
   node: Readonly<Record<string, unknown>>,
@@ -141,50 +77,31 @@ export function collectInlineMarkKinds(
   const revertEntries: Array<Readonly<Record<string, unknown>>> = [];
   const settledRevertEntries: Array<Readonly<Record<string, unknown>>> = [];
 
-  const { authored } = node;
-  if (Array.isArray(authored)) {
-    for (const entry of authored) {
-      if (!isPlainRec(entry)) continue;
-      const settledOutcome = getAuthoredMarkVerdictOutcome(entry, verdicts);
-      if (settledOutcome !== null) {
-        if (settledOutcome === 'accepted') {
-          if (entry.kind === 'delete') settledOmit = true;
-        } else if (settledOutcome === 'rejected') {
-          if (entry.kind === 'insert') settledOmit = true;
-          else if (entry.kind === 'update' || entry.kind === 'format') {
-            settledRevertEntries.push(entry);
-          }
-        }
-        continue;
+  for (const entry of getAuthoredEntries(node)) {
+    const settledOutcome = getAuthoredMarkVerdictOutcome(entry, verdicts);
+    if (settledOutcome !== null) {
+      if (settledOutcome === 'accepted' && entry.kind === 'delete') {
+        settledOmit = true;
+      } else if (settledOutcome === 'rejected') {
+        if (entry.kind === 'insert') settledOmit = true;
+        else if (isFormatMark(entry)) settledRevertEntries.push(entry);
       }
-      if (isAuthoredMarkVerdictSettled(entry, verdicts)) continue;
-      if (entry.kind === 'insert') hasInsert = true;
-      else if (entry.kind === 'delete') hasDelete = true;
-      else if (entry.kind === 'join') hasJoin = true;
-      else if (entry.kind === 'split') hasSplit = true;
-      else if (entry.kind === 'update' || entry.kind === 'format') {
-        revertEntries.push(entry);
-      }
-      if (
-        entry.kind === 'insert' ||
-        entry.kind === 'delete' ||
-        entry.kind === 'format' ||
-        entry.kind === 'update' ||
-        entry.kind === 'split' ||
-        entry.kind === 'join'
-      ) {
-        const rawId =
-          typeof entry.change === 'string' && entry.change.length > 0
-            ? entry.change
-            : typeof entry.id === 'string' && entry.id.length > 0
-              ? entry.id
-              : null;
-        if (rawId) {
-          namedPendingIds.add(`authored:${rawId}`);
-        } else {
-          anonCount.value += 1;
-        }
-      }
+      continue;
+    }
+    if (isAuthoredMarkVerdictSettled(entry, verdicts)) continue;
+    if (entry.kind === 'insert') hasInsert = true;
+    else if (entry.kind === 'delete') hasDelete = true;
+    else if (entry.kind === 'join') hasJoin = true;
+    else if (entry.kind === 'split') hasSplit = true;
+    else if (isFormatMark(entry)) revertEntries.push(entry);
+
+    if (
+      typeof entry.kind === 'string' &&
+      COUNTED_INLINE_KINDS.has(entry.kind)
+    ) {
+      const rawId = firstNonEmptyString(entry.change, entry.id);
+      if (rawId) namedPendingIds.add(`authored:${rawId}`);
+      else anonCount.value += 1;
     }
   }
 
@@ -197,24 +114,19 @@ export function collectInlineMarkKinds(
       hasBareSuggestion = true;
       hasExplicitLegacyKey = true;
       namedPendingIds.add(`legacy:${key}`);
-      continue;
-    }
-    if (!isPlainRec(entry)) continue;
-    if (entry.type === 'insert') {
-      hasInsert = true;
-      hasExplicitLegacyKey = true;
-      namedPendingIds.add(`legacy:${key}`);
-    } else if (entry.type === 'delete') {
-      hasDelete = true;
+    } else if (
+      isPlainRec(entry) &&
+      (entry.type === 'insert' || entry.type === 'delete')
+    ) {
+      if (entry.type === 'insert') hasInsert = true;
+      else hasDelete = true;
       hasExplicitLegacyKey = true;
       namedPendingIds.add(`legacy:${key}`);
     }
   }
   if (hasBareSuggestion && !hasDelete) {
     hasInsert = true;
-    if (node.suggestion === true && !hasExplicitLegacyKey) {
-      anonCount.value += 1;
-    }
+    if (node.suggestion === true && !hasExplicitLegacyKey) anonCount.value += 1;
   }
   if (isElementNode(node) && node.type === 'suggestion') {
     hasInsert = true;
@@ -232,42 +144,39 @@ export function collectInlineMarkKinds(
   };
 }
 
-export function applyAcceptedReverts(
+function applyAcceptedReverts(
   target: Record<string, unknown>,
   revertEntries: ReadonlyArray<Readonly<Record<string, unknown>>>
 ): void {
+  const applyVal = (key: string, val: unknown) => {
+    if (val === undefined) delete target[key];
+    else target[key] = cloneValue(val);
+  };
   for (let i = revertEntries.length - 1; i >= 0; i -= 1) {
     const entry = revertEntries[i];
-    if (typeof entry.key === 'string' && isSafeObjectKey(entry.key)) {
-      if (entry.key === 'children' || entry.key === 'text') continue;
-      const prevVal = Object.hasOwn(entry, 'before')
-        ? entry.before
-        : isPlainRec(entry.prev) && Object.hasOwn(entry.prev, entry.key)
-          ? entry.prev[entry.key]
-          : undefined;
-      if (prevVal === undefined) {
-        delete target[entry.key];
-      } else {
-        target[entry.key] = cloneValue(prevVal);
-      }
+    if (typeof entry.key === 'string' && isSafePropKey(entry.key)) {
+      applyVal(entry.key, readMarkBeforeValue(entry, entry.key).value);
     } else if (isPlainRec(entry.prev)) {
       for (const k of Object.keys(entry.prev)) {
-        if (
-          !isSafeObjectKey(k) ||
-          !Object.hasOwn(entry.prev, k) ||
-          k === 'children' ||
-          k === 'text'
-        ) {
-          continue;
-        }
-        const prevVal = entry.prev[k];
-        if (prevVal === undefined) {
-          delete target[k];
-        } else {
-          target[k] = cloneValue(prevVal);
+        if (isSafePropKey(k) && Object.hasOwn(entry.prev, k)) {
+          applyVal(k, entry.prev[k]);
         }
       }
     }
+  }
+}
+
+export function applyNodeProjectionReverts(
+  cleaned: Record<string, unknown>,
+  mode: AuthoredFormatProjection,
+  settledRevertEntries: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  revertEntries: ReadonlyArray<Readonly<Record<string, unknown>>>
+): void {
+  if (settledRevertEntries.length > 0) {
+    applyAcceptedReverts(cleaned, settledRevertEntries);
+  }
+  if (mode === 'accepted' && revertEntries.length > 0) {
+    applyAcceptedReverts(cleaned, revertEntries);
   }
 }
 
@@ -296,12 +205,10 @@ export function stripInlineAuthoredProps(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(node)) {
-    if (!isSafeObjectKey(key)) continue;
-    if (omitChildren && key === 'children') continue;
     if (
-      key === 'authored' ||
-      key === 'suggestion' ||
-      key.startsWith('suggestion_')
+      !isSafeObjectKey(key) ||
+      (omitChildren && key === 'children') ||
+      isReviewMarkKey(key)
     ) {
       continue;
     }
@@ -329,20 +236,6 @@ export const BLOCK_LIKE_TYPES = new Set([
   'th',
 ]);
 
-function sameProjectedTextMarks(a: TextNode, b: TextNode): boolean {
-  const aKeys = Object.keys(a).filter(
-    (k) => k !== 'text' && a[k] !== undefined && a[k] !== false
-  );
-  const bKeys = Object.keys(b).filter(
-    (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
-  );
-  if (aKeys.length !== bKeys.length) return false;
-  for (const k of aKeys) {
-    if (!Object.hasOwn(b, k) || !sameValue(a[k], b[k])) return false;
-  }
-  return true;
-}
-
 export function coalesceProjectedTextLeaves(nodes: Descendant[]): Descendant[] {
   if (nodes.length <= 1) return nodes;
   let merged: Descendant[] | null = null;
@@ -353,11 +246,9 @@ export function coalesceProjectedTextLeaves(nodes: Descendant[]): Descendant[] {
       prev &&
       isTextNode(prev) &&
       isTextNode(node) &&
-      sameProjectedTextMarks(prev, node)
+      sameAllLeafProps(prev, node)
     ) {
-      if (!merged) {
-        merged = nodes.slice(0, i);
-      }
+      merged ??= nodes.slice(0, i);
       const combined = {
         ...prev,
         text: prev.text + node.text,
@@ -370,17 +261,9 @@ export function coalesceProjectedTextLeaves(nodes: Descendant[]): Descendant[] {
       merged[merged.length - 1] = combined;
       continue;
     }
-    if (merged) {
-      merged.push(node);
-    }
+    if (merged) merged.push(node);
   }
   return merged ?? nodes;
-}
-
-export function isExtendedReviewMarkKey(key: string): boolean {
-  return (
-    key === 'authored' || key === 'suggestion' || key.startsWith('suggestion_')
-  );
 }
 
 const PROJECTED_INLINE_TYPES = new Set([
@@ -393,15 +276,7 @@ const PROJECTED_INLINE_TYPES = new Set([
   'span',
 ]);
 
-export function isProjectedEmptyTextBlock(el: ElementNode): boolean {
-  return (
-    el.children.length === 1 &&
-    isTextNode(el.children[0]) &&
-    el.children[0].text === ''
-  );
-}
-
-export function isProjectedBlockContainer(
+function isProjectedBlockContainer(
   type: string,
   children: readonly Descendant[]
 ): boolean {
@@ -414,20 +289,16 @@ export function isProjectedBlockContainer(
   );
 }
 
-const isProjectedVoidLike = (el: ElementNode): boolean =>
-  el.children.length === 1 &&
-  isTextNode(el.children[0]) &&
-  el.children[0].text === '' &&
-  el.type !== 'paragraph' &&
-  el.type !== 'p' &&
-  el.type !== 'code' &&
-  el.type !== 'codeBlock' &&
-  el.type !== 'heading' &&
-  el.type !== 'summary';
+const NON_VOID_PROJECTED_TYPES = new Set([
+  'code',
+  'codeBlock',
+  'heading',
+  'p',
+  'paragraph',
+  'summary',
+]);
 
-export function extractFirstProjectedContentBlock(
-  children: readonly Descendant[]
-): {
+function extractFirstProjectedContentBlock(children: readonly Descendant[]): {
   readonly extracted: Descendant[];
   readonly remaining: Descendant[];
 } | null {
@@ -436,21 +307,78 @@ export function extractFirstProjectedContentBlock(
   if (
     !isElementNode(first) ||
     first.type === 'table' ||
-    isProjectedVoidLike(first)
+    (isEmptyTextBlock(first) && !NON_VOID_PROJECTED_TYPES.has(first.type))
   ) {
     return null;
   }
   if (!isProjectedBlockContainer(first.type, first.children)) {
-    return {
-      extracted: [...first.children],
-      remaining: children.slice(1),
-    };
+    return { extracted: [...first.children], remaining: children.slice(1) };
   }
   const nested = extractFirstProjectedContentBlock(first.children);
   if (!nested) return null;
-  const remaining =
-    nested.remaining.length > 0
-      ? [{ ...first, children: nested.remaining }, ...children.slice(1)]
-      : children.slice(1);
-  return { extracted: nested.extracted, remaining };
+  return {
+    extracted: nested.extracted,
+    remaining:
+      nested.remaining.length > 0
+        ? [{ ...first, children: nested.remaining }, ...children.slice(1)]
+        : children.slice(1),
+  };
+}
+
+export function mergeProjectedSiblingIntoPrev(
+  out: Descendant[],
+  node: ElementNode,
+  nextChildren: Descendant[],
+  isProposedJoin: boolean
+): { readonly consumed: boolean; readonly projectedChildren: Descendant[] } {
+  const prevEl = out.at(-1) as ElementNode;
+  const prevIsEmpty = isEmptyTextBlock(prevEl);
+  const prevIsContainer = isProjectedBlockContainer(
+    prevEl.type,
+    prevEl.children
+  );
+  const curIsContainer = isProjectedBlockContainer(node.type, nextChildren);
+  if (node.type === 'table' || prevEl.type === 'table') {
+    if (
+      isProposedJoin &&
+      node.type === 'table' &&
+      prevEl.type === 'paragraph' &&
+      prevIsEmpty
+    ) {
+      out.pop();
+    }
+    return { consumed: false, projectedChildren: nextChildren };
+  }
+  if (
+    isProposedJoin &&
+    prevIsEmpty &&
+    !prevIsContainer &&
+    !curIsContainer &&
+    prevEl.type !== node.type &&
+    prevEl.type !== 'summary'
+  ) {
+    out.pop();
+    return { consumed: false, projectedChildren: nextChildren };
+  }
+  const mergeChildren = (incoming: readonly Descendant[]) => {
+    const mergedEl: ElementNode = {
+      ...prevEl,
+      children: coalesceProjectedTextLeaves([...prevEl.children, ...incoming]),
+    };
+    recordProjectedNodeOrigin(mergedEl, prevEl);
+    out[out.length - 1] = mergedEl;
+  };
+  if (!prevIsContainer && curIsContainer) {
+    const pulled = extractFirstProjectedContentBlock(nextChildren);
+    if (!pulled) return { consumed: false, projectedChildren: nextChildren };
+    mergeChildren(pulled.extracted);
+    return pulled.remaining.length === 0
+      ? { consumed: true, projectedChildren: [] }
+      : { consumed: false, projectedChildren: pulled.remaining };
+  }
+  if (!prevIsContainer || (curIsContainer && prevEl.type === node.type)) {
+    mergeChildren(nextChildren);
+    return { consumed: true, projectedChildren: [] };
+  }
+  return { consumed: false, projectedChildren: nextChildren };
 }

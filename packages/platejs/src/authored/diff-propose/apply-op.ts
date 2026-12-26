@@ -16,6 +16,7 @@ import {
   textDeleteAt,
   textInsertAt,
 } from '../../core';
+import { nonReviewLeafProps } from '../node-helpers';
 import { getBlockPlainText } from '../review/inline';
 import {
   DiffOp,
@@ -39,6 +40,26 @@ export function updateComparisonIndexMap(
   }
 }
 
+function splitBlockLeafAtOffset(
+  tx: Transaction,
+  blockPath: Path,
+  targetOff: number,
+  root?: string
+): void {
+  const liveBlock = getNodeAtDoc(tx.getValue(), blockPath, root);
+  if (!liveBlock || !isElementNode(liveBlock)) return;
+  let acc = 0;
+  for (let ci = 0; ci < liveBlock.children.length; ci += 1) {
+    const ch = liveBlock.children[ci];
+    const len = isTextNode(ch) ? ch.text.length : getBlockPlainText(ch).length;
+    if (isTextNode(ch) && targetOff > acc && targetOff < acc + len) {
+      tx.splitLeaf([...blockPath, ci], targetOff - acc, root);
+      return;
+    }
+    acc += len;
+  }
+}
+
 function applySameTextMarkDiff(
   tx: Transaction,
   blockPath: Path,
@@ -52,21 +73,17 @@ function applySameTextMarkDiff(
     readonly marks: Record<string, unknown>;
     readonly start: number;
   };
-  const extractMarks = (leaf: TextNode): Record<string, unknown> => {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(leaf)) {
-      if (k === 'text' || k === 'authored' || v === undefined) continue;
-      out[k] = v;
-    }
-    return out;
-  };
   const toRuns = (leaves: readonly TextNode[]): LeafRun[] => {
     const runs: LeafRun[] = [];
     let off = 0;
     for (const leaf of leaves) {
       const nextOff = off + leaf.text.length;
       if (nextOff > off) {
-        runs.push({ end: nextOff, marks: extractMarks(leaf), start: off });
+        runs.push({
+          end: nextOff,
+          marks: nonReviewLeafProps(leaf),
+          start: off,
+        });
       }
       off = nextOff;
     }
@@ -118,28 +135,13 @@ function applySameTextMarkDiff(
   }
   if (diffSegments.length === 0) return;
 
-  const splitAtOffset = (targetOff: number): void => {
-    const liveBlock = getNodeAtDoc(tx.getValue(), blockPath, root);
-    if (!liveBlock || !isElementNode(liveBlock)) return;
-    let acc = 0;
-    for (let li = 0; li < liveBlock.children.length; li += 1) {
-      const ch = liveBlock.children[li];
-      if (!isTextNode(ch)) continue;
-      const len = ch.text.length;
-      if (targetOff > acc && targetOff < acc + len) {
-        tx.splitLeaf([...blockPath, li], targetOff - acc, root);
-        return;
-      }
-      acc += len;
-    }
-  };
   const splitPoints = new Set<number>();
   for (const seg of diffSegments) {
     if (seg.start > 0) splitPoints.add(seg.start);
     if (seg.end < beforeText.length) splitPoints.add(seg.end);
   }
   for (const sp of [...splitPoints].sort((x, y) => y - x)) {
-    splitAtOffset(sp);
+    splitBlockLeafAtOffset(tx, blockPath, sp, root);
   }
   const liveBlock = getNodeAtDoc(tx.getValue(), blockPath, root);
   if (!liveBlock || !isElementNode(liveBlock)) return;
@@ -319,22 +321,8 @@ function applyInlineElementDiff(
   }
   const sortedWraps = [...toWrap].sort((a, b) => b.start - a.start);
   for (const w of sortedWraps) {
-    const splitAtOffset = (targetOff: number): void => {
-      const liveBlock = getNodeAtDoc(tx.getValue(), blockPath, root);
-      if (!liveBlock || !isElementNode(liveBlock)) return;
-      let acc = 0;
-      for (let ci = 0; ci < liveBlock.children.length; ci += 1) {
-        const ch = liveBlock.children[ci];
-        const len = getBlockPlainText(ch).length;
-        if (isTextNode(ch) && targetOff > acc && targetOff < acc + len) {
-          tx.splitLeaf([...blockPath, ci], targetOff - acc, root);
-          return;
-        }
-        acc += len;
-      }
-    };
-    splitAtOffset(w.end);
-    splitAtOffset(w.start);
+    splitBlockLeafAtOffset(tx, blockPath, w.end, root);
+    splitBlockLeafAtOffset(tx, blockPath, w.start, root);
     const liveBlock = getNodeAtDoc(tx.getValue(), blockPath, root);
     if (!liveBlock || !isElementNode(liveBlock)) return false;
     let acc = 0;
@@ -430,14 +418,8 @@ export function createApplyComparisonOp(
               );
             }
           }
-          if (hasBlockPropDiff) {
-            tx.setNodeProps(blockPath, blockPropPatch, root);
-          }
           usedInlineDiff = true;
         } else if (sameChildren) {
-          if (hasBlockPropDiff) {
-            tx.setNodeProps(blockPath, blockPropPatch, root);
-          }
           usedInlineDiff = true;
         } else if (
           beforeBlock.children.length > 0 &&
@@ -456,27 +438,21 @@ export function createApplyComparisonOp(
               beforeText,
               root
             );
-            if (hasBlockPropDiff) {
-              tx.setNodeProps(blockPath, blockPropPatch, root);
-            }
             usedInlineDiff = true;
           } else if (
             beforeBlock.children.length === 1 &&
             afterBlock.children.length === 1
           ) {
             applySingleLeafWordDiff(tx, blockPath, beforeText, afterText, root);
-            if (hasBlockPropDiff) {
-              tx.setNodeProps(blockPath, blockPropPatch, root);
-            }
             usedInlineDiff = true;
           }
         } else if (
           applyInlineElementDiff(tx, blockPath, beforeBlock, afterBlock, root)
         ) {
-          if (hasBlockPropDiff) {
-            tx.setNodeProps(blockPath, blockPropPatch, root);
-          }
           usedInlineDiff = true;
+        }
+        if (usedInlineDiff && hasBlockPropDiff) {
+          tx.setNodeProps(blockPath, blockPropPatch, root);
         }
       }
       if (!usedInlineDiff) {

@@ -37,7 +37,7 @@ import {
 import { resolveAuthoredDecisions } from './decide/resolve';
 import { proposeAuthoredComparison } from './diff-propose/propose-comparison';
 import { inspectAuthoredParts } from './inspect/inspect-parts';
-import { compositionPoint } from './node-helpers';
+import { compositionPoint, isFormatMark } from './node-helpers';
 import { authoredInsertDataOverride } from './overrides/insert-data';
 import {
   filterRecordsSuggestions,
@@ -47,6 +47,7 @@ import {
   readVisibleEditorSuggestions,
   restoreStubbedBlocks,
   runNonAuthoredCapsAndViewLenses,
+  toDocumentValue,
   walkOriginChain,
 } from './pre-view';
 import { readSuggestionsFromValue } from './projection';
@@ -89,6 +90,14 @@ import {
   recordAuthoredOutcome,
   resolveAuthoredOutcomeEditor,
 } from './view-state';
+
+const clearPendingViewListener = (editor: Editor): void => {
+  const pendingUnsub = PENDING_COMP_UNSUB.get(editor);
+  if (pendingUnsub) {
+    PENDING_COMP_UNSUB.delete(editor);
+    pendingUnsub();
+  }
+};
 
 const AUTHORED_RUNTIMES = new WeakMap<
   Editor,
@@ -190,18 +199,12 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
         prep.suggestions
       );
       const port = getPort();
-      const docWithAllowedRecords: DocumentValue = {
-        children: prep.children,
-        ...(raw.meta && Object.keys(raw.meta).length > 0
-          ? { meta: raw.meta }
-          : {}),
-        ...(Object.keys(allowedRecords).length > 0
-          ? { records: allowedRecords }
-          : {}),
-        ...(prep.roots && Object.keys(prep.roots).length > 0
-          ? { roots: prep.roots }
-          : {}),
-      };
+      const docWithAllowedRecords = toDocumentValue(
+        prep.children,
+        raw.meta,
+        allowedRecords,
+        prep.roots
+      );
       const projected = port
         ? port.project(docWithAllowedRecords, mode)
         : docWithAllowedRecords;
@@ -222,16 +225,12 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
       const finalRoots = mapSafeRoots(postView.roots, (rKey, nodes) =>
         prep.permittedRoots.has(rKey) ? nodes.filter(isNotDenied) : undefined
       );
-      return {
-        children: postView.children.filter(isNotDenied),
-        ...(Object.keys(postView.meta).length > 0
-          ? { meta: postView.meta }
-          : {}),
-        ...(Object.keys(postView.records).length > 0
-          ? { records: postView.records }
-          : {}),
-        ...(Object.keys(finalRoots).length > 0 ? { roots: finalRoots } : {}),
-      };
+      return toDocumentValue(
+        postView.children.filter(isNotDenied),
+        postView.meta,
+        postView.records,
+        finalRoots
+      );
     },
     rejectAll: () => {
       const port = getPort();
@@ -249,17 +248,6 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
         }
       }
       decideAllInlineChanges(editor, listAllChanges, 'reject');
-    },
-    rejectSuggestion: (id: string) => {
-      const visible = readVisibleEditorSuggestions(editor);
-      const match = visible.find((s) => s.id === id);
-      if (!match) return false;
-      const ok = getPort()?.rejectSuggestion(id) ?? false;
-      if (ok) {
-        recordAuthoredOutcome(editor, id, 'rejected');
-        recordAuthoredOutcome(editor, match.groupId, 'rejected');
-      }
-      return ok;
     },
     subscribeChanges: (
       listener: (delta: AuthoredChangesDelta) => void
@@ -301,11 +289,7 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
           let fired = false;
           const unsub = onEditorViewCompositionEnd(editor, () => {
             fired = true;
-            const activeUnsub = PENDING_COMP_UNSUB.get(editor);
-            if (activeUnsub) {
-              PENDING_COMP_UNSUB.delete(editor);
-              activeUnsub();
-            }
+            clearPendingViewListener(editor);
             const deferred = PENDING_AUTHORED_VIEW.get(editor);
             if (deferred === undefined) return;
             PENDING_AUTHORED_VIEW.delete(editor);
@@ -315,20 +299,13 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
               }
             });
           });
-          if (fired) {
-            unsub();
-          } else {
-            PENDING_COMP_UNSUB.set(editor, unsub);
-          }
+          if (fired) unsub();
+          else PENDING_COMP_UNSUB.set(editor, unsub);
         }
         return;
       }
       PENDING_AUTHORED_VIEW.delete(editor);
-      const pendingUnsub = PENDING_COMP_UNSUB.get(editor);
-      if (pendingUnsub) {
-        PENDING_COMP_UNSUB.delete(editor);
-        pendingUnsub();
-      }
+      clearPendingViewListener(editor);
       applyAuthoredViewImmediate(editor, next);
     },
     setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') =>
@@ -429,7 +406,7 @@ const authoredInjectNodeProps = {
         elRec &&
         marks.some(
           (mark) =>
-            (mark.kind === 'format' || mark.kind === 'update') &&
+            isFormatMark(mark) &&
             (mark.key === 'url' || typeof review.accepted.url === 'string')
         ) &&
         typeof review.accepted.url === 'string'
@@ -512,11 +489,7 @@ export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
         }
         return () => {
           PENDING_AUTHORED_VIEW.delete(editor);
-          const pendingUnsub = PENDING_COMP_UNSUB.get(editor);
-          if (pendingUnsub) {
-            PENDING_COMP_UNSUB.delete(editor);
-            pendingUnsub();
-          }
+          clearPendingViewListener(editor);
           if (resolveAuthoredOutcomeEditor(editor) === editor) {
             AUTHORED_OUTCOMES.delete(editor);
           }

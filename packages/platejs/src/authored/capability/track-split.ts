@@ -1,36 +1,108 @@
 import {
+  type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
   type Path,
-  pathEquals,
-  type Point,
-  type ElementNode,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
   getAuthoredEntries,
   getMarkAuthor,
-  isStruckNode,
-  makeCollapsedTextSel,
+  isEmptyTextBlock,
+  isFormatMark,
   isSingleTextElement,
-  hasAuthoredKind,
+  isStruckBlockWithoutJoin,
 } from '../node-helpers';
 import { currentAuthorId, getHostEditor, isTargetLocked } from './session';
 import {
+  appendAuthoredMark,
   type AuthoredTxContext,
-  getTxSharedSplitId,
+  getTxSharedChangeId,
   makeInlineMark,
   mintBoundaryKey,
+  setRedirectedCaret,
 } from './tx-context';
 import {
   findFirstTextPoint,
-  isInlineElementNode,
   findNearestLiveBlockBefore,
-  refuseSingleTextEdit,
+  isCollapsedTextSel,
+  isInlineElementNode,
   isPathPrefix,
+  refuseSingleTextEdit,
 } from './tx-nav';
 import { checkInsideStruckTable } from './tx-table';
+
+const tagInlineSplitHalves = (
+  ctx: AuthoredTxContext,
+  leftPath: Path,
+  rightPath: Path,
+  splitId: string,
+  cutKey: string,
+  docRoot: string | undefined
+): void => {
+  for (const [sidePath, side] of [
+    [leftPath, 'end'],
+    [rightPath, 'start'],
+  ] as const) {
+    const node = getNodeAtDoc(ctx.tx.getValue(), sidePath, docRoot);
+    if (isElementNode(node)) {
+      appendAuthoredMark(
+        ctx,
+        sidePath,
+        node,
+        makeInlineMark(ctx, 'split', undefined, splitId, { cut: cutKey, side }),
+        docRoot
+      );
+    }
+  }
+};
+
+const transferEndMarksOnSplit = (
+  ctx: AuthoredTxContext,
+  leftPath: Path,
+  splitId: string,
+  splitKey: string,
+  docRoot: string | undefined
+): Array<Record<string, unknown>> => {
+  const leftNode = getNodeAtDoc(ctx.tx.getValue(), leftPath, docRoot);
+  if (!isElementNode(leftNode)) return [];
+  const marks = getAuthoredEntries(leftNode);
+  const priorEnds = marks.filter((m) => m.kind === 'end');
+  ctx.origSetNodeProps(
+    leftPath,
+    {
+      authored: [
+        ...marks.filter((m) => m.kind !== 'end'),
+        makeInlineMark(ctx, 'end', undefined, splitId, { key: splitKey }),
+      ],
+    },
+    docRoot
+  );
+  return priorEnds;
+};
+
+const clearInheritedEmptyLeafAuthored = (
+  ctx: AuthoredTxContext,
+  block: ElementNode,
+  blockPath: Path,
+  docRoot: string | undefined,
+  keepOwnInsert: boolean
+): void => {
+  if (!isEmptyTextBlock(block)) return;
+  const entries = getAuthoredEntries(block.children[0]);
+  if (entries.length === 0) return;
+  if (
+    keepOwnInsert &&
+    entries.some(
+      (m) =>
+        m.kind === 'insert' && getMarkAuthor(m) === currentAuthorId(ctx.session)
+    )
+  ) {
+    return;
+  }
+  ctx.origSetNodeProps([...blockPath, 0], { authored: undefined }, docRoot);
+};
 
 export const applyStruckBlockEnter = (
   ctx: AuthoredTxContext,
@@ -48,54 +120,29 @@ export const applyStruckBlockEnter = (
     docRoot
   );
   const insertIdx = prevLivePath ? (prevLivePath.at(-1) ?? 0) + 1 : blockIdx;
-  let newPara: ElementNode;
+  let newPara: ElementNode = { children: [{ text: '' }], type: 'paragraph' };
   if (proposing) {
     ctx.session.allowInternalInlineAuthored = true;
-    const splitId = getTxSharedSplitId(ctx);
+    const splitId = getTxSharedChangeId(ctx);
     const splitKey = mintBoundaryKey(ctx);
-    let priorEnds: Array<Record<string, unknown>> = [];
-    if (prevLivePath) {
-      const prevNode = getNodeAtDoc(ctx.tx.getValue(), prevLivePath, docRoot);
-      if (prevNode && isElementNode(prevNode)) {
-        const prevMarks = getAuthoredEntries(prevNode);
-        priorEnds = prevMarks.filter((m) => m.kind === 'end');
-        const prevNonEnds = prevMarks.filter((m) => m.kind !== 'end');
-        ctx.origSetNodeProps(
-          prevLivePath,
-          {
-            authored: [
-              ...prevNonEnds,
-              makeInlineMark(ctx, 'end', undefined, splitId, {
-                key: splitKey,
-              }),
-            ],
-          },
-          docRoot
-        );
-      }
-    }
+    const priorEnds = prevLivePath
+      ? transferEndMarksOnSplit(ctx, prevLivePath, splitId, splitKey, docRoot)
+      : [];
     newPara = {
       authored: [
         ...priorEnds,
-        makeInlineMark(ctx, 'split', undefined, splitId, {
-          key: splitKey,
-        }),
+        makeInlineMark(ctx, 'split', undefined, splitId, { key: splitKey }),
       ],
-      children: [{ text: '' }],
-      type: 'paragraph',
-    };
-  } else {
-    newPara = {
       children: [{ text: '' }],
       type: 'paragraph',
     };
   }
   ctx.origInsertNodes(blockParentPath, insertIdx, [newPara], docRoot);
-  const pt: Point = {
-    offset: 0,
-    path: [...blockParentPath, insertIdx, 0],
-  };
-  ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
+  setRedirectedCaret(
+    ctx,
+    { offset: 0, path: [...blockParentPath, insertIdx, 0] },
+    docRoot
+  );
 };
 
 export const applyInlineSplit = (
@@ -113,99 +160,57 @@ export const applyInlineSplit = (
   const target = getNodeAtDoc(curDoc, path, docRoot);
   if (!target) return;
 
-  // Splitting an inline element (e.g. link during Enter inside a link):
-  // tag left/right halves with paired cut marks under the ctx.tx's shared split id.
   if (isElementNode(target) && isInlineElementNode(ctx, target)) {
     ctx.session.allowInternalInlineAuthored = true;
-    const splitId = getTxSharedSplitId(ctx);
+    const splitId = getTxSharedChangeId(ctx);
     const cutKey = mintBoundaryKey(ctx);
     ctx.origSplitNode(path, position, props, docRoot);
-    const rightPath = [...path.slice(0, -1), (path.at(-1) ?? 0) + 1];
-    const leftAfter = getNodeAtDoc(ctx.tx.getValue(), path, docRoot);
-    const rightAfter = getNodeAtDoc(ctx.tx.getValue(), rightPath, docRoot);
-    if (leftAfter && isElementNode(leftAfter)) {
-      ctx.origSetNodeProps(
-        path,
-        {
-          authored: [
-            ...getAuthoredEntries(leftAfter),
-            makeInlineMark(ctx, 'split', undefined, splitId, {
-              cut: cutKey,
-              side: 'end',
-            }),
-          ],
-        },
-        docRoot
-      );
-    }
-    if (rightAfter && isElementNode(rightAfter)) {
-      ctx.origSetNodeProps(
-        rightPath,
-        {
-          authored: [
-            ...getAuthoredEntries(rightAfter),
-            makeInlineMark(ctx, 'split', undefined, splitId, {
-              cut: cutKey,
-              side: 'start',
-            }),
-          ],
-        },
-        docRoot
-      );
-    }
+    tagInlineSplitHalves(
+      ctx,
+      path,
+      [...path.slice(0, -1), (path.at(-1) ?? 0) + 1],
+      splitId,
+      cutKey,
+      docRoot
+    );
     return;
   }
 
   const blockPath = isTextNode(target) ? path.slice(0, -1) : path;
   const blockNode = getNodeAtDoc(curDoc, blockPath, docRoot);
   if (
-    blockNode &&
     isElementNode(blockNode) &&
     isSingleTextElement(getHostEditor(ctx.session), blockNode.type)
   ) {
     refuseSingleTextEdit(ctx);
     return;
   }
-  if (
-    blockNode &&
-    isElementNode(blockNode) &&
-    isStruckNode(blockNode) &&
-    !hasAuthoredKind(blockNode, 'join')
-  ) {
+  if (isStruckBlockWithoutJoin(blockNode)) {
     applyStruckBlockEnter(ctx, blockPath, docRoot, true);
     return;
   }
   ctx.session.allowInternalInlineAuthored = true;
-  const splitId = getTxSharedSplitId(ctx);
+  const splitId = getTxSharedChangeId(ctx);
   const splitKey = mintBoundaryKey(ctx);
 
-  // Enter inside an inline element (e.g. link) when caller passes blockPath and position = inlineIdx + 1:
-  // split the inline element at the caret first so both halves carry paired `cut` marks and reject merges cleanly.
   let splitPath = path;
   let splitPos = position;
   let splitInsideInline = false;
   const curSel = ctx.redirectedSelection ?? ctx.tx.selection();
   if (
     isElementNode(target) &&
-    curSel?.kind === 'text' &&
-    pathEquals(curSel.anchor.path, curSel.focus.path) &&
-    curSel.anchor.offset === curSel.focus.offset &&
+    isCollapsedTextSel(curSel) &&
     curSel.anchor.path.length >= path.length + 2 &&
     isPathPrefix(path, curSel.anchor.path)
   ) {
     const childIdx = curSel.anchor.path[path.length];
     const inlineChild =
       childIdx !== undefined ? target.children[childIdx] : undefined;
-    if (
-      inlineChild &&
-      isElementNode(inlineChild) &&
-      isInlineElementNode(ctx, inlineChild)
-    ) {
+    if (isElementNode(inlineChild) && isInlineElementNode(ctx, inlineChild)) {
       const inlinePath = [...path, childIdx];
       const leafIdxInInline = curSel.anchor.path[path.length + 1] ?? 0;
       const inlineLeaf = inlineChild.children[leafIdxInInline];
       if (
-        inlineLeaf &&
         isTextNode(inlineLeaf) &&
         curSel.anchor.offset > 0 &&
         curSel.anchor.offset < inlineLeaf.text.length
@@ -217,43 +222,14 @@ export const applyInlineSplit = (
           undefined,
           docRoot
         );
-        const rightInlinePath = [...path, childIdx + 1];
-        const leftInline = getNodeAtDoc(ctx.tx.getValue(), inlinePath, docRoot);
-        const rightInline = getNodeAtDoc(
-          ctx.tx.getValue(),
-          rightInlinePath,
+        tagInlineSplitHalves(
+          ctx,
+          inlinePath,
+          [...path, childIdx + 1],
+          splitId,
+          cutKey,
           docRoot
         );
-        if (leftInline && isElementNode(leftInline)) {
-          ctx.origSetNodeProps(
-            inlinePath,
-            {
-              authored: [
-                ...getAuthoredEntries(leftInline),
-                makeInlineMark(ctx, 'split', undefined, splitId, {
-                  cut: cutKey,
-                  side: 'end',
-                }),
-              ],
-            },
-            docRoot
-          );
-        }
-        if (rightInline && isElementNode(rightInline)) {
-          ctx.origSetNodeProps(
-            rightInlinePath,
-            {
-              authored: [
-                ...getAuthoredEntries(rightInline),
-                makeInlineMark(ctx, 'split', undefined, splitId, {
-                  cut: cutKey,
-                  side: 'start',
-                }),
-              ],
-            },
-            docRoot
-          );
-        }
         splitPath = path;
         splitPos = childIdx + 1;
         splitInsideInline = true;
@@ -261,7 +237,6 @@ export const applyInlineSplit = (
     }
   } else if (
     isTextNode(target) &&
-    blockNode &&
     isElementNode(blockNode) &&
     blockPath.length > 0
   ) {
@@ -284,63 +259,30 @@ export const applyInlineSplit = (
   const leftBlock = getNodeAtDoc(ctx.tx.getValue(), blockPath, docRoot);
   const newBlockPath = [...blockPath.slice(0, -1), (blockPath.at(-1) ?? 0) + 1];
   const newBlock = getNodeAtDoc(ctx.tx.getValue(), newBlockPath, docRoot);
-  const hasNewBlock = Boolean(newBlock && isElementNode(newBlock));
+  const hasNewBlock = isElementNode(newBlock);
   let priorEnds: Array<Record<string, unknown>> = [];
-  if (leftBlock && isElementNode(leftBlock)) {
-    // If splitting at the start of a struck/inserted leaf created an empty leading leaf carrying inherited review marks, strip those review marks.
-    if (
-      leftBlock.children.length === 1 &&
-      isTextNode(leftBlock.children[0]) &&
-      leftBlock.children[0].text.length === 0 &&
-      getAuthoredEntries(leftBlock.children[0]).length > 0
-    ) {
-      ctx.origSetNodeProps([...blockPath, 0], { authored: undefined }, docRoot);
-    }
+  if (isElementNode(leftBlock)) {
+    clearInheritedEmptyLeafAuthored(ctx, leftBlock, blockPath, docRoot, false);
     if (hasNewBlock) {
-      const leftMarks = getAuthoredEntries(leftBlock);
-      priorEnds = leftMarks.filter((m) => m.kind === 'end');
-      const leftNonEnds = leftMarks.filter((m) => m.kind !== 'end');
-      ctx.origSetNodeProps(
+      priorEnds = transferEndMarksOnSplit(
+        ctx,
         blockPath,
-        {
-          authored: [
-            ...leftNonEnds,
-            makeInlineMark(ctx, 'end', undefined, splitId, {
-              key: splitKey,
-            }),
-          ],
-        },
+        splitId,
+        splitKey,
         docRoot
       );
     }
   }
 
-  if (newBlock && isElementNode(newBlock)) {
-    // Keep the author's insertion mark on an empty continuation of their own suggestion.
-    if (
-      newBlock.children.length === 1 &&
-      isTextNode(newBlock.children[0]) &&
-      newBlock.children[0].text.length === 0 &&
-      getAuthoredEntries(newBlock.children[0]).length > 0 &&
-      !getAuthoredEntries(newBlock.children[0]).some(
-        (m) =>
-          m.kind === 'insert' &&
-          getMarkAuthor(m) === currentAuthorId(ctx.session)
-      )
-    ) {
-      ctx.origSetNodeProps(
-        [...newBlockPath, 0],
-        { authored: undefined },
-        docRoot
-      );
-    }
+  if (hasNewBlock) {
+    clearInheritedEmptyLeafAuthored(ctx, newBlock, newBlockPath, docRoot, true);
     const keptMarks = getAuthoredEntries(newBlock).filter(
       (m) =>
         m.kind !== 'split' &&
         m.kind !== 'join' &&
         m.kind !== 'end' &&
         !(
-          (m.kind === 'format' || m.kind === 'update') &&
+          isFormatMark(m) &&
           typeof m.key === 'string' &&
           blockNode &&
           Object.hasOwn(blockNode, m.key) &&
@@ -353,9 +295,7 @@ export const applyInlineSplit = (
         authored: [
           ...keptMarks,
           ...priorEnds,
-          makeInlineMark(ctx, 'split', undefined, splitId, {
-            key: splitKey,
-          }),
+          makeInlineMark(ctx, 'split', undefined, splitId, { key: splitKey }),
         ],
       },
       docRoot
@@ -367,9 +307,7 @@ export const applyInlineSplit = (
         newBlockPath,
         docRoot
       );
-      if (firstPt) {
-        ctx.redirectedSelection = makeCollapsedTextSel(firstPt, docRoot);
-      }
+      if (firstPt) setRedirectedCaret(ctx, firstPt, docRoot);
     }
   }
 };

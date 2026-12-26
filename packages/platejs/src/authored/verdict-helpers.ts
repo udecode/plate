@@ -4,6 +4,7 @@ import {
   type DocumentValue,
   isElementNode,
   isSafeObjectKey,
+  type Path,
   type Step,
 } from '../core';
 import { isPlainObj as isPlainRecord } from '../core/plugin-utils';
@@ -17,20 +18,98 @@ export function isReviewMarkKey(key: string): boolean {
   );
 }
 
+export function getDocRootNodes(
+  doc: DocumentValue,
+  root?: string
+): readonly Descendant[] {
+  return root && doc.roots && Object.hasOwn(doc.roots, root)
+    ? doc.roots[root]
+    : doc.children;
+}
+
+export function forEachDocRoot(
+  doc: DocumentValue,
+  visit: (nodes: readonly Descendant[], root: string | undefined) => void
+): void {
+  visit(doc.children, undefined);
+  if (!doc.roots) return;
+  for (const rKey of Object.keys(doc.roots)) {
+    if (isSafeObjectKey(rKey) && Object.hasOwn(doc.roots, rKey)) {
+      const nodes = doc.roots[rKey];
+      if (Array.isArray(nodes)) visit(nodes, rKey);
+    }
+  }
+}
+
+export function walkDocPreOrder(
+  doc: DocumentValue,
+  visit: (
+    node: Descendant,
+    path: Path,
+    root: string | undefined
+  ) => boolean | void
+): void {
+  const walk = (
+    nodes: readonly Descendant[],
+    prefix: Path,
+    root: string | undefined
+  ) => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const path = [...prefix, i];
+      if (visit(node, path, root) === true) continue;
+      if (isElementNode(node)) walk(node.children, path, root);
+    }
+  };
+  forEachDocRoot(doc, (nodes, root) => walk(nodes, [], root));
+}
+
+export function walkDocPostOrder(
+  doc: DocumentValue,
+  visit: (node: Descendant, path: Path, root: string | undefined) => void
+): void {
+  const walk = (
+    nodes: readonly Descendant[],
+    prefix: Path,
+    root: string | undefined
+  ) => {
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const node = nodes[i];
+      const path = [...prefix, i];
+      if (isElementNode(node)) walk(node.children, path, root);
+      visit(node, path, root);
+    }
+  };
+  forEachDocRoot(doc, (nodes, root) => walk(nodes, [], root));
+}
+
+export function firstNonEmptyString(...vals: unknown[]): string | undefined {
+  for (const v of vals) {
+    if (typeof v === 'string' && v.length > 0) return v;
+  }
+  return undefined;
+}
+
+export function getDocVerdicts(
+  records: DocumentValue['records'] | undefined
+): Readonly<Record<string, unknown>> | undefined {
+  const raw = records?.['authored-verdicts'];
+  return isPlainRecord(raw) && Object.keys(raw).length > 0 ? raw : undefined;
+}
+
 function parseSingleVerdictOutcome(
   entry: unknown
 ): 'accepted' | 'contested' | 'rejected' | null {
-  if (entry === 'accepted' || entry === 'accept') return 'accepted';
-  if (entry === 'rejected' || entry === 'reject') return 'rejected';
-  if (entry === 'contested') return 'contested';
-  if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-    const rec = entry as Record<string, unknown>;
-    const raw =
-      rec.outcome ?? rec.verdict ?? rec.status ?? rec.action ?? rec.decision;
-    if (raw === 'accepted' || raw === 'accept') return 'accepted';
-    if (raw === 'rejected' || raw === 'reject') return 'rejected';
-    if (raw === 'contested') return 'contested';
-  }
+  const raw = isPlainRecord(entry)
+    ? (entry.outcome ??
+      entry.verdict ??
+      entry.status ??
+      entry.action ??
+      entry.decision)
+    : entry;
+  if (raw === 'accepted' || raw === 'accept') return 'accepted';
+  if (raw === 'rejected' || raw === 'reject') return 'rejected';
+  if (raw === 'contested') return 'contested';
   return null;
 }
 
@@ -56,13 +135,11 @@ export function readVerdictOutcomeFromMap(
       k === `${id}:contested`
     ) {
       record(parseSingleVerdictOutcome(val));
-      continue;
-    }
-    if (val && typeof val === 'object' && !Array.isArray(val)) {
-      const rec = val as Record<string, unknown>;
-      if (rec.change === id || rec.changeId === id || rec.groupId === id) {
-        record(parseSingleVerdictOutcome(rec));
-      }
+    } else if (
+      isPlainRecord(val) &&
+      (val.change === id || val.changeId === id || val.groupId === id)
+    ) {
+      record(parseSingleVerdictOutcome(val));
     }
   }
   if (hasContested || (hasAccepted && hasRejected)) return 'contested';
@@ -71,91 +148,112 @@ export function readVerdictOutcomeFromMap(
   return null;
 }
 
-function nodesHaveAnyInlineAuthored(nodes: readonly Descendant[]): boolean {
-  for (const node of nodes) {
-    if (Object.hasOwn(node, 'authored') || Object.hasOwn(node, 'suggestion')) {
-      return true;
-    }
-    for (const key of Object.keys(node)) {
-      if (key.startsWith('suggestion_')) return true;
-    }
-    if (isElementNode(node) && nodesHaveAnyInlineAuthored(node.children)) {
-      return true;
-    }
+function hasVerdictForId(
+  verdicts: Readonly<Record<string, unknown>>,
+  id: string
+): boolean {
+  if (
+    Object.hasOwn(verdicts, id) ||
+    Object.hasOwn(verdicts, `${id}:accepted`) ||
+    Object.hasOwn(verdicts, `${id}:rejected`) ||
+    Object.hasOwn(verdicts, `${id}:contested`)
+  ) {
+    return true;
   }
-  return false;
+  return Object.values(verdicts).some(
+    (val) =>
+      isPlainRecord(val) &&
+      (val.change === id || val.changeId === id || val.groupId === id)
+  );
+}
+
+const getEntryVerdictIds = (entry: Readonly<Record<string, unknown>>) => ({
+  changeId: firstNonEmptyString(entry.change, entry.id),
+  groupId: firstNonEmptyString(entry.groupId),
+});
+
+export function getAuthoredMarkVerdictOutcome(
+  entry: Readonly<Record<string, unknown>>,
+  verdicts: Readonly<Record<string, unknown>> | undefined
+): 'accepted' | 'contested' | 'rejected' | null {
+  if (!verdicts) return null;
+  const { changeId, groupId } = getEntryVerdictIds(entry);
+  return (
+    (changeId !== undefined
+      ? readVerdictOutcomeFromMap(verdicts, changeId)
+      : null) ??
+    (groupId !== undefined
+      ? readVerdictOutcomeFromMap(verdicts, groupId)
+      : null)
+  );
+}
+
+export function isAuthoredMarkVerdictSettled(
+  entry: Readonly<Record<string, unknown>>,
+  verdicts: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  if (!verdicts) return false;
+  const { changeId, groupId } = getEntryVerdictIds(entry);
+  return (
+    (changeId !== undefined && hasVerdictForId(verdicts, changeId)) ||
+    (groupId !== undefined && hasVerdictForId(verdicts, groupId))
+  );
+}
+
+export function hasOwnInlineAuthoredProps(
+  node: Readonly<Record<string, unknown>>
+): boolean {
+  return (
+    Object.hasOwn(node, 'authored') ||
+    Object.hasOwn(node, 'suggestion') ||
+    Object.keys(node).some((key) => key.startsWith('suggestion_'))
+  );
+}
+
+function nodesHaveAnyInlineAuthored(nodes: readonly Descendant[]): boolean {
+  return nodes.some(
+    (node) =>
+      hasOwnInlineAuthoredProps(node) ||
+      (isElementNode(node) && nodesHaveAnyInlineAuthored(node.children))
+  );
 }
 
 export function docHasAnyInlineAuthored(doc: DocumentValue): boolean {
-  if (nodesHaveAnyInlineAuthored(doc.children)) return true;
-  if (doc.roots) {
-    for (const rKey of Object.keys(doc.roots)) {
-      if (
-        isSafeObjectKey(rKey) &&
-        Object.hasOwn(doc.roots, rKey) &&
-        nodesHaveAnyInlineAuthored(doc.roots[rKey])
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
+  let found = false;
+  forEachDocRoot(doc, (nodes) => {
+    if (!found && nodesHaveAnyInlineAuthored(nodes)) found = true;
+  });
+  return found;
 }
 
 export function hasAnyRecordSuggestions(doc: DocumentValue): boolean {
   const sugs = doc.records?.suggestions;
-  if (!sugs || typeof sugs !== 'object') return false;
-  for (const k of Object.keys(sugs)) {
-    if (isSafeObjectKey(k)) return true;
-  }
-  return false;
+  return Boolean(
+    sugs && typeof sugs === 'object' && Object.keys(sugs).some(isSafeObjectKey)
+  );
 }
 
 export function stepIntroducesInlineAuthored(step: Step): boolean {
   if (step.kind === 'setProps' || step.kind === 'setLeafMarks') {
-    for (const k of Object.keys(step.next)) {
-      if (isReviewMarkKey(k)) return true;
-    }
-    return false;
+    return Object.keys(step.next).some(isReviewMarkKey);
   }
   if (step.kind === 'spliceChildren') {
     return step.insert.length > 0 && nodesHaveAnyInlineAuthored(step.insert);
   }
-  if (step.kind === 'rootOp') {
-    return (
-      step.op === 'create' &&
-      step.next !== undefined &&
-      nodesHaveAnyInlineAuthored(step.next)
-    );
-  }
-  return false;
+  return (
+    step.kind === 'rootOp' &&
+    step.op === 'create' &&
+    step.next !== undefined &&
+    nodesHaveAnyInlineAuthored(step.next)
+  );
 }
 
 export function countDocElements(doc: DocumentValue): number {
   let count = 0;
-  const walk = (nodes: readonly Descendant[]): void => {
-    for (const n of nodes) {
-      if (!isElementNode(n)) continue;
-      count += 1;
-      if (n.children.length > 0) walk(n.children);
-    }
-  };
-  walk(doc.children);
-  if (doc.roots) {
-    for (const rKey of Object.keys(doc.roots)) {
-      if (isSafeObjectKey(rKey) && Object.hasOwn(doc.roots, rKey)) {
-        walk(doc.roots[rKey]);
-      }
-    }
-  }
+  walkDocPreOrder(doc, (node) => {
+    if (isElementNode(node)) count += 1;
+  });
   return count;
-}
-
-export function firstNonEmptyString(...vals: unknown[]): string | undefined {
-  for (const v of vals) {
-    if (typeof v === 'string' && v.length > 0) return v;
-  }
-  return undefined;
 }
 
 export function makeDeleteSuggestionStep(sug: SuggestionRecord): Step {
@@ -171,8 +269,9 @@ export function makeDeleteSuggestionStep(sug: SuggestionRecord): Step {
 export function isLockPropOnlySetProps(step: Step): boolean {
   if (step.kind !== 'setProps') return false;
   const nextKeys = Object.keys(step.next);
-  if (nextKeys.length === 0 || !nextKeys.every((k) => k === 'locked')) {
-    return false;
-  }
-  return !step.prev || Object.keys(step.prev).every((k) => k === 'locked');
+  return (
+    nextKeys.length > 0 &&
+    nextKeys.every((k) => k === 'locked') &&
+    (!step.prev || Object.keys(step.prev).every((k) => k === 'locked'))
+  );
 }

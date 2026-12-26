@@ -62,41 +62,24 @@ export const getTimelineInternalController = (
 
 const createDefaultClockDriver = (fps: number): TimelineClockDriver => {
   const fallbackDelayMs = Math.max(1, Math.round(1000 / fps));
-
+  const now = () =>
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
   return {
-    now: () =>
-      typeof performance !== 'undefined' &&
-      typeof performance.now === 'function'
-        ? performance.now()
-        : Date.now(),
+    now,
     scheduleFrame: (callback) => {
-      const handle = setTimeout(() => {
-        const nowMs =
-          typeof performance !== 'undefined' &&
-          typeof performance.now === 'function'
-            ? performance.now()
-            : Date.now();
-
-        callback(nowMs);
-      }, fallbackDelayMs);
-
-      return () => {
-        clearTimeout(handle);
-      };
+      const handle = setTimeout(() => callback(now()), fallbackDelayMs);
+      return () => clearTimeout(handle);
     },
   };
 };
 
-const clampClosed = (timeMs: number, durationMs: number): number => {
-  if (timeMs <= 0) return 0;
-  if (timeMs >= durationMs) return durationMs;
-
-  return timeMs;
-};
+const clampClosed = (timeMs: number, durationMs: number): number =>
+  timeMs <= 0 ? 0 : timeMs >= durationMs ? durationMs : timeMs;
 
 const wrapHalfOpen = (timeMs: number, durationMs: number): number => {
   const wrapped = ((timeMs % durationMs) + durationMs) % durationMs;
-
   return wrapped >= durationMs ? 0 : wrapped;
 };
 
@@ -124,7 +107,6 @@ export function createTimeline<
   );
 
   const driver = options.clock ?? createDefaultClockDriver(fps);
-
   const tracks = new Map<string, InternalTrackState<unknown>>();
 
   if (options.tracks) {
@@ -132,7 +114,6 @@ export function createTimeline<
       [string, TimelineTrackSpec<unknown>]
     >) {
       const defaultEasing = rawSpec.defaultEasing ?? 'linear';
-
       validateEasing(defaultEasing);
       tracks.set(trackId, {
         bound: false,
@@ -166,52 +147,43 @@ export function createTimeline<
   const pendingActions: Array<() => void> = [];
 
   const makeSnapshot = (
-    nextTimeMs: number,
-    nextFrame: number,
-    nextDurationMs: number,
-    nextTotalFrames: number,
-    nextPlaying: boolean,
-    nextLoop: boolean,
-    nextRate: number,
-    nextTrackRevision: number
-  ): TimelineSnapshot =>
-    Object.freeze({
+    patch?: Partial<{
+      readonly durationMs: number;
+      readonly frame: number;
+      readonly loop: boolean;
+      readonly playbackRate: number;
+      readonly playing: boolean;
+      readonly timeMs: number;
+      readonly totalFrames: number;
+      readonly trackRevision: number;
+    }>
+  ): TimelineSnapshot => {
+    const nextDurationMs = patch?.durationMs ?? durationMs;
+    const nextTimeMs = patch?.timeMs ?? timeMs;
+    return Object.freeze({
       durationMs: nextDurationMs,
       fps,
-      frame: nextFrame,
-      loop: nextLoop,
-      playbackRate: nextRate,
-      playing: nextPlaying,
+      frame: patch?.frame ?? frame,
+      loop: patch?.loop ?? loop,
+      playbackRate: patch?.playbackRate ?? playbackRate,
+      playing: patch?.playing ?? playing,
       progress: nextTimeMs / nextDurationMs,
       timeMs: nextTimeMs,
-      totalFrames: nextTotalFrames,
-      trackRevision: nextTrackRevision,
+      totalFrames: patch?.totalFrames ?? totalFrames,
+      trackRevision: patch?.trackRevision ?? trackRevision,
     });
+  };
 
-  let snapshot: TimelineSnapshot = makeSnapshot(
-    timeMs,
-    frame,
-    durationMs,
-    totalFrames,
-    playing,
-    loop,
-    playbackRate,
-    trackRevision
-  );
+  let snapshot: TimelineSnapshot = makeSnapshot();
 
   const getTrackOrThrow = (trackId: string): InternalTrackState<unknown> => {
     const track = tracks.get(trackId);
-
-    if (!track) {
-      throw new RangeError(`Unknown timeline track "${trackId}".`);
-    }
-
+    if (!track) throw new RangeError(`Unknown timeline track "${trackId}".`);
     return track;
   };
 
   const evaluateTrackAt = (trackId: string, atMs: number): unknown => {
     const track = getTrackOrThrow(trackId);
-
     return evaluateSortedKeyframes(
       track.keyframes,
       track.initialValue,
@@ -224,7 +196,6 @@ export function createTimeline<
   const cancelFrameLoop = () => {
     if (cancelScheduledFrame) {
       const cancel = cancelScheduledFrame;
-
       cancelScheduledFrame = null;
       cancel();
     }
@@ -249,38 +220,21 @@ export function createTimeline<
       snapshot.loop !== loop ||
       snapshot.playbackRate !== playbackRate ||
       snapshot.trackRevision !== trackRevision;
-
     if (!changed) return false;
-
-    snapshot = makeSnapshot(
-      timeMs,
-      frame,
-      durationMs,
-      totalFrames,
-      playing,
-      loop,
-      playbackRate,
-      trackRevision
-    );
-
+    snapshot = makeSnapshot();
     return true;
   };
 
   const deliverSnapshot = () => {
     const delivered = snapshot;
-
     for (const listener of [...frameListeners]) {
       if (destroyed) return;
-      if (!frameListeners.has(listener)) continue;
-      listener(delivered);
+      if (frameListeners.has(listener)) listener(delivered);
     }
-
     for (const sub of [...trackSubscriptions]) {
       if (destroyed) return;
       if (!trackSubscriptions.has(sub)) continue;
-
       const nextValue = evaluateTrackAt(sub.trackId, delivered.timeMs);
-
       if (!sub.isEqual(sub.lastValue, nextValue)) {
         sub.lastValue = nextValue;
         sub.listener(nextValue, delivered);
@@ -290,12 +244,10 @@ export function createTimeline<
 
   const flushEmission = () => {
     if (emitting || destroyed) return;
-
     emitting = true;
     try {
       deliverSnapshot();
       let iterations = 0;
-
       while (pendingActions.length > 0) {
         if (destroyed) break;
         iterations += 1;
@@ -305,14 +257,8 @@ export function createTimeline<
             'Timeline re-entrant listener updates exceeded 32 nested cycles.'
           );
         }
-
-        const nextAction = pendingActions.shift();
-
-        if (!nextAction) break;
-        nextAction();
-        if (!destroyed && commitState()) {
-          deliverSnapshot();
-        }
+        pendingActions.shift()?.();
+        if (!destroyed && commitState()) deliverSnapshot();
       }
     } finally {
       emitting = false;
@@ -324,32 +270,22 @@ export function createTimeline<
     previewSnapshot: () => TimelineSnapshot
   ): TimelineSnapshot => {
     if (destroyed) return snapshot;
-
     if (emitting) {
       const preview = previewSnapshot();
-
       pendingActions.push(apply);
-
       return preview;
     }
-
     apply();
-    if (commitState()) {
-      flushEmission();
-    }
-
+    if (commitState()) flushEmission();
     return snapshot;
   };
 
   const scheduleNextFrame = () => {
     if (!playing || destroyed || cancelScheduledFrame) return;
-
     cancelScheduledFrame = driver.scheduleFrame((nowMs) => {
       cancelScheduledFrame = null;
       if (!playing || destroyed) return;
-
       assertFiniteNumber(nowMs, 'clock frame timestamp');
-
       if (anchorNowMs === null || lastTickNowMs === null) {
         anchorTimeMs = timeMs;
         anchorNowMs = nowMs;
@@ -357,21 +293,15 @@ export function createTimeline<
         scheduleNextFrame();
         return;
       }
-
-      const rawDt = Math.max(0, nowMs - lastTickNowMs);
-
-      if (rawDt > maxStepMs) {
+      if (Math.max(0, nowMs - lastTickNowMs) > maxStepMs) {
         anchorTimeMs = timeMs;
         anchorNowMs = nowMs - maxStepMs;
       }
       lastTickNowMs = nowMs;
-
-      const elapsedMs = Math.max(0, nowMs - anchorNowMs) * playbackRate;
-      const targetTimeMs = anchorTimeMs + elapsedMs;
-
+      const targetTimeMs =
+        anchorTimeMs + Math.max(0, nowMs - anchorNowMs) * playbackRate;
       if (loop) {
         const wrapped = wrapHalfOpen(targetTimeMs, durationMs);
-
         if (targetTimeMs >= durationMs) {
           anchorTimeMs = wrapped;
           anchorNowMs = nowMs;
@@ -387,33 +317,23 @@ export function createTimeline<
         timeMs = targetTimeMs;
         frame = Math.min(totalFrames, timeMsToFrame(timeMs, fps));
       }
-
-      if (commitState()) {
-        flushEmission();
-      }
-      if (playing && !destroyed) {
-        scheduleNextFrame();
-      }
+      if (commitState()) flushEmission();
+      if (playing && !destroyed) scheduleNextFrame();
     });
-  };
-
-  const applySeekTime = (targetMs: number) => {
-    timeMs = clampClosed(targetMs, durationMs);
-    frame = Math.min(totalFrames, timeMsToFrame(timeMs, fps));
-    resetAnchor();
   };
 
   const computeSeekFrameTarget = (
     rawFrame: number,
     curDurationMs: number,
     curTotalFrames: number
-  ): { nextFrame: number; nextTimeMs: number } => {
+  ) => {
     const rounded = Math.round(rawFrame);
     const nextFrame =
       rounded <= 0 ? 0 : rounded >= curTotalFrames ? curTotalFrames : rounded;
-    const nextTimeMs = Math.min(curDurationMs, frameToTimeMs(nextFrame, fps));
-
-    return { nextFrame, nextTimeMs };
+    return {
+      nextFrame,
+      nextTimeMs: Math.min(curDurationMs, frameToTimeMs(nextFrame, fps)),
+    };
   };
 
   const applySeekFrame = (targetFrame: number) => {
@@ -422,43 +342,20 @@ export function createTimeline<
       durationMs,
       totalFrames
     );
-
     frame = resolved.nextFrame;
     timeMs = resolved.nextTimeMs;
     resetAnchor();
   };
 
-  const computeStepTime = (
-    curTimeMs: number,
-    deltaMs: number,
-    curDurationMs: number,
-    curLoop: boolean,
-    curRate: number
-  ): { nextFrame: number; nextPlaying: boolean; nextTimeMs: number } => {
-    const rawTarget = curTimeMs + deltaMs * curRate;
-
-    if (curLoop) {
-      const nextTimeMs = wrapHalfOpen(rawTarget, curDurationMs);
-
-      return {
-        nextFrame: Math.min(
-          timeMsToFrame(curDurationMs, fps),
-          timeMsToFrame(nextTimeMs, fps)
-        ),
-        nextPlaying: playing,
-        nextTimeMs,
-      };
-    }
-
-    const nextTimeMs = clampClosed(rawTarget, curDurationMs);
-    const reachedEnd = deltaMs > 0 && rawTarget >= curDurationMs;
-
+  const computeStepTime = (deltaMs: number) => {
+    const rawTarget = timeMs + deltaMs * playbackRate;
+    const nextTimeMs = loop
+      ? wrapHalfOpen(rawTarget, durationMs)
+      : clampClosed(rawTarget, durationMs);
     return {
-      nextFrame: Math.min(
-        timeMsToFrame(curDurationMs, fps),
-        timeMsToFrame(nextTimeMs, fps)
-      ),
-      nextPlaying: reachedEnd ? false : playing,
+      nextFrame: Math.min(totalFrames, timeMsToFrame(nextTimeMs, fps)),
+      nextPlaying:
+        !loop && deltaMs > 0 && rawTarget >= durationMs ? false : playing,
       nextTimeMs,
     };
   };
@@ -469,42 +366,25 @@ export function createTimeline<
   ) => {
     const track = getTrackOrThrow(trackId);
     const normalized = normalizeKeyframes(keyframes);
-
     runOrQueue(
       () => {
         track.keyframes = normalized;
         trackRevision += 1;
       },
-      () =>
-        makeSnapshot(
-          timeMs,
-          frame,
-          durationMs,
-          totalFrames,
-          playing,
-          loop,
-          playbackRate,
-          trackRevision + 1
-        )
+      () => makeSnapshot({ trackRevision: trackRevision + 1 })
     );
   };
 
   const destroy = () => {
     if (destroyed) return;
-
     destroyed = true;
     playing = false;
     pendingActions.length = 0;
     cancelFrameLoop();
     commitState();
-
     const cleanups = [...cleanupCallbacks];
-
     cleanupCallbacks.clear();
-    for (const cleanup of cleanups) {
-      cleanup();
-    }
-
+    for (const cleanup of cleanups) cleanup();
     frameListeners.clear();
     trackSubscriptions.clear();
   };
@@ -515,7 +395,6 @@ export function createTimeline<
     evaluate<K extends keyof TValues>(trackId: K, atMs?: number): TValues[K] {
       const resolvedTimeMs =
         atMs === undefined ? timeMs : assertFiniteNumber(atMs, 'timeMs');
-
       return evaluateTrackAt(String(trackId), resolvedTimeMs) as TValues[K];
     },
 
@@ -523,11 +402,9 @@ export function createTimeline<
       const resolvedTimeMs =
         atMs === undefined ? timeMs : assertFiniteNumber(atMs, 'timeMs');
       const result: Record<string, unknown> = {};
-
       for (const trackId of tracks.keys()) {
         result[trackId] = evaluateTrackAt(trackId, resolvedTimeMs);
       }
-
       return Object.freeze(result) as Readonly<TValues>;
     },
 
@@ -543,29 +420,17 @@ export function createTimeline<
 
     pause() {
       if (destroyed || !playing) return;
-
       runOrQueue(
         () => {
           playing = false;
           cancelFrameLoop();
         },
-        () =>
-          makeSnapshot(
-            timeMs,
-            frame,
-            durationMs,
-            totalFrames,
-            false,
-            loop,
-            playbackRate,
-            trackRevision
-          )
+        () => makeSnapshot({ playing: false })
       );
     },
 
     play() {
       if (destroyed || playing) return;
-
       runOrQueue(
         () => {
           if (!loop && timeMs >= durationMs) {
@@ -577,78 +442,49 @@ export function createTimeline<
           scheduleNextFrame();
         },
         () =>
-          makeSnapshot(
-            !loop && timeMs >= durationMs ? 0 : timeMs,
-            !loop && timeMs >= durationMs ? 0 : frame,
-            durationMs,
-            totalFrames,
-            true,
-            loop,
-            playbackRate,
-            trackRevision
-          )
+          makeSnapshot({
+            frame: !loop && timeMs >= durationMs ? 0 : frame,
+            playing: true,
+            timeMs: !loop && timeMs >= durationMs ? 0 : timeMs,
+          })
       );
     },
 
     seek(targetMs: number): TimelineSnapshot {
       assertFiniteNumber(targetMs, 'timeMs');
-
       return runOrQueue(
         () => {
-          applySeekTime(targetMs);
+          timeMs = clampClosed(targetMs, durationMs);
+          frame = Math.min(totalFrames, timeMsToFrame(timeMs, fps));
+          resetAnchor();
         },
         () => {
           const nextTimeMs = clampClosed(targetMs, durationMs);
-          const nextFrame = Math.min(
-            totalFrames,
-            timeMsToFrame(nextTimeMs, fps)
-          );
-
-          return makeSnapshot(
-            nextTimeMs,
-            nextFrame,
-            durationMs,
-            totalFrames,
-            playing,
-            loop,
-            playbackRate,
-            trackRevision
-          );
+          return makeSnapshot({
+            frame: Math.min(totalFrames, timeMsToFrame(nextTimeMs, fps)),
+            timeMs: nextTimeMs,
+          });
         }
       );
     },
 
     seekFrame(targetFrame: number): TimelineSnapshot {
       assertFiniteNumber(targetFrame, 'frame');
-
       return runOrQueue(
+        () => applySeekFrame(targetFrame),
         () => {
-          applySeekFrame(targetFrame);
-        },
-        () => {
-          const resolved = computeSeekFrameTarget(
+          const r = computeSeekFrameTarget(
             targetFrame,
             durationMs,
             totalFrames
           );
-
-          return makeSnapshot(
-            resolved.nextTimeMs,
-            resolved.nextFrame,
-            durationMs,
-            totalFrames,
-            playing,
-            loop,
-            playbackRate,
-            trackRevision
-          );
+          return makeSnapshot({ frame: r.nextFrame, timeMs: r.nextTimeMs });
         }
       );
     },
 
     setDurationMs(nextDurationMs: number): TimelineSnapshot {
       assertPositiveFinite(nextDurationMs, 'durationMs');
-
       return runOrQueue(
         () => {
           durationMs = nextDurationMs;
@@ -664,65 +500,34 @@ export function createTimeline<
         () => {
           const nextTotalFrames = timeMsToFrame(nextDurationMs, fps);
           const nextTimeMs = clampClosed(timeMs, nextDurationMs);
-          const nextFrame = Math.min(
-            nextTotalFrames,
-            timeMsToFrame(nextTimeMs, fps)
-          );
-
-          return makeSnapshot(
-            nextTimeMs,
-            nextFrame,
-            nextDurationMs,
-            nextTotalFrames,
-            playing,
-            loop,
-            playbackRate,
-            trackRevision
-          );
+          return makeSnapshot({
+            durationMs: nextDurationMs,
+            frame: Math.min(nextTotalFrames, timeMsToFrame(nextTimeMs, fps)),
+            timeMs: nextTimeMs,
+            totalFrames: nextTotalFrames,
+          });
         }
       );
     },
 
     setLoop(nextLoop: boolean): TimelineSnapshot {
       const normalized = Boolean(nextLoop);
-
       return runOrQueue(
         () => {
           loop = normalized;
         },
-        () =>
-          makeSnapshot(
-            timeMs,
-            frame,
-            durationMs,
-            totalFrames,
-            playing,
-            normalized,
-            playbackRate,
-            trackRevision
-          )
+        () => makeSnapshot({ loop: normalized })
       );
     },
 
     setPlaybackRate(nextRate: number): TimelineSnapshot {
       assertPositiveFinite(nextRate, 'playbackRate');
-
       return runOrQueue(
         () => {
           playbackRate = nextRate;
           resetAnchor();
         },
-        () =>
-          makeSnapshot(
-            timeMs,
-            frame,
-            durationMs,
-            totalFrames,
-            playing,
-            loop,
-            nextRate,
-            trackRevision
-          )
+        () => makeSnapshot({ playbackRate: nextRate })
       );
     },
 
@@ -731,30 +536,19 @@ export function createTimeline<
       keyframes: ReadonlyArray<TimelineKeyframe<TValues[K]>>
     ): void {
       const key = String(trackId);
-      const track = getTrackOrThrow(key);
-
-      if (track.bound) {
+      if (getTrackOrThrow(key).bound) {
         throw new Error(
           `Cannot call setTrackKeyframes("${key}") while bound to a record set. Update the record set or unbind first.`
         );
       }
-
       setTrackKeyframesInternal(key, keyframes);
     },
 
     step(deltaMs: number): TimelineSnapshot {
       assertFiniteNumber(deltaMs, 'deltaMs');
-
       return runOrQueue(
         () => {
-          const resolved = computeStepTime(
-            timeMs,
-            deltaMs,
-            durationMs,
-            loop,
-            playbackRate
-          );
-
+          const resolved = computeStepTime(deltaMs);
           timeMs = resolved.nextTimeMs;
           frame = resolved.nextFrame;
           if (!resolved.nextPlaying && playing) {
@@ -764,24 +558,12 @@ export function createTimeline<
           resetAnchor();
         },
         () => {
-          const resolved = computeStepTime(
-            timeMs,
-            deltaMs,
-            durationMs,
-            loop,
-            playbackRate
-          );
-
-          return makeSnapshot(
-            resolved.nextTimeMs,
-            resolved.nextFrame,
-            durationMs,
-            totalFrames,
-            resolved.nextPlaying,
-            loop,
-            playbackRate,
-            trackRevision
-          );
+          const r = computeStepTime(deltaMs);
+          return makeSnapshot({
+            frame: r.nextFrame,
+            playing: r.nextPlaying,
+            timeMs: r.nextTimeMs,
+          });
         }
       );
     },
@@ -789,50 +571,26 @@ export function createTimeline<
     stepFrames(deltaFrames = 1): TimelineSnapshot {
       assertFiniteNumber(deltaFrames, 'deltaFrames');
       const integerDelta = Math.trunc(deltaFrames);
-
+      const nextTarget = () =>
+        loop && totalFrames > 0
+          ? (((frame + integerDelta) % totalFrames) + totalFrames) % totalFrames
+          : frame + integerDelta;
       return runOrQueue(
+        () => applySeekFrame(nextTarget()),
         () => {
-          if (loop && totalFrames > 0) {
-            const wrappedFrame =
-              (((frame + integerDelta) % totalFrames) + totalFrames) %
-              totalFrames;
-
-            applySeekFrame(wrappedFrame);
-          } else {
-            applySeekFrame(frame + integerDelta);
-          }
-        },
-        () => {
-          const nextTargetFrame =
-            loop && totalFrames > 0
-              ? (((frame + integerDelta) % totalFrames) + totalFrames) %
-                totalFrames
-              : frame + integerDelta;
-          const resolved = computeSeekFrameTarget(
-            nextTargetFrame,
+          const r = computeSeekFrameTarget(
+            nextTarget(),
             durationMs,
             totalFrames
           );
-
-          return makeSnapshot(
-            resolved.nextTimeMs,
-            resolved.nextFrame,
-            durationMs,
-            totalFrames,
-            playing,
-            loop,
-            playbackRate,
-            trackRevision
-          );
+          return makeSnapshot({ frame: r.nextFrame, timeMs: r.nextTimeMs });
         }
       );
     },
 
     subscribe(listener: (snapshot: TimelineSnapshot) => void): () => void {
       if (destroyed) return () => {};
-
       frameListeners.add(listener);
-
       return () => {
         frameListeners.delete(listener);
       };
@@ -844,10 +602,8 @@ export function createTimeline<
       isEqual: (previous: TValues[K], next: TValues[K]) => boolean = Object.is
     ): () => void {
       const key = String(trackId);
-
       getTrackOrThrow(key);
       if (destroyed) return () => {};
-
       const sub: TrackSubscription<unknown> = {
         isEqual: isEqual as (previous: unknown, next: unknown) => boolean,
         lastValue: evaluateTrackAt(key, timeMs),
@@ -857,9 +613,7 @@ export function createTimeline<
         ) => void,
         trackId: key,
       };
-
       trackSubscriptions.add(sub);
-
       return () => {
         trackSubscriptions.delete(sub);
       };
@@ -869,13 +623,9 @@ export function createTimeline<
       assertFiniteNumber(externalTimeMs, 'externalTimeMs');
       assertNonNegativeFinite(toleranceMs, 'toleranceMs');
       if (destroyed) return false;
-
       const clamped = clampClosed(externalTimeMs, durationMs);
-
       if (Math.abs(timeMs - clamped) <= toleranceMs) return false;
-
       timeline.seek(clamped);
-
       return true;
     },
   };
@@ -883,20 +633,18 @@ export function createTimeline<
   TIMELINE_CONTROLLERS.set(timeline, {
     bindTrack: (trackId) => {
       const track = getTrackOrThrow(trackId);
-
       if (track.bound) {
         throw new Error(
           `Timeline track "${trackId}" is already bound to a record set.`
         );
       }
       track.bound = true;
-
       let active = true;
-
       return {
         setKeyframes: (keyframes) => {
-          if (!active || destroyed) return;
-          setTrackKeyframesInternal(trackId, keyframes);
+          if (active && !destroyed) {
+            setTrackKeyframesInternal(trackId, keyframes);
+          }
         },
         unbind: () => {
           if (!active) return;
@@ -909,11 +657,9 @@ export function createTimeline<
     registerCleanup: (cleanup) => {
       if (destroyed) {
         cleanup();
-
         return () => {};
       }
       cleanupCallbacks.add(cleanup);
-
       return () => {
         cleanupCallbacks.delete(cleanup);
       };

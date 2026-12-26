@@ -7,6 +7,8 @@ import {
   type Editor,
   HOOK_ON_COMMIT,
   isSafeObjectKey,
+  type PluginHandle,
+  type PluginNode,
   provide,
   sameValue,
   type SessionHost,
@@ -15,14 +17,14 @@ import {
 import { validateSharedStateRecords } from '../../core/persistence';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
 import { LOCAL_SYNC_INTERNAL_PORT } from '../api';
-import { buildDocumentDiffSteps } from '../ot-primitives';
+import { buildDocumentDiffSteps } from '../ot';
 import {
   BlindRelayCore,
   createMemoryRelayStore,
   createStorageAdapterRelayStore,
   mapRelayErrorToFailure,
 } from './blind-relay-core';
-import { UTF8_DECODER, UTF8_ENCODER } from './crypto';
+import { cmpStr, createAsyncQueue, UTF8_DECODER, UTF8_ENCODER } from './crypto';
 import {
   type BlindRelay,
   type BlindRelayEpochResult,
@@ -35,8 +37,6 @@ import {
   type E2eeMemberInput,
   type EncryptedEnvelope,
   encryptEnvelope,
-  type EnvelopeAuditMetadata,
-  evaluateEnvelopeRevocationAccess,
   type KeyEpochId,
   type KeyEpochRecord,
   type LaggingWriterSummary,
@@ -51,10 +51,8 @@ import {
   type VerifyKeyEpochGraphResult,
   type VersionVector,
 } from './e2ee';
-import type { E2eeMemberRole } from './ratchet-geometry';
+import { compareEpochsByDepth, type E2eeMemberRole } from './ratchet-geometry';
 import { memoryStorageAdapter } from './storage-adapters';
-
-export * from './e2ee';
 
 /** A stored oplog chunk could not be decoded or admitted. */
 export class LocalSyncError extends Error {
@@ -146,10 +144,7 @@ export type OplogImportResult =
       status: 'conflict';
       versionVector: VersionVector;
     }>
-  | Readonly<{
-      message: string;
-      status: 'invalid';
-    }>;
+  | Readonly<{ message: string; status: 'invalid' }>;
 
 /** Options controlling full or shallow compaction of a local oplog. */
 export interface OplogCompactOptions {
@@ -245,7 +240,7 @@ export type LocalSyncStatus = Readonly<{
     | Readonly<{ error: Error; phase: 'error' }>
   );
 
-/** Configuration options for `localSync` and `LocalSyncPlugin`. */
+/** Configuration options for `LocalSyncPlugin`. */
 export interface LocalSyncPluginOptions {
   readonly autoMergeEpochs?: boolean;
   readonly compactAfterOps?: number;
@@ -300,70 +295,44 @@ export interface LocalSyncApi {
 
 /** Creates an in-process blind relay storing and validating encrypted epochs and envelopes. */
 export function createBlindRelay(options: BlindRelayOptions = {}): BlindRelay {
-  const store = options.storage
-    ? createStorageAdapterRelayStore<KeyEpochRecord, EncryptedEnvelope>(
-        options.storage
-      )
-    : createMemoryRelayStore<KeyEpochRecord, EncryptedEnvelope>();
-  const core = new BlindRelayCore<
-    KeyEpochRecord,
-    EncryptedEnvelope,
-    EnvelopeAuditMetadata,
-    VerifiedKeyEpochGraph
-  >({
-    allowBootstrapGenesis: options.allowBootstrapGenesis,
-    maxConcurrentHeads: options.maxConcurrentHeads,
-    maxEnvelopeBytes: options.maxEnvelopeBytes,
-    maxEpochBytes: options.maxEpochBytes,
-    maxStaleEpochLag: options.maxStaleEpochLag,
-    store,
-    trustedGenesisEpochId: options.trustedGenesisEpochId,
-    verifier: {
-      evaluateEnvelopeRevocationAccess: (env, targetEpoch, verified) =>
-        evaluateEnvelopeRevocationAccess(env, targetEpoch, verified),
-      verifyKeyEpochGraph: (records, opts) =>
-        verifyKeyEpochGraph(records, opts),
-    },
+  const core = new BlindRelayCore({
+    ...options,
+    store: options.storage
+      ? createStorageAdapterRelayStore(options.storage)
+      : createMemoryRelayStore(),
   });
-  const listenersByScope = new Map<
-    string,
-    Set<(ev: BlindRelayEvent) => void>
-  >();
-  const scopeKey = (spaceId: string, docId: string) =>
-    `${JSON.stringify(spaceId)}:${JSON.stringify(docId)}`;
+  const listeners = new Map<string, Set<(ev: BlindRelayEvent) => void>>();
+  const sk = (s: string, d: string) =>
+    `${JSON.stringify(s)}:${JSON.stringify(d)}`;
+  const emit = (k: string, ev: BlindRelayEvent) => {
+    for (const l of listeners.get(k) ?? []) l(ev);
+  };
 
   return {
-    listEnvelopes: (spaceId, docId, listOptions) =>
-      core.listEnvelopes(scopeKey(spaceId, docId), listOptions),
-    listEpochs: (spaceId, docId) => core.getEpochs(scopeKey(spaceId, docId)),
-    publishEnvelope: async (envelope) => {
-      const key = scopeKey(envelope?.spaceId ?? '', envelope?.docId ?? '');
+    listEnvelopes: (s, d, o) => core.listEnvelopes(sk(s, d), o),
+    listEpochs: (s, d) => core.getEpochs(sk(s, d)),
+    publishEnvelope: async (env) => {
+      const k = sk(env?.spaceId ?? '', env?.docId ?? '');
       try {
-        const res = await core.appendEnvelopeWithAudit(key, envelope);
-        const id = `env-${res.seq}`;
-        for (const l of listenersByScope.get(key) ?? []) {
-          l({ envelope: res.envelope, id, type: 'envelope' });
-        }
-        return { audit: res.audit, envelopeId: id, ok: true as const };
+        const r = await core.appendEnvelopeWithAudit(k, env);
+        const id = `env-${r.seq}`;
+        emit(k, { envelope: r.envelope, id, type: 'envelope' });
+        return { audit: r.audit, envelopeId: id, ok: true };
       } catch (error) {
         return mapRelayErrorToFailure<
           Extract<BlindRelayPublishResult, { readonly ok: false }>['reason']
         >(error);
       }
     },
-    publishEpoch: async (record) => {
-      const key = scopeKey(record?.spaceId ?? '', record?.docId ?? '');
+    publishEpoch: async (rec) => {
+      const k = sk(rec?.spaceId ?? '', rec?.docId ?? '');
       try {
-        const res = await core.appendEpochWithResult(key, record);
-        if (res.inserted) {
-          for (const l of listenersByScope.get(key) ?? []) {
-            l({ record: res.epoch, type: 'epoch' });
-          }
-        }
+        const r = await core.appendEpochWithResult(k, rec);
+        if (r.inserted) emit(k, { record: r.epoch, type: 'epoch' });
         return {
-          hasConcurrentHeads: res.hasConcurrentHeads,
-          headEpochIds: res.headEpochIds,
-          ok: true as const,
+          hasConcurrentHeads: r.hasConcurrentHeads,
+          headEpochIds: r.headEpochIds,
+          ok: true,
         };
       } catch (error) {
         return mapRelayErrorToFailure<
@@ -371,17 +340,17 @@ export function createBlindRelay(options: BlindRelayOptions = {}): BlindRelay {
         >(error);
       }
     },
-    subscribe: (spaceId, docId, listener) => {
-      const key = scopeKey(spaceId, docId);
-      let set = listenersByScope.get(key);
+    subscribe: (s, d, l) => {
+      const k = sk(s, d);
+      let set = listeners.get(k);
       if (!set) {
         set = new Set();
-        listenersByScope.set(key, set);
+        listeners.set(k, set);
       }
-      set.add(listener);
+      set.add(l);
       return () => {
-        set?.delete(listener);
-        if (set && set.size === 0) listenersByScope.delete(key);
+        set?.delete(l);
+        if (!set?.size) listeners.delete(k);
       };
     },
   };
@@ -390,120 +359,99 @@ export function createBlindRelay(options: BlindRelayOptions = {}): BlindRelay {
 /** Creates a scoped in-memory `BlindRelayTransport` backed by a `BlindRelay`. */
 export function loopbackBlindRelayTransport(
   relay: BlindRelay,
-  options: Readonly<{ docId: string; spaceId: string }>
+  { docId, spaceId }: Readonly<{ docId: string; spaceId: string }>
 ): BlindRelayTransport {
-  const transport: BlindRelayTransport = {
-    listEnvelopes: (listOptions) =>
-      relay.listEnvelopes(options.spaceId, options.docId, listOptions),
-    listEpochs: () => relay.listEpochs(options.spaceId, options.docId),
-    publishEnvelope: (envelope) => relay.publishEnvelope(envelope),
-    publishEpoch: (record) => relay.publishEpoch(record),
-    subscribe: (listener) =>
-      relay.subscribe(options.spaceId, options.docId, listener),
+  return {
+    listEnvelopes: (o) => relay.listEnvelopes(spaceId, docId, o),
+    listEpochs: () => relay.listEpochs(spaceId, docId),
+    publishEnvelope: (e) => relay.publishEnvelope(e),
+    publishEpoch: (r) => relay.publishEpoch(r),
+    subscribe: (l) => relay.subscribe(spaceId, docId, l),
   };
-  return Object.freeze(transport);
 }
 
-interface OplogState {
-  readonly counter: number;
-  readonly doc: DocumentValue;
-  readonly vv: VersionVector;
-}
+type OplogState = Readonly<{
+  counter: number;
+  doc: DocumentValue;
+  vv: VersionVector;
+}>;
+type StoredFrame = Readonly<{
+  doc: DocumentValue;
+  frontiers: Frontiers;
+  kind: 'snapshot' | 'update';
+  peer: PeerId;
+  seq: number;
+  versionVector: VersionVector;
+}>;
 
-interface StoredOplogFrame {
-  readonly doc: DocumentValue;
-  readonly frontiers: Frontiers;
-  readonly kind: 'snapshot' | 'update';
-  readonly peer: PeerId;
-  readonly seq: number;
-  readonly versionVector: VersionVector;
-}
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null;
+const isInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const noop = () => undefined;
+const ENV_STR = [
+  'ciphertext',
+  'docId',
+  'epochId',
+  'iv',
+  'sig',
+  'spaceId',
+] as const;
 
-function isEncryptedEnvelopeLike(value: unknown): value is EncryptedEnvelope {
-  if (typeof value !== 'object' || value === null) return false;
-  const rec = value as Record<string, unknown>;
-  return (
-    rec.algorithm === 'aes-256-gcm+hkdf+ed25519' &&
-    typeof rec.ciphertext === 'string' &&
-    typeof rec.docId === 'string' &&
-    typeof rec.epochId === 'string' &&
-    typeof rec.iv === 'string' &&
-    typeof rec.sig === 'string' &&
-    typeof rec.spaceId === 'string'
-  );
-}
+const isEnvLike = (v: unknown): v is EncryptedEnvelope =>
+  isRec(v) &&
+  v.algorithm === 'aes-256-gcm+hkdf+ed25519' &&
+  ENV_STR.every((k) => typeof v[k] === 'string');
+const isDocLike = (v: unknown): v is DocumentValue =>
+  isRec(v) && Array.isArray(v.children);
+const isFrame = (v: unknown): v is StoredFrame =>
+  isRec(v) &&
+  (v.kind === 'snapshot' || v.kind === 'update') &&
+  isDocLike(v.doc);
 
-function isDocumentValueLike(value: unknown): value is DocumentValue {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    Array.isArray((value as { children?: unknown }).children)
-  );
-}
+const vvSeq = (v: VersionVector | undefined, k: string): number =>
+  v && isSafeObjectKey(k) && Object.hasOwn(v, k) && isInt(v[k]) ? v[k] : 0;
 
-function isStoredOplogFrame(value: unknown): value is StoredOplogFrame {
-  if (typeof value !== 'object' || value === null) return false;
-  const rec = value as Record<string, unknown>;
-  return (
-    (rec.kind === 'snapshot' || rec.kind === 'update') &&
-    isDocumentValueLike(rec.doc)
-  );
-}
-
-function mergeVersionVectors(
-  target: Record<string, number>,
-  incoming?: VersionVector
-): void {
-  if (!incoming) return;
-  for (const [peerKey, seq] of Object.entries(incoming)) {
-    if (
-      !isSafeObjectKey(peerKey) ||
-      typeof seq !== 'number' ||
-      !Number.isSafeInteger(seq) ||
-      seq < 0
-    ) {
-      continue;
-    }
-    const prev = Object.hasOwn(target, peerKey) ? target[peerKey] : 0;
-    if (seq > prev) target[peerKey] = seq;
+function mergeVv(target: Record<string, number>, inc?: VersionVector) {
+  if (!inc) return;
+  for (const [p, c] of Object.entries(inc)) {
+    if (isSafeObjectKey(p) && isInt(c) && c > vvSeq(target, p)) target[p] = c;
   }
 }
 
-function getSafeVvSeq(
-  vector: Readonly<Record<string, number>> | undefined,
-  peerKey: string
-): number {
-  if (!vector || !isSafeObjectKey(peerKey) || !Object.hasOwn(vector, peerKey)) {
-    return 0;
+function vvDominates(
+  inc: VersionVector | undefined,
+  loc: Readonly<Record<string, number>>,
+  strict: boolean
+): boolean {
+  if (!inc) return false;
+  let hasIn = false;
+  for (const [p, c] of Object.entries(inc)) {
+    if (!isSafeObjectKey(p)) continue;
+    if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) return false;
+    if (c > 0) hasIn = true;
+    if (c > vvSeq(loc, p)) return false;
   }
-  const value = vector[peerKey];
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : 0;
+  return strict
+    ? Object.entries(loc).some(
+        ([p, c]) =>
+          isSafeObjectKey(p) &&
+          typeof c === 'number' &&
+          c > 0 &&
+          c > vvSeq(inc, p)
+      )
+    : hasIn ||
+        Object.entries(loc).some(
+          ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
+        );
 }
 
-function formatOpKeySegment(peer: PeerId, seq: number): string {
-  return `${peer}:${String(seq).padStart(12, '0')}`;
-}
-
-function extractOpChunkSeq(chunk: StorageChunk): number {
-  const last = chunk.key.at(-1) ?? '';
-  const colonIdx = last.lastIndexOf(':');
-  if (colonIdx === -1) return 0;
-  const parsed = Number.parseInt(last.slice(colonIdx + 1), 10);
-  return Number.isSafeInteger(parsed) ? parsed : 0;
-}
-
-function sortOpChunks(chunks: readonly StorageChunk[]): StorageChunk[] {
-  return [...chunks].sort((a, b) => {
-    const sa = extractOpChunkSeq(a);
-    const sb = extractOpChunkSeq(b);
-    if (sa !== sb) return sa - sb;
-    const ka = a.key.join('\0');
-    const kb = b.key.join('\0');
-    return ka < kb ? -1 : ka > kb ? 1 : 0;
-  });
-}
+const chunkSeq = (c: StorageChunk): number => {
+  const last = c.key.at(-1) ?? '';
+  const i = last.lastIndexOf(':');
+  const n = i === -1 ? 0 : Number.parseInt(last.slice(i + 1), 10);
+  return Number.isSafeInteger(n) ? n : 0;
+};
 
 function mergeColdFields(
   base: DocumentValue,
@@ -513,62 +461,133 @@ function mergeColdFields(
 ): DocumentValue {
   const mergeMap = <T>(
     kind: LocalSyncConflict['kind'],
-    before: Readonly<Record<string, T>> = {},
-    here: Readonly<Record<string, T>> = {},
-    incoming: Readonly<Record<string, T>> = {},
-    collection?: string
+    b: Readonly<Record<string, T>> = {},
+    l: Readonly<Record<string, T>> = {},
+    r: Readonly<Record<string, T>> = {},
+    col?: string
   ) => {
-    const result = new Map(Object.entries(here));
-    for (const key of new Set([
-      ...Object.keys(before),
-      ...Object.keys(incoming),
-    ])) {
-      const original = Object.hasOwn(before, key) ? before[key] : undefined;
-      const value = Object.hasOwn(incoming, key) ? incoming[key] : undefined;
-      const current = result.get(key);
-      if (sameValue(value, original) || sameValue(value, current)) continue;
-      if (!sameValue(current, original)) {
+    const res = new Map(Object.entries(l));
+    for (const k of new Set([...Object.keys(b), ...Object.keys(r)])) {
+      const o = Object.hasOwn(b, k) ? b[k] : undefined;
+      const v = Object.hasOwn(r, k) ? r[k] : undefined;
+      const c = res.get(k);
+      if (sameValue(v, o) || sameValue(v, c)) continue;
+      if (!sameValue(c, o)) {
         conflicts.push({
-          base: original,
-          id: JSON.stringify([kind, collection, key]),
+          base: o,
+          id: JSON.stringify([kind, col, k]),
           kind,
-          local: current,
+          local: c,
           path: [],
-          remote: value,
+          remote: v,
         });
-      } else if (value === undefined) result.delete(key);
-      else result.set(key, value);
+      } else if (v === undefined) res.delete(k);
+      else res.set(k, v);
     }
-    return Object.fromEntries(result);
+    return Object.fromEntries(res);
   };
   const meta = mergeMap('property', base.meta, local.meta, remote.meta);
   const roots = mergeMap('root', base.roots, local.roots, remote.roots);
-  const records = new Map(Object.entries(local.records ?? {}));
+  const recs = new Map(Object.entries(local.records ?? {}));
   for (const name of new Set([
     ...Object.keys(base.records ?? {}),
     ...Object.keys(remote.records ?? {}),
   ])) {
     if (!isSafeObjectKey(name)) continue;
-    const entries = mergeMap(
+    const e = mergeMap(
       'record',
       base.records?.[name],
       local.records?.[name],
       remote.records?.[name],
       name
     );
-    if (Object.keys(entries).length) records.set(name, entries);
-    else records.delete(name);
+    if (Object.keys(e).length) recs.set(name, e);
+    else recs.delete(name);
   }
   return {
     children: local.children,
     ...(Object.keys(meta).length ? { meta } : {}),
-    ...(records.size ? { records: Object.fromEntries(records) } : {}),
+    ...(recs.size ? { records: Object.fromEntries(recs) } : {}),
     ...(Object.keys(roots).length ? { roots } : {}),
   };
 }
 
-interface InternalLocalOplog extends LocalOplog {
-  readonly addEpoch: (record: KeyEpochRecord) => Promise<VerifiedKeyEpochGraph>;
+function mergeBlocks(
+  base: DocumentValue,
+  localDoc: DocumentValue,
+  remoteDoc: DocumentValue
+): readonly [LocalSyncConflict[], DocumentValue] {
+  type Block = DocumentValue['children'][number];
+  type BKey = string | number;
+  const idx = (doc: DocumentValue) => {
+    const m = new Map<BKey, Block>();
+    doc.children.forEach((b, i) => {
+      const id = 'id' in b ? b.id : undefined;
+      m.set(typeof id === 'string' && id && !m.has(id) ? id : i, b);
+    });
+    return m;
+  };
+  const orig = idx(base);
+  const loc = idx(localDoc);
+  const rem = idx(remoteDoc);
+  const lOrd = [...loc.keys()];
+  const rOrd = [...rem.keys()];
+  const ord = sameValue(lOrd, [...orig.keys()]) ? rOrd : lOrd;
+  const prim = new Set(ord);
+  const before = new Map<BKey, BKey[]>();
+  let pend: BKey[] = [];
+  for (const k of ord === lOrd ? rOrd : lOrd) {
+    if (!prim.has(k)) pend.push(k);
+    else if (pend.length) {
+      before.set(k, pend);
+      pend = [];
+    }
+  }
+  const conflicts: LocalSyncConflict[] = [];
+  const children: Block[] = [];
+  for (const k of [
+    ...ord.flatMap((ok) => [...(before.get(ok) ?? []), ok]),
+    ...pend,
+  ]) {
+    const ln = loc.get(k);
+    const rn = rem.get(k);
+    const bn = orig.get(k);
+    if (sameValue(ln, rn)) {
+      if (ln !== undefined) children.push(cloneValue(ln));
+      continue;
+    }
+    const lc = !sameValue(ln, bn);
+    const rc = !sameValue(rn, bn);
+    if (lc && rc) {
+      const i = children.length;
+      conflicts.push({
+        base: cloneValue(bn),
+        branchValue: cloneValue(rn),
+        id: `conflict:${i}:${k}`,
+        kind: 'text-overlap',
+        local: cloneValue(ln),
+        parentValue: cloneValue(ln),
+        path: [i],
+        reason: 'Concurrent edits to the same block',
+        remote: cloneValue(rn),
+      });
+      if (ln !== undefined) children.push(cloneValue(ln));
+    } else if (rc) {
+      if (rn !== undefined) children.push(cloneValue(rn));
+    } else if (ln !== undefined) {
+      children.push(cloneValue(ln));
+    }
+  }
+  return [
+    conflicts,
+    { ...localDoc, children: children.length ? children : localDoc.children },
+  ];
+}
+
+interface InternalOplog extends LocalOplog {
+  readonly addEpochs: (
+    records: readonly KeyEpochRecord[]
+  ) => Promise<VerifiedKeyEpochGraph>;
   readonly applyResolvedDocument: (nextDoc: DocumentValue) => void;
   readonly getEpochs: () => readonly KeyEpochRecord[];
   readonly hydrateFromStorage: () => Promise<boolean>;
@@ -579,12 +598,12 @@ interface InternalLocalOplog extends LocalOplog {
 function createInternalLocalOplog(
   options: CreateLocalOplogOptions,
   host?: SessionHost
-): InternalLocalOplog {
+): InternalOplog {
   const storage = options.storage ?? memoryStorageAdapter();
   const ns = options.namespace ?? 'oplog';
   const { docId } = options;
   const peer = options.peerId ?? options.e2ee?.identity.deviceId ?? 'local';
-  const readLiveDoc = (): DocumentValue | undefined =>
+  const readLive = (): DocumentValue | undefined =>
     host
       ? host.getValue()
       : options.editor
@@ -592,1264 +611,723 @@ function createInternalLocalOplog(
         : undefined;
   let currentDoc: DocumentValue = cloneValue(
     options.initialValue ??
-      readLiveDoc() ?? {
-        children: [{ children: [{ text: '' }], type: 'p' }],
-      }
+      readLive() ?? { children: [{ children: [{ text: '' }], type: 'p' }] }
   );
-  const validateDocument = (doc: DocumentValue) => {
-    if (!isDocumentValueLike(doc)) {
-      throw new LocalSyncError(
-        'invalid-payload',
-        'Expected an oplog document with children.'
-      );
+  const validateDoc = (doc: DocumentValue) => {
+    if (!isDocLike(doc)) {
+      throw new LocalSyncError('invalid-payload', 'Invalid document');
     }
     validateSharedStateRecords(doc.records);
     options.editor?.state.schema.assertDocument(doc, { unknown: 'preserve' });
   };
-  validateDocument(currentDoc);
-  let initial: OplogState = {
-    counter: 0,
-    doc: cloneValue(currentDoc),
-    vv: {},
-  };
+  validateDoc(currentDoc);
+
+  let initial: OplogState = { counter: 0, doc: cloneValue(currentDoc), vv: {} };
   let base: Pick<OplogState, 'doc' | 'vv'> = initial;
   let flushed = initial;
   let counter = 0;
   let storageSeq = 0;
-  let localCommitCount = 0;
+  let localCommits = 0;
   let destroyed = false;
-  let isAdopting = false;
-  const pendingRelayEnvelopes: EncryptedEnvelope[] = [];
-  const drainPendingRelayEnvelopes = async (): Promise<void> => {
-    const relay = options.e2ee?.relay;
-    if (!relay || pendingRelayEnvelopes.length === 0) return;
-    while (pendingRelayEnvelopes.length > 0) {
-      if (destroyed) break;
-      const next = pendingRelayEnvelopes[0];
-      try {
-        const res = await relay.publishEnvelope(next);
-        if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
-          break;
-        }
-        pendingRelayEnvelopes.shift();
-      } catch {
-        break;
-      }
-    }
-  };
+  let adopting = false;
+  const pendingRelay: EncryptedEnvelope[] = [];
   const vv: Record<string, number> = {};
   const epochs: KeyEpochRecord[] = options.e2ee
     ? [...options.e2ee.initialEpochs]
     : [];
-  const createQueue = () => {
-    let tail: Promise<unknown> = Promise.resolve();
-    return <T>(fn: () => Promise<T>): Promise<T> => {
-      const task = tail.then(fn);
-      tail = task.then(
-        () => undefined,
-        () => undefined
-      );
-      return task;
-    };
-  };
-  const enqueueOp = createQueue();
-  const allocStorageSeq = (): number => {
-    storageSeq += 1;
-    return storageSeq;
-  };
-
-  const snapshotKey: StorageKey = [ns, docId, 'snapshot'];
+  const enqueueOp = createAsyncQueue();
+  const snapKey: StorageKey = [ns, docId, 'snapshot'];
   const opsPrefix: StorageKey = [ns, docId, 'ops'];
-
-  const adoptIntoMountedSession = (targetDoc: DocumentValue): void => {
-    const liveBefore = readLiveDoc();
-    if (!liveBefore) return;
-    const steps = buildDocumentDiffSteps(liveBefore, targetDoc);
-    if (steps.length === 0) return;
-    isAdopting = true;
-    try {
-      const meta = { merge: false, origin: 'local-sync:hydrate', save: false };
-      if (host) {
-        host.applySteps(steps, meta);
-      } else if (options.editor) {
-        options.editor.applySteps(steps, meta);
+  const { e2ee } = options;
+  const e2eeScope = e2ee
+    ? {
+        docId,
+        spaceId: e2ee.spaceId,
+        trustedGenesisEpochId: e2ee.trustedGenesisEpochId,
       }
+    : null;
+
+  const adopt = (target: DocumentValue) => {
+    const live = readLive();
+    if (!live) return;
+    const steps = buildDocumentDiffSteps(live, target);
+    if (!steps.length) return;
+    adopting = true;
+    try {
+      const m = { merge: false, origin: 'local-sync:hydrate', save: false };
+      if (host) host.applySteps(steps, m);
+      else options.editor?.applySteps(steps, m);
     } finally {
-      isAdopting = false;
+      adopting = false;
     }
   };
 
-  const buildFrontiers = (
-    vector: Readonly<Record<string, number>> = vv
-  ): Frontiers =>
-    Object.entries(vector)
-      .filter(([, seq]) => seq > 0)
-      .map(([p, seq]) => ({ counter: seq, peer: p }));
+  const frontiersOf = (v: VersionVector = vv): Frontiers =>
+    Object.entries(v)
+      .filter(([, c]) => c > 0)
+      .map(([p, c]) => ({ counter: c, peer: p }));
 
-  const hasPositiveVvEntry = (
-    vector: Readonly<Record<string, number>>
-  ): boolean =>
-    Object.entries(vector).some(
-      ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
-    );
-
-  // A stable peer order gives both sides the same tie-break for overlapping auto edits.
-  const concurrentWinner = (local: VersionVector, incoming: VersionVector) => {
+  const concWinner = (l: VersionVector, inc: VersionVector) => {
     let first: 'local' | 'remote' | undefined;
-    const peers = new Set([...Object.keys(local), ...Object.keys(incoming)]);
-    for (const id of [...peers].sort()) {
-      const diff = getSafeVvSeq(local, id) - getSafeVvSeq(incoming, id);
-      if (!diff) continue;
-      const winner = diff > 0 ? 'local' : 'remote';
-      if (first && winner !== first) return first;
-      first = winner;
+    for (const id of [
+      ...new Set([...Object.keys(l), ...Object.keys(inc)]),
+    ].sort()) {
+      const d = vvSeq(l, id) - vvSeq(inc, id);
+      if (!d) continue;
+      const w = d > 0 ? 'local' : 'remote';
+      if (first && w !== first) return first;
+      first = w;
     }
     return undefined;
   };
 
-  const detectConcurrentBlockConflicts = (
-    mergeBase: DocumentValue,
-    localDoc: DocumentValue,
-    remoteDoc: DocumentValue
-  ): {
-    readonly conflicts: LocalSyncConflict[];
-    readonly mergedDoc: DocumentValue;
-  } => {
-    type Block = DocumentValue['children'][number];
-    type BlockKey = string | number;
-    const indexBlocks = (doc: DocumentValue) => {
-      const blocks = new Map<BlockKey, Block>();
-      for (const [index, block] of doc.children.entries()) {
-        const id = 'id' in block ? block.id : undefined;
-        blocks.set(
-          typeof id === 'string' && id && !blocks.has(id) ? id : index,
-          block
-        );
-      }
-      return blocks;
-    };
-    const original = indexBlocks(mergeBase);
-    const local = indexBlocks(localDoc);
-    const remote = indexBlocks(remoteDoc);
-    const localOrder = [...local.keys()];
-    const remoteOrder = [...remote.keys()];
-    const order = sameValue(localOrder, [...original.keys()])
-      ? remoteOrder
-      : localOrder;
-    const other = order === localOrder ? remoteOrder : localOrder;
-    const primary = new Set(order);
-    // Anchor insertions to the next surviving block, even when its index shifted.
-    const before = new Map<BlockKey, BlockKey[]>();
-    let pending: BlockKey[] = [];
-    for (const key of other) {
-      if (!primary.has(key)) {
-        pending.push(key);
-      } else if (pending.length) {
-        before.set(key, pending);
-        pending = [];
-      }
-    }
-    const keys = order
-      .flatMap((key) => [...(before.get(key) ?? []), key])
-      .concat(pending);
-    const conflicts: LocalSyncConflict[] = [];
-    const mergedChildren: Block[] = [];
-    for (const key of keys) {
-      const i = mergedChildren.length;
-      const localNode = local.get(key);
-      const remoteNode = remote.get(key);
-      const baseNode = original.get(key);
-
-      if (sameValue(localNode, remoteNode)) {
-        if (localNode !== undefined) mergedChildren.push(cloneValue(localNode));
-        continue;
-      }
-      const localChanged = !sameValue(localNode, baseNode);
-      const remoteChanged = !sameValue(remoteNode, baseNode);
-      if (localChanged && remoteChanged) {
-        const conflictId = `conflict:${i}:${key}`;
-        conflicts.push({
-          base: cloneValue(baseNode),
-          branchValue: cloneValue(remoteNode),
-          id: conflictId,
-          kind: 'text-overlap',
-          local: cloneValue(localNode),
-          parentValue: cloneValue(localNode),
-          path: [i],
-          reason: 'Concurrent edits to the same block',
-          remote: cloneValue(remoteNode),
-        });
-        if (localNode !== undefined) mergedChildren.push(cloneValue(localNode));
-      } else if (remoteChanged) {
-        if (remoteNode !== undefined) {
-          mergedChildren.push(cloneValue(remoteNode));
-        }
-      } else if (localNode !== undefined) {
-        mergedChildren.push(cloneValue(localNode));
-      }
-    }
-
-    return {
-      conflicts,
-      mergedDoc: {
-        ...localDoc,
-        children:
-          mergedChildren.length > 0 ? mergedChildren : localDoc.children,
-      },
-    };
-  };
-
-  const isStrictlyDominatedBy = (
-    incomingVv: VersionVector | undefined,
-    localVv: Readonly<Record<string, number>>
-  ): boolean => {
-    if (!incomingVv) return false;
-    const localEntries = Object.entries(localVv).filter(
-      ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
-    );
-    if (localEntries.length === 0) return false;
-    for (const [p, c] of Object.entries(incomingVv)) {
-      if (!isSafeObjectKey(p)) continue;
-      if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) return false;
-      if (c > getSafeVvSeq(localVv, p)) return false;
-    }
-    return localEntries.some(([p, c]) => c > getSafeVvSeq(incomingVv, p));
-  };
-
-  const isDominatedOrEqualBy = (
-    incomingVv: VersionVector | undefined,
-    localVv: Readonly<Record<string, number>>
-  ): boolean => {
-    if (!incomingVv) return false;
-    let hasIncoming = false;
-    for (const [p, c] of Object.entries(incomingVv)) {
-      if (!isSafeObjectKey(p)) continue;
-      if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) return false;
-      if (c > 0) hasIncoming = true;
-      if (c > getSafeVvSeq(localVv, p)) return false;
-    }
-    return hasIncoming || hasPositiveVvEntry(localVv);
-  };
-
-  const verifyCurrentEpochs = async (
-    candidateEpochs: readonly KeyEpochRecord[]
-  ): Promise<VerifyKeyEpochGraphResult> => {
-    if (!options.e2ee) {
-      return Object.freeze({
-        message: 'E2EE is not configured.',
-        ok: false as const,
-        reason: 'invalid' as const,
-      });
-    }
-    return verifyKeyEpochGraph(candidateEpochs, {
-      docId,
-      spaceId: options.e2ee.spaceId,
-      trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-    });
-  };
+  const verifyEpochs = (
+    cands: readonly KeyEpochRecord[]
+  ): Promise<VerifyKeyEpochGraphResult> =>
+    e2eeScope
+      ? verifyKeyEpochGraph(cands, e2eeScope)
+      : Promise.resolve({ message: 'No E2EE', ok: false, reason: 'invalid' });
 
   const liveState = (): OplogState => ({
     counter,
-    doc: cloneValue(readLiveDoc() ?? currentDoc),
+    doc: cloneValue(readLive() ?? currentDoc),
     vv: { ...vv },
   });
 
   const exportState = (mode: OplogExportMode): OplogState => {
     if (mode.mode === 'update' && mode.flushedOnly) return flushed;
-    const requested =
+    const req =
       mode.mode === 'shallow-snapshot'
         ? mode.frontiers
         : mode.mode === 'updates-in-range'
-          ? mode.spans.map(({ peer: writer, start, end }) => {
+          ? mode.spans.map(({ end, peer: w, start }) => {
               if (start !== 1) {
-                throw new RangeError('Partial oplog spans are unavailable.');
+                throw new RangeError('Partial spans unavailable');
               }
-              return { peer: writer, counter: end };
+              return { counter: end, peer: w };
             })
           : undefined;
-    if (!requested) return liveState();
-    const matches = (vector: VersionVector) =>
-      requested.length === Object.keys(vector).length &&
-      new Set(requested.map((id) => id.peer)).size === requested.length &&
-      requested.every(
-        (id) => id.counter > 0 && getSafeVvSeq(vector, id.peer) === id.counter
-      );
-    if (matches(flushed.vv)) return flushed;
-    if (matches(vv)) return liveState();
-    throw new RangeError('Requested oplog history is unavailable.');
+    if (!req) return liveState();
+    const eq = (v: VersionVector) =>
+      req.length === Object.keys(v).length &&
+      new Set(req.map((i) => i.peer)).size === req.length &&
+      req.every((i) => i.counter > 0 && vvSeq(v, i.peer) === i.counter);
+    if (eq(flushed.vv)) return flushed;
+    if (eq(vv)) return liveState();
+    throw new RangeError('History unavailable');
   };
 
-  const encodeFrameBytes = async (
+  const encodeFrame = async (
     kind: 'snapshot' | 'update',
-    override: OplogState
+    st: OplogState
   ): Promise<Uint8Array> => {
-    const frame: StoredOplogFrame = {
-      doc: override.doc,
-      frontiers: buildFrontiers(override.vv),
-      kind,
-      peer,
-      seq: override.counter,
-      versionVector: override.vv,
-    };
-    const plainBytes = UTF8_ENCODER.encode(JSON.stringify(frame));
-    if (!options.e2ee) {
-      return plainBytes;
-    }
-    if (epochs.length === 0) {
-      throw new Error('Cannot encode E2EE oplog frame without key epochs.');
-    }
-    const verified = await verifyCurrentEpochs(epochs);
-    if (!verified.ok) {
-      throw new Error(`Cannot encode E2EE oplog frame: ${verified.message}`);
-    }
-    const targetEpoch = verified.safeWriteHead;
-    if (!targetEpoch) {
-      throw new Error(
-        'Cannot encode E2EE oplog frame while concurrent key epoch heads exist.'
-      );
-    }
-    const unwrapped = await unwrapEpochKey(targetEpoch, options.e2ee.identity, {
-      epochs,
+    const plain = UTF8_ENCODER.encode(
+      JSON.stringify({
+        doc: st.doc,
+        frontiers: frontiersOf(st.vv),
+        kind,
+        peer,
+        seq: st.counter,
+        versionVector: st.vv,
+      } satisfies StoredFrame)
+    );
+    if (!e2ee || !e2eeScope) return plain;
+    if (!epochs.length) throw new Error('No key epochs');
+    const v = await verifyEpochs(epochs);
+    if (!v.ok) throw new Error(v.message);
+    if (!v.safeWriteHead) throw new Error('Concurrent heads');
+    const u = await unwrapEpochKey(v.safeWriteHead, e2ee.identity, {
       expectedDocId: docId,
-      expectedSpaceId: options.e2ee.spaceId,
-      trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-      verifiedGraph: verified,
+      expectedSpaceId: e2eeScope.spaceId,
+      trustedGenesisEpochId: e2eeScope.trustedGenesisEpochId,
+      verifiedGraph: v,
     });
-    if (!unwrapped.ok) {
-      throw new Error(`Cannot encode E2EE oplog frame: ${unwrapped.reason}`);
-    }
-    if (unwrapped.role === 'read') {
-      throw new Error(
-        'Cannot encode E2EE oplog frame with read-only device role.'
-      );
-    }
-    const envelope = await encryptEnvelope({
-      docId,
-      epochKey: unwrapped.epochKey,
-      epochRecord: targetEpoch,
-      identity: options.e2ee.identity,
-      kind: kind === 'snapshot' ? 'snap' : 'inc',
-      plaintext: plainBytes,
-      spaceId: options.e2ee.spaceId,
-    });
-    return UTF8_ENCODER.encode(JSON.stringify(envelope));
+    if (!u.ok || u.role === 'read') throw new Error('Cannot encrypt frame');
+    return UTF8_ENCODER.encode(
+      JSON.stringify(
+        await encryptEnvelope({
+          docId,
+          epochKey: u.epochKey,
+          epochRecord: v.safeWriteHead,
+          identity: e2ee.identity,
+          kind: kind === 'snapshot' ? 'snap' : 'inc',
+          plaintext: plain,
+          spaceId: e2eeScope.spaceId,
+        })
+      )
+    );
   };
 
-  type DecodedPayloadResult =
-    | Readonly<{
-        doc: DocumentValue;
-        frameKind?: 'snapshot' | 'update';
-        isRevokedCutoff?: true;
-        ok: true;
-        peer?: string;
-        seq?: number;
-        versionVector?: VersionVector;
-        writerDeviceId?: string;
-      }>
-    | Readonly<{ message: string; ok: false }>;
-
-  const decodePlaintextObject = (
-    parsed: unknown,
-    activeVv: Readonly<Record<string, number>>,
-    e2eeWriterDeviceId?: string,
-    revokedCheck?: Readonly<{
-      readonly cutoff: VersionVector;
-      readonly writerDeviceId: string;
-    }>
-  ): DecodedPayloadResult => {
-    if (isEncryptedEnvelopeLike(parsed)) {
-      return {
-        message: 'Nested encrypted oplog envelopes are forbidden.',
-        ok: false,
-      };
-    }
-
-    const frame = isStoredOplogFrame(parsed);
+  const parseJson = (b: Uint8Array): unknown => {
     try {
-      if (frame) validateDocument(parsed.doc);
-      else if (isDocumentValueLike(parsed)) validateDocument(parsed);
-    } catch (error) {
-      return {
-        message: error instanceof Error ? error.message : String(error),
-        ok: false,
-      };
-    }
-    if (frame) {
-      if (e2eeWriterDeviceId !== undefined) {
-        if (parsed.peer !== e2eeWriterDeviceId) {
-          return {
-            message:
-              'E2EE oplog frame peer does not match verified writerDeviceId.',
-            ok: false,
-          };
-        }
-        if (
-          typeof parsed.seq !== 'number' ||
-          !Number.isSafeInteger(parsed.seq) ||
-          parsed.seq < 0
-        ) {
-          return {
-            message: 'E2EE oplog frame has invalid seq counter.',
-            ok: false,
-          };
-        }
-      }
-      if (revokedCheck) {
-        const { cutoff, writerDeviceId } = revokedCheck;
-        const limit = Object.hasOwn(cutoff, writerDeviceId)
-          ? cutoff[writerDeviceId]
-          : undefined;
-        if (limit === undefined || limit <= 0) {
-          return {
-            message: 'Rejected revoked writer payload exceeding signed cutoff.',
-            ok: false,
-          };
-        }
-        const seenSeq = getSafeVvSeq(activeVv, writerDeviceId);
-        if (
-          parsed.peer !== writerDeviceId ||
-          typeof parsed.seq !== 'number' ||
-          !Number.isSafeInteger(parsed.seq) ||
-          parsed.seq < 1 ||
-          parsed.seq > limit ||
-          parsed.seq <= seenSeq
-        ) {
-          return {
-            message:
-              'Rejected revoked writer payload with replayed or out-of-cutoff seq.',
-            ok: false,
-          };
-        }
-        if (parsed.versionVector !== undefined) {
-          if (
-            typeof parsed.versionVector !== 'object' ||
-            parsed.versionVector === null ||
-            Array.isArray(parsed.versionVector)
-          ) {
-            return {
-              message:
-                'Rejected revoked writer payload with invalid versionVector.',
-              ok: false,
-            };
-          }
-          for (const [vvPeer, vvSeq] of Object.entries(parsed.versionVector)) {
-            if (
-              !isSafeObjectKey(vvPeer) ||
-              typeof vvSeq !== 'number' ||
-              !Number.isSafeInteger(vvSeq) ||
-              vvSeq < 0
-            ) {
-              return {
-                message:
-                  'Rejected revoked writer payload with malformed versionVector entry.',
-                ok: false,
-              };
-            }
-            if (vvPeer === writerDeviceId) {
-              if (vvSeq > limit) {
-                return {
-                  message:
-                    'Rejected revoked writer payload exceeding signed cutoff.',
-                  ok: false,
-                };
-              }
-            } else if (vvSeq > getSafeVvSeq(activeVv, vvPeer)) {
-              return {
-                message:
-                  'Rejected revoked writer payload advancing another peer versionVector.',
-                ok: false,
-              };
-            }
-            if (Object.hasOwn(cutoff, vvPeer) && vvSeq > cutoff[vvPeer]) {
-              return {
-                message:
-                  'Rejected revoked writer payload exceeding signed cutoff.',
-                ok: false,
-              };
-            }
-          }
-        }
-        if (parsed.frontiers !== undefined) {
-          if (!Array.isArray(parsed.frontiers)) {
-            return {
-              message:
-                'Rejected revoked writer payload with invalid frontiers.',
-              ok: false,
-            };
-          }
-          for (const f of parsed.frontiers) {
-            if (
-              typeof f !== 'object' ||
-              f === null ||
-              typeof f.peer !== 'string' ||
-              !isSafeObjectKey(f.peer) ||
-              typeof f.counter !== 'number' ||
-              !Number.isSafeInteger(f.counter) ||
-              f.counter < 0
-            ) {
-              return {
-                message:
-                  'Rejected revoked writer payload with malformed frontier entry.',
-                ok: false,
-              };
-            }
-            if (
-              f.peer === writerDeviceId
-                ? f.counter > limit
-                : f.counter > getSafeVvSeq(activeVv, f.peer)
-            ) {
-              return {
-                message:
-                  'Rejected revoked writer payload exceeding signed cutoff.',
-                ok: false,
-              };
-            }
-          }
-        }
-        return {
-          doc: cloneValue(parsed.doc),
-          frameKind: parsed.kind,
-          isRevokedCutoff: true,
-          ok: true,
-          peer: parsed.peer,
-          seq: parsed.seq,
-          versionVector: parsed.versionVector,
-          writerDeviceId,
-        };
-      }
-      return {
-        doc: cloneValue(parsed.doc),
-        frameKind: parsed.kind,
-        ok: true,
-        peer: typeof parsed.peer === 'string' ? parsed.peer : undefined,
-        seq:
-          typeof parsed.seq === 'number' &&
-          Number.isSafeInteger(parsed.seq) &&
-          parsed.seq >= 0
-            ? parsed.seq
-            : undefined,
-        versionVector: parsed.versionVector,
-        ...(e2eeWriterDeviceId !== undefined
-          ? { writerDeviceId: e2eeWriterDeviceId }
-          : {}),
-      };
-    }
-
-    if (e2eeWriterDeviceId !== undefined) {
-      return {
-        message: 'E2EE oplog payload must be a structured oplog frame.',
-        ok: false,
-      };
-    }
-
-    if (revokedCheck) {
-      return {
-        message:
-          'Rejected revoked writer payload missing counters for cutoff check.',
-        ok: false,
-      };
-    }
-
-    if (isDocumentValueLike(parsed)) {
-      return { doc: cloneValue(parsed), ok: true };
-    }
-
-    return { message: 'Unsupported oplog payload structure.', ok: false };
-  };
-
-  const decodePayloadBytes = async (
-    payload: Uint8Array,
-    activeVv: Readonly<Record<string, number>> = vv
-  ): Promise<DecodedPayloadResult> => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(UTF8_DECODER.decode(payload));
+      return JSON.parse(UTF8_DECODER.decode(b));
     } catch {
-      return { message: 'Malformed oplog payload encoding.', ok: false };
+      return undefined;
     }
+  };
 
-    if (options.e2ee) {
-      if (!isEncryptedEnvelopeLike(parsed)) {
-        return {
-          message: 'Refused unencrypted oplog payload while E2EE is enabled.',
-          ok: false,
-        };
-      }
-      const verified = await verifyCurrentEpochs(epochs);
-      const decrypted = await decryptEnvelope({
+  type Decoded = Readonly<{
+    doc: DocumentValue;
+    frameKind?: 'snapshot' | 'update';
+    peer?: string;
+    revoked?: true;
+    seq?: number;
+    vv?: VersionVector;
+    writer?: string;
+  }>;
+
+  const decodePayload = async (
+    payload: Uint8Array,
+    activeVv: Readonly<Record<string, number>>
+  ): Promise<readonly [true, Decoded] | readonly [false, string]> => {
+    let raw = parseJson(payload);
+    if (raw === undefined) return [false, 'Malformed payload'];
+    let writer: string | undefined;
+    let cutoff: VersionVector | undefined;
+
+    if (e2ee && e2eeScope) {
+      if (!isEnvLike(raw)) return [false, 'Unencrypted payload under E2EE'];
+      const v = await verifyEpochs(epochs);
+      const dec = await decryptEnvelope({
         allowRevokedWithCutoff: true,
-        envelope: parsed,
+        envelope: raw,
         epochs,
         expectedDocId: docId,
-        expectedSpaceId: options.e2ee.spaceId,
-        identity: options.e2ee.identity,
-        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-        ...(verified.ok ? { verifiedGraph: verified } : {}),
+        expectedSpaceId: e2eeScope.spaceId,
+        identity: e2ee.identity,
+        trustedGenesisEpochId: e2eeScope.trustedGenesisEpochId,
+        ...(v.ok ? { verifiedGraph: v } : {}),
       });
-      if (!decrypted.ok) {
-        return {
-          message: `Failed to decrypt oplog envelope: ${decrypted.reason}`,
-          ok: false,
-        };
-      }
-      let innerParsed: unknown;
+      if (!dec.ok) return [false, `Decrypt failed: ${dec.reason}`];
+      writer = raw.writerDeviceId;
+      cutoff = dec.revokedCutoff;
+      raw = parseJson(dec.plaintext);
+      if (raw === undefined) return [false, 'Malformed decrypted payload'];
+    } else if (isEnvLike(raw)) {
+      return [false, 'Encrypted payload without E2EE'];
+    }
+
+    const obj = raw;
+    if (isEnvLike(obj)) return [false, 'Nested envelopes forbidden'];
+    const docCand = isFrame(obj) ? obj.doc : isDocLike(obj) ? obj : null;
+    if (docCand) {
       try {
-        innerParsed = JSON.parse(UTF8_DECODER.decode(decrypted.plaintext));
-      } catch {
-        return { message: 'Malformed decrypted oplog payload.', ok: false };
+        validateDoc(docCand);
+      } catch (error) {
+        return [false, error instanceof Error ? error.message : String(error)];
       }
-      return decodePlaintextObject(
-        innerParsed,
-        activeVv,
-        parsed.writerDeviceId,
-        decrypted.revokedCutoff
-          ? {
-              cutoff: decrypted.revokedCutoff,
-              writerDeviceId: parsed.writerDeviceId,
-            }
-          : undefined
-      );
     }
-
-    if (isEncryptedEnvelopeLike(parsed)) {
-      return {
-        message: 'Received encrypted oplog envelope without E2EE config.',
-        ok: false,
-      };
+    if (!isFrame(obj)) {
+      return writer !== undefined || cutoff
+        ? [false, 'Expected structured frame']
+        : isDocLike(obj)
+          ? [true, { doc: cloneValue(obj) }]
+          : [false, 'Unsupported payload'];
     }
-
-    return decodePlaintextObject(parsed, activeVv);
+    if (writer !== undefined && (obj.peer !== writer || !isInt(obj.seq))) {
+      return [false, 'Invalid E2EE frame'];
+    }
+    if (cutoff && writer) {
+      const lim = Object.hasOwn(cutoff, writer) ? cutoff[writer] : 0;
+      const badCtr = (p: string, c: number, chkCut: boolean) =>
+        p === writer
+          ? c > lim
+          : c > vvSeq(activeVv, p) ||
+            (chkCut && Object.hasOwn(cutoff, p) && c > cutoff[p]);
+      if (
+        lim <= 0 ||
+        obj.peer !== writer ||
+        !isInt(obj.seq) ||
+        obj.seq < 1 ||
+        obj.seq > lim ||
+        obj.seq <= vvSeq(activeVv, writer) ||
+        (obj.versionVector !== undefined &&
+          (!isRec(obj.versionVector) ||
+            Array.isArray(obj.versionVector) ||
+            Object.entries(obj.versionVector).some(
+              ([p, c]) => !isSafeObjectKey(p) || !isInt(c) || badCtr(p, c, true)
+            ))) ||
+        (obj.frontiers !== undefined &&
+          (!Array.isArray(obj.frontiers) ||
+            obj.frontiers.some(
+              (f) =>
+                !isRec(f) ||
+                typeof f.peer !== 'string' ||
+                !isSafeObjectKey(f.peer) ||
+                !isInt(f.counter) ||
+                badCtr(f.peer, f.counter, false)
+            )))
+      ) {
+        return [false, 'Rejected revoked writer payload'];
+      }
+    }
+    return [
+      true,
+      {
+        doc: cloneValue(obj.doc),
+        frameKind: obj.kind,
+        peer: typeof obj.peer === 'string' ? obj.peer : undefined,
+        ...(cutoff ? { revoked: true as const } : {}),
+        seq: isInt(obj.seq) ? obj.seq : undefined,
+        vv: obj.versionVector,
+        ...(writer !== undefined ? { writer } : {}),
+      },
+    ];
   };
 
-  const unsubscribeEditor =
+  const recordLocal = (nextDoc: DocumentValue) => {
+    if (destroyed || adopting) return;
+    currentDoc = cloneValue(nextDoc);
+    counter += 1;
+    localCommits += 1;
+    vv[peer] = Math.max(vvSeq(vv, peer), counter);
+  };
+
+  const unsubEditor =
     !host && options.editor
-      ? options.editor.subscribe((commit) => {
-          if (
-            destroyed ||
-            isAdopting ||
-            !options.editor ||
-            commit?.meta?.origin === 'local-sync:hydrate'
-          ) {
-            return;
+      ? options.editor.subscribe((c) => {
+          if (options.editor && c?.meta?.origin !== 'local-sync:hydrate') {
+            recordLocal(valueGet(options.editor));
           }
-          currentDoc = cloneValue(valueGet(options.editor));
-          counter += 1;
-          localCommitCount += 1;
-          vv[peer] = counter;
         })
       : null;
 
-  const rollbackWrittenKeys = async (
-    writtenKeys: readonly StorageKey[]
-  ): Promise<void> => {
-    for (let i = writtenKeys.length - 1; i >= 0; i -= 1) {
-      try {
-        await storage.remove(writtenKeys[i]);
-      } catch {
-        // Best-effort rollback of keys written before failure or destroy.
-      }
-    }
-  };
-
-  const commitStagedDoc = (
-    targetDoc: DocumentValue,
-    commitsAtStart: number
-  ): void => {
-    if (localCommitCount === commitsAtStart) {
-      currentDoc = targetDoc;
-      adoptIntoMountedSession(currentDoc);
-    } else {
-      const live = readLiveDoc();
-      if (live) currentDoc = cloneValue(live);
-    }
-  };
-
-  const makeNoopImportResult = (): OplogImportResult => ({
+  const baseRes = () => ({
     document: currentDoc,
-    frontiers: buildFrontiers(),
+    frontiers: frontiersOf(),
     pendingCount: 0,
-    status: 'noop',
     versionVector: { ...vv },
   });
+  const noopRes = (): OplogImportResult => ({ ...baseRes(), status: 'noop' });
 
-  type DecodedFrameSuccess = Extract<
-    DecodedPayloadResult,
-    { readonly ok: true }
-  >;
-
-  const sourceVector = (decoded: DecodedFrameSuccess) => {
-    const source = { ...decoded.versionVector };
-    const writer = decoded.writerDeviceId ?? decoded.peer;
-    if (writer && isSafeObjectKey(writer) && decoded.seq) {
-      source[writer] = Math.max(getSafeVvSeq(source, writer), decoded.seq);
-    }
-    return source;
+  const srcVec = (d: Decoded) => {
+    const s = { ...d.vv };
+    const w = d.writer ?? d.peer;
+    if (w && isSafeObjectKey(w) && d.seq) s[w] = Math.max(vvSeq(s, w), d.seq);
+    return s;
   };
 
-  const reduceDecodedFrame = (
-    decoded: DecodedFrameSuccess,
+  type Staged = {
+    counter: number;
+    readonly delta: Record<string, number>;
+    readonly vv: Record<string, number>;
+  };
+
+  const runFrames = async (
+    payloads: readonly Uint8Array[],
     mode: 'hydrate' | 'import',
-    stagedVv: Record<string, number>,
-    deltaVv: Record<string, number>,
-    getCounter: () => number,
-    setCounter: (next: number) => void
-  ):
-    | Readonly<{ readonly kind: 'reject'; readonly message: string }>
-    | Readonly<{ readonly kind: 'skip' }>
-    | Readonly<{
-        readonly doc?: DocumentValue;
-        readonly kind: 'apply';
-        readonly reencodePlaintext?: boolean;
-        readonly writePeer: string;
-      }> => {
-    const bumpVv = (key: string, nextSeq: number) => {
-      if (!isSafeObjectKey(key) || nextSeq <= 0) return;
-      const merged = Math.max(getSafeVvSeq(stagedVv, key), nextSeq);
-      stagedVv[key] = merged;
-      deltaVv[key] = Math.max(getSafeVvSeq(deltaVv, key), merged);
+    onApply: (
+      dec: Decoded,
+      doc: DocumentValue | undefined,
+      writePeer: string,
+      reencode: boolean,
+      payload: Uint8Array,
+      preVv: VersionVector,
+      st: Staged
+    ) => Promise<void> | void
+  ): Promise<readonly [true, Staged] | readonly [false, string | null]> => {
+    const st: Staged = { counter, delta: {}, vv: { ...vv } };
+    const bump = (k: string, n: number) => {
+      if (!isSafeObjectKey(k) || n <= 0) return;
+      const m = Math.max(vvSeq(st.vv, k), n);
+      st.vv[k] = m;
+      st.delta[k] = Math.max(vvSeq(st.delta, k), m);
+      if (k === peer && m > st.counter) st.counter = m;
     };
-    const mergeIncomingVv = (incoming?: VersionVector) => {
-      mergeVersionVectors(stagedVv, incoming);
-      mergeVersionVectors(deltaVv, incoming);
+    const mergeIn = (inc?: VersionVector) => {
+      mergeVv(st.vv, inc);
+      mergeVv(st.delta, inc);
+      st.counter = Math.max(st.counter, vvSeq(st.vv, peer));
     };
 
-    const writer = decoded.writerDeviceId ?? decoded.peer;
-    if (decoded.isRevokedCutoff && writer) {
-      const seq = decoded.seq ?? 0;
-      if (seq <= getSafeVvSeq(stagedVv, writer)) {
-        return mode === 'import'
-          ? {
-              kind: 'reject',
-              message:
-                'Rejected replayed revoked writer payload in importBatch.',
-            }
-          : { kind: 'skip' };
-      }
-      const hasOtherCommits =
-        localCommitCount > 0 ||
-        Object.entries(stagedVv).some(([p, c]) => p !== writer && c > 0);
-      bumpVv(writer, seq);
-      if (writer === peer && seq > getCounter()) setCounter(seq);
-      return {
-        ...(hasOtherCommits ? {} : { doc: decoded.doc }),
-        kind: 'apply',
-        writePeer: writer,
-      };
-    }
+    for (const payload of payloads) {
+      const dec = await decodePayload(payload, st.vv);
+      if (destroyed) return [false, null];
+      if (!dec[0]) return [false, dec[1]];
+      const d = dec[1];
+      const preVv = mode === 'import' ? { ...st.vv } : st.vv;
+      let doc: DocumentValue | undefined = d.doc;
+      let writePeer = peer;
+      let reencode = false;
 
-    const incomingVv = decoded.versionVector;
-    if (options.e2ee && decoded.writerDeviceId) {
-      const verifiedWriter = decoded.writerDeviceId;
-      const writerSeq = Math.max(
-        decoded.seq ?? 0,
-        getSafeVvSeq(incomingVv, verifiedWriter)
-      );
-      const localWriterSeq = getSafeVvSeq(stagedVv, verifiedWriter);
-      const zeroDominated =
-        writerSeq === 0 && (localWriterSeq > 0 || hasPositiveVvEntry(stagedVv));
-
-      if (mode === 'import') {
+      const w = d.writer ?? d.peer;
+      if (d.revoked && w) {
+        const seq = d.seq ?? 0;
+        if (seq <= vvSeq(st.vv, w)) {
+          if (mode === 'import') return [false, 'Replayed revoked payload'];
+          continue;
+        }
         if (
-          (writerSeq > 0 && writerSeq <= localWriterSeq) ||
-          zeroDominated ||
-          (writerSeq === 0 && isDominatedOrEqualBy(incomingVv, stagedVv))
+          localCommits > 0 ||
+          Object.entries(st.vv).some(([p, c]) => p !== w && c > 0)
         ) {
-          return { kind: 'skip' };
+          doc = undefined;
         }
-        bumpVv(verifiedWriter, writerSeq > 0 ? writerSeq : 1);
-        if (verifiedWriter === peer && writerSeq > getCounter()) {
-          setCounter(writerSeq);
+        bump(w, seq);
+        writePeer = w;
+      } else if (options.e2ee && d.writer) {
+        const vw = d.writer;
+        const wSeq = Math.max(d.seq ?? 0, vvSeq(d.vv, vw));
+        const lSeq = vvSeq(st.vv, vw);
+        const zDom =
+          wSeq === 0 &&
+          (lSeq > 0 ||
+            Object.entries(st.vv).some(
+              ([p, c]) => isSafeObjectKey(p) && c > 0
+            ));
+        const sDom = (wSeq > 0 && wSeq <= lSeq) || zDom;
+        if (mode === 'import') {
+          if (sDom || (wSeq === 0 && vvDominates(d.vv, st.vv, false))) continue;
+          bump(vw, wSeq || 1);
+        } else {
+          const dom =
+            vw === peer ? zDom || vvDominates(d.vv, st.vv, true) : sDom;
+          if (vw === peer && d.frameKind === 'snapshot') mergeIn(d.vv);
+          bump(vw, vw === peer ? wSeq : wSeq || 1);
+          if (dom) doc = undefined;
         }
-        return { doc: decoded.doc, kind: 'apply', writePeer: verifiedWriter };
+        writePeer = vw;
+      } else {
+        const src = srcVec(d);
+        if (mode === 'import' && vvDominates(src, st.vv, false)) continue;
+        if (mode === 'hydrate' && vvDominates(src, st.vv, true)) {
+          doc = undefined;
+        }
+        mergeIn(src);
+        reencode = mode === 'import';
       }
 
-      if (verifiedWriter === peer) {
-        const updateDoc =
-          !zeroDominated && !isStrictlyDominatedBy(incomingVv, stagedVv);
-        if (decoded.frameKind === 'snapshot') mergeIncomingVv(incomingVv);
-        bumpVv(peer, writerSeq);
-        const peerSeq = getSafeVvSeq(stagedVv, peer);
-        if (peerSeq > getCounter()) setCounter(peerSeq);
-        return {
-          ...(updateDoc ? { doc: decoded.doc } : {}),
-          kind: 'apply',
-          writePeer: verifiedWriter,
-        };
-      }
-      const dominated =
-        (writerSeq > 0 && writerSeq <= localWriterSeq) || zeroDominated;
-      bumpVv(verifiedWriter, writerSeq > 0 ? writerSeq : 1);
-      return {
-        ...(dominated ? {} : { doc: decoded.doc }),
-        kind: 'apply',
-        writePeer: verifiedWriter,
-      };
+      await onApply(d, doc, writePeer, reencode, payload, preVv, st);
+      if (destroyed) return [false, null];
     }
-
-    const source = sourceVector(decoded);
-    if (mode === 'import') {
-      if (isDominatedOrEqualBy(source, stagedVv)) {
-        return { kind: 'skip' };
-      }
-      mergeIncomingVv(source);
-      setCounter(Math.max(getCounter(), getSafeVvSeq(stagedVv, peer)));
-      return {
-        doc: decoded.doc,
-        kind: 'apply',
-        reencodePlaintext: true,
-        writePeer: peer,
-      };
-    }
-
-    const dominated = isStrictlyDominatedBy(source, stagedVv);
-    mergeIncomingVv(source);
-    const peerSeq = getSafeVvSeq(stagedVv, peer);
-    if (peerSeq > getCounter()) setCounter(peerSeq);
-    return {
-      ...(dominated ? {} : { doc: decoded.doc }),
-      kind: 'apply',
-      writePeer: peer,
-    };
+    return [true, st];
   };
 
-  const hydrateFromStorageCore = (): Promise<
-    | { readonly document: DocumentValue; readonly hydrated: true }
-    | { readonly hydrated: false }
-  > =>
+  const hydrateCore = () =>
     enqueueOp(async () => {
-      if (destroyed) return { hydrated: false as const };
-      const commitsAtStart = localCommitCount;
-      const [snap, opChunks] = await Promise.all([
-        storage.load(snapshotKey),
+      const empty = { hydrated: false as const };
+      if (destroyed) return empty;
+      const startCommits = localCommits;
+      const [snap, chunks] = await Promise.all([
+        storage.load(snapKey),
         storage.loadRange(opsPrefix),
       ]);
-      if (destroyed) return { hydrated: false as const };
-      const sortedOps = sortOpChunks(opChunks);
-      const payloads: Uint8Array[] = [];
-      if (snap) payloads.push(snap);
-      for (const chunk of sortedOps) payloads.push(chunk.data);
-      if (payloads.length === 0) return { hydrated: false as const };
+      if (destroyed) return empty;
+      const sorted = [...chunks].sort(
+        (a, b) =>
+          chunkSeq(a) - chunkSeq(b) ||
+          cmpStr(a.key.join('\0'), b.key.join('\0'))
+      );
+      const payloads = [...(snap ? [snap] : []), ...sorted.map((c) => c.data)];
+      if (!payloads.length) return empty;
 
-      const stagedVv: Record<string, number> = { ...vv };
-      const deltaVv: Record<string, number> = {};
-      let stagedCounter = counter;
       let hydrated = false;
-      let loadedDoc: DocumentValue | null = null;
-      for (const payload of payloads) {
-        const decoded = await decodePayloadBytes(payload, stagedVv);
-        if (destroyed) return { hydrated: false as const };
-        if (!decoded.ok) {
-          throw new LocalSyncError('invalid-payload', decoded.message);
-        }
-        const outcome = reduceDecodedFrame(
-          decoded,
-          'hydrate',
-          stagedVv,
-          deltaVv,
-          () => stagedCounter,
-          (next) => {
-            stagedCounter = next;
-          }
-        );
-        if (outcome.kind !== 'apply') continue;
-        if (outcome.doc) loadedDoc = outcome.doc;
+      let loaded: DocumentValue | null = null;
+      const res = await runFrames(payloads, 'hydrate', (_d, doc) => {
+        if (doc) loaded = doc;
         hydrated = true;
+      });
+      if (!res[0]) {
+        if (res[1] === null) return empty;
+        throw new LocalSyncError('invalid-payload', res[1]);
       }
-      if (destroyed) return { hydrated: false as const };
-      for (const chunk of sortedOps) {
-        storageSeq = Math.max(storageSeq, extractOpChunkSeq(chunk));
-      }
-      mergeVersionVectors(vv, deltaVv);
-      counter = Math.max(counter, stagedCounter);
-      if (hydrated && loadedDoc) {
-        flushed = { counter: stagedCounter, doc: loadedDoc, vv: stagedVv };
-        commitStagedDoc(loadedDoc, commitsAtStart);
+      for (const c of sorted) storageSeq = Math.max(storageSeq, chunkSeq(c));
+      mergeVv(vv, res[1].delta);
+      counter = Math.max(counter, res[1].counter);
+      if (hydrated && loaded) {
+        flushed = { counter: res[1].counter, doc: loaded, vv: res[1].vv };
+        if (localCommits === startCommits) {
+          currentDoc = loaded;
+          adopt(currentDoc);
+        } else {
+          const live = readLive();
+          if (live) currentDoc = cloneValue(live);
+        }
         base = flushed;
       }
       return hydrated
         ? { document: cloneValue(currentDoc), hydrated: true as const }
-        : { hydrated: false as const };
+        : empty;
     });
 
-  const oplog: InternalLocalOplog = {
-    addEpoch: async (record) => {
-      if (!options.e2ee) {
-        throw new Error('Cannot add key epoch without E2EE config.');
-      }
-      const existing = epochs.find((e) => e.epochId === record.epochId);
-      if (existing) {
-        if (!sameValue(existing, record)) {
-          throw new Error(
-            `Key epoch "${record.epochId}" conflicts with existing epoch.`
-          );
+  const oplog: InternalOplog = {
+    addEpochs: async (records) => {
+      if (!options.e2ee) throw new Error('E2EE not configured');
+      const toAdd: KeyEpochRecord[] = [];
+      for (const rec of records) {
+        const ex = epochs.find((e) => e.epochId === rec.epochId);
+        if (ex) {
+          if (!sameValue(ex, rec)) throw new Error('Conflicting key epoch');
+        } else {
+          toAdd.push(rec);
         }
-        const verifiedExisting = await verifyCurrentEpochs(epochs);
-        if (!verifiedExisting.ok) {
-          throw new Error(
-            `Invalid key epoch graph: ${verifiedExisting.message}`
-          );
-        }
-        return verifiedExisting;
       }
-      const nextEpochs = [...epochs, record];
-      const verified = await verifyCurrentEpochs(nextEpochs);
-      if (!verified.ok) {
-        throw new Error(`Refused invalid key epoch: ${verified.message}`);
-      }
-      epochs.push(record);
-      return verified;
+      const v = await verifyEpochs([...epochs, ...toAdd]);
+      if (!v.ok) throw new Error(v.message);
+      epochs.push(...toAdd);
+      return v;
     },
     applyResolvedDocument: (nextDoc) => {
       if (destroyed) return;
       const cloned = cloneValue(nextDoc);
-      adoptIntoMountedSession(cloned);
+      adopt(cloned);
       currentDoc = cloned;
-      counter = Math.max(counter, getSafeVvSeq(vv, peer)) + 1;
-      localCommitCount += 1;
-      vv[peer] = Math.max(getSafeVvSeq(vv, peer), counter);
+      counter = Math.max(counter, vvSeq(vv, peer)) + 1;
+      localCommits += 1;
+      vv[peer] = Math.max(vvSeq(vv, peer), counter);
       base = { doc: cloned, vv: { ...vv } };
     },
-    compact: (compactOptions) =>
+    compact: (opts) =>
       enqueueOp(async () => {
-        const result = (removedKeys: StorageKey[] = []) => ({
-          frontiers: buildFrontiers(),
+        const out = (removedKeys: StorageKey[] = []) => ({
+          frontiers: frontiersOf(),
           removedKeys,
-          shallow: compactOptions?.shallow ?? false,
-          snapshotKey,
+          shallow: opts?.shallow ?? false,
+          snapshotKey: snapKey,
         });
-        if (destroyed) return result();
-        const snapshot = liveState();
-        const [existingOps, snapBytes] = await Promise.all([
+        if (destroyed) return out();
+        const snap = liveState();
+        const [ops, bytes] = await Promise.all([
           storage.loadRange(opsPrefix),
-          encodeFrameBytes('snapshot', snapshot),
+          encodeFrame('snapshot', snap),
         ]);
-        if (destroyed) return result();
-        await storage.save(snapshotKey, snapBytes);
-        flushed = snapshot;
-        if (destroyed) return result();
-        const removedKeys: StorageKey[] = [];
-        for (const chunk of existingOps) {
+        if (destroyed) return out();
+        await storage.save(snapKey, bytes);
+        flushed = snap;
+        const removed: StorageKey[] = [];
+        for (const c of ops) {
           if (destroyed) break;
-          await storage.remove(chunk.key);
-          removedKeys.push(chunk.key);
+          await storage.remove(c.key);
+          removed.push(c.key);
         }
-        return result(removedKeys);
+        return out(removed);
       }),
     destroy: () => {
       destroyed = true;
-      unsubscribeEditor?.();
+      unsubEditor?.();
     },
     document: () => currentDoc,
-    export: async (mode) => {
-      const kind =
+    export: async (mode) =>
+      encodeFrame(
         mode.mode === 'snapshot' || mode.mode === 'shallow-snapshot'
           ? 'snapshot'
-          : 'update';
-      return encodeFrameBytes(kind, exportState(mode));
-    },
+          : 'update',
+        exportState(mode)
+      ),
     flush: () =>
       enqueueOp(async () => {
         if (destroyed) return;
-        const commitsAtStart = localCommitCount;
-        const live = readLiveDoc();
+        const startCommits = localCommits;
+        const live = readLive();
         const nextDoc = live ? cloneValue(live) : currentDoc;
-        const nextCounter = Math.max(counter, getSafeVvSeq(vv, peer)) + 1;
-        const nextVv: Record<string, number> = {
-          ...vv,
-          [peer]: nextCounter,
+        const nextCtr = Math.max(counter, vvSeq(vv, peer)) + 1;
+        const next = {
+          counter: nextCtr,
+          doc: nextDoc,
+          vv: { ...vv, [peer]: nextCtr },
         };
-        const next = { counter: nextCounter, doc: nextDoc, vv: nextVv };
-        const bytes = await encodeFrameBytes('update', next);
+        const bytes = await encodeFrame('update', next);
         if (destroyed) return;
-        const nextStorageSeq = allocStorageSeq();
         await storage.save(
-          [...opsPrefix, formatOpKeySegment(peer, nextStorageSeq)],
+          [
+            ...opsPrefix,
+            `${peer}:${String((storageSeq += 1)).padStart(12, '0')}`,
+          ],
           bytes
         );
         if (destroyed) return;
         flushed = next;
-        if (localCommitCount === commitsAtStart) {
-          currentDoc = nextDoc;
-        }
-        // Edits during the save must advance beyond the persisted frontier.
-        counter = nextCounter + (localCommitCount - commitsAtStart);
+        if (localCommits === startCommits) currentDoc = nextDoc;
+        counter = nextCtr + (localCommits - startCommits);
         vv[peer] = counter;
-        if (options.e2ee?.relay) {
-          try {
-            const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
-            if (isEncryptedEnvelopeLike(parsed)) {
-              pendingRelayEnvelopes.push(parsed);
+        const relay = options.e2ee?.relay;
+        if (relay) {
+          const parsed = parseJson(bytes);
+          if (isEnvLike(parsed)) pendingRelay.push(parsed);
+          while (pendingRelay.length) {
+            if (destroyed) break;
+            try {
+              const r = await relay.publishEnvelope(pendingRelay[0]);
+              if (r && typeof r === 'object' && 'ok' in r && !r.ok) break;
+              pendingRelay.shift();
+            } catch {
+              break;
             }
-          } catch {
-            // Non-JSON payload; nothing to publish to blind relay.
           }
-          await drainPendingRelayEnvelopes();
         }
       }),
-    frontiers: () => buildFrontiers(),
+    frontiers: () => frontiersOf(),
     getEpochs: () => [...epochs],
-    hydrateFromStorage: async () => {
-      const res = await hydrateFromStorageCore();
-      return res.hydrated;
-    },
+    hydrateFromStorage: () => hydrateCore().then((r) => r.hydrated),
     importBatch: (payloads, importOptions) =>
       enqueueOp(async () => {
-        if (destroyed) return makeNoopImportResult();
-        const strategy: ColdMergeStrategy =
+        if (destroyed) return noopRes();
+        const strategy =
           importOptions?.strategy ?? options.mergeStrategy ?? 'auto';
-        const commitsAtStart = localCommitCount;
-        const liveAtStart = readLiveDoc();
-        const localDocSnapshot = liveAtStart
-          ? cloneValue(liveAtStart)
-          : cloneValue(currentDoc);
-        const stagedVv: Record<string, number> = { ...vv };
-        const deltaVv: Record<string, number> = {};
-        let stagedDoc = localDocSnapshot;
-        let stagedCounter = counter;
-        let stagedDocUpdated = false;
+        const startCommits = localCommits;
+        const localSnap = cloneValue(readLive() ?? currentDoc);
+        let stagedDoc = localSnap;
+        let updated = false;
         const conflicts: LocalSyncConflict[] = [];
-        let remoteDocument: DocumentValue | undefined;
+        let remoteDoc: DocumentValue | undefined;
         let stagedBase = base;
         let mergeBase = base.doc;
         let appliedCount = 0;
-        const plannedWrites: Array<{
-          readonly bytes: Uint8Array;
-          readonly writePeer: string;
-        }> = [];
+        const writes: Array<readonly [string, Uint8Array]> = [];
 
-        // Validate and decode the entire batch before touching storage or live state.
-        for (const payload of payloads) {
-          const decoded = await decodePayloadBytes(payload, stagedVv);
-          if (destroyed) return makeNoopImportResult();
-          if (!decoded.ok) {
-            return {
-              message: decoded.message,
-              status: 'invalid' as const,
-            };
-          }
-          const preFrameVv: Record<string, number> = { ...stagedVv };
-          const outcome = reduceDecodedFrame(
-            decoded,
-            'import',
-            stagedVv,
-            deltaVv,
-            () => stagedCounter,
-            (next) => {
-              stagedCounter = next;
-            }
-          );
-          if (outcome.kind === 'reject') {
-            return {
-              message: outcome.message,
-              status: 'invalid' as const,
-            };
-          }
-          if (outcome.kind === 'skip') continue;
-
-          if (outcome.doc) {
-            const incoming = sourceVector(decoded);
-            const winner = concurrentWinner(preFrameVv, incoming);
-            if (winner) {
-              // A prior merge is a common base only if this writer has seen it.
-              mergeBase =
-                [flushed, stagedBase].find((state) =>
-                  isDominatedOrEqualBy(state.vv, incoming)
-                )?.doc ?? initial.doc;
-              const merged =
-                strategy === 'auto' && winner === 'remote'
-                  ? detectConcurrentBlockConflicts(
-                      mergeBase,
-                      outcome.doc,
-                      stagedDoc
-                    )
-                  : detectConcurrentBlockConflicts(
-                      mergeBase,
-                      stagedDoc,
-                      outcome.doc
-                    );
-              if (strategy === 'keep-conflicts' && merged.conflicts.length) {
-                conflicts.push(...merged.conflicts);
-                remoteDocument = outcome.doc;
+        const res = await runFrames(
+          payloads,
+          'import',
+          async (d, doc, writePeer, reencode, payload, preVv, st) => {
+            if (doc) {
+              const inc = srcVec(d);
+              const w = concWinner(preVv, inc);
+              if (w) {
+                mergeBase =
+                  [flushed, stagedBase].find((s) =>
+                    vvDominates(s.vv, inc, false)
+                  )?.doc ?? initial.doc;
+                const [cs, merged] =
+                  strategy === 'auto' && w === 'remote'
+                    ? mergeBlocks(mergeBase, doc, stagedDoc)
+                    : mergeBlocks(mergeBase, stagedDoc, doc);
+                if (strategy === 'keep-conflicts' && cs.length) {
+                  conflicts.push(...cs);
+                  remoteDoc = doc;
+                }
+                stagedDoc = merged;
+              } else {
+                stagedDoc = doc;
               }
-              stagedDoc = merged.mergedDoc;
-            } else {
-              stagedDoc = outcome.doc;
+              stagedBase = { doc, vv: inc };
+              updated = true;
             }
-            stagedBase = { doc: outcome.doc, vv: incoming };
-            stagedDocUpdated = true;
+            const wState = { counter: st.counter, doc: stagedDoc, vv: st.vv };
+            const bytes = reencode
+              ? await encodeFrame('update', wState)
+              : payload;
+            if (destroyed) return;
+            writes.push([writePeer, bytes]);
+            if (options.e2ee && doc && !sameValue(stagedDoc, doc)) {
+              writes.push([peer, await encodeFrame('snapshot', wState)]);
+            }
+            appliedCount += 1;
           }
+        );
 
-          const bytesToSave = outcome.reencodePlaintext
-            ? await encodeFrameBytes('update', {
-                counter: stagedCounter,
-                doc: stagedDoc,
-                vv: stagedVv,
-              })
-            : payload;
-          if (destroyed) return makeNoopImportResult();
-          plannedWrites.push({
-            bytes: bytesToSave,
-            writePeer: outcome.writePeer,
-          });
-          if (
-            options.e2ee &&
-            outcome.doc &&
-            !sameValue(stagedDoc, outcome.doc)
-          ) {
-            // Keep the signed original and checkpoint the merged state separately.
-            plannedWrites.push({
-              bytes: await encodeFrameBytes('snapshot', {
-                counter: stagedCounter,
-                doc: stagedDoc,
-                vv: stagedVv,
-              }),
-              writePeer: peer,
-            });
-          }
-          appliedCount += 1;
+        if (!res[0]) {
+          return res[1] === null
+            ? noopRes()
+            : { message: res[1], status: 'invalid' };
         }
 
-        if (destroyed) return makeNoopImportResult();
-
-        if (plannedWrites.length > 0) {
-          const writtenKeys: StorageKey[] = [];
+        if (writes.length) {
+          const written: StorageKey[] = [];
+          const rollback = async () => {
+            for (let i = written.length - 1; i >= 0; i -= 1) {
+              await storage.remove(written[i]).catch(noop);
+            }
+          };
           try {
-            for (const write of plannedWrites) {
-              if (destroyed) {
-                await rollbackWrittenKeys(writtenKeys);
-                return makeNoopImportResult();
-              }
-              const key: StorageKey = [
+            for (const [wp, b] of writes) {
+              if (destroyed) break;
+              const k: StorageKey = [
                 ...opsPrefix,
-                formatOpKeySegment(write.writePeer, allocStorageSeq()),
+                `${wp}:${String((storageSeq += 1)).padStart(12, '0')}`,
               ];
-              await storage.save(key, write.bytes);
-              writtenKeys.push(key);
+              await storage.save(k, b);
+              written.push(k);
             }
           } catch (error) {
-            await rollbackWrittenKeys(writtenKeys);
+            await rollback();
             throw error;
           }
           if (destroyed) {
-            await rollbackWrittenKeys(writtenKeys);
-            return makeNoopImportResult();
+            await rollback();
+            return noopRes();
           }
         }
 
-        mergeVersionVectors(vv, deltaVv);
-        counter = Math.max(counter, stagedCounter);
-
-        if (stagedDocUpdated) {
-          flushed = { counter: stagedCounter, doc: stagedDoc, vv: stagedVv };
-          if (localCommitCount !== commitsAtStart) {
-            stagedDoc = detectConcurrentBlockConflicts(
-              localDocSnapshot,
-              readLiveDoc() ?? currentDoc,
+        mergeVv(vv, res[1].delta);
+        counter = Math.max(counter, res[1].counter);
+        if (updated) {
+          flushed = { counter: res[1].counter, doc: stagedDoc, vv: res[1].vv };
+          if (localCommits !== startCommits) {
+            stagedDoc = mergeBlocks(
+              localSnap,
+              readLive() ?? currentDoc,
               stagedDoc
-            ).mergedDoc;
+            )[1];
           }
           currentDoc = stagedDoc;
-          adoptIntoMountedSession(stagedDoc);
-          if (remoteDocument) {
+          adopt(stagedDoc);
+          if (remoteDoc) {
             return {
+              ...baseRes(),
               conflicts,
-              document: currentDoc,
-              frontiers: buildFrontiers(),
               mergeBase: cloneValue(mergeBase),
-              pendingCount: 0,
-              remoteDocument: cloneValue(remoteDocument),
-              status: 'conflict' as const,
-              versionVector: { ...vv },
+              remoteDocument: cloneValue(remoteDoc),
+              status: 'conflict',
             };
           }
           base = stagedBase;
         }
-
-        if (appliedCount === 0) {
-          return makeNoopImportResult();
-        }
-        return {
-          appliedCount,
-          document: currentDoc,
-          frontiers: buildFrontiers(),
-          pendingCount: 0,
-          status: 'imported' as const,
-          versionVector: { ...vv },
-        };
+        return appliedCount
+          ? { ...baseRes(), appliedCount, status: 'imported' }
+          : noopRes();
       }),
     load: async () => {
-      const res = await hydrateFromStorageCore();
-      return res.hydrated
-        ? { document: res.document, status: 'loaded' as const }
-        : { status: 'empty' as const };
+      const r = await hydrateCore();
+      return r.hydrated
+        ? { document: r.document, status: 'loaded' }
+        : { status: 'empty' };
     },
-    mergeCold: ({
-      base: ancestor,
-      remote,
-      strategy = options.mergeStrategy,
-    }) => {
-      validateDocument(ancestor);
-      validateDocument(remote);
-      if (destroyed) return makeNoopImportResult();
-      if (sameValue(ancestor, remote) || sameValue(currentDoc, remote)) {
-        return makeNoopImportResult();
+    mergeCold: ({ base: anc, remote, strategy = options.mergeStrategy }) => {
+      validateDoc(anc);
+      validateDoc(remote);
+      if (
+        destroyed ||
+        sameValue(anc, remote) ||
+        sameValue(currentDoc, remote)
+      ) {
+        return noopRes();
       }
-      const { conflicts, mergedDoc } = sameValue(ancestor, currentDoc)
-        ? { conflicts: [], mergedDoc: remote }
-        : detectConcurrentBlockConflicts(ancestor, currentDoc, remote);
+      const [conflicts, merged] = sameValue(anc, currentDoc)
+        ? [[], remote]
+        : mergeBlocks(anc, currentDoc, remote);
       const next =
-        mergedDoc === remote
+        merged === remote
           ? remote
-          : mergeColdFields(ancestor, mergedDoc, remote, conflicts);
+          : mergeColdFields(anc, merged, remote, conflicts);
       if (strategy === 'keep-conflicts' && conflicts.length) {
         return {
+          ...baseRes(),
           conflicts,
-          document: currentDoc,
-          frontiers: buildFrontiers(),
-          mergeBase: cloneValue(ancestor),
-          pendingCount: 0,
+          mergeBase: cloneValue(anc),
           remoteDocument: cloneValue(remote),
           status: 'conflict',
-          versionVector: { ...vv },
         };
       }
-      if (sameValue(currentDoc, next)) return makeNoopImportResult();
-      validateDocument(next);
+      if (sameValue(currentDoc, next)) return noopRes();
+      validateDoc(next);
       oplog.applyResolvedDocument(next);
-      return {
-        appliedCount: 1,
-        document: currentDoc,
-        frontiers: buildFrontiers(),
-        pendingCount: 0,
-        status: 'imported',
-        versionVector: { ...vv },
-      };
+      return { ...baseRes(), appliedCount: 1, status: 'imported' };
     },
-    recordSessionCommit: (nextDoc) => {
-      if (destroyed || isAdopting) return;
-      currentDoc = cloneValue(nextDoc);
-      counter += 1;
-      localCommitCount += 1;
-      vv[peer] = Math.max(vv[peer] ?? 0, counter);
-    },
+    recordSessionCommit: recordLocal,
     reseedInitialDocument: (nextDoc) => {
       if (
         destroyed ||
-        isAdopting ||
-        counter !== 0 ||
-        localCommitCount !== 0 ||
-        Object.keys(vv).length > 0
+        adopting ||
+        counter ||
+        localCommits ||
+        Object.keys(vv).length
       ) {
         return;
       }
       const next = cloneValue(nextDoc);
-      validateDocument(next);
+      validateDoc(next);
       currentDoc = next;
-      initial = {
-        counter: 0,
-        doc: cloneValue(next),
-        vv: {},
-      };
+      initial = { counter: 0, doc: cloneValue(next), vv: {} };
       base = initial;
       flushed = initial;
     },
@@ -1863,8 +1341,7 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
   return createInternalLocalOplog(options);
 }
 
-/** Unique symbol identifying the local-sync capability on an editor. */
-export const LOCAL_SYNC_CAPABILITY_ID =
+const LOCAL_SYNC_CAPABILITY_ID =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.localSync');
 /** Internal editor port token exposing the local-sync API. */
@@ -1872,236 +1349,169 @@ export { LOCAL_SYNC_INTERNAL_PORT };
 
 function createDefaultLocalSyncApi(
   options?: LocalSyncPluginOptions,
-  editor?: Editor,
   host?: SessionHost
-): {
-  readonly api: LocalSyncApi;
-  readonly destroy: () => void;
-  readonly oplog: InternalLocalOplog;
-} {
-  const storage = options?.storage ?? memoryStorageAdapter();
+) {
   const docId = options?.docId ?? 'doc';
-  const ns = options?.namespace ?? 'oplog';
   const oplog = createInternalLocalOplog(
     {
       compactAfterOps: options?.compactAfterOps,
       docId,
       e2ee: options?.e2ee,
-      editor,
       mergeStrategy: options?.mergeStrategy,
-      namespace: ns,
+      namespace: options?.namespace ?? 'oplog',
       peerId: options?.peerId,
       signaturePolicy: options?.signaturePolicy,
-      storage,
+      storage: options?.storage ?? memoryStorageAdapter(),
     },
     host
   );
 
   const listeners = new Set<() => void>();
   const conflictItems: LocalSyncConflict[] = [];
-  const unreadableItems: UnreadableEnvelope[] = [];
-  const laggingWriterItems: LaggingWriterSummary[] = [];
+  const scope = options?.e2ee
+    ? {
+        docId,
+        spaceId: options.e2ee.spaceId,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+      }
+    : undefined;
 
   let destroyed = false;
   let activeEpochId: KeyEpochId | null =
     oplog.getEpochs().at(-1)?.epochId ?? null;
   let headEpochIds: readonly KeyEpochId[] = activeEpochId
-    ? Object.freeze([activeEpochId])
-    : Object.freeze([]);
+    ? [activeEpochId]
+    : [];
   let needsEpochMerge = false;
   let phase: 'error' | 'hydrating' | 'ready' = 'hydrating';
   let phaseError: Error | undefined;
-  const seenRelayEnvelopeIds = new Set<string>();
-  let relayQueueTail: Promise<unknown> = Promise.resolve();
-  const enqueueRelay = <T>(fn: () => Promise<T>): Promise<T> => {
-    const task = relayQueueTail.then(fn);
-    relayQueueTail = task.then(
-      () => undefined,
-      () => undefined
-    );
-    return task;
-  };
+  const seenEnvs = new Set<string>();
+  const enqueueRelay = createAsyncQueue();
 
   const buildStatus = (): LocalSyncStatus => {
-    const base = {
+    const common = {
       activeEpochId,
       conflictCount: conflictItems.length,
       frontiers: oplog.frontiers(),
       headEpochIds,
-      laggingWriterCount: laggingWriterItems.length,
+      laggingWriterCount: 0,
       needsEpochMerge,
       pendingDepsCount: 0,
-      unreadableCount: unreadableItems.length,
+      unreadableCount: 0,
     };
     return phase === 'error'
-      ? Object.freeze({
-          ...base,
-          error: phaseError ?? new Error('LocalSync hydration failed.'),
-          phase: 'error' as const,
-        })
-      : Object.freeze({ ...base, phase });
+      ? {
+          ...common,
+          error: phaseError ?? new Error('LocalSync hydration failed'),
+          phase: 'error',
+        }
+      : { ...common, phase };
   };
 
-  let statusSnapshot: LocalSyncStatus = buildStatus();
-
+  let snap = buildStatus();
   const notify = () => {
     if (destroyed) return;
-    statusSnapshot = buildStatus();
-    for (const listener of [...listeners]) {
-      listener();
-    }
+    snap = buildStatus();
+    for (const l of [...listeners]) l();
   };
 
-  const applyVerifiedHeads = (verified: VerifiedKeyEpochGraph) => {
-    activeEpochId = verified.latestEpoch.epochId;
-    headEpochIds = Object.freeze(verified.heads.map((h) => h.epochId));
-    needsEpochMerge = verified.hasConcurrentHeads;
+  const applyHeads = (v: VerifiedKeyEpochGraph) => {
+    activeEpochId = v.latestEpoch.epochId;
+    headEpochIds = v.heads.map((h) => h.epochId);
+    needsEpochMerge = v.hasConcurrentHeads;
   };
 
-  const refreshEpochHeads = async () => {
-    const currentEpochs = oplog.getEpochs();
-    if (currentEpochs.length === 0) return;
-    const verified = await verifyKeyEpochGraph(
-      currentEpochs,
-      options?.e2ee
-        ? {
-            docId,
-            spaceId: options.e2ee.spaceId,
-            trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-          }
-        : undefined
-    );
-    if (verified.ok) {
-      applyVerifiedHeads(verified);
-    }
+  const commitEpoch = async (rec: KeyEpochRecord) => {
+    const v = await oplog.addEpochs([rec]);
+    await options?.e2ee?.relay?.publishEpoch(rec);
+    applyHeads(v);
+    notify();
   };
 
-  const importBatchCore = async (
+  const importCore = async (
     payloads: readonly Uint8Array[],
-    importOptions?: OplogImportOptions
+    opts?: OplogImportOptions
   ): Promise<OplogImportResult> => {
-    const result = await oplog.importBatch(payloads, importOptions);
-    if (destroyed) return result;
-    if (result.status === 'conflict') {
-      for (const incoming of result.conflicts as readonly LocalSyncConflict[]) {
-        const existingIdx = conflictItems.findIndex(
-          (c) => c.id === incoming.id
-        );
-        if (existingIdx !== -1) {
-          conflictItems[existingIdx] = incoming;
-        } else {
-          conflictItems.push(incoming);
-        }
+    const res = await oplog.importBatch(payloads, opts);
+    if (destroyed) return res;
+    if (res.status === 'conflict') {
+      for (const c of res.conflicts as readonly LocalSyncConflict[]) {
+        const i = conflictItems.findIndex((x) => x.id === c.id);
+        if (i !== -1) conflictItems[i] = c;
+        else conflictItems.push(c);
       }
     }
     notify();
-    return result;
+    return res;
   };
 
-  const ingestRelayEpochs = async (
-    remoteEpochs: readonly KeyEpochRecord[]
-  ): Promise<boolean> => {
-    if (destroyed || remoteEpochs.length === 0) return false;
+  const ingestEpochs = async (remote: readonly KeyEpochRecord[]) => {
+    if (destroyed || !remote.length) return false;
     const known = new Set(oplog.getEpochs().map((e) => e.epochId));
-    const pending = remoteEpochs.filter((record) => !known.has(record.epochId));
-    let addedAny = false;
-    while (pending.length > 0) {
-      if (destroyed) break;
-      let progressed = false;
-      for (let i = 0; i < pending.length; i += 1) {
-        const record = pending[i];
+    const pending = remote
+      .filter((r) => !known.has(r.epochId) && (known.add(r.epochId), true))
+      .sort(compareEpochsByDepth);
+    if (!pending.length) return false;
+    try {
+      const v = await oplog.addEpochs(pending);
+      if (destroyed) return false;
+      applyHeads(v);
+      notify();
+      return true;
+    } catch {
+      let added = false;
+      for (const rec of pending) {
+        if (destroyed) break;
         try {
-          const verified = await oplog.addEpoch(record);
-          if (destroyed) return addedAny;
-          applyVerifiedHeads(verified);
-          known.add(record.epochId);
-          pending.splice(i, 1);
-          i -= 1;
-          progressed = true;
-          addedAny = true;
+          applyHeads(await oplog.addEpochs([rec]));
+          added = true;
         } catch {
-          // Parent epoch may appear later in the list; retry on next pass.
+          continue;
         }
       }
-      if (!progressed) break;
-    }
-    if (addedAny) notify();
-    return addedAny;
-  };
-
-  const ingestRelayEnvelope = async (
-    envelope: EncryptedEnvelope,
-    id: string
-  ): Promise<void> => {
-    if (destroyed || seenRelayEnvelopeIds.has(id)) return;
-    const bytes = UTF8_ENCODER.encode(JSON.stringify(envelope));
-    const result = await importBatchCore([bytes]);
-    if (destroyed) return;
-    if (result.status !== 'invalid') {
-      seenRelayEnvelopeIds.add(id);
+      if (added) notify();
+      return added;
     }
   };
 
-  const pullFromRelayCore = async (): Promise<void> => {
+  const ingestEnv = async (env: EncryptedEnvelope, id: string) => {
+    if (destroyed || seenEnvs.has(id)) return;
+    const r = await importCore([UTF8_ENCODER.encode(JSON.stringify(env))]);
+    if (!destroyed && r.status !== 'invalid') seenEnvs.add(id);
+  };
+
+  const pullRelay = async () => {
     const relay = options?.e2ee?.relay;
     if (!relay || destroyed) return;
     try {
-      const remoteEpochs = await relay.listEpochs();
+      const eps = await relay.listEpochs();
       if (destroyed) return;
-      await ingestRelayEpochs(remoteEpochs);
-      if (destroyed) return;
+      await ingestEpochs(eps);
       let cursor: string | undefined;
       do {
         const page = await relay.listEnvelopes(cursor ? { cursor } : undefined);
         if (destroyed) return;
         for (const item of page.envelopes) {
           if (destroyed) return;
-          if (seenRelayEnvelopeIds.has(item.id)) continue;
-          await ingestRelayEnvelope(item.envelope, item.id);
+          await ingestEnv(item.envelope, item.id);
         }
         cursor = page.nextCursor ?? undefined;
         if (destroyed) break;
       } while (cursor);
     } catch {
-      // Relay transport may be temporarily offline; next flush or live event will catch up.
+      noop();
     }
   };
 
-  const pullFromRelay = (): Promise<void> => enqueueRelay(pullFromRelayCore);
-
-  const relayUnsub = options?.e2ee?.relay?.subscribe((event) => {
-    if (destroyed) return;
-    if (event.type === 'epoch') {
-      void enqueueRelay(async () => {
-        await readyPromise.catch(() => {});
-        if (destroyed) return;
-        const added = await ingestRelayEpochs([event.record]);
-        if (!added && !destroyed) {
-          await pullFromRelayCore();
-        }
-      });
-    } else if (event.type === 'envelope') {
-      const ownDeviceId = options.e2ee?.identity.deviceId;
-      if (
-        ownDeviceId !== undefined &&
-        event.envelope.writerDeviceId === ownDeviceId
-      ) {
-        seenRelayEnvelopeIds.add(event.id);
-        return;
-      }
-      void enqueueRelay(async () => {
-        await readyPromise.catch(() => {});
-        if (destroyed) return;
-        await ingestRelayEnvelope(event.envelope, event.id);
-      });
-    }
-  });
-
-  const readyPromise = (async () => {
+  const readyP = (async () => {
     try {
       await oplog.hydrateFromStorage();
-      await refreshEpochHeads();
-      await pullFromRelayCore();
+      const eps = oplog.getEpochs();
+      if (eps.length) {
+        const v = await verifyKeyEpochGraph(eps, scope);
+        if (v.ok) applyHeads(v);
+      }
+      await pullRelay();
       phase = 'ready';
       phaseError = undefined;
       notify();
@@ -2112,173 +1522,156 @@ function createDefaultLocalSyncApi(
       throw phaseError;
     }
   })();
-  // Prevent unhandled rejection when caller observes phase === 'error' via status() instead of whenReady().
-  void readyPromise.catch(() => {});
+  void readyP.catch(noop);
+
+  const afterReady =
+    <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      await readyP;
+      return fn(...args);
+    };
+
+  const relayUnsub = options?.e2ee?.relay?.subscribe((ev) => {
+    if (destroyed) return;
+    if (
+      ev.type === 'envelope' &&
+      ev.envelope.writerDeviceId === options.e2ee?.identity.deviceId
+    ) {
+      seenEnvs.add(ev.id);
+      return;
+    }
+    void enqueueRelay(async () => {
+      await readyP.catch(noop);
+      if (destroyed) return;
+      if (ev.type === 'epoch') {
+        if (!(await ingestEpochs([ev.record])) && !destroyed) await pullRelay();
+      } else {
+        await ingestEnv(ev.envelope, ev.id);
+      }
+    });
+  });
 
   const api: LocalSyncApi = {
-    compact: async (compactOptions) => {
-      await readyPromise;
-      const result = await oplog.compact(compactOptions);
+    compact: afterReady(async (o?: OplogCompactOptions) => {
+      const r = await oplog.compact(o);
       notify();
-      return result;
-    },
+      return r;
+    }),
     conflicts: () => [...conflictItems],
-    export: async (mode) => {
-      await readyPromise;
-      return oplog.export(mode);
-    },
-    flush: async () => {
-      await readyPromise;
+    export: afterReady((m: OplogExportMode) => oplog.export(m)),
+    flush: afterReady(async () => {
       await oplog.flush();
-      await pullFromRelay();
+      await enqueueRelay(pullRelay);
       notify();
-    },
+    }),
     frontiers: () => oplog.frontiers(),
-    importBatch: async (payloads, importOptions) => {
-      await readyPromise;
-      return importBatchCore(payloads, importOptions);
-    },
-    laggingWriters: () => [...laggingWriterItems],
-    mergeEpochs: async (mergeOptions) => {
-      await readyPromise;
-      const currentEpochs = oplog.getEpochs();
-      if (!options?.e2ee || currentEpochs.length === 0) return null;
-      const verified = await verifyKeyEpochGraph(currentEpochs, {
-        docId,
-        spaceId: options.e2ee.spaceId,
-        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-      });
-      if (!verified.ok) return null;
-      const parentEpochIds = verified.heads.map((h) => h.epochId);
-      const rotated = await rotateKeyEpoch({
-        addMembers: mergeOptions?.addMembers,
+    importBatch: afterReady(importCore),
+    laggingWriters: () => [],
+    mergeEpochs: afterReady(async (o?: MergeEpochsOptions) => {
+      const eps = oplog.getEpochs();
+      if (!options?.e2ee || !scope || !eps.length) return null;
+      const v = await verifyKeyEpochGraph(eps, scope);
+      if (!v.ok) return null;
+      const rot = await rotateKeyEpoch({
+        ...o,
         adminIdentity: options.e2ee.identity,
-        createdAt: mergeOptions?.createdAt,
-        parentEpochIds,
-        previousEpochs: currentEpochs,
-        revokeDeviceIds: mergeOptions?.revokeDeviceIds,
-        revokedCutoff: mergeOptions?.revokedCutoff,
-        rotateLeafKeys: mergeOptions?.rotateLeafKeys,
-        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-        updateRoles: mergeOptions?.updateRoles,
+        parentEpochIds: v.heads.map((h) => h.epochId),
+        previousEpochs: eps,
+        trustedGenesisEpochId: scope.trustedGenesisEpochId,
       });
-      const verifiedNext = await oplog.addEpoch(rotated.epochRecord);
-      await options.e2ee.relay?.publishEpoch(rotated.epochRecord);
-      applyVerifiedHeads(verifiedNext);
-      notify();
-      return rotated.epochRecord;
-    },
-    resolveConflicts: async (resolutions) => {
-      await readyPromise;
-      const resolvedKeys = new Set(Object.keys(resolutions));
-      const baseValue = cloneValue(
-        host
-          ? host.getValue()
-          : ((editor ? valueGet(editor) : undefined) ?? oplog.document())
-      );
-      const nextChildren = [...baseValue.children];
-      let touched = false;
-      for (let i = conflictItems.length - 1; i >= 0; i -= 1) {
-        const item = conflictItems[i];
-        const id =
-          typeof item === 'object' &&
-          item !== null &&
-          'id' in item &&
-          typeof (item as { id?: unknown }).id === 'string'
-            ? (item as { id: string }).id
-            : String(i);
-        if (resolvedKeys.size === 0 || resolvedKeys.has(id)) {
-          const choice = resolutions[id];
-          const chosenValue =
-            choice === 'branch' || choice === 'remote'
-              ? (item.branchValue ?? item.remote)
-              : (item.parentValue ?? item.local);
-          const blockIdx = item.path?.[0];
-          if (typeof blockIdx === 'number' && blockIdx >= 0) {
-            if (chosenValue === undefined) {
-              if (blockIdx < nextChildren.length) {
-                nextChildren.splice(blockIdx, 1);
+      await commitEpoch(rot.epochRecord);
+      return rot.epochRecord;
+    }),
+    resolveConflicts: afterReady(
+      async (resolutions: Readonly<Record<string, unknown>>) => {
+        const keys = new Set(Object.keys(resolutions));
+        const val = cloneValue(host ? host.getValue() : oplog.document());
+        const kids = [...val.children];
+        let touched = false;
+        for (let i = conflictItems.length - 1; i >= 0; i -= 1) {
+          const it = conflictItems[i];
+          const id = typeof it?.id === 'string' ? it.id : String(i);
+          if (keys.size && !keys.has(id)) continue;
+          const c = resolutions[id];
+          const chosen =
+            c === 'branch' || c === 'remote'
+              ? (it.branchValue ?? it.remote)
+              : (it.parentValue ?? it.local);
+          const idx = it.path?.[0];
+          if (typeof idx === 'number' && idx >= 0) {
+            if (chosen === undefined) {
+              if (idx < kids.length) {
+                kids.splice(idx, 1);
                 touched = true;
               }
             } else {
-              nextChildren[blockIdx] = cloneValue(
-                chosenValue as DocumentValue['children'][number]
+              kids[idx] = cloneValue(
+                chosen as DocumentValue['children'][number]
               );
               touched = true;
             }
           }
           conflictItems.splice(i, 1);
         }
+        if (touched || keys.size) {
+          oplog.applyResolvedDocument({
+            ...val,
+            children: kids.length
+              ? kids
+              : [{ children: [{ text: '' }], type: 'paragraph' }],
+          });
+          await oplog.flush();
+        }
+        notify();
       }
-      const nextDoc: DocumentValue = {
-        ...baseValue,
-        children:
-          nextChildren.length > 0
-            ? nextChildren
-            : [{ children: [{ text: '' }], type: 'paragraph' }],
-      };
-      if (touched || resolvedKeys.size > 0) {
-        oplog.applyResolvedDocument(nextDoc);
-        await oplog.flush();
-      }
-      notify();
-    },
-    rotateEpoch: async (record) => {
-      await readyPromise;
-      const verifiedNext = await oplog.addEpoch(record);
-      await options?.e2ee?.relay?.publishEpoch(record);
-      applyVerifiedHeads(verifiedNext);
-      notify();
-    },
-    status: () => statusSnapshot,
-    subscribe: (listener) => {
-      listeners.add(listener);
+    ),
+    rotateEpoch: afterReady(commitEpoch),
+    status: () => snap,
+    subscribe: (l) => {
+      listeners.add(l);
       return () => {
-        listeners.delete(listener);
+        listeners.delete(l);
       };
     },
-    unreadable: () => [...unreadableItems],
+    unreadable: () => [],
     versionVector: () => oplog.versionVector(),
-    whenReady: () => readyPromise,
+    whenReady: () => readyP,
   };
 
-  const destroy = () => {
-    destroyed = true;
-    relayUnsub?.();
-    oplog.destroy();
+  return {
+    api,
+    destroy: () => {
+      destroyed = true;
+      relayUnsub?.();
+      oplog.destroy();
+    },
+    oplog,
   };
-
-  return { api, destroy, oplog };
 }
 
 function createLocalSyncCapability(
   options?: LocalSyncPluginOptions
-): CapabilitySlot<{ readonly oplog: InternalLocalOplog }, LocalSyncApi> {
+): CapabilitySlot<{ readonly oplog: InternalOplog }, LocalSyncApi> {
   return {
     createSessionState: (host) => {
-      const { api, destroy, oplog } = createDefaultLocalSyncApi(
-        options,
-        undefined,
-        host
-      );
+      const { api, destroy, oplog } = createDefaultLocalSyncApi(options, host);
       host.registerPort(LOCAL_SYNC_INTERNAL_PORT, api);
       return {
         api,
         onCommit: (commit) => {
-          if (commit.meta.origin === 'local-sync:hydrate') return;
-          if (isTrustedEditorInit(commit)) {
-            if (commit.docChanged) {
-              oplog.reseedInitialDocument(host.getValue());
-            }
+          if (
+            commit.meta.origin === 'local-sync:hydrate' ||
+            !commit.docChanged
+          ) {
             return;
           }
-          if (commit.docChanged) {
+          if (isTrustedEditorInit(commit)) {
+            oplog.reseedInitialDocument(host.getValue());
+          } else {
             oplog.recordSessionCommit(host.getValue());
           }
         },
-        onDestroy: () => {
-          destroy();
-        },
+        onDestroy: destroy,
         state: { oplog },
       };
     },
@@ -2308,25 +1701,15 @@ const baseLocalSyncPlugin =
     } as unknown as LocalSyncPluginOptions,
   });
 
-/** Configures and returns the Plate local-first sync plugin. */
-export function localSync(options: LocalSyncPluginOptions) {
-  return baseLocalSyncPlugin.configure(options);
-}
-
-function createLocalSyncPluginBundle() {
-  return Object.freeze({
-    ...baseLocalSyncPlugin,
-    base: baseLocalSyncPlugin,
-    create: (options: LocalSyncPluginOptions) => localSync(options),
-  });
-}
-
 /** Frozen Plate local-sync plugin bundle with `base` and `create` helpers. */
-export const LocalSyncPlugin: import('../../core').PluginHandle<LocalSyncPluginOptions> & {
-  readonly base: import('../../core').PluginHandle<LocalSyncPluginOptions>;
-  readonly create: (
-    options: LocalSyncPluginOptions
-  ) => import('../../core').PluginNode;
+export const LocalSyncPlugin: PluginHandle<LocalSyncPluginOptions> & {
+  readonly base: PluginHandle<LocalSyncPluginOptions>;
+  readonly create: (options: LocalSyncPluginOptions) => PluginNode;
 } =
   /*#__PURE__*/
-  createLocalSyncPluginBundle();
+  Object.freeze({
+    ...baseLocalSyncPlugin,
+    base: baseLocalSyncPlugin,
+    create: (options: LocalSyncPluginOptions) =>
+      baseLocalSyncPlugin.configure(options),
+  });

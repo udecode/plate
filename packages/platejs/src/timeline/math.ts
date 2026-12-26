@@ -2,7 +2,6 @@ import type {
   TimelineEasing,
   TimelineKeyframe,
   TimelineStoredEasing,
-  TimelineTrackSpec,
 } from './types';
 
 /** Default timeline playback frame rate in frames per second. */
@@ -356,23 +355,4 @@ export const evaluateSortedKeyframes = <T>(
   }
 
   return eased >= 1 ? next.value : prev.value;
-};
-
-/** Evaluate a standalone `TimelineTrackSpec` at `timeMs`. */
-export const evaluateTimelineTrack = <T>(
-  track: TimelineTrackSpec<T>,
-  timeMs: number
-): T => {
-  const defaultEasing = track.defaultEasing ?? 'linear';
-
-  validateEasing(defaultEasing);
-  const sorted = track.keyframes ? normalizeKeyframes(track.keyframes) : [];
-
-  return evaluateSortedKeyframes(
-    sorted,
-    track.initialValue,
-    defaultEasing,
-    track.interpolate,
-    timeMs
-  );
 };

@@ -1,9 +1,6 @@
 import {
   AuthoredPolicyPort,
-  type Descendant,
   type Editor,
-  isElementNode,
-  isSafeObjectKey,
   pathEquals,
   recordsGet,
 } from '../../core';
@@ -13,6 +10,7 @@ import {
   getAuthoredEntries,
   getMarkAuthor,
   getMarkChangeId,
+  isFormatMark,
 } from '../node-helpers';
 import { readVisibleEditorSuggestions } from '../pre-view';
 import { readSuggestionsFromRecords } from '../projection';
@@ -23,6 +21,7 @@ import type {
   AuthoredQuery,
   AuthoredRewindTarget,
 } from '../types';
+import { walkDocPreOrder } from '../verdict-helpers';
 import { recordAuthoredOutcome } from '../view-state';
 import type { AuthoredEditorCache } from './cache';
 import { filterChangesByLocation } from './filter';
@@ -31,7 +30,25 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
   const getPort = () =>
     editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   const { getChangesCache, getGroupsCache, listAllChanges } = cache;
-  const review = {
+  const decideSingleSuggestion = (
+    action: 'accept' | 'reject',
+    id: string
+  ): boolean => {
+    const match = readVisibleEditorSuggestions(editor).find((s) => s.id === id);
+    if (!match) return false;
+    const port = getPort();
+    const ok =
+      (action === 'accept'
+        ? port?.acceptSuggestion(id)
+        : port?.rejectSuggestion(id)) ?? false;
+    if (ok) {
+      const outcome = action === 'accept' ? 'accepted' : 'rejected';
+      recordAuthoredOutcome(editor, id, outcome);
+      recordAuthoredOutcome(editor, match.groupId, outcome);
+    }
+    return ok;
+  };
+  return {
     acceptAll: () => {
       const port = getPort();
       if (!port) return;
@@ -45,38 +62,11 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
         }
       }
     },
-    acceptSuggestion: (id: string) => {
-      const visible = readVisibleEditorSuggestions(editor);
-      const match = visible.find((s) => s.id === id);
-      if (!match) return false;
-      const ok = getPort()?.acceptSuggestion(id) ?? false;
-      if (ok) {
-        recordAuthoredOutcome(editor, id, 'accepted');
-        recordAuthoredOutcome(editor, match.groupId, 'accepted');
-      }
-      return ok;
-    },
-    canRewind: (target?: AuthoredRewindTarget): boolean => {
-      if (editor.state.readOnly) {
-        return false;
-      }
-      if (editor.state.plugins.disabledPluginKeys?.includes('history')) {
-        return false;
-      }
-      return getPort()?.canRewind?.(target) ?? false;
-    },
-    rewind: (target?: AuthoredRewindTarget): AuthoredRewindResult => {
-      if (editor.state.readOnly) {
-        return Object.freeze({
-          reason: 'read-only',
-          status: 'blocked' as const,
-        });
-      }
-      return (
-        getPort()?.rewind?.(target) ??
-        Object.freeze({ status: 'empty' as const })
-      );
-    },
+    acceptSuggestion: (id: string) => decideSingleSuggestion('accept', id),
+    canRewind: (target?: AuthoredRewindTarget): boolean =>
+      !editor.state.readOnly &&
+      !editor.state.plugins.disabledPluginKeys?.includes('history') &&
+      (getPort()?.canRewind?.(target) ?? false),
     change: (id: string, incarnation?: string): AuthoredChange | null =>
       incarnation === undefined
         ? (listAllChanges().find((c) => c.id === id) ?? null)
@@ -91,9 +81,7 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
           (c) => c.groupId === query.group || c.id === query.group
         );
       }
-      if (query?.kind) {
-        items = items.filter((c) => c.kind === query.kind);
-      }
+      if (query?.kind) items = items.filter((c) => c.kind === query.kind);
       if (query?.at !== undefined) {
         items = filterChangesByLocation(editor, items, query.at);
       }
@@ -108,11 +96,13 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
           ? items.slice(start, start + limit)
           : items.slice(start);
       const nextOffset = start + sliced.length;
-      const cursor =
-        limit !== undefined && nextOffset < items.length
-          ? String(nextOffset)
-          : null;
-      return { cursor, items: sliced };
+      return {
+        cursor:
+          limit !== undefined && nextOffset < items.length
+            ? String(nextOffset)
+            : null,
+        items: sliced,
+      };
     },
     conflicts: (
       query?: Readonly<{ changeId?: string; groupId?: string }>
@@ -149,84 +139,65 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
         const aEnd = a.offset + Math.max(1, a.text.length);
         for (let j = i + 1; j < list.length; j += 1) {
           const b = list[j];
-          if (a.authorId === b.authorId) continue;
-          if (a.root !== b.root || !pathEquals(a.path, b.path)) continue;
-          const bEnd = b.offset + Math.max(1, b.text.length);
-          if (a.offset < bEnd && b.offset < aEnd) {
+          if (
+            a.authorId !== b.authorId &&
+            a.root === b.root &&
+            pathEquals(a.path, b.path) &&
+            a.offset < b.offset + Math.max(1, b.text.length) &&
+            b.offset < aEnd
+          ) {
             pushConflict(a.id, b.id, a.authorId, b.authorId, 'content-overlap');
           }
         }
       }
-      const scanInlineConflicts = (nodes: readonly Descendant[]): void => {
-        for (const node of nodes) {
-          const entries = getAuthoredEntries(node);
-          if (entries.length >= 2) {
-            for (let i = 0; i < entries.length; i += 1) {
-              const a = entries[i];
-              const aId = getMarkChangeId(a);
-              const aAuthor = getMarkAuthor(a);
-              if (!aId || !aAuthor) continue;
-              for (let j = i + 1; j < entries.length; j += 1) {
-                const b = entries[j];
-                const bId = getMarkChangeId(b);
-                const bAuthor = getMarkAuthor(b);
-                if (!bId || !bAuthor || aId === bId || aAuthor === bAuthor) {
-                  continue;
-                }
-                if (
-                  (a.kind === 'format' || a.kind === 'update') &&
-                  (b.kind === 'format' || b.kind === 'update') &&
-                  typeof a.key === 'string' &&
-                  a.key === b.key
-                ) {
-                  pushConflict(
-                    aId,
-                    bId,
-                    aAuthor,
-                    bAuthor,
-                    'format-overlap',
-                    a.key
-                  );
-                } else if (a.kind === 'delete' && b.kind === 'delete') {
-                  pushConflict(aId, bId, aAuthor, bAuthor, 'content-overlap');
-                }
-              }
+      walkDocPreOrder(getRawDocumentValue(editor), (node) => {
+        const entries = getAuthoredEntries(node);
+        for (let i = 0; i < entries.length; i += 1) {
+          const a = entries[i];
+          const aId = getMarkChangeId(a);
+          const aAuthor = getMarkAuthor(a);
+          if (!aId || !aAuthor) continue;
+          for (let j = i + 1; j < entries.length; j += 1) {
+            const b = entries[j];
+            const bId = getMarkChangeId(b);
+            const bAuthor = getMarkAuthor(b);
+            if (!bId || !bAuthor || aId === bId || aAuthor === bAuthor) {
+              continue;
+            }
+            if (
+              isFormatMark(a) &&
+              isFormatMark(b) &&
+              typeof a.key === 'string' &&
+              a.key === b.key
+            ) {
+              pushConflict(aId, bId, aAuthor, bAuthor, 'format-overlap', a.key);
+            } else if (a.kind === 'delete' && b.kind === 'delete') {
+              pushConflict(aId, bId, aAuthor, bAuthor, 'content-overlap');
             }
           }
-          if (isElementNode(node)) {
-            scanInlineConflicts(node.children);
-          }
         }
-      };
-      const rawDoc = getRawDocumentValue(editor);
-      scanInlineConflicts(rawDoc.children);
-      if (rawDoc.roots) {
-        for (const rk of Object.keys(rawDoc.roots)) {
-          if (isSafeObjectKey(rk) && Object.hasOwn(rawDoc.roots, rk)) {
-            scanInlineConflicts(rawDoc.roots[rk] ?? []);
-          }
-        }
-      }
+      });
       if (!query?.changeId && !query?.groupId) return out;
       const { groupByChangeId } = getGroupsCache();
-      return out.filter((c) => {
-        if (query.changeId && !c.changeIds.includes(query.changeId)) {
-          return false;
-        }
-        if (query.groupId) {
-          const matchesGroup = c.changeIds.some(
-            (cid) =>
-              cid === query.groupId ||
-              groupByChangeId.get(cid)?.id === query.groupId
-          );
-          if (!matchesGroup) return false;
-        }
-        return true;
-      });
+      return out.filter(
+        (c) =>
+          (!query.changeId || c.changeIds.includes(query.changeId)) &&
+          (!query.groupId ||
+            c.changeIds.some(
+              (cid) =>
+                cid === query.groupId ||
+                groupByChangeId.get(cid)?.id === query.groupId
+            ))
+      );
     },
     getMode: () => getPort()?.getMode() ?? 'editing',
     getSuggestions: () => readVisibleEditorSuggestions(editor),
     getViewMode: () => getPort()?.getViewMode() ?? 'raw',
+    rejectSuggestion: (id: string) => decideSingleSuggestion('reject', id),
+    rewind: (target?: AuthoredRewindTarget): AuthoredRewindResult =>
+      editor.state.readOnly
+        ? Object.freeze({ reason: 'read-only', status: 'blocked' as const })
+        : (getPort()?.rewind?.(target) ??
+          Object.freeze({ status: 'empty' as const })),
   };
-  return review;
 }

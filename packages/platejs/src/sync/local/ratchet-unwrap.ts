@@ -1,50 +1,28 @@
 import { deriveX25519KeyPairFromSecret, encodeInjectiveKey } from './crypto';
 import {
   ancestorsUpTo,
+  collectAncestorEpochIds,
   commitNodeSecret,
   deriveEpochCryptoKey,
   deriveParentSecret,
   isDescendantOrEqual,
-  leafToNodeIndex,
   type RatchetEpochLike,
   type RatchetPathEntry,
   type ReconstructedRatchetTree,
   unwrapSecretWithPrivateKey,
 } from './ratchet-geometry';
 
-export function scopedSecretKey(
+export const scopedSecretKey = (
   spaceId: string,
   docId: string,
-  nodeIndex: number,
+  idx: number,
   epochId: string
-): string {
-  return encodeInjectiveKey([spaceId, docId, String(nodeIndex), epochId]);
-}
-
-function isCausalAncestor(
-  candidateAncestorId: string,
-  startEpoch: RatchetEpochLike,
-  epochsById: ReadonlyMap<string, RatchetEpochLike>
-): boolean {
-  const visited = new Set<string>();
-  const stack = [...startEpoch.parentEpochIds];
-  while (stack.length > 0) {
-    const id = stack.pop();
-    if (!id || visited.has(id)) continue;
-    if (id === candidateAncestorId) return true;
-    visited.add(id);
-    const ep = epochsById.get(id);
-    if (ep) {
-      for (const p of ep.parentEpochIds) stack.push(p);
-    }
-  }
-  return false;
-}
+): string => encodeInjectiveKey([spaceId, docId, String(idx), epochId]);
 
 /**
  * Unwraps the epoch CryptoKey for an active member device.
- * Enforces acyclic causal ancestry, matching spaceId/docId, strict depth monotonicity,
- * full publicKey + secretCommit verification, and staged outNodeSecrets writes.
+ * Enforces acyclic ancestry, scope, depth monotonicity, pubkey/commit checks,
+ * and staged non-poisoning outNodeSecrets writes.
  */
 export async function unwrapRatchetEpochKey(params: {
   readonly agreementPrivateKey: CryptoKey;
@@ -66,303 +44,188 @@ export async function unwrapRatchetEpochKey(params: {
     tree,
     treesByEpochId,
   } = params;
-
-  if (!tree.leavesByDeviceId.get(deviceId)) {
-    throw new Error(
-      `Device "${deviceId}" is not an active member of epoch ${epoch.epochId}`
-    );
+  if (!tree.leavesByDeviceId.has(deviceId)) {
+    throw new Error('Device not in epoch');
   }
 
-  const visitedEpochs = new Set<string>();
-  const stagedSecrets = new Map<string, Uint8Array>();
+  const visited = new Set<string>();
+  const staged = new Map<string, Uint8Array>();
 
-  const lookupPrior = (
-    spaceId: string,
-    docId: string,
-    nodeIndex: number,
-    epochId: string
-  ): Uint8Array | undefined => {
-    const scoped = scopedSecretKey(spaceId, docId, nodeIndex, epochId);
-    return (
-      stagedSecrets.get(scoped) ??
-      outNodeSecrets?.get(scoped) ??
-      priorNodeSecrets?.get(scoped) ??
-      priorNodeSecrets?.get(`${nodeIndex}:${epochId}`)
+  const verifyAndStage = async (
+    ep: RatchetEpochLike,
+    entry: RatchetPathEntry,
+    secret: Uint8Array<ArrayBuffer>
+  ) => {
+    const [kp, commit] = await Promise.all([
+      deriveX25519KeyPairFromSecret(secret),
+      commitNodeSecret(entry.nodeIndex, secret),
+    ]);
+    if (kp.publicKeyRaw !== entry.publicKey || commit !== entry.secretCommit) {
+      throw new Error('Node verification failed');
+    }
+    staged.set(
+      scopedSecretKey(ep.spaceId, ep.docId, entry.nodeIndex, ep.epochId),
+      secret
     );
+    return kp;
   };
 
-  const unwrapNodeSecretInEpoch = async (
-    curEpoch: RatchetEpochLike,
+  const unwrapInEpoch = async (
+    ep: RatchetEpochLike,
     curTree: ReconstructedRatchetTree,
-    stopAtNodeIndex: number
+    stopIdx: number
   ): Promise<Uint8Array<ArrayBuffer>> => {
-    const visitKey = encodeInjectiveKey([
-      curEpoch.epochId,
-      String(stopAtNodeIndex),
-    ]);
-    if (visitedEpochs.has(visitKey)) {
-      throw new Error(
-        `Cyclic ratchet epoch reference at "${curEpoch.epochId}"`
-      );
+    const vk = encodeInjectiveKey([ep.epochId, String(stopIdx)]);
+    if (visited.has(vk)) {
+      throw new Error(`Cyclic ratchet epoch "${ep.epochId}"`);
     }
-    visitedEpochs.add(visitKey);
+    visited.add(vk);
 
     const member = curTree.leavesByDeviceId.get(deviceId);
-    if (!member) {
-      throw new Error(
-        `Device "${deviceId}" is not an active member of epoch ${curEpoch.epochId}`
-      );
-    }
-    const { tree: update } = curEpoch;
-    const myLeafNode = leafToNodeIndex(member.leafIndex);
-
+    if (!member) throw new Error('Device not in epoch');
+    const u = ep.tree;
+    const leafNode = member.leafIndex * 2;
     if (
-      stopAtNodeIndex !== myLeafNode &&
-      !isDescendantOrEqual(myLeafNode, stopAtNodeIndex, update.capacity)
+      stopIdx !== leafNode &&
+      !isDescendantOrEqual(leafNode, stopIdx, u.capacity)
     ) {
-      throw new Error(
-        `stopAtNodeIndex ${stopAtNodeIndex} is not an ancestor of leaf ${myLeafNode}`
-      );
+      throw new Error('Invalid stop node');
     }
 
-    if (update.path.length === 0) {
+    if (!u.path.length) {
       if (
-        stopAtNodeIndex !== update.activeRootIndex ||
-        member.leafIndex !== update.senderLeafIndex ||
-        !update.senderWrap
+        stopIdx !== u.activeRootIndex ||
+        member.leafIndex !== u.senderLeafIndex ||
+        !u.senderWrap
       ) {
-        throw new Error(`Invalid singleton unwrap for device "${deviceId}"`);
+        throw new Error('Invalid singleton unwrap');
       }
       const rootSec = await unwrapSecretWithPrivateKey(
-        update.senderWrap,
+        u.senderWrap,
         agreementPrivateKey,
         member.agreementPublicKey,
-        {
-          depth: curEpoch.depth,
-          docId: curEpoch.docId,
-          parentEpochIds: curEpoch.parentEpochIds,
-          sourceNodeIndex: update.activeRootIndex,
-          spaceId: curEpoch.spaceId,
-        }
+        ep,
+        u.activeRootIndex
       );
-      stagedSecrets.set(
-        scopedSecretKey(
-          curEpoch.spaceId,
-          curEpoch.docId,
-          update.activeRootIndex,
-          curEpoch.epochId
-        ),
+      staged.set(
+        scopedSecretKey(ep.spaceId, ep.docId, u.activeRootIndex, ep.epochId),
         rootSec
       );
       return rootSec;
     }
 
-    const entryByNode = new Map<number, RatchetPathEntry>();
-    for (const entry of update.path) entryByNode.set(entry.nodeIndex, entry);
-
+    const byNode = new Map(u.path.map((e) => [e.nodeIndex, e]));
     const pathNodes = [
-      myLeafNode,
-      ...ancestorsUpTo(myLeafNode, stopAtNodeIndex, update.capacity),
+      leafNode,
+      ...ancestorsUpTo(leafNode, stopIdx, u.capacity),
     ];
-    let lowestPos = -1;
-    for (let i = 1; i < pathNodes.length; i += 1) {
-      if (entryByNode.has(pathNodes[i])) {
-        lowestPos = i;
-        break;
-      }
-    }
-    const lowestEntry =
-      lowestPos > 0 ? entryByNode.get(pathNodes[lowestPos]) : undefined;
-    if (!lowestEntry) {
-      throw new Error(
-        `No valid ratchet wrap found for "${deviceId}" in epoch ${curEpoch.epochId}`
-      );
-    }
-
-    const belowSet = new Set(pathNodes.slice(0, lowestPos));
-    const entryCt = lowestEntry.ciphertexts.find((ct) =>
-      belowSet.has(ct.targetNodeIndex)
+    const lowPos = pathNodes.findIndex((idx, i) => i > 0 && byNode.has(idx));
+    const lowEntry = lowPos > 0 ? byNode.get(pathNodes[lowPos]) : undefined;
+    const below = lowEntry ? new Set(pathNodes.slice(0, lowPos)) : undefined;
+    const entryCt = lowEntry?.ciphertexts.find((ct) =>
+      below?.has(ct.targetNodeIndex)
     );
-    if (!entryCt) {
-      throw new Error(
-        `No valid ratchet wrap found for "${deviceId}" in epoch ${curEpoch.epochId}`
-      );
-    }
+    if (!lowEntry || !entryCt) throw new Error('No wrap for device');
 
-    let recipientPrivKey: CryptoKey;
-    let recipientPubKey: string;
+    let priv: CryptoKey;
+    let pub: string;
     if (entryCt.targetNodeEpochId === 'leaf') {
-      if (entryCt.targetNodeIndex !== myLeafNode) {
-        throw new Error(
-          `Invalid leaf wrap target in epoch ${curEpoch.epochId}`
-        );
+      if (entryCt.targetNodeIndex !== leafNode) {
+        throw new Error('Invalid leaf target');
       }
-      recipientPrivKey = agreementPrivateKey;
-      recipientPubKey = member.agreementPublicKey;
+      priv = agreementPrivateKey;
+      pub = member.agreementPublicKey;
     } else {
-      let priorKey = lookupPrior(
-        curEpoch.spaceId,
-        curEpoch.docId,
+      const sk = scopedSecretKey(
+        ep.spaceId,
+        ep.docId,
         entryCt.targetNodeIndex,
         entryCt.targetNodeEpochId
       );
-      if (!priorKey && epochsById) {
-        const ancEpoch = epochsById.get(entryCt.targetNodeEpochId);
+      let prior =
+        staged.get(sk) ??
+        outNodeSecrets?.get(sk) ??
+        priorNodeSecrets?.get(sk) ??
+        priorNodeSecrets?.get(
+          `${entryCt.targetNodeIndex}:${entryCt.targetNodeEpochId}`
+        );
+      if (!prior && epochsById) {
+        const ancEp = epochsById.get(entryCt.targetNodeEpochId);
         const ancTree = treesByEpochId?.get(entryCt.targetNodeEpochId);
-        if (ancEpoch && ancTree) {
+        if (ancEp && ancTree) {
           if (
-            ancEpoch.spaceId !== curEpoch.spaceId ||
-            ancEpoch.docId !== curEpoch.docId ||
-            ancEpoch.depth >= curEpoch.depth ||
-            !isCausalAncestor(ancEpoch.epochId, curEpoch, epochsById)
+            ancEp.spaceId !== ep.spaceId ||
+            ancEp.docId !== ep.docId ||
+            ancEp.depth >= ep.depth ||
+            !collectAncestorEpochIds(ep.parentEpochIds, epochsById).has(
+              ancEp.epochId
+            )
           ) {
-            throw new Error(
-              `Invalid ancestor epoch "${ancEpoch.epochId}" referenced from "${curEpoch.epochId}"`
-            );
+            throw new Error(`Invalid ancestor epoch "${ancEp.epochId}"`);
           }
-          priorKey = await unwrapNodeSecretInEpoch(
-            ancEpoch,
-            ancTree,
-            entryCt.targetNodeIndex
-          );
-          const expectedAncNode = ancTree.internalNodes.get(
-            entryCt.targetNodeIndex
-          );
-          const checkKp = await deriveX25519KeyPairFromSecret(priorKey);
+          prior = await unwrapInEpoch(ancEp, ancTree, entryCt.targetNodeIndex);
+          const ancNode = ancTree.internalNodes.get(entryCt.targetNodeIndex);
+          const chk = await deriveX25519KeyPairFromSecret(prior);
           if (
-            !expectedAncNode ||
-            expectedAncNode.epochId !== ancEpoch.epochId ||
-            expectedAncNode.publicKey !== checkKp.publicKeyRaw
+            !ancNode ||
+            ancNode.epochId !== ancEp.epochId ||
+            ancNode.publicKey !== chk.publicKeyRaw
           ) {
-            throw new Error('Ancestor internal node publicKey mismatch');
+            throw new Error('Ancestor pubkey mismatch');
           }
         }
       }
-      if (!priorKey) {
-        throw new Error(
-          `No valid ratchet wrap found for "${deviceId}" in epoch ${curEpoch.epochId}`
-        );
-      }
-      const kp = await deriveX25519KeyPairFromSecret(priorKey);
-      recipientPrivKey = kp.privateKey;
-      recipientPubKey = kp.publicKeyRaw;
+      if (!prior) throw new Error('No wrap for device');
+      const kp = await deriveX25519KeyPairFromSecret(prior);
+      priv = kp.privateKey;
+      pub = kp.publicKeyRaw;
     }
 
-    let curSecret = await unwrapSecretWithPrivateKey(
+    let sec = await unwrapSecretWithPrivateKey(
       entryCt,
-      recipientPrivKey,
-      recipientPubKey,
-      {
-        depth: curEpoch.depth,
-        docId: curEpoch.docId,
-        parentEpochIds: curEpoch.parentEpochIds,
-        sourceNodeIndex: lowestEntry.nodeIndex,
-        spaceId: curEpoch.spaceId,
-      }
+      priv,
+      pub,
+      ep,
+      lowEntry.nodeIndex
     );
-    const [lowestKp, lowestCommit] = await Promise.all([
-      deriveX25519KeyPairFromSecret(curSecret),
-      commitNodeSecret(lowestEntry.nodeIndex, curSecret),
-    ]);
-    if (
-      lowestKp.publicKeyRaw !== lowestEntry.publicKey ||
-      lowestCommit !== lowestEntry.secretCommit
-    ) {
-      throw new Error(
-        'Ratchet node publicKey or secretCommit verification failed'
-      );
-    }
-    stagedSecrets.set(
-      scopedSecretKey(
-        curEpoch.spaceId,
-        curEpoch.docId,
-        lowestEntry.nodeIndex,
-        curEpoch.epochId
-      ),
-      curSecret
-    );
+    let kp = await verifyAndStage(ep, lowEntry, sec);
+    let curIdx = lowEntry.nodeIndex;
 
-    let curNodeIdx = lowestEntry.nodeIndex;
-    let curKp = lowestKp;
-    for (let i = lowestPos + 1; i < pathNodes.length; i += 1) {
-      const nodeIdx = pathNodes[i];
-      const entry = entryByNode.get(nodeIdx);
+    for (let i = lowPos + 1; i < pathNodes.length; i += 1) {
+      const idx = pathNodes[i];
+      const entry = byNode.get(idx);
       if (!entry) continue;
-
-      if (entry.derivedFromChild === curNodeIdx) {
-        curSecret = await deriveParentSecret(
-          curSecret,
-          nodeIdx,
-          curEpoch.spaceId,
-          curEpoch.docId
-        );
+      if (entry.derivedFromChild === curIdx) {
+        sec = await deriveParentSecret(sec, idx, ep.spaceId, ep.docId);
       } else {
         const selfCt = entry.ciphertexts.find(
           (ct) =>
-            ct.targetNodeIndex === curNodeIdx && ct.targetNodeEpochId === 'self'
+            ct.targetNodeIndex === curIdx && ct.targetNodeEpochId === 'self'
         );
-        if (!selfCt) {
-          throw new Error(
-            `Missing self ratchet wrap for ${curNodeIdx} -> ${nodeIdx}`
-          );
-        }
-        curSecret = await unwrapSecretWithPrivateKey(
+        if (!selfCt) throw new Error('Missing self wrap');
+        sec = await unwrapSecretWithPrivateKey(
           selfCt,
-          curKp.privateKey,
-          curKp.publicKeyRaw,
-          {
-            depth: curEpoch.depth,
-            docId: curEpoch.docId,
-            parentEpochIds: curEpoch.parentEpochIds,
-            sourceNodeIndex: nodeIdx,
-            spaceId: curEpoch.spaceId,
-          }
+          kp.privateKey,
+          kp.publicKeyRaw,
+          ep,
+          idx
         );
       }
-
-      const [nextKp, commit] = await Promise.all([
-        deriveX25519KeyPairFromSecret(curSecret),
-        commitNodeSecret(nodeIdx, curSecret),
-      ]);
-      if (
-        nextKp.publicKeyRaw !== entry.publicKey ||
-        commit !== entry.secretCommit
-      ) {
-        throw new Error(
-          'Derived ratchet parent publicKey or secretCommit verification failed'
-        );
-      }
-      stagedSecrets.set(
-        scopedSecretKey(
-          curEpoch.spaceId,
-          curEpoch.docId,
-          nodeIdx,
-          curEpoch.epochId
-        ),
-        curSecret
-      );
-      curNodeIdx = nodeIdx;
-      curKp = nextKp;
+      kp = await verifyAndStage(ep, entry, sec);
+      curIdx = idx;
     }
-
-    return curSecret;
+    return sec;
   };
 
-  const rootSecret = await unwrapNodeSecretInEpoch(
-    epoch,
-    tree,
-    epoch.tree.activeRootIndex
+  const rootSec = await unwrapInEpoch(epoch, tree, epoch.tree.activeRootIndex);
+  if (outNodeSecrets) for (const [k, v] of staged) outNodeSecrets.set(k, v);
+  return deriveEpochCryptoKey(
+    rootSec,
+    epoch.spaceId,
+    epoch.docId,
+    epoch.depth,
+    epoch.signerDeviceId,
+    epoch.tree.treeHash,
+    epoch.parentEpochIds
   );
-  // Commit staged node secrets ONLY after the entire path up to activeRootIndex verifies!
-  if (outNodeSecrets) {
-    for (const [k, v] of stagedSecrets) outNodeSecrets.set(k, v);
-  }
-  return deriveEpochCryptoKey(rootSecret, {
-    depth: epoch.depth,
-    docId: epoch.docId,
-    parentEpochIds: epoch.parentEpochIds,
-    signerDeviceId: epoch.signerDeviceId,
-    spaceId: epoch.spaceId,
-    treeHash: epoch.tree.treeHash,
-  });
 }

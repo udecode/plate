@@ -1,27 +1,5 @@
-import {
-  AuthoredPolicyPort,
-  type Descendant,
-  type Editor,
-  type ElementNode,
-  type InternalSession,
-  isElementNode,
-  type Path,
-  selectionRoot,
-  childrenGet,
-  nodeKey,
-} from '../../core';
-import {
-  EDITOR_INTERNALS,
-  getRawDocumentValue,
-} from '../../core/commit-pipeline';
-import { getEditorViewAuthored } from '../../core/view-authored-state';
-import type { AuthoredApi } from '../contracts';
-import { getAuthoredEntries } from '../node-helpers';
-import {
-  buildRawIndexTables,
-  resolveRawBlockIndex,
-  walkOriginChain,
-} from '../pre-view';
+import { type Editor, isElementNode, selectionRoot } from '../../core';
+import { resolveRawBlockIndex } from '../pre-view';
 import type {
   AuthoredChange,
   AuthoredChangeGroup,
@@ -30,7 +8,11 @@ import type {
   AuthoredViewBlockTarget,
 } from '../types';
 import type { AuthoredEditorCache } from './cache';
-import { filterChangesByLocation } from './filter';
+import {
+  createReviewViewContext,
+  filterChangesByLocation,
+  findElementPathByKey,
+} from './filter';
 import { resolveNodeLeafRange } from './groups';
 
 export function queryAuthoredGroups(
@@ -38,10 +20,7 @@ export function queryAuthoredGroups(
   cache: AuthoredEditorCache,
   query?: AuthoredGroupQuery
 ): readonly AuthoredChangeGroup[] {
-  const getPort = () =>
-    editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  const { getGroupsCache } = cache;
-  const { allGroups, allItems } = getGroupsCache();
+  const { allGroups, allItems } = cache.getGroupsCache();
 
   let candidateGroups = allGroups;
   if (query?.authorId) {
@@ -59,61 +38,16 @@ export function queryAuthoredGroups(
   }
 
   const { at } = query;
-  const viewRoot = editor.state.root ?? 'main';
-  const children = childrenGet(editor);
-  const rawDoc = getRawDocumentValue(editor);
-  const rawChildren =
-    viewRoot === 'main'
-      ? rawDoc.children
-      : rawDoc.roots && Object.hasOwn(rawDoc.roots, viewRoot)
-        ? rawDoc.roots[viewRoot]
-        : [];
-  const viewMode =
-    getEditorViewAuthored(editor)?.preview ??
-    getPort()?.getViewMode?.() ??
-    'raw';
-  const isPreview = viewMode !== 'raw';
-  const { rawIdCounts, rawIndexByRef } = buildRawIndexTables(rawChildren);
-  const rawToProjIdx = new Map<number, number>();
-  for (let pi = 0; pi < children.length; pi += 1) {
-    const ri = resolveRawBlockIndex(
-      children[pi],
-      rawChildren,
-      rawIndexByRef,
-      rawIdCounts
-    );
-    if (ri >= 0 && !rawToProjIdx.has(ri)) {
-      rawToProjIdx.set(ri, pi);
-    }
-  }
-
-  const resolveProjBlockIdx = (rawIdx: number): number | null => {
-    const mapped = rawToProjIdx.get(rawIdx);
-    if (mapped !== undefined) return mapped;
-    if (isPreview) {
-      const rawNode = rawChildren[rawIdx];
-      if (rawNode && isElementNode(rawNode)) {
-        const entries = getAuthoredEntries(rawNode);
-        const omitted =
-          viewMode === 'accepted'
-            ? entries.some((m) => m.kind === 'insert')
-            : entries.some((m) => m.kind === 'delete');
-        const mergedIntoPrev =
-          !omitted &&
-          ((viewMode === 'accepted' &&
-            entries.some((m) => m.kind === 'split')) ||
-            (viewMode === 'proposed' &&
-              entries.some((m) => m.kind === 'join')));
-        if (mergedIntoPrev) {
-          for (let prev = rawIdx - 1; prev >= 0; prev -= 1) {
-            const prevMapped = rawToProjIdx.get(prev);
-            if (prevMapped !== undefined) return prevMapped;
-          }
-        }
-      }
-      return null;
-    }
-    return rawIdx >= 0 && rawIdx < children.length ? rawIdx : null;
+  const {
+    children,
+    forEachChangeRawBlock,
+    rawChildren,
+    resolveProjBlockIdx,
+    viewRoot,
+  } = createReviewViewContext(editor);
+  const rawIdxOfProj = (projIdx: number) => {
+    const projBlock = children[projIdx];
+    return projBlock ? resolveRawBlockIndex(projBlock, rawChildren) : -1;
   };
 
   let effectivePrefix: readonly number[] | null = null;
@@ -127,10 +61,7 @@ export function queryAuthoredGroups(
       minProjIdx = 0;
       maxProjIdx = Math.max(0, children.length - 1);
     } else {
-      const projBlock = children[prefix[0]];
-      const rawIdx = projBlock
-        ? resolveRawBlockIndex(projBlock, rawChildren)
-        : -1;
+      const rawIdx = rawIdxOfProj(prefix[0]);
       if (rawIdx >= 0) {
         effectivePrefix = [rawIdx, ...prefix.slice(1)];
         minProjIdx = prefix[0];
@@ -138,53 +69,11 @@ export function queryAuthoredGroups(
       }
     }
   } else if (typeof at === 'string') {
-    const session = (EDITOR_INTERNALS.get(editor)?.getRawSession() ??
-      editor.getSession()) as InternalSession | undefined;
-    const matchesExistingNodeKey = (node: Descendant): boolean => {
-      if (!session) return false;
-      const hasKey =
-        typeof session.hasNodeKey === 'function'
-          ? (target: object) => session.hasNodeKey(target)
-          : () => true;
-      if (hasKey(node) && String(session.getNodeKey(node)) === at) {
-        return true;
-      }
-      return (
-        walkOriginChain(node, (cur) =>
-          hasKey(cur) && String(session.getNodeKey(cur)) === at
-            ? true
-            : undefined
-        ) === true
-      );
-    };
-    const findElementPath = (
-      nodes: readonly Descendant[],
-      predicate: (node: ElementNode, idx: number, depth: number) => boolean,
-      prefix: readonly number[] = []
-    ): Path | null => {
-      for (let idx = 0; idx < nodes.length; idx += 1) {
-        const node = nodes[idx];
-        if (!isElementNode(node)) continue;
-        const p = [...prefix, idx];
-        if (predicate(node, idx, prefix.length)) return p;
-        const nested = findElementPath(node.children, predicate, p);
-        if (nested) return nested;
-      }
-      return null;
-    };
-    const matchedPath =
-      findElementPath(children, (node) => matchesExistingNodeKey(node)) ??
-      findElementPath(
-        children,
-        (node, idx, depth) =>
-          node.id === at || (depth === 0 && `block-${idx}` === at)
-      );
+    const matchedPath = findElementPathByKey(editor, children, at);
     if (matchedPath && matchedPath.length > 0) {
       const blockIdx = matchedPath[0];
-      const rawIdx = resolveRawBlockIndex(children[blockIdx], rawChildren);
-      if (rawIdx !== -1) {
-        effectivePrefix = [rawIdx, ...matchedPath.slice(1)];
-      }
+      const rawIdx = rawIdxOfProj(blockIdx);
+      if (rawIdx !== -1) effectivePrefix = [rawIdx, ...matchedPath.slice(1)];
       minProjIdx = blockIdx;
       maxProjIdx = blockIdx;
     }
@@ -197,76 +86,39 @@ export function queryAuthoredGroups(
       Array.isArray(at.anchor.path) &&
       Array.isArray(at.focus.path)
     ) {
-      const r = at;
-      const a0 = r.anchor.path[0];
-      const f0 = r.focus.path[0];
+      const a0 = at.anchor.path[0];
+      const f0 = at.focus.path[0];
       if (typeof a0 === 'number' && typeof f0 === 'number') {
         minProjIdx = Math.min(a0, f0);
         maxProjIdx = Math.max(a0, f0);
         if (minProjIdx === maxProjIdx) {
-          const projBlock = children[minProjIdx];
-          const rawIdx = projBlock
-            ? resolveRawBlockIndex(projBlock, rawChildren)
-            : -1;
+          const rawIdx = rawIdxOfProj(minProjIdx);
           if (rawIdx >= 0) effectivePrefix = [rawIdx];
         }
       }
-    } else if ('path' in at && Array.isArray(at.path)) {
-      const pt = at;
-      if (pt.path.length > 0) {
-        const projIdx = pt.path[0];
-        const projBlock = children[projIdx];
-        const rawIdx = projBlock
-          ? resolveRawBlockIndex(projBlock, rawChildren)
-          : -1;
-        if (rawIdx >= 0) {
-          effectivePrefix = [rawIdx];
-          minProjIdx = projIdx;
-          maxProjIdx = projIdx;
-        }
+    } else if ('path' in at && Array.isArray(at.path) && at.path.length > 0) {
+      const projIdx = at.path[0];
+      const rawIdx = rawIdxOfProj(projIdx);
+      if (rawIdx >= 0) {
+        effectivePrefix = [rawIdx];
+        minProjIdx = projIdx;
+        maxProjIdx = projIdx;
       }
     }
   }
 
-  if (minProjIdx === null || maxProjIdx === null) {
-    return Object.freeze([]);
-  }
+  if (minProjIdx === null || maxProjIdx === null) return Object.freeze([]);
 
   const itemProjBlocks = (s: AuthoredChange): number[] => {
     const out: number[] = [];
     const seen = new Set<number>();
-    const addRaw = (rawBlockIdx: number) => {
+    forEachChangeRawBlock(s, (rawBlockIdx) => {
       const p = resolveProjBlockIdx(rawBlockIdx);
       if (p !== null && !seen.has(p)) {
         seen.add(p);
         out.push(p);
       }
-    };
-    const primaryRoot = selectionRoot(s.ranges?.[0]) ?? 'main';
-    if (
-      primaryRoot === viewRoot &&
-      Array.isArray(s.path) &&
-      s.path.length > 0
-    ) {
-      addRaw(s.path[0]);
-    }
-    if (s.ranges) {
-      for (const r of s.ranges) {
-        const rRoot = selectionRoot(r) ?? 'main';
-        if (rRoot !== viewRoot) continue;
-        const lo = Math.min(
-          r.anchor.path[0] ?? 0,
-          r.focus.path[0] ?? r.anchor.path[0] ?? 0
-        );
-        const hi = Math.max(
-          r.anchor.path[0] ?? 0,
-          r.focus.path[0] ?? r.anchor.path[0] ?? 0
-        );
-        for (let b = lo; b <= hi; b += 1) {
-          addRaw(b);
-        }
-      }
-    }
+    });
     return out;
   };
 
@@ -279,32 +131,26 @@ export function queryAuthoredGroups(
       ('kind' in at && (at as { kind?: unknown }).kind === 'node'))
       ? new Set(filterChangesByLocation(editor, allItems, at).map((s) => s.id))
       : null;
+
   const itemMatchesTarget = (s: AuthoredChange): boolean => {
     if (rangeMatchedIds !== null) return rangeMatchedIds.has(s.id);
-    const primaryRoot = selectionRoot(s.ranges?.[0]) ?? 'main';
     if (effectivePrefix && effectivePrefix.length > 1) {
-      if (primaryRoot === viewRoot) {
-        const itemPath = s.path;
-        return (
-          Array.isArray(itemPath) &&
-          itemPath.length >= effectivePrefix.length &&
-          effectivePrefix.every((n, i) => itemPath[i] === n)
-        );
+      const matchesPrefix = (p: readonly number[] | undefined) =>
+        Array.isArray(p) &&
+        p.length >= effectivePrefix.length &&
+        effectivePrefix.every((n, i) => p[i] === n);
+      if ((selectionRoot(s.ranges?.[0]) ?? 'main') === viewRoot) {
+        return matchesPrefix(s.path);
       }
       return Boolean(
-        s.ranges?.some((r) => {
-          if ((selectionRoot(r) ?? 'main') !== viewRoot) return false;
-          return (
-            (r.anchor.path.length >= effectivePrefix.length &&
-              effectivePrefix.every((n, i) => r.anchor.path[i] === n)) ||
-            (r.focus.path.length >= effectivePrefix.length &&
-              effectivePrefix.every((n, i) => r.focus.path[i] === n))
-          );
-        })
+        s.ranges?.some(
+          (r) =>
+            (selectionRoot(r) ?? 'main') === viewRoot &&
+            (matchesPrefix(r.anchor.path) || matchesPrefix(r.focus.path))
+        )
       );
     }
-    const blocks = itemProjBlocks(s);
-    return blocks.some((b) => b >= minProjIdx && b <= maxProjIdx);
+    return itemProjBlocks(s).some((b) => b >= minProjIdx && b <= maxProjIdx);
   };
 
   const matchingGroupIds = new Set<string>();
@@ -312,34 +158,27 @@ export function queryAuthoredGroups(
 
   for (const s of allItems) {
     const gId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
-    if (itemMatchesTarget(s)) {
-      matchingGroupIds.add(gId);
-    }
+    if (itemMatchesTarget(s)) matchingGroupIds.add(gId);
     if (query.anchored) {
-      const blocks = itemProjBlocks(s);
-      for (const b of blocks) {
+      for (const b of itemProjBlocks(s)) {
         const cur = firstShownRankByGroup.get(gId);
-        if (cur === undefined || b < cur) {
-          firstShownRankByGroup.set(gId, b);
-        }
+        if (cur === undefined || b < cur) firstShownRankByGroup.set(gId, b);
       }
     }
   }
 
-  const filtered = candidateGroups.filter((g) => {
-    if (!matchingGroupIds.has(g.id)) return false;
-    if (query.anchored) {
+  return Object.freeze(
+    candidateGroups.filter((g) => {
+      if (!matchingGroupIds.has(g.id)) return false;
+      if (!query.anchored) return true;
       const firstRank = firstShownRankByGroup.get(g.id);
       return (
         firstRank !== undefined &&
         firstRank >= minProjIdx &&
         firstRank <= maxProjIdx
       );
-    }
-    return true;
-  });
-
-  return Object.freeze(filtered);
+    })
+  );
 }
 
 export function queryAuthoredViewBlocks(
@@ -347,63 +186,20 @@ export function queryAuthoredViewBlocks(
   cache: AuthoredEditorCache,
   target: AuthoredViewBlockTarget
 ): readonly AuthoredViewBlock[] {
-  const getPort = () =>
-    editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  const { getGroupsCache } = cache;
-  const { allItems } = getGroupsCache();
-  const viewRoot = editor.state.root ?? 'main';
-  const children = childrenGet(editor);
-  const rawDoc = getRawDocumentValue(editor);
-  const rawChildren =
-    viewRoot === 'main'
-      ? rawDoc.children
-      : rawDoc.roots && Object.hasOwn(rawDoc.roots, viewRoot)
-        ? rawDoc.roots[viewRoot]
-        : [];
-  const viewMode =
-    getEditorViewAuthored(editor)?.preview ??
-    getPort()?.getViewMode?.() ??
-    'raw';
-  const isPreview = viewMode !== 'raw';
-  const rawToProjIdx = new Map<number, number>();
-  for (let pi = 0; pi < children.length; pi += 1) {
-    const ri = resolveRawBlockIndex(children[pi], rawChildren);
-    if (ri >= 0 && !rawToProjIdx.has(ri)) {
-      rawToProjIdx.set(ri, pi);
-    }
-  }
-  const resolveProjIdx = (rawIdx: number): number | null => {
-    const mapped = rawToProjIdx.get(rawIdx);
-    if (mapped !== undefined) return mapped;
-    if (isPreview) {
-      const rawNode = rawChildren[rawIdx];
-      if (rawNode && isElementNode(rawNode)) {
-        const entries = getAuthoredEntries(rawNode);
-        const omitted =
-          viewMode === 'accepted'
-            ? entries.some((m) => m.kind === 'insert')
-            : entries.some((m) => m.kind === 'delete');
-        const mergedIntoPrev =
-          !omitted &&
-          ((viewMode === 'accepted' &&
-            entries.some((m) => m.kind === 'split')) ||
-            (viewMode === 'proposed' &&
-              entries.some((m) => m.kind === 'join')));
-        if (mergedIntoPrev) {
-          for (let prev = rawIdx - 1; prev >= 0; prev -= 1) {
-            const prevMapped = rawToProjIdx.get(prev);
-            if (prevMapped !== undefined) return prevMapped;
-          }
-        }
-      }
-      return null;
-    }
-    return rawIdx >= 0 && rawIdx < children.length ? rawIdx : null;
-  };
+  const { allItems } = cache.getGroupsCache();
+  const {
+    blockKeyAt,
+    children,
+    forEachChangeRawBlock,
+    isPreview,
+    resolveProjBlockIdx,
+    viewMode,
+    viewRoot,
+  } = createReviewViewContext(editor);
   const projIndices = new Set<number>();
   const visibleProjIndices = new Set<number>();
   const addRawBlockIdx = (rawIdx: number, visible = true) => {
-    const p = resolveProjIdx(rawIdx);
+    const p = resolveProjBlockIdx(rawIdx);
     if (p !== null && p >= 0 && p < children.length) {
       projIndices.add(p);
       if (visible) visibleProjIndices.add(p);
@@ -414,33 +210,11 @@ export function queryAuthoredViewBlocks(
       isPreview &&
       ((viewMode === 'accepted' && s.kind === 'insert') ||
         (viewMode === 'proposed' && s.kind === 'delete'));
-    const visible = !hiddenInPreview;
-    const primaryRoot = selectionRoot(s.ranges?.[0]) ?? 'main';
-    if (
-      primaryRoot === viewRoot &&
-      Array.isArray(s.path) &&
-      s.path.length > 0
-    ) {
-      addRawBlockIdx(s.path[0], visible);
-    }
-    if (s.ranges) {
-      for (const r of s.ranges) {
-        const rRoot = selectionRoot(r) ?? 'main';
-        if (rRoot !== viewRoot) continue;
-        const lo = Math.min(
-          r.anchor.path[0] ?? 0,
-          r.focus.path[0] ?? r.anchor.path[0] ?? 0
-        );
-        const hi = Math.max(
-          r.anchor.path[0] ?? 0,
-          r.focus.path[0] ?? r.anchor.path[0] ?? 0
-        );
-        for (let b = lo; b <= hi; b += 1) {
-          addRawBlockIdx(b, visible);
-        }
-      }
-    }
+    forEachChangeRawBlock(s, (rawIdx) =>
+      addRawBlockIdx(rawIdx, !hiddenInPreview)
+    );
   };
+
   if ('changeId' in target) {
     for (const s of allItems) {
       if (s.id === target.changeId) addFromChange(s);
@@ -448,51 +222,38 @@ export function queryAuthoredViewBlocks(
   } else if ('groupId' in target) {
     for (const s of allItems) {
       const gId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
-      if (gId === target.groupId || s.id === target.groupId) {
-        addFromChange(s);
-      }
+      if (gId === target.groupId || s.id === target.groupId) addFromChange(s);
     }
   } else if ('range' in target) {
     const { range } = target;
-    if (range?.anchor?.path && range?.focus?.path) {
-      const rRoot = selectionRoot(range) ?? 'main';
-      if (rRoot === viewRoot) {
-        const lo = Math.min(
-          range.anchor.path[0] ?? 0,
-          range.focus.path[0] ?? 0
-        );
-        const hi = Math.max(
-          range.anchor.path[0] ?? 0,
-          range.focus.path[0] ?? 0
-        );
-        for (let b = lo; b <= hi; b += 1) {
-          addRawBlockIdx(b, true);
-        }
-      }
+    if (
+      range?.anchor?.path &&
+      range?.focus?.path &&
+      (selectionRoot(range) ?? 'main') === viewRoot
+    ) {
+      const lo = Math.min(range.anchor.path[0] ?? 0, range.focus.path[0] ?? 0);
+      const hi = Math.max(range.anchor.path[0] ?? 0, range.focus.path[0] ?? 0);
+      for (let b = lo; b <= hi; b += 1) addRawBlockIdx(b, true);
     }
   }
-  const sorted = [...projIndices].sort((a, b) => a - b);
+
   const rootOpt = viewRoot === 'main' ? undefined : viewRoot;
   return Object.freeze(
-    sorted.map((projIdx) => {
-      const block = children[projIdx];
-      const rawKey =
-        nodeKey(editor, block) ??
-        nodeKey(editor, [projIdx]) ??
-        (isElementNode(block) && typeof block.id === 'string' && block.id
-          ? block.id
-          : `block-${projIdx}`);
-      const ranges = visibleProjIndices.has(projIdx)
-        ? Object.freeze([resolveNodeLeafRange(block, [projIdx], rootOpt)])
-        : Object.freeze([]);
-      return Object.freeze({
-        ...(isElementNode(block) && typeof block.id === 'string' && block.id
-          ? { id: block.id }
-          : {}),
-        key: String(rawKey),
-        path: [projIdx],
-        ranges,
-      });
-    })
+    [...projIndices]
+      .sort((a, b) => a - b)
+      .map((projIdx) => {
+        const block = children[projIdx];
+        const ranges = visibleProjIndices.has(projIdx)
+          ? Object.freeze([resolveNodeLeafRange(block, [projIdx], rootOpt)])
+          : Object.freeze([]);
+        return Object.freeze({
+          ...(isElementNode(block) && typeof block.id === 'string' && block.id
+            ? { id: block.id }
+            : {}),
+          key: String(blockKeyAt(projIdx)),
+          path: [projIdx],
+          ranges,
+        });
+      })
   );
 }

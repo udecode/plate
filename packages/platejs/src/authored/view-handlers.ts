@@ -7,12 +7,16 @@ import {
   isTextNode,
   nodeGet,
   type Path,
-  pathCompare,
   type Point,
   selectionGet,
-  type TextSelection,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { normalizeRoot } from '../core/step-validate';
+import {
+  isCollapsedTextSel,
+  isStruckNode,
+  orderRangePoints,
+} from './node-helpers';
 
 interface DomLike {
   addEventListener(type: string, fn: (ev: any) => void, opts?: any): void;
@@ -21,9 +25,6 @@ interface DomLike {
   readonly nodeType?: number;
   readonly parentElement?: DomLike | null;
 }
-
-const normalizeRoot = (root: string | undefined): string | undefined =>
-  !root || root === 'main' ? undefined : root;
 
 const isEventOwnedByEditable = (
   editable: DomLike,
@@ -41,14 +42,6 @@ const isEventOwnedByEditable = (
   const el = t.nodeType === 1 ? t : (t.parentElement ?? null);
   const nearest = el?.closest?.('[data-editor="true"]');
   return nearest === editable || nearest === null;
-};
-
-const isStruckAuthoredNode = (node: Descendant | null | undefined): boolean => {
-  if (!node || !isTextNode(node)) return false;
-  const list = node.authored as
-    | ReadonlyArray<{ readonly kind?: string }>
-    | undefined;
-  return Boolean(Array.isArray(list) && list.some((e) => e?.kind === 'delete'));
 };
 
 const findEdgePoint = (
@@ -72,13 +65,6 @@ const findEdgePoint = (
     }
   }
   return null;
-};
-
-const orderedPoints = (sel: TextSelection): readonly [Point, Point] => {
-  const cmp = pathCompare(sel.anchor.path, sel.focus.path);
-  return cmp < 0 || (cmp === 0 && sel.anchor.offset <= sel.focus.offset)
-    ? [sel.anchor, sel.focus]
-    : [sel.focus, sel.anchor];
 };
 
 const consume = (ev: { preventDefault(): void; stopPropagation(): void }) => {
@@ -164,31 +150,22 @@ export function authoredViewHandlersFeature() {
           edge = findEdgePoint(childrenGet(editor, normRoot), key === 'End');
           if (!edge) return;
         } else {
-          if (
-            sel.anchor.offset === sel.focus.offset &&
-            pathCompare(sel.anchor.path, sel.focus.path) === 0
-          ) {
-            return;
-          }
+          if (isCollapsedTextSel(sel)) return;
           const right = key === 'ArrowRight';
-          edge = orderedPoints(sel)[right ? 1 : 0];
+          edge = orderRangePoints(sel.anchor, sel.focus)[right ? 1 : 0];
           const idx = edge.path.at(-1) ?? 0;
           if (right) {
             if (edge.offset !== 0 || !idx) return;
           } else {
             const leaf = nodeGet(editor, edge.path, normRoot);
-            if (
-              !leaf ||
-              !isTextNode(leaf) ||
-              edge.offset !== leaf.text.length
-            ) {
-              return;
-            }
+            if (!isTextNode(leaf) || edge.offset !== leaf.text.length) return;
           }
-          const neighbor = [...edge.path.slice(0, -1), idx + (right ? -1 : 1)];
-          if (!isStruckAuthoredNode(nodeGet(editor, neighbor, normRoot))) {
-            return;
-          }
+          const neighborNode = nodeGet(
+            editor,
+            [...edge.path.slice(0, -1), idx + (right ? -1 : 1)],
+            normRoot
+          );
+          if (!isTextNode(neighborNode) || !isStruckNode(neighborNode)) return;
         }
         consume(ev);
         editor.tx(

@@ -51,6 +51,89 @@ import {
   isRootAllowed,
 } from './write-check';
 
+function findProjectedForRawIndex(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  rawIdx: number
+): Descendant | null {
+  if (rawIdx < 0 || rawIdx >= rawList.length) return null;
+  if (projList === rawList) return projList[rawIdx] ?? null;
+  const rawNode = rawList[rawIdx];
+  const rawId = isElementNode(rawNode) && rawNode.id ? rawNode.id : null;
+  const uniqueId =
+    rawId !== null &&
+    rawList.filter((n) => isElementNode(n) && n.id === rawId).length === 1;
+  for (const pNode of projList) {
+    if (
+      pNode === rawNode ||
+      walkProjectedOriginChain(pNode, (cur) =>
+        cur === rawNode ? true : undefined
+      ) ||
+      (uniqueId && isElementNode(pNode) && pNode.id === rawId)
+    ) {
+      return pNode;
+    }
+  }
+  const pos = projList.length === rawList.length ? projList[rawIdx] : undefined;
+  const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
+  return pos &&
+    isElementNode(pos) === isElementNode(rawNode) &&
+    (!isElementNode(pos) || pos.type === (rawNode as { type: string }).type) &&
+    (!rawId || !posId || rawId === posId)
+    ? pos
+    : null;
+}
+
+function isRawPathVisibleUnmasked(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  path: readonly unknown[]
+): boolean {
+  if (!path.length) return false;
+  let curRaw = rawList;
+  let curProj = projList;
+  let parentRaw: Descendant | null = null;
+  let parentProj: Descendant | null = null;
+  let matchedRaw: Descendant | null = null;
+  let matchedProj: Descendant | null = null;
+  for (let d = 0; d < path.length; d += 1) {
+    const idx = path[d];
+    const rawNode =
+      typeof idx === 'number' && Number.isInteger(idx)
+        ? curRaw[idx]
+        : undefined;
+    const projNode = rawNode
+      ? findProjectedForRawIndex(curRaw, curProj, idx as number)
+      : null;
+    if (!rawNode || !projNode) return false;
+    [parentRaw, parentProj, matchedRaw, matchedProj] = [
+      matchedRaw,
+      matchedProj,
+      rawNode,
+      projNode,
+    ];
+    if (d + 1 < path.length) {
+      if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
+      [curRaw, curProj] = [rawNode.children, projNode.children];
+    }
+  }
+  if (!matchedRaw || !matchedProj) return false;
+  if (isTextNode(matchedRaw)) {
+    return (
+      isTextNode(matchedProj) &&
+      matchedProj.text === matchedRaw.text &&
+      (!parentRaw ||
+        !parentProj ||
+        parentProj === parentRaw ||
+        getPlainText([parentProj]) === getPlainText([parentRaw]))
+    );
+  }
+  return (
+    matchedProj === matchedRaw ||
+    getPlainText([matchedProj]) === getPlainText([matchedRaw])
+  );
+}
+
 export * from './sensitivity';
 export * from './sensitivity-document';
 export type { EditorLensTextMask, EditorLensTextSpec } from './text-mask';
@@ -131,89 +214,6 @@ function unwrapPreLensOrigin(node: Descendant): Descendant {
     return undefined;
   });
   return result;
-}
-
-function findProjectedForRawIndex(
-  rawList: readonly Descendant[],
-  projList: readonly Descendant[],
-  rawIdx: number
-): Descendant | null {
-  if (rawIdx < 0 || rawIdx >= rawList.length) return null;
-  if (projList === rawList) return projList[rawIdx] ?? null;
-  const rawNode = rawList[rawIdx];
-  const rawId = isElementNode(rawNode) && rawNode.id ? rawNode.id : null;
-  const uniqueId =
-    rawId !== null &&
-    rawList.filter((n) => isElementNode(n) && n.id === rawId).length === 1;
-  for (const pNode of projList) {
-    if (
-      pNode === rawNode ||
-      walkProjectedOriginChain(pNode, (c) =>
-        c === rawNode ? true : undefined
-      ) ||
-      (uniqueId && isElementNode(pNode) && pNode.id === rawId)
-    ) {
-      return pNode;
-    }
-  }
-  const pos = projList.length === rawList.length ? projList[rawIdx] : undefined;
-  const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
-  return pos &&
-    isElementNode(pos) === isElementNode(rawNode) &&
-    (!isElementNode(pos) || pos.type === (rawNode as { type: string }).type) &&
-    (!rawId || !posId || rawId === posId)
-    ? pos
-    : null;
-}
-
-function isRawPathVisibleUnmasked(
-  rawList: readonly Descendant[],
-  projList: readonly Descendant[],
-  path: readonly unknown[]
-): boolean {
-  if (!path.length) return false;
-  let curRaw = rawList;
-  let curProj = projList;
-  let parentRaw: Descendant | null = null;
-  let parentProj: Descendant | null = null;
-  let matchedRaw: Descendant | null = null;
-  let matchedProj: Descendant | null = null;
-  for (let d = 0; d < path.length; d += 1) {
-    const idx = path[d];
-    const rawNode =
-      typeof idx === 'number' && Number.isInteger(idx)
-        ? curRaw[idx]
-        : undefined;
-    const projNode = rawNode
-      ? findProjectedForRawIndex(curRaw, curProj, idx as number)
-      : null;
-    if (!rawNode || !projNode) return false;
-    [parentRaw, parentProj, matchedRaw, matchedProj] = [
-      matchedRaw,
-      matchedProj,
-      rawNode,
-      projNode,
-    ];
-    if (d + 1 < path.length) {
-      if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
-      [curRaw, curProj] = [rawNode.children, projNode.children];
-    }
-  }
-  if (!matchedRaw || !matchedProj) return false;
-  if (isTextNode(matchedRaw)) {
-    return (
-      isTextNode(matchedProj) &&
-      matchedProj.text === matchedRaw.text &&
-      (!parentRaw ||
-        !parentProj ||
-        parentProj === parentRaw ||
-        getPlainText([parentProj]) === getPlainText([parentRaw]))
-    );
-  }
-  return (
-    matchedProj === matchedRaw ||
-    getPlainText([matchedProj]) === getPlainText([matchedRaw])
-  );
 }
 
 function filterHiddenBlockSuggestions(

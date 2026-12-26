@@ -3,27 +3,72 @@ import {
   cloneValue,
   type Commit,
   type DocumentValue,
+  getNodeAtDoc,
   sameValue,
   type SchemaIdentity,
   type SessionHost,
   type Step,
 } from '../core';
+import { cloneDocument } from '../core/clone';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import {
-  buildHydrateSteps,
+  collectPendingWireBindings,
   EMPTY_KEPT_ITEMS,
   envelopeKey,
+  isSyncIdle,
   type PersistedClientSyncState,
   type SyncRuntimeContext,
 } from './client-types';
 import type {
+  KeptReason,
   SyncKeptItem,
   SyncPresenceMeta,
   SyncRemoteCursor,
   SyncStatus,
 } from './compat-contracts';
-import { clipKeptPreview, extractStepsText } from './kept-preview.internal';
+import {
+  clipKeptPreview,
+  extractStepsText,
+  previewKeptStepsDocuments,
+} from './kept-preview.internal';
+import { buildDocumentDiffSteps } from './ot';
 import { isEncryptedEnvelope, type WireEnvelopeV4 } from './wire';
+
+function recordMatches(
+  rec: Readonly<Record<string, unknown>>,
+  prev: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>
+): boolean {
+  for (const k of Object.keys(next)) {
+    if (!sameValue(rec[k], next[k])) return false;
+  }
+  for (const k of Object.keys(prev)) {
+    if (
+      !Object.hasOwn(next, k) &&
+      Object.hasOwn(rec, k) &&
+      rec[k] !== undefined
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function stepMatchesDoc(doc: DocumentValue, s: Step): boolean {
+  if (s.kind === 'setProps' || s.kind === 'setLeafMarks') {
+    const node = getNodeAtDoc(doc, s.path, s.root) as
+      | Readonly<Record<string, unknown>>
+      | undefined;
+    return Boolean(node && recordMatches(node, s.prev, s.next));
+  }
+  if (s.kind === 'setMeta') {
+    return recordMatches(doc.meta ?? {}, s.prev, s.next);
+  }
+  if (s.kind === 'recordOp') {
+    return sameValue(doc.records?.[s.collection]?.[s.id], s.next);
+  }
+  return false;
+}
 
 export function applyTrustedRemoteSteps(
   ctx: SyncRuntimeContext,
@@ -37,8 +82,7 @@ export function applyTrustedRemoteSteps(
     return { applied: true, commit: null };
   }
   const curDoc = ctx.host.getValue();
-  const previewDoc = applyStepsToValue(curDoc, steps);
-  if (previewDoc === curDoc || sameValue(previewDoc, curDoc)) {
+  if (steps.every((s) => stepMatchesDoc(curDoc, s))) {
     applySyncState();
     return { applied: true, commit: null };
   }
@@ -59,6 +103,13 @@ export function applyTrustedRemoteSteps(
         ...(tags !== undefined ? { tags } : {}),
       })
     );
+    if (!committed && commit === null) {
+      const previewDoc = applyStepsToValue(curDoc, steps);
+      if (previewDoc === curDoc || sameValue(previewDoc, curDoc)) {
+        applySyncState();
+        return { applied: true, commit: null };
+      }
+    }
     return { applied: committed && commit !== null, commit };
   } finally {
     if (ctx.activeRemoteApply === gate) {
@@ -106,39 +157,72 @@ export function resolveKeptEntry(ctx: SyncRuntimeContext, id: string): boolean {
   return true;
 }
 
+export function buildKeptItem(
+  ctx: SyncRuntimeContext,
+  options: Readonly<{
+    readonly createdAt?: boolean;
+    readonly exportPayload: Readonly<Record<string, unknown>>;
+    readonly fallbackPreview?: string;
+    readonly id: string;
+    readonly includePreviewDocs?: boolean;
+    readonly includeRecover?: boolean;
+    readonly reason: KeptReason;
+    readonly steps: readonly Step[];
+  }>
+): { readonly item: SyncKeptItem; readonly stepsCopy: Step[] } {
+  const stepsCopy = cloneValue([...options.steps]);
+  const text = extractStepsText(stepsCopy);
+  const exportPayload = cloneValue({ ...options.exportPayload });
+  return {
+    item: {
+      ...(options.createdAt ? { createdAt: Date.now() } : {}),
+      exportChange: () => cloneValue(exportPayload),
+      id: options.id,
+      preview: clipKeptPreview(text) || options.fallbackPreview || '',
+      ...(options.includePreviewDocs && stepsCopy.length > 0
+        ? {
+            previewDocuments: () =>
+              previewKeptStepsDocuments(
+                () => cloneDocument(ctx.host.getValue()),
+                stepsCopy
+              ),
+          }
+        : {}),
+      ...(options.includeRecover && stepsCopy.length > 0
+        ? {
+            recover: () => ({
+              steps: cloneValue(stepsCopy),
+              text,
+            }),
+          }
+        : {}),
+      reason: options.reason,
+      text,
+    },
+    stepsCopy,
+  };
+}
+
 export function movePendingEnvelopesToKept(
   ctx: SyncRuntimeContext,
   envelopes: readonly WireEnvelopeV4[],
   reasonLabel: string
 ): void {
   for (const pending of envelopes) {
-    const stepsCopy =
+    const steps =
       !isEncryptedEnvelope(pending) && Array.isArray(pending.steps)
-        ? cloneValue(pending.steps)
+        ? pending.steps
         : [];
-    const text = extractStepsText(stepsCopy);
-    const preview = clipKeptPreview(text) || reasonLabel;
-    const exportPayload = cloneValue({ ...pending });
-    pushKeptEntry(
-      ctx,
-      {
-        createdAt: Date.now(),
-        exportChange: () => cloneValue(exportPayload),
-        id: `kept:${envelopeKey(pending.actorId, pending.clientSeq)}`,
-        preview,
-        ...(stepsCopy.length > 0
-          ? {
-              recover: () => ({
-                steps: cloneValue(stepsCopy),
-                text,
-              }),
-            }
-          : {}),
-        reason: { kind: 'conflict' },
-        text,
-      },
-      stepsCopy.length > 0 ? stepsCopy : undefined
-    );
+    const { item, stepsCopy } = buildKeptItem(ctx, {
+      createdAt: true,
+      exportPayload: pending,
+      fallbackPreview: reasonLabel,
+      id: `kept:${envelopeKey(pending.actorId, pending.clientSeq)}`,
+      includeRecover: true,
+      reason: { kind: 'conflict' },
+      steps,
+    });
+    pushKeptEntry(ctx, item, stepsCopy.length > 0 ? stepsCopy : undefined);
   }
 }
 
@@ -172,7 +256,10 @@ export function clearRemoteCursors(ctx: SyncRuntimeContext): void {
   }
 }
 
-function publishCurrentPresence(ctx: SyncRuntimeContext): void {
+export function publishCurrentPresence(
+  ctx: SyncRuntimeContext,
+  force = false
+): void {
   if (
     ctx.destroyed ||
     ctx.manualOffline ||
@@ -189,7 +276,7 @@ function publishCurrentPresence(ctx: SyncRuntimeContext): void {
           ...(sel.root && sel.root !== 'main' ? { root: sel.root } : {}),
         }
       : null;
-  if (!range && !ctx.localPresenceMeta) return;
+  if (!force && !range && !ctx.localPresenceMeta) return;
   ctx.options.transport.sendPresence({
     actor: ctx.state.actorId,
     ...(ctx.localPresenceMeta ? { meta: ctx.localPresenceMeta } : {}),
@@ -246,19 +333,7 @@ function flushSyncedWaiters(ctx: SyncRuntimeContext): void {
     for (const w of waiters) w.reject(err);
     return;
   }
-  const outboundIdle =
-    !ctx.options.transport ||
-    ctx.manualOffline ||
-    (ctx.inFlightSends === 0 &&
-      !ctx.drainScheduled &&
-      ctx.retryTimer === null &&
-      ctx.state.pendingOutbound.length === 0);
-  if (
-    ctx.storageReady &&
-    ctx.transportReady &&
-    outboundIdle &&
-    ctx.syncStatus.connection === 'connected'
-  ) {
+  if (isSyncIdle(ctx)) {
     if (ctx.needsPresenceSync) {
       ctx.needsPresenceSync = false;
       publishCurrentPresence(ctx);
@@ -270,9 +345,22 @@ function flushSyncedWaiters(ctx: SyncRuntimeContext): void {
 
 export function persistLocalState(ctx: SyncRuntimeContext): void {
   if (!ctx.localStorage || ctx.destroyed || !ctx.storageReady) return;
+  const { state } = ctx;
+  const pendingWireBindings = collectPendingWireBindings(ctx);
   const payload = JSON.stringify({
     document: ctx.host.getValue(),
-    syncState: ctx.api.getPersistedState(),
+    syncState: {
+      actorId: state.actorId,
+      clientSeq: state.clientSeq,
+      committedLog: state.committedLog,
+      pendingOutbound: state.pendingOutbound,
+      ...(pendingWireBindings.length > 0 ? { pendingWireBindings } : {}),
+      revision: state.revision,
+      ...(ctx.selectiveUndoKeys.size > 0
+        ? { selectiveUndoKeys: [...ctx.selectiveUndoKeys] }
+        : {}),
+      ...(ctx.undoneKeys.size > 0 ? { undoneKeys: [...ctx.undoneKeys] } : {}),
+    },
   });
   void ctx.localStorage
     .save(ctx.localStorageKey, ctx.textEncoder.encode(payload))
@@ -314,7 +402,7 @@ export function hydrateSnapshotValue(
     (hydrateOptions?.reset === true || rev > ctx.state.revision);
   const curDoc = ctx.host.getValue();
   if (!sameValue(curDoc, targetValue)) {
-    const hydrateSteps = buildHydrateSteps(curDoc, targetValue);
+    const hydrateSteps = buildDocumentDiffSteps(curDoc, targetValue);
     if (hydrateSteps.length > 0) {
       const gate = {
         applySyncState: () => {

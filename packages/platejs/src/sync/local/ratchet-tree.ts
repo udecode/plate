@@ -1,27 +1,24 @@
 import {
   deriveX25519KeyPairFromSecret,
   fromBase64Url,
-  isAllZero,
+  isValidX25519PubKey,
+  randomBytes,
 } from './crypto';
 import {
+  collectDirtySubtreeNodes,
   commitNodeSecret,
   computeActiveCounts,
   computeActiveRootIndex,
-  computeChangedLeavesAndSetters,
   computeMembersHash,
   computeMerkleTreeHash,
   deriveEpochCryptoKey,
   deriveParentSecret,
-  isDescendantOrEqual,
   isLeafNodeIndex,
   isPowerOfTwo,
-  leafToNodeIndex,
   leftChild,
-  mergeBaseInternalNodes,
   mergeBoundedCache,
   nextPowerOfTwo,
   nodeLevel,
-  nodeToLeafIndex,
   type RatchetEpochLike,
   type RatchetEpochMember,
   type RatchetInternalNode,
@@ -35,44 +32,119 @@ import {
 } from './ratchet-geometry';
 import { scopedSecretKey } from './ratchet-unwrap';
 
-export * from './ratchet-geometry';
 export { unwrapRatchetEpochKey } from './ratchet-unwrap';
 
 const HEX64_RE = /^[0-9a-f]{64}$/;
 
-function isValidX25519PubKey(encoded: string): boolean {
-  try {
-    const raw = fromBase64Url(encoded);
-    return raw.byteLength === 32 && !isAllZero(raw);
-  } catch {
-    return false;
-  }
+const putNode = (
+  m: Map<number, RatchetInternalNode>,
+  idx: number,
+  epochId: string,
+  publicKey: string,
+  setterDeviceId: string
+) => m.set(idx, { epochId, publicKey, setterDeviceId });
+
+function normalizeParents(
+  parents: readonly ReconstructedRatchetTree[],
+  parentIds: readonly string[]
+): ReconstructedRatchetTree[] {
+  return parents.map((t, i) => {
+    const pid = parentIds[i];
+    if (
+      !pid ||
+      ![...t.internalNodes.values()].some((n) => n.epochId === 'self')
+    ) {
+      return t;
+    }
+    const nodes = new Map<number, RatchetInternalNode>();
+    for (const [k, n] of t.internalNodes) {
+      nodes.set(k, n.epochId === 'self' ? { ...n, epochId: pid } : n);
+    }
+    return { ...t, internalNodes: nodes };
+  });
 }
 
-function normalizeParentTrees(
-  parentTrees: readonly ReconstructedRatchetTree[],
-  parentEpochIds: readonly string[]
-): ReconstructedRatchetTree[] {
-  return parentTrees.map((tree, idx) => {
-    const parentEpochId = parentEpochIds[idx];
-    if (!parentEpochId) return tree;
-    let needsFix = false;
-    for (const node of tree.internalNodes.values()) {
-      if (node.epochId === 'self') {
-        needsFix = true;
-        break;
-      }
+function indexMembers(
+  members: readonly RatchetEpochMember[],
+  parents: readonly ReconstructedRatchetTree[],
+  boundCap?: number
+):
+  | readonly [
+      true,
+      Map<number, RatchetEpochMember>,
+      Map<string, RatchetEpochMember>,
+      number,
+      number,
+      Map<number, number>,
+      number,
+    ]
+  | readonly [false, string, boolean] {
+  const byIdx = new Map<number, RatchetEpochMember>();
+  const byDev = new Map<string, RatchetEpochMember>();
+  let maxLeaf = 0;
+  for (const m of members) {
+    const li = m.leafIndex;
+    if (
+      !Number.isSafeInteger(li) ||
+      li < 0 ||
+      (boundCap !== undefined && li >= boundCap)
+    ) {
+      return [false, 'Invalid leafIndex', true];
     }
-    if (!needsFix) return tree;
-    const internalNodes = new Map<number, RatchetInternalNode>();
-    for (const [k, node] of tree.internalNodes) {
-      internalNodes.set(
-        k,
-        node.epochId === 'self' ? { ...node, epochId: parentEpochId } : node
-      );
+    if (byIdx.has(li) || byDev.has(m.deviceId)) {
+      return [false, 'Duplicate member', false];
     }
-    return { ...tree, internalNodes };
-  });
+    byIdx.set(li, m);
+    byDev.set(m.deviceId, m);
+    if (li > maxLeaf) maxLeaf = li;
+  }
+  let cap = nextPowerOfTwo(Math.max(1, maxLeaf + 1));
+  for (const p of parents) if (p.capacity > cap) cap = p.capacity;
+  const active = [...byIdx.keys()].sort((a, b) => a - b);
+  return [
+    true,
+    byIdx,
+    byDev,
+    cap,
+    computeActiveRootIndex(active, cap),
+    computeActiveCounts(byIdx, cap),
+    active.length,
+  ];
+}
+
+async function finalizeTree(
+  cap: number,
+  rootIdx: number,
+  byIdx: ReadonlyMap<number, RatchetEpochMember>,
+  byDev: ReadonlyMap<string, RatchetEpochMember>,
+  nodes: Map<number, RatchetInternalNode>,
+  counts: ReadonlyMap<number, number>,
+  spaceId: string,
+  docId: string,
+  hashCache?: Map<string, string>,
+  expectedHash?: string
+): Promise<ReconstructedRatchetTree | null> {
+  const stage = new Map<string, string>();
+  const treeHash = await computeMerkleTreeHash(
+    cap,
+    byIdx,
+    nodes,
+    counts,
+    spaceId,
+    docId,
+    hashCache,
+    stage
+  );
+  if (expectedHash !== undefined && treeHash !== expectedHash) return null;
+  mergeBoundedCache(hashCache, stage);
+  return {
+    activeRootIndex: rootIdx,
+    capacity: cap,
+    internalNodes: nodes,
+    leavesByDeviceId: byDev,
+    leavesByIndex: byIdx,
+    treeHash,
+  };
 }
 
 /** Builds an O(log N) BeeKEM ratchet tree update for a new group epoch. */
@@ -101,302 +173,195 @@ export async function buildRatchetTreeUpdate(params: {
     hashCache,
     members,
     outNodeSecrets,
-    parentEpochIds,
-    parentTrees: rawParentTrees,
-    revokedOrExcludedDeviceIds,
-    signerDeviceId,
+    parentEpochIds: pIds,
+    revokedOrExcludedDeviceIds: rev,
+    signerDeviceId: signerId,
     spaceId,
   } = params;
-  const parentTrees = normalizeParentTrees(rawParentTrees, parentEpochIds);
-  if (members.length === 0) {
-    throw new Error('Cannot build ratchet tree update with zero members');
-  }
+  if (!members.length) throw new Error('Empty members');
+  const parents = normalizeParents(params.parentTrees, pIds);
+  const idx = indexMembers(members, parents);
+  if (!idx[0]) throw idx[2] ? new RangeError(idx[1]) : new Error(idx[1]);
+  const [, byIdx, byDev, cap, rootIdx, counts, leafCount] = idx;
+  const signer = byDev.get(signerId);
+  if (!signer) throw new Error('Signer not in members');
 
-  const leavesByIndex = new Map<number, RatchetEpochMember>();
-  const leavesByDeviceId = new Map<string, RatchetEpochMember>();
-  let maxLeaf = 0;
-  for (const m of members) {
-    if (!Number.isSafeInteger(m.leafIndex) || m.leafIndex < 0) {
-      throw new RangeError(`Invalid leafIndex ${String(m.leafIndex)}`);
-    }
-    if (leavesByIndex.has(m.leafIndex) || leavesByDeviceId.has(m.deviceId)) {
-      throw new Error(`Duplicate leafIndex or deviceId for "${m.deviceId}"`);
-    }
-    leavesByIndex.set(m.leafIndex, m);
-    leavesByDeviceId.set(m.deviceId, m);
-    if (m.leafIndex > maxLeaf) maxLeaf = m.leafIndex;
-  }
+  let rootSec: Uint8Array;
+  let secrets: Map<number, Uint8Array>;
+  let working: Map<number, RatchetInternalNode>;
+  const path: RatchetPathEntry[] = [];
+  let senderWrap: RatchetTreeUpdatePayload['senderWrap'];
+  let built: ReconstructedRatchetTree | null;
 
-  let capacity = nextPowerOfTwo(Math.max(1, maxLeaf + 1));
-  for (const { capacity: parentCap } of parentTrees) {
-    if (parentCap > capacity) capacity = parentCap;
-  }
-
-  const signer = leavesByDeviceId.get(signerDeviceId);
-  if (!signer) {
-    throw new Error(
-      `Signer "${signerDeviceId}" is not in the epoch member set`
-    );
-  }
-
-  const activeLeafIndices = [...leavesByIndex.keys()].sort((a, b) => a - b);
-  const activeRootIndex = computeActiveRootIndex(activeLeafIndices, capacity);
-  const activeCounts = computeActiveCounts(leavesByIndex, capacity);
-  const stagedCache = new Map<string, string>();
-  const scope = { docId, spaceId };
-
-  if (activeLeafIndices.length === 1) {
-    const rootSecret = new Uint8Array(new ArrayBuffer(32));
-    globalThis.crypto.getRandomValues(rootSecret);
-    const emptyInternal = new Map<number, RatchetInternalNode>();
-    const [senderWrap, treeHash] = await Promise.all([
-      wrapSecretToPublicKey(rootSecret, signer.agreementPublicKey, {
-        depth,
-        docId,
-        parentEpochIds,
-        sourceNodeIndex: activeRootIndex,
+  if (leafCount === 1) {
+    rootSec = randomBytes(32);
+    secrets = new Map([[rootIdx, rootSec]]);
+    working = new Map();
+    const [wrap, builtTree] = await Promise.all([
+      wrapSecretToPublicKey(
+        rootSec,
+        signer.agreementPublicKey,
         spaceId,
-        targetNodeEpochId: 'leaf',
-        targetNodeIndex: leafToNodeIndex(signer.leafIndex),
-      }),
-      computeMerkleTreeHash(
-        capacity,
-        leavesByIndex,
-        emptyInternal,
-        activeCounts,
-        scope,
-        hashCache,
-        stagedCache
+        docId,
+        depth,
+        pIds,
+        rootIdx,
+        signer.leafIndex * 2,
+        'leaf'
+      ),
+      finalizeTree(
+        cap,
+        rootIdx,
+        byIdx,
+        byDev,
+        working,
+        counts,
+        spaceId,
+        docId,
+        hashCache
       ),
     ]);
-    mergeBoundedCache(hashCache, stagedCache);
-    const epochKey = await deriveEpochCryptoKey(rootSecret, {
-      depth,
-      docId,
-      parentEpochIds,
-      signerDeviceId,
-      spaceId,
-      treeHash,
-    });
-    if (epochId && outNodeSecrets) {
-      outNodeSecrets.set(
-        scopedSecretKey(spaceId, docId, activeRootIndex, epochId),
-        rootSecret
+    senderWrap = wrap;
+    built = builtTree;
+  } else {
+    const [activeDirty, baseNodes] = collectDirtySubtreeNodes(
+      parents,
+      byIdx,
+      byDev,
+      signer.leafIndex,
+      rev,
+      cap,
+      rootIdx,
+      counts
+    );
+    working = new Map(baseNodes);
+    secrets = new Map();
+    const created = new Set<number>();
+
+    for (const u of activeDirty.sort(
+      (a, b) => nodeLevel(a) - nodeLevel(b) || a - b
+    )) {
+      const tL = resolveSingleNode(leftChild(u), counts, working);
+      const tR = resolveSingleNode(rightChild(u), counts, working);
+      const sL = created.has(tL) ? secrets.get(tL) : undefined;
+      const sR = created.has(tR) ? secrets.get(tR) : undefined;
+      const childSec = sL ?? sR;
+      const dfc = childSec ? (sL ? tL : tR) : undefined;
+      const sec = childSec
+        ? await deriveParentSecret(childSec, u, spaceId, docId)
+        : randomBytes(32);
+      const targets = childSec ? [sL ? tR : tL] : [tL, tR];
+
+      const [kp, secretCommit] = await Promise.all([
+        deriveX25519KeyPairFromSecret(sec),
+        commitNodeSecret(u, sec),
+      ]);
+      const cts = await Promise.all(
+        targets.map((ti) => {
+          let pub: string;
+          let eid: string;
+          if (isLeafNodeIndex(ti)) {
+            const m = byIdx.get(ti >> 1);
+            if (!m) throw new Error('Missing leaf');
+            pub = m.agreementPublicKey;
+            eid = 'leaf';
+          } else {
+            const n = working.get(ti);
+            if (!n) throw new Error('Missing node');
+            pub = n.publicKey;
+            eid = created.has(ti) ? 'self' : n.epochId;
+          }
+          return wrapSecretToPublicKey(
+            sec,
+            pub,
+            spaceId,
+            docId,
+            depth,
+            pIds,
+            u,
+            ti,
+            eid
+          );
+        })
       );
-    }
-    return {
-      epochKey,
-      pathNodeSecrets: new Map<number, Uint8Array>([
-        [activeRootIndex, rootSecret],
-      ]),
-      tree: {
-        activeRootIndex,
-        capacity,
-        internalNodes: emptyInternal,
-        leavesByDeviceId,
-        leavesByIndex,
-        treeHash,
-      },
-      update: {
-        activeRootIndex,
-        capacity,
-        path: [],
-        senderLeafIndex: signer.leafIndex,
-        senderWrap,
-        treeHash,
-      },
-    };
-  }
+      cts.sort((a, b) => a.targetNodeIndex - b.targetNodeIndex);
 
-  const { dirtyLeaves, invalidatedSetters } = computeChangedLeavesAndSetters(
-    parentTrees,
-    leavesByIndex,
-    leavesByDeviceId,
-    signer.leafIndex
-  );
-  for (const rev of revokedOrExcludedDeviceIds) invalidatedSetters.add(rev);
-
-  const { baseNodes, dirtyInternalNodes } = mergeBaseInternalNodes(
-    parentTrees,
-    capacity,
-    invalidatedSetters,
-    dirtyLeaves,
-    activeRootIndex,
-    activeCounts
-  );
-
-  const nodesToUpdate = [...dirtyInternalNodes]
-    .filter(
-      (idx) =>
-        isDescendantOrEqual(idx, activeRootIndex, capacity) &&
-        (activeCounts.get(leftChild(idx)) ?? 0) > 0 &&
-        (activeCounts.get(rightChild(idx)) ?? 0) > 0
-    )
-    .sort((a, b) => {
-      const la = nodeLevel(a);
-      const lb = nodeLevel(b);
-      return la !== lb ? la - lb : a - b;
-    });
-
-  const workingNodes = new Map<number, RatchetInternalNode>(baseNodes);
-  const pathNodeSecrets = new Map<number, Uint8Array>();
-  const createdInThisEpoch = new Set<number>();
-  const pathEntries: RatchetPathEntry[] = [];
-
-  for (const u of nodesToUpdate) {
-    const tL = resolveSingleNode(leftChild(u), activeCounts, workingNodes);
-    const tR = resolveSingleNode(rightChild(u), activeCounts, workingNodes);
-
-    let secret: Uint8Array;
-    let derivedFromChild: number | undefined;
-    const wrapTargets: number[] = [];
-
-    const secretL = createdInThisEpoch.has(tL)
-      ? pathNodeSecrets.get(tL)
-      : undefined;
-    const secretR = createdInThisEpoch.has(tR)
-      ? pathNodeSecrets.get(tR)
-      : undefined;
-
-    if (secretL) {
-      derivedFromChild = tL;
-      secret = await deriveParentSecret(secretL, u, spaceId, docId);
-      wrapTargets.push(tR);
-    } else if (secretR) {
-      derivedFromChild = tR;
-      secret = await deriveParentSecret(secretR, u, spaceId, docId);
-      wrapTargets.push(tL);
-    } else {
-      const rand = new Uint8Array(new ArrayBuffer(32));
-      globalThis.crypto.getRandomValues(rand);
-      secret = rand;
-      wrapTargets.push(tL, tR);
+      secrets.set(u, sec);
+      created.add(u);
+      putNode(working, u, 'self', kp.publicKeyRaw, signerId);
+      path.push({
+        ciphertexts: cts,
+        ...(dfc !== undefined ? { derivedFromChild: dfc } : {}),
+        nodeIndex: u,
+        publicKey: kp.publicKeyRaw,
+        secretCommit,
+      });
     }
 
-    const [kp, secretCommit] = await Promise.all([
-      deriveX25519KeyPairFromSecret(secret),
-      commitNodeSecret(u, secret),
-    ]);
-
-    const ciphertexts = await Promise.all(
-      wrapTargets.map((targetIdx) => {
-        let targetPubKey: string;
-        let targetEpochId: string;
-        if (isLeafNodeIndex(targetIdx)) {
-          const leafMember = leavesByIndex.get(nodeToLeafIndex(targetIdx));
-          if (!leafMember) {
-            throw new Error(`Missing leaf member at ${targetIdx}`);
-          }
-          targetPubKey = leafMember.agreementPublicKey;
-          targetEpochId = 'leaf';
-        } else {
-          const intNode = workingNodes.get(targetIdx);
-          if (!intNode) {
-            throw new Error(`Missing internal node at ${targetIdx}`);
-          }
-          targetPubKey = intNode.publicKey;
-          targetEpochId = createdInThisEpoch.has(targetIdx)
-            ? 'self'
-            : intNode.epochId;
-        }
-        return wrapSecretToPublicKey(secret, targetPubKey, {
-          depth,
-          docId,
-          parentEpochIds,
-          sourceNodeIndex: u,
-          spaceId,
-          targetNodeEpochId: targetEpochId,
-          targetNodeIndex: targetIdx,
-        });
-      })
-    );
-    ciphertexts.sort((a, b) => a.targetNodeIndex - b.targetNodeIndex);
-
-    pathNodeSecrets.set(u, secret);
-    createdInThisEpoch.add(u);
-    workingNodes.set(u, {
-      epochId: 'self',
-      publicKey: kp.publicKeyRaw,
-      setterDeviceId: signerDeviceId,
-    });
-    pathEntries.push({
-      ciphertexts,
-      ...(derivedFromChild !== undefined ? { derivedFromChild } : {}),
-      nodeIndex: u,
-      publicKey: kp.publicKeyRaw,
-      secretCommit,
-    });
-  }
-
-  const rootSecret = pathNodeSecrets.get(activeRootIndex);
-  if (!rootSecret) {
-    throw new Error(
-      'Active root secret was not produced during ratchet update'
+    const rSec = secrets.get(rootIdx);
+    if (!rSec) throw new Error('Missing root secret');
+    rootSec = rSec;
+    built = await finalizeTree(
+      cap,
+      rootIdx,
+      byIdx,
+      byDev,
+      working,
+      counts,
+      spaceId,
+      docId,
+      hashCache
     );
   }
+  if (!built) throw new Error('Tree build failed');
+  const tree = built;
 
-  const treeHash = await computeMerkleTreeHash(
-    capacity,
-    leavesByIndex,
-    workingNodes,
-    activeCounts,
-    scope,
-    hashCache,
-    stagedCache
-  );
-  mergeBoundedCache(hashCache, stagedCache);
-  const epochKey = await deriveEpochCryptoKey(rootSecret, {
-    depth,
-    docId,
-    parentEpochIds,
-    signerDeviceId,
+  const epochKey = await deriveEpochCryptoKey(
+    rootSec,
     spaceId,
-    treeHash,
-  });
+    docId,
+    depth,
+    signerId,
+    tree.treeHash,
+    pIds
+  );
 
   if (epochId) {
-    for (const entry of pathEntries) {
-      workingNodes.set(entry.nodeIndex, {
-        epochId,
-        publicKey: entry.publicKey,
-        setterDeviceId: signerDeviceId,
-      });
-      const sec = pathNodeSecrets.get(entry.nodeIndex);
-      if (outNodeSecrets && sec) {
-        outNodeSecrets.set(
-          scopedSecretKey(spaceId, docId, entry.nodeIndex, epochId),
-          sec
-        );
+    if (!path.length) {
+      outNodeSecrets?.set(
+        scopedSecretKey(spaceId, docId, rootIdx, epochId),
+        rootSec
+      );
+    } else {
+      for (const e of path) {
+        putNode(working, e.nodeIndex, epochId, e.publicKey, signerId);
+        const s = secrets.get(e.nodeIndex);
+        if (outNodeSecrets && s) {
+          outNodeSecrets.set(
+            scopedSecretKey(spaceId, docId, e.nodeIndex, epochId),
+            s
+          );
+        }
       }
     }
   }
 
   return {
     epochKey,
-    pathNodeSecrets,
-    tree: {
-      activeRootIndex,
-      capacity,
-      internalNodes: workingNodes,
-      leavesByDeviceId,
-      leavesByIndex,
-      treeHash,
-    },
+    pathNodeSecrets: secrets,
+    tree,
     update: {
-      activeRootIndex,
-      capacity,
-      path: pathEntries,
+      activeRootIndex: rootIdx,
+      capacity: cap,
+      path,
       senderLeafIndex: signer.leafIndex,
-      treeHash,
+      ...(senderWrap ? { senderWrap } : {}),
+      treeHash: tree.treeHash,
     },
   };
 }
 
-/**
- * Verifies a RatchetTreeUpdatePayload (including strict leafIndex/duplicate checks,
- * path ordering, wrap coverage, ciphertext IV/key lengths, membersHash, Ed25519
- * signature, and staged non-poisoning Merkle treeHash).
- */
+/** Verifies a RatchetTreeUpdatePayload and returns the reconstructed ratchet tree. */
 export async function verifyAndApplyRatchetTreeUpdate(params: {
   readonly epoch: RatchetEpochLike;
   readonly hashCache?: Map<string, string>;
@@ -412,351 +377,149 @@ export async function verifyAndApplyRatchetTreeUpdate(params: {
     epoch,
     hashCache,
     members,
-    parentTrees: rawParentTrees,
     requireSignature = true,
-    revokedOrExcludedDeviceIds,
+    revokedOrExcludedDeviceIds: rev,
   } = params;
-  const parentTrees = normalizeParentTrees(
-    rawParentTrees,
-    epoch.parentEpochIds
-  );
-  const { tree: update } = epoch;
+  const fail = (message: string) => ({ message, ok: false as const });
+  const parents = normalizeParents(params.parentTrees, epoch.parentEpochIds);
+  const u = epoch.tree;
 
-  if (!isPowerOfTwo(update.capacity)) {
-    return {
-      message: `Capacity ${update.capacity} is not a valid power of two`,
-      ok: false,
-    };
+  if (!isPowerOfTwo(u.capacity)) return fail('Invalid capacity');
+  if (epoch.parentEpochIds.length !== parents.length) {
+    return fail('parentTrees mismatch');
   }
-  if (epoch.parentEpochIds.length !== parentTrees.length) {
-    return {
-      message: `parentTrees count ${parentTrees.length} does not match parentEpochIds count ${epoch.parentEpochIds.length}`,
-      ok: false,
-    };
-  }
+  const idx = indexMembers(members, parents, u.capacity);
+  if (!idx[0]) return fail(idx[1]);
+  const [, byIdx, byDev, cap, rootIdx, counts, leafCount] = idx;
 
-  const leavesByIndex = new Map<number, RatchetEpochMember>();
-  const leavesByDeviceId = new Map<string, RatchetEpochMember>();
-  let maxLeaf = 0;
-  for (const m of members) {
-    if (
-      !Number.isSafeInteger(m.leafIndex) ||
-      m.leafIndex < 0 ||
-      m.leafIndex >= update.capacity
-    ) {
-      return {
-        message: `Member "${m.deviceId}" leafIndex ${String(m.leafIndex)} is invalid`,
-        ok: false,
-      };
-    }
-    if (leavesByIndex.has(m.leafIndex)) {
-      return { message: `Duplicate leafIndex ${m.leafIndex}`, ok: false };
-    }
-    if (leavesByDeviceId.has(m.deviceId)) {
-      return { message: `Duplicate deviceId "${m.deviceId}"`, ok: false };
-    }
-    leavesByIndex.set(m.leafIndex, m);
-    leavesByDeviceId.set(m.deviceId, m);
-    if (m.leafIndex > maxLeaf) maxLeaf = m.leafIndex;
+  if (epoch.membersHash !== (await computeMembersHash(members))) {
+    return fail('membersHash mismatch');
   }
+  if (u.capacity !== cap) return fail('Capacity mismatch');
 
-  const expectedMembersHash = await computeMembersHash(members);
-  if (epoch.membersHash !== expectedMembersHash) {
-    return { message: 'Epoch membersHash mismatch', ok: false };
+  const signerId = epoch.signerDeviceId;
+  const sender = byDev.get(signerId);
+  if (!sender || u.senderLeafIndex !== sender.leafIndex) {
+    return fail('Invalid signer');
   }
+  if (
+    (requireSignature ||
+      epoch.signature !== undefined ||
+      epoch.sig !== undefined) &&
+    !(await verifyRatchetEpochSignature(epoch, sender.signingPublicKey))
+  ) {
+    return fail('Invalid signature');
+  }
+  if (u.activeRootIndex !== rootIdx) return fail('activeRootIndex mismatch');
 
-  let expectedCapacity = nextPowerOfTwo(Math.max(1, maxLeaf + 1));
-  for (const { capacity: parentCap } of parentTrees) {
-    if (parentCap > expectedCapacity) expectedCapacity = parentCap;
-  }
-  if (update.capacity !== expectedCapacity) {
-    return {
-      message: `Capacity ${update.capacity} does not match expected ${expectedCapacity}`,
-      ok: false,
-    };
-  }
-
-  const senderMember = leavesByDeviceId.get(epoch.signerDeviceId);
-  if (!senderMember) {
-    return {
-      message: `Epoch signer "${epoch.signerDeviceId}" is not an active member`,
-      ok: false,
-    };
-  }
-  if (update.senderLeafIndex !== senderMember.leafIndex) {
-    return {
-      message: `senderLeafIndex ${update.senderLeafIndex} does not match signer leaf ${senderMember.leafIndex}`,
-      ok: false,
-    };
-  }
-
-  if (requireSignature || epoch.signature !== undefined) {
-    const validSig = await verifyRatchetEpochSignature(
-      epoch,
-      senderMember.signingPublicKey
+  let working: Map<number, RatchetInternalNode>;
+  if (leafCount === 1) {
+    if (u.path.length || !u.senderWrap) return fail('Invalid singleton');
+    working = new Map();
+  } else {
+    const [activeDirty, baseNodes] = collectDirtySubtreeNodes(
+      parents,
+      byIdx,
+      byDev,
+      sender.leafIndex,
+      rev,
+      cap,
+      rootIdx,
+      counts
     );
-    if (!validSig) {
-      return {
-        message: `Invalid or missing Ed25519 signature for epoch ${epoch.epochId}`,
-        ok: false,
-      };
-    }
-  }
+    const req = new Set(activeDirty);
+    working = new Map(baseNodes);
+    const seen = new Set<number>();
+    let pLvl = -1;
+    let pNode = -1;
 
-  const activeLeafIndices = [...leavesByIndex.keys()].sort((a, b) => a - b);
-  const expectedActiveRoot = computeActiveRootIndex(
-    activeLeafIndices,
-    expectedCapacity
-  );
-  if (update.activeRootIndex !== expectedActiveRoot) {
-    return {
-      message: `activeRootIndex ${update.activeRootIndex} does not match expected ${expectedActiveRoot}`,
-      ok: false,
-    };
-  }
-
-  const activeCounts = computeActiveCounts(leavesByIndex, expectedCapacity);
-  const stagedCache = new Map<string, string>();
-  const scope = { docId: epoch.docId, spaceId: epoch.spaceId };
-
-  if (activeLeafIndices.length === 1) {
-    if (update.path.length !== 0 || !update.senderWrap) {
-      return {
-        message: 'Singleton ratchet tree must have empty path and senderWrap',
-        ok: false,
-      };
-    }
-    const emptyInternal = new Map<number, RatchetInternalNode>();
-    const computedHash = await computeMerkleTreeHash(
-      expectedCapacity,
-      leavesByIndex,
-      emptyInternal,
-      activeCounts,
-      scope,
-      hashCache,
-      stagedCache
-    );
-    if (computedHash !== update.treeHash) {
-      return { message: 'Ratchet treeHash mismatch', ok: false };
-    }
-    mergeBoundedCache(hashCache, stagedCache);
-    return {
-      ok: true,
-      tree: {
-        activeRootIndex: expectedActiveRoot,
-        capacity: expectedCapacity,
-        internalNodes: emptyInternal,
-        leavesByDeviceId,
-        leavesByIndex,
-        treeHash: computedHash,
-      },
-    };
-  }
-
-  const { dirtyLeaves, invalidatedSetters } = computeChangedLeavesAndSetters(
-    parentTrees,
-    leavesByIndex,
-    leavesByDeviceId,
-    senderMember.leafIndex
-  );
-  for (const rev of revokedOrExcludedDeviceIds) invalidatedSetters.add(rev);
-
-  const { baseNodes, dirtyInternalNodes } = mergeBaseInternalNodes(
-    parentTrees,
-    expectedCapacity,
-    invalidatedSetters,
-    dirtyLeaves,
-    expectedActiveRoot,
-    activeCounts
-  );
-
-  const requiredNodes = new Set<number>(
-    [...dirtyInternalNodes].filter(
-      (idx) =>
-        isDescendantOrEqual(idx, expectedActiveRoot, expectedCapacity) &&
-        (activeCounts.get(leftChild(idx)) ?? 0) > 0 &&
-        (activeCounts.get(rightChild(idx)) ?? 0) > 0
-    )
-  );
-
-  const workingNodes = new Map<number, RatchetInternalNode>(baseNodes);
-  const seenNodes = new Set<number>();
-  let prevLevel = -1;
-  let prevNode = -1;
-
-  for (const entry of update.path) {
-    if (
-      !Number.isSafeInteger(entry.nodeIndex) ||
-      entry.nodeIndex < 0 ||
-      entry.nodeIndex >= 2 * expectedCapacity - 1 ||
-      isLeafNodeIndex(entry.nodeIndex)
-    ) {
-      return {
-        message: `Invalid internal nodeIndex ${entry.nodeIndex}`,
-        ok: false,
-      };
-    }
-    const lvl = nodeLevel(entry.nodeIndex);
-    if (lvl < prevLevel || (lvl === prevLevel && entry.nodeIndex <= prevNode)) {
-      return {
-        message: `Out-of-order path entry at node ${entry.nodeIndex}`,
-        ok: false,
-      };
-    }
-    prevLevel = lvl;
-    prevNode = entry.nodeIndex;
-
-    if (!requiredNodes.has(entry.nodeIndex) || seenNodes.has(entry.nodeIndex)) {
-      return {
-        message: `Unexpected or duplicate path node ${entry.nodeIndex}`,
-        ok: false,
-      };
-    }
-    if (!isValidX25519PubKey(entry.publicKey)) {
-      return {
-        message: `Invalid publicKey at path node ${entry.nodeIndex}`,
-        ok: false,
-      };
-    }
-    if (!HEX64_RE.test(entry.secretCommit)) {
-      return {
-        message: `Invalid secretCommit at path node ${entry.nodeIndex}`,
-        ok: false,
-      };
-    }
-
-    const expectedWrapCount = entry.derivedFromChild !== undefined ? 1 : 2;
-    if (entry.ciphertexts.length !== expectedWrapCount) {
-      return {
-        message: `Path node ${entry.nodeIndex} has ${entry.ciphertexts.length} wraps, expected ${expectedWrapCount}`,
-        ok: false,
-      };
-    }
-    const tL = resolveSingleNode(
-      leftChild(entry.nodeIndex),
-      activeCounts,
-      workingNodes
-    );
-    const tR = resolveSingleNode(
-      rightChild(entry.nodeIndex),
-      activeCounts,
-      workingNodes
-    );
-    const expectedTargets =
-      entry.derivedFromChild === tL
-        ? new Set([tR])
-        : entry.derivedFromChild === tR
-          ? new Set([tL])
-          : entry.derivedFromChild === undefined
-            ? new Set([tL, tR])
-            : null;
-    if (!expectedTargets) {
-      return {
-        message: `Invalid derivedFromChild on node ${entry.nodeIndex}`,
-        ok: false,
-      };
-    }
-    if (
-      entry.derivedFromChild !== undefined &&
-      !seenNodes.has(entry.derivedFromChild)
-    ) {
-      return {
-        message: `derivedFromChild ${entry.derivedFromChild} was not created in this epoch`,
-        ok: false,
-      };
-    }
-    for (const ct of entry.ciphertexts) {
-      if (!expectedTargets.has(ct.targetNodeIndex)) {
-        return {
-          message: `Unexpected wrap target ${ct.targetNodeIndex}`,
-          ok: false,
-        };
-      }
-      const expectedTargetEpochId = isLeafNodeIndex(ct.targetNodeIndex)
-        ? 'leaf'
-        : seenNodes.has(ct.targetNodeIndex)
-          ? 'self'
-          : workingNodes.get(ct.targetNodeIndex)?.epochId;
+    for (const {
+      ciphertexts,
+      derivedFromChild: dfc,
+      nodeIndex: ni,
+      publicKey: pk,
+      secretCommit: sc,
+    } of u.path) {
       if (
-        expectedTargetEpochId === undefined ||
-        ct.targetNodeEpochId !== expectedTargetEpochId
+        !Number.isSafeInteger(ni) ||
+        ni < 0 ||
+        ni >= 2 * cap - 1 ||
+        isLeafNodeIndex(ni)
       ) {
-        return {
-          message: `Invalid targetNodeEpochId "${ct.targetNodeEpochId}" for target ${ct.targetNodeIndex} on node ${entry.nodeIndex}`,
-          ok: false,
-        };
+        return fail('Invalid nodeIndex');
       }
-      try {
-        if (
-          fromBase64Url(ct.iv).byteLength !== 12 ||
-          !isValidX25519PubKey(ct.ephemeralPublicKey)
-        ) {
-          return {
-            message: `Malformed ciphertext on node ${entry.nodeIndex}`,
-            ok: false,
-          };
+      const lvl = nodeLevel(ni);
+      if (lvl < pLvl || (lvl === pLvl && ni <= pNode)) {
+        return fail('Out-of-order path');
+      }
+      pLvl = lvl;
+      pNode = ni;
+      if (!req.has(ni) || seen.has(ni)) return fail('Unexpected node');
+      if (!isValidX25519PubKey(pk) || !HEX64_RE.test(sc)) {
+        return fail('Invalid key/commit');
+      }
+      if (ciphertexts.length !== (dfc !== undefined ? 1 : 2)) {
+        return fail('Invalid wrap count');
+      }
+      const tL = resolveSingleNode(leftChild(ni), counts, working);
+      const tR = resolveSingleNode(rightChild(ni), counts, working);
+      const targets =
+        dfc === tL
+          ? new Set([tR])
+          : dfc === tR
+            ? new Set([tL])
+            : dfc === undefined
+              ? new Set([tL, tR])
+              : null;
+      if (!targets || (dfc !== undefined && !seen.has(dfc))) {
+        return fail('Invalid derivedFromChild');
+      }
+      for (const ct of ciphertexts) {
+        const ti = ct.targetNodeIndex;
+        if (!targets.has(ti)) return fail('Unexpected target');
+        const exp = isLeafNodeIndex(ti)
+          ? 'leaf'
+          : seen.has(ti)
+            ? 'self'
+            : working.get(ti)?.epochId;
+        if (exp === undefined || ct.targetNodeEpochId !== exp) {
+          return fail('Invalid targetNodeEpochId');
         }
-      } catch {
-        return {
-          message: `Malformed ciphertext encoding on node ${entry.nodeIndex}`,
-          ok: false,
-        };
+        try {
+          if (
+            fromBase64Url(ct.iv).byteLength !== 12 ||
+            !isValidX25519PubKey(ct.ephemeralPublicKey)
+          ) {
+            return fail('Malformed ciphertext');
+          }
+        } catch {
+          return fail('Malformed ciphertext');
+        }
+        targets.delete(ti);
       }
-      expectedTargets.delete(ct.targetNodeIndex);
+      if (targets.size) return fail('Omitted wrap target');
+      seen.add(ni);
+      putNode(working, ni, 'self', pk, signerId);
     }
-    if (expectedTargets.size > 0) {
-      return {
-        message: `Omitted required wrap target on node ${entry.nodeIndex}`,
-        ok: false,
-      };
-    }
-
-    seenNodes.add(entry.nodeIndex);
-    workingNodes.set(entry.nodeIndex, {
-      epochId: 'self',
-      publicKey: entry.publicKey,
-      setterDeviceId: epoch.signerDeviceId,
-    });
+    if (seen.size !== req.size) return fail('Incomplete path');
   }
 
-  if (seenNodes.size !== requiredNodes.size) {
-    return {
-      message: `Path updated ${seenNodes.size} nodes, expected ${requiredNodes.size}`,
-      ok: false,
-    };
-  }
-
-  const computedHash = await computeMerkleTreeHash(
-    expectedCapacity,
-    leavesByIndex,
-    workingNodes,
-    activeCounts,
-    scope,
+  const tree = await finalizeTree(
+    cap,
+    rootIdx,
+    byIdx,
+    byDev,
+    working,
+    counts,
+    epoch.spaceId,
+    epoch.docId,
     hashCache,
-    stagedCache
+    u.treeHash
   );
-  if (computedHash !== update.treeHash) {
-    return { message: 'Ratchet treeHash mismatch', ok: false };
-  }
-  mergeBoundedCache(hashCache, stagedCache);
+  if (!tree) return fail('treeHash mismatch');
 
-  for (const entry of update.path) {
-    workingNodes.set(entry.nodeIndex, {
-      epochId: epoch.epochId,
-      publicKey: entry.publicKey,
-      setterDeviceId: epoch.signerDeviceId,
-    });
+  for (const e of u.path) {
+    putNode(working, e.nodeIndex, epoch.epochId, e.publicKey, signerId);
   }
-
-  return {
-    ok: true,
-    tree: {
-      activeRootIndex: expectedActiveRoot,
-      capacity: expectedCapacity,
-      internalNodes: workingNodes,
-      leavesByDeviceId,
-      leavesByIndex,
-      treeHash: computedHash,
-    },
-  };
+  return { ok: true, tree };
 }

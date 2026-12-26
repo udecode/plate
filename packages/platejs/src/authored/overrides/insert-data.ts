@@ -6,7 +6,6 @@ import {
   type InsertDataInput,
   isElementNode,
   isTextNode,
-  pathEquals,
   type Point,
   ReplaceSlice,
   selectionGet,
@@ -18,6 +17,9 @@ import { resolveEditorFromTarget } from '../../core/tx-internal';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
 import {
+  getDocRootNodes,
+  getSelectionRoot,
+  isCollapsedTextSel,
   isStruckNode,
   isVoidElementLike,
   makeCollapsedTextSel,
@@ -29,6 +31,18 @@ import {
   PORT_PASTE_STATE,
 } from '../paste';
 
+const withPasteTracker = <T>(
+  tracker: PasteTracker | undefined,
+  fn: () => T
+): T => {
+  if (tracker) tracker.active += 1;
+  try {
+    return fn();
+  } finally {
+    if (tracker) tracker.active = Math.max(0, tracker.active - 1);
+  }
+};
+
 export const authoredInsertDataOverride: CommandOverrideHandler<
   InsertDataInput,
   boolean
@@ -36,42 +50,31 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
   const editor = resolveEditorFromTarget(outerTx);
   const getPort = () =>
     editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
+
   const insertDecodedFragment = (
     nodes: readonly Descendant[],
     tracker: PasteTracker | undefined
   ): boolean => {
     const sel = selectionGet(editor);
     if (sel && sel.kind !== 'text' && sel.kind !== 'node') return false;
-    const docRoot =
-      sel && 'root' in sel && typeof sel.root === 'string'
-        ? sel.root
-        : undefined;
-    if (tracker) tracker.active += 1;
-    try {
+    const docRoot = getSelectionRoot(sel);
+    return withPasteTracker(tracker, () => {
       const committed = editor.tx(
         (tx) => {
           const curSel = tx.selection();
           if (!curSel || curSel.kind !== 'text') {
-            const docVal = tx.getValue();
-            const rootNodes =
-              docRoot && docVal.roots && Object.hasOwn(docVal.roots, docRoot)
-                ? docVal.roots[docRoot]
-                : docVal.children;
+            const rootNodes = getDocRootNodes(tx.getValue(), docRoot);
             if (
               rootNodes.every(
                 (n) => isVoidElementLike(editor, n) || isStruckNode(n)
               )
             ) {
-              const toInsert = nodes.every((n) => isTextNode(n))
+              const toInsert = nodes.every(isTextNode)
                 ? [{ children: nodes, type: 'paragraph' }]
                 : nodes;
               tx.insertNodes([], 0, toInsert, docRoot);
               const lastBlock = toInsert.at(-1);
-              if (
-                lastBlock &&
-                isElementNode(lastBlock) &&
-                lastBlock.children.length > 0
-              ) {
+              if (isElementNode(lastBlock) && lastBlock.children.length > 0) {
                 const lastChildIdx = lastBlock.children.length - 1;
                 const lastChild = lastBlock.children[lastChildIdx];
                 if (isTextNode(lastChild)) {
@@ -89,49 +92,22 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
             }
             return;
           }
-          const isExpanded =
-            !pathEquals(curSel.anchor.path, curSel.focus.path) ||
-            curSel.anchor.offset !== curSel.focus.offset;
-          const pt = isExpanded
-            ? (textDelete(tx, {
+          const pt = isCollapsedTextSel(curSel)
+            ? curSel.anchor
+            : (textDelete(tx, {
                 at: { anchor: curSel.anchor, focus: curSel.focus },
                 root: docRoot,
               }),
               tx.selection()?.kind === 'text'
                 ? (tx.selection() as { readonly anchor: Point }).anchor
-                : curSel.anchor)
-            : curSel.anchor;
+                : curSel.anchor);
 
-          // Single plain text leaf: route through insertText so struck-leaf and suggesting rules apply uniformly.
-          if (nodes.length === 1 && isTextNode(nodes[0])) {
-            const single = nodes[0];
-            const hasExtraMarks = Object.keys(single).some(
-              (k) =>
-                k !== 'text' && single[k] !== undefined && single[k] !== false
-            );
-            if (!hasExtraMarks) {
-              textInsertAt(
-                tx,
-                { offset: pt.offset, path: pt.path },
-                single.text,
-                docRoot
-              );
-              const nextPt: Point = {
-                offset: pt.offset + single.text.length,
-                path: pt.path,
-              };
-              tx.setSelection(makeCollapsedTextSel(nextPt, docRoot));
-              return;
-            }
-          }
-
-          // Inline nodes or single paragraph: insert inline children at caret.
           const inlineNodes =
             nodes.length === 1 &&
             isElementNode(nodes[0]) &&
             (nodes[0].type === 'paragraph' || nodes[0].type === 'p')
               ? nodes[0].children
-              : nodes.every((n) => isTextNode(n))
+              : nodes.every(isTextNode)
                 ? nodes
                 : null;
           if (inlineNodes) {
@@ -151,80 +127,70 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
                 inlineNodes[0].text,
                 docRoot
               );
-              const nextPt: Point = {
-                offset: pt.offset + inlineNodes[0].text.length,
-                path: pt.path,
-              };
-              tx.setSelection(makeCollapsedTextSel(nextPt, docRoot));
+              tx.setSelection(
+                makeCollapsedTextSel(
+                  {
+                    offset: pt.offset + inlineNodes[0].text.length,
+                    path: pt.path,
+                  },
+                  docRoot
+                )
+              );
               return;
             }
             const parentPath = pt.path.slice(0, -1);
             const leafIdx = pt.path.at(-1) ?? 0;
             const leaf = getNodeAtDoc(tx.getValue(), pt.path, docRoot);
             let insertIdx = leafIdx;
-            if (leaf && isTextNode(leaf)) {
-              if (pt.offset === 0) {
-                insertIdx = leafIdx;
-              } else if (pt.offset >= leaf.text.length) {
+            if (isTextNode(leaf)) {
+              if (pt.offset >= leaf.text.length) {
                 insertIdx = leafIdx + 1;
-              } else {
+              } else if (pt.offset > 0) {
                 tx.splitLeaf(pt.path, pt.offset, docRoot);
                 insertIdx = leafIdx + 1;
               }
             }
             tx.insertNodes(parentPath, insertIdx, inlineNodes, docRoot);
             const lastNode = inlineNodes.at(-1);
-            if (lastNode && isTextNode(lastNode)) {
-              const endPt: Point = {
-                offset: lastNode.text.length,
-                path: [...parentPath, insertIdx + inlineNodes.length - 1],
-              };
-              tx.setSelection(makeCollapsedTextSel(endPt, docRoot));
+            if (isTextNode(lastNode)) {
+              tx.setSelection(
+                makeCollapsedTextSel(
+                  {
+                    offset: lastNode.text.length,
+                    path: [...parentPath, insertIdx + inlineNodes.length - 1],
+                  },
+                  docRoot
+                )
+              );
             }
             return;
           }
 
-          // Block fragment: insert after current block.
-          const blockPath = pt.path.slice(0, 1);
-          const blockIdx = blockPath[0] ?? 0;
-          tx.insertNodes([], blockIdx + 1, nodes, docRoot);
+          tx.insertNodes([], (pt.path[0] ?? 0) + 1, nodes, docRoot);
         },
         { merge: false, origin: 'clipboard:paste' }
       );
       return committed !== null;
-    } finally {
-      if (tracker) tracker.active = Math.max(0, tracker.active - 1);
-    }
+    });
   };
 
   const isSuggestingNow = (): boolean => {
     const viewAuthored = getEditorViewAuthored(editor);
-    if (viewAuthored) {
-      return 'intent' in viewAuthored && viewAuthored.intent === 'propose';
-    }
-    return getPort()?.getMode?.() === 'suggesting';
+    return viewAuthored
+      ? 'intent' in viewAuthored && viewAuthored.intent === 'propose'
+      : getPort()?.getMode?.() === 'suggesting';
   };
 
   const replaceDecodedSlice = (
     slice: DecodedEditorFragmentSlice,
     tracker: PasteTracker | undefined
-  ): boolean => {
-    if (tracker) tracker.active += 1;
-    try {
-      editor.update(
-        {
-          merge: false,
-          origin: 'clipboard:paste',
-        },
-        (innerTx) => {
-          innerTx.run(ReplaceSlice, { slice });
-        }
-      );
+  ): boolean =>
+    withPasteTracker(tracker, () => {
+      editor.update({ merge: false, origin: 'clipboard:paste' }, (innerTx) => {
+        innerTx.run(ReplaceSlice, { slice });
+      });
       return true;
-    } finally {
-      if (tracker) tracker.active = Math.max(0, tracker.active - 1);
-    }
-  };
+    });
 
   const port = getPort();
   const tracker = port ? PORT_PASTE_STATE.get(port) : undefined;
@@ -235,7 +201,6 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
   if (
     !isPlainTextPaste(dt) &&
     isSuggestingNow() &&
-    html &&
     html.includes('data-editor-fragment=')
   ) {
     const decoded = decodeEditorFragmentHtml(html);
@@ -244,13 +209,10 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
         decoded.roots !== undefined
           ? replaceDecodedSlice(decoded, tracker)
           : insertDecodedFragment(decoded.content, tracker);
-      if (handled) {
-        return true;
-      }
+      if (handled) return true;
     }
   }
   if (!tracker) return runNext();
-  tracker.active += 1;
   let releasePendingHtml: (() => void) | null = null;
   let committedDuringRun = false;
   let unsubCommit: (() => void) | undefined;
@@ -269,16 +231,13 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
     tracker.pendingHtmlReleases.add(release);
     unsubCommit = editor.subscribeCommit(() => {
       committedDuringRun = true;
-      if (tracker.active === 0) {
-        release();
-      }
+      if (tracker.active === 0) release();
     });
   }
   const stepsBefore = outerTx.steps.length;
   try {
-    return runNext();
+    return withPasteTracker(tracker, runNext);
   } finally {
-    tracker.active = Math.max(0, tracker.active - 1);
     if (releasePendingHtml) {
       if (committedDuringRun || outerTx.steps.length > stepsBefore) {
         releasePendingHtml();

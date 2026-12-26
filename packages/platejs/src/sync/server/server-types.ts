@@ -3,8 +3,11 @@ import type {
   Editor,
   EditorLensPort,
   SchemaIdentity,
+  Step,
   Transaction,
 } from '../../core';
+import { isObj, nonEmptyString } from '../../core/plugin-utils';
+import { isNonNegativeSafeInt } from '../../core/step-validate';
 import type { SyncTokenResult } from '../compat-contracts';
 import type { WireEnvelopeV4 } from '../wire';
 import type { PresencePayload } from './presence';
@@ -497,6 +500,211 @@ export type RoomPresenceEntry = Readonly<{
   readonly sender?: { lens: EditorLensPort | null };
 }>;
 
+export const isValidAccess = (value: unknown): value is SyncAccess =>
+  value === 'edit' || value === 'read' || value === 'suggest';
+
+export const isPosInt = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) > 0;
+
+export const isExpiredTimestamp = (
+  expiresAt: unknown,
+  now = Date.now()
+): boolean =>
+  expiresAt !== undefined &&
+  (typeof expiresAt !== 'number' ||
+    !Number.isFinite(expiresAt) ||
+    now >= expiresAt);
+
+export function tryIgnore(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // Ignore errors from best-effort cleanup callbacks.
+  }
+}
+
+export function tryOr<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn();
+  } catch {
+    return fallback;
+  }
+}
+
+export function createSerialQueue(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let queue: Promise<unknown> = Promise.resolve();
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const task = queue.then(fn);
+    queue = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return task;
+  };
+}
+
+export function refusedResult(
+  reason: string,
+  revision = 0,
+  extra?: Partial<ServerAdmissionResult>
+): ServerAdmissionResult {
+  return {
+    accepted: false,
+    reason,
+    revision,
+    status: 'refused',
+    ...extra,
+  };
+}
+
+export const sendJson = (
+  target: { readonly send: (msg: string) => void },
+  payload: Readonly<Record<string, unknown>>
+): void => {
+  target.send(JSON.stringify(payload));
+};
+
+export const formatLeavePresenceFrame = (peerId: string): string =>
+  `p:${JSON.stringify({ kind: 'peer:leave', peer: peerId, selection: null })}`;
+
+export function grantFrameFields(
+  grant: SyncGrant | undefined,
+  fallbackActor?: string
+): Record<string, unknown> {
+  const actor = grant?.actor ?? fallbackActor;
+  return {
+    ...(grant?.access ? { access: grant.access } : {}),
+    ...(actor ? { actor } : {}),
+    ...(grant?.decide !== undefined ? { decide: grant.decide } : {}),
+    ...(grant ? { grant } : {}),
+  };
+}
+
+export function buildWelcomeFrame(params: {
+  readonly actor?: string;
+  readonly epoch?: string;
+  readonly grant?: SyncGrant;
+  readonly hasCatchup?: boolean;
+  readonly hasSnapshot?: boolean;
+  readonly peer: string;
+  readonly projected?: boolean;
+  readonly projectionToken?: string;
+  readonly revision: number;
+  readonly room: string;
+}): Record<string, unknown> {
+  return {
+    ...grantFrameFields(params.grant, params.actor),
+    ...(params.epoch !== undefined ? { epoch: params.epoch } : {}),
+    ...(params.hasCatchup ? { hasCatchup: true } : {}),
+    ...(params.hasSnapshot ? { hasSnapshot: true } : {}),
+    peer: params.peer,
+    ...(params.projected
+      ? { projected: true, projectionToken: params.projectionToken }
+      : {}),
+    revision: params.revision,
+    room: params.room,
+    schema: 'vnext',
+    type: 'welcome',
+    version: params.revision,
+  };
+}
+
+export function buildSnapshotFrame(params: {
+  readonly document: DocumentValue;
+  readonly epoch?: string;
+  readonly projected?: boolean;
+  readonly revision: number;
+  readonly room: string;
+}): Record<string, unknown> {
+  return {
+    document: params.document,
+    ...(params.epoch !== undefined ? { epoch: params.epoch } : {}),
+    ...(params.projected ? { projected: true } : {}),
+    revision: params.revision,
+    room: params.room,
+    schema: 'vnext',
+    type: 'snapshot',
+    version: params.revision,
+  };
+}
+
+export function buildBatchFrame(params: {
+  readonly envelopes: readonly WireEnvelopeV4[];
+  readonly epoch?: string;
+  readonly revision: number;
+  readonly room: string;
+}): Record<string, unknown> {
+  return {
+    envelopes: params.envelopes,
+    ...(params.epoch !== undefined ? { epoch: params.epoch } : {}),
+    revision: params.revision,
+    room: params.room,
+    type: 'batch',
+    version: params.revision,
+  };
+}
+
+export function buildReceiptFrame(
+  seq: number,
+  res: ServerAdmissionResult,
+  reasonOverride?: string
+): Record<string, unknown> {
+  return {
+    ...(res.accepted
+      ? { version: res.revision }
+      : {
+          ...(res.code ? { code: res.code } : {}),
+          reason: reasonOverride ?? res.reason ?? 'refused',
+        }),
+    ok: res.accepted,
+    result: res,
+    seq,
+    status: res.accepted ? 'accepted' : 'refused',
+    type: 'receipt',
+  };
+}
+
+export function analyzeCatchup(
+  currentRev: number,
+  clientVersion: number | null,
+  missed: readonly WireEnvelopeV4[]
+) {
+  const sinceRev = clientVersion ?? 0;
+  const isEncryptedCatchup = missed.some(
+    (env) => 'ciphertext' in env || env.encryptedPayload !== undefined
+  );
+  const hasCompleteCatchup =
+    currentRev > sinceRev &&
+    missed.length > 0 &&
+    (missed[0].revision ?? 0) === sinceRev + 1;
+  return { hasCompleteCatchup, isEncryptedCatchup, sinceRev };
+}
+
+export function parseSubmitFrame(
+  msg: Record<string, unknown>,
+  boundActorId: string | undefined,
+  peerId: string,
+  stripSelection = false
+) {
+  const changeObj = isObj(msg.change) ? msg.change : null;
+  const rawSteps = Array.isArray(changeObj?.steps)
+    ? stripSelection
+      ? (changeObj.steps as readonly Step[]).filter(
+          (s) => !s || typeof s !== 'object' || s.kind !== 'setSelection'
+        )
+      : (changeObj.steps as WireEnvelopeV4['steps'])
+    : [];
+  const seqNum = Number.isSafeInteger(msg.seq) ? (msg.seq as number) : 1;
+  const baseRev = Number.isSafeInteger(msg.base) ? (msg.base as number) : 0;
+  const claimedActor = nonEmptyString(msg.actor);
+  const actorId =
+    claimedActor ?? boundActorId ?? nonEmptyString(msg.writer) ?? peerId;
+  return { actorId, baseRev, changeObj, claimedActor, rawSteps, seqNum };
+}
+
+export const nonNegSafeInt = (v: unknown): number | null =>
+  isNonNegativeSafeInt(v) ? v : null;
+
 export function isThenable(value: unknown): value is PromiseLike<unknown> {
   return (
     value !== null &&
@@ -506,12 +714,10 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
 }
 
 export function isValidGrant(grant: unknown): grant is SyncGrant {
-  if (!grant || typeof grant !== 'object') return false;
-  const g = grant as Record<string, unknown>;
   return (
-    typeof g.actor === 'string' &&
-    g.actor.length > 0 &&
-    (g.access === 'edit' || g.access === 'read' || g.access === 'suggest')
+    isObj(grant) &&
+    nonEmptyString(grant.actor) !== undefined &&
+    isValidAccess(grant.access)
   );
 }
 
@@ -521,16 +727,8 @@ export function isGrantScopeActive(
   now: number
 ): boolean {
   if (!grant) return true;
-  if (
-    grant.expiresAt !== undefined &&
-    (!Number.isFinite(grant.expiresAt) || now >= grant.expiresAt)
-  ) {
-    return false;
-  }
-  if (grant.room !== undefined && grant.room !== roomName) {
-    return false;
-  }
-  return true;
+  if (isExpiredTimestamp(grant.expiresAt, now)) return false;
+  return grant.room === undefined || grant.room === roomName;
 }
 
 export function isActiveGrant(
@@ -550,13 +748,9 @@ export function isActivePeer(peer: RegisteredPeer, roomName: string): boolean {
 }
 
 export function safeCloseConn(
-  conn: { readonly close: (code?: number, reason?: string) => void },
+  conn: { readonly close?: (code?: number, reason?: string) => void },
   code?: number,
   reason?: string
 ): void {
-  try {
-    conn.close(code, reason);
-  } catch {
-    // Ignore close callback errors
-  }
+  tryIgnore(() => conn.close?.(code, reason));
 }

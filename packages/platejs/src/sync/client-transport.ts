@@ -1,7 +1,7 @@
 import { cloneValue, type Step } from '../core';
-import { cloneDocument } from '../core/clone';
 import {
   applyPersistedStorageBytes,
+  buildKeptItem,
   clearRemoteCursors,
   getLocalSchemaIdentity,
   handleRemotePresenceFrame,
@@ -15,27 +15,47 @@ import { applyIncomingSnapshot } from './client-replay';
 import {
   collectPendingWireBindings,
   envelopeKey,
-  syncDualBucketView,
   type SyncRuntimeContext,
 } from './client-types';
-import {
-  clipKeptPreview,
-  extractStepsText,
-  previewKeptStepsDocuments,
-} from './kept-preview.internal';
+import type { SyncConnectionState, SyncStatus } from './compat-contracts';
 import { isEncryptedEnvelope, type WireEnvelopeV4 } from './wire';
 
-export function scheduleOutboundDrain(ctx: SyncRuntimeContext): void {
+function canDrainNow(ctx: SyncRuntimeContext): boolean {
   const { transport } = ctx.options;
   const tStatus = transport?.getStatus?.();
+  return Boolean(
+    !ctx.destroyed &&
+    !ctx.manualOffline &&
+    transport?.send &&
+    ctx.transportReady &&
+    (!tStatus || tStatus.connection === 'connected') &&
+    ctx.inFlightSends === 0 &&
+    ctx.retryTimer === null
+  );
+}
+
+function applyTransportStatus(
+  ctx: SyncRuntimeContext,
+  tStatus: SyncStatus | undefined,
+  connection: SyncConnectionState
+): void {
+  updateSyncStatus(ctx, {
+    ...(tStatus?.access !== undefined ? { access: tStatus.access } : {}),
+    ...(tStatus?.actor !== undefined ? { actor: tStatus.actor } : {}),
+    connection,
+    ...(tStatus?.decide !== undefined ? { decide: tStatus.decide } : {}),
+    ...(tStatus?.delegatedActors !== undefined
+      ? { delegatedActors: tStatus.delegatedActors }
+      : {}),
+    ...(tStatus?.peer !== undefined ? { peer: tStatus.peer } : {}),
+    stalled: tStatus?.stalled ?? false,
+    stoppedReason: tStatus?.stoppedReason,
+  });
+}
+
+export function scheduleOutboundDrain(ctx: SyncRuntimeContext): void {
   if (
-    ctx.destroyed ||
-    ctx.manualOffline ||
-    !transport?.send ||
-    !ctx.transportReady ||
-    (tStatus && tStatus.connection !== 'connected') ||
-    ctx.inFlightSends > 0 ||
-    ctx.retryTimer !== null ||
+    !canDrainNow(ctx) ||
     ctx.drainScheduled ||
     ctx.state.pendingOutbound.length === 0
   ) {
@@ -58,18 +78,7 @@ export function scheduleOutboundDrain(ctx: SyncRuntimeContext): void {
 function drainNextOutbound(ctx: SyncRuntimeContext): void {
   const { options, state } = ctx;
   const { transport } = options;
-  const tStatus = transport?.getStatus?.();
-  if (
-    ctx.destroyed ||
-    ctx.manualOffline ||
-    !transport?.send ||
-    !ctx.transportReady ||
-    (tStatus && tStatus.connection !== 'connected') ||
-    ctx.inFlightSends > 0 ||
-    ctx.retryTimer !== null
-  ) {
-    return;
-  }
+  if (!canDrainNow(ctx) || !transport?.send) return;
   const nextEnv = state.pendingOutbound[0];
   if (!nextEnv) {
     ctx.awaitingHeadKey = null;
@@ -77,135 +86,110 @@ function drainNextOutbound(ctx: SyncRuntimeContext): void {
     return;
   }
   const key = envelopeKey(nextEnv.actorId, nextEnv.clientSeq);
-  if (ctx.awaitingHeadKey === key) {
-    return;
-  }
+  if (ctx.awaitingHeadKey === key) return;
   const envToSend: WireEnvelopeV4 =
     !isEncryptedEnvelope(nextEnv) && nextEnv.baseRevision < state.revision
       ? { ...nextEnv, baseRevision: state.revision }
       : nextEnv;
-  if (envToSend !== nextEnv) {
-    state.pendingOutbound[0] = envToSend;
-  }
+  if (envToSend !== nextEnv) state.pendingOutbound[0] = envToSend;
+
   ctx.inFlightSends += 1;
   ctx.inFlightKey = key;
   ctx.lockedNextKey = key;
-  syncDualBucketView(ctx);
   updateSyncStatus(ctx);
   void Promise.resolve(transport.send(envToSend))
     .then((res) => {
-      if (ctx.destroyed) return;
-      if (res && typeof res === 'object') {
-        const rec = res as {
-          accepted?: boolean;
-          code?: string;
-          committed?: WireEnvelopeV4;
-          reason?: string;
-          retryAfterMs?: number;
-          retryable?: boolean;
-          revision?: number;
+      if (ctx.destroyed || !res || typeof res !== 'object') return;
+      const rec = res as {
+        accepted?: boolean;
+        code?: string;
+        committed?: WireEnvelopeV4;
+        reason?: string;
+        retryAfterMs?: number;
+        retryable?: boolean;
+        revision?: number;
+      };
+      if (rec.accepted) {
+        ctx.retryCounts.delete(key);
+        const ackEnv: WireEnvelopeV4 = rec.committed ?? {
+          ...envToSend,
+          ...(typeof rec.revision === 'number' && rec.revision > 0
+            ? { revision: rec.revision }
+            : {}),
         };
-        if (rec.accepted) {
-          ctx.retryCounts.delete(key);
-          const ackEnv: WireEnvelopeV4 = rec.committed ?? {
-            ...envToSend,
-            ...(typeof rec.revision === 'number' && rec.revision > 0
-              ? { revision: rec.revision }
-              : {}),
-          };
-          try {
-            ctx.api.acknowledgeServerEnvelope(ackEnv);
-            persistLocalState(ctx);
-          } catch {
-            // Already acknowledged via broadcast
-          }
-        } else {
-          const isDisconnected =
-            ctx.manualOffline ||
-            rec.reason === 'disconnected' ||
-            rec.reason === 'offline';
-          if (isDisconnected) {
-            return;
-          }
-          const isRetryable =
-            rec.retryable === true ||
-            rec.retryAfterMs !== undefined ||
-            rec.reason === 'rate' ||
-            rec.reason === 'busy';
-          const attempts = (ctx.retryCounts.get(key) ?? 0) + 1;
-          if (isRetryable && attempts <= 5) {
-            ctx.retryCounts.set(key, attempts);
-            const delayMs = Math.max(
-              10,
-              Math.min(2000, rec.retryAfterMs ?? 50)
-            );
-            ctx.retryTimer = setTimeout(() => {
-              ctx.retryTimer = null;
-              drainNextOutbound(ctx);
-            }, delayMs);
-          } else {
-            ctx.retryCounts.delete(key);
-            const rejected = ctx.api.rejectPendingEnvelope(
-              envToSend.actorId,
-              envToSend.clientSeq
-            );
-            let recoveredSteps: readonly Step[] = rejected.steps;
-            if (!rejected.rejected) {
-              const idx = state.pendingOutbound.findIndex(
-                (e) =>
-                  e.actorId === envToSend.actorId &&
-                  e.clientSeq === envToSend.clientSeq
-              );
-              if (idx !== -1) {
-                const removed = state.pendingOutbound.splice(idx, 1)[0];
-                recoveredSteps = isEncryptedEnvelope(removed)
-                  ? []
-                  : cloneValue(removed.steps);
-              }
-            }
-            const reasonText =
-              typeof rec.reason === 'string' ? rec.reason : 'refused';
-            const stepsCopy = cloneValue(recoveredSteps);
-            const text = extractStepsText(stepsCopy);
-            const preview = clipKeptPreview(text) || reasonText;
-            const exportPayload = cloneValue({
-              ...envToSend,
-              steps: stepsCopy,
-            });
-            pushKeptEntry(
-              ctx,
-              {
-                createdAt: Date.now(),
-                exportChange: () => cloneValue(exportPayload),
-                id: `kept:${key}`,
-                preview,
-                ...(stepsCopy.length > 0
-                  ? {
-                      previewDocuments: () =>
-                        previewKeptStepsDocuments(
-                          () => cloneDocument(ctx.host.getValue()),
-                          stepsCopy
-                        ),
-                    }
-                  : {}),
-                reason: {
-                  ...(typeof rec.code === 'string' && rec.code.length > 0
-                    ? { code: rec.code }
-                    : {}),
-                  kind: 'refused',
-                  reason: reasonText,
-                },
-                text,
-              },
-              stepsCopy
-            );
-            persistLocalState(ctx);
-          }
+        try {
+          ctx.api.acknowledgeServerEnvelope(ackEnv);
+          persistLocalState(ctx);
+        } catch {
+          // Already acknowledged via broadcast.
+        }
+        return;
+      }
+      if (
+        ctx.manualOffline ||
+        rec.reason === 'disconnected' ||
+        rec.reason === 'offline'
+      ) {
+        return;
+      }
+      const isRetryable =
+        rec.retryable === true ||
+        rec.retryAfterMs !== undefined ||
+        rec.reason === 'rate' ||
+        rec.reason === 'busy';
+      const attempts = (ctx.retryCounts.get(key) ?? 0) + 1;
+      if (isRetryable && attempts <= 5) {
+        ctx.retryCounts.set(key, attempts);
+        ctx.retryTimer = setTimeout(
+          () => {
+            ctx.retryTimer = null;
+            drainNextOutbound(ctx);
+          },
+          Math.max(10, Math.min(2000, rec.retryAfterMs ?? 50))
+        );
+        return;
+      }
+      ctx.retryCounts.delete(key);
+      const rejected = ctx.api.rejectPendingEnvelope(
+        envToSend.actorId,
+        envToSend.clientSeq
+      );
+      let recoveredSteps: readonly Step[] = rejected.steps;
+      if (!rejected.rejected) {
+        const idx = state.pendingOutbound.findIndex(
+          (e) =>
+            e.actorId === envToSend.actorId &&
+            e.clientSeq === envToSend.clientSeq
+        );
+        if (idx !== -1) {
+          const removed = state.pendingOutbound.splice(idx, 1)[0];
+          recoveredSteps = isEncryptedEnvelope(removed)
+            ? []
+            : cloneValue(removed.steps);
         }
       }
+      const reasonText =
+        typeof rec.reason === 'string' ? rec.reason : 'refused';
+      const { item, stepsCopy } = buildKeptItem(ctx, {
+        createdAt: true,
+        exportPayload: { ...envToSend, steps: recoveredSteps },
+        fallbackPreview: reasonText,
+        id: `kept:${key}`,
+        includePreviewDocs: true,
+        reason: {
+          ...(typeof rec.code === 'string' && rec.code.length > 0
+            ? { code: rec.code }
+            : {}),
+          kind: 'refused',
+          reason: reasonText,
+        },
+        steps: recoveredSteps,
+      });
+      pushKeptEntry(ctx, item, stepsCopy);
+      persistLocalState(ctx);
     })
     .catch(() => {
-      // Transport error handled via transport status
+      // Transport error handled via transport status.
     })
     .finally(() => {
       ctx.inFlightSends = Math.max(0, ctx.inFlightSends - 1);
@@ -220,7 +204,6 @@ function drainNextOutbound(ctx: SyncRuntimeContext): void {
         ctx.awaitingHeadKey = null;
         if (ctx.lockedNextKey === key) ctx.lockedNextKey = null;
       }
-      syncDualBucketView(ctx);
       updateSyncStatus(ctx);
       if (
         !ctx.destroyed &&
@@ -236,7 +219,8 @@ function drainNextOutbound(ctx: SyncRuntimeContext): void {
 
 export function startTransport(ctx: SyncRuntimeContext): void {
   const { options, state } = ctx;
-  if (!options.transport || ctx.destroyed || ctx.transportStarted) return;
+  const { transport } = options;
+  if (!transport || ctx.destroyed || ctx.transportStarted) return;
   if (ctx.manualOffline) {
     updateSyncStatus(ctx, {
       connection: 'offline',
@@ -246,26 +230,27 @@ export function startTransport(ctx: SyncRuntimeContext): void {
     return;
   }
   ctx.transportStarted = true;
-  const { transport } = options;
   const earlyEnvelopes: WireEnvelopeV4[] = [];
+  const tryApplyRemote = (env: WireEnvelopeV4): boolean => {
+    try {
+      ctx.api.applyRemoteEnvelope(env);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const flushEarlyEnvelopes = (): void => {
     if (earlyEnvelopes.length === 0) return;
-    const queued = earlyEnvelopes.splice(0);
     let appliedAny = false;
-    for (const env of queued) {
-      if (typeof env.revision === 'number' && env.revision <= state.revision) {
-        continue;
-      }
-      try {
-        ctx.api.applyRemoteEnvelope(env);
+    for (const env of earlyEnvelopes.splice(0)) {
+      if (
+        (typeof env.revision !== 'number' || env.revision > state.revision) &&
+        tryApplyRemote(env)
+      ) {
         appliedAny = true;
-      } catch {
-        // Ignore malformed remote frames
       }
     }
-    if (appliedAny) {
-      persistLocalState(ctx);
-    }
+    if (appliedAny) persistLocalState(ctx);
   };
   ctx.unsubTransportEnv =
     transport.onEnvelope?.((env) => {
@@ -274,20 +259,13 @@ export function startTransport(ctx: SyncRuntimeContext): void {
         earlyEnvelopes.push(env);
         return;
       }
-      try {
-        ctx.api.applyRemoteEnvelope(env);
-        persistLocalState(ctx);
-      } catch {
-        // Ignore malformed remote frames
-      }
+      if (tryApplyRemote(env)) persistLocalState(ctx);
       updateSyncStatus(ctx);
     }) ?? null;
   ctx.unsubTransportEvent =
     transport.onEvent?.((event) => {
       if (ctx.destroyed) return;
-      for (const listener of [...ctx.eventListeners]) {
-        listener(event);
-      }
+      for (const listener of [...ctx.eventListeners]) listener(event);
     }) ?? null;
   ctx.unsubTransportPresence =
     transport.onPresence?.((rawFrame) =>
@@ -298,16 +276,37 @@ export function startTransport(ctx: SyncRuntimeContext): void {
   let snapshotLoaded = false;
   let wsSnapshotApplied = false;
 
+  const isStoppedOrOff = () =>
+    ctx.destroyed ||
+    ctx.manualOffline ||
+    ctx.syncStatus.connection === 'stopped';
+  const stopFromStatus = (
+    tStatus: SyncStatus | undefined,
+    fallback: SyncStatus,
+    defaultReason?: SyncStatus['stoppedReason'],
+    defaultStalled?: boolean
+  ) => {
+    updateSyncStatus(ctx, {
+      connection: 'stopped',
+      stalled: tStatus?.stalled ?? defaultStalled ?? fallback.stalled,
+      stoppedReason:
+        tStatus?.stoppedReason ?? fallback.stoppedReason ?? defaultReason,
+    });
+  };
+  const setStatusFromTransport = (
+    fallbackConn: SyncConnectionState,
+    tStatus = transport.getStatus?.()
+  ) => {
+    updateSyncStatus(ctx, {
+      connection: tStatus?.connection ?? fallbackConn,
+      stalled: tStatus?.stalled ?? false,
+      stoppedReason: tStatus?.stoppedReason,
+    });
+  };
+
   ctx.unsubTransportSnapshot =
     transport.onSnapshot?.((snap) => {
-      if (
-        ctx.destroyed ||
-        ctx.manualOffline ||
-        ctx.syncStatus.connection === 'stopped' ||
-        !snap?.value
-      ) {
-        return;
-      }
+      if (isStoppedOrOff() || !snap?.value) return;
       if (snap.revision < state.revision) {
         const dropped = state.pendingOutbound.splice(0);
         if (dropped.length > 0) {
@@ -330,13 +329,11 @@ export function startTransport(ctx: SyncRuntimeContext): void {
         return;
       }
       if (
-        wsSnapshotApplied &&
-        state.revision > 0 &&
-        snap.revision === state.revision
+        (wsSnapshotApplied &&
+          state.revision > 0 &&
+          snap.revision === state.revision) ||
+        (state.pendingOutbound.length > 0 && snap.revision <= state.revision)
       ) {
-        return;
-      }
-      if (state.pendingOutbound.length > 0 && snap.revision <= state.revision) {
         return;
       }
       wsSnapshotApplied = true;
@@ -348,9 +345,7 @@ export function startTransport(ctx: SyncRuntimeContext): void {
       !transport.getInitialSnapshot ||
       snapshotLoading ||
       snapshotLoaded ||
-      ctx.destroyed ||
-      ctx.manualOffline ||
-      ctx.syncStatus.connection === 'stopped'
+      isStoppedOrOff()
     ) {
       return;
     }
@@ -359,58 +354,28 @@ export function startTransport(ctx: SyncRuntimeContext): void {
       .then((snap) => {
         snapshotLoading = false;
         snapshotLoaded = true;
-        if (
-          ctx.destroyed ||
-          ctx.manualOffline ||
-          ctx.syncStatus.connection === 'stopped'
-        ) {
-          return;
-        }
+        if (isStoppedOrOff()) return;
         const preStatus = transport.getStatus?.();
         if (preStatus?.connection === 'stopped') {
           ctx.transportReady = true;
-          updateSyncStatus(ctx, {
-            connection: 'stopped',
-            stalled: preStatus.stalled,
-            stoppedReason: preStatus.stoppedReason,
-          });
+          stopFromStatus(preStatus, preStatus);
           return;
         }
-        if (snap && snap.value) {
-          applyIncomingSnapshot(ctx, snap);
-        }
+        if (snap?.value) applyIncomingSnapshot(ctx, snap);
         ctx.transportReady = true;
         flushEarlyEnvelopes();
-        const currentSyncStatus = ctx.api.status();
+        const curStatus = ctx.api.status();
         const tStatus = transport.getStatus?.();
         if (
-          currentSyncStatus.connection === 'stopped' ||
+          curStatus.connection === 'stopped' ||
           tStatus?.connection === 'stopped'
         ) {
-          updateSyncStatus(ctx, {
-            connection: 'stopped',
-            stalled: tStatus?.stalled ?? currentSyncStatus.stalled,
-            stoppedReason:
-              tStatus?.stoppedReason ?? currentSyncStatus.stoppedReason,
-          });
+          stopFromStatus(tStatus, curStatus);
           return;
         }
-        const nextConnection = tStatus ? tStatus.connection : 'connected';
-        updateSyncStatus(ctx, {
-          ...(tStatus?.access !== undefined ? { access: tStatus.access } : {}),
-          ...(tStatus?.actor !== undefined ? { actor: tStatus.actor } : {}),
-          connection: nextConnection,
-          ...(tStatus?.decide !== undefined ? { decide: tStatus.decide } : {}),
-          ...(tStatus?.delegatedActors !== undefined
-            ? { delegatedActors: tStatus.delegatedActors }
-            : {}),
-          ...(tStatus?.peer !== undefined ? { peer: tStatus.peer } : {}),
-          stalled: tStatus?.stalled ?? false,
-          stoppedReason: tStatus?.stoppedReason,
-        });
-        if (nextConnection === 'connected') {
-          scheduleOutboundDrain(ctx);
-        }
+        const nextConn = tStatus ? tStatus.connection : 'connected';
+        applyTransportStatus(ctx, tStatus, nextConn);
+        if (nextConn === 'connected') scheduleOutboundDrain(ctx);
       })
       .catch(() => {
         snapshotLoading = false;
@@ -419,25 +384,15 @@ export function startTransport(ctx: SyncRuntimeContext): void {
         ctx.transportReady = true;
         flushEarlyEnvelopes();
         const tStatus = transport.getStatus?.();
-        if (
+        const alreadyStopped =
           ctx.syncStatus.connection === 'stopped' ||
-          tStatus?.connection === 'stopped'
-        ) {
-          updateSyncStatus(ctx, {
-            connection: 'stopped',
-            stalled: tStatus?.stalled ?? ctx.syncStatus.stalled,
-            stoppedReason:
-              tStatus?.stoppedReason ??
-              ctx.syncStatus.stoppedReason ??
-              'open-failed',
-          });
-          return;
-        }
-        updateSyncStatus(ctx, {
-          connection: 'stopped',
-          stalled: true,
-          stoppedReason: 'open-failed',
-        });
+          tStatus?.connection === 'stopped';
+        stopFromStatus(
+          tStatus,
+          ctx.syncStatus,
+          'open-failed',
+          alreadyStopped ? undefined : true
+        );
       });
   };
 
@@ -445,46 +400,34 @@ export function startTransport(ctx: SyncRuntimeContext): void {
     transport.subscribeStatus?.(() => {
       if (ctx.destroyed || ctx.manualOffline) return;
       const tStatus = transport.getStatus?.();
-      if (tStatus) {
-        if (
-          tStatus.connection === 'offline' ||
-          tStatus.connection === 'stopped'
-        ) {
-          ctx.needsPresenceSync = true;
-          clearRemoteCursors(ctx);
-        } else if (tStatus.connection === 'connecting') {
-          ctx.needsPresenceSync = true;
-        }
-        if (
-          transport.getInitialSnapshot &&
-          !snapshotLoaded &&
-          (tStatus.connection === 'connecting' ||
-            tStatus.connection === 'connected')
-        ) {
-          loadInitialSnapshot();
-        }
-        const effectiveConnection =
-          tStatus.connection === 'connected' &&
-          transport.getInitialSnapshot &&
-          !ctx.transportReady
-            ? 'connecting'
-            : tStatus.connection;
-        updateSyncStatus(ctx, {
-          ...(tStatus.access !== undefined ? { access: tStatus.access } : {}),
-          ...(tStatus.actor !== undefined ? { actor: tStatus.actor } : {}),
-          connection: effectiveConnection,
-          ...(tStatus.decide !== undefined ? { decide: tStatus.decide } : {}),
-          ...(tStatus.delegatedActors !== undefined
-            ? { delegatedActors: tStatus.delegatedActors }
-            : {}),
-          ...(tStatus.peer !== undefined ? { peer: tStatus.peer } : {}),
-          stalled: tStatus.stalled,
-          stoppedReason: tStatus.stoppedReason,
-        });
-        if (effectiveConnection === 'connected') {
-          ctx.awaitingHeadKey = null;
-          scheduleOutboundDrain(ctx);
-        }
+      if (!tStatus) return;
+      if (
+        tStatus.connection === 'offline' ||
+        tStatus.connection === 'stopped'
+      ) {
+        ctx.needsPresenceSync = true;
+        clearRemoteCursors(ctx);
+      } else if (tStatus.connection === 'connecting') {
+        ctx.needsPresenceSync = true;
+      }
+      if (
+        transport.getInitialSnapshot &&
+        !snapshotLoaded &&
+        (tStatus.connection === 'connecting' ||
+          tStatus.connection === 'connected')
+      ) {
+        loadInitialSnapshot();
+      }
+      const effectiveConn =
+        tStatus.connection === 'connected' &&
+        transport.getInitialSnapshot &&
+        !ctx.transportReady
+          ? 'connecting'
+          : tStatus.connection;
+      applyTransportStatus(ctx, tStatus, effectiveConn);
+      if (effectiveConn === 'connected') {
+        ctx.awaitingHeadKey = null;
+        scheduleOutboundDrain(ctx);
       }
     }) ?? null;
 
@@ -499,15 +442,15 @@ export function startTransport(ctx: SyncRuntimeContext): void {
   if (!transport.getInitialSnapshot) {
     ctx.transportReady = true;
     const tStatus = transport.getStatus?.();
-    updateSyncStatus(ctx, {
-      connection: ctx.manualOffline
-        ? 'offline'
-        : (tStatus?.connection ?? 'connecting'),
-      stalled: tStatus?.stalled ?? false,
-      stoppedReason: tStatus?.stoppedReason,
-    });
-    if (!ctx.manualOffline && tStatus?.connection === 'connected') {
-      scheduleOutboundDrain(ctx);
+    if (ctx.manualOffline) {
+      updateSyncStatus(ctx, {
+        connection: 'offline',
+        stalled: tStatus?.stalled ?? false,
+        stoppedReason: tStatus?.stoppedReason,
+      });
+    } else {
+      setStatusFromTransport('connecting', tStatus);
+      if (tStatus?.connection === 'connected') scheduleOutboundDrain(ctx);
     }
     return;
   }
@@ -538,30 +481,46 @@ export function setOnline(ctx: SyncRuntimeContext, online: boolean): void {
         stoppedReason: undefined,
       });
     }
-  } else {
-    ctx.awaitingHeadKey = null;
-    if (ctx.storageReady && ctx.openReady) {
-      if (ctx.options.transport && !ctx.transportStarted) {
-        startTransport(ctx);
-      } else {
-        ctx.options.transport?.connect?.({
-          schemaIdentity: getLocalSchemaIdentity(ctx),
-        });
-        const tStatus = ctx.options.transport?.getStatus?.();
-        updateSyncStatus(ctx, {
-          connection: ctx.options.transport
-            ? (tStatus?.connection ?? 'connecting')
-            : 'connected',
-          stalled: tStatus?.stalled ?? false,
-          stoppedReason: tStatus?.stoppedReason,
-        });
-      }
-    }
-    scheduleOutboundDrain(ctx);
+    return;
   }
+  ctx.awaitingHeadKey = null;
+  if (ctx.storageReady && ctx.openReady) {
+    if (ctx.options.transport && !ctx.transportStarted) {
+      startTransport(ctx);
+    } else {
+      ctx.options.transport?.connect?.({
+        schemaIdentity: getLocalSchemaIdentity(ctx),
+      });
+      const tStatus = ctx.options.transport?.getStatus?.();
+      updateSyncStatus(ctx, {
+        connection: ctx.options.transport
+          ? (tStatus?.connection ?? 'connecting')
+          : 'connected',
+        stalled: tStatus?.stalled ?? false,
+        stoppedReason: tStatus?.stoppedReason,
+      });
+    }
+  }
+  scheduleOutboundDrain(ctx);
 }
 
 export function bootStorageAndTransport(ctx: SyncRuntimeContext): void {
+  const finishBoot = (setConnecting: boolean) => {
+    if (ctx.destroyed) return;
+    ctx.storageReady = true;
+    ctx.openReady = true;
+    if (ctx.manualOffline || !ctx.options.transport) {
+      updateSyncStatus(ctx, {
+        connection: ctx.manualOffline ? 'offline' : 'connected',
+        stalled: false,
+      });
+      return;
+    }
+    if (setConnecting) {
+      updateSyncStatus(ctx, { connection: 'connecting', stalled: false });
+    }
+    startTransport(ctx);
+  };
   if (ctx.localStorage) {
     void ctx.localStorage
       .load(ctx.localStorageKey)
@@ -571,43 +530,13 @@ export function bootStorageAndTransport(ctx: SyncRuntimeContext): void {
           try {
             applyPersistedStorageBytes(ctx, bytes);
           } catch {
-            // Ignore corrupt local snapshot
+            // Ignore corrupt local snapshot.
           }
         }
-        ctx.storageReady = true;
-        ctx.openReady = true;
-        if (ctx.manualOffline || !ctx.options.transport) {
-          updateSyncStatus(ctx, {
-            connection: ctx.manualOffline ? 'offline' : 'connected',
-            stalled: false,
-          });
-        } else {
-          updateSyncStatus(ctx, {
-            connection: 'connecting',
-            stalled: false,
-          });
-          startTransport(ctx);
-        }
+        finishBoot(true);
       })
-      .catch(() => {
-        if (ctx.destroyed) return;
-        ctx.storageReady = true;
-        ctx.openReady = true;
-        if (ctx.manualOffline) {
-          updateSyncStatus(ctx, { connection: 'offline', stalled: false });
-        } else {
-          startTransport(ctx);
-        }
-      });
+      .catch(() => finishBoot(false));
   } else if (ctx.options.transport) {
-    void Promise.resolve().then(() => {
-      if (ctx.destroyed) return;
-      ctx.openReady = true;
-      if (ctx.manualOffline) {
-        updateSyncStatus(ctx, { connection: 'offline', stalled: false });
-      } else {
-        startTransport(ctx);
-      }
-    });
+    void Promise.resolve().then(() => finishBoot(false));
   }
 }

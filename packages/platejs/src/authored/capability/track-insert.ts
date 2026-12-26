@@ -1,6 +1,7 @@
 import {
   cloneValue,
   type Descendant,
+  type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
@@ -8,29 +9,32 @@ import {
   pathEquals,
   type Point,
   sameValue,
+  type Selection,
   type TextNode,
-  type ElementNode,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import {
   GRID_CONTAINER_MESSAGE,
-  GRID_PENDING_MESSAGE,
   GRID_DELETED_MESSAGE,
+  GRID_PENDING_MESSAGE,
 } from '../contracts';
 import { getTableGridPending } from '../grid-pending';
 import {
   containsTableElement,
   getAuthoredEntries,
+  getDocRootNodes,
   getMarkAuthor,
   getMarkChangeId,
+  getSingleInlineAuthor,
+  hasAuthoredKind,
   isSingleTextElement,
+  isStruckBlockWithoutJoin,
   isStruckNode,
   isTableElement,
   isTableRowElement,
+  isVoidElementLike,
   makeCollapsedTextSel,
   nonReviewLeafProps,
-  hasAuthoredKind,
-  getSingleInlineAuthor,
 } from '../node-helpers';
 import { markPastedNodesInserted } from '../paste';
 import { getBlockPlainText } from '../review/inline';
@@ -39,27 +43,62 @@ import { currentAuthorId, getHostEditor, isTargetLocked } from './session';
 import { applyInlineJoin } from './track-join';
 import {
   type AuthoredTxContext,
+  consumeActiveStoredMarks,
+  consumeSuppressedPasteSplitIndex,
   emitGridRefusal,
   getTxIgnoreGridIds,
-  getTxSharedGridId,
-  getTxSharedInsertId,
+  getTxSharedChangeId,
   makeInlineMark,
-  readActiveStoredMarks,
+  setRedirectedCaret,
 } from './tx-context';
 import {
   detectCrossContainerBackwardJoin,
+  findBlockAncestorPath,
   findFirstTextPoint,
-  findLastTextPoint,
+  findLiveEndPoint,
   findNearestLiveBlockAfter,
+  findNearestLiveBlockBefore,
+  findNearestLiveLeafInParent,
+  getSelectionRoot,
+  isInlineElementNode,
   refuseSingleTextEdit,
   samePropsObj,
-  findBlockAncestorPath,
-  findNearestLiveBlockBefore,
-  findLastNonStruckTextPoint,
-  findNearestLiveLeafInParent,
-  isInlineElementNode,
 } from './tx-nav';
-import { checkInsideStruckTable } from './tx-table';
+import { checkInsideStruckTable, refuseTablePendingOrStruck } from './tx-table';
+
+export const tryInsertIntoAllStruckRoot = (
+  ctx: AuthoredTxContext,
+  text: string,
+  curSel: Selection | null,
+  optRoot: string | undefined,
+  proposing: boolean
+): boolean => {
+  const docRoot = normalizeRoot(getSelectionRoot(curSel, optRoot));
+  const rootNodes = getDocRootNodes(ctx.tx.getValue(), docRoot);
+  if (
+    !rootNodes.every(
+      (n) => isVoidElementLike(getHostEditor(ctx.session), n) || isStruckNode(n)
+    )
+  ) {
+    return false;
+  }
+  const newPara: ElementNode = proposing
+    ? (() => {
+        ctx.session.allowInternalInlineAuthored = true;
+        const insertMark = makeInlineMark(ctx, 'insert');
+        return {
+          authored: [insertMark],
+          children: [{ authored: [insertMark], text }],
+          type: 'paragraph',
+        };
+      })()
+    : { children: [{ text }], type: 'paragraph' };
+  ctx.origInsertNodes([], 0, [newPara], docRoot);
+  ctx.tx.setSelection(
+    makeCollapsedTextSel({ offset: text.length, path: [0, 0] }, docRoot)
+  );
+  return true;
+};
 
 export const applyInlineInsert = (
   ctx: AuthoredTxContext,
@@ -79,12 +118,7 @@ export const applyInlineInsert = (
   // A struck block occupies the gap between its live neighbors.
   const blockPath = findBlockAncestorPath(ctx, curDoc, path, docRoot);
   const curBlock = getNodeAtDoc(curDoc, blockPath, docRoot);
-  if (
-    curBlock &&
-    isElementNode(curBlock) &&
-    isStruckNode(curBlock) &&
-    !hasAuthoredKind(curBlock, 'join')
-  ) {
+  if (isStruckBlockWithoutJoin(curBlock)) {
     const prevLivePath = findNearestLiveBlockBefore(
       ctx,
       curDoc,
@@ -92,9 +126,7 @@ export const applyInlineInsert = (
       docRoot
     );
     if (prevLivePath) {
-      const endPt =
-        findLastNonStruckTextPoint(ctx, curDoc, prevLivePath, docRoot) ??
-        findLastTextPoint(ctx, curDoc, prevLivePath, docRoot);
+      const endPt = findLiveEndPoint(ctx, curDoc, prevLivePath, docRoot);
       if (endPt) {
         const pt = applyInlineInsert(
           ctx,
@@ -104,9 +136,7 @@ export const applyInlineInsert = (
           docRoot,
           proposing
         );
-        if (pt) {
-          ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-        }
+        if (pt) setRedirectedCaret(ctx, pt, docRoot);
         return pt;
       }
     }
@@ -126,12 +156,7 @@ export const applyInlineInsert = (
     const blockParentPath = blockPath.slice(0, -1);
     const blockIdx = blockPath.at(-1) ?? 0;
     if (proposing) ctx.session.allowInternalInlineAuthored = true;
-    const activeStored = readActiveStoredMarks(ctx);
-    if (activeStored !== null) {
-      ctx.txStoredMarks = null;
-      ctx.origSetStoredMarks(null);
-    }
-    const leafProps = activeStored ?? {};
+    const leafProps = consumeActiveStoredMarks(ctx) ?? {};
     const insLeaf = (proposing
       ? {
           ...leafProps,
@@ -145,12 +170,11 @@ export const applyInlineInsert = (
       type: 'paragraph',
     };
     ctx.origInsertNodes(blockParentPath, blockIdx, [newPara], docRoot);
-    const pt: Point = {
-      offset: text.length,
-      path: [...blockParentPath, blockIdx, 0],
-    };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    return setRedirectedCaret(
+      ctx,
+      { offset: text.length, path: [...blockParentPath, blockIdx, 0] },
+      docRoot
+    );
   }
 
   const origLeaf = getNodeAtDoc(curDoc, path, docRoot);
@@ -192,15 +216,13 @@ export const applyInlineInsert = (
   const actor = currentAuthorId(ctx.session);
   const struck = isStruckNode(leaf);
 
-  const activeStored = readActiveStoredMarks(ctx);
+  const activeStored = consumeActiveStoredMarks(ctx);
   const hasStored = activeStored !== null;
   let baseProps: Record<string, unknown> = hasStored
     ? { ...activeStored }
     : nonReviewLeafProps(leaf);
-  if (hasStored) {
-    ctx.txStoredMarks = null;
-    ctx.origSetStoredMarks(null);
-  } else if (
+  if (
+    !hasStored &&
     struck &&
     Object.keys(baseProps).length === 0 &&
     clampedOff > 0 &&
@@ -259,23 +281,28 @@ export const applyInlineInsert = (
       : entries.every(matchesInsertion);
   };
 
+  const redirect = (pt: Point): Point => setRedirectedCaret(ctx, pt, docRoot);
+  const clearNonBasePatch = (node: TextNode): Record<string, unknown> => {
+    const patch: Record<string, unknown> = {};
+    for (const k of Object.keys(nonReviewLeafProps(node))) {
+      if (!Object.hasOwn(baseProps, k)) patch[k] = undefined;
+    }
+    return patch;
+  };
+
   const insertBeside = (after: boolean): Point => {
     const index = leafIdx + (after ? 1 : -1);
     const sibling = parent.children[index];
-    let pt: Point;
     if (isTextNode(sibling) && canExtend(sibling)) {
       const target = [...parentPath, index];
       const start = after ? 0 : sibling.text.length;
       ctx.origInsertText(target, start, text, docRoot);
-      pt = { offset: start + text.length, path: target };
-    } else {
-      if (proposing) ctx.txEagerSplitParents.add(parentSplitKey);
-      const at = after ? index : leafIdx;
-      ctx.origInsertNodes(parentPath, at, [makeInsertedLeaf()], docRoot);
-      pt = { offset: text.length, path: [...parentPath, at] };
+      return redirect({ offset: start + text.length, path: target });
     }
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    if (proposing) ctx.txEagerSplitParents.add(parentSplitKey);
+    const at = after ? index : leafIdx;
+    ctx.origInsertNodes(parentPath, at, [makeInsertedLeaf()], docRoot);
+    return redirect({ offset: text.length, path: [...parentPath, at] });
   };
 
   // 1. Struck [delete] leaf: paste lands after; typing/IME splits strictly inside and stays outside at edges.
@@ -287,31 +314,23 @@ export const applyInlineInsert = (
     ctx.origSplitLeaf(resolvedPath, clampedOff, docRoot);
     if (proposing) ctx.txEagerSplitParents.add(parentSplitKey);
     ctx.origInsertNodes(parentPath, leafIdx + 1, [makeInsertedLeaf()], docRoot);
-    const pt: Point = {
+    return redirect({
       offset: text.length,
       path: [...parentPath, leafIdx + 1],
-    };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    });
   }
 
   // 2. Editing mode on non-struck leaf: native insert (honoring sanitized storedMarks if changed).
   if (!proposing) {
     if (hasStored && !samePropsObj(nonReviewLeafProps(leaf), baseProps)) {
       if (leaf.text.length === 0) {
-        const clearPatch: Record<string, unknown> = {};
-        for (const k of Object.keys(nonReviewLeafProps(leaf))) {
-          if (!Object.hasOwn(baseProps, k)) clearPatch[k] = undefined;
-        }
         ctx.origSetLeafMarks(
           resolvedPath,
-          { ...clearPatch, ...baseProps },
+          { ...clearNonBasePatch(leaf), ...baseProps },
           docRoot
         );
         ctx.origInsertText(resolvedPath, 0, text, docRoot);
-        const pt: Point = { offset: text.length, path: resolvedPath };
-        ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-        return pt;
+        return redirect({ offset: text.length, path: resolvedPath });
       }
       if (clampedOff === 0) return insertBeside(false);
       if (clampedOff >= leaf.text.length) return insertBeside(true);
@@ -327,12 +346,10 @@ export const applyInlineInsert = (
         [makeInsertedLeaf(), rightLeaf],
         docRoot
       );
-      const pt: Point = {
+      return redirect({
         offset: text.length,
         path: [...parentPath, leafIdx + 1],
-      };
-      ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-      return pt;
+      });
     }
     ctx.origInsertText(resolvedPath, clampedOff, text, docRoot);
     return { offset: clampedOff + text.length, path: resolvedPath };
@@ -341,35 +358,22 @@ export const applyInlineInsert = (
   // 3. Suggesting mode on own extensible [insert:actor] leaf: extend in place when marks match.
   if (canExtend(leaf)) {
     ctx.origInsertText(resolvedPath, clampedOff, text, docRoot);
-    const pt: Point = {
-      offset: clampedOff + text.length,
-      path: resolvedPath,
-    };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    return redirect({ offset: clampedOff + text.length, path: resolvedPath });
   }
 
   // 4. Suggesting mode on empty plain leaf: replace in place with [insert:actor].
   if (leaf.text.length === 0 && getAuthoredEntries(leaf).length === 0) {
-    const clearPatch: Record<string, unknown> = {};
-    if (hasStored) {
-      for (const k of Object.keys(nonReviewLeafProps(leaf))) {
-        if (!Object.hasOwn(baseProps, k)) clearPatch[k] = undefined;
-      }
-    }
     ctx.origSetNodeProps(
       resolvedPath,
       {
-        ...clearPatch,
+        ...(hasStored ? clearNonBasePatch(leaf) : {}),
         ...baseProps,
         authored: [makeInlineMark(ctx, 'insert')],
       },
       docRoot
     );
     ctx.origInsertText(resolvedPath, 0, text, docRoot);
-    const pt: Point = { offset: text.length, path: resolvedPath };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-    return pt;
+    return redirect({ offset: text.length, path: resolvedPath });
   }
 
   // 5. Suggesting mode at edges or inside plain / other-author leaf.
@@ -378,7 +382,7 @@ export const applyInlineInsert = (
   ctx.origSplitLeaf(resolvedPath, clampedOff, docRoot);
   ctx.txEagerSplitParents.add(parentSplitKey);
   const outerInsertions = getAuthoredEntries(leaf).filter(
-    (mark) => mark.kind === 'insert'
+    (m) => m.kind === 'insert'
   );
   ctx.origInsertNodes(
     parentPath,
@@ -386,12 +390,7 @@ export const applyInlineInsert = (
     [makeInsertedLeaf(outerInsertions)],
     docRoot
   );
-  const pt: Point = {
-    offset: text.length,
-    path: [...parentPath, leafIdx + 1],
-  };
-  ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
-  return pt;
+  return redirect({ offset: text.length, path: [...parentPath, leafIdx + 1] });
 };
 
 export const applyInlineInsertNodes = (
@@ -501,44 +500,20 @@ export const applyInlineInsertNodes = (
       return;
     }
   } else if (parentBefore && isTableRowElement(parentBefore)) {
-    const tablePath = parentPath.slice(0, -1);
-    const tableNode = getNodeAtDoc(docBefore, tablePath, docRoot);
-    if (tableNode && isTableElement(tableNode)) {
-      const pending = getTableGridPending(tableNode, ignoreIds);
-      if (pending.hasStruckTable) {
-        emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
-        return;
-      }
-      if (
-        pending.hasStruckRow &&
-        !pending.hasPendingColumn &&
-        !pending.hasPendingColumnWidths &&
-        !pending.hasPendingSpan
-      ) {
-        emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
-        return;
-      }
-      if (
-        pending.hasPendingRow ||
-        pending.hasPendingColumn ||
-        pending.hasPendingColumnWidths ||
-        pending.hasPendingSpan
-      ) {
-        emitGridRefusal(ctx, GRID_PENDING_MESSAGE);
-        return;
-      }
+    const tableNode = getNodeAtDoc(docBefore, parentPath.slice(0, -1), docRoot);
+    if (
+      tableNode &&
+      isTableElement(tableNode) &&
+      refuseTablePendingOrStruck(ctx, tableNode, ignoreIds, {
+        checkStruckRowOnly: true,
+      })
+    ) {
+      return;
     }
   }
 
   ctx.session.allowInternalInlineAuthored = true;
-  let targetIdx = index;
-  if (
-    ctx.suppressedSplitForPaste &&
-    pathEquals(ctx.suppressedSplitForPaste.parentPath, parentPath)
-  ) {
-    targetIdx = ctx.suppressedSplitForPaste.leafIdx + 1;
-    ctx.suppressedSplitForPaste = null;
-  }
+  const targetIdx = consumeSuppressedPasteSplitIndex(ctx, parentPath, index);
   const isGridInsert = Boolean(
     parentBefore &&
     (isTableElement(parentBefore) || isTableRowElement(parentBefore))
@@ -546,9 +521,7 @@ export const applyInlineInsertNodes = (
   if (isGridInsert) {
     ctx.session.txGridInsertedInTx = true;
   }
-  const sharedInsId = isGridInsert
-    ? getTxSharedGridId(ctx)
-    : getTxSharedInsertId(ctx);
+  const sharedInsId = getTxSharedChangeId(ctx);
   const shouldMarkElements =
     isGridInsert ||
     ctx.txProposeActive ||

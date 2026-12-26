@@ -1,12 +1,11 @@
+import type { StateStore } from '../core/facets';
 import {
   type CapabilitySlot,
   createPortToken,
-  type HistoryEntryView,
   type HistoryReplayPortApi,
-  type Selection,
-  type StateStore,
-  type Step,
-} from '../core';
+  type SessionHost,
+} from '../core/ports';
+import type { HistoryEntryView, Selection, Step } from '../core/types';
 
 /** Live history store configuration shared by linear and collaborative history plugins. */
 export interface HistoryConfig {
@@ -57,17 +56,19 @@ export const HistoryRuntimePort =
   }>('HistoryRuntime');
 
 export interface LinearRecorder {
+  readonly effects: LinearEffect[];
+  readonly host: SessionHost;
   readonly instance: {
     readonly api: HistoryReplayPortApi;
     readonly state: {
-      readonly undoStack: LinearEntry[];
       readonly redoStack: LinearEntry[];
+      readonly undoStack: LinearEntry[];
     };
   };
-  readonly host: import('../core').SessionHost;
-  readonly options: HistoryOptions;
   readonly listeners: Set<() => void>;
-  readonly effects: LinearEffect[];
+  readonly markSeparate?: () => void;
+  readonly nextId?: () => number;
+  readonly options: HistoryOptions;
 }
 
 export const linearRecorders =

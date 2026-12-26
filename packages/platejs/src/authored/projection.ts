@@ -4,10 +4,7 @@ export {
   projectAuthoredNodes,
   projectDocumentAuthored,
 } from './projection-document';
-export {
-  movedElementIds,
-  resolveInlineAuthoredNodes,
-} from './projection-inline';
+export { movedElementIds } from './projection-inline';
 export {
   type AuthoredDocumentProjection,
   type AuthoredFormatProjection,

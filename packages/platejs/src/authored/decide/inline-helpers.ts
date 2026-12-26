@@ -6,92 +6,50 @@ import {
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
-  isSafeObjectKey,
-  isTextNode,
   type Path,
   pathEquals,
   type Transaction,
 } from '../../core';
+import { DECIDE_NON_PROGRESS_ABORT } from '../contracts';
 import {
   findEdgeContentBlockPath,
   getAuthoredEntries,
+  getChildrenAt,
+  getDocRootNodes,
   isBlockContainerElement,
+  isEmptyTextBlock,
+  isRequiredPrefixSlot,
   isStruckNode,
   isTableElement,
   isVoidElementLike,
 } from '../node-helpers';
+import {
+  countDocElements,
+  walkDocPostOrder,
+  walkDocPreOrder,
+} from '../verdict-helpers';
 import { mergeNeighborsInTx } from './merge-neighbors';
 
-const collectRootNames = (doc: DocumentValue): Array<string | undefined> => {
-  const out: Array<string | undefined> = [undefined];
-  if (doc.roots) {
-    for (const rk of Object.keys(doc.roots)) {
-      if (isSafeObjectKey(rk) && Object.hasOwn(doc.roots, rk)) {
-        out.push(rk);
-      }
+export { walkDocPostOrder, walkDocPreOrder };
+
+export function runDecideFixpoint<T>(
+  tx: Transaction,
+  findNext: (doc: DocumentValue) => T | null,
+  applyHit: (hit: T, docBefore: DocumentValue) => void
+): void {
+  const budget = countDocElements(tx.getValue()) + 16;
+  for (let guard = 0; guard < budget; guard += 1) {
+    const docBefore = tx.getValue();
+    const hit = findNext(docBefore);
+    if (hit === null) return;
+    const stepsBefore = tx.steps.length;
+    applyHit(hit, docBefore);
+    if (tx.steps.length === stepsBefore && tx.getValue() === docBefore) {
+      throw DECIDE_NON_PROGRESS_ABORT;
     }
   }
-  return out;
-};
-
-export const getRootList = (
-  doc: DocumentValue,
-  root: string | undefined
-): readonly Descendant[] =>
-  root && doc.roots && Object.hasOwn(doc.roots, root)
-    ? doc.roots[root]
-    : doc.children;
-
-export const walkDocPostOrder = (
-  doc: DocumentValue,
-  visit: (node: Descendant, path: Path, root: string | undefined) => void
-) => {
-  const walk = (
-    nodes: readonly Descendant[],
-    prefix: Path,
-    root: string | undefined
-  ) => {
-    for (let i = nodes.length - 1; i >= 0; i -= 1) {
-      const node = nodes[i];
-      const path = [...prefix, i];
-      if (isElementNode(node)) {
-        walk(node.children, path, root);
-      }
-      visit(node, path, root);
-    }
-  };
-  for (const r of collectRootNames(doc)) {
-    walk(getRootList(doc, r), [], r);
-  }
-};
-
-export const walkDocPreOrder = (
-  doc: DocumentValue,
-  visit: (
-    node: Descendant,
-    path: Path,
-    root: string | undefined
-  ) => boolean | void
-) => {
-  const walk = (
-    nodes: readonly Descendant[],
-    prefix: Path,
-    root: string | undefined
-  ) => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      const path = [...prefix, i];
-      const stop = visit(node, path, root);
-      if (stop === true) continue;
-      if (isElementNode(node)) {
-        walk(node.children, path, root);
-      }
-    }
-  };
-  for (const r of collectRootNames(doc)) {
-    walk(getRootList(doc, r), [], r);
-  }
-};
+  if (findNext(tx.getValue()) !== null) throw DECIDE_NON_PROGRESS_ABORT;
+}
 
 export const findNodeWithEndKey = (
   doc: DocumentValue,
@@ -100,74 +58,56 @@ export const findNodeWithEndKey = (
 ): { readonly node: ElementNode; readonly path: Path } | null => {
   let hit: { readonly node: ElementNode; readonly path: Path } | null = null;
   const walk = (nodes: readonly Descendant[], prefix: Path) => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      if (hit) return;
+    for (let i = 0; i < nodes.length && !hit; i += 1) {
       const node = nodes[i];
+      if (!isElementNode(node)) continue;
       const path = [...prefix, i];
-      if (isElementNode(node)) {
-        if (
-          getAuthoredEntries(node).some(
-            (m) => m.kind === 'end' && m.key === splitKey
-          )
-        ) {
-          hit = { node, path };
-          return;
-        }
-        walk(node.children, path);
+      if (
+        getAuthoredEntries(node).some(
+          (m) => m.kind === 'end' && m.key === splitKey
+        )
+      ) {
+        hit = { node, path };
+        return;
       }
+      walk(node.children, path);
     }
   };
-  walk(getRootList(doc, root), []);
+  walk(getDocRootNodes(doc, root), []);
   return hit;
+};
+
+const findSurvivingSibling = (
+  doc: DocumentValue,
+  path: Path,
+  root: string | undefined,
+  dir: -1 | 1
+): Path | null => {
+  if (path.length === 0) return null;
+  const parentPath = path.slice(0, -1);
+  const siblings = getChildrenAt(doc, parentPath, root);
+  for (
+    let i = (path.at(-1) ?? 0) + dir;
+    i >= 0 && i < siblings.length;
+    i += dir
+  ) {
+    const sib = siblings[i];
+    if (isElementNode(sib) && !isStruckNode(sib)) return [...parentPath, i];
+  }
+  return null;
 };
 
 export const findKeptSiblingAfter = (
   doc: DocumentValue,
   sourcePath: Path,
   root: string | undefined
-): Path | null => {
-  if (sourcePath.length === 0) return null;
-  const parentPath = sourcePath.slice(0, -1);
-  const startIdx = (sourcePath.at(-1) ?? 0) + 1;
-  const siblings =
-    parentPath.length === 0
-      ? getRootList(doc, root)
-      : (() => {
-          const p = getNodeAtDoc(doc, parentPath, root);
-          return p && isElementNode(p) ? p.children : [];
-        })();
-  for (let i = startIdx; i < siblings.length; i += 1) {
-    const sib = siblings[i];
-    if (isElementNode(sib) && !isStruckNode(sib)) {
-      return [...parentPath, i];
-    }
-  }
-  return null;
-};
+): Path | null => findSurvivingSibling(doc, sourcePath, root, 1);
 
 export const findPrecedingSurvivingSibling = (
   doc: DocumentValue,
   blockPath: Path,
   root: string | undefined
-): Path | null => {
-  if (blockPath.length === 0) return null;
-  const parentPath = blockPath.slice(0, -1);
-  const startIdx = (blockPath.at(-1) ?? 0) - 1;
-  const siblings =
-    parentPath.length === 0
-      ? getRootList(doc, root)
-      : (() => {
-          const p = getNodeAtDoc(doc, parentPath, root);
-          return p && isElementNode(p) ? p.children : [];
-        })();
-  for (let i = startIdx; i >= 0; i -= 1) {
-    const sib = siblings[i];
-    if (isElementNode(sib) && !isStruckNode(sib)) {
-      return [...parentPath, i];
-    }
-  }
-  return null;
-};
+): Path | null => findSurvivingSibling(doc, blockPath, root, -1);
 
 const pruneEmptyContainers = (
   tx: Transaction,
@@ -178,7 +118,6 @@ const pruneEmptyContainers = (
   for (let cur = startPath; cur.length >= minDepth; cur = cur.slice(0, -1)) {
     const node = getNodeAtDoc(tx.getValue(), cur, root);
     if (
-      !node ||
       !isElementNode(node) ||
       node.children.length > 0 ||
       isTableElement(node)
@@ -188,28 +127,6 @@ const pruneEmptyContainers = (
     tx.removeNodes(cur.slice(0, -1), cur.at(-1) ?? 0, 1, root);
   }
 };
-
-const isRequiredPrefixSlot = (
-  editor: Editor,
-  doc: DocumentValue,
-  parentPath: Path,
-  idx: number,
-  root: string | undefined
-): boolean => {
-  if (parentPath.length === 0) {
-    return !root && Boolean(editor.state.schema.rootConstraint?.prefix[idx]);
-  }
-  const parent = getNodeAtDoc(doc, parentPath, root);
-  return (
-    isElementNode(parent) &&
-    Boolean(editor.state.schema.nodes.get(parent.type)?.contentPrefix?.[idx])
-  );
-};
-
-const isEmptyTextBlock = (node: ElementNode): boolean =>
-  node.children.length === 1 &&
-  isTextNode(node.children[0]) &&
-  node.children[0].text.length === 0;
 
 export const joinBlockIntoTarget = (
   editor: Editor,
@@ -224,14 +141,7 @@ export const joinBlockIntoTarget = (
   const curDoc = tx.getValue();
   const targetNode = getNodeAtDoc(curDoc, targetPath, root);
   const sourceNode = getNodeAtDoc(curDoc, sourcePath, root);
-  if (
-    !targetNode ||
-    !sourceNode ||
-    !isElementNode(targetNode) ||
-    !isElementNode(sourceNode)
-  ) {
-    return;
-  }
+  if (!isElementNode(targetNode) || !isElementNode(sourceNode)) return;
 
   const targetParent = targetPath.slice(0, -1);
   const sourceParent = sourcePath.slice(0, -1);
@@ -254,10 +164,7 @@ export const joinBlockIntoTarget = (
     }
     return;
   }
-
-  if (isTableElement(targetNode) || isTableElement(sourceNode)) {
-    return;
-  }
+  if (isTableElement(targetNode) || isTableElement(sourceNode)) return;
 
   if (
     canDropEmptyTarget &&
@@ -265,10 +172,10 @@ export const joinBlockIntoTarget = (
     !isVoidElementLike(editor, sourceNode) &&
     targetNode.type !== sourceNode.type
   ) {
-    const targetEnds = getAuthoredEntries(targetNode).filter(
-      (m) => m.kind === 'end'
-    );
-    const mergedEnds = [...targetEnds, ...carryEnds];
+    const mergedEnds = [
+      ...getAuthoredEntries(targetNode).filter((m) => m.kind === 'end'),
+      ...carryEnds,
+    ];
     if (mergedEnds.length > 0) {
       tx.setNodeProps(
         sourcePath,
@@ -280,13 +187,13 @@ export const joinBlockIntoTarget = (
     return;
   }
 
-  if (
+  const mismatchedContainers =
     targetIsContainer !== sourceIsContainer ||
     (targetIsContainer &&
       sourceIsContainer &&
-      targetNode.type !== sourceNode.type)
-  ) {
-    const resolvedTargetPath = targetIsContainer
+      targetNode.type !== sourceNode.type);
+  const dstPath =
+    mismatchedContainers && targetIsContainer
       ? findEdgeContentBlockPath(
           editor,
           curDoc,
@@ -296,7 +203,8 @@ export const joinBlockIntoTarget = (
           false
         )
       : targetPath;
-    const resolvedSourcePath = sourceIsContainer
+  const srcPath =
+    mismatchedContainers && sourceIsContainer
       ? findEdgeContentBlockPath(
           editor,
           curDoc,
@@ -306,99 +214,55 @@ export const joinBlockIntoTarget = (
           false
         )
       : sourcePath;
-    if (!resolvedTargetPath || !resolvedSourcePath) return;
-    const resolvedTarget = getNodeAtDoc(curDoc, resolvedTargetPath, root);
-    const resolvedSource = getNodeAtDoc(curDoc, resolvedSourcePath, root);
-    if (
-      !resolvedTarget ||
-      !resolvedSource ||
-      !isElementNode(resolvedTarget) ||
-      !isElementNode(resolvedSource) ||
-      !editor.state.schema.canPlace(resolvedSource.children, {
-        parentType: resolvedTarget.type,
-      })
-    ) {
-      return;
-    }
-    const joinChildIdx = resolvedTarget.children.length;
-    if (carryEnds.length > 0) {
-      const targetMarks = getAuthoredEntries(resolvedTarget);
-      tx.setNodeProps(
-        resolvedTargetPath,
-        { authored: [...targetMarks, ...carryEnds] },
-        root
-      );
-    }
-    const clonedChildren = cloneValue(resolvedSource.children);
-    if (clonedChildren.length > 0) {
-      tx.insertNodes(resolvedTargetPath, joinChildIdx, clonedChildren, root);
-    }
-    tx.removeNodes(
-      resolvedSourcePath.slice(0, -1),
-      resolvedSourcePath.at(-1) ?? 0,
-      1,
-      root
-    );
-    if (sourceIsContainer) {
-      pruneEmptyContainers(
-        tx,
-        resolvedSourcePath.slice(0, -1),
-        sourcePath.length,
-        root
-      );
-    }
-    if (joinChildIdx > 0) {
-      mergeNeighborsInTx(
-        editor,
-        tx,
-        resolvedTargetPath,
-        Math.max(0, joinChildIdx - 1),
-        root
-      );
-    }
-    return;
-  }
-
+  if (!dstPath || !srcPath) return;
+  const dstNode = getNodeAtDoc(curDoc, dstPath, root);
+  const srcNode = getNodeAtDoc(curDoc, srcPath, root);
   if (
-    !editor.state.schema.canPlace(sourceNode.children, {
-      parentType: targetNode.type,
+    !isElementNode(dstNode) ||
+    !isElementNode(srcNode) ||
+    !editor.state.schema.canPlace(srcNode.children, {
+      parentType: dstNode.type,
     })
   ) {
     return;
   }
 
-  const joinChildIdx = targetNode.children.length;
-
+  const joinChildIdx = dstNode.children.length;
   if (carryEnds.length > 0) {
-    const targetMarks = getAuthoredEntries(targetNode);
     tx.setNodeProps(
-      targetPath,
-      { authored: [...targetMarks, ...carryEnds] },
+      dstPath,
+      { authored: [...getAuthoredEntries(dstNode), ...carryEnds] },
       root
     );
   }
 
-  const sourceHasUnmatchedDelete = getAuthoredEntries(sourceNode).some(
-    (m) => m.kind === 'delete' && !matchesMark(m)
-  );
-  const directlyAdjacent =
-    pathEquals(targetParent, sourceParent) && sourceIdx === targetIdx + 1;
+  const canJoinDirectly =
+    !mismatchedContainers &&
+    pathEquals(targetParent, sourceParent) &&
+    sourceIdx === targetIdx + 1 &&
+    !getAuthoredEntries(srcNode).some(
+      (m) => m.kind === 'delete' && !matchesMark(m)
+    );
 
-  if (directlyAdjacent && !sourceHasUnmatchedDelete) {
-    tx.joinNodes(sourcePath, root);
+  if (canJoinDirectly) {
+    tx.joinNodes(srcPath, root);
   } else {
-    const clonedChildren = cloneValue(sourceNode.children);
+    const clonedChildren = cloneValue(srcNode.children);
     if (clonedChildren.length > 0) {
-      tx.insertNodes(targetPath, joinChildIdx, clonedChildren, root);
+      tx.insertNodes(dstPath, joinChildIdx, clonedChildren, root);
     }
-    tx.removeNodes(sourceParent, sourceIdx, 1, root);
+    const srcParent = srcPath.slice(0, -1);
+    tx.removeNodes(srcParent, srcPath.at(-1) ?? 0, 1, root);
+    if (mismatchedContainers && sourceIsContainer) {
+      pruneEmptyContainers(tx, srcParent, sourcePath.length, root);
+    }
   }
 
   if (joinChildIdx > 0) {
     mergeNeighborsInTx(
       editor,
       tx,
-      targetPath,
+      dstPath,
       Math.max(0, joinChildIdx - 1),
       root
     );

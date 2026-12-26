@@ -1,15 +1,20 @@
 import {
   type DocumentValue,
   getNodeAtDoc,
-  isSafeObjectKey,
   isTextNode,
   type Path,
 } from '../../core';
+import { isPlainObj, nonEmptyString } from '../../core/plugin-utils';
+import {
+  isNonNegativeSafeInt,
+  isSafeNonEmptyKey,
+} from '../../core/step-validate';
 import { SYNC_MAX_PRESENCE_META_BYTES } from '../compat-contracts';
+import { utf8ByteLength } from '../local/blind-relay-core';
 import { getRootBlocks } from './room';
+import { tryOr } from './server-types';
 
 const MAX_PRESENCE_BYTES = 8192;
-const encoder = new TextEncoder();
 
 type PresencePoint = {
   readonly id?: string;
@@ -24,54 +29,32 @@ export type PresencePayload = Readonly<{
   version?: number;
 }>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isIndex(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
 function isPoint(value: unknown): value is PresencePoint {
-  if (!isRecord(value) || !isIndex(value.offset)) return false;
-  if (
-    value.root !== undefined &&
-    (typeof value.root !== 'string' ||
-      !value.root ||
-      !isSafeObjectKey(value.root))
-  ) {
-    return false;
-  }
+  if (!isPlainObj(value) || !isNonNegativeSafeInt(value.offset)) return false;
+  if (value.root !== undefined && !isSafeNonEmptyKey(value.root)) return false;
   if (value.id !== undefined) {
-    return (
-      typeof value.id === 'string' &&
-      value.id.length > 0 &&
-      value.path === undefined
-    );
+    return nonEmptyString(value.id) !== undefined && value.path === undefined;
   }
   return (
     Array.isArray(value.path) &&
     value.path.length > 0 &&
     value.path.length <= 64 &&
-    value.path.every(isIndex)
+    value.path.every(isNonNegativeSafeInt)
   );
 }
 
-function isViewport(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  return (
-    ['anchorBlockId', 'root', 'surface'].every(
-      (key) => value[key] === undefined || typeof value[key] === 'string'
-    ) &&
-    ['height', 'width', 'x', 'y', 'zoom'].every(
-      (key) => value[key] === undefined || Number.isFinite(value[key])
-    ) &&
-    (value.spotlight === undefined || typeof value.spotlight === 'boolean')
-  );
-}
+const isViewport = (value: unknown): boolean =>
+  isPlainObj(value) &&
+  ['anchorBlockId', 'root', 'surface'].every(
+    (k) => value[k] === undefined || typeof value[k] === 'string'
+  ) &&
+  ['height', 'width', 'x', 'y', 'zoom'].every(
+    (k) => value[k] === undefined || Number.isFinite(value[k])
+  ) &&
+  (value.spotlight === undefined || typeof value.spotlight === 'boolean');
 
 function isPresence(value: unknown): value is PresencePayload {
-  if (!isRecord(value)) return false;
+  if (!isPlainObj(value)) return false;
   const {
     actor,
     kind,
@@ -88,20 +71,20 @@ function isPresence(value: unknown): value is PresencePayload {
     (kind === undefined || typeof kind === 'string') &&
     (peer === undefined || typeof peer === 'string') &&
     (pointer == null ||
-      (isRecord(pointer) &&
+      (isPlainObj(pointer) &&
         Number.isFinite(pointer.x) &&
         Number.isFinite(pointer.y) &&
         (pointer.surface === undefined ||
           typeof pointer.surface === 'string'))) &&
     (removed === undefined || typeof removed === 'boolean') &&
-    (version === undefined || isIndex(version)) &&
+    (version === undefined || isNonNegativeSafeInt(version)) &&
     (viewport == null || isViewport(viewport)) &&
     (meta == null ||
-      (isRecord(meta) &&
-        encoder.encode(JSON.stringify(meta)).length <=
+      (isPlainObj(meta) &&
+        utf8ByteLength(JSON.stringify(meta)) <=
           SYNC_MAX_PRESENCE_META_BYTES)) &&
     (selection == null ||
-      (isRecord(selection) &&
+      (isPlainObj(selection) &&
         isPoint(selection.anchor) &&
         isPoint(selection.focus)))
   );
@@ -110,16 +93,14 @@ function isPresence(value: unknown): value is PresencePayload {
 export function parsePresence(json: string): PresencePayload | null {
   if (
     json.length > MAX_PRESENCE_BYTES ||
-    encoder.encode(json).length > MAX_PRESENCE_BYTES
+    utf8ByteLength(json) > MAX_PRESENCE_BYTES
   ) {
     return null;
   }
-  try {
+  return tryOr(() => {
     const value: unknown = JSON.parse(json);
     return isPresence(value) ? value : null;
-  } catch {
-    return null;
-  }
+  }, null);
 }
 
 function resolveBlockStreamPoint(
@@ -135,9 +116,7 @@ function resolveBlockStreamPoint(
     if (isTextNode(child)) {
       const len = child.text.length;
       lastText = { index: i, len };
-      if (remaining <= len) {
-        return { offset: remaining, path: [blockIndex, i] };
-      }
+      if (remaining <= len) return { offset: remaining, path: [blockIndex, i] };
       remaining -= len;
     } else {
       if (remaining <= 1) {
@@ -165,9 +144,7 @@ export function projectPresenceSelection(
       ? path[0]
       : sourceBlocks.findIndex((node) => node.id === id);
     const blockId = sourceBlocks[sourceIndex]?.id;
-    if (source !== target && (typeof blockId !== 'string' || !blockId)) {
-      return null;
-    }
+    if (source !== target && !nonEmptyString(blockId)) return null;
     const targetIndex =
       source === target
         ? sourceIndex

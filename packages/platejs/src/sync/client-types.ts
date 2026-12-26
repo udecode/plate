@@ -2,29 +2,29 @@ import {
   cloneValue,
   type Commit,
   createPortToken,
-  type DocumentValue,
   type Editor,
   pathEquals,
   sameValue,
   type SessionHost,
   type Step,
 } from '../core';
-import type {
-  SyncKeptItem,
-  SyncPendingWireBinding,
-  SyncPresenceMeta,
-  SyncRemoteCursor,
-  SyncRoomEvent,
-  SyncStatus,
-  SyncTokenResult,
-  SyncTransport,
+import {
+  matchesDelegatedActorList as matchDelegated,
+  type SyncKeptItem,
+  type SyncPendingWireBinding,
+  type SyncPresenceMeta,
+  type SyncRemoteCursor,
+  type SyncRoomEvent,
+  type SyncStatus,
+  type SyncTokenResult,
+  type SyncTransport,
 } from './compat-contracts';
 import type {
   EgWalkerMergeOptions,
   EgWalkerMergeResult,
   SerializedEgWalkerDag,
 } from './local/eg-walker';
-import { composeStepLists, type SymmetricCorrectionFn } from './ot';
+import { appendComposedSteps, type SymmetricCorrectionFn } from './ot';
 import {
   type E2EECipher,
   isEncryptedEnvelope,
@@ -281,25 +281,17 @@ export function assertValidRevision(rev: unknown, label: string): number {
 export function stripNoOpSteps(steps: readonly Step[]): Step[] {
   const out: Step[] = [];
   for (const s of steps) {
-    if (s.kind === 'setSelection') continue;
     if (
-      s.kind === 'spliceText' &&
-      s.insert.length === 0 &&
-      s.removed.length === 0
-    ) {
-      continue;
-    }
-    if (
-      s.kind === 'spliceChildren' &&
-      s.insert.length === 0 &&
-      s.removed.length === 0
-    ) {
-      continue;
-    }
-    if (
-      s.kind === 'moveNode' &&
-      s.fromRoot === s.toRoot &&
-      pathEquals(s.from, s.to)
+      s.kind === 'setSelection' ||
+      (s.kind === 'spliceText' && !s.insert.length && !s.removed.length) ||
+      (s.kind === 'spliceChildren' && !s.insert.length && !s.removed.length) ||
+      (s.kind === 'moveNode' &&
+        s.fromRoot === s.toRoot &&
+        pathEquals(s.from, s.to)) ||
+      ((s.kind === 'setProps' ||
+        s.kind === 'setLeafMarks' ||
+        s.kind === 'setMeta') &&
+        sameValue(s.prev, s.next))
     ) {
       continue;
     }
@@ -308,100 +300,20 @@ export function stripNoOpSteps(steps: readonly Step[]): Step[] {
   return out;
 }
 
-export function buildHydrateSteps(
-  curDoc: DocumentValue,
-  targetDoc: DocumentValue
-): Step[] {
-  const steps: Step[] = [];
-  if (!sameValue(curDoc.children, targetDoc.children)) {
-    steps.push({
-      index: 0,
-      insert: cloneValue(targetDoc.children),
-      kind: 'spliceChildren',
-      path: [],
-      removed: cloneValue(curDoc.children),
-    });
-  }
-
-  const curRoots = curDoc.roots ?? {};
-  const nextRoots = targetDoc.roots ?? {};
-  const allRootNames = new Set([
-    ...Object.keys(curRoots),
-    ...Object.keys(nextRoots),
-  ]);
-  for (const rootName of allRootNames) {
-    const prevRoot = Object.hasOwn(curRoots, rootName)
-      ? curRoots[rootName]
-      : undefined;
-    const nextRoot = Object.hasOwn(nextRoots, rootName)
-      ? nextRoots[rootName]
-      : undefined;
-    if (prevRoot === undefined && nextRoot !== undefined) {
-      steps.push({
-        kind: 'rootOp',
-        next: cloneValue(nextRoot),
-        op: 'create',
-        root: rootName,
-      });
-    } else if (prevRoot !== undefined && nextRoot === undefined) {
-      steps.push({
-        kind: 'rootOp',
-        op: 'delete',
-        prev: cloneValue(prevRoot),
-        root: rootName,
-      });
-    } else if (
-      prevRoot !== undefined &&
-      nextRoot !== undefined &&
-      !sameValue(prevRoot, nextRoot)
-    ) {
-      steps.push({
-        index: 0,
-        insert: cloneValue(nextRoot),
-        kind: 'spliceChildren',
-        path: [],
-        removed: cloneValue(prevRoot),
-        root: rootName,
-      });
-    }
-  }
-
-  const curRecords = curDoc.records ?? {};
-  const nextRecords = targetDoc.records ?? {};
-  const allCollections = new Set([
-    ...Object.keys(curRecords),
-    ...Object.keys(nextRecords),
-  ]);
-  for (const collection of allCollections) {
-    const prevCol = curRecords[collection] ?? {};
-    const nextCol = nextRecords[collection] ?? {};
-    const allIds = new Set([...Object.keys(prevCol), ...Object.keys(nextCol)]);
-    for (const id of allIds) {
-      const prevVal = Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
-      const nextVal = Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
-      if (!sameValue(prevVal, nextVal)) {
-        steps.push({
-          collection,
-          id,
-          kind: 'recordOp',
-          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
-          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
-        });
-      }
-    }
-  }
-
-  const curMeta = curDoc.meta ?? {};
-  const nextMeta = targetDoc.meta ?? {};
-  if (!sameValue(curMeta, nextMeta)) {
-    steps.push({
-      kind: 'setMeta',
-      next: cloneValue(nextMeta),
-      prev: cloneValue(curMeta),
-    });
-  }
-
-  return steps;
+export function isSyncIdle(ctx: SyncRuntimeContext): boolean {
+  const outboundIdle =
+    !ctx.options.transport ||
+    ctx.manualOffline ||
+    (ctx.inFlightSends === 0 &&
+      !ctx.drainScheduled &&
+      ctx.retryTimer === null &&
+      ctx.state.pendingOutbound.length === 0);
+  return (
+    ctx.storageReady &&
+    ctx.transportReady &&
+    outboundIdle &&
+    ctx.syncStatus.connection === 'connected'
+  );
 }
 
 export function asBinaryStorage(raw: unknown): BinarySyncStorageLike | null {
@@ -420,24 +332,7 @@ export function matchesDelegatedActorList(
   delegated: SyncPluginOptions['delegatedActors'],
   actorId: string
 ): boolean {
-  if (!Array.isArray(delegated) || actorId.length === 0) return false;
-  for (const entry of delegated) {
-    if (typeof entry === 'string') {
-      if (entry === actorId) return true;
-      continue;
-    }
-    if (
-      entry &&
-      typeof entry === 'object' &&
-      typeof entry.prefix === 'string' &&
-      entry.prefix.length > 0 &&
-      actorId.startsWith(entry.prefix) &&
-      actorId.length > entry.prefix.length
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return matchDelegated(delegated, actorId, 1);
 }
 
 export function resolveEffectiveActorAccess(
@@ -510,16 +405,15 @@ function composeOpenBucket(
   if (tail.length === 0) return null;
   if (tail.length === 1) return tail[0];
   const first = tail[0];
-  const allPlainSameActor = tail.every(
-    (env) => !isEncryptedEnvelope(env) && env.actorId === first.actorId
-  );
-  if (!allPlainSameActor) {
+  if (
+    !tail.every(
+      (env) => !isEncryptedEnvelope(env) && env.actorId === first.actorId
+    )
+  ) {
     return first;
   }
-  let steps: Step[] = [];
-  for (const env of tail) {
-    steps = composeStepLists(steps, env.steps);
-  }
+  const steps: Step[] = [];
+  for (const env of tail) appendComposedSteps(steps, env.steps, true);
   return {
     ...first,
     steps,

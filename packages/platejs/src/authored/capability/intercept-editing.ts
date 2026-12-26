@@ -4,48 +4,145 @@ import {
   isElementNode,
   isTextNode,
   type Path,
-  pathEquals,
   type Point,
   sliceDelete,
 } from '../../core';
 import { countWork } from '../../core/ports';
 import { normalizeRoot } from '../../core/step-validate';
-import { GRID_DELETED_MESSAGE } from '../contracts';
 import {
   getAuthoredEntries,
   hasAuthoredKind,
+  isStruckBlockWithoutJoin,
   isStruckNode,
   isTableElement,
-  makeCollapsedTextSel,
   stripReviewMarksFromNode,
+  toAuthoredProp,
 } from '../node-helpers';
 import { installEditingTextOverrides } from './intercept-editing-text';
 import { applyInlineInsert } from './track-insert';
 import { tryConsumeInitialSelectAll } from './track-range-delete';
 import { applyStruckBlockEnter } from './track-split';
 import {
+  appendJoinMark,
   applySanitizedSetStoredMarks,
   type AuthoredTxContext,
-  emitGridRefusal,
-  makeInlineMark,
-  mintBoundaryKey,
+  consumeSuppressedPasteSplitIndex,
   overrideMethod,
   overrideVerb,
   readActiveStoredMarks,
+  setRedirectedCaret,
 } from './tx-context';
 import {
   findBlockAncestorPath,
   findFirstTextPoint,
-  findLastNonStruckTextPoint,
-  findLastTextPoint,
+  findLiveEndPoint,
   findNearestLiveBlockAfter,
   findNearestLiveBlockBefore,
   findNearestLiveLeafInParent,
-  getSiblingsAtParent,
+  findStruckTableBefore,
+  getSelectionRoot,
   isForwardDeleteFromSelection,
   mergeAdjacentEqualTextLeaves,
 } from './tx-nav';
 import { checkInsideStruckTable } from './tx-table';
+
+const isStruckInsertTarget = (
+  ctx: AuthoredTxContext,
+  doc: ReturnType<AuthoredTxContext['tx']['getValue']>,
+  path: Path,
+  docRoot: string | undefined
+): boolean => {
+  const block = getNodeAtDoc(
+    doc,
+    findBlockAncestorPath(ctx, doc, path, docRoot),
+    docRoot
+  );
+  const leaf = getNodeAtDoc(doc, path, docRoot);
+  return (
+    isStruckBlockWithoutJoin(block) ||
+    Boolean(leaf && isTextNode(leaf) && isStruckNode(leaf))
+  );
+};
+
+export function consumeRedirectedSelection(
+  ctx: AuthoredTxContext,
+  fallback: () => void
+): void {
+  if (ctx.redirectedSelection !== null) {
+    const nextSel = ctx.redirectedSelection;
+    ctx.redirectedSelection = null;
+    ctx.origSetSelection(nextSel);
+    return;
+  }
+  fallback();
+}
+
+export function trySuppressSplitForPaste(
+  ctx: AuthoredTxContext,
+  path: Path,
+  docRoot: string | undefined
+): boolean {
+  if (!ctx.isPaste) return false;
+  const leaf = getNodeAtDoc(ctx.tx.getValue(), path, docRoot);
+  if (!leaf || !isTextNode(leaf) || !isStruckNode(leaf)) return false;
+  ctx.suppressedSplitForPaste = {
+    leafIdx: path.at(-1) ?? 0,
+    parentPath: path.slice(0, -1),
+  };
+  return true;
+}
+
+export function tryStruckBreakEnter(
+  ctx: AuthoredTxContext,
+  opts: { readonly at?: unknown; readonly root?: string } | undefined,
+  isSuggest: boolean
+): boolean {
+  const curSel = ctx.tx.selection();
+  const selRoot = normalizeRoot(getSelectionRoot(curSel, opts?.root));
+  const curDoc = ctx.tx.getValue();
+  const targetPath = Array.isArray(opts?.at)
+    ? (opts.at as Path)
+    : curSel?.kind === 'text'
+      ? curSel.anchor.path
+      : null;
+  if (!targetPath) return false;
+  if (checkInsideStruckTable(ctx, curDoc, targetPath, selRoot)) return true;
+  const blockPath = findBlockAncestorPath(ctx, curDoc, targetPath, selRoot);
+  if (isStruckBlockWithoutJoin(getNodeAtDoc(curDoc, blockPath, selRoot))) {
+    applyStruckBlockEnter(ctx, blockPath, selRoot, isSuggest);
+    return true;
+  }
+  return false;
+}
+
+export function markWaitingJoinAndJump(
+  ctx: AuthoredTxContext,
+  targetBlockPath: Path,
+  jumpDir: 'after' | 'before',
+  docRoot: string | undefined,
+  applyNow = false
+): void {
+  const curDoc = ctx.tx.getValue();
+  const targetBlock = getNodeAtDoc(curDoc, targetBlockPath, docRoot);
+  if (!targetBlock || !isElementNode(targetBlock)) return;
+  if (!hasAuthoredKind(targetBlock, 'join')) {
+    appendJoinMark(ctx, targetBlockPath, targetBlock, docRoot);
+  }
+  const afterDoc = ctx.tx.getValue();
+  let pt: Point | null = null;
+  if (jumpDir === 'before') {
+    const livePrev = findNearestLiveBlockBefore(
+      ctx,
+      afterDoc,
+      targetBlockPath,
+      docRoot
+    );
+    if (livePrev) pt = findLiveEndPoint(ctx, afterDoc, livePrev, docRoot);
+  } else {
+    pt = findFirstTextPoint(ctx, afterDoc, targetBlockPath, docRoot);
+  }
+  if (pt) setRedirectedCaret(ctx, pt, docRoot, applyNow);
+}
 
 function handleEditingDeleteText(
   ctx: AuthoredTxContext,
@@ -78,15 +175,21 @@ function handleEditingDeleteText(
       if (liveNeighbor) {
         const targetOff = preferForward ? 0 : liveNeighbor.leaf.text.length - 1;
         ctx.origDeleteText(liveNeighbor.path, targetOff, 1, docRoot);
-        const pt: Point = { offset: targetOff, path: liveNeighbor.path };
-        ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
+        setRedirectedCaret(
+          ctx,
+          { offset: targetOff, path: liveNeighbor.path },
+          docRoot
+        );
         return;
       }
     }
-    const pt: Point = preferForward
-      ? { offset: Math.min(leaf.text.length, offset + length), path }
-      : { offset: Math.max(0, offset), path };
-    ctx.redirectedSelection = makeCollapsedTextSel(pt, docRoot);
+    setRedirectedCaret(
+      ctx,
+      preferForward
+        ? { offset: Math.min(leaf.text.length, offset + length), path }
+        : { offset: Math.max(0, offset), path },
+      docRoot
+    );
     return;
   }
   ctx.origDeleteText(path, offset, length, docRoot);
@@ -104,7 +207,7 @@ function handleEditingDeleteText(
     );
     ctx.origSetLeafMarks(
       path,
-      { authored: remaining.length ? remaining : undefined },
+      { authored: toAuthoredProp(remaining) },
       docRoot
     );
   }
@@ -124,23 +227,8 @@ function handleEditingJoinNodes(
     const prevPath = [...parentPath, blockIdx - 1];
     const prevBlock = getNodeAtDoc(curDoc, prevPath, docRoot);
     const curBlock = getNodeAtDoc(curDoc, path, docRoot);
-    const editJoinSiblings = getSiblingsAtParent(
-      ctx,
-      curDoc,
-      parentPath,
-      docRoot
-    );
-    for (let scan = blockIdx - 1; scan >= 0; scan -= 1) {
-      const sib = editJoinSiblings[scan];
-      if (!isElementNode(sib)) break;
-      if (isTableElement(sib)) {
-        if (isStruckNode(sib)) {
-          emitGridRefusal(ctx, GRID_DELETED_MESSAGE);
-          return;
-        }
-        break;
-      }
-      if (!isStruckNode(sib)) break;
+    if (findStruckTableBefore(ctx, curDoc, parentPath, blockIdx, docRoot)) {
+      return;
     }
     if (
       prevBlock &&
@@ -149,38 +237,7 @@ function handleEditingJoinNodes(
       curBlock &&
       isElementNode(curBlock)
     ) {
-      if (!hasAuthoredKind(curBlock, 'join')) {
-        ctx.origSetNodeProps(
-          path,
-          {
-            authored: [
-              ...getAuthoredEntries(curBlock),
-              makeInlineMark(ctx, 'join', undefined, undefined, {
-                key: mintBoundaryKey(ctx),
-              }),
-            ],
-          },
-          docRoot
-        );
-      }
-      const livePrevBlock = findNearestLiveBlockBefore(
-        ctx,
-        ctx.tx.getValue(),
-        path,
-        docRoot
-      );
-      const endPt = livePrevBlock
-        ? (findLastNonStruckTextPoint(
-            ctx,
-            ctx.tx.getValue(),
-            livePrevBlock,
-            docRoot
-          ) ??
-          findLastTextPoint(ctx, ctx.tx.getValue(), livePrevBlock, docRoot))
-        : null;
-      if (endPt) {
-        ctx.redirectedSelection = makeCollapsedTextSel(endPt, docRoot);
-      }
+      markWaitingJoinAndJump(ctx, path, 'before', docRoot);
       return;
     }
     if (curBlock && isElementNode(curBlock) && isStruckNode(curBlock)) {
@@ -190,33 +247,16 @@ function handleEditingJoinNodes(
         prevPath,
         docRoot
       );
-      if (liveNextPath) {
-        const liveNext = getNodeAtDoc(curDoc, liveNextPath, docRoot);
-        if (liveNext && isElementNode(liveNext) && !isTableElement(liveNext)) {
-          if (!hasAuthoredKind(liveNext, 'join')) {
-            ctx.origSetNodeProps(
-              liveNextPath,
-              {
-                authored: [
-                  ...getAuthoredEntries(liveNext),
-                  makeInlineMark(ctx, 'join', undefined, undefined, {
-                    key: mintBoundaryKey(ctx),
-                  }),
-                ],
-              },
-              docRoot
-            );
-          }
-          const firstPt = findFirstTextPoint(
-            ctx,
-            ctx.tx.getValue(),
-            liveNextPath,
-            docRoot
-          );
-          if (firstPt) {
-            ctx.redirectedSelection = makeCollapsedTextSel(firstPt, docRoot);
-          }
-        }
+      const liveNext = liveNextPath
+        ? getNodeAtDoc(curDoc, liveNextPath, docRoot)
+        : undefined;
+      if (
+        liveNextPath &&
+        liveNext &&
+        isElementNode(liveNext) &&
+        !isTableElement(liveNext)
+      ) {
+        markWaitingJoinAndJump(ctx, liveNextPath, 'after', docRoot);
       }
       return;
     }
@@ -226,63 +266,18 @@ function handleEditingJoinNodes(
 
 function installEditingBreakOverride(ctx: AuthoredTxContext): void {
   overrideVerb(ctx, breakInsert, (next, tx, opts) => {
-    const curSel = ctx.tx.selection();
-    const selRoot = normalizeRoot(
-      opts?.root ??
-        (curSel && 'root' in curSel && typeof curSel.root === 'string'
-          ? curSel.root
-          : undefined)
-    );
-    const curDoc = ctx.tx.getValue();
-    const targetPath = Array.isArray(opts?.at)
-      ? (opts.at as Path)
-      : curSel?.kind === 'text'
-        ? curSel.anchor.path
-        : null;
-    if (targetPath) {
-      if (checkInsideStruckTable(ctx, curDoc, targetPath, selRoot)) {
-        return;
-      }
-      const blockPath = findBlockAncestorPath(ctx, curDoc, targetPath, selRoot);
-      const blockNode = getNodeAtDoc(curDoc, blockPath, selRoot);
-      if (
-        blockNode &&
-        isElementNode(blockNode) &&
-        isStruckNode(blockNode) &&
-        !hasAuthoredKind(blockNode, 'join')
-      ) {
-        applyStruckBlockEnter(ctx, blockPath, selRoot, false);
-        return;
-      }
-    }
-    next(tx, opts);
+    if (!tryStruckBreakEnter(ctx, opts, false)) next(tx, opts);
   });
 }
 
 function installEditingNodeMutationOverrides(ctx: AuthoredTxContext): void {
   overrideMethod(ctx, 'splitLeaf', (path, offset, root) => {
-    if (ctx.isPaste) {
-      const leaf = getNodeAtDoc(ctx.tx.getValue(), path, normalizeRoot(root));
-      if (leaf && isTextNode(leaf) && isStruckNode(leaf)) {
-        ctx.suppressedSplitForPaste = {
-          leafIdx: path.at(-1) ?? 0,
-          parentPath: path.slice(0, -1),
-        };
-        return;
-      }
-    }
+    if (trySuppressSplitForPaste(ctx, path, normalizeRoot(root))) return;
     ctx.origSplitLeaf(path, offset, root);
   });
   overrideMethod(ctx, 'insertNodes', (parentPath, index, nodes, root) => {
     const docRoot = normalizeRoot(root);
-    let targetIdx = index;
-    if (
-      ctx.suppressedSplitForPaste &&
-      pathEquals(ctx.suppressedSplitForPaste.parentPath, parentPath)
-    ) {
-      targetIdx = ctx.suppressedSplitForPaste.leafIdx + 1;
-      ctx.suppressedSplitForPaste = null;
-    }
+    const targetIdx = consumeSuppressedPasteSplitIndex(ctx, parentPath, index);
     const cleaned = ctx.isPaste
       ? nodes.map((n) => stripReviewMarksFromNode(n))
       : nodes;
@@ -299,9 +294,7 @@ function installEditingNodeMutationOverrides(ctx: AuthoredTxContext): void {
         docRoot,
         endPt
       );
-      if (mergedPt) {
-        ctx.redirectedSelection = makeCollapsedTextSel(mergedPt, docRoot);
-      }
+      if (mergedPt) setRedirectedCaret(ctx, mergedPt, docRoot);
     }
   });
   overrideMethod(ctx, 'removeNodes', (parentPath, index, count, root) => {
@@ -347,13 +340,7 @@ export const installEditingReviewInterception = (ctx: AuthoredTxContext) => {
     next(tx, opts);
   });
   overrideMethod(ctx, 'setSelection', (sel) => {
-    if (ctx.redirectedSelection !== null) {
-      const nextSel = ctx.redirectedSelection;
-      ctx.redirectedSelection = null;
-      ctx.origSetSelection(nextSel);
-      return;
-    }
-    ctx.origSetSelection(sel);
+    consumeRedirectedSelection(ctx, () => ctx.origSetSelection(sel));
   });
   overrideMethod(ctx, 'setStoredMarks', (marks) => {
     applySanitizedSetStoredMarks(ctx, marks);
@@ -366,15 +353,8 @@ export const installEditingReviewInterception = (ctx: AuthoredTxContext) => {
     const docRoot = normalizeRoot(root);
     const curDoc = ctx.tx.getValue();
     if (checkInsideStruckTable(ctx, curDoc, path, docRoot)) return;
-    const blockPath = findBlockAncestorPath(ctx, curDoc, path, docRoot);
-    const curBlock = getNodeAtDoc(curDoc, blockPath, docRoot);
-    const leaf = getNodeAtDoc(curDoc, path, docRoot);
     if (
-      (curBlock &&
-        isElementNode(curBlock) &&
-        isStruckNode(curBlock) &&
-        !hasAuthoredKind(curBlock, 'join')) ||
-      (leaf && isTextNode(leaf) && isStruckNode(leaf)) ||
+      isStruckInsertTarget(ctx, curDoc, path, docRoot) ||
       readActiveStoredMarks(ctx) !== null
     ) {
       applyInlineInsert(ctx, path, offset, text, docRoot, false);
@@ -391,13 +371,7 @@ export const installEditingReviewInterception = (ctx: AuthoredTxContext) => {
     if (checkInsideStruckTable(ctx, curDoc, path, docRoot)) return;
     const target = getNodeAtDoc(curDoc, path, docRoot);
     const blockPath = target && isTextNode(target) ? path.slice(0, -1) : path;
-    const blockNode = getNodeAtDoc(curDoc, blockPath, docRoot);
-    if (
-      blockNode &&
-      isElementNode(blockNode) &&
-      isStruckNode(blockNode) &&
-      !hasAuthoredKind(blockNode, 'join')
-    ) {
+    if (isStruckBlockWithoutJoin(getNodeAtDoc(curDoc, blockPath, docRoot))) {
       applyStruckBlockEnter(ctx, blockPath, docRoot, false);
       return;
     }
@@ -412,13 +386,7 @@ export const installEditingReviewInterception = (ctx: AuthoredTxContext) => {
   );
   overrideMethod(ctx, 'pushStep', (step) => {
     if (step.kind === 'setSelection') {
-      if (ctx.redirectedSelection !== null) {
-        const nextSel = ctx.redirectedSelection;
-        ctx.redirectedSelection = null;
-        ctx.origSetSelection(nextSel);
-        return;
-      }
-      ctx.origPushStep(step);
+      consumeRedirectedSelection(ctx, () => ctx.origPushStep(step));
       return;
     }
     if (
@@ -429,16 +397,7 @@ export const installEditingReviewInterception = (ctx: AuthoredTxContext) => {
       const docRoot = normalizeRoot(step.root);
       const curDoc = ctx.tx.getValue();
       if (checkInsideStruckTable(ctx, curDoc, step.path, docRoot)) return;
-      const blockPath = findBlockAncestorPath(ctx, curDoc, step.path, docRoot);
-      const curBlock = getNodeAtDoc(curDoc, blockPath, docRoot);
-      const leaf = getNodeAtDoc(curDoc, step.path, docRoot);
-      if (
-        (curBlock &&
-          isElementNode(curBlock) &&
-          isStruckNode(curBlock) &&
-          !hasAuthoredKind(curBlock, 'join')) ||
-        (leaf && isTextNode(leaf) && isStruckNode(leaf))
-      ) {
+      if (isStruckInsertTarget(ctx, curDoc, step.path, docRoot)) {
         applyInlineInsert(
           ctx,
           step.path,

@@ -1,13 +1,16 @@
-import { isSafeObjectKey } from '../../core';
+import { isSafeObjectKey, sameValue } from '../../core';
 import {
   type CausalAuthorityResolution,
   resolveCausalAuthorityDag,
 } from './authority-dag';
 import {
+  aesGcmHkdf,
+  cmpStr,
+  decodeAeadParams,
   encodeInjectiveFields,
-  fromBase64Url,
-  getSubtle,
+  generateKeyPairRaw,
   isAllZero,
+  randomBytes,
   sha256HexFields,
   signEd25519,
   toBase64Url,
@@ -15,6 +18,7 @@ import {
   verifyEd25519,
 } from './crypto';
 import {
+  collectAncestorEpochIds,
   computeMembersHash,
   type E2eeMemberRole,
   type EpochMembershipOp,
@@ -24,6 +28,7 @@ import {
   type RatchetTreeUpdatePayload,
   type ReconstructedRatchetTree,
   signRatchetEpoch,
+  validateEpochDag,
 } from './ratchet-geometry';
 import {
   buildRatchetTreeUpdate,
@@ -171,8 +176,7 @@ export interface RelayBaseVersionAnchor {
   readonly revision?: number;
 }
 
-/** Version 1 AES-256-GCM encrypted envelope bound to a key epoch. */
-export interface EncryptedEnvelopeV1 {
+interface EncryptedEnvelopeBase {
   readonly algorithm: 'aes-256-gcm+hkdf+ed25519';
   readonly baseAnchor?: RelayBaseVersionAnchor;
   readonly ciphertext: string;
@@ -183,26 +187,19 @@ export interface EncryptedEnvelopeV1 {
   readonly salt: string;
   readonly sig: string;
   readonly spaceId: string;
-  readonly version: 1;
   readonly writerDeviceId: string;
 }
 
+/** Version 1 AES-256-GCM encrypted envelope bound to a key epoch. */
+export interface EncryptedEnvelopeV1 extends EncryptedEnvelopeBase {
+  readonly version: 1;
+}
+
 /** Version 2 encrypted envelope using a shreddable retention-bucket DEK. */
-export interface EncryptedEnvelopeV2 {
-  readonly algorithm: 'aes-256-gcm+hkdf+ed25519';
-  readonly baseAnchor?: RelayBaseVersionAnchor;
-  readonly ciphertext: string;
+export interface EncryptedEnvelopeV2 extends EncryptedEnvelopeBase {
   readonly dekId: string;
-  readonly docId: string;
-  readonly epochId: KeyEpochId;
-  readonly iv: string;
-  readonly kind: EnvelopeKind;
   readonly retentionBucket: string;
-  readonly salt: string;
-  readonly sig: string;
-  readonly spaceId: string;
   readonly version: 2;
-  readonly writerDeviceId: string;
 }
 
 /** Union of supported v1 and v2 encrypted blind-relay envelope formats. */
@@ -262,11 +259,7 @@ export interface LaggingWriterSummary extends EnvelopeAuditMetadata {
 
 /** Outcome returned when publishing an encrypted envelope to a blind relay. */
 export type BlindRelayPublishResult =
-  | Readonly<{
-      audit: EnvelopeAuditMetadata;
-      envelopeId: string;
-      ok: true;
-    }>
+  | Readonly<{ audit: EnvelopeAuditMetadata; envelopeId: string; ok: true }>
   | Readonly<{
       headEpochIds?: readonly KeyEpochId[];
       message: string;
@@ -327,16 +320,18 @@ export interface BlindRelayOptions {
   readonly trustedGenesisEpochId?: KeyEpochId;
 }
 
+type BlindRelayListOptions = Readonly<{
+  cursor?: string;
+  limit?: number;
+  maxResponseBytes?: number;
+}>;
+
 /** Multi-document blind relay storing and serving verified encrypted epochs and envelopes. */
 export interface BlindRelay {
   readonly listEnvelopes: (
     spaceId: string,
     docId: string,
-    options?: Readonly<{
-      cursor?: string;
-      limit?: number;
-      maxResponseBytes?: number;
-    }>
+    options?: BlindRelayListOptions
   ) => Promise<BlindRelayEnvelopePage>;
   readonly listEpochs: (
     spaceId: string,
@@ -358,11 +353,7 @@ export interface BlindRelay {
 /** Document-scoped client transport connected to a blind relay backend. */
 export interface BlindRelayTransport {
   readonly listEnvelopes: (
-    options?: Readonly<{
-      cursor?: string;
-      limit?: number;
-      maxResponseBytes?: number;
-    }>
+    options?: BlindRelayListOptions
   ) => Promise<BlindRelayEnvelopePage>;
   readonly listEpochs: () => Promise<readonly KeyEpochRecord[]>;
   readonly publishEnvelope: (
@@ -377,276 +368,290 @@ export interface BlindRelayTransport {
 }
 
 const DOMAIN_EPOCH_ID = 'local-sync-epoch-id-v2';
-const DOMAIN_ENVELOPE_AAD_V1 = 'local-sync-envelope-v1';
-const DOMAIN_ENVELOPE_AAD_V2 = 'local-sync-envelope-v2';
-const DOMAIN_ENVELOPE_SIG = 'local-sync-envelope-sig-v2';
+const DOMAIN_ENV_V1 = 'local-sync-envelope-v1';
+const DOMAIN_ENV_V2 = 'local-sync-envelope-v2';
+const DOMAIN_ENV_SIG = 'local-sync-envelope-sig-v2';
+const DOMAIN_ENV_ANCHOR = 'local-sync-envelope-base-anchor-v1';
 
-const DOMAIN_ENVELOPE_BASE_ANCHOR = 'local-sync-envelope-base-anchor-v1';
+const EPOCH_NE = ['epochId', 'sig', 'signerDeviceId'] as const;
+const EPOCH_S = ['docId', 'spaceId', 'membersHash'] as const;
+const EPOCH_SA = ['parentEpochIds', 'revokedDeviceIds'] as const;
+const ALG = 'ed25519-x25519' as const;
+const ENV_ALG = 'aes-256-gcm+hkdf+ed25519' as const;
 
-/** Validates the structural shape of an optional E2EE `RelayBaseVersionAnchor`. */
+const SYNTHETIC_TREE: RatchetTreeUpdatePayload = {
+  activeRootIndex: 0,
+  capacity: 1,
+  path: [],
+  senderLeafIndex: 0,
+  treeHash: '',
+};
+
+type GraphInternals = readonly [
+  string,
+  string,
+  KeyEpochId,
+  ReadonlyMap<KeyEpochId, KeyEpochRecord>,
+  ReadonlyMap<KeyEpochId, ReconstructedRatchetTree>,
+];
+
+// Public-only ratchet tree cache keyed by VerifiedKeyEpochGraph (zero secret material).
+const GRAPH_CACHE = new WeakMap<VerifiedKeyEpochGraph, GraphInternals>();
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNonNegInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+const toMember = (m: RatchetEpochMember): E2eeEpochMember => ({
+  ...m,
+  algorithm: ALG,
+});
+
+const toAddOp = (m: E2eeMemberInput): EpochMembershipOp => ({
+  kind: 'add',
+  member: {
+    agreementPublicKey: m.agreementPublicKey,
+    deviceId: m.deviceId,
+    role: m.role,
+    signingPublicKey: m.signingPublicKey,
+  },
+});
+
 export function isValidRelayBaseVersionAnchor(
-  value: unknown
-): value is RelayBaseVersionAnchor {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const rec = value as Record<string, unknown>;
-  if (
-    rec.revision !== undefined &&
-    (typeof rec.revision !== 'number' ||
-      !Number.isSafeInteger(rec.revision) ||
-      rec.revision < 0)
-  ) {
-    return false;
-  }
-  if (
-    rec.dagDigest !== undefined &&
-    (typeof rec.dagDigest !== 'string' || rec.dagDigest.length === 0)
-  ) {
-    return false;
-  }
-  if (
-    rec.baseFrontiers !== undefined &&
-    (!Array.isArray(rec.baseFrontiers) ||
-      !rec.baseFrontiers.every((f) => typeof f === 'string' && f.length > 0))
-  ) {
-    return false;
-  }
-  return true;
+  v: unknown
+): v is RelayBaseVersionAnchor {
+  if (!isObj(v)) return false;
+  const { baseFrontiers: bf, dagDigest: dd, revision: rev } = v;
+  return (
+    (rev === undefined || isNonNegInt(rev)) &&
+    (dd === undefined || (typeof dd === 'string' && dd.length > 0)) &&
+    (bf === undefined ||
+      (Array.isArray(bf) &&
+        bf.every((f) => typeof f === 'string' && f.length > 0)))
+  );
 }
 
-/** Encodes canonical length-prefixed signature input bytes for an encrypted envelope. */
-export function buildEnvelopeSigData(params: {
-  readonly baseAnchor?: RelayBaseVersionAnchor;
-  readonly ciphertext: string;
-  readonly dekId?: string;
-  readonly docId: string;
-  readonly epochId: string;
-  readonly iv: string;
-  readonly kind: string;
-  readonly retentionBucket?: string;
-  readonly salt: string;
-  readonly spaceId: string;
-  readonly version: 1 | 2;
-  readonly writerDeviceId: string;
-}): Uint8Array<ArrayBuffer> {
-  const fields: string[] = [
-    DOMAIN_ENVELOPE_SIG,
-    String(params.version),
-    params.spaceId,
-    params.docId,
-    params.epochId,
-    params.kind,
-    params.writerDeviceId,
-    params.version === 2 ? (params.retentionBucket ?? '') : '',
-    params.version === 2 ? (params.dekId ?? '') : '',
-    params.salt,
-    params.iv,
-    params.ciphertext,
+type EnvelopeCore = Readonly<{
+  baseAnchor?: RelayBaseVersionAnchor;
+  ciphertext: string;
+  dekId?: string;
+  docId: string;
+  epochId: string;
+  iv: string;
+  kind: string;
+  retentionBucket?: string;
+  salt: string;
+  spaceId: string;
+  version: 1 | 2;
+  writerDeviceId: string;
+}>;
+
+const buildEnvelopeAad = (e: EnvelopeCore): Uint8Array<ArrayBuffer> => {
+  const f = [
+    e.version === 2 ? DOMAIN_ENV_V2 : DOMAIN_ENV_V1,
+    e.spaceId,
+    e.docId,
+    e.epochId,
+    e.kind,
+    e.writerDeviceId,
   ];
-  if (params.baseAnchor !== undefined) {
-    const anchor = params.baseAnchor;
-    fields.push(
-      DOMAIN_ENVELOPE_BASE_ANCHOR,
-      anchor.revision !== undefined ? String(anchor.revision) : '',
-      anchor.dagDigest ?? '',
-      anchor.baseFrontiers !== undefined
-        ? [...anchor.baseFrontiers].sort().join('\0')
+  if (e.version === 2) f.push(e.retentionBucket ?? '', e.dekId ?? '');
+  return encodeInjectiveFields(f);
+};
+
+function buildEnvelopeSigData(e: EnvelopeCore): Uint8Array<ArrayBuffer> {
+  const f: string[] = [
+    DOMAIN_ENV_SIG,
+    String(e.version),
+    e.spaceId,
+    e.docId,
+    e.epochId,
+    e.kind,
+    e.writerDeviceId,
+    e.version === 2 ? (e.retentionBucket ?? '') : '',
+    e.version === 2 ? (e.dekId ?? '') : '',
+    e.salt,
+    e.iv,
+    e.ciphertext,
+  ];
+  const a = e.baseAnchor;
+  if (a !== undefined) {
+    f.push(
+      DOMAIN_ENV_ANCHOR,
+      a.revision !== undefined ? String(a.revision) : '',
+      a.dagDigest ?? '',
+      a.baseFrontiers !== undefined
+        ? [...a.baseFrontiers].sort().join('\0')
         : ''
     );
   }
-  return encodeInjectiveFields(fields);
-}
-
-function deepEqualRecords(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (
-    typeof a !== 'object' ||
-    a === null ||
-    typeof b !== 'object' ||
-    b === null
-  ) {
-    return false;
-  }
-  const aArr = Array.isArray(a);
-  if (aArr !== Array.isArray(b)) return false;
-  if (aArr) {
-    const la = a as readonly unknown[];
-    const lb = b as readonly unknown[];
-    if (la.length !== lb.length) return false;
-    for (let i = 0; i < la.length; i += 1) {
-      if (!deepEqualRecords(la[i], lb[i])) return false;
-    }
-    return true;
-  }
-  const ra = a as Record<string, unknown>;
-  const rb = b as Record<string, unknown>;
-  const ka = Object.keys(ra);
-  const kb = Object.keys(rb);
-  if (ka.length !== kb.length) return false;
-  for (const key of ka) {
-    if (!Object.hasOwn(rb, key) || !deepEqualRecords(ra[key], rb[key])) {
-      return false;
-    }
-  }
-  return true;
+  return encodeInjectiveFields(f);
 }
 
 /** Generates a new device identity with Ed25519 signing and X25519 agreement keys. */
 export async function generateDeviceIdentity(
   options?: string | Readonly<{ deviceId?: string; extractable?: boolean }>
 ): Promise<DeviceIdentity> {
-  const subtle = getSubtle();
   const deviceId =
     typeof options === 'string'
       ? options
       : (options?.deviceId ?? `dev-${Math.random().toString(36).slice(2, 10)}`);
-  const extractable =
-    typeof options === 'object' && options !== null
-      ? (options.extractable ?? false)
-      : false;
-
-  const [signingKeyPair, agreementKeyPair] = await Promise.all([
-    subtle.generateKey('Ed25519', extractable, ['sign', 'verify']),
-    subtle.generateKey('X25519', extractable, ['deriveBits']),
+  const ext = isObj(options) ? Boolean(options.extractable) : false;
+  const [
+    [signingKeyPair, signingPublicKey],
+    [agreementKeyPair, agreementPublicKey],
+  ] = await Promise.all([
+    generateKeyPairRaw('Ed25519', ext),
+    generateKeyPairRaw('X25519', ext),
   ]);
-  const [signingRaw, agreementRaw] = await Promise.all([
-    subtle.exportKey('raw', signingKeyPair.publicKey),
-    subtle.exportKey('raw', agreementKeyPair.publicKey),
-  ]);
-  const publicIdentity: DevicePublicIdentity = Object.freeze({
-    agreementPublicKey: toBase64Url(new Uint8Array(agreementRaw)),
-    algorithm: 'ed25519-x25519' as const,
-    deviceId,
-    signingPublicKey: toBase64Url(new Uint8Array(signingRaw)),
-  });
-  return Object.freeze({
+  return {
     agreementKeyPair,
     deviceId,
-    publicIdentity,
+    publicIdentity: {
+      agreementPublicKey,
+      algorithm: ALG,
+      deviceId,
+      signingPublicKey,
+    },
     signingKeyPair,
-  });
-}
-
-interface VerifiedGraphInternals {
-  readonly docId: string;
-  readonly genesisEpochId: KeyEpochId;
-  readonly ratchetById: ReadonlyMap<KeyEpochId, RatchetEpochLike>;
-  readonly spaceId: string;
-  readonly treesByEpochId: ReadonlyMap<KeyEpochId, ReconstructedRatchetTree>;
-}
-
-/** Public-only ratchet tree cache keyed by VerifiedKeyEpochGraph (zero secret material). */
-const VERIFIED_GRAPH_INTERNALS = new WeakMap<
-  VerifiedKeyEpochGraph,
-  VerifiedGraphInternals
->();
-
-function compareEpochIds(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function toE2eeEpochMember(member: RatchetEpochMember): E2eeEpochMember {
-  return Object.freeze({
-    agreementPublicKey: member.agreementPublicKey,
-    algorithm: 'ed25519-x25519' as const,
-    deviceId: member.deviceId,
-    leafIndex: member.leafIndex,
-    role: member.role,
-    signingPublicKey: member.signingPublicKey,
-  });
-}
-
-function toRatchetEpochLike(record: KeyEpochRecord): RatchetEpochLike {
-  return {
-    ...(record.checkpointEnvelopeId !== undefined
-      ? { checkpointEnvelopeId: record.checkpointEnvelopeId }
-      : {}),
-    ...(record.conflictResolutions !== undefined
-      ? { conflictResolutions: record.conflictResolutions }
-      : {}),
-    createdAt: record.createdAt,
-    depth: record.depth,
-    docId: record.docId,
-    epochId: record.epochId,
-    membersHash: record.membersHash,
-    ops: record.ops,
-    parentEpochIds: record.parentEpochIds,
-    ...(record.revokedCutoff !== undefined
-      ? { revokedCutoff: record.revokedCutoff }
-      : {}),
-    revokedDeviceIds: record.revokedDeviceIds,
-    signature: record.sig,
-    signerDeviceId: record.signerDeviceId,
-    spaceId: record.spaceId,
-    tree: record.tree,
   };
 }
 
-function computeRevokedOrExcludedDeviceIds(
-  epochRevokedDeviceIds: readonly string[],
-  resolution: CausalAuthorityResolution,
-  epochsById: ReadonlyMap<string, RatchetEpochLike>
-): readonly string[] {
-  const out = new Set<string>(epochRevokedDeviceIds);
-  for (const id of resolution.revokedDeviceIds) out.add(id);
-  for (const excludedId of resolution.excludedEpochIds) {
-    const ep = epochsById.get(excludedId);
+function excludedAndRevoked(
+  revoked: readonly string[],
+  res: CausalAuthorityResolution,
+  byId: ReadonlyMap<string, RatchetEpochLike>
+): string[] {
+  const out = new Set<string>([...revoked, ...res.revokedDeviceIds]);
+  for (const id of res.excludedEpochIds) {
+    const ep = byId.get(id);
     if (ep) out.add(ep.signerDeviceId);
   }
-  return [...out].sort(compareEpochIds);
+  return [...out].sort(cmpStr);
 }
 
-function buildSyntheticTreePlaceholder(): RatchetTreeUpdatePayload {
-  return {
-    activeRootIndex: 0,
-    capacity: 1,
-    path: [],
-    senderLeafIndex: 0,
-    treeHash: '',
-  };
-}
-
-function computeKeyEpochId(
-  ep: Readonly<{
-    createdAt: number;
-    depth: number;
-    docId: string;
-    membersHash: string;
-    parentEpochIds: readonly KeyEpochId[];
-    signerDeviceId: string;
-    spaceId: string;
-    tree: Readonly<{ treeHash: string }>;
-  }>
-): Promise<KeyEpochId> {
-  return sha256HexFields([
+const computeEpochId = (
+  spaceId: string,
+  docId: string,
+  depth: number,
+  signer: string,
+  membersHash: string,
+  treeHash: string,
+  createdAt: number,
+  parents: readonly string[]
+): Promise<KeyEpochId> =>
+  sha256HexFields([
     DOMAIN_EPOCH_ID,
-    ep.spaceId,
-    ep.docId,
-    String(ep.depth),
-    ep.signerDeviceId,
-    ep.membersHash,
-    ep.tree.treeHash,
-    String(ep.createdAt),
-    ...ep.parentEpochIds.slice().sort(compareEpochIds),
+    spaceId,
+    docId,
+    String(depth),
+    signer,
+    membersHash,
+    treeHash,
+    String(createdAt),
+    ...parents.slice().sort(cmpStr),
   ]);
+
+const isValidCutoff = (v: unknown): v is VersionVector =>
+  isObj(v) &&
+  Object.entries(v).every(([k, n]) => isSafeObjectKey(k) && isNonNegInt(n));
+
+function isValidEpochShape(ep: unknown): ep is KeyEpochRecord {
+  if (!isObj(ep)) return false;
+  return (
+    ep.version === 2 &&
+    EPOCH_NE.every((k) => typeof ep[k] === 'string' && Boolean(ep[k])) &&
+    EPOCH_S.every((k) => typeof ep[k] === 'string') &&
+    isNonNegInt(ep.depth) &&
+    typeof ep.createdAt === 'number' &&
+    Number.isFinite(ep.createdAt) &&
+    isObj(ep.tree) &&
+    typeof ep.tree.treeHash === 'string' &&
+    EPOCH_SA.every(
+      (k) =>
+        Array.isArray(ep[k]) &&
+        (ep[k] as unknown[]).every((id) => typeof id === 'string')
+    ) &&
+    Array.isArray(ep.ops) &&
+    (ep.checkpointEnvelopeId === undefined ||
+      typeof ep.checkpointEnvelopeId === 'string') &&
+    (ep.revokedCutoff === undefined || isValidCutoff(ep.revokedCutoff)) &&
+    (ep.conflictResolutions === undefined ||
+      (Array.isArray(ep.conflictResolutions) &&
+        ep.conflictResolutions.every(
+          (c) =>
+            isObj(c) &&
+            typeof c.kind === 'string' &&
+            typeof c.deviceId === 'string' &&
+            typeof c.winningEpochId === 'string'
+        )))
+  );
 }
 
-function isValidRevokedCutoffMap(value: unknown): value is VersionVector {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  for (const [peer, counter] of Object.entries(value)) {
-    if (
-      !isSafeObjectKey(peer) ||
-      typeof counter !== 'number' ||
-      !Number.isSafeInteger(counter) ||
-      counter < 0
-    ) {
-      return false;
-    }
-  }
-  return true;
+async function finalizeEpoch(
+  admin: DeviceIdentity,
+  spaceId: string,
+  docId: string,
+  depth: number,
+  ops: readonly EpochMembershipOp[],
+  parents: readonly KeyEpochId[],
+  parentTrees: readonly ReconstructedRatchetTree[],
+  res: CausalAuthorityResolution,
+  revoked: readonly string[],
+  revOrExcl: readonly string[],
+  createdAt?: number,
+  checkpointEnvelopeId?: string,
+  revokedCutoff?: VersionVector,
+  conflictResolutions?: readonly EpochConflictResolution[]
+): Promise<KeyEpochResult> {
+  const signer = admin.deviceId;
+  const [membersHash, built] = await Promise.all([
+    computeMembersHash(res.members),
+    buildRatchetTreeUpdate({
+      depth,
+      docId,
+      members: res.members,
+      parentEpochIds: parents,
+      parentTrees,
+      revokedOrExcludedDeviceIds: revOrExcl,
+      signerDeviceId: signer,
+      spaceId,
+    }),
+  ]);
+  const ts = createdAt ?? Date.now();
+  const epochId = await computeEpochId(
+    spaceId,
+    docId,
+    depth,
+    signer,
+    membersHash,
+    built.update.treeHash,
+    ts,
+    parents
+  );
+  const base = {
+    ...(checkpointEnvelopeId !== undefined ? { checkpointEnvelopeId } : {}),
+    ...(conflictResolutions?.length ? { conflictResolutions } : {}),
+    createdAt: ts,
+    depth,
+    docId,
+    epochId,
+    membersHash,
+    ops,
+    parentEpochIds: [...parents],
+    ...(revokedCutoff ? { revokedCutoff: { ...revokedCutoff } } : {}),
+    revokedDeviceIds: [...revoked],
+    signerDeviceId: signer,
+    spaceId,
+    tree: built.update,
+  };
+  const sig = await signRatchetEpoch(base, admin.signingKeyPair.privateKey);
+  return {
+    epochKey: built.epochKey,
+    epochRecord: { ...base, sig, version: 2 },
+    members: res.members.map(toMember),
+  };
 }
 
 /** Creates and signs the genesis v2 E2EE key epoch for a document. */
@@ -659,84 +664,44 @@ export async function createGenesisKeyEpoch(
     spaceId: string;
   }>
 ): Promise<KeyEpochResult> {
-  if (options.members.length === 0) {
-    throw new Error('createGenesisKeyEpoch requires at least one member.');
-  }
-  const ops: EpochMembershipOp[] = options.members.map((m) => ({
-    kind: 'add' as const,
-    member: {
-      agreementPublicKey: m.agreementPublicKey,
-      deviceId: m.deviceId,
-      role: m.role,
-      signingPublicKey: m.signingPublicKey,
-    },
-  }));
-  const syntheticId = '__genesis_candidate__';
-  const syntheticGenesis: RatchetEpochLike = {
-    depth: 0,
-    docId: options.docId,
-    epochId: syntheticId,
-    membersHash: '',
-    ops,
-    parentEpochIds: [],
-    revokedDeviceIds: [],
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: options.spaceId,
-    tree: buildSyntheticTreePlaceholder(),
-  };
-  const resolution = await resolveCausalAuthorityDag({
-    epochsById: new Map([[syntheticId, syntheticGenesis]]),
-    tipEpochIds: [syntheticId],
-    trustedGenesisEpochId: syntheticId,
+  const { adminIdentity, createdAt, docId, members, spaceId } = options;
+  if (!members.length) throw new Error('Genesis requires members');
+  const ops = members.map(toAddOp);
+  const id = '__g__';
+  const res = await resolveCausalAuthorityDag({
+    epochsById: new Map([
+      [
+        id,
+        {
+          depth: 0,
+          docId,
+          epochId: id,
+          membersHash: '',
+          ops,
+          parentEpochIds: [],
+          revokedDeviceIds: [],
+          signerDeviceId: adminIdentity.deviceId,
+          spaceId,
+          tree: SYNTHETIC_TREE,
+        },
+      ],
+    ]),
+    tipEpochIds: [id],
+    trustedGenesisEpochId: id,
   });
-  const members: readonly E2eeEpochMember[] =
-    resolution.members.map(toE2eeEpochMember);
-  const [membersHash, built] = await Promise.all([
-    computeMembersHash(resolution.members),
-    buildRatchetTreeUpdate({
-      depth: 0,
-      docId: options.docId,
-      members: resolution.members,
-      parentEpochIds: [],
-      parentTrees: [],
-      revokedOrExcludedDeviceIds: [],
-      signerDeviceId: options.adminIdentity.deviceId,
-      spaceId: options.spaceId,
-    }),
-  ]);
-  const createdAt = options.createdAt ?? Date.now();
-  const epochId = await computeKeyEpochId({
-    createdAt,
-    depth: 0,
-    docId: options.docId,
-    membersHash,
-    parentEpochIds: [],
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: options.spaceId,
-    tree: built.update,
-  });
-  const baseFields = {
-    createdAt,
-    depth: 0,
-    docId: options.docId,
-    epochId,
-    membersHash,
+  return finalizeEpoch(
+    adminIdentity,
+    spaceId,
+    docId,
+    0,
     ops,
-    parentEpochIds: Object.freeze([] as KeyEpochId[]),
-    revokedDeviceIds: Object.freeze([] as string[]),
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: options.spaceId,
-    tree: built.update,
-  };
-  const sig = await signRatchetEpoch(
-    baseFields,
-    options.adminIdentity.signingKeyPair.privateKey
+    [],
+    [],
+    res,
+    [],
+    [],
+    createdAt
   );
-  return Object.freeze({
-    epochKey: built.epochKey,
-    epochRecord: Object.freeze({ ...baseFields, sig, version: 2 as const }),
-    members,
-  });
 }
 
 /** Rotates membership or keys to produce a signed successor key epoch. */
@@ -757,195 +722,110 @@ export async function rotateKeyEpoch(
     updateRoles?: Readonly<Record<string, E2eeMemberRole>>;
   }>
 ): Promise<KeyEpochResult> {
-  const prevRecords =
-    options.previousEpochs && options.previousEpochs.length > 0
-      ? options.previousEpochs
-      : options.previousEpoch
-        ? [options.previousEpoch]
-        : [];
-  const samplePrev = prevRecords.at(-1);
-  if (!samplePrev) {
-    throw new Error('rotateKeyEpoch requires at least one previous epoch.');
+  const {
+    adminIdentity,
+    checkpointEnvelopeId,
+    createdAt,
+    revokedCutoff,
+    trustedGenesisEpochId: tGen,
+  } = options;
+  const prev = options.previousEpochs?.length
+    ? options.previousEpochs
+    : options.previousEpoch
+      ? [options.previousEpoch]
+      : [];
+  const sample = prev.at(-1);
+  if (!sample) throw new Error('Missing previous epoch');
+  if (revokedCutoff !== undefined && !isValidCutoff(revokedCutoff)) {
+    throw new TypeError('Invalid revokedCutoff');
+  }
+  if (tGen !== undefined && (typeof tGen !== 'string' || !tGen)) {
+    throw new TypeError('Invalid trustedGenesisEpochId');
   }
 
-  if (
-    options.revokedCutoff !== undefined &&
-    !isValidRevokedCutoffMap(options.revokedCutoff)
-  ) {
-    throw new TypeError('Invalid revokedCutoff map in rotateKeyEpoch.');
-  }
-  if (
-    options.trustedGenesisEpochId !== undefined &&
-    (typeof options.trustedGenesisEpochId !== 'string' ||
-      options.trustedGenesisEpochId.length === 0)
-  ) {
-    throw new TypeError('Invalid trustedGenesisEpochId in rotateKeyEpoch.');
-  }
-
-  const verifiedPrev = await verifyKeyEpochGraph(
-    prevRecords,
-    options.trustedGenesisEpochId !== undefined
-      ? {
-          docId: samplePrev.docId,
-          spaceId: samplePrev.spaceId,
-          trustedGenesisEpochId: options.trustedGenesisEpochId,
-        }
+  const { docId, spaceId } = sample;
+  const verified = await verifyKeyEpochGraph(
+    prev,
+    tGen !== undefined
+      ? { docId, spaceId, trustedGenesisEpochId: tGen }
       : undefined
   );
-  if (!verifiedPrev.ok) {
-    throw new Error(
-      `Cannot rotate invalid epoch graph: ${verifiedPrev.message}`
-    );
-  }
-  const prevInternals = VERIFIED_GRAPH_INTERNALS.get(verifiedPrev);
-  if (!prevInternals) {
-    throw new Error('Missing verified ratchet trees for previous epochs.');
-  }
+  if (!verified.ok) throw new Error(verified.message);
+  const internals = GRAPH_CACHE.get(verified);
+  if (!internals) throw new Error('Missing ratchet trees');
+  const genesisId = internals[2];
+  const byId = internals[3];
+  const trees = internals[4];
 
-  const parentEpochIds: readonly KeyEpochId[] =
-    options.parentEpochIds && options.parentEpochIds.length > 0
-      ? [...new Set(options.parentEpochIds)]
-      : verifiedPrev.heads.map((h) => h.epochId);
-
+  const parents = options.parentEpochIds?.length
+    ? [...new Set(options.parentEpochIds)]
+    : verified.heads.map((h) => h.epochId);
   const parentTrees: ReconstructedRatchetTree[] = [];
-  let maxParentDepth = -1;
-  for (const pid of parentEpochIds) {
-    const parentEpoch = prevInternals.ratchetById.get(pid);
-    const parentTree = prevInternals.treesByEpochId.get(pid);
-    if (!parentEpoch || !parentTree) {
-      throw new Error(`Unknown parent epoch "${pid}" in rotateKeyEpoch.`);
-    }
-    if (parentEpoch.depth > maxParentDepth) maxParentDepth = parentEpoch.depth;
-    parentTrees.push(parentTree);
+  let maxD = -1;
+  for (const pid of parents) {
+    const pe = byId.get(pid);
+    const pt = trees.get(pid);
+    if (!pe || !pt) throw new Error('Unknown parent epoch');
+    if (pe.depth > maxD) maxD = pe.depth;
+    parentTrees.push(pt);
   }
-  const depth = maxParentDepth + 1;
+  const depth = maxD + 1;
+  const rev = [...(options.revokeDeviceIds ?? [])];
+  const ops: EpochMembershipOp[] = [
+    ...(options.addMembers ?? []).map(toAddOp),
+    ...Object.entries(options.updateRoles ?? {}).map(([deviceId, role]) => ({
+      deviceId,
+      kind: 'set-role' as const,
+      role,
+    })),
+    ...Object.entries(options.rotateLeafKeys ?? {}).map(
+      ([deviceId, agreementPublicKey]) => ({
+        agreementPublicKey,
+        deviceId,
+        kind: 'rotate-leaf-key' as const,
+      })
+    ),
+    ...rev.map((deviceId) => ({ deviceId, kind: 'revoke' as const })),
+  ];
 
-  const ops: EpochMembershipOp[] = [];
-  for (const added of options.addMembers ?? []) {
-    ops.push({
-      kind: 'add',
-      member: {
-        agreementPublicKey: added.agreementPublicKey,
-        deviceId: added.deviceId,
-        role: added.role,
-        signingPublicKey: added.signingPublicKey,
-      },
-    });
-  }
-  for (const [deviceId, role] of Object.entries(options.updateRoles ?? {})) {
-    ops.push({ deviceId, kind: 'set-role', role });
-  }
-  for (const [deviceId, agreementPublicKey] of Object.entries(
-    options.rotateLeafKeys ?? {}
-  )) {
-    ops.push({ agreementPublicKey, deviceId, kind: 'rotate-leaf-key' });
-  }
-  const revokedDeviceIds = [...(options.revokeDeviceIds ?? [])];
-  for (const deviceId of revokedDeviceIds) {
-    ops.push({ deviceId, kind: 'revoke' });
-  }
-
-  const candidateId = '__rotate_candidate__';
-  const candidateEpoch: RatchetEpochLike = {
+  const cid = '__r__';
+  const cand = new Map<string, RatchetEpochLike>(byId);
+  cand.set(cid, {
     depth,
-    docId: samplePrev.docId,
-    epochId: candidateId,
+    docId,
+    epochId: cid,
     membersHash: '',
     ops,
-    parentEpochIds,
-    revokedDeviceIds,
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: samplePrev.spaceId,
-    tree: buildSyntheticTreePlaceholder(),
-  };
-  const candidateEpochsById = new Map<string, RatchetEpochLike>(
-    prevInternals.ratchetById
-  );
-  candidateEpochsById.set(candidateId, candidateEpoch);
-
-  const resolution = await resolveCausalAuthorityDag({
-    epochsById: candidateEpochsById,
-    tipEpochIds: [candidateId],
-    trustedGenesisEpochId: prevInternals.genesisEpochId,
-  });
-  if (resolution.excludedEpochIds.has(candidateId)) {
-    throw new Error(
-      `Signer "${options.adminIdentity.deviceId}" is not authorized to rotate epoch.`
-    );
-  }
-
-  const members: readonly E2eeEpochMember[] =
-    resolution.members.map(toE2eeEpochMember);
-  const revokedOrExcludedDeviceIds = computeRevokedOrExcludedDeviceIds(
-    revokedDeviceIds,
-    resolution,
-    candidateEpochsById
-  );
-
-  const [membersHash, built] = await Promise.all([
-    computeMembersHash(resolution.members),
-    buildRatchetTreeUpdate({
-      depth,
-      docId: samplePrev.docId,
-      members: resolution.members,
-      parentEpochIds,
-      parentTrees,
-      revokedOrExcludedDeviceIds,
-      signerDeviceId: options.adminIdentity.deviceId,
-      spaceId: samplePrev.spaceId,
-    }),
-  ]);
-
-  const createdAt = options.createdAt ?? Date.now();
-  const epochId = await computeKeyEpochId({
-    createdAt,
-    depth,
-    docId: samplePrev.docId,
-    membersHash,
-    parentEpochIds,
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: samplePrev.spaceId,
-    tree: built.update,
+    parentEpochIds: parents,
+    revokedDeviceIds: rev,
+    signerDeviceId: adminIdentity.deviceId,
+    spaceId,
+    tree: SYNTHETIC_TREE,
   });
 
-  const conflictResolutions: readonly EpochConflictResolution[] =
-    resolution.conflictResolutions.map((c) => ({
-      deviceId: c.deviceId,
-      kind: c.kind,
-      winningEpochId: c.winningEpochId,
-    }));
+  const res = await resolveCausalAuthorityDag({
+    epochsById: cand,
+    tipEpochIds: [cid],
+    trustedGenesisEpochId: genesisId,
+  });
+  if (res.excludedEpochIds.has(cid)) throw new Error('Signer unauthorized');
 
-  const frozenCutoff = options.revokedCutoff
-    ? Object.freeze({ ...options.revokedCutoff })
-    : undefined;
-
-  const baseFields = {
-    ...(options.checkpointEnvelopeId !== undefined
-      ? { checkpointEnvelopeId: options.checkpointEnvelopeId }
-      : {}),
-    ...(conflictResolutions.length > 0 ? { conflictResolutions } : {}),
-    createdAt,
+  return finalizeEpoch(
+    adminIdentity,
+    spaceId,
+    docId,
     depth,
-    docId: samplePrev.docId,
-    epochId,
-    membersHash,
     ops,
-    parentEpochIds: Object.freeze([...parentEpochIds]),
-    ...(frozenCutoff !== undefined ? { revokedCutoff: frozenCutoff } : {}),
-    revokedDeviceIds: Object.freeze(revokedDeviceIds),
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: samplePrev.spaceId,
-    tree: built.update,
-  };
-  const sig = await signRatchetEpoch(
-    baseFields,
-    options.adminIdentity.signingKeyPair.privateKey
+    parents,
+    parentTrees,
+    res,
+    rev,
+    excludedAndRevoked(rev, res, cand),
+    createdAt,
+    checkpointEnvelopeId,
+    revokedCutoff,
+    res.conflictResolutions
   );
-  return Object.freeze({
-    epochKey: built.epochKey,
-    epochRecord: Object.freeze({ ...baseFields, sig, version: 2 as const }),
-    members,
-  });
 }
 
 /** Verifies signatures, authority DAG, and ratchet transitions across key epochs. */
@@ -957,358 +837,185 @@ export async function verifyKeyEpochGraph(
     trustedGenesisEpochId: KeyEpochId;
   }>
 ): Promise<VerifyKeyEpochGraphResult> {
-  if (records.length === 0) {
-    return Object.freeze({
-      message: 'Empty key epoch graph.',
-      ok: false as const,
-      reason: 'invalid' as const,
-    });
-  }
-
-  const invalid = (
+  const bad = (
     message: string,
     failedEpochId?: KeyEpochId
-  ): VerifyKeyEpochGraphResult =>
-    Object.freeze({
-      ...(failedEpochId !== undefined ? { failedEpochId } : {}),
-      message,
-      ok: false as const,
-      reason: 'invalid' as const,
-    });
+  ): VerifyKeyEpochGraphResult => ({
+    ...(failedEpochId !== undefined ? { failedEpochId } : {}),
+    message,
+    ok: false,
+    reason: 'invalid',
+  });
+  if (!records.length) return bad('Empty epoch graph');
 
   const byId = new Map<KeyEpochId, KeyEpochRecord>();
-  const expectedSpaceId = options?.spaceId ?? records[0]?.spaceId;
-  const expectedDocId = options?.docId ?? records[0]?.docId;
+  const spaceId = options?.spaceId ?? records[0]?.spaceId;
+  const docId = options?.docId ?? records[0]?.docId;
 
   for (const ep of records) {
-    if (
-      !ep ||
-      typeof ep.epochId !== 'string' ||
-      ep.epochId.length === 0 ||
-      typeof ep.sig !== 'string' ||
-      ep.sig.length === 0 ||
-      typeof ep.signerDeviceId !== 'string' ||
-      ep.signerDeviceId.length === 0 ||
-      typeof ep.docId !== 'string' ||
-      typeof ep.spaceId !== 'string' ||
-      typeof ep.membersHash !== 'string' ||
-      typeof ep.depth !== 'number' ||
-      !Number.isSafeInteger(ep.depth) ||
-      ep.depth < 0 ||
-      typeof ep.createdAt !== 'number' ||
-      !Number.isFinite(ep.createdAt) ||
-      ep.version !== 2 ||
-      !ep.tree ||
-      typeof ep.tree !== 'object' ||
-      typeof ep.tree.treeHash !== 'string' ||
-      !Array.isArray(ep.parentEpochIds) ||
-      ep.parentEpochIds.some((id) => typeof id !== 'string') ||
-      !Array.isArray(ep.revokedDeviceIds) ||
-      ep.revokedDeviceIds.some((id) => typeof id !== 'string') ||
-      !Array.isArray(ep.ops) ||
-      (ep.checkpointEnvelopeId !== undefined &&
-        typeof ep.checkpointEnvelopeId !== 'string') ||
-      (ep.revokedCutoff !== undefined &&
-        !isValidRevokedCutoffMap(ep.revokedCutoff)) ||
-      (ep.conflictResolutions !== undefined &&
-        (!Array.isArray(ep.conflictResolutions) ||
-          ep.conflictResolutions.some(
-            (c) =>
-              !c ||
-              typeof c !== 'object' ||
-              typeof c.kind !== 'string' ||
-              typeof c.deviceId !== 'string' ||
-              typeof c.winningEpochId !== 'string'
-          )))
-    ) {
-      return invalid('Malformed key epoch record.', ep?.epochId);
+    if (!isValidEpochShape(ep)) {
+      return bad('Malformed key epoch', (ep as KeyEpochRecord)?.epochId);
     }
-    if (ep.docId !== expectedDocId || ep.spaceId !== expectedSpaceId) {
-      return invalid(
-        `Epoch ${ep.epochId} does not match expected space/doc.`,
-        ep.epochId
-      );
+    const id = ep.epochId;
+    if (ep.docId !== docId || ep.spaceId !== spaceId) {
+      return bad('Scope mismatch', id);
     }
-    if (byId.has(ep.epochId)) {
-      return invalid(`Duplicate epochId "${ep.epochId}" in graph.`, ep.epochId);
-    }
-    byId.set(ep.epochId, ep);
+    if (byId.has(id)) return bad('Duplicate epochId', id);
+    byId.set(id, ep);
   }
 
-  const genesisCandidates = [...byId.values()].filter(
-    (ep) => ep.parentEpochIds.length === 0
+  const dag = validateEpochDag(
+    byId,
+    undefined,
+    options?.trustedGenesisEpochId,
+    false,
+    true
   );
-  if (genesisCandidates.length !== 1 || genesisCandidates[0].depth !== 0) {
-    return invalid(
-      'Key epoch graph must have exactly one depth-0 genesis epoch.',
-      genesisCandidates[0]?.epochId
-    );
-  }
-  const genesis = genesisCandidates[0];
-  if (
-    options?.trustedGenesisEpochId !== undefined &&
-    genesis.epochId !== options.trustedGenesisEpochId
-  ) {
-    return invalid(
-      `Missing or untrusted genesis epoch "${options.trustedGenesisEpochId}".`,
-      genesis.epochId
-    );
-  }
-
-  const sorted = [...byId.values()].sort((a, b) =>
-    a.depth !== b.depth
-      ? a.depth - b.depth
-      : compareEpochIds(a.epochId, b.epochId)
-  );
-
-  for (const ep of sorted) {
-    if (ep.epochId === genesis.epochId) continue;
-    const seenParents = new Set<string>();
-    let maxParentDepth = -1;
-    for (const pid of ep.parentEpochIds) {
-      if (seenParents.has(pid)) {
-        return invalid(
-          `Duplicate parent epoch "${pid}" on "${ep.epochId}".`,
-          ep.epochId
-        );
-      }
-      seenParents.add(pid);
-      const parent = byId.get(pid);
-      if (!parent) {
-        return invalid(
-          `Epoch "${ep.epochId}" references missing parent "${pid}".`,
-          ep.epochId
-        );
-      }
-      if (parent.depth >= ep.depth) {
-        return invalid(
-          `Epoch "${ep.epochId}" depth ${ep.depth} must exceed parent "${pid}" depth ${parent.depth}.`,
-          ep.epochId
-        );
-      }
-      if (parent.depth > maxParentDepth) maxParentDepth = parent.depth;
-    }
-    if (ep.depth !== maxParentDepth + 1) {
-      return invalid(
-        `Epoch "${ep.epochId}" has invalid depth ${ep.depth}; expected ${maxParentDepth + 1}.`,
-        ep.epochId
-      );
-    }
-  }
-
-  const ratchetById = new Map<KeyEpochId, RatchetEpochLike>();
-  for (const ep of sorted) {
-    ratchetById.set(ep.epochId, toRatchetEpochLike(ep));
-  }
+  if (!dag[0]) return bad(dag[1], dag[2]);
+  const [, sorted, genesis] = dag;
+  if (!genesis) return bad('Empty epoch graph');
+  const genId = genesis.epochId;
 
   const hashCache = new Map<string, string>();
-  const treesByEpochId = new Map<KeyEpochId, ReconstructedRatchetTree>();
-  const membersByEpochId = new Map<KeyEpochId, readonly E2eeEpochMember[]>();
+  const trees = new Map<KeyEpochId, ReconstructedRatchetTree>();
+  const membersByEp = new Map<KeyEpochId, readonly E2eeEpochMember[]>();
 
-  for (const ep of sorted) {
-    const expectedEpochId = await computeKeyEpochId(ep);
-    if (ep.epochId !== expectedEpochId) {
-      return invalid(
-        `Epoch "${ep.epochId}" failed content-hash epochId verification.`,
-        ep.epochId
-      );
-    }
-    const ratchetEp = ratchetById.get(ep.epochId);
-    if (!ratchetEp) {
-      return invalid(`Missing epoch "${ep.epochId}".`, ep.epochId);
-    }
-    let epResolution: CausalAuthorityResolution;
+  const runDag = async (
+    tips: readonly string[],
+    failedId?: KeyEpochId
+  ): Promise<CausalAuthorityResolution | VerifyKeyEpochGraphResult> => {
     try {
-      epResolution = await resolveCausalAuthorityDag({
-        epochsById: ratchetById,
-        tipEpochIds: [ep.epochId],
-        trustedGenesisEpochId: genesis.epochId,
+      return await resolveCausalAuthorityDag({
+        epochsById: byId,
+        tipEpochIds: tips,
+        trustedGenesisEpochId: genId,
       });
     } catch (error) {
-      return invalid(
-        error instanceof Error
-          ? error.message
-          : 'Causal authority DAG resolution failed.',
-        ep.epochId
+      return bad(
+        error instanceof Error ? error.message : 'DAG failed',
+        failedId
       );
     }
+  };
 
-    if (epResolution.excludedEpochIds.has(ep.epochId)) {
-      return invalid(
-        `Epoch "${ep.epochId}" signer "${ep.signerDeviceId}" is not authorized.`,
-        ep.epochId
-      );
-    }
+  let lastRes: CausalAuthorityResolution | undefined;
+  let lastEpId: KeyEpochId | undefined;
+  for (const ep of sorted) {
+    const id = ep.epochId;
+    const expId = await computeEpochId(
+      ep.spaceId,
+      ep.docId,
+      ep.depth,
+      ep.signerDeviceId,
+      ep.membersHash,
+      ep.tree.treeHash,
+      ep.createdAt,
+      ep.parentEpochIds
+    );
+    if (id !== expId) return bad('epochId mismatch', id);
+    const epRes = await runDag([id], id);
+    if ('ok' in epRes) return epRes;
+    if (epRes.excludedEpochIds.has(id)) return bad('Signer unauthorized', id);
+    lastRes = epRes;
+    lastEpId = id;
 
-    const parentTrees: ReconstructedRatchetTree[] = [];
+    const pTrees: ReconstructedRatchetTree[] = [];
     for (const pid of ep.parentEpochIds) {
-      const parentTree = treesByEpochId.get(pid);
-      if (!parentTree) {
-        return invalid(
-          `Missing verified parent tree "${pid}" for "${ep.epochId}".`,
-          ep.epochId
-        );
-      }
-      parentTrees.push(parentTree);
+      const pt = trees.get(pid);
+      if (!pt) return bad('Missing parent tree', id);
+      pTrees.push(pt);
     }
 
-    const revokedOrExcludedDeviceIds = computeRevokedOrExcludedDeviceIds(
-      ep.revokedDeviceIds,
-      epResolution,
-      ratchetById
-    );
-    let treeResult: Awaited<ReturnType<typeof verifyAndApplyRatchetTreeUpdate>>;
+    let tr: Awaited<ReturnType<typeof verifyAndApplyRatchetTreeUpdate>>;
     try {
-      treeResult = await verifyAndApplyRatchetTreeUpdate({
-        epoch: ratchetEp,
+      tr = await verifyAndApplyRatchetTreeUpdate({
+        epoch: ep,
         hashCache,
-        members: epResolution.members,
-        parentTrees,
+        members: epRes.members,
+        parentTrees: pTrees,
         requireSignature: true,
-        revokedOrExcludedDeviceIds,
+        revokedOrExcludedDeviceIds: excludedAndRevoked(
+          ep.revokedDeviceIds,
+          epRes,
+          byId
+        ),
       });
     } catch (error) {
-      return invalid(
-        error instanceof Error
-          ? error.message
-          : 'Ratchet tree verification failed.',
-        ep.epochId
-      );
+      return bad(error instanceof Error ? error.message : 'Ratchet failed', id);
     }
-
-    if (!treeResult.ok) {
-      return invalid(treeResult.message, ep.epochId);
-    }
-    treesByEpochId.set(ep.epochId, treeResult.tree);
-    membersByEpochId.set(
-      ep.epochId,
-      Object.freeze(epResolution.members.map(toE2eeEpochMember))
-    );
+    if (!tr.ok) return bad(tr.message, id);
+    trees.set(id, tr.tree);
+    membersByEp.set(id, epRes.members.map(toMember));
   }
 
-  const parentSet = new Set<KeyEpochId>();
-  for (const ep of sorted) {
-    for (const p of ep.parentEpochIds) parentSet.add(p);
-  }
-  const heads = sorted.filter((ep) => !parentSet.has(ep.epochId));
-  if (heads.length === 0) {
-    return invalid('Key epoch graph contains no valid heads.');
-  }
+  const pSet = new Set<KeyEpochId>();
+  for (const ep of sorted) for (const p of ep.parentEpochIds) pSet.add(p);
+  const heads = sorted.filter((ep) => !pSet.has(ep.epochId));
+  if (!heads.length) return bad('No epoch heads');
 
-  let fullResolution: CausalAuthorityResolution;
-  try {
-    fullResolution = await resolveCausalAuthorityDag({
-      epochsById: ratchetById,
-      tipEpochIds: heads.map((h) => h.epochId),
-      trustedGenesisEpochId: genesis.epochId,
-    });
-  } catch (error) {
-    return invalid(
-      error instanceof Error
-        ? error.message
-        : 'Causal authority DAG resolution failed.'
-    );
-  }
+  const fullRes =
+    heads.length === 1 && heads[0].epochId === lastEpId && lastRes
+      ? lastRes
+      : await runDag(heads.map((h) => h.epochId));
+  if ('ok' in fullRes) return fullRes;
 
-  const activeHeads = heads.filter(
-    (h) => !fullResolution.excludedEpochIds.has(h.epochId)
-  );
-  const effectiveHeads = activeHeads.length > 0 ? activeHeads : heads;
-  const latestEpoch = effectiveHeads.at(-1) ?? sorted.at(-1);
-  if (!latestEpoch) {
-    return invalid('Empty key epoch graph.');
-  }
+  const excl = fullRes.excludedEpochIds;
+  const activeHeads = heads.filter((h) => !excl.has(h.epochId));
+  const effHeads = activeHeads.length ? activeHeads : heads;
+  const latestEpoch = effHeads.at(-1) ?? sorted.at(-1);
+  if (!latestEpoch) return bad('Empty epoch graph');
 
-  const conflictResolutions: readonly EpochConflictResolution[] = Object.freeze(
-    fullResolution.conflictResolutions.map((c) =>
-      Object.freeze({
-        deviceId: c.deviceId,
-        kind: c.kind,
-        winningEpochId: c.winningEpochId,
-      })
-    )
-  );
-
-  const verifiedGraph: VerifiedKeyEpochGraph = Object.freeze({
-    conflictResolutions,
-    convergedMembers: Object.freeze(
-      fullResolution.members.map(toE2eeEpochMember)
-    ),
-    epochs: Object.freeze(sorted),
-    excludedEpochIds: fullResolution.excludedEpochIds,
-    hasConcurrentHeads: effectiveHeads.length > 1,
-    heads: Object.freeze(effectiveHeads),
+  const graph: VerifiedKeyEpochGraph = {
+    conflictResolutions: fullRes.conflictResolutions,
+    convergedMembers: fullRes.members.map(toMember),
+    epochs: sorted,
+    excludedEpochIds: excl,
+    hasConcurrentHeads: effHeads.length > 1,
+    heads: effHeads,
     latestEpoch,
-    membersByEpochId,
-    ok: true as const,
-    safeWriteHead: effectiveHeads.length === 1 ? latestEpoch : null,
-  });
-
-  VERIFIED_GRAPH_INTERNALS.set(verifiedGraph, {
-    docId: genesis.docId,
-    genesisEpochId: genesis.epochId,
-    ratchetById,
-    spaceId: genesis.spaceId,
-    treesByEpochId,
-  });
-
-  return verifiedGraph;
+    membersByEpochId: membersByEp,
+    ok: true,
+    safeWriteHead: effHeads.length === 1 ? latestEpoch : null,
+  };
+  GRAPH_CACHE.set(graph, [genesis.spaceId, genesis.docId, genId, byId, trees]);
+  return graph;
 }
 
-async function resolveVerifiedGraphForScope(params: {
-  readonly epochs?: readonly KeyEpochRecord[];
-  readonly expectedDocId: string;
-  readonly expectedSpaceId: string;
-  readonly includeEpoch?: KeyEpochRecord;
-  readonly trustedGenesisEpochId?: KeyEpochId;
-  readonly verifiedGraph?: VerifiedKeyEpochGraph;
-}): Promise<
-  | Readonly<{
-      internals: VerifiedGraphInternals;
-      ok: true;
-      verifiedGraph: VerifiedKeyEpochGraph;
-    }>
-  | Readonly<{ ok: false; reason: 'key-pending' | 'unauthorized' }>
+async function resolveScopeGraph(
+  spaceId: string,
+  docId: string,
+  verifiedGraph?: VerifiedKeyEpochGraph,
+  epochs?: readonly KeyEpochRecord[],
+  trustedGenesis?: KeyEpochId,
+  includeEp?: KeyEpochRecord
+): Promise<
+  | readonly [true, VerifiedKeyEpochGraph, GraphInternals]
+  | readonly [false, 'key-pending' | 'unauthorized']
 > {
-  const { verifiedGraph } = params;
-  const cachedInternals = verifiedGraph
-    ? VERIFIED_GRAPH_INTERNALS.get(verifiedGraph)
-    : undefined;
-  if (verifiedGraph && cachedInternals) {
-    if (
-      (params.trustedGenesisEpochId !== undefined &&
-        cachedInternals.genesisEpochId !== params.trustedGenesisEpochId) ||
-      cachedInternals.docId !== params.expectedDocId ||
-      cachedInternals.spaceId !== params.expectedSpaceId
-    ) {
-      return { ok: false, reason: 'unauthorized' };
-    }
-    return { internals: cachedInternals, ok: true, verifiedGraph };
+  const cached = verifiedGraph ? GRAPH_CACHE.get(verifiedGraph) : undefined;
+  if (verifiedGraph && cached) {
+    return (trustedGenesis !== undefined && cached[2] !== trustedGenesis) ||
+      cached[0] !== spaceId ||
+      cached[1] !== docId
+      ? [false, 'unauthorized']
+      : [true, verifiedGraph, cached];
   }
-
-  const baseEpochs = verifiedGraph?.epochs ?? params.epochs ?? [];
-  const { includeEpoch } = params;
-  const sourceEpochs =
-    includeEpoch && !baseEpochs.some((e) => e.epochId === includeEpoch.epochId)
-      ? [...baseEpochs, includeEpoch]
-      : baseEpochs;
-  if (sourceEpochs.length === 0) return { ok: false, reason: 'key-pending' };
-  if (
-    typeof params.trustedGenesisEpochId !== 'string' ||
-    params.trustedGenesisEpochId.length === 0
-  ) {
-    return { ok: false, reason: 'unauthorized' };
+  const base = verifiedGraph?.epochs ?? epochs ?? [];
+  const src =
+    includeEp && !base.some((e) => e.epochId === includeEp.epochId)
+      ? [...base, includeEp]
+      : base;
+  if (!src.length) return [false, 'key-pending'];
+  if (typeof trustedGenesis !== 'string' || !trustedGenesis) {
+    return [false, 'unauthorized'];
   }
-  const verified = await verifyKeyEpochGraph(sourceEpochs, {
-    docId: params.expectedDocId,
-    spaceId: params.expectedSpaceId,
-    trustedGenesisEpochId: params.trustedGenesisEpochId,
+  const v = await verifyKeyEpochGraph(src, {
+    docId,
+    spaceId,
+    trustedGenesisEpochId: trustedGenesis,
   });
-  const internals = verified.ok
-    ? VERIFIED_GRAPH_INTERNALS.get(verified)
-    : undefined;
-  if (!verified.ok || !internals) return { ok: false, reason: 'unauthorized' };
-  return { internals, ok: true, verifiedGraph: verified };
+  const intern = v.ok ? GRAPH_CACHE.get(v) : undefined;
+  return v.ok && intern ? [true, v, intern] : [false, 'unauthorized'];
 }
 
 /** Unwraps the symmetric epoch key for a device from a key epoch record. */
@@ -1328,110 +1035,54 @@ export async function unwrapEpochKey(
 > {
   const fail = (
     reason: 'invalid-ciphertext' | 'key-unavailable' = 'key-unavailable'
-  ) => Object.freeze({ ok: false as const, reason });
-
+  ) => ({ ok: false as const, reason });
+  const spaceId = options.expectedSpaceId ?? epochRecord.spaceId;
+  const docId = options.expectedDocId ?? epochRecord.docId;
+  const eid = epochRecord.epochId;
+  const devId = identity?.deviceId;
   if (
-    !identity ||
-    typeof identity.deviceId !== 'string' ||
-    !identity.agreementKeyPair?.privateKey
+    typeof devId !== 'string' ||
+    !identity.agreementKeyPair?.privateKey ||
+    epochRecord.spaceId !== spaceId ||
+    epochRecord.docId !== docId
   ) {
     return fail();
   }
-  const expectedSpaceId = options.expectedSpaceId ?? epochRecord.spaceId;
-  const expectedDocId = options.expectedDocId ?? epochRecord.docId;
-  if (
-    epochRecord.spaceId !== expectedSpaceId ||
-    epochRecord.docId !== expectedDocId
-  ) {
-    return fail();
-  }
-
-  const resolved = await resolveVerifiedGraphForScope({
-    epochs: options.epochs,
-    expectedDocId,
-    expectedSpaceId,
-    includeEpoch: epochRecord,
-    trustedGenesisEpochId: options.trustedGenesisEpochId,
-    verifiedGraph: options.verifiedGraph,
-  });
-  if (!resolved.ok) return fail();
-  const { internals, verifiedGraph } = resolved;
-  if (verifiedGraph.excludedEpochIds.has(epochRecord.epochId)) return fail();
-  const graphEpoch = verifiedGraph.epochs.find(
-    (e) => e.epochId === epochRecord.epochId
+  const res = await resolveScopeGraph(
+    spaceId,
+    docId,
+    options.verifiedGraph,
+    options.epochs,
+    options.trustedGenesisEpochId,
+    epochRecord
   );
-  if (!graphEpoch || !deepEqualRecords(graphEpoch, epochRecord)) return fail();
+  if (!res[0]) return fail();
+  const graph = res[1];
+  const byId = res[2][3];
+  const trees = res[2][4];
+  if (graph.excludedEpochIds.has(eid)) return fail();
+  const ep = byId.get(eid);
+  if (!ep || !sameValue(ep, epochRecord)) return fail();
 
-  const member = (
-    verifiedGraph.membersByEpochId.get(epochRecord.epochId) ?? []
-  ).find((m) => m.deviceId === identity.deviceId);
-  const tree = internals.treesByEpochId.get(epochRecord.epochId);
-  const ratchetEpoch = internals.ratchetById.get(epochRecord.epochId);
-  if (!member || !tree || !ratchetEpoch) return fail();
+  const mem = graph.membersByEpochId
+    .get(eid)
+    ?.find((m) => m.deviceId === devId);
+  const tree = trees.get(eid);
+  if (!mem || !tree) return fail();
 
   try {
     const epochKey = await unwrapRatchetEpochKey({
       agreementPrivateKey: identity.agreementKeyPair.privateKey,
-      deviceId: identity.deviceId,
-      epoch: ratchetEpoch,
-      epochsById: internals.ratchetById,
+      deviceId: devId,
+      epoch: ep,
+      epochsById: byId,
       tree,
-      treesByEpochId: internals.treesByEpochId,
+      treesByEpochId: trees,
     });
-    return Object.freeze({ epochKey, ok: true as const, role: member.role });
+    return { epochKey, ok: true, role: mem.role };
   } catch {
     return fail('invalid-ciphertext');
   }
-}
-
-function buildEnvelopeAad(params: {
-  readonly dekId?: string;
-  readonly docId: string;
-  readonly epochId: KeyEpochId;
-  readonly kind: EnvelopeKind;
-  readonly retentionBucket?: string;
-  readonly spaceId: string;
-  readonly version: 1 | 2;
-  readonly writerDeviceId: string;
-}): Uint8Array<ArrayBuffer> {
-  if (params.version === 2) {
-    return encodeInjectiveFields([
-      DOMAIN_ENVELOPE_AAD_V2,
-      params.spaceId,
-      params.docId,
-      params.epochId,
-      params.kind,
-      params.writerDeviceId,
-      params.retentionBucket ?? '',
-      params.dekId ?? '',
-    ]);
-  }
-  return encodeInjectiveFields([
-    DOMAIN_ENVELOPE_AAD_V1,
-    params.spaceId,
-    params.docId,
-    params.epochId,
-    params.kind,
-    params.writerDeviceId,
-  ]);
-}
-
-async function resolveEnvelopeAesKey(
-  key: CryptoKey,
-  info: Uint8Array<ArrayBuffer>,
-  salt: Uint8Array<ArrayBuffer>,
-  usage: 'decrypt' | 'encrypt'
-): Promise<CryptoKey> {
-  if (key.algorithm.name === 'HKDF') {
-    return getSubtle().deriveKey(
-      { hash: 'SHA-256', info, name: 'HKDF', salt },
-      key,
-      { length: 256, name: 'AES-GCM' },
-      false,
-      [usage]
-    );
-  }
-  return key;
 }
 
 /** Encrypts and signs plaintext into a v1 or v2 encrypted envelope. */
@@ -1453,249 +1104,230 @@ export async function encryptEnvelope(
     spaceId: string;
   }>
 ): Promise<EncryptedEnvelope> {
-  if (
-    options.baseAnchor !== undefined &&
-    !isValidRelayBaseVersionAnchor(options.baseAnchor)
-  ) {
-    throw new TypeError('Invalid baseAnchor payload on encrypted envelope.');
+  const { baseAnchor: a, dek, docId, identity, kind, spaceId } = options;
+  if (a !== undefined && !isValidRelayBaseVersionAnchor(a)) {
+    throw new TypeError('Invalid baseAnchor');
   }
-  const iv = new Uint8Array(new ArrayBuffer(12));
-  const salt = new Uint8Array(new ArrayBuffer(16));
-  globalThis.crypto.getRandomValues(iv);
-  globalThis.crypto.getRandomValues(salt);
+  const iv = randomBytes(12);
+  const salt = randomBytes(16);
   if (isAllZero(salt)) salt[0] = 1;
 
-  const version = options.dek ? 2 : 1;
-  const aad = buildEnvelopeAad({
-    dekId: options.dek?.dekId,
-    docId: options.docId,
-    epochId: options.epochRecord.epochId,
-    kind: options.kind,
-    retentionBucket: options.dek?.retentionBucket,
-    spaceId: options.spaceId,
-    version,
-    writerDeviceId: options.identity.deviceId,
-  });
+  const baseAnchor: RelayBaseVersionAnchor | undefined = a
+    ? {
+        ...(a.baseFrontiers !== undefined
+          ? { baseFrontiers: [...a.baseFrontiers] }
+          : {}),
+        ...(a.dagDigest !== undefined ? { dagDigest: a.dagDigest } : {}),
+        ...(a.revision !== undefined ? { revision: a.revision } : {}),
+      }
+    : undefined;
 
-  const baseKey = options.dek?.dekKey ?? options.epochKey;
-  const aesKey = await resolveEnvelopeAesKey(baseKey, aad, salt, 'encrypt');
-  const cipher = await getSubtle().encrypt(
-    { additionalData: aad, iv, name: 'AES-GCM' },
-    aesKey,
+  const meta = {
+    algorithm: ENV_ALG,
+    ...(baseAnchor ? { baseAnchor } : {}),
+    docId,
+    epochId: options.epochRecord.epochId,
+    iv: toBase64Url(iv),
+    kind,
+    salt: toBase64Url(salt),
+    spaceId,
+    writerDeviceId: identity.deviceId,
+    ...(dek
+      ? {
+          dekId: dek.dekId,
+          retentionBucket: dek.retentionBucket,
+          version: 2 as const,
+        }
+      : { version: 1 as const }),
+  };
+
+  const ct = await aesGcmHkdf(
+    'encrypt',
+    dek?.dekKey ?? options.epochKey,
+    buildEnvelopeAad({ ...meta, ciphertext: '' }),
+    salt,
+    iv,
     toBytes(options.plaintext)
   );
-  const ciphertext = toBase64Url(new Uint8Array(cipher));
-  const ivB64 = toBase64Url(iv);
-  const saltB64 = toBase64Url(salt);
-
+  const unsigned = { ...meta, ciphertext: toBase64Url(ct) };
   const sig = await signEd25519(
-    options.identity.signingKeyPair.privateKey,
-    buildEnvelopeSigData({
-      ...(options.baseAnchor !== undefined
-        ? { baseAnchor: options.baseAnchor }
-        : {}),
-      ciphertext,
-      dekId: options.dek?.dekId,
-      docId: options.docId,
-      epochId: options.epochRecord.epochId,
-      iv: ivB64,
-      kind: options.kind,
-      retentionBucket: options.dek?.retentionBucket,
-      salt: saltB64,
-      spaceId: options.spaceId,
-      version,
-      writerDeviceId: options.identity.deviceId,
-    })
+    identity.signingKeyPair.privateKey,
+    buildEnvelopeSigData(unsigned)
   );
-
-  const normalizedAnchor: RelayBaseVersionAnchor | undefined =
-    options.baseAnchor !== undefined
-      ? Object.freeze({
-          ...(options.baseAnchor.baseFrontiers !== undefined
-            ? {
-                baseFrontiers: Object.freeze([
-                  ...options.baseAnchor.baseFrontiers,
-                ]),
-              }
-            : {}),
-          ...(options.baseAnchor.dagDigest !== undefined
-            ? { dagDigest: options.baseAnchor.dagDigest }
-            : {}),
-          ...(options.baseAnchor.revision !== undefined
-            ? { revision: options.baseAnchor.revision }
-            : {}),
-        })
-      : undefined;
-
-  const common = {
-    algorithm: 'aes-256-gcm+hkdf+ed25519' as const,
-    ...(normalizedAnchor !== undefined ? { baseAnchor: normalizedAnchor } : {}),
-    ciphertext,
-    docId: options.docId,
-    epochId: options.epochRecord.epochId,
-    iv: ivB64,
-    kind: options.kind,
-    salt: saltB64,
-    sig,
-    spaceId: options.spaceId,
-    writerDeviceId: options.identity.deviceId,
-  };
-  return options.dek
-    ? Object.freeze({
-        ...common,
-        dekId: options.dek.dekId,
-        retentionBucket: options.dek.retentionBucket,
-        version: 2 as const,
-      })
-    : Object.freeze({ ...common, version: 1 as const });
+  return { ...unsigned, sig };
 }
 
-/** Evaluates writer authorization, epoch lag, and revocation cutoff for an envelope. */
 export function evaluateEnvelopeRevocationAccess(
-  envelope: EncryptedEnvelope,
-  targetEpoch: KeyEpochRecord,
-  verifiedGraph: VerifiedKeyEpochGraph
+  env: EncryptedEnvelope,
+  targetEp: KeyEpochRecord,
+  graph: VerifiedKeyEpochGraph
 ): Readonly<{
   audit: EnvelopeAuditMetadata;
   cutoffRequired: boolean;
   missingCutoff: boolean;
   revokedCutoff?: VersionVector;
 }> {
-  const byId = new Map<KeyEpochId, KeyEpochRecord>();
-  for (const ep of verifiedGraph.epochs) {
-    byId.set(ep.epochId, ep);
-  }
+  const {
+    convergedMembers,
+    epochs,
+    excludedEpochIds: excl,
+    hasConcurrentHeads,
+    heads,
+    latestEpoch,
+    membersByEpochId: memByEp,
+  } = graph;
+  const tid = targetEp.epochId;
+  const byId = new Map(epochs.map((e) => [e.epochId, e]));
+  const ancs = collectAncestorEpochIds([tid], byId);
+  const wid = env.writerDeviceId;
+  const canWrite = (ms?: readonly E2eeEpochMember[]) =>
+    (ms ?? []).some((m) => m.deviceId === wid && m.role !== 'read');
+  const writerAuthorizedAtHead = canWrite(convergedMembers);
 
-  const ancestors = new Set<KeyEpochId>([targetEpoch.epochId]);
-  const queue: KeyEpochId[] = [...targetEpoch.parentEpochIds];
-  while (queue.length > 0) {
-    const pid = queue.shift();
-    if (pid === undefined || ancestors.has(pid)) continue;
-    ancestors.add(pid);
-    const parent = byId.get(pid);
-    if (parent) {
-      for (const grand of parent.parentEpochIds) {
-        if (!ancestors.has(grand)) queue.push(grand);
-      }
-    }
-  }
+  let cutoffReq = false;
+  let missing = false;
+  let cutoff: VersionVector | undefined;
 
-  const writerAuthorizedAtHead = verifiedGraph.convergedMembers.some(
-    (m) => m.deviceId === envelope.writerDeviceId && m.role !== 'read'
-  );
-
-  let cutoffRequired = false;
-  let missingCutoff = false;
-  let intersectedCutoff: VersionVector | undefined;
-
-  for (const other of verifiedGraph.epochs) {
+  for (const ep of epochs) {
+    const eid = ep.epochId;
+    if (ancs.has(eid) || excl.has(eid) || canWrite(memByEp.get(eid))) continue;
+    const explicit = ep.ops.some(
+      (o) =>
+        (o.kind === 'revoke' && o.deviceId === wid) ||
+        (o.kind === 'set-role' && o.deviceId === wid && o.role === 'read')
+    );
+    const liveP = ep.parentEpochIds.filter((p) => !excl.has(p));
     if (
-      ancestors.has(other.epochId) ||
-      verifiedGraph.excludedEpochIds.has(other.epochId)
+      !explicit &&
+      (!liveP.length || !liveP.every((p) => canWrite(memByEp.get(p))))
     ) {
       continue;
     }
-
-    const otherMembers =
-      verifiedGraph.membersByEpochId.get(other.epochId) ?? [];
-    const otherWriter = otherMembers.find(
-      (m) => m.deviceId === envelope.writerDeviceId
-    );
-    const hasWriteInOther =
-      otherWriter !== undefined && otherWriter.role !== 'read';
-    if (hasWriteInOther) continue;
-
-    const explicitWriteLoss = other.ops.some(
-      (op) =>
-        (op.kind === 'revoke' && op.deviceId === envelope.writerDeviceId) ||
-        (op.kind === 'set-role' &&
-          op.deviceId === envelope.writerDeviceId &&
-          op.role === 'read')
-    );
-    const nonExcludedParents = other.parentEpochIds.filter(
-      (pid) => !verifiedGraph.excludedEpochIds.has(pid)
-    );
-    const allParentsHadWrite =
-      nonExcludedParents.length > 0 &&
-      nonExcludedParents.every((pid) => {
-        const pm = (verifiedGraph.membersByEpochId.get(pid) ?? []).find(
-          (m) => m.deviceId === envelope.writerDeviceId
-        );
-        return pm !== undefined && pm.role !== 'read';
-      });
-
-    if (!explicitWriteLoss && !allParentsHadWrite) continue;
-
-    cutoffRequired = true;
-    if (
-      other.revokedCutoff === undefined ||
-      !isValidRevokedCutoffMap(other.revokedCutoff) ||
-      !Object.hasOwn(other.revokedCutoff, envelope.writerDeviceId)
-    ) {
-      missingCutoff = true;
-    } else if (intersectedCutoff === undefined) {
-      intersectedCutoff = Object.freeze({ ...other.revokedCutoff });
+    cutoffReq = true;
+    const rc = ep.revokedCutoff;
+    if (!rc || !isValidCutoff(rc) || !Object.hasOwn(rc, wid)) {
+      missing = true;
+    } else if (!cutoff) {
+      cutoff = { ...rc };
     } else {
-      const tightened: Record<string, number> = {};
-      for (const [peer, prevLimit] of Object.entries(intersectedCutoff)) {
-        if (
-          !isSafeObjectKey(peer) ||
-          !Object.hasOwn(other.revokedCutoff, peer)
-        ) {
-          continue;
+      const next: Record<string, number> = {};
+      for (const [k, v] of Object.entries(cutoff)) {
+        if (isSafeObjectKey(k) && Object.hasOwn(rc, k)) {
+          next[k] = Math.min(v, rc[k]);
         }
-        tightened[peer] = Math.min(prevLimit, other.revokedCutoff[peer]);
       }
-      intersectedCutoff = Object.freeze(tightened);
+      cutoff = next;
     }
   }
 
   if (
-    cutoffRequired &&
-    (intersectedCutoff === undefined ||
-      !Object.hasOwn(intersectedCutoff, envelope.writerDeviceId))
+    (cutoffReq && (!cutoff || !Object.hasOwn(cutoff, wid))) ||
+    (!writerAuthorizedAtHead && !cutoffReq)
   ) {
-    missingCutoff = true;
+    cutoffReq = true;
+    missing = true;
   }
 
-  if (!writerAuthorizedAtHead && !cutoffRequired) {
-    cutoffRequired = true;
-    missingCutoff = true;
+  const headIds = heads.map((h) => h.epochId);
+  const isHead = headIds.includes(tid);
+  return {
+    audit: {
+      epochDepth: targetEp.depth,
+      epochId: tid,
+      epochLag: Math.max(0, latestEpoch.depth - targetEp.depth),
+      headEpochIds: headIds,
+      status: cutoffReq
+        ? 'revoked-cutoff'
+        : isHead
+          ? hasConcurrentHeads
+            ? 'concurrent-branch'
+            : 'current'
+          : 'lagging',
+      writerAuthorizedAtHead,
+      writerDeviceId: wid,
+    },
+    cutoffRequired: cutoffReq,
+    missingCutoff: missing,
+    ...(cutoff ? { revokedCutoff: cutoff } : {}),
+  };
+}
+
+export async function verifyEnvelopeAuthAndAccess<
+  TMalformed extends 'invalid-ciphertext' | 'invalid-signature',
+>(
+  env: EncryptedEnvelope,
+  graph: VerifiedKeyEpochGraph,
+  malformedReason: TMalformed
+): Promise<
+  | readonly [
+      true,
+      ReturnType<typeof evaluateEnvelopeRevocationAccess>,
+      KeyEpochRecord,
+      'admin' | 'edit',
+      Uint8Array<ArrayBuffer>,
+      Uint8Array<ArrayBuffer>,
+      Uint8Array<ArrayBuffer>,
+    ]
+  | readonly [
+      false,
+      (
+        | TMalformed
+        | 'invalid-signature'
+        | 'key-pending'
+        | 'unauthorized'
+        | 'unsupported-version'
+      ),
+      string,
+      readonly KeyEpochId[],
+    ]
+> {
+  const heads = graph.heads.map((h) => h.epochId);
+  if (env.version !== 1 && env.version !== 2) {
+    return [false, 'unsupported-version', 'Unsupported version', heads];
   }
-
-  const epochLag = Math.max(
-    0,
-    verifiedGraph.latestEpoch.depth - targetEpoch.depth
-  );
-  const isHead = verifiedGraph.heads.some(
-    (h) => h.epochId === targetEpoch.epochId
-  );
-  const status: EnvelopeLagStatus = cutoffRequired
-    ? 'revoked-cutoff'
-    : isHead
-      ? verifiedGraph.hasConcurrentHeads
-        ? 'concurrent-branch'
-        : 'current'
-      : 'lagging';
-
-  const audit: EnvelopeAuditMetadata = Object.freeze({
-    epochDepth: targetEpoch.depth,
-    epochId: targetEpoch.epochId,
-    epochLag,
-    headEpochIds: Object.freeze(verifiedGraph.heads.map((h) => h.epochId)),
-    status,
-    writerAuthorizedAtHead,
-    writerDeviceId: envelope.writerDeviceId,
-  });
-
-  return Object.freeze({
-    audit,
-    cutoffRequired,
-    missingCutoff,
-    ...(intersectedCutoff !== undefined
-      ? { revokedCutoff: intersectedCutoff }
-      : {}),
-  });
+  const ep = graph.epochs.find((e) => e.epochId === env.epochId);
+  if (!ep) return [false, 'key-pending', 'Unknown key epoch', heads];
+  const eid = ep.epochId;
+  if (graph.excludedEpochIds.has(eid)) {
+    return [false, 'unauthorized', 'Excluded epoch', heads];
+  }
+  const writer = graph.membersByEpochId
+    .get(eid)
+    ?.find((m) => m.deviceId === env.writerDeviceId);
+  if (!writer || writer.role === 'read') {
+    return [false, 'unauthorized', 'Writer unauthorized', heads];
+  }
+  let iv: Uint8Array<ArrayBuffer>;
+  let salt: Uint8Array<ArrayBuffer>;
+  let ct: Uint8Array<ArrayBuffer>;
+  try {
+    [iv, salt, ct] = decodeAeadParams(env.iv, env.salt, env.ciphertext);
+  } catch {
+    return [false, malformedReason, 'Invalid envelope encoding', heads];
+  }
+  if (
+    !(await verifyEd25519(
+      writer.signingPublicKey,
+      env.sig,
+      buildEnvelopeSigData(env)
+    ))
+  ) {
+    return [
+      false,
+      'invalid-signature',
+      'Envelope signature verification failed',
+      heads,
+    ];
+  }
+  return [
+    true,
+    evaluateEnvelopeRevocationAccess(env, ep, graph),
+    ep,
+    writer.role,
+    iv,
+    salt,
+    ct,
+  ];
 }
 
 /** Verifies, authorizes, and decrypts an encrypted envelope for a device identity. */
@@ -1729,140 +1361,85 @@ export async function decryptEnvelope(
       reason: UnreadableEnvelopeReason;
     }>
 > {
+  const {
+    allowRevokedWithCutoff,
+    envelope: env,
+    epochs,
+    expectedDocId: docId,
+    expectedSpaceId: spaceId,
+    identity,
+    resolveDek,
+    trustedGenesisEpochId: tGen,
+    verifiedGraph: vg,
+  } = options;
   const fail = (
     reason: UnreadableEnvelopeReason,
     audit?: EnvelopeAuditMetadata
-  ) =>
-    Object.freeze({
-      ...(audit ? { audit } : {}),
-      ok: false as const,
-      reason,
-    });
-
-  const { envelope } = options;
-  if (
-    envelope.docId !== options.expectedDocId ||
-    envelope.spaceId !== options.expectedSpaceId
-  ) {
+  ) => ({ ...(audit ? { audit } : {}), ok: false as const, reason });
+  if (env.docId !== docId || env.spaceId !== spaceId) {
     return fail('unauthorized');
   }
-  if (envelope.version !== 1 && envelope.version !== 2) {
+  if (env.version !== 1 && env.version !== 2) {
     return fail('unsupported-version');
   }
 
-  const resolvedGraph = await resolveVerifiedGraphForScope({
-    epochs: options.epochs,
-    expectedDocId: options.expectedDocId,
-    expectedSpaceId: options.expectedSpaceId,
-    trustedGenesisEpochId: options.trustedGenesisEpochId,
-    verifiedGraph: options.verifiedGraph,
-  });
-  if (!resolvedGraph.ok) return fail(resolvedGraph.reason);
-  const { verifiedGraph } = resolvedGraph;
+  const sg = await resolveScopeGraph(spaceId, docId, vg, epochs, tGen);
+  if (!sg[0]) return fail(sg[1]);
+  const graph = sg[1];
 
-  const epoch = verifiedGraph.epochs.find(
-    (e) => e.epochId === envelope.epochId
+  const auth = await verifyEnvelopeAuthAndAccess(
+    env,
+    graph,
+    'invalid-ciphertext'
   );
-  if (!epoch) return fail('key-pending');
-  if (verifiedGraph.excludedEpochIds.has(epoch.epochId)) {
-    return fail('unauthorized');
-  }
+  if (!auth[0]) return fail(auth[1]);
+  const [, access, ep, role, iv, salt, ct] = auth;
+  const { audit, cutoffRequired, missingCutoff, revokedCutoff } = access;
 
-  const writer = (verifiedGraph.membersByEpochId.get(epoch.epochId) ?? []).find(
-    (m) => m.deviceId === envelope.writerDeviceId
-  );
-  if (!writer || writer.role === 'read') return fail('unauthorized');
-
-  let iv: Uint8Array<ArrayBuffer>;
-  let salt: Uint8Array<ArrayBuffer>;
-  let rawCiphertext: Uint8Array<ArrayBuffer>;
-  try {
-    iv = fromBase64Url(envelope.iv);
-    salt = fromBase64Url(envelope.salt);
-    rawCiphertext = fromBase64Url(envelope.ciphertext);
-  } catch {
-    return fail('invalid-ciphertext');
-  }
-  if (iv.byteLength !== 12 || salt.byteLength !== 16 || isAllZero(salt)) {
-    return fail('invalid-ciphertext');
-  }
-
-  const sigValid = await verifyEd25519(
-    writer.signingPublicKey,
-    envelope.sig,
-    buildEnvelopeSigData(envelope)
-  );
-  if (!sigValid) return fail('invalid-signature');
-
-  const access = evaluateEnvelopeRevocationAccess(
-    envelope,
-    epoch,
-    verifiedGraph
-  );
   if (
-    access.cutoffRequired &&
-    (options.allowRevokedWithCutoff !== true ||
-      access.missingCutoff ||
-      access.revokedCutoff === undefined ||
-      !Object.hasOwn(access.revokedCutoff, envelope.writerDeviceId) ||
-      access.revokedCutoff[envelope.writerDeviceId] <= 0)
+    cutoffRequired &&
+    (!allowRevokedWithCutoff ||
+      missingCutoff ||
+      !revokedCutoff ||
+      !Object.hasOwn(revokedCutoff, env.writerDeviceId) ||
+      revokedCutoff[env.writerDeviceId] <= 0)
   ) {
-    return fail('stale-epoch', access.audit);
+    return fail('stale-epoch', audit);
   }
 
-  const unwrapped = await unwrapEpochKey(epoch, options.identity, {
-    expectedDocId: options.expectedDocId,
-    expectedSpaceId: options.expectedSpaceId,
-    ...(options.trustedGenesisEpochId !== undefined
-      ? { trustedGenesisEpochId: options.trustedGenesisEpochId }
-      : {}),
-    verifiedGraph,
+  const unwrapped = await unwrapEpochKey(ep, identity, {
+    expectedDocId: docId,
+    expectedSpaceId: spaceId,
+    ...(tGen !== undefined ? { trustedGenesisEpochId: tGen } : {}),
+    verifiedGraph: graph,
   });
-  if (!unwrapped.ok) return fail(unwrapped.reason, access.audit);
+  if (!unwrapped.ok) return fail(unwrapped.reason, audit);
 
-  let baseKey: CryptoKey;
-  if (envelope.version === 2) {
-    if (!options.resolveDek) return fail('unauthorized', access.audit);
-    const resolvedDek = await options.resolveDek(
-      envelope.epochId,
-      envelope.retentionBucket,
-      envelope.dekId
-    );
-    if (!resolvedDek) return fail('crypto-shredded', access.audit);
-    baseKey = resolvedDek;
-  } else {
-    baseKey = unwrapped.epochKey;
+  let baseKey = unwrapped.epochKey;
+  if (env.version === 2) {
+    if (!resolveDek) return fail('unauthorized', audit);
+    const dek = await resolveDek(env.epochId, env.retentionBucket, env.dekId);
+    if (!dek) return fail('crypto-shredded', audit);
+    baseKey = dek;
   }
-
-  const aad = buildEnvelopeAad({
-    dekId: envelope.version === 2 ? envelope.dekId : undefined,
-    docId: envelope.docId,
-    epochId: envelope.epochId,
-    kind: envelope.kind,
-    retentionBucket:
-      envelope.version === 2 ? envelope.retentionBucket : undefined,
-    spaceId: envelope.spaceId,
-    version: envelope.version,
-    writerDeviceId: envelope.writerDeviceId,
-  });
 
   try {
-    const aesKey = await resolveEnvelopeAesKey(baseKey, aad, salt, 'decrypt');
-    const plain = await getSubtle().decrypt(
-      { additionalData: aad, iv, name: 'AES-GCM' },
-      aesKey,
-      rawCiphertext
+    const plaintext = await aesGcmHkdf(
+      'decrypt',
+      baseKey,
+      buildEnvelopeAad(env),
+      salt,
+      iv,
+      ct
     );
-    return Object.freeze({
-      audit: access.audit,
-      ok: true as const,
-      plaintext: new Uint8Array(plain),
-      ...(access.cutoffRequired && access.revokedCutoff !== undefined
-        ? { revokedCutoff: access.revokedCutoff }
-        : {}),
-      role: writer.role,
-    });
+    return {
+      audit,
+      ok: true,
+      plaintext,
+      ...(cutoffRequired && revokedCutoff ? { revokedCutoff } : {}),
+      role,
+    };
   } catch {
-    return fail('invalid-ciphertext', access.audit);
+    return fail('invalid-ciphertext', audit);
   }
 }

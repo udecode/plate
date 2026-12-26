@@ -1,9 +1,4 @@
-import {
-  type ElementNode,
-  isElementNode,
-  type Path,
-  sameValue,
-} from '../../core';
+import { type ElementNode, isElementNode, sameValue } from '../../core';
 import { isTableCellElement } from '../node-helpers';
 import type { CollectedInlineAuthoredEntry } from '../review/inline';
 
@@ -32,10 +27,9 @@ export const effectivePropDiff = (
   return changed ? { after, before } : null;
 };
 
-export const writesNothing = (entry: CollectedInlineAuthoredEntry): boolean => {
-  if (entry.kind !== 'format' && entry.kind !== 'update') return false;
-  return effectivePropDiff(entry) === null;
-};
+export const writesNothing = (entry: CollectedInlineAuthoredEntry): boolean =>
+  (entry.kind === 'format' || entry.kind === 'update') &&
+  effectivePropDiff(entry) === null;
 
 export const canonicalPropKey = (
   before: Readonly<Record<string, unknown>>,
@@ -49,24 +43,11 @@ export const canonicalPropKey = (
   );
 };
 
-export const isNextSiblingPath = (left: Path, right: Path): boolean => {
-  if (left.length !== right.length || left.length === 0) return false;
-  for (let i = 0; i < left.length - 1; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return (left.at(-1) ?? -1) + 1 === (right.at(-1) ?? -1);
-};
-
 export const spanOfCell = (raw: unknown): number =>
   typeof raw === 'number' && Number.isInteger(raw) && raw > 1 ? raw : 1;
 
-export const isContiguousNums = (nums: readonly number[]): boolean => {
-  if (nums.length === 0) return false;
-  for (let i = 1; i < nums.length; i += 1) {
-    if (nums[i] !== nums[i - 1] + 1) return false;
-  }
-  return true;
-};
+export const isContiguousNums = (nums: readonly number[]): boolean =>
+  nums.length > 0 && nums.every((n, i) => i === 0 || n === nums[i - 1] + 1);
 
 export const isPureColumnSizesSplice = (
   before: unknown,
@@ -75,26 +56,17 @@ export const isPureColumnSizesSplice = (
   places: readonly number[]
 ): boolean => {
   const placeSet = new Set(places);
-  const withoutPlaces = (list: readonly unknown[]) =>
-    list.filter((_, idx) => !placeSet.has(idx));
-  if (action === 'delete') {
-    if (!Array.isArray(before)) return false;
-    if (Array.isArray(after)) {
-      return (
-        before.length === after.length + places.length &&
-        sameValue(withoutPlaces(before), after)
-      );
-    }
-    return after === undefined && withoutPlaces(before).every((x) => x == null);
-  }
-  if (!Array.isArray(after)) return false;
-  if (Array.isArray(before)) {
+  const larger = action === 'delete' ? before : after;
+  const smaller = action === 'delete' ? after : before;
+  if (!Array.isArray(larger)) return false;
+  const remaining = larger.filter((_, idx) => !placeSet.has(idx));
+  if (Array.isArray(smaller)) {
     return (
-      after.length === before.length + places.length &&
-      sameValue(withoutPlaces(after), before)
+      larger.length === smaller.length + places.length &&
+      sameValue(remaining, smaller)
     );
   }
-  return before === undefined && withoutPlaces(after).every((x) => x == null);
+  return smaller === undefined && remaining.every((x) => x == null);
 };
 
 export const isPureColumnSizesMove = (
@@ -111,18 +83,19 @@ export const isPureColumnSizesMove = (
   ) {
     return false;
   }
-  const moved = before.slice(fromIndex, fromIndex + count);
   const remaining = [
     ...before.slice(0, fromIndex),
     ...before.slice(fromIndex + count),
   ];
   if (toIndex < 0 || toIndex > remaining.length) return false;
-  const expected = [
-    ...remaining.slice(0, toIndex),
-    ...moved,
-    ...remaining.slice(toIndex),
-  ];
-  return sameValue(expected, after);
+  return sameValue(
+    [
+      ...remaining.slice(0, toIndex),
+      ...before.slice(fromIndex, fromIndex + count),
+      ...remaining.slice(toIndex),
+    ],
+    after
+  );
 };
 
 const isValidColSize = (v: unknown): boolean =>
@@ -141,33 +114,17 @@ export const isPureColumnSizesSplit = (
       after.every(isValidColSize)
     );
   }
-  if (!Array.isArray(before)) return false;
-  if (after.length !== before.length + extraColumns) return false;
-  for (let col = 0; col < before.length; col += 1) {
-    let ok = true;
-    for (let i = 0; i < col; i += 1) {
-      if (
-        !sameValue(before[i], after[i]) &&
-        !(before[i] === null && isValidColSize(after[i]))
-      ) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) continue;
-    for (let i = col + 1; i < before.length; i += 1) {
-      const target = after[i + extraColumns];
-      if (
-        !sameValue(before[i], target) &&
-        !(before[i] === null && isValidColSize(target))
-      ) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return true;
+  if (!Array.isArray(before) || after.length !== before.length + extraColumns) {
+    return false;
   }
-  return false;
+  const matchesWidth = (b: unknown, a: unknown) =>
+    sameValue(b, a) || (b === null && isValidColSize(a));
+  return before.some((_, col) =>
+    before.every(
+      (b, i) =>
+        i === col || matchesWidth(b, after[i < col ? i : i + extraColumns])
+    )
+  );
 };
 
 export const rectangularWidthOf = (
@@ -185,9 +142,7 @@ export const rectangularWidthOf = (
       const rs = spanOfCell((child as Record<string, unknown>).rowSpan);
       if (ri + rs > rows.length) return null;
       for (let dr = 0; dr < rs; dr += 1) {
-        for (let dc = 0; dc < cs; dc += 1) {
-          occupied[ri + dr].add(col + dc);
-        }
+        for (let dc = 0; dc < cs; dc += 1) occupied[ri + dr].add(col + dc);
       }
       col += cs;
     }
@@ -205,9 +160,12 @@ export const totalCellSpans = (rows: readonly ElementNode[]) => {
     for (const child of r.children) {
       if (!isElementNode(child) || !isTableCellElement(child)) continue;
       cells += 1;
-      const cs = spanOfCell((child as Record<string, unknown>).colSpan);
-      const rs = spanOfCell((child as Record<string, unknown>).rowSpan);
-      if (cs > 1 || rs > 1) spanned += 1;
+      if (
+        spanOfCell((child as Record<string, unknown>).colSpan) > 1 ||
+        spanOfCell((child as Record<string, unknown>).rowSpan) > 1
+      ) {
+        spanned += 1;
+      }
     }
   }
   return { cells, spanned };

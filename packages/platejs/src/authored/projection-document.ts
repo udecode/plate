@@ -17,7 +17,6 @@ import {
   resolveExtendedInlineProjectionNodes,
 } from './projection-extended';
 import { resolveInlineAuthoredNodes } from './projection-inline';
-import { isPlainRec } from './projection-inline-helpers';
 import {
   type AuthoredDocumentProjection,
   type AuthoredFormatProjection,
@@ -26,6 +25,7 @@ import {
   type SuggestionRecord,
 } from './projection-suggestions';
 import type { AuthoredProjectionRefusal } from './types';
+import { forEachDocRoot, getDocVerdicts } from './verdict-helpers';
 
 function clonePathAndApplyLeafText(
   nodes: readonly Descendant[],
@@ -72,10 +72,7 @@ function clonePathAndApplyLeafText(
     (target as { children: readonly Descendant[] }).children = nextChildren;
     return nextList;
   }
-  const nextEl: ElementNode = {
-    ...target,
-    children: nextChildren,
-  };
+  const nextEl: ElementNode = { ...target, children: nextChildren };
   recordProjectedNodeOrigin(nextEl, target);
   clonedSet.add(nextEl);
   nextList[idx] = nextEl;
@@ -125,17 +122,20 @@ function stripAuthoredRecords(
   records: DocumentValue['records']
 ): DocumentValue['records'] {
   if (!records) return undefined;
-  const next: Record<
-    string,
-    Readonly<Record<string, Readonly<Record<string, unknown>>>>
-  > = Object.create(null) as Record<
+  const next = Object.create(null) as Record<
     string,
     Readonly<Record<string, Readonly<Record<string, unknown>>>>
   >;
   let count = 0;
   for (const col of Object.keys(records)) {
-    if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
-    if (col === 'suggestions' || col.startsWith('authored-')) continue;
+    if (
+      !isSafeObjectKey(col) ||
+      !Object.hasOwn(records, col) ||
+      col === 'suggestions' ||
+      col.startsWith('authored-')
+    ) {
+      continue;
+    }
     next[col] = cloneRecordSet(records[col]);
     count += 1;
   }
@@ -170,8 +170,6 @@ function pruneHiddenRoots(
   }
   if (!owned.size) return;
 
-  // Independent named roots are entry points alongside the main document.
-  // A shared root stays visible through any surviving chain of owners.
   const visible = new Set(names.filter((name) => !owned.has(name)));
   collectChildRoots(children, visible);
   for (const name of visible) {
@@ -180,6 +178,37 @@ function pruneHiddenRoots(
   for (const name of owned) {
     if (!visible.has(name)) delete roots[name];
   }
+}
+
+export function resolveProjectedAuthoredList(
+  nodes: readonly Descendant[],
+  suggestions: readonly SuggestionRecord[],
+  mode: AuthoredFormatProjection,
+  pendingIds: Set<string>,
+  counter: { value: number },
+  verdicts: Readonly<Record<string, unknown>> | undefined,
+  useExtended?: boolean,
+  schemaLess = false,
+  rootKey?: string
+): Descendant[] {
+  const afterRecord = projectAuthoredNodes(nodes, suggestions, mode, rootKey);
+  const extended = useExtended ?? hasExtendedInlineMarks(afterRecord);
+  return extended
+    ? resolveExtendedInlineProjectionNodes(
+        afterRecord,
+        mode,
+        schemaLess,
+        false,
+        verdicts
+      )
+    : resolveInlineAuthoredNodes(
+        afterRecord,
+        mode,
+        pendingIds,
+        counter,
+        verdicts,
+        schemaLess
+      );
 }
 
 export function projectDocumentAuthored(
@@ -191,74 +220,37 @@ export function projectDocumentAuthored(
 ): { readonly document: DocumentValue; readonly inlinePending: number } {
   const pendingIds = new Set<string>();
   const counter = { value: 1 };
-
-  const rawVerdicts = value.records?.['authored-verdicts'];
-  const verdicts =
-    isPlainRec(rawVerdicts) && Object.keys(rawVerdicts).length > 0
-      ? rawVerdicts
-      : undefined;
-
+  const verdicts = getDocVerdicts(value.records);
   const needsExtended =
     hasExtendedInlineMarks(value.children) ||
     (value.roots !== undefined &&
-      Object.values(value.roots).some((nodes) =>
-        hasExtendedInlineMarks(nodes)
-      ));
+      Object.values(value.roots).some(hasExtendedInlineMarks));
 
-  const resolveNodes = (nodes: readonly Descendant[]) =>
-    needsExtended
-      ? resolveExtendedInlineProjectionNodes(
-          nodes,
-          mode,
-          schemaLess,
-          false,
-          verdicts
-        )
-      : resolveInlineAuthoredNodes(
-          nodes,
-          mode,
-          pendingIds,
-          counter,
-          verdicts,
-          schemaLess
-        );
-
-  const afterRecordChildren = projectAuthoredNodes(
-    value.children,
-    suggestions,
-    mode
-  );
-  const children = resolveNodes(afterRecordChildren);
-  if (needsExtended) {
-    countExtendedPendingInlineIds(
-      value.children,
-      undefined,
-      [],
+  const projectNodes = (nodes: readonly Descendant[], rootKey?: string) => {
+    const out = resolveProjectedAuthoredList(
+      nodes,
+      suggestions,
+      mode,
       pendingIds,
-      verdicts
+      counter,
+      verdicts,
+      needsExtended,
+      schemaLess,
+      rootKey
     );
-  }
+    if (needsExtended) {
+      countExtendedPendingInlineIds(nodes, rootKey, [], pendingIds, verdicts);
+    }
+    return out;
+  };
 
+  const children = projectNodes(value.children);
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
   if (value.roots) {
     nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
     for (const rKey of Object.keys(value.roots)) {
-      if (!isSafeObjectKey(rKey) || !Object.hasOwn(value.roots, rKey)) continue;
-      const afterRecordRoot = projectAuthoredNodes(
-        value.roots[rKey],
-        suggestions,
-        mode,
-        rKey
-      );
-      nextRoots[rKey] = resolveNodes(afterRecordRoot);
-      if (needsExtended) {
-        countExtendedPendingInlineIds(
-          value.roots[rKey],
-          rKey,
-          [],
-          pendingIds,
-          verdicts
-        );
+      if (isSafeObjectKey(rKey) && Object.hasOwn(value.roots, rKey)) {
+        nextRoots[rKey] = projectNodes(value.roots[rKey], rKey);
       }
     }
     pruneHiddenRoots(value, children, nextRoots);
@@ -279,26 +271,6 @@ export function projectDocumentAuthored(
     },
     inlinePending: pendingIds.size,
   };
-}
-
-function projectBaseAuthoredDocument(
-  doc: DocumentValue,
-  options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
-): AuthoredDocumentProjection | AuthoredProjectionRefusal {
-  const suggestions = readSuggestionsFromValue(doc);
-  const { document: projected, inlinePending } = projectDocumentAuthored(
-    doc,
-    suggestions,
-    options.projection,
-    true,
-    !options.editor
-  );
-  return Object.freeze({
-    diagnostics: Object.freeze([]),
-    document: projected as AuthoredDocumentProjection['document'],
-    ok: true as const,
-    pending: suggestions.length + inlinePending,
-  });
 }
 
 /**
@@ -327,30 +299,35 @@ export function projectAuthoredDocument(
   doc: DocumentValue,
   options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
 ): AuthoredDocumentProjection | AuthoredProjectionRefusal {
-  return projectBaseAuthoredDocument(doc, options);
+  const suggestions = readSuggestionsFromValue(doc);
+  const { document: projected, inlinePending } = projectDocumentAuthored(
+    doc,
+    suggestions,
+    options.projection,
+    true,
+    !options.editor
+  );
+  return Object.freeze({
+    diagnostics: Object.freeze([]),
+    document: projected as AuthoredDocumentProjection['document'],
+    ok: true as const,
+    pending: suggestions.length + inlinePending,
+  });
 }
 
-const hasInlineAuthoredCandidate = (nodes: readonly Descendant[]): boolean => {
-  for (const node of nodes) {
+const hasInlineAuthoredCandidate = (nodes: readonly Descendant[]): boolean =>
+  nodes.some((node) => {
     const rec = node as Record<string, unknown>;
-    if (
+    return (
       rec.authored !== undefined ||
       rec.suggestion === true ||
-      rec.type === 'suggestion'
-    ) {
-      return true;
-    }
-    for (const key of Object.keys(rec)) {
-      if (key.startsWith('suggestion_') && rec[key] !== undefined) {
-        return true;
-      }
-    }
-    if (isElementNode(node) && hasInlineAuthoredCandidate(node.children)) {
-      return true;
-    }
-  }
-  return false;
-};
+      rec.type === 'suggestion' ||
+      Object.keys(rec).some(
+        (key) => key.startsWith('suggestion_') && rec[key] !== undefined
+      ) ||
+      (isElementNode(node) && hasInlineAuthoredCandidate(node.children))
+    );
+  });
 
 /**
  * Checks whether a document carries any unsettled pending authored suggestions
@@ -358,27 +335,22 @@ const hasInlineAuthoredCandidate = (nodes: readonly Descendant[]): boolean => {
  * `records.suggestions`, and named roots).
  */
 export function hasPendingAuthoredDocument(doc: DocumentValue): boolean {
-  const hasRecordCandidate =
-    (doc.records?.suggestions !== undefined &&
-      Object.keys(doc.records.suggestions).length > 0) ||
-    (doc.records?.['authored-changes'] !== undefined &&
-      Object.keys(doc.records['authored-changes']).length > 0) ||
-    (doc.records?.['authored-contexts'] !== undefined &&
-      Object.keys(doc.records['authored-contexts']).length > 0);
-
-  if (
-    !hasRecordCandidate &&
-    !hasInlineAuthoredCandidate(doc.children) &&
-    !(
-      doc.roots &&
-      Object.values(doc.roots).some(
-        (rootNodes) =>
-          Array.isArray(rootNodes) && hasInlineAuthoredCandidate(rootNodes)
-      )
-    )
-  ) {
-    return false;
+  let hasCandidate = (
+    ['suggestions', 'authored-changes', 'authored-contexts'] as const
+  ).some(
+    (col) =>
+      doc.records?.[col] !== undefined &&
+      Object.keys(doc.records[col]).length > 0
+  );
+  if (!hasCandidate) {
+    forEachDocRoot(doc, (nodes) => {
+      if (!hasCandidate && hasInlineAuthoredCandidate(nodes)) {
+        hasCandidate = true;
+      }
+    });
   }
-
-  return projectAuthoredDocument(doc, { projection: 'accepted' }).pending > 0;
+  return (
+    hasCandidate &&
+    projectAuthoredDocument(doc, { projection: 'accepted' }).pending > 0
+  );
 }

@@ -1,51 +1,26 @@
-import {
-  type Descendant,
-  type DocumentValue,
-  isElementNode,
-  isSafeObjectKey,
-  type Path,
-  type ReadView,
-} from '../../core';
+import type { Descendant, DocumentValue, Path, ReadView } from '../../core';
 import {
   filterSuggestionsByPreView,
   prepareAuthoredProjection,
 } from '../pre-view';
 import type { SuggestionRecord } from '../projection';
 import type { AuthoredReview } from '../types';
-
-function findNodePathInTree(
-  nodes: readonly Descendant[],
-  target: object,
-  prefix: readonly number[] = []
-): Path | null {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const cur = nodes[i];
-    const path = [...prefix, i];
-    if (cur === target) return path;
-    if (isElementNode(cur)) {
-      const hit = findNodePathInTree(cur.children, target, path);
-      if (hit) return hit;
-    }
-  }
-  return null;
-}
+import { walkDocPreOrder } from '../verdict-helpers';
 
 export function findNodeLocationInDoc(
   doc: DocumentValue,
   node: object
 ): { readonly path: Path; readonly root?: string } | null {
-  const mainHit = findNodePathInTree(doc.children, node);
-  if (mainHit) return { path: mainHit };
-  if (doc.roots) {
-    for (const rootKey of Object.keys(doc.roots)) {
-      if (!isSafeObjectKey(rootKey) || !Object.hasOwn(doc.roots, rootKey)) {
-        continue;
-      }
-      const hit = findNodePathInTree(doc.roots[rootKey], node);
-      if (hit) return { path: hit, root: rootKey };
+  let hit: { readonly path: Path; readonly root?: string } | null = null;
+  walkDocPreOrder(doc, (cur, path, root) => {
+    if (hit) return true;
+    if (cur === node) {
+      hit = root === undefined ? { path } : { path, root };
+      return true;
     }
-  }
-  return null;
+    return false;
+  });
+  return hit;
 }
 
 export interface AuthoredDocIndex {
@@ -91,31 +66,11 @@ export function buildDocNodeLocationMap(
     object,
     { readonly path: Path; readonly root?: string }
   >();
-  const walk = (
-    nodes: readonly Descendant[],
-    prefix: Path,
-    root?: string
-  ): void => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const cur = nodes[i];
-      const path = [...prefix, i];
-      if (!map.has(cur)) {
-        map.set(cur, root === undefined ? { path } : { path, root });
-      }
-      if (isElementNode(cur) && cur.children.length > 0) {
-        walk(cur.children, path, root);
-      }
+  walkDocPreOrder(doc, (cur, path, root) => {
+    if (!map.has(cur)) {
+      map.set(cur, root === undefined ? { path } : { path, root });
     }
-  };
-  walk(doc.children, []);
-  if (doc.roots) {
-    for (const rootKey of Object.keys(doc.roots)) {
-      if (!isSafeObjectKey(rootKey) || !Object.hasOwn(doc.roots, rootKey)) {
-        continue;
-      }
-      walk(doc.roots[rootKey], [], rootKey);
-    }
-  }
+  });
   return map;
 }
 
@@ -129,18 +84,15 @@ export function getOrBuildAuthoredDocIndex(
   viewMode: 'accepted' | 'proposed' | 'raw'
 ): AuthoredDocIndex {
   let entries = AUTHORED_DOC_INDEX_CACHE.get(rawDoc);
-  if (entries) {
-    for (const entry of entries) {
-      if (
-        entry.readDoc === readDoc &&
-        entry.preViewChildren === preView.children &&
-        entry.preViewRoots === preView.roots &&
-        entry.viewMode === viewMode
-      ) {
-        return entry.index;
-      }
-    }
-  }
+  const cached = entries?.find(
+    (entry) =>
+      entry.readDoc === readDoc &&
+      entry.preViewChildren === preView.children &&
+      entry.preViewRoots === preView.roots &&
+      entry.viewMode === viewMode
+  );
+  if (cached) return cached.index;
+
   const prep = prepareAuthoredProjection(
     rawDoc.children,
     rawDoc.roots,
@@ -150,11 +102,6 @@ export function getOrBuildAuthoredDocIndex(
     prep.maskedMain.size > 0 || prep.maskedRoots.size > 0
       ? { main: prep.maskedMain, roots: prep.maskedRoots }
       : undefined;
-  const suggestions = filterSuggestionsByPreView(
-    rawDoc.children,
-    rawDoc.roots,
-    preView as ReadView
-  );
   const index: AuthoredDocIndex = {
     ...(maskedBlocks ? { maskedBlocks } : {}),
     rawDoc,
@@ -162,7 +109,11 @@ export function getOrBuildAuthoredDocIndex(
     readDoc,
     readNodeLocations: null,
     reviewCache: new WeakMap(),
-    suggestions,
+    suggestions: filterSuggestionsByPreView(
+      rawDoc.children,
+      rawDoc.roots,
+      preView as ReadView
+    ),
     suggestionsByPath: null,
     viewMode,
   };

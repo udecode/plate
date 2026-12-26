@@ -9,6 +9,14 @@ import {
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
 import {
+  getOrInit,
+  isFunction,
+  isNumber,
+  isObj,
+  isString,
+  nonEmptyString,
+} from '../../core/plugin-utils';
+import {
   encodeInjectiveFields,
   getSubtle,
   sha256HexFields,
@@ -35,63 +43,61 @@ export async function generateSigningIdentity(
   options: Readonly<{ extractable?: boolean }> = {}
 ): Promise<SigningIdentity> {
   const subtle = getSubtle();
-  const extractable = options.extractable ?? false;
-  const keyPair = await subtle.generateKey('Ed25519', extractable, [
-    'sign',
-    'verify',
-  ]);
-  const raw = new Uint8Array(await subtle.exportKey('raw', keyPair.publicKey));
-  const signingPublicKey = toBase64Url(raw);
-  const did = `did:key:z${signingPublicKey}`;
+  const keyPair = await subtle.generateKey(
+    'Ed25519',
+    options.extractable ?? false,
+    ['sign', 'verify']
+  );
+  const signingPublicKey = toBase64Url(
+    new Uint8Array(await subtle.exportKey('raw', keyPair.publicKey))
+  );
   return Object.freeze({
     algorithm: 'Ed25519' as const,
-    did,
+    did: `did:key:z${signingPublicKey}`,
     privateKey: keyPair.privateKey,
     publicKey: keyPair.publicKey,
     signingPublicKey,
   });
 }
 
+const assertHoldArg = (ok: boolean, msg: string) => {
+  if (!ok) throw new TypeError(msg);
+};
+
 /** Creates and signs a frozen v1 legal hold record for retention enforcement. */
 export async function issueLegalHold(
   options: IssueLegalHoldOptions
 ): Promise<LegalHoldRecord> {
-  if (typeof options.holdId !== 'string' || options.holdId.length === 0) {
-    throw new TypeError('issueLegalHold requires a valid holdId.');
-  }
-  if (typeof options.matterId !== 'string' || options.matterId.length === 0) {
-    throw new TypeError('issueLegalHold requires a valid matterId.');
-  }
-  if (options.mode !== 'compliance' && options.mode !== 'governance') {
-    throw new TypeError(
-      'issueLegalHold mode must be "compliance" or "governance".'
-    );
-  }
+  assertHoldArg(
+    Boolean(nonEmptyString(options.holdId)),
+    'issueLegalHold requires a valid holdId.'
+  );
+  assertHoldArg(
+    Boolean(nonEmptyString(options.matterId)),
+    'issueLegalHold requires a valid matterId.'
+  );
+  assertHoldArg(
+    options.mode === 'compliance' || options.mode === 'governance',
+    'issueLegalHold mode must be "compliance" or "governance".'
+  );
   const issuedAt = options.issuedAt ?? Date.now();
-  if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
-    throw new TypeError(
-      'issueLegalHold issuedAt must be a positive timestamp.'
-    );
-  }
-  if (
-    options.retainUntil !== 'indefinite' &&
-    (!Number.isFinite(options.retainUntil) || options.retainUntil < issuedAt)
-  ) {
-    throw new TypeError(
-      'issueLegalHold retainUntil must be "indefinite" or a timestamp >= issuedAt.'
-    );
-  }
+  assertHoldArg(
+    Number.isFinite(issuedAt) && issuedAt > 0,
+    'issueLegalHold issuedAt must be a positive timestamp.'
+  );
+  assertHoldArg(
+    options.retainUntil === 'indefinite' ||
+      (Number.isFinite(options.retainUntil) && options.retainUntil >= issuedAt),
+    'issueLegalHold retainUntil must be "indefinite" or a timestamp >= issuedAt.'
+  );
 
-  const issuerDid =
-    typeof options.issuer.did === 'string' && options.issuer.did.length > 0
-      ? options.issuer.did
-      : 'did:key:anonymous';
+  const issuerDid = nonEmptyString(options.issuer.did) ?? 'did:key:anonymous';
   const privateKey =
     options.issuer.privateKey ??
     ('signingKeyPair' in options.issuer
       ? options.issuer.signingKeyPair?.privateKey
       : undefined);
-  const scopeCopy = cloneValue(options.scope);
+  const scope = cloneValue(options.scope);
   const holdHash = await sha256HexFields([
     'legal-hold-v1',
     options.holdId,
@@ -100,7 +106,7 @@ export async function issueLegalHold(
     String(issuedAt),
     String(options.retainUntil),
     issuerDid,
-    JSON.stringify(scopeCopy),
+    JSON.stringify(scope),
   ]);
   const signature = privateKey
     ? await signEd25519(
@@ -117,12 +123,12 @@ export async function issueLegalHold(
     kind: 'legal-hold' as const,
     matterId: options.matterId,
     mode: options.mode,
-    ...(options.reason !== undefined ? { reason: options.reason } : {}),
-    ...(options.releaseAuthorities !== undefined
-      ? { releaseAuthorities: Object.freeze([...options.releaseAuthorities]) }
-      : {}),
+    ...(options.reason !== undefined && { reason: options.reason }),
+    ...(options.releaseAuthorities !== undefined && {
+      releaseAuthorities: Object.freeze([...options.releaseAuthorities]),
+    }),
     retainUntil: options.retainUntil,
-    scope: scopeCopy,
+    scope,
     sequence: 1,
     signature,
     version: 1 as const,
@@ -132,32 +138,43 @@ export async function issueLegalHold(
 /** Creates an in-memory `SyncStorage` implementation for tests and local servers. */
 export function memoryStorage(): SyncStorage {
   const rooms = new Map<string, StoredRoom>();
-  const makeDefaultRoom = (room: string, create?: any): StoredRoom => {
-    const raw = typeof create === 'function' ? create() : create;
+  const normalizeRoom = (
+    room: string,
+    raw?: Readonly<Partial<StoredRoom>>,
+    defaultAt = 0
+  ): StoredRoom => {
+    const log = Array.isArray(raw?.log)
+      ? cloneValue(raw.log as WireEnvelopeV4[])
+      : [];
+    const revision = isNumber(raw?.revision) ? raw.revision : 0;
     return {
-      at: Date.now(),
+      at: isNumber(raw?.at) ? raw.at : (log.at(-1)?.timestamp ?? defaultAt),
       document: cloneDocument(raw?.document ?? { children: [] }),
-      epoch: typeof raw?.epoch === 'string' ? raw.epoch : 'epoch-1',
-      log: Array.isArray(raw?.log) ? cloneValue(raw.log) : [],
-      revision: typeof raw?.revision === 'number' ? raw.revision : 0,
+      epoch: isString(raw?.epoch) ? raw.epoch : 'epoch-1',
+      log,
+      revision,
       room,
-      schema: typeof raw?.schema === 'string' ? raw.schema : 'vnext',
+      schema: isString(raw?.schema) ? raw.schema : 'vnext',
       schemaIdentity:
         raw?.schemaIdentity !== undefined ? raw.schemaIdentity : null,
-      version: typeof raw?.version === 'number' ? raw.version : 0,
+      version: isNumber(raw?.version) ? raw.version : revision,
     };
   };
-  const normalizeRoom = (found: StoredRoom): StoredRoom => ({
-    at: found.at ?? found.log.at(-1)?.timestamp ?? 0,
-    document: cloneDocument(found.document),
-    epoch: found.epoch ?? 'epoch-1',
-    log: cloneValue(found.log),
-    revision: found.revision,
-    room: found.room,
-    schema: found.schema ?? 'vnext',
-    schemaIdentity: found.schemaIdentity ?? null,
-    version: found.version ?? found.revision,
-  });
+  const readRoom = (room: string) => {
+    const found = rooms.get(room);
+    return Promise.resolve(found ? normalizeRoom(found.room, found) : null);
+  };
+  const seedRoom = async (room: string, create?: unknown) => {
+    const raw = isFunction(create) ? await create() : create;
+    const stored = normalizeRoom(
+      room,
+      isObj(raw) ? raw : undefined,
+      Date.now()
+    );
+    rooms.set(room, stored);
+    return normalizeRoom(room, stored);
+  };
+
   return {
     deleteRoom: (room) => {
       rooms.delete(room);
@@ -167,7 +184,7 @@ export function memoryStorage(): SyncStorage {
       const found = rooms.get(room);
       if (!found) return Promise.resolve([]);
       const floor =
-        typeof sinceVersion === 'number' && Number.isFinite(sinceVersion)
+        isNumber(sinceVersion) && Number.isFinite(sinceVersion)
           ? Math.max(0, Math.floor(sinceVersion))
           : 0;
       const ceiling =
@@ -177,60 +194,37 @@ export function memoryStorage(): SyncStorage {
       const out: StoredEntry[] = [];
       for (const env of found.log) {
         const ver = env.revision ?? 0;
-        if (ver <= floor) continue;
-        if (ceiling !== undefined && ver > ceiling) continue;
+        if (ver <= floor || (ceiling !== undefined && ver > ceiling)) continue;
         out.push({
           at: env.timestamp,
           change: canonicalAuditChange(env),
-          ...(env.entryMeta ? { entryMeta: cloneValue(env.entryMeta) } : {}),
+          ...(env.entryMeta && { entryMeta: cloneValue(env.entryMeta) }),
           version: ver,
           writer: env.actorId,
         });
       }
       return Promise.resolve(out);
     },
-    load: async (room, create) => {
-      const existing = rooms.get(room);
-      if (existing) return normalizeRoom(existing);
-      const created = makeDefaultRoom(
-        room,
-        typeof create === 'function' ? await create() : create
-      );
-      rooms.set(room, normalizeRoom(created));
-      return normalizeRoom(created);
-    },
-    loadRoom: (room) => {
-      const found = rooms.get(room);
-      return Promise.resolve(found ? normalizeRoom(found) : null);
-    },
-    peek: (room) => {
-      const found = rooms.get(room);
-      return Promise.resolve(found ? normalizeRoom(found) : null);
-    },
-    readSnapshot: (room) => {
-      const found = rooms.get(room);
-      if (!found) return Promise.resolve(null);
-      const normalized = normalizeRoom(found);
-      return Promise.resolve({
-        document: cloneDocument(normalized.document ?? { children: [] }),
-        room: normalized,
-        version: normalized.version ?? normalized.revision,
-      });
+    load: async (room, create) =>
+      (await readRoom(room)) ?? seedRoom(room, create),
+    loadRoom: readRoom,
+    peek: readRoom,
+    readSnapshot: async (room) => {
+      const normalized = await readRoom(room);
+      return normalized
+        ? {
+            document: cloneDocument(normalized.document ?? { children: [] }),
+            room: normalized,
+            version: normalized.version ?? normalized.revision,
+          }
+        : null;
     },
     reset: async (room, create) => {
-      const created = makeDefaultRoom(
-        room,
-        typeof create === 'function' ? await create() : create
-      );
-      rooms.set(room, normalizeRoom(created));
-      return {
-        ok: true,
-        revision: created.revision,
-        room: normalizeRoom(created),
-      };
+      const stored = await seedRoom(room, create);
+      return { ok: true, revision: stored.revision, room: stored };
     },
     saveRoom: (stored) => {
-      rooms.set(stored.room, normalizeRoom(stored));
+      rooms.set(stored.room, normalizeRoom(stored.room, stored));
       return Promise.resolve();
     },
     updateSchema: (room, update) => {
@@ -238,23 +232,19 @@ export function memoryStorage(): SyncStorage {
       if (!existing) {
         return Promise.resolve({ actual: null, ok: false, reason: 'missing' });
       }
-      const next: StoredRoom = {
+      const next = normalizeRoom(room, {
         ...existing,
-        ...(update?.document
-          ? { document: cloneDocument(update.document) }
-          : {}),
-        ...(typeof update?.schema === 'string'
-          ? { schema: update.schema }
-          : {}),
-        ...(update?.schemaIdentity !== undefined
-          ? { schemaIdentity: update.schemaIdentity }
-          : {}),
-      };
-      rooms.set(room, normalizeRoom(next));
+        ...(update?.document && { document: update.document }),
+        ...(isString(update?.schema) && { schema: update.schema }),
+        ...(update?.schemaIdentity !== undefined && {
+          schemaIdentity: update.schemaIdentity,
+        }),
+      });
+      rooms.set(room, next);
       return Promise.resolve({
         ok: true,
         revision: next.revision,
-        room: normalizeRoom(next),
+        room: normalizeRoom(room, next),
       });
     },
   };
@@ -267,11 +257,7 @@ export async function digestDocumentValue(doc: DocumentValue): Promise<string> {
     const hash = new Uint8Array(
       await subtle.digest('SHA-256', new TextEncoder().encode(serialized))
     );
-    let hex = '';
-    for (let i = 0; i < hash.byteLength; i += 1) {
-      hex += hash[i].toString(16).padStart(2, '0');
-    }
-    return hex;
+    return Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('');
   }
   let h = 2_166_136_261;
   for (let i = 0; i < serialized.length; i += 1) {
@@ -285,13 +271,12 @@ function findActiveHoldRecord(
   records: readonly HoldLedgerRecord[] | undefined,
   now = Date.now()
 ): LegalHoldRecord | null {
-  if (!records || records.length === 0) return null;
+  if (!records?.length) return null;
   const holds = new Map<string, LegalHoldRecord>();
   const released = new Set<string>();
   for (const rec of records) {
-    if (rec.kind === 'legal-hold') {
-      holds.set(rec.holdId, rec);
-    } else if (rec.kind === 'legal-hold-extension') {
+    if (rec.kind === 'legal-hold') holds.set(rec.holdId, rec);
+    else if (rec.kind === 'legal-hold-extension') {
       const existing = holds.get(rec.holdId);
       if (existing && rec.retainUntil !== undefined) {
         holds.set(rec.holdId, { ...existing, retainUntil: rec.retainUntil });
@@ -301,8 +286,10 @@ function findActiveHoldRecord(
     }
   }
   for (const hold of holds.values()) {
-    if (released.has(hold.holdId)) continue;
-    if (hold.retainUntil === 'indefinite' || hold.retainUntil > now) {
+    if (
+      !released.has(hold.holdId) &&
+      (hold.retainUntil === 'indefinite' || hold.retainUntil > now)
+    ) {
       return hold;
     }
   }
@@ -321,21 +308,16 @@ function stampMissingBlockIds(
   }
   const claimed = new Set<string>();
   for (const child of doc.children) {
-    if (isElementNode(child) && typeof child.id === 'string' && child.id) {
-      claimed.add(child.id);
-    }
+    const id = isElementNode(child) ? nonEmptyString(child.id) : undefined;
+    if (id) claimed.add(id);
   }
   let next = 1;
   let changed = false;
   const nextChildren = doc.children.map((child) => {
-    if (!isElementNode(child)) return child;
-    if (typeof child.id === 'string' && child.id.length > 0) return child;
+    if (!isElementNode(child) || nonEmptyString(child.id)) return child;
     let id = `el_${next}`;
+    while (claimed.has(id)) id = `el_${(next += 1)}`;
     next += 1;
-    while (claimed.has(id)) {
-      id = `el_${next}`;
-      next += 1;
-    }
     claimed.add(id);
     changed = true;
     return { ...child, id };
@@ -356,56 +338,48 @@ export function createRoomStore(
   const loadedRooms = new Set<string>();
   const roomQueues = new Map<string, Promise<unknown>>();
   const roomHolds = new Map<string, HoldLedgerRecord[]>();
+  const allState = [
+    rooms,
+    roomEpochNums,
+    roomEpochOverrides,
+    loadedRooms,
+    roomQueues,
+    roomHolds,
+  ] as const;
   let serverClientSeq = 0;
 
-  const findActiveHold = (
-    roomName: string,
-    now = Date.now()
-  ): LegalHoldRecord | null =>
-    findActiveHoldRecord(roomHolds.get(roomName), now);
-
-  const getRoomEpoch = (roomName: string): string => {
-    const override = roomEpochOverrides.get(roomName);
-    if (override) return override;
-    const num = roomEpochNums.get(roomName) ?? 1;
-    if (!roomEpochNums.has(roomName)) roomEpochNums.set(roomName, num);
-    return `epoch-${num}`;
-  };
+  const getRoomEpoch = (roomName: string): string =>
+    roomEpochOverrides.get(roomName) ??
+    `epoch-${getOrInit(roomEpochNums, roomName, () => 1)}`;
 
   const syncHydratedEpoch = (roomName: string, epoch?: string): string => {
-    if (typeof epoch === 'string' && epoch.length > 0) {
-      const m = /^epoch-(\d+)$/.exec(epoch);
-      if (m) {
-        roomEpochNums.set(roomName, Number.parseInt(m[1], 10));
-        roomEpochOverrides.delete(roomName);
-      } else {
-        roomEpochOverrides.set(roomName, epoch);
-      }
-      return epoch;
+    const next = nonEmptyString(epoch);
+    if (!next) return getRoomEpoch(roomName);
+    const m = /^epoch-(\d+)$/.exec(next);
+    if (m) {
+      roomEpochNums.set(roomName, Number.parseInt(m[1], 10));
+      roomEpochOverrides.delete(roomName);
+    } else {
+      roomEpochOverrides.set(roomName, next);
     }
-    return getRoomEpoch(roomName);
+    return next;
   };
 
   const resolveRoomName = (roomName?: string): string =>
-    typeof roomName === 'string' && roomName.length > 0
-      ? roomName
-      : defaultRoom;
+    nonEmptyString(roomName) ?? defaultRoom;
 
   const enqueueRoom = <T>(
     roomName: string,
     fn: () => Promise<T>
   ): Promise<T> => {
-    const prev = roomQueues.get(roomName) ?? Promise.resolve();
-    const task = prev.then(fn);
+    const task = (roomQueues.get(roomName) ?? Promise.resolve()).then(fn);
     const settled = task.then(
       () => undefined,
       () => undefined
     );
     roomQueues.set(roomName, settled);
     void settled.then(() => {
-      if (roomQueues.get(roomName) === settled) {
-        roomQueues.delete(roomName);
-      }
+      if (roomQueues.get(roomName) === settled) roomQueues.delete(roomName);
     });
     return task;
   };
@@ -421,9 +395,7 @@ export function createRoomStore(
         const ed = options.editor();
         roomSchema = ed.state.schema;
         const id = ed.state.schema.identity();
-        if (id && typeof id === 'object') {
-          cachedSchemaIdentityValue = cloneValue(id);
-        }
+        if (isObj(id)) cachedSchemaIdentityValue = cloneValue(id);
       } catch {
         cachedSchemaIdentityValue = null;
       }
@@ -448,22 +420,27 @@ export function createRoomStore(
     return { children: [] };
   };
 
+  const makeSeedSpec = (epoch: string) => ({
+    document: createInitialDocument(),
+    epoch,
+    revision: 0,
+    schema: 'vnext',
+    schemaIdentity: getCurrentSchemaIdentity(),
+    version: 0,
+  });
+
   const getRoom = (roomName?: string): SyncServerRoom => {
     const resolved = resolveRoomName(roomName);
-    let r = rooms.get(resolved);
-    if (!r) {
-      r = new SyncServerRoom(
-        createInitialDocument(),
-        {
-          ...roomOptions,
-          epoch: getRoomEpoch(resolved),
-          room: resolved,
-        },
-        roomSchema
-      );
-      rooms.set(resolved, r);
-    }
-    return r;
+    return getOrInit(
+      rooms,
+      resolved,
+      () =>
+        new SyncServerRoom(
+          createInitialDocument(),
+          { ...roomOptions, epoch: getRoomEpoch(resolved), room: resolved },
+          roomSchema
+        )
+    );
   };
 
   const loadStoredRoom = async (
@@ -471,26 +448,22 @@ export function createRoomStore(
   ): Promise<StoredRoom | null> => {
     const { storage } = options;
     if (!storage) return null;
-    if (typeof storage.loadRoom === 'function') {
-      return storage.loadRoom(roomName);
-    }
-    if (typeof storage.loadCheckpoint === 'function') {
-      const cp = await storage.loadCheckpoint(roomName);
-      const steps =
-        typeof storage.loadStepsSince === 'function'
-          ? await storage.loadStepsSince(roomName, cp?.version ?? 0)
-          : [];
-      if (!cp && steps.length === 0) return null;
-      return {
-        document: cp?.document ?? createInitialDocument(),
-        log: steps,
-        revision: cp?.version ?? 0,
-        room: roomName,
-        schema: 'vnext',
-        schemaIdentity: null,
-      };
-    }
-    return null;
+    if (isFunction(storage.loadRoom)) return storage.loadRoom(roomName);
+    if (!isFunction(storage.loadCheckpoint)) return null;
+    const cp = await storage.loadCheckpoint(roomName);
+    const steps = isFunction(storage.loadStepsSince)
+      ? await storage.loadStepsSince(roomName, cp?.version ?? 0)
+      : [];
+    return cp || steps.length
+      ? {
+          document: cp?.document ?? createInitialDocument(),
+          log: steps,
+          revision: cp?.version ?? 0,
+          room: roomName,
+          schema: 'vnext',
+          schemaIdentity: null,
+        }
+      : null;
   };
 
   const saveStoredRoom = async (
@@ -499,17 +472,14 @@ export function createRoomStore(
   ): Promise<void> => {
     const { storage } = options;
     if (!storage) return;
-    if (typeof storage.saveRoom === 'function') {
+    if (isFunction(storage.saveRoom)) {
       await storage.saveRoom(stored);
       return;
     }
-    if (committed && typeof storage.appendSteps === 'function') {
+    if (committed && isFunction(storage.appendSteps)) {
       await storage.appendSteps(stored.room, [committed]);
     }
-    if (
-      stored.document !== undefined &&
-      typeof storage.saveCheckpoint === 'function'
-    ) {
+    if (stored.document !== undefined && isFunction(storage.saveCheckpoint)) {
       await storage.saveCheckpoint(stored.room, {
         at: Date.now(),
         document: stored.document,
@@ -523,60 +493,50 @@ export function createRoomStore(
     persistSeed = false
   ): Promise<SyncServerRoom | null> => {
     if (loadedRooms.has(roomName)) return rooms.get(roomName) ?? null;
-    if (options.storage) {
-      const stored = persistSeed
-        ? await options.storage.load(roomName, () => ({
-            document: createInitialDocument(),
-            epoch: getRoomEpoch(roomName),
-            schema: 'vnext',
-            schemaIdentity: getCurrentSchemaIdentity(),
-            version: 0,
-          }))
-        : await loadStoredRoom(roomName);
-      if (stored) {
-        if (stored.schemaIdentityState === 'corrupt') {
-          throw new Error(`corrupt-schema-identity in room "${roomName}"`);
-        }
-        let hydratedDoc = stored.document ?? createInitialDocument();
-        const targetIdentity = getCurrentSchemaIdentity();
-        if (
-          targetIdentity &&
-          !sameValue(stored.schemaIdentity, targetIdentity)
-        ) {
-          if (typeof options.migrate === 'function') {
-            hydratedDoc = await options.migrate({
-              document: cloneDocument(hydratedDoc),
-              from: stored.schemaIdentity,
-            });
-          }
-          if (typeof options.storage.updateSchema === 'function') {
-            await options.storage.updateSchema(roomName, {
-              document: hydratedDoc,
-              schema: 'vnext',
-              schemaIdentity: targetIdentity,
-            });
-          }
-        }
-        const epoch = syncHydratedEpoch(roomName, stored.epoch);
-        const hydrated = new SyncServerRoom(
-          hydratedDoc,
-          {
-            ...roomOptions,
-            epoch,
-            initialLog: stored.log,
-            initialRevision: stored.revision,
-            room: roomName,
-          },
-          roomSchema
-        );
-        rooms.set(roomName, hydrated);
-        loadedRooms.add(roomName);
-        return hydrated;
-      }
-      return null;
+    if (!options.storage) {
+      loadedRooms.add(roomName);
+      return getRoom(roomName);
     }
+    const stored = persistSeed
+      ? await options.storage.load(roomName, () =>
+          makeSeedSpec(getRoomEpoch(roomName))
+        )
+      : await loadStoredRoom(roomName);
+    if (!stored) return null;
+    if (stored.schemaIdentityState === 'corrupt') {
+      throw new Error(`corrupt-schema-identity in room "${roomName}"`);
+    }
+    let hydratedDoc = stored.document ?? createInitialDocument();
+    const targetIdentity = getCurrentSchemaIdentity();
+    if (targetIdentity && !sameValue(stored.schemaIdentity, targetIdentity)) {
+      if (isFunction(options.migrate)) {
+        hydratedDoc = await options.migrate({
+          document: cloneDocument(hydratedDoc),
+          from: stored.schemaIdentity,
+        });
+      }
+      if (isFunction(options.storage.updateSchema)) {
+        await options.storage.updateSchema(roomName, {
+          document: hydratedDoc,
+          schema: 'vnext',
+          schemaIdentity: targetIdentity,
+        });
+      }
+    }
+    const hydrated = new SyncServerRoom(
+      hydratedDoc,
+      {
+        ...roomOptions,
+        epoch: syncHydratedEpoch(roomName, stored.epoch),
+        initialLog: stored.log,
+        initialRevision: stored.revision,
+        room: roomName,
+      },
+      roomSchema
+    );
+    rooms.set(roomName, hydrated);
     loadedRooms.add(roomName);
-    return getRoom(roomName);
+    return hydrated;
   };
 
   const ensureRoomLoaded = async (
@@ -590,13 +550,28 @@ export function createRoomStore(
     return created;
   };
 
+  const buildStoredRoom = (
+    roomName: string,
+    epoch: string,
+    state: ReturnType<SyncServerRoom['getPersistedState']>
+  ): StoredRoom => ({
+    at: Date.now(),
+    document: state.value,
+    epoch,
+    log: state.log,
+    revision: state.revision,
+    room: roomName,
+    schema: 'vnext',
+    schemaIdentity: getCurrentSchemaIdentity(),
+    version: state.revision,
+  });
+
   return {
     applyHoldRecord: (roomName: string, record: HoldLedgerRecord) => {
       const resolvedRoom = resolveRoomName(roomName);
       return enqueueRoom(resolvedRoom, () => {
-        const list = roomHolds.get(resolvedRoom) ?? [];
+        const list = getOrInit(roomHolds, resolvedRoom, () => []);
         list.push(cloneValue(record));
-        roomHolds.set(resolvedRoom, list);
         return Promise.resolve(
           Object.freeze({
             records: Object.freeze(cloneValue(list)),
@@ -606,22 +581,12 @@ export function createRoomStore(
       });
     },
     clearAll: () => {
-      rooms.clear();
-      roomEpochNums.clear();
-      roomEpochOverrides.clear();
-      loadedRooms.clear();
-      roomQueues.clear();
-      roomHolds.clear();
+      for (const c of allState) c.clear();
     },
     enqueueRoom,
     ensureRoomLoaded,
     evictRoom: (resolvedRoom: string) => {
-      rooms.delete(resolvedRoom);
-      roomEpochNums.delete(resolvedRoom);
-      roomEpochOverrides.delete(resolvedRoom);
-      loadedRooms.delete(resolvedRoom);
-      roomQueues.delete(resolvedRoom);
-      roomHolds.delete(resolvedRoom);
+      for (const c of allState) c.delete(resolvedRoom);
     },
     getCurrentSchemaIdentity,
     getExistingRoom: (roomName: string) => rooms.get(roomName),
@@ -631,7 +596,7 @@ export function createRoomStore(
     hydrateRoomIfPresent,
     isRoomLoaded: (roomName: string) => loadedRooms.has(roomName),
     maybeUnloadRoom: (roomName: string) => {
-      if (findActiveHold(roomName)) return;
+      if (findActiveHoldRecord(roomHolds.get(roomName))) return;
       roomHolds.delete(roomName);
       if (
         options.storage &&
@@ -640,9 +605,7 @@ export function createRoomStore(
       ) {
         rooms.delete(roomName);
         loadedRooms.delete(roomName);
-        if (!roomEpochOverrides.has(roomName)) {
-          roomEpochNums.delete(roomName);
-        }
+        if (!roomEpochOverrides.has(roomName)) roomEpochNums.delete(roomName);
       }
     },
     nextServerClientSeqFor: (room: SyncServerRoom, actorId: string) => {
@@ -661,17 +624,7 @@ export function createRoomStore(
       if (!options.storage) return;
       try {
         await saveStoredRoom(
-          {
-            at: Date.now(),
-            document: nextState.value,
-            epoch,
-            log: nextState.log,
-            revision: nextState.revision,
-            room: roomName,
-            schema: 'vnext',
-            schemaIdentity: getCurrentSchemaIdentity(),
-            version: nextState.revision,
-          },
+          buildStoredRoom(roomName, epoch, nextState),
           committed
         );
         loadedRooms.add(roomName);
@@ -686,24 +639,12 @@ export function createRoomStore(
       epoch: string,
       persisted: ReturnType<SyncServerRoom['getPersistedState']>
     ) => {
-      if (!options.storage) return;
-      const existing = await options.storage.peek?.(roomName);
-      if (!existing) {
-        await saveStoredRoom({
-          at: Date.now(),
-          document: persisted.value,
-          epoch,
-          log: persisted.log,
-          revision: persisted.revision,
-          room: roomName,
-          schema: 'vnext',
-          schemaIdentity: getCurrentSchemaIdentity(),
-          version: persisted.revision,
-        });
+      if (options.storage && !(await options.storage.peek?.(roomName))) {
+        await saveStoredRoom(buildStoredRoom(roomName, epoch, persisted));
       }
     },
     resetEpochState: async (resolvedRoom: string) => {
-      const activeHold = findActiveHold(resolvedRoom);
+      const activeHold = findActiveHoldRecord(roomHolds.get(resolvedRoom));
       if (activeHold) {
         throw new Error(
           `Cannot reset epoch for room "${resolvedRoom}" under active legal hold "${activeHold.holdId}"`
@@ -716,15 +657,8 @@ export function createRoomStore(
       rooms.delete(resolvedRoom);
       loadedRooms.delete(resolvedRoom);
       roomHolds.delete(resolvedRoom);
-      if (typeof options.storage?.reset === 'function') {
-        await options.storage.reset(resolvedRoom, {
-          document: createInitialDocument(),
-          epoch: nextEpoch,
-          revision: 0,
-          schema: 'vnext',
-          schemaIdentity: getCurrentSchemaIdentity(),
-          version: 0,
-        });
+      if (isFunction(options.storage?.reset)) {
+        await options.storage.reset(resolvedRoom, makeSeedSpec(nextEpoch));
       } else if (options.storage?.deleteRoom) {
         await options.storage.deleteRoom(resolvedRoom);
       } else if (options.storage?.clearRoom) {
