@@ -15,7 +15,10 @@ import {
   measureWeightedTextUnits,
 } from '../src/pagination/estimate';
 import { resolveContributedPaginationFlow } from '../src/pagination/footnote-host';
-import { solveLayoutToSliceState } from '../src/pagination/layout-adapter';
+import {
+  buildSnapshotFromSliceState,
+  solveLayoutToSliceState,
+} from '../src/pagination/layout-adapter';
 import { resolvePageMetrics } from '../src/pagination/page-settings';
 import {
   balanceColumnBlocks,
@@ -29,6 +32,7 @@ import {
 import { createFragmentPort } from '../src/subpaths/pagination/react/fragment-port';
 import { createSolverBlockPlacer } from '../src/subpaths/pagination/react/placer';
 import { createIdleSettlementController } from '../src/subpaths/pagination/react/settle';
+import { sameLayoutIntrospector } from '../src/subpaths/pagination/react/stores';
 
 const light = process.argv.includes('--light');
 
@@ -2078,6 +2082,85 @@ async function runInv14(): Promise<void> {
   if (bounded.placements.length > 40) {
     throw new Error(
       `PAG-INV-14[6c] stopAfterBlockIndex did not bound solve: placements=${bounded.placements.length}`
+    );
+  }
+
+  // 7. sameLayoutIntrospector must detect displayPageNumber and section metadata changes
+  const numMetrics = resolvePageMetrics({
+    margins: 20,
+    preset: 'custom',
+    size: { heightPx: 240, widthPx: 440 },
+  });
+  const numSlice = solveLayoutToSliceState(
+    [
+      { collapsedMarginTop: 0, height: 180, key: 'b0' },
+      { collapsedMarginTop: 0, height: 180, key: 'b1' },
+    ],
+    numMetrics
+  );
+  const baseSnap = buildSnapshotFromSliceState(
+    numSlice,
+    { preset: 'letter' },
+    numMetrics,
+    null
+  );
+  const sameSnap = buildSnapshotFromSliceState(
+    numSlice,
+    { preset: 'letter' },
+    numMetrics,
+    null
+  );
+  const renumberedSnap = buildSnapshotFromSliceState(
+    numSlice,
+    {
+      pageNumbering: {
+        position: 'footer',
+        showOnFirstPage: false,
+        startAt: 5,
+      },
+      preset: 'letter',
+    },
+    numMetrics,
+    null
+  );
+  const sectionShiftedSnap = buildSnapshotFromSliceState(
+    {
+      ...numSlice,
+      pages: numSlice.pages.map((p, idx) =>
+        idx === 1 ? { ...p, sectionIndex: 1, sectionPageIndex: 0 } : p
+      ),
+    },
+    { preset: 'letter' },
+    numMetrics,
+    null
+  );
+  if (!sameLayoutIntrospector(baseSnap.introspector, sameSnap.introspector)) {
+    throw new Error(
+      'PAG-INV-14[7a] identical snapshots must compare equal in sameLayoutIntrospector'
+    );
+  }
+  if (
+    sameLayoutIntrospector(baseSnap.introspector, renumberedSnap.introspector)
+  ) {
+    throw new Error(
+      'PAG-INV-14[7b] sameLayoutIntrospector ignored pageNumbering startAt/showOnFirstPage change'
+    );
+  }
+  if (
+    sameLayoutIntrospector(
+      baseSnap.introspector,
+      sectionShiftedSnap.introspector
+    )
+  ) {
+    throw new Error(
+      'PAG-INV-14[7c] sameLayoutIntrospector ignored per-page sectionIndex/sectionPageIndex change'
+    );
+  }
+  const firstRead = renumberedSnap.introspector.getPageOfBlock('b1');
+  const secondRead = renumberedSnap.introspector.getPageOfBlock('b1');
+  if (firstRead !== secondRead) {
+    throw new Error(
+      'PAG-INV-14[7d] getPageOfBlock must return referentially stable PageBlockLocation snapshots'
     );
   }
 

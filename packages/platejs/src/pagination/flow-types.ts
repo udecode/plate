@@ -60,6 +60,7 @@ export type InternalLayoutIntrospector = ReactLayoutIntrospector &
     _blockPages: readonly number[];
     _keys: readonly string[];
     _markersByPageAndKind: ReadonlyMap<string, readonly string[]>;
+    _pages: readonly PageLayoutPage[];
     _placedInsertionPages: ReadonlyMap<string, number>;
   }>;
 export type DesiredBreakRowMirrors<TRow = unknown> = Readonly<{

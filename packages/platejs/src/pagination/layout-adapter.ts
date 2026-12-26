@@ -652,6 +652,7 @@ export function buildSnapshotFromSliceState(
       _blockPages: state.blockPages,
       _keys: state.keys,
       _markersByPageAndKind: markersByPageAndKind,
+      _pages: pages,
       _placedInsertionPages: state.placedInsertionPages,
       converged: true,
       getDisplayPageNumber: displayNum,

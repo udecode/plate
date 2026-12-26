@@ -248,6 +248,17 @@ export function sameLayoutIntrospector(
   ) {
     return false;
   }
+  for (let p = 0; p < l.pageCount; p += 1) {
+    if (l.getDisplayPageNumber(p) !== r.getDisplayPageNumber(p)) return false;
+    const lp = l._pages[p];
+    const rp = r._pages[p];
+    if (
+      (lp?.sectionIndex ?? 0) !== (rp?.sectionIndex ?? 0) ||
+      (lp?.sectionPageIndex ?? p) !== (rp?.sectionPageIndex ?? p)
+    ) {
+      return false;
+    }
+  }
   for (let i = 0; i < l._keys.length; i += 1) {
     if (
       l._keys[i] !== r._keys[i] ||
