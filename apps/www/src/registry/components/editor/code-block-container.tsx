@@ -318,7 +318,7 @@ function CodeBlockContainerBody({
             <input
               ref={titleInputRef}
               aria-label="Code block filename"
-              className="h-6 min-w-0 flex-1 basis-full rounded-sm bg-background/80 px-1.5 font-mono text-xs text-foreground ring-1 ring-ring/60 outline-none placeholder:text-muted-foreground/70 @[260px]/code-block:basis-0 pointer-coarse:h-9"
+              className="h-6 min-w-0 flex-1 basis-full rounded-sm bg-background/80 px-1.5 font-mono text-xs text-foreground ring-1 ring-ring/60 outline-none placeholder:text-muted-foreground @[260px]/code-block:basis-0 pointer-coarse:h-9"
               data-slot="code-block-title-input"
               placeholder="filename.ts"
               type="text"

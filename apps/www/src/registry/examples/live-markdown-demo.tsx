@@ -52,7 +52,7 @@ export default function LiveMarkdownDemo() {
         <EditorContainer>
           <Editor
             aria-label="Offline sync ship checklist"
-            className="*:data-[live-markdown-mode=live]:last:has-[br]:relative *:data-[live-markdown-mode=live]:last:has-[br]:before:pointer-events-none *:data-[live-markdown-mode=live]:last:has-[br]:before:absolute *:data-[live-markdown-mode=live]:last:has-[br]:before:inset-x-0 *:data-[live-markdown-mode=live]:last:has-[br]:before:text-muted-foreground/80 *:data-[live-markdown-mode=live]:last:has-[br]:before:content-['Click_any_formatted_word_to_reveal_its_Markdown,_or_type_**bold**...'] print:*:data-[live-markdown-mode=live]:last:has-[br]:before:hidden"
+            className="*:data-[live-markdown-mode=live]:last:has-[br]:relative *:data-[live-markdown-mode=live]:last:has-[br]:before:pointer-events-none *:data-[live-markdown-mode=live]:last:has-[br]:before:absolute *:data-[live-markdown-mode=live]:last:has-[br]:before:inset-x-0 *:data-[live-markdown-mode=live]:last:has-[br]:before:text-muted-foreground *:data-[live-markdown-mode=live]:last:has-[br]:before:content-['Click_any_formatted_word_to_reveal_its_Markdown,_or_type_**bold**...'] print:*:data-[live-markdown-mode=live]:last:has-[br]:before:hidden"
           />
         </EditorContainer>
       </EditorFrame>

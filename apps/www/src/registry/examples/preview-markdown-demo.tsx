@@ -244,7 +244,7 @@ function PreviewMarkdownParagraph(
         isPreview
           ? BLOCK_CLASSES.find(([pattern]) => pattern.test(text))?.[1]
           : 'font-mono text-sm leading-relaxed [font-variant-ligatures:none]',
-        'data-placeholder:before:pointer-events-none data-placeholder:before:absolute data-placeholder:before:text-muted-foreground/80 data-placeholder:has-[br]:before:content-[attr(data-placeholder)] print:data-placeholder:before:hidden'
+        'data-placeholder:before:pointer-events-none data-placeholder:before:absolute data-placeholder:before:text-muted-foreground data-placeholder:has-[br]:before:content-[attr(data-placeholder)] print:data-placeholder:before:hidden'
       )}
     />
   );

@@ -3536,6 +3536,29 @@
           "title": "When inserting a table row before"
         }
       ]
+    },
+    "ui": {
+      "count": 2,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "UI-05",
+              "text": "Switches all six homepage starters to a live editor on"
+            }
+          ],
+          "title": "Home-starters"
+        },
+        {
+          "items": [
+            {
+              "id": "UI-01",
+              "text": "TurnIntoToolbarButton keeps fixed width and trailing button position across block switches on"
+            }
+          ],
+          "title": "Toolbar-menu-checks"
+        }
+      ]
     }
   }
 }

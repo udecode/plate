@@ -18,6 +18,13 @@ const TOOLTIP_CONTENT_TAG_RE =
 const DATA_CLOSED_HIDDEN_RE = /\bdata-(?:closed|\[state=closed\]):hidden\b/u;
 const UNBANGED_ANIMATE_NONE_RE =
   /\bdata-(?:closed|instant|open|\[state=(?:closed|open)\]):animate-none(?![!\w-])/u;
+const DILUTED_DIRECT_PLACEHOLDER_RE =
+  /(?:placeholder|data-(?:editor-)?placeholder|data-\[(?:editor-)?placeholder\]):(?:text-muted-foreground\/\d|opacity-(?!0\b|100\b)\d)/u;
+const DILUTED_PSEUDO_PLACEHOLDER_RE =
+  /(?:before|after):(?:text-muted-foreground\/\d|opacity-(?!0\b|100\b)\d)/u;
+const PLACEHOLDER_PSEUDO_CONTEXT_RE =
+  /placeholder|content-\[(?:attr\(|['"][^'"]*[A-Za-z][^'"]*['"])/u;
+const DILUTED_FLOATING_PLACEHOLDER_LABEL_RE = /\btext-muted-foreground\/\d/u;
 const TW_ANIMATE_IMPORT_RE = /@import\s+['"]tw-animate-css['"]\s*;/u;
 const ANIMATE_OUT_DECL_RE = /--animate-out\s*:\s*([^;]+);/gu;
 
@@ -71,9 +78,48 @@ export function createPopupAndTooltipChecks(
   const hasClosedOrAnimateNone =
     DATA_CLOSED_HIDDEN_RE.test(sourceText) ||
     UNBANGED_ANIMATE_NONE_RE.test(sourceText);
+  const hasDilutedPlaceholderCandidate =
+    DILUTED_DIRECT_PLACEHOLDER_RE.test(sourceText) ||
+    (DILUTED_PSEUDO_PLACEHOLDER_RE.test(sourceText) &&
+      PLACEHOLDER_PSEUDO_CONTEXT_RE.test(sourceText)) ||
+    (sourceText.includes('has-[+input:not(:placeholder-shown)]') &&
+      DILUTED_FLOATING_PLACEHOLDER_LABEL_RE.test(sourceText));
+  const reportedPlaceholderLines = new Set<number>();
+
+  const pushDilutedPlaceholder = (node: ts.Node) => {
+    const line = lineOf(sourceFile, node);
+    if (reportedPlaceholderLines.has(line)) return;
+    reportedPlaceholderLines.add(line);
+    violations.push({
+      file: normalized,
+      fix: 'Use full-strength text-muted-foreground without alpha dilution (/60, /70, /80) or sub-100 opacity on editor/input placeholder and floating-label classes so placeholder text stays >=4.5:1 WCAG AA in light and dark themes.',
+      invariant: 'no-diluted-placeholder-contrast',
+      line,
+    });
+  };
+
+  const collectStringFragments = (rootNode: ts.Node): string[] => {
+    const parts: string[] = [];
+    const walk = (n: ts.Node) => {
+      if (
+        ts.isStringLiteral(n) ||
+        ts.isNoSubstitutionTemplateLiteral(n) ||
+        ts.isTemplateHead(n) ||
+        ts.isTemplateMiddle(n) ||
+        ts.isTemplateTail(n)
+      ) {
+        parts.push(n.text);
+      } else {
+        ts.forEachChild(n, walk);
+      }
+    };
+    walk(rootNode);
+    return parts;
+  };
 
   const active =
     hasClosedOrAnimateNone ||
+    hasDilutedPlaceholderCandidate ||
     flags.dropdownDisabledClose ||
     flags.uiSdkMenuPortal ||
     flags.uiSdkTooltipPortal ||
@@ -108,14 +154,14 @@ export function createPopupAndTooltipChecks(
     }
 
     if (
-      hasClosedOrAnimateNone &&
+      (hasClosedOrAnimateNone || hasDilutedPlaceholderCandidate) &&
       (ts.isStringLiteral(node) ||
         ts.isNoSubstitutionTemplateLiteral(node) ||
         ts.isTemplateHead(node) ||
         ts.isTemplateMiddle(node) ||
         ts.isTemplateTail(node))
     ) {
-      if (DATA_CLOSED_HIDDEN_RE.test(node.text)) {
+      if (hasClosedOrAnimateNone && DATA_CLOSED_HIDDEN_RE.test(node.text)) {
         violations.push({
           file: normalized,
           fix: 'Replace data-closed:hidden / data-[state=closed]:hidden with data-closed:invisible data-closed:animate-none! so @ui-sdk/core initial placement never measures a 0x0 display:none box and crawls near viewport edges.',
@@ -124,13 +170,42 @@ export function createPopupAndTooltipChecks(
         });
       }
 
-      if (UNBANGED_ANIMATE_NONE_RE.test(node.text)) {
+      if (hasClosedOrAnimateNone && UNBANGED_ANIMATE_NONE_RE.test(node.text)) {
         violations.push({
           file: normalized,
           fix: 'Add the Tailwind v4 ! suffix (data-closed:animate-none! / data-instant:animate-none!) because tailwind-merge keeps tw-animate-css animate-in/animate-out and alphabetical CSS order overrides un-banged animate-none.',
           invariant: 'animate-none-requires-important',
           line: lineOf(sourceFile, node),
         });
+      }
+
+      if (
+        hasDilutedPlaceholderCandidate &&
+        (DILUTED_DIRECT_PLACEHOLDER_RE.test(node.text) ||
+          (DILUTED_PSEUDO_PLACEHOLDER_RE.test(node.text) &&
+            PLACEHOLDER_PSEUDO_CONTEXT_RE.test(node.text)) ||
+          (node.text.includes('has-[+input:not(:placeholder-shown)]') &&
+            DILUTED_FLOATING_PLACEHOLDER_LABEL_RE.test(node.text)))
+      ) {
+        pushDilutedPlaceholder(node);
+      }
+    }
+
+    if (
+      hasDilutedPlaceholderCandidate &&
+      ts.isJsxAttribute(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'className' &&
+      node.initializer
+    ) {
+      const joined = collectStringFragments(node.initializer).join(' ');
+      if (
+        (DILUTED_PSEUDO_PLACEHOLDER_RE.test(joined) &&
+          PLACEHOLDER_PSEUDO_CONTEXT_RE.test(joined)) ||
+        (joined.includes('has-[+input:not(:placeholder-shown)]') &&
+          DILUTED_FLOATING_PLACEHOLDER_LABEL_RE.test(joined))
+      ) {
+        pushDilutedPlaceholder(node);
       }
     }
 

@@ -211,7 +211,7 @@ export default function ReferenceDemo() {
               <div className="px-4.5 pt-5">
                 <input
                   aria-label="Document title"
-                  className="w-full rounded-md bg-transparent px-1.5 py-0.5 text-2xl font-bold tracking-tight text-foreground transition-colors outline-none placeholder:text-muted-foreground/60 hover:bg-muted/50 focus-visible:bg-muted/50"
+                  className="w-full rounded-md bg-transparent px-1.5 py-0.5 text-2xl font-bold tracking-tight text-foreground transition-colors outline-none placeholder:text-muted-foreground hover:bg-muted/50 focus-visible:bg-muted/50"
                   placeholder="Untitled"
                   type="text"
                   value={activeDoc.title}

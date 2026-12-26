@@ -304,6 +304,41 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
     }
   }
 
+  const examplesDir = path.join(rootDir, 'apps/www/src/registry/examples');
+  if (fs.existsSync(examplesDir)) {
+    for (const entry of fs.readdirSync(examplesDir)) {
+      if (
+        entry.endsWith('.tsx') &&
+        !entry.endsWith('.spec.tsx') &&
+        !entry.endsWith('.test.tsx')
+      ) {
+        files.push(`apps/www/src/registry/examples/${entry}`);
+      }
+    }
+  }
+
+  const walkTsx = (absDir: string, relDir: string) => {
+    if (!fs.existsSync(absDir)) return;
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      const nextAbs = path.join(absDir, entry.name);
+      const nextRel = `${relDir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walkTsx(nextAbs, nextRel);
+      } else if (
+        entry.name.endsWith('.tsx') &&
+        !entry.name.endsWith('.spec.tsx') &&
+        !entry.name.endsWith('.test.tsx')
+      ) {
+        files.push(nextRel);
+      }
+    }
+  };
+
+  walkTsx(
+    path.join(rootDir, 'apps/www/src/registry/blocks'),
+    'apps/www/src/registry/blocks'
+  );
+
   const pushIfExists = (set: Iterable<string>) => {
     for (const rawRel of set) {
       const rel = resolveTemplateRelIfMonorepo(rootDir, rawRel);

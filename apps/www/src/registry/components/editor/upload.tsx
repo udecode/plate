@@ -417,7 +417,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
             <input
               aria-label={`${currentContent.noun} link`}
               autoFocus
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
+              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
               onChange={(event) => setLink(event.target.value)}
               onKeyDown={(event) => {
                 // Editor hotkeys must not act on keys typed into the link field.

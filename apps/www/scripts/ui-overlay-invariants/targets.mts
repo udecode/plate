@@ -151,8 +151,16 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
   template: string;
 }> = [
   {
+    canonical: 'components/editor/block-placeholder.tsx',
+    template: 'components/editor/block-placeholder.tsx',
+  },
+  {
     canonical: 'components/editor/editor.tsx',
     template: 'components/editor/editor.tsx',
+  },
+  {
+    canonical: 'components/editor/editor-static.tsx',
+    template: 'components/editor/editor-static.tsx',
   },
   {
     canonical: 'components/editor/floating-popover.tsx',
@@ -191,6 +199,10 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
   {
     canonical: 'components/editor/toolbar-overlay.tsx',
     template: 'components/editor/toolbar-overlay.tsx',
+  },
+  {
+    canonical: 'components/editor/turn-into-toolbar-button.tsx',
+    template: 'components/editor/turn-into-toolbar-button.tsx',
   },
   {
     canonical: 'hooks/use-floating-rect.ts',
@@ -287,6 +299,7 @@ export const COMMENT_DISCUSSION_MIRROR_MODULES = [
   'discussion-suggestion-card.tsx',
   'floating-discussion.tsx',
   'floating-discussion-layout.ts',
+  'user-directory.tsx',
 ] as const;
 
 export const COMMENT_DISCUSSION_CANONICAL_ROOT =
@@ -435,4 +448,4 @@ export const TOOLTIP_POINTER_EVENTS_NONE_FILES = new Set([
 ]);
 
 export const GENERIC_EDITOR_QUICK_TRIGGER_RE =
-  /\b(?:watchSuggestionThreads|areRelatedSuggestionsOwnedByEditor|classifySuggestionRefusal|decideSuggestionBatch|decideSuggestionGroup|firstSuggestionGroupRange|formatSuggestionOutcomeMessage|FixedToolbar|useOwnerBodyContainer|useFloatingRect|readCanvasBoundary|findEditorCanvas)\b|\bdata-(?:closed|\[state=closed\]):hidden\b|\bdata-(?:closed|instant|open|\[state=(?:closed|open)\]):animate-none(?![!\w-])/u;
+  /\b(?:watchSuggestionThreads|areRelatedSuggestionsOwnedByEditor|classifySuggestionRefusal|decideSuggestionBatch|decideSuggestionGroup|firstSuggestionGroupRange|formatSuggestionOutcomeMessage|FixedToolbar|useOwnerBodyContainer|useFloatingRect|readCanvasBoundary|findEditorCanvas)\b|\bdata-(?:closed|\[state=closed\]):hidden\b|\bdata-(?:closed|instant|open|\[state=(?:closed|open)\]):animate-none(?![!\w-])|(?:placeholder|data-(?:editor-)?placeholder|data-\[(?:editor-)?placeholder\]|before|after):(?:text-muted-foreground\/\d|opacity-(?!0\b|100\b)\d)|has-\[\+input:not\(:placeholder-shown\)\]/u;

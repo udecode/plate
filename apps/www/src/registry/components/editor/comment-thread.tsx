@@ -363,7 +363,7 @@ function EditComposer({
   };
 
   return (
-    <div className="mt-1 overflow-hidden rounded-lg border bg-background focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20">
+    <div className="mt-1 overflow-hidden rounded-lg border bg-background transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
       <textarea
         ref={ref}
         aria-label="Edit message"
