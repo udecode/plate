@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.178
+
+### Patch Changes
+
+- [`b416826`](https://github.com/udecode/plate/commit/b416826badf22bab7f00d69fa073f38ecd210c18) by [@zbeyens](https://github.com/zbeyens) – Update v53-to-v54 codemod to map `@platejs/test-utils` to `platejs/test` and preserve `@platejs/playwright`
+
 ## 54.0.0-beta.177
 
 ### Patch Changes
