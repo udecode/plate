@@ -109,14 +109,7 @@
       "try {"
     ],
     "apps/www/src/registry/components/editor/synced-block.tsx": ["try {"],
-    "apps/www/src/registry/components/editor/use-chat.ts": [
-      "requestedIntent ??= previous.intent;"
-    ],
     "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx": [
-      "try {"
-    ],
-    "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx": [
-      "try {",
       "try {"
     ],
     "apps/www/src/registry/components/editor/workspace-ai-panels.tsx": [

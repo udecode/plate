@@ -376,7 +376,7 @@ export const createAIDraftSession = (
   ) => {
     if (!speculativeLane) return;
 
-    const laneSnap = speculativeLane.snapshot(getRootView());
+    const laneSnap = speculativeLane.snapshot();
 
     if (laneSnap.status !== 'active') return;
 
@@ -404,10 +404,7 @@ export const createAIDraftSession = (
     targetView: Editor,
     performMutation: (activeTx: Transaction) => void
   ): void => {
-    if (
-      speculativeLane &&
-      speculativeLane.snapshot(targetView).status === 'active'
-    ) {
+    if (speculativeLane && speculativeLane.snapshot(tx).status === 'active') {
       let mutated = false;
       const promoted = speculativeLane.promote({
         apply: (promoteTx) => {

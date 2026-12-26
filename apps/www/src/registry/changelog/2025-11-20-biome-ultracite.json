@@ -57,7 +57,12 @@
     },
     {
       "name": "ai-menu",
-      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/ai-menu-host.tsx",
+        "apps/www/src/registry/components/editor/ai-menu-items.tsx",
+        "apps/www/src/registry/components/editor/ai-menu-preview.tsx",
+        "apps/www/src/registry/components/editor/ai-menu.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },

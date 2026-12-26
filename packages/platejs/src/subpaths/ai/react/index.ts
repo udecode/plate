@@ -189,7 +189,23 @@ export {
   useWebMCP,
 } from './useEditorAgent';
 export {
+  type InlineAIAsk,
+  type InlineAIBlockRef,
+  type InlineAIChat,
+  type InlineAIChatStatus,
+  type InlineAICommentPayload,
+  type InlineAIControllerSendPayload,
+  type InlineAIIntent,
+  type InlineAIRequestContext,
+  type InlineAIStreamSink,
+  type InlineAITableCellPayload,
+  useInlineAIController,
+  type UseInlineAIControllerOptions,
+  type UseInlineAIControllerResult,
+} from './useInlineAIController';
+export {
   useWorkspaceAiSession,
   type UseWorkspaceAiSessionOptions,
   type UseWorkspaceAiSessionResult,
+  type WorkspaceAiPreparedTurn,
 } from './useWorkspaceAiSession';

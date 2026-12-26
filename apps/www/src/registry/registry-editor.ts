@@ -66,6 +66,18 @@ export const editorComponents: Registry['items'] = [
     description: 'A menu for AI-powered content generation and insertion.',
     files: [
       { path: 'components/editor/ai-menu.tsx', type: 'registry:component' },
+      {
+        path: 'components/editor/ai-menu-host.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/ai-menu-items.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/ai-menu-preview.tsx',
+        type: 'registry:component',
+      },
     ],
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
@@ -794,6 +806,22 @@ export const editorComponents: Registry['items'] = [
     files: [
       {
         path: 'components/editor/live-block-schema.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/live-block-shared.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/live-block-store.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/live-block-widgets.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/live-block-registry.tsx',
         type: 'registry:component',
       },
       {

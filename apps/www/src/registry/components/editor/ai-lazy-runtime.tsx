@@ -34,12 +34,22 @@ function InlineAIChatPublisher({
   onChat: (chat: InlineAIChat | null) => void;
 }) {
   const chat = useInlineAIChat();
+  const lastPublishedRef = React.useRef<InlineAIChat | null>(null);
 
   React.useEffect(() => {
+    if (lastPublishedRef.current === chat) return;
+
+    lastPublishedRef.current = chat;
     onChat(chat);
   }, [chat, onChat]);
 
-  React.useEffect(() => () => onChat(null), [onChat]);
+  React.useEffect(
+    () => () => {
+      lastPublishedRef.current = null;
+      onChat(null);
+    },
+    [onChat]
+  );
 
   return null;
 }

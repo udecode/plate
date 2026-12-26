@@ -608,41 +608,41 @@ export interface SpeculativeLaneSnapshot<
   readonly status: 'aborted' | 'active' | 'committed' | 'stale';
 }
 
+type LaneEndOpts<TMeta> = {
+  readonly meta?: Partial<TMeta>;
+  readonly tx?: Transaction;
+};
+type LaneSnap<T, M> = SpeculativeLaneSnapshot<T, M>;
+
 /** Handle for revising, promoting, committing, or aborting a speculative lane. */
 export interface SpeculativeLane<
   TTail = any,
   TMeta = Record<string, unknown>,
 > extends ExtraRec {
-  readonly abort: (opts?: {
-    readonly meta?: Partial<TMeta>;
-    readonly tx?: object;
-  }) => SpeculativeLaneSnapshot<TTail, TMeta>;
-  readonly commit: (opts?: {
-    readonly meta?: Partial<TMeta>;
-    readonly tx?: object;
-  }) => SpeculativeLaneSnapshot<TTail, TMeta>;
+  readonly abort: (opts?: LaneEndOpts<TMeta>) => LaneSnap<TTail, TMeta>;
+  readonly commit: (opts?: LaneEndOpts<TMeta>) => LaneSnap<TTail, TMeta>;
   readonly promote: (opts: {
     readonly apply: (
-      targetTx: any,
+      targetTx: Transaction,
       ctx: Readonly<{ payload: TTail }>
     ) => unknown;
     readonly history?: string;
     readonly selection?: string;
-    readonly tx: object;
+    readonly tx: Transaction;
   }) => Readonly<{ status: 'aborted' | 'staged' }>;
   readonly revise: (
     patch:
       | string
-      | Readonly<{
-          readonly anchor?: SpeculativeLaneAnchor;
-          readonly hypothesisTail?: TTail;
-          readonly meta?: Partial<TMeta>;
-          readonly stablePrefix?: TTail;
-        }>,
-    opts?: { readonly tx?: object }
-  ) => SpeculativeLaneSnapshot<TTail, TMeta>;
-  readonly snapshot: (tx?: object) => SpeculativeLaneSnapshot<TTail, TMeta>;
+      | Partial<
+          Pick<
+            LaneSnap<TTail, TMeta>,
+            'anchor' | 'hypothesisTail' | 'meta' | 'stablePrefix'
+          >
+        >,
+    opts?: { readonly tx?: Transaction }
+  ) => LaneSnap<TTail, TMeta>;
+  readonly snapshot: (tx?: Transaction) => LaneSnap<TTail, TMeta>;
   readonly subscribe: (
-    listener: (snap: SpeculativeLaneSnapshot<TTail, TMeta>) => void
+    listener: (snap: LaneSnap<TTail, TMeta>) => void
   ) => () => void;
 }

@@ -716,7 +716,11 @@ export const SPECULATIVE_TX_HOOKS =
     Readonly<{
       captureCommitToken: () => number;
       onAbort: () => void;
-      onCommit: (token: number) => Array<() => void> | undefined;
+      onCommit: (
+        token: number,
+        commit?: Commit
+      ) => Array<() => void> | undefined;
+      onDestroy: (editor: Editor) => void;
       onSwap: (editor: Editor) => void;
     }>
   >();

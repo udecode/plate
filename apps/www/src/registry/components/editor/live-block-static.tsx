@@ -33,12 +33,17 @@ import {
   type LiveBlockElement,
   sanitizeLiveBlockSpec,
 } from './live-block-schema';
+import {
+  ALIGN_CLASSES,
+  asText,
+  GAP_CLASSES,
+  GRID_COL_CLASSES,
+  isPlainObject,
+  JUSTIFY_CLASSES,
+  KATEX_OPTIONS,
+  SVG_SOURCE_RE,
+} from './live-block-shared';
 import { RecordsChartSvg, readStaticWorkbook } from './records-static';
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const SVG_SOURCE_RE = /^\s*(?:<svg|<\?xml|<!doctype)/i;
 
 const staticDiagramPicture = (
   source: string,
@@ -109,42 +114,6 @@ const renderStaticDiagram = (
     </figure>
   );
 };
-
-const GAP_CLASSES: Readonly<Record<string, string>> = {
-  lg: 'gap-4',
-  md: 'gap-3',
-  sm: 'gap-2',
-  xs: 'gap-1.5',
-};
-
-const ALIGN_CLASSES: Readonly<Record<string, string>> = {
-  baseline: 'items-baseline',
-  center: 'items-center',
-  end: 'items-end',
-  start: 'items-start',
-  stretch: 'items-stretch',
-};
-
-const JUSTIFY_CLASSES: Readonly<Record<string, string>> = {
-  between: 'justify-between',
-  center: 'justify-center',
-  end: 'justify-end',
-  start: 'justify-start',
-};
-
-const GRID_COL_CLASSES: Readonly<Record<number, string>> = {
-  1: 'grid-cols-1',
-  2: 'grid-cols-1 @[420px]/live-block:grid-cols-2',
-  3: 'grid-cols-1 @[480px]/live-block:grid-cols-3',
-  4: 'grid-cols-1 @[420px]/live-block:grid-cols-2 @[640px]/live-block:grid-cols-4',
-};
-
-const asText = (value: unknown, fallback = ''): string =>
-  typeof value === 'string' ||
-  typeof value === 'number' ||
-  typeof value === 'boolean'
-    ? String(value)
-    : fallback;
 
 const renderStaticNode = (
   element: UIElement,
@@ -449,11 +418,8 @@ const renderStaticNode = (
       if (!checked.ok) return null;
 
       const html = katex.renderToString(checked.latex, {
+        ...KATEX_OPTIONS,
         displayMode: props.displayMode !== false,
-        maxExpand: 100,
-        maxSize: 10,
-        throwOnError: false,
-        trust: false,
       });
 
       return (

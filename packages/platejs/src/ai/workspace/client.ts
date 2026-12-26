@@ -45,6 +45,7 @@ export type WorkspaceAiChatTurn<TMode extends string = WorkspaceAiChatMode> =
   Readonly<{
     activePageId: string | null;
     activePageTitle: string;
+    activeTabTitle?: string;
     approvalMode: WorkspaceAiApprovalMode;
     attachedPages: ReadonlyArray<
       Readonly<{ id: string; markdown: string; title: string }>
@@ -53,6 +54,7 @@ export type WorkspaceAiChatTurn<TMode extends string = WorkspaceAiChatMode> =
     blocks: readonly unknown[];
     /** Saved connectors to offer this turn; only connected ones are used. */
     connectorIds?: readonly string[];
+    documentTabs?: readonly unknown[];
     /** Incognito turns omit persistent memory writes. */
     incognito?: boolean;
     messages: ReadonlyArray<

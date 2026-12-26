@@ -162,11 +162,9 @@ import {
   useCoarsePointer,
   useFloatingToolbarVisibility,
 } from '@/registry/components/editor/toolbar-overlay';
+import { useHorizontalScrollFades } from '@/registry/hooks/use-horizontal-scroll-fades';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
-import {
-  createSharedResizeObserver,
-  observeResize,
-} from '@/registry/lib/resize-observer';
+import { createSharedResizeObserver } from '@/registry/lib/resize-observer';
 
 import {
   ColorDropdownMenuItems,
@@ -265,40 +263,6 @@ const TABLE_TOOLBAR_DROPDOWN_BUTTON_CLASS =
 
 const TABLE_TOOLBAR_GROUP_CLASS =
   'items-center [&>div]:gap-0.5 md:[&>div]:gap-0 pointer-coarse:[&>div]:gap-0.5';
-
-const EMPTY_SCROLL_FADE_MASK = 0;
-
-function readHorizontalScrollFadeMask(element: HTMLDivElement | null) {
-  if (!element) return EMPTY_SCROLL_FADE_MASK;
-  const left = element.scrollLeft > 1 ? 1 : 0;
-  const right =
-    element.scrollWidth - element.clientWidth - element.scrollLeft > 1 ? 2 : 0;
-
-  return left | right;
-}
-
-function useHorizontalScrollFades(element: HTMLDivElement | null) {
-  const mask = React.useSyncExternalStore(
-    React.useCallback(
-      (onStoreChange) => {
-        if (!element) return () => {};
-
-        element.addEventListener('scroll', onStoreChange, { passive: true });
-        const stopResize = observeResize(element, onStoreChange);
-
-        return () => {
-          element.removeEventListener('scroll', onStoreChange);
-          stopResize();
-        };
-      },
-      [element]
-    ),
-    () => readHorizontalScrollFadeMask(element),
-    () => EMPTY_SCROLL_FADE_MASK
-  );
-
-  return { left: (mask & 1) !== 0, right: (mask & 2) !== 0 };
-}
 
 const TABLE_TOOLBAR_ANCHOR_ELEMENT = (
   <div

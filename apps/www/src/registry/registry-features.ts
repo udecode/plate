@@ -2407,7 +2407,23 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/workspace-ai-formatting.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-session.ts',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/workspace-ai-controls.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-edit-cards.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-reply-markdown.tsx',
         type: 'registry:component',
       },
       {
@@ -2415,7 +2431,27 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/workspace-ai-connections-panel.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/workspace-ai-panels.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-edits.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-turn-runner.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-threads.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-editor-actions.tsx',
         type: 'registry:component',
       },
       {
@@ -2428,6 +2464,10 @@ export const registryFeatures: Registry['items'] = [
       },
       {
         path: 'components/editor/workspace-ai-tools-views.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-composer-tools.tsx',
         type: 'registry:component',
       },
       {
@@ -2445,6 +2485,19 @@ export const registryFeatures: Registry['items'] = [
     },
     name: 'workspace-ai-drawer',
     title: 'Workspace AI Drawer',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Optional extension slots connecting agent-memory (MemoryPanel, ThreadBranchTree) and agent-automations (SkillPluginStudio, ScheduledTasksPanel) into WorkspaceAiDrawer.',
+    files: [
+      {
+        path: 'components/editor/workspace-ai-extensions.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'workspace-ai-extensions',
+    title: 'Workspace AI Extensions',
     type: 'registry:component',
   },
   {
@@ -2724,6 +2777,10 @@ export const registryFeatures: Registry['items'] = [
     files: [
       {
         path: 'components/editor/ai-block.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/ai-block-prompt-form.tsx',
         type: 'registry:component',
       },
     ],

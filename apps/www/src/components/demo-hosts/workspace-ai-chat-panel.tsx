@@ -20,7 +20,9 @@ import { UserDirectoryProvider } from '@/registry/components/editor/user-directo
 import {
   AgentAccessSettingsPanel,
   WorkspaceAiDrawer,
+  useLocalWorkspaceAiSession,
 } from '@/registry/components/editor/workspace-ai-drawer';
+import { workspaceAiExtensionSlots } from '@/registry/components/editor/workspace-ai-extensions';
 import {
   AGENT_ID,
   createInitialGrants,
@@ -84,6 +86,14 @@ export function WorkspaceAiChatPanel() {
     spaceId: SPACE_ID,
   };
   const activeSettings = settingsByPage[activeId];
+  const session = useLocalWorkspaceAiSession({
+    access,
+    activePageId: activeId,
+    defaultPages: WORKSPACE_PAGES,
+    editor,
+    members: WORKSPACE_MEMBERS,
+    respond: streamWorkspaceAiReply,
+  });
 
   const openPage = (pageId: string) => {
     if (isDocId(pageId)) setActiveId(pageId);
@@ -201,22 +211,18 @@ export function WorkspaceAiChatPanel() {
             </section>
           </EditorRoot>
           <WorkspaceAiDrawer
-            access={access}
-            activePageId={activeId}
             className="max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-10"
             defaultInstructionPageIds={['launch-voice']}
-            defaultPages={WORKSPACE_PAGES}
             defaultSkillPageIds={['risk-review']}
             defaultTasks={INITIAL_TASKS}
-            editor={editor}
-            members={WORKSPACE_MEMBERS}
             onOpenChange={setDrawerChoice}
             onOpenPage={openPage}
             onSearchOpenChange={setSearchOpen}
             open={drawerChoice ?? !isMobile}
-            respond={streamWorkspaceAiReply}
             searchOpen={searchOpen}
             searchShortcut={SEARCH_SHORTCUT}
+            session={session}
+            slots={workspaceAiExtensionSlots}
           />
         </div>
       </div>

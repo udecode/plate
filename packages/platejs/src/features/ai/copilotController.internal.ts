@@ -668,14 +668,65 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
     tx,
   }) => {
     if (rt.disposed) return next();
-    captureCopilotTypeAheadOnInsertText(
-      owner,
-      rt,
-      readCurrentLane(),
-      input,
-      tx
-    );
-    return next();
+    const current = readCurrentLane();
+    const liveSnap = current ? current.lane.snapshot(tx) : null;
+    const active =
+      current && liveSnap && liveSnap.status === 'active'
+        ? { lane: current.lane, snap: liveSnap }
+        : null;
+    captureCopilotTypeAheadOnInsertText(owner, rt, active, input, tx);
+    const pendingTA = rt.pendingTypeAhead;
+    const stepCountBefore = tx.steps.length;
+    const result = next();
+    if (pendingTA && active && rt.pendingTypeAhead === pendingTA) {
+      const addedSteps = tx.steps
+        .slice(stepCountBefore)
+        .filter((s) => s.kind !== 'setSelection');
+      const postSel = selectionGet(tx);
+      const inserted =
+        addedSteps.length === 1 &&
+        (addedSteps[0]?.kind === 'spliceText' ||
+          addedSteps[0]?.kind === 'spliceChildren');
+      if (
+        inserted &&
+        postSel &&
+        isRange(postSel) &&
+        rangeIsCollapsed(postSel)
+      ) {
+        rt.pendingTypeAhead = null;
+        tx.tags.add(COPILOT_SKIP_ABORT_TAG);
+        if (rt.activeStream) {
+          rt.activeStream.consumedNodes = coalesceInlineNodes([
+            ...rt.activeStream.consumedNodes,
+            ...pendingTA.consumed,
+          ]);
+        }
+        if (pendingTA.remaining.length > 0) {
+          const pointAnchor =
+            active.snap.anchor?.kind === 'point' ? active.snap.anchor : null;
+          active.lane.revise(
+            {
+              anchor: {
+                ...pointAnchor,
+                at: postSel.anchor,
+                kind: 'point' as const,
+              },
+              hypothesisTail: pendingTA.remaining,
+            },
+            { tx }
+          );
+          setDraftLaneEntry(tx, {
+            blockKey: active.snap.meta.blockKey,
+            lane: active.lane,
+            nodes: pendingTA.remaining,
+          });
+        } else {
+          active.lane.abort({ tx });
+          setDraftLaneEntry(tx, null);
+        }
+      }
+    }
+    return result;
   };
 
   const registerDomAdapter = (adapter: CopilotDomViewAdapter): (() => void) => {

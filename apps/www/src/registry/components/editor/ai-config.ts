@@ -1,24 +1,10 @@
+import type { Editor, ElementNode, Path } from 'platejs';
 import {
-  createView,
-  type Descendant,
-  type Editor,
-  type ElementNode,
-  type Path,
-  isElementNode,
-  pathIsAncestor,
-  rangeIsExpanded,
-  nodesBlocks,
-  nodesGet,
-  selectionGet,
-  selectionNodeEntries,
-  textString,
-  valueGet,
-  hasPlugin,
-} from 'platejs';
-import type { AIVisibilityLens } from 'platejs/ai';
-import { AuthoredPlugin } from 'platejs/authored';
-import { EditorLensError } from 'platejs/lens';
-import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+  type AIVisibilityLens,
+  readAISelectionExcerpt as readPlateAISelectionExcerpt,
+  resolveAIVisibleView as resolvePlateAIVisibleView,
+  serializeAIVisibleMarkdown as serializePlateAIVisibleMarkdown,
+} from 'platejs/ai';
 import * as React from 'react';
 
 export type AIModelOption = Readonly<{
@@ -211,24 +197,8 @@ export const aiVisibilityLens: AIVisibilityLens = 'allow-all';
  * Resolve the lens-confined view for `aiVisibilityLens`, or `null` when the
  * active root is hidden by the lens.
  */
-export const resolveAIVisibleView = (editor: Editor): Editor | null => {
-  if (aiVisibilityLens === 'allow-all') return editor;
-
-  const { root } = editor.state;
-
-  try {
-    return createView(editor, {
-      lens: aiVisibilityLens,
-      ...(root && root !== 'main' ? { root } : {}),
-    });
-  } catch (error) {
-    if (error instanceof EditorLensError && error.code === 'hidden-target') {
-      return null;
-    }
-
-    throw error;
-  }
-};
+export const resolveAIVisibleView = (editor: Editor): Editor | null =>
+  resolvePlateAIVisibleView(editor, aiVisibilityLens);
 
 /**
  * Serializes the visible part of each entry to Markdown, reading pending
@@ -237,92 +207,7 @@ export const resolveAIVisibleView = (editor: Editor): Editor | null => {
 export const serializeAIVisibleMarkdown = (
   editor: Editor,
   entries: Iterable<readonly [ElementNode, Path]>
-): string => {
-  const view = resolveAIVisibleView(editor);
-
-  if (!view) return '';
-  if (!hasPlugin(view, MarkdownPlugin)) return '';
-
-  const { root } = view.state;
-  const children: ElementNode[] = [];
-
-  for (const [, path] of entries) {
-    const visible = nodesGet(view, path);
-
-    if (visible && isElementNode(visible[0])) {
-      children.push(visible[0]);
-    }
-  }
-
-  if (children.length === 0) return '';
-
-  const value = valueGet(view);
-  let roots: Record<string, ElementNode[]> | undefined;
-
-  if (value.roots) {
-    const queue: string[] = [];
-    const visited = new Set<string>();
-    const collectChildRoots = (items: readonly Descendant[]) => {
-      for (const item of items) {
-        if (!isElementNode(item)) continue;
-
-        const { childRoots } = item as { childRoots?: Record<string, unknown> };
-
-        if (childRoots && typeof childRoots === 'object') {
-          for (const rootId of Object.values(childRoots)) {
-            if (typeof rootId === 'string' && !visited.has(rootId)) {
-              visited.add(rootId);
-              queue.push(rootId);
-            }
-          }
-        }
-
-        collectChildRoots(item.children);
-      }
-    };
-
-    collectChildRoots(children);
-
-    while (queue.length > 0) {
-      const rootId = queue.shift();
-
-      if (!rootId || !Object.hasOwn(value.roots, rootId)) continue;
-
-      const rootNodes = value.roots[rootId];
-
-      if (!rootNodes) continue;
-
-      const filteredRootNodes = rootNodes.filter((child) =>
-        isElementNode(child)
-      );
-
-      roots ??= {};
-      roots[rootId] = filteredRootNodes;
-      collectChildRoots(filteredRootNodes);
-    }
-  }
-
-  const result = markdownSerialize(view, {
-    document: {
-      children,
-      ...(value.records && (root === undefined || root === 'main')
-        ? { records: value.records }
-        : {}),
-      ...(roots ? { roots } : {}),
-    },
-    lossPolicy: 'allow',
-    ...(hasPlugin(view, AuthoredPlugin)
-      ? { projection: 'proposed' as const }
-      : {}),
-  });
-
-  return result.ok
-    ? result.data
-        .replaceAll('&#x20;', ' ')
-        .replace(/[ \t]+$/gm, '')
-        .trim()
-    : '';
-};
+): string => serializePlateAIVisibleMarkdown(editor, entries, aiVisibilityLens);
 
 /**
  * What the selection covers, for a question about it: the selected text when
@@ -331,39 +216,5 @@ export const serializeAIVisibleMarkdown = (
  */
 export const readAISelectionExcerpt = (
   editor: Editor
-): Readonly<{ blockIds: readonly string[]; markdown: string }> => {
-  const view = resolveAIVisibleView(editor);
-
-  if (!view) return { blockIds: [], markdown: '' };
-
-  const selection = selectionGet(view);
-  const selected = selectionNodeEntries(view).flatMap(([node, path]) =>
-    isElementNode(node) ? [[node, path] as const] : []
-  );
-  const touched =
-    selected.length > 0
-      ? selected
-      : selection
-        ? [...nodesBlocks(view, { at: selection, mode: 'highest' })]
-        : [];
-  // A container and its own child blocks would serialize the same text twice.
-  const entries = touched.filter(
-    ([, path]) => !touched.some(([, other]) => pathIsAncestor(other, path))
-  );
-  const blockIds = entries.flatMap(([node]) =>
-    typeof node.id === 'string' ? [node.id] : []
-  );
-
-  if (
-    selected.length === 0 &&
-    entries.length === 1 &&
-    selection &&
-    rangeIsExpanded(selection)
-  ) {
-    const text = textString(view, selection).trim();
-
-    if (text) return { blockIds, markdown: text };
-  }
-
-  return { blockIds, markdown: serializeAIVisibleMarkdown(view, entries) };
-};
+): Readonly<{ blockIds: readonly string[]; markdown: string }> =>
+  readPlateAISelectionExcerpt(editor, aiVisibilityLens);

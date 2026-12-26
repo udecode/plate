@@ -913,7 +913,8 @@ export function createEditor(
         if (!d) break;
         try {
           const laneCbs = SPECULATIVE_TX_HOOKS.get(d.targetSession)?.onCommit(
-            d.laneToken
+            d.laneToken,
+            d.commit
           );
           const callbacks: Array<(c: Commit) => void> = laneCbs
             ? [...laneCbs]
@@ -2058,6 +2059,7 @@ export function createEditor(
         bestEffort(cleanup);
       }
       destroyed = true;
+      SPECULATIVE_TX_HOOKS.get(session)?.onDestroy(editor);
       clearReadCache();
       lastCommitRef = null;
       for (const s of [

@@ -11,6 +11,28 @@ export {
 } from './BaseAiBlockPlugin';
 
 export {
+  type AiBlockHeadingSection,
+  type AiBlockRefreshHandler,
+  type AiBlockRefreshOptions,
+  type AiBlockRefreshOutcome,
+  type AiBlockRefreshRequest,
+  type AiBlockSourceRecord,
+  type AiBlockSourceStorage,
+  applyAiBlockRefresh,
+  clearAiBlockSourceRecords,
+  collectAiBlockSections,
+  computeAiBlockSourceHash,
+  findAiBlock,
+  findAiBlockSectionTitle,
+  getAiBlockRefreshChanges,
+  listAiBlockHeadingSections,
+  readAiBlockSourceRecord,
+  refreshAiBlock,
+  setAiBlockSourceStorage,
+  subscribeAiBlockSourceRecords,
+} from './aiBlockRuntime';
+
+export {
   BaseCopilotPlugin,
   type BaseCopilotPluginState,
   copilotAccept,
@@ -86,6 +108,12 @@ export {
   serializeAIEditContext,
   serializeAISelectionMarkdown,
 } from './contracts/selection-context';
+
+export {
+  readAISelectionExcerpt,
+  resolveAIVisibleView,
+  serializeAIVisibleMarkdown,
+} from './inlineAIRequest.internal';
 
 export {
   type EditorAgentTarget,

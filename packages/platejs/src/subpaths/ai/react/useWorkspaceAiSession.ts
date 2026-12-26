@@ -3,6 +3,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -48,6 +49,7 @@ import {
   readWorkspaceAiEditableBlocks,
   readWorkspaceAiRecordRefs,
 } from '../../../features/ai/contracts/workspace-projection';
+import { useIsomorphicLayoutEffect } from '../../../react/dom-state';
 import type { Editor } from '../../../react/primitives';
 
 /** Structural Workspace AI turn request accepted by `useWorkspaceAiSession().respond`. */
@@ -100,7 +102,7 @@ type WorkspaceAiSessionClient<
     }>,
 > = Readonly<{
   deleteThread: (threadId: string) => Promise<unknown>;
-  executeApprovedTool: (
+  executeApprovedTool?: (
     payload: Readonly<{
       args: Readonly<Record<string, unknown>>;
       toolName: string;
@@ -147,6 +149,16 @@ type WorkspaceAiSessionConnectorResult<
   }>,
 > = Awaited<ReturnType<TClient['testConnector']>>;
 
+/** Turn-preparation overrides returned by `prepareTurn` before live or fallback dispatch. */
+export type WorkspaceAiPreparedTurn<TReply> = Readonly<{
+  blocks?: readonly EditorReadBlock[];
+  extraTurnFields?: Readonly<{
+    activeTabTitle?: string;
+    documentTabs?: readonly unknown[];
+  }>;
+  transformReply?: (reply: TReply) => TReply;
+}>;
+
 /** Options configuring `useWorkspaceAiSession`. */
 export type UseWorkspaceAiSessionOptions<
   TThread extends WorkspaceAiThreadLike,
@@ -154,76 +166,102 @@ export type UseWorkspaceAiSessionOptions<
   TReply extends Readonly<{ edits?: readonly EditorEditItem[]; text: string }>,
   TClient extends WorkspaceAiSessionClient<TThread, TTools, TReply> =
     WorkspaceAiSessionClient<TThread, TTools, TReply>,
-> = Readonly<{
-  activeEditor?: Readonly<{ documentId: string; editor: Editor }> | null;
-  activePage: WorkspaceAiSessionPageSummary;
-  actor: WorkspaceAiActor;
-  agentId: string;
-  approvalMode: WorkspaceAiApprovalMode;
-  buildSystemInstructions?: (
-    request: WorkspaceAiSessionTurnRequest<
-      WorkspaceAiSessionStreamEvent<TClient>,
-      TTools
-    >
-  ) => string | undefined;
-  citationJumpMaxFrames?: number;
-  client: TClient & WorkspaceAiSessionClient<TThread, TTools, TReply>;
-  createInitialThread: () => TThread;
-  defaultModelId: string;
-  defaultSettingsForPage: (pageId: string) => PageAgentAccessSettings;
-  demoGrant: PageAgentGrant;
-  draftThread?: TThread | null;
-  editLens: AIVisibilityLens;
-  fallbackRespond: (
-    request: WorkspaceAiSessionTurnRequest<
-      WorkspaceAiSessionStreamEvent<TClient>,
-      TTools
-    >,
-    context: Readonly<{
-      getBlocks: () => readonly EditorReadBlock[];
-      getPages: () => readonly WorkspaceContextPage[];
+> = (
+  | Readonly<{
+      access: ResolvedWorkspaceAiAccess;
+      defaultSettingsForPage?: (pageId: string) => PageAgentAccessSettings;
+      demoGrant?: PageAgentGrant;
+      ownerGrant?: PageAgentGrant;
     }>
-  ) => Promise<TReply> | TReply;
-  initialTools: TTools & Readonly<{ updatedAtMs?: number }>;
-  isAllowedModel?: (modelId: string) => boolean;
-  isPage: boolean;
-  jumpToBlockAnchor?: (
-    editor: Editor,
-    anchor: WorkspaceAiPendingCitationJump
-  ) => boolean;
-  live: boolean;
-  liveAccess?: WorkspaceAiPageAgentAccessResponse | null;
-  model: string;
-  onAttachmentWarning?: (warning: string) => void;
-  onCitationJumpSettled?: () => void;
-  onThreadDeleted?: (threadId: string) => void;
-  onThreadDeleteStarted?: (promise: Promise<void>) => void;
-  onThreadSaved?: (
-    thread: TThread,
-    pageId: string | null,
-    updatedAtMs: number
-  ) => void;
-  onThreadSaveError?: (thread: TThread, error: unknown) => void;
-  onToolsSaved?: (tools: TTools, updatedAtMs: number) => void;
-  onToolsSaveError?: (error: unknown) => void;
-  onWorkspaceMutated?: () => void;
-  ownerGrant: PageAgentGrant;
-  pages: readonly WorkspaceAiSessionPageSummary[];
-  pendingCitationJump?: WorkspaceAiPendingCitationJump | null;
-  recordProviders?: readonly AIContextRecordProvider[];
-  serializeAttachments?: (
-    attachments: readonly WorkspaceAiAttachmentFile[] | undefined
-  ) => Promise<
-    Readonly<{
-      payloads: readonly WorkspaceAiAttachmentPayload[];
-      warnings: readonly string[];
+  | Readonly<{
+      access?: undefined;
+      defaultSettingsForPage: (pageId: string) => PageAgentAccessSettings;
+      demoGrant: PageAgentGrant;
+      ownerGrant: PageAgentGrant;
     }>
-  >;
-  spaceId: string;
-  storedThreads?: readonly TThread[];
-  storedTools?: (NoInfer<TTools> & Readonly<{ updatedAtMs?: number }>) | null;
-  workspacePageId?: string;
-}>;
+) &
+  Readonly<{
+    activeEditor?: Readonly<{ documentId: string; editor: Editor }> | null;
+    activePage: WorkspaceAiSessionPageSummary;
+    actor: WorkspaceAiActor;
+    agentId: string;
+    approvalMode: WorkspaceAiApprovalMode;
+    buildSystemInstructions?: (
+      request: WorkspaceAiSessionTurnRequest<
+        WorkspaceAiSessionStreamEvent<TClient>,
+        TTools
+      >
+    ) => string | undefined;
+    citationJumpMaxFrames?: number;
+    client: TClient & WorkspaceAiSessionClient<TThread, TTools, TReply>;
+    createInitialThread: () => TThread;
+    defaultModelId: string;
+    draftThread?: TThread | null;
+    editLens: AIVisibilityLens;
+    fallbackRespond: (
+      request: WorkspaceAiSessionTurnRequest<
+        WorkspaceAiSessionStreamEvent<TClient>,
+        TTools
+      >,
+      context: Readonly<{
+        getBlocks: () => readonly EditorReadBlock[];
+        getPages: () => readonly WorkspaceContextPage[];
+      }>
+    ) => Promise<TReply> | TReply;
+    initialTools: TTools & Readonly<{ updatedAtMs?: number }>;
+    isAllowedModel?: (modelId: string) => boolean;
+    isPage: boolean;
+    jumpToBlockAnchor?: (
+      editor: Editor,
+      anchor: WorkspaceAiPendingCitationJump
+    ) => boolean;
+    live: boolean;
+    liveAccess?: WorkspaceAiPageAgentAccessResponse | null;
+    model: string;
+    onAttachmentWarning?: (warning: string) => void;
+    onCitationJumpSettled?: () => void;
+    onThreadDeleted?: (threadId: string) => void;
+    onThreadDeleteStarted?: (promise: Promise<void>) => void;
+    onThreadSaved?: (
+      thread: TThread,
+      pageId: string | null,
+      updatedAtMs: number
+    ) => void;
+    onThreadSaveError?: (thread: TThread, error: unknown) => void;
+    onToolsSaved?: (tools: TTools, updatedAtMs: number) => void;
+    onToolsSaveError?: (error: unknown) => void;
+    onTurnError?: (error: unknown) => void;
+    onWorkspaceMutated?: () => void;
+    pages: readonly WorkspaceAiSessionPageSummary[];
+    pendingCitationJump?: WorkspaceAiPendingCitationJump | null;
+    prepareTurn?: (
+      request: WorkspaceAiSessionTurnRequest<
+        WorkspaceAiSessionStreamEvent<TClient>,
+        TTools
+      >,
+      context: Readonly<{
+        activePageId: string | null;
+        blocks: readonly EditorReadBlock[];
+        defaultPages: readonly WorkspaceContextPage[];
+        editor: Editor | null;
+      }>
+    ) => WorkspaceAiPreparedTurn<TReply> | void;
+    readActiveMarkdown?: (editor: Editor) => string;
+    recordProviders?: readonly AIContextRecordProvider[];
+    serializeAttachments?: (
+      attachments: readonly WorkspaceAiAttachmentFile[] | undefined
+    ) => Promise<
+      Readonly<{
+        payloads: readonly WorkspaceAiAttachmentPayload[];
+        warnings: readonly string[];
+      }>
+    >;
+    spaceId: string;
+    storedThreads?: readonly TThread[];
+    storedTools?: (NoInfer<TTools> & Readonly<{ updatedAtMs?: number }>) | null;
+    turnErrorFallbackText?: string;
+    workspacePageId?: string;
+  }>;
 
 /** Reactive Workspace AI session runtime state and callbacks returned by `useWorkspaceAiSession`. */
 export type UseWorkspaceAiSessionResult<
@@ -234,9 +272,14 @@ export type UseWorkspaceAiSessionResult<
     WorkspaceAiSessionClient<TThread, TTools, TReply>,
 > = Readonly<{
   access: ResolvedWorkspaceAiAccess;
+  activePageId: string;
+  approvalMode: WorkspaceAiApprovalMode;
   defaultPages: readonly WorkspaceContextPage[];
   deleteThread: (threadId: string) => void;
+  editLens: AIVisibilityLens;
   editor: Editor | null;
+  model: string;
+  ownerId: string;
   readEditableBlocks: (target: Editor) => readonly EditorReadBlock[];
   resolveToolProposal: (
     proposal: Readonly<{
@@ -294,6 +337,7 @@ export const useWorkspaceAiSession = <
   options: UseWorkspaceAiSessionOptions<TThread, TTools, TReply, TClient>
 ): UseWorkspaceAiSessionResult<TThread, TTools, TReply, TClient> => {
   const {
+    access: accessOverride,
     activeEditor,
     activePage,
     actor,
@@ -324,15 +368,19 @@ export const useWorkspaceAiSession = <
     onThreadSaveError,
     onToolsSaved,
     onToolsSaveError,
+    onTurnError,
     onWorkspaceMutated,
     ownerGrant,
     pages,
     pendingCitationJump,
+    prepareTurn,
+    readActiveMarkdown,
     recordProviders,
     serializeAttachments,
     spaceId,
     storedThreads,
     storedTools,
+    turnErrorFallbackText,
     workspacePageId,
   } = options;
 
@@ -430,10 +478,12 @@ export const useWorkspaceAiSession = <
 
   const defaultPages = useMemo(() => {
     const activeMarkdown = editor
-      ? readEditableBlocks(editor)
-          .map((block) => block.markdown)
-          .filter(Boolean)
-          .join('\n\n')
+      ? readActiveMarkdown
+        ? readActiveMarkdown(editor)
+        : readEditableBlocks(editor)
+            .map((block) => block.markdown)
+            .filter(Boolean)
+            .join('\n\n')
       : (activePage.preview ?? '');
 
     return buildWorkspaceAiContextPages({
@@ -442,29 +492,27 @@ export const useWorkspaceAiSession = <
       pages,
       spaceId,
     });
-  }, [activePage, editor, pages, readEditableBlocks, spaceId]);
+  }, [
+    activePage,
+    editor,
+    pages,
+    readActiveMarkdown,
+    readEditableBlocks,
+    spaceId,
+  ]);
 
-  const access = useMemo(
-    () =>
-      resolveWorkspaceAiAccess({
-        activePageId: activePage.id,
-        actor,
-        agentId,
-        defaultSettingsForPage,
-        demoGrant,
-        isPage,
-        live,
-        liveAccess,
-        nowMs,
-        ownerGrant,
-        pages: defaultPages,
-        spaceId,
-      }),
-    [
-      activePage.id,
+  const access = useMemo(() => {
+    if (accessOverride) return accessOverride;
+    if (!defaultSettingsForPage || !demoGrant || !ownerGrant) {
+      throw new Error(
+        'useWorkspaceAiSession requires either `access` or `defaultSettingsForPage`, `demoGrant`, and `ownerGrant`.'
+      );
+    }
+
+    return resolveWorkspaceAiAccess({
+      activePageId: activePage.id,
       actor,
       agentId,
-      defaultPages,
       defaultSettingsForPage,
       demoGrant,
       isPage,
@@ -472,9 +520,30 @@ export const useWorkspaceAiSession = <
       liveAccess,
       nowMs,
       ownerGrant,
+      pages: defaultPages,
       spaceId,
-    ]
-  );
+    });
+  }, [
+    accessOverride,
+    activePage.id,
+    actor,
+    agentId,
+    defaultPages,
+    defaultSettingsForPage,
+    demoGrant,
+    isPage,
+    live,
+    liveAccess,
+    nowMs,
+    ownerGrant,
+    spaceId,
+  ]);
+
+  const draftThreadRef = useRef<TThread | null>(draftThread);
+
+  useIsomorphicLayoutEffect(() => {
+    draftThreadRef.current = draftThread;
+  }, [draftThread]);
 
   const shownThreads = useMemo(
     () =>
@@ -483,6 +552,44 @@ export const useWorkspaceAiSession = <
         ? [draftThread, ...snapshot.threads]
         : snapshot.threads,
     [draftThread, snapshot.threads]
+  );
+
+  const setThreads = useCallback(
+    (
+      next:
+        | ((current: readonly TThread[]) => readonly TThread[])
+        | readonly TThread[]
+    ) => {
+      const activeDraft = draftThreadRef.current;
+
+      if (typeof next !== 'function') {
+        runtime.setThreads(
+          activeDraft ? next.filter((thread) => thread !== activeDraft) : next
+        );
+        return;
+      }
+
+      runtime.setThreads((current) => {
+        const visible = runtime.getVisibleThreads(activeDraft);
+        const updated = next(visible);
+
+        if (updated === visible) return current;
+
+        const filtered = activeDraft
+          ? updated.filter((thread) => thread !== activeDraft)
+          : updated;
+
+        if (
+          filtered.length === current.length &&
+          filtered.every((thread, index) => thread === current[index])
+        ) {
+          return current;
+        }
+
+        return filtered;
+      });
+    },
+    [runtime]
   );
 
   const updateTools = useCallback(
@@ -540,26 +647,41 @@ export const useWorkspaceAiSession = <
   >;
 
   const invokeFallbackRespond = useCallback(
-    (request: SessionRequest) =>
-      fallbackRespond(request, {
-        getBlocks: () => (editor ? readEditableBlocks(editor) : []),
+    async (
+      request: SessionRequest,
+      prepared?: WorkspaceAiPreparedTurn<TReply> | void
+    ): Promise<TReply> => {
+      const reply = await fallbackRespond(request, {
+        getBlocks: () =>
+          prepared?.blocks ?? (editor ? readEditableBlocks(editor) : []),
         getPages: () => defaultPages,
-      }),
+      });
+
+      return prepared?.transformReply ? prepared.transformReply(reply) : reply;
+    },
     [defaultPages, editor, fallbackRespond, readEditableBlocks]
   );
 
-  const liveRespond = useCallback(
+  const respond = useCallback(
     async (request: SessionRequest): Promise<TReply> => {
-      if (runtime.getSnapshot().usingFallback) {
-        return invokeFallbackRespond(request);
-      }
-
       const pageId =
         request.page && request.page.pageId !== workspacePageId
           ? request.page.pageId
           : null;
-      const rawBlocks =
+      const baseBlocks =
         request.blocks ?? (editor ? readEditableBlocks(editor) : []);
+      const prepared = prepareTurn?.(request, {
+        activePageId: pageId,
+        blocks: baseBlocks,
+        defaultPages,
+        editor,
+      });
+
+      if (!live || runtime.getSnapshot().usingFallback) {
+        return invokeFallbackRespond(request, prepared);
+      }
+
+      const rawBlocks = prepared?.blocks ?? baseBlocks;
       const blocks = editor
         ? annotatePendingAuthoredBlocks(editor, rawBlocks)
         : rawBlocks;
@@ -595,6 +717,7 @@ export const useWorkspaceAiSession = <
           {
             activePageId: pageId,
             activePageTitle: request.page?.title ?? '',
+            ...prepared?.extraTurnFields,
             approvalMode: request.approvalMode ?? approvalMode,
             attachedPages: request.context.attachedPageIds.flatMap((id) => {
               const page = defaultPages.find((item) => item.pageId === id);
@@ -633,13 +756,19 @@ export const useWorkspaceAiSession = <
           reply.edits && reply.edits.length > 0
             ? parseEditorEdits(reply.edits)
             : null;
-
-        return {
+        const normalized = {
           ...reply,
           edits: parsedEdits?.ok ? parsedEdits.edits : [],
         } as unknown as TReply;
+
+        return prepared?.transformReply
+          ? prepared.transformReply(normalized)
+          : normalized;
       } catch (error) {
+        onTurnError?.(error);
+
         const outcome = classifyWorkspaceAiTurnError(error, {
+          fallbackText: turnErrorFallbackText,
           signal: request.signal,
         });
 
@@ -649,7 +778,7 @@ export const useWorkspaceAiSession = <
         if (outcome.kind === 'fallback') {
           runtime.setUsingFallback(true);
 
-          return invokeFallbackRespond(request);
+          return invokeFallbackRespond(request, prepared);
         }
 
         return { text: outcome.text } as TReply;
@@ -665,26 +794,35 @@ export const useWorkspaceAiSession = <
       editor,
       invokeFallbackRespond,
       isAllowedModel,
+      live,
       model,
       onAttachmentWarning,
+      onTurnError,
       onWorkspaceMutated,
+      prepareTurn,
       readEditableBlocks,
       recordProviders,
       runtime,
       serializeAttachments,
+      turnErrorFallbackText,
       workspacePageId,
     ]
   );
 
   return {
     access,
+    activePageId: activePage.id,
+    approvalMode,
     defaultPages,
     deleteThread,
+    editLens,
     editor,
+    model,
+    ownerId: actor.id,
     readEditableBlocks,
     resolveToolProposal,
-    respond: live ? liveRespond : invokeFallbackRespond,
-    setThreads: runtime.setThreads,
+    respond,
+    setThreads,
     shownThreads,
     testConnector,
     threads: snapshot.threads,

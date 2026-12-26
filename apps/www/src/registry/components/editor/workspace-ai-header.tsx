@@ -33,7 +33,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { ThreadBranchTree } from '@/registry/components/editor/agent-memory';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,7 +46,7 @@ import type { WorkspaceAiDrawerController } from '@/registry/components/editor/w
 import {
   formatAge,
   formatUpdated,
-} from '@/registry/components/editor/workspace-ai-drawer-model';
+} from '@/registry/components/editor/workspace-ai-formatting';
 
 const HEADER_GHOST_HOVER_CLASS =
   'hover:bg-transparent hover:text-muted-foreground dark:hover:bg-transparent md:[@media(hover:hover)]:[[data-header-hover]_&]:hover:bg-muted md:[@media(hover:hover)]:[[data-header-hover]_&]:hover:text-foreground md:[@media(hover:hover)]:[[data-header-hover]_&]:dark:hover:bg-muted/50';
@@ -93,6 +92,7 @@ export function WorkspaceAiHeader({
     shareThread,
     showArchived,
     shownArchived,
+    slots,
     threadGroups,
     threadQuery,
     threadSaved,
@@ -326,18 +326,18 @@ export function WorkspaceAiHeader({
                         ))}
                       </div>
                     ))}
-                    {activeThread && branches.length > 1 && (
-                      <ThreadBranchTree
-                        activeBranchId={activeThread.activeBranchId}
-                        branches={branches}
-                        className="mt-1 border-t border-border/60 px-1 pt-2"
-                        incognito={ephemeral}
-                        onSelectBranch={(branchId) => {
+                    {activeThread &&
+                      branches.length > 1 &&
+                      slots?.renderBranchTree?.({
+                        activeBranchId: activeThread.activeBranchId,
+                        branches,
+                        className: 'mt-1 border-t border-border/60 px-1 pt-2',
+                        incognito: ephemeral,
+                        onSelectBranch: (branchId) => {
                           selectBranch(branchId);
                           setThreadsOpen(false);
-                        }}
-                      />
-                    )}
+                        },
+                      })}
                   </>
                 )}
                 {forkError && (

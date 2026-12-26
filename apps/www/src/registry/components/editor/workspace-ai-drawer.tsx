@@ -39,7 +39,6 @@ import {
   type WorkspaceAiCitation,
   type WorkspaceAiCompiledContext,
   type WorkspaceAiConnectorTestResult,
-  type WorkspaceAiDrawerProps,
   type WorkspaceAiEdit,
   type WorkspaceAiLayoutMode,
   type WorkspaceAiMember,
@@ -55,13 +54,13 @@ import {
   type WorkspaceAiTraceStep,
   type WorkspaceAiView,
   type WorkspaceEntityLabel,
-  applyWorkspaceAiEdits,
   buildWorkspaceAiSystemInstructions,
   createDefaultWorkspaceAutomations,
   createWorkspaceAiThread,
   getModeCopy,
-  replyTitle,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
+import { applyWorkspaceAiEdits } from '@/registry/components/editor/workspace-ai-edits';
+import { replyTitle } from '@/registry/components/editor/workspace-ai-formatting';
 import { WorkspaceAiHeader } from '@/registry/components/editor/workspace-ai-header';
 import {
   AgentAccessSettingsPanel,
@@ -71,6 +70,18 @@ import {
   AssistantMessage,
   UserPromptEditor,
 } from '@/registry/components/editor/workspace-ai-reply';
+import {
+  type UseLocalWorkspaceAiSessionOptions,
+  type WorkspaceAiBranchTreeSlotProps,
+  type WorkspaceAiDrawerProps,
+  type WorkspaceAiDrawerSession,
+  type WorkspaceAiDrawerSlots,
+  type WorkspaceAiDrawerTools,
+  type WorkspaceAiMemoryPanelSlotProps,
+  type WorkspaceAiScheduledTasksSlotProps,
+  type WorkspaceAiSkillStudioSlotProps,
+  useLocalWorkspaceAiSession,
+} from '@/registry/components/editor/workspace-ai-session';
 import { WorkspaceAiToolsViews } from '@/registry/components/editor/workspace-ai-tools-views';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
@@ -82,24 +93,34 @@ export {
   createWorkspaceAiThread,
   DEFAULT_WORKSPACE_AI_MODELS,
   MAX_WORKSPACE_AI_SYSTEM_INSTRUCTIONS_CHARS,
+  useLocalWorkspaceAiSession,
   WorkspaceSearchOrAsk,
 };
 
 export type {
+  UseLocalWorkspaceAiSessionOptions,
   WorkspaceAiActionMode,
   WorkspaceAiAttachment,
   WorkspaceAiAutomations,
+  WorkspaceAiBranchTreeSlotProps,
   WorkspaceAiCitation,
   WorkspaceAiCompiledContext,
   WorkspaceAiConnectorTestResult,
+  WorkspaceAiDrawerProps,
+  WorkspaceAiDrawerSession,
+  WorkspaceAiDrawerSlots,
+  WorkspaceAiDrawerTools,
   WorkspaceAiEdit,
   WorkspaceAiLayoutMode,
   WorkspaceAiMember,
+  WorkspaceAiMemoryPanelSlotProps,
   WorkspaceAiModelOption,
   WorkspaceAiPageAnchor,
   WorkspaceAiReply,
   WorkspaceAiRequest,
   WorkspaceAiRespond,
+  WorkspaceAiScheduledTasksSlotProps,
+  WorkspaceAiSkillStudioSlotProps,
   WorkspaceAiStreamEvent,
   WorkspaceAiThread,
   WorkspaceAiToolActivity,
@@ -140,6 +161,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     copyText,
     createPageFromReply,
     creatingPageId,
+    decideMemoryProposal,
     editingMessageId,
     editor,
     embedded,
@@ -167,7 +189,6 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     resolvePending,
     resolveToolProposal,
     retry,
-    runMemoryAction,
     searchOpen,
     searchShortcut,
     selectBranch,
@@ -617,9 +638,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                         editor && !hideActivePageChip ? insertBlocks : undefined
                       }
                       onManageMemory={() => openView('memory')}
-                      onMemoryAction={(memoryId, type) =>
-                        runMemoryAction({ memoryId, type })
-                      }
+                      onMemoryAction={decideMemoryProposal}
                       onOpenPage={onOpenPage}
                       onResolve={(pending, approve) =>
                         activeThread &&

@@ -3,16 +3,10 @@
 import { cn } from 'cn';
 import { CalendarIcon, PlayIcon, ShieldCheckIcon } from 'lucide-react';
 import { computeNextCronRunMs } from 'platejs/ai/workspace';
-import { Plate } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import {
-  ScheduledTasksPanel,
-  SkillPluginStudio,
-} from '@/registry/components/editor/agent-automations';
-import { MemoryPanel } from '@/registry/components/editor/agent-memory';
 import {
   ContextPageToggles,
   MenuSelect,
@@ -32,41 +26,7 @@ import {
   formatUtcRun,
 } from '@/registry/components/editor/workspace-ai-drawer-static';
 import { ConnectionsPanel } from '@/registry/components/editor/workspace-ai-panels';
-import { observeResize } from '@/registry/lib/resize-observer';
-
-const EMPTY_SCROLL_FADE_MASK = 0;
-
-function readHorizontalScrollFadeMask(element: HTMLDivElement | null) {
-  if (!element) return EMPTY_SCROLL_FADE_MASK;
-  const left = element.scrollLeft > 1 ? 1 : 0;
-  const right =
-    element.scrollWidth - element.clientWidth - element.scrollLeft > 1 ? 2 : 0;
-
-  return left | right;
-}
-
-function useHorizontalScrollFades(element: HTMLDivElement | null) {
-  const mask = React.useSyncExternalStore(
-    React.useCallback(
-      (onStoreChange) => {
-        if (!element) return () => {};
-
-        element.addEventListener('scroll', onStoreChange, { passive: true });
-        const stopResize = observeResize(element, onStoreChange);
-
-        return () => {
-          element.removeEventListener('scroll', onStoreChange);
-          stopResize();
-        };
-      },
-      [element]
-    ),
-    () => readHorizontalScrollFadeMask(element),
-    () => EMPTY_SCROLL_FADE_MASK
-  );
-
-  return { left: (mask & 1) !== 0, right: (mask & 2) !== 0 };
-}
+import { useHorizontalScrollFades } from '@/registry/hooks/use-horizontal-scroll-fades';
 
 export function WorkspaceAiToolsViews({
   drawer,
@@ -76,7 +36,7 @@ export function WorkspaceAiToolsViews({
   const {
     access,
     activeConnectorIds,
-    automationConfig,
+    activeThread,
     automations,
     connectors,
     contextGroups,
@@ -87,17 +47,19 @@ export function WorkspaceAiToolsViews({
     memories,
     onTestConnector,
     openView,
+    orgPolicy,
     ownerId,
     pageById,
     pinLinkedPages,
     plans,
     produce,
-    runMemoryAction,
     runPreview,
     setConnectors,
     setIncognito,
+    setMemories,
     setStudioSkillId,
     skillPages,
+    slots,
     studioSkill,
     studioTask,
     taskNotes,
@@ -114,6 +76,16 @@ export function WorkspaceAiToolsViews({
     null
   );
   const tabFades = useHorizontalScrollFades(tabsElement);
+  const [tasksVisited, setTasksVisited] = React.useState(view === 'tasks');
+  const hasTasksTab = Boolean(slots?.renderScheduledTasks) || tasks.length > 0;
+  const visibleViews = React.useMemo(
+    () => VIEWS.filter((item) => item.value !== 'tasks' || hasTasksTab),
+    [hasTasksTab]
+  );
+
+  if (view === 'tasks' && !tasksVisited) {
+    setTasksVisited(true);
+  }
 
   return (
     <>
@@ -125,7 +97,7 @@ export function WorkspaceAiToolsViews({
             className="flex [scrollbar-width:none] gap-0.5 overflow-x-auto px-3 py-1.5 md:gap-1"
             role="tablist"
           >
-            {VIEWS.map((item) => (
+            {visibleViews.map((item) => (
               <button
                 aria-selected={view === item.value}
                 className={cn(
@@ -187,15 +159,28 @@ export function WorkspaceAiToolsViews({
               onCheckedChange={setIncognito}
             />
           </label>
-          <MemoryPanel
-            className="min-w-0"
-            incognito={incognito}
-            memories={memories}
-            onAction={runMemoryAction}
-            ownerId={ownerId}
-            projectId={null}
-            tenantId={tenantId}
-          />
+          {slots?.renderMemoryPanel ? (
+            slots.renderMemoryPanel({
+              incognito,
+              memories,
+              onMemoriesChange: setMemories,
+              ownerId,
+              ...(activeThread
+                ? {
+                    sourceLabel: activeThread.title ?? 'New chat',
+                    sourceThreadId: activeThread.id,
+                  }
+                : {}),
+              tenantId,
+            })
+          ) : (
+            <p
+              className="px-3 py-2 text-xs text-muted-foreground"
+              data-workspace-ai-memory-empty=""
+            >
+              Saved memory is not enabled in this workspace.
+            </p>
+          )}
         </div>
       )}
 
@@ -295,23 +280,19 @@ export function WorkspaceAiToolsViews({
               value={studioSkill.id}
             />
           )}
-          {studioSkill && (
-            <SkillPluginStudio
-              className="min-w-0"
-              connectors={connectors}
-              executionMode={studioTask?.executionMode ?? 'manual'}
-              key={studioSkill.id}
-              onPinDigest={(digest) =>
-                automations.pinSkillDigest(studioSkill.id, digest)
-              }
-              onSkillChange={automations.updateSkill}
-              onToolOverrideChange={automations.setToolOverride}
-              orgPolicy={automationConfig.orgPolicy}
-              pinnedDigestSha256={studioTask?.pinnedSkillDigestSha256}
-              skill={studioSkill}
-              toolOverrides={automations.toolOverrides}
-            />
-          )}
+          {studioSkill &&
+            slots?.renderSkillStudio?.({
+              connectors,
+              executionMode: studioTask?.executionMode ?? 'manual',
+              onPinDigest: (digest) =>
+                automations.pinSkillDigest(studioSkill.id, digest),
+              onSkillChange: automations.updateSkill,
+              onToolOverrideChange: automations.setToolOverride,
+              orgPolicy,
+              pinnedDigestSha256: studioTask?.pinnedSkillDigestSha256,
+              skill: studioSkill,
+              toolOverrides: automations.toolOverrides,
+            })}
           {(instructionPages.length > 0 || skillPages.length > 0) && (
             <section className="flex flex-col gap-1 rounded-lg border border-border/80 p-1">
               <span className="px-2 pt-1 text-sm font-semibold">
@@ -333,12 +314,18 @@ export function WorkspaceAiToolsViews({
         />
       )}
 
-      {view === 'tasks' && (
+      {(view === 'tasks' ||
+        (tasksVisited && editor && slots?.renderScheduledTasks)) && (
         <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-3"
-          data-workspace-ai-view="tasks"
+          aria-hidden={view !== 'tasks' || undefined}
+          className={cn(
+            'flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-3',
+            view !== 'tasks' && 'hidden'
+          )}
+          data-workspace-ai-view={view === 'tasks' ? 'tasks' : undefined}
+          hidden={view !== 'tasks'}
         >
-          {tasks.length > 0 && (
+          {view === 'tasks' && tasks.length > 0 && (
             <ul className="flex flex-col gap-2" data-workspace-ai-tasks="">
               {tasks.map((task) => {
                 const plan = plans[task.taskId];
@@ -422,19 +409,27 @@ export function WorkspaceAiToolsViews({
             </ul>
           )}
           {editor ? (
-            <Plate editor={editor}>
-              <ScheduledTasksPanel
-                approvals={automations.approvals}
-                className="min-w-0"
-                governance={automations.governance}
-                onApprovalDecide={automations.decide}
-                onRunComplete={automations.recordRun}
-                onTasksChange={automations.setTasks}
-                produce={produce}
-                skills={automations.skills}
-                tasks={automations.tasks}
-              />
-            </Plate>
+            slots?.renderScheduledTasks ? (
+              slots.renderScheduledTasks({
+                connectors,
+                editor,
+                onSkillsChange: automations.setSkills,
+                onTasksChange: automations.setTasks,
+                onToolOverridesChange: automations.setToolOverrides,
+                orgPolicy,
+                produce,
+                skills: automations.skills,
+                tasks: automations.tasks,
+                toolOverrides: automations.toolOverrides,
+              })
+            ) : tasks.length === 0 ? (
+              <p
+                className="text-sm text-muted-foreground"
+                data-workspace-ai-tasks-empty=""
+              >
+                Scheduled tasks are not enabled in this workspace.
+              </p>
+            ) : null
           ) : (
             <p
               className="text-sm text-muted-foreground"

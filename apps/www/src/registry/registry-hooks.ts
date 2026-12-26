@@ -34,6 +34,16 @@ export const registryHooks: Registry['items'] = [
   {
     files: [
       {
+        path: 'hooks/use-horizontal-scroll-fades.ts',
+        type: 'registry:hook',
+      },
+    ],
+    name: 'use-horizontal-scroll-fades',
+    type: 'registry:hook',
+  },
+  {
+    files: [
+      {
         path: 'hooks/use-visible-anchor.ts',
         type: 'registry:hook',
       },

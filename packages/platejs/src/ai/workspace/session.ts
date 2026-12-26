@@ -512,7 +512,7 @@ export const createWorkspaceAiSessionRuntime = <
 /** Options for `executeWorkspaceAiToolProposal`. */
 export type ExecuteWorkspaceAiToolProposalOptions = Readonly<{
   decision: 'approve' | 'skip';
-  executeApprovedTool: (
+  executeApprovedTool?: (
     payload: Readonly<{
       args: Readonly<Record<string, unknown>>;
       toolName: string;
@@ -523,6 +523,7 @@ export type ExecuteWorkspaceAiToolProposalOptions = Readonly<{
     denied?: (toolName: string) => string;
     failed?: string;
     signedOut?: string;
+    unavailable?: string;
   }>;
   onWorkspaceMutated?: () => void;
   proposal: Readonly<{
@@ -551,6 +552,14 @@ export const executeWorkspaceAiToolProposal = async ({
   if (!live) {
     return {
       detail: messages?.signedOut ?? 'Sign in to run workspace tools.',
+      ok: false,
+    };
+  }
+  if (!executeApprovedTool) {
+    return {
+      detail:
+        messages?.unavailable ??
+        'Workspace tool execution is not enabled here.',
       ok: false,
     };
   }

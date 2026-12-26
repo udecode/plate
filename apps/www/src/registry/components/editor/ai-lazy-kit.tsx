@@ -133,6 +133,9 @@ export function createLazyAIKit(
     const active = usePluginStore(AIPlugin, isAiActive);
     const activated = useLatch(active);
     const [chat, setChat] = React.useState<InlineAIChat | null>(null);
+    const publishChat = React.useCallback((next: InlineAIChat | null) => {
+      setChat((current) => (current === next ? current : next));
+    }, []);
 
     return (
       <InlineAIChatContext value={chat}>
@@ -143,7 +146,7 @@ export function createLazyAIKit(
             <LazyInlineAIChatBridge
               createDemoTransport={createDemoTransport}
               demoMode={demoMode}
-              onChat={setChat}
+              onChat={publishChat}
             />
           </React.Suspense>
         )}
