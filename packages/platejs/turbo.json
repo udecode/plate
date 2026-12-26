@@ -3320,6 +3320,7 @@
         "source-hash:partition:hyperscript",
         "source-hash:partition:markdown",
         "source-hash:partition:root",
+        "source-hash:partition:sync",
         "source-hash:test-harness"
       ],
       "inputs": [

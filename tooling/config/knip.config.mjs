@@ -13,8 +13,10 @@ const PLATFORM_SOURCE_MAP = JSON.parse(
   readFileSync(resolve(scriptsDir, 'platform-source-map.json'), 'utf-8')
 );
 
-// Frozen Wave 0D cross-lane contract modules consumed by Wave 1 lanes.
+// Frozen Wave 0C/0D cross-lane contract and kernel modules consumed by Wave 1 lanes.
 const wave0dContractEntries = [
+  'src/core/op-adapter.ts!',
+  'src/core/op.ts!',
   'src/dom/contracts.ts!',
   'src/features/table/contracts.ts!',
   'src/react/contracts.ts!',
