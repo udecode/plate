@@ -162,24 +162,14 @@ export const acquireWarmPageEntry = async (params: {
       context.setDefaultNavigationTimeout(navigationTimeout);
     }
     const page = await context.newPage();
-    const [, rawCdp, realDefaultUserAgent] = await Promise.all([
-      installWarmStorageTracker(page),
-      context.newCDPSession(page).catch(() => null),
-      page.evaluate(() => navigator.userAgent).catch(() => null),
-    ]);
-    const cdpSession =
-      rawCdp && typeof rawCdp.send === 'function' ? rawCdp : null;
-    const defaultUserAgent =
-      typeof realDefaultUserAgent === 'string' &&
-      realDefaultUserAgent.length > 0
-        ? realDefaultUserAgent
-        : null;
+    const shouldStubHttps =
+      process.env.PLATE_BROWSER_STUB_EXTERNAL_HTTPS === '1';
     const entry: WarmPageEntry = {
-      cdpSession,
+      cdpSession: null,
       context,
       contextListeners: new Map(),
-      currentUserAgent: defaultUserAgent,
-      defaultUserAgent,
+      currentUserAgent: null,
+      defaultUserAgent: null,
       defaultViewport: targetViewport,
       hasDocumentPageRoutes: false,
       hasPageRoutes: false,
@@ -203,6 +193,34 @@ export const acquireWarmPageEntry = async (params: {
       viewportDirty: false,
       visitedOrigins: new Set(),
     };
+    const [, rawCdp, realDefaultUserAgent] = await Promise.all([
+      installWarmStorageTracker(page),
+      context
+        .newCDPSession(page)
+        .then(async (session) => {
+          if (
+            shouldStubHttps &&
+            session &&
+            typeof session.send === 'function' &&
+            typeof (session as { on?: unknown }).on === 'function'
+          ) {
+            await installCdpHttpsStub(session, entry);
+          }
+          return session;
+        })
+        .catch(() => null),
+      page.evaluate(() => navigator.userAgent).catch(() => null),
+    ]);
+    const cdpSession =
+      rawCdp && typeof rawCdp.send === 'function' ? rawCdp : null;
+    const defaultUserAgent =
+      typeof realDefaultUserAgent === 'string' &&
+      realDefaultUserAgent.length > 0
+        ? realDefaultUserAgent
+        : null;
+    entry.cdpSession = cdpSession;
+    entry.currentUserAgent = defaultUserAgent;
+    entry.defaultUserAgent = defaultUserAgent;
     warmEntriesByPage.set(page, entry);
     context.on('serviceworker', () => {
       entry.tainted = true;
@@ -234,13 +252,6 @@ export const acquireWarmPageEntry = async (params: {
     entry.contextListeners = snapshotListeners(context);
     entry.pageListeners = snapshotListeners(page);
     instrumentWarmEntry(entry);
-    if (
-      cdpSession &&
-      process.env.PLATE_BROWSER_STUB_EXTERNAL_HTTPS === '1' &&
-      typeof (cdpSession as { on?: unknown }).on === 'function'
-    ) {
-      await installCdpHttpsStub(cdpSession, entry);
-    }
     pool.entry = entry;
   }
 

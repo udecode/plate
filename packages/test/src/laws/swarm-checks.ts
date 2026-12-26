@@ -7,6 +7,7 @@ import {
   ENT_V,
   SOPS,
   canon,
+  cloneDoc,
   eq,
   leaves,
   marks,
@@ -29,7 +30,7 @@ export async function runSwarmChecks(h: LawHarness, doc: Doc, cSeed: number) {
     );
     return;
   }
-  const norm = structuredClone(h.kids(ed));
+  const norm = cloneDoc(h.kids(ed));
   const startCan = canon(norm);
   const editL = leaves(norm, h.vt).filter((l) => l.editable);
   const fE = editL[0];
@@ -130,7 +131,7 @@ export async function runSwarmChecks(h: LawHarness, doc: Doc, cSeed: number) {
     h.bumpChecked('LAW-STATIC-PARITY');
     try {
       const live = await h.options.renderStaticHtml(ed);
-      const dDoc = { children: structuredClone(norm) };
+      const dDoc = { children: cloneDoc(norm) };
       const det = await h.options.renderStaticHtml(dDoc, {
         plugins: h.plugins,
         ...(h.options.schema ? { schema: h.options.schema } : {}),

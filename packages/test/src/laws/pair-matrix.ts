@@ -9,9 +9,10 @@ import {
   type PlateLawRuntime,
   POPS,
   canon,
+  cloneDoc,
   eq,
+  hasPendingMarks,
   leaves,
-  marks,
   must,
   okRun,
   selOf,
@@ -96,9 +97,21 @@ export function runPairMatrixChecks(
     if (!h.execOp(ed, act, sel, tag)) return;
     const k = h.kids(ed);
     const after = canon(k);
-    const postSelJson = h.on.has('LAW-FOLLOWUP-TYPING')
-      ? JSON.stringify(h.rt.selectionGet(ed))
-      : '';
+    const postSel = h.on.has('LAW-FOLLOWUP-TYPING')
+      ? h.rt.selectionGet(ed)
+      : null;
+    const sameSel = (a: Plate.Range | null, b: Plate.Range | null) =>
+      a === b ||
+      Boolean(
+        a &&
+        b &&
+        a.anchor.offset === b.anchor.offset &&
+        a.focus.offset === b.focus.offset &&
+        a.anchor.path.length === b.anchor.path.length &&
+        a.focus.path.length === b.focus.path.length &&
+        a.anchor.path.every((v, i) => v === b.anchor.path[i]) &&
+        a.focus.path.every((v, i) => v === b.focus.path[i])
+      );
     if (
       h.on.has('LAW-SAME-INTENT') &&
       (act === 'deleteBackward' || act === 'deleteForward')
@@ -141,8 +154,7 @@ export function runPairMatrixChecks(
     ) {
       h.run('LAW-FOLLOWUP-TYPING', act, pa, () => {
         const canReuseEd =
-          h.can(ed) === after &&
-          JSON.stringify(h.rt.selectionGet(ed)) === postSelJson;
+          h.can(ed) === after && sameSel(h.rt.selectionGet(ed), postSel);
         let fEd: Plate.Editor;
         if (canReuseEd) {
           fEd = ed;
@@ -172,7 +184,7 @@ export function runPairMatrixChecks(
         h.applyOp(sEd, act, sel);
         const prop = h.kids(sEd);
         const noop = canon(prop) === before && after === before;
-        if (!(noop && marks(prop).length === 0)) {
+        if (!(noop && !hasPendingMarks(prop))) {
           h.checkSug(prop, canon(k, true), docStripCan, 'suggest');
         }
       });
@@ -182,14 +194,14 @@ export function runPairMatrixChecks(
   const pairs = blocks.flatMap((a) => blocks.map((b) => [a, b] as const));
   const list = h.options.maxPairs ? pairs.slice(0, h.options.maxPairs) : pairs;
   for (const [a, b] of list) {
-    const raw = [structuredClone(a.node), structuredClone(b.node)];
+    const raw = [cloneDoc(a.node), cloneDoc(b.node)];
     let probe: Plate.Editor | undefined;
     const init = () => {
       probe = h.mkEd(raw);
       probe.tx((tx) => h.rt.valueRepair(tx));
     };
     if (!okRun(init) || !probe) continue;
-    const doc = structuredClone(h.kids(probe));
+    const doc = cloneDoc(h.kids(probe));
     const docStripCan = canon(doc, true);
     const lvs = leaves(doc, h.vt);
     const b0 = lvs.filter((l) => l.path[0] === 0);
@@ -229,7 +241,7 @@ export function runPairMatrixChecks(
       h.run('LAW-LOCALITY', 'insertText', pid, () => {
         const bEd = h.mkEd(doc, undefined, bSel);
         const pEd = h.mkEd(
-          [structuredClone(textBlk.node), ...structuredClone(doc)],
+          [cloneDoc(textBlk.node), ...cloneDoc(doc)],
           undefined,
           pSel
         );

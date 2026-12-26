@@ -270,7 +270,7 @@ const main = async () => {
           }
         : {}),
       ...(forceWwwBuild ? { PLATE_WWW_BROWSER_FORCE_BUILD: '1' } : {}),
-      ...(step.optIn === '--browser'
+      ...(step.optIn === '--browser' || step.name === 'test-package-test'
         ? {
             ...(sharedBrowserPool
               ? {
@@ -384,6 +384,52 @@ const main = async () => {
             );
           }
           sharedBrowserPrewarmed = true;
+        }
+        const pliteBrowserSteps = selected.filter(
+          ({ step }) =>
+            step.optIn === '--browser' && step.name.startsWith('plite-browser-')
+        );
+        if (pliteBrowserSteps.length > 0) {
+          const pliteShards = 4;
+          const chromiumExecutablePath =
+            stepBaseEnv.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+          const chromiumArgs = [
+            '--disable-background-timer-throttling',
+            '--disable-backgrounding-occluded-windows',
+            '--disable-renderer-backgrounding',
+            ...(process.platform === 'darwin'
+              ? ['--disable-best-effort-tasks']
+              : []),
+          ];
+          for (let index = 0; index < pliteShards; index += 1) {
+            void sharedBrowserPool.prewarm(
+              'chromium',
+              {
+                ...(chromiumExecutablePath
+                  ? { executablePath: chromiumExecutablePath }
+                  : {}),
+                args: chromiumArgs,
+                ignoreDefaultArgs: ['--hide-scrollbars'],
+              },
+              { scope: `plite-${index}` }
+            );
+          }
+        }
+        if (selected.some(({ step }) => step.name === 'test-package-test')) {
+          void sharedBrowserPool.prewarm(
+            'chromium',
+            {
+              args: [
+                '--disable-background-timer-throttling',
+                '--disable-backgrounding-occluded-windows',
+                '--disable-renderer-backgrounding',
+                ...(process.platform === 'darwin'
+                  ? ['--disable-best-effort-tasks']
+                  : []),
+              ],
+            },
+            { scope: 'vitest-test' }
+          );
         }
       }
     }

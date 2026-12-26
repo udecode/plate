@@ -15,9 +15,10 @@ import {
   type KernelLawViolation,
   type PlateLawRuntime,
   canon,
+  cloneDoc,
   eq,
+  hasPendingMarks,
   leaves,
-  marks,
   msg,
   must,
   okRun,
@@ -73,7 +74,19 @@ export async function runKernelLawEngine(
   }
   const sOpt =
     options.schema && !identityOnlySchema ? { schema: options.schema } : {};
-  const sugFn = options.createSuggestingPlugins;
+  const rawSugFn = options.createSuggestingPlugins;
+  const sugCache = new Map<string, readonly Plate.Plugin[]>();
+  const sugFn: KernelLawRunOptions['createSuggestingPlugins'] = rawSugFn
+    ? (intent, authorId) => {
+        const key = `${intent}:${authorId ?? ''}`;
+        let cached = sugCache.get(key);
+        if (!cached) {
+          cached = rawSugFn(intent, authorId);
+          sugCache.set(key, cached);
+        }
+        return cached;
+      }
+    : undefined;
   const hasSug = Boolean(sugFn && options.decideSuggestions);
   const st = Object.fromEntries(
     ALL_KERNEL_LAWS.map((id) => [id, [0, 0, 0]])
@@ -95,7 +108,7 @@ export async function runKernelLawEngine(
   const mkEd = (doc: Doc, p = plugins, sel?: Plate.Range) =>
     rt.createEditor({
       ...(sel ? { initialSelection: sel } : {}),
-      initialValue: structuredClone(doc) as Plate.Descendant[],
+      initialValue: cloneDoc(doc) as Plate.Descendant[],
       plugins: p,
       ...sOpt,
     });
@@ -159,8 +172,9 @@ export async function runKernelLawEngine(
     a.length === b.length && a.every((v, i) => v === b[i]);
   const sameRange = (
     currentRange: Plate.Range | null,
-    target: Plate.Selection
+    target: Plate.Selection | null
   ) =>
+    currentRange === target ||
     Boolean(
       currentRange &&
       target &&
@@ -221,7 +235,7 @@ export async function runKernelLawEngine(
   let baseSchema: Plate.Editor['state']['schema'] | null = null;
   const decide = (prop: Doc, act: 'accept' | 'reject') => {
     const dEd = mkEd(prop, sugFn!('edit', 'bob'));
-    if (marks(kids(dEd)).length > 0) options.decideSuggestions!(dEd, act);
+    if (hasPendingMarks(kids(dEd))) options.decideSuggestions!(dEd, act);
     const res = kids(dEd);
     if (res.length > 0) {
       baseSchema ??= mkEd(res).state.schema;
@@ -242,15 +256,23 @@ export async function runKernelLawEngine(
     const end = can(ed);
     run('LAW-HISTORY-UNDO', 'undo-redo', tag, () => {
       let n = 0;
-      for (let u = 0; u < maxU && can(ed) !== start; u += 1) {
-        const [pC, pS] = [can(ed), JSON.stringify(rt.selectionGet(ed))];
+      let curCan = end;
+      for (let u = 0; u < maxU && curCan !== start; u += 1) {
+        const prevCan = curCan;
+        const prevSel = rt.selectionGet(ed);
         rt.undo(ed);
         n += 1;
-        if (can(ed) === pC && JSON.stringify(rt.selectionGet(ed)) === pS) break;
+        curCan = can(ed);
+        if (curCan === prevCan && sameRange(prevSel, rt.selectionGet(ed))) {
+          break;
+        }
       }
-      eq(can(ed), start, 'undo-mismatch');
-      for (let r = 0; r < n && can(ed) !== end; r += 1) rt.redo(ed);
-      eq(can(ed), end, 'redo-mismatch');
+      eq(curCan, start, 'undo-mismatch');
+      for (let r = 0; r < n && curCan !== end; r += 1) {
+        rt.redo(ed);
+        curCan = can(ed);
+      }
+      eq(curCan, end, 'redo-mismatch');
     });
   };
 

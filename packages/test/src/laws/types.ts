@@ -143,35 +143,90 @@ const isPend = (m: unknown) => {
   const k = typeof m === 'object' && m ? (m as { kind?: unknown }).kind : null;
   return k !== null && k !== 'held' && k !== 'reserve';
 };
-const fmt = (n: Record<string, unknown>) => JSON.stringify({ ...n, text: '' });
+
+export function cloneDoc<T>(val: T): T {
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    const out = new Array(val.length);
+    for (let i = 0; i < val.length; i += 1) {
+      out[i] = cloneDoc(val[i]);
+    }
+    return out as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(val);
+  if (proto !== Object.prototype && proto !== null) {
+    return structuredClone(val);
+  }
+  const src = val as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k in src) {
+    if (Object.hasOwn(src, k)) {
+      out[k] = cloneDoc(src[k]);
+    }
+  }
+  return out as T;
+}
+
+const sameTextFormatting = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): boolean => {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (k === 'text') continue;
+    if (!Object.hasOwn(b, k)) return false;
+    const va = a[k];
+    const vb = b[k];
+    if (va === vb) continue;
+    if (
+      typeof va !== 'object' ||
+      typeof vb !== 'object' ||
+      va === null ||
+      vb === null ||
+      JSON.stringify(va) !== JSON.stringify(vb)
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
 
 function stripKeys(val: unknown, strip = false): unknown {
   if (Array.isArray(val)) {
     const out: unknown[] = [];
-    for (const raw of val) {
-      const it = stripKeys(raw, strip);
-      const a = strip ? (out.at(-1) as Record<string, unknown>) : undefined;
-      const b = it as Record<string, unknown> | undefined;
-      if (
-        a &&
-        b &&
-        typeof a.text === 'string' &&
-        typeof b.text === 'string' &&
-        fmt(a) === fmt(b)
-      ) {
-        a.text += b.text;
-      } else out.push(it);
+    for (const item of val) {
+      const it = stripKeys(item, strip);
+      if (strip && out.length > 0 && it && typeof it === 'object') {
+        const a = out.at(-1) as Record<string, unknown>;
+        const b = it as Record<string, unknown>;
+        if (
+          a &&
+          typeof a === 'object' &&
+          typeof a.text === 'string' &&
+          typeof b.text === 'string' &&
+          sameTextFormatting(a, b)
+        ) {
+          a.text += b.text;
+          continue;
+        }
+      }
+      out.push(it);
     }
     return out;
   }
   if (!val || typeof val !== 'object') return val;
   const rec = val as Record<string, unknown>;
   if (strip && rec.text === '') {
-    const hasA = Array.isArray(rec.authored) && rec.authored.some(isPend);
+    const { authored } = rec;
+    const hasA = Array.isArray(authored) && authored.some(isPend);
     if (!hasA) return { text: '' };
   }
+  const keys = Object.keys(rec);
+  if (keys.length > 1) keys.sort();
   const out: Record<string, unknown> = {};
-  for (const k of Object.keys(rec).sort()) {
+  for (const k of keys) {
     const v = rec[k];
     if (k === 'id' || v === undefined) continue;
     if (strip && k === 'authored' && Array.isArray(v)) {
@@ -184,6 +239,22 @@ function stripKeys(val: unknown, strip = false): unknown {
 
 export const canon = (v: unknown, strip = false) =>
   JSON.stringify(stripKeys(v, strip));
+
+export function hasPendingMarks(ns: readonly unknown[]): boolean {
+  for (const n of ns) {
+    if (!n || typeof n !== 'object') continue;
+    const r = n as Record<string, unknown>;
+    if (Array.isArray(r.authored)) {
+      for (const m of r.authored) {
+        const mark = m as { change?: unknown };
+        const c = typeof mark?.change === 'string' ? mark.change : '';
+        if (c && !c.startsWith('~edit:') && isPend(m)) return true;
+      }
+    }
+    if (Array.isArray(r.children) && hasPendingMarks(r.children)) return true;
+  }
+  return false;
+}
 
 export function leaves(
   ns: Doc,

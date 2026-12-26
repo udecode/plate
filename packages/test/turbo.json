@@ -213,7 +213,8 @@
         "CI",
         "FAST_CHECK_SEED",
         "PLATE_BROWSER_*",
-        "PLATE_CLIPBOARD_LOCK_PATH"
+        "PLATE_CLIPBOARD_LOCK_PATH",
+        "PLATE_PW_SHARED_BROWSER_*"
       ]
     },
     "test:partition:playwright": {
@@ -237,6 +238,7 @@
         "PLATE_BROWSER_*",
         "PLATE_CLIPBOARD_LOCK_PATH"
       ],
+      "passThroughEnv": ["PLATE_PW_SHARED_BROWSER_*"],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -261,6 +263,7 @@
         "PLATE_BROWSER_*",
         "PLATE_CLIPBOARD_LOCK_PATH"
       ],
+      "passThroughEnv": ["PLATE_PW_SHARED_BROWSER_*"],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -301,6 +304,7 @@
         "PLATE_BROWSER_*",
         "PLATE_CLIPBOARD_LOCK_PATH"
       ],
+      "passThroughEnv": ["PLATE_PW_SHARED_BROWSER_*"],
       "outputLogs": "errors-only",
       "outputs": []
     },

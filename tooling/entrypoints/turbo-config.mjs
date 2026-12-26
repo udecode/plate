@@ -39,6 +39,9 @@ const partitionTestEnv = (packageName) => [
   }[packageName] ?? []),
 ];
 
+const partitionTestPassThroughEnv = (packageName) =>
+  packageName === '@platejs/test' ? ['PLATE_PW_SHARED_BROWSER_*'] : [];
+
 const aggregateTaskInputs = () =>
   runnerInputs('tooling/scripts/run-entrypoint-package-task.mjs');
 const TEST_HARNESS_TASK = 'source-hash:test-harness';
@@ -160,6 +163,9 @@ export const createPackageTurboConfig = (packageName) => {
           ? baseInputs
           : [...baseInputs, ...testGraph.inputs],
         env: partitionTestEnv(packageName),
+        ...(partitionTestPassThroughEnv(packageName).length > 0
+          ? { passThroughEnv: partitionTestPassThroughEnv(packageName) }
+          : {}),
         outputLogs: 'errors-only',
         outputs: [],
       };
@@ -210,7 +216,10 @@ export const createPackageTurboConfig = (packageName) => {
     inputs: aggregateTaskInputs(),
     outputLogs: 'errors-only',
     outputs: [],
-    passThroughEnv: partitionTestEnv(packageName),
+    passThroughEnv: [
+      ...partitionTestEnv(packageName),
+      ...partitionTestPassThroughEnv(packageName),
+    ],
   };
   tasks.typecheck = {
     cache: false,
