@@ -174,40 +174,52 @@ export const PRO_SKILL_COPY_CN: Readonly<
   },
 };
 
+export type BusinessModuleCopyCn = ProSliceCopyCn & {
+  summary: string;
+};
+
 export const BUSINESS_MODULE_COPY_CN: Readonly<
-  Record<BusinessModuleName, ProSliceCopyCn>
+  Record<BusinessModuleName, BusinessModuleCopyCn>
 > = {
   'agent-security': {
     description:
-      '基于核心内核的可组合 withAgentSecurity(policy) 扩展，覆盖 agent-starter、agent-workspace、composer、context-chips、agent-memory、agent-automations、deep-research、live-blocks 与 mcp-apps。Plate Agent 引入核心 + Agent 扩展。',
+      '在 @plate-business/security-kernel 上扩展确定性 AI 智能体安全策略：仅建议编辑隔离、单次运行修改额度、多智能体房间隔离、上下文标签与记忆防投毒、需审批的无人值守自动化、深度研究出站/DLP 防火墙与严格 MCP Apps CSP 沙箱。Plate Agent 使用 security-kernel 加 agent-security。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
+    summary: '仅建议智能体隔离、修改额度、记忆防投毒、自动化与 MCP Apps 策略',
     title: '智能体安全包',
   },
   'compliance-pdf': {
     description:
-      '零网络 PDF 导出服务：不可逆脱敏、防 SSRF 媒体内联、离线 Chromium 或 Typst 渲染、取证水印、元数据清理与 SHA-256 签名证明。',
+      '基于 @plate-business/security-kernel 的零网络合规 PDF 导出服务：执行不可逆脱敏、防 SSRF 媒体内联、离线 Chromium 或 Typst PDF/A 渲染、取证水印、元数据清理与 SHA-256 签名证明，全程零外网出站。',
     infra: '自托管 Cloudflare Worker / Playwright / Typst（零外网出站）',
+    summary: '零网络不可逆脱敏 PDF 导出、取证水印与 SHA-256 签名证明',
     title: '合规 PDF 导出服务',
   },
   'records-security': {
     description:
-      '基于核心内核的可组合 withRecordsSecurity(policy) 扩展，覆盖记录字段 ACL、关联汇总、角色门户、行所有者、行自动化、隔离 CSV/XLSX 导入导出、AI 自动填充防火墙与工作区超级标签模式锁。',
+      '在 @plate-business/security-kernel 上扩展结构化数据库与表格安全策略：强制执行行与字段级 ACL、角色门户与行所有者、聚合汇总小分桶抑制、审批锁定的行自动化、隔离式 CSV/XLSX 导入与脱敏导出、AI 自动填充列级/费用防火墙以及受锁定的超级标签模式。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
+    summary: '行与字段级 ACL、角色门户与隔离式 CSV/XLSX 导入导出',
     title: '记录与数据库安全包',
   },
   'security-kernel': {
     description:
-      '核心可组合 createPlateSecurity(policy, ...extensions) 内核（约 0.9 MB 源码，同步 Worker 零第三方依赖），覆盖线上与作用域镜头脱敏、光栅图像脱敏、doc-share、评论、审批、工作区查询、审计证据导出、Core 配置就绪校验、SIEM 流式传输（JSONL、Datadog、Splunk HEC、OCSF）、IPv4/IPv6 CIDR 白名单、独立 export-clean 入口及公共存储/SSRF/Webhook 辅助层。Space 与 Paper 仅需核心包。',
+      '自托管安全策略内核（约 0.9 MB TypeScript 源码，零第三方同步依赖）。强制执行线上级、作用域镜头与光栅图像脱敏、分享链接与评论权限门禁、修订版锁定审批、带证据导出的不可篡改审计链、SIEM 流式传输（JSONL、Datadog、Splunk HEC、OCSF）、IPv4/IPv6 CIDR 白名单以及 SSRF/Webhook 防护。Space 与 Paper 仅需此包。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
+    summary: '线上脱敏、审批锁、不可篡改审计链、SIEM 流式传输与 CIDR 白名单',
     title: '安全内核（核心）',
   },
 };
 
 export const BUSINESS_SKILL_COPY_CN: Readonly<
-  Record<BusinessSkillName, { description: string; title: string }>
+  Record<
+    BusinessSkillName,
+    { description: string; summary: string; title: string }
+  >
 > = {
   'plate-security-hardening': {
     description: `对照 plate verify CI 中的 ${BUSINESS_CANARY_COUNT} 项可用安全检查，审计并加固自托管 Plate 同步服务器、智能体沙箱、ACL 边界与合规 PDF 导出。`,
+    summary: `对照 ${BUSINESS_CANARY_COUNT} 项安全检查审计同步服务器、智能体沙箱、ACL 与 PDF 导出`,
     title: 'Plate 安全加固技能',
   },
 };

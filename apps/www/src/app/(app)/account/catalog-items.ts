@@ -82,7 +82,7 @@ export function getBusinessItems(
         docHref: mod.docHref,
         id: mod.name,
         label: `@plate-business/${mod.name}`,
-        summary: cnCopy?.title ?? mod.title,
+        summary: cnCopy?.summary ?? mod.summary,
       };
     }),
     ...BUSINESS_SKILLS.map((skill) => {
@@ -91,14 +91,16 @@ export function getBusinessItems(
       return {
         command: getBusinessSkillSyncCommand(apiUrl),
         description: cnCopy?.description ?? skill.description,
+        docHref: skill.docHref,
         id: skill.name,
         label: skill.name,
-        summary: cnCopy?.title ?? skill.title,
+        summary: cnCopy?.summary ?? skill.summary ?? skill.title,
       };
     }),
     {
       command: getPlateVerifyCommand(),
       description: COPY[locale].verifyDescription,
+      docHref: '/docs/business/verify',
       id: PLATE_VERIFY_ITEM_ID,
       label: 'plate verify',
       summary: COPY[locale].verifyTitle,

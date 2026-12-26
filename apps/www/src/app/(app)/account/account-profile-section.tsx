@@ -1,4 +1,9 @@
-import { ArrowUpRightIcon, Link2Icon, LogOutIcon } from 'lucide-react';
+import {
+  ArrowUpRightIcon,
+  Link2Icon,
+  LogOutIcon,
+  MailIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -54,9 +59,14 @@ export function AccountProfileSection({
     showHeaderLinkGitHub,
     showProUpgrade,
   } = resolveAccountProfileActions(account);
+  const proUpgradeHref = showProUpgrade ? getTierCheckoutHref('pro') : null;
+  const isProEmailCheckout = Boolean(proUpgradeHref?.startsWith('mailto:'));
   const businessLoyaltyHref = showBusinessLoyalty
     ? getTierCheckoutHref('business')
     : null;
+  const isBusinessEmailCheckout = Boolean(
+    businessLoyaltyHref?.startsWith('mailto:')
+  );
   const { githubUsername } = seatState;
   const hasActions =
     showBusinessLoyalty || showProUpgrade || showHeaderLinkGitHub;
@@ -117,21 +127,29 @@ export function AccountProfileSection({
                 {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
               </Button>
             )}
-            {showProUpgrade && (
+            {proUpgradeHref && (
               <Button asChild size="sm" variant="outline">
-                <a href={getTierCheckoutHref('pro')}>
-                  {(entitlement.proUpgradeCreditUsd ?? 0) > 0
-                    ? t.upgradeProCredit
-                    : t.upgradeProOrg}
-                  <ArrowUpRightIcon />
+                <a href={proUpgradeHref}>
+                  {isProEmailCheckout && <MailIcon />}
+                  {isProEmailCheckout
+                    ? (entitlement.proUpgradeCreditUsd ?? 0) > 0
+                      ? t.emailUpgradeProCredit
+                      : t.emailUpgradeProOrg
+                    : (entitlement.proUpgradeCreditUsd ?? 0) > 0
+                      ? t.upgradeProCredit
+                      : t.upgradeProOrg}
+                  {!isProEmailCheckout && <ArrowUpRightIcon />}
                 </a>
               </Button>
             )}
             {businessLoyaltyHref && (
               <Button asChild size="sm" variant="outline">
                 <a href={businessLoyaltyHref}>
-                  {t.upgradeBusinessLoyalty}
-                  <ArrowUpRightIcon />
+                  {isBusinessEmailCheckout && <MailIcon />}
+                  {isBusinessEmailCheckout
+                    ? t.emailUpgradeBusinessLoyalty
+                    : t.upgradeBusinessLoyalty}
+                  {!isBusinessEmailCheckout && <ArrowUpRightIcon />}
                 </a>
               </Button>
             )}

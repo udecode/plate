@@ -1,10 +1,54 @@
 'use client';
 
-import { Trash2Icon } from 'lucide-react';
+import { CheckIcon, CopyIcon, Trash2Icon } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { cn } from '@/lib/utils';
+
+export function CopyableEmail({
+  className,
+  copiedLabel,
+  copyLabel,
+  email,
+  slot,
+}: {
+  copiedLabel: string;
+  copyLabel: string;
+  email: string;
+  className?: string;
+  slot?: string;
+}) {
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+
+  return (
+    <div
+      className={cn(
+        'flex items-center gap-1 text-xs text-muted-foreground',
+        className
+      )}
+      data-slot={slot}
+    >
+      <span className="font-mono select-all">{email}</span>
+      <Button
+        aria-label={isCopied ? copiedLabel : copyLabel}
+        className="extend-touch-target size-6 px-0 text-muted-foreground hover:text-foreground pointer-coarse:after:-inset-2.5"
+        onClick={() => copyToClipboard(email)}
+        size="xs"
+        title={isCopied ? copiedLabel : copyLabel}
+        type="button"
+        variant="ghost"
+      >
+        {isCopied ? (
+          <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+        ) : (
+          <CopyIcon className="size-3.5" />
+        )}
+      </Button>
+    </div>
+  );
+}
 
 export function AccountSectionHeader({
   action,

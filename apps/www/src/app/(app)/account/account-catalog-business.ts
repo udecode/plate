@@ -3,6 +3,8 @@ export type SkillCatalogItem = {
   name: string;
   tier: 'business' | 'pro';
   title: string;
+  docHref?: string;
+  summary?: string;
 };
 
 export type BusinessModuleItem = {
@@ -12,6 +14,7 @@ export type BusinessModuleItem = {
   infra: string;
   name: string;
   registryDependencies: readonly string[];
+  summary: string;
   title: string;
 };
 
@@ -188,7 +191,7 @@ export const BUSINESS_CANARY_COUNT = BUSINESS_CANARY_GROUPS.reduce(
 export const BUSINESS_MODULES = [
   {
     description:
-      'Core composable createPlateSecurity(policy, ...extensions) kernel (~0.9 MB source, zero third-party sync deps). Covers wire, scoped-lens, and raster redaction, doc-share, comments, approvals, workspace-query, audit evidence export, Core profile readiness, SIEM streaming (JSONL, Datadog, Splunk HEC, OCSF), IPv4/IPv6 CIDR allowlists, export-clean, and shared SSRF/webhook helpers. Space and Paper vendor Core alone.',
+      'Self-hosted security policy kernel (~0.9 MB TypeScript, zero third-party sync dependencies). Enforces wire-level, scoped-lens, and raster redaction, share-link and comment gates, revision-pinned approvals, immutable audit chains with evidence export, SIEM streaming (JSONL, Datadog, Splunk HEC, OCSF), IPv4/IPv6 CIDR allowlists, and SSRF/webhook guards. Space and Paper require this pack alone.',
     docHref: '/docs/business/security-kernel',
     files: [
       'src/server/plate-security/security-kernel/index.ts',
@@ -198,11 +201,13 @@ export const BUSINESS_MODULES = [
     infra: 'Self-hosted Cloudflare Workers / Node.js / VPC sync server',
     name: 'security-kernel',
     registryDependencies: [],
+    summary:
+      'Wire redaction, approvals, audit chain, SIEM streaming, and CIDR allowlists',
     title: 'Security Kernel (Core)',
   },
   {
     description:
-      'Composable withAgentSecurity(policy) extension on Core covering agent-starter, starter-topology, agent-workspace, agent-artifact-workspace, agent-composer, context-chips, agent-memory, agent-automations, deep-research, live-blocks, and mcp-apps. Plate Agent vendors Core plus Agent.',
+      'Extends @plate-business/security-kernel with deterministic AI agent policies: propose-only edit confinement, per-run mutation budgets, multi-agent room isolation, context-chip and memory poisoning guards, approval-gated automations, Deep Research egress/DLP firewalls, and strict MCP Apps CSP sandboxes. Plate Agent uses security-kernel plus agent-security.',
     docHref: '/docs/business/agent-security',
     files: [
       'src/server/plate-security/agent-security/index.ts',
@@ -212,11 +217,13 @@ export const BUSINESS_MODULES = [
     infra: 'Self-hosted Cloudflare Workers / Node.js / VPC sync server',
     name: 'agent-security',
     registryDependencies: ['@plate-business/security-kernel'],
+    summary:
+      'Propose-only agents, mutation budgets, memory, automations, and MCP Apps policy',
     title: 'Agent Security Pack',
   },
   {
     description:
-      'Composable withRecordsSecurity(policy) extension on Core covering records field ACLs, relational rollups, role-scoped portals, Row Owners, row automations, quarantined CSV/XLSX table I/O, AI Autofill enrichment firewall, and workspace supertag schemas.',
+      'Extends @plate-business/security-kernel for structured databases and tables: enforces row and field-level ACLs, role-scoped portals and Row Owners, small-group suppression on aggregate rollups, approval-locked row automations, quarantined CSV/XLSX imports with redacted exports, AI Autofill spend/column firewalls, and locked supertag schemas.',
     docHref: '/docs/business/records-security',
     files: [
       'src/server/plate-security/records-security/index.ts',
@@ -226,11 +233,13 @@ export const BUSINESS_MODULES = [
     infra: 'Self-hosted Cloudflare Workers / Node.js / VPC sync server',
     name: 'records-security',
     registryDependencies: ['@plate-business/security-kernel'],
+    summary:
+      'Row & field ACLs, role-scoped portals, and quarantined CSV/XLSX imports',
     title: 'Records Security Pack',
   },
   {
     description:
-      'Zero-network Compliance PDF worker with irreversible redaction, SSRF-safe media inlining, offline Chromium or Typst rendering, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
+      'Zero-network Compliance PDF export worker built on @plate-business/security-kernel. Performs irreversible redaction, SSRF-safe media inlining, offline Chromium or Typst PDF/A rendering, forensic watermarks, metadata scrubbing, and signed SHA-256 attestations with zero outbound egress.',
     docHref: '/docs/business/compliance-pdf',
     files: [
       'src/server/plate-security/compliance-pdf/index.ts',
@@ -240,6 +249,8 @@ export const BUSINESS_MODULES = [
     infra: 'Self-hosted Cloudflare Worker / Playwright / Typst (zero egress)',
     name: 'compliance-pdf',
     registryDependencies: ['@plate-business/security-kernel'],
+    summary:
+      'Zero-network redacted PDF export with watermarks and signed SHA-256 attestation',
     title: 'Compliance PDF Worker',
   },
 ] as const satisfies readonly BusinessModuleItem[];
@@ -264,7 +275,9 @@ export const BUSINESS_VERIFY_SUITE_COUNT = BUSINESS_VERIFY_SUITES.length;
 export const BUSINESS_SKILLS = [
   {
     description: `Audit and harden self-hosted Plate sync servers, agent sandboxes, ACL boundaries, and Compliance PDF exports against ${BUSINESS_CANARY_COUNT} available security checks in plate verify CI.`,
+    docHref: '/docs/business',
     name: 'plate-security-hardening',
+    summary: `Audit sync servers, agent sandboxes, ACLs, and PDF exports against ${BUSINESS_CANARY_COUNT} checks`,
     tier: 'business',
     title: 'Plate Security Hardening',
   },

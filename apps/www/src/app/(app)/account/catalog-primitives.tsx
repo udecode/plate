@@ -84,19 +84,21 @@ export function CommandBar({
   command,
   copiedLabel,
   copyLabel,
+  label,
   onCopied,
 }: {
   command: string;
   copiedLabel: string;
   copyLabel: string;
   className?: string;
+  label?: string;
   onCopied?: () => void;
 }) {
-  return (
+  const bar = (
     <div
       className={cn(
         'flex min-w-0 items-center rounded-md border bg-muted/40',
-        className
+        !label && className
       )}
     >
       <code
@@ -119,6 +121,17 @@ export function CommandBar({
       </div>
     </div>
   );
+
+  if (!label) return bar;
+
+  return (
+    <div className={cn('space-y-1', className)}>
+      <div className="text-[11px] font-medium text-muted-foreground">
+        {label}
+      </div>
+      {bar}
+    </div>
+  );
 }
 
 export function CatalogRow({
@@ -139,7 +152,6 @@ export function CatalogRow({
   slot?: string;
 }) {
   const t = COPY[locale];
-  const LeadingIcon = locked ? LockIcon : ChevronRightIcon;
 
   return (
     <div
@@ -154,10 +166,10 @@ export function CatalogRow({
           onClick={onToggle}
           type="button"
         >
-          <LeadingIcon
+          <ChevronRightIcon
             className={cn(
               'mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform group-hover/row:text-foreground lg:mt-0',
-              expanded && !locked && 'rotate-90'
+              expanded && 'rotate-90'
             )}
           />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5 lg:flex-row lg:items-center lg:gap-4">
@@ -169,65 +181,78 @@ export function CatalogRow({
             </span>
           </span>
         </button>
-        {!locked && !expanded && (
-          <CopyButton
-            className="text-muted-foreground"
-            collapseLabel
-            copiedLabel={t.copied}
-            label={t.copy}
-            onCopied={onCopied}
-            size="xs"
-            text={item.command}
-            variant="ghost"
-          />
+        {locked ? (
+          <span className="inline-flex shrink-0 items-center pr-2 text-muted-foreground">
+            <LockIcon aria-hidden className="size-3.5" />
+            <span className="sr-only">{t.lockedLabel}</span>
+          </span>
+        ) : (
+          !expanded && (
+            <CopyButton
+              className="text-muted-foreground"
+              collapseLabel
+              copiedLabel={t.copied}
+              label={t.copy}
+              onCopied={onCopied}
+              size="xs"
+              text={item.command}
+              variant="ghost"
+            />
+          )
         )}
       </div>
       {expanded && (
-        <div className="space-y-2 pr-3 pb-3 pl-8.5 text-xs">
+        <div className="space-y-3 pr-3 pb-3.5 pl-8.5 text-xs">
           <p className="max-w-3xl leading-relaxed text-muted-foreground">
             {item.description}
           </p>
           {!locked && (
-            <>
+            <div className="space-y-2.5">
               <CommandBar
                 command={item.command}
                 copiedLabel={t.copied}
                 copyLabel={t.copy}
+                label={item.syncCommand ? t.install : undefined}
                 onCopied={onCopied}
               />
               {item.syncCommand && (
                 <CommandBar
                   command={item.syncCommand}
                   copiedLabel={t.copied}
-                  copyLabel={t.sync}
+                  copyLabel={t.copy}
+                  label={t.updateLater}
                   onCopied={onCopied}
                 />
               )}
-            </>
+            </div>
           )}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-            {item.deps && item.deps.length > 0 && (
-              <span>
-                {t.requires}{' '}
+          {item.deps && item.deps.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-muted-foreground">
+                {t.requires} · {t.installedAutomatically}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 {item.deps.map((dep) => (
                   <code
                     key={dep}
-                    className="mr-1 inline-block font-mono text-foreground"
+                    className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground"
                   >
                     {dep}
                   </code>
                 ))}
-              </span>
-            )}
-            {item.docHref && (
+              </div>
+            </div>
+          )}
+          {item.docHref && (
+            <div className="pt-0.5">
               <Link
                 className="font-medium text-foreground hover:underline"
                 href={hrefWithLocale(item.docHref, locale)}
               >
                 {t.docs} →
               </Link>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, CheckIcon } from 'lucide-react';
+import { ArrowUpRightIcon, CheckIcon, MailIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { PlateReleaseLink } from '@/components/plate-release-link';
@@ -9,12 +9,14 @@ import {
   getTierBadge,
   getTierCheckoutHref,
   getTierCtaLabel,
+  PLATE_SALES_EMAIL,
   PRICING_CHECKOUT_FLAGS,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import type { AccountLocale } from './account-catalog';
+import { CopyableEmail } from './account-section-primitives';
 import { COPY } from './unlocked-catalog-copy';
 
 export function UpgradeCard({
@@ -48,17 +50,31 @@ export function UpgradeCard({
     },
   ];
 
+  const hasEmailCheckout = plans.some((plan) => plan.isEmailCheckout);
+
   return (
     <section
       className="overflow-hidden rounded-xl border bg-card"
       data-slot="account-upgrade-card"
       id="upgrade"
     >
-      <div className="p-5">
-        <h2 className="text-base font-semibold tracking-tight">
-          {t.upgradeHeading}
-        </h2>
-        <p className="mt-0.5 text-sm text-muted-foreground">{t.upgradeLead}</p>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 p-5">
+        <div>
+          <h2 className="text-base font-semibold tracking-tight">
+            {t.upgradeHeading}
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {t.upgradeLead}
+          </p>
+        </div>
+        {hasEmailCheckout && (
+          <CopyableEmail
+            copiedLabel={t.copied}
+            copyLabel={t.copySalesEmail}
+            email={PLATE_SALES_EMAIL}
+            slot="upgrade-sales-email"
+          />
+        )}
       </div>
       <div className="grid gap-px border-t bg-border md:grid-cols-2">
         {plans.map((plan) => (
@@ -102,8 +118,13 @@ export function UpgradeCard({
               variant={plan.primary && isPrimaryAction ? 'default' : 'outline'}
             >
               <a href={plan.href}>
+                {plan.isEmailCheckout && (
+                  <MailIcon aria-hidden className="size-3.5" />
+                )}
                 {plan.cta}
-                <ArrowUpRightIcon aria-hidden className="size-3.5" />
+                {!plan.isEmailCheckout && (
+                  <ArrowUpRightIcon aria-hidden className="size-3.5" />
+                )}
               </a>
             </Button>
           </div>
