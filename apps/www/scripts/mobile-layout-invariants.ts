@@ -12,6 +12,10 @@ import {
   collectGuardedMobileFiles,
 } from './mobile-layout-invariants/source-invariants';
 import {
+  MOBILE_OVERFLOW_SPEC_PATH,
+  runMobileTestContractParityCheck,
+} from './mobile-layout-invariants/test-contract-parity';
+import {
   INLINE_PREVIEW_HEIGHT_GUARDED_DEMOS,
   type MobileLayoutViolation,
   PHONE_WIDTHS,
@@ -66,6 +70,7 @@ const runMobileLayoutInvariants = async ({
   let reachedKeyboardToolbarFiles = 0;
   let reachedTurnIntoFiles = 0;
   let reachedRowPeekFile = false;
+  let reachedMobileTestContract = false;
 
   if (matchesCase('ui-sdk-visual-viewport')) {
     const uiSdkResult = await runUiSdkVisualViewportChecks(rootDir);
@@ -115,6 +120,15 @@ const runMobileLayoutInvariants = async ({
     violations.push(...checkMobileSourceInvariants(rel, sourceText));
   }
 
+  if (matchesCase('mobile-test-contract')) {
+    const contractResult = runMobileTestContractParityCheck(rootDir);
+    if (contractResult.checked) {
+      casesChecked += 1;
+      reachedMobileTestContract = true;
+      violations.push(...contractResult.violations);
+    }
+  }
+
   if (caseFilter === null) {
     assertReached('html-export-css-evaluated', reachedHtmlExport);
     assertReached('ui-sdk-visual-viewport-checked', reachedUiSdkVisualViewport);
@@ -132,6 +146,9 @@ const runMobileLayoutInvariants = async ({
       )
     ) {
       assertReached('row-peek-file-checked', reachedRowPeekFile);
+    }
+    if (fs.existsSync(path.join(rootDir, MOBILE_OVERFLOW_SPEC_PATH))) {
+      assertReached('mobile-test-contract-checked', reachedMobileTestContract);
     }
     assertReached('paged-surfaces-scanned', reachedPagedSurfaces >= 2);
     assertReached(

@@ -5,6 +5,7 @@ import {
   checkZoomMonotonicity,
 } from './css-and-zoom-oracles';
 import { checkMobileSourceInvariants } from './source-invariants';
+import { checkMobileTestContractParity } from './test-contract-parity';
 import type { ZoomLayoutResult } from './types';
 
 export const runCalibrations = () => {
@@ -304,6 +305,140 @@ export const runCalibrations = () => {
         }
         `
       );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
+    'ink-dock-done-label-overflow-83c23c3537',
+    'INK-DOCK-MOBILE-BOUNDS',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'apps/www/src/registry/components/editor/ink-dock.tsx',
+        `
+        function InkToolPill({ activeKind, hasSendHandler }: { activeKind: string; hasSendHandler: boolean }) {
+          const tools = [{ kind: 'pen' }, { kind: 'highlighter' }, { kind: 'eraser' }, { kind: 'lasso' }, { kind: 'laser' }] as const;
+          return (
+            <Toolbar data-ink-dock="" className="max-w-full min-w-0 overflow-x-auto">
+              <div ref={expandedRowRef} className="flex w-max gap-0.5 px-1.5">
+                <div className="flex gap-0.5 px-0.5">
+                  {tools.map((item) => (
+                    <ToolbarButton key={item.kind} className={cn('size-8', item.kind === 'laser' && activeKind !== 'laser' && 'max-sm:hidden')} />
+                  ))}
+                  <ToolbarButton data-slot="ink-ruler-toggle" className="size-8 max-sm:hidden" />
+                </div>
+                <div className="h-5 w-px" />
+                <ToolbarButton className="size-8" />
+                <div className="h-5 w-px" />
+                {hasSendHandler && <ToolbarButton data-slot="ink-send-button" className="h-8 gap-1 px-2.5"><PlateAiIcon /><span>Send</span></ToolbarButton>}
+                <ToolbarButton className="size-8" tooltip="Collapse ink tools" />
+                <ToolbarButton className="h-8 gap-1 rounded-full px-2" tooltip="Done">
+                  <CheckIcon />
+                  <span className="text-xs font-medium">Done</span>
+                </ToolbarButton>
+              </div>
+            </Toolbar>
+          );
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
+    'ink-dock-ruler-unhidden-deb99dbf84',
+    'INK-DOCK-MOBILE-BOUNDS',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'apps/www/src/registry/components/editor/ink-dock.tsx',
+        `
+        function InkToolPill({ activeKind }: { activeKind: string }) {
+          const tools = [{ kind: 'pen' }, { kind: 'highlighter' }, { kind: 'eraser' }, { kind: 'lasso' }, { kind: 'laser' }] as const;
+          return (
+            <Toolbar data-ink-dock="" className="max-w-full min-w-0 overflow-x-auto">
+              <div ref={expandedRowRef} className="flex w-max gap-0.5 px-1.5">
+                {tools.map((item) => (
+                  <ToolbarButton key={item.kind} className={cn('size-8', item.kind === 'laser' && activeKind !== 'laser' && 'max-sm:hidden')} />
+                ))}
+                <ToolbarButton data-slot="ink-ruler-toggle" className="size-8" />
+                <ToolbarButton className="h-8 max-sm:size-8" tooltip="Done"><span className="max-sm:sr-only">Done</span></ToolbarButton>
+              </div>
+            </Toolbar>
+          );
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
+    'pagination-toggle-group-click-56815b788d',
+    'MOBILE-TEST-CONTRACT-PARITY',
+    () => {
+      const violations = checkMobileTestContractParity({
+        specSource: `
+          await demo.getByTestId('pagination-toggle').click();
+          await expect(demo.getByTestId('pagination-page-count')).toHaveText('Pageless');
+        `,
+        uiFiles: [
+          {
+            path: 'apps/www/src/registry/examples/pagination-demo.tsx',
+            source: `
+              export function PageLayoutModeToggle({ testId }: { testId?: string }) {
+                return <div role="group" data-testid={testId}><Button>Paged</Button><Button>Pageless</Button></div>;
+              }
+            `,
+          },
+          {
+            path: 'apps/www/src/components/demo-hosts/pagination-host.tsx',
+            source: `
+              export function ProposalWorkspace() {
+                return (
+                  <div>
+                    {paged && <output data-testid="pagination-page-count">{\`\${layout.pageCount} pages\`}</output>}
+                    <PageLayoutModeToggle testId="pagination-toggle" />
+                  </div>
+                );
+              }
+            `,
+          },
+        ],
+      });
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
+    'document-tabs-mobile-hidden-button-7831e12a13',
+    'MOBILE-TEST-CONTRACT-PARITY',
+    () => {
+      const violations = checkMobileTestContractParity({
+        specSource: `
+          const showTabs = page.getByRole('button', { name: 'Show document tabs' }).filter({ visible: true });
+        `,
+        uiFiles: [
+          {
+            path: 'apps/www/src/registry/components/editor/document-tabs.tsx',
+            source: `
+              export function DocumentTabsWorkspace({ sidebarOpen }: { sidebarOpen: boolean }) {
+                return (
+                  <Button aria-label={sidebarOpen ? 'Hide document tabs' : 'Show document tabs'} className="hidden md:inline-flex" />
+                );
+              }
+            `,
+          },
+        ],
+      });
       if (violations.length > 0) {
         throw new Error(violations.map((v) => v.law).join(','));
       }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { checkInkDockMobileBounds } from './ink-dock-bounds';
 import {
   hasClassToken,
   lineOf,
@@ -86,21 +87,15 @@ export const checkMobileSourceInvariants = (
   }
 
   if (normalized === 'apps/www/src/registry/components/editor/ink-dock.tsx') {
-    const required = ['max-w-full', 'min-w-0', 'overflow-x-auto'];
-    const missing = required.filter(
-      (token) => !hasClassToken(facts.inkDockClass, token)
+    violations.push(
+      ...checkInkDockMobileBounds(
+        normalized,
+        sourceFile,
+        facts.inkDockNode,
+        facts.inkDockClass,
+        joinedStrings
+      )
     );
-    const hasStaleClearance = hasClassToken(joinedStrings, 'max-sm:pe-16');
-    if (!facts.inkDockNode || missing.length > 0 || hasStaleClearance) {
-      violations.push({
-        caseId: 'ink-dock-mobile-bounds:ink-dock',
-        detail: `InkDock violated 390px bounds (missing=[${missing.join(', ')}], staleMaxSmPe16=${String(hasStaleClearance)}).`,
-        file: normalized,
-        fix: 'Keep max-w-full min-w-0 overflow-x-auto on [data-ink-dock] and omit max-sm:pe-16 clearance.',
-        law: 'INK-DOCK-MOBILE-BOUNDS',
-        line: facts.inkDockNode ? lineOf(sourceFile, facts.inkDockNode) : 1,
-      });
-    }
   }
 
   if (
