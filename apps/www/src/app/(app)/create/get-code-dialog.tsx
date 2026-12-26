@@ -27,13 +27,11 @@ import {
   type PlateCreateTheme,
 } from '@/lib/plate-create-theme-shared';
 
-import { baseLabel, toLabel } from './create-samples';
 import {
   Chip,
   ChipGroup,
   CodeBlock,
   CopyCta,
-  EditorChips,
   OutputControls,
   type OutputMode,
   ToggleRow,
@@ -135,7 +133,6 @@ export function GetCodeDialog({
               <TabsTrigger value="theme">Theme</TabsTrigger>
             </TabsList>
             <TabsContent className="flex min-w-0 flex-col gap-4" value="create">
-              <EditorChips config={config} onPick={onPick} />
               <ChipGroup label="Framework">
                 {PLATE_CREATE_TEMPLATES.map((item) => (
                   <Chip
@@ -154,13 +151,8 @@ export function GetCodeDialog({
               />
               {outputControls}
               <CodeBlock prompt={output === 'prompt'} text={createText} />
-              <p className="min-w-0 truncate text-xs text-muted-foreground">
-                {baseLabel(config.base)} · {toLabel(config.style)} ·{' '}
-                <span className="font-mono text-foreground">{preset}</span>
-              </p>
             </TabsContent>
             <TabsContent className="flex min-w-0 flex-col gap-4" value="add">
-              <EditorChips config={config} onPick={onPick} />
               <p className="text-xs text-muted-foreground">
                 Uses your project&apos;s components.json base, style &amp;
                 icons.

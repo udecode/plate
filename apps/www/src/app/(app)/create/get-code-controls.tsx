@@ -7,10 +7,8 @@ import { buttonVariants } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import {
   PLATE_CREATE_ADDON_KITS,
-  PLATE_CREATE_EDITORS,
   PLATE_CREATE_PACKAGE_MANAGERS,
   type PlateCreateAddonKit,
-  type PlateCreateConfig,
   type PlateCreatePackageManager,
 } from '@/lib/plate-create';
 import { cn } from '@/lib/utils';
@@ -270,29 +268,6 @@ export function OutputControls({
         </div>
       )}
     </>
-  );
-}
-
-export function EditorChips({
-  config,
-  onPick,
-}: {
-  config: PlateCreateConfig;
-  onPick: (patch: Partial<PlateCreateConfig>) => void;
-}) {
-  return (
-    <ChipGroup label="Editor">
-      {PLATE_CREATE_EDITORS.map((item) => (
-        <Chip
-          key={item.name}
-          active={config.editor === item.name}
-          onClick={() => onPick({ editor: item.name })}
-          title={item.description}
-        >
-          {item.shortTitle}
-        </Chip>
-      ))}
-    </ChipGroup>
   );
 }
 

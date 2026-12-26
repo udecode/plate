@@ -80,21 +80,24 @@ export function OpenPreset({
               Preset code
             </label>
             <Input
-              aria-describedby="preset-code-hint"
+              aria-describedby={
+                invalid || extracted ? 'preset-code-hint' : undefined
+              }
               aria-invalid={invalid}
               autoCapitalize="none"
               autoCorrect="off"
               className="h-10 font-mono text-base md:h-8 md:text-sm pointer-coarse:h-10 pointer-coarse:text-base"
               id="preset-code"
               onChange={(event) => setInput(event.target.value)}
-              placeholder={`${PRESET_EXAMPLE} or --preset ${PRESET_EXAMPLE}`}
+              placeholder={PRESET_EXAMPLE}
               spellCheck={false}
               value={input}
             />
             <p
               aria-live="polite"
               className={cn(
-                'mt-2 min-h-4 text-xs',
+                'text-xs',
+                invalid || extracted ? 'mt-2' : 'sr-only',
                 invalid ? 'text-destructive' : 'text-muted-foreground'
               )}
               id="preset-code-hint"
@@ -106,9 +109,7 @@ export function OpenPreset({
                   Found preset{' '}
                   <span className="font-mono text-foreground">{preset}</span>
                 </>
-              ) : (
-                'Full commands and ?preset= links work too.'
-              )}
+              ) : null}
             </p>
           </div>
           <DialogFooter>

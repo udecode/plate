@@ -257,25 +257,23 @@ export function getPickerRows({
 }
 
 const PRO_LINK =
-  'inline-flex items-center font-medium transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 motion-reduce:transition-none max-md:h-11 max-md:px-2.5';
+  'inline-flex items-center font-medium transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 motion-reduce:transition-none max-md:h-11 max-md:px-2.5 max-md:text-sm';
 
 /** Links the rail and the phone sheet to the live Pro templates. */
 export function ProBridge() {
   return (
     <div
-      className="flex min-w-0 items-center gap-x-1.5 gap-y-2 text-xs max-md:text-sm md:flex-wrap md:pt-1"
+      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 pt-1 text-xs"
       data-slot="create-pro-bridge"
     >
       <span className="shrink-0 rounded-sm bg-white/10 px-1.5 py-1 text-[10px]/none font-semibold tracking-wide text-neutral-100 uppercase ring-1 ring-white/16">
         Pro
       </span>
-      <span className="font-medium text-neutral-400 max-md:hidden">
-        Templates
-      </span>
+      <span className="font-medium text-neutral-400">Templates</span>
       <Link
         className={cn(
           PRO_LINK,
-          'group/pricing ms-auto h-6 shrink-0 gap-1 rounded-md px-2 text-neutral-50 hover:bg-white/10 max-md:order-last'
+          'group/pricing ms-auto h-6 shrink-0 gap-1 rounded-md px-2 text-neutral-50 hover:bg-white/10'
         )}
         href={PLATE_CREATE_PRO_TEMPLATES[0].pricingHref}
       >
@@ -285,13 +283,13 @@ export function ProBridge() {
           className="size-3 text-neutral-400 transition-[color,transform] duration-150 group-hover/pricing:translate-x-0.5 group-hover/pricing:text-white motion-reduce:transition-none motion-reduce:group-hover/pricing:translate-x-0"
         />
       </Link>
-      <div className="flex min-w-0 md:grid md:basis-full md:grid-cols-3 md:gap-1.5">
+      <div className="grid min-w-0 basis-full grid-cols-3 gap-1.5">
         {PLATE_CREATE_PRO_TEMPLATES.map((item) => (
           <a
             key={item.name}
             className={cn(
               PRO_LINK,
-              'group/pro h-7 justify-center gap-1 rounded-lg text-neutral-300 hover:bg-white/[0.07] md:bg-white/[0.03] md:ring-1 md:ring-white/10'
+              'group/pro h-7 justify-center gap-1 rounded-lg bg-white/[0.03] text-neutral-300 ring-1 ring-white/10 hover:bg-white/[0.07]'
             )}
             href={item.href}
             rel="noreferrer"
@@ -301,7 +299,7 @@ export function ProBridge() {
             {item.title}
             <ArrowUpRightIcon
               aria-hidden="true"
-              className="size-3 text-neutral-400 transition-colors group-hover/pro:text-neutral-200 max-md:hidden"
+              className="size-3 text-neutral-400 transition-colors group-hover/pro:text-neutral-200"
             />
             <span className="sr-only"> live demo (opens in new tab)</span>
           </a>
