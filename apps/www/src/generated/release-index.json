@@ -1,5 +1,22 @@
 [
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/f14f2f5d1f9e8abcd25c76a7986286fcee4b4445/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Add optional `targetText` phrase anchoring to `StarterInkStroke` ([`ff14d1c`](https://github.com/udecode/plate/commit/ff14d1c1edd5e1e1e332293effddeadc6aebec23))\n\n[`v54.0.0-beta.168...v54.0.0-beta.169`](https://github.com/udecode/plate/compare/v54.0.0-beta.168...v54.0.0-beta.169) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-26",
+    "packageTag": "platejs@54.0.0-beta.169",
+    "tag": "v54.0.0-beta.169",
+    "title": "v54.0.0-beta.169",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5588",
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.169"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/0654a6693e3d64ec92914ae864a7fb385147c61a/packages/platejs/CHANGELOG.md",
     "content": "`platejs`\n\n### Bug Fixes\n\n- Remove retired pre-54.0.0 public aliases and narrow leaky barrels: ([`cdaf9ed`](https://github.com/udecode/plate/commit/cdaf9ed47cf0d048fc4d52a2e5d2f70e338c529d))\n\n  - Remove all `Base*Plugin`, `Base*PluginOptions`, `Base*PluginState`, `BaseLintOptions`, and `BaseUploadOptions` exports in favor of canonical `*Plugin`, `*PluginOptions`, `*PluginState`, `LintOptions`, and `UploadOptions` names (`UploadPlugin.configure({ dragDrop: false })` replaces `BaseUploadPlugin`).\n  - Export headless `NonPrintingPlugin` and `NonPrintingPluginOptions` (plus its non-printing helpers) from the new `platejs/non-printing` subpath alongside `platejs/non-printing/react`. `FormatPainterPlugin` (browser/DOM-only) now lives solely in `platejs/react`.\n  - Remove Slate-era `platejs/react` aliases (`EditorProvider`/`EditorProviderProps` -> `Plate`/`PlateProps`, `EditorController`/`EditorControllerProps` -> `EditorRoot`/`EditorRootProps`, React `EditorView`/`EditorViewProps` and `EditorContent`/`EditorContentProps` -> `PlateView`/`PlateViewProps`, `RenderElementProps`/`RenderUnknownElementProps`/`RenderVoidProps` -> `EditorElementProps`, `RenderLeafProps` -> `EditorLeafProps`, `RenderTextProps` -> `EditorTextProps`, and `RenderPlaceholderProps`). Core `type EditorView` on `platejs` and `platejs/core` is preserved.\n  - Register the `platejs/lens` subpath and narrow `platejs`, `platejs/core`, and `platejs/dom` barrels to explicit public exports:\n    - Move `HtmlPlugin`, `compileHtmlToNodes`, `htmlParse*`, `htmlSerialize`, `htmlDeserialize`, and all `Html*` diagnostic/parse/serialize types (`HtmlAuthoredProjectionDiagnostic`, `HtmlDiagnostic`, `HtmlDocumentParseResult`, `HtmlErrorDiagnostic`, `HtmlModelLocation`, `HtmlParseLimits`, `HtmlSerializeResult`, `HtmlSliceParseResult`, `HtmlSourceLocation`, `HtmlWarningDiagnostic`) to `platejs/html`.\n    - Move `CollabHistoryPlugin` and replay types to `platejs/history`, all lens/sensitivity exports to `platejs/lens`, `SchemaPropertyKey`/`SchemaTarget` to `platejs/compiler`, and plugin points to `platejs/core`.\n    - Rename `createEditorView` -> `createView`, `Slice` -> `ContentSlice`, `DecorationSourceObject` -> `DecorationSource`, `DocxImportInline` -> `DocxInline`, `CanTransaction` -> `EditorCanTransaction`, `EditorRuntimeCarrier` -> `Editor`, and `ReadElement` -> `ElementNode`.\n    - Stop re-exporting internal HTML sanitizer/render helpers from `platejs` and `platejs/core` (`applyInjectsToSpec`, `defaultElementSpec`, `escapeHtml*`, `forEachInjectProp`, `render*ToHtml`, `sanitize*`, `serializeAttrs`, `serializeStyle`, etc.) and internal DOM reconciler/selection/controller plumbing from `platejs/dom` (`attachInputController`, `ChildTextIndex`, `createDomReconcilerCore`, `createDomScheduler`, `createForeignSurfaceRegistry`, `createLinearSlotView`, `dataTransferFormats`, `fromDOMPoint`, `parseHtmlElements`, `readDOMSelection*`, `reconcileCommitToDOM`, `toDOMPoint`, `writeDOMSelection*`, `SLOT_DIRTY_*`, etc.).\n\n[`v54.0.0-beta.167...v54.0.0-beta.168`](https://github.com/udecode/plate/compare/v54.0.0-beta.167...v54.0.0-beta.168) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
