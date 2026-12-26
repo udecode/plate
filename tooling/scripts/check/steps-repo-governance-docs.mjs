@@ -69,6 +69,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
     affected: touches(
       'packages/',
       'tooling/scripts/check-removed-api-teaching.mjs',
+      'tooling/scripts/check-removed-api-teaching.markdown.mjs',
+      'tooling/scripts/check-removed-api-teaching.scanner.mjs',
       'tooling/scripts/plate-public-exports.mjs',
       'tooling/scripts/plate-public-exports/',
       ...PRIVATE_FILES_INPUTS,

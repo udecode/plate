@@ -401,6 +401,10 @@ export const steps = [
       touches(
         'plate-verify/src/suites/browser-editor/',
         'plate-verify/src/suites/browser-ime/surface.ts',
+        'tooling/scripts/ceo/verify-fuzzer-canaries.ts',
+        'tooling/scripts/ceo/verify-fuzzer-fixtures.ts',
+        'tooling/scripts/ceo/verify-fuzzer-recall-args.mjs',
+        'tooling/scripts/ceo/verify-fuzzer-recall-corpus.mjs',
         'tooling/scripts/ceo/verify-fuzzer-recall.mjs',
         'tooling/scripts/ceo/verify-fuzzer-runner.ts'
       )(files) ||

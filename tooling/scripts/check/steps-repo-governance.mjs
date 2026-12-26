@@ -58,6 +58,8 @@ const PROD_GUARD_FULL_TOUCHES = touches(
   'packages/platejs/src/sync/',
   'plate-verify/',
   'private-apps/',
+  'tooling/scripts/ceo/go-live-probes.mjs',
+  'tooling/scripts/ceo/go-live-prod-guard.mjs',
   'tooling/scripts/ceo/go-live-sensors.mjs',
   'tooling/scripts/check-prod-guard.mjs',
   'vercel.json',
