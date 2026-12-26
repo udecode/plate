@@ -1,9 +1,9 @@
 import {
-  decodeHtmlEntities,
-  RAW_SKIP_HTML_TAGS,
-  scanHtmlTokens,
-  VOID_HTML_TAGS,
-} from '../../../html/html-scan';
+  defaultTreeAdapter,
+  parse,
+  type DefaultTreeAdapterTypes,
+} from 'parse5';
+
 import { isDate, readCell } from './databaseCells';
 import type { GridBounds } from './databaseGrid';
 import {
@@ -196,84 +196,84 @@ function parseTsv(text: string): string[][] {
   return splitTsv(normalized, true) ?? splitTsv(normalized, false) ?? [];
 }
 
-function formatCellText(raw: string): string {
-  return raw
+function findFirstTable(
+  node: DefaultTreeAdapterTypes.ParentNode
+): DefaultTreeAdapterTypes.Element | null {
+  for (const child of node.childNodes) {
+    if (defaultTreeAdapter.isElementNode(child)) {
+      if (child.tagName === 'table') return child;
+      const found = findFirstTable(child);
+      if (found) return found;
+    }
+  }
+
+  return null;
+}
+
+function collectDirectTableRows(
+  node: DefaultTreeAdapterTypes.Element,
+  out: DefaultTreeAdapterTypes.Element[]
+) {
+  for (const child of node.childNodes) {
+    if (!defaultTreeAdapter.isElementNode(child)) continue;
+    if (child.tagName === 'table') continue;
+    if (child.tagName === 'tr') {
+      out.push(child);
+    } else {
+      collectDirectTableRows(child, out);
+    }
+  }
+}
+
+function extractCellRawText(node: DefaultTreeAdapterTypes.Element): string {
+  let text = '';
+
+  for (const child of node.childNodes) {
+    if (defaultTreeAdapter.isTextNode(child)) {
+      text += child.value.replace(/\s+/g, ' ');
+    } else if (defaultTreeAdapter.isElementNode(child)) {
+      if (child.tagName === 'br') {
+        text += '\n';
+      } else {
+        text += extractCellRawText(child);
+      }
+    }
+  }
+
+  return text;
+}
+
+function formatHtmlCell(cell: DefaultTreeAdapterTypes.Element): string {
+  return extractCellRawText(cell)
     .split('\n')
     .map((line) => line.trim())
     .join('\n')
     .trim();
 }
 
-function parseHtmlTableWithTokens(html: string): string[][] | null {
-  const rows: string[][] = [];
-  let tableDepth = 0;
-  let foundTable = false;
-  let currentRow: string[] | null = null;
-  let currentCell: string | null = null;
-
-  const flushCell = () => {
-    if (currentCell !== null && currentRow !== null) {
-      currentRow.push(formatCellText(currentCell));
-    }
-    currentCell = null;
-  };
-  const flushRow = () => {
-    flushCell();
-    if (currentRow && currentRow.length > 0) rows.push(currentRow);
-    currentRow = null;
-  };
-
-  scanHtmlTokens(html, {
-    onTag: (tag, _rawAttrs, isClose, isSelfClose) => {
-      if (foundTable && tableDepth === 0) return;
-      if (tag === 'table') {
-        if (isClose) {
-          if (tableDepth > 0) tableDepth -= 1;
-          if (tableDepth === 0 && foundTable) flushRow();
-        } else if (!isSelfClose) {
-          tableDepth += 1;
-          if (tableDepth === 1) foundTable = true;
-        }
-        return;
-      }
-      if (tableDepth !== 1) return;
-      if (tag === 'tr') {
-        if (isClose) flushRow();
-        else if (!isSelfClose) {
-          flushRow();
-          currentRow = [];
-        }
-        return;
-      }
-      if (tag === 'td' || tag === 'th') {
-        if (isClose) flushCell();
-        else if (!isSelfClose) {
-          if (!currentRow) currentRow = [];
-          flushCell();
-          currentCell = '';
-        }
-        return;
-      }
-      if (tag === 'br' && !isClose && currentCell !== null) {
-        currentCell += '\n';
-      }
-    },
-    onText: (raw) => {
-      if (tableDepth === 1 && currentCell !== null) {
-        currentCell += decodeHtmlEntities(raw).replace(/\s+/g, ' ');
-      }
-    },
-    skipRawTags: RAW_SKIP_HTML_TAGS,
-    voidTags: VOID_HTML_TAGS,
-  });
-
-  flushRow();
-  return rows.length > 0 ? rows : null;
-}
-
-/** Parse the first HTML table in a string into a 2D cell matrix using the lightweight token scanner. */
+/** Parse the first HTML table in a string into a 2D cell matrix without browser DOM APIs. */
 function parseHtmlTable(html: string): string[][] | null {
-  return parseHtmlTableWithTokens(html);
+  const document = parse(html);
+  const table = findFirstTable(document);
+
+  if (!table) return null;
+
+  const trs: DefaultTreeAdapterTypes.Element[] = [];
+  collectDirectTableRows(table, trs);
+
+  const rows = trs
+    .map((tr) =>
+      tr.childNodes
+        .filter(
+          (child): child is DefaultTreeAdapterTypes.Element =>
+            defaultTreeAdapter.isElementNode(child) &&
+            (child.tagName === 'td' || child.tagName === 'th')
+        )
+        .map(formatHtmlCell)
+    )
+    .filter((row) => row.length > 0);
+
+  return rows.length > 0 ? rows : null;
 }
 
 /** Minimal clipboard reader interface matching `DataTransfer.getData`. */

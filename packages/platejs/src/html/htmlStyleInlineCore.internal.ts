@@ -1,9 +1,4 @@
 import {
-  decodeCssEscapeAt,
-  isCssWhitespaceChar,
-  stepCssEscape,
-} from '../interchange/css-safety';
-import {
   domFirstChild,
   domGetAttribute,
   domNamespaceURI,
@@ -17,49 +12,26 @@ import {
   domTextContent,
 } from './html-dom.internal';
 import {
-  forEachStyleRule,
   MAX_CSS_MATCHED_DECLARATIONS,
   MAX_CSS_MATCHES_PER_RULE,
-  MAX_CSS_SELECTOR_COMPOUNDS,
   MAX_INLINED_STYLE_BYTES,
   type MatchedDeclaration,
   mergeInlinedStyle,
   NON_STYLE_CONTAINER_TAGS,
-  type ParsedDeclaration,
   shouldInlineStyleElement,
 } from './htmlCssCommon.internal';
+import {
+  type AttrMatcher,
+  type CompoundSelector,
+  type ParsedSelector,
+  parseStyleSheets,
+  WHITESPACE_RE,
+} from './htmlCssParser.internal';
 import { DEFAULT_TEXT_PARSE_LIMITS } from './htmlLimits.internal';
 import type { HtmlParseLimits } from './types';
 
-const HTML_NS = 'http://www.w3.org/1999/xhtml';
+const HTML_NAMESPACE_URI = 'http://www.w3.org/1999/xhtml';
 const MAX_EVAL_STEPS = 500_000;
-const WS_RE = /\s+/;
-const TWO_CHAR_OPS = new Set(['~=', '|=', '^=', '$=', '*=']);
-
-type AttrOp = '$=' | '*=' | '=' | '^=' | '|=' | '~=';
-type AttrMatcher = Readonly<{
-  caseInsensitive: boolean;
-  name: string;
-  operator?: AttrOp;
-  value?: string;
-}>;
-type CompoundSelector = Readonly<{
-  attrs: readonly AttrMatcher[];
-  classes: readonly string[];
-  ids: readonly string[];
-  tag?: string;
-}>;
-type SelectorCombinator = ' ' | '+' | '>' | '~';
-type ParsedSelector = Readonly<{
-  combinators: readonly SelectorCombinator[];
-  compounds: readonly CompoundSelector[];
-  specificity: number;
-}>;
-type ParsedStyleRule = Readonly<{
-  declarations: readonly ParsedDeclaration[];
-  order: number;
-  selectors: readonly ParsedSelector[];
-}>;
 
 type NodeAdapter<TNode extends object> = Readonly<{
   getAttr: (node: TNode, name: string) => string | undefined;
@@ -90,265 +62,114 @@ export type InlineStyleSheetStats = Readonly<{
   matchedDeclarations: number;
 }>;
 
-const EMPTY_STATS: InlineStyleSheetStats = {
+const EMPTY_INLINE_STATS: InlineStyleSheetStats = {
   evalSteps: 0,
   inlinedStyleBytes: 0,
   matchedDeclarations: 0,
 };
 
-const skipWs = (s: string, start: number) => {
-  let pos = start;
-  while (pos < s.length && isCssWhitespaceChar(s[pos])) pos += 1;
-  return pos;
-};
-
-const readIdent = (s: string, start: number) => {
-  let i = start;
-  let value = '';
-  while (i < s.length) {
-    const ch = s[i];
-    if (ch === '\\') {
-      const dec = decodeCssEscapeAt(s, i);
-      if (!dec) break;
-      value += dec.char;
-      i = dec.end;
-    } else if (/^[A-Za-z0-9_-]$/.test(ch) || ch.charCodeAt(0) >= 0x80) {
-      value += ch;
-      i += 1;
-    } else break;
-  }
-  return value ? { end: i, value } : null;
-};
-
-const parseAttrSel = (
-  s: string,
-  start: number
-): { end: number; matcher: AttrMatcher } | null => {
-  let i = skipWs(s, start + 1);
-  const tok = readIdent(s, i);
-  if (!tok) return null;
-  const name = tok.value.toLowerCase();
-  i = skipWs(s, tok.end);
-  if (s[i] === ']') {
-    return { end: i + 1, matcher: { caseInsensitive: false, name } };
-  }
-  const two = s.slice(i, i + 2);
-  let operator: AttrOp;
-  if (TWO_CHAR_OPS.has(two)) {
-    operator = two as AttrOp;
-    i += 2;
-  } else if (s[i] === '=') {
-    operator = '=';
-    i += 1;
-  } else return null;
-  i = skipWs(s, i);
-  let value = '';
-  if (s[i] === '"' || s[i] === "'") {
-    const q = s[i];
-    i += 1;
-    while (i < s.length && s[i] !== q) {
-      if (s[i] === '\\') {
-        const dec = decodeCssEscapeAt(s, i);
-        if (dec) {
-          value += dec.char;
-          i = dec.end;
-        } else i = stepCssEscape(s, i);
-      } else {
-        value += s[i];
-        i += 1;
-      }
-    }
-    if (s[i] !== q) return null;
-    i += 1;
-  } else {
-    const vs = i;
-    while (i < s.length && s[i] !== ']' && !isCssWhitespaceChar(s[i])) {
-      if (s[i] === '\\') {
-        const dec = decodeCssEscapeAt(s, i);
-        if (!dec) return null;
-        value += dec.char;
-        i = dec.end;
-      } else {
-        value += s[i];
-        i += 1;
-      }
-    }
-    if (i === vs) return null;
-  }
-  i = skipWs(s, i);
-  let caseInsensitive = false;
-  const flag = s[i]?.toLowerCase();
-  if (flag === 'i' || flag === 's') {
-    caseInsensitive = flag === 'i';
-    i = skipWs(s, i + 1);
-  }
-  return s[i] === ']'
-    ? { end: i + 1, matcher: { caseInsensitive, name, operator, value } }
-    : null;
-};
-
-const parseSelector = (raw: string): ParsedSelector | null => {
-  const s = raw.trim();
-  if (!s) return null;
-  const compounds: CompoundSelector[] = [];
-  const combinators: SelectorCombinator[] = [];
-  let idsTotal = 0;
-  let clsAttrTotal = 0;
-  let tagsTotal = 0;
-  for (let i = 0; i < s.length;) {
-    if (compounds.length >= MAX_CSS_SELECTOR_COMPOUNDS) return null;
-    let tag: string | undefined;
-    const ids: string[] = [];
-    const classes: string[] = [];
-    const attrs: AttrMatcher[] = [];
-    let any = false;
-    if (s[i] === '*') {
-      any = true;
-      i += 1;
-    } else if (!'.#[:'.includes(s[i])) {
-      const tok = readIdent(s, i);
-      if (!tok) return null;
-      tag = tok.value.toLowerCase();
-      tagsTotal += 1;
-      any = true;
-      i = tok.end;
-    }
-    while (i < s.length) {
-      const ch = s[i];
-      if (ch === '#' || ch === '.') {
-        const tok = readIdent(s, i + 1);
-        if (!tok) return null;
-        if (ch === '#') {
-          ids.push(tok.value);
-          idsTotal += 1;
-        } else {
-          classes.push(tok.value);
-          clsAttrTotal += 1;
-        }
-        any = true;
-        i = tok.end;
-      } else if (ch === '[') {
-        const parsed = parseAttrSel(s, i);
-        if (!parsed) return null;
-        attrs.push(parsed.matcher);
-        clsAttrTotal += 1;
-        any = true;
-        i = parsed.end;
-      } else if (
-        isCssWhitespaceChar(ch) ||
-        ch === '>' ||
-        ch === '+' ||
-        ch === '~'
-      ) {
-        break;
-      } else return null;
-    }
-    if (!any) return null;
-    compounds.push({ attrs, classes, ids, tag });
-    const nextIdx = skipWs(s, i);
-    const sawSpace = nextIdx > i;
-    i = nextIdx;
-    if (i >= s.length) break;
-    const ch = s[i];
-    if (ch === '>' || ch === '+' || ch === '~') {
-      combinators.push(ch);
-      i = skipWs(s, i + 1);
-      if (i >= s.length) return null;
-    } else if (sawSpace) combinators.push(' ');
-    else return null;
-  }
-  return compounds.length && combinators.length === compounds.length - 1
-    ? {
-        combinators,
-        compounds,
-        specificity:
-          Math.min(idsTotal, 999) * 1_000_000 +
-          Math.min(clsAttrTotal, 999) * 1000 +
-          Math.min(tagsTotal, 999),
-      }
-    : null;
-};
-
-const matchesAttr = (actual: string | undefined, m: AttrMatcher): boolean => {
+const matchesAttr = (
+  actual: string | undefined,
+  matcher: AttrMatcher
+): boolean => {
   if (actual === undefined) return false;
-  if (!m.operator) return true;
-  const l = m.caseInsensitive ? actual.toLowerCase() : actual;
-  const r = m.caseInsensitive ? (m.value ?? '').toLowerCase() : (m.value ?? '');
-  if (m.operator === '=') return l === r;
-  if (m.operator === '|=') return l === r || l.startsWith(`${r}-`);
-  if (!r) return false;
-  if (m.operator === '^=') return l.startsWith(r);
-  if (m.operator === '$=') return l.endsWith(r);
-  if (m.operator === '*=') return l.includes(r);
+  if (!matcher.operator) return true;
+  const expected = matcher.value ?? '';
+  const left = matcher.caseInsensitive ? actual.toLowerCase() : actual;
+  const right = matcher.caseInsensitive ? expected.toLowerCase() : expected;
+  if (matcher.operator === '=') return left === right;
+  if (matcher.operator === '|=') {
+    return left === right || left.startsWith(`${right}-`);
+  }
+  if (!right) return false;
+  if (matcher.operator === '^=') return left.startsWith(right);
+  if (matcher.operator === '$=') return left.endsWith(right);
+  if (matcher.operator === '*=') return left.includes(right);
   return (
-    m.operator === '~=' && !WS_RE.test(r) && l.trim().split(WS_RE).includes(r)
+    matcher.operator === '~=' &&
+    !WHITESPACE_RE.test(right) &&
+    left.trim().split(WHITESPACE_RE).includes(right)
   );
 };
 
 const matchesCompound = <TNode extends object>(
-  n: TNode,
-  c: CompoundSelector,
-  a: NodeAdapter<TNode>
+  node: TNode,
+  compound: CompoundSelector,
+  adapter: NodeAdapter<TNode>
 ): boolean => {
-  if (c.tag && a.getTagName(n) !== c.tag) return false;
-  if (c.ids.length) {
-    const id = a.getAttr(n, 'id');
-    if (!id || c.ids.some((e) => id !== e)) return false;
+  if (compound.tag && adapter.getTagName(node) !== compound.tag) return false;
+  if (compound.ids.length) {
+    const id = adapter.getAttr(node, 'id');
+    if (!id || compound.ids.some((expected) => id !== expected)) return false;
   }
-  if (c.classes.length) {
-    const cls = a.getAttr(n, 'class');
-    if (!cls) return false;
-    const toks = cls.trim().split(WS_RE);
-    if (c.classes.some((e) => !toks.includes(e))) return false;
+  if (compound.classes.length) {
+    const classAttr = adapter.getAttr(node, 'class');
+    if (!classAttr) return false;
+    const tokens = classAttr.trim().split(WHITESPACE_RE);
+    if (compound.classes.some((expected) => !tokens.includes(expected))) {
+      return false;
+    }
   }
-  return c.attrs.every((attr) => matchesAttr(a.getAttr(n, attr.name), attr));
+  return compound.attrs.every((attr) =>
+    matchesAttr(adapter.getAttr(node, attr.name), attr)
+  );
 };
 
 const matchesSelectorFrom = <TNode extends object>(
   node: TNode,
-  sel: ParsedSelector,
-  idx: number,
+  selector: ParsedSelector,
+  compoundIndex: number,
   adapter: NodeAdapter<TNode>,
-  failed: Map<TNode, number>,
+  failedMask: Map<TNode, number>,
   budget: { remaining: number }
 ): boolean => {
   if (budget.remaining <= 0) return false;
-  const bit = 1 << idx;
-  const known = failed.get(node) ?? 0;
-  if ((known & bit) !== 0) return false;
+  const bit = 1 << compoundIndex;
+  const knownFailed = failedMask.get(node) ?? 0;
+  if ((knownFailed & bit) !== 0) return false;
   budget.remaining -= 1;
-  if (!matchesCompound(node, sel.compounds[idx], adapter)) {
-    failed.set(node, known | bit);
+  if (!matchesCompound(node, selector.compounds[compoundIndex], adapter)) {
+    failedMask.set(node, knownFailed | bit);
     return false;
   }
-  if (idx === 0) return true;
-  const comb = sel.combinators[idx - 1];
+  if (compoundIndex === 0) return true;
+  const combinator = selector.combinators[compoundIndex - 1];
   const step =
-    comb === '>' || comb === ' '
+    combinator === '>' || combinator === ' '
       ? adapter.getParent
       : adapter.getPreviousElementSibling;
-  const recurse = comb === ' ' || comb === '~';
-  for (
-    let cur = step(node);
-    cur && budget.remaining > 0;
-    cur = recurse ? step(cur) : null
-  ) {
-    if (matchesSelectorFrom(cur, sel, idx - 1, adapter, failed, budget)) {
-      return true;
+  const recurse = combinator === ' ' || combinator === '~';
+  let current = step(node);
+  let matched = false;
+  while (current && budget.remaining > 0) {
+    if (
+      matchesSelectorFrom(
+        current,
+        selector,
+        compoundIndex - 1,
+        adapter,
+        failedMask,
+        budget
+      )
+    ) {
+      matched = true;
+      break;
     }
+    if (!recurse) break;
+    current = step(current);
   }
-  failed.set(node, (failed.get(node) ?? 0) | bit);
-  return false;
+  if (!matched) failedMask.set(node, (failedMask.get(node) ?? 0) | bit);
+  return matched;
 };
 
-const pushMap = <TNode extends object>(
+const addToMapList = <TNode extends object>(
   map: Map<string, TNode[]>,
-  k: string,
-  n: TNode
+  key: string,
+  node: TNode
 ) => {
-  let list = map.get(k);
-  if (!list) map.set(k, (list = []));
-  list.push(n);
+  let list = map.get(key);
+  if (!list) map.set(key, (list = []));
+  list.push(node);
 };
 
 export const inlineStyleSheetsInTree = <
@@ -361,82 +182,74 @@ export const inlineStyleSheetsInTree = <
 ): InlineStyleSheetStats => {
   const styleNodes: TNode[] = [];
   const styleTexts: string[] = [];
-  const collect = (parent: TRoot | TNode) => {
+  const collectStyles = (parent: TRoot | TNode) => {
     adapter.forEachChildElement(parent, (child) => {
       if (!adapter.isHtmlElement(child)) return;
       const tag = adapter.getTagName(child);
       if (tag === 'style') {
         if (adapter.removeStyleNode) styleNodes.push(child);
-        if (shouldInlineStyleElement((n) => adapter.getAttr(child, n))) {
+        if (shouldInlineStyleElement((name) => adapter.getAttr(child, name))) {
           const text = adapter.getStyleText(child);
           if (text.trim()) styleTexts.push(text);
         }
         return;
       }
-      if (!NON_STYLE_CONTAINER_TAGS.has(tag)) collect(child);
+      if (!NON_STYLE_CONTAINER_TAGS.has(tag)) collectStyles(child);
     });
   };
-  collect(root);
+  collectStyles(root);
 
-  const rules: ParsedStyleRule[] = [];
-  if (styleTexts.length) {
-    forEachStyleRule(
-      styleTexts,
-      limits?.maxBytes ?? DEFAULT_TEXT_PARSE_LIMITS.maxBytes,
-      (parts, declarations, order) => {
-        const selectors = parts
-          .map(parseSelector)
-          .filter((s): s is ParsedSelector => s !== null);
-        if (!selectors.length) return false;
-        rules.push({ declarations, order, selectors });
-        return true;
-      }
-    );
-  }
-  let stats: InlineStyleSheetStats = EMPTY_STATS;
+  const rules = styleTexts.length
+    ? parseStyleSheets(
+        styleTexts,
+        limits?.maxBytes ?? DEFAULT_TEXT_PARSE_LIMITS.maxBytes
+      )
+    : [];
+  let stats: InlineStyleSheetStats = EMPTY_INLINE_STATS;
 
   if (rules.length) {
     const all: TNode[] = [];
     const byId = new Map<string, TNode[]>();
     const byClass = new Map<string, TNode[]>();
     const byTag = new Map<string, TNode[]>();
-    const walk = (parent: TRoot | TNode) => {
-      let prev: TNode | null = null;
+    const walkElements = (parent: TRoot | TNode) => {
+      let previousElement: TNode | null = null;
       adapter.forEachChildElement(parent, (child) => {
-        adapter.onElementVisited?.(child, prev);
-        prev = child;
+        adapter.onElementVisited?.(child, previousElement);
+        previousElement = child;
         if (!adapter.isHtmlElement(child)) return;
         const tag = adapter.getTagName(child);
         if (NON_STYLE_CONTAINER_TAGS.has(tag)) return;
         all.push(child);
-        pushMap(byTag, tag, child);
+        addToMapList(byTag, tag, child);
         const id = adapter.getAttr(child, 'id');
-        if (id) pushMap(byId, id, child);
-        const cls = adapter.getAttr(child, 'class');
-        if (cls) {
-          for (const tok of new Set(cls.trim().split(WS_RE))) {
-            if (tok) pushMap(byClass, tok, child);
+        if (id) addToMapList(byId, id, child);
+        const classAttr = adapter.getAttr(child, 'class');
+        if (classAttr) {
+          for (const token of new Set(classAttr.trim().split(WHITESPACE_RE))) {
+            if (token) addToMapList(byClass, token, child);
           }
         }
-        walk(child);
+        walkElements(child);
       });
     };
-    walk(root);
+    walkElements(root);
 
     if (all.length) {
       const matchedByNode = new Map<TNode, MatchedDeclaration[]>();
       const budget = { remaining: MAX_EVAL_STEPS };
       let matchedDeclarations = 0;
-      const over = () =>
+      const overBudget = () =>
         budget.remaining <= 0 ||
         matchedDeclarations >= MAX_CSS_MATCHED_DECLARATIONS;
+
       for (const rule of rules) {
-        if (over()) break;
+        if (overBudget()) break;
         let matchedCount = 0;
-        for (const sel of rule.selectors) {
-          if (over() || matchedCount >= MAX_CSS_MATCHES_PER_RULE) break;
-          const leaf = sel.compounds.at(-1);
-          const cands = !leaf
+        for (const selector of rule.selectors) {
+          if (overBudget() || matchedCount >= MAX_CSS_MATCHES_PER_RULE) break;
+          const leaf = selector.compounds.at(-1);
+          const candidates = !leaf
             ? []
             : leaf.ids.length
               ? (byId.get(leaf.ids[0]) ?? [])
@@ -445,16 +258,17 @@ export const inlineStyleSheetsInTree = <
                 : leaf.tag
                   ? (byTag.get(leaf.tag) ?? [])
                   : all;
-          const failed = new Map<TNode, number>();
-          for (const node of cands) {
-            if (over() || matchedCount >= MAX_CSS_MATCHES_PER_RULE) break;
+          const lastIndex = selector.compounds.length - 1;
+          const failedMask = new Map<TNode, number>();
+          for (const node of candidates) {
+            if (overBudget() || matchedCount >= MAX_CSS_MATCHES_PER_RULE) break;
             if (
               !matchesSelectorFrom(
                 node,
-                sel,
-                sel.compounds.length - 1,
+                selector,
+                lastIndex,
                 adapter,
-                failed,
+                failedMask,
                 budget
               )
             ) {
@@ -463,11 +277,8 @@ export const inlineStyleSheetsInTree = <
             matchedCount += 1;
             let list = matchedByNode.get(node);
             if (!list) matchedByNode.set(node, (list = []));
-            for (
-              let dIdx = 0;
-              dIdx < rule.declarations.length && !over();
-              dIdx += 1
-            ) {
+            for (let dIdx = 0; dIdx < rule.declarations.length; dIdx += 1) {
+              if (overBudget()) break;
               const decl = rule.declarations[dIdx];
               budget.remaining -= 1;
               matchedDeclarations += 1;
@@ -476,7 +287,7 @@ export const inlineStyleSheetsInTree = <
                 important: decl.important,
                 raw: decl.raw,
                 ruleOrder: rule.order,
-                specificity: sel.specificity,
+                specificity: selector.specificity,
               });
             }
           }
@@ -504,43 +315,40 @@ export const inlineStyleSheetsInTree = <
       };
     }
   }
+
   if (adapter.removeStyleNode) {
     for (const node of styleNodes) adapter.removeStyleNode(node);
   }
   return stats;
 };
 
-const domWalker = (
-  remove: boolean
+const createDomWalkerAdapter = (
+  removeStyleNodes: boolean
 ): TreeWalkerAdapter<Document | Element, Element> => ({
-  forEachChildElement: (p, visit) => {
-    for (let c = domFirstChild(p); c;) {
-      const next = domNextSibling(c);
-      if (domNodeType(c) === 1) visit(c as Element);
-      c = next;
+  forEachChildElement: (parent, visit) => {
+    for (let child = domFirstChild(parent); child;) {
+      const next = domNextSibling(child);
+      if (domNodeType(child) === 1) visit(child as Element);
+      child = next;
     }
   },
-  getAttr: (n, name) => domGetAttribute(n, name) ?? undefined,
+  getAttr: (node, name) => domGetAttribute(node, name) ?? undefined,
   getParent: domParentElement,
   getPreviousElementSibling: domPreviousElementSibling,
-  getStyleText: (n) => domTextContent(n) ?? '',
-  getTagName: (n) => domTagName(n).toLowerCase(),
-  isHtmlElement: (n) => {
-    const ns = domNamespaceURI(n);
-    return ns === null || ns === HTML_NS;
+  getStyleText: (node) => domTextContent(node) ?? '',
+  getTagName: (node) => domTagName(node).toLowerCase(),
+  isHtmlElement: (node) => {
+    const ns = domNamespaceURI(node);
+    return ns === null || ns === HTML_NAMESPACE_URI;
   },
-  ...(remove ? { removeStyleNode: domRemove } : {}),
-  setStyle: (n, v) => {
-    domSetAttribute(n, 'style', v);
+  ...(removeStyleNodes ? { removeStyleNode: domRemove } : {}),
+  setStyle: (node, value) => {
+    domSetAttribute(node, 'style', value);
   },
 });
 
-const DOM_WALKER_REMOVE =
-  /*#__PURE__*/
-  domWalker(true);
-const DOM_WALKER_KEEP =
-  /*#__PURE__*/
-  domWalker(false);
+const DOM_WALKER_REMOVE = createDomWalkerAdapter(true);
+const DOM_WALKER_KEEP = createDomWalkerAdapter(false);
 
 export const inlineHtmlDocumentStyleRules = (
   target: Document | Element,

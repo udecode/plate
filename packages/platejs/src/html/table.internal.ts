@@ -2,13 +2,17 @@ import type { Descendant, ElementNode } from '../core';
 import { isUnsafeCssValue } from '../core/render-spec';
 import { isSafeStyleValue } from '../interchange/css-safety';
 import { serializeAttrs } from './core-html';
-import { parseStyleDeclarations as parseCss } from './html-parse';
-import type {
-  CodecHtmlAstElement as HtmlEl,
-  CodecHtmlAstNode as HtmlNode,
-} from './htmlParserBackend.types.internal';
+import { parseStyleDeclarations as parseInlineStyleDecls } from './html-parse';
 
+type HtmlNode = HtmlElement | { readonly kind: 'text'; readonly text: string };
+type HtmlElement = {
+  readonly attrs: Record<string, string>;
+  readonly children: HtmlNode[];
+  readonly kind: 'element';
+  readonly tag: string;
+};
 type WidthConstraint = { count: number; start: number; total: number };
+
 const MAX_COLS = 1000;
 const MAX_ROWS = 65_534;
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
@@ -21,14 +25,14 @@ const PRESENTATION = [
   ['striped', 'striped', ['true']],
 ] as const;
 
-const span = (v: string | undefined, max: number, zero = 1) => {
-  const m = /^[\t\n\f\r ]*\+?(\d+)/.exec(v ?? '');
+const span = (value: string | undefined, max: number, zero = 1) => {
+  const m = /^[\t\n\f\r ]*\+?(\d+)/.exec(value ?? '');
   return m ? Math.min(Number(m[1]) || zero, max) : 1;
 };
 const pos = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0;
-const px = (v: string | undefined, attr?: string) => {
-  const w = Number(/^([\d.]+)px$/i.exec(v ?? '')?.[1] ?? attr);
+const px = (value: string | undefined, attr?: string) => {
+  const w = Number(/^([\d.]+)px$/i.exec(value ?? '')?.[1] ?? attr);
   return pos(w) ? w : undefined;
 };
 
@@ -79,11 +83,14 @@ function solveWidths(exact: Array<number | null>, spans: WidthConstraint[]) {
 }
 
 export function decodeHtmlTable(
-  table: HtmlEl,
-  decodeBlocks: (children: readonly HtmlNode[], cell?: HtmlEl) => Descendant[]
+  table: HtmlElement,
+  decodeBlocks: (
+    children: readonly HtmlNode[],
+    cell?: HtmlElement
+  ) => Descendant[]
 ): ElementNode {
-  const groups: HtmlEl[][] = [];
-  let direct: HtmlEl[] = [];
+  const groups: HtmlElement[][] = [];
+  let direct: HtmlElement[] = [];
   const widths: Array<number | null> = [];
   const constraints: WidthConstraint[] = [];
   let work = 0;
@@ -96,7 +103,7 @@ export function decodeHtmlTable(
       direct = [];
       groups.push(
         child.children.filter(
-          (n): n is HtmlEl => n.kind === 'element' && n.tag === 'tr'
+          (n): n is HtmlElement => n.kind === 'element' && n.tag === 'tr'
         )
       );
     } else if (child.tag === 'colgroup' || child.tag === 'col') {
@@ -108,9 +115,12 @@ export function decodeHtmlTable(
         ) {
           continue;
         }
-        const w = px(parseCss(col.attrs.style).width, col.attrs.width);
-        const cnt = span(col.attrs.span, MAX_COLS - widths.length);
-        for (let i = 0; i < cnt; i += 1) widths.push(w ?? null);
+        const width = px(
+          parseInlineStyleDecls(col.attrs.style).width,
+          col.attrs.width
+        );
+        const count = span(col.attrs.span, MAX_COLS - widths.length);
+        for (let i = 0; i < count; i += 1) widths.push(width ?? null);
       }
     }
   }
@@ -119,17 +129,20 @@ export function decodeHtmlTable(
     const occupied: number[] = [];
     const rows = group.map((row) =>
       row.children.filter(
-        (n): n is HtmlEl =>
+        (n): n is HtmlElement =>
           n.kind === 'element' && (n.tag === 'td' || n.tag === 'th')
       )
     );
     for (const [r, row] of group.entries()) {
-      const height = px(parseCss(row.attrs.style).height, row.attrs.height);
+      const height = px(
+        parseInlineStyleDecls(row.attrs.style).height,
+        row.attrs.height
+      );
       const cells: ElementNode[] = [];
       let col = 0;
       for (const [i, cell] of rows[r].entries()) {
         const { attrs } = cell;
-        const style = parseCss(attrs.style);
+        const style = parseInlineStyleDecls(attrs.style);
         const rowSpan = span(attrs.rowspan, MAX_ROWS, group.length - r);
         const reserve = rowSpan > 1 && rows[r + 1]?.length ? 1 : 0;
         const count = Math.max(
@@ -141,7 +154,9 @@ export function decodeHtmlTable(
           if (occupied[col + free] > r) {
             col += free + 1;
             free = 0;
-          } else free += 1;
+          } else {
+            free += 1;
+          }
         }
         if (!free) break;
         const colSpan = Math.min(
@@ -161,8 +176,9 @@ export function decodeHtmlTable(
         const bg = style['background-color'] ?? style.background;
         const borders: Record<string, unknown> = {};
         for (const side of SIDES) {
+          const shorthand = style[`border-${side}`] ?? style.border ?? '';
           const m = /^([\d.]+)px\s+(solid|dashed|dotted|double)\s+(.+)$/i.exec(
-            style[`border-${side}`] ?? style.border ?? ''
+            shorthand
           );
           if (
             m &&
@@ -173,24 +189,26 @@ export function decodeHtmlTable(
             borders[side] = { color: m[3], style: m[2], width: Number(m[1]) };
             continue;
           }
-          const ss = style[`border-${side}-style`]?.toLowerCase();
-          const sw = px(style[`border-${side}-width`]);
-          const sc = style[`border-${side}-color`];
+          const sideStyle = style[`border-${side}-style`]?.toLowerCase();
+          const sideWidth = px(style[`border-${side}-width`]);
+          const sideColor = style[`border-${side}-color`];
           if (
-            ss &&
+            sideStyle &&
             /^(?:solid|dashed|dotted|double|groove|ridge|inset|outset)$/.test(
-              ss
+              sideStyle
             ) &&
-            pos(sw)
+            pos(sideWidth)
           ) {
-            const safe =
-              sc && !isUnsafeCssValue(sc) && isSafeStyleValue(sc)
-                ? sc
+            const safeColor =
+              sideColor &&
+              !isUnsafeCssValue(sideColor) &&
+              isSafeStyleValue(sideColor)
+                ? sideColor
                 : undefined;
             borders[side] = {
-              ...(safe ? { color: safe } : {}),
-              style: ss,
-              width: sw,
+              ...(safeColor ? { color: safeColor } : {}),
+              style: sideStyle,
+              width: sideWidth,
             };
           }
         }
@@ -219,7 +237,9 @@ export function decodeHtmlTable(
   }
   const columnWidths =
     work > 10_000 ? widths : solveWidths(widths, constraints);
-  const marginLeft = px(parseCss(table.attrs.style)['margin-left']);
+  const marginLeft = px(
+    parseInlineStyleDecls(table.attrs.style)['margin-left']
+  );
   const props: Record<string, unknown> = {};
   for (const [key, name, values] of PRESENTATION) {
     const value = table.attrs[`data-editor-html-${name}`];

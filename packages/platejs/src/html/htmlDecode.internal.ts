@@ -4,28 +4,30 @@ import {
   type Descendant,
   type Editor,
   type ElementNode as EditorElement,
-  isElementNode,
-  isTextNode,
   type RootKey,
   type TextNode,
+  isElementNode,
+  isTextNode,
 } from '../core';
 import { isHtmlBlockElement, isHtmlElement } from './html-dom.internal';
 import {
-  coalesceAdjacentText,
   type CompiledHtmlProperty,
   type CompiledHtmlRule,
   type CompiledPlateHtmlArtifact,
   EMBEDDED_HTML_CONTENT,
-  fastJsonEqual,
   getMatchedRules,
-  htmlBrToNewLine,
   type HtmlMappingLoss,
-  htmlTextNodeToString,
   htmlTreeLocation,
-  inferWhiteSpaceRule,
   isContainerElement,
   isRecord,
 } from './htmlRules.internal';
+import {
+  coalesceAdjacentText,
+  fastJsonEqual,
+  htmlBrToNewLine,
+  htmlTextNodeToString,
+  inferWhiteSpaceRule,
+} from './htmlWhitespace.internal';
 import {
   failInvariant,
   type FormatContext,
@@ -55,6 +57,7 @@ type HtmlDecodedContent = Readonly<{
 
 const COLLAPSIBLE_SPACE_RE = /^[ \t\r\f]+$/;
 const LEADING_COLLAPSIBLE_SPACE_RE = /^[ \t\r\f]+/;
+
 const mapErr = (owner: string, msg: string) =>
   new Error(`Plate HTML mapping "${owner}" ${msg}`);
 
@@ -64,6 +67,7 @@ const snapshotEl = (el: Element) => ({
   ),
   children: Array.from(el.childNodes),
 });
+
 const sameSnapshot = (
   before: ReturnType<typeof snapshotEl>,
   el: Element
@@ -75,12 +79,13 @@ const sameSnapshot = (
 
 const pickEntries = (
   obj: Readonly<Record<string, unknown>>,
-  pred: (k: string, v: unknown) => boolean
-) => {
+  pred: (key: string, value: unknown) => boolean
+): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) if (pred(k, v)) out[k] = v;
   return out;
 };
+
 const mergeClaims = (
   target: StagedHtmlClaims,
   source: ReadonlyMap<Element, ReadonlySet<string>>
@@ -92,6 +97,7 @@ const mergeClaims = (
     for (const a of attrs) set.add(a);
   }
 };
+
 const isJsonValue = (v: unknown): boolean =>
   v === null ||
   typeof v === 'boolean' ||
@@ -158,41 +164,42 @@ const checkProps = (
 };
 
 const propApplies = (
-  p: CompiledHtmlProperty,
+  property: CompiledHtmlProperty,
   state: HtmlMappingContext,
   type: string | null
 ) =>
   state.property({
-    key: p.key,
-    placement: p.property.placement,
+    key: property.key,
+    placement: property.property.placement,
     ...(type ? { type } : {}),
-  })?.id === p.id;
+  })?.id === property.id;
 
 const hasApplicableText = (
-  list: readonly Descendant[],
-  props: readonly CompiledHtmlProperty[],
+  descendants: readonly Descendant[],
+  properties: readonly CompiledHtmlProperty[],
   state: HtmlMappingContext,
   parentType: string | null
 ): boolean =>
-  list.some((n) =>
+  descendants.some((n) =>
     isTextNode(n)
-      ? props.some((p) => propApplies(p, state, parentType))
-      : isElementNode(n) && hasApplicableText(n.children, props, state, n.type)
+      ? properties.some((p) => propApplies(p, state, parentType))
+      : isElementNode(n) &&
+        hasApplicableText(n.children, properties, state, n.type)
   );
 
 const applyTextProps = (
-  list: readonly Descendant[],
-  props: ReadonlyMap<string, DecodedHtmlProperty>,
+  descendants: readonly Descendant[],
+  properties: ReadonlyMap<string, DecodedHtmlProperty>,
   state: HtmlMappingContext,
   parentType: string | null,
   onClone: (from: EditorElement, to: EditorElement) => void,
   onTextClone: (from: TextNode, to: TextNode) => void
 ): Descendant[] =>
-  list.map((node) => {
+  descendants.map((node) => {
     if (isTextNode(node)) {
       const add: Record<string, unknown> = {};
       let any = false;
-      for (const { property, value } of props.values()) {
+      for (const { property, value } of properties.values()) {
         if (
           propApplies(property, state, parentType) &&
           !Object.hasOwn(node, property.key)
@@ -211,7 +218,7 @@ const applyTextProps = (
       ...node,
       children: applyTextProps(
         node.children,
-        props,
+        properties,
         state,
         node.type,
         onClone,
@@ -295,12 +302,14 @@ export const decodeCompiledHtml = (
     }
   };
   let nextInheritedOcc = 0;
-  const emitLoss = (el: Element, loss: HtmlMappingLoss) => {
-    if (loss.kind === 'element') lostElements.add(el);
+  const emitLoss = (element: Element, loss: HtmlMappingLoss) => {
+    if (loss.kind === 'element') lostElements.add(element);
     operation.onLoss?.(loss);
   };
-  const isCollapsibleSpace = (c: Descendant) =>
-    isTextNode(c) && !preservedWs.has(c) && COLLAPSIBLE_SPACE_RE.test(c.text);
+  const isCollapsibleSpace = (child: Descendant) =>
+    isTextNode(child) &&
+    !preservedWs.has(child) &&
+    COLLAPSIBLE_SPACE_RE.test(child.text);
 
   const runCb = <T>(
     rule: CompiledHtmlRule,
@@ -457,7 +466,7 @@ export const decodeCompiledHtml = (
   const runBlockHook = (
     phase: 'continuation' | 'unwrap',
     rule: CompiledHtmlRule,
-    el: Element,
+    element: Element,
     block: Readonly<EditorElement>,
     properties: Readonly<Record<string, unknown>>,
     source: () => HtmlSourceLocation,
@@ -467,7 +476,7 @@ export const decodeCompiledHtml = (
     return hook
       ? runCb(
           rule,
-          el,
+          element,
           source,
           claims,
           phase,
@@ -484,7 +493,7 @@ export const decodeCompiledHtml = (
   };
 
   const decodeElementProps = (
-    el: Element,
+    element: Element,
     matched: readonly CompiledHtmlRule[],
     targetType: string,
     source: () => HtmlSourceLocation,
@@ -505,7 +514,7 @@ export const decodeCompiledHtml = (
       const ruleClaims: StagedHtmlClaims = new Map();
       const decoded = runCb(
         rule,
-        el,
+        element,
         source,
         ruleClaims,
         'decode',
@@ -630,42 +639,6 @@ export const decodeCompiledHtml = (
     }
     flush(false);
     return out;
-  };
-
-  const liftDisallowedBlocks = (
-    element: EditorElement,
-    preservesWs = false
-  ): Descendant[] => {
-    const isDisallowed = (c: Descendant) =>
-      isElementNode(c) &&
-      !isInlineDesc(c, state) &&
-      (element.type === 'paragraph' ||
-        !state.schema.allowsElementType(element.type, c.type));
-    if (!element.children.some(isDisallowed)) return [element];
-    const result: Descendant[] = [];
-    let run: Descendant[] = [];
-    const flush = () => {
-      if (
-        run.some(
-          (c) =>
-            !isTextNode(c) ||
-            (preservesWs || preservedWs.has(c)
-              ? c.text !== ''
-              : !COLLAPSIBLE_SPACE_RE.test(c.text))
-        )
-      ) {
-        result.push({ ...element, children: run });
-      }
-      run = [];
-    };
-    for (const child of element.children) {
-      if (isDisallowed(child)) {
-        flush();
-        result.push(child);
-      } else run.push(child);
-    }
-    flush();
-    return result;
   };
 
   const decodeNode = (
@@ -1027,11 +1000,12 @@ export const decodeCompiledHtml = (
               owner: structural.rule.owner,
               source: source(),
             });
-            if (Object.keys(extra).length > 0) {
+            const hasExtra = Object.keys(extra).length > 0;
+            if (hasExtra) {
               if (propClaims) claim(propClaims);
               claim(unwrapClaims);
-              head = { ...firstBlock, ...extra };
-            } else head = firstBlock;
+            }
+            head = hasExtra ? { ...firstBlock, ...extra } : firstBlock;
           }
         }
       }
@@ -1066,8 +1040,9 @@ export const decodeCompiledHtml = (
         const inherited: Array<[string, unknown]> = [];
         for (const [k, v] of inheritedTail) {
           if (contKeys.has(k) || Object.hasOwn(block, k)) continue;
-          if (hasElProp(block.type, k)) inherited.push([k, v]);
-          else if (!reportedOmitted.has(k)) {
+          if (hasElProp(block.type, k)) {
+            inherited.push([k, v]);
+          } else if (!reportedOmitted.has(k)) {
             const occurrence = nextInheritedOcc;
             nextInheritedOcc += 1;
             reportedOmitted.add(k);
@@ -1164,10 +1139,50 @@ export const decodeCompiledHtml = (
     );
     if (structural.rule.createsElement) {
       for (const item of lifted) {
-        if (isElementNode(item)) ownedByCreates.set(item, structural.rule);
+        if (isElementNode(item)) {
+          ownedByCreates.set(item, structural.rule);
+        }
       }
     }
     return lifted;
+  };
+
+  const liftDisallowedBlocks = (
+    element: EditorElement,
+    preservesWs = false
+  ): Descendant[] => {
+    const isDisallowed = (child: Descendant) =>
+      isElementNode(child) &&
+      !isInlineDesc(child, state) &&
+      (element.type === 'paragraph' ||
+        !state.schema.allowsElementType(element.type, child.type));
+    if (!element.children.some(isDisallowed)) return [element];
+    const result: Descendant[] = [];
+    let run: Descendant[] = [];
+    const flush = () => {
+      if (
+        run.some(
+          (c) =>
+            !isTextNode(c) ||
+            (preservesWs || preservedWs.has(c)
+              ? c.text !== ''
+              : !COLLAPSIBLE_SPACE_RE.test(c.text))
+        )
+      ) {
+        result.push({ ...element, children: run });
+      }
+      run = [];
+    };
+    for (const child of element.children) {
+      if (isDisallowed(child)) {
+        flush();
+        result.push(child);
+      } else {
+        run.push(child);
+      }
+    }
+    flush();
+    return result;
   };
 
   const rootWs = inferWhiteSpaceRule(root) === 'pre';
@@ -1215,6 +1230,7 @@ export const decodeCompiledHtml = (
 };
 
 type CachedOmitDefault = Readonly<{ defaultValue: unknown; omit: boolean }>;
+
 const dropOmittedTextDefaults = (
   descendants: readonly Descendant[],
   state: HtmlMappingContext,
@@ -1250,7 +1266,9 @@ const dropOmittedTextDefaults = (
     if (dropped !== node) {
       next ??= descendants.slice(0, i);
       next.push(dropped);
-    } else if (next) next.push(node);
+    } else if (next) {
+      next.push(node);
+    }
   }
   return next ?? descendants;
 };

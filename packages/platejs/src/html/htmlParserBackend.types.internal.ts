@@ -88,17 +88,11 @@ export interface HtmlPrepareDocumentLike {
   readonly querySelectorAll: (selector: string) => HtmlPrepareElementLike[];
 }
 
-export type ParseHtmlToCodecAst = (
-  source: string,
-  allowEmbed: boolean,
-  skipRawTags?: ReadonlySet<string>
-) => CodecHtmlAstNode[];
-
 export type PrepareCodecHtmlAst = (
   source: string,
   allowEmbed: boolean,
   prepareFns: ReadonlyArray<
     (ctx: { readonly document: HtmlPrepareDocumentLike }) => void
   >,
-  parseAst?: ParseHtmlToCodecAst
+  parseAst: (source: string, allowEmbed: boolean) => CodecHtmlAstNode[]
 ) => CodecHtmlAstNode[];

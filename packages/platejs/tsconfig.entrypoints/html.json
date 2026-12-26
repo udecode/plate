@@ -28,6 +28,9 @@
   "include": ["../src/html/**/*"],
   "references": [
     {
+      "path": "./authored.json"
+    },
+    {
       "path": "./core.json"
     },
     {

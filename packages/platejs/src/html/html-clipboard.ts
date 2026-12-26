@@ -3,25 +3,17 @@ import {
   type Descendant,
   domLeafSpecFacet,
   type Editor,
-  EditorHtmlApiPort,
-  type ElementNode,
   extractSlice,
   facet,
-  getNodeAtDoc,
   hasPlugin,
   inputRuleFacet,
   insertClipboardData,
   isElementNode,
   isSafeObjectKey,
-  isTextNode,
   marksGet,
   nodeGet,
-  nodeKey,
-  nodesInsert,
   nodesRemove,
   nodesReplaceChildren,
-  nodesSplit,
-  type Path,
   type Point,
   pointsBefore,
   pointsStart,
@@ -33,16 +25,10 @@ import {
   sliceExportFacet,
   sliceReplace,
   textDeleteAt,
-  textInsertAt,
   type TextSelection,
-  type Transaction,
   valueGet,
 } from '../core';
-import {
-  encodePluginTransferFormats,
-  getSurfaceClipboard,
-  resolvePlainTextNodeEncoder,
-} from '../core/clipboard';
+import { getSurfaceClipboard } from '../core/clipboard';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import {
   CLIPBOARD_FRAGMENT_MIME,
@@ -60,17 +46,11 @@ import {
   attachFragmentMetadataToHtml,
   encodeEditorFragment,
   isClipboardNode,
-  parseClipboardHtmlDoc,
-  renderClipboardElement,
 } from '../dom/html-clipboard';
 import {
-  findFirstLeafPath,
-  findLastLeafPoint,
   isCollapsedSelection,
-  isInlineTypeName,
   isInsideNestedEditorRoot,
   isInteractiveExternalTarget,
-  nextSiblingPath,
   orderedSelectionPoints,
   selectionRoot,
   stripReviewMarks,
@@ -80,49 +60,74 @@ import type {
   InputClipboardController,
 } from '../dom/input/clipboard-types';
 import { inputFeatures } from '../dom/input/features';
-import { getDeco, isExcludedCopyBlock } from '../dom/input/points';
+import { getDeco } from '../dom/input/points';
+import { isOwnedBlockVoidContentNode } from '../dom/selection-writes';
 import {
-  FORM_CONTROL_TAGS,
-  isOwnedBlockVoidContentNode,
-} from '../dom/selection-writes';
-import { listKind, serializeEditorNodesToHtml } from './compiler';
-import { applyRichHtmlPasteInPlace } from './html-insert';
-import { isRecord } from './htmlRules.internal';
+  collectIncludedCutRanges,
+  collectReferencedRootsRich,
+  commitMultilinePlainTextPasteRich,
+  encodePluginTransferFormats,
+  enrichVoidNodesForClipboardDisplay,
+  extractCollapsedVoidCopySliceRich,
+  extractCoverageFilteredCopySlice,
+  handleRichHtmlPaste,
+  hasFormControlAncestor,
+  isBlockExcludedFromCopy,
+  isForeignWidgetClipboardTargetRich,
+  isPlainHtmlPayload,
+  normalizeBuiltInPasteSliceRich,
+  replaceClipboardSlice,
+  serializeCopyPlainText,
+  serializeRichNodesList,
+} from './html-input';
+import { isRecord } from './htmlMatcher.internal';
 
-const isSafeVal = (v: unknown, depth: number, node = false): boolean => {
+function isSafeClipboardValue(
+  value: unknown,
+  depth: number,
+  node = false
+): boolean {
   if (depth > 64) return false;
-  if (Array.isArray(v)) return !node && v.every((x) => isSafeVal(x, depth + 1));
-  if (!isRecord(v)) return !node;
-  const text = node && Object.hasOwn(v, 'text');
+  if (Array.isArray(value)) {
+    return !node && value.every((v) => isSafeClipboardValue(v, depth + 1));
+  }
+  if (!isRecord(value)) return !node;
+  const text = node && Object.hasOwn(value, 'text');
   if (
     node &&
     (text
-      ? typeof v.text !== 'string'
-      : typeof v.type !== 'string' ||
-        !v.type ||
-        !isClipContent(v.children, depth + 1))
+      ? typeof value.text !== 'string'
+      : typeof value.type !== 'string' ||
+        !value.type ||
+        !isClipboardContent(value.children, depth + 1))
   ) {
     return false;
   }
-  return Object.keys(v).every(
+  return Object.keys(value).every(
     (k) =>
       isSafeObjectKey(k) &&
       ((node && (text ? k === 'text' : k === 'type' || k === 'children')) ||
-        isSafeVal(v[k], depth + 1))
+        isSafeClipboardValue(value[k], depth + 1))
   );
-};
-const isClipContent = (v: unknown, depth = 0): v is readonly Descendant[] =>
-  Array.isArray(v) && v.length > 0 && v.every((c) => isSafeVal(c, depth, true));
+}
 
-const decodeBuiltInClipboardSlicePayload = (raw: string) =>
-  parseFragment(raw, (parsed) => {
+const isClipboardContent = (
+  value: unknown,
+  depth = 0
+): value is readonly Descendant[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((c) => isSafeClipboardValue(c, depth, true));
+
+function decodeBuiltInClipboardSlicePayload(raw: string) {
+  return parseFragment(raw, (parsed) => {
     if (!isRecord(parsed) || !Object.keys(parsed).every(isSafeObjectKey)) {
       return null;
     }
     const rec = isRecord(parsed.slice) ? parsed.slice : parsed;
     if (rec !== parsed && !Object.keys(rec).every(isSafeObjectKey)) return null;
     const content = Array.isArray(rec.content) ? rec.content : rec.fragment;
-    if (!isClipContent(content)) return null;
+    if (!isClipboardContent(content)) return null;
     const open = (v: unknown) =>
       typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
     const { records, roots } = rec;
@@ -130,9 +135,10 @@ const decodeBuiltInClipboardSlicePayload = (raw: string) =>
       (roots !== undefined &&
         (!isRecord(roots) ||
           !Object.entries(roots).every(
-            ([k, ns]) => isSafeObjectKey(k) && isClipContent(ns)
+            ([k, nodes]) => isSafeObjectKey(k) && isClipboardContent(nodes)
           ))) ||
-      (records !== undefined && (!isRecord(records) || !isSafeVal(records, 0)))
+      (records !== undefined &&
+        (!isRecord(records) || !isSafeClipboardValue(records, 0)))
     ) {
       return null;
     }
@@ -146,104 +152,22 @@ const decodeBuiltInClipboardSlicePayload = (raw: string) =>
         : {}),
     };
   });
+}
 
-const decodeBuiltInClipboardSlice = (
-  dt: Pick<DataTransfer, 'getData'> | null | undefined,
+function decodeBuiltInClipboardSlice(
+  clipboardData: Pick<DataTransfer, 'getData'> | null | undefined,
   html?: string
-) => {
-  const data = typeof dt?.getData === 'function' ? dt : null;
-  const raw = data && readFragmentData((t) => data.getData(t));
+) {
+  const data =
+    typeof clipboardData?.getData === 'function' ? clipboardData : null;
+  const raw = data && readFragmentData((type) => data.getData(type));
   const parsed = raw && decodeBuiltInClipboardSlicePayload(raw);
   if (parsed) return parsed;
-  const embedded = (html === undefined ? data?.getData('text/html') : html)
-    ? embeddedFragment(
-        (html === undefined ? data?.getData('text/html') : html) ?? ''
-      )
-    : null;
+  const eff = html === undefined ? data?.getData('text/html') : html;
+  const embedded = eff && embeddedFragment(eff);
   return embedded ? decodeBuiltInClipboardSlicePayload(embedded) : null;
-};
+}
 
-const isInlineOrText = (
-  n: Descendant,
-  isSchemaInline: InputClipboardContext['isSchemaInline']
-) =>
-  isTextNode(n) ||
-  (isElementNode(n) && isInlineTypeName(n.type, isSchemaInline));
-
-const isSinglePlainPara = (
-  content: readonly Descendant[],
-  isSchemaInline: InputClipboardContext['isSchemaInline'],
-  allowP = false
-) => {
-  const first = content.length === 1 ? content[0] : null;
-  return Boolean(
-    first &&
-    isElementNode(first) &&
-    (first.type === 'paragraph' || (allowP && first.type === 'p')) &&
-    !first.listType &&
-    !first.listStyleType &&
-    !first.align &&
-    first.indent === undefined &&
-    first.children.length > 0 &&
-    first.children.every((c) => isInlineOrText(c, isSchemaInline))
-  );
-};
-
-const collectReferencedRoots = (
-  nodes: readonly Descendant[],
-  allRoots: Readonly<Record<string, readonly Descendant[]>> | undefined
-) => {
-  if (!allRoots) return undefined;
-  const out: Record<string, readonly Descendant[]> = {};
-  const visit = (list: readonly Descendant[]) => {
-    for (const n of list) {
-      if (!isElementNode(n)) continue;
-      const cr = (n as { readonly childRoots?: unknown }).childRoots;
-      if (isRecord(cr)) {
-        for (const k of Object.values(cr)) {
-          if (
-            typeof k === 'string' &&
-            Object.hasOwn(allRoots, k) &&
-            !Object.hasOwn(out, k)
-          ) {
-            out[k] = allRoots[k];
-            visit(allRoots[k]);
-          }
-        }
-      }
-      if (n.children.length) visit(n.children);
-    }
-  };
-  visit(nodes);
-  return Object.keys(out).length ? out : undefined;
-};
-
-const hasFormControlAncestor = (
-  doc: Document,
-  editable: Element,
-  target: EventTarget,
-  mode: 'foreign' | 'widget'
-): boolean | null => {
-  for (
-    let cur: Node | null = isClipboardNode(doc, target) ? target : null;
-    cur && cur !== editable;
-    cur = cur.parentNode
-  ) {
-    if (cur.nodeType !== 1) continue;
-    const el = cur as Element;
-    if (FORM_CONTROL_TAGS.has(el.tagName)) return true;
-    if (mode === 'widget') {
-      if (el.getAttribute('data-editor') === 'true') return true;
-    } else {
-      if (el.hasAttribute('data-foreign-surface')) return true;
-      if (el.getAttribute('data-editor-void') === 'true') return false;
-    }
-  }
-  return null;
-};
-
-const CP_ATTR = 'data-editor-dom-coverage-copy-policy';
-const EDGE_ATTR = 'data-editor-dom-coverage-edge';
 type ClipboardData = {
   insertData: DataTransfer;
   readSlice: Pick<DataTransfer, 'getData'> | null;
@@ -258,27 +182,31 @@ type ClipboardHandlers<K extends keyof ClipboardData> = {
     fallback: ((data?: ClipboardData[P]) => unknown) | undefined
   ) => unknown;
 };
-type DomClipboardViewReg = Pick<
+type DomClipboardViewRegistration = Pick<
   InputClipboardContext,
   'editable' | 'getLastInteractedEditable' | 'isDestroyed'
 > &
   ClipboardHandlers<keyof ClipboardData>;
 
-const DISPATCHERS = new WeakMap<
+const DOM_CLIPBOARD_DISPATCHERS = new WeakMap<
   DomClipboardApi,
-  { readonly entries: DomClipboardViewReg[]; readonly restore: () => void }
+  {
+    readonly entries: DomClipboardViewRegistration[];
+    readonly restore: () => void;
+  }
 >();
+
 function registerDomClipboardView(
   clipboard: DomClipboardApi,
-  entry: DomClipboardViewReg
+  entry: DomClipboardViewRegistration
 ): () => void {
-  let d = DISPATCHERS.get(clipboard);
+  let d = DOM_CLIPBOARD_DISPATCHERS.get(clipboard);
   if (!d) {
     const restore: Array<() => void> = [];
-    const entries: DomClipboardViewReg[] = [];
-    const pick = () => {
-      let connected: DomClipboardViewReg | null = null;
-      let any: DomClipboardViewReg | null = null;
+    const entries: DomClipboardViewRegistration[] = [];
+    const pickActive = () => {
+      let connected: DomClipboardViewRegistration | null = null;
+      let any: DomClipboardViewRegistration | null = null;
       for (let i = entries.length - 1; i >= 0; i -= 1) {
         const c = entries[i];
         if (c.isDestroyed()) continue;
@@ -288,48 +216,72 @@ function registerDomClipboardView(
       }
       return connected ?? any;
     };
-    const wrap = <K extends keyof ClipboardData>(key: K) => {
-      const api = clipboard as DomClipboardApi<K>;
-      const orig = api[key];
-      if (key !== 'readSlice' && typeof orig !== 'function') return;
+    const wrapKey = <K extends keyof ClipboardData>(key: K) => {
+      const api: DomClipboardApi<K> = clipboard;
+      const original = api[key];
+      if (key !== 'readSlice' && typeof original !== 'function') return;
       const wrapped = (data?: ClipboardData[K]) => {
-        const active = pick();
+        const active = pickActive();
         if (active) {
-          const handler = active[key] as (
-            d?: ClipboardData[K],
-            fb?: (d?: ClipboardData[K]) => unknown
-          ) => unknown;
-          return handler(data, orig);
+          return (active as ClipboardHandlers<K>)[key](data, original);
         }
-        return typeof orig === 'function'
-          ? orig(data)
+        return typeof original === 'function'
+          ? original(data)
           : key === 'readSlice'
             ? { kind: 'empty' }
             : undefined;
       };
       api[key] = wrapped;
       restore.push(() => {
-        if (api[key] === wrapped) api[key] = orig;
+        if (api[key] === wrapped) api[key] = original;
       });
     };
-    wrap('writeSelection');
-    wrap('insertData');
-    wrap('readSlice');
+    wrapKey('writeSelection');
+    wrapKey('insertData');
+    wrapKey('readSlice');
     d = { entries, restore: () => restore.forEach((fn) => fn()) };
-    DISPATCHERS.set(clipboard, d);
+    DOM_CLIPBOARD_DISPATCHERS.set(clipboard, d);
   }
   d.entries.push(entry);
   let removed = false;
   return () => {
     if (removed) return;
     removed = true;
-    const cur = DISPATCHERS.get(clipboard);
+    const cur = DOM_CLIPBOARD_DISPATCHERS.get(clipboard);
     const idx = cur?.entries.indexOf(entry) ?? -1;
     if (cur && idx !== -1) cur.entries.splice(idx, 1);
     if (cur && !cur.entries.length) {
       cur.restore();
-      DISPATCHERS.delete(clipboard);
+      DOM_CLIPBOARD_DISPATCHERS.delete(clipboard);
     }
+  };
+}
+
+function registerEditorDomClipboards(
+  editor: Editor,
+  root: string | undefined,
+  view: DomClipboardViewRegistration
+): (() => void) | null {
+  if (root !== undefined) return null;
+  const read = (t: Editor) =>
+    getSurfaceClipboard(t) as DomClipboardApi | undefined;
+  const domCb = read(editor);
+  let cur: Editor = editor;
+  const seen = new Set<Editor>();
+  while (!seen.has(cur)) {
+    seen.add(cur);
+    const next = EDITOR_INTERNALS.get(cur)?.parentEditor;
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  const rootCb = cur !== editor ? read(cur) : undefined;
+  if (!domCb && !rootCb) return null;
+  const u1 = domCb && registerDomClipboardView(domCb, view);
+  const u2 =
+    rootCb && rootCb !== domCb ? registerDomClipboardView(rootCb, view) : null;
+  return () => {
+    u1?.();
+    u2?.();
   };
 }
 
@@ -351,262 +303,10 @@ export function createInputClipboardController(
     inEditable,
     isInsidePlainTextBlock,
     isPointOrSelectionReadOnly,
-    isSchemaInline,
     root,
     runTx,
     syncSelectionToDOM,
   } = ctx;
-
-  const expandDeco = (
-    rootChildren: readonly Descendant[],
-    sel: TextSelection
-  ) =>
-    getDeco()?.del(
-      (i) => ctx.slotView.getBlockElement(i),
-      (i) => rootChildren[i] ?? null,
-      sel,
-      true,
-      false
-    );
-
-  const isBlockExcluded = (blockIdx: number): boolean => {
-    if (isExcludedCopyBlock(editor, root, blockIdx)) return true;
-    const el = ctx.slotView.getBlockElement(blockIdx);
-    if (!el) return false;
-    if (
-      el.getAttribute(CP_ATTR) === 'exclude' ||
-      el.querySelector(`[${EDGE_ATTR}="owner"][${CP_ATTR}="exclude"]`)
-    ) {
-      return true;
-    }
-    const owner =
-      el.getAttribute(EDGE_ATTR) === 'owner'
-        ? el
-        : el.querySelector(`[${EDGE_ATTR}="owner"]`);
-    return Boolean(owner && owner.getAttribute(CP_ATTR) !== 'model');
-  };
-
-  const collectCutRanges = (
-    rootChildren: readonly Descendant[],
-    from: Point,
-    to: Point
-  ) => {
-    const start = from.path[0] ?? 0;
-    const end = to.path[0] ?? start;
-    const excluded: boolean[] = [];
-    let any = false;
-    for (let i = start; i <= end; i += 1) {
-      const ex = isBlockExcluded(i);
-      excluded.push(ex);
-      if (ex) any = true;
-    }
-    if (!any) return null;
-    const ranges: Array<readonly [Point, Point]> = [];
-    let runStart = -1;
-    const flush = (runEnd: number) => {
-      if (runStart < 0) return;
-      const a = rootChildren[runStart];
-      const b = rootChildren[runEnd];
-      if (a && b) {
-        ranges.push([
-          runStart === start
-            ? from
-            : isElementNode(a)
-              ? { offset: 0, path: findFirstLeafPath(a.children, [runStart]) }
-              : { offset: 0, path: [runStart] },
-          runEnd === end ? to : findLastLeafPoint(b, [runEnd]),
-        ]);
-      }
-      runStart = -1;
-    };
-    for (let i = start; i <= end; i += 1) {
-      if (excluded[i - start]) flush(i - 1);
-      else if (runStart < 0) runStart = i;
-    }
-    flush(end);
-    return ranges;
-  };
-
-  const replaceSliceNow = (
-    slice: unknown,
-    targetSelection?: Selection | null
-  ) => {
-    const opts = { merge: false, origin: ORIGIN_PASTE, tags: ['paste'] };
-    editor.tx(() => {
-      ctx.runCmdMw('replaceSlice', { slice }, (resolved) => {
-        const rec = resolved as { readonly slice?: any } & Record<
-          string,
-          unknown
-        >;
-        const nextSlice = rec && 'slice' in rec ? rec.slice : slice;
-        return editor.tx((tx) => {
-          const curSel = targetSelection ?? selectionGet(editor);
-          const expanded =
-            curSel?.kind === 'text' && !isCollapsedSelection(curSel)
-              ? expandDeco(childrenGet(editor, root), curSel)
-              : null;
-          if (expanded) {
-            tx.setSelection({
-              ...expanded,
-              ...(root !== undefined ? { root } : {}),
-            });
-          } else if (targetSelection) tx.setSelection(targetSelection);
-          sliceReplace(
-            tx,
-            nextSlice,
-            root !== undefined ? { root } : undefined
-          );
-        }, opts);
-      });
-    }, opts);
-  };
-
-  const enrichVoid = (node: Descendant): Descendant => {
-    if (isTextNode(node)) return node;
-    if (ctx.isVoidBlock(node)) {
-      if (
-        node.children
-          .map((c) => (isTextNode(c) ? c.text : ''))
-          .join('')
-          .replaceAll('\uFEFF', '')
-          .trim()
-      ) {
-        return node;
-      }
-      const readDom = (live: ElementNode) => {
-        const k = nodeKey(editor, live, root);
-        return k === null
-          ? ''
-          : (
-              editable.querySelector(
-                `[data-widget-key="${k}"], [data-editor-node-key="${k}"], [data-node-key="${k}"]`
-              )?.textContent ?? ''
-            )
-              .replaceAll('\uFEFF', '')
-              .trim();
-      };
-      const matches = (cand: ElementNode) =>
-        cand.type === node.type &&
-        Object.entries(node).every(
-          ([k, v]) =>
-            k === 'children' || k === 'id' || k === 'type' || cand[k] === v
-        );
-      const sel = getActiveSelection();
-      const vp = sel ? ctx.findEnclosingVoidPath(sel.anchor.path) : null;
-      const cur = vp ? ctx.readNode(vp) : null;
-      const walk = (list: readonly Descendant[]): string => {
-        for (const n of list) {
-          if (!isElementNode(n)) continue;
-          const hit =
-            (ctx.isVoidBlock(n) && matches(n) && readDom(n)) ||
-            walk(n.children);
-          if (hit) return hit;
-        }
-        return '';
-      };
-      const live =
-        (cur && isElementNode(cur) && matches(cur) && readDom(cur)) ||
-        walk(childrenGet(editor, root));
-      return live ? { ...node, children: [{ text: live }] } : node;
-    }
-    let changed = false;
-    const children = node.children.map((ch) => {
-      const next = enrichVoid(ch);
-      if (next !== ch) changed = true;
-      return next;
-    });
-    return changed ? { ...node, children } : node;
-  };
-
-  const serializePlainText = (
-    nodes: readonly Descendant[],
-    allRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
-    activeRoot = root ?? 'main'
-  ): string => {
-    const encodeNode = resolvePlainTextNodeEncoder(
-      editor,
-      nodes,
-      activeRoot,
-      allRoots
-    );
-    const posInt = (v: unknown) =>
-      typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 ? v : null;
-    const serNode = (
-      n: Descendant,
-      parent: ElementNode | null,
-      path: readonly number[]
-    ): string => {
-      if (isTextNode(n)) return n.text;
-      const enc = encodeNode?.(n, parent, path);
-      if (enc !== undefined) return enc;
-      const cr = (n as { readonly childRoots?: unknown }).childRoots;
-      if (isRecord(cr) && allRoots) {
-        const parts = Object.values(cr).flatMap((r) =>
-          typeof r === 'string' &&
-          Object.hasOwn(allRoots, r) &&
-          allRoots[r].length
-            ? [serializePlainText(allRoots[r], allRoots, r)]
-            : []
-        );
-        if (parts.length) return parts.join('\n');
-      }
-      if (ctx.isTableRowNode(n)) {
-        return n.children.map((c, i) => serNode(c, n, [...path, i])).join('\t');
-      }
-      if (ctx.isTableGridNode(n)) {
-        const rows = n.children.map((c, i) => serNode(c, n, [...path, i]));
-        return rows.length ? `${rows.join('\n')}\n` : '';
-      }
-      return n.children.some(
-        (c) => isElementNode(c) && !isInlineTypeName(c.type, isSchemaInline)
-      )
-        ? serList(n.children, n, path)
-        : n.children.map((c, i) => serNode(c, n, [...path, i])).join('');
-    };
-    const serList = (
-      listNodes: readonly Descendant[],
-      parent: ElementNode | null,
-      parentPath: readonly number[]
-    ): string => {
-      const counters = new Map<
-        number,
-        { listId: string | null; ordinal: number }
-      >();
-      return listNodes
-        .map((n, idx) => {
-          const body = serNode(n, parent, [...parentPath, idx]);
-          const kind = isElementNode(n) ? listKind(n) : null;
-          if (!kind || !isElementNode(n)) {
-            counters.clear();
-            return body;
-          }
-          const depth = Math.max(
-            0,
-            (typeof n.indent === 'number' && n.indent >= 1
-              ? Math.floor(n.indent)
-              : 1) - 1
-          );
-          for (const k of counters.keys()) if (k > depth) counters.delete(k);
-          let marker =
-            kind === 'task' ? `- [${n.checked === true ? 'x' : ' '}]` : '-';
-          if (kind === 'numbered') {
-            const listId =
-              typeof n.listId === 'string' && n.listId ? n.listId : null;
-            const prev = counters.get(depth);
-            const ordinal =
-              posInt(n.listRestart) ??
-              (prev?.listId === listId
-                ? prev.ordinal + 1
-                : (posInt(n.listStart) ?? 1));
-            counters.set(depth, { listId, ordinal });
-            marker = `${ordinal}.`;
-          }
-          return `${'  '.repeat(depth)}${marker} ${body}`;
-        })
-        .join('\n');
-    };
-    return serList(nodes, null, []);
-  };
 
   const isForeignClipboardTarget = (target: EventTarget | null): boolean => {
     if (!target) return false;
@@ -618,24 +318,12 @@ export function createInputClipboardController(
     }
     const surface = foreignSurfaces.contains(target);
     if (surface) {
-      if (
-        surface.kind !== 'foreign-widget' ||
-        isInsideNestedEditorRoot(editable, target) ||
-        ctx.getEditableActiveElement() !== editable ||
-        hasFormControlAncestor(doc, editable, target, 'widget')
-      ) {
-        return true;
-      }
-      const rawSel = selectionGet(editor);
-      return !(
-        rawSel &&
-        (rawSel.kind !== 'text' || !isCollapsedSelection(rawSel))
-      );
+      return isForeignWidgetClipboardTargetRich(ctx, target, surface) ?? true;
     }
-    return Boolean(
-      isInsideNestedEditorRoot(editable, target) ||
-      (hasFormControlAncestor(doc, editable, target, 'foreign') ??
-        ctx.isForeign(target))
+    if (isInsideNestedEditorRoot(editable, target)) return true;
+    return (
+      hasFormControlAncestor(doc, editable, target, 'foreign') ??
+      ctx.isForeign(target)
     );
   };
 
@@ -689,7 +377,10 @@ export function createInputClipboardController(
     return !otherEditor || otherEditor === editable;
   };
 
-  const tableCtx = () => ({ ...ctx, collectReferencedRoots });
+  const tableCtx = () => ({
+    ...ctx,
+    collectReferencedRoots: collectReferencedRootsRich,
+  });
 
   const tryDecodePluginTransferFormats = (
     clipboardData: DataTransfer
@@ -707,7 +398,7 @@ export function createInputClipboardController(
       const formatCtx = {
         ...context,
         data,
-        report: (d: unknown) => diagnostics.push(d),
+        report: (diagnostic: unknown) => diagnostics.push(diagnostic),
         snapshot: clipboardData,
         state: editor.state,
       };
@@ -722,14 +413,15 @@ export function createInputClipboardController(
         continue;
       }
       if (decoded && typeof decoded === 'object') {
-        const norm =
+        const normalized =
           typeof (decoded as { toJSON?: () => unknown }).toJSON === 'function'
             ? (decoded as { toJSON: () => unknown }).toJSON()
             : decoded;
-        const content = (norm as { content?: readonly unknown[] })?.content;
+        const content = (normalized as { content?: readonly unknown[] })
+          ?.content;
         const inserted = Array.isArray(content) && content.length > 0;
         if (inserted) {
-          replaceSliceNow(norm);
+          replaceClipboardSlice(ctx, normalized);
           syncSelectionToDOM();
         }
         ctx.getOnPasteResult()?.({ diagnostics, inserted });
@@ -745,7 +437,7 @@ export function createInputClipboardController(
     openEnd = 0
   ) => {
     if (!content.length) return null;
-    const roots = collectReferencedRoots(content, valueGet(editor).roots);
+    const roots = collectReferencedRootsRich(content, valueGet(editor).roots);
     return { content, openEnd, openStart, ...(roots ? { roots } : {}) };
   };
 
@@ -764,7 +456,11 @@ export function createInputClipboardController(
         dedupeNodeSelectionPaths(rawSel.paths)
           .filter(
             (p) =>
-              !(targetRoot === root && p.length === 1 && isBlockExcluded(p[0]))
+              !(
+                targetRoot === root &&
+                p.length === 1 &&
+                isBlockExcludedFromCopy(ctx, p[0])
+              )
           )
           .flatMap((p) => {
             const n = nodeGet(editor, p, targetRoot);
@@ -776,49 +472,31 @@ export function createInputClipboardController(
     const rawTextSel = targetRoot === root ? getActiveSelection() : rawSel;
     if (!rawTextSel) return null;
     if (isCollapsedSelection(rawTextSel)) {
-      let voidPath: Path | null = null;
-      for (let len = 1; len <= rawTextSel.anchor.path.length; len += 1) {
-        const prefix = rawTextSel.anchor.path.slice(0, len);
-        const n = nodeGet(editor, prefix, targetRoot);
-        if (n && isElementNode(n) && ctx.isVoidBlock(n)) {
-          voidPath = prefix;
-          break;
-        }
-      }
-      const voidNode = voidPath ? nodeGet(editor, voidPath, targetRoot) : null;
-      if (!voidPath || !voidNode) return null;
-      let wrapped: Descendant = voidNode;
-      const depth = Math.max(0, voidPath.length - 1);
-      for (let d = depth; d >= 1; d -= 1) {
-        const anc = nodeGet(editor, voidPath.slice(0, d), targetRoot);
-        if (anc && isElementNode(anc)) {
-          wrapped = { ...anc, children: [wrapped] };
-        }
-      }
-      return copySlice([stripReviewMarks(wrapped)], depth, depth);
+      return (
+        extractCollapsedVoidCopySliceRich(ctx, rawTextSel, targetRoot) ?? null
+      );
     }
     const rootChildren = childrenGet(editor, targetRoot);
     const sel =
       targetRoot === root
-        ? (expandDeco(rootChildren, rawTextSel) ?? rawTextSel)
+        ? (getDeco()?.del(
+            (i) => ctx.slotView.getBlockElement(i),
+            (i) => rootChildren[i] ?? null,
+            rawTextSel,
+            true,
+            false
+          ) ?? rawTextSel)
         : rawTextSel;
     const [from, to] = orderedSelectionPoints(sel);
     if (targetRoot === root && (to.path[0] ?? 0) >= (from.path[0] ?? 0)) {
-      const ranges = collectCutRanges(rootChildren, from, to);
-      if (ranges) {
-        const kept: Descendant[] = [];
-        for (const [a, b] of ranges) {
-          kept.push(
-            ...extractSlice(
-              rootChildren,
-              a,
-              b,
-              editor.state.schema
-            ).fragment.map(stripReviewMarks)
-          );
-        }
-        return copySlice(kept);
-      }
+      const cov = extractCoverageFilteredCopySlice(
+        ctx,
+        rootChildren,
+        from,
+        to,
+        collectReferencedRootsRich
+      );
+      if (cov !== undefined) return cov;
     }
     const slice = extractSlice(
       rootChildren,
@@ -853,7 +531,9 @@ export function createInputClipboardController(
     };
     const encoded = encodeEditorFragment({ slice: slicePayload, version: 1 });
     const sliceJson = JSON.stringify(slicePayload);
-    const display = slice.content.map(enrichVoid);
+    const display = slice.content.map((n) =>
+      enrichVoidNodesForClipboardDisplay(ctx, n)
+    );
     const first = display[0];
     const inlinePara =
       display.length === 1 &&
@@ -870,25 +550,15 @@ export function createInputClipboardController(
       clipboardData.setData(CLIPBOARD_SLICE_MIME, sliceJson);
       clipboardData.setData(CLIPBOARD_FRAGMENT_MIME, sliceJson);
     } catch {
-      // ignore restricted custom MIME types
+      // Ignore environments disallowing custom MIME types
     }
     clipboardData.setData(
       'text/html',
       attachFragmentMetadataToHtml(
-        serializeEditorNodesToHtml(
+        serializeRichNodesList(
           editor,
           inlinePara?.children ?? display,
-          inlinePara ? [0] : [],
-          {
-            renderFallback: (el, path) =>
-              renderClipboardElement(editor, el, path),
-            serializeTable: (el, path, renderKids) =>
-              inputFeatures(editor).table?.serializeTableClipboardHtml(
-                el,
-                path,
-                renderKids
-              ),
-          }
+          inlinePara ? [0] : []
         ),
         encoded,
         'x-editor-fragment',
@@ -897,7 +567,8 @@ export function createInputClipboardController(
     );
     clipboardData.setData(
       'text/plain',
-      serializePlainText(
+      serializeCopyPlainText(
+        ctx,
         display,
         slice.roots ?? valueGet(editor).roots,
         root ?? 'main'
@@ -907,19 +578,21 @@ export function createInputClipboardController(
     return true;
   };
 
-  const writeCopyPayloadToClipboard = (dt: DataTransfer | null) => {
-    const slice = dt ? extractCopySlice() : null;
+  const writeCopyPayloadToClipboard = (clipboardData: DataTransfer | null) => {
+    const slice = clipboardData ? extractCopySlice() : null;
     return Boolean(
-      slice?.content.length && writeSliceToClipboardData(dt, slice)
+      slice?.content.length && writeSliceToClipboardData(clipboardData, slice)
     );
   };
+
   const getIncludedCutRanges = (
     sel: ReturnType<typeof selectionGet> | undefined = getActiveSelection()
   ) => {
     if (!sel || sel.kind !== 'text' || isCollapsedSelection(sel)) return null;
     const [from, to] = orderedSelectionPoints(sel);
-    return collectCutRanges(childrenGet(editor, root), from, to);
+    return collectIncludedCutRanges(ctx, childrenGet(editor, root), from, to);
   };
+
   const handleCopy = (event: ClipboardEvent) => {
     const ranges = getIncludedCutRanges();
     if (
@@ -930,16 +603,19 @@ export function createInputClipboardController(
       event.preventDefault();
     }
   };
+
   const onEditable = (fn: (e: ClipboardEvent) => void) => (e: Event) => {
     if (e.defaultPrevented || isForeignClipboardTarget(e.target)) return;
     handledClipboardEvents.add(e);
     fn(e as ClipboardEvent);
   };
+
   const onDocument =
     (fn: (e: ClipboardEvent) => void, copy = false) =>
     (e: Event) => {
       if (canHandleDocumentClipboard(e, copy)) fn(e as ClipboardEvent);
     };
+
   const blockReadOnly = (event: ClipboardEvent) => {
     if (
       !ctx.isReadOnly() &&
@@ -958,20 +634,28 @@ export function createInputClipboardController(
     const baseSel = rawSel?.kind === 'node' ? rawSel : getActiveSelection();
     const sel =
       baseSel?.kind === 'text' && !isCollapsedSelection(baseSel)
-        ? (expandDeco(childrenGet(editor, root), baseSel) ?? baseSel)
+        ? (getDeco()?.del(
+            (i) => ctx.slotView.getBlockElement(i),
+            (i) => childrenGet(editor, root)[i] ?? null,
+            baseSel,
+            true,
+            false
+          ) ?? baseSel)
         : baseSel;
     const keptNodePaths =
       sel?.kind === 'node'
         ? dedupeNodeSelectionPaths(sel.paths).filter(
-            (p) => !(p.length === 1 && isBlockExcluded(p[0]))
+            (p) => !(p.length === 1 && isBlockExcludedFromCopy(ctx, p[0]))
           )
         : null;
+    if (keptNodePaths !== null && !keptNodePaths.length) {
+      // native-override: entirely excluded node selection leaves excluded content untouched
+      event.preventDefault();
+      return;
+    }
     const includedRanges = getIncludedCutRanges(sel);
-    if (
-      (keptNodePaths !== null && !keptNodePaths.length) ||
-      (includedRanges !== null && !includedRanges.length)
-    ) {
-      // native-override: entirely excluded selection leaves excluded content untouched
+    if (includedRanges !== null && !includedRanges.length) {
+      // native-override: entirely excluded selection leaves excluded content untouched and prevents fallback cut
       event.preventDefault();
       return;
     }
@@ -983,97 +667,96 @@ export function createInputClipboardController(
       runTx((tx) => {
         const first = keptNodePaths[0];
         const before = first ? pointsBefore(tx, first, root) : null;
-        nodesRemove(tx, { at: { ...sel, paths: keptNodePaths }, root });
+        nodesRemove(tx, {
+          at: {
+            ...sel,
+            paths: keptNodePaths,
+          },
+          root,
+        });
         const caret = before ?? (first ? pointsStart(tx, first, root) : null);
         if (caret) ctx.commitCollapsedSelection(tx, caret);
       }, 'clipboard:cut');
-    } else if (includedRanges !== null) {
+      syncSelectionToDOM();
+      return;
+    }
+    if (includedRanges !== null) {
       runTx((tx) => {
         for (let i = includedRanges.length - 1; i >= 0; i -= 1) {
+          const [a, b] = includedRanges[i];
           sliceDelete(tx, {
             at: {
-              anchor: includedRanges[i][0],
-              focus: includedRanges[i][1],
+              anchor: a,
+              focus: b,
               kind: 'text',
               ...(root !== undefined ? { root } : {}),
             },
           });
         }
       }, 'clipboard:cut');
-    } else {
-      runTx((tx) => {
-        if (sel.kind === 'text' && !isCollapsedSelection(sel)) {
-          const [from, to] = orderedSelectionPoints(sel);
-          const parent = from.path.slice(0, -1);
-          const node = nodeGet(editor, parent, root);
-          if (
-            node &&
-            isElementNode(node) &&
-            editor.state.schema.isInline(node) &&
-            !from.offset &&
-            to.offset === ctx.findLastLeafPoint(node, parent).offset &&
-            from.path.every((part, i) => part === to.path[i]) &&
-            node.children.length === 1
-          ) {
-            const before = pointsBefore(tx, parent, root);
-            nodesRemove(tx, { at: parent, root });
-            if (before) ctx.commitCollapsedSelection(tx, before);
-          } else if (
-            from.path[0] !== to.path[0] &&
-            !from.offset &&
-            from.path.slice(1).every((i) => !i) &&
-            to.path.length === 2 &&
-            !to.path[1] &&
-            to.offset &&
-            !editor.state.schema.rootConstraint?.prefix.length
-          ) {
-            textDeleteAt(tx, { offset: 0, path: to.path }, to.offset, root);
-            nodesReplaceChildren(tx, [], {
-              at: [],
-              count: to.path[0] - from.path[0],
-              index: from.path[0],
-              root,
-            });
-            ctx.commitCollapsedSelection(tx, {
-              offset: 0,
-              path: [from.path[0], 0],
-            });
-          } else sliceDelete(tx, { at: sel });
-          return;
-        }
-        const path =
-          sel.kind === 'node'
-            ? dedupeNodeSelectionPaths(sel.paths)[0]
-            : ctx.findEnclosingVoidPath(sel.anchor.path);
-        if (!path) return;
-        const before = pointsBefore(tx, path, root);
-        nodesRemove(tx, { at: sel.kind === 'node' ? sel : path, root });
-        const caret = before ?? pointsStart(tx, path, root);
-        if (caret) ctx.commitCollapsedSelection(tx, caret);
-      }, 'clipboard:cut');
+      syncSelectionToDOM();
+      return;
     }
+    runTx((tx) => {
+      if (sel.kind === 'text' && !isCollapsedSelection(sel)) {
+        const [from, to] = orderedSelectionPoints(sel);
+        const parent = from.path.slice(0, -1);
+        const node = nodeGet(editor, parent, root);
+        if (
+          node &&
+          isElementNode(node) &&
+          editor.state.schema.isInline(node) &&
+          !from.offset &&
+          to.offset === ctx.findLastLeafPoint(node, parent).offset &&
+          from.path.every((part, i) => part === to.path[i]) &&
+          node.children.length === 1
+        ) {
+          const before = pointsBefore(tx, parent, root);
+          nodesRemove(tx, { at: parent, root });
+          if (before) ctx.commitCollapsedSelection(tx, before);
+        } else if (
+          from.path[0] !== to.path[0] &&
+          !from.offset &&
+          from.path.slice(1).every((i) => !i) &&
+          to.path.length === 2 &&
+          !to.path[1] &&
+          to.offset &&
+          !editor.state.schema.rootConstraint?.prefix.length
+        ) {
+          textDeleteAt(tx, { offset: 0, path: to.path }, to.offset, root);
+          nodesReplaceChildren(tx, [], {
+            at: [],
+            count: to.path[0] - from.path[0],
+            index: from.path[0],
+            root,
+          });
+          ctx.commitCollapsedSelection(tx, {
+            offset: 0,
+            path: [from.path[0], 0],
+          });
+        } else {
+          sliceDelete(tx, { at: sel });
+        }
+        return;
+      }
+      const path =
+        sel.kind === 'node'
+          ? dedupeNodeSelectionPaths(sel.paths)[0]
+          : ctx.findEnclosingVoidPath(sel.anchor.path);
+      if (!path) return;
+      const before = pointsBefore(tx, path, root);
+      nodesRemove(tx, { at: sel.kind === 'node' ? sel : path, root });
+      const caret = before ?? pointsStart(tx, path, root);
+      if (caret) ctx.commitCollapsedSelection(tx, caret);
+    }, 'clipboard:cut');
     syncSelectionToDOM();
   };
 
-  const registerDomClipboardViews = () => {
-    if (root !== undefined) return null;
-    const read = (t: Editor) =>
-      getSurfaceClipboard(t) as DomClipboardApi | undefined;
-    const domCb = read(editor);
-    let cur: Editor = editor;
-    const seen = new Set<Editor>();
-    while (!seen.has(cur)) {
-      seen.add(cur);
-      const next = EDITOR_INTERNALS.get(cur)?.parentEditor;
-      if (!next || next === cur) break;
-      cur = next;
-    }
-    const rootCb = cur !== editor ? read(cur) : undefined;
-    if (!domCb && !rootCb) return null;
-    const view: DomClipboardViewReg = {
+  const registerDomClipboardViews = () =>
+    registerEditorDomClipboards(editor, root, {
       editable,
       getLastInteractedEditable: ctx.getLastInteractedEditable,
-      insertData: (dt, fb) => {
+      insertData: (dt, fallback) => {
         if (
           !ctx.isDestroyed() &&
           typeof dt?.getData === 'function' &&
@@ -1109,12 +792,14 @@ export function createInputClipboardController(
             return true;
           }
         }
-        return fb?.(dt);
+        return fallback?.(dt);
       },
       isDestroyed: () => ctx.isDestroyed(),
-      readSlice: (dt, fb) => {
+      readSlice: (dt, fallback) => {
         if (ctx.isDestroyed() || typeof dt?.getData !== 'function') {
-          return typeof fb === 'function' ? fb(dt) : { kind: 'empty' as const };
+          return typeof fallback === 'function'
+            ? fallback(dt)
+            : { kind: 'empty' as const };
         }
         const html = dt.getData('text/html') ?? '';
         const builtIn = decodeBuiltInClipboardSlice(dt, html);
@@ -1127,44 +812,29 @@ export function createInputClipboardController(
           ? { kind: 'text' as const, text }
           : { kind: 'empty' as const };
       },
-      writeSelection: (dt, fb) => {
-        if (ctx.isDestroyed()) return fb?.(dt);
+      writeSelection: (dt, fallback) => {
+        if (ctx.isDestroyed()) return fallback?.(dt);
         const rawSel = selectionGet(editor);
         const base = extractCopySlice(selectionRoot(rawSel));
         const exportHooks = facet(editor, sliceExportFacet);
-        if (!base?.content.length && !exportHooks.length) return fb?.(dt);
-        const fallback = base ?? { content: [], openEnd: 0, openStart: 0 };
+        if (!base?.content.length && !exportHooks.length) return fallback?.(dt);
+        const fb = base ?? { content: [], openEnd: 0, openStart: 0 };
         const exported = exportHooks.length
-          ? runReadHooks(
-              exportHooks,
-              editor,
-              { selection: rawSel },
-              () => fallback
-            )
-          : fallback;
+          ? runReadHooks(exportHooks, editor, { selection: rawSel }, () => fb)
+          : fb;
         const resolved =
           exported &&
           typeof exported === 'object' &&
           Array.isArray((exported as { content?: unknown }).content)
             ? exported
-            : fallback;
-        if (!resolved.content.length) return fb?.(dt);
+            : fb;
+        if (!resolved.content.length) return fallback?.(dt);
         writeSliceToClipboardData(dt, resolved);
         return exported;
       },
-    };
-    const u1 = domCb && registerDomClipboardView(domCb, view);
-    const u2 =
-      rootCb && rootCb !== domCb
-        ? registerDomClipboardView(rootCb, view)
-        : null;
-    return () => {
-      u1?.();
-      u2?.();
-    };
-  };
+    });
 
-  const editorSupportsRichHtml = () =>
+  const editorSupportsRichHtml = (): boolean =>
     editor.state.schema.nodes.size > 0 ||
     facet(editor, domLeafSpecFacet).length > 0 ||
     facet(editor, schemaFacet).length > 0;
@@ -1185,6 +855,7 @@ export function createInputClipboardController(
         ? (overrideSel?.anchor ?? overridePt ?? getActiveTextPoint())
         : getActiveTextPoint();
     if (!isRange && !basePt) return;
+
     const lines = normalized.split('\n');
     const targetPt = isRange ? activeSel.anchor : (basePt as Point);
     const targetBlock = ctx.readNode(ctx.resolveBlockPathForPoint(targetPt));
@@ -1197,99 +868,22 @@ export function createInputClipboardController(
     ) {
       return;
     }
-    const storedMarks = marksGet(editor);
     if (lines.length > 1) {
-      runTx(
-        (tx) => {
-          let curPt = isRange
-            ? deleteSelectionInTx(tx, activeSel, 'replace')
-            : (basePt as Point);
-          for (let i = 0; i < lines.length; i += 1) {
-            if (i > 0) {
-              const parentPath = curPt.path.slice(0, -1);
-              const parentNode = getNodeAtDoc(tx.getValue(), parentPath, root);
-              const splitInline =
-                parentNode &&
-                isElementNode(parentNode) &&
-                isInlineTypeName(parentNode.type, isSchemaInline) &&
-                parentPath.length >= 2;
-              const blockPath = splitInline
-                ? parentPath.slice(0, -1)
-                : parentPath;
-              nodesSplit(
-                tx,
-                splitInline
-                  ? {
-                      at: blockPath,
-                      position: (parentPath.at(-1) ?? 0) + 1,
-                      root,
-                    }
-                  : { at: curPt.path, position: curPt.offset, root }
-              );
-              const nextBlockPath = nextSiblingPath(blockPath);
-              const nextBlock = getNodeAtDoc(
-                tx.getValue(),
-                nextBlockPath,
-                root
-              );
-              if (
-                nextBlock &&
-                isElementNode(nextBlock) &&
-                !nextBlock.children.length
-              ) {
-                nodesInsert(tx, [{ text: '' }], {
-                  at: [...nextBlockPath, 0],
-                  root,
-                });
-              }
-              curPt = { offset: 0, path: [...nextBlockPath, 0] };
-            }
-            const line = lines[i];
-            if (line) {
-              if (storedMarks !== null) {
-                curPt = ctx.insertTextWithStoredMarks(
-                  tx,
-                  curPt,
-                  line,
-                  storedMarks
-                );
-              } else {
-                textInsertAt(tx, curPt, line, root);
-                curPt = {
-                  offset: curPt.offset + line.length,
-                  path: curPt.path,
-                };
-              }
-            }
-          }
-          ctx.commitCollapsedSelection(tx, curPt);
-          if (storedMarks !== null) {
-            const finalLeaf = getNodeAtDoc(tx.getValue(), curPt.path, root);
-            if (!finalLeaf || !isTextNode(finalLeaf) || !finalLeaf.text) {
-              tx.setStoredMarks(storedMarks);
-            }
-          }
-        },
-        ORIGIN_PASTE,
-        false
-      );
+      commitMultilinePlainTextPasteRich(ctx, lines, activeSel, isRange, basePt);
       return;
     }
     if (!skipInputRules && ctx.runInputRules(targetPt, 'paste', normalized)) {
       ctx.maybeScrollForSoftKeyboard();
       return;
     }
+    const storedMarks = marksGet(editor);
     if (storedMarks !== null) {
       runTx(
         (tx) => {
-          ctx.insertTextWithStoredMarks(
-            tx,
-            isRange
-              ? deleteSelectionInTx(tx, activeSel, 'replace')
-              : (basePt as Point),
-            normalized,
-            storedMarks
-          );
+          const pt = isRange
+            ? deleteSelectionInTx(tx, activeSel, 'replace')
+            : (basePt as Point);
+          ctx.insertTextWithStoredMarks(tx, pt, normalized, storedMarks);
         },
         ORIGIN_PASTE,
         false
@@ -1297,96 +891,6 @@ export function createInputClipboardController(
     } else {
       ctx.commitInsertText(normalized, ORIGIN_PASTE, false, activeSel, basePt);
     }
-  };
-
-  const applyParsedHtmlSlice = (
-    html: string,
-    targetSelection?: Selection | null
-  ): boolean => {
-    const parseSliceFn = editor.getPort(EditorHtmlApiPort)?.parseSlice as
-      | ((s: string) => {
-          readonly ok?: boolean;
-          readonly slice?: {
-            readonly content?: readonly Descendant[];
-            readonly openEnd?: number;
-            readonly openStart?: number;
-          };
-        })
-      | undefined;
-    if (typeof parseSliceFn !== 'function') return false;
-    try {
-      const blobMap = new Map<string, string>();
-      const prepared = /src\s*=\s*["']?blob:/i.test(html)
-        ? html.replace(
-            /\bsrc\s*=\s*(?:"(blob:[^"]+)"|'(blob:[^']+)'|(blob:[^\s>]+))/gi,
-            (_m, d?: string, s?: string, u?: string) => {
-              const token = `https://editor-blob-image.invalid/${blobMap.size}`;
-              blobMap.set(token, d ?? s ?? u ?? '');
-              return `src="${token}"`;
-            }
-          )
-        : html;
-      const parsed = parseSliceFn(prepared);
-      if (!parsed?.ok || !parsed.slice?.content?.length) return false;
-      const restore = (list: readonly Descendant[]): Descendant[] =>
-        list.map((n) =>
-          !isElementNode(n)
-            ? n
-            : {
-                ...n,
-                ...(typeof n.url === 'string' && blobMap.get(n.url)
-                  ? { url: blobMap.get(n.url) }
-                  : {}),
-                children: restore(n.children),
-              }
-        );
-      const rawSlice = blobMap.size
-        ? { ...parsed.slice, content: restore(parsed.slice.content) }
-        : parsed.slice;
-      replaceSliceNow(
-        isSinglePlainPara(rawSlice.content ?? [], isSchemaInline) &&
-          !rawSlice.openStart &&
-          !rawSlice.openEnd
-          ? { ...rawSlice, openEnd: 1, openStart: 1 }
-          : rawSlice,
-        targetSelection
-      );
-      syncSelectionToDOM();
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const isPlainHtml = (
-    html: string,
-    text: string,
-    supportsRich: boolean
-  ): boolean => {
-    if (!text) return false;
-    if (
-      html.length > 5 * 1024 * 1024 ||
-      !supportsRich ||
-      !/<[a-z!/]/i.test(html)
-    ) {
-      return true;
-    }
-    try {
-      const body = parseClipboardHtmlDoc(doc, html)?.body;
-      if (body) {
-        const bt = body.textContent ?? '';
-        if (
-          (body.children.length === 0 && bt === text) ||
-          (!bt.trim() &&
-            !body.querySelector('img, hr, table, iframe, video, audio, svg'))
-        ) {
-          return true;
-        }
-      }
-    } catch {
-      // ignore DOM parse failures on plain HTML check
-    }
-    return false;
   };
 
   const getUploadSubmitFn = () =>
@@ -1420,52 +924,14 @@ export function createInputClipboardController(
       ) {
         return;
       }
-      const targetBlock = targetPt
-        ? ctx.readNode(ctx.resolveBlockPathForPoint(targetPt))
-        : null;
-      if (
-        !hasCmdMw('replaceSlice') &&
-        targetBlock &&
-        isElementNode(targetBlock) &&
-        ctx.isTableCellNode(targetBlock) &&
-        ctx.isTextOnlyCellNode(targetBlock)
-      ) {
-        const inlineOrText = (n: Descendant) =>
-          isInlineOrText(n, isSchemaInline);
-        const canLandInline =
-          builtIn.content.every(inlineOrText) ||
-          (builtIn.content.length === 1 &&
-            builtIn.openStart > 0 &&
-            builtIn.openEnd > 0 &&
-            isElementNode(builtIn.content[0]) &&
-            !ctx.isVoidBlock(builtIn.content[0]) &&
-            !isInlineTypeName(builtIn.content[0].type, isSchemaInline) &&
-            builtIn.content[0].children.every(inlineOrText));
-        if (!canLandInline) {
-          if (text) commitPlainTextPaste(text);
-          return;
-        }
-      }
-      const isNonEmptyPara = Boolean(
-        targetBlock &&
-        isElementNode(targetBlock) &&
-        (targetBlock.type === 'paragraph' || targetBlock.type === 'p') &&
-        !targetBlock.listType &&
-        !targetBlock.listStyleType &&
-        !(
-          targetBlock.children.length === 1 &&
-          isTextNode(targetBlock.children[0]) &&
-          !targetBlock.children[0].text
-        )
+      const norm = normalizeBuiltInPasteSliceRich(
+        ctx,
+        builtIn,
+        targetPt,
+        text,
+        commitPlainTextPaste
       );
-      replaceSliceNow(
-        isSinglePlainPara(builtIn.content, isSchemaInline, true) &&
-          isNonEmptyPara &&
-          !builtIn.openStart &&
-          !builtIn.openEnd
-          ? { ...builtIn, openEnd: 1, openStart: 1 }
-          : builtIn
-      );
+      if (!norm?.handled) replaceClipboardSlice(ctx, norm?.slice ?? builtIn);
       return;
     }
     if (text) {
@@ -1508,70 +974,13 @@ export function createInputClipboardController(
       return;
     }
     const supportsRich = editorSupportsRichHtml();
-    if (html && supportsRich && !isPlainHtml(html, text, supportsRich)) {
+    if (
+      html &&
+      supportsRich &&
+      !isPlainHtmlPayload(doc, html, text, supportsRich)
+    ) {
       prevent();
-      if (
-        (/src\s*=\s*["']?blob:/i.test(html) ||
-          /(?:data-(?:editor-html|schema)-|class="editor-(?:image|media-embed)")/.test(
-            html
-          )) &&
-        applyParsedHtmlSlice(html)
-      ) {
-        return;
-      }
-      const boundSession = editor.getSession();
-      const boundEpoch = (boundSession as { readonly epoch: number }).epoch;
-      const boundDocVersion = editor.state.docVersion;
-      const boundSelection = getActiveSelection();
-      const fallbackPoint = getActiveTextPoint() ?? { offset: 0, path: [0, 0] };
-      const canCommit = () =>
-        !ctx.isDestroyed() &&
-        !ctx.isReadOnly() &&
-        ctx.isSessionBound(boundSession, boundEpoch) &&
-        editor.state.docVersion === boundDocVersion;
-      if (!canCommit() || applyParsedHtmlSlice(html, boundSelection)) return;
-      const taggedEditor = Object.create(editor, {
-        tx: {
-          value: (
-            fn: (tx: Transaction) => void,
-            opts?: Parameters<Editor['tx']>[1]
-          ) => {
-            const prev = opts?.tags;
-            const arr =
-              typeof prev === 'string' ? [prev] : prev ? [...prev] : [];
-            if (!arr.includes('paste')) arr.push('paste');
-            return editor.tx(fn, {
-              ...opts,
-              origin:
-                opts?.origin && opts.origin !== 'dom:paste-html'
-                  ? opts.origin
-                  : ORIGIN_PASTE,
-              tags: arr,
-            });
-          },
-        },
-      }) as Editor;
-      const res = applyRichHtmlPasteInPlace({
-        boundDocVersion,
-        boundEpoch,
-        boundSelection,
-        boundSession,
-        deleteRange: (tx, sel) => deleteSelectionInTx(tx, sel, 'replace'),
-        editor: taggedEditor,
-        fallbackPoint,
-        html,
-        isCancelled: () => ctx.isDestroyed() || ctx.isReadOnly(),
-        root,
-      });
-      if (
-        !res.applied &&
-        !res.cancelled &&
-        !res.vetoed &&
-        text &&
-        canCommit()
-      ) {
-        commitPlainTextPaste(text, boundSelection, fallbackPoint);
-      }
+      handleRichHtmlPaste(ctx, html, text, commitPlainTextPaste);
       return;
     }
     prevent();
@@ -1604,14 +1013,12 @@ export function createInputClipboardController(
       // native-override: delegate clipboard paste to plugin insertData command hook instead of native paste
       if (!native) event.preventDefault();
       ctx.runCmdMw('insertData', data, (resolved) => {
-        const next = resolved as DataTransfer;
-        runDefaultPaste(
-          event,
-          next,
-          next === data ? html : (next.getData?.('text/html') ?? ''),
-          next === data ? text : (next.getData?.('text/plain') ?? ''),
-          true
-        );
+        const nextData = resolved as DataTransfer;
+        const nextHtml =
+          nextData === data ? html : (nextData.getData?.('text/html') ?? '');
+        const nextText =
+          nextData === data ? text : (nextData.getData?.('text/plain') ?? '');
+        runDefaultPaste(event, nextData, nextHtml, nextText, true);
         return true;
       });
       syncSelectionToDOM();
@@ -1665,7 +1072,7 @@ export function createInputClipboardController(
   };
 
   return {
-    collectReferencedRoots,
+    collectReferencedRoots: collectReferencedRootsRich,
     decodeBuiltInClipboardSlice,
     decodeBuiltInClipboardSlicePayload,
     editorSupportsRichHtml,
@@ -1680,7 +1087,7 @@ export function createInputClipboardController(
     onDocumentCut: onDocument(handleCut),
     onPaste: onEditable(handlePaste),
     registerDomClipboardViews,
-    tryToggleTableMultiCellMark: (markKey, rawSel) =>
+    tryToggleTableMultiCellMark: (markKey: string, rawSel: Selection | null) =>
       inputFeatures(editor).table?.tryToggleTableMultiCellMark(
         tableCtx(),
         markKey,

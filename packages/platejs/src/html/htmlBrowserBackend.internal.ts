@@ -1,6 +1,6 @@
-import { getHtmlDocument } from '../dom/html-platform';
+import { getHtmlDocument } from '#html-platform-source';
+
 import { toTrustedHtml } from '../dom/trusted-html';
-import { decideInterchangeUrl } from '../interchange/url-policy';
 import {
   domCreateElement,
   domDocumentBody,
@@ -20,7 +20,6 @@ import {
   getDomPlainText,
   withinDomParseLimits,
 } from './html-dom.internal';
-import { RAW_SKIP_HTML_TAGS } from './html-scan';
 import {
   forEachStyleRule,
   MAX_CSS_MATCHED_DECLARATIONS,
@@ -38,11 +37,8 @@ import {
   resolveTextParseLimits,
 } from './htmlLimits.internal';
 import type {
-  CodecHtmlAstElement,
-  CodecHtmlAstNode,
   HtmlBackendParseResult,
   HtmlPrepareDocumentLike,
-  ParseHtmlToCodecAst,
   ParseHtmlToRoot,
   PrepareCodecHtmlAst,
 } from './htmlParserBackend.types.internal';
@@ -59,12 +55,7 @@ import type {
 } from './types';
 
 const HAS_STYLE_TAG_RE = /<style\b/i;
-const HTML_NS = 'http://www.w3.org/1999/xhtml';
-
-const getParser = () => {
-  const win = getHtmlDocument()?.defaultView;
-  return { Parser: win?.DOMParser, win };
-};
+const HTML_NAMESPACE_URI = 'http://www.w3.org/1999/xhtml';
 
 const selectorSpecificity = (raw: string): number | null => {
   const s = raw.trim().replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
@@ -88,11 +79,11 @@ const selectorSpecificity = (raw: string): number | null => {
   );
 };
 
-const isStyleable = (el: Element | null): boolean => {
+const isStyleableHtmlEl = (el: Element | null): boolean => {
   for (let cur = el; cur; cur = domParentElement(cur)) {
     const ns = domNamespaceURI(cur);
     if (
-      (ns !== null && ns !== HTML_NS) ||
+      (ns !== null && ns !== HTML_NAMESPACE_URI) ||
       NON_STYLE_CONTAINER_TAGS.has(domTagName(cur).toLowerCase())
     ) {
       return false;
@@ -109,9 +100,11 @@ const inlineBrowserStyleRules = (
   for (const el of domQuerySelectorAll(target, 'style')) {
     const ns = domNamespaceURI(el);
     if (
-      (ns !== null && ns !== HTML_NS) ||
-      !isStyleable(domParentElement(el)) ||
-      !shouldInlineStyleElement((n) => domGetAttribute(el, n) ?? undefined)
+      (ns !== null && ns !== HTML_NAMESPACE_URI) ||
+      !isStyleableHtmlEl(domParentElement(el)) ||
+      !shouldInlineStyleElement(
+        (name) => domGetAttribute(el, name) ?? undefined
+      )
     ) {
       continue;
     }
@@ -119,6 +112,7 @@ const inlineBrowserStyleRules = (
     if (text.trim()) styleTexts.push(text);
   }
   if (!styleTexts.length) return;
+
   const matchedByNode = new Map<Element, MatchedDeclaration[]>();
   let totalDecls = 0;
   forEachStyleRule(
@@ -126,12 +120,12 @@ const inlineBrowserStyleRules = (
     limits.maxBytes ?? DEFAULT_TEXT_PARSE_LIMITS.maxBytes,
     (parts, declarations, ruleOrder) => {
       if (totalDecls >= MAX_CSS_MATCHED_DECLARATIONS) return false;
-      let any = false;
+      let anySelector = false;
       let ruleMatches = 0;
       for (const rawSel of parts) {
         const specificity = selectorSpecificity(rawSel);
         if (specificity === null) continue;
-        any = true;
+        anySelector = true;
         if (
           totalDecls >= MAX_CSS_MATCHED_DECLARATIONS ||
           ruleMatches >= MAX_CSS_MATCHES_PER_RULE
@@ -151,28 +145,25 @@ const inlineBrowserStyleRules = (
           ) {
             break;
           }
-          if (!isStyleable(el)) continue;
+          if (!isStyleableHtmlEl(el)) continue;
           ruleMatches += 1;
           let list = matchedByNode.get(el);
           if (!list) matchedByNode.set(el, (list = []));
-          for (
-            let dIdx = 0;
-            dIdx < declarations.length &&
-            totalDecls < MAX_CSS_MATCHED_DECLARATIONS;
-            dIdx += 1
-          ) {
+          for (let dIdx = 0; dIdx < declarations.length; dIdx += 1) {
+            if (totalDecls >= MAX_CSS_MATCHED_DECLARATIONS) break;
+            const decl = declarations[dIdx];
             totalDecls += 1;
             list.push({
               declOrder: dIdx,
-              important: declarations[dIdx].important,
-              raw: declarations[dIdx].raw,
+              important: decl.important,
+              raw: decl.raw,
               ruleOrder,
               specificity,
             });
           }
         }
       }
-      return any;
+      return anySelector;
     }
   );
   let bytes = 0;
@@ -211,76 +202,15 @@ const limitError = (
     severity: 'error',
   });
 
-const domChildrenToCodecAst = (
-  parent: Node,
-  allowEmbed: boolean,
-  skipRawTags: ReadonlySet<string>,
-  depth = 0
-): CodecHtmlAstNode[] => {
-  if (depth >= 256) return [];
-  const out: CodecHtmlAstNode[] = [];
-  for (let c = parent.firstChild; c; c = c.nextSibling) {
-    if (c.nodeType === 3) {
-      if (c.nodeValue) out.push({ kind: 'text', text: c.nodeValue });
-      continue;
-    }
-    if (c.nodeType !== 1) continue;
-    const el = c as Element;
-    const tag = el.localName;
-    if (skipRawTags.has(tag)) {
-      if (allowEmbed && tag === 'iframe') {
-        const raw = el.getAttribute('src');
-        const d =
-          typeof raw === 'string'
-            ? decideInterchangeUrl('embed', raw)
-            : undefined;
-        out.push({
-          attrs: d?.ok ? { src: d.url } : {},
-          children: [],
-          kind: 'element',
-          tag,
-        });
-      }
-      continue;
-    }
-    const attrs: Record<string, string> = {};
-    for (const a of Array.from(el.attributes)) {
-      attrs[a.name.toLowerCase()] = a.value;
-    }
-    out.push({
-      attrs,
-      children: domChildrenToCodecAst(el, allowEmbed, skipRawTags, depth + 1),
-      kind: 'element',
-      tag,
-    } satisfies CodecHtmlAstElement);
-  }
-  return out;
-};
-
-export const parseHtmlToCodecAst: ParseHtmlToCodecAst = (
-  source,
-  allowEmbed,
-  skipRawTags = RAW_SKIP_HTML_TAGS
-) => {
-  const { Parser, win } = getParser();
-  if (!Parser) return [];
-  const doc = new Parser().parseFromString(
-    toTrustedHtml(source, win),
-    'text/html'
-  );
-  return doc.body
-    ? domChildrenToCodecAst(doc.body, allowEmbed, skipRawTags)
-    : [];
-};
-
 export const prepareCodecHtmlAst: PrepareCodecHtmlAst = (
   source,
   allowEmbed,
   prepareFns,
-  parseAst = parseHtmlToCodecAst
+  parseAst
 ) => {
   if (!prepareFns.length) return parseAst(source, allowEmbed);
-  const { Parser, win } = getParser();
+  const win = getHtmlDocument()?.defaultView;
+  const Parser = win?.DOMParser;
   if (!Parser) return parseAst(source, allowEmbed);
   const doc = new Parser().parseFromString(
     toTrustedHtml(source, win),
@@ -295,12 +225,10 @@ export const prepareCodecHtmlAst: PrepareCodecHtmlAst = (
     try {
       fn({ document: doc as unknown as HtmlPrepareDocumentLike });
     } catch {
-      // ignore prepareDocument errors on unsupported DOM methods
+      // Ignore prepareDocument errors
     }
   }
-  return doc.body
-    ? domChildrenToCodecAst(doc.body, allowEmbed, RAW_SKIP_HTML_TAGS)
-    : [];
+  return parseAst(domDocumentBody(doc)?.innerHTML ?? source, allowEmbed);
 };
 
 export const parseHtmlToRoot: ParseHtmlToRoot = (
@@ -321,6 +249,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
       return limitError('maxBytes', limits.maxBytes, bytes);
     }
   }
+
   try {
     const removals: HtmlWarningDiagnostic[] = [];
     const checkLimits = (root: Node) => {
@@ -338,7 +267,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     let sanitizeTarget: Element | null;
     let locationBase: Element | null;
     let fallbackSelected: Element | null;
-    let includeSelf = true;
+    let includeSelfInRootSearch = true;
 
     if (BrowserDOMParser) {
       const parsedDoc = new BrowserDOMParser().parseFromString(
@@ -374,7 +303,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
       locationBase = scratchContainer;
       fallbackSelected = scratchContainer;
       needsImport = scratchDoc !== targetDocument;
-      includeSelf = false;
+      includeSelfInRootSearch = false;
     }
 
     if (sanitizeTarget && locationBase) {
@@ -398,7 +327,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     let rootStyle: string | null = null;
     if (kind === 'document' && sanitizeTarget) {
       const editorRoots = [
-        ...(includeSelf &&
+        ...(includeSelfInRootSearch &&
         domGetAttribute(sanitizeTarget, 'data-editor') === 'true'
           ? [sanitizeTarget]
           : []),
@@ -431,6 +360,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     ) {
       return { diagnostics: removals, ok: true, skippedPlainTextMatch: true };
     }
+
     const root =
       domDocumentBody(targetDocument) ??
       domCreateElement(targetDocument, 'body');
@@ -443,6 +373,7 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     domReplaceChildren(root, ...children);
     if (rootStyle) domSetAttribute(root, 'style', rootStyle);
     else domRemoveAttribute(root, 'style');
+
     return { diagnostics: removals, ok: true, root };
   } catch (error) {
     return fail({

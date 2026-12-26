@@ -35,7 +35,6 @@ import type { Listener } from '../dom/stages';
 import { createInputClipboardController } from './html-clipboard';
 
 export { getHtmlDocument } from '../dom/html-platform';
-export { toTrustedHtml } from '../dom/trusted-html';
 
 let last: PointerMount['editable'] | null = null;
 
@@ -85,7 +84,7 @@ export const mountClipboard: MountTransfer = (m) => {
     ...m,
     ORIGIN_PASTE: 'clipboard:paste',
     blockPath,
-    commitInsertText: (text, origin, _merge, sel, point) => {
+    commitInsertText(text, origin, _merge, sel, point) {
       const active = sel ?? (point && range(point));
       return active && m.edit(active, text, origin)
         ? (getActiveSelection()?.focus ?? null)
@@ -105,11 +104,11 @@ export const mountClipboard: MountTransfer = (m) => {
     getDefaultParagraphType: () =>
       schema.element('p') && !schema.element('paragraph') ? 'p' : 'paragraph',
     getDomSel: () => getSelectionForEditable(editable),
+    getSelectionForEditable,
     getEditableActiveElement: () => getActiveElement(doc),
     getLastInteractedEditable: () => last,
     getNodeSelectionFocus: () => m.options.nodeSelectionFocus,
     getOnPasteResult: () => m.options.onPasteResult,
-    getSelectionForEditable,
     getSelectionHintIdx: () => getActiveSelection()?.focus.path[0],
     handledClipboardEvents: new WeakSet<Event>(),
     hasCmdMw: (name) => {
@@ -157,6 +156,7 @@ export const mountClipboard: MountTransfer = (m) => {
         ?.scrollIntoView?.({ block: 'nearest' }),
     pluginRuntime: undefined,
     readDOMSelectionRange,
+    toDOMPoint,
     resolveBlockPathForPoint: (p) => blockPath(p.path),
     resolveNodeSelectionFocusTarget: (target) =>
       nodeFocusTarget(editable, target),
@@ -189,7 +189,6 @@ export const mountClipboard: MountTransfer = (m) => {
     },
     runTx,
     stripReviewMarks,
-    toDOMPoint,
     withRoot: (pt) => (root ? { ...pt, root } : pt),
   };
 
@@ -232,9 +231,7 @@ export const mountClipboard: MountTransfer = (m) => {
   };
 };
 
-export const htmlInputSlots =
-  /*#__PURE__*/
-  inputStages<FeatureStage>({
-    feature: 'mountClipboard',
-    intent: mountClipboard,
-  });
+export const htmlInputSlots = inputStages<FeatureStage>({
+  feature: 'mountClipboard',
+  intent: mountClipboard,
+});

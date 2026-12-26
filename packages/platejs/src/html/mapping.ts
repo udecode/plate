@@ -13,16 +13,15 @@ import {
 import { getRawSession } from '../core/commit-pipeline';
 import { reportTransferError } from '../core/transfer-formats';
 import { collectSchemaContributions } from '../core/validate';
+import { compileMatcher, isRecord } from './htmlMatcher.internal';
 import {
   assertStaticConflicts,
   compareRules,
-  compileMatcher,
   compileMatcherIndex,
   compileSerializerIndex,
   type CompiledHtmlProperty,
   type CompiledHtmlRule,
   type HtmlMappingLoss,
-  isRecord,
   validateMapping,
 } from './htmlRules.internal';
 
@@ -81,11 +80,14 @@ export function reportEditorLifecycleError(error: {
       } | null;
     } | null
   )?.getActiveHost?.();
-  if (host?.reportError && host.reportError(error) !== false) return;
+  if (host?.reportError && host.reportError(error) !== false) {
+    return;
+  }
   reportTransferError(error.cause);
 }
 
 const rec = (v: unknown) => (isRecord(v) ? v : {});
+
 const TARGET_LOWER_SYMBOL =
   /*#__PURE__*/
   Symbol.for('platejs.targetLower');
@@ -96,58 +98,59 @@ export function evaluateRawSchema(
   plugins: CompiledPlugins,
   aliases: ReadonlyMap<string, string>
 ): Record<string, unknown> | null {
-  if (typeof schemaDef !== 'function') {
-    return isRecord(schemaDef) ? schemaDef : null;
-  }
-  try {
-    const opts = plugins.pluginOptions.get(pluginKey) ?? {};
-    const keyOfRef = (ref: unknown): string | undefined =>
-      typeof ref === 'string'
-        ? ref
-        : isRecord(ref)
-          ? typeof ref.key === 'string'
-            ? ref.key
-            : typeof ref.name === 'string'
-              ? ref.name
-              : undefined
-          : undefined;
-    const resolveRefType = (ref: unknown): string | undefined => {
-      const k = keyOfRef(ref);
-      return k && plugins.pluginKeys.has(k) ? (aliases.get(k) ?? k) : undefined;
-    };
-    const evaluated = (schemaDef as (c: Record<string, unknown>) => unknown)({
-      initialState: isRecord(opts.initialState) ? opts.initialState : {},
-      name: pluginKey,
-      options: opts,
-      plugins: {
-        blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
-        elementType: resolveRefType,
-        has: (ref: unknown) => {
-          const k = keyOfRef(ref);
-          return Boolean(k && plugins.pluginKeys.has(k));
+  if (typeof schemaDef === 'function') {
+    try {
+      const opts = plugins.pluginOptions.get(pluginKey) ?? {};
+      const keyOfRef = (ref: unknown): string | undefined =>
+        typeof ref === 'string'
+          ? ref
+          : isRecord(ref)
+            ? typeof ref.key === 'string'
+              ? ref.key
+              : typeof ref.name === 'string'
+                ? ref.name
+                : undefined
+            : undefined;
+      const resolveRefType = (ref: unknown): string | undefined => {
+        const k = keyOfRef(ref);
+        if (!k || !plugins.pluginKeys.has(k)) return undefined;
+        return aliases.get(k) ?? k;
+      };
+      const evaluated = (schemaDef as (c: Record<string, unknown>) => unknown)({
+        initialState: isRecord(opts.initialState) ? opts.initialState : {},
+        name: pluginKey,
+        options: opts,
+        plugins: {
+          blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
+          elementType: resolveRefType,
+          has: (ref: unknown) => {
+            const k = keyOfRef(ref);
+            return Boolean(k && plugins.pluginKeys.has(k));
+          },
+          inlineContent: () => ({ allowed: { kind: 'inline' } }),
+          options: (ref: unknown) => {
+            const k = keyOfRef(ref);
+            return k ? plugins.pluginOptions.get(k) : undefined;
+          },
+          targetType: resolveRefType,
+          type: resolveRefType,
+          types: (refs?: readonly unknown[]) =>
+            (refs ?? [])
+              .map(resolveRefType)
+              .filter((t): t is string => t !== undefined),
         },
-        inlineContent: () => ({ allowed: { kind: 'inline' } }),
-        options: (ref: unknown) => {
-          const k = keyOfRef(ref);
-          return k ? plugins.pluginOptions.get(k) : undefined;
-        },
-        targetType: resolveRefType,
-        type: resolveRefType,
-        types: (refs?: readonly unknown[]) =>
-          (refs ?? [])
-            .map(resolveRefType)
-            .filter((t): t is string => t !== undefined),
-      },
-      targetElementTypes: Array.isArray(opts.targetPlugins)
-        ? opts.targetPlugins.map((p: any) =>
-            typeof p === 'string' ? p : (aliases.get(p?.key) ?? p?.key ?? '')
-          )
-        : [],
-    });
-    return isRecord(evaluated) ? evaluated : null;
-  } catch {
-    return null;
+        targetElementTypes: Array.isArray(opts.targetPlugins)
+          ? opts.targetPlugins.map((p: any) =>
+              typeof p === 'string' ? p : (aliases.get(p?.key) ?? p?.key ?? '')
+            )
+          : [],
+      });
+      return isRecord(evaluated) ? evaluated : null;
+    } catch {
+      return null;
+    }
   }
+  return isRecord(schemaDef) ? schemaDef : null;
 }
 
 export function collectSchemaMarkKeys(
@@ -175,29 +178,32 @@ export function collectSchemaMarkKeys(
   return markKeys;
 }
 
-const lowerTarget = (
+const lowerSchemaTarget = (
   target: unknown,
   aliases: ReadonlyMap<string, string>
 ): unknown => {
-  const fn = isRecord(target)
-    ? (
-        target as Record<
-          PropertyKey,
-          ((resolve: (s: unknown) => string | undefined) => object) | undefined
-        >
-      )[TARGET_LOWER_SYMBOL]
-    : undefined;
+  if (!isRecord(target)) return target;
+  const fn = (
+    target as Record<
+      PropertyKey,
+      ((resolve: (source: unknown) => string | undefined) => object) | undefined
+    >
+  )[TARGET_LOWER_SYMBOL];
   return typeof fn === 'function'
-    ? fn((s) =>
-        isRecord(s) && typeof s.key === 'string'
-          ? aliases.get(s.key)
-          : undefined
-      )
+    ? fn((source) => {
+        const sk =
+          isRecord(source) && typeof source.key === 'string'
+            ? source.key
+            : undefined;
+        return sk ? aliases.get(sk) : undefined;
+      })
     : target;
 };
 
-const pluginLineage = (p: unknown): unknown =>
-  isRecord(p) && 'definition' in p && isRecord(p.definition) ? p.definition : p;
+const pluginLineage = (p: unknown): unknown => {
+  if (!isRecord(p)) return p;
+  return 'definition' in p && isRecord(p.definition) ? p.definition : p;
+};
 
 const applies = (
   target: unknown,
@@ -225,12 +231,13 @@ const applies = (
 export function compileMappings(editor: Editor) {
   const { plugins, schema } = editor.state;
   const pluginsByKey = plugins.pluginKeys;
-  const { aliases } = collectSchemaContributions(
+  const schemaInputs = collectSchemaContributions(
     plugins.getFacet(schemaFacet),
     undefined,
     plugins.pluginKeys,
     plugins.pluginOptions
   );
+  const { aliases } = schemaInputs;
   const installedByKey = new Map<string, unknown>();
   const collectInstalled = (list: readonly unknown[]) => {
     for (const item of list) {
@@ -242,8 +249,12 @@ export function compileMappings(editor: Editor) {
       if (!isRecord(item)) continue;
       const def = pluginLineage(item);
       const spec = isRecord(def) && isRecord(def.spec) ? def.spec : null;
-      if (spec && Array.isArray(spec.requires)) collectInstalled(spec.requires);
-      if (typeof item.key === 'string') installedByKey.set(item.key, def);
+      if (spec && Array.isArray(spec.requires)) {
+        collectInstalled(spec.requires);
+      }
+      if (typeof item.key === 'string') {
+        installedByKey.set(item.key, def);
+      }
     }
   };
   collectInstalled(plugins.rawPlugins);
@@ -267,12 +278,13 @@ export function compileMappings(editor: Editor) {
       const desc = rec(field);
       const raw = rec(desc.value ?? (mark ? desc.property : undefined) ?? desc);
       const placement = mark || desc.placement === 'text' ? 'text' : 'element';
-      const lowered = lowerTarget(desc.target, aliases);
+      const loweredTarget = lowerSchemaTarget(desc.target, aliases);
       const id = JSON.stringify([key, name, placement]);
       const property: SchemaProperty = {
         id,
         key: name,
-        matches: (cur) => (type ? type === cur : applies(lowered, cur, schema)),
+        matches: (current) =>
+          type ? type === current : applies(loweredTarget, current, schema),
         placement,
         role: typeof desc.role === 'string' ? desc.role : 'content',
         value: {
@@ -290,18 +302,17 @@ export function compileMappings(editor: Editor) {
     }
     const entry = { properties: bound, type };
     bindings.set(key, entry);
-    if (type && type !== key && !bindings.has(type)) bindings.set(type, entry);
+    if (type && type !== key && !bindings.has(type)) {
+      bindings.set(type, entry);
+    }
   };
 
   bind('paragraph', 'paragraph', {});
   for (const contrib of plugins.getFacet(schemaFacet)) {
     if (contrib.kind === 'node') {
       const key = contrib.pluginKey ?? contrib.node.type;
-      bind(
-        key,
-        aliases.get(key) ?? contrib.node.type,
-        rec(contrib.node.properties)
-      );
+      const resolvedType = aliases.get(key) ?? contrib.node.type;
+      bind(key, resolvedType, rec(contrib.node.properties));
     } else if (contrib.kind === 'mark') {
       const mark = rec(contrib.schema);
       bind(
@@ -347,7 +358,9 @@ export function compileMappings(editor: Editor) {
     }
   }
   for (const [type, nodeDef] of schema.nodes) {
-    if (!bindings.has(type)) bind(type, type, rec(nodeDef.properties));
+    if (!bindings.has(type)) {
+      bind(type, type, rec(nodeDef.properties));
+    }
   }
   for (const key of plugins.pluginOrder) {
     if (!bindings.has(key)) {
@@ -409,10 +422,11 @@ export function compileMappings(editor: Editor) {
         .filter((e) => e.format === 'html' && e.key !== 'html')
         .map((e) => [e.key, e.codec] as const)
     : [...(plugins.getFacet(formatFacet).get('html') ?? [])].filter(
-        ([k]) => k !== 'html'
+        ([key]) => key !== 'html'
       );
   for (const [key, codec] of htmlRuleEntries) {
-    for (const rule of Array.isArray(codec) ? codec : [codec]) {
+    const ruleList = Array.isArray(codec) ? codec : [codec];
+    for (const rule of ruleList) {
       if (
         !isRecord(rule) ||
         rule.serialize ||
@@ -439,7 +453,8 @@ export function compileMappings(editor: Editor) {
           throw new Error('HTML mapping belongs to a different schema family');
         }
       }
-      const targets = rec(plugins.pluginOptions.get(key)).targetPlugins;
+      const opts = plugins.pluginOptions.get(key);
+      const targets = rec(opts).targetPlugins;
       add(
         key,
         target,
@@ -484,13 +499,12 @@ export function compileMappings(editor: Editor) {
         if (name === 'color') {
           const { color } = element.style;
           if (!color) return undefined;
+          const norm = color.toLowerCase().replaceAll(/\s/g, '');
           const computedStyle =
             element.style.getPropertyValue('-webkit-text-stroke-width') ||
             element.style.getPropertyValue('font-variant-ligatures');
-          return computedStyle &&
-            color.toLowerCase().replaceAll(/\s/g, '') === 'rgb(0,0,0)'
-            ? undefined
-            : color;
+          if (computedStyle && norm === 'rgb(0,0,0)') return undefined;
+          return color;
         }
         return name === 'bold'
           ? !/^(?:normal|[1-4]00)$/.test(element.style.fontWeight)
@@ -536,18 +550,22 @@ export function compileMappings(editor: Editor) {
           });
           return undefined;
         }
-        const linkState = getPluginStore(editor, 'link').get() as
-          | { readonly allowedSchemes?: readonly string[] }
-          | undefined;
-        const allowed =
+        const linkState = pluginsByKey.has('link')
+          ? (getPluginStore(editor, 'link').get() as
+              | { readonly allowedSchemes?: readonly string[] }
+              | undefined)
+          : undefined;
+        const allowedSchemes =
           linkState?.allowedSchemes ??
           linkOpts?.allowedSchemes ??
           linkOpts?.initialState?.allowedSchemes;
-        if (Array.isArray(allowed)) {
-          const m = /^([a-z][a-z\d+.-]*):/i.exec(url.trim());
+        if (Array.isArray(allowedSchemes)) {
+          const schemeMatch = /^([a-z][a-z\d+.-]*):/i.exec(url.trim());
           if (
-            m &&
-            !allowed.some((s) => s.toLowerCase() === m[1].toLowerCase())
+            schemeMatch &&
+            !allowedSchemes.some(
+              (s) => s.toLowerCase() === schemeMatch[1].toLowerCase()
+            )
           ) {
             report({
               action: 'unwrapped',
@@ -593,7 +611,9 @@ export function compileMappings(editor: Editor) {
   rules.sort(compareRules);
   assertStaticConflicts(rules);
   const state: HtmlMappingContext = {
-    nodes: { path: (target: any) => nodesPath(editor, target) },
+    nodes: {
+      path: (target: any) => nodesPath(editor, target),
+    },
     properties,
     property: ({ key, placement, type }) => {
       const bucket = byKey.get(`${placement}:${key}`);

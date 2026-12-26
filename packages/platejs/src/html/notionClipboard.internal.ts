@@ -13,21 +13,32 @@ import {
   domTextContent,
   isHtmlElement,
 } from './html-dom.internal';
-import { isRecord } from './htmlRules.internal';
+import { isRecord } from './htmlMatcher.internal';
 
 const NOTION_BLOCKS_MIME = 'text/_notion-blocks-v3-production';
+const MAX_NOTION_BLOCKS = 10_000;
 const BLOCK_TAG_RE =
   /^(UL|OL|P|DIV|BLOCKQUOTE|PRE|TABLE|DETAILS|ASIDE|HR|H[1-6])$/u;
-type Desc = Readonly<{
+
+type NotionUlDescriptor = Readonly<{
   kind: 'bulleted_list' | 'to_do' | 'toggle';
   title: string;
 }>;
 
-const isWs = (n: Node) =>
+const isWsText = (n: globalThis.Node) =>
   domNodeType(n) === 3 && !(domTextContent(n) ?? '').trim();
-const norm = (v: string) => v.replace(/\s+/g, ' ').trim();
+const normText = (v: string) => v.replace(/\s+/g, ' ').trim();
 
-const collectDescs = (rawJson: string): Desc[] => {
+const unwrapRec = (entry: unknown): Record<string, unknown> | null => {
+  let cur: unknown = entry;
+  for (let d = 0; d < 3 && isRecord(cur); d += 1) {
+    if (typeof cur.type === 'string') return cur;
+    cur = cur.value;
+  }
+  return null;
+};
+
+const collectNotionUlDescriptors = (rawJson: string): NotionUlDescriptor[] => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -35,31 +46,24 @@ const collectDescs = (rawJson: string): Desc[] => {
     return [];
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.blocks)) return [];
-  const out: Desc[] = [];
+  const out: NotionUlDescriptor[] = [];
   let visited = 0;
   const walk = (
     map: Record<string, unknown>,
     id: string,
     seen: Set<string>
   ) => {
-    if (seen.has(id) || visited >= 10_000) return;
+    if (seen.has(id) || visited >= MAX_NOTION_BLOCKS) return;
     seen.add(id);
     visited += 1;
-    let cur: unknown = map[id];
-    for (
-      let d = 0;
-      d < 3 && isRecord(cur) && typeof cur.type !== 'string';
-      d += 1
-    ) {
-      cur = cur.value;
-    }
-    if (!isRecord(cur) || typeof cur.type !== 'string') return;
+    const rec = unwrapRec(map[id]);
+    if (!rec) return;
     if (
-      cur.type === 'toggle' ||
-      cur.type === 'to_do' ||
-      cur.type === 'bulleted_list'
+      rec.type === 'toggle' ||
+      rec.type === 'to_do' ||
+      rec.type === 'bulleted_list'
     ) {
-      const tp = isRecord(cur.properties) ? cur.properties.title : null;
+      const tp = isRecord(rec.properties) ? rec.properties.title : null;
       const title = Array.isArray(tp)
         ? tp
             .map((s) =>
@@ -67,10 +71,10 @@ const collectDescs = (rawJson: string): Desc[] => {
             )
             .join('')
         : '';
-      out.push({ kind: cur.type, title: norm(title) });
+      out.push({ kind: rec.type, title: normText(title) });
     }
-    if (Array.isArray(cur.content)) {
-      for (const cid of cur.content) {
+    if (Array.isArray(rec.content)) {
+      for (const cid of rec.content) {
         if (typeof cid === 'string') walk(map, cid, seen);
       }
     }
@@ -88,18 +92,22 @@ const collectDescs = (rawJson: string): Desc[] => {
 
 const itemTitle = (item: Element) => {
   const kids = Array.from(domChildNodes(item));
-  const first = kids.find((c) => !isWs(c));
+  const first = kids.find((c) => !isWsText(c));
   if (!first) return '';
   if (isHtmlElement(first) && domTagName(first) === 'P') {
-    return norm(domTextContent(first) ?? '');
+    return normText(domTextContent(first) ?? '');
   }
   let out = '';
   for (const c of kids) {
     if (isHtmlElement(c) && BLOCK_TAG_RE.test(domTagName(c))) break;
     out += domTextContent(c) ?? '';
   }
-  return norm(out);
+  return normText(out);
 };
+
+const matchesDesc = (d: NotionUlDescriptor, title: string) =>
+  (d.kind === 'to_do' ? title.replace(/^\[[ xX]\]\s*/, '') : title) ===
+    d.title || /[‣⁍]/u.test(d.title);
 
 const convertLiToDetails = (doc: Document, item: Element) => {
   const ul = domParentElement(item);
@@ -107,7 +115,8 @@ const convertLiToDetails = (doc: Document, item: Element) => {
   const details = domCreateElement(doc, 'details');
   const summary = domCreateElement(doc, 'summary');
   const kids = Array.from(domChildNodes(item));
-  const first = kids.find((c) => !isWs(c));
+  const first = kids.find((c) => !isWsText(c));
+
   if (first && isHtmlElement(first) && domTagName(first) === 'P') {
     for (
       let l = domFirstChild(item);
@@ -133,13 +142,15 @@ const convertLiToDetails = (doc: Document, item: Element) => {
     }
     details.prepend(summary);
   }
+
   const lis = Array.from(domChildNodes(ul)).filter(
     (c): c is Element => isHtmlElement(c) && domTagName(c) === 'LI'
   );
   const idx = lis.indexOf(item);
   const after = lis.slice(idx + 1);
-  if (idx === 0 && !after.length) domReplaceWith(ul, details);
-  else {
+  if (idx === 0 && !after.length) {
+    domReplaceWith(ul, details);
+  } else {
     domRemove(item);
     if (idx > 0 && after.length) {
       const afterUl = ul.cloneNode(false) as Element;
@@ -157,25 +168,22 @@ export const prepareNotionClipboardHtml = (
 ) => {
   const raw = snapshot.getData(NOTION_BLOCKS_MIME);
   if (!raw) return;
-  const descs = collectDescs(raw);
+  const descs = collectNotionUlDescriptors(raw);
   if (!descs.some((d) => d.kind === 'toggle')) return;
   const items = Array.from(domQuerySelectorAll(root, 'ul > li'));
   const doc = items.length ? domOwnerDocument(root) : null;
   if (!doc) return;
+
   const toggles: Element[] = [];
   let liIdx = 0;
   for (let i = 0; i < descs.length && liIdx < items.length; i += 1) {
     const d = descs[i];
-    const start = descs.length === items.length ? i : liIdx;
     const end =
       descs.length === items.length ? i + 1 : Math.min(items.length, liIdx + 4);
+    const start = descs.length === items.length ? i : liIdx;
     let hit = -1;
     for (let c = start; c < end; c += 1) {
-      const t = itemTitle(items[c]);
-      if (
-        (d.kind === 'to_do' ? t.replace(/^\[[ xX]\]\s*/, '') : t) === d.title ||
-        /[‣⁍]/u.test(d.title)
-      ) {
+      if (matchesDesc(d, itemTitle(items[c]))) {
         hit = c;
         break;
       }

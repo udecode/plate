@@ -1,11 +1,12 @@
-import {
-  parseHtmlToCodecAst,
-  parseHtmlToRoot,
-  prepareCodecHtmlAst,
-} from '#html-backend-source';
+import { parseHtmlToRoot, prepareCodecHtmlAst } from '#html-backend-source';
 import { getHtmlDocument, htmlInputSlots } from '#html-platform-source';
 
 import {
+  hasPendingAuthoredDocument,
+  projectAuthoredDocument,
+} from '../authored/projection';
+import {
+  cloneValue,
   type CompiledPlugins,
   compilePlugins,
   compileSchema,
@@ -14,10 +15,9 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  type ElementNode,
   EditorHtmlApiPort,
   type EditorHtmlPortApi,
-  type ElementNode,
-  facet,
   formatFacet,
   getPluginStore,
   HtmlCodecPort,
@@ -25,7 +25,6 @@ import {
   isSafeObjectKey,
   isTextNode,
   lifecycleFacet,
-  type Path,
   type Plugin,
   pluginStoreFacet,
   provide,
@@ -37,19 +36,14 @@ import {
 import { getRawSession } from '../core/commit-pipeline';
 import { withParsedIds } from '../core/element-ids';
 import { flattenNestedGroups } from '../core/flatten-nested-groups';
-import { isFunction, isObj, isString } from '../core/plugin-utils';
 import {
   defaultElementSpec,
   isUnsafeCssValue,
   sanitizeUrl,
 } from '../core/render-spec';
-import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
+import { escapeHtmlAttr } from '../core/render-values';
 import { editorHtmlTransfers } from '../core/transfer-formats';
 import { collectSchemaContributions } from '../core/validate';
-import {
-  hasPendingAuthoredDocument,
-  projectAuthoredDocument,
-} from '../interchange/authored-projection.internal';
 import {
   assertOptionsObject,
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
@@ -60,22 +54,23 @@ import {
 } from '../interchange/conversion-laws';
 import { decideInterchangeUrl } from '../interchange/url-policy';
 import {
-  renderBasicNodeToHtml,
-  SAFE_HTML_TAGS,
-  sanitizeStyleString,
-  sanitizeTag,
-  serializeAttrs,
-  serializeStyle,
-  VOID_TAGS,
-} from './core-html';
+  clipboardCodec,
+  formatCodecAttrs,
+  hasIndentProp,
+  HTML_CONTENT_SENTINEL,
+  HtmlRootContent,
+  renderEncodedDescriptor,
+  STYLE_MARK_CSS,
+} from './clipboard-codec';
+import { sanitizeStyleString, renderBasicNodeToHtml } from './core-html';
 import { htmlInlineMarks } from './html-inline-style';
 import {
-  compileHtmlToNodes,
-  type HtmlCodecDescriptor,
   matchesSingleHtmlRule,
-  parseStyleDeclarations as parseCss,
+  parseStyleDeclarations as parseInlineStyleDecls,
+  compileHtmlToNodes,
 } from './html-parse';
 import {
+  decodeHtmlEntities,
   forEachHtmlAttr,
   LEAF_MARK_TAGS,
   parseHtmlAttrs,
@@ -88,24 +83,17 @@ import {
   createBrowserHtmlDocument,
   getHtmlByteLength,
 } from './htmlLimits.internal';
+import { isRecord } from './htmlMatcher.internal';
 import type {
   CodecHtmlAstElement as HtmlAstElement,
   CodecHtmlAstNode as HtmlAstNode,
   HtmlPrepareDocumentLike,
 } from './htmlParserBackend.types.internal';
-import {
-  isRecord,
-  isRejectedRemoval,
-  sameTextMarks,
-} from './htmlRules.internal';
+import { isRejectedRemoval } from './htmlRules.internal';
 import { decideHtmlAttribute } from './htmlSafety';
+import { sameTextMarks } from './htmlWhitespace.internal';
 import { activateListHtml } from './list-html';
-import {
-  deleteBaseEditorHtmlApi,
-  type ListMarkerReader,
-  num,
-  setBaseEditorHtmlApi,
-} from './list-shared';
+import { deleteBaseEditorHtmlApi, setBaseEditorHtmlApi } from './list-shared';
 import { collectSchemaMarkKeys, evaluateRawSchema } from './mapping';
 import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 import { decodeParagraphStyle, encodeParagraphStyle } from './paragraph-style';
@@ -132,132 +120,40 @@ import type {
   HtmlWarningDiagnostic,
 } from './types';
 
-export { compileHtmlToNodes } from './html-parse';
+export { compileHtmlToNodes };
 
-export type ListHtmlDiagnostic = {
-  action: 'dropped' | 'replaced' | 'unwrapped';
-  code: 'html-unsupported-content';
-  kind: 'attribute' | 'element';
-  message: string;
-  severity: 'error' | 'warning';
-  source?: { attribute?: string; kind: 'tree'; tag?: string };
-};
-
-export type ListHtmlMode = {
-  readonly continuationTargets: ReadonlySet<string>;
-  readonly extractBlockStyleProps: (
-    el: HtmlAstElement,
-    includeIndent?: boolean
-  ) => Record<string, unknown>;
-  readonly extractListAttrs: (
-    el: HtmlAstElement,
-    listCtx?: {
-      depth: number;
-      fallbackId: string;
-      isFirst: boolean;
-      listEl: HtmlAstElement;
-    }
-  ) => Record<string, unknown> | null;
-  readonly listTargets: ReadonlySet<string>;
-  readonly loss: (
-    action: ListHtmlDiagnostic['action'],
-    tag: string,
-    message: string,
-    attribute?: string
-  ) => void;
-  readonly nextListId: () => string;
-  readonly numberedOnlyStyles: ReadonlySet<string>;
-  readonly parseOptions?: Record<string, unknown>;
-  readonly resolveMarker?: ListMarkerReader;
-  readonly stripLiCheckbox: (listTag: string, liEl: HtmlAstElement) => void;
-};
-
-const UNSAFE_HTML_TAGS = words(
-  'base embed iframe link meta object script style title'
-);
+const UNSAFE_HTML_TAGS: ReadonlySet<string> = new Set([
+  ...RAW_SKIP_HTML_TAGS,
+  ...words('applet base embed frame frameset link meta param'),
+]);
 const KNOWN_BUILTIN_KEYS = words(
-  'backgroundColor bold bookmark code codeBlock color column columnGroup details fontFamily fontSize heading horizontalRule hr image indent italic kbd lineHeight list mediaEmbed pageFlow paragraphBorder paragraphShading script strikethrough table tableCell textAlign underline'
+  'details table columnGroup lineHeight textAlign fontSize fontFamily backgroundColor color bold italic underline strikethrough script kbd code heading pageFlow codeBlock bookmark paragraphBorder paragraphShading'
 );
 const P_AUTO_CLOSE_TAGS = words(
   'address article aside blockquote details div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre section table ul'
 );
 const CONTAINER_TAGS = words('div section article body html');
-const LIST_CONTAINER_TAGS = words('article body div html p section');
-const CODE_BLOCK_SEPARATORS = words('div h1 h2 h3 h4 h5 h6 li p');
-const SAFE_LINK_TARGETS = words('_blank _parent _self _top');
-const INLINE_EXTRA_TAGS = words('datalist noscript rp rt ruby slot');
-const LOSSLESS_HTML_TAGS = words(
-  'base link meta noscript param script style template title'
-);
-const LIST_AST_SKIP_RAW_TAGS = words('iframe script style svg template title');
+
 const STRIPPED_NODE_PROP_RE = /^(?:comment|suggestion|authored)(?:_|$)/;
 const STRIPPED_HTML_ATTR_RE =
-  /^data-(?:authored|comment|editor|slate|suggestion)(?:$|-)/i;
+  /^(?:data-(?:authored|comment|suggestion|editor|slate|widget)(?:-|$)|data-node-(?:key|type)$)/;
 const OPEN_TAG_RE = /<([a-z][^>\s/]*(?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
 const ATTR_TOKEN_RE = /\s+([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s/>]+))?/g;
 const ALIGN_VALID_RE = /^(?:left|right|center|justify|start|end)$/;
 const ALIGN_INHERIT_RE = /^(?:initial|inherit|unset|revert(?:-layer)?)$/;
+
 const LIST_AWARE_HTML_KEY = Symbol.for('platejs.vnext.listAwareHtml');
 const HTML_SLOT_MARKER = '__EDITOR_HTML_SLOT__';
 const NOOP_PRESERVE = (..._keys: string[]): void => {};
 
 const HTML_MARK_TAG_MAP: Record<string, string> = {
   b: 'bold',
-  code: 'code',
   del: 'strikethrough',
-  em: 'italic',
   i: 'italic',
   kbd: 'kbd',
-  s: 'strikethrough',
   strike: 'strikethrough',
-  strong: 'bold',
-  u: 'underline',
 };
-const CLIPBOARD_MARK_TAGS: ReadonlyArray<readonly [string, string]> = [
-  ...LEAF_MARK_TAGS.filter(([k]) => k !== 'code'),
-  ['code', 'code'],
-  ['kbd', 'kbd'],
-];
-const STYLE_MARK_CSS: ReadonlyArray<readonly [string, string]> = [
-  ['fontSize', 'font-size'],
-  ['color', 'color'],
-  ['backgroundColor', 'background-color'],
-  ['fontFamily', 'font-family'],
-];
-const INDENT_KEYS = [
-  'indent',
-  'indentStart',
-  'indentEnd',
-  'firstLineIndent',
-  'listType',
-] as const;
-
-const hasIndentProp = (node: Descendant) =>
-  isElementNode(node) && INDENT_KEYS.some((k) => node[k] !== undefined);
-
-export const listKind = (
-  el: ElementNode
-): 'bulleted' | 'numbered' | 'task' | null => {
-  if (
-    el.listType === 'bulleted' ||
-    el.listType === 'numbered' ||
-    el.listType === 'task'
-  ) {
-    return el.listType;
-  }
-  if (typeof el.listStyleType === 'string' && el.listStyleType) {
-    const t = el.listStyleType.toLowerCase();
-    return t === 'todo' || t === 'task'
-      ? 'task'
-      : /^(?:disc|circle|square|bulleted)$/.test(t)
-        ? 'bulleted'
-        : 'numbered';
-  }
-  return null;
-};
-
-const isModernList = (node: Descendant): node is ElementNode =>
-  isElementNode(node) && listKind(node) !== null;
+for (const [key, tag] of LEAF_MARK_TAGS) HTML_MARK_TAG_MAP[tag] = key;
 
 const leaf = (text = ''): TextNode => ({ text });
 const nonEmpty = (c: Descendant[]): Descendant[] => (c.length ? c : [leaf()]);
@@ -266,15 +162,7 @@ const asRec = (v: unknown): Record<string, unknown> | null =>
 const asFn = <T>(v: unknown): T | undefined =>
   typeof v === 'function' ? (v as T) : undefined;
 const nonEmptyStr = (v: unknown): string | undefined =>
-  typeof v === 'string' && v ? v : undefined;
-const parsePosNum = (raw?: string) => {
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-};
-const plainTextOf = (node: Descendant): string =>
-  isTextNode(node)
-    ? node.text.replaceAll('\uFEFF', '')
-    : node.children.map(plainTextOf).join('');
+  typeof v === 'string' && v.length > 0 ? v : undefined;
 const sortCodecs = <
   T extends { readonly order: number; readonly priority: number },
 >(
@@ -284,149 +172,29 @@ const sortCodecs = <
     (a, b) => b.priority - a.priority || a.order - b.order
   );
 
-const HTML_CONTENT_SENTINEL = Symbol('editor.html.content');
-class HtmlRootContent {
-  readonly html: string;
-  constructor(html: string) {
-    this.html = html;
-  }
-}
-
-const formatCodecAttrs = (
-  rawAttrs: Readonly<Record<string, unknown>> | undefined,
-  options?: {
-    readonly className?: string;
-    readonly keepCodecAttrs?: boolean;
-    readonly style?: unknown;
-  }
-): string => {
-  const ordinary: Record<string, string | undefined> = {};
-  const codecFields: Record<string, string> = {};
-  if (isObj(rawAttrs) && !Array.isArray(rawAttrs)) {
-    for (const [k, v] of Object.entries(rawAttrs)) {
-      if (v == null || v === false || !isSafeObjectKey(k)) continue;
-      const lower = k.toLowerCase();
-      const isCodec =
-        lower.startsWith('data-editor-html-') ||
-        lower === 'data-editor-keep-with-next';
+function stripEditorMetadataFromNodes(
+  nodes: readonly Descendant[]
+): Descendant[] {
+  return nodes.map((node) => {
+    const cleaned: Record<string, unknown> = {};
+    for (const key of Object.keys(node)) {
       if (
-        !options?.keepCodecAttrs &&
-        /^(?:data-authored|data-editor|data-slate-.*)$/i.test(k)
+        !isSafeObjectKey(key) ||
+        key === 'children' ||
+        STRIPPED_NODE_PROP_RE.test(key)
       ) {
         continue;
       }
-      const str =
-        typeof v === 'string' ||
-        typeof v === 'number' ||
-        typeof v === 'bigint' ||
-        typeof v === 'symbol'
-          ? String(v)
-          : '';
-      (options?.keepCodecAttrs && isCodec ? codecFields : ordinary)[k] = str;
+      cleaned[key] = cloneValue((node as Record<string, unknown>)[key]);
     }
-  }
-  let styleObj: Record<string, string | number | undefined> | undefined;
-  if (isString(options?.style) && options.style) {
-    const safe = sanitizeStyleString(options.style);
-    if (safe) {
-      ordinary.style = ordinary.style ? `${ordinary.style};${safe}` : safe;
+    if (isElementNode(node)) {
+      cleaned.children = stripEditorMetadataFromNodes(node.children);
     }
-  } else if (isObj(options?.style) && !Array.isArray(options?.style)) {
-    styleObj = options.style as Record<string, string | number | undefined>;
-  }
-  return serializeAttrs(
-    ordinary,
-    options?.className || undefined,
-    styleObj,
-    options?.keepCodecAttrs ? codecFields : undefined
-  );
-};
-
-const renderEncodedDescriptor = (
-  desc: unknown,
-  childrenHtml: string,
-  options?: {
-    readonly defaultTag?: string;
-    readonly extraAttrs?: Readonly<
-      Record<string, boolean | string | undefined>
-    >;
-    readonly keepCodecAttrs?: boolean;
-    readonly rawStrings?: boolean;
-  }
-): string | null => {
-  if (desc == null || desc === false) return options?.rawStrings ? null : '';
-  if (desc === HTML_CONTENT_SENTINEL) return childrenHtml;
-  if (desc instanceof HtmlRootContent) return desc.html;
-  if (typeof desc === 'string') {
-    return options?.rawStrings ? desc : escapeHtmlText(desc);
-  }
-  const childOpts = options?.extraAttrs
-    ? { ...options, extraAttrs: undefined }
-    : options;
-  if (Array.isArray(desc)) {
-    return desc
-      .map(
-        (item) => renderEncodedDescriptor(item, childrenHtml, childOpts) ?? ''
-      )
-      .join('');
-  }
-  if (!isObj(desc)) return options?.rawStrings ? null : '';
-  if (options?.rawStrings && isString(desc.html)) return desc.html;
-  if (typeof desc.text === 'string' && typeof desc.tag !== 'string') {
-    return escapeHtmlText(desc.text);
-  }
-  const rawTag =
-    isString(desc.tag) && desc.tag ? desc.tag : options?.defaultTag;
-  if (!rawTag) return options?.rawStrings ? null : '';
-  const tag = options?.rawStrings
-    ? sanitizeTag(rawTag, options.defaultTag ?? 'div')
-    : rawTag.toLowerCase();
-  if (!SAFE_HTML_TAGS.has(tag)) {
-    return desc.children === HTML_CONTENT_SENTINEL ? childrenHtml : '';
-  }
-  const attrsStr = formatCodecAttrs(
-    {
-      ...options?.extraAttrs,
-      ...(isObj(desc.attributes ?? desc.attrs)
-        ? ((desc.attributes ?? desc.attrs) as Record<string, unknown>)
-        : {}),
-    },
-    {
-      className: isString(desc.className) ? desc.className : undefined,
-      keepCodecAttrs: options?.keepCodecAttrs,
-      style: desc.style,
-    }
-  );
-  if (VOID_TAGS.has(tag)) return `<${tag}${attrsStr}>`;
-  const inner =
-    desc.children === undefined
-      ? options?.rawStrings
-        ? childrenHtml
-        : ''
-      : options?.rawStrings && isString(desc.children)
-        ? desc.children
-        : (renderEncodedDescriptor(desc.children, childrenHtml, childOpts) ??
-          '');
-  return `<${tag}${attrsStr}>${inner}</${tag}>`;
-};
-
-const stripEditorMetadataFromNodes = (
-  nodes: readonly Descendant[]
-): Descendant[] =>
-  nodes.map((node) => {
-    const clean = Object.fromEntries(
-      Object.entries(node).filter(([k]) => !STRIPPED_NODE_PROP_RE.test(k))
-    );
-    return isElementNode(node)
-      ? {
-          ...clean,
-          children: stripEditorMetadataFromNodes(node.children),
-          type: node.type,
-        }
-      : { ...clean, text: node.text };
+    return cleaned as unknown as Descendant;
   });
+}
 
-const stripEditorAttrsFromHtml = (html: string): string => {
+function stripEditorAttrsFromHtml(html: string): string {
   if (!/data-/i.test(html) && !html.includes('class="editor-')) return html;
   return html.replace(OPEN_TAG_RE, (full, body: string) => {
     let inner = body;
@@ -453,53 +221,44 @@ const stripEditorAttrsFromHtml = (html: string): string => {
     }
     return inner === body ? full : `<${inner}>`;
   });
-};
+}
 
 interface HtmlMatchRule {
   readonly attributes?: Readonly<Record<string, boolean | string>>;
-  readonly className?: string;
   readonly style?: Readonly<Record<string, string>>;
   readonly tag?: string | readonly string[];
 }
+
 interface HtmlElementLike {
   readonly attributes: Readonly<Record<string, string>>;
   readonly children: readonly HtmlElementLike[];
-  readonly dataset: Readonly<Record<string, string>>;
   readonly getAttribute: (name: string) => string | null;
   readonly hasAttribute: (name: string) => boolean;
   readonly style: Readonly<Record<string, string>>;
   readonly tagName: string;
   readonly textContent: string;
 }
+
 interface HtmlEncodedDescriptor {
   readonly attributes?: Readonly<Record<string, boolean | string | undefined>>;
   readonly children?: unknown;
   readonly style?: Readonly<Record<string, string | number | undefined>>;
   readonly tag?: string;
 }
+
 interface ResolvedHtmlElementCodec {
-  readonly continuation?: (ctx: {
-    readonly block: ElementNode;
-    readonly preserve: (...keys: string[]) => void;
-  }) => Record<string, unknown> | undefined;
   readonly createsElement?: boolean;
   readonly decode?: (ctx: {
     readonly decodeInline?: (child: HtmlElementLike) => Descendant[];
     readonly element: HtmlElementLike;
-    readonly html?: string;
     readonly pluginState?: unknown;
     readonly preserve: (...keys: string[]) => void;
-    readonly report?: (d: {
+    readonly report?: (diagnostic: {
       action: 'dropped' | 'replaced' | 'unwrapped';
       kind: 'attribute' | 'element' | 'style';
       message: string;
     }) => void;
-    readonly tag?: string;
   }) => unknown;
-  readonly deserialize?: (
-    el: HtmlElementLike,
-    ctx: { readonly html: string; readonly tag: string }
-  ) => unknown;
   readonly encode?: (ctx: {
     readonly content: unknown;
     readonly contentRoot: (slot: string) => unknown;
@@ -512,7 +271,6 @@ interface ResolvedHtmlElementCodec {
   readonly isVoid: boolean;
   readonly match: readonly HtmlMatchRule[];
   readonly order: number;
-  readonly pluginKey: string;
   readonly pluginState?: unknown;
   readonly prepareDocument?: (ctx: {
     readonly document: HtmlPrepareDocumentLike;
@@ -521,18 +279,13 @@ interface ResolvedHtmlElementCodec {
   readonly serialize?: (node: unknown) => string;
   readonly type: string;
 }
+
 interface ResolvedHtmlPropertyCodec {
   readonly decode?: (ctx: {
     readonly element: HtmlElementLike;
-    readonly html?: string;
     readonly pluginState?: unknown;
     readonly preserve: (...keys: string[]) => void;
-    readonly tag?: string;
   }) => unknown;
-  readonly deserialize?: (
-    el: HtmlElementLike,
-    ctx: { readonly html: string; readonly tag: string }
-  ) => unknown;
   readonly encode?: (ctx: {
     readonly node: Record<string, unknown>;
     readonly pluginState?: unknown;
@@ -541,49 +294,22 @@ interface ResolvedHtmlPropertyCodec {
   }) => HtmlEncodedDescriptor | null | undefined;
   readonly match: readonly HtmlMatchRule[];
   readonly order: number;
-  readonly pluginKey: string;
   readonly pluginState?: unknown;
   readonly priority: number;
   readonly propKey: string;
 }
+
 interface ResolvedHtmlCodecs {
   readonly elementByType: ReadonlyMap<string, ResolvedHtmlElementCodec>;
   readonly elementList: readonly ResolvedHtmlElementCodec[];
-  readonly hasStoreSpecs: boolean;
-  readonly imageType: 'image' | 'img' | undefined;
   readonly knownKeys: ReadonlySet<string>;
   readonly markByKey: ReadonlyMap<string, ResolvedHtmlPropertyCodec>;
   readonly markList: readonly ResolvedHtmlPropertyCodec[];
   readonly propertyByKey: ReadonlyMap<string, ResolvedHtmlPropertyCodec>;
   readonly propertyList: readonly ResolvedHtmlPropertyCodec[];
-  readonly ruleTags: ReadonlySet<string> | null;
   readonly useHeadingLevel: boolean;
-  readonly useTableRow: boolean;
   readonly useTableSchema: boolean;
 }
-
-const RAW_PLUGINS_CACHE = new WeakMap<readonly Plugin[], CompiledPlugins>();
-const CODECS_CACHE = new WeakMap<
-  CompiledPlugins,
-  Map<object | null, ResolvedHtmlCodecs | null>
->();
-
-const computeRuleTags = (
-  elements: readonly ResolvedHtmlElementCodec[],
-  props: readonly ResolvedHtmlPropertyCodec[]
-): ReadonlySet<string> | null => {
-  const tags = new Set<string>();
-  for (const list of [elements, props] as const) {
-    for (const c of list) {
-      for (const r of c.match) {
-        if (!r.tag) return null;
-        if (typeof r.tag === 'string') tags.add(r.tag.toLowerCase());
-        else for (const t of r.tag) tags.add(t.toLowerCase());
-      }
-    }
-  }
-  return tags;
-};
 
 function resolvePluginHtmlCodecs(
   options:
@@ -594,250 +320,190 @@ function resolvePluginHtmlCodecs(
     | undefined
 ): ResolvedHtmlCodecs | null {
   const rawPlugins = options?.plugins;
-  let compiled: CompiledPlugins | null = options?.compiledPlugins ?? null;
-  if (!compiled) {
-    if (
-      isRecord(rawPlugins) &&
-      typeof rawPlugins.getFacet === 'function' &&
-      rawPlugins.pluginKeys instanceof Set
-    ) {
-      compiled = rawPlugins as unknown as CompiledPlugins;
-    } else if (Array.isArray(rawPlugins) && rawPlugins.length > 0) {
-      compiled = RAW_PLUGINS_CACHE.get(rawPlugins as readonly Plugin[]) ?? null;
-      if (!compiled) {
-        compiled = compilePlugins(rawPlugins as readonly Plugin[]);
-        RAW_PLUGINS_CACHE.set(rawPlugins as readonly Plugin[], compiled);
-      }
-    }
-  }
+  const compiled: CompiledPlugins | null =
+    options?.compiledPlugins ??
+    (isRecord(rawPlugins) &&
+    typeof rawPlugins.getFacet === 'function' &&
+    rawPlugins.pluginKeys instanceof Set
+      ? (rawPlugins as unknown as CompiledPlugins)
+      : Array.isArray(rawPlugins) && rawPlugins.length > 0
+        ? compilePlugins(rawPlugins as readonly Plugin[])
+        : null);
   if (!compiled) return null;
 
-  const schemaKey =
-    options?.schema && typeof options.schema === 'object'
-      ? options.schema
-      : null;
-  let bySchema = CODECS_CACHE.get(compiled);
-  let base: ResolvedHtmlCodecs | null | undefined = bySchema?.get(schemaKey);
+  const elementByType = new Map<string, ResolvedHtmlElementCodec>();
+  const markByKey = new Map<string, ResolvedHtmlPropertyCodec>();
+  const propertyByKey = new Map<string, ResolvedHtmlPropertyCodec>();
+  const seenKeys = new Set<string>(compiled.pluginKeys);
+  const schemaInputs = collectSchemaContributions(
+    compiled.getFacet(schemaFacet),
+    undefined,
+    compiled.pluginKeys,
+    compiled.pluginOptions
+  );
+  const compiledSchema =
+    options?.schema &&
+    typeof options.schema === 'object' &&
+    'nodes' in options.schema &&
+    options.schema.nodes instanceof Map
+      ? (options.schema as import('../core').CompiledSchema)
+      : compileSchema(schemaInputs.defs, schemaInputs.schemaConfig);
+  for (const nodeType of compiledSchema.nodes.keys()) seenKeys.add(nodeType);
+  for (const [, alias] of schemaInputs.aliases) seenKeys.add(alias);
 
-  if (base === undefined) {
-    const elementByType = new Map<string, ResolvedHtmlElementCodec>();
-    const markByKey = new Map<string, ResolvedHtmlPropertyCodec>();
-    const propertyByKey = new Map<string, ResolvedHtmlPropertyCodec>();
-    const seenKeys = new Set<string>(compiled.pluginKeys);
-    const schemaInputs = collectSchemaContributions(
-      compiled.getFacet(schemaFacet),
-      undefined,
-      compiled.pluginKeys,
-      compiled.pluginOptions
-    );
-    const compiledSchema =
-      schemaKey &&
-      'nodes' in schemaKey &&
-      (schemaKey as { nodes?: unknown }).nodes instanceof Map
-        ? (schemaKey as import('../core').CompiledSchema)
-        : compileSchema(schemaInputs.defs, schemaInputs.schemaConfig);
-    for (const nodeType of compiledSchema.nodes.keys()) seenKeys.add(nodeType);
-    for (const [, alias] of schemaInputs.aliases) seenKeys.add(alias);
-
-    const storeSpecs = compiled.getFacet(pluginStoreFacet);
-    const propKeysByPlugin = new Map<string, string[]>();
-    const markKeys = collectSchemaMarkKeys(compiled, schemaInputs.aliases);
-    for (const contrib of compiled.getFacet(schemaFacet)) {
-      if (contrib.kind === 'property') {
-        const k = contrib.pluginKey ?? contrib.key;
-        const list = propKeysByPlugin.get(k) ?? [];
-        list.push(contrib.key);
-        propKeysByPlugin.set(k, list);
-      } else if (contrib.kind === 'raw') {
-        const k = contrib.pluginKey ?? '';
-        const declared = evaluateRawSchema(
-          contrib.schema,
-          k,
-          compiled,
-          schemaInputs.aliases
-        );
-        const props = declared ? asRec(declared.properties) : null;
-        if (k && props) propKeysByPlugin.set(k, Object.keys(props));
+  const storeSpecs = compiled.getFacet(pluginStoreFacet);
+  const resolvePluginState = (key: string): unknown => {
+    if (options?.editor) {
+      try {
+        return getPluginStore(options.editor, key).get();
+      } catch {
+        return undefined;
       }
     }
+    const spec = storeSpecs.get(key);
+    const init = spec?.initialState;
+    return typeof init === 'function' ? init() : init;
+  };
 
-    let order = 0;
-    for (const [key, rawEntry] of compiled.getFacet(formatFacet).get('html') ??
-      []) {
-      if (key === 'html') continue;
-      const rawCodec = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
-      if (!isRecord(rawCodec)) continue;
-      const nodeType = schemaInputs.aliases.get(key) ?? key;
-      const nodeSchema = compiledSchema.nodes.get(nodeType);
-      const init = storeSpecs.get(key)?.initialState;
-      const pluginState = typeof init === 'function' ? init() : init;
-      const match = Array.isArray(rawCodec.match)
-        ? (rawCodec.match.filter(isRecord) as HtmlMatchRule[])
-        : [];
-      const priority =
-        typeof rawCodec.priority === 'number' &&
-        Number.isFinite(rawCodec.priority)
-          ? rawCodec.priority
-          : 0;
-      const decode = asFn<ResolvedHtmlElementCodec['decode']>(rawCodec.decode);
-      const deserialize = asFn<ResolvedHtmlElementCodec['deserialize']>(
-        rawCodec.deserialize
+  const propKeysByPlugin = new Map<string, string[]>();
+  const markKeys = collectSchemaMarkKeys(compiled, schemaInputs.aliases);
+  for (const contrib of compiled.getFacet(schemaFacet)) {
+    if (contrib.kind === 'property') {
+      const k = contrib.pluginKey ?? contrib.key;
+      const list = propKeysByPlugin.get(k) ?? [];
+      list.push(contrib.key);
+      propKeysByPlugin.set(k, list);
+    } else if (contrib.kind === 'raw') {
+      const k = contrib.pluginKey ?? '';
+      const declared = evaluateRawSchema(
+        contrib.schema,
+        k,
+        compiled,
+        schemaInputs.aliases
       );
-      const encode = asFn<ResolvedHtmlElementCodec['encode']>(rawCodec.encode);
-      order += 1;
-
-      if (!nodeSchema) {
-        if (
-          (rawCodec.__isMark || markKeys.has(key)) &&
-          rawCodec.createsElement !== true
-        ) {
-          markByKey.set(key, {
-            decode,
-            deserialize,
-            encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
-            match,
-            order,
-            pluginKey: key,
-            pluginState,
-            priority,
-            propKey:
-              (typeof rawCodec.__key === 'string' && rawCodec.__key) || key,
-          });
-          continue;
-        }
-        const propKeys = propKeysByPlugin.get(key);
-        if (propKeys && rawCodec.createsElement !== true) {
-          const propKey = propKeys.length === 1 ? propKeys[0] : key;
-          propertyByKey.set(propKey, {
-            decode,
-            deserialize,
-            encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
-            match,
-            order,
-            pluginKey: key,
-            pluginState,
-            priority,
-            propKey,
-          });
-          continue;
-        }
+      const props = declared ? asRec(declared.properties) : null;
+      if (k && props) {
+        propKeysByPlugin.set(k, Object.keys(props));
       }
-
-      elementByType.set(nodeType, {
-        continuation: asFn<ResolvedHtmlElementCodec['continuation']>(
-          rawCodec.continuation
-        ),
-        createsElement:
-          rawCodec.createsElement === true &&
-          (Boolean(propKeysByPlugin.get(key)) || !nodeSchema),
-        decode,
-        deserialize,
-        encode,
-        hasContentRoots: Boolean(
-          nodeSchema?.contentRoots &&
-          Object.keys(nodeSchema.contentRoots).length > 0
-        ),
-        isInline: Boolean(nodeSchema?.inline),
-        isVoid: Boolean(nodeSchema?.void),
-        match,
-        order,
-        pluginKey: key,
-        pluginState,
-        prepareDocument: asFn<ResolvedHtmlElementCodec['prepareDocument']>(
-          rawCodec.prepareDocument
-        ),
-        priority,
-        serialize: asFn<ResolvedHtmlElementCodec['serialize']>(
-          rawCodec.serialize
-        ),
-        type: nodeType,
-      });
     }
-
-    if (
-      !elementByType.size &&
-      !markByKey.size &&
-      !propertyByKey.size &&
-      ![...seenKeys].some((k) => KNOWN_BUILTIN_KEYS.has(k))
-    ) {
-      base = null;
-    } else {
-      const elementList = sortCodecs(elementByType);
-      const propertyList = sortCodecs(propertyByKey);
-      const { nodes } = compiledSchema;
-      base = {
-        elementByType,
-        elementList,
-        hasStoreSpecs: storeSpecs.size > 0,
-        imageType: nodes.has('img')
-          ? 'img'
-          : nodes.has('image')
-            ? 'image'
-            : undefined,
-        knownKeys: seenKeys,
-        markByKey,
-        markList: sortCodecs(markByKey),
-        propertyByKey,
-        propertyList,
-        ruleTags: computeRuleTags(elementList, propertyList),
-        useHeadingLevel: seenKeys.has('heading') && !seenKeys.has('h1'),
-        useTableRow:
-          (nodes.has('tableRow') || nodes.has('table')) && !nodes.has('tr'),
-        useTableSchema: schemaKey != null && seenKeys.has('tableCell'),
-      };
-    }
-
-    if (!bySchema) CODECS_CACHE.set(compiled, (bySchema = new Map()));
-    bySchema.set(schemaKey, base);
   }
 
-  if (!base || !options?.editor || !base.hasStoreSpecs) return base;
-  const ed = options.editor;
-  const hydrate = <T extends { pluginKey: string; pluginState?: unknown }>(
-    list: readonly T[]
-  ) =>
-    list.map((c) => {
-      try {
-        const next = getPluginStore(ed, c.pluginKey).get();
-        return next === c.pluginState ? c : { ...c, pluginState: next };
-      } catch {
-        return c;
+  let order = 0;
+  const htmlFormats = compiled.getFacet(formatFacet).get('html');
+  for (const [key, rawEntry] of htmlFormats ?? []) {
+    if (key === 'html') continue;
+    const rawCodec = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
+    if (!isRecord(rawCodec)) continue;
+    const nodeType = schemaInputs.aliases.get(key) ?? key;
+    const nodeSchema = compiledSchema.nodes.get(nodeType);
+    const pluginState = resolvePluginState(key);
+    const match = Array.isArray(rawCodec.match)
+      ? (rawCodec.match.filter(isRecord) as HtmlMatchRule[])
+      : [];
+    const priority =
+      typeof rawCodec.priority === 'number' &&
+      Number.isFinite(rawCodec.priority)
+        ? rawCodec.priority
+        : 0;
+    const decode = asFn<ResolvedHtmlElementCodec['decode']>(rawCodec.decode);
+    const encode = asFn<ResolvedHtmlElementCodec['encode']>(rawCodec.encode);
+    order += 1;
+
+    if (!nodeSchema) {
+      if (rawCodec.__isMark || markKeys.has(key)) {
+        markByKey.set(key, {
+          decode,
+          encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
+          match,
+          order,
+          pluginState,
+          priority,
+          propKey: key,
+        });
+        continue;
       }
+      const propKeys = propKeysByPlugin.get(key);
+      if (propKeys && rawCodec.createsElement !== true) {
+        const propKey = propKeys.length === 1 ? propKeys[0] : key;
+        propertyByKey.set(propKey, {
+          decode,
+          encode: encode as unknown as ResolvedHtmlPropertyCodec['encode'],
+          match,
+          order,
+          pluginState,
+          priority,
+          propKey,
+        });
+        continue;
+      }
+    }
+
+    elementByType.set(nodeType, {
+      createsElement:
+        rawCodec.createsElement === true &&
+        Boolean(propKeysByPlugin.get(key)) &&
+        !nodeSchema,
+      decode,
+      encode,
+      hasContentRoots: Boolean(
+        nodeSchema?.contentRoots &&
+        Object.keys(nodeSchema.contentRoots).length > 0
+      ),
+      isInline: Boolean(nodeSchema?.inline),
+      isVoid: Boolean(nodeSchema?.void),
+      match,
+      order,
+      pluginState,
+      prepareDocument: asFn<ResolvedHtmlElementCodec['prepareDocument']>(
+        rawCodec.prepareDocument
+      ),
+      priority,
+      serialize: asFn<ResolvedHtmlElementCodec['serialize']>(
+        rawCodec.serialize
+      ),
+      type: nodeType,
     });
-  const elementList = hydrate(base.elementList);
-  const markList = hydrate(base.markList);
-  const propertyList = hydrate(base.propertyList);
+  }
+
+  if (
+    !elementByType.size &&
+    !markByKey.size &&
+    !propertyByKey.size &&
+    ![...seenKeys].some((key) => KNOWN_BUILTIN_KEYS.has(key))
+  ) {
+    return null;
+  }
+
   return {
-    ...base,
-    elementByType: new Map(elementList.map((c) => [c.type, c])),
-    elementList,
-    markByKey: new Map(markList.map((c) => [c.propKey, c])),
-    markList,
-    propertyByKey: new Map(propertyList.map((c) => [c.propKey, c])),
-    propertyList,
+    elementByType,
+    elementList: sortCodecs(elementByType),
+    knownKeys: seenKeys,
+    markByKey,
+    markList: sortCodecs(markByKey),
+    propertyByKey,
+    propertyList: sortCodecs(propertyByKey),
+    useHeadingLevel: seenKeys.has('heading') && !seenKeys.has('h1'),
+    useTableSchema: options?.schema != null && seenKeys.has('tableCell'),
   };
 }
 
-const matchesHtmlRules = (
+function matchesHtmlRules(
   rules: readonly HtmlMatchRule[],
   tag: string,
   attrs: Readonly<Record<string, string>>
-): boolean => {
+): boolean {
   if (!rules.length) return false;
   const lowerTag = tag.toLowerCase();
   let styleMap: Readonly<Record<string, string>> | undefined;
-  return rules.some(
-    (rule) =>
-      (!rule.className ||
-        (attrs.class ?? '').split(/\s+/).includes(rule.className)) &&
-      matchesSingleHtmlRule(
-        rule as unknown as Record<string, unknown>,
-        lowerTag,
-        attrs,
-        rule.style ? (styleMap ??= parseCss(attrs.style)) : {}
-      )
+  return rules.some((rule) =>
+    matchesSingleHtmlRule(
+      rule as unknown as Record<string, unknown>,
+      lowerTag,
+      attrs,
+      rule.style ? (styleMap ??= parseInlineStyleDecls(attrs.style)) : {}
+    )
   );
-};
+}
 
 const formatEncodedAttrs = (
   attrs: Readonly<Record<string, boolean | string | undefined>>
@@ -862,7 +528,7 @@ function collectReferencedHeadingFragments(
         try {
           fragments.add(decodeURIComponent(rawFrag));
         } catch {
-          // ignore codec error
+          // Keep raw fragment when percent-encoding is malformed.
         }
       }
       if (desc.children.length) walk(desc.children);
@@ -875,7 +541,7 @@ function collectReferencedHeadingFragments(
 function applyHeadingAnchorAttrs(
   node: Descendant,
   rendered: string,
-  refs: ReadonlySet<string>
+  referencedFragments: ReadonlySet<string>
 ): string {
   if (!isElementNode(node)) return rendered;
   const headingTag = /^h[1-6]$/.test(node.type)
@@ -894,35 +560,35 @@ function applyHeadingAnchorAttrs(
       : null;
   const extraAttrs = bookmark
     ? ` id="${escapeHtmlAttr(bookmark)}" data-bookmark="${escapeHtmlAttr(bookmark)}"`
-    : nodeId && refs.has(`heading-${nodeId}`)
+    : nodeId && referencedFragments.has(`heading-${nodeId}`)
       ? ` id="${escapeHtmlAttr(`heading-${nodeId}`)}"`
       : '';
   const openPrefix = `<${headingTag}`;
   if (!extraAttrs || !rendered.startsWith(openPrefix)) return rendered;
   const gt = rendered.indexOf('>', openPrefix.length);
-  return (gt !== -1 ? rendered.slice(0, gt) : rendered).includes(' id=')
+  const openTag = gt !== -1 ? rendered.slice(0, gt) : rendered;
+  return openTag.includes(' id=')
     ? rendered
     : `${openPrefix}${extraAttrs}${rendered.slice(openPrefix.length)}`;
 }
 
-const injectAttrsIntoOpeningTag = (
+function injectAttrsIntoOpeningTag(
   html: string,
   extraAttrs: Readonly<Record<string, boolean | string | undefined>>
-) => {
+): string {
   const { style, ...attrs } = extraAttrs;
   const formatted =
     formatEncodedAttrs(attrs) +
     (typeof style === 'string' ? ` style="${escapeHtmlAttr(style)}"` : '');
-  return formatted
-    ? html.replace(
-        /<([a-z][^>\s/]*(?:[^>"']|"[^"]*"|'[^']*')*)>/i,
-        (_, body: string) =>
-          body.endsWith('/')
-            ? `<${body.slice(0, -1)}${formatted}/>`
-            : `<${body}${formatted}>`
-      )
-    : html;
-};
+  if (!formatted) return html;
+  return html.replace(
+    /<([a-z][^>\s/]*(?:[^>"']|"[^"]*"|'[^']*')*)>/i,
+    (_, body: string) =>
+      body.endsWith('/')
+        ? `<${body.slice(0, -1)}${formatted}/>`
+        : `<${body}${formatted}>`
+  );
+}
 
 type SerializeNodesOptions = Pick<
   HtmlSerializeOptions,
@@ -933,10 +599,12 @@ type SerializeNodesOptions = Pick<
 };
 
 /** Serializes a document value or node list into an HTML string. */
-export const serializeNodesToHtml = (
+export function serializeNodesToHtml(
   source: DocumentValue | readonly Descendant[],
   options?: SerializeNodesOptions
-) => serializeHtmlContent(source, options, []);
+): string {
+  return serializeHtmlContent(source, options, []);
+}
 
 function serializeHtmlContent(
   source: DocumentValue | readonly Descendant[],
@@ -972,17 +640,19 @@ function serializeHtmlContent(
     const nodes = includeEditorAttrs
       ? rawChildren
       : stripEditorMetadataFromNodes(rawChildren);
-    const refs = collectReferencedHeadingFragments(nodes);
+    const referencedFragments = collectReferencedHeadingFragments(nodes);
 
     const serializeNode = (
       node: Descendant,
       path: readonly number[],
-      pre = false,
-      listPos = 1
+      preformatted = false,
+      listPosition = 1
     ): string => {
       if (!isElementNode(node)) {
         const html = renderBasicNodeToHtml(node, path, includeEditorAttrs);
-        let leafHtml = pre ? html : html.replaceAll(/\r\n?|\n/g, '<br>');
+        let leafHtml = preformatted
+          ? html
+          : html.replaceAll(/\r\n?|\n/g, '<br>');
         const leafRec = node as Record<string, unknown>;
         for (const mc of codecs?.markList ?? []) {
           const value = leafRec[mc.propKey];
@@ -1001,19 +671,19 @@ function serializeHtmlContent(
                 }) ?? '';
             }
           } catch {
-            // ignore codec error
+            // Ignore failing mark encoder
           }
         }
         const styles: string[] = [];
         for (const [key, css] of STYLE_MARK_CSS) {
-          const val = node[key];
+          const value = node[key];
           if (
             !leafHtml.includes(`${css}:`) &&
             known?.has(key) &&
-            typeof val === 'string' &&
-            !isUnsafeCssValue(val)
+            typeof value === 'string' &&
+            !isUnsafeCssValue(value)
           ) {
-            styles.push(`${css}: ${val}`);
+            styles.push(`${css}: ${value}`);
           }
         }
         if (styles.length) {
@@ -1029,6 +699,7 @@ function serializeHtmlContent(
       const nodeRec = node as Record<string, unknown>;
       const extraAttrs: Record<string, boolean | string | undefined> = {};
       const blockStyle: string[] = [];
+
       if (known?.has('lineHeight')) {
         if (typeof node.lineHeight === 'number') {
           blockStyle.push(`line-height: ${node.lineHeight}`);
@@ -1087,21 +758,24 @@ function serializeHtmlContent(
                   ? `${extraAttrs.style}; ${safe}`
                   : safe;
               }
-            } else if (v !== undefined) extraAttrs[k] = v;
+            } else if (v !== undefined) {
+              extraAttrs[k] = v;
+            }
           }
         } catch {
-          // ignore codec error
+          // Ignore failing property encoder
         }
       }
 
       const { tag } = defaultElementSpec(node);
       let listIndex = 0;
-      let prevList: unknown;
+      let previousList: unknown;
       const childrenHtml = node.children
         .map((child, idx) => {
-          const curList = isElementNode(child) ? child.listId : undefined;
-          listIndex = curList && curList === prevList ? listIndex + 1 : 1;
-          prevList = curList;
+          const currentList = isElementNode(child) ? child.listId : undefined;
+          listIndex =
+            currentList && currentList === previousList ? listIndex + 1 : 1;
+          previousList = currentList;
           const display =
             node.type === 'reference'
               ? (node.alias ?? node.label ?? node.ref)
@@ -1111,7 +785,7 @@ function serializeHtmlContent(
               ? { ...child, text: display }
               : child,
             [...path, idx],
-            pre || tag === 'pre',
+            preformatted || tag === 'pre',
             listIndex
           );
         })
@@ -1134,7 +808,7 @@ function serializeHtmlContent(
         });
         const li = `<li${attrs} style="margin-left: ${indent * 24}px">${childrenHtml}</li>`;
         return node.listType === 'numbered'
-          ? `<ol start="${listPos}">${li}</ol>`
+          ? `<ol start="${listPosition}">${li}</ol>`
           : `<ul>${li}</ul>`;
       }
       if (
@@ -1142,7 +816,7 @@ function serializeHtmlContent(
         !includeEditorAttrs &&
         (codecs?.useTableSchema ||
           node.type !== 'table' ||
-          Object.keys(node).some((k) => k !== 'type' && k !== 'children'))
+          Object.keys(node).some((key) => key !== 'type' && key !== 'children'))
       ) {
         const tableHtml = encodeHtmlTableNode(node, childrenHtml);
         if (tableHtml !== undefined) return tableHtml;
@@ -1174,7 +848,7 @@ function serializeHtmlContent(
       }
 
       const finish = (html: string) =>
-        applyHeadingAnchorAttrs(node, html, refs);
+        applyHeadingAnchorAttrs(node, html, referencedFragments);
       const withExtra = (html: string) =>
         Object.keys(extraAttrs).length
           ? injectAttrsIntoOpeningTag(html, extraAttrs)
@@ -1210,6 +884,7 @@ function serializeHtmlContent(
           return finish(withExtra(serialized));
         }
       }
+
       if (tag === 'div') {
         warnings.push({
           action: 'replaced',
@@ -1238,11 +913,14 @@ function serializeHtmlContent(
           ? `${shell.slice(0, slotIdx)}${childrenHtml}${shell.slice(slotIdx + HTML_SLOT_MARKER.length)}`
           : renderBasicNodeToHtml(node, path, includeEditorAttrs)
       );
-      return node.type === 'image' &&
+      if (
+        node.type === 'image' &&
         known?.has('image') &&
         combined.startsWith('<img ')
-        ? `<figure class="editor-image">${combined}<figcaption></figcaption></figure>`
-        : finish(combined);
+      ) {
+        return `<figure class="editor-image">${combined}<figcaption></figcaption></figure>`;
+      }
+      return finish(combined);
     };
 
     const html = nodes.map((node, i) => serializeNode(node, [i])).join('');
@@ -1267,272 +945,24 @@ function serializeHtmlContent(
   return includeEditorAttrs ? out : stripEditorAttrsFromHtml(out);
 }
 
-export function serializeEditorNodesToHtml(
-  editor: Editor,
+function measureHtmlTreeStats(
   nodes: readonly Descendant[],
-  basePath: Path = [],
-  richOptions?: Readonly<{
-    readonly renderFallback: (el: ElementNode, path: Path) => string;
-    readonly serializeTable?: (
-      el: ElementNode,
-      path: Path,
-      renderChildren: (
-        children: readonly Descendant[],
-        basePath: Path
-      ) => string
-    ) => string | null | undefined;
-  }>
-): string {
-  const port = !basePath.length ? editor.getPort(HtmlCodecPort) : null;
-  if (!richOptions) {
-    return port
-      ? port.serialize(nodes)
-      : serializeHtmlContent(
-          nodes,
-          {
-            compiledPlugins: editor.state.plugins,
-            editor,
-            schema: editor.state.schema,
-          } as SerializeNodesOptions,
-          []
-        );
-  }
-  const encoders = new Map<string, HtmlCodecDescriptor>();
-  for (const [k, raw] of facet(editor, formatFacet).get('html') ?? []) {
-    const v = Array.isArray(raw) ? raw[0] : raw;
-    if (isObj(v) && (isFunction(v.encode) || isFunction(v.serialize))) {
-      encoders.set(k, v);
+  depth = 1
+): { maxDepth: number; nodeCount: number } {
+  let maxDepth = 0;
+  let nodeCount = 0;
+  for (const node of nodes) {
+    nodeCount += 1;
+    if (depth > maxDepth) maxDepth = depth;
+    if (isElementNode(node) && node.children.length) {
+      const { maxDepth: childDepth, nodeCount: childCount } =
+        measureHtmlTreeStats(node.children, depth + 1);
+      nodeCount += childCount;
+      if (childDepth > maxDepth) maxDepth = childDepth;
     }
   }
-  const renderEl = (n: ElementNode, path: Path): string => {
-    const kids = (c: readonly Descendant[] = n.children, p: Path = path) =>
-      renderList(c, p);
-    const elCodec = encoders.get(n.type);
-    if (elCodec && isFunction(elCodec.encode)) {
-      const childrenHtml = kids();
-      try {
-        const rendered = renderEncodedDescriptor(
-          elCodec.encode({
-            childrenHtml,
-            content: childrenHtml,
-            element: n,
-            node: n,
-            preserve: NOOP_PRESERVE,
-            renderChildren: () => childrenHtml,
-          }),
-          childrenHtml,
-          { rawStrings: true }
-        );
-        if (rendered !== null) return rendered;
-      } catch {
-        // ignore codec error
-      }
-    }
-    const tableHtml = richOptions.serializeTable?.(n, path, kids);
-    if (tableHtml != null) return tableHtml;
-    const { type } = n;
-    if (type === 'link' || type === 'a') {
-      const dest = isString(n.url)
-        ? decideInterchangeUrl('navigation', n.url)
-        : null;
-      return `<a${dest?.ok ? ` href="${escapeHtmlAttr(dest.url)}"` : ''}${serializeAttrs(
-        {
-          rel: isString(n.rel) ? n.rel : undefined,
-          target: isString(n.target) && n.target ? n.target : undefined,
-          title: isString(n.title) ? n.title : undefined,
-        }
-      )}>${kids()}</a>`;
-    }
-    if (
-      type === 'codeBlock' ||
-      type === 'code_block' ||
-      type === 'code-block'
-    ) {
-      const trailing = plainTextOf(n).match(/\n+$/)?.[0].length ?? 0;
-      const lang =
-        (isString(n.language) && n.language) ||
-        (isString(n.lang) && n.lang) ||
-        undefined;
-      return `<pre${serializeAttrs(undefined, undefined, undefined, {
-        'data-editor-html-code-trailing-newlines':
-          trailing > 0 ? String(trailing) : undefined,
-        'data-editor-html-language': lang,
-      })}><code>${kids()}</code></pre>`;
-    }
-    if (/^(?:image|img|mediaEmbed|media_embed)$/.test(type)) {
-      const isEmbed = type.startsWith('media');
-      const src = sanitizeUrl(isString(n.url) ? n.url : '') || undefined;
-      const w =
-        typeof n.width === 'number' && Number.isFinite(n.width)
-          ? `${n.width}px`
-          : isString(n.width) && !isUnsafeCssValue(n.width)
-            ? n.width
-            : undefined;
-      const body = isEmbed
-        ? `<iframe${serializeAttrs({ src })}></iframe>`
-        : `<img${serializeAttrs({ alt: isString(n.alt) ? n.alt : '', height: typeof n.naturalHeight === 'number' ? String(n.naturalHeight) : undefined, src, width: typeof n.naturalWidth === 'number' ? String(n.naturalWidth) : undefined })} />`;
-      return `<figure${serializeAttrs(
-        {
-          class: isEmbed ? 'editor-media-embed' : 'editor-image',
-          style: w ? serializeStyle({ width: w }) || undefined : undefined,
-        },
-        undefined,
-        undefined,
-        isEmbed
-          ? {
-              'data-editor-html-media-provider':
-                isString(n.provider) && n.provider ? n.provider : undefined,
-              'data-editor-html-media-source-url':
-                isString(n.sourceUrl) && n.sourceUrl ? n.sourceUrl : undefined,
-              'data-editor-html-media-url': src,
-              'data-editor-html-media-width': w,
-            }
-          : undefined
-      )}>${body}${plainTextOf(n) ? `<figcaption>${kids()}</figcaption>` : ''}</figure>`;
-    }
-    if (type === 'paragraph' || type === 'p') return `<p>${kids()}</p>`;
-    if (type === 'heading' || /^h[1-6]$/.test(type)) {
-      const level =
-        type === 'heading'
-          ? typeof n.level === 'number' && n.level >= 1 && n.level <= 6
-            ? n.level
-            : 1
-          : Number(type[1]);
-      return `<h${level}>${kids()}</h${level}>`;
-    }
-    if (type === 'blockquote' || type === 'block-quote') {
-      return `<blockquote>${kids()}</blockquote>`;
-    }
-    return richOptions.renderFallback(n, path);
-  };
-  const renderList = (
-    list: readonly Descendant[],
-    parentPath: Path
-  ): string => {
-    const parts: string[] = [];
-    for (let i = 0; i < list.length;) {
-      const node = list[i];
-      if (isTextNode(node)) {
-        let inner = escapeHtmlText(node.text.replaceAll('\uFEFF', ''));
-        const handled = new Set<string>();
-        for (const [k, v] of Object.entries(node)) {
-          if (k === 'text' || v == null || v === false) continue;
-          const enc = encoders.get(k);
-          if (!enc || !isFunction(enc.encode)) continue;
-          try {
-            const rendered = renderEncodedDescriptor(
-              enc.encode({ leaf: node, mark: k, node, value: v }),
-              inner,
-              { defaultTag: 'span', rawStrings: true }
-            );
-            if (rendered !== null) {
-              inner = rendered;
-              handled.add(k);
-            }
-          } catch {
-            // ignore codec error
-          }
-        }
-        const rec = node as Record<string, unknown>;
-        for (const [k, tag] of CLIPBOARD_MARK_TAGS) {
-          if (!handled.has(k) && rec[k]) inner = `<${tag}>${inner}</${tag}>`;
-        }
-        if (
-          !handled.has('script') &&
-          (node.script === 'sub' || node.script === 'sup')
-        ) {
-          inner = `<${node.script}>${inner}</${node.script}>`;
-        }
-        const styles = STYLE_MARK_CSS.flatMap(([k, css]) => {
-          if (handled.has(k)) return [];
-          const val = rec[k];
-          const cssVal =
-            k === 'fontSize' && typeof val === 'number'
-              ? `${val}px`
-              : isString(val)
-                ? val
-                : '';
-          return cssVal && !isUnsafeCssValue(cssVal)
-            ? [`${css}: ${cssVal}`]
-            : [];
-        });
-        parts.push(
-          styles.length
-            ? `<span style="${escapeHtmlAttr(styles.join('; '))}">${inner}</span>`
-            : inner
-        );
-        i += 1;
-        continue;
-      }
-      if (port && hasIndentProp(node)) {
-        const start = i;
-        do {
-          i += 1;
-        } while (i < list.length && hasIndentProp(list[i]));
-        parts.push(port.serialize(list.slice(start, i)));
-        continue;
-      }
-      if (isModernList(node)) {
-        const listTag = listKind(node) === 'numbered' ? 'ol' : 'ul';
-        const items: string[] = [];
-        while (i < list.length && isModernList(list[i])) {
-          const item = list[i] as ElementNode;
-          const itemType = listKind(item) ?? 'bulleted';
-          if ((itemType === 'numbered' ? 'ol' : 'ul') !== listTag) break;
-          const numStr = (v: unknown) =>
-            typeof v === 'number' ? String(v) : undefined;
-          items.push(
-            `<li${serializeAttrs(undefined, undefined, undefined, {
-              'data-editor-html-checked':
-                typeof item.checked === 'boolean'
-                  ? String(item.checked)
-                  : undefined,
-              'data-editor-html-indent': numStr(item.indent),
-              'data-editor-html-list-id': isString(item.listId)
-                ? item.listId
-                : undefined,
-              'data-editor-html-list-start': numStr(item.listStart),
-              'data-editor-html-list-style': isString(item.listStyle)
-                ? item.listStyle
-                : undefined,
-              'data-editor-html-list-type': itemType,
-            })}>${renderList(item.children, [...parentPath, i])}</li>`
-          );
-          i += 1;
-        }
-        parts.push(`<${listTag}>${items.join('')}</${listTag}>`);
-        continue;
-      }
-      parts.push(renderEl(node, [...parentPath, i]));
-      i += 1;
-    }
-    return parts.join('');
-  };
-  return renderList(nodes, basePath);
+  return { maxDepth, nodeCount };
 }
-
-const clipboardCodec = (editor: Editor) => ({
-  parse: (html: string): readonly Descendant[] => {
-    const codec = editor.getPort(HtmlCodecPort);
-    if (codec) return codec.parse(html);
-    const { plugins, schema } = editor.state;
-    const htmlCodecs = plugins.getFacet(formatFacet).get('html');
-    const knownMarkKeys = new Set<string>(plugins.pluginKeys);
-    for (const k of htmlCodecs?.keys() ?? []) knownMarkKeys.add(k);
-    return compileHtmlToNodes(html, {
-      allowImages:
-        schema.nodes.has('img') ||
-        schema.nodes.has('image') ||
-        plugins.pluginKeys.has('img') ||
-        plugins.pluginKeys.has('image'),
-      htmlCodecs,
-      knownMarkKeys,
-      schema,
-    });
-  },
-  serialize: (nodes: readonly Descendant[]): string =>
-    serializeEditorNodesToHtml(editor, nodes),
-});
 
 const AUTO_CLOSE_RULES: Readonly<
   Record<string, readonly [readonly string[], readonly string[]]>
@@ -1564,6 +994,10 @@ function autoCloseImpliedTag(openStack: string[], tag: string): void {
   }
 }
 
+const LOSSLESS_HTML_TAGS: ReadonlySet<string> = new Set(
+  words('base link meta noscript param script style template title')
+);
+
 type HtmlImportIssue = {
   action: 'removed' | 'unwrapped';
   impact: 'lossless' | 'lossy';
@@ -1577,8 +1011,8 @@ function inspectHtmlSecurityAndDepth(
   codecs: ResolvedHtmlCodecs | null = null
 ) {
   let hasStructure = false;
-  let inlineOnly = true;
-  let needsCodec = codecs?.elementList.some((c) => c.prepareDocument) ?? false;
+  let needsCodec =
+    codecs?.elementList.some((codec) => codec.prepareDocument) ?? false;
   const issues = new Map<string, HtmlImportIssue>();
   const report = (
     tag: string,
@@ -1588,11 +1022,13 @@ function inspectHtmlSecurityAndDepth(
     message?: string
   ) => {
     const key = `${tag}:${kind}`;
-    const cur = issues.get(key);
+    const existing = issues.get(key);
     if (
-      cur &&
-      cur.impact === 'lossy' &&
-      (impact !== 'lossy' || cur.action === 'removed' || action !== 'removed')
+      existing &&
+      existing.impact === 'lossy' &&
+      (impact !== 'lossy' ||
+        existing.action === 'removed' ||
+        action !== 'removed')
     ) {
       return;
     }
@@ -1607,14 +1043,14 @@ function inspectHtmlSecurityAndDepth(
   const inspectAttrs = (tag: string, rawAttrs: string) => {
     if (!rawAttrs.length) return;
     forEachHtmlAttr(rawAttrs, (attrName, attrVal) => {
-      const d = decideHtmlAttribute(tag, attrName, attrVal);
-      if (d && 'removal' in d) {
+      const decision = decideHtmlAttribute(tag, attrName, attrVal);
+      if (decision && 'removal' in decision) {
         report(
           tag,
-          d.removal.kind,
-          d.removal.impact,
-          d.removal.action,
-          d.removal.message
+          decision.removal.kind,
+          decision.removal.impact,
+          decision.removal.action,
+          decision.removal.message
         );
       } else if (
         (attrName === 'href' || attrName === 'xlink:href') &&
@@ -1630,14 +1066,13 @@ function inspectHtmlSecurityAndDepth(
   const openStack: string[] = [];
   const voidCodecs =
     codecs?.elementList.filter((c) => c.isVoid && !c.hasContentRoots) ?? [];
-  const ruleTags = codecs?.ruleTags ?? null;
   let skipVoidTag: string | null = null;
   let skipVoidDepth = 0;
+
   const allowEmbed = Boolean(codecs?.knownKeys.has('mediaEmbed'));
 
   scanHtmlTokens(source, {
     onSkipRawTag: (tag, rawAttrs, isClose) => {
-      inlineOnly = false;
       if (skipVoidDepth !== 0 || isClose) return;
       if (tag === 'iframe' && allowEmbed) {
         inspectAttrs(tag, rawAttrs);
@@ -1665,19 +1100,14 @@ function inspectHtmlSecurityAndDepth(
       );
     },
     onTag: (tag, rawAttrs, isClose) => {
-      if (
-        inlineOnly &&
-        tag !== 'span' &&
-        !Object.hasOwn(HTML_MARK_TAG_MAP, tag)
-      ) {
-        inlineOnly = false;
-      }
       if (skipVoidDepth > 0) {
         if (tag === skipVoidTag) {
           if (isClose) {
             skipVoidDepth -= 1;
             if (skipVoidDepth === 0) skipVoidTag = null;
-          } else if (!VOID_HTML_TAGS.has(tag)) skipVoidDepth += 1;
+          } else if (!VOID_HTML_TAGS.has(tag)) {
+            skipVoidDepth += 1;
+          }
         }
         return;
       }
@@ -1686,35 +1116,30 @@ function inspectHtmlSecurityAndDepth(
         if (idx !== -1) openStack.length = idx;
         return;
       }
+
       let parsedAttrs: Readonly<Record<string, string>> | undefined;
       const getAttrs = () =>
         (parsedAttrs ??= rawAttrs.length ? parseHtmlAttrs(rawAttrs) : {});
-      const tagMayMatch = ruleTags === null || ruleTags.has(tag);
+
       if (codecs && !needsCodec) {
         if (/^(?:ol|ul|li|table|thead|tbody|tfoot|tr|th|td|pre)$/.test(tag)) {
           hasStructure = true;
         }
-        if (
+        const attrs = getAttrs();
+        needsCodec =
           (tag === 'details' && codecs.knownKeys.has('details')) ||
           (tag === 'table' && codecs.useTableSchema) ||
-          (tag === 'pre' && codecs.knownKeys.has('codeBlock'))
-        ) {
-          needsCodec = true;
-        } else if (tagMayMatch) {
-          const attrs = getAttrs();
-          needsCodec =
-            codecs.elementList.some((c) =>
-              matchesHtmlRules(c.match, tag, attrs)
-            ) ||
-            codecs.propertyList.some((c) =>
-              matchesHtmlRules(c.match, tag, attrs)
-            );
-        }
+          (tag === 'pre' && codecs.knownKeys.has('codeBlock')) ||
+          codecs.elementList.some((c) =>
+            matchesHtmlRules(c.match, tag, attrs)
+          ) ||
+          codecs.propertyList.some((c) =>
+            matchesHtmlRules(c.match, tag, attrs)
+          );
       }
       if (
         voidCodecs.length &&
         rawAttrs.length &&
-        tagMayMatch &&
         voidCodecs.some((c) => matchesHtmlRules(c.match, tag, getAttrs()))
       ) {
         if (!VOID_HTML_TAGS.has(tag)) {
@@ -1724,6 +1149,7 @@ function inspectHtmlSecurityAndDepth(
         maxTagDepth = Math.max(maxTagDepth, openStack.length + 1);
         return;
       }
+
       if (UNSAFE_HTML_TAGS.has(tag) && !(tag === 'iframe' && allowEmbed)) {
         report(
           tag,
@@ -1734,21 +1160,23 @@ function inspectHtmlSecurityAndDepth(
       }
       if (
         tag === 'canvas' &&
-        (!tagMayMatch ||
-          !codecs?.elementList.some((c) =>
-            matchesHtmlRules(c.match, tag, getAttrs())
-          ))
+        !codecs?.elementList.some((c) =>
+          matchesHtmlRules(c.match, tag, getAttrs())
+        )
       ) {
         report(tag, 'unsupported', 'lossy', 'unwrapped');
       }
       if (!UNSAFE_HTML_TAGS.has(tag) || (tag === 'iframe' && allowEmbed)) {
         inspectAttrs(tag, rawAttrs);
       }
+
       autoCloseImpliedTag(openStack, tag);
       if (!VOID_HTML_TAGS.has(tag)) {
         openStack.push(tag);
         maxTagDepth = Math.max(maxTagDepth, openStack.length);
-      } else maxTagDepth = Math.max(maxTagDepth, openStack.length + 1);
+      } else {
+        maxTagDepth = Math.max(maxTagDepth, openStack.length + 1);
+      }
     },
     onText: () => {},
     skipRawTags: RAW_SKIP_HTML_TAGS,
@@ -1756,100 +1184,106 @@ function inspectHtmlSecurityAndDepth(
   });
 
   return {
-    inlineOnly,
     issues,
     maxTagDepth,
     useBuiltinStructure: hasStructure && !needsCodec,
   };
 }
 
-const isAstEl = (n: HtmlAstNode | undefined): n is HtmlAstElement =>
-  n?.kind === 'element';
-const isWsAst = (n: HtmlAstNode) => n.kind === 'text' && /^\s+$/.test(n.text);
-const isWsOnlyAst = (n: HtmlAstNode): boolean =>
-  isWsAst(n) ||
-  (n.kind === 'element' && n.tag === 'span' && n.children.every(isWsOnlyAst));
-const isTodoCheckboxAst = (n: HtmlAstNode) =>
-  isAstEl(n) && n.tag === 'input' && n.attrs.type?.toLowerCase() === 'checkbox';
+const isAstEl = (node: HtmlAstNode | undefined): node is HtmlAstElement =>
+  node?.kind === 'element';
+
+function parseHtmlToAstWithCodecs(
+  source: string,
+  allowEmbed: boolean
+): HtmlAstNode[] {
+  const rootChildren: HtmlAstNode[] = [];
+  const stack: Array<{
+    readonly children: HtmlAstNode[];
+    readonly tag: string;
+  }> = [{ children: rootChildren, tag: '__root__' }];
+
+  scanHtmlTokens(source, {
+    onSkipRawTag: (tag, rawAttrs, isClose) => {
+      if (!allowEmbed || tag !== 'iframe' || isClose) return;
+      const raw = parseHtmlAttrs(rawAttrs).src;
+      const decision =
+        typeof raw === 'string'
+          ? decideInterchangeUrl('embed', raw)
+          : undefined;
+      const src = decision?.ok ? decision.url : null;
+      stack.at(-1)?.children.push({
+        attrs: src ? { src } : {},
+        children: [],
+        kind: 'element',
+        tag,
+      });
+    },
+    onTag: (tag, rawAttrs, isClose) => {
+      if (isClose) {
+        for (let i = stack.length - 1; i >= 1; i -= 1) {
+          if (stack[i].tag === tag) {
+            stack.length = i;
+            break;
+          }
+        }
+        return;
+      }
+      const elNode: HtmlAstElement = {
+        attrs: rawAttrs.length ? parseHtmlAttrs(rawAttrs) : {},
+        children: [],
+        kind: 'element',
+        tag,
+      };
+      stack.at(-1)?.children.push(elNode);
+      if (!VOID_HTML_TAGS.has(tag)) {
+        stack.push({ children: elNode.children, tag });
+      }
+    },
+    onText: (rawText) => {
+      const text = decodeHtmlEntities(rawText);
+      if (text) stack.at(-1)?.children.push({ kind: 'text', text });
+    },
+    skipRawTags: RAW_SKIP_HTML_TAGS,
+    voidTags: VOID_HTML_TAGS,
+  });
+
+  return rootChildren;
+}
+
 const astTextContent = (nodes: readonly HtmlAstNode[]): string =>
   nodes
     .map((n) => (n.kind === 'text' ? n.text : astTextContent(n.children)))
     .join('');
-const camel = (k: string) =>
-  k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+
+function htmlStyleProperties(raw?: string): Record<string, string> {
+  const style: Record<string, string> = Object.create(null);
+  for (const [key, value] of Object.entries(parseInlineStyleDecls(raw))) {
+    style[
+      key.startsWith('--')
+        ? key
+        : key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+    ] = value;
+  }
+  return style;
+}
 
 function makeHtmlElementLike(el: HtmlAstElement): HtmlElementLike {
-  const dataset: Record<string, string> = {};
-  for (const [k, v] of Object.entries(el.attrs)) {
-    if (k.startsWith('data-')) dataset[camel(k.slice(5))] = v;
-  }
-  const style: Record<string, string> = Object.create(null);
-  for (const [k, v] of Object.entries(parseCss(el.attrs.style))) {
-    style[k.startsWith('--') ? k : camel(k)] = v;
-  }
   return {
     attributes: el.attrs,
     get children() {
       return el.children.filter(isAstEl).map(makeHtmlElementLike);
     },
-    dataset,
     getAttribute: (name) => {
       const k = name.toLowerCase();
       return Object.hasOwn(el.attrs, k) ? el.attrs[k] : null;
     },
     hasAttribute: (name) => Object.hasOwn(el.attrs, name.toLowerCase()),
-    style,
+    style: htmlStyleProperties(el.attrs.style),
     tagName: el.tag.toUpperCase(),
     textContent: astTextContent(el.children),
   };
 }
-
-const collectCodeBlockText = (list: readonly HtmlAstNode[]): string => {
-  const parts: string[] = [];
-  for (let i = 0; i < list.length; i += 1) {
-    const c = list[i];
-    if (!isAstEl(c)) parts.push(c.text);
-    else if (c.tag === 'select') continue;
-    else if (c.tag === 'br') parts.push('\n');
-    else if (CODE_BLOCK_SEPARATORS.has(c.tag)) {
-      if (parts.length > 0 && !parts.at(-1)?.endsWith('\n')) parts.push('\n');
-      parts.push(collectCodeBlockText(c.children));
-      if (i + 1 < list.length && !parts.at(-1)?.endsWith('\n')) {
-        parts.push('\n');
-      }
-    } else parts.push(collectCodeBlockText(c.children));
-  }
-  return parts.join('');
-};
-
-const withMarks = (
-  node: ElementNode,
-  marks: Record<string, unknown>
-): ElementNode =>
-  Object.keys(marks).length
-    ? {
-        ...node,
-        children: node.children.map((c) =>
-          isTextNode(c)
-            ? { ...marks, ...c }
-            : isElementNode(c)
-              ? withMarks(c, marks)
-              : c
-        ),
-      }
-    : node;
-
-const findFirstTag = (
-  nodes: readonly HtmlAstNode[],
-  tag: string
-): HtmlAstElement | null => {
-  for (const c of nodes) {
-    if (!isAstEl(c)) continue;
-    const hit = c.tag === tag ? c : findFirstTag(c.children, tag);
-    if (hit) return hit;
-  }
-  return null;
-};
 
 function normalizeInlineVoidSpacers(children: Descendant[]): Descendant[] {
   if (!children.length) return [leaf()];
@@ -1861,71 +1295,32 @@ function normalizeInlineVoidSpacers(children: Descendant[]): Descendant[] {
       out.push(child);
     } else if (prev && !isElementNode(prev) && sameTextMarks(prev, child)) {
       out[out.length - 1] = { ...prev, text: prev.text + child.text };
-    } else out.push(child);
+    } else {
+      out.push(child);
+    }
   }
   if (isElementNode(out.at(-1))) out.push(leaf());
   return out;
 }
 
-const mergeTextLeaves = (list: readonly Descendant[]): Descendant[] => {
-  const merged: Descendant[] = [];
-  for (const item of list) {
-    const prev = merged.at(-1);
-    if (
-      prev &&
-      isTextNode(prev) &&
-      isTextNode(item) &&
-      sameTextMarks(prev, item)
-    ) {
-      merged[merged.length - 1] = { ...prev, text: prev.text + item.text };
-    } else merged.push(item);
-  }
-  return merged;
-};
-
 function decodeHtmlWithCodecs(
   source: string,
   codecs: ResolvedHtmlCodecs,
   roots: Record<string, readonly Descendant[]>,
-  warnings: HtmlWarningDiagnostic[],
-  listMode?: ListHtmlMode
+  warnings: HtmlWarningDiagnostic[]
 ): Descendant[] {
-  const { knownKeys, ruleTags } = codecs;
-  const ast = listMode
-    ? parseHtmlToCodecAst(
-        source,
-        knownKeys.has('mediaEmbed'),
-        LIST_AST_SKIP_RAW_TAGS
-      )
-    : prepareCodecHtmlAst(
-        source,
-        knownKeys.has('mediaEmbed'),
-        codecs.elementList.flatMap((c) =>
-          c.prepareDocument ? [c.prepareDocument] : []
-        ),
-        parseHtmlToCodecAst
-      );
-
-  const preformatted = new WeakSet<HtmlAstNode>();
-  if (listMode) {
-    const inherit = (
-      nodes: readonly HtmlAstNode[],
-      dir?: string,
-      pre = false
-    ) => {
-      for (const n of nodes) {
-        if (isAstEl(n)) {
-          if (dir && !n.attrs.dir) n.attrs.dir = dir;
-          const ws = parseCss(n.attrs.style)['white-space'];
-          inherit(n.children, n.attrs.dir, ws ? ws.startsWith('pre') : pre);
-        } else if (pre) preformatted.add(n);
-      }
-    };
-    inherit(ast);
-  }
-
+  const { knownKeys } = codecs;
+  const ast = prepareCodecHtmlAst(
+    source,
+    knownKeys.has('mediaEmbed'),
+    codecs.elementList.flatMap((c) =>
+      c.prepareDocument ? [c.prepareDocument] : []
+    ),
+    parseHtmlToAstWithCodecs
+  );
   let droppedElement = false;
   const docs = /id=["']docs-internal-guid/i.test(source);
+
   const pushUnsupported = (
     owner: string,
     kind: 'attribute' | 'element' | 'style',
@@ -1936,15 +1331,6 @@ function decodeHtmlWithCodecs(
       tag?: string;
     }
   ) => {
-    if (listMode) {
-      listMode.loss(
-        extra?.action ?? 'dropped',
-        extra?.tag ?? owner,
-        message,
-        extra?.attribute
-      );
-      return;
-    }
     warnings.push({
       action: extra?.action ?? 'dropped',
       code: 'html-unsupported-content',
@@ -1968,128 +1354,25 @@ function decodeHtmlWithCodecs(
   };
 
   const matchElementCodec = (el: HtmlAstElement) =>
-    ruleTags === null || ruleTags.has(el.tag)
-      ? (codecs.elementList.find((c) =>
-          matchesHtmlRules(c.match, el.tag, el.attrs)
-        ) ?? null)
-      : null;
+    codecs.elementList.find((c) =>
+      matchesHtmlRules(c.match, el.tag, el.attrs)
+    ) ?? null;
 
   const isInlineNode = (n: HtmlAstNode): boolean => {
     if (!isAstEl(n)) return true;
-    if (listMode && n.tag === 'img') return true;
     const codec = matchElementCodec(n);
-    if (codec) return codec.isInline;
-    if (
-      n.tag === 'span' ||
-      n.tag === 'a' ||
-      n.tag === 'br' ||
-      Object.hasOwn(HTML_MARK_TAG_MAP, n.tag)
-    ) {
-      return true;
-    }
-    return Boolean(
-      listMode &&
-      (INLINE_EXTRA_TAGS.has(n.tag) ||
-        codecs.markList.some((m) => matchesHtmlRules(m.match, n.tag, n.attrs)))
-    );
+    return codec
+      ? codec.isInline
+      : n.tag === 'span' ||
+          n.tag === 'a' ||
+          n.tag === 'br' ||
+          Object.hasOwn(HTML_MARK_TAG_MAP, n.tag);
   };
 
-  const hasBlockDescendant = (node: HtmlAstNode): boolean =>
-    isAstEl(node) &&
-    node.children.some(
-      (c) => isAstEl(c) && (!isInlineNode(c) || hasBlockDescendant(c))
-    );
-
-  const findSingleListWrapper = (
-    nodes: readonly HtmlAstNode[]
-  ): HtmlAstElement | null => {
-    const nonWs = nodes.filter((c) => !isWsAst(c));
-    if (nonWs.length !== 1 || !isAstEl(nonWs[0])) return null;
-    const only = nonWs[0];
-    return only.tag === 'ul' || only.tag === 'ol'
-      ? only
-      : only.tag === 'code'
-        ? findSingleListWrapper(only.children)
-        : null;
-  };
-
-  const isBlockElem = (c: Descendant): c is ElementNode =>
-    isElementNode(c) &&
-    c.type !== 'link' &&
-    c.type !== 'a' &&
-    !codecs.elementByType.get(c.type)?.isInline;
-
-  const splitInlineIntoBlocks = (
-    children: readonly Descendant[],
-    baseType = 'paragraph',
-    firstBlockProps: Record<string, unknown> | null = null,
-    emitEmpty = false,
-    preserveSpaces = false
-  ): ElementNode[] => {
-    if (!children.some(isBlockElem)) {
-      return !children.length && !emitEmpty
-        ? []
-        : [
-            {
-              ...firstBlockProps,
-              children: listMode
-                ? children.length
-                  ? [...children]
-                  : [leaf()]
-                : normalizeInlineVoidSpacers([...children]),
-              type: baseType,
-            },
-          ];
-    }
-    const blocks: ElementNode[] = [];
-    let run: Descendant[] = [];
-    let applied = false;
-    const attach = (el: ElementNode): ElementNode =>
-      applied || !firstBlockProps
-        ? el
-        : ((applied = true), { ...el, ...firstBlockProps });
-    const flush = () => {
-      if (
-        run.length &&
-        (preserveSpaces ||
-          run.some((n) => !(isTextNode(n) && /^\s+$/.test(n.text))))
-      ) {
-        blocks.push(
-          attach({
-            children: listMode ? run : normalizeInlineVoidSpacers(run),
-            type: blocks.length ? 'paragraph' : baseType,
-          })
-        );
-      }
-      run = [];
-    };
-    for (const child of children) {
-      if (isBlockElem(child)) {
-        flush();
-        blocks.push(attach(child));
-      } else if (
-        preserveSpaces ||
-        !blocks.length ||
-        run.length ||
-        !isTextNode(child) ||
-        child.text.trim()
-      ) {
-        run.push(child);
-      }
-    }
-    flush();
-    return blocks;
-  };
-
-  const decodeMatchedProps = (
-    el: HtmlAstElement,
-    includeIndent = true
-  ): Record<string, unknown> => {
-    const props: Record<string, unknown> = listMode
-      ? listMode.extractBlockStyleProps(el, includeIndent)
-      : {};
+  const decodeMatchedProps = (el: HtmlAstElement): Record<string, unknown> => {
+    const props: Record<string, unknown> = {};
     let elemLike: HtmlElementLike | null = null;
-    const css = parseCss(el.attrs.style);
+    const css = parseInlineStyleDecls(el.attrs.style);
     if (knownKeys.has('bookmark') && el.attrs['data-bookmark']) {
       props.bookmark = el.attrs['data-bookmark'];
     }
@@ -2104,7 +1387,7 @@ function decodeHtmlWithCodecs(
         )
       );
     }
-    if (!listMode && knownKeys.has('lineHeight')) {
+    if (knownKeys.has('lineHeight')) {
       const lh = css['line-height'];
       if (lh) {
         const m = /^([+]?(?:\d*\.\d+|\d+))(?:e([+-]?\d+))?(%|em)?$/i.exec(lh);
@@ -2136,7 +1419,7 @@ function decodeHtmlWithCodecs(
         }
       }
     }
-    if (!listMode && knownKeys.has('textAlign') && css['text-align']) {
+    if (knownKeys.has('textAlign') && css['text-align']) {
       const align = css['text-align']
         .toLowerCase()
         .replace(/^-(webkit|moz)-/, '');
@@ -2154,43 +1437,34 @@ function decodeHtmlWithCodecs(
       const keep = el.attrs['data-editor-keep-with-next'];
       if (keep === 'true' || keep === 'false') {
         props.keepWithNext = keep === 'true';
-      } else if (css['break-after'] === 'avoid') props.keepWithNext = true;
+      } else if (css['break-after'] === 'avoid') {
+        props.keepWithNext = true;
+      }
     }
-    if (ruleTags === null || ruleTags.has(el.tag)) {
-      for (const pc of codecs.propertyList) {
+    for (const pc of codecs.propertyList) {
+      if (!pc.decode || !matchesHtmlRules(pc.match, el.tag, el.attrs)) continue;
+      try {
+        const val = pc.decode({
+          element: (elemLike ??= makeHtmlElementLike(el)),
+          pluginState: pc.pluginState,
+          preserve: NOOP_PRESERVE,
+        });
+        if (val === undefined) continue;
         if (
-          (!pc.decode && !pc.deserialize) ||
-          !matchesHtmlRules(pc.match, el.tag, el.attrs)
+          pc.match.some((rule) => rule.style) &&
+          el.children.some((c) => isAstEl(c) && !isInlineNode(c))
         ) {
-          continue;
+          pushUnsupported(
+            pc.propKey,
+            'style',
+            `Dropped unsupported ${pc.propKey} style.`,
+            { tag: el.tag }
+          );
+        } else {
+          props[pc.propKey] = val;
         }
-        try {
-          if (!elemLike) elemLike = makeHtmlElementLike(el);
-          const targetEl = elemLike;
-          const val = pc.decode
-            ? pc.decode({
-                element: targetEl,
-                html: source,
-                pluginState: pc.pluginState,
-                preserve: NOOP_PRESERVE,
-                tag: el.tag,
-              })
-            : pc.deserialize?.(targetEl, { html: source, tag: el.tag });
-          if (val === undefined) continue;
-          if (
-            pc.match.some((r) => r.style) &&
-            el.children.some((c) => isAstEl(c) && !isInlineNode(c))
-          ) {
-            pushUnsupported(
-              pc.propKey,
-              'style',
-              `Dropped unsupported ${pc.propKey} style.`,
-              { tag: el.tag }
-            );
-          } else props[pc.propKey] = val;
-        } catch {
-          // ignore codec error
-        }
+      } catch {
+        // Ignore failing property decoder
       }
     }
     return props;
@@ -2198,50 +1472,38 @@ function decodeHtmlWithCodecs(
 
   const decodeElement = (
     node: HtmlAstElement,
-    codec: ResolvedHtmlElementCodec,
-    claimedOut?: Set<string>
+    codec: ResolvedHtmlElementCodec
   ) => {
     const element = makeHtmlElementLike(node);
-    const claimed = claimedOut ?? new Set<string>();
-    const preserve = (...keys: string[]) => {
-      for (const k of keys) claimed.add(k);
-    };
-    const decoded = codec.decode
-      ? codec.decode({
-          decodeInline: (child) => {
-            const childNode = node.children.find(
-              (n) => isAstEl(n) && n.attrs === child.attributes
-            );
-            return isAstEl(childNode)
-              ? decodeInline(childNode.children, {})
-              : [];
-          },
-          element,
-          html: source,
-          pluginState: codec.pluginState,
-          preserve,
-          report: (d) =>
-            pushUnsupported(codec.type, d.kind, d.message, {
-              action: d.action,
-            }),
-          tag: node.tag,
-        })
-      : codec.deserialize?.(element, { html: source, tag: node.tag });
+    const claimed = new Set<string>();
+    const decoded = codec.decode?.({
+      decodeInline: (child) => {
+        const childNode = node.children.find(
+          (n) => isAstEl(n) && n.attrs === child.attributes
+        );
+        return isAstEl(childNode) ? decodeInline(childNode.children, {}) : [];
+      },
+      element,
+      pluginState: codec.pluginState,
+      preserve: (...keys) => {
+        for (const key of keys) claimed.add(key);
+      },
+      report: (d) =>
+        pushUnsupported(codec.type, d.kind, d.message, { action: d.action }),
+    });
     if (decoded === null) droppedElement = true;
     if (!isRecord(decoded)) return decoded === null ? null : undefined;
-    if (!claimedOut) {
-      for (const attribute of Object.keys(node.attrs)) {
-        if (
-          attribute.startsWith('data-editor-html-') &&
-          !claimed.has(attribute)
-        ) {
-          pushUnsupported(
-            codec.type,
-            'attribute',
-            `HTML dropped unsupported attribute "${attribute}" on "${codec.type}".`,
-            { attribute, tag: node.tag }
-          );
-        }
+    for (const attribute of Object.keys(node.attrs)) {
+      if (
+        attribute.startsWith('data-editor-html-') &&
+        !claimed.has(attribute)
+      ) {
+        pushUnsupported(
+          codec.type,
+          'attribute',
+          `HTML dropped unsupported attribute "${attribute}" on "${codec.type}".`,
+          { attribute, tag: node.tag }
+        );
       }
     }
     const { contentRoots, ...props } = decoded;
@@ -2263,104 +1525,34 @@ function decodeHtmlWithCodecs(
     heading: number,
     semantic = true
   ) => {
-    const res = htmlInlineMarks(
+    const result = htmlInlineMarks(
       base,
       node.tag,
       semantic ? HTML_MARK_TAG_MAP[node.tag] : undefined,
-      parseCss(node.attrs.style),
+      parseInlineStyleDecls(node.attrs.style),
       knownKeys,
-      {
-        ...(listMode ? { clipboard: true } : {}),
-        docs,
-        heading,
-        inherited,
-      }
+      { docs, heading, inherited }
     );
     if (node.tag === 'p' && knownKeys.has('paragraphShading')) {
-      delete res.marks.backgroundColor;
+      delete result.marks.backgroundColor;
     }
-    return res;
-  };
-
-  const evalMarkCodec = (node: HtmlAstElement) => {
-    const mc = codecs.markList.find(
-      (m) => m.match.length && matchesHtmlRules(m.match, node.tag, node.attrs)
-    );
-    if (!mc || (!mc.decode && !mc.deserialize)) return null;
-    try {
-      const elLike = makeHtmlElementLike(node);
-      const val = mc.decode
-        ? mc.decode({
-            element: elLike,
-            html: source,
-            pluginState: mc.pluginState,
-            preserve: NOOP_PRESERVE,
-            tag: node.tag,
-          })
-        : mc.deserialize?.(elLike, { html: source, tag: node.tag });
-      return val !== undefined && val !== null && val !== false
-        ? { key: mc.propKey, val }
-        : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const decodeImageEl = (node: HtmlAstElement, allowWidthHeight: boolean) => {
-    const rawSrc = node.attrs.src?.trim();
-    const d = rawSrc ? decideInterchangeUrl('image', rawSrc) : null;
-    if (!d?.ok) return null;
-    const w = allowWidthHeight ? parsePosNum(node.attrs.width) : undefined;
-    const h = allowWidthHeight ? parsePosNum(node.attrs.height) : undefined;
-    return {
-      ...(node.attrs.alt ? { alt: node.attrs.alt } : {}),
-      children: [leaf()],
-      ...(h !== undefined ? { height: h } : {}),
-      type: codecs.imageType ?? 'image',
-      url: d.url,
-      ...(w !== undefined ? { width: w } : {}),
-    };
-  };
-
-  const warnUnclaimedListAttrs = (
-    node: HtmlAstElement,
-    claimed?: Set<string>
-  ) => {
-    if (!listMode) return;
-    for (const key of Object.keys(node.attrs)) {
-      if (key.startsWith('data-editor-html-') && !claimed?.has(key)) {
-        listMode.loss(
-          'dropped',
-          node.tag,
-          `No HTML mapping represents attribute "${key}" on <${node.tag}>; it was omitted.`,
-          key
-        );
-      }
-    }
+    return result;
   };
 
   const decodeInline = (
     nodes: readonly HtmlAstNode[],
     marks: Readonly<Record<string, unknown>>,
     weight = 400,
-    heading = 0,
-    inCodeBlock = false
+    heading = 0
   ): Descendant[] => {
     const out: Descendant[] = [];
     for (const node of nodes) {
       if (!isAstEl(node)) {
-        const text =
-          listMode && !inCodeBlock && !preformatted.has(node)
-            ? node.text.replace(/[ \t\r\n]+/g, ' ')
-            : node.text;
-        if (text) out.push({ ...marks, text });
-        continue;
-      }
-      if (listMode && (isTodoCheckboxAst(node) || node.tag === 'iframe')) {
+        if (node.text) out.push({ ...marks, text: node.text });
         continue;
       }
       const matched = matchElementCodec(node);
-      if (matched && (matched.decode || matched.deserialize)) {
+      if (matched?.decode) {
         const decoded = decodeElement(node, matched);
         if (decoded === null) {
           if (node.tag === 'img' && node.attrs.alt) {
@@ -2392,297 +1584,59 @@ function decodeHtmlWithCodecs(
         out.push({ ...marks, text: '\n' });
         continue;
       }
-      if (node.tag === 'code' && inCodeBlock) {
-        out.push(...decodeInline(node.children, marks, weight, heading, true));
-        continue;
-      }
       if (node.tag === 'img') {
-        const img =
-          listMode && codecs.imageType ? decodeImageEl(node, true) : null;
-        if (img) out.push(img);
-        else if (!decodeImageEl(node, false) && node.attrs.alt) {
+        const rawSrc = node.attrs.src?.trim();
+        const decision = rawSrc ? decideInterchangeUrl('image', rawSrc) : null;
+        if (!decision?.ok && node.attrs.alt) {
           out.push({ ...marks, text: node.attrs.alt });
         }
         continue;
       }
-      const mc = evalMarkCodec(node);
+      const mc = codecs.markList.find(
+        (m) => m.match.length && matchesHtmlRules(m.match, node.tag, node.attrs)
+      );
+      let decodedMark: unknown;
+      if (mc?.decode) {
+        try {
+          decodedMark = mc.decode({
+            element: makeHtmlElementLike(node),
+            pluginState: mc.pluginState,
+            preserve: NOOP_PRESERVE,
+          });
+        } catch {
+          decodedMark = undefined;
+        }
+      }
       const { computed, marks: styledMarks } = inlineStyle(
         marks,
         node,
         weight,
         heading,
-        mc === null
+        decodedMark === undefined
       );
-      if (mc) styledMarks[mc.key] = mc.val;
-      else if (node.tag === 'a') {
+      if (mc && decodedMark !== undefined) {
+        styledMarks[mc.propKey] = decodedMark;
+      } else if (node.tag === 'a') {
         const href = node.attrs.href ? sanitizeUrl(node.attrs.href) : null;
         const inner = decodeInline(
           node.children,
-          listMode ? marks : styledMarks,
+          styledMarks,
           computed,
-          heading,
-          inCodeBlock
+          heading
         );
         if (href) {
-          const target =
-            node.attrs.target &&
-            (!listMode || SAFE_LINK_TARGETS.has(node.attrs.target))
-              ? node.attrs.target
-              : undefined;
           out.push({
             children: nonEmpty(inner),
-            ...(target ? { target } : {}),
+            ...(node.attrs.target ? { target: node.attrs.target } : {}),
             type: 'link',
             url: href,
           });
-        } else out.push(...inner);
-        continue;
-      }
-      out.push(
-        ...decodeInline(
-          node.children,
-          styledMarks,
-          computed,
-          heading,
-          inCodeBlock
-        )
-      );
-    }
-    return listMode ? mergeTextLeaves(out) : out;
-  };
-
-  const decodeListContainer = (
-    listEl: HtmlAstElement,
-    depth: number,
-    hostBase?: {
-      extra?: Record<string, unknown>;
-      inCodeBlock?: boolean;
-      type: string;
-    },
-    inheritedListId?: string
-  ): ElementNode[] => {
-    if (!listMode) return [];
-    const out: ElementNode[] = [];
-    const fallbackId = inheritedListId ?? listMode.nextListId();
-    let liIndex = 0;
-    const listChildren: readonly HtmlAstNode[] = listEl.children.some(
-      (c) => isAstEl(c) && (c.tag === 'li' || c.tag === 'ol' || c.tag === 'ul')
-    )
-      ? listEl.children
-      : [{ ...listEl, tag: 'li' }];
-    for (const child of listChildren) {
-      if (!isAstEl(child)) continue;
-      if (child.tag === 'ul' || child.tag === 'ol') {
-        out.push(
-          ...decodeListContainer(child, depth + 1, hostBase, fallbackId)
-        );
-        continue;
-      }
-      if (child.tag !== 'li') continue;
-      listMode.stripLiCheckbox(listEl.tag, child);
-      const listProps =
-        listMode.extractListAttrs(child, {
-          depth,
-          fallbackId,
-          isFirst: liIndex === 0,
-          listEl,
-        }) ?? {};
-      liIndex += 1;
-      const liStyleProps = listMode.extractBlockStyleProps(child, false);
-      const liIndent =
-        typeof listProps.indent === 'number' && listProps.indent > 0
-          ? listProps.indent
-          : depth;
-      const nestedListId =
-        typeof listProps.listId === 'string' && listProps.listId
-          ? listProps.listId
-          : fallbackId;
-      const nestedOf = (ul: HtmlAstElement) =>
-        decodeListContainer(ul, liIndent + 1, undefined, nestedListId);
-      if (hostBase) {
-        const inlineNodes = child.children.filter(
-          (ch) => !(isAstEl(ch) && (ch.tag === 'ul' || ch.tag === 'ol'))
-        );
-        const children = decodeInline(
-          inlineNodes,
-          {},
-          400,
-          Number(hostBase.extra?.level) || 0,
-          hostBase.inCodeBlock === true
-        );
-        out.push({
-          ...hostBase.extra,
-          ...liStyleProps,
-          ...listProps,
-          children: nonEmpty(children),
-          type: hostBase.type,
-        });
-        for (const ch of child.children) {
-          if (isAstEl(ch) && (ch.tag === 'ul' || ch.tag === 'ol')) {
-            out.push(...nestedOf(ch));
-          }
-        }
-        continue;
-      }
-      const hasBlockChildren = child.children.some(
-        (ch) =>
-          isAstEl(ch) &&
-          ch.tag !== 'ul' &&
-          ch.tag !== 'ol' &&
-          (!isInlineNode(ch) || hasBlockDescendant(ch))
-      );
-      const entries: Array<
-        | { block: ElementNode; kind: 'direct' }
-        | { blocks: readonly ElementNode[]; kind: 'nested' }
-      > = [];
-      let inlineRun: HtmlAstNode[] = [];
-      const flushLi = () => {
-        if (!inlineRun.length) return;
-        for (
-          let last = inlineRun.at(-1);
-          last && isWsAst(last) && !preformatted.has(last);
-          last = inlineRun.at(-1)
-        ) {
-          inlineRun.pop();
-        }
-        if (inlineRun.length) {
-          const first = inlineRun[0];
-          if (first.kind === 'text' && !preformatted.has(first)) {
-            first.text = first.text.trimStart();
-          }
-          for (const block of splitInlineIntoBlocks(
-            decodeInline(inlineRun, {}),
-            'paragraph'
-          )) {
-            entries.push({ block, kind: 'direct' });
-          }
-        }
-        inlineRun = [];
-      };
-      for (const ch of child.children) {
-        if (isAstEl(ch) && (ch.tag === 'ul' || ch.tag === 'ol')) {
-          flushLi();
-          entries.push({ blocks: nestedOf(ch), kind: 'nested' });
-        } else if (
-          isAstEl(ch) &&
-          ch.tag === 'br' &&
-          ch.attrs.class === 'Apple-interchange-newline'
-        ) {
-          continue;
-        } else if (
-          !inlineRun.length &&
-          hasBlockChildren &&
-          isAstEl(ch) &&
-          ch.tag === 'br'
-        ) {
-          flushLi();
-          entries.push({
-            block: { children: [leaf()], type: 'paragraph' },
-            kind: 'direct',
-          });
-        } else if (
-          isAstEl(ch) &&
-          (!isInlineNode(ch) || hasBlockDescendant(ch))
-        ) {
-          flushLi();
-          const wrapped = findSingleListWrapper(ch.children);
-          if (
-            wrapped &&
-            !knownKeys.has(ch.tag) &&
-            !['blockquote', 'p', 'pre'].includes(ch.tag)
-          ) {
-            entries.push({ blocks: nestedOf(wrapped), kind: 'nested' });
-            continue;
-          }
-          const mc = evalMarkCodec(ch);
-          for (const d of decodeBlocks([ch])) {
-            if (!isElementNode(d)) continue;
-            const block = codecs.elementByType.get(d.type)?.isInline
-              ? { children: [leaf(), d, leaf()], type: 'paragraph' }
-              : d;
-            entries.push({
-              block: mc ? withMarks(block, { [mc.key]: mc.val }) : block,
-              kind: 'direct',
-            });
-          }
-        } else inlineRun.push(ch);
-      }
-      flushLi();
-      let emittedFirst = false;
-      if (!entries.some((e) => e.kind === 'direct')) {
-        out.push({
-          ...liStyleProps,
-          ...listProps,
-          children: [leaf()],
-          type: 'paragraph',
-        });
-        emittedFirst = true;
-      }
-      const liMarks = child.attrs.style
-        ? inlineStyle({}, child, 400, 0, false).marks
-        : {};
-      for (const entry of entries) {
-        if (entry.kind === 'nested') {
-          out.push(...entry.blocks);
-          continue;
-        }
-        let block = withMarks(entry.block, liMarks);
-        if (!emittedFirst) {
-          emittedFirst = true;
-          if (!listMode.listTargets.has(block.type)) {
-            if (
-              block.type === 'heading' &&
-              listMode.listTargets.has('paragraph')
-            ) {
-              listMode.loss(
-                'replaced',
-                `h${num(block.level, 1)}`,
-                'The list cannot hold a heading. Its text was preserved in a paragraph.'
-              );
-              block = { children: block.children, type: 'paragraph' };
-            } else {
-              if (block.type !== 'details' || listEl.attrs.class !== 'toggle') {
-                listMode.loss(
-                  'unwrapped',
-                  'li',
-                  `The list cannot hold "${block.type}". Its content was unwrapped.`
-                );
-              }
-              out.push(block);
-              continue;
-            }
-          }
-          const props = { ...listProps };
-          if (!listMode.continuationTargets.has(block.type)) {
-            delete props.indent;
-          }
-          out.push({ ...liStyleProps, ...block, ...props });
-        } else if (!listMode.continuationTargets.has(block.type)) {
-          for (const key of Object.keys(liStyleProps)) {
-            listMode.loss(
-              'dropped',
-              'li',
-              `Omitted "${key}" on "${block.type}".`,
-              key
-            );
-          }
-          out.push(block);
-        } else if (!Number.isSafeInteger(liIndent + 1)) {
-          listMode.loss(
-            'dropped',
-            'li',
-            'List continuation indent exceeds the supported range.',
-            'indent'
-          );
-          out.push(block);
         } else {
-          out.push({
-            ...liStyleProps,
-            ...block,
-            indent: Math.max(liIndent + 1, num(block.indent)),
-          });
+          out.push(...inner);
         }
+        continue;
       }
+      out.push(...decodeInline(node.children, styledMarks, computed, heading));
     }
     return out;
   };
@@ -2698,21 +1652,15 @@ function decodeHtmlWithCodecs(
     let pending: HtmlAstNode[] = [];
     const flushInline = () => {
       if (!pending.length) return;
-      if (
-        listMode
-          ? !pending.every(isWsOnlyAst)
-          : pending.some((n) => isAstEl(n) || n.text.trim())
-      ) {
-        const decoded = decodeInline(pending, inheritedMarks, inheritedWeight);
-        const inlineChildren = listMode
-          ? decoded
-          : normalizeInlineVoidSpacers(decoded);
-        if (
-          inlineChildren.length &&
-          (listMode ||
-            inlineChildren.some((c) => isElementNode(c) || c.text.length > 0))
-        ) {
-          out.push({ children: inlineChildren, type: 'paragraph' });
+      if (pending.some((n) => isAstEl(n) || n.text.trim())) {
+        const inlineChildren = normalizeInlineVoidSpacers(
+          decodeInline(pending, inheritedMarks, inheritedWeight)
+        );
+        if (inlineChildren.some((c) => isElementNode(c) || c.text.length > 0)) {
+          out.push({
+            children: inlineChildren,
+            type: 'paragraph',
+          });
         }
       }
       pending = [];
@@ -2720,13 +1668,12 @@ function decodeHtmlWithCodecs(
 
     for (const node of nodes) {
       if (!isAstEl(node)) {
-        if (listMode || node.text.trim() || pending.length) pending.push(node);
+        if (node.text.trim() || pending.length) pending.push(node);
         continue;
       }
-      const { tag } = node;
       if (
         docs &&
-        tag === 'b' &&
+        node.tag === 'b' &&
         node.attrs.id?.startsWith('docs-internal-guid')
       ) {
         flushInline();
@@ -2734,132 +1681,59 @@ function decodeHtmlWithCodecs(
         continue;
       }
       const matched = matchElementCodec(node);
-      if (matched?.isInline && (!listMode || !hasBlockDescendant(node))) {
+      if (matched?.isInline) {
         pending.push(node);
         continue;
       }
-      if (listMode && (tag === 'colgroup' || tag === 'col')) {
-        flushInline();
-        continue;
-      }
-      const blockListProps =
-        listMode && tag !== 'ul' && tag !== 'ol' && tag !== 'li'
-          ? listMode.extractListAttrs(node)
-          : null;
-      if (matched && (matched.decode || matched.deserialize)) {
+      if (matched?.decode) {
         flushInline();
         const extraProps = decodeMatchedProps(node);
-        const claimed =
-          listMode && matched.createsElement ? new Set<string>() : undefined;
-        const decoded = decodeElement(node, matched, claimed);
+        const decoded = decodeElement(node, matched);
         if (decoded === null) continue;
         if (isRecord(decoded)) {
           if (matched.createsElement) {
-            if (claimed && extraProps.indent) {
-              claimed.add('data-editor-html-indent');
-            }
             const blocks = decodeBlocks(node.children);
-            if (!listMode && !blocks.length) {
+            if (!blocks.length) {
               blocks.push({ children: [leaf()], type: 'paragraph' });
             }
-            const first = blocks[0];
-            const useFirst =
-              !Array.isArray(decoded.children) &&
-              isElementNode(first) &&
-              first.type === 'paragraph' &&
-              (!listMode ||
-                !Object.keys(decoded).some((k) => Object.hasOwn(first, k)));
-            if (listMode) {
-              out.push({
-                ...(useFirst ? first : {}),
-                ...extraProps,
-                ...decoded,
-                children: Array.isArray(decoded.children)
-                  ? (decoded.children as Descendant[])
-                  : useFirst
-                    ? first.children
-                    : [leaf()],
-                type: 'paragraph',
-              });
-              for (const block of blocks.slice(useFirst ? 1 : 0)) {
-                if (!isElementNode(block)) {
-                  out.push(block);
-                  continue;
-                }
-                const contClaims = new Set<string>();
-                const extra = matched.continuation?.({
-                  block,
-                  preserve: (...keys) => {
-                    for (const k of keys) contClaims.add(k);
-                  },
-                });
-                if (extra && listMode.continuationTargets.has(block.type)) {
-                  for (const k of contClaims) claimed?.add(k);
-                  out.push({ ...extra, ...block });
-                } else out.push(block);
-              }
-              warnUnclaimedListAttrs(node, claimed);
-            } else {
-              for (const [i, block] of blocks.entries()) {
-                out.push(
-                  i === 0 && isElementNode(block) && block.type === 'paragraph'
-                    ? { ...extraProps, ...decoded, ...block }
-                    : block
-                );
-              }
+            for (const [i, block] of blocks.entries()) {
+              out.push(
+                i === 0 && isElementNode(block) && block.type === 'paragraph'
+                  ? { ...extraProps, ...decoded, ...block }
+                  : block
+              );
             }
             continue;
           }
-          const imgEl =
-            tag === 'figure' ? findFirstTag(node.children, 'img') : null;
-          const nw = imgEl ? parsePosNum(imgEl.attrs.width) : undefined;
-          const nh = imgEl ? parsePosNum(imgEl.attrs.height) : undefined;
           const children = Array.isArray(decoded.children)
             ? (decoded.children as Descendant[])
             : matched.isVoid
               ? [leaf()]
-              : listMode && !hasBlockDescendant(node)
-                ? decodeInline(node.children, {})
-                : decodeBlocks(node.children);
-          const type = nonEmptyStr(decoded.type) ?? matched.type;
+              : decodeBlocks(node.children);
           out.push({
             ...extraProps,
             ...decoded,
-            ...blockListProps,
-            ...(type === 'image' || type === 'img'
-              ? {
-                  ...(nh !== undefined && decoded.naturalHeight === undefined
-                    ? { naturalHeight: nh }
-                    : {}),
-                  ...(nw !== undefined && decoded.naturalWidth === undefined
-                    ? { naturalWidth: nw }
-                    : {}),
-                }
-              : {}),
             children: nonEmpty(children),
-            type,
+            type: nonEmptyStr(decoded.type) ?? matched.type,
           });
           continue;
         }
       }
-      if (
-        isInlineNode(node) &&
-        (!listMode || (tag !== 'img' && !hasBlockDescendant(node)))
-      ) {
+      if (isInlineNode(node)) {
         pending.push(node);
         continue;
       }
+
       flushInline();
-      const extraProps = decodeMatchedProps(
-        node,
-        !listMode || blockListProps?.indent === undefined
-      );
+      const extraProps = decodeMatchedProps(node);
+      const { tag } = node;
+
       const pushBlock = (
         type: string,
         children: Descendant[],
         more?: Record<string, unknown>
       ) => {
-        out.push({ ...extraProps, ...blockListProps, ...more, children, type });
+        out.push({ ...extraProps, ...more, children, type });
       };
 
       if (tag === 'details' && knownKeys.has('details')) {
@@ -2870,7 +1744,6 @@ function decodeHtmlWithCodecs(
           ? title.children.filter((c) => isAstEl(c) || c.text.trim())
           : [];
         const heading =
-          !listMode &&
           parts.length === 1 &&
           isAstEl(parts[0]) &&
           /^h[1-6]$/.test(parts[0].tag) &&
@@ -2881,20 +1754,16 @@ function decodeHtmlWithCodecs(
           children: [
             {
               ...(heading ? { level: Number(heading.tag[1]) } : {}),
-              children: nonEmpty(
-                decodeInline(
-                  heading?.children ??
-                    (listMode && isAstEl(title) ? title.children : parts),
-                  {}
-                )
-              ),
+              children: nonEmpty(decodeInline(heading?.children ?? parts, {})),
               type: 'summary',
             },
             ...decodeBlocks(node.children.filter((c) => c !== title)),
           ],
           type: 'details',
         });
-      } else if (tag === 'summary' && knownKeys.has('details')) {
+        continue;
+      }
+      if (tag === 'summary' && knownKeys.has('details')) {
         if (node.children.some((c) => !isInlineNode(c))) {
           out.push(...decodeBlocks(node.children));
         } else {
@@ -2909,15 +1778,14 @@ function decodeHtmlWithCodecs(
             type: 'paragraph',
           });
         }
-      } else if (
-        tag === 'div' &&
-        knownKeys.has('columnGroup') &&
-        (Object.hasOwn(node.attrs, 'data-editor-html-column-group') ||
-          Object.hasOwn(node.attrs, 'data-editor-html-column'))
-      ) {
+        continue;
+      }
+      if (tag === 'div' && knownKeys.has('columnGroup')) {
         if (Object.hasOwn(node.attrs, 'data-editor-html-column-group')) {
           pushBlock('columnGroup', decodeBlocks(node.children));
-        } else {
+          continue;
+        }
+        if (Object.hasOwn(node.attrs, 'data-editor-html-column')) {
           const raw = node.attrs['data-editor-html-column-width'];
           const width = Number(raw);
           const valid = Number.isFinite(width) && width > 0;
@@ -2938,63 +1806,23 @@ function decodeHtmlWithCodecs(
             ),
             valid && width !== 1 ? { width } : undefined
           );
+          continue;
         }
-      } else if (
-        tag === 'img' &&
-        (knownKeys.has('image') || codecs.imageType)
-      ) {
-        const img = decodeImageEl(node, Boolean(listMode));
-        if (img) pushBlock(img.type, img.children, img);
-        else if (node.attrs.alt) {
+      }
+      if (tag === 'img' && knownKeys.has('image')) {
+        const rawSrc = node.attrs.src?.trim();
+        const decision = rawSrc ? decideInterchangeUrl('image', rawSrc) : null;
+        if (decision?.ok) {
+          pushBlock('image', [leaf()], {
+            ...(node.attrs.alt ? { alt: node.attrs.alt } : {}),
+            url: decision.url,
+          });
+        } else if (node.attrs.alt) {
           pending.push({ kind: 'text', text: node.attrs.alt });
         }
-      } else if (listMode && tag === 'li') {
-        const style = parseCss(node.attrs.style)['list-style-type'];
-        out.push(
-          ...decodeListContainer(
-            {
-              attrs: {},
-              children: [node],
-              kind: 'element',
-              tag: listMode.numberedOnlyStyles.has(style) ? 'ol' : 'ul',
-            },
-            1
-          )
-        );
-      } else if (listMode && (tag === 'ul' || tag === 'ol')) {
-        const items = decodeListContainer(node, 1);
-        const first = items[0];
-        if (
-          first?.listType === 'numbered' &&
-          first.listStart &&
-          node.attrs.start &&
-          !node.attrs['data-editor-html-list-id']
-        ) {
-          const prev = out.findLast(
-            (n): n is ElementNode =>
-              isElementNode(n) &&
-              n.listType === 'numbered' &&
-              n.indent === first.indent
-          );
-          if (
-            prev &&
-            listMode.resolveMarker?.(out, prev)?.ordinal ===
-              num(first.listStart) - 1
-          ) {
-            const id = first.listId;
-            for (const [i, item] of items.entries()) {
-              if (item.listId !== id) continue;
-              const props: Record<string, unknown> = {
-                ...item,
-                listId: prev.listId,
-              };
-              if (i === 0) delete props.listStart;
-              items[i] = { ...props, children: item.children, type: item.type };
-            }
-          }
-        }
-        out.push(...items);
-      } else if ((tag === 'ul' || tag === 'ol') && knownKeys.has('list')) {
+        continue;
+      }
+      if ((tag === 'ul' || tag === 'ol') && knownKeys.has('list')) {
         const listId = parentListId ?? crypto.randomUUID();
         for (const child of node.children) {
           if (!isAstEl(child) || child.tag !== 'li') continue;
@@ -3041,71 +1869,40 @@ function decodeHtmlWithCodecs(
             ...rest
           );
         }
-      } else if (tag === 'table' && (codecs.useTableSchema || listMode)) {
-        const decodedTable = decodeHtmlTable(node, (cellChildren, cell) => {
-          if (!cell) {
+        continue;
+      }
+      if (tag === 'table' && codecs.useTableSchema) {
+        out.push({
+          ...extraProps,
+          ...decodeHtmlTable(node, (cellChildren, cell) => {
+            if (!cell) {
+              return decodeBlocks(
+                cellChildren,
+                listDepth,
+                parentListId,
+                inheritedMarks,
+                inheritedWeight
+              );
+            }
+            const styled = inlineStyle(
+              inheritedMarks,
+              cell,
+              inheritedWeight,
+              0,
+              false
+            );
             return decodeBlocks(
               cellChildren,
               listDepth,
               parentListId,
-              inheritedMarks,
-              inheritedWeight
+              styled.marks,
+              styled.computed
             );
-          }
-          const styled = inlineStyle(
-            inheritedMarks,
-            cell,
-            inheritedWeight,
-            0,
-            false
-          );
-          const blocks = decodeBlocks(
-            cellChildren,
-            listDepth,
-            parentListId,
-            listMode ? {} : styled.marks,
-            styled.computed
-          );
-          return listMode && Object.keys(styled.marks).length
-            ? blocks.map((b) =>
-                isElementNode(b) && b.type === 'paragraph'
-                  ? withMarks(b, styled.marks)
-                  : b
-              )
-            : blocks;
+          }),
         });
-        out.push({
-          ...extraProps,
-          ...(listMode && blockListProps && listMode.listTargets.has('table')
-            ? blockListProps
-            : {}),
-          ...decodedTable,
-          ...(listMode && !codecs.useTableRow
-            ? {
-                children: decodedTable.children.map((row) =>
-                  isElementNode(row)
-                    ? {
-                        ...row,
-                        children: codecs.useTableSchema
-                          ? row.children
-                          : row.children.map((cell) =>
-                              isElementNode(cell)
-                                ? { ...cell, type: cell.header ? 'th' : 'td' }
-                                : cell
-                            ),
-                        type: 'tr',
-                      }
-                    : row
-                ),
-              }
-            : {}),
-        });
-      } else if (
-        tag === 'table' ||
-        tag === 'tr' ||
-        tag === 'ul' ||
-        tag === 'ol'
-      ) {
+        continue;
+      }
+      if (tag === 'table' || tag === 'tr' || tag === 'ul' || tag === 'ol') {
         pushBlock(
           tag === 'ul'
             ? 'bulleted-list'
@@ -3116,58 +1913,66 @@ function decodeHtmlWithCodecs(
                 : tag,
           nonEmpty(decodeBlocks(node.children))
         );
-      } else if (tag === 'pre' && (knownKeys.has('codeBlock') || listMode)) {
-        const code = node.children.find(
-          (c): c is HtmlAstElement => isAstEl(c) && c.tag === 'code'
-        );
+        continue;
+      }
+      if (tag === 'pre' && knownKeys.has('codeBlock')) {
+        const code = node.children.find((c) => isAstEl(c) && c.tag === 'code');
         const langOf = (a: Readonly<Record<string, string>>) =>
           a['data-editor-html-language'] ||
           a['data-lang'] ||
           a.class?.match(/(?:^|\s)language-([^\s]+)/)?.[1];
         const language =
-          langOf(node.attrs) || (code ? langOf(code.attrs) : undefined);
+          langOf(node.attrs) ||
+          (isAstEl(code) ? langOf(code.attrs) : undefined);
         const meta = node.attrs['data-editor-html-code-meta'];
-        const wrappedList = listMode
-          ? findSingleListWrapper(node.children)
-          : null;
-        if (wrappedList) {
-          out.push(
-            ...decodeListContainer(wrappedList, 1, {
-              ...(language ? { extra: { language } } : {}),
-              inCodeBlock: true,
-              type: 'codeBlock',
-            })
-          );
-        } else {
-          const preListProps =
-            blockListProps ??
-            (listMode && code ? listMode.extractListAttrs(code) : null);
-          let text = collectCodeBlockText(node.children);
-          const trailing = Number(
-            node.attrs['data-editor-html-code-trailing-newlines']
-          );
-          if (Number.isSafeInteger(trailing) && trailing > 0) {
-            const cur = text.match(/\n+$/)?.[0].length ?? 0;
-            if (cur < trailing) text += '\n'.repeat(trailing - cur);
+        const PRE_BLOCK_TAGS = new Set([
+          'div',
+          'h1',
+          'h2',
+          'h3',
+          'h4',
+          'h5',
+          'h6',
+          'li',
+          'p',
+        ]);
+        const collectNodes = (list: readonly HtmlAstNode[]): string => {
+          const parts: string[] = [];
+          for (let i = 0; i < list.length; i += 1) {
+            const c = list[i];
+            if (!isAstEl(c)) {
+              parts.push(c.text);
+            } else if (c.tag === 'select') {
+              continue;
+            } else if (c.tag === 'br') {
+              parts.push('\n');
+            } else if (PRE_BLOCK_TAGS.has(c.tag)) {
+              if (parts.length > 0 && !parts.at(-1)?.endsWith('\n')) {
+                parts.push('\n');
+              }
+              parts.push(collectNodes(c.children));
+              if (i + 1 < list.length && !parts.at(-1)?.endsWith('\n')) {
+                parts.push('\n');
+              }
+            } else {
+              parts.push(collectNodes(c.children));
+            }
           }
-          out.push({
-            ...preListProps,
-            ...(language ? { language } : {}),
-            ...(meta ? { meta } : {}),
-            children: [leaf(text)],
-            type: 'codeBlock',
-          });
-        }
-      } else if (
-        tag === 'li' ||
-        tag === 'th' ||
-        tag === 'td' ||
-        tag === 'pre'
-      ) {
+          return parts.join('');
+        };
+        out.push({
+          ...(language ? { language } : {}),
+          ...(meta ? { meta } : {}),
+          children: [leaf(collectNodes(node.children))],
+          type: 'codeBlock',
+        });
+        continue;
+      }
+      if (tag === 'li' || tag === 'th' || tag === 'td' || tag === 'pre') {
         const isCell = tag === 'th' || tag === 'td';
-        const useCell = isCell && codecs.useTableSchema;
+        const useTableCell = isCell && codecs.useTableSchema;
         const children =
-          !useCell && node.children.every(isInlineNode)
+          !useTableCell && node.children.every(isInlineNode)
             ? normalizeInlineVoidSpacers(decodeInline(node.children, {}))
             : decodeBlocks(node.children);
         if (isCell) {
@@ -3179,18 +1984,22 @@ function decodeHtmlWithCodecs(
           }
         }
         pushBlock(
-          useCell ? 'tableCell' : tag,
+          useTableCell ? 'tableCell' : tag,
           nonEmpty(children),
-          useCell && tag === 'th' ? { header: true } : undefined
+          useTableCell && tag === 'th' ? { header: true } : undefined
         );
-      } else if (tag === 'hr') {
+        continue;
+      }
+      if (tag === 'hr') {
         pushBlock(
           knownKeys.has('horizontalRule') && !knownKeys.has('hr')
             ? 'horizontalRule'
             : 'hr',
           [leaf()]
         );
-      } else if (tag === 'video' || tag === 'audio') {
+        continue;
+      }
+      if (tag === 'video' || tag === 'audio') {
         const rawSrc =
           node.attrs.src ??
           node.children.find(
@@ -3201,113 +2010,61 @@ function decodeHtmlWithCodecs(
           )?.attrs.src;
         const url = rawSrc ? sanitizeUrl(rawSrc) : null;
         if (url) pushBlock(tag, [leaf()], { url });
-      } else if (/^h[1-6]$/.test(tag)) {
+        continue;
+      }
+      if (/^h[1-6]$/.test(tag)) {
         const level = Number(tag[1]);
-        const hostBase = codecs.useHeadingLevel
-          ? { extra: { ...extraProps, level }, type: 'heading' }
-          : { extra: extraProps, type: tag };
-        const wrappedList = listMode
-          ? findSingleListWrapper(node.children)
-          : null;
-        if (wrappedList) {
-          out.push(...decodeListContainer(wrappedList, 1, hostBase));
-        } else if (listMode) {
-          out.push(
-            ...splitInlineIntoBlocks(
-              decodeInline(
-                node.children,
-                {},
-                700,
-                codecs.useHeadingLevel ? level : -1
-              ),
-              hostBase.type,
-              { ...hostBase.extra, ...blockListProps },
-              true
-            )
-          );
-        } else {
-          pushBlock(
-            hostBase.type,
-            normalizeInlineVoidSpacers(
-              decodeInline(node.children, {}, 700, level)
-            ),
-            codecs.useHeadingLevel ? { level } : undefined
-          );
-        }
-      } else if (tag === 'blockquote') {
+        pushBlock(
+          codecs.useHeadingLevel ? 'heading' : tag,
+          normalizeInlineVoidSpacers(
+            decodeInline(node.children, {}, 700, level)
+          ),
+          codecs.useHeadingLevel ? { level } : undefined
+        );
+        continue;
+      }
+      if (tag === 'blockquote') {
         const inner = decodeBlocks(node.children);
         pushBlock(
           'blockquote',
           inner.length ? inner : [{ children: [leaf()], type: 'paragraph' }]
         );
-      } else if (tag === 'p') {
-        if (listMode) {
-          const wrappedList = findSingleListWrapper(node.children);
-          if (wrappedList) {
-            out.push(
-              ...decodeListContainer(wrappedList, 1, { type: 'paragraph' })
-            );
-            continue;
-          }
+        continue;
+      }
+      if (tag === 'p') {
+        for (const attribute of Object.keys(node.attrs)) {
           if (
-            knownKeys.has('codeBlock') &&
-            (/(?:^|\s)SourceCode(?:\s|$)/i.test(node.attrs.class ?? '') ||
-              /consolas/i.test(parseCss(node.attrs.style)['font-family'] ?? ''))
+            !attribute.startsWith('data-editor-html-') ||
+            (knownKeys.has('indent') &&
+              attribute === 'data-editor-html-indent') ||
+            (knownKeys.has('paragraphBorder') &&
+              /^data-editor-html-paragraph-border-(between|stroke)$/.test(
+                attribute
+              )) ||
+            (knownKeys.has('lineHeight') &&
+              /^data-editor-html-space-(before|after)$/.test(attribute))
           ) {
-            out.push({
-              ...(blockListProps && listMode.listTargets.has('codeBlock')
-                ? blockListProps
-                : {}),
-              children: [leaf(collectCodeBlockText(node.children))],
-              type: 'codeBlock',
-            });
             continue;
           }
-        } else {
-          for (const attribute of Object.keys(node.attrs)) {
-            if (
-              !attribute.startsWith('data-editor-html-') ||
-              (knownKeys.has('indent') &&
-                attribute === 'data-editor-html-indent') ||
-              (knownKeys.has('paragraphBorder') &&
-                /^data-editor-html-paragraph-border-(between|stroke)$/.test(
-                  attribute
-                )) ||
-              (knownKeys.has('lineHeight') &&
-                /^data-editor-html-space-(before|after)$/.test(attribute))
-            ) {
-              continue;
-            }
-            pushUnsupported(
-              'core:html',
-              'attribute',
-              `Dropped unsupported HTML attribute "${attribute}".`,
-              { attribute, tag }
-            );
-          }
+          pushUnsupported(
+            'core:html',
+            'attribute',
+            `Dropped unsupported HTML attribute "${attribute}".`,
+            { attribute, tag }
+          );
         }
-        if (
-          listMode &&
-          node.children.some(
-            (c) => isAstEl(c) && (!isInlineNode(c) || hasBlockDescendant(c))
-          )
-        ) {
-          if (!blockListProps) warnUnclaimedListAttrs(node);
-          out.push(...decodeBlocks(node.children));
-          continue;
-        }
-        const indentAttr =
-          !listMode && knownKeys.has('indent')
-            ? Number(node.attrs['data-editor-html-indent'])
-            : Number.NaN;
+        const indentAttr = knownKeys.has('indent')
+          ? Number(node.attrs['data-editor-html-indent'])
+          : Number.NaN;
         const indentProps =
           Number.isSafeInteger(indentAttr) &&
           indentAttr > 0 &&
           extraProps.indent === undefined
             ? { indent: indentAttr }
             : undefined;
-        const stripMonoCode =
-          !listMode && /consolas|monospace/i.test(node.attrs.style ?? '');
+        const stripMonoCode = /consolas|monospace/i.test(
+          node.attrs.style ?? ''
+        );
         const pStyle = inlineStyle(inheritedMarks, node, inheritedWeight, 0);
         const decodedChildren = decodeInline(
           node.children,
@@ -3320,16 +2077,45 @@ function decodeHtmlWithCodecs(
           }
           return n;
         });
-        out.push(
-          ...splitInlineIntoBlocks(
-            decodedChildren,
+        const isBlockElem = (child: Descendant): child is ElementNode =>
+          isElementNode(child) &&
+          child.type !== 'link' &&
+          child.type !== 'a' &&
+          !codecs.elementByType.get(child.type)?.isInline;
+        if (decodedChildren.some(isBlockElem)) {
+          let run: Descendant[] = [];
+          let appliedFirst = false;
+          const flushRun = () => {
+            if (!run.length) return;
+            if (run.some((n) => isElementNode(n) || n.text.trim())) {
+              pushBlock(
+                'paragraph',
+                normalizeInlineVoidSpacers(run),
+                !appliedFirst ? indentProps : undefined
+              );
+              appliedFirst = true;
+            }
+            run = [];
+          };
+          for (const child of decodedChildren) {
+            if (isBlockElem(child)) {
+              flushRun();
+              out.push(child);
+            } else {
+              run.push(child);
+            }
+          }
+          flushRun();
+        } else {
+          pushBlock(
             'paragraph',
-            { ...extraProps, ...blockListProps, ...indentProps },
-            true,
-            listMode ? node.children.some((n) => preformatted.has(n)) : false
-          )
-        );
-      } else if ((listMode ? LIST_CONTAINER_TAGS : CONTAINER_TAGS).has(tag)) {
+            normalizeInlineVoidSpacers(decodedChildren),
+            indentProps
+          );
+        }
+        continue;
+      }
+      if (CONTAINER_TAGS.has(tag)) {
         const containerStyle = inlineStyle(
           inheritedMarks,
           node,
@@ -3340,13 +2126,8 @@ function decodeHtmlWithCodecs(
         const hasBlockChild =
           node.attrs['data-editor'] === 'true' ||
           node.attrs['data-editor-node'] === 'value' ||
-          node.children.some(
-            (c) =>
-              isAstEl(c) &&
-              (!isInlineNode(c) || (listMode && hasBlockDescendant(c)))
-          );
+          node.children.some((c) => !isInlineNode(c));
         if (hasBlockChild) {
-          if (!blockListProps) warnUnclaimedListAttrs(node);
           const inner = decodeBlocks(
             node.children,
             listDepth,
@@ -3355,32 +2136,31 @@ function decodeHtmlWithCodecs(
             containerStyle.computed
           );
           if (
-            !listMode &&
             Object.keys(extraProps).length &&
             inner.length === 1 &&
             isElementNode(inner[0])
           ) {
             out.push({ ...extraProps, ...inner[0] });
-          } else out.push(...inner);
+          } else {
+            out.push(...inner);
+          }
         } else {
-          out.push(
-            ...splitInlineIntoBlocks(
+          pushBlock(
+            'paragraph',
+            normalizeInlineVoidSpacers(
               decodeInline(
                 node.children,
                 containerStyle.marks,
                 containerStyle.computed
-              ),
-              'paragraph',
-              { ...extraProps, ...blockListProps },
-              !listMode || blockListProps !== null,
-              listMode ? node.children.some((n) => preformatted.has(n)) : false
+              )
             )
           );
         }
-      } else {
-        out.push(...decodeBlocks(node.children));
+        continue;
       }
+      out.push(...decodeBlocks(node.children));
     }
+
     flushInline();
     return out;
   };
@@ -3389,22 +2169,6 @@ function decodeHtmlWithCodecs(
   return decoded.length || droppedElement
     ? decoded
     : [{ children: [leaf()], type: 'paragraph' }];
-}
-
-export function decodeListAwareHtmlViaCompiler(
-  source: string,
-  editor: Editor,
-  listMode: ListHtmlMode,
-  _diagnostics: ListHtmlDiagnostic[]
-): Descendant[] {
-  const codecs = resolvePluginHtmlCodecs({
-    compiledPlugins: editor.state.plugins,
-    editor,
-    schema: editor.state.schema,
-  });
-  return codecs
-    ? decodeHtmlWithCodecs(source, codecs, {}, [], listMode)
-    : compileHtmlToNodes(source);
 }
 
 const failLimit = (
@@ -3428,20 +2192,16 @@ const failLimit = (
   ok: false as const,
 });
 
-const hasLoneSurrogate = (v: string): boolean => {
-  for (let i = 0; i < v.length; i += 1) {
-    const c = v.charCodeAt(i);
-    if (c >= 0xd8_00 && c <= 0xdb_ff) {
-      const n = i + 1 < v.length ? v.charCodeAt(i + 1) : 0;
-      if (n < 0xdc_00 || n > 0xdf_ff) return true;
-      i += 1;
-    } else if (c >= 0xdc_00 && c <= 0xdf_ff) return true;
+const hasLoneSurrogate = (value: string): boolean => {
+  try {
+    encodeURIComponent(value);
+    return false;
+  } catch {
+    return true;
   }
-  return false;
 };
 
 function unwrapInvalidLinks(nodes: readonly Descendant[]): Descendant[] {
-  let changed = false;
   const out: Descendant[] = [];
   for (const node of nodes) {
     if (!isElementNode(node)) {
@@ -3457,41 +2217,21 @@ function unwrapInvalidLinks(nodes: readonly Descendant[]): Descendant[] {
           ? sanitizeUrl(node.url)
           : null;
       if (!safe) {
-        changed = true;
         out.push(...nextChildren);
         continue;
       }
       if (safe !== node.url || nextChildren !== node.children) {
-        changed = true;
         out.push({ ...node, children: nextChildren, url: safe });
         continue;
       }
     }
-    if (nextChildren !== node.children) {
-      changed = true;
-      out.push({ ...node, children: nextChildren });
-    } else out.push(node);
+    out.push(
+      nextChildren === node.children
+        ? node
+        : { ...node, children: nextChildren }
+    );
   }
-  return changed ? out : (nodes as Descendant[]);
-}
-
-function measureHtmlTreeStats(
-  nodes: readonly Descendant[],
-  depth = 1
-): { maxDepth: number; nodeCount: number } {
-  let maxDepth = 0;
-  let nodeCount = 0;
-  for (const node of nodes) {
-    nodeCount += 1;
-    if (depth > maxDepth) maxDepth = depth;
-    if (isElementNode(node) && node.children.length) {
-      const { maxDepth: childDepth, nodeCount: childCount } =
-        measureHtmlTreeStats(node.children, depth + 1);
-      nodeCount += childCount;
-      if (childDepth > maxDepth) maxDepth = childDepth;
-    }
-  }
-  return { maxDepth, nodeCount };
+  return out;
 }
 
 function parseHtmlNodesBounded(
@@ -3500,7 +2240,6 @@ function parseHtmlNodesBounded(
 ):
   | {
       readonly diagnostics: readonly HtmlWarningDiagnostic[];
-      readonly inlineOnly: boolean;
       readonly nodes: Descendant[];
       readonly ok: true;
       readonly roots?: DocumentValue['roots'];
@@ -3550,7 +2289,9 @@ function parseHtmlNodesBounded(
     };
     if (isRejectedRemoval({ action, impact }, lossPolicy)) {
       errors.push({ ...base, severity: 'error' });
-    } else warnings.push({ ...base, severity: 'warning' });
+    } else {
+      warnings.push({ ...base, severity: 'warning' });
+    }
   }
   if (errors.length) {
     return {
@@ -3576,9 +2317,7 @@ function parseHtmlNodesBounded(
     const partitioned = partitionErrorFirstDiagnostics(promoted);
     if (partitioned) return { diagnostics: partitioned, ok: false };
   }
-  const nodes = /<a[\s>/]/i.test(source)
-    ? unwrapInvalidLinks(rawNodes)
-    : rawNodes;
+  const nodes = unwrapInvalidLinks(rawNodes);
   const stats = measureHtmlTreeStats(nodes);
   for (const children of Object.values(roots)) {
     const r = measureHtmlTreeStats(children);
@@ -3591,9 +2330,9 @@ function parseHtmlNodesBounded(
   if (stats.nodeCount > maxNodes) {
     return failLimit('maxNodes', stats.nodeCount, maxNodes, warnings);
   }
+
   return {
     diagnostics: warnings,
-    inlineOnly: scan.inlineOnly,
     nodes,
     ok: true,
     ...(Object.keys(roots).length ? { roots } : {}),
@@ -3703,12 +2442,24 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
         ...getEditorFormats(),
       });
       if (!parsed.ok) return { diagnostics: parsed.diagnostics, ok: false };
+      let inlineOnly = true;
+      scanHtmlTokens(source, {
+        onSkipRawTag: () => {
+          inlineOnly = false;
+        },
+        onTag: (t) => {
+          if (t !== 'span' && !Object.hasOwn(HTML_MARK_TAG_MAP, t)) {
+            inlineOnly = false;
+          }
+        },
+        onText: () => {},
+      });
       return {
         diagnostics: parsed.diagnostics,
         ok: true,
         slice: {
           content:
-            parsed.inlineOnly &&
+            inlineOnly &&
             parsed.nodes.length === 1 &&
             isElementNode(parsed.nodes[0]) &&
             parsed.nodes[0].type === 'paragraph'
@@ -3734,7 +2485,9 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
                 readonly includeEditorAttrs?: boolean;
               })
             | undefined);
-      if (!isDirect) assertOptionsObject('HTML serialize', opts, true);
+      if (!isDirect) {
+        assertOptionsObject('HTML serialize', opts, true);
+      }
       const policy = resolveLossPolicy(opts?.lossPolicy);
       const projection = resolveFormatProjection(opts?.projection);
       const target = isDirect
@@ -3745,7 +2498,9 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
         throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
       }
       const document = projection
-        ? projectAuthoredDocument(rawDocument, { projection }).document
+        ? projectAuthoredDocument(rawDocument, {
+            projection,
+          }).document
         : rawDocument;
       if (document.children.some(hasIndentProp)) {
         const codec = editor.getPort(HtmlCodecPort);
@@ -3759,7 +2514,10 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
       }
       const mapped = serializeMapped(editor, document, policy);
       if (mapped) return mapped;
-      const result = serializeHtml(target, { ...opts, ...getEditorFormats() });
+      const result = serializeHtml(target, {
+        ...opts,
+        ...getEditorFormats(),
+      });
       if (!result.ok || !document.meta) return result;
       return {
         ...result,

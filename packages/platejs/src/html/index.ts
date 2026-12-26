@@ -1,10 +1,4 @@
 export {
-  BrowserHtmlPlugin,
-  parseBrowserHtml,
-  SEMANTIC_BLOCK_RULES,
-  serializeBrowserHtml,
-} from './browser-codec';
-export {
   compileHtmlToNodes,
   HtmlPlugin,
   parseHtml,
@@ -18,13 +12,6 @@ export {
   htmlParseSlice,
   htmlSerialize,
 } from './editor-html';
-export {
-  HtmlPasteRecoveryPlugin,
-  isGoogleDocsHtml,
-  isOfficeHtml,
-  isOfficeOrDocsHtml,
-  recoverOfficeOrDocsHtml,
-} from './recovery';
 export type {
   HtmlApi,
   HtmlAuthoredProjectionDiagnostic,
