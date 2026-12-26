@@ -298,7 +298,7 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 - `use-chat.ts` serializes the visible selection on the client, starts `aiStart(editor, ...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
 - `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through the host editor via `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />`), and `AILoadingBar`.
-- `agent-chat.tsx` calls `agent.execute(...)` directly, sends validated capability flags to `/api/ai/command`, renders active selection and comment chips, jumps to comment threads or suggestions from tool markers, and publishes live agent presence (`Thinking`/`Reviewing ink`/`Reading`/`Writing`). Pass `browserWebMCP={{ allow }}` to opt into external browser `modelContext` registration, which stays confined to `'suggest'`.
+- `agent-chat.tsx` calls `agent.execute(...)` directly, sends validated capability flags to `/api/ai/command`, renders active selection and comment chips, jumps to comment threads or suggestions from tool markers, and publishes live agent presence (`Thinking`, `Reviewing ink`, `Reading`, or `Writing`). Pass `browserWebMCP={{ allow }}` to opt into external browser `modelContext` registration, which stays confined to `'suggest'`.
 - `ai-caret.tsx` renders a standalone AI caret and status pill in solo (non-sync) editors (mapping neutral `meta.tool === 'read_ink'` to `'Reviewing ink'`) and suppresses itself automatically whenever a connected sync overlay already displays that AI actor.
 
 <ComponentSource name="use-chat" />

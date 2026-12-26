@@ -107,7 +107,7 @@ export const P = ({
 }: React.HTMLAttributes<HTMLParagraphElement>) => (
   <p
     className={cn(
-      'max-w-[75ch] not-first:mt-6 leading-7 text-pretty [&_code]:text-sm',
+      'max-w-[75ch] not-first:mt-6 leading-7 text-pretty [overflow-wrap:anywhere] [&_code]:text-sm',
       className
     )}
     {...props}
@@ -146,7 +146,13 @@ export const LI = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLElement>) => (
-  <li className={cn('mt-2 mb-0 leading-7 *:[ul]:my-0', className)} {...props} />
+  <li
+    className={cn(
+      'mt-2 mb-0 leading-7 [overflow-wrap:anywhere] *:[ul]:my-0',
+      className
+    )}
+    {...props}
+  />
 );
 
 export const Blockquote = ({
