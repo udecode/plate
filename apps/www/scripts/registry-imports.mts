@@ -7,6 +7,8 @@ import {
   parseModuleImportsWithBabel,
 } from './registry-imports/babel-imports.mts';
 import {
+  type ExplicitAnyOccurrence,
+  findExplicitAny,
   findNonComponentRegistryReexports,
   findNumericInputValueProps,
   findUnusedReactImports,
@@ -20,12 +22,14 @@ const IMPORTABLE_SOURCE_FILE_REGEX = /\.[cm]?[jt]sx?$/;
 
 export type {
   AstNode,
+  ExplicitAnyOccurrence,
   ModuleImport,
   NonComponentRegistryReexport,
   NumericInputValueProp,
   UnusedReactImport,
 };
 export {
+  findExplicitAny,
   findNonComponentRegistryReexports,
   findNumericInputValueProps,
   findUnusedReactImports,

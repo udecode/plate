@@ -2,6 +2,8 @@
 
 import {
   BulletedListRules,
+  type Editor,
+  type ElementNode,
   OrderedListRules,
   PLUGINS,
   TaskListRules,
@@ -42,7 +44,11 @@ export const ListKit = [
       isElement: true,
       nodeProps: {
         nodeKey: 'listType',
-        query: ({ nodeProps }: { nodeProps: any }) => {
+        query: ({
+          nodeProps,
+        }: {
+          nodeProps: { readonly element?: ElementNode };
+        }) => {
           const { element } = nodeProps;
 
           return element?.listType === 'bulleted';
@@ -52,9 +58,11 @@ export const ListKit = [
           element,
           props,
         }: {
-          editor: any;
-          element: any;
-          props: any;
+          editor: Editor;
+          element?: ElementNode;
+          props: Readonly<Record<string, unknown>> & {
+            readonly style?: Readonly<Record<string, unknown>>;
+          };
         }) => {
           const marker = element ? listMarker(editor, element) : undefined;
           const indent =

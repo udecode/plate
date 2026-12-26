@@ -5,13 +5,13 @@ Read `node_modules/platejs/dist/docs/installation.md` and `installation/plate-ui
 ## Prerequisites
 
 - React 19.2+ and TypeScript `moduleResolution: "bundler"` (or `"node16"` / `"nodenext"`).
-- Plate UI: Tailwind CSS v4 and `shadcn/ui` (`components.json`).
+- Plate UI: Tailwind CSS v4, `shadcn/ui` (`components.json`), and React Compiler enabled in the app that owns copied components (see `installation.md`).
 
 ## Plate UI (default starter: `editor-markdown`)
 
 Default MIT starter: `editor-markdown` (CommonMark/GFM with Rich, Split, and Source views). Other free starters: `editor-ai`, `editor-paged`, `editor-prompt`, `editor-comment`, `editor-basic`.
 
-1. **New project (empty folder):** pass the beta item URL while the default shadcn directory serves v53 (on GA, use `@plate/editor-markdown`):
+1. **New project (empty folder):** pass the beta item URL while the default shadcn directory serves v53 (on GA, use `@plate/editor-markdown`). Pass `--name <dir> --no-monorepo --yes` for non-interactive scaffolding:
 
 ```bash
 npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.json --preset b0 --base ui-sdk --template next

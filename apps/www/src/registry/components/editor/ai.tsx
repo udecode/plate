@@ -214,7 +214,7 @@ const AIInlinePlugin = withReactExtensions(AIPlugin, () => [
     render: {
       // Publishing an attribute on the anchor re-renders it, so `wrapNode`
       // matches again when the menu opens, a draft lands, or both close.
-      useViewElementAttributes: (() => {
+      useViewElementAttributes: () => {
         const draft = usePluginStore(AIPlugin, hasDetachedDraft);
         const key = usePluginStore(AIPlugin, (state) =>
           state.open || hasDetachedDraft(state) ? state.anchorKey : null
@@ -230,7 +230,7 @@ const AIInlinePlugin = withReactExtensions(AIPlugin, () => [
               : { 'data-editor-ai-menu-anchor': '' },
           },
         ];
-      }) as any,
+      },
     },
     type: AIPlugin.key,
   }),

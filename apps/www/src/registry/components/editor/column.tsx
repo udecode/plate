@@ -11,6 +11,7 @@ import {
   UngroupIcon,
 } from 'lucide-react';
 import {
+  type Descendant,
   type ElementNode,
   type NodeKey,
   type Path,
@@ -638,7 +639,7 @@ function ColumnFloatingToolbarControls({
 
       const [group, path] = entry;
       const activePreset = readActivePreset(current, path);
-      const liveColumns = group.children.filter((child: any) =>
+      const liveColumns = group.children.filter((child: Descendant) =>
         nodesIsContent(current, child)
       );
       const groupSelfLocked =
@@ -646,7 +647,7 @@ function ColumnFloatingToolbarControls({
       const allColumnsLocked =
         liveColumns.length > 0 &&
         liveColumns.every(
-          (column: any) =>
+          (column: Descendant) =>
             hasPlugin(current, LockPlugin) &&
             containsLocked(current, current.key(column))
         );

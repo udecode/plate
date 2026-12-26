@@ -1,5 +1,8 @@
 import {
+  type Editor,
+  type ElementNode,
   ListPlugin,
+  type Path,
   injectFacet,
   PLUGINS,
   listMarker,
@@ -35,7 +38,13 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
         isElement: true,
         nodeProps: {
           nodeKey: 'listType',
-          query: ({ editor, nodeProps }: { editor: any; nodeProps: any }) =>
+          query: ({
+            editor,
+            nodeProps,
+          }: {
+            editor: Editor;
+            nodeProps: { readonly element?: ElementNode };
+          }) =>
             !!nodeProps.element && drawsBulletOnRoot(editor, nodeProps.element),
           transformProps: ({
             editor,
@@ -43,10 +52,12 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
             path,
             props,
           }: {
-            editor: any;
-            element: any;
-            path?: any;
-            props: any;
+            editor: Editor;
+            element?: ElementNode;
+            path?: Path;
+            props: Readonly<Record<string, unknown>> & {
+              readonly style?: Readonly<Record<string, unknown>>;
+            };
           }) => {
             const marker = element
               ? listMarker(editor, path ?? element)

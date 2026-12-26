@@ -1,6 +1,12 @@
 'use client';
 
-import { isElementNode, nodesAbove, nodesParent } from 'platejs';
+import {
+  type Editor,
+  type ElementNode,
+  isElementNode,
+  nodesAbove,
+  nodesParent,
+} from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const BlockPlaceholderKit = [
@@ -14,8 +20,8 @@ export const BlockPlaceholderKit = [
         path,
         type,
       }: {
-        editor: any;
-        node: any;
+        editor: Editor;
+        node: ElementNode;
         path: readonly number[];
         type: string;
       }) => {

@@ -1,4 +1,5 @@
 import {
+  findExplicitAny,
   findNonComponentRegistryReexports,
   findNumericInputValueProps,
   findUnusedReactImports,
@@ -24,9 +25,19 @@ const BUYER_COMPAT_PREFILTER_RE =
 const COMMENTS_AND_STRINGS_RE =
   /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g;
 
+const STARTER_NO_EXPLICIT_ANY_ITEMS = [
+  'editor-markdown',
+  'editor-basic',
+  'editor-prompt',
+  'editor-comment',
+  'editor-paged',
+  'editor-ai',
+] as const;
+
 export type BuyerCompatViolations = {
   bigintLiteralViolations: string[];
   es2023ArrayMethodViolations: string[];
+  explicitAnyViolations: string[];
   nonComponentRegistryReexportViolations: string[];
   numericInputValuePropViolations: string[];
   publicHyperscriptViolations: string[];
@@ -38,6 +49,7 @@ export function createBuyerCompatViolations(): BuyerCompatViolations {
   return {
     bigintLiteralViolations: [],
     es2023ArrayMethodViolations: [],
+    explicitAnyViolations: [],
     nonComponentRegistryReexportViolations: [],
     numericInputValuePropViolations: [],
     publicHyperscriptViolations: [],
@@ -87,6 +99,26 @@ export function checkNormalizedAndPublicRegistry(
     shadcnItemsByName,
   } = ctx;
 
+  const starterNoExplicitAnyFiles = new Set<string>();
+  const starterQueue: string[] = [...STARTER_NO_EXPLICIT_ANY_ITEMS];
+  const visitedStarters = new Set<string>();
+  while (starterQueue.length > 0) {
+    const itemName = starterQueue.shift();
+    if (!itemName || visitedStarters.has(itemName)) continue;
+    visitedStarters.add(itemName);
+    const item = itemsByName.get(itemName);
+    if (!item) continue;
+    for (const file of item.files ?? []) {
+      starterNoExplicitAnyFiles.add(file.path);
+    }
+    for (const dependency of item.registryDependencies ?? []) {
+      const target = getRegistryDependencyTarget(dependency);
+      if (target?.kind === 'plate') {
+        starterQueue.push(target.name);
+      }
+    }
+  }
+
   for (const item of normalizedRegistry.items) {
     if (item.meta?.registry !== false) {
       for (const dependency of item.dependencies ?? []) {
@@ -122,6 +154,16 @@ export function checkNormalizedAndPublicRegistry(
             source,
             violations
           );
+          if (
+            starterNoExplicitAnyFiles.has(file.path) &&
+            (file.path.endsWith('.ts') || file.path.endsWith('.tsx'))
+          ) {
+            for (const occurrence of findExplicitAny(source, file.path)) {
+              violations.explicitAnyViolations.push(
+                `${item.name}:${file.path}:${occurrence.line} uses explicit \`any\` (fails default create-next-app eslint-config-next \`@typescript-eslint/no-explicit-any\`)`
+              );
+            }
+          }
 
           if (BUYER_COMPAT_PREFILTER_RE.test(source)) {
             const codeOnly = source.replace(COMMENTS_AND_STRINGS_RE, ' ');
@@ -301,6 +343,14 @@ export function assertBuyerCompatViolations(violations: BuyerCompatViolations) {
     [
       'Expected public registry TSX files to pass strings (`String(...)`) to `<Input value={...} />` and `<Input defaultValue={...} />` so default `ui-sdk` installs (`@ui-sdk/react/input`) typecheck cleanly:',
       ...violations.numericInputValuePropViolations,
+    ].join('\n')
+  );
+
+  assert(
+    violations.explicitAnyViolations.length === 0,
+    [
+      'Expected free Plate starter registry files (`editor-markdown`, `editor-basic`, `editor-prompt`, `editor-comment`, `editor-paged`, `editor-ai`) to avoid explicit `any` so fresh Next.js installs pass `npm run lint` (`@typescript-eslint/no-explicit-any`):',
+      ...violations.explicitAnyViolations,
     ].join('\n')
   );
 }

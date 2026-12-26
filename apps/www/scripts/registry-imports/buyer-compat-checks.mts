@@ -405,6 +405,49 @@ export function findNonComponentRegistryReexports(
   return violations;
 }
 
+const EXPLICIT_ANY_PREFILTER_RE = /\bany\b/;
+
+export type ExplicitAnyOccurrence = Readonly<{
+  line: number;
+}>;
+
+export function findExplicitAny(
+  source: string,
+  filePath = '<source>'
+): readonly ExplicitAnyOccurrence[] {
+  if (!EXPLICIT_ANY_PREFILTER_RE.test(source)) return [];
+
+  const program = parseModuleProgram(source, filePath);
+  const occurrences: ExplicitAnyOccurrence[] = [];
+
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (!isAstNode(value)) return;
+
+    if (value.type === 'TSAnyKeyword') {
+      occurrences.push({ line: value.loc?.start.line ?? 1 });
+      return;
+    }
+
+    for (const [key, child] of Object.entries(value)) {
+      if (
+        key === 'loc' ||
+        key === 'leadingComments' ||
+        key === 'trailingComments'
+      ) {
+        continue;
+      }
+      visit(child);
+    }
+  };
+
+  visit(program);
+  return occurrences;
+}
+
 export {
   findNumericInputValueProps,
   type NumericInputValueProp,

@@ -179,7 +179,15 @@ export const BaseAiBlockPlugin = definePlugin({
   build() {
     return [
       schemaContribution(
-        ({ plugins }: { plugins: any }) => ({
+        ({
+          plugins,
+        }: {
+          plugins: {
+            blockContent: () => Parameters<
+              typeof schema.content.all
+            >[0][number];
+          };
+        }) => ({
           element: {
             content: schema.content.all(
               [
@@ -242,7 +250,13 @@ export const BaseAiBlockPlugin = definePlugin({
         },
       }),
       htmlRule(AI_BLOCK_TYPE, {
-        decode: ({ element, preserve }: { element: any; preserve: any }) => {
+        decode: ({
+          element,
+          preserve,
+        }: {
+          element: Pick<Element, 'getAttribute'>;
+          preserve: (...attrs: string[]) => void;
+        }) => {
           preserve(
             'data-ai-block',
             'data-ai-block-id',
@@ -265,9 +279,9 @@ export const BaseAiBlockPlugin = definePlugin({
           node,
           preserve,
         }: {
-          content: any;
-          node: any;
-          preserve: any;
+          content: unknown;
+          node: Readonly<Record<string, unknown>>;
+          preserve: (...keys: string[]) => void;
         }) => {
           preserve(
             'blockId',
@@ -291,10 +305,14 @@ export const BaseAiBlockPlugin = definePlugin({
           };
         },
         match: [{ attributes: { 'data-ai-block': true }, tag: 'div' }],
-        prepareDocument: ({ document }: { document: any }) => {
+        prepareDocument: ({
+          document,
+        }: {
+          document: Pick<Document, 'querySelectorAll'>;
+        }) => {
           const nested = Array.from(
             document.querySelectorAll('[data-ai-block] [data-ai-block]')
-          ).reverse() as Element[];
+          ).reverse();
 
           for (const block of nested) {
             while (block.firstChild) block.before(block.firstChild);
@@ -310,10 +328,13 @@ export const BaseAiBlockPlugin = definePlugin({
           node,
           readTagAttributes,
         }: {
-          decode: any;
-          marks: any;
-          node: any;
-          readTagAttributes: any;
+          decode: (children: unknown, marks: unknown) => readonly Descendant[];
+          marks: unknown;
+          node: { readonly children?: unknown };
+          readTagAttributes: () => {
+            readonly attributes: Readonly<Record<string, unknown>>;
+            readonly properties: Readonly<Record<string, unknown>>;
+          };
         }) => {
           const { attributes, properties } = readTagAttributes();
           const children = flattenNestedAiBlocks(decode(node.children, marks));
@@ -332,9 +353,9 @@ export const BaseAiBlockPlugin = definePlugin({
           encodeNodeAttributes,
           node,
         }: {
-          encodeFlow: any;
-          encodeNodeAttributes: any;
-          node: any;
+          encodeFlow: (children: readonly Descendant[]) => unknown;
+          encodeNodeAttributes: () => unknown;
+          node: ElementNode;
         }) => ({
           attributes: encodeNodeAttributes(),
           children: encodeFlow(node.children),

@@ -1922,9 +1922,14 @@ export function sentenceLensStepRole(
  * Paints transient decorations with `static: false` (zero canonical document mutation)
  * and keeps its own per-block cache independent of `platejs/diagnostics` action bridges.
  */
+type SentenceLensRefresh = (hint?: {
+  readonly clear?: boolean;
+  readonly nodeKeys?: 'all' | readonly unknown[];
+}) => void;
+
 interface SentenceLensInstance {
   readonly dispose: () => void;
-  readonly observe: (refresh: any) => () => void;
+  readonly observe: (refresh: SentenceLensRefresh) => () => void;
   readonly onCommit: (commit: Commit) => void;
   readonly read: (
     view: Editor,
@@ -2625,8 +2630,13 @@ export const BaseSentenceLensPlugin = definePlugin({
       }),
       provide(decorationFacet, {
         decorate: {
-          observe: ({ editor, refresh }: { editor: Editor; refresh: any }) =>
-            ensureSentenceLensInstance(editor).observe(refresh),
+          observe: ({
+            editor,
+            refresh,
+          }: {
+            editor: Editor;
+            refresh: SentenceLensRefresh;
+          }) => ensureSentenceLensInstance(editor).observe(refresh),
           read: ({
             editor: view,
             entry,
