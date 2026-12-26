@@ -143,6 +143,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
         'tooling/scripts/page-health.mjs',
         'tooling/scripts/playtest.mjs',
         'tooling/scripts/playtest.catalog.mjs',
+        'tooling/scripts/playtest.coverage.mjs',
+        'tooling/scripts/playtest.parse.mjs',
         'tooling/scripts/playtest.specs-runner.mjs',
         'tooling/scripts/scenario-coverage-allowlist.json',
         ...ENSURE_PLATEJS_DIST_INPUTS

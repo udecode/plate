@@ -420,6 +420,8 @@ export const steps = [
         'tooling/scripts/notify.team.mjs',
         'tooling/scripts/playtest.mjs',
         'tooling/scripts/playtest.catalog.mjs',
+        'tooling/scripts/playtest.coverage.mjs',
+        'tooling/scripts/playtest.parse.mjs',
         'tooling/scripts/playtest.specs-runner.mjs',
         ...PRIVATE_FILES_INPUTS,
         'tooling/scripts/radar/radar.mjs',

@@ -244,6 +244,8 @@ export const steps = [
       'tooling/scripts/local-ci-store.mjs',
       ...PRIVATE_FILES_INPUTS,
       'tooling/scripts/publish-templates.materialize.mjs',
+      'tooling/scripts/publish-templates.runner.mjs',
+      'tooling/scripts/publish-templates.validate.mjs',
       'tooling/scripts/template-deploy.do-guard.mjs',
       'tooling/scripts/template-deploy.do-lexer.mjs',
       'tooling/scripts/template-deploy.guards.mjs'
