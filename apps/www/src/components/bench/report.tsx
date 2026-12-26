@@ -1,4 +1,5 @@
 import {
+  ArrowLeftIcon,
   ArrowRightIcon,
   DownloadIcon,
   FileTextIcon,
@@ -51,6 +52,8 @@ export function reportMetadata(
 }
 
 export function ReportPage({
+  backLabel,
+  currentSuiteId,
   secondaryAction,
   section,
   title,
@@ -58,6 +61,9 @@ export function ReportPage({
   description,
   children,
 }: {
+  /** Names the link from a detail page back to its section index. */
+  backLabel?: string;
+  currentSuiteId?: string;
   secondaryAction?: ReactElement;
   section: Section;
   title: string;
@@ -88,7 +94,7 @@ export function ReportPage({
           </Link>
         ))}
         <a
-          className="ml-auto inline-flex items-center gap-1.5 py-3 text-muted-foreground hover:text-foreground"
+          className="-mr-3 ml-auto inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 text-muted-foreground hover:text-foreground sm:mr-0"
           href={`/${section}.md`}
         >
           <FileTextIcon aria-hidden className="size-4" />
@@ -97,7 +103,21 @@ export function ReportPage({
           </span>
         </a>
       </nav>
-      <header className="pt-6 pb-5 sm:pt-10 sm:pb-7">
+      <header
+        className={cn(
+          'pb-5 sm:pb-7',
+          backLabel ? 'pt-4 sm:pt-6' : 'pt-6 sm:pt-10'
+        )}
+      >
+        {backLabel && (
+          <Link
+            className="extend-touch-target mb-3 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground sm:mb-4"
+            href={`/${section}`}
+          >
+            <ArrowLeftIcon aria-hidden className="size-4" />
+            {backLabel}
+          </Link>
+        )}
         <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
           {heading ?? title}
         </h1>
@@ -106,10 +126,19 @@ export function ReportPage({
         </p>
         {secondaryAction && (
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
-            <Button asChild className="shadow-none" size="sm">
+            <Button
+              asChild
+              className="extend-touch-target shadow-none"
+              size="sm"
+            >
               <Link href="/docs/installation">Get started</Link>
             </Button>
-            <Button asChild className="shadow-none" size="sm" variant="outline">
+            <Button
+              asChild
+              className="extend-touch-target shadow-none"
+              size="sm"
+              variant="outline"
+            >
               {secondaryAction}
             </Button>
           </div>
@@ -123,14 +152,14 @@ export function ReportPage({
       </header>
       <div className="space-y-6 sm:space-y-9">
         {children}
-        <SuiteLinks />
+        <SuiteLinks currentSuiteId={currentSuiteId} />
         <Methodology />
       </div>
     </div>
   );
 }
 
-function SuiteLinks() {
+function SuiteLinks({ currentSuiteId }: { currentSuiteId?: string }) {
   const { suites } = getBenchmark();
   return (
     <nav aria-labelledby="suite-links">
@@ -141,25 +170,38 @@ function SuiteLinks() {
         Benchmark suites
       </h2>
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {suites.map((suite) => (
-          <li key={suite.id}>
-            <Link
-              href={`/bench/${suite.id}`}
-              className="block h-full rounded-lg border p-4 text-sm transition-colors hover:bg-surface"
-            >
-              <span className="flex items-center justify-between font-medium">
-                {suite.label}
-                <ArrowRightIcon
-                  aria-hidden
-                  className="size-4 text-muted-foreground"
-                />
-              </span>
-              <span className="mt-1 block text-pretty text-muted-foreground">
-                {suite.description}
-              </span>
-            </Link>
-          </li>
-        ))}
+        {suites.map((suite) => {
+          const current = suite.id === currentSuiteId;
+          return (
+            <li key={suite.id}>
+              <Link
+                aria-current={current ? 'page' : undefined}
+                href={`/bench/${suite.id}`}
+                className={cn(
+                  'block h-full rounded-lg border p-4 text-sm transition-colors',
+                  current ? 'border-foreground/25 bg-muted' : 'hover:bg-surface'
+                )}
+              >
+                <span className="flex items-center justify-between font-medium">
+                  {suite.label}
+                  {current ? (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      Current
+                    </span>
+                  ) : (
+                    <ArrowRightIcon
+                      aria-hidden
+                      className="size-4 text-muted-foreground"
+                    />
+                  )}
+                </span>
+                <span className="mt-1 block text-pretty text-muted-foreground">
+                  {suite.description}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </nav>
   );
@@ -224,7 +266,7 @@ function Methodology() {
       </div>
       <div className="flex flex-wrap gap-5 border-t py-4">
         <a
-          className="inline-flex items-center gap-2 font-medium hover:underline"
+          className="extend-touch-target inline-flex items-center gap-2 font-medium hover:underline"
           download
           href="/bench/benchmark.json"
         >
@@ -236,7 +278,7 @@ function Methodology() {
           </span>
         ) : (
           <a
-            className="inline-flex items-center gap-2 font-medium hover:underline"
+            className="extend-touch-target inline-flex items-center gap-2 font-medium hover:underline"
             download
             href={rawUrl}
           >

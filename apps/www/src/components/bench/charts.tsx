@@ -44,7 +44,7 @@ function Picker<T extends Option>({
       <DropdownMenuTrigger
         aria-label={`${label}, ${selected.label}`}
         className={cn(
-          'flex min-w-0 items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2.5 text-left text-sm shadow-xs outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring',
+          'flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-lg border bg-background px-3.5 py-2.5 text-left text-sm shadow-xs outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring',
           className
         )}
       >
@@ -133,12 +133,14 @@ function Bars({
             <dd className="contents">
               <div
                 aria-hidden
-                className="relative col-span-2 row-start-1 h-2.5 rounded-xs bg-muted sm:col-span-1 sm:col-start-1"
+                className="relative col-span-2 row-start-1 h-2.5 rounded-xs bg-muted sm:col-span-1 sm:col-start-1 dark:bg-muted/80"
               >
                 <div
                   className={cn(
                     'absolute h-full rounded-xs transition-[width] duration-300 ease-out motion-reduce:transition-none',
-                    plate ? 'bg-chart-3 dark:bg-chart-2' : 'bg-foreground/35'
+                    plate
+                      ? 'bg-chart-3 dark:bg-chart-2'
+                      : 'bg-foreground/35 dark:bg-foreground/45'
                   )}
                   style={{
                     left: value >= 0 ? extent(minimum) : undefined,
@@ -217,7 +219,7 @@ export function Charts({
       <div className="mb-4 flex items-baseline justify-between gap-4 text-sm">
         <p className="text-pretty text-muted-foreground">{suite.description}</p>
         <Link
-          className="inline-flex shrink-0 items-center gap-1 font-medium hover:underline"
+          className="extend-touch-target inline-flex shrink-0 items-center gap-1 font-medium hover:underline"
           href={`/bench/${suite.id}`}
         >
           View suite <ArrowRightIcon aria-hidden className="size-4" />
@@ -255,6 +257,10 @@ export function Charts({
         ))}
       </div>
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        <span
+          aria-hidden
+          className="mr-1.5 inline-block size-2 rounded-full bg-chart-3 dark:bg-chart-2"
+        />
         Blue bars show Plate. Charts share a scale. Only configurations with a
         value appear. Each suite opens on the workload with the widest gap
         between editors.

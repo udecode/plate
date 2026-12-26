@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 import { InlineMarkdown, releaseLinkClassName } from './release-markdown';
 
@@ -60,7 +61,7 @@ export function PlateUiReleases({
       {[...groups].map(([label, groupChanges]) => (
         <section
           key={label}
-          className="grid gap-x-8 gap-y-1 border-t border-border/70 py-6 first:border-t-0 lg:grid-cols-[11rem_minmax(0,1fr)]"
+          className="grid gap-x-8 gap-y-2.5 border-t border-border/70 py-6 first:border-t-0 lg:grid-cols-[11rem_minmax(0,1fr)]"
         >
           <h2 className="text-base leading-6 font-semibold tracking-tight tabular-nums">
             {label}
@@ -75,7 +76,7 @@ export function PlateUiReleases({
 
       {changes.length > visibleCount ? (
         <Button
-          className="shadow-none lg:ml-52"
+          className="extend-touch-target shadow-none lg:ml-52"
           onClick={() => {
             setVisibleCount((count) => count + olderChangeCount);
           }}
@@ -94,9 +95,14 @@ function PlateUiReleaseRow({ change }: { change: PlateUiReleaseChange }) {
   const hiddenTargets = change.targets.slice(visibleTargetCount);
 
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3 first:pt-0 sm:grid-cols-[5rem_minmax(0,1fr)_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[5rem_minmax(0,1fr)_auto]">
       <Badge
-        className="mt-0.5 font-normal text-muted-foreground"
+        className={cn(
+          'mt-0.5 font-normal',
+          change.kind === 'new'
+            ? 'border-foreground/20 text-foreground'
+            : 'text-muted-foreground'
+        )}
         variant="outline"
       >
         {change.kind}
@@ -105,7 +111,7 @@ function PlateUiReleaseRow({ change }: { change: PlateUiReleaseChange }) {
         <p className="text-sm leading-6 text-pretty text-foreground">
           <InlineMarkdown content={change.summary} />
         </p>
-        <p className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">
+        <p className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground pointer-coarse:gap-y-2">
           {change.targets.slice(0, visibleTargetCount).map(({ href, name }) =>
             href ? (
               <a

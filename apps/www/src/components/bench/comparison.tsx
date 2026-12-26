@@ -35,7 +35,7 @@ export function Comparison({ peers }: { peers: Peer[] }) {
           key={row.name}
           className={cn(
             'grid gap-3 p-5 text-sm md:grid-cols-[1fr_1.2fr_1.3fr_1.3fr] md:gap-6',
-            row.id === 'plate' && 'bg-chart-2/5'
+            row.id === 'plate' && 'bg-chart-2/[0.06] dark:bg-chart-2/10'
           )}
         >
           <h2 className="font-semibold">
@@ -119,7 +119,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                 {featured.map(({ suite, lane, group, matches, plate }) => (
                   <tr
                     key={`${suite.id}:${lane.id}:${group}`}
-                    className="max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:*:px-4 md:*:py-3"
+                    className="max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:align-top md:*:px-4 md:*:py-3"
                   >
                     <th
                       scope="row"
@@ -127,7 +127,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                     >
                       <Link
                         href={`/bench/${suite.id}`}
-                        className="hover:underline"
+                        className="extend-touch-target hover:underline"
                       >
                         {formatLaneLabel(lane.label)}
                       </Link>
@@ -145,7 +145,9 @@ export function PeerResults({ peer }: { peer: Peer }) {
                           </span>
                           {rows.map(({ surface, value }) => (
                             <div key={surface.id}>
-                              {formatValue(value, 'ms')}
+                              <span className="font-semibold text-foreground">
+                                {formatValue(value, 'ms')}
+                              </span>
                               <span className="block text-xs text-muted-foreground">
                                 {report.provenance.versions[surface.package]} ·{' '}
                                 {surface.mode}
@@ -167,7 +169,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                 {slices.length} paired runs.
               </span>
               <Link
-                className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                className="extend-touch-target inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
                 href="/bench"
               >
                 View all {slices.length} workloads

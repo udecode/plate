@@ -56,6 +56,9 @@ export default function ReleasesPage() {
   );
 }
 
+const olderReleaseClassName =
+  'flex flex-col rounded-md border border-border/60 bg-surface px-4 py-3 text-foreground no-underline transition-colors hover:bg-muted';
+
 function OlderReleases({
   groups,
 }: {
@@ -68,7 +71,7 @@ function OlderReleases({
         {groups.map((group) => (
           <Link
             key={group.major}
-            className="flex flex-col rounded-md bg-surface px-4 py-3 text-surface-foreground no-underline transition-colors hover:bg-surface/80"
+            className={olderReleaseClassName}
             href={getReleaseMajorPath(group.major)}
           >
             <span className="font-medium text-sm">v{group.major}</span>
@@ -84,7 +87,7 @@ function OlderReleases({
           </Link>
         ))}
         <a
-          className="flex flex-col rounded-md bg-surface px-4 py-3 text-surface-foreground no-underline transition-colors hover:bg-surface/80"
+          className={olderReleaseClassName}
           href={GITHUB_RELEASES_URL}
           rel="noreferrer"
           target="_blank"

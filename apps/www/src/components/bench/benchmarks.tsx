@@ -66,7 +66,7 @@ export function PeerWins() {
             <div>
               <Link
                 href={`/bench/${suite.id}`}
-                className="font-medium hover:underline"
+                className="extend-touch-target font-medium hover:underline"
               >
                 {formatLaneLabel(lane.label)}
               </Link>
@@ -92,6 +92,30 @@ export function PeerWins() {
   );
 }
 
+function DownloadConditions({ conditions }: { conditions: string[] }) {
+  return (
+    <dl className="mt-3 flex flex-wrap gap-1.5 text-xs">
+      {conditions.map((line) => {
+        const [key, ...value] = line.split(': ');
+        return (
+          <div
+            key={line}
+            className="flex min-w-0 gap-1.5 rounded-md bg-muted px-2 py-1"
+          >
+            <dt className="shrink-0 text-muted-foreground">{key}</dt>
+            <dd className="min-w-0 font-mono wrap-anywhere">
+              {value
+                .join(': ')
+                .replaceAll(/[[\]"]/g, '')
+                .replaceAll(',', ', ')}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
 export function Downloads({ suite }: { suite: Suite }) {
   const { downloads, downloadRun, surfaces } = getBenchmark();
   const active = surfaces.filter((surface) =>
@@ -110,17 +134,13 @@ export function Downloads({ suite }: { suite: Suite }) {
   return (
     <section>
       <h2 className="text-xl font-semibold tracking-tight">Browser download</h2>
-      {downloadRun.conditions.map((line) => (
-        <p className="mt-2 text-sm text-muted-foreground" key={line}>
-          {line}
-        </p>
-      ))}
-      <div className="mt-4 overflow-auto rounded-lg border">
-        <table className="w-full text-right text-sm whitespace-nowrap tabular-nums">
+      <DownloadConditions conditions={downloadRun.conditions} />
+      <div className="mt-4 overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
           <caption className="sr-only">
             Compressed bundle sizes by configuration and feature tier
           </caption>
-          <thead className="bg-muted text-xs text-muted-foreground">
+          <thead className="bg-muted text-xs text-muted-foreground max-md:sr-only">
             <tr className="*:px-4 *:py-3 *:font-medium">
               <th className="text-left" scope="col">
                 Configuration
@@ -131,21 +151,34 @@ export function Downloads({ suite }: { suite: Suite }) {
               <th scope="col">Total</th>
             </tr>
           </thead>
-          <tbody className="divide-y">
+          <tbody className="divide-y max-md:block">
             {rows.map(({ surface, tier, gzipBytes, cssGzipBytes }) => (
-              <tr key={surface.id + tier} className="*:px-4 *:py-3">
-                <th scope="row" className="text-left font-medium">
+              <tr
+                key={surface.id + tier}
+                className="max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 md:*:px-4 md:*:py-3"
+              >
+                <th
+                  scope="row"
+                  className="text-left font-medium max-md:col-span-2"
+                >
                   {surface.label}{' '}
                   <span className="text-muted-foreground">
                     · {surface.mode}
                   </span>
                 </th>
-                <td>{tier}</td>
-                <td>{formatValue(gzipBytes)}</td>
-                <td>{formatValue(cssGzipBytes)}</td>
-                <td className="font-medium">
-                  {formatValue(gzipBytes + cssGzipBytes)}
-                </td>
+                {[
+                  ['Tier', tier],
+                  ['JS gzip', formatValue(gzipBytes)],
+                  ['CSS gzip', formatValue(cssGzipBytes)],
+                  ['Total', formatValue(gzipBytes + cssGzipBytes)],
+                ].map(([label, value]) => (
+                  <td key={label} className="last:font-medium">
+                    <span className="block text-xs font-normal text-muted-foreground md:hidden">
+                      {label}
+                    </span>
+                    {value}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>

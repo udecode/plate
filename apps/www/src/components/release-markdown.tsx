@@ -5,8 +5,11 @@ import remarkGfm from 'remark-gfm';
 import * as Typography from '@/components/typography';
 import { cn } from '@/lib/utils';
 
-export const releaseLinkClassName =
+const inlineLinkClassName =
   'rounded-sm underline decoration-foreground/25 underline-offset-4 transition-colors outline-none hover:text-foreground hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50';
+
+/** For standalone links. Inside prose, the larger target would cover text. */
+export const releaseLinkClassName = `${inlineLinkClassName} extend-touch-target`;
 
 const languageClassNamePattern = /language-(\w+)/;
 const trailingNewlinePattern = /\n$/;
@@ -24,7 +27,7 @@ export function ReleaseMarkdown({ content }: { content: string }) {
           return (
             <a
               className={cn(
-                releaseLinkClassName,
+                inlineLinkClassName,
                 isCommitLink ? 'text-muted-foreground' : 'text-foreground',
                 '[overflow-wrap:anywhere] [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-inherit',
                 className

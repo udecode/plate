@@ -5,6 +5,7 @@ import { Matrix } from '@/components/bench/matrix';
 import { ReportPage, reportMetadata } from '@/components/bench/report';
 import { getBenchmark } from '@/lib/bench/loader';
 import { recordedMetrics } from '@/lib/bench/results';
+import { cn } from '@/lib/utils';
 
 type Props = { params: Promise<{ suite: string }> };
 
@@ -30,8 +31,11 @@ export async function generateMetadata(props: Props) {
 export default async function SuitePage(props: Props) {
   const suite = await getSuite(props);
   const { surfaces, provenance } = getBenchmark();
+  const metrics = recordedMetrics(suite.lanes);
   return (
     <ReportPage
+      backLabel="All benchmarks"
+      currentSuiteId={suite.id}
       section="bench"
       title={`${suite.label} benchmarks`}
       description={suite.description}
@@ -41,8 +45,15 @@ export default async function SuitePage(props: Props) {
         surfaces={surfaces}
         versions={provenance.versions}
       />
-      <dl className="grid gap-5 text-sm sm:grid-cols-3">
-        {recordedMetrics(suite.lanes).map((metric) => (
+      <dl
+        className={cn(
+          'grid gap-5 text-sm',
+          metrics.length === 4
+            ? 'sm:grid-cols-2 lg:grid-cols-4'
+            : 'sm:grid-cols-3'
+        )}
+      >
+        {metrics.map((metric) => (
           <div key={metric.id}>
             <dt className="font-medium">{metric.label}</dt>
             <dd className="mt-1 text-pretty text-muted-foreground">

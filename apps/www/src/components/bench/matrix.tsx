@@ -1,9 +1,10 @@
 'use client';
 
-import { SearchIcon } from 'lucide-react';
+import { SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   checkpoints,
@@ -13,6 +14,7 @@ import {
   recordedMetrics,
 } from '@/lib/bench/results';
 import type { Benchmark, Measurement } from '@/lib/bench/schema';
+import { cn } from '@/lib/utils';
 
 function Stages({ stages }: { stages: NonNullable<Measurement['stages']> }) {
   return (
@@ -38,6 +40,11 @@ export function Matrix({
   versions: Record<string, string>;
 }) {
   const [filter, setFilter] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const clearFilter = () => {
+    setFilter('');
+    inputRef.current?.focus();
+  };
   const query = filter.trim().toLowerCase();
   const crossSuite = suites.length > 1;
   const metrics = recordedMetrics(suites.flatMap((suite) => suite.lanes));
@@ -66,16 +73,31 @@ export function Matrix({
         <div className="relative w-full sm:max-w-sm">
           <SearchIcon
             aria-hidden
-            className="absolute top-2.5 left-3 size-4 text-muted-foreground"
+            className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
           />
           <Input
+            ref={inputRef}
             type="search"
-            className="pl-9"
+            className="px-9 text-base md:text-sm [&::-webkit-search-cancel-button]:hidden"
             aria-label="Filter by workload, editor or rendering mode"
             placeholder="Search workloads, editors or modes"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
+          {filter && (
+            <span className="absolute inset-y-0 right-1.5 flex items-center">
+              <Button
+                aria-label="Clear search"
+                className="extend-touch-target text-muted-foreground"
+                size="icon-xs"
+                type="button"
+                variant="ghost"
+                onClick={clearFilter}
+              >
+                <XIcon aria-hidden />
+              </Button>
+            </span>
+          )}
         </div>
         <span
           aria-live="polite"
@@ -88,9 +110,9 @@ export function Matrix({
         <p className="rounded-lg border border-dashed p-6 text-center text-sm">
           No matching results.{' '}
           <button
-            className="underline underline-offset-4"
+            className="extend-touch-target underline underline-offset-4"
             type="button"
-            onClick={() => setFilter('')}
+            onClick={clearFilter}
           >
             Clear search
           </button>
@@ -102,7 +124,7 @@ export function Matrix({
               Browser timings and memory by workload and editor
             </caption>
             <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground max-md:sr-only">
-              <tr className="*:px-4 *:py-3 *:font-medium">
+              <tr className="*:px-4 *:py-3 *:font-medium *:shadow-[inset_0_-1px_0_var(--border)]">
                 <th scope="col" className="text-left">
                   Workload
                 </th>
@@ -120,7 +142,12 @@ export function Matrix({
               {rows.map(({ suite, lane, surface, result }) => (
                 <tr
                   key={`${suite.id}:${lane.id}:${surface.id}`}
-                  className="align-top hover:bg-surface max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:*:px-4 md:*:py-3"
+                  className={cn(
+                    'align-top max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:*:px-4 md:*:py-3',
+                    surface.editor === 'plate'
+                      ? 'bg-chart-2/[0.06] hover:bg-chart-2/10 dark:bg-chart-2/10 dark:hover:bg-chart-2/15'
+                      : 'hover:bg-surface'
+                  )}
                 >
                   <th
                     scope="row"
@@ -129,7 +156,7 @@ export function Matrix({
                     {crossSuite ? (
                       <>
                         <Link
-                          className="hover:underline"
+                          className="extend-touch-target hover:underline"
                           href={`/bench/${suite.id}`}
                         >
                           {formatLaneLabel(lane.label)}

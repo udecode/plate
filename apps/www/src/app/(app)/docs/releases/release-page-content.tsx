@@ -13,6 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ReleaseIndexRelease } from '@/lib/releases';
 
+const tabClassName =
+  'px-3 max-md:min-h-9 dark:data-[state=active]:bg-input/60';
+
 export function ReleasePageContent({
   after,
   description,
@@ -57,11 +60,11 @@ export function ReleasePageContent({
             </Link>
           </nav>
           <div className="mt-6 flex items-center justify-between gap-3 border-border/70 border-b pb-3">
-            <TabsList>
-              <TabsTrigger className="px-3" value="packages">
+            <TabsList className="max-md:group-data-[orientation=horizontal]/tabs:h-auto">
+              <TabsTrigger className={tabClassName} value="packages">
                 Packages
               </TabsTrigger>
-              <TabsTrigger className="px-3" value="plate-ui">
+              <TabsTrigger className={tabClassName} value="plate-ui">
                 Plate UI
               </TabsTrigger>
             </TabsList>

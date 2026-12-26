@@ -75,7 +75,7 @@ export function ReleaseIndex({
 
       {visibleReleases.length < releases.length ? (
         <Button
-          className="shadow-none lg:ml-52"
+          className="extend-touch-target shadow-none lg:ml-52"
           onClick={() => {
             setIsExpanded(true);
           }}
@@ -113,10 +113,10 @@ function ReleaseRow({ release }: { release: ReleaseIndexMessage }) {
       className="grid scroll-mt-20 gap-x-8 gap-y-3 border-t border-border/70 py-6 first:border-t-0 lg:grid-cols-[11rem_minmax(0,1fr)]"
       id={getReleaseAnchor(release)}
     >
-      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 self-start text-xs leading-5 text-muted-foreground lg:block lg:space-y-1">
+      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 self-start text-xs leading-5 text-muted-foreground lg:block lg:space-y-1 pointer-coarse:gap-y-2">
         <h2 className="text-base leading-6 font-semibold tracking-tight text-foreground tabular-nums">
           <a
-            className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="extend-touch-target rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
             href={release.url}
             rel="noreferrer"
             target="_blank"
@@ -127,7 +127,7 @@ function ReleaseRow({ release }: { release: ReleaseIndexMessage }) {
         <time className="block tabular-nums" dateTime={release.date}>
           {formatReleaseDate(release.date)}
         </time>
-        <p className="flex flex-wrap gap-x-3">
+        <p className="flex flex-wrap gap-x-3 pointer-coarse:gap-y-2">
           {release.compareUrl ? (
             <a
               className={releaseLinkClassName}
@@ -171,7 +171,7 @@ function ReleaseRow({ release }: { release: ReleaseIndexMessage }) {
         {release.expandable ? (
           <Button
             aria-expanded={isExpanded}
-            className="mt-3 -ml-2.5 text-muted-foreground"
+            className="extend-touch-target mt-3 -ml-2.5 text-muted-foreground"
             onClick={() => {
               setIsExpanded(!isExpanded);
               if (isExpanded) articleRef.current?.scrollIntoView();
