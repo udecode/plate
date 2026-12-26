@@ -12,12 +12,21 @@ import type { ReactElement, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { siteConfig } from '@/config/site';
 import { getBenchmark } from '@/lib/bench/loader';
-import { methodFields, warning } from '@/lib/bench/results';
+import {
+  formatDownloadConditions,
+  formatMachineConditions,
+  methodFields,
+  methodologyVersions,
+  type Section,
+  warning,
+} from '@/lib/bench/results';
 import { createOgImageUrl } from '@/lib/og-signature';
 import { cn } from '@/lib/utils';
 
-const sections = { bench: 'Benchmarks', compare: 'Compare editors' };
-type Section = keyof typeof sections;
+const sections: Record<Section, string> = {
+  bench: 'Benchmarks',
+  compare: 'Compare editors',
+};
 
 export function reportMetadata(
   section: Section,
@@ -153,7 +162,7 @@ export function ReportPage({
       <div className="space-y-6 sm:space-y-9">
         {children}
         <SuiteLinks currentSuiteId={currentSuiteId} />
-        <Methodology />
+        <Methodology section={section} />
       </div>
     </div>
   );
@@ -207,20 +216,32 @@ function SuiteLinks({ currentSuiteId }: { currentSuiteId?: string }) {
   );
 }
 
-function Fields({ data }: { data: Record<string, string> }) {
+function Fields({
+  title,
+  data,
+}: {
+  title: string;
+  data: Record<string, string>;
+}) {
   return (
-    <dl className="space-y-2 tabular-nums">
-      {Object.entries(data).map(([key, value]) => (
-        <div key={key} className="grid grid-cols-[2fr_3fr] gap-3 wrap-anywhere">
-          <dt className="text-muted-foreground">{key}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <section>
+      <h3 className="font-medium">{title}</h3>
+      <dl className="mt-3 space-y-2 tabular-nums">
+        {Object.entries(data).map(([key, value]) => (
+          <div
+            key={key}
+            className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 wrap-anywhere"
+          >
+            <dt className="min-w-0 text-muted-foreground">{key}</dt>
+            <dd className="min-w-0">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
-function Methodology() {
+function Methodology({ section }: { section: Section }) {
   const report = getBenchmark();
   const { provenance, downloadRun, methodology, rawUrl } = report;
   return (
@@ -232,38 +253,50 @@ function Methodology() {
         Methodology, hardware and source data
       </summary>
       <div className="grid gap-7 border-t py-6 md:grid-cols-2">
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {Object.entries(methodology).map(([topic, body]) => (
             <section key={topic}>
               <h3 className="font-medium">{topic}</h3>
-              <p className="mt-1 leading-relaxed text-muted-foreground">
+              <p className="mt-1 leading-relaxed wrap-anywhere text-muted-foreground">
                 {body}
               </p>
             </section>
           ))}
-          {Object.entries({
-            'Machine conditions': provenance.conditions,
-            'Download conditions': downloadRun.conditions,
-          }).map(([label, lines]) => (
-            <section key={label}>
-              <h3 className="font-medium">{label}</h3>
-              {lines.map((line) => (
-                <p
-                  key={line}
-                  className="mt-1 leading-relaxed text-muted-foreground"
-                >
-                  {line}
-                </p>
-              ))}
-            </section>
-          ))}
+          <Fields
+            title="Run conditions"
+            data={formatMachineConditions(
+              provenance.conditions,
+              report,
+              section
+            )}
+          />
         </div>
         <div className="min-w-0 space-y-5">
-          <Fields data={methodFields(report)} />
-          <h3 className="border-t pt-5 font-medium">Package versions</h3>
-          <Fields data={provenance.versions} />
+          <Fields title="Environment" data={methodFields(report)} />
+          <Fields
+            title="Download bundle"
+            data={formatDownloadConditions(downloadRun.conditions)}
+          />
         </div>
       </div>
+      <section className="border-t py-5">
+        <h3 className="mb-3 font-medium">Package versions</h3>
+        <dl className="grid gap-x-8 gap-y-2 tabular-nums sm:grid-cols-2 lg:grid-cols-3">
+          {Object.entries(methodologyVersions(report, section)).map(
+            ([name, version]) => (
+              <div
+                key={name}
+                className="flex min-w-0 items-baseline justify-between gap-3"
+              >
+                <dt className="min-w-0 wrap-anywhere text-muted-foreground">
+                  {name}
+                </dt>
+                <dd className="shrink-0">{version}</dd>
+              </div>
+            )
+          )}
+        </dl>
+      </section>
       <div className="flex flex-wrap gap-5 border-t py-4">
         <a
           className="extend-touch-target inline-flex items-center gap-2 font-medium hover:underline"

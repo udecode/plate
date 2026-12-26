@@ -7,6 +7,8 @@ import type {
   Surface,
 } from './schema';
 
+export type Section = 'bench' | 'compare';
+
 export const checkpoints = [
   ['baseline', 'Baseline'],
   ['ready', 'Ready'],
@@ -277,5 +279,167 @@ export function methodFields({ provenance: p, downloadRun }: Benchmark) {
     'Download commit': downloadRun.commit,
     'Download checkout': downloadRun.dirty ? 'Dirty' : 'Clean',
     'Download Bun': downloadRun.bun,
+  };
+}
+
+type ConditionFormats = Record<
+  string,
+  [label: string, format?: (raw: string) => string]
+>;
+
+function sentence(raw: string) {
+  const words = raw
+    .replaceAll(/(?<=[a-z\d])(?=[A-Z])/g, ' ')
+    .replaceAll(/(?<!\d)-/g, ' ')
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+type Json = boolean | number | string | null | Json[] | { [key: string]: Json };
+
+function readable(value: Json): string {
+  if (value === null) return 'None';
+  if (typeof value === 'number') return decimal.format(value);
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (Array.isArray(value)) return value.map(readable).join(', ') || 'None';
+  if (typeof value === 'object') {
+    return Object.entries(value)
+      .map(([key, item]) => `${sentence(key)}: ${readable(item)}`)
+      .join(', ');
+  }
+  return value.replaceAll(/[[\]{}"]/g, '');
+}
+
+function readableRaw(raw: string) {
+  try {
+    return readable(JSON.parse(raw));
+  } catch {
+    return readable(raw);
+  }
+}
+
+function formatConditions(lines: readonly string[], formats: ConditionFormats) {
+  return Object.fromEntries(
+    lines.map((line) => {
+      const [key, ...rest] = line.split(':');
+      const raw = rest.join(':').trim();
+      const [label, format = readableRaw] = formats[key] ?? [sentence(key)];
+      return [label, raw === 'null' ? 'None' : format(raw)];
+    })
+  );
+}
+
+function pixels(raw: string) {
+  const { width, height } = JSON.parse(raw) as {
+    width: number;
+    height: number;
+  };
+  return `${width} × ${height} px`;
+}
+
+const THROTTLING_FLAGS = [
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+];
+
+function browserFlags(raw: string) {
+  const flags = JSON.parse(raw) as string[];
+  const unthrottled = THROTTLING_FLAGS.every((flag) => flags.includes(flag));
+  const rest = unthrottled
+    ? flags.filter((flag) => !THROTTLING_FLAGS.includes(flag))
+    : flags;
+  return readable([
+    ...(unthrottled ? ['Timer and background throttling disabled'] : []),
+    ...rest.map((flag) => sentence(flag.replace(/^--/, ''))),
+  ]);
+}
+
+function contention(raw: string) {
+  const { coreCount, meanBusyPct, noisySamples, peakBusyPct } = JSON.parse(
+    raw
+  ) as Record<
+    'coreCount' | 'meanBusyPct' | 'noisySamples' | 'peakBusyPct',
+    number
+  >;
+  return `${meanBusyPct.toFixed(1)}% mean, ${peakBusyPct.toFixed(1)}% peak (${coreCount} cores, ${noisySamples} noisy)`;
+}
+
+const machineFormats: ConditionFormats = {
+  viewport: ['Viewport', pixels],
+  scrollContainerPx: ['Scroll container', pixels],
+  reactCompiler: ['React Compiler'],
+  buildMode: ['Build mode', sentence],
+  harness: ['Harness', sentence],
+  warmupDocument: ['Warmup document', sentence],
+  browserArgs: ['Browser flags', browserFlags],
+  aggregation: ['Aggregation', sentence],
+  execution: [
+    'Execution',
+    (raw) => sentence(raw).replace('browser ', 'browser, '),
+  ],
+  contention: ['CPU contention', contention],
+  loadBefore: ['Load average before'],
+  loadAfter: ['Load average after'],
+};
+
+/** Wordgard is measured on /bench but is not one of the editors /compare covers. */
+const UNCOMPARED_EDITOR = 'wordgard';
+
+export function formatMachineConditions(
+  lines: readonly string[],
+  { surfaces }: Benchmark,
+  section: Section
+): Record<string, string> {
+  const editors =
+    section === 'compare'
+      ? surfaces
+          .filter((row) => row.editor !== UNCOMPARED_EDITOR)
+          .map((row) => (row.editor === 'plate' ? 'Plate' : row.label))
+      : surfaces.map((row) => row.label);
+  return formatConditions(lines, {
+    ...machineFormats,
+    surfaces: ['Editors', () => [...new Set(editors)].join(', ')],
+  });
+}
+
+const downloadFormats: ConditionFormats = {
+  format: ['Format', (raw) => raw.toUpperCase()],
+  minify: ['Minified', (raw) => (raw === 'true' ? 'Yes' : 'No')],
+  external: [
+    'External',
+    (raw) => {
+      const names = JSON.parse(raw) as string[];
+      return readable([
+        ...new Set(names.map((name) => name.replace(/\/\*$/, ''))),
+      ]);
+    },
+  ],
+  css: ['CSS', (raw) => (raw === 'true' ? 'Included' : 'Excluded')],
+};
+
+export function formatDownloadConditions(
+  lines: readonly string[]
+): Record<string, string> {
+  return formatConditions(lines, downloadFormats);
+}
+
+/** Drops git revisions such as `wordgardRef`, which name no npm package. */
+export function methodologyVersions(
+  { provenance: { versions } }: Benchmark,
+  section: Section
+): Record<string, string> {
+  const { platejs, ...rest } = versions;
+  return {
+    platejs,
+    ...Object.fromEntries(
+      Object.entries(rest)
+        .filter(
+          ([name]) =>
+            !name.endsWith('Ref') &&
+            (section === 'bench' || name !== UNCOMPARED_EDITOR)
+        )
+        .sort(([a], [b]) => a.localeCompare(b))
+    ),
   };
 }

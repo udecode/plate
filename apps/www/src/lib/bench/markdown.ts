@@ -2,29 +2,32 @@ import type { getBenchmark } from './loader';
 import { plateFeatures } from './peers';
 import {
   checkpoints,
+  formatDownloadConditions,
+  formatMachineConditions,
   formatValue,
   matrixRows,
   methodFields,
+  methodologyVersions,
   metrics,
   peerSlices,
   peerWins,
+  type Section,
   warning,
 } from './results';
 
 type Report = ReturnType<typeof getBenchmark>;
 
-function evidence(report: Report) {
+function evidence(report: Report, section: Section) {
   return [
     '## Method and environment',
     '',
     ...Object.entries({
       ...report.methodology,
+      ...formatMachineConditions(report.provenance.conditions, report, section),
       ...methodFields(report),
-      ...report.provenance.versions,
+      ...formatDownloadConditions(report.downloadRun.conditions),
+      ...methodologyVersions(report, section),
     }).map(([key, value]) => `- **${key}** ${value}`),
-    ...[...report.provenance.conditions, ...report.downloadRun.conditions].map(
-      (line) => `- ${line}`
-    ),
     '',
     '[Summary JSON](/bench/benchmark.json)',
     report.provenance.draft
@@ -129,7 +132,7 @@ export function renderBenchMarkdown(report: Report) {
       ]),
     ]),
     '',
-    ...evidence(report),
+    ...evidence(report, 'bench'),
   ].join('\n');
 }
 
@@ -167,6 +170,6 @@ export function renderCompareMarkdown(report: Report) {
         '',
       ];
     }),
-    ...evidence(report),
+    ...evidence(report, 'compare'),
   ].join('\n');
 }
