@@ -358,7 +358,7 @@ function makeStagedTracker(s: CoreSession): StagedNodeTracker {
     getNodeKey: (n) => {
       let k = keyOf(n);
       if (k === undefined) {
-        if (s._ln?.has(n)) return s.getNodeKey(n);
+        if (sl.get(n) !== true && inCurrentDoc(s, n)) return s.getNodeKey(n);
         k = nextKey();
         sk.set(n, k);
       }

@@ -17,6 +17,7 @@ import {
   unwrapParentEditor,
   VIEW_CARET_HOOKS,
   viewToDocumentValue,
+  withActiveViewActor,
 } from './commit-pipeline';
 import { withEditorReadOnlyGuard } from './editor';
 import type {
@@ -609,7 +610,9 @@ export function createView(
         ? (rawTx) => fn(wrapRootScopedTransaction(rawTx, scopedRoot, view))
         : (rawTx) => fn(wrapSurfaceTransaction(rawTx, view));
   const withActor = <T>(fn: () => T): T =>
-    VIEW_CARET_HOOKS.withActor ? VIEW_CARET_HOOKS.withActor(view, fn) : fn();
+    VIEW_CARET_HOOKS.withActor
+      ? VIEW_CARET_HOOKS.withActor(view, fn)
+      : withActiveViewActor(rootEd, view, fn);
   const scopedTx: Editor['tx'] = (fn, meta) => {
     if (isDead()) return null;
     const txFn = wrapTxFn(fn);

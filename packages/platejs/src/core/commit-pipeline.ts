@@ -584,6 +584,29 @@ export const SPECULATIVE_TX_HOOKS =
     }>
   >();
 
+const ACTIVE_VIEW_ACTORS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Editor[]>();
+
+export function withActiveViewActor<T>(
+  root: Editor,
+  view: Editor,
+  fn: () => T
+): T {
+  let stack = ACTIVE_VIEW_ACTORS.get(root);
+  if (!stack) ACTIVE_VIEW_ACTORS.set(root, (stack = []));
+  stack.push(view);
+  try {
+    return fn();
+  } finally {
+    stack.pop();
+    if (!stack.length) ACTIVE_VIEW_ACTORS.delete(root);
+  }
+}
+
+export const peekActiveViewActor = (root: Editor): Editor | undefined =>
+  ACTIVE_VIEW_ACTORS.get(root)?.at(-1);
+
 export const VIEW_CARET_HOOKS: {
   onCommit?: (rootEditor: Editor, commit: Commit) => void;
   onPlace?: (editor: Editor, selection: Selection) => void;

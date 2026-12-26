@@ -2,9 +2,11 @@ import { getNodeAt } from './clone';
 import {
   getDocRootNodes,
   getRawSession,
+  peekActiveViewActor,
   unwrapParentEditor,
   unwrapProjectionOrigin,
   VIEW_CARET_HOOKS,
+  withActiveViewActor,
 } from './commit-pipeline';
 import type { Editor } from './editor-types';
 import { getOrInit, isFunction } from './plugin-utils';
@@ -43,7 +45,6 @@ type CaretState = {
   owner: Editor | null;
 };
 type EdSlot = {
-  actors?: Editor[];
   alias?: Editor;
   books?: Map<string, CaretState>;
   root?: string;
@@ -193,20 +194,13 @@ const unregister = (v: Editor) => {
 /** Runs `fn` while attributing any commits on `view`'s root editor to `view`. */
 function withViewCaretActor<T>(view: Editor, fn: () => T): T {
   const c = canon(view);
-  const rs = slot(rootOf(c));
-  rs.actors ??= [];
-  rs.actors.push(c);
-  try {
-    return fn();
-  } finally {
-    rs.actors.pop();
-    if (!rs.actors.length) rs.actors = undefined;
-  }
+  return withActiveViewActor(rootOf(c), c, fn);
 }
 
 export function getActiveViewCaretActor(editor: Editor): Editor {
   const r = rootOf(editor);
-  return ED.get(r)?.actors?.at(-1) ?? r;
+  const active = peekActiveViewActor(r);
+  return active ? canon(active) : r;
 }
 
 // The nested view's actor stack unwinds before the outer transaction publishes.

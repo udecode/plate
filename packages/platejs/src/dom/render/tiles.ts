@@ -27,7 +27,13 @@ import {
 } from '../../core/render-spec';
 import { getTextBlockDirection } from '../../core/text-direction';
 import type { CompiledTileTable, Tile } from '../contracts';
-import { applyAttrs, kitInjectFlags } from '../create-leaf';
+import {
+  applyAttrs,
+  KIT_INJECT_PATH,
+  KIT_INJECT_SIBLINGS,
+  KIT_INJECT_UNKEYED_NODE,
+  kitInjectFlags,
+} from '../create-leaf';
 import {
   ATTR_NODE,
   ATTR_NODE_KEY,
@@ -259,7 +265,10 @@ export function createCompiledTileTable(
   const cache = new Map<string, Tile>();
   const blocked =
     Boolean(domSpec?.element) ||
-    Boolean(kitInjectFlags(plugins) & 3) ||
+    Boolean(
+      kitInjectFlags(plugins) &
+      (KIT_INJECT_PATH | KIT_INJECT_SIBLINGS | KIT_INJECT_UNKEYED_NODE)
+    ) ||
     Boolean(plugins?.getFacet(slotFacet).get('wrapNodeChildren')?.length);
   const resolve = (props: BlockProps): Tile => {
     const k = tileCacheKey(props);

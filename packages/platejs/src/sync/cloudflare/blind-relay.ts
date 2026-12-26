@@ -1,7 +1,6 @@
 import { cloneValue } from '../../core';
 import {
   BlindRelayCore,
-  BlindRelayError,
   type BlindRelayStore,
   createMemoryRelayStore,
   createStorageAdapterRelayStore,
@@ -321,7 +320,7 @@ export function appendOnlySqliteStorage(
         checkKey(k, false);
         if (!isDek(k)) {
           throw new Error(
-            'appendOnlySqliteStorage refuses deleting non-DEK keys'
+            'appendOnlySqliteStorage refuses deleting keys outside blind-relay DEK slots.'
           );
         }
         init();
@@ -785,11 +784,13 @@ export class BlindRelayRoomHost {
 
     this.#core = new BlindRelayCore({
       allowBootstrapGenesis: opts.allowBootstrapGenesis,
+      docId: this.#boundDoc,
       maxConcurrentHeads: opts.maxConcurrentHeads,
       maxEnvelopeBytes: opts.maxEnvelopeBytes,
       maxEpochBytes: opts.maxEpochBytes,
       maxPageLimit: opts.maxPageLimit,
       maxStaleEpochLag: opts.maxStaleEpochLag,
+      spaceId: this.#boundSpace,
       store: this.#store,
       trustedGenesisEpochId: opts.trustedGenesisEpochId,
     });
@@ -800,15 +801,6 @@ export class BlindRelayRoomHost {
         ? Math.max(1, Math.floor(opts.maxRequestBytes))
         : DEFAULT_MAX_REQ
     );
-  }
-
-  #checkScope(spaceId: unknown, docId: unknown): void {
-    if (
-      (this.#boundSpace !== undefined && spaceId !== this.#boundSpace) ||
-      (this.#boundDoc !== undefined && docId !== this.#boundDoc)
-    ) {
-      throw new BlindRelayError('Scope unauthorized', 'unauthorized');
-    }
   }
 
   #evict(s: BlindRelaySocketLike, code?: number, reason?: string): void {
@@ -1034,16 +1026,11 @@ export class BlindRelayRoomHost {
   }
 
   #queuedWrite<T>(
-    payload: unknown,
     session: BlindRelayAuthorizedSession | undefined,
     fn: () => Promise<T>
   ): Promise<T> {
     return this.#core.enqueue(this.roomId, async () => {
       if (session !== undefined) await this.#validateSession(session, true);
-      if (payload && typeof payload === 'object') {
-        const p = payload as { docId?: unknown; spaceId?: unknown };
-        this.#checkScope(p.spaceId, p.docId);
-      }
       return fn();
     });
   }
@@ -1052,7 +1039,7 @@ export class BlindRelayRoomHost {
     env: EncryptedEnvelope,
     session?: BlindRelayAuthorizedSession
   ): Promise<Readonly<{ audit: EnvelopeAuditMetadata; seq: number }>> {
-    return this.#queuedWrite(env, session, async () => {
+    return this.#queuedWrite(session, async () => {
       const res = await this.#core.appendEnvelopeUnqueued(this.roomId, env);
       await this.#broadcast(
         JSON.stringify({
@@ -1066,7 +1053,7 @@ export class BlindRelayRoomHost {
   }
 
   #appendEp(epoch: KeyEpochRecord, session?: BlindRelayAuthorizedSession) {
-    return this.#queuedWrite(epoch, session, async () => {
+    return this.#queuedWrite(session, async () => {
       const res = await this.#core.appendEpochUnqueued(this.roomId, epoch);
       if (res.inserted) {
         await this.#broadcast(

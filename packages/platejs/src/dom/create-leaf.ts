@@ -25,6 +25,7 @@ export { isPlainTextLeaf, LEAF_MARK_TAGS as nativeMarks };
 
 export const KIT_INJECT_PATH = 1;
 export const KIT_INJECT_SIBLINGS = 2;
+export const KIT_INJECT_UNKEYED_NODE = 16;
 
 const KIT_FLAGS =
   /*#__PURE__*/
@@ -49,6 +50,7 @@ export function kitInjectFlags(plugins: CompiledPlugins | undefined): number {
     const ds = cfg?.dependsOnSiblings;
     if (dp) f |= 1;
     if (ds) f |= 2;
+    if (cfg && !isStr(cfg.nodeKey)) f |= KIT_INJECT_UNKEYED_NODE;
     if (!inject.isElement && !inject.isBlock) {
       f |= dp || ds ? 8 : isStr(cfg?.nodeKey) ? 0 : 4;
     }

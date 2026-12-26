@@ -28,6 +28,7 @@ import {
   isPlainTextLeaf,
   KIT_INJECT_PATH,
   KIT_INJECT_SIBLINGS,
+  KIT_INJECT_UNKEYED_NODE,
   kitInjectFlags,
 } from './create-leaf';
 import {
@@ -1321,7 +1322,10 @@ export function createLinearSlotView(
         const schema = getSchema();
         const protos: Record<string, HTMLElement | null> | null =
           !domSpec?.element &&
-          !(kitInjectFlags(plugins) & 3) &&
+          !(
+            kitInjectFlags(plugins) &
+            (KIT_INJECT_PATH | KIT_INJECT_SIBLINGS | KIT_INJECT_UNKEYED_NODE)
+          ) &&
           canRenderPlainText(domSpec, plugins, schema, editor, isReadOnly?.())
             ? Object.create(null)
             : null;

@@ -187,7 +187,7 @@ export function createStorageAdapterRelayStore(
   };
 }
 
-export class BlindRelayError extends Error {
+class BlindRelayError extends Error {
   readonly headEpochIds?: readonly string[];
   readonly reason: string;
 
@@ -269,11 +269,13 @@ const verifyOrThrow = async (
 
 export interface BlindRelayCoreConfig {
   readonly allowBootstrapGenesis?: boolean;
+  readonly docId?: string;
   readonly maxConcurrentHeads?: number;
   readonly maxEnvelopeBytes?: number;
   readonly maxEpochBytes?: number;
   readonly maxPageLimit?: number;
   readonly maxStaleEpochLag?: number;
+  readonly spaceId?: string;
   readonly store: BlindRelayStore;
   readonly trustedGenesisEpochId?: string;
 }
@@ -284,6 +286,8 @@ export class BlindRelayCore {
   readonly maxPageLimit: number;
 
   readonly #boot: boolean;
+  readonly #boundDoc?: string;
+  readonly #boundSpace?: string;
   readonly #gen?: string;
   readonly #maxH?: number;
   readonly #maxLag?: number;
@@ -296,15 +300,19 @@ export class BlindRelayCore {
   constructor(cfg: BlindRelayCoreConfig) {
     const {
       allowBootstrapGenesis,
+      docId,
       maxConcurrentHeads: mh,
       maxEnvelopeBytes: me,
       maxEpochBytes: mk,
       maxPageLimit: mp,
       maxStaleEpochLag: ml,
+      spaceId,
       store,
       trustedGenesisEpochId: tg,
     } = cfg;
     this.#store = store;
+    this.#boundDoc = docId;
+    this.#boundSpace = spaceId;
     this.#gen = tg;
     this.#boot = allowBootstrapGenesis ?? tg === undefined;
     this.#maxH =
@@ -318,6 +326,15 @@ export class BlindRelayCore {
     this.maxEnvelopeBytes = cap(me, DEFAULT_MAX_BYTES, 1);
     this.maxEpochBytes = cap(mk, DEFAULT_MAX_BYTES, 1);
     this.maxPageLimit = cap(mp, 500, 1);
+  }
+
+  #assertBoundScope(spaceId: unknown, docId: unknown): void {
+    if (
+      (this.#boundSpace !== undefined && spaceId !== this.#boundSpace) ||
+      (this.#boundDoc !== undefined && docId !== this.#boundDoc)
+    ) {
+      throw new BlindRelayError('Scope unauthorized', 'unauthorized');
+    }
   }
 
   enqueue<T>(scope: string, fn: () => Promise<T>): Promise<T> {
@@ -361,6 +378,7 @@ export class BlindRelayCore {
     if (utf8ByteLength(raw) > this.maxEnvelopeBytes) {
       throw new RangeError('Envelope too large');
     }
+    this.#assertBoundScope(env.spaceId, env.docId);
 
     const epochs = await this.#store.readEpochs(scope);
     const gen =
@@ -424,6 +442,14 @@ export class BlindRelayCore {
     const raw = JSON.stringify(ep);
     if (utf8ByteLength(raw) > this.maxEpochBytes) {
       throw new RangeError('Epoch too large');
+    }
+    if (
+      typeof ep.spaceId === 'string' &&
+      ep.spaceId.length > 0 &&
+      typeof ep.docId === 'string' &&
+      ep.docId.length > 0
+    ) {
+      this.#assertBoundScope(ep.spaceId, ep.docId);
     }
 
     const existing = await this.#store.readEpochs(scope);
