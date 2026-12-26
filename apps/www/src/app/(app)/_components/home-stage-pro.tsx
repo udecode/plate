@@ -53,13 +53,13 @@ export const PRO_BRIDGES: Partial<Record<HomeAppId, ProBridge>> = {
     copy: {
       cn: {
         cta: '体验 Paper',
-        prompt: '需要分页修订、DOCX 往返与 PDF 导出？',
-        shortPrompt: '分页修订、DOCX 往返与 PDF？',
+        prompt: '需要分页修订与 DOCX 往返？',
+        shortPrompt: '分页修订与 DOCX 往返？',
       },
       en: {
         cta: 'Try Paper',
-        prompt: 'Need tracked redlines, DOCX round-trip, and PDF export?',
-        shortPrompt: 'Redlines, round-trip & PDF?',
+        prompt: 'Need tracked redlines and DOCX round-trip?',
+        shortPrompt: 'Redlines & DOCX round-trip?',
       },
     },
     target: 'paper',

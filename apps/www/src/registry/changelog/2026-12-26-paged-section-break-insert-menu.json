@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-paged-section-break-insert-menu",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-26-paged-section-break-insert-menu.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-26",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Move Paged section break to Insert menu",
+  "targets": [
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-setup-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/page-setup-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-editor-paged-move-section-break-insert-8d502932",
+      "kind": "fix",
+      "summary": "Move Section break into the Paged Insert menu and remove Insert section break from the Page setup dialog footer.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-paged", "page-setup-dialog"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-26",
+          "entry": "2026-12-26-paged-section-break-insert-menu",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

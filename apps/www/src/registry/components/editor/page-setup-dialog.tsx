@@ -6,7 +6,6 @@ import {
   PencilLineIcon,
   RefreshCwIcon,
   RotateCcwIcon,
-  ScissorsIcon,
 } from 'lucide-react';
 import { hasPlugin } from 'platejs';
 import type {
@@ -41,7 +40,7 @@ import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-import { insertSectionBreak, refreshPageChrome } from './page-chrome-plugin';
+import { refreshPageChrome } from './page-chrome-plugin';
 
 export type PageSetupMode = 'paged' | 'pageless';
 export type PageSetupOrientation = 'landscape' | 'portrait';
@@ -75,10 +74,10 @@ export type PageSetupApplyPayload = Readonly<{
 export type PageSetupDialogContentProps = Readonly<{
   className?: string;
   defaultValues?: Partial<PageSetupApplyPayload>;
-  /** Enables the section break and field refresh actions. */
+  /** Enables the field refresh action. */
   editor?: Editor | null;
   readOnly?: boolean;
-  /** Story root that section breaks and field refreshes target. */
+  /** Story root that field refreshes target. */
   root?: string;
   onApply: (payload: PageSetupApplyPayload) => Promise<void> | void;
   onCancel: () => void;
@@ -91,7 +90,6 @@ export type PageSetupDialogContentProps = Readonly<{
     }>
   ) => void;
   onFieldsRefreshed?: () => void;
-  onSectionBreakInserted?: () => void;
 }>;
 
 export type PageSetupDialogProps = Omit<
@@ -246,7 +244,6 @@ export function PageSetupDialogContent({
   onConfigurePageNumbers,
   onEditStory,
   onFieldsRefreshed,
-  onSectionBreakInserted,
 }: PageSetupDialogContentProps) {
   const [form, setForm] = React.useState(() => toFormState(defaultValues));
   const [marginError, setMarginError] = React.useState<string | null>(null);
@@ -309,13 +306,6 @@ export function PageSetupDialogContent({
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleInsertSectionBreak = () => {
-    if (!editor || readOnly) return;
-
-    insertSectionBreak(editor, {}, { root });
-    onSectionBreakInserted?.();
   };
 
   const handleRefreshFields = () => {
@@ -826,17 +816,6 @@ export function PageSetupDialogContent({
       <DialogFooter className="-mx-4 -mb-4 shrink-0 flex-row flex-wrap items-center gap-2 border-t px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
         {editor && form.mode === 'paged' && (
           <div className="-ml-2.5 flex flex-wrap items-center gap-1 text-muted-foreground">
-            <Button
-              className="max-sm:h-9"
-              disabled={disabled}
-              size="sm"
-              type="button"
-              variant="ghost"
-              onClick={handleInsertSectionBreak}
-            >
-              <ScissorsIcon />
-              Insert section break
-            </Button>
             <Button
               className="max-sm:h-9"
               disabled={disabled}

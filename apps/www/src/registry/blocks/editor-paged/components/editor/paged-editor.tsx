@@ -113,7 +113,10 @@ import {
   PageChromeWorkspace,
   usePageChrome,
 } from '@/registry/components/editor/page-chrome';
-import { refreshPageChrome } from '@/registry/components/editor/page-chrome-plugin';
+import {
+  insertSectionBreak,
+  refreshPageChrome,
+} from '@/registry/components/editor/page-chrome-plugin';
 import { PageRuler } from '@/registry/components/editor/page-ruler';
 import {
   type PageSetupApplyPayload,
@@ -351,6 +354,14 @@ function PagedMenubar({
               Table of contents
             </DropdownMenuItem>
             <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={!paged}
+              onSelect={() => {
+                insertSectionBreak(editor);
+              }}
+            >
+              Section break
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setPageNumbersOpen(true)}>
               Page numbers…
             </DropdownMenuItem>
