@@ -34,7 +34,7 @@ const partitionTestEnv = (packageName) => [
   'CI',
   'FAST_CHECK_SEED',
   ...({
-    '@platejs/test': ['PLATE_CLIPBOARD_LOCK_PATH'],
+    '@platejs/test': ['PLATE_BROWSER_*', 'PLATE_CLIPBOARD_LOCK_PATH'],
     platejs: ['FILL_LAW_*', 'NODE_ENV', 'PLATE_*', 'PLITE_*', 'TZ'],
   }[packageName] ?? []),
 ];

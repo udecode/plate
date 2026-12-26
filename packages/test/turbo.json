@@ -212,6 +212,7 @@
         "BENCH_MEASURE",
         "CI",
         "FAST_CHECK_SEED",
+        "PLATE_BROWSER_*",
         "PLATE_CLIPBOARD_LOCK_PATH"
       ]
     },
@@ -233,6 +234,7 @@
         "BENCH_MEASURE",
         "CI",
         "FAST_CHECK_SEED",
+        "PLATE_BROWSER_*",
         "PLATE_CLIPBOARD_LOCK_PATH"
       ],
       "outputLogs": "errors-only",
@@ -256,6 +258,7 @@
         "BENCH_MEASURE",
         "CI",
         "FAST_CHECK_SEED",
+        "PLATE_BROWSER_*",
         "PLATE_CLIPBOARD_LOCK_PATH"
       ],
       "outputLogs": "errors-only",
@@ -295,6 +298,7 @@
         "BENCH_MEASURE",
         "CI",
         "FAST_CHECK_SEED",
+        "PLATE_BROWSER_*",
         "PLATE_CLIPBOARD_LOCK_PATH"
       ],
       "outputLogs": "errors-only",
