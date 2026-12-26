@@ -448,20 +448,14 @@ const unwrapContentRule = (input: unknown): unknown =>
 const compileRootConstraint = (
   rawRoot: Record<string, unknown>
 ): CompiledRootConstraint | undefined => {
-  const rawPrefix = asArr(rawRoot.prefix);
-  const prefixSlots = rawPrefix.length ? contentPrefix(rawPrefix, true) : [];
+  const prefixSlots = contentPrefix(asArr(rawRoot.prefix), true);
   if (!prefixSlots.length) return undefined;
-  const rem = !Array.isArray(rawRoot.remainder)
-    ? asObject(rawRoot.remainder)
-    : undefined;
+  const rem = isPlainObj(rawRoot.remainder) ? rawRoot.remainder : undefined;
   const rawDef = rem?.default;
   const allowed = asObject(rem?.allowed);
-  const defObj =
-    isPlainObj(rawDef) && isString(rawDef.type)
-      ? (rawDef as Record<string, unknown> & { readonly type: string })
-      : null;
+  const defObj = isPlainObj(rawDef) && isString(rawDef.type) ? rawDef : null;
   const defType =
-    defObj?.type ??
+    (defObj?.type as string | undefined) ??
     nonEmptyString(rawDef) ??
     (allowed?.kind === 'type'
       ? asString(allowed.type)
@@ -483,18 +477,17 @@ const compileRootConstraint = (
   });
 };
 
+const tagSym = <T extends object>(o: T, s: symbol, v: unknown, e = true): T =>
+  Object.defineProperty(o, s, { enumerable: e, value: v });
+
 const makeContentSpec = (allowed: OptRec, options?: OptRec) => {
-  const excluded =
+  const ex =
     allowed.kind === 'not' || allowed.kind === 'all'
       ? extractExcludedContentTypes(allowed)
       : undefined;
-  const tag = excluded?.size ? { [EXCLUDED_CONTENT_TYPES]: excluded } : null;
-  if (tag) Object.assign(allowed, tag);
-  return freeze({
-    ...options,
-    ...tag,
-    allowed: freeze(allowed),
-  });
+  if (ex?.size) tagSym(allowed, EXCLUDED_CONTENT_TYPES, ex);
+  const spec = { ...options, allowed: freeze(allowed) };
+  return freeze(ex?.size ? tagSym(spec, EXCLUDED_CONTENT_TYPES, ex) : spec);
 };
 function createContentNamespace() {
   const argsSpec =
@@ -532,11 +525,9 @@ function createContentNamespace() {
     },
     group: (group: string, options?: OptRec) =>
       makeContentSpec(
-        {
-          group,
-          kind: 'group',
-          ...(options?.open === true ? { open: true } : {}),
-        },
+        options?.open === true
+          ? { group, kind: 'group', open: true }
+          : { group, kind: 'group' },
         options
       ),
     not: (input: unknown, options?: OptRec) =>
@@ -565,24 +556,29 @@ function createContentNamespace() {
       remainder?: any,
       options?: OptRec
     ) =>
-      freeze({
-        ...options,
-        [ROOT_PREFIX_REPAIR]: compileRootConstraint,
-        allowed:
-          isObj(remainder) && 'allowed' in remainder
-            ? remainder.allowed
-            : freeze({ kind: 'never' }),
-        prefix: freeze(
-          slots.map((slot) =>
-            freeze({
-              element: slot?.element,
-              properties: freeze({ ...slot?.properties }),
-              type: resolveTargetTypeName(slot?.element ?? slot?.type),
-            })
-          )
-        ),
-        ...(remainder !== undefined ? { remainder } : {}),
-      }),
+      freeze(
+        tagSym(
+          {
+            ...options,
+            allowed:
+              isObj(remainder) && 'allowed' in remainder
+                ? remainder.allowed
+                : freeze({ kind: 'never' }),
+            prefix: freeze(
+              slots.map((s) =>
+                freeze({
+                  element: s?.element,
+                  properties: freeze({ ...s?.properties }),
+                  type: resolveTargetTypeName(s?.element ?? s?.type),
+                })
+              )
+            ),
+            ...(remainder !== undefined && { remainder }),
+          },
+          ROOT_PREFIX_REPAIR,
+          compileRootConstraint
+        )
+      ),
     repeat: argsSpec('repeat'),
     sequence: argsSpec('sequence'),
     text: kindSpec('text'),
@@ -642,9 +638,7 @@ function schemaProperty<P extends 'element' | 'text'>(placement: P) {
         ? { ...asObject(options), key: first, placement, value: second }
         : { ...asObject(second), placement, value: first };
     if (placement === 'element') {
-      Object.defineProperty(base, STORAGE_CONTRACT_BUILDER, {
-        value: setRootStorageContract,
-      });
+      tagSym(base, STORAGE_CONTRACT_BUILDER, setRootStorageContract, false);
     }
     return freeze(base);
   }

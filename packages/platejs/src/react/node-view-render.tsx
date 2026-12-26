@@ -260,6 +260,7 @@ function renderNodeViewBody(
   readOnly: boolean,
   viewAttributes: Record<string, unknown> | undefined,
   inheritedRenderers: PlateViewRenderersContextValue,
+  _injectVersion: number,
   placeholderConfig: PlaceholderSlotConfig | undefined,
   nodeViewComps?: ReadonlyMap<string, ComponentType<any>>
 ): React.ReactElement {
@@ -577,7 +578,7 @@ export function mountNodeViewComponent<T extends ElementNode = ElementNode>(
       setPreservedContentDOM(contentDOM);
     }
     const meta = getNodeViewMeta(editor, node, contentDOM, nativeTableHole);
-    const [, bumpInjectTick] = useReducer((t: number) => t + 1, 0);
+    const [injectVersion, bumpInjectTick] = useReducer((t: number) => t + 1, 0);
     useLayoutEffect(
       () =>
         !voidOnly && meta.watchEmptyInjects
@@ -639,6 +640,7 @@ export function mountNodeViewComponent<T extends ElementNode = ElementNode>(
         ? path
         : (resolveNodePath(editor, node, nodeKey, root) ?? path);
     };
+    // Pass injectVersion so React Compiler invalidates on focus/composition ticks.
     return renderNodeViewBody(
       TargetComponent,
       sliceBlockChildren,
@@ -650,6 +652,7 @@ export function mountNodeViewComponent<T extends ElementNode = ElementNode>(
       readOnly,
       attrs?.get(nodeKey),
       inheritedRenderers,
+      injectVersion,
       placeholderConfig,
       nodeViewComps
     );
