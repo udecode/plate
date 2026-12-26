@@ -13,12 +13,20 @@ const PLATFORM_SOURCE_MAP = JSON.parse(
   readFileSync(resolve(scriptsDir, 'platform-source-map.json'), 'utf-8')
 );
 
+// Frozen Wave 0D cross-lane contract modules consumed by Wave 1 lanes.
+const wave0dContractEntries = [
+  'src/dom/contracts.ts!',
+  'src/features/table/contracts.ts!',
+  'src/react/contracts.ts!',
+];
+
 const plateSourceEntries = [
-  ...new Set(
-    Object.values({ ...PLATFORM_SOURCE_MAP, ...SUBPATH_SOURCE_MAP }).map(
+  ...new Set([
+    ...Object.values({ ...PLATFORM_SOURCE_MAP, ...SUBPATH_SOURCE_MAP }).map(
       (rel) => `src/${rel}!`
-    )
-  ),
+    ),
+    ...wave0dContractEntries,
+  ]),
 ].sort();
 
 export const platejsWorkspaceConfig = {

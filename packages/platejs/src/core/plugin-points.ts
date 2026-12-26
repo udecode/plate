@@ -1,3 +1,4 @@
+import type { BlockSpecFn } from './contracts';
 import type { Editor } from './editor-types';
 import { provide } from './facet';
 import { contributionFacet, schemaFacet } from './facets';
@@ -6,7 +7,7 @@ import { asObject, asString, isFunction, isObj } from './plugin-utils';
 import { selectionGet } from './queries/selection';
 import { rememberTargets } from './schema-targets';
 import { collectContributions } from './transfer-plan';
-import type { ElementNode } from './types';
+import type { ElementNode, NodeKey } from './types';
 
 const makePoint = <TId extends string, TFn extends object, TValue>(
   id: TId,
@@ -267,6 +268,46 @@ export const nodeWriteVeto =
       ...(reason ? { reason } : {}),
     })
   );
+
+/** Per-block pagination flow hints contributed by plugins through `blockFlow`. */
+export interface BlockFlow {
+  readonly columnBreakBefore?: true;
+  readonly columnSpan?: 'all' | 'none';
+  readonly keepLinesTogether?: true;
+  readonly keepWithNext?: true;
+  readonly pageBreakAfter?: true;
+  readonly pageBreakBefore?: true;
+  readonly widowControl?: false;
+}
+
+/** Footnote citation metadata emitted by a `blockFlow` contributor for a block. */
+export interface FlowNote {
+  readonly estimatedHeight: number;
+  readonly id: string;
+  readonly originOffset: number;
+}
+
+/** Multi-contributor source registered on the Layer 0 `blockFlow` plugin point. */
+export interface BlockFlowSource {
+  readonly flowOf?: (block: ElementNode, key: NodeKey) => BlockFlow | undefined;
+  readonly notesOf?: (block: ElementNode, key: NodeKey) => readonly FlowNote[];
+}
+
+/** Multi-contributor plugin point supplying pagination flow hints and footnote citations. */
+export const blockFlow =
+  /*#__PURE__*/
+  definePluginPoint<BlockFlowSource>('document.block-flow');
+
+/** Path-free block tile registration entry contributed through `blockSpec`. */
+export interface BlockTileSpecEntry {
+  readonly block: BlockSpecFn;
+  readonly type: string;
+}
+
+/** Plugin point registering path-free `block(props) => TileSpec` render compilers. */
+export const blockSpec =
+  /*#__PURE__*/
+  definePluginPoint<BlockTileSpecEntry>('view.block-spec');
 
 /** Utility namespace providing direct text formatting helpers such as clearing marks. */
 export const formatting =
