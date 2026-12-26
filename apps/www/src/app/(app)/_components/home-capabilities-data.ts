@@ -20,6 +20,7 @@ export const CAPABILITIES_COPY = {
     },
     closing: {
       compare: '编辑器架构对比',
+      getStarted: '开始使用',
       lead: '免费 MIT 起步。Pro 与 Business 均可自托管，零 Plate 托管、零客户 PII。',
       pricing: '定价',
     },
@@ -40,6 +41,7 @@ export const CAPABILITIES_COPY = {
     },
     closing: {
       compare: 'Compare editor architectures',
+      getStarted: 'Get Started',
       lead: 'Start free on MIT. Pro and Business run on your own servers with zero Plate hosting and zero customer PII.',
       pricing: 'Pricing',
     },

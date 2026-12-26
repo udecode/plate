@@ -48,7 +48,7 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex min-h-11 w-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:first:snap-start max-sm:last:snap-end md:w-[4.125rem] md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
+        'group/dock relative flex min-h-11 w-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:first:snap-start max-sm:last:snap-end md:w-[4.125rem] md:pt-2 lg:w-[4.75rem] lg:px-1.5',
         pro ? 'max-sm:w-[calc(17.5%-0.45rem)]' : 'max-sm:w-[calc(20%-0.5rem)]',
         active
           ? 'bg-muted text-foreground'
@@ -78,7 +78,7 @@ function DockButton({
       <span
         aria-hidden
         className={cn(
-          'absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-foreground transition-opacity duration-150 motion-reduce:transition-none md:bottom-1',
+          'absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-foreground transition-opacity duration-150 motion-reduce:transition-none',
           active ? 'opacity-100' : 'opacity-0'
         )}
       />
@@ -88,6 +88,7 @@ function DockButton({
 
 /** Covers the tab the strip would cut in half and pages to the hidden ones. */
 function DockEdge({
+  className,
   locale,
   side,
   onClick,
@@ -95,6 +96,7 @@ function DockEdge({
   locale: HomeLocale;
   side: 'end' | 'start';
   onClick: () => void;
+  className?: string;
 }) {
   const Icon = side === 'end' ? ChevronRightIcon : ChevronLeftIcon;
 
@@ -103,7 +105,8 @@ function DockEdge({
       aria-label={EDGE_LABEL[side][locale]}
       className={cn(
         'absolute inset-y-0 z-10 flex w-8 cursor-pointer items-center justify-center from-background from-80% to-transparent text-muted-foreground transition-colors duration-150 hover:text-foreground active:text-foreground motion-reduce:transition-none',
-        side === 'end' ? 'right-0 bg-linear-to-l' : 'left-0 bg-linear-to-r'
+        side === 'end' ? 'right-0 bg-linear-to-l' : 'left-0 bg-linear-to-r',
+        className
       )}
       data-slot={`home-dock-${side}`}
       // Keyboard users reach every tab directly, so this is a pointer shortcut.
@@ -132,7 +135,11 @@ export function HomeDock({
   onSelect: (id: HomeAppId) => void;
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
-  const [hidden, setHidden] = React.useState({ end: false, start: false });
+  const [hidden, setHidden] = React.useState({
+    end: false,
+    measured: false,
+    start: false,
+  });
 
   React.useEffect(() => {
     const el = listRef.current;
@@ -146,9 +153,9 @@ export function HomeDock({
       const end = max - offset > 1;
 
       setHidden((current) =>
-        current.start === start && current.end === end
+        current.measured && current.start === start && current.end === end
           ? current
-          : { end, start }
+          : { end, measured: true, start }
       );
     };
 
@@ -228,8 +235,13 @@ export function HomeDock({
         {hidden.start && (
           <DockEdge locale={locale} side="start" onClick={() => page(-1)} />
         )}
-        {hidden.end && (
-          <DockEdge locale={locale} side="end" onClick={() => page(1)} />
+        {(hidden.end || !hidden.measured) && (
+          <DockEdge
+            className={!hidden.measured ? 'sm:hidden' : undefined}
+            locale={locale}
+            side="end"
+            onClick={() => page(1)}
+          />
         )}
       </div>
     </nav>

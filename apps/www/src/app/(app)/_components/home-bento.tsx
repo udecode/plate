@@ -37,7 +37,7 @@ import {
   PagedGlimpse,
   PromptGlimpse,
 } from './home-bento-starter-glimpses';
-import { EditorSkeleton } from './home-starter-shared';
+import { HomeDocsFallback } from './home-docs-fallback';
 
 const COPY = {
   cn: { editing: '2 人在线', open: '打开' },
@@ -46,7 +46,7 @@ const COPY = {
 
 const LazyDocsEditor = dynamic(
   () => import('./home-docs-editor').then((mod) => mod.HomeDocsEditor),
-  { loading: EditorSkeleton, ssr: false }
+  { loading: HomeDocsFallback, ssr: false }
 );
 
 const starter = (id: HomeAppId) =>

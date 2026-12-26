@@ -158,10 +158,17 @@ export function HomeCapabilities({ locale }: { locale: HomeLocale }) {
               <ArrowRightIcon className="size-3.5" />
             </Link>
             <Link
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs text-primary-foreground transition-colors hover:bg-primary/90 pointer-coarse:h-10"
+              className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
               href={hrefWithLocale('/pricing', locale)}
             >
               {copy.closing.pricing}
+              <ArrowRightIcon className="size-3.5" />
+            </Link>
+            <Link
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs text-primary-foreground transition-colors hover:bg-primary/90 pointer-coarse:h-10"
+              href={hrefWithLocale('/docs', locale)}
+            >
+              {copy.closing.getStarted}
               <ArrowRightIcon className="size-3.5" />
             </Link>
           </div>
