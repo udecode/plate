@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/doc-audio/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./engine-kit.json"
+    }
+  ]
 }

@@ -26,7 +26,8 @@ export {
   type ProjectDeckOptions,
   reconcileDeckProjection,
   resolveDeckTheme,
-} from './deck-01';
-export { extractDeckNodeText, parseDeckDurationSeconds } from './deck-02';
-export { projectDeck } from './deck-04';
-export { getDeckSlideKey, selectDeckSlideRootIndices } from './deck-05';
+  extractDeckNodeText,
+  parseDeckDurationSeconds,
+} from './slides';
+export { projectDeck } from './projection';
+export { getDeckSlideKey, selectDeckSlideRootIndices } from './slide-selection';

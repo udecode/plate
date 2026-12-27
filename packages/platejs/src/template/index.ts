@@ -37,12 +37,12 @@ export {
   type TemplateNodeTypes,
   type TemplateRepeatSummary,
   type TemplateSchemaSummary,
-} from './template-01';
-export { extractTemplateSchema } from './template-03';
-export { compileTemplate } from './template-04';
+} from './fields';
+export { extractTemplateSchema } from './schema';
+export { compileTemplate } from './compile';
 export {
   exportMergeSummaryCsv,
   extractBoilerplateSkeleton,
   runBatchMailMerge,
   sanitizeTemplateCsvCell,
-} from './template-05';
+} from './mail-merge';

@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/format-blocks/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./engine-kit.json"
+    }
+  ]
 }

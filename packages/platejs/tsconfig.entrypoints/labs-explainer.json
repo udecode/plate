@@ -24,6 +24,9 @@
   "references": [
     {
       "path": "./database-records.json"
+    },
+    {
+      "path": "./engine-kit.json"
     }
   ]
 }

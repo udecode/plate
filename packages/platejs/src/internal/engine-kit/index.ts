@@ -1,21 +1,23 @@
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+export const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x);
+const plainPrototypes = new Set([null, Object.prototype]);
+export const isPlainRecord = (x: unknown): x is Record<string, unknown> =>
+  isRecord(x) && plainPrototypes.has(Object.getPrototypeOf(x));
+export const bytesToHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+/** Serializes JSON with sorted object keys for deterministic document digests. */
+export function canonicalJsonStringify(x: unknown): string {
+  if (typeof x === 'bigint' || typeof x === 'function') return 'null';
+  return canonicalJson(x, canonicalJsonStringify) ?? 'null';
 }
-
-/** Serializes a JSON value with deterministically sorted object keys for digest calculations. */
-export function canonicalJsonStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJsonStringify).join(',')}]`;
-  }
-  if (typeof value === 'bigint' || typeof value === 'function') return 'null';
-  if (!isRecord(value)) return JSON.stringify(value) ?? 'null';
-  const fields = Object.keys(value)
-    .filter((key) => value[key] !== undefined)
-    .sort()
-    .map((k) => `${JSON.stringify(k)}:${canonicalJsonStringify(value[k])}`);
-  return `{${fields.join(',')}}`;
+type Encoder = (x: unknown) => string;
+export function canonicalJson(x: unknown, encode: Encoder = canonicalJson) {
+  if (Array.isArray(x)) return `[${x.map((v) => encode(v)).join(',')}]`;
+  if (!isRecord(x)) return JSON.stringify(x);
+  const keys = Object.keys(x).filter((key) => x[key] !== undefined);
+  const field = (k: string) => `${JSON.stringify(k)}:${encode(x[k])}`;
+  return `{${keys.sort().map(field).join(',')}}`;
 }
-
 export function luhnValid(digits: string): boolean {
   let sum = 0;
   for (let i = digits.length - 1; i >= 0; i--) {
@@ -25,7 +27,6 @@ export function luhnValid(digits: string): boolean {
   }
   return sum % 10 === 0;
 }
-
 export function ibanMod97Valid(iban: string): boolean {
   let remainder = 0;
   for (const char of iban.slice(4) + iban.slice(0, 4)) {
@@ -34,5 +35,4 @@ export function ibanMod97Valid(iban: string): boolean {
   }
   return remainder === 1;
 }
-
 export const SSN_DIGITS = /^(?!000|666|9)\d{3}(?!00)\d{2}(?!0000)\d{4}$/;

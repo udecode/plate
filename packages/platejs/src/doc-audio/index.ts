@@ -44,20 +44,22 @@ export {
   type ScrubAudioButtonsResult,
   summarizeSpeechBlocks,
   type VoiceDictationAction,
-} from './doc-audio-01';
+  extractAudioButtons,
+  planAudioOverviewScript,
+  scrubUnauthorizedAudioButtonsInNodes,
+} from './speech';
 export {
   buildAudienceAudioCacheKeyMaterial,
+  canonicalizeDocAudioValue,
+  scrubDocAudioText,
+  inspectDocAudioMetaCloudSafe,
+} from './privacy';
+export {
   buildDocAudioCuesFromSegments,
   buildDocAudioVtt,
-  canonicalizeDocAudioValue,
   escapeWebVttText,
-  extractAudioButtons,
   findActiveAudioCue,
   parseDocAudioVtt,
-  parseVoiceDictationInput,
-  planAudioOverviewScript,
-  scrubDocAudioText,
-  scrubUnauthorizedAudioButtonsInNodes,
   unescapeWebVttText,
-} from './doc-audio-02';
-export { inspectDocAudioMetaCloudSafe } from './doc-audio-03';
+} from './captions';
+export { parseVoiceDictationInput } from './dictation';

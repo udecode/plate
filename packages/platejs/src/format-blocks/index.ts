@@ -44,7 +44,7 @@ export {
   type StyleTypographyTokens,
   type StyleVoiceRegister,
   type StyleWritingMetrics,
-} from './format-blocks-01';
+} from './contracts';
 export {
   evaluateDropdownPresetMutation,
   extractDropdownPresetIdsFromNodes,
@@ -52,20 +52,20 @@ export {
   isValidDropdownTone,
   normalizeDropdownOptions,
   parseDropdownChipNodeData,
+  BUILTIN_DROPDOWN_PRESETS,
+} from './dropdown';
+export {
   sanitizeBuildingBlockNodes,
-} from './format-blocks-02';
+  evaluateBuildingBlockMutation,
+  BUILTIN_BUILDING_BLOCKS,
+} from './building-blocks';
 export {
   buildSafeFormatTransferPrompt,
+  inspectFormatTransferCloudSafe,
+  scanTransferOutputForExemplarBleed,
+} from './format-transfer';
+export {
   extractStyleBlueprint,
   parseStyleBlueprint,
-} from './format-blocks-03';
-export {
   applyStyleBlueprint,
-  BUILTIN_DROPDOWN_PRESETS,
-  evaluateBuildingBlockMutation,
-  inspectFormatTransferCloudSafe,
-} from './format-blocks-04';
-export {
-  BUILTIN_BUILDING_BLOCKS,
-  scanTransferOutputForExemplarBleed,
-} from './format-blocks-05';
+} from './style-blueprint';

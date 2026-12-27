@@ -24,16 +24,16 @@ export {
   type SandboxBoundaryValidationResult,
   serializeHostContextCss,
   validateSandboxBoundary,
-} from './mcp-apps-01';
+} from './sandbox';
 export {
   compileMcpUiCsp,
   parseIpv4Octets,
   parseMcpUiUri,
   validateMcpOpenLinkUrl,
-} from './mcp-apps-02';
+} from './network-policy';
 export {
   buildMcpAppChipRef,
   canonicalizeMcpAppsJson,
   createArtifactSandboxTab,
   parseMcpUiRpcMessage,
-} from './mcp-apps-03';
+} from './rpc';

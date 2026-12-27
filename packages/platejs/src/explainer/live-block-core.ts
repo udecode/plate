@@ -1,11 +1,10 @@
+import { isRecord } from '../internal/engine-kit';
 import {
   FORBIDDEN_KEYS,
-  hasControlChar,
-  isPlainRecord,
-  LONE_SURROGATE_RE,
-} from './explainer-01';
-import { validateExplainerDiagramSource } from './explainer-02';
-import { interpolateExplainerLatex } from './explainer-05';
+  validateExplainerDiagramSource,
+  interpolateExplainerLatex,
+} from './source-validation';
+import { hasControlChar, LONE_SURROGATE_RE } from './svg';
 
 /** Maximum serialized byte size allowed for a live block spec (64 KiB). */
 export const MAX_LIVE_BLOCK_BYTES = 64 * 1024;
@@ -182,7 +181,7 @@ export const getLiveBlockStateByPath = (
     if (Array.isArray(current)) {
       if (!CANONICAL_INDEX_RE.test(seg)) return undefined;
       current = current[Number(seg)];
-    } else if (isPlainRecord(current) && Object.hasOwn(current, seg)) {
+    } else if (isRecord(current) && Object.hasOwn(current, seg)) {
       current = current[seg];
     } else {
       return undefined;
@@ -279,7 +278,7 @@ export const LIVE_BLOCK_COMPUTED_FUNCTIONS: Record<
       let count = 0;
 
       for (const item of items) {
-        if (isPlainRecord(item) && item[field] === expected) {
+        if (isRecord(item) && item[field] === expected) {
           count += 1;
         }
       }
@@ -321,9 +320,9 @@ export const LIVE_BLOCK_COMPUTED_FUNCTIONS: Record<
         Math.min(90, Math.round(toNumber(args.annualDiscountPct, 20)))
       );
       const tier =
-        tiers.find((item) => isPlainRecord(item) && item.id === selectedTier) ??
+        tiers.find((item) => isRecord(item) && item.id === selectedTier) ??
         tiers[0];
-      const base = isPlainRecord(tier) ? toNumber(tier.monthlyPrice, 0) : 0;
+      const base = isRecord(tier) ? toNumber(tier.monthlyPrice, 0) : 0;
       const unitPrice =
         billing === 'annual'
           ? Math.round((base * (100 - discount)) / 100)
@@ -407,7 +406,7 @@ export const cloneSanitizedValue = (value: unknown, depth = 0): unknown => {
       .map((item) => cloneSanitizedValue(item, depth + 1))
       .filter((item) => item !== undefined);
   }
-  if (!isPlainRecord(value)) return undefined;
+  if (!isRecord(value)) return undefined;
 
   const out: Record<string, unknown> = {};
 
@@ -428,13 +427,13 @@ export const cloneSanitizedValue = (value: unknown, depth = 0): unknown => {
 const sanitizeActionBinding = (
   rawBinding: unknown
 ): Record<string, unknown> | null => {
-  if (!isPlainRecord(rawBinding)) return null;
+  if (!isRecord(rawBinding)) return null;
   if (typeof rawBinding.action !== 'string' || rawBinding.action.length === 0) {
     return null;
   }
   if (FORBIDDEN_ACTIONS.has(rawBinding.action)) return null;
 
-  const params = isPlainRecord(rawBinding.params)
+  const params = isRecord(rawBinding.params)
     ? (cloneSanitizedValue(rawBinding.params) as Record<string, unknown>)
     : undefined;
 
@@ -462,7 +461,7 @@ const sanitizeActionBinding = (
 const sanitizeElementEvents = (
   rawOn: unknown
 ): Record<string, unknown> | undefined => {
-  if (!isPlainRecord(rawOn)) return undefined;
+  if (!isRecord(rawOn)) return undefined;
 
   const out: Record<string, unknown> = {};
 
@@ -499,7 +498,7 @@ export const sanitizeLiveBlockSpecCore = (
   raw: unknown,
   options: SanitizeLiveBlockCoreOptions
 ): LiveBlockSpecShape | null => {
-  if (!isPlainRecord(raw)) return null;
+  if (!isRecord(raw)) return null;
   if (hasForbiddenKeyDeep(raw, new Set(), 0)) return null;
 
   const maxBytes = options.maxBytes ?? MAX_LIVE_BLOCK_BYTES;
@@ -532,11 +531,11 @@ export const sanitizeLiveBlockSpecCore = (
   ) {
     return null;
   }
-  if (!isPlainRecord(rawElements) || !Object.hasOwn(rawElements, root)) {
+  if (!isRecord(rawElements) || !Object.hasOwn(rawElements, root)) {
     return null;
   }
 
-  const state: LiveBlockStateModel = isPlainRecord(raw.state)
+  const state: LiveBlockStateModel = isRecord(raw.state)
     ? (cloneSanitizedValue(raw.state) as LiveBlockStateModel)
     : {};
   const effectiveState = options.effectiveState ?? state;
@@ -555,7 +554,7 @@ export const sanitizeLiveBlockSpecCore = (
     if (ancestors.has(elementKey)) return false;
 
     const rawEl = rawElements[elementKey];
-    if (!isPlainRecord(rawEl)) return false;
+    if (!isRecord(rawEl)) return false;
 
     const { type } = rawEl;
     if (typeof type !== 'string' || !options.allowedComponents.has(type)) {
@@ -567,7 +566,7 @@ export const sanitizeLiveBlockSpecCore = (
     expandedCount += 1;
     if (expandedCount > maxNodes) return false;
 
-    const rawProps = isPlainRecord(rawEl.props) ? rawEl.props : {};
+    const rawProps = isRecord(rawEl.props) ? rawEl.props : {};
     const cleanedProps = (cloneSanitizedValue(rawProps) ?? {}) as Record<
       string,
       unknown
@@ -604,7 +603,7 @@ export const sanitizeLiveBlockSpecCore = (
     if (type === 'Formula') {
       const resolvedLatex = resolvedProps.latex;
       if (resolvedLatex !== undefined && resolvedLatex !== '') {
-        const resolvedParams = isPlainRecord(resolvedProps.params)
+        const resolvedParams = isRecord(resolvedProps.params)
           ? resolvedProps.params
           : undefined;
         const latexCheck = interpolateExplainerLatex(
@@ -627,7 +626,7 @@ export const sanitizeLiveBlockSpecCore = (
     let repeatSpec: { key?: string; statePath: string } | undefined;
 
     if (rawEl.repeat !== undefined) {
-      if (!isPlainRecord(rawEl.repeat)) return false;
+      if (!isRecord(rawEl.repeat)) return false;
       const repeatPath = sanitizeStatePath(rawEl.repeat.statePath);
 
       if (!repeatPath) return false;

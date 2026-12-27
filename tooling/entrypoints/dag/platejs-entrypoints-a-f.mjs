@@ -248,7 +248,7 @@ export const platejsEntrypointsAF = {
     directory('ai/policy', ['ai/prompt'], [], { edgeSafe: true })
   ),
   'labs/approvals': headless(
-    directory('approvals', [], [], { edgeSafe: true })
+    directory('approvals', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/board': headless(
     directory('features/board', ['core', 'spatial'], [], {
@@ -281,7 +281,7 @@ export const platejsEntrypointsAF = {
   ),
   'labs/calc': headless(directory('calc', ['core'], [], { edgeSafe: true })),
   'labs/citations': headless(
-    directory('citations', [], [], { edgeSafe: true })
+    directory('citations', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/compiler': headless(directory('compiler', ['core'], [])),
   'labs/database/automations': headless(
@@ -292,21 +292,25 @@ export const platejsEntrypointsAF = {
       { edgeSafe: true }
     )
   ),
-  'labs/deck': headless(directory('deck', [], [], { edgeSafe: true })),
+  'labs/deck': headless(
+    directory('deck', ['engine-kit'], [], { edgeSafe: true })
+  ),
   'labs/diagnostics': headless(directory('diagnostics', ['core'], [])),
   'labs/doc-audio': headless(
-    directory('doc-audio', [], [], { edgeSafe: true })
+    directory('doc-audio', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/doc-share': headless(
     directory('doc-share', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/e2ee-vault': headless(
-    directory('e2ee-vault', ['sync-e2ee'], [], { edgeSafe: true })
+    directory('e2ee-vault', ['engine-kit', 'sync-e2ee'], [], { edgeSafe: true })
   ),
   'labs/emailpress': headless(
-    directory('emailpress', [], [], { edgeSafe: true })
+    directory('emailpress', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/explainer': headless(
-    directory('explainer', ['database/records'], [], { edgeSafe: true })
+    directory('explainer', ['database/records', 'engine-kit'], [], {
+      edgeSafe: true,
+    })
   ),
 };

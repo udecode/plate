@@ -1,5 +1,4 @@
-import { FORBIDDEN_KEYS, isPlainRecord } from './explainer-01';
-import { interpolateExplainerLatex } from './explainer-05';
+import { isRecord } from '../internal/engine-kit';
 import {
   CANONICAL_INDEX_RE,
   cloneSanitizedValue,
@@ -23,6 +22,7 @@ import {
   sanitizeStatePath,
   toNumber,
 } from './live-block-core';
+import { FORBIDDEN_KEYS, interpolateExplainerLatex } from './source-validation';
 
 const ALLOWED_PATCH_OPS = new Set(['add', 'remove', 'replace']);
 
@@ -40,15 +40,15 @@ const PRICING_CANONICAL_ROOT_ORDER = [
 const extractSetStateAction = (
   el: LiveBlockUIElement
 ): Readonly<{ statePath: string; value: string }> | null => {
-  const press = isPlainRecord(el.on) ? el.on.press : undefined;
+  const press = isRecord(el.on) ? el.on.press : undefined;
   const binding = Array.isArray(press)
     ? press.length === 1
       ? press[0]
       : undefined
     : press;
 
-  if (!isPlainRecord(binding) || binding.action !== 'setState') return null;
-  if (!isPlainRecord(binding.params)) return null;
+  if (!isRecord(binding) || binding.action !== 'setState') return null;
+  if (!isRecord(binding.params)) return null;
 
   const { statePath, value } = binding.params;
   if (
@@ -168,7 +168,7 @@ export const normalizeLiveBlockSpec = <TSpec extends LiveBlockSpecShape>(
   // so tier cards always render `CardTitle` above `CardDescription`.
   const isPricingSpec =
     Boolean(spec.elements['tiers-grid']) ||
-    (isPlainRecord(spec.state) &&
+    (isRecord(spec.state) &&
       typeof spec.state.billing === 'string' &&
       typeof spec.state.selectedTier === 'string');
 
@@ -264,7 +264,7 @@ export type LiveBlockExportCoreOptions = SanitizeLiveBlockCoreOptions &
  * detached spec draft. Blocks prototype pollution, sparse arrays, and unsafe ops.
  */
 export const sanitizeSpecPatch = (rawPatch: unknown): LiveBlockPatch | null => {
-  if (!isPlainRecord(rawPatch)) return null;
+  if (!isRecord(rawPatch)) return null;
   if (typeof rawPatch.op !== 'string' || !ALLOWED_PATCH_OPS.has(rawPatch.op)) {
     return null;
   }
@@ -360,7 +360,7 @@ export const createLiveBlockSpecStreamCore = <TSpec extends LiveBlockSpecShape>(
           JSON.parse(JSON.stringify(draft)) as TSpec,
           safePatch
         );
-        const elementCount = isPlainRecord(candidate.elements)
+        const elementCount = isRecord(candidate.elements)
           ? Object.keys(candidate.elements).length
           : 0;
 
@@ -425,7 +425,7 @@ export const setLiveBlockStateByPath = (
       return next;
     }
 
-    const base: Record<string, unknown> = isPlainRecord(current)
+    const base: Record<string, unknown> = isRecord(current)
       ? { ...current }
       : {};
 
@@ -452,7 +452,7 @@ export const mergeLiveBlockState = (
     ? (cloneSanitizedValue(baseState) as LiveBlockStateModel)
     : {};
 
-  if (!record || !isPlainRecord(record)) return merged;
+  if (!record || !isRecord(record)) return merged;
 
   const recordVersion =
     typeof record.$v === 'number' && Number.isFinite(record.$v) ? record.$v : 1;
@@ -616,7 +616,7 @@ export const liveBlockSpecToMarkdownCore = (
       case 'Formula': {
         const check = interpolateExplainerLatex(
           props.latex,
-          isPlainRecord(props.params) ? props.params : undefined
+          isRecord(props.params) ? props.params : undefined
         );
         if (check.ok && check.latex.trim()) {
           const prefix =
@@ -633,7 +633,7 @@ export const liveBlockSpecToMarkdownCore = (
         }
         if (Array.isArray(props.data)) {
           for (const item of props.data.slice(0, 20)) {
-            if (!isPlainRecord(item)) continue;
+            if (!isRecord(item)) continue;
             const label = typeof item.label === 'string' ? item.label : '';
             const val =
               typeof item.display === 'string'

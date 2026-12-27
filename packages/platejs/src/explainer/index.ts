@@ -6,12 +6,20 @@ export {
   MAX_EXPLAINER_LATEX_LENGTH,
   MAX_EXPLAINER_SENSITIVITY_AXIS,
   MAX_EXPLAINER_SENSITIVITY_CELLS,
+  type ValidateDiagramSourceResult,
+  validateExplainerDiagramSource,
+  type ValidateExplainerLatexResult,
+  interpolateExplainerLatex,
+} from './source-validation';
+export {
   MAX_EXPLAINER_SVG_BYTES,
   MAX_EXPLAINER_SVG_DEPTH,
   MAX_EXPLAINER_SVG_NODES,
   type SanitizeExplainerSvgOptions,
   type SanitizeExplainerSvgResult,
-} from './explainer-01';
+  sanitizeExplainerSvg,
+  svgToSafeDataUrl,
+} from './svg';
 export {
   type MermaidEdgeStyle,
   type MermaidFlowchartAst,
@@ -20,23 +28,21 @@ export {
   type MermaidFlowNode,
   type MermaidNodeShape,
   type MermaidWalkthroughStep,
-  sanitizeExplainerSvg,
-  svgToSafeDataUrl,
-  type ValidateDiagramSourceResult,
-  validateExplainerDiagramSource,
-} from './explainer-02';
-export {
   applyRecordsStatusToMermaid,
-  deriveBoardExplainerShapeId,
-  type ExplainerBoardShapeLike,
-  type ExplainerBoardSyncPlan,
   type ExplainerStatusTone,
   normalizeExplainerStatusTone,
   parseMermaidFlowchart,
   renderMermaidFlowchartSvg,
   type RenderMermaidFlowchartSvgOptions,
   serializeMermaidFlowchart,
-} from './explainer-03';
+} from './mermaid';
+export {
+  deriveBoardExplainerShapeId,
+  type ExplainerBoardShapeLike,
+  type ExplainerBoardSyncPlan,
+  syncBoardGraphToMermaid,
+  syncMermaidToBoardGraph,
+} from './board-sync';
 export {
   computeSensitivityMatrix,
   diffExplainerRecordMutations,
@@ -57,11 +63,7 @@ export {
   type SensitivityAxisSpec,
   type SensitivityMatrixCell,
   type SensitivityMatrixResult,
-  syncBoardGraphToMermaid,
-  syncMermaidToBoardGraph,
-  type ValidateExplainerLatexResult,
-} from './explainer-04';
-export { interpolateExplainerLatex } from './explainer-05';
+} from './bindings';
 export {
   getLiveBlockStateByPath,
   isSafeLiveBlockUrl,

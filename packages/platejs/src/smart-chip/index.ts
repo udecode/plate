@@ -1,6 +1,5 @@
 export {
   buildProjectedSmartChipSummary,
-  isValidSalesforceMyDomainHost,
   isValidSmartChipActionType,
   isValidSmartChipAppearance,
   isValidSmartChipIdempotencyKey,
@@ -35,12 +34,13 @@ export {
   type SmartChipStatusBadge,
   type SmartChipStatusTone,
   type SmartChipSummaryResult,
-} from './smart-chip-01';
-export {
   collapseInaccessibleResolution,
   findSmartChipViolations,
-  isCanonicalSmartChipUrl,
   isValidSmartChipAuthoredValue,
-  parseSmartChipUrl,
   projectSmartChipFields,
-} from './smart-chip-02';
+} from './chip';
+export {
+  isValidSalesforceMyDomainHost,
+  isCanonicalSmartChipUrl,
+  parseSmartChipUrl,
+} from './provider-url';

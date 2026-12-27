@@ -37,11 +37,11 @@ export {
   sanitizeEmailUrl,
   sanitizeMailtoUrl,
   utf8ByteLength,
-} from './emailpress-01';
-export { pruneForAudience } from './emailpress-02';
-export { renderStaticEmailHtml } from './emailpress-04';
+} from './email-model';
+export { pruneForAudience } from './audience';
+export { renderStaticEmailHtml } from './email-html';
 export {
   compileEmailPressIssue,
   compileRssHtml,
   compileWebHtml,
-} from './emailpress-05';
+} from './publishing';

@@ -796,7 +796,7 @@
     },
     "source-hash:partition:labs-approvals": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/approvals/**",
         "!src/**/*.spec.*",
@@ -857,7 +857,7 @@
     },
     "source-hash:partition:labs-citations": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/citations/**",
         "!src/**/*.spec.*",
@@ -900,7 +900,7 @@
     },
     "source-hash:partition:labs-deck": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/deck/**",
         "!src/**/*.spec.*",
@@ -926,7 +926,7 @@
     },
     "source-hash:partition:labs-doc-audio": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/doc-audio/**",
         "!src/**/*.spec.*",
@@ -952,7 +952,11 @@
     },
     "source-hash:partition:labs-e2ee-vault": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:sync-e2ee", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:sync-e2ee",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/e2ee-vault/**",
         "!src/**/*.spec.*",
@@ -965,7 +969,7 @@
     },
     "source-hash:partition:labs-emailpress": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/emailpress/**",
         "!src/**/*.spec.*",
@@ -980,6 +984,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:database-records",
+        "source-hash:partition:engine-kit",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -994,7 +999,7 @@
     },
     "source-hash:partition:labs-format-blocks": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/format-blocks/**",
         "!src/**/*.spec.*",
@@ -1076,7 +1081,7 @@
     },
     "source-hash:partition:labs-mcp-apps": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/mcp-apps/**",
         "!src/**/*.spec.*",
@@ -1102,7 +1107,7 @@
     },
     "source-hash:partition:labs-playbook": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/playbook/**",
         "!src/**/*.spec.*",
@@ -1148,7 +1153,7 @@
     },
     "source-hash:partition:labs-smart-chip": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/smart-chip/**",
         "!src/**/*.spec.*",
@@ -1161,7 +1166,11 @@
     },
     "source-hash:partition:labs-template": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:engine-kit",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/template/**",
         "!src/**/*.spec.*",
@@ -1489,6 +1498,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-crypto",
+        "source-hash:partition:engine-kit",
         "source-hash:partition:pagination-core",
         "source-hash:tsconfig"
       ],

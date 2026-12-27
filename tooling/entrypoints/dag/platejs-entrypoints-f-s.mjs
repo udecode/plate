@@ -27,7 +27,7 @@ export const platejsEntrypointsFS = {
     })
   ),
   'labs/format-blocks': headless(
-    directory('format-blocks', [], [], { edgeSafe: true })
+    directory('format-blocks', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/guardrails': headless(
     directory('guardrails', ['engine-kit'], [], { edgeSafe: true })
@@ -53,11 +53,15 @@ export const platejsEntrypointsFS = {
   'labs/lint': headless(
     directory('features/lint', ['core'], [], { runtimeProof: 'plate-plugin' })
   ),
-  'labs/mcp-apps': headless(directory('mcp-apps', [], [], { edgeSafe: true })),
+  'labs/mcp-apps': headless(
+    directory('mcp-apps', ['engine-kit'], [], { edgeSafe: true })
+  ),
   'labs/meeting-docs': headless(
     directory('meeting-docs', ['engine-kit'], [], { edgeSafe: true })
   ),
-  'labs/playbook': headless(directory('playbook', [], [], { edgeSafe: true })),
+  'labs/playbook': headless(
+    directory('playbook', ['engine-kit'], [], { edgeSafe: true })
+  ),
   'labs/prompt-editor': headless(
     directory('features/prompt-editor', ['ai/prompt', 'core'], [], {
       runtimeProof: 'plate-plugin',
@@ -69,7 +73,7 @@ export const platejsEntrypointsFS = {
     })
   ),
   'labs/smart-chip': headless(
-    directory('smart-chip', [], [], { edgeSafe: true })
+    directory('smart-chip', ['engine-kit'], [], { edgeSafe: true })
   ),
   lock: headless(
     directory('features/lock', ['core'], [], { runtimeProof: 'plate-plugin' })
@@ -120,9 +124,14 @@ export const platejsEntrypointsFS = {
   ),
   outline: headless(privateDirectory('outline', ['core'], [])),
   'page-chrome': headless(
-    privateDirectory('page-chrome', ['edge-crypto', 'pagination-core'], [], {
-      edgeSafe: true,
-    })
+    privateDirectory(
+      'page-chrome',
+      ['edge-crypto', 'engine-kit', 'pagination-core'],
+      [],
+      {
+        edgeSafe: true,
+      }
+    )
   ),
   pagination: headless(
     directory('subpaths/pagination', ['page-chrome', 'pagination-core'], [], {

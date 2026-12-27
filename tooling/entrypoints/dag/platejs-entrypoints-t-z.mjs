@@ -1,7 +1,7 @@
 import { client, directory, headless, privateDirectory } from './builders.mjs';
 
 export const platejsEntrypointsTZ = {
-  'labs/template': headless(directory('template', ['core'], [])),
+  'labs/template': headless(directory('template', ['core', 'engine-kit'], [])),
   'labs/workspace': headless(
     directory(
       'subpaths/workspace',

@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/smart-chip/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./engine-kit.json"
+    }
+  ]
 }

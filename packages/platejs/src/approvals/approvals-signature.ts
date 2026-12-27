@@ -1,4 +1,4 @@
-import type { SectionApprovalRecord } from './approvals-01';
+import type { SectionApprovalRecord } from './sections';
 
 /** Domain separation tag for Ed25519 `did:key`-signed approval records. */
 export const APPROVAL_SIGNATURE_DOMAIN = 'approval-signature:v1' as const;

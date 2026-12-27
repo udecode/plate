@@ -23,6 +23,9 @@
   "include": ["../src/e2ee-vault/**/*"],
   "references": [
     {
+      "path": "./engine-kit.json"
+    },
+    {
       "path": "./sync-e2ee.json"
     }
   ]

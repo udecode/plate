@@ -59,7 +59,7 @@ export {
   UNRESOLVED_CROSS_REF_LABEL,
   WATERMARK_LAYOUTS,
   type WatermarkLayout,
-} from './page-chrome-01';
+} from './settings';
 export {
   collectPageChromePrintStoryRootKeys,
   computeStructuralLineNumberSeal,
@@ -74,12 +74,12 @@ export {
   resolveEffectivePageSections,
   resolveEffectivePageSectionsFromBreaks,
   resolvePageHeaderFooterRoots,
-} from './page-chrome-02';
+} from './document-index';
 export {
   compilePageChromeBrowserPrintCss,
   compilePageChromePrintHtml,
   compilePageChromeToTypst,
-} from './page-chrome-03';
+} from './print';
 export {
   DEFAULT_PAGE_SETTINGS,
   normalizePageNumbering,

@@ -13,12 +13,12 @@ import {
   type WorkbookEvaluation,
 } from '../features/database/records/formula-leaf';
 import type {
-  ExplainerWorkbookCellSnapshot,
-  ExplainerWorkbookRowSnapshot,
-  ExplainerWorkbookSheetSnapshot,
   ExplainerWorkbookSnapshot,
+  ExplainerWorkbookSheetSnapshot,
+  ExplainerWorkbookRowSnapshot,
+  ExplainerWorkbookCellSnapshot,
   ResolvedExplainerChartPoint,
-} from './explainer-04';
+} from './bindings';
 
 /**
  * Convert a Plate `DocumentWorkbookExtraction` + `WorkbookEvaluation` pair into

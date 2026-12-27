@@ -46,18 +46,13 @@ export {
   type QuantitativeUnitKind,
   stripInvisibleFormatting,
   type UnsafeTypstDirectiveMatch,
-} from './citations-01';
-export { parseBibTeX } from './citations-02';
-export {
-  formatBibliography,
-  formatBibTeX,
-  formatCitationCluster,
-  indexDocumentCitations,
-  parseCslJson,
-} from './citations-03';
+} from './citation-model';
+export { parseBibTeX, formatBibTeX, parseCslJson } from './bibliography-io';
+export { formatBibliography, formatCitationCluster } from './formatting';
+export { indexDocumentCitations } from './document-index';
 export {
   extractQuantitativeTokens,
   matchNormalizedQuote,
-} from './citations-04';
-export { evaluateCitationGrounding } from './citations-05';
-export { findUnsafeTypstDirectives } from './citations-06';
+  evaluateCitationGrounding,
+} from './grounding';
+export { findUnsafeTypstDirectives } from './typst-safety';

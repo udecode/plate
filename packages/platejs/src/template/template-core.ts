@@ -5,6 +5,7 @@ import {
   isSafeObjectKey,
   isTextNode,
 } from '../core';
+import { isPlainRecord, isRecord } from '../internal/engine-kit';
 
 /** Named reusable document template containing a base value and optional required slots. */
 export interface DocumentTemplate {
@@ -70,7 +71,7 @@ function scanTemplateTokens(
   return out;
 }
 
-const BLOCKED_TEMPLATE_KEYS = new Set([
+export const BLOCKED_TEMPLATE_KEYS = new Set([
   '__defineGetter__',
   '__defineSetter__',
   '__lookupGetter__',
@@ -261,12 +262,6 @@ const CONDITION_OPS = new Set<TemplateConditionOp>([
   'not-includes',
 ]);
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
 /** Checks whether a template path segment is syntactically valid and prototype-safe. */
 export function isSafeTemplateSegment(segment: unknown): segment is string {
   if (
@@ -315,7 +310,7 @@ export function isTemplateCondition(
   let clauses = 0;
 
   const visit = (node: unknown, depth: number): boolean => {
-    if (depth > maxDepth || !isPlainObject(node)) return false;
+    if (depth > maxDepth || !isPlainRecord(node)) return false;
     const keys = Object.keys(node);
     if (keys.length === 0) return false;
     for (const k of keys) {
@@ -382,7 +377,7 @@ export function isTemplateClauseRule(
   value: unknown,
   limits?: Pick<TemplateLimits, 'maxConditionClauses' | 'maxConditionDepth'>
 ): value is TemplateClauseRule {
-  if (!isPlainObject(value)) return false;
+  if (!isPlainRecord(value)) return false;
   const keys = Object.keys(value);
   if (keys.length === 0) return false;
   for (const k of keys) {
@@ -443,7 +438,7 @@ export function isTemplateClauseRule(
   return branchCount > 0 || value.repeat !== undefined;
 }
 
-function readScopePath(
+export function readScopePath(
   scope: Readonly<Record<string, unknown>>,
   path: string
 ): { readonly found: boolean; readonly value: unknown } {
@@ -454,20 +449,15 @@ function readScopePath(
     if (BLOCKED_TEMPLATE_KEYS.has(segment)) {
       return { found: false, value: undefined };
     }
-    if (
-      typeof current !== 'object' ||
-      current === null ||
-      Array.isArray(current) ||
-      !Object.hasOwn(current, segment)
-    ) {
+    if (!isRecord(current) || !Object.hasOwn(current, segment)) {
       return { found: false, value: undefined };
     }
-    current = (current as Record<string, unknown>)[segment];
+    current = current[segment];
   }
   return { found: true, value: current };
 }
 
-function isFilledValue(value: unknown): boolean {
+export function isFilledValue(value: unknown): boolean {
   if (value === undefined || value === null) return false;
   if (typeof value === 'string') return value.trim().length > 0;
   if (typeof value === 'number') return Number.isFinite(value);

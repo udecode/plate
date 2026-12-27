@@ -7,9 +7,11 @@ import {
 import { blockFlow, createEditor, definePlugin, indexGet } from '../src/core';
 import type { NodeKey } from '../src/core/types';
 import {
+  compilePageChromeBrowserPrintCss,
   compilePageChromePrintHtml,
   compilePageChromeToTypst,
-} from '../src/page-chrome/page-chrome-03';
+  resolvePageHeaderFooterRoots,
+} from '../src/page-chrome';
 import {
   estimateBlockHeight,
   measureWeightedTextUnits,
@@ -1676,8 +1678,6 @@ async function runInv13(): Promise<void> {
     projectPageSections,
     tryDecodePageSettings,
   } = await import('../src/pagination/page-settings');
-  const { compilePageChromeBrowserPrintCss } =
-    await import('../src/page-chrome/page-chrome-03');
 
   // 1. All 11 paper presets decode, resolve exact metrics, and compile to CSS/Typst
   const presetCount: number = PAGE_PRESETS.length;
@@ -2187,10 +2187,6 @@ async function runInv15(): Promise<void> {
     await import('../src/pagination/estimate');
   const { projectPageSections } =
     await import('../src/pagination/page-settings');
-  const { resolvePageHeaderFooterRoots } =
-    await import('../src/page-chrome/page-chrome-02');
-  const { compilePageChromeBrowserPrintCss } =
-    await import('../src/page-chrome/page-chrome-03');
 
   const sec200: FlowSolverSection = {
     contentHeight: 200,

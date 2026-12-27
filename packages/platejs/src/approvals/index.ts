@@ -27,26 +27,26 @@ export {
   slugifyHeadingTitle,
   type SpecExecutionGateEvaluation,
   type VerificationFreshnessStatus,
-} from './approvals-01';
+  computeDocumentContentSha256,
+  computeSectionContentSha256,
+} from './sections';
 export {
   actorMatchesOwners,
   actorPrincipalsOf,
-  collectDocumentPendingProposers,
   computeCodeownersSha256,
-  computeDocumentContentSha256,
-  computeSectionContentSha256,
-  evaluateDocumentGovernance,
   matchesCodeownerPattern,
   normalizeCodeownerRules,
   normalizeCodeownerToken,
   parseCodeowners,
   resolveQuorumCount,
   resolveSectionOwners,
-} from './approvals-02';
+} from './codeowners';
 export {
+  collectDocumentPendingProposers,
+  evaluateDocumentGovernance,
   computeEditedSectionIds,
   findInnermostSectionForBlockIndex,
-} from './approvals-03';
+} from './governance';
 export {
   APPROVAL_SIGNATURE_DOMAIN,
   type ApprovalDidKey,

@@ -37,11 +37,11 @@ export {
   type PlaybookTextNode,
   type ResolvedPlaybookLimits,
   type UnmatchedRedFlagHit,
-} from './playbook-01';
-export { computeWordBlackline, matchDocumentClauses } from './playbook-03';
+} from './clauses';
+export { computeWordBlackline, evaluatePlaybook } from './evaluation';
+export { matchDocumentClauses } from './matching';
 export {
   buildClauseContainer,
-  evaluatePlaybook,
   isFieldValueCompatible,
-} from './playbook-04';
-export { planFallbackSwap } from './playbook-05';
+  planFallbackSwap,
+} from './fallback';
