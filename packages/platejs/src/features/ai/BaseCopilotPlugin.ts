@@ -199,7 +199,10 @@ export const BaseCopilotPlugin =
           initialState: initialCopilotState,
           key: 'copilot',
         }),
-        provide(editOnlyFacet, { key: 'copilot', policy: { on: false } }),
+        provide(editOnlyFacet, {
+          key: 'copilot',
+          policy: { handlers: false },
+        }),
         keymap('copilot', resolvedShortcuts),
         provide(lifecycleFacet, {
           key: 'copilot',
@@ -232,7 +235,7 @@ export const BaseCopilotPlugin =
             blur: ({ editor }: { readonly editor: Editor }) => {
               ensureCopilotController(editor).onBlur();
             },
-            mouseDown: ({ editor }: { readonly editor: Editor }) => {
+            mouseDownCapture: ({ editor }: { readonly editor: Editor }) => {
               ensureCopilotController(editor).onMouseDown();
             },
           },

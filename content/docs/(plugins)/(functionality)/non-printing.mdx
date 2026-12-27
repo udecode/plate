@@ -13,7 +13,7 @@ description: Toggle view-only formatting marks for spaces, tabs, and line breaks
 ## Features
 
 - Renders view-only decoration overlays for spaces (`·`), non-breaking spaces (`°`), tab characters (`→`), soft line breaks (`↵`), paragraph endings (`¶`), and manual page, column, or section breaks (`pageBreak`, `columnBreak`, `sectionBreak`, and `pageBreakBefore`).
-- Toggles visibility per editor view with `Mod+Shift+P`, `<NonPrintingToolbarButton>`, or `api.toggle()` without changing document content, selection, clipboard copy, print output, or undo history.
+- Toggles visibility per editor view with `Mod+Shift+P`, `Mod+Shift+8`, `<NonPrintingToolbarButton>`, or `nonPrintingToggle(editor)` without changing document content, selection, clipboard copy, print output, or undo history.
 - Positions inline and block markers with zero layout shift so line wrapping and caret geometry stay identical when toggled on or off.
 - Supports custom glyph and break-label overrides through `initialState.symbols` (`NonPrintingSymbols`) and default visibility through `initialState.defaultEnabled`.
 - Exposes `useNonPrinting()` (`platejs/react`) for building custom toggle buttons without throwing when `NonPrintingPlugin` is not installed.
@@ -98,7 +98,7 @@ Visibility lives in each mounted view's `initialViewState` (`enabled: boolean | 
 
 | Key | Behavior |
 | --- | --- |
-| `Mod+Shift+P` | Toggle non-printing characters in the active editor view, including read-only views. |
+| `Mod+Shift+P` / `Mod+Shift+8` | Toggle non-printing characters in the active editor view, including read-only views. |
 
 ## API Reference
 

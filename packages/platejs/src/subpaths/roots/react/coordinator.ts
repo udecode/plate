@@ -34,6 +34,8 @@ import {
   nodesReplaceChildren,
 } from '../../../core';
 import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import { editOnly, isViewEventsReadOnly } from '../../../core/edit-only';
+import { normalizeShortcutCombo } from '../../../core/keymap-compile';
 import { asObject } from '../../../core/plugin-utils';
 import {
   getBlockBoundaryPointInEditor as blkEdge,
@@ -744,7 +746,9 @@ function attachNestedPluginEvents(el: El, rv: Ed) {
           return typeof v === 'function' ? v.bind(tgt) : v;
         },
       });
+      const ro = isViewEventsReadOnly(rv);
       for (const entry of domEvents) {
+        if (ro && editOnly(rv, entry.pluginKey, 'handlers')) continue;
         const raw = entry.on?.[hName];
         const handlers = Array.isArray(raw) ? raw : [raw];
         for (const h of handlers) {
@@ -1470,7 +1474,7 @@ export function attachCrossRootController(
     const anchorEp = epOf(aOwner, sel.anchor, aRoot);
     if (isMetaV) {
       const hasSc = (k: string) =>
-        Boolean(facet(ed, keymapFacet).get(k)?.length);
+        Boolean(facet(ed, keymapFacet).get(normalizeShortcutCombo(k))?.length);
       if (
         shiftKey &&
         (hasSc(`Mod+Shift+${key}`) || hasSc(`Meta+Shift+${key}`))

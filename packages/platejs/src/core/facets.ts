@@ -3,6 +3,7 @@ import {
   combineDomElementSpecs,
   combineDomLeafSpecs,
 } from './dom-spec-combine';
+import type { EditOnlyPolicy } from './edit-only';
 import type { Editor } from './editor-types';
 import {
   defineFacet,
@@ -29,7 +30,7 @@ import type * as T from './types';
 type Rec = Readonly<Record<string, unknown>>;
 type CommitCtx = { readonly commit: T.Commit; readonly editor: Editor };
 type CapSlot = CapabilitySlot<any, any>;
-type EoVal = boolean | Rec;
+type EoVal = EditOnlyPolicy;
 type ElSpec = NonNullable<PluginDOMConfig['element']>;
 type KeymapMap = ReadonlyMap<string, readonly CompiledShortcutEntry[]>;
 type SlotItem = { readonly component: unknown; readonly pluginKey: string };

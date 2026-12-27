@@ -1,8 +1,10 @@
+import { parsePairs } from '../core/plugin-utils';
 import { FORM_CONTROL_TAGS, isComposingKeyEvent } from '../dom/composing-key';
 import {
   ariaKeyShortcuts,
   type HotkeyPlatform,
   isHotkey,
+  usesAppleDOMHotkeys,
 } from '../dom/hotkeys';
 
 export { isNativeTextControlTarget } from './dom-state';
@@ -74,13 +76,11 @@ export interface ShortcutGuardOptions {
   readonly [key: string]: unknown;
 }
 
-const APPLE_GLYPHS: Readonly<Record<string, string>> = {
-  Alt: '⌥',
-  Control: '⌃',
-  Enter: '↵',
-  Meta: '⌘',
-  Shift: '⇧',
-};
+const APPLE_GLYPHS =
+  /*#__PURE__*/
+  parsePairs(
+    'Alt:⌥ ArrowDown:↓ ArrowLeft:← ArrowRight:→ ArrowUp:↑ Backspace:⌫ Control:⌃ Delete:⌦ Enter:↵ Escape:⎋ Meta:⌘ Shift:⇧ Tab:⇥'
+  );
 const OPEN_OVERLAY_SEL =
   '[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"],[data-slot="dialog-content"],[role="menu"][data-state="open"],[role="menu"][data-enter]';
 const OVERLAY_ANCESTOR_SEL =
@@ -103,7 +103,8 @@ export function formatShortcutLabel(
     readonly [key: string]: unknown;
   }
 ): string {
-  const platform: HotkeyPlatform = options?.platform ?? 'other';
+  const platform: HotkeyPlatform =
+    options?.platform ?? (usesAppleDOMHotkeys() ? 'apple' : 'other');
   const combo = (ariaKeyShortcuts(keys, { platform }) ?? '').split(' ')[0];
   if (!combo) return '';
   return platform === 'apple'

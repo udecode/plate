@@ -84,6 +84,7 @@ export const InspectPlugin = definePlugin({
           logEditorText(editor);
         },
         keys: 'mod+alt+l',
+        readOnly: true,
       },
     }),
   ],
@@ -130,18 +131,17 @@ export const DraftPlugin = definePlugin({
 | `false` | Not handled. Plate leaves the event alone and tries the next matching shortcut. |
 | Anything else | Handled. Plate calls `event.preventDefault()` and `event.stopPropagation()`, so the key reaches no other key handler. |
 
-Plate runs shortcuts on keydown. In a plugin `on.keyDown` handler, calling
+Plate runs shortcuts on keydown. In a plugin `domEventFacet` `keyDown` handler, calling
 `event.preventDefault()` stops built-in editor keyboard actions even when the
 handler returns `undefined`; explicitly return `false` when later handlers and
-built-in keyboard actions should still run after `event.preventDefault()`. For a
-keyup action, use the plugin's `on.keyUp` handler.
+built-in keyboard actions should still run after `event.preventDefault()`.
 
 ## Let the browser handle a key
 
 A handled shortcut always prevents the browser's own action, and the first
 matching shortcut whose handler does not return `false` takes the key. Every
 plugin that binds the key must let it through. To keep the browser's action on every key press, disable that shortcut with
-`null` via `.configure({ shortcuts: { tab: null } })`. To keep it only in some
+`null` via `keymap(Plugin.key, { tab: null })`. To keep it only in some
 places, override the shortcut handler and return `false` when the browser
 should handle the key:
 
@@ -185,7 +185,7 @@ export const ViewerCommentsPlugin = withReactExtensions(CommentsPlugin, () => [k
   })]);
 ```
 
-- Remapping `keys` or `priority` with `.configure()` preserves `readOnly: true`; replacing `handler` resets `readOnly` unless you set `readOnly: true` again.
+- Remapping `keys` or `priority` with `keymap(Plugin.key, ...)` preserves `readOnly: true`; replacing `handler` resets `readOnly` unless you set `readOnly: true` again.
 - Disabled editors (`<PlateView disabled />`) block all shortcuts and keydown handlers, including `readOnly: true`.
 - Non-disabled read-only editors dispatch viewer shortcuts both when the editor root is focused and when the browser selection sits inside the read-only editor while focus is outside interactive controls.
 
@@ -412,17 +412,24 @@ This creates the compiled shortcut ID `wordCount.reportWordCount`.
 
 ## Default shortcuts
 
-| Plugin | Shortcut name | Keys |
-| --- | --- | --- |
-| `BoldPlugin` | `toggle` | `mod+b` |
-| `ItalicPlugin` | `toggle` | `mod+i` |
-| `UnderlinePlugin` | `toggle` | `mod+u` |
-| `FormattingPlugin` | `clear` | `mod+\` |
-| `ParagraphPlugin` | `toggle` | `mod+alt+digit0`, `mod+shift+digit0` |
-| `CopilotPlugin` | `accept` | `tab` |
-| `CopilotPlugin` | `reject` | `escape` |
+| Plugin | Shortcut name | Keys | Read-only |
+| --- | --- | --- | --- |
+| `BoldPlugin` | `toggle` | `mod+b` | No |
+| `ItalicPlugin` | `toggle` | `mod+i` | No |
+| `UnderlinePlugin` | `toggle` | `mod+u` | No |
+| `FormattingPlugin` | `clear` | `mod+\` | No |
+| `FormatPainterPlugin` | `copy` / `disarm` / `paste` | `mod+alt+keyc`, `escape`, `mod+alt+keyv` | `copy` and `disarm` |
+| `ParagraphPlugin` | `toggle` | `mod+alt+digit0`, `mod+shift+digit0` | No |
+| `NonPrintingPlugin` | `toggle` | `mod+shift+p`, `mod+shift+8` | Yes |
+| `CommentsPlugin` | `comment` | `mod+shift+m` | Yes |
+| `CopilotPlugin` | `accept` | `tab` | No |
+| `CopilotPlugin` | `reject` | `escape` | No |
 
 Other plugins often expose `toggle`, `insert`, or feature-specific transforms without default keys. Add shortcuts in your app when those commands should be keyboard-accessible.
+
+## Pro and Business
+
+For teams enforcing viewer-only and suggestion-only boundaries in CI, Plate Business ships [`plate verify`](/docs/business/verify) (`plate verify --suite editor`), which probes installed plugin APIs, transactions, and `readOnly: true` shortcuts against `readOnly`, `proposeOnly`, and `accepted` preview views to catch accidental document mutations. See [Pricing](/pricing).
 
 ## API Reference
 

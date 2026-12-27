@@ -183,7 +183,6 @@ className:
 | API | Package | Use |
 | --- | --- | --- |
 | `BlockPlaceholderPlugin` | `platejs/react` | Adds active-block placeholders through transient rendered attributes. |
-| `BlockPlaceholderContext` | `platejs/react` | Context object `{ editor, node, path, type }` passed to `BlockPlaceholderResolver`. |
-| `BlockPlaceholderResolver` | `platejs/react` | Callback `(context: BlockPlaceholderContext) => string \| null \| undefined`. |
-| `initialState.placeholder` | `string \| BlockPlaceholderResolver \| null` | Static copy for any active empty block or per-block resolver. Package default: `null`; copied `BlockPlaceholderKit` configures contextual copy. |
-| `initialState.className` | `string \| null` | Class applied to the block only while its placeholder is active. Package default: `null`. |
+| `BlockPlaceholderState` | `platejs/react` | Plugin state interface `{ className?, placeholder? }` configured via `initialState`. |
+| `initialState.placeholder` | `BlockPlaceholderState['placeholder']` | Static copy for any active empty block or per-block callback `({ editor, node, path, type }) => string \| null \| undefined`. Package default: omitted; copied `BlockPlaceholderKit` configures contextual copy. |
+| `initialState.className` | `string \| undefined` | Class applied to the block only while its placeholder is active. Package default: omitted. |

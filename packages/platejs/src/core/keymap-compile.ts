@@ -43,7 +43,7 @@ export function normalizeShortcutCombo(
         ? [...combo.slice(0, -2).split('+'), '+']
         : combo.split('+');
   const raw = parts.pop() ?? '';
-  const low = raw === ' ' ? raw : raw.trim().toLowerCase();
+  const low = raw === ' ' ? 'space' : raw.trim().toLowerCase();
   const mods = new Set<string>();
   for (const r of parts) {
     const mod = SHORT_MODS[r.trim().toLowerCase()];
@@ -59,9 +59,9 @@ export function normalizeShortcutCombo(
   ].join('+');
 }
 
-export function compileKeymap(
+export function mergeKeymapEntries(
   entries: readonly KeymapEntry[]
-): ReadonlyMap<string, readonly CompiledShortcutEntry[]> {
+): Map<string, Record<string, PluginShortcutBinding>> {
   const byPlugin = new Map<string, Record<string, PluginShortcutBinding>>();
   for (const { pluginKey, shortcuts } of entries) {
     if (!isPlainObj(shortcuts)) continue;
@@ -76,7 +76,7 @@ export function compileKeymap(
         try {
           delete dst[normalizeShortcutCombo(rk, pluginKey)];
         } catch {
-          // Ignore invalid shortcut keys during null-removal cleanup.
+          /* ignore invalid key on null removal */
         }
         dst[rk] = null;
         continue;
@@ -121,6 +121,13 @@ export function compileKeymap(
       } else dst[normalizeShortcutCombo(rk, pluginKey)] = b;
     }
   }
+  return byPlugin;
+}
+
+export function compileKeymap(
+  entries: readonly KeymapEntry[]
+): ReadonlyMap<string, readonly CompiledShortcutEntry[]> {
+  const byPlugin = mergeKeymapEntries(entries);
   const out = new Map<string, CompiledShortcutEntry[]>();
   for (const [pluginKey, map] of byPlugin) {
     for (const [rk, b] of objEntries(map)) {
@@ -149,10 +156,7 @@ export function compileKeymap(
     }
   }
   for (const list of out.values()) {
-    if (list.length > 1) {
-      list.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-    }
-    freeze(list);
+    freeze(list.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)));
   }
   const ro: Record<PropertyKey, unknown> = { size: out.size };
   for (const m of [

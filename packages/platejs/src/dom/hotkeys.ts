@@ -1,6 +1,6 @@
 import type { NodeKey } from '../core';
 import { SHORT_KEY_ALIASES, SHORT_MODS } from '../core/keymap-compile';
-import { isObj, isString } from '../core/plugin-utils';
+import { isObj, isString, parsePairs } from '../core/plugin-utils';
 import {
   eventHotkeyKeys,
   type HotkeyEventLike,
@@ -33,23 +33,11 @@ export {
   usesAppleDOMHotkeys,
 } from './platform';
 
-const ARIA_NAMED: Readonly<Record<string, string>> = {
-  arrowdown: 'ArrowDown',
-  arrowleft: 'ArrowLeft',
-  arrowright: 'ArrowRight',
-  arrowup: 'ArrowUp',
-  backspace: 'Backspace',
-  delete: 'Delete',
-  end: 'End',
-  enter: 'Enter',
-  escape: 'Escape',
-  home: 'Home',
-  insert: 'Insert',
-  pagedown: 'PageDown',
-  pageup: 'PageUp',
-  space: 'Space',
-  tab: 'Tab',
-};
+const ARIA_NAMED =
+  /*#__PURE__*/
+  parsePairs(
+    'arrowdown:ArrowDown arrowleft:ArrowLeft arrowright:ArrowRight arrowup:ArrowUp backspace:Backspace delete:Delete end:End enter:Enter escape:Escape home:Home insert:Insert pagedown:PageDown pageup:PageUp space:Space tab:Tab'
+  );
 
 function formatAriaKeyPart(part: string): string {
   if (part === ' ') return 'Space';

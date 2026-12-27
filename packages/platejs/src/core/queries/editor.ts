@@ -12,13 +12,13 @@ import {
   schemaFacet,
 } from '../facets';
 import { historyBlocked } from '../history-effects';
+import { mergeKeymapEntries } from '../keymap-compile';
 import { setPlugins } from '../plugin';
 import * as U from '../plugin-utils';
 import { countWork, ReactInputPort } from '../ports';
 import { type Reader, readStateOf } from '../read-state';
 import type { SchemaIdentity } from '../schema';
 import { normalizeMappedRoot as normRoot } from '../step-mapping';
-import { isPlainRecord } from '../step-validate';
 import {
   type EditorSurfaceRuntime,
   getSurfaceRuntime,
@@ -431,27 +431,17 @@ export const pluginShortcuts = (
 ): Readonly<Record<string, Shortcut>> => {
   const k = keyOf(kp);
   if (!k) return {};
-  const list = (pluginsOf(r)?.facetValues.get(keymapFacet) ??
-    []) as readonly KeymapEntry[];
+  const list = (
+    (pluginsOf(r)?.facetValues.get(keymapFacet) ?? []) as readonly KeymapEntry[]
+  ).filter((e) => e.pluginKey === k);
+  const merged = mergeKeymapEntries(list).get(k);
+  if (!merged) return {};
   const out: Record<string, Shortcut> = {};
-  for (const e of list) {
-    if (e.pluginKey !== k || !isPlainRecord(e.shortcuts)) continue;
-    for (const [name, raw] of entries(e.shortcuts)) {
-      if (raw === undefined) continue;
-      if (raw === null) delete out[name];
-      else if (U.isFunction(raw)) out[name] = { handler: raw, keys: name };
-      else {
-        const { keys: ks, ...rest } = raw;
-        if (ks === null) delete out[name];
-        else {
-          const nxt: Shortcut = {
-            ...rest,
-            ...(ks !== undefined ? { keys: ks } : {}),
-          };
-          out[name] = out[name] ? { ...out[name], ...nxt } : nxt;
-        }
-      }
-    }
+  for (const [name, raw] of entries(merged)) {
+    if (!raw || U.isFunction(raw)) continue;
+    const { keys: ks, ...rest } = raw;
+    if (ks === null) continue;
+    out[name] = { ...rest, keys: ks !== undefined ? ks : name };
   }
   return out;
 };

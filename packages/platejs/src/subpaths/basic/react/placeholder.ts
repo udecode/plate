@@ -11,7 +11,6 @@ import {
   isTextNode,
   type Path,
   pathEquals,
-  pluginOptions,
   pluginStoreFacet,
   provide,
   selectionGet,
@@ -72,51 +71,42 @@ export const BlockPlaceholderPlugin =
               const element = ctx.element as ElementNode | undefined;
               const path = ctx.path as Path | undefined;
               if (!editor || !element || !path) return undefined;
-              const isFocused = Boolean(
-                isEditorFocused(editor) ||
-                EDITOR_DOM_RUNTIME.get(editor)?.focused
-              );
+              const sel = selectionGet(editor);
               if (
-                !isFocused ||
+                sel?.kind !== 'text' ||
+                sel.anchor.offset !== sel.focus.offset ||
+                sel.anchor.path.length - 1 !== path.length ||
+                !pathEquals(sel.anchor.path.slice(0, -1), path) ||
+                !pathEquals(sel.focus.path.slice(0, -1), path) ||
+                element.children.length !== 1 ||
+                !isTextNode(element.children[0]) ||
+                element.children[0].text.length !== 0 ||
+                !(
+                  isEditorFocused(editor) ||
+                  EDITOR_DOM_RUNTIME.get(editor)?.focused
+                ) ||
                 isEditorComposing(editor) ||
                 editor.state.readOnly ||
                 isEditorViewing(editor) ||
                 getEditorViewAuthored(editor)?.preview ||
                 editor.state.schema.getElementBehavior(element).readOnly ||
+                !hasPlugin(editor, 'block_placeholder')
+              ) {
+                return undefined;
+              }
+              const { className, placeholder } =
+                getPluginStore<BlockPlaceholderState>(
+                  editor,
+                  'block_placeholder'
+                ).snapshot() ?? {};
+              if (
+                !placeholder ||
                 getEditableElement(editor)?.querySelector(
                   '[data-editor-placeholder]'
                 )
               ) {
                 return undefined;
               }
-              const sel = selectionGet(editor);
-              if (!sel || sel.kind !== 'text') return undefined;
-              const anchorBlockPath = sel.anchor.path.slice(0, -1);
-              const focusBlockPath = sel.focus.path.slice(0, -1);
-              if (
-                !pathEquals(anchorBlockPath, path) ||
-                !pathEquals(focusBlockPath, path) ||
-                sel.anchor.offset !== sel.focus.offset
-              ) {
-                return undefined;
-              }
-              const isEmpty =
-                element.children.length === 1 &&
-                isTextNode(element.children[0]) &&
-                element.children[0].text.length === 0;
-              if (!isEmpty) return undefined;
-              if (!hasPlugin(editor, 'block_placeholder')) return undefined;
-              const st = getPluginStore<BlockPlaceholderState>(
-                editor,
-                'block_placeholder'
-              ).snapshot();
-              const opts = pluginOptions<BlockPlaceholderState>(
-                editor,
-                'block_placeholder'
-              );
-              const placeholder = st?.placeholder ?? opts?.placeholder;
-              const className = st?.className ?? opts?.className;
-              if (!placeholder) return undefined;
               const text =
                 typeof placeholder === 'function'
                   ? placeholder({
@@ -127,11 +117,9 @@ export const BlockPlaceholderPlugin =
                       type: element.type,
                     })
                   : placeholder;
-              if (typeof text !== 'string' || !text) return undefined;
-              return {
-                ...(className ? { className } : {}),
-                placeholder: text,
-              };
+              return typeof text === 'string' && text
+                ? { ...(className ? { className } : {}), placeholder: text }
+                : undefined;
             },
           },
         },

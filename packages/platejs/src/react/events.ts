@@ -15,7 +15,7 @@ import {
   selectionGet,
   trailingBlockClickFacet,
 } from '../core';
-import { editOnly } from '../core/edit-only';
+import { editOnly, isViewEventsReadOnly } from '../core/edit-only';
 import { getOrInit, isObj } from '../core/plugin-utils';
 import { isComposingKeyEvent } from '../dom';
 import { elOf } from '../dom/dom-tree';
@@ -140,7 +140,7 @@ export function bindContentEvents({
   onInteract,
 }: ContentBindings) {
   const h = () => handlersRef.current;
-  const isRo = () => Boolean(editor?.state.readOnly);
+  const isRo = () => isViewEventsReadOnly(editor);
   const setFlag = (key: 'composing' | 'focused', val: boolean) => {
     if (!editor) return;
     getOrCreateDomRuntime(editor)[key] = val;

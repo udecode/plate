@@ -154,13 +154,13 @@ function PagedFloatingToolbar() {
   return (
     <FloatingToolbar>
       <ToolbarGroup>
-        <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold (⌘+B)">
+        <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
           <BoldIcon />
         </MarkToolbarButton>
-        <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic (⌘+I)">
+        <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic">
           <ItalicIcon />
         </MarkToolbarButton>
-        <MarkToolbarButton plugin={UnderlinePlugin} tooltip="Underline (⌘+U)">
+        <MarkToolbarButton plugin={UnderlinePlugin} tooltip="Underline">
           <UnderlineIcon />
         </MarkToolbarButton>
         <MarkToolbarButton plugin={HighlightPlugin} tooltip="Highlight">
