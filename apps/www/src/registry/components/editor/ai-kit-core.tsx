@@ -11,13 +11,16 @@ import {
   getEditableElement,
   hasPlugin,
   keymap,
+  type NodeKey,
   nodesBlock,
   nodesGet,
   nodesIsEmpty,
   pluginElementType,
+  pluginShortcuts,
   provide,
   rangeIsCollapsed,
   selectionGet,
+  selectionNodeEntries,
   slotFacet,
 } from 'platejs';
 import {
@@ -46,7 +49,18 @@ import {
 import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 import * as React from 'react';
 
-import { type InlineAIChat, InlineAIChatContext } from './ai-toolbar-button';
+import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
+
+import {
+  AIToolbarIcon,
+  type InlineAIChat,
+  InlineAIChatContext,
+} from './ai-toolbar-button';
+import { useEditorActionGuard } from './editor-action-guard';
+import {
+  TOOLBAR_DISABLED_CLASS,
+  useToolbarOverlayButtonProps,
+} from './toolbar-overlay';
 
 /** Explicit inline AI interaction phase governing Escape and dismissal behavior. */
 export type InlineAIPhase =
@@ -351,6 +365,64 @@ export type InlineAIKitComponents = Readonly<{
   MenuHost: React.ComponentType<{ element: ElementNode }>;
 }>;
 
+const TABLE_AI_BUTTON_CLASS =
+  "inline-flex h-10 min-h-10 shrink-0 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-md bg-transparent px-2 text-[13px] font-medium whitespace-nowrap text-foreground transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 md:h-7 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+
+function TableAIToolbarButton({
+  getSelectedCellKeys,
+  tableNodeKey,
+}: Readonly<{
+  getSelectedCellKeys: (current: Editor) => readonly NodeKey[];
+  tableNodeKey: NodeKey;
+}>) {
+  const editor = useEditor();
+  const guard = useEditorActionGuard();
+  const aiKeys = hasPlugin(editor, AIPlugin)
+    ? pluginShortcuts(editor, AIPlugin).show?.keys
+    : undefined;
+  const aiShortcut = useFormatShortcut()(aiKeys);
+  const overlayButtonProps = useToolbarOverlayButtonProps({ disabled: false });
+  const show = useEditorSelector(
+    (current) => {
+      if (current.state.readOnly || !hasPlugin(current, AIPlugin)) {
+        return false;
+      }
+
+      if (getSelectedCellKeys(current).length < 2) return false;
+
+      return !selectionNodeEntries(current).some(
+        ([node]) => current.key(node) === tableNodeKey
+      );
+    },
+    { dependsOn: ['configuration', 'selection', 'readOnly'] }
+  );
+
+  if (!show) return null;
+
+  const tooltip = aiShortcut ? `Ask AI (${aiShortcut.label})` : 'Ask AI';
+
+  return (
+    <button
+      aria-keyshortcuts={aiShortcut?.ariaKeyShortcuts}
+      aria-label="Ask AI"
+      className={cn(TABLE_AI_BUTTON_CLASS, TOOLBAR_DISABLED_CLASS)}
+      data-slot="ai-toolbar-button"
+      title={tooltip}
+      type="button"
+      onClick={() => {
+        if (editor.state.readOnly || (guard && !guard('ai'))) return;
+
+        focusEditor(editor, { preventScroll: true });
+        aiShow(editor);
+      }}
+      {...overlayButtonProps}
+    >
+      <AIToolbarIcon />
+      Ask AI
+    </button>
+  );
+}
+
 /**
  * Shared inline AI kit constructor used by both eager (`AIKit` / `createAIKit`)
  * and lazy (`createLazyAIKit`) entries so presentation, anchoring, keymaps,
@@ -508,6 +580,27 @@ export function createInlineAIKit(
     provide(slotFacet, {
       component: Integration,
       name: 'wrapRoot',
+      pluginKey: AIPlugin.key,
+    }),
+    provide(slotFacet, {
+      component: {
+        kind: 'ai',
+        render: (ctx: {
+          readonly disabled?: boolean;
+          readonly getSelectedCellKeys?: (
+            current: Editor
+          ) => readonly NodeKey[];
+          readonly readOnly?: boolean;
+          readonly tableKey: NodeKey;
+        }) =>
+          ctx.disabled || ctx.readOnly || !ctx.getSelectedCellKeys ? null : (
+            <TableAIToolbarButton
+              getSelectedCellKeys={ctx.getSelectedCellKeys}
+              tableNodeKey={ctx.tableKey}
+            />
+          ),
+      },
+      name: 'table.toolbar',
       pluginKey: AIPlugin.key,
     }),
     keymap(AIPlugin.key, {
