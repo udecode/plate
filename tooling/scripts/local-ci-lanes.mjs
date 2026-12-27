@@ -194,6 +194,7 @@ const PACKAGES_STEPS = new Set([
   'selection-invariants',
   'selection-writes',
   'sim-harness-invariants',
+  'source-sprawl',
   'spatial-invariants',
   'spatial-pointer-agent-scale-invariants',
   'speculative-invariants',

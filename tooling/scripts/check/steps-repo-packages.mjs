@@ -4,6 +4,21 @@ import { CODE, root, source, TEST, touches } from './affected.mjs';
 
 export const steps = [
   {
+    name: 'source-sprawl',
+    land: true,
+    quick: true,
+    run: 'node tooling/scripts/check-source-sprawl.mjs',
+    fix: 'Split oversized files, consolidate domain folders, or cut subsystem LOC. Run node tooling/scripts/check-source-sprawl.mjs --lower after cuts or to record new subsystems.',
+    invariant:
+      'Production platejs source adds no files over 1,200 lines or split domains and stays within inclusive subsystem LOC caps.',
+    affected: touches(
+      'packages/platejs/src/',
+      'tooling/scripts/check-source-sprawl.mjs',
+      'tooling/scripts/source-sprawl-baseline.json'
+    ),
+    key: [],
+  },
+  {
     name: 'vnext-dag',
     land: true,
     quick: true,
