@@ -1,3 +1,4 @@
+// Pen stroke helpers adapted from perfect-freehand (MIT). See THIRD_PARTY_NOTICES.md.
 import { getStrokeOutlinePoints, getStrokePoints } from 'perfect-freehand';
 
 const RATE_OF_PRESSURE_CHANGE = 0.275;

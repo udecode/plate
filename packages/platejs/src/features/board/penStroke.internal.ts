@@ -1,3 +1,4 @@
+// Pen stroke helpers adapted from perfect-freehand (MIT). See THIRD_PARTY_NOTICES.md.
 import { getStroke } from 'perfect-freehand';
 
 /** A point of a pen line, with its pressure from 0 to 1. */

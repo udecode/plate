@@ -1,3 +1,4 @@
+// Segment and ellipse intersection helpers adapted from Excalidraw (MIT). See THIRD_PARTY_NOTICES.md.
 import { type Descendant, isElementNode } from '../../core';
 import {
   type BoardPlace,

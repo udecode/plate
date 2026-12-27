@@ -134,6 +134,14 @@ npx @platejs/cli codemod v53-to-v54
 
 See the [v54 migration guide](https://platejs.org/docs/migration-v54) for step-by-step upgrade instructions.
 
+## Credits
+
+- **Marijn Haverbeke:** [ProseMirror](https://prosemirror.net/), [CodeMirror](https://codemirror.net/), and [Wordgard](https://github.com/marijnh/wordgard).
+- **Ian Storm Taylor:** [Slate](https://github.com/ianstormtaylor/slate).
+- **Meta:** [Lexical](https://lexical.dev/).
+- **[shadcn/ui](https://ui.shadcn.com/):** Open-code component model and CLI.
+- **Third-party notices:** [KaTeX](https://katex.org/), [Excalidraw](https://excalidraw.com/), [perfect-freehand](https://github.com/steveruizok/perfect-freehand), and [Highlight.js](https://highlightjs.org/). See [THIRD_PARTY_NOTICES.md](https://github.com/udecode/plate/blob/next/packages/platejs/THIRD_PARTY_NOTICES.md).
+
 ## License
 
 [MIT](https://github.com/udecode/plate/blob/main/LICENSE)

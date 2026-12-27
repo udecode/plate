@@ -1,3 +1,4 @@
+// Ported from CodeMirror (@codemirror/view) and Wordgard (MIT). See THIRD_PARTY_NOTICES.md.
 import { RTL_RE } from '../core/text-direction';
 
 /** Resolves visual line-boundary offset using UAX #9 BiDi boundary rules. */

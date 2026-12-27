@@ -2,7 +2,7 @@
 
 ## KaTeX
 
-`platejs` includes data derived from [KaTeX](https://github.com/KaTeX/KaTeX) 0.16.22: the table in `src/math/lib/mathmlTexSymbols.internal.ts`, generated from KaTeX's source and output, and the TeX samples in `src/math/lib/__fixtures__/katex-supported-tex.json`, copied from KaTeX's `docs/supported.md`. KaTeX is distributed under the MIT License:
+`platejs` includes data derived from [KaTeX](https://github.com/KaTeX/KaTeX) 0.16.22: the table in `src/features/math/mathmlTexSymbols.internal.ts`, generated from KaTeX's source and output, and the TeX samples in `src/features/math/__fixtures__/katex-supported-tex.json`, copied from KaTeX's `docs/supported.md`. KaTeX is distributed under the MIT License:
 
 ```text
 The MIT License (MIT)
@@ -30,7 +30,7 @@ SOFTWARE.
 
 ## Excalidraw
 
-`platejs` includes the segment and ellipse intersection tests in `src/features/board/lib/boardArrow.internal.ts`, adapted from [Excalidraw](https://github.com/excalidraw/excalidraw)'s `@excalidraw/math`. Excalidraw is distributed under the MIT License:
+`platejs` includes the segment and ellipse intersection tests in `src/features/board/boardArrow.internal.ts`, adapted from [Excalidraw](https://github.com/excalidraw/excalidraw)'s `@excalidraw/math`. Excalidraw is distributed under the MIT License:
 
 ```text
 MIT License
@@ -58,7 +58,7 @@ SOFTWARE.
 
 ## perfect-freehand
 
-`platejs` includes the pen stroke path and simulated pressure in `src/internal/penStroke.internal.ts`, adapted from [perfect-freehand](https://github.com/steveruizok/perfect-freehand). The board and ink input draw their pen strokes with it. perfect-freehand is distributed under the MIT License:
+`platejs` includes the pen stroke path and simulated pressure helpers in `src/features/board/penStroke.internal.ts` and `src/features/ink/penStroke.internal.ts`, adapted from [perfect-freehand](https://github.com/steveruizok/perfect-freehand). The board and ink input draw their pen strokes with it. perfect-freehand is distributed under the MIT License:
 
 ```text
 MIT License

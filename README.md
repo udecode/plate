@@ -140,6 +140,14 @@ Need help? Join us on [Discord](https://discord.gg/mAZRuBzGM3).
 
 对于贡献者，我们也提供了[中文贡献指南](tooling/cn/CONTRIBUTING.md)，帮助您参与到Plate的开发中。
 
+## Credits
+
+- **Marijn Haverbeke:** [ProseMirror](https://prosemirror.net/), [CodeMirror](https://codemirror.net/), and [Wordgard](https://github.com/marijnh/wordgard).
+- **Ian Storm Taylor:** [Slate](https://github.com/ianstormtaylor/slate).
+- **Meta:** [Lexical](https://lexical.dev/).
+- **[shadcn/ui](https://ui.shadcn.com/):** Open-code component model and CLI.
+- **Third-party notices:** [KaTeX](https://katex.org/), [Excalidraw](https://excalidraw.com/), [perfect-freehand](https://github.com/steveruizok/perfect-freehand), and [Highlight.js](https://highlightjs.org/). See [THIRD_PARTY_NOTICES.md](packages/platejs/THIRD_PARTY_NOTICES.md).
+
 ## License
 
 Open-source Plate packages, copied UI kits, and public skills in this repository are licensed under the [MIT License](LICENSE).
