@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.186
+
+### Patch Changes
+
+- [`fe25157`](https://github.com/udecode/plate/commit/fe251576b36cb2387d9f0e2913425055e8eacef3) by [@zbeyens](https://github.com/zbeyens) – Wire `settleInput` and `subscribeTypedText` on mounted editors, prevent non-typing `beforeinput` paste/drop events from opening comboboxes, enforce `LockPolicyPort` vetoes, isolate multi-view and nested-editor combobox focus, and eliminate the extra mount re-render in `useCombobox`.
+
 ## 54.0.0-beta.185
 
 ### Patch Changes
