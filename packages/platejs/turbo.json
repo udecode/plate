@@ -590,6 +590,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:engine-kit": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/engine-kit/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:external-text-host": {
       "cache": true,
       "dependsOn": ["source-hash:partition:react-core", "source-hash:tsconfig"],
@@ -926,7 +939,7 @@
     },
     "source-hash:partition:labs-doc-share": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/doc-share/**",
         "!src/**/*.spec.*",
@@ -994,7 +1007,7 @@
     },
     "source-hash:partition:labs-guardrails": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/guardrails/**",
         "!src/**/*.spec.*",
@@ -1076,7 +1089,7 @@
     },
     "source-hash:partition:labs-meeting-docs": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/meeting-docs/**",
         "!src/**/*.spec.*",
@@ -1735,6 +1748,7 @@
         "!src/internal/edge-crypto/**",
         "!src/internal/edge-csv/**",
         "!src/internal/edge-zip/**",
+        "!src/internal/engine-kit/**",
         "!src/features/basic/**",
         "!src/features/field/**",
         "!src/features/field/react/**",
@@ -5504,6 +5518,7 @@
         "!src/internal/edge-crypto/**",
         "!src/internal/edge-csv/**",
         "!src/internal/edge-zip/**",
+        "!src/internal/engine-kit/**",
         "!src/features/basic/**",
         "!src/features/field/**",
         "!src/features/field/react/**",
@@ -5704,6 +5719,9 @@
         "!test/internal/edge-zip/**",
         "!test/internal/edge-zip.*",
         "!test/internal/edge-zip-*",
+        "!test/internal/engine-kit/**",
+        "!test/internal/engine-kit.*",
+        "!test/internal/engine-kit-*",
         "!test/features/basic/**",
         "!test/features/basic.*",
         "!test/features/basic-*",

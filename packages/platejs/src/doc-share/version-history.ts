@@ -1,187 +1,160 @@
+import { canonicalJsonStringify } from '../internal/engine-kit';
 import {
-  type CommentThreadUpsertDecision,
-  computeMemberDisableExport,
-  DEFAULT_VERSION_CLUSTER_WINDOW_MS,
-  DOC_SHARE_TASK_DATA_KEY,
-  type DocComparisonSummary,
-  type DocVersionGroup,
-  type DocVersionRecord,
-  EMPTY_VERSION_HISTORY_DIGEST_SHA256,
-  type EvaluateCommentThreadUpsertInput,
-  type EvaluateTwoDocCompareInput,
-  type EvaluateVersionRestoreInput,
-  type GroupDocVersionsOptions,
-  isFiniteTimestamp,
+  type DocShareOrgCeiling,
+  type DocSharePolicy,
+  type EffectiveDocAccessResult,
   isNonEmptyString,
-  isRecordObject,
   matchesScope,
-  type ProjectedVersionHistoryResult,
-  type ProjectVersionHistoryInput,
-  type TwoDocCompareDecision,
-  type VersionRestoreDecision,
-} from './doc-share-01';
-import {
-  attachCommentTaskToThreadData,
-  canonicalJsonStringify,
-  evaluateCommentTaskMutation,
-  isCommentTaskRecordLike,
-  stripTaskKey,
-} from './doc-share-02';
+  computeMemberDisableExport,
+  sha256HexUtf8,
+} from './access';
 
-/** Validates comment thread upserts so callers cannot smuggle unauthorized task transitions or sibling fields. */
-export function evaluateCommentThreadUpsert(
-  input: EvaluateCommentThreadUpsertInput
-): CommentThreadUpsertDecision {
-  if (
-    !isNonEmptyString(input.actorId) ||
-    !isNonEmptyString(input.docId) ||
-    !isNonEmptyString(input.spaceId) ||
-    !isNonEmptyString(input.threadId) ||
-    !isFiniteTimestamp(input.nowMs)
-  ) {
-    return { allowed: false, code: 'invalid-scope' };
-  }
-  if (input.actorRole === 'none' || input.actorRole === 'viewer') {
-    return { allowed: false, code: 'task-mutation-denied' };
-  }
+/** Default 30-minute clustering window used to group consecutive autosave versions. */
+export const DEFAULT_VERSION_CLUSTER_WINDOW_MS = 30 * 60 * 1000;
 
-  const prevSiblings = stripTaskKey(input.previousData);
-  const nextSiblings = stripTaskKey(input.nextData);
-  if (
-    input.preserveSiblingKeys &&
-    canonicalJsonStringify(prevSiblings) !==
-      canonicalJsonStringify(nextSiblings)
-  ) {
-    return { allowed: false, code: 'sibling-data-tampered' };
-  }
+/** Canonical SHA-256 digest representing an empty projected version history list. */
+export const EMPTY_VERSION_HISTORY_DIGEST_SHA256 =
+  '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945';
 
-  const prevRaw = input.previousData?.[DOC_SHARE_TASK_DATA_KEY];
-  const nextRaw = input.nextData?.[DOC_SHARE_TASK_DATA_KEY];
-  const prevTask = isCommentTaskRecordLike(prevRaw) ? prevRaw : null;
+/** Filter mode (`all`, `named`, or `recent`) for projecting document version history. */
+export type DocVersionFilter = 'all' | 'named' | 'recent';
 
-  if (nextRaw === undefined && prevRaw === undefined) {
-    return {
-      allowed: true,
-      data: nextSiblings,
-      task: null,
-      taskChanged: false,
-    };
-  }
-  if (
-    prevTask !== null &&
-    nextRaw !== undefined &&
-    canonicalJsonStringify(prevTask) === canonicalJsonStringify(nextRaw)
-  ) {
-    return {
-      allowed: true,
-      data: attachCommentTaskToThreadData(nextSiblings, prevTask),
-      task: prevTask,
-      taskChanged: false,
-    };
-  }
+/** Immutable version snapshot metadata record used for Named Version History projection. */
+export interface DocVersionRecord {
+  readonly authorId: string;
+  readonly authorName?: string;
+  readonly blockCount: number;
+  readonly charCount: number;
+  readonly contentSha256: string;
+  readonly createdAtMs: number;
+  readonly docId: string;
+  readonly isNamed: boolean;
+  readonly name?: string;
+  readonly parentVersionId?: string;
+  readonly revision: number;
+  readonly snapshotRef?: string;
+  readonly spaceId: string;
+  readonly summary?: string;
+  readonly tenantId?: string;
+  readonly versionId: string;
+}
 
-  if (nextRaw === undefined || nextRaw === null) {
-    const decision = evaluateCommentTaskMutation({
-      action: 'unassign',
-      actorId: input.actorId,
-      actorRole: input.actorRole,
-      docId: input.docId,
-      existingTask: prevTask,
-      expectedRevision: input.expectedTaskRevision,
-      nowMs: input.nowMs,
-      spaceId: input.spaceId,
-      tenantId: input.tenantId,
-      threadId: input.threadId,
-    });
-    if (!decision.allowed) {
-      return { allowed: false, code: decision.code };
+/** Clustered timeline group of consecutive version snapshots sharing a time window or milestone. */
+export interface DocVersionGroup {
+  readonly authors: readonly string[];
+  readonly endAtMs: number;
+  readonly groupId: string;
+  readonly hasNamedVersion: boolean;
+  readonly label: string;
+  readonly latestVersionId: string;
+  readonly startAtMs: number;
+  readonly versions: readonly DocVersionRecord[];
+}
+
+/** Options configuring cluster window size, filter mode, and recent-item cap in `groupDocVersions`. */
+export interface GroupDocVersionsOptions {
+  readonly clusterWindowMs?: number;
+  readonly filter?: DocVersionFilter;
+  readonly recentLimit?: number;
+}
+
+/** Inputs for projecting authorized version history groups and a history digest for an actor. */
+export interface ProjectVersionHistoryInput {
+  readonly access: EffectiveDocAccessResult;
+  readonly clusterWindowMs?: number;
+  readonly docExists: boolean;
+  readonly docId: string;
+  readonly filter?: DocVersionFilter;
+  readonly policy: DocSharePolicy;
+  readonly recentLimit?: number;
+  readonly spaceId: string;
+  readonly tenantId?: string;
+  readonly versions: readonly DocVersionRecord[];
+}
+
+/** Authorized version history projection with grouped milestones and canonical SHA-256 history digest. */
+export type ProjectedVersionHistoryResult =
+  | {
+      readonly allowed: false;
+      readonly code: 'doc-unavailable';
+      readonly groups: readonly [];
+      readonly historyDigestSha256: string;
+      readonly snapshotDownloadAllowed: false;
+      readonly versions: readonly [];
     }
-    return {
-      allowed: true,
-      data: attachCommentTaskToThreadData(nextSiblings, null),
-      task: null,
-      taskChanged: true,
+  | {
+      readonly allowed: true;
+      readonly groups: readonly DocVersionGroup[];
+      readonly historyDigestSha256: string;
+      readonly snapshotDownloadAllowed: boolean;
+      readonly versions: readonly DocVersionRecord[];
     };
-  }
 
-  if (!isRecordObject(nextRaw)) {
-    return { allowed: false, code: 'task-field-forged' };
-  }
+/** Inputs for checking whether an actor may restore a document to a prior version. */
+export interface EvaluateVersionRestoreInput {
+  readonly access: EffectiveDocAccessResult;
+  readonly docExists: boolean;
+  readonly docId: string;
+  readonly spaceId: string;
+  readonly tenantId?: string;
+  readonly version: DocVersionRecord | null;
+}
 
-  // Reject client forging server-stamped attribution fields on create or transition.
-  if (
-    nextRaw.assignedBy !== undefined &&
-    nextRaw.assignedBy !== input.actorId &&
-    nextRaw.assignedBy !== prevTask?.assignedBy
-  ) {
-    return { allowed: false, code: 'task-field-forged' };
-  }
-  if (
-    nextRaw.completedBy !== undefined &&
-    nextRaw.completedBy !== input.actorId &&
-    nextRaw.completedBy !== prevTask?.completedBy
-  ) {
-    return { allowed: false, code: 'task-field-forged' };
-  }
-  if (prevTask === null && nextRaw.status === 'done') {
-    return { allowed: false, code: 'task-field-forged' };
-  }
+/** Decision payload permitting or refusing a document version restore. */
+export type VersionRestoreDecision =
+  | {
+      readonly allowed: false;
+      readonly code: 'doc-unavailable' | 'version-restore-denied';
+    }
+  | {
+      readonly allowed: true;
+      readonly version: DocVersionRecord;
+    };
 
-  const assigneeId =
-    typeof nextRaw.assigneeId === 'string' ? nextRaw.assigneeId : undefined;
-  const { status } = nextRaw;
+/** Inputs for zero-oracle authorization of comparing two documents across scopes and org ceilings. */
+export interface EvaluateTwoDocCompareInput {
+  readonly orgCeiling?: DocShareOrgCeiling;
+  readonly requestedMode: 'preview' | 'propose-suggestions';
+  readonly sourceAccess: EffectiveDocAccessResult;
+  readonly sourceDocExists: boolean;
+  readonly sourceDocId: string;
+  readonly sourcePolicy: DocSharePolicy;
+  readonly sourceSpaceId: string;
+  readonly sourceTenantId?: string;
+  readonly targetAccess: EffectiveDocAccessResult;
+  readonly targetDocExists: boolean;
+  readonly targetDocId: string;
+  readonly targetPolicy: DocSharePolicy;
+  readonly targetSpaceId: string;
+  readonly targetTenantId?: string;
+}
 
-  let action: 'assign' | 'reassign' | 'complete' | 'reopen';
-  if (prevTask === null) {
-    action = 'assign';
-  } else if (status === 'done' && prevTask.status === 'open') {
-    action = 'complete';
-  } else if (status === 'open' && prevTask.status === 'done') {
-    action = 'reopen';
-  } else {
-    action = 'reassign';
-  }
+/** Decision payload permitting preview/tracked-suggestion compare or returning a uniform denial code. */
+export type TwoDocCompareDecision =
+  | {
+      readonly allowed: false;
+      readonly code:
+        | 'compare-disabled'
+        | 'compare-same-document'
+        | 'cross-tenant-compare-denied'
+        | 'doc-unavailable'
+        | 'source-export-disabled'
+        | 'target-write-denied';
+    }
+  | {
+      readonly allowed: true;
+      readonly authoredIntent: 'propose';
+      readonly canDecide: boolean;
+      readonly mode: 'preview' | 'propose-suggestions';
+      readonly writePolicy: 'read-only' | 'propose-only';
+    };
 
-  const eligible =
-    action === 'assign' || action === 'reassign'
-      ? Boolean(assigneeId && input.isEligibleAssignee?.(assigneeId))
-      : undefined;
-
-  const decision = evaluateCommentTaskMutation({
-    action,
-    actorId: input.actorId,
-    actorRole: input.actorRole,
-    assigneeId,
-    assigneeName:
-      typeof nextRaw.assigneeName === 'string'
-        ? nextRaw.assigneeName
-        : undefined,
-    docId: input.docId,
-    dueAtMs: isFiniteTimestamp(nextRaw.dueAtMs) ? nextRaw.dueAtMs : undefined,
-    existingTask: prevTask,
-    expectedRevision: input.expectedTaskRevision,
-    isEligibleAssignee: eligible,
-    nowMs: input.nowMs,
-    spaceId: input.spaceId,
-    summary: typeof nextRaw.summary === 'string' ? nextRaw.summary : undefined,
-    taskId:
-      typeof nextRaw.taskId === 'string' && nextRaw.taskId.trim().length > 0
-        ? nextRaw.taskId
-        : `task_${input.threadId}`,
-    tenantId: input.tenantId,
-    threadId: input.threadId,
-  });
-
-  if (!decision.allowed) {
-    return { allowed: false, code: decision.code };
-  }
-
-  return {
-    allowed: true,
-    data: attachCommentTaskToThreadData(nextSiblings, decision.task),
-    task: decision.task,
-    taskChanged: true,
-  };
+/** Line-level addition, removal, and modification counts summarizing a two-document diff. */
+export interface DocComparisonSummary {
+  readonly addedLines: number;
+  readonly changedLines: number;
+  readonly removedLines: number;
+  readonly unchangedLines: number;
 }
 
 /** Clusters consecutive version records into named milestones and autosave groups. */
@@ -259,34 +232,6 @@ export function groupDocVersions(
   flushBucket();
 
   return groups;
-}
-
-/** Computes a lowercase hexadecimal SHA-256 digest of a UTF-8 string using WebCrypto. */
-export async function sha256HexUtf8(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-/** Generates a 256-bit cryptographically random URL-safe guest share link token via WebCrypto. */
-export function generateShareLinkToken(): string {
-  const bytes = new Uint8Array(32);
-  globalThis.crypto.getRandomValues(bytes);
-  let binary = '';
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return `pdl_${btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
-}
-
-/** Hashes a raw guest share link token with SHA-256 so servers store only irreversible token digests. */
-export async function hashShareLinkTokenSha256(token: string): Promise<string> {
-  if (!isNonEmptyString(token)) {
-    throw new Error('Share link token must be a non-empty string.');
-  }
-  return sha256HexUtf8(token);
 }
 
 /** Computes the canonical SHA-256 content digest of a serialized document snapshot. */

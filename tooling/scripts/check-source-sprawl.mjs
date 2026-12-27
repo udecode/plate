@@ -19,10 +19,12 @@ const { lower } = values;
 const file = 'tooling/scripts/source-sprawl-baseline.json';
 const baseline = JSON.parse(readFileSync(join(root, file), 'utf-8'));
 const compare = (a, b) => (a < b ? -1 : Number(a > b));
+const numberedShard = /-\d{2,}\.tsx?$/u;
 
 function scan() {
   const src = join(root, 'packages/platejs/src');
   const loc = new Map();
+  const numberedShardFiles = [];
   const oversizedFiles = [];
   for (const entry of readdirSync(src, {
     recursive: true,
@@ -37,6 +39,7 @@ function scan() {
     ) {
       continue;
     }
+    if (numberedShard.test(entry.name)) numberedShardFiles.push(path);
     const text = readFileSync(full, 'utf-8');
     const lines =
       text.split('\n').length - Number(text.endsWith('\n') || text === '');
@@ -60,12 +63,18 @@ function scan() {
   return {
     folders,
     loc,
+    numberedShardFiles: numberedShardFiles.sort(compare),
     oversizedFiles: oversizedFiles.sort(compare),
     splitDomains,
   };
 }
 
 function checkExceptions(current, allowed) {
+  for (const path of current.numberedShardFiles) {
+    if (!allowed.numberedShardFiles.includes(path)) {
+      errors.push(`numbered-shard-file ${path}`);
+    }
+  }
   for (const path of current.oversizedFiles) {
     if (!allowed.oversizedFiles.includes(path)) {
       errors.push(`file-over-1200-loc ${path}`);
@@ -88,7 +97,18 @@ function readBase() {
     encoding: 'utf-8',
     env: { ...process.env, LC_ALL: 'C' },
   });
-  if (result.status === 0) return JSON.parse(result.stdout);
+  if (result.status === 0) {
+    const previous = JSON.parse(result.stdout);
+    // Older baselines predate the rule. Only grandfather paths in that commit.
+    previous.numberedShardFiles ??= execFileSync(
+      'git',
+      ['ls-tree', '-r', '-z', '--name-only', `${base}:packages/platejs/src`],
+      { cwd: root, encoding: 'utf-8' }
+    )
+      .split('\0')
+      .filter((path) => numberedShard.test(path));
+    return previous;
+  }
   if (
     /^fatal: path '.*' (?:does not exist in|exists on disk, but not in) '/u.test(
       result.stderr
@@ -138,12 +158,12 @@ if (errors.length) {
   console.error(errors.join('\n'));
   process.exitCode = 1;
 } else {
-  const { oversizedFiles, splitDomains } = current;
+  const { numberedShardFiles, oversizedFiles, splitDomains } = current;
   if (lower) {
     const target = join(root, file);
     writeFileSync(
       target,
-      `${JSON.stringify({ maxLoc, oversizedFiles, splitDomains }, null, 2)}\n`
+      `${JSON.stringify({ maxLoc, numberedShardFiles, oversizedFiles, splitDomains }, null, 2)}\n`
     );
     const bun = join(repo, 'node_modules/.bin/bun');
     if (existsSync(bun)) {
@@ -158,6 +178,6 @@ if (errors.length) {
     }
   }
   console.info(
-    `source-sprawl: ${oversizedFiles.length} oversized files, ${Object.keys(splitDomains).length} split domains, ${current.loc.size} subsystems`
+    `source-sprawl: ${numberedShardFiles.length} numbered shards, ${oversizedFiles.length} oversized files, ${Object.keys(splitDomains).length} split domains, ${current.loc.size} subsystems`
   );
 }

@@ -1,13 +1,13 @@
 import {
   DEFAULT_MAX_SHARE_LINK_TTL_MS,
-  type DocMemberRecord,
-  type DocServerExportFormat,
-  type DocShareGrantRole,
-  type DocShareLinkRecord,
-  type DocSharePolicy,
   type DocShareStoredRole,
-  type DocVersionFilter,
-} from './doc-share-01';
+  type DocShareGrantRole,
+  type DocServerExportFormat,
+  type DocSharePolicy,
+  type DocMemberRecord,
+  type DocShareLinkRecord,
+} from './access';
+import type { DocVersionFilter } from './version-history';
 
 /** Configuration for the edge-safe HTTP client targeting `/v1/doc-share/*` routes. */
 export interface DocShareClientOptions {

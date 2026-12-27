@@ -1,28 +1,160 @@
+import { ibanMod97Valid, luhnValid, SSN_DIGITS } from '../internal/engine-kit';
 import {
-  type CompiledGuardrailRule,
-  type CompiledGuardrailRulepack,
-  type CompiledPhrase,
-  type GuardrailDlpDetector,
-  type GuardrailEnforcement,
-  type GuardrailFix,
-  type GuardrailRulepack,
-  type GuardrailScope,
-  IBAN_COUNTRY_LENGTHS,
-  isAsciiAlphaNum,
-  isDigitChar,
-  isWordChar,
-  MAX_PHRASE_LENGTH,
-  MAX_PHRASES_PER_RULE,
-  MAX_RULES,
   type NormalizedCharMeta,
+  type NormalizedTextMap,
+  LATIN_OR_DIGIT_RE,
+  normalizeTextWithOffsetMap,
   normalizePhraseSimple,
-  VALID_DETECTORS,
-  VALID_ENFORCEMENTS,
-  VALID_SCOPES,
-  VALID_SEVERITIES,
-} from './guardrails-01';
+} from './normalization';
+import type {
+  GuardrailSeverity,
+  GuardrailCategory,
+  GuardrailEnforcement,
+  GuardrailScope,
+  GuardrailDlpDetector,
+  GuardrailFix,
+  CompiledGuardrailRule,
+  CompiledGuardrailRulepack,
+} from './rulepack';
 
-export function crossesVoidNormalized(
+/** Single guardrail finding anchored to exact raw UTF-16 offsets with enforcement level and safe fix metadata. */
+export type GuardrailMatch = Readonly<{
+  category: GuardrailCategory;
+  dismissable: boolean;
+  end: number;
+  enforcement: GuardrailEnforcement;
+  fixSafe: boolean;
+  fixes: readonly GuardrailFix[];
+  matchedText: string;
+  message: string;
+  normalizedText: string;
+  ruleId: string;
+  severity: GuardrailSeverity;
+  start: number;
+}>;
+
+/** Options passing code-block context and already-satisfied document disclosures into `evaluateGuardrailText`. */
+export type EvaluateGuardrailTextOptions = Readonly<{
+  isCodeBlock?: boolean;
+  satisfiedDocumentDisclosures?: ReadonlySet<string>;
+}>;
+
+const SEVERITY_RANK: Readonly<Record<GuardrailSeverity, number>> = {
+  error: 3,
+  info: 1,
+  warning: 2,
+};
+
+const IBAN_COUNTRY_LENGTHS: Readonly<Record<string, number>> = {
+  AD: 24,
+  AE: 23,
+  AL: 28,
+  AT: 20,
+  AZ: 28,
+  BA: 20,
+  BE: 16,
+  BG: 22,
+  BH: 22,
+  BR: 29,
+  BY: 28,
+  CH: 21,
+  CR: 22,
+  CY: 28,
+  CZ: 24,
+  DE: 22,
+  DK: 18,
+  DO: 28,
+  EE: 20,
+  EG: 29,
+  ES: 24,
+  FI: 18,
+  FO: 18,
+  FR: 27,
+  GB: 22,
+  GE: 22,
+  GI: 23,
+  GL: 18,
+  GR: 27,
+  GT: 28,
+  HR: 21,
+  HU: 28,
+  IE: 22,
+  IL: 23,
+  IQ: 23,
+  IS: 26,
+  IT: 27,
+  JO: 30,
+  KW: 30,
+  KZ: 20,
+  LB: 28,
+  LC: 32,
+  LI: 21,
+  LT: 20,
+  LU: 20,
+  LV: 21,
+  LY: 25,
+  MC: 27,
+  MD: 24,
+  ME: 22,
+  MK: 19,
+  MR: 27,
+  MT: 31,
+  MU: 30,
+  NL: 18,
+  NO: 15,
+  PK: 24,
+  PL: 28,
+  PS: 29,
+  PT: 25,
+  QA: 29,
+  RO: 24,
+  RS: 22,
+  SA: 24,
+  SC: 31,
+  SD: 18,
+  SE: 24,
+  SI: 19,
+  SK: 24,
+  SM: 27,
+  ST: 25,
+  SV: 28,
+  TL: 23,
+  TN: 24,
+  TR: 26,
+  UA: 29,
+  VA: 22,
+  VG: 24,
+  XK: 20,
+};
+
+function isWordChar(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95
+  );
+}
+
+function isDigitChar(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return code >= 48 && code <= 57;
+}
+
+function isAsciiAlphaNum(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122)
+  );
+}
+
+function crossesVoidNormalized(
   voidOffsets: readonly number[],
   start: number,
   end: number
@@ -33,7 +165,7 @@ export function crossesVoidNormalized(
   return false;
 }
 
-export function isClusterBoundarySafe(
+function isClusterBoundarySafe(
   chars: readonly NormalizedCharMeta[],
   normStart: number,
   normEnd: number
@@ -52,7 +184,7 @@ export function isClusterBoundarySafe(
   return true;
 }
 
-export function isPureNonLatinToken(
+function isPureNonLatinToken(
   chars: readonly NormalizedCharMeta[],
   normStart: number,
   normEnd: number
@@ -64,313 +196,6 @@ export function isPureNonLatinToken(
     if (meta.hasNonLatin) sawNonLatin = true;
   }
   return sawNonLatin;
-}
-
-function normalizeFixes(
-  fixes?: ReadonlyArray<GuardrailFix | string>,
-  replacement?: string
-): readonly GuardrailFix[] {
-  const rawFixes: Array<GuardrailFix | string> = [];
-  if (fixes && fixes.length > 0) {
-    rawFixes.push(...fixes);
-  } else if (replacement !== undefined) {
-    rawFixes.push({
-      label:
-        replacement.trim() === '' ? 'Remove' : `Replace with "${replacement}"`,
-      text: replacement,
-    });
-  }
-
-  return rawFixes.map((fix) =>
-    typeof fix === 'string'
-      ? { text: fix }
-      : fix.label === undefined
-        ? { text: fix.text }
-        : { label: fix.label, text: fix.text }
-  );
-}
-
-function canonicalizeJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalizeJson(item)).join(',')}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record)
-    .filter((key) => record[key] !== undefined)
-    .sort();
-  return `{${keys
-    .map((key) => `${JSON.stringify(key)}:${canonicalizeJson(record[key])}`)
-    .join(',')}}`;
-}
-
-/**
- * Validate and compile a declarative `GuardrailRulepack` into a deterministic,
- * ReDoS-immune runtime structure with canonical JSON for SHA-256 pinning.
- */
-export function compileGuardrailRulepack(
-  pack: GuardrailRulepack
-): CompiledGuardrailRulepack {
-  if (!pack || typeof pack !== 'object') {
-    throw new TypeError('GuardrailRulepack must be an object.');
-  }
-  const id = typeof pack.id === 'string' ? pack.id.trim() : '';
-  const version = typeof pack.version === 'string' ? pack.version.trim() : '';
-  if (!id) {
-    throw new RangeError('GuardrailRulepack.id must be a non-empty string.');
-  }
-  if (!version) {
-    throw new RangeError(
-      'GuardrailRulepack.version must be a non-empty string.'
-    );
-  }
-  if (!Array.isArray(pack.rules)) {
-    throw new TypeError('GuardrailRulepack.rules must be an array.');
-  }
-  if (pack.rules.length > MAX_RULES) {
-    throw new RangeError(
-      `GuardrailRulepack exceeds maximum of ${MAX_RULES} rules.`
-    );
-  }
-
-  const seenIds = new Set<string>();
-  const compiledRules: CompiledGuardrailRule[] = [];
-  const nonDismissableRuleIds = new Set<string>();
-  const documentDisclosureRuleIds: string[] = [];
-
-  for (const rule of pack.rules) {
-    if (!rule || typeof rule !== 'object') {
-      throw new TypeError('GuardrailRule must be an object.');
-    }
-    const ruleId = typeof rule.id === 'string' ? rule.id.trim() : '';
-    if (!ruleId || ruleId.length > 128) {
-      throw new RangeError('GuardrailRule.id must be 1..128 characters.');
-    }
-    if (seenIds.has(ruleId)) {
-      throw new RangeError(`Duplicate GuardrailRule.id "${ruleId}".`);
-    }
-    seenIds.add(ruleId);
-
-    if (!VALID_SEVERITIES.has(rule.severity)) {
-      throw new RangeError(`Invalid GuardrailRule.severity on "${ruleId}".`);
-    }
-    const enforcement: GuardrailEnforcement = rule.enforcement ?? 'advisory';
-    if (!VALID_ENFORCEMENTS.has(enforcement)) {
-      throw new RangeError(`Invalid GuardrailRule.enforcement on "${ruleId}".`);
-    }
-    const message = typeof rule.message === 'string' ? rule.message.trim() : '';
-    if (!message) {
-      throw new RangeError(`GuardrailRule "${ruleId}" requires a message.`);
-    }
-
-    const dismissable =
-      rule.dismissable !== undefined
-        ? Boolean(rule.dismissable)
-        : enforcement === 'advisory';
-
-    if (!dismissable) {
-      nonDismissableRuleIds.add(ruleId);
-    }
-
-    if (rule.kind === 'term') {
-      const scope: GuardrailScope = rule.scope ?? 'prose';
-      if (!VALID_SCOPES.has(scope)) {
-        throw new RangeError(`Invalid scope on "${ruleId}".`);
-      }
-      if (!Array.isArray(rule.terms) || rule.terms.length === 0) {
-        throw new RangeError(
-          `GuardrailTermRule "${ruleId}" must define at least one term.`
-        );
-      }
-      if (rule.terms.length > MAX_PHRASES_PER_RULE) {
-        throw new RangeError(
-          `GuardrailTermRule "${ruleId}" exceeds ${MAX_PHRASES_PER_RULE} terms.`
-        );
-      }
-      const caseSensitive = Boolean(rule.caseSensitive);
-      const terms: CompiledPhrase[] = [];
-      for (const term of rule.terms) {
-        if (
-          typeof term !== 'string' ||
-          term.trim().length === 0 ||
-          term.length > MAX_PHRASE_LENGTH
-        ) {
-          throw new RangeError(
-            `Invalid term in GuardrailTermRule "${ruleId}".`
-          );
-        }
-        const normalized = normalizePhraseSimple(term, caseSensitive);
-        if (!normalized) continue;
-        terms.push({ normalized, raw: term });
-      }
-      if (terms.length === 0) {
-        throw new RangeError(
-          `GuardrailTermRule "${ruleId}" has no searchable terms after normalization.`
-        );
-      }
-      const rawExceptions: readonly string[] = rule.exceptions ?? [];
-      const exceptions = rawExceptions
-        .map((exc) => normalizePhraseSimple(exc, false))
-        .filter((exc) => exc.length > 0);
-      compiledRules.push({
-        caseSensitive,
-        category: rule.category ?? 'terminology',
-        dismissable,
-        enforcement,
-        exceptions,
-        fixes: normalizeFixes(rule.fixes, rule.replacement),
-        id: ruleId,
-        kind: 'term',
-        message,
-        scope,
-        severity: rule.severity,
-        terms,
-        wholeWord: rule.wholeWord !== false,
-      });
-      continue;
-    }
-
-    if (rule.kind === 'banned-claim') {
-      const scope: GuardrailScope = rule.scope ?? 'prose';
-      if (!VALID_SCOPES.has(scope)) {
-        throw new RangeError(`Invalid scope on "${ruleId}".`);
-      }
-      if (!Array.isArray(rule.phrases) || rule.phrases.length === 0) {
-        throw new RangeError(
-          `GuardrailBannedClaimRule "${ruleId}" must define at least one phrase.`
-        );
-      }
-      if (rule.phrases.length > MAX_PHRASES_PER_RULE) {
-        throw new RangeError(
-          `GuardrailBannedClaimRule "${ruleId}" exceeds ${MAX_PHRASES_PER_RULE} phrases.`
-        );
-      }
-      const phrases: CompiledPhrase[] = [];
-      for (const phrase of rule.phrases) {
-        if (
-          typeof phrase !== 'string' ||
-          phrase.trim().length === 0 ||
-          phrase.length > MAX_PHRASE_LENGTH
-        ) {
-          throw new RangeError(
-            `Invalid phrase in GuardrailBannedClaimRule "${ruleId}".`
-          );
-        }
-        const normalized = normalizePhraseSimple(phrase, false);
-        if (!normalized) continue;
-        phrases.push({ normalized, raw: phrase });
-      }
-      if (phrases.length === 0) {
-        throw new RangeError(
-          `GuardrailBannedClaimRule "${ruleId}" has no searchable phrases.`
-        );
-      }
-      const rawDisclosures: readonly string[] = rule.requireDisclosure ?? [];
-      const disclosures = rawDisclosures
-        .map((item) => normalizePhraseSimple(item, false))
-        .filter((item) => item.length > 0);
-      const disclosureScope = rule.disclosureScope ?? 'document';
-      if (disclosures.length > 0 && disclosureScope === 'document') {
-        documentDisclosureRuleIds.push(ruleId);
-      }
-      const rawExceptions: readonly string[] = rule.exceptions ?? [];
-      const exceptions = rawExceptions
-        .map((exc) => normalizePhraseSimple(exc, false))
-        .filter((exc) => exc.length > 0);
-
-      compiledRules.push({
-        category: rule.category ?? 'claim',
-        disclosureScope,
-        disclosures,
-        dismissable,
-        enforcement,
-        exceptions,
-        fixes: normalizeFixes(rule.fixes, rule.replacement),
-        id: ruleId,
-        kind: 'banned-claim',
-        message,
-        phrases,
-        scope,
-        severity: rule.severity,
-      });
-      continue;
-    }
-
-    if (rule.kind === 'dlp') {
-      const scope: GuardrailScope = rule.scope ?? 'all';
-      if (!VALID_SCOPES.has(scope)) {
-        throw new RangeError(`Invalid scope on "${ruleId}".`);
-      }
-      if (!VALID_DETECTORS.has(rule.detector)) {
-        throw new RangeError(
-          `Unknown DLP detector "${String(rule.detector)}" on "${ruleId}".`
-        );
-      }
-      const rawRequireContext: readonly string[] = rule.requireContext ?? [];
-      const requireContext = rawRequireContext
-        .map((word) => normalizePhraseSimple(word, false))
-        .filter((word) => word.length > 0);
-      const contextWindowChars =
-        typeof rule.contextWindowChars === 'number' &&
-        Number.isFinite(rule.contextWindowChars) &&
-        rule.contextWindowChars > 0
-          ? Math.min(512, Math.floor(rule.contextWindowChars))
-          : 80;
-
-      compiledRules.push({
-        category: rule.category ?? 'dlp',
-        contextWindowChars,
-        detector: rule.detector,
-        dismissable,
-        enforcement,
-        id: ruleId,
-        kind: 'dlp',
-        message,
-        redactionText: rule.redactionText ?? '[REDACTED]',
-        requireContext,
-        scope,
-        severity: rule.severity,
-      });
-      continue;
-    }
-
-    throw new RangeError(`Unknown GuardrailRule kind on "${ruleId}".`);
-  }
-
-  const canonicalRulepackJson = canonicalizeJson({
-    id,
-    name: pack.name,
-    rules: compiledRules,
-    version,
-  });
-
-  return {
-    canonicalRulepackJson,
-    documentDisclosureRuleIds,
-    id,
-    ...(pack.name !== undefined ? { name: pack.name } : {}),
-    nonDismissableRuleIds,
-    rules: compiledRules,
-    version,
-  };
-}
-
-function luhnValid(digits: string): boolean {
-  let sum = 0;
-  let shouldDouble = false;
-  for (let i = digits.length - 1; i >= 0; i -= 1) {
-    let digit = digits.charCodeAt(i) - 48;
-    if (digit < 0 || digit > 9) return false;
-    if (shouldDouble) {
-      digit *= 2;
-      if (digit > 9) digit -= 9;
-    }
-    sum += digit;
-    shouldDouble = !shouldDouble;
-  }
-  return sum % 10 === 0;
 }
 
 function validCardIinAndLength(digits: string): boolean {
@@ -394,28 +219,6 @@ function validCardIinAndLength(digits: string): boolean {
   return false;
 }
 
-function ibanMod97Valid(alnumUpper: string): boolean {
-  const country = alnumUpper.slice(0, 2);
-  const expectedLen = IBAN_COUNTRY_LENGTHS[country];
-  if (expectedLen === undefined || alnumUpper.length !== expectedLen) {
-    return false;
-  }
-  const rearranged = alnumUpper.slice(4) + alnumUpper.slice(0, 4);
-  let remainder = 0;
-  for (let i = 0; i < rearranged.length; i += 1) {
-    const code = rearranged.charCodeAt(i);
-    if (code >= 48 && code <= 57) {
-      remainder = (remainder * 10 + (code - 48)) % 97;
-    } else if (code >= 65 && code <= 90) {
-      const value = code - 55;
-      remainder = (remainder * 100 + value) % 97;
-    } else {
-      return false;
-    }
-  }
-  return remainder === 1;
-}
-
 type SpanHit = Readonly<{
   end: number;
   start: number;
@@ -425,7 +228,7 @@ type SpanHit = Readonly<{
  * Linear-time phrase matcher where spaces in `phrase` match 1+ spaces/tabs/newlines
  * in `haystack`, avoiding regex backtracking.
  */
-export function findPhraseSpans(
+function findPhraseSpans(
   haystack: string,
   phrase: string,
   wholeWord: boolean
@@ -502,7 +305,7 @@ function hasContextWord(
   );
 }
 
-export function detectDlpSpans(
+function detectDlpSpans(
   detector: GuardrailDlpDetector,
   text: string,
   requireContext: readonly string[],
@@ -590,18 +393,7 @@ export function detectDlpSpans(
     for (const match of text.matchAll(ssnRe)) {
       const idx = match.index ?? -1;
       if (idx < 0) continue;
-      const area = Number(match[1]);
-      const group = Number(match[2]);
-      const serial = Number(match[3]);
-      if (
-        area === 0 ||
-        area === 666 ||
-        area >= 900 ||
-        group === 0 ||
-        serial === 0
-      ) {
-        continue;
-      }
+      if (!SSN_DIGITS.test(match[1] + match[2] + match[3])) continue;
       const end = idx + match[0].length;
       if (hasContextWord(text, idx, end, requireContext, contextWindowChars)) {
         hits.push({ end, start: idx });
@@ -614,19 +406,7 @@ export function detectDlpSpans(
     for (const match of text.matchAll(bareRe)) {
       const idx = match.index ?? -1;
       if (idx < 0) continue;
-      const digits = match[1];
-      const area = Number(digits.slice(0, 3));
-      const group = Number(digits.slice(3, 5));
-      const serial = Number(digits.slice(5, 9));
-      if (
-        area === 0 ||
-        area === 666 ||
-        area >= 900 ||
-        group === 0 ||
-        serial === 0
-      ) {
-        continue;
-      }
+      if (!SSN_DIGITS.test(match[1])) continue;
       const end = idx + 9;
       if (hasContextWord(text, idx, end, bareSsnContext, contextWindowChars)) {
         hits.push({ end, start: idx });
@@ -769,11 +549,334 @@ export function detectDlpSpans(
   return hits;
 }
 
-export function ruleMatchesScope(
+function ruleMatchesScope(
   scope: GuardrailScope,
   isCodeBlock: boolean
 ): boolean {
   if (scope === 'all') return true;
   if (scope === 'code') return isCodeBlock;
   return !isCodeBlock;
+}
+
+function matchesAnyException(
+  normalizedText: string,
+  start: number,
+  end: number,
+  exceptions: readonly string[]
+): boolean {
+  if (exceptions.length === 0) return false;
+  const matched = normalizedText.slice(start, end);
+  for (const exc of exceptions) {
+    if (matched === exc) return true;
+    const searchStart = Math.max(0, start - exc.length);
+    const searchEnd = Math.min(normalizedText.length, end + exc.length);
+    const windowSlice = normalizedText.slice(searchStart, searchEnd);
+    let pos = windowSlice.indexOf(exc);
+    while (pos !== -1) {
+      const absStart = searchStart + pos;
+      const absEnd = absStart + exc.length;
+      if (absStart <= start && absEnd >= end) return true;
+      pos = windowSlice.indexOf(exc, pos + 1);
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether any of a rule's required disclosure phrases appear in the
+ * normalized text.
+ */
+export function hasDisclosureInText(
+  normalizedText: string,
+  disclosures: readonly string[]
+): boolean {
+  for (const disclosure of disclosures) {
+    if (findPhraseSpans(normalizedText, disclosure, false).length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Evaluate a single text block against a compiled `GuardrailRulepack`.
+ */
+export function evaluateGuardrailText(
+  compiled: CompiledGuardrailRulepack,
+  rawText: string,
+  options?: EvaluateGuardrailTextOptions
+): readonly GuardrailMatch[] {
+  if (!rawText) return [];
+
+  const isCodeBlock = Boolean(options?.isCodeBlock);
+  const satisfiedDocs = options?.satisfiedDocumentDisclosures;
+  const map = normalizeTextWithOffsetMap(rawText);
+  const { bidiReversedSegments, chars, normalized, voidOffsets } = map;
+
+  const results: GuardrailMatch[] = [];
+  const seenKey = new Set<string>();
+
+  const pushMatch = (
+    rule: CompiledGuardrailRule,
+    rawStart: number,
+    rawEnd: number,
+    normalizedText: string,
+    fixSafe: boolean,
+    fixes: readonly GuardrailFix[]
+  ) => {
+    if (rawStart < 0 || rawEnd <= rawStart || rawEnd > rawText.length) return;
+    const dedupeKey = `${rule.id}:${rawStart}:${rawEnd}`;
+    if (seenKey.has(dedupeKey)) return;
+    if (
+      !fixSafe &&
+      fixes.length === 0 &&
+      results.some(
+        (existing) =>
+          existing.ruleId === rule.id &&
+          existing.normalizedText === normalizedText &&
+          existing.start < rawEnd &&
+          rawStart < existing.end
+      )
+    ) {
+      return;
+    }
+    seenKey.add(dedupeKey);
+
+    results.push({
+      category: rule.category,
+      dismissable: rule.dismissable,
+      end: rawEnd,
+      enforcement: rule.enforcement,
+      fixSafe,
+      fixes: fixSafe ? fixes : [],
+      matchedText: rawText.slice(rawStart, rawEnd),
+      message: rule.message,
+      normalizedText,
+      ruleId: rule.id,
+      severity: rule.severity,
+      start: rawStart,
+    });
+  };
+
+  let casePreservingMap: NormalizedTextMap | null = null;
+  const getCasePreservingMap = (): NormalizedTextMap => {
+    if (!casePreservingMap) {
+      casePreservingMap = normalizeTextWithOffsetMap(rawText, {
+        preserveCase: true,
+      });
+    }
+    return casePreservingMap;
+  };
+
+  for (const rule of compiled.rules) {
+    if (!ruleMatchesScope(rule.scope, isCodeBlock)) continue;
+
+    if (rule.kind === 'term') {
+      const activeMap = rule.caseSensitive ? getCasePreservingMap() : map;
+      const activeNorm = activeMap.normalized;
+      const activeChars = activeMap.chars;
+      const activeVoids = activeMap.voidOffsets;
+
+      for (const term of rule.terms) {
+        const needle = rule.caseSensitive
+          ? normalizePhraseSimple(term.raw, true)
+          : term.normalized;
+        const termUsesLatin = LATIN_OR_DIGIT_RE.test(
+          term.raw.normalize('NFKD')
+        );
+
+        for (const hit of findPhraseSpans(activeNorm, needle, rule.wholeWord)) {
+          if (crossesVoidNormalized(activeVoids, hit.start, hit.end)) continue;
+          if (
+            matchesAnyException(
+              activeNorm.toLowerCase(),
+              hit.start,
+              hit.end,
+              rule.exceptions
+            )
+          ) {
+            continue;
+          }
+          // Prevent pure non-Latin prose (e.g. Russian "сор") from spamming advisory
+          // Latin style rules, while keeping blocking rules strict against full
+          // homoglyph substitution and keeping explicit non-Latin rules active.
+          if (
+            rule.wholeWord &&
+            rule.enforcement === 'advisory' &&
+            termUsesLatin &&
+            isPureNonLatinToken(activeChars, hit.start, hit.end)
+          ) {
+            continue;
+          }
+          const { rawStart } = activeChars[hit.start];
+          const { rawEnd } = activeChars[hit.end - 1];
+          const fixSafe = isClusterBoundarySafe(
+            activeChars,
+            hit.start,
+            hit.end
+          );
+          pushMatch(
+            rule,
+            rawStart,
+            rawEnd,
+            activeNorm.slice(hit.start, hit.end),
+            fixSafe,
+            rule.fixes
+          );
+        }
+
+        // Also scan visual-reversed bidi override spans for non-advisory terms.
+        if (rule.enforcement !== 'advisory') {
+          for (const seg of activeMap.bidiReversedSegments) {
+            for (const hit of findPhraseSpans(
+              seg.normalized,
+              needle,
+              rule.wholeWord
+            )) {
+              if (
+                matchesAnyException(
+                  seg.normalized.toLowerCase(),
+                  hit.start,
+                  hit.end,
+                  rule.exceptions
+                )
+              ) {
+                continue;
+              }
+              pushMatch(
+                rule,
+                seg.rawStart,
+                seg.rawEnd,
+                seg.normalized.slice(hit.start, hit.end),
+                false,
+                []
+              );
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (rule.kind === 'banned-claim') {
+      if (rule.disclosures.length > 0) {
+        if (
+          rule.disclosureScope === 'document' &&
+          satisfiedDocs?.has(rule.id)
+        ) {
+          continue;
+        }
+        if (hasDisclosureInText(normalized, rule.disclosures)) {
+          continue;
+        }
+      }
+
+      for (const phrase of rule.phrases) {
+        for (const hit of findPhraseSpans(
+          normalized,
+          phrase.normalized,
+          true
+        )) {
+          if (crossesVoidNormalized(voidOffsets, hit.start, hit.end)) continue;
+          if (
+            matchesAnyException(normalized, hit.start, hit.end, rule.exceptions)
+          ) {
+            continue;
+          }
+          const { rawStart } = chars[hit.start];
+          const { rawEnd } = chars[hit.end - 1];
+          const fixSafe = isClusterBoundarySafe(chars, hit.start, hit.end);
+          pushMatch(
+            rule,
+            rawStart,
+            rawEnd,
+            normalized.slice(hit.start, hit.end),
+            fixSafe,
+            rule.fixes
+          );
+        }
+
+        for (const seg of bidiReversedSegments) {
+          for (const hit of findPhraseSpans(
+            seg.normalized,
+            phrase.normalized,
+            true
+          )) {
+            if (
+              matchesAnyException(
+                seg.normalized,
+                hit.start,
+                hit.end,
+                rule.exceptions
+              )
+            ) {
+              continue;
+            }
+            pushMatch(
+              rule,
+              seg.rawStart,
+              seg.rawEnd,
+              seg.normalized.slice(hit.start, hit.end),
+              false,
+              []
+            );
+          }
+        }
+      }
+      continue;
+    }
+
+    if (rule.kind === 'dlp') {
+      const fix: readonly GuardrailFix[] = [
+        { label: 'Redact', text: rule.redactionText },
+      ];
+      for (const hit of detectDlpSpans(
+        rule.detector,
+        normalized,
+        rule.requireContext,
+        rule.contextWindowChars
+      )) {
+        if (crossesVoidNormalized(voidOffsets, hit.start, hit.end)) continue;
+        const { rawStart } = chars[hit.start];
+        const { rawEnd } = chars[hit.end - 1];
+        const fixSafe = isClusterBoundarySafe(chars, hit.start, hit.end);
+        pushMatch(
+          rule,
+          rawStart,
+          rawEnd,
+          normalized.slice(hit.start, hit.end),
+          fixSafe,
+          fix
+        );
+      }
+
+      for (const seg of bidiReversedSegments) {
+        for (const hit of detectDlpSpans(
+          rule.detector,
+          seg.normalized,
+          rule.requireContext,
+          rule.contextWindowChars
+        )) {
+          pushMatch(
+            rule,
+            seg.rawStart,
+            seg.rawEnd,
+            seg.normalized.slice(hit.start, hit.end),
+            false,
+            []
+          );
+        }
+      }
+    }
+  }
+
+  results.sort(
+    (a, b) =>
+      a.start - b.start ||
+      a.end - b.end ||
+      SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
+      a.ruleId.localeCompare(b.ruleId)
+  );
+
+  return results;
 }

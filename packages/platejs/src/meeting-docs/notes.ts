@@ -1,25 +1,4 @@
-/**
- * Pure, zero-import, Web-Standard (ES2023 + DOM) engine for Meeting-to-Tracked-Doc
- * workspaces. Shared byte-identically across MIT (`@plate/meeting-docs-engine`),
- * Pro (`@plate-pro/meeting-docs`), and Business (`@plate-business/security-kernel`).
- */
-
-export type MeetingConsentMode = 'hipaa' | 'one-party' | 'two-party';
-
-/** Participant recording consent status (`granted`, `pending`, or `revoked`). */
-export type MeetingConsentStatus = 'granted' | 'pending' | 'revoked';
-
-/** Sensitive-data category scrubbed from meeting transcripts before external AI egress. */
-export type MeetingPiiCategory =
-  | 'credit-card'
-  | 'custom'
-  | 'dob'
-  | 'email'
-  | 'iban'
-  | 'mrn'
-  | 'phone'
-  | 'speaker-name'
-  | 'ssn';
+import { isRecord } from '../internal/engine-kit';
 
 /** Generic read-only Plate JSON node shape accepted by meeting-docs AST helpers. */
 export type MeetingJsonNode = Readonly<Record<string, unknown>>;
@@ -85,46 +64,6 @@ export interface MeetingProvenanceMeta {
   readonly timestampMs: number;
 }
 
-/** Individual participant recording-consent attestation with timestamp, expiry, and jurisdiction. */
-export interface MeetingConsentAttestation {
-  readonly expiresAt?: number;
-  readonly grantedAt?: number;
-  readonly jurisdiction?: string;
-  readonly participantId: string;
-  readonly revokedAt?: number;
-  readonly status: MeetingConsentStatus;
-}
-
-/** Authoritative meeting-level consent record listing participant attestations and consent mode. */
-export interface AuthoritativeMeetingConsent {
-  readonly attestations: readonly MeetingConsentAttestation[];
-  readonly meetingId: string;
-  readonly mode?: MeetingConsentMode;
-  readonly requiredParticipantIds: readonly string[];
-  readonly rosterVersion: string;
-  readonly spaceId?: string;
-  readonly startedAtMs: number;
-}
-
-/** Attestation verifying whether an external ASR/LLM endpoint holds a verified BAA and approved region. */
-export interface EgressDestinationAttestation {
-  readonly baaVerified: boolean;
-  readonly endpointId: string;
-  readonly region?: string;
-}
-
-/** Short-lived audio object retention lease enforcing bounded storage and mandatory purge. */
-export interface MeetingAudioLease {
-  readonly audioKey: string;
-  readonly byteLength: number;
-  readonly createdAt: number;
-  readonly maxRetentionMs: number;
-  readonly meetingId: string;
-  readonly purgedAt?: number;
-  readonly sha256?: string;
-  readonly spaceId?: string;
-}
-
 /** Verification report checking whether every human-written bold anchor survived an enhancement diff. */
 export interface BoldAnchorVerificationResult {
   readonly afterAnchorCount: number;
@@ -175,127 +114,6 @@ export interface PlannedMeetingEnhancement {
   readonly skippedLockedBlockIds: readonly string[];
 }
 
-/** Explicit speaker name/email replacement pair substituted with a stable anonymous alias before egress. */
-export interface SpeakerScrubToken {
-  readonly replacement: string;
-  readonly token: string;
-}
-
-/** Options supplying speaker scrub tokens and custom redaction regexes to `scrubMeetingTextPii`. */
-export interface ScrubMeetingPiiOptions {
-  readonly customPatterns?: readonly RegExp[];
-  readonly speakerTokens?: readonly SpeakerScrubToken[];
-}
-
-/** PII scrubbing result containing redacted text, total redactions, and per-category counts. */
-export interface ScrubMeetingPiiResult {
-  readonly counts: Readonly<Record<MeetingPiiCategory, number>>;
-  readonly redactedCount: number;
-  readonly text: string;
-}
-
-/** Inputs for building a consent-checked, PII-scrubbed, speaker-aliased egress payload for external LLMs. */
-export interface PrepareMeetingEgressInput {
-  readonly canIncludeSegment?: (segment: TranscriptSegment) => boolean;
-  readonly consent?: AuthoritativeMeetingConsent;
-  readonly customPatterns?: readonly RegExp[];
-  readonly meetingId: string;
-  readonly nowMs?: number;
-  readonly prompt?: string;
-  readonly segments: readonly TranscriptSegment[];
-  readonly shorthand: string;
-  readonly speakers: readonly MeetingSpeaker[];
-  readonly title: string;
-}
-
-/** Single PII-scrubbed, alias-attributed transcript segment safe for outbound LLM requests. */
-export interface RedactedEgressSegment {
-  readonly endMs: number;
-  readonly index: number;
-  readonly speakerAlias: string;
-  readonly startMs: number;
-  readonly text: string;
-}
-
-/** Sanitized outbound meeting payload containing only aliased, redacted transcript segments. */
-export interface RedactedMeetingEgressDto {
-  readonly meetingId: string;
-  readonly prompt?: string;
-  readonly segments: readonly RedactedEgressSegment[];
-  readonly shorthand: string;
-  readonly title: string;
-}
-
-/** Audit summary counting omitted confidential segments, redacted PII matches, and aliased speakers. */
-export interface RedactedMeetingEgressAudit {
-  readonly omittedSegmentCount: number;
-  readonly redactedPiiCount: number;
-  readonly redactedSpeakerMentionCount: number;
-  readonly visibleSegmentCount: number;
-}
-
-/** Complete egress preparation bundle with sanitized DTO, canonical JSON, alias map, and audit stats. */
-export interface RedactedMeetingEgressPayload {
-  readonly audit: RedactedMeetingEgressAudit;
-  readonly canonicalEgressJson: string;
-  readonly egressDto: RedactedMeetingEgressDto;
-  readonly localAliasMap: Readonly<Record<string, string>>;
-}
-
-/** Reason code explaining why recording or egress consent evaluation failed closed. */
-export type MeetingConsentRefusalCode =
-  | 'voice-consent-expired'
-  | 'voice-consent-incomplete'
-  | 'voice-consent-missing'
-  | 'voice-consent-revoked'
-  | 'voice-consent-roster-empty'
-  | 'voice-hipaa-baa-missing'
-  | 'voice-unconsented-speaker';
-
-/** Inputs for evaluating participant consent and optional BAA destination requirements. */
-export interface EvaluateMeetingConsentInput {
-  readonly consent: AuthoritativeMeetingConsent | null | undefined;
-  readonly destination?: EgressDestinationAttestation | null;
-  readonly diarizedSpeakerIds?: readonly string[];
-  readonly nowMs: number;
-  readonly policyMode: MeetingConsentMode;
-  readonly requireHipaaBaa?: boolean;
-}
-
-/** Result of fail-closed consent evaluation listing consented participants or a refusal code. */
-export interface MeetingConsentEvaluation {
-  readonly code?: MeetingConsentRefusalCode;
-  readonly consentedParticipantIds: readonly string[];
-  readonly effectiveMode: MeetingConsentMode;
-  readonly missingParticipantIds: readonly string[];
-  readonly ok: boolean;
-  readonly reason?: string;
-  readonly revokedParticipantIds: readonly string[];
-}
-
-/** Reason code explaining why a zero-retention audio lease check failed. */
-export type AudioRetentionRefusalCode =
-  | 'audio-lease-invalid'
-  | 'audio-not-purged'
-  | 'audio-retention-exceeded'
-  | 'audio-still-present-in-storage';
-
-/** Clock, object-existence, and policy-cap inputs for verifying audio lease expiry and purge. */
-export interface EvaluateAudioRetentionOptions {
-  readonly audioObjectStillPresent: boolean;
-  readonly nowMs: number;
-  readonly policyMaxRetentionMs?: number;
-}
-
-/** Result of audio retention lease verification with effective cap and any refusal code. */
-export interface AudioRetentionEvaluation {
-  readonly code?: AudioRetentionRefusalCode;
-  readonly effectiveMaxRetentionMs: number;
-  readonly ok: boolean;
-  readonly reason?: string;
-  readonly observedRetentionMs?: number;
-}
-
 /** Transcript citation backing a generated EmailPress or Deck follow-up item. */
 export interface GroundedFollowUpCitation {
   readonly citationLabel: string;
@@ -328,16 +146,11 @@ export interface GroundedFollowUpPacks {
   readonly rejectedSegmentIds: readonly string[];
 }
 
-/** Absolute 5-minute ceiling (`300_000 ms`) on transient audio retention leases. */
-export const HARD_MAX_AUDIO_RETENTION_MS = 300_000;
-
 /** Canonical Plate element type (`meetingCitation`) for inline clickable transcript citations. */
 export const MEETING_CITATION_NODE_TYPE = 'meetingCitation' as const;
 
 const INVISIBLE_AND_BIDI_RE =
   /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
-
-export const HONORIFIC_PREFIX_RE = /^(?:dr|mr|mrs|ms|mx|prof)\.?\s+/i;
 
 export const SPEAKER_STOPWORDS = new Set([
   'and',
@@ -352,16 +165,6 @@ export const SPEAKER_STOPWORDS = new Set([
   'von',
   'with',
 ]);
-
-export const CONSENT_MODE_RANK: Readonly<Record<MeetingConsentMode, number>> = {
-  hipaa: 3,
-  'one-party': 1,
-  'two-party': 2,
-};
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Applies NFKC normalization and strips invisible/bidi control characters from meeting text. */
 export function normalizeMeetingText(input: string): string {
@@ -433,13 +236,13 @@ export function buildMeetingAuthoredData(
   return data;
 }
 
-export function isDocumentNodeList(
+function isDocumentNodeList(
   doc: MeetingRootedDocument
 ): doc is readonly MeetingJsonNode[] {
   return Array.isArray(doc);
 }
 
-export function getDocumentRoots(
+function getDocumentRoots(
   doc: MeetingRootedDocument
 ): ReadonlyArray<
   Readonly<{ nodes: readonly MeetingJsonNode[]; root: string }>
@@ -462,7 +265,7 @@ export function getDocumentRoots(
   return entries;
 }
 
-export function isLeafPendingDeletedOrUnbolded(node: MeetingJsonNode): boolean {
+function isLeafPendingDeletedOrUnbolded(node: MeetingJsonNode): boolean {
   for (const [key, value] of Object.entries(node)) {
     if (
       (key === 'authored' ||
@@ -738,7 +541,7 @@ export function extractMeetingCitations(
   return results;
 }
 
-export function collectAuthoredMetaMarkerKeys(
+function collectAuthoredMetaMarkerKeys(
   records: Readonly<Record<string, unknown>> | undefined
 ): Set<string> {
   const keys = new Set<string>();
@@ -760,4 +563,368 @@ export function collectAuthoredMetaMarkerKeys(
     }
   }
   return keys;
+}
+
+/** Detects whether a document diff introduces new meeting citation or provenance markers. */
+export function documentIntroducesMeetingMarkers(
+  before: MeetingRootedDocument & {
+    readonly records?: Readonly<Record<string, unknown>>;
+  },
+  after: MeetingRootedDocument & {
+    readonly records?: Readonly<Record<string, unknown>>;
+  }
+): boolean {
+  const beforeCitations = extractMeetingCitations(before);
+  const afterCitations = extractMeetingCitations(after);
+
+  if (afterCitations.length > beforeCitations.length) {
+    return true;
+  }
+
+  const beforeCiteCounts = new Map<string, number>();
+  for (const cite of beforeCitations) {
+    const k = `${cite.root}\0${cite.blockId}\0${cite.meetingId}\0${cite.segmentId}\0${cite.startMs}`;
+    beforeCiteCounts.set(k, (beforeCiteCounts.get(k) ?? 0) + 1);
+  }
+  const afterCiteCounts = new Map<string, number>();
+  for (const cite of afterCitations) {
+    const k = `${cite.root}\0${cite.blockId}\0${cite.meetingId}\0${cite.segmentId}\0${cite.startMs}`;
+    afterCiteCounts.set(k, (afterCiteCounts.get(k) ?? 0) + 1);
+  }
+  for (const [k, count] of afterCiteCounts) {
+    if (count > (beforeCiteCounts.get(k) ?? 0)) {
+      return true;
+    }
+  }
+
+  const beforeMeta = !isDocumentNodeList(before)
+    ? collectAuthoredMetaMarkerKeys(before.records)
+    : new Set<string>();
+  const afterMeta = !isDocumentNodeList(after)
+    ? collectAuthoredMetaMarkerKeys(after.records)
+    : new Set<string>();
+  for (const key of afterMeta) {
+    if (!beforeMeta.has(key)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function tokenizeKeywords(text: string): string[] {
+  return normalizeMeetingText(text)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3 && !SPEAKER_STOPWORDS.has(token));
+}
+
+/** Plans deterministic bold-anchored block enhancements grounded in transcript segments and vault targets. */
+export function planBoldAnchoredEnhancement(
+  input: PlanMeetingEnhancementInput
+): PlannedMeetingEnhancement {
+  const anchors = extractBoldAnchors(input.document);
+  const visibleSegments = input.segments.filter((seg) => !seg.confidential);
+  const speakerById = new Map<string, MeetingSpeaker>();
+  for (const speaker of input.speakers) {
+    speakerById.set(speaker.id, speaker);
+  }
+
+  const lockedBlockKeys = new Set<string>();
+  const skippedLockedBlockIds: string[] = [];
+
+  for (const { nodes, root } of getDocumentRoots(input.document)) {
+    for (let i = 0; i < nodes.length; i++) {
+      const block = nodes[i];
+      if (!isRecord(block)) {
+        continue;
+      }
+      if (block.locked === true) {
+        const blockId =
+          typeof block.id === 'string' && block.id.length > 0
+            ? block.id
+            : `idx:${i}`;
+        lockedBlockKeys.add(`${root}:${blockId}`);
+        skippedLockedBlockIds.push(blockId);
+      }
+    }
+  }
+
+  const enhancements: PlannedBlockEnhancement[] = [];
+  const seenBlocks = new Set<string>();
+
+  for (const anchor of anchors) {
+    const blockKey = `${anchor.root}:${anchor.blockId}`;
+    if (lockedBlockKeys.has(blockKey) || seenBlocks.has(blockKey)) {
+      continue;
+    }
+    const anchorTokens = tokenizeKeywords(anchor.normalizedText);
+    if (anchorTokens.length === 0 || visibleSegments.length === 0) {
+      continue;
+    }
+
+    let bestSegment: TranscriptSegment | null = null;
+    let bestScore = 0;
+    for (const seg of visibleSegments) {
+      const segTokens = new Set(tokenizeKeywords(seg.text));
+      let score = 0;
+      for (const token of anchorTokens) {
+        if (segTokens.has(token)) {
+          score += 1;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestSegment = seg;
+      }
+    }
+
+    if (!bestSegment || bestScore === 0) {
+      continue;
+    }
+
+    seenBlocks.add(blockKey);
+    const speaker = speakerById.get(bestSegment.speakerId);
+    const speakerLabel = speaker?.name ?? bestSegment.speakerId;
+    const citation = createMeetingCitationNode({
+      meetingId: input.meetingId,
+      segmentId: bestSegment.id,
+      speakerId: bestSegment.speakerId,
+      speakerLabel,
+      startMs: bestSegment.startMs,
+    });
+
+    let matchedWikilink: MeetingWikilinkTarget | undefined;
+    if (input.wikilinkTargets && input.wikilinkTargets.length > 0) {
+      const combined = new Set([
+        ...anchorTokens,
+        ...tokenizeKeywords(bestSegment.text),
+      ]);
+      for (const target of input.wikilinkTargets) {
+        if (
+          target.keywords.some((kw) =>
+            combined.has(normalizeMeetingText(kw).toLowerCase())
+          )
+        ) {
+          matchedWikilink = target;
+          break;
+        }
+      }
+    }
+
+    const cleanSentence = normalizeMeetingText(bestSegment.text).trim();
+    const expandedDetail = cleanSentence.endsWith('.')
+      ? cleanSentence
+      : `${cleanSentence}.`;
+
+    enhancements.push({
+      anchorId: anchor.anchorId,
+      blockId: anchor.blockId,
+      citation,
+      expandedDetail,
+      provenance: {
+        anchorId: anchor.anchorId,
+        citationLabel: citation.citationLabel,
+        meetingId: input.meetingId,
+        segmentId: bestSegment.id,
+        source: 'meeting-enhance',
+        speakerId: bestSegment.speakerId,
+        speakerLabel,
+        timestampMs: bestSegment.startMs,
+      },
+      root: anchor.root,
+      segmentId: bestSegment.id,
+      speakerId: bestSegment.speakerId,
+      speakerLabel,
+      startMs: bestSegment.startMs,
+      ...(matchedWikilink ? { wikilink: matchedWikilink } : {}),
+    });
+  }
+
+  return {
+    anchors,
+    ...(input.docRevision !== undefined
+      ? { docRevision: input.docRevision }
+      : {}),
+    enhancements,
+    meetingId: input.meetingId,
+    skippedLockedBlockIds,
+  };
+}
+
+function stripAuthoredAndConfidentialText(node: MeetingJsonNode): string {
+  if (typeof node.text === 'string') {
+    return isLeafPendingDeletedOrUnbolded(node) ? '' : node.text;
+  }
+  if (node.type === MEETING_CITATION_NODE_TYPE) {
+    return typeof node.citationLabel === 'string'
+      ? ` ${node.citationLabel}`
+      : '';
+  }
+  if (Array.isArray(node.children)) {
+    return node.children
+      .map((child) =>
+        isRecord(child) ? stripAuthoredAndConfidentialText(child) : ''
+      )
+      .join('');
+  }
+  return '';
+}
+
+/** Builds grounded Deck and EmailPress follow-up documents linked to visible transcript citations. */
+export function buildGroundedFollowUpPacks(
+  input: GroundedFollowUpPacksInput
+): GroundedFollowUpPacks {
+  const visibleSegmentById = new Map<string, TranscriptSegment>();
+  for (const seg of input.segments) {
+    if (!seg.confidential) {
+      visibleSegmentById.set(seg.id, seg);
+    }
+  }
+  const speakerById = new Map<string, MeetingSpeaker>();
+  for (const speaker of input.speakers) {
+    speakerById.set(speaker.id, speaker);
+  }
+
+  const rawCitations = extractMeetingCitations(input.document);
+  const resolvedCitations: GroundedFollowUpCitation[] = [];
+  const rejectedSegmentIds: string[] = [];
+  const seenSegments = new Set<string>();
+
+  for (const cite of rawCitations) {
+    const seg = visibleSegmentById.get(cite.segmentId);
+    if (!seg) {
+      rejectedSegmentIds.push(cite.segmentId);
+      continue;
+    }
+    if (seenSegments.has(seg.id)) {
+      continue;
+    }
+    seenSegments.add(seg.id);
+    const speakerLabel = speakerById.get(seg.speakerId)?.name ?? seg.speakerId;
+    resolvedCitations.push({
+      citationLabel: `${formatTimestampMs(seg.startMs)} ${speakerLabel}`,
+      segmentId: seg.id,
+      speakerLabel,
+      startMs: seg.startMs,
+    });
+  }
+
+  // Extract clean plain-text bullets from main root (stripping unprojected authored marks)
+  const mainNodes = getDocumentRoots(input.document)[0]?.nodes ?? [];
+  const bulletLines: string[] = [];
+  for (const node of mainNodes) {
+    const text = normalizeMeetingText(
+      stripAuthoredAndConfidentialText(node)
+    ).trim();
+    if (text.length > 0) {
+      bulletLines.push(text);
+    }
+  }
+
+  const cleanTitle =
+    normalizeMeetingText(input.meetingTitle).trim() || 'Meeting Recap';
+  const summaryText =
+    input.summary !== undefined
+      ? normalizeMeetingText(input.summary).trim()
+      : `${bulletLines.length} tracked decisions grounded in ${resolvedCitations.length} verified transcript citations.`;
+
+  // #20 EmailPress compatible document (clean nodes, zero authored marks)
+  const emailChildren: MeetingJsonNode[] = [
+    {
+      children: [{ text: cleanTitle }],
+      level: 1,
+      type: 'heading',
+    },
+    {
+      children: [{ text: summaryText }],
+      type: 'paragraph',
+    },
+    ...bulletLines.map((line) => ({
+      children: [{ text: line }],
+      type: 'paragraph',
+    })),
+    ...(resolvedCitations.length > 0
+      ? [
+          {
+            children: [{ text: 'Transcript Citations' }],
+            level: 2,
+            type: 'heading',
+          },
+          ...resolvedCitations.map((cite) => {
+            const seg = visibleSegmentById.get(cite.segmentId);
+            return {
+              children: [
+                { bold: true, text: `${cite.citationLabel}: ` },
+                { text: normalizeMeetingText(seg?.text ?? '').trim() },
+              ],
+              type: 'paragraph',
+            };
+          }),
+        ]
+      : []),
+  ];
+
+  // #9 Deck compatible document (H1/H2 heading split mode)
+  const deckChildren: MeetingJsonNode[] = [
+    {
+      children: [{ text: cleanTitle }],
+      level: 1,
+      type: 'heading',
+    },
+    {
+      children: [{ text: summaryText }],
+      type: 'paragraph',
+    },
+    {
+      children: [{ text: 'Key Decisions & Anchors' }],
+      level: 2,
+      type: 'heading',
+    },
+    ...bulletLines.slice(0, 6).map((line) => ({
+      children: [{ text: line }],
+      type: 'paragraph',
+    })),
+    ...(resolvedCitations.length > 0
+      ? [
+          {
+            children: [{ text: 'Grounded Provenance' }],
+            level: 2,
+            type: 'heading',
+          },
+          ...resolvedCitations.map((cite) => {
+            const seg = visibleSegmentById.get(cite.segmentId);
+            return {
+              children: [
+                { bold: true, text: `${cite.citationLabel}: ` },
+                { text: normalizeMeetingText(seg?.text ?? '').trim() },
+              ],
+              type: 'paragraph',
+            };
+          }),
+        ]
+      : []),
+  ];
+
+  return {
+    citations: resolvedCitations,
+    deckDocument: {
+      children: deckChildren,
+      meta: {
+        citationCount: resolvedCitations.length,
+        meetingId: input.meetingId,
+        source: 'meeting-docs',
+      },
+    },
+    emailPressDocument: {
+      children: emailChildren,
+      meta: {
+        citationCount: resolvedCitations.length,
+        meetingId: input.meetingId,
+        previewText: summaryText.slice(0, 140),
+        subject: `Recap: ${cleanTitle}`,
+      },
+    },
+    rejectedSegmentIds,
+  };
 }

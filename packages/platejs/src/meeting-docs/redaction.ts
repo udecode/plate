@@ -1,274 +1,99 @@
+import { ibanMod97Valid, luhnValid, SSN_DIGITS } from '../internal/engine-kit';
+import type { AuthoritativeMeetingConsent } from './consent';
 import {
-  type AuthoritativeMeetingConsent,
-  collectAuthoredMetaMarkerKeys,
-  createMeetingCitationNode,
-  extractBoldAnchors,
-  extractMeetingCitations,
-  getDocumentRoots,
-  HONORIFIC_PREFIX_RE,
-  isDocumentNodeList,
-  isRecord,
-  type MeetingPiiCategory,
-  type MeetingRootedDocument,
   type MeetingSpeaker,
-  type MeetingWikilinkTarget,
-  normalizeMeetingText,
-  type PlanMeetingEnhancementInput,
-  type PlannedBlockEnhancement,
-  type PlannedMeetingEnhancement,
-  type PrepareMeetingEgressInput,
-  type RedactedEgressSegment,
-  type RedactedMeetingEgressDto,
-  type RedactedMeetingEgressPayload,
-  type ScrubMeetingPiiOptions,
-  type ScrubMeetingPiiResult,
-  SPEAKER_STOPWORDS,
-  type SpeakerScrubToken,
   type TranscriptSegment,
-} from './meeting-docs-01';
+  SPEAKER_STOPWORDS,
+  normalizeMeetingText,
+} from './notes';
 
-/** Detects whether a document diff introduces new meeting citation or provenance markers. */
-export function documentIntroducesMeetingMarkers(
-  before: MeetingRootedDocument & {
-    readonly records?: Readonly<Record<string, unknown>>;
-  },
-  after: MeetingRootedDocument & {
-    readonly records?: Readonly<Record<string, unknown>>;
-  }
-): boolean {
-  const beforeCitations = extractMeetingCitations(before);
-  const afterCitations = extractMeetingCitations(after);
+/** Sensitive-data category scrubbed from meeting transcripts before external AI egress. */
+export type MeetingPiiCategory =
+  | 'credit-card'
+  | 'custom'
+  | 'dob'
+  | 'email'
+  | 'iban'
+  | 'mrn'
+  | 'phone'
+  | 'speaker-name'
+  | 'ssn';
 
-  if (afterCitations.length > beforeCitations.length) {
-    return true;
-  }
-
-  const beforeCiteCounts = new Map<string, number>();
-  for (const cite of beforeCitations) {
-    const k = `${cite.root}\0${cite.blockId}\0${cite.meetingId}\0${cite.segmentId}\0${cite.startMs}`;
-    beforeCiteCounts.set(k, (beforeCiteCounts.get(k) ?? 0) + 1);
-  }
-  const afterCiteCounts = new Map<string, number>();
-  for (const cite of afterCitations) {
-    const k = `${cite.root}\0${cite.blockId}\0${cite.meetingId}\0${cite.segmentId}\0${cite.startMs}`;
-    afterCiteCounts.set(k, (afterCiteCounts.get(k) ?? 0) + 1);
-  }
-  for (const [k, count] of afterCiteCounts) {
-    if (count > (beforeCiteCounts.get(k) ?? 0)) {
-      return true;
-    }
-  }
-
-  const beforeMeta = !isDocumentNodeList(before)
-    ? collectAuthoredMetaMarkerKeys(before.records)
-    : new Set<string>();
-  const afterMeta = !isDocumentNodeList(after)
-    ? collectAuthoredMetaMarkerKeys(after.records)
-    : new Set<string>();
-  for (const key of afterMeta) {
-    if (!beforeMeta.has(key)) {
-      return true;
-    }
-  }
-
-  return false;
+/** Explicit speaker name/email replacement pair substituted with a stable anonymous alias before egress. */
+export interface SpeakerScrubToken {
+  readonly replacement: string;
+  readonly token: string;
 }
 
-function tokenizeKeywords(text: string): string[] {
-  return normalizeMeetingText(text)
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length >= 3 && !SPEAKER_STOPWORDS.has(token));
+/** Options supplying speaker scrub tokens and custom redaction regexes to `scrubMeetingTextPii`. */
+export interface ScrubMeetingPiiOptions {
+  readonly customPatterns?: readonly RegExp[];
+  readonly speakerTokens?: readonly SpeakerScrubToken[];
 }
 
-/** Plans deterministic bold-anchored block enhancements grounded in transcript segments and vault targets. */
-export function planBoldAnchoredEnhancement(
-  input: PlanMeetingEnhancementInput
-): PlannedMeetingEnhancement {
-  const anchors = extractBoldAnchors(input.document);
-  const visibleSegments = input.segments.filter((seg) => !seg.confidential);
-  const speakerById = new Map<string, MeetingSpeaker>();
-  for (const speaker of input.speakers) {
-    speakerById.set(speaker.id, speaker);
-  }
-
-  const lockedBlockKeys = new Set<string>();
-  const skippedLockedBlockIds: string[] = [];
-
-  for (const { nodes, root } of getDocumentRoots(input.document)) {
-    for (let i = 0; i < nodes.length; i++) {
-      const block = nodes[i];
-      if (!isRecord(block)) {
-        continue;
-      }
-      if (block.locked === true) {
-        const blockId =
-          typeof block.id === 'string' && block.id.length > 0
-            ? block.id
-            : `idx:${i}`;
-        lockedBlockKeys.add(`${root}:${blockId}`);
-        skippedLockedBlockIds.push(blockId);
-      }
-    }
-  }
-
-  const enhancements: PlannedBlockEnhancement[] = [];
-  const seenBlocks = new Set<string>();
-
-  for (const anchor of anchors) {
-    const blockKey = `${anchor.root}:${anchor.blockId}`;
-    if (lockedBlockKeys.has(blockKey) || seenBlocks.has(blockKey)) {
-      continue;
-    }
-    const anchorTokens = tokenizeKeywords(anchor.normalizedText);
-    if (anchorTokens.length === 0 || visibleSegments.length === 0) {
-      continue;
-    }
-
-    let bestSegment: TranscriptSegment | null = null;
-    let bestScore = 0;
-    for (const seg of visibleSegments) {
-      const segTokens = new Set(tokenizeKeywords(seg.text));
-      let score = 0;
-      for (const token of anchorTokens) {
-        if (segTokens.has(token)) {
-          score += 1;
-        }
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestSegment = seg;
-      }
-    }
-
-    if (!bestSegment || bestScore === 0) {
-      continue;
-    }
-
-    seenBlocks.add(blockKey);
-    const speaker = speakerById.get(bestSegment.speakerId);
-    const speakerLabel = speaker?.name ?? bestSegment.speakerId;
-    const citation = createMeetingCitationNode({
-      meetingId: input.meetingId,
-      segmentId: bestSegment.id,
-      speakerId: bestSegment.speakerId,
-      speakerLabel,
-      startMs: bestSegment.startMs,
-    });
-
-    let matchedWikilink: MeetingWikilinkTarget | undefined;
-    if (input.wikilinkTargets && input.wikilinkTargets.length > 0) {
-      const combined = new Set([
-        ...anchorTokens,
-        ...tokenizeKeywords(bestSegment.text),
-      ]);
-      for (const target of input.wikilinkTargets) {
-        if (
-          target.keywords.some((kw) =>
-            combined.has(normalizeMeetingText(kw).toLowerCase())
-          )
-        ) {
-          matchedWikilink = target;
-          break;
-        }
-      }
-    }
-
-    const cleanSentence = normalizeMeetingText(bestSegment.text).trim();
-    const expandedDetail = cleanSentence.endsWith('.')
-      ? cleanSentence
-      : `${cleanSentence}.`;
-
-    enhancements.push({
-      anchorId: anchor.anchorId,
-      blockId: anchor.blockId,
-      citation,
-      expandedDetail,
-      provenance: {
-        anchorId: anchor.anchorId,
-        citationLabel: citation.citationLabel,
-        meetingId: input.meetingId,
-        segmentId: bestSegment.id,
-        source: 'meeting-enhance',
-        speakerId: bestSegment.speakerId,
-        speakerLabel,
-        timestampMs: bestSegment.startMs,
-      },
-      root: anchor.root,
-      segmentId: bestSegment.id,
-      speakerId: bestSegment.speakerId,
-      speakerLabel,
-      startMs: bestSegment.startMs,
-      ...(matchedWikilink ? { wikilink: matchedWikilink } : {}),
-    });
-  }
-
-  return {
-    anchors,
-    ...(input.docRevision !== undefined
-      ? { docRevision: input.docRevision }
-      : {}),
-    enhancements,
-    meetingId: input.meetingId,
-    skippedLockedBlockIds,
-  };
+/** PII scrubbing result containing redacted text, total redactions, and per-category counts. */
+export interface ScrubMeetingPiiResult {
+  readonly counts: Readonly<Record<MeetingPiiCategory, number>>;
+  readonly redactedCount: number;
+  readonly text: string;
 }
 
-function isValidSsnDigits(digits: string): boolean {
-  if (!/^\d{9}$/.test(digits)) {
-    return false;
-  }
-  const area = Number(digits.slice(0, 3));
-  const group = Number(digits.slice(3, 5));
-  const serial = Number(digits.slice(5, 9));
-  if (area === 0 || area === 666 || area >= 900) {
-    return false;
-  }
-  if (group === 0 || serial === 0) {
-    return false;
-  }
-  return true;
+/** Inputs for building a consent-checked, PII-scrubbed, speaker-aliased egress payload for external LLMs. */
+export interface PrepareMeetingEgressInput {
+  readonly canIncludeSegment?: (segment: TranscriptSegment) => boolean;
+  readonly consent?: AuthoritativeMeetingConsent;
+  readonly customPatterns?: readonly RegExp[];
+  readonly meetingId: string;
+  readonly nowMs?: number;
+  readonly prompt?: string;
+  readonly segments: readonly TranscriptSegment[];
+  readonly shorthand: string;
+  readonly speakers: readonly MeetingSpeaker[];
+  readonly title: string;
 }
 
-function isValidLuhn(digits: string): boolean {
-  if (!/^\d{13,19}$/.test(digits)) {
-    return false;
-  }
-  let sum = 0;
-  let alternate = false;
-  for (let i = digits.length - 1; i >= 0; i--) {
-    let digit = Number(digits[i]);
-    if (alternate) {
-      digit *= 2;
-      if (digit > 9) {
-        digit -= 9;
-      }
-    }
-    sum += digit;
-    alternate = !alternate;
-  }
-  return sum % 10 === 0;
+/** Single PII-scrubbed, alias-attributed transcript segment safe for outbound LLM requests. */
+export interface RedactedEgressSegment {
+  readonly endMs: number;
+  readonly index: number;
+  readonly speakerAlias: string;
+  readonly startMs: number;
+  readonly text: string;
 }
+
+/** Sanitized outbound meeting payload containing only aliased, redacted transcript segments. */
+export interface RedactedMeetingEgressDto {
+  readonly meetingId: string;
+  readonly prompt?: string;
+  readonly segments: readonly RedactedEgressSegment[];
+  readonly shorthand: string;
+  readonly title: string;
+}
+
+/** Audit summary counting omitted confidential segments, redacted PII matches, and aliased speakers. */
+export interface RedactedMeetingEgressAudit {
+  readonly omittedSegmentCount: number;
+  readonly redactedPiiCount: number;
+  readonly redactedSpeakerMentionCount: number;
+  readonly visibleSegmentCount: number;
+}
+
+/** Complete egress preparation bundle with sanitized DTO, canonical JSON, alias map, and audit stats. */
+export interface RedactedMeetingEgressPayload {
+  readonly audit: RedactedMeetingEgressAudit;
+  readonly canonicalEgressJson: string;
+  readonly egressDto: RedactedMeetingEgressDto;
+  readonly localAliasMap: Readonly<Record<string, string>>;
+}
+
+const HONORIFIC_PREFIX_RE = /^(?:dr|mr|mrs|ms|mx|prof)\.?\s+/i;
 
 function isValidIban(raw: string): boolean {
   const cleaned = raw.replace(/\s+/g, '').toUpperCase();
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(cleaned)) {
     return false;
   }
-  const rearranged = cleaned.slice(4) + cleaned.slice(0, 4);
-  let remainder = 0;
-  for (let i = 0; i < rearranged.length; i++) {
-    const code = rearranged.charCodeAt(i);
-    if (code >= 48 && code <= 57) {
-      remainder = (remainder * 10 + (code - 48)) % 97;
-    } else if (code >= 65 && code <= 90) {
-      const value = code - 55;
-      remainder = (remainder * 100 + value) % 97;
-    } else {
-      return false;
-    }
-  }
-  return remainder === 1;
+  return ibanMod97Valid(cleaned);
 }
 
 function escapeRegExp(value: string): string {
@@ -346,7 +171,7 @@ export function scrubMeetingTextPii(
     /(?:\bSSN\s*[:#-]?\s*\d{3}[-\s]?\d{2}[-\s]?\d{4}\b|\b\d{3}[-\s]\d{2}[-\s]\d{4}\b)/gi,
     (m) => {
       const digits = m[0].replace(/\D/g, '');
-      return isValidSsnDigits(digits) ? '[REDACTED_SSN]' : null;
+      return SSN_DIGITS.test(digits) ? '[REDACTED_SSN]' : null;
     }
   );
   ({ text } = ssnRes);
@@ -355,7 +180,7 @@ export function scrubMeetingTextPii(
   // 3. Credit cards (Luhn verified)
   const ccRes = replaceWithSafeRegex(text, /\b(?:\d[ -]*?){13,19}\b/g, (m) => {
     const digits = m[0].replace(/\D/g, '');
-    return isValidLuhn(digits) ? '[REDACTED_CARD]' : null;
+    return luhnValid(digits) ? '[REDACTED_CARD]' : null;
   });
   ({ text } = ccRes);
   counts['credit-card'] += ccRes.count;

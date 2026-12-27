@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/guardrails/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./engine-kit.json"
+    }
+  ]
 }

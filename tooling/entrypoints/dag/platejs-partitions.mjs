@@ -97,6 +97,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'edge-crypto',
   'edge-csv',
   'edge-zip',
+  'engine-kit',
   'external-text-host',
   'features-basic',
   'field',

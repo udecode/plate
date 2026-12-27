@@ -16,7 +16,7 @@ const XRAY_HOMOGLYPH_CODE_POINTS = [
   0x04_3e, 0x04_40, 0x04_41, 0x04_45,
 ];
 
-// Aligned with `packages/platejs/src/guardrails/guardrails-02.ts` `api-token`
+// Aligned with the `platejs/labs/guardrails` `api-token` detector
 // plus AWS `AKIA` and JWT `eyJ`; excludes public Stripe `pk_*` and bare `sk-`.
 const SECRET_PREFIXES = [
   'sk_live_',

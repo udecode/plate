@@ -30,7 +30,7 @@ export const platejsEntrypointsFS = {
     directory('format-blocks', [], [], { edgeSafe: true })
   ),
   'labs/guardrails': headless(
-    directory('guardrails', [], [], { edgeSafe: true })
+    directory('guardrails', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/ink': headless(
     directory('features/ink', ['core', 'timeline'], [], {
@@ -55,7 +55,7 @@ export const platejsEntrypointsFS = {
   ),
   'labs/mcp-apps': headless(directory('mcp-apps', [], [], { edgeSafe: true })),
   'labs/meeting-docs': headless(
-    directory('meeting-docs', [], [], { edgeSafe: true })
+    directory('meeting-docs', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/playbook': headless(directory('playbook', [], [], { edgeSafe: true })),
   'labs/prompt-editor': headless(

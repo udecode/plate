@@ -205,6 +205,9 @@ export const platejsEntrypointsAF = {
   'edge-zip': headless(
     privateDirectory('internal/edge-zip', [], [], { edgeSafe: true })
   ),
+  'engine-kit': headless(
+    privateDirectory('internal/engine-kit', [], [], { edgeSafe: true })
+  ),
   'external-text-host': client(
     privateDirectory(
       'subpaths/code-block-codemirror/react',
@@ -295,7 +298,7 @@ export const platejsEntrypointsAF = {
     directory('doc-audio', [], [], { edgeSafe: true })
   ),
   'labs/doc-share': headless(
-    directory('doc-share', [], [], { edgeSafe: true })
+    directory('doc-share', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/e2ee-vault': headless(
     directory('e2ee-vault', ['sync-e2ee'], [], { edgeSafe: true })

@@ -1,33 +1,38 @@
 export {
   type BidiReversedSegment,
+  type NormalizedCharMeta,
+  type NormalizedTextMap,
+  normalizeTextWithOffsetMap,
+} from './normalization';
+export {
   type CompiledGuardrailRule,
   type CompiledGuardrailRulepack,
-  type EvaluateGuardrailDocumentOptions,
-  type EvaluateGuardrailNodesOptions,
-  type EvaluateGuardrailTextOptions,
   type GuardrailBannedClaimRule,
   type GuardrailBaseRule,
   type GuardrailCategory,
   type GuardrailDlpDetector,
   type GuardrailDlpRule,
-  type GuardrailDocumentInput,
-  type GuardrailDocumentReport,
-  type GuardrailDocumentViolation,
   type GuardrailEnforcement,
   type GuardrailFix,
-  type GuardrailMatch,
   type GuardrailRule,
   type GuardrailRulepack,
   type GuardrailScope,
   type GuardrailSeverity,
   type GuardrailTermRule,
-  type NormalizedCharMeta,
-  type NormalizedTextMap,
-  normalizeTextWithOffsetMap,
-} from './guardrails-01';
-export { compileGuardrailRulepack } from './guardrails-02';
-export { evaluateGuardrailText, hasDisclosureInText } from './guardrails-03';
+  compileGuardrailRulepack,
+} from './rulepack';
 export {
+  type EvaluateGuardrailDocumentOptions,
+  type EvaluateGuardrailNodesOptions,
+  type GuardrailDocumentInput,
+  type GuardrailDocumentReport,
+  type GuardrailDocumentViolation,
   evaluateGuardrailDocument,
   evaluateGuardrailNodes,
-} from './guardrails-04';
+} from './document';
+export {
+  type EvaluateGuardrailTextOptions,
+  type GuardrailMatch,
+  evaluateGuardrailText,
+  hasDisclosureInText,
+} from './text';

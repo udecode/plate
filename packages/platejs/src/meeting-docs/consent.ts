@@ -1,26 +1,111 @@
-import {
-  type AudioRetentionEvaluation,
-  CONSENT_MODE_RANK,
-  type EvaluateAudioRetentionOptions,
-  type EvaluateMeetingConsentInput,
-  extractMeetingCitations,
-  formatTimestampMs,
-  getDocumentRoots,
-  type GroundedFollowUpCitation,
-  type GroundedFollowUpPacks,
-  type GroundedFollowUpPacksInput,
-  HARD_MAX_AUDIO_RETENTION_MS,
-  isLeafPendingDeletedOrUnbolded,
-  isRecord,
-  MEETING_CITATION_NODE_TYPE,
-  type MeetingAudioLease,
-  type MeetingConsentEvaluation,
-  type MeetingConsentMode,
-  type MeetingJsonNode,
-  type MeetingSpeaker,
-  normalizeMeetingText,
-  type TranscriptSegment,
-} from './meeting-docs-01';
+/** Selects the consent requirements for recording and sharing a meeting. */
+export type MeetingConsentMode = 'hipaa' | 'one-party' | 'two-party';
+
+/** Participant recording consent status (`granted`, `pending`, or `revoked`). */
+export type MeetingConsentStatus = 'granted' | 'pending' | 'revoked';
+
+/** Individual participant recording-consent attestation with timestamp, expiry, and jurisdiction. */
+export interface MeetingConsentAttestation {
+  readonly expiresAt?: number;
+  readonly grantedAt?: number;
+  readonly jurisdiction?: string;
+  readonly participantId: string;
+  readonly revokedAt?: number;
+  readonly status: MeetingConsentStatus;
+}
+
+/** Authoritative meeting-level consent record listing participant attestations and consent mode. */
+export interface AuthoritativeMeetingConsent {
+  readonly attestations: readonly MeetingConsentAttestation[];
+  readonly meetingId: string;
+  readonly mode?: MeetingConsentMode;
+  readonly requiredParticipantIds: readonly string[];
+  readonly rosterVersion: string;
+  readonly spaceId?: string;
+  readonly startedAtMs: number;
+}
+
+/** Attestation verifying whether an external ASR/LLM endpoint holds a verified BAA and approved region. */
+export interface EgressDestinationAttestation {
+  readonly baaVerified: boolean;
+  readonly endpointId: string;
+  readonly region?: string;
+}
+
+/** Short-lived audio object retention lease enforcing bounded storage and mandatory purge. */
+export interface MeetingAudioLease {
+  readonly audioKey: string;
+  readonly byteLength: number;
+  readonly createdAt: number;
+  readonly maxRetentionMs: number;
+  readonly meetingId: string;
+  readonly purgedAt?: number;
+  readonly sha256?: string;
+  readonly spaceId?: string;
+}
+
+/** Reason code explaining why recording or egress consent evaluation failed closed. */
+export type MeetingConsentRefusalCode =
+  | 'voice-consent-expired'
+  | 'voice-consent-incomplete'
+  | 'voice-consent-missing'
+  | 'voice-consent-revoked'
+  | 'voice-consent-roster-empty'
+  | 'voice-hipaa-baa-missing'
+  | 'voice-unconsented-speaker';
+
+/** Inputs for evaluating participant consent and optional BAA destination requirements. */
+export interface EvaluateMeetingConsentInput {
+  readonly consent: AuthoritativeMeetingConsent | null | undefined;
+  readonly destination?: EgressDestinationAttestation | null;
+  readonly diarizedSpeakerIds?: readonly string[];
+  readonly nowMs: number;
+  readonly policyMode: MeetingConsentMode;
+  readonly requireHipaaBaa?: boolean;
+}
+
+/** Result of fail-closed consent evaluation listing consented participants or a refusal code. */
+export interface MeetingConsentEvaluation {
+  readonly code?: MeetingConsentRefusalCode;
+  readonly consentedParticipantIds: readonly string[];
+  readonly effectiveMode: MeetingConsentMode;
+  readonly missingParticipantIds: readonly string[];
+  readonly ok: boolean;
+  readonly reason?: string;
+  readonly revokedParticipantIds: readonly string[];
+}
+
+/** Reason code explaining why a zero-retention audio lease check failed. */
+export type AudioRetentionRefusalCode =
+  | 'audio-lease-invalid'
+  | 'audio-not-purged'
+  | 'audio-retention-exceeded'
+  | 'audio-still-present-in-storage';
+
+/** Clock, object-existence, and policy-cap inputs for verifying audio lease expiry and purge. */
+export interface EvaluateAudioRetentionOptions {
+  readonly audioObjectStillPresent: boolean;
+  readonly nowMs: number;
+  readonly policyMaxRetentionMs?: number;
+}
+
+/** Result of audio retention lease verification with effective cap and any refusal code. */
+export interface AudioRetentionEvaluation {
+  readonly code?: AudioRetentionRefusalCode;
+  readonly effectiveMaxRetentionMs: number;
+  readonly ok: boolean;
+  readonly reason?: string;
+  readonly observedRetentionMs?: number;
+}
+
+/** Absolute 5-minute ceiling (`300_000 ms`) on transient audio retention leases. */
+export const HARD_MAX_AUDIO_RETENTION_MS = 300_000;
+
+const CONSENT_MODE_RANK: Readonly<Record<MeetingConsentMode, number>> = {
+  hipaa: 3,
+  'one-party': 1,
+  'two-party': 2,
+};
 
 /** Evaluates one-party or two-party recording consent and BAA destination compliance fail-closed. */
 export function evaluateMeetingConsent(
@@ -271,182 +356,5 @@ export function evaluateAudioRetentionLease(
     effectiveMaxRetentionMs,
     observedRetentionMs,
     ok: true,
-  };
-}
-
-function stripAuthoredAndConfidentialText(node: MeetingJsonNode): string {
-  if (typeof node.text === 'string') {
-    return isLeafPendingDeletedOrUnbolded(node) ? '' : node.text;
-  }
-  if (node.type === MEETING_CITATION_NODE_TYPE) {
-    return typeof node.citationLabel === 'string'
-      ? ` ${node.citationLabel}`
-      : '';
-  }
-  if (Array.isArray(node.children)) {
-    return node.children
-      .map((child) =>
-        isRecord(child) ? stripAuthoredAndConfidentialText(child) : ''
-      )
-      .join('');
-  }
-  return '';
-}
-
-/** Builds grounded Deck and EmailPress follow-up documents linked to visible transcript citations. */
-export function buildGroundedFollowUpPacks(
-  input: GroundedFollowUpPacksInput
-): GroundedFollowUpPacks {
-  const visibleSegmentById = new Map<string, TranscriptSegment>();
-  for (const seg of input.segments) {
-    if (!seg.confidential) {
-      visibleSegmentById.set(seg.id, seg);
-    }
-  }
-  const speakerById = new Map<string, MeetingSpeaker>();
-  for (const speaker of input.speakers) {
-    speakerById.set(speaker.id, speaker);
-  }
-
-  const rawCitations = extractMeetingCitations(input.document);
-  const resolvedCitations: GroundedFollowUpCitation[] = [];
-  const rejectedSegmentIds: string[] = [];
-  const seenSegments = new Set<string>();
-
-  for (const cite of rawCitations) {
-    const seg = visibleSegmentById.get(cite.segmentId);
-    if (!seg) {
-      rejectedSegmentIds.push(cite.segmentId);
-      continue;
-    }
-    if (seenSegments.has(seg.id)) {
-      continue;
-    }
-    seenSegments.add(seg.id);
-    const speakerLabel = speakerById.get(seg.speakerId)?.name ?? seg.speakerId;
-    resolvedCitations.push({
-      citationLabel: `${formatTimestampMs(seg.startMs)} ${speakerLabel}`,
-      segmentId: seg.id,
-      speakerLabel,
-      startMs: seg.startMs,
-    });
-  }
-
-  // Extract clean plain-text bullets from main root (stripping unprojected authored marks)
-  const mainNodes = getDocumentRoots(input.document)[0]?.nodes ?? [];
-  const bulletLines: string[] = [];
-  for (const node of mainNodes) {
-    const text = normalizeMeetingText(
-      stripAuthoredAndConfidentialText(node)
-    ).trim();
-    if (text.length > 0) {
-      bulletLines.push(text);
-    }
-  }
-
-  const cleanTitle =
-    normalizeMeetingText(input.meetingTitle).trim() || 'Meeting Recap';
-  const summaryText =
-    input.summary !== undefined
-      ? normalizeMeetingText(input.summary).trim()
-      : `${bulletLines.length} tracked decisions grounded in ${resolvedCitations.length} verified transcript citations.`;
-
-  // #20 EmailPress compatible document (clean nodes, zero authored marks)
-  const emailChildren: MeetingJsonNode[] = [
-    {
-      children: [{ text: cleanTitle }],
-      level: 1,
-      type: 'heading',
-    },
-    {
-      children: [{ text: summaryText }],
-      type: 'paragraph',
-    },
-    ...bulletLines.map((line) => ({
-      children: [{ text: line }],
-      type: 'paragraph',
-    })),
-    ...(resolvedCitations.length > 0
-      ? [
-          {
-            children: [{ text: 'Transcript Citations' }],
-            level: 2,
-            type: 'heading',
-          },
-          ...resolvedCitations.map((cite) => {
-            const seg = visibleSegmentById.get(cite.segmentId);
-            return {
-              children: [
-                { bold: true, text: `${cite.citationLabel}: ` },
-                { text: normalizeMeetingText(seg?.text ?? '').trim() },
-              ],
-              type: 'paragraph',
-            };
-          }),
-        ]
-      : []),
-  ];
-
-  // #9 Deck compatible document (H1/H2 heading split mode)
-  const deckChildren: MeetingJsonNode[] = [
-    {
-      children: [{ text: cleanTitle }],
-      level: 1,
-      type: 'heading',
-    },
-    {
-      children: [{ text: summaryText }],
-      type: 'paragraph',
-    },
-    {
-      children: [{ text: 'Key Decisions & Anchors' }],
-      level: 2,
-      type: 'heading',
-    },
-    ...bulletLines.slice(0, 6).map((line) => ({
-      children: [{ text: line }],
-      type: 'paragraph',
-    })),
-    ...(resolvedCitations.length > 0
-      ? [
-          {
-            children: [{ text: 'Grounded Provenance' }],
-            level: 2,
-            type: 'heading',
-          },
-          ...resolvedCitations.map((cite) => {
-            const seg = visibleSegmentById.get(cite.segmentId);
-            return {
-              children: [
-                { bold: true, text: `${cite.citationLabel}: ` },
-                { text: normalizeMeetingText(seg?.text ?? '').trim() },
-              ],
-              type: 'paragraph',
-            };
-          }),
-        ]
-      : []),
-  ];
-
-  return {
-    citations: resolvedCitations,
-    deckDocument: {
-      children: deckChildren,
-      meta: {
-        citationCount: resolvedCitations.length,
-        meetingId: input.meetingId,
-        source: 'meeting-docs',
-      },
-    },
-    emailPressDocument: {
-      children: emailChildren,
-      meta: {
-        citationCount: resolvedCitations.length,
-        meetingId: input.meetingId,
-        previewText: summaryText.slice(0, 140),
-        subject: `Recap: ${cleanTitle}`,
-      },
-    },
-    rejectedSegmentIds,
   };
 }

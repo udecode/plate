@@ -102,6 +102,7 @@
     "../src/internal/edge-crypto/**/*",
     "../src/internal/edge-csv/**/*",
     "../src/internal/edge-zip/**/*",
+    "../src/internal/engine-kit/**/*",
     "../src/features/basic/**/*",
     "../src/features/field/**/*",
     "../src/features/field/react/**/*",
