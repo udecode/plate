@@ -1,19 +1,13 @@
-import {
-  cloneValue,
-  type DocumentValue,
-  type Editor,
-  sameValue,
-} from '../../core';
+import { cloneValue, type DocumentValue, type Editor } from '../../core';
 import { cloneDocument } from '../../core/clone';
 import type { SyncTransport } from '../contracts';
 import type { PersistedClientSyncState } from '../index';
-import { isEncryptedEnvelope } from '../wire';
 import {
   type BranchBaseAnchor,
   type BranchMergeOptions,
   type BranchMergeResult,
-  diffDocumentsToSteps,
   OfflineBranchSession,
+  replayLocalSyncIntoBranch,
   type SerializedBranchDag,
 } from './branch-dag';
 import { LOCAL_SYNC_INTERNAL_PORT } from './plugin';
@@ -297,9 +291,10 @@ export function createWebLocks(
     if (next) next();
     else held.delete(name);
   };
+  const grantOf = (name: string) => once(() => release(name));
   const acquireNow = (name: string) => {
     held.set(name, []);
-    return Promise.resolve(once(() => release(name)));
+    return Promise.resolve(grantOf(name));
   };
   return Object.freeze({
     hold: (name, signal) => {
@@ -309,7 +304,7 @@ export function createWebLocks(
       return new Promise<(() => void) | null>((resolve) => {
         const grant = () => {
           signal?.removeEventListener('abort', onAbort);
-          resolve(once(() => release(name)));
+          resolve(grantOf(name));
         };
         const onAbort = () => {
           const i = q.indexOf(grant);
@@ -344,15 +339,16 @@ export interface PersistedLocalDocRecord {
 /** Creates an in-memory LocalSyncStorageAdapter for tests and headless sessions. */
 export function createMemoryLocalSyncStorage(): LocalSyncStorageAdapter {
   const m = new Map<string, string>();
+  const ok = <T>(v: T) => Promise.resolve(v);
   return {
     delete: (k) => {
       m.delete(k);
-      return Promise.resolve();
+      return ok(undefined);
     },
-    get: (k) => Promise.resolve(m.get(k) ?? null),
+    get: (k) => ok(m.get(k) ?? null),
     put: (k, v) => {
       m.set(k, v);
-      return Promise.resolve();
+      return ok(undefined);
     },
   };
 }
@@ -409,28 +405,13 @@ export class LocalSyncStore {
           verifier: options?.verifier,
         });
     if (ex && !ex.eventDag) {
-      const pKeys = new Set(
-        ex.syncState.pendingOutbound.map((e) => `${e.actorId}:${e.clientSeq}`)
+      replayLocalSyncIntoBranch(
+        session,
+        ex.syncState.committedLog,
+        ex.syncState.pendingOutbound,
+        remoteDag.baseAnchor.revision,
+        ex.value
       );
-      const after = ex.syncState.committedLog
-        .filter(
-          (e) =>
-            (e.revision ?? 0) > remoteDag.baseAnchor.revision &&
-            !pKeys.has(`${e.actorId}:${e.clientSeq}`) &&
-            !isEncryptedEnvelope(e) &&
-            e.steps.length > 0
-        )
-        .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
-      for (const e of [...after, ...ex.syncState.pendingOutbound]) {
-        if (!isEncryptedEnvelope(e) && e.steps.length > 0) {
-          session.appendLocal(e.steps, e.timestamp);
-        }
-      }
-      const cur = session.getDocument();
-      if (!sameValue(cur, ex.value)) {
-        const diff = diffDocumentsToSteps(cur, ex.value);
-        if (diff.length) session.appendLocal(diff);
-      }
     }
     const merged = await session.mergeBranch(remoteDag, options);
     const ser = session.serialize();
@@ -474,14 +455,11 @@ export class LocalSyncStore {
 export function generateSigningIdentity(): Promise<
   Readonly<{ did: string; privateKey: Uint8Array; publicKey: Uint8Array }>
 > {
-  const pub = new Uint8Array(32);
-  const priv = new Uint8Array(32);
-  const hex = Array.from(pub, (b) => b.toString(16).padStart(2, '0')).join('');
   return Promise.resolve(
     Object.freeze({
-      did: `did:key:z${hex.slice(0, 32)}`,
-      privateKey: priv,
-      publicKey: pub,
+      did: `did:key:z${'0'.repeat(32)}`,
+      privateKey: new Uint8Array(32),
+      publicKey: new Uint8Array(32),
     })
   );
 }

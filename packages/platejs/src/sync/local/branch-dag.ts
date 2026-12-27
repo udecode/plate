@@ -12,7 +12,7 @@ import { applyStep } from '../../core/steps';
 import type { DocumentValue, Step } from '../../core/types';
 import type { SyncControllerApi } from '../client-types';
 import { encodeInjectiveFields } from '../e2ee/utf8';
-import { isEncryptedEnvelope } from '../wire';
+import { isEncryptedEnvelope, type WireEnvelopeV4 } from '../wire';
 
 const applySeq = (
   doc: DocumentValue,
@@ -485,12 +485,6 @@ function replayViaStepOt(
   return { document: doc, droppedLocalSteps };
 }
 
-/** Computes minimal fine-grained steps transforming `fromDoc` into `toDoc`. */
-export const diffDocumentsToSteps = (
-  fromDoc: DocumentValue,
-  toDoc: DocumentValue
-): Step[] => buildDocumentDiffSteps(fromDoc, toDoc, { fineGrained: true });
-
 /** Replays a causal event DAG from `baseDocument` using downward-closed OT induction. */
 export function replayBranchDag(
   baseDocument: DocumentValue,
@@ -858,6 +852,37 @@ export class OfflineBranchSession {
   }
 }
 
+export function replayLocalSyncIntoBranch(
+  session: OfflineBranchSession,
+  committedLog: readonly WireEnvelopeV4[],
+  pendingOutbound: readonly WireEnvelopeV4[],
+  baseRevision: number,
+  targetDoc: DocumentValue
+): void {
+  const pendingKeys = new Set(
+    pendingOutbound.map((e) => `${e.actorId}:${e.clientSeq}`)
+  );
+  const committedAfterAnchor = committedLog
+    .filter(
+      (env) =>
+        (env.revision ?? 0) > baseRevision &&
+        !pendingKeys.has(`${env.actorId}:${env.clientSeq}`)
+    )
+    .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
+  for (const env of [...committedAfterAnchor, ...pendingOutbound]) {
+    if (!isEncryptedEnvelope(env) && env.steps && env.steps.length > 0) {
+      session.appendLocal(env.steps, env.timestamp);
+    }
+  }
+  const replayedLocal = session.getDocument();
+  if (!sameValue(replayedLocal, targetDoc)) {
+    const localDiff = buildDocumentDiffSteps(replayedLocal, targetDoc, {
+      fineGrained: true,
+    });
+    if (localDiff.length > 0) session.appendLocal(localDiff);
+  }
+}
+
 /**
  * Merges a serialized offline branch DAG into a synced editor using ID+content
  * LIS diffing and OT replay, preserving any dropped local edits in `sync.kept()`.
@@ -884,28 +909,13 @@ export async function mergeOfflineBranch(
     baseDocument: remoteDag.baseDocument,
     verifier: mergeOptions?.verifier,
   });
-  const pendingKeys = new Set(
-    pendingOutbound.map((e) => `${e.actorId}:${e.clientSeq}`)
+  replayLocalSyncIntoBranch(
+    session,
+    committedLog,
+    pendingOutbound,
+    remoteDag.baseAnchor.revision,
+    currentDoc
   );
-  const committedAfterAnchor = committedLog
-    .filter(
-      (env) =>
-        (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
-        !pendingKeys.has(`${env.actorId}:${env.clientSeq}`)
-    )
-    .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
-  for (const env of [...committedAfterAnchor, ...pendingOutbound]) {
-    if (!isEncryptedEnvelope(env) && env.steps.length > 0) {
-      session.appendLocal(env.steps, env.timestamp);
-    }
-  }
-  const replayedLocal = session.getDocument();
-  if (!sameValue(replayedLocal, currentDoc)) {
-    const localDiff = buildDocumentDiffSteps(replayedLocal, currentDoc, {
-      fineGrained: true,
-    });
-    if (localDiff.length > 0) session.appendLocal(localDiff);
-  }
   const result = await session.mergeBranch(remoteDag, mergeOptions);
   let deltaSteps: readonly Step[] = buildDocumentDiffSteps(
     currentDoc,

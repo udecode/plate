@@ -21,6 +21,7 @@ import type {
   VerifiedKeyEpochGraph,
 } from '../e2ee/types';
 import { createAsyncQueue, UTF8_ENCODER } from '../e2ee/utf8';
+import { applyColdConflict } from './cold-merge';
 import { createInternalLocalOplog } from './oplog';
 import { memoryStorageAdapter } from './storage-adapters';
 import type {
@@ -94,35 +95,25 @@ function createDefaultLocalSyncApi(
   let flushMaxTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearFlushTimers = () => {
-    if (flushTimer !== null) {
-      clearTimeout(flushTimer);
-      flushTimer = null;
-    }
-    if (flushMaxTimer !== null) {
-      clearTimeout(flushMaxTimer);
-      flushMaxTimer = null;
-    }
+    clearTimeout(flushTimer ?? undefined);
+    clearTimeout(flushMaxTimer ?? undefined);
+    flushTimer = null;
+    flushMaxTimer = null;
   };
 
-  const buildStatus = (): LocalSyncStatus => {
-    const common = {
-      activeEpochId,
-      conflictCount: conflictItems.length,
-      frontiers: oplog.frontiers(),
-      headEpochIds,
-      laggingWriterCount: 0,
-      needsEpochMerge,
-      pendingDepsCount: 0,
-      unreadableCount: 0,
-    };
-    return phase === 'error'
-      ? {
-          ...common,
-          error: phaseError ?? new Error('LocalSync hydration failed'),
-          phase: 'error',
-        }
-      : { ...common, phase };
-  };
+  const buildStatus = (): LocalSyncStatus => ({
+    activeEpochId,
+    conflictCount: conflictItems.length,
+    frontiers: oplog.frontiers(),
+    headEpochIds,
+    laggingWriterCount: 0,
+    needsEpochMerge,
+    pendingDepsCount: 0,
+    unreadableCount: 0,
+    ...(phase === 'error'
+      ? { error: phaseError ?? new Error('LocalSync hydration failed'), phase }
+      : { phase }),
+  });
 
   let snap = buildStatus();
   const notify = () => {
@@ -282,11 +273,9 @@ function createDefaultLocalSyncApi(
   const scheduleFlush = () => {
     if (destroyed) return;
     notify();
-    if (flushTimer !== null) clearTimeout(flushTimer);
+    clearTimeout(flushTimer ?? undefined);
     flushTimer = setTimeout(runAutoFlush, AUTO_FLUSH_DEBOUNCE_MS);
-    if (flushMaxTimer === null) {
-      flushMaxTimer = setTimeout(runAutoFlush, AUTO_FLUSH_MAX_WAIT_MS);
-    }
+    flushMaxTimer ??= setTimeout(runAutoFlush, AUTO_FLUSH_MAX_WAIT_MS);
   };
 
   const api: LocalSyncApi = {
@@ -324,8 +313,13 @@ function createDefaultLocalSyncApi(
     resolveConflicts: afterReady(
       async (resolutions: Readonly<Record<string, unknown>>) => {
         const keys = new Set(Object.keys(resolutions));
-        const val = cloneValue(host ? host.getValue() : oplog.document());
-        const kids = [...val.children];
+        const val = cloneValue(host ? host.getValue() : oplog.document()) as {
+          children: Array<DocumentValue['children'][number]>;
+          meta?: Record<string, unknown>;
+          records?: Record<string, Record<string, Record<string, unknown>>>;
+          roots?: Record<string, DocumentValue['children']>;
+        };
+        const kids = val.children;
         let touched = false;
         for (let i = conflictItems.length - 1; i >= 0; i -= 1) {
           const it = conflictItems[i];
@@ -336,29 +330,14 @@ function createDefaultLocalSyncApi(
             c === 'branch' || c === 'remote'
               ? (it.branchValue ?? it.remote)
               : (it.parentValue ?? it.local);
-          const idx = it.path?.[0];
-          if (typeof idx === 'number' && idx >= 0) {
-            if (chosen === undefined) {
-              if (idx < kids.length) {
-                kids.splice(idx, 1);
-                touched = true;
-              }
-            } else {
-              kids[idx] = cloneValue(
-                chosen as DocumentValue['children'][number]
-              );
-              touched = true;
-            }
-          }
+          if (applyColdConflict(val, it, id, chosen)) touched = true;
           conflictItems.splice(i, 1);
         }
         if (touched || keys.size) {
-          oplog.applyResolvedDocument({
-            ...val,
-            children: kids.length
-              ? kids
-              : [{ children: [{ text: '' }], type: 'paragraph' }],
-          });
+          if (!kids.length) {
+            kids.push({ children: [{ text: '' }], type: 'paragraph' });
+          }
+          oplog.applyResolvedDocument(val);
           await oplog.flush();
         }
         notify();

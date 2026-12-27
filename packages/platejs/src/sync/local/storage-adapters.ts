@@ -8,10 +8,11 @@ const isPrefix = (p: StorageKey, full: StorageKey): boolean =>
 /** Creates an in-memory `StorageAdapter` for tests and ephemeral local sync. */
 export function memoryStorageAdapter(): StorageAdapter {
   const m = new Map<string, StorageChunk>();
+  const ok = <T>(v: T) => Promise.resolve(v);
   return {
     load: (k) => {
       const e = m.get(keyStr(k));
-      return Promise.resolve(e ? new Uint8Array(e.data) : null);
+      return ok(e ? new Uint8Array(e.data) : null);
     },
     loadRange: (p) => {
       const out: StorageChunk[] = [];
@@ -20,19 +21,19 @@ export function memoryStorageAdapter(): StorageAdapter {
           out.push({ data: new Uint8Array(e.data), key: e.key });
         }
       }
-      return Promise.resolve(out);
+      return ok(out);
     },
     remove: (k) => {
       m.delete(keyStr(k));
-      return Promise.resolve();
+      return ok(undefined);
     },
     removeRange: (p) => {
       for (const [k, e] of m) if (isPrefix(p, e.key)) m.delete(k);
-      return Promise.resolve();
+      return ok(undefined);
     },
     save: (k, d) => {
       m.set(keyStr(k), { data: new Uint8Array(d), key: [...k] });
-      return Promise.resolve();
+      return ok(undefined);
     },
   };
 }
@@ -69,11 +70,8 @@ type IdbDb = {
 const toErr = (e: unknown, fb: string) =>
   e instanceof Error ? e : new Error(fb);
 const errName = (e: unknown) =>
-  typeof e === 'object' &&
-  e !== null &&
-  'name' in e &&
-  typeof e.name === 'string'
-    ? e.name
+  typeof (e as { name?: unknown } | null)?.name === 'string'
+    ? (e as { name: string }).name
     : null;
 
 function readRec(v: unknown): StorageChunk | null {
@@ -82,16 +80,11 @@ function readRec(v: unknown): StorageChunk | null {
   if (!Array.isArray(key) || !key.every((p) => typeof p === 'string')) {
     return null;
   }
-  const data =
-    r instanceof Uint8Array
-      ? new Uint8Array(r)
-      : ArrayBuffer.isView(r)
-        ? new Uint8Array(
-            r.buffer.slice(r.byteOffset, r.byteOffset + r.byteLength)
-          )
-        : r instanceof ArrayBuffer
-          ? new Uint8Array(r.slice(0))
-          : null;
+  const data = ArrayBuffer.isView(r)
+    ? new Uint8Array(r.buffer.slice(r.byteOffset, r.byteOffset + r.byteLength))
+    : r instanceof ArrayBuffer
+      ? new Uint8Array(r.slice(0))
+      : null;
   return data ? { data, key: [...key] } : null;
 }
 
@@ -107,10 +100,7 @@ export function indexedDbStorageAdapter(
 
   const dbName =
     typeof options === 'string' ? options : (options?.dbName ?? 'local-sync');
-  const storeName =
-    typeof options === 'object' && options !== null
-      ? (options.storeName ?? 'kv')
-      : 'kv';
+  const storeName = (typeof options === 'object' && options?.storeName) || 'kv';
   const once = { once: true };
   const on = (t: EvTarget, ev: string, fn: () => void) =>
     t.addEventListener(ev, fn, once);
@@ -130,6 +120,9 @@ export function indexedDbStorageAdapter(
     });
 
   let dbP: Promise<IdbDb> | null = null;
+  const resetDb = (p: Promise<IdbDb>) => {
+    if (dbP === p) dbP = null;
+  };
   const openDb = () => {
     if (!dbP) {
       const p = (async () => {
@@ -154,21 +147,18 @@ export function indexedDbStorageAdapter(
               throw new Error(`Missing store "${storeName}"`);
             }
           }
-          const clr = () => {
-            if (dbP === p) dbP = null;
-          };
           if (db.addEventListener) {
             on(db as EvTarget, 'versionchange', () => {
-              clr();
+              resetDb(p);
               db.close?.();
             });
-            on(db as EvTarget, 'close', clr);
+            on(db as EvTarget, 'close', () => resetDb(p));
           }
           return db;
         }
         throw new Error(`Open "${dbName}" failed`);
       })().catch((error: unknown) => {
-        if (dbP === p) dbP = null;
+        resetDb(p);
         throw error;
       });
       dbP = p;
@@ -189,7 +179,7 @@ export function indexedDbStorageAdapter(
       } catch (error) {
         const n = errName(error);
         if (retry && (n === 'InvalidStateError' || n === 'NotFoundError')) {
-          if (dbP === cur) dbP = null;
+          resetDb(cur);
           db.close?.();
           return attempt(false);
         }
@@ -285,13 +275,11 @@ export function coordinatedStorageAdapter(
     : (innerOrOptions as StorageAdapter);
   const enqueue = createAsyncQueue();
   const run = <R>(fn: (s: StorageAdapter) => Promise<R>): Promise<R> =>
-    enqueue(() => {
-      if (inner === null) {
-        if (!opener) throw new Error('Missing storage adapter');
-        inner = Promise.resolve(opener());
-      }
-      return Promise.resolve(inner).then(fn);
-    });
+    enqueue(async () =>
+      fn(
+        await (inner ??= opener ? opener() : (innerOrOptions as StorageAdapter))
+      )
+    );
 
   return {
     load: (k) => run((s) => s.load(k)),

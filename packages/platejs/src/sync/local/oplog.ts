@@ -36,8 +36,7 @@ import {
   isFrame,
   isInt,
   isValidRevokedFrame,
-  mergeBlocks,
-  mergeColdFields,
+  mergeDocuments,
   mergeVv,
   resolveExportState,
   vvDominates,
@@ -88,11 +87,28 @@ export function createInternalLocalOplog(
   let base: Pick<OplogState, 'doc' | 'vv'> = initial;
   const ancestors: Array<Pick<OplogState, 'doc' | 'vv'>> = [initial];
   const rememberAncestor = (entry: Pick<OplogState, 'doc' | 'vv'>) => {
-    const snap = { doc: cloneValue(entry.doc), vv: { ...entry.vv } };
-    const idx = ancestors.findIndex((a) => sameValue(a.vv, snap.vv));
+    const idx = ancestors.findIndex((a) => sameValue(a.vv, entry.vv));
     if (idx !== -1) ancestors.splice(idx, 1);
-    ancestors.push(snap);
+    ancestors.push({ doc: cloneValue(entry.doc), vv: { ...entry.vv } });
     if (ancestors.length > 32) ancestors.splice(1, ancestors.length - 32);
+  };
+  const stageAnc = (
+    list: Array<Pick<OplogState, 'doc' | 'vv'>>,
+    doc: DocumentValue,
+    merged: DocumentValue,
+    inc: VersionVector,
+    cur: VersionVector,
+    both: boolean
+  ) => {
+    const curEntry = { doc: merged, vv: { ...cur } };
+    if (!e2ee || vvDominates(inc, cur, false)) {
+      if (both) list.push(curEntry);
+      const e = { doc, vv: inc };
+      list.push(e);
+      return e;
+    }
+    list.push(curEntry);
+    return curEntry;
   };
   let flushed = initial;
   let counter = 0;
@@ -301,6 +317,25 @@ export function createInternalLocalOplog(
     versionVector: { ...vv },
   });
   const noopRes = (): OplogImportResult => ({ ...baseRes(), status: 'noop' });
+  const conflictRes = (
+    conflicts: readonly LocalSyncConflict[],
+    mergeBase: DocumentValue,
+    remoteDocument: DocumentValue
+  ): OplogImportResult => ({
+    ...baseRes(),
+    conflicts,
+    mergeBase: cloneValue(mergeBase),
+    remoteDocument: cloneValue(remoteDocument),
+    status: 'conflict',
+  });
+  const saveOp = async (wp: string, b: Uint8Array): Promise<StorageKey> => {
+    const k: StorageKey = [
+      ...opsPrefix,
+      `${wp}:${String((storageSeq += 1)).padStart(12, '0')}`,
+    ];
+    await storage.save(k, b);
+    return k;
+  };
 
   const srcVec = (d: Decoded) => {
     const s = { ...d.vv };
@@ -425,10 +460,18 @@ export function createInternalLocalOplog(
 
       let hydrated = false;
       let loaded: DocumentValue | null = null;
-      const res = await runFrames(payloads, 'hydrate', (_d, doc) => {
-        if (doc) loaded = doc;
-        hydrated = true;
-      });
+      const hydratedAncestors: Array<Pick<OplogState, 'doc' | 'vv'>> = [];
+      const res = await runFrames(
+        payloads,
+        'hydrate',
+        (d, doc, _wp, _re, _p, _pre, st) => {
+          if (doc) {
+            loaded = doc;
+            stageAnc(hydratedAncestors, doc, doc, srcVec(d), st.vv, true);
+          }
+          hydrated = true;
+        }
+      );
       if (!res[0]) {
         if (res[1] === null) return empty;
         throw new LocalSyncError('invalid-payload', res[1]);
@@ -446,6 +489,7 @@ export function createInternalLocalOplog(
           if (live) currentDoc = cloneValue(live);
         }
         base = flushed;
+        for (const anc of hydratedAncestors) rememberAncestor(anc);
         rememberAncestor(flushed);
       }
       return hydrated
@@ -498,6 +542,7 @@ export function createInternalLocalOplog(
         if (destroyed) return out();
         await storage.save(snapKey, bytes);
         flushed = snap;
+        rememberAncestor(snap);
         const removed: StorageKey[] = [];
         for (const c of ops) {
           if (destroyed) break;
@@ -508,6 +553,7 @@ export function createInternalLocalOplog(
       }),
     destroy: () => {
       destroyed = true;
+      ancestors.length = 0;
       unsubEditor?.();
     },
     document: () => currentDoc,
@@ -537,13 +583,7 @@ export function createInternalLocalOplog(
           };
           const bytes = await encodeFrame('update', next);
           if (destroyed) return;
-          await storage.save(
-            [
-              ...opsPrefix,
-              `${peer}:${String((storageSeq += 1)).padStart(12, '0')}`,
-            ],
-            bytes
-          );
+          await saveOp(peer, bytes);
           if (destroyed) return;
           flushed = next;
           flushedCommits = startCommits;
@@ -559,15 +599,13 @@ export function createInternalLocalOplog(
           if (parsedEnv) {
             const last = pendingRelay.at(-1);
             if (
-              last &&
-              last.kind === 'inc' &&
+              last?.kind === 'inc' &&
               parsedEnv.kind === 'inc' &&
               last.epochId === parsedEnv.epochId
             ) {
-              pendingRelay[pendingRelay.length - 1] = parsedEnv;
-            } else {
-              pendingRelay.push(parsedEnv);
+              pendingRelay.pop();
             }
+            pendingRelay.push(parsedEnv);
           }
           while (pendingRelay.length) {
             if (destroyed) break;
@@ -598,6 +636,8 @@ export function createInternalLocalOplog(
         let stagedBase = base;
         let mergeBase = base.doc;
         let appliedCount = 0;
+        const stagedAncestors: Array<Pick<OplogState, 'doc' | 'vv'>> =
+          Object.keys(vv).length ? [{ doc: localSnap, vv: { ...vv } }] : [];
         const writes: Array<readonly [string, Uint8Array]> = [];
 
         const res = await runFrames(
@@ -608,20 +648,29 @@ export function createInternalLocalOplog(
               const inc = srcVec(d);
               const w = concWinner(preVv, inc);
               if (w) {
-                const vvSum = (v: VersionVector) =>
-                  Object.values(v).reduce((sum, n) => sum + n, 0);
-                const best = [flushed, stagedBase, ...ancestors]
-                  .filter((s) => vvDominates(s.vv, inc, false))
-                  .reduce<Pick<OplogState, 'doc' | 'vv'> | undefined>(
-                    (acc, cur) =>
-                      !acc || vvSum(cur.vv) > vvSum(acc.vv) ? cur : acc,
-                    undefined
-                  );
-                mergeBase = best?.doc ?? initial.doc;
+                let bestSum = -1;
+                mergeBase = initial.doc;
+                for (const s of [
+                  flushed,
+                  stagedBase,
+                  ...stagedAncestors,
+                  ...ancestors,
+                ]) {
+                  if (
+                    vvDominates(s.vv, inc, false) &&
+                    vvDominates(s.vv, preVv, false)
+                  ) {
+                    const sum = Object.values(s.vv).reduce((a, b) => a + b, 0);
+                    if (sum > bestSum) {
+                      bestSum = sum;
+                      mergeBase = s.doc;
+                    }
+                  }
+                }
                 const [cs, merged] =
                   strategy === 'auto' && w === 'remote'
-                    ? mergeBlocks(mergeBase, doc, stagedDoc)
-                    : mergeBlocks(mergeBase, stagedDoc, doc);
+                    ? mergeDocuments(mergeBase, doc, stagedDoc)
+                    : mergeDocuments(mergeBase, stagedDoc, doc);
                 if (strategy === 'keep-conflicts' && cs.length) {
                   conflicts.push(...cs);
                   remoteDoc = doc;
@@ -630,7 +679,14 @@ export function createInternalLocalOplog(
               } else {
                 stagedDoc = doc;
               }
-              stagedBase = { doc, vv: inc };
+              stagedBase = stageAnc(
+                stagedAncestors,
+                doc,
+                stagedDoc,
+                inc,
+                st.vv,
+                Boolean(w)
+              );
               updated = true;
             }
             const wState = { counter: st.counter, doc: stagedDoc, vv: st.vv };
@@ -662,12 +718,7 @@ export function createInternalLocalOplog(
           try {
             for (const [wp, b] of writes) {
               if (destroyed) break;
-              const k: StorageKey = [
-                ...opsPrefix,
-                `${wp}:${String((storageSeq += 1)).padStart(12, '0')}`,
-              ];
-              await storage.save(k, b);
-              written.push(k);
+              written.push(await saveOp(wp, b));
             }
           } catch (error) {
             await rollback();
@@ -683,8 +734,9 @@ export function createInternalLocalOplog(
         counter = Math.max(counter, res[1].counter);
         if (updated) {
           flushed = { counter: res[1].counter, doc: stagedDoc, vv: res[1].vv };
+          for (const anc of stagedAncestors) rememberAncestor(anc);
           if (localCommits !== startCommits) {
-            stagedDoc = mergeBlocks(
+            stagedDoc = mergeDocuments(
               localSnap,
               readLive() ?? currentDoc,
               stagedDoc
@@ -692,18 +744,12 @@ export function createInternalLocalOplog(
           }
           currentDoc = stagedDoc;
           adopt(stagedDoc);
-          if (remoteDoc) {
-            return {
-              ...baseRes(),
-              conflicts,
-              mergeBase: cloneValue(mergeBase),
-              remoteDocument: cloneValue(remoteDoc),
-              status: 'conflict',
-            };
-          }
+          if (remoteDoc) return conflictRes(conflicts, mergeBase, remoteDoc);
           base = stagedBase;
-          rememberAncestor(stagedBase);
-          rememberAncestor({ doc: stagedDoc, vv: res[1].vv });
+          rememberAncestor(flushed);
+          if (localCommits !== startCommits) {
+            rememberAncestor({ doc: stagedDoc, vv: { ...vv } });
+          }
         }
         return appliedCount
           ? { ...baseRes(), appliedCount, status: 'imported' }
@@ -725,21 +771,11 @@ export function createInternalLocalOplog(
       ) {
         return noopRes();
       }
-      const [conflicts, merged] = sameValue(anc, currentDoc)
+      const [conflicts, next] = sameValue(anc, currentDoc)
         ? [[], remote]
-        : mergeBlocks(anc, currentDoc, remote);
-      const next =
-        merged === remote
-          ? remote
-          : mergeColdFields(anc, merged, remote, conflicts);
+        : mergeDocuments(anc, currentDoc, remote);
       if (strategy === 'keep-conflicts' && conflicts.length) {
-        return {
-          ...baseRes(),
-          conflicts,
-          mergeBase: cloneValue(anc),
-          remoteDocument: cloneValue(remote),
-          status: 'conflict',
-        };
+        return conflictRes(conflicts, anc, remote);
       }
       if (sameValue(currentDoc, next)) return noopRes();
       validateDoc(next);

@@ -128,18 +128,16 @@ export function vvDominates(
     if (c > 0) hasIn = true;
     if (c > vvSeq(loc, p)) return false;
   }
-  return strict
-    ? Object.entries(loc).some(
-        ([p, c]) =>
-          isSafeObjectKey(p) &&
-          typeof c === 'number' &&
-          c > 0 &&
-          c > vvSeq(inc, p)
-      )
-    : hasIn ||
-        Object.entries(loc).some(
-          ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
-        );
+  return (
+    (!strict && hasIn) ||
+    Object.entries(loc).some(
+      ([p, c]) =>
+        isSafeObjectKey(p) &&
+        typeof c === 'number' &&
+        c > 0 &&
+        (!strict || c > vvSeq(inc, p))
+    )
+  );
 }
 
 export const resolveExportState = (
@@ -177,12 +175,16 @@ export const chunkSeq = (c: StorageChunk): number => {
   return Number.isSafeInteger(n) ? n : 0;
 };
 
-export function mergeColdFields(
+function mergeColdFields(
   base: DocumentValue,
   local: DocumentValue,
   remote: DocumentValue,
   conflicts: LocalSyncConflict[]
 ): DocumentValue {
+  const keys = (...ms: Array<Readonly<Record<string, unknown>> | undefined>) =>
+    new Set(ms.flatMap((m) => (m ? Object.keys(m) : [])));
+  const own = <T>(m: Readonly<Record<string, T>>, k: string) =>
+    Object.hasOwn(m, k) ? m[k] : undefined;
   const mergeMap = <T>(
     kind: LocalSyncConflict['kind'],
     b: Readonly<Record<string, T>> = {},
@@ -190,33 +192,38 @@ export function mergeColdFields(
     r: Readonly<Record<string, T>> = {},
     col?: string
   ) => {
-    const res = new Map(Object.entries(l));
-    for (const k of new Set([...Object.keys(b), ...Object.keys(r)])) {
-      const o = Object.hasOwn(b, k) ? b[k] : undefined;
-      const v = Object.hasOwn(r, k) ? r[k] : undefined;
-      const c = res.get(k);
-      if (sameValue(v, o) || sameValue(v, c)) continue;
-      if (!sameValue(c, o)) {
+    const res: Record<string, T> = {};
+    for (const k of keys(b, l, r)) {
+      if (!isSafeObjectKey(k)) continue;
+      const o = own(b, k);
+      const c = own(l, k);
+      const v = own(r, k);
+      if (sameValue(v, o) || sameValue(v, c)) {
+        if (c !== undefined) res[k] = cloneValue(c);
+      } else if (!sameValue(c, o)) {
+        const lc = cloneValue(c);
+        if (lc !== undefined) res[k] = lc;
         conflicts.push({
-          base: o,
+          base: cloneValue(o),
           id: JSON.stringify([kind, col, k]),
           kind,
-          local: c,
+          local: lc,
           path: [],
-          remote: v,
+          remote: cloneValue(v),
         });
-      } else if (v === undefined) res.delete(k);
-      else res.set(k, v);
+      } else if (v !== undefined) {
+        res[k] = cloneValue(v);
+      }
     }
-    return Object.fromEntries(res);
+    return res;
   };
   const meta = mergeMap('property', base.meta, local.meta, remote.meta);
   const roots = mergeMap('root', base.roots, local.roots, remote.roots);
-  const recs = new Map(Object.entries(local.records ?? {}));
-  for (const name of new Set([
-    ...Object.keys(base.records ?? {}),
-    ...Object.keys(remote.records ?? {}),
-  ])) {
+  const recs: Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  > = {};
+  for (const name of keys(base.records, local.records, remote.records)) {
     if (!isSafeObjectKey(name)) continue;
     const e = mergeMap(
       'record',
@@ -225,18 +232,67 @@ export function mergeColdFields(
       remote.records?.[name],
       name
     );
-    if (Object.keys(e).length) recs.set(name, e);
-    else recs.delete(name);
+    if (Object.keys(e).length) recs[name] = e;
   }
   return {
     children: local.children,
     ...(Object.keys(meta).length ? { meta } : {}),
-    ...(recs.size ? { records: Object.fromEntries(recs) } : {}),
+    ...(Object.keys(recs).length ? { records: recs } : {}),
     ...(Object.keys(roots).length ? { roots } : {}),
   };
 }
 
-export function mergeBlocks(
+export function applyColdConflict(
+  doc: {
+    children: Array<DocumentValue['children'][number]>;
+    meta?: Record<string, unknown>;
+    records?: Record<string, Record<string, Record<string, unknown>>>;
+    roots?: Record<string, DocumentValue['children']>;
+  },
+  it: LocalSyncConflict,
+  id: string,
+  chosen: unknown
+): boolean {
+  const idx = it.path?.[0];
+  if (typeof idx === 'number' && idx >= 0) {
+    if (chosen === undefined) {
+      if (idx >= doc.children.length) return false;
+      doc.children.splice(idx, 1);
+    } else {
+      doc.children[idx] = chosen as DocumentValue['children'][number];
+    }
+    return true;
+  }
+  if (!id.startsWith('[')) return false;
+  try {
+    const [kind, col, key] = JSON.parse(id) as unknown[];
+    const slot =
+      kind === 'property' ? 'meta' : kind === 'root' ? 'roots' : null;
+    if (typeof key !== 'string' || !isSafeObjectKey(key)) return false;
+    const bag = (
+      slot
+        ? (doc[slot] ??= {})
+        : kind === 'record' && typeof col === 'string' && isSafeObjectKey(col)
+          ? ((doc.records ??= {})[col] ??= {})
+          : null
+    ) as Record<string, unknown> | null;
+    if (!bag) return false;
+    if (chosen === undefined) delete bag[key];
+    else bag[key] = chosen;
+    if (!Object.keys(bag).length) {
+      if (slot) delete doc[slot];
+      else if (doc.records) {
+        delete doc.records[col as string];
+        if (!Object.keys(doc.records).length) delete doc.records;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function mergeDocuments(
   base: DocumentValue,
   localDoc: DocumentValue,
   remoteDoc: DocumentValue
@@ -284,18 +340,20 @@ export function mergeBlocks(
     const rc = !sameValue(rn, bn);
     if (lc && rc) {
       const i = children.length;
+      const cl = cloneValue(ln);
+      const cr = cloneValue(rn);
       conflicts.push({
         base: cloneValue(bn),
-        branchValue: cloneValue(rn),
+        branchValue: cr,
         id: `conflict:${i}:${k}`,
         kind: 'text-overlap',
-        local: cloneValue(ln),
-        parentValue: cloneValue(ln),
+        local: cl,
+        parentValue: cl,
         path: [i],
         reason: 'Concurrent edits to the same block',
-        remote: cloneValue(rn),
+        remote: cr,
       });
-      if (ln !== undefined) children.push(cloneValue(ln));
+      if (cl !== undefined) children.push(cl);
     } else if (rc) {
       if (rn !== undefined) children.push(cloneValue(rn));
     } else if (ln !== undefined) {
@@ -304,6 +362,11 @@ export function mergeBlocks(
   }
   return [
     conflicts,
-    { ...localDoc, children: children.length ? children : localDoc.children },
+    mergeColdFields(
+      base,
+      { ...localDoc, children: children.length ? children : localDoc.children },
+      remoteDoc,
+      conflicts
+    ),
   ];
 }
