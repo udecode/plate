@@ -2253,9 +2253,9 @@ export function createEditor(
       : fitted;
     rt.sc.assertDocument(
       filled,
-      options.schema?.unknown === 'reject'
+      rt.sc.unknown === 'reject'
         ? { strictParagraph: true, unknown: 'reject' }
-        : !options.schema?.unknown && rt.pl.pluginKeys.has('override')
+        : !rt.sc.unknown && rt.pl.pluginKeys.has('override')
           ? { unknown: 'reject' }
           : { unknown: 'preserve' }
     );

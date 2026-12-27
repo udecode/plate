@@ -111,7 +111,7 @@ Set `role: 'metadata'` on a property placement when the value is bookkeeping tha
 
 ## Read-only elements
 
-Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Query the compiled flag with `editor.state.schema.isReadOnly(element)`.
+Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Query the compiled flag with `editor.state.schema.getElementBehavior(element).readOnly`.
 
 - **Full-ancestor refusal:** Text input, line and block breaks (including `tx.break.exit`), slice edits, `tx.blocks.*`, and `NodeSelection` deletions refuse writes inside a `readOnly` element, any of its descendants, or any `contentRoots` owned by a `readOnly` element. Sibling inserts, duplicates, and exits beside a `readOnly` block inside a writable parent remain allowed, as does whole-block deletion from outside.
 - **Marks:** Expanded mark commands (`marksAdd`, `marksRemove`, `marksToggle`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes (`marksAdd`, `marksRemove`, `marksToggle`, `marksSet`) refuse inside `readOnly` subtrees.
@@ -130,7 +130,9 @@ Validation checks the complete document or closed children against the compiled 
 
 When a document contains an unregistered element type, validation throws `EditorSchemaValidationError` with `code: 'unknown-element'`. Default paragraph nodes must use `type: 'paragraph'` (for example, `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`). If an editor rejects `'p'` or `'paragraph'`, replace `'p'` with `'paragraph'`, confirm `ParagraphPlugin` (or `ParagraphPlugin`) is registered, or run `migrateV54` from `platejs/migrations` on legacy v53 documents.
 
-Use `editor.state.schema.create(...)` to construct valid nodes and `isMarkableVoid`, `isInline`, `isVoid`, `isIsolating`, and `isObject` for behavior queries. The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
+Use `editor.state.schema.create(...)` to construct valid nodes, `isBlock`, `isInline`, `isVoid`, and `isObject` for common structural checks, and `getElementBehavior(element)` for full element behavior metadata (`atom`, `inline`, `isolating`, `markableVoid`, `readOnly`, `selectable`, `void`, `voidKind`). The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
+
+When a named schema or `unknown: 'preserve'` preserves unrecognized elements from newer clients, pass `unknownWidget={renderUnknownElement}` (from `@/registry/components/editor/unknown-element`) to `EditorRoot` or `PlateView` to render locked opaque block cards and inline pills until the user refreshes.
 
 ## Fit external content
 
@@ -157,4 +159,10 @@ Change the schema version when stored data needs different semantics. Save `{ do
 
 For runtime-selected plugin configuration, candidate schema validation and any accompanying document migration finish before publication. A failed candidate publishes neither the configuration nor the document. Creation-time configuration preserves static inference; dynamic installation does not rewrite the editor's TypeScript type.
 
-`state.schema.delta()` reports compiled schema differences for consumers that need them. Use exact identities and migration inputs; matching names alone do not prove that two schemas accept the same document.
+Use `diffEditorSchemaContracts` from [`platejs/labs/compiler`](/docs/api/compiler) to compute structured differences between two compiled schema contracts. Use exact identities and migration inputs; matching names alone do not prove that two schemas accept the same document.
+
+## Pro and Business
+
+- **Business CI verification:** [`plate verify`](/docs/business/verify) fuzzes documents and edit histories generated from your compiled schema and checks `unknown: 'preserve'` / `unknown: 'reject'` invariants, view confinement, codec round-trips, and static HTML parity in CI.
+- **Workspace migrations:** [`@plate-pro/connectors`](/docs/pro/slices/connectors) provides batch Notion, Confluence, GitBook, and Mintlify importers on top of Plate's MIT migration pipeline.
+- Compare MIT, Pro, and Business deliverables on [Pricing](/pricing).

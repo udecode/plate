@@ -510,6 +510,7 @@ export function readElementBehavior(editor: Editor, element: ElementNode) {
   return {
     atom: meta.atom,
     inline: meta.inline,
+    isolating: meta.isolating,
     readOnly: meta.readOnly,
     selectable: meta.selectable,
     void: meta.void,
@@ -522,26 +523,23 @@ Use [Schema](/docs/schema) for declarations, validation, fitting, and persisted 
 Common schema checks include:
 
 - `state.schema.allowsElementType(parentType, childType)`
+- `state.schema.canInsert(parentType, childType, root?)`
+- `state.schema.canPlace(nodes, options?)`
+- `state.schema.canWrap(wrapperType, childType?)`
 - `state.schema.create(type, properties?)`
-- `state.schema.createDefaultChild({ at, root? })`
-- `state.schema.delta()`
+- `state.schema.createDefaultChild(parentType?)`
 - `state.schema.element(type)`
-- `state.schema.findWrapping(parent, child)`
 - `state.schema.getElementBehavior(element)`
 - `state.schema.getElementContentRoots(element)`
-- `state.schema.getElementProperty(element, property)`
 - `state.schema.getElementSlicePolicy(element)`
 - `state.schema.getVocabulary()`
 - `state.schema.identity()`
-- `state.schema.isAtom(element)`
+- `state.schema.isBlock(element)`
+- `state.schema.isBlockContent(element)`
 - `state.schema.isElementTypeInGroup(type, group)`
 - `state.schema.isInline(element)`
-- `state.schema.isIsolating(element)`
 - `state.schema.isObject(element)`
-- `state.schema.isReadOnly(element)`
 - `state.schema.isVoid(element)`
-- `state.schema.isMarkableVoid(element)`
-- `state.schema.isSelectable(element)`
 - `state.schema.property({ key, placement, type? })`
 - `state.schema.assertDocument(document)`
 - `state.schema.assertFragment(children)`

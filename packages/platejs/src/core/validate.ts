@@ -500,8 +500,10 @@ function withUnknownHint(error: unknown): never {
   }
   throw error;
 }
+const unknownOf = (c?: S.SchemaIdentityConfig) =>
+  c?.unknown ?? (S.isNamedSchemaConfig(c) ? 'preserve' : undefined);
 function buildIdentity(
-  base: S.CompiledSchema,
+  elements: readonly string[],
   defs: readonly S.NodeSchema[],
   map: Map<string, S.NodeSchema>,
   cfg?: S.SchemaIdentityConfig,
@@ -513,7 +515,6 @@ function buildIdentity(
     asArr(cfg?.properties)
       .map((x) => sym<S.StorageContractBuilder>(x, S.STORAGE_CONTRACT_BUILDER))
       .find(Boolean);
-  const { elements } = base.getVocabulary();
   const named = S.isNamedSchemaConfig(cfg);
   const flat = defs.every((d) => keys(d).every((k) => k === 'type'));
   const contract = !named && cfg && b ? b(map, cfg, flat) : undefined;
@@ -603,9 +604,10 @@ export function compileSchema(
     if (r) namedRules.set(k, r);
   }
   const deferRoot = Boolean(rootRule) || namedRules.size > 0 || hasCR;
+  const resolvedUnknown = unknownOf(cfg);
   const base = compileBaseSchema(
     baseItems,
-    cfg?.unknown !== undefined ? { unknown: cfg.unknown } : undefined,
+    resolvedUnknown !== undefined ? { unknown: resolvedUnknown } : undefined,
     deferRoot
   );
   const map = base.nodes as Map<string, S.NodeSchema>;
@@ -879,7 +881,13 @@ export function compileSchema(
     ...(cfg?.roots ? { hasNamedRoots: true } : {}),
     hasPropertyDefaults: hasDefaults,
     hasPropertyValidators: hasPV,
-    identity: buildIdentity(base, defs, map, cfg, buildSC),
+    identity: buildIdentity(
+      base.getVocabulary().elements,
+      defs,
+      map,
+      cfg,
+      buildSC
+    ),
     property: (
       q: string | Readonly<{ key?: string; placement?: string; type?: string }>,
       pn?: string
@@ -912,7 +920,7 @@ export function compileSchema(
     ...(rMax !== undefined && { rootMax: rMax }),
     ...(rMin !== undefined && { rootMin: rMin }),
     ...(hasCR && { settleSetRootSelection }),
-    ...(cfg?.unknown !== undefined && { unknown: cfg.unknown }),
+    ...(resolvedUnknown !== undefined && { unknown: resolvedUnknown }),
     validateNodeProps: (n, rep) => {
       const bad = badProp(n);
       if (bad) rep?.(bad.prop);
@@ -1122,6 +1130,7 @@ function compileBaseSchema(
   const rules = new Map<string, CE.ParsedContentRule>();
   let inlRep: S.InlineRepairHooks | undefined;
   let hasInl = false;
+  const resolvedUnknown = unknownOf(explicit);
 
   const addG = (g: string, t: string) => {
     const s = getOrInit(groups, g, () => new Set());
@@ -1233,6 +1242,7 @@ function compileBaseSchema(
     return {
       atom: v,
       inline: inl,
+      isolating: Boolean(d?.isolating),
       markableVoid: mv,
       readOnly: Boolean(d?.readOnly),
       selectable: d?.selectable !== false,
@@ -1312,7 +1322,7 @@ function compileBaseSchema(
     }
     const pol = (v: unknown) => asO(v)?.elements ?? v;
     const ps = new Set(
-      [opts?.unknown, opts?.unknownElements, explicit?.unknown].map(pol)
+      [opts?.unknown, opts?.unknownElements, resolvedUnknown].map(pol)
     );
     const allowU = !ps.has('reject') && (ps.has('preserve') || !map.size);
     const sp = opts?.strictParagraph === true;
@@ -1418,35 +1428,12 @@ function compileBaseSchema(
     ),
     nodes: map,
   });
-  const named = S.isNamedSchemaConfig(explicit);
-  let fp = neS(explicit?.fingerprint);
-  if (!fp) {
-    const baseFp = S.computeSchemaFingerprint(vocab.elements, explicit);
-    const objs = [...map.values()]
-      .filter((d) => d.object === true)
-      .map((d) => d.type)
-      .sort();
-    fp = objs.length
-      ? S.fnv1a64SchemaHex(`${baseFp}|obj:${objs.join(',')}`)
-      : baseFp;
-  }
-  const idVal: S.SchemaIdentity = freeze(
-    named
-      ? {
-          fingerprint: fp,
-          id: explicit.id,
-          kind: 'named' as const,
-          version: S.schemaVersion(explicit),
-        }
-      : {
-          elements: vocab.elements,
-          fingerprint: fp,
-          id: 'default',
-          kind: 'derived' as const,
-          version: 1,
-        }
+  const identity = buildIdentity(
+    vocab.elements,
+    [...map.values()],
+    map,
+    explicit
   );
-  const identity: S.CompiledSchemaIdentity = Object.assign(() => idVal, idVal);
   const info = new Map<string, Record<string, unknown>>();
 
   return {
@@ -1574,7 +1561,7 @@ function compileBaseSchema(
     isVoid: isVd,
     nodes: map,
     property: () => undefined,
-    ...(explicit?.unknown !== undefined && { unknown: explicit.unknown }),
+    ...(resolvedUnknown !== undefined && { unknown: resolvedUnknown }),
   };
 }
 

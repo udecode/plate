@@ -120,7 +120,7 @@ export function UnknownElement({
   );
 }
 
-/** `EditorRoot` / `EditorContent` `renderUnknownElement` adapter for `UnknownElement`. */
+/** `EditorRoot` / `PlateView` `unknownWidget` adapter for `UnknownElement`. */
 export const renderUnknownElement = (props: EditorElementProps) => (
   <UnknownElement {...props} />
 );

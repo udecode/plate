@@ -118,3 +118,7 @@ const ir = compileDocumentIR([
 | `EditorSchemaContractChange` | type | Single change entry with `kind`, `impact`, `path`, and optional `from` / `to`. |
 | `EditorSchemaContractChangeKind` | type | Union of schema contract change classifications. |
 | `EditorPropertyTypes` | type | Derived map of typed element, text, and application schema properties used by `plate generate`. |
+
+## Pro and Business
+
+- **Business CI verification:** [`plate verify`](/docs/business/verify) consumes your compiled `EditorSchemaContract` to run schema-derived document fuzzing, `unknown: 'preserve'` / `unknown: 'reject'` policy probes, view-confinement checks, and static HTML parity in CI. See [Pricing](/pricing).

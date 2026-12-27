@@ -176,6 +176,7 @@ export interface CompiledSchema {
     readonly voidKind?: 'inline' | 'block' | 'markable-inline';
     readonly markableVoid?: boolean;
     readonly inline: boolean;
+    readonly isolating: boolean;
     readonly readOnly: boolean;
     readonly selectable: boolean;
     readonly void: boolean;

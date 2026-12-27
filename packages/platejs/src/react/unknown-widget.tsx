@@ -70,6 +70,7 @@ export function adaptUnknownWidget(
           'data-unknown-element': node.type,
         },
         children: null,
+        editor,
         element: node,
         inline,
       })
