@@ -39,6 +39,8 @@ export const steps = [
     invariant:
       'Paper named schemas allow additive evolution while failing CI on unbumped breaking changes; Space enforces browser/room parity and guards live SyncServer rooms against unbumped fingerprint drift.',
     affected: templateSchemaCompatAffected,
+    // sync-plate.mjs materializes Pro/Business/edge-guard sources covered by private-{space,paper}.
+    readsCoveredBy: ['private-space', 'private-paper'],
     ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
     key: [],
     filesOnly: true,
@@ -220,6 +222,7 @@ export const steps = [
     affected: touches(
       'private-apps/pro-workbench/',
       'api/pro/registry/',
+      'api/scripts/resolve-native-tsc.mjs',
       'business/src/registry/',
       'plate-verify/',
       ...PLATEJS_BUILD_INPUTS

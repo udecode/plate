@@ -333,7 +333,7 @@ export const steps = [
       PROD_GUARD_FULL_TOUCHES(files) ||
       files.some(
         (file) =>
-          /^packages\/(?:cli|platejs|test)\/(?:LICENSE|package\.json)$/u.test(
+          /^packages\/(?:cli|platejs|playwright)\/(?:LICENSE|package\.json)$/u.test(
             file
           ) ||
           ((file.startsWith('apps/www/src/') ||

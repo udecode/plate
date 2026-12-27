@@ -154,7 +154,11 @@ export const steps = [
       'Core package kit exports, contract test reachability, and Plate docs code contracts pass.',
     affected: (files) =>
       source(files) ||
-      touches('content/docs/', 'tooling/scripts/doc-contracts/')(files) ||
+      touches(
+        'content/docs/',
+        'skills/plate/',
+        'tooling/scripts/doc-contracts/'
+      )(files) ||
       files.some((file) => /^packages\/[^/]+\/README\.md$/u.test(file)),
     key: [],
   },
@@ -325,6 +329,7 @@ export const steps = [
             file === 'tooling/scripts/finding-baseline.mjs' ||
             file === 'packages/platejs/scripts/build-initializers.mjs' ||
             file === 'packages/platejs/scripts/build-vnext.mjs' ||
+            file === 'packages/platejs/scripts/platform-source-map.json' ||
             file === 'packages/platejs/scripts/subpath-source-map.json' ||
             file === 'tooling/scripts/vnext-esbuild.mjs' ||
             file.startsWith('tooling/scripts/vnext-esbuild/') ||
