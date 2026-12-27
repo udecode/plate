@@ -24,6 +24,7 @@ import {
   resolveAccountCheckoutState,
   resolveAccountPrimaryAction,
   resolveAccountSeatState,
+  type SetupCopyTarget,
   type SetupProgress,
   type SetupStep,
 } from './account-state-resolvers';
@@ -88,6 +89,10 @@ export function AccountPageContent({
   const t = COPY[locale];
   const accountPath = locale === 'cn' ? '/cn/account' : '/account';
   const [isSetupOpen, setIsSetupOpen] = React.useState(false);
+  const [copiedEnvToken, setCopiedEnvToken] = React.useState<string | null>(
+    null
+  );
+  const [copiedComponents, setCopiedComponents] = React.useState(false);
 
   const sessionState = useAccountSessionState({
     checkoutPlan,
@@ -127,6 +132,26 @@ export function AccountPageContent({
   const githubSignInHref = `${PLATE_API_URL}/sign-in?provider=github&returnTo=${encodeURIComponent(accountPath)}`;
   const googleSignInHref = `${PLATE_API_URL}/sign-in?provider=google&returnTo=${encodeURIComponent(accountPath)}`;
 
+  const hasCopiedEnv = Boolean(
+    visibleCreatedToken && copiedEnvToken === visibleCreatedToken
+  );
+  const handleSetupCopied = React.useCallback(
+    (target: SetupCopyTarget) => {
+      const nextHasCopiedEnv =
+        !visibleCreatedToken || target === 'env' ? true : hasCopiedEnv;
+      const nextHasCopiedComponents =
+        target === 'components' ? true : copiedComponents;
+      if (target === 'env' && visibleCreatedToken) {
+        setCopiedEnvToken(visibleCreatedToken);
+      }
+      if (target === 'components') setCopiedComponents(true);
+      if (nextHasCopiedEnv && nextHasCopiedComponents) {
+        onSetupStep('setup');
+      }
+    },
+    [copiedComponents, hasCopiedEnv, onSetupStep, visibleCreatedToken]
+  );
+
   const seatState = account ? resolveAccountSeatState(account) : null;
   const checkoutState = resolveAccountCheckoutState({
     account,
@@ -137,6 +162,8 @@ export function AccountPageContent({
     visibleCreatedToken,
   });
   const primaryAction = resolveAccountPrimaryAction({
+    hasCopiedComponents: copiedComponents,
+    hasCopiedEnv,
     hasCreatedToken: Boolean(visibleCreatedToken),
     hasExistingKeys: Boolean(account && account.apiKeys.length > 0),
     hasProBlueprints: Boolean(account?.entitlement.hasProBlueprints),
@@ -272,7 +299,7 @@ export function AccountPageContent({
                     onKeyNameChange={actions.setKeyName}
                     onKeyScopePresetChange={actions.setKeyScopePreset}
                     onRevokeKey={(id) => void actions.handleRevokeKey(id)}
-                    onSetupCopied={() => onSetupStep('setup')}
+                    onSetupCopied={handleSetupCopied}
                     onToggleSetup={() => setIsSetupOpen((open) => !open)}
                     primaryAction={primaryAction}
                     revokingKeyId={actions.revokingKeyId}

@@ -212,7 +212,10 @@ export function CatalogRow({
                 command={item.command}
                 copiedLabel={t.copied}
                 copyLabel={t.copy}
-                label={item.syncCommand ? t.install : undefined}
+                label={
+                  item.commandLabel ??
+                  (item.syncCommand ? t.install : undefined)
+                }
                 onCopied={onCopied}
               />
               {item.syncCommand && (

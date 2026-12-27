@@ -19,6 +19,8 @@ export type AccountState =
 
 export type SetupStep = 'install' | 'invite' | 'key' | 'setup';
 
+export type SetupCopyTarget = 'components' | 'env';
+
 export type SetupProgress = Record<SetupStep, boolean>;
 
 export type AccountPrimaryAction =
@@ -194,13 +196,22 @@ export function resolveAccountPrimaryAction(input: {
   isPendingCheckoutBanner: boolean;
   isSetupOpen: boolean;
   showBannerStepAction: boolean;
+  hasCopiedComponents?: boolean;
+  hasCopiedEnv?: boolean;
 }): AccountPrimaryAction {
   if (input.isConfirmingCheckout) return 'none';
   if (input.isPendingCheckoutBanner) return 'banner-refresh';
   if (!input.hasProBlueprints) return 'upgrade-pro';
-  if (input.hasCreatedToken) return 'setup-copy-env';
+  if (input.hasCreatedToken) {
+    if (!input.hasCopiedEnv) return 'setup-copy-env';
+    if (!input.hasCopiedComponents) return 'setup-copy-components';
+  }
   if (input.showBannerStepAction) return 'banner-step';
-  if (input.isSetupOpen && input.hasExistingKeys) {
+  if (
+    input.isSetupOpen &&
+    input.hasExistingKeys &&
+    !input.hasCopiedComponents
+  ) {
     return 'setup-copy-components';
   }
   if (input.isGoogleOrgManager && !input.isSetupOpen) return 'invite-seat';

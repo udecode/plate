@@ -38,6 +38,7 @@ export function getModuleGroups(locale: AccountLocale) {
       return [
         {
           command: getProSliceInstallCommand(slice.name),
+          commandLabel: COPY[locale].install,
           deps: slice.registryDependencies,
           description: cnCopy?.description ?? slice.description,
           docHref: slice.docHref,
@@ -60,6 +61,7 @@ export function getSkillItems(
     const cnCopy = locale === 'cn' ? PRO_SKILL_COPY_CN[skill.name] : null;
     return {
       command: getProSkillSyncCommand(apiUrl, skill.name),
+      commandLabel: COPY[locale].installOrUpdate,
       description: cnCopy?.description ?? skill.description,
       id: skill.name,
       label: skill.name,
@@ -77,6 +79,7 @@ export function getBusinessItems(
       const cnCopy = locale === 'cn' ? BUSINESS_MODULE_COPY_CN[mod.name] : null;
       return {
         command: getBusinessModuleInstallCommand(mod.name),
+        commandLabel: COPY[locale].installOrUpdate,
         deps: mod.registryDependencies,
         description: cnCopy?.description ?? mod.description,
         docHref: mod.docHref,
@@ -90,6 +93,7 @@ export function getBusinessItems(
         locale === 'cn' ? BUSINESS_SKILL_COPY_CN[skill.name] : null;
       return {
         command: getBusinessSkillSyncCommand(apiUrl),
+        commandLabel: COPY[locale].installOrUpdate,
         description: cnCopy?.description ?? skill.description,
         docHref: skill.docHref,
         id: skill.name,
@@ -99,6 +103,7 @@ export function getBusinessItems(
     }),
     {
       command: getPlateVerifyCommand(),
+      commandLabel: COPY[locale].runInCi,
       description: COPY[locale].verifyDescription,
       docHref: '/docs/business/verify',
       id: PLATE_VERIFY_ITEM_ID,

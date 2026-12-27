@@ -13,6 +13,7 @@ export type CatalogItem = {
   id: string;
   label: string;
   summary: string;
+  commandLabel?: string;
   deps?: readonly string[];
   docHref?: string;
   syncCommand?: string;
@@ -44,6 +45,7 @@ export const COPY = {
       'Plate Plus 买家：使用购买时的 GitHub 账号登录即可恢复 Founding Plus。',
     install: '安装',
     installedAutomatically: '安装时自动拉取',
+    installOrUpdate: '安装或更新',
     invitePending: '邀请待发送',
     inviteSent: '邀请已发送 · 去接受',
     keyReady: '密钥就绪',
@@ -56,9 +58,10 @@ export const COPY = {
     proDocs: 'Pro 文档',
     quickInstall: '快速安装',
     quickInstallLead:
-      '使用 plate-plus GitHub 席位克隆模板。源码包与技能命令会读取 .env.local 中的 PLATE_API_KEY。',
+      '使用 plate-plus GitHub 席位克隆模板。源码包与技能命令需要 components.json 中的注册表配置以及 .env.local 中的 PLATE_API_KEY。',
     registryCommandsHeading: '注册表源码包、技能与 CI',
     requires: '依赖',
+    runInCi: '在 CI 中运行',
     seatReady: '席位就绪',
     tabNames: { business: 'Business', modules: 'Pro 源码包', skills: '技能' },
     templateKinds: {
@@ -107,6 +110,7 @@ export const COPY = {
       'Plate Plus buyer? Sign in with the GitHub account you paid with to restore Founding Plus.',
     install: 'Install',
     installedAutomatically: 'Installed automatically',
+    installOrUpdate: 'Install or update',
     invitePending: 'Invite pending',
     inviteSent: 'Invite sent · Accept',
     keyReady: 'Key ready',
@@ -119,9 +123,10 @@ export const COPY = {
     proDocs: 'Pro docs',
     quickInstall: 'Quick install',
     quickInstallLead:
-      'Clone templates with your plate-plus GitHub seat. Source pack and skill commands read PLATE_API_KEY from .env.local.',
+      'Clone templates with your plate-plus GitHub seat. Source packs and skills need the registries in components.json and PLATE_API_KEY in .env.local.',
     registryCommandsHeading: 'Registry source packs, skills & CI',
     requires: 'Requires',
+    runInCi: 'Run in CI',
     seatReady: 'Seat ready',
     tabNames: { business: 'Business', modules: 'Pro packs', skills: 'Skills' },
     templateKinds: {

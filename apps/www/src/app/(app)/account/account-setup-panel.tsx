@@ -9,7 +9,7 @@ import { PLATE_API_URL } from '@/lib/account-session';
 import { cn } from '@/lib/utils';
 
 import { type AccountLocale, getWhoamiCommand } from './account-catalog';
-import { COPY } from './account-page-copy';
+import { COPY, type SetupCopyTarget } from './account-page-copy';
 import { CopyButton } from './catalog-primitives';
 
 const KEY_PLACEHOLDER = '<your-api-key>';
@@ -44,7 +44,7 @@ export function SetupPanel({
   /** The one-time token of a key minted just now, or null for placeholders. */
   token: string | null;
   primaryCopyTarget?: 'components' | 'env' | 'none';
-  onCopied: () => void;
+  onCopied: (target: SetupCopyTarget) => void;
   onDone: () => void;
 }) {
   const t = COPY[locale];
@@ -100,7 +100,7 @@ export function SetupPanel({
               className="w-full max-sm:h-11 sm:w-36 pointer-coarse:h-11"
               copiedLabel={t.copied}
               label={t.copyEnv}
-              onCopied={onCopied}
+              onCopied={() => onCopied('env')}
               text={envLine}
               variant={primaryCopyTarget === 'env' ? 'default' : 'outline'}
             />
@@ -112,7 +112,7 @@ export function SetupPanel({
               className="w-full max-sm:h-11 sm:w-auto sm:rounded-r-none pointer-coarse:h-11 pointer-coarse:after:inset-x-0"
               copiedLabel={t.copied}
               label={t.copyComponents}
-              onCopied={onCopied}
+              onCopied={() => onCopied('components')}
               text={componentsJson}
               variant={
                 primaryCopyTarget === 'components' ? 'default' : 'outline'
@@ -153,7 +153,6 @@ export function SetupPanel({
               className="w-full max-sm:h-11 sm:w-36 pointer-coarse:h-11"
               copiedLabel={t.copied}
               label={t.copyCommand}
-              onCopied={onCopied}
               text={whoamiCommand}
             />
           </div>

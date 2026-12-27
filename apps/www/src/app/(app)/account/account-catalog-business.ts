@@ -191,7 +191,7 @@ export const BUSINESS_CANARY_COUNT = BUSINESS_CANARY_GROUPS.reduce(
 export const BUSINESS_MODULES = [
   {
     description:
-      'Self-hosted security policy kernel (~0.9 MB TypeScript, zero third-party sync dependencies). Enforces wire-level, scoped-lens, and raster redaction, share-link and comment gates, revision-pinned approvals, immutable audit chains with evidence export, SIEM streaming (JSONL, Datadog, Splunk HEC, OCSF), IPv4/IPv6 CIDR allowlists, and SSRF/webhook guards. Space and Paper require this pack alone.',
+      'Self-hosted security policy kernel (~0.9 MB TypeScript, zero third-party sync dependencies). Enforces wire-level, scoped-lens, and raster redaction, share-link and comment gates, revision-pinned approvals, immutable audit chains with evidence export, SIEM streaming (JSONL, Datadog, Splunk HEC, OCSF), IPv4/IPv6 CIDR allowlists, and SSRF/webhook guards. Optional for Space and Paper, which work without it. To harden them, this is the only Business pack to add.',
     docHref: '/docs/business/security-kernel',
     files: [
       'src/server/plate-security/security-kernel/index.ts',
@@ -207,7 +207,7 @@ export const BUSINESS_MODULES = [
   },
   {
     description:
-      'Extends @plate-business/security-kernel with deterministic AI agent policies: propose-only edit confinement, per-run mutation budgets, multi-agent room isolation, context-chip and memory poisoning guards, approval-gated automations, Deep Research egress/DLP firewalls, and strict MCP Apps CSP sandboxes. Plate Agent uses security-kernel plus agent-security.',
+      'Extends @plate-business/security-kernel with deterministic AI agent policies: propose-only edit confinement, per-run mutation budgets, multi-agent room isolation, context-chip and memory poisoning guards, approval-gated automations, Deep Research egress/DLP firewalls, and strict MCP Apps CSP sandboxes. Optional for Plate Agent, which pairs security-kernel with agent-security.',
     docHref: '/docs/business/agent-security',
     files: [
       'src/server/plate-security/agent-security/index.ts',

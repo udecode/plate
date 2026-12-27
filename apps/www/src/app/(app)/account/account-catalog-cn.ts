@@ -183,7 +183,7 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
 > = {
   'agent-security': {
     description:
-      '在 @plate-business/security-kernel 上扩展确定性 AI 智能体安全策略：仅建议编辑隔离、单次运行修改额度、多智能体房间隔离、上下文标签与记忆防投毒、需审批的无人值守自动化、深度研究出站/DLP 防火墙与严格 MCP Apps CSP 沙箱。Plate Agent 使用 security-kernel 加 agent-security。',
+      '在 @plate-business/security-kernel 上扩展确定性 AI 智能体安全策略：仅建议编辑隔离、单次运行修改额度、多智能体房间隔离、上下文标签与记忆防投毒、需审批的无人值守自动化、深度研究出站/DLP 防火墙与严格 MCP Apps CSP 沙箱。Plate Agent 如需 Business 安全能力，可搭配 security-kernel 与 agent-security。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
     summary: '仅建议智能体隔离、修改额度、记忆防投毒、自动化与 MCP Apps 策略',
     title: '智能体安全包',
@@ -204,7 +204,7 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
   },
   'security-kernel': {
     description:
-      '自托管安全策略内核（约 0.9 MB TypeScript 源码，零第三方同步依赖）。强制执行线上级、作用域镜头与光栅图像脱敏、分享链接与评论权限门禁、修订版锁定审批、带证据导出的不可篡改审计链、SIEM 流式传输（JSONL、Datadog、Splunk HEC、OCSF）、IPv4/IPv6 CIDR 白名单以及 SSRF/Webhook 防护。Space 与 Paper 仅需此包。',
+      '自托管安全策略内核（约 0.9 MB TypeScript 源码，零第三方同步依赖）。强制执行线上级、作用域镜头与光栅图像脱敏、分享链接与评论权限门禁、修订版锁定审批、带证据导出的不可篡改审计链、SIEM 流式传输（JSONL、Datadog、Splunk HEC、OCSF）、IPv4/IPv6 CIDR 白名单以及 SSRF/Webhook 防护。Space 与 Paper 无需此包即可运行；如需安全加固，仅添加这一项 Business 包即可。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
     summary: '线上脱敏、审批锁、不可篡改审计链、SIEM 流式传输与 CIDR 白名单',
     title: '安全内核（核心）',

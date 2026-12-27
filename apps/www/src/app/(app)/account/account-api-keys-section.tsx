@@ -25,6 +25,7 @@ import {
   type ApiKeyScopePreset,
   COPY,
   formatDate,
+  type SetupCopyTarget,
 } from './account-page-copy';
 import {
   AccountSectionHeader,
@@ -66,12 +67,15 @@ export function AccountApiKeysSection({
   onKeyNameChange: (value: string) => void;
   onKeyScopePresetChange: (value: ApiKeyScopePreset) => void;
   onRevokeKey: (id: string) => void;
-  onSetupCopied: () => void;
+  onSetupCopied: (target: SetupCopyTarget) => void;
   onToggleSetup: () => void;
 }) {
   const t = COPY[locale];
   const { entitlement } = account;
   const [armedKeyId, setArmedKeyId] = React.useState<string | null>(null);
+  const showFounderSetupCall =
+    entitlement.unlimitedOrgDevs &&
+    !account.apiKeys.some((key) => Boolean(key.lastUsedAt));
 
   return (
     <section
@@ -244,19 +248,21 @@ export function AccountApiKeysSection({
           })
         )}
       </ul>
-      <p
-        className="mt-3 text-xs text-muted-foreground"
-        data-slot="account-founder-setup"
-      >
-        {t.founderSetupLead}{' '}
-        <a
-          className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
-          href={getFounderSetupCallHref()}
+      {showFounderSetupCall && (
+        <p
+          className="mt-3 text-xs text-muted-foreground"
+          data-slot="account-founder-setup"
         >
-          {t.founderSetupLink}
-        </a>
-        {locale === 'cn' ? '。' : '.'}
-      </p>
+          {t.founderSetupLead}{' '}
+          <a
+            className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
+            href={getFounderSetupCallHref()}
+          >
+            {t.founderSetupLink}
+          </a>
+          {locale === 'cn' ? '。' : '.'}
+        </p>
+      )}
     </section>
   );
 }
