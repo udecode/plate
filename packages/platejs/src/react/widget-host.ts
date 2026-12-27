@@ -71,9 +71,7 @@ export function syncWidgetHostElementAttr(
   syncRegistry?: SyncRegistryHostFn,
   readOnly?: boolean
 ): void {
-  const host = hasAttr(hole.container, ATTR_WIDGET_KEY)
-    ? hole.container
-    : hole.container.parentElement;
+  const host = hole.container.parentElement;
   if (!host || !hasAttr(host, ATTR_WIDGET_KEY)) return;
   const key = String(hole.key);
   const { type } = hole.node;

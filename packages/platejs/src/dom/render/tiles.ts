@@ -119,10 +119,9 @@ export function syncExtraAttrs(
 
 const hasInnerNodeKeyOwner = (el: HTMLElement, key: string): boolean => {
   const sel = `[${DT.ATTR_NODE_KEY}="${key}"]`;
-  const owned = `${sel}:not([${DT.ATTR_NODE}="text"])`;
   return Boolean(
     el.querySelector(
-      `[${DT.ATTR_WIDGET_PORTAL}] ${owned}${DT.hasAttr(el, DT.ATTR_WIDGET_KEY) ? `,:scope > ${owned}` : ''}`
+      `[${DT.ATTR_WIDGET_PORTAL}] ${sel}:not([${DT.ATTR_NODE}="text"])`
     ) || el.parentElement?.closest(sel)
   );
 };
