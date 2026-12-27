@@ -476,30 +476,6 @@ function matchTargetExpr(
     (p) => allows(p, el) && matchTargetExpr(base, map, allows, s, p)
   );
 }
-function withUnknownHint(error: unknown): never {
-  if (error instanceof S.EditorSchemaValidationError) {
-    const d0 = error.diagnostics[0] as
-      | { code?: string; message?: string; nodeType?: string }
-      | undefined;
-    if (
-      d0?.code === 'unknown-element' &&
-      (d0.nodeType === 'p' || d0.nodeType === 'paragraph')
-    ) {
-      const hint =
-        d0.nodeType === 'p'
-          ? ' Use "paragraph" instead of "p" (renamed in v54; migrate legacy values with migrateV54).'
-          : ' Ensure ParagraphPlugin (or a "paragraph" element) is registered in the editor schema.';
-      if (!(d0.message ?? '').includes(hint)) {
-        const msg = `${d0.message ?? ''}${hint}`;
-        throw new S.EditorSchemaValidationError(
-          `Persisted document does not match current schema: ${msg}`,
-          [{ ...d0, message: msg }]
-        );
-      }
-    }
-  }
-  throw error;
-}
 const unknownOf = (c?: S.SchemaIdentityConfig) =>
   c?.unknown ?? (S.isNamedSchemaConfig(c) ? 'preserve' : undefined);
 function buildIdentity(
@@ -740,16 +716,10 @@ export function compileSchema(
     frag = false
   ): T.DocumentValue => {
     let valid: T.DocumentValue;
-    try {
-      if (frag) {
-        base.assertFragment(doc as readonly T.Descendant[]);
-        valid = Array.isArray(doc)
-          ? { children: doc }
-          : (doc as T.DocumentValue);
-      } else valid = base.assertDocument(doc, opts);
-    } catch (error) {
-      withUnknownHint(error);
-    }
+    if (frag) {
+      base.assertFragment(doc as readonly T.Descendant[]);
+      valid = Array.isArray(doc) ? { children: doc } : (doc as T.DocumentValue);
+    } else valid = base.assertDocument(doc, opts);
     if (extraWalk) {
       const owned = new Map<string, CE.ParsedContentRule>();
       if (hasCR && isObj(valid.roots)) {
@@ -1192,10 +1162,9 @@ function compileBaseSchema(
       }
     }
   }
+  const blockGroups = ['textBlock', 'core:block-content', 'block'] as const;
   if (!map.has('paragraph')) {
-    for (const g of ['block', 'core:block-content', 'textBlock']) {
-      addG(g, 'paragraph');
-    }
+    for (const g of blockGroups) addG(g, 'paragraph');
   }
 
   const tOf = (x: T.ElementNode | string) => (isS(x) ? x : (x?.type ?? ''));
@@ -1273,6 +1242,20 @@ function compileBaseSchema(
           });
   };
 
+  const fallbackBlock = (p: string): string => {
+    if (
+      (resolvedUnknown === 'reject' && !map.has('paragraph')) ||
+      !allows(p, 'paragraph')
+    ) {
+      for (const g of blockGroups) {
+        for (const k of groups.get(g) ?? []) {
+          if (k !== p && map.has(k) && allows(p, k)) return k;
+        }
+      }
+    }
+    return 'paragraph';
+  };
+
   const defChildT = (p: string): string | null => {
     const d = map.get(p);
     if (d?.defaultChild === 'text') return null;
@@ -1283,7 +1266,7 @@ function compileBaseSchema(
       const tok = r.firstConcreteToken;
       if (tok) t = groups.get(tok)?.values().next().value ?? tok;
     }
-    return t || 'paragraph';
+    return t || fallbackBlock(p);
   };
 
   const mkEl = (
@@ -1487,11 +1470,12 @@ function compileBaseSchema(
     },
     createDefaultChild: (pt) => {
       const p = S.resolveTypeName(pt);
-      const ct = !p || p === 'root' ? 'paragraph' : defChildT(p);
+      const root = !p || p === 'root';
+      const ct = root ? fallbackBlock('root') : defChildT(p);
       if (!ct) return { text: '' };
-      if (p && p !== 'root' && map.has(ct) && ct !== p) {
+      if (map.has(ct) && ct !== p && (!root || ct !== 'paragraph')) {
         try {
-          return mkEl(ct, {}, [p]);
+          return mkEl(ct, {}, root ? [] : [p]);
         } catch {
           // Fall back to an empty element when default-child expansion recurses.
         }

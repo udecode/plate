@@ -331,7 +331,9 @@ function defaultChildren(rt: Runtime) {
       ? (allowed.type ??
         (Array.isArray(allowed.types) ? allowed.types[0] : undefined))
       : undefined);
-  const type = isString(tgt) ? tgt : 'paragraph';
+  const type = isString(tgt)
+    ? tgt
+    : (rt.sc.createDefaultChild('root') as { type: string }).type;
   const pre = rt.sc.rootConstraint?.prefix;
   const props = isPlainRecord(seed.properties) ? seed.properties : {};
   return Array.from({ length: rt.sc.rootMin ?? 1 }, (_, i) =>

@@ -438,10 +438,12 @@ export const pluginShortcuts = (
   if (!merged) return {};
   const out: Record<string, Shortcut> = {};
   for (const [name, raw] of entries(merged)) {
-    if (!raw || U.isFunction(raw)) continue;
+    if (!raw || U.isFunction(raw) || raw.keys === null) continue;
     const { keys: ks, ...rest } = raw;
-    if (ks === null) continue;
-    out[name] = { ...rest, keys: ks !== undefined ? ks : name };
+    out[name] =
+      ks !== undefined || !('keys' in raw)
+        ? { ...rest, keys: ks ?? name }
+        : rest;
   }
   return out;
 };
