@@ -137,9 +137,6 @@ import {
   textString,
   TocPlugin,
   tocUpsert,
-  type UploadKind,
-  UploadPlugin,
-  uploadUpsert,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
 import {
@@ -168,6 +165,7 @@ import {
   useViewStore,
 } from 'platejs/react';
 import { TablePlugin, tableUpsert } from 'platejs/table';
+import { type UploadKind, UploadPlugin, uploadUpsert } from 'platejs/upload';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';

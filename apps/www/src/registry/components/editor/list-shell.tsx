@@ -13,10 +13,10 @@ import {
   PLUGINS,
   provide,
   slotFacet,
-  UploadPlugin,
 } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
 import type { RenderStaticNodeWrapper } from 'platejs/static';
+import { UploadPlugin } from 'platejs/upload';
 import type * as React from 'react';
 
 import { BaseIndentKit } from './indent-config';

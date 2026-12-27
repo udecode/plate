@@ -323,9 +323,9 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   'platejs/diff#computeDiff':
     '"computeDiff" was removed in v54; use compare, prepareDiff, applyDiff, merge, or diffDocumentBlocks from platejs/diff.',
   'platejs/media#PlaceholderPlugin':
-    '"PlaceholderPlugin" was removed from platejs/media in v54; use UploadPlugin from platejs and copied @plate/media UI.',
+    '"PlaceholderPlugin" was removed from platejs/media in v54; use UploadPlugin from platejs/upload and copied @plate/media UI.',
   'platejs/media#PlaceholderProvider':
-    '"PlaceholderProvider" was removed in v54; use UploadPlugin from platejs and copied @plate/media UI.',
+    '"PlaceholderProvider" was removed in v54; use UploadPlugin from platejs/upload and copied @plate/media UI.',
   'platejs/media#setMediaNode':
     '"setMediaNode" was removed in v54; update media properties via editor.update((tx) => nodesSet(tx, patch, { at })) from platejs.',
   'platejs/media#useMediaState':

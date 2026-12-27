@@ -75,7 +75,7 @@ S3 配方使用 `FILES_S3_BUCKET` 和 `FILES_S3_REGION`，凭证由 AWS 凭证�
 
 ```tsx
 import { createFilesClient } from 'files-sdk/client';
-import { UploadPlugin } from 'platejs';
+import { UploadPlugin } from 'platejs/upload';
 import { createEditor, nodeView } from 'platejs/react';
 
 import { UploadElement } from '@/components/editor/upload';
@@ -161,7 +161,8 @@ uploadFitsAfter(editor, draftKey);
 `submit` 把草稿作为块插入。如果容器要把每个草稿包在自己的元素中，例如图库卡片或白板的[图片图形](/cn/docs/board#图片文件)，就由容器自己插入草稿。在同一次更新中，先用 `admit` 检查批次，插入它返回的草稿，再用 `fill` 指明每个文件的草稿：
 
 ```ts
-import { blocksInsert, uploadAdmit, UploadPlugin } from 'platejs';
+import { blocksInsert } from 'platejs';
+import { uploadAdmit, UploadPlugin } from 'platejs/upload';
 
 editor.update((tx) => {
   const batch = uploadAdmit(tx, files, { kind: 'image' });
@@ -264,7 +265,7 @@ export const MyFileDropPlugin = definePlugin({ key: 'myFileDrop', build() { retu
 ```tsx title="blob-upload-editor.tsx" showLineNumbers
 import { createEditor, nodeView } from 'platejs/react';
 import { indexedDbStorageAdapter } from 'platejs/sync';
-import { UploadPlugin } from 'platejs';
+import { UploadPlugin } from 'platejs/upload';
 import {
   createBlobStore,
   createBlobUploadHandler,

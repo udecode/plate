@@ -71,4 +71,3 @@ export * from '../../features/math';
 export * from '../../features/mention';
 export * from '../../features/non-printing';
 export * from '../../features/toc';
-export * from '../../features/upload';

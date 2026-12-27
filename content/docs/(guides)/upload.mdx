@@ -84,7 +84,7 @@ media URL. You can call any upload backend, including a copied `files-sdk` clien
 
 ```tsx
 import { createFilesClient } from 'files-sdk/client';
-import { UploadPlugin } from 'platejs';
+import { UploadPlugin } from 'platejs/upload';
 import { createEditor, nodeView } from 'platejs/react';
 
 import { UploadElement } from '@/components/editor/upload';
@@ -156,12 +156,14 @@ import {
   type Editor,
   getPluginStore,
   type NodeKey,
+} from 'platejs';
+import {
   uploadCancel,
   uploadFitsAfter,
   UploadPlugin,
   uploadRetry,
   uploadSubmit,
-} from 'platejs';
+} from 'platejs/upload';
 
 export function manageUploads(
   editor: Editor,
@@ -228,7 +230,8 @@ update, check the batch with `admit`, insert the drafts it returns, then name
 each file's draft with `fill`:
 
 ```ts
-import { blocksInsert, type Editor, uploadAdmit } from 'platejs';
+import { blocksInsert, type Editor } from 'platejs';
+import { uploadAdmit } from 'platejs/upload';
 
 export function insertImageCards(editor: Editor, files: FileList | File[]) {
   editor.update((tx) => {
@@ -393,7 +396,7 @@ For local-first or multi-document workspaces, use `createBlobUploadHandler` from
 ```tsx title="blob-upload-editor.tsx" showLineNumbers
 import { createEditor, nodeView } from 'platejs/react';
 import { indexedDbStorageAdapter } from 'platejs/sync';
-import { UploadPlugin } from 'platejs';
+import { UploadPlugin } from 'platejs/upload';
 import {
   createBlobStore,
   createBlobUploadHandler,

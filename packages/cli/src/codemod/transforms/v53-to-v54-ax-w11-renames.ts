@@ -143,7 +143,6 @@ const AX_W11_BASE_PLUGIN_TARGET_MODULES: Readonly<Record<string, string>> = {
   'platejs/mention': 'platejs',
   'platejs/reference': 'platejs/labs/reference',
   'platejs/toc': 'platejs',
-  'platejs/upload': 'platejs',
 };
 
 export const buildAxW11BasePluginRenames = (): Record<

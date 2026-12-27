@@ -96,11 +96,9 @@ export const platejsEntrypointsTZ = {
     )
   ),
   upload: headless(
-    privateDirectory(
-      'features/upload',
-      ['core', 'dnd', 'dom', 'interchange'],
-      []
-    )
+    directory('features/upload', ['core', 'dnd', 'dom', 'interchange'], [], {
+      runtimeProof: 'plate-plugin',
+    })
   ),
   'workspace-core': headless(
     privateDirectory(

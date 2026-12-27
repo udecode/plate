@@ -190,7 +190,6 @@ export const platejsEntrypointsFS = {
         'non-printing',
         'table',
         'toc',
-        'upload',
       ],
       []
     )

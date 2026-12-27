@@ -245,9 +245,6 @@
     },
     {
       "path": "./toc.json"
-    },
-    {
-      "path": "./upload.json"
     }
   ]
 }

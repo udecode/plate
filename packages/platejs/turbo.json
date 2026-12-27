@@ -419,6 +419,7 @@
     "source-hash:partition:dnd-react": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:dnd",
         "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:tsconfig"
@@ -816,6 +817,7 @@
       "dependsOn": [
         "source-hash:partition:labs-board",
         "source-hash:partition:react",
+        "source-hash:partition:upload",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1621,11 +1623,11 @@
         "source-hash:partition:find",
         "source-hash:partition:footnote",
         "source-hash:partition:history",
+        "source-hash:partition:html",
         "source-hash:partition:math",
         "source-hash:partition:mention",
         "source-hash:partition:non-printing",
         "source-hash:partition:toc",
-        "source-hash:partition:upload",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2919,6 +2921,7 @@
         "$TURBO_ROOT$/packages/platejs/src/features/prompt-editor/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/reference/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/table/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/features/upload/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/format-blocks/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/guardrails/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/history/index.ts",
@@ -3760,6 +3763,7 @@
         "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -3818,6 +3822,7 @@
     "test:partition:dnd": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:dnd",
         "source-hash:partition:lock",
         "source-hash:partition:table",
         "source-hash:partition:test",
@@ -3989,6 +3994,7 @@
         "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -4290,6 +4296,7 @@
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -5074,6 +5081,7 @@
         "source-hash:partition:media",
         "source-hash:partition:table",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -5287,6 +5295,7 @@
       "dependsOn": [
         "source-hash:partition:ai",
         "source-hash:partition:comments-react",
+        "source-hash:partition:dnd",
         "source-hash:partition:field-react",
         "source-hash:partition:labs-board",
         "source-hash:partition:labs-workspace-react",
@@ -6223,6 +6232,7 @@
         "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -6252,6 +6262,7 @@
         "source-hash:partition:labs-workspace",
         "source-hash:partition:media",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -6461,6 +6472,7 @@
         "source-hash:partition:database",
         "source-hash:partition:database-react",
         "source-hash:partition:database-records",
+        "source-hash:partition:dnd",
         "source-hash:partition:dnd-react",
         "source-hash:partition:docx",
         "source-hash:partition:field",
@@ -6482,6 +6494,7 @@
         "source-hash:partition:table",
         "source-hash:partition:table-react",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-files:callout",
         "source-hash:test-files:column",
         "source-hash:test-files:comments",
@@ -6548,6 +6561,7 @@
         "source-hash:partition:table",
         "source-hash:partition:table-react",
         "source-hash:partition:test",
+        "source-hash:partition:upload",
         "source-hash:test-files:docx-core",
         "source-hash:test-files:docx-export",
         "source-hash:test-files:docx-import",

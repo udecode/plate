@@ -17,6 +17,14 @@ const plateHtmlParserSourceEntry = path.join(
   repoRoot,
   'packages/platejs/src/html/server/index.ts'
 );
+const plateDndPlatformSourceEntry = path.join(
+  repoRoot,
+  'packages/platejs/src/features/dnd/dnd-pointer.ts'
+);
+const plateHtmlPlatformSourceEntry = path.join(
+  repoRoot,
+  'packages/platejs/src/html/browser-platform.ts'
+);
 const plateE2eSourceEntry = path.join(
   repoRoot,
   'tooling/e2e/playwright/index.ts'
@@ -28,6 +36,12 @@ Bun.plugin({
   setup(build) {
     build.onResolve({ filter: /^#html-parser$/ }, () => ({
       path: plateHtmlParserSourceEntry,
+    }));
+    build.onResolve({ filter: /^#dnd-platform-source$/ }, () => ({
+      path: plateDndPlatformSourceEntry,
+    }));
+    build.onResolve({ filter: /^#html-platform-source$/ }, () => ({
+      path: plateHtmlPlatformSourceEntry,
     }));
     build.onResolve({ filter: /^#plate-e2e$/ }, () => ({
       path: plateE2eSourceEntry,

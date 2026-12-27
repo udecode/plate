@@ -7,16 +7,10 @@ import {
   ImageIcon,
   LinkIcon,
 } from 'lucide-react';
-import {
-  focusEditor,
-  hasPlugin,
-  PLUGINS,
-  type UploadKind,
-  UploadPlugin,
-  uploadSubmit,
-} from 'platejs';
+import { focusEditor, hasPlugin, PLUGINS } from 'platejs';
 import type { AudioPlugin } from 'platejs/media';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
+import { type UploadKind, UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
 import { useFilePicker } from 'use-file-picker';
 

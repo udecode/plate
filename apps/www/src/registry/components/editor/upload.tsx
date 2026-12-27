@@ -12,13 +12,6 @@ import {
   nodesSet,
   nodesUnset,
   pluginElementType,
-  uploadCancel,
-  type UploadFailure,
-  uploadFitsAfter,
-  type UploadKind,
-  UploadPlugin,
-  uploadRetry,
-  uploadSubmit,
 } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import {
@@ -40,6 +33,15 @@ import {
   type EditorElementProps,
   nodeView,
 } from 'platejs/react';
+import {
+  uploadCancel,
+  type UploadFailure,
+  uploadFitsAfter,
+  type UploadKind,
+  UploadPlugin,
+  uploadRetry,
+  uploadSubmit,
+} from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';

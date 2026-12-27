@@ -17,7 +17,6 @@ import {
   focusEditor,
   hasPlugin,
   ReplaceSlice,
-  UploadPlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -41,6 +40,7 @@ import {
   useEditorSelector,
   useModelEditor,
 } from 'platejs/react';
+import { UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
 

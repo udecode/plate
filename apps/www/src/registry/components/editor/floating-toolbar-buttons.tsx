@@ -66,8 +66,6 @@ import {
   transferCheck,
   transferMove,
   transferNodes,
-  UploadPlugin,
-  uploadSubmit,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
 import { authoredSetView, authoredView } from 'platejs/authored';
@@ -117,6 +115,7 @@ import {
   textAlignClear,
   textAlignSet,
 } from 'platejs/react';
+import { UploadPlugin, uploadSubmit } from 'platejs/upload';
 import * as React from 'react';
 
 import {

@@ -152,6 +152,7 @@ function buildLiveVnext() {
       './sync',
       './sync/local',
       './labs/diagnostics',
+      './upload',
     ].map(subpathEntryName);
 
     const external = new Set([

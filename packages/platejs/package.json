@@ -42,7 +42,6 @@
     "#dnd-platform": {
       "workerd": "./dist/dnd/platform.js",
       "worker": "./dist/dnd/platform.js",
-      "bun": "./dist/dnd/browser-platform.js",
       "browser": "./dist/dnd/browser-platform.js",
       "node": "./dist/dnd/platform.js",
       "default": "./dist/dnd/platform.js"
@@ -50,7 +49,6 @@
     "#dnd-platform-source": {
       "workerd": "./src/features/dnd/platform.ts",
       "worker": "./src/features/dnd/platform.ts",
-      "bun": "./src/features/dnd/dnd-pointer.ts",
       "browser": "./src/features/dnd/dnd-pointer.ts",
       "node": "./src/features/dnd/platform.ts",
       "default": "./src/features/dnd/platform.ts"
@@ -58,7 +56,6 @@
     "#html-platform": {
       "workerd": "./dist/html/platform.js",
       "worker": "./dist/html/platform.js",
-      "bun": "./dist/html/browser-platform.js",
       "browser": "./dist/html/browser-platform.js",
       "node": "./dist/html/platform.js",
       "default": "./dist/html/platform.js"
@@ -66,7 +63,6 @@
     "#html-platform-source": {
       "workerd": "./src/html/platform.ts",
       "worker": "./src/html/platform.ts",
-      "bun": "./src/html/browser-platform.ts",
       "browser": "./src/html/browser-platform.ts",
       "node": "./src/html/platform.ts",
       "default": "./src/html/platform.ts"
@@ -525,6 +521,11 @@
       "import": "./dist/test/index.js",
       "default": "./dist/test/index.js"
     },
+    "./upload": {
+      "types": "./dist/upload/index.d.ts",
+      "import": "./dist/upload/index.js",
+      "default": "./dist/upload/index.js"
+    },
     "./virtualized": {
       "types": "./dist/virtualized/index.d.ts",
       "import": "./dist/virtualized/index.js",
@@ -537,7 +538,6 @@
       "#dnd-platform": {
         "workerd": "./dist/dnd/platform.js",
         "worker": "./dist/dnd/platform.js",
-        "bun": "./dist/dnd/browser-platform.js",
         "browser": "./dist/dnd/browser-platform.js",
         "node": "./dist/dnd/platform.js",
         "default": "./dist/dnd/platform.js"
@@ -545,7 +545,6 @@
       "#html-platform": {
         "workerd": "./dist/html/platform.js",
         "worker": "./dist/html/platform.js",
-        "bun": "./dist/html/browser-platform.js",
         "browser": "./dist/html/browser-platform.js",
         "node": "./dist/html/platform.js",
         "default": "./dist/html/platform.js"

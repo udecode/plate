@@ -1,5 +1,6 @@
-import { TextAlignPlugin, UploadPlugin } from 'platejs';
+import { TextAlignPlugin } from 'platejs';
 import { HtmlPlugin } from 'platejs/html';
+import { UploadPlugin } from 'platejs/upload';
 
 import { alignConfig } from './align-config';
 import { BaseBasicBlocksKit } from './basic-blocks-spec';

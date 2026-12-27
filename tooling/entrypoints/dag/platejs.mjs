@@ -23,7 +23,6 @@ export const rootFeatureDependencies = Object.freeze({
   mention: [],
   'non-printing': [],
   toc: [],
-  upload: [],
 });
 export const publicFeatureDependencies = Object.freeze({
   comments: [],
@@ -38,6 +37,7 @@ export const publicFeatureDependencies = Object.freeze({
   lock: [],
   media: [],
   table: [],
+  upload: [],
 });
 export const publicFeatureReactEntrypoints = Object.freeze([
   'comments',

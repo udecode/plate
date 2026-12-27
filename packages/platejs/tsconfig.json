@@ -104,6 +104,7 @@
       "platejs/table": ["./src/features/table/index.ts"],
       "platejs/table/react": ["./src/subpaths/table/react/index.ts"],
       "platejs/test": ["./src/test/index.ts"],
+      "platejs/upload": ["./src/features/upload/index.ts"],
       "platejs/virtualized": ["./src/subpaths/virtualized/react/index.ts"]
     }
   },
