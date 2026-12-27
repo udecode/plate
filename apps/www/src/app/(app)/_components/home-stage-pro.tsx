@@ -149,13 +149,13 @@ export function ProMobilePreview({
           {meta.value[locale]}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild size="sm">
+          <Button asChild className="shadow-none" size="sm" variant="outline">
             <a href={template.demoHref} rel="noreferrer" target="_blank">
               {copy.newTab}
               <ArrowUpRightIcon className="size-3.5" />
             </a>
           </Button>
-          <Button asChild size="sm" variant="outline">
+          <Button asChild size="sm" variant="ghost">
             <Link href={proPricingHref(app, locale)}>{copy.pricing}</Link>
           </Button>
         </div>
