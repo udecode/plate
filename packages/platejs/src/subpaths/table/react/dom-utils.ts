@@ -210,10 +210,20 @@ const DEFAULT_AUTHORED_VIEW = {
 export function readAuthoredViewState(editor: Editor | null | undefined) {
   if (!editor) return DEFAULT_AUTHORED_VIEW;
   try {
-    const port = editor.getPort(AuthoredPolicyPort);
+    const port = editor.getPort(AuthoredPolicyPort) as
+      | {
+          readonly getMode: () => 'editing' | 'suggesting';
+          readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
+        }
+      | undefined;
     const viewAuthored = getEditorViewAuthored(editor);
     if (!port && !viewAuthored) return DEFAULT_AUTHORED_VIEW;
-    const av = viewAuthored ?? port?.getView() ?? { intent: 'edit' };
+    const vm = port?.getViewMode?.() ?? 'raw';
+    const av =
+      viewAuthored ??
+      (vm === 'accepted' || vm === 'proposed'
+        ? { preview: vm }
+        : { intent: port?.getMode() === 'suggesting' ? 'propose' : 'edit' });
     const rawPreview =
       'preview' in av
         ? (av as { readonly preview?: unknown }).preview

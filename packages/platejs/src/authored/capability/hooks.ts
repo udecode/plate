@@ -3,13 +3,21 @@ import { invertSteps } from '../../core/steps';
 import { isTrustedEditorInit } from '../../core/trusted-remote';
 import type { AuthoredApi, AuthoredState } from '../contracts';
 import {
+  filterRecordsSuggestions,
   mapSafeRoots,
   prepareAuthoredProjection,
   prepareViewBlocksForAuthored,
+  remapSuggestionsToViewIndices,
   restoreStubbedBlocks,
   toReadView,
 } from '../pre-view';
+import {
+  readSuggestionsFromRecords,
+  readSuggestionsFromValue,
+  type SuggestionRecord,
+} from '../projection';
 import { resolveProjectedAuthoredList } from '../projection-document';
+import { buildRemapRecordSteps, stepAffectsPositions } from '../remap';
 import {
   getDocVerdicts,
   isPlainRecord,
@@ -18,6 +26,7 @@ import {
 import { AUTHORED_OUTCOMES, resolveAuthoredOutcomeEditor } from '../view-state';
 import {
   type AuthoredSession,
+  collectTouchedSuggestionIds,
   getHostEditor,
   pushDecisionRewindEntry,
   resetSessionTxFlags,
@@ -28,6 +37,16 @@ type AuthoredSessionHooks = ReturnType<
   CapabilitySlot<AuthoredState, AuthoredApi>['createSessionState']
 >;
 
+const SKIP_REMAP_ORIGINS = new Set<string | undefined>([
+  'authored:accept',
+  'authored:reject',
+  'authored:remap',
+  'authored:rewind',
+  'history:redo',
+  'history:undo',
+  'read:invalidate',
+]);
+
 export function handleOnAbort(session: AuthoredSession): void {
   resetSessionTxFlags(session);
 }
@@ -36,7 +55,9 @@ export function handleOnCommit(
   session: AuthoredSession,
   commit: Parameters<NonNullable<AuthoredSessionHooks['onCommit']>>[0]
 ): void {
-  const wasCollaboration = Boolean(commit.tags?.includes('collaboration'));
+  const wasCollaboration =
+    session.txCollaborationBypass ||
+    Boolean(commit.tags?.includes('collaboration'));
   resetSessionTxFlags(session);
   if (commit.sessionSwapped) {
     session.sessionHasInlineAuthored = null;
@@ -106,15 +127,41 @@ export function handleOnCommit(
       }
     }
   }
+  if (
+    commit.steps.some((step) => session.remappedStepObjects.has(step)) ||
+    SKIP_REMAP_ORIGINS.has(origin) ||
+    Boolean(commit.tags?.includes('collaboration-snapshot')) ||
+    !commit.steps.some(stepAffectsPositions)
+  ) {
+    return;
+  }
+  const liveSuggestions = readSuggestionsFromValue(commit.after);
+  if (liveSuggestions.length === 0) return;
+
+  const remapSteps = buildRemapRecordSteps(
+    liveSuggestions,
+    commit.steps,
+    commit.after,
+    collectTouchedSuggestionIds(commit.steps)
+  );
+  if (remapSteps.length > 0) {
+    session.inInternalRemap = true;
+    try {
+      session.host.applySteps(remapSteps, {
+        origin: 'authored:remap',
+        save: false,
+      });
+    } finally {
+      session.inInternalRemap = false;
+    }
+  }
 }
 
 export function handleProjectRead(
   session: AuthoredSession,
   view: ReadView
 ): ReadView {
-  const curView = session.state.view;
-  const activePreview = 'preview' in curView ? curView.preview : undefined;
-  if (!activePreview) return view;
+  if (session.state.viewMode === 'raw') return view;
   const rawDoc = session.host.getValue();
   const rawView = toReadView(rawDoc, view.selection, view.storedMarks);
   const preView = runPreLens(session, rawView);
@@ -125,39 +172,53 @@ export function handleProjectRead(
     view.children !== rawDoc.children ||
     (!(viewRootsEmpty && rawRootsEmpty) && view.roots !== rawDoc.roots);
 
+  const activeViewMode = session.state.viewMode;
   const verdicts = getDocVerdicts(view.records);
   const pendingIds = new Set<string>();
   const counter = { value: 1 };
-  const projectList = (nodes: readonly Descendant[]) =>
+  const projectList = (
+    nodes: readonly Descendant[],
+    sugs: readonly SuggestionRecord[],
+    rootKey?: string
+  ) =>
     resolveProjectedAuthoredList(
       nodes,
-      activePreview,
+      sugs,
+      activeViewMode,
       pendingIds,
       counter,
       verdicts,
       undefined,
-      false
+      false,
+      rootKey
     );
 
   if (!preChanged && !viewShiftedFromRaw) {
+    const viewSugs = readSuggestionsFromRecords(view.records);
     return {
       ...view,
-      children: projectList(view.children),
+      children: projectList(view.children, viewSugs),
       roots: viewRootsEmpty
         ? view.roots
-        : mapSafeRoots(view.roots, (_rKey, nodes) => projectList(nodes)),
+        : mapSafeRoots(view.roots, (rKey, nodes) =>
+            projectList(nodes, viewSugs, rKey)
+          ),
     };
   }
 
   const prepared = preChanged
     ? prepareAuthoredProjection(rawDoc.children, rawDoc.roots, preView)
     : null;
+  const candidateSuggestions = prepared
+    ? prepared.suggestions
+    : readSuggestionsFromRecords(view.records);
   const stubToRestore = new WeakMap<object, Descendant>();
   const projectGuardedList = (
     viewNodes: readonly Descendant[],
     rawNodes: readonly Descendant[],
     perm: ReadonlyMap<number, Descendant> | null,
-    masked: ReadonlySet<number> | null
+    masked: ReadonlySet<number> | null,
+    rootKey?: string
   ) => {
     const prep = prepareViewBlocksForAuthored(
       viewNodes,
@@ -166,7 +227,18 @@ export function handleProjectRead(
       masked,
       stubToRestore
     );
-    return restoreStubbedBlocks(projectList(prep.workingNodes), stubToRestore);
+    return restoreStubbedBlocks(
+      projectList(
+        prep.workingNodes,
+        remapSuggestionsToViewIndices(
+          candidateSuggestions,
+          prep.rawToView,
+          rootKey
+        ),
+        rootKey
+      ),
+      stubToRestore
+    );
   };
   return {
     ...view,
@@ -176,6 +248,9 @@ export function handleProjectRead(
       prepared?.permittedMain ?? null,
       prepared?.maskedMain ?? null
     ),
+    records: prepared
+      ? filterRecordsSuggestions(view.records, prepared.suggestions)
+      : view.records,
     roots: viewRootsEmpty
       ? view.roots
       : mapSafeRoots(view.roots, (rKey, nodes) =>
@@ -187,7 +262,8 @@ export function handleProjectRead(
                   ? rawDoc.roots[rKey]
                   : [],
                 prepared?.permittedRoots.get(rKey) ?? null,
-                prepared?.maskedRoots.get(rKey) ?? null
+                prepared?.maskedRoots.get(rKey) ?? null,
+                rKey
               )
         ),
   };

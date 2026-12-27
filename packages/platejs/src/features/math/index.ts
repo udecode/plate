@@ -289,8 +289,7 @@ const runInlineMathRuleAtPoint = (
   }
 
   // Case 1: Opening `$` is in the same text leaf (fast path)
-  const leafStruck = isStruckAuthoredText(leaf);
-  const beforeClose = leafStruck ? '' : leaf.text.slice(0, closeOffset - 1);
+  const beforeClose = leaf.text.slice(0, closeOffset - 1);
   const sameLeafOpen = beforeClose.lastIndexOf('$');
   if (sameLeafOpen !== -1) {
     const latex = beforeClose.slice(sameLeafOpen + 1);
@@ -412,15 +411,6 @@ const runInlineMathRuleAtPoint = (
         continue;
       }
       if (isStruckAuthoredText(child)) {
-        if (i === leafIdx && isTextNode(child)) {
-          const kept =
-            child.text.slice(0, closeOffset - 1) +
-            child.text.slice(closeOffset);
-          nextChildren.push({ ...child, text: kept });
-          nextChildren.push(eqNode);
-          nextChildren.push({ text: '' });
-          continue;
-        }
         nextChildren.push(child);
         continue;
       }

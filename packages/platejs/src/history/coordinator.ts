@@ -1,8 +1,9 @@
 import type { Editor } from '../core/editor';
 import { bindHistoryCoordinator } from '../core/history-coordinator-binding';
 import { HistoryReplayPort, type HistoryReplayPortApi } from '../core/ports';
-import type { Commit } from '../core/types';
-import type { HistoryJSON, HistorySnapshot } from './types';
+import type { Commit, HistoryEntryView, Selection, Step } from '../core/types';
+import { type LinearEntry, linearRecorders } from './runtime';
+import type { HistoryJSON, HistorySnapshot } from './snapshot-types';
 
 type SnapshotCapableHistoryPort = HistoryReplayPortApi & {
   readonly restore?: (snapshot: HistorySnapshot) => boolean;
@@ -19,15 +20,70 @@ const EMPTY_HISTORY_JSON: HistoryJSON = {
 const getHistoryPort = (editor: Editor) =>
   editor.getPort(HistoryReplayPort) as SnapshotCapableHistoryPort | undefined;
 
-const readEditorHistoryJSON = (editor: Editor): HistoryJSON =>
-  (getHistoryPort(editor)?.toJSON?.() as HistoryJSON | undefined) ??
-  EMPTY_HISTORY_JSON;
+const readEditorHistoryJSON = (editor: Editor): HistoryJSON => {
+  const port = getHistoryPort(editor);
+  if (port?.toJSON) return port.toJSON() as HistoryJSON;
+  const lin = port ? linearRecorders.get(port) : undefined;
+  if (!lin) return EMPTY_HISTORY_JSON;
+  const inv = lin.host.steps.invertSteps;
+  const ser = (st: readonly LinearEntry[], flip: boolean) =>
+    st.map((e) => ({
+      ...e.view,
+      effects: e.effects.map(({ label }) => ({ label })),
+      selectionAfter: e.selectionAfter,
+      selectionBefore: e.selectionBefore,
+      steps: flip ? inv(e.steps) : e.steps,
+    }));
+  return {
+    redos: ser(lin.instance.state.redoStack, false),
+    schema: {},
+    undos: ser(lin.instance.state.undoStack, true),
+    version: 9,
+  };
+};
 
 const restoreEditorHistorySnapshot = (
   editor: Editor,
   snapshot: HistorySnapshot,
-  _preserveActiveBatch = false
-): boolean => Boolean(getHistoryPort(editor)?.restore?.(snapshot));
+  preserveActiveBatch = false
+): boolean => {
+  const port = getHistoryPort(editor);
+  if (port?.restore) return port.restore(snapshot);
+  const lin = port ? linearRecorders.get(port) : undefined;
+  if (!lin) return false;
+  const inv = lin.host.steps.invertSteps;
+  const { redoStack, undoStack } = lin.instance.state;
+  const limit = Math.max(0, Math.floor(lin.options.maxDepth ?? 100));
+  lin.effects.length = 0;
+  undoStack.length = 0;
+  redoStack.length = 0;
+  for (const [st, flip, raw] of [
+    [undoStack, true, snapshot.undos],
+    [redoStack, false, snapshot.redos],
+  ] as const) {
+    if (limit <= 0) continue;
+    for (const item of raw.slice(-limit)) {
+      const r = (item ?? {}) as Record<string, unknown>;
+      const s = Array.isArray(r.steps) ? (r.steps as Step[]).slice() : [];
+      st.push({
+        effects: [],
+        selectionAfter: (r.selectionAfter as Selection | null) ?? null,
+        selectionBefore: (r.selectionBefore as Selection | null) ?? null,
+        steps: flip ? inv(s) : s,
+        view: {
+          effects: [],
+          id: lin.nextId?.() ?? 0,
+          ...(typeof r.origin === 'string' && { origin: r.origin }),
+          timestamp: typeof r.timestamp === 'number' ? r.timestamp : 0,
+          ...(typeof r.userId === 'string' && { userId: r.userId }),
+        } as HistoryEntryView,
+      });
+    }
+  }
+  if (!preserveActiveBatch) lin.markSeparate?.();
+  for (const fn of lin.listeners) fn();
+  return true;
+};
 
 /** Return value reported by a custom history coordinator action callback. */
 export type HistoryCoordinatorActionResult =

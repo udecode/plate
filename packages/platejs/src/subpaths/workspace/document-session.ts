@@ -216,7 +216,9 @@ export const createDocumentHistoryEffectHandler = <TStep>(
       !('register' in port) ||
       typeof (port as { readonly register?: unknown }).register !== 'function'
     ) {
-      throw new Error('Document history effect replay requires HistoryPlugin.');
+      throw new Error(
+        'Document history effect replay requires CollabHistoryPlugin or SyncPlugin.'
+      );
     }
 
     return historyRegister(editor, effect, {

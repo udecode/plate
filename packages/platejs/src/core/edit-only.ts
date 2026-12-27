@@ -1,7 +1,9 @@
+import { EDITOR_INTERNALS } from './commit-pipeline';
+import type { Editor } from './editor-types';
 import { facet } from './facet';
 import { editOnlyFacet } from './facets';
 import { isObj } from './plugin-utils';
-import type { Reader } from './read-state';
+import type { Reader } from './reader';
 
 /** Plugin surface gated by `editOnlyFacet` in read-only views. */
 export type EditOnlyPart =
@@ -31,5 +33,24 @@ export const editOnly = (
     flag === true ||
     (isObj(flag) &&
       (flag as Partial<Record<EditOnlyPart, boolean>>)[part] !== false)
+  );
+};
+
+/** Returns whether interactive shortcuts and edit-only DOM handlers are suppressed on `editor`. */
+export const isViewEventsReadOnly = (
+  editor: Editor | null | undefined,
+  readOnly?: boolean
+): boolean => {
+  if (readOnly || editor?.state.readOnly) return true;
+  const v = editor && EDITOR_INTERNALS.get(editor);
+  return Boolean(
+    v?.getActiveProjectionMode?.() ||
+    v
+      ?.getViewScopeChain?.()
+      .some(
+        ({ lens }) =>
+          (lens?.definition as { blocks?: { readOnly?: unknown } } | undefined)
+            ?.blocks?.readOnly === true
+      )
   );
 };

@@ -7,7 +7,7 @@ import {
   keymapFacet,
   type PluginShortcutHandler,
 } from '../../core';
-import { isViewEventsReadOnly } from '../../core/commit-pipeline';
+import { isViewEventsReadOnly } from '../../core/edit-only';
 import { eventHotkeyKeys, isAltGraphEvent } from '../hotkey-match.internal';
 import { usesAppleDOMHotkeys } from '../platform';
 import { historyKey } from './android';

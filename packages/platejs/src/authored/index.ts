@@ -19,6 +19,8 @@ export {
   type AuthoredFormatProjection,
   type AuthoredProjectionDiagnostic,
   projectAuthoredDocument,
+  projectAuthoredNodes,
+  type SuggestionRecord,
 } from './projection';
 export * from './types';
 export { AuthoredCollabPlugin } from './collab';

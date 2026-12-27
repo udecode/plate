@@ -84,6 +84,56 @@ function findProjectedForRawIndex(
     : null;
 }
 
+function isRawPathVisibleUnmasked(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  path: readonly unknown[]
+): boolean {
+  if (!path.length) return false;
+  let curRaw = rawList;
+  let curProj = projList;
+  let parentRaw: Descendant | null = null;
+  let parentProj: Descendant | null = null;
+  let matchedRaw: Descendant | null = null;
+  let matchedProj: Descendant | null = null;
+  for (let d = 0; d < path.length; d += 1) {
+    const idx = path[d];
+    const rawNode =
+      typeof idx === 'number' && Number.isInteger(idx)
+        ? curRaw[idx]
+        : undefined;
+    const projNode = rawNode
+      ? findProjectedForRawIndex(curRaw, curProj, idx as number)
+      : null;
+    if (!rawNode || !projNode) return false;
+    [parentRaw, parentProj, matchedRaw, matchedProj] = [
+      matchedRaw,
+      matchedProj,
+      rawNode,
+      projNode,
+    ];
+    if (d + 1 < path.length) {
+      if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
+      [curRaw, curProj] = [rawNode.children, projNode.children];
+    }
+  }
+  if (!matchedRaw || !matchedProj) return false;
+  if (isTextNode(matchedRaw)) {
+    return (
+      isTextNode(matchedProj) &&
+      matchedProj.text === matchedRaw.text &&
+      (!parentRaw ||
+        !parentProj ||
+        parentProj === parentRaw ||
+        getPlainText([parentProj]) === getPlainText([parentRaw]))
+    );
+  }
+  return (
+    matchedProj === matchedRaw ||
+    getPlainText([matchedProj]) === getPlainText([matchedRaw])
+  );
+}
+
 export * from './sensitivity';
 export * from './sensitivity-document';
 export type { EditorLensTextMask, EditorLensTextSpec } from './text-mask';
@@ -164,6 +214,99 @@ function unwrapPreLensOrigin(node: Descendant): Descendant {
     return undefined;
   });
   return result;
+}
+
+function filterHiddenBlockSuggestions(
+  definition: LensDefinition<any>,
+  canonicalMain: readonly Descendant[],
+  nextChildren: readonly Descendant[],
+  canonicalRoots: ReadonlyMap<string, readonly Descendant[]>,
+  nextRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  records: ReadView['records'],
+  prepared?: unknown
+): ReadView['records'] {
+  if (!Object.hasOwn(records, 'suggestions')) return records;
+  const mainChanged = nextChildren !== canonicalMain;
+  let anyRootChanged = false;
+  if (nextRoots) {
+    for (const [key, rawList] of canonicalRoots) {
+      if (!Object.hasOwn(nextRoots, key) || nextRoots[key] !== rawList) {
+        anyRootChanged = true;
+        break;
+      }
+    }
+  }
+  if (!mainChanged && !anyRootChanged && definition.roots === undefined) {
+    return records;
+  }
+
+  const srcCol = records.suggestions;
+  const dstCol = Object.create(null) as Record<
+    string,
+    Readonly<Record<string, unknown>>
+  >;
+  let keptCount = 0;
+  let droppedAny = false;
+  for (const id of Object.keys(srcCol)) {
+    if (!isSafeObjectKey(id) || !Object.hasOwn(srcCol, id)) continue;
+    const rec = srcCol[id];
+    let allow = true;
+    if (
+      rec &&
+      typeof rec === 'object' &&
+      !Array.isArray(rec) &&
+      Array.isArray((rec as { path?: unknown }).path)
+    ) {
+      const rawRoot = (rec as { root?: unknown }).root;
+      const sugRoot =
+        typeof rawRoot === 'string' && rawRoot.length > 0 && rawRoot !== 'main'
+          ? rawRoot
+          : 'main';
+      const sugPath = (rec as { path: readonly unknown[] }).path;
+      if (!isRootAllowed(definition, sugRoot, prepared)) {
+        allow = false;
+      } else if (sugRoot === 'main') {
+        if (mainChanged) {
+          allow = isRawPathVisibleUnmasked(
+            canonicalMain,
+            nextChildren,
+            sugPath
+          );
+        }
+      } else {
+        const rawRootList = canonicalRoots.get(sugRoot);
+        const projRootList =
+          nextRoots && Object.hasOwn(nextRoots, sugRoot)
+            ? nextRoots[sugRoot]
+            : undefined;
+        allow = Boolean(
+          rawRootList &&
+          projRootList &&
+          isRawPathVisibleUnmasked(rawRootList, projRootList, sugPath)
+        );
+      }
+    }
+    if (allow) {
+      dstCol[id] = rec;
+      keptCount += 1;
+    } else {
+      droppedAny = true;
+    }
+  }
+  if (!droppedAny) return records;
+  const next = Object.create(null) as Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  >;
+  for (const col of Object.keys(records)) {
+    if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
+    if (col === 'suggestions') {
+      if (keptCount > 0) next[col] = dstCol;
+    } else {
+      next[col] = records[col];
+    }
+  }
+  return next;
 }
 
 function hasSameTextMarks(left: TextNode, right: TextNode): boolean {
@@ -681,8 +824,19 @@ function createLens<TPrepared>(
         nextRoots[key] = projectedRoot;
       }
     }
-    const nextRecords = value.records
+    const projectedRecords = value.records
       ? projectRecordsWithDef(definition, setMap, value.records)
+      : undefined;
+    const nextRecords = projectedRecords
+      ? filterHiddenBlockSuggestions(
+          definition,
+          canonicalMain,
+          nextChildren,
+          canonicalRoots,
+          nextRoots,
+          projectedRecords,
+          prepared
+        )
       : undefined;
     const nextMeta = value.meta
       ? projectMetaWithDef(definition, value.meta)

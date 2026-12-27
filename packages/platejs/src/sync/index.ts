@@ -75,16 +75,16 @@ export {
 } from './multi-tab';
 export {
   appendComposedSteps,
+  buildDocumentDiffSteps,
   composeMarkModifications,
   composeStepLists,
   diffMarkRecords,
   type MarkModification,
   markModificationsToPatch,
+  type SymmetricCorrectionFn,
   transformMarkModifications,
   transformStepLists,
-} from '../core/ot';
-export { buildDocumentDiffSteps } from '../core/ot/diff';
-export type { SymmetricCorrectionFn } from './client-types';
+} from './ot';
 export { createSyncCapability, sync, SyncPlugin } from './plugin';
 export { webSocketTransport } from './websocket-transport';
 export type {

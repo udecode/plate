@@ -1,6 +1,5 @@
 import { type RawPath, type RawPoint, resolveScopePath } from './scope-coords';
 import { resolveSelectionRoot } from './selection-root';
-import { settleSetRootSelection } from './set-root-storage';
 import { normalizeRoot } from './step-validate';
 import { assertOpen, findEdgeTextPoint, pushStep } from './tx-operations';
 import type { TxDraft } from './tx-types';
@@ -31,8 +30,8 @@ export const setSelection = (draft: TxDraft, selection: Selection | null) => {
     input = anchor && focus ? { anchor, focus, kind: 'text' } : null;
   }
   const normalized = normalizeSelectionInput(input);
-  const next = draft.activeSchema.hasContentRoots
-    ? settleSetRootSelection(draft, normalized, prev)
+  const next = draft.activeSchema.settleSetRootSelection
+    ? draft.activeSchema.settleSetRootSelection(draft, normalized, prev)
     : normalized;
   draft.curStoredMarks = null;
   pushStep(draft, { kind: 'setSelection', next, prev });

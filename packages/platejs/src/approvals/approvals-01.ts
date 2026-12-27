@@ -479,6 +479,14 @@ export function scanSubtreeAuthored(
       }
     }
 
+    for (const [key, val] of Object.entries(item)) {
+      if (key.startsWith('suggestion_') && isPlainRecord(val)) {
+        hasPending = true;
+        const author = readAuthorField(val);
+        if (author) proposers.add(author);
+      }
+    }
+
     if (Array.isArray(item.children)) walk(item.children);
   };
 

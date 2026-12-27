@@ -184,13 +184,19 @@ function isServerNodePendingAuthoredInsert(
   if (!node || !isElementNode(node)) return false;
   const hasInsertMark = (target: Descendant): boolean => {
     const rec = target as Readonly<Record<string, unknown>>;
-    return (
+    if (
       Array.isArray(rec.authored) &&
       rec.authored.some(
         (entry) =>
           isObj(entry) &&
           (entry.kind === 'insert' || entry.kind === 'block-insert')
       )
+    ) {
+      return true;
+    }
+    return Object.entries(rec).some(
+      ([key, val]) =>
+        key.startsWith('suggestion_') && isObj(val) && val.type === 'insert'
     );
   };
   if (hasInsertMark(node)) return true;
@@ -210,6 +216,15 @@ function isServerNodePendingAuthoredInsert(
   walk(node.children);
   return sawText && allTextInserted;
 }
+
+const isSuggestionOnLocked = (doc: DocumentValue, rec: unknown): boolean =>
+  isPlainObj(rec) &&
+  Array.isArray(rec.path) &&
+  hasServerLockedAncestor(
+    doc,
+    rec.path as Path,
+    isString(rec.root) ? rec.root : undefined
+  );
 
 const LOCK_DENY = {
   allow: false,
@@ -242,6 +257,21 @@ function evaluateServerLockPeerAdmission(
         (step.kind === 'spliceChildren' && serverTreeHasLocked(step.insert))
       ) {
         return LOCK_DENY;
+      }
+      if (step.kind === 'recordOp' && step.collection === 'suggestions') {
+        const nextRec = isObj(step.next) ? step.next : null;
+        const propsObj =
+          nextRec &&
+          (nextRec.props ??
+            nextRec.nextProps ??
+            nextRec.format ??
+            nextRec.after);
+        if (
+          isSuggestionOnLocked(before, nextRec) ||
+          (isObj(propsObj) && Object.hasOwn(propsObj, 'locked'))
+        ) {
+          return LOCK_DENY;
+        }
       }
     }
   }
@@ -286,6 +316,17 @@ function evaluateServerLockPeerAdmission(
       if (
         (docRoot && isServerNamedRootLocked(curDoc, docRoot)) ||
         serverTreeHasLocked(getRootBlocks(curDoc, docRoot))
+      ) {
+        return LOCK_DENY;
+      }
+    } else if (step.kind === 'recordOp') {
+      if (
+        step.collection === 'suggestions' &&
+        [
+          step.next,
+          before.records?.suggestions?.[step.id],
+          curDoc.records?.suggestions?.[step.id],
+        ].some((rec) => isSuggestionOnLocked(curDoc, rec))
       ) {
         return LOCK_DENY;
       }

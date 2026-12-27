@@ -1,25 +1,4 @@
-import { cloneValue, sameValue } from '../clone';
-
-/** Computes minimal `{ prev, next }` record diff, optionally skipping one key. */
-export function diffRecord(
-  a: Readonly<Record<string, unknown>>,
-  b: Readonly<Record<string, unknown>>,
-  skipKey?: string
-): {
-  readonly next: Record<string, unknown>;
-  readonly prev: Record<string, unknown>;
-} | null {
-  const prev: Record<string, unknown> = {};
-  const next: Record<string, unknown> = {};
-  let diff = false;
-  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (k === skipKey || sameValue(a[k], b[k])) continue;
-    prev[k] = Object.hasOwn(a, k) ? cloneValue(a[k]) : undefined;
-    next[k] = Object.hasOwn(b, k) ? cloneValue(b[k]) : undefined;
-    diff = true;
-  }
-  return diff ? { next, prev } : null;
-}
+import { sameValue } from '../core';
 
 const isPrimArr = (v: unknown): v is readonly unknown[] =>
   Array.isArray(v) &&

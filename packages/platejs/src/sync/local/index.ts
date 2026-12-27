@@ -9,13 +9,13 @@ import type { SyncTransport } from '../contracts';
 import type { PersistedClientSyncState } from '../index';
 import { isEncryptedEnvelope } from '../wire';
 import {
-  type BranchBaseAnchor,
-  type BranchMergeOptions,
-  type BranchMergeResult,
   diffDocumentsToSteps,
-  OfflineBranchSession,
-  type SerializedBranchDag,
-} from './branch-dag';
+  type EgWalkerBaseAnchor,
+  EgWalkerBranchSession,
+  type EgWalkerMergeOptions,
+  type EgWalkerMergeResult,
+  type SerializedEgWalkerDag,
+} from './eg-walker';
 import { LOCAL_SYNC_INTERNAL_PORT } from './plugin';
 import type { LocalSyncApi } from './types';
 
@@ -72,22 +72,21 @@ export type {
 } from '../e2ee/ratchet-geometry';
 export * from '../mesh';
 export {
-  type BranchBaseAnchor,
-  type BranchEventId,
-  type BranchEventSpan,
-  type BranchMemoryStats,
-  type BranchMergeOptions,
-  type BranchMergeResult,
-  type BranchSessionOptions,
-  type BranchSigner,
-  type BranchSpanOpMeta,
-  type BranchUndoProvenanceRemap,
-  type BranchVerifier,
-  mergeOfflineBranch,
-  OfflineBranchSession,
-  replayBranchDag,
-  type SerializedBranchDag,
-} from './branch-dag';
+  type EgWalkerBaseAnchor,
+  type EgWalkerBranchOptions,
+  EgWalkerBranchSession,
+  type EgWalkerEventId,
+  type EgWalkerEventSpan,
+  type EgWalkerMemoryStats,
+  type EgWalkerMergeOptions,
+  type EgWalkerMergeResult,
+  type EgWalkerSigner,
+  type EgWalkerSpanOpMeta,
+  type EgWalkerUndoProvenanceRemap,
+  type EgWalkerVerifier,
+  replayEgWalkerDag,
+  type SerializedEgWalkerDag,
+} from './eg-walker';
 export { createLocalOplog } from './oplog';
 export { LOCAL_SYNC_INTERNAL_PORT, LocalSyncPlugin } from './plugin';
 export {
@@ -334,8 +333,8 @@ export interface LocalSyncStorageAdapter {
 
 /** Versioned snapshot record combining document value and persisted client sync state. */
 export interface PersistedLocalDocRecord {
-  readonly baseAnchor?: BranchBaseAnchor;
-  readonly eventDag?: SerializedBranchDag;
+  readonly baseAnchor?: EgWalkerBaseAnchor;
+  readonly eventDag?: SerializedEgWalkerDag;
   readonly syncState: PersistedClientSyncState;
   readonly value: DocumentValue;
   readonly version: 1;
@@ -372,8 +371,8 @@ export class LocalSyncStore {
     value: DocumentValue,
     syncState: PersistedClientSyncState,
     options?: Readonly<{
-      baseAnchor?: BranchBaseAnchor;
-      eventDag?: SerializedBranchDag;
+      baseAnchor?: EgWalkerBaseAnchor;
+      eventDag?: SerializedEgWalkerDag;
     }>
   ): Promise<void> {
     const rec: PersistedLocalDocRecord = {
@@ -392,17 +391,17 @@ export class LocalSyncStore {
 
   async mergeOfflineBranch(
     docId: string,
-    remoteDag: SerializedBranchDag,
-    options?: BranchMergeOptions & Readonly<{ actorId?: string }>
-  ): Promise<BranchMergeResult> {
+    remoteDag: SerializedEgWalkerDag,
+    options?: EgWalkerMergeOptions & Readonly<{ actorId?: string }>
+  ): Promise<EgWalkerMergeResult> {
     const ex = await this.load(docId);
     const actorId = options?.actorId ?? ex?.syncState.actorId ?? 'local';
     const session = ex?.eventDag
-      ? OfflineBranchSession.fromSerialized(ex.eventDag, {
+      ? EgWalkerBranchSession.fromSerialized(ex.eventDag, {
           actorId,
           verifier: options?.verifier,
         })
-      : new OfflineBranchSession({
+      : new EgWalkerBranchSession({
           actorId,
           baseAnchor: remoteDag.baseAnchor,
           baseDocument: remoteDag.baseDocument,

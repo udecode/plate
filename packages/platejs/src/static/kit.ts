@@ -1,10 +1,9 @@
-import { getNodeAt, isSafeObjectKey } from '../core/clone';
+import { isSafeObjectKey } from '../core/clone';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
-import type { Plugin } from '../core/facet';
+import type { Facet, Plugin } from '../core/facet';
 import {
   componentFacet,
-  type DOMElementSpecHint,
   domElementSpecFacet,
   domLeafSpecFacet,
   editOnlyFacet,
@@ -15,27 +14,15 @@ import {
   schemaFacet,
   slotFacet,
 } from '../core/facets';
-import {
-  persistedFieldKey,
-  readPersistedStateField,
-} from '../core/persistence';
 import { type CompiledPlugins, compilePlugins, isPlugin } from '../core/plugin';
 import { isPluginNode } from '../core/plugin-core';
-import { registerStaticStoreOwner } from '../core/plugin-stores';
-import type { EditorState, ReadState } from '../core/read-state';
 import {
-  applyInjectsToSpec,
-  defaultElementSpec,
-  extractComponentDomSpec,
-  isReactComponentLike,
   isUnsafeReactAttr,
-  isUnsafeStyleAttr,
   RESERVED_EDITOR_HOST_ATTRS,
   SAFE_ATTR_NAME_RE,
   sanitizeReactStyle,
   sanitizeUrlAttrValue,
 } from '../core/render-spec';
-import { words } from '../core/render-values';
 import {
   type CompiledSchema,
   compileSchema,
@@ -43,15 +30,20 @@ import {
   type SchemaIdentityConfig,
 } from '../core/schema';
 import {
-  type Descendant,
   type DocumentValue,
   type ElementNode,
   isElementNode,
-  type NodeKey,
   type Path,
+  type TextNode,
 } from '../core/types';
 import { collectSchemaContributions } from '../core/validate';
-import type { StaticReactNode } from './types';
+import { isUnsafeStyleAttr, VOID_TAGS } from '../html/core-html';
+import type {
+  EditorLeafProps,
+  StaticReactChildInput,
+  StaticReactElement,
+  StaticStyleProperties,
+} from './types';
 
 export interface StaticKit {
   readonly explicitSchemaConfig?: SchemaIdentityConfig;
@@ -59,86 +51,44 @@ export interface StaticKit {
   readonly schema: CompiledSchema;
 }
 
-export const isLiveEditor = (s: unknown): s is Editor =>
+export const isLiveEditor = (source: unknown): source is Editor =>
   Boolean(
-    s &&
-    typeof s === 'object' &&
-    !Array.isArray(s) &&
-    '~state' in s &&
-    'state' in s
+    source &&
+    typeof source === 'object' &&
+    !Array.isArray(source) &&
+    '~state' in source &&
+    'state' in source
   );
 
-export const readEditorDoc = (ed: Editor): DocumentValue =>
-  ed['~state'].destroyed ? { children: [] } : ed['~state'].doc;
-
-export const readDocRootNodes = (
-  doc: DocumentValue,
-  root?: string
-): readonly Descendant[] =>
-  root !== undefined && root !== 'main'
-    ? root &&
-      isSafeObjectKey(root) &&
-      doc.roots &&
-      Object.hasOwn(doc.roots, root)
-      ? doc.roots[root]
-      : []
-    : doc.children;
-
-export const readEditorRootNodes = (
-  ed: Editor,
-  root?: string
-): readonly Descendant[] => {
-  const s = ed['~state'];
-  if (s.destroyed) return [];
-  const norm =
-    root === undefined
-      ? s.root === 'main'
-        ? undefined
-        : s.root
-      : root === 'main'
-        ? undefined
-        : root;
-  return readDocRootNodes(s.doc, norm);
-};
-
-export const readEditorNodeAt = (
-  ed: Editor,
-  path: Path,
-  root?: string
-): Descendant | null => getNodeAt(readEditorRootNodes(ed, root), path);
-
-export const readEditorNodeKey = (
-  ed: Editor,
-  node: Descendant
-): NodeKey | undefined =>
-  !ed['~state'].destroyed ? ed['~state'].getNodeKey?.(node) : undefined;
-
-const KIT_CACHE =
+const STATIC_KIT_CACHE =
   /*#__PURE__*/
   new WeakMap<CompiledPlugins, StaticKit>();
 
 export const staticKitFromEditor = (editor: Editor): StaticKit => {
   const { plugins, schema } = editor.state;
-  let kit = KIT_CACHE.get(plugins);
+  let kit = STATIC_KIT_CACHE.get(plugins);
   if (!kit || kit.schema !== schema) {
     kit = { plugins, schema };
-    KIT_CACHE.set(plugins, kit);
+    STATIC_KIT_CACHE.set(plugins, kit);
   }
   return kit;
 };
 
-const overrideFacets = (
+export function withOverriddenFacet<Out>(
   plugins: CompiledPlugins,
-  overrides: ReadonlyMap<unknown, unknown>
-): CompiledPlugins => ({
-  ...plugins,
-  getFacet: <T>(token: {
-    readonly combine: (values: readonly any[]) => T;
-  }): T =>
-    overrides.has(token)
-      ? (overrides.get(token) as T)
-      : plugins.getFacet(token),
-});
+  targetFacet: Facet<any, Out>,
+  overrideValue: Out
+): CompiledPlugins {
+  return {
+    ...plugins,
+    getFacet: <T>(token: {
+      readonly combine: (values: readonly any[]) => T;
+    }): T =>
+      (token as unknown) === (targetFacet as unknown)
+        ? (overrideValue as unknown as T)
+        : plugins.getFacet(token),
+  };
+}
 
 export function compileStaticKit(
   plugins: readonly Plugin[],
@@ -151,46 +101,58 @@ export function compileStaticKit(
     compiled.pluginKeys,
     compiled.pluginOptions
   );
+  const compiledSchema = compileSchema(inputs.defs, inputs.schemaConfig);
   return {
     ...(schema ? { explicitSchemaConfig: schema } : {}),
     plugins: compiled,
-    schema: compileSchema(inputs.defs, inputs.schemaConfig),
+    schema: compiledSchema,
   };
 }
 
-let emptyStaticKitCache: StaticKit | undefined;
-export const emptyStaticKit = (): StaticKit =>
-  (emptyStaticKitCache ??= compileStaticKit([]));
+export const EMPTY_STATIC_KIT = compileStaticKit([]);
 
-const COMP_CACHE =
+const STATIC_COMPONENTS_CACHE =
   /*#__PURE__*/
   new WeakMap<CompiledPlugins, ReadonlyMap<string, unknown>>();
 
 export function staticComponents(
   plugins: CompiledPlugins
 ): ReadonlyMap<string, unknown> {
-  const cached = COMP_CACHE.get(plugins);
+  const cached = STATIC_COMPONENTS_CACHE.get(plugins);
   if (cached) return cached;
   const base = plugins.getFacet(componentFacet);
   let merged: Map<string, unknown> | undefined;
   for (const [token, vals] of plugins.facetValues) {
-    const k =
-      token.name === NODE_VIEW_FACET_NAME
-        ? 'type'
-        : token.name === MARK_VIEW_FACET_NAME
-          ? 'mark'
-          : null;
-    if (!k) continue;
-    for (const e of vals as ReadonlyArray<Record<string, unknown>>) {
-      if (typeof e?.[k] === 'string' && e.component !== undefined) {
-        (merged ??= new Map()).set(e[k], e.component);
+    if (token.name === NODE_VIEW_FACET_NAME) {
+      for (const entry of vals as ReadonlyArray<{
+        readonly component?: unknown;
+        readonly type?: string;
+      }>) {
+        if (entry?.type && entry.component !== undefined) {
+          merged ??= new Map();
+          merged.set(entry.type, entry.component);
+        }
+      }
+    } else if (token.name === MARK_VIEW_FACET_NAME) {
+      for (const entry of vals as ReadonlyArray<{
+        readonly component?: unknown;
+        readonly mark?: string;
+      }>) {
+        if (entry?.mark && entry.component !== undefined) {
+          merged ??= new Map();
+          merged.set(entry.mark, entry.component);
+        }
       }
     }
   }
-  const result: ReadonlyMap<string, unknown> = merged
-    ? new Map([...merged, ...base])
-    : base;
-  COMP_CACHE.set(plugins, result);
+  let result: ReadonlyMap<string, unknown> = base;
+  if (merged) {
+    for (const [k, v] of base) {
+      merged.set(k, v);
+    }
+    result = merged;
+  }
+  STATIC_COMPONENTS_CACHE.set(plugins, result);
   return result;
 }
 
@@ -199,251 +161,28 @@ export function staticRender(
   key: string
 ): Record<string, unknown> {
   if (editOnly(plugins.getFacet(editOnlyFacet), key, 'render')) return {};
-  const optRender = plugins.pluginOptions.get(key)?.render;
-  const base =
-    optRender && typeof optRender === 'object'
-      ? (optRender as Record<string, unknown>)
+  const opts = plugins.pluginOptions.get(key);
+  const optRender =
+    opts?.render && typeof opts.render === 'object'
+      ? (opts.render as Record<string, unknown>)
       : undefined;
-  let ext: Record<string, unknown> | undefined;
+  let facetRender: Record<string, unknown> | undefined;
   for (const [token, vals] of plugins.facetValues) {
     if (token.name !== REACT_RENDER_FACET_NAME) continue;
-    for (const e of vals as ReadonlyArray<{
-      pluginKey?: string;
-      render?: Record<string, unknown>;
+    for (const entry of vals as ReadonlyArray<{
+      readonly pluginKey?: string;
+      readonly render?: Record<string, unknown>;
     }>) {
-      if (e?.pluginKey === key && e.render && typeof e.render === 'object') {
-        Object.assign((ext ??= {}), e.render);
-      }
-    }
-  }
-  return base || ext ? { ...base, ...ext } : {};
-}
-
-export function compilePresentationKit(
-  presentation: unknown
-): StaticKit | undefined {
-  if (!presentation) return undefined;
-  if (
-    typeof presentation === 'object' &&
-    !Array.isArray(presentation) &&
-    'plugins' in presentation &&
-    'schema' in presentation
-  ) {
-    return presentation as StaticKit;
-  }
-  if (!Array.isArray(presentation)) return undefined;
-  const flat: Plugin[] = [];
-  const walk = (item: unknown) => {
-    if (Array.isArray(item)) for (const c of item) walk(c);
-    else if (item && (isPlugin(item) || isPluginNode(item))) flat.push(item);
-  };
-  walk(presentation);
-  if (!flat.length) return undefined;
-  try {
-    return compileStaticKit(flat);
-  } catch {
-    return undefined;
-  }
-}
-
-export function collectComponentRenderers(
-  presentation: unknown,
-  activeKit: StaticKit | undefined,
-  presentationKit?: StaticKit
-): Map<string, unknown> {
-  const out = new Map<string, unknown>();
-  const add = (
-    m: ReadonlyMap<string, unknown> | undefined,
-    skipDomSpecObjects = false
-  ) => {
-    if (!m) return;
-    for (const [t, c] of m) {
-      if (!isReactComponentLike(c)) continue;
-      // Preserve declarative `Component.domSpec` parity for wrapped memo/forwardRef editing components
-      // when rendering via the kit's own `domElementSpecFacet` (no explicit static presentation override).
       if (
-        skipDomSpecObjects &&
-        typeof c !== 'function' &&
-        extractComponentDomSpec(c) !== null
+        entry?.pluginKey === key &&
+        entry.render &&
+        typeof entry.render === 'object'
       ) {
-        continue;
-      }
-      out.set(t, c);
-    }
-  };
-  if (presentation !== undefined) {
-    const compiled = presentationKit ?? compilePresentationKit(presentation);
-    if (compiled) add(staticComponents(compiled.plugins));
-    else if (typeof presentation === 'object' && !Array.isArray(presentation)) {
-      const r = presentation as Record<string, unknown>;
-      if (typeof r.key === 'string' && isReactComponentLike(r.component)) {
-        out.set(r.key, r.component);
+        Object.assign((facetRender ??= {}), entry.render);
       }
     }
-  } else if (activeKit) {
-    add(staticComponents(activeKit.plugins), true);
   }
-  return out;
-}
-
-export function mergeStaticKits(
-  baseKit: StaticKit | undefined,
-  presKit: StaticKit | undefined
-): StaticKit | undefined {
-  if (!baseKit) return presKit;
-  if (!presKit) return baseKit;
-  const presInjects = presKit.plugins.getFacet(injectFacet);
-  const presKeys = new Set(presInjects.map((e) => e.pluginKey));
-  const slots = new Map(baseKit.plugins.getFacet(slotFacet));
-  for (const [name, list] of presKit.plugins.getFacet(slotFacet)) {
-    const ks = new Set(list.map((e) => e.pluginKey));
-    slots.set(name, [
-      ...(slots.get(name) ?? []).filter((e) => !ks.has(e.pluginKey)),
-      ...list,
-    ]);
-  }
-  return {
-    ...baseKit,
-    plugins: overrideFacets(
-      baseKit.plugins,
-      new Map<unknown, unknown>([
-        [
-          domElementSpecFacet,
-          new Map([
-            ...baseKit.plugins.getFacet(domElementSpecFacet),
-            ...presKit.plugins.getFacet(domElementSpecFacet),
-          ]),
-        ],
-        [
-          domLeafSpecFacet,
-          [
-            ...baseKit.plugins.getFacet(domLeafSpecFacet),
-            ...presKit.plugins.getFacet(domLeafSpecFacet),
-          ],
-        ],
-        [
-          injectFacet,
-          [
-            ...baseKit.plugins
-              .getFacet(injectFacet)
-              .filter((e) => !presKeys.has(e.pluginKey)),
-            ...presInjects,
-          ],
-        ],
-        [slotFacet, slots],
-      ])
-    ),
-  };
-}
-
-export function stripEditOnlyInjects(
-  kit: StaticKit | undefined
-): StaticKit | undefined {
-  if (!kit) return kit;
-  const injects = kit.plugins.getFacet(injectFacet);
-  if (!injects.length) return kit;
-  const eo = kit.plugins.getFacet(editOnlyFacet);
-  const filtered = injects.filter((e) => !editOnly(eo, e.pluginKey, 'inject'));
-  return filtered.length === injects.length
-    ? kit
-    : {
-        ...kit,
-        plugins: overrideFacets(
-          kit.plugins,
-          new Map([[injectFacet, filtered]])
-        ),
-      };
-}
-
-export function stripWrapNodeChildrenSlot(
-  kit: StaticKit | undefined
-): StaticKit | undefined {
-  if (!kit) return undefined;
-  const slots = kit.plugins.getFacet(slotFacet);
-  if (!slots.has('wrapNodeChildren')) return kit;
-  const next = new Map(slots);
-  next.delete('wrapNodeChildren');
-  return {
-    ...kit,
-    plugins: overrideFacets(kit.plugins, new Map([[slotFacet, next]])),
-  };
-}
-
-/** Single element-spec resolver delegating directly to Layer 0 `core/render-spec.ts`. */
-export function resolveStaticElementSpec(opts: {
-  readonly editor?: Editor;
-  readonly el: ElementNode;
-  readonly includeEditorAttrs?: boolean;
-  readonly insideInline?: boolean;
-  readonly kit?: StaticKit;
-  readonly kitWithoutWrapSlots?: StaticKit;
-  readonly nodeDeco?: { attrs: Record<string, string>; className?: string };
-  readonly path: Path;
-  readonly presentationKit?: StaticKit;
-  readonly skipEditOnlyRender?: boolean;
-}): {
-  readonly kitElementFn:
-    | ((el: ElementNode, path: Path) => DOMElementSpecHint | null | undefined)
-    | undefined;
-  readonly spec: DOMElementSpecHint;
-} {
-  const {
-    editor,
-    el,
-    includeEditorAttrs,
-    insideInline = false,
-    kit,
-    kitWithoutWrapSlots,
-    nodeDeco,
-    path,
-    presentationKit,
-    skipEditOnlyRender = false,
-  } = opts;
-  const comp = kit ? staticComponents(kit.plugins).get(el.type) : undefined;
-  const kitElementFn =
-    skipEditOnlyRender &&
-    kit &&
-    editOnly(kit.plugins.getFacet(editOnlyFacet), el.type, 'render')
-      ? undefined
-      : kit?.plugins.getFacet(domElementSpecFacet).get(el.type);
-  const baseSpec =
-    skipEditOnlyRender &&
-    isReactComponentLike(comp) &&
-    !extractComponentDomSpec(comp) &&
-    !presentationKit?.plugins.getFacet(domElementSpecFacet).has(el.type)
-      ? { tag: 'div' }
-      : (kitElementFn?.(el, path) ??
-        defaultElementSpec(el, {
-          includeEditorAttrs: includeEditorAttrs === true,
-          insideInline,
-          schema: kit?.schema,
-        }));
-  const injected =
-    kitWithoutWrapSlots &&
-    kitWithoutWrapSlots.plugins.getFacet(injectFacet).length > 0
-      ? applyInjectsToSpec(
-          baseSpec,
-          el,
-          path,
-          kitWithoutWrapSlots.plugins,
-          kitWithoutWrapSlots.schema,
-          editor
-        )
-      : baseSpec;
-  const spec = nodeDeco
-    ? {
-        ...injected,
-        attrs: { ...injected.attrs, ...nodeDeco.attrs },
-        ...(nodeDeco.className
-          ? {
-              className: injected.className
-                ? `${injected.className} ${nodeDeco.className}`
-                : nodeDeco.className,
-            }
-          : {}),
-      }
-    : injected;
-  return { kitElementFn, spec };
+  return optRender || facetRender ? { ...optRender, ...facetRender } : {};
 }
 
 export function mergeAttributes(
@@ -470,7 +209,7 @@ export function mergeAttributes(
     } else if (k === 'style') {
       if (v && typeof v === 'object' && !Array.isArray(v)) {
         const safe = sanitizeReactStyle(v as Record<string, unknown>);
-        if (Object.keys(safe).length) {
+        if (Object.keys(safe).length > 0) {
           target.style = { ...(target.style as object), ...safe };
         }
       }
@@ -481,7 +220,364 @@ export function mergeAttributes(
   }
 }
 
-const REACT_PROP_NAMES: Readonly<Record<string, string>> = {
+export function validateStaticDocument(
+  kit: StaticKit,
+  doc: DocumentValue,
+  fragment = false
+) {
+  if (!doc) throw new EditorSchemaValidationError('Expected a document');
+  const { schema } = kit;
+  schema.assertDocument(doc);
+  if (!fragment) {
+    for (const [i, slot] of (schema.rootConstraint?.prefix ?? []).entries()) {
+      const node = doc.children[i];
+      if (
+        !node ||
+        !isElementNode(node) ||
+        node.type !== slot.type ||
+        Object.entries(slot.properties).some(([k, v]) => node[k] !== v)
+      ) {
+        throw new EditorSchemaValidationError(
+          `primary root cannot contain "${node && isElementNode(node) ? node.type : ''}" at ${i}`
+        );
+      }
+    }
+    for (const node of doc.children) {
+      if (
+        isElementNode(node) &&
+        kit.explicitSchemaConfig?.root &&
+        !schema.allowsElementType('root', node.type)
+      ) {
+        throw new EditorSchemaValidationError(
+          `primary root cannot contain "${node.type}"`
+        );
+      }
+    }
+  }
+}
+
+const REACT_HOOK_ERROR_RE =
+  /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher|Minified React error #(?:300|310|321)\b|react\.dev\/errors\/(?:300|310|321)\b/i;
+
+// Production React reads the hook directly from a null dispatcher. Engines
+// report either the property name or the expression that tried to read it.
+const NULL_HOOK_ACCESS_RE =
+  /(?:reading ['"]|property ['"]|evaluating ['"][^'"]*\.)use(?:[A-Z]\w*)?['"]/;
+
+export function isReactHookContextError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error instanceof ReferenceError) return false;
+  return (
+    REACT_HOOK_ERROR_RE.test(error.message) ||
+    (error instanceof TypeError &&
+      error.message.includes('null') &&
+      NULL_HOOK_ACCESS_RE.test(error.message))
+  );
+}
+
+export const STATIC_RAW_CHILDREN_MARKER = '__STATIC_CHILDREN_SLOT__';
+
+export function coerceStaticString(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint'
+  ) {
+    return String(value);
+  }
+  return '';
+}
+
+export function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/gu, '&amp;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+    .replace(/"/gu, '&quot;');
+}
+
+export function stripEditOnlyInjects(
+  kit: StaticKit | undefined
+): StaticKit | undefined {
+  if (!kit) return kit;
+  const injects = kit.plugins.getFacet(injectFacet);
+  if (injects.length === 0) return kit;
+  const editOnlyMap = kit.plugins.getFacet(editOnlyFacet);
+  const filtered = injects.filter(
+    (entry) => !editOnly(editOnlyMap, entry.pluginKey, 'inject')
+  );
+  return filtered.length === injects.length
+    ? kit
+    : {
+        ...kit,
+        plugins: withOverriddenFacet(kit.plugins, injectFacet, filtered),
+      };
+}
+
+export function collectPresentationComponents(
+  presentation: unknown
+): Map<string, (props: Record<string, unknown>) => unknown> {
+  const map = new Map<string, (props: Record<string, unknown>) => unknown>();
+  if (!presentation) return map;
+  const compiled = compilePresentationKit(presentation);
+  if (compiled) {
+    for (const [key, comp] of staticComponents(compiled.plugins)) {
+      if (typeof comp === 'function') {
+        map.set(key, comp as (props: Record<string, unknown>) => unknown);
+      }
+    }
+  } else if (typeof presentation === 'object' && !Array.isArray(presentation)) {
+    const rec = presentation as Record<string, unknown>;
+    if (typeof rec.key === 'string' && typeof rec.component === 'function') {
+      map.set(
+        rec.key,
+        rec.component as (props: Record<string, unknown>) => unknown
+      );
+    }
+  }
+  return map;
+}
+
+// Pure React 19 element descriptor constructed with zero runtime or type React imports
+// so Layer 2 `vnext/static` stays strictly React-free and DOM-free in neutral bundles.
+const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+
+export function createStaticElement(
+  type: string | ((props: any) => any),
+  props: Record<string, unknown>,
+  children?: unknown,
+  key: string | null = null
+): StaticReactElement {
+  return {
+    $$typeof: REACT_ELEMENT_TYPE,
+    key,
+    props: children !== undefined ? { ...props, children } : props,
+    type,
+  } as unknown as StaticReactElement;
+}
+
+type UnwrapElementType<T> = T extends { readonly __nodeType?: infer N }
+  ? N extends ElementNode
+    ? ElementNode extends N
+      ? any
+      : N
+    : any
+  : T extends ElementNode
+    ? ElementNode extends T
+      ? any
+      : T
+    : any;
+
+/** Default static element wrapper rendering an HTML tag with merged attributes and styles. */
+export function EditorElement<TElement = ElementNode, TPlugin = unknown>({
+  as = 'div',
+  attributes,
+  children,
+  className,
+  editor: _editor,
+  element: _element,
+  path: _path,
+  plugin: _plugin,
+  slots: _slots,
+  style,
+  ...rest
+}: {
+  readonly as?: string;
+  readonly attributes?: any;
+  readonly children?: StaticReactChildInput;
+  readonly className?: string;
+  readonly editor?: Editor;
+  readonly element?: UnwrapElementType<TElement>;
+  readonly path?: Path;
+  readonly plugin?: TPlugin;
+  readonly slots?: any;
+  readonly style?: StaticStyleProperties;
+  readonly [key: string]: unknown;
+}): StaticReactElement {
+  const extraAttrs: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rest)) {
+    if (
+      (k.startsWith('data-') ||
+        k.startsWith('aria-') ||
+        k === 'id' ||
+        k === 'role' ||
+        k === 'title') &&
+      v !== undefined
+    ) {
+      extraAttrs[k] = v;
+    }
+  }
+  const attrObj = (
+    attributes && typeof attributes === 'object' ? attributes : {}
+  ) as Record<string, unknown>;
+  if (rest.ref !== undefined) {
+    const refs = [attrObj.ref, rest.ref];
+    extraAttrs.ref = (node: unknown) => {
+      const cleanups = refs.map((ref) => {
+        if (typeof ref === 'function') {
+          const cleanup = ref(node);
+          return typeof cleanup === 'function' ? cleanup : () => ref(null);
+        }
+        if (ref && typeof ref === 'object' && 'current' in ref) {
+          ref.current = node;
+          return () => {
+            ref.current = null;
+          };
+        }
+        return undefined;
+      });
+      return () => {
+        for (const cleanup of cleanups) cleanup?.();
+      };
+    };
+  }
+  const attrClass =
+    typeof attrObj.className === 'string' ? attrObj.className : undefined;
+  const mergedClassName =
+    attrClass && className
+      ? `${attrClass} ${className}`
+      : (className ?? attrClass);
+  const attrStyle =
+    attrObj.style &&
+    typeof attrObj.style === 'object' &&
+    !Array.isArray(attrObj.style)
+      ? (attrObj.style as Record<string, unknown>)
+      : undefined;
+  const ownStyle =
+    style && typeof style === 'object' && !Array.isArray(style)
+      ? (style as Record<string, unknown>)
+      : undefined;
+  const baseStyle =
+    !attrObj['data-editor-inline'] && as === 'div'
+      ? { position: 'relative' }
+      : undefined;
+  const mergedStyle =
+    baseStyle || attrStyle || ownStyle
+      ? {
+          ...baseStyle,
+          ...attrStyle,
+          ...ownStyle,
+        }
+      : undefined;
+  return createStaticElement(
+    as,
+    {
+      ...attrObj,
+      ...extraAttrs,
+      ...(mergedClassName !== undefined ? { className: mergedClassName } : {}),
+      ...(mergedStyle !== undefined ? { style: mergedStyle } : {}),
+    },
+    VOID_TAGS.has(as.toLowerCase()) ? undefined : children
+  );
+}
+
+/** Default static leaf wrapper rendering a span or custom tag with merged attributes. */
+export function EditorLeaf<TText = TextNode, TPlugin = unknown>({
+  as = 'span',
+  attributes,
+  children,
+  className,
+  style,
+}: EditorLeafProps<TText, TPlugin>): StaticReactElement {
+  return createStaticElement(
+    as,
+    {
+      ...attributes,
+      ...(className !== undefined ? { className } : {}),
+      ...(style !== undefined ? { style } : {}),
+    },
+    children
+  );
+}
+
+const REMOTE_MEDIA_ELEMENT_TYPES = new Set([
+  'audio',
+  'embed',
+  'img',
+  'image',
+  'media_embed',
+  'video',
+]);
+
+export const isRemoteMediaElement = (el: ElementNode): string | null => {
+  if (!REMOTE_MEDIA_ELEMENT_TYPES.has(el.type)) return null;
+  const raw =
+    typeof el.url === 'string'
+      ? el.url
+      : typeof el.src === 'string'
+        ? el.src
+        : '';
+  const trimmed = raw.trim();
+  if (/^(?:https?:|\/\/)/iu.test(trimmed)) return trimmed;
+  return null;
+};
+
+export const defaultStaticTag = (el: ElementNode): string => {
+  switch (el.type) {
+    case 'blockquote': {
+      return 'blockquote';
+    }
+    case 'code_block': {
+      return 'pre';
+    }
+    case 'code_line': {
+      return 'div';
+    }
+    case 'h1':
+    case 'h2':
+    case 'h3':
+    case 'h4':
+    case 'h5':
+    case 'h6': {
+      return el.type;
+    }
+    case 'heading': {
+      const lvl =
+        typeof el.level === 'number' && el.level >= 1 && el.level <= 6
+          ? Math.floor(el.level)
+          : 2;
+      return `h${lvl}`;
+    }
+    case 'hr': {
+      return 'hr';
+    }
+    case 'li': {
+      return 'li';
+    }
+    case 'a':
+    case 'link': {
+      return 'a';
+    }
+    case 'ol': {
+      return 'ol';
+    }
+    case 'p':
+    case 'paragraph': {
+      return 'p';
+    }
+    case 'table': {
+      return 'table';
+    }
+    case 'td': {
+      return 'td';
+    }
+    case 'th': {
+      return 'th';
+    }
+    case 'tr': {
+      return 'tr';
+    }
+    case 'ul': {
+      return 'ul';
+    }
+    default: {
+      return 'div';
+    }
+  }
+};
+
+const STATIC_REACT_ATTR_MAP: Readonly<Record<string, string>> = {
   class: 'className',
   colspan: 'colSpan',
   contenteditable: 'contentEditable',
@@ -490,6 +586,107 @@ const REACT_PROP_NAMES: Readonly<Record<string, string>> = {
   rowspan: 'rowSpan',
   tabindex: 'tabIndex',
 };
+
+export function compilePresentationKit(
+  presentation: unknown
+): StaticKit | undefined {
+  if (!presentation) return undefined;
+  if (
+    typeof presentation === 'object' &&
+    !Array.isArray(presentation) &&
+    'plugins' in presentation &&
+    'schema' in presentation
+  ) {
+    return presentation as StaticKit;
+  }
+  if (!Array.isArray(presentation)) return undefined;
+  const flat: Plugin[] = [];
+  const collect = (item: unknown): void => {
+    if (!item) return;
+    if (Array.isArray(item)) {
+      for (const child of item) collect(child);
+      return;
+    }
+    if (isPlugin(item) || isPluginNode(item)) {
+      flat.push(item);
+    }
+  };
+  collect(presentation);
+  if (flat.length === 0) return undefined;
+  try {
+    return compileStaticKit(flat);
+  } catch {
+    return undefined;
+  }
+}
+
+export function mergeStaticKits(
+  baseKit: StaticKit | undefined,
+  presentationKit: StaticKit | undefined
+): StaticKit | undefined {
+  if (!baseKit) return presentationKit;
+  if (!presentationKit) return baseKit;
+
+  const domElementSpecs = new Map(
+    baseKit.plugins.getFacet(domElementSpecFacet)
+  );
+  for (const [k, v] of presentationKit.plugins.getFacet(domElementSpecFacet)) {
+    domElementSpecs.set(k, v);
+  }
+  const domLeafSpecs = [
+    ...baseKit.plugins.getFacet(domLeafSpecFacet),
+    ...presentationKit.plugins.getFacet(domLeafSpecFacet),
+  ];
+
+  const presInjects = presentationKit.plugins.getFacet(injectFacet);
+  const overriddenInjectKeys = new Set(
+    presInjects.map((entry) => entry.pluginKey)
+  );
+  const injects = [
+    ...baseKit.plugins
+      .getFacet(injectFacet)
+      .filter((entry) => !overriddenInjectKeys.has(entry.pluginKey)),
+    ...presInjects,
+  ];
+
+  const slots = new Map(baseKit.plugins.getFacet(slotFacet));
+  for (const [slotName, presEntries] of presentationKit.plugins.getFacet(
+    slotFacet
+  )) {
+    const baseEntries = slots.get(slotName) ?? [];
+    const presKeys = new Set(presEntries.map((e) => e.pluginKey));
+    slots.set(slotName, [
+      ...baseEntries.filter((e) => !presKeys.has(e.pluginKey)),
+      ...presEntries,
+    ]);
+  }
+
+  const mergedPlugins: CompiledPlugins = {
+    ...baseKit.plugins,
+    getFacet: <T>(token: {
+      readonly combine: (values: readonly any[]) => T;
+    }): T => {
+      if ((token as unknown) === (domElementSpecFacet as unknown)) {
+        return domElementSpecs as unknown as T;
+      }
+      if ((token as unknown) === (domLeafSpecFacet as unknown)) {
+        return domLeafSpecs as unknown as T;
+      }
+      if ((token as unknown) === (injectFacet as unknown)) {
+        return injects as unknown as T;
+      }
+      if ((token as unknown) === (slotFacet as unknown)) {
+        return slots as unknown as T;
+      }
+      return baseKit.plugins.getFacet(token);
+    },
+  };
+
+  return {
+    ...baseKit,
+    plugins: mergedPlugins,
+  };
+}
 
 export function toStaticReactProps(
   attrs: Readonly<Record<string, string | undefined>> | undefined,
@@ -506,32 +703,33 @@ export function toStaticReactProps(
       ) {
         continue;
       }
-      const key = REACT_PROP_NAMES[rawKey.toLowerCase()] ?? rawKey;
-      if (isUnsafeReactAttr(key)) continue;
-      if (key === 'style') {
+      const mappedKey = STATIC_REACT_ATTR_MAP[rawKey.toLowerCase()] ?? rawKey;
+      if (isUnsafeReactAttr(mappedKey)) continue;
+      if (mappedKey === 'style') {
         if (isUnsafeStyleAttr(val)) continue;
         const styles: Record<string, string> = {};
-        for (const decl of val.split(';')) {
-          const i = decl.indexOf(':');
-          if (i <= 0) continue;
-          const n = decl.slice(0, i).trim();
-          if (isSafeObjectKey(n)) {
-            styles[
-              n.startsWith('--')
-                ? n
-                : n.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
-            ] = decl.slice(i + 1).trim();
-          }
+        for (const declaration of val.split(';')) {
+          const index = declaration.indexOf(':');
+          if (index <= 0) continue;
+          const name = declaration.slice(0, index).trim();
+          if (!isSafeObjectKey(name)) continue;
+          styles[
+            name.startsWith('--')
+              ? name
+              : name.replace(/-([a-z])/g, (_, letter: string) =>
+                  letter.toUpperCase()
+                )
+          ] = declaration.slice(index + 1).trim();
         }
         out.style = styles;
-      } else if (key === 'className') {
+      } else if (mappedKey === 'className') {
         out.className =
           typeof out.className === 'string' && out.className
             ? `${out.className} ${val}`
             : val;
       } else {
         const safe = sanitizeUrlAttrValue(rawKey, val);
-        if (safe !== null) out[key] = safe;
+        if (safe !== null) out[mappedKey] = safe;
       }
     }
   }
@@ -541,258 +739,11 @@ export function toStaticReactProps(
         ? `${out.className} ${className}`
         : className;
   }
-  if (style && Object.keys(style).length) {
-    const clean = sanitizeReactStyle(style);
-    if (Object.keys(clean).length) {
-      out.style = { ...(out.style as object), ...clean };
+  if (style && Object.keys(style).length > 0) {
+    const cleanStyle = sanitizeReactStyle(style);
+    if (Object.keys(cleanStyle).length > 0) {
+      out.style = { ...(out.style as object), ...cleanStyle };
     }
   }
   return out;
-}
-
-export function validateStaticDocument(
-  kit: StaticKit,
-  doc: DocumentValue,
-  fragment = false
-) {
-  if (!doc) throw new EditorSchemaValidationError('Expected a document');
-  const { schema } = kit;
-  schema.assertDocument(doc);
-  if (fragment) return;
-  for (const [i, slot] of (schema.rootConstraint?.prefix ?? []).entries()) {
-    const node = doc.children[i];
-    if (
-      !node ||
-      !isElementNode(node) ||
-      node.type !== slot.type ||
-      Object.entries(slot.properties).some(([k, v]) => node[k] !== v)
-    ) {
-      throw new EditorSchemaValidationError(
-        `primary root cannot contain "${node && isElementNode(node) ? node.type : ''}" at ${i}`
-      );
-    }
-  }
-  if (kit.explicitSchemaConfig?.root) {
-    for (const node of doc.children) {
-      if (isElementNode(node) && !schema.allowsElementType('root', node.type)) {
-        throw new EditorSchemaValidationError(
-          `primary root cannot contain "${node.type}"`
-        );
-      }
-    }
-  }
-}
-
-const HOOK_ERR_RE =
-  /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher|Minified React error #(?:300|310|321)\b|react\.dev\/errors\/(?:300|310|321)\b/i;
-const NULL_HOOK_RE =
-  /(?:reading ['"]|property ['"]|evaluating ['"][^'"]*\.)use(?:[A-Z]\w*)?['"]/;
-
-export const isReactHookContextError = (e: unknown): boolean =>
-  e instanceof Error &&
-  !(e instanceof ReferenceError) &&
-  (HOOK_ERR_RE.test(e.message) ||
-    (e instanceof TypeError &&
-      e.message.includes('null') &&
-      NULL_HOOK_RE.test(e.message)));
-
-const REMOTE_MEDIA_TYPES =
-  /*#__PURE__*/
-  words('audio embed img image media_embed video');
-
-export const isRemoteMediaElement = (el: ElementNode): string | null => {
-  if (!REMOTE_MEDIA_TYPES.has(el.type)) return null;
-  const raw =
-    typeof el.url === 'string'
-      ? el.url
-      : typeof el.src === 'string'
-        ? el.src
-        : '';
-  const trimmed = raw.trim();
-  return /^(?:https?:|\/\/)/iu.test(trimmed) ? trimmed : null;
-};
-
-const frozenState = (state: ReadState): EditorState => {
-  const { editor: _ed, ...clean } = state;
-  const frozen: ReadState = Object.freeze(clean);
-  return Object.freeze({ ...frozen, '~state': frozen });
-};
-
-export function scopeStaticEditorToRoot(
-  ed: Editor | undefined,
-  targetRoot: string | undefined
-): Editor | undefined {
-  if (!ed) return ed;
-  const norm = targetRoot && targetRoot.length > 0 ? targetRoot : 'main';
-  if (norm === (ed?.state?.root ?? 'main')) return ed;
-  const root = norm === 'main' ? undefined : norm;
-  const target: Record<string, unknown> = { ...ed };
-  const build = (): ReadState =>
-    root !== undefined ? { ...ed['~state'], root } : ed['~state'];
-  Object.defineProperties(target, {
-    state: {
-      configurable: true,
-      enumerable: false,
-      get: () => frozenState(build()),
-    },
-    '~state': { configurable: true, enumerable: false, get: build },
-  });
-  return target as unknown as Editor;
-}
-
-const renderMemos = new WeakMap<
-  Editor,
-  WeakMap<Descendant, { deps: readonly unknown[]; result: StaticReactNode }>
->();
-export const memoFor = (ed: Editor) => {
-  let m = renderMemos.get(ed);
-  if (!m) renderMemos.set(ed, (m = new WeakMap()));
-  return m;
-};
-
-const prefixKeys = new WeakMap<
-  Descendant,
-  { previous: object | undefined; token: object }
->();
-export const prefixKey = (node: Descendant, previous: object | undefined) => {
-  const prior = prefixKeys.get(node);
-  if (prior && prior.previous === previous) return prior.token;
-  const token = {};
-  prefixKeys.set(node, { previous, token });
-  return token;
-};
-
-export function withDocumentRead<T>(source: Editor | undefined, read: () => T) {
-  if (!source) return read();
-  const saved: Array<readonly [string, PropertyDescriptor]> = [];
-  for (const k of ['state', '~state'] as const) {
-    const d = Object.getOwnPropertyDescriptor(source, k);
-    if (!d) {
-      if (k === 'state') {
-        throw new Error(
-          'Cannot guard source reads while a document view was reading'
-        );
-      }
-      continue;
-    }
-    if (!d.configurable) {
-      throw new Error(
-        'Cannot guard source reads while a document view was reading'
-      );
-    }
-    saved.push([k, d]);
-  }
-  const trap = () => {
-    throw new Error('Source editor accessed while a document view was reading');
-  };
-  for (const [k] of saved) {
-    Object.defineProperty(source, k, { configurable: true, get: trap });
-  }
-  try {
-    return read();
-  } finally {
-    for (const [k, d] of saved) Object.defineProperty(source, k, d);
-  }
-}
-
-export const staticSources = new WeakMap<Editor, Editor>();
-const staticViews = new WeakMap<Editor, WeakMap<Descendant, Editor>>();
-
-export function staticView(
-  owner: Editor | undefined,
-  doc: DocumentValue,
-  kit?: StaticKit
-): Editor {
-  const first = doc.children[0];
-  if (!owner || !first || kit?.plugins !== owner.state.plugins) {
-    return createStaticReadEditor(doc, kit);
-  }
-  let views = staticViews.get(owner);
-  if (!views) staticViews.set(owner, (views = new WeakMap()));
-  const prev = views.get(first);
-  if (prev) {
-    const v = readEditorDoc(prev);
-    if (
-      v.records === doc.records &&
-      v.meta === doc.meta &&
-      v.roots === doc.roots &&
-      v.children.length === doc.children.length &&
-      v.children.every((n, i) => n === doc.children[i])
-    ) {
-      return prev;
-    }
-  }
-  const view = createStaticReadEditor(doc, kit, 'main', owner);
-  views.set(first, view);
-  return view;
-}
-
-export function createStaticNodeKeyResolver() {
-  const keys = new WeakMap<object, NodeKey>();
-  let next = 0;
-  const alloc = () => `static_${(next += 1)}`;
-  return (node: unknown): NodeKey => {
-    if (!node || typeof node !== 'object') return alloc();
-    const cached = keys.get(node);
-    if (cached) return cached;
-    const key =
-      'id' in node && typeof node.id === 'string' && node.id
-        ? node.id
-        : alloc();
-    keys.set(node, key);
-    return key;
-  };
-}
-
-export function createStaticReadEditor(
-  doc: DocumentValue,
-  kit?: StaticKit,
-  rootName = 'main',
-  owner?: Editor
-): Editor {
-  const effectiveKit = kit ?? emptyStaticKit();
-  const nodeKey = createStaticNodeKeyResolver();
-  const obj: Record<string, unknown> = {
-    destroy: () => {},
-    getPort: (token: any) => owner?.getPort?.(token),
-    getSession: () => ({ selection: null, storedMarks: null, valueRef: doc }),
-    key: (target: unknown) =>
-      nodeKey(
-        Array.isArray(target)
-          ? getNodeAt(readDocRootNodes(doc, rootName), target as Path)
-          : target
-      ),
-    subscribe: () => () => {},
-    subscribeCommit: () => () => {},
-  };
-  const readState: ReadState = {
-    destroyed: false,
-    doc,
-    docVersion: 0,
-    getFacet: effectiveKit.plugins.getFacet,
-    getField: (field) => {
-      const k = persistedFieldKey(field);
-      return k ? readPersistedStateField(doc, k, field) : field.initial();
-    },
-    getNodeKey: nodeKey,
-    isProjected: false,
-    plugins: effectiveKit.plugins,
-    readOnly: true,
-    root: rootName === 'main' ? undefined : rootName,
-    schema: effectiveKit.schema,
-    selection: null,
-    selectionVersion: 0,
-    storedMarks: null,
-    version: 0,
-  };
-  Object.defineProperties(obj, {
-    state: {
-      configurable: true,
-      enumerable: false,
-      value: frozenState(readState),
-    },
-    '~state': { configurable: true, enumerable: false, value: readState },
-  });
-  if (owner) registerStaticStoreOwner(obj, owner);
-  return obj as unknown as Editor;
 }

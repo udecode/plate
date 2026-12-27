@@ -6,7 +6,6 @@ import {
   type SessionHost,
   valueGet,
 } from '../../core';
-import { buildDocumentDiffSteps } from '../../core/ot/diff';
 import { validateSharedStateRecords } from '../../core/persistence';
 import {
   decryptEnvelope,
@@ -27,6 +26,7 @@ import {
   UTF8_DECODER,
   UTF8_ENCODER,
 } from '../e2ee/utf8';
+import { buildDocumentDiffSteps } from '../ot';
 import {
   chunkSeq,
   concWinner,

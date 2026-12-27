@@ -36,7 +36,11 @@ const hasActiveReadProjection = (
     (c) =>
       (c.hookMask & HOOK_PROJECT_READ) !== 0 &&
       (c.id !== AUTHORED_CAPABILITY_ID ||
-        getPort(AuthoredPolicyPort)?.getView().preview !== undefined)
+        (
+          getPort(AuthoredPolicyPort) as
+            | { readonly getViewMode?: () => string }
+            | undefined
+        )?.getViewMode?.() !== 'raw')
   );
 
 const isProj = (c: CapabilitySlot<any, any>, sk?: ReadonlySet<symbol>) =>

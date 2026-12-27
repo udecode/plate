@@ -412,9 +412,8 @@ const canEditCodeBlock = (
 ) => {
   if (editor.state.readOnly) return false;
   if (!hasPlugin(editor, 'authored')) return true;
-  if (editor.getPort(AuthoredPolicyPort)?.getView().preview !== undefined) {
-    return false;
-  }
+  const viewMode = editor.getPort(AuthoredPolicyPort)?.getViewMode?.() ?? 'raw';
+  if (viewMode === 'accepted' || viewMode === 'proposed') return false;
 
   const resolvedPath = path ?? nodesPath(editor, element);
   if (!resolvedPath) return false;

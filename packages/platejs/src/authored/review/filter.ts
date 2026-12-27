@@ -38,7 +38,7 @@ export const getEffectiveAuthoredViewMode = (
 ): 'accepted' | 'proposed' | 'raw' => {
   const port = editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   return (
-    getEditorViewAuthored(editor)?.preview ?? port?.getView().preview ?? 'raw'
+    getEditorViewAuthored(editor)?.preview ?? port?.getViewMode?.() ?? 'raw'
   );
 };
 

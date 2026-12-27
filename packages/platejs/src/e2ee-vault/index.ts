@@ -82,8 +82,8 @@ export {
 } from '../sync/e2ee/blind-relay';
 export {
   type AeadEnvelopePayload,
-  createEd25519BranchSigner,
-  createEd25519BranchVerifier,
+  createEd25519EgWalkerSigner,
+  createEd25519EgWalkerVerifier,
   createEpochAeadCipher,
   decryptAeadPayload,
   deriveX25519KeyPairFromSecret,

@@ -127,7 +127,7 @@ export function sortableRows(
 ) {
   if (
     editor.state.readOnly ||
-    editor.getPort(AuthoredPolicyPort)?.getView().intent === 'propose' ||
+    editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting' ||
     editor
       .getPort(LockPolicyPort)
       ?.isPathLocked(path, root, { includeDescendants: true }) ||

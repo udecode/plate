@@ -257,6 +257,7 @@
     "source-hash:partition:comments": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:history",
         "source-hash:partition:interchange",
         "source-hash:partition:labs-lens",
         "source-hash:tsconfig"
@@ -3586,7 +3587,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:markdown",
-        "source-hash:partition:sync-local",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],

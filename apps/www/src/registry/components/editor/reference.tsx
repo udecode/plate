@@ -324,6 +324,17 @@ const hasAuthoredDeleteMark = (node: unknown): boolean => {
     }
   }
 
+  for (const [key, value] of Object.entries(record)) {
+    if (
+      key.startsWith('suggestion_') &&
+      typeof value === 'object' &&
+      value !== null &&
+      (value as Record<string, unknown>).type === 'remove'
+    ) {
+      return true;
+    }
+  }
+
   return false;
 };
 

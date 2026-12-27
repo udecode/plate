@@ -1,5 +1,4 @@
-import { cloneValue, pathEquals, sameValue } from '../clone';
-import type { Step } from '../types';
+import { cloneValue, pathEquals, sameValue, type Step } from '../core';
 
 /**
  * Wordgard-style disjoint `{ rem, add }` mark modification.

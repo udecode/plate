@@ -51,12 +51,6 @@ const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
   let cachedPVRev: number | string | null = null;
   let cachedPVResult: unknown;
   let hasPVCache = false;
-  const currentCacheKey = (): number | string => {
-    const rawTx = EDITOR_INTERNALS.get(editor)?.getRawActiveTransaction?.();
-    return rawTx
-      ? `${editor.state.version}:tx:${rawTx.steps.length}`
-      : editor.state.version;
-  };
 
   const origCapability = lensAny.capability;
   let cachedReadRev: number | string | null = null;
@@ -100,7 +94,7 @@ const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
     ...(typeof origProjectValue === 'function'
       ? {
           projectValue: (value: unknown, ...rest: unknown[]) => {
-            const rev = currentCacheKey();
+            const rev = editor.state.version;
             if (rest.length === 0 && hasPVCache && cachedPVRev === rev) {
               return cachedPVResult;
             }

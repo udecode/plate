@@ -585,8 +585,57 @@ function checkRecordStep(
   curDoc: DocumentValue,
   step: Extract<Step, { readonly kind: 'recordOp' }>,
   lensName: string,
-  _prepared?: unknown
+  prepared?: unknown
 ): CommitAdmission | null {
+  if (step.collection === 'suggestions') {
+    for (const sug of [step.next, curDoc.records?.suggestions?.[step.id]]) {
+      if (!sug || !isPlainRecord(sug) || !Array.isArray(sug.path)) continue;
+      const sugRoot = typeof sug.root === 'string' ? sug.root : undefined;
+      const sugRootName = sugRoot ?? 'main';
+      if (!isRootAllowed(definition, sugRootName, prepared)) {
+        return deny('lens-suggestion-root-denied', lensName, sugRootName);
+      }
+      const blocks = getRootBlocksByOptRoot(curDoc, sugRoot);
+      const blockIdx = sug.path[0];
+      if (typeof blockIdx !== 'number') continue;
+      const selected = computeSelectedIndices(
+        definition,
+        blocks,
+        sugRootName,
+        prepared
+      );
+      if (
+        (selected && !selected.has(blockIdx)) ||
+        isPathHiddenByElementsWhere(
+          definition,
+          blocks,
+          sug.path,
+          sugRootName,
+          prepared
+        )
+      ) {
+        return deny('lens-suggestion-block-hidden', lensName);
+      }
+      if (rangeOverlapsMaskedSpan(definition, blocks, blockIdx)) {
+        const leaf = getNodeAt(blocks, sug.path as readonly number[]);
+        const delLen =
+          sug.kind === 'delete' && typeof sug.text === 'string'
+            ? sug.text.length
+            : 0;
+        const safe =
+          leaf !== undefined &&
+          isTextNode(leaf) &&
+          typeof sug.offset === 'number' &&
+          Number.isFinite(sug.offset) &&
+          !rangeOverlapsMaskedSpan(definition, blocks, blockIdx, {
+            deleteLength: delLen,
+            offset: sug.offset,
+            path: sug.path,
+          });
+        if (!safe) return deny('lens-suggestion-masked-block', lensName);
+      }
+    }
+  }
   if (!definition.records) return null;
   const existing = curDoc.records?.[step.collection]?.[step.id];
   const checkPred = (fn: (val: unknown) => boolean) => {

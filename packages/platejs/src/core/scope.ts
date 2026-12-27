@@ -628,16 +628,8 @@ export function createView(
       };
       return ap?.runInViewGate
         ? ap.runInViewGate(exec, explicitUid, active)
-        : suggest
-          ? rootCtl
-            ? rootCtl.runWithAdmissionCheck(
-                (draft) =>
-                  draft.steps.some(isMeaningfulDocStep)
-                    ? { allow: false, reason: 'propose-only' }
-                    : { allow: true },
-                exec
-              )
-            : withEditorReadOnlyGuard(rootEd, exec)
+        : suggest && !ap
+          ? withEditorReadOnlyGuard(rootEd, exec)
           : exec();
     };
     return (lenses.length || checks.size) && rootCtl

@@ -1,10 +1,10 @@
 import type { AuthoredPolicyPortApi } from '../core';
 import type { ViewAuthoredState } from '../core/view-authored-state';
+import type { SuggestionRecord } from './projection';
 import type {
   AuthoredRefusal,
   AuthoredReview,
   AuthoredRewindTarget,
-  AuthoredView,
 } from './types';
 
 export const GRID_DELETED_MESSAGE =
@@ -54,7 +54,9 @@ export class AuthoredPlaceError extends Error {
 }
 
 /** Checks whether a value is a structured authored refusal payload. */
-export function isAuthoredRefusal(value: unknown): value is AuthoredRefusal {
+export function isAuthoredRefusal(
+  value: unknown
+): value is import('./types').AuthoredRefusal {
   if (!value || typeof value !== 'object') return false;
   const rec = value as Record<string, unknown>;
   return (
@@ -70,22 +72,23 @@ export function isAuthoredRefusal(value: unknown): value is AuthoredRefusal {
 export interface AuthoredOptions {
   readonly authorId?: string | (() => string | undefined);
   readonly createChangeId?: () => string;
+  readonly inlineReview?: boolean;
   readonly intent?: 'edit' | 'propose';
+  readonly mode?: 'editing' | 'suggesting';
   readonly now?: () => number;
-  readonly preview?: 'accepted' | 'proposed';
   readonly vetoes?: boolean;
-  readonly view?: AuthoredView;
+  readonly viewMode?: 'accepted' | 'proposed' | 'raw';
 }
 
-/** Mutable session state tracking active authored view and generated change IDs. */
+/** Mutable session state tracking authored mode, view mode, and suggestion IDs. */
 export interface AuthoredState {
+  mode: 'editing' | 'suggesting';
   nextSugId: number;
-  view: AuthoredView;
+  viewMode: 'accepted' | 'proposed' | 'raw';
 }
 
 /** Options passed when activating a transaction-scoped authored proposal. */
 export interface AuthoredProposeOptions {
-  readonly authorId?: string;
   readonly changeId?: string;
   readonly data?: Readonly<Record<string, unknown>>;
   readonly id?: string;
@@ -97,8 +100,10 @@ export type AuthoredRewindResult = Readonly<{
   status: 'applied' | 'blocked' | 'busy' | 'empty';
 }>;
 
-/** Public API surface for managing authored suggestions and review views. */
+/** Public API surface for managing authored suggestions and review modes. */
 export interface AuthoredApi extends AuthoredPolicyPortApi {
+  readonly acceptAll: () => void;
+  readonly acceptSuggestion: (id: string) => boolean;
   readonly activateTxPropose?: (opts?: AuthoredProposeOptions) => string;
   readonly canRewind?: (target?: AuthoredRewindTarget) => boolean;
   readonly clampSelection?: (
@@ -106,17 +111,21 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
     doc: import('../core').DocumentValue,
     rawDoc?: import('../core').DocumentValue
   ) => import('../core').Selection | null;
+  readonly getSuggestions: () => readonly SuggestionRecord[];
+  readonly getViewMode: () => 'accepted' | 'proposed' | 'raw';
   readonly projectTransaction?: import('../core/commit-pipeline').ProjectedTxWrapper;
   readonly refreshRead?: () => void;
+  readonly rejectAll: () => void;
+  readonly rejectSuggestion: (id: string) => boolean;
   readonly reviewOf?: (node: unknown) => AuthoredReview;
   readonly rewind?: (target?: AuthoredRewindTarget) => AuthoredRewindResult;
   readonly setAuthor?: (authorId?: string) => void;
-  readonly setView: (next: AuthoredView) => void;
+  readonly setMode: (mode: 'editing' | 'suggesting') => void;
+  readonly setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') => void;
   readonly subscribeRefusals?: (
     listener: (refusal: AuthoredRefusal) => void
   ) => () => void;
   readonly withAuthor?: <T>(authorId: string, fn: () => T) => T;
-  readonly markBypassedStepRange?: (start: number, end: number) => void;
   readonly withDecidingBypass?: <T>(fn: () => T) => T;
   readonly withViewAuthored?: <T>(view: ViewAuthoredState, fn: () => T) => T;
 }
@@ -127,9 +136,10 @@ export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
 export const DEFAULT_AUTHORED_OPTIONS: AuthoredOptions = {
   authorId: undefined,
   createChangeId: undefined,
+  inlineReview: undefined,
   intent: undefined,
+  mode: 'editing',
   now: undefined,
-  preview: undefined,
   vetoes: undefined,
-  view: undefined,
+  viewMode: 'raw',
 };

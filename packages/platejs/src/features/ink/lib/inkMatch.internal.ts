@@ -131,6 +131,8 @@ const elementContentJson = (
         ([key]) =>
           !skipKeys.has(key) &&
           key !== 'authored' &&
+          key !== 'suggestion' &&
+          !key.startsWith('suggestion_') &&
           schema.property?.({ key, placement: 'element', type })?.role !==
             'metadata'
       )

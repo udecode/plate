@@ -8,7 +8,6 @@ import {
   type SessionHost,
   type Step,
 } from '../core';
-import { appendComposedSteps } from '../core/ot';
 import type {
   SyncKeptAction,
   SyncKeptItem,
@@ -21,17 +20,17 @@ import type {
   SyncTokenResult,
   SyncTransport,
 } from './contracts';
+import type {
+  EgWalkerMergeOptions,
+  EgWalkerMergeResult,
+  SerializedEgWalkerDag,
+} from './local/eg-walker';
+import { appendComposedSteps, type SymmetricCorrectionFn } from './ot';
 import {
   type E2EECipher,
   isEncryptedEnvelope,
   type WireEnvelopeV4,
 } from './wire';
-
-/** Optional deterministic correction hook applied to committed steps on client and server. */
-export type SymmetricCorrectionFn = (
-  steps: readonly Step[],
-  envelope: WireEnvelopeV4
-) => readonly Step[];
 
 /** Configuration options for the Plate sync plugin and capability. */
 export interface SyncPluginOptions {
@@ -116,6 +115,10 @@ export interface SyncControllerApi {
   readonly getRevision: () => number;
   readonly isReadOnly: () => boolean;
   readonly kept: () => readonly SyncKeptItem[];
+  readonly mergeOfflineBranch: (
+    remoteDag: SerializedEgWalkerDag,
+    mergeOptions?: EgWalkerMergeOptions
+  ) => Promise<EgWalkerMergeResult>;
   readonly pushKept: (item: SyncKeptItem, steps?: readonly Step[]) => boolean;
   readonly receiveRemote: (
     envelope: WireEnvelopeV4,

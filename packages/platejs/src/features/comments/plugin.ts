@@ -35,6 +35,7 @@ import {
 } from '../../core';
 import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
 import { defineBuiltinPlugin } from '../../core/plugin';
+import { registerCollabHistory } from '../../history/rebase';
 import { normalizeCommentBody } from './admission';
 import { encodeCommentAnchor, refreshSharedCommentAnchors } from './anchors';
 import {
@@ -369,6 +370,7 @@ export const CommentsPlugin = defineBuiltinPlugin<CommentsPluginOptions>({
   build: ({ options }) => [
     provide(capabilityFacet, {
       createSessionState: (host: SessionHost) => {
+        registerCollabHistory(host);
         host.registerPort(CommentsPort, {
           attachment: (ed, id) => getCommentsEditorRuntime(ed).attachment(id),
           createThread: (ed, input) =>

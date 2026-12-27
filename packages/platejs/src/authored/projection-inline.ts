@@ -20,7 +20,7 @@ import {
   mergeProjectedSiblingIntoPrev,
   stripInlineAuthoredProps,
 } from './projection-inline-helpers';
-import type { AuthoredFormatProjection } from './types';
+import type { AuthoredFormatProjection } from './projection-suggestions';
 
 interface CachedInlineResolution {
   readonly anonymousPendingCount: number;
@@ -98,9 +98,10 @@ function resolveInlineAuthoredNodesInternal(
       revertEntries,
       settledOmit,
       settledRevertEntries,
-    } = ownProps
-      ? collectInlineMarkKinds(node, localNamed, localAnon, verdicts)
-      : NO_MARKS;
+    } =
+      ownProps || (isElementNode(node) && node.type === 'suggestion')
+        ? collectInlineMarkKinds(node, localNamed, localAnon, verdicts)
+        : NO_MARKS;
 
     const emitAndCache = (
       resolved: Descendant | null,

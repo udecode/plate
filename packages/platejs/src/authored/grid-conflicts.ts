@@ -129,12 +129,6 @@ export function editsStruckGrid(
   steps: readonly Step[]
 ): boolean {
   return steps.some((step) => {
-    if (
-      step.kind === 'spliceChildren' &&
-      step.removed.some((node) => isTablePart(node) && isStruckNode(node))
-    ) {
-      return true;
-    }
     if (!('path' in step)) return false;
     for (let depth = 1; depth <= step.path.length; depth++) {
       const part = getNodeAtDoc(doc, step.path.slice(0, depth), step.root);

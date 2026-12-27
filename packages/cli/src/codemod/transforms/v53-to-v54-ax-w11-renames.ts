@@ -372,7 +372,7 @@ export const AX_W11_ROOT_RENAMES: Readonly<
   ]),
   ...mapSubpathRenames(
     'platejs/history',
-    ['HistoryPlugin'],
+    ['CollabHistoryPlugin'],
     ['EditorEffectHistoryReplayContext', 'EditorEffectHistoryReplayResult']
   ),
   ...mapSubpathRenames(

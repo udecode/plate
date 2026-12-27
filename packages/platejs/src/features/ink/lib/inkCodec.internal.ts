@@ -145,8 +145,14 @@ export const readShownPreview = (
   try {
     const preview =
       getEditorViewAuthored(editor)?.preview ??
-      editor.getPort(AuthoredPolicyPort)?.getView().preview;
-    return preview;
+      (
+        editor.getPort(AuthoredPolicyPort) as
+          | { readonly getViewMode?: () => string }
+          | undefined
+      )?.getViewMode?.();
+    return preview === 'accepted' || preview === 'proposed'
+      ? preview
+      : undefined;
   } catch {
     return undefined;
   }

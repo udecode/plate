@@ -553,8 +553,7 @@ export function deleteRowTx(
     explicitIndex === undefined &&
     isMultiCell &&
     selection?.kind === 'text';
-  const suggesting =
-    ed.getPort(AuthoredPolicyPort)?.getView().intent === 'propose';
+  const suggesting = ed.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting';
 
   if (!suggesting || !map.hasSpans) {
     if (map.hasSpans) {

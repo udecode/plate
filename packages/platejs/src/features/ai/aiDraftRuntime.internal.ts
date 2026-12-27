@@ -1,4 +1,4 @@
-import { authoredView, projectAuthoredDocument } from '../../authored';
+import { authoredViewMode, projectAuthoredDocument } from '../../authored';
 import {
   childrenGet,
   cloneValue,
@@ -526,7 +526,8 @@ export const readShownPreview = (
     return viewAuthored.preview;
   }
   if (hasPlugin(editor, 'authored')) {
-    return authoredView(editor).preview;
+    const mode = authoredViewMode(editor);
+    if (mode === 'accepted' || mode === 'proposed') return mode;
   }
   return undefined;
 };

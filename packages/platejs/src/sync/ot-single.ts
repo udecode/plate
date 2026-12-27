@@ -1,8 +1,18 @@
-import { cloneValue, pathEquals, pathIsAncestor } from '../clone';
-import { invertStep } from '../step-invert';
-import { mapPath, transformSpliceInterval } from '../step-mapping';
-import { applyStepsToValue } from '../steps';
-import type { Descendant, Path, Step } from '../types';
+import {
+  cloneValue,
+  type Descendant,
+  type Path,
+  pathEquals,
+  pathIsAncestor,
+  type Step,
+} from '../core';
+import { invertStep } from '../core/step-invert';
+import {
+  mapPath,
+  mapPoint,
+  transformSpliceInterval,
+} from '../core/step-mapping';
+import { applyStepsToValue } from '../core/steps';
 
 interface BoxNode {
   readonly children: readonly BoxNode[];
@@ -684,7 +694,58 @@ export function singleOverRemote(step: Step, remote: Step): Step[] {
   ) {
     return [step];
   }
-  if (step.kind === 'recordOp') return [step];
+  if (step.kind === 'recordOp') {
+    if (
+      step.collection === 'suggestions' &&
+      step.next &&
+      typeof step.next === 'object' &&
+      !Array.isArray(step.next)
+    ) {
+      const rec = step.next as Record<string, unknown>;
+      if (Array.isArray(rec.path) && typeof rec.offset === 'number') {
+        const curRoot = typeof rec.root === 'string' ? rec.root : undefined;
+        const curPath = rec.path as Path;
+        if (remote.kind === 'rootOp') {
+          return curRoot !== remote.root
+            ? [step]
+            : step.prev === undefined
+              ? []
+              : [{ ...step, next: undefined }];
+        }
+        const mapped = mapPoint(
+          { offset: rec.offset, path: curPath },
+          remote,
+          curRoot
+        );
+        if (!mapped) {
+          return step.prev === undefined ? [] : [{ ...step, next: undefined }];
+        }
+        const nextRoot =
+          remote.kind === 'moveNode' &&
+          remote.fromRoot === curRoot &&
+          remote.fromRoot !== remote.toRoot &&
+          (pathEquals(curPath, remote.from) ||
+            pathIsAncestor(remote.from, curPath))
+            ? remote.toRoot
+            : curRoot;
+        if (
+          !pathEquals(mapped.path, curPath) ||
+          mapped.offset !== rec.offset ||
+          nextRoot !== curRoot
+        ) {
+          const nextRec: Record<string, unknown> = {
+            ...rec,
+            offset: mapped.offset,
+            path: mapped.path,
+          };
+          if (nextRoot === undefined) delete nextRec.root;
+          else nextRec.root = nextRoot;
+          return [{ ...step, next: nextRec }];
+        }
+      }
+    }
+    return [step];
+  }
   if (remote.kind === 'rootOp') {
     return step.kind === 'moveNode'
       ? step.fromRoot === remote.root || step.toRoot === remote.root

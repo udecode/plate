@@ -1,4 +1,5 @@
 import {
+  cloneValue,
   type Descendant,
   type DocumentValue,
   isElementNode,
@@ -7,11 +8,14 @@ import {
   type Step,
 } from '../core';
 import { isPlainObj as isPlainRecord } from '../core/plugin-utils';
+import type { SuggestionRecord } from './projection';
 
 export { isPlainRecord };
 
 export function isReviewMarkKey(key: string): boolean {
-  return key === 'authored';
+  return (
+    key === 'authored' || key === 'suggestion' || key.startsWith('suggestion_')
+  );
 }
 
 export function getDocRootNodes(
@@ -199,7 +203,11 @@ export function isAuthoredMarkVerdictSettled(
 export function hasOwnInlineAuthoredProps(
   node: Readonly<Record<string, unknown>>
 ): boolean {
-  return Object.hasOwn(node, 'authored');
+  return (
+    Object.hasOwn(node, 'authored') ||
+    Object.hasOwn(node, 'suggestion') ||
+    Object.keys(node).some((key) => key.startsWith('suggestion_'))
+  );
 }
 
 function nodesHaveAnyInlineAuthored(nodes: readonly Descendant[]): boolean {
@@ -216,6 +224,13 @@ export function docHasAnyInlineAuthored(doc: DocumentValue): boolean {
     if (!found && nodesHaveAnyInlineAuthored(nodes)) found = true;
   });
   return found;
+}
+
+export function hasAnyRecordSuggestions(doc: DocumentValue): boolean {
+  const sugs = doc.records?.suggestions;
+  return Boolean(
+    sugs && typeof sugs === 'object' && Object.keys(sugs).some(isSafeObjectKey)
+  );
 }
 
 export function stepIntroducesInlineAuthored(step: Step): boolean {
@@ -239,6 +254,16 @@ export function countDocElements(doc: DocumentValue): number {
     if (isElementNode(node)) count += 1;
   });
   return count;
+}
+
+export function makeDeleteSuggestionStep(sug: SuggestionRecord): Step {
+  return {
+    collection: 'suggestions',
+    id: sug.id,
+    kind: 'recordOp',
+    next: undefined,
+    prev: cloneValue(sug),
+  };
 }
 
 export function isLockPropOnlySetProps(step: Step): boolean {

@@ -357,26 +357,3 @@ export interface AuthoredProjectionRefusal {
 export type AuthoredView =
   | Readonly<{ intent: 'edit' | 'propose'; preview?: never }>
   | Readonly<{ intent?: never; preview: 'accepted' | 'proposed' }>;
-
-/** Target projection view mode for authored document resolution. */
-export type AuthoredFormatProjection = 'accepted' | 'proposed';
-
-/** Diagnostic message emitted during authored document projection. */
-export interface AuthoredProjectionDiagnostic {
-  readonly code?: string;
-  readonly message: string;
-  readonly severity?: 'error' | 'info' | 'warning';
-}
-
-/** Successful result returned after projecting an authored document. */
-export interface AuthoredDocumentProjection {
-  readonly diagnostics: readonly AuthoredProjectionDiagnostic[];
-  readonly document: import('../core').DocumentValue & {
-    readonly children: ReadonlyArray<import('../core').ElementNode>;
-    readonly roots?: Readonly<
-      Record<string, ReadonlyArray<import('../core').ElementNode>>
-    >;
-  };
-  readonly ok: true;
-  readonly pending: number;
-}

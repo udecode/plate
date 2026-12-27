@@ -438,15 +438,22 @@ export const expandSupertagDescendants = (
 export const isUnacceptedInsertNode = (
   node: Record<string, unknown>
 ): boolean => {
-  if (node.authoredInsert === true) {
+  if (node.authoredInsert === true || node.suggestionInsert === true) {
     return true;
   }
-  if (Array.isArray(node.authored)) {
-    return node.authored.some(
-      (entry) => isPlainObject(entry) && entry.kind === 'insert'
-    );
+  if (isPlainObject(node.authored) && node.authored.kind === 'insert') {
+    return true;
   }
-  return isPlainObject(node.authored) && node.authored.kind === 'insert';
+  for (const [key, val] of Object.entries(node)) {
+    if (
+      key.startsWith('suggestion_') &&
+      isPlainObject(val) &&
+      val.type === 'insert'
+    ) {
+      return true;
+    }
+  }
+  return false;
 };
 
 export const parseScalarLiteral = (rawInput: string): SupertagScalarValue => {

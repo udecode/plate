@@ -111,7 +111,7 @@ import {
   type Selection as Sel,
   type TextNode as Txt,
 } from '../types';
-import { applyCopyPropertyPolicies as applyCopyPolicies } from '../validate-border';
+import { applyCopyPropertyPolicies as applyCopyPolicies } from '../validate';
 
 type NodesSetOpts = {
   readonly at?: any;

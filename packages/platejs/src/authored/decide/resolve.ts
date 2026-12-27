@@ -8,7 +8,6 @@ import {
   EDITOR_INTERNALS,
   getRawDocumentValue,
 } from '../../core/commit-pipeline';
-import { isEditorViewProposeOnly } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
 import {
   getAuthoredEntries,
@@ -16,11 +15,14 @@ import {
   getMarkChangeId,
 } from '../node-helpers';
 import { getAuthoredEditorRuntime } from '../plugin';
+import { readVisibleEditorSuggestions } from '../pre-view';
+import type { SuggestionRecord } from '../projection';
 import type {
   AuthoredBlockResolutionOption,
   AuthoredChange,
   AuthoredConflict,
   AuthoredDecision,
+  AuthoredOutcome,
   AuthoredPage,
   AuthoredQuery,
   AuthoredResult,
@@ -81,6 +83,7 @@ const forEachChangePage = (
 
 function buildDecisionIndexes(
   rawDoc: DocumentValue,
+  visible: readonly SuggestionRecord[],
   authInst: AuthoredPluginInstance
 ): DecisionIndexes {
   const pendingOrder = new Map<string, number>();
@@ -121,12 +124,14 @@ function buildDecisionIndexes(
       }
     }
   });
+  for (const s of visible) recordChange(s.id, s.authorId, s.groupId);
 
   return { authorsByChangeId, changeGroupById, membersByGroupId, pendingOrder };
 }
 
 function collectTargetActions(
   decisions: readonly AuthoredDecision[],
+  visible: readonly SuggestionRecord[],
   indexes: DecisionIndexes,
   authInst: AuthoredPluginInstance
 ) {
@@ -171,6 +176,11 @@ function collectTargetActions(
         action: decision.action,
         authorId: decision.authorId,
       });
+      for (const s of visible) {
+        if (!decision.authorId || s.authorId === decision.authorId) {
+          addTargetId(s.id, decision.action);
+        }
+      }
       for (const cid of indexes.pendingOrder.keys()) {
         if (
           !decision.authorId ||
@@ -457,34 +467,16 @@ export function resolveAuthoredDecisions(
   if (!port || decisions.length === 0 || editor.state.readOnly) {
     return { ids: [], status: 'unchanged' };
   }
-  const proposeOnly = isEditorViewProposeOnly(editor);
-  if (proposeOnly && intent === 'decide') {
-    return { ids: [], status: 'unchanged' };
-  }
-  let proposeOnlyAuthor: string | undefined;
-  if (proposeOnly) {
-    const scopes = EDITOR_INTERNALS.get(editor)?.getViewScopeChain?.();
-    for (let i = (scopes?.length ?? 0) - 1; i >= 0; i -= 1) {
-      const uid = scopes?.[i]?.userId;
-      if (typeof uid === 'string' && uid.length > 0) {
-        proposeOnlyAuthor = uid;
-        break;
-      }
-    }
-    proposeOnlyAuthor ??= editor.userId;
-    if (!proposeOnlyAuthor) {
-      return { ids: [], status: 'unchanged' };
-    }
-  }
 
   const targetEditor = EDITOR_INTERNALS.get(editor)?.parentEditor ?? editor;
   const rawDoc = getRawDocumentValue(targetEditor);
+  const visible = readVisibleEditorSuggestions(editor);
   const authInst: AuthoredPluginInstance = {
     api: getAuthoredEditorRuntime(editor),
     installed: hasPlugin(editor, 'authored'),
   };
 
-  const indexes = buildDecisionIndexes(rawDoc, authInst);
+  const indexes = buildDecisionIndexes(rawDoc, visible, authInst);
   const {
     actions,
     allCascade,
@@ -492,29 +484,9 @@ export function resolveAuthoredDecisions(
     anyCascade,
     includeRelated,
     initialIds,
-  } = collectTargetActions(decisions, indexes, authInst);
+  } = collectTargetActions(decisions, visible, indexes, authInst);
 
-  if (proposeOnly && proposeOnlyAuthor) {
-    for (const cid of [...actions.keys()]) {
-      const authors = indexes.authorsByChangeId.get(cid);
-      if (!authors || authors.size !== 1 || !authors.has(proposeOnlyAuthor)) {
-        actions.delete(cid);
-      }
-    }
-    if (actions.size === 0 && allDecisionsFallback.length === 0) {
-      return { ids: [], status: 'unchanged' };
-    }
-  }
-
-  const baseActionForMark = createActionForMark(allDecisionsFallback);
-  const makeActionForMark = (
-    actionMap: ReadonlyMap<string, 'accept' | 'reject'>
-  ) => {
-    const fn = baseActionForMark(actionMap);
-    if (!proposeOnly || !proposeOnlyAuthor) return fn;
-    return (mark: Record<string, unknown>) =>
-      getMarkAuthor(mark) === proposeOnlyAuthor ? fn(mark) : null;
-  };
+  const makeActionForMark = createActionForMark(allDecisionsFallback);
   const blocked = resolveBlockersOrCascade(
     rawDoc,
     decisions,
@@ -534,6 +506,25 @@ export function resolveAuthoredDecisions(
       applied.push(id);
     }
   };
+
+  for (const s of visible) {
+    const act =
+      actions.get(s.id) ??
+      (s.groupId ? actions.get(s.groupId) : undefined) ??
+      null;
+    if (!act) continue;
+    const ok =
+      act === 'accept'
+        ? port.acceptSuggestion(s.id)
+        : port.rejectSuggestion(s.id);
+    if (ok) {
+      pushApplied(s.id);
+      const outcome: AuthoredOutcome =
+        act === 'accept' ? 'accepted' : 'rejected';
+      recordAuthoredOutcome(editor, s.id, outcome);
+      recordAuthoredOutcome(editor, s.groupId, outcome);
+    }
+  }
 
   const { blockedResult, droppedChanges } = applyDecisionConflicts(
     decisions,

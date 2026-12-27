@@ -99,7 +99,7 @@ export function createVnextDriver(): GoldenDriver {
 
       // Real vNext AuthoredPlugin (no driver-side fake capability)
       if (authoredMode === 'suggesting') {
-        plugins.push(AuthoredPlugin.configure({ intent: 'propose' }));
+        plugins.push(AuthoredPlugin.configure({ mode: 'suggesting' }));
       }
 
       const initialVal: GoldenDocumentValue = Array.isArray(initial)

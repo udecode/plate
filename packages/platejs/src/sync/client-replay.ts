@@ -2,14 +2,11 @@ import {
   cloneValue,
   type Commit,
   type DocumentValue,
-  HistoryReplayPort,
   pathEquals,
   sameValue,
   type Step,
 } from '../core';
 import { cloneDocument } from '../core/clone';
-import { transformStepLists } from '../core/ot';
-import { buildDocumentDiffSteps } from '../core/ot/diff';
 import { invertSteps } from '../core/step-invert';
 import { applyStepsToValue } from '../core/steps';
 import { runWithTrustedRemote } from '../core/trusted-remote';
@@ -30,6 +27,13 @@ import {
   stripNoOpSteps,
   type SyncRuntimeContext,
 } from './client-types';
+import {
+  EgWalkerBranchSession,
+  type EgWalkerMergeOptions,
+  type EgWalkerMergeResult,
+  type SerializedEgWalkerDag,
+} from './local/eg-walker';
+import { buildDocumentDiffSteps, transformStepLists } from './ot';
 import {
   type E2EECipher,
   isEncryptedEnvelope,
@@ -435,10 +439,6 @@ function processRemoteNow(
 
   let curRemoteSteps: Step[] = remoteSteps.slice();
   const rebasedPending: WireEnvelopeV4[] = [];
-  const pendingPairs: Array<{
-    readonly nextSteps: readonly Step[];
-    readonly prevSteps: readonly Step[];
-  }> = [];
   const conflicts: WireEnvelopeV4[] = [];
   const staleDecisions = new Set<string>();
   for (const pending of state.pendingOutbound) {
@@ -467,7 +467,6 @@ function processRemoteNow(
     ) {
       staleDecisions.add(envKey(pending));
       conflicts.push({ ...pending, steps: pendingSteps });
-      pendingPairs.push({ nextSteps: [], prevSteps: pendingSteps });
       curRemoteSteps = invertSteps(pendingSteps).concat(curRemoteSteps);
       continue;
     }
@@ -476,7 +475,6 @@ function processRemoteNow(
       curRemoteSteps,
       'pending'
     );
-    pendingPairs.push({ nextSteps: aPrime, prevSteps: pendingSteps });
     if (!aPrime.length && hasVerdict) {
       const edits = pendingSteps.filter(
         (s) =>
@@ -566,11 +564,6 @@ function processRemoteNow(
       state.committedLog.push(storedEntry);
     }
     trimLog(ctx);
-    if (pendingPairs.length > 0) {
-      ctx.host
-        .getPort(HistoryReplayPort)
-        ?.rebasePendingRemote?.(remoteSteps, effectiveSteps, pendingPairs);
-    }
   };
 
   return applyTrustedRemoteSteps(
@@ -578,9 +571,7 @@ function processRemoteNow(
     effectiveSteps,
     applySyncState,
     undefined,
-    pendingPairs.length > 0
-      ? ['collaboration', 'remote', 'history:rebased']
-      : ['collaboration', 'remote']
+    ['collaboration', 'remote']
   ).commit;
 }
 
@@ -768,21 +759,57 @@ export function selectiveUndoForActor(
   return false;
 }
 
+export async function mergeOfflineBranch(
+  ctx: SyncRuntimeContext,
+  remoteDag: SerializedEgWalkerDag,
+  mergeOptions?: EgWalkerMergeOptions
+): Promise<EgWalkerMergeResult> {
+  const { options, state } = ctx;
+  const currentDoc = ctx.host.getValue();
+  const session = new EgWalkerBranchSession({
+    actorId: state.actorId,
+    baseAnchor: remoteDag.baseAnchor,
+    baseDocument: remoteDag.baseDocument,
+    verifier: mergeOptions?.verifier,
+  });
+  const pendingKeys = new Set(state.pendingOutbound.map(envKey));
+  const committedAfterAnchor = state.committedLog
+    .filter(
+      (env) =>
+        (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
+        !pendingKeys.has(envKey(env))
+    )
+    .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
+  for (const env of [...committedAfterAnchor, ...state.pendingOutbound]) {
+    const envSteps = readEnvSteps(env, options.cipher);
+    if (envSteps.length > 0) session.appendLocal(envSteps, env.timestamp);
+  }
+  const replayedLocal = session.getDocument();
+  if (!sameValue(replayedLocal, currentDoc)) {
+    const localDiff = buildDocumentDiffSteps(replayedLocal, currentDoc, {
+      fineGrained: true,
+    });
+    if (localDiff.length > 0) session.appendLocal(localDiff);
+  }
+  const result = await session.mergeBranch(remoteDag, mergeOptions);
+  const deltaSteps = buildDocumentDiffSteps(currentDoc, result.document, {
+    fineGrained: true,
+  });
+  if (deltaSteps.length > 0) {
+    ctx.host.applySteps(deltaSteps, { origin: 'sync:offline-merge' });
+  }
+  persistLocalState(ctx);
+  updateSyncStatus(ctx);
+  return result;
+}
+
 export function applyIncomingSnapshot(
   ctx: SyncRuntimeContext,
   snap: { readonly revision: number; readonly value: DocumentValue }
 ): void {
   const { state } = ctx;
-  const finishHydrate = (
-    value: DocumentValue,
-    effectiveSteps?: readonly Step[]
-  ) => {
-    hydrateSnapshotValue(
-      ctx,
-      value,
-      snap.revision,
-      effectiveSteps ? { steps: effectiveSteps } : undefined
-    );
+  const finishHydrate = (value: DocumentValue) => {
+    hydrateSnapshotValue(ctx, value, snap.revision);
     persistLocalState(ctx);
     updateSyncStatus(ctx);
   };
@@ -812,19 +839,7 @@ export function applyIncomingSnapshot(
   }
 
   const dropPending = (list: readonly WireEnvelopeV4[]) => {
-    const droppedKeys = new Set<string>();
-    for (const env of list) {
-      const k = envKey(env);
-      droppedKeys.add(k);
-      ctx.pendingWireSeqByKey.delete(k);
-    }
-    if (droppedKeys.size > 0) {
-      for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
-        if (droppedKeys.has(envKey(state.committedLog[i]))) {
-          state.committedLog.splice(i, 1);
-        }
-      }
-    }
+    for (const env of list) ctx.pendingWireSeqByKey.delete(envKey(env));
     movePendingEnvelopesToKept(ctx, list, 'snapshot-conflict');
   };
 
@@ -843,46 +858,22 @@ export function applyIncomingSnapshot(
   let merged = cloneDocument(snap.value);
   const rebasedPending: WireEnvelopeV4[] = [];
   const failedPending: WireEnvelopeV4[] = [];
-  const partialKept: Array<{
-    readonly env: WireEnvelopeV4;
-    readonly steps: Step[];
-  }> = [];
 
   for (let i = 0; i < state.pendingOutbound.length; i += 1) {
     const pending = state.pendingOutbound[i];
-    const origSteps = pending.steps.filter((s) => s.kind !== 'setSelection');
-    if (origSteps.length === 0) continue;
     try {
-      let stepDelta: readonly Step[] = curDelta;
-      const surviving: Step[] = [];
-      const dropped: Step[] = [];
-      for (const s of origSteps) {
-        const { aPrime, bPrime } = transformStepLists(
-          [s],
-          stepDelta,
-          'pending'
-        );
-        stepDelta = bPrime;
-        if (aPrime.length > 0) {
-          surviving.push(...aPrime);
-        } else {
-          dropped.push(s);
-        }
-      }
-      curDelta = stepDelta;
-      if (surviving.length > 0) {
-        merged = applyStepsToValue(merged, surviving);
-        rebasedPending.push({
-          ...pending,
-          baseRevision: snap.revision,
-          steps: surviving,
-        });
-        if (dropped.length > 0) {
-          partialKept.push({ env: pending, steps: dropped });
-        }
-      } else {
-        failedPending.push({ ...pending, steps: dropped });
-      }
+      const { aPrime, bPrime } = transformStepLists(
+        pending.steps,
+        curDelta,
+        'pending'
+      );
+      merged = aPrime.length > 0 ? applyStepsToValue(merged, aPrime) : merged;
+      curDelta = bPrime;
+      rebasedPending.push({
+        ...pending,
+        baseRevision: snap.revision,
+        steps: aPrime,
+      });
     } catch {
       failedPending.push(...state.pendingOutbound.slice(i));
       break;
@@ -892,44 +883,5 @@ export function applyIncomingSnapshot(
   state.pendingOutbound.length = 0;
   state.pendingOutbound.push(...rebasedPending);
   if (failedPending.length > 0) dropPending(failedPending);
-  const rebasedByKey = new Map(
-    rebasedPending.map((env) => [envKey(env), env] as const)
-  );
-  for (let i = 0; i < state.committedLog.length; i += 1) {
-    const entry = state.committedLog[i];
-    const next = rebasedByKey.get(envKey(entry));
-    if (next) {
-      state.committedLog[i] = {
-        ...entry,
-        baseRevision: next.baseRevision,
-        steps: next.steps,
-      };
-    }
-  }
-  if (ctx.awaitingHeadKey && !rebasedByKey.has(ctx.awaitingHeadKey)) {
-    ctx.awaitingHeadKey = null;
-  }
-  if (ctx.inFlightKey && !rebasedByKey.has(ctx.inFlightKey)) {
-    ctx.inFlightKey = null;
-  }
-  if (ctx.lockedNextKey && !rebasedByKey.has(ctx.lockedNextKey)) {
-    ctx.lockedNextKey = null;
-  }
-  for (const { env, steps } of partialKept) {
-    const { item, stepsCopy } = buildKeptItem(ctx, {
-      createdAt: true,
-      exportPayload: { ...env, steps },
-      fallbackPreview: 'snapshot-conflict',
-      id: `kept:${envKey(env)}:partial`,
-      includeRecover: true,
-      reason: { kind: 'conflict' },
-      steps,
-    });
-    pushKeptEntry(ctx, item, stepsCopy);
-  }
-  const effectiveRemoteDelta =
-    failedPending.length === 0 && partialKept.length === 0
-      ? curDelta
-      : undefined;
-  finishHydrate(merged, effectiveRemoteDelta);
+  finishHydrate(merged);
 }

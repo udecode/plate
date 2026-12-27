@@ -8,6 +8,7 @@ import {
   type InternalSession,
   isElementNode,
   isSafeObjectKey,
+  isTextNode,
   type ReadView,
 } from '../core';
 import { walkProjectedOriginChain as walkOriginChain } from '../core/clone';
@@ -16,7 +17,12 @@ import {
   getRawDocumentValue,
   runReadProjectionCaps,
 } from '../core/commit-pipeline';
+import { normalizeRoot } from '../core/step-validate';
 import { AUTHORED_CAPABILITY_ID } from './contracts';
+import {
+  readSuggestionsFromRecords,
+  type SuggestionRecord,
+} from './projection';
 
 export { walkOriginChain };
 
@@ -64,6 +70,87 @@ export function resolveRawBlockIndex(
     }
   }
   return -1;
+}
+
+function findProjectedForRawIndex(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  rawIdx: number
+): Descendant | null {
+  if (rawIdx < 0 || rawIdx >= rawList.length) return null;
+  if (projList === rawList) return projList[rawIdx] ?? null;
+  const rawNode = rawList[rawIdx];
+  const rawId = isElementNode(rawNode) && rawNode.id ? rawNode.id : null;
+  const uniqueId =
+    rawId !== null &&
+    rawList.filter((n) => isElementNode(n) && n.id === rawId).length === 1;
+  for (const pNode of projList) {
+    if (
+      pNode === rawNode ||
+      walkOriginChain(pNode, (cur) => (cur === rawNode ? true : undefined)) ||
+      (uniqueId && isElementNode(pNode) && pNode.id === rawId)
+    ) {
+      return pNode;
+    }
+  }
+  const pos = projList.length === rawList.length ? projList[rawIdx] : undefined;
+  const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
+  return pos &&
+    isElementNode(pos) === isElementNode(rawNode) &&
+    (!isElementNode(pos) || pos.type === (rawNode as { type: string }).type) &&
+    (!rawId || !posId || rawId === posId)
+    ? pos
+    : null;
+}
+
+function isRawPathVisibleUnmasked(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  path: readonly unknown[]
+): boolean {
+  if (!path.length) return false;
+  let curRaw = rawList;
+  let curProj = projList;
+  let parentRaw: Descendant | null = null;
+  let parentProj: Descendant | null = null;
+  let matchedRaw: Descendant | null = null;
+  let matchedProj: Descendant | null = null;
+  for (let d = 0; d < path.length; d += 1) {
+    const idx = path[d];
+    const rawNode =
+      typeof idx === 'number' && Number.isInteger(idx)
+        ? curRaw[idx]
+        : undefined;
+    const projNode = rawNode
+      ? findProjectedForRawIndex(curRaw, curProj, idx as number)
+      : null;
+    if (!rawNode || !projNode) return false;
+    [parentRaw, parentProj, matchedRaw, matchedProj] = [
+      matchedRaw,
+      matchedProj,
+      rawNode,
+      projNode,
+    ];
+    if (d + 1 < path.length) {
+      if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
+      [curRaw, curProj] = [rawNode.children, projNode.children];
+    }
+  }
+  if (!matchedRaw || !matchedProj) return false;
+  if (isTextNode(matchedRaw)) {
+    return (
+      isTextNode(matchedProj) &&
+      matchedProj.text === matchedRaw.text &&
+      (!parentRaw ||
+        !parentProj ||
+        parentProj === parentRaw ||
+        getPlainText([parentProj]) === getPlainText([parentRaw]))
+    );
+  }
+  return (
+    matchedProj === matchedRaw ||
+    getPlainText([matchedProj]) === getPlainText([matchedRaw])
+  );
 }
 
 function mapPermittedPreNodes(
@@ -129,6 +216,7 @@ function stubDeniedOrMaskedBlocks(
     const preNode = permitted.get(i);
     if (preNode !== undefined && !maskedRawIndices.has(i)) return node;
     if (preNode === undefined) deniedRawSet?.add(node);
+    // Restore the unprojected raw node so downstream lenses transform it once (never double-applied).
     return makeStub(node, stubToRestore);
   });
 }
@@ -147,6 +235,32 @@ export function restoreStubbedBlocks(
     return node;
   });
   return changed ? out : nodes;
+}
+
+export function filterSuggestionsByPreView(
+  rawChildren: readonly Descendant[],
+  rawRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  preView: ReadView
+): SuggestionRecord[] {
+  return readSuggestionsFromRecords(preView.records).filter((s) => {
+    const docRoot = normalizeRoot(s.root);
+    if (docRoot === undefined) {
+      return isRawPathVisibleUnmasked(rawChildren, preView.children, s.path);
+    }
+    if (
+      !rawRoots ||
+      !Object.hasOwn(rawRoots, docRoot) ||
+      !preView.roots ||
+      !Object.hasOwn(preView.roots, docRoot)
+    ) {
+      return false;
+    }
+    return isRawPathVisibleUnmasked(
+      rawRoots[docRoot],
+      preView.roots[docRoot],
+      s.path
+    );
+  });
 }
 
 export function prepareAuthoredProjection(
@@ -184,6 +298,11 @@ export function prepareAuthoredProjection(
           );
         })
       : undefined;
+  const suggestions = filterSuggestionsByPreView(
+    rawChildren,
+    rawRoots,
+    preView
+  );
   return {
     children,
     deniedRawSet,
@@ -193,6 +312,7 @@ export function prepareAuthoredProjection(
     permittedRoots,
     roots,
     stubToRestore,
+    suggestions,
   };
 }
 
@@ -245,6 +365,53 @@ export function prepareViewBlocksForAuthored(
     rawToView,
     workingNodes: needsClone ? working : viewNodes,
   };
+}
+
+export function remapSuggestionsToViewIndices(
+  suggestions: readonly SuggestionRecord[],
+  rawToView: ReadonlyMap<number, number>,
+  targetRoot?: string
+): SuggestionRecord[] {
+  const normTarget = normalizeRoot(targetRoot);
+  const out: SuggestionRecord[] = [];
+  for (const s of suggestions) {
+    if (normalizeRoot(s.root) !== normTarget) continue;
+    const rawIdx = s.path[0];
+    if (rawIdx === undefined) continue;
+    const viewIdx = rawToView.get(rawIdx);
+    if (viewIdx === undefined) continue;
+    out.push(
+      viewIdx === rawIdx ? s : { ...s, path: [viewIdx, ...s.path.slice(1)] }
+    );
+  }
+  return out;
+}
+
+export function filterRecordsSuggestions(
+  records: ReadView['records'],
+  allowedSuggestions: readonly SuggestionRecord[]
+): ReadView['records'] {
+  if (!Object.hasOwn(records, 'suggestions')) return records;
+  const kept: Record<string, Readonly<Record<string, unknown>>> = Object.create(
+    null
+  ) as Record<string, Readonly<Record<string, unknown>>>;
+  for (const s of allowedSuggestions) kept[s.id] = s;
+  const next: Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  > = Object.create(null) as Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  >;
+  for (const col of Object.keys(records)) {
+    if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
+    if (col === 'suggestions') {
+      if (allowedSuggestions.length > 0) next[col] = kept;
+    } else {
+      next[col] = records[col];
+    }
+  }
+  return next;
 }
 
 export function mapSafeRoots(
@@ -356,4 +523,27 @@ export function readPreAuthoredView(editor: Editor): {
     rawDoc,
     rawSession,
   };
+}
+
+export function readVisibleEditorSuggestionsFromPreView(
+  preView: ReadView,
+  rawDoc: DocumentValue
+): SuggestionRecord[] {
+  const sugs = readSuggestionsFromRecords(preView.records);
+  if (sugs.length === 0) return sugs;
+  if (
+    preView.children === rawDoc.children &&
+    (preView.roots === rawDoc.roots ||
+      (rawDoc.roots === undefined && preView.roots === EMPTY_PRE_ROOTS))
+  ) {
+    return sugs;
+  }
+  return filterSuggestionsByPreView(rawDoc.children, rawDoc.roots, preView);
+}
+
+export function readVisibleEditorSuggestions(
+  editor: Editor
+): SuggestionRecord[] {
+  const { preView, rawDoc } = readPreAuthoredView(editor);
+  return readVisibleEditorSuggestionsFromPreView(preView, rawDoc);
 }

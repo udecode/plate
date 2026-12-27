@@ -552,11 +552,11 @@ export function createSyncServer<TEditor = unknown>(
         const authoredPort = view.getPort(AuthoredPolicyPort) as
           | {
               readonly setAuthor?: (authorId?: string) => void;
-              readonly setView?: (next: { readonly intent: 'propose' }) => void;
+              readonly setMode?: (mode: 'editing' | 'suggesting') => void;
             }
           | undefined;
         authoredPort?.setAuthor?.(grant.actor);
-        authoredPort?.setView?.({ intent: 'propose' });
+        authoredPort?.setMode?.('suggesting');
         const check: EditorAdmissionCheck = (draft) => {
           if (
             !allowSuggestedInk(

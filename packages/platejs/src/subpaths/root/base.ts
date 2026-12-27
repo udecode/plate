@@ -1,4 +1,4 @@
-export { HistoryPlugin } from '../../history/history-plugin';
+export { PlateHistoryPlugin as HistoryPlugin } from '../../history/plate-linear';
 export {
   createEditor,
   getEditorReadOnlyState,

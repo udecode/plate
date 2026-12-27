@@ -15,8 +15,7 @@ import {
   selectionGet,
   trailingBlockClickFacet,
 } from '../core';
-import { isViewEventsReadOnly } from '../core/commit-pipeline';
-import { editOnly } from '../core/edit-only';
+import { editOnly, isViewEventsReadOnly } from '../core/edit-only';
 import { getOrInit, isObj } from '../core/plugin-utils';
 import { isComposingKeyEvent } from '../dom';
 import { elOf } from '../dom/dom-tree';

@@ -1,5 +1,7 @@
-export { EditorElement, EditorLeaf } from './element-writer';
-export { EditorStatic, renderStaticHtml, serializeToHtml } from './render';
+export { EditorStatic } from './editor-static';
+export { EditorElement, EditorLeaf } from './kit';
+export { renderStaticHtml } from './render-sync';
+export { serializeToHtml } from './serialize';
 export type {
   EditorElementProps,
   EditorLeafProps,

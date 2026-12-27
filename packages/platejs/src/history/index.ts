@@ -1,19 +1,17 @@
 export * from './coordinator';
+export { HistoryPlugin } from './linear';
 export {
+  CollabHistoryPlugin,
   createHistoryCapability,
-  history,
-  HistoryPlugin,
-} from './history-plugin';
-export * from './lazy';
-export { History } from './snapshot';
-export {
   type EditorEffectHistoryReplayContext,
   type EditorEffectHistoryReplayResult,
-  HISTORY_CAPABILITY_ID,
-  type HistoryConfig,
+  History,
+  history,
   type HistoryJSON,
-  type HistoryOptions,
   type HistoryReplayOutcomeEvent,
   type HistorySnapshot,
   type HistoryState,
-} from './types';
+} from './rebase';
+export { HISTORY_CAPABILITY_ID, type HistoryOptions } from './runtime';
+
+export * from './lazy';

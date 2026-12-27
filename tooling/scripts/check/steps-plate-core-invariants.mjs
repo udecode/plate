@@ -242,9 +242,8 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/react/',
       'packages/platejs/src/subpaths/editor/react/',
       'packages/platejs/src/subpaths/navigation/react/feedback.ts',
-      'packages/platejs/src/history/history-plugin.ts',
-      'packages/platejs/src/history/effects.ts',
-      'packages/platejs/src/history/snapshot.ts',
+      'packages/platejs/src/history/linear.ts',
+      'packages/platejs/src/history/sync-history.ts',
       'packages/platejs/src/core/queries/editor.ts',
       'tooling/scripts/check-harness.ts',
       'tooling/scripts/finding-baseline.mjs'

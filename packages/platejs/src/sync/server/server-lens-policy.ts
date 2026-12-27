@@ -9,7 +9,6 @@ import {
   type Step,
 } from '../../core';
 import { cloneDocument } from '../../core/clone';
-import { buildDocumentDiffSteps } from '../../core/ot/diff';
 import {
   getOrInit,
   isNumber,
@@ -18,6 +17,7 @@ import {
   nonEmptyString,
 } from '../../core/plugin-utils';
 import { normalizeRoot } from '../../core/step-validate';
+import { buildDocumentDiffSteps } from '../ot';
 import type { WireEnvelopeV4 } from '../wire';
 import { redactWireEnvelope } from './room-guards';
 import {

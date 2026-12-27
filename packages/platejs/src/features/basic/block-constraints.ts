@@ -439,10 +439,14 @@ const tryFocusOrAppendTrailingBlockBelow = (
   ) {
     return false;
   }
-  const av =
-    getEditorViewAuthored(editor) ??
-    editor.getPort(AuthoredPolicyPort)?.getView();
-  if (av?.preview !== undefined) {
+  const av = getEditorViewAuthored(editor);
+  const ap = av
+    ? undefined
+    : (editor.getPort(AuthoredPolicyPort) as
+        | { getMode?: () => string; getViewMode?: () => string }
+        | undefined);
+  const vm = ap?.getViewMode?.();
+  if (av ? av.preview !== undefined : vm === 'accepted' || vm === 'proposed') {
     return false;
   }
 
@@ -479,7 +483,7 @@ const tryFocusOrAppendTrailingBlockBelow = (
     !last.children[0].text.length
   );
 
-  if (av?.intent === 'propose') {
+  if (av?.intent === 'propose' || ap?.getMode?.() === 'suggesting') {
     let cur: Descendant | null = last;
     const endPath: number[] = last ? [lastIdx] : [];
     while (cur && isElementNode(cur) && cur.children.length) {

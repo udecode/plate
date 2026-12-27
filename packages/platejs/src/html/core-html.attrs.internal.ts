@@ -2,7 +2,8 @@ import { isSafeObjectKey } from '../core/clone';
 import type { DOMElementSpecHint, DOMLeafSpecHint } from '../core/facets';
 import type { CompiledPlugins } from '../core/plugin-core';
 import { isNumber, isString } from '../core/plugin-utils';
-import { type Reader, readStateOf } from '../core/read-state';
+import { nodeKey } from '../core/queries/roots';
+import type { Reader } from '../core/reader';
 import {
   joinCls,
   resolveSanitizedAttrs as resolveCoreSanitizedAttrs,
@@ -421,10 +422,7 @@ export const resolveRenderNodeKey = (
     (options.editor &&
     typeof options.editor === 'object' &&
     '~state' in options.editor
-      ? (() => {
-          const s = readStateOf(options.editor as Reader);
-          return s && !s.destroyed ? s.getNodeKey?.(node) : undefined;
-        })()
+      ? nodeKey(options.editor as Reader, node)
       : undefined);
   return k != null ? String(k) : undefined;
 };

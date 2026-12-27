@@ -1,7 +1,6 @@
-import { pathEquals, pathIsAncestor } from '../clone';
-import { mapPath } from '../step-mapping';
-import type { Step } from '../types';
-import { diffRecord } from './props';
+import { pathEquals, pathIsAncestor, type Step } from '../core';
+import { mapPath } from '../core/step-mapping';
+import { diffRecord } from './ot-diff';
 import {
   applyRelativeStepToRemoved,
   finishMove,
@@ -22,7 +21,7 @@ import {
   type SplitNodeStep,
   tieFallback,
   withPathRoot,
-} from './single';
+} from './ot-single';
 
 export function transformSpliceBoundary(
   s: SpliceChildrenStep,

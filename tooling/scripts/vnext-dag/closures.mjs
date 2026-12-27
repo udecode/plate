@@ -70,7 +70,7 @@ export function startClosureBuilds({
       !rel.endsWith('/index.ts') &&
       rel !== 'index.ts' &&
       file !== browserHandle &&
-      rel !== 'history/history-plugin.ts'
+      rel !== 'history/linear.ts'
     ) {
       continue;
     }

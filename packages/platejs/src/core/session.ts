@@ -63,7 +63,6 @@ export interface DocumentSession {
 
 /** Internal buffered node tracker whose mutations flush atomically on commit publish. */
 export interface StagedNodeTracker extends NodeLiveTracker {
-  readonly assignNodeKey?: (node: object, key: NodeKey) => void;
   readonly commit: () => void;
   readonly getNodeKey: (node: object) => NodeKey;
 }
@@ -353,11 +352,6 @@ function makeStagedTracker(s: CoreSession): StagedNodeTracker {
   };
   const unmark = (n: object) => stage(n, false);
   return {
-    assignNodeKey: (n, k) => {
-      sk.set(n, k);
-      sl.set(n, true);
-      so.set(k, n);
-    },
     commit: () => {
       if (sk.size) {
         x.nk ??= new WeakMap();

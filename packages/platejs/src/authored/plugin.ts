@@ -40,14 +40,17 @@ import { inspectAuthoredParts } from './inspect/inspect-parts';
 import { compositionPoint, isFormatMark } from './node-helpers';
 import { authoredInsertDataOverride } from './overrides/insert-data';
 import {
+  filterRecordsSuggestions,
   mapSafeRoots,
   prepareAuthoredProjection,
   readPreAuthoredView,
+  readVisibleEditorSuggestions,
   restoreStubbedBlocks,
   runNonAuthoredCapsAndViewLenses,
   toDocumentValue,
   walkOriginChain,
 } from './pre-view';
+import { readSuggestionsFromValue } from './projection';
 import { createAuthoredEditorCache } from './review/cache';
 import { computeAuthoredReview } from './review/compute';
 import { getOrBuildAuthoredDocIndex } from './review/doc-index';
@@ -84,6 +87,7 @@ import {
   AUTHORED_OUTCOMES,
   PENDING_AUTHORED_VIEW,
   PENDING_COMP_UNSUB,
+  recordAuthoredOutcome,
   resolveAuthoredOutcomeEditor,
 } from './view-state';
 
@@ -128,6 +132,7 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
   return {
     ...review,
     acceptAll: () => {
+      review.acceptAll();
       decideAllInlineChanges(editor, listAllChanges, 'accept');
     },
     details: (id: string): AuthoredChangeDetails | null => {
@@ -190,11 +195,15 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
     project: (mode: 'accepted' | 'proposed'): DocumentValue => {
       const { preView, rawDoc: raw, rawSession } = readPreAuthoredView(editor);
       const prep = prepareAuthoredProjection(raw.children, raw.roots, preView);
+      const allowedRecords = filterRecordsSuggestions(
+        preView.records,
+        prep.suggestions
+      );
       const port = getPort();
       const docWithAllowedRecords = toDocumentValue(
         prep.children,
         raw.meta,
-        preView.records,
+        allowedRecords,
         prep.roots
       );
       const projected = port
@@ -225,6 +234,20 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
       );
     },
     rejectAll: () => {
+      const port = getPort();
+      const visible = port ? readVisibleEditorSuggestions(editor) : [];
+      if (port && visible.length > 0) {
+        const all =
+          visible.length ===
+          readSuggestionsFromValue(getRawDocumentValue(editor)).length;
+        if (all) port.rejectAll();
+        for (const s of visible) {
+          if (all || port.rejectSuggestion(s.id)) {
+            recordAuthoredOutcome(editor, s.id, 'rejected');
+            recordAuthoredOutcome(editor, s.groupId, 'rejected');
+          }
+        }
+      }
       decideAllInlineChanges(editor, listAllChanges, 'reject');
     },
     subscribeChanges: (
@@ -242,15 +265,24 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
     reviewOf: (node: unknown): AuthoredReview => {
       const readDoc = valueGet(editor);
       const { preView, rawDoc } = readPreAuthoredView(editor);
-      const viewMode = getPort()?.getView().preview ?? 'raw';
+      const viewMode = getPort()?.getViewMode() ?? 'raw';
       const docIndex = getOrBuildAuthoredDocIndex(
         rawDoc,
         readDoc,
         preView,
         viewMode
       );
-      return computeAuthoredReview(rawDoc, readDoc, viewMode, node, docIndex);
+      return computeAuthoredReview(
+        rawDoc,
+        readDoc,
+        docIndex.suggestions,
+        viewMode,
+        node,
+        docIndex.maskedBlocks,
+        docIndex
+      );
     },
+    setMode: (mode: 'editing' | 'suggesting') => getPort()?.setMode(mode),
     setView: (next: AuthoredView): void => {
       if (isEditorViewComposing(editor)) {
         PENDING_AUTHORED_VIEW.set(editor, next);
@@ -277,12 +309,21 @@ const createAuthoredEditorRuntime = (editor: Editor) => {
       clearPendingViewListener(editor);
       applyAuthoredViewImmediate(editor, next);
     },
+    setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') =>
+      getPort()?.setViewMode(viewMode),
     subscribeRefusals: (
       listener: (refusal: AuthoredRefusal) => void
     ): (() => void) => getPort()?.subscribeRefusals?.(listener) ?? (() => {}),
-    view: (): AuthoredView =>
-      getEditorViewAuthored(editor) ??
-      getPort()?.getView() ?? { intent: 'edit' },
+    view: (): AuthoredView => {
+      const viewAuthored = getEditorViewAuthored(editor);
+      if (viewAuthored) return viewAuthored;
+      const vm = getPort()?.getViewMode() ?? 'raw';
+      if (vm === 'accepted' || vm === 'proposed') {
+        return { preview: vm };
+      }
+      const mode = getPort()?.getMode() ?? 'editing';
+      return mode === 'suggesting' ? { intent: 'propose' } : { intent: 'edit' };
+    },
     viewBlocks: (
       target: AuthoredViewBlockTarget
     ): readonly AuthoredViewBlock[] =>
@@ -475,6 +516,7 @@ export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
     ),
     propertySchema('authored', { role: 'metadata' }, 'text', 'authored'),
     recordSetSchema({
+      names: ['suggestions'],
       pluginKey: 'authored',
       prefixes: ['authored-'],
     }),
@@ -483,7 +525,7 @@ export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
   options: DEFAULT_AUTHORED_OPTIONS,
 });
 
-/** Configures `AuthoredPlugin`. */
+/** Configures `AuthoredPlugin` with inline review enabled by default. */
 export function authored(options?: AuthoredOptions) {
-  return AuthoredPlugin.configure(options ?? {});
+  return AuthoredPlugin.configure({ inlineReview: true, ...options });
 }

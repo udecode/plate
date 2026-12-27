@@ -86,8 +86,10 @@ export const readAuthoredView = (
   try {
     const viewState = getEditorViewAuthored(editor);
     if (viewState) return viewState;
-    const preview = editor.getPort?.(AuthoredPolicyPort)?.getView().preview;
-    return preview ? { preview } : undefined;
+    const mode = editor.getPort?.(AuthoredPolicyPort)?.getViewMode?.();
+    return mode === 'accepted' || mode === 'proposed'
+      ? { preview: mode }
+      : undefined;
   } catch {
     return undefined;
   }

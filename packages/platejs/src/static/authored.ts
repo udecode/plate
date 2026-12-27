@@ -1,159 +1,226 @@
+import { AuthoredPolicyPort, valueGet } from '../core';
 import { cloneValue, isSafeObjectKey } from '../core/clone';
 import type { Editor } from '../core/editor-types';
-import { AuthoredPolicyPort } from '../core/ports';
 import {
   type Descendant,
   type DocumentValue,
   type ElementNode,
   isElementNode,
   isTextNode,
+  type Path,
   type TextNode,
 } from '../core/types';
-import { createStaticReadEditor, readEditorDoc, type StaticKit } from './kit';
+import type { StaticKit } from './kit';
+import { createStaticReadEditor } from './read-editor';
+import type { InlineAuthoredEntryLike } from './types';
 
-type AuthoredEntry = Readonly<Record<string, unknown>>;
-type PendingMediaEntry = {
-  readonly author: string;
-  readonly kind?: 'insert';
-  readonly urlAfter?: string;
-};
-type PendingMediaMap = {
-  readonly byChildKey: ReadonlyMap<string, PendingMediaEntry>;
-  readonly byId: ReadonlyMap<string, PendingMediaEntry>;
-  readonly byTypeUrl: ReadonlyMap<string, PendingMediaEntry>;
-};
+interface StaticSuggestionRecord {
+  readonly kind?: 'delete' | 'insert';
+  readonly offset?: number;
+  readonly path?: Path;
+  readonly root?: string;
+  readonly text?: string;
+}
 
-export const staticPendingMediaByEditor = new WeakMap<
-  Editor,
-  PendingMediaMap
->();
-const URL_KEYS = ['url', 'src', 'poster'] as const;
-const URL_KEY_SET = new Set<string>(URL_KEYS);
-
-const isAuthoredKey = (k: string) => k === 'authored';
-
-const hasInlinePending = (nodes: readonly Descendant[]): boolean =>
-  nodes.some((n) => {
-    const r = n as Record<string, unknown>;
-    if (r.authored !== undefined) return true;
-    return isElementNode(n) && hasInlinePending(n.children);
-  });
+function hasInlinePendingAuthoredNodes(nodes: readonly Descendant[]): boolean {
+  for (const node of nodes) {
+    const rec = node as Record<string, unknown>;
+    if (rec.suggestion === true || rec.authored !== undefined) return true;
+    if (isTextNode(node)) {
+      for (const k of Object.keys(rec)) {
+        if (k.startsWith('suggestion_') && rec[k] !== undefined) return true;
+      }
+    } else if (
+      isElementNode(node) &&
+      hasInlinePendingAuthoredNodes(node.children)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function hasPendingAuthoredSuggestions(doc: DocumentValue): boolean {
-  const changes = doc.records?.['authored-changes'];
+  const sugCol = doc.records?.suggestions;
+  if (sugCol && typeof sugCol === 'object' && Object.keys(sugCol).length > 0) {
+    return true;
+  }
+  const authoredCol = doc.records?.['authored-changes'];
   if (
-    changes &&
-    typeof changes === 'object' &&
-    Object.keys(changes).length > 0
+    authoredCol &&
+    typeof authoredCol === 'object' &&
+    Object.keys(authoredCol).length > 0
   ) {
     return true;
   }
-  return (
-    hasInlinePending(doc.children) ||
-    Object.values(doc.roots ?? {}).some(
-      (r) => Array.isArray(r) && hasInlinePending(r)
-    )
-  );
-}
-
-function readInlineEntries(rec: Record<string, unknown>): AuthoredEntry[] {
-  const out: AuthoredEntry[] = [];
-  const raw = rec.authored;
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (item && typeof item === 'object') out.push(item as AuthoredEntry);
+  if (hasInlinePendingAuthoredNodes(doc.children)) return true;
+  if (doc.roots) {
+    for (const rootNodes of Object.values(doc.roots)) {
+      if (
+        Array.isArray(rootNodes) &&
+        hasInlinePendingAuthoredNodes(rootNodes)
+      ) {
+        return true;
+      }
     }
-  } else if (raw && typeof raw === 'object') {
-    out.push(raw as AuthoredEntry);
   }
-  return out;
+  return false;
 }
 
-function applyAcceptedReverts(
+function readInlineAuthoredEntries(
+  rec: Record<string, unknown>
+): InlineAuthoredEntryLike[] {
+  const entries: InlineAuthoredEntryLike[] = [];
+  const rawAuthored = rec.authored;
+  if (Array.isArray(rawAuthored)) {
+    for (const item of rawAuthored) {
+      if (item && typeof item === 'object') {
+        entries.push(item as InlineAuthoredEntryLike);
+      }
+    }
+  } else if (rawAuthored && typeof rawAuthored === 'object') {
+    entries.push(rawAuthored);
+  }
+  for (const k of Object.keys(rec)) {
+    if (k.startsWith('suggestion_') && rec[k] && typeof rec[k] === 'object') {
+      entries.push(rec[k]);
+    }
+  }
+  return entries;
+}
+
+function applyAcceptedAuthoredReverts(
   target: Record<string, unknown>,
-  entries: readonly AuthoredEntry[]
-) {
-  const setKey = (k: string, val: unknown) => {
-    if (!isSafeObjectKey(k) || k === 'children' || k === 'text') return;
-    if (val === undefined) delete target[k];
-    else target[k] = cloneValue(val);
-  };
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const e = entries[i];
+  revertEntries: readonly InlineAuthoredEntryLike[]
+): void {
+  for (let i = revertEntries.length - 1; i >= 0; i -= 1) {
+    const entry = revertEntries[i];
     const prevObj =
-      e.prev && typeof e.prev === 'object' && !Array.isArray(e.prev)
-        ? (e.prev as Record<string, unknown>)
+      entry.prev && typeof entry.prev === 'object' && !Array.isArray(entry.prev)
+        ? (entry.prev as Record<string, unknown>)
         : null;
-    if (typeof e.key === 'string') {
-      setKey(
-        e.key,
-        Object.hasOwn(e, 'before')
-          ? e.before
-          : prevObj && Object.hasOwn(prevObj, e.key)
-            ? prevObj[e.key]
-            : undefined
-      );
+    if (typeof entry.key === 'string' && isSafeObjectKey(entry.key)) {
+      if (entry.key === 'children' || entry.key === 'text') continue;
+      const prevVal = Object.hasOwn(entry, 'before')
+        ? entry.before
+        : prevObj && Object.hasOwn(prevObj, entry.key)
+          ? prevObj[entry.key]
+          : undefined;
+      if (prevVal === undefined) {
+        delete target[entry.key];
+      } else {
+        target[entry.key] = cloneValue(prevVal);
+      }
     } else if (prevObj) {
       for (const k of Object.keys(prevObj)) {
-        if (Object.hasOwn(prevObj, k)) setKey(k, prevObj[k]);
+        if (
+          !isSafeObjectKey(k) ||
+          !Object.hasOwn(prevObj, k) ||
+          k === 'children' ||
+          k === 'text'
+        ) {
+          continue;
+        }
+        const prevVal = prevObj[k];
+        if (prevVal === undefined) {
+          delete target[k];
+        } else {
+          target[k] = cloneValue(prevVal);
+        }
       }
     }
   }
 }
 
-function stripInlineMarks(
+function stripInlineAuthoredMarks(
   nodes: readonly Descendant[],
   projection: 'accepted' | 'proposed'
 ): Descendant[] {
   const out: Descendant[] = [];
   for (const node of nodes) {
     const rec = node as Record<string, unknown>;
-    const entries = readInlineEntries(rec);
-    const kindOf = (e: AuthoredEntry) => e.kind ?? e.type;
+    const entries = readInlineAuthoredEntries(rec);
+    const kindOf = (entry: InlineAuthoredEntryLike): unknown =>
+      entry.kind ?? entry.type;
+    const hasInsert = entries.some((entry) => kindOf(entry) === 'insert');
+    const hasDelete = entries.some((entry) => {
+      const kind = kindOf(entry);
+      return kind === 'delete' || kind === 'remove';
+    });
+    const hasWrap = entries.some((entry) => kindOf(entry) === 'wrap');
+    const hasUnwrap = entries.some((entry) => kindOf(entry) === 'unwrap');
+
     if (
-      (projection === 'accepted' &&
-        entries.some((e) => kindOf(e) === 'insert')) ||
-      (projection === 'proposed' &&
-        entries.some((e) => kindOf(e) === 'delete' || kindOf(e) === 'remove'))
+      (projection === 'accepted' && hasInsert) ||
+      (projection === 'proposed' && hasDelete)
     ) {
       continue;
     }
-    const copy: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rec)) {
-      if (!isAuthoredKey(k)) copy[k] = v;
-    }
-    if (projection === 'accepted') {
-      const reverts = entries.filter(
-        (e) => kindOf(e) === 'format' || kindOf(e) === 'update'
-      );
-      if (reverts.length) applyAcceptedReverts(copy, reverts);
-    }
+
+    const revertEntries =
+      projection === 'accepted'
+        ? entries.filter((entry) => {
+            const kind = kindOf(entry);
+            return kind === 'format' || kind === 'update';
+          })
+        : [];
+
     if (isTextNode(node)) {
-      out.push(copy as unknown as TextNode);
+      const nextLeaf: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rec)) {
+        if (
+          k === 'authored' ||
+          k === 'suggestion' ||
+          k === 'suggestionId' ||
+          k.startsWith('suggestion_')
+        ) {
+          continue;
+        }
+        nextLeaf[k] = v;
+      }
+      if (revertEntries.length > 0) {
+        applyAcceptedAuthoredReverts(nextLeaf, revertEntries);
+      }
+      out.push(nextLeaf as unknown as TextNode);
     } else if (isElementNode(node)) {
-      const hadText = node.children.some(isTextNode);
-      const kids = stripInlineMarks(node.children, projection);
+      const hadInlineChild = node.children.some((c) => isTextNode(c));
+      const nextChildren = stripInlineAuthoredMarks(node.children, projection);
       if (
-        (projection === 'accepted' &&
-          entries.some((e) => kindOf(e) === 'wrap')) ||
-        (projection === 'proposed' &&
-          entries.some((e) => kindOf(e) === 'unwrap'))
+        (projection === 'accepted' && hasWrap) ||
+        (projection === 'proposed' && hasUnwrap)
       ) {
-        out.push(...kids);
+        out.push(...nextChildren);
         continue;
       }
-      if (node.children.length > 0 && !kids.length) {
-        if (!hadText) continue;
-        kids.push({ text: '' });
+      if (node.children.length > 0 && nextChildren.length === 0) {
+        if (!hadInlineChild) {
+          continue;
+        }
+        nextChildren.push({ text: '' });
       }
-      copy.children = kids.length ? kids : [{ text: '' }];
-      out.push(copy as unknown as ElementNode);
+      const nextEl: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rec)) {
+        if (
+          k === 'authored' ||
+          k === 'suggestion' ||
+          k === 'suggestionId' ||
+          k.startsWith('suggestion_')
+        ) {
+          continue;
+        }
+        nextEl[k] = v;
+      }
+      if (revertEntries.length > 0) {
+        applyAcceptedAuthoredReverts(nextEl, revertEntries);
+      }
+      nextEl.children = nextChildren.length > 0 ? nextChildren : [{ text: '' }];
+      out.push(nextEl as unknown as ElementNode);
     }
   }
   return out;
 }
 
-export function projectStaticInlineAuthoredDoc(
+export function applyRecordSuggestionsToDoc(
   doc: DocumentValue,
   projection: 'accepted' | 'proposed'
 ): DocumentValue {
@@ -163,202 +230,328 @@ export function projectStaticInlineAuthoredDoc(
     records?: Record<string, Record<string, Readonly<Record<string, unknown>>>>;
     roots?: Record<string, Descendant[]>;
   };
-  next.children = stripInlineMarks(next.children, projection);
+
+  if (projection === 'proposed') {
+    const sugCol = next.records?.suggestions;
+    if (sugCol && typeof sugCol === 'object') {
+      const grouped = new Map<string, StaticSuggestionRecord[]>();
+      for (const raw of Object.values(sugCol)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const sug = raw as StaticSuggestionRecord;
+        if (!Array.isArray(sug.path) || typeof sug.offset !== 'number') {
+          continue;
+        }
+        const rootKey = sug.root ?? 'main';
+        const bucketKey = `${rootKey}:${sug.path.join(',')}`;
+        const list = grouped.get(bucketKey) ?? [];
+        list.push(sug);
+        grouped.set(bucketKey, list);
+      }
+      for (const list of grouped.values()) {
+        const sorted = list
+          .slice()
+          .sort((a, b) => (b.offset ?? 0) - (a.offset ?? 0));
+        for (const sug of sorted) {
+          const targetRoot = sug.root;
+          const rootNodes =
+            targetRoot && targetRoot !== 'main'
+              ? next.roots && Object.hasOwn(next.roots, targetRoot)
+                ? next.roots[targetRoot]
+                : undefined
+              : next.children;
+          if (!rootNodes || !sug.path || sug.path.length === 0) continue;
+          let cur: Descendant | undefined = rootNodes[sug.path[0]];
+          for (let i = 1; i < sug.path.length; i += 1) {
+            if (!cur || !isElementNode(cur)) {
+              cur = undefined;
+              break;
+            }
+            cur = cur.children[sug.path[i]];
+          }
+          if (!cur || !isTextNode(cur)) continue;
+          const offset = Math.max(
+            0,
+            Math.min(sug.offset ?? 0, cur.text.length)
+          );
+          const txt = typeof sug.text === 'string' ? sug.text : '';
+          if (sug.kind === 'insert') {
+            (cur as { text: string }).text =
+              cur.text.slice(0, offset) + txt + cur.text.slice(offset);
+          } else if (sug.kind === 'delete') {
+            (cur as { text: string }).text =
+              cur.text.slice(0, offset) + cur.text.slice(offset + txt.length);
+          }
+        }
+      }
+    }
+  }
+
+  next.children = stripInlineAuthoredMarks(next.children, projection);
   if (next.roots) {
     for (const [k, v] of Object.entries(next.roots)) {
-      if (Array.isArray(v)) next.roots[k] = stripInlineMarks(v, projection);
+      if (Array.isArray(v)) {
+        next.roots[k] = stripInlineAuthoredMarks(v, projection);
+      }
     }
   }
   if (next.records) {
+    delete next.records.suggestions;
     delete next.records['authored-changes'];
   }
   return next;
 }
 
-const mediaUrls = (el: ElementNode): string[] =>
-  el.type === 'a' || el.type === 'link'
-    ? []
-    : URL_KEYS.map((k) => (el as Record<string, unknown>)[k]).filter(
-        (v): v is string => typeof v === 'string' && Boolean(v.trim())
-      );
+interface StaticPendingMediaEntry {
+  readonly author: string;
+  readonly kind?: 'insert';
+  readonly urlAfter?: string;
+}
 
-const mergeMedia = (
-  a: PendingMediaEntry | undefined,
-  b: PendingMediaEntry
-): PendingMediaEntry =>
-  a
-    ? {
-        author: [
-          ...new Set(
-            [...a.author.split(' '), ...b.author.split(' ')].filter(Boolean)
-          ),
-        ].join(' '),
-        ...(a.kind === 'insert' || b.kind === 'insert'
-          ? { kind: 'insert' as const }
-          : {}),
-        ...((a.urlAfter ?? b.urlAfter)
-          ? { urlAfter: a.urlAfter ?? b.urlAfter }
-          : {}),
-      }
-    : b;
+interface StaticPendingMediaMap {
+  readonly byChildKey: ReadonlyMap<string, StaticPendingMediaEntry>;
+  readonly byId: ReadonlyMap<string, StaticPendingMediaEntry>;
+  readonly byTypeUrl: ReadonlyMap<string, StaticPendingMediaEntry>;
+}
 
-function pendingMediaForNode(
-  reviewOf:
-    | ((n: unknown) => {
-        readonly marks?: ReadonlyArray<Record<string, unknown>>;
-      })
-    | undefined,
-  el: ElementNode
-): PendingMediaEntry | null {
-  let marks: AuthoredEntry[] = [];
-  try {
-    const m = reviewOf?.(el)?.marks;
-    if (Array.isArray(m)) marks = [...m];
-  } catch {
-    // Fall back to inline marks
+export const staticPendingMediaByEditor = new WeakMap<
+  Editor,
+  StaticPendingMediaMap
+>();
+const PENDING_MEDIA_LINK_TYPES = new Set<string>(['a', 'link']);
+const PENDING_MEDIA_URL_KEYS = ['url', 'src', 'poster'] as const;
+const PENDING_MEDIA_URL_KEY_SET = new Set<string>(PENDING_MEDIA_URL_KEYS);
+
+function extractPendingMediaUrls(element: ElementNode): string[] {
+  if (PENDING_MEDIA_LINK_TYPES.has(element.type)) return [];
+  const rec = element as Readonly<Record<string, unknown>>;
+  const urls: string[] = [];
+  for (const key of PENDING_MEDIA_URL_KEYS) {
+    const val = rec[key];
+    if (typeof val === 'string' && val.trim().length > 0) urls.push(val);
   }
-  if (!marks.length) marks = readInlineEntries(el);
-  if (!marks.length) return null;
+  return urls;
+}
+
+function mergePendingMediaEntry(
+  existing: StaticPendingMediaEntry | undefined,
+  next: StaticPendingMediaEntry
+): StaticPendingMediaEntry {
+  if (!existing) return next;
+  const authors = [
+    ...new Set(
+      [...existing.author.split(' '), ...next.author.split(' ')].filter(Boolean)
+    ),
+  ].join(' ');
+  const kind =
+    existing.kind === 'insert' || next.kind === 'insert' ? 'insert' : undefined;
+  const urlAfter = existing.urlAfter ?? next.urlAfter;
+  return {
+    author: authors,
+    ...(kind ? { kind } : {}),
+    ...(urlAfter ? { urlAfter } : {}),
+  };
+}
+
+function getPendingMediaEntryForNode(
+  authoredRead:
+    | {
+        readonly reviewOf?: (node: unknown) => {
+          readonly marks?: ReadonlyArray<Record<string, unknown>>;
+        };
+      }
+    | undefined,
+  element: ElementNode
+): StaticPendingMediaEntry | null {
+  const marks: InlineAuthoredEntryLike[] = [];
+  if (typeof authoredRead?.reviewOf === 'function') {
+    try {
+      const review = authoredRead.reviewOf(element);
+      if (Array.isArray(review?.marks)) {
+        for (const m of review.marks) marks.push(m);
+      }
+    } catch {
+      // Fall through to inline authored check
+    }
+  }
+  if (marks.length === 0) {
+    for (const entry of readInlineAuthoredEntries(element)) {
+      marks.push(entry);
+    }
+  }
+  if (marks.length === 0) return null;
   const authors: string[] = [];
   let hasInsert = false;
   let hasUrlFormat = false;
-  for (const m of marks) {
+  for (const mark of marks) {
     const author =
-      typeof m.author === 'string'
-        ? m.author
-        : typeof m.authorId === 'string'
-          ? m.authorId
-          : typeof m.userId === 'string'
-            ? m.userId
+      typeof mark.author === 'string'
+        ? mark.author
+        : typeof mark.authorId === 'string'
+          ? mark.authorId
+          : typeof mark.userId === 'string'
+            ? mark.userId
             : '';
     if (!author) continue;
-    if (m.kind === 'insert' || m.type === 'insert') {
+    if (mark.kind === 'insert' || mark.type === 'insert') {
       hasInsert = true;
       authors.push(author);
     } else if (
-      (m.kind === 'format' || m.type === 'update') &&
-      typeof m.key === 'string' &&
-      URL_KEY_SET.has(m.key)
+      (mark.kind === 'format' || mark.type === 'update') &&
+      typeof mark.key === 'string' &&
+      PENDING_MEDIA_URL_KEY_SET.has(mark.key)
     ) {
       hasUrlFormat = true;
       authors.push(author);
     }
   }
-  if (!authors.length) return null;
-  const { url } = el as Record<string, unknown>;
+  if (authors.length === 0) return null;
+  const rec = element as Readonly<Record<string, unknown>>;
   return {
     author: [...new Set(authors)].join(' '),
     ...(hasInsert ? { kind: 'insert' } : {}),
-    ...(hasUrlFormat && typeof url === 'string' ? { urlAfter: url } : {}),
+    ...(hasUrlFormat && typeof rec.url === 'string'
+      ? { urlAfter: rec.url }
+      : {}),
   };
 }
+
+type StaticAuthoredReadPort = Readonly<{
+  readonly reviewOf?: (node: unknown) => {
+    readonly marks?: ReadonlyArray<Record<string, unknown>>;
+  };
+}>;
+
+const getStaticAuthoredRead = (
+  editor: Editor
+): StaticAuthoredReadPort | undefined => {
+  const port = editor.getPort?.(AuthoredPolicyPort);
+  return port?.reviewOf ? port : undefined;
+};
 
 export function collectStaticPendingMedia(
   sourceEditor: Editor | undefined,
   sourceDoc: DocumentValue,
   kit: StaticKit | undefined
-): PendingMediaMap | null {
-  let temp: Editor | undefined;
-  const reviewOf =
-    sourceEditor && readEditorDoc(sourceEditor) === sourceDoc
-      ? sourceEditor.getPort?.(AuthoredPolicyPort)?.reviewOf
-      : kit
-        ? (() => {
-            try {
-              temp = createStaticReadEditor(sourceDoc, kit);
-              return temp.getPort?.(AuthoredPolicyPort)?.reviewOf;
-            } catch {
-              return undefined;
-            }
-          })()
-        : undefined;
-  const byId = new Map<string, PendingMediaEntry>();
-  const byTypeUrl = new Map<string, PendingMediaEntry>();
-  const byChildKey = new Map<string, PendingMediaEntry>();
+): StaticPendingMediaMap | null {
+  let tempEditor: Editor | undefined;
+  let authoredRead: StaticAuthoredReadPort | undefined;
+  const canUseSource =
+    sourceEditor &&
+    valueGet(sourceEditor) === sourceDoc &&
+    typeof sourceEditor.getPort === 'function';
+  if (canUseSource) {
+    authoredRead = getStaticAuthoredRead(sourceEditor);
+  } else if (kit) {
+    try {
+      tempEditor = createStaticReadEditor(sourceDoc, kit);
+      authoredRead = getStaticAuthoredRead(tempEditor);
+    } catch {
+      tempEditor = undefined;
+    }
+  }
+
+  const byId = new Map<string, StaticPendingMediaEntry>();
+  const byTypeUrl = new Map<string, StaticPendingMediaEntry>();
+  const byChildKey = new Map<string, StaticPendingMediaEntry>();
+
+  const registerElement = (
+    element: ElementNode,
+    entry: StaticPendingMediaEntry
+  ) => {
+    const urls = extractPendingMediaUrls(element);
+    if (urls.length === 0) return;
+    if (typeof element.id === 'string' && element.id.length > 0) {
+      byId.set(element.id, mergePendingMediaEntry(byId.get(element.id), entry));
+      return;
+    }
+    for (const url of urls) {
+      const key = `${element.type}\0${url}`;
+      byTypeUrl.set(key, mergePendingMediaEntry(byTypeUrl.get(key), entry));
+    }
+  };
+
   const walk = (nodes: readonly Descendant[]) => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
-      const own = pendingMediaForNode(reviewOf, node);
-      if (own && mediaUrls(node).length) {
-        if (typeof node.id === 'string' && node.id) {
-          byId.set(node.id, mergeMedia(byId.get(node.id), own));
-        } else {
-          for (const u of mediaUrls(node)) {
-            byTypeUrl.set(
-              `${node.type}\0${u}`,
-              mergeMedia(byTypeUrl.get(`${node.type}\0${u}`), own)
-            );
-          }
-        }
-      }
+      const ownEntry = getPendingMediaEntryForNode(authoredRead, node);
+      if (ownEntry) registerElement(node, ownEntry);
       for (const child of node.children) {
         if (!isElementNode(child)) continue;
-        const cUrls = mediaUrls(child);
-        const eff = cUrls.length
-          ? (pendingMediaForNode(reviewOf, child) ?? own)
-          : null;
-        if (!eff) continue;
-        if (typeof node.id === 'string' && node.id) {
-          byId.set(node.id, mergeMedia(byId.get(node.id), eff));
-        } else {
-          for (const u of cUrls) {
-            byChildKey.set(
-              `${node.type}\0${child.type}\0${u}`,
-              mergeMedia(
-                byChildKey.get(`${node.type}\0${child.type}\0${u}`),
-                eff
-              )
-            );
+        const childUrls = extractPendingMediaUrls(child);
+        if (childUrls.length > 0) {
+          const effective =
+            getPendingMediaEntryForNode(authoredRead, child) ?? ownEntry;
+          if (effective) {
+            if (typeof node.id === 'string' && node.id.length > 0) {
+              byId.set(
+                node.id,
+                mergePendingMediaEntry(byId.get(node.id), effective)
+              );
+            } else {
+              for (const url of childUrls) {
+                const key = `${node.type}\0${child.type}\0${url}`;
+                byChildKey.set(
+                  key,
+                  mergePendingMediaEntry(byChildKey.get(key), effective)
+                );
+              }
+            }
           }
         }
       }
       walk(node.children);
     }
   };
+
   try {
     walk(sourceDoc.children);
-    for (const rootNodes of Object.values(sourceDoc.roots ?? {})) {
-      if (rootNodes) walk(rootNodes);
+    if (sourceDoc.roots) {
+      for (const rootNodes of Object.values(sourceDoc.roots)) {
+        if (rootNodes) walk(rootNodes);
+      }
     }
   } finally {
-    temp?.destroy?.();
+    tempEditor?.destroy?.();
   }
-  return byId.size || byTypeUrl.size || byChildKey.size
-    ? { byChildKey, byId, byTypeUrl }
-    : null;
+
+  if (byId.size === 0 && byTypeUrl.size === 0 && byChildKey.size === 0) {
+    return null;
+  }
+  return { byChildKey, byId, byTypeUrl };
 }
 
 export function readStaticPendingMediaAttributes(
   editor: Editor | undefined,
-  el: ElementNode
+  element: ElementNode
 ): Record<string, string> | null {
-  const map = editor ? staticPendingMediaByEditor.get(editor) : undefined;
+  if (!editor) return null;
+  const map = staticPendingMediaByEditor.get(editor);
   if (!map) return null;
-  let entry =
-    typeof el.id === 'string' && el.id ? map.byId.get(el.id) : undefined;
-  if (!entry) {
-    for (const u of mediaUrls(el)) {
-      entry = map.byTypeUrl.get(`${el.type}\0${u}`);
+  let entry: StaticPendingMediaEntry | undefined;
+  if (typeof element.id === 'string' && element.id.length > 0) {
+    entry = map.byId.get(element.id);
+  } else {
+    for (const url of extractPendingMediaUrls(element)) {
+      entry = map.byTypeUrl.get(`${element.type}\0${url}`);
       if (entry) break;
     }
-  }
-  if (!entry) {
-    for (const c of el.children) {
-      if (!isElementNode(c)) continue;
-      for (const u of mediaUrls(c)) {
-        entry = map.byChildKey.get(`${el.type}\0${c.type}\0${u}`);
+    if (!entry) {
+      for (const child of element.children) {
+        if (!isElementNode(child)) continue;
+        for (const url of extractPendingMediaUrls(child)) {
+          entry = map.byChildKey.get(`${element.type}\0${child.type}\0${url}`);
+          if (entry) break;
+        }
         if (entry) break;
       }
-      if (entry) break;
     }
   }
-  return entry
-    ? {
-        'data-editor-authored-author': entry.author,
-        ...(entry.kind ? { 'data-editor-authored-kind': entry.kind } : {}),
-        ...(entry.urlAfter
-          ? { 'data-editor-authored-url-after': entry.urlAfter }
-          : {}),
-      }
-    : null;
+  if (!entry) return null;
+  return {
+    'data-editor-authored-author': entry.author,
+    ...(entry.kind ? { 'data-editor-authored-kind': entry.kind } : {}),
+    ...(entry.urlAfter
+      ? { 'data-editor-authored-url-after': entry.urlAfter }
+      : {}),
+  };
 }

@@ -14,6 +14,7 @@ import type {
 } from './contracts';
 import { resolveAuthoredDecisions } from './decide/resolve';
 import { AuthoredPlugin, getAuthoredEditorRuntime } from './plugin';
+import type { SuggestionRecord } from './projection';
 import type {
   AuthoredChange,
   AuthoredChangeDetails,
@@ -109,10 +110,28 @@ export const authoredAcceptAll = (editor: Editor): boolean | void => {
   getAuthoredEditorRuntime(editor).acceptAll();
 };
 
+/** Accepts a single authored suggestion by id on `editor`. */
+export const authoredAcceptSuggestion = (
+  editor: Editor,
+  id: string
+): boolean => {
+  if (isEditorViewProposeOnly(editor) || editor.state.readOnly) return false;
+  return getAuthoredEditorRuntime(editor).acceptSuggestion(id);
+};
+
 /** Rejects every visible authored suggestion on `editor`. */
 export const authoredRejectAll = (editor: Editor): boolean | void => {
   if (isEditorViewProposeOnly(editor) || editor.state.readOnly) return false;
   getAuthoredEditorRuntime(editor).rejectAll();
+};
+
+/** Rejects a single authored suggestion by id on `editor`. */
+export const authoredRejectSuggestion = (
+  editor: Editor,
+  id: string
+): boolean => {
+  if (isEditorViewProposeOnly(editor) || editor.state.readOnly) return false;
+  return getAuthoredEditorRuntime(editor).rejectSuggestion(id);
 };
 
 /** Returns whether `editor` can rewind the given authored target. */
@@ -134,6 +153,22 @@ export const authoredConflicts = (
 ): readonly AuthoredConflict[] =>
   getAuthoredEditorRuntime(editor).conflicts(query);
 
+/** Returns the active authored mode (`editing` or `suggesting`) on `editor`. */
+export const authoredMode = (editor: Editor): 'editing' | 'suggesting' =>
+  getAuthoredEditorRuntime(editor).getMode();
+
+/** Returns visible authored suggestion records on `editor`. */
+export const authoredSuggestions = (
+  editor: Editor
+): readonly SuggestionRecord[] =>
+  getAuthoredEditorRuntime(editor).getSuggestions();
+
+/** Returns the active authored view mode (`raw`, `accepted`, or `proposed`) on `editor`. */
+export const authoredViewMode = (
+  editor: Editor
+): 'accepted' | 'proposed' | 'raw' =>
+  getAuthoredEditorRuntime(editor).getViewMode();
+
 /** Returns projected authored view blocks for `editor`. */
 export const authoredViewBlocks = (
   editor: Editor,
@@ -151,9 +186,25 @@ export const authoredReviewOf = (
 export const authoredView = (editor: Editor): AuthoredView =>
   getAuthoredEditorRuntime(editor).view();
 
+/** Sets the active authored editing or suggesting mode on `editor`. */
+export const authoredSetMode = (
+  editor: Editor,
+  mode: 'editing' | 'suggesting'
+): void => {
+  getAuthoredEditorRuntime(editor).setMode(mode);
+};
+
 /** Updates the authored view state on `editor`. */
 export const authoredSetView = (editor: Editor, next: AuthoredView): void => {
   getAuthoredEditorRuntime(editor).setView(next);
+};
+
+/** Sets the active authored view mode on `editor`. */
+export const authoredSetViewMode = (
+  editor: Editor,
+  viewMode: 'accepted' | 'proposed' | 'raw'
+): void => {
+  getAuthoredEditorRuntime(editor).setViewMode(viewMode);
 };
 
 /** Subscribes to authored change deltas on `editor`. */
@@ -229,9 +280,6 @@ export const authoredPropose = (
     throw new Error(
       'AuthoredPlugin is not installed on this editor. Add AuthoredPlugin to plugins first.'
     );
-  }
-  if (TX_DRAFT in target) {
-    (target as Transaction).tags?.add?.('authored:propose');
   }
   return port.activateTxPropose(opts);
 };
