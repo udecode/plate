@@ -420,7 +420,6 @@ const lazyLanguageLoaders: Readonly<Record<string, LazyLanguageLoader>> = {
   lisp: () => import('highlight.js/lib/languages/lisp'),
   livescript: () => import('highlight.js/lib/languages/livescript'),
   llvm: () => import('highlight.js/lib/languages/llvm'),
-  mathematica: () => import('highlight.js/lib/languages/mathematica'),
   matlab: () => import('highlight.js/lib/languages/matlab'),
   nix: () => import('highlight.js/lib/languages/nix'),
   ocaml: () => import('highlight.js/lib/languages/ocaml'),

@@ -12,6 +12,8 @@ import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
 import { toast } from 'sonner';
 
+import { KATEX_STYLESHEET_URL } from '@/registry/lib/katex-stylesheet';
+
 import type { ArtifactFileFormat } from './agent-workspace-types';
 import { EditorStatic } from './editor-shell';
 import {
@@ -84,16 +86,12 @@ const buildArtifactPage = async (
   title: string,
   print: boolean
 ) => {
-  const [{ renderStaticHtml }, { renderToStaticMarkup }] = await Promise.all([
-    import('platejs/static'),
-    import('react-dom/server'),
-  ]);
+  const { renderStaticHtml } = await import('platejs/static');
   const result = await renderStaticHtml(editor, {
     component: EditorStatic,
     presentation: BaseEditorKit,
     projection: 'proposed',
     props: print ? { style: { padding: '0' } } : { variant: 'export' },
-    renderToStaticMarkup,
   });
   const isDark = !print && document.documentElement.classList.contains('dark');
   const bodyClass = isDark
@@ -104,6 +102,12 @@ const buildArtifactPage = async (
     html: result.data,
     isDark,
   });
+  const mathStyles =
+    result.data.includes('class="katex"') &&
+    !styles.includes(KATEX_STYLESHEET_URL) &&
+    !styles.includes('KaTeX_Main')
+      ? `<link rel="stylesheet" href="${KATEX_STYLESHEET_URL}" />`
+      : '';
   const printStyles = print
     ? '<style>@page { size: letter; margin: 16mm; } html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }</style>'
     : '';
@@ -115,6 +119,7 @@ const buildArtifactPage = async (
     <meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
     <title>${escapeHtml(title)}</title>
     ${styles}
+    ${mathStyles}
     ${printStyles}
   </head>
   <body class="${escapeHtml(bodyClass)}">

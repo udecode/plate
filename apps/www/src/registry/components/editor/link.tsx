@@ -54,7 +54,6 @@ import {
 import { useActiveAuthored } from 'platejs/authored/react';
 import { useActiveCommentIds } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   BookmarkPlugin,
   type EditableSiblingProps,
@@ -85,7 +84,7 @@ import {
   type UseFloatingRectOptions,
   useFloatingRect,
 } from '@/registry/hooks/use-floating-rect';
-import { canEditNodeAt } from '@/registry/lib/edit-guard';
+import { canEditNodeAt, isEditLocked } from '@/registry/lib/edit-guard';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 import {
   areAnchorInfosEqual,
@@ -413,10 +412,7 @@ export function submitLinkForm(
 
       if (isInsert) {
         const selection = selectionGet(editor);
-        if (
-          !selection ||
-          (hasPlugin(editor, LockPlugin) && isLocked(editor, selection))
-        ) {
+        if (!selection || isEditLocked(editor, selection)) {
           return LOCKED_LINK;
         }
       } else {
@@ -541,10 +537,7 @@ export function submitLinkForm(
       if (!parsed.ok) return draftErrorMessage(parsed.reason);
 
       const selection = selectionGet(editor);
-      if (
-        !selection ||
-        (hasPlugin(editor, LockPlugin) && isLocked(editor, selection))
-      ) {
+      if (!selection || isEditLocked(editor, selection)) {
         return LOCKED_LINK;
       }
 
@@ -675,9 +668,7 @@ export function triggerLinkInsert(
   const selection = selectionGet(editor);
 
   if (!selection) return undefined;
-  if (hasPlugin(editor, LockPlugin) && isLocked(editor, selection)) {
-    return undefined;
-  }
+  if (isEditLocked(editor, selection)) return undefined;
   // A selection that already holds links still opens Insert link: the
   // saved link replaces them in one step.
   const linkType = pluginElementType(editor, LinkPlugin);

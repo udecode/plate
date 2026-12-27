@@ -76,6 +76,11 @@ export const registryLib: Registry['items'] = [
     type: 'registry:lib',
   },
   {
+    files: [{ path: 'lib/katex-stylesheet.ts', type: 'registry:lib' }],
+    name: 'katex-stylesheet',
+    type: 'registry:lib',
+  },
+  {
     dependencies: [],
     description:
       'Persisted internal document anchor discovery, unique bookmark slug derivation, label resolution, and in-editor anchor jump helpers.',

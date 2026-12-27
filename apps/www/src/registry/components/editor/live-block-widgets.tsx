@@ -1,8 +1,6 @@
 'use client';
 
 import { useBoundProp } from '@json-render/react';
-
-import 'katex/dist/katex.min.css';
 import katex from 'katex';
 import {
   ArrowDownToLineIcon,
@@ -31,6 +29,7 @@ import {
   readBoardAsMermaid,
   syncDiagramToBoard,
 } from '@/registry/components/editor/code-block-diagram';
+import { ensureKatexStylesheet } from '@/registry/lib/katex-stylesheet';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
@@ -275,6 +274,7 @@ export function LiveBlockFormula({
         </span>
       ) : (
         <div
+          ref={mountFormula}
           className="overflow-x-auto rounded-md bg-muted/40 px-3 py-2 text-foreground"
           // oxlint-disable-next-line react/no-danger -- KaTeX output with trust: false from a validated template.
           dangerouslySetInnerHTML={{ __html: html }}
@@ -282,6 +282,10 @@ export function LiveBlockFormula({
       )}
     </div>
   );
+}
+
+function mountFormula(element: HTMLDivElement | null) {
+  if (element) ensureKatexStylesheet(element.ownerDocument);
 }
 
 function DiagramBoardActions({
