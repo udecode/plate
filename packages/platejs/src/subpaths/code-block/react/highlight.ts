@@ -11,13 +11,11 @@ import {
   type NodeKey,
   pluginOptions,
   provide,
-  slotFacet,
   childrenGet,
   nodeGet,
   selectionGet,
   valueGet,
 } from '../../../core';
-import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import { withReactExtensions } from '../../../react/react-facets';
 import { CodeHighlightPlugin as CoreCodeHighlightPlugin } from '../../root/base';
 
@@ -428,11 +426,6 @@ function computeFastCodeBlockDecorations(
 export const CodeHighlightPlugin =
   /*#__PURE__*/
   withReactExtensions(CoreCodeHighlightPlugin, () => [
-    provide(slotFacet, {
-      component: runtimeDecoratorOps,
-      name: 'runtimeDecorators',
-      pluginKey: CoreCodeHighlightPlugin.key,
-    }),
     provide(decorationFacet, {
       decorate: {
         observe: ({

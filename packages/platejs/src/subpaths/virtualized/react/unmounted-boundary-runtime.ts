@@ -1,21 +1,19 @@
+import { attachHostRuntime } from '../../../react/plate-view-interactions';
 import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
 import type { ViewFeature } from '../../../react/view-features';
-import { attachViewInteractions } from '../../../react/view-interactions';
-import { createToroidalSlotView } from './toroidal';
 import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-controller';
 
 const NOOP_MOUNT = () => () => {};
 
-/** Track selection across hidden children and supply the viewport slot view when virtualized. */
+/** Track selection across hidden children and DOMCoverage block folds. */
 export function hiddenBoundaries(): ViewFeature {
   return {
     createHiddenBoundaryRegistry,
     mount: NOOP_MOUNT,
     mountOptions: {
+      attachHostRuntime,
       boundaryController: attachLazyUnmountedBoundaryController,
-      interactions: attachViewInteractions,
-      slotView: createToroidalSlotView,
-      toroidal: createToroidalSlotView,
+      useInteractions: true,
     },
     name: 'hiddenBoundaries',
     optionsKey: 'default',

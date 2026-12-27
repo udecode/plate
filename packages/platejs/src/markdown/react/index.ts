@@ -25,7 +25,6 @@ import {
   valueGet,
   valueReplace,
 } from '../../core';
-import { runtimeDecoratorOps } from '../../react/plate-view-shared';
 import {
   type EditableSiblingProps,
   type Editor,
@@ -168,11 +167,6 @@ export const LiveMarkdownPlugin =
     provide(slotFacet, {
       component: LiveMarkdownViewSync,
       name: 'afterEditable',
-      pluginKey: CoreLiveMarkdownPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: runtimeDecoratorOps,
-      name: 'runtimeDecorators',
       pluginKey: CoreLiveMarkdownPlugin.key,
     }),
   ]);

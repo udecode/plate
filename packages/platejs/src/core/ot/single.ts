@@ -1,7 +1,7 @@
 import { cloneValue, pathEquals, pathIsAncestor } from '../clone';
 import { invertStep } from '../step-invert';
 import { mapPath, transformSpliceInterval } from '../step-mapping';
-import { applyStepsToValue } from '../steps';
+import { applyStep } from '../steps';
 import type { Descendant, Path, Step } from '../types';
 
 interface BoxNode {
@@ -392,15 +392,13 @@ export function applyRelativeStepToRemoved(
   }
   const localIdx = remote.path[splice.path.length] - splice.index;
   try {
-    const updated = applyStepsToValue(
+    const updated = applyStep(
       { children: [cloneValue(splice.removed[localIdx])] },
-      [
-        withPathRoot(
-          remote,
-          [0, ...remote.path.slice(splice.path.length + 1)],
-          undefined
-        ),
-      ]
+      withPathRoot(
+        remote,
+        [0, ...remote.path.slice(splice.path.length + 1)],
+        undefined
+      )
     ).children[0];
     if (updated) {
       return {

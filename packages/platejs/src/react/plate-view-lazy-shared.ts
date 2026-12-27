@@ -1,17 +1,13 @@
-import { type Path, pathCompare } from '../core';
+import { type Editor, type Path, pathCompare } from '../core';
+import { findChildRootOwnerInEditor } from '../dom/roots/normalize';
 import {
   EXPLICIT_CONTENT_BOUNDARY_DOMS,
   type HiddenBoundaryEntry,
   type HiddenBoundaryRegistry,
-  type InactiveSelectionCoordinator,
 } from './plate-view-shared';
 
 export * from '../dom/roots/normalize';
 export * from './plate-view-shared';
-
-export const DOCUMENT_TO_INACTIVE_SEL_COORDINATOR =
-  /*#__PURE__*/
-  new WeakMap<Document, InactiveSelectionCoordinator>();
 
 export function isContentDOMMounted(contentDOM: HTMLElement): boolean {
   if (EXPLICIT_CONTENT_BOUNDARY_DOMS.has(contentDOM)) return true;
@@ -41,3 +37,19 @@ export const findHiddenBoundaryInRegistry = (
 ): HiddenBoundaryEntry | null =>
   [...registry.entries.values()].find((e) => isPathInHiddenBoundary(path, e)) ??
   null;
+
+export function mainOwnerBlockIndex(
+  editor: Editor,
+  childRoot: string
+): number | null {
+  let root = childRoot;
+  const seen = new Set<string>();
+  while (root && root !== 'main' && !seen.has(root)) {
+    seen.add(root);
+    const owner = findChildRootOwnerInEditor(editor, root);
+    if (!owner?.ownerPath.length) return null;
+    if (owner.ownerRoot === 'main') return owner.ownerPath[0] ?? null;
+    root = owner.ownerRoot;
+  }
+  return null;
+}

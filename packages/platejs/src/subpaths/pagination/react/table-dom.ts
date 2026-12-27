@@ -1,6 +1,7 @@
 import type { Editor, NodeKey } from '../../../core';
 import { nodesGet, pointsEnd } from '../../../core';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
+import { subscribeEditableDomMutations } from '../../../dom/observer';
 import {
   computeTableRowSpanGroups,
   type FlowSolverResult,
@@ -435,23 +436,6 @@ function syncHeaderMirrorRow(
   mirrorTr.replaceChildren(...clones);
 }
 
-function reconcileObserverMap<T extends Node>(
-  map: Map<T, MutationObserver>,
-  active: ReadonlySet<T>,
-  create: (target: T) => MutationObserver
-): void {
-  for (const [k, obs] of Array.from(map)) {
-    if (!active.has(k)) {
-      obs.disconnect();
-      map.delete(k);
-    }
-  }
-  if (typeof MutationObserver === 'undefined') return;
-  for (const target of active) {
-    if (!map.has(target)) map.set(target, create(target));
-  }
-}
-
 export type TableHeaderMirrorManager = Readonly<{
   clearAll: () => void;
   reconcile: () => boolean;
@@ -471,8 +455,51 @@ export function createTableHeaderMirrorManager(
     }
   >();
   const mirrorSource = new WeakMap<HTMLTableRowElement, HTMLTableRowElement>();
-  const bodyObservers = new Map<HTMLTableSectionElement, MutationObserver>();
-  const sourceObservers = new Map<HTMLTableRowElement, MutationObserver>();
+  let activeBodies = new Set<HTMLTableSectionElement>();
+  let activeSources = new Set<HTMLTableRowElement>();
+  let stopWatch: (() => void) | null = null;
+
+  const syncWatch = () => {
+    const need = activeBodies.size > 0 || activeSources.size > 0;
+    if (!need) {
+      stopWatch?.();
+      stopWatch = null;
+      return;
+    }
+    if (stopWatch) return;
+    stopWatch = subscribeEditableDomMutations(editable, (records) => {
+      let needReconcile = false;
+      const dirtySources = new Set<HTMLTableRowElement>();
+      for (const r of records) {
+        if (
+          r.type === 'childList' &&
+          activeBodies.has(r.target as HTMLTableSectionElement)
+        ) {
+          const relevant = [...r.addedNodes, ...r.removedNodes].some(
+            (n) =>
+              !(n instanceof Element) ||
+              (!isHeaderMirrorRow(n) && !isNativePageGapRow(n))
+          );
+          if (relevant) needReconcile = true;
+        }
+        if (activeSources.size > 0) {
+          for (const src of activeSources) {
+            if (src.isConnected && src.contains(r.target)) {
+              dirtySources.add(src);
+            }
+          }
+        }
+      }
+      if (needReconcile) reconcile();
+      for (const src of dirtySources) {
+        for (const entry of mounted.values()) {
+          entry.mirrors.forEach((m, i) => {
+            if (entry.sourceRows[i] === src) syncHeaderMirrorRow(m, src);
+          });
+        }
+      }
+    });
+  };
 
   const removeForBreak = (row: HTMLTableRowElement): boolean => {
     const entry = mounted.get(row);
@@ -541,14 +568,14 @@ export function createTableHeaderMirrorManager(
       }
     }
 
-    const activeBodies = new Set<HTMLTableSectionElement>();
-    const activeSources = new Set<HTMLTableRowElement>();
+    const nextBodies = new Set<HTMLTableSectionElement>();
+    const nextSources = new Set<HTMLTableRowElement>();
     for (const spec of desiredTables.values()) {
       if (!spec.table.isConnected) continue;
       if (spec.breakRows.length > 0) {
-        for (const tb of spec.table.tBodies) activeBodies.add(tb);
+        for (const tb of spec.table.tBodies) nextBodies.add(tb);
         for (const sr of spec.sourceHeaderRows) {
-          if (sr.isConnected) activeSources.add(sr);
+          if (sr.isConnected) nextSources.add(sr);
         }
       }
       const doc = spec.table.ownerDocument;
@@ -567,8 +594,8 @@ export function createTableHeaderMirrorManager(
         }
 
         const existing = mounted.get(breakRowEl);
-        const nextSources = spec.sourceHeaderRows.slice(0, count);
-        const nextMirrors = nextSources.map((src, i) => {
+        const headerRows = spec.sourceHeaderRows.slice(0, count);
+        const nextMirrors = headerRows.map((src, i) => {
           const prev = existing?.mirrors[i];
           if (!prev) {
             changed = true;
@@ -595,52 +622,23 @@ export function createTableHeaderMirrorManager(
         }
         mounted.set(breakRowEl, {
           mirrors: nextMirrors,
-          sourceRows: nextSources,
+          sourceRows: headerRows,
         });
       }
     }
 
-    reconcileObserverMap(bodyObservers, activeBodies, (tbody) => {
-      const obs = new MutationObserver((records) => {
-        const relevant = records.some((r) =>
-          [...r.addedNodes, ...r.removedNodes].some(
-            (n) =>
-              !(n instanceof Element) ||
-              (!isHeaderMirrorRow(n) && !isNativePageGapRow(n))
-          )
-        );
-        if (relevant) reconcile();
-      });
-      obs.observe(tbody, { childList: true });
-      return obs;
-    });
-    reconcileObserverMap(sourceObservers, activeSources, (src) => {
-      const obs = new MutationObserver(() => {
-        if (!src.isConnected) return;
-        for (const entry of mounted.values()) {
-          entry.mirrors.forEach((m, i) => {
-            if (entry.sourceRows[i] === src) syncHeaderMirrorRow(m, src);
-          });
-        }
-      });
-      obs.observe(src, {
-        attributes: true,
-        characterData: true,
-        childList: true,
-        subtree: true,
-      });
-      return obs;
-    });
+    activeBodies = nextBodies;
+    activeSources = nextSources;
+    syncWatch();
     return changed;
   };
 
   return {
     clearAll: () => {
       desiredTables = new Map();
-      for (const o of bodyObservers.values()) o.disconnect();
-      for (const o of sourceObservers.values()) o.disconnect();
-      bodyObservers.clear();
-      sourceObservers.clear();
+      activeBodies = new Set();
+      activeSources = new Set();
+      syncWatch();
       for (const entry of mounted.values()) {
         for (const m of entry.mirrors) m.remove();
       }
@@ -667,7 +665,8 @@ export function createTableRowGapManager(
     HTMLTableRowElement,
     { gapRow: HTMLTableRowElement; height: number }
   >();
-  const parentObservers = new Map<Node, MutationObserver>();
+  let activeParents = new Set<Node>();
+  let stopWatch: (() => void) | null = null;
   let syncing = false;
 
   const anchorFor = (rowEl: HTMLTableRowElement): Element => {
@@ -716,10 +715,21 @@ export function createTableRowGapManager(
     for (const rowEl of mounted.keys()) {
       if (rowEl.parentNode && rowEl.isConnected) active.add(rowEl.parentNode);
     }
-    reconcileObserverMap(parentObservers, active, (parent) => {
-      const obs = new MutationObserver(reattach);
-      obs.observe(parent, { childList: true });
-      return obs;
+    activeParents = active;
+    if (!activeParents.size) {
+      stopWatch?.();
+      stopWatch = null;
+      return;
+    }
+    if (stopWatch) return;
+    stopWatch = subscribeEditableDomMutations(editable, (records) => {
+      if (
+        records.some(
+          (r) => r.type === 'childList' && activeParents.has(r.target)
+        )
+      ) {
+        reattach();
+      }
     });
   };
 
@@ -749,8 +759,9 @@ export function createTableRowGapManager(
     clearAll,
     dispose: () => {
       clearAll();
-      for (const o of parentObservers.values()) o.disconnect();
-      parentObservers.clear();
+      stopWatch?.();
+      stopWatch = null;
+      activeParents = new Set();
     },
     sync: (nextBreaks) => {
       let changed = false;

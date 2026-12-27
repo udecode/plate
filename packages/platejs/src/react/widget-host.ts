@@ -10,10 +10,46 @@ import {
 import type { WidgetHoleInfo } from '../dom/types';
 import { syncAttr, type SyncRegistryHostFn } from './plate-view-shared';
 
+const REACT_OWNED_NODES =
+  /*#__PURE__*/
+  new WeakSet<Node>();
+
+export const markReactOwnedDomNode = (node: Node | null | undefined): void => {
+  if (node) REACT_OWNED_NODES.add(node);
+};
+
+export const markReactOwnedSubtree = (
+  container: HTMLElement | null | undefined
+): void => {
+  if (!container) return;
+  const walk = (parent: Node) => {
+    for (let ch = parent.firstChild; ch; ch = ch.nextSibling) {
+      if (ch.nodeType === 1) {
+        const el = ch as Element;
+        if (
+          hasAttr(el, 'data-widget-content') ||
+          hasAttr(el, 'data-editor-string') ||
+          hasAttr(el, 'data-editor-root')
+        ) {
+          continue;
+        }
+        REACT_OWNED_NODES.add(el);
+        if (!hasAttr(el, 'data-editor-content-host')) walk(el);
+      } else {
+        REACT_OWNED_NODES.add(ch);
+      }
+    }
+  };
+  walk(container);
+};
+
 export const isReactOwnedDomNode = (node: Node): boolean =>
-  Object.keys(node).some((k) =>
-    /^__react(Fiber|Props|InternalInstance)\$/.test(k)
-  );
+  REACT_OWNED_NODES.has(node) ||
+  (node.nodeType === 1 &&
+    (hasAttr(node as Element, 'data-editor-content-host') ||
+      hasAttr(node as Element, 'data-editor-deco-portal') ||
+      hasAttr(node as Element, 'data-editor-placeholder') ||
+      hasAttr(node as Element, 'data-editor-placeholder-anchor')));
 
 export const syncHostNodeKey = (host: HTMLElement, key: string): void => {
   syncAttr(host, ATTR_NODE, 'element');

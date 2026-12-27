@@ -13,6 +13,7 @@ export const CORE_LEAVES = new Set([
   'html/html-inline-style',
   'html/html-scan',
   'html/html-dom.internal',
+  'html/render-batch',
   'html/core-html',
   'html/core-html.attrs.internal',
   'html/core-html.leaf.internal',

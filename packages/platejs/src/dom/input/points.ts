@@ -148,7 +148,7 @@ export function fromDOMPoint(
     editable as HTMLElement & { readonly __edWidgetHooks?: WidgetHoleHooks }
   ).__edWidgetHooks;
   if (hooks?.isStaticNodeHidden?.(node, editable)) return null;
-  if (node === blockEl.__edTextNode) {
+  if (node === blockEl.__edTextNode && blockEl.childNodes.length === 1) {
     const first = C.isElementNode(blockNode) ? blockNode.children[0] : null;
     return {
       offset: DT.clampOffset(
@@ -358,10 +358,13 @@ export function fromDOMPoint(
     : IH.firstLeafPoint([blockNode], [blockIdx]);
 }
 
+const stripZW = (s: string) =>
+  s.includes('\uFEFF') ? s.replaceAll('\uFEFF', '') : s;
+
 export const domTextLength = (n: Text | number) => {
   if (typeof n === 'number') return n;
   const p = n.parentElement;
-  if (p && DT.isZeroWidth(p)) return 0;
+  if (p && DT.isZeroWidth(p)) return stripZW(n.data).length;
   const d = p && DT.getAttr(p, 'data-editor-length');
   return d != null && +d >= 0 ? +d : n.length;
 };

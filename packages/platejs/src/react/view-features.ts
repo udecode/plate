@@ -27,14 +27,7 @@ export interface MountedView {
   readonly root?: string;
 }
 
-/**
- * Composable opt-in view feature attached per `<PlateView features={...}>` or via `viewFeature` facet.
- *
- * Built-in factories (`nestedRoots`, `decorations`, `hiddenBoundaries`, `externalText`, and
- * `virtualized` from `platejs/virtualized`) carry stable identities (`name` and `optionsKey`) so
- * they can be constructed inline during render without remounting `<PlateView>` or tearing down
- * the feature.
- */
+/** Composable opt-in view feature attached per `<PlateView features={...}>` or via `viewFeature` facet. */
 export interface ViewFeature {
   readonly configure?: (ctx: NativeViewFacetCtx, editor: Editor) => void;
   readonly createHiddenBoundaryRegistry?: () => HiddenBoundaryRegistry;
@@ -48,22 +41,24 @@ export interface ViewFeature {
       | 'overscan'
       | 'peerViews'
       | 'slotView'
-      | 'toroidal'
       | 'viewportHeightPx'
       | 'virtualize'
     > &
       Pick<
         ResolvedViewProps,
+        | 'attachHostRuntime'
         | 'boundaryController'
+        | 'chromeRuntime'
         | 'components'
-        | 'editableChrome'
+        | 'createExternalDecorationReader'
         | 'externalTextHost'
         | 'externalTextLabels'
-        | 'interactions'
-        | 'overlayHost'
-        | 'registry'
+        | 'hasNodeViewHost'
+        | 'nodeViewHost'
         | 'rootComponent'
         | 'tableView'
+        | 'useChrome'
+        | 'useInteractions'
       >
   >;
   readonly name?: string;

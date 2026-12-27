@@ -18,7 +18,6 @@ import {
   blockCount,
   childrenGet,
   type Commit,
-  type Descendant,
   type DocumentValue,
   DOMHostPort,
   type Editor as CoreEditor,
@@ -35,26 +34,27 @@ import {
   type Selection,
 } from '../core';
 import { EDITOR_INTERNALS, getDocRootNodes } from '../core/commit-pipeline';
-import { editOnly as isEditOnly } from '../core/edit-only';
+import { editOnly } from '../core/edit-only';
 import {
   getEditorReadOnlyState,
   setEditorReadOnly,
   setEditorViewing,
 } from '../core/editor-create';
 import type { CoreEditorViewScope } from '../core/editor-types';
+import { isFunction, isObj, isString } from '../core/plugin-utils';
 import { createView, reviveEditorView } from '../core/scope';
 import { resolveSelectionRoot } from '../core/selection-root';
 import {
   setEditorViewAuthored,
   type ViewAuthoredState,
 } from '../core/view-authored-state';
-import { isComposingKeyEvent, type MountedEditorHandle } from '../dom';
+import type { MountedEditorHandle } from '../dom';
+import { isComposingKeyEvent } from '../dom/composing-key';
 import { ATTR_NODE_KEY, ATTR_WIDGET_KEY, getAttr } from '../dom/dom-tree';
 import { getMountedViewsForEditor } from '../dom/drag-registry';
 import { isEditableFocusedElement } from '../dom/editing-host';
 import { findFirstLeafPath, findLastLeafPoint } from '../dom/input-helpers';
 import { historyKey } from '../dom/input/android';
-import { contentChromeAdapter } from './block-slots';
 import {
   bindEditorPresentation,
   collectPluginSlotComponents,
@@ -78,13 +78,11 @@ import {
 } from './controller';
 import {
   anchorTrackingHooks,
-  assignRef,
   EDITOR_DOM_RUNTIME,
   findScrollContainer,
   getEditorBinding,
   getOrCreateDomRuntime,
   isNativeTextControlTarget,
-  isObj,
   NAV_CLEANUP_BY_ROOT,
   NAV_MOUNTS,
   notifyDomRuntime,
@@ -95,108 +93,74 @@ import {
   useLatestRef,
   viewAttributeWrappers,
 } from './dom-state';
-import type { RenderUnknownElementRenderer } from './element';
 import { bindContentEvents, type DragBridge } from './events';
 import { PlateViewCore } from './plate-view';
+import { CHROME_RUNTIME } from './plate-view-chrome';
 import {
+  assignRef,
   type ContentHistoryReplayEvent,
   EditorReadOnlyContext,
+  type EditorRootExitDirection,
+  type EditorRootNestedOptions,
+  type EditorRootProps,
   ElementContext,
   getLastFocusedModelEditor,
   MOUNTED_HANDLE_BY_EDITABLE,
-  normalizeRoot as normRoot,
+  normalizeRoot,
   type PlateViewProps,
   setLastFocusedModelEditor,
   subscribeMountedRoots,
   syncAttr,
+  wrapProviders,
 } from './plate-view-shared';
 import { reactRenderFacet } from './react-facets';
 import { selectLastTextPoint } from './trailing-block';
-import type { Editor, EditorViewOptions, ReactDecorationSource } from './types';
-import { adaptUnknownWidget } from './unknown-widget';
-import { wrapProviders } from './widget-portals';
+import type { Editor, EditorViewOptions } from './types';
 
-/** Direction returned when keyboard navigation exits a nested editor. */
-export type EditorRootExitDirection =
-  | 'after'
-  | 'backward'
-  | 'before'
-  | 'block'
-  | 'forward';
-
-/** Keyboard exit and undo routing options for a nested EditorRoot. */
-export interface EditorRootNestedOptions {
-  readonly exitOnEscape?: 'after' | 'before' | 'block' | 'none' | false;
-  readonly exitOnTab?: boolean;
-  readonly onExit?: (direction: EditorRootExitDirection) => boolean | void;
-  readonly undo?: 'host' | 'local';
-  readonly [key: string]: unknown;
-}
-
-/** Authored mode and preview configuration passed to EditorRoot. */
-export interface EditorRootAuthoredOptions {
-  readonly authorId?: string;
-  readonly intent?: 'edit' | 'propose';
-  readonly mode?: string;
-  readonly preview?: 'accepted' | 'proposed' | boolean;
-  readonly proposeOnly?: boolean;
-  readonly [key: string]: unknown;
-}
-
-type DocVal = DocumentValue & { readonly [key: string]: unknown };
-type CommitEv<E, X> = (
-  event: { readonly commit: Commit; readonly editor: E } & X
-) => void;
-
-/** Props configuring an EditorRoot scope, listeners, and controller host. */
-export interface EditorRootProps<TEditor = Editor> {
-  readonly authored?: EditorRootAuthoredOptions;
-  readonly children?: ReactNode;
-  readonly decorations?:
-    | readonly ReactDecorationSource[]
-    | PlateViewProps['decorations'];
-  readonly editor?: TEditor | null;
-  readonly lens?: CoreEditorViewScope['lens'] | 'allow-all';
-  readonly nested?: boolean | EditorRootNestedOptions;
-  readonly onChange?: CommitEv<TEditor, { readonly value: DocVal }>;
-  readonly onCommit?: (commit: Commit) => void;
-  readonly onNodeChange?: CommitEv<
-    TEditor,
-    { readonly node: Descendant | null }
-  >;
-  readonly onSelectionChange?: CommitEv<
-    TEditor,
-    { readonly selection: Selection | null }
-  >;
-  readonly onTextChange?: CommitEv<TEditor, { readonly text: string }>;
-  readonly onValueChange?: CommitEv<TEditor, { readonly value: DocVal }>;
-  readonly primary?: boolean;
-  readonly readOnly?: boolean;
-  readonly root?: string;
-  readonly unknownWidget?: RenderUnknownElementRenderer;
-  readonly [key: string]: unknown;
-}
+export type {
+  EditorRootAuthoredOptions,
+  EditorRootExitDirection,
+  EditorRootNestedOptions,
+  EditorRootProps,
+} from './plate-view-shared';
 
 type ScopedView = Editor & { readonly options?: Record<string, unknown> };
-const PLATE_VIEW_KEYS =
-  /*#__PURE__*/
-  new Set(
-    'className domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder spellCheck toroidal viewportHeightPx widgets'.split(
-      ' '
-    )
-  );
+
+const PLATE_VIEW_KEYS = new Set(
+  'className domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder spellCheck viewportHeightPx widgets'.split(
+    ' '
+  )
+);
 const OBS_KEYS =
   'onChange onCommit onNodeChange onSelectionChange onTextChange onValueChange'.split(
     ' '
   );
+
 const isPrim = (v: unknown) =>
-  typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+  isString(v) || typeof v === 'number' || typeof v === 'boolean';
 const isProposeOnly = (a?: Record<string, unknown>) =>
   Boolean(a?.proposeOnly || a?.mode === 'propose-only');
 const pickScroll = (
   _ed: CoreEditor | null,
   rt?: { explicitScrollElement: HTMLElement | null }
 ) => rt?.explicitScrollElement ?? null;
+const toAuthoredState = (
+  intent?: 'edit' | 'propose',
+  preview?: 'accepted' | 'proposed' | boolean
+): ViewAuthoredState | undefined =>
+  isString(preview) ? { preview } : intent ? { intent } : undefined;
+
+function syncViewAuthored(
+  view: ScopedView,
+  authored: Record<string, unknown> | undefined,
+  state: ViewAuthoredState | undefined
+) {
+  if (view.options) {
+    if (authored) view.options.authored = authored;
+    else delete view.options.authored;
+  }
+  setEditorViewAuthored(view, state);
+}
 
 const useSyncViewAuthored = (
   view: ScopedView | null,
@@ -219,24 +183,6 @@ const useSyncViewAuthored = (
     }
   }, [authored, enabled, intent, preview, view]);
 };
-
-function syncViewAuthored(
-  view: ScopedView,
-  authored: Record<string, unknown> | undefined,
-  state: ViewAuthoredState | undefined
-) {
-  if (view.options) {
-    if (authored) view.options.authored = authored;
-    else delete view.options.authored;
-  }
-  setEditorViewAuthored(view, state);
-}
-
-const toAuthoredState = (
-  intent?: 'edit' | 'propose',
-  preview?: 'accepted' | 'proposed' | boolean
-): ViewAuthoredState | undefined =>
-  typeof preview === 'string' ? { preview } : intent ? { intent } : undefined;
 
 // oxlint-disable-next-line react/prefer-function-component -- Requires getSnapshotBeforeUpdate to sync readOnly before DOM commit.
 class EditorLock extends React.Component<{
@@ -493,7 +439,7 @@ function EditorRootObservers({
       const selCh =
         commit.selectionChanged &&
         !sameValue(sel, scoped(commit.selectionBefore));
-      const value = commit.after as DocVal;
+      const value = commit.after as DocumentValue & Record<string, unknown>;
       if ((valCh || selCh) && onChange) run(() => onChange({ ...ev, value }));
       if (valCh && onValueChange) run(() => onValueChange({ ...ev, value }));
       if (selCh && onSelectionChange) {
@@ -567,9 +513,9 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
   const ro = Boolean(disabled || (readOnly ?? meta?.readOnly ?? ctxRo));
   const isPrimary = meta?.isPrimary ?? rootCtx?.primary ?? true;
   const isNested = Boolean(meta?.nested);
-  const normParentRoot = normRoot(parentEd?.state.root);
+  const normParentRoot = normalizeRoot(parentEd?.state.root);
   const contentRoot = root ?? rootCtx?.root ?? normParentRoot;
-  const resolvedRoot = normRoot(contentRoot);
+  const resolvedRoot = normalizeRoot(contentRoot);
   const rootKey = resolvedRoot ?? 'main';
   const store = useEditorPresentation();
   const areaId = useId();
@@ -619,7 +565,6 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
     auth?.preview,
     ownsView && !isProposeOnly(auth)
   );
-
   useInsertionEffect(() => {
     if (!areaEditor) return undefined;
     if (ownsView) reviveEditorView(areaEditor);
@@ -632,7 +577,6 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
         }
       : () => EDITOR_INTERNALS.get(areaEditor)?.retireView?.();
   }, [areaEditor, areaId, auth, initView, ownsView]);
-
   useIsomorphicLayoutEffect(() => {
     if (!areaEditor) return;
     const was = getEditorReadOnlyState(areaEditor);
@@ -692,14 +636,14 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
       ).getFacet(reactRenderFacet)) {
         if (render?.useViewElementAttributes) hasViewAttrs = true;
         const ca = render?.contentAttributes;
-        if (ca === null || (ro && isEditOnly(eo, pluginKey, 'render'))) {
+        if (ca === null || (ro && editOnly(eo, pluginKey, 'render'))) {
           byPlugin.delete(pluginKey);
         } else if (isObj(ca)) byPlugin.set(pluginKey, ca);
       }
       for (const ca of byPlugin.values()) {
         for (const [k, v] of Object.entries(ca)) {
           if (v == null || v === false) continue;
-          if (k === 'className' && typeof v === 'string' && v) {
+          if (k === 'className' && isString(v) && v) {
             cls = cls ? `${cls} ${v}` : v;
           } else if (k === 'style' && isObj(v)) st = Object.assign(st ?? {}, v);
           else if (isPrim(v)) out[k] = v === true ? '' : String(v);
@@ -716,9 +660,7 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
     }
     if (cls) {
       vp.className =
-        typeof vp.className === 'string' && vp.className
-          ? `${cls} ${vp.className}`
-          : cls;
+        isString(vp.className) && vp.className ? `${cls} ${vp.className}` : cls;
     }
     return [out, st ? { ...st, ...style } : style, vp, hasViewAttrs] as const;
   }, [activeKit, attributes, editor, ro, rest, style]);
@@ -776,7 +718,7 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
         NAV_MOUNTS.delete(prev);
       }
       if (handle && editor) NAV_MOUNTS.set(handle.dom, { editor, handle });
-      if (editor && resolvedRoot === normRoot(editor.state.root)) {
+      if (editor && resolvedRoot === normalizeRoot(editor.state.root)) {
         for (const t of new Set([
           editor,
           modelEd,
@@ -837,7 +779,7 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
   const autoFocusCb = useCallback(() => {
     if (editor) selectLastTextPoint(editor, resolvedRoot);
   }, [editor, resolvedRoot]);
-  const hasReplay = typeof onHistoryReplay === 'function';
+  const hasReplay = isFunction(onHistoryReplay);
   useIsomorphicLayoutEffect(() => {
     if (!editor || !hasReplay) return undefined;
     const emit = (ev: ContentHistoryReplayEvent) =>
@@ -850,7 +792,7 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
       ? sub(({ direction, reason, result, status }) =>
           emit({
             direction,
-            ...((result || typeof status === 'string') && {
+            ...((result || isString(status)) && {
               result: result ?? {
                 ...(reason !== undefined && { reason }),
                 status,
@@ -899,7 +841,6 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
       decorations: decorations ?? rootCtx?.decorations,
       disableDefaultStyles,
       disabled,
-      editableChrome: contentChromeAdapter,
       estimatedBlockSize: vOpts?.estimatedBlockSize,
       features,
       localReadOnly: Boolean(rootCtx && !meta),
@@ -912,7 +853,8 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
       scrollContainer: resolvedScroll,
       style: mergedStyle,
       unknownWidget: unknownWidget ?? rootCtx?.unknownWidget,
-      unknownWidgetAdapter: rootCtx?.unknownWidgetAdapter,
+      chromeRuntime: CHROME_RUNTIME,
+      useChrome: true,
       virtualize:
         virtualize ??
         (typeof vOpts?.threshold === 'number'
@@ -960,7 +902,7 @@ const createTrackedView = (
         ? (opts.lens as CoreEditorViewScope['lens'])
         : undefined,
     rawOptions: opts,
-    root: typeof opts.root === 'string' ? opts.root : undefined,
+    root: isString(opts.root) ? opts.root : undefined,
   }) as ScopedView;
   anchorTrackingHooks.get(unwrapModelEditor(editor))?.(view);
   return view;
@@ -1078,7 +1020,6 @@ function UnifiedEditorRoot(
       primary,
       root,
       unknownWidget,
-      unknownWidgetAdapter: unknownWidget ? adaptUnknownWidget : undefined,
     }),
     [authored, decorations, meta, primary, root, unknownWidget]
   );

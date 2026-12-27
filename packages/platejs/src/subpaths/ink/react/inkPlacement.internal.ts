@@ -28,10 +28,7 @@ import {
   readInkIndexedMark,
 } from '../../../features/ink/lib/inkPlaces.internal';
 import { inkPlacementWork } from '../../../features/ink/lib/inkWork.internal';
-import {
-  normalizeInkNodeKey,
-  resolveInkDOMNode,
-} from './inkLayerHost.internal';
+import { readInkDomNodeKey, resolveInkDOMNode } from './inkLayerHost.internal';
 import { createInkLayouts } from './inkLayout.internal';
 import {
   type InkBand,
@@ -546,10 +543,7 @@ export const createInkPlacer = ({
             continue;
           }
 
-          const key = normalizeInkNodeKey(
-            view,
-            element.getAttribute('data-editor-node-key')
-          );
+          const key = readInkDomNodeKey(view, element);
           const block =
             key && element.getAttribute('data-editor-node') === 'element'
               ? inkBlock(key)
@@ -1206,10 +1200,7 @@ export const createInkPlacer = ({
         return true;
       }
 
-      const key = normalizeInkNodeKey(
-        view,
-        blockEl.getAttribute('data-editor-node-key')
-      );
+      const key = readInkDomNodeKey(view, blockEl);
 
       if (!key) return true;
 

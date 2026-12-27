@@ -1,7 +1,10 @@
-import React, { createContext, createElement, useMemo } from 'react';
+import React, { Component, createContext, createElement, useMemo } from 'react';
 
 import {
+  type Commit,
+  type CompiledPlugins,
   type Descendant,
+  type DocumentValue,
   type DOMLeafSpecHint,
   type Editor,
   type ElementNode,
@@ -12,12 +15,12 @@ import {
   type Path,
   pathCompare,
   pathEquals,
-  type Point,
   type Selection,
   slotFacet,
 } from '../core';
 import { isSafeObjectKey } from '../core/clone';
 import { editOnly } from '../core/edit-only';
+import type { CoreEditorViewScope } from '../core/editor-types';
 import { getOrInit, isFunction, isObj, isString } from '../core/plugin-utils';
 import {
   extractComponentDomSpec,
@@ -52,25 +55,16 @@ import type {
   WidgetComponentProps,
 } from './widgets';
 
-export { runtimeDecoratorOps } from '../dom/mount-decorators';
+export { viewRangeDecorations } from '../dom/decorations';
 export * from '../dom/roots/state';
 export { normalizeRoot, syncAttr };
 
 type WidgetComp = React.ComponentType<WidgetComponentProps<any>>;
 type AnyComp = React.ComponentType<any>;
 type AnyFn = (...args: any[]) => any;
-type Rec = Readonly<Record<string, unknown>>;
 type Unsub = () => void;
-type SubFn = (listener: () => void) => Unsub;
-type OverlayHostLike = Readonly<{
-  readonly DecoratedBlockPortal: AnyComp;
-  readonly OverlayLayer: AnyComp;
-  readonly createPlateRuntimeDecorateTextLeaf: AnyFn;
-  readonly runtimeDecoratorOps?: MountOptions['runtimeDecoratorOps'];
-  readonly [key: string]: unknown;
-}>;
 
-/** Explicit React components keyed by element type. Native nodes use DOMSpec. */
+/** Options passed to `nodeViews()` for ad-hoc React components and external text labels. */
 export interface RegistryWidgetAdapterOptions {
   readonly components?: Readonly<Record<string, AnyComp>>;
   readonly externalTextLabels?: Readonly<Record<string, string>>;
@@ -84,23 +78,6 @@ export type SyncRegistryHostFn = (
   isVoidHost: boolean
 ) => void;
 
-export interface OverlayStateLike {
-  readonly compiledDecorations: CompiledStructuralDecorations;
-  readonly decorateDomSpec: AnyFn;
-  readonly decorateTextLeaf: DOMSpec['decorateTextLeaf'];
-  readonly getBlockDeco: AnyFn;
-  readonly hasMarkDecoSources?: boolean;
-  readonly mount: AnyFn;
-  readonly onCompositionEnd: AnyFn;
-  readonly overlayHost: OverlayHostLike;
-  readonly refreshDocument: (commit?: import('../core').Commit) => void;
-  readonly renderInactive: (editable: HTMLElement | null) => React.ReactNode;
-  readonly syncDom: (
-    el: HTMLElement,
-    readOnly: boolean,
-    handle: MountedEditorHandle | null
-  ) => void;
-}
 export interface TableViewHostLike {
   readonly attachTableWidgetDetachEffect: AnyFn;
   readonly detachTableHoleIfMounted: AnyFn;
@@ -114,209 +91,114 @@ interface ExternalTextHostModuleLike {
   readonly EditableExternalText: AnyComp;
   readonly ExternalTextRuntime: new (editor: Editor, root?: string) => any;
   readonly ExternalTextRuntimeContext: React.Context<any>;
+  readonly createBridge?: (ed: Editor, root?: string) => any;
 }
 
-interface RegistryHostModuleLike {
-  readonly DefaultPromotedWidget: WidgetComp;
-  readonly WrapDispatcher?: React.ComponentType<{
-    readonly children?: React.ReactNode;
-    readonly editor: Editor;
-    readonly root?: string;
-  }>;
-  readonly adaptUnknownWidget: AnyFn;
-  readonly adaptVoidComponent: AnyFn;
-  readonly buildElementSpecFn: AnyFn;
-  readonly clearStatic?: (container: HTMLElement) => void;
-  readonly createPortalViewDispatcher: (...args: any[]) => PortalViewDispatcher;
-  readonly detachHiddenTableWrapper: AnyFn;
-  readonly detachTableHoleIfMounted?: AnyFn;
-  readonly hasAnyNodeWrappers?: (editor: Editor) => boolean;
-  readonly hasDynamicDomSpecRegistryComponent: AnyFn;
-  readonly hasRegistryComponent: AnyFn;
-  readonly isRegistryHole: AnyFn;
-  readonly isRegistryWidgetElement: AnyFn;
-  readonly mergeComponentsIntoWidgetMap: AnyFn;
-  readonly ownsPlaceholder: (component: object) => boolean;
-  readonly resolveFallbackWidget: AnyFn;
-  readonly shouldSkipTableInlineChildHole?: AnyFn;
-  readonly subscribeWrappers?: (
-    editor: Editor,
-    onCleanup: (fn: () => void) => void,
-    flush: () => void
-  ) => void;
-  readonly syncPortalMountSelection: AnyFn;
-  readonly syncRegistryHost: SyncRegistryHostFn;
-  readonly tableView?: TableViewHostLike;
-  readonly widgetHost?: Partial<import('../dom/types').WidgetHoleHooks>;
-}
-
-export interface ResolvedViewProps
-  extends PlateViewProps, RegistryWidgetAdapterOptions {
-  readonly applyWidgetStaticContent?: import('../dom/types').WidgetHoleHooks['applyStaticFallback'];
-  readonly boundaryController?: (ctx: any) => {
-    readonly cleanup: Unsub;
-    readonly getCtrl: () => any;
-    readonly handleCommit: (commit: any) => void;
-    readonly resetOmittedChildren: Unsub;
-  };
-  readonly createHiddenBoundaryRegistry?: typeof createHiddenBoundaryRegistry;
-  readonly externalTextHost?: ExternalTextHostModuleLike;
-  readonly interactions?: (ctx: any) => {
-    readonly afterDestroy: Unsub;
-    readonly attach?: (handle: MountedEditorHandle) => void;
-    readonly dispose: Unsub;
-    readonly onCommit: (commit: any) => void;
-    readonly onCompositionEnd?: Unsub;
-    readonly sharedCtx?: Record<string, unknown>;
-    readonly sync?: Unsub;
-    readonly syncInjects?: (syncKeyed?: boolean) => void;
-  };
-  readonly nestedRoots?: MountOptions['nestedRoots'];
-  readonly overlayHost?: OverlayHostLike;
-  readonly registry?: RegistryHostModuleLike;
-  readonly rootComponent?: AnyComp;
-  readonly tableView?: TableViewHostLike;
-  readonly widgetConfigs?: ReadonlyMap<string, BoundWidgetConfig<any>>;
-}
-
-export interface ExternalTextDecorationLike {
-  readonly attributes?: Rec;
-  readonly end: number;
-  readonly key?: string;
-  readonly start: number;
-  readonly [key: string]: unknown;
-}
-
-export interface StructuralDecorationItem {
-  readonly anchor?: Point;
-  readonly as?: 'div' | 'li' | 'span' | 'tr';
-  readonly at?: Path | Point;
-  readonly atomic?: boolean;
-  readonly attributes?: Rec;
-  readonly block?: boolean;
-  readonly copyPolicy?: 'exclude' | 'model';
-  readonly focus?: Point;
-  readonly from?: Path;
-  readonly key?: string;
-  readonly kind?: 'mark' | 'node' | 'replace' | 'widget';
-  readonly range?: { readonly anchor: Point; readonly focus: Point };
-  readonly render?: () => React.ReactNode;
-  readonly side?: number;
-  readonly to?: Path;
-  readonly value?: unknown;
-  readonly [key: string]: unknown;
-}
-
-export interface StructuralDecorationSource {
-  readonly id?: string;
-  readonly observe?: (ctx: {
-    readonly editor: Editor;
-    readonly refresh: (opts?: unknown) => void;
-  }) => Unsub | void;
-  readonly read: (ctx: {
-    readonly editor: Editor;
-    readonly entry: readonly [Descendant, Path];
-  }) => readonly StructuralDecorationItem[] | void;
-  readonly subscribe?: SubFn;
-}
-
-export const NOOP = () => {};
-
-export function assignRef<T>(
-  ref: React.Ref<T> | undefined,
-  node: T | null
-): (() => void) | void {
-  if (typeof ref === 'function') return ref(node);
-  if (ref) (ref as { current: T | null }).current = node;
-}
-
-export function recoverFocusedSpacer(el: HTMLElement): void {
-  const a = el.ownerDocument.activeElement;
-  if (
-    a instanceof HTMLElement &&
-    a !== el &&
-    el.contains(a) &&
-    a.hasAttribute('data-editor-spacer')
-  ) {
-    a.removeAttribute('contenteditable');
-    el.focus({ preventScroll: true });
-  }
-}
-
-export const isTargetInEl = (
-  host: HTMLElement | null | undefined,
-  target: Node | null | undefined
-): boolean => Boolean(host && target && host.contains(target));
-
-/** Context providing an inspector hook to mounted PlateView instances. */
-export const EditorInspectorContext =
-  /*#__PURE__*/
-  createContext<MountOptions['inspect']>(undefined);
-
-export type EditableChromeAdapter = readonly [
-  attachEmptyDocInsert: AnyFn,
-  cleanupActivity: AnyFn,
-  defaultRenderPlaceholder: (props: any) => React.ReactElement,
-  isSingleEmptyDefaultBlock: (editor: Editor, root?: string) => boolean,
-  registerMountedRootEditable: (
-    editor: Editor,
-    rootKey: string,
-    handle: MountedEditorHandle
-  ) => Unsub,
-  resolveScrollContainer: (
-    el: HTMLElement,
-    explicit: HTMLElement | null | undefined,
-    virtualize: boolean
-  ) => HTMLElement | null | undefined,
-  reviveEditorView: (editor: Editor) => boolean,
-  ChromeSync: AnyComp,
-  PlaceholderPortalWrapper?: AnyComp,
-  notifyRootFocusListeners?: (editor: Editor) => void,
-  observePrintMedia?: (
-    win: Window,
-    onChange: (printing: boolean) => void
-  ) => Unsub,
-  stripStaticFallback?: (container: HTMLElement) => void,
-];
-
-export type ChromeStateBridge = readonly [
-  readonly React.ReactElement[],
-  readonly React.ReactElement[],
-  readonly React.ReactElement[],
-  ReadonlyArray<{ readonly component: AnyComp; readonly key: string }>,
-  boolean,
-  boolean,
-  (active: boolean) => void,
-  () => React.ReactElement | null,
-  (
-    key: NodeKey,
-    node: unknown,
-    ownsPh: boolean
-  ) => PlaceholderSlotConfig | undefined,
-];
-
-/** Event payload emitted when undo or redo replays on an editor surface. */
+/** History replay outcome emitted by `<PlateView onHistoryReplay>`. */
 export interface ContentHistoryReplayEvent {
   readonly direction: 'redo' | 'undo';
   readonly result?: { readonly reason?: string; readonly status: string };
 }
 
+/** Direction used when exiting a nested `<EditorRoot>` back to its host editor. */
+export type EditorRootExitDirection =
+  | 'after'
+  | 'backward'
+  | 'before'
+  | 'block'
+  | 'forward';
+
+/** Keyboard exit and undo routing options for a nested `<EditorRoot>`. */
+export interface EditorRootNestedOptions {
+  readonly exitOnEscape?: 'after' | 'before' | 'block' | 'none' | false;
+  readonly exitOnTab?: boolean;
+  readonly onExit?: (direction: EditorRootExitDirection) => boolean | void;
+  readonly undo?: 'host' | 'local';
+  readonly [key: string]: unknown;
+}
+
+/** Per-view authored intent and preview options for `<EditorRoot>`. */
+export interface EditorRootAuthoredOptions {
+  readonly authorId?: string;
+  readonly intent?: 'edit' | 'propose';
+  readonly mode?: string;
+  readonly preview?: 'accepted' | 'proposed' | boolean;
+  readonly proposeOnly?: boolean;
+  readonly [key: string]: unknown;
+}
+
+type DocVal = DocumentValue & { readonly [key: string]: unknown };
+type CommitEv<E, X> = (
+  event: { readonly commit: Commit; readonly editor: E } & X
+) => void;
+
+/** Props accepted by `<EditorRoot>` to scope a view, controller, or commit observers. */
+export interface EditorRootProps<TEditor = Editor> {
+  readonly authored?: EditorRootAuthoredOptions;
+  readonly children?: React.ReactNode;
+  readonly decorations?: PlateViewProps['decorations'];
+  readonly editor?: TEditor | null;
+  readonly lens?: CoreEditorViewScope['lens'] | 'allow-all';
+  readonly nested?: boolean | EditorRootNestedOptions;
+  readonly onChange?: CommitEv<TEditor, { readonly value: DocVal }>;
+  readonly onCommit?: (commit: Commit) => void;
+  readonly onNodeChange?: CommitEv<
+    TEditor,
+    { readonly node: Descendant | null }
+  >;
+  readonly onSelectionChange?: CommitEv<
+    TEditor,
+    { readonly selection: Selection | null }
+  >;
+  readonly onTextChange?: CommitEv<TEditor, { readonly text: string }>;
+  readonly onValueChange?: CommitEv<TEditor, { readonly value: DocVal }>;
+  readonly primary?: boolean;
+  readonly readOnly?: boolean;
+  readonly root?: string;
+  readonly unknownWidget?: (props: any) => React.ReactNode;
+  readonly [key: string]: unknown;
+}
+
 type DivEv<E> = (event: E, context?: any) => any;
 
-type PlateViewOwnProps = Partial<
-  Record<
-    'onBlur' | 'onClick' | 'onFocus' | 'onInput' | 'onKeyDown',
-    DivEv<any>
-  > &
-    Record<
-      'onCopy' | 'onCut' | 'onPaste',
-      DivEv<React.ClipboardEvent<HTMLDivElement>>
-    > &
-    Record<
-      'onDragEnd' | 'onDragLeave' | 'onDragOver' | 'onDragStart' | 'onDrop',
-      DivEv<React.DragEvent<HTMLDivElement>>
-    >
-> & {
+/** Props accepted by `<PlateView>` for mounting a DOM editable surface and its portals. */
+export interface PlateViewProps
+  extends
+    Omit<
+      React.HTMLAttributes<HTMLDivElement>,
+      | 'children'
+      | 'onBlur'
+      | 'onClick'
+      | 'onCopy'
+      | 'onCut'
+      | 'onDragEnd'
+      | 'onDragLeave'
+      | 'onDragOver'
+      | 'onDragStart'
+      | 'onDrop'
+      | 'onFocus'
+      | 'onInput'
+      | 'onKeyDown'
+      | 'onPaste'
+    >,
+    Pick<
+      MountOptions,
+      'dragRuntime' | 'highlights' | 'localReadOnly' | 'peerViews' | 'slotView'
+    >,
+    Partial<
+      Record<
+        'onBlur' | 'onClick' | 'onFocus' | 'onInput' | 'onKeyDown',
+        DivEv<any>
+      > &
+        Record<
+          'onCopy' | 'onCut' | 'onPaste',
+          DivEv<React.ClipboardEvent<HTMLDivElement>>
+        > &
+        Record<
+          'onDragEnd' | 'onDragLeave' | 'onDragOver' | 'onDragStart' | 'onDrop',
+          DivEv<React.DragEvent<HTMLDivElement>>
+        >
+    > {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoComplete?: string;
   readonly autoFocus?: boolean;
@@ -324,11 +206,10 @@ type PlateViewOwnProps = Partial<
   readonly className?: string;
   readonly decorations?:
     | ((editor: Editor) => readonly HighlightRange[])
-    | readonly StructuralDecorationSource[];
+    | readonly any[];
   readonly disableDefaultStyles?: boolean;
   readonly disabled?: boolean;
   readonly domSpec?: DOMSpec;
-  readonly editableChrome?: EditableChromeAdapter;
   readonly editableRef?: React.Ref<HTMLDivElement>;
   readonly estimatedBlockSize?: number;
   readonly features?: readonly ViewFeature[];
@@ -358,10 +239,6 @@ type PlateViewOwnProps = Partial<
   readonly style?: React.CSSProperties;
   readonly tabIndex?: number;
   readonly unknownWidget?: (props: any) => React.ReactNode;
-  readonly unknownWidgetAdapter?: (
-    unknownWidget: (props: any) => React.ReactNode,
-    root: string | undefined
-  ) => WidgetComp;
   readonly viewport?: ContentRootViewport;
   readonly viewportHeightPx?: number;
   readonly virtualize?: boolean;
@@ -373,30 +250,194 @@ type PlateViewOwnProps = Partial<
         readonly [key: string]: unknown;
       }>;
   readonly widgets?: Readonly<Record<string, WidgetComp>>;
+}
+
+interface NodeViewHostRuntime {
+  readonly DefaultPromotedWidget: AnyComp;
+  readonly WrapDispatcher: AnyComp;
+  readonly addNodeViewWidgetTypes: (editor: Editor, out: Set<string>) => void;
+  readonly buildElementSpecFn?: (
+    editor: Editor
+  ) => NonNullable<DOMSpec['element']>;
+  readonly findNodeViewComp: (
+    plugins: CompiledPlugins,
+    type: string,
+    editor?: Editor,
+    withoutSpec?: boolean
+  ) => React.ComponentType<any> | undefined;
+  readonly hasAnyNodeWrappers: (editor: Editor) => boolean;
+  readonly hasDynamicNodeViewPreds: (editor: Editor) => boolean;
+  readonly hasMatchingNodeWrapper: (
+    editor: Editor,
+    el: ElementNode,
+    path: Path
+  ) => boolean;
+  readonly hasRegistryComponent: (
+    editor: Editor,
+    el: ElementNode,
+    hasUnknown: boolean
+  ) => boolean;
+  readonly isNodeViewWidgetElement: (
+    editor: Editor,
+    nodeEl: ElementNode,
+    resolvedPath: Path
+  ) => boolean;
+  readonly mountNodeViewComponent: (
+    comp: AnyComp,
+    slice?: boolean,
+    voidOnly?: boolean
+  ) => AnyComp;
+  readonly nativeWidgetHostHooks: Partial<
+    import('../dom/types').WidgetHoleHooks
+  >;
+  readonly subscribeWrapperStores: (
+    editor: Editor,
+    onCleanup: (fn: Unsub) => void,
+    onFlush: () => void
+  ) => void;
+  readonly syncNodeViewHost: SyncRegistryHostFn;
+}
+
+type AttachHostRuntimeFn = (opts: any) => {
+  readonly afterDestroy: () => void;
+  readonly attach: (handle: MountedEditorHandle) => void;
+  readonly dispose: () => void;
+  readonly onCommit: (commit: any) => void;
+  readonly sharedCtx: any;
+  readonly sync: () => void;
+  readonly syncInjects: (force?: boolean) => void;
 };
 
-/** Props configuring the mounted `PlateView` editable surface component. */
-export interface PlateViewProps
-  extends
-    Pick<
-      MountOptions,
-      | 'dragRuntime'
-      | 'highlights'
-      | 'localReadOnly'
-      | 'peerViews'
-      | 'slotView'
-      | 'toroidal'
-    >,
-    PlateViewOwnProps,
-    Omit<React.HTMLAttributes<HTMLDivElement>, keyof PlateViewOwnProps> {}
+export interface ChromeRuntime {
+  readonly NativeBlockPlaceholderPortal: React.ComponentType<any>;
+  readonly PlaceholderPortalWrapper: React.ComponentType<any>;
+  readonly adaptUnknownWidget: (
+    comp: NonNullable<PlateViewProps['unknownWidget']>,
+    root?: string
+  ) => React.ComponentType<any>;
+  readonly attachEmptyDocInsert: (
+    el: HTMLElement,
+    editor: Editor,
+    root: string | undefined,
+    normRoot: string | undefined,
+    isBlocked: () => boolean,
+    compRef: { readonly current: boolean },
+    addListener: (
+      target: HTMLElement,
+      type: string,
+      listener: (ev: Event) => void
+    ) => void
+  ) => void;
+  readonly attachPreviewWriteGuard: (
+    el: HTMLElement,
+    previewRef: { readonly current: boolean },
+    addListener: (
+      target: EventTarget,
+      type: string,
+      fn: EventListener,
+      capture?: boolean
+    ) => void
+  ) => void;
+  readonly collectChromeSlots: (
+    editor: Editor,
+    editableRef: React.RefObject<HTMLDivElement | null>
+  ) => readonly [
+    readonly React.ReactElement[],
+    readonly React.ReactElement[],
+    readonly React.ReactElement[],
+    ReadonlyArray<{
+      readonly component: React.ComponentType<any>;
+      readonly key: string;
+    }>,
+  ];
+  readonly defaultRenderPlaceholder: (props: any) => React.ReactElement;
+  readonly isSingleEmptyDefaultBlock: (
+    editor: Editor,
+    root?: string
+  ) => boolean;
+  readonly observePrintMedia: (
+    win: Window,
+    cb: (p: boolean) => void
+  ) => () => void;
+  readonly registerMountedRootEditable: (
+    editor: Editor,
+    rootKey: string,
+    handle: MountedEditorHandle
+  ) => () => void;
+  readonly resolveScrollContainer: (
+    el: HTMLElement,
+    explicit: HTMLElement | null | undefined,
+    virtualize: boolean
+  ) => HTMLElement | null | undefined;
+  readonly reviveEditorView: (editor: Editor) => boolean;
+}
 
+export interface ResolvedViewProps
+  extends PlateViewProps, RegistryWidgetAdapterOptions {
+  readonly applyWidgetStaticContent?: import('../dom/types').WidgetHoleHooks['applyStaticFallback'];
+  readonly attachHostRuntime?: AttachHostRuntimeFn;
+  readonly boundaryController?: (ctx: any) => {
+    readonly cleanup: Unsub;
+    readonly getCtrl: () => any;
+    readonly handleCommit: (commit: any) => void;
+    readonly resetOmittedChildren: Unsub;
+  };
+  readonly chromeRuntime?: ChromeRuntime;
+  readonly createExternalDecorationReader?: typeof import('../dom/decorations').createExternalRuntimeDecorationReader;
+  readonly createHiddenBoundaryRegistry?: typeof createHiddenBoundaryRegistry;
+  readonly externalTextHost?: ExternalTextHostModuleLike;
+  readonly hasNodeViewHost?: boolean;
+  readonly nestedRoots?: MountOptions['nestedRoots'];
+  readonly nodeViewHost?: NodeViewHostRuntime;
+  readonly rootComponent?: AnyComp;
+  readonly tableView?: TableViewHostLike;
+  readonly useChrome?: boolean;
+  readonly useInteractions?: boolean;
+  readonly widgetConfigs?: ReadonlyMap<string, BoundWidgetConfig<any>>;
+}
+
+export const NOOP = () => {};
+export const assignRef = <T>(
+  ref: React.Ref<T> | undefined,
+  node: T | null
+): (() => void) | void =>
+  typeof ref === 'function'
+    ? ref(node)
+    : ref
+      ? void ((ref as { current: T | null }).current = node)
+      : undefined;
+
+export function recoverFocusedSpacer(el: HTMLElement): void {
+  const a = el.ownerDocument.activeElement;
+  if (
+    a instanceof HTMLElement &&
+    a !== el &&
+    el.contains(a) &&
+    a.hasAttribute('data-editor-spacer')
+  ) {
+    a.removeAttribute('contenteditable');
+    el.focus({ preventScroll: true });
+  }
+}
+
+export const isTargetInEl = (
+  host: HTMLElement | null | undefined,
+  target: Node | null | undefined
+): boolean => Boolean(host && target && host.contains(target));
+
+/** React context supplying a DOM mount inspector to descendant `<PlateView>` hosts. */
+export const EditorInspectorContext =
+  /*#__PURE__*/
+  createContext<MountOptions['inspect']>(undefined);
+export const ViewEditableContext =
+  /*#__PURE__*/
+  createContext<HTMLElement | null>(null);
 export const HIDDEN_BOUNDARY_DETACH_COUNTS =
   /*#__PURE__*/
   new WeakMap<HTMLElement, number>();
 export const EXPLICIT_CONTENT_BOUNDARY_DOMS =
   /*#__PURE__*/
   new WeakSet<HTMLElement>();
-
 export const ContentBoundaryOwnerContext =
   /*#__PURE__*/
   createContext<{
@@ -407,14 +448,19 @@ export const ContentBoundaryOwnerContext =
       readonly from?: number;
       readonly to?: number;
     }) => React.ReactNode;
-    readonly wrappedContentSlot: React.ReactElement | null;
+    readonly wrappedContentSlot: React.ReactNode;
   } | null>(null);
 
 export interface HiddenBoundaryEntry {
   readonly boundaryId: string;
   readonly copyPolicy: 'exclude' | 'model';
   readonly fromPath: Path;
-  readonly onMaterialize?: (payload: any) => void;
+  readonly onMaterialize?: (payload: {
+    readonly boundary: { readonly boundaryId: string };
+    readonly range?: unknown;
+    readonly rangeRole?: 'anchor' | 'focus';
+    readonly reason: 'reveal' | 'selection';
+  }) => void;
   readonly ownerPath: Path;
   readonly selectionPolicy: 'materialize' | 'model' | 'skip';
   readonly toPath: Path;
@@ -423,8 +469,9 @@ export interface HiddenBoundaryEntry {
 export interface HiddenBoundaryRegistry {
   readonly entries: Map<string, HiddenBoundaryEntry>;
   readonly register: (key: string, entry: HiddenBoundaryEntry) => Unsub;
-  readonly subscribe: SubFn;
+  readonly subscribe: (listener: () => void) => Unsub;
 }
+
 export const HiddenBoundaryRegistryContext =
   /*#__PURE__*/
   createContext<HiddenBoundaryRegistry | null>(null);
@@ -433,9 +480,9 @@ export const resolveNodePath = (
   editor: Editor,
   node: ElementNode,
   nodeKey: NodeKey,
-  root: string | undefined
+  root?: string
 ): Path | null =>
-  nodesPath(editor, node, root) ?? nodesPath(editor, nodeKey, root);
+  nodesPath(editor, nodeKey, root) ?? nodesPath(editor, node, root) ?? null;
 
 export const isBlockElementNode = (
   editor: Editor,
@@ -445,102 +492,48 @@ export const isBlockElementNode = (
 
 export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
   const entries = new Map<string, HiddenBoundaryEntry>();
-  const ls = new Set<Unsub>();
+  const listeners = new Set<() => void>();
   return {
     entries,
     register: (key, entry) => {
       entries.set(key, entry);
-      notifySetSafe(ls);
+      notifySetSafe(listeners);
       return () => {
-        if (entries.get(key) === entry && entries.delete(key)) {
-          notifySetSafe(ls);
+        if (entries.get(key) === entry) {
+          entries.delete(key);
+          notifySetSafe(listeners);
         }
       };
     },
-    subscribe: (l) => subscribeSet(ls, l),
+    subscribe: (listener) => subscribeSet(listeners, listener),
   };
 }
 
 export interface PlateViewRenderersContextValue extends RegistryWidgetAdapterOptions {
   readonly PlateViewComponent?: React.ComponentType<PlateViewProps>;
-  readonly domSpec?: PlateViewProps['domSpec'];
-  readonly drivers?: Pick<
-    PlateViewProps,
-    'dragRuntime' | 'highlights' | 'peerViews' | 'toroidal'
+  readonly domSpec?: DOMSpec;
+  readonly drivers?: Partial<
+    Pick<
+      PlateViewProps,
+      'dragRuntime' | 'features' | 'highlights' | 'peerViews'
+    >
   >;
-  readonly renderPlaceholder?: (props: any) => React.ReactNode;
+  readonly renderPlaceholder?: PlateViewProps['renderPlaceholder'];
   readonly root?: string;
   readonly rootComponent?: AnyComp;
   readonly tableView?: TableViewHostLike;
   readonly unknownWidget?: PlateViewProps['unknownWidget'];
   readonly widgets?: PlateViewProps['widgets'];
 }
+
 export const PlateViewRenderersContext =
   /*#__PURE__*/
   createContext<PlateViewRenderersContextValue>({});
 export const ViewAttributesContext =
   /*#__PURE__*/
-  createContext<ReadonlyMap<NodeKey, Record<string, unknown>> | null>(null);
-export const viewRangeDecorations =
-  /*#__PURE__*/
-  new WeakMap<
-    Editor,
-    NonNullable<DOMSpec['decorateTextLeaf']> & {
-      readonly render?: DOMSpec['renderDecoratedLeaf'];
-    }
-  >();
-
-type DecoBase = Readonly<{
-  attributes?: Rec;
-  key: string;
-  render?: () => React.ReactNode;
-}>;
-export type CompiledMarkSpan = import('../html/core-html').LeafDecorationSpan;
-export type CompiledBlockWidget = DecoBase &
-  Readonly<{ blockIndex: number; render: () => React.ReactNode; side: number }>;
-export type CompiledBlockFold = DecoBase &
-  Readonly<{
-    copyPolicy: 'exclude' | 'model';
-    fromIndex: number;
-    toIndex: number;
-  }>;
-export type CompiledInlineWidget = DecoBase &
-  Readonly<{
-    offset: number;
-    path: Path;
-    render: () => React.ReactNode;
-    side: number;
-  }>;
-export type CompiledInlineReplace = DecoBase &
-  Readonly<{ endOffset: number; path: Path; startOffset: number }>;
-export type BlockDecorationBundle = Readonly<{
-  afterWidgets: readonly CompiledBlockWidget[];
-  beforeWidgets: readonly CompiledBlockWidget[];
-  fold: CompiledBlockFold | null;
-  hasInline: boolean;
-  inlineByRelPath: ReadonlyMap<
-    string,
-    Readonly<{
-      replaces: readonly CompiledInlineReplace[];
-      widgets: readonly CompiledInlineWidget[];
-    }>
-  >;
-  version: number;
-}>;
-export type CompiledStructuralDecorations = Readonly<{
-  atomicIntervals: readonly CompiledInlineReplace[];
-  blockBundles: ReadonlyMap<number, BlockDecorationBundle>;
-  decoratedBlockIndices: ReadonlySet<number>;
-  externalDecorationsByLeafPath: ReadonlyMap<
-    string,
-    readonly ExternalTextDecorationLike[]
-  >;
-  foldByBlockIndex: ReadonlyMap<number, CompiledBlockFold>;
-  hasAny: boolean;
-  markSignature: string;
-  markSpansByLeafPath: ReadonlyMap<string, readonly CompiledMarkSpan[]>;
-  version: number;
-}>;
+  createContext<ReadonlyMap<NodeKey, Readonly<Record<string, unknown>>> | null>(
+    null
+  );
 
 export interface ContentRootSlotOptions {
   readonly ariaLabel?: string;
@@ -553,85 +546,60 @@ export interface ContentRootSlotOptions {
   readonly rootComponent?: AnyComp;
   readonly tabIndex?: number;
   readonly viewport?: ContentRootViewport;
-  readonly [key: string]: unknown;
 }
 
 export const resolveNodeSelectionFocusElement = (
   spec: PlateViewProps['nodeSelectionFocus']
 ): HTMLElement | null =>
-  !spec ? null : 'current' in spec ? spec.current : spec;
+  spec ? ('current' in spec ? spec.current : spec) : null;
 
-export const VIEW_FACET_KIND =
+const VIEW_FACET_KIND_SYM =
   /*#__PURE__*/
   Symbol.for('platejs.react.viewFacetKind');
 
+const VIEW_FACET_KIND =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    (value: any, ctx: NativeViewFacetCtx, editor?: Editor) => void
+  >();
+
+export const getViewFacetKind = (
+  tok: object
+):
+  | ((value: any, ctx: NativeViewFacetCtx, editor?: Editor) => void)
+  | undefined =>
+  VIEW_FACET_KIND.get(tok) ??
+  (
+    tok as Record<
+      symbol,
+      | ((value: any, ctx: NativeViewFacetCtx, editor?: Editor) => void)
+      | undefined
+    >
+  )[VIEW_FACET_KIND_SYM];
+
 export const withViewFacetKind = <T extends import('../core').Facet<any, any>>(
-  base: T,
-  handler: (val: any, ctx: NativeViewFacetCtx, editor: Editor) => void
-): T => Object.freeze({ ...base, [VIEW_FACET_KIND]: handler });
+  tok: T,
+  apply: (value: any, ctx: NativeViewFacetCtx, editor?: Editor) => void
+): T => {
+  VIEW_FACET_KIND.set(tok, apply);
+  return tok;
+};
 
-export interface MarkHostSnapshot {
-  readonly hosts: readonly HTMLElement[];
-  readonly version: number;
-}
-export const EMPTY_MARK_HOSTS: MarkHostSnapshot = { hosts: [], version: -1 };
-export const sameMarkHostSnap = (
-  a: MarkHostSnapshot | undefined,
-  hosts: readonly HTMLElement[],
-  version: number
-): boolean =>
-  a?.version === version &&
-  a.hosts.length === hosts.length &&
-  hosts.every((h, i) => h === a.hosts[i]);
-
-export interface MarkHostStoreLike {
-  readonly getSnapshot: () => MarkHostSnapshot;
-  readonly subscribe: SubFn;
-}
-export interface NativeHydrationControllerLike {
-  readonly destroy: Unsub;
-  readonly getSnapshot: () => number;
-  readonly isHydrated: (hole: WidgetHoleInfo) => boolean;
-  readonly onPortalMount: (container: HTMLElement) => void;
-  readonly onPortalUnmount: (container: HTMLElement) => void;
-  readonly subscribe: SubFn;
-  readonly syncHoles: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
-  readonly updateEntries: (entries: ReadonlyMap<string, any>) => void;
-}
-export interface HydrationBridgeLike {
-  readonly isHydrated: (hole: WidgetHoleInfo) => boolean;
-  readonly onHoles: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
-  readonly onMount: (container: HTMLElement, mounted: boolean) => void;
-  readonly sync?: Unsub;
-}
 export interface NativeViewFacetCtx {
   applyStatic?: import('../dom/types').WidgetHoleHooks['applyStaticFallback'];
-  clearStatic?: (container: HTMLElement) => void;
-  createHiddenBoundaryRegistry?: () => HiddenBoundaryRegistry;
-  readonly dom: Record<string, (n: any, p: Path) => any>;
+  attachHostRuntime?: AttachHostRuntimeFn;
+  chromeRuntime?: ChromeRuntime;
+  createHiddenBoundaryRegistry?: typeof createHiddenBoundaryRegistry;
+  readonly dom: Record<string, NonNullable<DOMSpec['element']>>;
   readonly features: Array<ViewFeature & { readonly overlayKey?: unknown }>;
-  hooks?: Partial<import('../dom/types').WidgetHoleHooks>;
-  hydration?: {
-    readonly Sync: AnyComp;
-    readonly entries: ReadonlyMap<string, any>;
-    readonly isHoleHydrated: AnyFn;
-  };
+  hasNodeViewHost?: boolean;
   leaf?: DOMSpec['leaf'];
-  readonly portals: Array<
-    (ctx: {
-      readonly editable: HTMLElement;
-      readonly editor: Editor;
-      readonly markHostStore: MarkHostStoreLike;
-      readonly readOnly: boolean;
-      readonly root?: string;
-    }) => React.ReactNode
-  >;
-  registry?: RegistryHostModuleLike;
-  tableView?: TableViewHostLike;
+  nodeViewHost?: NodeViewHostRuntime;
   readonly widgets: Map<string, BoundWidgetConfig<any>>;
 }
 
-/** Context providing shared opt-in ViewFeature entries to PlateViews. */
+/** React context providing shared opt-in `ViewFeature` entries to descendant views. */
 export const EditorViewFeatures =
   /*#__PURE__*/
   createContext<readonly ViewFeature[] | undefined>(undefined);
@@ -640,43 +608,30 @@ export const PortalReadOnlyContext =
   createContext(false);
 export const EditorReadOnlyContext =
   /*#__PURE__*/
-  createContext<boolean | undefined>(undefined);
+  createContext(false);
 export const PortalContainerContext =
   /*#__PURE__*/
   createContext<HTMLElement | null>(null);
 
-export interface InactiveSelectionStore {
-  readonly getSnapshot: () => boolean;
-  readonly hasSelection: () => boolean;
-  readonly setVisible: (visible: boolean) => void;
-  readonly subscribe: SubFn;
-}
-export interface InactiveSelectionCoordinator {
-  readonly register: (store: InactiveSelectionStore) => Unsub;
-  readonly resolveBlur: (
-    store: InactiveSelectionStore,
-    relatedTarget: EventTarget | null
-  ) => void;
-  readonly setVisible: (
-    store: InactiveSelectionStore,
-    visible: boolean
-  ) => void;
-}
-
 export function keepsSelectionVisibleTarget(
-  target: EventTarget | null | undefined
+  target: EventTarget | null | undefined,
+  editable?: HTMLElement | null
 ): boolean {
+  if (!(target instanceof Node)) return false;
   for (
-    let el: Element | null =
-      target instanceof Node
-        ? target.nodeType === 1
-          ? (target as Element)
-          : target.parentElement
-        : null;
-    el;
-    el = getFlatTreeParentElement(el)
+    let cur: Element | null =
+      target instanceof Element ? target : target.parentElement;
+    cur;
+    cur = getFlatTreeParentElement(cur)
   ) {
-    if (el.hasAttribute('data-editor-keep-selection-visible')) return true;
+    if (cur.hasAttribute('data-editor-keep-selection-visible')) return true;
+    if (
+      editable &&
+      !editable.contains(cur) &&
+      cur.getAttribute('data-editor') === 'true'
+    ) {
+      return false;
+    }
   }
   return false;
 }
@@ -687,46 +642,59 @@ export interface PlaceholderSlotConfig {
   readonly renderPlaceholder?: (props: any) => React.ReactNode;
   readonly showPlaceholder: boolean;
 }
-/** Current element node, key, path, and root provided by ElementContext. */
+
+/** Context value describing the rendered element, its live path, and read-only state. */
 export interface ElementContextValue {
   readonly element: ElementNode;
   readonly nodeKey?: NodeKey | null;
   readonly path: Path;
   readonly root?: string;
 }
-/** React context exposing the nearest rendered Plate element metadata. */
+
+/** React context exposing the enclosing element node and live path inside node views. */
 export const ElementContext =
   /*#__PURE__*/
   createContext<ElementContextValue | null>(null);
 export class MissingElementError extends Error {
-  override name = 'MissingElementError';
+  override readonly name = 'MissingElementError';
 }
 export const ElementIdentity =
   /*#__PURE__*/
-  createContext<Pick<ElementContextValue, 'nodeKey' | 'root'> | null>(null);
+  createContext<{
+    readonly nodeKey?: NodeKey | null;
+    readonly root?: string;
+  } | null>(null);
 
 export function ElementProvider({
   children,
   value,
-}: {
+}: Readonly<{
   children?: React.ReactNode;
   value: ElementContextValue;
-}) {
-  const { nodeKey, root } = value;
-  const id = useMemo(() => ({ nodeKey, root }), [nodeKey, root]);
+}>): React.ReactElement {
+  const { element, nodeKey, path, root } = value;
+  const stable = useMemo(
+    () => ({ element, nodeKey, path, root }),
+    [element, nodeKey, path, root]
+  );
+  const identity = useMemo(() => ({ nodeKey, root }), [nodeKey, root]);
   return createElement(
-    ElementIdentity.Provider,
-    { value: id },
-    createElement(ElementContext.Provider, { value }, children)
+    ElementContext.Provider,
+    { value: stable },
+    createElement(ElementIdentity.Provider, { value: identity }, children)
   );
 }
 
 export interface PortalViewDispatcher {
-  readonly subscribeFocus: SubFn;
-  readonly subscribeKey: (key: NodeKey, listener: Unsub) => Unsub;
-  readonly subscribePath: SubFn;
-  readonly subscribeSelectionForKey: (key: NodeKey, listener: Unsub) => Unsub;
+  readonly subscribeFocus: (listener: () => void) => Unsub;
+  readonly subscribeKey: (key: NodeKey, listener: () => void) => Unsub;
+  readonly subscribePath: (listener: () => void) => Unsub;
+  readonly subscribeSelectionForKey: (
+    key: NodeKey,
+    listener: () => void
+  ) => Unsub;
 }
+
 export const PortalViewDispatcherContext =
   /*#__PURE__*/
   createContext<PortalViewDispatcher | null>(null);
@@ -739,6 +707,13 @@ export const ADAPTED_REGISTRY_WIDGETS =
 export const TABLE_ROW_TYPES =
   /*#__PURE__*/
   new Set(['table-row', 'tableRow', 'tr']);
+export const TABLE_CHILD_TYPES =
+  /*#__PURE__*/
+  new Set(
+    'table-cell table-row tableCell tableHeader tableHeaderCell tableRow td th tr'.split(
+      ' '
+    )
+  );
 export { extractComponentDomSpec as componentDomSpec };
 export const isValidReactComponent = isReactComponentLike as (
   v: unknown
@@ -746,7 +721,7 @@ export const isValidReactComponent = isReactComponentLike as (
 
 export interface NodeWrapperDescriptor {
   readonly component: AnyComp;
-  readonly isFactory?: boolean;
+  readonly isFactory: boolean;
   readonly match?: (ctx: {
     readonly editor: Editor;
     readonly element: ElementNode;
@@ -759,14 +734,14 @@ export interface NodeWrapperDescriptor {
 
 export function collectNodeWrapperDescriptors(
   editor: Editor,
-  slotName: 'wrapNode' | 'wrapNodeChildren',
+  slot: 'wrapNode' | 'wrapNodeChildren',
   readOnly = editor.state.readOnly
 ): readonly NodeWrapperDescriptor[] {
+  const entries = facet(editor, slotFacet).get(slot);
+  if (!entries?.length) return [];
   const out: NodeWrapperDescriptor[] = [];
   const seen = new Set<unknown>();
-  for (const { component: raw, pluginKey } of facet(editor, slotFacet).get(
-    slotName
-  ) ?? []) {
+  for (const { component: raw, pluginKey } of entries) {
     if (readOnly && editOnly(editor, pluginKey, 'slots')) continue;
     const isDirect = isValidReactComponent(raw);
     const comp = isDirect
@@ -789,12 +764,11 @@ export function collectNodeWrapperDescriptors(
   return out;
 }
 
-export const hasAnyNodeWrappers = (editor: Editor): boolean => {
-  const s = facet(editor, slotFacet);
-  return Boolean(
-    s.get('wrapNode')?.length || s.get('wrapNodeChildren')?.length
+export const hasAnyNodeWrappers = (editor: Editor): boolean =>
+  Boolean(
+    facet(editor, slotFacet).get('wrapNode')?.length ||
+    facet(editor, slotFacet).get('wrapNodeChildren')?.length
   );
-};
 
 export const matchesWrapperDesc = (
   d: NodeWrapperDescriptor,
@@ -802,10 +776,10 @@ export const matchesWrapperDesc = (
   node: ElementNode,
   path: Path
 ): boolean => {
+  if (!d.match) return true;
   try {
-    return (
-      !d.match ||
-      Boolean(d.match({ editor, element: node, node, path, renderPath: path }))
+    return Boolean(
+      d.match({ editor, element: node, node, path, renderPath: path })
     );
   } catch {
     return false;
@@ -832,26 +806,24 @@ export const hasMatchingNodeWrapper = (
   );
 
 export const StableNodeWrapperProxy = ({
+  children,
   impl,
   wrapperProps,
-  ...extra
-}: {
-  readonly impl: (p: any) => React.ReactNode;
-  readonly wrapperProps: Record<string, unknown>;
-  readonly [key: string]: unknown;
-}): React.ReactNode =>
-  impl(
-    Object.defineProperties(
-      {},
-      {
-        ...Object.getOwnPropertyDescriptors(wrapperProps),
-        ...Object.getOwnPropertyDescriptors(extra),
-      }
-    )
-  );
+}: Readonly<{
+  children?: React.ReactNode;
+  impl: (props: any) => React.ReactNode;
+  wrapperProps: Record<string, unknown>;
+}>): React.ReactElement | null => {
+  const out = impl({ ...wrapperProps, children });
+  return React.isValidElement(out)
+    ? out
+    : out == null
+      ? null
+      : createElement(React.Fragment, null, out);
+};
 
 export interface ExternalTextBridgeLike {
-  readonly host?: ExternalTextHostModuleLike;
+  readonly host: ExternalTextHostModuleLike;
   readonly real: any;
 }
 export const LazyExternalTextBridgeContext =
@@ -880,6 +852,7 @@ export const isNativeTextControlElement = (el: HTMLElement): boolean =>
         : 'text'
       ).toLowerCase()
     ));
+
 export const linkWidgetContentDOM = (
   contentDOM: HTMLElement,
   restoreParent: HTMLElement
@@ -1123,4 +1096,57 @@ export function toLeafSpecHint(
     ...(className && { className }),
     ...(style && { style }),
   };
+}
+
+export const sameHole = (
+  a: WidgetHoleInfo | undefined,
+  b: WidgetHoleInfo
+): boolean =>
+  Boolean(
+    a &&
+    a.key === b.key &&
+    a.container === b.container &&
+    a.contentDOM === b.contentDOM &&
+    a.node === b.node
+  );
+
+export class WidgetErrorBoundary extends Component<
+  { readonly children?: React.ReactNode },
+  { readonly f: boolean }
+> {
+  static getDerivedStateFromError(e: unknown) {
+    if (e instanceof Error && e.name === 'MissingElementError') throw e;
+    return { f: true };
+  }
+  state = { f: false };
+  render() {
+    return this.state.f ? null : this.props.children;
+  }
+}
+
+const WEAK_IDS =
+  /*#__PURE__*/
+  new WeakMap<object, number>();
+let nextWeakId = 1;
+export const getPortalContainerId = (obj: object): number =>
+  getOrInit(WEAK_IDS, obj, () => (nextWeakId += 1));
+
+export type PortalHoleStore = readonly [
+  (key: NodeKey, fallback: WidgetHoleInfo) => WidgetHoleInfo,
+  (key: NodeKey) => boolean,
+  (key: NodeKey, listener: () => void) => () => void,
+];
+
+export function wrapProviders(
+  ps: ReadonlyArray<
+    readonly [React.Provider<any>, unknown] | false | null | undefined
+  >,
+  initial: React.ReactNode
+): React.ReactElement {
+  let out = initial;
+  for (let i = ps.length - 1; i >= 0; i -= 1) {
+    const e = ps[i];
+    if (e) out = createElement(e[0], { value: e[1] }, out);
+  }
+  return out as React.ReactElement;
 }

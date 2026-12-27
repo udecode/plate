@@ -2,6 +2,10 @@ import * as C from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { isFunction } from '../core/plugin-utils';
 import { normalizeRoot } from '../core/step-validate';
+import {
+  createMountDecorationEngine,
+  type MountDecorationEngine,
+} from './decorations';
 import { ATTR_CE, syncAttr } from './dom-tree';
 import * as DG from './drag-registry';
 import { isEditableFocusedElement } from './editing-host';
@@ -39,9 +43,7 @@ export function mountEditor(
     return s?.kind === 'text' ? s : null;
   };
   const root = normalizeRoot(options.root ?? editor?.state.root);
-  let activeDecorations = options.decorations;
   let domHostPort: C.DOMHostPortApi | undefined;
-  let decorationDriver: T.DecorationDriver | null | undefined;
   let dragDriver: unknown;
 
   const applyVisualPatch = MV.createMountVisualPatcher(editable, adopt);
@@ -55,21 +57,56 @@ export function mountEditor(
 
   const slotComp = (k: string) =>
     C.facet(editor, C.slotFacet).get(k)?.[0]?.component;
-  const runtimeDecorators = C.facet(editor, C.decorationFacet);
-  const decoOps = runtimeDecorators.length
-    ? ((options.runtimeDecoratorOps ??
-        slotComp('runtimeDecorators')) as T.MountOptions['runtimeDecoratorOps'])
-    : undefined;
-  const decorateTextLeaf = decoOps?.createTextLeaf(editor, root);
-  const domSpec =
-    (baseDomSpec && 'decorateTextLeaf' in baseDomSpec) || !decorateTextLeaf
-      ? baseDomSpec
-      : {
-          ...baseDomSpec,
-          decorateTextLeaf,
-          renderDecoratedLeaf:
-            baseDomSpec?.renderDecoratedLeaf ?? decoOps?.renderLeaf,
-        };
+  const decoEngine: MountDecorationEngine = createMountDecorationEngine({
+    editable,
+    editor,
+    getSlotView: () => m.slotView,
+    highlightsFactory: options.highlights,
+    initialDecorations: options.decorations,
+    resolveDomPoint: (pt, preferAfter = false) =>
+      RC.toDOMPoint(m.slotView, pt, null, blockAt, preferAfter),
+    root,
+  });
+  const baseLeafDeco = baseDomSpec?.decorateTextLeaf;
+  const decorateTextLeaf = baseLeafDeco
+    ? Object.assign(
+        (leaf: C.TextNode, path: C.Path) => {
+          const a = baseLeafDeco(leaf, path);
+          const b = decoEngine.decorateTextLeaf(leaf, path);
+          return !b.length ? a : a.length ? [...a, ...b] : b;
+        },
+        {
+          isActive: () =>
+            (
+              baseLeafDeco as { readonly isActive?: () => boolean }
+            ).isActive?.() !== false || decoEngine.decorateTextLeaf.isActive(),
+        }
+      )
+    : decoEngine.decorateTextLeaf;
+  const domSpec: T.DOMSpec = baseDomSpec
+    ? Object.defineProperties(
+        {},
+        {
+          ...Object.getOwnPropertyDescriptors(baseDomSpec),
+          decorateTextLeaf: {
+            configurable: true,
+            enumerable: true,
+            value: decorateTextLeaf,
+            writable: true,
+          },
+          renderDecoratedLeaf: {
+            configurable: true,
+            enumerable: true,
+            value:
+              baseDomSpec.renderDecoratedLeaf ?? decoEngine.renderDecoratedLeaf,
+            writable: true,
+          },
+        }
+      )
+    : {
+        decorateTextLeaf,
+        renderDecoratedLeaf: decoEngine.renderDecoratedLeaf,
+      };
   if (widgetHooks) editable.__edWidgetHooks = widgetHooks;
   const foreignSurfaces =
     options.foreignSurfaces ?? FS.createForeignSurfaceRegistry();
@@ -140,7 +177,7 @@ export function mountEditor(
   const drawCursor =
     options.drawCursor?.(editable, options.drawCursorOptions) ?? null;
 
-  const sv = options.virtualize && (options.slotView ?? options.toroidal);
+  const sv = options.virtualize && options.slotView;
   const slotView = sv
     ? sv(editable, domSpec, widgetHooks, {
         ...options,
@@ -167,13 +204,6 @@ export function mountEditor(
     slotView.setBlockAccess?.(blockAt, () => C.blockCount(editor, root));
   }
   slotView.setChildrenProvider?.(getKids);
-  const runtimeNodeDecorators = decoOps?.createNodeSync({
-    editable,
-    editor,
-    root,
-    runtimeDecorators,
-    slotView,
-  });
 
   const activeHoles = () => slotView.getActiveHoles?.();
   const syncWidgets = () => {
@@ -183,14 +213,6 @@ export function mountEditor(
   const hasElSpec = () =>
     Boolean(domSpec?.element) ||
     C.facet(editor, C.domElementSpecFacet).size > 0;
-  const syncDecorations = () => {
-    if (activeDecorations) decorationDriver ??= options.highlights?.() ?? null;
-    decorationDriver?.sync(
-      editable,
-      activeDecorations ? activeDecorations(editor) : [],
-      resolveDomPoint
-    );
-  };
   const syncAfterDom = (
     forceRo = m.ro,
     withDeco = true,
@@ -205,12 +227,13 @@ export function mountEditor(
         ),
       init
     );
-    runtimeNodeDecorators?.sync(dirty);
+    decoEngine.syncBlocks(dirty);
+    decoEngine.syncPortals();
     drawCursor?.ensureBlockSeparators();
     if (forceRo) {
       widgetHooks?.syncContentReadOnly?.(editable, m.ro, activeHoles(), init);
     }
-    if (withDeco) syncDecorations();
+    if (withDeco) decoEngine.syncHighlights();
   };
   m.syncWidgets = syncWidgets;
   m.syncAfterDom = syncAfterDom;
@@ -221,10 +244,10 @@ export function mountEditor(
     if (!adopt) host.appendChild(editable);
     slotView.attach?.(editable, getScrollTarget());
   };
+  const { adoptAll } = slotView;
+  const didAdopt = Boolean(adopt && !isVirt && adoptAll && editable.firstChild);
   if (isVirt) finishHost();
-  (adopt && !isVirt && slotView.adoptAll
-    ? slotView.adoptAll
-    : slotView.mountAll)(
+  (didAdopt && adoptAll ? adoptAll : slotView.mountAll)(
     isVirt && initialChunks ? [] : getKids(),
     resolveKey,
     initialChunks
@@ -234,7 +257,7 @@ export function mountEditor(
     if (sr.host) registerClosedShadowRoot(sr.host, sr);
   }
   m.syncedDocVersion = editor.state.docVersion;
-  syncAfterDom(m.ro || adopt, true, true);
+  syncAfterDom(m.ro || didAdopt, true, true);
 
   const inputController = attachInputController(
     editable,
@@ -248,9 +271,15 @@ export function mountEditor(
         resetDrag: () => m.dragHandle?.resetDrag(),
       },
       readOnly: m.ro,
+      remount: () => {
+        m.refresh?.({ remount: true });
+      },
       repairBlock: (i: number, block: C.Descendant) => {
-        patchBlock(i, block, undefined, resolveKey);
-        runtimeNodeDecorators?.sync([i]);
+        inputController.observer.ignore(() => {
+          patchBlock(i, block, undefined, resolveKey);
+          decoEngine.syncBlocks([i]);
+          decoEngine.syncPortals();
+        });
       },
       root,
     }
@@ -305,6 +334,12 @@ export function mountEditor(
   };
   if (bindPort(boundSession, true)) refreshReadOnly();
 
+  let stopDecorators: (() => void) | undefined;
+  const rebindDecorators = () => {
+    stopDecorators?.();
+    stopDecorators = decoEngine.observe(refresh);
+  };
+
   const unsubViewState = C.subscribeEditorViewState(editor, () =>
     refreshReadOnly()
   );
@@ -312,7 +347,10 @@ export function mountEditor(
   const unsubCommit = editor.subscribe((commit) => {
     const { docChanged, kitChanged, meta, selectionChanged, sessionSwapped } =
       commit;
-    if (kitChanged) syncDragRuntime();
+    if (kitChanged) {
+      syncDragRuntime();
+      rebindDecorators();
+    }
     if (sessionSwapped) {
       bindPort(boundSession, false);
       boundSession = editor.getSession();
@@ -331,22 +369,29 @@ export function mountEditor(
         track,
         (i) => inputController.deferComp(i)
       );
-    const structureChanged = slotView.runUpdate
-      ? slotView.runUpdate(run)
-      : run();
-    m.syncedDocVersion = editor.state.docVersion;
-    const reset = sessionSwapped || kitChanged;
-    if (
-      reset ||
-      (track.structural &&
-        (m.ro || runtimeNodeDecorators || hasElSpec() || m.autoForeign?.size))
-    ) {
-      syncAfterDom(m.ro, false, false, reset ? null : track.spans);
-    } else {
-      if (docChanged) runtimeNodeDecorators?.sync(track.spans);
-      drawCursor?.ensureBlockSeparators();
-    }
-    if (activeDecorations) syncDecorations();
+    const structureChanged = inputController.observer.ignore(() => {
+      const changed = slotView.runUpdate ? slotView.runUpdate(run) : run();
+      m.syncedDocVersion = editor.state.docVersion;
+      const reset = sessionSwapped || kitChanged;
+      if (
+        reset ||
+        (track.structural &&
+          (m.ro ||
+            hasElSpec() ||
+            m.autoForeign?.size ||
+            C.facet(editor, C.decorationFacet).length > 0))
+      ) {
+        syncAfterDom(m.ro, false, false, reset ? null : track.spans);
+      } else {
+        if (docChanged) {
+          decoEngine.syncBlocks(track.spans);
+          decoEngine.syncPortals();
+        }
+        drawCursor?.ensureBlockSeparators();
+      }
+      return changed;
+    });
+    decoEngine.syncHighlights();
     drawCursor?.update();
     const origin = meta.origin ?? '';
     const isHistory = origin === 'history:undo' || origin === 'history:redo';
@@ -398,13 +443,9 @@ export function mountEditor(
     syncSelectionToDOM: () => inputController.syncView(selfFocused()),
   });
 
-  if (decoOps && adopt) refresh();
-  const stopDecorators = decoOps?.observe(
-    editor,
-    runtimeDecorators,
-    refresh,
-    root
-  );
+  if (didAdopt && decoEngine.decorateTextLeaf.isActive()) refresh();
+  rebindDecorators();
+  const stopDecoHandlers = decoEngine.attachHandlers(editable, getRo);
 
   const handle: T.MountedEditorHandle = {
     destroy: () => {
@@ -416,7 +457,8 @@ export function mountEditor(
       for (const fn of [
         offFocusListeners,
         detachRoots,
-        stopDecorators,
+        stopDecoHandlers,
+        () => stopDecorators?.(),
         unregisterCoreMountedView,
         unregisterMountedView,
         detachInspector,
@@ -435,18 +477,16 @@ export function mountEditor(
           >
         )[LAST_MODEL_CLEAR]?.(editor, doc);
       }
-      runtimeNodeDecorators?.clear();
       for (const h of [
         m.dragHandle,
         drawCursor,
         inputController,
-        decorationDriver,
+        decoEngine,
         slotView,
       ]) {
         h?.destroy?.();
       }
       m.dragHandle = undefined;
-      decorationDriver = undefined;
       m.autoForeign = undefined;
       if (!adopt) {
         editable.textContent = '';
@@ -463,8 +503,7 @@ export function mountEditor(
     getBlockElement,
     getMountedCount,
     getSelection: () => editor.state.selection,
-    highlightsAtPoint: (x, y) =>
-      decorationDriver?.highlightsAtPoint?.(x, y) ?? [],
+    highlightsAtPoint: (x, y) => decoEngine.highlightsAtPoint(x, y),
     pinBlock: slotView.pinBlock ?? NOOP,
     scrollTo: (top) => {
       if (slotView.scrollTo) slotView.scrollTo(top);
@@ -492,8 +531,7 @@ export function mountEditor(
       inputController.updateHandlers(patch);
       applyVisualPatch(patch, false);
       if ('decorations' in patch) {
-        activeDecorations = patch.decorations;
-        syncDecorations();
+        decoEngine.updateDecorations(patch.decorations);
       }
       if ('viewport' in patch) m.liveViewport = patch.viewport;
       slotView.updateViewportOptions?.(patch);

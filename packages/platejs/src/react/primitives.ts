@@ -1,18 +1,5 @@
 export { type NavigationFlashTargetOptions } from './attributes';
-export {
-  defineBlockView,
-  defineMarkView,
-  retainHiddenContentDOMDetach,
-} from './block-slots';
-export type {
-  BlockControlSlotProps,
-  BlockControlSlotSpec,
-  BlockSlotPosition,
-  BlockViewActivation,
-  BlockViewSpec,
-  DefineBlockViewFn,
-  DefineMarkViewFn,
-} from './contracts';
+export { retainHiddenContentDOMDetach } from './plate-view-nodes';
 export * from './container';
 export type { ContentHistoryReplayEvent } from './plate-view-shared';
 export {
@@ -32,7 +19,7 @@ export {
   type EditorRootExitDirection,
   type EditorRootNestedOptions,
   type EditorRootProps,
-} from './editor-root';
+} from './plate-view-root';
 export {
   type EditableSiblingProps,
   EditorElement,
@@ -51,16 +38,6 @@ export {
 export * from './focus';
 export * from './hooks';
 export {
-  buildNativeLeafSpecFn,
-  type CompiledMarkViewEntry,
-  markView,
-  markViewFacet,
-  type MarkViewProps,
-  type MarkViewSpec,
-  ReactMarkPortals,
-  type ReactMarkPortalsProps,
-} from './marks';
-export {
   type CompiledNodeViewEntry,
   type ElementAttributes,
   nodeView,
@@ -70,9 +47,8 @@ export {
   type NodeViewProps,
   type NodeViewSpec,
   type NodeViewViewportOptions,
-  type ProgressiveHydrationController,
   type ResolvedNodeViewTier,
-} from './node-view';
+} from './plate-view-nodes';
 export { Plate, type PlateProps } from './plate';
 export {
   EditorInspectorContext,

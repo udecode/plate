@@ -56,7 +56,6 @@ import {
   extractAuthorFilter,
   findNextEntryIndex,
 } from './effects';
-import { makeHistoryJSON } from './snapshot';
 import {
   allocEntryId,
   dirName,
@@ -624,10 +623,11 @@ function attachWrapForView(port: ExtendedHistoryPort): void {
             ? runInWriteGate(() => raw[dir](opts))
             : raw[dir === 'undo' ? 'canUndo' : 'canRedo'](opts));
       const { record, register, restore, subscribe, toJSON } = raw;
-      return wrapPlainPort(raw, {
+      const wrapped = wrapPlainPort(raw, {
         canRedo: dirFn('redo', false),
         canUndo: dirFn('undo', false),
         clear: admin(raw.clear, undefined),
+        hasActiveProjection,
         ...(record && {
           record: (
             effect: unknown,
@@ -650,12 +650,13 @@ function attachWrapForView(port: ExtendedHistoryPort): void {
               ? NOOP_EFFECT
               : trackCleanup(subscribe(() => !isDead() && l())),
         }),
-        ...(toJSON && {
-          toJSON: () => (hasActiveProjection() ? makeHistoryJSON() : toJSON()),
-        }),
+        ...(toJSON && { toJSON }),
         undo: dirFn('undo', true),
         undoResult: resultFn('undo'),
       });
+      const st = HISTORY_STATE_BY_PORT.get(raw);
+      if (st) HISTORY_STATE_BY_PORT.set(wrapped as HistoryReplayPortApi, st);
+      return wrapped;
     },
   });
 }
@@ -785,6 +786,10 @@ export function createHistoryCapability(
         let uChanged = false;
         const allPrevSteps: Step[] = [];
         for (const p of rebasedPending) allPrevSteps.push(...p.prevSteps);
+        const composedPrevSteps =
+          allPrevSteps.length > 0
+            ? appendComposedSteps([], allPrevSteps, false)
+            : allPrevSteps;
         let matchedCount = 0;
         if (allPrevSteps.length > 0 && undoStack.length > 0) {
           const revFwd: Step[][] = [];
@@ -796,9 +801,11 @@ export function createHistoryCapability(
             for (let j = revFwd.length - 1; j >= 0; j -= 1) {
               fwdConcat.push(...revFwd[j]);
             }
+            const composedFwd = appendComposedSteps([], fwdConcat, false);
             if (
               sameValue(fwdConcat, allPrevSteps) ||
-              sameValue(appendComposedSteps([], fwdConcat, false), allPrevSteps)
+              sameValue(composedFwd, allPrevSteps) ||
+              sameValue(composedFwd, composedPrevSteps)
             ) {
               matchedCount = revFwd.length;
               break;
@@ -1212,6 +1219,9 @@ export function createHistoryCapability(
         setPendingDirection,
         state,
       });
+      state.canMutate = canMutate;
+      state.clearDeferred = effectsRt.clearDeferred;
+      state.host = host;
 
       const dirApi =
         (isUndo: boolean) => (o?: Readonly<Record<string, unknown>>) => {

@@ -129,7 +129,7 @@ Pick the narrowest host surface for your workload:
 | --- | --- | --- |
 | Non-React or dense inline grids | `mountEditor(host, editor, opts)` (`platejs/dom`) | Zero React runtime; call `handle.destroy()` on teardown. See [DOM API](/docs/api/dom#framework-free-dom-mount). |
 | 100+ lightweight React inputs or spreadsheet cells | Bare `<Plate editor={editor}><PlateView /></Plate>` (`platejs/react`) | Context-only fast path that skips `<EditorRoot>` observers, view scoping, and controller state. |
-| Full rich-text document editor | `<EditorRoot editor={editor}><PlateView features={[...]} /></EditorRoot>` (`platejs/react`) | Adds view scoping (`root`, `lens`, `authored`, `readOnly`), `onValueChange`, and opt-in `ViewFeature`s (`virtualized()`, `decorations()`, `nestedRoots()`, `hiddenBoundaries()`, `externalText()`). |
+| Full rich-text document editor | `<EditorRoot editor={editor}><PlateView features={[...]} /></EditorRoot>` (`platejs/react`) | Adds view scoping (`root`, `lens`, `authored`, `readOnly`), `onValueChange`, and opt-in `ViewFeature`s (`virtualized()`, `nestedRoots()`, `hiddenBoundaries()`, `externalText()`). |
 
 See [Editor Configuration](/docs/editor#choosing-a-host-and-view-features) for
 complete host and `ViewFeature` examples.

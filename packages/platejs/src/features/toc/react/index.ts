@@ -23,7 +23,6 @@ import {
   provide,
   type Range,
   selectionRoot,
-  slotFacet,
   childrenGet,
   nodeKey as plateNodeKey,
   nodesGet,
@@ -55,7 +54,6 @@ import type {
   LayoutIntrospector,
   PageBlockLocation,
 } from '../../../pagination';
-import { runtimeDecoratorOps } from '../../../react/plate-view-shared';
 import {
   EditorRoot,
   useEditor,
@@ -231,40 +229,6 @@ export interface TocReactPluginConfigOptions {
   }>;
 }
 
-function TocFoldPlaceholderHost({
-  controller,
-  editor,
-  region,
-}: {
-  readonly controller: FoldController;
-  readonly editor: Editor;
-  readonly region: FoldRegionInfo;
-}): ReactNode {
-  const tocStore = getPluginStore<
-    Readonly<{
-      readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
-    }>
-  >(editor, CoreTocPlugin);
-  useSyncExternalStore(
-    tocStore.subscribe,
-    tocStore.snapshot,
-    tocStore.snapshot
-  );
-  const installed = hasPlugin(editor, CoreTocPlugin);
-  const fromState = installed
-    ? (tocStore.get().renderFoldPlaceholder ?? null)
-    : null;
-  const fromOptions = installed
-    ? (pluginOptions<{
-        readonly initialState?: Readonly<{
-          readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
-        }>;
-      }>(editor, CoreTocPlugin)?.initialState?.renderFoldPlaceholder ?? null)
-    : null;
-  const renderPlaceholder = fromState ?? fromOptions;
-  return renderPlaceholder ? renderPlaceholder(region, controller) : null;
-}
-
 /** Renders a focused lens view when a document heading section is hoisted. */
 export function TocHoistLensView({
   children,
@@ -299,144 +263,161 @@ export type TocReactPluginHandle = PluginHandle<TocReactPluginConfigOptions>;
 /** React plugin for document outlines, heading folding, and section hoisting. */
 export const TocPlugin: TocReactPluginHandle =
   /*#__PURE__*/
-  withReactExtensions(CoreTocPlugin as unknown as TocReactPluginHandle, () => [
-    provide(slotFacet, {
-      component: runtimeDecoratorOps,
-      name: 'runtimeDecorators',
-      pluginKey: CoreTocPlugin.key,
-    }),
-    provide(decorationFacet, {
-      decorate: {
-        observe: ({
-          editor,
-          refresh,
-        }: {
-          readonly editor: Editor;
-          readonly refresh: (opts?: unknown) => void;
-        }) => {
-          if (!hasPlugin(editor, 'toc')) return () => {};
-          const foldCtrl = tocFoldController(editor);
+  withReactExtensions(CoreTocPlugin as unknown as TocReactPluginHandle, () => {
+    let placeholderVersion = 0;
+    return [
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
+            editor,
+            refresh,
+          }: {
+            readonly editor: Editor;
+            readonly refresh: (opts?: unknown) => void;
+          }) => {
+            if (!hasPlugin(editor, 'toc')) return () => {};
+            const foldCtrl = tocFoldController(editor);
+            const tocStore = getPluginStore<
+              Readonly<{
+                readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
+              }>
+            >(editor, CoreTocPlugin);
 
-          const unsubFold = foldCtrl.subscribe(() => {
-            refresh({ nodeKeys: 'all' });
-          });
+            const unsubFold = foldCtrl.subscribe(() => {
+              refresh({ nodeKeys: 'all' });
+            });
+            const unsubStore = tocStore.subscribe(() => {
+              placeholderVersion += 1;
+              refresh({ nodeKeys: 'all' });
+            });
 
-          // Auto-unfold collapsed heading sections when Find activates a match inside them.
-          let unsubFind: (() => void) | undefined;
-          try {
-            if (hasPlugin(editor, 'find')) {
-              const findStore = getPluginStore<Record<string, unknown>>(
-                editor,
-                'find'
-              );
-              let lastMatchKey = '';
-              const revealActiveFindMatch = () => {
-                const match = findStore.get('activeMatch') as
-                  | Readonly<{ id?: string; range?: Range }>
-                  | null
-                  | undefined;
-                if (!match?.range) {
-                  lastMatchKey = '';
-                  return;
-                }
-                const nextKey = `${match.id ?? ''}:${match.range.anchor.path.join('.')}:${match.range.anchor.offset}:${match.range.focus.path.join('.')}:${match.range.focus.offset}`;
-                if (nextKey === lastMatchKey) return;
-                lastMatchKey = nextKey;
-                const matchRoot = selectionRoot(match.range);
-                if (matchRoot && matchRoot !== 'main') return;
-                foldCtrl.revealRange(match.range);
-                const hoistSnap = tocHoistController(editor).snapshot();
-                if (hoistSnap.status === 'active' && hoistSnap.targetId) {
-                  const bounds = resolveHoistSectionBounds(
-                    editor,
-                    childrenGet(editor),
-                    hoistSnap.targetId
-                  );
-                  const idx = match.range.anchor.path[0];
-                  if (
-                    bounds &&
-                    typeof idx === 'number' &&
-                    (idx < bounds[0] || idx > bounds[1])
-                  ) {
-                    tocUnhoist(editor);
+            // Auto-unfold collapsed heading sections when Find activates a match inside them.
+            let unsubFind: (() => void) | undefined;
+            try {
+              if (hasPlugin(editor, 'find')) {
+                const findStore = getPluginStore<Record<string, unknown>>(
+                  editor,
+                  'find'
+                );
+                let lastMatchKey = '';
+                const revealActiveFindMatch = () => {
+                  const match = findStore.get('activeMatch') as
+                    | Readonly<{ id?: string; range?: Range }>
+                    | null
+                    | undefined;
+                  if (!match?.range) {
+                    lastMatchKey = '';
+                    return;
                   }
-                }
-              };
-              revealActiveFindMatch();
-              unsubFind = findStore.subscribe(revealActiveFindMatch);
-            }
-          } catch {
-            // Find plugin not installed.
-          }
-
-          return () => {
-            unsubFold();
-            unsubFind?.();
-          };
-        },
-        read: ({
-          editor,
-          entry,
-        }: {
-          readonly editor: Editor;
-          readonly entry: readonly [Descendant, Path];
-        }) => {
-          if (entry[1].length !== 1) return EMPTY_DECORATIONS;
-
-          if (!hasPlugin(editor, 'toc')) return EMPTY_DECORATIONS;
-          const snap = tocFoldSnapshot(editor);
-          if (!snap || snap.collapsedIntervals.length === 0) {
-            return EMPTY_DECORATIONS;
-          }
-          const offset = outlineOwners.has(editor)
-            ? (tocHoistState(editor).breadcrumbs.at(-1)?.path[0] ?? 0)
-            : 0;
-          const blockIdx = entry[1][0];
-          const interval = snap.collapsedIntervals.find(
-            (iv) => iv.startIndex === blockIdx + offset
-          );
-          if (!interval) return EMPTY_DECORATIONS;
-
-          const foldCtrl = tocFoldController(editor);
-          const hiding = snap.regions.findHidingRegions(interval.startIndex);
-          let ownerRegionIdx = -1;
-          for (const rIdx of hiding) {
-            if (snap.regions.isCollapsed(rIdx)) {
-              ownerRegionIdx = rIdx;
-              break;
-            }
-          }
-          const ownerStartIdx =
-            ownerRegionIdx !== -1
-              ? snap.regions.getStartIndex(ownerRegionIdx)
-              : Math.max(0, interval.startIndex - 1);
-          const regionInfo = foldCtrl.getRegionFor([ownerStartIdx]);
-
-          return [
-            {
-              attributes: { 'data-editor-outline-fold': 'true' },
-              block: true,
-              copyPolicy: 'model' as const,
-              from: [blockIdx],
-              key: `toc-fold:${interval.startIndex}:${interval.endIndex}:${snap.version}`,
-              kind: 'replace' as const,
-              render: () =>
-                regionInfo
-                  ? React.createElement(TocFoldPlaceholderHost, {
-                      controller: foldCtrl,
+                  const nextKey = `${match.id ?? ''}:${match.range.anchor.path.join('.')}:${match.range.anchor.offset}:${match.range.focus.path.join('.')}:${match.range.focus.offset}`;
+                  if (nextKey === lastMatchKey) return;
+                  lastMatchKey = nextKey;
+                  const matchRoot = selectionRoot(match.range);
+                  if (matchRoot && matchRoot !== 'main') return;
+                  foldCtrl.revealRange(match.range);
+                  const hoistSnap = tocHoistController(editor).snapshot();
+                  if (hoistSnap.status === 'active' && hoistSnap.targetId) {
+                    const bounds = resolveHoistSectionBounds(
                       editor,
-                      region: regionInfo,
-                    })
-                  : null,
-              to: [interval.endIndex - offset],
-            },
-          ];
+                      childrenGet(editor),
+                      hoistSnap.targetId
+                    );
+                    const idx = match.range.anchor.path[0];
+                    if (
+                      bounds &&
+                      typeof idx === 'number' &&
+                      (idx < bounds[0] || idx > bounds[1])
+                    ) {
+                      tocUnhoist(editor);
+                    }
+                  }
+                };
+                revealActiveFindMatch();
+                unsubFind = findStore.subscribe(revealActiveFindMatch);
+              }
+            } catch {
+              // Find plugin not installed.
+            }
+
+            return () => {
+              unsubFold();
+              unsubStore();
+              unsubFind?.();
+            };
+          },
+          read: ({
+            editor,
+            entry,
+          }: {
+            readonly editor: Editor;
+            readonly entry: readonly [Descendant, Path];
+          }) => {
+            if (entry[1].length !== 1) return EMPTY_DECORATIONS;
+
+            if (!hasPlugin(editor, 'toc')) return EMPTY_DECORATIONS;
+            const snap = tocFoldSnapshot(editor);
+            if (!snap || snap.collapsedIntervals.length === 0) {
+              return EMPTY_DECORATIONS;
+            }
+            const offset = outlineOwners.has(editor)
+              ? (tocHoistState(editor).breadcrumbs.at(-1)?.path[0] ?? 0)
+              : 0;
+            const blockIdx = entry[1][0];
+            const interval = snap.collapsedIntervals.find(
+              (iv) => iv.startIndex === blockIdx + offset
+            );
+            if (!interval) return EMPTY_DECORATIONS;
+
+            const foldCtrl = tocFoldController(editor);
+            const hiding = snap.regions.findHidingRegions(interval.startIndex);
+            let ownerRegionIdx = -1;
+            for (const rIdx of hiding) {
+              if (snap.regions.isCollapsed(rIdx)) {
+                ownerRegionIdx = rIdx;
+                break;
+              }
+            }
+            const ownerStartIdx =
+              ownerRegionIdx !== -1
+                ? snap.regions.getStartIndex(ownerRegionIdx)
+                : Math.max(0, interval.startIndex - 1);
+            const regionInfo = foldCtrl.getRegionFor([ownerStartIdx]);
+            const tocStore = getPluginStore<
+              Readonly<{
+                readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
+              }>
+            >(editor, CoreTocPlugin);
+            const renderPlaceholder =
+              tocStore.get().renderFoldPlaceholder ??
+              pluginOptions<{
+                readonly initialState?: Readonly<{
+                  readonly renderFoldPlaceholder?: TocFoldPlaceholderRenderer | null;
+                }>;
+              }>(editor, CoreTocPlugin)?.initialState?.renderFoldPlaceholder ??
+              null;
+
+            return [
+              {
+                attributes: { 'data-editor-outline-fold': 'true' },
+                block: true,
+                copyPolicy: 'model' as const,
+                from: [blockIdx],
+                key: `toc-fold:${interval.startIndex}:${interval.endIndex}:${snap.version}:${placeholderVersion}`,
+                kind: 'replace' as const,
+                render: () =>
+                  regionInfo && renderPlaceholder
+                    ? renderPlaceholder(regionInfo, foldCtrl)
+                    : null,
+                to: [interval.endIndex - offset],
+              },
+            ];
+          },
+          static: false,
         },
-        static: false,
-      },
-      pluginKey: CoreTocPlugin.key,
-    }),
-  ]);
+        pluginKey: CoreTocPlugin.key,
+      }),
+    ];
+  });
 
 function isFullEditor(target: Editor | RootScopeLike): target is Editor {
   return '~state' in target;

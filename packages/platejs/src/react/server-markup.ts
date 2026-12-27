@@ -7,13 +7,15 @@ import {
 } from '../core';
 import { getOrInit } from '../core/plugin-utils';
 import type { DOMSpec } from '../dom';
-import { renderNodesBatchHtml } from '../dom/html-render';
+import { createRuntimeDecorateTextLeaf } from '../dom/decorations';
+import { renderNodesBatchHtml } from '../html/render-batch';
 import {
   hasAnyNodeWrappers,
   type ResolvedViewProps,
 } from './plate-view-shared';
 import {
   buildSharedWidgetHookPreds,
+  computeWidgetTypes,
   hasDynamicWidgetPreds,
   type WidgetPredOpts,
 } from './widget-map';
@@ -39,12 +41,16 @@ export function renderInitialEditableHtml(
   };
   const rtDeco = domSpec?.decorateTextLeaf
     ? undefined
-    : props.overlayHost?.createPlateRuntimeDecorateTextLeaf(editor, root);
-  const dynamic =
-    hasDynamicWidgetPreds(editor, predOpts) ||
-    Boolean(props.registry && widgetMap.has('table'));
-  const types =
-    !dynamic && widgetMap.size ? new Set(widgetMap.keys()) : undefined;
+    : createRuntimeDecorateTextLeaf(editor, root);
+  const dynamic = hasDynamicWidgetPreds(editor, predOpts);
+  const types = dynamic
+    ? undefined
+    : computeWidgetTypes(
+        widgetMap,
+        Boolean(props.tableView),
+        editor,
+        Boolean(props.hasNodeViewHost)
+      );
   const preds = buildSharedWidgetHookPreds(
     editor,
     root,

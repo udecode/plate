@@ -1,1 +1,0 @@
-export { decorations } from './decorations';

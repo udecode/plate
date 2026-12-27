@@ -20,7 +20,6 @@ import { mountEditor } from '../src/dom/mount';
 import { createDOMSlot } from '../src/dom/render/dom-slot';
 import { HeadingPlugin, ParagraphPlugin } from '../src/features/basic';
 import { HistoryPlugin } from '../src/history';
-import { createDomScheduler } from '../src/subpaths/virtualized/react/scheduler';
 import { createCompiledTileTable } from './tile-table';
 
 const args = process.argv.slice(2);
@@ -278,49 +277,8 @@ runUnit('dom-slot-chrome-isolation', () => {
 });
 
 runUnit('commit-phases-and-zero-sync-mount-layout', () => {
-  const { cleanup, doc, host } = createHappyDomEnv();
+  const { cleanup, host } = createHappyDomEnv();
   try {
-    const { destroy, flushNow: flush, phases } = createDomScheduler(doc);
-    assert.equal(phases.getPhase(), 'idle');
-    const log: string[] = [];
-    phases.write(() => {
-      log.push(`w:${phases.getPhase()}`);
-    });
-    assert.equal(phases.getPhase(), 'idle');
-    phases.measure({
-      key: 'a',
-      read: () => {
-        log.push(`r1:${phases.getPhase()}`);
-        return 1;
-      },
-      write: (v) => log.push(`mw1:${v}:${phases.getPhase()}`),
-    });
-    phases.measure({
-      key: 'b',
-      read: () => {
-        log.push(`r2:${phases.getPhase()}`);
-        return 2;
-      },
-      write: (v) => log.push(`mw2:${v}:${phases.getPhase()}`),
-    });
-    flush();
-    assert.deepEqual(log, [
-      'w:updating',
-      'r1:measuring',
-      'r2:measuring',
-      'mw1:1:updating',
-      'mw2:2:updating',
-    ]);
-    assert.equal(phases.getPhase(), 'idle');
-    destroy();
-
-    const sched = createDomScheduler(doc);
-    sched.beginUpdate();
-    assert.equal(sched.getState(), 'updating');
-    sched.endUpdate();
-    assert.equal(sched.getState(), 'idle');
-    sched.destroy();
-
     let layoutReads = 0;
     const origRect = host.getBoundingClientRect.bind(host);
     host.getBoundingClientRect = () => {

@@ -9,6 +9,7 @@ import {
   type Selection,
   selectionGet,
 } from '../../../core';
+import { subscribeEditableDomMutations } from '../../../dom/observer';
 import { TableMap, type TableSelection } from '../../../features/table';
 import {
   useEditorEditableElement,
@@ -331,10 +332,8 @@ export function TableSelectionAttributesSync({
     if (!editor) return undefined;
     let disposed = false;
     let pendingResync = false;
-    let domObserver: MutationObserver | null = null;
-    let obsTable: HTMLElement | null = null;
-    let obsParent: HTMLElement | null = null;
-    let obsFallback: HTMLElement | null = null;
+    let stopDomWatch: (() => void) | null = null;
+    let watchedEditable: HTMLElement | null = null;
 
     const scheduleResync = () => {
       if (pendingResync || disposed) return;
@@ -347,79 +346,52 @@ export function TableSelectionAttributesSync({
 
     const syncObserver = () => {
       const editable = resolveEditable();
-      if (
-        (!appliedRef.current.size && !missingDomRef.current) ||
-        !editable ||
-        typeof MutationObserver === 'undefined'
-      ) {
-        domObserver?.disconnect();
-        obsTable = null;
-        obsParent = null;
-        obsFallback = null;
+      if ((!appliedRef.current.size && !missingDomRef.current) || !editable) {
+        stopDomWatch?.();
+        stopDomWatch = null;
+        watchedEditable = null;
         return;
       }
-      const targetTable = activeTableElRef.current?.isConnected
-        ? activeTableElRef.current
-        : null;
-      const targetParent = targetTable?.parentElement ?? null;
-      const fallbackRoot = targetTable ? null : editable;
-      if (
-        domObserver &&
-        obsTable === targetTable &&
-        obsParent === targetParent &&
-        obsFallback === fallbackRoot
-      ) {
-        return;
-      }
-      domObserver?.disconnect();
-      domObserver ??= new MutationObserver((records) => {
-        if (disposed) return;
-        if (missingDomRef.current || pendingPostCommitSyncRef.current) {
-          pendingPostCommitSyncRef.current = false;
-          syncSelectionAttributes();
-          return;
-        }
-        if (
-          !appliedRef.current.size ||
-          (activeTableElRef.current && !activeTableElRef.current.isConnected)
-        ) {
-          if (appliedRef.current.size) syncSelectionAttributes();
-          return;
-        }
-        if (
-          records.some(
-            (r) =>
-              r.type === 'attributes' &&
-              appliedRef.current.has(r.target as HTMLElement)
-          ) ||
-          Array.from(appliedRef.current.keys()).some((el) => !el.isConnected)
-        ) {
-          syncSelectionAttributes();
-        }
-      });
-      if (targetTable) {
-        domObserver.observe(targetTable, {
+      if (stopDomWatch && watchedEditable === editable) return;
+      stopDomWatch?.();
+      watchedEditable = editable;
+      stopDomWatch = subscribeEditableDomMutations(
+        editable,
+        (records) => {
+          if (disposed) return;
+          if (missingDomRef.current || pendingPostCommitSyncRef.current) {
+            pendingPostCommitSyncRef.current = false;
+            syncSelectionAttributes();
+            return;
+          }
+          if (
+            !appliedRef.current.size ||
+            (activeTableElRef.current && !activeTableElRef.current.isConnected)
+          ) {
+            if (appliedRef.current.size) syncSelectionAttributes();
+            return;
+          }
+          if (
+            records.some(
+              (r) =>
+                r.type === 'attributes' &&
+                appliedRef.current.has(r.target as HTMLElement)
+            ) ||
+            Array.from(appliedRef.current.keys()).some((el) => !el.isConnected)
+          ) {
+            syncSelectionAttributes();
+          }
+        },
+        {
           attributeFilter: [
-            'data-multi-row-selection',
-            'data-table-block-selected',
             'data-table-cell-selected',
-            'data-table-cell-selection-edges',
+            'data-table-block-selected',
             'data-table-expanded-selection',
             'data-table-row-selected',
+            'data-table-cell-selection-edges',
           ],
-          attributes: true,
-          childList: true,
-          subtree: true,
-        });
-        if (targetParent && targetParent !== targetTable) {
-          domObserver.observe(targetParent, { childList: true });
         }
-      } else if (fallbackRoot) {
-        domObserver.observe(fallbackRoot, { childList: true, subtree: true });
-      }
-      obsTable = targetTable;
-      obsParent = targetParent;
-      obsFallback = fallbackRoot;
+      );
     };
 
     syncObserverRef.current = syncObserver;
@@ -446,7 +418,7 @@ export function TableSelectionAttributesSync({
     return () => {
       disposed = true;
       syncObserverRef.current = () => {};
-      domObserver?.disconnect();
+      stopDomWatch?.();
       stopCommit();
       clearApplied();
     };

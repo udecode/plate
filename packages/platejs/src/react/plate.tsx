@@ -6,7 +6,7 @@ import {
   EditorContext,
   FollowCaretContext,
 } from './context';
-import { wrapProviders } from './widget-portals';
+import { wrapProviders } from './plate-view-shared';
 
 /** Props for the root `Plate` React context provider component. */
 export interface PlateProps<TEditor = Editor> {

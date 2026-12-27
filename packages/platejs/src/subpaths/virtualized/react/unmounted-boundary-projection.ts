@@ -14,6 +14,7 @@ import {
   nodeKey,
   selectionGet,
 } from '../../../core';
+import { hasEditableBlockDecoration } from '../../../dom/decorations';
 import {
   isCollapsedSelection,
   orderedSelectionPoints,
@@ -32,11 +33,11 @@ import {
   type HiddenBoundaryEntry,
   isContentDOMMounted,
   isUnknownPreservedElement,
+  mainOwnerBlockIndex,
   normalizeRoot,
   readProjectedViewSelection,
   writeProjectedViewSelection,
 } from '../../../react/plate-view-lazy-shared';
-import { mainOwnerBlockIndex } from '../../../react/view-interactions';
 import {
   HIDDEN_EDGE_SEL,
   SKIP_OMITTED,
@@ -65,16 +66,11 @@ export function createOmittedChildNominator(env: UnmountedBoundaryEnv) {
       const child = nodeGet(editor, cPath, root);
       if (!parent || !isElementNode(parent) || !child) return null;
       const { type } = parent;
-      const bd =
-        d === 1
-          ? ctx.compiledDecorationsRef.current?.blockBundles.get(pPath[0])
-          : undefined;
       if (
         editor.state.schema.isVoid(type) ||
         SKIP_OMITTED.has(type) ||
         (liveMap.has(type) && !components[type]) ||
-        bd?.fold ||
-        bd?.hasInline ||
+        (d === 1 && hasEditableBlockDecoration(ctx.el, pPath[0])) ||
         (unknownWidget && isUnknownPreservedElement(editor, parent))
       ) {
         continue;

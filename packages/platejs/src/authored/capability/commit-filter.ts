@@ -1018,6 +1018,423 @@ class CommitRewriter {
     };
   }
 
+  commuteThroughDelta(
+    step: Step,
+    root: string | undefined,
+    allowCancel: boolean
+  ): {
+    readonly cancelledEntry?: DeltaEntry;
+    readonly nextDelta: DeltaEntry[];
+    readonly nextStep: Step | null;
+  } | null {
+    let cur: Step = step;
+    const patchStep = <T extends Step>(base: T, patch: Partial<T>): T =>
+      Object.assign({}, base, patch);
+    const nextDelta: DeltaEntry[] = [];
+    for (let i = 0; i < this.deltaSteps.length; i += 1) {
+      const entry = this.deltaSteps[i];
+      const d = entry.step;
+      const dRoot = 'root' in d ? normalizeRoot(d.root) : undefined;
+      if (dRoot !== root) {
+        nextDelta.push(entry);
+        continue;
+      }
+      if (d.kind === 'moveNode') return null;
+      const effAssoc = entry.assocBias ?? 1;
+
+      if (cur.kind === 'spliceText' && cur.removed.length === 0) {
+        const len = cur.insert.length;
+        if (d.kind === 'spliceText' && pathEquals(d.path, cur.path)) {
+          if (
+            cur.offset < d.offset ||
+            (cur.offset === d.offset && effAssoc === -1)
+          ) {
+            nextDelta.push({
+              ...entry,
+              step: { ...d, offset: d.offset + len },
+            });
+          } else if (cur.offset >= d.offset + d.removed.length) {
+            cur = patchStep(cur, {
+              offset: cur.offset - d.removed.length + d.insert.length,
+            });
+            nextDelta.push(entry);
+          } else {
+            return null;
+          }
+          continue;
+        }
+        if (d.kind === 'splitNode' && pathEquals(d.path, cur.path)) {
+          if (
+            cur.offset > d.position ||
+            (effAssoc === 1 && cur.offset === d.position)
+          ) {
+            cur = patchStep(cur, {
+              offset: cur.offset - d.position,
+              path: [...cur.path.slice(0, -1), (cur.path.at(-1) ?? 0) + 1],
+            });
+            nextDelta.push(entry);
+          } else {
+            nextDelta.push({
+              ...entry,
+              step: { ...d, position: d.position + len },
+            });
+          }
+          continue;
+        }
+        if (
+          d.kind === 'joinNodes' &&
+          cur.path.length === d.path.length &&
+          pathEquals(cur.path.slice(0, -1), d.path.slice(0, -1))
+        ) {
+          const joinIdx = d.path.at(-1) ?? 0;
+          const curIdx = cur.path.at(-1) ?? 0;
+          if (curIdx === joinIdx - 1) {
+            nextDelta.push({
+              ...entry,
+              step: { ...d, position: d.position + len },
+            });
+            continue;
+          }
+          if (curIdx === joinIdx) {
+            cur = patchStep(cur, {
+              offset: cur.offset + d.position,
+              path: [...d.path.slice(0, -1), joinIdx - 1],
+            });
+            nextDelta.push(entry);
+            continue;
+          }
+        }
+        const np = mapPath(cur.path, d, root);
+        if (!np) return null;
+        cur = patchStep(cur, { path: np });
+        nextDelta.push(entry);
+        continue;
+      }
+
+      if (cur.kind === 'spliceChildren' && cur.removed.length === 0) {
+        const k = cur.insert.length;
+        if (d.kind === 'splitNode') {
+          if (pathEquals(d.path, cur.path)) {
+            if (
+              cur.index > d.position ||
+              (effAssoc === 1 && cur.index === d.position)
+            ) {
+              cur = patchStep(cur, {
+                index: cur.index - d.position,
+                path: [...cur.path.slice(0, -1), (cur.path.at(-1) ?? 0) + 1],
+              });
+              nextDelta.push(entry);
+            } else {
+              nextDelta.push({
+                ...entry,
+                step: { ...d, position: d.position + k },
+              });
+            }
+            continue;
+          }
+          if (
+            d.path.length === cur.path.length + 1 &&
+            pathEquals(d.path.slice(0, -1), cur.path)
+          ) {
+            const splitIdx = d.path.at(-1) ?? 0;
+            if (cur.index <= splitIdx) {
+              nextDelta.push({
+                ...entry,
+                step: { ...d, path: [...cur.path, splitIdx + k] },
+              });
+            } else {
+              cur = patchStep(cur, { index: cur.index + 1 });
+              nextDelta.push(entry);
+            }
+            continue;
+          }
+        } else if (d.kind === 'joinNodes') {
+          if (pathEquals(d.path, cur.path)) {
+            cur = patchStep(cur, {
+              index: cur.index + d.position,
+              path: [
+                ...cur.path.slice(0, -1),
+                Math.max(0, (cur.path.at(-1) ?? 1) - 1),
+              ],
+            });
+            nextDelta.push(entry);
+            continue;
+          }
+          if (
+            d.path.length === cur.path.length &&
+            pathEquals(d.path.slice(0, -1), cur.path.slice(0, -1)) &&
+            (cur.path.at(-1) ?? -1) === (d.path.at(-1) ?? 0) - 1
+          ) {
+            nextDelta.push({
+              ...entry,
+              step: { ...d, position: d.position + k },
+            });
+            continue;
+          }
+          if (
+            d.path.length === cur.path.length + 1 &&
+            pathEquals(d.path.slice(0, -1), cur.path)
+          ) {
+            const joinIdx = d.path.at(-1) ?? 0;
+            if (cur.index < joinIdx) {
+              nextDelta.push({
+                ...entry,
+                step: { ...d, path: [...cur.path, joinIdx + k] },
+              });
+              continue;
+            }
+            if (cur.index > joinIdx) {
+              cur = patchStep(cur, { index: cur.index - 1 });
+              nextDelta.push(entry);
+              continue;
+            }
+            return null;
+          }
+        } else if (
+          d.kind === 'spliceChildren' &&
+          pathEquals(d.path, cur.path)
+        ) {
+          if (
+            cur.index < d.index ||
+            (cur.index === d.index && effAssoc === -1)
+          ) {
+            nextDelta.push({ ...entry, step: { ...d, index: d.index + k } });
+          } else if (cur.index >= d.index + d.removed.length) {
+            cur = patchStep(cur, {
+              index: cur.index - d.removed.length + d.insert.length,
+            });
+            nextDelta.push(entry);
+          } else {
+            return null;
+          }
+          continue;
+        }
+        const ncp = cur.path.length > 0 ? mapPath(cur.path, d, root) : cur.path;
+        const ndp =
+          'path' in d && d.path.length > 0
+            ? mapPath(d.path, cur, root)
+            : 'path' in d
+              ? d.path
+              : null;
+        if (!ncp || !ndp) return null;
+        cur = patchStep(cur, { path: ncp });
+        nextDelta.push({ ...entry, step: { ...d, path: ndp } as Step });
+        continue;
+      }
+
+      if (cur.kind === 'splitNode') {
+        if (d.kind === 'splitNode') {
+          if (pathEquals(d.path, cur.path)) {
+            if (d.position === cur.position) {
+              if (!allowCancel) return null;
+              for (let r = i + 1; r < this.deltaSteps.length; r += 1) {
+                nextDelta.push(this.deltaSteps[r]);
+              }
+              return { cancelledEntry: entry, nextDelta, nextStep: null };
+            }
+            if (d.position > cur.position) {
+              nextDelta.push({
+                ...entry,
+                step: {
+                  ...d,
+                  path: [...d.path.slice(0, -1), (d.path.at(-1) ?? 0) + 1],
+                  position: d.position - cur.position,
+                },
+              });
+            } else {
+              cur = patchStep(cur, {
+                path: [...cur.path.slice(0, -1), (cur.path.at(-1) ?? 0) + 1],
+                position: cur.position - d.position,
+              });
+              nextDelta.push(entry);
+            }
+            continue;
+          }
+          if (
+            cur.path.length === d.path.length + 1 &&
+            pathEquals(cur.path.slice(0, -1), d.path)
+          ) {
+            const cIdx = cur.path.at(-1) ?? 0;
+            if (cIdx < d.position) {
+              nextDelta.push({
+                ...entry,
+                step: { ...d, position: d.position + 1 },
+              });
+            } else {
+              cur = patchStep(cur, {
+                path: [
+                  ...d.path.slice(0, -1),
+                  (d.path.at(-1) ?? 0) + 1,
+                  cIdx - d.position,
+                ],
+              });
+              nextDelta.push(entry);
+            }
+            continue;
+          }
+          if (
+            d.path.length === cur.path.length + 1 &&
+            pathEquals(d.path.slice(0, -1), cur.path)
+          ) {
+            const dIdx = d.path.at(-1) ?? 0;
+            if (dIdx < cur.position) {
+              cur = patchStep(cur, { position: cur.position + 1 });
+              nextDelta.push(entry);
+            } else {
+              nextDelta.push({
+                ...entry,
+                step: {
+                  ...d,
+                  path: [
+                    ...cur.path.slice(0, -1),
+                    (cur.path.at(-1) ?? 0) + 1,
+                    dIdx - cur.position,
+                  ],
+                },
+              });
+            }
+            continue;
+          }
+        } else if (d.kind === 'spliceText' && pathEquals(d.path, cur.path)) {
+          if (d.offset >= cur.position) {
+            nextDelta.push({
+              ...entry,
+              step: {
+                ...d,
+                offset: d.offset - cur.position,
+                path: [...d.path.slice(0, -1), (d.path.at(-1) ?? 0) + 1],
+              },
+            });
+          } else if (d.offset + d.removed.length <= cur.position) {
+            cur = patchStep(cur, {
+              position: cur.position - d.removed.length + d.insert.length,
+            });
+            nextDelta.push(entry);
+          } else {
+            return null;
+          }
+          continue;
+        } else if (
+          d.kind === 'spliceChildren' &&
+          pathEquals(d.path, cur.path)
+        ) {
+          if (d.index >= cur.position) {
+            nextDelta.push({
+              ...entry,
+              step: {
+                ...d,
+                index: d.index - cur.position,
+                path: [...d.path.slice(0, -1), (d.path.at(-1) ?? 0) + 1],
+              },
+            });
+          } else if (d.index + d.removed.length <= cur.position) {
+            cur = patchStep(cur, {
+              position: cur.position - d.removed.length + d.insert.length,
+            });
+            nextDelta.push(entry);
+          } else {
+            return null;
+          }
+          continue;
+        } else if (d.kind === 'joinNodes') {
+          if (pathEquals(d.path, cur.path)) {
+            cur = patchStep(cur, {
+              path: [
+                ...d.path.slice(0, -1),
+                Math.max(0, (d.path.at(-1) ?? 1) - 1),
+              ],
+              position: cur.position + d.position,
+            });
+            nextDelta.push(entry);
+            continue;
+          }
+          if (
+            d.path.length === cur.path.length &&
+            pathEquals(d.path.slice(0, -1), cur.path.slice(0, -1)) &&
+            (cur.path.at(-1) ?? -1) === (d.path.at(-1) ?? 0) - 1
+          ) {
+            nextDelta.push({
+              ...entry,
+              step: {
+                ...d,
+                path: [...d.path.slice(0, -1), (d.path.at(-1) ?? 0) + 1],
+                position: d.position - cur.position,
+              },
+            });
+            continue;
+          }
+          if (
+            cur.path.length === d.path.length + 1 &&
+            pathEquals(cur.path.slice(0, -1), d.path)
+          ) {
+            cur = patchStep(cur, {
+              path: [
+                ...d.path.slice(0, -1),
+                Math.max(0, (d.path.at(-1) ?? 1) - 1),
+                (cur.path.at(-1) ?? 0) + d.position,
+              ],
+            });
+            nextDelta.push(entry);
+            continue;
+          }
+          if (
+            cur.path.length === d.path.length + 1 &&
+            pathEquals(cur.path.slice(0, -1), [
+              ...d.path.slice(0, -1),
+              Math.max(0, (d.path.at(-1) ?? 1) - 1),
+            ])
+          ) {
+            nextDelta.push({
+              ...entry,
+              step: { ...d, position: d.position + 1 },
+            });
+            continue;
+          }
+          if (
+            d.path.length === cur.path.length + 1 &&
+            pathEquals(d.path.slice(0, -1), cur.path)
+          ) {
+            const joinIdx = d.path.at(-1) ?? 0;
+            if (joinIdx < cur.position) {
+              cur = patchStep(cur, { position: cur.position - 1 });
+              nextDelta.push(entry);
+              continue;
+            }
+            if (joinIdx > cur.position) {
+              nextDelta.push({
+                ...entry,
+                step: {
+                  ...d,
+                  path: [
+                    ...cur.path.slice(0, -1),
+                    (cur.path.at(-1) ?? 0) + 1,
+                    joinIdx - cur.position,
+                  ],
+                },
+              });
+              continue;
+            }
+            return null;
+          }
+        }
+        const ncp = mapPath(cur.path, d, root);
+        const ndp =
+          'path' in d && d.path.length > 0
+            ? mapPath(d.path, cur, root)
+            : 'path' in d
+              ? d.path
+              : null;
+        if (!ncp || !ndp) return null;
+        cur = patchStep(cur, { path: ncp });
+        nextDelta.push({ ...entry, step: { ...d, path: ndp } as Step });
+        continue;
+      }
+
+      return null;
+    }
+    return { nextDelta, nextStep: cur };
+  }
+
   advanceClean(rawSteps: readonly Step[], emittedStart: number): void {
     const emittedCoord: Step[] = [];
     for (let idx = emittedStart; idx < this.outSteps.length; idx += 1) {
@@ -1432,6 +1849,16 @@ class CommitRewriter {
     const overflow = Math.max(0, offset + length - leaf.text.length);
     const continueOverflow = (pt: Point | null): Point | null => {
       if (overflow <= 0 || this.refusal) return pt;
+      if (pt) {
+        const ptLeaf = getNodeAtDoc(this.curDoc, pt.path, root);
+        if (
+          isTextNode(ptLeaf) &&
+          !isStruckNode(ptLeaf) &&
+          pt.offset < ptLeaf.text.length
+        ) {
+          return this.handleTextDelete(pt.path, pt.offset, overflow, root);
+        }
+      }
       const liveParent = getNodeAtDoc(this.curDoc, parentPath, root);
       if (!liveParent || !isElementNode(liveParent)) return pt;
       const nextIdx =
@@ -1442,6 +1869,23 @@ class CommitRewriter {
         const sib = liveParent.children[i];
         if (!isTextNode(sib) || isStruckNode(sib)) continue;
         return this.handleTextDelete([...parentPath, i], 0, overflow, root);
+      }
+      if (parentPath.length > 0) {
+        const gp = parentPath.slice(0, -1);
+        const nextBlockPath = [...gp, (parentPath.at(-1) ?? 0) + 1];
+        const nextBlock = getNodeAtDoc(this.curDoc, nextBlockPath, root);
+        if (isElementNode(nextBlock) && hasAuthoredKind(nextBlock, 'join')) {
+          for (let i = 0; i < nextBlock.children.length; i += 1) {
+            const sib = nextBlock.children[i];
+            if (!isTextNode(sib) || isStruckNode(sib)) continue;
+            return this.handleTextDelete(
+              [...nextBlockPath, i],
+              0,
+              overflow,
+              root
+            );
+          }
+        }
       }
       return pt;
     };
@@ -1622,13 +2066,28 @@ class CommitRewriter {
       pt = { offset: prevSib.text.length, path: [...parentPath, leafIdx - 1] };
     }
     if (overflow > 0) {
+      let handledOverflow = false;
       const liveParent = getNodeAtDoc(this.curDoc, parentPath, root);
       if (liveParent && isElementNode(liveParent)) {
         for (let i = struckIndex + 1; i < liveParent.children.length; i += 1) {
           const sib = liveParent.children[i];
           if (!isTextNode(sib) || isStruckNode(sib)) continue;
           this.handleTextDelete([...parentPath, i], 0, overflow, root);
+          handledOverflow = true;
           break;
+        }
+      }
+      if (!handledOverflow && parentPath.length > 0) {
+        const gp = parentPath.slice(0, -1);
+        const nextBlockPath = [...gp, (parentPath.at(-1) ?? 0) + 1];
+        const nextBlock = getNodeAtDoc(this.curDoc, nextBlockPath, root);
+        if (isElementNode(nextBlock) && hasAuthoredKind(nextBlock, 'join')) {
+          for (let i = 0; i < nextBlock.children.length; i += 1) {
+            const sib = nextBlock.children[i];
+            if (!isTextNode(sib) || isStruckNode(sib)) continue;
+            this.handleTextDelete([...nextBlockPath, i], 0, overflow, root);
+            break;
+          }
         }
       }
     }
@@ -4306,7 +4765,8 @@ class CommitRewriter {
           const mappedStart = this.mapPointFromClean(
             { offset: step.offset, path: step.path },
             root,
-            step.removed.length > 0 ? -1 : 1
+            1,
+            step.removed.length > 0
           );
           if (!mappedStart) break;
           let insPt: Point | null = mappedStart;
@@ -4524,24 +4984,11 @@ class CommitRewriter {
                       ]
                     ))
                 ) {
-                  this.deltaSteps = this.deltaSteps.map((entry) => {
-                    if (
-                      entry.step.kind === 'splitNode' &&
-                      normalizeRoot(entry.step.root) === root &&
-                      pathEquals(entry.step.path, step.path) &&
-                      entry.step.position >= step.index
-                    ) {
-                      return {
-                        ...entry,
-                        step: {
-                          ...entry.step,
-                          position: entry.step.position + insertedActual,
-                        },
-                      };
-                    }
-                    return entry;
-                  });
-                  this.lastCustomDelta = [];
+                  const commuted = this.commuteThroughDelta(step, root, false);
+                  if (commuted) {
+                    this.deltaSteps = commuted.nextDelta;
+                    this.lastCustomDelta = [];
+                  }
                 } else if (insertedActual > step.insert.length) {
                   const extra = getChildrenAt(
                     this.curDoc,
@@ -4650,20 +5097,10 @@ class CommitRewriter {
         }
         case 'splitNode': {
           const cleanTarget = getNodeAtDoc(this.cleanDoc, step.path, root);
+          const commuted = this.commuteThroughDelta(step, root, this.proposing);
           if (isTextNode(cleanTarget)) {
-            const textCancelIdx = this.proposing
-              ? this.deltaSteps.findIndex(
-                  (entry) =>
-                    entry.step.kind === 'splitNode' &&
-                    normalizeRoot(entry.step.root) === root &&
-                    pathEquals(entry.step.path, step.path) &&
-                    entry.step.position === step.position
-                )
-              : -1;
-            if (textCancelIdx >= 0) {
-              this.deltaSteps = this.deltaSteps.filter(
-                (_, idx) => idx !== textCancelIdx
-              );
+            if (commuted && commuted.nextStep === null) {
+              this.deltaSteps = commuted.nextDelta;
               this.lastCustomDelta = [];
               break;
             }
@@ -4673,32 +5110,37 @@ class CommitRewriter {
               1
             );
             if (mappedPt) {
+              const splitStart = this.outSteps.length;
               this.handleSplitNode(
                 mappedPt.path,
                 mappedPt.offset,
                 step.props,
                 root
               );
+              const emittedSplit = this.outSteps
+                .slice(splitStart)
+                .filter(isCoordStep);
+              if (
+                commuted &&
+                commuted.nextStep?.kind === 'splitNode' &&
+                emittedSplit.length === 1 &&
+                emittedSplit[0].kind === 'splitNode' &&
+                pathEquals(emittedSplit[0].path, commuted.nextStep.path) &&
+                emittedSplit[0].position === commuted.nextStep.position
+              ) {
+                this.deltaSteps = commuted.nextDelta;
+                this.lastCustomDelta = [];
+              }
             }
           } else {
-            const cancelIdx = this.proposing
-              ? this.deltaSteps.findIndex(
-                  (entry) =>
-                    entry.joinMarkKey &&
-                    entry.joinMarkRoot === root &&
-                    entry.step.kind === 'splitNode' &&
-                    pathEquals(entry.step.path, step.path) &&
-                    entry.step.position === step.position
-                )
-              : -1;
-            if (cancelIdx >= 0) {
-              const cancelled = this.deltaSteps[cancelIdx];
-              if (cancelled.joinMarkKey) {
-                this.removePendingJoinByKey(cancelled.joinMarkKey, root);
+            if (commuted && commuted.nextStep === null) {
+              if (commuted.cancelledEntry?.joinMarkKey) {
+                this.removePendingJoinByKey(
+                  commuted.cancelledEntry.joinMarkKey,
+                  root
+                );
               }
-              this.deltaSteps = this.deltaSteps.filter(
-                (_, idx) => idx !== cancelIdx
-              );
+              this.deltaSteps = commuted.nextDelta;
               this.lastCustomDelta = [];
               break;
             }
@@ -4722,7 +5164,22 @@ class CommitRewriter {
                 this.lastCustomDelta = [];
                 break;
               }
+              const splitStart = this.outSteps.length;
               this.handleSplitNode(gap.parentPath, gap.index, step.props, root);
+              const emittedSplit = this.outSteps
+                .slice(splitStart)
+                .filter(isCoordStep);
+              if (
+                commuted &&
+                commuted.nextStep?.kind === 'splitNode' &&
+                emittedSplit.length === 1 &&
+                emittedSplit[0].kind === 'splitNode' &&
+                pathEquals(emittedSplit[0].path, commuted.nextStep.path) &&
+                emittedSplit[0].position === commuted.nextStep.position
+              ) {
+                this.deltaSteps = commuted.nextDelta;
+                this.lastCustomDelta = [];
+              }
             }
           }
           break;
@@ -4800,12 +5257,18 @@ class CommitRewriter {
           step.insert.length > 0 &&
           this.lastInsertBridge
         ) {
-          this.cleanDoc = applyStep(this.cleanDoc, step);
-          this.deltaSteps = [
-            ...this.deltaSteps,
-            ...this.lastInsertBridge.map((s) => ({ step: s })),
-          ];
-          this.lastInsertBridge = null;
+          const commuted = this.commuteThroughDelta(step, root, false);
+          if (commuted) {
+            this.cleanDoc = applyStep(this.cleanDoc, step);
+            this.deltaSteps = [
+              ...commuted.nextDelta,
+              ...this.lastInsertBridge.map((s) => ({ step: s })),
+            ];
+            this.lastInsertBridge = null;
+          } else {
+            this.lastInsertBridge = null;
+            this.advanceClean([step], start);
+          }
         } else {
           this.lastInsertBridge = null;
           this.advanceClean([step], start);

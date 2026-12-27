@@ -15,21 +15,20 @@ import {
   type Path,
   pathStartsWith,
   selectionGet,
-} from '../core';
-import { isEditableFocusedElement } from '../dom/editing-host';
-import type { WidgetHoleInfo } from '../dom/types';
+} from '../../../core';
+import { isEditableFocusedElement } from '../../../dom/editing-host';
+import type { WidgetHoleInfo } from '../../../dom/types';
+import { attachHostRuntime } from '../../../react/plate-view-interactions';
 import {
+  createExternalTextSlot,
   detachHiddenTableWrapper,
   getTableChildContainer,
+  NODE_VIEW_HOST_RUNTIME,
   retainHiddenContentDOMDetach,
   SlotContent,
   SlotSlice,
-} from './block-slots';
-import {
-  createExternalTextSlot,
-  nativeNodeViewHost,
   wrapElementContext,
-} from './node-view';
+} from '../../../react/plate-view-nodes';
 import {
   applyInjectNodeProps,
   HIDDEN_BOUNDARY_DETACH_COUNTS,
@@ -40,10 +39,9 @@ import {
   resolveNodePath,
   TABLE_ROW_TYPES,
   type TableViewHostLike,
-} from './plate-view-shared';
-import type { ViewFeature } from './view-features';
-import { attachViewInteractions } from './view-interactions';
-import { getPluginInstance } from './widget-subscriptions';
+} from '../../../react/plate-view-shared';
+import type { ViewFeature } from '../../../react/view-features';
+import { getPluginInstance } from '../../../react/widget-subscriptions';
 
 const TABLE_CHILD_TYPES =
   /*#__PURE__*/
@@ -372,20 +370,15 @@ const tableViewHost: TableViewHostLike = {
     shouldSkipTableInlineChildHole(editor, hole, root),
 };
 
-export const fullNodeViewHost = {
-  ...nativeNodeViewHost,
-  detachTableHoleIfMounted,
-  shouldSkipTableInlineChildHole,
-  tableView: tableViewHost,
-};
-
 /** Opt-in view feature wiring table child-hole slicing and detach guards (contributed by `TablePlugin`). */
 export const tableViewFeature: ViewFeature = {
   mount: NOOP_MOUNT,
   mountOptions: {
-    interactions: attachViewInteractions,
-    registry: fullNodeViewHost,
+    attachHostRuntime,
+    hasNodeViewHost: true,
+    nodeViewHost: NODE_VIEW_HOST_RUNTIME,
     tableView: tableViewHost,
+    useInteractions: true,
   },
   name: 'tableView',
   optionsKey: 'default',

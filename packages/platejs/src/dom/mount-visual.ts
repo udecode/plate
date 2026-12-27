@@ -5,7 +5,7 @@ import * as DT from './dom-tree';
 import type { DragRuntimeHandle } from './drag-registry';
 import { classifyEditableTarget } from './editing-host';
 import { comparePoints } from './input-helpers';
-import type { InputControllerHandle } from './input/host-accessors';
+import type { InputControllerHandle } from './input/engine';
 import { ensureSelectionVisible } from './mount-scroll';
 import * as T from './types';
 
@@ -119,7 +119,7 @@ export function syncAutoForeignSurfaces(
 ): void {
   const { editable, foreignSurfaces } = m;
   const doc = editable.ownerDocument;
-  const adopt = m.options.adopt === true;
+  const adopted = Boolean(m.options.adoptDom);
   let tracked = m.autoForeign;
   if (tracked) {
     for (const [el, dispose] of tracked) {
@@ -130,7 +130,7 @@ export function syncAutoForeignSurfaces(
     }
   }
   if (
-    (docsWithForeignAttr.has(doc) || (init && adopt) || tracked?.size) &&
+    (docsWithForeignAttr.has(doc) || (init && adopted) || tracked?.size) &&
     hasActiveSpec
   ) {
     for (const el of editable.querySelectorAll<HTMLElement>(
@@ -160,71 +160,73 @@ export function createMountRefresh(m: MountCtx) {
 
   return (opts?: Parameters<MountCtx['refresh']>[0]) => {
     if (m.destroyed) return;
-    const remount = () => {
-      slotView.mountAll(getKids(), resolveKey, C.chunksGet(editor, root));
-      m.syncedDocVersion = editor.state.docVersion;
-      m.pendingRefresh = null;
-    };
-    if (opts?.remount) {
-      remount();
-      m.syncAfterDom();
-      m.repairTextHosts?.();
-      m.inputController.syncView(m.selfFocused());
-      return;
-    }
-    const { blockIndices: rawIdx, filter: pred } = opts ?? {};
-    if (rawIdx && !rawIdx.length) return;
-    if (!pred && m.syncedDocVersion !== editor.state.docVersion) {
-      m.pendingRefresh =
-        !rawIdx || m.pendingRefresh === true
-          ? true
-          : [...(m.pendingRefresh ?? []), ...rawIdx];
-      return;
-    }
-    const idxSet = rawIdx ? new Set(rawIdx) : null;
-    let patched = false;
-    const children = idxSet ? null : getKids();
-    const mismatch =
-      !isVirt && getMountedCount() !== C.blockCount(editor, root);
-    if (!mismatch) {
-      for (const i of idxSet ??
-        (isVirt ? slotView.getMountedBlockIndices?.() : undefined) ??
-        children?.keys() ??
-        []) {
-        const b = idxSet ? blockAt(i) : children?.[i];
-        if (b && (!idxSet || getBlockElement(i)) && (!pred || pred(i, b))) {
-          if (slotView.isPinned?.(i, 'composition')) {
-            m.inputController.deferComp(i);
-          } else {
-            patchBlock(i, b, T.SLOT_DIRTY_ALL, resolveKey);
-            patched = true;
+    m.inputController.observer.ignore(() => {
+      const remount = () => {
+        slotView.mountAll(getKids(), resolveKey, C.chunksGet(editor, root));
+        m.syncedDocVersion = editor.state.docVersion;
+        m.pendingRefresh = null;
+      };
+      if (opts?.remount) {
+        remount();
+        m.syncAfterDom();
+        m.repairTextHosts?.();
+        m.inputController.syncView(m.selfFocused());
+        return;
+      }
+      const { blockIndices: rawIdx, filter: pred } = opts ?? {};
+      if (rawIdx && !rawIdx.length) return;
+      if (!pred && m.syncedDocVersion !== editor.state.docVersion) {
+        m.pendingRefresh =
+          !rawIdx || m.pendingRefresh === true
+            ? true
+            : [...(m.pendingRefresh ?? []), ...rawIdx];
+        return;
+      }
+      const idxSet = rawIdx ? new Set(rawIdx) : null;
+      let patched = false;
+      const children = idxSet ? null : getKids();
+      const mismatch =
+        !isVirt && getMountedCount() !== C.blockCount(editor, root);
+      if (!mismatch) {
+        for (const i of idxSet ??
+          (isVirt ? slotView.getMountedBlockIndices?.() : undefined) ??
+          children?.keys() ??
+          []) {
+          const b = idxSet ? blockAt(i) : children?.[i];
+          if (b && (!idxSet || getBlockElement(i)) && (!pred || pred(i, b))) {
+            if (slotView.isPinned?.(i, 'composition')) {
+              m.inputController.deferComp(i);
+            } else {
+              patchBlock(i, b, T.SLOT_DIRTY_ALL, resolveKey);
+              patched = true;
+            }
           }
         }
       }
-    }
-    if (pred) return;
-    if (mismatch) {
-      if (m.inputController.isComposing()) {
-        const s = m.textSel();
-        if (s) m.inputController.deferComp(s.anchor.path[0] ?? 0);
-        return;
+      if (pred) return;
+      if (mismatch) {
+        if (m.inputController.isComposing()) {
+          const s = m.textSel();
+          if (s) m.inputController.deferComp(s.anchor.path[0] ?? 0);
+          return;
+        }
+        remount();
+        patched = true;
       }
-      remount();
-      patched = true;
-    }
-    if (!patched) return;
-    m.syncWidgets();
-    m.syncAfterDom(m.ro, true, false, idxSet);
-    if (!m.inputController.isComposing()) {
-      m.repairTextHosts?.();
-      const s = m.textSel();
-      m.inputController.syncSelectionToDOM(
-        undefined,
-        m.selfFocused() && s && comparePoints(s.anchor, s.focus) !== 0
-          ? 'repaint'
-          : false
-      );
-    }
+      if (!patched) return;
+      m.syncWidgets();
+      m.syncAfterDom(m.ro, true, false, idxSet);
+      if (!m.inputController.isComposing()) {
+        m.repairTextHosts?.();
+        const s = m.textSel();
+        m.inputController.syncSelectionToDOM(
+          undefined,
+          m.selfFocused() && s && comparePoints(s.anchor, s.focus) !== 0
+            ? 'repaint'
+            : false
+        );
+      }
+    });
   };
 }
 

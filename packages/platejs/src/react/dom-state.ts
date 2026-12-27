@@ -14,9 +14,9 @@ import { getOrInit, isObj } from '../core/plugin-utils';
 import type { MountedEditorHandle } from '../dom';
 import { hasScrollY } from '../dom/mount-scroll';
 import { useContextOrControllerEditor } from './controller';
-import type { EditorRootProps } from './editor-root';
 import {
   assignRef,
+  type EditorRootProps,
   isNativeTextControlElement,
   NOOP,
   notifySetSafe,

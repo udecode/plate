@@ -1,9 +1,14 @@
 import type * as C from '../core';
-import type { HtmlRenderSpec, LeafDecorationSpan } from '../html/core-html';
+import type {
+  HtmlRenderSpec,
+  LeafDecorationSpan,
+} from '../core/dom-html-shared';
+import type {
+  createHighlightDecorationDriver,
+  DecorationSourceLike,
+} from './decorations';
 import type { DragRuntimeHandle, MountedViewEntry } from './drag-registry';
 import type { attachDrawCursorLayer, DrawCursorOptions } from './drawcursor';
-import type { createHighlightDecorationDriver } from './highlights';
-import type { runtimeDecoratorOps } from './mount-decorators';
 import type { peerViews } from './options';
 import type { InputStage } from './stages';
 
@@ -228,6 +233,7 @@ export interface DOMSyncTrack {
 export interface EditorDomElement extends HTMLElement {
   __edBlockIdx?: number;
   __edDr?: () => unknown;
+  __edDrVer?: number;
   __edKey?: C.NodeKey;
   __edNode?: C.Descendant;
   __edTextNode?: globalThis.Text;
@@ -384,8 +390,6 @@ export interface MountOptions {
   readonly stages?: readonly InputStage[];
   /** Custom block slot-view factory (for example, viewport virtualization). */
   readonly slotView?: SlotViewFactory;
-  /** Legacy alias for `slotView`. */
-  readonly toroidal?: SlotViewFactory;
   readonly highlights?: typeof createHighlightDecorationDriver;
   readonly peerViews?: ReturnType<typeof peerViews>['peerViews'];
   readonly dragRuntime?: (
@@ -405,11 +409,12 @@ export interface MountOptions {
   ) => DragRuntimeHandle;
   readonly adopt?: boolean;
   readonly adoptDom?: typeof import('./adopt').adoptLinearDom;
-  readonly runtimeDecoratorOps?: typeof runtimeDecoratorOps;
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;
-  readonly decorations?: (editor: C.Editor) => readonly HighlightRange[];
+  readonly decorations?:
+    | ((editor: C.Editor) => readonly HighlightRange[])
+    | readonly DecorationSourceLike[];
   readonly domSpec?: DOMSpec;
   /** Optional library-drawn cursor layer factory (`drawCursor()` from `platejs/dom`). */
   readonly drawCursor?: typeof attachDrawCursorLayer;

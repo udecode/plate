@@ -180,23 +180,6 @@ export function intersectClipBoxes(
   return r > l && b > t ? createViewportRect(l, t, r, b) : null;
 }
 
-export function readOverlayClipRect(
-  editable: HTMLElement
-): ViewportRect | null {
-  const doc = editable.ownerDocument;
-  const win = doc?.defaultView;
-  const boxes = win ? walkClipChain(editable, true, true, false) : null;
-  if (!win || !boxes) return null;
-  const docEl = doc.documentElement;
-  return intersectClipBoxes(
-    boxes,
-    0,
-    0,
-    docEl.clientWidth || win.innerWidth,
-    docEl.clientHeight || win.innerHeight
-  );
-}
-
 type ResizeListener = (entries: readonly ResizeObserverEntry[]) => void;
 type SharedResizePool = {
   readonly listeners: Map<Element, Set<ResizeListener>>;

@@ -138,7 +138,6 @@ On full `<EditorRoot>` document editors, enable heavy view features explicitly
 via `<PlateView features={[...]}>` (imported from `platejs/react`):
 
 - `virtualized({ estimatedBlockSize?, overscan?, viewportHeightPx? })`: always-on viewport windowing (do not pair with `virtualized={{ threshold }}`, because `virtualized()` forces virtualization on).
-- `decorations()`: plugin decoration ranges and highlights.
 - `nestedRoots()`: editing across element-owned content roots.
 - `hiddenBoundaries()`: DOM coverage boundaries for collapsed/hidden sections, and supplies the toroidal slot-view engine for threshold-gated `<PlateView virtualized={{ threshold: 500 }} />` (copied Plate UI `<Editor>` includes it by default).
 - `externalText()`: embedded third-party text editors inside a root.
@@ -148,7 +147,6 @@ via `<PlateView features={[...]}>` (imported from `platejs/react`):
 'use client';
 
 import {
-  decorations,
   EditorRoot,
   hiddenBoundaries,
   PlateView,
@@ -161,7 +159,7 @@ export function LongDocEditor() {
   return (
     <EditorRoot editor={editor}>
       <PlateView
-        features={[hiddenBoundaries(), decorations()]}
+        features={[hiddenBoundaries()]}
         style={{ height: 640, overflowY: 'auto' }}
         virtualized={{
           estimatedBlockSize: 32,

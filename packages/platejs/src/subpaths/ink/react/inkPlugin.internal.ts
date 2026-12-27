@@ -7,11 +7,9 @@ import {
   lifecycleFacet,
   pluginStoreFacet,
   provide,
-  slotFacet,
   type StateStore,
 } from '../../../core';
 import { getRawSession } from '../../../core/commit-pipeline';
-import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import {
   InkPlugin as CoreInkPlugin,
   inkMark,
@@ -470,11 +468,6 @@ export const InkPlugin =
             : undefined;
         },
       },
-      pluginKey: CoreInkPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: runtimeDecoratorOps,
-      name: 'runtimeDecorators',
       pluginKey: CoreInkPlugin.key,
     }),
   ]);

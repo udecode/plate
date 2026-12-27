@@ -31,7 +31,7 @@ const isHistoryRecord = (v: unknown): v is Record<string, unknown> =>
   isPlainObj(v) && Object.keys(v).every(isSafeObjectKey);
 
 /** Prunes history stack prefix entries referencing ink-copies absent after restore. */
-export function pruneOrphanedInkEntries(
+function pruneOrphanedInkEntries(
   stack: HistoryEntry[],
   baseCopies: readonly string[]
 ): void {
@@ -84,7 +84,7 @@ const serializeStack = (stack: readonly HistoryEntry[]): unknown[] =>
     steps: cloneValue(e.steps),
   }));
 
-export const makeHistoryJSON = (st?: HistoryState): HistoryJSON => ({
+const makeHistoryJSON = (st?: HistoryState): HistoryJSON => ({
   redos: serializeStack(st?.redoStack ?? []),
   schema: {},
   undos: serializeStack(st?.undoStack ?? []),
@@ -214,10 +214,7 @@ function parseHistoryPayload(raw: unknown, limit?: number) {
       };
 }
 
-export function restoreHistoryIntoState(
-  st: HistoryState,
-  snapshot: unknown
-): boolean {
+function restoreHistoryIntoState(st: HistoryState, snapshot: unknown): boolean {
   const parsed = parseHistoryPayload(snapshot, Math.max(0, st.maxDepth));
   if (isString(parsed)) return false;
   st.undoStack.length = 0;
@@ -276,12 +273,28 @@ export const History =
     },
     restore(editor: unknown, snapshot: HistorySnapshot): boolean {
       const port = getEditorHistoryPort(editor);
+      if (port?.hasActiveProjection?.()) return false;
       if (port?.restore) return port.restore(snapshot);
       const st = port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
-      return Boolean(st && restoreHistoryIntoState(st, snapshot));
+      if (!st) return false;
+      if (st.canMutate && !st.canMutate()) return false;
+      if (!restoreHistoryIntoState(st, snapshot)) return false;
+      if (st.host) {
+        const baseCopies = Object.keys(
+          st.host.getValue().records?.['ink-copies'] ?? {}
+        );
+        for (const stack of [st.undoStack, st.redoStack]) {
+          pruneOrphanedInkEntries(stack, baseCopies);
+        }
+        st.clearDeferred?.();
+        st.provisionalEntries.clear();
+        st.onRestore?.(st.host);
+      }
+      return true;
     },
     toJSON(editor: unknown): HistoryJSON {
       const port = getEditorHistoryPort(editor);
+      if (port?.hasActiveProjection?.()) return makeHistoryJSON();
       if (port?.toJSON) return port.toJSON() as HistoryJSON;
       return makeHistoryJSON(
         port ? HISTORY_STATE_BY_PORT.get(port) : undefined

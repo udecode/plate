@@ -1,5 +1,7 @@
+import { createExternalRuntimeDecorationReader } from '../../../dom/decorations';
+import { subscribeEditableDomMutations } from '../../../dom/observer';
+import { attachHostRuntime } from '../../../react/plate-view-interactions';
 import type { ViewFeature } from '../../../react/view-features';
-import { attachViewInteractions } from '../../../react/view-interactions';
 import { externalTextHost } from './external-text-host';
 
 /** Opt-in `ViewFeature` enabling foreign text surfaces (e.g. CodeMirror) and dynamic external-text registration. */
@@ -40,26 +42,21 @@ export function externalText(options?: {
       };
       sync();
       queueMicrotask(sync);
-      const win = view.editable.ownerDocument.defaultView;
-      const MO =
-        win?.MutationObserver ??
-        (typeof MutationObserver !== 'undefined'
-          ? MutationObserver
-          : undefined);
-      const observer = MO ? new MO(sync) : null;
-      observer?.observe(view.editable, { childList: true, subtree: true });
+      const stopMutations = subscribeEditableDomMutations(view.editable, sync);
       const stopReveal = externalTextHost.attachReveal(view);
       return () => {
         disposed = true;
         stopReveal();
-        observer?.disconnect();
+        stopMutations();
         for (const unreg of registered.values()) unreg();
         registered.clear();
       };
     },
     mountOptions: {
+      attachHostRuntime,
+      createExternalDecorationReader: createExternalRuntimeDecorationReader,
       externalTextHost,
-      interactions: attachViewInteractions,
+      useInteractions: true,
     },
     name: 'externalText',
     optionsKey: selector,

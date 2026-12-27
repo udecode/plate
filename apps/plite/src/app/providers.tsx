@@ -20,7 +20,6 @@ import {
   externalText,
   hiddenBoundaries,
   nestedRoots,
-  decorations,
 } from 'platejs/react';
 import { browserHandle } from 'platejs/test';
 import type { ReactNode } from 'react';
@@ -43,7 +42,6 @@ Object.assign(globalThis, {
 });
 const exampleStages = [
   nestedRoots(),
-  decorations(),
   externalDrop(),
   externalText(),
   hiddenBoundaries(),

@@ -3,26 +3,22 @@ import {
   InsertData,
   type Point,
   selectionGet,
-  textInsertAt,
   type TextSelection,
-} from '../../../core';
-import { elOf } from '../../../dom/dom-tree';
+} from '../core';
+import { elOf } from '../dom/dom-tree';
 import {
   DRAG_INDEX_MIME,
   DRAG_SESSION_MIME,
   hasActiveDragSession,
-} from '../../../dom/drag-registry';
-import { fromDOMPoint } from '../../../dom/input/points';
-import { caretPointFromCoords } from '../../../dom/pointer';
-import {
-  isEventOwnedByEditable,
-  normalizeRoot,
-} from '../../../react/plate-view-shared';
+} from '../dom/drag-registry';
+import { fromDOMPoint } from '../dom/input/points';
+import { caretPointFromCoords } from '../dom/pointer';
+import { isEventOwnedByEditable, normalizeRoot } from './plate-view-shared';
 import {
   mountOverlays,
   type OverlayRenderer,
   type ViewFeature,
-} from '../../../react/view-features';
+} from './view-features';
 
 const ATTACHED_DROP_EDITABLES =
   /*#__PURE__*/
@@ -108,7 +104,7 @@ export const externalDropOverlay: OverlayRenderer = (_host, view) => {
       prepare();
       editor.tx(
         (tx) => {
-          textInsertAt(tx, target, text, root);
+          tx.insertText(target.path, target.offset, text, root);
           tx.setSelection(
             caret({ offset: target.offset + text.length, path: target.path })
           );

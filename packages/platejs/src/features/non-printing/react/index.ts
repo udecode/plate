@@ -28,7 +28,6 @@ import {
   nonPrintingToggle,
   resolveNonPrintingSymbols,
 } from '../../../features/non-printing';
-import { runtimeDecoratorOps } from '../../../react/plate-view-shared';
 import {
   type EditableSiblingProps,
   useEditor,
@@ -257,11 +256,6 @@ export const NonPrintingPlugin =
     provide(slotFacet, {
       component: NonPrintingBlockWidgets,
       name: 'afterEditable',
-      pluginKey: CoreNonPrintingPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: runtimeDecoratorOps,
-      name: 'runtimeDecorators',
       pluginKey: CoreNonPrintingPlugin.key,
     }),
   ]);

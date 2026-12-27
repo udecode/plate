@@ -24,13 +24,13 @@ import {
   selectionSet,
   type TextNode,
 } from '../../../core';
+import { registerDecorationCleanup } from '../../../dom/decorations';
 import {
   type InkStrokeTextBinding,
   inkStrokeTextBindingIndex,
   inkStrokeTextBindingsIndex,
   sameStrokeTextBinding,
 } from '../../../features/ink/lib/inkStrokeText.internal';
-import { useEditableRef } from '../../../react/primitives';
 import { subscribeInkViewState } from './inkLayerHost.internal';
 import {
   bindInkStrokeView,
@@ -59,25 +59,6 @@ type InlineReplaceDecoration<TContent = unknown> = Readonly<{
   value?: unknown;
   [key: string]: unknown;
 }>;
-
-type TimelineLike<TSnap = Readonly<{ timeMs: number }>> = Readonly<{
-  getSnapshot: () => TSnap;
-  subscribe: (listener: (snapshot: TSnap) => void) => () => void;
-}>;
-
-function useTimelineFrame<TSnap = Readonly<{ timeMs: number }>>(
-  timeline: TimelineLike<TSnap> | null | undefined,
-  onFrame: (snapshot: TSnap) => void
-): void {
-  React.useEffect(() => {
-    if (!timeline) return undefined;
-    onFrame(timeline.getSnapshot());
-
-    return timeline.subscribe((snapshot) => {
-      onFrame(snapshot ?? timeline.getSnapshot());
-    });
-  }, [onFrame, timeline]);
-}
 
 export type {
   InkStrokeBlobStore,
@@ -309,129 +290,124 @@ const collectTextNodeKeys = (editor: Editor, blockPath: Path): NodeKey[] => {
 };
 
 /**
- * Inline replace decoration widget rendering live stroke-playback geometry over
- * an editable Plate text node. Clicking it moves selection into the underlying
- * text node so the visitor can select, edit, and export it natively.
+ * Pure-DOM inline replace decoration host rendering live stroke-playback geometry
+ * over an editable Plate text node with zero React portals.
  */
-function InkStrokeTextWidget({
-  binding,
-  editor,
-}: Readonly<{
-  binding: InkStrokeTextBinding;
-  editor: Editor;
-}>) {
-  const editableRef = useEditableRef();
-  const hostRef = React.useRef<HTMLSpanElement>(null);
-  const canvasRef = React.useRef<HTMLCanvasElement>(null);
-  const [runtimeVersion, setRuntimeVersion] = React.useState(0);
+function createInkStrokeTextDOM(
+  doc: Document,
+  editor: Editor,
+  binding: InkStrokeTextBinding
+): HTMLElement {
+  const host = doc.createElement('span');
+  host.setAttribute('aria-label', binding.liveText);
+  host.setAttribute('data-ink-stroke-block', binding.blockId);
+  host.setAttribute('data-ink-stroke-widget', '');
+  host.setAttribute('role', 'img');
+  host.style.cssText =
+    'cursor:text;display:block;height:100%;position:relative;user-select:none;width:100%';
 
-  React.useEffect(
-    () =>
-      subscribeStrokeRuntime(editor, () => {
-        setRuntimeVersion((v) => v + 1);
-      }),
-    [editor]
-  );
+  const strut = doc.createElement('span');
+  strut.setAttribute('aria-hidden', 'true');
+  strut.setAttribute('data-ink-stroke-strut', '');
+  strut.style.cssText =
+    'display:block;max-height:100%;overflow:hidden;pointer-events:none;visibility:hidden;white-space:pre-wrap';
+  strut.textContent = binding.liveText.trim() ? binding.liveText : '\u200B';
 
-  const runtime = getStrokeRuntime(editor);
-  const payload = readInkStrokePayload(editor, binding.blobUri);
-  const timeline = runtime.staticTimeMs === null ? runtime.timeline : null;
-  const bleedY = payload?.bleedY ?? 0;
-  const bleedPct =
-    payload && payload.height > 0 ? (bleedY / payload.height) * 100 : 0;
+  const canvas = doc.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  host.append(strut, canvas);
 
-  const paintAt = React.useCallback(
-    (timeMs: number) => {
-      const canvas = canvasRef.current;
-      const host = hostRef.current;
+  let resizeObserver: ResizeObserver | null = null;
+  let unsubTimeline: (() => void) | null = null;
+  let boundEditable: HTMLElement | null = null;
 
-      if (!canvas || !host || !payload) return;
+  const paintNow = (overrideTimeMs?: number) => {
+    const runtime = getStrokeRuntime(editor);
+    const payload = readInkStrokePayload(editor, binding.blobUri);
+    if (!payload) return;
+    const bleedY = payload.bleedY ?? 0;
+    const bleedPct = payload.height > 0 ? (bleedY / payload.height) * 100 : 0;
+    canvas.style.cssText = `height:${100 + bleedPct * 2}%;left:0;pointer-events:none;position:absolute;top:${-bleedPct}%;width:100%`;
+    const width = host.clientWidth;
+    const hostHeight = host.clientHeight;
+    if (width <= 0 || hostHeight <= 0) return;
+    const dpr = Math.min(2, doc.defaultView?.devicePixelRatio || 1);
+    const canvasHeight =
+      payload.height > 0
+        ? hostHeight * ((payload.height + bleedY * 2) / payload.height)
+        : hostHeight;
+    const backingWidth = Math.max(1, Math.round(width * dpr));
+    const backingHeight = Math.max(1, Math.round(canvasHeight * dpr));
+    if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
+      canvas.width = backingWidth;
+      canvas.height = backingHeight;
+    }
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const painter = runtime.paint ?? paintInkStrokePlayback;
+    painter(context, {
+      binding,
+      canvas,
+      dpr,
+      height: canvasHeight,
+      payload,
+      timeMs: overrideTimeMs ?? currentStrokeTimeMs(runtime),
+      width,
+    });
+  };
 
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const width = host.clientWidth;
-      const hostHeight = host.clientHeight;
+  const cleanup = () => {
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    unsubTimeline?.();
+    unsubTimeline = null;
+    if (boundEditable) {
+      unbindInkStrokeView(editor, boundEditable);
+      boundEditable = null;
+    }
+  };
 
-      if (width <= 0 || hostHeight <= 0) return;
+  const syncRuntime = () => {
+    if (!host.isConnected) {
+      cleanup();
+      unsubRuntime();
+      return;
+    }
+    const editable =
+      host.closest<HTMLElement>('[data-editor="true"]') ??
+      getEditableElement(editor);
+    if (editable && editable !== boundEditable) {
+      if (boundEditable) unbindInkStrokeView(editor, boundEditable);
+      boundEditable = editable;
+      bindInkStrokeView(editor, editable);
+    }
+    const runtime = getStrokeRuntime(editor);
+    const timeline = runtime.staticTimeMs === null ? runtime.timeline : null;
+    unsubTimeline?.();
+    unsubTimeline =
+      timeline && typeof timeline.subscribe === 'function'
+        ? timeline.subscribe((snapshot) => {
+            if (!host.isConnected) {
+              cleanup();
+              return;
+            }
+            const mapped = runtime.mapTimeMs
+              ? runtime.mapTimeMs(snapshot.timeMs)
+              : snapshot.timeMs;
+            paintNow(mapped);
+          })
+        : null;
+    paintNow();
+  };
 
-      const canvasHeight =
-        payload.height > 0
-          ? hostHeight * ((payload.height + bleedY * 2) / payload.height)
-          : hostHeight;
-      const backingWidth = Math.max(1, Math.round(width * dpr));
-      const backingHeight = Math.max(1, Math.round(canvasHeight * dpr));
+  const unsubRuntime = subscribeStrokeRuntime(editor, syncRuntime);
 
-      if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
-        canvas.width = backingWidth;
-        canvas.height = backingHeight;
-      }
-
-      const context = canvas.getContext('2d');
-
-      if (!context) return;
-
-      const painter = runtime.paint ?? paintInkStrokePlayback;
-
-      painter(context, {
-        binding,
-        canvas,
-        dpr,
-        height: canvasHeight,
-        payload,
-        timeMs,
-        width,
-      });
-    },
-    [binding, bleedY, payload, runtime]
-  );
-
-  useTimelineFrame(timeline, (snapshot) => {
-    const mapped = runtime.mapTimeMs
-      ? runtime.mapTimeMs(snapshot.timeMs)
-      : snapshot.timeMs;
-
-    paintAt(mapped);
-  });
-
-  React.useLayoutEffect(() => {
-    const editable = editableRef.current;
-
-    bindInkStrokeView(editor, editable);
-
-    return () => {
-      unbindInkStrokeView(editor, editable);
-    };
-  }, [editableRef, editor]);
-
-  React.useLayoutEffect(() => {
-    const host = hostRef.current;
-
-    if (!host || !payload) return undefined;
-
-    const repaint = () => paintAt(currentStrokeTimeMs(runtime));
-    const Observer =
-      host.ownerDocument.defaultView?.ResizeObserver ??
-      globalThis.ResizeObserver;
-    const observer = Observer ? new Observer(repaint) : null;
-
-    observer?.observe(host);
-    repaint();
-
-    return () => {
-      observer?.disconnect();
-    };
-  }, [paintAt, payload, runtime, runtimeVersion]);
-
-  const handlePointerDown = (event: React.PointerEvent<HTMLSpanElement>) => {
+  host.addEventListener('pointerdown', (event: PointerEvent) => {
     if (event.button !== 0 || editor.state.readOnly) return;
-
     const entry = nodesById(editor, binding.blockId);
-
     if (!entry) return;
-
     const blockPath = nodesPath(editor, entry.key);
-
     if (!blockPath) return;
-
     const leaves = collectNonVoidTextLeaves(
       editor.state.schema,
       entry.node,
@@ -439,74 +415,45 @@ function InkStrokeTextWidget({
     );
     const totalLength = leaves.at(-1)?.end ?? 0;
     const targetOffset = resolvePointerCharOffset(
-      event.currentTarget,
+      host,
       event.clientX,
       event.clientY,
       totalLength
     );
     const point = resolveLeafPointForOffset(leaves, targetOffset);
-
     if (!point) return;
-
     // native-override: prevent contentEditable=false replace widget from stealing focus from editable text
     event.preventDefault();
     setViewBlurred(editor, false);
     if (!editor.state.readOnly) {
       editor.update((tx) => {
-        selectionSet(tx, {
-          anchor: point,
-          focus: point,
-        });
+        selectionSet(tx, { anchor: point, focus: point });
       });
     }
-    editableRef.current?.focus({ preventScroll: true });
-  };
+    const editable =
+      host.closest<HTMLElement>('[data-editor="true"]') ??
+      getEditableElement(editor);
+    editable?.focus({ preventScroll: true });
+  });
 
-  return (
-    <span
-      aria-label={binding.liveText}
-      data-ink-stroke-block={binding.blockId}
-      data-ink-stroke-widget=""
-      onPointerDown={handlePointerDown}
-      ref={hostRef}
-      role="img"
-      style={{
-        cursor: 'text',
-        display: 'block',
-        height: '100%',
-        position: 'relative',
-        userSelect: 'none',
-        width: '100%',
-      }}
-    >
-      <span
-        aria-hidden
-        data-ink-stroke-strut=""
-        style={{
-          display: 'block',
-          maxHeight: '100%',
-          overflow: 'hidden',
-          pointerEvents: 'none',
-          visibility: 'hidden',
-          whiteSpace: 'pre-wrap',
-        }}
-      >
-        {binding.liveText.trim() ? binding.liveText : '\u200B'}
-      </span>
-      <canvas
-        aria-hidden
-        ref={canvasRef}
-        style={{
-          height: `${100 + bleedPct * 2}%`,
-          left: 0,
-          pointerEvents: 'none',
-          position: 'absolute',
-          top: `${-bleedPct}%`,
-          width: '100%',
-        }}
-      />
-    </span>
-  );
+  const Observer = doc.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+  if (Observer) {
+    resizeObserver = new Observer(() => {
+      if (!host.isConnected) {
+        cleanup();
+        unsubRuntime();
+        return;
+      }
+      paintNow();
+    });
+    resizeObserver.observe(host);
+  }
+  registerDecorationCleanup(host, () => {
+    cleanup();
+    unsubRuntime();
+  });
+  queueMicrotask(syncRuntime);
+  return host;
 }
 
 /** Build the `decorate` source installed on `InkPlugin` for stroke-backed editable text. */
@@ -756,9 +703,12 @@ export const createInkStrokeTextDecoration = () => ({
           anchor: { offset: 0, path },
           focus: { offset: node.text.length, path },
         },
-        render: isPrimaryLeaf
-          ? () => <InkStrokeTextWidget binding={binding} editor={editor} />
-          : () => null,
+        ...(isPrimaryLeaf
+          ? {
+              toDOM: (doc: Document) =>
+                createInkStrokeTextDOM(doc, editor, binding),
+            }
+          : { render: () => null }),
         value: binding,
       },
     ];

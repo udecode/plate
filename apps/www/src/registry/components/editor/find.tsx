@@ -40,7 +40,6 @@ import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
   isComposingKeyEvent,
   isHotkey,
-  runtimeDecorators,
   usesAppleDOMHotkeys,
 } from 'platejs/dom';
 import {
@@ -2162,11 +2161,6 @@ export const FindKit = [
           'rounded-[2px] bg-yellow-200 text-inherit dark:bg-yellow-500/35 data-find-active:bg-orange-400! dark:data-find-active:bg-orange-500/50! data-find-active:ring-1 data-find-active:ring-orange-600 dark:data-find-active:ring-orange-400',
       },
     },
-    pluginKey: FindPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: runtimeDecorators(),
-    name: 'runtimeDecorators',
     pluginKey: FindPlugin.key,
   }),
   provide(slotFacet, {

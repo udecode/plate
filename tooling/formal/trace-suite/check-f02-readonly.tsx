@@ -14,9 +14,9 @@ import { createRoot } from 'react-dom/client';
 import { nodeSchema } from '../../../packages/platejs/src/core';
 import { EDITOR_INTERNALS } from '../../../packages/platejs/src/core/commit-pipeline';
 import { getMountedViewsForEditor } from '../../../packages/platejs/src/dom/drag-registry';
-import { nodeView } from '../../../packages/platejs/src/react/node-view';
 import { Plate } from '../../../packages/platejs/src/react/plate';
 import { PlateView } from '../../../packages/platejs/src/react/plate-view';
+import { nodeView } from '../../../packages/platejs/src/react/plate-view-nodes';
 import { EditorReadOnlyContext } from '../../../packages/platejs/src/react/plate-view-shared';
 import { useEditorReadOnly } from '../../../packages/platejs/src/react/selectors';
 import {

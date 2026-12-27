@@ -9,20 +9,17 @@ import {
   slotFacet,
 } from '../core/facets';
 import { injectedAnchors } from '../core/injected-anchor';
-import type { CompiledPlugins } from '../core/plugin-core';
 import { isString } from '../core/plugin-utils';
 import {
   applyInjectsToSpec,
   defaultElementSpec,
   INLINE_CONTENT_TAGS,
   isExtraEditorAttr,
-  joinCls,
   sanitizeTag,
   VALID_ALIGNS,
   VOID_TAGS,
 } from '../core/render-spec';
 import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
-import type { CompiledSchema } from '../core/schema';
 import { getTextBlockDirection } from '../core/text-direction';
 import type { Descendant, Path, TextNode } from '../core/types';
 import { isTextNode } from '../core/types';
@@ -426,105 +423,4 @@ export function renderNodeToHtml(
     inner = `<${wTag}${wAttrs}>${inner}</${wTag}>`;
   }
   return `<${tag}${attrs}>${inner}</${tag}>`;
-}
-
-export function renderBasicNodeToHtml(
-  node: Descendant,
-  path: Path,
-  includeEditorAttrs = false,
-  plugins?: CompiledPlugins,
-  sanitizeCustomHtml?: (html: string) => string,
-  insideInline = false,
-  schema?: CompiledSchema
-): string {
-  if (isTextNode(node)) {
-    let out = escapeHtmlText(node.text);
-    const style: Record<string, string | number | undefined> = {};
-    for (const k of ['color', 'backgroundColor']) {
-      if (isString(node[k])) style[k] = node[k];
-    }
-    let cls = '';
-    const attrs: Record<string, string | undefined> = {};
-    for (const fn of plugins?.getFacet(domLeafSpecFacet) ?? []) {
-      const s = fn(node, node, path);
-      for (const t of s.tags ?? []) {
-        const safe = sanitizeTag(isString(t) ? t : t.tag, 'span');
-        if (!VOID_TAGS.has(safe)) {
-          out = `<${safe}${isString(t) ? '' : serializeSpecAttrs(t)}>${out}</${safe}>`;
-        }
-      }
-      if (s.className) cls = joinCls(cls, s.className);
-      if (s.style) Object.assign(style, s.style);
-      if (s.attrs) Object.assign(attrs, s.attrs);
-    }
-    for (const [k, tag] of LEAF_MARK_TAGS) {
-      if (node[k] != null && node[k] !== false) out = `<${tag}>${out}</${tag}>`;
-    }
-    const sem: Record<string, string> = {};
-    if (includeEditorAttrs && node.authored) {
-      assignAuthoredAttrs(sem, node.authored, true);
-    }
-    const spanAttrs = serializeAttrs(
-      Object.keys(attrs).length ? attrs : undefined,
-      cls || undefined,
-      Object.keys(style).length ? style : undefined,
-      Object.keys(sem).length ? sem : undefined
-    );
-    return spanAttrs ? `<span${spanAttrs}>${out}</span>` : out;
-  }
-  const baseSpec =
-    plugins?.getFacet(domElementSpecFacet).get(node.type)?.(node, path) ??
-    defaultElementSpec(node, { includeEditorAttrs, insideInline, schema });
-  const spec =
-    plugins?.getFacet(injectFacet).length && schema
-      ? applyInjectsToSpec(baseSpec, node, path, plugins, schema)
-      : baseSpec;
-  const tag = sanitizeTag(
-    spec.tag,
-    insideInline || schema?.isInline(node.type) ? 'span' : 'div'
-  );
-  const childInline =
-    insideInline ||
-    BLOCK_PHRASING_TAGS.has(tag) ||
-    INLINE_CONTENT_TAGS.has(tag) ||
-    schema?.isInline(node.type) === true;
-  let childrenHtml = '';
-  for (let i = 0; i < node.children.length; i += 1) {
-    childrenHtml += renderBasicNodeToHtml(
-      node.children[i],
-      [...path, i],
-      includeEditorAttrs,
-      plugins,
-      sanitizeCustomHtml,
-      childInline,
-      schema
-    );
-  }
-  if (!includeEditorAttrs) {
-    const custom = plugins?.getFacet(renderStaticFacet).get(node.type);
-    const rendered = custom?.render(node, childrenHtml, custom.options);
-    if (isString(rendered)) {
-      return sanitizeCustom(rendered, { sanitizeCustomHtml });
-    }
-  }
-  const prot: Record<string, string | undefined> = includeEditorAttrs
-    ? {
-        'data-align':
-          isString(node.align) && VALID_ALIGNS.has(node.align)
-            ? node.align
-            : undefined,
-        'data-editor-node': 'element',
-        'data-node-type': node.type,
-        ...(spec.void === true || schema?.isVoid(node.type) === true
-          ? { contenteditable: 'false', 'data-editor-void': 'true' }
-          : {}),
-      }
-    : {};
-  if (includeEditorAttrs && node.authored) {
-    assignAuthoredAttrs(prot as Record<string, string>, node.authored);
-  }
-  const attrs = serializeSpecAttrs(spec, prot);
-  return VOID_TAGS.has(tag)
-    ? `<${tag}${attrs}>`
-    : `<${tag}${attrs}>${childrenHtml}</${tag}>`;
 }

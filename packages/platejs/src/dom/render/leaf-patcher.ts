@@ -323,6 +323,7 @@ function patchLeaf(
     if (hit) {
       patchAttrs(hit, p);
       hit.__edDr = p.__edDr;
+      hit.__edDrVer = p.__edDrVer;
     }
     children.place(hit ?? part);
   }

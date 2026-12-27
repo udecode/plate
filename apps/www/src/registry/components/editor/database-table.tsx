@@ -46,7 +46,7 @@ import {
   type GridCellDOMProps,
   type GridTrackInput,
   useGridWindow,
-} from 'platejs/react';
+} from 'platejs/virtualized';
 import {
   type ClipboardEvent,
   type DragEvent,

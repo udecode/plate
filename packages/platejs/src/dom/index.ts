@@ -17,12 +17,7 @@ export {
 export { writeDataTransferFragment } from './html-clipboard-write';
 export type { Intent, IntentBinding } from './intents';
 export { mountEditor } from './mount';
-export {
-  drawCursor,
-  highlights,
-  peerViews,
-  runtimeDecorators,
-} from './options';
+export { drawCursor, highlights, peerViews } from './options';
 export {
   type CaretHitPoint,
   caretPointFromCoords,

@@ -8,10 +8,12 @@ import {
   type ElementNode,
   nodeSchema,
 } from '../../../packages/platejs/src/core';
-import { SlotContent } from '../../../packages/platejs/src/react/block-slots';
-import { nodeView } from '../../../packages/platejs/src/react/node-view';
 import { Plate } from '../../../packages/platejs/src/react/plate';
 import { PlateView } from '../../../packages/platejs/src/react/plate-view';
+import {
+  nodeView,
+  SlotContent,
+} from '../../../packages/platejs/src/react/plate-view-nodes';
 import {
   createEditor,
   definePlugin,

@@ -380,22 +380,25 @@ and divergent authoring branches cannot share a name.
 
 ## Add React bindings
 
-Use `withReactExtensions()` (with `nodeView()`, `markView()`, `keymap()`, and `provide(...)`) in the owning React entrypoint to add React behavior to a reusable
+Use `withReactExtensions()` (with `nodeView()`, `keymap()`, and `provide(...)`) in the owning React entrypoint to add React behavior to a reusable
 headless plugin. App consumers do not insert a
 conversion merely to set a component.
 
 ```tsx title="script-plugin.tsx" showLineNumbers
-import { ScriptPlugin as CoreScriptPlugin } from 'platejs';
-import { EditorLeaf, markView, withReactExtensions } from 'platejs/react';
+import {
+  ScriptPlugin as CoreScriptPlugin,
+  domLeafSpecFacet,
+  provide,
+} from 'platejs';
+import { withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [markView({ component: (props) => (
-    <EditorLeaf
-      {...props}
-      as={props.leaf.script === 'sub' ? 'sub' : 'sup'}
-    >
-      {props.children}
-    </EditorLeaf>
-  ), mark: CoreScriptPlugin.key })]);
+export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [
+  provide(domLeafSpecFacet, (marks) =>
+    marks.script
+      ? { tag: marks.script === 'sub' ? 'sub' : 'sup' }
+      : {}
+  ),
+]);
 ```
 
 The package's React owner publishes `ScriptPlugin`; static/RSC code can bind a

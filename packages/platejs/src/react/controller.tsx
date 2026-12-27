@@ -18,9 +18,9 @@ import {
   useEditorPresentation,
 } from './context';
 import { NOOP, useStore } from './dom-state';
-import type { EditorRootProps } from './editor-root';
 import type { RenderUnknownElementRenderer } from './element';
 import {
+  type EditorRootProps,
   notifySetSafe,
   type PlateViewProps,
   subscribeSet,
@@ -128,7 +128,6 @@ export const EditorControllerRootContext =
     readonly primary?: boolean;
     readonly root?: string;
     readonly unknownWidget: RenderUnknownElementRenderer | undefined;
-    readonly unknownWidgetAdapter?: PlateViewProps['unknownWidgetAdapter'];
   } | null>(null);
 
 export const editorRootHostRef: {

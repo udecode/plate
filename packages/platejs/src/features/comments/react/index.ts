@@ -13,7 +13,6 @@ import {
   type Point,
   provide,
   type Range,
-  slotFacet,
   subscribeEditorViewState,
   rangeEdges,
   rangeStart,
@@ -52,8 +51,6 @@ import {
   buildCommentRootStream,
   resolveCommentAnchor,
 } from '../../../interchange/comment-anchor.internal';
-import { nodeViews } from '../../../react/node-view';
-import { runtimeDecoratorOps } from '../../../react/plate-view-shared';
 import { type Editor, useOptionalEditor } from '../../../react/primitives';
 import { withReactExtensions } from '../../../react/react-facets';
 import {
@@ -62,7 +59,6 @@ import {
   isStrayClick,
   registerTapOrder,
 } from '../../../react/tap-order';
-import { provideViewFeature } from '../../../react/view-features';
 import { useEditorRootAreas } from '../../../subpaths/roots/react/hooks';
 
 type AnnotationPointerEvent = {
@@ -451,12 +447,6 @@ const clearActiveForViewRoot = (editor: Editor): void => {
 export const CommentsPlugin =
   /*#__PURE__*/
   withReactExtensions(CoreCommentsPlugin, () => [
-    provideViewFeature(nodeViews()),
-    provide(slotFacet, {
-      component: runtimeDecoratorOps,
-      name: 'runtimeDecorators',
-      pluginKey: CoreCommentsPlugin.key,
-    }),
     provide(domEventFacet, {
       on: createCommentPointerHandlers({
         clear: (editor) => {

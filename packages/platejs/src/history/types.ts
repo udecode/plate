@@ -129,8 +129,11 @@ interface FlushRegistration {
 
 /** Internal session state tracking undo/redo stacks and registered effect handlers. */
 export interface HistoryState {
+  canMutate?: () => boolean;
+  clearDeferred?: () => void;
   readonly effectHandlers: Map<unknown, HistoryEffectRegistration>;
   readonly flushHandlers: Set<FlushRegistration>;
+  host?: SessionHost;
   readonly maxDepth: number;
   readonly mergeWindowMs: number;
   onRestore?: (host: SessionHost) => void;
@@ -148,6 +151,7 @@ export interface HistoryState {
 
 export type ExtendedHistoryPort = HistoryReplayPortApi &
   HistoryReplayExtensions & {
+    readonly hasActiveProjection?: () => boolean;
     readonly subscribeReplayOutcome?: (
       listener: (event: HistoryReplayOutcomeEvent) => void
     ) => () => void;

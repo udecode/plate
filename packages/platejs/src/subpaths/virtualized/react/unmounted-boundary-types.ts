@@ -13,7 +13,6 @@ import {
 import type { MountedEditorHandle } from '../../../dom';
 import type { DOMSelectionPoints } from '../../../dom/selection-writes';
 import {
-  type CompiledStructuralDecorations,
   findHiddenBoundaryInRegistry,
   type HiddenBoundaryEntry,
   type HiddenBoundaryRegistry,
@@ -26,7 +25,6 @@ import type {
 import type { BoundWidgetConfig } from '../../../react/widgets';
 
 export interface UnmountedBoundaryControllerContext {
-  readonly compiledDecorationsRef: React.RefObject<CompiledStructuralDecorations | null>;
   readonly editor: Editor;
   readonly effectiveReadOnlyRef: React.RefObject<boolean>;
   readonly el: HTMLDivElement;

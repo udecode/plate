@@ -6,20 +6,20 @@
   },
   "maxGzipKiB": {
     "coreMin": 47.5,
-    "historyLinear": 28.5,
-    "domMin": 124.5,
-    "reactMinPeer": 135,
-    "publicDom": 125.5,
-    "publicReactPeer": 136,
-    "editorRootPeer": 155,
-    "platejsReactCreateEditorPeer": 139,
-    "platejsReactEditorRootPeer": 158,
-    "platejsReactCustomComponentPeer": 165,
-    "platejsReactListPluginPeer": 207.5,
-    "platejsReactCommentsPluginPeer": 199.5,
-    "sync": 39.5,
-    "syncLocal": 46,
-    "e2eeVault": 38
+    "historyLinear": 25,
+    "domMin": 136.5,
+    "reactMinPeer": 147.5,
+    "publicDom": 137.5,
+    "publicReactPeer": 148.5,
+    "editorRootPeer": 167.5,
+    "platejsReactCreateEditorPeer": 151.5,
+    "platejsReactEditorRootPeer": 170.5,
+    "platejsReactCustomComponentPeer": 175,
+    "platejsReactListPluginPeer": 219,
+    "platejsReactCommentsPluginPeer": 180,
+    "sync": 39,
+    "syncLocal": 45.5,
+    "e2eeVault": 37.2
   },
   "maxLazyChunks": {
     "coreMin": 0,
@@ -38,7 +38,7 @@
     "syncLocal": 0,
     "e2eeVault": 0
   },
-  "substrateLoc": 78200,
-  "fullSubstrateLoc": 78200,
-  "totalSrcLoc": 660000
+  "substrateLoc": 78000,
+  "fullSubstrateLoc": 78000,
+  "totalSrcLoc": 656500
 }

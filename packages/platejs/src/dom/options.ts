@@ -1,6 +1,5 @@
+import { createHighlightDecorationDriver } from './decorations';
 import { attachDrawCursorLayer, type DrawCursorOptions } from './drawcursor';
-import { createHighlightDecorationDriver } from './highlights';
-import { runtimeDecoratorOps } from './mount-decorators';
 import { peerViewsOption } from './peer-views';
 
 /** Paint decoration ranges using CSS highlights. */
@@ -19,9 +18,4 @@ export function drawCursor(options?: DrawCursorOptions) {
     drawCursor: attachDrawCursorLayer,
     ...(options ? { drawCursorOptions: options } : {}),
   } as const;
-}
-
-/** Return the DOM runtime decorator operations for plugins declaring live text or node decorators. */
-export function runtimeDecorators() {
-  return runtimeDecoratorOps;
 }

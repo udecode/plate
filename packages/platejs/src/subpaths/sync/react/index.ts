@@ -24,7 +24,6 @@ import {
   getOwnerWindow,
   scheduleOwnerWindowRaf,
 } from '../../../dom/geometry';
-import { runtimeDecoratorOps } from '../../../dom/mount-decorators';
 import {
   type EditableSiblingProps,
   useOptionalEditor,
@@ -162,11 +161,6 @@ function createSyncReactPlugin(
         component: (slotProps: EditableSiblingProps) =>
           renderMappedSlot(mappers, 'beforeEditable', slotProps),
         name: 'beforeEditable',
-        pluginKey: 'sync',
-      }),
-      provide(slotFacet, {
-        component: runtimeDecoratorOps,
-        name: 'runtimeDecorators',
         pluginKey: 'sync',
       }),
     ],

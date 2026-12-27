@@ -12,16 +12,16 @@ import {
   useEditorPresentation,
 } from '../../../react/context';
 import {
+  attachHostRuntime,
+  createIsTargetWithinEditable,
+} from '../../../react/plate-view-interactions';
+import {
   type ContentRootSlotOptions,
   type PlateViewProps,
   type PlateViewRenderersContextValue,
   resolveNodeSelectionFocusElement,
 } from '../../../react/plate-view-shared';
 import type { MountedView, ViewFeature } from '../../../react/view-features';
-import {
-  attachViewInteractions,
-  createIsTargetWithinEditable,
-} from '../../../react/view-interactions';
 import { attachCrossRootController } from './coordinator';
 
 export function NestedContentRootSlot({
@@ -163,10 +163,11 @@ const attachNestedRoots = (ctx: any) => {
 };
 
 const DEFAULT_NESTED_ROOTS_MOUNT_OPTIONS = Object.freeze({
-  interactions: attachViewInteractions,
+  attachHostRuntime,
   nestedRoots: attachNestedRoots,
   ...peerViews(),
   rootComponent: NestedContentRootSlot,
+  useInteractions: true,
 });
 
 /** Opt-in `ViewFeature` mounting child documents and coordinating native input across nested roots. */
