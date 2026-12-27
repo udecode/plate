@@ -14,6 +14,8 @@ import {
   InsertText,
   isContentSlice,
   isElementNode,
+  isPoint,
+  pointEquals,
   isTextNode,
   lifecycleFacet,
   markdownRule,
@@ -235,15 +237,6 @@ const resolveEquationTarget = (
   return null;
 };
 
-const isPointLike = (value: unknown): value is Point =>
-  Boolean(
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Array.isArray((value as Point).path) &&
-    typeof (value as Point).offset === 'number'
-  );
-
 const isEditorPluginInstalled = (editor: Editor, key: string): boolean =>
   hasPlugin(editor, key) || editor.state.schema.nodes.has(key);
 
@@ -280,191 +273,87 @@ const runInlineMathRuleAtPoint = (
   const closeOffset = point.offset;
   if (closeOffset < 1 || leaf.text[closeOffset - 1] !== '$') return false;
 
-  // Check follow boundary if there is text right after the closing `$`
   if (
     closeOffset < leaf.text.length &&
     !INLINE_MATH_FOLLOW_RE.test(leaf.text[closeOffset])
   ) {
     return false;
   }
-
-  // Case 1: Opening `$` is in the same text leaf (fast path)
-  const leafStruck = isStruckAuthoredText(leaf);
-  const beforeClose = leafStruck ? '' : leaf.text.slice(0, closeOffset - 1);
-  const sameLeafOpen = beforeClose.lastIndexOf('$');
-  if (sameLeafOpen !== -1) {
-    const latex = beforeClose.slice(sameLeafOpen + 1);
-    if (!latex || latex.includes('\n') || /^\s|\s$/.test(latex)) return false;
-    if (
-      sameLeafOpen > 0 &&
-      !INLINE_MATH_BOUNDARY_RE.test(leaf.text[sameLeafOpen - 1])
-    ) {
+  const parts: string[] = [];
+  const { root, path } = point;
+  for (let start = leafIdx; start >= 0; start -= 1) {
+    const first = parent.children[start];
+    if (!isTextNode(first)) return false;
+    if (isStruckAuthoredText(first)) continue;
+    const text =
+      start === leafIdx ? first.text.slice(0, closeOffset - 1) : first.text;
+    const offset = text.lastIndexOf('$');
+    parts.push(text.slice(offset + 1));
+    if (offset === -1) continue;
+    if (offset > 0 && !INLINE_MATH_BOUNDARY_RE.test(text[offset - 1])) {
       return false;
     }
-
-    const fullLen = closeOffset - sameLeafOpen;
-    const hasTrailing = closeOffset < leaf.text.length;
-    const eqNode: ElementNode = {
+    const latex = parts.reverse().join('');
+    if (!latex || /^\s|\s$|\n/.test(latex)) return false;
+    const equation = {
       children: [{ text: '' }],
       latex,
       type: 'inlineEquation',
     };
-
-    const committed = editor.tx((tx) => {
-      textDeleteAt(
-        tx,
-        { offset: sameLeafOpen, path: point.path },
-        fullLen,
-        point.root
-      );
-      let afterIdx = leafIdx + 2;
-      if (sameLeafOpen === 0 && !hasTrailing) {
-        nodesInsert(tx, [eqNode, { text: '' }], {
-          at: [...parentPath, leafIdx + 1],
-          root: point.root,
-        });
-        afterIdx = leafIdx + 2;
-      } else {
-        if (hasTrailing && sameLeafOpen > 0) {
-          tx.splitLeaf(point.path, sameLeafOpen, point.root);
+    return (
+      editor.tx((tx) => {
+        let after = leafIdx + 2;
+        const suffix = leaf.text.slice(closeOffset);
+        if (start === leafIdx) {
+          textDeleteAt(tx, { offset, path }, closeOffset - offset, root);
+          if (offset && suffix) tx.splitLeaf(path, offset, root);
+          const leading = !offset && !!suffix;
+          const nodes = leading
+            ? [{ text: '' }, equation]
+            : suffix
+              ? [equation]
+              : [equation, { text: '' }];
+          nodesInsert(tx, nodes, {
+            at: [...parentPath, leading ? leafIdx : leafIdx + 1],
+            root,
+          });
+        } else {
+          // Deleted authored text stays in the document but contributes no TeX.
+          const current = nodesGet(tx, parentPath, root)?.[0];
+          if (!current || !isElementNode(current)) return;
+          const { children } = current;
+          const next = children.slice(0, start);
+          if (offset) {
+            next.push({ ...first, text: first.text.slice(0, offset) });
+          }
+          next.push(
+            ...children.slice(start + 1, leafIdx).filter(isStruckAuthoredText)
+          );
+          const struck = isStruckAuthoredText(leaf);
+          if (struck) {
+            next.push({
+              ...leaf,
+              text: leaf.text.slice(0, closeOffset - 1) + suffix,
+            });
+          }
+          after = next.push(equation);
+          next.push(
+            !struck && suffix ? { ...leaf, text: suffix } : { text: '' },
+            ...children.slice(leafIdx + 1)
+          );
+          nodesReplaceChildren(tx, [], {
+            at: parentPath,
+            count: children.length,
+            index: 0,
+            root,
+          });
+          nodesInsert(tx, next, { at: [...parentPath, 0], root });
         }
-        const eqIdx = sameLeafOpen === 0 ? leafIdx : leafIdx + 1;
-        const nodesToInsert: Descendant[] = hasTrailing
-          ? sameLeafOpen === 0
-            ? [{ text: '' }, eqNode]
-            : [eqNode]
-          : [eqNode, { text: '' }];
-        nodesInsert(tx, nodesToInsert, {
-          at: [...parentPath, eqIdx],
-          root: point.root,
-        });
-        afterIdx = sameLeafOpen === 0 && hasTrailing ? eqIdx + 2 : eqIdx + 1;
-      }
-      const nextPoint: Point = {
-        offset: 0,
-        path: [...parentPath, afterIdx],
-        ...(point.root !== undefined ? { root: point.root } : {}),
-      };
-      tx.setSelection({
-        anchor: nextPoint,
-        focus: nextPoint,
-        kind: 'text',
-        ...(point.root !== undefined ? { root: point.root } : {}),
-      });
-    });
-    return committed !== null;
+        selectionSet(tx, { offset: 0, path: [...parentPath, after], root });
+      }) !== null
+    );
   }
-
-  // Case 2: Scan backward across sibling text leaves, skipping struck authored deletions
-  // and refusing to cross any element node (such as an existing inlineEquation).
-  const collectedParts: Array<{
-    readonly index: number;
-    readonly text: string;
-  }> = [{ index: leafIdx, text: beforeClose }];
-  let openLeafIdx = -1;
-  let openOffset = -1;
-
-  for (let i = leafIdx - 1; i >= 0; i -= 1) {
-    const sib = parent.children[i];
-    if (!isTextNode(sib)) {
-      // Never cross an inline element (e.g. inlineEquation)
-      return false;
-    }
-    if (isStruckAuthoredText(sib)) {
-      continue;
-    }
-    const idx = sib.text.lastIndexOf('$');
-    if (idx !== -1) {
-      if (idx > 0 && !INLINE_MATH_BOUNDARY_RE.test(sib.text[idx - 1])) {
-        return false;
-      }
-      openLeafIdx = i;
-      openOffset = idx;
-      collectedParts.push({ index: i, text: sib.text.slice(idx + 1) });
-      break;
-    }
-    collectedParts.push({ index: i, text: sib.text });
-  }
-
-  if (openLeafIdx === -1) return false;
-
-  const latex = collectedParts
-    .reverse()
-    .map((p) => p.text)
-    .join('');
-  if (!latex || latex.includes('\n') || /^\s|\s$/.test(latex)) return false;
-
-  // Rebuild parent children preserving struck authored leaves in order
-  const eqNode: ElementNode = {
-    children: [{ text: '' }],
-    latex,
-    type: 'inlineEquation',
-  };
-
-  const committed = editor.tx((tx) => {
-    const curParent = nodesGet(tx, parentPath, point.root)?.[0];
-    if (!curParent || !isElementNode(curParent)) return;
-    const nextChildren: Descendant[] = [];
-    for (let i = 0; i < curParent.children.length; i += 1) {
-      const child = curParent.children[i];
-      if (i < openLeafIdx || i > leafIdx) {
-        nextChildren.push(child);
-        continue;
-      }
-      if (isStruckAuthoredText(child)) {
-        if (i === leafIdx && isTextNode(child)) {
-          const kept =
-            child.text.slice(0, closeOffset - 1) +
-            child.text.slice(closeOffset);
-          nextChildren.push({ ...child, text: kept });
-          nextChildren.push(eqNode);
-          nextChildren.push({ text: '' });
-          continue;
-        }
-        nextChildren.push(child);
-        continue;
-      }
-      if (i === openLeafIdx && isTextNode(child)) {
-        const prefix = child.text.slice(0, openOffset);
-        if (prefix.length > 0) {
-          nextChildren.push({ ...child, text: prefix });
-        }
-        continue;
-      }
-      if (i === leafIdx && isTextNode(child)) {
-        const suffix = child.text.slice(closeOffset);
-        nextChildren.push(eqNode);
-        nextChildren.push(
-          suffix.length > 0 ? { ...child, text: suffix } : { text: '' }
-        );
-      }
-    }
-    if (nextChildren.length === 0) nextChildren.push({ text: '' });
-
-    // Replace children in parent
-    nodesReplaceChildren(tx, [], {
-      at: parentPath,
-      count: curParent.children.length,
-      index: 0,
-      root: point.root,
-    });
-    nodesInsert(tx, nextChildren, { at: [...parentPath, 0], root: point.root });
-    const eqIndex = nextChildren.indexOf(eqNode);
-    const afterIdx = eqIndex !== -1 ? eqIndex + 1 : nextChildren.length - 1;
-    const nextPoint: Point = {
-      offset: 0,
-      path: [...parentPath, afterIdx],
-      ...(point.root !== undefined ? { root: point.root } : {}),
-    };
-    tx.setSelection({
-      anchor: nextPoint,
-      focus: nextPoint,
-      kind: 'text',
-      ...(point.root !== undefined ? { root: point.root } : {}),
-    });
-  });
-
-  return committed !== null;
+  return false;
 };
 
 const containsEquation = (nodes: readonly Descendant[]): boolean =>
@@ -485,18 +374,15 @@ const EQUATION_HTML_TRANSFER_FORMAT = {
   decode: ({
     data,
     editor,
-    registry,
     snapshot,
     state,
   }: Readonly<{
     data?: string;
     editor?: Editor;
-    registry?: { readonly get?: (key: string) => unknown };
     snapshot?: { readonly getData?: (type: string) => string };
     state?: unknown;
   }>) => {
-    const resolvedEditor =
-      editor ?? resolveEquationEditorFromTransfer(state, registry);
+    const resolvedEditor = editor ?? resolveEquationEditorFromTransfer(state);
     if (typeof data !== 'string' || !resolvedEditor) return null;
     const parsed = parseEquationHtml(data, resolvedEditor, {
       lossPolicy: 'allow',
@@ -554,10 +440,8 @@ const buildMathCommandOverrides = (): readonly Plugin[] => {
     if (
       sel?.kind === 'text' &&
       sel.anchor.offset === 0 &&
-      sel.focus.offset === 0 &&
       sel.anchor.path.length >= 2 &&
-      sel.anchor.path.length === sel.focus.path.length &&
-      sel.anchor.path.every((v, i) => v === sel.focus.path[i]) &&
+      pointEquals(sel.anchor, sel.focus) &&
       sel.anchor.path.at(-1) === 0
     ) {
       const blockIdx = sel.anchor.path.at(-2) ?? 0;
@@ -571,17 +455,7 @@ const buildMathCommandOverrides = (): readonly Plugin[] => {
         isElementNode(prevBlock) &&
         prevBlock.type === 'equation'
       ) {
-        const eqPoint: Point = {
-          offset: 0,
-          path: [...prevPath, 0],
-          ...(selRoot !== undefined ? { root: selRoot } : {}),
-        };
-        tx.setSelection({
-          anchor: eqPoint,
-          focus: eqPoint,
-          kind: 'text',
-          ...(selRoot !== undefined ? { root: selRoot } : {}),
-        });
+        selectionSet(tx, { offset: 0, path: [...prevPath, 0], root: selRoot });
         return true;
       }
     }
@@ -649,9 +523,7 @@ export function equationInsert(
       type: 'equation',
     };
     if (Array.isArray(opts?.at) && opts.at.length > 0) {
-      const parentPath = opts.at.slice(0, -1);
-      const idx = opts.at.at(-1) ?? 0;
-      nodesInsert(tx, [node], { at: [...parentPath, idx], root: opts.root });
+      nodesInsert(tx, [node], { at: opts.at, root: opts.root });
       if (opts.select) {
         const pt = pointsStart(tx, opts.at, opts.root);
         if (pt) selectionSet(tx, pt);
@@ -719,30 +591,24 @@ export function inlineEquationInsert(
         latex,
         type: 'inlineEquation',
       };
-      const parentPath = opts.at.slice(0, -1);
-      const idx = opts.at.at(-1) ?? 0;
       nodesInsert(tx, [eqNode, { text: '' }], {
-        at: [...parentPath, idx],
+        at: opts.at,
         root,
       });
       if (opts.select) {
-        const pt = pointsStart(tx, [...parentPath, idx], root);
+        const pt = pointsStart(tx, opts.at, root);
         if (pt) selectionSet(tx, pt);
       }
       return true;
     }
 
-    if (isPointLike(opts?.at)) {
+    if (isPoint(opts?.at)) {
       if (opts.at.path.length < 2) return false;
     } else {
       if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
         return false;
       }
-      const isExpanded =
-        sel.anchor.offset !== sel.focus.offset ||
-        sel.anchor.path.length !== sel.focus.path.length ||
-        sel.anchor.path.some((v, idx) => v !== sel.focus.path[idx]);
-      if (isExpanded && !hasExplicitLatex(props)) {
+      if (!pointEquals(sel.anchor, sel.focus) && !hasExplicitLatex(props)) {
         latex = textString(tx, sel, root);
       }
     }
@@ -755,7 +621,7 @@ export function inlineEquationInsert(
     };
     const before = tx.getValue();
     nodesInsert(tx, eqNode, {
-      ...(isPointLike(opts?.at) ? { at: opts.at } : {}),
+      ...(isPoint(opts?.at) ? { at: opts.at } : {}),
       ...(root !== undefined ? { root } : {}),
       ...(opts?.select !== undefined ? { select: opts.select } : {}),
     });
@@ -820,228 +686,137 @@ const defaultEquationOptions: EquationPluginOptions = {
   inputRules: undefined,
 };
 
+function equationPlugin(inline: boolean) {
+  const key = inline ? 'inlineEquation' : 'equation';
+  const docx = inline ? 'inlineEquation' : 'blockEquation';
+  const markdown = inline ? 'inlineMath' : 'math';
+  const tag = inline ? 'span' : 'div';
+  return defineBuiltinPlugin<EquationPluginOptions>({
+    key,
+    options: defaultEquationOptions,
+    build: ({ options }) => [
+      provide(lifecycleFacet, {
+        key,
+        mount: ({ editor }) => installEquationHtmlRuntime(editor),
+      }),
+      provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT),
+      nodeSchema(
+        {
+          properties: { latex: LATEX_STRING_PROP },
+          ...(inline ? { inline: true } : {}),
+          type: key,
+          void: true,
+        },
+        key
+      ),
+      schemaContribution(
+        {
+          element: {
+            properties: { latex: LATEX_STRING_PROP },
+            void: inline ? 'inline' : 'block',
+          },
+        },
+        key
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (el) => {
+          const latex = readEquationLatex(el);
+          return {
+            attrs: {
+              'data-editor-html-equation': inline ? '' : 'block',
+              'data-editor-html-equation-latex': latex,
+              'data-tex': latex,
+            },
+            tag,
+            void: true,
+            ...(inline
+              ? {}
+              : { foreignSurface: 'foreign-widget' as const, widget: true }),
+          };
+        },
+        type: key,
+      }),
+      docxRule(key, {
+        decode: ({ node }: { node: { latex: string } }) => ({
+          children: [{ text: '' }],
+          latex: node.latex,
+          type: key,
+        }),
+        encode: ({ node }: { node: EquationElement }) => {
+          const latex = readEquationLatex(node);
+          return latex
+            ? { kind: docx, latex }
+            : {
+                children: [
+                  {
+                    kind: 'text',
+                    placeholder: 'equation',
+                    text: inline ? '[equation]' : '[Empty equation]',
+                  },
+                ],
+                kind: 'paragraph',
+              };
+        },
+        node: docx,
+      } as unknown as CodecEntry),
+      htmlRule(key, {
+        decode: decodeEquationHtmlElement,
+        match: inline
+          ? [
+              { attributes: { 'data-editor-html-equation': true } },
+              { tag: 'math' },
+            ]
+          : [
+              { attributes: { 'data-editor-html-equation': 'block' } },
+              { attributes: { display: 'block' }, tag: 'math' },
+            ],
+        priority: inline ? 11 : 12,
+        serialize: (node: EquationElement) =>
+          serializeEquationNodeHtml(readEquationLatex(node), !inline),
+      } as unknown as CodecEntry),
+      markdownRule(key, {
+        decode: ({ node }: { node: { value: string } }) => ({
+          children: [{ text: '' }],
+          latex: node.value,
+          type: key,
+        }),
+        encode: ({
+          node,
+          preserve,
+        }: {
+          node: EquationElement;
+          preserve?: (...keys: readonly string[]) => void;
+        }) => {
+          preserve?.('latex');
+          return { type: markdown, value: readEquationLatex(node) };
+        },
+        node: markdown,
+      } as unknown as CodecEntry),
+      plainTextRule(key, {
+        encode: ({ node }: { node: EquationElement }) =>
+          readEquationLatex(node),
+      } as unknown as CodecEntry),
+      provide(renderStaticFacet, {
+        options,
+        render: (node) =>
+          `<${tag} data-${inline ? 'inline-' : ''}equation="true">${escapeHtmlText(readEquationLatex(node))}</${tag}>`,
+        type: key,
+      }),
+      ...buildMathCommandOverrides(),
+      ...(options.inputRules ?? []).map((rule) =>
+        provide(inputRuleFacet, rule)
+      ),
+    ],
+  });
+}
 /** Headless plugin providing block math equations, commands, and codecs. */
-export const MathPlugin = defineBuiltinPlugin<EquationPluginOptions>({
-  build: ({ options }) => [
-    provide(lifecycleFacet, {
-      key: 'equation',
-      mount: ({ editor }) => installEquationHtmlRuntime(editor),
-    }),
-    provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT as any),
-    nodeSchema(
-      {
-        properties: { latex: LATEX_STRING_PROP },
-        type: 'equation',
-        void: true,
-      },
-      'equation'
-    ),
-    schemaContribution(
-      {
-        element: {
-          properties: { latex: LATEX_STRING_PROP },
-          void: 'block',
-        },
-      },
-      'equation'
-    ),
-    provide(domElementSpecFacet, {
-      renderer: (el) => {
-        const latex = readEquationLatex(el);
-        return {
-          attrs: {
-            'data-editor-html-equation': 'block',
-            'data-editor-html-equation-latex': latex,
-            'data-tex': latex,
-          },
-          foreignSurface: 'foreign-widget',
-          tag: 'div',
-          void: true,
-          widget: true,
-        };
-      },
-      type: 'equation',
-    }),
-    docxRule('equation', {
-      decode: ({ node }: { readonly node: { readonly latex: string } }) => ({
-        children: [{ text: '' }],
-        latex: node.latex,
-        type: 'equation',
-      }),
-      encode: ({ node }: { readonly node: EquationElement }) => {
-        const latex = readEquationLatex(node);
-        return latex
-          ? { kind: 'blockEquation', latex }
-          : {
-              children: [
-                {
-                  kind: 'text',
-                  placeholder: 'equation',
-                  text: '[Empty equation]',
-                },
-              ],
-              kind: 'paragraph',
-            };
-      },
-      node: 'blockEquation',
-    } as unknown as CodecEntry),
-    htmlRule('equation', {
-      decode: decodeEquationHtmlElement,
-      match: [
-        { attributes: { 'data-editor-html-equation': 'block' } },
-        { attributes: { display: 'block' }, tag: 'math' },
-      ],
-      priority: 12,
-      serialize: (node: EquationElement) =>
-        serializeEquationNodeHtml(readEquationLatex(node), true),
-    } as unknown as CodecEntry),
-    markdownRule('equation', {
-      decode: ({ node }: { readonly node: { readonly value: string } }) => ({
-        children: [{ text: '' }],
-        latex: node.value,
-        type: 'equation',
-      }),
-      encode: ({
-        node,
-        preserve,
-      }: {
-        readonly node: EquationElement;
-        readonly preserve?: (...keys: readonly string[]) => void;
-      }) => {
-        preserve?.('latex');
-        return { type: 'math', value: readEquationLatex(node) };
-      },
-      node: 'math',
-    } as unknown as CodecEntry),
-    plainTextRule('equation', {
-      encode: ({ node }: { readonly node: EquationElement }) =>
-        readEquationLatex(node),
-    } as unknown as CodecEntry),
-    provide(renderStaticFacet, {
-      options,
-      render: (node) => {
-        const latex = readEquationLatex(node);
-        return `<div data-equation="true">${escapeHtmlText(latex)}</div>`;
-      },
-      type: 'equation',
-    }),
-    ...buildMathCommandOverrides(),
-    ...(options.inputRules ?? []).map((rule) => provide(inputRuleFacet, rule)),
-  ],
-  key: 'equation',
-  options: defaultEquationOptions,
-});
+export const MathPlugin =
+  /*#__PURE__*/
+  equationPlugin(false);
 /** Headless plugin providing inline math equation void elements. */
-export const InlineEquationPlugin = defineBuiltinPlugin<EquationPluginOptions>({
-  build: ({ options }) => [
-    provide(lifecycleFacet, {
-      key: 'inlineEquation',
-      mount: ({ editor }) => installEquationHtmlRuntime(editor),
-    }),
-    provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT as any),
-    nodeSchema(
-      {
-        inline: true,
-        properties: { latex: LATEX_STRING_PROP },
-        type: 'inlineEquation',
-        void: true,
-      },
-      'inlineEquation'
-    ),
-    schemaContribution(
-      {
-        element: {
-          properties: { latex: LATEX_STRING_PROP },
-          void: 'inline',
-        },
-      },
-      'inlineEquation'
-    ),
-    provide(domElementSpecFacet, {
-      renderer: (el) => {
-        const latex = readEquationLatex(el);
-        return {
-          attrs: {
-            'data-editor-html-equation': '',
-            'data-editor-html-equation-latex': latex,
-            'data-tex': latex,
-          },
-          tag: 'span',
-          void: true,
-        };
-      },
-      type: 'inlineEquation',
-    }),
-    docxRule('inlineEquation', {
-      decode: ({ node }: { readonly node: { readonly latex: string } }) => ({
-        children: [{ text: '' }],
-        latex: node.latex,
-        type: 'inlineEquation',
-      }),
-      encode: ({ node }: { readonly node: EquationElement }) => {
-        const latex = readEquationLatex(node);
-        return latex
-          ? { kind: 'inlineEquation', latex }
-          : {
-              children: [
-                {
-                  kind: 'text',
-                  placeholder: 'equation',
-                  text: '[equation]',
-                },
-              ],
-              kind: 'paragraph',
-            };
-      },
-      node: 'inlineEquation',
-    } as unknown as CodecEntry),
-    htmlRule('inlineEquation', {
-      decode: decodeEquationHtmlElement,
-      match: [
-        { attributes: { 'data-editor-html-equation': true } },
-        { tag: 'math' },
-      ],
-      priority: 11,
-      serialize: (node: EquationElement) =>
-        serializeEquationNodeHtml(readEquationLatex(node), false),
-    } as unknown as CodecEntry),
-    markdownRule('inlineEquation', {
-      decode: ({ node }: { readonly node: { readonly value: string } }) => ({
-        children: [{ text: '' }],
-        latex: node.value,
-        type: 'inlineEquation',
-      }),
-      encode: ({
-        node,
-        preserve,
-      }: {
-        readonly node: EquationElement;
-        readonly preserve?: (...keys: readonly string[]) => void;
-      }) => {
-        preserve?.('latex');
-        return { type: 'inlineMath', value: readEquationLatex(node) };
-      },
-      node: 'inlineMath',
-    } as unknown as CodecEntry),
-    plainTextRule('inlineEquation', {
-      encode: ({ node }: { readonly node: EquationElement }) =>
-        readEquationLatex(node),
-    } as unknown as CodecEntry),
-    provide(renderStaticFacet, {
-      options,
-      render: (node) => {
-        const latex = readEquationLatex(node);
-        return `<span data-inline-equation="true">${escapeHtmlText(latex)}</span>`;
-      },
-      type: 'inlineEquation',
-    }),
-    ...buildMathCommandOverrides(),
-    ...(options.inputRules ?? []).map((rule) => provide(inputRuleFacet, rule)),
-  ],
-  key: 'inlineEquation',
-  options: defaultEquationOptions,
-});
-
+export const InlineEquationPlugin =
+  /*#__PURE__*/
+  equationPlugin(true);
 const createInlineMathRule = (
   opts?: Readonly<Record<string, unknown>>
 ): PluginInputRule => {
