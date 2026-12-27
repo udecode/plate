@@ -2,6 +2,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { noUnsafeDictionaryTypeRule } from './anti-slop-dictionary.mjs';
+
 const require = createRequire(import.meta.url);
 const antiSlopConfigPath = require.resolve('ultracite/oxlint/anti-slop');
 const upstreamPluginPath = path.join(
@@ -201,7 +203,7 @@ const baseRules = {
     'Disallow accidental chained TypeScript assertions while preserving explicit unknown or any bridges.'
   ),
   'no-unsafe-dictionary-type': refineRule(
-    upstreamPlugin.rules['no-unsafe-dictionary-type'],
+    noUnsafeDictionaryTypeRule,
     shouldSuppressUnsafeDictionary,
     'Disallow unchecked open dictionary contracts while preserving type-safe unknown values, local runtime assertions, explicit any propagation, and JSX host declarations.'
   ),
