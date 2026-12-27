@@ -4,7 +4,6 @@ import { cn } from 'cn';
 import {
   AtSignIcon,
   BookOpenIcon,
-  FileTextIcon,
   PaperclipIcon,
   PlusIcon,
   ZapIcon,
@@ -45,6 +44,7 @@ import { useBottomPin } from '@/registry/hooks/use-bottom-pin';
 
 import {
   PromptContextPanels,
+  PromptContextTrigger,
   resolveDisplayedPromptContext,
 } from './prompt-composer-context';
 import {
@@ -412,36 +412,13 @@ export function PromptComposer({
                     </DropdownMenuContent>
                   </DropdownMenu>
                   {hasContext ? (
-                    <button
-                      aria-label={
-                        displayedContext.items.length > 0
-                          ? displayedContext.showingLastSent
-                            ? `Show context used in last prompt (${displayedContext.items.length})`
-                            : `Show context (${displayedContext.items.length})`
-                          : 'Show context'
-                      }
-                      className={cn(
-                        'extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:h-9 max-sm:px-3 pointer-coarse:h-9 pointer-coarse:px-3',
-                        contextOpen && 'lg:hidden'
-                      )}
-                      data-slot="prompt-context-trigger"
-                      type="button"
-                      onClick={() => {
-                        if (window.matchMedia('(min-width: 64rem)').matches) {
-                          setContextOpen(true);
-                        } else {
-                          setContextSheetOpen(true);
-                        }
-                      }}
-                    >
-                      <FileTextIcon className="size-3.5 text-muted-foreground" />
-                      Context
-                      {displayedContext.items.length > 0 ? (
-                        <span className="text-muted-foreground tabular-nums">
-                          {displayedContext.items.length}
-                        </span>
-                      ) : null}
-                    </button>
+                    <PromptContextTrigger
+                      contextOpen={contextOpen}
+                      itemCount={displayedContext.items.length}
+                      showingLastSent={displayedContext.showingLastSent}
+                      onOpenDesktop={() => setContextOpen(true)}
+                      onOpenSheet={() => setContextSheetOpen(true)}
+                    />
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">

@@ -277,6 +277,56 @@ export function ContextCard({ item }: { item: PromptContextItem }) {
   );
 }
 
+/** Toolbar trigger for opening the desktop context rail or mobile context sheet. */
+export function PromptContextTrigger({
+  contextOpen,
+  itemCount,
+  onOpenDesktop,
+  onOpenSheet,
+  showingLastSent,
+}: {
+  contextOpen: boolean;
+  itemCount: number;
+  onOpenDesktop: () => void;
+  onOpenSheet: () => void;
+  showingLastSent: boolean;
+}) {
+  return (
+    <button
+      aria-label={
+        itemCount > 0
+          ? showingLastSent
+            ? `Show context used in last prompt (${itemCount})`
+            : `Show context (${itemCount})`
+          : 'Show context'
+      }
+      className={cn(
+        'extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-background px-2 text-xs font-medium transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:h-9 max-sm:px-3 pointer-coarse:h-9 pointer-coarse:px-3',
+        showingLastSent || itemCount === 0
+          ? 'text-muted-foreground hover:text-foreground'
+          : 'text-foreground',
+        contextOpen && 'lg:hidden'
+      )}
+      data-slot="prompt-context-trigger"
+      title={showingLastSent ? 'Used in last prompt' : undefined}
+      type="button"
+      onClick={() => {
+        if (window.matchMedia('(min-width: 64rem)').matches) {
+          onOpenDesktop();
+        } else {
+          onOpenSheet();
+        }
+      }}
+    >
+      <FileTextIcon className="size-3.5 text-muted-foreground" />
+      {showingLastSent ? 'Last context' : 'Context'}
+      {itemCount > 0 ? (
+        <span className="text-muted-foreground tabular-nums">{itemCount}</span>
+      ) : null}
+    </button>
+  );
+}
+
 /** Desktop context rail and mobile context sheet paired with `PromptComposer`. */
 export function PromptContextPanels({
   contextDescription = 'Files, citations, and attachments the prompt will send.',
