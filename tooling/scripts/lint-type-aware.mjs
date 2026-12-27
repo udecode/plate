@@ -248,6 +248,7 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
     );
     if (previousSnapshot && currentState) {
       const deltaTargets = planIncrementalDeltaTargets({
+        cacheDir,
         currentState,
         previousSnapshot,
         root,

@@ -259,6 +259,7 @@ const pickClosestSnapshot = (
 
 const MAX_SNAPSHOT_FILES = 8;
 const MAX_STAT_HASH_FILES = 16;
+const MAX_UNIT_OK_FILES = 256;
 
 export const pruneSnapshotCache = (
   cacheDir,
@@ -266,6 +267,7 @@ export const pruneSnapshotCache = (
     keepNames = new Set(),
     maxSnapshots = MAX_SNAPSHOT_FILES,
     maxStatHashes = MAX_STAT_HASH_FILES,
+    maxUnitMarkers = MAX_UNIT_OK_FILES,
   } = {}
 ) => {
   if (!cacheDir || !existsSync(cacheDir)) return { removed: 0 };
@@ -277,19 +279,22 @@ export const pruneSnapshotCache = (
   }
   const snapshots = [];
   const statHashes = [];
+  const unitMarkers = [];
   for (const name of names) {
     if (keepNames.has(name)) continue;
     const isSnap =
       name.endsWith('.json') &&
       (name.startsWith('snapshot-') || name.startsWith('snapshot-clean-'));
     const isStat = name.startsWith('stat-') && name.endsWith('.hash');
-    if (!isSnap && !isStat) continue;
+    const isUnitOk = name.endsWith('.ok');
+    if (!isSnap && !isStat && !isUnitOk) continue;
     const full = path.join(cacheDir, name);
     try {
       const stat = statSync(full);
       const entry = { full, mtimeMs: stat.mtimeMs, name };
       if (isSnap) snapshots.push(entry);
-      else statHashes.push(entry);
+      else if (isStat) statHashes.push(entry);
+      else unitMarkers.push(entry);
     } catch {
       // Ignore vanished entries.
     }
@@ -298,6 +303,7 @@ export const pruneSnapshotCache = (
     b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name);
   snapshots.sort(byNewest);
   statHashes.sort(byNewest);
+  unitMarkers.sort(byNewest);
   const keepSnapCount = Math.max(
     0,
     maxSnapshots - [...keepNames].filter((n) => n.endsWith('.json')).length
@@ -306,10 +312,15 @@ export const pruneSnapshotCache = (
     0,
     maxStatHashes - [...keepNames].filter((n) => n.endsWith('.hash')).length
   );
+  const keepUnitCount = Math.max(
+    0,
+    maxUnitMarkers - [...keepNames].filter((n) => n.endsWith('.ok')).length
+  );
   let removed = 0;
   for (const entry of [
     ...snapshots.slice(keepSnapCount),
     ...statHashes.slice(keepStatCount),
+    ...unitMarkers.slice(keepUnitCount),
   ]) {
     try {
       rmSync(entry.full, { force: true });

@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { PLATEJS_TEST_SHARDS } from '../scripts/platejs-test-shards.mjs';
 import { entrypointDags, partitionSourceHashTask } from './entrypoint-dag.mjs';
 import {
   cachedTsconfigChain,
@@ -48,6 +49,8 @@ const TEST_HARNESS_TASK = 'source-hash:test-harness';
 const TSCONFIG_HASH_TASK = 'source-hash:tsconfig';
 const testInputsHashTask = (partitionName) =>
   `source-hash:test-inputs:${partitionName}`;
+const testFilesHashTask = (partitionName) =>
+  `source-hash:test-files:${partitionName}`;
 
 const packageTaskInputs = (definition, partitionName) => [
   ...partitionSourceOwnerGlobs(definition, partitionName),
@@ -208,6 +211,42 @@ export const createPackageTurboConfig = (packageName) => {
       outputLogs: 'errors-only',
       outputs: [],
     };
+  }
+
+  if (packageName === 'platejs') {
+    for (const shard of PLATEJS_TEST_SHARDS) {
+      if (!shard.shardTask) continue;
+      const runnablePartitions = shard.partitions.filter(
+        (partitionName) =>
+          getPackageRuntimeTestFiles(packageName, partitionName).length > 0
+      );
+      if (runnablePartitions.length < 2) continue;
+      const shardDependsOn = new Set();
+      for (const partitionName of runnablePartitions) {
+        const partTask = tasks[`test:partition:${partitionName}`];
+        if (!partTask) continue;
+        for (const dep of partTask.dependsOn ?? []) shardDependsOn.add(dep);
+        const filesHashTask = testFilesHashTask(partitionName);
+        if (!tasks[filesHashTask]) {
+          tasks[filesHashTask] = {
+            cache: true,
+            dependsOn: [],
+            inputs: partTask.inputs,
+            outputLogs: 'errors-only',
+            outputs: [],
+          };
+        }
+        shardDependsOn.add(filesHashTask);
+      }
+      tasks[shard.shardTask] = {
+        cache: true,
+        dependsOn: [...shardDependsOn].sort(compareStrings),
+        env: partitionTestEnv(packageName),
+        inputs: [],
+        outputLogs: 'errors-only',
+        outputs: [],
+      };
+    }
   }
 
   tasks.test = {

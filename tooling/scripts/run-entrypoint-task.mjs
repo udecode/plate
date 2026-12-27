@@ -47,8 +47,17 @@ import {
 const bunBin = resolveBunBin(repoRoot);
 const bunTestTranspilerCacheDir = resolveBunTestTranspilerCacheDir(repoRoot);
 
-const [command, packageName, partitionList = '', ...onlyFiles] =
+const [command, packageName, partitionList = '', ...restArgs] =
   process.argv.slice(2);
+let shardTaskName = null;
+const onlyFiles = [];
+for (const arg of restArgs) {
+  if (arg.startsWith('--shard-task=')) {
+    shardTaskName = arg.slice('--shard-task='.length) || null;
+  } else {
+    onlyFiles.push(arg);
+  }
+}
 const definition = entrypointDags[packageName];
 const partitionNames = partitionList.split(',');
 
@@ -152,6 +161,7 @@ const runTests = async (
       batchMs,
       coreBudget,
       isolated,
+      singleTask: Boolean(shardTaskName),
     });
     const workers =
       maxWorkersOverride === null
@@ -330,12 +340,14 @@ const runTestTask = async () => {
       : null;
   const run = (traceEnv) =>
     runTests(testFiles, partitionOf, traceEnv, sharedGraph);
-  // Turbo only caches whole-partition runs without file filters or shards.
+  // Turbo only caches whole-partition or whole-shard runs without file filters or shards.
   const turboTaskId =
-    onlyFiles.length === 0 &&
-    partitionNames.length === 1 &&
-    !process.env.VITEST_SHARD?.trim()
-      ? `${packageName}#test:partition:${partitionNames[0]}`
+    onlyFiles.length === 0 && !process.env.VITEST_SHARD?.trim()
+      ? shardTaskName
+        ? `${packageName}#${shardTaskName}`
+        : partitionNames.length === 1
+          ? `${packageName}#test:partition:${partitionNames[0]}`
+          : null
       : null;
 
   try {

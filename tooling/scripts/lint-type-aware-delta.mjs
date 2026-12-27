@@ -7,6 +7,7 @@ import {
   loadPackageSubpathReverseMap,
   planGeneratedDirInvalidation,
 } from './lint-type-aware-generated.mjs';
+import { loadLintImportIndex } from './lint-type-aware-import-index.mjs';
 import {
   readFileIfImportingTarget,
   rgMentioningStems,
@@ -77,6 +78,7 @@ const MAX_DELTA_CHANGED = 250;
 const MAX_DELTA_CLOSURE = 500;
 
 export const planIncrementalDeltaTargets = ({
+  cacheDir = null,
   currentState,
   previousSnapshot,
   root,
@@ -269,7 +271,48 @@ export const planIncrementalDeltaTargets = ({
     subpathReverseMap ??= loadPackageSubpathReverseMap(root);
     return subpathReverseMap;
   };
+  const importIndex =
+    queue.length > 0 && cacheDir
+      ? loadLintImportIndex({
+          cacheDir,
+          files: currentState.files,
+          root,
+        })
+      : null;
   const enqueueSubtreeImporters = (filePath, stem, fileKeys, options) => {
+    if (importIndex) {
+      const searchDir = options?.searchDir ?? path.posix.dirname(filePath);
+      const hits = importIndex.findSubtreeImporters(
+        filePath,
+        stem,
+        fileKeys,
+        searchDir,
+        closure
+      );
+      for (const hit of hits) {
+        if (closure.has(hit)) continue;
+        if (!addClosure(hit)) return false;
+        if (TEST_FILE_RE.test(hit)) continue;
+        let content;
+        try {
+          content = readFileSync(path.join(root, hit), 'utf-8');
+        } catch {
+          return false;
+        }
+        if (
+          importerLeaksTargetIntoExports({
+            importerPath: hit,
+            importerSource: content,
+            matchesSpec: (spec) =>
+              specMatchesTarget(hit, spec, [`./${stem}`, `/${stem}`], fileKeys),
+            root,
+          })
+        ) {
+          queue.push(hit);
+        }
+      }
+      return true;
+    }
     for (const sib of subtreeImportersOf(
       root,
       filePath,
@@ -408,26 +451,47 @@ export const planIncrementalDeltaTargets = ({
       pkgNeedles: [...pkgNeedles],
       tildeNeedles: [...tildeNeedles],
     };
-    const hits = rgMentioningStems(root, needleList);
-    if (hits === null) return null;
-    // Pass 1: verify imports and enforce MAX_DELTA_CLOSURE before running AST
-    // leak analysis so wide diffs bail out without parsing hundreds of files.
     const matchedHits = [];
-    for (const hit of hits) {
-      if (closure.has(hit)) continue;
-      const hitAbs = path.join(root, hit);
-      if (!existsSync(hitAbs)) continue;
-      const hitContent = readFileIfImportingTarget(
-        hitAbs,
-        hit,
+    if (importIndex) {
+      const hits = importIndex.findImporters(
         needleList,
         targetKeySet,
-        matchOptions
+        matchOptions,
+        closure
       );
-      if (hitContent === null) continue;
-      if (!addClosure(hit)) return null;
-      if (!TEST_FILE_RE.test(hit)) {
+      for (const hit of hits) {
+        if (closure.has(hit)) continue;
+        if (!addClosure(hit)) return null;
+        if (TEST_FILE_RE.test(hit)) continue;
+        let hitContent;
+        try {
+          hitContent = readFileSync(path.join(root, hit), 'utf-8');
+        } catch {
+          return null;
+        }
         matchedHits.push({ hit, hitContent });
+      }
+    } else {
+      const hits = rgMentioningStems(root, needleList);
+      if (hits === null) return null;
+      // Pass 1: verify imports and enforce MAX_DELTA_CLOSURE before running AST
+      // leak analysis so wide diffs bail out without parsing hundreds of files.
+      for (const hit of hits) {
+        if (closure.has(hit)) continue;
+        const hitAbs = path.join(root, hit);
+        if (!existsSync(hitAbs)) continue;
+        const hitContent = readFileIfImportingTarget(
+          hitAbs,
+          hit,
+          needleList,
+          targetKeySet,
+          matchOptions
+        );
+        if (hitContent === null) continue;
+        if (!addClosure(hit)) return null;
+        if (!TEST_FILE_RE.test(hit)) {
+          matchedHits.push({ hit, hitContent });
+        }
       }
     }
     for (const { hit, hitContent } of matchedHits) {

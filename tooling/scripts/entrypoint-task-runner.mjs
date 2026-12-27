@@ -146,14 +146,21 @@ export const computeCoreBudget = (env = process.env) => {
 
 export const computeBunParallelWorkers = (
   fileCount,
-  { batchMs = 0, coreBudget, env = process.env, isolated = false } = {}
+  {
+    batchMs = 0,
+    coreBudget,
+    env = process.env,
+    isolated = false,
+    singleTask = false,
+  } = {}
 ) => {
   if (fileCount < (isolated ? 2 : 4)) return 1;
 
   const cpus = coreBudget ?? availableParallelism();
   // Turbo runs multiple partitions concurrently, so bound per-batch workers
   // tightly under Turbo to avoid CPU oversubscription and test timeouts, and
-  // stay single-process on <= 4-core budgets except on large or heavy batches.
+  // stay single-process on <= 4-core budgets except on large, heavy, or
+  // single-task shard batches.
   const turboCap = isolated
     ? 2
     : coreBudget != null &&
@@ -166,6 +173,11 @@ export const computeBunParallelWorkers = (
   let maxWorkers;
   if (!env.TURBO_HASH) {
     maxWorkers = Math.min(6, Math.floor(cpus / 2));
+  } else if (singleTask && !isolated) {
+    maxWorkers =
+      coreBudget != null
+        ? Math.max(1, Math.min(coreBudget, 6))
+        : Math.min(4, Math.max(2, Math.floor(cpus / 3)));
   } else if (coreBudget == null) {
     maxWorkers = Math.min(turboCap, Math.floor(cpus / 6));
   } else if (coreBudget <= 4) {

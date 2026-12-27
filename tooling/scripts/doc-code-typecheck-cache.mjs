@@ -51,6 +51,7 @@ const PASS_GIT_PATHS = [
   'tooling/scripts/doc-code-typecheck-cache.mjs',
   'tooling/scripts/doc-code-typecheck-compile.mjs',
   'tooling/scripts/doc-code-typecheck-delta.mjs',
+  'tooling/scripts/doc-code-typecheck-fences.mjs',
   'tooling/scripts/doc-code-typecheck-paths.mjs',
   'tooling/scripts/doc-code-typecheck-prelude.mjs',
   'tooling/scripts/doc-fence-meta.mjs',

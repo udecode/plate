@@ -142,6 +142,7 @@
         "$TURBO_ROOT$/tooling/scripts/import-graph/resolve.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph/store-fs.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph/store-questions.mjs",
+        "$TURBO_ROOT$/tooling/scripts/platejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-package-task.mjs"
       ],
       "outputLogs": "errors-only",

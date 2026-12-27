@@ -115,9 +115,11 @@ const getPlatejsPartitionDeps = (partition) => {
 
 export const platejsShardCommand = (shard, fallbackCores = shard.cores) => {
   const tasks = partitionTasks('platejs', shard.partitions);
-  return tasks
-    ? turboRunCommand(tasks, 'platejs', fallbackCores)
-    : 'node -e "process.exit(0)"';
+  if (!tasks) return 'node -e "process.exit(0)"';
+  if (shard.shardTask && tasks.includes(' ')) {
+    return turboRunCommand(shard.shardTask, 'platejs', fallbackCores);
+  }
+  return turboRunCommand(tasks, 'platejs', fallbackCores);
 };
 export const platejsShardAffected = (shard) => {
   const runnablePartitions = shard.partitions.filter(

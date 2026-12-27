@@ -78,6 +78,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'table',
       'table-react',
     ],
+    shardTask: 'test:shard:tables-docs',
   }),
   Object.freeze({
     cores: 4,
@@ -180,6 +181,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'page-chrome',
       'toc',
     ],
+    shardTask: 'test:shard:features',
   }),
 ]);
 
