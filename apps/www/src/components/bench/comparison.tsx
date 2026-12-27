@@ -25,7 +25,7 @@ export function Comparison({ peers }: { peers: Peer[] }) {
       aria-label="Editor architecture and features"
       className="divide-y overflow-hidden rounded-xl border"
     >
-      <div className="hidden grid-cols-[1fr_1.2fr_1.3fr_1.3fr] gap-6 bg-surface px-5 py-3 text-xs font-medium text-muted-foreground md:grid">
+      <div className="hidden grid-cols-[1fr_1.2fr_1.3fr_1.3fr] gap-6 bg-surface px-5 py-3 text-xs font-medium text-foreground/70 md:grid dark:text-muted-foreground">
         <span>Editor</span>
         {features.map(([key, label]) => (
           <span key={key}>{label}</span>
@@ -35,14 +35,17 @@ export function Comparison({ peers }: { peers: Peer[] }) {
         <div
           key={row.name}
           className={cn(
-            'grid gap-3 p-5 text-sm md:grid-cols-[1fr_1.2fr_1.3fr_1.3fr] md:gap-6',
-            row.id === 'plate' && 'bg-chart-2/[0.06] dark:bg-chart-2/10'
+            'relative grid gap-3 p-5 text-sm md:grid-cols-[1fr_1.2fr_1.3fr_1.3fr] md:gap-6',
+            row.id === 'plate'
+              ? 'bg-muted'
+              : peers.length > 1 &&
+                  'transition-colors hover:bg-surface has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset'
           )}
         >
           <h2 className="font-semibold">
             {row.id !== 'plate' && peers.length > 1 ? (
               <Link
-                className="inline-flex items-center gap-1.5 hover:underline"
+                className="inline-flex items-center gap-1.5 outline-none after:absolute after:inset-0"
                 href={`/compare/${row.id}`}
               >
                 {row.name}{' '}
@@ -132,7 +135,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                 key={group}
                 className="overflow-x-auto rounded-xl border tabular-nums"
               >
-                <p className="border-b bg-surface px-5 py-3 text-xs text-pretty text-muted-foreground md:hidden">
+                <p className="border-b bg-surface px-5 py-3 text-xs text-pretty text-foreground/70 md:hidden dark:text-muted-foreground">
                   <span className="font-medium text-foreground">{group}</span>
                   {[
                     ...new Set(
@@ -149,7 +152,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                   <caption className="sr-only">
                     Paired time to paint in milliseconds, {group}
                   </caption>
-                  <thead className="border-b bg-surface text-xs font-medium text-muted-foreground max-md:hidden">
+                  <thead className="border-b bg-surface text-xs font-medium text-foreground/70 max-md:hidden dark:text-muted-foreground">
                     <tr className="align-top *:px-5 *:py-3">
                       <th scope="col" className="text-left font-medium">
                         <span className="block text-foreground">Workload</span>
@@ -162,7 +165,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                           <span className="block font-medium text-foreground">
                             {surface.label}
                           </span>
-                          <span className="mt-0.5 block font-normal text-muted-foreground">
+                          <span className="mt-0.5 block font-normal">
                             {versions[surface.package]} · {surface.mode}
                           </span>
                         </th>

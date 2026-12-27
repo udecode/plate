@@ -224,12 +224,12 @@ export const COPY = {
       steps: [
         SELF_SERVE_CHECKOUT
           ? {
-              body: 'Complete checkout in /account, mint an org API key, and invite GitHub teammates. A Google-only manager can pay and invite devs without a GitHub account.',
+              body: 'Complete checkout in /account, create an org API key, and invite GitHub teammates. A Google-only manager can pay and invite devs without a GitHub account.',
               chip: 'PLATE_API_KEY=pk_plate_…',
-              title: 'Subscribe, mint key & invite devs',
+              title: 'Subscribe, create key & invite devs',
             }
           : {
-              body: 'Send the prefilled Pro or Business email and complete payment from our reply. Once provisioned, open /account to mint an org API key and invite GitHub teammates.',
+              body: 'Send the prefilled Pro or Business email and complete payment from our reply. Once provisioned, open /account to create an org API key and invite GitHub teammates.',
               chip: 'PLATE_API_KEY=pk_plate_…',
               title: 'Email checkout & /account setup',
             },

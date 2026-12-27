@@ -56,7 +56,7 @@ export function MobileCustomizeSheet({
       <>
         <div className="flex items-center justify-between gap-2">
           <button
-            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-1 text-sm font-medium text-neutral-300 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-1 text-sm font-medium text-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setDrill(fromMore ? 'more' : null)}
             type="button"
           >
@@ -86,10 +86,10 @@ export function MobileCustomizeSheet({
           {activeRow.groups.map((group, groupIndex) => (
             <React.Fragment key={group.label ?? groupIndex}>
               {groupIndex > 0 && (
-                <div className="my-1 h-px shrink-0 bg-white/10" />
+                <div className="my-1 h-px shrink-0 bg-border" />
               )}
               {group.label && (
-                <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-neutral-400">
+                <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">
                   {group.label}
                 </div>
               )}
@@ -101,10 +101,10 @@ export function MobileCustomizeSheet({
                     key={choice.value}
                     aria-selected={selected}
                     className={cn(
-                      'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:pointer-events-none disabled:opacity-40',
+                      'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40',
                       selected
-                        ? 'bg-white/12 text-white'
-                        : 'text-neutral-200 hover:bg-white/8 hover:text-white'
+                        ? 'bg-accent text-accent-foreground'
+                        : 'text-foreground/80 hover:bg-muted hover:text-foreground'
                     )}
                     disabled={choice.disabled}
                     onClick={() => {
@@ -117,7 +117,7 @@ export function MobileCustomizeSheet({
                     {choice.sample && (
                       <span
                         aria-hidden="true"
-                        className="flex size-4 shrink-0 items-center justify-center text-neutral-200 *:[svg]:size-4"
+                        className="flex size-4 shrink-0 items-center justify-center text-foreground/80 *:[svg]:size-4"
                       >
                         {choice.sample}
                       </span>
@@ -146,7 +146,7 @@ export function MobileCustomizeSheet({
       <>
         <div className="flex items-center justify-between gap-2">
           <button
-            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-1 text-sm font-medium text-neutral-300 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-1 text-sm font-medium text-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setDrill(null)}
             type="button"
           >
@@ -171,14 +171,14 @@ export function MobileCustomizeSheet({
           {more.map((row) => (
             <button
               key={row.name}
-              className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80"
+              className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-left ring-1 ring-border transition-[background-color,box-shadow] outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => setDrill(row.name)}
               type="button"
             >
-              <span className="text-sm font-medium text-neutral-100">
+              <span className="text-sm font-medium text-foreground">
                 {row.label}
               </span>
-              <span className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-400">
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                 <span className="truncate">{row.value}</span>
                 <ChevronRightIcon
                   aria-hidden="true"
@@ -189,12 +189,12 @@ export function MobileCustomizeSheet({
           ))}
           <button
             aria-pressed={config.rtl}
-            className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80"
+            className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-left ring-1 ring-border transition-[background-color,box-shadow] outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => onPick({ rtl: !config.rtl })}
             type="button"
           >
-            <span className="text-sm font-medium text-neutral-100">RTL</span>
-            <span className="text-xs text-neutral-400">
+            <span className="text-sm font-medium text-foreground">RTL</span>
+            <span className="text-xs text-muted-foreground">
               {config.rtl ? 'On' : 'Off'}
             </span>
           </button>
@@ -227,7 +227,7 @@ export function MobileCustomizeSheet({
           return (
             <div key={row.name} className="relative min-w-0">
               <button
-                className="relative flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-default disabled:opacity-50"
+                className="relative flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-left ring-1 ring-border transition-[background-color,box-shadow] outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
                 disabled={
                   row.groups.flatMap((group) => group.choices).length < 2
                 }
@@ -240,10 +240,10 @@ export function MobileCustomizeSheet({
                     row.lock && 'pe-12'
                   )}
                 >
-                  <span className="text-xs/4 text-neutral-400">
+                  <span className="text-xs/4 text-muted-foreground">
                     {row.label}
                   </span>
-                  <span className="truncate text-sm font-medium text-neutral-50">
+                  <span className="truncate text-sm font-medium text-foreground">
                     {row.value}
                   </span>
                 </span>
@@ -260,12 +260,12 @@ export function MobileCustomizeSheet({
           );
         })}
         <button
-          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-0 text-sm font-medium text-neutral-50 ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80"
+          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-0 text-sm font-medium text-foreground ring-1 ring-border transition-[background-color,box-shadow] outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => setDrill('more')}
           type="button"
         >
           <span>More</span>
-          <span className="flex min-w-0 items-center gap-1 text-xs font-normal text-neutral-300">
+          <span className="flex min-w-0 items-center gap-1 text-xs font-normal text-foreground/80">
             <span className="truncate">Color, fonts, menu, RTL</span>
             <ChevronRightIcon
               aria-hidden="true"
@@ -275,30 +275,26 @@ export function MobileCustomizeSheet({
         </button>
       </div>
       <ProBridge />
-      <div className="-mx-4 flex flex-col gap-2 border-t border-white/10 px-4 pt-3">
+      <div className="-mx-4 flex flex-col gap-2 border-t px-4 pt-3">
         <div className="grid grid-cols-2 gap-2">
           <Button
-            className="h-11 border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+            className="h-11 shadow-none"
             onClick={onOpenPreset}
             type="button"
-            variant="ghost"
+            variant="outline"
           >
             Open Preset
           </Button>
           <Button
-            className="h-11 border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+            className="h-11 shadow-none"
             onClick={onRandomize}
             type="button"
-            variant="ghost"
+            variant="outline"
           >
             Shuffle
           </Button>
         </div>
-        <Button
-          className="h-11 w-full bg-neutral-50 font-medium text-neutral-950 shadow-xs hover:bg-neutral-200"
-          onClick={onGetCode}
-          type="button"
-        >
+        <Button className="h-11 w-full" onClick={onGetCode} type="button">
           Get Code
         </Button>
       </div>

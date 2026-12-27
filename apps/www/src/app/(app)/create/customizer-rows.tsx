@@ -105,7 +105,7 @@ export function getPickerRows({
   const dot = (color: string | undefined) =>
     color && (
       <span
-        className="size-4 rounded-full ring-1 ring-white/20"
+        className="size-4 rounded-full ring-1 ring-input"
         style={{ backgroundColor: color }}
       />
     );
@@ -257,7 +257,7 @@ export function getPickerRows({
 }
 
 const PRO_LINK =
-  'inline-flex items-center font-medium transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 motion-reduce:transition-none max-md:h-11 max-md:px-2.5 max-md:text-sm';
+  'inline-flex items-center font-medium transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none max-md:h-11 max-md:px-2.5 max-md:text-sm';
 
 /** Links the rail and the phone sheet to the live Pro templates. */
 export function ProBridge() {
@@ -266,21 +266,21 @@ export function ProBridge() {
       className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 pt-1 text-xs"
       data-slot="create-pro-bridge"
     >
-      <span className="shrink-0 rounded-sm bg-white/10 px-1.5 py-1 text-[10px]/none font-semibold tracking-wide text-neutral-100 uppercase ring-1 ring-white/16">
+      <span className="shrink-0 rounded-sm bg-muted px-1.5 py-1 text-[10px]/none font-semibold tracking-wide text-foreground uppercase ring-1 ring-input">
         Pro
       </span>
-      <span className="font-medium text-neutral-400">Templates</span>
+      <span className="font-medium text-muted-foreground">Templates</span>
       <Link
         className={cn(
           PRO_LINK,
-          'group/pricing ms-auto h-6 shrink-0 gap-1 rounded-md px-2 text-neutral-50 hover:bg-white/10'
+          'group/pricing ms-auto h-6 shrink-0 gap-1 rounded-md px-2 text-foreground hover:bg-muted'
         )}
         href={PLATE_CREATE_PRO_TEMPLATES[0].pricingHref}
       >
         Pricing
         <ArrowRightIcon
           aria-hidden="true"
-          className="size-3 text-neutral-400 transition-[color,transform] duration-150 group-hover/pricing:translate-x-0.5 group-hover/pricing:text-white motion-reduce:transition-none motion-reduce:group-hover/pricing:translate-x-0"
+          className="size-3 text-muted-foreground transition-[color,transform] duration-150 group-hover/pricing:translate-x-0.5 group-hover/pricing:text-foreground motion-reduce:transition-none motion-reduce:group-hover/pricing:translate-x-0"
         />
       </Link>
       <div className="grid min-w-0 basis-full grid-cols-3 gap-1.5">
@@ -289,7 +289,7 @@ export function ProBridge() {
             key={item.name}
             className={cn(
               PRO_LINK,
-              'group/pro h-7 justify-center gap-1 rounded-lg bg-white/[0.03] text-neutral-300 ring-1 ring-white/10 hover:bg-white/[0.07]'
+              'group/pro h-7 justify-center gap-1 rounded-lg bg-muted/50 text-foreground/80 ring-1 ring-border hover:bg-muted'
             )}
             href={item.href}
             rel="noreferrer"
@@ -299,7 +299,7 @@ export function ProBridge() {
             {item.title}
             <ArrowUpRightIcon
               aria-hidden="true"
-              className="size-3 text-neutral-400 transition-colors group-hover/pro:text-neutral-200"
+              className="size-3 text-muted-foreground transition-colors group-hover/pro:text-foreground"
             />
             <span className="sr-only"> live demo (opens in new tab)</span>
           </a>
@@ -313,7 +313,7 @@ export function RowSample({ sample }: { sample: React.ReactNode }) {
   return (
     <span
       aria-hidden="true"
-      className="pointer-events-none flex size-4 shrink-0 items-center justify-center text-sm text-neutral-200 select-none *:[svg]:size-4"
+      className="pointer-events-none flex size-4 shrink-0 items-center justify-center text-sm text-foreground/80 select-none *:[svg]:size-4"
     >
       {sample}
     </span>
@@ -336,10 +336,10 @@ export function LockButton({
       aria-label={`Lock ${label}`}
       aria-pressed={locked}
       className={cn(
-        'absolute top-1/2 right-8 z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-0 transition-[color,background-color,opacity] outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/80 data-[locked=true]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100',
+        'absolute top-1/2 right-8 z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-0 transition-[color,background-color,opacity] outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[locked=true]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100',
         locked
-          ? 'bg-white/14 text-white ring-1 ring-white/20'
-          : 'text-neutral-400 hover:bg-white/10 hover:text-white'
+          ? 'bg-accent text-accent-foreground ring-1 ring-input'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground'
       )}
       data-locked={locked}
       onClick={onToggle}

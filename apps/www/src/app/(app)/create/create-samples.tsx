@@ -76,7 +76,7 @@ export const baseSamples: Record<PlateRegistryBase, React.ReactNode> = {
 
 const swatch = (color: string) => (
   <span
-    className="size-3 rounded-full ring-1 ring-white/20"
+    className="size-3 rounded-full ring-1 ring-input"
     style={{ backgroundColor: color }}
   />
 );
@@ -158,8 +158,8 @@ export const iconLibrarySamples: Record<
         fill="currentColor"
       />
       <path
+        className="fill-card"
         d="m17.884 9.076 1.5-2.488 6.97 6.977-2.492 1.494zm-7.96 3.127 7.814-.909 3.91 3.66-.974 7.287-9.582 2.159a3.06 3.06 0 0 1-2.17-.329l5.244-4.897c.91.407 2.003.142 2.587-.626.584-.77.488-1.818-.226-2.484s-1.84-.755-2.664-.21c-.823.543-1.107 1.562-.67 2.412l-5.245 4.89a2.53 2.53 0 0 1-.339-2.017z"
-        fill="#fff"
       />
     </svg>
   ),

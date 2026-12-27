@@ -89,7 +89,7 @@ function CreateClientInner({
         className="flex min-h-0 flex-1 flex-col gap-(--gap) p-(--gap) pt-[calc(var(--gap)*0.25)] md:flex-row-reverse"
         data-slot="designer"
       >
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-muted/50 ring-1 ring-border dark:bg-muted/25 dark:ring-white/12">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-muted/50 ring-1 ring-border dark:bg-muted/25">
           <StarterStrip
             editor={config.editor}
             onSelect={(editor) => pick({ editor })}

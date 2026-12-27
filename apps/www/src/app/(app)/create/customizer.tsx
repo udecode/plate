@@ -110,7 +110,7 @@ export function Customizer({
   );
   const desktopGetCodeButton = (
     <Button
-      className="h-9 w-full bg-neutral-50 font-medium text-neutral-950 shadow-xs hover:bg-neutral-200"
+      className="w-full"
       onClick={() => setGetCodeOpen(true)}
       type="button"
     >
@@ -131,7 +131,7 @@ export function Customizer({
     <>
       <aside
         aria-label="Customize editor"
-        className="dark isolate z-10 hidden min-h-0 w-(--customizer-width) shrink-0 flex-col self-stretch overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-neutral-950/95 text-sm text-neutral-100 shadow-sm ring-1 ring-white/12 md:flex dark:bg-card/95 dark:ring-white/14"
+        className="dark isolate z-10 hidden min-h-0 w-(--customizer-width) shrink-0 flex-col self-stretch overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-card text-sm text-card-foreground shadow-sm ring-1 ring-border md:flex"
         data-slot="card"
       >
         <div
@@ -140,7 +140,9 @@ export function Customizer({
         >
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-medium text-neutral-400">Editor</h2>
+              <h2 className="text-xs font-medium text-muted-foreground">
+                Editor
+              </h2>
               <CreateMenu
                 canRedo={canRedo}
                 canUndo={canUndo}
@@ -155,34 +157,34 @@ export function Customizer({
             <EditorGrid config={config} onPick={onPick} />
             <ProBridge />
           </section>
-          <div aria-hidden="true" className="-mx-3 h-px shrink-0 bg-white/10" />
+          <div aria-hidden="true" className="-mx-3 h-px shrink-0 bg-border" />
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-medium text-neutral-400">
+            <h2 className="text-xs font-medium text-muted-foreground">
               Stack &amp; Theme
             </h2>
             {stackRows}
           </section>
         </div>
         <div
-          className="mt-auto flex flex-col gap-2 border-t border-white/10 bg-white/[0.02] p-3"
+          className="mt-auto flex flex-col gap-2 border-t bg-muted/30 p-3"
           data-slot="card-footer"
         >
           <div className="grid grid-cols-2 gap-2">
             <Button
-              className="border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+              className="shadow-none"
               onClick={() => actions.setPresetOpen(true)}
               size="sm"
               type="button"
-              variant="ghost"
+              variant="outline"
             >
               Open Preset
             </Button>
             <Button
-              className="border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+              className="shadow-none"
               onClick={actions.randomize}
               size="sm"
               type="button"
-              variant="ghost"
+              variant="outline"
             >
               Shuffle
             </Button>
@@ -208,7 +210,7 @@ export function Customizer({
             Customize
           </SheetTrigger>
           <SheetBackdrop className="bg-black/50" />
-          <SheetContent className="dark flex max-h-[85dvh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl bg-neutral-950 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-neutral-100 shadow-lg ring-1 ring-white/15 outline-none">
+          <SheetContent className="dark flex max-h-[85dvh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-card-foreground shadow-lg ring-1 ring-border outline-none">
             <MobileCustomizeSheet
               config={config}
               locked={locked}

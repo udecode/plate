@@ -107,9 +107,7 @@ export function ReportPage({
           href={`/${section}.md`}
         >
           <FileTextIcon aria-hidden className="size-4" />
-          <span className="sr-only sm:not-sr-only">
-            {sections[section]} Markdown
-          </span>
+          <span className="sr-only sm:not-sr-only">View as Markdown</span>
         </a>
       </nav>
       <header

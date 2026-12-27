@@ -17,7 +17,7 @@ const itemClassName =
   "relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm text-popover-foreground outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-40 data-highlighted:bg-accent data-highlighted:text-accent-foreground pointer-coarse:min-h-11 pointer-coarse:gap-3 pointer-coarse:pl-3 pointer-coarse:text-base [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 
 const contentClassName =
-  'cn-menu-target dark no-scrollbar fixed max-h-(--available-height) w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-neutral-950/95 p-1 text-neutral-100 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl outline-none dark:bg-neutral-900/95';
+  'cn-menu-target dark no-scrollbar fixed max-h-(--available-height) w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover/95 p-1 text-popover-foreground shadow-2xl ring-1 ring-input backdrop-blur-xl outline-none';
 
 export function Picker({
   modal = false,
@@ -33,7 +33,7 @@ export function PickerTrigger({
   return (
     <MenuPrimitive.MenuTrigger
       className={cn(
-        'relative w-full min-w-0 cursor-pointer touch-manipulation rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none select-none hover:bg-white/[0.07] hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-default disabled:opacity-50 data-open:bg-white/10 data-open:ring-white/25 pointer-coarse:min-h-11',
+        'relative w-full min-w-0 cursor-pointer touch-manipulation rounded-lg bg-muted/50 px-2.5 py-1.5 text-left ring-1 ring-border transition-[background-color,box-shadow] outline-none select-none hover:bg-muted hover:ring-input focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 data-open:bg-accent data-open:ring-input pointer-coarse:min-h-11',
         className
       )}
       render={(triggerProps) => (

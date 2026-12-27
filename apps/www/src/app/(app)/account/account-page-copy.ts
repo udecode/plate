@@ -84,7 +84,7 @@ export const COPY = {
     errSignOut: '退出登录失败，请重试。',
     expect200: '预期返回 200，并显示你的组织与方案。',
     founderSetupLead: '需要协助完成配置？',
-    founderSetupLink: '预约免费 15 分钟创始人通话',
+    founderSetupLink: '预约免费 15 分钟创始人配置通话',
     googleManagerNote:
       '你无需 GitHub 账号，输入开发者的 GitHub 用户名即可邀请。',
     googleUnavailable: 'Google 登录暂未在 api.platejs.org 上启用。',
@@ -226,7 +226,7 @@ export const COPY = {
     errSignOut: 'Could not sign out. Please retry.',
     expect200: 'Expect 200 with your org and active tier.',
     founderSetupLead: 'Want help with setup?',
-    founderSetupLink: 'Book a free 15-min founder call',
+    founderSetupLink: 'Book a free 15-min founder setup call',
     googleManagerNote:
       'You do not need a GitHub account. Invite developers by GitHub username.',
     googleUnavailable: 'Google sign-in is not enabled on api.platejs.org yet.',
@@ -256,7 +256,7 @@ export const COPY = {
     linkGitHubToClaimSeat: 'Link GitHub to claim your seat.',
     linkingGitHub: 'Redirecting to GitHub...',
     manageBilling: 'Manage billing',
-    mintFirst: 'Mint your first key ↓',
+    mintFirst: 'Create your first key ↓',
     neverUsed: 'Never used',
     noGithub: 'No GitHub linked',
     noKeys: 'No keys yet. Name one above and create it.',
@@ -297,7 +297,7 @@ export const COPY = {
     signInHeading: 'Sign in to Plate',
     signInLead: 'Manage your plan, API keys, and org GitHub seats.',
     signInManagers:
-      'Managers can use Google alone to manage billing, mint keys, and invite developers.',
+      'Managers can use Google alone to manage billing, create keys, and invite developers.',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     soloNote:

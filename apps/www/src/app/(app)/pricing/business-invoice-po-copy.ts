@@ -9,7 +9,7 @@ export const COPY = {
     copied: '已复制 PO 申请单',
     copyButton: '复制申请内容',
     description:
-      '填写采购单号（PO）与可选税号即可申请发票；如需沟通，可预约 15 分钟创始人通话。',
+      '填写采购单号（PO）与可选税号即可申请发票，也可预约 15 分钟尽调沟通。',
     emailSubmit: '生成邮件发送发票 / PO 申请',
     facts: [
       { label: '计费', value: '预付年付，不含税' },
@@ -27,8 +27,7 @@ export const COPY = {
     submitApi: '提交预付发票与 PO 申请',
     submitting: '正在提交…',
     successPrefix: '已登记预付发票申请（参考编号：',
-    successSuffix:
-      '）。权限将在发票款项清算（invoice.paid）后开通，未付款发票不会提前授予访问权限。',
+    successSuffix: '）。款项到账后即开通权限。',
     termsLink: '查看标准条款与许可',
     validationError:
       '请完整填写公司法定全称（2-160 字符）、有效账单邮箱、PO 单号（1-80 字符）并勾选同意标准条款。',
@@ -47,7 +46,7 @@ export const COPY = {
     copied: 'Copied PO request',
     copyButton: 'Copy request',
     description:
-      'Send your PO number (and optional VAT ID) to get an invoice, with an optional 15-min founder call.',
+      'Send your PO number (and optional VAT ID) to get an invoice, with an optional 15-min diligence call.',
     emailSubmit: 'Open pre-filled Invoice & PO email',
     facts: [
       { label: 'Billing', value: 'Prepaid annually, excl. VAT' },
@@ -65,8 +64,7 @@ export const COPY = {
     submitApi: 'Request prepaid invoice ($4,990/yr)',
     submitting: 'Submitting…',
     successPrefix: 'Prepaid invoice request recorded (ref ',
-    successSuffix:
-      '). Access activates only once invoice payment clears (invoice.paid); unpaid invoices never provision access early.',
+    successSuffix: '). Access starts when payment clears.',
     termsLink: 'Standard Terms & License',
     validationError:
       'Enter a company legal name (2-160 chars), valid billing email, PO number (1-80 chars), and accept the standard Terms.',

@@ -138,7 +138,7 @@ export const COPY = {
       },
       {
         answer:
-          '现有 €299 Personal 买家将保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191）。现有 €799 Teams 买家将保留终身 Pro 权限并自动升级为不限组织开发者。两者均保留原有客户项目使用权，并享 Business 8 折（20% 折扣）。在 platejs.org/account 管理终身访问权限。',
+          '现有 €299 Personal 买家将保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191）。现有 €799 Teams 买家将保留终身 Pro 权限并自动升级为不限组织开发者。两者均保留原有客户项目使用权，并享 Business 8 折（20% 折扣）。',
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
@@ -198,9 +198,9 @@ export const COPY = {
     switcher: '选择方案',
     tiersLabel: '定价方案',
     buildsOn: '基于 ',
-    trustLine: '1 组织，不限开发者与应用 · 保留已安装代码 · 零托管',
+    trustLine: '1 组织，不限开发者与应用 · 保留已安装代码 · 自托管',
     trustLineMobile: '1 组织，不限开发者与应用 · 保留代码',
-    trustLineMobileSecond: '零托管',
+    trustLineMobileSecond: '自托管',
     trustLinePrefix: 'Pro 与 Business：',
     yearUnit: '/年',
   },
@@ -219,7 +219,7 @@ export const COPY = {
       dismiss: 'Dismiss notice',
       success: [
         'Subscription active',
-        'Your subscription is active. Open your account to mint org API keys and invite teammates.',
+        'Your subscription is active. Open your account to create org API keys and invite teammates.',
       ],
     },
     closing: {
@@ -229,7 +229,7 @@ export const COPY = {
     },
     compare: {
       heading: 'Compare plans',
-      link: 'Plate vs. other editors',
+      link: 'Plate vs other editors',
       subtitle: 'Every plan builds on the same MIT core.',
     },
     copyIntake: 'Copy AI intake prompt',
@@ -294,9 +294,9 @@ export const COPY = {
     tiersLabel: 'Pricing tiers',
     buildsOn: 'Builds on ',
     trustLine:
-      '1 org, unlimited devs & apps · Keep installed code · Zero hosting',
+      '1 org, unlimited devs & apps · Keep installed code · Self-hosted',
     trustLineMobile: '1 org, unlimited devs & apps · Keep code',
-    trustLineMobileSecond: 'Zero hosting',
+    trustLineMobileSecond: 'Self-hosted',
     trustLinePrefix: 'Pro & Business: ',
     yearUnit: '/yr',
   },

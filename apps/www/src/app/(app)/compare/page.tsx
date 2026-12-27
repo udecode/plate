@@ -7,7 +7,7 @@ import { getBenchmark } from '@/lib/bench/loader';
 
 const title = 'Compare rich-text editors';
 const description =
-  'See how each editor stores content, renders its interface and handles collaboration. Open a comparison for migration notes and paired benchmarks.';
+  'See how each editor stores content, renders its interface and handles collaboration. Open a comparison for migration notes, plus paired benchmarks where available.';
 
 export const metadata = reportMetadata('compare', title, description);
 

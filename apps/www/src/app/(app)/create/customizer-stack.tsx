@@ -115,8 +115,10 @@ export function StackRows({
                   row.lock && 'pe-8 pointer-coarse:pe-12'
                 )}
               >
-                <span className="text-xs/4 text-neutral-400">{row.label}</span>
-                <span className="truncate text-sm font-medium text-neutral-50">
+                <span className="text-xs/4 text-muted-foreground">
+                  {row.label}
+                </span>
+                <span className="truncate text-sm font-medium text-foreground">
                   {row.value}
                 </span>
               </span>
@@ -144,9 +146,9 @@ export function StackRows({
           if (!open) onPreviewEnd();
         }}
       >
-        <PickerTrigger className="flex h-9 items-center justify-between gap-2 py-0 text-sm font-medium text-neutral-50">
+        <PickerTrigger className="flex h-9 items-center justify-between gap-2 py-0 text-sm font-medium text-foreground">
           More
-          <span className="truncate text-xs font-normal text-neutral-300">
+          <span className="truncate text-xs font-normal text-foreground/80">
             Color, fonts, menu, RTL
           </span>
         </PickerTrigger>
@@ -155,7 +157,7 @@ export function StackRows({
             <PickerSub key={row.name}>
               <PickerSubTrigger>
                 <span className="shrink-0">{row.label}</span>
-                <span className="ms-auto min-w-0 truncate text-xs text-neutral-400">
+                <span className="ms-auto min-w-0 truncate text-xs text-muted-foreground">
                   {row.value}
                 </span>
               </PickerSubTrigger>
@@ -174,7 +176,7 @@ export function StackRows({
             value="rtl"
           >
             <span className="shrink-0">RTL</span>
-            <span className="ms-auto text-xs text-neutral-400">
+            <span className="ms-auto text-xs text-muted-foreground">
               {config.rtl ? 'On' : 'Off'}
             </span>
           </PickerCheckboxItem>
@@ -194,7 +196,7 @@ export function EditorGrid({
   return (
     <div
       aria-label="Editor"
-      className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.04] p-1 ring-1 ring-white/8"
+      className="grid grid-cols-2 gap-1 rounded-xl bg-muted/50 p-1 ring-1 ring-border"
       role="group"
     >
       {PLATE_CREATE_EDITORS.map((item) => {
@@ -205,10 +207,10 @@ export function EditorGrid({
             key={item.name}
             aria-pressed={active}
             className={cn(
-              'h-8 cursor-pointer truncate rounded-lg px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/80',
+              'h-8 cursor-pointer truncate rounded-lg px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
               active
-                ? 'bg-white/16 font-medium text-white shadow-xs ring-1 ring-white/25'
-                : 'text-neutral-300 hover:bg-white/[0.06] hover:text-white'
+                ? 'bg-accent font-medium text-accent-foreground shadow-xs ring-1 ring-input'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             )}
             onClick={() => onPick({ editor: item.name })}
             title={item.description}

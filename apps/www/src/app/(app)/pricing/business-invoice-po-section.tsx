@@ -93,7 +93,7 @@ export function BusinessInvoicePoSection({
         `VAT / Tax ID: ${vatId.trim() || 'N/A'}`,
         `Belgian B2B Peppol e-invoice needed: ${showPeppolNote ? 'Yes (BE VAT)' : 'No'}`,
         'Plan: Plate Business Annual ($4,990/yr excl. VAT, 1 org unlimited devs & own apps)',
-        'Terms: Standard click-through Plate Business Terms accepted (prepaid; access provisions on cleared payment).',
+        'Terms: Standard click-through Plate Business Terms accepted (prepaid; access starts when payment clears).',
       ].join('\n'),
     [billingEmail, companyLegalName, poNumber, showPeppolNote, vatId]
   );

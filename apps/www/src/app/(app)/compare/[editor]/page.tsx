@@ -5,7 +5,8 @@ import { notFound } from 'next/navigation';
 import { Comparison, PeerResults } from '@/components/bench/comparison';
 import { ReportPage, reportMetadata } from '@/components/bench/report';
 import { getBenchmark } from '@/lib/bench/loader';
-import { cn } from '@/lib/utils';
+
+import { PeerSwitcher } from './peer-switcher';
 
 type Props = { params: Promise<{ editor: string }> };
 
@@ -37,34 +38,6 @@ const MIGRATION_GUIDE_HREF = {
   tiptap: '/docs/migrate/tiptap',
 } as const;
 
-function PeerSwitcher({ current }: { current: string }) {
-  return (
-    <nav
-      aria-labelledby="peer-switcher"
-      className="flex flex-wrap items-center gap-2 text-sm"
-    >
-      <span className="text-muted-foreground max-sm:w-full" id="peer-switcher">
-        Plate vs
-      </span>
-      {getBenchmark().peers.map(({ id, name }) => (
-        <Link
-          key={id}
-          aria-current={id === current ? 'page' : undefined}
-          className={cn(
-            'extend-touch-target inline-flex items-center rounded-md px-2.5 py-1.5 font-medium transition-colors max-sm:min-h-10',
-            id === current
-              ? 'bg-muted text-foreground'
-              : 'text-muted-foreground hover:bg-surface hover:text-foreground'
-          )}
-          href={`/compare/${id}`}
-        >
-          {name}
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
 export default async function EditorPage(props: Props) {
   const peer = await getPeer(props);
   const migrateHref =
@@ -84,7 +57,10 @@ export default async function EditorPage(props: Props) {
         </Link>
       }
     >
-      <PeerSwitcher current={peer.id} />
+      <PeerSwitcher
+        current={peer.id}
+        peers={getBenchmark().peers.map(({ id, name }) => ({ id, name }))}
+      />
       <Comparison peers={[peer]} />
       <div className="grid gap-7 sm:grid-cols-2 sm:gap-10">
         <section>
