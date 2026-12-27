@@ -1,52 +1,400 @@
-import type { Descendant } from '../core/types';
+import type { Descendant, ElementNode } from '../core/types';
 import {
-  createFallbackBlocks,
-  createImportedElement,
-  createMentionOrFallback,
+  fallbackBlocks,
+  element,
+  mention,
   dropProp,
-  incrementNodeCount,
+  listBlocks,
+  plainText,
+  countNode,
+  isBlockElement,
+  isElementNode,
   isRecord,
   isTextNode,
-  mapIndexedNodes,
   pickKey,
-  readBooleanField,
-  readFirstOptionalString,
-  readNonEmptyString,
-  readOptionalIndent,
-  readOptionalStringField,
-  readPositiveNumber,
+  readBool,
+  readColumnWidths,
+  firstString,
+  nonEmpty,
+  readIndent,
+  optionalString,
+  positive,
+  readWidth,
   readSpanOrStart,
-  readStringField,
-  recordDiagnostic,
-  warnNonEmptyChildren,
-  warnUnknownKeys,
+  readString,
+  diagnose,
+  checkEmpty,
+  checkKeys,
   withDepth,
 } from './import-core.internal';
-import { dispatchTypedNode } from './import-custom-mappers.internal';
+import { dispatchNode } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';
-import { runImportPipeline } from './import-pipeline.internal';
 import {
-  convertSlateList,
-  convertSlateMedia,
-  convertSlateTable,
-  hasInlineSibling,
-  readNodeType,
-  resolveListKind,
-  resolveSlateAlias,
-  warnSlateKeys,
-  type SlateConvertNode,
-  type SlateConvertNodes,
-} from './import-slate-blocks.internal';
+  type Frame,
+  importDialect,
+  importTable,
+  type Dialect,
+} from './import-pipeline.internal';
 import type {
   ImportExternalDocumentOptions,
   ImportExternalDocumentResult,
   ImportState,
-  UnknownRecord,
+  Fields,
 } from './import-types.internal';
 
 type S = ImportState;
-type R = UnknownRecord;
+type R = Fields;
 
+const SLATE_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  a: 'link',
+  'block-quote': 'blockquote',
+  'code-block': 'codeBlock',
+  code_block: 'codeBlock',
+  'horizontal-rule': 'horizontalRule',
+  hr: 'horizontalRule',
+  img: 'image',
+  'inline-equation': 'inlineEquation',
+  'media-embed': 'mediaEmbed',
+  p: 'paragraph',
+  'thematic-break': 'horizontalRule',
+  todo: 'check-list-item',
+};
+
+const LIST_KIND_BY_TYPE: Readonly<
+  Record<string, 'bulleted' | 'numbered' | 'task'>
+> = {
+  'bulleted-list': 'bulleted',
+  'check-list': 'task',
+  'numbered-list': 'numbered',
+  ol: 'numbered',
+  'ordered-list': 'numbered',
+  'task-list': 'task',
+  tl: 'task',
+  ul: 'bulleted',
+};
+
+const TABLE_SECTION_RE = /^t(?:body|foot|head)$/u;
+const LIST_ITEM_CONTENT_RE = /^(?:lic|p|paragraph)$/u;
+const SLATE_INLINE_TYPE_RE =
+  /^(?:a|inline-equation|inlineEquation|link|mention)$/u;
+
+type SlateConvertNode = (
+  rawNode: unknown,
+  path: string,
+  listIndent: number,
+  inlineContext?: boolean
+) => Descendant[];
+
+type SlateConvertNodes = (
+  nodes: readonly unknown[],
+  path: string,
+  listIndent: number,
+  inlineContext?: boolean
+) => Descendant[];
+
+const resolveSlateAlias = (type: string): string =>
+  Object.hasOwn(SLATE_TYPE_ALIASES, type) ? SLATE_TYPE_ALIASES[type] : type;
+
+const resolveListKind = (
+  type: string
+): 'bulleted' | 'numbered' | 'task' | undefined =>
+  Object.hasOwn(LIST_KIND_BY_TYPE, type) ? LIST_KIND_BY_TYPE[type] : undefined;
+
+const isElementRecord = (v: unknown): v is R & { children: unknown[] } =>
+  isRecord(v) && Array.isArray(v.children);
+
+const readNodeType = (rec: R, fallback: string): string =>
+  typeof rec.type === 'string' ? rec.type : fallback;
+
+const hasInlineSibling = (raw: readonly unknown[]): boolean =>
+  raw.some(
+    (c) =>
+      isRecord(c) &&
+      ((typeof c.text === 'string' && !Array.isArray(c.children)) ||
+        (typeof c.type === 'string' && SLATE_INLINE_TYPE_RE.test(c.type)))
+  );
+
+const warnSlateKeys = (s: S, rec: R, p: string, t: string, extra = ''): void =>
+  checkKeys(s, rec, p, t, `children id type ${extra}`);
+
+const hasMarksOrLinks = (nodes: readonly Descendant[]): boolean =>
+  nodes.some((n) =>
+    isTextNode(n)
+      ? Object.keys(n).some(
+          (k) => k !== 'text' && n[k] !== undefined && n[k] !== false
+        )
+      : isElementNode(n) &&
+        (n.type !== 'paragraph' || hasMarksOrLinks(n.children))
+  );
+
+const listItem = (
+  s: S,
+  rawItem: R,
+  ip: string,
+  it: string,
+  listType: 'bulleted' | 'numbered' | 'task',
+  indent: number,
+  listStart: number | undefined,
+  convertNode: SlateConvertNode,
+  convertNodes: SlateConvertNodes
+) => {
+  warnSlateKeys(s, rawItem, ip, it, 'checked');
+  const rawKids = rawItem.children as unknown[];
+  const checkedProp = readBool(s, rawItem.checked, `${ip}.checked`, it);
+  const isTask =
+    listType === 'task' ||
+    resolveSlateAlias(it) === 'check-list-item' ||
+    checkedProp !== undefined;
+
+  const blocks: ElementNode[] = [];
+  let run: Descendant[] = [];
+  let usedId = false;
+  const hasId = nonEmpty(rawItem.id) !== undefined;
+  const takeId = () => {
+    if (!usedId && hasId) {
+      usedId = true;
+      return rawItem.id;
+    }
+    return undefined;
+  };
+  const flush = () => {
+    if (run.length === 0) return;
+    const props = blocks.length === 0 ? { id: takeId() } : undefined;
+    blocks.push(element('paragraph', ip, it, props, run) as ElementNode);
+    run = [];
+  };
+
+  for (let ci = 0; ci < rawKids.length; ci += 1) {
+    const child = rawKids[ci];
+    const cp = `${ip}.children[${ci}]`;
+    const subKind =
+      isRecord(child) && typeof child.type === 'string'
+        ? resolveListKind(child.type)
+        : undefined;
+    if (subKind) {
+      flush();
+      const sub = child as R;
+      const subOut = withDepth(s, cp, sub.type as string, () =>
+        slateList(s, sub, cp, subKind, indent + 1, convertNode, convertNodes)
+      );
+      for (const b of subOut) {
+        if (isBlockElement(b, s)) blocks.push(b);
+      }
+    } else if (
+      isElementRecord(child) &&
+      typeof child.type === 'string' &&
+      LIST_ITEM_CONTENT_RE.test(child.type)
+    ) {
+      flush();
+      warnSlateKeys(s, child, cp, child.type, 'align textAlign');
+      const id =
+        nonEmpty(child.id) !== undefined
+          ? child.id
+          : blocks.length === 0
+            ? takeId()
+            : undefined;
+      blocks.push(
+        element(
+          'paragraph',
+          cp,
+          child.type,
+          { id, textAlign: child.textAlign ?? child.align },
+          convertNodes(child.children, `${cp}.children`, indent, true),
+          { textAlign: pickKey(child, 'textAlign', 'align') }
+        ) as ElementNode
+      );
+    } else {
+      for (const out of convertNode(child, cp, indent)) {
+        if (isBlockElement(out, s)) {
+          flush();
+          if (blocks.length === 0 && out.id === undefined && hasId && !usedId) {
+            usedId = true;
+            blocks.push({ ...out, id: rawItem.id } as ElementNode);
+          } else {
+            blocks.push(out);
+          }
+        } else {
+          run.push(out);
+        }
+      }
+    }
+  }
+  flush();
+
+  const res = listBlocks(
+    s,
+    blocks,
+    {
+      checked: isTask ? (checkedProp ?? false) : undefined,
+      indent,
+      listStart,
+      listType: isTask ? 'task' : listType,
+    },
+    ip,
+    it,
+    {
+      emptyBlock: () =>
+        element('paragraph', ip, it, {
+          id: takeId(),
+        }) as ElementNode,
+    }
+  );
+  if (hasId && !usedId) dropProp(s, `${ip}.id`, it);
+  return res;
+};
+
+const slateList = (
+  s: S,
+  rawList: R,
+  p: string,
+  listType: 'bulleted' | 'numbered' | 'task',
+  indent: number,
+  convertNode: SlateConvertNode,
+  convertNodes: SlateConvertNodes
+): Descendant[] => {
+  const lt = readNodeType(rawList, 'list');
+  warnSlateKeys(s, rawList, p, lt, 'listStart start');
+  if (nonEmpty(rawList.id) !== undefined) dropProp(s, `${p}.id`, lt);
+  const startKey = pickKey(rawList, 'start', 'listStart');
+  let listStart: number | undefined;
+  if (listType === 'numbered') {
+    listStart = readSpanOrStart(s, rawList[startKey], `${p}.${startKey}`, lt);
+  } else if (rawList[startKey] != null && rawList[startKey] !== 1) {
+    dropProp(s, `${p}.${startKey}`, lt);
+  }
+  const items = Array.isArray(rawList.children) ? rawList.children : [];
+  return items.flatMap((rawItemInput, i) => {
+    const ip = `${p}.children[${i}]`;
+    return dispatchNode(
+      s,
+      rawItemInput,
+      ip,
+      (nodes, _rec, it) =>
+        withDepth(s, ip, it, () =>
+          convertNodes(nodes, `${ip}.children`, indent)
+        ),
+      (rawItem, it) => {
+        const res = listItem(
+          s,
+          rawItem,
+          ip,
+          it,
+          listType,
+          indent,
+          listStart,
+          convertNode,
+          convertNodes
+        );
+        if (res.consumedStart) listStart = undefined;
+        return res.blocks;
+      },
+      {
+        defaultType: 'list-item',
+        requireChildrenArray: true,
+        unknownType: 'list-item',
+      }
+    );
+  });
+};
+
+function slateTable(frame: Frame) {
+  const { s, raw, p, t } = frame;
+  warnSlateKeys(s, raw, p, t, 'colSizes columnWidths');
+  return importTable(frame, {
+    preserveId: true,
+    wrap(node, path, type) {
+      if (!TABLE_SECTION_RE.test(type)) return false;
+      warnSlateKeys(s, node, path, type);
+      if (nonEmpty(node.id) !== undefined) dropProp(s, `${path}.id`, type);
+      return true;
+    },
+    row(node, path, type) {
+      warnSlateKeys(s, node, path, type, 'height size');
+      const k = pickKey(node, 'height', 'size');
+      return {
+        height: readWidth(s, node[k], `${path}.${k}`, type),
+        id: node.id,
+      };
+    },
+    cell(node, path, type) {
+      warnSlateKeys(
+        s,
+        node,
+        path,
+        type,
+        'background backgroundColor colSpan colspan header rowSpan rowspan'
+      );
+      const span = (k: string) =>
+        readSpanOrStart(s, node[k], `${path}.${k}`, type);
+      const header = readBool(s, node.header, `${path}.header`, type);
+      return {
+        backgroundColor: node.backgroundColor ?? node.background,
+        colSpan: span(pickKey(node, 'colSpan', 'colspan')),
+        header:
+          type === 'table-header' || type === 'th' || header === true
+            ? true
+            : undefined,
+        id: node.id,
+        rowSpan: span(pickKey(node, 'rowSpan', 'rowspan')),
+      };
+    },
+    inline: hasInlineSibling,
+    cellKeys: (node) => ({
+      backgroundColor: pickKey(node, 'backgroundColor', 'background'),
+    }),
+    widths() {
+      const k = pickKey(raw, 'columnWidths', 'colSizes');
+      return readColumnWidths(s, raw[k], `${p}.${k}`, t, true);
+    },
+  });
+}
+const slateMedia = (
+  s: S,
+  kind: string,
+  raw: R,
+  p: string,
+  t: string,
+  kids: readonly unknown[],
+  convertNodes: SlateConvertNodes
+): Descendant[] => {
+  const cp = `${p}.children`;
+  warnSlateKeys(s, raw, p, t, 'alt caption name provider src url width');
+  const cap = raw.caption;
+  if (cap !== undefined || kind !== 'image') {
+    checkEmpty(s, kids, cp, t, true);
+  }
+  const readCapNodes = (nodes: readonly unknown[], capPath: string) => {
+    const capNodes = convertNodes(nodes, capPath, 0, true);
+    if (hasMarksOrLinks(capNodes)) diagnose(s, 'dropped-mark', capPath, t);
+
+    return plainText(capNodes, s);
+  };
+  let captionText = '';
+  if (typeof cap === 'string') {
+    captionText = cap;
+  } else if (Array.isArray(cap)) {
+    captionText = readCapNodes(cap, `${p}.caption`);
+  } else if (cap != null) {
+    dropProp(s, `${p}.caption`, t);
+  } else if (kind === 'image') {
+    captionText = withDepth(s, p, t, () => readCapNodes(kids, cp));
+  }
+  const optStr = (k: string) => optionalString(s, raw[k], `${p}.${k}`, t);
+  const width = readWidth(s, raw.width, `${p}.width`, t, true);
+  const props = {
+    alt: optStr('alt'),
+    id: raw.id,
+    name: optStr('name'),
+    provider: optStr('provider'),
+    url: raw.url ?? raw.src,
+    width,
+  };
+  return [
+    element(kind, p, t, props, [{ text: captionText }], {
+      url: pickKey(raw, 'url', 'src'),
+    }),
+  ];
+};
 const SLATE_CSS_MAP: Readonly<Record<string, string>> = {
   background: 'backgroundColor',
   backgroundColor: 'backgroundColor',
@@ -79,7 +427,7 @@ const extractSlateCodeText = (
     const child = raw[i];
     const cp = `${p}[${i}]`;
     if (!isRecord(child)) {
-      recordDiagnostic(s, 'unsupported-node', cp, 'unknown');
+      diagnose(s, 'unsupported-node', cp, 'unknown');
       continue;
     }
     if (typeof child.text === 'string' && !Array.isArray(child.children)) {
@@ -88,7 +436,7 @@ const extractSlateCodeText = (
           (k) => k !== 'text' && child[k] !== undefined && child[k] !== false
         )
       ) {
-        recordDiagnostic(s, 'dropped-mark', cp, t);
+        diagnose(s, 'dropped-mark', cp, t);
       }
       cur += child.text;
     } else if (Array.isArray(child.children)) {
@@ -99,305 +447,192 @@ const extractSlateCodeText = (
       }
       lines.push(extractSlateCodeText(s, child.children, `${cp}.children`, t));
     } else {
-      recordDiagnostic(s, 'unsupported-node', cp, t);
+      diagnose(s, 'unsupported-node', cp, t);
     }
   }
   if (cur) lines.push(cur);
   return lines.join('\n');
 };
 
-const convertSlateBuiltInNode = (
-  s: S,
-  raw: R,
-  p: string,
-  t: string,
-  listIndent: number,
-  inline: boolean | undefined,
-  convertNode: SlateConvertNode,
-  convertNodes: SlateConvertNodes
-): Descendant[] => {
-  const ct = resolveSlateAlias(t);
-  const kids = raw.children as unknown[];
-  const cp = `${p}.children`;
+const slateKeys: Record<string, string> = {
+  blockquote: '',
+  callout: 'backgroundColor icon variant',
+  details: 'open',
+  summary: 'level',
+  codeBlock: 'lang language',
+  horizontalRule: '',
+  'check-list-item': 'checked indent',
+  link: 'href target url',
+  mention: 'character label ref value',
+  equation: 'latex tex texExpression',
+  inlineEquation: 'latex tex texExpression',
+  heading: 'align level textAlign',
+  paragraph: 'align checked indent listStart listType textAlign',
+};
+function slateNode(frame: Frame) {
+  const {
+    raw,
+    p,
+    t,
+    s,
+    walk,
+    visit,
+    children,
+    emit,
+    kids,
+    cp,
+    indent,
+    inline,
+  } = frame;
   const { id } = raw;
-  const convertKids = (nextIndent: number, childInline?: boolean) =>
-    withDepth(s, p, t, () => convertNodes(kids, cp, nextIndent, childInline));
-  const emit = (
-    type: string,
-    props?: R,
-    children?: readonly unknown[],
-    keyMap?: Readonly<Record<string, string>>
-  ) => createImportedElement(type, p, t, props, children, keyMap);
-  const checkKeys = (extra = '') => warnSlateKeys(s, raw, p, t, extra);
-  const optStr = (k: string) =>
-    readOptionalStringField(s, raw[k], `${p}.${k}`, t);
-  const bool = (k: string) => readBooleanField(s, raw[k], `${p}.${k}`, t);
-
-  const headingAliasLevel = readHeadingAliasLevel(ct);
-  if (
-    ct === 'paragraph' ||
-    ct === 'heading' ||
-    headingAliasLevel !== undefined
-  ) {
-    const isH = ct === 'heading' || headingAliasLevel !== undefined;
-    checkKeys(
-      isH
-        ? 'align level textAlign'
-        : 'align checked indent listStart listType textAlign'
+  const alias = frame.kind;
+  const level = readHeadingAliasLevel(alias);
+  const type = level ? 'heading' : alias;
+  const list = resolveListKind(t);
+  if (list) {
+    return withDepth(s, p, t, () =>
+      slateList(s, raw, p, list, indent + 1, visit, walk)
     );
-    const alignKey = pickKey(raw, 'textAlign', 'align');
-    const textAlign = raw.textAlign ?? raw.align;
-    const rawListType = raw.listType;
-    const listType =
-      rawListType === 'bulleted' ||
-      rawListType === 'numbered' ||
-      rawListType === 'task'
-        ? rawListType
-        : undefined;
-    if (!isH && rawListType != null && !listType) {
-      dropProp(s, `${p}.listType`, t);
-    }
-    const indentVal = isH
-      ? undefined
-      : readOptionalIndent(s, raw.indent, `${p}.indent`, t);
-    const props = isH
-      ? { id, level: headingAliasLevel ?? raw.level ?? 1, textAlign }
-      : {
+  }
+  if (MEDIA_ELEMENT_RE.test(type)) {
+    return slateMedia(s, type, raw, p, t, kids, walk);
+  }
+  if (type === 'table') return slateTable(frame);
+  if (!Object.hasOwn(slateKeys, type)) {
+    return fallbackBlocks(s, t, p, children(indent, inline), id);
+  }
+  warnSlateKeys(s, raw, p, t, slateKeys[type]);
+  const str = (key: string) => optionalString(s, raw[key], `${p}.${key}`, t);
+  const bool = (key: string) => readBool(s, raw[key], `${p}.${key}`, t);
+  const readDepth = () => readIndent(s, raw.indent, `${p}.indent`, t);
+  const body = (props: Fields, keys?: Record<string, string>) => [
+    emit(type, props, children(indent, true), keys),
+  ];
+  switch (type) {
+    case 'heading':
+    case 'paragraph': {
+      const textAlign = raw.textAlign ?? raw.align;
+      const keys = { textAlign: pickKey(raw, 'textAlign', 'align') };
+      if (type === 'heading') {
+        return body({ id, level: level ?? raw.level ?? 1, textAlign }, keys);
+      }
+      const kind = raw.listType;
+      const listType =
+        kind === 'bulleted' || kind === 'numbered' || kind === 'task'
+          ? kind
+          : undefined;
+      if (kind != null && !listType) dropProp(s, `${p}.listType`, t);
+      const depth = readDepth();
+      return body(
+        {
           checked: bool('checked'),
           id,
-          indent: indentVal,
+          indent: depth,
           listStart: readSpanOrStart(s, raw.listStart, `${p}.listStart`, t),
           listType,
           textAlign,
-        };
-    return [
-      emit(
-        isH ? 'heading' : 'paragraph',
-        props,
-        convertKids(listIndent, true),
-        { textAlign: alignKey }
-      ),
-    ];
-  }
-
-  const listKind = resolveListKind(t);
-  if (listKind) {
-    return withDepth(s, p, t, () =>
-      convertSlateList(
-        s,
-        raw,
-        p,
-        listKind,
-        listIndent + 1,
-        convertNode,
-        convertNodes
-      )
-    );
-  }
-  if (MEDIA_ELEMENT_RE.test(ct)) {
-    return convertSlateMedia(s, ct, raw, p, t, kids, convertNodes);
-  }
-  if (ct === 'blockquote') {
-    checkKeys();
-    return [emit(ct, { id }, convertKids(0, hasInlineSibling(kids)))];
-  }
-  if (ct === 'callout') {
-    checkKeys('backgroundColor icon variant');
-    return [
-      emit(
-        ct,
-        {
-          backgroundColor: raw.backgroundColor,
-          icon: optStr('icon'),
-          id,
-          variant: optStr('variant'),
         },
-        convertKids(0, hasInlineSibling(kids))
-      ),
-    ];
-  }
-  if (ct === 'details') {
-    checkKeys('open');
-    return [emit(ct, { id, open: bool('open') }, convertKids(0))];
-  }
-  if (ct === 'summary') {
-    checkKeys('level');
-    const lvl = readPositiveNumber(raw.level, true);
-    if (raw.level != null && (lvl === undefined || lvl > 6)) {
-      dropProp(s, `${p}.level`, t);
+        keys
+      );
     }
-    return [
-      emit(
-        ct,
-        { id, level: lvl && lvl <= 6 ? lvl : undefined },
-        convertKids(0, true)
-      ),
-    ];
-  }
-  if (ct === 'codeBlock') {
-    checkKeys('lang language');
-    return [
-      emit(ct, { id, language: optStr(pickKey(raw, 'language', 'lang')) }, [
-        { text: extractSlateCodeText(s, kids, cp, t) },
-      ]),
-    ];
-  }
-  if (ct === 'horizontalRule') {
-    checkKeys();
-    warnNonEmptyChildren(s, kids, cp, t, true);
-    return [emit(ct, { id })];
-  }
-  if (ct === 'check-list-item') {
-    checkKeys('checked indent');
-    return [
-      emit(
-        'paragraph',
-        {
-          checked: bool('checked') ?? false,
-          id,
-          indent:
-            readOptionalIndent(s, raw.indent, `${p}.indent`, t) ??
-            listIndent + 1,
-          listType: 'task',
-        },
-        convertKids(listIndent, true)
-      ),
-    ];
-  }
-  if (ct === 'table') {
-    return convertSlateTable(s, raw, p, t, kids, convertNodes);
-  }
-  if (ct === 'link') {
-    checkKeys('href target url');
-    return [
-      emit(
-        ct,
-        { id, target: optStr('target'), url: raw.url ?? raw.href },
-        convertKids(listIndent, true),
-        {
-          url: pickKey(raw, 'url', 'href'),
-        }
-      ),
-    ];
-  }
-  if (ct === 'mention') {
-    checkKeys('character label ref value');
-    warnNonEmptyChildren(s, kids, cp, t, true);
-    const label = readFirstOptionalString(s, raw, p, t, 'label', 'character');
-    const ref =
-      readFirstOptionalString(s, raw, p, t, 'ref', 'character', 'value') ??
-      readNonEmptyString(raw.id);
-    return createMentionOrFallback(s, p, t, ref, label, id);
-  }
-  if (ct === 'equation' || ct === 'inlineEquation') {
-    checkKeys('latex tex texExpression');
-    warnNonEmptyChildren(s, kids, cp, t, true);
-    const eqKey = pickKey(raw, 'latex', 'texExpression', 'tex');
-    return [
-      emit(ct, {
+    case 'check-list-item': {
+      const props = {
+        checked: bool('checked') ?? false,
         id,
-        latex: readStringField(s, raw[eqKey], `${p}.${eqKey}`, t),
-      }),
-    ];
+        indent: readDepth() ?? indent + 1,
+        listType: 'task',
+      };
+      return [emit('paragraph', props, children(indent, true))];
+    }
+    case 'link': {
+      return body(
+        { id, target: str('target'), url: raw.url ?? raw.href },
+        { url: pickKey(raw, 'url', 'href') }
+      );
+    }
+    case 'blockquote':
+    case 'callout': {
+      const props =
+        type === 'callout'
+          ? {
+              backgroundColor: raw.backgroundColor,
+              icon: str('icon'),
+              id,
+              variant: str('variant'),
+            }
+          : { id };
+      return [emit(type, props, children(0, hasInlineSibling(kids)))];
+    }
+    case 'details': {
+      return [emit(type, { id, open: bool('open') }, children())];
+    }
+    case 'summary': {
+      const n = positive(raw.level, true);
+      if (raw.level != null && (!n || n > 6)) dropProp(s, `${p}.level`, t);
+      return [
+        emit(
+          type,
+          { id, level: n && n <= 6 ? n : undefined },
+          children(0, true)
+        ),
+      ];
+    }
+    case 'codeBlock': {
+      const language = str(pickKey(raw, 'language', 'lang'));
+      return [
+        emit(type, { id, language }, [
+          { text: extractSlateCodeText(s, kids, cp, t) },
+        ]),
+      ];
+    }
+    default: {
+      checkEmpty(s, kids, cp, t, true);
+      if (type === 'horizontalRule') return [emit(type, { id })];
+      if (type === 'mention') {
+        const label = firstString(s, raw, p, t, 'label', 'character');
+        const ref =
+          firstString(s, raw, p, t, 'ref', 'character', 'value') ??
+          nonEmpty(id);
+        return mention(s, p, t, ref, label, id);
+      }
+      const key = pickKey(raw, 'latex', 'texExpression', 'tex');
+      return [
+        emit(type, { id, latex: readString(s, raw[key], `${p}.${key}`, t) }),
+      ];
+    }
   }
-  return createFallbackBlocks(s, t, p, convertKids(listIndent, inline), id);
-};
+}
 
+const slate: Dialect = {
+  typeMap: SLATE_TYPE_ALIASES,
+  defaultType: 'paragraph',
+  markMap: SLATE_CSS_MAP,
+  childKey: 'children',
+  trimEmpty: true,
+  root(input) {
+    if (Array.isArray(input)) return { nodes: input, path: '$' };
+    if (isRecord(input) && Array.isArray(input.children)) {
+      return {
+        nodes: input.children,
+        path: '$.children',
+        check: (s) => checkKeys(s, input, '$', 'slate', 'children'),
+      };
+    }
+    return undefined;
+  },
+  leaf(s, node, p) {
+    if (isTextNode(node)) {
+      countNode(s, p, 'text');
+      return [{ ...readTextMarks(s, node, p), text: node.text }];
+    }
+    return undefined;
+  },
+  convert: slateNode,
+};
 /** Import a Slate JSON document (`Descendant[]` or `{ children }`) into canonical Plate v54 format. */
 export function importSlate(
   input: unknown,
   options?: ImportExternalDocumentOptions
 ): ImportExternalDocumentResult {
-  const rootChildren = Array.isArray(input)
-    ? input
-    : isRecord(input) && Array.isArray(input.children)
-      ? input.children
-      : null;
-
-  return runImportPipeline(
-    'slate',
-    input,
-    options,
-    rootChildren !== null,
-    (state) => {
-      if (isRecord(input)) {
-        warnUnknownKeys(state, input, '$', 'slate', 'children');
-      }
-
-      const convertNode: SlateConvertNode = (
-        rawNodeInput,
-        nodePath,
-        listIndent,
-        inlineContext
-      ) => {
-        if (!isRecord(rawNodeInput)) {
-          recordDiagnostic(state, 'unsupported-node', nodePath, 'unknown');
-          return [];
-        }
-        if (
-          typeof rawNodeInput.text === 'string' &&
-          !Array.isArray(rawNodeInput.children)
-        ) {
-          incrementNodeCount(state, nodePath, 'text');
-          return [
-            {
-              ...readTextMarks(state, rawNodeInput, nodePath, SLATE_CSS_MAP),
-              text: rawNodeInput.text,
-            },
-          ];
-        }
-        return dispatchTypedNode(
-          state,
-          rawNodeInput,
-          nodePath,
-          (nodes, _rec, t) =>
-            withDepth(state, nodePath, t, () =>
-              convertNodes(
-                nodes,
-                `${nodePath}.children`,
-                listIndent,
-                inlineContext
-              )
-            ),
-          (rec, t) =>
-            convertSlateBuiltInNode(
-              state,
-              rec,
-              nodePath,
-              t,
-              listIndent,
-              inlineContext,
-              convertNode,
-              convertNodes
-            ),
-          {
-            defaultType: 'paragraph',
-            inlineContext,
-            requireChildrenArray: true,
-          }
-        );
-      };
-
-      const convertNodes: SlateConvertNodes = (
-        rawNodes,
-        path,
-        listIndent,
-        inlineContext
-      ) =>
-        mapIndexedNodes(rawNodes, path, (node, np) =>
-          convertNode(node, np, listIndent, inlineContext)
-        );
-
-      const result = convertNodes(
-        rootChildren ?? [],
-        Array.isArray(input) ? '$' : '$.children',
-        0
-      );
-      return result.length === 1 &&
-        isTextNode(result[0]) &&
-        result[0].text === ''
-        ? []
-        : result;
-    }
-  );
+  return importDialect('slate', input, options, slate);
 }

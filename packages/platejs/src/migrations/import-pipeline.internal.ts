@@ -8,26 +8,33 @@ import type {
 } from '../core/types';
 import {
   IMPORT_META,
+  element,
+  mapNodes,
+  fallbackBlocks,
+  withDepth,
+  readArray,
+  readBool,
   INLINE_ELEMENT_RE,
   LIMIT_ERROR,
   createDiagnostic,
-  extractPlainText,
+  plainText,
   groupInlineRuns,
   isBlockElement,
   isElementNode,
   isRecord,
   isTextNode,
-  readNonEmptyString,
-  readPositiveNumber,
-  recordDiagnostic,
+  nonEmpty,
+  positive,
+  diagnose,
   throwLimitExceeded,
   warnUnsafeKey,
 } from './import-core.internal';
+import { dispatchNode } from './import-custom-mappers.internal';
 import {
   URL_ROLE_BY_TYPE,
   VOID_ELEMENT_RE,
   createEmptyTableCell,
-  createParagraphElement,
+  paragraphNode,
   mintNodeId,
   normalizeInlineChildren,
   sanitizeNodeProps,
@@ -40,11 +47,11 @@ import type {
   ImportExternalDocumentResult,
   ImportMetaTuple,
   ImportState,
-  UnknownRecord,
+  Fields,
 } from './import-types.internal';
 
 type S = ImportState;
-type R = UnknownRecord;
+type R = Fields;
 
 const MAX_SAFE_DEPTH = 512;
 const BLOCK_CONTAINER_RE = /^(?:blockquote|callout|tableCell)$/u;
@@ -58,8 +65,8 @@ const fallbackSummaryType = (
   p: string,
   t: string
 ): 'heading' | 'paragraph' => {
-  recordDiagnostic(s, 'fallback-block', p, t);
-  const n = readPositiveNumber(lvl, true);
+  diagnose(s, 'fallback-block', p, t);
+  const n = positive(lvl, true);
   return n !== undefined && n <= 6 ? 'heading' : 'paragraph';
 };
 
@@ -73,11 +80,11 @@ const finalizeElementChildren = (
   t: string
 ): Descendant[] => {
   if (schema?.isVoid(type) || VOID_ELEMENT_RE.test(type)) return [{ text: '' }];
-  if (type === 'codeBlock') return [{ text: extractPlainText(children, s) }];
+  if (type === 'codeBlock') return [{ text: plainText(children, s) }];
   if (BLOCK_CONTAINER_RE.test(type)) {
     return hasBlock
       ? splitBlockAndInlineRuns(s, children)
-      : [createParagraphElement(s, normalizeInlineChildren(s, children))];
+      : [paragraphNode(s, normalizeInlineChildren(s, children))];
   }
   if (type === 'details') {
     const out: Descendant[] = [];
@@ -88,7 +95,7 @@ const finalizeElementChildren = (
     if (hasLead) {
       out.push(children[0]);
     } else {
-      recordDiagnostic(
+      diagnose(
         s,
         'schema-repair',
         p,
@@ -136,7 +143,7 @@ const finalizeElementChildren = (
 const finalizeNodes = (
   s: S,
   schema: CompiledSchema | undefined,
-  rawNodes: readonly unknown[],
+  nodes: readonly unknown[],
   parentType: string,
   depth: number,
   fbPath = '$',
@@ -147,16 +154,9 @@ const finalizeNodes = (
   const out: Descendant[] = [];
   const allowedMarks = schema?.nodes.get(parentType)?.marks;
 
-  for (const raw of rawNodes) {
+  for (const raw of nodes) {
     if (!isRecord(raw)) {
-      recordDiagnostic(
-        s,
-        'custom-node',
-        fbPath,
-        fbType,
-        'lossy',
-        'Invalid child node'
-      );
+      diagnose(s, 'custom-node', fbPath, fbType, 'lossy', 'Invalid child node');
       continue;
     }
     const meta = (raw as Record<PropertyKey, unknown>)[IMPORT_META] as
@@ -166,7 +166,7 @@ const finalizeNodes = (
     const t = meta?.[1] ?? (typeof raw.type === 'string' ? raw.type : fbType);
     const isLeaf = isTextNode(raw);
     if (!isLeaf && !isElementNode(raw)) {
-      recordDiagnostic(s, 'custom-node', p, t, 'lossy', 'Invalid child node');
+      diagnose(s, 'custom-node', p, t, 'lossy', 'Invalid child node');
       continue;
     }
 
@@ -217,13 +217,13 @@ const finalizeNodes = (
       out.push(props as TextNode);
       continue;
     }
-    if (type === 'mention' && readNonEmptyString(props.ref) === undefined) {
-      const label = readNonEmptyString(props.label);
+    if (type === 'mention' && nonEmpty(props.ref) === undefined) {
+      const label = nonEmpty(props.label);
       if (label) {
-        recordDiagnostic(s, 'fallback-block', p, t);
+        diagnose(s, 'fallback-block', p, t);
         out.push({ text: label });
       } else {
-        recordDiagnostic(s, 'unsupported-node', p, t);
+        diagnose(s, 'unsupported-node', p, t);
       }
       continue;
     }
@@ -231,14 +231,11 @@ const finalizeNodes = (
       if (type === 'link') {
         out.push(...children);
       } else {
-        const plain = extractPlainText(children, s);
-        const fb =
-          plain ||
-          readNonEmptyString(props.alt) ||
-          readNonEmptyString(props.name);
+        const plain = plainText(children, s);
+        const fb = plain || nonEmpty(props.alt) || nonEmpty(props.name);
         if (fb) {
           out.push(
-            createParagraphElement(
+            paragraphNode(
               s,
               plain ? normalizeInlineChildren(s, children) : [{ text: fb }],
               raw.id
@@ -249,13 +246,13 @@ const finalizeNodes = (
       continue;
     }
     if (invalidForSchema && schema) {
-      recordDiagnostic(s, 'schema-repair', p, type);
+      diagnose(s, 'schema-repair', p, type);
       if (INLINE_ELEMENT_RE.test(type) || schema.isInline(type)) {
         out.push(...children);
       } else {
-        const plain = extractPlainText(children, s);
+        const plain = plainText(children, s);
         if (plain && schema.allowsElementType(parentType, 'paragraph')) {
-          out.push(createParagraphElement(s, [{ text: plain }], raw.id));
+          out.push(paragraphNode(s, [{ text: plain }], raw.id));
         }
       }
       continue;
@@ -272,9 +269,10 @@ const finalizeNodes = (
           (c) => !isBlockElement(c, s),
           (run) => {
             const norm = normalizeInlineChildren(s, run);
-            if (!extractPlainText(norm, s) && !norm.some(isElementNode)) {
+            if (!plainText(norm, s) && !norm.some(isElementNode)) {
               return undefined;
             }
+
             return {
               ...props,
               children: norm,
@@ -283,14 +281,7 @@ const finalizeNodes = (
             };
           },
           () =>
-            recordDiagnostic(
-              s,
-              'dropped-property',
-              `${p}.link`,
-              'link',
-              'lossy',
-              msg
-            )
+            diagnose(s, 'dropped-property', `${p}.link`, 'link', 'lossy', msg)
         )
       );
       continue;
@@ -319,11 +310,11 @@ const finalizeNodes = (
     if (schema) {
       schema.validateNodeProps?.(el as ElementNode, (k) => {
         delete el[k];
-        recordDiagnostic(s, 'schema-repair', `${p}.${k}`, type);
+        diagnose(s, 'schema-repair', `${p}.${k}`, type);
       });
       const def = schema.applyNodePropertyDefaults?.(el as ElementNode);
       if (def && def !== el) {
-        recordDiagnostic(s, 'schema-repair', p, type, 'lossless');
+        diagnose(s, 'schema-repair', p, type, 'lossless');
         el = def;
       }
     }
@@ -391,14 +382,259 @@ const sanitizeLimit = (raw: unknown, fallback: number): number =>
     ? Math.floor(raw)
     : fallback;
 
-export const runImportPipeline = (
+type Walk = (
+  nodes: unknown,
+  path: string,
+  indent?: number,
+  inline?: boolean
+) => Descendant[];
+type Root = {
+  nodes: unknown;
+  path: string;
+  check?: (s: ImportState, format: ExternalDocumentFormat) => void;
+};
+export type Frame = {
+  childKey: Dialect['childKey'];
+  kind: string;
+  s: ImportState;
+  raw: Fields;
+  p: string;
+  t: string;
+  kids: readonly unknown[];
+  cp: string;
+  indent: number;
+  inline?: boolean;
+  walk: Walk;
+  visit: Walk;
+  children: (indent?: number, inline?: boolean) => Descendant[];
+  emit: (
+    type: string,
+    props?: Fields,
+    children?: readonly unknown[],
+    keys?: Readonly<Record<string, string>>
+  ) => Descendant;
+};
+type Source = {
+  markMap?: Readonly<Record<string, string>>;
+  root: (input: unknown) => Root | undefined;
+};
+export type Dialect = Source & {
+  typeMap?: Readonly<Record<string, string>>;
+  defaultType?: string;
+  childKey: 'children' | 'content';
+  trimEmpty?: boolean;
+  leaf?: (
+    s: ImportState,
+    input: unknown,
+    p: string,
+    inline?: boolean
+  ) => Descendant[] | undefined;
+  custom?: (
+    s: ImportState,
+    nodes: readonly unknown[],
+    raw: Fields,
+    p: string,
+    t: string,
+    walk: Walk,
+    indent: number,
+    inline?: boolean
+  ) => Descendant[];
+  convert: (frame: Frame) => Descendant[] | undefined;
+};
+
+type Stream = Source & {
+  stream: (s: ImportState, nodes: unknown, path: string) => Descendant[];
+};
+function readTree(s: ImportState, dialect: Dialect, root: Root) {
+  const { custom, childKey, defaultType, typeMap } = dialect;
+  const walk: Walk = (nodes, path, indent, inline) =>
+    mapNodes(nodes, path, (node, p) => visit(node, p, indent, inline));
+  const visit: Walk = (node, p, depth, inline) => {
+    const indent = depth ?? 0;
+    const leaf = dialect.leaf?.(s, node, p, inline);
+    if (leaf) return leaf;
+    const cp = `${p}.${childKey}`;
+    const descend = (
+      nodes: readonly unknown[],
+      t: string,
+      d: number,
+      childInline?: boolean
+    ) => withDepth(s, p, t, () => walk(nodes, cp, d, childInline));
+    return dispatchNode(
+      s,
+      node,
+      p,
+      (nodes, raw, t) =>
+        custom
+          ? withDepth(s, p, t, () =>
+              custom(s, nodes, raw, p, t, walk, indent, inline)
+            )
+          : descend(nodes, t, indent, inline),
+      (raw, t) => {
+        const value = raw[childKey];
+        const kids: readonly unknown[] = Array.isArray(value) ? value : [];
+        const children = (d = 0, childInline?: boolean) =>
+          descend(kids, t, d, childInline);
+        const out = dialect.convert({
+          childKey,
+          kind: typeMap && Object.hasOwn(typeMap, t) ? typeMap[t] : t,
+          s,
+          raw,
+          p,
+          t,
+          kids,
+          cp,
+          indent,
+          inline,
+          walk,
+          visit,
+          children,
+          emit: (type, props, nodes, keys) =>
+            element(type, p, t, props, nodes, keys),
+        });
+        if (out) return out;
+        if (kids.length) {
+          const inner = children(0, inline);
+          if (!inline) return fallbackBlocks(s, t, p, inner);
+          diagnose(s, 'fallback-block', p, t);
+          return inner;
+        }
+        if (
+          childKey === 'content' &&
+          typeof raw.text === 'string' &&
+          raw.text
+        ) {
+          return fallbackBlocks(s, t, p, [{ text: raw.text }]);
+        }
+        diagnose(s, 'unsupported-node', p, t);
+        return [];
+      },
+      {
+        defaultType,
+        requireChildrenArray: defaultType !== undefined,
+        inlineContext: inline,
+      }
+    );
+  };
+  const out = walk(root.nodes, root.path);
+  return dialect.trimEmpty &&
+    out.length === 1 &&
+    isTextNode(out[0]) &&
+    !out[0].text
+    ? []
+    : out;
+}
+
+type TablePart = (
+  node: Fields,
+  path: string,
+  type: string,
+  kids: readonly unknown[],
+  widths: Array<number | null>
+) => Fields | undefined;
+type TableRules = {
+  row: TablePart;
+  cell: TablePart;
+  preserveId?: boolean;
+  wrap?: (raw: Fields, p: string, t: string) => boolean;
+  cellKeys?: (raw: Fields) => Record<string, string>;
+  inline?: (nodes: readonly unknown[]) => boolean;
+  widths?: () => ReadonlyArray<number | null> | undefined;
+};
+export function importTable(
+  { s, raw, p, t, kids, cp, walk, emit, childKey: key }: Frame,
+  rules: TableRules
+) {
+  const { preserveId } = rules;
+  const extra: Descendant[] = [];
+  return withDepth(s, p, t, () => {
+    let columnWidths = preserveId ? undefined : rules.widths?.();
+    const part = (
+      node: unknown,
+      path: string,
+      row: boolean,
+      widths: Array<number | null>
+    ): Descendant[] => {
+      const slot = row ? 'tableRow' : 'tableCell';
+      const next = `${path}.${key}`;
+      return dispatchNode(
+        s,
+        node,
+        path,
+        (nodes, _raw, type) =>
+          withDepth(s, path, type, () => walk(nodes, next)),
+        (value, type) => {
+          const list = value[key];
+          const nested: readonly unknown[] = Array.isArray(list) ? list : [];
+          const props = (row ? rules.row : rules.cell)(
+            value,
+            path,
+            type,
+            nested,
+            widths
+          );
+          if (!props) {
+            extra.push(...fallbackBlocks(s, type, path, walk(nested, next)));
+            return [];
+          }
+          if (!row) {
+            return [
+              element(
+                slot,
+                path,
+                type,
+                props,
+                walk(nested, next, 0, rules.inline?.(nested)),
+                rules.cellKeys?.(value)
+              ),
+            ];
+          }
+          const cells = mapNodes(nested, next, (cell, at) =>
+            part(cell, at, false, widths)
+          );
+          if (!columnWidths && widths.some((w) => w !== null)) {
+            columnWidths = widths;
+          }
+          return [element(slot, path, type, props, cells)];
+        },
+        preserveId
+          ? { defaultType: slot, requireChildrenArray: true, unknownType: slot }
+          : undefined
+      );
+    };
+    const rows = (nodes: readonly unknown[], path: string): Descendant[] =>
+      mapNodes(nodes, path, (node, at) => {
+        if (
+          rules.wrap &&
+          isRecord(node) &&
+          Array.isArray(node.children) &&
+          rules.wrap(node, at, typeof node.type === 'string' ? node.type : '')
+        ) {
+          return rows(node.children, `${at}.children`);
+        }
+        return part(node, at, true, []);
+      });
+    const body = rows(kids, cp);
+    if (preserveId) columnWidths = rules.widths?.();
+    return [
+      emit(
+        'table',
+        preserveId ? { columnWidths, id: raw.id } : { columnWidths },
+        body
+      ),
+      ...extra,
+    ];
+  });
+}
+
+export function importDialect(
   format: ExternalDocumentFormat,
   input: unknown,
   options: ImportExternalDocumentOptions | undefined,
-  validEnvelope: boolean,
-  convert: (state: ImportState) => readonly Descendant[]
-): ImportExternalDocumentResult => {
-  if (!validEnvelope) {
+  dialect: Dialect | Stream
+): ImportExternalDocumentResult {
+  const root = dialect.root(input);
+  if (!root) {
     const diag = createDiagnostic(
       'unsupported-node',
       '$',
@@ -409,7 +645,8 @@ export const runImportPipeline = (
     return { diagnostics: [diag], ok: false };
   }
 
-  const state: ImportState = {
+  const s: ImportState = {
+    markMap: dialect.markMap,
     depth: 0,
     diagnostics: [],
     hasLossy: false,
@@ -425,13 +662,18 @@ export const runImportPipeline = (
   };
 
   try {
-    scanInputGraph(state, format, input);
+    scanInputGraph(s, format, input);
     const schema = options?.schema;
-    const wrapped = wrapBareRootInlineRuns(state, convert(state));
-    const finalized = finalizeNodes(state, schema, wrapped, 'root', 0);
-    const blocks = splitBlockAndInlineRuns(state, finalized);
+    root.check?.(s, format);
+    const nodes =
+      'stream' in dialect
+        ? dialect.stream(s, root.nodes, root.path)
+        : readTree(s, dialect, root);
+    const wrapped = wrapBareRootInlineRuns(s, nodes);
+    const finalized = finalizeNodes(s, schema, wrapped, 'root', 0);
+    const blocks = splitBlockAndInlineRuns(s, finalized);
     const doc: DocumentValue = {
-      children: blocks.length > 0 ? blocks : [createParagraphElement(state)],
+      children: blocks.length > 0 ? blocks : [paragraphNode(s)],
     };
 
     if (schema) {
@@ -439,18 +681,57 @@ export const runImportPipeline = (
         schema.assertDocument(doc);
       } catch (error) {
         const msg = error instanceof Error ? error.message : 'Schema invalid';
-        recordDiagnostic(state, 'schema-repair', '$', format, 'lossy', msg);
-        return { diagnostics: state.diagnostics, ok: false };
+        diagnose(s, 'schema-repair', '$', format, 'lossy', msg);
+        return { diagnostics: s.diagnostics, ok: false };
       }
     }
 
-    return options?.lossPolicy === 'reject' && state.hasLossy
-      ? { diagnostics: state.diagnostics, ok: false }
-      : { diagnostics: state.diagnostics, document: doc, ok: true };
+    return options?.lossPolicy === 'reject' && s.hasLossy
+      ? { diagnostics: s.diagnostics, ok: false }
+      : { diagnostics: s.diagnostics, document: doc, ok: true };
   } catch (error) {
-    if (error === LIMIT_ERROR) {
-      return { diagnostics: state.diagnostics, ok: false };
-    }
+    if (error === LIMIT_ERROR) return { diagnostics: s.diagnostics, ok: false };
+
     throw error;
   }
-};
+}
+export function collapsible(
+  { s, p, t, kids, cp, childKey, walk, visit, emit }: Frame,
+  spec: {
+    checkPart: (child: Fields, path: string, type: string) => void;
+    contentType: string;
+    open: unknown;
+    openPath: string;
+    summaryType: string;
+  }
+): Descendant[] {
+  const summary: Descendant[] = [];
+  const body: Descendant[] = [];
+  withDepth(s, p, t, () => {
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i];
+      const path = `${cp}[${i}]`;
+      if (!isRecord(child)) {
+        diagnose(s, 'unsupported-node', path, 'unknown');
+        continue;
+      }
+      const { type } = child;
+      if (type !== spec.summaryType && type !== spec.contentType) {
+        body.push(...visit(child, path));
+        continue;
+      }
+      spec.checkPart(child, path, type);
+      const at = `${path}.${childKey}`;
+      const nodes = readArray(s, child[childKey], at, type);
+      if (type === spec.summaryType) summary.push(...walk(nodes, at, 0, true));
+      else body.push(...walk(nodes, at));
+    }
+  });
+  const open = readBool(s, spec.open, spec.openPath, t);
+  return [
+    emit('details', { open }, [
+      element('summary', p, spec.summaryType, undefined, summary),
+      ...body,
+    ]),
+  ];
+}

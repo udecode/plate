@@ -1,7 +1,7 @@
 import { isSafeObjectKey } from '../core/clone';
-import { IMPORT_META, recordDiagnostic } from './import-core.internal';
-import { applyCustomMarkMapper } from './import-custom-mappers.internal';
-import type { ImportState, UnknownRecord } from './import-types.internal';
+import { IMPORT_META, diagnose } from './import-core.internal';
+import { customMarkFor } from './import-custom-mappers.internal';
+import type { ImportState, Fields } from './import-types.internal';
 
 const STANDARD_MARK_RE =
   /^(?:bold|code|highlight|italic|kbd|strikethrough|sub|sup|underline)$/u;
@@ -21,9 +21,9 @@ const MARK_ALIASES: Readonly<Record<string, string>> = {
 };
 
 export const applyStandardMark = (
-  target: UnknownRecord,
+  target: Fields,
   markName: string,
-  state?: ImportState,
+  s?: ImportState,
   path?: string
 ): boolean => {
   const canonical = Object.hasOwn(MARK_ALIASES, markName)
@@ -33,8 +33,8 @@ export const applyStandardMark = (
       : '';
   if (!canonical) return false;
   if (canonical === 'sub' || canonical === 'sup') {
-    if (state && target.script && target.script !== canonical) {
-      recordDiagnostic(state, 'dropped-mark', path ?? '$', markName);
+    if (s && target.script && target.script !== canonical) {
+      diagnose(s, 'dropped-mark', path ?? '$', markName);
     }
     target.script = canonical;
   } else {
@@ -44,15 +44,14 @@ export const applyStandardMark = (
 };
 
 export const readTextMarks = (
-  state: ImportState,
-  rawMarks: UnknownRecord,
+  s: ImportState,
+  rawMarks: Fields,
   path: string,
-  cssPropertyMap: Readonly<Record<string, string>>,
   skipDefaultValue?: boolean,
   onLink?: (url: unknown) => void,
   skipKeys?: ReadonlySet<string>
-): UnknownRecord => {
-  const marks: UnknownRecord = { [IMPORT_META]: [path, 'text'] };
+): Fields => {
+  const marks: Fields = { [IMPORT_META]: [path, 'text'] };
   for (const key in rawMarks) {
     if (
       !Object.hasOwn(rawMarks, key) ||
@@ -65,33 +64,26 @@ export const readTextMarks = (
     const value = rawMarks[key];
     if (value == null || value === false) continue;
     const keyPath = `${path}.${key}`;
-    const customMark = applyCustomMarkMapper(
-      state,
-      key,
-      { type: key, value },
-      keyPath
-    );
+    const customMark = customMarkFor(s, key, { type: key, value }, keyPath);
     if (customMark) {
       Object.assign(marks, customMark);
     } else if (key === 'script') {
       if (value === 'sub' || value === 'sup') {
         if (marks.script && marks.script !== value) {
-          recordDiagnostic(state, 'dropped-mark', keyPath, key);
+          diagnose(s, 'dropped-mark', keyPath, key);
         }
         marks.script = value;
       } else {
-        recordDiagnostic(state, 'dropped-mark', keyPath, key);
+        diagnose(s, 'dropped-mark', keyPath, key);
       }
-    } else if (Object.hasOwn(cssPropertyMap, key)) {
+    } else if (s.markMap && Object.hasOwn(s.markMap, key)) {
       if (!skipDefaultValue || value !== 'default') {
-        marks[cssPropertyMap[key]] = value;
+        marks[s.markMap[key]] = value;
       }
     } else if (key === 'link' && onLink) {
       onLink(value);
-    } else if (
-      !(value === true && applyStandardMark(marks, key, state, keyPath))
-    ) {
-      recordDiagnostic(state, 'dropped-mark', keyPath, key);
+    } else if (!(value === true && applyStandardMark(marks, key, s, keyPath))) {
+      diagnose(s, 'dropped-mark', keyPath, key);
     }
   }
   return marks;

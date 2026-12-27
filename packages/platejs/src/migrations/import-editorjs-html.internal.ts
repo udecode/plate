@@ -1,16 +1,16 @@
 import { decodeHtmlEntities } from '../core/render-values';
 import type { Descendant } from '../core/types';
 import {
-  createImportedElement,
-  incrementNodeCount,
-  readNonEmptyString,
-  recordDiagnostic,
+  element,
+  countNode,
+  nonEmpty,
+  diagnose,
   throwLimitExceeded,
   warnUnsafeRel,
 } from './import-core.internal';
-import { applyCustomMarkMapper } from './import-custom-mappers.internal';
+import { customMarkFor } from './import-custom-mappers.internal';
 import { applyStandardMark } from './import-marks.internal';
-import type { ImportState, UnknownRecord } from './import-types.internal';
+import type { ImportState, Fields } from './import-types.internal';
 
 const STRIP_HTML_TAG_RE = /^(?:embed|iframe|object|script|style|svg)$/u;
 const VOID_HTML_TAG_RE =
@@ -37,9 +37,7 @@ const findTagClose = (html: string, start: number): number => {
       if (code === quote) quote = 0;
     } else if (code === 34 || code === 39) {
       quote = code;
-    } else if (code === CHAR_GT) {
-      return i;
-    }
+    } else if (code === CHAR_GT) return i;
   }
   return -1;
 };
@@ -153,9 +151,9 @@ const findClosingStripTagEnd = (
 
 interface HtmlTagFrame {
   href?: string;
-  marks: UnknownRecord;
+  marks: Fields;
   ownHref?: string;
-  ownMarks?: UnknownRecord;
+  ownMarks?: Fields;
   ownTarget?: string;
   tag: string;
   target?: string;
@@ -178,10 +176,10 @@ const recomputeTagFrames = (frames: HtmlTagFrame[], fromIndex: number) => {
 };
 
 export const parseInlineHtml = (
-  state: ImportState,
+  s: ImportState,
   html: string,
   path: string,
-  sourceType: string
+  t: string
 ): Descendant[] => {
   if (!html) return [{ text: '' }];
   const converted: Descendant[] = [];
@@ -189,7 +187,7 @@ export const parseInlineHtml = (
 
   const pushText = (text: string) => {
     if (!text) return;
-    incrementNodeCount(state, path, 'htmlText');
+    countNode(s, path, 'htmlText');
     const top = openTags.at(-1);
     const leaf = (
       top && Object.keys(top.marks).length > 0
@@ -198,7 +196,7 @@ export const parseInlineHtml = (
     ) as Descendant;
     converted.push(
       top?.href !== undefined
-        ? createImportedElement(
+        ? element(
             'link',
             path,
             'a',
@@ -246,7 +244,7 @@ export const parseInlineHtml = (
       break;
     }
 
-    incrementNodeCount(state, path, 'htmlTag');
+    countNode(s, path, 'htmlTag');
     cursor = closeIndex + 1;
     textStart = cursor;
 
@@ -266,6 +264,7 @@ export const parseInlineHtml = (
           if (stackIndex < openTags.length) {
             recomputeTagFrames(openTags, stackIndex);
           }
+
           break;
         }
       }
@@ -280,14 +279,7 @@ export const parseInlineHtml = (
     const isVoid = parsedSelfClosing || VOID_HTML_TAG_RE.test(tag);
 
     if (STRIP_HTML_TAG_RE.test(tag)) {
-      recordDiagnostic(
-        state,
-        'unsafe-url',
-        path,
-        sourceType,
-        'lossless',
-        `<${tag}>`
-      );
+      diagnose(s, 'unsafe-url', path, t, 'lossless', `<${tag}>`);
       if (!isVoid) {
         cursor = findClosingStripTagEnd(html, tag, cursor);
         textStart = cursor;
@@ -300,8 +292,8 @@ export const parseInlineHtml = (
       continue;
     }
 
-    if (!isVoid && openTags.length >= state.maxDepth) {
-      throwLimitExceeded(state, path, tag);
+    if (!isVoid && openTags.length >= s.maxDepth) {
+      throwLimitExceeded(s, path, tag);
     }
 
     const prev = openTags.at(-1);
@@ -309,19 +301,14 @@ export const parseInlineHtml = (
       for (const attrKey in attrs) {
         if (attrKey === 'href' || attrKey === 'target') continue;
         if (attrKey === 'rel') {
-          warnUnsafeRel(state, attrs.rel, `${path}.a.rel`, 'a');
+          warnUnsafeRel(s, attrs.rel, `${path}.a.rel`, 'a');
           continue;
         }
-        recordDiagnostic(
-          state,
-          'dropped-property',
-          `${path}.a.${attrKey}`,
-          'a'
-        );
+        diagnose(s, 'dropped-property', `${path}.a.${attrKey}`, 'a');
       }
       if (!isVoid) {
         const ownHref = attrs.href ?? '';
-        const ownTarget = readNonEmptyString(attrs.target);
+        const ownTarget = nonEmpty(attrs.target);
         openTags.push({
           href: ownHref,
           marks: prev ? { ...prev.marks } : {},
@@ -334,23 +321,23 @@ export const parseInlineHtml = (
       continue;
     }
 
-    const customMark = applyCustomMarkMapper(
-      state,
+    const customMark = customMarkFor(
+      s,
       tag,
       { attrs: { ...attrs }, type: tag },
       path
     );
-    const addedMarks: UnknownRecord = customMark ? { ...customMark } : {};
+    const addedMarks: Fields = customMark ? { ...customMark } : {};
     if (!customMark) {
       if (!applyStandardMark(addedMarks, tag)) {
-        recordDiagnostic(state, 'dropped-mark', path, tag);
+        diagnose(s, 'dropped-mark', path, tag);
       } else {
         if (
           addedMarks.script &&
           prev?.marks.script &&
           prev.marks.script !== addedMarks.script
         ) {
-          recordDiagnostic(state, 'dropped-mark', path, tag);
+          diagnose(s, 'dropped-mark', path, tag);
         }
         for (const attrKey in attrs) {
           if (
@@ -360,12 +347,7 @@ export const parseInlineHtml = (
           ) {
             continue;
           }
-          recordDiagnostic(
-            state,
-            'dropped-property',
-            `${path}.${tag}.${attrKey}`,
-            tag
-          );
+          diagnose(s, 'dropped-property', `${path}.${tag}.${attrKey}`, tag);
         }
       }
     }

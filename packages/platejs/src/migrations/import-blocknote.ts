@@ -1,48 +1,328 @@
 import type { Descendant } from '../core/types';
 import {
-  applyBlockTextColor,
-  checkBlockNoteProps,
-  convertBlockNoteTable,
-  hasNonEmptyContent,
-  readBlockColor,
-  readBlockTextAlign,
-  warnDroppedIndent,
-  type BlockNoteConvertInline,
-} from './import-blocknote-table.internal';
-import {
+  IMPORT_META,
   acceptsIndent,
-  createFallbackBlocks,
-  createImportedElement,
-  createMentionOrFallback,
+  fallbackBlocks,
+  element,
+  mention,
   dropProp,
-  extractPlainText,
+  plainText,
+  countNode,
+  isElementNode,
   isRecord,
   isTextNode,
-  mapIndexedNodes,
-  readArrayField,
-  readBooleanField,
-  readFirstOptionalString,
-  readOptionalStringField,
-  readPositiveWidth,
+  readArray,
+  readBool,
+  readColumnWidths,
+  firstString,
+  optionalString,
+  readWidth,
   readSpanOrStart,
-  readStringField,
-  recordDiagnostic,
-  warnUnknownKeys,
+  readString,
+  diagnose,
+  checkKeys,
   withDepth,
 } from './import-core.internal';
-import { dispatchTypedNode } from './import-custom-mappers.internal';
+import { customNodeFor, dispatchNode } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';
-import { runImportPipeline } from './import-pipeline.internal';
+import { importDialect, type Dialect } from './import-pipeline.internal';
 import type {
   ImportExternalDocumentOptions,
   ImportExternalDocumentResult,
   ImportState,
-  UnknownRecord,
+  Fields,
 } from './import-types.internal';
 
-type S = ImportState;
-type R = UnknownRecord;
+type BlockNoteConvertInline = (
+  raw: unknown,
+  path: string,
+  t?: string
+) => Descendant[];
 
+const applyBlockTextColor = (
+  nodes: readonly Descendant[],
+  color: unknown,
+  path: string,
+  t: string
+): Descendant[] => {
+  if (!color || color === 'default') return [...nodes];
+  if (nodes.length === 0) {
+    return [
+      {
+        [IMPORT_META]: [path, t],
+        color,
+        text: '',
+      } as unknown as Descendant,
+    ];
+  }
+  return nodes.map((node) => {
+    if (isTextNode(node)) {
+      return node.color === undefined ? { ...node, color } : node;
+    }
+    if (isElementNode(node)) {
+      return {
+        ...node,
+        children: applyBlockTextColor(node.children, color, path, t),
+      };
+    }
+    return node;
+  });
+};
+
+const readBlockColor = (props: Fields, key: string): unknown => {
+  const value = props[key];
+  return value == null || value === '' || value === 'default'
+    ? undefined
+    : value;
+};
+
+const readBlockTextAlign = (props: Fields): unknown => {
+  const value = props.textAlignment;
+  return value == null || value === '' || value === 'left' ? undefined : value;
+};
+
+const readNonNegativeInt = (
+  s: ImportState,
+  value: unknown,
+  path: string,
+  t: string
+): number => {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return value;
+  }
+  if (value != null) dropProp(s, path, t);
+  return 0;
+};
+
+const hasNonEmptyContent = (content: unknown): boolean =>
+  (typeof content === 'string' && content.length > 0) ||
+  (Array.isArray(content) && content.length > 0) ||
+  isRecord(content);
+
+const warnDroppedIndent = (
+  s: ImportState,
+  indentDepth: number,
+  blockPath: string,
+  t: string,
+  plateType: string
+): void => {
+  if (indentDepth > 0 && !acceptsIndent(s, plateType)) {
+    diagnose(s, 'dropped-property', blockPath, t, 'lossy', 'indent');
+  }
+};
+
+const checkProps = (
+  s: ImportState,
+  props: Fields,
+  blockPath: string,
+  t: string,
+  allowedKeys: string,
+  opts?: Readonly<{
+    dropBg?: boolean;
+    dropTextAlign?: boolean;
+    dropTextColor?: boolean;
+    indentDepth?: number;
+    plateType?: string;
+  }>
+): void => {
+  checkKeys(s, props, `${blockPath}.props`, t, allowedKeys);
+  if (opts?.dropBg && readBlockColor(props, 'backgroundColor') !== undefined) {
+    dropProp(s, `${blockPath}.props.backgroundColor`, t);
+  }
+  if (opts?.dropTextColor && readBlockColor(props, 'textColor') !== undefined) {
+    dropProp(s, `${blockPath}.props.textColor`, t);
+  }
+  if (opts?.dropTextAlign && readBlockTextAlign(props) !== undefined) {
+    dropProp(s, `${blockPath}.props.textAlignment`, t);
+  }
+  if (opts?.indentDepth && opts.plateType) {
+    warnDroppedIndent(s, opts.indentDepth, blockPath, t, opts.plateType);
+  }
+};
+
+const blockNoteCell = (
+  s: ImportState,
+  rawCell: unknown,
+  cellPath: string,
+  isHeader: boolean,
+  convertInlineContent: BlockNoteConvertInline
+): Descendant[] => {
+  countNode(s, cellPath, 'tableCell');
+  if (isRecord(rawCell)) {
+    const cellType =
+      typeof rawCell.type === 'string' ? rawCell.type : 'tableCell';
+    const customCell = customNodeFor(s, cellType, rawCell, cellPath, (nodes) =>
+      withDepth(s, cellPath, cellType, () =>
+        convertInlineContent(nodes, `${cellPath}.content`, cellType)
+      )
+    );
+    if (customCell) return customCell;
+    checkKeys(s, rawCell, cellPath, cellType, 'content props type');
+  }
+  const cellProps =
+    isRecord(rawCell) && isRecord(rawCell.props) ? rawCell.props : {};
+  if (isRecord(rawCell) && rawCell.props != null && !isRecord(rawCell.props)) {
+    dropProp(s, `${cellPath}.props`, 'tableCell');
+  }
+  if (isRecord(rawCell) && isRecord(rawCell.props)) {
+    checkKeys(
+      s,
+      cellProps,
+      `${cellPath}.props`,
+      'tableCell',
+      'backgroundColor colspan rowspan textAlignment textColor'
+    );
+  }
+  const cellInline = Array.isArray(rawCell)
+    ? convertInlineContent(rawCell, cellPath, 'tableCell')
+    : isRecord(rawCell)
+      ? convertInlineContent(
+          rawCell.content,
+          `${cellPath}.content`,
+          'tableCell'
+        )
+      : (diagnose(s, 'unsupported-node', cellPath, 'tableCell'),
+        [{ text: '' }]);
+  return [
+    element(
+      'tableCell',
+      cellPath,
+      'tableCell',
+      {
+        backgroundColor: readBlockColor(cellProps, 'backgroundColor'),
+        colSpan: readSpanOrStart(
+          s,
+          cellProps.colspan,
+          `${cellPath}.props.colspan`,
+          'tableCell'
+        ),
+        header: isHeader ? true : undefined,
+        rowSpan: readSpanOrStart(
+          s,
+          cellProps.rowspan,
+          `${cellPath}.props.rowspan`,
+          'tableCell'
+        ),
+      },
+      [
+        element(
+          'paragraph',
+          cellPath,
+          'tableCell',
+          { textAlign: readBlockTextAlign(cellProps) },
+          applyBlockTextColor(
+            cellInline,
+            readBlockColor(cellProps, 'textColor'),
+            `${cellPath}.props`,
+            'tableCell'
+          ),
+          { textAlign: 'props.textAlignment' }
+        ),
+      ],
+      { backgroundColor: 'props.backgroundColor' }
+    ),
+  ];
+};
+
+const blockNoteTable = (
+  s: ImportState,
+  block: Fields,
+  props: Fields,
+  blockPath: string,
+  t: string,
+  indentDepth: number,
+  convertInlineContent: BlockNoteConvertInline
+): Descendant => {
+  checkProps(s, props, blockPath, t, 'backgroundColor textColor', {
+    dropBg: true,
+    dropTextColor: true,
+    indentDepth,
+    plateType: 'table',
+  });
+  const { id } = block;
+  return withDepth(s, blockPath, t, () => {
+    const { content } = block;
+    if (!isRecord(content) || !Array.isArray(content.rows)) {
+      diagnose(s, 'unsupported-node', `${blockPath}.content`, t);
+      return element(t, blockPath, t, { id }, [
+        element('tableRow', blockPath, 'tableRow', undefined, [
+          element('tableCell', blockPath, 'tableCell'),
+        ]),
+      ]);
+    }
+    checkKeys(
+      s,
+      content,
+      `${blockPath}.content`,
+      t,
+      'columnWidths headerCols headerRows rows type'
+    );
+    const headerRows = readNonNegativeInt(
+      s,
+      content.headerRows,
+      `${blockPath}.content.headerRows`,
+      t
+    );
+    const headerCols = readNonNegativeInt(
+      s,
+      content.headerCols,
+      `${blockPath}.content.headerCols`,
+      t
+    );
+
+    return element(
+      t,
+      blockPath,
+      t,
+      {
+        columnWidths: readColumnWidths(
+          s,
+          content.columnWidths,
+          `${blockPath}.content.columnWidths`,
+          t
+        ),
+        id,
+      },
+      content.rows.flatMap((rawRowInput, rowIndex) => {
+        const rowPath = `${blockPath}.content.rows[${rowIndex}]`;
+        if (!isRecord(rawRowInput) || !Array.isArray(rawRowInput.cells)) {
+          diagnose(s, 'unsupported-node', rowPath, 'tableRow');
+          return [];
+        }
+        return dispatchNode(
+          s,
+          rawRowInput,
+          rowPath,
+          (nodes) =>
+            withDepth(s, rowPath, 'tableRow', () =>
+              convertInlineContent(nodes, `${rowPath}.cells`, 'tableRow')
+            ),
+          (rawRow) => {
+            checkKeys(s, rawRow, rowPath, 'tableRow', 'cells');
+            return [
+              element(
+                'tableRow',
+                rowPath,
+                'tableRow',
+                undefined,
+                (rawRow.cells as unknown[]).flatMap((cell, cellIndex) =>
+                  blockNoteCell(
+                    s,
+                    cell,
+                    `${rowPath}.cells[${cellIndex}]`,
+                    rowIndex < headerRows || cellIndex < headerCols,
+                    convertInlineContent
+                  )
+                )
+              ),
+            ];
+          },
+          { defaultType: 'tableRow', unknownType: 'tableRow' }
+        );
+      })
+    );
+  });
+};
 const BLOCKNOTE_CSS_MAP: Readonly<Record<string, string>> = {
   backgroundColor: 'backgroundColor',
   textColor: 'color',
@@ -62,36 +342,30 @@ const MEDIA_BLOCK_KEYS =
 const MEDIA_BLOCK_RE = /^(?:audio|file|image|video)$/u;
 
 const convertInlineItem = (
-  s: S,
-  item: R,
+  s: ImportState,
+  item: Fields,
   p: string,
   t: string,
   convertInline: BlockNoteConvertInline
 ): Descendant[] => {
   if (t === 'text') {
-    warnUnknownKeys(s, item, p, t, 'styles text type');
+    checkKeys(s, item, p, t, 'styles text type');
     if (item.styles != null && !isRecord(item.styles)) {
       dropProp(s, `${p}.styles`, t);
     }
     return [
       {
         ...(isRecord(item.styles)
-          ? readTextMarks(
-              s,
-              item.styles,
-              `${p}.styles`,
-              BLOCKNOTE_CSS_MAP,
-              true
-            )
+          ? readTextMarks(s, item.styles, `${p}.styles`, true)
           : undefined),
-        text: readStringField(s, item.text, `${p}.text`, t),
+        text: readString(s, item.text, `${p}.text`, t),
       },
     ];
   }
   if (t === 'link') {
-    warnUnknownKeys(s, item, p, t, 'content href type');
+    checkKeys(s, item, p, t, 'content href type');
     return [
-      createImportedElement(
+      element(
         t,
         p,
         t,
@@ -104,55 +378,49 @@ const convertInlineItem = (
     ];
   }
   if (t === 'mention') {
-    warnUnknownKeys(s, item, p, t, 'props type');
+    checkKeys(s, item, p, t, 'props type');
     if (item.props != null && !isRecord(item.props)) {
       dropProp(s, `${p}.props`, t);
     }
+
     const props = isRecord(item.props) ? item.props : {};
-    warnUnknownKeys(s, props, `${p}.props`, t, 'id label user');
-    const label = readOptionalStringField(
-      s,
-      props.label,
-      `${p}.props.label`,
-      t
-    );
-    const ref =
-      readFirstOptionalString(s, props, `${p}.props`, t, 'user', 'id') ?? label;
-    return createMentionOrFallback(s, p, t, ref, label);
+    checkKeys(s, props, `${p}.props`, t, 'id label user');
+    const label = optionalString(s, props.label, `${p}.props.label`, t);
+    const ref = firstString(s, props, `${p}.props`, t, 'user', 'id') ?? label;
+    return mention(s, p, t, ref, label);
   }
   if (hasNonEmptyContent(item.content)) {
     const inner = withDepth(s, p, t, () =>
       convertInline(item.content, `${p}.content`, t)
     );
-    recordDiagnostic(s, 'fallback-block', p, t);
+    diagnose(s, 'fallback-block', p, t);
     return inner;
   }
-  recordDiagnostic(s, 'unsupported-node', p, t);
+  diagnose(s, 'unsupported-node', p, t);
   return [];
 };
 
 const convertBuiltInBlock = (
-  s: S,
-  raw: R,
+  s: ImportState,
+  raw: Fields,
   p: string,
   t: string,
   depth: number,
   convertInline: BlockNoteConvertInline,
   convertBlocks: (rawBlocks: unknown, path: string, d: number) => Descendant[]
 ): Descendant[] => {
-  warnUnknownKeys(s, raw, p, t, 'children content id props type');
+  checkKeys(s, raw, p, t, 'children content id props type');
   const { id } = raw;
   if (raw.props != null && !isRecord(raw.props)) dropProp(s, `${p}.props`, t);
-  const rawChildren = readArrayField(s, raw.children, `${p}.children`, t);
+  const kids = readArray(s, raw.children, `${p}.children`, t);
   const props = isRecord(raw.props) ? raw.props : {};
   const convertNested = (d: number) =>
-    rawChildren.length > 0
-      ? withDepth(s, p, t, () => convertBlocks(rawChildren, `${p}.children`, d))
+    kids.length > 0
+      ? withDepth(s, p, t, () => convertBlocks(kids, `${p}.children`, d))
       : [];
   const optStr = (k: string) =>
-    readOptionalStringField(s, props[k], `${p}.props.${k}`, t);
-  const bool = (k: string) =>
-    readBooleanField(s, props[k], `${p}.props.${k}`, t);
+    optionalString(s, props[k], `${p}.props.${k}`, t);
+  const bool = (k: string) => readBool(s, props[k], `${p}.props.${k}`, t);
   const coloredInline = () =>
     applyBlockTextColor(
       convertInline(raw.content, `${p}.content`, t),
@@ -168,7 +436,7 @@ const convertBuiltInBlock = (
   if (t === 'paragraph' || t === 'heading' || listSpec !== undefined) {
     const extraKey =
       t === 'heading' ? ' isToggleable level' : (listSpec?.extraKey ?? '');
-    checkBlockNoteProps(s, props, p, t, `${TEXT_BLOCK_BASE_KEYS}${extraKey}`, {
+    checkProps(s, props, p, t, `${TEXT_BLOCK_BASE_KEYS}${extraKey}`, {
       dropBg: true,
     });
     const inlineChildren = coloredInline();
@@ -181,8 +449,8 @@ const convertBuiltInBlock = (
           dropProp(s, `${p}.props.textAlignment`, t);
         }
         return [
-          createImportedElement('details', p, t, { id }, [
-            createImportedElement(
+          element('details', p, t, { id }, [
+            element(
               'summary',
               p,
               t,
@@ -200,7 +468,7 @@ const convertBuiltInBlock = (
       }
       warnDroppedIndent(s, depth, p, t, 'heading');
       return [
-        createImportedElement(
+        element(
           t,
           p,
           t,
@@ -235,7 +503,7 @@ const convertBuiltInBlock = (
           textAlign: readBlockTextAlign(props),
         };
     return [
-      createImportedElement('paragraph', p, t, blockProps, inlineChildren, {
+      element('paragraph', p, t, blockProps, inlineChildren, {
         textAlign: 'props.textAlignment',
       }),
       ...convertNested(depth + 1),
@@ -244,15 +512,15 @@ const convertBuiltInBlock = (
 
   if (t === 'toggleListItem' || t === 'quote') {
     const isQuote = t === 'quote';
-    checkBlockNoteProps(s, props, p, t, TEXT_BLOCK_BASE_KEYS, {
+    checkProps(s, props, p, t, TEXT_BLOCK_BASE_KEYS, {
       dropBg: true,
       dropTextAlign: !isQuote,
       indentDepth: depth,
       plateType: isQuote ? 'blockquote' : 'details',
     });
     return [
-      createImportedElement(isQuote ? 'blockquote' : 'details', p, t, { id }, [
-        createImportedElement(
+      element(isQuote ? 'blockquote' : 'details', p, t, { id }, [
+        element(
           isQuote ? 'paragraph' : 'summary',
           p,
           t,
@@ -266,42 +534,39 @@ const convertBuiltInBlock = (
   }
 
   if (t === 'codeBlock') {
-    checkBlockNoteProps(s, props, p, t, 'language', {
+    checkProps(s, props, p, t, 'language', {
       indentDepth: depth,
       plateType: 'codeBlock',
     });
     const inline = convertInline(raw.content, `${p}.content`, t);
     if (inline.some((n) => isTextNode(n) && Object.keys(n).length > 1)) {
-      recordDiagnostic(s, 'dropped-mark', `${p}.content`, t);
+      diagnose(s, 'dropped-mark', `${p}.content`, t);
     }
     return [
-      createImportedElement(t, p, t, { id, language: optStr('language') }, [
-        { text: extractPlainText(inline, s) },
+      element(t, p, t, { id, language: optStr('language') }, [
+        { text: plainText(inline, s) },
       ]),
       ...convertNested(depth),
     ];
   }
 
   if (t === 'divider') {
-    checkBlockNoteProps(s, props, p, t, '', {
+    checkProps(s, props, p, t, '', {
       indentDepth: depth,
       plateType: 'horizontalRule',
     });
-    return [
-      createImportedElement('horizontalRule', p, t, { id }),
-      ...convertNested(depth),
-    ];
+    return [element('horizontalRule', p, t, { id }), ...convertNested(depth)];
   }
 
   if (t === 'table') {
     return [
-      convertBlockNoteTable(s, raw, props, p, t, depth, convertInline),
+      blockNoteTable(s, raw, props, p, t, depth, convertInline),
       ...convertNested(depth),
     ];
   }
 
   if (MEDIA_BLOCK_RE.test(t)) {
-    checkBlockNoteProps(s, props, p, t, MEDIA_BLOCK_KEYS, {
+    checkProps(s, props, p, t, MEDIA_BLOCK_KEYS, {
       dropBg: true,
       dropTextAlign: true,
       indentDepth: depth,
@@ -314,9 +579,9 @@ const convertBuiltInBlock = (
     if (name !== undefined && (t === 'video' || t === 'audio')) {
       dropProp(s, `${p}.props.name`, t);
     }
-    const caption = readStringField(s, props.caption, `${p}.props.caption`, t);
+    const caption = readString(s, props.caption, `${p}.props.caption`, t);
     return [
-      createImportedElement(
+      element(
         t,
         p,
         t,
@@ -326,12 +591,7 @@ const convertBuiltInBlock = (
           indent: depth > 0 && acceptsIndent(s, t) ? depth : undefined,
           name: t === 'file' ? name : undefined,
           url: props.url,
-          width: readPositiveWidth(
-            s,
-            props.previewWidth,
-            `${p}.props.previewWidth`,
-            t
-          ),
+          width: readWidth(s, props.previewWidth, `${p}.props.previewWidth`, t),
         },
         [{ text: caption }],
         { url: 'props.url' }
@@ -340,7 +600,7 @@ const convertBuiltInBlock = (
     ];
   }
 
-  return createFallbackBlocks(
+  return fallbackBlocks(
     s,
     t,
     p,
@@ -349,83 +609,46 @@ const convertBuiltInBlock = (
   );
 };
 
+const blocknote: Dialect = {
+  markMap: BLOCKNOTE_CSS_MAP,
+  childKey: 'children',
+  root: (input) =>
+    Array.isArray(input) ? { nodes: input, path: '$' } : undefined,
+  leaf: (_s, node, _p, inline) =>
+    inline && typeof node === 'string' ? [{ text: node }] : undefined,
+  custom(_s, nodes, raw, p, _t, walk, depth, inline) {
+    const content =
+      inline ||
+      nodes === raw.content ||
+      nodes.some(
+        (e) =>
+          typeof e === 'string' || (isRecord(e) && !Array.isArray(e.children))
+      );
+    return content
+      ? walk(nodes, `${p}.content`, 0, true)
+      : walk(nodes, `${p}.children`, depth + 1);
+  },
+  convert({ s, raw, p, t, indent, inline, walk }) {
+    const convertInline: BlockNoteConvertInline = (
+      nodes,
+      path,
+      type = 'blocknote'
+    ) => {
+      if (typeof nodes === 'string') return [{ text: nodes }];
+      if (nodes == null) return [];
+      if (Array.isArray(nodes)) return walk(nodes, path, 0, true);
+      dropProp(s, path, type);
+      return [];
+    };
+    return inline
+      ? convertInlineItem(s, raw, p, t, convertInline)
+      : convertBuiltInBlock(s, raw, p, t, indent, convertInline, walk);
+  },
+};
 /** Import a BlockNote JSON `Block[]` document into canonical Plate v54 format. */
 export function importBlockNote(
   input: unknown,
   options?: ImportExternalDocumentOptions
 ): ImportExternalDocumentResult {
-  return runImportPipeline(
-    'blocknote',
-    input,
-    options,
-    Array.isArray(input),
-    (state) => {
-      const convertInline: BlockNoteConvertInline = (
-        raw,
-        path,
-        sourceType = 'blocknote'
-      ) => {
-        if (typeof raw === 'string') return [{ text: raw }];
-        if (raw == null) return [];
-        if (!Array.isArray(raw)) {
-          dropProp(state, path, sourceType);
-          return [];
-        }
-        return mapIndexedNodes(raw, path, (itemInput, ip) =>
-          typeof itemInput === 'string'
-            ? [{ text: itemInput }]
-            : dispatchTypedNode(
-                state,
-                itemInput,
-                ip,
-                (nodes, _rec, it) =>
-                  withDepth(state, ip, it, () =>
-                    convertInline(nodes, `${ip}.content`, it)
-                  ),
-                (item, it) =>
-                  convertInlineItem(state, item, ip, it, convertInline),
-                { inlineContext: true }
-              )
-        );
-      };
-
-      const convertBlocks = (
-        rawBlocks: unknown,
-        path: string,
-        depth: number
-      ): Descendant[] =>
-        mapIndexedNodes(rawBlocks, path, (rawBlockInput, bp) =>
-          dispatchTypedNode(
-            state,
-            rawBlockInput,
-            bp,
-            (nodes, rawBlock, t) =>
-              withDepth(state, bp, t, () => {
-                const isInlineList =
-                  nodes === rawBlock.content ||
-                  nodes.some(
-                    (e) =>
-                      typeof e === 'string' ||
-                      (isRecord(e) && !Array.isArray(e.children))
-                  );
-                return isInlineList
-                  ? convertInline(nodes, `${bp}.content`)
-                  : convertBlocks(nodes, `${bp}.children`, depth + 1);
-              }),
-            (rawBlock, t) =>
-              convertBuiltInBlock(
-                state,
-                rawBlock,
-                bp,
-                t,
-                depth,
-                convertInline,
-                convertBlocks
-              )
-          )
-        );
-
-      return convertBlocks(input, '$', 0);
-    }
-  );
+  return importDialect('blocknote', input, options, blocknote);
 }

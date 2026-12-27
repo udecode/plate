@@ -1,62 +1,60 @@
 import {
-  type Descendant,
-  type DocumentValue,
   MAIN_ROOT_KEY,
-  type Path,
-  type Point,
-  type Range,
-  type Selection,
   isElementNode,
   isRange,
   rangeEquals,
   selectionRoot,
+  type Descendant,
+  type DocumentValue,
+  type Path,
+  type Point,
+  type Range,
+  type Selection,
 } from '../core';
-import { defineBuiltinPlugin } from '../core/plugin';
+import { requireAuthored, registerAuthored } from './authored.internal';
 import type {
   DocumentMigration,
   DocumentMigrationContext,
   DocumentMigrationStepResult,
   DocumentMigrationTarget,
 } from './document-migrations';
+import { isTextSelection, rootChildrenOf } from './envelope.internal';
 import {
-  getDocumentMigrationAuthoredCapability,
-  registerDocumentMigrationAuthoredCapability,
-} from './documentMigrationAuthored.internal';
+  compileMigrationSchema,
+  defaultPlugins,
+} from './migration-schema.internal';
+import type { MigrationSchema } from './schema-builtins.internal';
 import {
+  computeDocumentChange,
   historicalSelectionGeometry,
   landSelectionMarks,
+  mapDetachedSelectionThroughChange,
   textAt,
-} from './documentMigrationSelection.internal';
+  type StructuralDocumentChange,
+} from './selection.internal';
+import { migrateExcalidraw } from './v54-board.internal';
+import {
+  migrateCodeBlocks,
+  migrateInputs,
+  migrateUrls,
+} from './v54-content.internal';
 import {
   getMigrationSchema,
   registerMigrationBindings,
-} from './documentMigrationTarget.internal';
-import { migratePlateV54Ast } from './migratePlateV54Ast.internal';
-import { migratePlateV54CodeBlocks } from './migratePlateV54CodeBlocks.internal';
-import { migratePlateV54Excalidraw } from './migratePlateV54Excalidraw.internal';
-import { migratePlateV54Inputs } from './migratePlateV54Inputs.internal';
-import { assignPlateV54ListIdentity } from './migratePlateV54ListIdentity.internal';
-import { migratePlateV54Profile } from './migratePlateV54Profile.internal';
+  type StageResult,
+} from './v54-context.internal';
+import { migrateProfile } from './v54-profile.internal';
 import {
-  migratePlateV54RetiredMarks,
+  assignListIdentity,
+  migrateRetiredMarks,
+  migrateSuggestions,
   retainedSelectionMarks,
-} from './migratePlateV54RetiredMarks.internal';
-import type { PlateV54StageResult } from './migratePlateV54Stage.internal';
-import { migratePlateV54Suggestions } from './migratePlateV54Suggestions.internal';
-import { migratePlateV54Urls } from './migratePlateV54Urls.internal';
-import {
-  isTextSelection,
-  type CompiledMigrationSchema,
-  compileMigrationSchema,
-  computeDocumentChange,
-  mapDetachedSelectionThroughChange,
-  readDocumentRootChildren,
-  type StructuralDocumentChange,
-} from './migration-schema.internal';
+} from './v54-review.internal';
+import { migrateAst } from './v54-structure.internal';
 
 type PlateV54Shape = Readonly<{
   document: DocumentValue;
-  stages: readonly PlateV54StageResult[];
+  stages: readonly StageResult[];
 }>;
 
 type StageAssociation = 'backward' | 'inward';
@@ -78,77 +76,19 @@ export interface MigrateV54Input {
   readonly to?: number;
 }
 
-const DEFAULT_STANDALONE_PLUGIN_KEYS = [
-  'paragraph',
-  'heading',
-  'blockquote',
-  'codeBlock',
-  'link',
-  'horizontalRule',
-  'callout',
-  'columnGroup',
-  'column',
-  'date',
-  'details',
-  'detailsSummary',
-  'footnote',
-  'footnoteDefinition',
-  'image',
-  'video',
-  'audio',
-  'file',
-  'mediaEmbed',
-  'mention',
-  'table',
-  'tableRow',
-  'tableCell',
-  'toc',
-  'equation',
-  'inlineEquation',
-  'script',
-  'indent',
-  'list',
-  'textAlign',
-  'lineHeight',
-  'color',
-  'backgroundColor',
-  'fontFamily',
-  'fontSize',
-  'bold',
-  'italic',
-  'underline',
-  'strikethrough',
-  'code',
-  'highlight',
-  'kbd',
-] as const;
-
-let cachedStandaloneTarget:
-  | Readonly<{
-      schema: CompiledMigrationSchema;
-      target: DocumentMigrationTarget;
-    }>
-  | undefined;
-
-const getDefaultStandaloneTarget = () => {
-  if (cachedStandaloneTarget) return cachedStandaloneTarget;
-  const plugins = DEFAULT_STANDALONE_PLUGIN_KEYS.map((key) =>
-    defineBuiltinPlugin({ build: () => [], key })
-  );
+const standalone = (plugins: readonly unknown[]) => {
   const schema = compileMigrationSchema(plugins, {
     id: 'default',
     version: 54,
   });
-  const target: DocumentMigrationTarget = Object.freeze({
-    schema,
-  });
-
-  registerMigrationBindings(target, schema.modelBindings, schema);
-  cachedStandaloneTarget = { schema, target };
-
-  return cachedStandaloneTarget;
+  const target = Object.freeze({ schema });
+  registerMigrationBindings(target, schema);
+  if (schema.hasAuthored) {
+    registerAuthored(target, schema);
+  }
+  return { schema, target };
 };
-
+let cached: ReturnType<typeof standalone> | undefined;
 const rootEntries = (document: DocumentValue) => [
   [MAIN_ROOT_KEY, document.children] as const,
   ...Object.entries(document.roots ?? {}),
@@ -163,7 +103,7 @@ const freezeDeep = (value: unknown) => {
 };
 
 const createStageMapper = (
-  schema: CompiledMigrationSchema,
+  schema: MigrationSchema,
   before: DocumentValue,
   after: DocumentValue
 ) => {
@@ -192,7 +132,7 @@ const createStageMapper = (
   };
   const followText = (point: Point): Point | null => {
     const root = point.root ?? MAIN_ROOT_KEY;
-    const children = readDocumentRootChildren(before, root);
+    const children = rootChildrenOf(before, root);
     const text = children && textAt(children, point.path);
     const target = text && keptTexts().get(text);
 
@@ -225,9 +165,7 @@ const createStageMapper = (
       { association, preferPositionMapping: true }
     );
 
-    if ((!anchor && !focus) || !mapped || !isRange(mapped)) {
-      return mapped;
-    }
+    if ((!anchor && !focus) || !mapped || !isRange(mapped)) return mapped;
 
     return {
       ...mapped,
@@ -239,30 +177,24 @@ const createStageMapper = (
 
 const shapeDocument = (
   context: Pick<DocumentMigrationContext, 'document' | 'target'>,
-  document: DocumentValue
+  initial: DocumentValue
 ): PlateV54Shape => {
-  const inputs = migratePlateV54Inputs({ ...context, document });
-  const excalidraw = migratePlateV54Excalidraw({
-    ...context,
-    document: inputs.document,
-  });
-  const profile = migratePlateV54Profile({
-    ...context,
-    document: excalidraw.document,
-  });
-  const ast = migratePlateV54Ast({ ...context, document: profile.document });
-  const urls = migratePlateV54Urls({ ...context, document: ast.document });
-  const codeBlocks = migratePlateV54CodeBlocks({
-    ...context,
-    document: urls.document,
-  });
-
-  return Object.freeze({
-    document: codeBlocks.document,
-    stages: Object.freeze([inputs, excalidraw, profile, ast, urls, codeBlocks]),
-  });
+  let document = initial;
+  const stages: StageResult[] = [];
+  for (const pass of [
+    migrateInputs,
+    migrateExcalidraw,
+    migrateProfile,
+    migrateAst,
+    migrateUrls,
+    migrateCodeBlocks,
+  ]) {
+    const stage = pass({ ...context, document });
+    stages.push(stage);
+    ({ document } = stage);
+  }
+  return { document, stages };
 };
-
 /**
  * Upgrade the frozen first-party Plate v53 document profile to v54. Links and
  * media whose stored URL the current schema rejects keep their label, caption,
@@ -290,7 +222,7 @@ export const migrateV54: DocumentMigration &
   const baseDoc: DocumentValue = input.document;
   const standaloneInput = input as MigrateV54Input;
   let target: DocumentMigrationTarget;
-  let schema: CompiledMigrationSchema;
+  let schema: MigrationSchema;
 
   if (input.target !== undefined) {
     ({ target } = input);
@@ -302,28 +234,18 @@ export const migrateV54: DocumentMigration &
       );
     }
     schema = registeredSchema;
-  } else if (standaloneInput.plugins && standaloneInput.plugins.length > 0) {
-    schema = compileMigrationSchema(standaloneInput.plugins, {
-      id: 'default',
-      version: 54,
-    });
-    target = Object.freeze({ schema });
-    registerMigrationBindings(target, schema.modelBindings, schema);
-    if (schema.hasAuthored) {
-      registerDocumentMigrationAuthoredCapability(target, schema);
-    }
   } else {
-    const standalone = getDefaultStandaloneTarget();
-
-    ({ schema, target } = standalone);
+    const { plugins } = standaloneInput;
+    ({ schema, target } = plugins?.length
+      ? standalone(plugins)
+      : (cached ??= standalone(defaultPlugins())));
   }
-
   const stageContext = {
     document: baseDoc,
     target,
   };
-  const source = migratePlateV54RetiredMarks(stageContext);
-  const legacy = migratePlateV54Suggestions(source);
+  const source = migrateRetiredMarks(stageContext);
+  const legacy = migrateSuggestions(source);
   const shapedSource = shapeDocument(stageContext, source);
   const { stages } = shapedSource;
 
@@ -383,15 +305,13 @@ export const migrateV54: DocumentMigration &
     return Object.freeze(result);
   };
 
-  if (!legacy) {
-    return finish(assignPlateV54ListIdentity(target, shapedSource.document));
-  }
+  if (!legacy) return finish(assignListIdentity(target, shapedSource.document));
 
   // Asserts the target installs the authored plugin, whose schema keeps marks.
-  const authored = getDocumentMigrationAuthoredCapability(target);
+  const authored = requireAuthored(target);
   const document = authored.repair(
     schema.fitDocument(
-      assignPlateV54ListIdentity(
+      assignListIdentity(
         target,
         shapeDocument(stageContext, legacy.review).document
       ),

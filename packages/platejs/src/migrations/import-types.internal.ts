@@ -81,7 +81,7 @@ export type ImportExternalDocumentResult =
       ok: false;
     }>;
 
-export type UnknownRecord = Record<string, unknown>;
+export type Fields = Record<string, unknown>;
 
 export type ImportMetaTuple = readonly [
   path: string,
@@ -106,10 +106,11 @@ export type ListItemProps = Readonly<{
 export type EmitListItemOptions = Readonly<{
   emptyBlock?: () => ElementNode;
   paragraphKeyMap?: Readonly<Record<string, string>>;
-  paragraphProps?: Readonly<UnknownRecord>;
+  paragraphProps?: Readonly<Fields>;
 }>;
 
 export interface ImportState {
+  readonly markMap?: Readonly<Record<string, string>>;
   depth: number;
   readonly diagnostics: ImportDiagnostic[];
   hasLossy: boolean;

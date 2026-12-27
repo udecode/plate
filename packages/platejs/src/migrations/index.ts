@@ -7,7 +7,6 @@ export * from './import-lexical';
 export * from './import-prosemirror';
 export * from './import-quill-delta';
 export * from './import-slate';
-export * from './import-tiptap';
 export type {
   ExternalDocumentFormat,
   ExternalMarkMapper,

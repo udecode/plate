@@ -1,5 +1,5 @@
 import type { Descendant, Path, Range } from '../core';
-import { V53_VOID_ELEMENT_TYPES } from './v53-manifest.internal';
+import { V53_VOID_ELEMENT_TYPES } from './v54-context.internal';
 
 /** One problem the extractor found in a thread's legacy comment marks. */
 export type LegacyCommentReportRow =
@@ -122,9 +122,8 @@ export const extractLegacyCommentRanges = (
       }
 
       for (const id of validIds) {
-        if (!hasBaseMark) {
-          report.push({ code: 'orphan-id', id, path });
-        }
+        if (!hasBaseMark) report.push({ code: 'orphan-id', id, path });
+
         if (inCaption || text.length === 0) {
           report.push({
             code: 'invalid-range',

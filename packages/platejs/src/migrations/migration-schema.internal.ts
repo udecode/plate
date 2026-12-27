@@ -1,55 +1,36 @@
 import {
-  type CompiledPlugins,
   compilePlugins,
   compileSchema,
   computeSchemaFingerprint,
+  schemaFacet,
+  type CompiledPlugins,
   type Plugin,
   type SchemaIdentity,
-  schemaFacet,
 } from '../core';
 import { defineBuiltinPlugin } from '../core/plugin';
 import { EMPTY_COMPILED_PLUGINS } from '../core/plugin-core';
 import { collectSchemaContributions } from '../core/validate';
-import { isPlainRecord } from './migration-envelope.internal';
-import { createFitDocument } from './migration-schema-fit.internal';
+import { isPlainRecord } from './envelope.internal';
 import {
-  flattenMigrationPlugins,
-  getPluginRefKey,
-} from './migration-schema-parse.internal';
-import { registerMigrationPlugins } from './migration-schema-register.internal';
-import type {
-  CompiledMigrationProperty,
-  CompiledMigrationSchema,
-  MigrationSchemaConfig,
-  MigrationSchemaIndex,
-  TextPropertyLookup,
-} from './migration-schema-types.internal';
+  matchPropertyKey,
+  type MigrationSchema,
+  type MigrationSchemaConfig,
+  type SchemaIndex,
+} from './schema-builtins.internal';
 import {
   createAssertDocument,
+  createFitDocument,
   createLandTextPropertiesAt,
   createSchemaQueries,
   createVerifyCompatiblePersistedLoad,
-} from './migration-schema-validate.internal';
+} from './schema-fit.internal';
+import {
+  flattenMigrationPlugins,
+  getPluginRefKey,
+  registerMigrationPlugins,
+} from './schema-plugins.internal';
 
-export {
-  deriveDocumentValue,
-  fingerprintEditorDocumentValue,
-  isTextSelection,
-  readDocumentRootChildren,
-  type Value,
-} from './migration-envelope.internal';
-export type {
-  CompiledMigrationProperty,
-  CompiledMigrationSchema,
-  CompiledModelBinding,
-  MigrationSchemaConfig,
-} from './migration-schema-types.internal';
-export {
-  computeDocumentChange,
-  mapDetachedSelectionThroughChange,
-  type StructuralDocumentChange,
-} from './migration-selection-map.internal';
-
+export { fingerprintEditorDocumentValue } from './envelope.internal';
 const collectPluginElementTypes = (
   plugins: readonly unknown[] | undefined
 ): string[] => {
@@ -104,7 +85,7 @@ const collectPluginElementTypes = (
   return elementTypes;
 };
 
-export const computeMigrationSchemaFingerprint = (options: {
+export const schemaFingerprint = (options: {
   readonly compiledPlugins?: CompiledPlugins;
   readonly elementTypes?: readonly string[];
   readonly plugins?: readonly unknown[];
@@ -157,6 +138,7 @@ const parseElementTypeOverrides = (
     if (!isPlainRecord(rawOverride) || rawOverride.kind !== 'override') {
       continue;
     }
+
     const args = Array.isArray(rawOverride.args) ? rawOverride.args : [];
     const targetKey = getPluginRefKey(args[0]);
     const elPatch =
@@ -176,30 +158,6 @@ const parseElementTypeOverrides = (
   return map;
 };
 
-const buildTextPropertyLookup = (
-  textProperties: readonly CompiledMigrationProperty[]
-): TextPropertyLookup => {
-  const exact = new Map<string, CompiledMigrationProperty[]>();
-  const prefixes: Array<{ prefix: string; propertyIds: string[] }> = [];
-
-  for (const prop of textProperties) {
-    if (typeof prop.key === 'string') {
-      const list = exact.get(prop.key) ?? [];
-
-      list.push(prop);
-      exact.set(prop.key, list);
-    } else {
-      const { prefix } = prop.key;
-      const existing = prefixes.find((entry) => entry.prefix === prefix);
-
-      if (existing) existing.propertyIds.push(prop.id);
-      else prefixes.push({ prefix, propertyIds: [prop.id] });
-    }
-  }
-
-  return { exact, prefixes };
-};
-
 const DEFAULT_SHORTHAND_PLUGIN_KEYS =
   'paragraph heading blockquote codeBlock link horizontalRule callout columnGroup column date details detailsSummary footnote footnoteDefinition image video audio file mediaEmbed mention table tableRow tableCell toc equation inlineEquation script indent list textAlign lineHeight color backgroundColor fontFamily fontSize bold italic underline strikethrough code highlight kbd'.split(
     ' '
@@ -207,7 +165,7 @@ const DEFAULT_SHORTHAND_PLUGIN_KEYS =
 
 let defaultShorthandPlugins: readonly Plugin[] | undefined;
 
-export const getDefaultShorthandPlugins = (): readonly Plugin[] =>
+export const defaultPlugins = (): readonly Plugin[] =>
   (defaultShorthandPlugins ??= DEFAULT_SHORTHAND_PLUGIN_KEYS.map((key) =>
     defineBuiltinPlugin({ build: () => [], key })
   ));
@@ -215,7 +173,7 @@ export const getDefaultShorthandPlugins = (): readonly Plugin[] =>
 export const compileMigrationSchema = (
   plugins: readonly unknown[] | undefined,
   schemaConfig?: MigrationSchemaConfig
-): CompiledMigrationSchema => {
+): MigrationSchema => {
   const unknownPolicy: 'preserve' | 'reject' =
     schemaConfig?.unknown === 'reject' ? 'reject' : 'preserve';
   const compiledPlugins =
@@ -231,31 +189,21 @@ export const compileMigrationSchema = (
     schemaConfig
   );
   const elementTypeList = [...registered.elements.keys()];
-  const textPropertyLookup = buildTextPropertyLookup(registered.textProperties);
-
-  const identityConfig = schemaConfig
-    ? {
-        ...(schemaConfig.fingerprint !== undefined
-          ? { fingerprint: schemaConfig.fingerprint }
-          : {}),
-        ...(schemaConfig.id !== undefined ? { id: schemaConfig.id } : {}),
-        ...(schemaConfig.root !== undefined ? { root: schemaConfig.root } : {}),
-        ...(schemaConfig.unknown !== undefined
-          ? { unknown: schemaConfig.unknown }
-          : {}),
-        ...(schemaConfig.version !== undefined
-          ? { version: schemaConfig.version }
-          : {}),
-      }
-    : undefined;
-
+  const { id, version, root, unknown } = schemaConfig ?? {};
   const computedFingerprint =
     schemaConfig?.fingerprint ??
-    computeMigrationSchemaFingerprint({
+    schemaFingerprint({
       compiledPlugins,
       elementTypes: elementTypeList,
       plugins,
-      schemaConfig: identityConfig,
+      schemaConfig: schemaConfig
+        ? {
+            ...(id !== undefined ? { id } : {}),
+            ...(root !== undefined ? { root } : {}),
+            ...(unknown !== undefined ? { unknown } : {}),
+            ...(version !== undefined ? { version } : {}),
+          }
+        : undefined,
     });
 
   const schemaIdentity: SchemaIdentity =
@@ -271,16 +219,12 @@ export const compileMigrationSchema = (
           kind: 'derived' as const,
         });
 
-  const index: MigrationSchemaIndex = {
-    elementProperties: registered.elementProperties,
-    elements: registered.elements,
-    recordSets: registered.recordSets,
+  const index: SchemaIndex = {
+    ...registered,
     schemaConfig,
     schemaIdentity,
-    textProperties: registered.textProperties,
     unknownPolicy,
   };
-
   const queries = createSchemaQueries(index);
   const assertDocument = createAssertDocument(index, queries.queryProperty);
   const fitDocumentInternal = createFitDocument(index, queries, assertDocument);
@@ -295,7 +239,7 @@ export const compileMigrationSchema = (
 
       return { document: res.document, repairs: res.repairs };
     },
-    getVocabulary: () => ({ elements: elementTypeList }),
+
     hasAuthored,
     identity: () => schemaIdentity,
     isInline: queries.isInline,
@@ -307,7 +251,8 @@ export const compileMigrationSchema = (
     ),
     modelBindings: registered.modelBindings,
     property: queries.propertyFn,
-    textPropertyLookup,
+    declaresText: (key) =>
+      registered.textProperties.some((prop) => matchPropertyKey(prop.key, key)),
     unknownPolicy,
     verifyCompatiblePersistedLoad:
       createVerifyCompatiblePersistedLoad(assertDocument),

@@ -10,21 +10,21 @@ import {
 import {
   IMPORT_META,
   acceptsIndent,
-  createImportedElement,
+  element,
   dropProp,
-  extractPlainText,
+  plainText,
   groupInlineRuns,
   isBlockElement,
   isElementNode,
   isInlineElement,
   isRecord,
   isTextNode,
-  readNonEmptyString,
-  recordDiagnostic,
+  nonEmpty,
+  diagnose,
   throwLimitExceeded,
   warnUnsafeKey,
 } from './import-core.internal';
-import type { ImportState, UnknownRecord } from './import-types.internal';
+import type { ImportState, Fields } from './import-types.internal';
 
 export const VOID_ELEMENT_RE =
   /^(?:date|equation|footnoteReference|horizontalRule|inlineEquation|mention|toc)$/u;
@@ -48,8 +48,8 @@ const DANGEROUS_CSS_RE =
 const TEXT_ALIGN_RE = /^(?:center|end|justify|left|right|start)$/u;
 const URL_PROP_KEY_RE = /^(?:href|poster|sourceUrl|src|url)$/u;
 
-const acceptsTextAlign = (state: ImportState, elementType: string): boolean => {
-  const schema = state.options?.schema;
+const acceptsTextAlign = (s: ImportState, elementType: string): boolean => {
+  const schema = s.options?.schema;
   return schema && schema.nodes.size > 0
     ? Boolean(schema.property(elementType, 'textAlign'))
     : DEFAULT_TEXT_ALIGN_TARGET_RE.test(elementType);
@@ -66,7 +66,7 @@ const resolvePropPath = (
 };
 
 const validateImportUrl = (
-  state: ImportState,
+  s: ImportState,
   role: InterchangeUrlRole,
   rawUrl: unknown,
   path: string,
@@ -74,30 +74,24 @@ const validateImportUrl = (
   required?: boolean
 ): string | null => {
   if (typeof rawUrl !== 'string') {
-    if (required || rawUrl != null) dropProp(state, path, sourceType);
+    if (required || rawUrl != null) dropProp(s, path, sourceType);
     return null;
   }
   const cacheKey = `${role}\0${rawUrl}`;
-  const cached = state.urlCache.get(cacheKey);
+  const cached = s.urlCache.get(cacheKey);
   if (cached !== undefined) return cached;
-  const decision = decideInterchangeUrl(role, rawUrl, state.options);
+  const decision = decideInterchangeUrl(role, rawUrl, s.options);
   if (decision.ok) {
-    if (state.urlCache.size < 1024) state.urlCache.set(cacheKey, decision.url);
+    if (s.urlCache.size < 1024) s.urlCache.set(cacheKey, decision.url);
     return decision.url;
   }
   if (decision.reason === 'empty') {
-    dropProp(state, path, sourceType);
+    dropProp(s, path, sourceType);
     return null;
   }
   const isScript =
     role === 'navigation' ? isScriptCapableUrl(rawUrl) : isScriptUrl(rawUrl);
-  recordDiagnostic(
-    state,
-    'unsafe-url',
-    path,
-    sourceType,
-    isScript ? 'lossless' : 'lossy'
-  );
+  diagnose(s, 'unsafe-url', path, sourceType, isScript ? 'lossless' : 'lossy');
   return null;
 };
 
@@ -117,8 +111,8 @@ const urlRoleForProperty = (
     : 'navigation';
 };
 
-export const mintNodeId = (state: ImportState, preferred?: unknown): string => {
-  const trimmed = readNonEmptyString(preferred);
+export const mintNodeId = (s: ImportState, preferred?: unknown): string => {
+  const trimmed = nonEmpty(preferred);
   const canUsePreferred =
     trimmed !== undefined &&
     trimmed.length < 129 &&
@@ -126,29 +120,29 @@ export const mintNodeId = (state: ImportState, preferred?: unknown): string => {
     isSafeObjectKey(trimmed);
 
   const nextAutoId = () => {
-    const id = `n${state.nextId}`;
-    state.nextId += 1;
+    const id = `n${s.nextId}`;
+    s.nextId += 1;
     return id;
   };
 
   let candidate: string;
   if (canUsePreferred) {
-    if (!state.usedIds.has(trimmed)) {
+    if (!s.usedIds.has(trimmed)) {
       candidate = trimmed;
     } else {
-      let suffix = state.idCounters.get(trimmed) ?? 2;
+      let suffix = s.idCounters.get(trimmed) ?? 2;
       candidate = `${trimmed}-${suffix}`;
-      while (state.usedIds.has(candidate)) {
+      while (s.usedIds.has(candidate)) {
         suffix += 1;
         candidate = `${trimmed}-${suffix}`;
       }
-      state.idCounters.set(trimmed, suffix + 1);
+      s.idCounters.set(trimmed, suffix + 1);
     }
   } else {
     candidate = nextAutoId();
-    while (state.usedIds.has(candidate)) candidate = nextAutoId();
+    while (s.usedIds.has(candidate)) candidate = nextAutoId();
   }
-  state.usedIds.add(candidate);
+  s.usedIds.add(candidate);
   return candidate;
 };
 
@@ -167,9 +161,9 @@ const sanitizeNestedValue = (
       sanitizeNestedValue(s, item, `${p}[${i}]`, t, depth + 1, elType)
     );
   }
-  const clean: UnknownRecord = {};
+  const clean: Fields = {};
   for (const k of Object.keys(v)) {
-    const child = (v as UnknownRecord)[k];
+    const child = (v as Fields)[k];
     if (!isSafeObjectKey(k)) {
       warnUnsafeKey(s, `${p}.${k}`, t, k);
     } else if (child === undefined) {
@@ -206,7 +200,7 @@ const isSafeCss = (css: string) =>
 
 export const sanitizeNodeProps = (
   s: ImportState,
-  raw: UnknownRecord,
+  raw: Fields,
   isLeaf: boolean,
   elType: string,
   parentType: string,
@@ -216,8 +210,8 @@ export const sanitizeNodeProps = (
   allowedMarks: readonly string[] | '_' | undefined,
   urlRole: InterchangeUrlRole | undefined,
   depth: number
-): { props: UnknownRecord; validUrl: string | null | undefined } => {
-  const props: UnknownRecord = isLeaf ? { text: raw.text } : {};
+): { props: Fields; validUrl: string | null | undefined } => {
+  const props: Fields = isLeaf ? { text: raw.text } : {};
   const urlPath = resolvePropPath(p, 'url', keyMap);
   const validUrl = urlRole
     ? validateImportUrl(s, urlRole, raw.url, urlPath, t, true)
@@ -246,7 +240,7 @@ export const sanitizeNodeProps = (
       Array.isArray(allowedMarks) &&
       !allowedMarks.includes(k)
     ) {
-      recordDiagnostic(s, 'schema-repair', pp, parentType);
+      diagnose(s, 'schema-repair', pp, parentType);
     } else if (URL_PROP_KEY_RE.test(k)) {
       const checked = validateImportUrl(
         s,
@@ -260,12 +254,12 @@ export const sanitizeNodeProps = (
       if (acceptsIndent(s, elType)) props[k] = v;
       else dropProp(s, pp, t);
     } else if (CSS_PROPERTY_RE.test(k)) {
-      const css = readNonEmptyString(v);
+      const css = nonEmpty(v);
       if (css) {
         const dangerous = DANGEROUS_CSS_RE.test(css);
         if (!dangerous && isSafeCss(css)) props[k] = css;
         else {
-          recordDiagnostic(
+          diagnose(
             s,
             'dropped-property',
             pp,
@@ -319,7 +313,7 @@ const hasSameTextMarks = (a: TextNode, b: TextNode): boolean => {
 };
 
 export const normalizeInlineChildren = (
-  state: ImportState,
+  s: ImportState,
   nodes: readonly Descendant[]
 ): Descendant[] => {
   const normalized: Descendant[] = [];
@@ -341,7 +335,7 @@ export const normalizeInlineChildren = (
   for (let index = 0; index < nodes.length; index += 1) {
     const child = nodes[index];
     if (isElementNode(child)) {
-      if (isInlineElement(child, state)) {
+      if (isInlineElement(child, s)) {
         if (!isTextNode(normalized.at(-1))) normalized.push({ text: '' });
         if (child.type === 'link') {
           const mergedChildren: Descendant[] = [...child.children];
@@ -361,19 +355,19 @@ export const normalizeInlineChildren = (
           }
           normalized.push({
             ...child,
-            children: normalizeInlineChildren(state, mergedChildren),
+            children: normalizeInlineChildren(s, mergedChildren),
           });
         } else {
           const isVoidInline =
-            Boolean(state.options?.schema?.isVoid(child.type)) ||
+            Boolean(s.options?.schema?.isVoid(child.type)) ||
             VOID_ELEMENT_RE.test(child.type);
           const nextElement: ElementNode = {
             ...child,
             children: isVoidInline
               ? [{ text: '' }]
-              : normalizeInlineChildren(state, child.children),
+              : normalizeInlineChildren(s, child.children),
           };
-          if (state.inlineNodes.has(child)) state.inlineNodes.add(nextElement);
+          if (s.inlineNodes.has(child)) s.inlineNodes.add(nextElement);
           normalized.push(nextElement);
         }
         needsTrailingText = true;
@@ -381,20 +375,18 @@ export const normalizeInlineChildren = (
         const meta = (child as unknown as Record<PropertyKey, unknown>)[
           IMPORT_META
         ] as [string, string] | undefined;
-        recordDiagnostic(
-          state,
+        diagnose(
+          s,
           'fallback-block',
           meta?.[0] ?? '$',
           meta?.[1] ?? child.type,
           'lossy',
           'Flattened block inside inline element'
         );
-        const text = extractPlainText([child], state);
+        const text = plainText([child], s);
         if (text) appendText({ text });
       }
-    } else if (isTextNode(child)) {
-      appendText(child);
-    }
+    } else if (isTextNode(child)) appendText(child);
   }
 
   if (needsTrailingText) normalized.push({ text: '' });
@@ -402,49 +394,47 @@ export const normalizeInlineChildren = (
 };
 
 export const splitBlockAndInlineRuns = (
-  state: ImportState,
+  s: ImportState,
   items: readonly Descendant[],
   blockType = 'paragraph',
-  props?: UnknownRecord,
+  props?: Fields,
   preferredId?: unknown
 ): ElementNode[] =>
   groupInlineRuns(
     items,
-    (item) => !isBlockElement(item, state),
+    (item) => !isBlockElement(item, s),
     (inlineRun, emittedCount) => ({
       ...props,
-      children: normalizeInlineChildren(state, inlineRun),
-      id: mintNodeId(state, emittedCount > 0 ? undefined : preferredId),
+      children: normalizeInlineChildren(s, inlineRun),
+      id: mintNodeId(s, emittedCount > 0 ? undefined : preferredId),
       type: blockType,
     })
   ) as ElementNode[];
 
-export const createParagraphElement = (
-  state: ImportState,
+export const paragraphNode = (
+  s: ImportState,
   children: readonly Descendant[] = [{ text: '' }],
   preferredId?: unknown
 ): ElementNode => ({
   children,
-  id: mintNodeId(state, preferredId),
+  id: mintNodeId(s, preferredId),
   type: 'paragraph',
 });
 
-export const createEmptyTableCell = (state: ImportState): ElementNode => ({
-  children: [createParagraphElement(state)],
-  id: mintNodeId(state),
+export const createEmptyTableCell = (s: ImportState): ElementNode => ({
+  children: [paragraphNode(s)],
+  id: mintNodeId(s),
   type: 'tableCell',
 });
 
 export const wrapBareRootInlineRuns = (
-  state: ImportState,
+  s: ImportState,
   nodes: readonly Descendant[]
 ): Descendant[] =>
   groupInlineRuns(
     nodes,
     (node) =>
       isRecord(node) &&
-      (isTextNode(node) ||
-        (isElementNode(node) && isInlineElement(node, state))),
-    (inlineRun) =>
-      createImportedElement('paragraph', '$', 'paragraph', undefined, inlineRun)
+      (isTextNode(node) || (isElementNode(node) && isInlineElement(node, s))),
+    (inlineRun) => element('paragraph', '$', 'paragraph', undefined, inlineRun)
   );

@@ -22,9 +22,7 @@ const isBlockNoteBlock = (item: unknown, depth: number): boolean => {
   if (depth >= 4) return true;
   const childLimit = Math.min(item.children.length, 16);
   for (let i = 0; i < childLimit; i += 1) {
-    if (!isBlockNoteBlock(item.children[i], depth + 1)) {
-      return false;
-    }
+    if (!isBlockNoteBlock(item.children[i], depth + 1)) return false;
   }
   return true;
 };
@@ -41,9 +39,7 @@ export function detectDocumentFormat(
     if (input.length === 0) return null;
     const limit = Math.min(input.length, 16);
     for (let i = 0; i < limit; i += 1) {
-      if (!isBlockNoteBlock(input[i], 0)) {
-        return null;
-      }
+      if (!isBlockNoteBlock(input[i], 0)) return null;
     }
     return 'blocknote';
   }

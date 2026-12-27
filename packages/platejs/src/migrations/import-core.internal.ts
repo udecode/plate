@@ -7,11 +7,11 @@ import type {
   ImportState,
   ListBlockProps,
   ListItemProps,
-  UnknownRecord,
+  Fields,
 } from './import-types.internal';
 
 type S = ImportState;
-type R = UnknownRecord;
+type R = Fields;
 type FieldReader<T> = (s: S, v: unknown, p: string, t: string) => T;
 type WidthReader<T> = (
   s: S,
@@ -51,7 +51,7 @@ export const createDiagnostic = (
   sourceType,
 });
 
-export const recordDiagnostic = (
+export const diagnose = (
   s: S,
   code: ImportDiagnosticCode,
   p: string,
@@ -76,17 +76,17 @@ export const recordDiagnostic = (
 };
 
 export const dropProp = (s: S, p: string, t: string) =>
-  recordDiagnostic(s, 'dropped-property', p, t);
+  diagnose(s, 'dropped-property', p, t);
 export const warnUnsafeKey = (s: S, p: string, t: string, key: string) =>
-  recordDiagnostic(s, 'dropped-property', p, t, 'lossless', key);
+  diagnose(s, 'dropped-property', p, t, 'lossless', key);
 
 export const throwLimitExceeded = (s: S, p: string, t: string): never => {
   s.diagnostics.length = 0;
-  recordDiagnostic(s, 'limit-exceeded', p, t, 'lossy', 'Limit exceeded');
+  diagnose(s, 'limit-exceeded', p, t, 'lossy', 'Limit exceeded');
   throw LIMIT_ERROR;
 };
 
-export const incrementNodeCount = (s: S, p: string, t: string) => {
+export const countNode = (s: S, p: string, t: string) => {
   s.nodeCount += 1;
   if (s.nodeCount > s.maxNodes) throwLimitExceeded(s, p, t);
 };
@@ -101,13 +101,7 @@ export const withDepth = <T>(s: S, p: string, t: string, run: () => T) => {
   }
 };
 
-export const warnUnknownKeys = (
-  s: S,
-  rec: R,
-  p: string,
-  t: string,
-  keys: string
-) => {
+export const checkKeys = (s: S, rec: R, p: string, t: string, keys: string) => {
   let allowed = ALLOWED_KEY_SETS.get(keys);
   if (!allowed) {
     allowed = new Set(keys ? keys.split(' ') : []);
@@ -120,7 +114,7 @@ export const warnUnknownKeys = (
   }
 };
 
-export const warnNonEmptyKeys = (
+export const checkDefaults = (
   s: S,
   rec: R,
   p: string,
@@ -138,9 +132,9 @@ export const warnNonEmptyKeys = (
 
 export const isRecord = (v: unknown): v is R =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-export const readNonEmptyString = (v: unknown): string | undefined =>
+export const nonEmpty = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined;
-export const readPositiveNumber = (v: unknown, int?: boolean) =>
+export const positive = (v: unknown, int?: boolean) =>
   typeof v === 'number' &&
   v > 0 &&
   (int ? Number.isSafeInteger(v) : Number.isFinite(v))
@@ -179,7 +173,7 @@ export const pickKey = <T extends string>(
 
 const readPosInt = (s: S, v: unknown, p: string, t: string, skip: 0 | 1) => {
   if (v == null || v === skip) return undefined;
-  const n = readPositiveNumber(v, true);
+  const n = positive(v, true);
   if (n !== undefined) return n;
   dropProp(s, p, t);
   return undefined;
@@ -187,32 +181,23 @@ const readPosInt = (s: S, v: unknown, p: string, t: string, skip: 0 | 1) => {
 
 export const readSpanOrStart: FieldReader<number | undefined> = (s, v, p, t) =>
   readPosInt(s, v, p, t, 1);
-export const readOptionalIndent: FieldReader<number | undefined> = (
-  s,
-  v,
-  p,
-  t
-) => readPosInt(s, v, p, t, 0);
+export const readIndent: FieldReader<number | undefined> = (s, v, p, t) =>
+  readPosInt(s, v, p, t, 0);
 
-export const readStringField: FieldReader<string> = (s, v, p, t) => {
+export const readString: FieldReader<string> = (s, v, p, t) => {
   if (typeof v === 'string') return v;
   if (v != null) dropProp(s, p, t);
   return '';
 };
 
-export const readOptionalStringField: FieldReader<string | undefined> = (
-  s,
-  v,
-  p,
-  t
-) => {
+export const optionalString: FieldReader<string | undefined> = (s, v, p, t) => {
   if (v == null || v === '') return undefined;
   if (typeof v === 'string') return v.trim() || undefined;
   dropProp(s, p, t);
   return undefined;
 };
 
-export const readFirstOptionalString = (
+export const firstString = (
   s: S,
   rec: R,
   p: string,
@@ -220,31 +205,26 @@ export const readFirstOptionalString = (
   ...keys: string[]
 ) => {
   for (const k of keys) {
-    const v = readOptionalStringField(s, rec[k], `${p}.${k}`, t);
+    const v = optionalString(s, rec[k], `${p}.${k}`, t);
     if (v !== undefined) return v;
   }
   return undefined;
 };
 
-export const readArrayField: FieldReader<readonly unknown[]> = (s, v, p, t) => {
+export const readArray: FieldReader<readonly unknown[]> = (s, v, p, t) => {
   if (Array.isArray(v)) return v;
   if (v != null) dropProp(s, p, t);
   return [];
 };
 
-export const readBooleanField: FieldReader<boolean | undefined> = (
-  s,
-  v,
-  p,
-  t
-) => {
+export const readBool: FieldReader<boolean | undefined> = (s, v, p, t) => {
   if (v == null) return undefined;
   if (typeof v === 'boolean') return v;
   dropProp(s, p, t);
   return undefined;
 };
 
-export const readPositiveWidth: WidthReader<number | string | undefined> = (
+export const readWidth: WidthReader<number | string | undefined> = (
   s,
   v,
   p,
@@ -252,7 +232,7 @@ export const readPositiveWidth: WidthReader<number | string | undefined> = (
   allowStr
 ) => {
   if (v == null || v === '') return undefined;
-  const n = readPositiveNumber(v);
+  const n = positive(v);
   if (n !== undefined) return n;
   if (allowStr && typeof v === 'string' && v.trim()) return v.trim();
   dropProp(s, p, t);
@@ -260,7 +240,7 @@ export const readPositiveWidth: WidthReader<number | string | undefined> = (
 };
 
 export const warnUnsafeRel: FieldReader<void> = (s, v, p, t) => {
-  const rel = readOptionalStringField(s, v, p, t);
+  const rel = optionalString(s, v, p, t);
   if (rel && !SAFE_REL_RE.test(rel)) dropProp(s, p, t);
 };
 
@@ -281,7 +261,7 @@ export const hasRawNonEmptyChildren = (raw: readonly unknown[]): boolean =>
     );
   });
 
-export const warnNonEmptyChildren = (
+export const checkEmpty = (
   s: S,
   raw: readonly unknown[],
   p: string,
@@ -300,7 +280,7 @@ export const readWidthEntry: WidthReader<number | null> = (
   t,
   zeroAsNull
 ) => {
-  const pos = readPositiveNumber(v);
+  const pos = positive(v);
   if (pos !== undefined) return pos;
   if (v == null || (zeroAsNull && v === 0)) return null;
   dropProp(s, p, t);
@@ -323,38 +303,29 @@ export const readColumnWidths: WidthReader<Array<number | null> | undefined> = (
   return widths.some((w) => w !== null) ? widths : undefined;
 };
 
-export const collectRawPlainText = (
-  node: R,
-  key: 'children' | 'content'
-): string => {
+export const sourceText = (node: R, key: 'children' | 'content'): string => {
   if (typeof node.text === 'string') return node.text;
   const kids = node[key];
   if (!Array.isArray(kids)) return '';
-  return kids
-    .map((c) => (isRecord(c) ? collectRawPlainText(c, key) : ''))
-    .join('');
+  return kids.map((c) => (isRecord(c) ? sourceText(c, key) : '')).join('');
 };
 
-export const mapIndexedNodes = (
+export const mapNodes = (
   raw: unknown,
   path: string,
   fn: (n: unknown, p: string, i: number) => readonly Descendant[]
 ): Descendant[] =>
   Array.isArray(raw) ? raw.flatMap((n, i) => fn(n, `${path}[${i}]`, i)) : [];
 
-export const extractPlainText = (nodes: readonly Descendant[], s?: S): string =>
+export const plainText = (nodes: readonly Descendant[], s?: S): string =>
   nodes
     .map((n) =>
-      isTextNode(n)
-        ? n.text
-        : isElementNode(n)
-          ? extractPlainText(n.children, s)
-          : ''
+      isTextNode(n) ? n.text : isElementNode(n) ? plainText(n.children, s) : ''
     )
     .filter(Boolean)
     .join(nodes.some((n) => isBlockElement(n, s)) ? '\n' : '');
 
-export const createImportedElement = (
+export const element = (
   type: string,
   p: string,
   t: string,
@@ -369,7 +340,7 @@ export const createImportedElement = (
     type,
   }) as unknown as Descendant;
 
-export const createMentionOrFallback = (
+export const mention = (
   s: S,
   p: string,
   t: string,
@@ -379,34 +350,32 @@ export const createMentionOrFallback = (
 ): Descendant[] => {
   if (ref) {
     const props = id !== undefined ? { id, label, ref } : { label, ref };
-    return [createImportedElement('mention', p, t, props)];
+    return [element('mention', p, t, props)];
   }
   if (label) {
-    recordDiagnostic(s, 'fallback-block', p, t);
+    diagnose(s, 'fallback-block', p, t);
     return [{ text: label }];
   }
-  recordDiagnostic(s, 'unsupported-node', p, t);
+  diagnose(s, 'unsupported-node', p, t);
   return [];
 };
 
-export const createFallbackBlocks = (
+export const fallbackBlocks = (
   s: S,
   t: string,
   p: string,
   kids: readonly Descendant[],
   id?: unknown
 ): Descendant[] => {
-  if (extractPlainText(kids, s)) {
-    recordDiagnostic(s, 'fallback-block', p, t);
-    return [
-      createImportedElement('paragraph', p, t, id ? { id } : undefined, kids),
-    ];
+  if (plainText(kids, s)) {
+    diagnose(s, 'fallback-block', p, t);
+    return [element('paragraph', p, t, id ? { id } : undefined, kids)];
   }
-  recordDiagnostic(s, 'unsupported-node', p, t);
+  diagnose(s, 'unsupported-node', p, t);
   return [];
 };
 
-export const applyListPropsToBlock = (
+export const applyList = (
   s: S,
   block: ElementNode,
   lp: ListBlockProps,
@@ -414,7 +383,7 @@ export const applyListPropsToBlock = (
   t: string
 ) => {
   if (!acceptsIndent(s, block.type)) {
-    recordDiagnostic(
+    diagnose(
       s,
       'dropped-property',
       p,
@@ -458,7 +427,7 @@ export const groupInlineRuns = <T extends Descendant>(
   return grouped;
 };
 
-export const emitListItemBlocks = (
+export const listBlocks = (
   s: S,
   nodes: readonly Descendant[],
   lp: ListItemProps,
@@ -468,7 +437,7 @@ export const emitListItemBlocks = (
 ) => {
   const { emptyBlock, paragraphKeyMap: km, paragraphProps: pp } = opts ?? {};
   const makePara = (kids?: readonly unknown[]) =>
-    createImportedElement('paragraph', p, t, pp, kids, km) as ElementNode;
+    element('paragraph', p, t, pp, kids, km) as ElementNode;
   const blocks = groupInlineRuns(
     nodes,
     (n) => !isBlockElement(n, s),
@@ -480,10 +449,10 @@ export const emitListItemBlocks = (
   const emitted = toEmit.map((b) => {
     if (!marked && !b.listType) {
       marked = true;
-      return applyListPropsToBlock(s, b, lp, p, t);
+      return applyList(s, b, lp, p, t);
     }
     if (!b.listType && b.indent === undefined) {
-      return applyListPropsToBlock(s, b, { indent: lp.indent }, p, t);
+      return applyList(s, b, { indent: lp.indent }, p, t);
     }
     return b;
   });

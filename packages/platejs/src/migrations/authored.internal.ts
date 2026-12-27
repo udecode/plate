@@ -1,25 +1,25 @@
 import {
   cloneValue,
+  isElementNode,
+  isSafeObjectKey,
+  isTextNode,
+  sameValue,
   type Descendant,
   type DocumentValue,
   type ElementNode,
-  isSafeObjectKey,
-  sameValue,
   type TextNode,
-  isElementNode,
-  isTextNode,
 } from '../core';
 import { cloneRecordSet } from '../core/clone';
 import {
   fnv1a64,
   isPlainRecord,
   readNamedRootChildren,
-} from './migration-envelope.internal';
-import type { CompiledMigrationSchema } from './migration-schema-types.internal';
+} from './envelope.internal';
+import type { MigrationSchema } from './schema-builtins.internal';
 import {
   computeDocumentChange,
   type StructuralDocumentChange,
-} from './migration-selection-map.internal';
+} from './selection.internal';
 
 export type AuthoredMark = Readonly<{
   at?: number;
@@ -50,7 +50,7 @@ type AuthoredDocumentProjection = Readonly<{
 }>;
 
 /** The authored capability of a migration target, bound to its schema. */
-export type DocumentMigrationAuthored = Readonly<{
+type DocumentMigrationAuthored = Readonly<{
   pending: (document: DocumentValue) => number;
   projectDecided: (
     document: DocumentValue,
@@ -163,6 +163,7 @@ const collectAcceptedMarkInfo = (
       if (!isPlainRecord(item) || isAuthoredMarkSettled(item, verdicts)) {
         continue;
       }
+
       if (item.kind === 'insert') hasInsert = true;
       else if (item.kind === 'delete') hasDelete = true;
       else if (item.kind === 'wrap') hasWrap = true;
@@ -243,6 +244,7 @@ const resolveAcceptedInlineNodes = (
       if (revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
+
       out.push(cleaned as TextNode);
       continue;
     }
@@ -277,6 +279,7 @@ const resolveAcceptedInlineNodes = (
       if (revertEntries.length > 0) {
         applyAcceptedReverts(cleaned, revertEntries);
       }
+
       cleaned.children = nextChildren;
       out.push(cleaned as ElementNode);
     }
@@ -395,7 +398,7 @@ const isPendingDeletedBlock = (node: Descendant): boolean => {
 
 const repairAuthoredDocument = (
   document: DocumentValue,
-  schema: CompiledMigrationSchema,
+  schema: MigrationSchema,
   options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
 ): DocumentValue => {
   if (
@@ -432,9 +435,9 @@ const repairAuthoredDocument = (
   };
 };
 
-export const registerDocumentMigrationAuthoredCapability = (
+export const registerAuthored = (
   target: object,
-  schema: CompiledMigrationSchema
+  schema: MigrationSchema
 ): void => {
   authoredCapabilities.set(
     target,
@@ -458,12 +461,10 @@ export const registerDocumentMigrationAuthoredCapability = (
 };
 
 /** The target's authored capability, when it installs the authored plugin. */
-export const findDocumentMigrationAuthoredCapability = (target: object) =>
+export const findAuthored = (target: object) =>
   authoredCapabilities.get(target);
 
-export const getDocumentMigrationAuthoredCapability = (
-  target: object
-): DocumentMigrationAuthored => {
+export const requireAuthored = (target: object): DocumentMigrationAuthored => {
   const capability = authoredCapabilities.get(target);
 
   if (!capability) {

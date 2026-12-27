@@ -1,14 +1,14 @@
 import {
+  MAIN_ROOT_KEY,
+  isTextSelection as plateIsTextSelection,
   type Descendant,
   type DocumentValue,
   type EditorJsonValue,
-  MAIN_ROOT_KEY,
   type Point,
   type Range,
   type SchemaIdentity,
   type Selection,
   type TextSelection,
-  isTextSelection as plateIsTextSelection,
 } from '../core';
 import { validateSharedStateRecords } from '../core/persistence';
 import { fnv1a64Hex } from '../core/schema-targets';
@@ -22,7 +22,7 @@ export { isPlainRecord };
 
 export type Value = readonly Descendant[];
 
-export type TextSelectionWithMarks = TextSelection &
+type TextSelectionWithMarks = TextSelection &
   Readonly<{
     affinity?: 'backward' | 'forward';
     marks?: Readonly<Record<string, unknown>>;
@@ -51,7 +51,7 @@ export type PersistedDocument = Readonly<{
   selection?: Selection | null;
 }>;
 
-export type EditorDocumentShapeIssue =
+type EditorDocumentShapeIssue =
   | Readonly<{ field: string; kind: 'field' }>
   | Readonly<{ kind: 'children' | 'meta' | 'record' | 'records' | 'roots' }>
   | Readonly<{ key: string; kind: 'meta-key' | 'root-key' }>;
@@ -156,9 +156,8 @@ export const snapshotEditorJsonValue = <T = unknown>(
     for (const key of Object.keys(current)) {
       const desc = Object.getOwnPropertyDescriptor(current, key);
 
-      if (!desc) {
-        throw new Error(`${label} must contain JSON-compatible data.`);
-      }
+      if (!desc) throw new Error(`${label} must contain JSON-compatible data.`);
+
       let propVal: unknown;
 
       if (Object.hasOwn(desc, 'value')) {
@@ -203,7 +202,7 @@ export const deriveDocumentValue = (
   ...patch,
 });
 
-export const readDocumentRootChildren = (
+export const rootChildrenOf = (
   document: DocumentValue,
   root: string
 ): Value | undefined => {

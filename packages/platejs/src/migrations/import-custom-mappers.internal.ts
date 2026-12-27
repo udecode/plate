@@ -3,11 +3,11 @@ import type { Descendant } from '../core/types';
 import {
   IMPORT_META,
   hasRawNonEmptyChildren,
-  incrementNodeCount,
+  countNode,
   isElementNode,
   isRecord,
   isTextNode,
-  recordDiagnostic,
+  diagnose,
   throwLimitExceeded,
   warnUnsafeKey,
 } from './import-core.internal';
@@ -15,7 +15,7 @@ import type {
   ImportDiagnostic,
   ImportMetaTuple,
   ImportState,
-  UnknownRecord,
+  Fields,
 } from './import-types.internal';
 
 const KNOWN_BLOCK_RE =
@@ -55,17 +55,15 @@ const isEmptyFieldValue = (
 };
 
 const runCustomMapper = (
-  state: ImportState,
+  s: ImportState,
   isMark: boolean,
   sourceType: string,
-  raw: Readonly<UnknownRecord>,
+  raw: Readonly<Fields>,
   path: string,
   convertChildren?: (nodes: readonly unknown[]) => readonly Descendant[],
   inlineContext?: boolean
 ): unknown => {
-  const registry = isMark
-    ? state.options?.customMarks
-    : state.options?.customNodes;
+  const registry = isMark ? s.options?.customMarks : s.options?.customNodes;
   const mapper =
     registry &&
     isSafeObjectKey(sourceType) &&
@@ -77,7 +75,7 @@ const runCustomMapper = (
   let warned = false;
   const code = isMark ? 'custom-mark' : 'custom-node';
   const report = (targetPath: string, message?: string) =>
-    recordDiagnostic(state, code, targetPath, sourceType, 'lossy', message);
+    diagnose(s, code, targetPath, sourceType, 'lossy', message);
 
   const readKeys = new WeakMap<object, Set<PropertyKey>>();
   const proxyToRaw = new WeakMap<object, object>();
@@ -126,12 +124,12 @@ const runCustomMapper = (
     return view as T;
   };
 
-  const context: UnknownRecord = {
+  const context: Fields = {
     path,
     warn: (entry: Omit<ImportDiagnostic, 'path'>) => {
       warned = true;
-      recordDiagnostic(
-        state,
+      diagnose(
+        s,
         entry.code,
         path,
         entry.sourceType,
@@ -152,6 +150,7 @@ const runCustomMapper = (
           if (clean && typeof clean === 'object') {
             consumedSubtrees.add(clean as object);
           }
+
           return clean;
         });
         // Preserve identity when elements were not proxied (e.g. BlockNote rawBlock.content check).
@@ -163,9 +162,10 @@ const runCustomMapper = (
   }
 
   const trackedRaw = isMark ? raw : trackObject(raw as object);
-  const result = (
-    mapper as (node: Readonly<UnknownRecord>, ctx: unknown) => unknown
-  )(trackedRaw as Readonly<UnknownRecord>, context);
+  const result = (mapper as (node: Readonly<Fields>, ctx: unknown) => unknown)(
+    trackedRaw as Readonly<Fields>,
+    context
+  );
   if (result === undefined) return undefined;
   if (result === null) {
     if (!warned) report(path);
@@ -176,14 +176,14 @@ const runCustomMapper = (
       report(path, 'Invalid custom mark mapper result');
       return {};
     }
-    const mapped: UnknownRecord = { [IMPORT_META]: [path, sourceType] };
+    const mapped: Fields = { [IMPORT_META]: [path, sourceType] };
     let appliedCount = 0;
     let hadDiagnostic = warned;
     for (const key in result) {
       if (!Object.hasOwn(result, key)) continue;
       if (!isSafeObjectKey(key)) {
         hadDiagnostic = true;
-        warnUnsafeKey(state, `${path}.${key}`, sourceType, key);
+        warnUnsafeKey(s, `${path}.${key}`, sourceType, key);
       } else if (RESERVED_MARK_KEYS.has(key)) {
         hadDiagnostic = true;
         report(
@@ -206,8 +206,8 @@ const runCustomMapper = (
 
   const unwrapReturnedValue = (val: unknown, depth: number): unknown => {
     if (!val || typeof val !== 'object') return val;
-    if (depth > state.maxDepth + 4 || activeResultAncestors.has(val)) {
-      throwLimitExceeded(state, path, sourceType);
+    if (depth > s.maxDepth + 4 || activeResultAncestors.has(val)) {
+      throwLimitExceeded(s, path, sourceType);
     }
     const rawTarget = proxyToRaw.get(val);
     if (rawTarget) {
@@ -221,7 +221,7 @@ const runCustomMapper = (
       }
       if (isRecord(val)) {
         let changed = false;
-        const copy: UnknownRecord = {};
+        const copy: Fields = {};
         for (const key in val) {
           if (!Object.hasOwn(val, key)) continue;
           const nextVal = unwrapReturnedValue(val[key], depth + 1);
@@ -241,7 +241,7 @@ const runCustomMapper = (
     depth: number,
     isTopLevel: boolean
   ): Descendant[] => {
-    if (depth > state.maxDepth + 4) throwLimitExceeded(state, path, sourceType);
+    if (depth > s.maxDepth + 4) throwLimitExceeded(s, path, sourceType);
     const prepared: Descendant[] = [];
     for (const rawItem of items) {
       const item = unwrapProxy(rawItem);
@@ -250,7 +250,7 @@ const runCustomMapper = (
         continue;
       }
       if (activeResultAncestors.has(item)) {
-        throwLimitExceeded(state, path, sourceType);
+        throwLimitExceeded(s, path, sourceType);
       }
       const existingMeta = (item as unknown as Record<PropertyKey, unknown>)[
         IMPORT_META
@@ -260,14 +260,14 @@ const runCustomMapper = (
         prepared.push(item);
         continue;
       }
-      incrementNodeCount(state, path, sourceType);
+      countNode(s, path, sourceType);
       activeResultAncestors.add(item);
       try {
         const isElem = isElementNode(item);
         const nextChildren = isElem
           ? prepareMapperNodes(item.children, depth + 1, false)
           : undefined;
-        const cloned: UnknownRecord = {
+        const cloned: Fields = {
           [IMPORT_META]: existingMeta ?? [path, sourceType],
         };
         for (const key in item) {
@@ -275,16 +275,16 @@ const runCustomMapper = (
           cloned[key] =
             isElem && key === 'children'
               ? nextChildren
-              : unwrapReturnedValue((item as UnknownRecord)[key], depth + 1);
+              : unwrapReturnedValue((item as Fields)[key], depth + 1);
         }
         if (
           isElem &&
           isTopLevel &&
           inlineContext &&
-          !state.options?.schema &&
+          !s.options?.schema &&
           !KNOWN_BLOCK_RE.test(item.type)
         ) {
-          state.inlineNodes.add(cloned);
+          s.inlineNodes.add(cloned);
         }
         prepared.push(cloned as unknown as Descendant);
       } finally {
@@ -378,17 +378,17 @@ const runCustomMapper = (
   return validNodes;
 };
 
-export const applyCustomMarkMapper = (
+export const customMarkFor = (
   s: ImportState,
   t: string,
-  rawMark: Readonly<UnknownRecord>,
+  mark: Readonly<Fields>,
   p: string
-) => runCustomMapper(s, true, t, rawMark, p) as UnknownRecord | undefined;
+) => runCustomMapper(s, true, t, mark, p) as Fields | undefined;
 
-export const applyCustomNodeMapper = (
+export const customNodeFor = (
   s: ImportState,
   t: string,
-  rawNode: Readonly<UnknownRecord>,
+  rawNode: Readonly<Fields>,
   p: string,
   convertChildren: (nodes: readonly unknown[]) => readonly Descendant[],
   inlineContext?: boolean
@@ -397,16 +397,16 @@ export const applyCustomNodeMapper = (
     | Descendant[]
     | undefined;
 
-export const dispatchTypedNode = (
+export const dispatchNode = (
   s: ImportState,
   raw: unknown,
   p: string,
   convertChildren: (
     nodes: readonly unknown[],
-    rec: UnknownRecord,
+    rec: Fields,
     t: string
   ) => readonly Descendant[],
-  handleBuiltIn: (rec: UnknownRecord, t: string) => Descendant[],
+  handleBuiltIn: (rec: Fields, t: string) => Descendant[],
   opts?: Readonly<{
     defaultType?: string;
     inlineContext?: boolean;
@@ -423,13 +423,13 @@ export const dispatchTypedNode = (
     const fb =
       opts?.unknownType ??
       (isRecord(raw) && typeof raw.type === 'string' ? raw.type : 'unknown');
-    recordDiagnostic(s, 'unsupported-node', p, fb);
+    diagnose(s, 'unsupported-node', p, fb);
     return [];
   }
   const t =
     typeof raw.type === 'string' ? raw.type : (opts?.defaultType as string);
-  incrementNodeCount(s, p, t);
-  const custom = applyCustomNodeMapper(
+  countNode(s, p, t);
+  const custom = customNodeFor(
     s,
     t,
     raw,
