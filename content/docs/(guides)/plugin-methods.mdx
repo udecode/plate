@@ -294,10 +294,10 @@ Return format rules directly from `build()` alongside the plugin's schema contri
 
 ## Bind a component
 
-Prefer 3-tier `nodeView(...)` (`spec`-only zero-fiber DOM, progressive
-`hydrate: 'viewport'` or `'interact'`, or `hydrate: 'eager'`) so plain text
-blocks do not mount eager React portals (see
-[Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)).
+Use `nodeView({ type, spec })` for styled blocks and
+`nodeView({ type, component })` for interactive blocks. See
+[Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier).
+
 When binding an ordinary component on an existing descriptor, put `component`
 and every other consumer override in one terminal `.configure()` call.
 
@@ -394,13 +394,12 @@ import { withReactExtensions } from 'platejs/react';
 
 export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [
   provide(domLeafSpecFacet, (marks) =>
-    marks.script
-      ? { tag: marks.script === 'sub' ? 'sub' : 'sup' }
+    marks.script === 'sub' || marks.script === 'sup'
+      ? { className: 'script-mark' }
       : {}
   ),
 ]);
 ```
 
-The package's React owner publishes `ScriptPlugin`; static/RSC code can bind a
-server-safe component directly on `ScriptPlugin` without importing
-`platejs/react`.
+The core plugin supplies the `sub` and `sup` tags. The React extension adds a
+CSS class. Static code can use the core plugin without importing `platejs/react`.

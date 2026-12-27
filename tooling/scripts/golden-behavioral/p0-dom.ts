@@ -7,6 +7,8 @@ import {
   nodesSet,
   textInsertAt,
 } from 'platejs';
+import type { MountInspection } from 'platejs/dom';
+import { virtualized } from 'platejs/virtualized';
 
 import {
   createBlockElement,
@@ -17,7 +19,6 @@ import {
   type RegisterP0Case,
 } from './p0-shared';
 
-// Section 3a: DOM 4-Lane Reconciler, Input/IME, Selection Gate, Toroidal & Highlights
 export function registerP0DomCases(test: RegisterP0Case): void {
   test('resolveLeafTextNode patches nested blockquote paragraphs without corrupting sibling', () => {
     const host = document.createElement('div');
@@ -220,39 +221,89 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     }
   });
 
-  test('Toroidal hideSlot clears stale widgets and patchBlock shifts lower slots down', () => {
+  test('Virtualized block growth shifts lower blocks and scrolling releases widget holes', () => {
     const host = document.createElement('div');
-    const blocks = Array.from({ length: 60 }, (_, i) =>
-      i === 0 ? { children: [{ text: 'w0' }], type: 'card' } : p(`Block ${i}`)
-    );
-    const ed = createEditor({ plugins: [], initialValue: blocks });
-    const m = mountEditor(host, ed, {
-      virtualize: true,
-      widgetHooks: { isWidgetElement: (el) => el.type === 'card' },
+    const ed = createEditor({
+      plugins: [],
+      initialValue: Array.from({ length: 60 }, (_, i) =>
+        i === 1 ? { children: [{ text: 'widget' }], type: 'card' } : p('w0')
+      ),
     });
-    assert.ok(m.getMountedCount() < 35);
-    const b1Before =
-      m.getBlockElement(1)?.style.transform ||
-      m.getBlockElement(1)?.parentElement?.style.transform;
-    // Grow block 0 to a tall code block
-    ed.tx((tx) => nodesSet(tx, { type: 'code_block' }, { at: [0] }));
-    ed.tx((tx) =>
-      textInsertAt(
-        tx,
-        { offset: 2, path: [0, 0] },
-        '\nline2\nline3\nline4\nline5\nline6\nline7'
-      )
-    );
-    const b1After =
-      m.getBlockElement(1)?.style.transform ||
-      m.getBlockElement(1)?.parentElement?.style.transform;
-    assert.notEqual(b1Before, b1After);
-
-    // Scroll far away so block 0 slot is hidden -> must NOT leave stale [data-widget-key] in DOM
-    m.scrollTo(1500);
-    assert.equal(m.dom.querySelectorAll('[data-widget-key]').length, 0);
-    m.destroy();
-    ed.destroy();
+    let getOffset: MountInspection['slotView']['getBlockOffset'];
+    let holes = 0;
+    // Happy DOM has no layout engine. Deliver a browser measurement to the
+    // observer registered for the edited block.
+    const NativeObserver = window.ResizeObserver;
+    const resize = new Map<Element, (height: number) => void>();
+    window.ResizeObserver = class extends NativeObserver {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        super(callback);
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        resize.set(target, (height) =>
+          this.callback(
+            [
+              {
+                target,
+                contentRect: new DOMRect(0, 0, 300, height),
+              } as ResizeObserverEntry,
+            ],
+            this
+          )
+        );
+      }
+      unobserve(target: Element) {
+        resize.delete(target);
+      }
+    };
+    try {
+      const m = mountEditor(host, ed, {
+        ...virtualized({ estimatedBlockSize: 24, viewportHeightPx: 360 })
+          .mountOptions,
+        inspect: ({ slotView }) => {
+          getOffset = slotView.getBlockOffset;
+          return () => {};
+        },
+        widgetHooks: {
+          isWidgetElement: (el) => el.type === 'card',
+          onSyncHoles: (active) => {
+            holes = active.size;
+          },
+        },
+      });
+      assert.ok(m.getMountedCount() < 35);
+      const widget = m.getBlockElement(1);
+      assert.ok(widget?.hasAttribute('data-widget-key'));
+      assert.equal(holes, 1);
+      assert.equal(getOffset?.(1).offset, 24);
+      ed.tx((tx) => nodesSet(tx, { type: 'code_block' }, { at: [0] }));
+      ed.tx((tx) =>
+        textInsertAt(
+          tx,
+          { offset: 2, path: [0, 0] },
+          '\nline2\nline3\nline4\nline5\nline6\nline7'
+        )
+      );
+      const code = m.getBlockElement(0);
+      assert.ok(code?.textContent?.endsWith('line7'));
+      resize.get(code)?.(168);
+      assert.equal(getOffset?.(1).offset, 168);
+      assert.equal(m.getBlockElement(1), widget);
+      m.scrollTo(1200);
+      assert.ok(m.getBlockElement(44));
+      assert.equal(m.getBlockElement(1), null);
+      assert.equal(m.dom.querySelectorAll('[data-widget-key]').length, 0);
+      assert.equal(holes, 0);
+      m.scrollTo(0);
+      assert.equal(holes, 1);
+      assert.equal(getOffset?.(1).offset, 168);
+      m.destroy();
+    } finally {
+      window.ResizeObserver = NativeObserver;
+      ed.destroy();
+    }
   });
 
   test('Multi-instance CSS.highlights preserves Editor A highlights when Editor B is destroyed', () => {

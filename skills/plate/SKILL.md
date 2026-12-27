@@ -1,6 +1,6 @@
 ---
 name: plate
-description: Build, extend, test, and upgrade rich-text editors with Plate (`platejs`). Covers setup (`editor-markdown`), host selection, 3-tier `nodeView`, plugin authoring (`definePlugin`), copied Plate UI kits and `plate sync`, migrations, `platejs/ai`, and browser verification. Use whenever `platejs` is installed or the user asks to build, customize, or troubleshoot a Plate editor.
+description: Build, extend, test, and upgrade rich-text editors with Plate (`platejs`). Covers setup (`editor-markdown`), host selection, `nodeView`, plugin authoring (`definePlugin`), copied Plate UI kits and `plate sync`, migrations, `platejs/ai`, and browser verification. Use whenever `platejs` is installed or the user asks to build, customize, or troubleshoot a Plate editor.
 ---
 
 # Plate
@@ -17,7 +17,7 @@ Build rich-text editors with `platejs` and copied shadcn Plate UI components.
 
 1. **Setup, host choice, SSR/Edge:** [references/setup.md](references/setup.md).
 2. **Upgrade from v53 or switch editors:** [references/migrate.md](references/migrate.md), `dist/docs/migration-v54.md`, `dist/docs/migrate.md`.
-3. **Plugins, 3-tier `nodeView`, hooks:** [references/plugins.md](references/plugins.md).
+3. **Plugins, `nodeView`, hooks:** [references/plugins.md](references/plugins.md).
 4. **Copied Plate UI kits and sync:** [references/ui-and-sync.md](references/ui-and-sync.md).
 5. **Realtime sync, offline E2EE, workspaces:** [references/sync-and-workspace.md](references/sync-and-workspace.md).
 6. **Runtime AI, streaming drafts, WebMCP:** [references/ai-and-agents.md](references/ai-and-agents.md).

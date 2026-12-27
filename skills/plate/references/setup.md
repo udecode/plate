@@ -29,7 +29,7 @@ Then add `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` to `compon
 | **100+ cells / feeds** | Bare `<Plate editor={editor}><PlateView /></Plate>` (`platejs/react`) | Context-only fast path; skips `<EditorRoot>`. |
 | **Rich or paged doc** | `<EditorRoot editor={editor}><PlateView features={[...]} /></EditorRoot>` (`platejs/react`) | Scoping (`root`, `lens`, `authored`, `readOnly`), `onValueChange`, focus. Opt-in `ViewFeature`s: `virtualized()`, `decorations()`, `nestedRoots()`, `hiddenBoundaries()`, `externalText()`, `nodeViews()`. |
 
-- **500+ block windowing:** on bare `<PlateView>`, pair `features={[hiddenBoundaries()]}` with `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` (copied `<Editor>` includes `hiddenBoundaries()`); use `features={[virtualized()]}` for always-on windowing. Composes with 3-tier `nodeView` and `PaginationPlugin` (`dist/docs/virtualized-rendering.md`, `pagination.md`).
+- **500+ block windowing:** on bare `<PlateView>`, pair `features={[hiddenBoundaries()]}` with `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` (copied `<Editor>` includes `hiddenBoundaries()`); use `features={[virtualized()]}` for always-on windowing. Composes with `nodeView` and `PaginationPlugin` (`dist/docs/virtualized-rendering.md`, `pagination.md`).
 
 ## Headless, SSR, and Edge workers (zero React)
 

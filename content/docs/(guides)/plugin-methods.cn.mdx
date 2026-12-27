@@ -343,8 +343,8 @@ import { withReactExtensions } from 'platejs/react';
 
 export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [
   provide(domLeafSpecFacet, (marks) =>
-    marks.script
-      ? { tag: marks.script === 'sub' ? 'sub' : 'sup' }
+    marks.script === 'sub' || marks.script === 'sup'
+      ? { className: 'script-mark' }
       : {}
   ),
 ]);

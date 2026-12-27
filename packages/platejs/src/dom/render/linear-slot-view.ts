@@ -12,8 +12,22 @@ export function createLinearSlotView(
   widgetHooks?: T.WidgetHoleHooks,
   isReadOnly?: () => boolean,
   editor?: C.Editor,
-  options?: Pick<T.MountOptions, 'adoptDom'>,
-  rtlHost?: HTMLElement
+  options?: T.MountOptions,
+  rtlHost?: HTMLElement,
+  createWindow?: (
+    editable: HTMLElement,
+    options: T.MountOptions,
+    pins: ReadonlyMap<number, number>,
+    redraw: () => void
+  ) => {
+    destroy: () => void;
+    indices: () => number[];
+    mounted: ReadonlyMap<number, T.EditorDomElement>;
+    reset: (count: number) => void;
+    splice: (spans: readonly C.ChunkDiffSpan[]) => void;
+    sync: (next: Map<number, T.EditorDomElement>) => void;
+    view: Partial<T.MountedBlockSlotView>;
+  }
 ): T.MountedBlockSlotView {
   const getSchema = () => editor?.state.schema;
   const getPlugins = () => editor?.state.plugins;
@@ -47,6 +61,7 @@ export function createLinearSlotView(
   let prevChildren: readonly C.Descendant[] = [];
   let prevChunks: C.ChunkedList<C.Descendant> | null = null;
   let lastResolveKey: ((node: C.Descendant) => C.NodeKey) | undefined;
+  const viewport = createWindow?.(editable, options ?? {}, masks, () => draw());
 
   const setSnapshot = (
     children: readonly C.Descendant[] | null | undefined,
@@ -61,6 +76,7 @@ export function createLinearSlotView(
   const at = (i: number) => getChildAt(prevChunks, prevChildren, i);
   const getBlockElement = (i: number): T.EditorDomElement | null => {
     if (i < 0 || i >= mountedCount) return null;
+    if (viewport) return viewport.mounted.get(i) ?? null;
     const cached = blocks[i];
     if (cached?.parentNode === editable) return cached;
     const el = (Array.from(kids).filter(
@@ -90,7 +106,10 @@ export function createLinearSlotView(
       lastResolveKey
     );
     let mutated = false;
-    for (let i = start; i < nextEnd; i++) {
+    const indices = viewport?.indices();
+    const visible = viewport && new Map<number, T.EditorDomElement>();
+    for (let pos = start; pos < (indices?.length ?? nextEnd); pos++) {
+      const i = indices ? indices[pos] : pos;
       const node = at(i);
       if (!node) continue;
       const key = lastResolveKey?.(node);
@@ -117,10 +136,12 @@ export function createLinearSlotView(
       el.__edBlockIdx = i;
       range.place(el, Boolean(pinned));
       if (!old && lastResolveKey) syncHolesInSubtree(el, node, lastResolveKey);
-      blocks[i] = el;
+      if (visible) visible.set(i, el);
+      else blocks[i] = el;
     }
     range.finish();
-    if (syncHoles && mutated) emitHolesSynced();
+    if (visible) viewport.sync(visible);
+    if (syncHoles && (mutated || viewport)) emitHolesSynced();
     return mutated;
   };
   const reset = (
@@ -139,6 +160,12 @@ export function createLinearSlotView(
     chunks
   ) => {
     const hadHoles = reset(children, resolveKey, chunks);
+    if (viewport) {
+      editable.replaceChildren();
+      viewport.reset(mountedCount);
+      draw();
+      return;
+    }
     blocks.length = mountedCount;
     if (!mountedCount) editable.replaceChildren();
     else {
@@ -312,6 +339,10 @@ export function createLinearSlotView(
       }
     }
     setSnapshot(nodes, list);
+    if (viewport) {
+      viewport.splice(spans);
+      return draw(0, mountedCount, track);
+    }
     const hasStructural = spans.some(spanDelta);
     const bulkStart =
       oldCount > 0 && blocks[0]?.parentNode !== editable
@@ -394,8 +425,10 @@ export function createLinearSlotView(
   };
   return {
     ...pins,
+    ...viewport?.view,
     adoptAll,
     destroy: () => {
+      viewport?.destroy();
       blocks.length = 0;
       clearHoles();
       masks.clear();
@@ -404,12 +437,12 @@ export function createLinearSlotView(
     },
     getActiveHoles: () => activeHoles,
     getBlockElement,
-    getMountedCount: () => mountedCount,
+    getMountedCount: () => viewport?.mounted.size ?? mountedCount,
     getPrevChildren: () =>
       prevChunks ? C.chunkedToArray(prevChunks) : prevChildren,
     getPrevChunks: () => prevChunks,
     getTotalCount: () => mountedCount,
-    isVirtualized: false,
+    isVirtualized: Boolean(viewport),
     mountAll,
     patchBlock: (index, node, dirtyFlags, resolveKey) => {
       const el = getBlockElement(index);
@@ -427,7 +460,12 @@ export function createLinearSlotView(
         dirtyFlags !== 0,
         true
       );
-      blocks[index] = nextEl;
+      if (viewport) {
+        nextEl.__edBlockIdx = index;
+        if (el !== nextEl) {
+          viewport.sync(new Map(viewport.mounted).set(index, nextEl));
+        }
+      } else blocks[index] = nextEl;
       emitHolesSynced();
     },
     reconcileSpans,

@@ -15,7 +15,6 @@ import React, {
 } from 'react';
 
 import {
-  blockCount,
   childrenGet,
   type Commit,
   type DocumentValue,
@@ -127,7 +126,7 @@ export type {
 type ScopedView = Editor & { readonly options?: Record<string, unknown> };
 
 const PLATE_VIEW_KEYS = new Set(
-  'className domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder spellCheck viewportHeightPx widgets'.split(
+  'className domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder spellCheck viewportHeightPx virtualize virtualized widgets'.split(
     ' '
   )
 );
@@ -497,8 +496,6 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
     scrollContainer,
     style,
     unknownWidget,
-    virtualize,
-    virtualized,
     ...rest
   } = props;
   const parentEd = useCoreOptionalEditor();
@@ -811,13 +808,6 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
         });
   }, [editor, handlersRef, hasReplay]);
 
-  const vOpts = isObj(virtualized)
-    ? (virtualized as {
-        readonly estimatedBlockSize?: number;
-        readonly overscan?: number;
-        readonly threshold?: number;
-      })
-    : undefined;
   const dragHandlers = useMemo(
     () => ({
       onDragLeave: (ev: React.DragEvent<HTMLDivElement>) =>
@@ -841,12 +831,10 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
       decorations: decorations ?? rootCtx?.decorations,
       disableDefaultStyles,
       disabled,
-      estimatedBlockSize: vOpts?.estimatedBlockSize,
       features,
       localReadOnly: Boolean(rootCtx && !meta),
       onAutoFocusEditable: autoFocusCb,
       onMounted: handleMounted,
-      overscan: vOpts?.overscan,
       readOnly: ro,
       renderPlaceholder,
       root: contentRoot,
@@ -855,11 +843,6 @@ function EditorRootContentHost(props: PlateViewProps): ReactElement {
       unknownWidget: unknownWidget ?? rootCtx?.unknownWidget,
       chromeRuntime: CHROME_RUNTIME,
       useChrome: true,
-      virtualize:
-        virtualize ??
-        (typeof vOpts?.threshold === 'number'
-          ? (editor ? blockCount(editor, contentRoot) : 0) >= vOpts.threshold
-          : Boolean(virtualized)),
     })
   );
 

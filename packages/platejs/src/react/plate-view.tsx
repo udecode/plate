@@ -22,6 +22,7 @@ import { renderInitialEditableHtml } from '#react-markup-source';
 
 import {
   AuthoredPolicyPort,
+  blockCount,
   childrenGet,
   type CompiledPlugins,
   componentFacet,
@@ -564,7 +565,33 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
     ] as const;
   }, [activeFeat, editor, ext, inDomSpec, inNodeViews]);
 
-  const props: ResolvedViewProps = { ...input, ...compiledOpts };
+  const { virtualized } = input;
+  const windowOptions =
+    typeof virtualized === 'object' ? virtualized : undefined;
+  const threshold = windowOptions?.threshold;
+  const subscribeThreshold = useCallback(
+    (notify: () => void) =>
+      typeof threshold === 'number' && threshold > 0
+        ? editor.subscribe(notify)
+        : NOOP,
+    [editor, threshold]
+  );
+  const aboveThreshold = () =>
+    typeof threshold !== 'number' ||
+    blockCount(editor, input.root) >= threshold;
+  const enabled = useSyncExternalStore(
+    subscribeThreshold,
+    aboveThreshold,
+    aboveThreshold
+  );
+  const props: ResolvedViewProps = {
+    ...input,
+    estimatedBlockSize:
+      windowOptions?.estimatedBlockSize ?? input.estimatedBlockSize,
+    overscan: windowOptions?.overscan ?? input.overscan,
+    virtualize: input.virtualize ?? (Boolean(virtualized) && enabled),
+    ...compiledOpts,
+  };
   const chrome = props.chromeRuntime;
   const bare = !input.useChrome && !input.isNestedContentRoot;
   const useChrome = Boolean(props.useChrome);
@@ -1041,7 +1068,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
             curP().scrollContainer,
             effectiveVirtualize
           )
-        : curP().scrollContainer;
+        : (curP().scrollContainer ?? (effectiveVirtualize ? el : undefined));
       resolvedScrollRef.current = resolvedScroll;
       const checkRo = (port: unknown, p: ResolvedViewProps) => {
         if (computeEffectiveRo(editor, port, p) !== roRef.current) {

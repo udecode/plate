@@ -13,6 +13,7 @@ import type { Editor, NodeKey as CoreNodeKey, Path } from '../../../core';
 import { attachHostRuntime } from '../../../react/plate-view-interactions';
 import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
 import type { ViewFeature } from '../../../react/view-features';
+import { createVirtualizedSlotView } from './block-window';
 import { HeightMap } from './height-map';
 import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-controller';
 
@@ -1509,8 +1510,7 @@ export function useSparseHeightMapViewport(
   );
 }
 
-const NOOP_UNMOUNT = () => {};
-const NOOP_MOUNT = () => NOOP_UNMOUNT;
+const NOOP_MOUNT = () => () => {};
 
 /** Configuration for the `virtualized()` viewport `ViewFeature`. */
 export interface VirtualizedFeatureOptions {
@@ -1519,26 +1519,18 @@ export interface VirtualizedFeatureOptions {
   readonly viewportHeightPx?: number;
 }
 
-/**
- * Opt-in `ViewFeature` enabling unmounted-boundary coordination.
- */
+/** Window top-level blocks and coordinate selections across unmounted content. */
 export function virtualized(options?: VirtualizedFeatureOptions): ViewFeature {
   return {
     createHiddenBoundaryRegistry,
     mount: NOOP_MOUNT,
     mountOptions: {
+      ...options,
       attachHostRuntime,
       boundaryController: attachLazyUnmountedBoundaryController,
-      ...(options?.estimatedBlockSize !== undefined
-        ? { estimatedBlockSize: options.estimatedBlockSize }
-        : {}),
+      slotView: createVirtualizedSlotView,
       useInteractions: true,
-      ...(options?.overscan !== undefined
-        ? { overscan: options.overscan }
-        : {}),
-      ...(options?.viewportHeightPx !== undefined
-        ? { viewportHeightPx: options.viewportHeightPx }
-        : {}),
+      virtualize: true,
     },
     name: 'virtualized',
     optionsKey: 'default',

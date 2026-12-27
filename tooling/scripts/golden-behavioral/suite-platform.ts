@@ -298,11 +298,16 @@ export function registerPlatformGoldenCases(add: AddGoldenCase): void {
     const blocks = Array.from({ length: 2500 }, (_, i) => p(`Block ${i}`));
     const ed = d.createEditor(blocks);
     const mounted = ed.mountDom(host, { virtualize: true });
+    assert.equal(mounted.getBlockElement(0)?.textContent, 'Block 0');
+    assert.ok(mounted.dom.children.length < 120);
     assert.ok(
       mounted.getMountedCount() < 120,
       `expected bounded virtualized slots (<120), got ${mounted.getMountedCount()}`
     );
     mounted.scrollTo?.(12_000);
+    assert.equal(mounted.getBlockElement(0), null);
+    assert.ok(mounted.getMountedCount() > 0);
+    assert.ok(mounted.dom.children.length < 120);
     assert.ok(
       mounted.getMountedCount() < 120,
       `expected bounded slots after scroll, got ${mounted.getMountedCount()}`

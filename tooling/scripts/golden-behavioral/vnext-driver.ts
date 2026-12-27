@@ -16,6 +16,7 @@ import {
   nodesSet,
   nodesSplit,
 } from 'platejs';
+import { virtualized } from 'platejs/virtualized';
 import React from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot as createReactRoot } from 'react-dom/client';
@@ -184,7 +185,7 @@ export function createVnextDriver(): GoldenDriver {
           const mounted = mountEditor(host, editor, {
             readOnly: mountOpts.readOnly,
             root: mountOpts.root,
-            virtualize: mountOpts.virtualize,
+            ...(mountOpts.virtualize && virtualized().mountOptions),
           });
           return {
             destroy: () => mounted.destroy(),
