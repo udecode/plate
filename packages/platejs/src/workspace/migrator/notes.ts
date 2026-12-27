@@ -1,5 +1,7 @@
-import { splitFrontmatterAndBody } from './cloud-safe';
-import { parseStrictFrontmatterLocal } from './frontmatter';
+import {
+  parseStrictFrontmatterLocal,
+  splitFrontmatterAndBody,
+} from './cloud-safe';
 import {
   getEntryBytes,
   getEntryText,

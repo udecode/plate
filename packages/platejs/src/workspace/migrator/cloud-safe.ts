@@ -3,7 +3,7 @@ import {
   isFalsyPolicyValue,
   isTruthyPolicyValue,
 } from '../values';
-import { parseStrictFrontmatterLocal } from './frontmatter';
+import { parseFrontmatter } from '../values/frontmatter';
 import {
   BOM,
   getAllPolicyKeys,
@@ -13,8 +13,18 @@ import {
 import type {
   CloudSafeStrictEvaluation,
   MigrationCloudSafePolicy,
+  StrictFrontmatterClassification,
   StrictFrontmatterScalar,
 } from './types';
+
+export function parseStrictFrontmatterLocal(
+  source: string | Uint8Array
+): StrictFrontmatterClassification {
+  const result = parseFrontmatter(source);
+  return result.status === 'malformed'
+    ? Object.freeze({ code: result.code, status: 'malformed' })
+    : result;
+}
 
 /** Evaluates classify frontmatter cloud safe strict in the workspace migrator and CloudSafe import engine. */
 export function classifyFrontmatterCloudSafeStrict(

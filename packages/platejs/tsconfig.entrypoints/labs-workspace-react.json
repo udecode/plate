@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/workspace/react/**/*"],
+  "include": ["../src/workspace/react/**/*"],
   "references": [
     {
       "path": "./core.json"

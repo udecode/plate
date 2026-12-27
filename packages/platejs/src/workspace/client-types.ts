@@ -61,25 +61,22 @@ export interface DocHandle<TEditor = Editor> {
   ) => Promise<DocHandle<TEditor>>;
 }
 
-/** Directed link edge between two documents in the workspace link graph. */
-export interface WorkspaceGraphEdge {
+interface WorkspaceLinkSource {
   readonly blockId?: string;
   readonly from: DocId;
   readonly kind: WorkspaceLinkKind;
   readonly label?: string;
   readonly root?: string;
   readonly sourceBlockId?: string;
+}
+
+/** Directed link edge between two documents in the workspace link graph. */
+export interface WorkspaceGraphEdge extends WorkspaceLinkSource {
   readonly to: DocId;
 }
 
 /** Outgoing document link whose target could not be resolved to an existing document. */
-export interface WorkspaceUnresolvedLink {
-  readonly blockId?: string;
-  readonly from: DocId;
-  readonly kind: WorkspaceLinkKind;
-  readonly label?: string;
-  readonly root?: string;
-  readonly sourceBlockId?: string;
+export interface WorkspaceUnresolvedLink extends WorkspaceLinkSource {
   readonly target: string;
 }
 

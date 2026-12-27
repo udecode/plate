@@ -1,3 +1,5 @@
+import type { StrictFrontmatterScalar } from '../values/frontmatter';
+
 /** Allowed migration source format values ('confluence' | 'docx' | 'enex' | 'logseq' | 'notion' (6 variants)) in the workspace migrator and CloudSafe import engine. */
 export type MigrationSourceFormat =
   | 'confluence'
@@ -91,13 +93,7 @@ export type MigrationCloudSafePolicy = Readonly<{
   requireExplicitOptIn?: boolean;
 }>;
 
-/** Union of 5 strict frontmatter scalar shapes in the workspace migrator and CloudSafe import engine. */
-export type StrictFrontmatterScalar =
-  | boolean
-  | null
-  | number
-  | string
-  | readonly StrictFrontmatterScalar[];
+export type { StrictFrontmatterScalar } from '../values/frontmatter';
 
 /** Union of 3 strict frontmatter classification shapes in the workspace migrator and CloudSafe import engine. */
 export type StrictFrontmatterClassification =

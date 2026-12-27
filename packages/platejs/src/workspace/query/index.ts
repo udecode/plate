@@ -143,24 +143,27 @@ export async function createWorkspaceQueryStore(
   const metaTable = `${prefix}meta`;
   const recordsTable = `${prefix}records`;
 
+  const initialize = () =>
+    initializeQuerySchema({
+      docsTable,
+      driver,
+      ftsEnabled,
+      ftsTable,
+      generatedColumns: options.generatedColumns,
+      labelProperty,
+      lattice,
+      metaTable,
+      options,
+      prefix,
+      tokenizer,
+    });
+
   const {
     genColByPath,
     needsRebuild: initialRebuild,
     recordGenColByPath,
     schemaFingerprint,
-  } = await initializeQuerySchema({
-    docsTable,
-    driver,
-    ftsEnabled,
-    ftsTable,
-    generatedColumns: options.generatedColumns,
-    labelProperty,
-    lattice,
-    metaTable,
-    options,
-    prefix,
-    tokenizer,
-  });
+  } = await initialize();
 
   let needsRebuild = initialRebuild;
   let closed = false;
@@ -821,19 +824,7 @@ VALUES (?, ?, ?, ?, ?)`,
 
     rebuild: async (source) => {
       assertOpen();
-      await initializeQuerySchema({
-        docsTable,
-        driver,
-        ftsEnabled,
-        ftsTable,
-        generatedColumns: options.generatedColumns,
-        labelProperty,
-        lattice,
-        metaTable,
-        options,
-        prefix,
-        tokenizer,
-      });
+      await initialize();
       const docs: WorkspaceQueryIngestDoc[] = [];
       if (Array.isArray(source)) {
         for (const item of source) docs.push(item);

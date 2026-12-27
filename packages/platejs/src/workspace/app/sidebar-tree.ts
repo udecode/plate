@@ -1,6 +1,4 @@
-import { isRecord } from '../../workspace/values';
-
-export * from './sidebar-drag';
+import { isRecord } from '../values';
 
 /** Depth and expansion metadata for one visible row during WAI-ARIA tree keyboard traversal. */
 export type WorkspaceTreeKeyItem = {
@@ -636,20 +634,12 @@ export const projectWorkspaceTreeRows = <T extends { id: string }>({
   roots,
   showAllRoot = true,
 }: ProjectWorkspaceTreeRowsOptions<T>): WorkspaceTreeProjection<T> => {
-  const rootSlice =
-    rootCollapseLimit !== undefined
-      ? resolveCollapsedWorkspaceList(roots, {
-          activeAncestorIds,
-          activeId,
-          expanded: showAllRoot,
-          limit: rootCollapseLimit,
-        })
-      : {
-          activeBeyondLimit: false,
-          canCollapse: false,
-          hiddenCount: 0,
-          visibleItems: roots,
-        };
+  const rootSlice = resolveCollapsedWorkspaceList(roots, {
+    activeAncestorIds,
+    activeId,
+    expanded: showAllRoot,
+    limit: rootCollapseLimit ?? roots.length,
+  });
 
   const expandedSet = new Set(expandedIds);
   const rows: Array<WorkspaceTreeFlatRow<T>> = [];
@@ -869,21 +859,12 @@ export const parseWorkspaceSidebarPrefs = <
 /** Orders favorite items by saved drag order and resolves collapse/fold state in one pass. */
 export const projectWorkspaceSidebarFavorites = <T extends { id: string }>(
   items: readonly T[],
-  {
-    activeId,
-    expanded,
-    limit,
-    savedOrder,
-  }: ProjectWorkspaceSidebarFavoritesOptions
+  options: ProjectWorkspaceSidebarFavoritesOptions
 ): WorkspaceSidebarFavoritesProjection<T> => {
-  const orderedItems = orderWorkspaceSidebarItems(items, savedOrder);
+  const orderedItems = orderWorkspaceSidebarItems(items, options.savedOrder);
 
   return {
-    ...resolveCollapsedWorkspaceList(orderedItems, {
-      activeId,
-      expanded,
-      limit,
-    }),
+    ...resolveCollapsedWorkspaceList(orderedItems, options),
     orderedItems,
   };
 };
@@ -891,26 +872,12 @@ export const projectWorkspaceSidebarFavorites = <T extends { id: string }>(
 /** Deduplicates recent items against visible root tree items and resolves collapse/fold state. */
 export const projectWorkspaceSidebarRecents = <T extends { id: string }>(
   recents: readonly T[],
-  {
-    activeId,
-    expanded,
-    limit,
-    rootCollapsed = false,
-    rootCollapseLimit = 10,
-    rootIds,
-  }: ProjectWorkspaceSidebarRecentsOptions
+  options: ProjectWorkspaceSidebarRecentsOptions
 ): WorkspaceSidebarRecentsProjection<T> => {
-  const items = dedupeWorkspaceRecentItems(recents, rootIds, {
-    rootCollapsed,
-    rootCollapseLimit,
-  });
+  const items = dedupeWorkspaceRecentItems(recents, options.rootIds, options);
 
   return {
-    ...resolveCollapsedWorkspaceList(items, {
-      activeId,
-      expanded,
-      limit,
-    }),
+    ...resolveCollapsedWorkspaceList(items, options),
     items,
   };
 };

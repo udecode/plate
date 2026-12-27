@@ -8,7 +8,7 @@ import {
   type EditorDocumentValue,
   isElementNode,
   nodeText,
-} from '../root';
+} from '../../subpaths/root';
 
 /** Export formats orchestrated by `exportWorkspaceDocument`. */
 export type WorkspaceExportFormat =

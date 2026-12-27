@@ -13,7 +13,7 @@ import {
   resolveWorkspaceTreeRovingFocusId,
   syncWorkspaceTreeRovingTabIndex,
   toggleWorkspaceTreeNodeExpansion,
-} from '../sidebar-tree';
+} from '../app/sidebar-tree';
 
 /** Container ref, row lookup, and settle timeout for scrolling the active sidebar row into view. */
 export type UseWorkspaceActiveRowRevealOptions = {

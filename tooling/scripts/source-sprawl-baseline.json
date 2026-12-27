@@ -66,7 +66,7 @@
     "smart-chip": 1388,
     "spatial": 5080,
     "static": 4551,
-    "subpaths": 65823,
+    "subpaths": 51842,
     "subpaths/ai": 3882,
     "subpaths/anchors": 3293,
     "subpaths/authored": 465,
@@ -95,11 +95,10 @@
     "subpaths/table": 8971,
     "subpaths/timeline": 107,
     "subpaths/virtualized": 4021,
-    "subpaths/workspace": 13980,
     "sync": 28974,
     "template": 3247,
     "timeline": 1436,
-    "workspace": 39432
+    "workspace": 52694
   },
   "numberedShardFiles": [],
   "oversizedFiles": [
@@ -147,7 +146,6 @@
     "pagination": ["pagination", "subpaths/pagination"],
     "sync": ["subpaths/sync", "sync"],
     "table": ["features/table", "subpaths/table"],
-    "timeline": ["subpaths/timeline", "timeline"],
-    "workspace": ["subpaths/workspace", "workspace"]
+    "timeline": ["subpaths/timeline", "timeline"]
   }
 }

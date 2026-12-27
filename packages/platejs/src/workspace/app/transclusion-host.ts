@@ -1,4 +1,5 @@
-import { rootGet, rootsReplace, valueGet } from '../../core';
+import { rootGet, rootsReplace, sameValue, valueGet } from '../../core';
+import type { Editor, ElementNode, Path, Value } from '../../subpaths/root';
 import {
   DEFAULT_TRANSCLUSION_ELEMENT_TYPE,
   DEFAULT_TRANSCLUSION_ROOT_PREFIX,
@@ -7,24 +8,17 @@ import {
   mergeTransclusionHosts,
   parseTransclusionRootKey,
   readTransclusionPortal,
-  stripTransclusionRoots,
   toTransclusionRootKey,
   type TransclusionNodeConfig,
   type WorkspaceTransclusionHost,
-} from '../../workspace/transclusion';
-import type { Editor, ElementNode, Path, Value } from '../root';
+} from '../transclusion';
+import { cloneStoredJson, isRecord } from '../values';
 import {
   SyncedRootCache,
   type SyncedRootCacheEntry,
   type SyncedRootReconciliation,
   type SyncedRootSnapshot,
 } from './synced-root-cache';
-
-export {
-  isTransclusionEditorMutable,
-  stripTransclusionRoots,
-  type TransclusionNodeConfig,
-};
 
 const ROOT_UPDATE = 'synced-root-update';
 const UNSYNC_ALL = 'synced-root-unsync-all';
@@ -102,13 +96,10 @@ type Binding = {
   unsub: () => void;
 };
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const isNodeVal = (v: unknown): v is Value =>
   Array.isArray(v) &&
   v.length > 0 &&
-  v.every((n) => isRec(n) && Array.isArray(n.children));
+  v.every((n) => isRecord(n) && Array.isArray(n.children));
 const validId = (id: unknown, cfg?: TransclusionNodeConfig): id is string =>
   typeof id === 'string' &&
   id.length > 0 &&
@@ -116,18 +107,6 @@ const validId = (id: unknown, cfg?: TransclusionNodeConfig): id is string =>
     `${cfg?.rootPrefix ?? DEFAULT_TRANSCLUSION_ROOT_PREFIX}${id}`,
     cfg
   ) === id;
-const eq = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((x, i) => eq(x, b[i]));
-  }
-  if (!isRec(a) || !isRec(b)) return false;
-  const ks = Object.keys(a);
-  return (
-    ks.length === Object.keys(b).length &&
-    ks.every((k) => Object.hasOwn(b, k) && eq(a[k], b[k]))
-  );
-};
 const readRoots = (
   roots: Readonly<Record<string, Value>> | undefined,
   cfg?: TransclusionNodeConfig
@@ -148,7 +127,7 @@ const findPortals = (
   const out: Array<{ node: ElementNode; path: Path; root?: string }> = [];
   const walk = (nodes: readonly unknown[], base: Path, root?: string) =>
     nodes.forEach((n, i) => {
-      if (!isRec(n)) return;
+      if (!isRecord(n)) return;
       const path = [...base, i];
       if (n.type === type) out.push({ node: n as ElementNode, path, root });
       else if (Array.isArray(n.children)) walk(n.children, path, root);
@@ -196,8 +175,9 @@ export function createWorkspaceTransclusionHost(
     const cur = rootGet(ed, key);
     if (!cur) return null;
     const norm = b.ctx.normalizeContent ?? options.normalizeContent;
-    const content = norm ? norm(clone(raw)) : clone(raw);
-    if (eq(cur, content)) {
+    const copy = cloneStoredJson(raw);
+    const content = norm ? norm(copy) : copy;
+    if (sameValue(cur, content)) {
       b.tracked.set(id, cur);
       return null;
     }
@@ -246,7 +226,9 @@ export function createWorkspaceTransclusionHost(
       );
       if (win && (ext || !room)) {
         const content = norm ? norm(win.content) : win.content;
-        if (!room || !eq(room, content)) res = { content, snapshot: win };
+        if (!room || !sameValue(room, content)) {
+          res = { content, snapshot: win };
+        }
       }
     }
     const applied = res ? applyRoot(b, id, res.content) : null;
@@ -312,7 +294,7 @@ export function createWorkspaceTransclusionHost(
           p &&
           p.content === n.content &&
           p.revision === n.revision &&
-          eq(p.hosts, n.hosts)
+          sameValue(p.hosts, n.hosts)
         );
       })
     ) {
@@ -381,7 +363,7 @@ export function createWorkspaceTransclusionHost(
     const slot = config?.rootSlot ?? 'body';
     const locs = findPortals(b.ctx.editor, config, true).filter(
       ({ node }) =>
-        isRec(node.childRoots) &&
+        isRecord(node.childRoots) &&
         Object.hasOwn(node.childRoots, slot) &&
         node.childRoots[slot] === key
     );
@@ -423,7 +405,7 @@ export function createWorkspaceTransclusionHost(
     ) => {
       peers.clear();
       for (const p of list) {
-        if (!isRec(p.state)) continue;
+        if (!isRecord(p.state)) continue;
         const { documentId, syncedIds, title } = p.state;
         if (
           typeof documentId === 'string' &&
@@ -445,7 +427,7 @@ export function createWorkspaceTransclusionHost(
       next.subscribePeers(syncPeers),
       next.subscribe(ROOT_UPDATE, ({ payload: p }) => {
         if (
-          !isRec(p) ||
+          !isRecord(p) ||
           !active ||
           !validId(p.syncedId, config) ||
           !isNodeVal(p.content)
@@ -463,7 +445,7 @@ export function createWorkspaceTransclusionHost(
         if (applyRoot(active, p.syncedId, p.content)) rebuild();
       }),
       next.subscribe(UNSYNC_ALL, ({ payload: p }) => {
-        if (!isRec(p) || !active || !validId(p.syncedId, config)) return;
+        if (!isRecord(p) || !active || !validId(p.syncedId, config)) return;
         if (active.ctx.scope) cache.delete(active.ctx.scope, p.syncedId);
         detachPortals(active, p.syncedId);
       }),
@@ -483,7 +465,7 @@ export function createWorkspaceTransclusionHost(
   ) => {
     if (scope) cache.upsertLive(scope, id, content, sourceDocId);
     coord?.publish(ROOT_UPDATE, {
-      content: clone(content),
+      content: cloneStoredJson(content),
       sourceDocId,
       syncedId: id,
     });
@@ -521,7 +503,9 @@ export function createWorkspaceTransclusionHost(
           if (old === undefined) {
             idsChanged = true;
             changed.push([id, val]);
-          } else if (old !== val && !eq(old, val)) changed.push([id, val]);
+          } else if (old !== val && !sameValue(old, val)) {
+            changed.push([id, val]);
+          }
         }
         b.tracked = cur;
         const tags = commit.tags ?? [];

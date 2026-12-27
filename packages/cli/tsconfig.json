@@ -78,7 +78,7 @@
       "platejs/labs/reference": ["../platejs/src/features/reference/index.ts"],
       "platejs/labs/smart-chip": ["../platejs/src/smart-chip/index.ts"],
       "platejs/labs/template": ["../platejs/src/template/index.ts"],
-      "platejs/labs/workspace": ["../platejs/src/subpaths/workspace/index.ts"],
+      "platejs/labs/workspace": ["../platejs/src/workspace/app/index.ts"],
       "platejs/labs/workspace/branch-inbox": [
         "../platejs/src/workspace/branch-inbox/index.ts"
       ],
@@ -95,7 +95,7 @@
         "../platejs/src/workspace/query/index.ts"
       ],
       "platejs/labs/workspace/react": [
-        "../platejs/src/subpaths/workspace/react/index.ts"
+        "../platejs/src/workspace/react/index.ts"
       ],
       "platejs/labs/workspace/server": [
         "../platejs/src/workspace/server/index.ts"

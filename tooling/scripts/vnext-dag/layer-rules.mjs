@@ -55,7 +55,7 @@ export const BROWSER_CLIENT_DOMAINS = [
   'docx/html',
   'docx/paste',
   'features/dnd/browser',
-  'subpaths/workspace',
+  'workspace/app',
   'test/browser-handle',
   'test/browser-handle.ts',
   'test/index.ts',
@@ -117,7 +117,9 @@ export const getDomain = (vnextRoot, absFile) => {
   const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
   if (rel.startsWith('..')) return null;
   if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
-  return rel.split('/')[0];
+  // The workspace app and React entrypoints compose the Layer 3 workspace engine.
+  const adapter = /^workspace\/(?:app|react)(?=\/|$)/.exec(rel);
+  return adapter?.[0] ?? rel.split('/')[0];
 };
 
 export const getSubDomain = (vnextRoot, absFile, domain) => {

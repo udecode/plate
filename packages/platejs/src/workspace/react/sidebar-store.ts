@@ -8,7 +8,7 @@ import {
   removeWorkspaceTreeExpandedIds,
   reorderWorkspaceSidebarId,
   toggleWorkspaceTreeExpandedId,
-} from '../sidebar-tree';
+} from '../app/sidebar-tree';
 import { createBrowserStorageBinding } from './storage-sync';
 
 /** Storage keys and default section preferences configuring `createWorkspaceSidebarStore`. */

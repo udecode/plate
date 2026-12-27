@@ -1,5 +1,4 @@
 import { definePlugin } from '../core';
-import { createPlateDocProjection } from './projection';
 import type { WorkspaceStore } from './store';
 
 export * from './client';
@@ -15,14 +14,12 @@ export {
 } from './frontmatter-cloud-safe';
 export {
   createPlateDocProjection,
+  defaultDocProjection,
   type DocProjectionReadContext,
   type DocProjectionSpec,
   extractPlateDocProjection,
   runDocProjection,
 } from './projection';
-
-/** Default Plate document projection spec extracting titles, links, and tags. */
-export const defaultDocProjection = createPlateDocProjection();
 
 /** Structured error code reported by `WorkspaceError` failures. */
 export type WorkspaceErrorCode =

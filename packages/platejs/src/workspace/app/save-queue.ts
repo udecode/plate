@@ -1,4 +1,4 @@
-import { createLocalWriteQueue } from './local-store';
+import { createLocalWriteQueue } from '../local-store';
 
 /** Result returned by a revision-checked workspace document save transport. */
 export type WorkspaceSaveOutcome =

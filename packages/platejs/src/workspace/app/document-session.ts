@@ -5,7 +5,11 @@ import {
   hasPlugin,
   historyRegister,
 } from '../../core/queries/editor';
-import { type Editor, type EditorEffectType, HistoryPlugin } from '../root';
+import {
+  type Editor,
+  type EditorEffectType,
+  HistoryPlugin,
+} from '../../subpaths/root';
 import type { DocumentReplayResult } from './document-mutations';
 
 /** Minimal sync status snapshot consumed by workspace session controllers. */

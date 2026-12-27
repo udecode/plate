@@ -4,7 +4,7 @@ export const platejsEntrypointsTZ = {
   'labs/template': headless(directory('template', ['core', 'engine-kit'], [])),
   'labs/workspace': headless(
     directory(
-      'subpaths/workspace',
+      'workspace/app',
       [
         'core',
         'edge-csv',
@@ -54,7 +54,7 @@ export const platejsEntrypointsTZ = {
   ),
   'labs/workspace/react': client(
     directory(
-      'subpaths/workspace/react',
+      'workspace/react',
       [
         'core',
         'labs/workspace',
@@ -169,7 +169,7 @@ export const platejsEntrypointsTZ = {
     privateDirectory('workspace/transclusion', ['core', 'workspace-core'], [])
   ),
   'workspace/values': headless(
-    privateDirectory('workspace/values', ['edge-crypto'], [], {
+    privateDirectory('workspace/values', ['edge-crypto', 'engine-kit'], [], {
       edgeSafe: true,
     })
   ),

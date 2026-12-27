@@ -1,11 +1,22 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
+import {
+  canonicalJson as encodeCanonicalJson,
+  isRecord,
+} from '../../internal/engine-kit';
 
 export function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+export { isRecord };
+export {
+  isFalsyPolicyValue,
+  isPrototypeKey,
+  isTruthyPolicyValue,
+} from './guards';
+
+export function cloneStoredJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 export function readBlockPlainText(
@@ -120,10 +131,6 @@ export function decodeBase64ToBytes(base64: string): Uint8Array {
   return out;
 }
 
-export function isPrototypeKey(key: string): boolean {
-  return key === '__proto__' || key === 'constructor' || key === 'prototype';
-}
-
 export function canonicalFields(
   record: Record<string, unknown>,
   encode: (item: unknown) => string,
@@ -137,14 +144,7 @@ export function canonicalFields(
 
 /** Serializes migration data with sorted object keys and omitted undefined fields. */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
-  }
-  const obj = value as Record<string, unknown>;
-  return `{${canonicalFields(obj, canonicalJson, (key) => obj[key] !== undefined).join(',')}}`;
+  return encodeCanonicalJson(value);
 }
 
 export const utf8ByteLength = (text: string): number => {
@@ -175,76 +175,4 @@ export const fnv1aHex8 = (input: string): string => {
 
 export function digestJson(value: unknown): string {
   return sha256HexSync(canonicalJson(value));
-}
-
-export function isTruthyPolicyValue(value: unknown): boolean {
-  if (value === true || value === 1) return true;
-  if (typeof value === 'string') {
-    const lower = value.trim().toLowerCase();
-    return (
-      lower === 'true' || lower === 'yes' || lower === 'on' || lower === '1'
-    );
-  }
-  return false;
-}
-
-export function isFalsyPolicyValue(value: unknown): boolean {
-  if (value === false || value === 0) return true;
-  if (typeof value === 'string') {
-    const lower = value.trim().toLowerCase();
-    return (
-      lower === 'false' || lower === 'no' || lower === 'off' || lower === '0'
-    );
-  }
-  return false;
-}
-
-export function stripInlineFrontmatterComment(raw: string): string {
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-    if (ch === '\\' && inDouble) {
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (
-      ch === '#' &&
-      !inSingle &&
-      !inDouble &&
-      (i === 0 || raw[i - 1] === ' ' || raw[i - 1] === '\t')
-    ) {
-      return raw.slice(0, i).trim();
-    }
-  }
-  return raw.trim();
-}
-
-export function unquoteStrictScalar(
-  raw: string
-): Readonly<{ ok: true; value: string }> | Readonly<{ ok: false }> {
-  if (raw.startsWith('"')) {
-    if (!raw.endsWith('"') || raw.length < 2) return { ok: false };
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      return typeof parsed === 'string'
-        ? { ok: true, value: parsed }
-        : { ok: false };
-    } catch {
-      return { ok: false };
-    }
-  }
-  if (raw.startsWith("'")) {
-    if (!raw.endsWith("'") || raw.length < 2) return { ok: false };
-    return { ok: true, value: raw.slice(1, -1).replaceAll("''", "'") };
-  }
-  return { ok: true, value: raw };
 }

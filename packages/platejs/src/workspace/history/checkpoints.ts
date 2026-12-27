@@ -60,10 +60,8 @@ export interface WorkspaceCheckpointsOptions {
 }
 
 /** Options configuring single-document checkpoint storage and identity. */
-export interface DocumentCheckpointsOptions {
+export interface DocumentCheckpointsOptions extends WorkspaceCheckpointsOptions {
   readonly docId: DocId;
-  readonly namespace?: string;
-  readonly storage?: CheckpointStorageAdapter;
 }
 
 /** Options for creating a named checkpoint snapshot. */
@@ -229,21 +227,84 @@ function parseStoredCheckpointEnvelope(
   }
 }
 
+function createCheckpointStore(
+  namespace: string,
+  storage?: CheckpointStorageAdapter
+) {
+  const store = new Map<string, StoredCheckpointEnvelope>();
+  let seq = 0;
+  const keyFor = (id: string) => [namespace, 'checkpoint', id];
+
+  const toSummary = ({
+    createdAt,
+    docIds,
+    id,
+    label,
+  }: StoredCheckpointEnvelope): CheckpointSummary => ({
+    createdAt,
+    docIds: [...docIds],
+    id,
+    label,
+  });
+  const list = () => [...store.values()].map(toSummary);
+  const cache = (data: Uint8Array) => {
+    const env = parseStoredCheckpointEnvelope(data);
+    if (env) store.set(env.id, env);
+  };
+
+  return {
+    nextId(id?: string) {
+      seq += 1;
+      return id ?? `cp-${Date.now()}-${seq}`;
+    },
+    async save(envelope: StoredCheckpointEnvelope) {
+      store.set(envelope.id, envelope);
+      if (storage) {
+        await storage.save(
+          keyFor(envelope.id),
+          CHECKPOINT_TEXT_ENCODER.encode(JSON.stringify(envelope))
+        );
+      }
+      return toSummary(envelope);
+    },
+    get: (id: string) => store.get(id),
+    async loadOne(id: string) {
+      const raw = await storage?.load(keyFor(id));
+      if (!raw) return undefined;
+      const env = parseStoredCheckpointEnvelope(raw);
+      if (env) store.set(id, env);
+      return env;
+    },
+    operations: {
+      delete: async (id: string) => {
+        const existed = store.delete(id);
+        if (storage) await storage.remove(keyFor(id));
+        return existed;
+      },
+      destroy: () => {
+        store.clear();
+      },
+      list,
+      load: async () => {
+        if (storage) {
+          const entries = await storage.loadRange([namespace, 'checkpoint']);
+          for (const entry of entries) cache(entry.data);
+        }
+        return list();
+      },
+    },
+  };
+}
+
 /** Creates a persistent or in-memory checkpoint store over a `Workspace`. */
 export function createWorkspaceCheckpoints<TEditor = Editor>(
   workspace: Workspace<TEditor>,
   options?: WorkspaceCheckpointsOptions
 ): WorkspaceCheckpoints {
-  const namespace = options?.namespace ?? 'workspace-checkpoints';
-  const storage = options?.storage;
-  const store = new Map<string, StoredCheckpointEnvelope>();
-  let seq = 0;
-
-  const keyFor = (id: string): readonly string[] => [
-    namespace,
-    'checkpoint',
-    id,
-  ];
+  const store = createCheckpointStore(
+    options?.namespace ?? 'workspace-checkpoints',
+    options?.storage
+  );
 
   const resolveWorkspaceSchema = (): CheckpointSchemaIdentity | undefined => {
     for (const summary of workspace.list()) {
@@ -254,28 +315,9 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
     return undefined;
   };
 
-  const toSummary = (env: StoredCheckpointEnvelope): CheckpointSummary => ({
-    createdAt: env.createdAt,
-    docIds: [...env.docIds],
-    id: env.id,
-    label: env.label,
-  });
-
-  const loadFromStorage = async (): Promise<readonly CheckpointSummary[]> => {
-    if (storage) {
-      const entries = await storage.loadRange([namespace, 'checkpoint']);
-      for (const entry of entries) {
-        const parsed = parseStoredCheckpointEnvelope(entry.data);
-        if (parsed) store.set(parsed.id, parsed);
-      }
-    }
-    return [...store.values()].map(toSummary);
-  };
-
   return {
     create: async (label, createOpts) => {
-      seq += 1;
-      const id = createOpts?.id ?? `cp-${Date.now()}-${seq}`;
+      const id = store.nextId(createOpts?.id);
       const targetDocIds =
         createOpts?.docIds && createOpts.docIds.length > 0
           ? [...createOpts.docIds]
@@ -298,42 +340,18 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
         }
       }
 
-      const envelope: StoredCheckpointEnvelope = {
+      return store.save({
         createdAt: Date.now(),
         docIds: targetDocIds,
         documents,
         id,
         label,
         ...(schema ? { schema } : {}),
-      };
-      store.set(id, envelope);
-      if (storage) {
-        await storage.save(
-          keyFor(id),
-          CHECKPOINT_TEXT_ENCODER.encode(JSON.stringify(envelope))
-        );
-      }
-      return toSummary(envelope);
+      });
     },
-    delete: async (id) => {
-      const existed = store.delete(id);
-      if (storage) await storage.remove(keyFor(id));
-      return existed;
-    },
-    destroy: () => {
-      store.clear();
-    },
-    list: () => [...store.values()].map(toSummary),
-    load: loadFromStorage,
+    ...store.operations,
     read: async (id) => {
-      let env = store.get(id);
-      if (!env && storage) {
-        const raw = await storage.load(keyFor(id));
-        if (raw) {
-          env = parseStoredCheckpointEnvelope(raw) ?? undefined;
-          if (env) store.set(id, env);
-        }
-      }
+      const env = store.get(id) ?? (await store.loadOne(id));
       if (!env) return { status: 'not-found' as const };
       const documents: Record<DocId, DocumentValue> = {};
       for (const [docId, doc] of Object.entries(env.documents)) {
@@ -347,14 +365,7 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
       };
     },
     restore: async (id) => {
-      let env = store.get(id);
-      if (!env && storage) {
-        const raw = await storage.load(keyFor(id));
-        if (raw) {
-          env = parseStoredCheckpointEnvelope(raw) ?? undefined;
-          if (env) store.set(id, env);
-        }
-      }
+      const env = store.get(id) ?? (await store.loadOne(id));
       if (!env) return { status: 'not-found' as const };
       const liveSchema = resolveWorkspaceSchema();
       if (!isCheckpointSchemaCompatible(env.schema, liveSchema)) {
@@ -399,76 +410,27 @@ export function createDocumentCheckpoints(
   options: DocumentCheckpointsOptions
 ): DocumentCheckpoints {
   const { docId } = options;
-  const namespace = options.namespace ?? 'document-checkpoints';
-  const { storage } = options;
-  const store = new Map<string, StoredCheckpointEnvelope>();
-  let seq = 0;
-
-  const keyFor = (id: string): readonly string[] => [
-    namespace,
-    'checkpoint',
-    id,
-  ];
-
-  const toSummary = (env: StoredCheckpointEnvelope): CheckpointSummary => ({
-    createdAt: env.createdAt,
-    docIds: [...env.docIds],
-    id: env.id,
-    label: env.label,
-  });
-
-  const loadFromStorage = async (): Promise<readonly CheckpointSummary[]> => {
-    if (storage) {
-      const entries = await storage.loadRange([namespace, 'checkpoint']);
-      for (const entry of entries) {
-        const parsed = parseStoredCheckpointEnvelope(entry.data);
-        if (parsed) store.set(parsed.id, parsed);
-      }
-    }
-    return [...store.values()].map(toSummary);
-  };
+  const store = createCheckpointStore(
+    options.namespace ?? 'document-checkpoints',
+    options.storage
+  );
 
   return {
     create: async (label, createOpts) => {
-      seq += 1;
-      const id = createOpts?.id ?? `cp-${Date.now()}-${seq}`;
+      const id = store.nextId(createOpts?.id);
       const schema = readEditorSchemaIdentity(editor);
-      const envelope: StoredCheckpointEnvelope = {
+      return store.save({
         createdAt: Date.now(),
         docIds: [docId],
         documents: { [docId]: cloneValue(valueGet(editor)) },
         id,
         label,
         ...(schema ? { schema } : {}),
-      };
-      store.set(id, envelope);
-      if (storage) {
-        await storage.save(
-          keyFor(id),
-          CHECKPOINT_TEXT_ENCODER.encode(JSON.stringify(envelope))
-        );
-      }
-      return toSummary(envelope);
+      });
     },
-    delete: async (id) => {
-      const existed = store.delete(id);
-      if (storage) await storage.remove(keyFor(id));
-      return existed;
-    },
-    destroy: () => {
-      store.clear();
-    },
-    list: () => [...store.values()].map(toSummary),
-    load: loadFromStorage,
+    ...store.operations,
     read: async (id) => {
-      let env = store.get(id);
-      if (!env && storage) {
-        const raw = await storage.load(keyFor(id));
-        if (raw) {
-          env = parseStoredCheckpointEnvelope(raw) ?? undefined;
-          if (env) store.set(id, env);
-        }
-      }
+      const env = store.get(id) ?? (await store.loadOne(id));
       if (!env) return { status: 'not-found' as const };
       const doc = Object.hasOwn(env.documents, docId)
         ? env.documents[docId]
@@ -482,14 +444,7 @@ export function createDocumentCheckpoints(
       };
     },
     restore: async (id) => {
-      let env = store.get(id);
-      if (!env && storage) {
-        const raw = await storage.load(keyFor(id));
-        if (raw) {
-          env = parseStoredCheckpointEnvelope(raw) ?? undefined;
-          if (env) store.set(id, env);
-        }
-      }
+      const env = store.get(id) ?? (await store.loadOne(id));
       if (!env) return { status: 'not-found' as const };
       const liveSchema = readEditorSchemaIdentity(editor);
       if (!isCheckpointSchemaCompatible(env.schema, liveSchema)) {

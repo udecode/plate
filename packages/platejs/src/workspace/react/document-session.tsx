@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { type Editor, useEditor } from '../../../react/primitives';
-import type { DocumentTitleBurstController } from '../document-mutations';
+import { type Editor, useEditor } from '../../react/primitives';
+import type { DocumentTitleBurstController } from '../app/document-mutations';
 import {
   createLocalDocumentSaver,
+  type LocalDocumentSaverOptions,
   type WorkspacePageSaveHandle,
-} from '../document-saver';
+} from '../app/document-saver';
 import {
   attachDocumentRoomCatchUp,
   attachSyncedEditorHistory,
@@ -16,7 +17,7 @@ import {
   type WorkspaceHistoryCoordinatorLike,
   type WorkspaceSyncApiLike,
   type WorkspaceSyncStatusLike,
-} from '../document-session';
+} from '../app/document-session';
 
 /**
  * React hook binding a debounced `DocumentTitleBurstController`, recreating and
@@ -54,25 +55,22 @@ export const useDocumentTitleBurst = (
 };
 
 /** Options configuring `useWorkspaceLocalSave`. */
-export type UseWorkspaceLocalSaveOptions<TSnapshot, TResult> = Readonly<{
-  debounceMs?: number;
-  documentId?: string;
-  editor: Editor;
-  enabled: boolean;
-  onAfterSave?: (result: TResult, snapshot: TSnapshot) => void;
-  onError?: (error: unknown) => void;
-  onUnloadSnapshot?: (snapshot: TSnapshot) => void;
-  readSnapshot: () => TSnapshot | null;
-  registerSaveHandle?: (
-    editor: Editor,
-    handle: WorkspacePageSaveHandle
-  ) => () => void;
-  registerSettle?: (
-    documentId: string,
-    settle: () => Promise<void>
-  ) => () => void;
-  save: (snapshot: TSnapshot) => Promise<TResult | null | undefined>;
-}>;
+export type UseWorkspaceLocalSaveOptions<TSnapshot, TResult> =
+  LocalDocumentSaverOptions<TSnapshot, TResult> &
+    Readonly<{
+      documentId?: string;
+      editor: Editor;
+      enabled: boolean;
+      onUnloadSnapshot?: (snapshot: TSnapshot) => void;
+      registerSaveHandle?: (
+        editor: Editor,
+        handle: WorkspacePageSaveHandle
+      ) => () => void;
+      registerSettle?: (
+        documentId: string,
+        settle: () => Promise<void>
+      ) => () => void;
+    }>;
 
 /**
  * Wires a serialized debounced local/guest document content saver into React

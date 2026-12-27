@@ -1,4 +1,4 @@
-import { isRecord } from '../../workspace/values';
+import { isRecord } from '../values';
 
 /** Visual options for rendering an off-screen HTML5 drag ghost pill for a dragged workspace row. */
 export type WorkspaceTreeDragGhostOptions = {

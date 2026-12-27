@@ -12,11 +12,13 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace-core.tsbuildinfo"
   },
   "exclude": [
+    "../src/workspace/app/**/*",
     "../src/workspace/branch-inbox/**/*",
     "../src/workspace/document-tabs/**/*",
     "../src/workspace/gitsync/**/*",
     "../src/workspace/migrator/**/*",
     "../src/workspace/query/**/*",
+    "../src/workspace/react/**/*",
     "../src/workspace/server/**/*",
     "../src/workspace/supertags/**/*",
     "../src/workspace/blobs/**/*",

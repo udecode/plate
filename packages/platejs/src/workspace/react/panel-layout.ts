@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   computeWorkspacePanelResize,
   type WorkspacePanelSide,
-} from '../panel-layout';
+} from '../app/panel-layout';
 
 /** Panel bounds, side, and callbacks configuring mouse drag resizing for a workspace panel handle. */
 export type UseWorkspacePanelResizeHandleOptions = {

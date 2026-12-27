@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import type { Editor } from '../../root';
+import type { Editor } from '../../subpaths/root';
 import {
   downloadWorkspaceExport,
   exportWorkspaceDocument,
@@ -10,7 +10,7 @@ import {
   type WorkspaceExportPageFormat,
   type WorkspaceExportResult,
   withWorkspaceDatabaseExportSnapshots,
-} from '../document-export';
+} from '../app/document-export';
 
 /** Options configuring headless `useWorkspaceExport`. */
 export type UseWorkspaceExportOptions<TSnapshot = unknown> = Omit<

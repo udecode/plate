@@ -1,3 +1,4 @@
+import { createKeyedWriteQueue } from '../local-store';
 import {
   type WorkspaceDocumentCacheLike,
   type WorkspaceDocumentListQueryData,
@@ -24,9 +25,6 @@ import {
   findCachedDocumentSummary,
   runDocumentReplay,
 } from './document-mutations';
-import { createKeyedWriteQueue } from './local-store';
-
-export * from './document-cache';
 
 /** Optional header metadata normalization, diffing, and coalesced write wiring. */
 export type WorkspaceDocumentHeaderAdapter<
@@ -73,18 +71,17 @@ export type WorkspaceDocumentStoreMessages = Readonly<{
   updateHeaderLabel?: string;
 }>;
 
+type DocumentPosition = { id: string; parentDocumentId?: string | null };
+type DocumentMoveInput = DocumentPosition & { index?: number };
+
 /** Transport callbacks connecting `createWorkspaceDocumentStore` to cloud or guest backends. */
 export type WorkspaceDocumentStoreTransport<
   TClient extends WorkspaceDocumentCacheLike,
   TUpdateInput extends WorkspaceDocumentUpdateInput,
   TArchiveResult,
   TRestoreResult,
-  TDuplicateResult extends { id: string; parentDocumentId?: string | null },
-  TMoveInput extends {
-    id: string;
-    index?: number;
-    parentDocumentId?: string | null;
-  },
+  TDuplicateResult extends DocumentPosition,
+  TMoveInput extends DocumentMoveInput,
 > = Readonly<{
   archive: (client: TClient, documentId: string) => Promise<TArchiveResult>;
   duplicate: (client: TClient, documentId: string) => Promise<TDuplicateResult>;
@@ -137,12 +134,8 @@ export type WorkspaceDocumentStoreOptions<
   THeaderPatch extends Partial<THeaderMeta>,
   TArchiveResult,
   TRestoreResult,
-  TDuplicateResult extends { id: string; parentDocumentId?: string | null },
-  TMoveInput extends {
-    id: string;
-    index?: number;
-    parentDocumentId?: string | null;
-  },
+  TDuplicateResult extends DocumentPosition,
+  TMoveInput extends DocumentMoveInput,
 > = Readonly<{
   header?: WorkspaceDocumentHeaderAdapter<
     TUpdateInput,
@@ -208,12 +201,8 @@ export type WorkspaceDocumentStore<
   TSummary extends Record<string, unknown>,
   THeaderPatch extends Record<string, unknown>,
   TArchiveResult,
-  TDuplicateResult extends { id: string; parentDocumentId?: string | null },
-  TMoveInput extends {
-    id: string;
-    index?: number;
-    parentDocumentId?: string | null;
-  },
+  TDuplicateResult extends DocumentPosition,
+  TMoveInput extends DocumentMoveInput,
 > = Readonly<{
   activeTitleFlushSlot: ActiveTitleFlushSlot;
   applyLocalSaveCache: (
@@ -343,15 +332,8 @@ export const createWorkspaceDocumentStore = <
   THeaderPatch extends Partial<THeaderMeta> = Partial<THeaderMeta>,
   TArchiveResult = Record<string, unknown>,
   TRestoreResult = Record<string, unknown>,
-  TDuplicateResult extends { id: string; parentDocumentId?: string | null } = {
-    id: string;
-    parentDocumentId?: string | null;
-  },
-  TMoveInput extends {
-    id: string;
-    index?: number;
-    parentDocumentId?: string | null;
-  } = { id: string; index?: number; parentDocumentId?: string | null },
+  TDuplicateResult extends DocumentPosition = DocumentPosition,
+  TMoveInput extends DocumentMoveInput = DocumentMoveInput,
 >({
   header,
   hooks,
@@ -397,67 +379,31 @@ export const createWorkspaceDocumentStore = <
   const activeTitleFlushSlot: ActiveTitleFlushSlot = { current: null };
   const rootDocumentsKey = queryKeys.documents(null);
 
-  const readDocumentsList = (data: unknown) =>
-    (
-      data as
-        | { documents?: ReadonlyArray<Partial<TSummary> & { id: string }> }
-        | undefined
-    )?.documents;
-  const resolvedListSources: ReadonlyArray<
-    WorkspaceDocumentListSourceDescriptor<TSummary>
-  > = listSources ?? [
-    { queryKey: queryKeys.documentsKey, readItems: readDocumentsList },
-    ...(queryKeys.favoritesKey
-      ? [
-          {
-            defaults: { isFavorite: true } as unknown as Partial<TSummary>,
-            queryKey: queryKeys.favoritesKey,
-            readItems: readDocumentsList,
-          },
-        ]
-      : []),
-    ...(queryKeys.publishedKey
-      ? [
-          {
-            queryKey: queryKeys.publishedKey,
-            readItems: readDocumentsList,
-          },
-        ]
-      : []),
-    ...(queryKeys.templatesKey
-      ? [
-          {
-            defaults: { isTemplate: true } as unknown as Partial<TSummary>,
-            queryKey: queryKeys.templatesKey,
-            readItems: (data: unknown) =>
-              (
-                data as
-                  | {
-                      templates?: ReadonlyArray<
-                        Partial<TSummary> & { id: string }
-                      >;
-                    }
-                  | undefined
-              )?.templates,
-          },
-        ]
-      : []),
-    ...(queryKeys.searchKey
-      ? [
-          {
-            queryKey: queryKeys.searchKey,
-            readItems: (data: unknown) =>
-              (
-                data as
-                  | {
-                      hits?: ReadonlyArray<Partial<TSummary> & { id: string }>;
-                    }
-                  | undefined
-              )?.hits,
-          },
-        ]
-      : []),
-  ];
+  type Source = WorkspaceDocumentListSourceDescriptor<TSummary>;
+  type ListKey = 'documents' | 'templates' | 'hits';
+  type CachedList = Partial<Record<ListKey, ReturnType<Source['readItems']>>>;
+  const defaultSources = () => {
+    const sources: Source[] = [];
+    const add = (
+      queryKey: readonly unknown[] | undefined,
+      key: ListKey = 'documents',
+      defaults?: { isFavorite: true } | { isTemplate: true }
+    ) => {
+      if (!queryKey) return;
+      sources.push({
+        defaults: defaults as Partial<TSummary> | undefined,
+        queryKey,
+        readItems: (data) => (data as CachedList | undefined)?.[key],
+      });
+    };
+    add(queryKeys.documentsKey);
+    add(queryKeys.favoritesKey, 'documents', { isFavorite: true });
+    add(queryKeys.publishedKey);
+    add(queryKeys.templatesKey, 'templates', { isTemplate: true });
+    add(queryKeys.searchKey, 'hits');
+    return sources;
+  };
+  const resolvedListSources = listSources ?? defaultSources();
 
   const resolveSettingLabel = (
     patch: Partial<Pick<TUpdateInput, TSettingKey>>
@@ -599,28 +545,18 @@ export const createWorkspaceDocumentStore = <
       keys.push(queryKeys.document(input.id));
       if (queryKeys.versions) keys.push(queryKeys.versions(input.id));
     }
-    if (
-      queryKeys.favoritesKey &&
-      (input.isFavorite !== undefined ||
-        input.title !== undefined ||
-        input.icon !== undefined)
-    ) {
+    const renamed = input.title !== undefined || input.icon !== undefined;
+    const favoriteChanged = renamed || input.isFavorite !== undefined;
+    if (queryKeys.favoritesKey && favoriteChanged) {
       keys.push(queryKeys.favoritesKey);
     }
     if (
       queryKeys.publishedKey &&
-      (input.isPublished !== undefined ||
-        input.isFavorite !== undefined ||
-        input.title !== undefined ||
-        input.icon !== undefined)
+      (favoriteChanged || input.isPublished !== undefined)
     ) {
       keys.push(queryKeys.publishedKey);
     }
-    if (
-      input.title !== undefined ||
-      input.icon !== undefined ||
-      input.coverImage !== undefined
-    ) {
+    if (renamed || input.coverImage !== undefined) {
       if (queryKeys.backlinksKey) keys.push(queryKeys.backlinksKey);
       keys.push(queryKeys.documentsKey);
       if (queryKeys.templatesKey) keys.push(queryKeys.templatesKey);
@@ -758,41 +694,46 @@ export const createWorkspaceDocumentStore = <
     };
   };
 
-  const replayArchive = (
+  const writeArchiveState = <TResult>(
     client: TClient,
-    documentId: string
+    documentId: string,
+    send: () => Promise<TResult>
+  ) =>
+    writeQueue.enqueue(documentId, async () => {
+      await waitPendingIfCloud(client, documentId);
+      return send();
+    });
+
+  const replayArchiveState = (
+    client: TClient,
+    documentId: string,
+    action: 'archive' | 'restore'
   ): Promise<DocumentReplayResult> =>
     runReplay({
       allowOffline: isGuestClient?.(client) ?? false,
-      errorMessage: messages.archiveError,
+      errorMessage:
+        action === 'archive' ? messages.archiveError : messages.restoreError,
       onError: () => invalidateArchive(client, documentId),
       run: async () => {
-        const result = await writeQueue.enqueue(documentId, async () => {
-          await waitPendingIfCloud(client, documentId);
-          return transport.archive(client, documentId);
-        });
-        hooks?.onAfterArchive?.(client, result, documentId);
+        if (action === 'archive') {
+          const result = await writeArchiveState(client, documentId, () =>
+            transport.archive(client, documentId)
+          );
+          hooks?.onAfterArchive?.(client, result, documentId);
+        } else {
+          const result = await writeArchiveState(client, documentId, () =>
+            transport.restore(client, documentId)
+          );
+          hooks?.onAfterRestore?.(client, result, documentId);
+        }
         invalidateArchive(client, documentId);
       },
     });
 
-  const replayRestore = (
-    client: TClient,
-    documentId: string
-  ): Promise<DocumentReplayResult> =>
-    runReplay({
-      allowOffline: isGuestClient?.(client) ?? false,
-      errorMessage: messages.restoreError,
-      onError: () => invalidateArchive(client, documentId),
-      run: async () => {
-        const result = await writeQueue.enqueue(documentId, async () => {
-          await waitPendingIfCloud(client, documentId);
-          return transport.restore(client, documentId);
-        });
-        hooks?.onAfterRestore?.(client, result, documentId);
-        invalidateArchive(client, documentId);
-      },
-    });
+  const replayArchive = (client: TClient, id: string) =>
+    replayArchiveState(client, id, 'archive');
+  const replayRestore = (client: TClient, id: string) =>
+    replayArchiveState(client, id, 'restore');
 
   const recordCreateHistory = (
     client: TClient,
@@ -948,10 +889,9 @@ export const createWorkspaceDocumentStore = <
 
   const archiveMutationOptions = (client: TClient) => ({
     mutationFn: async (data: { id: string }) => {
-      const result = await writeQueue.enqueue(data.id, async () => {
-        await waitPendingIfCloud(client, data.id);
-        return transport.archive(client, data.id);
-      });
+      const result = await writeArchiveState(client, data.id, () =>
+        transport.archive(client, data.id)
+      );
       const actionId = recordArchiveHistory(client, data.id);
 
       return { ...result, actionId };

@@ -1,4 +1,4 @@
-import { createLocalWriteQueue } from './local-store';
+import { createLocalWriteQueue } from '../local-store';
 
 /** Page save handle interface compatible with workspace settle gates and save indicators. */
 export type WorkspacePageSaveHandle = Readonly<{

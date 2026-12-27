@@ -24,7 +24,7 @@ import type {
   WorkspaceUnresolvedLink,
 } from './client-types';
 import { formatDocUrl, parseDocUrl } from './documents';
-import { createPlateDocProjection, runDocProjection } from './projection';
+import { defaultDocProjection, runDocProjection } from './projection';
 import { sanitizeWorkspaceDocument } from './sanitize-import';
 import { WorkspaceStore } from './store';
 import {
@@ -32,6 +32,7 @@ import {
   type DocSummary,
   type ShapeFilter,
   type WorkspaceLinkKind,
+  type WorkspaceLinkRef,
   evaluateShapeFilter,
 } from './types';
 
@@ -41,6 +42,19 @@ export * from './documents';
 function normalizeDocIdInput(idOrUrl: DocId | string): DocId {
   const parsed = parseDocUrl(String(idOrUrl));
   return (parsed ? parsed.id : String(idOrUrl)) as DocId;
+}
+
+function linkSource(from: DocId, ref: WorkspaceLinkRef) {
+  return {
+    ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
+    from,
+    kind: ref.kind,
+    ...(ref.label !== undefined ? { label: ref.label } : {}),
+    ...(ref.root !== undefined ? { root: ref.root } : {}),
+    ...(ref.sourceBlockId !== undefined
+      ? { sourceBlockId: ref.sourceBlockId }
+      : {}),
+  };
 }
 
 function matchesShapeFilter(
@@ -181,7 +195,7 @@ export function createWorkspace<TEditor = Editor>(
   ): DocSummary => {
     const projected = doc
       ? runDocProjection(
-          options?.projection ?? createPlateDocProjection(),
+          options?.projection ?? defaultDocProjection,
           doc,
           docId
         )
@@ -229,6 +243,38 @@ export function createWorkspace<TEditor = Editor>(
     for (const l of [...commitListeners]) l(commit);
     for (const l of [...deltaListeners]) l(delta);
     notifyShapes();
+  };
+
+  const notifyUpsert = (
+    docId: DocId,
+    summary: DocSummary,
+    existed: boolean
+  ) => {
+    notifyHandle(docId);
+    emitCommitAndDelta(
+      {
+        added: existed ? [] : [docId],
+        changed: [docId],
+        removed: [],
+        revision: rev,
+        revoked: [],
+        updated: existed ? [docId] : [],
+      },
+      {
+        deltaSeq: seq,
+        entries: [
+          {
+            bodyChanged: true,
+            docId,
+            kind: 'upsert',
+            recordDelta: { kind: 'replace' },
+            summary,
+            summaryChanged: true,
+          },
+        ],
+        grantGeneration: 0,
+      }
+    );
   };
 
   const detachEditor = (docId: DocId): boolean => {
@@ -437,14 +483,7 @@ export function createWorkspace<TEditor = Editor>(
       }
       if (!targetId) continue;
       out.push({
-        ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
-        from: id,
-        kind: ref.kind,
-        ...(ref.label !== undefined ? { label: ref.label } : {}),
-        ...(ref.root !== undefined ? { root: ref.root } : {}),
-        ...(ref.sourceBlockId !== undefined
-          ? { sourceBlockId: ref.sourceBlockId }
-          : {}),
+        ...linkSource(id, ref),
         to: targetId,
       });
     }
@@ -464,28 +503,29 @@ export function createWorkspace<TEditor = Editor>(
     return out;
   };
 
+  const hasPath = (
+    start: DocId,
+    target: DocId,
+    opts?: Readonly<{ kind?: WorkspaceLinkKind; maxDepth?: number }>
+  ): boolean => {
+    const maxDepth = opts?.maxDepth ?? 64;
+    const visited = new Set([start]);
+    const queue = [{ depth: 0, id: start }];
+    for (const { depth, id } of queue) {
+      if (depth >= maxDepth) continue;
+      for (const edge of getOutgoingEdges(id, opts?.kind)) {
+        if (edge.to === target) return true;
+        if (visited.has(edge.to)) continue;
+        visited.add(edge.to);
+        queue.push({ depth: depth + 1, id: edge.to });
+      }
+    }
+    return false;
+  };
+
   const graph: WorkspaceGraphReader = {
     backlinks: (id, opts) => getBacklinkEdges(id, opts?.kind),
-    hasCycle: (fromId, opts) => {
-      const maxDepth = opts?.maxDepth ?? 64;
-      const visited = new Set<DocId>();
-      const queue: Array<{ depth: number; id: DocId }> = [
-        { depth: 0, id: fromId },
-      ];
-      while (queue.length > 0) {
-        const cur = queue.shift();
-        if (!cur) break;
-        if (cur.depth >= maxDepth) continue;
-        for (const edge of getOutgoingEdges(cur.id, opts?.kind)) {
-          if (edge.to === fromId) return true;
-          if (!visited.has(edge.to)) {
-            visited.add(edge.to);
-            queue.push({ depth: cur.depth + 1, id: edge.to });
-          }
-        }
-      }
-      return false;
-    },
+    hasCycle: (fromId, opts) => hasPath(fromId, fromId, opts),
     outgoing: (id, opts) => getOutgoingEdges(id, opts?.kind),
     reachable: (fromId, opts) => {
       const direction = opts?.direction ?? 'outgoing';
@@ -495,9 +535,7 @@ export function createWorkspace<TEditor = Editor>(
       const queue: Array<{ depth: number; id: DocId }> = [
         { depth: 0, id: fromId },
       ];
-      while (queue.length > 0) {
-        const cur = queue.shift();
-        if (!cur) break;
+      for (const cur of queue) {
         if (cur.depth >= maxDepth) continue;
         const edges =
           direction === 'incoming'
@@ -533,41 +571,15 @@ export function createWorkspace<TEditor = Editor>(
             continue;
           }
           out.push({
-            ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
-            from: id,
-            kind: ref.kind,
-            ...(ref.label !== undefined ? { label: ref.label } : {}),
-            ...(ref.root !== undefined ? { root: ref.root } : {}),
-            ...(ref.sourceBlockId !== undefined
-              ? { sourceBlockId: ref.sourceBlockId }
-              : {}),
+            ...linkSource(id, ref),
             target: ref.unresolvedTarget,
           });
         }
       }
       return out;
     },
-    wouldCreateCycle: (fromId, toId, opts) => {
-      if (fromId === toId) return true;
-      const maxDepth = opts?.maxDepth ?? 64;
-      const visited = new Set<DocId>([toId]);
-      const queue: Array<{ depth: number; id: DocId }> = [
-        { depth: 0, id: toId },
-      ];
-      while (queue.length > 0) {
-        const cur = queue.shift();
-        if (!cur) break;
-        if (cur.depth >= maxDepth) continue;
-        for (const edge of getOutgoingEdges(cur.id, opts?.kind)) {
-          if (edge.to === fromId) return true;
-          if (!visited.has(edge.to)) {
-            visited.add(edge.to);
-            queue.push({ depth: cur.depth + 1, id: edge.to });
-          }
-        }
-      }
-      return false;
-    },
+    wouldCreateCycle: (fromId, toId, opts) =>
+      fromId === toId || hasPath(toId, fromId, opts),
   };
 
   const listSummaries = (): readonly DocSummary[] => {
@@ -634,31 +646,7 @@ export function createWorkspace<TEditor = Editor>(
         attachEditor(docId, ed);
       }
       const handle = getOrCreateHandle(docId);
-      notifyHandle(docId);
-      emitCommitAndDelta(
-        {
-          added: [docId],
-          changed: [docId],
-          removed: [],
-          revision: rev,
-          revoked: [],
-          updated: [],
-        },
-        {
-          deltaSeq: seq,
-          entries: [
-            {
-              bodyChanged: true,
-              docId,
-              kind: 'upsert',
-              recordDelta: { kind: 'replace' },
-              summary,
-              summaryChanged: true,
-            },
-          ],
-          grantGeneration: 0,
-        }
-      );
+      notifyUpsert(docId, summary, false);
       return handle;
     },
     delete: (idOrUrl) => {
@@ -827,31 +815,7 @@ export function createWorkspace<TEditor = Editor>(
         attachEditor(docId, refreshed);
         dirtyDocs.delete(docId);
       }
-      notifyHandle(docId);
-      emitCommitAndDelta(
-        {
-          added: existed ? [] : [docId],
-          changed: [docId],
-          removed: [],
-          revision: rev,
-          revoked: [],
-          updated: existed ? [docId] : [],
-        },
-        {
-          deltaSeq: seq,
-          entries: [
-            {
-              bodyChanged: true,
-              docId,
-              kind: 'upsert',
-              recordDelta: { kind: 'replace' },
-              summary,
-              summaryChanged: true,
-            },
-          ],
-          grantGeneration: 0,
-        }
-      );
+      notifyUpsert(docId, summary, existed);
       return Promise.resolve(summary);
     },
     list: listSummaries,
@@ -923,31 +887,7 @@ export function createWorkspace<TEditor = Editor>(
         sanitized
       );
       summaries.set(docId, summary);
-      notifyHandle(docId);
-      emitCommitAndDelta(
-        {
-          added: existed ? [] : [docId],
-          changed: [docId],
-          removed: [],
-          revision: rev,
-          revoked: [],
-          updated: existed ? [docId] : [],
-        },
-        {
-          deltaSeq: seq,
-          entries: [
-            {
-              bodyChanged: true,
-              docId,
-              kind: 'upsert',
-              recordDelta: { kind: 'replace' },
-              summary,
-              summaryChanged: true,
-            },
-          ],
-          grantGeneration: 0,
-        }
-      );
+      notifyUpsert(docId, summary, existed);
     },
     query: querySummaries,
     readDocument: (idOrUrl) => {

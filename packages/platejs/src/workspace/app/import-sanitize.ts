@@ -2,7 +2,8 @@ import {
   hasDocumentEnvelope,
   isPersistedDocument,
 } from '../../core/document-envelope.internal';
-import type { PersistedDocument, Value } from '../root';
+import type { PersistedDocument, Value } from '../../subpaths/root';
+import { isRecord } from '../values';
 import {
   deriveDocumentValue,
   readAttachedDocumentRecords,
@@ -111,9 +112,6 @@ const TEXT_MEDIA_URL_FIELDS = [
 ] as const;
 
 const emptyParagraph = () => ({ children: [{ text: '' }], type: 'paragraph' });
-
-const isRecordObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const hasBlockedPathPrefix = (
   pathname: string,
@@ -235,7 +233,7 @@ const sanitizeRecordValue = (
       )
       .filter((item) => item !== undefined);
   }
-  if (isRecordObject(value)) {
+  if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
       const cleaned = sanitizeRecordValue(
@@ -323,7 +321,7 @@ export const sanitizeImportDocument = (
     const out: unknown[] = [];
 
     for (const item of nodes) {
-      if (!isRecordObject(item)) continue;
+      if (!isRecord(item)) continue;
 
       if (typeof item.text === 'string') {
         out.push(sanitizeTextNode(item));
@@ -429,12 +427,13 @@ export const sanitizeImportDocument = (
     return out;
   };
 
+  const sanitizeRoot = (nodes: unknown): Value => {
+    const cleaned = Array.isArray(nodes) ? sanitizeNodeList(nodes, 0) : [];
+    return (cleaned.length > 0 ? cleaned : [emptyParagraph()]) as Value;
+  };
+
   if (Array.isArray(raw)) {
-    const cleaned = sanitizeNodeList(raw, 0);
-    return {
-      document: (cleaned.length > 0 ? cleaned : [emptyParagraph()]) as Value,
-      strippedMedia: stats.strippedMedia,
-    };
+    return { document: sanitizeRoot(raw), strippedMedia: stats.strippedMedia };
   }
 
   // Guest exports can predate versioned shared-state registers. Validate the
@@ -446,10 +445,7 @@ export const sanitizeImportDocument = (
     return { document: null, strippedMedia: false };
   }
 
-  const cleanedChildren = sanitizeNodeList(raw.document.children, 0);
-  const children = (
-    cleanedChildren.length > 0 ? cleanedChildren : [emptyParagraph()]
-  ) as Value;
+  const children = sanitizeRoot(raw.document.children);
 
   if (!options.preserveExtendedEnvelope) {
     return {
@@ -463,23 +459,18 @@ export const sanitizeImportDocument = (
 
   const rawRoots = raw.document.roots;
   const sanitizedRoots =
-    rawRoots && isRecordObject(rawRoots)
+    rawRoots && isRecord(rawRoots)
       ? Object.fromEntries(
-          Object.entries(rawRoots).map(([key, nodes]) => {
-            const cleaned = Array.isArray(nodes)
-              ? sanitizeNodeList(nodes, 0)
-              : [];
-            return [
-              key,
-              (cleaned.length > 0 ? cleaned : [emptyParagraph()]) as Value,
-            ];
-          })
+          Object.entries(rawRoots).map(([key, nodes]) => [
+            key,
+            sanitizeRoot(nodes),
+          ])
         )
       : undefined;
 
   const rawRecords = readAttachedDocumentRecords(raw.document);
   const sanitizedRecords =
-    rawRecords && isRecordObject(rawRecords)
+    rawRecords && isRecord(rawRecords)
       ? (sanitizeRecordValue(
           rawRecords,
           0,

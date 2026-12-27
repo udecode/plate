@@ -12,14 +12,13 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/labs-workspace.tsbuildinfo"
   },
   "exclude": [
-    "../src/subpaths/workspace/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/workspace/**/*"],
+  "include": ["../src/workspace/app/**/*"],
   "references": [
     {
       "path": "./core.json"

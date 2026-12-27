@@ -3,7 +3,7 @@ import {
   isPersistedDocument,
   type PersistedDocument,
   type Value,
-} from '../root';
+} from '../../subpaths/root';
 import type { WorkspaceTemplateKind } from './default-template';
 import { deriveDocumentValue } from './document-records';
 

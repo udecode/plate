@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 
-import type { Value } from '../../root';
+import type { Value } from '../../subpaths/root';
 import {
   isWorkspaceDefaultTemplate,
   type WorkspaceDefaultTemplateSelection,
-} from '../default-template';
+} from '../app/default-template';
 import {
   filterWorkspaceTemplates,
   resolveWorkspaceTemplatePreview,
@@ -13,7 +13,7 @@ import {
   type WorkspaceTemplateItem,
   type WorkspaceTemplatePreview,
   type WorkspaceTemplateVariableContext,
-} from '../template-gallery';
+} from '../app/template-gallery';
 
 type WorkspaceTemplateItemCategory<TItem extends WorkspaceTemplateItem> =
   NonNullable<TItem['category']>;

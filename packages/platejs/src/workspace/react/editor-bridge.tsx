@@ -11,17 +11,20 @@ import {
   EditorRoot,
   type RenderUnknownElementRenderer,
   useEditor,
-} from '../../../react/primitives';
-import { type CreateEditorOptions, useCreateEditor } from '../../editor/react';
-import type { WorkspacePageSaveHandle } from '../document-saver';
+} from '../../react/primitives';
+import {
+  type CreateEditorOptions,
+  useCreateEditor,
+} from '../../subpaths/editor/react';
 import {
   type DocumentHistoryEffectHandler,
   hasUnsavedDocumentChanges,
   type WorkspaceHistoryCoordinatorLike,
   type WorkspaceSyncApiLike,
   type WorkspaceSyncStatusLike,
-} from '../document-session';
+} from '../app/document-session';
 import {
+  type UseWorkspaceLocalSaveOptions,
   useWorkspaceLocalSave,
   useWorkspaceSyncSession,
   WorkspaceHistoryBridge,
@@ -199,24 +202,10 @@ export function WorkspaceRoomEventsBridge({
 }
 
 /** Optional local/guest save configuration passed to `WorkspaceEditorShell`. */
-export type WorkspaceEditorShellLocalSaveOptions<TSnapshot, TResult> =
-  Readonly<{
-    debounceMs?: number;
-    enabled: boolean;
-    onAfterSave?: (result: TResult, snapshot: TSnapshot) => void;
-    onError?: (error: unknown) => void;
-    onUnloadSnapshot?: (snapshot: TSnapshot) => void;
-    readSnapshot: () => TSnapshot | null;
-    registerSaveHandle?: (
-      editor: Editor,
-      handle: WorkspacePageSaveHandle
-    ) => () => void;
-    registerSettle?: (
-      documentId: string,
-      settle: () => Promise<void>
-    ) => () => void;
-    save: (snapshot: TSnapshot) => Promise<TResult | null | undefined>;
-  }>;
+export type WorkspaceEditorShellLocalSaveOptions<TSnapshot, TResult> = Omit<
+  UseWorkspaceLocalSaveOptions<TSnapshot, TResult>,
+  'documentId' | 'editor'
+>;
 
 /** Optional history-bridge configuration passed to `WorkspaceEditorShell`. */
 export type WorkspaceEditorShellHistoryOptions = Readonly<{

@@ -1,4 +1,5 @@
-import type { Value } from '../root';
+import type { Value } from '../../subpaths/root';
+import { cloneStoredJson } from '../values';
 
 /** Server or live snapshot of a shared synced root. */
 export type SyncedRootSnapshot = {
@@ -22,8 +23,6 @@ export type SyncedRootReconciliation = {
   readonly content: Value;
   readonly snapshot: SyncedRootSnapshot;
 };
-
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 /** Bounded global-LRU single-tab cache for live and server-backed synced roots. */
 export class SyncedRootCache {
@@ -52,7 +51,7 @@ export class SyncedRootCache {
       if (!drop) break;
       this.map.delete(drop);
     }
-    return clone(entry);
+    return cloneStoredJson(entry);
   }
   get(scope: string | null | undefined, id: string) {
     return this.getEntry(scope, id)?.snapshot;
@@ -67,7 +66,7 @@ export class SyncedRootCache {
     if (!item) return undefined;
     this.map.delete(key);
     this.map.set(key, item);
-    return clone(item.entry);
+    return cloneStoredJson(item.entry);
   }
   set(scope: string | null | undefined, s: SyncedRootSnapshot) {
     if (!scope) return;
@@ -77,16 +76,18 @@ export class SyncedRootCache {
     scope: string | null | undefined,
     inc: SyncedRootSnapshot
   ): SyncedRootSnapshot {
-    if (!scope) return clone({ ...inc, lastWriteId: inc.lastWriteId ?? null });
+    if (!scope) {
+      return cloneStoredJson({ ...inc, lastWriteId: inc.lastWriteId ?? null });
+    }
     const prev = this.map.get(this.k(scope, inc.id))?.entry;
     const stale =
       prev &&
       (prev.dirty
         ? inc.revision <= prev.serverRevision
         : inc.revision < prev.serverRevision);
-    if (stale) return clone(prev.snapshot);
+    if (stale) return cloneStoredJson(prev.snapshot);
     const saved = this.markSaved(scope, inc);
-    return saved ? saved.snapshot : clone(inc);
+    return saved ? saved.snapshot : cloneStoredJson(inc);
   }
   upsertLive(
     scope: string | null | undefined,
@@ -99,7 +100,7 @@ export class SyncedRootCache {
     const rev = prev?.serverRevision ?? 0;
     this.live += 1;
     const snapshot = {
-      content: clone(content),
+      content: cloneStoredJson(content),
       id,
       lastWriteId: prev?.snapshot.lastWriteId ?? null,
       revision: Math.max(prev?.snapshot.revision ?? 0, rev) + 1,
@@ -134,7 +135,7 @@ export class SyncedRootCache {
       };
       return this.put(scope, saved.id, { ...prev, serverRevision, snapshot });
     }
-    const snapshot = clone({
+    const snapshot = cloneStoredJson({
       ...saved,
       lastWriteId: saved.lastWriteId ?? null,
     });

@@ -528,69 +528,27 @@ function resolveFieldSqlExpr(
   genColByPath: ReadonlyMap<string, CompiledColInfo>,
   mode: 'docs' | 'records' = 'docs'
 ): ResolvedField {
+  const builtin = (
+    column: string,
+    type: 'number' | 'text' = 'text'
+  ): ResolvedField => ({
+    expr: `${tableAlias}.${column}`,
+    kind: 'builtin',
+    type,
+  });
+  if (field === 'docId') return builtin('doc_id');
   if (mode === 'records') {
-    if (field === 'docId') {
-      return { expr: `${tableAlias}.doc_id`, kind: 'builtin', type: 'text' };
-    }
-    if (field === 'recordSet') {
-      return {
-        expr: `${tableAlias}.record_set`,
-        kind: 'builtin',
-        type: 'text',
-      };
-    }
-    if (field === 'recordId' || field === 'id') {
-      return {
-        expr: `${tableAlias}.record_id`,
-        kind: 'builtin',
-        type: 'text',
-      };
-    }
-    const gc = genColByPath.get(field);
-    if (gc) {
-      return {
-        expr: `${tableAlias}.${gc.colName}`,
-        kind: 'gencol',
-        type: gc.type,
-      };
-    }
-    if (field.startsWith('data.')) {
-      const jsonPath = validateJsonPath(field, 'data.');
-      return {
-        expr: `json_extract(${tableAlias}.data_json, '${jsonPath}')`,
-        jsonCol: 'data_json',
-        jsonPath,
-        kind: 'json',
-      };
-    }
-    throw new TypeError(`Unsupported record query field "${field}"`);
+    if (field === 'recordSet') return builtin('record_set');
+    if (field === 'recordId' || field === 'id') return builtin('record_id');
+  } else {
+    if (field === 'id') return builtin('doc_id');
+    if (field === 'title') return builtin('title');
+    if (field === 'tags') return builtin('tags_text');
+    if (field === 'aliases') return builtin('aliases_text');
+    if (field === 'updatedAt') return builtin('updated_at', 'number');
+    if (field === 'version') return builtin('version', 'number');
   }
-  if (field === 'id' || field === 'docId') {
-    return { expr: `${tableAlias}.doc_id`, kind: 'builtin', type: 'text' };
-  }
-  if (field === 'title') {
-    return { expr: `${tableAlias}.title`, kind: 'builtin', type: 'text' };
-  }
-  if (field === 'tags') {
-    return { expr: `${tableAlias}.tags_text`, kind: 'builtin', type: 'text' };
-  }
-  if (field === 'aliases') {
-    return {
-      expr: `${tableAlias}.aliases_text`,
-      kind: 'builtin',
-      type: 'text',
-    };
-  }
-  if (field === 'updatedAt') {
-    return {
-      expr: `${tableAlias}.updated_at`,
-      kind: 'builtin',
-      type: 'number',
-    };
-  }
-  if (field === 'version') {
-    return { expr: `${tableAlias}.version`, kind: 'builtin', type: 'number' };
-  }
+
   const gc = genColByPath.get(field);
   if (gc) {
     return {
@@ -599,16 +557,19 @@ function resolveFieldSqlExpr(
       type: gc.type,
     };
   }
-  if (field.startsWith('properties.')) {
-    const jsonPath = validateJsonPath(field, 'properties.');
-    return {
-      expr: `json_extract(${tableAlias}.properties_json, '${jsonPath}')`,
-      jsonCol: 'properties_json',
-      jsonPath,
-      kind: 'json',
-    };
+  const prefix = mode === 'records' ? 'data.' : 'properties.';
+  if (!field.startsWith(prefix)) {
+    const kind = mode === 'records' ? 'record query' : 'query';
+    throw new TypeError(`Unsupported ${kind} field "${field}"`);
   }
-  throw new TypeError(`Unsupported query field "${field}"`);
+  const jsonPath = validateJsonPath(field, prefix);
+  const jsonCol = mode === 'records' ? 'data_json' : 'properties_json';
+  return {
+    expr: `json_extract(${tableAlias}.${jsonCol}, '${jsonPath}')`,
+    jsonCol,
+    jsonPath,
+    kind: 'json',
+  };
 }
 
 function compileScalarEq(
@@ -685,39 +646,23 @@ export function compileWhereFilter(
     );
   }
   switch (filter.op) {
-    case 'and': {
-      if (!Array.isArray(filter.filters) || filter.filters.length === 0) {
-        return '1 = 1';
-      }
-      return `(${filter.filters
-        .map((f) =>
-          compileWhereFilter(
-            f,
-            tableAlias,
-            genColByPath,
-            params,
-            depth + 1,
-            mode
-          )
-        )
-        .join(' AND ')})`;
-    }
+    case 'and':
     case 'or': {
+      const all = filter.op === 'and';
       if (!Array.isArray(filter.filters) || filter.filters.length === 0) {
-        return '0 = 1';
+        return all ? '1 = 1' : '0 = 1';
       }
-      return `(${filter.filters
-        .map((f) =>
-          compileWhereFilter(
-            f,
-            tableAlias,
-            genColByPath,
-            params,
-            depth + 1,
-            mode
-          )
+      const clauses = filter.filters.map((child) =>
+        compileWhereFilter(
+          child,
+          tableAlias,
+          genColByPath,
+          params,
+          depth + 1,
+          mode
         )
-        .join(' OR ')})`;
+      );
+      return `(${clauses.join(all ? ' AND ' : ' OR ')})`;
     }
     case 'not': {
       return `(NOT COALESCE((${compileWhereFilter(filter.filter, tableAlias, genColByPath, params, depth + 1, mode)}), 0))`;
@@ -745,15 +690,7 @@ export function compileWhereFilter(
         ? `(${expr} IS NULL)`
         : `(${expr} IS NOT NULL)`;
     }
-    case 'eq': {
-      const resolved = resolveFieldSqlExpr(
-        filter.field,
-        tableAlias,
-        genColByPath,
-        mode
-      );
-      return compileScalarEq(resolved, filter.value, tableAlias, params);
-    }
+    case 'eq':
     case 'neq': {
       const resolved = resolveFieldSqlExpr(
         filter.field,
@@ -762,7 +699,7 @@ export function compileWhereFilter(
         mode
       );
       const eqSql = compileScalarEq(resolved, filter.value, tableAlias, params);
-      return `(NOT COALESCE((${eqSql}), 0))`;
+      return filter.op === 'eq' ? eqSql : `(NOT COALESCE((${eqSql}), 0))`;
     }
     case 'gt':
     case 'gte':

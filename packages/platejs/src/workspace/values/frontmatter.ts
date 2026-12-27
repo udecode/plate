@@ -1,19 +1,95 @@
-import { stripInlineFrontmatterComment, unquoteStrictScalar } from '../values';
-import { BOM, UTF8_DECODER_FATAL } from './policy';
-import type {
-  StrictFrontmatterClassification,
-  StrictFrontmatterScalar,
-} from './types';
+import { isPrototypeKey } from './guards';
+
+const UTF8_DECODER_FATAL = new TextDecoder('utf-8', { fatal: true });
+const BOM = '\uFEFF';
+
+/** Scalar or inline list accepted in strict YAML and TOML metadata. */
+export type StrictFrontmatterScalar =
+  | boolean
+  | null
+  | number
+  | string
+  | readonly StrictFrontmatterScalar[];
+
+const invalid = (code: string, detail: string) => ({
+  code,
+  detail,
+  ok: false as const,
+});
+const malformed = (code: string, detail: string) => ({
+  code,
+  detail,
+  status: 'malformed' as const,
+});
+
+type ParsedFields =
+  | Readonly<{
+      fields: Readonly<Record<string, StrictFrontmatterScalar>>;
+      ok: true;
+    }>
+  | ReturnType<typeof invalid>;
+
+function stripInlineFrontmatterComment(raw: string): string {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '\\' && inDouble) {
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (
+      ch === '#' &&
+      !inSingle &&
+      !inDouble &&
+      (i === 0 || raw[i - 1] === ' ' || raw[i - 1] === '\t')
+    ) {
+      return raw.slice(0, i).trim();
+    }
+  }
+  return raw.trim();
+}
+
+function unquoteStrictScalar(
+  raw: string
+): Readonly<{ ok: true; value: string }> | Readonly<{ ok: false }> {
+  if (raw.startsWith('"')) {
+    if (!raw.endsWith('"') || raw.length < 2) return { ok: false };
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return typeof parsed === 'string'
+        ? { ok: true, value: parsed }
+        : { ok: false };
+    } catch {
+      return { ok: false };
+    }
+  }
+  if (raw.startsWith("'")) {
+    if (!raw.endsWith("'") || raw.length < 2) return { ok: false };
+    return { ok: true, value: raw.slice(1, -1).replaceAll("''", "'") };
+  }
+  return { ok: true, value: raw };
+}
 
 function parseStrictScalarValue(
   raw: string,
   format: 'toml' | 'yaml'
 ):
   | Readonly<{ ok: true; value: StrictFrontmatterScalar }>
-  | Readonly<{ code: string; ok: false }> {
+  | ReturnType<typeof invalid> {
   const cleaned = stripInlineFrontmatterComment(raw);
   if (cleaned.length === 0) {
-    if (format === 'toml') return { code: 'frontmatter-toml-empty', ok: false };
+    if (format === 'toml') {
+      return invalid('frontmatter-toml-empty', 'Empty TOML value.');
+    }
     return { ok: true, value: '' };
   }
   if (
@@ -23,11 +99,17 @@ function parseStrictScalarValue(
     cleaned === '|+' ||
     cleaned === '>+'
   ) {
-    return { code: 'frontmatter-unsupported-scalar', ok: false };
+    return invalid(
+      'frontmatter-unsupported-scalar',
+      `Unsupported YAML/TOML scalar construct "${cleaned}".`
+    );
   }
   if (cleaned.startsWith('[')) {
     if (!cleaned.endsWith(']')) {
-      return { code: 'frontmatter-unclosed-array', ok: false };
+      return invalid(
+        'frontmatter-unclosed-array',
+        `Unclosed inline array "${cleaned}".`
+      );
     }
     const inner = cleaned.slice(1, -1).trim();
     if (inner.length === 0) return { ok: true, value: [] };
@@ -54,7 +136,10 @@ function parseStrictScalarValue(
       current += ch;
     }
     if (inSingle || inDouble) {
-      return { code: 'frontmatter-unterminated-quote', ok: false };
+      return invalid(
+        'frontmatter-unterminated-quote',
+        'Unterminated quote inside inline array.'
+      );
     }
     if (current.trim().length > 0) {
       const parsed = parseStrictScalarValue(current, format);
@@ -67,7 +152,10 @@ function parseStrictScalarValue(
     const unquoted = unquoteStrictScalar(cleaned);
     return unquoted.ok
       ? { ok: true, value: unquoted.value }
-      : { code: 'frontmatter-malformed-quote', ok: false };
+      : invalid(
+          'frontmatter-malformed-quote',
+          `Malformed quoted string "${cleaned}".`
+        );
   }
   if (cleaned === 'true') return { ok: true, value: true };
   if (cleaned === 'false') return { ok: true, value: false };
@@ -87,20 +175,21 @@ function parseStrictScalarValue(
     return { ok: true, value: cleaned };
   }
   if (format === 'toml') {
-    return { code: 'frontmatter-toml-unquoted', ok: false };
+    return invalid(
+      'frontmatter-toml-unquoted',
+      `Malformed unquoted TOML scalar "${cleaned}".`
+    );
   }
   if (/[[\]{}]/.test(cleaned) || /(?:^|[^\\]):(?:[ \t]|$)/.test(cleaned)) {
-    return { code: 'frontmatter-yaml-unquoted-indicator', ok: false };
+    return invalid(
+      'frontmatter-yaml-unquoted-indicator',
+      `Malformed unquoted YAML scalar "${cleaned}".`
+    );
   }
   return { ok: true, value: cleaned };
 }
 
-function parseStrictYamlLines(body: string):
-  | Readonly<{
-      fields: Readonly<Record<string, StrictFrontmatterScalar>>;
-      ok: true;
-    }>
-  | Readonly<{ code: string; ok: false }> {
+function parseStrictYamlLines(body: string): ParsedFields {
   const lines = body.length === 0 ? [] : body.split('\n');
   const fields: Record<string, StrictFrontmatterScalar> = {};
   const seenLower = new Set<string>();
@@ -114,16 +203,25 @@ function parseStrictYamlLines(body: string):
       continue;
     }
     if (/^[ \t]/.test(line)) {
-      return { code: 'frontmatter-yaml-unexpected-indent', ok: false };
+      return invalid(
+        'frontmatter-yaml-unexpected-indent',
+        `Unexpected indented YAML line "${trimmed}".`
+      );
     }
     if (
       /^(?:---|\.\.\.|\+\+\+)[ \t]*$/.test(trimmed) ||
       /^%(?:YAML|TAG)\b/i.test(trimmed)
     ) {
-      return { code: 'frontmatter-embedded-fence', ok: false };
+      return invalid(
+        'frontmatter-embedded-fence',
+        `Embedded frontmatter fence or directive "${trimmed}".`
+      );
     }
     if (/^[?{[&*!|>%@`]/.test(trimmed) || trimmed.startsWith('<<')) {
-      return { code: 'frontmatter-unsupported-construct', ok: false };
+      return invalid(
+        'frontmatter-unsupported-construct',
+        `Unsupported YAML construct "${trimmed}".`
+      );
     }
 
     let rawKey = '';
@@ -142,42 +240,58 @@ function parseStrictYamlLines(body: string):
         }
       }
       if (endQuote === -1 || trimmed[endQuote + 1] !== ':') {
-        return { code: 'frontmatter-malformed-quoted-key', ok: false };
+        return invalid(
+          'frontmatter-malformed-quoted-key',
+          `Malformed quoted YAML key "${trimmed}".`
+        );
       }
       const unquoted = unquoteStrictScalar(trimmed.slice(0, endQuote + 1));
       if (!unquoted.ok) {
-        return { code: 'frontmatter-invalid-quoted-key', ok: false };
+        return invalid(
+          'frontmatter-invalid-quoted-key',
+          `Invalid quoted YAML key "${trimmed}".`
+        );
       }
       rawKey = unquoted.value;
       rest = trimmed.slice(endQuote + 2);
     } else {
       const colonIdx = trimmed.indexOf(':');
       if (colonIdx <= 0) {
-        return { code: 'frontmatter-malformed-yaml-line', ok: false };
+        return invalid(
+          'frontmatter-malformed-yaml-line',
+          `Malformed YAML line "${trimmed}".`
+        );
       }
       rawKey = trimmed.slice(0, colonIdx).trim();
       if (/[{}[\]&*!|>%@`?]/.test(rawKey)) {
-        return { code: 'frontmatter-unsupported-key-syntax', ok: false };
+        return invalid(
+          'frontmatter-unsupported-key-syntax',
+          `Unsupported YAML key syntax "${rawKey}".`
+        );
       }
       rest = trimmed.slice(colonIdx + 1);
     }
 
-    if (
-      rawKey.length === 0 ||
-      rawKey === '__proto__' ||
-      rawKey === 'constructor' ||
-      rawKey === 'prototype'
-    ) {
-      return { code: 'frontmatter-disallowed-key', ok: false };
+    if (rawKey.length === 0 || isPrototypeKey(rawKey)) {
+      return invalid(
+        'frontmatter-disallowed-key',
+        `Disallowed frontmatter key "${rawKey}".`
+      );
     }
     const lowerKey = rawKey.toLowerCase();
     if (seenLower.has(lowerKey)) {
-      return { code: 'frontmatter-duplicate-key', ok: false };
+      return invalid(
+        'frontmatter-duplicate-key',
+        `Duplicate frontmatter key "${rawKey}".`
+      );
     }
     seenLower.add(lowerKey);
 
     if (rest.length > 0 && !rest.startsWith(' ') && !rest.startsWith('\t')) {
-      return { code: 'frontmatter-malformed-separator', ok: false };
+      return invalid(
+        'frontmatter-malformed-separator',
+        `Malformed YAML key separator "${trimmed}".`
+      );
     }
     const cleanedRest = stripInlineFrontmatterComment(rest);
     if (cleanedRest.length === 0) {
@@ -193,7 +307,10 @@ function parseStrictYamlLines(body: string):
         }
         if (!/^[ \t]+/.test(subLine)) break;
         if (!subTrimmed.startsWith('-')) {
-          return { code: 'frontmatter-nested-yaml-block', ok: false };
+          return invalid(
+            'frontmatter-nested-yaml-block',
+            `Unsupported nested YAML block under "${rawKey}".`
+          );
         }
         sawBlockList = true;
         const parsedItem = parseStrictScalarValue(
@@ -218,12 +335,7 @@ function parseStrictYamlLines(body: string):
   return { fields, ok: true };
 }
 
-function parseStrictTomlLines(body: string):
-  | Readonly<{
-      fields: Readonly<Record<string, StrictFrontmatterScalar>>;
-      ok: true;
-    }>
-  | Readonly<{ code: string; ok: false }> {
+function parseStrictTomlLines(body: string): ParsedFields {
   const lines = body.length === 0 ? [] : body.split('\n');
   const fields: Record<string, StrictFrontmatterScalar> = {};
   const seenLower = new Set<string>();
@@ -232,14 +344,23 @@ function parseStrictTomlLines(body: string):
     const trimmed = line.trim();
     if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
     if (/^(?:---|\.\.\.|\+\+\+)[ \t]*$/.test(trimmed)) {
-      return { code: 'frontmatter-embedded-fence', ok: false };
+      return invalid(
+        'frontmatter-embedded-fence',
+        `Embedded frontmatter fence "${trimmed}" inside TOML block.`
+      );
     }
     if (trimmed.startsWith('[')) {
-      return { code: 'frontmatter-toml-table-header', ok: false };
+      return invalid(
+        'frontmatter-toml-table-header',
+        `Unsupported TOML table header "${trimmed}" in strict frontmatter.`
+      );
     }
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx <= 0) {
-      return { code: 'frontmatter-malformed-toml-line', ok: false };
+      return invalid(
+        'frontmatter-malformed-toml-line',
+        `Malformed TOML line "${trimmed}".`
+      );
     }
     const keyPart = trimmed.slice(0, eqIdx).trim();
     const unquoted =
@@ -247,19 +368,24 @@ function parseStrictTomlLines(body: string):
         ? unquoteStrictScalar(keyPart)
         : { ok: true as const, value: keyPart };
     if (!unquoted.ok || unquoted.value.length === 0) {
-      return { code: 'frontmatter-invalid-toml-key', ok: false };
+      return invalid(
+        'frontmatter-invalid-toml-key',
+        `Invalid TOML key "${keyPart}".`
+      );
     }
     const rawKey = unquoted.value;
-    if (
-      rawKey === '__proto__' ||
-      rawKey === 'constructor' ||
-      rawKey === 'prototype'
-    ) {
-      return { code: 'frontmatter-disallowed-key', ok: false };
+    if (isPrototypeKey(rawKey)) {
+      return invalid(
+        'frontmatter-disallowed-key',
+        `Disallowed frontmatter key "${rawKey}".`
+      );
     }
     const lowerKey = rawKey.toLowerCase();
     if (seenLower.has(lowerKey)) {
-      return { code: 'frontmatter-duplicate-key', ok: false };
+      return invalid(
+        'frontmatter-duplicate-key',
+        `Duplicate frontmatter key "${rawKey}".`
+      );
     }
     seenLower.add(lowerKey);
     const parsedValue = parseStrictScalarValue(
@@ -278,10 +404,16 @@ const LOOKS_LIKE_YAML_SETTING =
 
 const LOOKS_LIKE_TOML_SETTING = /^[ \t]*[A-Za-z0-9_.-]+[ \t]*=/;
 
-/** Evaluates parse strict frontmatter local in the workspace migrator and CloudSafe import engine. */
-export function parseStrictFrontmatterLocal(
-  source: string | Uint8Array
-): StrictFrontmatterClassification {
+export function parseFrontmatterBlock(
+  body: string,
+  format: 'toml' | 'yaml'
+): ParsedFields {
+  return format === 'yaml'
+    ? parseStrictYamlLines(body)
+    : parseStrictTomlLines(body);
+}
+
+export function parseFrontmatter(source: string | Uint8Array) {
   let text: string;
   if (typeof source === 'string') {
     text = source;
@@ -289,10 +421,7 @@ export function parseStrictFrontmatterLocal(
     try {
       text = UTF8_DECODER_FATAL.decode(source);
     } catch {
-      return Object.freeze({
-        code: 'frontmatter-invalid-utf8',
-        status: 'malformed',
-      });
+      return malformed('frontmatter-invalid-utf8', 'File is not valid UTF-8.');
     }
   }
 
@@ -304,10 +433,10 @@ export function parseStrictFrontmatterLocal(
   const firstLine = lines[0] ?? '';
 
   if (/^%(?:YAML|TAG)\b/i.test(firstLine.trim())) {
-    return Object.freeze({
-      code: 'frontmatter-directive-denied',
-      status: 'malformed',
-    });
+    return malformed(
+      'frontmatter-directive-denied',
+      'Frontmatter directives (%YAML/%TAG) are denied fail-closed.'
+    );
   }
 
   const format: 'toml' | 'yaml' | null = /^---[ \t]*$/.test(firstLine)
@@ -335,10 +464,10 @@ export function parseStrictFrontmatterLocal(
     format === 'yaml' &&
     /^\.\.\.[ \t]*$/.test(lines[closeLineIndex])
   ) {
-    return Object.freeze({
-      code: 'frontmatter-yaml-ellipsis-denied',
-      status: 'malformed',
-    });
+    return malformed(
+      'frontmatter-yaml-ellipsis-denied',
+      'YAML frontmatter closed with "..." is denied fail-closed.'
+    );
   }
 
   if (closeLineIndex === -1) {
@@ -349,10 +478,10 @@ export function parseStrictFrontmatterLocal(
         : LOOKS_LIKE_TOML_SETTING.test(line)
     );
     if (hasSettingLike) {
-      return Object.freeze({
-        code: 'frontmatter-unclosed-fence',
-        status: 'malformed',
-      });
+      return malformed(
+        'frontmatter-unclosed-fence',
+        `Unclosed ${format} frontmatter fence containing key-value settings.`
+      );
     }
     return Object.freeze({ status: 'absent' });
   }
@@ -367,16 +496,8 @@ export function parseStrictFrontmatterLocal(
     });
   }
 
-  const parsed =
-    format === 'yaml'
-      ? parseStrictYamlLines(rawBody)
-      : parseStrictTomlLines(rawBody);
-  if (!parsed.ok) {
-    return Object.freeze({
-      code: parsed.code,
-      status: 'malformed',
-    });
-  }
+  const parsed = parseFrontmatterBlock(rawBody, format);
+  if (!parsed.ok) return malformed(parsed.code, parsed.detail);
 
   return Object.freeze({
     fields: parsed.fields,

@@ -5,7 +5,7 @@ import {
   parseWorkspaceHomeViewMode,
   resolveWorkspaceHomeTabKeyAction,
   type WorkspaceHomeViewMode,
-} from '../home-hub';
+} from '../app/home-hub';
 import { createBrowserStorageBinding } from './storage-sync';
 
 /** Storage key and fallback layout configuring `useWorkspaceHomeViewMode`. */

@@ -6,18 +6,20 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { persistedGet } from '../../../core';
-import type { Editor, PersistedDocument, Value } from '../../root';
-import type { SyncedRootCache } from '../synced-root-cache';
+import { persistedGet } from '../../core';
+import type { Editor, PersistedDocument, Value } from '../../subpaths/root';
+import type { SyncedRootCache } from '../app/synced-root-cache';
 import {
   createWorkspaceTransclusionHost,
-  isTransclusionEditorMutable,
-  stripTransclusionRoots,
-  type TransclusionNodeConfig,
   type WorkspaceTransclusionContextPatch,
   type WorkspaceTransclusionHostEntry,
   type WorkspaceTransclusionPeerCoordinator,
-} from '../transclusion-host';
+} from '../app/transclusion-host';
+import {
+  isTransclusionEditorMutable,
+  stripTransclusionRoots,
+  type TransclusionNodeConfig,
+} from '../transclusion';
 
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;

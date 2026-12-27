@@ -9,7 +9,7 @@ import {
   computeWorkspaceListDropSlot,
   computeWorkspaceTreeDropTarget,
   resolveWorkspaceTreeDrop,
-} from '../sidebar-drag';
+} from '../app/sidebar-drag';
 
 /** Data-attribute names queried and toggled in the DOM to position tree drop lines and nest rings. */
 export type WorkspaceTreeDndAttributes = {

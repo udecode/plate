@@ -11,7 +11,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import { type Editor, type Range, sameValue } from '../../../core';
+import { type Editor, type Range, sameValue } from '../../core';
 import type {
   DocHandleSnapshot,
   DocId,
@@ -23,16 +23,16 @@ import type {
   WorkspaceOpenOptions,
   WorkspaceShapeSnapshot,
   WorkspaceShapeSubscription,
-} from '../../../workspace';
+} from '../index';
 import type {
   MultiBuffer,
   MultiBufferExcerpt,
   MultiBufferSnapshot,
-} from '../../../workspace/multibuffer';
+} from '../multibuffer';
 import type {
   WorkspaceTransclusionController,
   WorkspaceTransclusionSnapshot,
-} from '../../../workspace/transclusion';
+} from '../transclusion';
 
 const WorkspaceContext = createContext<Workspace | null>(null);
 
@@ -343,11 +343,11 @@ export function useWorkspaceShape<TEditor = Editor>(
 /** Fallback renderer invoked for unrecognized document element types. */
 export type RenderUnknownElementRenderer = (props: any) => ReactNode;
 
-export type { WorkspacePageSaveHandle } from '../document-saver';
+export type { WorkspacePageSaveHandle } from '../app/document-saver';
 export type {
   WorkspaceDocumentSyncState,
   WorkspaceHistoryCoordinatorLike,
-} from '../document-session';
+} from '../app/document-session';
 
 /** Options customizing excerpt headers, footers, and cursors for a multibuffer. */
 export interface MultiBufferDecorationOptions {

@@ -5,7 +5,7 @@ import {
   parseWorkspaceDefaultTemplate,
   type WorkspaceDefaultTemplateSelection,
   type WorkspaceTemplateKind,
-} from '../default-template';
+} from '../app/default-template';
 import { createBrowserStorageBinding } from './storage-sync';
 
 /** Storage key configuration for `useWorkspaceDefaultTemplate`. */

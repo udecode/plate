@@ -148,7 +148,7 @@
       ],
       "platejs/labs/template": ["../../packages/platejs/src/template/index.ts"],
       "platejs/labs/workspace": [
-        "../../packages/platejs/src/subpaths/workspace/index.ts"
+        "../../packages/platejs/src/workspace/app/index.ts"
       ],
       "platejs/labs/workspace/branch-inbox": [
         "../../packages/platejs/src/workspace/branch-inbox/index.ts"
@@ -166,7 +166,7 @@
         "../../packages/platejs/src/workspace/query/index.ts"
       ],
       "platejs/labs/workspace/react": [
-        "../../packages/platejs/src/subpaths/workspace/react/index.ts"
+        "../../packages/platejs/src/workspace/react/index.ts"
       ],
       "platejs/labs/workspace/server": [
         "../../packages/platejs/src/workspace/server/index.ts"

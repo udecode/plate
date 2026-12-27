@@ -436,3 +436,8 @@ export function createPlateDocProjection(): DocProjectionSpec {
     project,
   });
 }
+
+/** Default Plate document projection spec extracting titles, links, and tags. */
+export const defaultDocProjection =
+  /*#__PURE__*/
+  createPlateDocProjection();

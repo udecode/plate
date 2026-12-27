@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import {
   attachWorkspacePreviewExportGuard,
   type WorkspacePreviewBlockedKind,
-} from '../preview-guard';
+} from '../app/preview-guard';
 
 /** Options configuring `useWorkspacePreviewGuard`. */
 export type UseWorkspacePreviewGuardOptions = {
