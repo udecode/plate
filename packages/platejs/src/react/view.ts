@@ -27,7 +27,16 @@ import { isObj, isString } from '../core/plugin-utils';
 import { words } from '../core/render-values';
 import { trySelectionRoot } from '../core/selection-root';
 import { isPointLike, isRangeLike } from '../core/tx-delete';
+import { anchorTrackingHooks, unwrapModelEditor } from './dom-state';
 import type { EditorViewOptions } from './types';
+
+const attachAnchorTracking = <T extends EditorView>(
+  editor: Editor,
+  view: T
+): T => {
+  anchorTrackingHooks.get(unwrapModelEditor(editor))?.(view);
+  return view;
+};
 
 let sugSeq = 1;
 const clampOff = (offset: number, len: number) =>
@@ -86,7 +95,7 @@ export function createView(
       authored?.mode === 'propose-only'
     )
   ) {
-    return baseView;
+    return attachAnchorTracking(editor, baseView);
   }
 
   const hasAuthoredPort = () =>
@@ -375,5 +384,5 @@ export function createView(
       }) as Editor['update'],
     },
   });
-  return wrappedView;
+  return attachAnchorTracking(editor, wrappedView);
 }

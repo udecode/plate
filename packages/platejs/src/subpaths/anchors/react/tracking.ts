@@ -25,17 +25,19 @@ type CustomRange = {
   root?: string;
 };
 type TrackedEntry = {
-  readonly handle: {
-    readonly release: () => void;
+  handle: {
+    readonly release: () => unknown;
     readonly resolve: (editor?: any) => unknown;
   };
   lastKey: string;
 };
 type Tracker = {
+  anchorDepth: number;
   readonly appliedSteps: WeakSet<readonly Step[]>;
   readonly commitMovedCache: WeakMap<object, readonly unknown[]>;
   readonly customRanges: Set<CustomRange>;
   readonly entries: Set<TrackedEntry>;
+  pendingEntry: TrackedEntry | null;
   stepUnsub: (() => void) | null;
 };
 
@@ -197,10 +199,12 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
   let tracker = TRACKERS.get(root);
   if (!tracker) {
     tracker = {
+      anchorDepth: 0,
       appliedSteps: new WeakSet(),
       commitMovedCache: new WeakMap(),
       customRanges: new Set(),
       entries: new Set(),
+      pendingEntry: null,
       stepUnsub: null,
     };
     TRACKERS.set(root, tracker);
@@ -236,60 +240,76 @@ export function installAnchorCommitTracking<T extends CoreEditor>(
         assoc === 'before' ||
         assoc === 'after';
       const customDel = rawDel === 'drop' || rawDel === 'null';
-      let handle: any;
-      if (
-        target === root &&
-        aTarget &&
-        typeof aTarget === 'object' &&
-        'anchor' in aTarget &&
-        'focus' in aTarget &&
-        (customAssoc || customDel)
-      ) {
-        const st: CustomRange = {
-          anchor: clonePt(aTarget.anchor),
-          association: customAssoc ? assoc : 'inward',
-          deletion: customDel ? rawDel : 'nearest',
-          focus: clonePt(aTarget.focus),
-          released: false,
-          root: normalizeRootKey(aOpts?.root ?? selectionRoot(aTarget)),
-        };
-        tracker.customRanges.add(st);
-        const formatRange = () => {
-          if (st.released || !st.anchor || !st.focus) return null;
-          const r = st.root && st.root !== 'main' ? st.root : undefined;
-          return {
-            anchor: r ? { ...clonePt(st.anchor), root: r } : clonePt(st.anchor),
-            focus: r ? { ...clonePt(st.focus), root: r } : clonePt(st.focus),
+      const isOuter = tracker.anchorDepth === 0;
+      if (isOuter) tracker.pendingEntry = null;
+      tracker.anchorDepth += 1;
+      try {
+        let handle: any;
+        if (
+          target === root &&
+          aTarget &&
+          typeof aTarget === 'object' &&
+          'anchor' in aTarget &&
+          'focus' in aTarget &&
+          (customAssoc || customDel)
+        ) {
+          const st: CustomRange = {
+            anchor: clonePt(aTarget.anchor),
+            association: customAssoc ? assoc : 'inward',
+            deletion: customDel ? rawDel : 'nearest',
+            focus: clonePt(aTarget.focus),
+            released: false,
+            root: normalizeRootKey(aOpts?.root ?? selectionRoot(aTarget)),
           };
-        };
-        handle = {
-          release: () => {
-            const finalValue = formatRange();
-            st.released = true;
-            st.anchor = null;
-            st.focus = null;
-            tracker.customRanges.delete(st);
-            return finalValue;
-          },
-          resolve: formatRange,
-        };
-      } else handle = rawAnchor.apply(target, args);
+          tracker.customRanges.add(st);
+          const formatRange = () => {
+            if (st.released || !st.anchor || !st.focus) return null;
+            const r = st.root && st.root !== 'main' ? st.root : undefined;
+            return {
+              anchor: r
+                ? { ...clonePt(st.anchor), root: r }
+                : clonePt(st.anchor),
+              focus: r ? { ...clonePt(st.focus), root: r } : clonePt(st.focus),
+            };
+          };
+          handle = {
+            release: () => {
+              const finalValue = formatRange();
+              st.released = true;
+              st.anchor = null;
+              st.focus = null;
+              tracker.customRanges.delete(st);
+              return finalValue;
+            },
+            resolve: formatRange,
+          };
+        } else handle = rawAnchor.apply(target, args);
 
-      if (target === root && handle && typeof handle.resolve === 'function') {
-        const entry: TrackedEntry = {
-          handle,
-          lastKey: keyOf(handle.resolve(root)),
-        };
-        tracker.entries.add(entry);
-        const origRelease = handle.release;
-        if (typeof origRelease === 'function') {
-          defineSafe(handle, 'release', () => {
-            tracker.entries.delete(entry);
-            return origRelease.call(handle);
-          });
+        if (handle && typeof handle.resolve === 'function') {
+          if (target === root) {
+            const entry: TrackedEntry = {
+              handle,
+              lastKey: keyOf(handle.resolve(root)),
+            };
+            tracker.entries.add(entry);
+            const origRelease = handle.release;
+            if (typeof origRelease === 'function') {
+              defineSafe(handle, 'release', () => {
+                tracker.entries.delete(entry);
+                return origRelease.call(handle);
+              });
+            }
+            if (!isOuter) tracker.pendingEntry = entry;
+          } else if (tracker.pendingEntry) {
+            tracker.pendingEntry.handle = handle;
+            tracker.pendingEntry.lastKey = keyOf(handle.resolve(root));
+          }
         }
+        return handle;
+      } finally {
+        tracker.anchorDepth -= 1;
+        if (isOuter) tracker.pendingEntry = null;
       }
-      return handle;
     });
   }
 
