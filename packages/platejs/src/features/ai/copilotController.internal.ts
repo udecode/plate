@@ -5,6 +5,7 @@ import {
   getPluginStore,
   hasPlugin,
   isEditorFocused,
+  isEditorProjected,
   isRange,
   type NodeKey,
   nodesBlock,
@@ -23,6 +24,7 @@ import {
   type SpeculativeLaneSnapshot,
   type Transaction,
 } from '../../core';
+import { getTxDraft } from '../../core/tx-internal';
 import { isEditorViewComposing } from '../../core/view-composition';
 import { getRootOwner, hasNonWritableAt } from './aiDraftRuntime.internal';
 import {
@@ -32,6 +34,7 @@ import {
 } from './copilotInline.internal';
 import { createCopilotStreamRunner } from './copilotStream.internal';
 import {
+  accumulateTxConsumed,
   applyPendingCopilotTypeAheadInTx,
   captureCopilotTypeAheadOnInsertText,
   type CopilotDraftLaneEntry,
@@ -42,7 +45,6 @@ import {
 import {
   type BaseCopilotPluginState,
   COPILOT_CLEAR_STREAM_TAG,
-  COPILOT_CONSUMED_KEY,
   COPILOT_LANE_ID,
   COPILOT_PLUGINS,
   COPILOT_SKIP_ABORT_TAG,
@@ -170,13 +172,33 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
     syncStoreFromSnapshot(null);
   };
 
-  const stop = () => {
+  const stopStreamOnly = () => {
     rt.debouncedTrigger?.cancel();
     const { abortController } = store.get();
     rt.activeStream = null;
+    rt.pendingTypeAhead = null;
     abortController?.abort();
     if (!rt.disposed) {
       store.set({ abortController: null, isLoading: false });
+    }
+  };
+
+  const abortEmptyLane = () => {
+    rt.activeStream = null;
+    rt.pendingTypeAhead = null;
+    const live = readLiveLane();
+    if (live) {
+      live.lane.abort();
+      detachLane();
+    }
+  };
+
+  const stop = () => {
+    stopStreamOnly();
+    const live = readLiveLane();
+    if (live) {
+      live.lane.abort();
+      detachLane();
     }
   };
 
@@ -184,8 +206,19 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
     lane: SpeculativeLane<readonly Descendant[], CopilotLaneMeta>,
     attachImmediately: boolean
   ) => {
+    let lastConsumedDelta: readonly Descendant[] | undefined;
     const unsub = lane.subscribe((rawSnap) => {
       const snap = rawSnap ?? lane.snapshot();
+      const delta = snap.meta.consumedDelta;
+      if (delta && delta.length > 0 && delta !== lastConsumedDelta) {
+        lastConsumedDelta = delta;
+        if (rt.activeStream) {
+          rt.activeStream.consumedNodes = coalesceInlineNodes([
+            ...rt.activeStream.consumedNodes,
+            ...delta,
+          ]);
+        }
+      }
       if (snap.status === 'active') {
         if (rt.activeLane !== lane) {
           rt.unsubActiveLane?.();
@@ -219,6 +252,49 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
     }
   };
 
+  const toOwnerPoint = (
+    viewOrTx: Editor | Transaction,
+    blockKey: NodeKey,
+    point: Point | null
+  ): Point | null => {
+    if (!point || viewOrTx === owner) return point;
+    const txDraft = getTxDraft(viewOrTx as Transaction);
+    if (txDraft) {
+      if (txDraft.txHandle === viewOrTx) return point;
+      const viewBlock = nodesGet(viewOrTx as Transaction, blockKey);
+      const rawBlock = nodesGet(txDraft.txHandle, blockKey);
+      if (!viewBlock || !rawBlock) return point;
+      const viewPrefix = viewBlock[1];
+      if (
+        viewPrefix.length === 0 ||
+        point.path.length < viewPrefix.length ||
+        viewPrefix.some((segment, index) => point.path[index] !== segment)
+      ) {
+        return point;
+      }
+      return {
+        ...point,
+        path: [...rawBlock[1], ...point.path.slice(viewPrefix.length)],
+      };
+    }
+    if (!isEditorProjected(viewOrTx as Editor)) return point;
+    const viewBlock = nodesGet(viewOrTx as Editor, blockKey);
+    const rawBlock = nodesGet(owner, blockKey);
+    if (!viewBlock || !rawBlock) return point;
+    const viewPrefix = viewBlock[1];
+    if (
+      viewPrefix.length === 0 ||
+      point.path.length < viewPrefix.length ||
+      viewPrefix.some((segment, index) => point.path[index] !== segment)
+    ) {
+      return point;
+    }
+    return {
+      ...point,
+      path: [...rawBlock[1], ...point.path.slice(viewPrefix.length)],
+    };
+  };
+
   const openOrUpdateLane = (
     targetView: Editor,
     blockKey: NodeKey,
@@ -230,7 +306,8 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
       tx?: Transaction;
     }
   ): SpeculativeLane<readonly Descendant[], CopilotLaneMeta> | null => {
-    if ((nodes.length === 0 && !options?.allowEmpty) || !point) {
+    const ownerPoint = toOwnerPoint(options?.tx ?? targetView, blockKey, point);
+    if ((nodes.length === 0 && !options?.allowEmpty) || !ownerPoint) {
       const draftToAbort = options?.tx
         ? getDraftLaneEntry(options.tx).value
         : undefined;
@@ -251,13 +328,13 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
       ? getDraftLaneEntry(options.tx).value
       : undefined;
     const existingSnap = existingDraft ? null : rt.activeLane?.snapshot();
-    const targetRoot = point.root ?? targetView.state.root ?? 'main';
+    const targetRoot = ownerPoint.root ?? targetView.state.root ?? 'main';
     const samePoint =
       !existingDraft &&
       existingSnap &&
       existingSnap.status === 'active' &&
       existingSnap.anchor?.kind === 'point' &&
-      pointEquals(existingSnap.anchor.at, point) &&
+      pointEquals(existingSnap.anchor.at, ownerPoint) &&
       (existingSnap.anchor.root ?? 'main') === targetRoot;
 
     if (rt.activeLane && samePoint) {
@@ -287,10 +364,11 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
       {
         anchor: {
           association: 'forward',
-          at: point,
+          at: ownerPoint,
           deletion: 'drop',
           kind: 'point',
-          ...(point.root !== undefined ? { root: point.root } : {}),
+          nodeKey: blockKey,
+          ...(ownerPoint.root !== undefined ? { root: ownerPoint.root } : {}),
           side: 1,
         },
         deferDuringComposition: true,
@@ -355,6 +433,7 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
   };
 
   const { resolveTrigger } = createCopilotStreamRunner({
+    abortEmptyLane,
     isAIActive,
     isPromptEditorSuppressed,
     isWritable,
@@ -446,32 +525,38 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
         tx as { readonly history?: { readonly isolate?: () => void } }
       ).history?.isolate?.();
       tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-      if (rt.activeStream) {
-        rt.activeStream.consumedNodes = coalesceInlineNodes([
-          ...rt.activeStream.consumedNodes,
-          ...accepted,
-        ]);
-      }
       insertCopilotInlineNodes(tx, accepted);
+      const accumulated = accumulateTxConsumed(rt, tx, accepted);
+      const consumedMeta: CopilotLaneMeta = {
+        ...current.lane.snapshot(tx).meta,
+        blockKey: current.blockKey,
+        consumedDelta: accumulated,
+      };
       if (remaining.length > 0) {
         const nextSel = tx.selection();
         const rawAnchor = current.lane.snapshot().anchor;
         const pointAnchor = rawAnchor?.kind === 'point' ? rawAnchor : null;
         const nextRoot =
           nextSel && isRange(nextSel) ? plateSelectionRoot(nextSel) : undefined;
+        const nextAnchorPoint =
+          nextSel && isRange(nextSel) && rangeIsCollapsed(nextSel)
+            ? toOwnerPoint(tx, current.blockKey, nextSel.anchor)
+            : null;
         current.lane.revise(
           {
-            ...(nextSel && isRange(nextSel) && rangeIsCollapsed(nextSel)
+            ...(nextAnchorPoint
               ? {
                   anchor: {
                     ...pointAnchor,
-                    at: nextSel.anchor,
+                    at: nextAnchorPoint,
                     kind: 'point' as const,
+                    nodeKey: current.blockKey,
                     ...(nextRoot !== undefined ? { root: nextRoot } : {}),
                   },
                 }
               : {}),
             hypothesisTail: remaining,
+            meta: consumedMeta,
           },
           { tx }
         );
@@ -481,7 +566,7 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
           nodes: remaining,
         });
       } else {
-        current.lane.abort({ tx });
+        current.lane.abort({ meta: consumedMeta, tx });
         setDraftLaneEntry(tx, null);
       }
       return undefined;
@@ -583,22 +668,10 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
   const onCommit = (commit: Commit) => {
     if (rt.disposed) return;
     if (commit.tags.includes(COPILOT_CLEAR_STREAM_TAG)) {
-      stop();
+      stopStreamOnly();
       store.set({ completion: null });
     } else if (commit.tags.includes(COPILOT_STOP_STREAM_TAG)) {
-      stop();
-    }
-    const consumed = (
-      commit as {
-        readonly annotations?: Record<string, readonly Descendant[]>;
-      }
-    ).annotations?.[COPILOT_CONSUMED_KEY];
-
-    if (consumed && rt.activeStream) {
-      rt.activeStream.consumedNodes = coalesceInlineNodes([
-        ...rt.activeStream.consumedNodes,
-        ...consumed,
-      ]);
+      stopStreamOnly();
     }
 
     const isHistoryRestore = commit.tags.includes('history-restore');
@@ -676,11 +749,25 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
       current && liveSnap && liveSnap.status === 'active'
         ? { lane: current.lane, snap: liveSnap }
         : null;
-    captureCopilotTypeAheadOnInsertText(owner, rt, active, input, tx);
+    captureCopilotTypeAheadOnInsertText(
+      owner,
+      rt,
+      active,
+      input,
+      tx,
+      toOwnerPoint
+    );
     const pendingTA = rt.pendingTypeAhead;
     const stepCountBefore = getTxRecordedSteps(tx).length;
-    const result = next();
+    let result: boolean;
+    try {
+      result = next();
+    } catch (error) {
+      if (rt.pendingTypeAhead === pendingTA) rt.pendingTypeAhead = null;
+      throw error;
+    }
     if (pendingTA && active && rt.pendingTypeAhead === pendingTA) {
+      rt.pendingTypeAhead = null;
       const addedSteps = getTxRecordedSteps(tx)
         .slice(stepCountBefore)
         .filter((s) => s.kind !== 'setSelection');
@@ -693,25 +780,28 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
         isRange(postSel) &&
         rangeIsCollapsed(postSel)
       ) {
-        rt.pendingTypeAhead = null;
         tx.tags.add(COPILOT_SKIP_ABORT_TAG);
-        if (rt.activeStream) {
-          rt.activeStream.consumedNodes = coalesceInlineNodes([
-            ...rt.activeStream.consumedNodes,
-            ...pendingTA.consumed,
-          ]);
-        }
+        const accumulated = accumulateTxConsumed(rt, tx, pendingTA.consumed);
+        const consumedMeta: CopilotLaneMeta = {
+          ...active.snap.meta,
+          consumedDelta: accumulated,
+        };
         if (pendingTA.remaining.length > 0) {
           const pointAnchor =
             active.snap.anchor?.kind === 'point' ? active.snap.anchor : null;
+          const nextAnchorPoint =
+            toOwnerPoint(tx, active.snap.meta.blockKey, postSel.anchor) ??
+            postSel.anchor;
           active.lane.revise(
             {
               anchor: {
                 ...pointAnchor,
-                at: postSel.anchor,
+                at: nextAnchorPoint,
                 kind: 'point' as const,
+                nodeKey: active.snap.meta.blockKey,
               },
               hypothesisTail: pendingTA.remaining,
+              meta: consumedMeta,
             },
             { tx }
           );
@@ -721,10 +811,12 @@ export function ensureCopilotController(rawEditor: Editor): CopilotController {
             nodes: pendingTA.remaining,
           });
         } else {
-          active.lane.abort({ tx });
+          active.lane.abort({ meta: consumedMeta, tx });
           setDraftLaneEntry(tx, null);
         }
       }
+    } else if (pendingTA && rt.pendingTypeAhead === pendingTA) {
+      rt.pendingTypeAhead = null;
     }
     return result;
   };

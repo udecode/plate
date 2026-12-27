@@ -62,6 +62,7 @@ const PRO_STEPS = new Set([
 
 const WWW_STEPS = new Set([
   'agent-workspace-invariants',
+  'ai-core-invariants',
   'api-reference',
   'book-studio-invariants',
   'callout-ui-invariants',

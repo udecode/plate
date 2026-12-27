@@ -161,6 +161,7 @@ export type BaseCopilotPluginState = {
 export type CopilotLaneMeta = Readonly<{
   blockKey: NodeKey;
   clearStream?: boolean;
+  consumedDelta?: readonly Descendant[];
 }>;
 
 export type ActiveStreamSession = {
@@ -215,8 +216,8 @@ export interface CopilotEditorRuntime {
     readonly remaining: readonly Descendant[];
   } | null;
   previousSelection: Range | null;
-  skipNextTypeAheadCommit: boolean;
   store: StateStore<BaseCopilotPluginState> | null;
+  readonly txConsumed: WeakMap<object, readonly Descendant[]>;
   readonly txDraftLanes: WeakMap<
     object,
     {
@@ -249,7 +250,6 @@ export const COPILOT_LANE_ID = 'copilot.suggestion';
 export const COPILOT_SKIP_ABORT_TAG = 'skip-copilot-abort';
 export const COPILOT_STOP_STREAM_TAG = 'copilot-stop-stream';
 export const COPILOT_CLEAR_STREAM_TAG = 'copilot-clear-stream';
-export const COPILOT_CONSUMED_KEY = 'copilot.consumed';
 export const COPILOT_DEPENDENCIES = [MarkdownPlugin] as const;
 
 export const COPILOT_OPS_PORT =
@@ -273,8 +273,8 @@ export const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
       ops: null,
       pendingTypeAhead: null,
       previousSelection: null,
-      skipNextTypeAheadCommit: false,
       store: null,
+      txConsumed: new WeakMap(),
       txDraftLanes: new WeakMap(),
       unsubActiveLane: null,
     };

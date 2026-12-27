@@ -134,6 +134,7 @@ export function createCoreBranch(
     copyPluginStores(srcEd, branchEd);
     if (!explicit && rawS) {
       setBranchSourceMeta(branchEd, {
+        baseValue: val,
         isProjectedView: isProj,
         sourceSessionId: rawS.id,
       });
@@ -185,17 +186,16 @@ type LaneEntry = {
   readonly retire: (remove?: boolean) => Notifier | null;
 };
 type PendingTx = {
-  captured: boolean;
   readonly drafts: Map<object, Snap>;
   readonly opening: Map<string, LaneEntry>;
   readonly ops: Array<() => Notifier | null>;
 };
 type LaneReg = {
-  activeToken: number | null;
   cached: readonly Snap[] | null;
+  readonly captured: Map<number, PendingTx>;
+  draftPending: WeakMap<object, PendingTx>;
   readonly lanes: Map<string, LaneEntry>;
   readonly owners: Set<Editor>;
-  readonly pending: Map<number, PendingTx>;
 };
 const SESSION_REGS =
   /*#__PURE__*/
@@ -204,7 +204,6 @@ const EDITOR_SUBS =
   /*#__PURE__*/
   new WeakMap<Editor, Set<Notifier>>();
 const EMPTY_LANES = EMPTY_CHILDREN as unknown as readonly Snap[];
-const LANE_TX_FIELD = { initial: () => 0, name: 'speculative.tx' };
 let laneSeq = 0;
 let laneTxSeq = 0;
 
@@ -212,12 +211,6 @@ const isDocStep = (s: Step) =>
   s.kind !== 'setSelection' && s.kind !== 'setMeta' && s.kind !== 'recordOp';
 const retireAll = (entries: Iterable<LaneEntry>) =>
   [...entries].map((e) => e.retire()).filter(Boolean) as Notifier[];
-const clearPending = (reg: LaneReg, t: number) => {
-  const p = reg.pending.get(t);
-  reg.pending.delete(t);
-  if (reg.activeToken === t) reg.activeToken = null;
-  return p;
-};
 const remapAnchor = (
   a: SpeculativeLaneAnchor,
   steps: readonly Step[]
@@ -258,30 +251,45 @@ const getLaneReg = (editor: Editor): LaneReg => {
   const raw = getRawSession(owner) as InternalSession;
   const reg = getOrInit(SESSION_REGS, raw, () => {
     const c: LaneReg = {
-      activeToken: null,
       cached: EMPTY_LANES,
+      captured: new Map(),
+      draftPending: new WeakMap(),
       lanes: new Map(),
       owners: new Set([owner]),
-      pending: new Map(),
     };
     SPECULATIVE_TX_HOOKS.set(raw, {
-      captureCommitToken: () => {
-        const t =
-          (raw.stateFields.get(LANE_TX_FIELD) as number | undefined) ?? 0;
-        const p = t ? c.pending.get(t) : undefined;
-        if (!p || p.captured) return 0;
-        p.captured = true;
-        if (c.activeToken === t) c.activeToken = null;
-        return t;
+      captureCommitToken: (draft) => {
+        if (!draft) return 0;
+        const p = c.draftPending.get(draft);
+        if (!p) return 0;
+        c.draftPending.delete(draft);
+        laneTxSeq += 1;
+        c.captured.set(laneTxSeq, p);
+        return laneTxSeq;
       },
-      onAbort: () => {
-        if (c.activeToken === null) return;
-        const p = clearPending(c, c.activeToken);
-        const ns = p ? retireAll(p.opening.values()) : [];
+      commitStandalone: (draft) => {
+        if (!draft) return false;
+        const p = c.draftPending.get(draft);
+        if (!p) return false;
+        c.draftPending.delete(draft);
+        const ns = p.ops.map((f) => f()).filter(Boolean) as Notifier[];
+        if (!ns.length) return true;
+        c.cached = null;
+        runCollectingFirstError([...ownerSubs(c), ...ns], (fn) => fn());
+        return true;
+      },
+      hasPending: (draft) => Boolean(draft && c.draftPending.has(draft)),
+      onAbort: (draft) => {
+        if (!draft) return;
+        const p = c.draftPending.get(draft);
+        if (!p) return;
+        c.draftPending.delete(draft);
+        const ns = retireAll(p.opening.values());
         if (ns.length) runCollectingFirstError(ns, (fn) => fn());
       },
       onCommit: (token, commit) => {
-        const p = token ? clearPending(c, token) : undefined;
+        const p = token ? c.captured.get(token) : undefined;
+        if (token) c.captured.delete(token);
         const ns = p
           ? (p.ops.map((f) => f()).filter(Boolean) as Notifier[])
           : [];
@@ -301,8 +309,8 @@ const getLaneReg = (editor: Editor): LaneReg => {
       onSwap: (swapped) => {
         const dep = unwrapParentEditor(swapped);
         c.owners.add(dep);
-        c.pending.clear();
-        c.activeToken = null;
+        c.captured.clear();
+        c.draftPending = new WeakMap();
         const ns = retireAll(c.lanes.values());
         c.lanes.clear();
         c.cached = EMPTY_LANES;
@@ -365,13 +373,17 @@ export function openSpeculativeLane<
     status: 'active' as const,
   });
   const subs = new Set<(s: Snap<TTail, TMeta>) => void>();
-  const checkTx = (tx?: Transaction) => {
-    if (!tx || getTxDraft(tx)?.params.session !== raw) {
+  const checkTx = (tx?: Transaction): object => {
+    const draft = tx ? getTxDraft(tx) : undefined;
+    if (!draft || draft.params.session !== raw) {
       throw new Error('SpeculativeLane tx belongs to a different session.');
     }
+    return draft;
   };
-  const pend = (tx?: Transaction) =>
-    reg.pending.get(tx?.getField(LANE_TX_FIELD) ?? 0);
+  const pend = (tx?: Transaction) => {
+    const draft = tx ? getTxDraft(tx) : undefined;
+    return draft ? reg.draftPending.get(draft) : undefined;
+  };
   const read = (tx?: Transaction): Snap<TTail, TMeta> =>
     (pend(tx)?.drafts.get(lane) as Snap<TTail, TMeta> | undefined) ?? cur;
   const notify: Notifier = () =>
@@ -398,17 +410,12 @@ export function openSpeculativeLane<
       runCollectingFirstError([...ownerSubs(reg), n], (fn) => fn());
       return;
     }
-    checkTx(tx);
-    let t = tx.getField(LANE_TX_FIELD);
-    let p = reg.pending.get(t);
-    if (!p || p.captured) {
-      laneTxSeq += 1;
-      t = laneTxSeq;
-      tx.setField(LANE_TX_FIELD, t);
-      p = { captured: false, drafts: new Map(), opening: new Map(), ops: [] };
-      reg.pending.set(t, p);
+    const draft = checkTx(tx);
+    let p = reg.draftPending.get(draft);
+    if (!p) {
+      p = { drafts: new Map(), opening: new Map(), ops: [] };
+      reg.draftPending.set(draft, p);
     }
-    reg.activeToken = t;
     if (entry) {
       p.opening.get(id)?.retire();
       p.opening.set(id, entry);

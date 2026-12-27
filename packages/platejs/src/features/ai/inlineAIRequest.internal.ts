@@ -1,32 +1,30 @@
 import {
   childrenGet,
-  createView,
-  type Descendant,
   type Editor,
-  EditorMarkdownApiPort,
   type ElementNode,
   hasPlugin,
   isElementNode,
   nodeGet,
   nodesBlock,
   nodesBlocks,
-  nodesGet,
   type Path,
-  pathIsAncestor,
   rangeIsExpanded,
   selectionGet,
   selectionNodeEntries,
-  textString,
-  valueGet,
 } from '../../core';
-import { EditorLensError } from '../../lens';
-import { markdownSerialize } from '../../markdown';
+import {
+  hasNonWritableAt,
+  isLensPathPrunedContainer,
+} from './aiDraftRuntime.internal';
 import type { AIDraftActionResult, AIDraftMode } from './aiDraftSession';
 import {
   type AILockedBlockRef,
   hasEditableAISelection,
+  readAISelectionExcerpt,
+  resolveAIVisibleView,
   serializeAIEditContext,
   serializeAISelectionMarkdown,
+  serializeAIVisibleMarkdown,
 } from './contracts/selection-context';
 import {
   type AIContextRecordProvider,
@@ -108,174 +106,7 @@ const DEFAULT_RECORD_PROVIDERS: readonly AIContextRecordProvider[] = [
   DATABASE_RECORD_PROVIDER,
 ];
 
-/**
- * Resolve the lens-confined view for `lens`, or `null` when the active root is
- * hidden by the lens.
- */
-export const resolveAIVisibleView = (
-  editor: Editor,
-  lens: AIVisibilityLens = 'allow-all'
-): Editor | null => {
-  if (lens === 'allow-all') return editor;
-
-  const { root } = editor.state;
-
-  try {
-    return createView(editor, {
-      lens,
-      ...(root && root !== 'main' ? { root } : {}),
-    });
-  } catch (error) {
-    if (error instanceof EditorLensError && error.code === 'hidden-target') {
-      return null;
-    }
-
-    throw error;
-  }
-};
-
-/**
- * Serializes the visible part of each entry to Markdown, reading pending
- * suggestions as proposed when the editor reviews changes.
- */
-export const serializeAIVisibleMarkdown = (
-  editor: Editor,
-  entries: Iterable<readonly [ElementNode, Path]>,
-  lens: AIVisibilityLens = 'allow-all'
-): string => {
-  const view = resolveAIVisibleView(editor, lens);
-
-  if (!view) return '';
-  if (!hasPlugin(view, 'markdown') && !view.getPort(EditorMarkdownApiPort)) {
-    return '';
-  }
-
-  const { root } = view.state;
-  const children: ElementNode[] = [];
-
-  for (const [, path] of entries) {
-    const visible = nodesGet(view, path);
-
-    if (visible && isElementNode(visible[0])) {
-      children.push(visible[0]);
-    }
-  }
-
-  if (children.length === 0) return '';
-
-  const value = valueGet(view);
-  let roots: Record<string, ElementNode[]> | undefined;
-
-  if (value.roots) {
-    const queue: string[] = [];
-    const visited = new Set<string>();
-    const collectChildRoots = (items: readonly Descendant[]) => {
-      for (const item of items) {
-        if (!isElementNode(item)) continue;
-
-        const { childRoots } = item as { childRoots?: Record<string, unknown> };
-
-        if (childRoots && typeof childRoots === 'object') {
-          for (const rootId of Object.values(childRoots)) {
-            if (typeof rootId === 'string' && !visited.has(rootId)) {
-              visited.add(rootId);
-              queue.push(rootId);
-            }
-          }
-        }
-
-        collectChildRoots(item.children);
-      }
-    };
-
-    collectChildRoots(children);
-
-    while (queue.length > 0) {
-      const rootId = queue.shift();
-
-      if (!rootId || !Object.hasOwn(value.roots, rootId)) continue;
-
-      const rootNodes = value.roots[rootId];
-
-      if (!rootNodes) continue;
-
-      const filteredRootNodes = rootNodes.filter((child) =>
-        isElementNode(child)
-      );
-
-      roots ??= {};
-      roots[rootId] = filteredRootNodes;
-      collectChildRoots(filteredRootNodes);
-    }
-  }
-
-  const result = markdownSerialize(view, {
-    document: {
-      children,
-      ...(value.records && (root === undefined || root === 'main')
-        ? { records: value.records }
-        : {}),
-      ...(roots ? { roots } : {}),
-    },
-    lossPolicy: 'allow',
-    ...(hasPlugin(view, 'authored') ? { projection: 'proposed' as const } : {}),
-  });
-
-  return result.ok
-    ? result.data
-        .replaceAll('&#x20;', ' ')
-        .replace(/[ \t]+$/gm, '')
-        .trim()
-    : '';
-};
-
-/**
- * Reads the visible selection excerpt for an AI question or handoff: the
- * selected text inside a single block, otherwise visible Markdown for each
- * touched top-level block or the block at the cursor.
- */
-export const readAISelectionExcerpt = (
-  editor: Editor,
-  lens: AIVisibilityLens = 'allow-all'
-): Readonly<{ blockIds: readonly string[]; markdown: string }> => {
-  const view = resolveAIVisibleView(editor, lens);
-
-  if (!view) return { blockIds: [], markdown: '' };
-
-  const selection = selectionGet(view);
-  const selected = selectionNodeEntries(view).flatMap(([node, path]) =>
-    isElementNode(node) ? [[node, path] as const] : []
-  );
-  const touched =
-    selected.length > 0
-      ? selected
-      : selection
-        ? [...nodesBlocks(view, { at: selection, mode: 'highest' })]
-        : [];
-  // A container and its own child blocks would serialize the same text twice.
-  const entries = touched.filter(
-    ([, path]) => !touched.some(([, other]) => pathIsAncestor(other, path))
-  );
-  const blockIds = entries.flatMap(([node]) =>
-    typeof node.id === 'string' ? [node.id] : []
-  );
-
-  if (
-    selected.length === 0 &&
-    entries.length === 1 &&
-    selection &&
-    rangeIsExpanded(selection)
-  ) {
-    const text = textString(view, selection).trim();
-
-    if (text) return { blockIds, markdown: text };
-  }
-
-  return {
-    blockIds,
-    markdown: serializeAIVisibleMarkdown(view, entries, lens),
-  };
-};
+export { readAISelectionExcerpt };
 
 const elementEntries = (
   nodes: readonly unknown[],
@@ -348,8 +179,12 @@ const collectCommentBlocks = (
   editor: Editor,
   lens: AIVisibilityLens
 ): InlineAIBlockRef[] => {
-  const selection = selectionGet(editor);
-  const selectedNodes = selectionNodeEntries(editor);
+  const view = resolveAIVisibleView(editor, lens);
+
+  if (!view) return [];
+
+  const selection = selectionGet(view);
+  const selectedNodes = selectionNodeEntries(view);
   let entries: Array<readonly [ElementNode, Path]>;
 
   if (selectedNodes.length > 0) {
@@ -357,24 +192,24 @@ const collectCommentBlocks = (
       isElementNode(node) ? [[node, path] as const] : []
     );
   } else if (selection && rangeIsExpanded(selection)) {
-    const selectedBlocks = [...nodesBlocks(editor, { at: selection })];
+    const selectedBlocks = [...nodesBlocks(view, { at: selection })];
 
     entries =
       selectedBlocks.length > 0
         ? selectedBlocks
-        : elementEntries(childrenGet(editor), []);
+        : elementEntries(childrenGet(view), []);
   } else {
-    entries = elementEntries(childrenGet(editor), []);
+    entries = elementEntries(childrenGet(view), []);
   }
 
   const collect = (
     items: ReadonlyArray<readonly [ElementNode, Path]>
   ): InlineAIBlockRef[] =>
     items.flatMap((entry) => {
-      const markdown = serializeAIVisibleMarkdown(editor, [entry], lens);
+      const markdown = serializeAIVisibleMarkdown(view, [entry], 'allow-all');
 
       if (markdown) {
-        return [{ markdown, ref: blockRefOf(editor, entry[0]) }];
+        return [{ markdown, ref: blockRefOf(view, entry[0]) }];
       }
 
       const childEntries = elementEntries(entry[0].children, entry[1]);
@@ -536,7 +371,8 @@ export const buildInlineAIRequest = (
           const cellRef = { path, ref };
 
           if (
-            !hasEditableAISelection(editor, { lens, tableCells: [cellRef] })
+            hasNonWritableAt(view, path) ||
+            isLensPathPrunedContainer(view, path)
           ) {
             return;
           }
@@ -546,14 +382,18 @@ export const buildInlineAIRequest = (
             markdown: serializeAIVisibleMarkdown(
               view,
               elementEntries(cell.children, path),
-              lens
+              'allow-all'
             ),
             ref,
           });
         });
       }
 
-      if (!hasEditableAISelection(editor, { lens, tableCells: lockedBlocks })) {
+      if (
+        !view ||
+        lockedBlocks.length === 0 ||
+        !hasEditableAISelection(view, { tableCells: lockedBlocks })
+      ) {
         return { error: 'AI cannot edit the selected cells.', ok: false };
       }
 
@@ -588,20 +428,24 @@ export const buildInlineAIRequest = (
         ok: true,
       };
     } else {
-      const block = nodesBlock(editor);
-      const selectionMarkdown = isSelecting(editor)
-        ? serializeAISelectionMarkdown(editor, {
-            includeSelectionMarkers: true,
-            lens,
-          })
-        : block
-          ? serializeAIVisibleMarkdown(editor, [block], lens)
-          : '';
-      const markdown = serializeAIVisibleMarkdown(
-        editor,
-        elementEntries(childrenGet(editor), []),
-        lens
-      );
+      const view = resolveAIVisibleView(editor, lens);
+      const block = view ? nodesBlock(view) : undefined;
+      const selectionMarkdown = !view
+        ? ''
+        : isSelecting(view)
+          ? serializeAISelectionMarkdown(view, {
+              includeSelectionMarkers: true,
+            })
+          : block
+            ? serializeAIVisibleMarkdown(view, [block], 'allow-all')
+            : '';
+      const markdown = view
+        ? serializeAIVisibleMarkdown(
+            view,
+            elementEntries(childrenGet(view), []),
+            'allow-all'
+          )
+        : '';
 
       built = {
         ctx: {

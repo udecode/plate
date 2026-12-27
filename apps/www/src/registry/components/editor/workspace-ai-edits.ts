@@ -178,12 +178,16 @@ export function applyWorkspaceAiEdits(
     authorId: options.authorId,
     lens: options.lens ?? 'allow-all',
   });
-  const receipt = agent.executeSync('editor_edit', {
-    delivery,
-    edits: edits.map((edit) => ({ ...edit })),
-    ...(options.reason ? { reason: options.reason } : {}),
-  });
-  agent.dispose();
+  let receipt;
+  try {
+    receipt = agent.executeSync('editor_edit', {
+      delivery,
+      edits: edits.map((edit) => ({ ...edit })),
+      ...(options.reason ? { reason: options.reason } : {}),
+    });
+  } finally {
+    agent.dispose();
+  }
 
   if (receipt.ok && receipt.kind === 'write') {
     focusNewestSuggestedGroup(editor, beforeGroupIds, options.authorId);
@@ -426,25 +430,30 @@ export const applyOrBlockDrawerEdits = ({
           authorId: access.agentId,
           lens: 'allow-all',
         });
-        const staged = branchAgent.executeSync('editor_edit', {
-          delivery: 'direct',
-          edits: edits.map((edit) => ({ ...edit })),
-        });
-        branchAgent.dispose();
-
-        if (staged.ok) {
-          const expectedRevisions: Record<string, string> = {};
-
-          for (const edit of edits) {
-            expectedRevisions[edit.blockId] = edit.expectedRevision;
-          }
-          stagedBranches.set(messageId, {
-            branch,
-            editor: target,
-            expectedRevisions,
+        let stored = false;
+        try {
+          const staged = branchAgent.executeSync('editor_edit', {
+            delivery: 'direct',
+            edits: edits.map((edit) => ({ ...edit })),
           });
-        } else {
-          branch.destroy();
+
+          if (staged.ok) {
+            const expectedRevisions: Record<string, string> = {};
+
+            for (const edit of edits) {
+              expectedRevisions[edit.blockId] = edit.expectedRevision;
+            }
+            stagedBranches.get(messageId)?.branch.destroy();
+            stagedBranches.set(messageId, {
+              branch,
+              editor: target,
+              expectedRevisions,
+            });
+            stored = true;
+          }
+        } finally {
+          branchAgent.dispose();
+          if (!stored) branch.destroy();
         }
       }
     }
@@ -468,12 +477,16 @@ export const applyOrBlockDrawerEdits = ({
     authorId: access.agentId,
     lens: editLens,
   });
-  const receipt = editAgent.executeSync('editor_edit', {
-    delivery,
-    edits: edits.map((edit) => ({ ...edit })),
-    ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
-  });
-  editAgent.dispose();
+  let receipt;
+  try {
+    receipt = editAgent.executeSync('editor_edit', {
+      delivery,
+      edits: edits.map((edit) => ({ ...edit })),
+      ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
+    });
+  } finally {
+    editAgent.dispose();
+  }
 
   if (!receipt.ok || receipt.kind !== 'write') {
     return {

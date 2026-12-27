@@ -591,18 +591,38 @@ export function createAIDraftLanding(ctx: AIDraftSessionCtx) {
       return Object.freeze({ status: 'empty' });
     }
 
+    const landedLockedChangeId =
+      updateResult.value && authoredChange(editor, updateResult.value)
+        ? updateResult.value
+        : null;
+
+    if (!landedLockedChangeId) {
+      state.baselineLockedSourceRuns = null;
+      if (landOptions?.promoteDetachedLane) {
+        abortSpeculativeLane();
+        resetDetachedBuffers();
+      }
+      refreshAnchors();
+      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
+
+      return Object.freeze({ status: 'empty' });
+    }
+
     if (firstProjectedLockedRuns) {
       state.baselineLockedSourceRuns = cloneValue(firstProjectedLockedRuns);
     }
     if (landOptions?.promoteDetachedLane) resetDetachedBuffers();
     refreshAnchors();
     emit({
-      changeId: updateResult.value,
+      changeId: landedLockedChangeId,
       draftNodes: EMPTY_DRAFT_NODES,
       status: landOptions?.promoteDetachedLane ? 'idle' : 'reviewing',
     });
 
-    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+    return Object.freeze({
+      changeId: landedLockedChangeId,
+      status: 'applied',
+    });
   };
 
   const landReplaceSuggestion = (
@@ -659,9 +679,8 @@ export function createAIDraftLanding(ctx: AIDraftSessionCtx) {
       return Object.freeze({ status: 'empty' });
     }
 
-    if (!isPartialReplace && landOptions.reuseChangeId && !currentChangeId) {
-      state.baselineSourceNodes = cloneValue(sourceNodes);
-    }
+    const captureBaselineSource =
+      !isPartialReplace && landOptions.reuseChangeId && !currentChangeId;
 
     const previousChange = currentChangeId
       ? authoredChange(editor, currentChangeId)
@@ -751,15 +770,39 @@ export function createAIDraftLanding(ctx: AIDraftSessionCtx) {
       return Object.freeze({ status: 'empty' });
     }
 
+    const landedReplaceChangeId =
+      updateResult.value && authoredChange(editor, updateResult.value)
+        ? updateResult.value
+        : null;
+
+    if (!landedReplaceChangeId) {
+      if (landOptions.promoteDetachedLane) {
+        abortSpeculativeLane();
+        resetDetachedBuffers();
+      } else {
+        state.baselineSourceNodes = null;
+      }
+      refreshAnchors();
+      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
+
+      return Object.freeze({ status: 'empty' });
+    }
+
+    if (captureBaselineSource) {
+      state.baselineSourceNodes = cloneValue(sourceNodes);
+    }
     if (landOptions.promoteDetachedLane) resetDetachedBuffers();
     refreshAnchors();
     emit({
-      changeId: updateResult.value,
+      changeId: landedReplaceChangeId,
       draftNodes: EMPTY_DRAFT_NODES,
       status: landOptions.promoteDetachedLane ? 'idle' : 'reviewing',
     });
 
-    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+    return Object.freeze({
+      changeId: landedReplaceChangeId,
+      status: 'applied',
+    });
   };
 
   return {

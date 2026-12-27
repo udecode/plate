@@ -8,7 +8,8 @@ import {
   getEditableElement,
   getPluginStore,
   getSpeculativeLane,
-  nodeGet,
+  nodesGet,
+  type Path,
   provide,
   slotFacet,
   subscribeEditorViewState,
@@ -20,7 +21,11 @@ import {
   type BaseCopilotPluginState,
   COPILOT_LANE_ID,
 } from '../../../features/ai/copilotTypes.internal';
-import { ElementContext, useEditor } from '../../../react/primitives';
+import {
+  ElementContext,
+  useEditor,
+  useIsomorphicLayoutEffect,
+} from '../../../react/primitives';
 import { withReactExtensions } from '../../../react/react-facets';
 
 export {
@@ -62,18 +67,25 @@ const isElementDomFocused = (element: HTMLElement): boolean => {
 
 function CopilotGhostPortal({
   ActiveGhost,
-  blockIndex,
+  blockPath,
   element,
   portalHost,
 }: Readonly<{
   ActiveGhost: React.ComponentType;
-  blockIndex: number;
+  blockPath: Path;
   element: ElementNode | null;
   portalHost: HTMLElement;
 }>) {
+  const pathKey = blockPath.join(',');
   const elementContextValue = React.useMemo(
-    () => (element ? { element, path: [blockIndex] } : null),
-    [blockIndex, element]
+    () =>
+      element
+        ? {
+            element,
+            path: pathKey ? pathKey.split(',').map(Number) : [],
+          }
+        : null,
+    [element, pathKey]
   );
 
   return createPortal(
@@ -127,7 +139,7 @@ function CopilotWrapRoot({
     element: HTMLElement;
   } | null>(null);
 
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const element = editableRef.current;
     if (attachmentRef.current?.element !== element) {
       attachmentRef.current?.detach();
@@ -138,7 +150,7 @@ function CopilotWrapRoot({
     if (!ctrl.isWritable()) ctrl.stop();
   });
 
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const unsubscribeReadOnly = subscribeEditorViewState(owner, () => {
       if (!ctrl.isWritable()) ctrl.stop();
     });
@@ -150,7 +162,7 @@ function CopilotWrapRoot({
   }, [ctrl, owner]);
 
   const [ghostRevision, setGhostRevision] = React.useState(0);
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     let prev = store.get();
     const unsubStore = store.subscribe(() => {
       const next = store.get();
@@ -198,8 +210,9 @@ function CopilotWrapRoot({
     () => null
   );
 
-  React.useEffect(() => {
-    void ghostRevision;
+  const syncPortalHostRef = React.useRef<() => void>(() => {});
+
+  const resolveAndSyncPortalHost = React.useCallback(() => {
     const state = store.get();
     const hasGhost =
       state.suggestionNodes.length > 0 &&
@@ -214,63 +227,66 @@ function CopilotWrapRoot({
         portalStore.current.remove();
         portalStore.set(null);
       }
-      return undefined;
+      return null;
     }
 
-    const syncPortalHost = () => {
-      let target: HTMLElement | null = null;
-      if (state.suggestionNodeKey !== null) {
-        const keyStr = String(state.suggestionNodeKey);
-        const matches = editable.querySelectorAll(
-          `[data-editor-node-key="${keyStr}"], [data-node-key="${keyStr}"], [data-widget-key="${keyStr}"]`
-        );
-        for (const el of matches) {
-          const candidate = el as HTMLElement;
-          if (candidate.querySelector('li')) {
-            target = candidate;
-            break;
-          }
-          target ??= candidate;
+    let target: HTMLElement | null = null;
+    if (state.suggestionNodeKey !== null) {
+      const keyStr = String(state.suggestionNodeKey)
+        .replaceAll('\\', '\\\\')
+        .replaceAll('"', '\\"');
+      const matches = editable.querySelectorAll(
+        `[data-editor-node-key="${keyStr}"], [data-node-key="${keyStr}"], [data-widget-key="${keyStr}"]`
+      );
+      for (const el of matches) {
+        const candidate = el as HTMLElement;
+        if (candidate.querySelector('li')) {
+          target = candidate;
+          break;
         }
+        target ??= candidate;
       }
-      if (target) {
-        const listItem =
-          target.tagName === 'LI' ? target : target.querySelector('li');
-        if (listItem && editable.contains(listItem)) target = listItem;
+    }
+    if (target) {
+      const listItem =
+        target.tagName === 'LI' ? target : target.querySelector('li');
+      if (listItem && editable.contains(listItem)) target = listItem;
+    }
+    const mountParent = target ?? editable;
+    if (
+      portalStore.current?.parentElement === mountParent &&
+      portalStore.current.isConnected
+    ) {
+      if (mountParent.lastChild !== portalStore.current) {
+        mountParent.appendChild(portalStore.current);
       }
-      const mountParent = target ?? editable;
-      if (
-        portalStore.current?.parentElement === mountParent &&
-        portalStore.current.isConnected
-      ) {
-        if (mountParent.lastChild !== portalStore.current) {
-          mountParent.appendChild(portalStore.current);
-        }
-        return;
-      }
-      portalStore.current?.remove();
-      const span = mountParent.ownerDocument.createElement('span');
-      span.setAttribute('data-editor-decoration-widget', 'true');
-      span.setAttribute('data-copilot-ghost-host', 'true');
-      span.setAttribute('contenteditable', 'false');
-      mountParent.appendChild(span);
-      portalStore.set(span);
-    };
+      return editable;
+    }
+    portalStore.current?.remove();
+    const span = mountParent.ownerDocument.createElement('span');
+    span.setAttribute('data-editor-decoration-widget', 'true');
+    span.setAttribute('data-copilot-ghost-host', 'true');
+    span.setAttribute('contenteditable', 'false');
+    mountParent.appendChild(span);
+    portalStore.set(span);
+    return editable;
+  }, [editableRef, owner, portalStore, store]);
 
-    syncPortalHost();
-    if (typeof MutationObserver === 'undefined') return undefined;
-    const observer = new MutationObserver(syncPortalHost);
+  useIsomorphicLayoutEffect(() => {
+    syncPortalHostRef.current = () => {
+      resolveAndSyncPortalHost();
+    };
+    resolveAndSyncPortalHost();
+  });
+
+  React.useEffect(() => {
+    void ghostRevision;
+    const editable = resolveAndSyncPortalHost();
+    if (!editable || typeof MutationObserver === 'undefined') return undefined;
+    const observer = new MutationObserver(() => syncPortalHostRef.current());
     observer.observe(editable, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [
-    children,
-    editableRef,
-    ghostRevision,
-    owner,
-    portalHost,
-    portalStore,
-    store,
-  ]);
+  }, [ghostRevision, resolveAndSyncPortalHost]);
 
   React.useEffect(
     () => () => {
@@ -284,23 +300,17 @@ function CopilotWrapRoot({
   const ActiveGhost = activeState.renderGhostText as React.ComponentType | null;
   const activeHasGhost =
     activeState.suggestionNodes.length > 0 && typeof ActiveGhost === 'function';
-  const ghostAnchor = activeHasGhost
-    ? getSpeculativeLane(owner, COPILOT_LANE_ID)?.anchor
-    : undefined;
-  const ghostBlockIndex =
-    ghostAnchor?.kind === 'point' ? (ghostAnchor.at.path[0] ?? 0) : 0;
-  const ghostRoot =
-    ghostAnchor?.root && ghostAnchor.root !== 'main'
-      ? ghostAnchor.root
+  const ghostEntry =
+    activeHasGhost && activeState.suggestionNodeKey !== null
+      ? nodesGet(owner, activeState.suggestionNodeKey)
       : undefined;
-  const ghostElement = activeHasGhost
-    ? nodeGet(owner, [ghostBlockIndex], ghostRoot)
-    : null;
+  const ghostBlockPath: Path = ghostEntry ? ghostEntry[1] : [0];
   const validGhostElement =
-    ghostElement &&
-    typeof ghostElement === 'object' &&
-    'children' in ghostElement
-      ? (ghostElement as ElementNode)
+    ghostEntry &&
+    typeof ghostEntry[0] === 'object' &&
+    ghostEntry[0] !== null &&
+    'children' in ghostEntry[0]
+      ? (ghostEntry[0] as ElementNode)
       : null;
 
   return (
@@ -309,7 +319,7 @@ function CopilotWrapRoot({
       {portalHost && activeHasGhost && ActiveGhost ? (
         <CopilotGhostPortal
           ActiveGhost={ActiveGhost}
-          blockIndex={ghostBlockIndex}
+          blockPath={ghostBlockPath}
           element={validGhostElement}
           portalHost={portalHost}
         />

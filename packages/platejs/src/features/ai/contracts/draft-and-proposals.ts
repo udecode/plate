@@ -12,9 +12,11 @@ import {
   type ElementNode,
   getNodeAtDoc,
   hasPlugin,
+  isEditorProjected,
   isElementNode,
   isTextNode,
   nodesById,
+  nodesGet,
   type Path,
   type Point,
   recordGet,
@@ -23,12 +25,12 @@ import {
 } from '../../../core';
 import { getRawDocumentValue } from '../../../core/commit-pipeline';
 import { normalizeRoot } from '../../../core/step-validate';
+import { getRootOwner, hasNonWritableAt } from '../aiDraftRuntime.internal';
 import { diffTokenSequences } from '../aiOutputLanding.internal';
 import {
   type AiAuthoredPortLike,
   type AiSuggestionRecord,
   isEditorReadOnly,
-  isPathLockedOnEditor,
   projectBlocksForTarget,
   resolveProjectedBlockEntry,
 } from './workspace-projection';
@@ -222,7 +224,56 @@ export function decideChange(
   decision: 'accept' | 'reject'
 ): boolean {
   if (!changeId || isEditorReadOnly(editor)) return false;
-  if (hasPlugin(editor, 'authored')) {
+  const sug = recordGet(editor, 'suggestions', changeId) as
+    | AiSuggestionRecord
+    | undefined;
+  let mappedSugPath: Path | null = null;
+  let sugDocRoot: string | undefined;
+  let sugRawLeaf: Descendant | null | undefined;
+  if (sug) {
+    sugDocRoot = normalizeRoot(sug.root);
+    const rawDoc = getRawDocumentValue(editor);
+    sugRawLeaf = getNodeAtDoc(rawDoc, sug.path, sugDocRoot);
+    let targetPath: Path = sug.path;
+    if (isEditorProjected(editor)) {
+      if (sug.path.length < 2) return false;
+      const rawParent = getNodeAtDoc(rawDoc, sug.path.slice(0, -1), sugDocRoot);
+      if (!rawParent || !isElementNode(rawParent)) return false;
+      const owner = getRootOwner(editor);
+      const rawParentKey = owner.key(rawParent);
+      const projectedParent = nodesGet(editor, rawParentKey, {
+        root: sugDocRoot,
+      });
+      if (!projectedParent || !isElementNode(projectedParent[0])) return false;
+      const rawLeafIndex = sug.path.at(-1) ?? -1;
+      let mappedLeafIndex = -1;
+      if (sugRawLeaf) {
+        const { children } = projectedParent[0];
+        if (children[rawLeafIndex] === sugRawLeaf) {
+          mappedLeafIndex = rawLeafIndex;
+        } else {
+          mappedLeafIndex = children.indexOf(sugRawLeaf);
+          if (mappedLeafIndex < 0) {
+            const rawLeafKey = owner.key(sugRawLeaf);
+            mappedLeafIndex = children.findIndex(
+              (child) => editor.key(child) === rawLeafKey
+            );
+          }
+        }
+      }
+      if (mappedLeafIndex < 0) return false;
+      targetPath = [...projectedParent[1], mappedLeafIndex];
+    }
+    if (
+      hasNonWritableAt(editor, targetPath, { root: sugDocRoot }) ||
+      (sugDocRoot !== undefined &&
+        hasNonWritableAt(editor, [], { root: 'main' }))
+    ) {
+      return false;
+    }
+    mappedSugPath = targetPath;
+  }
+  if (hasPlugin(editor, 'authored') && !(sug && isEditorProjected(editor))) {
     const groupChanges = authoredChanges(editor, { group: changeId }).items;
     const singleChange =
       groupChanges.length === 0 ? authoredChange(editor, changeId) : null;
@@ -240,22 +291,25 @@ export function decideChange(
   const port = editor.getPort(AuthoredPolicyPort) as
     | AiAuthoredPortLike
     | undefined;
-  if (port?.acceptSuggestion && port.rejectSuggestion) {
+  if (!sug) {
+    if (port?.acceptSuggestion && port.rejectSuggestion) {
+      return decision === 'accept'
+        ? port.acceptSuggestion(changeId)
+        : port.rejectSuggestion(changeId);
+    }
+    return false;
+  }
+  if (
+    !isEditorProjected(editor) &&
+    port?.acceptSuggestion &&
+    port.rejectSuggestion
+  ) {
     return decision === 'accept'
       ? port.acceptSuggestion(changeId)
       : port.rejectSuggestion(changeId);
   }
-  const sug = recordGet(editor, 'suggestions', changeId) as
-    | AiSuggestionRecord
-    | undefined;
-  if (!sug) return false;
-  const docRoot = normalizeRoot(sug.root);
-  if (
-    isPathLockedOnEditor(editor, sug.path, docRoot) ||
-    (docRoot !== undefined && isPathLockedOnEditor(editor, [], 'main'))
-  ) {
-    return false;
-  }
+  const docRoot = sugDocRoot;
+  const targetPath = mappedSugPath ?? sug.path;
   if (decision === 'reject') {
     const committed = editor.tx(
       (tx) => {
@@ -265,24 +319,26 @@ export function decideChange(
     );
     return committed !== null;
   }
-  const rawLeaf = getNodeAtDoc(getRawDocumentValue(editor), sug.path, docRoot);
-  if (!rawLeaf || !isTextNode(rawLeaf)) return false;
+  if (!sugRawLeaf || !isTextNode(sugRawLeaf)) return false;
   const committed = editor.tx(
     (tx) => {
-      const clamped = Math.max(0, Math.min(sug.offset, rawLeaf.text.length));
+      const clamped = Math.max(0, Math.min(sug.offset, sugRawLeaf.text.length));
       if (sug.kind === 'insert') {
         textInsertAt(
           tx,
-          { offset: clamped, path: sug.path },
+          { offset: clamped, path: targetPath },
           sug.text,
           docRoot
         );
       } else if (sug.kind === 'delete') {
-        const delLen = Math.min(sug.text.length, rawLeaf.text.length - clamped);
+        const delLen = Math.min(
+          sug.text.length,
+          sugRawLeaf.text.length - clamped
+        );
         if (delLen > 0) {
           textDeleteAt(
             tx,
-            { offset: clamped, path: sug.path },
+            { offset: clamped, path: targetPath },
             delLen,
             docRoot
           );
@@ -406,36 +462,45 @@ export function writeProposal(
   options: WriteArtifactProposalOptions
 ): boolean {
   if (isEditorReadOnly(editor)) return false;
-  const { entries } = projectBlocksForTarget(editor);
-  const entry = resolveProjectedBlockEntry(entries, options.blockId);
-  let targetPath: Path | null =
-    entry && entry.rawIndex >= 0 ? [entry.rawIndex] : null;
-  let targetNode: ElementNode | null =
-    entry && isElementNode(entry.rawNode) ? entry.rawNode : null;
-  let targetRoot: string | undefined;
+  if (!hasPlugin(editor, 'authored')) return false;
 
-  if (!targetPath || !targetNode) {
+  const resolveTargetInEditor = (): Readonly<{
+    node: ElementNode;
+    path: Path;
+    root: string | undefined;
+  }> | null => {
     const byId = nodesById(editor, options.blockId);
     if (byId && isElementNode(byId.node)) {
-      targetPath = byId.path;
-      targetNode = byId.node;
-      targetRoot = byId.root;
+      return { node: byId.node, path: byId.path, root: byId.root };
     }
-  }
-  if (!targetPath || !targetNode) return false;
-  if (isPathLockedOnEditor(editor, targetPath, targetRoot)) return false;
+    const { entries } = projectBlocksForTarget(editor);
+    const entry = resolveProjectedBlockEntry(entries, options.blockId);
+    if (entry && entry.readIndex >= 0 && isElementNode(entry.projectedNode)) {
+      return {
+        node: entry.projectedNode,
+        path: [entry.readIndex],
+        root: undefined,
+      };
+    }
+    return null;
+  };
 
-  const hasAuthored = hasPlugin(editor, 'authored');
-  const priorChanges = hasAuthored
-    ? (() => {
-        const group = authoredChanges(editor, {
-          group: options.changeId,
-        }).items;
-        if (group.length > 0) return group;
-        const single = authoredChange(editor, options.changeId);
-        return single ? [single] : [];
-      })()
-    : [];
+  const initialTarget = resolveTargetInEditor();
+  if (!initialTarget) return false;
+  if (
+    hasNonWritableAt(editor, initialTarget.path, { root: initialTarget.root })
+  ) {
+    return false;
+  }
+
+  const priorChanges = (() => {
+    const group = authoredChanges(editor, {
+      group: options.changeId,
+    }).items;
+    if (group.length > 0) return group;
+    const single = authoredChange(editor, options.changeId);
+    return single ? [single] : [];
+  })();
   const hunks = spansToProposalHunks(options.spans);
   if (hunks.length === 0 && priorChanges.length === 0) return false;
 
@@ -444,6 +509,38 @@ export function writeProposal(
         readonly withAuthor?: <T>(authorId: string, fn: () => T) => T;
       })
     | undefined;
+  const resolveTargetInTx = (
+    tx: Parameters<Parameters<Editor['tx']>[0]>[0]
+  ): Readonly<{
+    node: ElementNode;
+    path: Path;
+    root: string | undefined;
+  }> | null => {
+    const byId = nodesById(tx, options.blockId);
+    if (byId && isElementNode(byId.node)) {
+      return { node: byId.node, path: byId.path, root: byId.root };
+    }
+    const live = getNodeAtDoc(
+      tx.getValue(),
+      initialTarget.path,
+      initialTarget.root
+    );
+    if (live && isElementNode(live)) {
+      const liveId =
+        typeof live.id === 'string' && live.id.length > 0
+          ? live.id
+          : `block-${initialTarget.path[0] ?? 0}`;
+      if (liveId === options.blockId) {
+        return {
+          node: live,
+          path: initialTarget.path,
+          root: initialTarget.root,
+        };
+      }
+    }
+    return null;
+  };
+
   const runWrite = () =>
     editor.tx(
       (tx) => {
@@ -451,16 +548,19 @@ export function writeProposal(
           authoredWithdraw(tx, priorChanges);
         }
         if (hunks.length === 0) return;
-        if (hasAuthored) {
-          authoredPropose(tx, {
-            changeId: options.changeId,
-            ...(options.reason ? { data: { reason: options.reason } } : {}),
-          });
-        }
+        authoredPropose(tx, {
+          changeId: options.changeId,
+          ...(options.reason ? { data: { reason: options.reason } } : {}),
+        });
         for (let hi = hunks.length - 1; hi >= 0; hi -= 1) {
           const hunk = hunks[hi];
-          const liveBlock = getNodeAtDoc(tx.getValue(), targetPath, targetRoot);
-          if (!liveBlock || !isElementNode(liveBlock)) break;
+          const liveTarget = resolveTargetInTx(tx);
+          if (!liveTarget) break;
+          const {
+            node: liveBlock,
+            path: targetPath,
+            root: targetRoot,
+          } = liveTarget;
           if (hunk.end > hunk.start) {
             const leaves = collectBlockTextLeaves(liveBlock, targetPath);
             for (let li = leaves.length - 1; li >= 0; li -= 1) {
@@ -479,22 +579,15 @@ export function writeProposal(
             }
           }
           if (hunk.insertText.length > 0) {
-            const afterDelBlock = getNodeAtDoc(
-              tx.getValue(),
-              targetPath,
-              targetRoot
-            );
-            if (!afterDelBlock || !isElementNode(afterDelBlock)) break;
+            const afterTarget = resolveTargetInTx(tx);
+            if (!afterTarget) break;
             const afterLeaves = collectBlockTextLeaves(
-              afterDelBlock,
-              targetPath
+              afterTarget.node,
+              afterTarget.path
             );
-            const pt = resolveOffsetPoint(
-              afterLeaves,
-              hasAuthored ? hunk.end : hunk.start
-            );
+            const pt = resolveOffsetPoint(afterLeaves, hunk.end);
             if (pt) {
-              textInsertAt(tx, pt, hunk.insertText, targetRoot);
+              textInsertAt(tx, pt, hunk.insertText, afterTarget.root);
             }
           }
         }

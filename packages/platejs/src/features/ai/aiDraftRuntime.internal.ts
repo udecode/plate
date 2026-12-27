@@ -266,6 +266,16 @@ export const hasNonWritableAt = (
     const normalizedRoot = root && root !== 'main' ? root : undefined;
     let node: Descendant | null | undefined;
     if (path.length > 0) {
+      for (let len = 1; len < path.length; len += 1) {
+        const ancestor = nodeGet(editor, path.slice(0, len), normalizedRoot);
+        if (
+          ancestor &&
+          isElementNode(ancestor) &&
+          (ancestor as { readonly locked?: unknown }).locked === true
+        ) {
+          return true;
+        }
+      }
       node = nodeGet(editor, path, normalizedRoot);
       if (includeDescendants) {
         if (hasLockedFlagRecursive(node)) return true;

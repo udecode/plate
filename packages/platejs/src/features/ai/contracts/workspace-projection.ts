@@ -1,19 +1,21 @@
+import { type AuthoredChange, authoredChanges } from '../../../authored';
 import {
   type Descendant,
   type DocumentValue,
   type Editor,
-  getNodeAtDoc,
   getProjectedNodeOrigin,
+  hasPlugin,
   isEditorProjected,
   isElementNode,
   isSafeObjectKey,
-  LockPolicyPort,
   type Path,
   childrenGet,
+  selectionRoot,
   valueGet,
 } from '../../../core';
 import { getRawDocumentValue } from '../../../core/commit-pipeline';
 import { normalizeRoot } from '../../../core/step-validate';
+import { tryResolveAILensView } from '../aiPolicy.internal';
 import {
   type AIContextRecordProvider,
   type AIContextRecordRef,
@@ -22,12 +24,6 @@ import {
   type EditorToolCall,
   createEditorAgent,
 } from '../editorAgent';
-
-/** Individual ink mark metadata attached to an ink passage result. */
-export type EditorInkPassageMark = Readonly<{
-  id: string;
-  [key: string]: unknown;
-}>;
 
 /** WebMCP producer context capable of registering callable editor tools. */
 export type WebMCPProducerContext = Readonly<{
@@ -156,41 +152,7 @@ export function isEditorReadOnly(editor: Editor): boolean {
   return Boolean(editor.state.readOnly);
 }
 
-function isNodeLockedFlag(node: Descendant | null | undefined): boolean {
-  return Boolean(
-    node &&
-    isElementNode(node) &&
-    (node as { readonly locked?: unknown }).locked === true
-  );
-}
-
-function hasLockedDescendant(node: Descendant | null | undefined): boolean {
-  if (!node) return false;
-  if (isNodeLockedFlag(node)) return true;
-  if (!isElementNode(node)) return false;
-  return node.children.some(hasLockedDescendant);
-}
-
-export function isPathLockedOnEditor(
-  editor: Editor,
-  path: Path,
-  root?: string
-): boolean {
-  const docRoot = normalizeRoot(root);
-  const lockPort = editor.getPort(LockPolicyPort);
-  if (lockPort) {
-    return lockPort.isPathLocked(path, docRoot, { includeDescendants: true });
-  }
-  const rawDoc = getRawDocumentValue(editor);
-  for (let len = 1; len <= path.length; len += 1) {
-    if (isNodeLockedFlag(getNodeAtDoc(rawDoc, path.slice(0, len), docRoot))) {
-      return true;
-    }
-  }
-  return hasLockedDescendant(getNodeAtDoc(rawDoc, path, docRoot));
-}
-
-export function isCustomLens(lens?: AIVisibilityLens): boolean {
+function isCustomLens(lens?: AIVisibilityLens): boolean {
   return lens !== undefined && lens !== 'allow-all';
 }
 
@@ -469,6 +431,41 @@ export function annotatePendingAuthoredBlocks(
       sug.path[0] !== undefined ? byRawIndex.get(sug.path[0]) : undefined;
     if (entry) pendingIds.add(entry.blockId);
   }
+
+  const confinedView = tryResolveAILensView(
+    editor,
+    options?.lens ?? 'allow-all',
+    'annotatePendingAuthoredBlocks'
+  );
+  if (confinedView && hasPlugin(confinedView, 'authored')) {
+    const visibleChildren = childrenGet(confinedView);
+    const collectPending = (items: readonly AuthoredChange[]) => {
+      for (const change of items) {
+        for (const range of change.ranges) {
+          if (normalizeRoot(selectionRoot(range)) !== undefined) continue;
+          const a = range.anchor.path[0];
+          const b = range.focus.path[0];
+          if (a === undefined || b === undefined) continue;
+          const from = Math.min(a, b);
+          const to = Math.max(a, b);
+          for (let idx = from; idx <= to; idx += 1) {
+            const node = visibleChildren[idx];
+            if (!node) continue;
+            pendingIds.add(getBlockIdAt(node, idx));
+          }
+        }
+      }
+    };
+    const firstPage = authoredChanges(confinedView, { limit: 200 });
+    collectPending(firstPage.items);
+    let { cursor } = firstPage;
+    while (cursor) {
+      const page = authoredChanges(confinedView, { cursor, limit: 200 });
+      collectPending(page.items);
+      ({ cursor } = page);
+    }
+  }
+
   return pendingIds.size === 0
     ? blocks
     : blocks.map((b) =>
@@ -489,11 +486,17 @@ export function readWorkspaceAiRecordRefs(
 ): readonly AIContextRecordRef[] {
   const providers = options?.recordProviders;
   if (!providers?.length) return [];
+  const view = tryResolveAILensView(
+    editor,
+    options?.lens ?? 'allow-all',
+    'readWorkspaceAiRecordRefs'
+  );
+  if (!view) return [];
   const limit = options?.limit ?? 200;
   const maxRecords = options?.maxRecords ?? 100;
   const refs: AIContextRecordRef[] = [];
   const seen = new Set<string>();
-  const topBlocks = childrenGet(editor).slice(0, limit);
+  const topBlocks = childrenGet(view).slice(0, limit);
   const walk = (nodes: readonly Descendant[], basePath: Path) => {
     for (let i = 0; i < nodes.length && refs.length < maxRecords; i += 1) {
       const node = nodes[i];
@@ -505,7 +508,7 @@ export function readWorkspaceAiRecordRefs(
           blockId,
           node,
           path,
-          read: editor.state,
+          read: view.state,
         });
         if (!extracted) continue;
         for (const ref of Array.isArray(extracted) ? extracted : [extracted]) {

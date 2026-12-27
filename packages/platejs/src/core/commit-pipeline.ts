@@ -550,6 +550,7 @@ export const getRawSession = (editor: Editor): object =>
   walkProto(EDITOR_INTERNALS, editor)?.getRawSession() ?? editor.getSession();
 
 export interface BranchSourceMeta {
+  readonly baseValue?: DocumentValue;
   readonly isProjectedView: boolean;
   readonly sourceSessionId: string;
 }
@@ -570,8 +571,10 @@ export const SPECULATIVE_TX_HOOKS =
   new WeakMap<
     object,
     Readonly<{
-      captureCommitToken: () => number;
-      onAbort: () => void;
+      captureCommitToken: (draft?: object) => number;
+      commitStandalone: (draft?: object) => boolean;
+      hasPending: (draft?: object) => boolean;
+      onAbort: (draft?: object) => void;
       onCommit: (
         token: number,
         commit?: Commit

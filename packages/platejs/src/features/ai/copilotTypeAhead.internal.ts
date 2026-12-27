@@ -48,6 +48,53 @@ export const isDirectTextInsertStep = (step: Step | undefined): boolean =>
     step.insert.length > 0 &&
     step.insert.every(isTextNode));
 
+const extractDirectInsertedText = (
+  tx: Transaction,
+  step: Step
+): Readonly<{ marks: Record<string, unknown>; text: string }> | null => {
+  if (
+    step.kind === 'spliceText' &&
+    step.removed === '' &&
+    typeof step.insert === 'string' &&
+    step.insert.length > 0
+  ) {
+    const sel = selectionGet(tx);
+    const leafEntry =
+      (sel && isRange(sel) ? nodesGet(tx, sel.anchor.path) : undefined) ??
+      nodesGet(tx, step.path);
+    const marks =
+      leafEntry && isTextNode(leafEntry[0])
+        ? normalizeTextMarks(leafEntry[0])
+        : normalizeTextMarks(null);
+    return { marks, text: step.insert };
+  }
+  if (
+    step.kind === 'spliceChildren' &&
+    step.removed.length === 0 &&
+    step.insert.length > 0 &&
+    step.insert.every(isTextNode)
+  ) {
+    const text = step.insert.map((n) => n.text).join('');
+    if (!text) return null;
+    const first = step.insert[0];
+    return { marks: normalizeTextMarks(first), text };
+  }
+  return null;
+};
+
+export const accumulateTxConsumed = (
+  rt: CopilotEditorRuntime,
+  tx: Transaction,
+  delta: readonly Descendant[]
+): readonly Descendant[] => {
+  const draft = getTxDraft(tx);
+  if (!draft) return delta;
+  const prev = rt.txConsumed.get(draft);
+  const next = prev ? coalesceInlineNodes([...prev, ...delta]) : delta;
+  rt.txConsumed.set(draft, next);
+  return next;
+};
+
 export function applyPendingCopilotTypeAheadInTx(
   rt: CopilotEditorRuntime,
   tx: Transaction,
@@ -62,53 +109,76 @@ export function applyPendingCopilotTypeAheadInTx(
     const docSteps = getTxRecordedSteps(tx).filter(
       (s) => s.kind !== 'setSelection'
     );
-    const snap = current.lane.snapshot();
+    const snap = current.lane.snapshot(tx);
     const snapAnchor = snap.anchor?.kind === 'point' ? snap.anchor : null;
+    const sel = selectionGet(tx);
+    const liveBlock =
+      sel && isRange(sel) && rangeIsCollapsed(sel)
+        ? nodesBlock(tx, { at: sel })
+        : undefined;
+    const liveBlockKey = liveBlock ? tx.key(liveBlock[0]) : null;
     if (
       snapAnchor &&
       docSteps.length === 1 &&
-      docSteps[0]?.kind === 'spliceText' &&
-      docSteps[0].removed === '' &&
-      pathEquals(docSteps[0].path, snapAnchor.at.path) &&
-      docSteps[0].offset === snapAnchor.at.offset &&
-      typeof docSteps[0].insert === 'string' &&
-      docSteps[0].insert.length > 0
+      liveBlockKey !== null &&
+      String(liveBlockKey) === String(current.blockKey)
     ) {
-      const leafEntry = nodesGet(tx, docSteps[0].path);
-      const leafMarks =
-        leafEntry &&
-        typeof leafEntry[0] === 'object' &&
-        leafEntry[0] !== null &&
-        'text' in leafEntry[0]
-          ? normalizeTextMarks(leafEntry[0])
-          : normalizeTextMarks(null);
-      const matched = matchCopilotTypeAhead(
-        current.nodes,
-        docSteps[0].insert,
-        leafMarks
-      );
-      if (matched) {
-        pendingTA = {
-          consumed: matched.consumed,
-          prevAnchor: snapAnchor.at,
-          remaining: matched.remaining,
-        };
+      const step = docSteps[0];
+      const inserted = step ? extractDirectInsertedText(tx, step) : null;
+      const snapLeafIdx = snapAnchor.at.path.at(-1);
+      const expectedSpliceIndex =
+        snapLeafIdx === undefined
+          ? -1
+          : snapAnchor.at.offset === 0
+            ? snapLeafIdx
+            : snapLeafIdx + 1;
+      const matchesAnchor =
+        step?.kind === 'spliceText'
+          ? pathEquals(step.path, snapAnchor.at.path) &&
+            step.offset === snapAnchor.at.offset &&
+            sel !== null &&
+            isRange(sel) &&
+            sel.anchor.offset === step.offset + (inserted?.text.length ?? 0)
+          : step?.kind === 'spliceChildren' &&
+            pathEquals(step.path, snapAnchor.at.path.slice(0, -1)) &&
+            step.index === expectedSpliceIndex &&
+            sel !== null &&
+            isRange(sel) &&
+            sel.anchor.path.at(-1) === step.index &&
+            sel.anchor.offset === (inserted?.text.length ?? 0);
+
+      if (inserted && matchesAnchor) {
+        const matched = matchCopilotTypeAhead(
+          current.nodes,
+          inserted.text,
+          inserted.marks
+        );
+        if (matched && sel && isRange(sel)) {
+          pendingTA = {
+            consumed: matched.consumed,
+            prevAnchor: sel.anchor,
+            remaining: matched.remaining,
+          };
+        }
       }
     }
   }
   if (!pendingTA) return current;
-  if (rt.activeStream) {
-    rt.activeStream.consumedNodes = coalesceInlineNodes([
-      ...rt.activeStream.consumedNodes,
-      ...pendingTA.consumed,
-    ]);
-  }
+  const accumulated = accumulateTxConsumed(rt, tx, pendingTA.consumed);
+  const metaPatch: CopilotLaneMeta = {
+    ...current.lane.snapshot(tx).meta,
+    blockKey: current.blockKey,
+    consumedDelta: accumulated,
+  };
   if (pendingTA.remaining.length === 0) {
-    current.lane.abort({ tx });
+    current.lane.abort({ meta: metaPatch, tx });
     setDraftLaneEntry(tx, null);
     return null;
   }
-  current.lane.revise({ hypothesisTail: pendingTA.remaining }, { tx });
+  current.lane.revise(
+    { hypothesisTail: pendingTA.remaining, meta: metaPatch },
+    { tx }
+  );
   const revised: CopilotDraftLaneEntry = {
     blockKey: current.blockKey,
     lane: current.lane,
@@ -208,7 +278,12 @@ export function captureCopilotTypeAheadOnInsertText(
     >;
   } | null,
   input: InsertTextInput,
-  tx: Transaction
+  tx: Transaction,
+  toOwnerPoint?: (
+    viewOrTx: Editor | Transaction,
+    blockKey: NodeKey,
+    point: import('../../core').Point | null
+  ) => import('../../core').Point | null
 ): void {
   const selection = selectionGet(tx);
   const { at } = input as { readonly at?: unknown };
@@ -229,9 +304,18 @@ export function captureCopilotTypeAheadOnInsertText(
     return;
   }
 
-  const block = nodesBlock(owner, { at: selection });
-  const liveBlockKey = block ? owner.key(block[0]) : null;
+  const block = nodesBlock(tx, { at: selection });
+  const liveBlockKey = block ? tx.key(block[0]) : null;
   if (String(liveBlockKey) !== String(current.snap.meta.blockKey)) return;
+
+  const snapAnchor =
+    current.snap.anchor?.kind === 'point' ? current.snap.anchor : null;
+  if (snapAnchor) {
+    const ownerSelPoint = toOwnerPoint
+      ? toOwnerPoint(tx, current.snap.meta.blockKey, selection.anchor)
+      : selection.anchor;
+    if (!ownerSelPoint || !pointEquals(ownerSelPoint, snapAnchor.at)) return;
+  }
 
   const rawMarks = (input as { readonly marks?: unknown }).marks;
   const effectiveMarks = normalizeTextMarks(

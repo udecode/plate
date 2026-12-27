@@ -47,6 +47,7 @@ const hasIteratorReturn = (
   typeof value.return === 'function';
 
 export interface CopilotStreamDeps {
+  readonly abortEmptyLane: () => void;
   readonly isAIActive: () => boolean;
   readonly isPromptEditorSuppressed: () => boolean;
   readonly isWritable: () => boolean;
@@ -68,6 +69,7 @@ export interface CopilotStreamDeps {
 
 export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
   const {
+    abortEmptyLane,
     isAIActive,
     isPromptEditorSuppressed,
     isWritable,
@@ -321,7 +323,11 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
       void closeIterator();
       reader?.releaseLock();
       if (rt.activeStream === session) {
-        rt.activeStream = null;
+        if (session.lastGoodNodes.length === 0) {
+          abortEmptyLane();
+        } else {
+          rt.activeStream = null;
+        }
       }
       if (!rt.disposed && store.get('abortController') === abortController) {
         store.set({ abortController: null, isLoading: false });
@@ -484,7 +490,10 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
           }
         }
         if (finalNodes.length > 0) {
+          session.lastGoodNodes = finalNodes;
           publishStreamNodes(session, finalNodes, true);
+        } else if (rt.activeStream === session) {
+          abortEmptyLane();
         }
         completeOptions.onFinish?.(sourcePrompt, completion);
       },

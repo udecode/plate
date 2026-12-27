@@ -247,6 +247,7 @@ export type UseWorkspaceAiSessionOptions<
       }>
     ) => WorkspaceAiPreparedTurn<TReply> | void;
     readActiveMarkdown?: (editor: Editor) => string;
+    readLens?: AIVisibilityLens;
     recordProviders?: readonly AIContextRecordProvider[];
     serializeAttachments?: (
       attachments: readonly WorkspaceAiAttachmentFile[] | undefined
@@ -375,6 +376,7 @@ export const useWorkspaceAiSession = <
     pendingCitationJump,
     prepareTurn,
     readActiveMarkdown,
+    readLens,
     recordProviders,
     serializeAttachments,
     spaceId,
@@ -384,7 +386,7 @@ export const useWorkspaceAiSession = <
     workspacePageId,
   } = options;
 
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [runtime] = useState(() =>
     createWorkspaceAiSessionRuntime<TThread, TTools>({
       deleteThread: client.deleteThread,
@@ -400,16 +402,64 @@ export const useWorkspaceAiSession = <
     })
   );
 
-  runtime.updateHandlers({
-    deleteThread: client.deleteThread,
+  useEffect(() => {
+    runtime.updateHandlers({
+      deleteThread: client.deleteThread,
+      onThreadDeleted,
+      onThreadSaved,
+      onThreadSaveError,
+      onToolsSaved,
+      onToolsSaveError,
+      saveThread: client.saveThread,
+      saveTools: client.saveTools,
+    });
+  }, [
+    client.deleteThread,
+    client.saveThread,
+    client.saveTools,
     onThreadDeleted,
     onThreadSaved,
     onThreadSaveError,
     onToolsSaved,
     onToolsSaveError,
-    saveThread: client.saveThread,
-    saveTools: client.saveTools,
-  });
+    runtime,
+  ]);
+
+  const activeGrants = live
+    ? liveAccess
+      ? liveAccess.grants
+      : actor.role === 'owner' && isPage && ownerGrant
+        ? [ownerGrant]
+        : []
+    : demoGrant
+      ? [demoGrant]
+      : [];
+
+  let nextGrantExpiresAtMs: number | undefined;
+  for (const grant of activeGrants) {
+    if (
+      grant &&
+      typeof grant.expiresAtMs === 'number' &&
+      grant.expiresAtMs > nowMs &&
+      (nextGrantExpiresAtMs === undefined ||
+        grant.expiresAtMs < nextGrantExpiresAtMs)
+    ) {
+      nextGrantExpiresAtMs = grant.expiresAtMs;
+    }
+  }
+
+  useEffect(() => {
+    if (nextGrantExpiresAtMs === undefined) return undefined;
+    const remaining = nextGrantExpiresAtMs - Date.now();
+    const delay =
+      remaining <= 0
+        ? 0
+        : remaining > 2_147_483_647
+          ? 2_147_483_647
+          : remaining + 16;
+    const timer = setTimeout(() => setNowMs(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [nextGrantExpiresAtMs, nowMs]);
 
   const snapshot = useSyncExternalStore(
     runtime.subscribe,
@@ -683,14 +733,15 @@ export const useWorkspaceAiSession = <
 
       const rawBlocks = prepared?.blocks ?? baseBlocks;
       const blocks = editor
-        ? annotatePendingAuthoredBlocks(editor, rawBlocks)
+        ? annotatePendingAuthoredBlocks(editor, rawBlocks, { lens: editLens })
         : rawBlocks;
       const recordRefs =
-        request.recordRefs && request.recordRefs.length > 0
+        request.recordRefs !== undefined
           ? request.recordRefs
           : editor
             ? readWorkspaceAiRecordRefs(editor, {
                 authorId: agentId,
+                lens: readLens ?? 'allow-all',
                 recordProviders,
               })
             : [];
@@ -791,6 +842,7 @@ export const useWorkspaceAiSession = <
       client,
       defaultModelId,
       defaultPages,
+      editLens,
       editor,
       invokeFallbackRespond,
       isAllowedModel,
@@ -801,6 +853,7 @@ export const useWorkspaceAiSession = <
       onWorkspaceMutated,
       prepareTurn,
       readEditableBlocks,
+      readLens,
       recordProviders,
       runtime,
       serializeAttachments,

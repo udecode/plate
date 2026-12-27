@@ -26,7 +26,6 @@ import {
 } from './copilotTypes.internal';
 
 export type {
-  BaseCopilotPluginState,
   CopilotCompleteContext,
   CopilotCompleteOptions,
   CopilotCompletionResult,

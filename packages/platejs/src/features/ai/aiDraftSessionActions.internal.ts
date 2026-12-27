@@ -87,6 +87,12 @@ export function createAIDraftActions(
 
   const finalize = (): AIDraftActionResult => {
     if (state.disposed) return Object.freeze({ status: 'aborted' });
+    if (!confinedEditor) {
+      return Object.freeze({
+        refusal: { reason: 'lens-denied' },
+        status: 'refused',
+      });
+    }
 
     const rawDisallowedUrls = findDisallowedRemoteMediaUrlsInMarkdown(
       state.rawMarkdown,
@@ -186,6 +192,8 @@ export function createAIDraftActions(
           return Object.freeze({ status: withdrawn });
         }
       }
+      state.baselineSourceNodes = null;
+      state.baselineLockedSourceRuns = null;
       emit({
         changeId: null,
         draftNodes: EMPTY_DRAFT_NODES,
@@ -213,6 +221,12 @@ export function createAIDraftActions(
     applyOptions?: Readonly<{ mode?: 'insert-below' | 'replace' }>
   ): AIDraftActionResult => {
     if (state.disposed) return Object.freeze({ status: 'aborted' });
+    if (!confinedEditor) {
+      return Object.freeze({
+        refusal: { reason: 'lens-denied' },
+        status: 'refused',
+      });
+    }
 
     const rootView = getRootView();
 
@@ -339,6 +353,27 @@ export function createAIDraftActions(
                 })
               );
 
+              const stripIds = (value: unknown): unknown => {
+                if (Array.isArray(value)) return value.map(stripIds);
+                if (value && typeof value === 'object') {
+                  const out: Record<string, unknown> = {};
+                  for (const k of Object.keys(value).sort()) {
+                    if (k === 'id') continue;
+                    const entry = (value as Record<string, unknown>)[k];
+                    if (entry !== undefined) out[k] = stripIds(entry);
+                  }
+                  return out;
+                }
+                return value;
+              };
+              const sameAsCurrent =
+                targets.length === landed.length &&
+                JSON.stringify(targets.map(([n]) => stripIds(n))) ===
+                  JSON.stringify(landed.map((n) => stripIds(n)));
+              if (sameAsCurrent) {
+                return;
+              }
+
               sliceReplace(
                 activeTx,
                 contentSliceFromJSON({
@@ -389,6 +424,10 @@ export function createAIDraftActions(
       });
     }
     if (updateResult.status === 'unchanged') {
+      abortSpeculativeLane();
+      resetDetachedBuffers();
+      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
+
       return Object.freeze({ status: 'empty' });
     }
 
@@ -402,6 +441,12 @@ export function createAIDraftActions(
     suggestOptions?: Readonly<{ mode?: 'insert-below' | 'replace' }>
   ): AIDraftActionResult => {
     if (state.disposed) return Object.freeze({ status: 'aborted' });
+    if (!confinedEditor) {
+      return Object.freeze({
+        refusal: { reason: 'lens-denied' },
+        status: 'refused',
+      });
+    }
 
     const proposeView = getProposeView();
 
@@ -477,6 +522,10 @@ export function createAIDraftActions(
       return mapUpdateRefusal(updateResult.refusal);
     }
     if (updateResult.status === 'unchanged') {
+      abortSpeculativeLane();
+      resetDetachedBuffers();
+      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
+
       return Object.freeze({ status: 'empty' });
     }
 
@@ -614,6 +663,10 @@ export function createAIDraftActions(
     }
 
     if (updateResult.status === 'unchanged') {
+      abortSpeculativeLane();
+      resetDetachedBuffers();
+      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
+
       return Object.freeze({ status: 'empty' });
     }
 

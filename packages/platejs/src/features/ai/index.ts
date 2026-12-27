@@ -33,20 +33,6 @@ export {
 } from './aiBlockRuntime';
 
 export {
-  BaseCopilotPlugin,
-  type BaseCopilotPluginState,
-  copilotAccept,
-  copilotAcceptNextWord,
-  type CopilotCompleteContext,
-  type CopilotCompleteOptions,
-  type CopilotCompletionResult,
-  copilotReject,
-  copilotSetBlockSuggestion,
-  copilotStop,
-  copilotTriggerSuggestion,
-} from './BaseCopilotPlugin';
-
-export {
   BaseLiveBlockPlugin,
   createBaseLiveBlockPlugin,
   type CreateLiveBlockAgentAdapterOptions,
@@ -102,22 +88,17 @@ export {
   type HasEditableAISelectionRefs,
   hasEditableAISelection,
   LOCKED_BLOCK_PLACEHOLDER_TAG,
+  readAISelectionExcerpt,
+  resolveAIVisibleView,
   type SerializeAIEditContextOptions,
   type SerializeAISelectionMarkdownOptions,
   type SerializedAIEditContext,
   serializeAIEditContext,
   serializeAISelectionMarkdown,
+  serializeAIVisibleMarkdown,
 } from './contracts/selection-context';
 
 export {
-  readAISelectionExcerpt,
-  resolveAIVisibleView,
-  serializeAIVisibleMarkdown,
-} from './inlineAIRequest.internal';
-
-export {
-  type EditorAgentTarget,
-  type EditorInkPassageMark,
   type RegisterEditorToolsOptions,
   type WebMCPProducerContext,
 } from './contracts/workspace-projection';

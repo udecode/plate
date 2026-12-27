@@ -150,7 +150,7 @@ const editor = createEditor({
 });
 ```
 
-Edit `aiVisibilityFilter` in `ai-config.ts` to hide restricted blocks from every outbound inline, agent, and Copilot request:
+Edit `aiVisibilityLens` in `ai-config.ts` to hide restricted blocks from every outbound inline, agent, and Copilot request:
 
 <ComponentSource name="ai-config" />
 
@@ -1051,7 +1051,7 @@ Key runtime contracts:
 
 ### `AIPlugin` store and helpers
 
-`AIPlugin` (`platejs/ai/react`) stores `anchorKey`, `authorId` (default `'ai'`), `changeId`, `draftNodes`, `error`, `mode` (`'detached' | 'suggestion' | null`), `open` (default `false`), and `status` (`'idle' | 'streaming' | 'reviewing'`).
+`AIPlugin` (`platejs/ai/react`) stores `anchorKey`, `authorId` (default `'ai'`), `changeId`, `draftNodes`, `error`, `mode` (`'detached' | 'suggestion' | null`), `open` (default `false`), `showChanges` (default `false`), `sourceText`, `status` (`'idle' | 'streaming' | 'reviewing'`), and `turnCount`.
 
 Import standalone helpers from `platejs/ai/react`:
 
@@ -1062,10 +1062,12 @@ Import standalone helpers from `platejs/ai/react`:
 | `aiPush(editor, delta)` / `aiSet(editor, markdown)` | Append a Markdown delta or replace accumulated Markdown. |
 | `aiPushTableCell(editor, record)` | Apply one `{ ref, markdown }` replacement against the session `tableCells` allowlist. |
 | `aiFinish(editor)` / `aiStop(editor)` | Finalize or halt streaming and enter `'reviewing'` when output remains. |
-| `aiApply(editor, options?)` | Commit a detached draft (`'insert-below'` or `'replace'`) and close on `'applied'`. |
+| `aiApply(editor, options?)` / `aiSuggest(editor, options?)` | Commit a detached draft directly or as an authored suggestion (`'insert-below'` or `'replace'`). |
 | `aiAccept(editor)` / `aiReject(editor)` / `aiDiscard(editor)` | Accept, reject, or discard the active draft or suggestion. |
+| `aiToggleShowChanges(editor)` | Toggle inline preview between clean output and redline diff. |
 | `aiSetError(editor, message)` / `aiReset(editor)` | Store or clear an error, or dispose the session and reset all store fields. |
 | `aiFindCommentRange(editor, match)` | Locate a `{ content, blockRef? }` quote range inside the captured selection. |
+| `getAIPluginState(editor)` / `getAIOwnerEditor(editor)` | Read the current `AIPlugin` store snapshot or resolve the root owner editor. |
 
 ## Customization
 

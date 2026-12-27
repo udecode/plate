@@ -645,8 +645,8 @@ function invRead(e: CoreEditor) {
   }
 }
 
-const abortCaps = (s: InternalSession) => {
-  SPECULATIVE_TX_HOOKS.get(s)?.onAbort();
+const abortCaps = (s: InternalSession, txDraft?: object) => {
+  SPECULATIVE_TX_HOOKS.get(s)?.onAbort(txDraft);
   for (const inst of s.capabilityInstances.values()) {
     bestEffort(() => inst.onAbort?.());
   }
@@ -656,7 +656,8 @@ function deliverCommit(
   e: CoreEditor,
   s: InternalSession,
   commit: Commit,
-  skipCaps = false
+  skipCaps = false,
+  txDraft?: object
 ) {
   e._x.pd ??= [];
   const q = e._x.pd;
@@ -664,7 +665,7 @@ function deliverCommit(
     c: commit,
     s,
     sc: skipCaps,
-    t: SPECULATIVE_TX_HOOKS.get(s)?.captureCommitToken() ?? 0,
+    t: SPECULATIVE_TX_HOOKS.get(s)?.captureCommitToken(txDraft) ?? 0,
   });
   if (e._f & F_DLV) return;
   e._f |= F_DLV;
@@ -798,12 +799,13 @@ function commitSteps(
   xTags?: Set<string>,
   replaced = false,
   pureRep = false,
-  dirtyFieldKeys?: readonly string[]
+  dirtyFieldKeys?: readonly string[],
+  txDraft?: object
 ): Commit | null {
   const { _r: r } = e;
   const owned = () => isOwned(e, s) && e._s === s;
   const abort = (): null => {
-    abortCaps(s);
+    abortCaps(s, txDraft);
     return null;
   };
   const veto = (): null => {
@@ -818,22 +820,35 @@ function commitSteps(
   const fx = Array.isArray(meta.effects) ? meta.effects : EMPTY;
   const valRep =
     replaced || Boolean(xTags?.has('replace') || xTags?.has('value:replace'));
+  const bTags = normTags(meta.tags);
+  const effMeta = xTags?.size
+    ? { ...meta, tags: [...new Set([...bTags, ...xTags])] }
+    : meta;
+  const mkDraft = (st: readonly Step[], rep?: boolean): CommitDraft => ({
+    ...(rep && { replaced: true }),
+    after: av,
+    before: bv,
+    meta: effMeta,
+    selectionAfter: as,
+    selectionBefore: bs,
+    steps: st,
+  });
   if (!docCh && !selCh && !mkCh && !fldCh && !fx.length && !valRep) {
+    const specHooks = txDraft ? SPECULATIVE_TX_HOOKS.get(s) : undefined;
+    if (txDraft && specHooks?.hasPending(txDraft)) {
+      if (roBlocked(e, s, false)) return abort();
+      if (!admitDraft(e, s, mkDraft(EMPTY), false, true, false)) return veto();
+      if (!owned()) return abort();
+      abortCaps(s);
+      onPub?.();
+      e._tr = undefined;
+      specHooks.commitStandalone(txDraft);
+      return null;
+    }
     return abort();
   }
   const fSteps = freeze(steps.slice());
-  const bTags = normTags(meta.tags);
-  const draft: CommitDraft = {
-    ...(pureRep && { replaced: true }),
-    after: av,
-    before: bv,
-    meta: xTags?.size
-      ? { ...meta, tags: [...new Set([...bTags, ...xTags])] }
-      : meta,
-    selectionAfter: as,
-    selectionBefore: bs,
-    steps: fSteps,
-  };
+  const draft = mkDraft(fSteps, pureRep);
   const isRem = meta.origin === 'sync:remote' && isTrustedRemoteActive(s);
   const isHist =
     (meta.origin === 'history:undo' || meta.origin === 'history:redo') &&
@@ -936,7 +951,7 @@ function commitSteps(
   }
   e._lc = commit;
   VIEW_CARET_HOOKS.onCommit?.(e, commit);
-  deliverCommit(e, s, commit);
+  deliverCommit(e, s, commit, false, txDraft);
   if (commit.tags.includes('paste')) {
     for (const st of commit.steps) {
       const cb = pendingInputCommits.get(st);
@@ -957,7 +972,8 @@ function runLocked(
     st: StagedNodeTracker,
     mark: () => void
   ) => Commit | null,
-  fin?: () => void
+  fin?: () => void,
+  getDraft?: () => object | undefined
 ): Commit | null {
   if (e._f & F_TX) fail(msg);
   const s = e._s;
@@ -971,7 +987,7 @@ function runLocked(
       e._f &= ~F_TX;
     });
   } catch (error) {
-    if (!ok) abortCaps(s);
+    if (!ok) abortCaps(s, getDraft?.());
     throw error;
   } finally {
     fin?.();
@@ -1255,10 +1271,11 @@ function execTx(
             ? U.asString((error as Error & { readonly code?: unknown }).code)
             : undefined;
         if (!hasViewProj && code?.startsWith('lens-')) {
-          abortCaps(s);
+          abortCaps(s, runner);
           reject(e, { allow: false, reason: code });
           return null;
         }
+        SPECULATIVE_TX_HOOKS.get(s)?.onAbort(runner);
         throw error;
       }
       e._tr = undefined;
@@ -1298,14 +1315,16 @@ function execTx(
         xTags,
         runner.valueReplaced,
         pureRep,
-        runner.dirtyFieldKeys ? [...runner.dirtyFieldKeys] : undefined
+        runner.dirtyFieldKeys ? [...runner.dirtyFieldKeys] : undefined,
+        runner
       );
     },
     () => {
       e._tr = undefined;
       inputSteps.delete(e._s);
       if (ref) ref.sealed = true;
-    }
+    },
+    () => ref
   );
 }
 
@@ -1423,8 +1442,10 @@ function execCan(e: CoreEditor, fn: (tx: Transaction) => unknown): boolean {
   const { _s: s } = e;
   if (!isOwned(e, s)) return false;
   let res: unknown;
+  let dryRunner: TxDraft | undefined;
   try {
     const { runner, userTx } = prepTx(e, s, noop, new Map(s.stateFields));
+    dryRunner = runner;
     return withDry(e, runner, userTx, () => {
       runTxBody(e, s, runner, userTx, (t) => (res = fn(t)), false, true);
       const steps = freeze(runner.recordedSteps.slice());
@@ -1453,6 +1474,7 @@ function execCan(e: CoreEditor, fn: (tx: Transaction) => unknown): boolean {
     if (isRefusalError(error)) e._lr = error.refusal;
     return false;
   } finally {
+    if (dryRunner) SPECULATIVE_TX_HOOKS.get(s)?.onAbort(dryRunner);
     if (!(e._f & F_TX) && !e._dd) abortCaps(s);
   }
 }

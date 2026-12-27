@@ -8,7 +8,13 @@ import {
 } from '@json-render/core';
 import type { SetState } from '@json-render/react';
 import type { Editor } from 'platejs';
-import { hasPlugin, indexGet, recordGet, recordPatch } from 'platejs';
+import {
+  hasPlugin,
+  indexGet,
+  recordGet,
+  recordPatch,
+  updateResult,
+} from 'platejs';
 import {
   buildExplainerWorkbookSnapshot,
   type ExplainerWhatIfCellOverride,
@@ -95,7 +101,7 @@ export type LiveBlockStore = StateStore &
     /** Whether this view holds what-if values the document does not. */
     hasWhatIfOverrides: () => boolean;
     isBound: (statePath: string) => boolean;
-    key: number;
+    key: string;
     notify: () => void;
     /** Show a bound value while dragging, without touching the document or history. */
     previewBound: (statePath: string, value: unknown, step?: number) => void;
@@ -109,8 +115,6 @@ export type LiveBlockPatch = Readonly<{
   path: string;
   value: unknown;
 }>;
-
-let liveBlockStoreCount = 0;
 
 type BoundSnapshot = Readonly<{
   overlay: Readonly<Record<string, unknown>>;
@@ -376,7 +380,7 @@ export function createLiveBlockStore({
 
     lastText = textPath === undefined ? undefined : { at: now, path: textPath };
 
-    editor.update((tx) => {
+    const result = updateResult(editor, (tx) => {
       if (hasPlugin(editor, HistoryPlugin)) {
         if (mergeText) {
           tx.history.merge();
@@ -395,10 +399,8 @@ export function createLiveBlockStore({
         recordPatch(tx, recordSet, blockId, { set: changes, unset });
       }
     });
-    notify();
+    if (result.status === 'committed') notify();
   };
-
-  liveBlockStoreCount += 1;
 
   return {
     commitBound,
@@ -408,7 +410,7 @@ export function createLiveBlockStore({
     hasWhatIfOverrides: () =>
       Object.keys(whatIf).some((path) => !previewing.has(path)),
     isBound: (path) => boundPaths.has(path),
-    key: liveBlockStoreCount,
+    key: `${blockId}:${mode}:${scope}:${stateVersion}:${authoredMode}:${JSON.stringify(baseState ?? null)}:${JSON.stringify(bindings)}`,
     notify,
     previewBound,
     resetWhatIf: () => {
@@ -464,8 +466,6 @@ export const createLiveBlockSurfaceStore = (
     if (patches.length > 0) onPatches(patches);
   };
 
-  liveBlockStoreCount += 1;
-
   const store: LiveBlockStore = {
     commitBound: (path, value) => emitUpdates({ [path]: value }),
     get: (path) => getByPath(state, path),
@@ -473,7 +473,7 @@ export const createLiveBlockSurfaceStore = (
     getSnapshot: () => state,
     hasWhatIfOverrides: () => false,
     isBound: () => false,
-    key: liveBlockStoreCount,
+    key: 'surface',
     notify,
     previewBound: (path, value) => emitUpdates({ [path]: value }),
     resetWhatIf: () => {},

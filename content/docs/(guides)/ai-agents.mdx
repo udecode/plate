@@ -27,7 +27,7 @@ Plate ships AI capabilities for end users inside your editor as a layered stack:
 | Inline Ask AI menu, draft preview, and suggestion diffs | `AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar` | [AI](/docs/ai) |
 | Multi-turn sidebar chat with `@` context chips, parameterized commands, and tool markers | `AgentChat`, `PromptEditor`, `CommandBar` | [AI](/docs/ai), [Prompt Editor](/docs/prompt-editor), [Command Bar](/docs/components/command-bar) |
 | Headless document tools, traces, and server-side sync agents | `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, `onTrace` (`platejs/ai`), `@plate/agent-trace-drawer` | [AI](/docs/ai) |
-| Expose editor tools to browser agents and in-app MCP clients | `registerEditorTools`, `useWebMCP` (`platejs/ai`) | [AI](/docs/ai) |
+| Expose editor tools to browser agents and in-app MCP clients | `registerEditorTools`, `useWebMCP` (`platejs/ai/react`) | [AI](/docs/ai) |
 | Pen markup over text and media with 1-tap Send to `AgentChat` | `InkKit`, `useEditorAgent({ ink: true })` | [Ink](/docs/ink) |
 | Streaming inline ghost-text completions | `CopilotKit`, `CopilotPlugin`, `GhostText` | [Copilot](/docs/copilot) |
 
@@ -37,7 +37,7 @@ All Plate AI surfaces share the same document model, visibility filters, and rev
 
 - **One tool catalog across UI, browser, and server.** `platejs/ai` exports zero-React, zero-AI-SDK document tools (`getEditorTools`) so your sidebar `AgentChat`, WebMCP browser clients (`registerEditorTools`), and headless sync workers (`createSyncServerAgent`) execute the same structured operations against the editor schema.
 - **Reviewable proposals instead of silent overwrites.** Selection edits, multi-cell table edits, and Ink-to-Agent replies land as authored proposals (`AuthoredPlugin`) or anchored comments (`CommentsPlugin`) so users accept or reject changes with full undo support.
-- **Consistent safety boundaries.** Recursive visibility filtering (`filter` as a per-block `EditorVisibilityPredicate` or document-scoped `{ forDocument }` compiler), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
+- **Consistent safety boundaries.** Recursive visibility confinement (`lens: 'allow-all' | EditorLens`), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
 
 ## Quick setup
 

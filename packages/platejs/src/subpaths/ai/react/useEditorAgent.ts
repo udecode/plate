@@ -77,7 +77,7 @@ export const registerEditorTools = (
   });
 
 /** Options for mounting a WebMCP tool registration via `useWebMCP`. */
-type UseWebMCPOptions = RegisterEditorToolsOptions &
+export type UseWebMCPOptions = RegisterEditorToolsOptions &
   Readonly<{ enabled?: boolean }>;
 
 type BlockDescriptorEntry = Readonly<{

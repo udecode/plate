@@ -8,7 +8,9 @@ import {
 import {
   type AuthoredChange,
   AuthoredPlugin,
+  authoredChange,
   authoredChanges,
+  authoredProject,
   authoredPropose,
   authoredWithdraw,
 } from '../../authored';
@@ -27,9 +29,11 @@ import {
   nodesReplaceChildren,
   nodesToArray,
   nodeText,
+  updateResult,
   valueGet,
 } from '../../core';
 import { markdownParseSlice } from '../../markdown';
+import { getRootOwner, hasNonWritableAt } from './aiDraftRuntime.internal';
 import { AI_BLOCK_TYPE, flattenNestedAiBlocks } from './BaseAiBlockPlugin';
 
 /** Compiled request payload passed to an `AiBlockRefreshHandler`. */
@@ -475,6 +479,20 @@ export const getAiBlockRefreshChanges = (
   );
 };
 
+const stripIdsForCompare = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(stripIdsForCompare);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === 'id') continue;
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) out[key] = stripIdsForCompare(entry);
+    }
+    return out;
+  }
+  return value;
+};
+
 const sameBlockContent = (
   left: Descendant | undefined,
   right: Descendant | undefined
@@ -482,7 +500,32 @@ const sameBlockContent = (
   isElementNode(left) &&
   isElementNode(right) &&
   left.type === right.type &&
-  nodeText(left) === nodeText(right);
+  JSON.stringify(stripIdsForCompare(left)) ===
+    JSON.stringify(stripIdsForCompare(right));
+
+const refreshTokensByEditor = new WeakMap<Editor, Map<string, number>>();
+
+class AiBlockIdenticalRollbackError extends Error {
+  constructor() {
+    super('AI block refresh matches baseline.');
+    this.name = 'AiBlockIdenticalRollbackError';
+  }
+}
+
+const nextEditorRefreshToken = (editor: Editor, key: string): number => {
+  const owner = getRootOwner(editor);
+  let map = refreshTokensByEditor.get(owner);
+  if (!map) {
+    map = new Map<string, number>();
+    refreshTokensByEditor.set(owner, map);
+  }
+  const next = (map.get(key) ?? 0) + 1;
+  map.set(key, next);
+  return next;
+};
+
+const currentEditorRefreshToken = (editor: Editor, key: string): number =>
+  refreshTokensByEditor.get(getRootOwner(editor))?.get(key) ?? 0;
 
 /**
  * Writes a refreshed body as one tracked proposal by `agent:ai-block`: it
@@ -501,84 +544,136 @@ export const applyAiBlockRefresh = (
 
   const prior = getAiBlockRefreshChanges(editor, blockId);
   const changeId = `${blockId}:${crypto.randomUUID()}`;
+  const isNested =
+    (
+      getRootOwner(editor) as {
+        readonly getActiveTransaction?: () => unknown;
+      }
+    ).getActiveTransaction?.() != null;
   let proposed = false;
 
-  createView(editor, { authorId: AI_BLOCK_DEFAULT_AUTHOR_ID }).update((tx) => {
-    tx.history.newBatch();
-
-    const entry = nodesToArray(tx, {
-      at: [],
-      match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
-    }).at(0);
-
-    if (!entry) return;
-    if (prior.length > 0) authoredWithdraw(tx, prior);
-    authoredPropose(tx, {
-      changeId,
-      data: {
-        blockId,
-        kind: 'ai-block-refresh',
-        refreshedAt,
-        ...(sourceHash ? { sourceHash } : {}),
-      },
-    });
-
-    const current = nodesGet(tx, entry[1]);
-
-    if (!current || !isAiBlock(current[0])) return;
-
-    const oldChildren = current[0].children;
-    let prefix = 0;
-
-    while (
-      prefix < oldChildren.length &&
-      prefix < body.length &&
-      sameBlockContent(oldChildren[prefix], body[prefix])
-    ) {
-      prefix += 1;
-    }
-
-    let suffix = 0;
-
-    while (
-      suffix < oldChildren.length - prefix &&
-      suffix < body.length - prefix &&
-      sameBlockContent(
-        oldChildren[oldChildren.length - 1 - suffix],
-        body[body.length - 1 - suffix]
+  if (prior.length > 0 && isNested) {
+    const acceptedDoc = authoredProject(editor, 'accepted');
+    const findInNodes = (nodes: readonly Descendant[]): ElementNode | null => {
+      for (const node of nodes) {
+        if (isAiBlock(node) && node.blockId === blockId) return node;
+        if (isElementNode(node)) {
+          const found = findInNodes(node.children);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    const acceptedBlock = findInNodes(acceptedDoc.children);
+    if (
+      acceptedBlock &&
+      acceptedBlock.children.length === body.length &&
+      acceptedBlock.children.every((child, index) =>
+        sameBlockContent(child, body[index])
       )
     ) {
-      suffix += 1;
+      return null;
     }
+  }
 
-    const unchangedCount = prefix + suffix;
-    const identical =
-      unchangedCount === oldChildren.length &&
-      oldChildren.length === body.length;
+  let result: ReturnType<typeof updateResult>;
+  try {
+    result = updateResult(
+      createView(editor, { authorId: AI_BLOCK_DEFAULT_AUTHOR_ID }),
+      (tx) => {
+        tx.history.newBatch();
 
-    if (unchangedCount > 0 && !identical) {
-      const inserted = body.slice(prefix, body.length - suffix);
+        const entry = nodesToArray(tx, {
+          at: [],
+          match: (node: Descendant) =>
+            isAiBlock(node) && node.blockId === blockId,
+        }).at(0);
 
-      if (inserted.length > 0) {
-        nodesInsert(tx, inserted, {
-          at: [...current[1], oldChildren.length - suffix],
+        if (!entry || hasNonWritableAt(editor, entry[1])) return;
+        if (prior.length > 0) authoredWithdraw(tx, prior);
+
+        const current = nodesGet(tx, entry[1]);
+
+        if (!current || !isAiBlock(current[0])) return;
+
+        const oldChildren = current[0].children;
+        let prefix = 0;
+
+        while (
+          prefix < oldChildren.length &&
+          prefix < body.length &&
+          sameBlockContent(oldChildren[prefix], body[prefix])
+        ) {
+          prefix += 1;
+        }
+
+        let suffix = 0;
+
+        while (
+          suffix < oldChildren.length - prefix &&
+          suffix < body.length - prefix &&
+          sameBlockContent(
+            oldChildren[oldChildren.length - 1 - suffix],
+            body[body.length - 1 - suffix]
+          )
+        ) {
+          suffix += 1;
+        }
+
+        const unchangedCount = prefix + suffix;
+        const identical =
+          unchangedCount === oldChildren.length &&
+          oldChildren.length === body.length;
+
+        if (identical) {
+          if (prior.length > 0) {
+            throw new AiBlockIdenticalRollbackError();
+          }
+          return;
+        }
+
+        authoredPropose(tx, {
+          changeId,
+          data: {
+            blockId,
+            kind: 'ai-block-refresh',
+            refreshedAt,
+            ...(sourceHash ? { sourceHash } : {}),
+          },
         });
-      }
 
-      for (
-        let index = oldChildren.length - suffix - 1;
-        index >= prefix;
-        index -= 1
-      ) {
-        nodesRemove(tx, { at: [...current[1], index] });
-      }
-    } else {
-      nodesReplaceChildren(tx, body, { at: current[1] });
-    }
-    proposed = true;
-  });
+        if (unchangedCount > 0) {
+          const inserted = body.slice(prefix, body.length - suffix);
 
-  return proposed ? changeId : null;
+          if (inserted.length > 0) {
+            nodesInsert(tx, inserted, {
+              at: [...current[1], oldChildren.length - suffix],
+            });
+          }
+
+          for (
+            let index = oldChildren.length - suffix - 1;
+            index >= prefix;
+            index -= 1
+          ) {
+            nodesRemove(tx, { at: [...current[1], index] });
+          }
+        } else {
+          nodesReplaceChildren(tx, body, { at: current[1] });
+        }
+        proposed = true;
+      }
+    );
+  } catch (error) {
+    if (error instanceof AiBlockIdenticalRollbackError) return null;
+    throw error;
+  }
+
+  if (!proposed) return null;
+  if (isNested) return result.status !== 'refused' ? changeId : null;
+  if (result.status !== 'committed') return null;
+
+  return authoredChange(editor, changeId) ? changeId : null;
 };
 
 /**
@@ -626,6 +721,9 @@ export const refreshAiBlock = async (
 
   if (!payload.allowed) return { reason: payload.code, status: 'refused' };
 
+  const tokenKey = sourceRecordKey(options.pageId, blockId);
+  const refreshToken = nextEditorRefreshToken(editor, tokenKey);
+
   const included = sections.filter((section) =>
     payload.includedSectionIds.includes(section.sectionId)
   );
@@ -646,6 +744,9 @@ export const refreshAiBlock = async (
     : synthesizeLocally(included);
 
   if (options.signal?.aborted) return { reason: 'aborted', status: 'refused' };
+  if (currentEditorRefreshToken(editor, tokenKey) !== refreshToken) {
+    return { reason: 'superseded', status: 'refused' };
+  }
 
   const refreshedAt = options.now?.() ?? Date.now();
   // Fingerprints what the model read, so an edit made while it wrote already

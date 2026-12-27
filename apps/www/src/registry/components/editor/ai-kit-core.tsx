@@ -11,13 +11,11 @@ import {
   getEditableElement,
   hasPlugin,
   keymap,
-  type NodeKey,
   nodesBlock,
   nodesGet,
   nodesIsEmpty,
   pluginElementType,
   provide,
-  rangeEdges,
   rangeIsCollapsed,
   selectionGet,
   slotFacet,
@@ -314,24 +312,6 @@ export function InlineAIEscapeOwner() {
   return null;
 }
 
-export const showAI = (editor: Editor) => {
-  const owner = getAIOwnerEditor(editor);
-  const selection = selectionGet(editor) ?? selectionGet(owner);
-  let anchorKey: NodeKey | null = null;
-
-  if (selection) {
-    const [, end] = rangeEdges(selection);
-    const endBlock =
-      nodesBlock(editor, { at: end }) ?? nodesBlock(owner, { at: end });
-
-    if (endBlock) {
-      anchorKey = editor.key(endBlock[0]) ?? owner.key(endBlock[0]) ?? null;
-    }
-  }
-
-  return aiShow(owner, anchorKey ? { anchorKey } : undefined);
-};
-
 const isTableStructure = (editor: Editor, element: ElementNode) =>
   [TablePlugin, TableRowPlugin, TableCellPlugin].some(
     (plugin) =>
@@ -533,7 +513,7 @@ export function createInlineAIKit(
     keymap(AIPlugin.key, {
       show: {
         handler: ({ editor }) => {
-          showAI(editor);
+          aiShow(editor);
         },
         keys: 'mod+j',
       },
@@ -558,7 +538,7 @@ export function createInlineAIKit(
             return false;
           }
 
-          return showAI(editor);
+          return aiShow(editor);
         },
         keys: 'space',
       },

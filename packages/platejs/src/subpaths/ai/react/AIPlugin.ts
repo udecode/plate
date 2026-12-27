@@ -48,16 +48,16 @@ export type AIPluginState = {
   turnCount: number;
 };
 
-/** Options accepted by `AIPlugin.api.start`, defaulting `authorId` to the plugin store value. */
-type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> &
+/** Options passed when starting a new AI draft session through `aiStart`. */
+export type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> &
   Readonly<{
     authorId?: string;
     /** Keep the active `showChanges` toggle and increment `turnCount` for a follow-up turn. */
     preserveShowChanges?: boolean;
   }>;
 
-/** Result returned by `AIPlugin.api.start`, binding streaming writes to the started session. */
-type AIPluginStartResult =
+/** Result returned when starting an AI draft session, either started or refused. */
+export type AIPluginStartResult =
   | Readonly<{
       sessionId: number;
       snapshot: AIDraftSnapshot;
@@ -163,6 +163,7 @@ type AIStoreLike = {
 
 interface AIPluginRuntime {
   activeSessionId: number;
+  erroredSessionId: number | null;
   nextSessionId: number;
   rootStore: AIStoreLike | null;
   session: AIDraftSession | null;
@@ -184,6 +185,7 @@ const getAIPluginRuntime = (editor: Editor): AIPluginRuntime => {
   if (!rt) {
     rt = {
       activeSessionId: 0,
+      erroredSessionId: null,
       nextSessionId: 0,
       rootStore: null,
       session: null,
@@ -255,6 +257,7 @@ function createAIPluginOperations(
     rt.session = null;
     rt.sessionEditor = null;
     rt.activeSessionId = 0;
+    rt.erroredSessionId = null;
   };
 
   const syncFromSnapshot = (snapshot: AIDraftSnapshot) => {
@@ -388,7 +391,11 @@ function createAIPluginOperations(
       if (commandEditor.state.readOnly) {
         return READ_ONLY_ACTION_RESULT;
       }
-      if (!matchesSession(sessionId) || !rt.session) {
+      if (
+        !matchesSession(sessionId) ||
+        !rt.session ||
+        rt.erroredSessionId === rt.activeSessionId
+      ) {
         return EMPTY_ACTION_RESULT;
       }
 
@@ -431,7 +438,13 @@ function createAIPluginOperations(
       sessionId?: number
     ): AIDraftSnapshot | null => {
       if (commandEditor.state.readOnly) return null;
-      if (!matchesSession(sessionId) || !rt.session) return null;
+      if (
+        !matchesSession(sessionId) ||
+        !rt.session ||
+        rt.erroredSessionId === rt.activeSessionId
+      ) {
+        return null;
+      }
 
       return rt.session.push(markdownDelta);
     },
@@ -442,7 +455,11 @@ function createAIPluginOperations(
       if (commandEditor.state.readOnly) {
         return READ_ONLY_ACTION_RESULT;
       }
-      if (!matchesSession(sessionId) || !rt.session) {
+      if (
+        !matchesSession(sessionId) ||
+        !rt.session ||
+        rt.erroredSessionId === rt.activeSessionId
+      ) {
         return EMPTY_ACTION_RESULT;
       }
 
@@ -496,7 +513,13 @@ function createAIPluginOperations(
       sessionId?: number
     ): AIDraftSnapshot | null => {
       if (commandEditor.state.readOnly) return null;
-      if (!matchesSession(sessionId) || !rt.session) return null;
+      if (
+        !matchesSession(sessionId) ||
+        !rt.session ||
+        rt.erroredSessionId === rt.activeSessionId
+      ) {
+        return null;
+      }
 
       return rt.session.set(accumulatedMarkdown);
     },
@@ -510,6 +533,9 @@ function createAIPluginOperations(
             ? 'reviewing'
             : 'idle'
           : current.status;
+
+      rt.erroredSessionId =
+        message !== null && rt.activeSessionId > 0 ? rt.activeSessionId : null;
 
       store.set({
         error: message,
@@ -572,6 +598,7 @@ function createAIPluginOperations(
 
       rt.nextSessionId += 1;
       rt.activeSessionId = rt.nextSessionId;
+      rt.erroredSessionId = null;
       rt.session = nextSession;
       rt.sessionEditor = commandEditor;
       rt.unsubscribeSession = nextSession.subscribe(syncFromSnapshot);
@@ -594,7 +621,11 @@ function createAIPluginOperations(
       });
     },
     stop: (sessionId?: number): AIDraftActionResult => {
-      if (!matchesSession(sessionId) || !rt.session) {
+      if (
+        !matchesSession(sessionId) ||
+        !rt.session ||
+        rt.erroredSessionId === rt.activeSessionId
+      ) {
         return EMPTY_ACTION_RESULT;
       }
 
@@ -710,11 +741,6 @@ export const aiSetError = (editor: Editor, message: string | null): void => {
   createAIPluginOperations(editor).setError(message);
 };
 
-/** Switches inline AI preview between clean result and inline redline diff on `editor`. */
-export const aiSetShowChanges = (editor: Editor, show: boolean): void => {
-  createAIPluginOperations(editor).setShowChanges(show);
-};
-
 /** Opens the inline AI menu when the invoking editor view is writable on `editor`. */
 export const aiShow = (
   editor: Editor,
@@ -776,6 +802,3 @@ export const AIPlugin = definePlugin({
   ],
   key: 'ai',
 });
-
-/** Type definition of `AIPlugin`. */
-export type AIDefinition = typeof AIPlugin;

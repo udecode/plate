@@ -101,7 +101,7 @@ const normalizeExposedTo = (
 const resolveTargetContexts = (
   modelContext: RegisterEditorToolsOptions['modelContext']
 ): WebMCPProducerContext[] => {
-  if (modelContext === undefined || modelContext === null) return [];
+  if (!modelContext) return [];
 
   const list = Array.isArray(modelContext) ? modelContext : [modelContext];
   const unique: WebMCPProducerContext[] = [];

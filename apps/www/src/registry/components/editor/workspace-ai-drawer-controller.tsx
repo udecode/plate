@@ -400,6 +400,7 @@ export function useWorkspaceAiDrawerController({
     setCopy,
     setEditingMessageId,
     setView,
+    stagedBranchesRef,
     stop: () => stopRef.current(),
     tenantId,
     threads,
