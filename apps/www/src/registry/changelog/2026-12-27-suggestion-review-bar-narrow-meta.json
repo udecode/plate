@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-suggestion-review-bar-narrow-meta",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-27-suggestion-review-bar-narrow-meta.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-27",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Hide inline author and change-type metadata on narrow suggestion review bars when the overflow menu is shown",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-27-suggestion-review-bar-inline-author-change-type-712653a8",
+      "kind": "fix",
+      "summary": "Hide inline author and change-type metadata on narrow suggestion review bars when the overflow menu is shown",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-review-bar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-27",
+          "entry": "2026-12-27-suggestion-review-bar-narrow-meta",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -15,6 +15,24 @@ export const STARTER_BLOCKS: readonly Block[] = [
     description:
       'Full AI document editor with slash commands, floating and fixed toolbars, comments, and tracked suggestions.',
     docHref: '/docs/ai',
+    keywords: [
+      'table',
+      'tables',
+      'code',
+      'callout',
+      'mention',
+      'math',
+      'equation',
+      'toggle',
+      'media',
+      'image',
+      'list',
+      'markdown',
+      'docx',
+      'export',
+      'copilot',
+      'drag',
+    ],
     slug: 'editor-ai',
     tier: 'MIT',
     title: 'AI editor',
@@ -25,6 +43,16 @@ export const STARTER_BLOCKS: readonly Block[] = [
     description:
       'Paginated Letter and A4 document editor with ruler, headers, footers, and export controls.',
     docHref: '/docs/pagination',
+    keywords: [
+      'table',
+      'tables',
+      'toc',
+      'list',
+      'docx',
+      'pdf',
+      'print',
+      'pagination',
+    ],
     previewHeight: 'tall',
     slug: 'editor-paged',
     tier: 'MIT',
@@ -36,6 +64,7 @@ export const STARTER_BLOCKS: readonly Block[] = [
     description:
       'AI chat and agent prompt composer with @ context mentions, slash commands, and keyboard submit.',
     docHref: '/docs/prompt-editor',
+    keywords: ['chat', 'mention', 'mentions', 'composer', 'input'],
     previewHeight: 'compact',
     slug: 'editor-prompt',
     tier: 'MIT',
@@ -47,6 +76,16 @@ export const STARTER_BLOCKS: readonly Block[] = [
     description:
       'Lossless CommonMark and GFM Markdown editor with live rich formatting and clean .md round-trip.',
     docHref: '/docs/markdown',
+    keywords: [
+      'table',
+      'tables',
+      'gfm',
+      'code',
+      'list',
+      'task',
+      'source',
+      'split',
+    ],
     slug: 'editor-markdown',
     tier: 'MIT',
     title: 'Markdown editor',
@@ -57,6 +96,7 @@ export const STARTER_BLOCKS: readonly Block[] = [
     description:
       'Compact comment composer with @mentions, emoji picker, and inline attachments.',
     docHref: '/docs/comment',
+    keywords: ['mention', 'mentions', 'emoji', 'attachments', 'composer'],
     previewHeight: 'compact',
     slug: 'editor-comment',
     tier: 'MIT',
@@ -68,6 +108,7 @@ export const STARTER_BLOCKS: readonly Block[] = [
     description:
       'Lightweight rich-text editor field for forms, settings, and CMS content.',
     docHref: '/docs/installation',
+    keywords: ['rich text', 'formatting', 'list', 'link', 'form', 'cms'],
     previewHeight: 'compact',
     slug: 'editor-basic',
     tier: 'MIT',
@@ -83,6 +124,7 @@ const SLICE_BLOCK_COPY: Record<
   {
     category?: ProSliceCategory;
     description: string;
+    keywords?: readonly string[];
     previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
     sliceName?: string;
     title: string;
@@ -162,6 +204,7 @@ const SLICE_BLOCK_COPY: Record<
   'records-demo': {
     description:
       'Calculated ledger workbook with XLOOKUP/PMT formulas, AI Autofill views, role-scoped portals, row automations, and CSV/XLSX import-export.',
+    keywords: ['table', 'tables', 'spreadsheet', 'database'],
     previewHeight: 'tall',
     sliceName: 'database-block',
     title: 'Records & calculated ledger',
@@ -200,6 +243,7 @@ export const SLICE_BLOCKS = PRO_SLICES.flatMap((slice): Block[] => {
       category: copy.category ?? slice.category,
       description: copy.description,
       docHref: slice.docHref,
+      keywords: copy.keywords,
       previewHeight: copy.previewHeight,
       proPack: slice.name,
       slug,

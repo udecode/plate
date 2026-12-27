@@ -20,11 +20,47 @@ function splitLeadSentence(text: string) {
   return index === -1 ? text : text.slice(0, index + 1);
 }
 
+function matchesTerm(haystack: string, term: string) {
+  if (!/^[a-z0-9]/u.test(term)) return haystack.includes(term);
+
+  let from = 0;
+
+  while (from <= haystack.length - term.length) {
+    const index = haystack.indexOf(term, from);
+
+    if (index === -1) return false;
+    if (index === 0 || !/[a-z0-9]/u.test(haystack[index - 1])) return true;
+    from = index + 1;
+  }
+
+  return false;
+}
+
 function getSearchRank(entry: SearchIndexFields, terms: readonly string[]) {
-  if (!terms.every((term) => entry.text.includes(term))) return null;
-  if (terms.every((term) => entry.title.includes(term))) return 0;
-  if (terms.every((term) => entry.tags.includes(term))) return 1;
-  if (terms.every((term) => entry.description.includes(term))) return 2;
+  if (!terms.every((term) => matchesTerm(entry.text, term))) return null;
+  if (terms.every((term) => matchesTerm(entry.title, term))) return 0;
+  if (terms.every((term) => matchesTerm(entry.tags, term))) return 1;
+  if (terms.every((term) => matchesTerm(entry.description, term))) return 2;
+
+  return 3;
+}
+
+function getTierPriority(
+  item:
+    | { block: Block; kind: 'block'; rank: number }
+    | { kind: 'template'; rank: number }
+) {
+  if (item.rank <= 1) {
+    if (item.kind === 'template') return 0;
+    if (item.block.category === 'starters') return 1;
+    if (item.block.tier !== 'Demo') return 2;
+
+    return 3;
+  }
+
+  if (item.kind === 'template') return 2;
+  if (item.block.category === 'starters') return 0;
+  if (item.block.tier !== 'Demo') return 1;
 
   return 3;
 }
@@ -52,7 +88,8 @@ export function createBlocksCatalogSearch({
     ]
       .join(' ')
       .toLowerCase();
-    const description = `${tags} ${block.description.toLowerCase()}`;
+    const keywords = block.keywords?.join(' ').toLowerCase() ?? '';
+    const description = `${tags} ${block.description.toLowerCase()} ${keywords}`;
 
     return {
       block,
@@ -120,7 +157,12 @@ export function createBlocksCatalogSearch({
       }
     }
 
-    ranked.sort((a, b) => a.rank - b.rank || a.order - b.order);
+    ranked.sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        getTierPriority(a) - getTierPriority(b) ||
+        a.order - b.order
+    );
 
     const groups: GallerySearchGroup[] = [];
 

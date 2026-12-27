@@ -561,6 +561,7 @@ function ActiveSuggestionMeta({
   authorId,
   compact = false,
   conflictLabel,
+  hideOnNarrowBar = false,
   isPreview,
   previewEditBlocked,
   summary,
@@ -569,6 +570,7 @@ function ActiveSuggestionMeta({
   authorId: string;
   compact?: boolean;
   conflictLabel: string | null;
+  hideOnNarrowBar?: boolean;
   isPreview: boolean;
   previewEditBlocked: boolean;
   summary: ReviewSummary;
@@ -605,6 +607,7 @@ function ActiveSuggestionMeta({
     <div
       className={cn(
         'flex min-w-0 flex-1 overflow-hidden text-muted-foreground',
+        hideOnNarrowBar && '@max-[28rem]/bar:hidden',
         compact
           ? 'items-center gap-1.5'
           : 'flex-col justify-center @[46rem]/bar:flex-row @[46rem]/bar:items-center @[46rem]/bar:justify-start @[46rem]/bar:gap-1.5'
@@ -1651,6 +1654,7 @@ function SuggestionReviewBarContent({
           authorId={activeGroup.authorId}
           compact={compact}
           conflictLabel={conflictLabel}
+          hideOnNarrowBar={showMorePopover && showDecisionButtons}
           isPreview={isPreview}
           previewEditBlocked={previewEditBlocked}
           summary={summary}

@@ -26,6 +26,7 @@ export type Block = {
   createHref?: string;
   description: string;
   docHref: string;
+  keywords?: readonly string[];
   /** `compact` fits short widgets; `tall` fits paged docs, phone shells, and dense workbenches. */
   previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
   proPack?: string;
