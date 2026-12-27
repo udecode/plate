@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.183
+
+### Patch Changes
+
+- [`76116be`](https://github.com/udecode/plate/commit/76116be6b4291f1e08fda10a0b70ff1d69fcac53) by [@zbeyens](https://github.com/zbeyens) – Isolate optional peer `parse5` strictly inside `platejs/html/server` so Next.js and SSR builds importing `platejs/html` succeed without installing `parse5`, and mint deterministic Markdown list IDs without `crypto.getRandomValues()` during SSR prerendering.
+
+- [`de9a6dc`](https://github.com/udecode/plate/commit/de9a6dc2f2e36ba3ab34035f246ba3718da9b74f) by [@zbeyens](https://github.com/zbeyens) – Fix pagination layout passes to clear optimistic synthetic splits and re-solve when DOM line probing finds fewer than two lines.
+
 ## 54.0.0-beta.182
 
 ### Patch Changes
