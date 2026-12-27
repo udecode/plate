@@ -107,5 +107,28 @@ export function planBunTestShards(
     }
   }
 
+  // Keep total shards across multiple large files within the pool capacity so
+  // one partition does not serialize waves of redundant Bun process startups.
+  if (sharded.length > 1) {
+    const budget = Math.max(sharded.length * 2, maxShards);
+    let total = sharded.reduce((sum, entry) => sum + entry.shardCount, 0);
+    while (total > budget) {
+      let best = null;
+      for (const entry of sharded) {
+        if (entry.shardCount <= 2) continue;
+        if (
+          !best ||
+          entry.recordedMs / entry.shardCount <
+            best.recordedMs / best.shardCount
+        ) {
+          best = entry;
+        }
+      }
+      if (!best) break;
+      best.shardCount -= 1;
+      total -= 1;
+    }
+  }
+
   return { sharded, unsharded };
 }

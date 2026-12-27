@@ -82,12 +82,6 @@ const runTests = async (
   );
   const coreBudget = computeCoreBudget();
   const recordedTimes = readRecordedTestTimes(repoRoot);
-  const recordedBatchMs = (testFiles) =>
-    testFiles.reduce(
-      (sum, filename) =>
-        sum + (recordedTimes[path.join(definition.packageRoot, filename)] ?? 0),
-      0
-    );
   const vitestShard = parseShardSpec(process.env.VITEST_SHARD);
   const poolCapacity = computeShardPoolCapacity({ coreBudget });
 
@@ -111,7 +105,7 @@ const runTests = async (
   };
 
   const queueShardedBunFile = ({ absFile, file, recordedMs, shardCount }) => {
-    const priorityMs = recordedMs + recordedMs / shardCount;
+    const priorityMs = Math.round(recordedMs / shardCount);
     for (let shardIndex = 0; shardIndex < shardCount; shardIndex += 1) {
       const shardEnv = {
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: bunTestTranspilerCacheDir,
@@ -140,15 +134,20 @@ const runTests = async (
     testFiles,
     { isolated = false, maxWorkersOverride = null } = {}
   ) => {
-    const batchMs = recordedBatchMs(testFiles);
-    const maxFileMs = testFiles.reduce(
-      (max, filename) =>
-        Math.max(
-          max,
-          recordedTimes[path.join(definition.packageRoot, filename)] ?? 0
-        ),
-      0
-    );
+    const batchMs = testFiles.reduce((sum, filename) => {
+      const recorded =
+        recordedTimes[path.join(definition.packageRoot, filename)];
+      if (Number.isFinite(recorded) && recorded > 0) return sum + recorded;
+      return sum + 1000;
+    }, 0);
+    const maxFileMs = testFiles.reduce((max, filename) => {
+      const recorded =
+        recordedTimes[path.join(definition.packageRoot, filename)];
+      return Math.max(
+        max,
+        Number.isFinite(recorded) && recorded > 0 ? recorded : 1000
+      );
+    }, 0);
     const baseWorkers = computeBunParallelWorkers(testFiles.length, {
       batchMs,
       coreBudget,
@@ -176,7 +175,7 @@ const runTests = async (
       estimatedMs:
         Math.max(maxFileMs, batchMs / Math.max(1, workers)) +
         testFiles.length * 150,
-      slots: Math.max(1, Math.min(workers, 3)),
+      slots: Math.max(1, Math.min(workers, 4)),
     };
     const spec = buildBunCommandSpec({
       extraArgs: parallelArgs,
@@ -216,8 +215,10 @@ const runTests = async (
     );
 
     if (sharedFiles.length > 0) {
+      const shardPoolBudget =
+        sharedFiles.length > 3 ? Math.max(2, poolCapacity - 2) : poolCapacity;
       const { sharded, unsharded } = planBunTestShards(sharedFiles, {
-        maxShards: poolCapacity,
+        maxShards: shardPoolBudget,
         recordedMsOf: (filename) =>
           recordedTimes[path.join(definition.packageRoot, filename)] ?? 0,
         resolveFile: (filename) => path.join(packageRoot, filename),

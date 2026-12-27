@@ -154,7 +154,15 @@ export const computeBunParallelWorkers = (
   // Turbo runs multiple partitions concurrently, so bound per-batch workers
   // tightly under Turbo to avoid CPU oversubscription and test timeouts, and
   // stay single-process on <= 4-core budgets except on large or heavy batches.
-  const turboCap = isolated ? 2 : fileCount >= 35 || batchMs >= 15_000 ? 3 : 2;
+  const turboCap = isolated
+    ? 2
+    : coreBudget != null &&
+        coreBudget >= 6 &&
+        (fileCount >= 35 || batchMs >= 15_000)
+      ? 4
+      : fileCount >= 35 || batchMs >= 15_000
+        ? 3
+        : 2;
   let maxWorkers;
   if (!env.TURBO_HASH) {
     maxWorkers = Math.min(6, Math.floor(cpus / 2));
@@ -174,7 +182,10 @@ export const computeBunParallelWorkers = (
           : 1;
     }
   } else {
-    maxWorkers = Math.min(turboCap, Math.max(2, Math.floor(coreBudget / 2)));
+    maxWorkers = Math.min(
+      turboCap,
+      Math.max(2, Math.floor((coreBudget * 2) / 3))
+    );
   }
 
   if (maxWorkers <= 1) return 1;
@@ -279,28 +290,27 @@ export const buildBunCommandSpec = ({
 };
 
 // Schedule slowest files first (LPT) so large late-alphabet specs do not
-// create tail latency at the end of a `--parallel` Bun batch.
+// create tail latency at the end of a `--parallel` Bun batch. Unrecorded files
+// fall back to a byte-size estimate so new large specs never sort behind 1ms
+// recorded files.
 export const orderTestFilesByWeight = (
   testFiles,
   { packageRoot, packageRootRel, recordedTimes }
-) =>
-  [...testFiles].sort((left, right) => {
-    const leftKey = path.join(packageRootRel, left);
-    const rightKey = path.join(packageRootRel, right);
-    const leftTime = recordedTimes[leftKey] ?? 0;
-    const rightTime = recordedTimes[rightKey] ?? 0;
-
-    if (leftTime !== rightTime) return rightTime - leftTime;
-
-    const leftSize =
-      statSync(path.join(packageRoot, left), { throwIfNoEntry: false })?.size ??
-      0;
-    const rightSize =
-      statSync(path.join(packageRoot, right), { throwIfNoEntry: false })
+) => {
+  const weightOf = (filename) => {
+    const recorded = recordedTimes[path.join(packageRootRel, filename)];
+    if (Number.isFinite(recorded) && recorded > 0) return recorded;
+    const size =
+      statSync(path.join(packageRoot, filename), { throwIfNoEntry: false })
         ?.size ?? 0;
+    return Math.max(1, Math.round(size / 25));
+  };
 
-    return rightSize - leftSize || left.localeCompare(right);
+  return [...testFiles].sort((left, right) => {
+    const diff = weightOf(right) - weightOf(left);
+    return diff !== 0 ? diff : left.localeCompare(right);
   });
+};
 
 export const executeBatchesWithSlotPool = async (batches, capacity) => {
   const buffered = batches.length > 1;

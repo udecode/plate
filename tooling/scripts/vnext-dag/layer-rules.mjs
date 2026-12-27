@@ -55,6 +55,7 @@ export const BROWSER_CLIENT_DOMAINS = [
   'docx/paste',
   'features/dnd/browser',
   'subpaths/workspace',
+  'test/browser-handle',
   'test/browser-handle.ts',
   'test/index.ts',
   'test/physics.ts',

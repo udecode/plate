@@ -42,6 +42,7 @@ const WWW_BROWSER_INFRA_FILES = [
   'tooling/scripts/shared-playwright-browser.mjs',
   'tooling/scripts/shared-playwright-browser/',
   'packages/platejs/src/test/browser-handle.ts',
+  'packages/platejs/src/test/browser-handle/',
   'packages/platejs/src/test/crash-capsule.ts',
   'packages/platejs/src/test/physics.ts',
   'packages/playwright/src/',

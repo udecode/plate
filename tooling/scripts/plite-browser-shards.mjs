@@ -49,6 +49,7 @@ const SHARED_BROWSER_PREFIXES = [
   'apps/www/src/types/',
   'apps/www/src/utils/cn.ts',
   'packages/platejs/src/test/browser-handle.ts',
+  'packages/platejs/src/test/browser-handle/',
   'packages/platejs/src/test/crash-capsule.ts',
   'packages/platejs/src/test/physics.ts',
   'packages/playwright/package.json',
