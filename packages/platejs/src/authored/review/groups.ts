@@ -17,7 +17,6 @@ import {
   isNextSiblingPath,
   isPathPrefix,
 } from '../node-helpers';
-import type { SuggestionRecord } from '../projection';
 import type { AuthoredChange } from '../types';
 import { forEachDocRoot } from '../verdict-helpers';
 import type { CollectedInlineAuthoredEntry } from './inline';
@@ -90,32 +89,6 @@ export function leafSpansTouch(
     (startParent.length > 0 && isPathPrefix(startParent, lSpan.edgeLastPath)) ||
     (endParent.length > 0 && isPathPrefix(endParent, rSpan.edgeFirstPath))
   );
-}
-
-export function toAuthoredChange(
-  s: SuggestionRecord,
-  sessionVersion: number
-): AuthoredChange {
-  const groupId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
-  const rootField = s.root !== undefined ? { root: s.root } : {};
-  return {
-    authorId: s.authorId,
-    createdAt: s.createdAt,
-    ...(s.data ? { data: s.data } : {}),
-    groupId,
-    id: s.id,
-    incarnations: [`at:${s.createdAt}`],
-    kind: s.kind,
-    path: s.path,
-    ranges: [
-      {
-        anchor: { offset: s.offset, path: s.path, ...rootField },
-        focus: { offset: s.offset + s.text.length, path: s.path, ...rootField },
-      },
-    ],
-    revision: sessionVersion,
-    text: s.text,
-  };
 }
 
 export const resolveNodeLeafRange = (

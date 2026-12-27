@@ -44,7 +44,7 @@ export const readAuthoredChangeBridge = (
   if (!hasPlugin(editor, 'authored')) return null;
   const port = editor.getPort(AuthoredPolicyPort) as
     | {
-        readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
+        readonly getView?: () => { readonly preview?: 'accepted' | 'proposed' };
         readonly reviewBridge?: AuthoredChangeBridgeLike;
       }
     | undefined;
@@ -55,13 +55,8 @@ export const readAuthoredChangeBridge = (
     groupOf: bridge.groupOf,
     outcome: bridge.outcome,
     view: () => {
-      const mode = port.getViewMode?.();
-      if (mode === 'accepted' || mode === 'proposed') {
-        return { preview: mode };
-      }
-      if (mode === 'raw') {
-        return { preview: undefined };
-      }
+      const view = port.getView?.();
+      if (view) return { preview: view.preview };
       return bridge.view?.();
     },
   };

@@ -3712,13 +3712,10 @@ function ActiveTableSurfaceView({
               openRowMenu(event.currentTarget);
             }}
             onDragStart={(event) => {
-              const authoredViewMode = hasPlugin(editor, 'authored')
-                ? (editor.getPort(AuthoredPolicyPort)?.getViewMode?.() ?? 'raw')
-                : 'raw';
-
               if (
-                authoredViewMode === 'accepted' ||
-                authoredViewMode === 'proposed'
+                hasPlugin(editor, 'authored') &&
+                editor.getPort(AuthoredPolicyPort)?.getView().preview !==
+                  undefined
               ) {
                 event.preventDefault();
                 return;

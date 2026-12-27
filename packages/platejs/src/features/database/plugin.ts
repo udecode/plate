@@ -1,6 +1,5 @@
 import {
   blocksInsert,
-  capabilityFacet,
   type CodecEntry,
   definePlugin,
   type Editor,
@@ -10,12 +9,10 @@ import {
   pluginStoreFacet,
   provide,
   renderStaticFacet,
-  type SessionHost,
   type TextNode,
   type Transaction,
 } from '../../core';
 import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
-import { registerCollabHistory } from '../../history/rebase';
 import { buildDatabaseExportTable } from './lib/databaseCalc';
 
 type OptionColor =
@@ -425,21 +422,9 @@ export function renderDatabaseStatic(
   return `<section ${attr} data-status="ready"><table><caption>${escapeHtmlText(table.title)}</caption><thead><tr>${cells(table.columns, 'th')}</tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 
-const DATABASE_HISTORY_CAPABILITY_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.database.history');
-
 /** Headless database block plugin owning the `database` void block schema and state. */
 export const DatabasePlugin = definePlugin<DatabasePluginOptions>({
   build: ({ options }) => [
-    provide(capabilityFacet, {
-      createSessionState: (host: SessionHost) => {
-        registerCollabHistory(host);
-        return { state: null };
-      },
-      hookMask: 0,
-      id: DATABASE_HISTORY_CAPABILITY_ID,
-    }),
     nodeSchema(
       {
         properties: {

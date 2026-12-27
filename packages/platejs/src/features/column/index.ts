@@ -247,7 +247,7 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
     }
     const { node, path, root } = group;
     if (
-      authored?.getMode() === 'suggesting' ||
+      authored?.getView().intent === 'propose' ||
       tx.tags.has?.('authored:propose')
     ) {
       for (let i = node.children.length - 1; i >= 0; i -= 1) {
@@ -285,7 +285,7 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
     );
     const target = live.findLast((i) => i < idx) ?? live.find((i) => i > idx);
     if (target === undefined) return false;
-    const suggesting = authored?.getMode() === 'suggesting';
+    const suggesting = authored?.getView().intent === 'propose';
     const previous = target < idx;
     let landing: Path;
     if (live.length <= 2 && !suggesting) {

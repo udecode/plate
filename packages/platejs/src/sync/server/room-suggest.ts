@@ -16,11 +16,7 @@ import { isNonNegativeSafeInt, isPlainRecord } from '../../core/step-validate';
 import type { WireEnvelopeV4 } from '../wire';
 import type { SyncGrant } from './types';
 
-const SUGGEST_ALLOWED_COLLECTIONS = new Set([
-  'authored-changes',
-  'comments',
-  'suggestions',
-]);
+const SUGGEST_ALLOWED_COLLECTIONS = new Set(['authored-changes', 'comments']);
 const PROPOSE_INSERT_OR_DELETE_KINDS = new Set(['delete', 'insert']);
 const PROPOSE_INSERT_ONLY_KINDS = new Set(['insert']);
 const QUOTE_KEYS = new Set(['exact', 'prefix', 'suffix']);

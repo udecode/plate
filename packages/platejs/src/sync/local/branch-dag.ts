@@ -1,29 +1,42 @@
 import {
-  applyStepsToValue,
+  cloneDocument,
   cloneValue,
-  type DocumentValue,
   pathEquals,
-  type Step,
-} from '../../core';
-import { cloneDocument } from '../../core/clone';
+  sameValue,
+} from '../../core/clone';
+import type { Editor } from '../../core/editor-types';
+import { transformStepLists } from '../../core/ot';
+import { buildDocumentDiffSteps } from '../../core/ot/diff';
+import { SyncApiPort } from '../../core/ports';
+import { applyStepsToValue } from '../../core/steps';
+import type { DocumentValue, Step } from '../../core/types';
+import type { SyncControllerApi } from '../client-types';
 import { encodeInjectiveFields } from '../e2ee/utf8';
-import { buildDocumentDiffSteps, transformStepLists } from '../ot';
+import { isEncryptedEnvelope } from '../wire';
+
+const extractDroppedText = (steps: readonly Step[]): string => {
+  const parts: string[] = [];
+  for (const s of steps) {
+    if (s.kind === 'spliceText' && s.insert) parts.push(s.insert);
+  }
+  return parts.join('');
+};
 
 /** Globally unique causal event identifier pairing an actor ID with a monotonic sequence number. */
-export interface EgWalkerEventId {
+export interface BranchEventId {
   readonly actor: string;
   readonly seq: number;
 }
 
 /** Anchor linking an offline event DAG to an online server revision or E2EE key epoch. */
-export interface EgWalkerBaseAnchor {
+export interface BranchBaseAnchor {
   readonly docHash?: string;
   readonly epochId?: string;
   readonly revision: number;
 }
 
 /** Internal run-boundary metadata allowing lossless splitting of coalesced spans at interior seqs. */
-export type EgWalkerSpanOpMeta =
+export type BranchSpanOpMeta =
   | Readonly<{
       readonly charLengths: readonly number[];
       readonly kind: 'text-run';
@@ -33,12 +46,12 @@ export type EgWalkerSpanOpMeta =
       readonly stepCounts: readonly number[];
     }>;
 
-/** Run-length coalesced causal event span in an Eg-walker event graph. */
-export interface EgWalkerEventSpan {
+/** Run-length coalesced causal event span in an offline branch event graph. */
+export interface BranchEventSpan {
   readonly actor: string;
-  readonly baseAnchor?: EgWalkerBaseAnchor;
-  readonly opMeta?: EgWalkerSpanOpMeta;
-  readonly parents: readonly EgWalkerEventId[];
+  readonly baseAnchor?: BranchBaseAnchor;
+  readonly opMeta?: BranchSpanOpMeta;
+  readonly parents: readonly BranchEventId[];
   readonly signature?: string;
   readonly signerPublicKey?: string;
   readonly spanLength: number;
@@ -47,14 +60,14 @@ export interface EgWalkerEventSpan {
   readonly timestamp: number;
 }
 
-/** Optional Ed25519 (or custom) signing hook attesting Eg-walker event spans. */
-export interface EgWalkerSigner {
+/** Optional Ed25519 (or custom) signing hook attesting branch DAG event spans. */
+export interface BranchSigner {
   readonly publicKey: string;
   readonly sign: (payload: Uint8Array<ArrayBuffer>) => Promise<string> | string;
 }
 
-/** Optional Ed25519 (or custom) verifier hook checking attested Eg-walker spans. */
-export interface EgWalkerVerifier {
+/** Optional Ed25519 (or custom) verifier hook checking attested branch DAG spans. */
+export interface BranchVerifier {
   readonly verify: (
     publicKey: string,
     signature: string,
@@ -63,14 +76,14 @@ export interface EgWalkerVerifier {
 }
 
 /** Tracked undo provenance remap entry eligible for early GC at critical versions. */
-export interface EgWalkerUndoProvenanceRemap {
+export interface BranchUndoProvenanceRemap {
   readonly createdAtFrontier: string;
   readonly id: string;
   readonly remappedSteps: readonly Step[];
 }
 
-/** Live steady-state memory statistics for an Eg-walker branch session. */
-export interface EgWalkerMemoryStats {
+/** Live steady-state memory statistics for an offline branch session. */
+export interface BranchMemoryStats {
   readonly coalescedOps: number;
   readonly criticalVersionCount: number;
   readonly provenanceRemaps: number;
@@ -79,60 +92,60 @@ export interface EgWalkerMemoryStats {
   readonly transientTombstones: number;
 }
 
-/** Serializable Eg-walker causal event DAG for offline persistence and peer exchange. */
-export interface SerializedEgWalkerDag {
-  readonly baseAnchor: EgWalkerBaseAnchor;
+/** Serializable causal event DAG for offline persistence and peer exchange. */
+export interface SerializedBranchDag {
+  readonly baseAnchor: BranchBaseAnchor;
   readonly baseDocument: DocumentValue;
-  readonly criticalFrontiers: readonly EgWalkerEventId[];
-  readonly frontiers: readonly EgWalkerEventId[];
-  readonly spans: readonly EgWalkerEventSpan[];
+  readonly criticalFrontiers: readonly BranchEventId[];
+  readonly frontiers: readonly BranchEventId[];
+  readonly spans: readonly BranchEventSpan[];
   readonly version: 1;
 }
 
-/** Outcome returned after merging an offline or E2EE branch via Eg-walker transient replay. */
-export interface EgWalkerMergeResult {
+/** Outcome returned after merging an offline or E2EE branch via OT DAG replay. */
+export interface BranchMergeResult {
   readonly criticalVersionReached: boolean;
   readonly document: DocumentValue;
-  readonly frontiers: readonly EgWalkerEventId[];
+  readonly droppedLocalSteps?: readonly Step[];
+  readonly frontiers: readonly BranchEventId[];
   readonly mergedSpanCount: number;
-  readonly stats: EgWalkerMemoryStats;
+  readonly stats: BranchMemoryStats;
 }
 
-/** Options for merging an incoming serialized Eg-walker DAG. */
-export interface EgWalkerMergeOptions {
+/** Options for merging an incoming serialized branch DAG. */
+export interface BranchMergeOptions {
   readonly requireSignatures?: boolean;
-  readonly verifier?: EgWalkerVerifier;
+  readonly verifier?: BranchVerifier;
 }
 
-/** Options for creating an `EgWalkerBranchSession`. */
-export interface EgWalkerBranchOptions {
+/** Options for creating an `OfflineBranchSession`. */
+export interface BranchSessionOptions {
   readonly actorId: string;
-  readonly baseAnchor?: EgWalkerBaseAnchor;
+  readonly baseAnchor?: BranchBaseAnchor;
   readonly baseDocument: DocumentValue;
-  readonly signer?: EgWalkerSigner;
-  readonly verifier?: EgWalkerVerifier;
+  readonly signer?: BranchSigner;
+  readonly verifier?: BranchVerifier;
 }
 
-const DOMAIN_EGWALKER_SPAN = 'egwalker-span-v1';
+const DOMAIN_BRANCH_SPAN = 'branch-dag-span-v1';
 
-const eventIdKey = (id: EgWalkerEventId): string => `${id.actor}:${id.seq}`;
-const spanEndSeq = (s: EgWalkerEventSpan): number =>
+const eventIdKey = (id: BranchEventId): string => `${id.actor}:${id.seq}`;
+const spanEndSeq = (s: BranchEventSpan): number =>
   s.startSeq + s.spanLength - 1;
-const spanEndId = (s: EgWalkerEventSpan): EgWalkerEventId => ({
+const spanEndId = (s: BranchEventSpan): BranchEventId => ({
   actor: s.actor,
   seq: spanEndSeq(s),
 });
-const compareEventIds = (a: EgWalkerEventId, b: EgWalkerEventId): number =>
+const compareEventIds = (a: BranchEventId, b: BranchEventId): number =>
   a.actor !== b.actor ? (a.actor < b.actor ? -1 : 1) : a.seq - b.seq;
-const canonicalFrontierKey = (frontiers: readonly EgWalkerEventId[]): string =>
+const canonicalFrontierKey = (frontiers: readonly BranchEventId[]): string =>
   [...frontiers].sort(compareEventIds).map(eventIdKey).join(',');
 
-/** Encodes canonical length-prefixed signature bytes for an Eg-walker event span. */
-function buildEgWalkerSpanPayload(
-  span: Omit<EgWalkerEventSpan, 'signature' | 'signerPublicKey'>
+function buildBranchSpanPayload(
+  span: Omit<BranchEventSpan, 'signature' | 'signerPublicKey'>
 ): Uint8Array<ArrayBuffer> {
   return encodeInjectiveFields([
-    DOMAIN_EGWALKER_SPAN,
+    DOMAIN_BRANCH_SPAN,
     span.actor,
     String(span.startSeq),
     String(span.spanLength),
@@ -143,35 +156,33 @@ function buildEgWalkerSpanPayload(
   ]);
 }
 
-/** Signs an Eg-walker event span using the provided signer hook. */
-async function signEgWalkerSpan(
-  span: EgWalkerEventSpan,
-  signer: EgWalkerSigner
-): Promise<EgWalkerEventSpan> {
+async function signBranchSpan(
+  span: BranchEventSpan,
+  signer: BranchSigner
+): Promise<BranchEventSpan> {
   return {
     ...span,
-    signature: await signer.sign(buildEgWalkerSpanPayload(span)),
+    signature: await signer.sign(buildBranchSpanPayload(span)),
     signerPublicKey: signer.publicKey,
   };
 }
 
-/** Verifies an Eg-walker event span's signature when present. */
-async function verifyEgWalkerSpan(
-  span: EgWalkerEventSpan,
-  verifier?: EgWalkerVerifier
+async function verifyBranchSpan(
+  span: BranchEventSpan,
+  verifier?: BranchVerifier
 ): Promise<boolean> {
   if (!span.signature || !span.signerPublicKey || !verifier) return false;
   return verifier.verify(
     span.signerPublicKey,
     span.signature,
-    buildEgWalkerSpanPayload(span)
+    buildBranchSpanPayload(span)
   );
 }
 
 function splitSpanAtSeq(
-  span: EgWalkerEventSpan,
+  span: BranchEventSpan,
   splitSeq: number
-): [EgWalkerEventSpan, EgWalkerEventSpan] {
+): [BranchEventSpan, BranchEventSpan] {
   const leftLen = splitSeq - span.startSeq + 1;
   const rightLen = span.spanLength - leftLen;
   const base = {
@@ -182,9 +193,9 @@ function splitSpanAtSeq(
   const pair = (
     leftSteps: readonly Step[],
     rightSteps: readonly Step[],
-    leftMeta?: EgWalkerSpanOpMeta,
-    rightMeta?: EgWalkerSpanOpMeta
-  ): [EgWalkerEventSpan, EgWalkerEventSpan] => [
+    leftMeta?: BranchSpanOpMeta,
+    rightMeta?: BranchSpanOpMeta
+  ): [BranchEventSpan, BranchEventSpan] => [
     {
       ...base,
       ...(leftMeta ? { opMeta: leftMeta } : {}),
@@ -247,9 +258,9 @@ function splitSpanAtSeq(
 }
 
 function normalizeSpansForReplay(
-  spans: readonly EgWalkerEventSpan[]
-): EgWalkerEventSpan[] {
-  const byStart = new Map<string, EgWalkerEventSpan>();
+  spans: readonly BranchEventSpan[]
+): BranchEventSpan[] {
+  const byStart = new Map<string, BranchEventSpan>();
   for (const s of spans) {
     const key = `${s.actor}:${s.startSeq}`;
     const prev = byStart.get(key);
@@ -274,7 +285,7 @@ function normalizeSpansForReplay(
       set.add(p.seq);
     }
   }
-  const out: EgWalkerEventSpan[] = [];
+  const out: BranchEventSpan[] = [];
   for (const s of deduped) {
     const pts = splits.get(s.actor);
     if (!pts || s.spanLength <= 1) {
@@ -297,17 +308,17 @@ function normalizeSpansForReplay(
 }
 
 function topologicalOrderSpans(
-  spans: readonly EgWalkerEventSpan[]
-): EgWalkerEventSpan[] {
-  const bySeq = new Map<string, EgWalkerEventSpan>();
+  spans: readonly BranchEventSpan[]
+): BranchEventSpan[] {
+  const bySeq = new Map<string, BranchEventSpan>();
   for (const s of spans) {
     for (let seq = s.startSeq; seq <= spanEndSeq(s); seq += 1) {
       bySeq.set(`${s.actor}:${seq}`, s);
     }
   }
-  const depth = new Map<EgWalkerEventSpan, number>();
-  const vis = new Set<EgWalkerEventSpan>();
-  const getDepth = (s: EgWalkerEventSpan): number => {
+  const depth = new Map<BranchEventSpan, number>();
+  const vis = new Set<BranchEventSpan>();
+  const getDepth = (s: BranchEventSpan): number => {
     const hit = depth.get(s);
     if (hit !== undefined) return hit;
     if (vis.has(s)) return 0;
@@ -328,9 +339,7 @@ function topologicalOrderSpans(
   );
 }
 
-function computeFrontiers(
-  spans: readonly EgWalkerEventSpan[]
-): EgWalkerEventId[] {
+function computeFrontiers(spans: readonly BranchEventSpan[]): BranchEventId[] {
   const referenced = new Set<string>();
   for (const s of spans) {
     for (const p of s.parents) referenced.add(eventIdKey(p));
@@ -341,7 +350,7 @@ function computeFrontiers(
     .sort(compareEventIds);
 }
 
-function isStrictlyLinear(ordered: readonly EgWalkerEventSpan[]): boolean {
+function isStrictlyLinear(ordered: readonly BranchEventSpan[]): boolean {
   if (ordered.length === 0) return true;
   if (ordered[0].parents.length > 0) return false;
   for (let i = 1; i < ordered.length; i += 1) {
@@ -355,14 +364,18 @@ function isStrictlyLinear(ordered: readonly EgWalkerEventSpan[]): boolean {
 
 function replayViaStepOt(
   baseDoc: DocumentValue,
-  ordered: readonly EgWalkerEventSpan[]
-): DocumentValue {
+  ordered: readonly BranchEventSpan[],
+  trackDroppedForActor?: string
+): { readonly document: DocumentValue; readonly droppedLocalSteps: Step[] } {
   if (isStrictlyLinear(ordered)) {
     const allSteps: Step[] = [];
     for (const s of ordered) allSteps.push(...s.steps);
-    return allSteps.length
-      ? applyStepsToValue(baseDoc, allSteps)
-      : cloneDocument(baseDoc);
+    return {
+      document: allSteps.length
+        ? applyStepsToValue(baseDoc, allSteps)
+        : cloneDocument(baseDoc),
+      droppedLocalSteps: [],
+    };
   }
   const idxByKey = new Map(
     ordered.map((s, i) => [eventIdKey(spanEndId(s)), i])
@@ -412,12 +425,55 @@ function replayViaStepOt(
   };
   let doc = cloneDocument(baseDoc);
   const applied: number[] = [];
+  const appliedStepsByIdx: Array<readonly Step[]> = [];
   for (let i = 0; i < ordered.length; i += 1) {
     const steps = rebase(i, applied);
+    appliedStepsByIdx.push(steps);
     if (steps.length > 0) doc = applyStepsToValue(doc, steps);
     applied.push(i);
   }
-  return doc;
+  const droppedLocalSteps: Step[] = [];
+  if (trackDroppedForActor !== undefined) {
+    for (let i = 0; i < ordered.length; i += 1) {
+      const span = ordered[i];
+      if (span.actor !== trackDroppedForActor || span.steps.length === 0) {
+        continue;
+      }
+      // Check against all concurrent remote spans regardless of tie-break order.
+      const concurrentRemote: number[] = [];
+      for (let k = 0; k < ordered.length; k += 1) {
+        if (
+          k !== i &&
+          ordered[k].actor !== trackDroppedForActor &&
+          !ancByIdx[i].has(k) &&
+          !ancByIdx[k].has(i)
+        ) {
+          concurrentRemote.push(k);
+        }
+      }
+      if (concurrentRemote.length === 0) continue;
+      if (appliedStepsByIdx[i].length === 0) {
+        droppedLocalSteps.push(...cloneValue([...span.steps]));
+        continue;
+      }
+      const remoteSteps: Step[] = [];
+      for (const k of concurrentRemote) {
+        remoteSteps.push(
+          ...rebase(
+            k,
+            applied.filter((idx) => idx < k && idx !== i)
+          )
+        );
+      }
+      let remDelta: readonly Step[] = remoteSteps;
+      for (const s of span.steps) {
+        const { aPrime, bPrime } = transformStepLists([s], remDelta, false);
+        remDelta = bPrime;
+        if (aPrime.length === 0) droppedLocalSteps.push(cloneValue(s));
+      }
+    }
+  }
+  return { document: doc, droppedLocalSteps };
 }
 
 /** Computes minimal fine-grained steps transforming `fromDoc` into `toDoc`. */
@@ -427,55 +483,61 @@ export const diffDocumentsToSteps = (
 ): Step[] => buildDocumentDiffSteps(fromDoc, toDoc, { fineGrained: true });
 
 /** Replays a causal event DAG from `baseDocument` using downward-closed OT induction. */
-export function replayEgWalkerDag(
+export function replayBranchDag(
   baseDocument: DocumentValue,
-  spans: readonly EgWalkerEventSpan[]
+  spans: readonly BranchEventSpan[],
+  trackDroppedForActor?: string
 ): {
   readonly document: DocumentValue;
-  readonly frontiers: readonly EgWalkerEventId[];
+  readonly droppedLocalSteps: readonly Step[];
+  readonly frontiers: readonly BranchEventId[];
   readonly peakTransientTombstones: number;
 } {
   if (spans.length === 0) {
     return {
       document: cloneDocument(baseDocument),
+      droppedLocalSteps: [],
       frontiers: [],
       peakTransientTombstones: 0,
     };
   }
   const ordered = topologicalOrderSpans(normalizeSpansForReplay(spans));
+  const replayed = replayViaStepOt(baseDocument, ordered, trackDroppedForActor);
   return {
-    document: replayViaStepOt(baseDocument, ordered),
+    document: replayed.document,
+    droppedLocalSteps: replayed.droppedLocalSteps,
     frontiers: computeFrontiers(ordered),
     peakTransientTombstones: 0,
   };
 }
 
 /**
- * Eg-walker offline/E2EE branch session maintaining zero tombstones in steady
- * state, run-length coalesced event spans, critical-version checkpoints, early
- * GC of unused undo provenance remaps, and optional Ed25519 attestation.
+ * Offline/E2EE branch session maintaining zero tombstones in steady state,
+ * run-length coalesced event spans, critical-version checkpoints, early GC of
+ * unused undo provenance remaps, and optional Ed25519 attestation.
  */
-export class EgWalkerBranchSession {
+export class OfflineBranchSession {
   private readonly actorId: string;
-  private readonly baseAnchor: EgWalkerBaseAnchor;
+  private readonly baseAnchor: BranchBaseAnchor;
   private readonly baseDocument: DocumentValue;
   private criticalDocument: DocumentValue;
-  private criticalFrontiers: EgWalkerEventId[] = [];
+  private criticalFrontiers: BranchEventId[] = [];
   private criticalSpanIndex = 0;
   private criticalVersionCount = 1;
   private currentDocument: DocumentValue;
-  private frontiers: EgWalkerEventId[] = [];
+  private frontiers: BranchEventId[] = [];
+  private lastDroppedLocalSteps: readonly Step[] = [];
   private nextSeq = 1;
   private readonly provenanceRemaps = new Map<
     string,
-    EgWalkerUndoProvenanceRemap
+    BranchUndoProvenanceRemap
   >();
-  private readonly signer?: EgWalkerSigner;
-  private readonly spans: EgWalkerEventSpan[] = [];
+  private readonly signer?: BranchSigner;
+  private readonly spans: BranchEventSpan[] = [];
   private totalCoalescedOps = 0;
-  private readonly verifier?: EgWalkerVerifier;
+  private readonly verifier?: BranchVerifier;
 
-  constructor(options: EgWalkerBranchOptions) {
+  constructor(options: BranchSessionOptions) {
     this.actorId = options.actorId;
     this.baseAnchor = options.baseAnchor ?? { revision: 0 };
     this.baseDocument = cloneDocument(options.baseDocument);
@@ -486,14 +548,14 @@ export class EgWalkerBranchSession {
   }
 
   static fromSerialized(
-    serialized: SerializedEgWalkerDag,
+    serialized: SerializedBranchDag,
     options: Readonly<{
       readonly actorId: string;
-      readonly signer?: EgWalkerSigner;
-      readonly verifier?: EgWalkerVerifier;
+      readonly signer?: BranchSigner;
+      readonly verifier?: BranchVerifier;
     }>
-  ): EgWalkerBranchSession {
-    const session = new EgWalkerBranchSession({
+  ): OfflineBranchSession {
+    const session = new OfflineBranchSession({
       actorId: options.actorId,
       baseAnchor: serialized.baseAnchor,
       baseDocument: serialized.baseDocument,
@@ -526,10 +588,7 @@ export class EgWalkerBranchSession {
     }
   }
 
-  private advanceAfterSpan(
-    span: EgWalkerEventSpan,
-    bumpCritical: boolean
-  ): void {
+  private advanceAfterSpan(span: BranchEventSpan, bumpCritical: boolean): void {
     const wasDivergent = this.frontiers.length > 1;
     this.nextSeq += 1;
     this.totalCoalescedOps += 1;
@@ -544,23 +603,25 @@ export class EgWalkerBranchSession {
   }
 
   private replayCurrentSpans(canUseCriticalSuffix = false): void {
-    const replayed = replayEgWalkerDag(
+    const replayed = replayBranchDag(
       canUseCriticalSuffix ? this.criticalDocument : this.baseDocument,
       canUseCriticalSuffix
         ? this.spans.slice(this.criticalSpanIndex)
-        : this.spans
+        : this.spans,
+      this.actorId
     );
     this.currentDocument = replayed.document;
+    this.lastDroppedLocalSteps = replayed.droppedLocalSteps;
     this.frontiers = canUseCriticalSuffix
       ? [...computeFrontiers(normalizeSpansForReplay(this.spans))]
       : [...replayed.frontiers];
   }
 
   getDocument = (): DocumentValue => cloneDocument(this.currentDocument);
-  getFrontiers = (): readonly EgWalkerEventId[] => cloneValue(this.frontiers);
-  getBaseAnchor = (): EgWalkerBaseAnchor => cloneValue(this.baseAnchor);
+  getFrontiers = (): readonly BranchEventId[] => cloneValue(this.frontiers);
+  getBaseAnchor = (): BranchBaseAnchor => cloneValue(this.baseAnchor);
 
-  getMemoryStats(): EgWalkerMemoryStats {
+  getMemoryStats(): BranchMemoryStats {
     return {
       coalescedOps: this.totalCoalescedOps,
       criticalVersionCount: this.criticalVersionCount,
@@ -574,7 +635,7 @@ export class EgWalkerBranchSession {
   private createRawSpan(
     steps: readonly Step[],
     timestamp: number
-  ): EgWalkerEventSpan {
+  ): BranchEventSpan {
     return {
       actor: this.actorId,
       baseAnchor: this.baseAnchor,
@@ -586,10 +647,7 @@ export class EgWalkerBranchSession {
     };
   }
 
-  appendLocal(
-    steps: readonly Step[],
-    timestamp = Date.now()
-  ): EgWalkerEventSpan {
+  appendLocal(steps: readonly Step[], timestamp = Date.now()): BranchEventSpan {
     const filtered = steps.filter((s) => s.kind !== 'setSelection');
     if (filtered.length > 0) {
       this.currentDocument = applyStepsToValue(this.currentDocument, filtered);
@@ -615,7 +673,7 @@ export class EgWalkerBranchSession {
         nextStep.offset === prevStep.offset + prevStep.insert.length &&
         (!last.opMeta || last.opMeta.kind === 'text-run')
       ) {
-        const updated: EgWalkerEventSpan = {
+        const updated: BranchEventSpan = {
           ...last,
           opMeta: {
             charLengths: [
@@ -635,7 +693,7 @@ export class EgWalkerBranchSession {
         return cloneValue(updated);
       }
       if (last.opMeta?.kind !== 'text-run') {
-        const updated: EgWalkerEventSpan = {
+        const updated: BranchEventSpan = {
           ...last,
           opMeta: {
             kind: 'step-runs',
@@ -663,15 +721,15 @@ export class EgWalkerBranchSession {
 
   async appendLocalSigned(
     steps: readonly Step[],
-    signer: EgWalkerSigner | undefined = this.signer,
+    signer: BranchSigner | undefined = this.signer,
     timestamp = Date.now()
-  ): Promise<EgWalkerEventSpan> {
+  ): Promise<BranchEventSpan> {
     const filtered = steps.filter((s) => s.kind !== 'setSelection');
     if (filtered.length > 0) {
       this.currentDocument = applyStepsToValue(this.currentDocument, filtered);
     }
     const raw = this.createRawSpan(filtered, timestamp);
-    const signed = signer ? await signEgWalkerSpan(raw, signer) : raw;
+    const signed = signer ? await signBranchSpan(raw, signer) : raw;
     this.spans.push(signed);
     this.advanceAfterSpan(signed, true);
     return cloneValue(signed);
@@ -696,7 +754,7 @@ export class EgWalkerBranchSession {
     return evicted;
   }
 
-  serialize(): SerializedEgWalkerDag {
+  serialize(): SerializedBranchDag {
     return {
       baseAnchor: cloneValue(this.baseAnchor),
       baseDocument: cloneDocument(this.baseDocument),
@@ -708,9 +766,9 @@ export class EgWalkerBranchSession {
   }
 
   async mergeBranch(
-    remote: SerializedEgWalkerDag,
-    options?: EgWalkerMergeOptions
-  ): Promise<EgWalkerMergeResult> {
+    remote: SerializedBranchDag,
+    options?: BranchMergeOptions
+  ): Promise<BranchMergeResult> {
     const verifier = options?.verifier ?? this.verifier;
     const requireSignatures = options?.requireSignatures ?? false;
     const existingByStart = new Map(
@@ -730,10 +788,10 @@ export class EgWalkerBranchSession {
     for (const inc of remote.spans) {
       if (
         (requireSignatures || (verifier && inc.signature)) &&
-        !(await verifyEgWalkerSpan(inc, verifier))
+        !(await verifyBranchSpan(inc, verifier))
       ) {
         throw new Error(
-          `Eg-walker span signature verification failed for ${inc.actor}:${inc.startSeq}`
+          `Branch DAG span signature verification failed for ${inc.actor}:${inc.startSeq}`
         );
       }
       const key = `${inc.actor}:${inc.startSeq}`;
@@ -781,9 +839,119 @@ export class EgWalkerBranchSession {
     return {
       criticalVersionReached,
       document: cloneDocument(this.currentDocument),
+      ...(this.lastDroppedLocalSteps.length > 0
+        ? { droppedLocalSteps: cloneValue([...this.lastDroppedLocalSteps]) }
+        : {}),
       frontiers: cloneValue(this.frontiers),
       mergedSpanCount,
       stats: this.getMemoryStats(),
     };
   }
+}
+
+/**
+ * Merges a serialized offline branch DAG into a synced editor using ID+content
+ * LIS diffing and OT replay, preserving any dropped local edits in `sync.kept()`.
+ */
+export async function mergeOfflineBranch(
+  editor: Editor,
+  remoteDag: SerializedBranchDag,
+  mergeOptions?: BranchMergeOptions
+): Promise<BranchMergeResult> {
+  const sync = editor.getPort(SyncApiPort) as SyncControllerApi | undefined;
+  if (!sync) {
+    throw new Error(
+      'SyncPlugin is not installed on this editor. Add SyncPlugin before calling mergeOfflineBranch.'
+    );
+  }
+  const startVersion = editor.state.version;
+  const currentDoc = editor.state.doc;
+  const actorId = sync.getActorId();
+  const pendingOutbound = sync.getPendingOutbound();
+  const committedLog = sync.getCommittedLog();
+  const session = new OfflineBranchSession({
+    actorId,
+    baseAnchor: remoteDag.baseAnchor,
+    baseDocument: remoteDag.baseDocument,
+    verifier: mergeOptions?.verifier,
+  });
+  const pendingKeys = new Set(
+    pendingOutbound.map((e) => `${e.actorId}:${e.clientSeq}`)
+  );
+  const committedAfterAnchor = committedLog
+    .filter(
+      (env) =>
+        (env.revision ?? 0) > remoteDag.baseAnchor.revision &&
+        !pendingKeys.has(`${env.actorId}:${env.clientSeq}`)
+    )
+    .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
+  for (const env of [...committedAfterAnchor, ...pendingOutbound]) {
+    if (!isEncryptedEnvelope(env) && env.steps.length > 0) {
+      session.appendLocal(env.steps, env.timestamp);
+    }
+  }
+  const replayedLocal = session.getDocument();
+  if (!sameValue(replayedLocal, currentDoc)) {
+    const localDiff = buildDocumentDiffSteps(replayedLocal, currentDoc, {
+      fineGrained: true,
+    });
+    if (localDiff.length > 0) session.appendLocal(localDiff);
+  }
+  const result = await session.mergeBranch(remoteDag, mergeOptions);
+  let deltaSteps: readonly Step[] = buildDocumentDiffSteps(
+    currentDoc,
+    result.document,
+    {
+      fineGrained: true,
+    }
+  );
+  const hadIntervening =
+    editor.state.version !== startVersion ||
+    !sameValue(editor.state.doc, currentDoc);
+  if (deltaSteps.length > 0 && hadIntervening) {
+    const interveningSteps = buildDocumentDiffSteps(
+      currentDoc,
+      editor.state.doc,
+      {
+        fineGrained: true,
+      }
+    );
+    if (interveningSteps.length > 0) {
+      deltaSteps = transformStepLists(
+        deltaSteps,
+        interveningSteps,
+        'pending'
+      ).aPrime;
+    }
+  }
+  if (deltaSteps.length > 0) {
+    editor.tx(
+      (tx) => {
+        for (const step of deltaSteps) tx.pushStep(step);
+      },
+      { origin: 'sync:offline-merge' }
+    );
+  }
+  if (result.droppedLocalSteps && result.droppedLocalSteps.length > 0) {
+    const stepsCopy = cloneValue([...result.droppedLocalSteps]);
+    const text = extractDroppedText(stepsCopy);
+    sync.pushKept(
+      {
+        createdAt: Date.now(),
+        exportChange: () => ({
+          baseRevision: remoteDag.baseAnchor.revision,
+          steps: cloneValue(stepsCopy),
+        }),
+        id: `kept:offline-merge:${remoteDag.baseAnchor.revision}:${Date.now()}`,
+        preview:
+          text.length > 80
+            ? `${text.slice(0, 79)}…`
+            : text || 'offline-merge-conflict',
+        reason: { kind: 'conflict' },
+        text,
+      },
+      stepsCopy
+    );
+  }
+  return result;
 }

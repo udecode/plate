@@ -1,5 +1,5 @@
 import { cloneStateValue, createNullProtoRecord, sameValue } from './clone';
-import { EDITOR_INTERNALS } from './commit-pipeline';
+import { EDITOR_INTERNALS } from './editor-internals';
 import type { Editor } from './editor-types';
 import { facet } from './facet';
 import { pluginStoreFacet, type StateStore } from './facets';
@@ -12,7 +12,7 @@ import {
   makeSub,
 } from './plugin-utils';
 import { EDITOR_PLUGIN_STORES } from './ports';
-import { readStateOf } from './reader';
+import { readStateOf } from './read-state';
 
 export type { StateStore };
 

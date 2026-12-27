@@ -306,22 +306,10 @@ const IMAGE_URL_EXT_RE =
   /^https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i;
 
 function editsPlainly(editor: Editor) {
-  const view = getEditorViewAuthored(editor);
-  const authoredPort = editor.getPort(AuthoredPolicyPort) as
-    | {
-        readonly getMode?: () => string;
-        readonly getViewMode?: () => string;
-      }
-    | undefined;
-  const viewMode = authoredPort?.getViewMode?.();
-  return (
-    !view?.preview &&
-    view?.intent !== 'propose' &&
-    viewMode !== 'accepted' &&
-    viewMode !== 'proposed' &&
-    authoredPort?.getMode?.() !== 'suggesting' &&
-    !editor.state.readOnly
-  );
+  const view =
+    getEditorViewAuthored(editor) ??
+    editor.getPort(AuthoredPolicyPort)?.getView();
+  return !view?.preview && view?.intent !== 'propose' && !editor.state.readOnly;
 }
 function mediaPasteRule(
   type: 'image' | 'mediaEmbed',
@@ -2091,12 +2079,11 @@ export const MediaGuardPlugin =
         isImageUploadDraft(nodesGet(ed, key)?.[0]);
 
       const isProposingOrPreview = (ed: Editor): boolean => {
-        const authored = ed.getPort(AuthoredPolicyPort);
-        if (authored?.getMode() === 'suggesting') return true;
-        const viewAuthored = getEditorViewAuthored(ed);
+        const view =
+          getEditorViewAuthored(ed) ??
+          ed.getPort(AuthoredPolicyPort)?.getView();
         return Boolean(
-          viewAuthored &&
-          (viewAuthored.intent === 'propose' || 'preview' in viewAuthored)
+          view && (view.intent === 'propose' || view.preview !== undefined)
         );
       };
 

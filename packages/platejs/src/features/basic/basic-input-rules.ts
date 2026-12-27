@@ -1,5 +1,4 @@
 import {
-  AuthoredPolicyPort,
   type Descendant,
   type Editor,
   isElementNode,
@@ -375,33 +374,22 @@ export const HorizontalRuleRules =
         }
         return (
           editor.tx((tx) => {
-            const suggesting =
-              editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting';
-            if (suggesting) {
-              nodesReplaceChildren(tx, [], {
-                at: parentPath,
-                count: 1,
-                index: blockIdx,
-                root: point.root,
-              });
-            } else {
-              for (let i = block.children.length - 1; i >= 0; i--) {
-                const leaf = block.children[i];
-                if (isTextNode(leaf)) {
-                  textDeleteAt(
-                    tx,
-                    { offset: 0, path: [...blockPath, i] },
-                    leaf.text.length,
-                    point.root
-                  );
-                }
+            for (let i = block.children.length - 1; i >= 0; i--) {
+              const leaf = block.children[i];
+              if (isTextNode(leaf)) {
+                textDeleteAt(
+                  tx,
+                  { offset: 0, path: [...blockPath, i] },
+                  leaf.text.length,
+                  point.root
+                );
               }
-              nodesSet(
-                tx,
-                { type: 'horizontalRule' },
-                { at: blockPath, root: point.root }
-              );
             }
+            nodesSet(
+              tx,
+              { type: 'horizontalRule' },
+              { at: blockPath, root: point.root }
+            );
             const parent = parentPath.length
               ? nodesGet(tx, parentPath, point.root)?.[0]
               : undefined;
@@ -411,16 +399,13 @@ export const HorizontalRuleRules =
                 : (tx.schema.rootConstraint?.remainderDefault?.type ??
                   fallback?.type);
             const following = tx.schema.create(type ?? 'paragraph');
-            nodesInsert(
-              tx,
-              suggesting
-                ? [tx.schema.create('horizontalRule'), following]
-                : [following],
-              { at: [...parentPath, blockIdx + 1], root: point.root }
-            );
+            nodesInsert(tx, [following], {
+              at: [...parentPath, blockIdx + 1],
+              root: point.root,
+            });
             const nextPoint = pointsStart(
               tx,
-              [...parentPath, blockIdx + (suggesting ? 2 : 1)],
+              [...parentPath, blockIdx + 1],
               point.root
             );
             if (nextPoint) selectCaret(tx, nextPoint, point.root);

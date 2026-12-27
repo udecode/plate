@@ -1,4 +1,5 @@
 import {
+  AuthoredPolicyPort,
   type Commit as EditorCommit,
   type Descendant,
   type Editor as RuntimeAnyEditor,
@@ -514,6 +515,7 @@ export const reconcileVnextInkLifecycle = (
   if (tx.tags?.has?.('ink:reconciled')) {
     return;
   }
+  if (owner.getPort(AuthoredPolicyPort)?.isTxProposing?.()) return;
 
   const { steps } = tx;
 

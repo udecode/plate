@@ -11,6 +11,7 @@ import {
   selectionGet,
   textDelete,
   textInsertAt,
+  valueGet,
 } from '../../core';
 import { isPlainTextPaste } from '../../core/transfer-formats';
 import { resolveEditorFromTarget } from '../../core/tx-internal';
@@ -62,13 +63,12 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
       const committed = editor.tx(
         (tx) => {
           const curSel = tx.selection();
-          if (!curSel || curSel.kind !== 'text') {
-            const rootNodes = getDocRootNodes(tx.getValue(), docRoot);
-            if (
-              rootNodes.every(
-                (n) => isVoidElementLike(editor, n) || isStruckNode(n)
-              )
-            ) {
+          const rootNodes = getDocRootNodes(tx.getValue(), docRoot);
+          const allVoidOrStruck = rootNodes.every(
+            (n) => isVoidElementLike(editor, n) || isStruckNode(n)
+          );
+          if (!curSel || curSel.kind !== 'text' || allVoidOrStruck) {
+            if (allVoidOrStruck) {
               const toInsert = nodes.every(isTextNode)
                 ? [{ children: nodes, type: 'paragraph' }]
                 : nodes;
@@ -175,10 +175,12 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
   };
 
   const isSuggestingNow = (): boolean => {
-    const viewAuthored = getEditorViewAuthored(editor);
-    return viewAuthored
-      ? 'intent' in viewAuthored && viewAuthored.intent === 'propose'
-      : getPort()?.getMode?.() === 'suggesting';
+    const viewAuthored = getEditorViewAuthored(editor) ?? getPort()?.getView();
+    return Boolean(
+      viewAuthored &&
+      'intent' in viewAuthored &&
+      viewAuthored.intent === 'propose'
+    );
   };
 
   const replaceDecodedSlice = (
@@ -210,6 +212,22 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
           ? replaceDecodedSlice(decoded, tracker)
           : insertDecodedFragment(decoded.content, tracker);
       if (handled) return true;
+    }
+  }
+  const plainText =
+    typeof dt?.getData === 'function' ? dt.getData('text/plain') : '';
+  if (plainText) {
+    const sel = selectionGet(editor);
+    const docRoot = getSelectionRoot(sel);
+    const rootNodes = getDocRootNodes(valueGet(editor), docRoot);
+    if (
+      rootNodes.every((n) => isVoidElementLike(editor, n) || isStruckNode(n))
+    ) {
+      const paragraphs: Descendant[] = plainText
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map((line) => ({ children: [{ text: line }], type: 'paragraph' }));
+      if (insertDecodedFragment(paragraphs, tracker)) return true;
     }
   }
   if (!tracker) return runNext();

@@ -316,3 +316,54 @@ export function hasSameLeafMarks(a: Descendant, b: Descendant): boolean {
   for (const k of objKeys(b)) if (k !== 'text' && b[k] !== undefined) n -= 1;
   return n === 0;
 }
+
+type RootRefVisitor = (
+  root: string,
+  owner: ElementNode,
+  slot: string,
+  ownerRoot: string | undefined,
+  path: Path
+) => boolean | undefined;
+
+function visitRootRefs(
+  nodes: readonly Descendant[],
+  visit: RootRefVisitor,
+  owner?: string,
+  incContent = false,
+  pre: Path = []
+): boolean {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (!isElementNode(n)) continue;
+    const p = [...pre, i];
+    for (const refs of incContent
+      ? [n.childRoots, n.contentRoots]
+      : [n.childRoots]) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [sl, ref] of objEntries(refs)) {
+        if (typeof ref === 'string' && visit(ref, n, sl, owner, p)) return true;
+      }
+    }
+    if (
+      n.children.length &&
+      visitRootRefs(n.children, visit, owner, incContent, p)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export const visitAllRootRefs = (
+  nodes: readonly Descendant[],
+  roots: Readonly<Record<string, unknown>> | undefined,
+  visit: RootRefVisitor,
+  incContent = false
+): boolean =>
+  visitRootRefs(nodes, visit, undefined, incContent) ||
+  Boolean(
+    roots &&
+    objEntries(roots).some(
+      ([nm, l]) => Array.isArray(l) && visitRootRefs(l, visit, nm, incContent)
+    )
+  );

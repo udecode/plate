@@ -170,15 +170,10 @@ const readAuthoredView = (
 
   if (viewAuthored) return viewAuthored;
   try {
-    const port = editor.getPort(AuthoredPolicyPort) as
-      | { readonly getMode?: () => string; readonly getViewMode?: () => string }
-      | undefined;
-    const viewMode = port?.getViewMode?.();
-
-    if (viewMode === 'accepted' || viewMode === 'proposed') {
-      return { preview: viewMode };
+    const view = editor.getPort(AuthoredPolicyPort)?.getView();
+    if (view && (view.preview !== undefined || view.intent === 'propose')) {
+      return view;
     }
-    if (port?.getMode?.() === 'suggesting') return { intent: 'propose' };
   } catch {
     // ignore
   }

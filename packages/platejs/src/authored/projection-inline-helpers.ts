@@ -21,7 +21,7 @@ import {
   readMarkBeforeValue,
   sameAllLeafProps,
 } from './node-helpers';
-import type { AuthoredFormatProjection } from './projection-suggestions';
+import type { AuthoredFormatProjection } from './types';
 import {
   firstNonEmptyString,
   getAuthoredMarkVerdictOutcome,
@@ -103,34 +103,6 @@ export function collectInlineMarkKinds(
       if (rawId) namedPendingIds.add(`authored:${rawId}`);
       else anonCount.value += 1;
     }
-  }
-
-  let hasBareSuggestion = node.suggestion === true;
-  let hasExplicitLegacyKey = false;
-  for (const key of Object.keys(node)) {
-    if (!key.startsWith('suggestion_')) continue;
-    const entry = node[key];
-    if (entry === true) {
-      hasBareSuggestion = true;
-      hasExplicitLegacyKey = true;
-      namedPendingIds.add(`legacy:${key}`);
-    } else if (
-      isPlainRec(entry) &&
-      (entry.type === 'insert' || entry.type === 'delete')
-    ) {
-      if (entry.type === 'insert') hasInsert = true;
-      else hasDelete = true;
-      hasExplicitLegacyKey = true;
-      namedPendingIds.add(`legacy:${key}`);
-    }
-  }
-  if (hasBareSuggestion && !hasDelete) {
-    hasInsert = true;
-    if (node.suggestion === true && !hasExplicitLegacyKey) anonCount.value += 1;
-  }
-  if (isElementNode(node) && node.type === 'suggestion') {
-    hasInsert = true;
-    anonCount.value += 1;
   }
 
   return {

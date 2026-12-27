@@ -7,17 +7,13 @@ import {
   selectionRoot,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import {
-  readPreAuthoredView,
-  readVisibleEditorSuggestionsFromPreView,
-} from '../pre-view';
+import { readPreAuthoredView } from '../pre-view';
 import type { AuthoredChange, AuthoredChangeGroup } from '../types';
 import { getEffectiveAuthoredViewMode } from './filter';
 import {
   assignLiveGroups,
   inlineToAuthoredChange,
   resolveNodeLeafRange,
-  toAuthoredChange,
 } from './groups';
 import { collectAllInlineAuthored, groupAllAuthoredItems } from './inline';
 
@@ -89,10 +85,6 @@ export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
     ) {
       return changesCache;
     }
-    const fromRecords = readVisibleEditorSuggestionsFromPreView(
-      preView,
-      rawDoc
-    ).map((s) => toAuthoredChange(s, sessionVersion));
     const preDoc: DocumentValue = {
       children: preView.children,
       ...(Object.keys(preView.roots).length > 0
@@ -119,12 +111,9 @@ export function createAuthoredEditorCache(editor: Editor): AuthoredEditorCache {
       }
     }
     const groupedAll = assignLiveGroups(
-      [
-        ...fromRecords,
-        ...inlineCollected.map((entry) =>
-          inlineToAuthoredChange(entry, sessionVersion)
-        ),
-      ],
+      inlineCollected.map((entry) =>
+        inlineToAuthoredChange(entry, sessionVersion)
+      ),
       preDoc
     );
     const byIncarnation = new Map<string, Map<string, AuthoredChange>>();

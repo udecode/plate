@@ -9,14 +9,14 @@ import {
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
-  pathEquals,
   type PluginHandle,
   provide,
-  type Step,
   SyncEventPort,
   SyncPolicyPort,
 } from '../core';
 import { findEdgeTextPointIn } from '../core/node-query';
+import { appendComposedSteps } from '../core/ot';
+import { buildDocumentDiffSteps } from '../core/ot/diff';
 import { isTrustedEditorInit } from '../core/trusted-remote';
 import { SyncApiPort, SyncApiResolverPort } from './api';
 import {
@@ -29,7 +29,6 @@ import {
 import {
   acknowledgeServerEnvelope,
   applyRemoteEnvelope,
-  mergeOfflineBranch,
   recordCommittedLogEntry,
   rejectPendingEnvelope,
   selectiveUndoForActor,
@@ -69,97 +68,7 @@ import {
   type SyncPresenceMeta,
 } from './contracts';
 import { UTF8_DECODER, UTF8_ENCODER } from './e2ee/utf8';
-import {
-  appendComposedSteps,
-  buildDocumentDiffSteps,
-  transformStepLists,
-} from './ot';
 import { isEncryptedEnvelope, packWireV4, type WireEnvelopeV4 } from './wire';
-
-function rebaseSyncHistorySteps(
-  entrySteps: Step[],
-  remoteSteps: readonly Step[]
-): Step[] {
-  if (!entrySteps.length) return entrySteps;
-  let cur = entrySteps;
-  for (const r of remoteSteps) {
-    if (r.kind === 'setSelection') continue;
-    const filtered = cur.filter((l) => {
-      if (
-        l.kind === 'joinNodes' &&
-        r.kind === 'spliceChildren' &&
-        l.root === r.root
-      ) {
-        const idx = l.path.at(-1) ?? 0;
-        if (
-          idx > 0 &&
-          pathEquals(r.path, l.path.slice(0, -1)) &&
-          ((r.index <= idx - 1 && r.index + r.removed.length > idx - 1) ||
-            (r.index === idx && r.insert.length > 0))
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
-    if (
-      r.kind === 'spliceText' &&
-      !r.removed &&
-      filtered.some(
-        (l) =>
-          l.kind === 'splitNode' &&
-          l.root === r.root &&
-          pathEquals(l.path, r.path) &&
-          r.offset === l.position
-      )
-    ) {
-      continue;
-    }
-    cur = transformStepLists(filtered, [r], false).aPrime.filter(
-      (s) =>
-        !(
-          s.kind === 'moveNode' &&
-          s.fromRoot === s.toRoot &&
-          pathEquals(s.from, s.to)
-        )
-    );
-    if (!cur.length) break;
-  }
-  return cur;
-}
-
-function rebaseLinearStacks(
-  u: any[],
-  r: any[],
-  steps: readonly Step[],
-  stepOps: {
-    invertSteps: (steps: readonly Step[]) => Step[];
-    mapSelection: (sel: any, step: Step) => any;
-  }
-) {
-  for (let si = 0; si < 2; si += 1) {
-    const st = si ? r : u;
-    for (let i = st.length - 1; i >= 0; i -= 1) {
-      const e = st[i];
-      const prevInv = stepOps.invertSteps(e.steps);
-      const rebased = rebaseSyncHistorySteps(si ? e.steps : prevInv, steps);
-      const adjusted = e.replayGuard
-        ? e.replayGuard.rebase(
-            steps,
-            si ? stepOps.invertSteps(rebased) : rebased
-          )
-        : si
-          ? stepOps.invertSteps(rebased)
-          : rebased;
-      if (adjusted) e.steps = stepOps.invertSteps(adjusted);
-      for (const c of steps) {
-        e.selectionBefore = stepOps.mapSelection(e.selectionBefore, c);
-        e.selectionAfter = stepOps.mapSelection(e.selectionAfter, c);
-      }
-      if (!e.steps.length) st.splice(i, 1);
-    }
-  }
-}
 
 /** Creates the sync capability slot attached by `SyncPlugin`. */
 export function createSyncCapability(
@@ -281,7 +190,6 @@ export function createSyncCapability(
           resolveEffectiveActorAccess(ctx, targetActor),
         getRevision: () => state.revision,
         isReadOnly: () => isReadOnlyAccess(ctx),
-        rebaseLinearStacks,
         recoverRemoteReplay: (
           schema: any,
           bv: any,
@@ -373,7 +281,10 @@ export function createSyncCapability(
                 ) => T;
               })
             | undefined = host.getPort(AuthoredPolicyPort);
-          if (action === 'apply' && authoredPort?.getMode() === 'suggesting') {
+          if (
+            action === 'apply' &&
+            authoredPort?.getView().intent === 'propose'
+          ) {
             return refuse('suggesting');
           }
           const withViewAuthored =
@@ -483,8 +394,6 @@ export function createSyncCapability(
         getRevision: () => state.revision,
         isReadOnly: () => isReadOnlyAccess(ctx),
         kept: (): readonly SyncKeptItem[] => ctx.cachedKept,
-        mergeOfflineBranch: (remoteDag, mergeOptions) =>
-          mergeOfflineBranch(ctx, remoteDag, mergeOptions),
         pushKept: (item, steps) => pushKeptEntry(ctx, item, steps),
         receiveRemote: (envelope, cipher) =>
           api.applyRemoteEnvelope(envelope, cipher),

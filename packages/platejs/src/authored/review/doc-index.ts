@@ -1,27 +1,6 @@
-import type { Descendant, DocumentValue, Path, ReadView } from '../../core';
-import {
-  filterSuggestionsByPreView,
-  prepareAuthoredProjection,
-} from '../pre-view';
-import type { SuggestionRecord } from '../projection';
+import type { Descendant, DocumentValue, ReadView } from '../../core';
+import { prepareAuthoredProjection } from '../pre-view';
 import type { AuthoredReview } from '../types';
-import { walkDocPreOrder } from '../verdict-helpers';
-
-export function findNodeLocationInDoc(
-  doc: DocumentValue,
-  node: object
-): { readonly path: Path; readonly root?: string } | null {
-  let hit: { readonly path: Path; readonly root?: string } | null = null;
-  walkDocPreOrder(doc, (cur, path, root) => {
-    if (hit) return true;
-    if (cur === node) {
-      hit = root === undefined ? { path } : { path, root };
-      return true;
-    }
-    return false;
-  });
-  return hit;
-}
 
 export interface AuthoredDocIndex {
   readonly maskedBlocks?: {
@@ -29,18 +8,8 @@ export interface AuthoredDocIndex {
     readonly roots: ReadonlyMap<string, ReadonlySet<number>>;
   };
   readonly rawDoc: DocumentValue;
-  rawNodeLocations: WeakMap<
-    object,
-    { readonly path: Path; readonly root?: string }
-  > | null;
   readonly readDoc: DocumentValue;
-  readNodeLocations: WeakMap<
-    object,
-    { readonly path: Path; readonly root?: string }
-  > | null;
   readonly reviewCache: WeakMap<object, AuthoredReview>;
-  readonly suggestions: readonly SuggestionRecord[];
-  suggestionsByPath: Map<string, SuggestionRecord[]> | null;
   readonly viewMode: 'accepted' | 'proposed' | 'raw';
 }
 
@@ -58,21 +27,6 @@ const AUTHORED_DOC_INDEX_CACHE = new WeakMap<
   DocumentValue,
   AuthoredDocIndexCacheEntry[]
 >();
-
-export function buildDocNodeLocationMap(
-  doc: DocumentValue
-): WeakMap<object, { readonly path: Path; readonly root?: string }> {
-  const map = new WeakMap<
-    object,
-    { readonly path: Path; readonly root?: string }
-  >();
-  walkDocPreOrder(doc, (cur, path, root) => {
-    if (!map.has(cur)) {
-      map.set(cur, root === undefined ? { path } : { path, root });
-    }
-  });
-  return map;
-}
 
 export function getOrBuildAuthoredDocIndex(
   rawDoc: DocumentValue,
@@ -105,16 +59,8 @@ export function getOrBuildAuthoredDocIndex(
   const index: AuthoredDocIndex = {
     ...(maskedBlocks ? { maskedBlocks } : {}),
     rawDoc,
-    rawNodeLocations: null,
     readDoc,
-    readNodeLocations: null,
     reviewCache: new WeakMap(),
-    suggestions: filterSuggestionsByPreView(
-      rawDoc.children,
-      rawDoc.roots,
-      preView as ReadView
-    ),
-    suggestionsByPath: null,
     viewMode,
   };
   if (!entries) {

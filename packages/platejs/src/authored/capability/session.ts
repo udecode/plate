@@ -1,17 +1,12 @@
 import {
-  applyStep,
   applyStepsToValue,
   type CapabilitySlot,
-  cloneValue,
   type DocumentValue,
   type Editor,
-  isSafeObjectKey,
   LockPolicyPort,
   type Path,
-  pathEquals,
   type ReadView,
   type Step,
-  type Transaction,
 } from '../../core';
 import { normalizeRoot } from '../../core/step-validate';
 import type { ViewAuthoredState } from '../../core/view-authored-state';
@@ -19,22 +14,16 @@ import {
   AUTHORED_CAPABILITY_ID,
   type AuthoredApi,
   type AuthoredOptions,
-  type AuthoredProposeOptions,
   type AuthoredState,
 } from '../contracts';
+import { getAuthoredEntries, getMarkChangeId } from '../node-helpers';
 import type { PasteTracker } from '../paste';
-import { prepareAuthoredProjection, toReadView } from '../pre-view';
-import { readSuggestionsFromValue, type SuggestionRecord } from '../projection';
-import { buildRemapRecordSteps, seedNextSuggestionId } from '../remap';
 import type {
-  AuthoredOutcome,
   AuthoredRefusal,
   AuthoredRewindTarget,
+  AuthoredView,
 } from '../types';
-import {
-  makeDeleteSuggestionStep,
-  readVerdictOutcomeFromMap,
-} from '../verdict-helpers';
+import { readVerdictOutcomeFromMap, walkDocPreOrder } from '../verdict-helpers';
 
 type AuthoredCapabilityHost = Parameters<
   CapabilitySlot<AuthoredState, AuthoredApi>['createSessionState']
@@ -42,12 +31,18 @@ type AuthoredCapabilityHost = Parameters<
 
 const MAX_DECISION_REWIND_ENTRIES = 100;
 
-type DecisionRewindEntry = {
+export type DecisionRewindEntry = {
   readonly changeIds: ReadonlySet<string>;
   readonly inverseSteps: readonly Step[];
   rewound: boolean;
   readonly stepId: string;
 };
+
+interface PendingProposeSpec {
+  readonly authorId?: string;
+  readonly changeId: string;
+  readonly data?: Readonly<Record<string, unknown>>;
+}
 
 export function pushDecisionRewindEntry(
   session: AuthoredSession,
@@ -70,34 +65,57 @@ export function pushDecisionRewindEntry(
 
 export interface AuthoredSession {
   activeAuthorOverride: string | undefined;
-  activeRawTxRestorer: (() => () => void) | null;
-  activeTx: {
-    readonly pushStep: Transaction['pushStep'];
-    readonly tx: Transaction;
-  } | null;
-  activeTxProposeActivator: ((opts?: AuthoredProposeOptions) => string) | null;
-  allowInternalDecide: boolean;
-  allowInternalInlineAuthored: boolean;
-  allowInternalSuggestRecord: boolean;
   authorOverride: string | undefined;
+  readonly bypassedStepIndices: Set<number>;
   decidingDepth: number;
   readonly decisionRewindStack: DecisionRewindEntry[];
   readonly host: AuthoredCapabilityHost;
-  inInternalRemap: boolean;
   lastTimestamp: number;
   nextRewindStepSeq: number;
   readonly options: AuthoredOptions;
   readonly pasteState: PasteTracker;
+  pendingPropose: PendingProposeSpec | null;
   readonly refusalListeners: Set<(refusal: AuthoredRefusal) => void>;
-  readonly remappedStepObjects: WeakSet<Step>;
   sessionHasInlineAuthored: boolean | null;
   readonly state: AuthoredState;
-  readonly trustedRemapSteps: WeakSet<Step>;
-  txCellSpanExpanded: boolean;
-  txCollaborationBypass: boolean;
-  txGridInsertedInTx: boolean;
-  txRefusedAbort: boolean;
   readonly viewAuthoredStack: ViewAuthoredState[];
+}
+
+function initialViewFromOptions(options: AuthoredOptions): AuthoredView {
+  if (options.view) return options.view;
+  if (options.preview) return { preview: options.preview };
+  return { intent: options.intent ?? 'edit' };
+}
+
+function seedNextSugId(doc: DocumentValue): number {
+  let maxId = 0;
+  const bumpFromId = (raw: string | null | undefined) => {
+    if (!raw) return;
+    const match = /_(\d+)(?::[a-z]+)?$/.exec(raw);
+    if (!match) return;
+    const n = Number.parseInt(match[1], 10);
+    if (Number.isFinite(n) && n > maxId) maxId = n;
+  };
+  walkDocPreOrder(doc, (node) => {
+    for (const entry of getAuthoredEntries(node)) {
+      bumpFromId(getMarkChangeId(entry));
+      if (typeof entry.groupId === 'string') bumpFromId(entry.groupId);
+    }
+  });
+  for (const colName of ['authored-verdicts', 'authored-changes'] as const) {
+    const col = doc.records?.[colName];
+    if (!col || typeof col !== 'object') continue;
+    for (const [k, v] of Object.entries(col)) {
+      bumpFromId(k);
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const rec = v as Record<string, unknown>;
+        if (typeof rec.change === 'string') bumpFromId(rec.change);
+        if (typeof rec.changeId === 'string') bumpFromId(rec.changeId);
+        if (typeof rec.id === 'string') bumpFromId(rec.id);
+      }
+    }
+  }
+  return maxId + 1;
 }
 
 export function createAuthoredSession(
@@ -105,52 +123,31 @@ export function createAuthoredSession(
   options: AuthoredOptions
 ): AuthoredSession {
   const state: AuthoredState = {
-    mode: options.intent
-      ? options.intent === 'propose'
-        ? 'suggesting'
-        : 'editing'
-      : (options.mode ?? 'editing'),
-    nextSugId: seedNextSuggestionId(host.getValue()),
-    viewMode: options.viewMode ?? 'raw',
+    nextSugId: seedNextSugId(host.getValue()),
+    view: initialViewFromOptions(options),
   };
   return {
     activeAuthorOverride: undefined,
-    activeRawTxRestorer: null,
-    activeTx: null,
-    activeTxProposeActivator: null,
-    allowInternalDecide: false,
-    allowInternalInlineAuthored: false,
-    allowInternalSuggestRecord: false,
     authorOverride: undefined,
+    bypassedStepIndices: new Set<number>(),
     decidingDepth: 0,
     decisionRewindStack: [],
     host,
-    inInternalRemap: false,
     lastTimestamp: 0,
     nextRewindStepSeq: 1,
     options,
     pasteState: { active: 0, pendingHtml: 0, pendingHtmlReleases: new Set() },
+    pendingPropose: null,
     refusalListeners: new Set(),
-    remappedStepObjects: new WeakSet(),
     sessionHasInlineAuthored: null,
     state,
-    trustedRemapSteps: new WeakSet(),
-    txCellSpanExpanded: false,
-    txCollaborationBypass: false,
-    txGridInsertedInTx: false,
-    txRefusedAbort: false,
     viewAuthoredStack: [],
   };
 }
 
 export function resetSessionTxFlags(session: AuthoredSession): void {
-  session.allowInternalSuggestRecord = false;
-  session.allowInternalInlineAuthored = false;
-  session.allowInternalDecide = false;
-  session.txCollaborationBypass = false;
-  session.txRefusedAbort = false;
-  session.txCellSpanExpanded = false;
-  session.txGridInsertedInTx = false;
+  session.pendingPropose = null;
+  session.bypassedStepIndices.clear();
 }
 
 export function emitGridRefusalOnSession(
@@ -182,25 +179,24 @@ export function emitRefusal(
   }
 }
 
-export function activeViewAuthored(
+function activeViewAuthored(
   session: AuthoredSession
 ): ViewAuthoredState | undefined {
   return session.viewAuthoredStack.at(-1);
 }
 
-export function effectiveMode(
-  session: AuthoredSession
-): 'editing' | 'suggesting' {
-  const av = activeViewAuthored(session);
-  if (av && 'intent' in av && av.intent !== undefined) {
-    return av.intent === 'propose' ? 'suggesting' : 'editing';
-  }
-  return session.state.mode;
+export function effectiveView(session: AuthoredSession): AuthoredView {
+  return activeViewAuthored(session) ?? session.state.view;
+}
+
+export function isProposingActive(session: AuthoredSession): boolean {
+  const view = effectiveView(session);
+  return 'intent' in view && view.intent === 'propose';
 }
 
 export function isPreviewViewActive(session: AuthoredSession): boolean {
-  const av = activeViewAuthored(session);
-  return Boolean(av && 'preview' in av && av.preview !== undefined);
+  const view = effectiveView(session);
+  return 'preview' in view && view.preview !== undefined;
 }
 
 function resolveConfiguredAuthorId(
@@ -216,11 +212,24 @@ function resolveConfiguredAuthorId(
 export function currentAuthorId(session: AuthoredSession): string {
   return (
     session.activeAuthorOverride ??
+    session.pendingPropose?.authorId ??
     session.authorOverride ??
     resolveConfiguredAuthorId(session.options) ??
     session.host.userId ??
     'local'
   );
+}
+
+export function nextChangeId(
+  session: AuthoredSession,
+  authorOverride?: string
+): string {
+  const custom = session.options.createChangeId?.();
+  if (typeof custom === 'string' && custom.length > 0) return custom;
+  const actor = authorOverride ?? currentAuthorId(session);
+  const id = `sug_${actor}_${session.state.nextSugId}`;
+  session.state.nextSugId += 1;
+  return id;
 }
 
 export function nextMonotonicCreatedAt(session: AuthoredSession): number {
@@ -251,157 +260,6 @@ export function runPreLens(
   return session.host.projectOtherReadCaps
     ? session.host.projectOtherReadCaps(view, AUTHORED_CAPABILITY_ID)
     : null;
-}
-
-function getCurrentDoc(session: AuthoredSession): DocumentValue {
-  return session.activeTx
-    ? session.activeTx.tx.getValue()
-    : session.host.getValue();
-}
-
-export function getLiveSuggestions(
-  session: AuthoredSession
-): SuggestionRecord[] {
-  return readSuggestionsFromValue(getCurrentDoc(session));
-}
-
-export function buildDeleteAuthoredChangeStep(
-  session: AuthoredSession,
-  id: string
-): Step[] {
-  const existing = getCurrentDoc(session).records?.['authored-changes']?.[id];
-  if (existing === undefined) return [];
-  return [
-    {
-      collection: 'authored-changes',
-      id,
-      kind: 'recordOp',
-      next: undefined,
-      prev: cloneValue(existing),
-    },
-  ];
-}
-
-export function buildSetAuthoredVerdictSteps(
-  session: AuthoredSession,
-  ids: ReadonlyArray<string | undefined>,
-  outcome: AuthoredOutcome
-): Step[] {
-  const steps: Step[] = [];
-  const seen = new Set<string>();
-  const existingMap = getCurrentDoc(session).records?.['authored-verdicts'];
-  for (const id of ids) {
-    if (!id || !isSafeObjectKey(id) || seen.has(id)) continue;
-    seen.add(id);
-    const recordKey = `${id}:${outcome}`;
-    const prev =
-      existingMap && Object.hasOwn(existingMap, recordKey)
-        ? cloneValue(existingMap[recordKey])
-        : undefined;
-    steps.push({
-      collection: 'authored-verdicts',
-      id: recordKey,
-      kind: 'recordOp',
-      next: { change: id, changeId: id, outcome },
-      prev,
-    });
-  }
-  return steps;
-}
-
-export function commitAuthoredSteps(
-  session: AuthoredSession,
-  steps: readonly Step[],
-  origin: 'authored:accept' | 'authored:reject'
-): boolean {
-  if (steps.length === 0) return false;
-  if (session.activeTx !== null) {
-    session.allowInternalDecide = true;
-    for (const step of steps) {
-      session.activeTx.pushStep(step);
-    }
-    return true;
-  }
-  const committed = session.host.applySteps(steps, { origin, save: true });
-  return committed !== null;
-}
-
-export function collectTouchedSuggestionIds(
-  steps: readonly Step[]
-): Set<string> {
-  const touched = new Set<string>();
-  for (const step of steps) {
-    if (step.kind === 'recordOp' && step.collection === 'suggestions') {
-      touched.add(step.id);
-    }
-  }
-  return touched;
-}
-
-export function getVisibleLiveSuggestions(
-  session: AuthoredSession
-): SuggestionRecord[] {
-  const raw = session.host.getValue();
-  const rawView = toReadView(raw, null, null);
-  const preView = runPreLens(session, rawView);
-  if (!preView || preView === rawView) return getLiveSuggestions(session);
-  return prepareAuthoredProjection(raw.children, raw.roots, preView)
-    .suggestions;
-}
-
-export function buildAcceptSteps(
-  session: AuthoredSession,
-  sug: SuggestionRecord,
-  allSuggestions: readonly SuggestionRecord[]
-): Step[] {
-  const sugDocRoot = normalizeRoot(sug.root);
-  const spliceStep: Step =
-    sug.kind === 'insert'
-      ? {
-          insert: sug.text,
-          kind: 'spliceText',
-          offset: sug.offset,
-          path: sug.path,
-          removed: '',
-          ...(sugDocRoot !== undefined ? { root: sugDocRoot } : {}),
-        }
-      : {
-          insert: '',
-          kind: 'spliceText',
-          offset: sug.offset,
-          path: sug.path,
-          removed: sug.text,
-          ...(sugDocRoot !== undefined ? { root: sugDocRoot } : {}),
-        };
-  const afterSplice = applyStep(getCurrentDoc(session), spliceStep);
-  const skipIds = new Set<string>([sug.id]);
-  if (sug.kind === 'insert') {
-    for (const other of allSuggestions) {
-      if (
-        other.id !== sug.id &&
-        other.kind === 'insert' &&
-        normalizeRoot(other.root) === sugDocRoot &&
-        other.offset === sug.offset &&
-        pathEquals(other.path, sug.path) &&
-        (other.createdAt < sug.createdAt ||
-          (other.createdAt === sug.createdAt && other.id < sug.id))
-      ) {
-        skipIds.add(other.id);
-      }
-    }
-  }
-  return [
-    spliceStep,
-    makeDeleteSuggestionStep(sug),
-    ...buildDeleteAuthoredChangeStep(session, sug.id),
-    ...buildSetAuthoredVerdictSteps(session, [sug.id, sug.groupId], 'accepted'),
-    ...buildRemapRecordSteps(
-      allSuggestions,
-      [spliceStep],
-      afterSplice,
-      skipIds
-    ),
-  ];
 }
 
 export function findDecisionRewindEntry(
@@ -466,12 +324,9 @@ export function runWithDecidingBypass<T>(
   fn: () => T
 ): T {
   session.decidingDepth += 1;
-  session.allowInternalDecide = true;
-  const reapply = session.activeRawTxRestorer?.();
   try {
     return fn();
   } finally {
-    reapply?.();
     session.decidingDepth = Math.max(0, session.decidingDepth - 1);
   }
 }

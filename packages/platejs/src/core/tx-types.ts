@@ -7,7 +7,6 @@ import type { StepNodeObserver } from './steps';
 import type {
   Descendant,
   DocumentValue,
-  ElementNode,
   NodeKey,
   Path,
   Point,
@@ -136,14 +135,6 @@ export interface Transaction extends Reader {
     readonly has?: (tag: string) => boolean;
   };
 }
-
-export type RootVisitor = (
-  ref: string,
-  node: ElementNode,
-  slot: string,
-  owner: string | undefined,
-  path: Path
-) => boolean | void;
 
 export type TxOptions = {
   readonly beforeSel: Selection | null;

@@ -69,23 +69,9 @@ export type EditorAgentTarget =
       readonly value: DocumentValue;
     }>;
 
-export interface AiSuggestionRecord {
-  readonly authorId: string;
-  readonly createdAt: number;
-  readonly groupId?: string;
-  readonly id: string;
-  readonly kind: 'delete' | 'insert';
-  readonly offset: number;
-  readonly path: Path;
-  readonly root?: string;
-  readonly text: string;
-}
-
 export interface AiAuthoredPortLike {
-  readonly acceptSuggestion?: (id: string) => boolean;
-  readonly rejectSuggestion?: (id: string) => boolean;
   readonly withViewAuthored?: <T>(
-    view: Readonly<{ readonly intent?: 'direct' | 'propose' }>,
+    view: Readonly<{ readonly intent?: 'edit' | 'propose' }>,
     fn: () => T
   ) => T;
 }
@@ -372,28 +358,6 @@ export function resolveProjectedBlockEntry(
   return null;
 }
 
-function readPendingSuggestionsFromDoc(
-  doc: DocumentValue
-): AiSuggestionRecord[] {
-  const col = doc.records?.suggestions;
-  if (!col || typeof col !== 'object') return [];
-  const out: AiSuggestionRecord[] = [];
-  for (const [key, value] of Object.entries(col)) {
-    if (!isSafeObjectKey(key) || !value || typeof value !== 'object') continue;
-    const rec = value as Record<string, unknown>;
-    if (
-      typeof rec.id === 'string' &&
-      (rec.kind === 'insert' || rec.kind === 'delete') &&
-      typeof rec.offset === 'number' &&
-      Array.isArray(rec.path) &&
-      typeof rec.text === 'string'
-    ) {
-      out.push(rec as unknown as AiSuggestionRecord);
-    }
-  }
-  return out;
-}
-
 /** Reads editable workspace blocks visible through the configured AI visibility lens. */
 export function readWorkspaceAiEditableBlocks(
   editor: Editor,
@@ -420,17 +384,7 @@ export function annotatePendingAuthoredBlocks(
   blocks: readonly EditorReadBlock[],
   options?: Readonly<{ lens?: AIVisibilityLens }>
 ): readonly WorkspaceAiSnapshotBlock[] {
-  const { byRawIndex, projectedDoc } = projectBlocksForTarget(
-    editor,
-    options?.lens
-  );
   const pendingIds = new Set<string>();
-  for (const sug of readPendingSuggestionsFromDoc(projectedDoc)) {
-    if (normalizeRoot(sug.root) !== undefined) continue;
-    const entry =
-      sug.path[0] !== undefined ? byRawIndex.get(sug.path[0]) : undefined;
-    if (entry) pendingIds.add(entry.blockId);
-  }
 
   const confinedView = tryResolveAILensView(
     editor,

@@ -39,7 +39,7 @@ import {
   provide,
   hasPlugin,
 } from 'platejs';
-import { AuthoredPlugin, authoredViewMode } from 'platejs/authored';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
   type DocAudioMode,
   type DocAudioPlaybackManifest,
@@ -176,14 +176,14 @@ const canDictateAtSelection = (
       reason: 'Place your cursor inside the document before dictating.',
     };
   }
-  if (hasPlugin(editor, AuthoredPlugin)) {
-    const viewMode = authoredViewMode(editor);
-    if (viewMode === 'accepted' || viewMode === 'proposed') {
-      return {
-        ok: false,
-        reason: 'Dictation is disabled in Authored preview mode.',
-      };
-    }
+  if (
+    hasPlugin(editor, AuthoredPlugin) &&
+    authoredView(editor).preview !== undefined
+  ) {
+    return {
+      ok: false,
+      reason: 'Dictation is disabled in Authored preview mode.',
+    };
   }
   if (hasPlugin(editor, LockPlugin) && isLocked(editor, selection.focus.path)) {
     return { ok: false, reason: 'Selected block is locked.' };

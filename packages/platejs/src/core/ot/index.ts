@@ -1,14 +1,14 @@
-import { pathEquals, pathIsAncestor, sameValue, type Step } from '../core';
-import { invertStep, invertSteps } from '../core/step-invert';
-import { transformTextSplice } from '../core/step-mapping';
+import { pathEquals, pathIsAncestor, sameValue } from '../clone';
+import { invertStep, invertSteps } from '../step-invert';
+import { transformTextSplice } from '../step-mapping';
+import type { Step } from '../types';
 import {
   transformJoinJoin,
   transformJoinSplit,
   transformMoveBoundary,
   transformSpliceBoundary,
   transformSplitSplit,
-} from './ot-boundary';
-import { buildDocumentDiffSteps } from './ot-diff';
+} from './boundary';
 import {
   appendComposedSteps,
   composeMarkModifications,
@@ -18,8 +18,8 @@ import {
   markModificationsToPatch,
   setValuedMarkElementKey,
   transformMarkModifications,
-} from './ot-marks';
-import { mergePropMaps, patchPrevProps, toAuthoredEntries } from './ot-props';
+} from './marks';
+import { mergePropMaps, patchPrevProps, toAuthoredEntries } from './props';
 import {
   flip,
   type MoveNodeStep,
@@ -28,18 +28,10 @@ import {
   singleOverRemote,
   transformChildrenSplice,
   transformContainerPairViaOp,
-} from './ot-single';
-import type { WireEnvelopeV4 } from './wire';
-
-/** Optional deterministic correction hook applied to committed steps on client and server. */
-export type SymmetricCorrectionFn = (
-  steps: readonly Step[],
-  envelope: WireEnvelopeV4
-) => readonly Step[];
+} from './single';
 
 export {
   appendComposedSteps,
-  buildDocumentDiffSteps,
   composeMarkModifications,
   composeStepLists,
   diffMarkRecords,

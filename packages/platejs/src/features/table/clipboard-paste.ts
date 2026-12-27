@@ -328,7 +328,7 @@ export function pasteCells(
   } else if (transfer.kind === 'text' && transfer.text.includes('\t')) {
     if (
       input.getData('vscode-editor-data') ||
-      editor.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting'
+      editor.getPort(AuthoredPolicyPort)?.getView().intent === 'propose'
     ) {
       return null;
     }
@@ -463,7 +463,7 @@ export function aroundTableInsertData({
     text.includes('\t') &&
     (!view || view.rectangular) &&
     (multiple || config.expandOnPaste !== false) &&
-    editor.getPort(AuthoredPolicyPort)?.getMode() !== 'suggesting'
+    editor.getPort(AuthoredPolicyPort)?.getView().intent !== 'propose'
   ) {
     const parsed = tableFromTsv(text, multiple);
     if (parsed) {

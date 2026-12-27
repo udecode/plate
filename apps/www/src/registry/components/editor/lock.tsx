@@ -489,7 +489,7 @@ function TableCellLockToolbarButton({
         }
       }
       const authoredIntent = hasPlugin(current, 'authored')
-        ? (current.getPort(AuthoredPolicyPort)?.getMode?.() ?? null)
+        ? (current.getPort(AuthoredPolicyPort)?.getView().intent ?? null)
         : null;
 
       if (eligibleKeys.length === 0) {

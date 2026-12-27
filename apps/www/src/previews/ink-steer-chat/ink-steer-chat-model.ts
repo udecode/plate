@@ -287,7 +287,7 @@ export const applyScopedInkSteer = (
         data: { reason: instruction.trim() || 'Steered by ink' },
       });
       for (const { hunks, id } of edits) {
-        applyWordDiffHunks(tx, id, hunks, { insertAt: 'end' });
+        applyWordDiffHunks(tx, id, hunks);
       }
     });
   }

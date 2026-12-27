@@ -51,16 +51,9 @@ import {
 } from './html-scan';
 
 export {
-  applyInjectsToSpec,
-  defaultElementSpec,
-  INLINE_CONTENT_TAGS,
-  isUnsafeCssValue,
   isUnsafeStyleAttr,
   SAFE_HTML_TAGS,
-  sanitizeSrcset,
-  sanitizeTag,
   sanitizeUrl,
-  URL_ATTRS,
   VOID_TAGS,
 } from '../core/render-spec';
 export {
@@ -72,7 +65,7 @@ export {
   serializeAttrs,
   type UnifiedRenderOptions,
 } from './core-html.attrs.internal';
-export { decodeHtmlEntities, escapeHtmlAttr, escapeHtmlText };
+export { decodeHtmlEntities, escapeHtmlText };
 
 /** Renders an editor element or text descendant to an HTML string. */
 export function renderNodeToHtml(

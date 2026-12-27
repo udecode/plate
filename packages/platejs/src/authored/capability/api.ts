@@ -1,8 +1,8 @@
 import {
   AuthoredPolicyPort,
   type DocumentValue,
+  sameValue,
   type Selection,
-  type Step,
 } from '../../core';
 import { decisionRepairs } from '../../core/element-ids';
 import type { ViewAuthoredState } from '../../core/view-authored-state';
@@ -17,37 +17,30 @@ import {
 import { captureGridReplay } from '../grid-replay';
 import { PORT_PASTE_STATE } from '../paste';
 import { toReadView } from '../pre-view';
-import {
-  projectDocumentAuthored,
-  readSuggestionsFromValue,
-} from '../projection';
+import { projectDocumentAuthored } from '../projection';
 import { computeAuthoredReview } from '../review/compute';
-import type { AuthoredReview, AuthoredRewindTarget } from '../types';
-import { makeDeleteSuggestionStep } from '../verdict-helpers';
+import type {
+  AuthoredReview,
+  AuthoredRewindTarget,
+  AuthoredView,
+} from '../types';
+import { isPlainRecord } from '../verdict-helpers';
 import { AUTHORED_OUTCOMES, resolveAuthoredOutcomeEditor } from '../view-state';
 import {
-  activeViewAuthored,
   type AuthoredSession,
-  buildAcceptSteps,
-  buildDeleteAuthoredChangeStep,
-  buildSetAuthoredVerdictSteps,
   canApplyDecisionRewind,
-  commitAuthoredSteps,
-  currentAuthorId,
-  effectiveMode,
+  effectiveView,
   emitRefusal,
   findDecisionRewindEntry,
   getHostEditor,
-  getLiveSuggestions,
-  getVisibleLiveSuggestions,
-  isTargetLocked,
+  nextChangeId,
   runWithDecidingBypass,
 } from './session';
 
 const AUTHORED_PASS =
   /*#__PURE__*/
   new Set<PropertyKey>(
-    'project reviewOf runInViewGate subscribeRefusals withViewAuthored wrapForView'.split(
+    'getView isTxProposing markBypassedStepRange project reviewOf runInViewGate subscribeRefusals withViewAuthored wrapForView'.split(
       ' '
     )
   );
@@ -55,54 +48,31 @@ const AUTHORED_PASS =
 const PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS =
   /*#__PURE__*/
   new Set<PropertyKey>(
-    'accept acceptAll acceptGroup acceptSuggestion decide reject rejectAll rejectGroup rejectSuggestion setAuthor setMode'.split(
+    'accept acceptAll acceptGroup decide reject rejectAll rejectGroup setAuthor setView'.split(
       ' '
     )
   );
 
 export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
   const api: AuthoredApi = {
-    acceptAll: () => {
-      const initial = getVisibleLiveSuggestions(session);
-      for (const item of initial) {
-        const visible = getVisibleLiveSuggestions(session);
-        if (!visible.some((s) => s.id === item.id)) continue;
-        const current = getLiveSuggestions(session);
-        const live = current.find((s) => s.id === item.id);
-        if (!live || isTargetLocked(session, live.path, live.root)) continue;
-        try {
-          const steps = buildAcceptSteps(session, live, current);
-          commitAuthoredSteps(session, steps, 'authored:accept');
-        } catch {
-          // Skip stale suggestion without dropping the remaining ones
-        }
-      }
-    },
-    acceptSuggestion: (id) => {
-      if (!getVisibleLiveSuggestions(session).some((s) => s.id === id)) {
-        return false;
-      }
-      const current = getLiveSuggestions(session);
-      const sug = current.find((s) => s.id === id);
-      if (!sug) return false;
-      const steps = buildAcceptSteps(session, sug, current);
-      return commitAuthoredSteps(session, steps, 'authored:accept');
-    },
     activateTxPropose: (opts?: AuthoredProposeOptions) => {
-      if (session.activeTxProposeActivator) {
-        return session.activeTxProposeActivator(opts);
-      }
       const explicit =
         typeof opts?.changeId === 'string' && opts.changeId.length > 0
           ? opts.changeId
           : typeof opts?.id === 'string' && opts.id.length > 0
             ? opts.id
-            : null;
-      if (explicit) return explicit;
-      const actor = currentAuthorId(session);
-      const id = `chg_${actor}_${session.state.nextSugId}`;
-      session.state.nextSugId += 1;
-      return id;
+            : undefined;
+      const authorId =
+        typeof opts?.authorId === 'string' && opts.authorId.length > 0
+          ? opts.authorId
+          : undefined;
+      const changeId = explicit ?? nextChangeId(session, authorId);
+      session.pendingPropose = {
+        ...(authorId ? { authorId } : {}),
+        changeId,
+        ...(opts?.data && isPlainRecord(opts.data) ? { data: opts.data } : {}),
+      };
+      return changeId;
     },
     canRewind: (target?: AuthoredRewindTarget): boolean => {
       const entry = findDecisionRewindEntry(session, target);
@@ -116,71 +86,24 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
           reasons: ['grid'],
         });
       }),
-    getMode: () => effectiveMode(session),
-    getSuggestions: () => getVisibleLiveSuggestions(session),
-    getViewMode: () => {
-      const active = activeViewAuthored(session);
-      return active ? (active.preview ?? 'raw') : session.state.viewMode;
-    },
     clampSelection: clampSelectionForDoc,
+    getView: () => effectiveView(session),
+    isTxProposing: () =>
+      session.decidingDepth === 0 &&
+      session.bypassedStepIndices.size === 0 &&
+      (session.pendingPropose !== null ||
+        effectiveView(session).intent === 'propose'),
     project: (value: DocumentValue, mode: 'accepted' | 'proposed') =>
-      projectDocumentAuthored(
-        value,
-        readSuggestionsFromValue(value),
-        mode,
-        true
-      ).document,
+      projectDocumentAuthored(value, mode, true).document,
     projectTransaction: wrapProjectedTransaction,
     refreshRead: () => {
       session.host.invalidateRead?.();
     },
-    rejectAll: () => {
-      const current = getVisibleLiveSuggestions(session).filter(
-        (sug) => !isTargetLocked(session, sug.path, sug.root)
-      );
-      if (current.length === 0) return;
-      const steps: Step[] = [
-        ...current.flatMap((sug) => [
-          makeDeleteSuggestionStep(sug),
-          ...buildDeleteAuthoredChangeStep(session, sug.id),
-        ]),
-        ...buildSetAuthoredVerdictSteps(
-          session,
-          current.flatMap((sug) => [sug.id, sug.groupId]),
-          'rejected'
-        ),
-      ];
-      commitAuthoredSteps(session, steps, 'authored:reject');
-    },
-    rejectSuggestion: (id) => {
-      if (!getVisibleLiveSuggestions(session).some((s) => s.id === id)) {
-        return false;
-      }
-      const sug = getLiveSuggestions(session).find((s) => s.id === id);
-      if (!sug) return false;
-      return commitAuthoredSteps(
-        session,
-        [
-          makeDeleteSuggestionStep(sug),
-          ...buildDeleteAuthoredChangeStep(session, sug.id),
-          ...buildSetAuthoredVerdictSteps(
-            session,
-            [sug.id, sug.groupId],
-            'rejected'
-          ),
-        ],
-        'authored:reject'
-      );
-    },
     reviewOf: (node: unknown): AuthoredReview => {
       const rawDoc = session.host.getValue();
-      return computeAuthoredReview(
-        rawDoc,
-        rawDoc,
-        getLiveSuggestions(session),
-        session.state.viewMode,
-        node
-      );
+      const curView = effectiveView(session);
+      const viewMode = ('preview' in curView && curView.preview) || 'raw';
+      return computeAuthoredReview(rawDoc, rawDoc, viewMode, node);
     },
     rewind: (target?: AuthoredRewindTarget): AuthoredRewindResult => {
       const entry = findDecisionRewindEntry(session, target);
@@ -191,14 +114,12 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
           status: 'blocked' as const,
         });
       }
-      const committed = runWithDecidingBypass(session, () => {
-        session.allowInternalInlineAuthored = true;
-        session.allowInternalSuggestRecord = true;
-        return session.host.applySteps(entry.inverseSteps, {
+      const committed = runWithDecidingBypass(session, () =>
+        session.host.applySteps(entry.inverseSteps, {
           origin: 'authored:rewind',
           save: true,
-        });
-      });
+        })
+      );
       if (!committed) {
         return Object.freeze({
           reason: 'locked',
@@ -227,14 +148,9 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
     setAuthor: (nextAuthor?: string) => {
       session.authorOverride = nextAuthor;
     },
-    setMode: (mode) => {
-      if (session.state.mode === mode) return;
-      session.state.mode = mode;
-      session.host.invalidateRead?.();
-    },
-    setViewMode: (viewMode) => {
-      if (session.state.viewMode === viewMode) return;
-      session.state.viewMode = viewMode;
+    setView: (next: AuthoredView) => {
+      if (sameValue(session.state.view, next)) return;
+      session.state.view = next;
       session.host.invalidateRead?.();
     },
     subscribeRefusals: (listener) => {
@@ -250,6 +166,11 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
         return fn();
       } finally {
         session.activeAuthorOverride = prev;
+      }
+    },
+    markBypassedStepRange: (start: number, end: number): void => {
+      for (let i = start; i < end; i += 1) {
+        session.bypassedStepIndices.add(i);
       }
     },
     withDecidingBypass: <T>(fn: () => T): T =>
@@ -389,26 +310,11 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
       isProposeOnlyView: boolean,
       isBlocked: () => boolean,
       runInWriteGate: <T>(fn: () => T) => T
-    ) => {
-      const avMode = (preview: boolean) => {
-        const av = getActiveAuthoredView();
-        return preview
-          ? av?.preview === 'accepted' || av?.preview === 'proposed'
-            ? av.preview
-            : av?.intent !== undefined
-              ? 'raw'
-              : api.getViewMode()
-          : av?.intent === 'propose'
-            ? 'suggesting'
-            : av?.intent === 'edit'
-              ? 'editing'
-              : api.getMode();
-      };
-      return wrapPlainPort(
+    ) =>
+      wrapPlainPort(
         api,
         {
-          getMode: () => avMode(false),
-          getViewMode: () => avMode(true),
+          getView: () => getActiveAuthoredView() ?? api.getView(),
         },
         (prop, fn, obj) =>
           isProposeOnlyView && PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS.has(prop)
@@ -417,8 +323,7 @@ export function createAuthoredApi(session: AuthoredSession): AuthoredApi {
               ? (...a: unknown[]) => fn.apply(obj, a)
               : (...a: unknown[]) =>
                   !isBlocked() && runInWriteGate(() => fn.apply(obj, a))
-      );
-    },
+      ),
   });
 
   PORT_PASTE_STATE.set(api, session.pasteState);

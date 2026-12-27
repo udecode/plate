@@ -1,9 +1,4 @@
-import {
-  AuthoredPolicyPort,
-  type Editor,
-  pathEquals,
-  recordsGet,
-} from '../../core';
+import { AuthoredPolicyPort, type Editor } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
 import type { AuthoredApi, AuthoredRewindResult } from '../contracts';
 import {
@@ -12,8 +7,6 @@ import {
   getMarkChangeId,
   isFormatMark,
 } from '../node-helpers';
-import { readVisibleEditorSuggestions } from '../pre-view';
-import { readSuggestionsFromRecords } from '../projection';
 import type {
   AuthoredChange,
   AuthoredConflict,
@@ -22,7 +15,6 @@ import type {
   AuthoredRewindTarget,
 } from '../types';
 import { walkDocPreOrder } from '../verdict-helpers';
-import { recordAuthoredOutcome } from '../view-state';
 import type { AuthoredEditorCache } from './cache';
 import { filterChangesByLocation } from './filter';
 
@@ -30,39 +22,7 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
   const getPort = () =>
     editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
   const { getChangesCache, getGroupsCache, listAllChanges } = cache;
-  const decideSingleSuggestion = (
-    action: 'accept' | 'reject',
-    id: string
-  ): boolean => {
-    const match = readVisibleEditorSuggestions(editor).find((s) => s.id === id);
-    if (!match) return false;
-    const port = getPort();
-    const ok =
-      (action === 'accept'
-        ? port?.acceptSuggestion(id)
-        : port?.rejectSuggestion(id)) ?? false;
-    if (ok) {
-      const outcome = action === 'accept' ? 'accepted' : 'rejected';
-      recordAuthoredOutcome(editor, id, outcome);
-      recordAuthoredOutcome(editor, match.groupId, outcome);
-    }
-    return ok;
-  };
   return {
-    acceptAll: () => {
-      const port = getPort();
-      if (!port) return;
-      for (const item of readVisibleEditorSuggestions(editor)) {
-        if (
-          readVisibleEditorSuggestions(editor).some((s) => s.id === item.id) &&
-          port.acceptSuggestion(item.id)
-        ) {
-          recordAuthoredOutcome(editor, item.id, 'accepted');
-          recordAuthoredOutcome(editor, item.groupId, 'accepted');
-        }
-      }
-    },
-    acceptSuggestion: (id: string) => decideSingleSuggestion('accept', id),
     canRewind: (target?: AuthoredRewindTarget): boolean =>
       !editor.state.readOnly &&
       !editor.state.plugins.disabledPluginKeys?.includes('history') &&
@@ -107,7 +67,6 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
     conflicts: (
       query?: Readonly<{ changeId?: string; groupId?: string }>
     ): readonly AuthoredConflict[] => {
-      const list = readSuggestionsFromRecords(recordsGet(editor));
       const out: AuthoredConflict[] = [];
       const seenPairs = new Set<string>();
       const pushConflict = (
@@ -134,22 +93,6 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
           })
         );
       };
-      for (let i = 0; i < list.length; i += 1) {
-        const a = list[i];
-        const aEnd = a.offset + Math.max(1, a.text.length);
-        for (let j = i + 1; j < list.length; j += 1) {
-          const b = list[j];
-          if (
-            a.authorId !== b.authorId &&
-            a.root === b.root &&
-            pathEquals(a.path, b.path) &&
-            a.offset < b.offset + Math.max(1, b.text.length) &&
-            b.offset < aEnd
-          ) {
-            pushConflict(a.id, b.id, a.authorId, b.authorId, 'content-overlap');
-          }
-        }
-      }
       walkDocPreOrder(getRawDocumentValue(editor), (node) => {
         const entries = getAuthoredEntries(node);
         for (let i = 0; i < entries.length; i += 1) {
@@ -190,10 +133,6 @@ export function createReviewApi(editor: Editor, cache: AuthoredEditorCache) {
             ))
       );
     },
-    getMode: () => getPort()?.getMode() ?? 'editing',
-    getSuggestions: () => readVisibleEditorSuggestions(editor),
-    getViewMode: () => getPort()?.getViewMode() ?? 'raw',
-    rejectSuggestion: (id: string) => decideSingleSuggestion('reject', id),
     rewind: (target?: AuthoredRewindTarget): AuthoredRewindResult =>
       editor.state.readOnly
         ? Object.freeze({ reason: 'read-only', status: 'blocked' as const })

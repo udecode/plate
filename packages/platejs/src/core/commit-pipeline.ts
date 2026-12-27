@@ -5,16 +5,16 @@ import {
   pathEquals,
   pathStartsWith,
   sameValue,
+  visitAllRootRefs,
 } from './clone';
-import type {
-  CoreEditorViewScope,
-  Editor,
-  EditorAdmissionCheck,
-} from './editor-types';
-import type { CompiledPlugins } from './plugin-core';
+import {
+  EDITOR_INTERNALS,
+  type EditorInternalControls,
+  type ProjectedTxWrapper,
+  type TxProjectorContext,
+} from './editor-internals';
+import type { Editor } from './editor-types';
 import { isObj, nonEmptyString } from './plugin-utils';
-import type { CapabilitySlot } from './ports';
-import type { CompiledSchema } from './schema';
 import {
   DESTROYED_DOC_VALUE,
   type InternalSession,
@@ -23,11 +23,10 @@ import {
 import { advanceTarget } from './step-mapping';
 import { getNodeAtDoc } from './steps';
 import { walkProto } from './surface-runtime';
-import type { RootVisitor, Transaction, TxDraft } from './tx-types';
+import type { TxDraft } from './tx-types';
 import type {
   Commit,
   CommitDraft,
-  CommitMeta,
   Descendant,
   DocumentValue,
   NodeKey,
@@ -176,92 +175,12 @@ export const unwrapParentEditor = (ed: Editor): Editor =>
 export const unwrapProjectionOrigin = (node: object): object =>
   unwrap(node, getProjectedNodeOrigin);
 
-interface EditorViewStatePatch {
-  readonly focused?: boolean;
-  readonly readOnly?: boolean;
-  readonly root?: string;
-  readonly viewing?: boolean;
-}
-
-export interface TxProjectorContext {
-  readonly projectView: (
-    doc: DocumentValue,
-    sel: Selection | null,
-    storedMarks: Readonly<Record<string, unknown>> | null
-  ) => ReadView;
-  readonly txEditor?: Editor;
-  readonly wrap: ProjectedTxWrapper;
-}
-
-export type ProjectedTxWrapper = (
-  rawTx: Transaction,
-  getRawValue: () => DocumentValue,
-  getRawSel: () => Selection | null,
-  getRawStoredMarks: () => Readonly<Record<string, unknown>> | null,
-  projectView: TxProjectorContext['projectView'],
-  session: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>,
-  txEditor?: Editor
-) => Transaction;
-
-export interface EditorInternalControls {
-  readonly activeEffectCount?: () => number | undefined;
-  readonly admissionChecks: Set<EditorAdmissionCheck>;
-  readonly admitStandaloneChange?: (meta: CommitMeta) => boolean;
-  readonly idService?: typeof import('./element-ids').elementIdServices;
-  readonly getActiveProjectionMode?: () => 'accepted' | 'proposed' | undefined;
-  readonly getActiveTransaction?: () => Transaction | null;
-  readonly getCapabilities?: () => ReadonlyArray<CapabilitySlot<any, any>>;
-  readonly getCapRuntime?: () =>
-    | import('./capability-runtime').CapabilityRuntime
-    | undefined;
-  readonly getHookMask?: () => number;
-  readonly getLastRefusal?: () => unknown;
-  readonly getPlugins: () => CompiledPlugins;
-  readonly getRawSession: () => InternalSession;
-  readonly getSchema: () => CompiledSchema;
-  readonly getSchemaConfig?: () =>
-    | import('./schema').SchemaIdentityConfig
-    | undefined;
-  readonly getStoredMarks?: () => Readonly<Record<string, unknown>> | null;
-  readonly getViewFlags: () => EditorViewStatePatch;
-  readonly getViewScopeChain?: () => readonly CoreEditorViewScope[];
-  readonly historyMetaStack?: Array<{
-    readonly merge?: boolean;
-    readonly save?: boolean;
-  }>;
-  readonly isDestroyed: () => boolean;
-  readonly isDryRun: () => boolean;
-  readonly isReadOnly?: (ignoreHost?: unknown) => boolean;
-  readonly isReadOnlyGuarded: () => boolean;
-  readonly isView?: boolean;
-  readonly notifyViewState?: () => void;
-  readonly parentEditor?: Editor;
-  readonly projectRawReadView: (skipCapIds?: ReadonlySet<symbol>) => ReadView;
-  readonly queuedCommits?: () => readonly Commit[];
-  reactViewHost?: unknown;
-  readonly registerAdmissionCheck?: (check: EditorAdmissionCheck) => () => void;
-  readonly retireView?: () => void;
-  retiring?: boolean;
-  readonly runReadOnlyGuarded: <T>(fn: () => T) => T;
-  readonly runReadTransaction: <T>(
-    source: Editor,
-    fn: (tx: Transaction) => T
-  ) => T;
-  readonly runWithAdmissionCheck: <T>(
-    check: EditorAdmissionCheck,
-    fn: () => T
-  ) => T;
-  readonly runWithTxProjector: <T>(
-    projector: TxProjectorContext,
-    fn: () => T
-  ) => T;
-  readonly setViewFlags: (patch: EditorViewStatePatch) => void;
-  readonly subscribeChange: (
-    event: 'nodeChange' | 'textChange',
-    listener: (commit: Commit) => void
-  ) => () => void;
-  readonly subscribeViewState: (listener: () => void) => () => void;
-}
+export {
+  EDITOR_INTERNALS,
+  type EditorInternalControls,
+  type ProjectedTxWrapper,
+  type TxProjectorContext,
+};
 
 export const resultSessions =
   /*#__PURE__*/
@@ -269,9 +188,6 @@ export const resultSessions =
 export const localAnnotationChecks =
   /*#__PURE__*/
   new WeakMap<Editor, (draft: CommitDraft) => boolean>();
-export const EDITOR_INTERNALS =
-  /*#__PURE__*/
-  new WeakMap<Editor, EditorInternalControls>();
 const roBypass =
   /*#__PURE__*/
   new WeakSet<object>();
@@ -347,48 +263,26 @@ export function mapInitialTrees(
     : { ...doc, children: ch, ...(roots && { roots }) };
 }
 
-function visitRootRefs(
-  nodes: readonly Descendant[],
-  visit: RootVisitor,
-  owner?: string,
-  incContent = false,
-  pre: Path = []
-): boolean {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const n = nodes[i];
-    if (!isElementNode(n)) continue;
-    const p = [...pre, i];
-    for (const refs of incContent
-      ? [n.childRoots, n.contentRoots]
-      : [n.childRoots]) {
-      if (!isObj(refs)) continue;
-      for (const [sl, ref] of objEntries(refs)) {
-        if (typeof ref === 'string' && visit(ref, n, sl, owner, p)) return true;
-      }
-    }
-    if (
-      n.children.length &&
-      visitRootRefs(n.children, visit, owner, incContent, p)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+export { visitAllRootRefs };
 
-export const visitAllRootRefs = (
-  nodes: readonly Descendant[],
-  roots: Readonly<Record<string, unknown>> | undefined,
-  visit: RootVisitor,
-  incContent = false
-): boolean =>
-  visitRootRefs(nodes, visit, undefined, incContent) ||
-  Boolean(
-    roots &&
-    objEntries(roots).some(
-      ([nm, l]) => Array.isArray(l) && visitRootRefs(l, visit, nm, incContent)
-    )
+/** Returns whether interactive shortcuts and edit-only DOM handlers are suppressed on `editor`. */
+export const isViewEventsReadOnly = (
+  editor: Editor | null | undefined,
+  readOnly?: boolean
+): boolean => {
+  if (readOnly || editor?.state.readOnly) return true;
+  const v = editor && EDITOR_INTERNALS.get(editor);
+  return Boolean(
+    v?.getActiveProjectionMode?.() ||
+    v
+      ?.getViewScopeChain?.()
+      .some(
+        ({ lens }) =>
+          (lens?.definition as { blocks?: { readOnly?: unknown } } | undefined)
+            ?.blocks?.readOnly === true
+      )
   );
+};
 
 export function findRootOwner(
   doc: Pick<DocumentValue, 'children' | 'roots'>,

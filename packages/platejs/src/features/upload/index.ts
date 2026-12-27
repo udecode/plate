@@ -395,20 +395,10 @@ const MEDIA_NORMALIZE_PORT: PortToken<
 });
 
 function authoredView(editor: Editor): ViewAuthoredState | undefined {
-  const fromView = getEditorViewAuthored(editor);
-  if (fromView) return fromView;
-  const port = editor.getPort(AuthoredPolicyPort) as
-    | {
-        readonly getMode?: () => string;
-        readonly getViewMode?: () => string;
-      }
-    | undefined;
-  if (!port) return undefined;
-  const vm = port.getViewMode?.();
-  if (vm === 'accepted' || vm === 'proposed') return { preview: vm };
-  return port.getMode?.() === 'suggesting'
-    ? { intent: 'propose' }
-    : { intent: 'edit' };
+  return (
+    getEditorViewAuthored(editor) ??
+    editor.getPort(AuthoredPolicyPort)?.getView()
+  );
 }
 function withAdmissionView<T>(
   editor: Editor,
@@ -2154,7 +2144,7 @@ function buildBaseUploadFacets(options: UploadOptions): Plugin[] {
       if (
         internal?.isDestroyed() ||
         isEditorReadOnly(ed) ||
-        ed.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting' ||
+        authoredView(ed)?.intent === 'propose' ||
         authoredView(ed)?.preview
       ) {
         return pasted;
@@ -2177,7 +2167,7 @@ function buildBaseUploadFacets(options: UploadOptions): Plugin[] {
           authoredView(ed)?.preview ||
           EDITOR_INTERNALS.get(ed)?.isDestroyed() ||
           isEditorReadOnly(ed) ||
-          ed.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting' ||
+          authoredView(ed)?.intent === 'propose' ||
           activeTx.children(activeRoot) !== before ||
           st.get('upload') !== cfg.upload ||
           st.get('rules') !== cfg.rules ||

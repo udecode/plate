@@ -92,15 +92,29 @@ export function decideInlineBatch(
     targetEditor,
   };
 
+  const batchPort =
+    (targetEditor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined) ??
+    getPort();
   let txOrigin: string = 'authored:decide';
   const runBatch = () =>
     targetEditor.tx(
       (tx) => {
+        const rawTx =
+          EDITOR_INTERNALS.get(targetEditor)?.getRawActiveTransaction?.() ?? tx;
+        const stepStart = rawTx.steps.length;
         const { rejectedInsertions, replacementKey } = runDecidePhase1And2(
           batchCtx,
-          tx
+          rawTx
         );
-        runDecidePhase3And4(batchCtx, tx, rejectedInsertions, replacementKey);
+        runDecidePhase3And4(
+          batchCtx,
+          rawTx,
+          rejectedInsertions,
+          replacementKey
+        );
+        if (rawTx.steps.length > stepStart) {
+          batchPort?.markBypassedStepRange?.(stepStart, rawTx.steps.length);
+        }
       },
       {
         merge: false,
@@ -123,9 +137,6 @@ export function decideInlineBatch(
       : 'authored:reject';
   }
 
-  const batchPort =
-    (targetEditor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined) ??
-    getPort();
   let abortedNonProgress = false;
   const runBatchSafe = () => {
     try {

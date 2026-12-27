@@ -102,15 +102,15 @@ const waveAEntries = [
   },
   {
     name: 'historyLinear',
-    code: `import { HistoryPlugin } from './history/linear.ts'; export { HistoryPlugin };`,
+    code: `import { HistoryPlugin } from './history/history-plugin.ts'; export { HistoryPlugin };`,
   },
   {
     name: 'domMin',
-    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { HistoryPlugin } from './history/linear.ts'; export { createEditor, compilePlugins, mountEditor, HistoryPlugin };`,
+    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { HistoryPlugin } from './history/history-plugin.ts'; export { createEditor, compilePlugins, mountEditor, HistoryPlugin };`,
   },
   {
     name: 'reactMinPeer',
-    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { Plate, PlateView } from './react/index.ts'; import { HistoryPlugin } from './history/linear.ts'; export { createEditor, compilePlugins, mountEditor, Plate, PlateView, HistoryPlugin };`,
+    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { Plate, PlateView } from './react/index.ts'; import { HistoryPlugin } from './history/history-plugin.ts'; export { createEditor, compilePlugins, mountEditor, Plate, PlateView, HistoryPlugin };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
@@ -150,7 +150,6 @@ const waveAEntries = [
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
-    allowHistoryRebase: true,
     allowNodeView: true,
     name: 'platejsReactCommentsPluginPeer',
     code: `import React from 'react'; import { CommentsPlugin } from './features/comments/react/index.ts'; import { createEditor, ParagraphPlugin, Plate, PlateView } from './react/index.ts'; export const App = () => { const editor = createEditor({ plugins: [ParagraphPlugin, CommentsPlugin] }); return React.createElement(Plate, { editor }, React.createElement(PlateView)); };`,
@@ -174,12 +173,10 @@ const waveAEntries = [
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {
-    allowHistoryRebase: true,
     name: 'sync',
     code: `export * from './sync/index.ts';`,
   },
   {
-    allowHistoryRebase: true,
     name: 'syncLocal',
     code: `export * from './sync/local/index.ts';`,
   },
@@ -317,7 +314,6 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
               ? await measureSplit(entry)
               : { initialGzBytes: gzBytes, lazyChunks: 0 };
             measuredByName.set(name, {
-              allowHistoryRebase: Boolean(entry.allowHistoryRebase),
               allowNodeView: Boolean(entry.allowNodeView),
               maxKbGz,
               maxLazy,
@@ -342,15 +338,7 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
       fail(`${res.name} bundle measurement failed: ${res.error.message}`);
       continue;
     }
-    const {
-      allowHistoryRebase,
-      allowNodeView,
-      maxKbGz,
-      maxLazy,
-      name,
-      split,
-      total,
-    } = res;
+    const { allowNodeView, maxKbGz, maxLazy, name, split, total } = res;
     for (const path of total.retained) {
       const optPattern = allowNodeView
         ? /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers|node-wrappers|table-view|external-drop|decorations-host|decorations-compile|inactive-selection)\.tsx?$/u
@@ -358,12 +346,7 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
       if (optPattern.test(path)) {
         fail(`${name} retains optional view code from ${path}`);
       }
-      if (
-        (allowHistoryRebase
-          ? /\/html\/(?:compiler|html-input|htmlDecode)\.tsx?$/u
-          : /\/(?:history\/rebase|html\/(?:compiler|html-input|htmlDecode))\.tsx?$/u
-        ).test(path)
-      ) {
+      if (/\/html\/(?:compiler|html-input|htmlDecode)\.tsx?$/u.test(path)) {
         fail(`${name} retains optional editor code from ${path}`);
       }
     }
