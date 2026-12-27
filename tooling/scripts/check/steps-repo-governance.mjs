@@ -1,4 +1,5 @@
 import { PRIVATE_FILES_INPUTS, TEST, touches } from './affected.mjs';
+import { isContractProofScanFile } from './contract-proof-scan.mjs';
 import { createDocsGovernanceSteps } from './steps-repo-governance-docs.mjs';
 
 const NO_PUBLIC_PLITE_ROOTS = [
@@ -32,26 +33,6 @@ const isUiSlopSourceFile = (file) =>
   UI_SLOP_EXT_RE.test(file) &&
   !TEST.test(file) &&
   !UI_SLOP_SKIP_DIR_RE.test(file);
-
-const CONTRACT_PROOF_SCAN_ROOTS = [
-  'packages/platejs/src/',
-  'apps/www/tests/',
-  'apps/www/src/registry/',
-  'apps/plite/tests/',
-  'private-apps/space/apps/web/tests/',
-  'private-apps/space/apps/web/src/',
-  'private-apps/paper/tests/',
-  'private-apps/paper/src/',
-  'private-apps/agent/tests/',
-  'private-apps/agent/src/',
-];
-const CONTRACT_PROOF_FILE_RE =
-  /\.(?:spec|test|device|native)\.(?:ts|tsx|mts|js|mjs)$/u;
-const isContractProofScanFile = (file) =>
-  CONTRACT_PROOF_SCAN_ROOTS.some((prefix) => file.startsWith(prefix)) &&
-  (CONTRACT_PROOF_FILE_RE.test(file) ||
-    (file.startsWith('apps/www/tests/browser/suites/') &&
-      (file.endsWith('.ts') || file.endsWith('.tsx'))));
 
 const PROD_GUARD_FULL_TOUCHES = touches(
   '.agents/skills/prod-guard/',

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { canServeRoutesFromBrowserProd } from '../../../apps/www/scripts/www-browser-prod.mjs';
+import { canServeRoutesFromBrowserProd } from '../../../apps/www/scripts/www-browser-prod/routes.mjs';
 
 const DEFAULT_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

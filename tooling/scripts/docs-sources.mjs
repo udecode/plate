@@ -56,12 +56,16 @@ export function listDocPages(root) {
     }));
 }
 
-export function readRegistryItems(root) {
+export function readRegistryItems(
+  root,
+  { ensureRegistryIfMissing = true } = {}
+) {
   const metadataPath = path.join(
     root,
     'apps/www/src/__registry__/registry-metadata.json'
   );
   if (!existsSync(metadataPath)) {
+    if (!ensureRegistryIfMissing) return [];
     ensureRegistry(path.join(root, 'apps/www'), {
       onlyIfMissing: true,
       quiet: true,
@@ -70,8 +74,8 @@ export function readRegistryItems(root) {
   return JSON.parse(readFileSync(metadataPath, 'utf-8')).registries.base.items;
 }
 
-export function readSources(root) {
-  const items = readRegistryItems(root);
+export function readSources(root, { ensureRegistryIfMissing = true } = {}) {
+  const items = readRegistryItems(root, { ensureRegistryIfMissing });
   const previews = new Map();
   const pages = [];
 

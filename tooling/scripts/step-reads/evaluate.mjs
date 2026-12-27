@@ -2,6 +2,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { trackedFiles } from '../private-files.mjs';
+import { createStaticImportAnalyzer } from './static-imports.mjs';
 import { traceStep } from './trace.mjs';
 
 // The .env files that check-cache.mjs hashes into every record.
@@ -16,7 +17,9 @@ const matchesIgnoredRead = (entry, file) =>
   entry instanceof RegExp ? entry.test(file) : under(entry, file);
 
 export const createStepEvaluator = ({ checkModule, preload, root }) => {
-  const { planAffected, planStepAffected, steps } = checkModule;
+  const { commandTokens, planAffected, planStepAffected, steps } = checkModule;
+  const staticAnalyzer = createStaticImportAnalyzer({ commandTokens, root });
+  const toolingCoveredByStep = new Map();
   const realRoot = realpathSync(root);
   const tracked = new Set(trackedFiles(root, { untracked: true }));
   const trackedDirs = new Set(
@@ -62,6 +65,12 @@ export const createStepEvaluator = ({ checkModule, preload, root }) => {
    * which is how the planner sees a path whose target changed.
    */
   const reaches = (step, file, how = 'reads') => {
+    let toolingCovered = toolingCoveredByStep.get(step.name);
+    if (!toolingCovered) {
+      ({ toolingCovered } = staticAnalyzer.analyzeStep(step));
+      toolingCoveredByStep.set(step.name, toolingCovered);
+    }
+    if (toolingCovered.has(file)) return true;
     if (planStepAffected) {
       const stepKey = `${step.name} ${how} ${file}`;
       if (!reachedByStep.has(stepKey)) {

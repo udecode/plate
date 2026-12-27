@@ -178,8 +178,10 @@ async function sessionPages(
   );
 }
 
-export function healthRoutes(root) {
-  const { items, pages, previews } = readSources(root);
+export function healthRoutes(root, { ensureRegistryIfMissing = true } = {}) {
+  const { items, pages, previews } = readSources(root, {
+    ensureRegistryIfMissing,
+  });
   const editorPages = new Set(
     [...previews]
       .filter(([name]) => !FRAMED_SITE_DEMOS.has(name))

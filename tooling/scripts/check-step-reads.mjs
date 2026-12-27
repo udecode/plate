@@ -11,6 +11,7 @@ import * as checkModule from './check.mjs';
 import { hasPrivateHalf } from './private-files.mjs';
 import { createStepEvaluator } from './step-reads/evaluate.mjs';
 import { selectIncrementalSteps } from './step-reads/incremental.mjs';
+import { checkStaticStepImports } from './step-reads/static-imports.mjs';
 import { leaves, toolOf } from './step-reads/trace.mjs';
 
 const { steps } = checkModule;
@@ -40,10 +41,64 @@ const HEAVY_STEP_PRIORITY = new Map([
   ['plite-docs', 45],
 ]);
 
+// Heavy or compiler/bundler land steps that stay covered by the static import
+// check in --fast mode and get full dynamic tracing in Local CI `step-reads`.
+const FAST_DYNAMIC_EXCLUDED_STEPS = new Set([
+  'browser-test-imports',
+  'component-props',
+  'consumer-bundle-packages',
+  'consumer-bundle-startup',
+  'knip',
+  'manifests',
+  'private-api-manifests',
+  'private-imports',
+  'public-types',
+  'react-tla',
+  'spec-evidence',
+  'typecheck',
+  'ui-slop',
+  'www',
+  'www-docs',
+  'www-editor-schema',
+  'www-registry-source',
+]);
+const MAX_FAST_DYNAMIC_STEPS = 6;
+
+const isFastDynamicStep = (step) =>
+  Boolean(step.land) &&
+  !step.reads?.length &&
+  (!step.holds?.length || step.name === 'verification-index') &&
+  !FAST_DYNAMIC_EXCLUDED_STEPS.has(step.name) &&
+  leaves(root, step.readsRun ?? step.run).some(
+    ({ command }) => !toolOf(command)
+  );
+
+const resolveDefaultFastBase = () => {
+  for (const args of [
+    ['merge-base', 'HEAD', 'origin/next'],
+    ['rev-parse', '--verify', 'origin/next'],
+    ['rev-parse', '--verify', 'HEAD'],
+  ]) {
+    const res = spawnSync('git', args, { cwd: root, encoding: 'utf-8' });
+    if (res.status === 0 && res.stdout.trim()) return res.stdout.trim();
+  }
+  return null;
+};
+
 const parseArgs = (argv) => {
   const names = [];
   let base = null;
+  let fast = false;
+  let staticOnly = false;
   for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--fast') {
+      fast = true;
+      continue;
+    }
+    if (argv[i] === '--static-only') {
+      staticOnly = true;
+      continue;
+    }
     if (argv[i] === '--base') {
       const value = argv[i + 1];
       if (!value || value.startsWith('--')) {
@@ -60,7 +115,7 @@ const parseArgs = (argv) => {
       error: '[step-reads] pass either step names or --base <ref>, not both.',
     };
   }
-  return { base, names };
+  return { base, fast, names, staticOnly };
 };
 
 const main = async () => {
@@ -69,10 +124,12 @@ const main = async () => {
     console.error(parsed.error);
     return 1;
   }
-  const { names } = parsed;
+  const { fast, names, staticOnly } = parsed;
   const baseRef =
     parsed.base ??
-    (names.length === 0 ? process.env.STEP_READS_BASE || null : null);
+    (names.length === 0
+      ? process.env.STEP_READS_BASE || (fast ? resolveDefaultFastBase() : null)
+      : null);
   const unknown = names.filter(
     (name) => !steps.some((step) => step.name === name)
   );
@@ -88,11 +145,29 @@ const main = async () => {
       (names.length === 0 || names.includes(entry.name)) &&
       (privateHalf || !entry.private)
   );
-  const selected =
+  const staticGaps =
+    fast || staticOnly
+      ? checkStaticStepImports({ checkModule, root, steps: allKeyed }).gaps
+      : [];
+  if (staticOnly) {
+    for (const gap of staticGaps) console.error(`[step-reads] ${gap}`);
+    return staticGaps.length > 0 ? 1 : 0;
+  }
+  const dynamicPool = fast ? allKeyed.filter(isFastDynamicStep) : allKeyed;
+  let selected =
     baseRef && names.length === 0
-      ? selectIncrementalSteps(allKeyed, baseRef, { checkModule, root })
-      : allKeyed;
-  if (selected.length === 0) return 0;
+      ? selectIncrementalSteps(dynamicPool, baseRef, { checkModule, root })
+      : dynamicPool;
+  if (fast && names.length === 0 && selected.length > MAX_FAST_DYNAMIC_STEPS) {
+    console.info(
+      `[step-reads] --fast: ${selected.length} steps matched (global/shared change); static import check covered all ${allKeyed.length} keyed steps, leaving full dynamic tracing to Local CI step-reads`
+    );
+    selected = [];
+  }
+  if (selected.length === 0) {
+    for (const gap of staticGaps) console.error(`[step-reads] ${gap}`);
+    return staticGaps.length > 0 ? 1 : 0;
+  }
 
   const evaluateStep = createStepEvaluator({ checkModule, preload, root });
   const parsedCores = Number(process.env.CHECK_CORES);
@@ -205,7 +280,7 @@ const main = async () => {
   }
 
   const probes = [];
-  const gaps = [];
+  const gaps = [...staticGaps];
   for (const result of results) {
     if (result.probe) probes.push(result.probe);
     gaps.push(...result.gaps);

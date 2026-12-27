@@ -16,7 +16,12 @@ import {
   stepLogger,
   typicalSeconds,
 } from './check-steps.mjs';
-import { computeCheckConcurrency, LOCKFILE, root } from './check/affected.mjs';
+import {
+  computeCheckConcurrency,
+  GLOBAL_PATHS,
+  LOCKFILE,
+  root,
+} from './check/affected.mjs';
 import {
   evaluateLandSpeedGuard,
   formatStepFailure,
@@ -26,6 +31,7 @@ import {
 } from './check/check-cli.mjs';
 import {
   chooseCheckSteps,
+  commandTokens,
   computeTestShadowSelection,
   matchingFormalChecks,
   planAffected,
@@ -63,6 +69,7 @@ import { workerBudget } from './worker-budget.mjs';
 export {
   activeFormalSteps,
   buildStepEnv,
+  commandTokens,
   computeTestShadowSelection,
   deepSteps,
   detectShadowMissedFailures,
@@ -70,6 +77,7 @@ export {
   extractFailingTestFiles,
   formatShadowTelemetry,
   formatStepFailure,
+  GLOBAL_PATHS,
   manualOnly,
   matchingFormalChecks,
   planAffected,

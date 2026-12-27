@@ -99,9 +99,13 @@ const needs = (files, retargeted, versions) => {
   return (step) => {
     if (!step.affected) return true;
     if (files.length === 0) return null;
-    if ((everything || calls(step)) && !step.onlyAffectedFiles) return true;
+    if (everything && !step.onlyAffectedFiles) return true;
     const hit = step.affected(reached, retargeted, versions);
-    if (!Array.isArray(hit)) return hit ? true : null;
+    if (!Array.isArray(hit)) {
+      if (hit) return true;
+      return !step.onlyAffectedFiles && calls(step) ? true : null;
+    }
+    if (!step.onlyAffectedFiles && calls(step)) return true;
     return hit.length > 0 ? hit : null;
   };
 };

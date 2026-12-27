@@ -1,5 +1,4 @@
 import { PRIVATE_FILES_INPUTS, touches } from './affected.mjs';
-import { ENSURE_PLATEJS_DIST_INPUTS } from './targets.mjs';
 
 export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   {
@@ -124,9 +123,7 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
         'apps/plite/src/app/examples/plite/plite-example-loaders.tsx',
         'apps/www/scripts/registry-cache.mjs',
         'apps/www/scripts/registry-cache/',
-        'apps/www/scripts/www-browser-prod.mjs',
-        'apps/www/scripts/www-browser-prod/',
-        'apps/www/scripts/www-typecheck-cache.mjs',
+        'apps/www/scripts/www-browser-prod/routes.mjs',
         'apps/www/src/app/(app)/account/',
         'apps/www/src/generated/release-index.json',
         'apps/www/src/lib/',
@@ -151,8 +148,7 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
         'tooling/scripts/playtest.coverage.mjs',
         'tooling/scripts/playtest.parse.mjs',
         'tooling/scripts/playtest.specs-runner.mjs',
-        'tooling/scripts/scenario-coverage-allowlist.json',
-        ...ENSURE_PLATEJS_DIST_INPUTS
+        'tooling/scripts/scenario-coverage-allowlist.json'
       )(files) || files.some(isContractProofScanFile),
     ignoredReads: ['apps/www/src/__registry__'],
     key: [],

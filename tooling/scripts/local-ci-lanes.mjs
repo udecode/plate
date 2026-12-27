@@ -34,6 +34,7 @@ const NON_GATING_STEPS = new Set([
   'removed-api-teaching',
   'skill-mirrors',
   'step-reads',
+  'step-reads-fast',
   'template-schema-compat',
   'test',
   'test-slow-benchmarks',

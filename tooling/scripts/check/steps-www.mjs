@@ -365,6 +365,40 @@ export const steps = [
     ignoredReads: ['packages/platejs/dist/', 'packages/cli/dist/'],
   },
   {
+    name: 'step-reads-fast',
+    land: true,
+    quick: true,
+    run: 'node tooling/scripts/check-step-reads.mjs --fast',
+    fix: 'Update the failing step affected rule, ignoredReads, or filesOnly in tooling/scripts/check/steps-*.mjs (or narrow the script import) and rerun pnpm check step-reads-fast',
+    invariant:
+      'Every keyed check step affected rule covers all static script imports, and affected fast land steps pass live step-reads tracing before landing.',
+    affected: (files, retargeted = []) =>
+      touches(
+        'tooling/scripts/',
+        'tooling/entrypoints/',
+        'apps/www/scripts/',
+        'apps/www/src/lib/docs-markdown.ts',
+        'apps/www/src/lib/docs-routes.ts',
+        'apps/www/src/lib/releases.ts',
+        'apps/plite/scripts/',
+        'api/scripts/',
+        'business/scripts/',
+        'private-apps/shared/',
+        'plate-verify/scripts/'
+      )(files) ||
+      files.some((file) =>
+        /^(?:packages|private-apps)\/[^/]+\/scripts\//u.test(file)
+      ) ||
+      retargeted.some(
+        (file) =>
+          file.startsWith('docs/editor-behavior/scenarios/') ||
+          file.startsWith('docs/research/review-scopes/') ||
+          file.startsWith('skills/plate/') ||
+          /^packages\/[^/]+\/(?:LICENSE|package\.json)$/u.test(file) ||
+          /^private-apps\/[^/]+\/(?:apps\/web\/)?tests\//u.test(file)
+      ),
+  },
+  {
     // It reruns the Node scripts of every keyed step concurrently within its
     // core share, and traces www fully only once the www step has built
     // packages/cli/dist.
