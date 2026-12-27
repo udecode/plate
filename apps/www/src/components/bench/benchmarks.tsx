@@ -27,37 +27,45 @@ export function PeerWins() {
         finished painting before every Plate configuration in its group on these
         workloads. Small differences may fall within run-to-run variation.
       </p>
-      <ul className="mt-4 max-h-84 scroll-fade-b divide-y overflow-auto border-y">
-        {wins.map(({ suite, lane, group, best, plate }) => (
-          <li
-            key={`${suite.id}:${lane.id}:${group}`}
-            className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm tabular-nums"
-          >
-            <div>
-              <Link
-                href={`/bench/${suite.id}`}
-                className="extend-touch-target font-medium hover:underline"
-              >
-                {formatLaneLabel(lane.label)}
-              </Link>
-              <span className="block text-xs text-muted-foreground">
-                {suite.label} · {group}
+      <div className="mt-4 overflow-hidden rounded-xl border">
+        <ul className="max-h-84 scroll-fade-b divide-y overflow-auto sm:max-h-90">
+          {wins.map(({ suite, lane, group, best, plate }) => (
+            <li
+              key={`${suite.id}:${lane.id}:${group}`}
+              className="grid grid-cols-2 items-center gap-x-4 gap-y-2 px-4 py-3 text-sm tabular-nums sm:grid-cols-[minmax(0,1fr)_11rem_12rem]"
+            >
+              <div className="min-w-0 max-sm:col-span-2">
+                <Link
+                  href={`/bench/${suite.id}`}
+                  className="extend-touch-target font-medium hover:underline"
+                >
+                  {formatLaneLabel(lane.label)}
+                </Link>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  {suite.label} · {group}
+                </span>
+              </div>
+              <span className="sm:text-right">
+                {best.surface.label} {formatValue(best.value, 'ms')}
               </span>
-            </div>
-            <span>
-              {best.surface.label} {formatValue(best.value, 'ms')}{' '}
-              <span className="text-muted-foreground">
-                vs {plate.surface.label} {formatValue(plate.value, 'ms')}
+              <span className="text-right text-foreground/75">
+                <span className="text-muted-foreground">vs</span>{' '}
+                {plate.surface.label} {formatValue(plate.value, 'ms')}
               </span>
-            </span>
-          </li>
-        ))}
-        {!wins.length && (
-          <li className="py-3 text-sm">
-            No strictly faster peer in the available pairs.
-          </li>
+            </li>
+          ))}
+          {!wins.length && (
+            <li className="px-4 py-3 text-sm">
+              No strictly faster peer in the available pairs.
+            </li>
+          )}
+        </ul>
+        {wins.length > 5 && (
+          <div className="border-t bg-surface px-4 py-2 text-xs text-muted-foreground">
+            Scroll to browse all {wins.length} results.
+          </div>
         )}
-      </ul>
+      </div>
     </section>
   );
 }
@@ -100,13 +108,13 @@ export function Downloads({ suite }: { suite: Suite }) {
       <h2 className="text-xl font-semibold tracking-tight">Browser download</h2>
       <DownloadConditions conditions={downloadRun.conditions} />
       <div className="mt-4 overflow-x-auto rounded-xl border">
-        <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
+        <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap lg:table-fixed">
           <caption className="sr-only">
             Compressed bundle sizes by configuration and feature tier
           </caption>
           <thead className="border-b bg-surface text-xs font-medium text-muted-foreground max-md:sr-only">
             <tr className="*:px-4 *:py-3 *:font-medium">
-              <th className="text-left" scope="col">
+              <th className="text-left lg:w-64 xl:w-72" scope="col">
                 Configuration
               </th>
               <th scope="col">Tier</th>
@@ -119,15 +127,15 @@ export function Downloads({ suite }: { suite: Suite }) {
             {rows.map(({ surface, tier, gzipBytes, cssGzipBytes }) => (
               <tr
                 key={surface.id + tier}
-                className="max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 md:*:px-4 md:*:py-3"
+                className="max-md:block max-md:px-4 max-md:py-3.5 md:*:px-4 md:*:py-3"
               >
                 <th
                   scope="row"
-                  className="text-left font-medium max-md:col-span-2"
+                  className="text-left font-medium max-md:mb-2.5 max-md:block"
                 >
-                  {surface.label}{' '}
-                  <span className="text-muted-foreground">
-                    · {surface.mode}
+                  {surface.label}
+                  <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                    {surface.mode}
                   </span>
                 </th>
                 {[
@@ -136,8 +144,11 @@ export function Downloads({ suite }: { suite: Suite }) {
                   ['CSS gzip', formatValue(cssGzipBytes)],
                   ['Total', formatValue(gzipBytes + cssGzipBytes)],
                 ].map(([label, value]) => (
-                  <td key={label} className="last:font-medium">
-                    <span className="block text-xs font-normal text-muted-foreground md:hidden">
+                  <td
+                    key={label}
+                    className="last:font-medium max-md:flex max-md:justify-between max-md:gap-4 max-md:py-1"
+                  >
+                    <span className="font-normal text-muted-foreground md:hidden">
                       {label}
                     </span>
                     {value}

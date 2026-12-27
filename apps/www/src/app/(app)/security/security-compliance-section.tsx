@@ -37,7 +37,7 @@ export function ComplianceScope() {
               </li>
             ))}
           </ul>
-          <p className="mt-3 border-t pt-3 text-[13px] leading-5 text-pretty text-muted-foreground">
+          <p className="mt-3 border-t pt-3 text-[13px] leading-5 text-pretty text-foreground/75">
             Plate is not a hosted processor for your customer documents. The
             editor, sync backend, and AI keys run in infrastructure you already
             audit.
@@ -54,7 +54,7 @@ export function ComplianceScope() {
                   aria-hidden
                   className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground/60"
                 />
-                <span className="text-muted-foreground">
+                <span className="text-foreground/75">
                   <span className="font-medium text-foreground">
                     {vendor.name}
                   </span>
@@ -64,7 +64,7 @@ export function ComplianceScope() {
             ))}
           </ul>
           <div className="mt-auto pt-3">
-            <p className="border-t pt-3 text-[13px] leading-5 text-muted-foreground tabular-nums">
+            <p className="border-t pt-3 text-[13px] leading-5 text-foreground/75 tabular-nums">
               All {TRUST_SUBPROCESSORS.length} vendors and their transfer
               regions are listed under{' '}
               <a className={TEXT_LINK} href="#subprocessors">
@@ -75,7 +75,7 @@ export function ComplianceScope() {
           </div>
         </div>
       </div>
-      <p className="text-[13px] leading-5 text-muted-foreground">
+      <p className="text-[13px] leading-5 text-foreground/75">
         The packs and <Code>plate verify</Code> are self-hosted engineering
         tools. They are not legal advice, a HIPAA BAA, or a regulatory
         certification.
@@ -146,15 +146,15 @@ export function DeliverySpecs() {
       {DELIVERY_SPECS.map((spec) => (
         <li
           key={spec.title}
-          className="grid gap-x-6 gap-y-3 p-4 sm:grid-cols-[minmax(0,1fr)_10.5rem] md:p-5 print:break-inside-avoid"
+          className="grid gap-x-6 gap-y-3 p-4 sm:grid-cols-[minmax(0,1fr)_11.5rem] md:p-5 print:break-inside-avoid"
         >
           <div className="min-w-0">
             <h3 className="font-semibold text-foreground">{spec.title}</h3>
-            <p className="mt-1.5 text-[13px] leading-6 text-pretty text-muted-foreground">
+            <p className="mt-1.5 text-[13px] leading-6 text-pretty text-foreground/75">
               {spec.body}
             </p>
           </div>
-          <dl className="divide-y self-start text-xs max-sm:border-t sm:*:first:pt-0.5">
+          <dl className="divide-y self-stretch text-xs max-sm:rounded-lg max-sm:border max-sm:bg-muted/40 max-sm:px-3 sm:border-l sm:pl-5 sm:*:first:pt-0.5">
             {spec.facts.map((fact) => (
               <div
                 key={fact.label}

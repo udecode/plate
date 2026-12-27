@@ -68,6 +68,7 @@ export default async function ReleaseMajorPage({
 
   return (
     <ReleasePageContent
+      archive={{ latestTag: releases[0]?.tag, major: group.major }}
       description={getReleaseMajorDescription(group.major)}
       plateUiChanges={group.releases.flatMap(
         ({ tag }) => plateUiChangesByTag[tag] ?? []

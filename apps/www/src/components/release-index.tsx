@@ -113,21 +113,23 @@ function ReleaseRow({ release }: { release: ReleaseIndexMessage }) {
       className="grid scroll-mt-20 gap-x-8 gap-y-3 border-t border-border/70 py-6 first:border-t-0 lg:grid-cols-[11rem_minmax(0,1fr)]"
       id={getReleaseAnchor(release)}
     >
-      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 self-start text-xs leading-5 text-muted-foreground lg:block lg:space-y-1 pointer-coarse:gap-y-2">
-        <h2 className="text-base leading-6 font-semibold tracking-tight text-foreground tabular-nums">
-          <a
-            className="extend-touch-target rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            href={release.url}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {release.tag}
-          </a>
-        </h2>
-        <time className="block tabular-nums" dateTime={release.date}>
-          {formatReleaseDate(release.date)}
-        </time>
-        <p className="flex flex-wrap gap-x-3 pointer-coarse:gap-y-2">
+      <header className="space-y-1 text-xs leading-5 text-muted-foreground lg:sticky lg:top-20 lg:self-start pointer-coarse:space-y-3">
+        <div className="flex items-baseline justify-between gap-x-3 lg:block lg:space-y-1">
+          <h2 className="text-base leading-6 font-semibold tracking-tight text-foreground tabular-nums">
+            <a
+              className="extend-touch-target rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              href={release.url}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {release.tag}
+            </a>
+          </h2>
+          <time className="block tabular-nums" dateTime={release.date}>
+            {formatReleaseDate(release.date)}
+          </time>
+        </div>
+        <p className="flex flex-wrap gap-x-3 pointer-coarse:gap-4">
           {release.compareUrl ? (
             <a
               className={releaseLinkClassName}

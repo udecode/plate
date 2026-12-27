@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 import { Downloads } from '@/components/bench/benchmarks';
@@ -36,6 +37,7 @@ export default async function SuitePage(props: Props) {
       section="bench"
       title={`${suite.label} benchmarks`}
       description={suite.description}
+      secondaryAction={<Link href="/pricing">Pricing</Link>}
     >
       <Matrix
         suites={[suite]}

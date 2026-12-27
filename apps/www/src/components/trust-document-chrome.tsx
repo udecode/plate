@@ -107,7 +107,7 @@ export function TrustDocumentRail({
             {sections.map((section, index) => (
               <a
                 key={section.id}
-                className="-ml-px flex items-baseline gap-2 border-l-2 border-transparent py-1.5 pl-3 text-[0.8rem] leading-snug text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:text-foreground data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground"
+                className="-ml-px flex items-baseline gap-2 border-l-2 border-transparent py-1.5 pl-3 text-[0.8rem] leading-snug text-foreground/70 no-underline transition-colors hover:border-foreground/30 hover:text-foreground data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground"
                 data-active={section.id === activeId}
                 href={`#${section.id}`}
               >
@@ -140,7 +140,7 @@ export function TrustDocumentRail({
 export function TrustPrintButton() {
   return (
     <Button
-      className="extend-touch-target px-2 text-xs has-[>svg]:px-2"
+      className="justify-start px-2 text-xs has-[>svg]:px-2 max-sm:h-10 pointer-coarse:h-10"
       size="sm"
       type="button"
       variant="ghost"

@@ -1,8 +1,8 @@
 'use client';
 
-import { SearchIcon, XIcon } from 'lucide-react';
+import { ChevronDownIcon, SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +17,11 @@ import type { Benchmark, Measurement } from '@/lib/bench/schema';
 import { cn } from '@/lib/utils';
 
 const COLLAPSED_WORKLOADS = 4;
+
+// WebKit paints no box shadow on collapsed table rows, so from md up the accent
+// sits on the header cell.
+const PLATE_ROW =
+  'bg-chart-2/8 hover:bg-chart-2/12 max-md:shadow-[inset_2px_0_0_var(--chart-3)] md:[&>th]:shadow-[inset_2px_0_0_var(--chart-3)] dark:bg-chart-2/15 dark:hover:bg-chart-2/20 dark:max-md:shadow-[inset_2px_0_0_var(--chart-2)] dark:md:[&>th]:shadow-[inset_2px_0_0_var(--chart-2)]';
 
 function Stages({ stages }: { stages: NonNullable<Measurement['stages']> }) {
   return (
@@ -43,6 +48,8 @@ export function Matrix({
 }) {
   const [filter, setFilter] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const clearFilter = () => {
     setFilter('');
@@ -114,21 +121,41 @@ export function Matrix({
             </span>
           )}
         </div>
-        <span
-          aria-live="polite"
-          className="text-sm text-muted-foreground tabular-nums"
-        >
-          {rows.length} {rows.length === 1 ? 'result' : 'results'}
-        </span>
+        <div className="flex items-center justify-between gap-4 max-sm:w-full">
+          <Button
+            aria-controls={guideId}
+            aria-expanded={guideOpen}
+            className="extend-touch-target -ml-2.5 text-muted-foreground md:hidden"
+            size="sm"
+            type="button"
+            variant="ghost"
+            onClick={() => setGuideOpen(!guideOpen)}
+          >
+            Metric guide
+            <ChevronDownIcon
+              aria-hidden
+              className={cn(
+                'transition-transform motion-reduce:transition-none',
+                guideOpen && 'rotate-180'
+              )}
+            />
+          </Button>
+          <span
+            aria-live="polite"
+            className="text-sm text-muted-foreground tabular-nums"
+          >
+            {rows.length} {rows.length === 1 ? 'result' : 'results'}
+          </span>
+        </div>
       </div>
       <dl
         aria-label="Metric guide"
         className={cn(
-          'grid gap-x-6 gap-y-2.5 rounded-lg border bg-surface/50 px-4 py-3 text-xs',
-          metrics.length === 4
-            ? 'sm:grid-cols-2 lg:grid-cols-4'
-            : 'sm:grid-cols-2 lg:grid-cols-3'
+          'grid gap-x-6 gap-y-2.5 rounded-lg border bg-surface/50 px-4 py-3 text-xs sm:grid-cols-2',
+          metrics.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3',
+          !guideOpen && 'max-md:hidden'
         )}
+        id={guideId}
       >
         {metrics.map((metric) => (
           <div key={metric.id} className="min-w-0">
@@ -153,13 +180,13 @@ export function Matrix({
       ) : (
         // Clip instead of scroll from lg up, so the header sticks to the page.
         <div className="overflow-x-auto rounded-xl border lg:overflow-clip">
-          <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
+          <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap lg:table-fixed">
             <caption className="sr-only">
               Browser timings and memory by workload and editor
             </caption>
             <thead className="bg-surface text-xs font-medium text-muted-foreground max-md:sr-only lg:sticky lg:top-(--header-height) lg:z-10">
               <tr className="*:px-3 *:py-3 *:font-medium *:shadow-[inset_0_-1px_0_var(--border)] lg:*:px-4">
-                <th scope="col" className="text-left">
+                <th scope="col" className="text-left lg:w-64 xl:w-72">
                   Editor
                 </th>
                 {metrics.map((metric) => (
@@ -203,20 +230,20 @@ export function Matrix({
                     <tr
                       key={surface.id}
                       className={cn(
-                        'align-top max-md:block max-md:px-4 max-md:py-3 md:*:px-3 md:*:py-2.5 lg:*:px-4',
+                        'align-top max-md:block max-md:px-4 max-md:py-3.5 md:*:px-3 md:*:py-2.5 lg:*:px-4',
                         surface.editor === 'plate'
-                          ? 'bg-chart-2/[0.06] hover:bg-chart-2/10 dark:bg-chart-2/10 dark:hover:bg-chart-2/15'
+                          ? PLATE_ROW
                           : 'hover:bg-surface'
                       )}
                     >
                       <th
                         scope="row"
-                        className="text-left font-medium max-md:mb-1.5 max-md:block"
+                        className="text-left font-medium max-md:mb-2.5 max-md:block"
                       >
                         {surface.label}
                         <span
                           className={cn(
-                            'text-xs font-normal max-md:ml-2 md:block',
+                            'mt-0.5 block text-xs font-normal',
                             surface.editor === 'plate'
                               ? 'text-foreground/70 dark:text-muted-foreground'
                               : 'text-muted-foreground'
@@ -231,7 +258,7 @@ export function Matrix({
                         return (
                           <td
                             key={metric.id}
-                            className="max-md:flex max-md:justify-between max-md:gap-4 max-md:py-0.5"
+                            className="max-md:flex max-md:justify-between max-md:gap-4 max-md:py-1"
                             title={
                               value != null
                                 ? `${value} ${metric.unit}`

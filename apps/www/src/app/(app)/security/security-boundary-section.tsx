@@ -104,11 +104,11 @@ export function BoundaryMatrix() {
               >
                 {row.data}
               </th>
-              <td className="text-muted-foreground">
+              <td className="text-foreground/75">
                 <StackedLabel>Your infra</StackedLabel>
                 {row.yourInfra}
               </td>
-              <td className="text-muted-foreground">
+              <td className="text-foreground/75">
                 <StackedLabel>api.platejs.org</StackedLabel>
                 {row.sentToPlate ? (
                   <>

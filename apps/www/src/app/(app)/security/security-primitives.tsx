@@ -7,7 +7,7 @@ export const QUIET_LINK =
   'inline-flex items-center gap-1 rounded-sm text-xs font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 max-sm:min-h-9';
 
 export const MONO_CHIP =
-  'inline-flex h-6 items-center rounded-md border bg-muted/40 px-2 font-mono text-xs whitespace-nowrap text-muted-foreground';
+  'inline-flex h-6 items-center rounded-md border bg-muted/40 px-2 font-mono text-xs whitespace-nowrap text-foreground/80';
 
 export const CELL_LABEL =
   'font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase';

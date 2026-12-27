@@ -81,6 +81,15 @@ function CompactMenu({
   );
 }
 
+/** Matches the menu trigger's box, so captions and menus share one line. */
+function ScopeCaption({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex min-h-9 max-w-full min-w-0 items-center rounded-lg bg-muted/60 px-3 text-xs font-medium text-foreground/75">
+      <span className="truncate">{children}</span>
+    </p>
+  );
+}
+
 function OverviewCard({
   children,
   controls,
@@ -242,9 +251,7 @@ export function Overview({
           title={heapMetric.label}
           description={heapMetric.description}
           controls={
-            <span className="truncate text-xs font-medium text-muted-foreground">
-              {selectedDocument.label} · V8 heap
-            </span>
+            <ScopeCaption>{selectedDocument.label} · V8 heap</ScopeCaption>
           }
         >
           <BenchmarkBars
@@ -259,7 +266,7 @@ export function Overview({
         <OverviewCard
           id="overview-download"
           title="Browser download"
-          description="Minified JavaScript and CSS transferred over the network, compressed with gzip. Lower is better."
+          description="Minified JavaScript and CSS sent over the network, gzipped. Lower is better."
           controls={
             downloadData.hasPeers && downloadData.tiers.length > 1 ? (
               <CompactMenu
@@ -275,11 +282,11 @@ export function Overview({
                 onChange={setTierId}
               />
             ) : (
-              <span className="truncate text-xs font-medium text-muted-foreground">
+              <ScopeCaption>
                 {downloadData.hasPeers
                   ? `${downloadData.tier} tier · React external`
                   : 'Plate bundles · React external'}
-              </span>
+              </ScopeCaption>
             )
           }
         >

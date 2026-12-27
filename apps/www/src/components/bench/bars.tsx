@@ -70,7 +70,7 @@ export function BenchmarkBars({
               <div
                 aria-hidden
                 className={cn(
-                  'relative col-start-1 row-start-1 rounded-[4px] bg-muted ring-1 ring-border/50 ring-inset dark:bg-muted/80',
+                  'relative col-start-1 row-start-1 rounded-[4px] bg-muted ring-1 ring-border/50 ring-inset',
                   compact ? 'h-2.5' : 'h-3'
                 )}
               >
@@ -79,7 +79,7 @@ export function BenchmarkBars({
                     'absolute h-full rounded-[4px] transition-[width] duration-300 ease-out motion-reduce:transition-none',
                     row.highlight
                       ? 'bg-chart-3 dark:bg-chart-2'
-                      : 'bg-foreground/45'
+                      : 'bg-foreground/50'
                   )}
                   style={{
                     left: row.value >= 0 ? extent(minimum) : undefined,
@@ -94,7 +94,7 @@ export function BenchmarkBars({
                   compact ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl',
                   row.highlight
                     ? 'font-semibold text-foreground'
-                    : 'font-normal text-muted-foreground'
+                    : 'font-normal text-foreground/80'
                 )}
               >
                 {parts.amount}

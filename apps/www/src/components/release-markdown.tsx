@@ -1,3 +1,4 @@
+import type { Root } from 'mdast';
 import type { ReactElement } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -8,13 +9,34 @@ import { cn } from '@/lib/utils';
 const inlineLinkClassName =
   'rounded-sm underline decoration-foreground/25 underline-offset-4 transition-colors outline-none hover:text-foreground hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
-/** For standalone links. Inside prose, the larger target would cover text. */
-export const releaseLinkClassName = `${inlineLinkClassName} extend-touch-target`;
+/** For standalone metadata links, which stay quiet until hover. */
+export const releaseLinkClassName =
+  'extend-touch-target rounded-sm underline-offset-4 outline-none transition-colors hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
 const languageClassNamePattern = /language-(\w+)/;
 const trailingNewlinePattern = /\n$/;
 const inlineCodeClassName =
   'rounded-sm bg-muted box-decoration-clone px-1 py-0.5 font-mono text-[0.8125em] text-foreground [overflow-wrap:anywhere]';
+
+/**
+ * Generated notes name each package in a paragraph that holds one code span.
+ * Those become h3 sections, and the change kinds inside them become h4.
+ */
+function remarkPackageHeadings() {
+  return (tree: Root) => {
+    for (const node of tree.children) {
+      if (node.type === 'heading' && node.depth === 3) node.depth = 4;
+      if (
+        node.type === 'paragraph' &&
+        node.children.length === 1 &&
+        node.children[0].type === 'inlineCode'
+      ) {
+        node.data = { ...node.data, hName: 'h3' };
+        node.children = [{ type: 'text', value: node.children[0].value }];
+      }
+    }
+  };
+}
 
 export function ReleaseMarkdown({ content }: { content: string }) {
   return (
@@ -79,13 +101,24 @@ export function ReleaseMarkdown({ content }: { content: string }) {
         h3: ({ children, className, ...props }) => (
           <h3
             className={cn(
-              'mt-5 mb-2 font-semibold text-foreground text-sm first:mt-0',
+              'mt-6 mb-2 font-mono font-semibold text-foreground text-sm leading-6 [overflow-wrap:anywhere] first:mt-0',
               className
             )}
             {...props}
           >
             {children}
           </h3>
+        ),
+        h4: ({ children, className, ...props }) => (
+          <h4
+            className={cn(
+              'mt-3 mb-1.5 font-semibold text-[13px] text-foreground leading-5',
+              className
+            )}
+            {...props}
+          >
+            {children}
+          </h4>
         ),
         li: ({ className, ...props }) => (
           <li
@@ -186,7 +219,7 @@ export function ReleaseMarkdown({ content }: { content: string }) {
           />
         ),
       }}
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkPackageHeadings]}
     >
       {content}
     </ReactMarkdown>

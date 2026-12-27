@@ -65,6 +65,7 @@ export function ReportPage({
   currentSuiteId,
   secondaryAction,
   section,
+  tertiaryAction,
   title,
   heading,
   description,
@@ -75,6 +76,7 @@ export function ReportPage({
   currentSuiteId?: string;
   secondaryAction?: ReactElement;
   section: Section;
+  tertiaryAction?: ReactElement;
   title: string;
   heading?: ReactNode;
   description: string;
@@ -148,6 +150,16 @@ export function ReportPage({
             >
               {secondaryAction}
             </Button>
+            {tertiaryAction && (
+              <Button
+                asChild
+                className="extend-touch-target max-sm:h-10"
+                size="sm"
+                variant="ghost"
+              >
+                {tertiaryAction}
+              </Button>
+            )}
           </div>
         )}
         {message && (
@@ -161,8 +173,39 @@ export function ReportPage({
         {children}
         <SuiteLinks currentSuiteId={currentSuiteId} />
         <Methodology section={section} />
+        {section === 'bench' && <NextSteps />}
       </div>
     </div>
+  );
+}
+
+function NextSteps() {
+  return (
+    <nav
+      aria-label="Next steps"
+      className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 rounded-lg border bg-surface/50 px-5 py-4 text-sm"
+    >
+      <p className="text-pretty">
+        <span className="font-medium">Run Plate in your own app.</span>{' '}
+        <span className="text-muted-foreground">
+          The editor is MIT. Pro and Business are flat annual plans.
+        </span>
+      </p>
+      <span className="flex flex-wrap gap-x-6 gap-y-2 font-medium">
+        <Link
+          className="extend-touch-target inline-flex items-center gap-1 hover:underline"
+          href="/docs/installation"
+        >
+          Install Plate <ArrowRightIcon aria-hidden className="size-4" />
+        </Link>
+        <Link
+          className="extend-touch-target inline-flex items-center gap-1 hover:underline"
+          href="/pricing"
+        >
+          Compare plans <ArrowRightIcon aria-hidden className="size-4" />
+        </Link>
+      </span>
+    </nav>
   );
 }
 

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { ArrowRightIcon, ArrowUpRightIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import releaseIndexData from '@/generated/release-index.json';
@@ -14,6 +15,7 @@ import {
   type ReleaseMajorGroup,
   type ReleaseIndexRelease,
 } from '@/lib/releases';
+import { cn } from '@/lib/utils';
 import { ReleasePageContent } from './release-page-content';
 
 const title = 'Releases';
@@ -57,7 +59,10 @@ export default function ReleasesPage() {
 }
 
 const olderReleaseClassName =
-  'flex flex-col rounded-md border border-border/60 bg-surface px-4 py-3 text-foreground no-underline transition-colors hover:bg-muted';
+  'group flex flex-col rounded-lg border px-4 py-3 text-foreground no-underline outline-none transition-colors hover:border-foreground/20 hover:bg-surface focus-visible:ring-[3px] focus-visible:ring-ring/50';
+
+const olderReleaseIconClassName =
+  'size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground';
 
 function OlderReleases({
   groups,
@@ -67,14 +72,20 @@ function OlderReleases({
   return (
     <section className="not-prose mt-12 border-border/70 border-t pt-8">
       <h2 className="font-semibold text-xl tracking-tight">Older releases</h2>
-      <div className="mt-4 grid auto-rows-fr grid-cols-2 gap-3 md:grid-cols-3">
+      <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {groups.map((group) => (
           <Link
             key={group.major}
             className={olderReleaseClassName}
             href={getReleaseMajorPath(group.major)}
           >
-            <span className="font-medium text-sm">v{group.major}</span>
+            <span className="flex items-center justify-between gap-2 font-medium text-sm tabular-nums">
+              v{group.major}
+              <ArrowRightIcon
+                aria-hidden
+                className={olderReleaseIconClassName}
+              />
+            </span>
             <span className="mt-1 flex flex-wrap gap-x-1 text-muted-foreground text-xs tabular-nums">
               <span className="whitespace-nowrap">
                 {formatReleaseDate(group.releases.at(-1)?.date ?? '')}
@@ -87,15 +98,19 @@ function OlderReleases({
           </Link>
         ))}
         <a
-          className={olderReleaseClassName}
+          className={cn(
+            olderReleaseClassName,
+            'col-span-full flex-row items-center justify-between gap-3 text-sm'
+          )}
           href={GITHUB_RELEASES_URL}
           rel="noreferrer"
           target="_blank"
         >
-          <span className="font-medium text-sm">v48 and earlier</span>
-          <span className="mt-1 text-muted-foreground text-xs">
-            All releases on GitHub
+          <span>
+            <span className="font-medium">v48 and earlier</span>{' '}
+            <span className="text-muted-foreground">on GitHub</span>
           </span>
+          <ArrowUpRightIcon aria-hidden className={olderReleaseIconClassName} />
         </a>
       </div>
     </section>

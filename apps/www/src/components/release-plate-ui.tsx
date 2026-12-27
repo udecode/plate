@@ -30,6 +30,17 @@ const initialChangeCount = 25;
 const olderChangeCount = 100;
 const visibleTargetCount = 3;
 
+const defaultKindClassName = 'text-foreground/75';
+const kindClassNames: Partial<Record<string, string>> = {
+  behavior:
+    'border-amber-600/25 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+  fix: 'border-transparent bg-muted text-foreground/80',
+  new: 'border-emerald-600/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+};
+
+const targetClassName =
+  'inline-flex max-w-full items-center rounded-md border bg-muted/40 px-1.5 font-mono text-xs leading-5 [overflow-wrap:anywhere] text-foreground/75 pointer-coarse:leading-7';
+
 const monthFormatter = new Intl.DateTimeFormat('en-US', {
   month: 'long',
   timeZone: 'UTC',
@@ -63,7 +74,7 @@ export function PlateUiReleases({
           key={label}
           className="grid gap-x-8 gap-y-2.5 border-t border-border/70 py-6 first:border-t-0 lg:grid-cols-[11rem_minmax(0,1fr)]"
         >
-          <h2 className="text-base leading-6 font-semibold tracking-tight tabular-nums">
+          <h2 className="text-base leading-6 font-semibold tracking-tight tabular-nums lg:sticky lg:top-20 lg:self-start">
             {label}
           </h2>
           <ul className="min-w-0 divide-y divide-border/70">
@@ -98,10 +109,8 @@ function PlateUiReleaseRow({ change }: { change: PlateUiReleaseChange }) {
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[5rem_minmax(0,1fr)_auto]">
       <Badge
         className={cn(
-          'mt-0.5 font-normal',
-          change.kind === 'new'
-            ? 'border-foreground/20 text-foreground'
-            : 'text-muted-foreground'
+          'mt-0.5',
+          kindClassNames[change.kind] ?? defaultKindClassName
         )}
         variant="outline"
       >
@@ -111,28 +120,35 @@ function PlateUiReleaseRow({ change }: { change: PlateUiReleaseChange }) {
         <p className="text-sm leading-6 text-pretty text-foreground">
           <InlineMarkdown content={change.summary} />
         </p>
-        <p className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground pointer-coarse:gap-y-2">
-          {change.targets.slice(0, visibleTargetCount).map(({ href, name }) =>
-            href ? (
-              <a
-                key={name}
-                className={releaseLinkClassName}
-                href={href}
-                rel="noreferrer"
-                target="_blank"
-              >
-                {name}
-              </a>
-            ) : (
-              <span key={name}>{name}</span>
-            )
-          )}
+        <ul className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {change.targets.slice(0, visibleTargetCount).map(({ href, name }) => (
+            <li key={name} className="flex max-w-full min-w-0">
+              {href ? (
+                <a
+                  className={cn(
+                    targetClassName,
+                    'transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50'
+                  )}
+                  href={href}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {name}
+                </a>
+              ) : (
+                <span className={targetClassName}>{name}</span>
+              )}
+            </li>
+          ))}
           {hiddenTargets.length > 0 ? (
-            <span title={hiddenTargets.map(({ name }) => name).join(', ')}>
+            <li
+              className="text-xs leading-5 text-muted-foreground tabular-nums"
+              title={hiddenTargets.map(({ name }) => name).join(', ')}
+            >
               +{hiddenTargets.length} more
-            </span>
+            </li>
           ) : null}
-        </p>
+        </ul>
       </div>
       <p className="flex items-center gap-x-2 text-xs leading-6 text-muted-foreground tabular-nums">
         <time dateTime={change.date}>

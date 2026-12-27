@@ -40,10 +40,10 @@ export function PacksAndChecks() {
                   className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground print:hidden"
                 />
               </span>
-              <span className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+              <span className="mt-1 truncate font-mono text-xs text-foreground/70">
                 {pack.name}
               </span>
-              <span className="mt-2 text-[13px] leading-5 text-pretty text-muted-foreground">
+              <span className="mt-2 text-[13px] leading-5 text-pretty text-foreground/75">
                 {pack.summary}
               </span>
             </Link>
@@ -77,13 +77,13 @@ export function PacksAndChecks() {
         >
           {CHECK_GROUPS.map((group) => (
             <div key={group.id} className="flex min-w-0 flex-col bg-card p-4">
-              <dt className="order-2 mt-1 text-[13px] font-medium text-foreground">
+              <dt className="order-2 mt-2.5 text-[13px] leading-5 font-medium text-foreground">
                 {group.label}
               </dt>
-              <dd className="order-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+              <dd className="order-1 text-2xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
                 {group.count}
               </dd>
-              <dd className="order-3 mt-0.5 text-xs leading-relaxed text-pretty text-muted-foreground">
+              <dd className="order-3 mt-0.5 text-xs leading-5 text-pretty text-foreground/75">
                 {group.detail}
               </dd>
             </div>

@@ -1,5 +1,6 @@
 import {
   ArrowUpRightIcon,
+  BookOpenIcon,
   FileCheck2Icon,
   FileSpreadsheetIcon,
   ShieldAlertIcon,
@@ -7,9 +8,11 @@ import {
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+import { BUSINESS_MODULE_COUNT } from '@/app/(app)/account/account-catalog-business';
 import {
   type TrustCrossLink,
   TrustDocumentLayout,
+  type TrustNextStep,
   type TrustQuickAction,
 } from '@/components/trust-document-layout';
 import { Button } from '@/components/ui/button';
@@ -51,6 +54,11 @@ export const metadata: Metadata = {
 
 const QUICK_ACTIONS: readonly TrustQuickAction[] = [
   {
+    href: '/docs/business',
+    icon: BookOpenIcon,
+    label: 'Business docs',
+  },
+  {
     href: `mailto:${PLATE_SALES_EMAIL}?subject=Plate%20DPA%20Request`,
     icon: FileCheck2Icon,
     label: 'Request DPA',
@@ -63,13 +71,28 @@ const QUICK_ACTIONS: readonly TrustQuickAction[] = [
   },
 ];
 
+const NEXT_STEPS: readonly TrustNextStep[] = [
+  {
+    detail: 'Compare Free, Pro, Business, and Enterprise.',
+    href: '/pricing',
+    label: 'Pricing',
+  },
+  {
+    detail: `Install the ${BUSINESS_MODULE_COUNT} packs and run plate verify.`,
+    href: '/docs/business',
+    label: 'Business docs',
+  },
+  {
+    detail: 'MIT core, Pro and Business terms, and org scope.',
+    href: '/docs/license',
+    label: 'Commercial License',
+  },
+];
+
 const CROSS_LINKS: readonly TrustCrossLink[] = [
   { href: INVOICE_HREF, label: INVOICE_LABEL },
-  { href: '/docs/business', label: 'Business docs' },
   { href: '/privacy', label: 'Privacy Policy' },
   { href: '/terms', label: 'Terms of Service' },
-  { href: '/docs/license', label: 'Commercial License' },
-  { href: '/pricing', label: 'Pricing' },
 ];
 
 export default function SecurityPage() {
@@ -81,6 +104,7 @@ export default function SecurityPage() {
       crossLinksLabel="Related trust and procurement links"
       lastUpdated="December 25, 2026"
       lead="You run the editor, sync, database, and AI keys. We never host your documents."
+      nextSteps={NEXT_STEPS}
       posture={POSTURE}
       primaryActions={
         <>

@@ -1,5 +1,6 @@
 import {
   ArrowRightIcon,
+  ChevronDownIcon,
   Link2Icon,
   type LucideIcon,
   ScaleIcon,
@@ -43,6 +44,10 @@ export type TrustDocumentSection = {
 export type TrustCrossLink = {
   href: string;
   label: string;
+};
+
+export type TrustNextStep = TrustCrossLink & {
+  detail: string;
 };
 
 // Browsers drop backgrounds when printing, so the 1px gaps lose their color.
@@ -139,11 +144,11 @@ export function TrustSubprocessorsTable({
                 <td className="text-pretty text-foreground/90 max-sm:col-span-2 sm:min-w-52">
                   {item.role}
                 </td>
-                <td className="text-muted-foreground sm:min-w-34">
+                <td className="text-foreground/75 sm:min-w-34">
                   <StackedLabel>Surface</StackedLabel>
                   {item.surface}
                 </td>
-                <td className="text-muted-foreground">
+                <td className="text-foreground/75">
                   <StackedLabel>Region</StackedLabel>
                   {item.region.replaceAll(' / ', '\u00A0/\u00A0')}
                 </td>
@@ -176,10 +181,10 @@ function PostureGrid({ items }: { items: readonly TrustPostureItem[] }) {
           <dt className="font-mono text-xs font-medium text-muted-foreground uppercase">
             {item.label}
           </dt>
-          <dd className="mt-1.5 text-sm font-semibold tracking-tight text-foreground tabular-nums">
+          <dd className="mt-1 text-sm font-semibold tracking-tight text-foreground tabular-nums sm:mt-1.5">
             {item.fact}
           </dd>
-          <dd className="mt-1 text-xs leading-relaxed text-pretty text-muted-foreground">
+          <dd className="mt-1 text-xs leading-[1.125rem] text-pretty text-foreground/75 sm:leading-5">
             {item.detail}
           </dd>
         </div>
@@ -196,16 +201,22 @@ function UtilityStrip({
   quickActions: readonly TrustQuickAction[];
 }) {
   return (
-    <div className="mt-2.5 flex flex-col gap-x-4 gap-y-1 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-      <p className="tabular-nums max-sm:order-last">
+    <div className="mt-2.5 flex flex-col gap-x-4 gap-y-1 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <p className="tabular-nums max-sm:order-last max-sm:mt-1">
         Last updated: {lastUpdated}
       </p>
-      <div className="-mx-2 flex items-center max-sm:justify-between print:hidden max-sm:[&_svg]:hidden">
+      <div
+        className={cn(
+          '-mx-2 flex flex-wrap items-center gap-x-1 max-sm:justify-between print:hidden',
+          // Counting Print, three actions fit one phone row and four need a grid.
+          quickActions.length > 2 && 'max-sm:grid max-sm:grid-cols-2'
+        )}
+      >
         {quickActions.map(({ href, icon: Icon, label, newTab }) => (
           <Button
             key={label}
             asChild
-            className="extend-touch-target px-2 text-xs has-[>svg]:px-2"
+            className="justify-start px-2 text-xs has-[>svg]:px-2 max-sm:h-10 pointer-coarse:h-10"
             size="sm"
             variant="ghost"
           >
@@ -231,28 +242,65 @@ function SectionIndex({
   sections: readonly TrustDocumentSection[];
 }) {
   return (
-    <nav
-      aria-label="Section index"
-      className="mt-6 rounded-xl border bg-card p-4 max-sm:pb-1 xl:hidden print:hidden pointer-coarse:pb-1"
-    >
-      <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
-        On this page
-      </p>
-      <ol className="mt-2 grid gap-x-6 sm:grid-cols-2">
-        {sections.map((section, index) => (
-          <li key={section.id} className="min-w-0">
-            <a
-              className="flex items-baseline gap-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground max-sm:py-3 pointer-coarse:py-3"
-              href={`#${section.id}`}
+    <nav aria-label="Section index" className="mt-5 xl:hidden print:hidden">
+      <details className="group rounded-xl border bg-card">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+          <span>
+            On this page
+            <span className="font-normal text-muted-foreground tabular-nums">
+              {' '}
+              · {sections.length} sections
+            </span>
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+          />
+        </summary>
+        <ol className="grid gap-x-6 border-t px-4 py-2 sm:grid-cols-2">
+          {sections.map((section, index) => (
+            <li key={section.id} className="min-w-0">
+              <a
+                className="flex items-baseline gap-2.5 py-1.5 text-sm text-foreground/75 transition-colors hover:text-foreground max-sm:py-2.5 pointer-coarse:py-2.5"
+                href={`#${section.id}`}
+              >
+                <span className="shrink-0 font-mono text-xs tabular-nums">
+                  {sectionNumber(index)}
+                </span>
+                <span className="min-w-0">{section.title}</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      </details>
+    </nav>
+  );
+}
+
+function NextSteps({ items }: { items: readonly TrustNextStep[] }) {
+  return (
+    <nav aria-label="Next steps" className="mt-8 print:hidden">
+      <ul className={cn(HAIRLINE_GRID, 'sm:grid-cols-3')}>
+        {items.map((item) => (
+          <li key={item.href} className="flex min-w-0 bg-card">
+            <Link
+              className="group flex min-w-0 flex-1 flex-col p-4 transition-colors outline-none hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+              href={toLinkHref(item.href)}
             >
-              <span className="shrink-0 font-mono text-xs tabular-nums">
-                {sectionNumber(index)}
+              <span className="flex items-center justify-between gap-2 text-sm font-semibold">
+                {item.label}
+                <ArrowRightIcon
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+                />
               </span>
-              <span className="min-w-0">{section.title}</span>
-            </a>
+              <span className="mt-1 text-[13px] leading-5 text-pretty text-foreground/75 tabular-nums">
+                {item.detail}
+              </span>
+            </Link>
           </li>
         ))}
-      </ol>
+      </ul>
     </nav>
   );
 }
@@ -264,6 +312,7 @@ export function TrustDocumentLayout({
   crossLinksLabel,
   lastUpdated,
   lead,
+  nextSteps,
   posture,
   primaryActions,
   prose = false,
@@ -281,6 +330,7 @@ export function TrustDocumentLayout({
   quickActions: readonly TrustQuickAction[];
   sections: readonly TrustDocumentSection[];
   title: string;
+  nextSteps?: readonly TrustNextStep[];
   primaryActions?: React.ReactNode;
   prose?: boolean;
 }) {
@@ -355,13 +405,16 @@ export function TrustDocumentLayout({
             ))}
           </div>
 
+          {nextSteps ? <NextSteps items={nextSteps} /> : null}
+
           <nav
             aria-label={crossLinksLabel}
             className={cn(
-              'mt-8 grid gap-x-5 gap-y-1 rounded-xl border bg-card px-5 py-3 text-sm tabular-nums sm:justify-between print:hidden',
-              crossLinks.length > 4
-                ? 'sm:grid-cols-[repeat(3,auto)]'
-                : 'sm:grid-cols-[repeat(4,auto)]'
+              'grid gap-x-5 gap-y-1 rounded-xl border bg-card px-5 py-3 text-sm tabular-nums sm:justify-between print:hidden',
+              nextSteps ? 'mt-4' : 'mt-8',
+              crossLinks.length > 3
+                ? 'sm:grid-cols-[repeat(4,auto)]'
+                : 'sm:grid-cols-[repeat(3,auto)]'
             )}
             data-slot="legal-cross-links"
           >

@@ -52,7 +52,7 @@ export function VendorRecord() {
           <p className="mt-0.5 text-xs text-muted-foreground">
             1 org, unlimited devs &amp; own apps, excl. VAT
           </p>
-          <p className="mt-2.5 text-[13px] leading-5 text-pretty text-muted-foreground tabular-nums">
+          <p className="mt-2.5 text-[13px] leading-5 text-pretty text-foreground/75 tabular-nums">
             {CHECKOUT_COPY}
           </p>
           <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 pt-3 print:hidden">
@@ -74,7 +74,7 @@ export function VendorRecord() {
           <p className="mt-0.5 text-xs text-muted-foreground">
             Async written quote · optional 15-min diligence call
           </p>
-          <p className="mt-2.5 text-[13px] leading-5 text-pretty text-muted-foreground">
+          <p className="mt-2.5 text-[13px] leading-5 text-pretty text-foreground/75">
             Net-30 or wire terms, MSA and DPA redlines, security questionnaires,
             air-gapped CI delivery, OEM redistribution, and multi-entity
             licensing.
