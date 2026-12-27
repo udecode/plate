@@ -46,10 +46,15 @@ function Redline({ after, before }: { after: string; before: string }) {
 
   return (
     <span>
-      <del className="text-rose-700 dark:text-rose-300">{before}</del>{' '}
-      <ins className="rounded-sm bg-emerald-500/12 px-0.5 text-emerald-700 no-underline dark:text-emerald-300">
-        {after}
-      </ins>
+      {before && (
+        <del className="text-rose-700 dark:text-rose-300">{before}</del>
+      )}
+      {before && after ? ' ' : null}
+      {after && (
+        <ins className="rounded-sm bg-emerald-500/12 px-0.5 text-emerald-700 no-underline dark:text-emerald-300">
+          {after}
+        </ins>
+      )}
     </span>
   );
 }
@@ -188,9 +193,20 @@ function InkSteerCardElement(
               <ArrowRightIcon className="size-3.5 group-data-[state=draft]/card:hidden" />
             </span>
           )}
-          {shown.interval === 'annual' && (
+          {(shown.interval === 'annual' || card.interval === 'annual') && (
             <span className="ms-auto text-xs text-muted-foreground tabular-nums">
-              Billed {usd(rate * shown.seats * 12)}/yr
+              <Redline
+                after={
+                  shown.interval === 'annual'
+                    ? `Billed ${usd(rate * shown.seats * 12)}/yr`
+                    : ''
+                }
+                before={
+                  card.interval === 'annual'
+                    ? `Billed ${usd(draftRate * card.seats * 12)}/yr`
+                    : ''
+                }
+              />
             </span>
           )}
         </div>

@@ -158,8 +158,11 @@ export const STEER_ERASER: InkTool = { size: 18, type: 'erase' };
 
 const CUT_ID = 'plan-s2-body';
 
-// Hand-drawn 3-pass diagonal scratch-out in normalized [u, v, pressure] block space.
-const SCRATCH_ANCHORS: ReadonlyArray<readonly [number, number, number]> = [
+type AnchorSample = readonly [u: number, v: number, pressure: number];
+type LineSpan = readonly [u0: number, u1: number, vMid: number, vHalf: number];
+
+// Fallback 3-pass diagonal scratch-out in normalized [u, v, pressure] block space.
+const SCRATCH_ANCHORS: readonly AnchorSample[] = [
   [0.01, 0.34, 0.45],
   [0.24, 0.24, 0.68],
   [0.54, 0.21, 0.72],
@@ -176,6 +179,73 @@ const SCRATCH_ANCHORS: ReadonlyArray<readonly [number, number, number]> = [
   [0.89, 0.6, 0.34],
 ];
 
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+const measuredLines = (
+  box: { height: number; left: number; top: number; width: number },
+  lineBoxes?: ReadonlyArray<{
+    relativeRect?: {
+      height: number;
+      left: number;
+      top: number;
+      width: number;
+    } | null;
+  }>
+): LineSpan[] =>
+  (lineBoxes ?? []).flatMap(({ relativeRect: rect }) => {
+    if (!rect || rect.width <= 0 || rect.height <= 0) return [];
+    const u0 = (rect.left - box.left) / box.width;
+    const u1 = (rect.left + rect.width - box.left) / box.width;
+    const vMid = (rect.top + rect.height * 0.52 - box.top) / box.height;
+    const vHalf = (rect.height * 0.14) / box.height;
+
+    return [[u0, u1, vMid, vHalf] as const];
+  });
+
+const buildScratchAnchors = (
+  lines: readonly LineSpan[]
+): readonly AnchorSample[] => {
+  if (lines.length === 0) return SCRATCH_ANCHORS;
+
+  if (lines.length <= 2) {
+    const first = lines[0];
+    const last = lines.at(-1) ?? first;
+    const midV = (first[2] + last[2]) * 0.5;
+
+    return [
+      [first[0] + 0.01, first[2] + first[3] * 0.6, 0.45],
+      [lerp(first[0], first[1], 0.25), first[2] + first[3] * 0.1, 0.68],
+      [lerp(first[0], first[1], 0.58), first[2] - first[3] * 0.2, 0.72],
+      [first[1] - 0.04, first[2] - first[3] * 0.7, 0.64],
+      [first[1] + 0.01, first[2] - first[3] * 0.35, 0.42],
+      [lerp(first[0], first[1], 0.88), first[2] + first[3] * 0.45, 0.48],
+      [lerp(first[0], first[1], 0.58), midV - first[3] * 0.15, 0.7],
+      [lerp(last[0], last[1], 0.28), midV + last[3] * 0.3, 0.74],
+      [last[0] + 0.04, last[2] - last[3] * 0.1, 0.58],
+      [last[0] + 0.01, last[2] + last[3] * 0.35, 0.4],
+      [lerp(last[0], last[1], 0.16), last[2] + last[3] * 0.55, 0.54],
+      [lerp(last[0], last[1], 0.5), last[2] + last[3] * 0.1, 0.7],
+      [lerp(last[0], last[1], 0.82), last[2] - last[3] * 0.25, 0.62],
+      [last[1] - 0.01, last[2] - last[3] * 0.5, 0.34],
+    ];
+  }
+
+  return lines.flatMap(([u0, u1, vMid, vHalf], index): AnchorSample[] => {
+    const ltr = index % 2 === 0;
+    const startU = ltr ? Math.max(0.01, u0 + 0.01) : Math.min(0.99, u1 - 0.01);
+    const endU = ltr ? Math.min(0.99, u1 - 0.01) : Math.max(0.01, u0 + 0.01);
+    const sway = ltr ? 1 : -1;
+    const isLast = index === lines.length - 1;
+
+    return [
+      [startU, vMid + sway * vHalf * 0.5, index === 0 ? 0.44 : 0.46],
+      [lerp(startU, endU, 0.33), vMid + sway * vHalf * 0.08, 0.7],
+      [lerp(startU, endU, 0.68), vMid - sway * vHalf * 0.28, 0.68],
+      [endU, vMid - sway * vHalf * 0.5, isLast ? 0.34 : 0.44],
+    ];
+  });
+};
+
 const catmullRom = (
   p0: number,
   p1: number,
@@ -189,15 +259,15 @@ const catmullRom = (
     (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t +
     (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
 
-const scratchSamples = () => {
-  const out: Array<readonly [number, number, number]> = [];
-  const last = SCRATCH_ANCHORS.length - 1;
+const scratchSamples = (anchors: readonly AnchorSample[]) => {
+  const out: AnchorSample[] = [];
+  const last = anchors.length - 1;
 
   for (let i = 0; i < last; i += 1) {
-    const p0 = SCRATCH_ANCHORS[Math.max(0, i - 1)];
-    const p1 = SCRATCH_ANCHORS[i];
-    const p2 = SCRATCH_ANCHORS[i + 1];
-    const p3 = SCRATCH_ANCHORS[Math.min(last, i + 2)];
+    const p0 = anchors[Math.max(0, i - 1)];
+    const p1 = anchors[i];
+    const p2 = anchors[i + 1];
+    const p3 = anchors[Math.min(last, i + 2)];
     const steps = 6;
 
     for (let s = 0; s < (i === last - 1 ? steps + 1 : steps); s += 1) {
@@ -266,7 +336,9 @@ export const seedSteerMarkup = (editor: Editor) => {
   inkAddAnchoredMark(editor, {
     brush: BRUSH,
     history: 'skip',
-    samples: scratchSamples(),
+    samples: scratchSamples(
+      buildScratchAnchors(measuredLines(cut.box, cut.lineBoxes))
+    ),
     target: { blockId: CUT_ID, kind: 'block' },
   });
   inkAddAnchoredMark(editor, {
