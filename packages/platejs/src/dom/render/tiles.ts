@@ -117,6 +117,16 @@ export function syncExtraAttrs(
   return set;
 }
 
+const hasInnerNodeKeyOwner = (el: HTMLElement, key: string): boolean => {
+  const sel = `[${DT.ATTR_NODE_KEY}="${key}"]`;
+  const owned = `${sel}:not([${DT.ATTR_NODE}="text"])`;
+  return Boolean(
+    el.querySelector(
+      `[${DT.ATTR_WIDGET_PORTAL}] ${owned}${DT.hasAttr(el, DT.ATTR_WIDGET_KEY) ? `,:scope > ${owned}` : ''}`
+    ) || el.parentElement?.closest(sel)
+  );
+};
+
 export function patchAttrs(
   el: HTMLElement,
   next: HTMLElement | C.DOMElementSpecHint,
@@ -136,6 +146,13 @@ export function patchAttrs(
       written.add(lower);
       if (lower === 'style') {
         pendingStyle = v;
+        return;
+      }
+      if (
+        lower === DT.ATTR_NODE_KEY &&
+        !DT.hasAttr(el, DT.ATTR_NODE_KEY) &&
+        hasInnerNodeKeyOwner(el, v)
+      ) {
         return;
       }
       DT.syncAttr(el, k, v);
@@ -176,13 +193,7 @@ export function patchAttrs(
     const nEl = next as HTMLElement;
     const key =
       !DT.hasAttr(el, DT.ATTR_NODE_KEY) && DT.getAttr(nEl, DT.ATTR_NODE_KEY);
-    const sel = key ? `[${DT.ATTR_NODE_KEY}="${key}"]` : '';
-    const innerOwner =
-      sel &&
-      (el.querySelector(
-        `[${DT.ATTR_WIDGET_PORTAL}] ${sel}:not([${DT.ATTR_NODE}="text"])`
-      ) ||
-        el.parentElement?.closest(sel));
+    const innerOwner = Boolean(key && hasInnerNodeKeyOwner(el, key));
     for (const { name, value } of nEl.attributes) {
       if (!innerOwner || (name !== DT.ATTR_NODE_KEY && name !== DT.ATTR_NODE)) {
         DT.syncAttr(el, name, value);

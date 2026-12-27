@@ -5,9 +5,10 @@ import {
   getNodeAtDoc,
   isElementNode,
   keymap,
-  nodeSchema,
   type Path,
   pathCompare,
+  provide,
+  schemaFacet,
   type Transaction,
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
@@ -139,7 +140,11 @@ export const ParagraphPlugin =
   /*#__PURE__*/
   defineBuiltinPlugin<ParagraphPluginOptions>({
     build: () => [
-      nodeSchema({ type: 'paragraph' }, 'paragraph'),
+      provide(schemaFacet, {
+        kind: 'node',
+        node: { type: 'paragraph' },
+        pluginKey: 'paragraph',
+      }),
       keymap('paragraph', {
         toggle: {
           handler: ({ editor }) => paragraphToggle(editor),

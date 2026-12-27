@@ -19,6 +19,7 @@ import {
   EditorViewFeatures,
   hiddenBoundaries,
   nestedRoots,
+  nodeViews,
 } from 'platejs/react';
 import { externalText } from 'platejs/react/external-text';
 import { browserHandle } from 'platejs/test';
@@ -42,6 +43,7 @@ Object.assign(globalThis, {
 });
 const exampleStages = [
   nestedRoots(),
+  nodeViews(),
   externalDrop(),
   externalText(),
   hiddenBoundaries(),

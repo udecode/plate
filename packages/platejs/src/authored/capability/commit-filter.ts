@@ -4984,7 +4984,22 @@ class CommitRewriter {
                       ]
                     ))
                 ) {
-                  const commuted = this.commuteThroughDelta(step, root, false);
+                  const actualStep =
+                    insertedActual === step.insert.length
+                      ? step
+                      : {
+                          ...step,
+                          insert: getChildrenAt(
+                            this.curDoc,
+                            gap.parentPath,
+                            root
+                          ).slice(insertIdx, insertIdx + insertedActual),
+                        };
+                  const commuted = this.commuteThroughDelta(
+                    actualStep,
+                    root,
+                    false
+                  );
                   if (commuted) {
                     this.deltaSteps = commuted.nextDelta;
                     this.lastCustomDelta = [];

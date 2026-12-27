@@ -172,6 +172,7 @@ export function createInputEngine(
   let composing: CompState | null = null;
   let compEndedAt = 0;
   let terminalCompData: string | null = null;
+  let rejectedComp = false;
   let ctrlHeld = false;
   let androidUnidentified = false;
   let pendingAndroidDelete:
@@ -333,6 +334,7 @@ export function createInputEngine(
   const resetTransient = () => {
     composing = null;
     terminalCompData = null;
+    rejectedComp = false;
     ctrlHeld = false;
     flushAndroidDel(false);
     clearArmed();
@@ -1723,11 +1725,29 @@ export function createInputEngine(
     observer.takeMutations();
   };
 
+  const repairRejected = (force: boolean) => {
+    const recs = observer.takeMutations();
+    const { dirtyBlocks } = collectDirtyDOMMutations(
+      editable,
+      foreignSurfaces,
+      recs,
+      getDomSel()?.focusNode ?? null,
+      0
+    );
+    if (force || dirtyBlocks.size || recs.length) {
+      repairAndSync(dirtyBlocks.size ? dirtyBlocks : [0]);
+    }
+  };
+
   const onCompositionStart = (ev: Event) => {
     if (readOnly || editor.state.readOnly || composing) return;
+    rejectedComp = false;
     const cur = editor.state.selection;
     if (cur?.kind === 'node') {
-      if (!canReplaceNode(cur)) return;
+      if (!canReplaceNode(cur)) {
+        rejectedComp = true;
+        return;
+      }
       const idx = cur.paths[0]?.[0] ?? 0;
       if (plat.mobile) revealKbd();
       startComp({ offset: 0, path: [idx, 0] }, true, false);
@@ -1749,7 +1769,10 @@ export function createInputEngine(
       liveSel && !IH.isCollapsedSelection(liveSel)
         ? liveSel
         : (textSel() ?? liveSel);
-    if (isVoid(sel)) return;
+    if (isVoid(sel)) {
+      rejectedComp = true;
+      return;
+    }
     const expanded = sel && !IH.isCollapsedSelection(sel) ? sel : null;
     const merged = Boolean(
       expanded &&
@@ -1957,7 +1980,13 @@ export function createInputEngine(
         st.expandedSel.focus.path[0]
       );
     }
-    if (st.blockIndex >= 0) deferred.push(st.blockIndex);
+    const domCompIdx = IH.findEnclosingBlockEl(
+      editable,
+      getDomSel()?.focusNode ?? null
+    )?.__edBlockIdx;
+    for (const i of [st.blockIndex, st.basePath?.[0], domCompIdx]) {
+      if (typeof i === 'number' && i >= 0) deferred.push(i);
+    }
     repairAndSync(deferred);
   };
 
@@ -2010,6 +2039,7 @@ export function createInputEngine(
       readOnly ||
       editor.state.readOnly ||
       (cur?.kind === 'text' && isLocked(cur)) ||
+      (!composing && rejectedComp && isComp) ||
       (!composing &&
         (type === 'insertFromComposition' ||
           (!type && terminal && ev.data === terminal))) ||
@@ -2851,6 +2881,9 @@ export function createInputEngine(
             ? (composing.beforeInputData ?? '')
             : (raw ?? composing.data);
         finishComposition(data);
+      } else if (rejectedComp || editor.state.selection?.kind === 'node') {
+        rejectedComp = false;
+        repairRejected(true);
       }
     },
     compositionstart: onCompositionStart,
@@ -2931,7 +2964,40 @@ export function createInputEngine(
     },
     input: (ev) => {
       const ie = ev as InputEvent;
-      if (isForeignEv(ie) || composing) return;
+      if (isForeignEv(ie)) return;
+      if (composing) {
+        if (
+          !ie.isComposing &&
+          (ie.inputType === 'insertText' ||
+            ie.inputType === 'insertFromComposition')
+        ) {
+          finishComposition(ie.data ?? composing.data);
+          return;
+        }
+        const dom =
+          editor.state.selection?.kind !== 'node' ? getDomSel() : null;
+        const tn = dom?.isCollapsed && composing.data ? dom.anchorNode : null;
+        if (dom && tn?.nodeType === 3 && inEditable(tn)) {
+          const val = tn.nodeValue ?? '';
+          const i =
+            Math.max(
+              0,
+              (composing.startPoint?.offset ?? 0) -
+                (getDeco()?.slice(tn)?.[0] ?? 0)
+            ) + Number(val.startsWith('\uFEFF'));
+          const end = i + composing.data.length;
+          if (dom.anchorOffset !== end && val.startsWith(composing.data, i)) {
+            SW.writeDOMSelectionPoints(dom, tn, end, tn, end, {
+              collapseWhenEqual: true,
+            });
+          }
+        }
+        return;
+      }
+      if (rejectedComp || editor.state.selection?.kind === 'node') {
+        repairRejected(false);
+        return;
+      }
       if (
         ie.inputType === 'insertFromComposition' &&
         Date.now() - compEndedAt < 50

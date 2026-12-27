@@ -6,16 +6,17 @@ import {
 } from './unmounted-boundary-projection';
 import {
   createUnmountedBoundaryEnv,
-  type UnmountedBoundaryController,
   type UnmountedBoundaryControllerContext,
   type UnmountedBoundarySharedState,
 } from './unmounted-boundary-types';
 
-export type { UnmountedBoundaryController };
+type UnmountedBoundaryController = ReturnType<
+  typeof attachUnmountedBoundaryController
+>;
 
 function attachUnmountedBoundaryController(
   ctx: UnmountedBoundaryControllerContext
-): UnmountedBoundaryController {
+) {
   const { el, hiddenBoundaryRegistry } = ctx;
   const env = createUnmountedBoundaryEnv(ctx);
   const state: UnmountedBoundarySharedState = {
@@ -56,6 +57,15 @@ function attachUnmountedBoundaryController(
   }
 
   return {
+    clearViewportBackedSelectionState:
+      projection.clearViewportBackedSelectionState,
+    nominateRenderContractSelection: nominator.nominateRenderContractSelection,
+    projectVisibleSelectionForUnmounted:
+      projection.projectVisibleSelectionForUnmounted,
+    resetOmittedChildren: nominator.resetOmittedChildren,
+    resolveMainOwnerBlockIndex: projection.resolveMainOwnerBlockIndex,
+    shouldGuardProjectedSelection: projection.shouldGuardProjectedSelection,
+    syncSelectionPins: projection.syncSelectionPins,
     cleanup: () => {
       env.ac.abort();
       delete editable.__edShouldGuardProjectedSelection;
@@ -64,37 +74,27 @@ function attachUnmountedBoundaryController(
       projection.syncSelectionPins([]);
       projection.clearViewportBackedSelectionState();
     },
-    clearViewportBackedSelectionState:
-      projection.clearViewportBackedSelectionState,
     handleCommit: (commit: Commit) => {
       nominator.nominateRenderContractSelection();
-      if (
+      const sel =
         commit.selectionChanged &&
         commit.meta?.origin !== 'dom:boundary-nav' &&
         commit.meta?.origin !== 'dom:selection' &&
         hiddenBoundaryRegistry.entries.size > 0
-      ) {
-        const sel = env.readSel();
-        if (sel) {
-          projection.materialize(
-            sel.anchor,
-            sel.focus,
-            env.findBoundary(sel.focus.path)
-          );
-        }
+          ? env.readSel()
+          : null;
+      if (sel) {
+        projection.materialize(
+          sel.anchor,
+          sel.focus,
+          env.findBoundary(sel.focus.path)
+        );
       }
       queueMicrotask(
         () =>
           !env.isDisposed() && projection.projectVisibleSelectionForUnmounted()
       );
     },
-    nominateRenderContractSelection: nominator.nominateRenderContractSelection,
-    projectVisibleSelectionForUnmounted:
-      projection.projectVisibleSelectionForUnmounted,
-    resetOmittedChildren: nominator.resetOmittedChildren,
-    resolveMainOwnerBlockIndex: projection.resolveMainOwnerBlockIndex,
-    shouldGuardProjectedSelection: projection.shouldGuardProjectedSelection,
-    syncSelectionPins: projection.syncSelectionPins,
   };
 }
 
@@ -108,6 +108,8 @@ export function attachLazyUnmountedBoundaryController(
   let runtime: UnmountedBoundaryController | null = null;
   const shouldActivate = () =>
     ctx.effectiveVirtualize ||
+    Boolean(ctx.propsRef.current.virtualize) ||
+    ctx.el.getAttribute('data-editor-virtualized') === 'true' ||
     ctx.propsRef.current.viewport !== undefined ||
     ctx.hiddenBoundaryRegistry.entries.size > 0 ||
     Boolean(ctx.propsRef.current.components);

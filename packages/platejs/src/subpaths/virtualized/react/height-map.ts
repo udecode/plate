@@ -15,9 +15,7 @@ export interface HeightSummary {
   readonly utf16: number;
 }
 
-function clampHeight(h: number): number {
-  return typeof h === 'number' && Number.isFinite(h) && h >= 0 ? h : 0;
-}
+const clampHeight = (h: number) => (Number.isFinite(h) && h >= 0 ? h : 0);
 
 interface HeightNode {
   bytes: number;
@@ -59,59 +57,60 @@ function buildPrefix32(values: readonly number[]): Int32Array | null {
   return out;
 }
 
+const sumArr = (arr?: readonly number[]) => {
+  let t = 0;
+  if (arr) for (const v of arr) t += v;
+  return t;
+};
+
 function makeLeaf(
   values: number[],
   utf16s?: number[],
   bytess?: number[]
 ): HeightLeaf {
-  const sum = (arr?: readonly number[]) => {
-    let t = 0;
-    if (arr) for (const v of arr) t += v;
-    return t;
-  };
   return {
-    bytes: sum(bytess),
+    bytes: sumArr(bytess),
     bytess,
     count: values.length,
     depth: 0,
-    height: sum(values),
+    height: sumArr(values),
     isLeaf: true,
     prefix32: buildPrefix32(values),
-    utf16: sum(utf16s),
+    utf16: sumArr(utf16s),
     utf16s,
     values,
   };
 }
 
 function makeBranch(children: HeightTreeNode[]): HeightBranch {
-  let count = 0;
-  let height = 0;
-  let utf16 = 0;
-  let bytes = 0;
-  for (const child of children) {
-    count += child.count;
-    height += child.height;
-    utf16 += child.utf16;
-    bytes += child.bytes;
+  let [count, height, utf16, bytes] = [0, 0, 0, 0];
+  for (const c of children) {
+    count += c.count;
+    height += c.height;
+    utf16 += c.utf16;
+    bytes += c.bytes;
   }
-  const depth = (children[0]?.depth ?? 0) + 1;
-  return { bytes, children, count, depth, height, isLeaf: false, utf16 };
+  return {
+    bytes,
+    children,
+    count,
+    depth: (children[0]?.depth ?? 0) + 1,
+    height,
+    isLeaf: false,
+    utf16,
+  };
 }
 
 function buildBalancedFromLeaves(leaves: HeightLeaf[]): HeightTreeNode | null {
-  if (leaves.length === 0) return null;
+  if (!leaves.length) return null;
   let level: HeightTreeNode[] = leaves;
   while (level.length > 1) {
     const next: HeightTreeNode[] = [];
     for (let i = 0; i < level.length; i += 8) {
       const end = Math.min(level.length, i + 8);
-      if (end - i === 1 && next.length > 0) {
+      if (end - i === 1 && next.length) {
         const prev = next.at(-1) as HeightBranch;
-        prev.children.push(level[i]);
-        prev.count += level[i].count;
-        prev.height += level[i].height;
-        prev.utf16 += level[i].utf16;
-        prev.bytes += level[i].bytes;
+        next[next.length - 1] = makeBranch([...prev.children, level[i]]);
       } else {
         next.push(makeBranch(level.slice(i, end)));
       }
@@ -146,11 +145,8 @@ function buildFromHeights(
   return buildBalancedFromLeaves(leaves);
 }
 
-function wrapUniform(kids: HeightTreeNode[]): HeightTreeNode | null {
-  if (kids.length === 0) return null;
-  if (kids.length === 1) return kids[0];
-  return makeBranch(kids);
-}
+const wrapUniform = (kids: HeightTreeNode[]): HeightTreeNode | null =>
+  kids.length <= 1 ? (kids[0] ?? null) : makeBranch(kids);
 
 function splitTree(
   node: HeightTreeNode | null,
@@ -159,22 +155,18 @@ function splitTree(
   if (!node || index <= 0) return [null, node];
   if (index >= node.count) return [node, null];
   if (node.isLeaf) {
-    const leftVals = node.values.slice(0, index);
-    const rightVals = node.values.slice(index);
+    const lv = node.values.slice(0, index);
+    const rv = node.values.slice(index);
     return [
-      leftVals.length > 0
+      lv.length
         ? makeLeaf(
-            leftVals,
+            lv,
             node.utf16s?.slice(0, index),
             node.bytess?.slice(0, index)
           )
         : null,
-      rightVals.length > 0
-        ? makeLeaf(
-            rightVals,
-            node.utf16s?.slice(index),
-            node.bytess?.slice(index)
-          )
+      rv.length
+        ? makeLeaf(rv, node.utf16s?.slice(index), node.bytess?.slice(index))
         : null,
     ];
   }
@@ -184,9 +176,8 @@ function splitTree(
   let midLeft: HeightTreeNode | null = null;
   let midRight: HeightTreeNode | null = null;
   for (const child of node.children) {
-    if (rem <= 0) {
-      rightKids.push(child);
-    } else if (rem >= child.count) {
+    if (rem <= 0) rightKids.push(child);
+    else if (rem >= child.count) {
       leftKids.push(child);
       rem -= child.count;
     } else {
@@ -194,7 +185,6 @@ function splitTree(
       rem = 0;
     }
   }
-  // Combine via joinTrees so every branch keeps strictly uniform child depths
   return [
     joinTrees(wrapUniform(leftKids), midLeft),
     joinTrees(midRight, wrapUniform(rightKids)),
@@ -212,19 +202,15 @@ function joinTrees(
   if (dl === dr) {
     if (left.isLeaf && right.isLeaf && left.count + right.count <= LEAF_MAX) {
       const hasMeta = Boolean(left.utf16s || right.utf16s);
+      const pad = (a: number[] | undefined, n: number) =>
+        a ?? new Array<number>(n).fill(0);
       return makeLeaf(
         [...left.values, ...right.values],
         hasMeta
-          ? [
-              ...(left.utf16s ?? new Array<number>(left.count).fill(0)),
-              ...(right.utf16s ?? new Array<number>(right.count).fill(0)),
-            ]
+          ? [...pad(left.utf16s, left.count), ...pad(right.utf16s, right.count)]
           : undefined,
         hasMeta
-          ? [
-              ...(left.bytess ?? new Array<number>(left.count).fill(0)),
-              ...(right.bytess ?? new Array<number>(right.count).fill(0)),
-            ]
+          ? [...pad(left.bytess, left.count), ...pad(right.bytess, right.count)]
           : undefined
       );
     }
@@ -237,26 +223,18 @@ function joinTrees(
     }
     return makeBranch([left, right]);
   }
-  if (dl > dr) {
-    const branch = left as HeightBranch;
-    const kids = branch.children.slice();
-    const merged = joinTrees(kids.at(-1) ?? null, right);
-    if (!merged) return splitOverflowBranch(kids);
-    if (!merged.isLeaf && merged.depth === dl) {
-      kids.splice(kids.length - 1, 1, ...merged.children);
-    } else {
-      kids[kids.length - 1] = merged;
-    }
-    return splitOverflowBranch(kids);
-  }
-  const branch = right as HeightBranch;
+  const branch = (dl > dr ? left : right) as HeightBranch;
   const kids = branch.children.slice();
-  const merged = joinTrees(left, kids[0] ?? null);
+  const slot = dl > dr ? kids.length - 1 : 0;
+  const merged =
+    dl > dr
+      ? joinTrees(kids[slot] ?? null, right)
+      : joinTrees(left, kids[slot] ?? null);
   if (!merged) return splitOverflowBranch(kids);
-  if (!merged.isLeaf && merged.depth === dr) {
-    kids.splice(0, 1, ...merged.children);
+  if (!merged.isLeaf && merged.depth === Math.max(dl, dr)) {
+    kids.splice(slot, 1, ...merged.children);
   } else {
-    kids[0] = merged;
+    kids[slot] = merged;
   }
   return splitOverflowBranch(kids);
 }
@@ -276,25 +254,19 @@ function splitOverflowBranch(kids: HeightTreeNode[]): HeightTreeNode {
  */
 export class HeightMap {
   private root: HeightTreeNode | null = null;
-
   readonly initialCapacity: number;
-
   constructor(initialCapacity = 256) {
     this.initialCapacity = initialCapacity;
   }
-
   reset(newHeights: readonly number[], nodes?: readonly Descendant[]): void {
     this.root = buildFromHeights(newHeights, nodes);
   }
-
   get length(): number {
     return this.root?.count ?? 0;
   }
-
   totalHeight(): number {
     return this.root?.height ?? 0;
   }
-
   /** Returns the multi-dimensional SumTree summary across all blocks in O(1). */
   summary(): HeightSummary {
     const r = this.root;
@@ -302,79 +274,16 @@ export class HeightMap {
       ? { blocks: r.count, bytes: r.bytes, height: r.height, utf16: r.utf16 }
       : { blocks: 0, bytes: 0, height: 0, utf16: 0 };
   }
-
-  getHeight(index: number): number {
-    let cur = this.root;
-    if (!cur || index < 0 || index >= cur.count) return 0;
+  private descend(
+    index: number,
+    path?: HeightBranch[]
+  ): readonly [HeightLeaf, number, number] {
+    let cur = this.root as HeightTreeNode;
     let rem = index;
-    while (!cur.isLeaf) {
-      const kids: HeightTreeNode[] = cur.children;
-      let found = false;
-      for (const kid of kids) {
-        if (rem < kid.count) {
-          cur = kid;
-          found = true;
-          break;
-        }
-        rem -= kid.count;
-      }
-      if (!found) return 0;
-    }
-    return cur.values[rem] ?? 0;
-  }
-
-  setHeight(index: number, height: number): void {
-    if (
-      !this.root ||
-      !Number.isInteger(index) ||
-      index < 0 ||
-      index >= this.root.count
-    ) {
-      return;
-    }
-    if (typeof height !== 'number' || !Number.isFinite(height) || height < 0) {
-      return;
-    }
-    const path: HeightBranch[] = [];
-    let cur: HeightTreeNode = this.root;
-    let rem = index;
-    while (!cur.isLeaf) {
-      path.push(cur);
-      for (const kid of cur.children) {
-        if (rem < kid.count) {
-          cur = kid;
-          break;
-        }
-        rem -= kid.count;
-      }
-    }
-    const delta = height - cur.values[rem];
-    if (Math.abs(delta) < 0.01) return;
-    cur.values[rem] = height;
-    cur.prefix32 = buildPrefix32(cur.values);
-    // Recompute exact sums bottom-up to prevent cumulative IEEE-754 float drift
-    let leafSum = 0;
-    for (const v of cur.values) {
-      leafSum += v;
-    }
-    cur.height = leafSum;
-    for (let i = path.length - 1; i >= 0; i -= 1) {
-      let branchSum = 0;
-      for (const kid of path[i].children) branchSum += kid.height;
-      path[i].height = branchSum;
-    }
-  }
-
-  offsetOf(index: number): number {
-    let cur = this.root;
-    if (!cur || !Number.isFinite(index) || index <= 0) return 0;
-    const clamped = Math.floor(index);
-    if (clamped >= cur.count) return cur.height;
-    let rem = clamped;
     let sum = 0;
     while (!cur.isLeaf) {
-      const kids: HeightTreeNode[] = cur.children;
-      for (const kid of kids) {
+      path?.push(cur);
+      for (const kid of cur.children) {
         if (rem < kid.count) {
           cur = kid;
           break;
@@ -383,9 +292,44 @@ export class HeightMap {
         sum += kid.height;
       }
     }
-    if (cur.prefix32) {
-      return sum + cur.prefix32[rem] / QUANT_SCALE;
+    return [cur, rem, sum];
+  }
+
+  getHeight(index: number): number {
+    if (!this.root || index < 0 || index >= this.root.count) return 0;
+    const [leaf, rem] = this.descend(index);
+    return leaf.values[rem] ?? 0;
+  }
+
+  setHeight(index: number, height: number): void {
+    if (
+      !this.root ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= this.root.count ||
+      !Number.isFinite(height) ||
+      height < 0
+    ) {
+      return;
     }
+    const path: HeightBranch[] = [];
+    const [cur, rem] = this.descend(index, path);
+    if (Math.abs(height - cur.values[rem]) < 0.01) return;
+    cur.values[rem] = height;
+    cur.prefix32 = buildPrefix32(cur.values);
+    cur.height = sumArr(cur.values);
+    for (let i = path.length - 1; i >= 0; i -= 1) {
+      path[i].height = path[i].children.reduce((s, k) => s + k.height, 0);
+    }
+  }
+
+  offsetOf(index: number): number {
+    if (!this.root || !Number.isFinite(index) || index <= 0) return 0;
+    const clamped = Math.floor(index);
+    if (clamped >= this.root.count) return this.root.height;
+    const [cur, rem, base] = this.descend(clamped);
+    if (cur.prefix32) return base + cur.prefix32[rem] / QUANT_SCALE;
+    let sum = base;
     for (let i = 0; i < rem; i += 1) sum += cur.values[i];
     return sum;
   }
@@ -398,17 +342,15 @@ export class HeightMap {
     let idx = 0;
     while (!cur.isLeaf) {
       const kids: HeightTreeNode[] = cur.children;
-      let descended = false;
-      for (let i = 0; i < kids.length; i += 1) {
-        if (remY < kids[i].height || i === kids.length - 1) {
+      const last = kids.length - 1;
+      for (let i = 0; i <= last; i += 1) {
+        if (remY < kids[i].height || i === last) {
           cur = kids[i];
-          descended = true;
           break;
         }
         remY -= kids[i].height;
         idx += kids[i].count;
       }
-      if (!descended) return Math.max(0, this.length - 1);
     }
     if (cur.prefix32) {
       const targetQ = remY * QUANT_SCALE;

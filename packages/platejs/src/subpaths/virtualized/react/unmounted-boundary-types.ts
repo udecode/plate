@@ -1,7 +1,6 @@
 import type React from 'react';
 
 import {
-  type Commit,
   DOMHostPort,
   type Editor,
   type Path,
@@ -14,7 +13,6 @@ import type { MountedEditorHandle } from '../../../dom';
 import type { DOMSelectionPoints } from '../../../dom/selection-writes';
 import {
   findHiddenBoundaryInRegistry,
-  type HiddenBoundaryEntry,
   type HiddenBoundaryRegistry,
   normalizeRoot,
 } from '../../../react/plate-view-lazy-shared';
@@ -43,94 +41,29 @@ export interface UnmountedBoundaryControllerContext {
   readonly viewRootKey: string;
 }
 
-export interface UnmountedBoundaryController {
-  readonly cleanup: () => void;
-  readonly clearViewportBackedSelectionState: () => void;
-  readonly handleCommit: (commit: Commit) => void;
-  readonly nominateRenderContractSelection: () => void;
-  readonly projectVisibleSelectionForUnmounted: () => void;
-  readonly resetOmittedChildren: () => void;
-  readonly resolveMainOwnerBlockIndex: (childRoot: string) => number | null;
-  readonly shouldGuardProjectedSelection: (
-    domSel: globalThis.Selection | null
-  ) => boolean;
-  readonly syncSelectionPins: (nextIndices: readonly number[]) => void;
-}
-
-interface UnmountedBoundaryDragState {
-  anchor: Point;
-  lastX: number;
-  lastY: number;
-  moved: boolean;
-  shift: boolean;
-  startX: number;
-  startY: number;
-}
-
-interface UnmountedBoundaryPendingMaterialize {
-  anchor: Point;
-  expiresAt: number;
-  focus: Point;
-}
-
 export interface UnmountedBoundarySharedState {
   activeNonShift: boolean;
   activeTouch: boolean;
-  drag: UnmountedBoundaryDragState | null;
+  drag: {
+    anchor: Point;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+    shift: boolean;
+    startX: number;
+    startY: number;
+  } | null;
   forceViewport: boolean;
-  pendingMat: UnmountedBoundaryPendingMaterialize | null;
+  pendingMat: { anchor: Point; expiresAt: number; focus: Point } | null;
   preferPinned: boolean;
   projectedSel: DOMSelectionPoints | 'caret' | 'viewport' | null;
   recentTouchEndUntil: number;
   shiftPreferredX: number | null;
 }
 
-export interface UnmountedBoundaryEnv {
-  readonly ac: AbortController;
-  readonly ctx: UnmountedBoundaryControllerContext;
-  readonly deferFrame: (fn: () => void) => void;
-  readonly doc: Document;
-  readonly findBoundary: (p: Path) => HiddenBoundaryEntry | null;
-  readonly getBlock: (i: number) => ReturnType<typeof blockAt>;
-  readonly isDisposed: () => boolean;
-  readonly isVirtualized: () => boolean;
-  readonly on: (
-    target: EventTarget | null | undefined,
-    type: string,
-    fn: (ev: any) => void,
-    passive?: boolean
-  ) => void;
-  readonly readSel: () => TextSelection | null;
-  readonly revealBlock: (idx: number) => void;
-  readonly selAt: (anchor: Point, focus: Point) => TextSelection;
-  readonly select: (anchor: Point, focus: Point, origin?: string) => unknown;
-}
-
-export interface UnmountedBoundaryProjection {
-  readonly applyNative: (
-    a: readonly [Node, number],
-    f: readonly [Node, number],
-    backward: boolean
-  ) => globalThis.Selection | null;
-  readonly clearViewportBackedSelectionState: () => void;
-  readonly filteredCopyText: () => string | null;
-  readonly flushMaterialize: () => void;
-  readonly fullyMounted: (sel: TextSelection, virtualized: boolean) => boolean;
-  readonly hasUnmountedBetween: (a: Point, f: Point) => boolean;
-  readonly materialize: (
-    anchor: Point,
-    focus: Point,
-    boundary: HiddenBoundaryEntry | null
-  ) => void;
-  readonly projectVisibleSelectionForUnmounted: () => void;
-  readonly resetProjection: (owner?: number | null) => void;
-  readonly resolveMainOwnerBlockIndex: (childRoot: string) => number | null;
-  readonly resolveMountedDOM: (pt: Point) => readonly [Node, number] | null;
-  readonly shouldGuardProjectedSelection: (
-    domSel: globalThis.Selection | null
-  ) => boolean;
-  readonly syncSelectionPins: (next: readonly number[]) => void;
-}
+export type UnmountedBoundaryEnv = ReturnType<
+  typeof createUnmountedBoundaryEnv
+>;
 
 export const SKIP_OMITTED = new Set(['table', 'table-row', 'tr', 'tableRow']);
 
@@ -187,7 +120,7 @@ export function consume(ev: Event, immediate = true) {
 
 export function createUnmountedBoundaryEnv(
   ctx: UnmountedBoundaryControllerContext
-): UnmountedBoundaryEnv {
+) {
   const { editor, el, hiddenBoundaryRegistry, normViewRoot } = ctx;
   const doc = el.ownerDocument;
   const ac = new AbortController();
@@ -202,22 +135,25 @@ export function createUnmountedBoundaryEnv(
   return {
     ac,
     ctx,
-    deferFrame: (fn) => {
+    deferFrame: (fn: () => void) => {
       const run = () =>
         !isDisposed() && setTimeout(() => !isDisposed() && fn(), 0);
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(run);
-      } else {
-        run();
-      }
+      const raf = globalThis.requestAnimationFrame;
+      if (typeof raf === 'function') raf(run);
+      else run();
     },
     doc,
-    findBoundary: (p) =>
+    findBoundary: (p: Path) =>
       findHiddenBoundaryInRegistry(hiddenBoundaryRegistry, p),
-    getBlock: (i) => blockAt(editor, i, normViewRoot),
+    getBlock: (i: number) => blockAt(editor, i, normViewRoot),
     isDisposed,
     isVirtualized: () => el.getAttribute('data-editor-virtualized') === 'true',
-    on: (target, type, fn, passive = false) =>
+    on: (
+      target: EventTarget | null | undefined,
+      type: string,
+      fn: (ev: any) => void,
+      passive = false
+    ) =>
       target?.addEventListener(type, fn, {
         capture: true,
         passive,
@@ -229,11 +165,11 @@ export function createUnmountedBoundaryEnv(
         ? s
         : null;
     },
-    revealBlock: (idx) => {
+    revealBlock: (idx: number) => {
       editor.getPort(DOMHostPort)?.reveal?.([idx]);
     },
     selAt,
-    select: (anchor, focus, origin = 'dom:selection') =>
+    select: (anchor: Point, focus: Point, origin = 'dom:selection') =>
       editor.tx((tx) => tx.setSelection(selAt(anchor, focus)), {
         origin,
         save: false,

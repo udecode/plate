@@ -159,7 +159,7 @@ export const authoredReviewOf = (
 ): AuthoredReview => {
   const port = reviewPort(editor);
   return (
-    port?.reviewFor?.(editor).reviewOf(node) ??
+    port?.reviewFor?.(editor)?.reviewOf?.(node) ??
     port?.reviewOf?.(node) ?? { accepted: {}, hidden: false, marks: [] }
   );
 };

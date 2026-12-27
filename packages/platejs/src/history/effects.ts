@@ -22,6 +22,7 @@ import {
   type ExtendedHistoryPort,
   getEffectKey,
   type HistoryEntry,
+  historyRestoreRef,
   type HistoryState,
   isThenable,
   NOOP_EFFECT,
@@ -491,6 +492,8 @@ export function createEffectsRuntime(ctx: EffectsRuntimeContext) {
           }
         };
       },
+      restore: (snapshot: unknown): boolean =>
+        Boolean(historyRestoreRef.fn?.(state, snapshot)),
       revert: (target) =>
         !isPlainRecord(target) ||
         target.kind !== 'author' ||

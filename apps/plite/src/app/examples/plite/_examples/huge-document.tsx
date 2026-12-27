@@ -9,8 +9,10 @@ import {
   EditorRoot,
   nodeViews,
   type EditorElementProps,
+  type ViewFeature,
   useElementSelected,
 } from 'platejs/react';
+import { virtualized } from 'platejs/virtualized';
 import {
   type CSSProperties,
   StrictMode,
@@ -148,17 +150,30 @@ const HugeDocumentExample = () => {
     [config.showSelectedHeadings]
   );
 
-  const stages = useMemo(
-    () =>
-      config.showSelectedHeadings
-        ? [
-            nodeViews({
-              components: { 'heading-one': SelectedHeading },
-            }),
-          ]
-        : undefined,
-    [config.showSelectedHeadings]
-  );
+  const stages = useMemo(() => {
+    const list: ViewFeature[] = [];
+    if (config.showSelectedHeadings) {
+      list.push(
+        nodeViews({
+          components: { 'heading-one': SelectedHeading },
+        })
+      );
+    }
+    if (config.renderingMode === 'virtualized') {
+      list.push(
+        virtualized({
+          estimatedBlockSize: config.virtualizedEstimatedBlockSize,
+          overscan: config.virtualizedOverscan,
+        })
+      );
+    }
+    return list.length ? list : undefined;
+  }, [
+    config.renderingMode,
+    config.showSelectedHeadings,
+    config.virtualizedEstimatedBlockSize,
+    config.virtualizedOverscan,
+  ]);
 
   const editable = isRendering ? (
     <div>Rendering&hellip;</div>

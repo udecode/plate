@@ -1509,10 +1509,10 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
         mk('beforeEditable'),
         mk('afterEditable'),
         [] as ReactElement[],
-        (s.get('wrapContent') ?? []).map(({ component: W }, i) => ({
-          component: W as ComponentType<{ readonly children?: ReactNode }>,
-          key: `wrapContent:${i}`,
-        })),
+        [] as ReadonlyArray<{
+          readonly component: ComponentType<{ readonly children?: ReactNode }>;
+          readonly key: string;
+        }>,
       ] as const;
     }
     return chrome.collectChromeSlots(editor, internalEditableRef);

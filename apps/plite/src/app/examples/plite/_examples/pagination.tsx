@@ -15,6 +15,7 @@ import {
   useEditorSelector,
   useSetStateField,
 } from 'platejs/react';
+import { tableViewFeature } from 'platejs/table/react';
 import {
   type KeyboardEvent,
   type RefObject,
@@ -153,7 +154,10 @@ const PaginationSurfaceView = ({
     }),
     [components]
   );
-  const stages = useMemo(() => [nodeViews({ components })], [components]);
+  const stages = useMemo(
+    () => [nodeViews({ components }), tableViewFeature],
+    [components]
+  );
   const renderPage = useCallback(
     ({ page: currentPage }: { page: PageLayoutSnapshot['pages'][number] }) => (
       <div

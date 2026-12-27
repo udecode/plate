@@ -531,9 +531,7 @@ const hasObs = (d: unknown) => {
 };
 const isPaintHL = (e: RuntimeEntry) => {
   const dec = PU.asObject(e.decorate);
-  return (
-    hasNativeHL() && PU.isFunction(dec?.highlights) && !PU.isFunction(dec?.read)
-  );
+  return hasNativeHL() && PU.isFunction(dec?.highlights) && !dec?.attributes;
 };
 const hasKind = (d: unknown, k: string) => {
   const ks = PU.asObject(d)?.kinds;
@@ -2019,7 +2017,8 @@ export function createMountDecorationEngine(ctx: {
     item: Record<string, unknown>,
     anchor: HTMLElement,
     before: boolean,
-    extra: Record<string, string | undefined>
+    extra: Record<string, string | undefined>,
+    inside = false
   ) => {
     const toDOM = PU.isFunction(item.toDOM)
       ? (item.toDOM as (d: Document) => Node | null | undefined)
@@ -2052,7 +2051,14 @@ export function createMountDecorationEngine(ctx: {
       const cleanup = mountDomContent(doc, el, toDOM, destroy);
       if (cleanup) toDomCleanups.set(el, cleanup);
     }
-    if (before) {
+    if (inside) {
+      if (
+        el.parentNode !== anchor ||
+        anchor[before ? 'firstChild' : 'lastChild'] !== el
+      ) {
+        anchor[before ? 'prepend' : 'append'](el);
+      }
+    } else if (before) {
       if (el.nextSibling !== anchor) anchor.before(el);
     } else if (anchor.nextSibling !== el) anchor.after(el);
     if (render) {
@@ -2331,10 +2337,18 @@ export function createMountDecorationEngine(ctx: {
       if (!bEl) continue;
       keepWK.add(w.key);
       bWidgetBlock.set(w.key, w.blockIndex);
-      placeChrome(bWidgets, w.key, w.item, bEl, w.side < 0, {
-        'data-editor-decoration-side': String(w.side),
-        'data-editor-decoration-widget': 'true',
-      });
+      placeChrome(
+        bWidgets,
+        w.key,
+        w.item,
+        bEl,
+        w.side < 0,
+        {
+          'data-editor-decoration-side': String(w.side),
+          'data-editor-decoration-widget': 'true',
+        },
+        true
+      );
     }
     if (scanAllBlocks) {
       prune(bWidgets, keepWK);
@@ -2626,6 +2640,7 @@ export function createMountDecorationEngine(ctx: {
         ctx.refreshWidgetDecorations?.();
         if (dirty === null) refresh();
         else if (dirty.length) refresh({ blockIndices: dirty });
+        if (hasNativeHL() && PU.isFunction(dec.highlights)) syncHighlights();
       };
       try {
         const u = dec.observe?.({

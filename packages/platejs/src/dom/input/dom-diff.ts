@@ -92,8 +92,8 @@ export function resolveLeafTextSliceBounds(
   foreignSurfaces: T.ForeignSurfaceRegistry
 ): readonly [number, number] {
   const leafHost =
-    textNode.parentElement?.closest<HTMLElement>('[data-editor-string]') ??
-    textNode.parentElement?.closest<HTMLElement>('[data-editor-node="text"]');
+    textNode.parentElement?.closest<HTMLElement>('[data-editor-node="text"]') ??
+    textNode.parentElement?.closest<HTMLElement>('[data-editor-string]');
   let beforeLen = 0;
   let afterLen = 0;
   let count = 0;

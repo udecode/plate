@@ -43,9 +43,12 @@ import {
   SKIP_OMITTED,
   syncPinSet,
   type UnmountedBoundaryEnv,
-  type UnmountedBoundaryProjection,
   type UnmountedBoundarySharedState,
 } from './unmounted-boundary-types';
+
+export type UnmountedBoundaryProjection = ReturnType<
+  typeof createSelectionProjection
+>;
 
 export function createOmittedChildNominator(env: UnmountedBoundaryEnv) {
   const { ctx } = env;
@@ -150,6 +153,9 @@ export function createOmittedChildNominator(env: UnmountedBoundaryEnv) {
   };
 }
 
+const nodeEl = (n: Node) =>
+  n.nodeType === 1 ? (n as HTMLElement) : n.parentElement;
+
 function findBoundaryEdgeDom(
   doc: Document,
   el: HTMLElement,
@@ -158,13 +164,11 @@ function findBoundaryEdgeDom(
   bothMounted: boolean,
   towardStart: boolean
 ): readonly [Node, number] | null {
-  const mEl =
-    mountedDom[0].nodeType === 1
-      ? (mountedDom[0] as HTMLElement)
-      : mountedDom[0].parentElement;
   const slice =
     bothMounted || sel.anchor.path[0] === sel.focus.path[0]
-      ? mEl?.closest<HTMLElement>('[data-editor-content-slice]')
+      ? nodeEl(mountedDom[0])?.closest<HTMLElement>(
+          '[data-editor-content-slice]'
+        )
       : null;
   const walker = doc.createTreeWalker(
     slice && el.contains(slice) ? slice : el,
@@ -183,7 +187,7 @@ function findBoundaryEdgeDom(
 export function createSelectionProjection(
   env: UnmountedBoundaryEnv,
   state: UnmountedBoundarySharedState
-): UnmountedBoundaryProjection {
+) {
   const { ctx, doc } = env;
   const { editor, el, handle, hiddenBoundaryRegistry, normViewRoot } = ctx;
   const pinnedSel = new Set<number>();
@@ -193,12 +197,10 @@ export function createSelectionProjection(
 
   const syncSelectionPins = (next: readonly number[]) =>
     syncPinSet(handle, pinnedSel, next, 'selection');
-
   const isInEl = (
     res: readonly [Node, number] | null
   ): res is readonly [Node, number] =>
     Boolean(res?.[0]?.isConnected && el.contains(res[0]));
-
   const resolveMountedDOM = (pt: Point): readonly [Node, number] | null => {
     if (env.findBoundary(pt.path)) return null;
     const raw = editor.getPort(DOMHostPort)?.resolveDOMPoint?.(pt);
@@ -207,11 +209,10 @@ export function createSelectionProjection(
       : null;
     if (!isInEl(res)) res = toDOMPoint(slotView, pt, null, env.getBlock);
     if (!isInEl(res)) return null;
-    const hostEl =
-      res[0].nodeType === 1 ? (res[0] as HTMLElement) : res[0].parentElement;
-    return hostEl?.closest('[data-editor-hidden-slot="true"]') ? null : res;
+    return nodeEl(res[0])?.closest('[data-editor-hidden-slot="true"]')
+      ? null
+      : res;
   };
-
   const hasUnmountedBetween = (a: Point, f: Point) => {
     const lo = Math.min(a.path[0] ?? 0, f.path[0] ?? 0);
     const hi = Math.max(a.path[0] ?? 0, f.path[0] ?? 0);
@@ -220,16 +221,15 @@ export function createSelectionProjection(
     }
     return false;
   };
-
   const fullyMounted = (sel: TextSelection, virtualized: boolean) =>
     (!virtualized || !hasUnmountedBetween(sel.anchor, sel.focus)) &&
     resolveMountedDOM(sel.anchor) !== null &&
     resolveMountedDOM(sel.focus) !== null;
-
+  const hasBoundary = (pred: (e: HiddenBoundaryEntry) => boolean) =>
+    [...hiddenBoundaryRegistry.entries.values()].some(pred);
   const isVpAttr = () =>
     el.getAttribute('data-editor-viewport-selection') === 'viewport-backed' ||
     Boolean(readProjectedViewSelection(editor)?.viewportBacked);
-
   const clearViewportBackedSelectionState = () => {
     el.removeAttribute('data-editor-viewport-selection');
     const vs = readProjectedViewSelection(editor);
@@ -240,7 +240,6 @@ export function createSelectionProjection(
       writeProjectedViewSelection(editor, null);
     }
   };
-
   const applyNative = (
     a: readonly [Node, number],
     f: readonly [Node, number],
@@ -259,10 +258,8 @@ export function createSelectionProjection(
     }
     return domSel;
   };
-
   const resolveMainOwnerBlockIndex = (childRoot: string) =>
     mainOwnerBlockIndex(editor, childRoot);
-
   const resetProjection = (owner: number | null = null) => {
     syncSelectionPins(owner === null ? [] : [owner]);
     state.forceViewport = false;
@@ -361,7 +358,7 @@ export function createSelectionProjection(
       const [lo, hi] = orderedSelectionPoints(sel);
       if (
         !dir ||
-        ![...hiddenBoundaryRegistry.entries.values()].some(
+        !hasBoundary(
           (e) =>
             e.selectionPolicy !== 'skip' &&
             pathCompare(e.fromPath, lo.path) > 0 &&
@@ -411,7 +408,6 @@ export function createSelectionProjection(
       reason: 'selection',
     });
   };
-
   const flushMaterialize = () => {
     if (!state.pendingMat || performance.now() > state.pendingMat.expiresAt) {
       state.pendingMat = null;
@@ -435,7 +431,6 @@ export function createSelectionProjection(
     }
     projectVisibleSelectionForUnmounted();
   };
-
   const shouldGuardProjectedSelection = (
     domSel: globalThis.Selection | null
   ): boolean => {
@@ -467,12 +462,9 @@ export function createSelectionProjection(
       (state.activeTouch && !touchWord)
     );
   };
-
   const filteredCopyText = () => {
-    const hasExclude = [...hiddenBoundaryRegistry.entries.values()].some(
-      (e) => e.copyPolicy === 'exclude'
-    );
-    const sel = hasExclude ? env.readSel() : null;
+    if (!hasBoundary((e) => e.copyPolicy === 'exclude')) return null;
+    const sel = env.readSel();
     if (!sel) return null;
     const [from, to] = orderedSelectionPoints(sel);
     let excluded = false;

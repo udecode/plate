@@ -20,13 +20,8 @@ import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-cont
 
 /** Track key accepted by 2D virtualized grids (core numeric NodeKey or stable string key). */
 export type GridTrackKey = CoreNodeKey | string;
-
 /** Zero-based `(row, col)` cell coordinate in a 2D virtualized grid. */
-export type GridCellCoord = Readonly<{
-  col: number;
-  row: number;
-}>;
-
+export type GridCellCoord = Readonly<{ col: number; row: number }>;
 /** Merged-cell span descriptor anchored at top-left `(row, col)`. */
 export type GridCellSpan = Readonly<{
   col: number;
@@ -34,7 +29,6 @@ export type GridCellSpan = Readonly<{
   row: number;
   rowSpan: number;
 }>;
-
 /** Clipped intersection of a merged cell with the active viewport window. */
 export type GridSpanIntersection = GridCellSpan &
   Readonly<{
@@ -43,7 +37,6 @@ export type GridSpanIntersection = GridCellSpan &
     visibleRowEnd: number;
     visibleRowStart: number;
   }>;
-
 /** Track metadata input for an explicit row or column list in `GridWindowMap`. */
 export type GridTrackInput = Readonly<{
   estimatedSize?: number | null;
@@ -51,7 +44,6 @@ export type GridTrackInput = Readonly<{
   measured?: boolean;
   size?: number;
 }>;
-
 /** Resolved bounding box of a cell (expanded across its merged span when spanned). */
 export type GridCellRect = GridCellSpan &
   Readonly<{
@@ -63,7 +55,6 @@ export type GridCellRect = GridCellSpan &
     top: number;
     width: number;
   }>;
-
 /** Contiguous range of unmounted tracks (`[start..end]`, inclusive) with exact pixel extent. */
 export type GridMissingRange = Readonly<{
   end: number;
@@ -71,7 +62,6 @@ export type GridMissingRange = Readonly<{
   size: number;
   start: number;
 }>;
-
 /** Interleaved mounted track or omitted spacer segment along one grid axis. */
 export type GridTrackSegment =
   | Readonly<{
@@ -83,7 +73,6 @@ export type GridTrackSegment =
       start: number;
     }>
   | (GridMissingRange & Readonly<{ kind: 'missing' }>);
-
 /** Viewport scroll rectangle, overscan, and retained-cell query for `GridWindowMap.window`. */
 export type GridViewportInput = Readonly<{
   colOverscan?: number;
@@ -94,7 +83,6 @@ export type GridViewportInput = Readonly<{
   viewportHeight: number;
   viewportWidth: number;
 }>;
-
 /** Computed 2D mounted window, canonical track segments, missing ranges, and clipped span intersections. */
 export type GridWindowSnapshot = Readonly<{
   colEnd: number;
@@ -117,7 +105,6 @@ export type GridWindowSnapshot = Readonly<{
   totalRows: number;
   totalWidth: number;
 }>;
-
 /** Construction options for `createGridWindowMap`. */
 export type CreateGridWindowMapOptions = Readonly<{
   colCount?: number;
@@ -130,14 +117,12 @@ export type CreateGridWindowMapOptions = Readonly<{
   rows?: readonly GridTrackInput[];
   spans?: readonly GridCellSpan[];
 }>;
-
 /** Per-row page-break push update applied by pagination onto `GridWindowMap`'s row axis. */
 export type GridRowPageBreakPush = Readonly<{
   index: number;
   key: GridTrackKey;
   pageBreakPush: number;
 }>;
-
 /** 0-based visible-range transition reported when a virtualized 1D viewport jumps discontinuously. */
 export type VirtualizedViewportJumpEvent = Readonly<{
   endIndex: number;
@@ -165,6 +150,17 @@ export type GridViewportJumpEvent = Readonly<{
   totalRows: number;
 }>;
 
+type GridAlign = 'auto' | 'center' | 'end' | 'start';
+type GridSpliceFn = (
+  startIndex: number,
+  deleteCount: number,
+  insert?: readonly GridTrackInput[]
+) => GridWindowMap;
+type GridMeasure<K extends 'col' | 'row', S extends 'height' | 'width'> = (
+  updates: ReadonlyArray<
+    Readonly<{ expectedKey: GridTrackKey } & Record<K | S, number>>
+  >
+) => GridWindowMap;
 /** Immutable 2D virtualized grid geometry map. */
 export type GridWindowMap = Readonly<{
   applyRowPageBreakPushes: (
@@ -187,38 +183,16 @@ export type GridWindowMap = Readonly<{
   scrollTargetForCell: (
     row: number,
     col: number,
-    viewport: Readonly<{
-      align?: 'auto' | 'center' | 'end' | 'start';
-      scrollLeft: number;
-      scrollTop: number;
-      viewportHeight: number;
-      viewportWidth: number;
-    }>
+    viewport: ScrollViewport & Readonly<{ align?: GridAlign }>
   ) => Readonly<{ scrollLeft: number; scrollTop: number }> | null;
-  setColsMeasured: (
-    updates: ReadonlyArray<
-      Readonly<{ col: number; expectedKey: GridTrackKey; width: number }>
-    >
-  ) => GridWindowMap;
+  setColsMeasured: GridMeasure<'col', 'width'>;
   setDefaultColWidth: (width: number) => GridWindowMap;
   setDefaultRowHeight: (height: number) => GridWindowMap;
   setPinned: (pinnedRows: number, pinnedCols: number) => GridWindowMap;
-  setRowsMeasured: (
-    updates: ReadonlyArray<
-      Readonly<{ expectedKey: GridTrackKey; height: number; row: number }>
-    >
-  ) => GridWindowMap;
+  setRowsMeasured: GridMeasure<'row', 'height'>;
   setSpans: (spans: readonly GridCellSpan[]) => GridWindowMap;
-  spliceCols: (
-    startIndex: number,
-    deleteCount: number,
-    insert?: readonly GridTrackInput[]
-  ) => GridWindowMap;
-  spliceRows: (
-    startIndex: number,
-    deleteCount: number,
-    insert?: readonly GridTrackInput[]
-  ) => GridWindowMap;
+  spliceCols: GridSpliceFn;
+  spliceRows: GridSpliceFn;
   readonly totalHeight: number;
   readonly totalWidth: number;
   window: (viewport: GridViewportInput) => GridWindowSnapshot;
@@ -251,19 +225,14 @@ export type UseGridWindowOptions = Readonly<{
   spans?: readonly GridCellSpan[];
   tableRef?: React.RefObject<HTMLElement | null>;
 }>;
-
 /** DOM attributes returned by `useGridWindow().getGridProps()` for the `<table>` or `[role="grid"]` host. */
 export type GridContainerDOMProps = Readonly<{
   'aria-colcount': number;
   'aria-rowcount': number;
   'data-editor-grid-virtualized': 'true';
 }>;
-
 /** DOM attributes returned by `useGridWindow().getRowProps(row)` for a `<tr>` or `[role="row"]`. */
-export type GridRowDOMProps = Readonly<{
-  'aria-rowindex'?: number;
-}>;
-
+export type GridRowDOMProps = Readonly<{ 'aria-rowindex'?: number }>;
 /** DOM attributes and handlers returned by `useGridWindow().getCellProps(row, col)`. */
 export type GridCellDOMProps = Readonly<{
   'aria-colindex'?: number;
@@ -282,7 +251,6 @@ export type GridCellDOMProps = Readonly<{
   suppressContentEditableWarning?: boolean;
   tabIndex?: 0 | -1;
 }>;
-
 /** DOM attributes returned by `getRowSpacerProps` and `getColSpacerProps` for table/grid spacers. */
 export type GridSpacerDOMProps = Readonly<{
   'aria-hidden': true;
@@ -294,7 +262,6 @@ export type GridSpacerDOMProps = Readonly<{
   'data-editor-viewport-spacer': 'true';
   style: React.CSSProperties;
 }>;
-
 /** Return value of `useGridWindow`. */
 export type UseGridWindowResult = Readonly<{
   activeCell: GridCellCoord | null;
@@ -308,23 +275,11 @@ export type UseGridWindowResult = Readonly<{
   map: GridWindowMap;
   measureCol: (col: number, expectedKey: GridTrackKey, width: number) => void;
   measureRow: (row: number, expectedKey: GridTrackKey, height: number) => void;
-  scrollToCell: (
-    row: number,
-    col: number,
-    align?: 'auto' | 'center' | 'end' | 'start'
-  ) => boolean;
+  scrollToCell: (row: number, col: number, align?: GridAlign) => boolean;
   setActiveCell: (cell: GridCellCoord | null) => void;
-  setScrollWindow: (
-    viewport: Readonly<{
-      scrollLeft: number;
-      scrollTop: number;
-      viewportHeight: number;
-      viewportWidth: number;
-    }>
-  ) => void;
+  setScrollWindow: (viewport: ScrollViewport) => void;
   window: GridWindowSnapshot;
 }>;
-
 /** Visible range summary emitted by `SparseHeightMapViewportOptions.onViewportRangeChange`. */
 export type HeightMapViewportRange = Readonly<{
   bottomSpacerHeight: number;
@@ -333,7 +288,6 @@ export type HeightMapViewportRange = Readonly<{
   topSpacerHeight: number;
   totalHeight?: number;
 }>;
-
 /** Structural sparse-viewport source decoupled from sync and workspace transports. */
 export type SparseViewportSource = Readonly<{
   defaultBlockHeight?: number;
@@ -342,7 +296,6 @@ export type SparseViewportSource = Readonly<{
   subscribe: (listener: () => void) => () => void;
   readonly totalCount: number;
 }>;
-
 /** Configuration for creating or mounting a sparse height-map viewport controller. */
 export type SparseHeightMapViewportOptions = Readonly<{
   estimatedBlockSize?: number;
@@ -350,17 +303,12 @@ export type SparseHeightMapViewportOptions = Readonly<{
   overscan?: number;
   source: SparseViewportSource;
 }>;
-
 /** Current visible index window and spacer heights for a sparse virtualized document. */
 export type SparseHeightMapViewportState = Omit<
   HeightMapViewportRange,
   'totalHeight'
 > &
-  Readonly<{
-    totalCount: number;
-    totalHeight: number;
-  }>;
-
+  Readonly<{ totalCount: number; totalHeight: number }>;
 /** Imperative controller managing a sparse height-map viewport outside React. */
 export type SparseHeightMapViewportController = Readonly<{
   destroy: () => void;
@@ -375,7 +323,6 @@ export type SparseHeightMapViewportController = Readonly<{
   subscribe: (listener: () => void) => () => void;
   syncFromSource: () => SparseHeightMapViewportState;
 }>;
-
 /** Return value of `useSparseHeightMapViewport` with window state and measurement helpers. */
 export type UseSparseHeightMapViewportResult = SparseHeightMapViewportState &
   Readonly<{
@@ -414,45 +361,48 @@ const DEFAULT_COL_WIDTH = 120;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
 const DEFAULT_VIEWPORT_WIDTH = 960;
 const MAX_MEASURED_CACHE_SIZE = 2048;
-const noopHandler = () => {};
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const noopHandler = () => {};
+const useLatestRef = <T>(value: T) => {
+  const ref = useRef(value);
+  useIsomorphicLayoutEffect(() => {
+    ref.current = value;
+  }, [value]);
+  return ref;
+};
 
 let nextSyntheticGridId = 1;
 
-class BoundedSizeCache<K> {
-  private readonly entries = new Map<K, number>();
-  readonly maxSize: number;
-  constructor(maxSize = MAX_MEASURED_CACHE_SIZE) {
-    this.maxSize = Math.max(1, maxSize);
-  }
-  get(key: K): number | undefined {
-    const val = this.entries.get(key);
-    if (val === undefined) return undefined;
-    this.entries.delete(key);
-    this.entries.set(key, val);
-    return val;
-  }
-  set(key: K, value: number): boolean {
-    const prev = this.entries.get(key);
-    if (prev === value) return false;
-    if (prev !== undefined) this.entries.delete(key);
-    else if (this.entries.size >= this.maxSize) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) this.entries.delete(oldest);
-    }
-    this.entries.set(key, value);
-    return true;
-  }
-  prune(validKeys: ReadonlySet<K>) {
-    for (const k of this.entries.keys()) {
-      if (!validKeys.has(k)) this.entries.delete(k);
-    }
-  }
-  clear() {
-    this.entries.clear();
-  }
+function createSizeCache<K>(max = MAX_MEASURED_CACHE_SIZE) {
+  const map = new Map<K, number>();
+  return {
+    clear: () => map.clear(),
+    get: (k: K) => {
+      const v = map.get(k);
+      if (v !== undefined) {
+        map.delete(k);
+        map.set(k, v);
+      }
+      return v;
+    },
+    prune: (valid: ReadonlySet<K>) => {
+      for (const k of map.keys()) if (!valid.has(k)) map.delete(k);
+    },
+    set: (k: K, v: number) => {
+      const prev = map.get(k);
+      if (prev === v) return false;
+      if (prev !== undefined) map.delete(k);
+      else if (map.size >= max) {
+        const oldest = map.keys().next().value;
+        if (oldest !== undefined) map.delete(oldest);
+      }
+      map.set(k, v);
+      return true;
+    },
+  };
 }
+type SizeCache<K> = ReturnType<typeof createSizeCache<K>>;
 
 function buildTracks(
   tracks: readonly GridTrackInput[] | undefined,
@@ -483,7 +433,7 @@ function makeAxis(
   defaultSize: number,
   reqPinned: number,
   label: 'col' | 'row',
-  paged: boolean
+  paged = false
 ): GridAxis {
   const count = tracks.length;
   const pinned = Math.max(0, Math.min(count, reqPinned));
@@ -610,10 +560,9 @@ function alignAxisScroll(
   index: number,
   start: number,
   end: number,
-  size: number,
   scroll: number,
   viewportSize: number,
-  align: 'auto' | 'center' | 'end' | 'start'
+  align: GridAlign
 ): number {
   const cur = Number.isFinite(scroll) ? Math.max(0, scroll) : 0;
   const body = Math.max(1, viewportSize - a.pinnedSize);
@@ -624,7 +573,7 @@ function alignAxisScroll(
     if (align === 'start') target = relStart;
     else if (align === 'end') target = Math.max(0, relEnd - body);
     else if (align === 'center') {
-      target = Math.max(0, relStart - (body - size) / 2);
+      target = Math.max(0, relStart - (body - (end - start)) / 2);
     } else if (relStart < cur) target = relStart;
     else if (relEnd > cur + body) target = Math.max(0, relEnd - body);
   }
@@ -734,6 +683,15 @@ function createGridWindowMapInstance(
     });
   };
 
+  const wrap = (
+    r: GridAxis | null,
+    c: GridAxis | null,
+    s = spans
+  ): GridWindowMap =>
+    r || c || s !== spans
+      ? createGridWindowMapInstance(r ?? rowAxis, c ?? colAxis, s)
+      : gridMap;
+
   const gridMap: GridWindowMap = Object.freeze({
     applyRowPageBreakPushes: (updates, paged = true) => {
       let changed = paged !== rowAxis.paged;
@@ -744,17 +702,7 @@ function createGridWindowMapInstance(
         return { ...track, pageBreakPush: u.pageBreakPush };
       });
       return changed
-        ? createGridWindowMapInstance(
-            makeAxis(
-              nextRows,
-              rowAxis.defaultSize,
-              rowAxis.reqPinned,
-              'row',
-              paged
-            ),
-            colAxis,
-            spans
-          )
+        ? wrap(rebuildAxis(rowAxis, { paged, tracks: nextRows }), null)
         : gridMap;
     },
     cellAtPoint: (x, y) => {
@@ -778,90 +726,63 @@ function createGridWindowMapInstance(
     rowHeightAt: (row) => rowAxis.tracks[row]?.size ?? rowAxis.defaultSize,
     rowKeyAt: (row) => rowAxis.tracks[row]?.key ?? null,
     scrollTargetForCell: (row, col, vp) => {
-      const rect = cellRect(row, col);
-      if (!rect) return null;
-      const align = vp.align ?? 'auto';
+      const r = cellRect(row, col);
+      if (!r) return null;
+      const a = vp.align ?? 'auto';
       return Object.freeze({
         scrollLeft: alignAxisScroll(
           colAxis,
-          rect.col,
-          rect.left,
-          rect.right,
-          rect.width,
+          r.col,
+          r.left,
+          r.right,
           vp.scrollLeft,
           vp.viewportWidth,
-          align
+          a
         ),
         scrollTop: alignAxisScroll(
           rowAxis,
-          rect.row,
-          rect.top,
-          rect.bottom,
-          rect.height,
+          r.row,
+          r.top,
+          r.bottom,
           vp.scrollTop,
           vp.viewportHeight,
-          align
+          a
         ),
       });
     },
-    setColsMeasured: (updates) => {
-      const next = updateAxisMeasured(colAxis, updates, (u) => [
-        u.col,
-        u.expectedKey,
-        u.width,
-      ]);
-      return next ? createGridWindowMapInstance(rowAxis, next, spans) : gridMap;
-    },
-    setDefaultColWidth: (width) => {
-      const next = withDefaultSize(colAxis, width);
-      return next ? createGridWindowMapInstance(rowAxis, next, spans) : gridMap;
-    },
-    setDefaultRowHeight: (height) => {
-      const next = withDefaultSize(rowAxis, height);
-      return next ? createGridWindowMapInstance(next, colAxis, spans) : gridMap;
-    },
+    setColsMeasured: (updates) =>
+      wrap(
+        null,
+        updateAxisMeasured(colAxis, updates, (u) => [
+          u.col,
+          u.expectedKey,
+          u.width,
+        ])
+      ),
+    setDefaultColWidth: (width) => wrap(null, withDefaultSize(colAxis, width)),
+    setDefaultRowHeight: (height) =>
+      wrap(withDefaultSize(rowAxis, height), null),
     setPinned: (nextRows, nextCols) =>
       nextRows === rowAxis.reqPinned && nextCols === colAxis.reqPinned
         ? gridMap
-        : createGridWindowMapInstance(
-            makeAxis(
-              rowAxis.tracks,
-              rowAxis.defaultSize,
-              nextRows,
-              'row',
-              rowAxis.paged
-            ),
-            makeAxis(
-              colAxis.tracks,
-              colAxis.defaultSize,
-              nextCols,
-              'col',
-              false
-            ),
-            spans
+        : wrap(
+            rebuildAxis(rowAxis, { reqPinned: nextRows }),
+            rebuildAxis(colAxis, { reqPinned: nextCols })
           ),
-    setRowsMeasured: (updates) => {
-      const next = updateAxisMeasured(rowAxis, updates, (u) => [
-        u.row,
-        u.expectedKey,
-        u.height,
-      ]);
-      return next ? createGridWindowMapInstance(next, colAxis, spans) : gridMap;
-    },
-    setSpans: (nextSpans) =>
-      createGridWindowMapInstance(rowAxis, colAxis, nextSpans),
+    setRowsMeasured: (updates) =>
+      wrap(
+        updateAxisMeasured(rowAxis, updates, (u) => [
+          u.row,
+          u.expectedKey,
+          u.height,
+        ]),
+        null
+      ),
+    setSpans: (nextSpans) => wrap(null, null, nextSpans),
     spliceCols: (start, del, insert) =>
-      createGridWindowMapInstance(
-        rowAxis,
-        spliceAxis(colAxis, start, del, insert),
-        spans
-      ),
+      wrap(null, spliceAxis(colAxis, start, del, insert)),
     spliceRows: (start, del, insert) =>
-      createGridWindowMapInstance(
-        spliceAxis(rowAxis, start, del, insert),
-        colAxis,
-        spans
-      ),
+      wrap(spliceAxis(rowAxis, start, del, insert), null),
     totalHeight: rowAxis.total,
     totalWidth: colAxis.total,
     window: (vp) => {
@@ -937,26 +858,24 @@ function createGridWindowMapInstance(
 
 /** Create an immutable 2D `GridWindowMap` for virtualized tables and sheets. */
 export function createGridWindowMap(
-  options: CreateGridWindowMapOptions
+  o: CreateGridWindowMapOptions
 ): GridWindowMap {
-  const rowH = options.defaultRowHeight ?? DEFAULT_ROW_HEIGHT;
-  const colW = options.defaultColWidth ?? DEFAULT_COL_WIDTH;
+  const rH = o.defaultRowHeight ?? DEFAULT_ROW_HEIGHT;
+  const cW = o.defaultColWidth ?? DEFAULT_COL_WIDTH;
   return createGridWindowMapInstance(
     makeAxis(
-      buildTracks(options.rows, options.rowCount, rowH, 'row'),
-      rowH,
-      options.pinnedRows ?? 0,
-      'row',
-      false
+      buildTracks(o.rows, o.rowCount, rH, 'row'),
+      rH,
+      o.pinnedRows ?? 0,
+      'row'
     ),
     makeAxis(
-      buildTracks(options.cols, options.colCount, colW, 'col'),
-      colW,
-      options.pinnedCols ?? 0,
-      'col',
-      false
+      buildTracks(o.cols, o.colCount, cW, 'col'),
+      cW,
+      o.pinnedCols ?? 0,
+      'col'
     ),
-    options.spans ?? []
+    o.spans ?? []
   );
 }
 
@@ -965,12 +884,30 @@ const sameCell = (a: GridCellCoord | null, b: GridCellCoord | null) =>
 
 const applyMeasured = (
   items: readonly GridTrackInput[] | undefined,
-  cache: BoundedSizeCache<GridTrackKey> | null
+  cache: SizeCache<GridTrackKey> | null
 ) =>
   items?.map((item) => {
     const m = cache?.get(item.key);
     return m !== undefined ? { ...item, measured: true, size: m } : item;
   });
+
+const readScrollViewport = (
+  rowScroller: HTMLElement | null | undefined,
+  colScroller: HTMLElement | null | undefined,
+  fallbackLeft = 0,
+  fallbackTop = 0
+): ScrollViewport => ({
+  scrollLeft: Math.max(0, colScroller ? colScroller.scrollLeft : fallbackLeft),
+  scrollTop: Math.max(0, rowScroller ? rowScroller.scrollTop : fallbackTop),
+  viewportHeight: Math.max(
+    1,
+    rowScroller?.clientHeight || DEFAULT_VIEWPORT_HEIGHT
+  ),
+  viewportWidth: Math.max(
+    1,
+    colScroller?.clientWidth || DEFAULT_VIEWPORT_WIDTH
+  ),
+});
 
 const mergeViewport = (prev: ScrollViewport, next: ScrollViewport) =>
   prev.scrollTop === next.scrollTop &&
@@ -979,18 +916,6 @@ const mergeViewport = (prev: ScrollViewport, next: ScrollViewport) =>
   prev.viewportWidth === next.viewportWidth
     ? prev
     : next;
-
-const clampViewport = (
-  left: number,
-  top: number,
-  height: number,
-  width: number
-): ScrollViewport => ({
-  scrollLeft: Math.max(0, left),
-  scrollTop: Math.max(0, top),
-  viewportHeight: Math.max(1, height),
-  viewportWidth: Math.max(1, width),
-});
 
 /** 2D grid virtualization hook over `GridWindowMap`. */
 export function useGridWindow(
@@ -1001,7 +926,6 @@ export function useGridWindow(
     colCount,
     colOverscan = 1,
     cols,
-    colScrollElement,
     defaultColWidth = DEFAULT_COL_WIDTH,
     defaultRowHeight = DEFAULT_ROW_HEIGHT,
     enabled = true,
@@ -1013,24 +937,20 @@ export function useGridWindow(
     rowCount,
     rowOverscan = 2,
     rows,
-    rowScrollElement,
     scrollElement = null,
     spans,
     tableRef,
   } = options;
-
   const boundaryPrefix = `grid-window:${useId()}`;
-  const rowScroller = rowScrollElement ?? scrollElement;
-  const colScroller = colScrollElement ?? scrollElement;
+  const rowScroller = options.rowScrollElement ?? scrollElement;
+  const colScroller = options.colScrollElement ?? scrollElement;
   const [internalActive, setInternalActive] = useState<GridCellCoord | null>(
     null
   );
   const [composingCell, setComposingCell] = useState<GridCellCoord | null>(
     null
   );
-  const activeCell =
-    controlledActiveCell !== undefined ? controlledActiveCell : internalActive;
-
+  const activeCell = controlledActiveCell ?? internalActive;
   const setActiveCell = useCallback(
     (next: GridCellCoord | null) => {
       if (controlledActiveCell === undefined) {
@@ -1040,41 +960,34 @@ export function useGridWindow(
     },
     [controlledActiveCell, onActiveCellChange]
   );
-
-  const cachesRef = useRef<{
-    col: BoundedSizeCache<GridTrackKey> | null;
-    row: BoundedSizeCache<GridTrackKey> | null;
-  }>({ col: null, row: null });
+  const cachesRef = useRef<
+    Record<'col' | 'row', SizeCache<GridTrackKey> | null>
+  >({ col: null, row: null });
   const [measureVersion, setMeasureVersion] = useState(0);
-
   useEffect(() => {
-    if (rows) cachesRef.current.row?.prune(new Set(rows.map((r) => r.key)));
-    if (cols) cachesRef.current.col?.prune(new Set(cols.map((c) => c.key)));
+    const c = cachesRef.current;
+    if (rows) c.row?.prune(new Set(rows.map((r) => r.key)));
+    if (cols) c.col?.prune(new Set(cols.map((x) => x.key)));
   }, [cols, rows]);
-  useEffect(
-    () => () => {
-      cachesRef.current.row?.clear();
-      cachesRef.current.col?.clear();
-    },
-    []
-  );
-
+  useEffect(() => {
+    const c = cachesRef.current;
+    return () => {
+      c.row?.clear();
+      c.col?.clear();
+    };
+  }, []);
   const map = useMemo<GridWindowMap>(
     () =>
       createGridWindowMap({
-        ...(colCount !== undefined && { colCount }),
-        ...(cols !== undefined && {
-          cols: applyMeasured(cols, cachesRef.current.col),
-        }),
+        colCount,
+        cols: applyMeasured(cols, cachesRef.current.col),
         defaultColWidth,
         defaultRowHeight,
         pinnedCols,
         pinnedRows,
-        ...(rowCount !== undefined && { rowCount }),
-        ...(rows !== undefined && {
-          rows: applyMeasured(rows, cachesRef.current.row),
-        }),
-        ...(spans !== undefined && { spans }),
+        rowCount,
+        rows: applyMeasured(rows, cachesRef.current.row),
+        spans,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Explicit layout/range primitives avoid re-rendering on outer options object identity.
     [
@@ -1090,50 +1003,33 @@ export function useGridWindow(
       spans,
     ]
   );
-
   const [scrollState, setScrollState] = useState<ScrollViewport>(() =>
-    clampViewport(
-      colScroller?.scrollLeft ?? 0,
-      rowScroller?.scrollTop ?? 0,
-      rowScroller?.clientHeight || DEFAULT_VIEWPORT_HEIGHT,
-      colScroller?.clientWidth || DEFAULT_VIEWPORT_WIDTH
-    )
+    readScrollViewport(rowScroller, colScroller)
   );
-
   useIsomorphicLayoutEffect(() => {
-    const targets = enabled
-      ? [
-          ...new Set(
-            [rowScroller, colScroller].filter((x): x is HTMLElement =>
-              Boolean(x)
-            )
-          ),
-        ]
-      : [];
-    if (!targets.length) return undefined;
+    if (!enabled || (!rowScroller && !colScroller)) return undefined;
     const readViewport = () =>
       setScrollState((prev) =>
         mergeViewport(
           prev,
-          clampViewport(
-            colScroller ? colScroller.scrollLeft : prev.scrollLeft,
-            rowScroller ? rowScroller.scrollTop : prev.scrollTop,
-            rowScroller?.clientHeight || DEFAULT_VIEWPORT_HEIGHT,
-            colScroller?.clientWidth || DEFAULT_VIEWPORT_WIDTH
+          readScrollViewport(
+            rowScroller,
+            colScroller,
+            prev.scrollLeft,
+            prev.scrollTop
           )
         )
       );
     readViewport();
     const ac = new AbortController();
-    for (const t of targets) {
-      t.addEventListener('scroll', readViewport, {
+    for (const t of new Set([rowScroller, colScroller])) {
+      t?.addEventListener('scroll', readViewport, {
         passive: true,
         signal: ac.signal,
       });
     }
     return () => ac.abort();
   }, [colScroller, enabled, rowScroller]);
-
   const snapshot = useMemo<GridWindowSnapshot>(() => {
     const retained = [
       ...(activeCell ? [activeCell] : []),
@@ -1163,15 +1059,10 @@ export function useGridWindow(
     rowOverscan,
     scrollState,
   ]);
-
-  const onWindowChangeRef = useRef(onWindowChange);
-  useIsomorphicLayoutEffect(() => {
-    onWindowChangeRef.current = onWindowChange;
-  }, [onWindowChange]);
+  const onWindowChangeRef = useLatestRef(onWindowChange);
   useEffect(() => {
     onWindowChangeRef.current?.(snapshot);
-  }, [snapshot]);
-
+  }, [onWindowChangeRef, snapshot]);
   useIsomorphicLayoutEffect(() => {
     const el = tableRef?.current;
     if (!el) return undefined;
@@ -1182,7 +1073,7 @@ export function useGridWindow(
   const stable = useMemo(() => {
     const measure = (axis: 'col' | 'row', key: GridTrackKey, size: number) => {
       if (!Number.isFinite(size) || size <= 0) return;
-      cachesRef.current[axis] ??= new BoundedSizeCache(MAX_MEASURED_CACHE_SIZE);
+      cachesRef.current[axis] ??= createSizeCache();
       if (cachesRef.current[axis].set(key, size)) {
         setMeasureVersion((v) => v + 1);
       }
@@ -1210,29 +1101,29 @@ export function useGridWindow(
         measure('col', k, w),
       measureRow: (_r: number, k: GridTrackKey, h: number) =>
         measure('row', k, h),
-      setScrollWindow: (vp: ScrollViewport) => {
-        const clamped = clampViewport(
-          vp.scrollLeft,
-          vp.scrollTop,
-          vp.viewportHeight,
-          vp.viewportWidth
-        );
-        setScrollState((prev) => mergeViewport(prev, clamped));
-      },
+      setScrollWindow: (vp: ScrollViewport) =>
+        setScrollState((prev) =>
+          mergeViewport(prev, {
+            scrollLeft: Math.max(0, vp.scrollLeft),
+            scrollTop: Math.max(0, vp.scrollTop),
+            viewportHeight: Math.max(1, vp.viewportHeight),
+            viewportWidth: Math.max(1, vp.viewportWidth),
+          })
+        ),
     };
   }, [boundaryPrefix]);
 
   return useMemo<UseGridWindowResult>(() => {
     const isCellEditable = (row: number, col: number) =>
-      activeCell !== null && activeCell.row === row && activeCell.col === col;
+      sameCell(activeCell, { col, row });
     return {
       ...stable,
       activeCell,
       composingCell,
       getCellProps: (row, col) => {
         const rect = map.cellRect(row, col);
-        const r = rect ? rect.row : row;
-        const c = rect ? rect.col : col;
+        const [r, c] = rect ? [rect.row, rect.col] : [row, col];
+        const focusCell = () => setActiveCell({ col: c, row: r });
         return {
           'aria-colindex': c + 1,
           ...(rect && rect.colSpan > 1 && { 'aria-colspan': rect.colSpan }),
@@ -1245,9 +1136,9 @@ export function useGridWindow(
           onBlur: noopHandler,
           onCompositionEnd: () => setComposingCell(null),
           onCompositionStart: () => setComposingCell({ col: c, row: r }),
-          onFocus: () => setActiveCell({ col: c, row: r }),
+          onFocus: focusCell,
           onKeyDown: noopHandler,
-          onPointerDown: () => setActiveCell({ col: c, row: r }),
+          onPointerDown: focusCell,
         };
       },
       getGridProps: () => ({
@@ -1285,31 +1176,26 @@ export function useGridWindow(
 }
 
 const toRangeSummary = ({
-  bottomSpacerHeight,
-  endIndex,
-  startIndex,
-  topSpacerHeight,
-  totalHeight,
-}: SparseHeightMapViewportState): HeightMapViewportRange =>
-  Object.freeze({
-    bottomSpacerHeight,
-    endIndex,
-    startIndex,
-    topSpacerHeight,
-    totalHeight,
-  });
+  totalCount: _tc,
+  ...r
+}: SparseHeightMapViewportState): HeightMapViewportRange => Object.freeze(r);
 
 /** Headless sparse height-map viewport controller backed by `HeightMap` (O(log N) scroll/measure). */
 export function createSparseHeightMapViewport(
   options: SparseHeightMapViewportOptions
 ): SparseHeightMapViewportController {
-  const { onViewportRangeChange, overscan = 4, source } = options;
+  const {
+    estimatedBlockSize,
+    onViewportRangeChange,
+    overscan = 4,
+    source,
+  } = options;
   const fallback = Math.max(
     1,
-    options.estimatedBlockSize ?? source.defaultBlockHeight ?? 32
+    estimatedBlockSize ?? source.defaultBlockHeight ?? 32
   );
   const hm = new HeightMap();
-  const measured = new BoundedSizeCache<number>(MAX_MEASURED_CACHE_SIZE);
+  const measured = createSizeCache<number>();
   const listeners = new Set<() => void>();
   let scrollTop = 0;
   let viewportHeight = fallback * 16;
@@ -1327,48 +1213,39 @@ export function createSparseHeightMapViewport(
     const total = Math.max(0, source.totalCount);
     const prev = hm.length;
     if (total === 0) {
-      if (prev > 0) hm.reset([]);
+      if (prev) hm.reset([]);
       measured.clear();
-    } else if (prev === 0) {
-      hm.reset(Array.from({ length: total }, (_, i) => heightOf(i)));
-    } else if (total > prev) {
-      hm.splice(
-        prev,
-        0,
-        Array.from({ length: total - prev }, (_, i) => heightOf(prev + i))
-      );
-    } else if (total < prev) {
-      hm.splice(total, prev - total, []);
+    } else if (total !== prev) {
+      const add =
+        total > prev
+          ? Array.from({ length: total - prev }, (_, i) => heightOf(prev + i))
+          : [];
+      if (!prev) hm.reset(add);
+      else hm.splice(Math.min(prev, total), Math.max(0, prev - total), add);
     }
   };
 
   const computeState = (): SparseHeightMapViewportState => {
     const totalCount = hm.length;
-    if (!totalCount) {
-      return Object.freeze({
-        bottomSpacerHeight: 0,
-        endIndex: -1,
-        startIndex: 0,
-        topSpacerHeight: 0,
-        totalCount: 0,
-        totalHeight: 0,
-      });
-    }
-    const totalHeight = hm.totalHeight();
+    const totalHeight = totalCount ? hm.totalHeight() : 0;
     const clampedTop = Math.max(0, Math.min(totalHeight, scrollTop));
-    const { end: endIndex, start: startIndex } = visibleIndexRange(
-      hm,
-      totalCount,
-      clampedTop,
-      Math.min(totalHeight, clampedTop + Math.max(1, viewportHeight)),
-      0,
-      overscan
-    );
+    const { end: endIndex, start: startIndex } = totalCount
+      ? visibleIndexRange(
+          hm,
+          totalCount,
+          clampedTop,
+          Math.min(totalHeight, clampedTop + Math.max(1, viewportHeight)),
+          0,
+          overscan
+        )
+      : { end: -1, start: 0 };
     return Object.freeze({
-      bottomSpacerHeight: Math.max(0, totalHeight - hm.offsetOf(endIndex + 1)),
+      bottomSpacerHeight: totalCount
+        ? Math.max(0, totalHeight - hm.offsetOf(endIndex + 1))
+        : 0,
       endIndex,
       startIndex,
-      topSpacerHeight: hm.offsetOf(startIndex),
+      topSpacerHeight: totalCount ? hm.offsetOf(startIndex) : 0,
       totalCount,
       totalHeight,
     });
@@ -1377,69 +1254,64 @@ export function createSparseHeightMapViewport(
   syncHeightMap();
   let current = computeState();
 
-  const emit = (next: SparseHeightMapViewportState) => {
-    const changed =
-      current.startIndex !== next.startIndex ||
-      current.endIndex !== next.endIndex ||
-      current.topSpacerHeight !== next.topSpacerHeight ||
-      current.bottomSpacerHeight !== next.bottomSpacerHeight ||
-      current.totalCount !== next.totalCount ||
-      current.totalHeight !== next.totalHeight;
+  const emit = () => {
+    const prev = current;
+    const next = computeState();
     current = next;
-    if (changed) {
+    if (
+      (Object.keys(next) as Array<keyof SparseHeightMapViewportState>).some(
+        (k) => prev[k] !== next[k]
+      )
+    ) {
       onViewportRangeChange?.(toRangeSummary(next));
       for (const fn of [...listeners]) fn();
     }
     return next;
   };
-
+  const syncFromSource = () => {
+    syncHeightMap();
+    return emit();
+  };
   let sourceUnsub: (() => void) | null = null;
-  const attach = () => {
-    sourceUnsub ??= source.subscribe(() => {
-      syncHeightMap();
-      emit(computeState());
-    });
+  const setSub = (on: boolean) => {
+    if (on) sourceUnsub ??= source.subscribe(syncFromSource);
+    else {
+      sourceUnsub?.();
+      sourceUnsub = null;
+    }
   };
-  const detach = () => {
-    sourceUnsub?.();
-    sourceUnsub = null;
-  };
-
   if (onViewportRangeChange) {
-    attach();
+    setSub(true);
     onViewportRangeChange(toRangeSummary(current));
   }
-
   return Object.freeze({
     destroy: () => {
-      detach();
+      setSub(false);
       listeners.clear();
       measured.clear();
       hm.reset([]);
     },
     getHeightMap: () => hm,
-    measureBlock: (index, height) => {
+    measureBlock: (i, h) => {
       if (
-        !Number.isInteger(index) ||
-        index < 0 ||
-        index >= hm.length ||
-        !Number.isFinite(height) ||
-        height <= 0 ||
-        !measured.set(index, height)
+        Number.isInteger(i) &&
+        i >= 0 &&
+        i < hm.length &&
+        Number.isFinite(h) &&
+        h > 0 &&
+        measured.set(i, h)
       ) {
-        return;
+        hm.setHeight(i, h);
+        emit();
       }
-      hm.setHeight(index, height);
-      emit(computeState());
     },
-    scrollToIndex: (index) => {
+    scrollToIndex: (i) => {
       if (!hm.length) return 0;
-      const y = hm.offsetOf(
-        Math.max(0, Math.min(hm.length - 1, Math.floor(index)))
+      scrollTop = hm.offsetOf(
+        Math.max(0, Math.min(hm.length - 1, Math.floor(i)))
       );
-      scrollTop = y;
-      emit(computeState());
-      return y;
+      emit();
+      return scrollTop;
     },
     setScrollWindow: (top, height) => {
       scrollTop = Math.max(0, Number.isFinite(top) ? top : 0);
@@ -1447,21 +1319,18 @@ export function createSparseHeightMapViewport(
         1,
         Number.isFinite(height) ? height : viewportHeight
       );
-      return emit(computeState());
+      return emit();
     },
     snapshot: () => current,
     subscribe: (listener) => {
       listeners.add(listener);
-      attach();
+      setSub(true);
       return () => {
         listeners.delete(listener);
-        if (!listeners.size && !onViewportRangeChange) detach();
+        if (!listeners.size && !onViewportRangeChange) setSub(false);
       };
     },
-    syncFromSource: () => {
-      syncHeightMap();
-      return emit(computeState());
-    },
+    syncFromSource,
   });
 }
 
@@ -1469,43 +1338,31 @@ export function createSparseHeightMapViewport(
 export function useSparseHeightMapViewport(
   options: SparseHeightMapViewportOptions
 ): UseSparseHeightMapViewportResult {
-  const onRangeRef = useRef(options.onViewportRangeChange);
-  useIsomorphicLayoutEffect(() => {
-    onRangeRef.current = options.onViewportRangeChange;
-  }, [options.onViewportRangeChange]);
-
+  const { estimatedBlockSize, onViewportRangeChange, overscan, source } =
+    options;
+  const onRangeRef = useLatestRef(onViewportRangeChange);
   const controller = useMemo(
     () =>
-      createSparseHeightMapViewport({
-        estimatedBlockSize: options.estimatedBlockSize,
-        overscan: options.overscan,
-        source: options.source,
-      }),
-    [options.estimatedBlockSize, options.overscan, options.source]
+      createSparseHeightMapViewport({ estimatedBlockSize, overscan, source }),
+    [estimatedBlockSize, overscan, source]
   );
-
   useEffect(() => () => controller.destroy(), [controller]);
-
   const snap = useSyncExternalStore(
     controller.subscribe,
     controller.snapshot,
     controller.snapshot
   );
-
   useEffect(() => {
     if (snap.totalCount > 0 && snap.endIndex >= snap.startIndex) {
       onRangeRef.current?.(toRangeSummary(snap));
     }
-  }, [snap]);
-
+  }, [onRangeRef, snap]);
   return useMemo(
     () => ({
       ...snap,
       measureBlock: controller.measureBlock,
       scrollToIndex: controller.scrollToIndex,
-      setScrollWindow: (top: number, height: number) => {
-        controller.setScrollWindow(top, height);
-      },
+      setScrollWindow: controller.setScrollWindow,
     }),
     [controller, snap]
   );

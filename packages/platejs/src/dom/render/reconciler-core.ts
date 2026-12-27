@@ -57,7 +57,8 @@ export interface DomReconcilerCore extends T.WidgetHoleTracker {
     track?: T.DOMSyncTrack,
     forceSpecRefresh?: boolean,
     isTopLevel?: boolean,
-    insideInline?: boolean
+    insideInline?: boolean,
+    onReplace?: (nextEl: T.EditorDomElement) => void
   ) => T.EditorDomElement;
 }
 
@@ -152,7 +153,8 @@ export function createDomReconcilerCore(
     track,
     force,
     top,
-    insideInline
+    insideInline,
+    onReplace
   ) => {
     const plugins = getPlugins();
     const schema = getSchema();
@@ -255,6 +257,7 @@ export function createDomReconcilerCore(
     });
     if (result !== domEl) {
       domEl.before(result);
+      onReplace?.(result);
       detach(domEl, track);
     }
     tracker.syncHolesInSubtree(result, node, resolveKey);

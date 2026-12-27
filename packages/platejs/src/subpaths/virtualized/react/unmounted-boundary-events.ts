@@ -27,14 +27,20 @@ import {
   resolveCoordsToPoint,
   stepVertical,
 } from './unmounted-boundary-geometry';
+import type { UnmountedBoundaryProjection } from './unmounted-boundary-projection';
 import {
   consume,
   INPUT_KIND,
   measureCaretRect,
   type UnmountedBoundaryEnv,
-  type UnmountedBoundaryProjection,
   type UnmountedBoundarySharedState,
 } from './unmounted-boundary-types';
+
+const EDIT_ORIGIN = {
+  break: 'input:insertBreak',
+  delete: 'input:delete',
+  insert: 'input:insertText',
+} as const;
 
 function applyUnmountedEdit(
   env: UnmountedBoundaryEnv,
@@ -46,12 +52,6 @@ function applyUnmountedEdit(
   const { editor, normViewRoot } = env.ctx;
   projection.resetProjection();
   const [startPt] = orderedSelectionPoints(sel);
-  const origin =
-    kind === 'insert'
-      ? 'input:insertText'
-      : kind === 'break'
-        ? 'input:insertBreak'
-        : 'input:delete';
   editor.tx(
     (tx) => {
       textDelete(tx, { root: normViewRoot });
@@ -62,7 +62,7 @@ function applyUnmountedEdit(
       if (insertStr) textInsert(tx, insertStr, { root: normViewRoot });
       else if (kind === 'break') nodesSplit(tx, { root: normViewRoot });
     },
-    { origin }
+    { origin: EDIT_ORIGIN[kind] }
   );
 }
 
@@ -89,25 +89,24 @@ function handleBoundaryKeyDown(
   }
   const { anchor, focus } = sel;
   const cur = nodeGet(editor, focus.path, normViewRoot);
-  const curBoundary = cur && isTextNode(cur) ? env.findBoundary(focus.path) : 0;
+  if (!cur || !isTextNode(cur)) return;
+  const curBoundary = env.findBoundary(focus.path);
   if (
-    curBoundary === 0 ||
-    (horiz &&
-      !ev.shiftKey &&
-      comparePoints(anchor, focus) !== 0 &&
-      !curBoundary &&
-      !env.findBoundary(anchor.path))
+    horiz &&
+    !ev.shiftKey &&
+    comparePoints(anchor, focus) !== 0 &&
+    !curBoundary &&
+    !env.findBoundary(anchor.path)
   ) {
     return;
   }
-  const curText = (cur as { text: string }).text;
   const step = (text: string, off: number) =>
     isWord
       ? wordDeleteOffset(text, off, fwd)
       : Math.max(0, Math.min(text.length, off + (fwd ? 1 : -1)));
   let target: Point | undefined;
   let boundary = curBoundary;
-  if (horiz && (fwd ? focus.offset < curText.length : focus.offset > 0)) {
+  if (horiz && (fwd ? focus.offset < cur.text.length : focus.offset > 0)) {
     if (
       !curBoundary &&
       !(
@@ -117,7 +116,7 @@ function handleBoundaryKeyDown(
     ) {
       return;
     }
-    target = { offset: step(curText, focus.offset), path: focus.path };
+    target = { offset: step(cur.text, focus.offset), path: focus.path };
   } else {
     let skipped = false;
     for (const [node, path] of nodeNodes(
@@ -137,8 +136,13 @@ function handleBoundaryKeyDown(
         continue;
       }
       const edge = fwd ? 0 : node.text.length;
-      const extend = horiz && !boundary && (isWord || (ev.shiftKey && skipped));
-      target = { offset: extend ? step(node.text, edge) : edge, path };
+      target = {
+        offset:
+          horiz && !boundary && (isWord || (ev.shiftKey && skipped))
+            ? step(node.text, edge)
+            : edge,
+        path,
+      };
       break;
     }
     if (!target && !(horiz ? skipped : curBoundary)) return;
@@ -246,6 +250,10 @@ export function attachUnmountedBoundaryEvents(
   on(el, 'pointerup', onTouchEnd);
   on(el, 'pointercancel', onTouchEnd);
 
+  const clearMode = () => {
+    state.forceViewport = false;
+    state.preferPinned = false;
+  };
   on(el, 'mousedown', (ev: MouseEvent) => {
     if (
       ev.defaultPrevented ||
@@ -269,8 +277,7 @@ export function attachUnmountedBoundaryEvents(
     if (!ev.shiftKey) {
       if (state.projectedSel === 'caret') state.projectedSel = null;
       state.activeNonShift = true;
-      state.forceViewport = false;
-      state.preferPinned = false;
+      clearMode();
       const a =
         virtualized &&
         !modified &&
@@ -380,8 +387,7 @@ export function attachUnmountedBoundaryEvents(
       const [startPt, endPt] = orderedSelectionPoints(sel);
       const edgePt = key === 'ArrowLeft' || key === 'ArrowUp' ? startPt : endPt;
       consume(ev);
-      state.forceViewport = false;
-      state.preferPinned = false;
+      clearMode();
       env.select(edgePt, edgePt);
       env.revealBlock(edgePt.path[0] ?? 0);
       projection.projectVisibleSelectionForUnmounted();
@@ -465,8 +471,6 @@ export function attachUnmountedBoundaryEvents(
       dragScrollRaf = null;
     }
   };
-  const edgeStep = (edge: number, dist: number) =>
-    Math.max(8, Math.round((edge - Math.max(0, dist)) * 0.75));
   const clampY = (box: DOMRect, y: number) =>
     Math.max(box.top + 4, Math.min(box.bottom - 4, y));
   const pastDragThreshold = (
@@ -474,20 +478,26 @@ export function attachUnmountedBoundaryEvents(
     x: number,
     y: number
   ) => drag.moved || Math.hypot(x - drag.startX, y - drag.startY) >= 4;
+  const scrollHost = () => {
+    const c = ctx.resolvedScrollContainer;
+    return c && c.scrollHeight > c.clientHeight ? c : el;
+  };
   const dragEdgeDelta = (y: number) => {
-    const host = ctx.resolvedScrollContainer ?? el;
+    const host = scrollHost();
     const box = host.getBoundingClientRect();
     const edge = Math.min(48, box.height / 2);
-    if (edge <= 0) return { box, delta: 0, host };
-    const top = y - box.top;
-    const bottom = box.bottom - y;
+    const step = (d: number) =>
+      Math.max(8, Math.round((edge - Math.max(0, d)) * 0.75));
+    const [top, bottom] = [y - box.top, box.bottom - y];
     const delta =
-      top < edge && host.scrollTop > 0
-        ? -edgeStep(edge, top)
-        : bottom < edge &&
-            host.scrollTop + host.clientHeight < host.scrollHeight - 1
-          ? edgeStep(edge, bottom)
-          : 0;
+      edge <= 0
+        ? 0
+        : top < edge && host.scrollTop > 0
+          ? -step(top)
+          : bottom < edge &&
+              host.scrollTop + host.clientHeight < host.scrollHeight - 1
+            ? step(bottom)
+            : 0;
     return { box, delta, host };
   };
   const syncDragSelectionAt = (x: number, y: number, ev?: MouseEvent) => {
@@ -528,19 +538,25 @@ export function attachUnmountedBoundaryEvents(
     }
   };
 
-  (ctx.resolvedScrollContainer ?? doc.defaultView ?? el)?.addEventListener(
-    'scroll',
-    () => {
-      if (state.drag && env.isVirtualized()) {
-        const box = (ctx.resolvedScrollContainer ?? el).getBoundingClientRect();
-        syncDragSelectionAt(state.drag.lastX, clampY(box, state.drag.lastY));
-      }
-      if (state.projectedSel || env.isVirtualized()) {
-        projection.projectVisibleSelectionForUnmounted();
-      }
-    },
-    { passive: true, signal: env.ac.signal }
-  );
+  const onScroll = () => {
+    if (state.drag && env.isVirtualized()) {
+      const box = scrollHost().getBoundingClientRect();
+      syncDragSelectionAt(state.drag.lastX, clampY(box, state.drag.lastY));
+    }
+    if (state.projectedSel || env.isVirtualized()) {
+      projection.projectVisibleSelectionForUnmounted();
+    }
+  };
+  for (const target of new Set<EventTarget | null | undefined>([
+    el,
+    ctx.resolvedScrollContainer,
+    doc.defaultView,
+  ])) {
+    target?.addEventListener('scroll', onScroll, {
+      passive: true,
+      signal: env.ac.signal,
+    });
+  }
 
   on(doc.defaultView, 'mousemove', (ev: MouseEvent) => {
     if (!state.drag) return;

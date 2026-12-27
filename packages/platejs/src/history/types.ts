@@ -212,3 +212,7 @@ export const hasEntryContent = (e: HistoryEntry): boolean =>
 
 export const isNonNegFinite = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+export const historyRestoreRef: {
+  fn?: (st: HistoryState, snapshot: unknown) => boolean;
+} = {};

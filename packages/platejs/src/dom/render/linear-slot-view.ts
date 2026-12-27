@@ -17,12 +17,18 @@ export function createLinearSlotView(
   createWindow?: (
     editable: HTMLElement,
     options: T.MountOptions,
-    pins: ReadonlyMap<number, number>,
+    pins: ReturnType<typeof RCore.createSlotPinRegistry>,
     redraw: () => void
   ) => {
     destroy: () => void;
     indices: () => number[];
     mounted: ReadonlyMap<number, T.EditorDomElement>;
+    prune?: (
+      indices: readonly number[],
+      at: (i: number) => C.Descendant | null | undefined,
+      rk: (n: C.Descendant) => C.NodeKey,
+      detach: (el: T.EditorDomElement) => void
+    ) => void;
     reset: (count: number) => void;
     splice: (spans: readonly C.ChunkDiffSpan[]) => void;
     sync: (next: Map<number, T.EditorDomElement>) => void;
@@ -61,7 +67,7 @@ export function createLinearSlotView(
   let prevChildren: readonly C.Descendant[] = [];
   let prevChunks: C.ChunkedList<C.Descendant> | null = null;
   let lastResolveKey: ((node: C.Descendant) => C.NodeKey) | undefined;
-  const viewport = createWindow?.(editable, options ?? {}, masks, () => draw());
+  const viewport = createWindow?.(editable, options ?? {}, pins, () => draw());
 
   const setSnapshot = (
     children: readonly C.Descendant[] | null | undefined,
@@ -95,10 +101,16 @@ export function createLinearSlotView(
     pool?: Map<C.NodeKey, T.EditorDomElement>,
     syncHoles = true
   ) => {
+    const indices = viewport?.indices();
+    let head = firstNode;
+    if (viewport?.prune && indices && lastResolveKey) {
+      viewport.prune(indices, at, lastResolveKey, (el) => detach(el, track));
+      head = editable.firstChild;
+    }
     const range = cursor(
       editable,
       track,
-      firstNode,
+      head,
       endNode,
       pool
         ? (c) => pool.get((c as T.EditorDomElement).__edKey as C.NodeKey) === c
@@ -106,7 +118,6 @@ export function createLinearSlotView(
       lastResolveKey
     );
     let mutated = false;
-    const indices = viewport?.indices();
     const visible = viewport && new Map<number, T.EditorDomElement>();
     for (let pos = start; pos < (indices?.length ?? nextEnd); pos++) {
       const i = indices ? indices[pos] : pos;
@@ -130,7 +141,9 @@ export function createLinearSlotView(
               lastResolveKey,
               track,
               false,
-              true
+              true,
+              undefined,
+              visible ? undefined : (nextEl) => (blocks[i] = nextEl)
             )
           : buildBlock(node, [i], lastResolveKey, true));
       el.__edBlockIdx = i;
@@ -450,6 +463,14 @@ export function createLinearSlotView(
       const rk = resolveKey ?? lastResolveKey;
       if (!rk) return;
       keyOf(el, rk);
+      const commitSlot = (nextEl: T.EditorDomElement) => {
+        if (viewport) {
+          nextEl.__edBlockIdx = index;
+          if (el !== nextEl) {
+            viewport.sync(new Map(viewport.mounted).set(index, nextEl));
+          }
+        } else blocks[index] = nextEl;
+      };
       const nextEl = patchElementInPlace(
         el,
         el.__edNode ?? at(index),
@@ -458,14 +479,11 @@ export function createLinearSlotView(
         rk,
         undefined,
         dirtyFlags !== 0,
-        true
+        true,
+        undefined,
+        commitSlot
       );
-      if (viewport) {
-        nextEl.__edBlockIdx = index;
-        if (el !== nextEl) {
-          viewport.sync(new Map(viewport.mounted).set(index, nextEl));
-        }
-      } else blocks[index] = nextEl;
+      if (nextEl === el) commitSlot(nextEl);
       emitHolesSynced();
     },
     reconcileSpans,
