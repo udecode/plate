@@ -1,31 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { relative, sep } from 'node:path';
-
 import { PLATE_SKILL_DIR, PLATE_SKILL_PATH } from '../build-package-docs.mjs';
+import { auditEdgeSafeExports } from './edge-safe-audit.mjs';
 import {
-  auditDeclarationImports,
-  auditEdgeSafeExports,
-  auditPackedTarget,
-} from './edge-safe-audit.mjs';
-import { auditPackedDocs, auditPackedReadme } from './readme-docs-audit.mjs';
-import {
-  builtins,
-  collectSubpathImportRuntimeTargets,
-  compareStrings,
-  getDependencyName,
-  getPublicExports,
-  getTypesTargetPackage,
-  isExternalSpecifier,
-  normalizePackedPath,
-  readPublicTypesTarget,
-  resolvePackageSubpathImport,
-  walkFiles,
-} from './release-utils.mjs';
-import {
-  collectDeclarationImportSpecifiers,
-  collectPackedRuntimeImports,
-  readFileImportSpecifiers,
-} from './specifiers.mjs';
+  auditPackedPackageCore,
+  readInstalledPackageFiles,
+} from './package-audit-core.mjs';
+import { auditPackedDocs } from './readme-docs-audit.mjs';
+import { normalizePackedPath } from './release-utils.mjs';
 
 export { auditEdgeSafeExports };
 
@@ -38,269 +18,16 @@ export function auditPackedPackage({
   readme,
   skills = [],
 }) {
-  const errors = [];
-  const packedFiles = new Set(files.map(normalizePackedPath));
-  const publicExports = getPublicExports(packageJson);
-
-  if (packageJson.type !== 'module') {
-    errors.push('package must declare type=module');
-  }
-
-  if (packageJson.sideEffects !== false) {
-    errors.push('package sideEffects must be false');
-  }
-
-  if (publicExports.length === 0) {
-    errors.push('package must declare explicit exports');
-  }
-
-  for (const packageExport of publicExports) {
-    if (packageExport.subpath.includes('*')) {
-      errors.push(
-        `${packageExport.subpath}: wildcard exports cannot be exhaustively consumed`
-      );
-      continue;
-    }
-
-    const isMetadata = packageExport.subpath === './package.json';
-
-    if (!packageExport.importTarget) {
-      errors.push(`${packageExport.subpath}: missing import/default target`);
-    } else {
-      auditPackedTarget({
-        errors,
-        label: `${packageExport.subpath} import`,
-        packedFiles,
-        target: packageExport.importTarget,
-      });
-    }
-
-    if (!isMetadata && !packageExport.typesTarget) {
-      errors.push(`${packageExport.subpath}: missing types target`);
-    } else if (packageExport.typesTarget) {
-      auditPackedTarget({
-        errors,
-        label: `${packageExport.subpath} types`,
-        packedFiles,
-        target: packageExport.typesTarget,
-      });
-    }
-  }
-
-  const rootExport = publicExports.find(({ subpath }) => subpath === '.');
-
-  if (rootExport) {
-    for (const field of ['main', 'module']) {
-      if (packageJson[field] !== rootExport.importTarget) {
-        errors.push(`${field} must match the root import target`);
-      }
-    }
-
-    if (packageJson.types !== rootExport.typesTarget) {
-      errors.push('types must match the root types target');
-    }
-  }
-
-  const runtimeDeclarations = new Set([
-    ...Object.keys(packageJson.dependencies ?? {}),
-    ...Object.keys(packageJson.optionalDependencies ?? {}),
-    ...Object.keys(packageJson.peerDependencies ?? {}),
-  ]);
-  const allowedPlatePackages = new Set(allowedPlateRuntime);
-  const usedDependencies = new Set();
-
-  const auditExternalRuntimeImport = (specifier) => {
-    const dependencyName = getDependencyName(specifier);
-
-    if (builtins.has(specifier) || builtins.has(dependencyName)) return;
-
-    usedDependencies.add(dependencyName);
-
-    if (!runtimeDeclarations.has(dependencyName)) {
-      errors.push(
-        `${specifier}: built runtime import is absent from dependencies/peerDependencies`
-      );
-    }
-
-    if (
-      (dependencyName === 'plitejs' ||
-        dependencyName === 'platejs' ||
-        dependencyName.startsWith('@platejs/')) &&
-      dependencyName !== packageJson.name &&
-      !allowedPlatePackages.has(dependencyName)
-    ) {
-      errors.push(
-        `${specifier}: violates the ${packageJson.name} package direction`
-      );
-    }
-  };
-
-  const auditSubpathRuntimeTarget = (label, target) => {
-    if (target.startsWith('.') || target.startsWith('/')) {
-      auditPackedTarget({
-        errors,
-        label,
-        packedFiles,
-        target,
-      });
-    } else if (!target.includes(':') && !target.startsWith('#')) {
-      auditExternalRuntimeImport(target);
-    }
-  };
-
-  if (
-    packageJson.imports &&
-    typeof packageJson.imports === 'object' &&
-    !Array.isArray(packageJson.imports)
-  ) {
-    for (const [subpath, value] of Object.entries(packageJson.imports)) {
-      if (!subpath.startsWith('#')) {
-        errors.push(`${subpath}: package imports key must start with "#"`);
-        continue;
-      }
-
-      if (subpath.includes('*')) continue;
-
-      const targets = collectSubpathImportRuntimeTargets(value);
-
-      if (targets.length === 0) {
-        errors.push(`${subpath}: missing runtime import target`);
-        continue;
-      }
-
-      for (const target of targets) {
-        auditSubpathRuntimeTarget(`${subpath} import`, target);
-      }
-    }
-  }
-
-  for (const specifier of collectPackedRuntimeImports(
+  const errors = auditPackedPackageCore({
+    allowedPlateRuntime,
+    edgeSafeSubpaths,
     files,
-    isExternalSpecifier
-  )) {
-    auditExternalRuntimeImport(specifier);
-  }
-
-  for (const specifier of collectPackedRuntimeImports(files, (s) =>
-    s.startsWith('#')
-  )) {
-    const resolved = resolvePackageSubpathImport(packageJson, specifier);
-
-    if (!resolved) {
-      errors.push(
-        `${specifier}: built runtime subpath import is absent from package.json imports`
-      );
-      continue;
-    }
-
-    const targets = collectSubpathImportRuntimeTargets(
-      resolved.value,
-      resolved.substitution
-    );
-
-    if (targets.length === 0) {
-      errors.push(
-        `${specifier}: built runtime subpath import resolves to no runtime target`
-      );
-      continue;
-    }
-
-    if (resolved.substitution !== null) {
-      for (const target of targets) {
-        auditSubpathRuntimeTarget(`${specifier} import`, target);
-      }
-    }
-  }
-
-  const declarationImportsByFile = files
-    .filter((file) => file.path.endsWith('.d.ts'))
-    .map((file) => ({
-      file,
-      specifiers:
-        file.declarationSpecifiers ??
-        collectDeclarationImportSpecifiers(file.source),
-    }));
-
-  for (const { file, specifiers } of declarationImportsByFile) {
-    for (const specifier of specifiers) {
-      if (specifier.startsWith('#')) {
-        const resolved = resolvePackageSubpathImport(packageJson, specifier);
-
-        if (!resolved) {
-          errors.push(
-            `${file.path}: declaration subpath import ${specifier} is absent from package.json imports`
-          );
-          continue;
-        }
-
-        const rawTypesTarget = readPublicTypesTarget(resolved.value);
-        const typesTarget =
-          rawTypesTarget && resolved.substitution !== null
-            ? rawTypesTarget.replaceAll('*', resolved.substitution)
-            : rawTypesTarget;
-
-        if (!typesTarget) {
-          errors.push(
-            `${file.path}: declaration subpath import ${specifier} resolves to no types target`
-          );
-          continue;
-        }
-
-        if (typesTarget.startsWith('.') || typesTarget.startsWith('/')) {
-          auditPackedTarget({
-            errors,
-            label: `${file.path} ${specifier} types`,
-            packedFiles,
-            target: typesTarget,
-          });
-        } else if (!typesTarget.includes(':') && !typesTarget.startsWith('#')) {
-          const dependencyName = getDependencyName(typesTarget);
-          if (!builtins.has(typesTarget) && !builtins.has(dependencyName)) {
-            usedDependencies.add(dependencyName);
-          }
-        }
-        continue;
-      }
-
-      if (!isExternalSpecifier(specifier)) continue;
-
-      const dependencyName = getDependencyName(specifier);
-      if (builtins.has(specifier) || builtins.has(dependencyName)) continue;
-      usedDependencies.add(dependencyName);
-    }
-  }
-
-  for (const dependencyName of Object.keys(packageJson.dependencies ?? {}).sort(
-    compareStrings
-  )) {
-    const typesTarget = getTypesTargetPackage(dependencyName);
-    const isUsed =
-      usedDependencies.has(dependencyName) ||
-      (typesTarget !== null && usedDependencies.has(typesTarget));
-
-    if (!isUsed) {
-      errors.push(
-        `${dependencyName}: declared in dependencies but unused by packed runtime and declaration imports`
-      );
-    }
-  }
-
-  errors.push(...auditDeclarationImports(files, declarationImportsByFile));
-  errors.push(
-    ...auditEdgeSafeExports({ edgeSafeSubpaths, files, packageJson })
-  );
+    packageJson,
+    readme,
+  });
+  const packedFiles = new Set(files.map(normalizePackedPath));
 
   if (docs) errors.push(...auditPackedDocs({ docs, files, packageJson }));
-
-  if (readme) {
-    errors.push(
-      ...auditPackedReadme({
-        files,
-        packageJson,
-        ...(typeof readme === 'object' ? readme : {}),
-      })
-    );
-  }
 
   for (const skillPath of skills) {
     if (!packedFiles.has(skillPath)) {
@@ -336,55 +63,11 @@ export function auditInstalledPackage({
   packageJson,
   specifierCache,
 }) {
-  const files = (prewalkedFiles ?? walkFiles(packageDirectory)).map(
-    (absolutePath) => {
-      const isJs = absolutePath.endsWith('.js');
-      const isDts = absolutePath.endsWith('.d.ts');
-      const isDocText =
-        absolutePath.endsWith('.txt') || absolutePath.endsWith('.md');
-      const cachedRuntime = isJs
-        ? specifierCache?.get(`runtime:${absolutePath}`)
-        : undefined;
-      const cachedTypes = isDts
-        ? specifierCache?.get(`types:${absolutePath}`)
-        : undefined;
-      const needsEagerRead =
-        isDocText ||
-        (isJs && cachedRuntime === undefined) ||
-        (isDts && cachedTypes === undefined);
-      const source = needsEagerRead
-        ? readFileSync(absolutePath, 'utf-8')
-        : isJs || isDts
-          ? undefined
-          : '';
-      const runtimeSpecifiers = isJs
-        ? (cachedRuntime ??
-          readFileImportSpecifiers(
-            absolutePath,
-            'runtime',
-            specifierCache,
-            source
-          ))
-        : undefined;
-      const declarationSpecifiers = isDts
-        ? (cachedTypes ??
-          readFileImportSpecifiers(
-            absolutePath,
-            'types',
-            specifierCache,
-            source
-          ))
-        : undefined;
-
-      return {
-        absolutePath,
-        declarationSpecifiers,
-        path: relative(packageDirectory, absolutePath).split(sep).join('/'),
-        runtimeSpecifiers,
-        source,
-      };
-    }
-  );
+  const files = readInstalledPackageFiles({
+    files: prewalkedFiles,
+    packageDirectory,
+    specifierCache,
+  });
 
   return auditPackedPackage({
     allowedPlateRuntime: packageContract.allowedPlateRuntime,

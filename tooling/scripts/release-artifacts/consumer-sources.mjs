@@ -1,7 +1,7 @@
 import { createSsrRuntimeProofSource } from '../../entrypoints/entrypoint-runtime.mjs';
 import { javascriptExtensionPattern } from './release-utils.mjs';
 
-function createPlateRuntimeIdentityConsumerSource() {
+export function createPlateRuntimeIdentityConsumerSource() {
   return [
     "import { strictEqual as releasePlateIdentityEqual } from 'node:assert/strict';",
     "import * as releasePlateRoot from 'platejs';",
@@ -30,7 +30,7 @@ function createPlateRuntimeIdentityConsumerSource() {
   ].join('\n');
 }
 
-function createPlateSchemaConsumerSource({ typed }) {
+export function createPlateSchemaConsumerSource({ typed }) {
   return [
     "import { deepStrictEqual as releasePlateAssertDeepEqual, equal as releasePlateAssertEqual } from 'node:assert/strict';",
     'import {',
@@ -188,7 +188,7 @@ function createPlateSchemaConsumerSource({ typed }) {
   ].join('\n');
 }
 
-function createPlatePortalConsumerSource() {
+export function createPlatePortalConsumerSource() {
   return [
     "import { hasPlugin as hasReleasePortalPlugin } from 'platejs';",
     'import {',

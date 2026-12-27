@@ -102,7 +102,7 @@ boldToggle(editor);
 | --- | --- |
 | `platejs` | Headless runtime (`createEditor`, `definePlugin`, `schema`), standard block and mark plugins, and direct read/command helpers |
 | `platejs/dom` | Vanilla DOM mounting (`mountEditor`), selection geometry, hotkeys, and cursor drawing |
-| `platejs/react` | React runtime (`Plate`, `PlateView`, `useCreateEditor`, `nodeView`, `markView`) and standard React plugins |
+| `platejs/react` | React runtime (`Plate`, `PlateView`, `useCreateEditor`, `nodeView`) and standard React plugins |
 | `platejs/static` | Server-safe static rendering (`EditorStatic`, `renderStaticHtml`, `serializeToHtml`) without React client hooks |
 | `platejs/table` | Tables (`TablePlugin`, `TableRowPlugin`, `TableCellPlugin`) and React bindings in `platejs/table/react` |
 | `platejs/pagination` | Real multi-page layout and page chrome (`pageSettingsCodec`), with React layout components in `platejs/pagination/react` |

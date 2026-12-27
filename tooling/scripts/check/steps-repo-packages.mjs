@@ -63,9 +63,9 @@ export const steps = [
     reads: ['packages/platejs/dist'],
     private: true,
     run: 'pnpm plite:public-types',
-    fix: 'Fix packed platejs declaration leaks, TypeScript 5 consumer errors, browser budgets, or conditional #imports and rerun pnpm plite:public-types',
+    fix: 'Fix packed platejs declaration leaks, TypeScript 5 consumer errors, browser budgets, conditional #imports, package.json dependencies/imports, README export references, or release runtime identity assertions and rerun pnpm plite:public-types',
     invariant:
-      'Built and packed platejs declarations emit cleanly without private or unexported symbols, compile under TypeScript 5, import in Node ESM, meet packed browser budgets, and resolve all conditional #imports.',
+      'Built and packed platejs declarations emit cleanly without private or unexported symbols, compile under TypeScript 5, pass the release runtime identity contract, match package.json dependencies/#imports and README export references, meet packed browser budgets, and resolve all conditional #imports.',
     affected: (files) =>
       files.some(
         (file) =>
@@ -79,11 +79,25 @@ export const steps = [
           file === 'packages/platejs/scripts/build-initializers.mjs' ||
           file === 'packages/platejs/scripts/subpath-source-map.json' ||
           file === 'packages/platejs/scripts/platform-source-map.json' ||
+          file.startsWith('tooling/entrypoints/') ||
           file === 'tooling/scripts/ensure-platejs-dist.mjs' ||
           file === 'tooling/scripts/check-declaration-consumer.mjs' ||
           file === 'tooling/scripts/check-declaration-consumer.helpers.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file.startsWith('tooling/scripts/consumer-bundle/') ||
+          file === 'tooling/scripts/release-artifacts/consumer-sources.mjs' ||
+          file === 'tooling/scripts/release-artifacts/edge-safe-audit.mjs' ||
+          file === 'tooling/scripts/release-artifacts/package-audit-core.mjs' ||
+          file === 'tooling/scripts/release-artifacts/readme-audit.mjs' ||
+          file ===
+            'tooling/scripts/release-artifacts/readme-docs-audit-exports.mjs' ||
+          file ===
+            'tooling/scripts/release-artifacts/readme-docs-audit-references.mjs' ||
+          file === 'tooling/scripts/release-artifacts/release-utils.mjs' ||
+          file === 'tooling/scripts/release-artifacts/release-utils-fs.mjs' ||
+          file ===
+            'tooling/scripts/release-artifacts/release-utils-process.mjs' ||
+          file === 'tooling/scripts/release-artifacts/specifiers.mjs' ||
           file === 'tooling/scripts/vnext-esbuild.mjs' ||
           file.startsWith('tooling/scripts/vnext-esbuild/') ||
           file === 'tooling/scripts/vnext-ratchet.json'
