@@ -934,21 +934,30 @@ function layoutWeekLanes(week: CalendarWeekRow, maxLanes: number) {
  * Month or week calendar with multi-day bars, `+N more` day lists, and an
  * unscheduled tray for records without a date.
  */
-const CALENDAR_SPAN_TONES = [
-  'border-sky-500 bg-sky-100 dark:border-sky-400 dark:bg-sky-950',
-  'border-violet-500 bg-violet-100 dark:border-violet-400 dark:bg-violet-950',
-  'border-emerald-500 bg-emerald-100 dark:border-emerald-400 dark:bg-emerald-950',
-  'border-amber-500 bg-amber-100 dark:border-amber-400 dark:bg-amber-950',
+const SERIES_CALENDAR_CLASSES = [
+  'border-violet-600 bg-violet-100 dark:border-violet-400 dark:bg-violet-950',
+  'border-cyan-600 bg-cyan-100 dark:border-cyan-400 dark:bg-cyan-950',
+  'border-indigo-600 bg-indigo-100 dark:border-indigo-400 dark:bg-indigo-950',
+  'border-teal-600 bg-teal-100 dark:border-teal-400 dark:bg-teal-950',
+  'border-blue-600 bg-blue-100 dark:border-blue-400 dark:bg-blue-950',
+  'border-slate-600 bg-slate-100 dark:border-slate-400 dark:bg-slate-800',
 ] as const;
 
-function calendarSpanTone(id: string, statusValue?: string | null): string {
-  const semantic = statusValue ? classifyRecordsStatusTone(statusValue) : null;
+const NEUTRAL_CALENDAR_CLASS =
+  'border-slate-500 bg-slate-100 dark:border-slate-400 dark:bg-slate-800';
+
+const CALENDAR_COLOR_FIELDS = ['status', 'stage', 'category', 'owner'] as const;
+
+function calendarSpanTone(
+  colorKey: string | null | undefined,
+  colorIdx: number
+): string {
+  const semantic = colorKey ? classifyRecordsStatusTone(colorKey) : null;
   if (semantic) return STATUS_CALENDAR_CLASSES[semantic];
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  if (colorKey && colorIdx >= 0) {
+    return SERIES_CALENDAR_CLASSES[colorIdx % SERIES_CALENDAR_CLASSES.length];
   }
-  return CALENDAR_SPAN_TONES[Math.abs(hash) % CALENDAR_SPAN_TONES.length];
+  return NEUTRAL_CALENDAR_CLASS;
 }
 
 const CALENDAR_EVENT_MIME = 'application/x-records-calendar-event';
@@ -1058,8 +1067,21 @@ export function RecordsCalendarView({
       ? inferredEndField
       : null;
   const statusField = firstPresentCalendarField(rows, CALENDAR_STATUS_FIELDS);
+  const colorField = firstPresentCalendarField(rows, CALENDAR_COLOR_FIELDS);
   const titleField =
     firstPresentCalendarField(rows, CALENDAR_TITLE_FIELDS) ?? 'title';
+
+  const colorKeys = React.useMemo(() => {
+    if (!colorField) return [];
+    const unscheduledIds = new Set(projection.unscheduled.map((row) => row.id));
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (unscheduledIds.has(row.id)) continue;
+      const value = formatFormulaScalar(row.values[colorField] ?? null);
+      if (value) seen.add(value);
+    }
+    return [...seen];
+  }, [colorField, projection.unscheduled, rows]);
 
   const availableStatuses = React.useMemo(() => {
     const seen = new Set<string>();
@@ -1305,6 +1327,21 @@ export function RecordsCalendarView({
             <PlusIcon className="size-3.5" />
             Add
           </Button>
+        )}
+        {colorKeys.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground sm:ml-auto">
+            {colorKeys.map((key, idx) => (
+              <span key={key} className="inline-flex items-center gap-1">
+                <span
+                  className={cn(
+                    'size-2 rounded-full',
+                    getTimelineSeriesClass(key, idx)
+                  )}
+                />
+                {key}
+              </span>
+            ))}
+          </div>
         )}
       </ViewToolbar>
 
@@ -1660,18 +1697,19 @@ export function RecordsCalendarView({
                   })}
                   {lanes.placed.map(({ lane, span }) => {
                     const selected = selectedEventId === span.id;
-                    const spanStatus = statusField
-                      ? formatFormulaScalar(
-                          span.row.values[statusField] ?? null
-                        )
+                    const spanColorKey = colorField
+                      ? formatFormulaScalar(span.row.values[colorField] ?? null)
                       : null;
+                    const spanColorIdx = spanColorKey
+                      ? colorKeys.indexOf(spanColorKey)
+                      : -1;
                     return (
                       <button
                         key={span.id}
                         aria-pressed={selected}
                         className={cn(
                           'relative z-10 mx-0.5 my-0.5 cursor-pointer truncate rounded-r rounded-l-none border-l-2 px-1 text-left text-[11px] leading-5 font-medium text-foreground transition-shadow hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:mx-1 sm:px-1.5 sm:text-xs',
-                          calendarSpanTone(span.id, spanStatus),
+                          calendarSpanTone(spanColorKey, spanColorIdx),
                           span.continuesBefore &&
                             'ml-0 rounded-l-none border-l-0',
                           span.continuesAfter && 'mr-0 rounded-r-none',

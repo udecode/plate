@@ -142,23 +142,36 @@ export default function RecordsHost({
 } = {}) {
   const [activeTab, setActiveTab] = React.useState<RecordsTab>(defaultTab);
   const tablistRef = React.useRef<HTMLDivElement | null>(null);
-  const [showTabRightFade, setShowTabRightFade] = React.useState(false);
+  const [tabFade, setTabFade] = React.useState({ left: false, right: false });
 
-  const syncTabRightFade = React.useCallback(() => {
+  const syncTabFade = React.useCallback(() => {
     const el = tablistRef.current;
     if (!el) {
-      setShowTabRightFade(false);
+      setTabFade({ left: false, right: false });
       return;
     }
-    setShowTabRightFade(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+    const left = el.scrollLeft > 4;
+    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
+    setTabFade((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right }
+    );
   }, []);
 
   React.useEffect(() => {
-    syncTabRightFade();
+    syncTabFade();
     const el = tablistRef.current;
     if (!el) return undefined;
-    return observeResize(el, syncTabRightFade);
-  }, [syncTabRightFade]);
+    return observeResize(el, syncTabFade);
+  }, [syncTabFade]);
+
+  const tabMaskClass =
+    tabFade.left && tabFade.right
+      ? '[mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%-24px),transparent)] sm:[mask-image:none]'
+      : tabFade.left
+        ? '[mask-image:linear-gradient(to_right,transparent,black_24px)] sm:[mask-image:none]'
+        : tabFade.right
+          ? '[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none]'
+          : '';
 
   return (
     <div className="@container w-full" data-slot="records-demo">
@@ -168,13 +181,9 @@ export default function RecordsHost({
             <div
               ref={tablistRef}
               aria-label="Records capabilities"
-              className={`flex [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden ${
-                showTabRightFade
-                  ? '[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none]'
-                  : ''
-              }`}
+              className={`flex [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden ${tabMaskClass}`}
               role="tablist"
-              onScroll={syncTabRightFade}
+              onScroll={syncTabFade}
             >
               {TABS.map((tab) => {
                 const selected = activeTab === tab.id;
