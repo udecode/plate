@@ -24,6 +24,7 @@
     "artifact-diff-readable-runs",
     "authored-table-multicell-delete-and-row-move",
     "authored-verdict-projection-and-id-collision",
+    "autocomplete-runtime-and-overlay-unification",
     "ax-w11-public-surface-cleanup",
     "ax-w3-tokens-facets-extensions-queries",
     "ax-w4-tree-helpers",
