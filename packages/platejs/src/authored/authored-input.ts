@@ -16,11 +16,13 @@ import type { AuthoredApi } from './contracts';
 import { isStruckNode, isVoidElementLike } from './node-helpers';
 
 function inputMode(editor: Editor) {
-  const view = getEditorViewAuthored(editor);
-  if (view) return view.intent ?? 'preview';
-  const port = editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  if (port && port.getViewMode() !== 'raw') return 'preview';
-  return port?.getMode() === 'suggesting' ? 'propose' : 'edit';
+  const view =
+    getEditorViewAuthored(editor) ??
+    (editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined)?.getView();
+  if (!view) return 'edit';
+  return 'preview' in view && view.preview !== undefined
+    ? 'preview'
+    : (view.intent ?? 'edit');
 }
 
 export function isSuggestingModeActive(editor: Editor): boolean {

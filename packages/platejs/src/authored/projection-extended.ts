@@ -19,8 +19,8 @@ import {
   mergeProjectedSiblingIntoPrev,
   stripInlineAuthoredProps,
 } from './projection-inline-helpers';
-import type { AuthoredFormatProjection } from './projection-suggestions';
 import { COLLECTED_INLINE_KINDS } from './review/inline';
+import type { AuthoredFormatProjection } from './types';
 import { firstNonEmptyString } from './verdict-helpers';
 
 const EXTENDED_MARK_KINDS = new Set<string>([

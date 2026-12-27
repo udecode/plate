@@ -19,7 +19,6 @@ import {
   ParagraphPlugin,
   pluginElementType,
   provide,
-  recordSet,
   selectionSet,
   subscribeSpeculativeLanes,
   textInsert,
@@ -631,24 +630,12 @@ function runWriteProposalChecks() {
     plugins: [ParagraphPlugin, BlockquotePlugin, AuthoredPlugin],
   });
   edLegacyNested.update((tx) => {
-    recordSet(tx, 'suggestions', 'legacy-locked-c1', {
-      agentId: 'agent:test',
-      createdAt: Date.now(),
-      id: 'legacy-locked-c1',
-      kind: 'insert',
-      offset: 0,
-      path: [0, 1, 0],
-      text: 'HACKED:',
-    });
-    recordSet(tx, 'suggestions', 'legacy-open-c2', {
-      agentId: 'agent:test',
-      createdAt: Date.now(),
-      id: 'legacy-open-c2',
-      kind: 'insert',
-      offset: 0,
-      path: [0, 2, 0],
-      text: 'OK:',
-    });
+    authoredPropose(tx, { changeId: 'inline-locked-c1' });
+    textInsert(tx, 'HACKED:', { at: { offset: 0, path: [0, 1, 0] } });
+  });
+  edLegacyNested.update((tx) => {
+    authoredPropose(tx, { changeId: 'inline-open-c2' });
+    textInsert(tx, 'OK:', { at: { offset: 0, path: [0, 2, 0] } });
   });
   const hideNestedC0 = defineLens({
     elements: {
@@ -658,25 +645,28 @@ function runWriteProposalChecks() {
   const nestedView = createView(edLegacyNested, { lens: hideNestedC0 });
   const lockedDirectAccepted = decideChange(
     edLegacyNested,
-    'legacy-locked-c1',
+    'inline-locked-c1',
     'accept'
   );
   const lockedViewAccepted = decideChange(
     nestedView,
-    'legacy-locked-c1',
+    'inline-locked-c1',
     'accept'
   );
-  const openViewAccepted = decideChange(nestedView, 'legacy-open-c2', 'accept');
+  const openViewAccepted = decideChange(nestedView, 'inline-open-c2', 'accept');
+  const acceptedPreview = createView(edLegacyNested, {
+    authored: { preview: 'accepted' },
+  });
   check(
     'write-proposal-identity-and-authored',
     'decideChange-maps-nested-legacy-path-and-blocks-locked-without-lock-plugin',
     !lockedDirectAccepted &&
       !lockedViewAccepted &&
       openViewAccepted &&
-      textString(edLegacyNested, [0, 1]) === 'Locked c1' &&
+      textString(acceptedPreview, [0, 1]) === 'Locked c1' &&
       textString(edLegacyNested, [0, 2]) === 'OK:Unlocked c2',
-    `lockedDirect=${lockedDirectAccepted} lockedView=${lockedViewAccepted} openView=${openViewAccepted} c1=${JSON.stringify(textString(edLegacyNested, [0, 1]))} c2=${JSON.stringify(textString(edLegacyNested, [0, 2]))}`,
-    'Resolve legacy sug.path via parent node key in projected view and gate with hasNonWritableAt before port delegation in decideChange'
+    `lockedDirect=${lockedDirectAccepted} lockedView=${lockedViewAccepted} openView=${openViewAccepted} c1=${JSON.stringify(textString(acceptedPreview, [0, 1]))} c2=${JSON.stringify(textString(edLegacyNested, [0, 2]))}`,
+    'Resolve inline change paths in projected view and gate with hasNonWritableAt before port delegation in decideChange'
   );
   edLegacyNested.destroy();
 }

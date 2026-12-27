@@ -12,24 +12,20 @@ import {
   type ElementNode,
   getNodeAtDoc,
   hasPlugin,
-  isEditorProjected,
   isElementNode,
   isTextNode,
   nodesById,
-  nodesGet,
   type Path,
   type Point,
-  recordGet,
+  selectionRoot,
+  type TextNode,
   textDeleteAt,
   textInsertAt,
 } from '../../../core';
-import { getRawDocumentValue } from '../../../core/commit-pipeline';
-import { normalizeRoot } from '../../../core/step-validate';
-import { getRootOwner, hasNonWritableAt } from '../aiDraftRuntime.internal';
+import { hasNonWritableAt } from '../aiDraftRuntime.internal';
 import { diffTokenSequences } from '../aiOutputLanding.internal';
 import {
   type AiAuthoredPortLike,
-  type AiSuggestionRecord,
   isEditorReadOnly,
   projectBlocksForTarget,
   resolveProjectedBlockEntry,
@@ -217,138 +213,34 @@ export function computeAIDraftDiff(
   });
 }
 
-/** Accepts or rejects a tracked authored change group or suggestion by ID. */
+/** Accepts or rejects a tracked authored change group by ID. */
 export function decideChange(
   editor: Editor,
   changeId: string,
   decision: 'accept' | 'reject'
 ): boolean {
-  if (!changeId || isEditorReadOnly(editor)) return false;
-  const sug = recordGet(editor, 'suggestions', changeId) as
-    | AiSuggestionRecord
-    | undefined;
-  let mappedSugPath: Path | null = null;
-  let sugDocRoot: string | undefined;
-  let sugRawLeaf: Descendant | null | undefined;
-  if (sug) {
-    sugDocRoot = normalizeRoot(sug.root);
-    const rawDoc = getRawDocumentValue(editor);
-    sugRawLeaf = getNodeAtDoc(rawDoc, sug.path, sugDocRoot);
-    let targetPath: Path = sug.path;
-    if (isEditorProjected(editor)) {
-      if (sug.path.length < 2) return false;
-      const rawParent = getNodeAtDoc(rawDoc, sug.path.slice(0, -1), sugDocRoot);
-      if (!rawParent || !isElementNode(rawParent)) return false;
-      const owner = getRootOwner(editor);
-      const rawParentKey = owner.key(rawParent);
-      const projectedParent = nodesGet(editor, rawParentKey, {
-        root: sugDocRoot,
-      });
-      if (!projectedParent || !isElementNode(projectedParent[0])) return false;
-      const rawLeafIndex = sug.path.at(-1) ?? -1;
-      let mappedLeafIndex = -1;
-      if (sugRawLeaf) {
-        const { children } = projectedParent[0];
-        if (children[rawLeafIndex] === sugRawLeaf) {
-          mappedLeafIndex = rawLeafIndex;
-        } else {
-          mappedLeafIndex = children.indexOf(sugRawLeaf);
-          if (mappedLeafIndex < 0) {
-            const rawLeafKey = owner.key(sugRawLeaf);
-            mappedLeafIndex = children.findIndex(
-              (child) => editor.key(child) === rawLeafKey
-            );
-          }
-        }
-      }
-      if (mappedLeafIndex < 0) return false;
-      targetPath = [...projectedParent[1], mappedLeafIndex];
-    }
-    if (
-      hasNonWritableAt(editor, targetPath, { root: sugDocRoot }) ||
-      (sugDocRoot !== undefined &&
-        hasNonWritableAt(editor, [], { root: 'main' }))
-    ) {
-      return false;
-    }
-    mappedSugPath = targetPath;
-  }
-  if (hasPlugin(editor, 'authored') && !(sug && isEditorProjected(editor))) {
-    const groupChanges = authoredChanges(editor, { group: changeId }).items;
-    const singleChange =
-      groupChanges.length === 0 ? authoredChange(editor, changeId) : null;
-    const changes =
-      groupChanges.length > 0
-        ? groupChanges
-        : singleChange
-          ? [singleChange]
-          : [];
-    if (changes.length > 0) {
-      const res = authoredDecide(editor, { action: decision, changes });
-      return res?.status === 'applied' && !authoredChange(editor, changeId);
-    }
-  }
-  const port = editor.getPort(AuthoredPolicyPort) as
-    | AiAuthoredPortLike
-    | undefined;
-  if (!sug) {
-    if (port?.acceptSuggestion && port.rejectSuggestion) {
-      return decision === 'accept'
-        ? port.acceptSuggestion(changeId)
-        : port.rejectSuggestion(changeId);
-    }
+  if (!changeId || isEditorReadOnly(editor) || !hasPlugin(editor, 'authored')) {
     return false;
   }
-  if (
-    !isEditorProjected(editor) &&
-    port?.acceptSuggestion &&
-    port.rejectSuggestion
-  ) {
-    return decision === 'accept'
-      ? port.acceptSuggestion(changeId)
-      : port.rejectSuggestion(changeId);
-  }
-  const docRoot = sugDocRoot;
-  const targetPath = mappedSugPath ?? sug.path;
-  if (decision === 'reject') {
-    const committed = editor.tx(
-      (tx) => {
-        tx.deleteRecord('suggestions', changeId);
-      },
-      { merge: false, origin: 'authored:reject' }
-    );
-    return committed !== null;
-  }
-  if (!sugRawLeaf || !isTextNode(sugRawLeaf)) return false;
-  const committed = editor.tx(
-    (tx) => {
-      const clamped = Math.max(0, Math.min(sug.offset, sugRawLeaf.text.length));
-      if (sug.kind === 'insert') {
-        textInsertAt(
-          tx,
-          { offset: clamped, path: targetPath },
-          sug.text,
-          docRoot
-        );
-      } else if (sug.kind === 'delete') {
-        const delLen = Math.min(
-          sug.text.length,
-          sugRawLeaf.text.length - clamped
-        );
-        if (delLen > 0) {
-          textDeleteAt(
-            tx,
-            { offset: clamped, path: targetPath },
-            delLen,
-            docRoot
-          );
-        }
+  const groupChanges = authoredChanges(editor, { group: changeId }).items;
+  const singleChange =
+    groupChanges.length === 0 ? authoredChange(editor, changeId) : null;
+  const changes =
+    groupChanges.length > 0 ? groupChanges : singleChange ? [singleChange] : [];
+  if (changes.length === 0) return false;
+  for (const change of changes) {
+    for (const range of change.ranges) {
+      const rangeRoot = selectionRoot(range);
+      if (
+        hasNonWritableAt(editor, range.anchor.path, { root: rangeRoot }) ||
+        hasNonWritableAt(editor, range.focus.path, { root: rangeRoot })
+      ) {
+        return false;
       }
-      tx.deleteRecord('suggestions', changeId);
-    },
-    { merge: false, origin: 'authored:accept' }
-  );
-  return committed !== null;
+    }
+  }
+  const res = authoredDecide(editor, { action: decision, changes });
+  return res?.status === 'applied' && !authoredChange(editor, changeId);
 }
 
 interface ProposalDiffHunk {
@@ -414,6 +306,7 @@ function spansToProposalHunks(
 
 interface IndexedLeaf {
   readonly end: number;
+  readonly node: TextNode;
   readonly path: Path;
   readonly start: number;
 }
@@ -431,7 +324,7 @@ function collectBlockTextLeaves(
       if (isTextNode(node)) {
         const start = offset;
         offset += node.text.length;
-        leaves.push({ end: offset, path, start });
+        leaves.push({ end: offset, node, path, start });
       } else if (isElementNode(node)) {
         walk(node.children, path);
       }
@@ -585,7 +478,17 @@ export function writeProposal(
               afterTarget.node,
               afterTarget.path
             );
-            const pt = resolveOffsetPoint(afterLeaves, hunk.end);
+            const preferredLeaf = afterLeaves.find(
+              (l) =>
+                l.start === hunk.start &&
+                l.end === hunk.start &&
+                Object.keys(l.node).some(
+                  (k) => k !== 'text' && k !== 'authored'
+                )
+            );
+            const pt = preferredLeaf
+              ? { offset: 0, path: preferredLeaf.path }
+              : resolveOffsetPoint(afterLeaves, hunk.start);
             if (pt) {
               textInsertAt(tx, pt, hunk.insertText, afterTarget.root);
             }

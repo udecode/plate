@@ -484,24 +484,12 @@ function handleBottomPaddingPointerUp(
     syncSelectionToDOM(undefined, true);
     return true;
   }
-  const authoredView = getEditorViewAuthored(editor);
-  const authoredPort = authoredView
-    ? undefined
-    : (editor.getPort(AuthoredPolicyPort) as
-        | {
-            readonly getMode?: () => 'editing' | 'suggesting';
-            readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
-          }
-        | undefined);
-  const authoredViewMode = authoredPort?.getViewMode?.();
-  const isAuthoredPreview = authoredView
-    ? 'preview' in authoredView && authoredView.preview !== undefined
-    : authoredViewMode === 'accepted' || authoredViewMode === 'proposed';
-  const isAuthoredPropose = authoredView
-    ? !isAuthoredPreview &&
-      'intent' in authoredView &&
-      authoredView.intent === 'propose'
-    : !isAuthoredPreview && authoredPort?.getMode?.() === 'suggesting';
+  const authoredView =
+    getEditorViewAuthored(editor) ??
+    editor.getPort(AuthoredPolicyPort)?.getView();
+  const isAuthoredPreview = authoredView?.preview !== undefined;
+  const isAuthoredPropose =
+    !isAuthoredPreview && authoredView?.intent === 'propose';
   if (isAuthoredPropose && lastBlock) {
     const endPoint = findLastLeafPoint(lastBlock, [lastIdx]);
     resetPs();

@@ -175,10 +175,12 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
   };
 
   const isSuggestingNow = (): boolean => {
-    const viewAuthored = getEditorViewAuthored(editor);
-    return viewAuthored
-      ? 'intent' in viewAuthored && viewAuthored.intent === 'propose'
-      : getPort()?.getMode?.() === 'suggesting';
+    const viewAuthored = getEditorViewAuthored(editor) ?? getPort()?.getView();
+    return Boolean(
+      viewAuthored &&
+      'intent' in viewAuthored &&
+      viewAuthored.intent === 'propose'
+    );
   };
 
   const replaceDecodedSlice = (

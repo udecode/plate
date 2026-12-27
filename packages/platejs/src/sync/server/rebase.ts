@@ -1,12 +1,9 @@
 import type { Step } from '../../core';
-import {
-  composeStepLists,
-  type SymmetricCorrectionFn,
-  transformStepLists,
-} from '../ot';
+import { composeStepLists, transformStepLists } from '../../core/ot';
+import type { SymmetricCorrectionFn } from '../client-types';
 import type { WireEnvelopeV4 } from '../wire';
 
-export type { SymmetricCorrectionFn } from '../ot';
+export type { SymmetricCorrectionFn } from '../client-types';
 
 /** Result returned when rebasing an incoming plaintext update onto the room head. */
 export type RebasePipelinedResult =

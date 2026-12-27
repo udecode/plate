@@ -16,29 +16,15 @@ import {
   TIER_NAME_RE,
 } from './emailpress-01';
 
-function isLegacySuggestionInsert(node: Record<string, unknown>): boolean {
-  for (const [key, value] of Object.entries(node)) {
-    if (!key.startsWith('suggestion_')) continue;
-    if (isPlainRecord(value) && value.type === 'insert') return true;
-  }
-  return false;
-}
-
 function stripLegacyReviewMarksFromNodes(
   nodes: readonly EmailPressJsonNode[]
 ): EmailPressJsonNode[] {
   const out: EmailPressJsonNode[] = [];
   for (const node of nodes) {
     if (!isPlainRecord(node)) continue;
-    if (isLegacySuggestionInsert(node)) continue;
     const cleaned: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(node)) {
-      if (
-        key === 'comment' ||
-        key.startsWith('comment_') ||
-        key === 'suggestion' ||
-        key.startsWith('suggestion_')
-      ) {
+      if (key === 'comment' || key.startsWith('comment_')) {
         continue;
       }
       if (key === 'children' && Array.isArray(value)) {

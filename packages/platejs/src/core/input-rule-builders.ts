@@ -551,7 +551,7 @@ function applyCrossLeafMark(
   };
   const pre = pt.path.slice(0, -1);
   const auth = e.getPort(AuthoredPolicyPort);
-  if (auth?.getMode() === 'suggesting') {
+  if (auth?.getView().intent === 'propose') {
     const isDel = (l: T.TextNode) =>
       auth.reviewOf?.(l)?.marks?.some((mk) => mk.kind === 'delete');
     const end = ctx.pointAt((m.index ?? 0) + full.length - w);

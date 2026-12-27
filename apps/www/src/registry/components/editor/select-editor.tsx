@@ -47,7 +47,7 @@ import {
   schemaContribution,
 } from 'platejs';
 import { isHotkey } from 'platejs/dom';
-import { CollabHistoryPlugin } from 'platejs/history';
+import { HistoryPlugin } from 'platejs/history';
 import {
   definePlugin,
   EditorElement,
@@ -936,7 +936,7 @@ export function SelectEditor({
   const editor = useCreateEditor(
     {
       plugins: [
-        CollabHistoryPlugin,
+        HistoryPlugin,
         TagPlugin,
         nodeView({
           component: TagElement,

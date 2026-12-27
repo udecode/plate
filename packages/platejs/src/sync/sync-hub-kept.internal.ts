@@ -265,7 +265,7 @@ export function decideSyncKeptAction(params: {
       })
     | undefined = viewEditor.getPort(AuthoredPolicyPort);
 
-  if (action === 'apply' && authoredPort?.getMode() === 'suggesting') {
+  if (action === 'apply' && authoredPort?.getView().intent === 'propose') {
     return refuse('suggesting');
   }
   const withViewAuthored =

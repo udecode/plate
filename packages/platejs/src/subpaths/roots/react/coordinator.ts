@@ -33,8 +33,11 @@ import {
   valueGet,
   nodesReplaceChildren,
 } from '../../../core';
-import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
-import { editOnly, isViewEventsReadOnly } from '../../../core/edit-only';
+import {
+  EDITOR_INTERNALS,
+  isViewEventsReadOnly,
+} from '../../../core/commit-pipeline';
+import { editOnly } from '../../../core/edit-only';
 import { normalizeShortcutCombo } from '../../../core/keymap-compile';
 import { asObject } from '../../../core/plugin-utils';
 import {

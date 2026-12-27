@@ -102,8 +102,8 @@ export function isValidX25519PubKey(encoded: string): boolean {
   }
 }
 
-/** Creates an Ed25519 payload signer adapter for Eg-walker signed oplogs. */
-export function createEd25519EgWalkerSigner(
+/** Creates an Ed25519 payload signer adapter for signed branch DAG oplogs. */
+export function createEd25519BranchSigner(
   privateKey: CryptoKey,
   publicKey: string
 ): Readonly<{
@@ -116,8 +116,8 @@ export function createEd25519EgWalkerSigner(
   };
 }
 
-/** Creates an Ed25519 payload verifier adapter for Eg-walker signed oplogs. */
-export function createEd25519EgWalkerVerifier(): Readonly<{
+/** Creates an Ed25519 payload verifier adapter for signed branch DAG oplogs. */
+export function createEd25519BranchVerifier(): Readonly<{
   verify: (
     publicKey: string,
     signature: string,

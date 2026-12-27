@@ -157,12 +157,7 @@ interface ExternalTextMetrics {
 }
 
 type AuthoredPortExtended = {
-  readonly getMode?: () => 'editing' | 'suggesting';
-  readonly getSuggestions?: () => ReadonlyArray<{
-    readonly path?: Path;
-    readonly root?: string;
-  }>;
-  readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
+  readonly getView: () => import('../../../core/view-authored-state').ViewAuthoredState;
 };
 type ExternalTextBinding = Readonly<{
   path: Path;
@@ -450,49 +445,30 @@ const getAuthoredPort = (editor: Editor): AuthoredPortExtended | undefined =>
   editor.getPort(AuthoredPolicyPort);
 
 const getAuthoredSig = (editor: Editor) => {
-  const port = getAuthoredPort(editor);
-  return port
-    ? `${port.getViewMode?.() ?? 'raw'}:${port.getMode?.() ?? 'editing'}`
-    : '';
+  const view = getAuthoredPort(editor)?.getView();
+  return view ? `${view.preview ?? 'raw'}:${view.intent ?? 'edit'}` : '';
 };
 
-const isAuthoredPreview = (editor: Editor) => {
-  const vm = getAuthoredPort(editor)?.getViewMode?.();
-  return vm === 'accepted' || vm === 'proposed';
-};
+const isAuthoredPreview = (editor: Editor) =>
+  getAuthoredPort(editor)?.getView().preview !== undefined;
 
 const nodeHasAuthoredMarks = (n: Descendant) =>
-  (Array.isArray(n.authored) ? n.authored.length > 0 : isObj(n.authored)) ||
-  n.suggestion === true ||
-  Object.keys(n).some((k) => k.startsWith('suggestion_') && n[k]);
+  Array.isArray(n.authored) ? n.authored.length > 0 : isObj(n.authored);
 
 function isElementEligibleForExternalText(
   editor: Editor,
   element: ElementNode,
-  path: Path,
-  normRoot: string | undefined
+  _path: Path,
+  _normRoot: string | undefined
 ) {
   const [leaf] = element.children;
   if (element.children.length !== 1 || !isTextNode(leaf)) return false;
-  const port = getAuthoredPort(editor);
-  if (!port || (port.getViewMode?.() ?? 'raw') !== 'raw') return true;
-  if (
-    port.getMode?.() === 'suggesting' ||
+  const view = getAuthoredPort(editor)?.getView();
+  if (!view || view.preview !== undefined) return true;
+  return !(
+    view.intent === 'propose' ||
     nodeHasAuthoredMarks(element) ||
     nodeHasAuthoredMarks(leaf)
-  ) {
-    return false;
-  }
-  const suggestions = port.getSuggestions?.();
-  return (
-    !Array.isArray(suggestions) ||
-    !suggestions.some(
-      (s) =>
-        s?.path &&
-        normalizeRoot(s.root) === normRoot &&
-        s.path.length >= path.length &&
-        path.every((seg, i) => s.path[i] === seg)
-    )
   );
 }
 

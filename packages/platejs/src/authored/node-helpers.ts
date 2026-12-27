@@ -380,7 +380,7 @@ export function getMarkChangeId(
   return firstNonEmptyString(entry.change, entry.id, entry.groupId) ?? null;
 }
 
-export function sanitizeStoredMarks(
+function sanitizeStoredMarks(
   marks: Readonly<Record<string, unknown>> | null | undefined
 ): Record<string, unknown> | null {
   if (!marks) return null;
@@ -448,21 +448,8 @@ export function isStruckBlockWithoutJoin(node: unknown): node is ElementNode {
   );
 }
 
-export function samePropsObj(
-  a: Readonly<Record<string, unknown>>,
-  b: Readonly<Record<string, unknown>>
-): boolean {
-  const aKeys = Object.keys(a);
-  if (aKeys.length !== Object.keys(b).length) return false;
-  return aKeys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
-}
-
 export function nonReviewLeafProps(leaf: TextNode): Record<string, unknown> {
   return sanitizeStoredMarks(leaf) ?? {};
-}
-
-export function sameNonReviewMarks(a: TextNode, b: TextNode): boolean {
-  return samePropsObj(nonReviewLeafProps(a), nonReviewLeafProps(b));
 }
 
 export function sameAllLeafProps(a: TextNode, b: TextNode): boolean {
@@ -501,37 +488,4 @@ export function makeCollapsedTextSel(point: Point, root?: string): Selection {
     kind: 'text',
     ...(root !== undefined ? { root } : {}),
   };
-}
-
-export function collectLeafPathsBetween(
-  doc: DocumentValue,
-  startPath: Path,
-  endPath: Path,
-  compare: (a: Path, b: Path) => number,
-  root?: string
-): Array<{ readonly isElement: boolean; readonly path: Path }> {
-  const out: Array<{ readonly isElement: boolean; readonly path: Path }> = [];
-  const walk = (nodes: readonly Descendant[], prefix: readonly number[]) => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      const path = [...prefix, i];
-      if (isTextNode(node)) {
-        if (compare(path, startPath) >= 0 && compare(path, endPath) <= 0) {
-          out.push({ isElement: false, path });
-        }
-      } else if (isElementNode(node)) {
-        if (
-          isVoidLikeHeuristic(node) &&
-          compare(path, startPath) > 0 &&
-          compare(path, endPath) < 0
-        ) {
-          out.push({ isElement: true, path });
-        } else {
-          walk(node.children, path);
-        }
-      }
-    }
-  };
-  walk(getDocRootNodes(doc, root), []);
-  return out;
 }

@@ -56,8 +56,6 @@ function isClearableTextMarkKey(key: string): boolean {
     key !== 'text' &&
     key !== 'comment' &&
     !key.startsWith('comment_') &&
-    key !== 'suggestion' &&
-    !key.startsWith('suggestion_') &&
     key !== 'authored' &&
     !key.startsWith('authored_')
   );

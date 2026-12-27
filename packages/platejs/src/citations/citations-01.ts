@@ -557,17 +557,6 @@ export function hasAuthoredDeleteMark(node: unknown): boolean {
   ) {
     return true;
   }
-  for (const [k, v] of Object.entries(rec)) {
-    if (
-      k.startsWith('suggestion_') &&
-      typeof v === 'object' &&
-      v !== null &&
-      ((v as Record<string, unknown>).type === 'remove' ||
-        (v as Record<string, unknown>).type === 'delete')
-    ) {
-      return true;
-    }
-  }
   return false;
 }
 

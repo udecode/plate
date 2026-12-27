@@ -76,6 +76,7 @@ import {
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
   HOOK_PROJECT_READ,
+  HOOK_REWRITE_COMMIT,
   type PortToken,
   SyncPolicyPort,
 } from './ports';
@@ -141,6 +142,8 @@ import type {
   CommitMeta,
   Descendant,
   DocumentValue,
+  ElementNode,
+  NodeKey,
   Path,
   Point,
   ReadView,
@@ -148,8 +151,8 @@ import type {
   Selection,
   Step,
 } from './types';
-import { isTextNode } from './types';
-import { compileBorderSchema } from './validate';
+import { isElementNode, isTextNode } from './types';
+import { compileBorderSchema } from './validate-border';
 
 export type { Editor, Transaction } from './editor-types';
 
@@ -225,6 +228,7 @@ interface Runtime {
   readonly pj: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly pl: CompiledPlugins;
   readonly pr: ReadonlyArray<CapabilitySlot<any, any>>;
+  readonly rw: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly sc: CompiledSchema;
   readonly vc?: SchemaBorderResult['validateCommitSteps'];
   readonly vp?: SchemaBorderResult['validateStepsProps'];
@@ -298,6 +302,7 @@ function buildRuntime(
     pj: by(HOOK_PROJECT_READ),
     pl,
     pr: by(HOOK_PREPARE_COMMIT),
+    rw: by(HOOK_REWRITE_COMMIT),
     sc: res.schema,
     vc: res.validateCommitSteps,
     vp: res.validateStepsProps,
@@ -777,6 +782,155 @@ function admitDraft(
   });
 }
 
+function preserveRewrittenNodeKeys(
+  prevDoc: DocumentValue,
+  nextDoc: DocumentValue,
+  origKeys: {
+    readonly getNodeKey?: (node: object) => NodeKey;
+    readonly hasNodeKey?: (node: object) => boolean;
+  },
+  st: StagedNodeTracker
+): void {
+  const assign = st.assignNodeKey;
+  const { getNodeKey, hasNodeKey } = origKeys;
+  if (!assign || !getNodeKey || !hasNodeKey) return;
+  const walk = (
+    doc: DocumentValue,
+    fn: (n: ElementNode, rk: string) => void
+  ): void => {
+    const go = (ns: readonly Descendant[], rk: string): void => {
+      for (const n of ns) {
+        if (isElementNode(n)) {
+          fn(n, rk);
+          go(n.children, rk);
+        }
+      }
+    };
+    go(doc.children, '');
+    if (doc.roots) for (const [rk, rn] of entries(doc.roots)) go(rn, rk);
+  };
+  const owned = new Set<NodeKey>();
+  walk(nextDoc, (n) => {
+    if (st.hasNodeKey(n)) owned.add(st.getNodeKey(n));
+  });
+  const byId = new Map<string, NodeKey>();
+  const bySig = new Map<string, NodeKey[]>();
+  walk(prevDoc, (n, rk) => {
+    const k = hasNodeKey(n) ? getNodeKey(n) : undefined;
+    if (k === undefined || owned.has(k)) return;
+    if (typeof n.id === 'string' && n.id) {
+      if (!byId.has(n.id)) byId.set(n.id, k);
+    } else {
+      getOrInit(bySig, `${rk}\0${n.type}`, () => []).push(k);
+    }
+  });
+  if (!byId.size && !bySig.size) return;
+  walk(nextDoc, (n, rk) => {
+    if (st.hasNodeKey(n)) return;
+    let k = typeof n.id === 'string' && n.id ? byId.get(n.id) : undefined;
+    if (k === undefined && !(typeof n.id === 'string' && n.id)) {
+      const list = bySig.get(`${rk}\0${n.type}`);
+      if (list) {
+        while (list.length > 0 && (k === undefined || owned.has(k))) {
+          k = list.shift();
+        }
+      }
+    }
+    if (k !== undefined && !owned.has(k)) {
+      owned.add(k);
+      assign(n, k);
+    }
+  });
+}
+
+function runRewriteCommit(
+  e: CoreEditor,
+  s: InternalSession,
+  bv: DocumentValue,
+  av: DocumentValue,
+  bs: Selection | null,
+  as: Selection | null,
+  am: Readonly<Record<string, unknown>> | null,
+  steps: readonly Step[],
+  meta: CommitMeta,
+  pureRep: boolean,
+  ids?: ElementIdDraft,
+  dry = false,
+  origKeys?: {
+    readonly getNodeKey?: (node: object) => NodeKey;
+    readonly hasNodeKey?: (node: object) => boolean;
+  }
+):
+  | {
+      readonly am: Readonly<Record<string, unknown>> | null;
+      readonly as: Selection | null;
+      readonly av: DocumentValue;
+      readonly ids?: ElementIdDraft;
+      readonly rewrote: boolean;
+      readonly st?: StagedNodeTracker;
+      readonly steps: readonly Step[];
+    }
+  | { readonly refused: true } {
+  const { rw } = e._r;
+  if (!rw.length) return { am, as, av, rewrote: false, steps };
+  let curSteps = steps;
+  let curAv = av;
+  let curAs = as;
+  let curAm = am;
+  let rewrote = false;
+  let st: StagedNodeTracker | undefined;
+  let rwIds: ElementIdDraft | undefined;
+  for (const slot of rw) {
+    const res = s.capabilityInstances.get(slot.id)?.rewriteCommit?.({
+      ...(pureRep && { replaced: true }),
+      after: curAv,
+      before: bv,
+      meta,
+      selectionAfter: curAs,
+      selectionBefore: bs,
+      steps: curSteps,
+    });
+    if (!res) continue;
+    if (res.allow === false) {
+      reject(e, res.refusal ?? res);
+      return { refused: true };
+    }
+    rewrote = true;
+    curSteps = res.steps;
+    if ('selectionAfter' in res) curAs = res.selectionAfter ?? null;
+    if ('storedMarksAfter' in res) curAm = res.storedMarksAfter ?? null;
+    if (res.after !== undefined && dry) {
+      curAv = res.after;
+    } else {
+      st = dry ? undefined : s.createStagedTracker();
+      rwIds = !dry && ids ? getIdIdx(e, s)?.(true) : undefined;
+      let nextVal = bv;
+      const out: Step[] = [];
+      for (const raw of curSteps) {
+        const p = rwIds ? rwIds.prepare(nextVal, raw) : raw;
+        out.push(p);
+        if (p.kind !== 'setSelection') {
+          nextVal = applyStep(nextVal, p, st ?? noop);
+        }
+      }
+      if (st && origKeys) {
+        preserveRewrittenNodeKeys(av, nextVal, origKeys, st);
+      }
+      curSteps = out;
+      curAv = nextVal;
+    }
+  }
+  return {
+    am: curAm,
+    as: curAs,
+    av: curAv,
+    ids: rwIds,
+    rewrote,
+    st,
+    steps: curSteps,
+  };
+}
+
 function commitSteps(
   e: CoreEditor,
   s: InternalSession,
@@ -793,7 +947,8 @@ function commitSteps(
   replaced = false,
   pureRep = false,
   dirtyFieldKeys?: readonly string[],
-  txDraft?: object
+  txDraft?: object,
+  ids?: ElementIdDraft
 ): Commit | null {
   const { _r: r } = e;
   const owned = () => isOwned(e, s) && e._s === s;
@@ -806,9 +961,15 @@ function commitSteps(
     return abort();
   };
   if (!owned()) return abort();
-  const docCh = steps.some(isMeaningfulDocStep) && av !== bv;
-  const selCh = as !== bs || steps.some((x) => x.kind === 'setSelection');
-  const mkCh = am !== s.storedMarks;
+  let curSteps = steps;
+  let curAv = av;
+  let curAs = as;
+  let curAm = am;
+  let rewriteSt: StagedNodeTracker | undefined;
+  let activeIds = ids;
+  let docCh = curSteps.some(isMeaningfulDocStep) && curAv !== bv;
+  let selCh = curAs !== bs || curSteps.some((x) => x.kind === 'setSelection');
+  let mkCh = curAm !== s.storedMarks;
   const fldCh = Boolean((meta as Record<string, unknown>).__hasFieldChanges);
   const fx = Array.isArray(meta.effects) ? meta.effects : EMPTY;
   const valRep =
@@ -819,10 +980,10 @@ function commitSteps(
     : meta;
   const mkDraft = (st: readonly Step[], rep?: boolean): CommitDraft => ({
     ...(rep && { replaced: true }),
-    after: av,
+    after: curAv,
     before: bv,
     meta: effMeta,
-    selectionAfter: as,
+    selectionAfter: curAs,
     selectionBefore: bs,
     steps: st,
   });
@@ -840,14 +1001,46 @@ function commitSteps(
     }
     return abort();
   }
-  const fSteps = freeze(steps.slice());
+  if (r.rw.length) {
+    const rw = runRewriteCommit(
+      e,
+      s,
+      bv,
+      curAv,
+      bs,
+      curAs,
+      curAm,
+      curSteps,
+      effMeta,
+      pureRep,
+      ids,
+      false,
+      (txDraft as TxDraft | undefined)?.params
+    );
+    if ('refused' in rw) return veto();
+    if (rw.rewrote) {
+      curSteps = rw.steps;
+      curAv = rw.av;
+      curAs = rw.as;
+      curAm = rw.am;
+      rewriteSt = rw.st;
+      if (rw.ids) activeIds = rw.ids;
+      docCh = curSteps.some(isMeaningfulDocStep) && curAv !== bv;
+      selCh = curAs !== bs || curSteps.some((x) => x.kind === 'setSelection');
+      mkCh = curAm !== s.storedMarks;
+      if (!docCh && !selCh && !mkCh && !fldCh && !fx.length && !valRep) {
+        return abort();
+      }
+    }
+  }
+  const fSteps = freeze(curSteps.slice());
   const draft = mkDraft(fSteps, pureRep);
   const isRem = meta.origin === 'sync:remote' && isTrustedRemoteActive(s);
   const isHist =
     (meta.origin === 'history:undo' || meta.origin === 'history:redo') &&
     isTrustedInternalOriginActive(s, meta.origin);
   if (docCh) {
-    const err = r.vc?.(av, fSteps, meta.origin, isHist, isRem);
+    const err = r.vc?.(curAv, fSteps, meta.origin, isHist, isRem);
     if (err) {
       veto();
       throw err;
@@ -858,7 +1051,7 @@ function commitSteps(
         (meta.origin === 'sync:selective-undo' && isTrustedRemoteActive(s))
       );
       let bad: string | undefined;
-      if (!r.vp(fSteps, av, thr ? (p) => (bad = p) : undefined)) {
+      if (!r.vp(fSteps, curAv, thr ? (p) => (bad = p) : undefined)) {
         veto();
         if (thr) {
           schemaError(
@@ -896,9 +1089,9 @@ function commitSteps(
     if (s.mapAnchorSteps) s.mapAnchorSteps(fSteps);
     else s.anchors.mapSteps(fSteps);
   }
-  s.valueRef = av;
-  s.selection = as;
-  s.storedMarks = am;
+  s.valueRef = curAv;
+  s.selection = curAs;
+  s.storedMarks = curAm;
   s.version += 1;
   if (docCh) s.docVersion += 1;
   if (selCh) s.selectionVersion += 1;
@@ -918,6 +1111,8 @@ function commitSteps(
         : [...bTags];
   const tags = resolveCommitTags(meta, rawTags, isHist);
   onPub?.();
+  activeIds?.commit();
+  rewriteSt?.commit();
   const commit = makeCommit(
     e,
     meta,
@@ -931,7 +1126,7 @@ function commitSteps(
       version: s.version,
     },
     {
-      afterValue: av,
+      afterValue: curAv,
       dirtyFieldKeys,
       hasFieldUpdates: fldCh,
       replaced: valRep,
@@ -1090,7 +1285,7 @@ function prepTx(
     hasNodeKey,
     ids,
     isSuggesting: () =>
-      s.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting',
+      s.getPort(AuthoredPolicyPort)?.getView().intent === 'propose',
     maxLength: e._x.ml,
     onReplaceNode: rep,
     plugins: r.pl,
@@ -1301,7 +1496,6 @@ function execTx(
           if (runner.stagedFields) {
             for (const [f, v] of runner.stagedFields) s.stateFields.set(f, v);
           }
-          ids?.commit();
           mark();
         },
         bpTx,
@@ -1309,7 +1503,8 @@ function execTx(
         runner.valueReplaced,
         pureRep,
         runner.dirtyFieldKeys ? [...runner.dirtyFieldKeys] : undefined,
-        runner
+        runner,
+        ids
       );
     },
     () => {
@@ -1424,9 +1619,15 @@ function execApplySteps(
       prep,
       meta ?? {},
       () => {
-        ids?.commit();
         mark();
-      }
+      },
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      ids
     );
   });
 }
@@ -1441,20 +1642,43 @@ function execCan(e: CoreEditor, fn: (tx: Transaction) => unknown): boolean {
     dryRunner = runner;
     return withDry(e, runner, userTx, () => {
       runTxBody(e, s, runner, userTx, (t) => (res = fn(t)), false, true);
-      const steps = freeze(runner.recordedSteps.slice());
+      let steps: readonly Step[] = freeze(runner.recordedSteps.slice());
       const dm = finalizeMeta(e, runner, s, { origin: 'dry-run', save: false });
       const fm = Boolean(dm.__hasFieldChanges || dm.__hasStoredMarksChange);
       if (!steps.length && !fm) return res === true;
-      const docCh =
-        steps.some(isMeaningfulDocStep) && runner.curValue !== s.valueRef;
+      let after = runner.curValue;
+      let selAfter = runner.curSel;
+      if (e._r.rw.length) {
+        const rw = runRewriteCommit(
+          e,
+          s,
+          s.valueRef,
+          after,
+          s.selection,
+          selAfter,
+          runner.curStoredMarks,
+          steps,
+          dm,
+          false,
+          undefined,
+          true
+        );
+        if ('refused' in rw) return false;
+        if (rw.rewrote) {
+          steps = freeze(rw.steps.slice());
+          after = rw.av;
+          selAfter = rw.as;
+        }
+      }
+      const docCh = steps.some(isMeaningfulDocStep) && after !== s.valueRef;
       return admitDraft(
         e,
         s,
         {
-          after: runner.curValue,
+          after,
           before: s.valueRef,
           meta: dm,
-          selectionAfter: runner.curSel,
+          selectionAfter: selAfter,
           selectionBefore: s.selection,
           steps,
         },
@@ -1885,6 +2109,9 @@ class CoreEditor
   }
   getActiveTransaction() {
     return this._ut ?? this._tr?.txHandle ?? null;
+  }
+  getRawActiveTransaction() {
+    return this._tr?.txHandle ?? null;
   }
   getStoredMarks() {
     return this._tr ? this._tr.curStoredMarks : this._s.storedMarks;

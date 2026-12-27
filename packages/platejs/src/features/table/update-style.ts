@@ -219,16 +219,9 @@ export function moveAxisTx(
     throw new TypeError('Invalid table move index or direction.');
   }
   const ctx = resolveTxGridContext(u, options);
-  const viewAuthored = getEditorViewAuthored(ed);
-  const vm = (
-    ed.getPort(AuthoredPolicyPort) as
-      | { readonly getViewMode?: () => string }
-      | undefined
-  )?.getViewMode?.();
-  const inPreview = Boolean(
-    (viewAuthored && 'preview' in viewAuthored && viewAuthored.preview) ||
-    (!viewAuthored && (vm === 'accepted' || vm === 'proposed'))
-  );
+  const view =
+    getEditorViewAuthored(ed) ?? ed.getPort(AuthoredPolicyPort)?.getView();
+  const inPreview = Boolean(view?.preview);
   if (
     !ctx ||
     ed.state.readOnly ||

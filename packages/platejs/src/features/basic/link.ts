@@ -641,7 +641,7 @@ export const LinkPlugin =
             return;
           }
           const authoredPort = editor.getPort(AuthoredPolicyPort);
-          const isSuggesting = authoredPort?.getMode() === 'suggesting';
+          const isSuggesting = authoredPort?.getView().intent === 'propose';
           if (isSuggesting && hasAuthoredDeleteMark(node)) return;
 
           if (path.length < 2) return;

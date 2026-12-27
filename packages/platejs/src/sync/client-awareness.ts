@@ -8,6 +8,7 @@ import {
   type Step,
 } from '../core';
 import { cloneDocument } from '../core/clone';
+import { buildDocumentDiffSteps } from '../core/ot/diff';
 import { applyStepsToValue, getNodeAtDoc } from '../core/steps';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import {
@@ -30,7 +31,6 @@ import {
   extractStepsText,
   previewKeptStepsDocuments,
 } from './kept-preview.internal';
-import { buildDocumentDiffSteps } from './ot';
 import { isEncryptedEnvelope, type WireEnvelopeV4 } from './wire';
 
 function recordMatches(
@@ -394,15 +394,57 @@ export function hydrateSnapshotValue(
   ctx: SyncRuntimeContext,
   targetValue: DocumentValue,
   targetRevision?: number,
-  hydrateOptions?: Readonly<{ readonly reset?: boolean }>
+  hydrateOptions?: Readonly<{
+    readonly reset?: boolean;
+    readonly steps?: readonly Step[];
+  }>
 ): void {
   const shouldAdoptRevision = (rev: number | undefined): rev is number =>
     typeof rev === 'number' &&
     (hydrateOptions?.reset === true || rev > ctx.state.revision);
   const curDoc = ctx.host.getValue();
   if (!sameValue(curDoc, targetValue)) {
-    const hydrateSteps = buildDocumentDiffSteps(curDoc, targetValue);
-    if (hydrateSteps.length > 0) {
+    let hydrateSteps: readonly Step[] | null = null;
+    if (hydrateOptions?.steps && hydrateOptions.steps.length > 0) {
+      try {
+        if (
+          sameValue(
+            applyStepsToValue(curDoc, hydrateOptions.steps),
+            targetValue
+          )
+        ) {
+          hydrateSteps = hydrateOptions.steps;
+        }
+      } catch {
+        hydrateSteps = null;
+      }
+    }
+    hydrateSteps ??= buildDocumentDiffSteps(curDoc, targetValue, {
+      fineGrained: true,
+    });
+    const sanitizedHydrateSteps: Step[] = [];
+    for (const step of hydrateSteps) {
+      if (
+        step.kind === 'setProps' &&
+        Object.hasOwn(step.next, 'id') &&
+        step.next.id === undefined
+      ) {
+        const nextProps = { ...step.next };
+        const prevProps = { ...step.prev };
+        delete nextProps.id;
+        delete prevProps.id;
+        if (Object.keys(nextProps).length > 0) {
+          sanitizedHydrateSteps.push({
+            ...step,
+            next: nextProps,
+            prev: prevProps,
+          });
+        }
+        continue;
+      }
+      sanitizedHydrateSteps.push(step);
+    }
+    if (sanitizedHydrateSteps.length > 0) {
       const gate = {
         applySyncState: () => {
           if (shouldAdoptRevision(targetRevision)) {
@@ -413,7 +455,7 @@ export function hydrateSnapshotValue(
       ctx.activeRemoteApply = gate;
       try {
         runWithTrustedRemote(ctx.host, () =>
-          ctx.host.applySteps(hydrateSteps, {
+          ctx.host.applySteps(sanitizedHydrateSteps, {
             origin: 'sync:remote',
             save: false,
             tags: ['collaboration-snapshot', 'collaboration', 'remote'],

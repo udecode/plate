@@ -25,21 +25,12 @@ export function applyAuthoredViewImmediate(
     : next;
   const handledByView = setEditorViewAuthored(editor, normalizedNext);
   const port = editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  if ('preview' in normalizedNext && normalizedNext.preview !== undefined) {
-    if (!handledByView) {
-      port?.setViewMode(normalizedNext.preview);
-    }
-  } else if (isIntentView) {
-    if (!handledByView) {
-      port?.setViewMode('raw');
-      port?.setMode(
-        normalizedNext.intent === 'propose' ? 'suggesting' : 'editing'
-      );
-      port?.refreshRead?.();
-    } else if (port && port.getViewMode() !== 'raw') {
-      port.setViewMode('raw');
-      port.refreshRead?.();
-    }
+  if (!handledByView) {
+    port?.setView(normalizedNext);
+    port?.refreshRead?.();
+  } else if (isIntentView && port?.getView().preview !== undefined) {
+    port.setView({ intent: normalizedNext.intent ?? 'edit' });
+    port.refreshRead?.();
   }
 }
 

@@ -97,7 +97,7 @@ export function parseHtmlInternal(
   const admitsMathml = codecs?.admitsMathml ?? false;
   const allowUploadBlobs = Boolean(
     codecs?.known.has('upload') &&
-    options?.editor?.getPort(AuthoredPolicyPort)?.getMode() !== 'suggesting'
+    options?.editor?.getPort(AuthoredPolicyPort)?.getView().intent !== 'propose'
   );
   const bareTable =
     kind === 'document' &&

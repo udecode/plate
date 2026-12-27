@@ -203,15 +203,11 @@ export interface CompiledSchema {
   readonly isVoid: (type: ElementNode | string) => boolean;
   readonly nodes: ReadonlyMap<string, NodeSchema>;
   readonly property: (...args: any[]) => any;
+  readonly hasContentRoots?: boolean;
   readonly hasNamedRoots?: boolean;
   readonly rootConstraint?: CompiledRootConstraint;
   readonly rootMax?: number;
   readonly rootMin?: number;
-  readonly settleSetRootSelection?: (
-    draft: import('./tx-types').TxDraft,
-    next: import('./types').Selection | null,
-    prev: import('./types').Selection | null
-  ) => import('./types').Selection | null;
   readonly validateRecord?: (collection: string, value: unknown) => void;
   readonly validateNodeProps?: (
     node: ElementNode,

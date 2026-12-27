@@ -115,6 +115,34 @@ export function locateChunkByUtf16<T>(
   return { chunkIndex: lo, chunkStartUtf16: prefix[lo] ?? 0 };
 }
 
+/** Returns the indices into `values[start..end)` forming a longest strictly increasing subsequence within `(loBound, hiBound)`. */
+export function computeLisIndices(
+  values: readonly number[],
+  start = 0,
+  end = values.length,
+  loBound = -Infinity,
+  hiBound = Infinity
+): number[] {
+  const tails: number[] = [];
+  const prev: number[] = [];
+  for (let idx = start; idx < end; idx += 1) {
+    const v = values[idx];
+    if (v <= loBound || v >= hiBound) continue;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const m = (lo + hi) >>> 1;
+      if (values[tails[m]] < v) lo = m + 1;
+      else hi = m;
+    }
+    prev[idx] = lo ? tails[lo - 1] : -1;
+    tails[lo] = idx;
+  }
+  const res: number[] = [];
+  for (let k = tails.at(-1) ?? -1; k >= 0; k = prev[k]) res.push(k);
+  return res.reverse();
+}
+
 function scanAnchored<K>(
   ps0: number,
   pe0: number,
@@ -167,34 +195,14 @@ function scanAnchored<K>(
     emit(ps, pe, ns, ne);
     return;
   }
-  const lis = (a: number, b: number, loJ: number, hiJ: number) => {
-    const tails: number[] = [];
-    const prev: number[] = [];
-    for (let idx = a; idx < b; idx += 1) {
-      const j = mj[idx];
-      if (j <= loJ || j >= hiJ) continue;
-      let lo = 0;
-      let hi = tails.length;
-      while (lo < hi) {
-        const m = (lo + hi) >>> 1;
-        if (mj[tails[m]] < j) lo = m + 1;
-        else hi = m;
-      }
-      prev[idx] = lo ? tails[lo - 1] : -1;
-      tails[lo] = idx;
-    }
-    const res: number[] = [];
-    for (let k = tails.at(-1) ?? -1; k >= 0; k = prev[k]) res.push(k);
-    return res.reverse();
-  };
   const seq =
     pIdx >= 0
       ? [
-          ...lis(0, pIdx, -1, mj[pIdx]),
+          ...computeLisIndices(mj, 0, pIdx, -1, mj[pIdx]),
           pIdx,
-          ...lis(pIdx + 1, mi.length, mj[pIdx], ne),
+          ...computeLisIndices(mj, pIdx + 1, mi.length, mj[pIdx], ne),
         ]
-      : lis(0, mi.length, -1, ne);
+      : computeLisIndices(mj, 0, mi.length, -1, ne);
   let sp = ps;
   let sn = ns;
   for (const k of seq) {

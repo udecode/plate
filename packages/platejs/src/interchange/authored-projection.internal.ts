@@ -6,7 +6,6 @@ import {
   isElementNode,
   isSafeObjectKey,
   isTextNode,
-  type Path,
   type TextNode,
 } from '../core';
 
@@ -27,11 +26,7 @@ type Entry = {
 
 const isObj = (v: unknown): v is Rec =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-const isMeta = (k: string) =>
-  k === 'authored' ||
-  k === 'suggestion' ||
-  k === 'suggestionId' ||
-  k.startsWith('suggestion_');
+const isMeta = (k: string) => k === 'authored';
 const entryId = (e: Entry) => {
   const r = e.id ?? e.changeId ?? e.change ?? e.groupId;
   return typeof r === 'string' ? r : '';
@@ -96,9 +91,6 @@ const readEntries = (rec: Rec): Entry[] => {
   if (Array.isArray(rec.authored)) {
     for (const item of rec.authored) if (isObj(item)) out.push(item);
   } else if (isObj(rec.authored)) out.push(rec.authored);
-  for (const k of Object.keys(rec)) {
-    if (k.startsWith('suggestion_') && isObj(rec[k])) out.push(rec[k]);
-  }
   return out;
 };
 
@@ -108,15 +100,13 @@ const hasInlinePending = (
 ): boolean =>
   nodes.some((node) => {
     const rec = node as Rec;
-    if (rec.type === 'suggestion') return true;
     const entries = readEntries(rec);
     if (
       entries.some((e) => {
         const id = entryId(e);
         const v = id ? readVerdict(verdicts, id) : null;
         return v === null || v === 'contested';
-      }) ||
-      (rec.suggestion === true && !entries.length)
+      })
     ) {
       return true;
     }
@@ -127,8 +117,6 @@ const hasInlinePending = (
 export function hasPendingAuthoredDocument(doc: DocumentValue): boolean {
   const rawVerdicts = doc.records?.['authored-verdicts'];
   const verdicts = isObj(rawVerdicts) ? rawVerdicts : undefined;
-  const sugCol = doc.records?.suggestions;
-  if (isObj(sugCol) && Object.keys(sugCol).length > 0) return true;
   const changes = doc.records?.['authored-changes'];
   if (
     isObj(changes) &&
@@ -221,7 +209,7 @@ const resolveNodes = (
     }
     if (!isElementNode(node)) continue;
     const kids = resolveNodes(node.children, mode, verdicts);
-    if (unwrap || rec.type === 'suggestion') {
+    if (unwrap) {
       out.push(...kids);
       continue;
     }
@@ -261,60 +249,6 @@ export function projectAuthoredDocument(
     records?: Record<string, Record<string, Readonly<Rec>>>;
     roots?: Record<string, Descendant[]>;
   };
-
-  if (mode === 'proposed' && isObj(cloned.records?.suggestions)) {
-    const grouped = new Map<
-      string,
-      Array<{
-        kind?: string;
-        offset?: number;
-        path?: Path;
-        root?: string;
-        text?: string;
-      }>
-    >();
-    for (const raw of Object.values(cloned.records.suggestions)) {
-      if (
-        !isObj(raw) ||
-        !Array.isArray(raw.path) ||
-        typeof raw.offset !== 'number'
-      ) {
-        continue;
-      }
-      const rootKey = typeof raw.root === 'string' ? raw.root : 'main';
-      const key = `${rootKey}:${raw.path.join(',')}`;
-      const list = grouped.get(key) ?? [];
-      list.push(raw);
-      grouped.set(key, list);
-    }
-    for (const list of grouped.values()) {
-      list.sort((a, b) => (b.offset ?? 0) - (a.offset ?? 0));
-      for (const sug of list) {
-        const rootNodes =
-          sug.root && sug.root !== 'main'
-            ? cloned.roots && Object.hasOwn(cloned.roots, sug.root)
-              ? cloned.roots[sug.root]
-              : undefined
-            : cloned.children;
-        if (!rootNodes || !sug.path?.length) continue;
-        let cur: Descendant | undefined = rootNodes[sug.path[0]];
-        for (let i = 1; i < sug.path.length; i += 1) {
-          cur =
-            cur && isElementNode(cur) ? cur.children[sug.path[i]] : undefined;
-        }
-        if (!cur || !isTextNode(cur)) continue;
-        const offset = Math.max(0, Math.min(sug.offset ?? 0, cur.text.length));
-        const txt = typeof sug.text === 'string' ? sug.text : '';
-        if (sug.kind === 'insert') {
-          (cur as { text: string }).text =
-            cur.text.slice(0, offset) + txt + cur.text.slice(offset);
-        } else if (sug.kind === 'delete') {
-          (cur as { text: string }).text =
-            cur.text.slice(0, offset) + cur.text.slice(offset + txt.length);
-        }
-      }
-    }
-  }
 
   cloned.children = resolveNodes(cloned.children, mode, verdicts);
   if (cloned.roots) {

@@ -236,22 +236,10 @@ function footnoteActions(tx: Transaction, editor: Editor) {
       return next;
     },
     renumber: (options?: RenumberFootnotesOptions) => {
-      const viewAuthored = getEditorViewAuthored(editor);
-      const authoredPort = editor.getPort(AuthoredPolicyPort) as
-        | {
-            readonly getMode: () => 'editing' | 'suggesting';
-            readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
-          }
-        | undefined;
-      const viewMode = authoredPort?.getViewMode?.() ?? 'raw';
-      const authoredIntent = viewAuthored
-        ? 'intent' in viewAuthored
-          ? viewAuthored.intent
-          : undefined
-        : viewMode === 'raw' && authoredPort?.getMode() === 'suggesting'
-          ? 'propose'
-          : undefined;
-      if (authoredIntent === 'propose') {
+      const view =
+        getEditorViewAuthored(editor) ??
+        editor.getPort(AuthoredPolicyPort)?.getView();
+      if (view?.intent === 'propose') {
         return false;
       }
       const syncOpts = pluginOptions<{

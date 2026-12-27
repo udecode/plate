@@ -15,6 +15,7 @@ import type {
   Selection,
   Step,
 } from './types';
+import type { ViewAuthoredState } from './view-authored-state';
 
 // Capability hook bitflags for O(1) dead-branch skips in Editor.tx / Editor.read.
 /** Bitmask flag indicating a capability subscribes to no pipeline hooks. */
@@ -29,6 +30,23 @@ export const HOOK_PREPARE_COMMIT = 1 << 2;
 export const HOOK_ON_COMMIT = 1 << 3;
 /** Bitmask flag enabling read-projection transformation hooks. */
 export const HOOK_PROJECT_READ = 1 << 4;
+/** Bitmask flag enabling commit-boundary step rewrite hooks before validation. */
+export const HOOK_REWRITE_COMMIT = 1 << 5;
+
+/** Outcome returned by a capability's commit-boundary step rewriter. */
+export type CommitRewriteResult =
+  | {
+      readonly after?: DocumentValue;
+      readonly allow?: true;
+      readonly selectionAfter?: Selection | null;
+      readonly steps: readonly Step[];
+      readonly storedMarksAfter?: Readonly<Record<string, unknown>> | null;
+    }
+  | {
+      readonly allow: false;
+      readonly reason?: string;
+      readonly refusal?: unknown;
+    };
 
 /** Host bridge passed to capability instances for reading and replaying steps. */
 export interface SessionHost {
@@ -74,6 +92,9 @@ export interface CapabilityInstance<TState, TApi = unknown> {
   readonly onResume?: () => void;
   readonly prepareCommit?: (draft: CommitDraft) => void;
   readonly projectRead?: (view: ReadView) => ReadView;
+  readonly rewriteCommit?: (
+    draft: CommitDraft
+  ) => CommitRewriteResult | undefined;
   readonly state: TState;
 }
 
@@ -118,7 +139,7 @@ export interface AuthoredPolicyPortApi {
         ) => Step[] | null;
       }
     | undefined;
-  readonly getMode: () => 'editing' | 'suggesting';
+  readonly getView: () => ViewAuthoredState;
   readonly project: (
     value: DocumentValue,
     mode: 'accepted' | 'proposed'
@@ -129,7 +150,6 @@ export interface AuthoredPolicyPortApi {
       readonly kind?: string;
     }>;
   };
-  readonly getViewMode?: () => 'accepted' | 'proposed' | 'raw';
 }
 
 /** API surface registered under SyncPolicyPort. */
@@ -145,6 +165,16 @@ export interface HistoryReplayPortApi {
   readonly canUndo: (options?: Readonly<Record<string, unknown>>) => boolean;
   readonly clear: () => void;
   readonly getSnapshot?: () => HistoryReadSnapshot;
+  readonly rebasePendingRemote?: (
+    rawRemoteSteps: readonly Step[],
+    effectiveRemoteSteps: readonly Step[],
+    rebasedPending: ReadonlyArray<
+      Readonly<{
+        readonly nextSteps: readonly Step[];
+        readonly prevSteps: readonly Step[];
+      }>
+    >
+  ) => void;
   readonly recordEffect?: (
     label: string,
     undo: () => void,
