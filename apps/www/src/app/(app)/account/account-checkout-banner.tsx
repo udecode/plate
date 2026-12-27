@@ -57,7 +57,7 @@ export function CheckoutBanner({
   if (!isPlanActive) {
     return (
       <div
-        className="flex items-start gap-3 rounded-xl border bg-muted/40 p-4"
+        className="flex scroll-mt-20 items-start gap-3 rounded-xl border bg-muted/40 p-4"
         data-slot="account-checkout-banner"
         role="status"
       >
@@ -119,7 +119,7 @@ export function CheckoutBanner({
 
   return (
     <div
-      className="flex items-start gap-3 rounded-xl border bg-muted/40 p-4"
+      className="flex scroll-mt-20 items-start gap-3 rounded-xl border bg-muted/40 p-4"
       data-slot="account-checkout-banner"
       role="status"
     >

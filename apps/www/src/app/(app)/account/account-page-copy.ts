@@ -258,7 +258,7 @@ export const COPY = {
     linkGitHubToClaimSeat: 'Link GitHub to claim your seat.',
     linkingGitHub: 'Redirecting to GitHub...',
     manageBilling: 'Manage billing',
-    mintFirst: 'Create your first key ↓',
+    mintFirst: 'Create a key ↓',
     neverUsed: 'Never used',
     noGithub: 'No GitHub linked',
     noKeys: 'No keys yet. Name one above and create it.',

@@ -45,6 +45,8 @@ const SETUP_STEP_TARGET_IDS: Record<SetupStep, string> = {
   setup: 'keys',
 };
 
+const STICKY_HEADER_CLEARANCE_PX = 72;
+
 const goToSetupStep = (step: SetupStep) => {
   const target = document.getElementById(SETUP_STEP_TARGET_IDS[step]);
   target?.focus({ preventScroll: true });
@@ -53,6 +55,26 @@ const goToSetupStep = (step: SetupStep) => {
       ? 'auto'
       : 'smooth',
     block: step === 'key' ? 'center' : 'start',
+  });
+};
+
+const scrollCheckoutBannerIntoView = () => {
+  const banner = document.querySelector<HTMLElement>(
+    '[data-slot="account-checkout-banner"]'
+  );
+  if (!banner) return;
+  const rect = banner.getBoundingClientRect();
+  if (
+    rect.top >= STICKY_HEADER_CLEARANCE_PX &&
+    rect.bottom <= window.innerHeight
+  ) {
+    return;
+  }
+  banner.scrollIntoView?.({
+    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth',
+    block: 'start',
   });
 };
 
@@ -136,6 +158,16 @@ export function AccountPageContent({
   const hasCopiedEnv = Boolean(
     visibleCreatedToken && copiedEnvToken === visibleCreatedToken
   );
+  const setupCompleted = Boolean(checkoutProgress?.setup);
+  const prevSetupCompletedRef = React.useRef(setupCompleted);
+
+  React.useEffect(() => {
+    const wasCompleted = prevSetupCompletedRef.current;
+    prevSetupCompletedRef.current = setupCompleted;
+    if (!wasCompleted && setupCompleted) {
+      scrollCheckoutBannerIntoView();
+    }
+  }, [setupCompleted]);
   const handleSetupCopied = React.useCallback(
     (target: SetupCopyTarget) => {
       const next = resolveSetupCopyTransition({
