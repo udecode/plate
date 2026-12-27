@@ -5,7 +5,7 @@ import type {
   InkPassageSvg,
   InkPassageSvgSuggestion,
   InkPassageWord,
-} from '../ink';
+} from '../../ink';
 import type { EditorBranch, MutationBudget } from './aiDraftRuntime.internal';
 import type { AIVisibilityLens } from './aiPolicy.internal';
 import type {

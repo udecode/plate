@@ -15,11 +15,11 @@ import type {
   InkMark,
   InkPassage,
   InkPassageSvgSuggestion,
-} from '../ink';
+} from '../../ink';
 import {
   INK_AGENT_PORT,
   type InkAgentRuntime,
-} from '../ink/inkImageRendererPort.internal';
+} from '../../ink/inkImageRendererPort.internal';
 import {
   isEditorDraftView,
   isLensPathPrunedContainer,

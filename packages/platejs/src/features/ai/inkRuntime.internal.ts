@@ -1,7 +1,7 @@
 import {
   INK_IMAGE_RENDERER_PORT,
   type InkImageRenderer,
-} from '../ink/inkImageRendererPort.internal';
+} from '../../ink/inkImageRendererPort.internal';
 
 export { INK_IMAGE_RENDERER_PORT, type InkImageRenderer };
 

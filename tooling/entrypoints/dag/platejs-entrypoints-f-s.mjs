@@ -33,14 +33,14 @@ export const platejsEntrypointsFS = {
     directory('guardrails', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/ink': headless(
-    directory('features/ink', ['core', 'timeline'], [], {
+    directory('ink', ['core', 'timeline'], [], {
       peerDependencies: ['perfect-freehand'],
       runtimeProof: 'plate-plugin',
     })
   ),
   'labs/ink/react': client(
     directory(
-      'subpaths/ink/react',
+      'ink/react',
       ['core', 'dom', 'history', 'labs/ink', 'react', 'react-core'],
       [],
       {

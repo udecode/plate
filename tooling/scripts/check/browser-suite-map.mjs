@@ -120,8 +120,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx',
     'apps/www/src/registry/examples/ink-demo.tsx',
     'content/docs/(plugins)/(elements)/ink.mdx',
-    'packages/platejs/src/features/ink/',
-    'packages/platejs/src/subpaths/ink/react/',
+    'packages/platejs/src/ink/',
   ],
   'list-keys.spec.ts': [
     'apps/www/src/registry/components/editor/block-list.tsx',

@@ -137,9 +137,9 @@
       "platejs/labs/guardrails": [
         "../../packages/platejs/src/guardrails/index.ts"
       ],
-      "platejs/labs/ink": ["../../packages/platejs/src/features/ink/index.ts"],
+      "platejs/labs/ink": ["../../packages/platejs/src/ink/index.ts"],
       "platejs/labs/ink/react": [
-        "../../packages/platejs/src/subpaths/ink/react/index.ts"
+        "../../packages/platejs/src/ink/react/index.ts"
       ],
       "platejs/labs/lens": ["../../packages/platejs/src/lens/index.ts"],
       "platejs/labs/lint": [
