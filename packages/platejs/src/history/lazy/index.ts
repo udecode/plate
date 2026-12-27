@@ -223,24 +223,18 @@ export const createLazyHistoryCoordinator = ({
 
   const hydrate = (factory: HistoryCoordinatorFactory): HistoryCoordinator => {
     if (realCoordinator) return realCoordinator;
-
     const instance = factory(buildOptions());
-
     for (const item of pendingRecords.splice(0)) {
-      const realId = instance.record(item.action);
-      pendingIdToRealId.set(item.pendingId, realId);
+      pendingIdToRealId.set(item.pendingId, instance.record(item.action));
     }
-
     if (pendingActiveKey !== undefined) {
       instance.setActive(pendingActiveKey);
       pendingActiveKey = undefined;
     }
-
     realCoordinator = instance;
     coordinatorPromise = Promise.resolve(instance);
     unsubscribeReal = instance.subscribe(notifySubscribers);
     notifySubscribers();
-
     return instance;
   };
 
@@ -255,7 +249,6 @@ export const createLazyHistoryCoordinator = ({
         )
       );
     }
-
     const loadGen = generation;
     const pending = loadCreateCoordinator().then(
       (factory) => {
@@ -264,7 +257,6 @@ export const createLazyHistoryCoordinator = ({
           discarded.destroy();
           return discarded;
         }
-
         return hydrate(factory);
       },
       (error: unknown) => {
@@ -272,10 +264,20 @@ export const createLazyHistoryCoordinator = ({
         throw error;
       }
     );
-
     coordinatorPromise = pending;
-
     return pending;
+  };
+
+  const runUndoWithLoad = async (
+    run: (instance: HistoryCoordinator) => Promise<HistoryCoordinatorResult>
+  ): Promise<HistoryCoordinatorResult> => {
+    if (!realCoordinator && pendingRecords.length === 0) {
+      return { status: 'empty' };
+    }
+    if (!realCoordinator && !loadCreateCoordinator) {
+      return { status: 'blocked' };
+    }
+    return run(await load());
   };
 
   const coordinator: HistoryCoordinator = {
@@ -290,7 +292,6 @@ export const createLazyHistoryCoordinator = ({
             `History coordinator "${id}" must be hydrated before calling attach().`
         );
       }
-
       return realCoordinator.attach(key, editor, options);
     },
     canRedo: (options?: HistoryCoordinatorReplayOptions) =>
@@ -300,7 +301,6 @@ export const createLazyHistoryCoordinator = ({
       if (options?.editorId !== undefined || hasReplayFilter(options)) {
         return false;
       }
-
       return pendingRecords.length > 0;
     },
     clear: (key?: string) => {
@@ -349,7 +349,6 @@ export const createLazyHistoryCoordinator = ({
     entries: (branch?: 'redo' | 'undo'): readonly HistoryCoordinatorEntry[] => {
       if (realCoordinator) return realCoordinator.entries(branch);
       if (branch === 'redo') return [];
-
       return [...pendingRecords].reverse().map((item) => ({
         id: item.pendingId,
         ...(item.action.scopeKey !== undefined
@@ -373,7 +372,6 @@ export const createLazyHistoryCoordinator = ({
         : editorId === id,
     record: (action: HistoryCoordinatorAction): string => {
       if (realCoordinator) return realCoordinator.record(action);
-
       pendingSeq += 1;
       const pendingId = action.id ?? `${pendingIdPrefix}-${pendingSeq}`;
       pendingRecords.push({
@@ -383,32 +381,24 @@ export const createLazyHistoryCoordinator = ({
       });
       notifySubscribers();
       if (loadCreateCoordinator) void load().catch(() => {});
-
       return pendingId;
     },
     redo: async (
       options?: HistoryCoordinatorReplayOptions
-    ): Promise<HistoryCoordinatorResult> => {
-      if (!realCoordinator) return { status: 'empty' };
-
-      return realCoordinator.redo(options);
-    },
+    ): Promise<HistoryCoordinatorResult> =>
+      realCoordinator ? realCoordinator.redo(options) : { status: 'empty' },
     remove: (entryId: string): boolean => {
       if (realCoordinator) {
         const resolvedId = pendingIdToRealId.get(entryId) ?? entryId;
         pendingIdToRealId.delete(entryId);
-
         return realCoordinator.remove(resolvedId);
       }
-
       const index = pendingRecords.findIndex(
         (item) => item.pendingId === entryId
       );
-
       if (index === -1) return false;
       pendingRecords.splice(index, 1);
       notifySubscribers();
-
       return true;
     },
     setActive: (key: string | null) => {
@@ -422,41 +412,19 @@ export const createLazyHistoryCoordinator = ({
     },
     subscribe: (listener: () => void) => {
       subscribers.add(listener);
-
       return () => {
         subscribers.delete(listener);
       };
     },
-    undo: async (
-      options?: HistoryCoordinatorReplayOptions
-    ): Promise<HistoryCoordinatorResult> => {
-      if (!realCoordinator && pendingRecords.length === 0) {
-        return { status: 'empty' };
-      }
-      if (!realCoordinator && !loadCreateCoordinator) {
-        return { status: 'blocked' };
-      }
-      const instance = await load();
-
-      return instance.undo(options);
-    },
-    undoAction: async (entryId: string): Promise<HistoryCoordinatorResult> => {
-      if (!realCoordinator && pendingRecords.length === 0) {
-        return { status: 'empty' };
-      }
-      if (!realCoordinator && !loadCreateCoordinator) {
-        return { status: 'blocked' };
-      }
-      const instance = await load();
-      const resolvedId = pendingIdToRealId.get(entryId) ?? entryId;
-
-      return instance.undoAction(resolvedId);
-    },
+    undo: (options?: HistoryCoordinatorReplayOptions) =>
+      runUndoWithLoad((instance) => instance.undo(options)),
+    undoAction: (entryId: string) =>
+      runUndoWithLoad((instance) =>
+        instance.undoAction(pendingIdToRealId.get(entryId) ?? entryId)
+      ),
   };
 
-  if (eagerCreateCoordinator) {
-    hydrate(eagerCreateCoordinator);
-  }
+  if (eagerCreateCoordinator) hydrate(eagerCreateCoordinator);
 
   return {
     coordinator,
@@ -464,14 +432,12 @@ export const createLazyHistoryCoordinator = ({
     load,
     recordAction: (action) => {
       const { scopeKey, ...rest } = action;
-
       return coordinator.record(
         scopeKey === null ? rest : { ...rest, scopeKey }
       );
     },
     registerRevealHandler: (handler) => {
       revealHandler = handler;
-
       return () => {
         if (revealHandler === handler) revealHandler = null;
       };

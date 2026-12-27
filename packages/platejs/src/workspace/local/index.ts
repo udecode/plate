@@ -2,166 +2,34 @@ import {
   cloneValue,
   type DocumentValue,
   type Editor,
-  persistedGet,
   sameValue,
 } from '../../core';
-import { validateSharedStateRecords } from '../../core/persistence';
 import {
   createWorkspace,
-  type CreateWorkspaceOptions,
-  type DocUrl,
   type Workspace,
   type WorkspaceTransport,
 } from '../client';
 import { WorkspaceError } from '../index';
-import type { LocalWorkspaceStorageKey } from '../local-store';
 import type { DocId, DocSummary } from '../types';
+import {
+  type OpenWorkspaceOptions,
+  type StoredPersistedEnvelope,
+  isSchemaMismatchError,
+  loadCohortManifest,
+  loadVerifiedColdEnvelope,
+  normalizeDocIdKey,
+  readPersistedFromEditor,
+  saveCohortManifest,
+  sha256Hex,
+  textEncoder,
+} from './envelope';
 
 export * from '../local-store';
-
-const textEncoder = new TextEncoder();
-
-/** Storage adapter contract accepted by `openWorkspace` for durable local persistence. */
-export type OpenWorkspaceStorageAdapter = Readonly<{
-  load: (
-    key: LocalWorkspaceStorageKey
-  ) => Promise<Uint8Array | null | undefined>;
-  loadRange: (prefix: LocalWorkspaceStorageKey) => Promise<
-    ReadonlyArray<
-      Readonly<{
-        readonly data: Uint8Array;
-        readonly key: LocalWorkspaceStorageKey;
-      }>
-    >
-  >;
-  remove: (key: LocalWorkspaceStorageKey) => Promise<void>;
-  removeRange?: (prefix: LocalWorkspaceStorageKey) => Promise<void>;
-  save: (key: LocalWorkspaceStorageKey, data: Uint8Array) => Promise<void>;
-}>;
-
-/** Options accepted by `openWorkspace` for durable local-first persistence. */
-export type OpenWorkspaceOptions<TEditor = Editor> =
-  CreateWorkspaceOptions<TEditor> &
-    Readonly<{
-      readonly coordinator?: unknown;
-      readonly namespace?: string;
-      readonly storage?: OpenWorkspaceStorageAdapter;
-    }>;
-
-interface StoredCohortDocMeta {
-  readonly hash: string;
-  readonly summary: DocSummary;
-}
-
-interface StoredCohortManifest {
-  readonly docs: Readonly<Record<string, StoredCohortDocMeta>>;
-  readonly seq: number;
-}
-
-interface StoredPersistedEnvelope {
-  readonly document: DocumentValue;
-  readonly schema?: Readonly<{
-    readonly fingerprint?: string;
-    readonly id?: string;
-    readonly kind?: 'derived' | 'named';
-    readonly version?: number;
-  }>;
-}
-
-const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
-  const view = new Uint8Array(digest);
-  let hex = '';
-  for (const byte of view) {
-    hex += byte.toString(16).padStart(2, '0');
-  }
-  return hex;
-}
-
-function normalizeDocIdKey(idOrUrl: DocId | DocUrl): DocId {
-  return String(idOrUrl)
-    .replace(/^(?:doc:\/\/|plate:\/\/doc\/)/, '')
-    .split(/[?#]/)[0] as DocId;
-}
-
-function parseStrictJson(bytes: Uint8Array, context: string): unknown {
-  try {
-    return JSON.parse(strictUtf8Decoder.decode(bytes));
-  } catch (error) {
-    throw new WorkspaceError(
-      'corrupt-storage',
-      `${context}: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
-}
-
-function parsePersistedEnvelopeBytes(
-  bytes: Uint8Array,
-  docId: DocId
-): StoredPersistedEnvelope {
-  const parsed = parseStrictJson(
-    bytes,
-    `Corrupt document chunk for "${docId}"`
-  );
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new WorkspaceError(
-      'corrupt-storage',
-      `Document chunk for "${docId}" is not an object.`,
-      { docId }
-    );
-  }
-  const rec = parsed as Readonly<Record<string, unknown>>;
-  if (
-    rec.document &&
-    typeof rec.document === 'object' &&
-    !Array.isArray(rec.document) &&
-    Array.isArray((rec.document as Readonly<Record<string, unknown>>).children)
-  ) {
-    return {
-      document: rec.document as DocumentValue,
-      ...(rec.schema && typeof rec.schema === 'object'
-        ? { schema: rec.schema }
-        : {}),
-    };
-  }
-  if (Array.isArray(rec.children)) {
-    return { document: rec as unknown as DocumentValue };
-  }
-  throw new WorkspaceError(
-    'corrupt-storage',
-    `Document chunk for "${docId}" has invalid document shape.`,
-    { docId }
-  );
-}
-
-function isSchemaMismatchError(error: unknown): boolean {
-  if (error instanceof WorkspaceError && error.code === 'schema-mismatch') {
-    return true;
-  }
-  const msg = error instanceof Error ? error.message : String(error);
-  return /schema mismatch|schema.*version|incompatible schema/i.test(msg);
-}
-
-function readPersistedFromEditor(
-  editor: unknown,
-  fallbackDoc: DocumentValue
-): StoredPersistedEnvelope {
-  const ed = editor as Editor | null | undefined;
-  const persisted = (ed ? persistedGet(ed) : undefined) as
-    | StoredPersistedEnvelope
-    | undefined;
-  if (persisted?.document) {
-    return {
-      document: cloneValue(persisted.document),
-      ...(persisted.schema ? { schema: cloneValue(persisted.schema) } : {}),
-    };
-  }
-  return { document: cloneValue(fallbackDoc) };
-}
+export type { WorkspaceTransport };
+export type {
+  OpenWorkspaceOptions,
+  OpenWorkspaceStorageAdapter,
+} from './envelope';
 
 /**
  * Opens a durable local-first `Workspace` backed by a `StorageAdapter`.
@@ -177,60 +45,9 @@ export async function openWorkspace<TEditor = Editor>(
   }
 
   const namespace = options.namespace ?? 'workspace';
-  const cohortEntries = await storage.loadRange([namespace, 'cohorts']);
-  let latestSeq = 0;
-  let latestKey = '';
-  const manifestDocs = new Map<DocId, StoredCohortDocMeta>();
-
-  for (const entry of cohortEntries) {
-    const parsed = parseStrictJson(
-      entry.data,
-      `Corrupt cohort manifest "${entry.key.join('/')}"`
-    );
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new WorkspaceError(
-        'corrupt-storage',
-        `Corrupt cohort manifest "${entry.key.join('/')}": expected object.`
-      );
-    }
-    const rec = parsed as Readonly<Record<string, unknown>>;
-    if (!rec.docs || typeof rec.docs !== 'object' || Array.isArray(rec.docs)) {
-      throw new WorkspaceError(
-        'corrupt-storage',
-        `Corrupt cohort manifest "${entry.key.join('/')}": missing docs map.`
-      );
-    }
-    const keyStr = entry.key.join('\0');
-    const seqNum = typeof rec.seq === 'number' ? rec.seq : latestSeq + 1;
-    if (keyStr >= latestKey) {
-      latestKey = keyStr;
-      latestSeq = Math.max(latestSeq, seqNum);
-      manifestDocs.clear();
-      for (const [docId, meta] of Object.entries(
-        rec.docs as Readonly<Record<string, unknown>>
-      )) {
-        if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
-          throw new WorkspaceError(
-            'corrupt-storage',
-            `Corrupt cohort doc entry "${docId}".`,
-            { docId }
-          );
-        }
-        const metaRec = meta as Readonly<Record<string, unknown>>;
-        if (typeof metaRec.hash !== 'string' || !metaRec.summary) {
-          throw new WorkspaceError(
-            'corrupt-storage',
-            `Corrupt cohort doc metadata for "${docId}".`,
-            { docId }
-          );
-        }
-        manifestDocs.set(docId as DocId, {
-          hash: metaRec.hash,
-          summary: metaRec.summary as DocSummary,
-        });
-      }
-    }
-  }
+  const loaded = await loadCohortManifest(storage, namespace);
+  let { latestSeq } = loaded;
+  const { entryCount, manifestDocs } = loaded;
 
   const {
     coordinator: _coordinator,
@@ -261,53 +78,7 @@ export async function openWorkspace<TEditor = Editor>(
     await storage.save([namespace, 'docs', docId], bytes);
     manifestDocs.set(docId, { hash, summary });
     latestSeq += 1;
-    const docsObj: Record<string, StoredCohortDocMeta> = {};
-    for (const [id, entry] of manifestDocs) {
-      docsObj[id] = entry;
-    }
-    const manifest: StoredCohortManifest = { docs: docsObj, seq: latestSeq };
-    await storage.save(
-      [namespace, 'cohorts', String(latestSeq).padStart(12, '0'), 'manifest'],
-      textEncoder.encode(JSON.stringify(manifest))
-    );
-  };
-
-  const loadVerifiedColdEnvelope = async (
-    docId: DocId
-  ): Promise<StoredPersistedEnvelope | null> => {
-    const meta = manifestDocs.get(docId);
-    const bytes = await storage.load([namespace, 'docs', docId]);
-    if (!bytes) {
-      if (meta && meta.hash.length > 0) {
-        throw new WorkspaceError(
-          'corrupt-storage',
-          `Missing document chunk for "${docId}" (expected hash ${meta.hash}).`,
-          { docId }
-        );
-      }
-      return null;
-    }
-    if (meta && meta.hash.length > 0) {
-      const actualHash = await sha256Hex(bytes);
-      if (actualHash !== meta.hash) {
-        throw new WorkspaceError(
-          'corrupt-storage',
-          `SHA-256 mismatch for document chunk "${docId}".`,
-          { docId }
-        );
-      }
-    }
-    const envelope = parsePersistedEnvelopeBytes(bytes, docId);
-    try {
-      validateSharedStateRecords(envelope.document.records);
-    } catch (error) {
-      throw new WorkspaceError(
-        'corrupt-storage',
-        error instanceof Error ? error.message : String(error),
-        { docId }
-      );
-    }
-    return envelope;
+    await saveCohortManifest(storage, namespace, latestSeq, manifestDocs);
   };
 
   const materializeThroughFactory = async (
@@ -371,7 +142,7 @@ export async function openWorkspace<TEditor = Editor>(
   const baseEvict = ws.evict;
   const baseDelete = ws.delete;
 
-  const wrapped: Workspace<TEditor> = {
+  return {
     ...ws,
     create: (createOpts) => {
       const handle = baseCreate(createOpts);
@@ -413,25 +184,9 @@ export async function openWorkspace<TEditor = Editor>(
           anyWritten = true;
         }
       }
-      if (anyWritten || cohortEntries.length === 0) {
+      if (anyWritten || entryCount === 0) {
         latestSeq += 1;
-        const docsObj: Record<string, StoredCohortDocMeta> = {};
-        for (const [id, entry] of manifestDocs) {
-          docsObj[id] = entry;
-        }
-        const manifest: StoredCohortManifest = {
-          docs: docsObj,
-          seq: latestSeq,
-        };
-        await storage.save(
-          [
-            namespace,
-            'cohorts',
-            String(latestSeq).padStart(12, '0'),
-            'manifest',
-          ],
-          textEncoder.encode(JSON.stringify(manifest))
-        );
+        await saveCohortManifest(storage, namespace, latestSeq, manifestDocs);
       }
     },
     importCold: async (idOrUrl, document, importOpts) => {
@@ -476,7 +231,12 @@ export async function openWorkspace<TEditor = Editor>(
     open: async (idOrUrl, openOpts) => {
       const docId = normalizeDocIdKey(idOrUrl);
       if (coldUnloadedDocs.has(docId) || !ws.doc(docId).editor()) {
-        const envelope = await loadVerifiedColdEnvelope(docId);
+        const envelope = await loadVerifiedColdEnvelope(
+          storage,
+          namespace,
+          docId,
+          manifestDocs.get(docId)
+        );
         if (envelope) {
           const { document: migratedDoc } = await materializeThroughFactory(
             docId,
@@ -492,7 +252,12 @@ export async function openWorkspace<TEditor = Editor>(
     readDocument: async (idOrUrl) => {
       const docId = normalizeDocIdKey(idOrUrl);
       if (coldUnloadedDocs.has(docId)) {
-        const envelope = await loadVerifiedColdEnvelope(docId);
+        const envelope = await loadVerifiedColdEnvelope(
+          storage,
+          namespace,
+          docId,
+          manifestDocs.get(docId)
+        );
         if (envelope) {
           const { document: migratedDoc } = await materializeThroughFactory(
             docId,
@@ -505,11 +270,7 @@ export async function openWorkspace<TEditor = Editor>(
       return baseReadDocument(idOrUrl);
     },
   };
-
-  return wrapped;
 }
-
-export type { WorkspaceTransport };
 
 /** Returns a workspace transport coordinated for local multi-tab usage. */
 export function coordinatedWorkspaceTransport(

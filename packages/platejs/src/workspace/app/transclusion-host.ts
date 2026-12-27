@@ -1,87 +1,45 @@
 import { rootGet, rootsReplace, sameValue, valueGet } from '../../core';
-import type { Editor, ElementNode, Path, Value } from '../../subpaths/root';
+import type { Value } from '../../subpaths/root';
 import {
-  DEFAULT_TRANSCLUSION_ELEMENT_TYPE,
-  DEFAULT_TRANSCLUSION_ROOT_PREFIX,
   detachTransclusionPortal,
   isTransclusionEditorMutable,
-  mergeTransclusionHosts,
-  parseTransclusionRootKey,
-  readTransclusionPortal,
   toTransclusionRootKey,
-  type TransclusionNodeConfig,
-  type WorkspaceTransclusionHost,
 } from '../transclusion';
 import { cloneStoredJson, isRecord } from '../values';
 import {
   SyncedRootCache,
   type SyncedRootCacheEntry,
-  type SyncedRootReconciliation,
   type SyncedRootSnapshot,
 } from './synced-root-cache';
+import {
+  type TransclusionPeerRecord,
+  type WorkspaceTransclusionContextPatch,
+  type WorkspaceTransclusionEditorBinding,
+  type WorkspaceTransclusionHostEntry,
+  type WorkspaceTransclusionHostOptions,
+  type WorkspaceTransclusionPeerCoordinator,
+  buildHostEntries,
+  findTransclusionPortals,
+  isNodeValue,
+  isValidTransclusionId,
+  parseTransclusionPeers,
+  readTransclusionRoots,
+  resolveRootReconciliation,
+  sameHostEntries,
+} from './transclusion-host-helpers';
+
+export type {
+  SyncedRootReconciliationInput,
+  WorkspaceTransclusionContextPatch,
+  WorkspaceTransclusionEditorBinding,
+  WorkspaceTransclusionHostEntry,
+  WorkspaceTransclusionHostOptions,
+  WorkspaceTransclusionPeerCoordinator,
+} from './transclusion-host-helpers';
 
 const ROOT_UPDATE = 'synced-root-update';
 const UNSYNC_ALL = 'synced-root-unsync-all';
 
-/** Inputs passed to a synced-root reconciliation resolver. */
-export type SyncedRootReconciliationInput = {
-  readonly activeDocumentId: string;
-  readonly cached: SyncedRootCacheEntry | undefined;
-  readonly roomContent: Value | undefined;
-  readonly serverRow: SyncedRootSnapshot | null | undefined;
-};
-/** Active workspace host entry describing a synced root and its hosting documents. */
-export type WorkspaceTransclusionHostEntry = {
-  readonly content: Value;
-  readonly hosts: ReadonlyArray<WorkspaceTransclusionHost<string>>;
-  readonly revision: number;
-  readonly syncedId: string;
-};
-/** Multi-tab peer coordinator contract used to broadcast synced root updates and host presence. */
-export type WorkspaceTransclusionPeerCoordinator = {
-  readonly close: () => Promise<void> | void;
-  readonly peers?: () => ReadonlyArray<{ state: unknown; tabId: string }>;
-  readonly publish: (topic: string, payload: unknown) => void;
-  readonly setPeerState: (state: unknown) => void;
-  readonly subscribe: (
-    topic: string,
-    listener: (message: { readonly payload: unknown }) => void
-  ) => () => void;
-  readonly subscribePeers: (
-    listener: (peers: ReadonlyArray<{ state: unknown; tabId: string }>) => void
-  ) => () => void;
-};
-/** Mutable context fields updated on an active workspace transclusion binding. */
-export type WorkspaceTransclusionContextPatch = {
-  readonly activeTitle?: string;
-  readonly normalizeContent?: (content: Value) => Value;
-  readonly onRootReconciled?: (s: SyncedRootSnapshot, v: Value) => void;
-  readonly readSyncedRoot?: (p: {
-    hostDocumentId: string;
-    id: string;
-  }) => Promise<SyncedRootSnapshot | null | undefined>;
-  readonly resolveReconciliation?: (
-    input: SyncedRootReconciliationInput
-  ) => SyncedRootReconciliation | null;
-  readonly scope?: string | null;
-  readonly syncConnected?: boolean;
-};
-/** Editor binding input attaching a document editor to a workspace transclusion host. */
-export type WorkspaceTransclusionEditorBinding =
-  WorkspaceTransclusionContextPatch & {
-    readonly activeTitle: string;
-    readonly documentId: string;
-    readonly editor: Editor;
-  };
-/** Configuration options for `createWorkspaceTransclusionHost`. */
-export type WorkspaceTransclusionHostOptions = Pick<
-  WorkspaceTransclusionContextPatch,
-  'normalizeContent' | 'onRootReconciled' | 'resolveReconciliation'
-> & {
-  readonly cache?: SyncedRootCache;
-  readonly config?: TransclusionNodeConfig;
-  readonly coordinator?: WorkspaceTransclusionPeerCoordinator | null;
-};
 /** Controller returned by `createWorkspaceTransclusionHost`. */
 export type WorkspaceTransclusionHostController = ReturnType<
   typeof createWorkspaceTransclusionHost
@@ -96,54 +54,6 @@ type Binding = {
   unsub: () => void;
 };
 
-const isNodeVal = (v: unknown): v is Value =>
-  Array.isArray(v) &&
-  v.length > 0 &&
-  v.every((n) => isRecord(n) && Array.isArray(n.children));
-const validId = (id: unknown, cfg?: TransclusionNodeConfig): id is string =>
-  typeof id === 'string' &&
-  id.length > 0 &&
-  parseTransclusionRootKey(
-    `${cfg?.rootPrefix ?? DEFAULT_TRANSCLUSION_ROOT_PREFIX}${id}`,
-    cfg
-  ) === id;
-const readRoots = (
-  roots: Readonly<Record<string, Value>> | undefined,
-  cfg?: TransclusionNodeConfig
-) => {
-  const out = new Map<string, Value>();
-  for (const [k, v] of Object.entries(roots ?? {})) {
-    const id = parseTransclusionRootKey(k, cfg);
-    if (id && Array.isArray(v)) out.set(id, v);
-  }
-  return out;
-};
-const findPortals = (
-  ed: Editor,
-  cfg: TransclusionNodeConfig | undefined,
-  named: boolean
-) => {
-  const type = cfg?.elementType ?? DEFAULT_TRANSCLUSION_ELEMENT_TYPE;
-  const out: Array<{ node: ElementNode; path: Path; root?: string }> = [];
-  const walk = (nodes: readonly unknown[], base: Path, root?: string) =>
-    nodes.forEach((n, i) => {
-      if (!isRecord(n)) return;
-      const path = [...base, i];
-      if (n.type === type) out.push({ node: n as ElementNode, path, root });
-      else if (Array.isArray(n.children)) walk(n.children, path, root);
-    });
-  const val = valueGet(ed);
-  walk(val.children, []);
-  if (named && val.roots) {
-    for (const [k, nodes] of Object.entries(val.roots)) {
-      if (parseTransclusionRootKey(k, cfg) === null && Array.isArray(nodes)) {
-        walk(nodes, [], k);
-      }
-    }
-  }
-  return out;
-};
-
 /** Creates the single-tab SPA rehydration, peer-tab relay, and reconciliation host. */
 export function createWorkspaceTransclusionHost(
   options: WorkspaceTransclusionHostOptions = {}
@@ -151,10 +61,7 @@ export function createWorkspaceTransclusionHost(
   const cache = options.cache ?? new SyncedRootCache();
   const { config } = options;
   const listeners = new Set<() => void>();
-  const peers = new Map<
-    string,
-    { documentId: string; syncedIds: readonly string[]; title: string }
-  >();
+  const peers = new Map<string, TransclusionPeerRecord>();
   let active: Binding | null = null;
   let coord: WorkspaceTransclusionPeerCoordinator | null = null;
   let coordUnsubs: Array<() => void> = [];
@@ -170,7 +77,12 @@ export function createWorkspaceTransclusionHost(
 
   const applyRoot = (b: Binding, id: string, raw: Value): Value | null => {
     const ed = b.ctx.editor;
-    if (!validId(id, config) || !isTransclusionEditorMutable(ed)) return null;
+    if (
+      !isValidTransclusionId(id, config) ||
+      !isTransclusionEditorMutable(ed)
+    ) {
+      return null;
+    }
     const key = toTransclusionRootKey(id, config);
     const cur = rootGet(ed, key);
     if (!cur) return null;
@@ -199,38 +111,17 @@ export function createWorkspaceTransclusionHost(
     id: string,
     cached: SyncedRootCacheEntry | undefined,
     room: Value | undefined,
-    srv: SyncedRootSnapshot | undefined
+    serverRow: SyncedRootSnapshot | undefined
   ) => {
-    const norm = b.ctx.normalizeContent ?? options.normalizeContent;
-    const custom = b.ctx.resolveReconciliation ?? options.resolveReconciliation;
-    let res: SyncedRootReconciliation | null = null;
-    if (custom) {
-      res = custom({
-        activeDocumentId: b.ctx.documentId,
-        cached,
-        roomContent: room,
-        serverRow: srv,
-      });
-    } else {
-      const win = cached?.dirty
-        ? srv && srv.revision > cached.serverRevision
-          ? srv
-          : cached.snapshot
-        : cached && (!srv || cached.serverRevision > srv.revision)
-          ? cached.snapshot
-          : srv;
-      const ext = Boolean(
-        cached?.dirty ||
-        srv ||
-        (cached?.sourceDocId && cached.sourceDocId !== b.ctx.documentId)
-      );
-      if (win && (ext || !room)) {
-        const content = norm ? norm(win.content) : win.content;
-        if (!room || !sameValue(room, content)) {
-          res = { content, snapshot: win };
-        }
-      }
-    }
+    const res = resolveRootReconciliation({
+      activeDocumentId: b.ctx.documentId,
+      cached,
+      customResolver:
+        b.ctx.resolveReconciliation ?? options.resolveReconciliation,
+      normalizeContent: b.ctx.normalizeContent ?? options.normalizeContent,
+      room,
+      serverRow,
+    });
     const applied = res ? applyRoot(b, id, res.content) : null;
     if (!res || !applied) return false;
     (b.ctx.onRootReconciled ?? options.onRootReconciled)?.(
@@ -253,53 +144,19 @@ export function createWorkspaceTransclusionHost(
 
   const rebuild = () => {
     if (destroyed) return;
-    const next = new Map<string, WorkspaceTransclusionHostEntry>();
-    if (active && active.tracked.size > 0) {
-      const b = active;
-      const origins = new Map<string, { id?: string; title?: string }>();
-      for (const { node } of findPortals(b.ctx.editor, config, false)) {
-        const p = readTransclusionPortal(node, b.ctx.documentId, config);
-        if (p && !origins.has(p.id)) {
-          origins.set(p.id, { id: p.originDocId, title: p.sourceTitle });
-        }
-      }
-      const self = { documentId: b.ctx.documentId, title: b.ctx.activeTitle };
-      for (const [id, content] of b.tracked) {
-        const o = origins.get(id);
-        const list = [...peers.values()]
-          .filter((p) => p.syncedIds.includes(id))
-          .map((p) => ({ documentId: p.documentId, title: p.title }));
-        const orig =
-          o?.id && o.id !== b.ctx.documentId
-            ? { origin: { documentId: o.id, title: o.title } }
-            : {};
-        const hosts = mergeTransclusionHosts<string>(list, {
-          active: self,
-          ...orig,
-        });
-        next.set(id, {
-          content,
-          hosts,
-          revision:
-            (b.ctx.scope ? cache.get(b.ctx.scope, id)?.revision : 0) ?? 0,
-          syncedId: id,
-        });
-      }
-    }
-    if (
-      next.size === snapshot.entries.size &&
-      [...next].every(([id, n]) => {
-        const p = snapshot.entries.get(id);
-        return (
-          p &&
-          p.content === n.content &&
-          p.revision === n.revision &&
-          sameValue(p.hosts, n.hosts)
-        );
-      })
-    ) {
-      return;
-    }
+    const next = active
+      ? buildHostEntries({
+          activeTitle: active.ctx.activeTitle,
+          cache,
+          config,
+          documentId: active.ctx.documentId,
+          editor: active.ctx.editor,
+          peers,
+          scope: active.ctx.scope,
+          tracked: active.tracked,
+        })
+      : new Map<string, WorkspaceTransclusionHostEntry>();
+    if (sameHostEntries(snapshot.entries, next)) return;
     snapshot = { entries: next, revision: snapshot.revision + 1 };
     for (const l of listeners) l();
   };
@@ -307,7 +164,7 @@ export function createWorkspaceTransclusionHost(
   const reconcileBinding = async (b: Binding): Promise<void> => {
     const { scope } = b.ctx;
     if (destroyed || active !== b || !b.ctx.syncConnected || !scope) return;
-    b.tracked = readRoots(valueGet(b.ctx.editor).roots, config);
+    b.tracked = readTransclusionRoots(valueGet(b.ctx.editor).roots, config);
     if (b.tracked.size === 0) return;
     let changed = false;
     for (const [id, room] of b.tracked) {
@@ -361,7 +218,7 @@ export function createWorkspaceTransclusionHost(
     if (!isTransclusionEditorMutable(b.ctx.editor)) return;
     const key = toTransclusionRootKey(id, config);
     const slot = config?.rootSlot ?? 'body';
-    const locs = findPortals(b.ctx.editor, config, true).filter(
+    const locs = findTransclusionPortals(b.ctx.editor, config, true).filter(
       ({ node }) =>
         isRecord(node.childRoots) &&
         Object.hasOwn(node.childRoots, slot) &&
@@ -380,7 +237,7 @@ export function createWorkspaceTransclusionHost(
     } finally {
       applyingRemote = false;
     }
-    b.tracked = readRoots(valueGet(b.ctx.editor).roots, config);
+    b.tracked = readTransclusionRoots(valueGet(b.ctx.editor).roots, config);
     announce();
     rebuild();
   };
@@ -403,24 +260,7 @@ export function createWorkspaceTransclusionHost(
     const syncPeers = (
       list: ReadonlyArray<{ state: unknown; tabId: string }>
     ) => {
-      peers.clear();
-      for (const p of list) {
-        if (!isRecord(p.state)) continue;
-        const { documentId, syncedIds, title } = p.state;
-        if (
-          typeof documentId === 'string' &&
-          typeof title === 'string' &&
-          Array.isArray(syncedIds)
-        ) {
-          peers.set(p.tabId, {
-            documentId,
-            syncedIds: syncedIds.filter(
-              (s): s is string => typeof s === 'string'
-            ),
-            title,
-          });
-        }
-      }
+      parseTransclusionPeers(list, peers);
       rebuild();
     };
     coordUnsubs = [
@@ -429,8 +269,8 @@ export function createWorkspaceTransclusionHost(
         if (
           !isRecord(p) ||
           !active ||
-          !validId(p.syncedId, config) ||
-          !isNodeVal(p.content)
+          !isValidTransclusionId(p.syncedId, config) ||
+          !isNodeValue(p.content)
         ) {
           return;
         }
@@ -445,7 +285,13 @@ export function createWorkspaceTransclusionHost(
         if (applyRoot(active, p.syncedId, p.content)) rebuild();
       }),
       next.subscribe(UNSYNC_ALL, ({ payload: p }) => {
-        if (!isRecord(p) || !active || !validId(p.syncedId, config)) return;
+        if (
+          !isRecord(p) ||
+          !active ||
+          !isValidTransclusionId(p.syncedId, config)
+        ) {
+          return;
+        }
         if (active.ctx.scope) cache.delete(active.ctx.scope, p.syncedId);
         detachPortals(active, p.syncedId);
       }),
@@ -486,12 +332,12 @@ export function createWorkspaceTransclusionHost(
         },
         inFlight: new Set(),
         serverIds: new Set(),
-        tracked: readRoots(valueGet(input.editor).roots, config),
+        tracked: readTransclusionRoots(valueGet(input.editor).roots, config),
         unsub: () => {},
       };
       b.unsub = input.editor.subscribeCommit((commit) => {
         if (destroyed || active !== b) return;
-        const cur = readRoots(valueGet(b.ctx.editor).roots, config);
+        const cur = readTransclusionRoots(valueGet(b.ctx.editor).roots, config);
         if (applyingRemote) {
           b.tracked = cur;
           return;
@@ -554,7 +400,7 @@ export function createWorkspaceTransclusionHost(
     },
     getSnapshot: () => snapshot,
     publishRoot: (id: string, content: Value, sourceId?: string) => {
-      if (!active || !validId(id, config)) return;
+      if (!active || !isValidTransclusionId(id, config)) return;
       broadcast(
         active.ctx.scope,
         id,
@@ -567,8 +413,11 @@ export function createWorkspaceTransclusionHost(
       if (active) await reconcileBinding(active);
     },
     registerPortalAttached: (id: string, content: Value) => {
-      if (!active || !validId(id, config)) return;
-      active.tracked = readRoots(valueGet(active.ctx.editor).roots, config);
+      if (!active || !isValidTransclusionId(id, config)) return;
+      active.tracked = readTransclusionRoots(
+        valueGet(active.ctx.editor).roots,
+        config
+      );
       if (active.ctx.scope) {
         cache.upsertLive(active.ctx.scope, id, content, active.ctx.documentId);
       }
@@ -580,7 +429,7 @@ export function createWorkspaceTransclusionHost(
       return () => listeners.delete(l);
     },
     unsyncAll: (id: string) => {
-      if (!active || !validId(id, config)) return;
+      if (!active || !isValidTransclusionId(id, config)) return;
       if (active.ctx.scope) cache.delete(active.ctx.scope, id);
       detachPortals(active, id);
       coord?.publish(UNSYNC_ALL, { syncedId: id });

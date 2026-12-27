@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type Editor, useEditor } from '../../react/primitives';
-import type { DocumentTitleBurstController } from '../app/document-mutations';
 import {
   createLocalDocumentSaver,
   type LocalDocumentSaverOptions,
@@ -18,6 +17,7 @@ import {
   type WorkspaceSyncApiLike,
   type WorkspaceSyncStatusLike,
 } from '../app/document-session';
+import type { DocumentTitleBurstController } from '../app/document-title-burst';
 
 /**
  * React hook binding a debounced `DocumentTitleBurstController`, recreating and

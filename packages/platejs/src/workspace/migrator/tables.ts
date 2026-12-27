@@ -1,5 +1,8 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
-import { hasDangerousCsvFormulaLead } from '../../internal/edge-csv';
+import {
+  hasDangerousCsvFormulaLead,
+  quoteCsvField,
+} from '../../internal/edge-csv';
 import { compareStrings } from '../values';
 import { emitStrictFrontmatter } from './cloud-safe';
 import { redactDlpText, scanMigrationDlpMatches } from './dlp';
@@ -155,16 +158,22 @@ function coerceRecordCell(
   return trimmed;
 }
 
-function escapeCsvField(raw: string): string {
-  const safe = sanitizeCsvExportCell(raw);
-  if (/[",\n\r]/.test(safe)) {
-    return `"${safe.replaceAll('"', '""')}"`;
-  }
-  return safe;
+function escapeMdTableCell(raw: string): string {
+  return raw.replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ');
 }
 
-export function escapeMdTableCell(raw: string): string {
-  return raw.replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ');
+export function formatMarkdownTable(
+  headers: readonly string[],
+  rows: ReadonlyArray<readonly string[]>
+): string {
+  return [
+    `| ${headers.map(escapeMdTableCell).join(' | ')} |`,
+    `| ${headers.map(() => '---').join(' | ')} |`,
+    ...rows.map(
+      (row) =>
+        `| ${headers.map((_, idx) => escapeMdTableCell(row[idx] ?? '')).join(' | ')} |`
+    ),
+  ].join('\n');
 }
 
 export function materializeMigrationTables(params: {
@@ -365,21 +374,19 @@ export function materializeMigrationTables(params: {
       });
     }
 
-    const mdTableLines = [
-      `| ${columns.map((c) => escapeMdTableCell(c.name)).join(' | ')} |`,
-      `| ${columns.map(() => '---').join(' | ')} |`,
-      ...migratedRows.map(
-        (r) =>
-          `| ${columns
-            .map((c) => escapeMdTableCell(String(r.cells[c.id] ?? '')))
-            .join(' | ')} |`
-      ),
-    ];
+    const markdownTable = formatMarkdownTable(
+      columns.map((c) => c.name),
+      migratedRows.map((r) => columns.map((c) => String(r.cells[c.id] ?? '')))
+    );
     const csvLines = [
-      columns.map((c) => escapeCsvField(c.name)).join(','),
+      columns
+        .map((c) => quoteCsvField(sanitizeCsvExportCell(c.name)))
+        .join(','),
       ...migratedRows.map((r) =>
         columns
-          .map((c) => escapeCsvField(String(r.cells[c.id] ?? '')))
+          .map((c) =>
+            quoteCsvField(sanitizeCsvExportCell(String(r.cells[c.id] ?? '')))
+          )
           .join(',')
       ),
     ];
@@ -406,7 +413,7 @@ export function materializeMigrationTables(params: {
       },
       columns,
       csvExportSafe: `${csvLines.join('\n')}\n`,
-      markdownTable: mdTableLines.join('\n'),
+      markdownTable,
       name: srcTable.name,
       rowNotePaths,
       rows: migratedRows,

@@ -1,6 +1,8 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
 import { digestJson, compareStrings } from '../values';
 import { readMigrationArchiveSafe } from './archive';
+import { extractConfluenceEntries } from './confluence';
+import { extractDocxEntries } from './docx';
 import { extractEnexEntries } from './evernote';
 import { migrateNormalizedWorkspace } from './migrate';
 import {
@@ -8,7 +10,6 @@ import {
   extractNotionEntries,
   extractObsidianEntries,
 } from './notes';
-import { extractConfluenceEntries, extractDocxEntries } from './office';
 import {
   UTF8_DECODER_LENIENT,
   resolveMigrationLimits,

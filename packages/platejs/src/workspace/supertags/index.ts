@@ -1,21 +1,34 @@
+export {
+  type SupertagBaseFilterClause,
+  type SupertagBaseFilterOp,
+  type SupertagBaseViewSpec,
+  parseSupertagBaseYaml,
+} from './base-yaml';
 export * from './buttons';
 export {
-  type ExtractSupertagDocumentOptions,
-  type ExtractedSupertagDocumentState,
   type PlanSupertagCellPatchInput,
   type PlanSupertagCellPatchResult,
   type SupertagDocumentRecord,
   type SupertagPropertyPatch,
-  type SupertagPropertySource,
   type SupertagValidationIssue,
   type SupertagValidationResult,
   evaluateDocumentAgainstSchemas,
-  extractInlinePropertiesFromNodes,
-  extractSupertagDocumentState,
   planSupertagCellPatch,
 } from './document';
+export {
+  type ExtractSupertagDocumentOptions,
+  type ExtractedSupertagDocumentState,
+  type SupertagPropertySource,
+  extractInlinePropertiesFromNodes,
+  extractSupertagDocumentState,
+} from './extract';
 export * from './formula';
 export * from './redaction';
+export {
+  expandSupertagDescendants,
+  resolveEffectiveDocSchema,
+  resolveSupertagRegistry,
+} from './schema';
 export {
   type ResolvedEffectiveDocSchema,
   type ResolvedSupertagField,
@@ -34,19 +47,13 @@ export {
   type SupertagSchemaDiagnosticCode,
   type SupertagSchemaRegistry,
   type SupertagSchemaResolutionResult,
-  expandSupertagDescendants,
   isForbiddenPropertyKey,
   normalizePropertyKey,
   normalizeSupertagId,
-  resolveEffectiveDocSchema,
-  resolveSupertagRegistry,
-} from './schema';
+} from './schema-types';
 export {
-  type SupertagBaseFilterClause,
-  type SupertagBaseFilterOp,
   type SupertagBaseViewGroup,
   type SupertagBaseViewResult,
-  type SupertagBaseViewSpec,
   type SupertagGeneratedColumnSpec,
   type SupertagShapeFilter,
   type SupertagShapePrimitive,
@@ -54,5 +61,4 @@ export {
   compileSupertagBaseToShapeFilter,
   deriveSupertagGeneratedColumns,
   evaluateSupertagBaseView,
-  parseSupertagBaseYaml,
 } from './views';

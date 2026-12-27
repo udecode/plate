@@ -9,13 +9,13 @@ import {
   type InlineFormulaLimits,
   evaluateInlineFormula,
 } from './formula';
+import { resolveEffectiveDocSchema } from './schema';
 import {
   type SupertagScalarValue,
   type SupertagSchemaRegistry,
   normalizePropertyKey,
   normalizeSupertagId,
-  resolveEffectiveDocSchema,
-} from './schema';
+} from './schema-types';
 import { getEffectiveDocProperty } from './views';
 
 /** Union of 5 workspace button action shapes in the workspace supertags schema, migration, and query engine. */

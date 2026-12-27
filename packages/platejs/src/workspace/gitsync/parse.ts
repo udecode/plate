@@ -5,24 +5,26 @@ import {
   inferDialect,
   isAtxHeading,
   isListStart,
-  isMdxCommentStart,
-  isMdxEsmStart,
   isReferenceDefLine,
   isSetextUnderline,
-  isStandaloneHtmlCommentStart,
   isTableRow,
   isTableSeparator,
   isThematicBreak,
   matchFenceClose,
   matchFenceOpen,
   parseLeadingFrontmatter,
+  splitLinesPreservingOffsets,
+} from './markdown';
+import {
+  isMdxCommentStart,
+  isMdxEsmStart,
+  isStandaloneHtmlCommentStart,
   parseTopLevelJsxOpenLine,
   scanHtmlCommentBlock,
   scanMdxCommentBlock,
   scanMdxEsmBlock,
   scanMdxJsxBlock,
-  splitLinesPreservingOffsets,
-} from './markdown';
+} from './mdx-scanners';
 import type {
   GitFrontmatterBlock,
   GitSourceDiagnostic,

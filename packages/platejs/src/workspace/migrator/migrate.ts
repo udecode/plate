@@ -1,24 +1,14 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
-import { digestJson, compareStrings } from '../values';
+import { compareStrings, digestJson } from '../values';
 import { exportMigratedVaultZip } from './archive';
 import {
   applyCloudSafeFrontmatterTag,
-  classifyFrontmatterCloudSafeStrict,
   emitStrictFrontmatter,
 } from './cloud-safe';
 import { redactDlpText, scanMigrationDlpMatches } from './dlp';
-import { mapMarkdownProseOnly, sanitizeMarkdownXssAndLinks } from './markdown';
-import {
-  allocateUniqueVaultPath,
-  escapeWikilinkAlias,
-  normalizeLookupKey,
-  sanitizeMigratedVaultPath,
-} from './paths';
-import {
-  UTF8_DECODER_LENIENT,
-  resolveMigrationLimits,
-  UTF8_ENCODER,
-} from './policy';
+import { sanitizeAndRewriteDocBody } from './pipeline-links';
+import { type StagedAsset, stageNormalizedWorkspace } from './pipeline-stage';
+import { UTF8_ENCODER, resolveMigrationLimits } from './policy';
 import { inferMimeTypeFromPath } from './sources';
 import { materializeMigrationTables } from './tables';
 import {
@@ -33,7 +23,6 @@ import {
   type MigrationReport,
   type NormalizedWorkspaceInput,
   type QuarantineFinding,
-  type StrictFrontmatterScalar,
 } from './types';
 
 /** Builds a deterministic vault and migration report from normalized documents, tables and assets. */
@@ -59,197 +48,16 @@ export async function migrateNormalizedWorkspace(
   const quarantine: QuarantineFinding[] = [...(precomputed?.quarantine ?? [])];
   const usedPaths = new Set<string>();
 
-  // Step 1: Allocate collision-safe deterministic vault paths BEFORE link rewriting
-  type StagedDoc = {
-    aliases: string[];
-    body: string;
-    cloudSafeReasons: string[];
-    externalAssetUrls: Set<string>;
-    frontmatter: Record<string, StrictFrontmatterScalar>;
-    isPrivate: boolean;
-    rawMarkdown?: string;
-    sourceId?: string;
-    sourcePath: string;
-    title: string;
-    vaultPath: string;
-  };
-
-  const stagedDocs: StagedDoc[] = [];
-  const docBySourceId = new Map<string, StagedDoc>();
-  const docByLookupKey = new Map<string, StagedDoc[]>();
-
-  const registerLookup = (key: string, doc: StagedDoc) => {
-    const norm = normalizeLookupKey(key);
-    if (!norm) return;
-    const list = docByLookupKey.get(norm) ?? [];
-    if (!list.includes(doc)) {
-      list.push(doc);
-      docByLookupKey.set(norm, list);
-    }
-  };
-
-  const limitedDocs = input.documents.slice(0, limits.maxDocs);
-  if (input.documents.length > limits.maxDocs) {
-    ledger.push({
-      category: 'format',
-      code: 'migration-max-docs-truncated',
-      detail: `Truncated ${input.documents.length - limits.maxDocs} documents past maxDocs (${limits.maxDocs}).`,
-      severity: 'loss',
-      sourcePath: '(workspace)',
-    });
-  }
-
-  for (const src of limitedDocs) {
-    const baseDesired = sanitizeMigratedVaultPath(`${src.title}.md`, {
-      defaultExt: '.md',
-      prefixDir: 'docs',
-    });
-    const alloc = allocateUniqueVaultPath(baseDesired, usedPaths);
-    if (alloc.collided) {
-      ledger.push({
-        category: 'path',
-        code: 'migration-path-collision-disambiguated',
-        detail: `Disambiguated colliding path "${baseDesired}" to "${alloc.path}".`,
-        severity: 'info',
-        sourcePath: src.sourcePath,
-        targetPath: alloc.path,
-      });
-    }
-
-    // Check raw input bytes/frontmatter BEFORE conversion for monotonic CloudSafe preservation
-    const cloudSafeReasons: string[] = [];
-    let isPrivate = false;
-    if (src.rawMarkdown) {
-      const rawCheck = classifyFrontmatterCloudSafeStrict(
-        src.rawMarkdown,
-        cloudSafePolicy
-      );
-      if (!rawCheck.ok) {
-        isPrivate = true;
-        cloudSafeReasons.push(
-          rawCheck.reason === 'frontmatter-malformed'
-            ? 'source-frontmatter-malformed'
-            : 'source-cloudsafe-preserved'
-        );
-      }
-    }
-
-    const fm: Record<string, StrictFrontmatterScalar> = {
-      ...src.frontmatter,
-      source: input.source,
-      title: src.title,
-    };
-    if (src.sourceId) fm.source_id = src.sourceId;
-    if (src.tags && src.tags.length > 0 && !fm.tags) fm.tags = [...src.tags];
-    if (src.created && !fm.created) fm.created = src.created;
-    if (src.updated && !fm.updated) fm.updated = src.updated;
-
-    const staged: StagedDoc = {
-      aliases: [...(src.aliases ?? [])],
-      body: src.body,
-      cloudSafeReasons,
-      externalAssetUrls: new Set(src.externalAssetUrls),
-      frontmatter: fm,
-      isPrivate,
-      rawMarkdown: src.rawMarkdown,
-      sourceId: src.sourceId,
-      sourcePath: src.sourcePath,
-      title: src.title,
-      vaultPath: alloc.path,
-    };
-    stagedDocs.push(staged);
-    if (src.sourceId) {
-      docBySourceId.set(src.sourceId.toLowerCase(), staged);
-    }
-    registerLookup(src.title, staged);
-    registerLookup(src.sourcePath.split('/').pop() ?? src.sourcePath, staged);
-    registerLookup(src.sourcePath, staged);
-    for (const a of staged.aliases) registerLookup(a, staged);
-  }
-
-  // Step 2: Materialize Assets with collision-safe paths
-  type StagedAsset = {
-    bytes?: Uint8Array;
-    cloudSafePrivate: boolean;
-    externalUrl?: string;
-    mimeType: string;
-    referencedByDocs: Set<string>;
-    referencedByPrivateDocs: Set<string>;
-    rehostRequired: boolean;
-    sha256: string;
-    sizeBytes: number;
-    sourcePath: string;
-    vaultPath: string;
-  };
-
-  const stagedAssets: StagedAsset[] = [];
-  const assetBySourcePath = new Map<string, StagedAsset>();
-  const assetByBaseName = new Map<string, StagedAsset>();
-
-  for (const srcAsset of (input.assets ?? []).slice(0, limits.maxAssets)) {
-    const assetBytes = srcAsset.bytes;
-    if (assetBytes && assetBytes.byteLength > limits.maxAssetBytes) {
-      ledger.push({
-        category: 'asset',
-        code: 'migration-asset-exceeds-limit',
-        detail: `Skipped asset exceeding maxAssetBytes (${limits.maxAssetBytes}).`,
-        severity: 'warning',
-        sourcePath: srcAsset.sourcePath,
-      });
-      continue;
-    }
-    const desired = sanitizeMigratedVaultPath(srcAsset.sourcePath, {
-      prefixDir: 'assets',
-    });
-    const alloc = allocateUniqueVaultPath(desired, usedPaths);
-    const sha = assetBytes
-      ? sha256HexSync(assetBytes)
-      : sha256HexSync(srcAsset.externalUrl ?? srcAsset.sourcePath);
-    let cloudSafePrivate = false;
-
-    // Scan text-like assets (.txt, .csv, .svg, .pem, .json) for DLP hits
-    if (
-      assetBytes &&
-      /\.(txt|csv|svg|pem|json|md|xml|env)$/i.test(srcAsset.sourcePath)
-    ) {
-      const assetText = UTF8_DECODER_LENIENT.decode(assetBytes);
-      const hits = scanMigrationDlpMatches(assetText, dlpDetectors);
-      if (hits.length > 0) {
-        cloudSafePrivate = true;
-        quarantine.push({
-          action: 'auto-tagged-private',
-          category: 'dlp-pii',
-          code: 'migration-asset-dlp-private',
-          count: hits.length,
-          detector: hits[0].detector,
-          offsets: hits.slice(0, 8).map((h) => h.start),
-          sourcePath: srcAsset.sourcePath,
-          targetPath: alloc.path,
-        });
-      }
-    }
-
-    const staged: StagedAsset = {
-      bytes: assetBytes,
-      cloudSafePrivate,
-      externalUrl: srcAsset.externalUrl,
-      mimeType: srcAsset.mimeType ?? inferMimeTypeFromPath(alloc.path),
-      referencedByDocs: new Set<string>(),
-      referencedByPrivateDocs: new Set<string>(),
-      rehostRequired: Boolean(srcAsset.externalUrl && !assetBytes),
-      sha256: sha,
-      sizeBytes: assetBytes?.byteLength ?? 0,
-      sourcePath: srcAsset.sourcePath,
-      vaultPath: alloc.path,
-    };
-    stagedAssets.push(staged);
-    assetBySourcePath.set(srcAsset.sourcePath.toLowerCase(), staged);
-    assetBySourcePath.set(alloc.path.toLowerCase(), staged);
-    const base = (
-      srcAsset.sourcePath.split('/').pop() ?? srcAsset.sourcePath
-    ).toLowerCase();
-    if (!assetByBaseName.has(base)) assetByBaseName.set(base, staged);
-  }
+  // Steps 1-2: Allocate deterministic vault paths and stage docs + assets
+  const workspace = stageNormalizedWorkspace({
+    cloudSafePolicy,
+    dlpDetectors,
+    input,
+    ledger,
+    limits,
+    quarantine,
+    usedPaths,
+  });
 
   // Step 3: Materialize Records Tables (typed columns + row-notes + .base YAML + CWE-1236)
   const { records, rowNoteDocs } = materializeMigrationTables({
@@ -278,231 +86,20 @@ export async function migrateNormalizedWorkspace(
   }> = [];
   const documents: MigratedDocument[] = [];
 
-  const resolveLinkTarget = (
-    rawTarget: string
-  ):
-    | Readonly<{ kind: 'ambiguous'; candidates: readonly string[] }>
-    | Readonly<{ kind: 'asset'; asset: StagedAsset }>
-    | Readonly<{ kind: 'broken' }>
-    | Readonly<{ kind: 'doc'; doc: StagedDoc }> => {
-    const decoded = (() => {
-      try {
-        return decodeURIComponent(rawTarget.trim());
-      } catch {
-        return rawTarget.trim();
-      }
-    })();
-
-    // Check Notion 32-hex UUID in target or notion.so URL
-    const uuidMatch =
-      /([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(
-        decoded
-      );
-    if (uuidMatch) {
-      const compactId = uuidMatch[1].replaceAll('-', '').toLowerCase();
-      const byId = docBySourceId.get(compactId);
-      if (byId) return { doc: byId, kind: 'doc' };
-    }
-
-    // Check Confluence page ID _12345.html
-    const confIdMatch = /_(\d+)\.html?$/i.exec(decoded);
-    if (confIdMatch) {
-      const byId = docBySourceId.get(confIdMatch[1]);
-      if (byId) return { doc: byId, kind: 'doc' };
-    }
-
-    // Check asset lookup
-    const cleanAssetKey = decoded.replace(/^\.\//, '').toLowerCase();
-    const assetMatch =
-      assetBySourcePath.get(cleanAssetKey) ??
-      assetByBaseName.get(cleanAssetKey.split('/').pop() ?? cleanAssetKey);
-    if (assetMatch) return { asset: assetMatch, kind: 'asset' };
-
-    // Strip heading / block anchor before doc lookup
-    const baseTarget = decoded.split('#')[0] ?? decoded;
-    const norm = normalizeLookupKey(baseTarget);
-    const candidates = docByLookupKey.get(norm);
-    if (candidates && candidates.length === 1) {
-      return { doc: candidates[0], kind: 'doc' };
-    }
-    if (candidates && candidates.length > 1) {
-      return {
-        candidates: candidates.map((c) => c.vaultPath).sort(compareStrings),
-        kind: 'ambiguous',
-      };
-    }
-    return { kind: 'broken' };
-  };
-
-  for (const staged of stagedDocs) {
+  for (const staged of workspace.stagedDocs) {
     const docRewrittenLinks: MigrationLinkRewrite[] = [];
     const docAssets = new Set<string>();
 
-    // Sanitize XSS / SSRF in prose (skipping code blocks)
-    let body = sanitizeMarkdownXssAndLinks(
-      staged.body,
-      staged.sourcePath,
-      quarantine,
+    let body = sanitizeAndRewriteDocBody({
+      ambiguousLinks,
+      brokenLinks,
+      docAssets,
+      docRewrittenLinks,
       ledger,
-      staged.externalAssetUrls
-    );
-
-    // Rewrite relative Markdown links [text](relative.md / .html / .docx) and ![[embeds]] / [[wikilinks]] in prose only
-    body = mapMarkdownProseOnly(body, (prose) => {
-      // 1. Rewrite ![[embed]] and [[wikilink]]
-      let next = prose.replaceAll(
-        /(!?)\[\[([^\]\n]+)\]\]/g,
-        (full, bang: string, inner: string) => {
-          const pipeIdx = inner.indexOf('|');
-          const rawTarget = (
-            pipeIdx !== -1 ? inner.slice(0, pipeIdx) : inner
-          ).trim();
-          const rawAlias =
-            pipeIdx !== -1 ? inner.slice(pipeIdx + 1).trim() : '';
-          const hashIdx = rawTarget.indexOf('#');
-          const pagePart =
-            hashIdx !== -1 ? rawTarget.slice(0, hashIdx) : rawTarget;
-          const anchorPart = hashIdx !== -1 ? rawTarget.slice(hashIdx) : '';
-
-          const res = resolveLinkTarget(pagePart);
-          if (res.kind === 'asset') {
-            docAssets.add(res.asset.vaultPath);
-            const aliasSuffix = rawAlias ? `|${rawAlias}` : '';
-            const rewritten = `${bang}[[${res.asset.vaultPath}${aliasSuffix}]]`;
-            docRewrittenLinks.push({
-              from: full,
-              resolvedPath: res.asset.vaultPath,
-              status: 'resolved',
-              to: rewritten,
-            });
-            return rewritten;
-          }
-          if (res.kind === 'doc') {
-            const targetSlug = res.doc.vaultPath.replace(/\.md$/i, '');
-            const aliasSuffix = rawAlias
-              ? `|${escapeWikilinkAlias(rawAlias)}`
-              : '';
-            const rewritten = `${bang}[[${targetSlug}${anchorPart}${aliasSuffix}]]`;
-            resolvedLinks.push({
-              fromDoc: staged.vaultPath,
-              target: rawTarget,
-              toDoc: res.doc.vaultPath,
-            });
-            docRewrittenLinks.push({
-              from: full,
-              resolvedPath: res.doc.vaultPath,
-              status: 'resolved',
-              to: rewritten,
-            });
-            return rewritten;
-          }
-          if (res.kind === 'ambiguous') {
-            ambiguousLinks.push({
-              candidates: res.candidates,
-              fromDoc: staged.vaultPath,
-              target: rawTarget,
-            });
-            docRewrittenLinks.push({
-              from: full,
-              status: 'ambiguous',
-              to: full,
-            });
-            ledger.push({
-              category: 'link',
-              code: 'migration-ambiguous-wikilink',
-              detail: `Ambiguous link "${rawTarget}" matched ${res.candidates.length} targets.`,
-              severity: 'warning',
-              sourcePath: staged.sourcePath,
-              targetPath: staged.vaultPath,
-            });
-            return full;
-          }
-          brokenLinks.push({
-            fromDoc: staged.vaultPath,
-            target: rawTarget,
-          });
-          docRewrittenLinks.push({
-            from: full,
-            status: 'broken',
-            to: full,
-          });
-          ledger.push({
-            category: 'link',
-            code: 'migration-broken-wikilink',
-            detail: `Unresolved wikilink target "${rawTarget}".`,
-            severity: 'loss',
-            sourcePath: staged.sourcePath,
-            targetPath: staged.vaultPath,
-          });
-          return full;
-        }
-      );
-
-      // 2. Rewrite Markdown links [label](target) & images ![alt](target) pointing to local docs/assets or notion.so UUIDs
-      next = next.replaceAll(
-        /(!?)\[([^\]]*)\]\((<[^>]+>|[^)\s]+)\)/g,
-        (full, bang: string, label: string, rawHref: string) => {
-          const href =
-            rawHref.startsWith('<') && rawHref.endsWith('>')
-              ? rawHref.slice(1, -1)
-              : rawHref;
-          const isExternalHttp = /^https?:\/\//i.test(href);
-          const isNotionUrl = /^https?:\/\/(?:www\.)?notion\.so\//i.test(href);
-          if (isExternalHttp && !isNotionUrl) {
-            return full;
-          }
-          if (href.startsWith('mailto:') || href.startsWith('#')) return full;
-
-          const res = resolveLinkTarget(href);
-          if (res.kind === 'asset') {
-            docAssets.add(res.asset.vaultPath);
-            const rewritten = `${bang}[[${res.asset.vaultPath}${label ? `|${escapeWikilinkAlias(label)}` : ''}]]`;
-            docRewrittenLinks.push({
-              from: full,
-              resolvedPath: res.asset.vaultPath,
-              status: 'resolved',
-              to: rewritten,
-            });
-            return rewritten;
-          }
-          if (res.kind === 'doc') {
-            const targetSlug = res.doc.vaultPath.replace(/\.md$/i, '');
-            const alias =
-              label.trim() &&
-              label.trim().toLowerCase() !== res.doc.title.toLowerCase()
-                ? `|${escapeWikilinkAlias(label)}`
-                : '';
-            const rewritten = `${bang}[[${targetSlug}${alias}]]`;
-            resolvedLinks.push({
-              fromDoc: staged.vaultPath,
-              target: href,
-              toDoc: res.doc.vaultPath,
-            });
-            docRewrittenLinks.push({
-              from: full,
-              resolvedPath: res.doc.vaultPath,
-              status: 'resolved',
-              to: rewritten,
-            });
-            return rewritten;
-          }
-          if (!isExternalHttp) {
-            brokenLinks.push({ fromDoc: staged.vaultPath, target: href });
-            docRewrittenLinks.push({ from: full, status: 'broken', to: full });
-            ledger.push({
-              category: 'link',
-              code: 'migration-broken-relative-link',
-              detail: `Unresolved relative link "${href}".`,
-              severity: 'loss',
-              sourcePath: staged.sourcePath,
-              targetPath: staged.vaultPath,
-            });
-          }
-          return full;
-        }
-      );
-
-      return next;
+      quarantine,
+      resolvedLinks,
+      staged,
+      workspace,
     });
 
     // Emit strict frontmatter (namespacing user properties that collide with CloudSafe policy keys)
@@ -552,16 +149,11 @@ export async function migrateNormalizedWorkspace(
         targetPath: staged.vaultPath,
       });
 
-      if (dlpAction === 'redact') {
-        body = redactDlpText(body, scanMigrationDlpMatches(body, dlpDetectors));
-        const reEmitted = emitStrictFrontmatter(staged.frontmatter, body, {
-          cloudSafePolicy,
-          namespaceImportedPolicyKeys: true,
-        });
-        finalMarkdown = reEmitted.markdown;
-        finalFields = reEmitted.fields;
-      } else if (dlpAction === 'block') {
-        body = '> [!warning] Document quarantined due to DLP policy match.';
+      if (dlpAction === 'redact' || dlpAction === 'block') {
+        body =
+          dlpAction === 'redact'
+            ? redactDlpText(body, scanMigrationDlpMatches(body, dlpDetectors))
+            : '> [!warning] Document quarantined due to DLP policy match.';
         const reEmitted = emitStrictFrontmatter(staged.frontmatter, body, {
           cloudSafePolicy,
           namespaceImportedPolicyKeys: true,
@@ -583,7 +175,7 @@ export async function migrateNormalizedWorkspace(
 
     // Propagate privacy to every referenced asset (blocks cloud R2 re-hosting of private assets)
     for (const assetPath of docAssets) {
-      const assetObj = assetBySourcePath.get(assetPath.toLowerCase());
+      const assetObj = workspace.assetBySourcePath.get(assetPath.toLowerCase());
       if (assetObj) {
         assetObj.referencedByDocs.add(staged.vaultPath);
         if (staged.isPrivate) {
@@ -593,9 +185,9 @@ export async function migrateNormalizedWorkspace(
       }
     }
 
-    // Register any external URLs referenced by this doc as assets needing re-hosting (unless doc is private!)
+    // Register any external URLs referenced by this doc as assets needing re-hosting (unless doc is private)
     for (const extUrl of staged.externalAssetUrls) {
-      const existing = assetBySourcePath.get(extUrl.toLowerCase());
+      const existing = workspace.assetBySourcePath.get(extUrl.toLowerCase());
       if (existing) {
         existing.referencedByDocs.add(staged.vaultPath);
         if (staged.isPrivate) {
@@ -619,8 +211,8 @@ export async function migrateNormalizedWorkspace(
           sourcePath: extUrl,
           vaultPath: `assets/external-${sha256.slice(0, 12)}.bin`,
         };
-        stagedAssets.push(extAsset);
-        assetBySourcePath.set(extUrl.toLowerCase(), extAsset);
+        workspace.stagedAssets.push(extAsset);
+        workspace.assetBySourcePath.set(extUrl.toLowerCase(), extAsset);
       }
     }
 
@@ -643,7 +235,6 @@ export async function migrateNormalizedWorkspace(
     });
   }
 
-  // Append materialized row-note docs so .base views resolve real workspace docs
   for (const rowDoc of rowNoteDocs) {
     documents.push(rowDoc);
   }
@@ -671,7 +262,6 @@ export async function migrateNormalizedWorkspace(
           cloudSafePolicy,
           namespaceImportedPolicyKeys: true,
         });
-        // Re-scan AI output for DLP hits
         const postHits = scanMigrationDlpMatches(
           reEmitted.markdown,
           dlpDetectors
@@ -701,11 +291,10 @@ export async function migrateNormalizedWorkspace(
     }
   }
 
-  // Sort deterministically
   documents.sort((a, b) => compareStrings(a.vaultPath, b.vaultPath));
   records.sort((a, b) => compareStrings(a.basePath, b.basePath));
 
-  const finalAssets: MigratedAsset[] = stagedAssets
+  const finalAssets: MigratedAsset[] = workspace.stagedAssets
     .map((a) => ({
       ...(a.bytes ? { bytes: a.bytes } : {}),
       cloudSafePrivate: a.cloudSafePrivate,
@@ -723,7 +312,6 @@ export async function migrateNormalizedWorkspace(
     }))
     .sort((a, b) => compareStrings(a.vaultPath, b.vaultPath));
 
-  // Build artifact manifest (binds every emitted file's exact bytes & CloudSafe flag)
   const manifest: MigrationArtifactManifestEntry[] = [];
   for (const d of documents) {
     manifest.push({

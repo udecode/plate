@@ -1,10 +1,15 @@
-import { isRecord, isPrototypeKey } from '../values';
+import { isPrototypeKey } from '../values';
 import { clampInt } from './fields';
+import { type SyncedDocumentLike, unwrapDocumentTarget } from './graph';
 import {
-  SYNCED_COMPONENT_STATE_TYPE,
-  type SyncedDocumentLike,
-  unwrapDocumentTarget,
-} from './graph';
+  DEFAULT_SKIP_MENTION_TYPES,
+  type ExtractedMentionBlock,
+  collectMentionBlocksFromNodes,
+  extractSnippet,
+  findBestSemanticWindow,
+  findPhraseOccurrences,
+  tokenizeWithSpans,
+} from './mentions-tokenize';
 
 /** Allowed synced transclusion scope values ('block' | 'document' | 'section') in the workspace synced block graph, projection, and voting engine. */
 export type SyncedTransclusionScope = 'block' | 'document' | 'section';
@@ -134,269 +139,44 @@ export function parseSyncedDocUrl(raw: string): ParsedSyncedDocUrl | null {
   };
 }
 
-const MENTION_STOPWORDS = new Set([
-  'a',
-  'about',
-  'after',
-  'all',
-  'an',
-  'and',
-  'are',
-  'as',
-  'at',
-  'be',
-  'been',
-  'before',
-  'but',
-  'by',
-  'can',
-  'did',
-  'do',
-  'does',
-  'for',
-  'from',
-  'had',
-  'has',
-  'have',
-  'how',
-  'if',
-  'in',
-  'into',
-  'is',
-  'it',
-  'its',
-  'must',
-  'no',
-  'not',
-  'of',
-  'on',
-  'once',
-  'or',
-  'our',
-  'over',
-  'per',
-  'so',
-  'that',
-  'the',
-  'their',
-  'this',
-  'to',
-  'under',
-  'via',
-  'was',
-  'we',
-  'were',
-  'when',
-  'where',
-  'which',
-  'who',
-  'why',
-  'will',
-  'with',
-  'you',
-  'your',
-]);
+const makeCandidate = (
+  doc: UnlinkedMentionDocument,
+  block: ExtractedMentionBlock,
+  target: UnlinkedMentionTarget,
+  hit: Readonly<{
+    confidence: number;
+    end: number;
+    matchKind: UnlinkedMentionMatchKind;
+    matchedText: string;
+    reason: string;
+    start: number;
+  }>
+): UnlinkedMentionCandidate => ({
+  ...(block.blockId !== undefined ? { blockId: block.blockId } : {}),
+  blockPath: block.blockPath,
+  confidence: hit.confidence,
+  endOffset: hit.end,
+  id: `${doc.documentId}:${block.rootKey ?? 'main'}:${block.blockPath.join('.')}:${hit.start}:${target.docId}`,
+  matchKind: hit.matchKind,
+  matchedText: hit.matchedText,
+  reason: hit.reason,
+  ...(block.rootKey !== undefined ? { rootKey: block.rootKey } : {}),
+  snippet: extractSnippet(block.fullText, hit.start, hit.end),
+  sourceDocId: doc.documentId,
+  sourceTitle: doc.title,
+  startOffset: hit.start,
+  targetDocId: target.docId,
+  targetTitle: target.title,
+});
 
-const DEFAULT_SKIP_MENTION_TYPES = new Set([
-  'code_block',
-  'codeBlock',
-  SYNCED_COMPONENT_STATE_TYPE,
-]);
-
-const LINK_CONTAINER_TYPES = new Set(['a', 'link', 'mention', 'reference']);
-
-const isWordChar = (ch: string | undefined): boolean =>
-  ch !== undefined && /[A-Za-z0-9_]/.test(ch);
-
-const stemMentionToken = (raw: string): string => {
-  let token = raw.toLowerCase();
-  if (token.endsWith("'s")) token = token.slice(0, -2);
-  if (token.length >= 6 && token.endsWith('ies')) {
-    token = `${token.slice(0, -3)}y`;
-  } else if (token.length >= 6 && token.endsWith('ing')) {
-    token = token.slice(0, -3);
-  } else if (token.length >= 5 && token.endsWith('ed')) {
-    token = token.slice(0, -2);
-  } else if (token.length >= 5 && token.endsWith('es')) {
-    token = token.slice(0, -2);
-  } else if (
-    token.length >= 4 &&
-    token.endsWith('s') &&
-    !token.endsWith('ss')
-  ) {
-    token = token.slice(0, -1);
-  }
-  return token;
-};
-
-type TokenSpan = Readonly<{
-  end: number;
-  raw: string;
-  start: number;
-  stem: string;
-}>;
-
-const tokenizeWithSpans = (text: string): TokenSpan[] => {
-  const out: TokenSpan[] = [];
-  const re = /[A-Za-z0-9][A-Za-z0-9'-]*/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    const raw = match[0];
-    const lower = raw.toLowerCase();
-    if (lower.length < 2 || MENTION_STOPWORDS.has(lower)) continue;
-    const stem = stemMentionToken(lower);
-    if (stem.length < 2 || MENTION_STOPWORDS.has(stem)) continue;
-    out.push({
-      end: match.index + raw.length,
-      raw,
-      start: match.index,
-      stem,
-    });
-  }
-  return out;
-};
-
-type PlainSegment = Readonly<{
-  end: number;
-  start: number;
-  text: string;
-}>;
-
-type ExtractedMentionBlock = Readonly<{
-  blockId?: string;
-  blockPath: readonly number[];
-  fullText: string;
-  plainSegments: readonly PlainSegment[];
-  rootKey?: string;
-}>;
-
-const collectMentionBlocksFromNodes = (
-  nodes: readonly unknown[],
-  skipTypes: ReadonlySet<string>,
-  rootKey: string | undefined,
-  parentPath: readonly number[],
-  out: ExtractedMentionBlock[]
-): void => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isRecord(node)) continue;
-    const type = typeof node.type === 'string' ? node.type : '';
-    if (skipTypes.has(type)) continue;
-    if (!Array.isArray(node.children)) continue;
-
-    const currentPath = [...parentPath, i];
-    const hasBlockChildren = node.children.some(
-      (child) =>
-        isRecord(child) &&
-        typeof child.type === 'string' &&
-        !LINK_CONTAINER_TYPES.has(child.type) &&
-        Array.isArray(child.children)
-    );
-
-    if (hasBlockChildren) {
-      collectMentionBlocksFromNodes(
-        node.children,
-        skipTypes,
-        rootKey,
-        currentPath,
-        out
-      );
-      continue;
-    }
-
-    const segments: PlainSegment[] = [];
-    let fullText = '';
-
-    const walkInlines = (inlines: readonly unknown[], insideLink: boolean) => {
-      for (const child of inlines) {
-        if (!isRecord(child)) continue;
-        if (typeof child.text === 'string') {
-          const start = fullText.length;
-          fullText += child.text;
-          const end = fullText.length;
-          const isLinkedLeaf =
-            insideLink ||
-            (typeof child.url === 'string' && child.url.length > 0);
-          if (!isLinkedLeaf && child.text.length > 0) {
-            const prev = segments.at(-1);
-            if (prev && prev.end === start) {
-              segments[segments.length - 1] = {
-                end,
-                start: prev.start,
-                text: prev.text + child.text,
-              };
-            } else {
-              segments.push({ end, start, text: child.text });
-            }
-          }
-          continue;
-        }
-        const childType = typeof child.type === 'string' ? child.type : '';
-        if (Array.isArray(child.children)) {
-          walkInlines(
-            child.children,
-            insideLink ||
-              LINK_CONTAINER_TYPES.has(childType) ||
-              (typeof child.url === 'string' && child.url.length > 0)
-          );
-        }
-      }
-    };
-
-    walkInlines(node.children, false);
-    if (segments.length > 0 && fullText.trim().length > 0) {
-      out.push({
-        ...(typeof node.id === 'string' && node.id.length > 0
-          ? { blockId: node.id }
-          : {}),
-        blockPath: currentPath,
-        fullText,
-        plainSegments: segments,
-        ...(rootKey !== undefined ? { rootKey } : {}),
-      });
-    }
-  }
-};
-
-const extractSnippet = (text: string, start: number, end: number): string => {
-  const pad = 42;
-  const from = Math.max(0, start - pad);
-  const to = Math.min(text.length, end + pad);
-  const prefix = from > 0 ? '...' : '';
-  const suffix = to < text.length ? '...' : '';
-  return `${prefix}${text.slice(from, to).trim()}${suffix}`;
-};
-
-const findPhraseOccurrences = (
-  segment: PlainSegment,
-  phrase: string
-): Array<{ end: number; matchedText: string; start: number }> => {
-  const needle = phrase.trim();
-  if (needle.length < 3) return [];
-  const lowerHay = segment.text.toLowerCase();
-  const lowerNeedle = needle.toLowerCase();
-  const hits: Array<{ end: number; matchedText: string; start: number }> = [];
-  let cursor = 0;
-
-  while (cursor <= lowerHay.length - lowerNeedle.length) {
-    const idx = lowerHay.indexOf(lowerNeedle, cursor);
-    if (idx === -1) break;
-    const before = idx > 0 ? segment.text[idx - 1] : undefined;
-    const after =
-      idx + lowerNeedle.length < segment.text.length
-        ? segment.text[idx + lowerNeedle.length]
-        : undefined;
-    if (!isWordChar(before) && !isWordChar(after)) {
-      hits.push({
-        end: segment.start + idx + lowerNeedle.length,
-        matchedText: segment.text.slice(idx, idx + lowerNeedle.length),
-        start: segment.start + idx,
-      });
-    }
-    cursor = idx + lowerNeedle.length;
-  }
-  return hits;
-};
+const compareCandidates = (
+  a: UnlinkedMentionCandidate,
+  b: UnlinkedMentionCandidate
+): number =>
+  b.confidence - a.confidence ||
+  a.sourceDocId.localeCompare(b.sourceDocId) ||
+  a.targetDocId.localeCompare(b.targetDocId) ||
+  a.startOffset - b.startOffset;
 
 /** Evaluates find workspace unlinked mentions in the workspace synced block graph, projection, and voting engine. */
 export function findWorkspaceUnlinkedMentions(
@@ -507,53 +287,31 @@ export function findWorkspaceUnlinkedMentions(
         for (const segment of block.plainSegments) {
           for (const hit of findPhraseOccurrences(segment, target.title)) {
             matchedBlockForTarget = true;
-            blockMatches.push({
-              ...(block.blockId !== undefined
-                ? { blockId: block.blockId }
-                : {}),
-              blockPath: block.blockPath,
-              confidence: 0.98,
-              endOffset: hit.end,
-              id: `${doc.documentId}:${block.rootKey ?? 'main'}:${block.blockPath.join('.')}:${hit.start}:${target.docId}`,
-              matchKind: 'exact',
-              matchedText: hit.matchedText,
-              reason: `Exact title match for "${target.title}"`,
-              ...(block.rootKey !== undefined
-                ? { rootKey: block.rootKey }
-                : {}),
-              snippet: extractSnippet(block.fullText, hit.start, hit.end),
-              sourceDocId: doc.documentId,
-              sourceTitle: doc.title,
-              startOffset: hit.start,
-              targetDocId: target.docId,
-              targetTitle: target.title,
-            });
+            blockMatches.push(
+              makeCandidate(doc, block, target, {
+                confidence: 0.98,
+                end: hit.end,
+                matchKind: 'exact',
+                matchedText: hit.matchedText,
+                reason: `Exact title match for "${target.title}"`,
+                start: hit.start,
+              })
+            );
           }
 
           for (const alias of target.aliases ?? []) {
             for (const hit of findPhraseOccurrences(segment, alias)) {
               matchedBlockForTarget = true;
-              blockMatches.push({
-                ...(block.blockId !== undefined
-                  ? { blockId: block.blockId }
-                  : {}),
-                blockPath: block.blockPath,
-                confidence: 0.9,
-                endOffset: hit.end,
-                id: `${doc.documentId}:${block.rootKey ?? 'main'}:${block.blockPath.join('.')}:${hit.start}:${target.docId}`,
-                matchKind: 'alias',
-                matchedText: hit.matchedText,
-                reason: `Matches alias "${alias}" of "${target.title}"`,
-                ...(block.rootKey !== undefined
-                  ? { rootKey: block.rootKey }
-                  : {}),
-                snippet: extractSnippet(block.fullText, hit.start, hit.end),
-                sourceDocId: doc.documentId,
-                sourceTitle: doc.title,
-                startOffset: hit.start,
-                targetDocId: target.docId,
-                targetTitle: target.title,
-              });
+              blockMatches.push(
+                makeCandidate(doc, block, target, {
+                  confidence: 0.9,
+                  end: hit.end,
+                  matchKind: 'alias',
+                  matchedText: hit.matchedText,
+                  reason: `Matches alias "${alias}" of "${target.title}"`,
+                  start: hit.start,
+                })
+              );
             }
           }
 
@@ -561,100 +319,24 @@ export function findWorkspaceUnlinkedMentions(
             continue;
           }
 
-          const tokens = tokenizeWithSpans(segment.text);
-          if (tokens.length === 0) continue;
-
-          let bestWindow:
-            | {
-                end: number;
-                matchedTerms: string[];
-                score: number;
-                start: number;
-              }
-            | undefined;
-
-          for (let i = 0; i < tokens.length; i += 1) {
-            const first = tokens[i];
-            if (!first || !stems.has(first.stem)) continue;
-
-            const windowEndIdx = Math.min(tokens.length - 1, i + 7);
-            const matchedStems = new Set<string>([first.stem]);
-            const matchedRaw: string[] = [first.raw.toLowerCase()];
-            let lastMatchedIdx = i;
-            let weightedSum = stemIdf(first.stem);
-            let keywordHits = keywordStems.has(first.stem) ? 1 : 0;
-
-            for (let j = i + 1; j <= windowEndIdx; j += 1) {
-              const tok = tokens[j];
-              if (!tok || !stems.has(tok.stem)) continue;
-              if (!matchedStems.has(tok.stem)) {
-                matchedStems.add(tok.stem);
-                matchedRaw.push(tok.raw.toLowerCase());
-                weightedSum += stemIdf(tok.stem);
-                if (keywordStems.has(tok.stem)) keywordHits += 1;
-              }
-              lastMatchedIdx = j;
-            }
-
-            if (matchedStems.size < 2 && keywordHits === 0) continue;
-            if (matchedStems.size < 2 && first.raw.length < 6) continue;
-
-            const spanTokens = lastMatchedIdx - i + 1;
-            const density = matchedStems.size / Math.max(1, spanTokens);
-            const coverage = matchedStems.size / Math.min(4, stems.size);
-            const idfBoost = Math.min(1, weightedSum / 3.2);
-            const rawScore =
-              0.42 +
-              0.24 * Math.min(1, coverage) +
-              0.14 * density +
-              0.06 * idfBoost;
-            const score = Math.round(Math.min(0.86, rawScore) * 100) / 100;
-
-            if (
-              score >= minSemanticScore &&
-              (!bestWindow || score > bestWindow.score)
-            ) {
-              const lastTok = tokens[lastMatchedIdx] ?? first;
-              bestWindow = {
-                end: segment.start + lastTok.end,
-                matchedTerms: matchedRaw.slice(0, 3),
-                score,
-                start: segment.start + first.start,
-              };
-            }
-          }
-
+          const bestWindow = findBestSemanticWindow(
+            segment,
+            stems,
+            keywordStems,
+            stemIdf,
+            minSemanticScore
+          );
           if (bestWindow) {
-            const localStart = bestWindow.start - segment.start;
-            const localEnd = bestWindow.end - segment.start;
-            const matchedText = segment.text.slice(localStart, localEnd).trim();
-            if (matchedText.length >= 3) {
-              blockMatches.push({
-                ...(block.blockId !== undefined
-                  ? { blockId: block.blockId }
-                  : {}),
-                blockPath: block.blockPath,
+            blockMatches.push(
+              makeCandidate(doc, block, target, {
                 confidence: bestWindow.score,
-                endOffset: bestWindow.end,
-                id: `${doc.documentId}:${block.rootKey ?? 'main'}:${block.blockPath.join('.')}:${bestWindow.start}:${target.docId}`,
+                end: bestWindow.end,
                 matchKind: 'semantic',
-                matchedText,
+                matchedText: bestWindow.matchedText,
                 reason: `Semantic overlap with "${target.title}" (${bestWindow.matchedTerms.join(', ')})`,
-                ...(block.rootKey !== undefined
-                  ? { rootKey: block.rootKey }
-                  : {}),
-                snippet: extractSnippet(
-                  block.fullText,
-                  bestWindow.start,
-                  bestWindow.end
-                ),
-                sourceDocId: doc.documentId,
-                sourceTitle: doc.title,
-                startOffset: bestWindow.start,
-                targetDocId: target.docId,
-                targetTitle: target.title,
-              });
-            }
+                start: bestWindow.start,
+              })
+            );
           }
         }
       }
@@ -684,13 +366,7 @@ export function findWorkspaceUnlinkedMentions(
     }
   }
 
-  candidates.sort(
-    (a, b) =>
-      b.confidence - a.confidence ||
-      a.sourceDocId.localeCompare(b.sourceDocId) ||
-      a.targetDocId.localeCompare(b.targetDocId) ||
-      a.startOffset - b.startOffset
-  );
+  candidates.sort(compareCandidates);
 
   return candidates.slice(0, maxResults);
 }
@@ -732,11 +408,5 @@ export function rankUnlinkedMentionCandidates(
           : {}),
       };
     })
-    .sort(
-      (a, b) =>
-        b.confidence - a.confidence ||
-        a.sourceDocId.localeCompare(b.sourceDocId) ||
-        a.targetDocId.localeCompare(b.targetDocId) ||
-        a.startOffset - b.startOffset
-    );
+    .sort(compareCandidates);
 }

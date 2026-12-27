@@ -1,9 +1,9 @@
+import { parseFrontmatterFields } from './frontmatter-parse';
 import {
   YAML_BOOL_RE,
   YAML_NUMBER_RE,
-  parseFrontmatterFields,
   patchFrontmatterRaw,
-} from './frontmatter';
+} from './frontmatter-patch';
 import { parseGitSourceDocument } from './parse';
 import type {
   GitFrontmatterBlock,

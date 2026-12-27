@@ -1,277 +1,15 @@
-import type {
-  InlineFormulaErrorCode,
-  InlineFormulaLimits,
-  InlineFormulaValue,
-} from './formula';
+import {
+  FORBIDDEN_FORMULA_IDENTS,
+  type FormulaAst,
+  FormulaLimitError,
+  type FormulaToken,
+  type InlineFormulaLimits,
+} from './formula-lex';
 import {
   isForbiddenPropertyKey,
   normalizeSupertagId,
   normalizeZero,
-} from './schema';
-
-const FORBIDDEN_FORMULA_IDENTS = new Set<string>([
-  'Function',
-  '__defineGetter__',
-  '__defineSetter__',
-  '__lookupGetter__',
-  '__lookupSetter__',
-  '__proto__',
-  'constructor',
-  'document',
-  'eval',
-  'fetch',
-  'global',
-  'globalThis',
-  'import',
-  'process',
-  'prototype',
-  'require',
-  'self',
-  'window',
-]);
-
-const DEFAULT_FORMULA_LIMITS: Required<InlineFormulaLimits> = {
-  maxAstDepth: 16,
-  maxAstNodes: 128,
-  maxExpressionLength: 512,
-  maxOutputBytes: 4096,
-  maxSteps: 2000,
-};
-
-const HARD_FORMULA_LIMITS: Required<InlineFormulaLimits> = {
-  maxAstDepth: 24,
-  maxAstNodes: 256,
-  maxExpressionLength: 1024,
-  maxOutputBytes: 8192,
-  maxSteps: 5000,
-};
-
-type FormulaTokenKind =
-  | 'comma'
-  | 'dot'
-  | 'eof'
-  | 'ident'
-  | 'lparen'
-  | 'number'
-  | 'op'
-  | 'rparen'
-  | 'string'
-  | 'tag';
-
-interface FormulaToken {
-  readonly kind: FormulaTokenKind;
-  readonly value: string;
-}
-
-export type FormulaAst =
-  | Readonly<{
-      kind: 'binary';
-      left: FormulaAst;
-      op: string;
-      right: FormulaAst;
-    }>
-  | Readonly<{ args: readonly FormulaAst[]; callee: string; kind: 'call' }>
-  | Readonly<{ kind: 'literal'; value: InlineFormulaValue }>
-  | Readonly<{ field: string; kind: 'prop'; object: string }>
-  | Readonly<{
-      aggregate: 'avg' | 'count' | 'max' | 'min' | 'sum';
-      field?: string;
-      kind: 'aggregate';
-      tag: string;
-      where?: FormulaAst;
-    }>
-  | Readonly<{ kind: 'unary'; op: string; operand: FormulaAst }>;
-
-export class FormulaLimitError extends Error {
-  readonly code: InlineFormulaErrorCode;
-  constructor(code: InlineFormulaErrorCode, message: string) {
-    super(message);
-    this.name = 'FormulaLimitError';
-    this.code = code;
-  }
-}
-
-export const resolveFormulaLimits = (
-  limits?: InlineFormulaLimits
-): Required<InlineFormulaLimits> => ({
-  maxAstDepth: Math.max(
-    1,
-    Math.min(
-      limits?.maxAstDepth ?? DEFAULT_FORMULA_LIMITS.maxAstDepth,
-      HARD_FORMULA_LIMITS.maxAstDepth
-    )
-  ),
-  maxAstNodes: Math.max(
-    1,
-    Math.min(
-      limits?.maxAstNodes ?? DEFAULT_FORMULA_LIMITS.maxAstNodes,
-      HARD_FORMULA_LIMITS.maxAstNodes
-    )
-  ),
-  maxExpressionLength: Math.max(
-    1,
-    Math.min(
-      limits?.maxExpressionLength ?? DEFAULT_FORMULA_LIMITS.maxExpressionLength,
-      HARD_FORMULA_LIMITS.maxExpressionLength
-    )
-  ),
-  maxOutputBytes: Math.max(
-    1,
-    Math.min(
-      limits?.maxOutputBytes ?? DEFAULT_FORMULA_LIMITS.maxOutputBytes,
-      HARD_FORMULA_LIMITS.maxOutputBytes
-    )
-  ),
-  maxSteps: Math.max(
-    1,
-    Math.min(
-      limits?.maxSteps ?? DEFAULT_FORMULA_LIMITS.maxSteps,
-      HARD_FORMULA_LIMITS.maxSteps
-    )
-  ),
-});
-
-export const tokenizeFormula = (
-  expr: string,
-  limits: Required<InlineFormulaLimits>
-): FormulaToken[] => {
-  const tokens: FormulaToken[] = [];
-  let i = 0;
-  const maxTokens = limits.maxAstNodes * 4;
-
-  while (i < expr.length) {
-    if (tokens.length > maxTokens) {
-      throw new FormulaLimitError(
-        'limit-exceeded',
-        'Formula token limit exceeded.'
-      );
-    }
-    const ch = expr[i];
-    if (/\s/.test(ch)) {
-      i += 1;
-      continue;
-    }
-    if (ch === '(') {
-      tokens.push({ kind: 'lparen', value: '(' });
-      i += 1;
-      continue;
-    }
-    if (ch === ')') {
-      tokens.push({ kind: 'rparen', value: ')' });
-      i += 1;
-      continue;
-    }
-    if (ch === ',') {
-      tokens.push({ kind: 'comma', value: ',' });
-      i += 1;
-      continue;
-    }
-    if (ch === '.') {
-      tokens.push({ kind: 'dot', value: '.' });
-      i += 1;
-      continue;
-    }
-    const two = expr.slice(i, i + 2);
-    if (
-      two === '==' ||
-      two === '!=' ||
-      two === '<=' ||
-      two === '>=' ||
-      two === '&&' ||
-      two === '||'
-    ) {
-      tokens.push({ kind: 'op', value: two });
-      i += 2;
-      continue;
-    }
-    if ('+-*/=<>!'.includes(ch)) {
-      tokens.push({ kind: 'op', value: ch });
-      i += 1;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      let j = i + 1;
-      let str = '';
-      let closed = false;
-      while (j < expr.length) {
-        const c = expr[j];
-        if (c === '\\' && j + 1 < expr.length) {
-          const next = expr[j + 1];
-          str += next === 'n' ? '\n' : next;
-          j += 2;
-          continue;
-        }
-        if (c === quote) {
-          closed = true;
-          j += 1;
-          break;
-        }
-        str += c;
-        j += 1;
-      }
-      if (!closed) {
-        throw new FormulaLimitError(
-          'invalid-syntax',
-          'Unterminated string literal.'
-        );
-      }
-      tokens.push({ kind: 'string', value: str });
-      i = j;
-      continue;
-    }
-    if (ch === '#') {
-      let j = i + 1;
-      while (j < expr.length && /[A-Za-z0-9_-]/.test(expr[j])) j += 1;
-      const tag = expr.slice(i + 1, j);
-      if (!tag) {
-        throw new FormulaLimitError('invalid-syntax', 'Empty #supertag token.');
-      }
-      tokens.push({ kind: 'tag', value: tag });
-      i = j;
-      continue;
-    }
-    if (/[0-9]/.test(ch)) {
-      let j = i;
-      let dotSeen = false;
-      while (j < expr.length) {
-        const c = expr[j];
-        if (/[0-9]/.test(c)) {
-          j += 1;
-          continue;
-        }
-        if (
-          c === '.' &&
-          !dotSeen &&
-          j + 1 < expr.length &&
-          /[0-9]/.test(expr[j + 1])
-        ) {
-          dotSeen = true;
-          j += 1;
-          continue;
-        }
-        break;
-      }
-      tokens.push({ kind: 'number', value: expr.slice(i, j) });
-      i = j;
-      continue;
-    }
-    if (/[A-Za-z_]/.test(ch)) {
-      let j = i + 1;
-      while (j < expr.length && /[A-Za-z0-9_-]/.test(expr[j])) j += 1;
-      tokens.push({ kind: 'ident', value: expr.slice(i, j) });
-      i = j;
-      continue;
-    }
-    throw new FormulaLimitError(
-      'invalid-syntax',
-      `Unexpected character "${ch}".`
-    );
-  }
-
-  tokens.push({ kind: 'eof', value: '' });
-  return tokens;
-};
+} from './schema-types';
 
 const AGGREGATE_FUNCS = new Set(['avg', 'count', 'max', 'min', 'sum']);
 
@@ -289,6 +27,12 @@ const ALLOWED_FUNCS = new Set([
   'sum',
   'upper',
 ]);
+
+const assertAllowedIdent = (name: string, label: string): void => {
+  if (FORBIDDEN_FORMULA_IDENTS.has(name) || isForbiddenPropertyKey(name)) {
+    throw new FormulaLimitError('forbidden-ident', `${label} "${name}".`);
+  }
+};
 
 export const parseFormulaAst = (
   tokens: readonly FormulaToken[],
@@ -449,24 +193,14 @@ export const parseFormulaAst = (
     }
     if (tok.kind === 'ident') {
       const name = consume().value;
-      if (FORBIDDEN_FORMULA_IDENTS.has(name) || isForbiddenPropertyKey(name)) {
-        throw new FormulaLimitError(
-          'forbidden-ident',
-          `Forbidden identifier "${name}".`
-        );
-      }
+      assertAllowedIdent(name, 'Forbidden identifier');
       const lower = name.toLowerCase();
-      if (lower === 'true') {
+      if (lower === 'true' || lower === 'false' || lower === 'null') {
         bumpNode();
-        return { kind: 'literal', value: true };
-      }
-      if (lower === 'false') {
-        bumpNode();
-        return { kind: 'literal', value: false };
-      }
-      if (lower === 'null') {
-        bumpNode();
-        return { kind: 'literal', value: null };
+        return {
+          kind: 'literal',
+          value: lower === 'true' ? true : lower === 'false' ? false : null,
+        };
       }
       if (peek().kind === 'dot') {
         consume();
@@ -477,15 +211,7 @@ export const parseFormulaAst = (
             'Expected property name after ".".'
           );
         }
-        if (
-          FORBIDDEN_FORMULA_IDENTS.has(fieldTok.value) ||
-          isForbiddenPropertyKey(fieldTok.value)
-        ) {
-          throw new FormulaLimitError(
-            'forbidden-ident',
-            `Forbidden property identifier "${fieldTok.value}".`
-          );
-        }
+        assertAllowedIdent(fieldTok.value, 'Forbidden property identifier');
         bumpNode();
         return { field: fieldTok.value, kind: 'prop', object: name };
       }
@@ -516,15 +242,7 @@ export const parseFormulaAst = (
                 'Expected field after #tag.'
               );
             }
-            if (
-              FORBIDDEN_FORMULA_IDENTS.has(fTok.value) ||
-              isForbiddenPropertyKey(fTok.value)
-            ) {
-              throw new FormulaLimitError(
-                'forbidden-ident',
-                `Forbidden aggregate field "${fTok.value}".`
-              );
-            }
+            assertAllowedIdent(fTok.value, 'Forbidden aggregate field');
             field = fTok.value;
           }
           let where: FormulaAst | undefined;
@@ -590,10 +308,4 @@ export const parseFormulaAst = (
     );
   }
   return ast;
-};
-
-export const formatFormulaValue = (value: InlineFormulaValue): string => {
-  if (value === null) return '';
-  if (typeof value === 'number') return String(normalizeZero(value));
-  return String(value);
 };

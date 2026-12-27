@@ -1,4 +1,5 @@
 import { cloneValue, isSafeObjectKey } from '../core/clone';
+import type { Editor } from '../core/editor-types';
 import { isObj, isString } from '../core/plugin-utils';
 import { HistoryReplayPort, type HistoryReplayPortApi } from '../core/ports';
 import {
@@ -10,7 +11,7 @@ import {
   isValidSelectionValue,
   isValidStep,
 } from '../core/step-validate';
-import type { Step } from '../core/types';
+import type { Commit, Step } from '../core/types';
 import {
   allocEntryId,
   entryMeta,
@@ -23,6 +24,7 @@ import {
   type HistorySnapshot,
   type HistoryState,
   historyRestoreRef,
+  isHistoryMetaSkipped,
   isPlainObj,
   NOOP_EFFECT,
   type RecordedEffect,
@@ -307,3 +309,85 @@ export const History =
       );
     },
   });
+
+export function restoreEditorHistorySnapshot(
+  editor: unknown,
+  snapshot: HistorySnapshot,
+  preserveActiveBatch = false
+): boolean {
+  if (!preserveActiveBatch || !snapshot.undos.length) {
+    return History.restore(editor, snapshot);
+  }
+  const last = snapshot.undos.at(-1);
+  if (!isObj(last) || 'rebased' in last) {
+    return History.restore(editor, snapshot);
+  }
+  return History.restore(editor, {
+    ...snapshot,
+    undos: [...snapshot.undos.slice(0, -1), { ...last, rebased: false }],
+  });
+}
+
+interface HistoryLike {
+  readonly canRedo?: () => boolean;
+  readonly canUndo?: () => boolean;
+  readonly clear?: () => void;
+  readonly redo?: () => boolean | { readonly status?: string };
+  readonly undo?: () => boolean | { readonly status?: string };
+}
+
+export const isAttachableEditor = (value: unknown): value is Editor =>
+  isObj(value) && typeof value.subscribeCommit === 'function';
+
+export function toHistoryPort(
+  target: Editor | HistoryReplayPortApi | Record<string, unknown>
+): HistoryReplayPortApi {
+  const t = target as HistoryReplayPortApi & {
+    readonly getPort?: (
+      token: typeof HistoryReplayPort
+    ) => HistoryLike | undefined;
+    readonly history?: HistoryLike;
+  };
+  if (typeof t?.undo === 'function' && typeof t.redo === 'function') return t;
+  const hist = t?.getPort?.(HistoryReplayPort) ?? t?.history;
+  const run = (dir: 'redo' | 'undo') => () => {
+    const r = hist?.[dir]?.();
+    return typeof r === 'boolean'
+      ? r
+      : r?.status === 'applied' || r?.status === 'pending';
+  };
+  return {
+    canRedo: () => Boolean(hist?.canRedo?.()),
+    canUndo: () => Boolean(hist?.canUndo?.()),
+    clear: () => hist?.clear?.(),
+    redo: run('redo'),
+    undo: run('undo'),
+  };
+}
+
+const SKIP_COMMIT_ORIGINS =
+  /*#__PURE__*/
+  new Set<string>([
+    'editor:init',
+    'history:redo',
+    'history:undo',
+    'session:swap',
+    'sync:hydrate',
+    'sync:remote',
+  ]);
+
+export function isRecordableEditorCommit({
+  docChanged,
+  meta,
+  steps,
+}: Commit): boolean {
+  if (
+    !docChanged ||
+    (typeof meta?.origin === 'string' && SKIP_COMMIT_ORIGINS.has(meta.origin))
+  ) {
+    return false;
+  }
+  return (
+    !isHistoryMetaSkipped(meta) && steps.some((s) => s.kind !== 'setSelection')
+  );
+}

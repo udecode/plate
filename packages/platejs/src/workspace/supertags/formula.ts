@@ -3,40 +3,27 @@ import type { SupertagDocumentRecord } from './document';
 import {
   type FormulaAst,
   FormulaLimitError,
+  type InlineFormulaErrorCode,
+  type InlineFormulaLimits,
+  type InlineFormulaValue,
   formatFormulaValue,
-  parseFormulaAst,
   resolveFormulaLimits,
   tokenizeFormula,
-} from './formula-parser';
+} from './formula-lex';
+import { parseFormulaAst } from './formula-parser';
+import { expandSupertagDescendants, resolveEffectiveDocSchema } from './schema';
 import {
   type SupertagSchemaRegistry,
-  expandSupertagDescendants,
+  isScalarList,
   normalizeSupertagId,
   normalizeZero,
-  resolveEffectiveDocSchema,
-} from './schema';
+} from './schema-types';
 
-/** Interface defining inline formula limits in the workspace supertags schema, migration, and query engine. */
-export interface InlineFormulaLimits {
-  readonly maxAstDepth?: number;
-  readonly maxAstNodes?: number;
-  readonly maxExpressionLength?: number;
-  readonly maxOutputBytes?: number;
-  readonly maxSteps?: number;
-}
-
-/** Union of 4 inline formula value shapes in the workspace supertags schema, migration, and query engine. */
-export type InlineFormulaValue = boolean | number | string | null;
-
-/** Allowed inline formula error code values ('cycle' | 'denied-field' | 'div-zero' | 'forbidden-ident' | 'invalid-syntax' (7 variants)) in the workspace supertags schema, migration, and query engine. */
-export type InlineFormulaErrorCode =
-  | 'cycle'
-  | 'denied-field'
-  | 'div-zero'
-  | 'forbidden-ident'
-  | 'invalid-syntax'
-  | 'limit-exceeded'
-  | 'type-error';
+export type {
+  InlineFormulaErrorCode,
+  InlineFormulaLimits,
+  InlineFormulaValue,
+} from './formula-lex';
 
 /** Interface defining inline formula eval result in the workspace supertags schema, migration, and query engine. */
 export interface InlineFormulaEvalResult {
@@ -56,6 +43,56 @@ export interface InlineFormulaContext {
   readonly visited?: ReadonlySet<string>;
 }
 
+const compareOrdered = (
+  op: '<' | '<=' | '>' | '>=',
+  left: InlineFormulaValue,
+  right: InlineFormulaValue
+): boolean => {
+  if (
+    !(
+      (typeof left === 'number' && typeof right === 'number') ||
+      (typeof left === 'string' && typeof right === 'string')
+    )
+  ) {
+    return false;
+  }
+  if (op === '<') return left < right;
+  if (op === '<=') return left <= right;
+  if (op === '>') return left > right;
+  return left >= right;
+};
+
+const reduceNumericAggregate = (
+  op: 'avg' | 'max' | 'min' | 'sum',
+  nums: readonly number[],
+  overflowMessage: string
+): InlineFormulaValue => {
+  if (nums.length === 0) return op === 'sum' ? 0 : null;
+  if (op === 'min') return normalizeZero(Math.min(...nums));
+  if (op === 'max') return normalizeZero(Math.max(...nums));
+  let sum = 0;
+  for (const n of nums) {
+    sum += n;
+    if (!Number.isFinite(sum)) {
+      throw new FormulaLimitError('type-error', overflowMessage);
+    }
+  }
+  return normalizeZero(op === 'avg' ? sum / nums.length : sum);
+};
+
+const failFormula = (
+  errorCode: InlineFormulaErrorCode,
+  errorMessage: string,
+  stepsUsed = 0
+): InlineFormulaEvalResult => ({
+  errorCode,
+  errorMessage,
+  formatted: '',
+  ok: false,
+  stepsUsed,
+  value: null,
+});
+
 /** Evaluates evaluate inline formula in the workspace supertags schema, migration, and query engine. */
 export const evaluateInlineFormula = (
   expression: string,
@@ -67,38 +104,20 @@ export const evaluateInlineFormula = (
   const stripped = raw.startsWith('=') ? raw.slice(1).trim() : raw;
 
   if (stripped.length === 0) {
-    return {
-      errorCode: 'invalid-syntax',
-      errorMessage: 'Formula expression is empty.',
-      formatted: '',
-      ok: false,
-      stepsUsed: 0,
-      value: null,
-    };
+    return failFormula('invalid-syntax', 'Formula expression is empty.');
   }
   if (stripped.length > limits.maxExpressionLength) {
-    return {
-      errorCode: 'limit-exceeded',
-      errorMessage: `Formula length exceeds ${limits.maxExpressionLength} characters.`,
-      formatted: '',
-      ok: false,
-      stepsUsed: 0,
-      value: null,
-    };
+    return failFormula(
+      'limit-exceeded',
+      `Formula length exceeds ${limits.maxExpressionLength} characters.`
+    );
   }
 
   const cycleKey = context.currentDoc
     ? `${context.currentDoc.docId}:${stripped}`
     : stripped;
   if (context.visited?.has(cycleKey)) {
-    return {
-      errorCode: 'cycle',
-      errorMessage: 'Formula evaluation cycle detected.',
-      formatted: '',
-      ok: false,
-      stepsUsed: 0,
-      value: null,
-    };
+    return failFormula('cycle', 'Formula evaluation cycle detected.');
   }
 
   let stepsUsed = 0;
@@ -121,8 +140,8 @@ export const evaluateInlineFormula = (
     if (field === 'docId') return doc.docId;
     if (Object.hasOwn(doc.properties, field)) {
       const val = doc.properties[field];
-      if (Array.isArray(val)) return val.join(', ');
-      return (val ?? null) as InlineFormulaValue;
+      if (isScalarList(val)) return val.join(', ');
+      return val ?? null;
     }
     if (context.registry) {
       const effective = resolveEffectiveDocSchema(
@@ -131,9 +150,9 @@ export const evaluateInlineFormula = (
       );
       const def = effective.fields[field];
       if (def && def.defaultValue !== undefined) {
-        return Array.isArray(def.defaultValue)
+        return isScalarList(def.defaultValue)
           ? def.defaultValue.join(', ')
-          : (def.defaultValue as InlineFormulaValue);
+          : def.defaultValue;
       }
     }
     return null;
@@ -180,13 +199,11 @@ export const evaluateInlineFormula = (
       case 'binary': {
         if (node.op === 'and') {
           const left = evalNode(node.left, rowDoc);
-          if (!left) return false;
-          return Boolean(evalNode(node.right, rowDoc));
+          return left ? Boolean(evalNode(node.right, rowDoc)) : false;
         }
         if (node.op === 'or') {
           const left = evalNode(node.left, rowDoc);
-          if (left) return true;
-          return Boolean(evalNode(node.right, rowDoc));
+          return left ? true : Boolean(evalNode(node.right, rowDoc));
         }
         const left = evalNode(node.left, rowDoc);
         const right = evalNode(node.right, rowDoc);
@@ -197,41 +214,11 @@ export const evaluateInlineFormula = (
           case '!=': {
             return left !== right;
           }
-          case '<': {
-            if (typeof left === 'number' && typeof right === 'number') {
-              return left < right;
-            }
-            if (typeof left === 'string' && typeof right === 'string') {
-              return left < right;
-            }
-            return false;
-          }
-          case '<=': {
-            if (typeof left === 'number' && typeof right === 'number') {
-              return left <= right;
-            }
-            if (typeof left === 'string' && typeof right === 'string') {
-              return left <= right;
-            }
-            return false;
-          }
-          case '>': {
-            if (typeof left === 'number' && typeof right === 'number') {
-              return left > right;
-            }
-            if (typeof left === 'string' && typeof right === 'string') {
-              return left > right;
-            }
-            return false;
-          }
+          case '<':
+          case '<=':
+          case '>':
           case '>=': {
-            if (typeof left === 'number' && typeof right === 'number') {
-              return left >= right;
-            }
-            if (typeof left === 'string' && typeof right === 'string') {
-              return left >= right;
-            }
-            return false;
+            return compareOrdered(node.op, left, right);
           }
           case '+':
           case '-':
@@ -290,8 +277,7 @@ export const evaluateInlineFormula = (
         if (node.callee === 'concat') {
           let acc = '';
           for (const arg of node.args) {
-            const part = formatFormulaValue(evalNode(arg, rowDoc));
-            acc += part;
+            acc += formatFormulaValue(evalNode(arg, rowDoc));
             if (utf8ByteLength(acc) > limits.maxOutputBytes) {
               throw new FormulaLimitError(
                 'limit-exceeded',
@@ -352,14 +338,7 @@ export const evaluateInlineFormula = (
             const val = evalNode(arg, rowDoc);
             if (typeof val === 'number' && Number.isFinite(val)) nums.push(val);
           }
-          if (nums.length === 0) return node.callee === 'sum' ? 0 : null;
-          if (node.callee === 'min') return normalizeZero(Math.min(...nums));
-          if (node.callee === 'max') return normalizeZero(Math.max(...nums));
-          const sum = nums.reduce((acc, n) => acc + n, 0);
-          if (!Number.isFinite(sum)) {
-            throw new FormulaLimitError('type-error', 'Numeric overflow.');
-          }
-          return normalizeZero(node.callee === 'avg' ? sum / nums.length : sum);
+          return reduceNumericAggregate(node.callee, nums, 'Numeric overflow.');
         }
         throw new FormulaLimitError(
           'forbidden-ident',
@@ -396,21 +375,10 @@ export const evaluateInlineFormula = (
         }
 
         if (node.aggregate === 'count') return matchedCount;
-        if (nums.length === 0) return node.aggregate === 'sum' ? 0 : null;
-        if (node.aggregate === 'min') return normalizeZero(Math.min(...nums));
-        if (node.aggregate === 'max') return normalizeZero(Math.max(...nums));
-        let sum = 0;
-        for (const n of nums) {
-          sum += n;
-          if (!Number.isFinite(sum)) {
-            throw new FormulaLimitError(
-              'type-error',
-              'Aggregate numeric overflow.'
-            );
-          }
-        }
-        return normalizeZero(
-          node.aggregate === 'avg' ? sum / nums.length : sum
+        return reduceNumericAggregate(
+          node.aggregate,
+          nums,
+          'Aggregate numeric overflow.'
         );
       }
       default: {
@@ -429,39 +397,21 @@ export const evaluateInlineFormula = (
     const value = evalNode(ast, context.currentDoc);
     const formatted = formatFormulaValue(value);
     if (utf8ByteLength(formatted) > limits.maxOutputBytes) {
-      return {
-        errorCode: 'limit-exceeded',
-        errorMessage: `Formula output exceeds ${limits.maxOutputBytes} bytes.`,
-        formatted: '',
-        ok: false,
-        stepsUsed,
-        value: null,
-      };
+      return failFormula(
+        'limit-exceeded',
+        `Formula output exceeds ${limits.maxOutputBytes} bytes.`,
+        stepsUsed
+      );
     }
-    return {
-      formatted,
-      ok: true,
-      stepsUsed,
-      value,
-    };
+    return { formatted, ok: true, stepsUsed, value };
   } catch (error) {
     if (error instanceof FormulaLimitError) {
-      return {
-        errorCode: error.code,
-        errorMessage: error.message,
-        formatted: '',
-        ok: false,
-        stepsUsed,
-        value: null,
-      };
+      return failFormula(error.code, error.message, stepsUsed);
     }
-    return {
-      errorCode: 'type-error',
-      errorMessage: error instanceof Error ? error.message : String(error),
-      formatted: '',
-      ok: false,
-      stepsUsed,
-      value: null,
-    };
+    return failFormula(
+      'type-error',
+      error instanceof Error ? error.message : String(error),
+      stepsUsed
+    );
   }
 };

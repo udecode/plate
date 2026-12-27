@@ -13,17 +13,45 @@ import {
 import type { Workspace } from '../client-types';
 import { type DocUrl, formatDocUrl, parseDocUrl } from '../documents';
 import type { DocId } from '../types';
+import { attachTransclusionPortal } from './portal';
 import {
-  type WorkspaceTransclusionController,
-  type WorkspaceTransclusionEntry,
-  type WorkspaceTransclusionOptions,
-  type WorkspaceTransclusionSnapshot,
-  attachTransclusionPortal,
   readTransclusionId,
   resolveNodeConfig,
   toTransclusionRootKey,
-} from './portals';
+} from './roots';
+import type {
+  WorkspaceTransclusionController,
+  WorkspaceTransclusionEntry,
+  WorkspaceTransclusionOptions,
+  WorkspaceTransclusionSnapshot,
+} from './types';
 
+export {
+  attachTransclusionPortal,
+  detachTransclusionPortal,
+  isTransclusionEditorMutable,
+  mergeTransclusionHosts,
+  readTransclusionPortal,
+} from './portal';
+export {
+  extractTransclusionIds,
+  extractTransclusionIdsFromSlice,
+  hasTransclusionRoots,
+  injectTransclusionRoots,
+  isValidTransclusionRole,
+  isValidTransclusionScope,
+  parseTransclusionRootKey,
+  stripTransclusionRoots,
+  toTransclusionRootKey,
+} from './roots';
+export {
+  flattenTransclusions,
+  normalizeTransclusionPasteSlice,
+  replaceTransclusionSliceRoots,
+  stampTransclusionSliceOrigin,
+  unwrapTransclusionsInSlice,
+  validateTransclusionGraph,
+} from './slice';
 export {
   type AttachTransclusionPortalInput,
   type AttachWorkspaceTransclusionInput,
@@ -53,27 +81,7 @@ export {
   type WorkspaceTransclusionHost,
   type WorkspaceTransclusionOptions,
   type WorkspaceTransclusionSnapshot,
-  attachTransclusionPortal,
-  detachTransclusionPortal,
-  extractTransclusionIds,
-  extractTransclusionIdsFromSlice,
-  flattenTransclusions,
-  hasTransclusionRoots,
-  injectTransclusionRoots,
-  isTransclusionEditorMutable,
-  isValidTransclusionRole,
-  isValidTransclusionScope,
-  mergeTransclusionHosts,
-  normalizeTransclusionPasteSlice,
-  parseTransclusionRootKey,
-  readTransclusionPortal,
-  replaceTransclusionSliceRoots,
-  stampTransclusionSliceOrigin,
-  stripTransclusionRoots,
-  toTransclusionRootKey,
-  unwrapTransclusionsInSlice,
-  validateTransclusionGraph,
-} from './portals';
+} from './types';
 
 /** Creates a workspace controller that tracks and synchronizes transcluded roots across documents. */
 export function createWorkspaceTransclusion<TEditor = Editor>(

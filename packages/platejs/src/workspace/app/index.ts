@@ -6,6 +6,7 @@ export * from './document-mutations';
 export * from './document-saver';
 export * from './document-session';
 export * from './document-store';
+export * from './document-title-burst';
 export * from './document-cache';
 export * from './home-hub';
 export * from './import-sanitize';

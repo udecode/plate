@@ -66,6 +66,135 @@ export type EditorEffectHistoryReplayResult<T = unknown> =
       readonly value: T;
     }>;
 
+/** Return value reported by a custom history coordinator action callback. */
+export type HistoryCoordinatorActionResult =
+  | 'applied'
+  | 'blocked'
+  | 'skipped'
+  | boolean
+  | void;
+
+/** External undoable action registered directly on a history coordinator. */
+export type HistoryCoordinatorAction = Readonly<{
+  id?: string;
+  label?: string;
+  mergeKey?: string;
+  mergeWindowMs?: number;
+  redo: () =>
+    | HistoryCoordinatorActionResult
+    | Promise<HistoryCoordinatorActionResult>;
+  scopeKey?: string;
+  undo: () =>
+    | HistoryCoordinatorActionResult
+    | Promise<HistoryCoordinatorActionResult>;
+}>;
+
+/** Timeline record for a single undoable editor or action entry. */
+export type HistoryCoordinatorEntry = Readonly<{
+  id: string;
+  key?: string;
+  kind: 'action' | 'editor';
+  label?: string;
+  timestamp: number;
+}>;
+
+/** Notification emitted when a coordinator replays an undo or redo step. */
+export type HistoryCoordinatorStepEvent = Readonly<{
+  direction: 'redo' | 'undo';
+  entry: HistoryCoordinatorEntry;
+  status: 'applied' | 'blocked' | 'failed' | 'revealed' | 'skipped';
+}>;
+
+/** Context passed to `ensureMounted` before replaying an unmounted scope. */
+export type HistoryCoordinatorEnsureMountedInfo = Readonly<{
+  direction: 'redo' | 'undo';
+  entry: HistoryCoordinatorEntry;
+  root?: string;
+}>;
+
+/** Result returned by `ensureMounted` indicating whether a scope became mounted. */
+export type HistoryCoordinatorEnsureMountedResult =
+  | boolean
+  | 'revealed'
+  | Readonly<{ mounted: boolean; scopeId: string }>;
+
+/** Options customizing how an editor scope attaches to a history coordinator. */
+export type HistoryCoordinatorAttachOptions = Readonly<{
+  label?: string;
+  preserve?: boolean;
+}>;
+
+/** Filter options scoping coordinator undo or redo replay to an editor or root. */
+export type HistoryCoordinatorReplayOptions = Readonly<{
+  editorId?: string;
+  root?: string;
+  [key: string]: unknown;
+}>;
+
+/** Configuration options for creating a multi-editor history coordinator. */
+export type HistoryCoordinatorOptions = Readonly<{
+  ensureMounted?: (
+    key: string,
+    info: HistoryCoordinatorEnsureMountedInfo
+  ) =>
+    | HistoryCoordinatorEnsureMountedResult
+    | Promise<HistoryCoordinatorEnsureMountedResult>;
+  id?: string;
+  maxDepth?: number;
+  maxRetainedBytes?: number;
+  maxRetainedEditors?: number;
+  onStep?: (event: HistoryCoordinatorStepEvent) => void;
+}>;
+
+/** Outcome object returned by coordinator undo and redo operations. */
+export type HistoryCoordinatorResult = Readonly<{
+  entry?: HistoryCoordinatorEntry;
+  handled?: boolean;
+  scopeId?: string;
+  status:
+    | 'applied'
+    | 'blocked'
+    | 'busy'
+    | 'empty'
+    | 'failed'
+    | 'revealed'
+    | 'skipped';
+}>;
+
+/** Coordinator unifying undo and redo stacks across multiple editors and actions. */
+export interface HistoryCoordinator {
+  readonly attach: (
+    key: string,
+    editorOrHistory: Editor | HistoryReplayPortApi | Record<string, unknown>,
+    options?: HistoryCoordinatorAttachOptions
+  ) => () => void;
+  readonly canRedo: (options?: HistoryCoordinatorReplayOptions) => boolean;
+  readonly canUndo: (options?: HistoryCoordinatorReplayOptions) => boolean;
+  readonly clear: (key?: string) => void;
+  readonly destroy: () => void;
+  readonly ensureMounted?: (
+    scopeId: string
+  ) => Promise<Readonly<{ mounted: boolean; scopeId: string }>>;
+  readonly entries: (
+    branch?: 'redo' | 'undo'
+  ) => readonly HistoryCoordinatorEntry[];
+  readonly getActiveKey: () => string | null;
+  readonly getRetainedKeys: () => readonly string[];
+  readonly id?: string;
+  readonly matchesEditorId: (editorId: string) => boolean;
+  readonly record: (action: HistoryCoordinatorAction) => string;
+  readonly redo: (
+    options?: HistoryCoordinatorReplayOptions
+  ) => Promise<HistoryCoordinatorResult>;
+  readonly remove: (id: string) => boolean;
+  readonly setActive: (key: string | null) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly undo: (
+    options?: HistoryCoordinatorReplayOptions
+  ) => Promise<HistoryCoordinatorResult>;
+  readonly undoAction: (id: string) => Promise<HistoryCoordinatorResult>;
+}
+
 export interface RecordedEffect {
   readonly firstWrite?: Promise<unknown>;
   readonly invert?: (v: unknown) => unknown;
@@ -212,6 +341,56 @@ export const hasEntryContent = (e: HistoryEntry): boolean =>
 
 export const isNonNegFinite = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+export const isHistoryMetaSkipped = (
+  meta: Readonly<Record<string, unknown>> | undefined
+): boolean =>
+  meta?.save === false ||
+  meta?.skipHistory === true ||
+  meta?.history === 'skip' ||
+  meta?.history === false;
+
+export const trimStackToMaxDepth = (
+  stack: HistoryEntry[],
+  maxDepth: number,
+  provisionalEntries?: Set<HistoryEntry>
+): void => {
+  while (stack.length > maxDepth) {
+    const evicted = stack.shift();
+    if (evicted) provisionalEntries?.delete(evicted);
+  }
+};
+
+export function createListenerBus<Args extends unknown[]>(
+  isActive?: () => boolean,
+  onError?: (error: unknown) => void
+) {
+  const listeners = new Set<(...args: Args) => void>();
+  return {
+    clear: () => listeners.clear(),
+    notify: (...args: Args) => {
+      if ((isActive && !isActive()) || !listeners.size) return;
+      for (const listener of [...listeners]) {
+        if (!onError) {
+          listener(...args);
+          continue;
+        }
+        try {
+          listener(...args);
+        } catch (error) {
+          onError(error);
+        }
+      }
+    },
+    subscribe: (listener: (...args: Args) => void) => {
+      if (isActive && !isActive()) return NOOP_EFFECT;
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
 
 export const historyRestoreRef: {
   fn?: (st: HistoryState, snapshot: unknown) => boolean;

@@ -1,15 +1,17 @@
 import { isRecord } from '../values';
+import type { SupertagDocumentRecord } from './document';
 import {
   INLINE_BRACKET_PROP_RE,
   INLINE_PROP_LINE_RE,
   SKIPPED_BLOCK_TYPES,
-  type SupertagDocumentRecord,
   collectAcceptedTextFromElement,
   extractSupertagDocumentState,
+  hasNestedBlockChild,
   isUnacceptedInsertNode,
   parseStrictFrontmatterText,
   serializeFrontmatterScalar,
-} from './document';
+} from './extract';
+import { resolveEffectiveDocSchema, resolveSupertagRegistry } from './schema';
 import {
   type ResolvedEffectiveDocSchema,
   SUPERTAG_PROPS_RECORD_KEY,
@@ -18,9 +20,7 @@ import {
   type SupertagScalarValue,
   type SupertagSchemaRegistry,
   normalizePropertyKey,
-  resolveEffectiveDocSchema,
-  resolveSupertagRegistry,
-} from './schema';
+} from './schema-types';
 
 /** Interface defining redacted supertag doc result in the workspace supertags schema, migration, and query engine. */
 export interface RedactedSupertagDocResult {
@@ -80,15 +80,7 @@ const redactInlineNodesForViewer = (
       continue;
     }
     if (Array.isArray(rawNode.children)) {
-      const hasBlockChild = rawNode.children.some(
-        (child) =>
-          isRecord(child) &&
-          Array.isArray(child.children) &&
-          child.type !== 'supertag' &&
-          child.type !== 'a' &&
-          child.type !== 'link'
-      );
-      if (!hasBlockChild) {
+      if (!hasNestedBlockChild(rawNode.children)) {
         const text = collectAcceptedTextFromElement(rawNode);
         const lineMatch = INLINE_PROP_LINE_RE.exec(text);
         if (lineMatch) {
@@ -281,15 +273,7 @@ export const createSupertagBodyTextExtractor = (
       const nodeType = typeof rawNode.type === 'string' ? rawNode.type : '';
       if (nodeType && SKIPPED_BLOCK_TYPES.has(nodeType)) continue;
       if (Array.isArray(rawNode.children)) {
-        const hasBlockChild = rawNode.children.some(
-          (child) =>
-            isRecord(child) &&
-            Array.isArray(child.children) &&
-            child.type !== 'supertag' &&
-            child.type !== 'a' &&
-            child.type !== 'link'
-        );
-        if (!hasBlockChild) {
+        if (!hasNestedBlockChild(rawNode.children)) {
           let text = collectAcceptedTextFromElement(rawNode).trim();
           if (text.length === 0) continue;
           const lineMatch = INLINE_PROP_LINE_RE.exec(text);

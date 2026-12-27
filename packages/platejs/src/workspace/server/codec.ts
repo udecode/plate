@@ -69,10 +69,8 @@ const DEFAULT_CHUNK_BYTES = 256 * 1024;
 const DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_SINGLE_FRAME_BYTES = 4 * 1024 * 1024;
 
-const textEncoder =
-  typeof TextEncoder === 'function' ? new TextEncoder() : null;
-const textDecoder =
-  typeof TextDecoder === 'function' ? new TextDecoder() : null;
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 function assertPositiveByteLimit(
   raw: number | undefined,
@@ -89,88 +87,11 @@ function assertPositiveByteLimit(
 }
 
 function utf8ByteLength(text: string): number {
-  if (textEncoder) return textEncoder.encode(text).byteLength;
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x8_00) {
-      bytes += 2;
-    } else if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc_00 && next <= 0xdf_ff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
+  return textEncoder.encode(text).byteLength;
 }
 
 function decodeUtf8(bytes: Uint8Array): string {
-  if (textDecoder) return textDecoder.decode(bytes);
-  let out = '';
-  let i = 0;
-  while (i < bytes.length) {
-    const b0 = bytes[i];
-    if (b0 < 0x80) {
-      out += String.fromCharCode(b0);
-      i += 1;
-      continue;
-    }
-    if (b0 >= 0xc2 && b0 <= 0xdf && i + 1 < bytes.length) {
-      const b1 = bytes[i + 1];
-      if ((b1 & 0xc0) === 0x80) {
-        out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
-        i += 2;
-        continue;
-      }
-    } else if (b0 >= 0xe0 && b0 <= 0xef && i + 2 < bytes.length) {
-      const b1 = bytes[i + 1];
-      const b2 = bytes[i + 2];
-      const validSecond =
-        (b1 & 0xc0) === 0x80 &&
-        !(b0 === 0xe0 && b1 < 0xa0) &&
-        !(b0 === 0xed && b1 >= 0xa0);
-      if (validSecond && (b2 & 0xc0) === 0x80) {
-        out += String.fromCharCode(
-          ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)
-        );
-        i += 3;
-        continue;
-      }
-    } else if (b0 >= 0xf0 && b0 <= 0xf4 && i + 3 < bytes.length) {
-      const b1 = bytes[i + 1];
-      const b2 = bytes[i + 2];
-      const b3 = bytes[i + 3];
-      const validSecond =
-        (b1 & 0xc0) === 0x80 &&
-        !(b0 === 0xf0 && b1 < 0x90) &&
-        !(b0 === 0xf4 && b1 >= 0x90);
-      if (validSecond && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
-        const cp =
-          (((b0 & 0x07) << 18) |
-            ((b1 & 0x3f) << 12) |
-            ((b2 & 0x3f) << 6) |
-            (b3 & 0x3f)) -
-          0x1_00_00;
-        out += String.fromCharCode(
-          0xd8_00 | (cp >> 10),
-          0xdc_00 | (cp & 0x3_ff)
-        );
-        i += 4;
-        continue;
-      }
-    }
-    out += '\uFFFD';
-    i += 1;
-  }
-  return out;
+  return textDecoder.decode(bytes);
 }
 
 function sliceByUtf8Bytes(text: string, maxBytes: number): string[] {
@@ -311,6 +232,17 @@ export function createWorkspaceSocketCodec(
     } else {
       throw new Error(`Workspace socket protocol error: ${reason}`);
     }
+  };
+
+  const deliverWireText = (text: string): void => {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = parseSafeWireObject(text);
+    } catch {
+      reportError('invalid-json');
+      return;
+    }
+    options.onMessage?.(parsed);
   };
 
   return {
@@ -462,26 +394,12 @@ export function createWorkspaceSocketCodec(
             reportError('size');
             return;
           }
-          let parsed: Record<string, unknown>;
-          try {
-            parsed = parseSafeWireObject(fullText);
-          } catch {
-            reportError('invalid-json');
-            return;
-          }
-          options.onMessage?.(parsed);
+          deliverWireText(fullText);
         }
         return;
       }
 
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = parseSafeWireObject(frame);
-      } catch {
-        reportError('invalid-json');
-        return;
-      }
-      options.onMessage?.(parsed);
+      deliverWireText(frame);
     },
 
     sendMessage: (message) => {

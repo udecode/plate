@@ -1,0 +1,355 @@
+import { isRecord } from '../values';
+import { SYNCED_COMPONENT_STATE_TYPE } from './graph';
+
+const MENTION_STOPWORDS = new Set([
+  'a',
+  'about',
+  'after',
+  'all',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'be',
+  'been',
+  'before',
+  'but',
+  'by',
+  'can',
+  'did',
+  'do',
+  'does',
+  'for',
+  'from',
+  'had',
+  'has',
+  'have',
+  'how',
+  'if',
+  'in',
+  'into',
+  'is',
+  'it',
+  'its',
+  'must',
+  'no',
+  'not',
+  'of',
+  'on',
+  'once',
+  'or',
+  'our',
+  'over',
+  'per',
+  'so',
+  'that',
+  'the',
+  'their',
+  'this',
+  'to',
+  'under',
+  'via',
+  'was',
+  'we',
+  'were',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'will',
+  'with',
+  'you',
+  'your',
+]);
+
+export const DEFAULT_SKIP_MENTION_TYPES = new Set([
+  'code_block',
+  'codeBlock',
+  SYNCED_COMPONENT_STATE_TYPE,
+]);
+
+const LINK_CONTAINER_TYPES = new Set(['a', 'link', 'mention', 'reference']);
+
+const isWordChar = (ch: string | undefined): boolean =>
+  ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+
+const stemMentionToken = (raw: string): string => {
+  let token = raw.toLowerCase();
+  if (token.endsWith("'s")) token = token.slice(0, -2);
+  if (token.length >= 6 && token.endsWith('ies')) {
+    token = `${token.slice(0, -3)}y`;
+  } else if (token.length >= 6 && token.endsWith('ing')) {
+    token = token.slice(0, -3);
+  } else if (token.length >= 5 && token.endsWith('ed')) {
+    token = token.slice(0, -2);
+  } else if (token.length >= 5 && token.endsWith('es')) {
+    token = token.slice(0, -2);
+  } else if (
+    token.length >= 4 &&
+    token.endsWith('s') &&
+    !token.endsWith('ss')
+  ) {
+    token = token.slice(0, -1);
+  }
+  return token;
+};
+
+export type TokenSpan = Readonly<{
+  end: number;
+  raw: string;
+  start: number;
+  stem: string;
+}>;
+
+export const tokenizeWithSpans = (text: string): TokenSpan[] => {
+  const out: TokenSpan[] = [];
+  const re = /[A-Za-z0-9][A-Za-z0-9'-]*/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const raw = match[0];
+    const lower = raw.toLowerCase();
+    if (lower.length < 2 || MENTION_STOPWORDS.has(lower)) continue;
+    const stem = stemMentionToken(lower);
+    if (stem.length < 2 || MENTION_STOPWORDS.has(stem)) continue;
+    out.push({
+      end: match.index + raw.length,
+      raw,
+      start: match.index,
+      stem,
+    });
+  }
+  return out;
+};
+
+export type PlainSegment = Readonly<{
+  end: number;
+  start: number;
+  text: string;
+}>;
+
+export type ExtractedMentionBlock = Readonly<{
+  blockId?: string;
+  blockPath: readonly number[];
+  fullText: string;
+  plainSegments: readonly PlainSegment[];
+  rootKey?: string;
+}>;
+
+export const collectMentionBlocksFromNodes = (
+  nodes: readonly unknown[],
+  skipTypes: ReadonlySet<string>,
+  rootKey: string | undefined,
+  parentPath: readonly number[],
+  out: ExtractedMentionBlock[]
+): void => {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (!isRecord(node)) continue;
+    const type = typeof node.type === 'string' ? node.type : '';
+    if (skipTypes.has(type)) continue;
+    if (!Array.isArray(node.children)) continue;
+
+    const currentPath = [...parentPath, i];
+    const hasBlockChildren = node.children.some(
+      (child) =>
+        isRecord(child) &&
+        typeof child.type === 'string' &&
+        !LINK_CONTAINER_TYPES.has(child.type) &&
+        Array.isArray(child.children)
+    );
+
+    if (hasBlockChildren) {
+      collectMentionBlocksFromNodes(
+        node.children,
+        skipTypes,
+        rootKey,
+        currentPath,
+        out
+      );
+      continue;
+    }
+
+    const segments: PlainSegment[] = [];
+    let fullText = '';
+
+    const walkInlines = (inlines: readonly unknown[], insideLink: boolean) => {
+      for (const child of inlines) {
+        if (!isRecord(child)) continue;
+        if (typeof child.text === 'string') {
+          const start = fullText.length;
+          fullText += child.text;
+          const end = fullText.length;
+          const isLinkedLeaf =
+            insideLink ||
+            (typeof child.url === 'string' && child.url.length > 0);
+          if (!isLinkedLeaf && child.text.length > 0) {
+            const prev = segments.at(-1);
+            if (prev && prev.end === start) {
+              segments[segments.length - 1] = {
+                end,
+                start: prev.start,
+                text: prev.text + child.text,
+              };
+            } else {
+              segments.push({ end, start, text: child.text });
+            }
+          }
+          continue;
+        }
+        const childType = typeof child.type === 'string' ? child.type : '';
+        if (Array.isArray(child.children)) {
+          walkInlines(
+            child.children,
+            insideLink ||
+              LINK_CONTAINER_TYPES.has(childType) ||
+              (typeof child.url === 'string' && child.url.length > 0)
+          );
+        }
+      }
+    };
+
+    walkInlines(node.children, false);
+    if (segments.length > 0 && fullText.trim().length > 0) {
+      out.push({
+        ...(typeof node.id === 'string' && node.id.length > 0
+          ? { blockId: node.id }
+          : {}),
+        blockPath: currentPath,
+        fullText,
+        plainSegments: segments,
+        ...(rootKey !== undefined ? { rootKey } : {}),
+      });
+    }
+  }
+};
+
+export const extractSnippet = (
+  text: string,
+  start: number,
+  end: number
+): string => {
+  const pad = 42;
+  const from = Math.max(0, start - pad);
+  const to = Math.min(text.length, end + pad);
+  const prefix = from > 0 ? '...' : '';
+  const suffix = to < text.length ? '...' : '';
+  return `${prefix}${text.slice(from, to).trim()}${suffix}`;
+};
+
+export const findPhraseOccurrences = (
+  segment: PlainSegment,
+  phrase: string
+): Array<{ end: number; matchedText: string; start: number }> => {
+  const needle = phrase.trim();
+  if (needle.length < 3) return [];
+  const lowerHay = segment.text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const hits: Array<{ end: number; matchedText: string; start: number }> = [];
+  let cursor = 0;
+
+  while (cursor <= lowerHay.length - lowerNeedle.length) {
+    const idx = lowerHay.indexOf(lowerNeedle, cursor);
+    if (idx === -1) break;
+    const before = idx > 0 ? segment.text[idx - 1] : undefined;
+    const after =
+      idx + lowerNeedle.length < segment.text.length
+        ? segment.text[idx + lowerNeedle.length]
+        : undefined;
+    if (!isWordChar(before) && !isWordChar(after)) {
+      hits.push({
+        end: segment.start + idx + lowerNeedle.length,
+        matchedText: segment.text.slice(idx, idx + lowerNeedle.length),
+        start: segment.start + idx,
+      });
+    }
+    cursor = idx + lowerNeedle.length;
+  }
+  return hits;
+};
+
+export type SemanticWindowMatch = Readonly<{
+  end: number;
+  matchedTerms: readonly string[];
+  matchedText: string;
+  score: number;
+  start: number;
+}>;
+
+export const findBestSemanticWindow = (
+  segment: PlainSegment,
+  stems: ReadonlySet<string>,
+  keywordStems: ReadonlySet<string>,
+  stemIdf: (stem: string) => number,
+  minSemanticScore: number
+): SemanticWindowMatch | undefined => {
+  const tokens = tokenizeWithSpans(segment.text);
+  if (tokens.length === 0) return undefined;
+
+  let bestWindow:
+    | {
+        end: number;
+        matchedTerms: string[];
+        score: number;
+        start: number;
+      }
+    | undefined;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const first = tokens[i];
+    if (!first || !stems.has(first.stem)) continue;
+
+    const windowEndIdx = Math.min(tokens.length - 1, i + 7);
+    const matchedStems = new Set<string>([first.stem]);
+    const matchedRaw: string[] = [first.raw.toLowerCase()];
+    let lastMatchedIdx = i;
+    let weightedSum = stemIdf(first.stem);
+    let keywordHits = keywordStems.has(first.stem) ? 1 : 0;
+
+    for (let j = i + 1; j <= windowEndIdx; j += 1) {
+      const tok = tokens[j];
+      if (!tok || !stems.has(tok.stem)) continue;
+      if (!matchedStems.has(tok.stem)) {
+        matchedStems.add(tok.stem);
+        matchedRaw.push(tok.raw.toLowerCase());
+        weightedSum += stemIdf(tok.stem);
+        if (keywordStems.has(tok.stem)) keywordHits += 1;
+      }
+      lastMatchedIdx = j;
+    }
+
+    if (matchedStems.size < 2 && keywordHits === 0) continue;
+    if (matchedStems.size < 2 && first.raw.length < 6) continue;
+
+    const spanTokens = lastMatchedIdx - i + 1;
+    const density = matchedStems.size / Math.max(1, spanTokens);
+    const coverage = matchedStems.size / Math.min(4, stems.size);
+    const idfBoost = Math.min(1, weightedSum / 3.2);
+    const rawScore =
+      0.42 + 0.24 * Math.min(1, coverage) + 0.14 * density + 0.06 * idfBoost;
+    const score = Math.round(Math.min(0.86, rawScore) * 100) / 100;
+
+    if (
+      score >= minSemanticScore &&
+      (!bestWindow || score > bestWindow.score)
+    ) {
+      const lastTok = tokens[lastMatchedIdx] ?? first;
+      bestWindow = {
+        end: segment.start + lastTok.end,
+        matchedTerms: matchedRaw.slice(0, 3),
+        score,
+        start: segment.start + first.start,
+      };
+    }
+  }
+
+  if (!bestWindow) return undefined;
+
+  const matchedText = segment.text
+    .slice(bestWindow.start - segment.start, bestWindow.end - segment.start)
+    .trim();
+  if (matchedText.length < 3) return undefined;
+
+  return { ...bestWindow, matchedText };
+};

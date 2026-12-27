@@ -1,321 +1,41 @@
 import { createKeyedWriteQueue } from '../local-store';
 import {
   type WorkspaceDocumentCacheLike,
-  type WorkspaceDocumentListQueryData,
-  type WorkspaceDocumentListSourceDescriptor,
-  type WorkspaceDocumentQueryKeys,
-  type WorkspaceDocumentQueryData,
-  type WorkspaceDocumentRecordLike,
   type WorkspaceDocumentUpdateInput,
   createCoalescingWriteQueue,
   headerPatchMergeKey,
-  mergeDefinedFields,
 } from './document-cache';
 import {
-  type ActiveTitleFlushSlot,
-  type CachedDocumentListSource,
-  type CachedDocumentQueryEntry,
   type DocumentReplayErrorKind,
   type DocumentReplayResult,
   type WorkspaceDocumentHistoryAction,
-  type WorkspaceDocumentMoveResult,
   classifyDocumentReplayError,
-  diffDocumentFields,
-  executeWorkspaceDocumentMove,
-  findCachedDocumentSummary,
   runDocumentReplay,
 } from './document-mutations';
+import {
+  buildDefaultDocumentListSources,
+  createDocumentStoreCacheOps,
+  invalidateDocumentKeys,
+} from './document-store-cache';
+import { createDocumentStoreMutationBuilders } from './document-store-mutations';
+import type {
+  DocumentMoveInput,
+  DocumentPosition,
+  WorkspaceDocumentStore,
+  WorkspaceDocumentStoreOptions,
+} from './document-store-types';
+import type { ActiveTitleFlushSlot } from './document-title-burst';
 
-/** Optional header metadata normalization, diffing, and coalesced write wiring. */
-export type WorkspaceDocumentHeaderAdapter<
-  TUpdateInput extends WorkspaceDocumentUpdateInput,
-  THeaderMeta extends Record<string, unknown>,
-  THeaderPatch extends Partial<THeaderMeta>,
-> = Readonly<{
-  diff: (
-    before: THeaderMeta,
-    after: THeaderMeta
-  ) => Readonly<{ after: THeaderPatch; before: THeaderPatch }> | null;
-  hasFields: (input: Record<string, unknown>) => boolean;
-  hasPendingWrites?: (id: string) => boolean;
-  normalize: (input?: Record<string, unknown> | null) => THeaderMeta;
-  normalizePatch?: (input: TUpdateInput) => Partial<TUpdateInput>;
-  recordEditorStep?: (
-    documentId: string,
-    before: THeaderMeta,
-    after: THeaderMeta
-  ) => boolean;
-  scheduleWrite?: (
-    documentId: string,
-    patch: TUpdateInput,
-    send: (payload: TUpdateInput) => Promise<unknown>
-  ) => Promise<unknown>;
-  toUpdateInput?: (documentId: string, patch: THeaderPatch) => TUpdateInput;
-}>;
-
-/** Configurable labels and error copy for `createWorkspaceDocumentStore`. */
-export type WorkspaceDocumentStoreMessages = Readonly<{
-  archiveError?: string;
-  archiveLabel?: string;
-  createLabel?: string;
-  duplicateLabel?: string;
-  fieldPatchError?: string;
-  headerPatchError?: string;
-  moveError?: string;
-  moveFailedToast?: string;
-  moveLabel?: string;
-  offlineMessage?: string;
-  renameLabel?: string;
-  restoreError?: string;
-  restoreLabel?: string;
-  updateHeaderLabel?: string;
-}>;
-
-type DocumentPosition = { id: string; parentDocumentId?: string | null };
-type DocumentMoveInput = DocumentPosition & { index?: number };
-
-/** Transport callbacks connecting `createWorkspaceDocumentStore` to cloud or guest backends. */
-export type WorkspaceDocumentStoreTransport<
-  TClient extends WorkspaceDocumentCacheLike,
-  TUpdateInput extends WorkspaceDocumentUpdateInput,
-  TArchiveResult,
-  TRestoreResult,
-  TDuplicateResult extends DocumentPosition,
-  TMoveInput extends DocumentMoveInput,
-> = Readonly<{
-  archive: (client: TClient, documentId: string) => Promise<TArchiveResult>;
-  duplicate: (client: TClient, documentId: string) => Promise<TDuplicateResult>;
-  move: (
-    client: TClient,
-    input: TMoveInput
-  ) => Promise<WorkspaceDocumentMoveResult | null | undefined>;
-  restore: (client: TClient, documentId: string) => Promise<TRestoreResult>;
-  update: (client: TClient, data: TUpdateInput) => Promise<unknown>;
-}>;
-
-/** Optional extension hooks for app-specific cache synchronization (such as linked databases). */
-export type WorkspaceDocumentStoreHooks<
-  TClient extends WorkspaceDocumentCacheLike,
-  TUpdateInput extends WorkspaceDocumentUpdateInput,
-  TArchiveResult,
-  TRestoreResult,
-  TDuplicateResult,
-> = Readonly<{
-  onAfterArchive?: (
-    client: TClient,
-    result: TArchiveResult,
-    documentId: string
-  ) => void;
-  onAfterDuplicate?: (client: TClient, created: TDuplicateResult) => void;
-  onAfterInvalidateUpdate?: (
-    client: TClient,
-    input: TUpdateInput,
-    parentDocumentId: string | null | undefined
-  ) => void;
-  onAfterPatch?: (
-    client: TClient,
-    input: TUpdateInput,
-    parentDocumentId: string | null | undefined
-  ) => void;
-  onAfterRestore?: (
-    client: TClient,
-    result: TRestoreResult,
-    documentId: string
-  ) => void;
-}>;
-
-/** Options configuring `createWorkspaceDocumentStore`. */
-export type WorkspaceDocumentStoreOptions<
-  TClient extends WorkspaceDocumentCacheLike,
-  TUpdateInput extends WorkspaceDocumentUpdateInput,
-  TSummary extends Record<string, unknown>,
-  TSettingKey extends keyof TUpdateInput,
-  THeaderMeta extends Record<string, unknown>,
-  THeaderPatch extends Partial<THeaderMeta>,
-  TArchiveResult,
-  TRestoreResult,
-  TDuplicateResult extends DocumentPosition,
-  TMoveInput extends DocumentMoveInput,
-> = Readonly<{
-  header?: WorkspaceDocumentHeaderAdapter<
-    TUpdateInput,
-    THeaderMeta,
-    THeaderPatch
-  >;
-  hooks?: WorkspaceDocumentStoreHooks<
-    TClient,
-    TUpdateInput,
-    TArchiveResult,
-    TRestoreResult,
-    TDuplicateResult
-  >;
-  isGuestClient?: (client: TClient) => boolean;
-  isNotFoundError?: (error: unknown) => boolean;
-  isOnline?: () => boolean;
-  labelForSettingPatch?: (
-    patch: Partial<Pick<TUpdateInput, TSettingKey>>
-  ) => string;
-  listSources?: ReadonlyArray<WorkspaceDocumentListSourceDescriptor<TSummary>>;
-  messages?: WorkspaceDocumentStoreMessages;
-  notifyError?: (message: string) => void;
-  queryKeys: WorkspaceDocumentQueryKeys;
-  readCachedSettingFallback?: (
-    summary: Partial<TSummary> | null,
-    key: TSettingKey
-  ) => TUpdateInput[TSettingKey] | undefined;
-  recordHistory: (action: WorkspaceDocumentHistoryAction) => string;
-  settingDefaultLabel?: string;
-  settingKeys?: readonly TSettingKey[];
-  settingLabels?: Partial<
-    Record<TSettingKey, string | readonly [string, string]>
-  >;
-  summaryKeys?: ReadonlyArray<keyof TSummary>;
-  transport: WorkspaceDocumentStoreTransport<
-    TClient,
-    TUpdateInput,
-    TArchiveResult,
-    TRestoreResult,
-    TDuplicateResult,
-    TMoveInput
-  >;
-  waitForCreation?: (client: TClient, documentId: string) => Promise<void>;
-  whileSettled?: <T>(documentId: string, task: () => Promise<T>) => Promise<T>;
-}>;
-
-/** Optimistic rollback context returned by `archiveMutationOptions(client).onMutate`. */
-export type WorkspaceArchiveMutationContext = Readonly<{
-  id: string;
-  previousDocument: unknown;
-  previousDocuments: unknown;
-}>;
-
-/** Optimistic history context returned by `updateMutationOptions(client).onMutate`. */
-export type WorkspaceUpdateMutationContext = Readonly<{
-  pendingHistoryActions: readonly WorkspaceDocumentHistoryAction[];
-}>;
-
-/** Transactional optimistic document collection store returned by `createWorkspaceDocumentStore`. */
-export type WorkspaceDocumentStore<
-  TClient extends WorkspaceDocumentCacheLike,
-  TUpdateInput extends WorkspaceDocumentUpdateInput,
-  TSummary extends Record<string, unknown>,
-  THeaderPatch extends Record<string, unknown>,
-  TArchiveResult,
-  TDuplicateResult extends DocumentPosition,
-  TMoveInput extends DocumentMoveInput,
-> = Readonly<{
-  activeTitleFlushSlot: ActiveTitleFlushSlot;
-  applyLocalSaveCache: (
-    client: TClient,
-    documentId: string,
-    snapshot: Readonly<{ contentRich: unknown }>,
-    saved: Readonly<{ revision: number; updatedAt: Date }>
-  ) => void;
-  applyPatch: (client: TClient, input: TUpdateInput) => void;
-  archiveMutationOptions: (client: TClient) => Readonly<{
-    mutationFn: (data: {
-      id: string;
-    }) => Promise<TArchiveResult & { actionId: string }>;
-    onError: (
-      error: unknown,
-      variables: { id: string },
-      context: WorkspaceArchiveMutationContext | undefined
-    ) => void;
-    onMutate: (input: {
-      id: string;
-    }) => Promise<WorkspaceArchiveMutationContext>;
-    onSuccess: (
-      result: TArchiveResult & { actionId: string },
-      input: { id: string }
-    ) => void;
-  }>;
-  classifyReplayError: (error: unknown) => DocumentReplayErrorKind;
-  createFallbackHeaderAction: (
-    client: TClient,
-    documentId: string,
-    label: string,
-    before: THeaderPatch,
-    after: THeaderPatch
-  ) => WorkspaceDocumentHistoryAction;
-  duplicateMutationOptions: (client: TClient) => Readonly<{
-    mutationFn: (input: { id: string }) => Promise<TDuplicateResult>;
-    onSuccess: (created: TDuplicateResult) => void;
-  }>;
-  enqueueWrite: <T>(id: string, task: () => Promise<T>) => Promise<T>;
-  executeMove: (
-    client: TClient,
-    moveTransport: (
-      data: TMoveInput
-    ) => Promise<WorkspaceDocumentMoveResult | null | undefined>,
-    input: {
-      from?: string | null;
-      id: string;
-      index?: number;
-      parentDocumentId?: string | null;
-    }
-  ) => Promise<boolean>;
-  findCachedSummary: (
-    client: TClient,
-    documentId: string
-  ) => Partial<TSummary> | null;
-  flushPendingTitle: (documentId: string) => void;
-  hasPendingWrite: (id: string) => boolean;
-  invalidateArchive: (client: TClient, documentId?: string) => void;
-  invalidateKeys: (
-    client: TClient,
-    keys: ReadonlyArray<readonly unknown[]>
-  ) => void;
-  invalidateOnError: (client: TClient, documentId: string) => void;
-  invalidateUpdate: (client: TClient, input: TUpdateInput) => void;
-  moveTransport: (
-    client: TClient,
-    data: TMoveInput
-  ) => Promise<WorkspaceDocumentMoveResult | null | undefined>;
-  recordArchiveHistory: (client: TClient, documentId: string) => string;
-  recordCreateHistory: (
-    client: TClient,
-    documentId: string,
-    label?: string
-  ) => string;
-  recordRestoreHistory: (client: TClient, documentId: string) => string;
-  replayArchive: (
-    client: TClient,
-    documentId: string
-  ) => Promise<DocumentReplayResult>;
-  replayFieldPatch: (
-    client: TClient,
-    input: TUpdateInput
-  ) => Promise<DocumentReplayResult>;
-  replayHeaderPatch: (
-    client: TClient,
-    documentId: string,
-    patch: THeaderPatch
-  ) => Promise<DocumentReplayResult>;
-  replayRestore: (
-    client: TClient,
-    documentId: string
-  ) => Promise<DocumentReplayResult>;
-  runReplay: (
-    options: Readonly<{
-      allowOffline?: boolean;
-      errorMessage?: string;
-      onError?: () => unknown;
-      run: () => Promise<void>;
-    }>
-  ) => Promise<DocumentReplayResult>;
-  updateMutationOptions: (client: TClient) => Readonly<{
-    mutationFn: (rawInput: TUpdateInput) => Promise<unknown>;
-    onError: (error: unknown, input: TUpdateInput) => void;
-    onMutate: (rawInput: TUpdateInput) => WorkspaceUpdateMutationContext;
-    onSettled: (data: unknown, error: unknown, rawInput: TUpdateInput) => void;
-    onSuccess: (
-      data: unknown,
-      variables: TUpdateInput,
-      context: WorkspaceUpdateMutationContext | undefined
-    ) => void;
-  }>;
-  updateTransport: (client: TClient, data: TUpdateInput) => Promise<unknown>;
-}>;
+export type {
+  WorkspaceArchiveMutationContext,
+  WorkspaceDocumentHeaderAdapter,
+  WorkspaceDocumentStore,
+  WorkspaceDocumentStoreHooks,
+  WorkspaceDocumentStoreMessages,
+  WorkspaceDocumentStoreOptions,
+  WorkspaceDocumentStoreTransport,
+  WorkspaceUpdateMutationContext,
+} from './document-store-types';
 
 /**
  * Creates a transactional optimistic document collection store that unifies
@@ -378,52 +98,24 @@ export const createWorkspaceDocumentStore = <
   const fallbackHeaderQueue = createCoalescingWriteQueue();
   const activeTitleFlushSlot: ActiveTitleFlushSlot = { current: null };
   const rootDocumentsKey = queryKeys.documents(null);
+  const resolvedListSources =
+    listSources ?? buildDefaultDocumentListSources<TSummary>(queryKeys);
 
-  type Source = WorkspaceDocumentListSourceDescriptor<TSummary>;
-  type ListKey = 'documents' | 'templates' | 'hits';
-  type CachedList = Partial<Record<ListKey, ReturnType<Source['readItems']>>>;
-  const defaultSources = () => {
-    const sources: Source[] = [];
-    const add = (
-      queryKey: readonly unknown[] | undefined,
-      key: ListKey = 'documents',
-      defaults?: { isFavorite: true } | { isTemplate: true }
-    ) => {
-      if (!queryKey) return;
-      sources.push({
-        defaults: defaults as Partial<TSummary> | undefined,
-        queryKey,
-        readItems: (data) => (data as CachedList | undefined)?.[key],
-      });
-    };
-    add(queryKeys.documentsKey);
-    add(queryKeys.favoritesKey, 'documents', { isFavorite: true });
-    add(queryKeys.publishedKey);
-    add(queryKeys.templatesKey, 'templates', { isTemplate: true });
-    add(queryKeys.searchKey, 'hits');
-    return sources;
-  };
-  const resolvedListSources = listSources ?? defaultSources();
-
-  const resolveSettingLabel = (
-    patch: Partial<Pick<TUpdateInput, TSettingKey>>
-  ): string | undefined => {
-    if (labelForSettingPatch) return labelForSettingPatch(patch);
-    if (!settingLabels) return settingDefaultLabel;
-    for (const key of settingKeys) {
-      if (patch[key] !== undefined) {
-        const entry = settingLabels[key];
-        if (entry !== undefined) {
-          return typeof entry === 'string'
-            ? entry
-            : patch[key]
-              ? entry[0]
-              : entry[1];
-        }
-      }
-    }
-    return settingDefaultLabel;
-  };
+  const {
+    applyLocalSaveCache,
+    applyPatch,
+    findCachedSummary,
+    invalidateArchive,
+    invalidateOnError,
+    invalidateUpdate,
+  } = createDocumentStoreCacheOps({
+    header,
+    hooks,
+    queryKeys,
+    resolvedListSources,
+    rootDocumentsKey,
+    summaryKeys,
+  });
 
   const scheduleHeader = (
     documentId: string,
@@ -443,15 +135,6 @@ export const createWorkspaceDocumentStore = <
     header?.hasFields(input) && header.normalizePatch
       ? { ...input, ...header.normalizePatch(input) }
       : input;
-
-  const invalidateKeys = (
-    client: TClient,
-    keys: ReadonlyArray<readonly unknown[]>
-  ) => {
-    for (const queryKey of keys) {
-      void client.invalidateQueries({ queryKey });
-    }
-  };
 
   const waitPendingIfCloud = async (client: TClient, documentId: string) => {
     if (isGuestClient?.(client)) return;
@@ -495,138 +178,6 @@ export const createWorkspaceDocumentStore = <
       notifyError,
       offlineMessage: messages.offlineMessage,
     });
-
-  const applyPatch = (client: TClient, input: TUpdateInput) => {
-    const docKey = queryKeys.document(input.id);
-    const parentDocumentId =
-      client.getQueryData<WorkspaceDocumentQueryData>(docKey)?.document
-        ?.parentDocumentId;
-
-    const patchList = (listKey: readonly unknown[]) =>
-      client.setQueryData<
-        WorkspaceDocumentListQueryData<WorkspaceDocumentRecordLike>
-      >(listKey, (old) =>
-        old
-          ? {
-              ...old,
-              documents: old.documents.map((doc) =>
-                doc.id === input.id
-                  ? mergeDefinedFields(input, doc, { omitNull: true })
-                  : doc
-              ),
-            }
-          : old
-      );
-
-    client.setQueryData<WorkspaceDocumentQueryData>(docKey, (old) =>
-      old?.document
-        ? {
-            ...old,
-            document: {
-              ...mergeDefinedFields(input, old.document, { omitNull: true }),
-            },
-          }
-        : old
-    );
-
-    patchList(rootDocumentsKey);
-    if (parentDocumentId) {
-      patchList(queryKeys.documents(parentDocumentId));
-    }
-
-    hooks?.onAfterPatch?.(client, input, parentDocumentId);
-  };
-
-  const invalidateUpdate = (client: TClient, input: TUpdateInput) => {
-    const keys: Array<readonly unknown[]> = [];
-    if (queryKeys.searchKey) keys.push(queryKeys.searchKey);
-
-    if (header?.hasFields(input)) {
-      keys.push(queryKeys.document(input.id));
-      if (queryKeys.versions) keys.push(queryKeys.versions(input.id));
-    }
-    const renamed = input.title !== undefined || input.icon !== undefined;
-    const favoriteChanged = renamed || input.isFavorite !== undefined;
-    if (queryKeys.favoritesKey && favoriteChanged) {
-      keys.push(queryKeys.favoritesKey);
-    }
-    if (
-      queryKeys.publishedKey &&
-      (favoriteChanged || input.isPublished !== undefined)
-    ) {
-      keys.push(queryKeys.publishedKey);
-    }
-    if (renamed || input.coverImage !== undefined) {
-      if (queryKeys.backlinksKey) keys.push(queryKeys.backlinksKey);
-      keys.push(queryKeys.documentsKey);
-      if (queryKeys.templatesKey) keys.push(queryKeys.templatesKey);
-    }
-    if (input.isTemplate !== undefined && queryKeys.templatesKey) {
-      keys.push(queryKeys.templatesKey);
-    }
-    if (input.isFavorite !== undefined) {
-      keys.push(queryKeys.documentsKey);
-    }
-
-    invalidateKeys(client, keys);
-
-    const parentDocumentId = client.getQueryData<WorkspaceDocumentQueryData>(
-      queryKeys.document(input.id)
-    )?.document?.parentDocumentId;
-    hooks?.onAfterInvalidateUpdate?.(client, input, parentDocumentId);
-  };
-
-  const invalidateOnError = (client: TClient, documentId: string) => {
-    const keys: Array<readonly unknown[]> = [
-      queryKeys.document(documentId),
-      queryKeys.documentsKey,
-    ];
-    if (queryKeys.favoritesKey) keys.push(queryKeys.favoritesKey);
-    if (queryKeys.publishedKey) keys.push(queryKeys.publishedKey);
-    if (queryKeys.errorExtraKeys) keys.push(...queryKeys.errorExtraKeys);
-    invalidateKeys(client, keys);
-  };
-
-  const invalidateArchive = (client: TClient, documentId?: string) => {
-    const keys: Array<readonly unknown[]> = [queryKeys.documentsKey];
-    if (queryKeys.backlinksKey) keys.push(queryKeys.backlinksKey);
-    if (queryKeys.favoritesKey) keys.push(queryKeys.favoritesKey);
-    if (queryKeys.publishedKey) keys.push(queryKeys.publishedKey);
-    if (queryKeys.searchKey) keys.push(queryKeys.searchKey);
-    if (queryKeys.templatesKey) keys.push(queryKeys.templatesKey);
-    if (queryKeys.trashKey) keys.push(queryKeys.trashKey);
-    if (documentId) keys.push(queryKeys.document(documentId));
-    invalidateKeys(client, keys);
-  };
-
-  const findCachedSummary = (
-    client: TClient,
-    documentId: string
-  ): Partial<TSummary> | null => {
-    const sources: Array<CachedDocumentListSource<TSummary>> =
-      resolvedListSources.map((source) => {
-        const entries: CachedDocumentQueryEntry[] = client
-          .getQueryCache()
-          .findAll({ queryKey: source.queryKey })
-          .map((query) => ({
-            data: query.state.data,
-            isInvalidated: query.state.isInvalidated,
-            updatedAt: query.state.dataUpdatedAt,
-          }));
-
-        return {
-          ...(source.defaults ? { defaults: source.defaults } : {}),
-          entries,
-          readItems: source.readItems,
-        };
-      });
-
-    return findCachedDocumentSummary<TSummary>(
-      documentId,
-      sources,
-      summaryKeys
-    );
-  };
 
   const replayFieldPatch = (
     client: TClient,
@@ -735,353 +286,87 @@ export const createWorkspaceDocumentStore = <
   const replayRestore = (client: TClient, id: string) =>
     replayArchiveState(client, id, 'restore');
 
+  const recordLifecycleHistory = (
+    client: TClient,
+    documentId: string,
+    direction: 'archive' | 'restore',
+    label?: string
+  ): string =>
+    recordHistory({
+      ...(label ? { label } : {}),
+      redo: () =>
+        direction === 'archive'
+          ? replayArchive(client, documentId)
+          : replayRestore(client, documentId),
+      scopeKey: documentId,
+      undo: () =>
+        direction === 'archive'
+          ? replayRestore(client, documentId)
+          : replayArchive(client, documentId),
+    });
+
   const recordCreateHistory = (
     client: TClient,
     documentId: string,
     label = messages.createLabel
-  ): string =>
-    recordHistory({
-      ...(label ? { label } : {}),
-      redo: () => replayRestore(client, documentId),
-      scopeKey: documentId,
-      undo: () => replayArchive(client, documentId),
-    });
+  ) => recordLifecycleHistory(client, documentId, 'restore', label);
 
-  const recordRestoreHistory = (client: TClient, documentId: string): string =>
-    recordHistory({
-      ...(messages.restoreLabel ? { label: messages.restoreLabel } : {}),
-      redo: () => replayRestore(client, documentId),
-      scopeKey: documentId,
-      undo: () => replayArchive(client, documentId),
-    });
-
-  const recordArchiveHistory = (client: TClient, documentId: string): string =>
-    recordHistory({
-      ...(messages.archiveLabel ? { label: messages.archiveLabel } : {}),
-      redo: () => replayArchive(client, documentId),
-      scopeKey: documentId,
-      undo: () => replayRestore(client, documentId),
-    });
-
-  const updateMutationOptions = (client: TClient) => ({
-    mutationFn: (rawInput: TUpdateInput) => {
-      const data = normalizeInput(rawInput);
-
-      if (header?.hasFields(data)) {
-        return scheduleHeader(data.id, data, (payload) =>
-          updateTransport(client, payload)
-        );
-      }
-
-      return writeQueue.enqueue(data.id, () => updateTransport(client, data));
-    },
-    onError: (_error: unknown, input: TUpdateInput) => {
-      invalidateOnError(client, input.id);
-    },
-    onMutate: (rawInput: TUpdateInput): WorkspaceUpdateMutationContext => {
-      const input = normalizeInput(rawInput);
-      const touchesHeader = Boolean(header?.hasFields(input));
-      const docKey = queryKeys.document(input.id);
-
-      if (touchesHeader && input.title === undefined) {
-        flushPendingTitle(input.id);
-      }
-
-      const beforeDoc =
-        client.getQueryData<WorkspaceDocumentQueryData>(docKey)?.document;
-      const beforeListItem = beforeDoc
-        ? null
-        : findCachedSummary(client, input.id);
-      const beforeHeader =
-        touchesHeader && header
-          ? header.normalize(beforeDoc ?? beforeListItem)
-          : null;
-
-      const {
-        after: afterSettings,
-        before: beforeSettings,
-        hasChanges: hasSettingChanges,
-      } = diffDocumentFields<TUpdateInput, TSettingKey>(
-        settingKeys,
-        (key) =>
-          beforeDoc != null
-            ? (beforeDoc[key as string] as TUpdateInput[TSettingKey])
-            : readCachedSettingFallback?.(beforeListItem, key),
-        input
-      );
-
-      void client.cancelQueries({ queryKey: queryKeys.documentsKey });
-      void client.cancelQueries({ queryKey: docKey });
-      applyPatch(client, input);
-
-      const pendingHistoryActions: WorkspaceDocumentHistoryAction[] = [];
-
-      if (touchesHeader && header && beforeHeader) {
-        const afterHeader = header.normalize({
-          ...beforeHeader,
-          ...input,
-        });
-        const recordedOnEditor =
-          header.recordEditorStep?.(input.id, beforeHeader, afterHeader) ??
-          false;
-
-        if (!recordedOnEditor) {
-          const diff = header.diff(beforeHeader, afterHeader);
-
-          if (diff) {
-            const diffKeys = Object.keys(diff.after);
-            const label =
-              diffKeys.length === 1 && diffKeys[0] === 'title'
-                ? (messages.renameLabel ?? '')
-                : (messages.updateHeaderLabel ?? '');
-            pendingHistoryActions.push(
-              createFallbackHeaderAction(
-                client,
-                input.id,
-                label,
-                diff.before,
-                diff.after
-              )
-            );
-          }
-        }
-      }
-
-      if (hasSettingChanges) {
-        const label = resolveSettingLabel(afterSettings);
-        pendingHistoryActions.push({
-          ...(label ? { label } : {}),
-          redo: () =>
-            replayFieldPatch(client, {
-              ...afterSettings,
-              id: input.id,
-            } as TUpdateInput),
-          scopeKey: input.id,
-          undo: () =>
-            replayFieldPatch(client, {
-              ...beforeSettings,
-              id: input.id,
-            } as TUpdateInput),
-        });
-      }
-
-      return { pendingHistoryActions };
-    },
-    onSettled: (_data: unknown, _error: unknown, rawInput: TUpdateInput) => {
-      const input = normalizeInput(rawInput);
-
-      if (header?.hasFields(input) && hasPendingHeader(input.id)) {
-        return;
-      }
-
-      invalidateUpdate(client, input);
-    },
-    onSuccess: (
-      _data: unknown,
-      _variables: TUpdateInput,
-      context: WorkspaceUpdateMutationContext | undefined
-    ) => {
-      for (const action of context?.pendingHistoryActions ?? []) {
-        recordHistory(action);
-      }
-    },
-  });
-
-  const archiveMutationOptions = (client: TClient) => ({
-    mutationFn: async (data: { id: string }) => {
-      const result = await writeArchiveState(client, data.id, () =>
-        transport.archive(client, data.id)
-      );
-      const actionId = recordArchiveHistory(client, data.id);
-
-      return { ...result, actionId };
-    },
-    onError: (
-      _error: unknown,
-      _variables: { id: string },
-      context: WorkspaceArchiveMutationContext | undefined
-    ) => {
-      if (context?.previousDocuments) {
-        client.setQueryData(rootDocumentsKey, context.previousDocuments);
-      }
-      if (context?.previousDocument) {
-        client.setQueryData(
-          queryKeys.document(context.id),
-          context.previousDocument
-        );
-      }
-    },
-    onMutate: async (input: {
-      id: string;
-    }): Promise<WorkspaceArchiveMutationContext> => {
-      const docKey = queryKeys.document(input.id);
-
-      await Promise.all([
-        client.cancelQueries({ queryKey: queryKeys.documentsKey }),
-        client.cancelQueries({ queryKey: docKey }),
-      ]);
-
-      const previousDocuments = client.getQueryData(rootDocumentsKey);
-      const previousDocument = client.getQueryData(docKey);
-
-      client.setQueryData<WorkspaceDocumentListQueryData>(
-        rootDocumentsKey,
-        (old) =>
-          old
-            ? {
-                ...old,
-                documents: old.documents.filter((doc) => doc.id !== input.id),
-              }
-            : old
-      );
-      client.setQueryData<WorkspaceDocumentQueryData>(docKey, (old) =>
-        old?.document
-          ? { ...old, document: { ...old.document, isArchived: true } }
-          : old
-      );
-
-      return { id: input.id, previousDocument, previousDocuments };
-    },
-    onSuccess: (
-      result: TArchiveResult & { actionId: string },
-      input: { id: string }
-    ) => {
-      hooks?.onAfterArchive?.(client, result, input.id);
-      invalidateArchive(client, input.id);
-    },
-  });
-
-  const duplicateMutationOptions = (client: TClient) => ({
-    mutationFn: async ({ id }: { id: string }) => {
-      const run = () => transport.duplicate(client, id);
-      await waitPendingIfCloud(client, id);
-      return whileSettled ? whileSettled(id, run) : run();
-    },
-    onSuccess: (created: TDuplicateResult) => {
-      const keys: Array<readonly unknown[]> = [queryKeys.documentsKey];
-      if (queryKeys.backlinksKey) keys.push(queryKeys.backlinksKey);
-      if (queryKeys.moveTargetsKey) keys.push(queryKeys.moveTargetsKey);
-      if (queryKeys.searchKey) keys.push(queryKeys.searchKey);
-      invalidateKeys(client, keys);
-      hooks?.onAfterDuplicate?.(client, created);
-      recordCreateHistory(client, created.id, messages.duplicateLabel);
-    },
-  });
-
-  const executeMove = (
-    client: TClient,
-    customMoveTransport: (
-      data: TMoveInput
-    ) => Promise<WorkspaceDocumentMoveResult | null | undefined>,
-    {
-      from,
-      ...input
-    }: {
-      from?: string | null;
-      id: string;
-      index?: number;
-      parentDocumentId?: string | null;
-    }
-  ): Promise<boolean> => {
-    const listKeyFor = (parentId: string | null) =>
-      queryKeys.documents(parentId ?? undefined);
-    const fromKey = listKeyFor(from ?? null);
-    const toKey = listKeyFor(input.parentDocumentId ?? null);
-
-    return executeWorkspaceDocumentMove({
-      applyLists: ({ nextFrom, nextTo }) => {
-        if (nextFrom) {
-          client.setQueryData<WorkspaceDocumentListQueryData>(fromKey, (old) =>
-            old ? { ...old, documents: nextFrom } : old
-          );
-        }
-        if (nextTo) {
-          client.setQueryData<WorkspaceDocumentListQueryData>(toKey, (old) =>
-            old ? { ...old, documents: nextTo } : old
-          );
-        }
-      },
-      cancelLists: async () => {
-        await Promise.all([
-          client.cancelQueries({ queryKey: fromKey }),
-          client.cancelQueries({ queryKey: toKey }),
-        ]);
-      },
-      enqueue: writeQueue.enqueue,
-      fromParentId: from,
-      id: input.id,
-      index: input.index,
-      invalidateParents: (parentIds) => {
-        const keys: Array<readonly unknown[]> = [
-          ...parentIds.map(listKeyFor),
-          queryKeys.document(input.id),
-        ];
-        if (queryKeys.moveTargetsKey) keys.push(queryKeys.moveTargetsKey);
-        invalidateKeys(client, keys);
-      },
-      moveLabel: messages.moveLabel,
-      moveTransport: (moveInput) =>
-        customMoveTransport(moveInput as unknown as TMoveInput),
-      onError: (error) => {
-        const message =
-          (error instanceof Error && error.message) || messages.moveFailedToast;
-        if (message) notifyError?.(message);
-      },
-      readLists: () => {
-        const previousFrom =
-          client.getQueryData<WorkspaceDocumentListQueryData>(fromKey);
-        const previousTo =
-          client.getQueryData<WorkspaceDocumentListQueryData>(toKey);
-
-        return {
-          fromList: previousFrom?.documents,
-          rollback: () => {
-            client.setQueryData(fromKey, previousFrom);
-            client.setQueryData(toKey, previousTo);
-          },
-          toList: previousTo?.documents,
-        };
-      },
-      recordHistory: (action) => {
-        recordHistory(action);
-      },
-      runReplay: ({ onError, run }) =>
-        runReplay({
-          allowOffline: isGuestClient?.(client) ?? false,
-          errorMessage: messages.moveError,
-          onError,
-          run,
-        }),
-      toParentId: input.parentDocumentId,
-    });
-  };
-
-  const applyLocalSaveCache = (
-    client: TClient,
-    documentId: string,
-    snapshot: Readonly<{ contentRich: unknown }>,
-    saved: Readonly<{ revision: number; updatedAt: Date }>
-  ) => {
-    client.setQueryData<WorkspaceDocumentQueryData>(
-      queryKeys.document(documentId),
-      (old) =>
-        old?.document
-          ? {
-              ...old,
-              document: {
-                ...old.document,
-                contentRich: snapshot.contentRich,
-                revision: saved.revision,
-                updatedAt: saved.updatedAt,
-              },
-            }
-          : old
+  const recordRestoreHistory = (client: TClient, documentId: string) =>
+    recordLifecycleHistory(
+      client,
+      documentId,
+      'restore',
+      messages.restoreLabel
     );
-    const keys: Array<readonly unknown[]> = [];
-    if (queryKeys.backlinksKey) keys.push(queryKeys.backlinksKey);
-    if (queryKeys.searchKey) keys.push(queryKeys.searchKey);
-    invalidateKeys(client, keys);
-  };
+
+  const recordArchiveHistory = (client: TClient, documentId: string) =>
+    recordLifecycleHistory(
+      client,
+      documentId,
+      'archive',
+      messages.archiveLabel
+    );
+
+  const {
+    archiveMutationOptions,
+    duplicateMutationOptions,
+    executeMove,
+    updateMutationOptions,
+  } = createDocumentStoreMutationBuilders({
+    applyPatch,
+    createFallbackHeaderAction,
+    enqueueWrite: writeQueue.enqueue,
+    findCachedSummary,
+    flushPendingTitle,
+    hasPendingHeader,
+    header,
+    hooks,
+    invalidateArchive,
+    invalidateOnError,
+    invalidateUpdate,
+    isGuestClient,
+    labelForSettingPatch,
+    messages,
+    normalizeInput,
+    notifyError,
+    queryKeys,
+    readCachedSettingFallback,
+    recordArchiveHistory,
+    recordCreateHistory,
+    recordHistory,
+    replayFieldPatch,
+    rootDocumentsKey,
+    runReplay,
+    scheduleHeader,
+    settingDefaultLabel,
+    settingKeys,
+    settingLabels,
+    transport,
+    updateTransport,
+    waitPendingIfCloud,
+    whileSettled,
+    writeArchiveState,
+  });
 
   return {
     activeTitleFlushSlot,
@@ -1097,7 +382,7 @@ export const createWorkspaceDocumentStore = <
     flushPendingTitle,
     hasPendingWrite: writeQueue.hasPending,
     invalidateArchive,
-    invalidateKeys,
+    invalidateKeys: invalidateDocumentKeys,
     invalidateOnError,
     invalidateUpdate,
     moveTransport,

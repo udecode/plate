@@ -1,168 +1,40 @@
-import type { Editor } from '../core/editor';
+import type { Editor } from '../core/editor-types';
 import { bindHistoryCoordinator } from '../core/history-coordinator-binding';
+import { isObj } from '../core/plugin-utils';
 import { HistoryReplayPort, type HistoryReplayPortApi } from '../core/ports';
-import type { Commit } from '../core/types';
-import { History } from './snapshot';
-import type { HistoryJSON, HistorySnapshot } from './types';
+import {
+  History,
+  isAttachableEditor,
+  isRecordableEditorCommit,
+  restoreEditorHistorySnapshot,
+  toHistoryPort,
+} from './snapshot';
+import {
+  createListenerBus,
+  type HistoryCoordinator,
+  type HistoryCoordinatorAction,
+  type HistoryCoordinatorEntry,
+  type HistoryCoordinatorOptions,
+  type HistoryCoordinatorResult,
+  type HistoryCoordinatorStepEvent,
+  type HistoryJSON,
+} from './types';
 
-const getHistoryPort = (editor: Editor) => editor.getPort(HistoryReplayPort);
-
-const readEditorHistoryJSON = (editor: Editor): HistoryJSON =>
-  History.toJSON(editor);
-
-const restoreEditorHistorySnapshot = (
-  editor: Editor,
-  snapshot: HistorySnapshot,
-  preserveActiveBatch = false
-): boolean => {
-  const effective =
-    preserveActiveBatch && snapshot.undos.length > 0
-      ? {
-          ...snapshot,
-          undos: snapshot.undos.map((entry, idx) =>
-            idx === snapshot.undos.length - 1 &&
-            entry &&
-            typeof entry === 'object' &&
-            !('rebased' in entry)
-              ? { ...entry, rebased: false }
-              : entry
-          ),
-        }
-      : snapshot;
-  return History.restore(editor, effective);
-};
-
-/** Return value reported by a custom history coordinator action callback. */
-export type HistoryCoordinatorActionResult =
-  | 'applied'
-  | 'blocked'
-  | 'skipped'
-  | boolean
-  | void;
-
-/** External undoable action registered directly on a history coordinator. */
-export type HistoryCoordinatorAction = Readonly<{
-  id?: string;
-  label?: string;
-  mergeKey?: string;
-  mergeWindowMs?: number;
-  redo: () =>
-    | HistoryCoordinatorActionResult
-    | Promise<HistoryCoordinatorActionResult>;
-  scopeKey?: string;
-  undo: () =>
-    | HistoryCoordinatorActionResult
-    | Promise<HistoryCoordinatorActionResult>;
-}>;
-
-/** Timeline record for a single undoable editor or action entry. */
-export type HistoryCoordinatorEntry = Readonly<{
-  id: string;
-  key?: string;
-  kind: 'action' | 'editor';
-  label?: string;
-  timestamp: number;
-}>;
-
-/** Notification emitted when a coordinator replays an undo or redo step. */
-export type HistoryCoordinatorStepEvent = Readonly<{
-  direction: 'redo' | 'undo';
-  entry: HistoryCoordinatorEntry;
-  status: 'applied' | 'blocked' | 'failed' | 'revealed' | 'skipped';
-}>;
-
-/** Context passed to `ensureMounted` before replaying an unmounted scope. */
-export type HistoryCoordinatorEnsureMountedInfo = Readonly<{
-  direction: 'redo' | 'undo';
-  entry: HistoryCoordinatorEntry;
-  root?: string;
-}>;
-
-/** Result returned by `ensureMounted` indicating whether a scope became mounted. */
-export type HistoryCoordinatorEnsureMountedResult =
-  | boolean
-  | 'revealed'
-  | Readonly<{ mounted: boolean; scopeId: string }>;
-
-/** Options customizing how an editor scope attaches to a history coordinator. */
-export type HistoryCoordinatorAttachOptions = Readonly<{
-  label?: string;
-  preserve?: boolean;
-}>;
-
-/** Filter options scoping coordinator undo or redo replay to an editor or root. */
-export type HistoryCoordinatorReplayOptions = Readonly<{
-  editorId?: string;
-  root?: string;
-  [key: string]: unknown;
-}>;
-
-/** Configuration options for creating a multi-editor history coordinator. */
-export type HistoryCoordinatorOptions = Readonly<{
-  ensureMounted?: (
-    key: string,
-    info: HistoryCoordinatorEnsureMountedInfo
-  ) =>
-    | HistoryCoordinatorEnsureMountedResult
-    | Promise<HistoryCoordinatorEnsureMountedResult>;
-  id?: string;
-  maxDepth?: number;
-  maxRetainedBytes?: number;
-  maxRetainedEditors?: number;
-  onStep?: (event: HistoryCoordinatorStepEvent) => void;
-}>;
-
-/** Outcome object returned by coordinator undo and redo operations. */
-export type HistoryCoordinatorResult = Readonly<{
-  entry?: HistoryCoordinatorEntry;
-  handled?: boolean;
-  scopeId?: string;
-  status:
-    | 'applied'
-    | 'blocked'
-    | 'busy'
-    | 'empty'
-    | 'failed'
-    | 'revealed'
-    | 'skipped';
-}>;
-
-/** Coordinator unifying undo and redo stacks across multiple editors and actions. */
-export interface HistoryCoordinator {
-  readonly attach: (
-    key: string,
-    editorOrHistory: Editor | HistoryReplayPortApi | Record<string, unknown>,
-    options?: HistoryCoordinatorAttachOptions
-  ) => () => void;
-  readonly canRedo: (options?: HistoryCoordinatorReplayOptions) => boolean;
-  readonly canUndo: (options?: HistoryCoordinatorReplayOptions) => boolean;
-  readonly clear: (key?: string) => void;
-  readonly destroy: () => void;
-  readonly ensureMounted?: (
-    scopeId: string
-  ) => Promise<Readonly<{ mounted: boolean; scopeId: string }>>;
-  readonly entries: (
-    branch?: 'redo' | 'undo'
-  ) => readonly HistoryCoordinatorEntry[];
-  readonly getActiveKey: () => string | null;
-  readonly getRetainedKeys: () => readonly string[];
-  readonly id?: string;
-  readonly matchesEditorId: (editorId: string) => boolean;
-  readonly record: (action: HistoryCoordinatorAction) => string;
-  readonly redo: (
-    options?: HistoryCoordinatorReplayOptions
-  ) => Promise<HistoryCoordinatorResult>;
-  readonly remove: (id: string) => boolean;
-  readonly setActive: (key: string | null) => void;
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly undo: (
-    options?: HistoryCoordinatorReplayOptions
-  ) => Promise<HistoryCoordinatorResult>;
-  readonly undoAction: (id: string) => Promise<HistoryCoordinatorResult>;
-}
+export type {
+  HistoryCoordinator,
+  HistoryCoordinatorAction,
+  HistoryCoordinatorActionResult,
+  HistoryCoordinatorAttachOptions,
+  HistoryCoordinatorEnsureMountedInfo,
+  HistoryCoordinatorEnsureMountedResult,
+  HistoryCoordinatorEntry,
+  HistoryCoordinatorOptions,
+  HistoryCoordinatorReplayOptions,
+  HistoryCoordinatorResult,
+  HistoryCoordinatorStepEvent,
+} from './types';
 
 interface AttachedScope {
-  readonly editor?: Editor;
   readonly editorId?: string;
   readonly history: HistoryReplayPortApi;
   readonly key: string;
@@ -174,71 +46,6 @@ interface InternalEntry {
   entry: HistoryCoordinatorEntry;
 }
 
-interface HistoryLike {
-  readonly canRedo?: () => boolean;
-  readonly canUndo?: () => boolean;
-  readonly clear?: () => void;
-  readonly redo?: () => boolean | { readonly status?: string };
-  readonly undo?: () => boolean | { readonly status?: string };
-}
-
-function toHistoryPort(
-  target: Editor | HistoryReplayPortApi | Record<string, unknown>
-): HistoryReplayPortApi {
-  const t = target as HistoryReplayPortApi & {
-    readonly getPort?: (
-      token: typeof HistoryReplayPort
-    ) => HistoryLike | undefined;
-    readonly history?: HistoryLike;
-  };
-  if (typeof t?.undo === 'function' && typeof t.redo === 'function') return t;
-  const hist = t?.getPort?.(HistoryReplayPort) ?? t?.history;
-  const run = (dir: 'redo' | 'undo') => () => {
-    const r = hist?.[dir]?.();
-    return typeof r === 'boolean'
-      ? r
-      : r?.status === 'applied' || r?.status === 'pending';
-  };
-  return {
-    canRedo: () => Boolean(hist?.canRedo?.()),
-    canUndo: () => Boolean(hist?.canUndo?.()),
-    clear: () => hist?.clear?.(),
-    redo: run('redo'),
-    undo: run('undo'),
-  };
-}
-
-const SKIP_COMMIT_ORIGINS = new Set<string>([
-  'editor:init',
-  'history:redo',
-  'history:undo',
-  'session:swap',
-  'sync:hydrate',
-  'sync:remote',
-]);
-
-function isRecordableEditorCommit({
-  docChanged,
-  meta,
-  steps,
-}: Commit): boolean {
-  if (!docChanged) return false;
-  if (
-    typeof meta?.origin === 'string' &&
-    SKIP_COMMIT_ORIGINS.has(meta.origin)
-  ) {
-    return false;
-  }
-  const m = meta as Record<string, unknown> | undefined;
-  return (
-    meta?.save !== false &&
-    m?.skipHistory !== true &&
-    m?.history !== 'skip' &&
-    m?.history !== false &&
-    steps.some((s) => s.kind !== 'setSelection')
-  );
-}
-
 /** Creates a history coordinator that synchronizes undo/redo across multiple scopes. */
 export function createHistoryCoordinator(
   options: HistoryCoordinatorOptions = {}
@@ -247,16 +54,13 @@ export function createHistoryCoordinator(
   const retainedSnapshots = new Map<string, HistoryJSON>();
   const undoStack: InternalEntry[] = [];
   const redoStack: InternalEntry[] = [];
-  const listeners = new Set<() => void>();
+  const bus = createListenerBus<[]>();
   let activeKey: string | null = null;
   let replayingKey: string | null = null;
   let seq = 0;
   let busy = false;
   const maxDepth = Math.max(1, options.maxDepth ?? 200);
 
-  const notify = () => {
-    for (const fn of [...listeners]) fn();
-  };
   const activeScope = () =>
     (activeKey !== null ? scopes.get(activeKey) : undefined) ??
     scopes.values().next().value ??
@@ -331,8 +135,8 @@ export function createHistoryCoordinator(
     label?: string
   ): boolean => {
     const undoCount =
-      getHistoryPort(editor)?.getSnapshot?.().undos.length ??
-      readEditorHistoryJSON(editor).undos.length;
+      editor.getPort(HistoryReplayPort)?.getSnapshot?.().undos.length ??
+      History.toJSON(editor).undos.length;
     let existing = 0;
     for (const i of undoStack) {
       if (i.entry.kind === 'editor' && i.entry.key === key) existing += 1;
@@ -380,18 +184,18 @@ export function createHistoryCoordinator(
     if (typeof options.ensureMounted !== 'function') {
       return stepResult(entry, 'blocked', key);
     }
-    const ensured = await options.ensureMounted(key, { direction: dir, entry });
+    const ensured: unknown = await options.ensureMounted(key, {
+      direction: dir,
+      entry,
+    });
     if (ensured === 'revealed') return stepResult(entry, 'revealed', key, dir);
-    if (allowSkipped && (ensured as unknown) === 'skipped') {
+    if (allowSkipped && ensured === 'skipped') {
       return stepResult(entry, 'skipped', key);
     }
-    const mountedObj =
-      typeof ensured === 'object' && ensured !== null ? ensured.mounted : null;
+    const mountedObj = isObj(ensured) ? ensured.mounted : null;
     const ok = allowSkipped
       ? ensured === true || mountedObj === true
-      : ensured !== false &&
-        (ensured as unknown) !== 'blocked' &&
-        mountedObj !== false;
+      : ensured !== false && ensured !== 'blocked' && mountedObj !== false;
     return ok ? null : stepResult(entry, 'blocked', key, dir);
   };
 
@@ -440,22 +244,22 @@ export function createHistoryCoordinator(
           : runEditorStep(top, dir));
         if (result.status === 'applied') {
           pushCapped(dst, top);
-          notify();
+          bus.notify();
           return result;
         }
         if (result.status !== 'skipped') {
           src.push(top);
-          notify();
+          bus.notify();
           return result;
         }
       }
       const scope = activeScope();
       if (!scope) {
-        notify();
+        bus.notify();
         return { handled: false, status: 'empty' };
       }
       const ok = replayScope(scope, dir);
-      notify();
+      bus.notify();
       return {
         handled: ok,
         scopeId: scope.key,
@@ -469,16 +273,13 @@ export function createHistoryCoordinator(
   const coordinator: HistoryCoordinator = {
     attach: (key, editorOrHistory, attachOptions) => {
       const history = toHistoryPort(editorOrHistory);
-      const editor =
-        typeof editorOrHistory === 'object' &&
-        editorOrHistory !== null &&
-        typeof (editorOrHistory as Editor).subscribeCommit === 'function'
-          ? (editorOrHistory as Editor)
-          : undefined;
-      const rawId = (editorOrHistory as { id?: unknown })?.id;
+      const editor = isAttachableEditor(editorOrHistory)
+        ? editorOrHistory
+        : undefined;
+      const rawId = isObj(editorOrHistory) ? editorOrHistory.id : undefined;
       const retained = retainedSnapshots.get(key);
       if (retained && editor) {
-        const cur = readEditorHistoryJSON(editor);
+        const cur = History.toJSON(editor);
         restoreEditorHistorySnapshot(
           editor,
           {
@@ -500,7 +301,7 @@ export function createHistoryCoordinator(
           syncEditorUndoEntries(editor, key, attachOptions?.label)
         ) {
           redoStack.length = 0;
-          notify();
+          bus.notify();
         }
       });
       const unbind = editor
@@ -514,7 +315,6 @@ export function createHistoryCoordinator(
         : undefined;
 
       const scope: AttachedScope = {
-        editor,
         editorId: typeof rawId === 'string' ? rawId : undefined,
         history,
         key,
@@ -525,13 +325,13 @@ export function createHistoryCoordinator(
       };
       scopes.set(key, scope);
       activeKey = key;
-      notify();
+      bus.notify();
       return () => {
         scope.unsubscribe?.();
         if (scopes.get(key) === scope) {
           scopes.delete(key);
           if (attachOptions?.preserve && editor) {
-            const snap = readEditorHistoryJSON(editor);
+            const snap = History.toJSON(editor);
             if (snap.undos.length || snap.redos.length) {
               retainedSnapshots.set(key, snap);
             }
@@ -542,7 +342,7 @@ export function createHistoryCoordinator(
           }
         }
         if (activeKey === key) activeKey = scopes.keys().next().value ?? null;
-        notify();
+        bus.notify();
       };
     },
     canRedo: () => canTopEntryRun(redoStack, 'redo'),
@@ -556,7 +356,7 @@ export function createHistoryCoordinator(
         pruneStacks((i) => i.entry.key === key);
         retainedSnapshots.delete(key);
       }
-      notify();
+      bus.notify();
     },
     destroy: () => {
       for (const s of scopes.values()) s.unsubscribe?.();
@@ -564,7 +364,7 @@ export function createHistoryCoordinator(
       retainedSnapshots.clear();
       undoStack.length = 0;
       redoStack.length = 0;
-      listeners.clear();
+      bus.clear();
       activeKey = null;
     },
     ensureMounted: (scopeId) =>
@@ -616,7 +416,7 @@ export function createHistoryCoordinator(
         });
       }
       redoStack.length = 0;
-      notify();
+      bus.notify();
       return id;
     },
     redo: () => executeStack('redo'),
@@ -625,7 +425,7 @@ export function createHistoryCoordinator(
         const idx = stack.findIndex((i) => i.entry.id === id);
         if (idx !== -1) {
           stack.splice(idx, 1);
-          notify();
+          bus.notify();
           return true;
         }
       }
@@ -633,14 +433,9 @@ export function createHistoryCoordinator(
     },
     setActive: (key) => {
       activeKey = key;
-      notify();
+      bus.notify();
     },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: bus.subscribe,
     undo: () => executeStack('undo'),
     undoAction: async (id) => {
       if (busy) return { handled: false, status: 'busy' };
@@ -652,13 +447,13 @@ export function createHistoryCoordinator(
       try {
         const result = await runAction(item, 'undo');
         if (result.status === 'blocked' || result.status === 'failed') {
-          notify();
+          bus.notify();
           return result;
         }
         const curIdx = undoStack.indexOf(item);
         if (curIdx !== -1) undoStack.splice(curIdx, 1);
         if (result.status === 'applied' && isTop) pushCapped(redoStack, item);
-        notify();
+        bus.notify();
         return result;
       } finally {
         busy = false;

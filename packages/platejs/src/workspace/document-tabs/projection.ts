@@ -13,7 +13,7 @@ import {
   parseDocumentTabIdFromRoot,
   sanitizeTabTitle,
   toDocumentTabRootKey,
-} from './manifest';
+} from './tab-helpers';
 
 /** Structured split document into tabs options contract in the workspace document tabs manifest, routing, and cascade engine. */
 export type SplitDocumentIntoTabsOptions = Readonly<{

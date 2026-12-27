@@ -1,7 +1,7 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
 import { decodeBase64ToBytes } from '../values';
 import { inspectFrontmatterVisibility } from './frontmatter';
-import { githubSlug } from './links';
+import { githubSlug } from './link-extract';
 import { matchFenceClose, matchFenceOpen } from './markdown';
 import { parseGitSourceDocument } from './parse';
 import type {

@@ -5,7 +5,7 @@ import {
   isValidDocumentTabId,
   normalizeTabIdSlug,
   resolveTabAncestry,
-} from './manifest';
+} from './tab-helpers';
 
 /** Structured tab bundle file contract in the workspace document tabs manifest, routing, and cascade engine. */
 export type TabBundleFile = Readonly<{
