@@ -61,6 +61,7 @@ function scan() {
       .sort(([a], [b]) => compare(a, b))
   );
   return {
+    domains,
     folders,
     loc,
     numberedShardFiles: numberedShardFiles.sort(compare),
@@ -81,7 +82,12 @@ function checkExceptions(current, allowed) {
     }
   }
   for (const [domain, paths] of Object.entries(current.splitDomains)) {
-    if (paths.some((path) => !allowed.splitDomains[domain]?.includes(path))) {
+    const recorded = allowed.splitDomains[domain];
+    if (
+      !Array.isArray(recorded) ||
+      paths.length !== recorded.length ||
+      paths.some((path) => !recorded.includes(path))
+    ) {
       errors.push(`split-domain-tree ${domain} (${paths.join(', ')})`);
     }
   }
@@ -123,10 +129,54 @@ const errors = [];
 const current = scan();
 const base = readBase();
 const budget = (folder) => Math.ceil((current.loc.get(folder) ?? 0) * 1.05);
+const pendingMerges = new Map();
+const mergedLimits = new Map();
+for (const [domain, paths] of Object.entries((base ?? baseline).splitDomains)) {
+  const live = current.domains.get(domain);
+  if (live?.length !== 1) continue;
+  const [survivor] = live;
+  if (survivor !== domain && !paths.includes(survivor)) {
+    errors.push(`split-domain-tree ${domain} cannot merge into ${survivor}`);
+    continue;
+  }
+
+  const pending = Object.hasOwn(baseline.splitDomains, domain);
+  const caps = pending ? baseline.maxLoc : base.maxLoc;
+  let total = 0;
+  for (const path of new Set([...paths, survivor])) {
+    if (!pending && path !== survivor && Object.hasOwn(baseline.maxLoc, path)) {
+      errors.push(`subsystem-loc-ratchet ${path} retained after merge`);
+    }
+    if (base && !Object.hasOwn(base.maxLoc, path)) continue;
+    const cap = caps[path] ?? 0;
+    if (
+      !Number.isSafeInteger(cap) ||
+      cap < 0 ||
+      !Number.isSafeInteger(total + cap)
+    ) {
+      errors.push(`subsystem-loc-ratchet ${path} invalid merge budget`);
+      continue;
+    }
+    total += cap;
+  }
+  const lines = current.loc.get(survivor);
+  const limit = Math.min(budget(survivor), lines < total ? total - 1 : total);
+  if (pending) {
+    pendingMerges.set(survivor, limit);
+    if (!lower) {
+      errors.push(
+        `merged domain ${domain}, run node tooling/scripts/check-source-sprawl.mjs --lower`
+      );
+    }
+  } else {
+    mergedLimits.set(survivor, limit);
+  }
+}
 if (base) {
   checkExceptions(baseline, base);
   for (const [folder, cap] of Object.entries(baseline.maxLoc)) {
-    const limit = base.maxLoc[folder] ?? budget(folder);
+    const limit =
+      mergedLimits.get(folder) ?? base.maxLoc[folder] ?? budget(folder);
     if (cap > limit) {
       errors.push(
         `subsystem-loc-ratchet ${folder} raised cap from ${limit} to ${cap}`
@@ -138,10 +188,11 @@ checkExceptions(current, baseline);
 const maxLoc = Object.create(null);
 for (const folder of current.folders) {
   const lines = current.loc.get(folder);
-  const cap = baseline.maxLoc[folder];
+  const cap = pendingMerges.get(folder) ?? baseline.maxLoc[folder];
   if (
     cap === undefined &&
     lower &&
+    !mergedLimits.has(folder) &&
     !Object.hasOwn(base?.maxLoc ?? {}, folder)
   ) {
     maxLoc[folder] = budget(folder);
