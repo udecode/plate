@@ -23,6 +23,7 @@ const COPY = {
   cn: {
     builder: '构建器',
     docs: '文档',
+    includes: '包含：',
     pack: '后端包',
     packDemo: 'MIT 演示',
     packHosting: '自托管',
@@ -30,6 +31,7 @@ const COPY = {
   en: {
     builder: 'Builder',
     docs: 'Docs',
+    includes: 'Includes:',
     pack: 'pack',
     packDemo: 'MIT UI demo',
     packHosting: 'Self-hosted',
@@ -45,9 +47,11 @@ const PACK_LINK_CLASS =
 export function BlockPreviewHeader({
   block,
   locale,
+  matchedKeywords,
 }: {
   block: BlockFrameItem;
   locale: 'cn' | 'en';
+  matchedKeywords?: readonly string[];
 }) {
   const copy = COPY[locale];
 
@@ -89,6 +93,13 @@ export function BlockPreviewHeader({
       </div>
       <p className="col-span-full max-w-4xl text-sm text-pretty text-muted-foreground">
         {block.description}
+        {matchedKeywords && matchedKeywords.length > 0 && (
+          <span className="ml-2 inline-flex items-center rounded-sm bg-muted px-1.5 py-0.5 align-baseline text-xs text-foreground/80">
+            {locale === 'cn'
+              ? `${copy.includes}${matchedKeywords.join('、')}`
+              : `${copy.includes} ${matchedKeywords.join(', ')}`}
+          </span>
+        )}
       </p>
       {block.proPack && (
         <div className="col-span-full mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-muted-foreground lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:mt-0">

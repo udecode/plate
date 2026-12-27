@@ -203,7 +203,7 @@ const SLICE_BLOCK_COPY: Record<
   },
   'records-demo': {
     description:
-      'Calculated ledger workbook with XLOOKUP/PMT formulas, AI Autofill views, role-scoped portals, row automations, and CSV/XLSX import-export.',
+      'Interactive table and calculated ledger workbook with XLOOKUP/PMT formulas, AI Autofill views, role-scoped portals, row automations, and CSV/XLSX import-export.',
     keywords: ['table', 'tables', 'spreadsheet', 'database'],
     previewHeight: 'tall',
     sliceName: 'database-block',

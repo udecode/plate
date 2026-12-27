@@ -1721,7 +1721,7 @@ function SuggestionReviewBarContent({
               </Button>
             </PopoverTrigger>
             <PopoverContent
-              align="end"
+              align="center"
               className="flex w-72 max-w-[calc(100vw-1rem)] flex-col gap-2.5 p-3 text-xs"
               data-slot="suggestion-review-more-content"
             >

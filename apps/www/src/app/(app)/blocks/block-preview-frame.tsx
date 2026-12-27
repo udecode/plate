@@ -80,11 +80,13 @@ export function BlockPreviewFrame({
   block,
   iframeHeight,
   locale,
+  matchedKeywords,
   showInstallCommand,
 }: {
   block: BlockFrameItem;
   iframeHeight?: number;
   locale: 'cn' | 'en';
+  matchedKeywords?: readonly string[];
   showInstallCommand?: boolean;
 }) {
   const copy = COPY[locale];
@@ -235,7 +237,11 @@ export function BlockPreviewFrame({
       data-slot="block-preview-frame"
       id={block.slug}
     >
-      <BlockPreviewHeader block={block} locale={locale} />
+      <BlockPreviewHeader
+        block={block}
+        locale={locale}
+        matchedKeywords={matchedKeywords}
+      />
 
       <BlockPreviewToolbar
         canInstall={showInstallCommand ?? !isAppPreview(block.slug)}

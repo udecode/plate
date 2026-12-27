@@ -12,6 +12,7 @@ type SearchIndexFields = {
   tags: string;
   text: string;
   title: string;
+  visibleDescription: string;
 };
 
 function splitLeadSentence(text: string) {
@@ -20,20 +21,24 @@ function splitLeadSentence(text: string) {
   return index === -1 ? text : text.slice(0, index + 1);
 }
 
-function matchesTerm(haystack: string, term: string) {
-  if (!/^[a-z0-9]/u.test(term)) return haystack.includes(term);
+function findTermIndex(haystack: string, term: string) {
+  if (!/^[a-z0-9]/u.test(term)) return haystack.indexOf(term);
 
   let from = 0;
 
   while (from <= haystack.length - term.length) {
     const index = haystack.indexOf(term, from);
 
-    if (index === -1) return false;
-    if (index === 0 || !/[a-z0-9]/u.test(haystack[index - 1])) return true;
+    if (index === -1) return -1;
+    if (index === 0 || !/[a-z0-9]/u.test(haystack[index - 1])) return index;
     from = index + 1;
   }
 
-  return false;
+  return -1;
+}
+
+function matchesTerm(haystack: string, term: string) {
+  return findTermIndex(haystack, term) !== -1;
 }
 
 function getSearchRank(entry: SearchIndexFields, terms: readonly string[]) {
@@ -43,6 +48,47 @@ function getSearchRank(entry: SearchIndexFields, terms: readonly string[]) {
   if (terms.every((term) => matchesTerm(entry.description, term))) return 2;
 
   return 3;
+}
+
+function getMatchOffset(
+  entry: SearchIndexFields,
+  rank: number,
+  terms: readonly string[]
+) {
+  if (rank !== 2) return 0;
+
+  let earliest = Number.POSITIVE_INFINITY;
+
+  for (const term of terms) {
+    const index = findTermIndex(entry.visibleDescription, term);
+
+    if (index !== -1 && index < earliest) {
+      earliest = index;
+    }
+  }
+
+  return earliest;
+}
+
+function findMatchedKeywords(
+  keywords: readonly string[] | undefined,
+  terms: readonly string[]
+) {
+  if (!keywords?.length) return [];
+
+  const matched: string[] = [];
+
+  for (const term of terms) {
+    const keyword = keywords.find((candidate) =>
+      matchesTerm(candidate.toLowerCase(), term)
+    );
+
+    if (keyword && !matched.includes(keyword)) {
+      matched.push(keyword);
+    }
+  }
+
+  return matched;
 }
 
 function getTierPriority(
@@ -88,15 +134,18 @@ export function createBlocksCatalogSearch({
     ]
       .join(' ')
       .toLowerCase();
+    const visibleDescription = block.description.toLowerCase();
     const keywords = block.keywords?.join(' ').toLowerCase() ?? '';
-    const description = `${tags} ${block.description.toLowerCase()} ${keywords}`;
+    const description = `${tags} ${visibleDescription}`;
+    const text = keywords ? `${description} ${keywords}` : description;
 
     return {
       block,
       description,
       tags,
-      text: description,
+      text,
       title,
+      visibleDescription,
     };
   });
 
@@ -121,21 +170,38 @@ export function createBlocksCatalogSearch({
       tags,
       text,
       title,
+      visibleDescription: lead,
     };
   });
 
   return function searchBlocksCatalog(query: string): {
     groups: GallerySearchGroup[];
+    matchedKeywords: Record<string, readonly string[]>;
     totalMatches: number;
   } {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
 
-    if (terms.length === 0) return { groups: [], totalMatches: 0 };
+    if (terms.length === 0) {
+      return { groups: [], matchedKeywords: {}, totalMatches: 0 };
+    }
 
     const ranked: Array<
-      | { block: Block; kind: 'block'; order: number; rank: number }
-      | { kind: 'template'; name: TemplateAppId; order: number; rank: number }
+      | {
+          block: Block;
+          kind: 'block';
+          matchOffset: number;
+          order: number;
+          rank: number;
+        }
+      | {
+          kind: 'template';
+          matchOffset: number;
+          name: TemplateAppId;
+          order: number;
+          rank: number;
+        }
     > = [];
+    const matchedKeywords: Record<string, readonly string[]> = {};
 
     let order = 0;
 
@@ -143,7 +209,13 @@ export function createBlocksCatalogSearch({
       const rank = getSearchRank(entry, terms);
 
       if (rank !== null) {
-        ranked.push({ kind: 'template', name: entry.name, order, rank });
+        ranked.push({
+          kind: 'template',
+          matchOffset: getMatchOffset(entry, rank, terms),
+          name: entry.name,
+          order,
+          rank,
+        });
         order += 1;
       }
     }
@@ -152,7 +224,20 @@ export function createBlocksCatalogSearch({
       const rank = getSearchRank(entry, terms);
 
       if (rank !== null) {
-        ranked.push({ block: entry.block, kind: 'block', order, rank });
+        if (rank === 3) {
+          const matched = findMatchedKeywords(entry.block.keywords, terms);
+
+          if (matched.length > 0) {
+            matchedKeywords[entry.block.slug] = matched;
+          }
+        }
+        ranked.push({
+          block: entry.block,
+          kind: 'block',
+          matchOffset: getMatchOffset(entry, rank, terms),
+          order,
+          rank,
+        });
         order += 1;
       }
     }
@@ -161,6 +246,7 @@ export function createBlocksCatalogSearch({
       (a, b) =>
         a.rank - b.rank ||
         getTierPriority(a) - getTierPriority(b) ||
+        a.matchOffset - b.matchOffset ||
         a.order - b.order
     );
 
@@ -182,6 +268,6 @@ export function createBlocksCatalogSearch({
       }
     }
 
-    return { groups, totalMatches: ranked.length };
+    return { groups, matchedKeywords, totalMatches: ranked.length };
   };
 }

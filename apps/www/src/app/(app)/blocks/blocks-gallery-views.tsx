@@ -125,7 +125,7 @@ export function FilteredBlocks({
   onClear: () => void;
 }) {
   const copy = BLOCKS_GALLERY_COPY[locale];
-  const { groups, totalMatches } = searchBlocksCatalog(query);
+  const { groups, matchedKeywords, totalMatches } = searchBlocksCatalog(query);
 
   if (totalMatches === 0) {
     return (
@@ -173,6 +173,7 @@ export function FilteredBlocks({
             blocks={group.blocks}
             iframeHeights={iframeHeights}
             locale={locale}
+            matchedKeywords={matchedKeywords}
           />
         )
       )}
@@ -216,10 +217,12 @@ function BlockList({
   blocks,
   iframeHeights,
   locale,
+  matchedKeywords,
 }: {
   blocks: readonly Block[];
   iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
+  matchedKeywords?: Readonly<Record<string, readonly string[]>>;
 }) {
   return (
     <div className="flex flex-col gap-14 md:gap-16">
@@ -229,6 +232,7 @@ function BlockList({
           block={block}
           iframeHeight={iframeHeights?.[block.slug]}
           locale={locale}
+          matchedKeywords={matchedKeywords?.[block.slug]}
           showInstallCommand={block.tier !== 'Demo'}
         />
       ))}
