@@ -481,6 +481,11 @@
       "import": "./dist/react/index.js",
       "default": "./dist/react/index.js"
     },
+    "./react/external-text": {
+      "types": "./dist/react/external-text/index.d.ts",
+      "import": "./dist/react/external-text/index.js",
+      "default": "./dist/react/external-text/index.js"
+    },
     "./static": {
       "types": "./dist/static/index.d.ts",
       "import": "./dist/static/index.js",
@@ -712,7 +717,6 @@
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
     "fractional-indexing": "^3.4.0",
-    "katex": "0.19.1",
     "parse5": "^8.1.1",
     "perfect-freehand": "^1.2.3",
     "react": ">=19.2.0",
@@ -732,9 +736,6 @@
       "optional": true
     },
     "fractional-indexing": {
-      "optional": true
-    },
-    "katex": {
       "optional": true
     },
     "parse5": {

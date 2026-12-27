@@ -34,7 +34,6 @@
     "../src/subpaths/authored/react/view.*",
     "../src/subpaths/basic/react/placeholder.*",
     "../src/subpaths/basic/react/plugins.*",
-    "../src/subpaths/code-block-codemirror/react/external-text-stage.*",
     "../src/subpaths/code-block/react/external-text.*",
     "../src/subpaths/code-block/react/highlight.*",
     "../src/subpaths/combobox/react/index.*",
@@ -72,9 +71,6 @@
     },
     {
       "path": "./dom.json"
-    },
-    {
-      "path": "./external-text-host.json"
     },
     {
       "path": "./footnote.json"

@@ -44,7 +44,9 @@ export function handleDroppedFilesUpload(
     if (blockKey !== null) {
       const rect = blockEl.getBoundingClientRect();
       const isAfter = coords.clientY > rect.top + rect.height / 2;
-      submitOpts = isAfter ? { after: blockKey } : { before: blockKey };
+      submitOpts = isAfter
+        ? { after: blockKey, replaceEmpty: true }
+        : { before: blockKey };
     }
   }
   submitFn(droppedFiles, submitOpts);

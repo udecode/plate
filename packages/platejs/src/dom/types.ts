@@ -67,6 +67,8 @@ export interface WidgetHoleTracker {
 
 /** Framework integration callbacks invoked by the DOM reconciler when mounting or updating widget holes. */
 export interface WidgetHoleHooks {
+  readonly isExternalText?: (path: C.Path) => boolean;
+  readonly refreshDecorations?: () => void;
   readonly adoptElement?: (ctx: {
     readonly el: EditorDomElement;
     readonly node: C.ElementNode;

@@ -320,6 +320,11 @@ export interface LockPolicyPortApi {
 
 /** Cross-entrypoint comments runtime port registered by `CommentsPlugin`. */
 export interface CommentsPortApi {
+  readonly activeIds: (editor: Editor) => readonly string[];
+  readonly subscribeActive: (
+    editor: Editor,
+    listener: () => void
+  ) => () => void;
   readonly attachment: (editor: Editor, id: string) => unknown;
   readonly createThread: (editor: Editor, input: unknown) => Promise<unknown>;
   readonly edit: (

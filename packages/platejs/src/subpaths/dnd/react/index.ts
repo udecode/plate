@@ -19,7 +19,6 @@ import {
   keymap,
   type NodeKey,
   type Path,
-  pluginElementType,
   pluginStoreFacet,
   provide,
   blockAt,
@@ -54,7 +53,6 @@ import {
   dndSelectBlocks,
   dndStartDrag,
 } from '../../../features/dnd';
-import { TablePlugin } from '../../../features/table';
 import {
   externalDrop,
   externalDropOverlay,
@@ -972,8 +970,7 @@ export function readDndGutterTop(
     const local = (y: number) => (y - box.top) / (scale || 1);
 
     const isTable =
-      (hasPlugin(editor, TablePlugin) &&
-        element.type === pluginElementType(editor, TablePlugin)) ||
+      editor.state.schema.element(element.type)?.structure?.role === 'grid' ||
       element.type === 'table';
     const table = isTable ? block.querySelector('table') : null;
 

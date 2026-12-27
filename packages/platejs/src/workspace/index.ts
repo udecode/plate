@@ -1,4 +1,3 @@
-import { AuthoredPlugin } from '../authored';
 import { definePlugin } from '../core';
 import { createPlateDocProjection } from './projection';
 import type { WorkspaceStore } from './store';
@@ -111,5 +110,4 @@ export const WorkspacePlugin = definePlugin<WorkspacePluginOptions>({
   build: () => [],
   key: 'workspace',
   options: DEFAULT_WORKSPACE_OPTIONS,
-  requires: [AuthoredPlugin],
 });

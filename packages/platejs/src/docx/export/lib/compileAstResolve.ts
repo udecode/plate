@@ -22,7 +22,7 @@ import type {
   PendingCompiledDocx,
 } from './compileAstTypes';
 import { renderLatexToOmml } from './mathOmml';
-import { type DocxBlobSource, resolveDocxImage } from './outputSafety';
+import { resolveDocxImage } from './outputSafety';
 
 export {
   collectQuoteDiagnostics,
@@ -85,9 +85,17 @@ const resolveBlocksAsync = async (
       }
       case 'blockEquation': {
         const { previousLatex, ...rest } = stripPendingMeta(block);
-        const { omml } = await renderLatexToOmml(rest.latex, 'block');
+        const { omml } = await renderLatexToOmml(
+          rest.latex,
+          'block',
+          options.renderMathML
+        );
         const previousRendered = previousLatex
-          ? await renderLatexToOmml(previousLatex, 'block')
+          ? await renderLatexToOmml(
+              previousLatex,
+              'block',
+              options.renderMathML
+            )
           : undefined;
         const previousOmml = previousRendered?.omml;
 
@@ -246,15 +254,7 @@ const resolveBlocksAsync = async (
 
 export const resolveCompiledDocxDocument = async (
   pending: PendingCompiledDocx,
-  {
-    allowRemoteImages = false,
-    blobs,
-    signal,
-  }: Readonly<{
-    allowRemoteImages?: boolean;
-    blobs?: DocxBlobSource;
-    signal?: AbortSignal;
-  }>
+  resolveOptions: ResolveAsyncOptions
 ): Promise<CompiledDocxDocument> => {
   const {
     diagnostics,
@@ -266,13 +266,9 @@ export const resolveCompiledDocxDocument = async (
     reviewRecords,
   } = pending;
 
+  const { signal } = resolveOptions;
   throwIfDocxAborted(signal);
 
-  const resolveOptions: ResolveAsyncOptions = {
-    allowRemoteImages,
-    blobs,
-    signal,
-  };
   const resolvedBlocks = await resolveBlocksAsync(
     mainStory.blocks,
     resolveOptions,

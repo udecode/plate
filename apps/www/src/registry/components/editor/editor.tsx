@@ -6,7 +6,6 @@ import { cn } from 'cn';
 import { hasPlugin } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
-  externalText,
   hiddenBoundaries,
   nestedRoots,
   type PlateViewProps,
@@ -145,11 +144,7 @@ const editorVariants = cva(
   }
 );
 
-export const editorViewFeatures = [
-  nestedRoots(),
-  externalText(),
-  hiddenBoundaries(),
-] as const;
+export const editorViewFeatures = [nestedRoots(), hiddenBoundaries()] as const;
 
 export function Editor({
   className,

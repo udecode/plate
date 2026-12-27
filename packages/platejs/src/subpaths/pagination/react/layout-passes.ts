@@ -1206,7 +1206,7 @@ export function runUnifiedLayoutPass(
   const activeRoot = editable.getAttribute('data-editor-root') || 'main';
   const normRoot = activeRoot === 'main' ? undefined : activeRoot;
 
-  const direct = isVirtualized ? null : collectDirectBlocks(editable);
+  const direct = isVirtualized ? null : collectDirectBlocks(editable, editor);
   const elements = direct?.elements ?? [];
   const directKeys = direct?.keys ?? [];
   const directByKey = direct?.blockByKey ?? new Map<string, HTMLElement>();

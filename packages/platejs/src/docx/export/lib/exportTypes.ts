@@ -115,6 +115,16 @@ export type DocxExportOptions = Readonly<{
   pageSize?: PageSize;
   /** Visible document projection to export. */
   projection: 'accepted' | 'proposed' | 'review';
+  /** Convert TeX to MathML for native Word equations. Pass KaTeX's renderToString or omit to preserve TeX as text. */
+  renderMathML?: (
+    latex: string,
+    options: {
+      displayMode: boolean;
+      output: 'mathml';
+      strict: false;
+      throwOnError: true;
+    }
+  ) => string | Promise<string>;
   /** Cooperative cancellation signal. */
   signal?: AbortSignal;
   /**
@@ -177,6 +187,7 @@ export type CapturedOutputOptions = Readonly<{
   pageNumber: boolean;
   pageSize: PageSize | undefined;
   projection: DocxExportOptions['projection'];
+  renderMathML: DocxExportOptions['renderMathML'];
   signal: AbortSignal | undefined;
   source: DocxSource | null | undefined;
   styles: DocxExportStyles | undefined;
@@ -234,6 +245,7 @@ export const snapshotOutputOptions = (
         ? undefined
         : Object.freeze({ ...options.pageSize }),
     projection: options.projection,
+    renderMathML: options.renderMathML,
     signal: options.signal,
     source: options.source,
     styles:

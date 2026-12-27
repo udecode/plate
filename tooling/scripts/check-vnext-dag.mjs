@@ -130,9 +130,12 @@ export async function runVnextDagCheck({
     const keys = Object.keys(pkg.exports).filter(
       (key) => key !== './package.json'
     );
-    if (keys.length !== 88 || Object.keys(sources).length !== keys.length) {
+    if (!keys.includes('./react/external-text')) {
+      fail('[Exports] Missing opt-in external text view feature');
+    }
+    if (keys.length !== 89 || Object.keys(sources).length !== keys.length) {
       fail(
-        `[Exports] Expected 88 public entries. Found ${keys.length} exports and ${Object.keys(sources).length} source entries`
+        `[Exports] Expected 89 public entries. Found ${keys.length} exports and ${Object.keys(sources).length} source entries`
       );
     }
     for (const key of keys) {

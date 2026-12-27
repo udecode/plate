@@ -1,7 +1,8 @@
 import type { Editor } from '../../../core';
-import { getEditableElement } from '../../../core';
+import { getEditableElement, nodeKey } from '../../../core';
 import { observeElementResize } from '../../../dom/clip-rect';
 import { setRuntimeStyle } from '../../../dom/dom-tree';
+import type { EditorDomElement } from '../../../dom/types';
 import type { BlockFlowHints, ScrollWindowMetrics } from './types';
 
 export const createSharedPaginationResizeHandle = (
@@ -72,7 +73,9 @@ export const resolveZoom = (editable: HTMLElement): number =>
     ? resolveZoomFromRect(editable, editable.getBoundingClientRect())
     : 1;
 
-export function getDirectBlockKey(el: HTMLElement, index: number): string {
+export function getDirectBlockKey(el: EditorDomElement, index: number): string {
+  const key = el.__edKey;
+  if (key !== undefined) return String(key);
   const direct =
     el.getAttribute('data-editor-node-key') ??
     el.getAttribute('data-widget-key');
@@ -115,7 +118,10 @@ export const isVirtualSpacerElement = (el: Element): boolean =>
   el.hasAttribute('data-editor-viewport-spacer') ||
   el.hasAttribute('data-virtual-spacer');
 
-export function collectDirectBlocks(editable: HTMLElement): Readonly<{
+export function collectDirectBlocks(
+  editable: HTMLElement,
+  editor: Editor | null
+): Readonly<{
   blockByKey: Map<string, HTMLElement>;
   elements: HTMLElement[];
   keys: string[];
@@ -131,7 +137,11 @@ export function collectDirectBlocks(editable: HTMLElement): Readonly<{
     ) {
       continue;
     }
-    const key = getDirectBlockKey(child, elements.length);
+    const block: EditorDomElement = child;
+    if (editor && block.__edKey === undefined && block.__edNode) {
+      block.__edKey = nodeKey(editor, block.__edNode) ?? undefined;
+    }
+    const key = getDirectBlockKey(block, elements.length);
     elements.push(child);
     keys.push(key);
     blockByKey.set(key, child);

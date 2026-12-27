@@ -67,6 +67,7 @@ type PageSizePreset = 'a4' | 'default' | 'letter';
 type WordProjection = CleanProjection | 'review';
 
 const loadDocx = () => import('platejs/docx');
+const loadKatex = () => import('katex');
 
 const A4_PAGE_SIZE = { height: '297mm', width: '210mm' } as const;
 const LETTER_PAGE_SIZE = { height: '11in', width: '8.5in' } as const;
@@ -1053,6 +1054,10 @@ export function ExportToolbarButton({
           ...(pageNumber ? { pageNumber: true } : {}),
           ...(resolvedPageSize ? { pageSize: resolvedPageSize } : {}),
           projection: resolvedWordProjection,
+          renderMathML: (tex, options) =>
+            loadKatex().then(({ default: katex }) =>
+              katex.renderToString(tex, options)
+            ),
           ...(source ? { source } : {}),
           ...(source && resolvedWordProjection === 'review'
             ? {}

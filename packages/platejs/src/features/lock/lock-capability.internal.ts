@@ -26,6 +26,7 @@ import {
   isTrustedRemoteActive,
 } from '../../core/trusted-remote';
 import {
+  buildLockReadMethods,
   collectLockedDescendantNodes,
   collectLockExemptionsFromEditor,
   evaluatePathLock,
@@ -162,6 +163,7 @@ export function createLockCapability(options?: {
       };
 
       host.registerPort(LOCK_INTERNAL_PORT, {
+        read: buildLockReadMethods,
         api,
         authorizeUnlockStep: (step, dryRun) => {
           if (dryRun) authorizedDryRunSteps.add(step);

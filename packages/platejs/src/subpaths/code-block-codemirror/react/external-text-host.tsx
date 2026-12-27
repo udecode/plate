@@ -531,10 +531,6 @@ class ExternalTextRuntime {
   private foreignSurfaces: ForeignSurfaceRegistry | null = null;
   private mountedHandle: MountedEditorHandle | null = null;
   private readOnly = false;
-  private decorationsByLeafPath: ReadonlyMap<
-    string,
-    readonly ExternalTextDecoration[]
-  > = new Map();
   private runtimeDecorationReader:
     | ((leaf: TextNode, path: Path) => readonly ExternalTextDecoration[])
     | null = null;
@@ -766,13 +762,6 @@ class ExternalTextRuntime {
     }
   }
 
-  setDecorations(
-    nextMap: ReadonlyMap<string, readonly ExternalTextDecoration[]>
-  ): void {
-    this.decorationsByLeafPath = nextMap;
-    this.refreshDecorations();
-  }
-
   refreshAll(): void {
     for (const entry of [...this.entries.values()]) this.refresh(entry);
   }
@@ -997,12 +986,7 @@ class ExternalTextRuntime {
   }
 
   private readEntryDecorations(leaf: TextNode, textPath: Path) {
-    const m =
-      this.decorationsByLeafPath.get(textPath.join(',')) ?? EMPTY_DECORATIONS;
-    const r = this.runtimeDecorationReader
-      ? this.runtimeDecorationReader(leaf, textPath)
-      : EMPTY_DECORATIONS;
-    return !r.length ? m : !m.length ? r : [...m, ...r];
+    return this.runtimeDecorationReader?.(leaf, textPath) ?? EMPTY_DECORATIONS;
   }
 
   private readSelection() {

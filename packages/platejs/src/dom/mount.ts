@@ -63,6 +63,7 @@ export function mountEditor(
     getSlotView: () => m.slotView,
     highlightsFactory: options.highlights,
     initialDecorations: options.decorations,
+    refreshWidgetDecorations: widgetHooks?.refreshDecorations,
     resolveDomPoint: (pt, preferAfter = false) =>
       RC.toDOMPoint(m.slotView, pt, null, blockAt, preferAfter),
     root,

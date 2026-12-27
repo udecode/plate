@@ -77,6 +77,7 @@
   "./pagination": "subpaths/pagination/index.ts",
   "./pagination/react": "subpaths/pagination/react/index.ts",
   "./react": "react/index.ts",
+  "./react/external-text": "subpaths/code-block-codemirror/react/external-text-stage.ts",
   "./static": "static/index.ts",
   "./sync": "sync/index.ts",
   "./sync/local": "sync/local/index.ts",

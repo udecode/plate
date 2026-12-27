@@ -607,7 +607,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
     props.virtualize && props.slotView && !isPrinting
   );
   const externalTextRuntime = useMemo(
-    () => props.externalTextHost?.createBridge?.(editor, root) ?? null,
+    () => props.externalTextHost?.createBridge(editor, root) ?? null,
     [editor, props.externalTextHost, root]
   );
   const [bag] = useState(() => ({
@@ -1056,6 +1056,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
             checkRo,
             editor,
             el,
+            externalTextRuntime,
             getLiveMap,
             liveRef,
             normViewRoot,
@@ -1111,6 +1112,10 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
         );
 
       const widgetHooks: WidgetHoleHooks = {
+        isExternalText: externalTextRuntime?.skipLeaf,
+        refreshDecorations: externalTextRuntime
+          ? () => externalTextRuntime.real.refreshDecorations()
+          : undefined,
         ...(curP().hasNodeViewHost &&
           curP().nodeViewHost?.nativeWidgetHostHooks),
         get applyStaticFallback() {
@@ -1366,8 +1371,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
       if (hadPrev || st.l === handle) handle?.flush?.();
     }
     if (externalTextRuntime && props.createExternalDecorationReader) {
-      externalTextRuntime.real.setDecorations(
-        EMPTY_MAP,
+      externalTextRuntime.real.setRuntimeDecorationReader(
         props.createExternalDecorationReader(
           editor,
           root,

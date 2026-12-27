@@ -184,7 +184,14 @@ function serializeStyleObj(style: Record<string, unknown>): string {
   return parts.join(';');
 }
 
+const SVG_TAGS =
+  /*#__PURE__*/
+  words(
+    'svg g defs clippath circle ellipse rect image path line polygon polyline text tspan foreignobject lineargradient radialgradient stop marker mask pattern'
+  );
+
 export interface ElementWriterOptions {
+  readonly svg?: boolean;
   readonly fallbackOnHookError?: boolean;
   readonly inertRemoteMedia?: boolean;
 }
@@ -249,10 +256,14 @@ export function renderStaticElementToHtml(
     return renderStaticElementToHtml(rendered, opts, depth + 1);
   }
   const lowerTag = elType.toLowerCase();
-  if (!SAFE_TAG_NAME_RE.test(elType) || BLOCKED_STATIC_TAGS.has(lowerTag)) {
+  const svg = opts.svg && SVG_TAGS.has(lowerTag);
+  if (
+    !SAFE_TAG_NAME_RE.test(elType) ||
+    (!svg && BLOCKED_STATIC_TAGS.has(lowerTag))
+  ) {
     return '';
   }
-  if (!TRUSTED_STATIC_HTML_TAGS.has(lowerTag)) {
+  if (!svg && !TRUSTED_STATIC_HTML_TAGS.has(lowerTag)) {
     return renderStaticElementToHtml(props.children, opts, depth + 1);
   }
 
@@ -274,9 +285,14 @@ export function renderStaticElementToHtml(
     }
     const attrName = Object.hasOwn(REACT_ATTRS, key)
       ? REACT_ATTRS[key]
-      : key.startsWith('data-') || key.startsWith('aria-')
-        ? key
-        : key.toLowerCase();
+      : svg
+        ? key.replace(
+            /^(stroke|clip|fill|stop|text|font|marker)([A-Z])/u,
+            (_, base, letter) => `${base}-${letter.toLowerCase()}`
+          )
+        : key.startsWith('data-') || key.startsWith('aria-')
+          ? key
+          : key.toLowerCase();
     const lower = attrName.toLowerCase();
     if (lower.startsWith('on') || lower === 'srcdoc') continue;
     if (lower === 'style') {
@@ -321,11 +337,16 @@ export function renderStaticElementToHtml(
       const safe =
         lower === 'srcset'
           ? sanitizeSrcset(value)
-          : lowerTag === 'img' &&
-              lower === 'src' &&
-              SAFE_DATA_IMG.test(value.trim())
-            ? value.trim()
-            : sanitizeUrl(value);
+          : svg &&
+              lowerTag === 'image' &&
+              lower === 'href' &&
+              (value.startsWith('blob:') || SAFE_DATA_IMG.test(value))
+            ? value
+            : lowerTag === 'img' &&
+                lower === 'src' &&
+                SAFE_DATA_IMG.test(value.trim())
+              ? value.trim()
+              : sanitizeUrl(value);
       if (safe !== null) attrs += ` ${attrName}="${escapeHtmlAttr(safe)}"`;
     } else {
       attrs += ` ${attrName}="${escapeHtmlAttr(value)}"`;

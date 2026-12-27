@@ -421,7 +421,6 @@
       "dependsOn": [
         "source-hash:partition:dnd",
         "source-hash:partition:react",
-        "source-hash:partition:table",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1540,7 +1539,6 @@
     "source-hash:partition:react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:external-text-host",
         "source-hash:partition:pagination-react",
         "source-hash:partition:root",
         "source-hash:partition:static",
@@ -1563,7 +1561,6 @@
         "src/subpaths/authored/react/view.*",
         "src/subpaths/basic/react/placeholder.*",
         "src/subpaths/basic/react/plugins.*",
-        "src/subpaths/code-block-codemirror/react/external-text-stage.*",
         "src/subpaths/code-block/react/external-text.*",
         "src/subpaths/code-block/react/highlight.*",
         "src/subpaths/combobox/react/index.*",
@@ -1605,6 +1602,22 @@
       "inputs": [
         "src/react/**",
         "!src/react/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:react-external-text": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:external-text-host",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/subpaths/code-block-codemirror/react/external-text-stage.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2069,7 +2082,11 @@
     },
     "source-hash:partition:upload": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:dnd", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:dom",
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/upload/**",
         "!src/**/*.spec.*",
@@ -2110,8 +2127,8 @@
     "source-hash:partition:workspace-core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
         "source-hash:partition:interchange",
+        "source-hash:partition:labs-lens",
         "source-hash:partition:workspace-blobs",
         "source-hash:tsconfig"
       ],
@@ -2940,6 +2957,7 @@
         "$TURBO_ROOT$/packages/platejs/src/subpaths/ai/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/authored/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/board/react/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/subpaths/code-block-codemirror/react/external-text-stage.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/code-block-codemirror/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/dnd/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/docx/index.ts",
@@ -3576,6 +3594,7 @@
       "dependsOn": [
         "source-hash:partition:comments-react",
         "source-hash:partition:migrations",
+        "source-hash:partition:react-external-text",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
         "source-hash:partition:test",
@@ -3851,6 +3870,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:dnd-react",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5243,7 +5263,6 @@
         "src/subpaths/authored/react/view.*",
         "src/subpaths/basic/react/placeholder.*",
         "src/subpaths/basic/react/plugins.*",
-        "src/subpaths/code-block-codemirror/react/external-text-stage.*",
         "src/subpaths/code-block/react/external-text.*",
         "src/subpaths/code-block/react/highlight.*",
         "src/subpaths/combobox/react/index.*",
@@ -5299,6 +5318,7 @@
         "source-hash:partition:field-react",
         "source-hash:partition:labs-board",
         "source-hash:partition:labs-workspace-react",
+        "source-hash:partition:react-external-text",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
@@ -5384,6 +5404,7 @@
         "source-hash:partition:media",
         "source-hash:partition:migrations",
         "source-hash:partition:pagination",
+        "source-hash:partition:react-external-text",
         "source-hash:partition:sync-local",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
@@ -5842,6 +5863,9 @@
         "!test/react/index/**",
         "!test/react/index.*",
         "!test/react/index-*",
+        "!test/subpaths/code-block-codemirror/react/external-text-stage/**",
+        "!test/subpaths/code-block-codemirror/react/external-text-stage.*",
+        "!test/subpaths/code-block-codemirror/react/external-text-stage-*",
         "!test/react/**",
         "!test/react.*",
         "!test/react-*",
@@ -6490,6 +6514,7 @@
         "source-hash:partition:migrations",
         "source-hash:partition:pagination",
         "source-hash:partition:react",
+        "source-hash:partition:react-external-text",
         "source-hash:partition:sync-server",
         "source-hash:partition:table",
         "source-hash:partition:table-react",

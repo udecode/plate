@@ -37,9 +37,6 @@
   "include": ["../src/workspace/**/*"],
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
       "path": "./core.json"
     },
     {

@@ -13,7 +13,11 @@ import type {
   AuthoredRewindResult,
 } from './contracts';
 import { resolveAuthoredDecisions } from './decide/resolve';
-import { AuthoredPlugin, getAuthoredEditorRuntime } from './plugin';
+import {
+  type AuthoredEditorRuntime,
+  AuthoredPlugin,
+  getAuthoredEditorRuntime,
+} from './plugin';
 import type {
   AuthoredChange,
   AuthoredChangeDetails,
@@ -72,12 +76,19 @@ export const authoredGroupMembers = (
 ): readonly AuthoredChangeMember[] | null =>
   getAuthoredEditorRuntime(editor).groupMembers(groupId);
 
+const reviewPort = (editor: Editor) =>
+  editor.getPort(AuthoredPolicyPort) as
+    | (AuthoredApi & {
+        readonly reviewFor?: (editor: Editor) => AuthoredEditorRuntime;
+      })
+    | undefined;
+
 /** Returns the authored change group owning `changeId` on `editor`. */
 export const authoredGroupOf = (
   editor: Editor,
   changeId: string
 ): AuthoredChangeGroup | null =>
-  getAuthoredEditorRuntime(editor).groupOf(changeId);
+  reviewPort(editor)?.reviewFor?.(editor).groupOf(changeId) ?? null;
 
 /** Lists authored change groups on `editor`. */
 export const authoredGroups = (
@@ -145,7 +156,13 @@ export const authoredViewBlocks = (
 export const authoredReviewOf = (
   editor: Editor,
   node: unknown
-): AuthoredReview => getAuthoredEditorRuntime(editor).reviewOf(node);
+): AuthoredReview => {
+  const port = reviewPort(editor);
+  return (
+    port?.reviewFor?.(editor).reviewOf(node) ??
+    port?.reviewOf?.(node) ?? { accepted: {}, hidden: false, marks: [] }
+  );
+};
 
 /** Returns the active authored view state on `editor`. */
 export const authoredView = (editor: Editor): AuthoredView =>

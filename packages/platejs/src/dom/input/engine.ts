@@ -1445,6 +1445,8 @@ export function createInputEngine(
         } else {
           let joined = '';
           for (const entry of entries) {
+            // A foreign text surface owns its leaf. Its empty native container is not a deletion.
+            if (options.widgetHooks?.isExternalText?.(entry.path)) continue;
             joined += entry.text;
             const delta = computeTextDelta(entry.leaf.text, entry.text);
             if (

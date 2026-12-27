@@ -15,7 +15,6 @@ export {
   EditorPreview,
   type EditorPreviewProps,
 } from '../subpaths/preview/react';
-export { externalText } from '../subpaths/code-block-codemirror/react/external-text-stage';
 export { hiddenBoundaries } from '../subpaths/virtualized/react/unmounted-boundary-runtime';
 export { nestedRoots } from '../subpaths/roots/react/nested-roots';
 export * from '../subpaths/basic/react/plugins';

@@ -12,6 +12,7 @@ import {
   type XmlElement,
 } from '../../internal/xmlTree';
 import { escapeXml, stripIllegalXmlChars } from '../../internal/xmlWriter';
+import type { DocxExportOptions } from './exportTypes';
 
 const MATH_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/math';
@@ -330,68 +331,26 @@ const convertMathmlToOmml = (
   };
 };
 
-type KatexModule = Readonly<{
-  default?: Readonly<{
-    renderToString: (
-      tex: string,
-      options?: Readonly<{
-        displayMode?: boolean;
-        output?: 'html' | 'htmlAndMathml' | 'mathml';
-        strict?: boolean;
-        throwOnError?: boolean;
-      }>
-    ) => string;
-  }>;
-  renderToString?: (
-    tex: string,
-    options?: Readonly<{
-      displayMode?: boolean;
-      output?: 'html' | 'htmlAndMathml' | 'mathml';
-      strict?: boolean;
-      throwOnError?: boolean;
-    }>
-  ) => string;
-}>;
-
-let katexLoader: Promise<KatexModule> | undefined;
-
-const loadKatex = () => {
-  katexLoader ??= import('katex') as Promise<KatexModule>;
-
-  return katexLoader;
-};
-
-/**
- * Render LaTeX to OOXML `<m:oMath>` / `<m:oMathPara>` using lazily imported `katex`.
- * Falls back to a normal-text OMML run carrying the LaTeX when KaTeX fails or is
- * unavailable.
- */
 export const renderLatexToOmml = async (
   latex: string,
-  display: 'block' | 'inline'
+  display: 'block' | 'inline',
+  renderMathML?: DocxExportOptions['renderMathML']
 ): Promise<Readonly<{ fallback: boolean; omml: string }>> => {
-  try {
-    const mod = await loadKatex();
-    const renderToString = mod.default?.renderToString ?? mod.renderToString;
-
-    if (!renderToString) {
-      return {
-        fallback: true,
-        omml: wrapOmml(mathRun(latex, '<m:nor/>'), display),
-      };
+  if (renderMathML) {
+    try {
+      const mathml = await renderMathML(latex, {
+        displayMode: display === 'block',
+        output: 'mathml',
+        strict: false,
+        throwOnError: true,
+      });
+      return convertMathmlToOmml(mathml, { display, fallbackLatex: latex });
+    } catch {
+      // Preserve the source when the renderer rejects the equation.
     }
-    const mathml = renderToString(latex, {
-      displayMode: display === 'block',
-      output: 'mathml',
-      strict: false,
-      throwOnError: true,
-    });
-
-    return convertMathmlToOmml(mathml, { display, fallbackLatex: latex });
-  } catch {
-    return {
-      fallback: true,
-      omml: wrapOmml(mathRun(latex, '<m:nor/>'), display),
-    };
   }
+  return {
+    fallback: true,
+    omml: wrapOmml(mathRun(latex, '<m:nor/>'), display),
+  };
 };

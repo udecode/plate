@@ -47,7 +47,7 @@ import {
   subscribeSet,
 } from '../dom/roots/state';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
-import type { WidgetHoleInfo } from '../dom/types';
+import type { ForeignSurfaceRegistry, WidgetHoleInfo } from '../dom/types';
 import type { ViewFeature } from './view-features';
 import type {
   BoundWidgetConfig,
@@ -89,9 +89,8 @@ export interface TableViewHostLike {
 
 interface ExternalTextHostModuleLike {
   readonly EditableExternalText: AnyComp;
-  readonly ExternalTextRuntime: new (editor: Editor, root?: string) => any;
   readonly ExternalTextRuntimeContext: React.Context<any>;
-  readonly createBridge?: (ed: Editor, root?: string) => any;
+  readonly createBridge: (ed: Editor, root?: string) => ExternalTextBridgeLike;
 }
 
 /** History replay outcome emitted by `<PlateView onHistoryReplay>`. */
@@ -823,8 +822,27 @@ export const StableNodeWrapperProxy = ({
 };
 
 export interface ExternalTextBridgeLike {
+  readonly bindMount: (
+    el: HTMLElement,
+    foreignSurfaces: ForeignSurfaceRegistry,
+    handle: MountedEditorHandle,
+    readOnly: boolean,
+    onCleanup: (fn: () => void) => void
+  ) => void;
   readonly host: ExternalTextHostModuleLike;
-  readonly real: any;
+  readonly real: {
+    readonly hasEntry: (key: NodeKey) => boolean;
+    readonly hasEntryAtLeafPath: (path: Path) => boolean;
+    readonly refreshDecorations: () => void;
+    readonly setReadOnly: (readOnly: boolean) => void;
+    readonly setRuntimeDecorationReader: (
+      reader: ReturnType<
+        typeof import('../dom/decorations').createExternalRuntimeDecorationReader
+      >
+    ) => void;
+  };
+  readonly skipLeaf: (path: Path) => boolean;
+  readonly wrap: (node: React.ReactElement) => React.ReactElement;
 }
 export const LazyExternalTextBridgeContext =
   /*#__PURE__*/

@@ -142,6 +142,7 @@ export interface LockWriteExemptionSpec {
 }
 
 interface LockInternalPortApi {
+  readonly read: (editor: Editor) => Pick<LockApi, 'isLocked' | 'isOwnLocked'>;
   readonly api: LockController;
   readonly authorizeUnlockStep: (step: Step, dryRun: boolean) => void;
   readonly clearLiveUnlockTransient: () => void;

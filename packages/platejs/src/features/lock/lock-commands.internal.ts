@@ -180,15 +180,19 @@ export const containsLocked = (
 export const isLocked = (
   target: Editor | Transaction,
   at?: LockLocation
-): boolean =>
-  buildLockReadMethods(resolveLockTarget(target).editor).isLocked(at);
+): boolean => {
+  const { editor } = resolveLockTarget(target);
+  return getLockInstance(editor)?.read(editor).isLocked(at) ?? false;
+};
 
 /** Returns whether every targeted element at `at` carries its own direct lock. */
 export const isOwnLocked = (
   target: Editor | Transaction,
   at?: LockLocation
-): boolean =>
-  buildLockReadMethods(resolveLockTarget(target).editor).isOwnLocked(at);
+): boolean => {
+  const { editor } = resolveLockTarget(target);
+  return getLockInstance(editor)?.read(editor).isOwnLocked(at) ?? false;
+};
 
 /** Returns whether `path` in `root` is locked directly, via an ancestor/root, or contains a locked descendant. */
 export const isPathLocked = (

@@ -1,11 +1,8 @@
-import * as React from 'react';
-
 import {
   childrenGet,
   compilePlugins,
   componentFacet,
   createView,
-  type Editor,
   type ElementNode as EditorElement,
   facet,
   isElementNode,
@@ -33,6 +30,7 @@ import {
 } from '../../../features/board/boardShape.internal';
 import { boardTypesOf } from '../../../features/board/boardTypes.internal';
 import { EditorStatic } from '../../../static';
+import { renderStaticElementToHtml } from '../../../static/element-writer';
 import type { BasePluginInput } from '../../root';
 import {
   PICTURE_ROOT,
@@ -60,48 +58,6 @@ const COLOR = /(?:oklab|oklch|lab|lch|color)\([^()]*\)/gu;
 const QUOTED = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/u;
 
 type Drawing = Readonly<{ box: BoardBox; drawing: Element | null; id: string }>;
-
-const loadStaticRenderer = async (): Promise<{
-  readonly renderToStaticMarkup: (element: React.ReactElement) => string;
-}> => {
-  const mod = (await import('react-dom/server')) as {
-    readonly default?: {
-      readonly renderToStaticMarkup?: (element: React.ReactElement) => string;
-    };
-    readonly renderToStaticMarkup?: (element: React.ReactElement) => string;
-  };
-  const renderToStaticMarkup =
-    mod.renderToStaticMarkup ?? mod.default?.renderToStaticMarkup;
-
-  if (typeof renderToStaticMarkup !== 'function') {
-    throw new Error('react-dom/server did not expose renderToStaticMarkup.');
-  }
-
-  return { renderToStaticMarkup };
-};
-
-function PictureShapes({
-  kit,
-  root,
-  shapes,
-}: Readonly<{
-  kit: readonly BasePluginInput[];
-  root: string;
-  shapes: Editor;
-}>) {
-  const ids = childrenGet(shapes).map((node) =>
-    isElementNode(node) ? shapeIdOf(node) : ''
-  );
-
-  return (
-    <div
-      data-board-picture-shapes={JSON.stringify(ids)}
-      data-editor-root={root}
-    >
-      <EditorStatic editor={shapes} presentation={kit} root={root} />
-    </div>
-  );
-}
 
 const boxIn = (drawing: Element): BoardBox => {
   const [x = 0, y = 0, width = 0, height = 0] = (
@@ -857,7 +813,6 @@ export const drawBoardPicture = async (
   format: BoardPictureOptions['format'],
   kit: readonly BasePluginInput[]
 ): Promise<BoardPicture | null> => {
-  const { renderToStaticMarkup } = await loadStaticRenderer();
   const source = view.pictureSource(selected);
 
   if (!source) throw new Error(OFF_PAGE);
@@ -899,19 +854,15 @@ export const drawBoardPicture = async (
     return box;
   };
   const renderPass = () => {
-    const data = renderToStaticMarkup(
-      <PictureShapes kit={kit} root={root} shapes={shapes} />
+    const kept = new Set(
+      childrenGet(shapes).map((node) =>
+        isElementNode(node) ? shapeIdOf(node) : ''
+      )
     );
     const template = document.createElement('template');
-
-    template.innerHTML = data;
-
-    const kept = new Set<string>(
-      JSON.parse(
-        template.content
-          .querySelector('[data-board-picture-shapes]')
-          ?.getAttribute('data-board-picture-shapes') ?? '[]'
-      )
+    template.innerHTML = renderStaticElementToHtml(
+      EditorStatic({ editor: shapes, presentation: kit, root }),
+      { svg: true }
     );
     const shown = new Map(
       [...template.content.querySelectorAll('[data-board-picture]')].flatMap(

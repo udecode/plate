@@ -5,6 +5,8 @@ description: "通过适配器接管的编辑表面渲染单个规范的 Plate Te
 
 当块级节点的 DOM 和本地输入需要由另一个文本引擎接管时，使用 `slots.externalText`。Plate 继续负责文档、选区、历史记录和远程变更；适配器只是视图，而非另一个编辑器文档。
 
+从 `platejs/react/external-text` 导入 `externalText`，并将 `features={[externalText()]}` 传给承载适配器的 `PlateView` 或 `Editor`。
+
 ## 支持的模型
 
 编译后的块级 schema 必须是非 void、非 inline、非 atomic 且 `min: 1` 的纯文本块：

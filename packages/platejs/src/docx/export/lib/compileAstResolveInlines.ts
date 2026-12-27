@@ -12,18 +12,14 @@ import type {
   PendingBlockBase,
   PendingInline,
 } from './compileAstTypes';
+import type { CapturedOutputOptions } from './exportTypes';
 import { renderLatexToOmml } from './mathOmml';
-import {
-  type DocxBlobSource,
-  resolveDocxImage,
-  resolveDocxLinkUrl,
-} from './outputSafety';
+import { resolveDocxImage, resolveDocxLinkUrl } from './outputSafety';
 
-export type ResolveAsyncOptions = Readonly<{
-  allowRemoteImages: boolean;
-  blobs?: DocxBlobSource;
-  signal?: AbortSignal;
-}>;
+export type ResolveAsyncOptions = Pick<
+  CapturedOutputOptions,
+  'allowRemoteImages' | 'blobs' | 'renderMathML' | 'signal'
+>;
 
 const splitNewlinesInText = (
   inline: Extract<PendingInline, { kind: 'text' }>
@@ -189,9 +185,17 @@ export const resolveInlinesAsync = async (
         break;
       }
       case 'inlineEquation': {
-        const { omml } = await renderLatexToOmml(inline.latex, 'inline');
+        const { omml } = await renderLatexToOmml(
+          inline.latex,
+          'inline',
+          options.renderMathML
+        );
         const previousRendered = inline.previousLatex
-          ? await renderLatexToOmml(inline.previousLatex, 'inline')
+          ? await renderLatexToOmml(
+              inline.previousLatex,
+              'inline',
+              options.renderMathML
+            )
           : undefined;
         const previousOmml = previousRendered?.omml;
 

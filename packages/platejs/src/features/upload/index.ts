@@ -1,5 +1,3 @@
-import { dndInputSlots } from '#dnd-platform-source';
-
 import {
   AuthoredPolicyPort,
   type Commit,
@@ -11,6 +9,7 @@ import {
   type ElementNode,
   facet,
   getPluginStore,
+  hasEditorDrag,
   hasPlugin,
   htmlRule,
   injectFacet,
@@ -1937,16 +1936,6 @@ const baseUploadInputStages = inputStages<FeatureStage>(
   { feature: 'handleDroppedFilesUpload', intent: handleDroppedFilesUpload }
 ).inputStages;
 
-const slotEntriesFrom = (
-  slots: Readonly<Record<string, unknown>>,
-  pluginKey: string
-): Plugin[] =>
-  Object.entries(slots)
-    .filter(([, component]) => component != null)
-    .map(([name, component]) =>
-      provide(slotFacet, { component, name, pluginKey })
-    );
-
 function buildBaseUploadFacets(options: UploadOptions): Plugin[] {
   const opts = options ?? DEFAULT_UPLOAD_OPTIONS;
   return [
@@ -2405,7 +2394,6 @@ type DragEventLike = {
 
 function buildUploadDragFacets(): Plugin[] {
   return [
-    ...slotEntriesFrom(dndInputSlots, 'upload'),
     provide(domEventFacet, {
       on: {
         dragOver: ({
@@ -2415,7 +2403,11 @@ function buildUploadDragFacets(): Plugin[] {
           readonly editor: Editor;
           readonly event: DragEventLike;
         }) => {
-          if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) {
+          if (
+            event.defaultPrevented ||
+            !carriesFiles(event.dataTransfer) ||
+            !hasEditorDrag(editor)
+          ) {
             return undefined;
           }
           const type = uploadType(editor);
@@ -2444,7 +2436,11 @@ function buildUploadDragFacets(): Plugin[] {
           readonly editor: Editor;
           readonly event: DragEventLike;
         }) => {
-          if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) {
+          if (
+            event.defaultPrevented ||
+            !carriesFiles(event.dataTransfer) ||
+            !hasEditorDrag(editor)
+          ) {
             return undefined;
           }
           const { dataTransfer } = event;

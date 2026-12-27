@@ -170,6 +170,10 @@ export const exportArtifact = async (
         getAuthor,
         lossPolicy: 'allow',
         projection: 'review',
+        renderMathML: (tex, options) =>
+          import('katex').then(({ default: katex }) =>
+            katex.renderToString(tex, options)
+          ),
       });
 
       if (!result.ok) {

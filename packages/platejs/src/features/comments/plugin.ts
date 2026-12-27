@@ -365,319 +365,329 @@ export function resolveCommentOnEditor(ed: Editor, id: string): void {
  * Comments plugin storing threads in DocumentSession.records['comments']
  * and attaching Lane 2 DOM semantic attribute spans (`comment_<id>` -> `[data-comment-id]`).
  */
-export const CommentsPlugin = defineBuiltinPlugin<CommentsPluginOptions>({
-  build: ({ options }) => [
-    provide(capabilityFacet, {
-      createSessionState: (host: SessionHost) => {
-        host.registerPort(CommentsPort, {
-          attachment: (ed, id) => getCommentsEditorRuntime(ed).attachment(id),
-          createThread: (ed, input) =>
-            getCommentsEditorRuntime(ed).createThread(
-              input as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['createThread']
-              >[0]
-            ),
-          edit: (ed, threadId, messageId, body, opts) =>
-            getCommentsEditorRuntime(ed).edit(
-              threadId,
-              messageId,
-              body as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['edit']
-              >[2],
-              opts as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['edit']
-              >[3]
-            ),
-          encodeAnchor: (ed, range) => encodeCommentAnchor(ed, range),
-          getThread: (ed, id) => getCommentsEditorRuntime(ed).getThread(id),
-          getThreads: (ed) => getCommentsEditorRuntime(ed).getThreads(),
-          idsAt: (ed, at) =>
-            getCommentsEditorRuntime(ed).idsAt(
-              at as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['idsAt']
-              >[0]
-            ),
-          removeMessage: (ed, threadId, messageId, opts) =>
-            getCommentsEditorRuntime(ed).removeMessage(
-              threadId,
-              messageId,
-              opts as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['removeMessage']
-              >[2]
-            ),
-          reopen: (ed, threadId, opts) =>
-            getCommentsEditorRuntime(ed).reopen(
-              threadId,
-              opts as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['reopen']
-              >[1]
-            ),
-          reply: (ed, threadId, body, opts) =>
-            getCommentsEditorRuntime(ed).reply(
-              threadId,
-              body as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['reply']
-              >[1],
-              opts as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['reply']
-              >[2]
-            ),
-          resolve: (ed, threadId, opts) =>
-            getCommentsEditorRuntime(ed).resolve(
-              threadId,
-              opts as Parameters<
-                ReturnType<typeof getCommentsEditorRuntime>['resolve']
-              >[1]
-            ),
-        });
-        return { state: null };
-      },
-      hookMask: 0,
-      id: COMMENTS_HISTORY_CAPABILITY_ID,
-    }),
-    provide(pluginStoreFacet, {
-      initialState: () => ({ ...options.initialState }),
-      initialViewState: () => ({ activeIds: [] as readonly string[] }),
-      key: 'comments',
-    }),
-    provide(lifecycleFacet, {
-      key: 'comments',
-      mount: ({ editor }) => {
-        const session = getRawSession(editor);
-        const store = getPluginStore(editor, 'comments');
-        const prev = COMMENTS_RUNTIME_CONFIGS.get(editor);
-        const sameConfig =
-          prev !== undefined &&
-          prev.state === store &&
-          sameValue(prev.options, options);
-        COMMENTS_RUNTIME_CONFIGS.set(editor, {
-          options,
-          state: store,
-        });
-        if (sameConfig) {
-          getCommentsEditorRuntime(editor);
-        } else {
-          getCommentsEditorRuntime(editor, options, store);
-        }
-        return () => {
-          if (
-            EDITOR_INTERNALS.get(editor)?.isDestroyed() ||
-            !hasPlugin(editor, 'comments')
-          ) {
-            SHARED_COMMENT_SESSION_STATES.delete(session);
-            COMMENTS_RUNTIMES_BY_SESSION.delete(session);
-            COMMENTS_RUNTIME_CONFIGS.delete(editor);
+export const CommentsPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<CommentsPluginOptions>({
+    build: ({ options }) => [
+      provide(capabilityFacet, {
+        createSessionState: (host: SessionHost) => {
+          host.registerPort(CommentsPort, {
+            activeIds: (ed) => getCommentsEditorRuntime(ed).activeIds(),
+            subscribeActive: (ed, listener) =>
+              getCommentsEditorRuntime(ed).subscribeActive(listener),
+            attachment: (ed, id) => getCommentsEditorRuntime(ed).attachment(id),
+            createThread: (ed, input) =>
+              getCommentsEditorRuntime(ed).createThread(
+                input as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['createThread']
+                >[0]
+              ),
+            edit: (ed, threadId, messageId, body, opts) =>
+              getCommentsEditorRuntime(ed).edit(
+                threadId,
+                messageId,
+                body as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['edit']
+                >[2],
+                opts as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['edit']
+                >[3]
+              ),
+            encodeAnchor: (ed, range) => encodeCommentAnchor(ed, range),
+            getThread: (ed, id) => getCommentsEditorRuntime(ed).getThread(id),
+            getThreads: (ed) => getCommentsEditorRuntime(ed).getThreads(),
+            idsAt: (ed, at) =>
+              getCommentsEditorRuntime(ed).idsAt(
+                at as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['idsAt']
+                >[0]
+              ),
+            removeMessage: (ed, threadId, messageId, opts) =>
+              getCommentsEditorRuntime(ed).removeMessage(
+                threadId,
+                messageId,
+                opts as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['removeMessage']
+                >[2]
+              ),
+            reopen: (ed, threadId, opts) =>
+              getCommentsEditorRuntime(ed).reopen(
+                threadId,
+                opts as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['reopen']
+                >[1]
+              ),
+            reply: (ed, threadId, body, opts) =>
+              getCommentsEditorRuntime(ed).reply(
+                threadId,
+                body as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['reply']
+                >[1],
+                opts as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['reply']
+                >[2]
+              ),
+            resolve: (ed, threadId, opts) =>
+              getCommentsEditorRuntime(ed).resolve(
+                threadId,
+                opts as Parameters<
+                  ReturnType<typeof getCommentsEditorRuntime>['resolve']
+                >[1]
+              ),
+          });
+          return { state: null };
+        },
+        hookMask: 0,
+        id: COMMENTS_HISTORY_CAPABILITY_ID,
+      }),
+      provide(pluginStoreFacet, {
+        initialState: () => ({ ...options.initialState }),
+        initialViewState: () => ({ activeIds: [] as readonly string[] }),
+        key: 'comments',
+      }),
+      provide(lifecycleFacet, {
+        key: 'comments',
+        mount: ({ editor }) => {
+          const session = getRawSession(editor);
+          const store = getPluginStore(editor, 'comments');
+          const prev = COMMENTS_RUNTIME_CONFIGS.get(editor);
+          const sameConfig =
+            prev !== undefined &&
+            prev.state === store &&
+            sameValue(prev.options, options);
+          COMMENTS_RUNTIME_CONFIGS.set(editor, {
+            options,
+            state: store,
+          });
+          if (sameConfig) {
+            getCommentsEditorRuntime(editor);
+          } else {
+            getCommentsEditorRuntime(editor, options, store);
           }
-        };
-      },
-    }),
-    // Views read decorations during commit delivery, so their anchors must already be mapped.
-    provide(commitListener, ({ commit, editor }) => {
-      const rootEd = getRootEditor(editor);
-      const session = getRawSession(rootEd);
-      let st = SHARED_COMMENT_SESSION_STATES.get(session);
-      if (!st) {
-        getCommentsEditorRuntime(rootEd);
-        st = SHARED_COMMENT_SESSION_STATES.get(session);
-      }
-      st?.onCommit?.(commit);
-    }),
-    provide(decorationFacet, {
-      decorate: {
-        observe: ({
-          editor,
-          refresh,
-        }: {
-          readonly editor: Editor;
-          readonly refresh: (change: { nodeKeys: readonly NodeKey[] }) => void;
-        }) => {
-          const api = getCommentsEditorRuntime(editor);
-
-          const u2 = api.subscribeAttachments(({ nodeKeys, reason }) => {
-            if (
-              reason !== 'editor' ||
-              lastCommitGet(editor)?.steps.some(
-                (step) =>
-                  step.kind === 'spliceChildren' ||
-                  (step.kind === 'recordOp' && step.collection === 'comments')
-              )
-            ) {
-              refresh({ nodeKeys });
-            }
-          });
-          let active = api.activeIds();
-          const u3 = api.subscribeActive(() => {
-            const next = api.activeIds();
-            const keys = new Set<NodeKey>();
-            for (const id of new Set([...active, ...next])) {
-              const att = api.attachment(id);
-              if (att?.type !== 'range' || att.status !== 'attached') continue;
-              for (const pt of [att.range.anchor, att.range.focus]) {
-                const key = nodeKey(editor, pt.path, pt.root);
-                if (key) keys.add(String(key));
-              }
-            }
-            active = next;
-            try {
-              refresh({ nodeKeys: [...keys] });
-            } catch (error) {
-              EDITOR_INTERNALS.get(editor)
-                ?.getRawSession()
-                .getActiveHost()
-                ?.reportError?.({
-                  cause: error,
-                  phase: 'commit-listener',
-                  pluginName: 'comments',
-                });
-            }
-          });
           return () => {
-            u2();
-            u3();
+            if (
+              EDITOR_INTERNALS.get(editor)?.isDestroyed() ||
+              !hasPlugin(editor, 'comments')
+            ) {
+              SHARED_COMMENT_SESSION_STATES.delete(session);
+              COMMENTS_RUNTIMES_BY_SESSION.delete(session);
+              COMMENTS_RUNTIME_CONFIGS.delete(editor);
+            }
           };
         },
-        read: ({
-          editor,
-          entry,
-        }: {
-          readonly editor: Editor;
-          readonly entry: readonly [Descendant, Path];
-        }) => {
-          const [node, path] = entry;
-          if (!isTextNode(node) || node.text.length === 0) return [];
-          for (let depth = path.length - 1; depth > 0; depth--) {
-            const parent = nodeGet(
-              editor,
-              path.slice(0, depth),
-              editor.state.root
-            );
-            if (
-              parent &&
-              isElementNode(parent) &&
-              editor.state.schema.isVoid(parent)
-            ) {
-              return [];
-            }
-          }
-          const commentsApi = getCommentsEditorRuntime(editor);
-          const rangeThreads: CommentThread[] = [];
-          for (const id of commentsApi.getSnapshot().visibleThreadIds) {
-            const thread = commentsApi.getThread(id);
-            if (
-              !thread ||
-              thread.resolution !== null ||
-              thread.resolved ||
-              thread.target.type === 'change'
-            ) {
-              continue;
-            }
-            rangeThreads.push(thread);
-          }
-          if (rangeThreads.length === 0) return [];
-          const activeSet = new Set(commentsApi.activeIds());
-          const decorateOpts = (pluginOptions<CommentsPluginOptions>(
+      }),
+      // Views read decorations during commit delivery, so their anchors must already be mapped.
+      provide(commitListener, ({ commit, editor }) => {
+        const rootEd = getRootEditor(editor);
+        const session = getRawSession(rootEd);
+        let st = SHARED_COMMENT_SESSION_STATES.get(session);
+        if (!st) {
+          getCommentsEditorRuntime(rootEd);
+          st = SHARED_COMMENT_SESSION_STATES.get(session);
+        }
+        st?.onCommit?.(commit);
+      }),
+      provide(decorationFacet, {
+        decorate: {
+          observe: ({
             editor,
-            'comments'
-          )?.decorate ?? options.decorate) as
-            | {
-                readonly attributes?: {
-                  readonly className?: string;
-                };
+            refresh,
+          }: {
+            readonly editor: Editor;
+            readonly refresh: (change: {
+              nodeKeys: readonly NodeKey[];
+            }) => void;
+          }) => {
+            const api = getCommentsEditorRuntime(editor);
+
+            const u2 = api.subscribeAttachments(({ nodeKeys, reason }) => {
+              if (
+                reason !== 'editor' ||
+                lastCommitGet(editor)?.steps.some(
+                  (step) =>
+                    step.kind === 'spliceChildren' ||
+                    (step.kind === 'recordOp' && step.collection === 'comments')
+                )
+              ) {
+                refresh({ nodeKeys });
               }
-            | undefined;
-          const className = decorateOpts?.attributes?.className;
-          const ranges: Array<{
-            readonly anchor: Point;
-            readonly attributes: Readonly<Record<string, string>>;
-            readonly key: string;
-            readonly range: Range;
-            readonly attrs?: Readonly<Record<string, string>>;
-            readonly className?: string;
-            readonly focus: Point;
-          }> = [];
-          const viewRoot = editor?.state.root;
-          const normViewRoot =
-            typeof viewRoot === 'string' && viewRoot.length > 0
-              ? viewRoot
-              : 'main';
-          for (const thread of rangeThreads) {
-            const att = commentsApi.attachment(thread.id);
-            if (!att || att.status !== 'attached' || att.type !== 'range') {
-              continue;
-            }
-            const attRawRoot = selectionRoot(att.range);
-            const attNormRoot =
-              typeof attRawRoot === 'string' && attRawRoot.length > 0
-                ? attRawRoot
-                : 'main';
-            if (attNormRoot !== normViewRoot) continue;
-            const resolvedAtAttRoot = nodeGet(
-              editor,
-              path,
-              toDocRoot(attNormRoot)
-            );
-            if (
-              resolvedAtAttRoot !== node &&
-              getProjectedNodeOrigin(node) !== resolvedAtAttRoot
-            ) {
-              continue;
-            }
-            const [start, end] = orderRangeEndpoints(att.range);
-            if (
-              pathCompare(path, start.path) < 0 ||
-              pathCompare(path, end.path) > 0
-            ) {
-              continue;
-            }
-            const from = pathEquals(path, start.path)
-              ? Math.max(0, Math.min(start.offset, node.text.length))
-              : 0;
-            const to = pathEquals(path, end.path)
-              ? Math.max(0, Math.min(end.offset, node.text.length))
-              : node.text.length;
-            if (to <= from) continue;
-            const attributes = {
-              'data-comment': 'true',
-              'data-comment-id': thread.id,
-              ...(activeSet.has(thread.id)
-                ? { 'data-comment-active': '' }
-                : {}),
-            };
-            const scope = normViewRoot === 'main' ? {} : { root: normViewRoot };
-            const range = {
-              anchor: { offset: from, path, ...scope },
-              focus: { offset: to, path, ...scope },
-            };
-            ranges.push({
-              ...range,
-              range,
-              attributes,
-              attrs: attributes,
-              key: `${thread.id}:${editor.key(path)}`,
-              ...(className ? { className } : {}),
             });
-          }
-          return ranges;
+            let active = api.activeIds();
+            const u3 = api.subscribeActive(() => {
+              const next = api.activeIds();
+              const keys = new Set<NodeKey>();
+              for (const id of new Set([...active, ...next])) {
+                const att = api.attachment(id);
+                if (att?.type !== 'range' || att.status !== 'attached') {
+                  continue;
+                }
+                for (const pt of [att.range.anchor, att.range.focus]) {
+                  const key = nodeKey(editor, pt.path, pt.root);
+                  if (key) keys.add(String(key));
+                }
+              }
+              active = next;
+              try {
+                refresh({ nodeKeys: [...keys] });
+              } catch (error) {
+                EDITOR_INTERNALS.get(editor)
+                  ?.getRawSession()
+                  .getActiveHost()
+                  ?.reportError?.({
+                    cause: error,
+                    phase: 'commit-listener',
+                    pluginName: 'comments',
+                  });
+              }
+            });
+            return () => {
+              u2();
+              u3();
+            };
+          },
+          read: ({
+            editor,
+            entry,
+          }: {
+            readonly editor: Editor;
+            readonly entry: readonly [Descendant, Path];
+          }) => {
+            const [node, path] = entry;
+            if (!isTextNode(node) || node.text.length === 0) return [];
+            for (let depth = path.length - 1; depth > 0; depth--) {
+              const parent = nodeGet(
+                editor,
+                path.slice(0, depth),
+                editor.state.root
+              );
+              if (
+                parent &&
+                isElementNode(parent) &&
+                editor.state.schema.isVoid(parent)
+              ) {
+                return [];
+              }
+            }
+            const commentsApi = getCommentsEditorRuntime(editor);
+            const rangeThreads: CommentThread[] = [];
+            for (const id of commentsApi.getSnapshot().visibleThreadIds) {
+              const thread = commentsApi.getThread(id);
+              if (
+                !thread ||
+                thread.resolution !== null ||
+                thread.resolved ||
+                thread.target.type === 'change'
+              ) {
+                continue;
+              }
+              rangeThreads.push(thread);
+            }
+            if (rangeThreads.length === 0) return [];
+            const activeSet = new Set(commentsApi.activeIds());
+            const decorateOpts = (pluginOptions<CommentsPluginOptions>(
+              editor,
+              'comments'
+            )?.decorate ?? options.decorate) as
+              | {
+                  readonly attributes?: {
+                    readonly className?: string;
+                  };
+                }
+              | undefined;
+            const className = decorateOpts?.attributes?.className;
+            const ranges: Array<{
+              readonly anchor: Point;
+              readonly attributes: Readonly<Record<string, string>>;
+              readonly key: string;
+              readonly range: Range;
+              readonly attrs?: Readonly<Record<string, string>>;
+              readonly className?: string;
+              readonly focus: Point;
+            }> = [];
+            const viewRoot = editor?.state.root;
+            const normViewRoot =
+              typeof viewRoot === 'string' && viewRoot.length > 0
+                ? viewRoot
+                : 'main';
+            for (const thread of rangeThreads) {
+              const att = commentsApi.attachment(thread.id);
+              if (!att || att.status !== 'attached' || att.type !== 'range') {
+                continue;
+              }
+              const attRawRoot = selectionRoot(att.range);
+              const attNormRoot =
+                typeof attRawRoot === 'string' && attRawRoot.length > 0
+                  ? attRawRoot
+                  : 'main';
+              if (attNormRoot !== normViewRoot) continue;
+              const resolvedAtAttRoot = nodeGet(
+                editor,
+                path,
+                toDocRoot(attNormRoot)
+              );
+              if (
+                resolvedAtAttRoot !== node &&
+                getProjectedNodeOrigin(node) !== resolvedAtAttRoot
+              ) {
+                continue;
+              }
+              const [start, end] = orderRangeEndpoints(att.range);
+              if (
+                pathCompare(path, start.path) < 0 ||
+                pathCompare(path, end.path) > 0
+              ) {
+                continue;
+              }
+              const from = pathEquals(path, start.path)
+                ? Math.max(0, Math.min(start.offset, node.text.length))
+                : 0;
+              const to = pathEquals(path, end.path)
+                ? Math.max(0, Math.min(end.offset, node.text.length))
+                : node.text.length;
+              if (to <= from) continue;
+              const attributes = {
+                'data-comment': 'true',
+                'data-comment-id': thread.id,
+                ...(activeSet.has(thread.id)
+                  ? { 'data-comment-active': '' }
+                  : {}),
+              };
+              const scope =
+                normViewRoot === 'main' ? {} : { root: normViewRoot };
+              const range = {
+                anchor: { offset: from, path, ...scope },
+                focus: { offset: to, path, ...scope },
+              };
+              ranges.push({
+                ...range,
+                range,
+                attributes,
+                attrs: attributes,
+                key: `${thread.id}:${editor.key(path)}`,
+                ...(className ? { className } : {}),
+              });
+            }
+            return ranges;
+          },
         },
-      },
-      pluginKey: 'comments',
-    }),
-    provide(correctionFacet, {
-      correct: refreshSharedCommentAnchors,
-      pluginKey: 'comments',
-    }),
-    schemaContribution(
-      {
-        records: {
-          comments: { onReplace: 'retain' },
-          commentAnchors: { onReplace: 'retain' },
-          commentMessages: { onReplace: 'retain' },
-          commentMessageData: { onReplace: 'retain' },
+        pluginKey: 'comments',
+      }),
+      provide(correctionFacet, {
+        correct: refreshSharedCommentAnchors,
+        pluginKey: 'comments',
+      }),
+      schemaContribution(
+        {
+          records: {
+            comments: { onReplace: 'retain' },
+            commentAnchors: { onReplace: 'retain' },
+            commentMessages: { onReplace: 'retain' },
+            commentMessageData: { onReplace: 'retain' },
+          },
         },
-      },
-      'comments'
-    ),
-  ],
-  key: 'comments',
-  options: defaultCommentsOptions,
-});
+        'comments'
+      ),
+    ],
+    key: 'comments',
+    options: defaultCommentsOptions,
+  });

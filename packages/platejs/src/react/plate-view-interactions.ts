@@ -70,6 +70,7 @@ import {
   normalizeRoot,
   notifyRootFocusListeners,
   registerMountedRootEditable,
+  type ExternalTextBridgeLike,
   type ResolvedViewProps,
   resolveNodeSelectionFocusElement,
   setLastFocusedModelEditor,
@@ -367,6 +368,7 @@ export function attachHostRuntime(opts: {
   readonly checkRo: (port: unknown, p: ResolvedViewProps) => void;
   readonly editor: Editor;
   readonly el: HTMLDivElement;
+  readonly externalTextRuntime: ExternalTextBridgeLike | null;
   readonly getLiveMap: () => ReadonlyMap<string, BoundWidgetConfig<any>>;
   readonly liveRef: React.RefObject<any>;
   readonly normViewRoot: string | undefined;
@@ -421,8 +423,10 @@ export function attachHostRuntime(opts: {
   };
   const sharedCtx = {
     ...S,
+    editor,
     effectiveReadOnlyRef: roRef,
     el,
+    externalTextRuntime: opts.externalTextRuntime,
     getContractDisposed: () => disposed,
     getSuppressProjectedSelChange: () => suppressSel,
     hostState,

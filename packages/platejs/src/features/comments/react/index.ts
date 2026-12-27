@@ -2,6 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import {
   AuthoredPolicyPort,
+  CommentsPort,
   type Descendant,
   domEventFacet,
   hasPlugin,
@@ -38,7 +39,6 @@ import {
   commentsGetThreads,
   commentsIdsAt,
   commentsSetActive,
-  commentsSubscribeActive,
   commentsSubscribeAnchors,
   commentsSubscribeAttachments,
   commentsSubscribeSnapshot,
@@ -1258,32 +1258,19 @@ export function useActiveCommentIds(): readonly string[] {
   const cacheRef = useRef<readonly string[]>(EMPTY_STRING_IDS);
 
   const subscribe = useCallback(
-    (onChange: () => void) => {
-      if (!editor || !hasPlugin(editor, CoreCommentsPlugin)) {
-        return emptySubscribe(onChange);
-      }
-      try {
-        return commentsSubscribeActive(editor, onChange);
-      } catch {
-        return emptySubscribe(onChange);
-      }
-    },
+    (onChange: () => void) =>
+      editor?.getPort(CommentsPort)?.subscribeActive(editor, onChange) ??
+      emptySubscribe(onChange),
     [editor]
   );
 
   const getSnapshot = useCallback(() => {
-    if (!editor || !hasPlugin(editor, CoreCommentsPlugin)) {
-      return EMPTY_STRING_IDS;
+    const next =
+      editor?.getPort(CommentsPort)?.activeIds(editor) ?? EMPTY_STRING_IDS;
+    if (!sameStringArray(cacheRef.current, next)) {
+      cacheRef.current = Object.freeze([...next]);
     }
-    try {
-      const next = commentsActiveIds(editor);
-      if (sameStringArray(cacheRef.current, next)) return cacheRef.current;
-      const frozen = Object.freeze([...next]);
-      cacheRef.current = frozen;
-      return frozen;
-    } catch {
-      return EMPTY_STRING_IDS;
-    }
+    return cacheRef.current;
   }, [editor]);
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

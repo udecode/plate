@@ -39,12 +39,12 @@ import type {
   MountedBlockSlotView,
 } from './types';
 
-export interface ExternalTextDecoration {
+export type ExternalTextDecoration = {
   readonly attributes?: Readonly<Record<string, unknown>>;
   readonly end: number;
   readonly key?: string;
   readonly start: number;
-}
+};
 
 export interface DecorationSourceLike {
   readonly attributes?: unknown;
@@ -1811,6 +1811,7 @@ export function createMountDecorationEngine(ctx: {
   readonly editor: C.Editor;
   readonly getSlotView: () => MountedBlockSlotView;
   readonly highlightsFactory?: () => DecorationDriver;
+  readonly refreshWidgetDecorations?: () => void;
   readonly initialDecorations?:
     | ((editor: C.Editor) => readonly HighlightRange[])
     | readonly DecorationSourceLike[];
@@ -2706,6 +2707,7 @@ export function createMountDecorationEngine(ctx: {
           );
         }
         if (paintOnly) {
+          ctx.refreshWidgetDecorations?.();
           syncHighlights();
           return;
         }
@@ -2725,6 +2727,7 @@ export function createMountDecorationEngine(ctx: {
             }
           }
         }
+        ctx.refreshWidgetDecorations?.();
         if (dirty === null) refresh();
         else if (dirty.length) refresh({ blockIndices: dirty });
       };

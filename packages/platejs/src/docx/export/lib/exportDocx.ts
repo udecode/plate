@@ -233,11 +233,10 @@ export async function exportDocx(
   } = prepared;
 
   try {
-    const resolvedCompiled = await resolveCompiledDocxDocument(pending, {
-      allowRemoteImages: captured.allowRemoteImages,
-      blobs: captured.blobs,
-      signal: captured.signal,
-    });
+    const resolvedCompiled = await resolveCompiledDocxDocument(
+      pending,
+      captured
+    );
     const compiled =
       inkPassages.length > 0
         ? {

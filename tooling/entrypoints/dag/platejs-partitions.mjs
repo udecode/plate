@@ -29,7 +29,8 @@ export const platejsSourceOwners = {
   'subpaths/basic/react/plugins': 'react',
   'subpaths/code-block-codemirror/react/external-text-host':
     'external-text-host',
-  'subpaths/code-block-codemirror/react/external-text-stage': 'react',
+  'subpaths/code-block-codemirror/react/external-text-stage':
+    'react/external-text',
   'subpaths/code-block/react/external-text': 'react',
   'subpaths/code-block/react/highlight': 'react',
   'subpaths/combobox/react/index': 'react',
@@ -160,6 +161,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'pagination-core',
   'pagination/react',
   'react',
+  'react/external-text',
   'react-core',
   'root',
   'search',

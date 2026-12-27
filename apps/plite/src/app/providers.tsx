@@ -17,10 +17,10 @@ import { externalDrop } from 'platejs/dnd/react';
 import {
   EditorInspectorContext,
   EditorViewFeatures,
-  externalText,
   hiddenBoundaries,
   nestedRoots,
 } from 'platejs/react';
+import { externalText } from 'platejs/react/external-text';
 import { browserHandle } from 'platejs/test';
 import type { ReactNode } from 'react';
 

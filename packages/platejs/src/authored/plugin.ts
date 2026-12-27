@@ -430,58 +430,57 @@ const authoredInputStages = inputStages(
 ).inputStages;
 
 /** Editor plugin enabling tracked authored changes and inline suggestion review. */
-export const AuthoredPlugin = defineBuiltinPlugin<AuthoredOptions>({
-  build: ({ options }) => [
-    provide(capabilityFacet, createAuthoredCapability(options)),
-    provide(lifecycleFacet, {
-      mount: ({ editor }) => {
-        const port = editor.getPort(AuthoredPolicyPort) as
-          | (AuthoredApi & {
-              reviewBridge?: ReturnType<typeof createAuthoredEditorRuntime>;
-            })
-          | undefined;
-        if (port) {
-          Object.defineProperty(port, 'reviewBridge', {
-            configurable: true,
-            enumerable: true,
-            get: () => getAuthoredEditorRuntime(editor),
-          });
-        }
-        return () => {
-          PENDING_AUTHORED_VIEW.delete(editor);
-          clearPendingViewListener(editor);
-          if (resolveAuthoredOutcomeEditor(editor) === editor) {
-            AUTHORED_OUTCOMES.delete(editor);
+export const AuthoredPlugin =
+  /*#__PURE__*/
+  defineBuiltinPlugin<AuthoredOptions>({
+    build: ({ options }) => [
+      provide(capabilityFacet, createAuthoredCapability(options)),
+      provide(lifecycleFacet, {
+        mount: ({ editor }) => {
+          const port = editor.getPort(AuthoredPolicyPort);
+          if (port) {
+            Object.assign(port, { reviewFor: getAuthoredEditorRuntime });
+            Object.defineProperty(port, 'reviewBridge', {
+              configurable: true,
+              enumerable: true,
+              get: () => getAuthoredEditorRuntime(editor),
+            });
           }
-        };
-      },
-    }),
-    override(InsertData, authoredInsertDataOverride),
-    provide(injectFacet, {
-      inject: authoredInjectNodeProps,
-      pluginKey: 'authored',
-    }),
-    provide(slotFacet, {
-      component: authoredInputStages,
-      name: 'inputStages',
-      pluginKey: 'authored',
-    }),
-    provide(authoredViewHandlersFacet, authoredViewHandlersFeature()),
-    propertySchema(
-      'authored',
-      { role: 'metadata', target: { kind: 'all' } },
-      'element',
-      'authored'
-    ),
-    propertySchema('authored', { role: 'metadata' }, 'text', 'authored'),
-    recordSetSchema({
-      pluginKey: 'authored',
-      prefixes: ['authored-'],
-    }),
-  ],
-  key: 'authored',
-  options: DEFAULT_AUTHORED_OPTIONS,
-});
+          return () => {
+            PENDING_AUTHORED_VIEW.delete(editor);
+            clearPendingViewListener(editor);
+            if (resolveAuthoredOutcomeEditor(editor) === editor) {
+              AUTHORED_OUTCOMES.delete(editor);
+            }
+          };
+        },
+      }),
+      override(InsertData, authoredInsertDataOverride),
+      provide(injectFacet, {
+        inject: authoredInjectNodeProps,
+        pluginKey: 'authored',
+      }),
+      provide(slotFacet, {
+        component: authoredInputStages,
+        name: 'inputStages',
+        pluginKey: 'authored',
+      }),
+      provide(authoredViewHandlersFacet, authoredViewHandlersFeature()),
+      propertySchema(
+        'authored',
+        { role: 'metadata', target: { kind: 'all' } },
+        'element',
+        'authored'
+      ),
+      propertySchema('authored', { role: 'metadata' }, 'text', 'authored'),
+      recordSetSchema({
+        pluginKey: 'authored',
+        prefixes: ['authored-'],
+      }),
+    ],
+    key: 'authored',
+    options: DEFAULT_AUTHORED_OPTIONS,
+  });
 
 /** Configures `AuthoredPlugin`. */
 export function authored(options?: AuthoredOptions) {

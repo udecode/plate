@@ -20,7 +20,9 @@ import {
   authoredView,
 } from '../../../authored/api';
 import {
+  AuthoredPolicyPort,
   createView,
+  defineFacet,
   definePlugin,
   domEventFacet,
   getPluginViewStore,
@@ -233,6 +235,12 @@ function AuthoredViewObserver({ children }: { readonly children?: ReactNode }) {
   return children;
 }
 
+const syncActiveId =
+  /*#__PURE__*/
+  defineFacet<(editor: Editor, activeId: string | null) => void>(
+    'authored-react:syncActiveId'
+  );
+
 /** React plugin for tracking and interacting with authored change groups. */
 export const AuthoredReactPlugin =
   /*#__PURE__*/
@@ -243,6 +251,12 @@ export const AuthoredReactPlugin =
       Object.keys(options).length
         ? AuthoredPlugin.configure(options as any)
         : AuthoredPlugin,
+      provide(syncActiveId, (editor, activeId) => {
+        getPluginViewStore<AuthoredReactViewState>(
+          editor,
+          'authored-react'
+        ).set({ activeId });
+      }),
       provide(pluginStoreFacet, {
         initialViewState: (): AuthoredReactViewState => ({ activeId: null }),
         key: 'authored-react',
@@ -316,7 +330,7 @@ function subscribeActiveAuthored(
           }
           if (commit.docChanged && currentStore.activeId) {
             try {
-              if (hasPlugin(editor, AuthoredPlugin)) {
+              if (editor.getPort(AuthoredPolicyPort)) {
                 const nextId =
                   authoredGroupOf(editor, currentStore.activeId)?.id ?? null;
                 if (nextId !== currentStore.activeId) {
@@ -341,19 +355,7 @@ function readActiveAuthored(editor: Editor): string | null {
 
 function writeActiveAuthored(editor: Editor, next: string | null): void {
   const store = getActiveAuthoredStore(editor);
-  try {
-    if (hasPlugin(editor, AuthoredReactPlugin)) {
-      const vs = getPluginViewStore<AuthoredReactViewState>(
-        editor,
-        AuthoredReactPlugin
-      );
-      if (vs?.get('activeId') !== next) {
-        vs?.set({ activeId: next });
-      }
-    }
-  } catch {
-    // Ignore viewStore sync when AuthoredReactPlugin is not installed.
-  }
+  editor.state.plugins.getFacet(syncActiveId)[0]?.(editor, next);
   if (store.activeId === next) return;
   store.activeId = next;
   for (const listener of [...store.listeners]) {

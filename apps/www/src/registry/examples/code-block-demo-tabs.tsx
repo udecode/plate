@@ -15,6 +15,7 @@ import {
   EditorRoot,
   useCreateEditor,
 } from 'platejs/react';
+import { externalText } from 'platejs/react/external-text';
 import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -169,7 +170,11 @@ export function CodeBlockViewsTab() {
             CodeMirror
           </p>
           <EditorContainer className="h-auto">
-            <Editor id="code-codemirror-view" variant="none" />
+            <Editor
+              features={[externalText()]}
+              id="code-codemirror-view"
+              variant="none"
+            />
           </EditorContainer>
         </section>
         <section aria-label="Native view" className="space-y-2">

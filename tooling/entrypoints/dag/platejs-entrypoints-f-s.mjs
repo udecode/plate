@@ -147,7 +147,6 @@ export const platejsEntrypointsFS = {
         'core',
         'details',
         'dom',
-        'external-text-host',
         'footnote',
         'non-printing',
         'outline',
@@ -159,6 +158,14 @@ export const platejsEntrypointsFS = {
         'toc',
         'virtualized',
       ],
+      [],
+      { peerDependencies: ['react', 'react-dom'] }
+    )
+  ),
+  'react/external-text': client(
+    file(
+      'subpaths/code-block-codemirror/react/external-text-stage',
+      ['dom', 'external-text-host', 'react-core'],
       [],
       { peerDependencies: ['react', 'react-dom'] }
     )

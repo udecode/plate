@@ -1,6 +1,7 @@
 'use client';
 
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { externalText } from 'platejs/react/external-text';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -141,7 +142,9 @@ function CodeBlockEditorTab({
       <CodeBlockDemoBar view={view} {...barProps} />
       <EditorFrame className="h-[650px] in-data-[block-preview]:h-auto in-data-[block-preview]:min-h-0 in-data-[block-preview]:flex-1">
         <EditorContainer>
-          <Editor />
+          <Editor
+            features={view === 'codemirror' ? [externalText()] : undefined}
+          />
         </EditorContainer>
       </EditorFrame>
     </EditorRoot>

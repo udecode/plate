@@ -134,7 +134,7 @@ export const platejsEntrypointsAF = {
   'dnd/react': client(
     directory(
       'subpaths/dnd/react',
-      ['core', 'dnd', 'dom', 'react', 'react-core', 'table'],
+      ['core', 'dnd', 'dom', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )
@@ -171,8 +171,7 @@ export const platejsEntrypointsAF = {
         'pagination-core',
         'table',
       ],
-      [],
-      { peerDependencies: ['katex'] }
+      []
     )
   ),
   'docx/import': headless(

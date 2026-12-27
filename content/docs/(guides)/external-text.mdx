@@ -5,6 +5,8 @@ description: "Render one canonical Plate Text through an adapter-owned editor vi
 
 Use `slots.externalText` when another text engine should own a block's DOM and local input. Plate keeps the document, selection, history, and remote changes; the adapter is a view, not another editor document.
 
+Import `externalText` from `platejs/react/external-text` and pass `features={[externalText()]}` to the `PlateView` or `Editor` that hosts the adapter.
+
 ## Supported model
 
 The block's compiled schema must be a non-void, non-inline, non-atomic text-only block with `min: 1`:

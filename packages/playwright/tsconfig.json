@@ -117,6 +117,9 @@
         "../platejs/src/subpaths/pagination/react/index.ts"
       ],
       "platejs/react": ["../platejs/src/react/index.ts"],
+      "platejs/react/external-text": [
+        "../platejs/src/subpaths/code-block-codemirror/react/external-text-stage.ts"
+      ],
       "platejs/static": ["../platejs/src/static/index.ts"],
       "platejs/sync": ["../platejs/src/sync/index.ts"],
       "platejs/sync/local": ["../platejs/src/sync/local/index.ts"],

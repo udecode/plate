@@ -220,7 +220,7 @@ Word 中带编号和项目符号的段落会转换为列表项，每项加入其
 npm install platejs jszip
 ```
 
-当导出文档包含公式时，再安装 `katex@0.16.22`。`exportDocx` 仅在导出公式时按需加载 `katex`。
+如需导出可编辑的 Word 公式，请安装并导入 `katex`，然后向 `exportDocx` 传入 `renderMathML: katex.renderToString`。省略转换器时，Word 公式会保留原始 TeX 文本。
 
 ```tsx title="components/editor/export-docx.tsx"
 import { exportDocx } from "platejs/docx";
@@ -390,7 +390,7 @@ const result = await exportDocx(editor, {
 
 blockquote 的每个段落使用 Word 的 `Quote` 段落样式。行内代码和键盘文本使用 `HTML Code`、`HTML Keyboard` 和 `HTML Code Keyboard` 字符样式。这些样式取自 `styles` 中的 `blockquote`、`code` 和 `kbd` 设置。代码或键盘 run 同时位于链接中、`styles` 为其设置了其样式所没有的外观，或其样式和所在段落样式都为粗体时，会得到其样式的带编号副本，例如 `HTML Code 2`。导入时把这些样式及其带编号的副本读回为 blockquote 以及 code 和 kbd mark。若带编号副本的名称元素还声明了名为 `val` 的命名空间前缀，它会作为纯文本导入并给出警告。`Plate Look` 样式不产生 mark，所以标题或表头单元格导回时不带粗体 mark。
 
-公式导出为由 KaTeX MathML 生成的 Word 公式，仅在存在公式时按需加载 `katex`。转换器尚不支持的写法（如矩阵），会把 TeX 作为文本放进一个 Word 公式里导出。待办列表项按其 `checked` 值导出时带 ☑ 或 ☐ 列表符号；导入时把以 ☐、☑ 或 ☒ 绘制的项目符号层级读成任务项，并保留勾选状态。
+`exportDocx` 仅在导出公式时调用 `renderMathML`，将返回的 MathML 转为 Word 公式。转换器尚不支持的写法（如矩阵），会把 TeX 作为文本放进一个 Word 公式里导出。待办列表项按其 `checked` 值导出时带 ☑ 或 ☐ 列表符号；导入时把以 ☐、☑ 或 ☒ 绘制的项目符号层级读成任务项，并保留勾选状态。
 
 <ComponentSource name="docx-export" />
 
