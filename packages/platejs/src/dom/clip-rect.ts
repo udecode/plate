@@ -1,3 +1,4 @@
+import type { Point } from '../core';
 import { getOrInit } from '../core/plugin-utils';
 
 /** Frozen viewport rectangle shared across DOM and React geometry owners. */
@@ -242,4 +243,116 @@ export function observeElementResizeSet(
     .filter((el): el is Element => Boolean(el))
     .map((el) => observeElementResize(el, listener));
   return () => cleanups.forEach((fn) => fn());
+}
+
+/** Paints and clips a collapsed inactive-selection caret inside scrolling ancestors. */
+export function createInactiveCaretOverlay(
+  editable: HTMLElement,
+  resolveDomPoint: (pt: Point) => readonly [Node, number] | null
+): {
+  readonly clear: () => void;
+  readonly sync: (anchor: Point | null) => void;
+} {
+  const doc = editable.ownerDocument;
+  let caretEl: HTMLSpanElement | null = null;
+  let ac: AbortController | null = null;
+  let stopResize: (() => void) | null = null;
+  let resizeTargets: Element[] = [];
+  let lastAnchor: Point | null = null;
+
+  const removeEl = () => {
+    caretEl?.remove();
+    caretEl = null;
+  };
+  const clear = () => {
+    lastAnchor = null;
+    ac?.abort();
+    ac = null;
+    stopResize?.();
+    stopResize = null;
+    resizeTargets = [];
+    removeEl();
+  };
+  const sync = (anchor: Point | null) => {
+    lastAnchor = anchor;
+    if (!anchor) {
+      clear();
+      return;
+    }
+    const win = doc.defaultView;
+    if (!win || !editable.isConnected) {
+      removeEl();
+      return;
+    }
+    if (!ac) {
+      ac = new AbortController();
+      const sig = { capture: true, passive: true, signal: ac.signal };
+      const redraw = () => sync(lastAnchor);
+      win.addEventListener('scroll', redraw, sig);
+      win.addEventListener('resize', redraw, sig);
+    }
+    const boxes = walkClipChain(editable, true, true, true);
+    const nextTargets = boxes ? [editable, ...boxes.map(([el]) => el)] : [];
+    if (
+      nextTargets.length !== resizeTargets.length ||
+      nextTargets.some((el, i) => el !== resizeTargets[i])
+    ) {
+      stopResize?.();
+      stopResize = nextTargets.length
+        ? observeElementResizeSet(nextTargets, () => sync(lastAnchor))
+        : null;
+      resizeTargets = nextTargets;
+    }
+    const vw = doc.documentElement.clientWidth || win.innerWidth;
+    const vh = doc.documentElement.clientHeight || win.innerHeight;
+    const clip = boxes ? intersectClipBoxes(boxes, 0, 0, vw, vh) : null;
+    const domPt = clip ? resolveDomPoint(anchor) : null;
+    if (!clip || !domPt) {
+      removeEl();
+      return;
+    }
+    const rg = doc.createRange();
+    try {
+      rg.setStart(domPt[0], domPt[1]);
+      rg.collapse(true);
+    } catch {
+      removeEl();
+      return;
+    }
+    const raw =
+      Array.from(rg.getClientRects()).find(
+        (x) => x.height > 0 || x.width > 0
+      ) ?? rg.getBoundingClientRect();
+    let box: ViewportRect;
+    if (raw.height > 0 || raw.width > 0) {
+      box = toViewportRect(raw);
+    } else {
+      const hr = (
+        (domPt[0].nodeType === 1
+          ? domPt[0]
+          : domPt[0].parentElement) as Element | null
+      )?.getBoundingClientRect();
+      if (!hr || hr.height <= 0) {
+        removeEl();
+        return;
+      }
+      box = createViewportRect(hr.left, hr.top, hr.left, hr.bottom);
+    }
+    if (!cutViewportRect(box, clip)) {
+      removeEl();
+      return;
+    }
+    if (!caretEl?.isConnected) {
+      caretEl = doc.createElement('span');
+      caretEl.setAttribute('aria-hidden', 'true');
+      caretEl.setAttribute('contenteditable', 'false');
+      caretEl.setAttribute('data-editor-decoration', 'true');
+      caretEl.setAttribute('data-editor-inactive-selection-caret', '');
+      caretEl.setAttribute('data-editor-root-chrome-ignore', 'true');
+      caretEl.setAttribute('data-foreign-surface', 'foreign-widget');
+      editable.appendChild(caretEl);
+    }
+    caretEl.style.cssText = `position:fixed;pointer-events:none;left:${box.left}px;top:${box.top}px;height:${Math.max(box.height, 1)}px;clip-path:inset(${clip.top - box.top}px calc(100% - ${clip.right - box.left}px) calc(100% - ${clip.bottom - box.top}px) ${clip.left - box.left}px)`;
+  };
+  return { clear, sync };
 }

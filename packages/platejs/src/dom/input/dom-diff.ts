@@ -151,7 +151,7 @@ export function resolveLeafTextSliceBounds(
 }
 
 const IGNORED_SEL =
-  '[data-editor-root-chrome-ignore],[data-editor-decoration-widget],[data-editor-decoration-replace],[data-editor-decoration-block],[data-editor-placeholder],[data-editor-placeholder-anchor],[data-editor-node-selection-ime]';
+  '[data-editor-root-chrome-ignore],[data-editor-decoration-widget],[data-editor-decoration-replace],[data-editor-decoration-block],[data-editor-placeholder],[data-editor-placeholder-anchor],[data-editor-node-selection-ime],[data-editor-page-gap-row],[data-editor-table-header-mirror]';
 
 const isIgnoredMutationTarget = (
   editable: HTMLElement,
@@ -239,7 +239,9 @@ export function collectDirtyDOMMutations(
           !el ||
           (!hasAttr(el, 'data-editor-root-chrome-ignore') &&
             !hasAttr(el, 'data-editor-decoration-widget') &&
-            !hasAttr(el, 'data-editor-placeholder-anchor'))
+            !hasAttr(el, 'data-editor-placeholder-anchor') &&
+            !hasAttr(el, 'data-editor-page-gap-row') &&
+            !hasAttr(el, 'data-editor-table-header-mirror'))
         ) {
           relevant = true;
         }

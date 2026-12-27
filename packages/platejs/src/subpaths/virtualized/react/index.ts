@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 
 import type { Editor, NodeKey as CoreNodeKey, Path } from '../../../core';
+import { createInactiveCaretOverlay } from '../../../dom/clip-rect';
 import { attachHostRuntime } from '../../../react/plate-view-interactions';
 import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
 import type { ViewFeature } from '../../../react/view-features';
@@ -1510,8 +1511,6 @@ export function useSparseHeightMapViewport(
   );
 }
 
-const NOOP_MOUNT = () => () => {};
-
 /** Configuration for the `virtualized()` viewport `ViewFeature`. */
 export interface VirtualizedFeatureOptions {
   readonly estimatedBlockSize?: number;
@@ -1520,19 +1519,20 @@ export interface VirtualizedFeatureOptions {
 }
 
 /** Window top-level blocks and coordinate selections across unmounted content. */
-export function virtualized(options?: VirtualizedFeatureOptions): ViewFeature {
-  return {
-    createHiddenBoundaryRegistry,
-    mount: NOOP_MOUNT,
-    mountOptions: {
-      ...options,
-      attachHostRuntime,
-      boundaryController: attachLazyUnmountedBoundaryController,
-      slotView: createVirtualizedSlotView,
-      useInteractions: true,
-      virtualize: true,
-    },
-    name: 'virtualized',
-    optionsKey: 'default',
-  };
-}
+export const virtualized = (
+  options?: VirtualizedFeatureOptions
+): ViewFeature => ({
+  createHiddenBoundaryRegistry,
+  mount: () => () => {},
+  mountOptions: {
+    ...options,
+    attachHostRuntime,
+    boundaryController: attachLazyUnmountedBoundaryController,
+    inactiveCaret: createInactiveCaretOverlay,
+    slotView: createVirtualizedSlotView,
+    useInteractions: true,
+    virtualize: true,
+  },
+  name: 'virtualized',
+  optionsKey: 'default',
+});

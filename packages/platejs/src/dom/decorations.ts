@@ -144,7 +144,6 @@ const BLOCK_OR_HIDDEN_RE = /(?:^|;)\s*display\s*:\s*(?:block|none)\b/i;
 const BLANK_GIF =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const INACTIVE_SEL = 'editor-inactive-selection';
-const INACTIVE_HL_STYLE_ATTR = 'data-editor-inactive-selection-style';
 
 const DECO_NODE_CLEANUPS =
   /*#__PURE__*/
@@ -158,26 +157,6 @@ export const registerDecorationCleanup = (
   DECO_NODE_CLEANUPS.set(node, cleanup);
 };
 
-const INACTIVE_HL_STYLE_ROOTS =
-  /*#__PURE__*/
-  new WeakSet<Node>();
-
-const ensureInactiveHighlightStyle = (editable: HTMLElement): void => {
-  const rootNode = editable.getRootNode?.() ?? editable.ownerDocument;
-  if (!rootNode || INACTIVE_HL_STYLE_ROOTS.has(rootNode)) return;
-  INACTIVE_HL_STYLE_ROOTS.add(rootNode);
-  const doc = editable.ownerDocument;
-  const target =
-    typeof ShadowRoot !== 'undefined' && rootNode instanceof ShadowRoot
-      ? rootNode
-      : doc.head;
-  if (!target || target.querySelector?.(`[${INACTIVE_HL_STYLE_ATTR}]`)) return;
-  const style = doc.createElement('style');
-  style.setAttribute(INACTIVE_HL_STYLE_ATTR, 'true');
-  style.textContent = `::highlight(${INACTIVE_SEL}){background-color:rgba(59,130,246,0.22);background-color:color-mix(in oklab,var(--editor-primary,var(--primary,Highlight)) 22%,transparent);}`;
-  target.appendChild(style);
-};
-
 interface InactiveDocHubEntry {
   readonly el: HTMLElement;
   readonly isInactive: () => boolean;
@@ -188,8 +167,8 @@ interface InactiveDocHubEntry {
 interface InactiveDocHub {
   cleanup: (() => void) | null;
   readonly entries: Set<InactiveDocHubEntry>;
-  lastMarkedPointerDownAt: number;
-  winBlurCleanup: (() => void) | null;
+  lastAt: number;
+  winCleanup: (() => void) | null;
 }
 
 const INACTIVE_DOC_HUBS =
@@ -197,88 +176,71 @@ const INACTIVE_DOC_HUBS =
   new WeakMap<Document, InactiveDocHub>();
 
 const syncHubWindowBlur = (doc: Document, hub: InactiveDocHub): void => {
-  let anyActive = false;
-  for (const e of hub.entries) {
-    if (e.isInactive()) {
-      anyActive = true;
-      break;
-    }
-  }
-  if (anyActive) {
-    if (!hub.winBlurCleanup && doc.defaultView) {
-      const win = doc.defaultView;
-      const onBlur = () => {
-        for (const e of [...hub.entries]) {
-          if (e.isInactive()) e.setInactive(false);
-        }
-      };
-      win.addEventListener('blur', onBlur);
-      hub.winBlurCleanup = () => win.removeEventListener('blur', onBlur);
-    }
-  } else if (hub.winBlurCleanup) {
-    hub.winBlurCleanup();
-    hub.winBlurCleanup = null;
+  const any = [...hub.entries].some((e) => e.isInactive());
+  if (any && !hub.winCleanup && doc.defaultView) {
+    const win = doc.defaultView;
+    const onBlur = () => {
+      for (const e of [...hub.entries]) {
+        if (e.isInactive()) e.setInactive(false);
+      }
+    };
+    win.addEventListener('blur', onBlur);
+    hub.winCleanup = () => win.removeEventListener('blur', onBlur);
+  } else if (!any && hub.winCleanup) {
+    hub.winCleanup();
+    hub.winCleanup = null;
   }
 };
 
 const registerInactiveDocEntry = (
   doc: Document,
   entry: InactiveDocHubEntry
-): {
-  readonly getLastMarkedAt: () => number;
-  readonly syncActive: () => void;
-  readonly unregister: () => void;
-} => {
+) => {
   const hub = PU.getOrInit(INACTIVE_DOC_HUBS, doc, (): InactiveDocHub => ({
     cleanup: null,
     entries: new Set(),
-    lastMarkedPointerDownAt: 0,
-    winBlurCleanup: null,
+    lastAt: 0,
+    winCleanup: null,
   }));
   hub.entries.add(entry);
   if (!hub.cleanup) {
-    const onPointerDown = (ev: Event) => {
+    const onPtr = (ev: Event) => {
       const target = getComposedEventTarget(ev);
-      let keptAny = false;
+      let kept = false;
       for (const e of [...hub.entries]) {
-        if (e.keeps(target)) {
-          keptAny = true;
-          continue;
+        if (e.keeps(target)) kept = true;
+        else if (
+          e.isInactive() &&
+          !(target instanceof Node && e.el.contains(target))
+        ) {
+          e.setInactive(false);
         }
-        if (!e.isInactive()) continue;
-        if (target instanceof Node && e.el.contains(target)) continue;
-        e.setInactive(false);
       }
-      if (keptAny) hub.lastMarkedPointerDownAt = Date.now();
+      if (kept) hub.lastAt = Date.now();
     };
-    const onFocusIn = (ev: Event) => {
+    const onFoc = (ev: Event) => {
       const target = getComposedEventTarget(ev);
       for (const e of [...hub.entries]) {
-        if (!e.isInactive() || e.keeps(target)) continue;
-        e.setInactive(false);
+        if (e.isInactive() && !e.keeps(target)) e.setInactive(false);
       }
     };
-    doc.addEventListener('pointerdown', onPointerDown, true);
-    doc.addEventListener('focusin', onFocusIn, true);
+    doc.addEventListener('pointerdown', onPtr, true);
+    doc.addEventListener('focusin', onFoc, true);
     hub.cleanup = () => {
-      doc.removeEventListener('pointerdown', onPointerDown, true);
-      doc.removeEventListener('focusin', onFocusIn, true);
+      doc.removeEventListener('pointerdown', onPtr, true);
+      doc.removeEventListener('focusin', onFoc, true);
     };
   }
   return {
-    getLastMarkedAt: () => hub.lastMarkedPointerDownAt,
+    getLastMarkedAt: () => hub.lastAt,
     syncActive: () => syncHubWindowBlur(doc, hub),
     unregister: () => {
       hub.entries.delete(entry);
       if (!hub.entries.size) {
-        hub.winBlurCleanup?.();
-        hub.winBlurCleanup = null;
+        hub.winCleanup?.();
         hub.cleanup?.();
-        hub.cleanup = null;
         INACTIVE_DOC_HUBS.delete(doc);
-      } else {
-        syncHubWindowBlur(doc, hub);
-      }
+      } else syncHubWindowBlur(doc, hub);
     },
   };
 };
@@ -569,8 +531,14 @@ const hasObs = (d: unknown) => {
   const o = PU.asObject(d);
   return typeof o?.observe === 'function' || typeof o?.subscribe === 'function';
 };
-const isPaintHL = (e: RuntimeEntry) =>
-  hasNativeHL() && typeof PU.asObject(e.decorate)?.highlights === 'function';
+const isPaintHL = (e: RuntimeEntry) => {
+  const dec = PU.asObject(e.decorate);
+  return (
+    hasNativeHL() &&
+    typeof dec?.highlights === 'function' &&
+    typeof dec?.read !== 'function'
+  );
+};
 const hasKind = (d: unknown, k: string) => {
   const ks = PU.asObject(d)?.kinds;
   return !Array.isArray(ks) || ks.includes(k);
@@ -929,7 +897,13 @@ function fromSliceHost(
       0
     );
   }
-  const part = DT.elOf(node)?.closest<HTMLElement>(DECO_SEL);
+  const el = DT.elOf(node);
+  if (el && host.contains(el) && DT.getAttr(el, 'data-editor-length') === '0') {
+    const prev = el.previousElementSibling;
+    const v = prev ? partOffset(prev, true) : -1;
+    if (v >= 0) return v;
+  }
+  const part = el?.closest<HTMLElement>(DECO_SEL);
   if (!part || !host.contains(part)) return null;
   if (DT.hasAttr(part, DT.ATTR_LEAF_SLICE)) {
     const [s, e] = attrSpan(part, 'slice');
@@ -1811,6 +1785,13 @@ export function createMountDecorationEngine(ctx: {
   readonly editor: C.Editor;
   readonly getSlotView: () => MountedBlockSlotView;
   readonly highlightsFactory?: () => DecorationDriver;
+  readonly inactiveCaret?: (
+    editable: HTMLElement,
+    resolveDomPoint: (pt: C.Point) => readonly [Node, number] | null
+  ) => {
+    readonly clear: () => void;
+    readonly sync: (anchor: C.Point | null) => void;
+  };
   readonly refreshWidgetDecorations?: () => void;
   readonly initialDecorations?:
     | ((editor: C.Editor) => readonly HighlightRange[])
@@ -1856,8 +1837,6 @@ export function createMountDecorationEngine(ctx: {
   let foldByIdx = new Map<number, Fold>();
   let portalVer = 0;
   let hasInlinePortals = false;
-  let pendingPortalFlush = false;
-  let pendingCleanupFlush = false;
   let readLastMarkedAt = () => 0;
   let syncInactiveWinBlur = () => {};
 
@@ -1924,23 +1903,19 @@ export function createMountDecorationEngine(ctx: {
     publishPortals();
   };
 
-  const schedulePortalSync = () => {
-    if (pendingPortalFlush) return;
-    pendingPortalFlush = true;
-    queueMicrotask(() => {
-      pendingPortalFlush = false;
-      syncPortals();
-    });
+  const onceMicro = (fn: () => void) => {
+    let queued = false;
+    return () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        fn();
+      });
+    };
   };
-
-  const scheduleCleanupPrune = () => {
-    if (pendingCleanupFlush) return;
-    pendingCleanupFlush = true;
-    queueMicrotask(() => {
-      pendingCleanupFlush = false;
-      pruneToDomCleanups(false);
-    });
-  };
+  const schedulePortalSync = onceMicro(syncPortals);
+  const scheduleCleanupPrune = onceMicro(() => pruneToDomCleanups(false));
 
   const boundRenderDecoratedLeaf: typeof renderDecoratedLeaf = (
     d,
@@ -1987,14 +1962,14 @@ export function createMountDecorationEngine(ctx: {
         : [];
       const tr = viewRangeDecorations.get(editor)?.(leaf, path);
       if (tr?.length) spans.push(...tr);
-      const ina = !hasNativeHL() ? inactiveRange() : null;
+      const ina = inactiveRange();
       if (ina) {
         const [s, e] = orderPts(ina.anchor, ina.focus);
         const sl = sliceLeaf(path, leaf.text.length, s, e);
         if (sl) {
           spans.push({
             anchorOffset: sl[0],
-            attrs: { 'data-editor-inactive-selection': 'true' },
+            attrs: { 'data-editor-inactive-selection': '' },
             focusOffset: sl[1],
             key: INACTIVE_SEL,
             kind: 'mark',
@@ -2006,7 +1981,7 @@ export function createMountDecorationEngine(ctx: {
     {
       isActive: () =>
         viewRangeDecorations.has(editor) ||
-        Boolean(!hasNativeHL() && inactiveRange()) ||
+        Boolean(inactiveRange()) ||
         allEntries().some((e) => e && !isIdleFind(editor, e) && !isPaintHL(e)),
     }
   );
@@ -2037,17 +2012,8 @@ export function createMountDecorationEngine(ctx: {
           continue;
         }
       }
-      const ina = inactiveRange();
-      if (ina) {
-        ensureInactiveHighlightStyle(editable);
-        out.push({
-          anchor: ina.anchor,
-          focus: ina.focus,
-          name: INACTIVE_SEL,
-          priority: 1,
-        });
-      }
     }
+    syncInactiveCaret();
     if (!out.length && !driver) return;
     driver ??= (ctx.highlightsFactory ?? createHighlightDecorationDriver)();
     driver.sync(editable, out, resolveDomPoint);
@@ -2074,7 +2040,7 @@ export function createMountDecorationEngine(ctx: {
         ? (item.render as () => unknown)
         : undefined;
     const prev = map.get(key);
-    const created = !prev || !prev.isConnected;
+    const created = !prev?.isConnected;
     let el: HTMLElement;
     if (created) {
       if (prev) {
@@ -2083,31 +2049,20 @@ export function createMountDecorationEngine(ctx: {
         prev.remove();
       }
       el = doc.createElement('div');
-      applyAttrs(el, flattenAttrs([], item), {
-        contenteditable: 'false',
-        'data-editor-decoration': 'true',
-        'data-editor-decoration-key': key,
-        ...(render ? { [DECO_PORTAL_ATTR]: 'true' } : {}),
-        'data-editor-root-chrome-ignore': 'true',
-        'data-foreign-surface': 'foreign-widget',
-        ...extra,
-      });
-      if (toDOM) {
-        const cleanup = mountDomContent(doc, el, toDOM, destroy);
-        if (cleanup) toDomCleanups.set(el, cleanup);
-      }
       map.set(key, el);
-    } else {
-      el = prev;
-      applyAttrs(el, flattenAttrs([], item), {
-        contenteditable: 'false',
-        'data-editor-decoration': 'true',
-        'data-editor-decoration-key': key,
-        ...(render ? { [DECO_PORTAL_ATTR]: 'true' } : {}),
-        'data-editor-root-chrome-ignore': 'true',
-        'data-foreign-surface': 'foreign-widget',
-        ...extra,
-      });
+    } else el = prev;
+    applyAttrs(el, flattenAttrs([], item), {
+      contenteditable: 'false',
+      'data-editor-decoration': 'true',
+      'data-editor-decoration-key': key,
+      ...(render ? { [DECO_PORTAL_ATTR]: 'true' } : {}),
+      'data-editor-root-chrome-ignore': 'true',
+      'data-foreign-surface': 'foreign-widget',
+      ...extra,
+    });
+    if (created && toDOM) {
+      const cleanup = mountDomContent(doc, el, toDOM, destroy);
+      if (cleanup) toDomCleanups.set(el, cleanup);
     }
     if (before) {
       if (el.nextSibling !== anchor) anchor.before(el);
@@ -2424,12 +2379,26 @@ export function createMountDecorationEngine(ctx: {
     syncPortals();
   };
 
+  const inactiveCaret = ctx.inactiveCaret?.(editable, resolveDomPoint);
+  const clearInactiveCaret = () => inactiveCaret?.clear();
+  const syncInactiveCaret = () => {
+    if (!inactiveCaret) return;
+    const s = inactiveVis ? C.selectionGet(editor) : null;
+    inactiveCaret.sync(
+      s?.kind === 'text' &&
+        (s.root === 'main' ? undefined : s.root) === root &&
+        isCollapsedSelection(s)
+        ? s.anchor
+        : null
+    );
+  };
+
   const setInactive = (v: boolean) => {
     if (inactiveVis === v) return;
     inactiveVis = v;
     syncInactiveWinBlur();
-    if (hasNativeHL()) syncHighlights();
-    else refreshRef?.();
+    refreshRef?.();
+    syncInactiveCaret();
   };
 
   const keepsSelectionVisible = (t: EventTarget | null): boolean => {
@@ -2456,9 +2425,7 @@ export function createMountDecorationEngine(ctx: {
     const s = C.selectionGet(editor);
     setInactive(
       Boolean(
-        s?.kind === 'text' &&
-        (s.root === 'main' ? undefined : s.root) === root &&
-        !isCollapsedSelection(s)
+        s?.kind === 'text' && (s.root === 'main' ? undefined : s.root) === root
       )
     );
   };
@@ -2663,11 +2630,21 @@ export function createMountDecorationEngine(ctx: {
     };
     el.addEventListener('copy', onCopyCut, cap);
     el.addEventListener('cut', onCopyCut, cap);
-    el.addEventListener('focusin', () => setInactive(false), cap);
+    el.addEventListener(
+      'focusin',
+      (ev: FocusEvent) => {
+        if (keepsSelectionVisible(ev.target)) onBlur(ev.target);
+        else setInactive(false);
+      },
+      cap
+    );
     el.addEventListener(
       'focusout',
       (ev: FocusEvent) => {
-        if (!el.contains(ev.relatedTarget as Node | null)) {
+        if (
+          !el.contains(ev.relatedTarget as Node | null) ||
+          keepsSelectionVisible(ev.relatedTarget)
+        ) {
           onBlur(ev.relatedTarget);
         }
       },
@@ -2765,6 +2742,7 @@ export function createMountDecorationEngine(ctx: {
     destroy: () => {
       stopSources?.();
       stopSources = null;
+      clearInactiveCaret();
       unregisterEditableDecorationEngine(editable);
       clearBlocks(false);
       pruneToDomCleanups(true);

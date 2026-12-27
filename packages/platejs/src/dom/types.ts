@@ -393,6 +393,13 @@ export interface MountOptions {
   /** Custom block slot-view factory (for example, viewport virtualization). */
   readonly slotView?: SlotViewFactory;
   readonly highlights?: typeof createHighlightDecorationDriver;
+  readonly inactiveCaret?: (
+    editable: HTMLElement,
+    resolveDomPoint: (pt: C.Point) => readonly [Node, number] | null
+  ) => {
+    readonly clear: () => void;
+    readonly sync: (anchor: C.Point | null) => void;
+  };
   readonly peerViews?: ReturnType<typeof peerViews>['peerViews'];
   readonly dragRuntime?: (
     editable: HTMLElement,

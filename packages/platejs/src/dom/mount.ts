@@ -62,6 +62,7 @@ export function mountEditor(
     editor,
     getSlotView: () => m.slotView,
     highlightsFactory: options.highlights,
+    inactiveCaret: options.inactiveCaret,
     initialDecorations: options.decorations,
     refreshWidgetDecorations: widgetHooks?.refreshDecorations,
     resolveDomPoint: (pt, preferAfter = false) =>

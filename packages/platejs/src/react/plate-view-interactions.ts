@@ -159,12 +159,26 @@ function createNativeInjectController(
           readonly transformProps: (c: Record<string, unknown>) => unknown;
         }
       | undefined;
-  const restoreNode = (node: HTMLElement, rec: AppliedRec) => {
-    for (const c of rec.addedClasses) node.classList.remove(c);
-    for (const [k, prev] of rec.prevAttrs) syncAttr(node, k, prev);
+  const restoreNode = (node: HTMLElement, rec: AppliedRec, keep?: Desired) => {
+    for (let i = rec.addedClasses.length - 1; i >= 0; i -= 1) {
+      const c = rec.addedClasses[i];
+      if (!keep?.classes.has(c)) {
+        node.classList.remove(c);
+        rec.addedClasses.splice(i, 1);
+      }
+    }
+    for (const [k, prev] of rec.prevAttrs) {
+      if (!keep?.attrs.has(k)) {
+        syncAttr(node, k, prev);
+        rec.prevAttrs.delete(k);
+      }
+    }
     for (const [k, prev] of rec.prevStyles) {
-      if (prev) node.style.setProperty(k, prev);
-      else node.style.removeProperty(k);
+      if (!keep?.styles.has(k)) {
+        if (prev) node.style.setProperty(k, prev);
+        else node.style.removeProperty(k);
+        rec.prevStyles.delete(k);
+      }
     }
   };
   const collect = (
@@ -271,7 +285,7 @@ function createNativeInjectController(
     applied: Map<HTMLElement, AppliedRec>,
     desired: Map<HTMLElement, Desired>
   ) => {
-    for (const [node, rec] of [...applied]) {
+    for (const [node, rec] of applied) {
       if (!desired.has(node)) {
         restoreNode(node, rec);
         applied.delete(node);
@@ -283,6 +297,7 @@ function createNativeInjectController(
         prevAttrs: new Map(),
         prevStyles: new Map(),
       }));
+      restoreNode(node, rec, d);
       for (const c of d.classes) {
         if (!node.classList.contains(c)) {
           node.classList.add(c);
@@ -290,14 +305,23 @@ function createNativeInjectController(
         }
       }
       for (const [k, v] of d.attrs) {
+        if (node.getAttribute(k) === v) continue;
         if (!rec.prevAttrs.has(k)) rec.prevAttrs.set(k, node.getAttribute(k));
         syncAttr(node, k, v);
       }
       for (const [k, v] of d.styles) {
+        if (node.style.getPropertyValue(k) === v) continue;
         if (!rec.prevStyles.has(k)) {
           rec.prevStyles.set(k, node.style.getPropertyValue(k));
         }
-        if (node.style.getPropertyValue(k) !== v) node.style.setProperty(k, v);
+        node.style.setProperty(k, v);
+      }
+      if (
+        !rec.addedClasses.length &&
+        !rec.prevAttrs.size &&
+        !rec.prevStyles.size
+      ) {
+        applied.delete(node);
       }
     }
   };

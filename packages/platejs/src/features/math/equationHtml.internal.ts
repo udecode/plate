@@ -594,8 +594,16 @@ export function installEquationHtmlRuntime(editor: Editor) {
       if (prior) return prior.serialize(nodes);
       host.unregisterPort(HtmlCodecPort, codec);
       try {
-        const result = htmlSerialize(editor, { children: nodes });
-        return result.ok ? result.data : '';
+        try {
+          const result = htmlSerialize(editor, { children: nodes });
+          return result.ok ? result.data : '';
+        } catch {
+          const result = htmlSerialize(editor, {
+            document: { children: nodes },
+            projection: 'accepted',
+          });
+          return result.ok ? result.data : '';
+        }
       } finally {
         host.replacePort(HtmlCodecPort, codec);
       }

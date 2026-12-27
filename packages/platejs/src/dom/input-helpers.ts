@@ -6,7 +6,7 @@ import { graphemeStep } from '../core/render-values';
 import { explicitRootOf } from '../core/selection-root';
 import { normalizeRoot } from '../core/step-validate';
 import { isRangeExpanded, orderRangePoints } from '../core/tx-delete';
-import { getAttr, hasAttr, isNode } from './dom-tree';
+import { getAttr, hasAttr, isEditorElementHost, isNode } from './dom-tree';
 import { FORM_CONTROL_TAGS as FORM_TAGS } from './editing-host';
 import type { EditorDomElement } from './types';
 
@@ -108,7 +108,7 @@ const isVSlot = (e: Element) => getAttr(e, 'data-virtual-slot') === 'true';
 export function findEnclosingBlockEl(
   editable: HTMLElement,
   node: Node | null,
-  hintIdx?: number
+  _hintIdx?: number
 ): EditorDomElement | null {
   let cur: Node | null = node;
   let direct: EditorDomElement | null = null;
@@ -136,22 +136,22 @@ export function findEnclosingBlockEl(
     }
     cur = parent;
   }
-  if (!direct) return null;
+  if (!direct || getAttr(direct, 'data-editor-root-chrome-ignore') === 'true') {
+    return null;
+  }
   const kids = editable.children;
   const hit = (i: number) => {
     direct.__edBlockIdx = i;
     return direct;
   };
-  if (hintIdx != null) {
-    for (let d = -1; d <= 1; d += 1) {
-      if (kids[hintIdx + d] === direct) return hit(hintIdx + d);
-    }
+  let ord = 0;
+  for (const child of kids) {
+    const c = child as EditorDomElement;
+    if (getAttr(c, 'data-editor-root-chrome-ignore') === 'true') continue;
+    if (c === direct) return hit(ord);
+    if (c.__edKey != null || isEditorElementHost(c)) ord += 1;
   }
-  const prevIdx = (direct.previousElementSibling as EditorDomElement | null)
-    ?.__edBlockIdx;
-  if (prevIdx != null && kids[prevIdx + 1] === direct) return hit(prevIdx + 1);
-  const idx = Array.prototype.indexOf.call(kids, direct);
-  return idx >= 0 ? hit(idx) : null;
+  return null;
 }
 
 export const isInlineTypeName = (

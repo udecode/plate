@@ -37,6 +37,7 @@ export interface ViewFeature {
       MountOptions,
       | 'estimatedBlockSize'
       | 'highlights'
+      | 'inactiveCaret'
       | 'nestedRoots'
       | 'overscan'
       | 'peerViews'

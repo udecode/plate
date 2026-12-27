@@ -40,7 +40,7 @@ import {
 const AUTHORED_PASS =
   /*#__PURE__*/
   new Set<PropertyKey>(
-    'getView isTxProposing markBypassedStepRange project reviewOf runInViewGate subscribeRefusals withViewAuthored wrapForView'.split(
+    'getView isTxProposing markBypassedStepRange project reviewFor reviewOf runInViewGate subscribeRefusals withViewAuthored wrapForView'.split(
       ' '
     )
   );

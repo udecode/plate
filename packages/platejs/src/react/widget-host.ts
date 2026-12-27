@@ -27,14 +27,19 @@ export const markReactOwnedSubtree = (
       if (ch.nodeType === 1) {
         const el = ch as Element;
         if (
-          hasAttr(el, 'data-widget-content') ||
-          hasAttr(el, 'data-editor-string') ||
-          hasAttr(el, 'data-editor-root')
+          el.matches(
+            `[data-widget-content],[${ATTR_WIDGET_KEY}],[${ATTR_NODE}],[data-editor-leaf],[data-editor-string],[data-editor-zero-width],[data-editor-root],[data-editor="true"]`
+          )
         ) {
           continue;
         }
         REACT_OWNED_NODES.add(el);
-        if (!hasAttr(el, 'data-editor-content-host')) walk(el);
+        if (
+          !hasAttr(el, 'data-editor-content-host') &&
+          !hasAttr(el, 'data-editor-content-slice')
+        ) {
+          walk(el);
+        }
       } else {
         REACT_OWNED_NODES.add(ch);
       }

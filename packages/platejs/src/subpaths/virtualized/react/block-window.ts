@@ -1,71 +1,62 @@
 import type { ChunkDiffSpan } from '../../../core';
 import { observeElementResize } from '../../../dom/clip-rect';
 import { createLinearSlotView } from '../../../dom/render/linear-slot-view';
-import type {
-  EditorDomElement,
-  MountedBlockSlotView,
-  MountOptions,
-} from '../../../dom/types';
+import type * as T from '../../../dom/types';
 import { HeightMap } from './height-map';
 
-const estimateSize = (value = 32) =>
-  Number.isFinite(value) && value > 0 ? value : 32;
-const overscanCount = (value = 2) =>
-  Number.isInteger(value) && value >= 0 ? value : 2;
+const estSize = (v = 32) => (Number.isFinite(v) && v > 0 ? v : 32);
+const osCount = (v = 2) => (Number.isInteger(v) && v >= 0 ? v : 2);
 
-export const createVirtualizedSlotView: NonNullable<
-  MountOptions['slotView']
-> = (editable, spec, hooks, options) =>
+type SVF = NonNullable<T.MountOptions['slotView']>;
+export const createVirtualizedSlotView: SVF = (el, spec, hooks, o) =>
   createLinearSlotView(
-    editable,
+    el,
     spec,
     hooks,
-    options?.isReadOnly,
-    options?.editor,
-    options,
+    o?.isReadOnly,
+    o?.editor,
+    o,
     undefined,
     createBlockWindow
   );
 
 function createBlockWindow(
   editable: HTMLElement,
-  options: MountOptions,
+  options: T.MountOptions,
   pins: ReadonlyMap<number, number>,
   redraw: () => void
 ) {
   const heights = new HeightMap();
-  const mounted = new Map<number, EditorDomElement>();
+  const mounted = new Map<number, T.EditorDomElement>();
   const gaps: HTMLElement[] = [];
+  const subs = new Map<Element, () => void>();
   let scroller = editable;
-  let estimate = estimateSize(options.estimatedBlockSize);
-  const estimates = (count: number) => new Array<number>(count).fill(estimate);
-  let overscan = overscanCount(options.overscan);
-  let viewportHeight = options.viewportHeightPx;
+  let est = estSize(options.estimatedBlockSize);
+  let os = osCount(options.overscan);
+  let vpH = options.viewportHeightPx;
   let notify: (() => void) | undefined;
-
+  let rafId = 0;
+  let lastVh = -1;
+  const estimates = (n: number) => new Array<number>(n).fill(est);
+  const win = () => editable.ownerDocument.defaultView;
   const metrics = () => ({
     scrollTop: Math.max(0, scroller.scrollTop),
-    viewportHeight: viewportHeight ?? scroller.clientHeight,
+    viewportHeight: vpH ?? scroller.clientHeight,
   });
   const indices = () => {
-    const { scrollTop, viewportHeight: height } = metrics();
-    const start = Math.max(0, heights.indexAt(scrollTop) - overscan);
+    const { scrollTop, viewportHeight: h } = metrics();
+    const start = Math.max(0, heights.indexAt(scrollTop) - os);
     const end = Math.min(
       heights.length,
-      height > 0
-        ? heights.indexAt(scrollTop + height) + overscan + 1
-        : start + 8
+      h > 0 ? heights.indexAt(scrollTop + h) + os + 1 : start + 8
     );
     const visible = Array.from({ length: end - start }, (_, i) => i + start);
-    if (pins.size) {
-      for (const i of pins.keys()) {
-        if (i >= 0 && i < heights.length && (i < start || i >= end)) {
-          visible.push(i);
-        }
+    for (const i of pins.keys()) {
+      if (i >= 0 && i < heights.length && (i < start || i >= end)) {
+        visible.push(i);
       }
-      visible.sort((a, b) => a - b);
     }
-    return visible;
+    return pins.size ? visible.sort((a, b) => a - b) : visible;
   };
   const syncGaps = () => {
     let count = 0;
@@ -75,14 +66,15 @@ function createBlockWindow(
       let el = gaps[count];
       count += 1;
       if (!el) {
-        el = editable.ownerDocument.createElement('div');
+        el = Object.assign(editable.ownerDocument.createElement('div'), {
+          ariaHidden: 'true',
+          contentEditable: 'false',
+        });
         el.setAttribute('data-editor-root-chrome-ignore', 'true');
-        el.setAttribute('contenteditable', 'false');
-        el.setAttribute('aria-hidden', 'true');
         gaps.push(el);
       }
-      const height = `${heights.offsetOf(to) - heights.offsetOf(from)}px`;
-      if (el.style.height !== height) el.style.height = height;
+      const h = `${heights.offsetOf(to) - heights.offsetOf(from)}px`;
+      if (el.style.height !== h) el.style.height = h;
       if (el.parentNode !== editable || el.nextSibling !== before) {
         if (before) before.before(el);
         else editable.append(el);
@@ -102,27 +94,39 @@ function createBlockWindow(
       notify?.();
     } else syncGaps();
   };
-  const subscriptions = new Map<Element, () => void>();
   const measure = (entries: readonly ResizeObserverEntry[]) => {
+    const vh = scroller.clientHeight;
+    let changed = vh !== lastVh;
+    lastVh = vh;
     for (const entry of entries) {
-      const el = entry.target as EditorDomElement;
+      const el = entry.target as T.EditorDomElement;
       const i = el.__edBlockIdx;
       if (i === undefined || mounted.get(i) !== el) continue;
-      const height =
-        entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-      if (height > 0) heights.setHeight(i, height);
+      const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      if (h > 0 && Math.abs(h - heights.getHeight(i)) > 0.5) {
+        heights.setHeight(i, h);
+        changed = true;
+      }
     }
-    refresh();
+    if (!changed || rafId) return;
+    const raf = win()?.requestAnimationFrame;
+    if (raf) {
+      rafId = raf(() => {
+        rafId = 0;
+        refresh();
+      });
+    } else refresh();
   };
   const scrollTo = (top: number) => {
     scroller.scrollTop = top;
     refresh();
   };
-  const view = {
+  const view: Partial<T.MountedBlockSlotView> = {
     attach: (_editable, container) => {
       scroller = container ?? editable;
+      lastVh = scroller.clientHeight;
       scroller.addEventListener('scroll', refresh);
-      subscriptions.set(scroller, observeElementResize(scroller, measure));
+      subs.set(scroller, observeElementResize(scroller, measure));
     },
     getBlockOffset: (i) => ({
       height: heights.getHeight(i),
@@ -130,8 +134,8 @@ function createBlockWindow(
     }),
     getMountedBlockIndices: () => mounted.keys(),
     getViewportMetrics: metrics,
-    onViewportChange: (listener) => {
-      notify = listener;
+    onViewportChange: (fn) => {
+      notify = fn;
       return () => {
         notify = undefined;
       };
@@ -143,50 +147,50 @@ function createBlockWindow(
     },
     scrollTo,
     updateViewportOptions: (patch) => {
-      const nextEstimate = estimateSize(patch.estimatedBlockSize ?? estimate);
-      if (nextEstimate !== estimate) {
-        estimate = nextEstimate;
+      const nEst = estSize(patch.estimatedBlockSize ?? est);
+      const nOs = osCount(patch.overscan ?? os);
+      const nVh = patch.viewportHeightPx ?? vpH;
+      if (nEst === est && nOs === os && nVh === vpH) return;
+      if (nEst !== est) {
+        est = nEst;
         const next = estimates(heights.length);
         for (const i of mounted.keys()) next[i] = heights.getHeight(i);
         heights.reset(next);
       }
-      overscan = overscanCount(patch.overscan ?? overscan);
-      viewportHeight = patch.viewportHeightPx ?? viewportHeight;
+      os = nOs;
+      vpH = nVh;
       refresh();
     },
-  } satisfies Partial<MountedBlockSlotView>;
+  };
   return {
     destroy: () => {
+      if (rafId) win()?.cancelAnimationFrame?.(rafId);
+      rafId = 0;
       scroller.removeEventListener('scroll', refresh);
-      for (const stop of subscriptions.values()) stop();
-      subscriptions.clear();
+      subs.forEach((stop) => stop());
+      subs.clear();
       mounted.clear();
     },
     indices,
     mounted,
-    reset: (count: number) => heights.reset(estimates(count)),
+    reset: (n: number) => heights.reset(estimates(n)),
     splice: (spans: readonly ChunkDiffSpan[]) => {
-      for (const span of spans) {
-        const removed = span.prevEnd - span.prevStart;
-        const added = span.nextEnd - span.nextStart;
-        if (removed !== added) {
-          heights.splice(span.nextStart, removed, estimates(added));
-        }
+      for (const s of spans) {
+        const rem = s.prevEnd - s.prevStart;
+        const add = s.nextEnd - s.nextStart;
+        if (rem !== add) heights.splice(s.nextStart, rem, estimates(add));
       }
     },
-    sync: (next: Map<number, EditorDomElement>) => {
+    sync: (next: Map<number, T.EditorDomElement>) => {
       for (const [i, el] of mounted) {
-        if (next.get(i) !== el) {
-          subscriptions.get(el)?.();
-          subscriptions.delete(el);
-        }
+        if (next.get(i) === el) continue;
+        subs.get(el)?.();
+        subs.delete(el);
       }
       mounted.clear();
       for (const [i, el] of next) {
         mounted.set(i, el);
-        if (!subscriptions.has(el)) {
-          subscriptions.set(el, observeElementResize(el, measure));
-        }
+        if (!subs.has(el)) subs.set(el, observeElementResize(el, measure));
       }
       syncGaps();
     },

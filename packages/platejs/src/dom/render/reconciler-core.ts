@@ -141,7 +141,7 @@ export function createDomReconcilerCore(
       insideInline ?? false,
       editor,
       patch,
-      (isInsideRtl() ? 1 : 0) | (top && !hasActiveWidgets() ? 2 : 0)
+      (isInsideRtl() ? 1 : 0) | (top && !widgetHooks ? 2 : 0)
     );
   const patchElementInPlace: DomReconcilerCore['patchElementInPlace'] = (
     domEl,

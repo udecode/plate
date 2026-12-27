@@ -240,7 +240,7 @@ export function createLinearSlotView(
             el.__edTextNode = el.appendChild(
               doc.createTextNode((leaf as C.TextNode).text)
             );
-            if (hasWidgets && resolveKey) {
+            if (widgetHooks && resolveKey) {
               el.setAttribute(
                 DT.ATTR_NODE_KEY,
                 String((el.__edKey = resolveKey(node)))

@@ -763,7 +763,11 @@ export function createTextHostRepair(
       }
       for (let i = 0; i < children.length; i += 1) {
         const blockEl = slotView.getBlockElement(i);
-        if (blockEl && ensureTextHostForBlock(blockEl, children[i])) {
+        if (
+          blockEl &&
+          !blockEl.hasAttribute('data-editor-folded') &&
+          ensureTextHostForBlock(blockEl, children[i])
+        ) {
           repaired = true;
         }
       }

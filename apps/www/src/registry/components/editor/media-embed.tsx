@@ -9,6 +9,7 @@ import {
   EditorElement,
   useEditor,
   useEditorReadOnly,
+  useElementSelected,
   usePath,
   type EditorElementProps,
 } from 'platejs/react';
@@ -73,12 +74,14 @@ export function MediaEmbedElement(
     props.attributes,
     editor.userId
   );
+  const selected = useElementSelected();
   const frameHostRef = React.useRef<HTMLDivElement>(null);
   const [inViewport, setInViewport] = React.useState(
     () => typeof IntersectionObserver === 'undefined'
   );
+  const frameReady = inViewport || selected;
   React.useEffect(() => {
-    if (inViewport || typeof IntersectionObserver === 'undefined') {
+    if (frameReady || typeof IntersectionObserver === 'undefined') {
       return undefined;
     }
     const host = frameHostRef.current;
@@ -94,7 +97,7 @@ export function MediaEmbedElement(
     );
     observer.observe(host);
     return () => observer.disconnect();
-  }, [inViewport]);
+  }, [frameReady]);
 
   return (
     <MediaToolbar plugin={MediaEmbedPlugin}>
@@ -124,7 +127,7 @@ export function MediaEmbedElement(
                   label="Pending embed"
                   url={props.element.url}
                 />
-              ) : !inViewport ? (
+              ) : !frameReady ? (
                 <div className="relative rounded-sm bg-muted/40 pb-[56.25%]" />
               ) : video ? (
                 youtubeId ? (
@@ -216,7 +219,7 @@ export function MediaEmbedElement(
                 </div>
               ) : null}
 
-              {!inert && inViewport && isTweet && embed.id && (
+              {!inert && frameReady && isTweet && embed.id && (
                 <div
                   className={cn(
                     '[&_.react-tweet-theme]:my-0',

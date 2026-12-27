@@ -1530,7 +1530,12 @@ export function createInputEngine(
   const observer = createDOMObserver();
   observer.connect(editable, {
     onMutations: () => {
-      if (destroyed || composing || flushQueued || armedOrigin === null) return;
+      if (destroyed || composing) return;
+      if (armedOrigin === null) {
+        observer.takeMutations();
+        return;
+      }
+      if (flushQueued) return;
       flushQueued = true;
       queueMicrotask(() => {
         flushQueued = false;
@@ -1591,7 +1596,19 @@ export function createInputEngine(
       !domSel?.isCollapsed ||
       tn?.nodeType !== 3 ||
       !inEditable(tn) ||
-      getDeco()?.slice(tn)
+      getDeco()?.slice(tn) ||
+      (tn as Text).data !== leaf.text ||
+      domSel.anchorOffset !== sel.focus.offset ||
+      tn.parentElement?.hasAttribute('data-editor-length') ||
+      tn.parentElement?.hasAttribute('data-editor-zero-width')
+    ) {
+      return false;
+    }
+    const domPt = fromDOMPoint(editable, blockAt, tn, domSel.anchorOffset);
+    if (
+      !domPt ||
+      domPt.offset !== sel.focus.offset ||
+      !C.pathEquals(domPt.path, sel.focus.path)
     ) {
       return false;
     }
@@ -1625,7 +1642,7 @@ export function createInputEngine(
     }
     return (
       (fwd ? sel.focus.offset < leaf.text.length : sel.focus.offset > 0) &&
-      !(leaf.text.length <= step && OPS.leafMarksOf(leaf)) &&
+      leaf.text.length > step &&
       !getDeco()?.del(slotView.getBlockElement, blockAt, sel, fwd, false)
     );
   };
@@ -1917,6 +1934,7 @@ export function createInputEngine(
   };
 
   const arm = (origin: string, caret: number) => {
+    observer.takeMutations();
     armedOrigin = origin;
     armedCaret = caret;
   };
@@ -2473,15 +2491,12 @@ export function createInputEngine(
 
   const onPointerDown = (ev: PointerEvent) => {
     const t = getComposedEventTarget(ev);
-    if (
-      ev.defaultPrevented ||
-      ev.button ||
-      isForeign(t) ||
-      inputFeatures(editor).mountPointer ||
-      isSetRoot()
-    ) {
-      return;
+    if (ev.defaultPrevented || ev.button || isForeign(t)) return;
+    if (!ptrState) {
+      ptrState = ev.pointerType === 'touch' ? 2 : 1;
+      wake();
     }
+    if (inputFeatures(editor).mountPointer || isSetRoot()) return;
     peer?.onPointerDown();
     const bi = evBlockIdx(ev);
     const tEl = elOf(t);
@@ -3072,12 +3087,24 @@ export function createInputEngine(
         return;
       }
       const wasTouch = ptrState === 2;
-      const wasDown = ptrState === 1 || wasTouch;
       ptrState = wasTouch && inside ? 3 : 0;
       if (dragAnchor) clearPtr();
-      if (wasDown && inside && touch) {
-        const s = readSel();
-        if (s && IH.isCollapsedSelection(s) && hasFlag(s.focus, false)) {
+      if (
+        inside &&
+        ev.isTrusted &&
+        !ev.defaultPrevented &&
+        !isProjected() &&
+        !inputFeatures(editor).mountPointer &&
+        editor.state.selection?.kind !== 'node'
+      ) {
+        importSelection();
+        const s = textSel();
+        if (
+          s &&
+          isVoid(s) &&
+          hasFlag(s.focus, false) &&
+          !elOf(t)?.closest?.('[data-editor-void]')
+        ) {
           const after = adjPt(s.focus, true);
           if (after?.path[0] === s.focus.path[0]) {
             commitSel(mkRange(after), true);

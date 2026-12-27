@@ -516,7 +516,11 @@ const readEdgeLineOffset = (
 
 const SERIALIZED_DECORATION_STYLES = new WeakMap<object, string>();
 
-const serializeDecorationStyle = (ownerDocument: Document, style: object) => {
+const serializeDecorationStyle = (
+  ownerDocument: Document,
+  style: object | string
+) => {
+  if (typeof style === 'string') return style;
   const cached = SERIALIZED_DECORATION_STYLES.get(style);
   if (cached !== undefined) return cached;
   const element = ownerDocument.createElement('span');

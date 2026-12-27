@@ -147,8 +147,6 @@ export function renderClipboardElement(
   el: ElementNode,
   path: Path
 ): string {
-  const codec = editor.getPort(HtmlCodecPort);
-  if (codec) return codec.serialize([el]).replaceAll('\uFEFF', '');
   return serializeBasicNodeHtml(
     el,
     path,
@@ -167,7 +165,13 @@ export function serializeClipboardSliceHtml(
   basePath: Path = []
 ): string {
   const codec = !basePath.length && editor.getPort(HtmlCodecPort);
-  if (codec) return codec.serialize(nodes).replaceAll('\uFEFF', '');
+  if (codec) {
+    try {
+      return codec.serialize(nodes).replaceAll('\uFEFF', '');
+    } catch {
+      // Fall back to basic spec HTML when a strict export codec requires an explicit authored projection.
+    }
+  }
   return nodes
     .map((node, i) =>
       serializeBasicNodeHtml(
