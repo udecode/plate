@@ -37,6 +37,7 @@ import {
   xmlElements,
 } from '../../internal/xmlTree';
 import { fetchSafeRemoteDocxImage } from './remoteImageFetch.internal';
+import { isHiddenWordProperty } from './sourceXmlSanitize.internal';
 
 // Raster types Word displays; the writer declares a content type for each.
 const WORD_RASTER_EXTENSIONS: ReadonlyMap<string, string> = new Map([
@@ -382,7 +383,7 @@ const findNonReviewDisclosureLeak = (
         };
       }
       if (
-        (el.local === 'vanish' || el.local === 'webHidden') &&
+        isHiddenWordProperty(el.local) &&
         !isToggleDisabled(wordAttr(el, 'val'))
       ) {
         return {

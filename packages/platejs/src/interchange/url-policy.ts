@@ -2,10 +2,11 @@ import {
   decodeHtmlEntities,
   decodeUrlEntities,
   urlHead,
+  words,
   stripCssComments,
   splitSrcsetCandidates,
   hasAsciiControl as hasControl,
-} from '../html/html-scan';
+} from '../core/render-values';
 import { decodeCssEscapeAt } from './css-safety';
 /** URL security sink role governing allowed schemes and normalization. */
 export type InterchangeUrlRole =
@@ -20,42 +21,36 @@ export type InterchangeUrlDecision =
   | Readonly<{ ok: true; url: string }>
   | Readonly<{ ok: false; reason: 'empty' | 'malformed' | 'scheme' }>;
 
+export const DEFAULT_NAVIGATION_SCHEMES: readonly string[] =
+  /*#__PURE__*/
+  Object.freeze(['http', 'https', 'mailto', 'tel']);
+
 const SCHEME = /^([a-z][a-z\d+.-]*):/iu;
-const CANONICAL_BLOB_URI = /^blob:[0-9a-f]{64}$/;
-const SHA256_BLOB_URI = /^blob:sha256:[0-9a-f]{64}$/;
+const CANONICAL_BLOB_URI = /^blob:(?:sha256:)?[0-9a-f]{64}$/;
 const RASTER_DATA_URL =
   /^data:image\/(?:avif|bmp|gif|ico|jpe?g|png|webp|x-icon);base64,[a-z\d+/]+={0,2}$/iu;
 
 // Script-capable destinations a reader must never open, whatever the app allows.
 const NAVIGATION_FLOOR =
   /*#__PURE__*/
-  new Set([
-    'blob',
-    'data',
-    'filesystem',
-    'javascript',
-    'jscript',
-    'livescript',
-    'vbscript',
-  ]);
+  words('blob data filesystem javascript jscript livescript vbscript');
 const WEB_SCHEMES =
   /*#__PURE__*/
   new Set(['http', 'https']);
 const BARE_AUTOLINK_LITERAL_RE = /^https?:\/\/[^\s<>\\]+$/i;
 const SCRIPT_SCHEME = /^(?:javascript|jscript|livescript|vbscript):/iu;
 const DANGEROUS_DATA_SCHEME = /^data:/iu;
+export const isDataUrl = (raw: string) =>
+  DANGEROUS_DATA_SCHEME.test(
+    stripUnicodeWhitespaceAndControls(decodeUrlEntities(raw))
+  );
+
 const CSS_RESOURCE_CARRIER_RE =
   /(?:(?:url|-webkit-image-set|image-set|src)\(|@import)/iu;
 const ANY_DANGEROUS_SCHEME_RE =
   /(?:javascript|jscript|livescript|vbscript|data):/iu;
 const SRCSET_DESCRIPTOR_RE = /^(?:[1-9]\d*w|(?:\d+(?:\.\d+)?|\.\d+)x)$/i;
-const UNICODE_WS_OR_INVISIBLE_RE = /[\s\p{Cf}\u180E]/u;
 const INVISIBLE_FORMAT_RE = /[\p{Cf}\u180E\u2028\u2029]/u;
-
-const isIgnoredUrlCode = (code: number, ch: string): boolean =>
-  code <= 0x20 ||
-  (code >= 0x7f && code <= 0x9f) ||
-  UNICODE_WS_OR_INVISIBLE_RE.test(ch);
 
 /** Whether `raw` contains any ASCII control character (`0x00..0x1f` or `0x7f`). */
 export const hasAsciiControl = (raw: string): boolean => hasControl(raw);
@@ -92,19 +87,8 @@ const decodeCssEscapesForUrlProbe = (raw: string): string => {
 };
 
 /** Strips ASCII controls, Unicode whitespace, BOM, and zero-width format characters. */
-const stripUnicodeWhitespaceAndControls = (raw: string): string => {
-  let out = '';
-
-  for (let index = 0; index < raw.length; index += 1) {
-    const ch = raw[index];
-
-    if (!isIgnoredUrlCode(raw.charCodeAt(index), ch)) {
-      out += ch;
-    }
-  }
-
-  return out;
-};
+const stripUnicodeWhitespaceAndControls = (raw: string): string =>
+  raw.replace(/[\s\p{Cf}\u180E\p{Cc}]/gu, '');
 
 /**
  * Whether `raw` encodes a script, non-raster `data:`, or CSS resource
@@ -135,47 +119,50 @@ export const hasDangerousUrlScheme = (raw: string): boolean => {
   ) {
     return true;
   }
-  if (decoded.includes('&') && decodeHtmlEntities(decoded) !== decoded) {
-    return true;
-  }
-
-  return false;
+  return hasRemainingEntities(decoded);
 };
 
 // Browsers drop controls inside URLs and read `\` as `/`, which turns
 // `java\tscript:` into a script URL and `\\host` into another origin.
 // In Unicode mode the surrogate range matches only unpaired code units.
-const isMalformedUrl = (url: string): boolean =>
+const isMalformedUrl = (url: string, includeC1 = true): boolean =>
   url.startsWith('//') ||
-  hasControl(url, true) ||
+  hasControl(url, includeC1) ||
   /[\\\uD800-\uDFFF]/u.test(url);
 
 const WEB_AUTHORITY_RE = /^https?:\/\/[^/?#]/iu;
+
+const parseAbsolute = (url: string) => {
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+};
 
 const isValidAbsoluteUrl = (
   url: string,
   scheme: string,
   origin?: string
 ): boolean => {
-  if (WEB_SCHEMES.has(scheme) && !WEB_AUTHORITY_RE.test(url)) return false;
-  try {
-    const parsed = new URL(url);
-    if (origin && parsed.origin !== origin) return false;
-    return WEB_SCHEMES.has(scheme)
-      ? parsed.protocol === `${scheme}:` && parsed.host.length > 0
-      : parsed.protocol !== '';
-  } catch {
-    return false;
-  }
+  const web = WEB_SCHEMES.has(scheme);
+  if (web && !WEB_AUTHORITY_RE.test(url)) return false;
+  const parsed = parseAbsolute(url);
+  return (
+    !!parsed &&
+    (!origin || parsed.origin === origin) &&
+    (web
+      ? parsed.protocol === `${scheme}:` && !!parsed.host
+      : !!parsed.protocol)
+  );
 };
 
 const isSafeBlobUrl = (url: string, allowedOrigin?: string): boolean => {
-  if (CANONICAL_BLOB_URI.test(url) || SHA256_BLOB_URI.test(url)) return true;
+  if (CANONICAL_BLOB_URI.test(url)) return true;
   if (!allowedOrigin) return false;
 
   const inner = url.slice('blob:'.length);
-  const innerScheme = SCHEME.exec(inner)?.[1]?.toLowerCase();
-
+  const innerScheme = schemeOf(inner);
   return (
     !!innerScheme &&
     WEB_SCHEMES.has(innerScheme) &&
@@ -193,8 +180,130 @@ const trimAsciiSpaces = (value: string): string => {
   return start === 0 && end === value.length ? value : value.slice(start, end);
 };
 
+export const schemeOf = (url: string) => SCHEME.exec(url)?.[1]?.toLowerCase();
+
 const extractSchemeProbe = (value: string): string =>
   stripUnicodeWhitespaceAndControls(urlHead(value));
+
+const allowsNavigation = (scheme: string, allowed?: readonly string[]) =>
+  !NAVIGATION_FLOOR.has(scheme) &&
+  (!allowed || allowed.some((name) => name.toLowerCase() === scheme));
+
+type UrlOptions = Readonly<{
+  allowedSchemes?: readonly string[];
+  origin?: string;
+}>;
+
+const UPLOAD_BLOB =
+  /^blob:(?:null\/|[a-z][\d+.a-z-]*:\/\/[^/\s\\]+\/)[^\s\\]+$/i;
+
+function allowsScheme(
+  role: InterchangeUrlRole,
+  url: string,
+  scheme: string,
+  options: UrlOptions,
+  html?: { allowBlobs: boolean }
+) {
+  if (role === 'navigation') {
+    return (
+      allowsNavigation(scheme, options.allowedSchemes) ||
+      (!!html && isCanonicalBlobUri(url))
+    );
+  }
+  if (WEB_SCHEMES.has(scheme)) return true;
+  if (role === 'embed') return !!html && url.toLowerCase() === 'about:blank';
+  if (scheme === 'blob') {
+    return (
+      isSafeBlobUrl(url, options.origin) ||
+      (role === 'image' && !!html?.allowBlobs && UPLOAD_BLOB.test(url))
+    );
+  }
+  return (
+    role === 'image' &&
+    (!html || /^\p{ASCII}+$/u.test(url)) &&
+    isSafeRasterDataImageUrl(url)
+  );
+}
+
+const reject = (reason: 'empty' | 'malformed' | 'scheme') =>
+  Object.freeze({ ok: false, reason });
+
+export const trimHtmlUrl = (raw: string) =>
+  raw.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+
+const hasRemainingEntities = (decoded: string) =>
+  decoded.includes('&') && decodeHtmlEntities(decoded) !== decoded;
+
+export function decideHtmlUrl(
+  role: Exclude<InterchangeUrlRole, 'file'>,
+  raw: string,
+  allowBlobs = false
+): InterchangeUrlDecision {
+  const url = trimHtmlUrl(raw);
+  if (!url) return reject('empty');
+  if (isMalformedUrl(url) || /[\uD800-\uDFFF]/.test(url)) {
+    return reject('malformed');
+  }
+  const decoded = decodeUrlEntities(url);
+  if (SCRIPT_SCHEME.test(stripUnicodeWhitespaceAndControls(decoded))) {
+    return reject('scheme');
+  }
+  const head = urlHead(url);
+  if (INVISIBLE_FORMAT_RE.test(head) || hasRemainingEntities(decoded)) {
+    return reject('malformed');
+  }
+  const scheme = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1].toLowerCase();
+  if (!scheme) {
+    if (/[:\s]/.test(head)) return reject('malformed');
+    return role === 'embed' ? reject('scheme') : { ok: true, url };
+  }
+  if (WEB_SCHEMES.has(scheme)) {
+    const web = decodeUrlEntities(url, 4);
+    if (
+      !WEB_AUTHORITY_RE.test(url) ||
+      hasControl(web, true) ||
+      web.trimEnd().length <= scheme.length + '://'.length
+    ) {
+      return reject('malformed');
+    }
+  }
+  return allowsScheme(role, url, scheme, {}, { allowBlobs })
+    ? { ok: true, url }
+    : reject('scheme');
+}
+
+// Typed links encode spaces and Unicode before checking the destination.
+// A browser-normalized host is sufficient here, unlike a stored media URL.
+export function decideLinkInput(
+  raw: string,
+  allowed: readonly string[]
+): InterchangeUrlDecision {
+  const input = trimAsciiSpaces(raw);
+  if (
+    !input ||
+    input !== input.trim() ||
+    isMalformedUrl(input, false) ||
+    INVISIBLE_FORMAT_RE.test(input)
+  ) {
+    return reject('malformed');
+  }
+  const url = encodeInterchangeUrlInput(input);
+  if (isScriptCapableUrl(url)) return reject('scheme');
+  const scheme = schemeOf(url);
+  if (!scheme) {
+    return urlHead(url).includes(':') ? reject('malformed') : { ok: true, url };
+  }
+  if (!allowsNavigation(scheme, allowed)) return reject('scheme');
+  const parsed = parseAbsolute(url);
+  if (
+    parsed?.protocol !== `${scheme}:` ||
+    (WEB_SCHEMES.has(scheme) &&
+      (!/^https?:\/\//i.test(url) || !parsed.hostname))
+  ) {
+    return reject('malformed');
+  }
+  return { ok: true, url };
+}
 
 /**
  * Decide whether `value` may be an active destination for `role`. Only
@@ -205,14 +314,9 @@ const extractSchemeProbe = (value: string): string =>
 export const decideInterchangeUrl = (
   role: InterchangeUrlRole,
   value: string,
-  options: Readonly<{
-    allowedSchemes?: readonly string[];
-    origin?: string;
-  }> = {}
+  options: UrlOptions = {}
 ): InterchangeUrlDecision => {
   const url = trimAsciiSpaces(value);
-  const reject = (reason: 'empty' | 'malformed' | 'scheme') =>
-    Object.freeze({ ok: false, reason });
 
   if (url === '') return reject('empty');
   if (isMalformedUrl(url)) {
@@ -221,7 +325,7 @@ export const decideInterchangeUrl = (
 
   const decoded = decodeUrlEntities(url);
 
-  if (decoded.includes('&') && decodeHtmlEntities(decoded) !== decoded) {
+  if (hasRemainingEntities(decoded)) {
     return reject('malformed');
   }
 
@@ -233,8 +337,8 @@ export const decideInterchangeUrl = (
     decoded !== decoded.trim();
 
   const headProbe = extractSchemeProbe(decoded);
-  const decodedScheme = SCHEME.exec(headProbe)?.[1]?.toLowerCase();
-  const literalScheme = SCHEME.exec(url)?.[1]?.toLowerCase();
+  const decodedScheme = schemeOf(headProbe);
+  const literalScheme = schemeOf(url);
   const scheme = decodedScheme ?? literalScheme;
 
   if (scheme === undefined) {
@@ -251,22 +355,7 @@ export const decideInterchangeUrl = (
       : Object.freeze({ ok: true, url });
   }
 
-  const allowed =
-    role === 'navigation'
-      ? !NAVIGATION_FLOOR.has(scheme) &&
-        (options.allowedSchemes?.some(
-          (name) => name.toLowerCase() === scheme
-        ) ??
-          true)
-      : WEB_SCHEMES.has(scheme) ||
-        (role !== 'embed' &&
-          scheme === 'blob' &&
-          isSafeBlobUrl(url, options.origin)) ||
-        (role === 'image' &&
-          scheme === 'data' &&
-          isSafeRasterDataImageUrl(url));
-
-  if (!allowed) return reject('scheme');
+  if (!allowsScheme(role, url, scheme, options)) return reject('scheme');
   if (
     literalScheme !== scheme ||
     hasMalformedDecoded ||
@@ -292,20 +381,15 @@ export const isStoredInterchangeUrl =
  * Whether `url` runs script when followed or loaded. Browsers skip leading
  * controls and drop tabs and newlines inside a URL, so `java\tscript:` counts.
  */
-export const isScriptUrl = (url: string): boolean => {
-  const decoded = decodeUrlEntities(url);
-  const compact = stripUnicodeWhitespaceAndControls(decoded);
-
-  return SCRIPT_SCHEME.test(compact);
-};
+export const isScriptUrl = (url: string): boolean =>
+  SCRIPT_SCHEME.test(stripUnicodeWhitespaceAndControls(decodeUrlEntities(url)));
 
 /**
  * Whether a navigation destination could run script: a floor scheme such as
  * `javascript:`, `data:` or `blob:`, including control- or entity-obfuscated forms.
  */
 export const isScriptCapableUrl = (url: string): boolean => {
-  const decoded = decodeUrlEntities(url);
-  const scheme = SCHEME.exec(extractSchemeProbe(decoded))?.[1]?.toLowerCase();
+  const scheme = schemeOf(extractSchemeProbe(decodeUrlEntities(url)));
 
   return scheme !== undefined && NAVIGATION_FLOOR.has(scheme);
 };
@@ -357,8 +441,7 @@ export const sanitizeInterchangeSrcset = (
  * or `blob:sha256:<64-lowercase-hex>`), disjoint from ephemeral browser `URL.createObjectURL` strings.
  */
 export const isCanonicalBlobUri = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  (CANONICAL_BLOB_URI.test(value) || SHA256_BLOB_URI.test(value));
+  typeof value === 'string' && CANONICAL_BLOB_URI.test(value);
 
 export const isWellFormedBlobUrl = (url: string): boolean => {
   if (!/^blob:/i.test(url)) return false;
@@ -372,17 +455,14 @@ export const isWellFormedBlobUrl = (url: string): boolean => {
   const inner = url.slice(5);
   if (!inner) return false;
   if (/^null\/[^\s\\]+$/i.test(inner)) return true;
-  if (!/^https?:\/\/[^/?#]/i.test(inner)) return false;
-  try {
-    const parsed = new URL(inner);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      parsed.host.length > 0 &&
-      parsed.pathname.length > 1
-    );
-  } catch {
-    return false;
-  }
+  if (!WEB_AUTHORITY_RE.test(inner)) return false;
+  const parsed = parseAbsolute(inner);
+  return (
+    !!parsed &&
+    WEB_SCHEMES.has(parsed.protocol.slice(0, -1)) &&
+    !!parsed.host &&
+    parsed.pathname.length > 1
+  );
 };
 
 /** Whether `url` is a bare `http://` or `https://` autolink literal. */

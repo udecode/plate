@@ -1,12 +1,11 @@
-import { sanitizeUrl } from '../core/render-spec';
 import {
-  decodeHtmlEntities,
-  decodeUrlEntities,
-  hasAsciiControl,
-  stripCssComments,
-  urlHead,
-  words,
-} from '../core/render-values';
+  decideHtmlAttribute as checkAttribute,
+  decideHtmlElement as checkElement,
+  HTML_NS,
+  MATHML_NS,
+  type HtmlMathmlPlace,
+  type HtmlUnsafeRemoval,
+} from '../interchange/markup-policy';
 import {
   domAttributeNames,
   domCall,
@@ -20,140 +19,16 @@ import type {
   HtmlSourceLocation,
 } from './types';
 
-const HTML_NS = 'http://www.w3.org/1999/xhtml';
-const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
-const BLOB_IMG = /^blob:(?:null\/|[a-z][\d+.a-z-]*:\/\/[^/\s\\]+\/)[^\s\\]+$/i;
-const RASTER_DATA =
-  /^data:image\/(?:avif|bmp|gif|ico|jpe?g|png|webp|x-icon);base64,[a-z\d+/]+={0,2}$/i;
-const BLOB_SHA = /^blob:(?:sha256:)?[0-9a-f]{64}$/;
-const NAV_DENY =
-  /^(?:blob|data|filesystem|javascript|jscript|livescript|vbscript)$/i;
-const SCRIPT_SCH = /^(?:javascript|jscript|livescript|vbscript):/i;
-const INVIS = /[\s\p{Cf}\u180E\u2028\u2029]/gu;
-const RES_CSS =
-  /(?:(?:^|[^a-z0-9_-])(?:url|-webkit-image-set|image-set|src|expression)\s*\(|@import\b|behavior\s*:|-moz-binding\s*:)/i;
-
-const HTML_UNSAFE_TAGS: ReadonlySet<string> =
-  /*#__PURE__*/
-  words('base embed link meta object script style title');
-
-export type HtmlUnsafeRemoval = Readonly<{
-  action: 'removed' | 'unwrapped';
-  impact: 'lossless' | 'lossy';
-  kind: 'attribute' | 'element' | 'style' | 'url';
-  message: string;
-}>;
-export type HtmlMathmlPlace = 'hidden' | 'inside' | 'outside';
-
-const decCss = (s: string) =>
-  s.includes('\\')
-    ? s.replace(
-        /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|([^\n\f\r\da-f]))/gi,
-        (_, h?: string, c?: string) => {
-          if (!h) return c ?? '';
-          const cp = Number.parseInt(h, 16);
-          return cp > 0 && cp <= 0x10_ff_ff && !(cp >= 0xd8_00 && cp <= 0xdf_ff)
-            ? String.fromCodePoint(cp)
-            : '\uFFFD';
-        }
-      )
-    : s;
-
-export const isResourceBearingCss = (value: string): boolean =>
-  RES_CSS.test(
-    decCss(stripCssComments(value)).replace(
-      /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,
-      '""'
-    )
-  );
-
-export const decideSafeUrl = (
-  role: 'embed' | 'image' | 'media' | 'navigation',
-  raw: string,
-  allowBlobs = false
-):
-  | Readonly<{ ok: true; url: string }>
-  | Readonly<{ ok: false; reason: 'empty' | 'malformed' | 'scheme' }> => {
-  const url = raw.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
-  if (!url) return { ok: false, reason: 'empty' };
-  if (
-    url.startsWith('//') ||
-    url.includes('\\') ||
-    hasAsciiControl(url, true) ||
-    /[\uD800-\uDFFF]/.test(url)
-  ) {
-    return { ok: false, reason: 'malformed' };
-  }
-  const dec = decodeUrlEntities(url);
-  if (SCRIPT_SCH.test(dec.replace(INVIS, ''))) {
-    return { ok: false, reason: 'scheme' };
-  }
-  if (
-    /[\p{Cf}\u180E\u2028\u2029]/u.test(urlHead(url)) ||
-    (dec.includes('&') && decodeHtmlEntities(dec) !== dec)
-  ) {
-    return { ok: false, reason: 'malformed' };
-  }
-  const sch = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1].toLowerCase();
-  if (!sch) {
-    if (/[:\s]/.test(urlHead(url))) return { ok: false, reason: 'malformed' };
-    return role === 'embed'
-      ? { ok: false, reason: 'scheme' }
-      : { ok: true, url };
-  }
-  if (sch === 'http' || sch === 'https') {
-    return sanitizeUrl(url) && !/^https?:\/\/[/?#]/i.test(url)
-      ? { ok: true, url }
-      : { ok: false, reason: 'malformed' };
-  }
-  const ok =
-    role === 'navigation'
-      ? !NAV_DENY.test(sch) || BLOB_SHA.test(url)
-      : role === 'embed'
-        ? url.toLowerCase() === 'about:blank'
-        : role === 'image'
-          ? RASTER_DATA.test(url) ||
-            BLOB_SHA.test(url) ||
-            (allowBlobs && BLOB_IMG.test(url))
-          : BLOB_SHA.test(url);
-  return ok ? { ok: true, url } : { ok: false, reason: 'scheme' };
-};
+export type { HtmlMathmlPlace, HtmlUnsafeRemoval };
+export { isResourceBearingHtmlCss as isResourceBearingCss } from '../interchange/css-safety';
+export { decideHtmlUrl as decideSafeUrl } from '../interchange/url-policy';
 
 export const decideHtmlElement = (
   ns: string | null,
   tag: string,
   isDec: () => boolean,
   mathml?: HtmlMathmlPlace
-): HtmlUnsafeRemoval | undefined => {
-  const isHtml = ns === HTML_NS;
-  const inM = mathml === 'inside' || mathml === 'hidden';
-  if (
-    (mathml &&
-      MATHML_ELEMENTS.has(tag) &&
-      (ns === MATHML_NS || (inM && isHtml) || (tag === 'math' && isHtml))) ||
-    (!inM &&
-      isHtml &&
-      !HTML_UNSAFE_TAGS.has(tag) &&
-      tag !== 'math' &&
-      tag !== 'svg')
-  ) {
-    return undefined;
-  }
-  return {
-    action: 'removed',
-    impact:
-      mathml === 'hidden' ||
-      (isHtml &&
-        /^(?:base|link|meta|script|style|template|title)$/.test(tag)) ||
-      isDec()
-        ? 'lossless'
-        : 'lossy',
-    kind: 'element',
-    message: inM
-      ? `Removed <${tag}> from inside <math>.`
-      : `Removed unsafe HTML element <${tag}>.`,
-  };
-};
+) => checkElement(ns, tag, MATHML_ELEMENTS.has(tag), isDec, mathml);
 
 export const decideHtmlAttribute = (
   tag: string,
@@ -161,68 +36,15 @@ export const decideHtmlAttribute = (
   value: string,
   inMath = false,
   allowBlobs = false
-):
-  | Readonly<{ removal: HtmlUnsafeRemoval; safeStyle?: string }>
-  | Readonly<{ value: string }>
-  | undefined => {
-  const n = rawName.toLowerCase();
-  const rem = (
-    kind: HtmlUnsafeRemoval['kind'],
-    impact: HtmlUnsafeRemoval['impact'],
-    action: HtmlUnsafeRemoval['action'] = 'removed',
-    safeStyle?: string
-  ) => ({
-    removal: {
-      action,
-      impact,
-      kind,
-      message: `Removed unsafe HTML attribute "${inMath && n === 'definitionurl' ? 'definitionURL' : rawName}" from <${tag}>.`,
-    },
-    ...(safeStyle && { safeStyle }),
-  });
-  if (n.startsWith('on')) return rem('attribute', 'lossless');
-  if (n === 'srcdoc') return rem('attribute', 'lossy');
-  if (/^(?:action|formaction|srcset)$/.test(n)) return rem('url', 'lossless');
-  if (n === 'style') {
-    if (!isResourceBearingCss(value)) return undefined;
-    const kept = value
-      .split(';')
-      .map((s) => s.trim())
-      .filter((s) => s && !isResourceBearingCss(s))
-      .join('; ');
-    return rem('style', 'lossy', 'removed', kept || undefined);
-  }
-  if (
-    inMath &&
-    MATHML_ELEMENTS.has(tag) &&
-    /^(?:altimg|definitionurl|href|src|xlink:href)$/.test(n)
-  ) {
-    return rem('url', 'lossless');
-  }
-  const role =
-    n === 'href' || n === 'xlink:href'
-      ? 'navigation'
-      : n === 'poster'
-        ? 'image'
-        : n !== 'src'
-          ? undefined
-          : tag === 'img'
-            ? 'image'
-            : tag === 'iframe' || tag === 'frame'
-              ? 'embed'
-              : 'media';
-  if (!role) return undefined;
-  const d = decideSafeUrl(role, value, allowBlobs);
-  const tr = value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
-  if (d.ok || d.reason === 'empty') {
-    return tr === value ? undefined : { value: tr };
-  }
-  const c = decodeUrlEntities(tr).replace(INVIS, '');
-  const sc = SCRIPT_SCH.test(c);
-  return role === 'navigation'
-    ? rem('url', sc || /^data:/i.test(c) ? 'lossless' : 'lossy', 'unwrapped')
-    : rem('url', sc ? 'lossless' : 'lossy');
-};
+) =>
+  checkAttribute(
+    tag,
+    rawName,
+    value,
+    inMath,
+    MATHML_ELEMENTS.has(tag),
+    allowBlobs
+  );
 
 const isAriaHidden = (el: Element) => {
   for (

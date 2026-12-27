@@ -1,5 +1,8 @@
-import { sanitizeInterchangeUrl } from './policy';
-import { decideInterchangeUrl, isStoredInterchangeUrl } from './url-policy';
+import {
+  decideInterchangeUrl,
+  DEFAULT_NAVIGATION_SCHEMES,
+  isStoredInterchangeUrl,
+} from './url-policy';
 
 /** Type guard narrowing out null and undefined values. */
 export function isDefined<T>(value: T | null | undefined): value is T {
@@ -26,18 +29,13 @@ export function getLinkHref(
   options?: Readonly<{ readonly allowedSchemes?: readonly string[] }> &
     Record<string, unknown>
 ): string | undefined {
-  if (!url) return undefined;
-  const rawAllowed = options?.allowedSchemes;
-  if (Array.isArray(rawAllowed)) {
-    const allowedSchemes = rawAllowed.filter(
-      (s): s is string => typeof s === 'string'
-    );
-    const decision = decideInterchangeUrl('navigation', url, {
-      allowedSchemes,
-    });
-    return decision.ok ? decision.url : undefined;
-  }
-  return sanitizeInterchangeUrl(url) ?? undefined;
+  if (!url || typeof url !== 'string') return undefined;
+  const raw = options?.allowedSchemes;
+  const allowedSchemes = Array.isArray(raw)
+    ? raw.filter((s): s is string => typeof s === 'string')
+    : DEFAULT_NAVIGATION_SCHEMES;
+  const decision = decideInterchangeUrl('navigation', url, { allowedSchemes });
+  return decision.ok ? decision.url : undefined;
 }
 
 const validateLinkUrl: (url: unknown) => boolean =

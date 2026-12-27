@@ -66,7 +66,6 @@ export type SanitizeImportDocumentResult = Readonly<{
   strippedMedia: boolean;
 }>;
 
-const ALLOWED_LINK_PROTOCOL_RE = /^(?:https?|mailto):/iu;
 const UNSAFE_LOCAL_SCHEME_RE = /^(?:data|blob|javascript|vbscript):/iu;
 const DEFAULT_MAX_AST_DEPTH = 32;
 const DEFAULT_MAX_RECORD_DEPTH = 16;
@@ -153,6 +152,17 @@ const toLowercaseSet = (values: Iterable<string> | undefined): Set<string> => {
   return set;
 };
 
+function parseImportUrl(url: string, options?: SafeImportLinkUrlOptions) {
+  try {
+    const parsed = new URL(url);
+    return hasBlockedPathPrefix(parsed.pathname, options?.blockedPathPrefixes)
+      ? null
+      : parsed;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Validates that a link or bookmark URL uses `http:`, `https:`, or `mailto:`
  * and avoids any configured blocked pathname prefixes.
@@ -161,14 +171,8 @@ export const isSafeImportLinkUrl = (
   rawUrl: string,
   options?: SafeImportLinkUrlOptions
 ): boolean => {
-  const trimmed = rawUrl.trim();
-  if (!ALLOWED_LINK_PROTOCOL_RE.test(trimmed)) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return !hasBlockedPathPrefix(parsed.pathname, options?.blockedPathPrefixes);
-  } catch {
-    return false;
-  }
+  const url = rawUrl.trim();
+  return /^(?:https?|mailto):/iu.test(url) && !!parseImportUrl(url, options);
 };
 
 /**
@@ -188,17 +192,12 @@ export const isSafeImportMediaUrl = (
   ) {
     return false;
   }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.username || parsed.password) return false;
-    const allowedProtocol =
-      parsed.protocol === 'https:' ||
-      (Boolean(options?.allowHttp) && parsed.protocol === 'http:');
-    if (!allowedProtocol) return false;
-    if (hasBlockedPathPrefix(parsed.pathname, options?.blockedPathPrefixes)) {
-      return false;
-    }
-  } catch {
+  const parsed = parseImportUrl(trimmed, options);
+  if (!parsed || parsed.username || parsed.password) return false;
+  if (
+    parsed.protocol !== 'https:' &&
+    !(options?.allowHttp && parsed.protocol === 'http:')
+  ) {
     return false;
   }
   return options?.allowUrl ? options.allowUrl(trimmed) : true;

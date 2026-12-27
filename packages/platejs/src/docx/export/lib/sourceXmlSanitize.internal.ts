@@ -34,6 +34,9 @@ const TITLE_PG_FOLLOWING = new Set([
 ]);
 const EVEN_ODD_ANCHORS = new Set(['compat', 'decimalSymbol', 'listSeparator']);
 
+export const isHiddenWordProperty = (local: string) =>
+  local === 'vanish' || local === 'webHidden';
+
 const stripHiddenStyleProps = (el: XmlElement): boolean => {
   let stripped = false;
 
@@ -41,7 +44,7 @@ const stripHiddenStyleProps = (el: XmlElement): boolean => {
     const child = el.children[i];
 
     if (typeof child === 'string' || !('local' in child)) continue;
-    if (isWordElement(child, 'vanish') || isWordElement(child, 'webHidden')) {
+    if (isHiddenWordProperty(child.local) && isWordElement(child)) {
       el.children.splice(i, 1);
       stripped = true;
     } else if (stripHiddenStyleProps(child)) {

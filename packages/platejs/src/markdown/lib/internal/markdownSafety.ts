@@ -2,7 +2,7 @@ import {
   decideInterchangeUrl,
   isScriptCapableUrl,
   isScriptUrl,
-} from '../../../interchange';
+} from '../../../interchange/url-policy';
 import type { Nodes, Parent, Root, RootContent } from '../mdast';
 import type { MarkdownDiagnostic, MarkdownSourceLocation } from '../types';
 import { isGfmAlertText } from './markdownEscapes';
@@ -16,7 +16,6 @@ type MarkdownSafetyOptions = Readonly<{
 
 const isUnsafe = (role: 'image' | 'navigation', url: string) => {
   const decision = decideInterchangeUrl(role, url);
-
   return !decision.ok && decision.reason !== 'empty';
 };
 
@@ -51,24 +50,20 @@ export const cleanMarkdownDestinations = (
     });
   const clean = (parent: { children: Parent['children'] }) => {
     parent.children = parent.children.flatMap((child): RootContent[] => {
-      if (child.type === 'link' && isUnsafe('navigation', child.url)) {
+      if (
+        (child.type === 'link' || child.type === 'definition') &&
+        isUnsafe('navigation', child.url)
+      ) {
         reportRemoval(
           child,
           isScriptCapableUrl(child.url) ? 'lossless' : 'lossy',
-          'Markdown link destination is not safe to open and was removed; its label was kept.'
+          child.type === 'link'
+            ? 'Markdown link destination is not safe to open and was removed; its label was kept.'
+            : 'Markdown link definition is not safe to open and was removed; its references read as text.'
         );
+        if (child.type === 'definition') return [];
         clean(child);
-
         return child.children;
-      }
-      if (child.type === 'definition' && isUnsafe('navigation', child.url)) {
-        reportRemoval(
-          child,
-          isScriptCapableUrl(child.url) ? 'lossless' : 'lossy',
-          'Markdown link definition is not safe to open and was removed; its references read as text.'
-        );
-
-        return [];
       }
       if (child.type === 'image' && isUnsafe('image', child.url)) {
         // A script source never rendered, so only its alt text was visible.

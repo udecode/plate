@@ -1,17 +1,16 @@
 import {
   isSafeStyleValue,
   normalizeCssPropertyName,
-  parseInlineCssDeclarations,
-  serializeInlineCssDeclarations,
+  safeInlineDeclarations,
 } from './css-safety';
 import type { InterchangeUrlRole } from './url-policy';
 import {
   decideInterchangeUrl,
+  DEFAULT_NAVIGATION_SCHEMES,
   hasAsciiControl,
   hasDangerousUrlScheme,
 } from './url-policy';
 
-const DEFAULT_NAVIGATION_SCHEMES = ['http', 'https', 'mailto', 'tel'] as const;
 const FORBIDDEN_CSS_PROPERTIES = new Set([
   '-moz-binding',
   'behavior',
@@ -84,12 +83,14 @@ export function sanitizeInterchangeStyleString(raw: string): string {
   ) {
     return '';
   }
-  const { styles } = parseInlineCssDeclarations(raw);
-  const safe: Record<string, string> = {};
-  for (const [prop, val] of Object.entries(styles)) {
+  const styles = safeInlineDeclarations(raw);
+  const parts: string[] = [];
+  for (const prop of [...styles.keys()].sort()) {
+    const val = styles.get(prop);
+    if (val === undefined) continue;
     if (!isForbiddenCssProperty(prop) && isSafeInterchangeCssValue(val, prop)) {
-      safe[prop] = val;
+      parts.push(`${prop}: ${val}`);
     }
   }
-  return serializeInlineCssDeclarations(safe);
+  return parts.join('; ');
 }
