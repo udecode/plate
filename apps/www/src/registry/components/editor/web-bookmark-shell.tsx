@@ -1,3 +1,5 @@
+'use no memo';
+
 import { cn } from 'cn';
 import { BookmarkIcon, GlobeIcon } from 'lucide-react';
 import { type EditorElementProps, EditorElement } from 'platejs/static';

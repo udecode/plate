@@ -838,11 +838,17 @@ export const drawBoardPicture = async (
 
     return box;
   };
+  const theme = getComputedStyle(host);
+  const resolveStyleValue = (value: string) =>
+    value.replace(
+      /var\((--background|--board-[a-z]+)\)/g,
+      (token, name) => theme.getPropertyValue(name).trim() || token
+    );
   const renderPass = () => {
     const template = document.createElement('template');
     template.innerHTML = renderStaticElementToHtml(
       EditorStatic({ editor: shapes, presentation: kit, root }),
-      { svg: true }
+      { resolveStyleValue, svg: true }
     );
     const shown = new Map(
       [...template.content.querySelectorAll('[data-board-picture]')].flatMap(

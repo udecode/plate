@@ -1,3 +1,5 @@
+'use no memo';
+
 import { LinkPlugin, linkGetAttributes } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 

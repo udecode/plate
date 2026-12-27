@@ -150,9 +150,9 @@ export const steps = [
     land: true,
     quick: true,
     run: 'node tooling/scripts/check-react-compiler-contract.mjs --check',
-    fix: 'Remove manual React.memo/displayName assignments, move render-time editor/plugin state reads into selector hooks or handlers, or align React 19 compiler/manifest config, then rerun node tooling/scripts/check-react-compiler-contract.mjs --check',
+    fix: 'Use "use no memo" in static renderers, remove manual React.memo/displayName assignments, move render-time state reads into selectors or handlers, or align React 19 config, then rerun node tooling/scripts/check-react-compiler-contract.mjs --check',
     invariant:
-      'Copied registry components avoid manual React.memo, displayName assignments, and render-time editor/plugin state reads, and workspace React Compiler configs and manifests stay aligned on React 19.',
+      'Static kit renderers run outside React without injected cache hooks. Copied registry components avoid manual React.memo, displayName assignments, and render-time editor/plugin state reads. Compiler configs and manifests stay aligned on React 19.',
     affected: (files) =>
       touches(
         'apps/www/next.config.ts',

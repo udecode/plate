@@ -158,6 +158,8 @@ function ReplyMermaidDiagram({
 export function ReplyCodeBlockStatic(
   props: EditorElementProps<typeof CodeBlockPlugin>
 ) {
+  'use no memo';
+
   const streaming = React.useContext(ReplyStreamingContext);
   const language = (props.element.language ?? '').trim().toLowerCase();
 
@@ -174,6 +176,8 @@ export function ReplyCodeBlockStatic(
 
 /** Draws `prompt-cite-ref://<n>` links as citation chips, other links as usual. */
 export function ReplyLinkStatic(props: EditorElementProps<typeof LinkPlugin>) {
+  'use no memo';
+
   const replyCitations = React.useContext(ReplyCitationsContext);
   const index = parseInlineCitationHref(String(props.element.url ?? ''));
   const citation = index ? replyCitations?.citations[index - 1] : undefined;

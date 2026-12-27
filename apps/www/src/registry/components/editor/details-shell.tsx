@@ -1,3 +1,5 @@
+'use no memo';
+
 import { cn } from 'cn';
 import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';

@@ -15,6 +15,7 @@ import {
   auditRegistryReactSource,
   collectNoMemoLineRanges,
   copiedUiRoot,
+  isStaticRenderer,
   registryHooksRoot,
 } from './react-compiler-contract-ast.mjs';
 
@@ -114,6 +115,7 @@ export function auditReactCompilerBailouts(
   }
   const { babel, compiler } = loadReactCompilerRuntime(repoRoot);
   const isTsx = file.endsWith('.tsx') || file.endsWith('.jsx');
+  const usesStaticKit = source.includes('platejs/static');
   const issues = [];
   babel.transformSync(source, {
     ast: false,
@@ -138,7 +140,14 @@ export function auditReactCompilerBailouts(
         {
           logger: {
             logEvent(_filename, event) {
+              // The HTML writer invokes nested JSX helpers outside React too.
+              const staticCache =
+                usesStaticKit &&
+                event.kind === 'CompileSuccess' &&
+                event.memoSlots > 0 &&
+                (isStaticRenderer(file) || event.fnName?.endsWith('Static'));
               if (
+                !staticCache &&
                 event.kind !== 'CompileError' &&
                 event.kind !== 'PipelineError'
               ) {
@@ -154,6 +163,16 @@ export function auditReactCompilerBailouts(
                 return;
               }
               const column = loc?.column === undefined ? 1 : loc.column + 1;
+              if (staticCache) {
+                issues.push({
+                  column,
+                  file,
+                  line,
+                  reason: `React Compiler injects useMemoCache into ${event.fnName}. Add "use no memo" to the static renderer module or function so platejs/static can call it outside React.`,
+                  rule: 'static-renderer-cache',
+                });
+                return;
+              }
               const reason = String(
                 event.detail?.reason ?? event.data ?? event.kind
               ).replaceAll(/\s+/gu, ' ');

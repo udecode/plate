@@ -1,3 +1,5 @@
+'use no memo';
+
 import { getPluginStore } from 'platejs';
 import { DatabasePlugin, buildDatabaseExportTable } from 'platejs/database';
 import { EditorElement, type EditorElementProps } from 'platejs/static';

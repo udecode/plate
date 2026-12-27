@@ -1,3 +1,5 @@
+'use no memo';
+
 import { cn } from 'cn';
 import type { DropdownChipTone } from 'platejs/labs/format-blocks';
 import { type EditorElementProps, EditorElement } from 'platejs/static';

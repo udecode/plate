@@ -204,6 +204,9 @@ export const NonPrintingPlugin =
   withReactExtensions(CoreNonPrintingPlugin, () => [
     provide(decorationFacet, {
       decorate: {
+        // NonPrintingBlockWidgets places break labels inside their blocks.
+        // The DOM block pass would also insert them as siblings.
+        kinds: ['mark'],
         observe: ({
           editor,
           refresh,

@@ -1,3 +1,5 @@
+'use no memo';
+
 import { cn } from 'cn';
 import { AlarmClockIcon } from 'lucide-react';
 import { DatePlugin } from 'platejs';

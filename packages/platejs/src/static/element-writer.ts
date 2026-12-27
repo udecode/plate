@@ -160,20 +160,24 @@ export function invokeStaticComponent(
   return null;
 }
 
-function serializeStyleObj(style: Record<string, unknown>): string {
+function serializeStyleObj(
+  style: Record<string, unknown>,
+  resolveStyleValue: ElementWriterOptions['resolveStyleValue']
+): string {
   const parts: string[] = [];
   for (const [k, v] of Object.entries(style)) {
     if (v == null || v === false || v === '') continue;
     const cssKey = k.startsWith('--')
       ? k
       : k.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`);
-    const val =
+    const raw =
       typeof v === 'number' &&
       v !== 0 &&
       !cssKey.startsWith('--') &&
       !UNITLESS_CSS.has(cssKey)
         ? `${v}px`
         : coerceStaticString(v);
+    const val = resolveStyleValue ? resolveStyleValue(raw) : raw;
     if (
       /^(?:--[\w-]+|-?[a-z_][\w-]*)$/i.test(cssKey) &&
       !isUnsafeCssValue(val)
@@ -191,6 +195,7 @@ const SVG_TAGS =
   );
 
 export interface ElementWriterOptions {
+  readonly resolveStyleValue?: (value: string) => string;
   readonly svg?: boolean;
   readonly fallbackOnHookError?: boolean;
   readonly inertRemoteMedia?: boolean;
@@ -298,7 +303,10 @@ export function renderStaticElementToHtml(
     if (lower === 'style') {
       const css =
         typeof val === 'object'
-          ? serializeStyleObj(val as Record<string, unknown>)
+          ? serializeStyleObj(
+              val as Record<string, unknown>,
+              opts.resolveStyleValue
+            )
           : typeof val === 'string' && !isUnsafeStyleAttr(val)
             ? val
             : '';

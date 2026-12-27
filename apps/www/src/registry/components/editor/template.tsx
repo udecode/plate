@@ -115,6 +115,8 @@ import { BaseTemplateRulePlugin, TEMPLATE_RULE_KEY } from './template-plugin';
 function OpenDetailsStatic(
   props: React.ComponentProps<typeof DetailsElementStatic>
 ) {
+  'use no memo';
+
   return (
     <DetailsElementStatic
       {...props}

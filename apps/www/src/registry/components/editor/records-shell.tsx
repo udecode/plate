@@ -1,3 +1,5 @@
+'use no memo';
+
 import { cn } from 'cn';
 import { childrenGet, nodesAbove, nodeGet, getPluginStore } from 'platejs';
 import {

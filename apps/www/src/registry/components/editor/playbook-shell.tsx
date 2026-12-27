@@ -1,3 +1,5 @@
+'use no memo';
+
 import { hasPlugin } from 'platejs';
 import { LockPlugin, isOwnLocked } from 'platejs/lock';
 import { type EditorElementProps, EditorElement } from 'platejs/static';

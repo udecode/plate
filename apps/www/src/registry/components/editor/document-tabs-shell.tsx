@@ -1,3 +1,5 @@
+'use no memo';
+
 import { createView, type Editor, valueGet } from 'platejs';
 import {
   extractDocumentTabs,

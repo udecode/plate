@@ -1,3 +1,5 @@
+'use no memo';
+
 import { cn } from 'cn';
 import katex, { type KatexOptions } from 'katex';
 import { EquationPlugin, InlineEquationPlugin } from 'platejs';

@@ -1,3 +1,5 @@
+'use no memo';
+
 import { FieldPlugin, fillsField } from 'platejs/field';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';

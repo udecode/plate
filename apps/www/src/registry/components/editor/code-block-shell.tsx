@@ -1,3 +1,5 @@
+'use no memo';
+
 import { cn } from 'cn';
 import { CodeBlockPlugin, CodeHighlightPlugin, nodeText } from 'platejs';
 import {

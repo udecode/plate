@@ -1,3 +1,5 @@
+'use no memo';
+
 import { sanitizeInlineTabTitle } from 'platejs/ai/blocks';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 

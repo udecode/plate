@@ -1,3 +1,5 @@
+'use no memo';
+
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';

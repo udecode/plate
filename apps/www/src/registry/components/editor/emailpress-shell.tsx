@@ -1,3 +1,5 @@
+'use no memo';
+
 import { provide, slotFacet } from 'platejs';
 import {
   type BentoCardStyle,

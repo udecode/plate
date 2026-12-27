@@ -1,3 +1,5 @@
+'use no memo';
+
 import { getPluginStore } from 'platejs';
 import {
   type ConditionalColorToken,

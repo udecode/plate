@@ -1,3 +1,5 @@
+'use no memo';
+
 import { valueGet } from 'platejs';
 import {
   type BibliographyEntry,

@@ -29,7 +29,7 @@ const getBabelParse = () => {
   return cachedBabelParse;
 };
 
-const isStaticRenderer = (file) =>
+export const isStaticRenderer = (file) =>
   file.endsWith('-static.tsx') || file.endsWith('-shell.tsx');
 
 export const parseReactSource = (source, file) =>

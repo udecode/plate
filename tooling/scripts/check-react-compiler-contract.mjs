@@ -211,10 +211,10 @@ function runAudit() {
     console.error('React Compiler contract audit failed:');
     console.error(failures.map(formatIssue).join('\n'));
     console.error(
-      'Invariant: copied editor UI must read reactive editor/plugin state through hooks or event handlers, never directly during render.'
+      'Invariant: static kit renderers must run outside React. Interactive components must read reactive state through hooks or event handlers.'
     );
     console.error(
-      'Fix: replace direct render-time state reads with a selector hook or move the read into an event handler/effect, then rerun node tooling/scripts/check-react-compiler-contract.mjs --check.'
+      'Fix the reported compiler contract violations and rerun node tooling/scripts/check-react-compiler-contract.mjs --check.'
     );
     process.exit(1);
   }
