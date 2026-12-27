@@ -425,9 +425,12 @@ export const applyNumberedListAffixes = (
   const depthKey = String(depth);
   const nextLabel = `${sanitizeAffix(prefix)}${core}${sanitizeAffix(suffix)}`;
   const currentLevel = existing[depthKey] ?? {};
-  const { label: _previousLabel, ...restLevel } = currentLevel;
-  const nextLevel =
-    nextLabel === `%${depth}.` ? restLevel : { ...restLevel, label: nextLabel };
+  const nextLevel = { ...currentLevel };
+  if (nextLabel === `%${depth}.`) {
+    delete nextLevel.label;
+  } else {
+    nextLevel.label = nextLabel;
+  }
   const nextLevels: Record<string, (typeof existing)[string]> = {
     ...existing,
   };

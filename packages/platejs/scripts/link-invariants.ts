@@ -30,8 +30,7 @@ import {
   valueGet,
 } from 'platejs';
 import { exportDocx } from 'platejs/docx';
-import { HtmlPlugin } from 'platejs/html';
-import { parseHtml, serializeHtml } from 'platejs/html/server';
+import { HtmlPlugin, parseHtml, serializeHtml } from 'platejs/html/server';
 import {
   ReferencePlugin,
   evaluateReferenceDrift,

@@ -4,7 +4,6 @@ import {
   isElementNode,
   type PluginFormatRegistry,
 } from '../../../core';
-import { nanoid } from '../../../core/nanoid';
 import type { ListType } from '../internal/listHelpers';
 import { type MarkdownSchemaView, PLUGINS } from '../internal/markdownHost';
 import type {
@@ -13,7 +12,25 @@ import type {
 } from '../internal/markdownNodeMapping';
 import { groupMarkdownInlineRuns } from '../internal/markdownParagraph';
 
-const createListId = (): string => nanoid(10);
+let fallbackListIdSeq = 0;
+
+const createListId = (
+  node?: Readonly<{
+    position?: Readonly<{
+      start?: Readonly<{ column?: number; line?: number; offset?: number }>;
+    }>;
+  }>
+): string => {
+  const start = node?.position?.start;
+  if (typeof start?.offset === 'number') {
+    return `list-pos-${start.offset}`;
+  }
+  if (typeof start?.line === 'number' && typeof start?.column === 'number') {
+    return `list-pos-${start.line}-${start.column}`;
+  }
+  fallbackListIdSeq += 1;
+  return `list-seq-${fallbackListIdSeq}`;
+};
 
 const isTextBlockElement = (
   block: ElementNode,
@@ -37,6 +54,9 @@ type MdastListNode<TChild extends MdastListChild = MdastListChild> = {
     children: TChild[];
   }>;
   ordered?: boolean | null;
+  position?: Readonly<{
+    start?: Readonly<{ column?: number; line?: number; offset?: number }>;
+  }>;
   start?: number | null;
   type: 'list';
 };
@@ -192,11 +212,12 @@ export const decodeListMarkdown = <TChild extends MdastListChild>(
       nested.forEach((child) => {
         if (child.type === 'list') {
           sublists += 1;
+          const sublist = child as unknown as MdastListNode<TChild>;
           items.push(
             ...parseList(
-              child as unknown as MdastListNode<TChild>,
+              sublist,
               indent + 1,
-              sublists === 1 ? listId : createListId()
+              sublists === 1 ? listId : createListId(sublist)
             )
           );
           return;
@@ -211,5 +232,5 @@ export const decodeListMarkdown = <TChild extends MdastListChild>(
     return items;
   };
 
-  return parseList(node, 1, createListId());
+  return parseList(node, 1, createListId(node));
 };

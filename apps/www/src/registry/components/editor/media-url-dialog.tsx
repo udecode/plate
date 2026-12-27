@@ -161,10 +161,13 @@ const insertMediaUrl = (
     });
   }
 
-  const { replaceEmpty: _replaceEmpty, ...atOptions } = options;
   const append = !range && !selectionGet(editor);
   const insertOptions = append
-    ? { ...atOptions, at: [childrenGet(editor).length] }
+    ? (() => {
+        const atOptions = { ...options };
+        delete atOptions.replaceEmpty;
+        return { ...atOptions, at: [childrenGet(editor).length] };
+      })()
     : options;
 
   if (

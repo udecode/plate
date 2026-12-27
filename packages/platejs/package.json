@@ -55,20 +55,6 @@
       "node": "./src/features/dnd/platform.ts",
       "default": "./src/features/dnd/platform.ts"
     },
-    "#html-backend": {
-      "workerd": "./dist/html/htmlAstBackend.internal.js",
-      "worker": "./dist/html/htmlAstBackend.internal.js",
-      "browser": "./dist/html/htmlBrowserBackend.internal.js",
-      "node": "./dist/html/htmlAstBackend.internal.js",
-      "default": "./dist/html/htmlAstBackend.internal.js"
-    },
-    "#html-backend-source": {
-      "workerd": "./src/html/htmlAstBackend.internal.ts",
-      "worker": "./src/html/htmlAstBackend.internal.ts",
-      "browser": "./src/html/htmlBrowserBackend.internal.ts",
-      "node": "./src/html/htmlAstBackend.internal.ts",
-      "default": "./src/html/htmlAstBackend.internal.ts"
-    },
     "#html-platform": {
       "workerd": "./dist/html/platform.js",
       "worker": "./dist/html/platform.js",
@@ -550,13 +536,6 @@
         "browser": "./dist/dnd/browser-platform.js",
         "node": "./dist/dnd/platform.js",
         "default": "./dist/dnd/platform.js"
-      },
-      "#html-backend": {
-        "workerd": "./dist/html/htmlAstBackend.internal.js",
-        "worker": "./dist/html/htmlAstBackend.internal.js",
-        "browser": "./dist/html/htmlBrowserBackend.internal.js",
-        "node": "./dist/html/htmlAstBackend.internal.js",
-        "default": "./dist/html/htmlAstBackend.internal.js"
       },
       "#html-platform": {
         "workerd": "./dist/html/platform.js",

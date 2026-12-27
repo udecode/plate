@@ -1,4 +1,3 @@
-import { parseHtmlToRoot } from '#html-backend-source';
 import { getHtmlDocument } from '#html-platform-source';
 
 import {
@@ -34,6 +33,8 @@ import {
   tagOf,
 } from './browser-codec-shared.internal';
 import { restoreAppleConvertedSpaces } from './html-dom.internal';
+import { parseHtmlToRoot as parseBrowserHtmlToRoot } from './htmlBrowserBackend.internal';
+import type { ParseHtmlToRoot } from './htmlParserBackend.types.internal';
 import {
   htmlTreeLocation,
   type HtmlUnsafeRemoval,
@@ -74,6 +75,7 @@ export function parseHtmlInternal(
   options?: HtmlParseOptions & {
     readonly compiledPlugins?: CompiledPlugins;
     readonly editor?: Editor;
+    readonly parseHtmlToRoot?: ParseHtmlToRoot;
     readonly skipMaxBytes?: boolean;
     readonly transferSnapshot?: {
       readonly files?: unknown;
@@ -105,7 +107,8 @@ export function parseHtmlInternal(
   const fullDocument =
     kind === 'slice' &&
     /^\s*(?:<!doctype\s+html[^>]*>\s*)?<html\b/i.test(source);
-  const parsed = parseHtmlToRoot(
+  const runParseHtmlToRoot = options?.parseHtmlToRoot ?? parseBrowserHtmlToRoot;
+  const parsed = runParseHtmlToRoot(
     parseSrc,
     fullDocument ? 'document' : kind,
     () => {

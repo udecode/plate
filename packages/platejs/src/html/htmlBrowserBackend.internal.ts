@@ -1,5 +1,5 @@
-import { getHtmlDocument } from '../dom/html-platform';
-import { toTrustedHtml } from '../dom/trusted-html';
+import { getHtmlDocument, toTrustedHtml } from '#html-platform-source';
+
 import {
   domCreateElement,
   domDocumentBody,
@@ -333,7 +333,6 @@ export const parseHtmlToRoot: ParseHtmlToRoot = (
     }
 
     if (
-      !useDocParser &&
       skipWhenPlainTextEquals &&
       selected &&
       getDomPlainText(selected) === skipWhenPlainTextEquals

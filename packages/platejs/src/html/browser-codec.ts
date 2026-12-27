@@ -42,6 +42,7 @@ import {
   toSlice,
 } from './browser-codec-shared.internal';
 import { compileHtmlToNodes } from './html-parse';
+import type { ParseHtmlToRoot } from './htmlParserBackend.types.internal';
 import {
   type ListMarkerReader,
   num,
@@ -81,7 +82,11 @@ export const SEMANTIC_BLOCK_RULES: ReadonlyArray<
   { tag: 'img', type: 'image', void: true },
 ];
 
-function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
+function activateListHtml(
+  ed: Editor,
+  resolveMarker?: ListMarkerReader,
+  parseHtmlToRoot?: ParseHtmlToRoot
+) {
   if (!hasPlugin(ed, 'html')) return undefined;
   setListMarkerReader(ed, resolveMarker);
   const host = (getRawSession(ed) ?? ed.getSession()) as unknown as {
@@ -96,7 +101,7 @@ function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
   }
   const prior = ed.getPort(HtmlCodecPort);
   const priorHtml = ed.getPort(EditorHtmlApiPort);
-  const listHtmlApi = Object.assign(createEditorHtmlApi(ed), {
+  const listHtmlApi = Object.assign(createEditorHtmlApi(ed, parseHtmlToRoot), {
     [Symbol.for('platejs.vnext.listAwareHtml')]: true,
   }) as unknown as EditorHtmlPortApi;
   let dead = false;
@@ -167,10 +172,14 @@ function activateListHtml(ed: Editor, resolveMarker?: ListMarkerReader) {
   };
 }
 
-function createEditorHtmlApi(editor: Editor): HtmlApi {
+function createEditorHtmlApi(
+  editor: Editor,
+  parseHtmlToRoot?: ParseHtmlToRoot
+): HtmlApi {
   const ctx = () => ({
     compiledPlugins: editor.state.plugins,
     editor,
+    parseHtmlToRoot,
     schema: editor.state.schema,
   });
   const parse = (
@@ -271,15 +280,14 @@ function createEditorHtmlApi(editor: Editor): HtmlApi {
   };
 }
 
-/** Browser-native `DOMParser` HTML plugin with zero `parse5` imports. */
-export const HtmlPlugin =
-  /*#__PURE__*/
-  definePlugin({
+export function createHtmlPlugin(parseHtmlToRoot?: ParseHtmlToRoot) {
+  return definePlugin({
     build: () => [
       provide(contributionFacet, {
         id: 'html.list-activator',
         pluginKey: 'html',
-        value: activateListHtml,
+        value: (ed: Editor, resolveMarker?: ListMarkerReader) =>
+          activateListHtml(ed, resolveMarker, parseHtmlToRoot),
       }),
       provide(formatFacet, {
         codec: {
@@ -309,7 +317,7 @@ export const HtmlPlugin =
       provide(lifecycleFacet, {
         key: 'html',
         mount: ({ editor }) => {
-          const api = createEditorHtmlApi(editor);
+          const api = createEditorHtmlApi(editor, parseHtmlToRoot);
           const hasSliceContent = (ns: readonly Descendant[]): boolean =>
             ns.some((n) =>
               isTextNode(n)
@@ -330,6 +338,7 @@ export const HtmlPlugin =
                 compiledPlugins: editor.state.plugins,
                 editor,
                 lossPolicy: 'allow',
+                parseHtmlToRoot,
                 schema: editor.state.schema,
                 skipMaxBytes:
                   Boolean(rawHtml) &&
@@ -367,3 +376,9 @@ export const HtmlPlugin =
     ],
     key: 'html',
   });
+}
+
+/** Browser-native `DOMParser` HTML plugin with zero `parse5` imports. */
+export const HtmlPlugin =
+  /*#__PURE__*/
+  createHtmlPlugin();

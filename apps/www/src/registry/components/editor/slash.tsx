@@ -1795,7 +1795,9 @@ const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
       if (!appOverride) {
         items.push(item);
       } else if (appOverride.group === group) {
-        const { group: _group, icon: Icon, ...rest } = appOverride;
+        const rest = { ...appOverride };
+        delete (rest as { group?: unknown }).group;
+        const Icon = appOverride.icon;
         items.push({ ...rest, icon: <Icon /> });
         placed.add(appOverride.label);
       }
@@ -1804,7 +1806,9 @@ const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
     for (const item of appByLabel.values()) {
       if (item.group !== group || placed.has(item.label)) continue;
 
-      const { group: _group, icon: Icon, ...rest } = item;
+      const rest = { ...item };
+      delete (rest as { group?: unknown }).group;
+      const Icon = item.icon;
       items.push({ ...rest, icon: <Icon /> });
       placed.add(item.label);
     }
@@ -2064,9 +2068,7 @@ const computeRefusedSlashLabels = (
 const getAvailableGroups = (
   allGroups: readonly Group[],
   editor: Editor,
-  refused: ReadonlySet<string>,
-  _uploadRules: unknown,
-  _hasUploadHandler = false
+  refused: ReadonlySet<string>
 ) =>
   allGroups
     .map(({ group, items }) => ({
@@ -2091,7 +2093,7 @@ export function getAvailableSlashGroups(
   const allGroups = mergeGroups(appItems);
   const refused = computeRefusedSlashLabels(allGroups, editor);
 
-  return getAvailableGroups(allGroups, editor, refused, null);
+  return getAvailableGroups(allGroups, editor, refused);
 }
 
 type PendingSlashCommand = {
@@ -2729,15 +2731,8 @@ function SlashComboboxContentView({
     };
   }, [allGroups, editor, hasUploadHandler, uploadRules]);
   const availableGroups = React.useMemo(
-    () =>
-      getAvailableGroups(
-        allGroups,
-        editor,
-        refused,
-        uploadRules,
-        hasUploadHandler
-      ),
-    [allGroups, editor, hasUploadHandler, refused, uploadRules]
+    () => getAvailableGroups(allGroups, editor, refused),
+    [allGroups, editor, refused]
   );
   const trimmedQuery = query.trim();
   const { inlineArg, itemByLabel, sections } = React.useMemo(() => {

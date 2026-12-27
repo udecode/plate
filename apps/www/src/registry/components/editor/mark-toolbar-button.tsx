@@ -51,7 +51,9 @@ export function MarkToolbarButton(
 ) {
   const editor = useOptionalEditor();
   if (!editor) {
-    const { plugin, value, ...buttonProps } = props;
+    const buttonProps = { ...props };
+    delete (buttonProps as { plugin?: unknown }).plugin;
+    delete (buttonProps as { value?: unknown }).value;
     return <ToolbarButton {...buttonProps} disabled />;
   }
   return <MountedMarkToolbarButton {...props} />;

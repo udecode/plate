@@ -35,7 +35,7 @@ Build rich-text editors with `platejs` and copied shadcn Plate UI components.
 
 ## Done checklist
 
-1. Run `tsc --noEmit` (or `tsc -b`) and production build.
+1. Run `tsc -b --noEmit` (or `tsc --noEmit` on Next.js) and production build.
 2. Verify selection, focus, IME, paste, drag-and-drop, slash menus, and toolbars in a real browser; report commands, exit statuses, and doc/type mismatches.
 
 ## When Plate has a bug
