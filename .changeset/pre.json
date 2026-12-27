@@ -704,6 +704,7 @@
     "platejs-upload-admit",
     "platejs-upload-api-accept-cut",
     "platejs-upload-slot-kind",
+    "platejs-upload-subpath",
     "platejs-use-authored-groups-query",
     "platejs-use-editor-guard-state-field-rebind",
     "platejs-use-path-equality-stability",

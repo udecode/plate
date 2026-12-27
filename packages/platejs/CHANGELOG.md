@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.187
+
+### Patch Changes
+
+- [`67a170b`](https://github.com/udecode/plate/commit/67a170bed8befd74bdd14a4a3df73a7460e23116) by [@zbeyens](https://github.com/zbeyens) – Export `UploadPlugin` and upload helpers from `platejs/upload` instead of root `platejs`, and resolve Bun runtime imports on `#dnd-platform` and `#html-platform` to server platform modules.
+
 ## 54.0.0-beta.186
 
 ### Patch Changes
