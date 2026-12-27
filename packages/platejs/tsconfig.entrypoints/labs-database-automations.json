@@ -27,6 +27,9 @@
     },
     {
       "path": "./edge-crypto.json"
+    },
+    {
+      "path": "./engine-kit.json"
     }
   ]
 }

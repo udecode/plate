@@ -32,6 +32,9 @@
       "path": "./edge-zip.json"
     },
     {
+      "path": "./engine-kit.json"
+    },
+    {
       "path": "./labs-calc.json"
     }
   ]

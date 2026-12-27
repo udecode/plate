@@ -18,11 +18,26 @@ export {
   type BasesTimelineConfig,
   type BasesViewSpec,
   type BasesViewType,
+  type FrontmatterBlockInput,
+  type FrontmatterRecordInput,
+  type RecordFieldValue,
+  type TimelineDependencyType,
+  type TimelineZoomScale,
+  type WorkspaceRecord,
+  type WorkspaceRecordResult,
+} from './records/bases-types';
+export {
   decimal,
-  type DecimalValue,
   formatFormulaScalar,
   formatRoundedDecimal,
   formatScaledDecimal,
+  isBlockedPropertyKey,
+  isDecimalValue,
+  isFormulaError,
+  normalizeCanonicalScalar,
+  parseDecimalToScaled,
+  scalarToScaled,
+  type DecimalValue,
   type FormulaAstNode,
   type FormulaDependency,
   type FormulaErrorCode,
@@ -32,162 +47,139 @@ export {
   type FormulaLimits,
   type FormulaParseResult,
   type FormulaScalar,
-  type FrontmatterBlockInput,
-  type FrontmatterRecordInput,
-  isBlockedPropertyKey,
-  isDecimalValue,
-  isFormulaError,
+  type LedgerSummaryKind,
+  type WorkspaceFileMeta,
+} from './records/scalars';
+export {
+  isValidLedgerTableNode,
+  slugifyColumnHeader,
   type LedgerCellResult,
   type LedgerColumnSummary,
   type LedgerEvaluateOptions,
   type LedgerEvaluation,
-  type LedgerSummaryKind,
   type LedgerTableNodeLike,
-  normalizeCanonicalScalar,
-  parseDecimalToScaled,
-  type RecordFieldValue,
-  scalarToScaled,
-  type TimelineDependencyType,
-  type TimelineZoomScale,
-  type WorkspaceFileMeta,
-  type WorkspaceRecord,
-  type WorkspaceRecordResult,
-} from './records/records-01';
+} from './records/grid';
 export {
   extractFormulaDependencies,
   formatCellRef,
   normalizeCellRef,
   parseCellRefCoords,
   parseFormula,
-} from './records/records-02';
-export { slugifyColumnHeader } from './records/records-03';
-export { evaluateFormula, evaluateFormulaAst } from './records/records-05';
+} from './records/parser';
+export { evaluateFormula, evaluateFormulaAst } from './records/evaluate';
 export {
   evaluateLedgerTable,
   exportLedgerCsv,
   exportRecordsRowsCsv,
   sanitizeSpreadsheetCell,
-} from './records/records-06';
+} from './records/ledger';
 export {
   extractFilterDependencies,
-  parseFrontmatterRecord,
-  validateFilterDependencies,
-} from './records/records-07';
-export {
   extractViewDependencies,
   isValidBasesQuerySpec,
-  isValidLedgerTableNode,
   parseBasesQuerySpec,
-  type RelationalFormulaColumnDef,
-  type RelationalLookupColumnDef,
-  type RelationalRelationColumnDef,
-  type RelationalRollupColumnDef,
-  type RelationalScalarColumnDef,
-  type RollupAggKind,
-} from './records/records-08';
+  validateFilterDependencies,
+} from './records/bases-schema';
+export { parseFrontmatterRecord } from './records/frontmatter';
 export {
-  type DocumentWorkbookExtraction,
-  extractRelationalDependencies,
   isValidRelationalWorkspaceInput,
+  resolveBacklinkColumnId,
   type RelationalBacklinkMeta,
   type RelationalColumnDef,
   type RelationalColumnRef,
   type RelationalDependencyGraph,
-  type RelationalEvaluatedRow,
   type RelationalEvaluateOptions,
+  type RelationalEvaluatedRow,
   type RelationalEvaluation,
+  type RelationalFormulaColumnDef,
+  type RelationalLookupColumnDef,
   type RelationalNamedRange,
   type RelationalOrphanLink,
+  type RelationalRelationColumnDef,
+  type RelationalRollupColumnDef,
   type RelationalRow,
+  type RelationalScalarColumnDef,
   type RelationalTableEvaluation,
   type RelationalTableInput,
   type RelationalTableSchema,
   type RelationalWorkspaceInput,
-  resolveBacklinkColumnId,
+  type RollupAggKind,
+} from './records/relations';
+export {
+  extractDocumentWorkbook,
+  isValidWorkbookInput,
+  type DocumentWorkbookExtraction,
   type WorkbookEvaluateOptions,
   type WorkbookEvaluation,
   type WorkbookInput,
   type WorkbookNamedRange,
   type WorkbookSheetInput,
-} from './records/records-09';
-export {
-  evaluateRelationalWorkspace,
-  isValidWorkbookInput,
-} from './records/records-10';
-export { evaluateWorkbook } from './records/records-11';
+} from './records/workbook-schema';
+export { extractRelationalDependencies } from './records/dependencies';
+export { evaluateRelationalWorkspace } from './records/relational-evaluation';
+export { evaluateWorkbook } from './records/workbook';
 export {
   addCalendarDays,
+  diffCalendarDays,
+  formatIsoDate,
+  getMonthGridDays,
+  getWeekGridDays,
+  parseIsoDate,
+} from './records/dates';
+export {
+  projectCalendarView,
   type CalendarDayCell,
   type CalendarProjection,
   type CalendarSpanEvent,
   type CalendarWeekRow,
+} from './records/calendar';
+export {
+  projectChartView,
+  renderChartSvg,
   type ChartBucket,
   type ChartProjection,
   type ChartSvgOptions,
-  diffCalendarDays,
-  evaluateBasesQuery,
-  extractDocumentWorkbook,
-  formatIsoDate,
+} from './records/chart';
+export { evaluateBasesQuery } from './records/query';
+export {
+  projectGalleryView,
+  sanitizeGalleryUrl,
   type GalleryCardItem,
   type GalleryProjection,
-  getMonthGridDays,
+} from './records/gallery';
+export {
+  ledgerEvaluationToRecords,
   type LedgerRecordsProjection,
-  parseIsoDate,
-  type PivotCell,
+} from './records/projection';
+export { type PivotCell } from './records/aggregation';
+export {
+  projectPivotView,
   type PivotProjection,
   type PivotRow,
+} from './records/pivot';
+export {
+  cascadeTimelineShift,
+  projectTimelineView,
   type TimelineCascadeResult,
   type TimelineCascadeShift,
   type TimelineDependency,
   type TimelineDependencyViolation,
   type TimelineItem,
   type TimelineProjection,
-} from './records/records-12';
+} from './records/timeline';
 export {
-  cascadeTimelineShift,
-  getWeekGridDays,
-  ledgerEvaluationToRecords,
-  projectTimelineView,
-} from './records/records-13';
-export {
-  projectCalendarView,
-  projectGalleryView,
-  projectPivotView,
-  sanitizeGalleryUrl,
-} from './records/records-14';
-export { projectChartView, renderChartSvg } from './records/records-15';
-export {
+  parseAirtableSource,
   type AirtableBaseExportLike,
   type AirtableFieldSpecLike,
   type AirtableRecordLike,
   type AirtableTableExportLike,
-  type ApplyTableMergeOptions,
-  DEFAULT_TABLEIO_LIMITS,
-  type InferTableColumnsOptions,
-  isValidTableIoColumnId,
-  makeValidTableIoColumnId,
   type ParseAirtableOptions,
-  type ParseCsvOptions,
-  type ParseXlsxOptions,
-  type ResolvedTableIoLimits,
-  resolveTableIoLimits,
-  type SafeXmlHandlers,
-  type SafeXmlScanResult,
-  type SafeZipEntry,
-  type SafeZipReadResult,
-  type StyledXlsxColumnFormat,
-  type StyledXlsxExportOptions,
-  type StyledXlsxExportResult,
-  type StyledXlsxSheetStats,
-  type TableIoColumnFormatHint,
-  type TableIoColumnMapping,
-  type TableIoDetectedFormula,
-  type TableIoErrorCode,
-  type TableIoFormat,
-  type TableIoInferredColumn,
-  type TableIoLimits,
-  type TableIoParsedTable,
-  type TableIoParseResult,
+} from './tableio/airtable';
+export {
+  applyTableMerge,
+  computeTableMergePlanDigest,
+  planTableMerge,
+  type ApplyTableMergeOptions,
   type TableMergeApplyResult,
   type TableMergeCellChange,
   type TableMergeDiffPlan,
@@ -199,34 +191,57 @@ export {
   type TableMergePlanOptions,
   type TableMergeRowAction,
   type TableMergeRowDiff,
-  type ZipArchiveEntryInput,
-} from './tableio/tableio-01';
+} from './tableio/merge';
+export {
+  DEFAULT_TABLEIO_LIMITS,
+  resolveTableIoLimits,
+  type ResolvedTableIoLimits,
+  type TableIoColumnFormatHint,
+  type TableIoColumnMapping,
+  type TableIoDetectedFormula,
+  type TableIoErrorCode,
+  type TableIoFormat,
+  type TableIoInferredColumn,
+  type TableIoLimits,
+  type TableIoParseResult,
+  type TableIoParsedTable,
+} from './tableio/tables';
+export {
+  inferTableColumns,
+  suggestColumnMappings,
+  type InferTableColumnsOptions,
+} from './tableio/inference';
+export {
+  isValidTableIoColumnId,
+  makeValidTableIoColumnId,
+} from './tableio/columns';
+export { parseCsvSource, type ParseCsvOptions } from './tableio/csv';
+export { parseXlsxSource, type ParseXlsxOptions } from './tableio/xlsx-import';
+export {
+  scanSafeXml,
+  type SafeXmlHandlers,
+  type SafeXmlScanResult,
+} from './tableio/xml';
 export {
   buildTableIoZipArchive,
   readSafeZipArchive,
-} from './tableio/tableio-02';
+  type SafeZipEntry,
+  type SafeZipReadResult,
+  type ZipArchiveEntryInput,
+} from './tableio/zip';
+export {
+  exportEvaluatedXlsxWorkbook,
+  exportStyledXlsxWorkbook,
+  type StyledXlsxColumnFormat,
+  type StyledXlsxExportOptions,
+  type StyledXlsxExportResult,
+  type StyledXlsxSheetStats,
+} from './tableio/xlsx-export';
 export {
   hasDangerousExcelLead,
   isSafeExcelFormula,
   sanitizeExcelCellText,
-  scanSafeXml,
-} from './tableio/tableio-03';
-export {
-  inferTableColumns,
-  parseCsvSource,
-  suggestColumnMappings,
-} from './tableio/tableio-04';
-export { parseXlsxSource } from './tableio/tableio-05';
-export {
-  applyTableMerge,
-  computeTableMergePlanDigest,
-  parseAirtableSource,
-} from './tableio/tableio-06';
-export { planTableMerge } from './tableio/tableio-07';
-export {
-  exportEvaluatedXlsxWorkbook,
-  exportStyledXlsxWorkbook,
-} from './tableio/tableio-08';
+} from './tableio/excel-formulas';
 export {
   type PortalAccessRule,
   type PortalActor,
@@ -243,54 +258,90 @@ export {
   type PortalMutationInput,
   type PortalMutationRefusalCode,
   type PortalPermissionFlag,
+  type PortalProjectOptions,
   type PortalProjectedColumn,
   type PortalProjectedRow,
   type PortalProjectionResult,
-  type PortalProjectOptions,
   type PortalRowOwnerMatchKey,
   type PortalRuleScope,
   type PortalViewAsDiagnostics,
   type PortalViewAsSimulation,
   type PortalWorkspaceValidation,
-  validatePortalConditionAst,
-} from './portal/portal-01';
+} from './portal/model';
+export { validatePortalConditionAst } from './portal/conditions';
 export {
   isPortalRowOwnerBypass,
-  isValidPortalDefinition,
   matchesPortalRowOwner,
   normalizePortalOwnerIdentity,
-  validatePortalForWorkspace,
-} from './portal/portal-02';
-export { evaluateIntakeFormState } from './portal/portal-03';
+} from './portal/permissions';
 export {
-  evaluatePortalMutation,
-  projectPortalView,
-  simulatePortalViewAs,
-} from './portal/portal-05';
+  isValidPortalDefinition,
+  validatePortalForWorkspace,
+} from './portal/validation';
+export { evaluateIntakeFormState } from './portal/intake';
+export { evaluatePortalMutation } from './portal/mutations';
+export { projectPortalView, simulatePortalViewAs } from './portal/projection';
 export {
   allocateAutoId,
+  backfillAutoIds,
+  formatAutoId,
+  parseAutoIdNumber,
+} from './autofill/auto-id';
+export {
+  type AutoIdAllocationResult,
+  type AutoIdColumnConfig,
+  type AutoIdSequenceState,
   type AutofillCellMeta,
-  type AutofillColumnPlan,
   type AutofillColumnSpec,
-  type AutofillFailure,
   type AutofillMode,
   type AutofillOutputType,
+  type AutofillRowState,
+  type DataSourceColumnDef,
+  type DataSourceColumnKind,
+  type DataSourceDefinition,
+  type DataSourceRow,
+} from './autofill/sources';
+export {
+  DEFAULT_AUTOFILL_MAX_TOKENS,
+  DEFAULT_AUTOFILL_OUTPUT_CHARS,
+  MAX_AUTOFILL_CONCURRENCY,
+  MAX_AUTOFILL_OUTPUT_CHARS,
+  MAX_AUTOFILL_ROWS_PER_RUN,
+  buildAutofillPrompt,
+  classifyAutofillRowState,
+  coerceAutofillOutput,
+  computeAutofillConfigRevision,
+  computeAutofillInputHash,
+  detectAutofillColumnCycles,
+  planAutofillColumn,
+  runAutofillColumn,
+  sanitizeHttpUrl,
+  type AutofillColumnPlan,
+  type AutofillFailure,
   type AutofillPatch,
   type AutofillPlanRow,
   type AutofillProvider,
   type AutofillProviderRequest,
   type AutofillProviderResponse,
-  type AutofillRowState,
   type AutofillRunOptions,
   type AutofillRunResult,
   type AutofillUsageSummary,
-  type AutoIdAllocationResult,
-  type AutoIdColumnConfig,
-  type AutoIdSequenceState,
+} from './autofill/autofill';
+export {
+  evaluateConditionalColor,
+  extractConditionalColorDependencies,
+  matchesCondition,
   type ConditionalColorOperator,
   type ConditionalColorResult,
   type ConditionalColorRule,
   type ConditionalColorToken,
+} from './autofill/colors';
+export {
+  MAX_DASHBOARD_WIDGETS,
+  extractLinkedViewDependencies,
+  projectDashboardView,
+  projectFeedView,
+  resolveLinkedView,
   type DashboardBarBucket,
   type DashboardMetricAgg,
   type DashboardViewConfig,
@@ -298,24 +349,8 @@ export {
   type DashboardWidgetKind,
   type DashboardWidgetProjection,
   type DashboardWidgetSpec,
-  type DataSourceCellValue,
-  type DataSourceColumnDef,
-  type DataSourceColumnKind,
-  type DataSourceDefinition,
-  type DataSourceRow,
-  type DataSourceScalarValue,
-  type DecimalLikeValue,
-  decodeUnionRowKey,
-  DEFAULT_AUTOFILL_MAX_TOKENS,
-  DEFAULT_AUTOFILL_OUTPUT_CHARS,
-  encodeUnionRowKey,
   type FeedItemProjection,
   type FeedViewConfig,
-  formatAutoId,
-  formatCellDisplay,
-  isBlockedFieldKey,
-  isDecimalLikeValue,
-  isPlaceValue,
   type LinkedViewBoardGroup,
   type LinkedViewDependencies,
   type LinkedViewFilterRule,
@@ -324,48 +359,35 @@ export {
   type LinkedViewSpec,
   type LinkedViewTabSpec,
   type LinkedViewType,
-  type MapClusterProjection,
-  type MapPinProjection,
-  type MapViewConfig,
-  type MapViewProjection,
-  MAX_AUTOFILL_CONCURRENCY,
-  MAX_AUTOFILL_OUTPUT_CHARS,
-  MAX_AUTOFILL_ROWS_PER_RUN,
-  MAX_DASHBOARD_WIDGETS,
+  type ProjectedLinkedRow,
+} from './autofill/views';
+export {
+  decodeUnionRowKey,
+  encodeUnionRowKey,
+  formatCellDisplay,
+  isBlockedFieldKey,
+  isDecimalLikeValue,
+  isPlaceValue,
+  toNumericValue,
+  type DataSourceCellValue,
+  type DataSourceScalarValue,
+  type DecimalLikeValue,
+  type PlaceValue,
+} from './autofill/cells';
+export {
   MAX_MAP_HEIGHT,
   MAX_MAP_WIDTH,
-  parseAutoIdNumber,
-  type PlaceValue,
-  type ProjectedLinkedRow,
-  toNumericValue,
-} from './autofill/autofill-01';
-export {
-  backfillAutoIds,
-  classifyAutofillRowState,
-  computeAutofillConfigRevision,
-  computeAutofillInputHash,
-  detectAutofillColumnCycles,
   escapeSvgText,
-  evaluateConditionalColor,
-  extractConditionalColorDependencies,
-  matchesCondition,
   parsePlaceValue,
   projectMapView,
   quantizePlaceValue,
   renderMapSvg,
-  sanitizeHttpUrl,
-} from './autofill/autofill-02';
+  type MapClusterProjection,
+  type MapPinProjection,
+  type MapViewConfig,
+  type MapViewProjection,
+} from './autofill/map';
 export {
-  buildAutofillPrompt,
-  coerceAutofillOutput,
   createLocalPreviewAutofillProvider,
   createOpenAiCompatibleAutofillProvider,
-  planAutofillColumn,
-  runAutofillColumn,
-} from './autofill/autofill-03';
-export {
-  extractLinkedViewDependencies,
-  projectDashboardView,
-  projectFeedView,
-  resolveLinkedView,
-} from './autofill/autofill-04';
+} from './autofill/providers';

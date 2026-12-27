@@ -360,6 +360,7 @@
         "source-hash:partition:edge-crypto",
         "source-hash:partition:edge-csv",
         "source-hash:partition:edge-zip",
+        "source-hash:partition:engine-kit",
         "source-hash:partition:labs-calc",
         "source-hash:tsconfig"
       ],
@@ -899,6 +900,7 @@
       "dependsOn": [
         "source-hash:partition:edge-cron",
         "source-hash:partition:edge-crypto",
+        "source-hash:partition:engine-kit",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -997,7 +999,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:database-records",
-        "source-hash:partition:engine-kit",
         "source-hash:tsconfig"
       ],
       "inputs": [

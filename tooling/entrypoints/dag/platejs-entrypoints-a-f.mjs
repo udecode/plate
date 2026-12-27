@@ -128,7 +128,7 @@ export const platejsEntrypointsAF = {
   'database/records': headless(
     directory(
       'features/database/records',
-      ['edge-crypto', 'edge-csv', 'edge-zip', 'labs/calc'],
+      ['edge-crypto', 'edge-csv', 'edge-zip', 'engine-kit', 'labs/calc'],
       [],
       { edgeSafe: true }
     )
@@ -297,7 +297,7 @@ export const platejsEntrypointsAF = {
   'labs/database/automations': headless(
     directory(
       'features/database/automations',
-      ['edge-cron', 'edge-crypto'],
+      ['edge-cron', 'edge-crypto', 'engine-kit'],
       [],
       { edgeSafe: true }
     )
