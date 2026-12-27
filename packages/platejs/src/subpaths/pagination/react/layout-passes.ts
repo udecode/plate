@@ -252,11 +252,14 @@ function solveWithLazyLineProbing(params: {
     if (Math.abs(cached.naturalHeight - item.height) > 1) return;
     if (cached.probed === null) {
       negProbed.add(i);
+      item.splittable = false;
+      item.syntheticLineHeight = undefined;
       return;
     }
     if (!item.lines) {
       item.lines = cached.probed.lines;
       item.splittable = true;
+      item.syntheticLineHeight = undefined;
       item.containerPadTop = cached.probed.containerPadTop;
       item.containerPadBottom = cached.probed.containerPadBottom;
     }
@@ -349,7 +352,10 @@ function solveWithLazyLineProbing(params: {
         const spanTop = Math.min(top, prevBottom);
         if (bottom < visStartY || spanTop > visEndY) continue;
       }
-      if (!isLineSplittableEl(resolveBlockEl(i), item)) continue;
+      const el = resolveBlockEl(i);
+      if (!el || (!hasSyntheticBreak && !isLineSplittableEl(el, item))) {
+        continue;
+      }
       toProbe.push(i);
     }
     if (toProbe.length === 0) break;
@@ -361,9 +367,10 @@ function solveWithLazyLineProbing(params: {
       const el = resolveBlockEl(idx);
       const item = items[idx];
       const needOffsets = Boolean(item.footnotes?.length);
-      const probed = el
-        ? probeBlockLineMetrics(el, zoom, { needOffsets })
-        : null;
+      const probed =
+        el && isLineSplittableEl(el, item)
+          ? probeBlockLineMetrics(el, zoom, { needOffsets })
+          : null;
       if (!probed || probed.lines.length < 2) {
         if (el) {
           probedLines.set(item.key, {
@@ -372,11 +379,23 @@ function solveWithLazyLineProbing(params: {
           });
           negProbed.add(idx);
         }
+        const hadSyntheticBreak = Boolean(
+          placements[idx]?.lineBreaks.some((lb) => lb.synthetic)
+        );
+        if (item.splittable || item.syntheticLineHeight !== undefined) {
+          item.splittable = false;
+          item.syntheticLineHeight = undefined;
+        }
+        if (hadSyntheticBreak) {
+          if (idx < firstProbed) firstProbed = idx;
+          if (idx > lastProbed) lastProbed = idx;
+        }
         continue;
       }
       item.height = probed.naturalHeight;
       item.lines = probed.lines;
       item.splittable = true;
+      item.syntheticLineHeight = undefined;
       item.containerPadTop = probed.containerPadTop;
       item.containerPadBottom = probed.containerPadBottom;
       probedLines.set(item.key, {
@@ -1304,7 +1323,8 @@ export function runUnifiedLayoutPass(
   } else {
     tableMetaByKey.clear();
   }
-  if (editable.querySelector('table')) {
+  const hasAnyTable = Boolean(editable.querySelector('table'));
+  if (hasAnyTable) {
     for (const [idx, el] of mountedByIndex) {
       const rect = mountedRects.get(idx);
       const meta = rect ? measureTableMeta(el, rect, zoom) : null;
@@ -1478,7 +1498,9 @@ export function runUnifiedLayoutPass(
       el.getAttribute('data-void') !== 'true' &&
       el.getAttribute('contenteditable') !== 'false' &&
       el.tagName !== 'HR' &&
-      el.tagName !== 'TABLE'
+      el.tagName !== 'TABLE' &&
+      (!hasAnyTable || el.querySelector('table') === null) &&
+      Boolean(el.textContent?.trim().length)
         ? resolveMountedLineHeight(el)
         : undefined;
     const canMountedSplit =
