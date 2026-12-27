@@ -858,7 +858,7 @@ export function E2eeRoomConsole({
   onResolveConflict?: () => void;
   onSync: () => void;
   room: E2eeRoom;
-  syncState?: 'conflict' | 'idle' | 'synced';
+  syncState?: 'conflict' | 'idle' | 'synced' | 'syncing';
   syncing: boolean;
 }) {
   const [envelopes, setEnvelopes] = React.useState<Envelopes>([]);
@@ -1137,9 +1137,21 @@ export function E2eeRoomConsole({
       </div>
 
       {syncState === 'synced' && (
-        <span className="inline-flex h-7 items-center gap-1 px-1.5 text-xs font-medium text-muted-foreground sm:hidden">
+        <span
+          className="inline-flex h-7 items-center gap-1 px-1.5 text-xs font-medium text-muted-foreground sm:hidden"
+          data-sync-state="synced"
+        >
           <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
           Synced
+        </span>
+      )}
+      {syncState === 'syncing' && (
+        <span
+          className="inline-flex h-7 items-center gap-1 px-1.5 text-xs font-medium text-muted-foreground sm:hidden"
+          data-sync-state="syncing"
+        >
+          <Loader2Icon className="size-3.5 animate-spin text-muted-foreground" />
+          Syncing…
         </span>
       )}
       {syncState === 'conflict' && (
@@ -1687,14 +1699,25 @@ export function E2eeRoomConsole({
         <span
           className="hidden h-8 items-center justify-end gap-1.5 pe-1.5 text-sm font-medium text-muted-foreground sm:inline-flex sm:min-w-44"
           data-local-sync-action="sync-relay"
+          data-sync-state="synced"
         >
           <CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" />
           Synced
+        </span>
+      ) : syncState === 'syncing' ? (
+        <span
+          className="hidden h-8 items-center justify-end gap-1.5 pe-1.5 text-sm font-medium text-muted-foreground sm:inline-flex sm:min-w-44"
+          data-local-sync-action="sync-relay"
+          data-sync-state="syncing"
+        >
+          <Loader2Icon className="size-4 animate-spin text-muted-foreground" />
+          Syncing…
         </span>
       ) : syncState === 'conflict' ? (
         <Button
           className="hidden justify-end ps-2 pe-1.5 font-medium text-foreground hover:bg-transparent has-[>svg]:ps-2 has-[>svg]:pe-1.5 sm:inline-flex sm:min-w-44"
           data-local-sync-action="sync-relay"
+          data-sync-state="conflict"
           disabled={busy}
           onClick={onResolveConflict ?? onSync}
           size="sm"
@@ -1711,6 +1734,7 @@ export function E2eeRoomConsole({
         <Button
           className="h-10 w-full sm:h-8 sm:w-auto sm:min-w-44"
           data-local-sync-action="sync-relay"
+          data-sync-state="idle"
           disabled={busy}
           onClick={onSync}
           size="sm"

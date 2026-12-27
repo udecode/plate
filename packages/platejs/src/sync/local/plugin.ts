@@ -38,6 +38,9 @@ import type {
 
 const noop = () => undefined;
 
+const AUTO_FLUSH_DEBOUNCE_MS = 80;
+const AUTO_FLUSH_MAX_WAIT_MS = 250;
+
 const LOCAL_SYNC_CAPABILITY_ID =
   /*#__PURE__*/
   Symbol.for('platejs.vnext.localSync');
@@ -87,6 +90,19 @@ function createDefaultLocalSyncApi(
   let phaseError: Error | undefined;
   const seenEnvs = new Set<string>();
   const enqueueRelay = createAsyncQueue();
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  let flushMaxTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearFlushTimers = () => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (flushMaxTimer !== null) {
+      clearTimeout(flushMaxTimer);
+      flushMaxTimer = null;
+    }
+  };
 
   const buildStatus = (): LocalSyncStatus => {
     const common = {
@@ -251,6 +267,28 @@ function createDefaultLocalSyncApi(
     });
   });
 
+  const runAutoFlush = () => {
+    clearFlushTimers();
+    if (destroyed) return;
+    void readyP
+      .then(async () => {
+        if (destroyed) return;
+        await oplog.flush();
+        notify();
+      })
+      .catch(noop);
+  };
+
+  const scheduleFlush = () => {
+    if (destroyed) return;
+    notify();
+    if (flushTimer !== null) clearTimeout(flushTimer);
+    flushTimer = setTimeout(runAutoFlush, AUTO_FLUSH_DEBOUNCE_MS);
+    if (flushMaxTimer === null) {
+      flushMaxTimer = setTimeout(runAutoFlush, AUTO_FLUSH_MAX_WAIT_MS);
+    }
+  };
+
   const api: LocalSyncApi = {
     compact: afterReady(async (o?: OplogCompactOptions) => {
       const r = await oplog.compact(o);
@@ -260,6 +298,7 @@ function createDefaultLocalSyncApi(
     conflicts: () => [...conflictItems],
     export: afterReady((m: OplogExportMode) => oplog.export(m)),
     flush: afterReady(async () => {
+      clearFlushTimers();
       await oplog.flush();
       await enqueueRelay(pullRelay);
       notify();
@@ -342,10 +381,12 @@ function createDefaultLocalSyncApi(
     api,
     destroy: () => {
       destroyed = true;
+      clearFlushTimers();
       relayUnsub?.();
       oplog.destroy();
     },
     oplog,
+    scheduleFlush,
   };
 }
 
@@ -354,7 +395,10 @@ function createLocalSyncCapability(
 ): CapabilitySlot<{ readonly oplog: InternalOplog }, LocalSyncApi> {
   return {
     createSessionState: (host) => {
-      const { api, destroy, oplog } = createDefaultLocalSyncApi(options, host);
+      const { api, destroy, oplog, scheduleFlush } = createDefaultLocalSyncApi(
+        options,
+        host
+      );
       host.registerPort(LOCAL_SYNC_INTERNAL_PORT, api);
       return {
         api,
@@ -369,6 +413,7 @@ function createLocalSyncCapability(
             oplog.reseedInitialDocument(host.getValue());
           } else {
             oplog.recordSessionCommit(host.getValue());
+            scheduleFlush();
           }
         },
         onDestroy: destroy,

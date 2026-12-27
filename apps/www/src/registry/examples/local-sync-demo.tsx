@@ -14,6 +14,7 @@ import {
   type Path,
   isTextNode,
   nodeText,
+  sameValue,
   textInsert,
   valueGet,
   decorationFacet,
@@ -336,8 +337,15 @@ type Room = Awaited<ReturnType<typeof boot>>;
 export default function LocalSyncDemo(): React.ReactNode {
   const [room, setRoom] = React.useState<Room>();
   const [docId, setDocId] = React.useState<string>(LOCAL_SYNC_DOCS[0].docId);
-  const [online, setOnline] = React.useState({ ipad: false, laptop: false });
-  const [syncing, setSyncing] = React.useState(false);
+  const [online, setOnline] = React.useState<Record<DeviceId, boolean>>({
+    ipad: false,
+    laptop: false,
+  });
+  const onlineRef = React.useRef<Record<DeviceId, boolean>>({
+    ipad: false,
+    laptop: false,
+  });
+  const [syncingCount, setSyncingCount] = React.useState(0);
 
   React.useEffect(() => {
     let active = true;
@@ -353,19 +361,27 @@ export default function LocalSyncDemo(): React.ReactNode {
   const doc = room.docs.find((d) => d.docId === docId) ?? room.docs[0];
   // Devices flush in order: syncing Field iPad first lands its edit on the Laptop as a cold-merge conflict.
   const connect = (ids: ReadonlyArray<'ipad' | 'laptop'>, next: boolean) => {
-    setSyncing(true);
+    setSyncingCount((count) => count + 1);
     void (async () => {
       for (const id of ids) room.setOffline(id, !next);
-      const patch = Object.fromEntries(ids.map((id) => [id, next]));
-      setOnline((prev) => ({ ...prev, ...patch }));
+      const nextOnline = {
+        ...onlineRef.current,
+        ...Object.fromEntries(ids.map((id) => [id, next])),
+      } as Record<DeviceId, boolean>;
+      onlineRef.current = nextOnline;
+      setOnline(nextOnline);
       if (!next) return;
-      for (const id of ids) {
+      const flushOrder: DeviceId[] = [...ids];
+      for (const { id } of LOCAL_SYNC_DEVICES) {
+        if (nextOnline[id] && !flushOrder.includes(id)) flushOrder.push(id);
+      }
+      for (const id of flushOrder) {
         for (const { devices } of room.docs) {
           const ed = devices.find((d) => d.id === id)?.editor;
           if (ed) await localSyncFlush(ed);
         }
       }
-    })().finally(() => setSyncing(false));
+    })().finally(() => setSyncingCount((count) => Math.max(0, count - 1)));
   };
 
   return (
@@ -377,7 +393,7 @@ export default function LocalSyncDemo(): React.ReactNode {
           onActiveDocChange={setDocId}
           online={online}
           room={room}
-          syncing={syncing}
+          syncing={syncingCount > 0}
         />
       </div>
     </div>
@@ -407,7 +423,61 @@ function RoomStage({
   const conflicts = useLocalSyncConflicts(laptopSync);
   const reviewing = conflicts.length > 0;
   const allOnline = online.laptop && online.ipad;
-  const syncState = reviewing ? 'conflict' : allOnline ? 'synced' : 'idle';
+  const [converged, setConverged] = React.useState(false);
+  const [settling, setSettling] = React.useState(false);
+
+  React.useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const check = () =>
+      room.docs.every(({ devices }) => {
+        const first = valueGet(devices[0].editor);
+
+        return devices
+          .slice(1)
+          .every(({ editor }) => sameValue(first, valueGet(editor)));
+      });
+    const update = (fromCommit: boolean) => {
+      const same = check();
+      setConverged(same);
+      if (same) {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        setSettling(false);
+      } else if (fromCommit && allOnline) {
+        setSettling(true);
+        if (timer !== null) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          setSettling(false);
+        }, 1500);
+      }
+    };
+
+    update(false);
+    const stops = room.docs.flatMap(({ devices }) =>
+      devices.flatMap(({ editor }) => [
+        editor.subscribeCommit(() => update(true)),
+        localSyncSubscribe(editor, () => update(false)),
+      ])
+    );
+
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      for (const stop of stops) stop();
+    };
+  }, [allOnline, room]);
+
+  const syncState = reviewing
+    ? 'conflict'
+    : !allOnline
+      ? 'idle'
+      : converged && !syncing
+        ? 'synced'
+        : syncing || settling
+          ? 'syncing'
+          : 'idle';
   const [outcomesByDoc, setOutcomesByDoc] = React.useState<
     Readonly<Record<string, ResolutionOutcome | null>>
   >({});

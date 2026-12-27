@@ -86,10 +86,19 @@ export function createInternalLocalOplog(
 
   let initial: OplogState = { counter: 0, doc: cloneValue(currentDoc), vv: {} };
   let base: Pick<OplogState, 'doc' | 'vv'> = initial;
+  const ancestors: Array<Pick<OplogState, 'doc' | 'vv'>> = [initial];
+  const rememberAncestor = (entry: Pick<OplogState, 'doc' | 'vv'>) => {
+    const snap = { doc: cloneValue(entry.doc), vv: { ...entry.vv } };
+    const idx = ancestors.findIndex((a) => sameValue(a.vv, snap.vv));
+    if (idx !== -1) ancestors.splice(idx, 1);
+    ancestors.push(snap);
+    if (ancestors.length > 32) ancestors.splice(1, ancestors.length - 32);
+  };
   let flushed = initial;
   let counter = 0;
   let storageSeq = 0;
   let localCommits = 0;
+  let flushedCommits = 0;
   let destroyed = false;
   let adopting = false;
   const pendingRelay: EncryptedEnvelope[] = [];
@@ -437,6 +446,7 @@ export function createInternalLocalOplog(
           if (live) currentDoc = cloneValue(live);
         }
         base = flushed;
+        rememberAncestor(flushed);
       }
       return hydrated
         ? { document: cloneValue(currentDoc), hydrated: true as const }
@@ -469,6 +479,7 @@ export function createInternalLocalOplog(
       localCommits += 1;
       vv[peer] = Math.max(vvSeq(vv, peer), counter);
       base = { doc: cloned, vv: { ...vv } };
+      rememberAncestor(base);
     },
     compact: (opts) =>
       enqueueOp(async () => {
@@ -510,33 +521,54 @@ export function createInternalLocalOplog(
     flush: () =>
       enqueueOp(async () => {
         if (destroyed) return;
-        const startCommits = localCommits;
-        const live = readLive();
-        const nextDoc = live ? cloneValue(live) : currentDoc;
-        const nextCtr = Math.max(counter, vvSeq(vv, peer)) + 1;
-        const next = {
-          counter: nextCtr,
-          doc: nextDoc,
-          vv: { ...vv, [peer]: nextCtr },
-        };
-        const bytes = await encodeFrame('update', next);
-        if (destroyed) return;
-        await storage.save(
-          [
-            ...opsPrefix,
-            `${peer}:${String((storageSeq += 1)).padStart(12, '0')}`,
-          ],
-          bytes
-        );
-        if (destroyed) return;
-        flushed = next;
-        if (localCommits === startCommits) currentDoc = nextDoc;
-        counter = nextCtr + (localCommits - startCommits);
-        vv[peer] = counter;
+        const shouldWrite =
+          localCommits > flushedCommits ||
+          (!host && storageSeq === 0 && Object.keys(vv).length === 0);
+        let parsedEnv: EncryptedEnvelope | null = null;
+        if (shouldWrite) {
+          const startCommits = localCommits;
+          const live = readLive();
+          const nextDoc = live ? cloneValue(live) : currentDoc;
+          const nextCtr = Math.max(counter, vvSeq(vv, peer)) + 1;
+          const next = {
+            counter: nextCtr,
+            doc: nextDoc,
+            vv: { ...vv, [peer]: nextCtr },
+          };
+          const bytes = await encodeFrame('update', next);
+          if (destroyed) return;
+          await storage.save(
+            [
+              ...opsPrefix,
+              `${peer}:${String((storageSeq += 1)).padStart(12, '0')}`,
+            ],
+            bytes
+          );
+          if (destroyed) return;
+          flushed = next;
+          flushedCommits = startCommits;
+          rememberAncestor(next);
+          if (localCommits === startCommits) currentDoc = nextDoc;
+          counter = nextCtr + (localCommits - startCommits);
+          vv[peer] = counter;
+          const parsed = parseJson(bytes);
+          if (isEnvLike(parsed)) parsedEnv = parsed;
+        }
         const relay = options.e2ee?.relay;
         if (relay) {
-          const parsed = parseJson(bytes);
-          if (isEnvLike(parsed)) pendingRelay.push(parsed);
+          if (parsedEnv) {
+            const last = pendingRelay.at(-1);
+            if (
+              last &&
+              last.kind === 'inc' &&
+              parsedEnv.kind === 'inc' &&
+              last.epochId === parsedEnv.epochId
+            ) {
+              pendingRelay[pendingRelay.length - 1] = parsedEnv;
+            } else {
+              pendingRelay.push(parsedEnv);
+            }
+          }
           while (pendingRelay.length) {
             if (destroyed) break;
             try {
@@ -576,10 +608,16 @@ export function createInternalLocalOplog(
               const inc = srcVec(d);
               const w = concWinner(preVv, inc);
               if (w) {
-                mergeBase =
-                  [flushed, stagedBase].find((s) =>
-                    vvDominates(s.vv, inc, false)
-                  )?.doc ?? initial.doc;
+                const vvSum = (v: VersionVector) =>
+                  Object.values(v).reduce((sum, n) => sum + n, 0);
+                const best = [flushed, stagedBase, ...ancestors]
+                  .filter((s) => vvDominates(s.vv, inc, false))
+                  .reduce<Pick<OplogState, 'doc' | 'vv'> | undefined>(
+                    (acc, cur) =>
+                      !acc || vvSum(cur.vv) > vvSum(acc.vv) ? cur : acc,
+                    undefined
+                  );
+                mergeBase = best?.doc ?? initial.doc;
                 const [cs, merged] =
                   strategy === 'auto' && w === 'remote'
                     ? mergeBlocks(mergeBase, doc, stagedDoc)
@@ -664,6 +702,8 @@ export function createInternalLocalOplog(
             };
           }
           base = stagedBase;
+          rememberAncestor(stagedBase);
+          rememberAncestor({ doc: stagedDoc, vv: res[1].vv });
         }
         return appliedCount
           ? { ...baseRes(), appliedCount, status: 'imported' }
@@ -722,7 +762,9 @@ export function createInternalLocalOplog(
       currentDoc = next;
       initial = { counter: 0, doc: cloneValue(next), vv: {} };
       base = initial;
+      ancestors.splice(0, ancestors.length, initial);
       flushed = initial;
+      flushedCommits = 0;
     },
     versionVector: () => ({ ...vv }),
   };
