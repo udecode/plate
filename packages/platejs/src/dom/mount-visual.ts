@@ -26,6 +26,7 @@ export interface MountCtx {
   readonly options: T.MountOptions;
   readonly parentEditor: C.Editor | undefined;
   pendingRefresh: number[] | true | null;
+  reconciling: boolean;
   refresh: (opts?: {
     readonly blockIndices?: readonly number[];
     readonly filter?: (index: number, block: C.Descendant) => boolean;
@@ -157,9 +158,16 @@ export function createMountRefresh(m: MountCtx) {
   const { blockAt, editor, getKids, resolveKey, root, slotView } = m;
   const isVirt = Boolean(slotView.isVirtualized);
   const { getBlockElement, getMountedCount, patchBlock } = slotView;
+  type RefreshOpts = Parameters<MountCtx['refresh']>[0];
+  let queued: RefreshOpts[] | null = null;
+  const defer = (rawIdx?: readonly number[], all?: boolean) => {
+    m.pendingRefresh =
+      all || !rawIdx || m.pendingRefresh === true
+        ? true
+        : [...(m.pendingRefresh ?? []), ...rawIdx];
+  };
 
-  return (opts?: Parameters<MountCtx['refresh']>[0]) => {
-    if (m.destroyed) return;
+  const runRefresh = (opts?: RefreshOpts) => {
     m.inputController.observer.ignore(() => {
       const remount = () => {
         slotView.mountAll(getKids(), resolveKey, C.chunksGet(editor, root));
@@ -176,10 +184,7 @@ export function createMountRefresh(m: MountCtx) {
       const { blockIndices: rawIdx, filter: pred } = opts ?? {};
       if (rawIdx && !rawIdx.length) return;
       if (!pred && m.syncedDocVersion !== editor.state.docVersion) {
-        m.pendingRefresh =
-          !rawIdx || m.pendingRefresh === true
-            ? true
-            : [...(m.pendingRefresh ?? []), ...rawIdx];
+        defer(rawIdx);
         return;
       }
       const idxSet = rawIdx ? new Set(rawIdx) : null;
@@ -227,6 +232,27 @@ export function createMountRefresh(m: MountCtx) {
         );
       }
     });
+  };
+
+  return (opts?: RefreshOpts) => {
+    if (m.destroyed) return;
+    if (m.reconciling) {
+      if (queued) queued.push(opts);
+      else if (!opts?.blockIndices || opts.blockIndices.length) {
+        defer(opts?.blockIndices, opts?.remount);
+      }
+      return;
+    }
+    const q: RefreshOpts[] = [];
+    queued = q;
+    m.reconciling = true;
+    try {
+      runRefresh(opts);
+      while (!m.destroyed && q.length) runRefresh(q.shift());
+    } finally {
+      queued = null;
+      m.reconciling = false;
+    }
   };
 }
 

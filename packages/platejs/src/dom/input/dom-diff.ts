@@ -5,7 +5,7 @@ import * as IH from '../input-helpers';
 import { getContentContainer } from '../render/dom-queries';
 import { computeTextDiff } from '../render/leaf-patcher';
 import type * as T from '../types';
-import { fromDOMPoint, getDeco } from './points';
+import { fromDOMPoint, getDeco, stripZW } from './points';
 
 export interface TextDelta {
   readonly deleted: number;
@@ -57,9 +57,6 @@ export function computeTextDelta(
   return { deleted: remLen, inserted: insert, start: prefix };
 }
 
-const stripSentinel = (raw: string): string =>
-  raw.includes('\uFEFF') ? raw.replaceAll('\uFEFF', '') : raw;
-
 /**
  * Reads the logical model text of a live DOM Text node, stripping zero-width sentinels
  * and the synthetic trailing '\n' emitted for trailing soft-break leaves (`data-editor-length`).
@@ -68,7 +65,7 @@ export function readLogicalLeafText(
   textNode: Text,
   expectedText: string
 ): { readonly hasTrailingSentinel: boolean; readonly text: string } {
-  const raw = stripSentinel(textNode.data);
+  const raw = stripZW(textNode.data);
   const parent = textNode.parentElement;
   const lenAttr = parent ? getAttr(parent, 'data-editor-length') : null;
   if (lenAttr === '0') {
@@ -97,61 +94,52 @@ export function resolveLeafTextSliceBounds(
   const leafHost =
     textNode.parentElement?.closest<HTMLElement>('[data-editor-string]') ??
     textNode.parentElement?.closest<HTMLElement>('[data-editor-node="text"]');
-  if (!leafHost || !editable.contains(leafHost)) {
-    let beforeLen = 0;
-    let afterLen = 0;
-    let count = 1;
-    for (
-      let prev = textNode.previousSibling;
-      prev?.nodeType === 3;
-      prev = prev.previousSibling
-    ) {
-      beforeLen += stripSentinel((prev as Text).data).length;
-      count += 1;
-    }
-    for (
-      let next = textNode.nextSibling;
-      next?.nodeType === 3;
-      next = next.nextSibling
-    ) {
-      afterLen += stripSentinel((next as Text).data).length;
-      count += 1;
-    }
-    if (count <= 1) return [0, leafLength];
-    const s = Math.max(0, Math.min(leafLength, startOffset || beforeLen));
-    return [s, Math.max(s, leafLength - afterLen)];
-  }
-  let seenSelf = false;
   let beforeLen = 0;
   let afterLen = 0;
-  let textCount = 0;
-  const walk = (n: Node) => {
-    if (n === textNode) {
-      seenSelf = true;
-      textCount += 1;
-      return;
+  let count = 0;
+  if (!leafHost || !editable.contains(leafHost)) {
+    count = 1;
+    for (
+      let n = textNode.previousSibling;
+      n?.nodeType === 3;
+      n = n.previousSibling
+    ) {
+      beforeLen += stripZW((n as Text).data).length;
+      count += 1;
     }
-    if (n.nodeType === 3) {
-      const len = stripSentinel((n as Text).data).length;
-      if (seenSelf) afterLen += len;
-      else beforeLen += len;
-      textCount += 1;
-      return;
+    for (let n = textNode.nextSibling; n?.nodeType === 3; n = n.nextSibling) {
+      afterLen += stripZW((n as Text).data).length;
+      count += 1;
     }
-    if (n.nodeType !== 1) return;
-    const el = n as Element;
-    if (isSkippedFallbackEl(el, editable, foreignSurfaces)) return;
-    for (const ch of el.childNodes) walk(ch);
-  };
-  walk(leafHost);
-  if (textCount <= 1) return [0, leafLength];
+  } else {
+    let seenSelf = false;
+    const walk = (n: Node) => {
+      if (n === textNode) {
+        seenSelf = true;
+        count += 1;
+      } else if (n.nodeType === 3) {
+        const len = stripZW((n as Text).data).length;
+        if (seenSelf) afterLen += len;
+        else beforeLen += len;
+        count += 1;
+      } else if (
+        n.nodeType === 1 &&
+        !isSkippedFallbackEl(n as Element, editable, foreignSurfaces)
+      ) {
+        for (const ch of n.childNodes) walk(ch);
+      }
+    };
+    walk(leafHost);
+  }
+  if (count <= 1) return [0, leafLength];
   const s = Math.max(0, Math.min(leafLength, startOffset || beforeLen));
-  const e = Math.max(s, leafLength - afterLen);
-  return [s, e];
+  return [s, Math.max(s, leafLength - afterLen)];
 }
 
 const IGNORED_SEL =
   '[data-editor-root-chrome-ignore],[data-editor-decoration-widget],[data-editor-decoration-replace],[data-editor-decoration-block],[data-editor-placeholder],[data-editor-placeholder-anchor],[data-editor-node-selection-ime],[data-editor-page-gap-row],[data-editor-table-header-mirror]';
+const REMOVED_SKIP_SEL =
+  '[data-editor-root-chrome-ignore],[data-editor-decoration-widget],[data-editor-placeholder-anchor],[data-editor-page-gap-row],[data-editor-table-header-mirror]';
 
 const isIgnoredMutationTarget = (
   editable: HTMLElement,
@@ -175,17 +163,14 @@ const isIgnoredMutationTarget = (
   if (!el || el === editable) return false;
   if (el.closest(IGNORED_SEL)) return true;
   const nearest = el.closest<HTMLElement>(
-    '[data-widget-portal],[data-widget-content]'
+    '[data-widget-portal],[data-widget-content],[data-editor-content-slice]'
   );
-  if (
+  return Boolean(
     nearest &&
     editable.contains(nearest) &&
     hasAttr(nearest, 'data-widget-portal') &&
     !hasAttr(nearest, 'data-widget-content')
-  ) {
-    return true;
-  }
-  return false;
+  );
 };
 
 /** Classifies a batch of MutationRecords into dirty text nodes, dirty block indices, and structural breaks. */
@@ -235,15 +220,9 @@ export function collectDirtyDOMMutations(
       }
       for (const n of rec.removedNodes) {
         const el = elOf(n);
-        if (
-          !el ||
-          (!hasAttr(el, 'data-editor-root-chrome-ignore') &&
-            !hasAttr(el, 'data-editor-decoration-widget') &&
-            !hasAttr(el, 'data-editor-placeholder-anchor') &&
-            !hasAttr(el, 'data-editor-page-gap-row') &&
-            !hasAttr(el, 'data-editor-table-header-mirror'))
-        ) {
+        if (!el || !el.matches(REMOVED_SKIP_SEL)) {
           relevant = true;
+          break;
         }
       }
       if (relevant) markNode(rec.target, true);
@@ -346,7 +325,15 @@ export function collectLeafOwnedDomTexts(
     return out;
   }
 
-  // Multi-leaf / nested block walk: map each owned text host or bare text node via fromDOMPoint.
+  const keyToPath = new Map<string, C.Path>();
+  for (const [leaf, rel] of C.nodeTexts([blockModel])) {
+    const k = C.nodeKey(editor, leaf, root);
+    if (k !== undefined) {
+      keyToPath.set(String(k), [blockIndex, ...rel.slice(1)]);
+    }
+  }
+
+  // Multi-leaf / nested block walk: map each owned text host by key (or fallback to fromDOMPoint).
   const leafBuckets = new Map<string, { path: C.Path; text: string }>();
   const visit = (node: Node) => {
     if (node.nodeType === 3) {
@@ -396,14 +383,19 @@ export function collectLeafOwnedDomTexts(
       }
     }
     if (getAttr(el, 'data-editor-node') === 'text') {
-      const firstText =
-        el.querySelector('[data-editor-string]')?.firstChild ?? el.firstChild;
-      const pt = firstText
-        ? fromDOMPoint(editable, blockAt, firstText, 0)
-        : null;
-      if (pt) {
-        const key = pt.path.join(',');
-        const leaf = C.nodeGet(editor, pt.path, root);
+      const attrKey = getAttr(el, 'data-editor-node-key');
+      const keyPath = attrKey ? keyToPath.get(attrKey) : undefined;
+      let path = keyPath;
+      if (!path) {
+        const firstText =
+          el.querySelector('[data-editor-string]')?.firstChild ?? el.firstChild;
+        path = firstText
+          ? fromDOMPoint(editable, blockAt, firstText, 0)?.path
+          : undefined;
+      }
+      if (path) {
+        const key = path.join(',');
+        const leaf = C.nodeGet(editor, path, root);
         const owned = collectOwnedTextIn(
           el,
           editable,
@@ -412,13 +404,25 @@ export function collectLeafOwnedDomTexts(
         );
         const prev = leafBuckets.get(key);
         if (prev) prev.text += owned;
-        else leafBuckets.set(key, { path: pt.path, text: owned });
+        else leafBuckets.set(key, { path, text: owned });
         return;
       }
     }
     for (const ch of el.childNodes) visit(ch);
   };
-  visit(getContentContainer(blockEl));
+  const content = getContentContainer(blockEl);
+  const visitedContent = content.isConnected && blockEl.contains(content);
+  if (visitedContent) visit(content);
+  for (const sliceEl of blockEl.querySelectorAll(
+    '[data-editor-content-slice="true"]'
+  )) {
+    if (
+      sliceEl.closest('[data-widget-key]') === blockEl &&
+      (!visitedContent || !content.contains(sliceEl))
+    ) {
+      visit(sliceEl);
+    }
+  }
   for (const { path, text } of leafBuckets.values()) record(path, text);
   return out;
 }

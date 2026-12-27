@@ -10,6 +10,7 @@ import {
 import type { Editor as CoreEditor } from '../core';
 import { getEditableElement, getEditorRootElement } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { isFunction } from '../core/plugin-utils';
 import {
   type EditorPresentationAreasSnapshot,
   FollowCaretContext,
@@ -26,6 +27,7 @@ import {
   useDomRuntimeValue,
   useIsomorphicLayoutEffect,
 } from './dom-state';
+import { assignRef } from './plate-view-shared';
 import type { Editor } from './types';
 
 /** Merges multiple React callback and object refs into a single stable ref callback. */
@@ -39,11 +41,9 @@ export function useComposedRef<T>(
 
   const attach = (ref: Ref<T> | undefined, node: T) => {
     if (!ref) return;
-    if (typeof ref === 'function') {
-      const fn = ref(node);
-      if (typeof fn === 'function') cleanups.current.set(ref, fn);
-      else cleanups.current.delete(ref);
-    } else (ref as { current: T | null }).current = node;
+    const fn = assignRef(ref, node);
+    if (isFunction(fn)) cleanups.current.set(ref, fn);
+    else cleanups.current.delete(ref);
   };
   const detach = (ref: Ref<T> | undefined) => {
     if (!ref) return;
@@ -51,8 +51,7 @@ export function useComposedRef<T>(
     if (fn) {
       cleanups.current.delete(ref);
       fn();
-    } else if (typeof ref === 'function') ref(null);
-    else (ref as { current: T | null }).current = null;
+    } else assignRef(ref, null);
   };
 
   useIsomorphicLayoutEffect(() => {

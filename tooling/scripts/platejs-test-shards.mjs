@@ -14,6 +14,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'edge-crypto',
       'edge-csv',
       'edge-zip',
+      'engine-kit',
       'external-text-host',
       'history',
       'interchange',
@@ -24,6 +25,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'outline',
       'react',
       'react-core',
+      'react-external-text',
       'search',
       'spatial',
       'test',
@@ -143,6 +145,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'workspace-skeleton',
       'workspace-synced-block',
       'workspace-transclusion',
+      'workspace-values',
     ],
   }),
   Object.freeze({

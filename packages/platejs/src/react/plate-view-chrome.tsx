@@ -457,7 +457,7 @@ const attachEmptyDocInsert = (
   });
 };
 
-const attachPreviewWriteGuard = (
+export const attachPreviewWriteGuard = (
   el: HTMLElement,
   previewRef: { readonly current: boolean },
   addListener: (
@@ -475,9 +475,7 @@ const attachPreviewWriteGuard = (
       const mod = ctrlKey || metaKey;
       const low = key.toLowerCase();
       const editing =
-        key === 'Backspace' ||
-        key === 'Delete' ||
-        key === 'Enter' ||
+        /^(Backspace|Delete|Enter)$/.test(key) ||
         (!mod && key.length === 1) ||
         (mod && !altKey && (low === 'x' || low === 'v')) ||
         (ctrlKey && !metaKey && !altKey && /^[hdkot]$/.test(low));

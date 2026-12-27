@@ -4,6 +4,7 @@ import {
   unwrapParentEditor,
 } from '../../core/commit-pipeline';
 import { getOrInit, makeSub } from '../../core/plugin-utils';
+import { getFlatTreeParentElement } from '../clip-rect';
 import { elOf } from '../dom-tree';
 import {
   classifyEditableTarget,
@@ -271,6 +272,27 @@ export function registerMountedRootEditable(
 
 export const getDocumentSelection = (d: Document) =>
   d.defaultView?.getSelection?.() ?? d.getSelection?.() ?? null;
+export function keepsSelectionVisibleTarget(
+  target: EventTarget | null | undefined,
+  editable?: HTMLElement | null
+): boolean {
+  for (
+    let cur: Element | null = elOf(target);
+    cur;
+    cur = getFlatTreeParentElement(cur)
+  ) {
+    if (cur.hasAttribute('data-editor-keep-selection-visible')) return true;
+    if (
+      editable &&
+      !editable.contains(cur) &&
+      cur.getAttribute('data-editor') === 'true'
+    ) {
+      return false;
+    }
+  }
+  return false;
+}
+
 export const isEventOwnedByEditable = (el: El, t: EventTarget | null) => {
   const near = elOf(t)?.closest('[data-editor="true"]');
   return !near || near === el;

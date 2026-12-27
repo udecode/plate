@@ -25,10 +25,13 @@ import {
   selectionGet,
   type TextNode,
 } from '../core';
+import { isObj, isString } from '../core/plugin-utils';
 import {
   ElementContext,
   ElementProvider,
   getPathSelectionKind,
+  NOOP,
+  normalizeRoot,
   PortalViewDispatcherContext,
 } from './plate-view-shared';
 import { useComposedRef } from './refs';
@@ -109,7 +112,7 @@ export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
   readonly style?: CSSProperties;
 }
 
-export const NOOP_ELEMENT_SUBSCRIBE = () => () => {};
+export const NOOP_ELEMENT_SUBSCRIBE = () => NOOP;
 const RET_UNDEF = () => undefined;
 
 function isPathSelectedInEditor(
@@ -121,7 +124,7 @@ function isPathSelectedInEditor(
 ): 'node' | 'text' | undefined {
   const sel = editor && element ? selectionGet(editor) : null;
   if (!sel) return undefined;
-  const normRoot = root === 'main' ? undefined : root;
+  const normRoot = normalizeRoot(root);
   const livePath =
     nodeKey != null &&
     editor &&
@@ -187,28 +190,26 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
       ),
     RET_UNDEF
   );
-  const elType =
-    typeof (element as { type?: unknown } | undefined)?.type === 'string'
-      ? (element as { type: string }).type
-      : undefined;
-  const isVoid = Boolean(elType && editor?.state?.schema?.isVoid?.(elType));
+  const rawType = (element as { type?: unknown } | undefined)?.type;
+  const elType = isString(rawType) ? rawType : undefined;
+  const schema = editor?.state?.schema;
+  const isVoid = Boolean(elType && schema?.isVoid?.(elType));
   const mergedClassName = [
     elType && `editor-${elType.replace(/_/g, '-')}`,
-    typeof attributes?.className === 'string' && attributes.className,
+    isString(attributes?.className) && attributes.className,
     className,
   ]
     .filter(Boolean)
     .join(' ');
-  const attrStyle =
-    attributes?.style && typeof attributes.style === 'object'
-      ? (attributes.style as CSSProperties)
-      : undefined;
+  const attrStyle = isObj(attributes?.style)
+    ? (attributes.style as CSSProperties)
+    : undefined;
   const mergedRef = useComposedRef(ref, attributes?.ref);
   const isInline =
     inline ??
     Boolean(
       attributes?.['data-editor-inline'] ||
-      (elType && editor?.state?.schema?.isInline?.(elType))
+      (elType && schema?.isInline?.(elType))
     );
   // Noneditable spaces give the browser a caret boundary on each side.
   type AffinityBag = {

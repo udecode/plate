@@ -85,30 +85,20 @@ export function mountEditor(
         }
       )
     : decoEngine.decorateTextLeaf;
+  const domSpecBase = {
+    decorateTextLeaf,
+    renderDecoratedLeaf:
+      baseDomSpec?.renderDecoratedLeaf ?? decoEngine.renderDecoratedLeaf,
+  };
   const domSpec: T.DOMSpec = baseDomSpec
     ? Object.defineProperties(
         {},
         {
           ...Object.getOwnPropertyDescriptors(baseDomSpec),
-          decorateTextLeaf: {
-            configurable: true,
-            enumerable: true,
-            value: decorateTextLeaf,
-            writable: true,
-          },
-          renderDecoratedLeaf: {
-            configurable: true,
-            enumerable: true,
-            value:
-              baseDomSpec.renderDecoratedLeaf ?? decoEngine.renderDecoratedLeaf,
-            writable: true,
-          },
+          ...Object.getOwnPropertyDescriptors(domSpecBase),
         }
       )
-    : {
-        decorateTextLeaf,
-        renderDecoratedLeaf: decoEngine.renderDecoratedLeaf,
-      };
+    : domSpecBase;
   if (widgetHooks) editable.__edWidgetHooks = widgetHooks;
   const foreignSurfaces =
     options.foreignSurfaces ?? FS.createForeignSurfaceRegistry();
@@ -156,6 +146,7 @@ export function mountEditor(
     options,
     parentEditor,
     pendingRefresh: null,
+    reconciling: false,
     refresh: NOOP,
     resolveDomPoint,
     resolveKey,
@@ -372,26 +363,31 @@ export function mountEditor(
         (i) => inputController.deferComp(i)
       );
     const structureChanged = inputController.observer.ignore(() => {
-      const changed = slotView.runUpdate ? slotView.runUpdate(run) : run();
-      m.syncedDocVersion = editor.state.docVersion;
-      const reset = sessionSwapped || kitChanged;
-      if (
-        reset ||
-        (track.structural &&
-          (m.ro ||
-            hasElSpec() ||
-            m.autoForeign?.size ||
-            C.facet(editor, C.decorationFacet).length > 0))
-      ) {
-        syncAfterDom(m.ro, false, false, reset ? null : track.spans);
-      } else {
-        if (docChanged) {
-          decoEngine.syncBlocks(track.spans);
-          decoEngine.syncPortals();
+      m.reconciling = true;
+      try {
+        const changed = slotView.runUpdate ? slotView.runUpdate(run) : run();
+        m.syncedDocVersion = editor.state.docVersion;
+        const reset = sessionSwapped || kitChanged;
+        if (
+          reset ||
+          (track.structural &&
+            (m.ro ||
+              hasElSpec() ||
+              m.autoForeign?.size ||
+              C.facet(editor, C.decorationFacet).length > 0))
+        ) {
+          syncAfterDom(m.ro, false, false, reset ? null : track.spans);
+        } else {
+          if (docChanged) {
+            decoEngine.syncBlocks(track.spans);
+            decoEngine.syncPortals();
+          }
+          drawCursor?.ensureBlockSeparators();
         }
-        drawCursor?.ensureBlockSeparators();
+        return changed;
+      } finally {
+        m.reconciling = false;
       }
-      return changed;
     });
     decoEngine.syncHighlights();
     drawCursor?.update();

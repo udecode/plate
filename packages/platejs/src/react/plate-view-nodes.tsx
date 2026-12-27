@@ -262,10 +262,9 @@ const SLOT_ATTR = 'data-editor-slot';
 const MEDIA_HOSTS = new Set(
   'audio file image img mediaEmbed media_embed video'.split(' ')
 );
-const AUTHORED_HOST_ATTRS =
-  'data-editor-authored-change data-editor-authored-kind data-editor-authored-groups data-editor-authored-author data-editor-authored-color'.split(
-    ' '
-  );
+const AUTHORED_HOST_ATTRS = 'change kind groups author color'
+  .split(' ')
+  .map((s) => `data-editor-authored-${s}`);
 const PORTAL_BOUNDARY_ATTRS =
   'data-widget-key data-widget-content data-editor data-editor-content-host data-editor-content-slice data-editor-dom-coverage-boundary data-editor-root data-foreign-surface'.split(
     ' '
@@ -295,7 +294,7 @@ const NODE_VIEW_CACHES = [
 
 const isHiddenTbl = (el: HTMLElement) =>
   el.tagName === 'TABLE' &&
-  !el.hasAttribute('data-editor-node') &&
+  !hasAttr(el, ATTR_NODE) &&
   (el.style.display === 'none' || el.style.display === 'contents');
 const setElDisplay = (el: HTMLElement, v: string) => {
   el.style.display = v;
@@ -310,15 +309,31 @@ const reinsert = (p: ParentNode, t: Node, n: ChildNode | null) =>
 const recordRestore = (
   contentDOM: HTMLElement,
   parent: ParentNode,
-  target: HTMLElement
+  target?: HTMLElement
 ) => {
   if (!HIDDEN_RESTORE.has(contentDOM)) {
     HIDDEN_RESTORE.set(contentDOM, {
-      nextSibling: target.nextSibling,
+      nextSibling: (target ?? contentDOM).nextSibling,
       parent,
       target,
     });
   }
+};
+
+const restoreHiddenDom = (contentDOM: HTMLElement, requireTarget = false) => {
+  const info = HIDDEN_RESTORE.get(contentDOM);
+  const target = requireTarget ? info?.target : (info?.target ?? contentDOM);
+  if (
+    !info ||
+    !target ||
+    target.parentNode ||
+    !(info.parent instanceof HTMLElement && info.parent.isConnected)
+  ) {
+    if (!requireTarget) HIDDEN_RESTORE.delete(contentDOM);
+    return;
+  }
+  HIDDEN_RESTORE.delete(contentDOM);
+  reinsert(info.parent, target, info.nextSibling);
 };
 
 export function detachHiddenTableWrapper(contentDOM: HTMLElement): void {
@@ -366,17 +381,9 @@ export function retainHiddenContentDOMDetach(
     }
     HIDDEN_BOUNDARY_DETACH_COUNTS.delete(contentDOM);
     EXPLICIT_CONTENT_BOUNDARY_DOMS.delete(contentDOM);
-    const info = HIDDEN_RESTORE.get(contentDOM);
-    HIDDEN_RESTORE.delete(contentDOM);
-    const restore = info?.target ?? contentDOM;
-    if (
-      !restore.parentNode &&
-      !(contentDOM as SlicedContentDOM).__edSliceState?.slices.size &&
-      info?.parent instanceof HTMLElement &&
-      info.parent.isConnected
-    ) {
-      reinsert(info.parent, restore, info.nextSibling);
-    }
+    if (!(contentDOM as SlicedContentDOM).__edSliceState?.slices.size) {
+      restoreHiddenDom(contentDOM);
+    } else HIDDEN_RESTORE.delete(contentDOM);
   };
 }
 
@@ -399,6 +406,9 @@ export interface SlotContentProps {
   readonly readOnly?: boolean;
   readonly root?: string;
 }
+
+const portalOf = (el: HTMLElement | null) =>
+  el?.closest<HTMLElement>('[data-widget-portal="true"]') ?? el;
 
 export function SlotContent({
   contentDOM,
@@ -426,21 +436,15 @@ export function SlotContent({
       root: rootProp ?? elCtx?.root,
     };
     if (contentDOM) {
-      syncContentDOMEditable(
-        hostRef.current?.closest<HTMLElement>('[data-widget-portal="true"]') ??
-          hostRef.current,
-        contentDOM,
-        readOnly
-      );
+      syncContentDOMEditable(portalOf(hostRef.current), contentDOM, readOnly);
     }
   });
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host || !contentDOM) return undefined;
     markReactOwnedDomNode(host);
-    markReactOwnedSubtree(
-      host.closest<HTMLElement>('[data-widget-portal="true"]')
-    );
+    const portal = portalOf(host);
+    if (portal !== host) markReactOwnedSubtree(portal);
     const prevParent = contentDOM.parentNode;
     const prevNext = contentDOM.nextSibling;
     const wHost =
@@ -451,12 +455,13 @@ export function SlotContent({
         : null;
     const restoreParent =
       prevParent && prevParent !== host ? prevParent : wHost;
-    const editable = host.isConnected
+    const conn = host.isConnected;
+    const editable = conn
       ? host.closest<HTMLElement>('[data-editor="true"]')
       : null;
     const wasFocused = isEditableFocusedElement(editable);
     const saved =
-      host.isConnected && prevParent !== host
+      conn && prevParent !== host
         ? snapshotDOMSelectionInSubtree(contentDOM)
         : null;
     if (
@@ -476,38 +481,35 @@ export function SlotContent({
       (isCode || host.parentElement?.tagName === 'CODE') &&
       prevDisp === 'contents';
     if (changedDisp) setElDisplay(contentDOM, 'inline');
-    syncContentDOMEditable(
-      host.closest<HTMLElement>('[data-widget-portal="true"]') ?? host,
-      contentDOM,
-      stRef.current.readOnly
-    );
+    syncContentDOMEditable(portal, contentDOM, stRef.current.readOnly);
     const restored =
-      host.isConnected &&
-      restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, saved);
+      conn && restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, saved);
     if (
-      host.isConnected &&
+      conn &&
       editable &&
       !stRef.current.readOnly &&
       (wasFocused || isEditableFocusedElement(editable))
     ) {
       const sel = selectionGet(editor);
       const { path: wp, root: curRoot } = stRef.current;
+      const inA = Boolean(
+        wp && sel?.kind === 'text' && pathStartsWith(sel.anchor.path, wp)
+      );
+      const inF = Boolean(
+        wp && sel?.kind === 'text' && pathStartsWith(sel.focus.path, wp)
+      );
       if (
         sel?.kind === 'text' &&
-        wp &&
         isSelectionInTargetRoot(sel, curRoot) &&
-        (pathStartsWith(sel.anchor.path, wp) ||
-          pathStartsWith(sel.focus.path, wp))
+        (inA || inF)
       ) {
         const ds = getDocumentSelection(contentDOM.ownerDocument);
         const ok = Boolean(
           ds?.rangeCount &&
           ds.anchorNode &&
           ds.focusNode &&
-          (!pathStartsWith(sel.anchor.path, wp) ||
-            contentDOM.contains(ds.anchorNode)) &&
-          (!pathStartsWith(sel.focus.path, wp) ||
-            contentDOM.contains(ds.focusNode))
+          (!inA || contentDOM.contains(ds.anchorNode)) &&
+          (!inF || contentDOM.contains(ds.focusNode))
         );
         const same = Boolean(
           saved &&
@@ -618,13 +620,17 @@ function SlotBoundary(props: SlotBoundaryProps): ReactElement | null {
   const id =
     props.boundaryId ??
     `boundary:${ownerPath.join('.')}:${isChild ? `${fromIdx}-${toIdx}` : 'self'}`;
-  const copyPolicy = props.copyPolicy === 'exclude' ? 'exclude' : 'model';
-  const selectionPolicy: 'materialize' | 'model' | 'skip' =
-    props.selectionPolicy === 'materialize'
-      ? 'materialize'
-      : props.selectionPolicy === 'model'
-        ? 'model'
-        : 'skip';
+  const cp = (
+    props.copyPolicy === 'exclude' || props.copyPolicy === 'model'
+      ? props.copyPolicy
+      : undefined
+  ) as 'exclude' | 'model' | undefined;
+  const copyPolicy = cp ?? 'model';
+  const selectionPolicy = (
+    props.selectionPolicy === 'materialize' || props.selectionPolicy === 'model'
+      ? props.selectionPolicy
+      : 'skip'
+  ) as 'materialize' | 'model' | 'skip';
   useLayoutEffect(
     () =>
       hidden && registry
@@ -655,29 +661,23 @@ function SlotBoundary(props: SlotBoundaryProps): ReactElement | null {
     ]
   );
   if (!hidden) {
-    if (props.children !== undefined) {
-      return createElement(Fragment, null, props.children);
-    }
-    return isChild
-      ? createElement(
-          Fragment,
-          null,
-          owner?.renderChildrenRange({
-            from: props.scope?.from,
-            to: props.scope?.to,
-          }) ?? null
-        )
-      : ((owner?.wrappedContentSlot as ReactElement | null | undefined) ??
-          null);
+    return createElement(
+      Fragment,
+      null,
+      props.children !== undefined
+        ? props.children
+        : isChild
+          ? (owner?.renderChildrenRange({
+              from: props.scope?.from,
+              to: props.scope?.to,
+            }) ?? null)
+          : (owner?.wrappedContentSlot ?? null)
+    );
   }
   const slots =
     isChild && fromIdx !== undefined && toIdx !== undefined
       ? Math.max(0, toIdx - fromIdx + 1)
       : 0;
-  const cp =
-    props.copyPolicy === 'exclude' || props.copyPolicy === 'model'
-      ? props.copyPolicy
-      : undefined;
   return createElement(
     'span',
     {
@@ -756,13 +756,7 @@ function ensureSlicedState(contentDOM: HTMLElement): SlicedState {
           const p = contentDOM.parentNode;
           const isW = p instanceof HTMLElement && hasAttr(p, ATTR_WIDGET_KEY);
           if (p && (isW || hasAttr(contentDOM, ATTR_WIDGET_CONTENT))) {
-            if (isW) recordRestore(contentDOM, p, contentDOM);
-            else if (!HIDDEN_RESTORE.has(contentDOM)) {
-              HIDDEN_RESTORE.set(contentDOM, {
-                nextSibling: contentDOM.nextSibling,
-                parent: p,
-              });
-            }
+            recordRestore(contentDOM, p, isW ? contentDOM : undefined);
             ignoreEditableDomMutations(p, () => contentDOM.remove());
           }
           contentDOM.style.display = 'none';
@@ -871,15 +865,7 @@ export function SlotSlice({
         !state.slices.size &&
         !HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM)
       ) {
-        const info = HIDDEN_RESTORE.get(contentDOM);
-        if (
-          info?.target &&
-          !info.target.parentNode &&
-          info.parent.isConnected
-        ) {
-          HIDDEN_RESTORE.delete(contentDOM);
-          reinsert(info.parent, info.target, info.nextSibling);
-        }
+        restoreHiddenDom(contentDOM, true);
       }
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- Register once per contentDOM; range updates sync below.
@@ -965,10 +951,7 @@ function extractContainers(w: EditorDomElement) {
       contentDOM = t;
     } else if (portalEl !== w) contentDOM = findReparented(portalEl, w);
   }
-  if (contentDOM) {
-    w.__edWidgetContent = contentDOM;
-    (contentDOM as LogicalEl).__edLogicalParent = w;
-  }
+  if (contentDOM) linkWidgetContentDOM(contentDOM, w);
   return { contentDOM, portalEl };
 }
 
@@ -1154,11 +1137,10 @@ const nativeWidgetHostHooks: Partial<WidgetHoleHooks> = {
               getAttr(contentDOM, ATTR_CE) === 'false' ||
               hasAttr(contentDOM, 'data-editor-spacer')
             ) {
-              contentDOM.removeAttribute(ATTR_CE);
+              syncAttr(contentDOM, ATTR_CE, null);
             }
             if (contentDOM === rep) {
-              (contentDOM as LogicalEl).__edLogicalParent = el;
-              el.__edWidgetContent = contentDOM;
+              linkWidgetContentDOM(contentDOM, el);
             }
           }
           let container = portalEl;
@@ -1282,15 +1264,13 @@ function createContentRootSlot(
   return (slotName?: string, rootOpts?: ContentRootSlotOptions) => {
     if (!slotName) return fallbackSlot;
     const rec = node as Record<string, unknown>;
-    const readMap = (f: 'childRoots' | 'contentRoots') => {
-      const m = rec[f] as Record<string, unknown> | undefined;
-      return isObj(m) && Object.hasOwn(m, slotName) && isString(m[slotName])
+    const readMap = (m: unknown) =>
+      isObj(m) && Object.hasOwn(m, slotName) && isString(m[slotName])
         ? m[slotName]
         : undefined;
-    };
     const rootKey =
-      readMap('childRoots') ??
-      readMap('contentRoots') ??
+      readMap(rec.childRoots) ??
+      readMap(rec.contentRoots) ??
       (slotName === 'default' && isString(rec.childRoot)
         ? rec.childRoot
         : undefined) ??
@@ -1325,6 +1305,17 @@ function createContentRootSlot(
       : null;
   };
 }
+
+const resolveLivePath = (
+  editor: Editor,
+  node: ElementNode,
+  nodeKey: NodeKey,
+  path: Path,
+  root?: string
+) =>
+  plateNodeKey(editor, path, root) === nodeKey
+    ? path
+    : (resolveNodePath(editor, node, nodeKey, root) ?? path);
 
 function NodeWrapperApplier(props: {
   readonly attributes: Record<string, unknown>;
@@ -1367,16 +1358,13 @@ function NodeWrapperApplier(props: {
     {
       configurable: true,
       enumerable: true,
-      get: () =>
-        plateNodeKey(editor, livePath, root) === nodeKey
-          ? livePath
-          : (resolveNodePath(editor, node, nodeKey, root) ?? livePath),
+      get: () => resolveLivePath(editor, node, nodeKey, livePath, root),
     }
   ) as unknown as Record<string, unknown> & { path: Path };
   let out: ReactElement = children;
-  if (descriptor.isFactory && typeof descriptor.component === 'function') {
+  if (descriptor.isFactory && isFunction(descriptor.component)) {
     const res = (descriptor.component as (p: typeof wp) => unknown)(wp);
-    if (typeof res === 'function') {
+    if (isFunction(res)) {
       const lt = (node as Record<string, unknown>).listType;
       const ltKey =
         isString(lt) || typeof lt === 'number' || typeof lt === 'boolean'
@@ -1406,17 +1394,17 @@ function syncNodeViewHost(
   const stack = [...hole.container.children].reverse();
   while (stack.length) {
     const cur = stack.pop();
-    if (!cur || PORTAL_BOUNDARY_ATTRS.some((a) => cur.hasAttribute(a))) {
+    if (!cur || PORTAL_BOUNDARY_ATTRS.some((a) => hasAttr(cur, a))) {
       continue;
     }
     visited.push(cur);
-    const t = cur.getAttribute('data-editor-node');
-    const k = cur.getAttribute('data-editor-node-key');
+    const t = getAttr(cur, ATTR_NODE);
+    const k = getAttr(cur, ATTR_NODE_KEY);
     if (!found && t !== 'text' && k === keyStr) found = cur;
     else if (!fallback && t === 'element' && (k === null || k === keyStr)) {
       fallback = cur;
     }
-    if (!dataNodeKeyEl && cur.getAttribute('data-node-key') === keyStr) {
+    if (!dataNodeKeyEl && getAttr(cur, 'data-node-key') === keyStr) {
       dataNodeKeyEl = cur;
     }
     for (let i = cur.children.length - 1; i >= 0; i -= 1) {
@@ -1436,25 +1424,25 @@ function syncNodeViewHost(
     !hostEl.dataset.virtualSlot && !(isInlineHost && isVoidHost) && portalInner;
   for (const cur of visited) {
     if (cur === preserveEl) continue;
-    const t = cur.getAttribute('data-editor-node');
-    const k = cur.getAttribute('data-editor-node-key');
+    const t = getAttr(cur, ATTR_NODE);
+    const k = getAttr(cur, ATTR_NODE_KEY);
     if (t === 'element' && (k === null || k === keyStr)) {
-      cur.removeAttribute('data-editor-node');
+      cur.removeAttribute(ATTR_NODE);
     }
     if (t !== 'text' && k === keyStr) {
-      cur.removeAttribute('data-editor-node-key');
+      cur.removeAttribute(ATTR_NODE_KEY);
     }
   }
   if (preserveEl) {
     syncAttrs(preserveEl, [
-      ['data-editor-node', 'element'],
-      ['data-editor-node-key', keyStr],
+      [ATTR_NODE, 'element'],
+      [ATTR_NODE_KEY, keyStr],
       ['data-editor-inline', isInlineHost ? 'true' : null],
       ['data-editor-void', isVoidHost ? 'true' : null],
     ]);
     clearAttrs(hostEl, [
-      'data-editor-node',
-      'data-editor-node-key',
+      ATTR_NODE,
+      ATTR_NODE_KEY,
       'data-node-key',
       ...AUTHORED_HOST_ATTRS,
     ]);
@@ -1463,12 +1451,12 @@ function syncNodeViewHost(
     portalInner ?? dataNodeKeyEl ?? hole.container.firstElementChild;
   if (!inner) return;
   for (const attr of PROPAGATED_ATTRS) {
-    syncAttr(hostEl, attr, inner.getAttribute(attr));
+    syncAttr(hostEl, attr, getAttr(inner, attr));
   }
   if (
     !portalInner &&
-    (inner.hasAttribute('data-editor-authored-change') ||
-      inner.hasAttribute('data-editor-authored-kind'))
+    (hasAttr(inner, 'data-editor-authored-change') ||
+      hasAttr(inner, 'data-editor-authored-kind'))
   ) {
     clearAttrs(hostEl, AUTHORED_HOST_ATTRS);
   }
@@ -1482,6 +1470,7 @@ function syncWidgetVoidHostEffect(
   readOnly: boolean,
   isVoid: boolean
 ): () => void {
+  const isVoidMode = mode === 'void';
   const hostEl =
     portal?.parentElement ??
     (contentDOM?.closest?.('[data-widget-key]') as HTMLElement | null) ??
@@ -1490,22 +1479,18 @@ function syncWidgetVoidHostEffect(
   const prevPortalDisp = portal?.style.display ?? '';
   let detachDrag: (() => void) | null = null;
   if (hostEl) {
-    syncAttr(
-      hostEl,
-      'data-editor-void',
-      mode !== 'nodeView' || isVoid ? 'true' : null
-    );
-    if (mode !== 'nodeView') {
+    syncAttr(hostEl, 'data-editor-void', isVoidMode || isVoid ? 'true' : null);
+    if (isVoidMode) {
       syncAttr(hostEl, 'contenteditable', inline || readOnly ? 'false' : null);
       if (inline) hostEl.style.display = 'inline';
     }
-    const draggable = (mode === 'void' || isVoid) && !inline && !readOnly;
+    const draggable = (isVoidMode || isVoid) && !inline && !readOnly;
     syncAttr(hostEl, 'draggable', draggable ? 'true' : null);
     if (draggable) {
       const suspended: HTMLElement[] = [];
       const restore = () => {
         for (const el of suspended.splice(0)) {
-          if (el.isConnected && el.getAttribute('draggable') === 'false') {
+          if (el.isConnected && getAttr(el, 'draggable') === 'false') {
             el.setAttribute('draggable', 'true');
           }
         }
@@ -1530,7 +1515,7 @@ function syncWidgetVoidHostEffect(
           cur;
           cur = cur === hostEl ? null : cur.parentElement
         ) {
-          if (cur.getAttribute('draggable') === 'true') {
+          if (getAttr(cur, 'draggable') === 'true') {
             cur.setAttribute('draggable', 'false');
             suspended.push(cur);
           }
@@ -1552,8 +1537,8 @@ function syncWidgetVoidHostEffect(
       };
     }
   }
-  if (mode !== 'nodeView' && portal && inline) portal.style.display = 'inline';
-  if (mode === 'nodeView' && isVoid && !inline && contentDOM) {
+  if (isVoidMode && portal && inline) portal.style.display = 'inline';
+  if (!isVoidMode && isVoid && !inline && contentDOM) {
     const hasEd = Boolean(
       portal?.querySelector(
         '[data-editor="true"],[contenteditable="true"],input,textarea'
@@ -1563,7 +1548,7 @@ function syncWidgetVoidHostEffect(
   }
   return () => {
     detachDrag?.();
-    if (mode !== 'nodeView' && inline) {
+    if (isVoidMode && inline) {
       if (hostEl) hostEl.style.display = prevHostDisp;
       if (portal) portal.style.display = prevPortalDisp;
     }
@@ -1611,28 +1596,30 @@ const DefaultPromotedElement: ComponentType<any> = ({
     const specStyle = isObj(spec.style) ? spec.style : undefined;
     const style =
       specStyle || attrStyle ? { ...specStyle, ...attrStyle } : undefined;
-    const merged = { ...(cls && { className: cls }), ...(style && { style }) };
+    const base = {
+      ...specAttrs,
+      ...(cls && { className: cls }),
+      ...(style && { style }),
+    };
     return nodeType && editor?.state?.schema?.isVoid(nodeType)
       ? createElement(
           EditorElement,
           {
-            ...specAttrs,
+            ...base,
             as: spec.tag,
             attributes,
             editor,
             element: el,
             nodeKey,
             path,
-            ...merged,
           },
           children
         )
       : createElement(
           spec.tag,
           {
-            ...specAttrs,
             ...attributes,
-            ...merged,
+            ...base,
             'data-editor-node': 'element',
             ...(nodeKey != null && { 'data-editor-node-key': String(nodeKey) }),
           },
@@ -1686,8 +1673,7 @@ function mountNodeViewComponent<T extends ElementNode = ElementNode>(
   const isCacheable =
     !nodeViewComps &&
     !nativeTableHole &&
-    (typeof TargetComponent === 'function' ||
-      (typeof TargetComponent === 'object' && TargetComponent !== null));
+    (isFunction(TargetComponent) || isObj(TargetComponent));
   const cached = isCacheable ? cache.get(TargetComponent as object) : undefined;
   if (cached) return cached as ComponentType<WidgetComponentProps<T>>;
 
@@ -1700,15 +1686,7 @@ function mountNodeViewComponent<T extends ElementNode = ElementNode>(
     const readOnly = useContext(PortalReadOnlyContext);
     const dispatcher = useContext(PortalViewDispatcherContext);
     const { root } = inherited;
-    const [access] = useState(() => {
-      let obs = false;
-      return [
-        () => obs,
-        () => {
-          obs = true;
-        },
-      ] as const;
-    });
+    const accessRef = useRef(false);
     const isVoid = editor.state.schema.isVoid(node.type);
     const isInline = editor.state.schema.isInline(node.type);
     const trackPath =
@@ -1723,7 +1701,7 @@ function mountNodeViewComponent<T extends ElementNode = ElementNode>(
       nodeKey,
       root,
       undefined,
-      trackPath ? access[0] : undefined
+      trackPath ? () => accessRef.current : undefined
     );
     const focused = useSyncExternalStore(
       voidOnly
@@ -1820,7 +1798,7 @@ function mountNodeViewComponent<T extends ElementNode = ElementNode>(
           : {
               draggable: !readOnly,
               onPointerDownCapture: (ev: React.PointerEvent<HTMLElement>) => {
-                if (readOnly || isInline) return;
+                if (readOnly) return;
                 const { target } = ev;
                 const pressInEd =
                   target instanceof HTMLElement &&
@@ -1847,9 +1825,7 @@ function mountNodeViewComponent<T extends ElementNode = ElementNode>(
           element: node,
           focused,
           get path() {
-            return plateNodeKey(editor, path, root) === nodeKey
-              ? path
-              : (resolveNodePath(editor, node, nodeKey, root) ?? path);
+            return resolveLivePath(editor, node, nodeKey, path, root);
           },
           selected,
           slots: {
@@ -2069,10 +2045,8 @@ function mountNodeViewComponent<T extends ElementNode = ElementNode>(
         nodeKey,
         nodeProps: baseAttrs,
         get path() {
-          access[1]();
-          return plateNodeKey(editor, path, root) === nodeKey
-            ? path
-            : (resolveNodePath(editor, node, nodeKey, root) ?? path);
+          accessRef.current = true;
+          return resolveLivePath(editor, node, nodeKey, path, root);
         },
         plugin: getPluginInstance(editor, node.type),
         slots,
@@ -2187,16 +2161,14 @@ export const nodeViewFacet: Facet<
       if (!entries.size) return;
       let resolved = entries;
       if (editor) {
-        const next = new Map(entries);
-        let changed = false;
+        let next: Map<string, CompiledNodeViewEntry<any>> | null = null;
         for (const [t, entry] of entries) {
           const elType = pluginElementType(editor, t);
-          if (elType && elType !== t && !next.has(elType)) {
-            next.set(elType, entry);
-            changed = true;
+          if (elType && elType !== t && !(next ?? entries).has(elType)) {
+            (next ??= new Map(entries)).set(elType, entry);
           }
         }
-        if (changed) resolved = next;
+        if (next) resolved = next;
       }
       const compMap = new Map<string, ComponentType<any>>();
       for (const [t, e] of resolved) {
@@ -2205,21 +2177,19 @@ export const nodeViewFacet: Facet<
       const hasTableParts = ['tr', 'td', 'th', 'table-row', 'table-cell'].some(
         (k) => compMap.has(k)
       );
+      const compFacet = editor?.state.plugins.getFacet(componentFacet);
       for (const [t, e] of resolved) {
-        const cfg = editor?.state.plugins.getFacet(componentFacet).get(t);
-        const cfgSpec = cfg ? componentDomSpec(cfg) : null;
-        if (cfgSpec && editor) {
-          ctx.dom[t] = (n, p) => cfgSpec({ editor, element: n, path: p });
+        const cfgSpec = editor ? componentDomSpec(compFacet?.get(t)) : null;
+        const dynSpec =
+          cfgSpec ??
+          (!e.spec && e.component && editor
+            ? componentDomSpec(e.component)
+            : null);
+        if (dynSpec && editor) {
+          ctx.dom[t] = (n, p) => dynSpec({ editor, element: n, path: p });
           continue;
         }
         if (e.spec) ctx.dom[t] = e.spec;
-        else if (e.component && editor) {
-          const dyn = componentDomSpec(e.component);
-          if (dyn) {
-            ctx.dom[t] = (n, p) => dyn({ editor, element: n, path: p });
-            continue;
-          }
-        }
         if (e.component) {
           ctx.widgets.set(t, {
             component:
@@ -2242,7 +2212,7 @@ export const nodeViewFacet: Facet<
       ctx.attachHostRuntime = attachHostRuntime;
       ctx.chromeRuntime = CHROME_RUNTIME;
       ctx.features.push({
-        mount: () => NOOP,
+        mount: NOOP_SUB,
         mountOptions: { hasNodeViewHost: true, useChrome: true },
         name: 'nodeViewHost',
         optionsKey: 'default',
@@ -2307,7 +2277,7 @@ export function nodeViews(options?: RegistryWidgetAdapterOptions): ViewFeature {
       ctx.hasNodeViewHost = true;
     },
     createHiddenBoundaryRegistry,
-    mount: () => NOOP,
+    mount: NOOP_SUB,
     mountOptions: {
       ...(options?.components && { components: options.components }),
       ...(options?.externalTextLabels && {

@@ -505,3 +505,28 @@ export const applyInputRules = (
   }
   return false;
 };
+
+export const plainTextForRange = (
+  editor: C.Editor,
+  root: string | undefined,
+  from: C.Point,
+  to: C.Point
+): string => {
+  const blocks = C.childrenGet(editor, root);
+  const lines: string[] = [];
+  for (let b = from.path[0]; b <= to.path[0]; b += 1) {
+    const blk = blocks[b];
+    if (!blk) continue;
+    let line = '';
+    for (const [leaf, rel] of C.nodeTexts([blk])) {
+      const p = [b, ...rel.slice(1)];
+      const c0 = C.pathCompare(p, from.path);
+      const c1 = C.pathCompare(p, to.path);
+      if (c0 < 0) continue;
+      if (c1 > 0) break;
+      line += leaf.text.slice(c0 ? 0 : from.offset, c1 ? undefined : to.offset);
+    }
+    lines.push(line);
+  }
+  return lines.join('\n');
+};

@@ -20,12 +20,14 @@ import {
 import { getOrInit } from '../core/plugin-utils';
 import { subscribeReactCommits } from './context';
 import {
-  normalizeRoot,
+  isSelectionInTargetRoot,
   type PortalViewDispatcher,
   resolveNodePath,
   subscribeRootFocus,
   subscribeSet,
 } from './plate-view-shared';
+
+export { isSelectionInTargetRoot };
 
 const DEFAULT_NODE_PATH: Path = [0];
 const NON_STRUCTURAL_STEPS =
@@ -81,16 +83,6 @@ export function useLiveNodePath(
     () => serverFallbackRef.current
   );
 }
-
-export const isSelectionInTargetRoot = (
-  sel: Selection | null,
-  root: string | undefined
-): sel is Exclude<Selection, { readonly kind: 'record' }> =>
-  Boolean(
-    sel &&
-    sel.kind !== 'record' &&
-    normalizeRoot(sel.root ?? undefined) === normalizeRoot(root)
-  );
 
 function collectSelectionAncestryKeys(
   editor: Editor,

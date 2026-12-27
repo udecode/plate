@@ -37,7 +37,7 @@ import {
   notifyEditableInactiveBlur,
   setEditableInactiveSelectionVisible,
 } from '../dom/deco-portals';
-import { elOf } from '../dom/dom-tree';
+import { elOf, getAttr, hasAttr } from '../dom/dom-tree';
 import { getMountedViewsForEditor } from '../dom/drag-registry';
 import {
   classifyEditableTarget,
@@ -54,13 +54,13 @@ import {
   writeSelectionToMountedEditable,
 } from '../dom/roots/normalize';
 import { clearDOMSelection } from '../dom/selection-writes';
+import { attachPreviewWriteGuard } from './plate-view-chrome';
 import { isPathInHiddenBoundary } from './plate-view-lazy-shared';
 import {
   clearAttrs,
   getEditorViewOwners,
   getLastFocusedModelEditor,
   isAnyMountedRootEditableFocused,
-  isEventOwnedByEditable,
   isNativeTextControlElement,
   isTargetInEl,
   keepsSelectionVisibleTarget,
@@ -218,7 +218,7 @@ function createNativeInjectController(
       };
       let extra: unknown;
       try {
-        if (typeof cfg.query === 'function' && !cfg.query(injectCtx)) continue;
+        if (isFunction(cfg.query) && !cfg.query(injectCtx)) continue;
         extra = cfg.transformProps(injectCtx);
       } catch {
         continue;
@@ -342,7 +342,7 @@ function createNativeInjectController(
       const disabled: InjectFacetEntry[] = [];
       for (const entry of entries) {
         const cfg = getCfg(entry);
-        if (!cfg || typeof cfg.transformProps !== 'function') continue;
+        if (!cfg || !isFunction(cfg.transformProps)) continue;
         const strip =
           readOnly &&
           Boolean(entry.pluginKey) &&
@@ -464,37 +464,7 @@ export function attachHostRuntime(opts: {
     viewRootKey,
   };
 
-  const onPreviewWriteGuard = (ev: Event) => {
-    if (!previewRef.current || !isEventOwnedByEditable(el, ev.target)) return;
-    if (ev.type === 'keydown') {
-      const { altKey, ctrlKey, key, metaKey } = ev as KeyboardEvent;
-      if (!isString(key)) return;
-      const mod = ctrlKey || metaKey;
-      const low = key.toLowerCase();
-      const editing =
-        key === 'Backspace' ||
-        key === 'Delete' ||
-        key === 'Enter' ||
-        (!mod && key.length === 1) ||
-        (mod && !altKey && (low === 'x' || low === 'v')) ||
-        (ctrlKey && !metaKey && !altKey && /^[hdkot]$/.test(low));
-      if (!editing) return;
-    } else if (ev.type === 'beforeinput') {
-      const { inputType } = ev as InputEvent;
-      if (
-        !ev.cancelable ||
-        inputType === 'historyUndo' ||
-        inputType === 'historyRedo'
-      ) {
-        return;
-      }
-    }
-    // native-override: block mutating keyboard/input/paste/cut/drop while preview projection is active
-    ev.preventDefault();
-  };
-  for (const name of ['keydown', 'beforeinput', 'paste', 'cut', 'drop']) {
-    addListener(el, name, onPreviewWriteGuard, true);
-  }
+  attachPreviewWriteGuard(el, previewRef, addListener);
   addListener(el, 'keydown', (rawEv: Event) => {
     if (rawEv.defaultPrevented || roRef.current) return;
     const ev = rawEv as KeyboardEvent;
@@ -510,11 +480,11 @@ export function attachHostRuntime(opts: {
         cur && cur !== el;
         cur = active ? getFlatTreeParentElement(cur) : cur.parentElement
       ) {
-        const ce = cur.getAttribute('contenteditable')?.toLowerCase();
+        const ce = getAttr(cur, 'contenteditable')?.toLowerCase();
         if (
-          cur.getAttribute('data-editor') === 'true' ||
+          getAttr(cur, 'data-editor') === 'true' ||
           (cur instanceof HTMLElement && isNativeTextControlElement(cur)) ||
-          cur.getAttribute('data-foreign-surface') === 'external-text' ||
+          getAttr(cur, 'data-foreign-surface') === 'external-text' ||
           ce === 'true' ||
           ce === 'plaintext-only'
         ) {
@@ -522,8 +492,8 @@ export function attachHostRuntime(opts: {
         }
         if (
           ce === 'false' ||
-          cur.hasAttribute('data-editor-void') ||
-          cur.hasAttribute('data-widget-portal')
+          hasAttr(cur, 'data-editor-void') ||
+          hasAttr(cur, 'data-widget-portal')
         ) {
           inVoid = true;
         }
@@ -638,18 +608,34 @@ export function attachHostRuntime(opts: {
     };
     const syncInjects = (syncKeyed = false) => {
       syncNativeSel();
-      if (facet(editor, injectFacet).length) {
-        if (!nativeInject) {
-          nativeInject = createNativeInjectController(
-            editor,
-            el,
-            mountedHandle,
-            root,
-            viewRootKey
-          );
-          nativeInject.sync(true);
-        } else nativeInject.sync(syncKeyed);
-      } else nativeInject?.restore();
+      if (!facet(editor, injectFacet).length) {
+        nativeInject?.restore();
+        return;
+      }
+      const created = !nativeInject;
+      nativeInject ??= createNativeInjectController(
+        editor,
+        el,
+        mountedHandle,
+        root,
+        viewRootKey
+      );
+      nativeInject.sync(created || syncKeyed);
+    };
+    const onFocusIn = () => {
+      hostState.hadOwnFocus = true;
+      setEditableInactiveSelectionVisible(el, false);
+      recordFocusedRootEditable(editor, viewRootKey, el);
+      notifyRootFocusListeners(editor);
+    };
+    const onFocusOut = (ev: FocusEvent) => {
+      if (!isWithin(ev.relatedTarget)) {
+        if (!(ev.target instanceof Node) || ev.target.isConnected) {
+          hostState.hadOwnFocus = false;
+        }
+        notifyEditableInactiveBlur(el, ev.relatedTarget);
+      }
+      notifyRootFocusListeners(editor);
     };
     const ensureNsf = () => {
       if (nsfAc || !propsRef.current.nodeSelectionFocus) return;
@@ -664,25 +650,14 @@ export function attachHostRuntime(opts: {
       el.ownerDocument.addEventListener(
         'focusin',
         (ev) => {
-          if (!isNsf(ev.target)) return;
-          hostState.hadOwnFocus = true;
-          setEditableInactiveSelectionVisible(el, false);
-          recordFocusedRootEditable(editor, viewRootKey, el);
-          notifyRootFocusListeners(editor);
+          if (isNsf(ev.target)) onFocusIn();
         },
         cap
       );
       el.ownerDocument.addEventListener(
         'focusout',
         (ev) => {
-          if (!isNsf(ev.target)) return;
-          if (!isWithin(ev.relatedTarget)) {
-            if (!(ev.target instanceof Node) || ev.target.isConnected) {
-              hostState.hadOwnFocus = false;
-            }
-            notifyEditableInactiveBlur(el, ev.relatedTarget);
-          }
-          notifyRootFocusListeners(editor);
+          if (isNsf(ev.target)) onFocusOut(ev);
         },
         cap
       );
@@ -738,8 +713,7 @@ export function attachHostRuntime(opts: {
           null;
         if (ownerIdx !== null) {
           unmountedCtrl?.syncSelectionPins([ownerIdx]);
-          if (scroll) origPortReveal?.([ownerIdx]);
-          else origPortReveal?.([ownerIdx], revealOpts);
+          origPortReveal?.([ownerIdx], scroll ? undefined : revealOpts);
         }
         const nested = getMountedRootViewport(editor, targetRoot);
         if (targetPath && nested?.reveal?.(targetPath, align) && !scroll) {
@@ -752,22 +726,12 @@ export function attachHostRuntime(opts: {
     };
     localAdd(el, 'focusin', (ev) => {
       if (!isWithin(ev.target)) return;
-      setEditableInactiveSelectionVisible(el, false);
-      hostState.hadOwnFocus = true;
-      recordFocusedRootEditable(editor, viewRootKey, el);
-      notifyRootFocusListeners(editor);
+      onFocusIn();
       syncInjects();
     });
     localAdd(el, 'focusout', (raw) => {
-      const ev = raw as FocusEvent;
-      if (!isWithin(ev.target)) return;
-      if (!isWithin(ev.relatedTarget)) {
-        if (!(ev.target instanceof Node) || ev.target.isConnected) {
-          hostState.hadOwnFocus = false;
-        }
-        notifyEditableInactiveBlur(el, ev.relatedTarget);
-      }
-      notifyRootFocusListeners(editor);
+      if (!isWithin(raw.target)) return;
+      onFocusOut(raw as FocusEvent);
       syncInjects();
     });
     syncInjects(true);
@@ -900,6 +864,12 @@ export function attachHostRuntime(opts: {
     };
   };
 
+  const resetInner = () => {
+    activeDispose?.();
+    activeDispose = null;
+    activeOnCommit = null;
+    activeSyncInjects = null;
+  };
   const sync = () => {
     if (disposed || !handle) return;
     const p = propsRef.current;
@@ -909,10 +879,7 @@ export function attachHostRuntime(opts: {
     );
     const nextKey = [p.boundaryController, nextHbr, enabled] as const;
     if (rtKey?.every((v, i) => v === nextKey[i])) return;
-    activeDispose?.();
-    activeDispose = null;
-    activeOnCommit = null;
-    activeSyncInjects = null;
+    resetInner();
     rtKey = nextKey;
     if (enabled) attachInner(handle, nextHbr);
     else {
@@ -929,10 +896,7 @@ export function attachHostRuntime(opts: {
     },
     dispose: () => {
       disposed = true;
-      activeDispose?.();
-      activeDispose = null;
-      activeOnCommit = null;
-      activeSyncInjects = null;
+      resetInner();
       nsfAc?.abort();
       nsfAc = null;
       nativeInject?.restore();

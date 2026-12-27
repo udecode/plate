@@ -410,16 +410,22 @@ const sameFeature = (
         shallowEqualObj(a.mountOptions, b.mountOptions))));
 
 const buildDomSpec = (
-  editor: Editor,
   getProps: () => ResolvedViewProps,
   live: boolean,
   skipLeaf?: (path: Path) => boolean
 ): DOMSpec => {
   const d = () => getProps().domSpec;
-  if (!live) {
-    return { ...d() };
-  }
-  const base: DOMSpec = {
+  if (!live) return { ...d() };
+  return {
+    get decorateTextLeaf() {
+      const fn = d()?.decorateTextLeaf;
+      if (!fn || !skipLeaf) return fn;
+      const fnActive = (fn as { readonly isActive?: () => boolean }).isActive;
+      return Object.assign(
+        (leaf: TextNode, path: Path) => (skipLeaf(path) ? [] : fn(leaf, path)),
+        fnActive ? { isActive: fnActive } : undefined
+      );
+    },
     get element() {
       return d()?.element;
     },
@@ -427,26 +433,6 @@ const buildDomSpec = (
       return d()?.leaf;
     },
   };
-  if (!skipLeaf) {
-    return Object.defineProperty(base, 'decorateTextLeaf', {
-      configurable: true,
-      enumerable: true,
-      get: () => d()?.decorateTextLeaf,
-    });
-  }
-  return Object.defineProperty(base, 'decorateTextLeaf', {
-    configurable: true,
-    enumerable: true,
-    get: () => {
-      const fn = d()?.decorateTextLeaf;
-      if (!fn) return undefined;
-      const fnActive = (fn as { readonly isActive?: () => boolean }).isActive;
-      return Object.assign(
-        (leaf: TextNode, path: Path) => (skipLeaf(path) ? [] : fn(leaf, path)),
-        fnActive ? { isActive: fnActive } : undefined
-      );
-    },
-  });
 };
 
 const compileWidgets = (
@@ -883,7 +869,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
       renderInitialEditableHtml(
         editor,
         root,
-        hasDeco ? buildDomSpec(editor, () => props, false) : undefined,
+        hasDeco ? buildDomSpec(() => props, false) : undefined,
         widgetMap,
         hk,
         props,
@@ -992,9 +978,9 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
           (isFunction(curP().renderPlaceholder) ||
             (isString(curP().placeholder) && curP().placeholder))
         );
-      let prevEmpty = Boolean(
-        curP().chromeRuntime?.isSingleEmptyDefaultBlock(editor, root)
-      );
+      const isEmptyDoc = (ed = editor, r = root) =>
+        Boolean(curP().chromeRuntime?.isSingleEmptyDefaultBlock(ed, r));
+      let prevEmpty = isEmptyDoc();
       let pendFlush = false;
       const viewRootKey = root ?? 'main';
       const normViewRoot = normalizeRoot(root);
@@ -1076,6 +1062,10 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
         }
       };
       const attachHost = curP().attachHostRuntime;
+      const syncFallbackPort = () => {
+        ownPortRef.current = editor.getPort(DOMHostPort);
+        checkRo(ownPortRef.current, curP());
+      };
       const hostExt = attachHost
         ? attachHost({
             S,
@@ -1098,17 +1088,11 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
           })
         : {
             afterDestroy: NOOP,
-            attach: () => {
-              ownPortRef.current = editor.getPort(DOMHostPort);
-              checkRo(ownPortRef.current, curP());
-            },
+            attach: syncFallbackPort,
             dispose: NOOP,
             onCommit: NOOP,
             sharedCtx: null,
-            sync: () => {
-              ownPortRef.current = editor.getPort(DOMHostPort);
-              checkRo(ownPortRef.current, curP());
-            },
+            sync: syncFallbackPort,
             syncInjects: NOOP,
           };
       st.hx = hostExt;
@@ -1126,8 +1110,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
       const getPredOpts = (incPh = true) => ({
         hasPh: incPh && hasLivePh(),
         hasWrap: liveRef.current.w[3],
-        isEmptyBlock: (ed: Editor, r?: string) =>
-          Boolean(curP().chromeRuntime?.isSingleEmptyDefaultBlock(ed, r)),
+        isEmptyBlock: isEmptyDoc,
         props: curP(),
       });
       const isFast = () =>
@@ -1189,8 +1172,9 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
         },
         widgetTypes: () => {
           getLiveMap();
+          const incPh = hasLivePh() && isEmptyDoc();
           return isFast() ||
-            !hasDynamicLiteWidgetPreds(editor, getPredOpts(false))
+            !hasDynamicLiteWidgetPreds(editor, getPredOpts(incPh))
             ? liveRef.current.w[2]
             : undefined;
         },
@@ -1202,12 +1186,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
         adoptDom: el.firstChild ? adoptLinearDom : undefined,
         autoFocus: false,
         decorations: curP().decorations as any,
-        domSpec: buildDomSpec(
-          editor,
-          curP,
-          true,
-          externalTextRuntime?.skipLeaf
-        ),
+        domSpec: buildDomSpec(curP, true, externalTextRuntime?.skipLeaf),
         foreignSurfaces,
         inspect,
         nestedRoots:
@@ -1261,9 +1240,7 @@ export function PlateViewCore(input: ResolvedViewProps): ReactElement {
           hostExt.onCommit(commit);
           if (commit.kitChanged) S.bump();
           if ((commit.docChanged || commit.sessionSwapped) && hasLivePh()) {
-            const next = Boolean(
-              curP().chromeRuntime?.isSingleEmptyDefaultBlock(editor, root)
-            );
+            const next = isEmptyDoc();
             if (next !== prevEmpty) {
               prevEmpty = next;
               schedFlush();

@@ -18,7 +18,7 @@ import {
   renderStaticFacet,
 } from '../core';
 import { editOnly } from '../core/edit-only';
-import { isObj } from '../core/plugin-utils';
+import { isFunction, isObj, isString } from '../core/plugin-utils';
 import { VOID_TAGS } from '../core/render-spec';
 import type { DOMSpec } from '../dom';
 import {
@@ -31,7 +31,11 @@ import {
   TABLE_CHILD_TYPES,
   toLeafSpecHint,
 } from './plate-view-shared';
-import { type ReactRenderEntry, reactRenderFacet } from './react-facets';
+import {
+  matchesInjectTargetPlugin,
+  type ReactRenderEntry,
+  reactRenderFacet,
+} from './react-facets';
 import { type BoundWidgetConfig, getBoundWidgetMap } from './widgets';
 
 const EMPTY_STRING_SET: ReadonlySet<string> =
@@ -145,22 +149,14 @@ export function isNodeViewWidgetElement(
     nodeEl.contentRoots ||
     (isValidReactComponent(regComp) && !domSpec) ||
     editOnly(facet(editor, editOnlyFacet), nodeEl.type, 'render') ||
-    Boolean(ra && (typeof regComp !== 'string' || typeof ra === 'function')) ||
+    Boolean(ra && (!isString(regComp) || isFunction(ra))) ||
     facet(editor, editingRuleFacet).some(
       (r) => r.type === nodeEl.type && Boolean(r.selection)
     ) ||
     facet(editor, injectFacet).some(
       ({ inject, pluginKey, targetPlugins }) =>
         inject.isElement === true &&
-        (!targetPlugins?.length ||
-          targetPlugins.some(
-            (t: any) =>
-              t === nodeEl.type ||
-              (isObj(t) &&
-                ((t.node as { type?: unknown } | undefined)?.type ===
-                  nodeEl.type ||
-                  t.key === nodeEl.type))
-          )) &&
+        matchesInjectTargetPlugin(targetPlugins, nodeEl.type) &&
         editOnly(editor, pluginKey, 'inject')
     )
   ) {
@@ -191,10 +187,9 @@ export const buildElementSpecFn =
       facet(editor, domElementSpecFacet).get(elNode.type)?.(elNode, path) ?? {
         tag: editor.state.schema.isInline(elNode.type) ? 'span' : 'div',
       };
-    const rawAttrs =
-      typeof facet(editor, componentFacet).get(elNode.type) === 'string'
-        ? getPluginRender(editor.state.plugins, elNode.type)?.render?.attributes
-        : undefined;
+    const rawAttrs = isString(facet(editor, componentFacet).get(elNode.type))
+      ? getPluginRender(editor.state.plugins, elNode.type)?.render?.attributes
+      : undefined;
     const sa = isObj(rawAttrs) ? toLeafSpecHint(rawAttrs) : undefined;
     const cls = `editor-${elNode.type.replaceAll('_', '-')}`;
     const style =
@@ -248,7 +243,7 @@ export const addNodeViewWidgetTypes = (
     const ra = r.render?.attributes;
     if (!ra) continue;
     const t = r.type ?? r.pluginKey;
-    if (t && (typeof compMap.get(t) !== 'string' || typeof ra === 'function')) {
+    if (t && (!isString(compMap.get(t)) || isFunction(ra))) {
       out.add(t);
     }
   }
@@ -275,12 +270,12 @@ export const addNodeViewWidgetTypes = (
       editOnly(editor, pluginKey, 'inject')
     ) {
       for (const t of targetPlugins as readonly unknown[]) {
-        if (typeof t === 'string') out.add(t);
-        else if (isObj(t)) {
-          const nt = (t.node as { type?: unknown } | undefined)?.type;
-          if (typeof nt === 'string') out.add(nt);
-          else if (typeof t.key === 'string') out.add(t.key);
-        }
+        const key = isString(t)
+          ? t
+          : isObj(t)
+            ? ((t.node as { type?: unknown } | undefined)?.type ?? t.key)
+            : undefined;
+        if (isString(key)) out.add(key);
       }
     }
   }
@@ -296,17 +291,13 @@ export const computeWidgetTypes = (
   editor?: Editor,
   hasNodeViewHost = false,
   addTypes?: (editor: Editor, out: Set<string>) => void
-): ReadonlySet<string> => {
-  const out = new Set<string>(map.keys());
-  if (hasNodeViewHost && editor) {
-    (addTypes ?? addNodeViewWidgetTypes)(editor, out);
-  }
-  if (!out.size) return EMPTY_STRING_SET;
-  if (hasTableView && out.has('table')) {
-    for (const k of TABLE_CHILD_TYPES) out.delete(k);
-  }
-  return out;
-};
+): ReadonlySet<string> =>
+  computeLiteWidgetTypes(
+    map,
+    hasTableView,
+    editor,
+    hasNodeViewHost ? (addTypes ?? addNodeViewWidgetTypes) : undefined
+  );
 
 export const computeLiteWidgetTypes = (
   map: ReadonlyMap<string, BoundWidgetConfig<any>>,
@@ -409,18 +400,13 @@ export function compileWidgetMap(
 
 export const hasDynamicWidgetPreds = (
   editor: Editor,
-  { decos, hasPh, hasWrap, props: p }: WidgetPredOpts
+  opts: WidgetPredOpts
 ): boolean =>
+  hasDynamicLiteWidgetPreds(editor, opts) ||
   Boolean(
-    p.unknownWidget ||
-    decos?.size ||
-    p.components?.['*'] ||
-    (p.hasNodeViewHost &&
-      (p.nodeViewHost
-        ? p.nodeViewHost.hasDynamicNodeViewPreds(editor)
-        : hasDynamicNodeViewPreds(editor))) ||
-    hasPh ||
-    hasWrap
+    opts.props.hasNodeViewHost &&
+    !opts.props.nodeViewHost &&
+    hasDynamicNodeViewPreds(editor)
   );
 
 export const hasDynamicLiteWidgetPreds = (
@@ -487,7 +473,6 @@ export function buildLiteWidgetHookPreds(
       const regMatch =
         p.hasNodeViewHost &&
         Boolean(
-          unk(el, p) ||
           (hasWrap && nvh?.hasMatchingNodeWrapper(editor, el, path)) ||
           nvh?.isNodeViewWidgetElement(editor, el, path)
         );

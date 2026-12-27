@@ -5,7 +5,6 @@ import {
 } from '../core/dom-html-shared';
 import * as PU from '../core/plugin-utils';
 import * as RS from '../core/render-spec';
-import { getFlatTreeParentElement } from './clip-rect';
 import { isComposingKeyEvent } from './composing-key';
 import { applyAttrs, createEmptyZeroWidthSpan } from './create-leaf';
 import {
@@ -24,12 +23,15 @@ import {
   isCollapsedSelection,
   orderedSelectionPoints,
 } from './input-helpers';
-import { eraseRange } from './input/commands';
+import { eraseRange, plainTextForRange } from './input/commands';
 import * as PT from './input/points';
 import { wordDeleteOffset } from './motion';
 import { getComposedEventTarget } from './observer';
 import { descendDomPath, getContentContainer } from './render/dom-queries';
-import { isEventOwnedByEditable } from './roots/state';
+import {
+  isEventOwnedByEditable,
+  keepsSelectionVisibleTarget,
+} from './roots/state';
 import type {
   DecorationDriver,
   DOMSpec,
@@ -175,23 +177,6 @@ const INACTIVE_DOC_HUBS =
   /*#__PURE__*/
   new WeakMap<Document, InactiveDocHub>();
 
-const syncHubWindowBlur = (doc: Document, hub: InactiveDocHub): void => {
-  const any = [...hub.entries].some((e) => e.isInactive());
-  if (any && !hub.winCleanup && doc.defaultView) {
-    const win = doc.defaultView;
-    const onBlur = () => {
-      for (const e of [...hub.entries]) {
-        if (e.isInactive()) e.setInactive(false);
-      }
-    };
-    win.addEventListener('blur', onBlur);
-    hub.winCleanup = () => win.removeEventListener('blur', onBlur);
-  } else if (!any && hub.winCleanup) {
-    hub.winCleanup();
-    hub.winCleanup = null;
-  }
-};
-
 const registerInactiveDocEntry = (
   doc: Document,
   entry: InactiveDocHubEntry
@@ -202,6 +187,19 @@ const registerInactiveDocEntry = (
     lastAt: 0,
     winCleanup: null,
   }));
+  const syncActive = () => {
+    const any = [...hub.entries].some((e) => e.isInactive());
+    if (any && !hub.winCleanup && doc.defaultView) {
+      const win = doc.defaultView;
+      const onBlur = () =>
+        hub.entries.forEach((e) => e.isInactive() && e.setInactive(false));
+      win.addEventListener('blur', onBlur);
+      hub.winCleanup = () => win.removeEventListener('blur', onBlur);
+    } else if (!any && hub.winCleanup) {
+      hub.winCleanup();
+      hub.winCleanup = null;
+    }
+  };
   hub.entries.add(entry);
   if (!hub.cleanup) {
     const onPtr = (ev: Event) => {
@@ -233,14 +231,14 @@ const registerInactiveDocEntry = (
   }
   return {
     getLastMarkedAt: () => hub.lastAt,
-    syncActive: () => syncHubWindowBlur(doc, hub),
+    syncActive,
     unregister: () => {
       hub.entries.delete(entry);
       if (!hub.entries.size) {
         hub.winCleanup?.();
         hub.cleanup?.();
         INACTIVE_DOC_HUBS.delete(doc);
-      } else syncHubWindowBlur(doc, hub);
+      } else syncActive();
     },
   };
 };
@@ -299,8 +297,8 @@ const hasNativeHL = (): boolean => {
   const g = hlEnv();
   return Boolean(
     g.CSS?.highlights &&
-    typeof g.Highlight === 'function' &&
-    typeof g.StaticRange === 'function'
+    PU.isFunction(g.Highlight) &&
+    PU.isFunction(g.StaticRange)
   );
 };
 
@@ -345,7 +343,7 @@ function flushHL(name: string): void {
   let hl: HLLike;
   try {
     hl = new Ctor();
-    if (typeof hl.add === 'function') for (const r of merged) hl.add(r);
+    if (PU.isFunction(hl.add)) for (const r of merged) hl.add(r);
     else hl = new Ctor(...merged);
   } catch {
     hl = new Ctor(...merged);
@@ -376,7 +374,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
     highlightsAtPoint: (x, y) => {
       const reg = hlEnv().CSS?.highlights;
       const out: HighlightHitResult[] = [];
-      if (typeof reg?.highlightsFromPoint === 'function') {
+      if (PU.isFunction(reg?.highlightsFromPoint)) {
         const sr = lastEl ? collectShadowRoots(lastEl) : [];
         const { byObj } = hlGlobals();
         for (const h of reg.highlightsFromPoint(
@@ -436,7 +434,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
             CSS?: { registerProperty?: (d: unknown) => void };
           } | null
         )?.CSS;
-        if (typeof css?.registerProperty === 'function') {
+        if (PU.isFunction(css?.registerProperty)) {
           for (const k of ['search', 'current', 'selection', 'comment']) {
             try {
               css.registerProperty({
@@ -529,14 +527,12 @@ const isIdleFind = (ed: C.Editor, e: RuntimeEntry): boolean => {
 
 const hasObs = (d: unknown) => {
   const o = PU.asObject(d);
-  return typeof o?.observe === 'function' || typeof o?.subscribe === 'function';
+  return PU.isFunction(o?.observe) || PU.isFunction(o?.subscribe);
 };
 const isPaintHL = (e: RuntimeEntry) => {
   const dec = PU.asObject(e.decorate);
   return (
-    hasNativeHL() &&
-    typeof dec?.highlights === 'function' &&
-    typeof dec?.read !== 'function'
+    hasNativeHL() && PU.isFunction(dec?.highlights) && !PU.isFunction(dec?.read)
   );
 };
 const hasKind = (d: unknown, k: string) => {
@@ -619,10 +615,9 @@ function readSource(
   if (hit) return hit;
   try {
     const ctx = { ...pluginCtx(ed, pk), editor: ed };
-    const raw =
-      typeof d === 'function'
-        ? (d as (...a: unknown[]) => unknown)(node, path, ctx)
-        : (d as DecorationSourceLike).read?.({ ...ctx, entry: [node, path] });
+    const raw = PU.isFunction(d)
+      ? (d as (...a: unknown[]) => unknown)(node, path, ctx)
+      : (d as DecorationSourceLike).read?.({ ...ctx, entry: [node, path] });
     const res = Array.isArray(raw) ? raw : [];
     paths.set(k, res);
     return res;
@@ -634,7 +629,7 @@ function readSource(
 const attrVal = (k: string, v: unknown) =>
   k === 'style' && PU.isObj(v)
     ? RS.serializeStyle(v) || undefined
-    : PU.isObj(v) || typeof v === 'function'
+    : PU.isObj(v) || PU.isFunction(v)
       ? JSON.stringify(v)
       : String(v);
 
@@ -663,7 +658,7 @@ function flattenAttrs(
   let def: Record<string, unknown> | undefined;
   for (const s of specs) {
     let n: Record<string, unknown> | undefined;
-    if (typeof s === 'function') {
+    if (PU.isFunction(s)) {
       try {
         n = PU.asObject(s({ decoration: range ? { ...item, range } : item }));
       } catch {
@@ -713,7 +708,7 @@ function materializeDomValue(
   depth = 0
 ): Node | null {
   if (val == null || typeof val === 'boolean' || depth > 24) return null;
-  if (typeof val === 'string' || typeof val === 'number') {
+  if (PU.isString(val) || typeof val === 'number') {
     return doc.createTextNode(String(val));
   }
   if (typeof Node !== 'undefined' && val instanceof Node) return val;
@@ -734,14 +729,14 @@ function mountDomContent(
   toDOM?: (d: Document) => Node | null | undefined,
   destroy?: (dom: Node) => void
 ): (() => void) | null {
-  if (typeof toDOM !== 'function') return null;
+  if (!PU.isFunction(toDOM)) return null;
   try {
     const raw = toDOM(doc);
     const node = raw ? materializeDomValue(doc, raw) : null;
     if (!node) return null;
     host.append(node);
     const regCleanup = DECO_NODE_CLEANUPS.get(node);
-    if (!regCleanup && typeof destroy !== 'function') return null;
+    if (!regCleanup && !PU.isFunction(destroy)) return null;
     let disposed = false;
     return () => {
       if (disposed) return;
@@ -845,22 +840,15 @@ function subtreeTextOff(
 }
 
 function partOffset(part: Element, atEnd: boolean): number {
-  const buf = numAttr(part, 'data-editor-slice-offset');
-  if (buf >= 0) return buf;
-  if (DT.hasAttr(part, DT.ATTR_LEAF_SLICE)) {
-    return numAttr(
-      part,
-      atEnd ? 'data-editor-slice-end' : 'data-editor-slice-start'
-    );
-  }
-  if (DT.hasAttr(part, DT.ATTR_DECORATION_REPLACE)) {
-    return numAttr(
-      part,
-      atEnd ? 'data-editor-replace-end' : 'data-editor-replace-start'
-    );
-  }
-  if (DT.hasAttr(part, DT.ATTR_DECORATION_WIDGET)) {
-    return numAttr(part, 'data-editor-widget-offset');
+  const side = atEnd ? 'end' : 'start';
+  for (const attr of [
+    'data-editor-slice-offset',
+    `data-editor-slice-${side}`,
+    `data-editor-replace-${side}`,
+    'data-editor-widget-offset',
+  ]) {
+    const v = numAttr(part, attr);
+    if (v >= 0) return v;
   }
   if (DT.hasAttr(part, 'data-live-markdown-cell')) {
     const ks = part.childNodes;
@@ -1179,10 +1167,10 @@ function makeInlineHost(
     'data-editor-decoration-key': key,
     ...extra,
   };
-  const hasToDom = typeof span.toDOM === 'function';
-  const hasRender = !hasToDom && typeof span.render === 'function';
+  const hasToDom = PU.isFunction(span.toDOM);
+  const hasRender = !hasToDom && PU.isFunction(span.render);
   const fn = hasToDom ? span.toDOM : hasRender ? span.render : undefined;
-  if (typeof fn === 'function') {
+  if (PU.isFunction(fn)) {
     sem['data-foreign-surface'] = 'foreign-widget';
     el.__edKey = key;
     el.__edDr = fn as () => unknown;
@@ -1203,16 +1191,6 @@ function makeInlineHost(
 
 /** Renders mark, widget, and replace decoration spans inside a text leaf into a DOM fragment. */
 function renderDecoratedLeaf(
-  doc: Document,
-  text: string,
-  spans: readonly LeafDecorationSpan[],
-  ids: Set<string>,
-  emptyBlock = false
-): DocumentFragment {
-  return renderDecoratedLeafWithHooks(doc, text, spans, ids, emptyBlock);
-}
-
-function renderDecoratedLeafWithHooks(
   doc: Document,
   text: string,
   spans: readonly LeafDecorationSpan[],
@@ -1405,9 +1383,10 @@ function renderDecoratedLeafWithHooks(
   };
 
   const groupCells = (src: DocumentFragment): DocumentFragment => {
-    const cSpans = mRanges.filter(
-      (r) => r.span.attrs?.['data-live-markdown-cell'] !== undefined
-    );
+    const LM = 'data-live-markdown';
+    const LMc = `${LM}-cell`;
+    const LMa = `${LM}-align`;
+    const cSpans = mRanges.filter((r) => r.span.attrs?.[LMc] !== undefined);
     if (!cSpans.length) return src;
     const out = doc.createDocumentFragment();
     const cells = new Map<string, HTMLElement>();
@@ -1416,28 +1395,23 @@ function renderDecoratedLeafWithHooks(
       let align: string | null = null;
       if (ch.nodeType === 1) {
         const el = ch as HTMLElement;
-        const dir = DT.getAttr(el, 'data-live-markdown-cell');
+        const dir = DT.getAttr(el, LMc);
         if (dir !== null) {
           key = dir;
-          align = el.getAttribute('data-live-markdown-align');
-          el.removeAttribute('data-live-markdown-cell');
-          if (align) el.removeAttribute('data-live-markdown-align');
-          if (DT.getAttr(el, 'data-live-markdown') === 'table-cell') {
-            el.removeAttribute('data-live-markdown');
-          }
+          align = el.getAttribute(LMa);
+          el.removeAttribute(LMc);
+          if (align) el.removeAttribute(LMa);
+          if (DT.getAttr(el, LM) === 'table-cell') el.removeAttribute(LM);
         } else {
-          const s =
-            DT.getAttr(el, 'data-editor-slice-start') ??
-            DT.getAttr(el, 'data-editor-replace-start');
-          const e =
-            DT.getAttr(el, 'data-editor-slice-end') ??
-            DT.getAttr(el, 'data-editor-replace-end');
-          if (s !== null && e !== null) {
-            const hit = cSpans.find(
-              (c) => Number(s) >= c.start && Number(e) <= c.end
-            );
-            key = hit?.span.attrs?.['data-live-markdown-cell'];
-            align = hit?.span.attrs?.['data-live-markdown-align'] ?? null;
+          const [s, e] = attrSpan(
+            el,
+            DT.hasAttr(el, DT.ATTR_LEAF_SLICE) ? 'slice' : 'replace'
+          );
+          if (s >= 0 && e >= 0) {
+            const hit = cSpans.find((c) => s >= c.start && e <= c.end)?.span
+              .attrs;
+            key = hit?.[LMc];
+            align = hit?.[LMa] ?? null;
           }
         }
       }
@@ -1445,16 +1419,21 @@ function renderDecoratedLeafWithHooks(
         out.append(ch);
         continue;
       }
-      const cellEl = PU.getOrInit(cells, key, () => {
+      PU.getOrInit(cells, key, () => {
         const s = doc.createElement('span');
-        s.setAttribute('data-editor-decoration', 'true');
-        s.setAttribute('data-live-markdown', 'table-cell');
-        s.setAttribute('data-live-markdown-cell', key);
-        if (align) s.setAttribute('data-live-markdown-align', align);
+        applyAttrs(
+          s,
+          {},
+          {
+            'data-editor-decoration': 'true',
+            [LM]: 'table-cell',
+            [LMc]: key,
+            ...(align ? { [LMa]: align } : {}),
+          }
+        );
         out.append(s);
         return s;
-      });
-      cellEl.append(ch);
+      }).append(ch);
     }
     return out;
   };
@@ -1465,13 +1444,21 @@ function renderDecoratedLeafWithHooks(
   }
   const edgeBuf = (side: 'after' | 'before', o: number) => {
     const img = doc.createElement('img');
-    img.setAttribute('data-editor-deco-buffer', side);
-    img.setAttribute('data-editor-slice-offset', String(o));
-    img.setAttribute('aria-hidden', 'true');
-    img.setAttribute('alt', '');
+    applyAttrs(
+      img,
+      {
+        attrs: {
+          alt: '',
+          'aria-hidden': 'true',
+          'data-editor-deco-buffer': side,
+          'data-editor-slice-offset': String(o),
+          style:
+            'display:inline;width:0;height:0;vertical-align:top;pointer-events:none',
+        },
+      },
+      undefined
+    );
     img.src = BLANK_GIF;
-    img.style.cssText =
-      'display:inline;width:0;height:0;vertical-align:top;pointer-events:none';
     return img;
   };
   const byOff = new Map<number, Array<(typeof wids)[number]>>();
@@ -1518,6 +1505,9 @@ function renderDecoratedLeafWithHooks(
   return groupCells(frag);
 }
 
+const itemKey = (item: Record<string, unknown>, fallback: string) =>
+  PU.isString(item.key) ? item.key : fallback;
+
 function collectLeafSpans(
   ed: C.Editor,
   entries: readonly RuntimeEntry[],
@@ -1552,10 +1542,7 @@ function collectLeafSpans(
     if (!batches.length) continue;
     const specs: unknown[] = [];
     const addSpec = (raw: unknown) => {
-      if (
-        (typeof raw === 'function' || PU.isObj(raw)) &&
-        !specs.includes(raw)
-      ) {
+      if ((PU.isFunction(raw) || PU.isObj(raw)) && !specs.includes(raw)) {
         specs.push(raw);
       }
     };
@@ -1584,7 +1571,7 @@ function collectLeafSpans(
       const { attrs, className } = flattenAttrs(specs, item, range);
       const k =
         dk ??
-        (typeof item.key === 'string'
+        (PU.isString(item.key)
           ? `m:${item.key}:${a}:${f}`
           : `m:${a}:${f}:${className ?? ''}:${attrs ? JSON.stringify(attrs) : ''}`);
       if (seen) {
@@ -1607,10 +1594,10 @@ function collectLeafSpans(
         }
         const { kind } = item;
         const domOpts: Partial<DecoSpan> = {
-          ...(typeof item.render === 'function' && {
+          ...(PU.isFunction(item.render) && {
             render: item.render as () => unknown,
           }),
-          ...(typeof item.toDOM === 'function' && {
+          ...(PU.isFunction(item.toDOM) && {
             toDOM: item.toDOM as (d: Document) => Node | null | undefined,
           }),
         };
@@ -1627,10 +1614,10 @@ function collectLeafSpans(
           ) {
             continue;
           }
-          const key =
-            typeof item.key === 'string'
-              ? item.key
-              : `iw:${e.pluginKey ?? ''}:${path.join('.')}:${at.offset}:${(seq += 1)}`;
+          const key = itemKey(
+            item,
+            `iw:${e.pluginKey ?? ''}:${path.join('.')}:${at.offset}:${(seq += 1)}`
+          );
           push(item, at.offset, at.offset, 'widget', `w:${key}`, {
             key,
             ...domOpts,
@@ -1664,10 +1651,10 @@ function collectLeafSpans(
           accReps.push({ end: en, start: s });
           const sl = sliceLeaf(path, leaf.text.length, s, en);
           if (!sl) continue;
-          const key =
-            typeof item.key === 'string'
-              ? item.key
-              : `ir:${e.pluginKey ?? ''}:${path.join('.')}:${sl[0]}-${sl[1]}:${(seq += 1)}`;
+          const key = itemKey(
+            item,
+            `ir:${e.pluginKey ?? ''}:${path.join('.')}:${sl[0]}-${sl[1]}:${(seq += 1)}`
+          );
           push(
             item,
             sl[0],
@@ -1694,7 +1681,7 @@ function collectLeafSpans(
           f,
           'mark',
           null,
-          typeof item.key === 'string' ? { key: item.key } : undefined,
+          PU.isString(item.key) ? { key: item.key } : undefined,
           oRange
         );
       }
@@ -1804,10 +1791,9 @@ export function createMountDecorationEngine(ctx: {
 }): MountDecorationEngine {
   const { editable, editor, getSlotView, resolveDomPoint, root } = ctx;
   const doc = editable.ownerDocument;
-  let explicitFn =
-    typeof ctx.initialDecorations === 'function'
-      ? ctx.initialDecorations
-      : undefined;
+  let explicitFn = PU.isFunction(ctx.initialDecorations)
+    ? ctx.initialDecorations
+    : undefined;
   let explicitSources: readonly DecorationSourceLike[] = Array.isArray(
     ctx.initialDecorations
   )
@@ -1871,7 +1857,7 @@ export function createMountDecorationEngine(ctx: {
       );
       const seen = new Set<HTMLElement>();
       for (const el of live) {
-        if (typeof el.__edDr !== 'function') continue;
+        if (!PU.isFunction(el.__edDr)) continue;
         seen.add(el);
         const key = String(
           el.__edKey ?? el.getAttribute('data-editor-decoration-key') ?? ''
@@ -1892,12 +1878,12 @@ export function createMountDecorationEngine(ctx: {
           });
         }
       }
-      for (const el of [...inlinePortals.keys()]) {
+      for (const el of inlinePortals.keys()) {
         if (!seen.has(el) || !el.isConnected) inlinePortals.delete(el);
       }
       hasInlinePortals = inlinePortals.size > 0;
     }
-    for (const el of [...blockPortals.keys()]) {
+    for (const el of blockPortals.keys()) {
       if (!el.isConnected) blockPortals.delete(el);
     }
     publishPortals();
@@ -1924,7 +1910,7 @@ export function createMountDecorationEngine(ctx: {
     ids,
     emptyBlock = false
   ) =>
-    renderDecoratedLeafWithHooks(d, text, spans, ids, emptyBlock, {
+    renderDecoratedLeaf(d, text, spans, ids, emptyBlock, {
       onPortal: () => {
         hasInlinePortals = true;
         schedulePortalSync();
@@ -1944,14 +1930,16 @@ export function createMountDecorationEngine(ctx: {
         ]
       : base;
   };
-  const inactiveRange = () => {
-    if (!inactiveVis) return null;
+  const textSel = () => {
     const s = C.selectionGet(editor);
     return s?.kind === 'text' &&
-      (s.root === 'main' ? undefined : s.root) === root &&
-      !isCollapsedSelection(s)
-      ? { anchor: s.anchor, focus: s.focus }
+      (s.root === 'main' ? undefined : s.root) === root
+      ? s
       : null;
+  };
+  const inactiveRange = () => {
+    const s = inactiveVis ? textSel() : null;
+    return s && !isCollapsedSelection(s) ? s : null;
   };
 
   const decorateTextLeaf = Object.assign(
@@ -1999,7 +1987,7 @@ export function createMountDecorationEngine(ctx: {
       for (const e of allEntries()) {
         if (!e || isIdleFind(editor, e)) continue;
         const hl = PU.asObject(e.decorate)?.highlights;
-        if (typeof hl !== 'function') continue;
+        if (!PU.isFunction(hl)) continue;
         try {
           const items = (
             hl as (c: {
@@ -2019,6 +2007,12 @@ export function createMountDecorationEngine(ctx: {
     driver.sync(editable, out, resolveDomPoint);
   };
 
+  const dropChrome = (el: HTMLElement) => {
+    disposeToDomHost(el);
+    blockPortals.delete(el);
+    el.remove();
+  };
+
   const placeChrome = (
     map: Map<string, HTMLElement>,
     key: string,
@@ -2027,27 +2021,21 @@ export function createMountDecorationEngine(ctx: {
     before: boolean,
     extra: Record<string, string | undefined>
   ) => {
-    const toDOM =
-      typeof item.toDOM === 'function'
-        ? (item.toDOM as (d: Document) => Node | null | undefined)
-        : undefined;
-    const destroy =
-      typeof item.destroy === 'function'
-        ? (item.destroy as (dom: Node) => void)
-        : undefined;
+    const toDOM = PU.isFunction(item.toDOM)
+      ? (item.toDOM as (d: Document) => Node | null | undefined)
+      : undefined;
+    const destroy = PU.isFunction(item.destroy)
+      ? (item.destroy as (dom: Node) => void)
+      : undefined;
     const render =
-      !toDOM && typeof item.render === 'function'
+      !toDOM && PU.isFunction(item.render)
         ? (item.render as () => unknown)
         : undefined;
     const prev = map.get(key);
     const created = !prev?.isConnected;
     let el: HTMLElement;
     if (created) {
-      if (prev) {
-        disposeToDomHost(prev);
-        blockPortals.delete(prev);
-        prev.remove();
-      }
+      if (prev) dropChrome(prev);
       el = doc.createElement('div');
       map.set(key, el);
     } else el = prev;
@@ -2085,11 +2073,8 @@ export function createMountDecorationEngine(ctx: {
     shouldRemove?: (key: string, el: HTMLElement) => boolean
   ) => {
     for (const [k, el] of [...map]) {
-      const remove = shouldRemove ? shouldRemove(k, el) : !keep?.has(k);
-      if (remove) {
-        disposeToDomHost(el);
-        blockPortals.delete(el);
-        el.remove();
+      if (shouldRemove ? shouldRemove(k, el) : !keep?.has(k)) {
+        dropChrome(el);
         map.delete(k);
         if (map === bWidgets) bWidgetBlock.delete(k);
       }
@@ -2141,27 +2126,36 @@ export function createMountDecorationEngine(ctx: {
     const sv = getSlotView();
     let dIdx: Iterable<number> | null = null;
     if (dirty) {
-      if (!Array.isArray(dirty)) dIdx = dirty as Iterable<number>;
-      else if (!dirty.length || typeof dirty[0] !== 'object') {
-        dIdx = dirty as readonly number[];
+      if (
+        !Array.isArray(dirty) ||
+        !dirty.length ||
+        typeof dirty[0] !== 'object'
+      ) {
+        dIdx = dirty as Iterable<number>;
       } else {
         const list: number[] = [];
-        let ok = true;
         for (const s of dirty as readonly C.ChunkDiffSpan[]) {
-          if (s.prevEnd - s.prevStart !== s.nextEnd - s.nextStart) {
-            ok = false;
+          if (
+            s.prevEnd - s.prevStart !== s.nextEnd - s.nextStart ||
+            list.length + (s.nextEnd - s.nextStart) > 64
+          ) {
+            dIdx = null;
             break;
           }
           for (let i = s.nextStart; i < s.nextEnd; i += 1) list.push(i);
-          if (list.length > 64) {
-            ok = false;
-            break;
-          }
+          dIdx = list;
         }
-        if (ok) dIdx = list;
       }
     }
     const total = C.blockCount(editor, root);
+    const clampB = (v: unknown, lo: number, fallback: number) =>
+      Math.max(
+        lo,
+        Math.min(
+          total - 1,
+          Array.isArray(v) && typeof v[0] === 'number' ? v[0] : fallback
+        )
+      );
 
     if (nEs.length) {
       if (dIdx) {
@@ -2264,37 +2258,18 @@ export function createMountDecorationEngine(ctx: {
                   ? it.at[0]
                   : i;
               const side = typeof it.side === 'number' ? it.side : 1;
-              const key =
-                typeof it.key === 'string'
-                  ? it.key
-                  : `bw:${e.pluginKey ?? ''}:${bIdx}:${side}`;
+              const key = itemKey(
+                it,
+                `bw:${e.pluginKey ?? ''}:${bIdx}:${side}`
+              );
               if (!seen.has(`w:${key}`)) {
                 seen.add(`w:${key}`);
                 nextW.push({ blockIndex: bIdx, item: it, key, side });
               }
             } else if (it.kind === 'replace') {
-              const f0 = Math.max(
-                0,
-                Math.min(
-                  total - 1,
-                  Array.isArray(it.from) && typeof it.from[0] === 'number'
-                    ? it.from[0]
-                    : i
-                )
-              );
-              const t0 = Math.max(
-                f0,
-                Math.min(
-                  total - 1,
-                  Array.isArray(it.to) && typeof it.to[0] === 'number'
-                    ? it.to[0]
-                    : f0
-                )
-              );
-              const key =
-                typeof it.key === 'string'
-                  ? it.key
-                  : `bf:${e.pluginKey ?? ''}:${f0}-${t0}`;
+              const f0 = clampB(it.from, 0, i);
+              const t0 = clampB(it.to, f0, f0);
+              const key = itemKey(it, `bf:${e.pluginKey ?? ''}:${f0}-${t0}`);
               if (seen.has(`f:${key}`)) continue;
               let ov = false;
               for (let b = f0; b <= t0; b += 1) if (nextF.has(b)) ov = true;
@@ -2331,17 +2306,15 @@ export function createMountDecorationEngine(ctx: {
       keepF.add(bEl);
       let saved = folded.get(bEl);
       if (!saved) {
-        const frag = doc.createDocumentFragment();
-        while (bEl.firstChild) frag.append(bEl.firstChild);
-        saved = { frag, prevDisplay: bEl.style.display };
+        saved = {
+          frag: doc.createDocumentFragment(),
+          prevDisplay: bEl.style.display,
+        };
         folded.set(bEl, saved);
-        bEl.style.display = 'none';
         bEl.setAttribute('data-editor-folded', 'true');
-      } else if (bEl.firstChild) {
-        saved.frag.replaceChildren();
-        while (bEl.firstChild) saved.frag.append(bEl.firstChild);
-        bEl.style.display = 'none';
-      }
+      } else if (bEl.firstChild) saved.frag.replaceChildren();
+      while (bEl.firstChild) saved.frag.append(bEl.firstChild);
+      bEl.style.display = 'none';
       if (bIdx === fold.fromIndex) {
         keepFK.add(fold.key);
         placeChrome(fPlaceholders, fold.key, fold.item, bEl, true, {
@@ -2383,14 +2356,8 @@ export function createMountDecorationEngine(ctx: {
   const clearInactiveCaret = () => inactiveCaret?.clear();
   const syncInactiveCaret = () => {
     if (!inactiveCaret) return;
-    const s = inactiveVis ? C.selectionGet(editor) : null;
-    inactiveCaret.sync(
-      s?.kind === 'text' &&
-        (s.root === 'main' ? undefined : s.root) === root &&
-        isCollapsedSelection(s)
-        ? s.anchor
-        : null
-    );
+    const s = inactiveVis ? textSel() : null;
+    inactiveCaret.sync(s && isCollapsedSelection(s) ? s.anchor : null);
   };
 
   const setInactive = (v: boolean) => {
@@ -2401,19 +2368,8 @@ export function createMountDecorationEngine(ctx: {
     syncInactiveCaret();
   };
 
-  const keepsSelectionVisible = (t: EventTarget | null): boolean => {
-    for (
-      let el: Element | null = DT.elOf(t);
-      el;
-      el = getFlatTreeParentElement(el)
-    ) {
-      if (el.hasAttribute('data-editor-keep-selection-visible')) return true;
-      if (!editable.contains(el) && el.getAttribute('data-editor') === 'true') {
-        return false;
-      }
-    }
-    return false;
-  };
+  const keepsSelectionVisible = (t: EventTarget | null): boolean =>
+    keepsSelectionVisibleTarget(t, editable);
 
   const onBlur = (t: EventTarget | null) => {
     const keep =
@@ -2422,12 +2378,7 @@ export function createMountDecorationEngine(ctx: {
       setInactive(false);
       return;
     }
-    const s = C.selectionGet(editor);
-    setInactive(
-      Boolean(
-        s?.kind === 'text' && (s.root === 'main' ? undefined : s.root) === root
-      )
-    );
+    setInactive(Boolean(textSel()));
   };
 
   registerEditableDecorationEngine(editable, {
@@ -2461,19 +2412,12 @@ export function createMountDecorationEngine(ctx: {
           ev.altKey ||
           ev.shiftKey ||
           !isEventOwnedByEditable(el, ev.target) ||
-          (ev.target instanceof Element &&
-            ev.target.closest('[data-foreign-surface]'))
+          DT.elOf(ev.target)?.closest('[data-foreign-surface]')
         ) {
           return;
         }
-        const s = C.selectionGet(editor);
-        if (
-          s?.kind !== 'text' ||
-          (s.root === 'main' ? undefined : s.root) !== root ||
-          !isCollapsedSelection(s)
-        ) {
-          return;
-        }
+        const s = textSel();
+        if (!s || !isCollapsedSelection(s)) return;
         const pt = s.focus;
         const bi = pt.path[0] ?? 0;
         if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
@@ -2538,14 +2482,8 @@ export function createMountDecorationEngine(ctx: {
       ) {
         return;
       }
-      const s = C.selectionGet(editor);
-      if (
-        s?.kind !== 'text' ||
-        (s.root === 'main' ? undefined : s.root) !== root ||
-        isCollapsedSelection(s)
-      ) {
-        return;
-      }
+      const s = textSel();
+      if (!s || isCollapsedSelection(s)) return;
       const [from, to] = orderedSelectionPoints(s);
       const [b0, b1] = [from.path[0] ?? 0, to.path[0] ?? 0];
       const runs: Array<readonly [C.Point, C.Point]> = [];
@@ -2573,32 +2511,13 @@ export function createMountDecorationEngine(ctx: {
       if (!anyEx) return;
       // native-override: omit copyPolicy=exclude folded blocks from clipboard copy and cut
       ev.preventDefault();
-      const blocks = C.childrenGet(editor, root);
       if (runs.length) {
-        const lines: string[] = [];
-        for (const [ra, rb] of runs) {
-          for (let b = ra.path[0]; b <= rb.path[0]; b += 1) {
-            const blk = blocks[b];
-            if (!blk) continue;
-            let line = '';
-            for (const [leaf, rel] of C.nodeTexts([blk])) {
-              const p = [b, ...rel.slice(1)];
-              if (
-                comparePoints({ offset: 0, path: p }, ra) < 0 &&
-                !C.pathEquals(p, ra.path)
-              ) {
-                continue;
-              }
-              if (comparePoints({ offset: 0, path: p }, rb) > 0) break;
-              line += leaf.text.slice(
-                C.pathEquals(p, ra.path) ? ra.offset : 0,
-                C.pathEquals(p, rb.path) ? rb.offset : undefined
-              );
-            }
-            lines.push(line);
-          }
-        }
-        ev.clipboardData.setData('text/plain', lines.join('\n'));
+        ev.clipboardData.setData(
+          'text/plain',
+          runs
+            .map(([ra, rb]) => plainTextForRange(editor, root, ra, rb))
+            .join('\n')
+        );
       }
       if (ev.type === 'cut' && !isRO() && runs.length) {
         editor.tx(
@@ -2714,13 +2633,13 @@ export function createMountDecorationEngine(ctx: {
           editor,
           refresh: notify,
         });
-        if (typeof u === 'function') cleanups.push(u);
+        if (PU.isFunction(u)) cleanups.push(u);
       } catch {
         // ignore observer setup errors
       }
       try {
         const u = dec.subscribe?.(notify);
-        if (typeof u === 'function') cleanups.push(u);
+        if (PU.isFunction(u)) cleanups.push(u);
       } catch {
         // ignore subscribe setup errors
       }
@@ -2772,7 +2691,7 @@ export function createMountDecorationEngine(ctx: {
       const changed =
         nextSrc.length !== explicitSources.length ||
         nextSrc.some((s, i) => s !== explicitSources[i]);
-      explicitFn = typeof next === 'function' ? next : undefined;
+      explicitFn = PU.isFunction(next) ? next : undefined;
       explicitSources = nextSrc;
       if (changed && refreshRef) {
         stopSources?.();

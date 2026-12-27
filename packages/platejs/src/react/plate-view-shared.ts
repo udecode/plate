@@ -38,11 +38,11 @@ import type {
   MountedEditorHandle,
   MountOptions,
 } from '../dom';
-import { getFlatTreeParentElement } from '../dom/clip-rect';
 import { isIdleEl, syncAttr } from '../dom/dom-tree';
 import {
   type ContentRootViewport,
   getDocumentSelection,
+  isFocusedSpacerIn,
   notifySetSafe,
   subscribeSet,
 } from '../dom/roots/state';
@@ -408,12 +408,7 @@ export const assignRef = <T>(
 
 export function recoverFocusedSpacer(el: HTMLElement): void {
   const a = el.ownerDocument.activeElement;
-  if (
-    a instanceof HTMLElement &&
-    a !== el &&
-    el.contains(a) &&
-    a.hasAttribute('data-editor-spacer')
-  ) {
+  if (isFocusedSpacerIn(el, a)) {
     a.removeAttribute('contenteditable');
     el.focus({ preventScroll: true });
   }
@@ -611,29 +606,6 @@ export const EditorReadOnlyContext =
 export const PortalContainerContext =
   /*#__PURE__*/
   createContext<HTMLElement | null>(null);
-
-export function keepsSelectionVisibleTarget(
-  target: EventTarget | null | undefined,
-  editable?: HTMLElement | null
-): boolean {
-  if (!(target instanceof Node)) return false;
-  for (
-    let cur: Element | null =
-      target instanceof Element ? target : target.parentElement;
-    cur;
-    cur = getFlatTreeParentElement(cur)
-  ) {
-    if (cur.hasAttribute('data-editor-keep-selection-visible')) return true;
-    if (
-      editable &&
-      !editable.contains(cur) &&
-      cur.getAttribute('data-editor') === 'true'
-    ) {
-      return false;
-    }
-  }
-  return false;
-}
 
 export interface PlaceholderSlotConfig {
   readonly disableDefaultStyles?: boolean;
@@ -1052,17 +1024,23 @@ const SKIP_LEAF_ATTRS =
     )
   );
 
+export const isSelectionInTargetRoot = (
+  sel: Selection | null | undefined,
+  root: string | undefined
+): sel is Exclude<Selection, { readonly kind: 'record' }> =>
+  Boolean(
+    sel &&
+    sel.kind !== 'record' &&
+    normalizeRoot(sel.root ?? undefined) === normalizeRoot(root)
+  );
+
 export function getPathSelectionKind(
   sel: Selection | null | undefined,
   path: Path,
   root: string | undefined,
   includeAll = true
 ): 'node' | 'text' | undefined {
-  if (
-    !sel ||
-    sel.kind === 'record' ||
-    normalizeRoot(sel.root ?? undefined) !== normalizeRoot(root)
-  ) {
+  if (!isSelectionInTargetRoot(sel, root)) {
     return undefined;
   }
   if (sel.kind === 'node') {

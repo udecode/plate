@@ -109,8 +109,10 @@ export interface InputControllerHandle {
 interface CompState {
   baseLeafText: string;
   basePath: C.Path | null;
+  beforeInputData: string | null;
   blockIndex: number;
   data: string;
+  expandedSel: C.TextSelection | null;
   intervening: C.Step[];
   merged: boolean;
   nodeReplace: boolean;
@@ -169,6 +171,12 @@ export function createInputEngine(
 
   let composing: CompState | null = null;
   let compEndedAt = 0;
+  let terminalCompData: string | null = null;
+  let ctrlHeld = false;
+  let androidUnidentified = false;
+  let pendingAndroidDelete:
+    | [C.TextSelection, string, ReturnType<typeof setTimeout>]
+    | null = null;
   let nodeImeHost: HTMLSpanElement | null = null;
   let hiddenEls: HTMLElement[] = [];
 
@@ -195,11 +203,13 @@ export function createInputEngine(
     { dir: null, p1: null, p2: null };
 
   const blockAt = (i: number) => C.blockAt(editor, i, root);
+  const nodeAt = (p: C.Path) => C.nodeGet(editor, p, root);
   const mkRange = (a: C.Point, b = a) => OPS.makeRange(root, a, b);
   const setPt = (tx: C.Transaction, a: C.Point, b = a) =>
     OPS.setPoint(root, tx, a, b);
   const tbPath = (p: C.Path, tx?: C.Transaction) =>
     OPS.textBlockPathOf(editor, root, p, tx);
+  const sameTB = (a: C.Path, b: C.Path) => C.pathEquals(tbPath(a), tbPath(b));
   const adjPt = (p: C.Point, fwd: boolean) =>
     OPS.adjacentPoint(editor, root, p, fwd);
   const hasFlag = (p: C.Point, ro: boolean) =>
@@ -296,8 +306,9 @@ export function createInputEngine(
     for (const el of hiddenEls) el.style.opacity = '';
     hiddenEls = [];
   };
+  const getDomSel = () => SW.getSelectionForEditable(editable);
   const clearEdSel = () => {
-    const dom = SW.getSelectionForEditable(editable);
+    const dom = getDomSel();
     if (
       dom?.rangeCount &&
       (inEditable(dom.anchorNode) || inEditable(dom.focusNode))
@@ -305,10 +316,26 @@ export function createInputEngine(
       SW.clearDOMSelection(dom, SW.getTreeForEditable(editable));
     }
   };
-  const resetTransient = () => {
-    composing = null;
+  const clearArmed = () => {
     armedOrigin = null;
     armedCaret = undefined;
+  };
+  const flushAndroidDel = (run: boolean) => {
+    const p = pendingAndroidDelete;
+    pendingAndroidDelete = null;
+    androidUnidentified = false;
+    if (!p) return;
+    clearTimeout(p[2]);
+    if (run && !destroyed && !readOnly && textSel() === p[0]) {
+      runDelete(p[0], p[1]);
+    }
+  };
+  const resetTransient = () => {
+    composing = null;
+    terminalCompData = null;
+    ctrlHeld = false;
+    flushAndroidDel(false);
+    clearArmed();
     pendingUncancelable = null;
     slotView.clearPins?.('composition');
     deferredComp.clear();
@@ -376,14 +403,12 @@ export function createInputEngine(
     );
 
   const inNodeIme = () => {
-    const dom = nodeImeHost?.isConnected
-      ? SW.getSelectionForEditable(editable)
-      : null;
+    const dom = nodeImeHost?.isConnected ? getDomSel() : null;
     return Boolean(dom?.isCollapsed && nodeImeHost?.contains(dom.anchorNode));
   };
 
   const parkNodeIme = () => {
-    const dom = SW.getSelectionForEditable(editable);
+    const dom = getDomSel();
     if (
       dom?.rangeCount &&
       dom.anchorNode?.isConnected &&
@@ -510,10 +535,7 @@ export function createInputEngine(
     }
   };
 
-  const canImportSel = (
-    act = getActiveElement(doc),
-    live = SW.getSelectionForEditable(editable)
-  ) =>
+  const canImportSel = (act = getActiveElement(doc), live = getDomSel()) =>
     !isForeign(act) &&
     (isIdleEl(act, doc) ||
       isEditableActiveTarget(editable, act, foreignSurfaces) ||
@@ -522,11 +544,11 @@ export function createInputEngine(
     !SW.isVirtualHideSuppressed(editable);
 
   const isInlinePeer = (p: C.Point, other: C.Point) => {
-    const leaf = C.nodeGet(editor, p.path, root);
+    const leaf = nodeAt(p.path);
     if (!C.isTextNode(leaf)) return false;
     const pBp = tbPath(p.path);
     const isInl = (pt: C.Point) => {
-      const n = C.nodeGet(editor, OPS.parentOf(pt.path), root);
+      const n = nodeAt(OPS.parentOf(pt.path));
       return C.isElementNode(n) && editor.state.schema.isInline(n);
     };
     const pIn = isInl(p);
@@ -546,7 +568,7 @@ export function createInputEngine(
   const importSelection = (force?: boolean | Event) => {
     if (writingSel || composing || destroyed || armedOrigin !== null) return;
     const act = getActiveElement(doc);
-    const live = SW.getSelectionForEditable(editable);
+    const live = getDomSel();
     SW.restoreUnlockedInlineVoids(
       editable,
       live?.isCollapsed ? null : live?.anchorNode,
@@ -718,7 +740,7 @@ export function createInputEngine(
     if (!text || text === '\n') {
       setPt(tx, pt);
       const act = C.getNodeAtDoc(tx.getValue(), pt.path, root);
-      const carry = OPS.leafMarksOf(C.nodeGet(editor, sel.anchor.path, root));
+      const carry = OPS.leafMarksOf(nodeAt(sel.anchor.path));
       if (carry) {
         if (!text && plat.android && !C.pathEquals(sel.anchor.path, pt.path)) {
           tx.setStoredMarks(carry);
@@ -945,17 +967,14 @@ export function createInputEngine(
   ) => {
     const { schema } = editor.state;
     const [lp, rp] = [tbPath(left.path), tbPath(right.path)];
-    const [tail, after] = [
-      C.nodeGet(editor, lp, root),
-      C.nodeGet(editor, rp, root),
-    ];
+    const [tail, after] = [nodeAt(lp), nodeAt(rp)];
     const nested = lp.length > 1 && rp.length === 1 && lp[0] + 1 === rp[0];
     if (!nested && !C.pathEquals(OPS.parentOf(lp), OPS.parentOf(rp))) return;
     const cell =
       nested &&
       C.isElementNode(tail) &&
       schema.element(tail.type)?.structure?.role === 'cell';
-    const rl = !nested && fwd ? C.nodeGet(editor, right.path, root) : null;
+    const rl = !nested && fwd ? nodeAt(right.path) : null;
     const nl =
       C.isTextNode(rl) &&
       !right.offset &&
@@ -1009,7 +1028,7 @@ export function createInputEngine(
     }
     if (type === 'deleteByCut' || type === 'deleteByDrag') return;
     let p = sel.focus;
-    let leaf = C.nodeGet(editor, p.path, root);
+    let leaf = nodeAt(p.path);
     if (!C.isTextNode(leaf)) return;
     const { schema } = editor.state;
     const dropInl = (path: C.Path) =>
@@ -1022,7 +1041,7 @@ export function createInputEngine(
       }, origin);
     if (fwd ? p.offset === leaf.text.length : !p.offset) {
       const owner = OPS.parentOf(p.path);
-      const ownerNode = C.nodeGet(editor, owner, root);
+      const ownerNode = nodeAt(owner);
       if (
         !leaf.text &&
         C.isElementNode(ownerNode) &&
@@ -1044,7 +1063,7 @@ export function createInputEngine(
         return;
       }
       const par = OPS.parentOf(other.path);
-      const node = C.nodeGet(editor, par, root);
+      const node = nodeAt(par);
       if (
         C.isElementNode(node) &&
         schema.isInline(node) &&
@@ -1055,7 +1074,7 @@ export function createInputEngine(
       }
       if (hasFlag(other, true)) return;
       if (hasFlag(other, false) && other.path.length === 2) {
-        const blk = C.nodeGet(editor, [p.path[0]], root);
+        const blk = nodeAt([p.path[0]]);
         const empty = !leaf.text;
         txSync((tx) => {
           if (
@@ -1079,12 +1098,12 @@ export function createInputEngine(
         }, origin);
         return;
       }
-      if (!C.pathEquals(tbPath(other.path), tbPath(p.path))) {
+      if (!sameTB(other.path, p.path)) {
         joinBoundary(fwd ? p : other, fwd ? other : p, leaf, fwd, origin);
         return;
       }
       p = other;
-      leaf = C.nodeGet(editor, p.path, root);
+      leaf = nodeAt(p.path);
       if (!C.isTextNode(leaf)) return;
     }
     const decoDel = getDeco()?.del(
@@ -1302,6 +1321,34 @@ export function createInputEngine(
     }
   };
 
+  const readTextSlice = (tn: Text, fullText: string, ptOffset: number) => {
+    const slice = getDeco()?.slice(tn);
+    const [r0, r1] = slice
+      ? [slice[0], slice[1] ?? fullText.length]
+      : resolveLeafTextSliceBounds(
+          tn,
+          fullText.length,
+          ptOffset,
+          editable,
+          foreignSurfaces
+        );
+    const s0 = Math.max(0, Math.min(fullText.length, r0));
+    const s1 = Math.max(s0, Math.min(fullText.length, r1));
+    const expected = fullText.slice(s0, s1);
+    const { hasTrailingSentinel, text: logical } = readLogicalLeafText(
+      tn,
+      expected
+    );
+    return [
+      s0,
+      s1,
+      expected,
+      logical,
+      hasTrailingSentinel,
+      Boolean(slice) || s0 > 0 || s1 < fullText.length,
+    ] as const;
+  };
+
   const flushMutations = (
     records: readonly MutationRecord[],
     hint?: {
@@ -1315,8 +1362,7 @@ export function createInputEngine(
     const userSignal = Boolean(hint?.userInitiated || armedOrigin !== null);
     const origin = hint?.origin ?? armedOrigin ?? 'input:insertText';
     const prefCaret = armedCaret;
-    armedOrigin = null;
-    armedCaret = undefined;
+    clearArmed();
     if (!userSignal) return 'unmapped';
 
     const { dirtyBlocks, dirtyText, editableChildList, structural } =
@@ -1333,29 +1379,15 @@ export function createInputEngine(
       else repairAndSync(dirtyBlocks.size ? dirtyBlocks : [0]);
       return 'unchanged';
     }
-    const domSel = SW.getSelectionForEditable(editable);
+    const domSel = getDomSel();
 
     if (dirtyText.size === 1 && !structural) {
       const [tn] = dirtyText;
       const pt = tn.isConnected ? fromDOMPoint(editable, blockAt, tn, 0) : null;
-      const leaf = pt ? C.nodeGet(editor, pt.path, root) : null;
+      const leaf = pt ? nodeAt(pt.path) : null;
       if (pt && C.isTextNode(leaf)) {
-        const slice = getDeco()?.slice(tn);
-        const [s0, s1] = slice
-          ? [slice[0], slice[1] ?? leaf.text.length]
-          : resolveLeafTextSliceBounds(
-              tn,
-              leaf.text.length,
-              pt.offset,
-              editable,
-              foreignSurfaces
-            );
-        const partial = Boolean(slice) || s0 > 0 || s1 < leaf.text.length;
-        const expected = leaf.text.slice(s0, s1);
-        const { hasTrailingSentinel, text: logical } = readLogicalLeafText(
-          tn,
-          expected
-        );
+        const [s0, s1, expected, logical, hasTrailingSentinel, partial] =
+          readTextSlice(tn, leaf.text, pt.offset);
         const localCaret =
           domSel?.isCollapsed && domSel.anchorNode === tn
             ? Math.min(
@@ -1369,7 +1401,7 @@ export function createInputEngine(
               ? Math.min(logical.length, Math.max(0, prefCaret - s0))
               : undefined;
         const localDelta = computeTextDelta(expected, logical, localCaret);
-        if (!localDelta) return 'unchanged';
+        if (!localDelta) return records.length > 0 ? 'unchanged' : 'unmapped';
         const delta: TextDelta = {
           deleted: localDelta.deleted,
           inserted: localDelta.inserted,
@@ -1412,6 +1444,10 @@ export function createInputEngine(
       options.remount
     ) {
       options.remount();
+      if (origin === 'input:compositionEnd') {
+        syncSelectionToDOM(undefined, true);
+        return 'unmapped';
+      }
       if (
         origin === 'input:deleteContentBackward' ||
         origin === 'input:deleteContentForward'
@@ -1424,8 +1460,7 @@ export function createInputEngine(
     }
 
     let didCommit = false;
-    let allMatched =
-      dirtyBlocks.size > 0 && (records.length > 0 || dirtyText.size > 0);
+    let allMatched = dirtyBlocks.size > 0 && records.length > 0;
     for (const bi of dirtyBlocks) {
       const blk = blockAt(bi);
       const el = slotView.getBlockElement(bi);
@@ -1511,7 +1546,7 @@ export function createInputEngine(
       },
       range: mkRange,
       readDOMSelectionRange: SW.readDOMSelectionRange,
-      readNode: (p: C.Path) => C.nodeGet(editor, p, root),
+      readNode: nodeAt,
       root,
       runInputRules: runRules,
       setCachedDomSel: (n: Node | null) => {
@@ -1588,8 +1623,9 @@ export function createInputEngine(
     ) {
       return false;
     }
-    const leaf = C.nodeGet(editor, sel.focus.path, root);
-    const domSel = SW.getSelectionForEditable(editable);
+    const fp = sel.focus;
+    const leaf = nodeAt(fp.path);
+    const domSel = getDomSel();
     const tn = domSel?.anchorNode;
     if (
       !C.isTextNode(leaf) ||
@@ -1598,7 +1634,7 @@ export function createInputEngine(
       !inEditable(tn) ||
       getDeco()?.slice(tn) ||
       (tn as Text).data !== leaf.text ||
-      domSel.anchorOffset !== sel.focus.offset ||
+      domSel.anchorOffset !== fp.offset ||
       tn.parentElement?.hasAttribute('data-editor-length') ||
       tn.parentElement?.hasAttribute('data-editor-zero-width')
     ) {
@@ -1607,12 +1643,23 @@ export function createInputEngine(
     const domPt = fromDOMPoint(editable, blockAt, tn, domSel.anchorOffset);
     if (
       !domPt ||
-      domPt.offset !== sel.focus.offset ||
-      !C.pathEquals(domPt.path, sel.focus.path)
+      domPt.offset !== fp.offset ||
+      !C.pathEquals(domPt.path, fp.path)
     ) {
       return false;
     }
     if (kind === 'insert') {
+      const parent = nodeAt(OPS.parentOf(fp.path));
+      const leafIdx = fp.path.at(-1) ?? 0;
+      if (
+        C.isElementNode(parent) &&
+        parent.children.length > 1 &&
+        ((fp.offset === 0 && leafIdx > 0) ||
+          (fp.offset === leaf.text.length &&
+            leafIdx < parent.children.length - 1))
+      ) {
+        return false;
+      }
       return !C.facet(editor, C.inputRuleFacet).some((r) =>
         r.match
           ? (r.on ?? 'insert') === 'beforeInsert'
@@ -1623,25 +1670,22 @@ export function createInputEngine(
       return false;
     }
     const fwd = data === 'deleteContentForward';
-    const step = IH.codePointStep(leaf.text, sel.focus.offset, fwd);
+    const step = IH.codePointStep(leaf.text, fp.offset, fwd);
     if (tp && IH.comparePoints(tp[0], tp[1])) {
       if (
-        !C.pathEquals(tp[0].path, sel.focus.path) ||
-        !C.pathEquals(tp[1].path, sel.focus.path)
+        !C.pathEquals(tp[0].path, fp.path) ||
+        !C.pathEquals(tp[1].path, fp.path)
       ) {
         return false;
       }
       const lo = Math.min(tp[0].offset, tp[1].offset);
       const hi = Math.max(tp[0].offset, tp[1].offset);
-      if (
-        hi - lo !== step ||
-        (fwd ? lo !== sel.focus.offset : hi !== sel.focus.offset)
-      ) {
+      if (hi - lo !== step || (fwd ? lo !== fp.offset : hi !== fp.offset)) {
         return false;
       }
     }
     return (
-      (fwd ? sel.focus.offset < leaf.text.length : sel.focus.offset > 0) &&
+      (fwd ? fp.offset < leaf.text.length : fp.offset > 0) &&
       leaf.text.length > step &&
       !getDeco()?.del(slotView.getBlockElement, blockAt, sel, fwd, false)
     );
@@ -1650,16 +1694,19 @@ export function createInputEngine(
   const startComp = (
     startPoint: C.Point | null,
     nodeReplace: boolean,
-    merged: boolean
+    merged: boolean,
+    expandedSel: C.TextSelection | null = null
   ) => {
     const blockIndex = startPoint?.path[0] ?? 0;
     const basePath = startPoint ? [...startPoint.path] : null;
-    const baseLeaf = basePath ? C.nodeGet(editor, basePath, root) : null;
+    const baseLeaf = basePath ? nodeAt(basePath) : null;
     composing = {
       baseLeafText: C.isTextNode(baseLeaf) ? baseLeaf.text : '',
       basePath,
+      beforeInputData: null,
       blockIndex,
       data: '',
+      expandedSel,
       intervening: [],
       merged,
       nodeReplace,
@@ -1673,6 +1720,7 @@ export function createInputEngine(
     };
     slotView.clearPins?.('composition');
     if (blockIndex >= 0) slotView.pinBlock?.(blockIndex, 'composition');
+    observer.takeMutations();
   };
 
   const onCompositionStart = (ev: Event) => {
@@ -1696,75 +1744,51 @@ export function createInputEngine(
       }
       return;
     }
-    const sel = textSel();
+    const liveSel = readSel();
+    const sel =
+      liveSel && !IH.isCollapsedSelection(liveSel)
+        ? liveSel
+        : (textSel() ?? liveSel);
     if (isVoid(sel)) return;
+    const expanded = sel && !IH.isCollapsedSelection(sel) ? sel : null;
     const merged = Boolean(
-      sel &&
-      !IH.isCollapsedSelection(sel) &&
+      expanded &&
       ev.isTrusted &&
-      !C.pathEquals(sel.anchor.path, sel.focus.path) &&
-      applyTextEdit(sel, '', 'input:compositionStart')
+      !C.pathEquals(expanded.anchor.path, expanded.focus.path) &&
+      applyTextEdit(expanded, '', 'input:compositionStart')
     );
     if (plat.mobile) revealKbd();
-    startComp(activeSel()?.focus ?? { offset: 0, path: [0, 0] }, false, merged);
+    startComp(
+      activeSel()?.focus ?? { offset: 0, path: [0, 0] },
+      false,
+      merged,
+      merged ? null : expanded
+    );
   };
 
   const commitTransformedComp = (
     st: CompState,
-    records: readonly MutationRecord[],
-    data: string
+    records: readonly MutationRecord[]
   ) => {
     const bp = st.basePath;
     if (!bp || st.blockIndex < 0) return false;
     const hasSplit = st.intervening.some((s) => s.kind === 'splitNode');
-    const fallbackData = () => {
-      const sp = st.startPoint;
-      if (!data || !sp) return true;
-      const leaf = C.nodeGet(editor, sp.path, root);
-      if (!C.isTextNode(leaf)) return false;
-      const off = clampOffset(sp.offset, leaf.text.length);
-      editor.tx(
-        (tx) => {
-          tx.insertText(sp.path, off, data, root);
-          setPt(tx, { offset: off + data.length, path: sp.path });
-        },
-        {
-          merge: st.merged,
-          origin: 'input:compositionEnd',
-          tags: ['semantic-command'],
-        }
-      );
-      return true;
-    };
     const { dirtyText } = collectDirtyDOMMutations(
       editable,
       foreignSurfaces,
       records,
-      SW.getSelectionForEditable(editable)?.focusNode ?? null,
+      getDomSel()?.focusNode ?? null,
       st.blockIndex
     );
     const compEl = slotView.getBlockElement(st.blockIndex);
     const [tn] = dirtyText.size === 1 ? dirtyText : [];
     let liveText: string | null = null;
     if (tn?.isConnected && (!compEl || compEl.contains(tn))) {
-      const slice = getDeco()?.slice(tn);
-      const [rawS0, rawS1] = slice
-        ? [slice[0], slice[1] ?? st.baseLeafText.length]
-        : resolveLeafTextSliceBounds(
-            tn,
-            st.baseLeafText.length,
-            0,
-            editable,
-            foreignSurfaces
-          );
-      const s0 = Math.max(0, Math.min(st.baseLeafText.length, rawS0));
-      const s1 = Math.max(s0, Math.min(st.baseLeafText.length, rawS1));
-      const expectedSlice = st.baseLeafText.slice(s0, s1);
-      const logicalSlice = readLogicalLeafText(tn, expectedSlice).text;
+      const [s0, s1, , logical] = readTextSlice(tn, st.baseLeafText, 0);
       liveText =
         s0 > 0 || s1 < st.baseLeafText.length
-          ? `${st.baseLeafText.slice(0, s0)}${logicalSlice}${st.baseLeafText.slice(s1)}`
-          : logicalSlice;
+          ? `${st.baseLeafText.slice(0, s0)}${logical}${st.baseLeafText.slice(s1)}`
+          : logical;
     }
     if (liveText === null && !hasSplit) {
       const blk = blockAt(st.blockIndex);
@@ -1793,9 +1817,7 @@ export function createInputEngine(
     }
     const localDelta =
       liveText !== null ? computeTextDelta(st.baseLeafText, liveText) : null;
-    if (!localDelta) {
-      return hasSplit ? fallbackData() : liveText !== null;
-    }
+    if (!localDelta) return !hasSplit && liveText !== null;
 
     let segs: Array<{ end: number; path: C.Path; start: number }> = [
       {
@@ -1849,11 +1871,11 @@ export function createInputEngine(
           : [];
       });
     }
-    if (!insPt || !C.isTextNode(C.nodeGet(editor, insPt.path, root))) {
+    if (!insPt || !C.isTextNode(nodeAt(insPt.path))) {
       return false;
     }
     const fin = insPt;
-    editor.tx(
+    semTx(
       (tx) => {
         let off = fin.offset;
         for (const s of segs
@@ -1877,11 +1899,8 @@ export function createInputEngine(
         }
         setPt(tx, { offset: off + localDelta.inserted.length, path: fin.path });
       },
-      {
-        merge: st.merged,
-        origin: 'input:compositionEnd',
-        tags: ['semantic-command'],
-      }
+      'input:compositionEnd',
+      st.merged
     );
     return true;
   };
@@ -1891,6 +1910,7 @@ export function createInputEngine(
     if (!st) return;
     composing = null;
     compEndedAt = Date.now();
+    terminalCompData = data;
     slotView.clearPins?.('composition');
     const deferred = [...deferredComp];
     deferredComp.clear();
@@ -1901,42 +1921,58 @@ export function createInputEngine(
       repairAndSync(deferred);
       return;
     }
+    let done = true;
     if (st.nodeReplace && cur?.kind === 'node') {
       if (data) handleSpecialEdit(cur, null, 'compositionEnd', data);
     } else if (st.intervening.length > 0) {
-      commitTransformedComp(st, records, data);
+      done =
+        data || records.length > 0 ? commitTransformedComp(st, records) : true;
     } else {
-      const flushStatus = flushMutations(records, {
+      const status = flushMutations(records, {
         fallbackBlockIndex: st.blockIndex,
-        focusNode: SW.getSelectionForEditable(editable)?.focusNode ?? null,
+        focusNode: getDomSel()?.focusNode ?? null,
         merge: st.merged,
         origin: 'input:compositionEnd',
         userInitiated: true,
       });
-      if (flushStatus === 'unmapped' && data) {
-        const target =
-          (st.startPoint &&
-          C.isTextNode(C.nodeGet(editor, st.startPoint.path, root))
+      done =
+        status !== 'unmapped' && !(status === 'unchanged' && st.expandedSel);
+    }
+    if (!done && data) {
+      runInsertText(
+        st.expandedSel ??
+          (st.startPoint && C.isTextNode(nodeAt(st.startPoint.path))
             ? mkRange(st.startPoint)
             : null) ??
           activeSel() ??
-          mkRange({ offset: 0, path: [Math.max(0, st.blockIndex), 0] });
-        runInsertText(target, data, 'input:compositionEnd', st.merged);
-      }
+          mkRange({ offset: 0, path: [Math.max(0, st.blockIndex), 0] }),
+        data,
+        'input:compositionEnd',
+        st.merged
+      );
+    }
+    if (st.expandedSel) {
+      deferred.push(
+        st.expandedSel.anchor.path[0],
+        st.expandedSel.focus.path[0]
+      );
     }
     if (st.blockIndex >= 0) deferred.push(st.blockIndex);
     repairAndSync(deferred);
-  };
-
-  const clearArmed = () => {
-    armedOrigin = null;
-    armedCaret = undefined;
   };
 
   const arm = (origin: string, caret: number) => {
     observer.takeMutations();
     armedOrigin = origin;
     armedCaret = caret;
+  };
+  const runUncancelable = () => {
+    const run = pendingUncancelable;
+    if (!run) return false;
+    pendingUncancelable = null;
+    observer.takeMutations();
+    run();
+    return true;
   };
 
   const commitOrDefer = (ev: InputEvent, run: () => void) => {
@@ -1955,6 +1991,8 @@ export function createInputEngine(
     if (isForeignEv(ev)) return;
     clearArmed();
     if (ev.defaultPrevented) return;
+    const terminal = terminalCompData;
+    terminalCompData = null;
     const isComp =
       ev.isComposing ||
       type === 'insertCompositionText' ||
@@ -1972,13 +2010,16 @@ export function createInputEngine(
       readOnly ||
       editor.state.readOnly ||
       (cur?.kind === 'text' && isLocked(cur)) ||
+      (!composing &&
+        (type === 'insertFromComposition' ||
+          (!type && terminal && ev.data === terminal))) ||
       type === 'insertFromPaste' ||
       type === 'insertFromDrop' ||
       type.startsWith('format') ||
       type === 'historyUndo' ||
       type === 'historyRedo'
     ) {
-      // native-override: block read-only, paste, drop, format, and browser history DOM mutations
+      // native-override: block read-only, duplicate terminal composition, paste, drop, format, and browser history DOM mutations
       ev.preventDefault();
       if (type === 'insertFromPaste') transfer?.onBeforePaste?.();
       else if (type === 'historyUndo' || type === 'historyRedo') {
@@ -1994,14 +2035,26 @@ export function createInputEngine(
     ) {
       finishComposition(composing.data);
     }
-    if (
-      !composing &&
-      isFocused() &&
-      !storedMarksOf(editor) &&
-      !inputFeatures(editor).requireModelInput?.(editor) &&
-      (!cur || (cur.kind === 'text' && !hasFlag(cur.focus, false)))
-    ) {
-      importSelection();
+    if (!composing) {
+      const active = isFocused();
+      const nonVoid = cur?.kind === 'text' && !hasFlag(cur.focus, false);
+      if (
+        !slotView.isVirtualized &&
+        editable.isConnected &&
+        (plat.android || active) &&
+        nonVoid &&
+        !getDomSel()?.rangeCount
+      ) {
+        return;
+      }
+      if (
+        active &&
+        !storedMarksOf(editor) &&
+        !inputFeatures(editor).requireModelInput?.(editor) &&
+        (!cur || nonVoid)
+      ) {
+        importSelection();
+      }
     }
     const sel = activeSel();
     if (
@@ -2015,6 +2068,18 @@ export function createInputEngine(
     if (type === 'insertCompositionText' || type === 'deleteCompositionText') {
       if (!composing) startComp(sel?.focus ?? null, false, false);
       if (composing) {
+        if (
+          type === 'insertCompositionText' &&
+          !composing.data &&
+          !composing.expandedSel &&
+          !composing.merged &&
+          composing.intervening.length === 0
+        ) {
+          const tp = readTargetRange(ev);
+          if (tp && IH.comparePoints(tp[0], tp[1])) {
+            composing.expandedSel = mkRange(tp[0], tp[1]);
+          }
+        }
         composing.data =
           type === 'deleteCompositionText' ? '' : (ev.data ?? '');
       }
@@ -2026,12 +2091,8 @@ export function createInputEngine(
         ev.data != null
       ) {
         composing.data = ev.data;
+        composing.beforeInputData = ev.data;
       }
-      return;
-    }
-    if (type === 'insertFromComposition') {
-      // native-override: compositionend already committed the IME delta so suppress duplicate browser commit
-      ev.preventDefault();
       return;
     }
     if (!sel || (cur && cur.kind !== 'text')) {
@@ -2062,7 +2123,7 @@ export function createInputEngine(
       // native-override: apply macOS character transpose atomically in the model transaction
       ev.preventDefault();
       const { offset, path } = sel.focus;
-      const leaf = C.nodeGet(editor, path, root);
+      const leaf = nodeAt(path);
       if (!C.isTextNode(leaf) || offset < 1 || leaf.text.length < 2) return;
       const end = Math.min(
         offset + IH.codePointStep(leaf.text, offset, true),
@@ -2100,7 +2161,11 @@ export function createInputEngine(
         return;
       }
       const target =
-        tp && (rep || C.pathEquals(tbPath(tp[0].path), tbPath(tp[1].path)))
+        tp &&
+        (rep ||
+          (sameTB(tp[0].path, tp[1].path) &&
+            (IH.comparePoints(tp[0], tp[1]) !== 0 ||
+              (C.pathEquals(tp[0].path, sel.focus.path) && !ev.isTrusted))))
           ? mkRange(tp[0], tp[1])
           : sel;
       commitOrDefer(ev, () => {
@@ -2115,17 +2180,34 @@ export function createInputEngine(
       return;
     }
     if (type.startsWith('delete')) {
-      const tp = IH.isCollapsedSelection(sel) ? readTargetRange(ev) : null;
+      const tp =
+        IH.isCollapsedSelection(sel) && !androidUnidentified
+          ? readTargetRange(ev)
+          : null;
       const staleCross = Boolean(
         type === 'deleteContentBackward' &&
         tp &&
         IH.comparePoints(tp[0], tp[1]) < 0 &&
-        !C.pathEquals(tbPath(tp[0].path), tbPath(tp[1].path)) &&
+        !sameTB(tp[0].path, tp[1].path) &&
         (!plat.android ||
           Boolean(editor.lastCommit()?.docChanged) ||
           IH.comparePoints(tp[0], sel.anchor) !== 0)
       );
       const validTp = staleCross ? null : tp;
+      if (
+        androidUnidentified &&
+        (type === 'deleteContentBackward' || type === 'deleteWordBackward')
+      ) {
+        // native-override: defer Gboard Ctrl+Unidentified delete until keyup distinguishes Ctrl+Z from Backspace
+        ev.preventDefault();
+        flushAndroidDel(false);
+        pendingAndroidDelete = [
+          sel,
+          type,
+          setTimeout(() => flushAndroidDel(true), 80),
+        ];
+        return;
+      }
       if (!staleCross && canBrowserOwn(ev, sel, 'delete', type, validTp)) {
         arm(
           `input:${type}`,
@@ -2140,7 +2222,7 @@ export function createInputEngine(
         IH.comparePoints(validTp[0], validTp[1]) &&
         (type.startsWith('deleteContent') ||
           (/^(?:deleteWord|deleteSoftLine|deleteHardLine)/.test(type) &&
-            C.pathEquals(tbPath(validTp[0].path), tbPath(validTp[1].path))))
+            sameTB(validTp[0].path, validTp[1].path)))
           ? mkRange(validTp[0], validTp[1])
           : sel;
       commitOrDefer(ev, () => {
@@ -2206,6 +2288,10 @@ export function createInputEngine(
         pinnedCaret = null;
         peer?.openKeyGesture();
       }
+      if (plat.android && key === 'Control') ctrlHeld = true;
+      androidUnidentified = Boolean(
+        plat.android && (ctrlKey || ctrlHeld) && key === 'Unidentified'
+      );
     }
 
     const redo = historyKey(ev);
@@ -2213,7 +2299,7 @@ export function createInputEngine(
       !readOnly &&
       redo !== undefined &&
       (!foreign || (!ev.defaultPrevented && !composing)) &&
-      runHistory(redo)
+      (plat.android || runHistory(redo))
     ) {
       // native-override: route undo and redo keyboard shortcuts to the model history engine
       ev.preventDefault();
@@ -2342,7 +2428,7 @@ export function createInputEngine(
         !composing &&
         !ev.isComposing &&
         isFocused() &&
-        !SW.getSelectionForEditable(editable)?.rangeCount &&
+        !getDomSel()?.rangeCount &&
         !isProjected()
       ) {
         syncSelectionToDOM(undefined, true);
@@ -2387,7 +2473,7 @@ export function createInputEngine(
     if (metaKey && !readOnly && (del || back)) {
       // native-override: run Cmd+Backspace or Cmd+Delete line deletion through model commands
       ev.preventDefault();
-      const dom = SW.getSelectionForEditable(editable);
+      const dom = getDomSel();
       if (dom && collapsed) {
         SW.modifyDOMSelection(
           dom,
@@ -2409,7 +2495,7 @@ export function createInputEngine(
       ev.preventDefault();
       const edge = lineEdge(
         editor,
-        SW.getSelectionForEditable(editable),
+        getDomSel(),
         sel.focus,
         slotView.getBlockElement(sel.focus.path[0]),
         key === 'End' || kl === 'e',
@@ -2445,7 +2531,7 @@ export function createInputEngine(
   const onTripleClickUp = (ev: MouseEvent) => {
     const pt = triplePt;
     if (pt) clearPtr();
-    const dom = SW.getSelectionForEditable(editable);
+    const dom = getDomSel();
     if (
       !pt ||
       ev.defaultPrevented ||
@@ -2457,7 +2543,7 @@ export function createInputEngine(
     ) {
       return;
     }
-    const leaf = C.nodeGet(editor, pt.path, root);
+    const leaf = nodeAt(pt.path);
     let sel: C.TextSelection | null = null;
     if (C.isTextNode(leaf) && leaf.text.includes('\n')) {
       const [s, e] = IH.lineBounds(
@@ -2467,11 +2553,11 @@ export function createInputEngine(
       sel = mkRange({ offset: s, path: pt.path }, { offset: e, path: pt.path });
     } else {
       const p = tbPath(pt.path);
-      const blk = C.nodeGet(editor, p, root);
+      const blk = nodeAt(p);
       const { schema } = editor.state;
       if (C.isElementNode(blk) && !schema.isVoid(blk)) {
         const nbp = IH.nextSiblingPath(p);
-        const nb = C.nodeGet(editor, nbp, root);
+        const nb = nodeAt(nbp);
         const ns =
           C.isElementNode(nb) &&
           !schema.isVoid(nb) &&
@@ -2593,7 +2679,7 @@ export function createInputEngine(
           !readOnly &&
           !composing &&
           isFocused() &&
-          !SW.getSelectionForEditable(editable)?.rangeCount &&
+          !getDomSel()?.rangeCount &&
           !editor.state.selection
         ) {
           const b0 = blockAt(0);
@@ -2724,33 +2810,15 @@ export function createInputEngine(
         commitSel(nodeSel, undefined, 'input:clipboard-scope');
       }
     } else {
-      let text = '';
-      if (kept) {
-        text = kept
-          .map((p) => collectNodeText(C.nodeGet(editor, p, root)))
-          .join('\n');
-      } else if (sel) {
-        const [a, b] = IH.orderedSelectionPoints(sel);
-        for (
-          let c: C.Point | null = a, prev = a.path[0];
-          c;
-          c = adjPt(c, true)
-        ) {
-          if (c.path[0] > prev) {
-            text += '\n'.repeat(c.path[0] - prev);
-            prev = c.path[0];
-          }
-          const leaf = C.nodeGet(editor, c.path, root);
-          const end = C.pathEquals(c.path, b.path);
-          if (C.isTextNode(leaf)) {
-            text += leaf.text.slice(
-              c === a ? a.offset : 0,
-              end ? b.offset : undefined
-            );
-          }
-          if (end) break;
-        }
-      }
+      const text = kept
+        ? kept.map((p) => collectNodeText(nodeAt(p))).join('\n')
+        : sel
+          ? OPS.plainTextForRange(
+              editor,
+              root,
+              ...IH.orderedSelectionPoints(sel)
+            )
+          : '';
       data.setData('text/plain', text);
     }
     if (ev.type === 'cut' && !readOnly) {
@@ -2764,27 +2832,33 @@ export function createInputEngine(
   };
 
   const eventHandlers: Record<string, (ev: Event) => void> = {
-    beforeinput: (ev) => onBeforeInput(ev as InputEvent),
+    beforeinput: onBeforeInput as EventListener,
     blur: () => {
       ptrState = 0;
-      armedOrigin = null;
-      armedCaret = undefined;
+      clearArmed();
+      ctrlHeld = false;
+      flushAndroidDel(false);
       clearPtr();
       SW.restoreUnlockedInlineVoids(editable);
       if (!composing) clearNodeIme();
     },
-    click: (ev) => onClick(ev as MouseEvent),
+    click: onClick as EventListener,
     compositionend: (ev) => {
       if (composing) {
-        finishComposition((ev as CompositionEvent).data ?? composing.data);
+        const raw = (ev as CompositionEvent).data;
+        const data =
+          raw === ''
+            ? (composing.beforeInputData ?? '')
+            : (raw ?? composing.data);
+        finishComposition(data);
       }
     },
     compositionstart: onCompositionStart,
     compositionupdate: (ev) => {
       if (composing) composing.data = (ev as CompositionEvent).data ?? '';
     },
-    copy: (ev) => onCopyCut(ev as ClipboardEvent),
-    cut: (ev) => onCopyCut(ev as ClipboardEvent),
+    copy: onCopyCut as EventListener,
+    cut: onCopyCut as EventListener,
     dragend: () => {
       dragFrom = null;
     },
@@ -2849,11 +2923,7 @@ export function createInputEngine(
       ptrState = 0;
       if (ps === 3) {
         if (readSel()) importSelection();
-      } else if (
-        !extDown &&
-        ps !== 1 &&
-        (ps !== 2 || !SW.getSelectionForEditable(editable)?.rangeCount)
-      ) {
+      } else if (!extDown && ps !== 1) {
         const shown = readSel();
         if (shown && !IH.isCollapsedSelection(shown)) importSelection();
         else syncSelectionToDOM(undefined, true, peer?.parkedText() ?? null);
@@ -2869,16 +2939,10 @@ export function createInputEngine(
         observer.takeMutations();
         return;
       }
-      if (pendingUncancelable) {
-        const run = pendingUncancelable;
-        pendingUncancelable = null;
-        observer.takeMutations();
-        run();
-        return;
-      }
+      if (runUncancelable()) return;
       const it = ie.inputType || 'insertText';
       flushMutations(observer.takeMutations(), {
-        focusNode: SW.getSelectionForEditable(editable)?.focusNode ?? null,
+        focusNode: getDomSel()?.focusNode ?? null,
         origin:
           it === 'insertReplacementText'
             ? 'dom:autocorrect'
@@ -2888,13 +2952,24 @@ export function createInputEngine(
         userInitiated: true,
       });
     },
-    keydown: (ev) => onKeyDown(ev as KeyboardEvent),
+    keydown: onKeyDown as EventListener,
     keyup: (ev) => {
       const ke = ev as KeyboardEvent;
       const k = editor.state.selection?.kind;
       const arr = isString(ke.key) && ke.key.startsWith('Arrow');
       if (k === 'grid' || (k === 'node' && arr)) syncSelectionToDOM();
       else if (ke.shiftKey && arr) importSelection();
+      const redo =
+        plat.android && !composing && !readOnly
+          ? historyKey(ke, Boolean(ctrlHeld || pendingAndroidDelete))
+          : undefined;
+      if (ke.key === 'Control') ctrlHeld = false;
+      if (redo !== undefined) {
+        flushAndroidDel(false);
+        runHistory(redo);
+      } else if (ke.key === 'Backspace') {
+        flushAndroidDel(true);
+      }
     },
     mousedown: (ev) => {
       const me = ev as MouseEvent;
@@ -2922,8 +2997,8 @@ export function createInputEngine(
         }
       }
     },
-    paste: (ev) => onPaste(ev as ClipboardEvent),
-    pointerdown: (ev) => onPointerDown(ev as PointerEvent),
+    paste: onPaste as EventListener,
+    pointerdown: onPointerDown as EventListener,
   };
   const managedEvents = Object.keys(eventHandlers);
 
@@ -3071,8 +3146,7 @@ export function createInputEngine(
       const inside = hit && isNode(t) && inEditable(t);
       const touch = (ev as PointerEvent).pointerType === 'touch';
       if (ev.type === 'pointerdown') {
-        armedOrigin = null;
-        armedCaret = undefined;
+        clearArmed();
         ptrState = inside ? (touch ? 2 : 1) : 0;
         if (inside) {
           pinnedCaret = null;
@@ -3121,6 +3195,12 @@ export function createInputEngine(
       if (composing) {
         for (const step of commit.steps) {
           if (step.kind !== 'setSelection') composing.intervening.push(step);
+          if (composing.expandedSel) {
+            const a = mapPoint(composing.expandedSel.anchor, step, root);
+            const f = mapPoint(composing.expandedSel.focus, step, root);
+            composing.expandedSel =
+              a && f && IH.comparePoints(a, f) !== 0 ? mkRange(a, f) : null;
+          }
           if (composing.startPoint) {
             composing.startPoint = mapPoint(composing.startPoint, step, root);
           }
@@ -3233,17 +3313,11 @@ export function createInputEngine(
     },
     settleInput() {
       if (destroyed || composing) return;
-      if (pendingUncancelable) {
-        const run = pendingUncancelable;
-        pendingUncancelable = null;
-        observer.takeMutations();
-        run();
-        return;
-      }
+      if (runUncancelable()) return;
       const recs = observer.takeMutations();
       if (recs.length) {
         flushMutations(recs, {
-          focusNode: SW.getSelectionForEditable(editable)?.focusNode ?? null,
+          focusNode: getDomSel()?.focusNode ?? null,
           userInitiated: true,
         });
       }

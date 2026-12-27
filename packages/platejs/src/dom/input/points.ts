@@ -358,7 +358,7 @@ export function fromDOMPoint(
     : IH.firstLeafPoint([blockNode], [blockIdx]);
 }
 
-const stripZW = (s: string) =>
+export const stripZW = (s: string) =>
   s.includes('\uFEFF') ? s.replaceAll('\uFEFF', '') : s;
 
 export const domTextLength = (n: Text | number) => {

@@ -8,7 +8,7 @@ import {
   hasAttr,
 } from '../dom/dom-tree';
 import type { EditorDomElement, WidgetHoleInfo } from '../dom/types';
-import { syncAttr, type SyncRegistryHostFn } from './plate-view-shared';
+import { syncAttrs, type SyncRegistryHostFn } from './plate-view-shared';
 
 const REACT_OWNED_NODES =
   /*#__PURE__*/
@@ -58,11 +58,12 @@ export const isReactOwnedDomNode = (node: Node): boolean =>
       hasAttr(node as Element, 'data-editor-placeholder') ||
       hasAttr(node as Element, 'data-editor-placeholder-anchor')));
 
-export const syncHostNodeKey = (host: HTMLElement, key: string): void => {
-  syncAttr(host, ATTR_NODE, 'element');
-  syncAttr(host, ATTR_NODE_KEY, key);
-  syncAttr(host, 'data-node-key', key);
-};
+export const syncHostNodeKey = (host: HTMLElement, key: string): void =>
+  syncAttrs(host, [
+    [ATTR_NODE, 'element'],
+    [ATTR_NODE_KEY, key],
+    ['data-node-key', key],
+  ]);
 
 export function syncWidgetHostElementAttr(
   hole: WidgetHoleInfo,
@@ -77,14 +78,17 @@ export function syncWidgetHostElementAttr(
   const { schema } = editor.state;
   const isVoid = schema.isVoid(type);
   const isInline = schema.isInline(type);
-  const s = (k: string, v: string | null) => syncAttr(host, k, v);
-  s(ATTR_WIDGET, 'element');
-  s('data-editor-void', isVoid ? 'true' : null);
-  s('data-editor-inline', isInline ? 'true' : null);
-  if (readOnly !== undefined) {
-    s('draggable', isVoid && !isInline && !readOnly ? 'true' : null);
-  }
-  if (type) s(ATTR_TYPE, type);
+  syncAttrs(host, [
+    [ATTR_WIDGET, 'element'],
+    ['data-editor-void', isVoid ? 'true' : null],
+    ['data-editor-inline', isInline ? 'true' : null],
+    ...(readOnly !== undefined
+      ? ([
+          ['draggable', isVoid && !isInline && !readOnly ? 'true' : null],
+        ] as const)
+      : []),
+    ...(type ? ([[ATTR_TYPE, type]] as const) : []),
+  ]);
   if (syncRegistry) syncRegistry(hole, host, key, isInline, isVoid);
   else syncHostNodeKey(host, key);
 }
