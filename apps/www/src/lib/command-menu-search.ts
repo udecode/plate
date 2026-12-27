@@ -21,7 +21,8 @@ import {
 import type { NavItemWithChildren, SidebarNavItem } from '@/types/nav';
 
 const WHITESPACE_REGEX = /\s+/;
-const TOKEN_SPLIT_REGEX = /[^a-z0-9\u4E00-\u9FFF]+/u;
+const ASCII_ALNUM_REGEX = /^[a-z0-9]/u;
+const CAMEL_BOUNDARY_REGEX = /([a-z0-9])([A-Z])/g;
 
 const REGISTRY_NAME_ALIASES: Record<string, string> = {
   'collaboration-example': 'collaboration-demo',
@@ -152,6 +153,31 @@ export function buildCommandDocGroups(
     });
 }
 
+function normalizeSearchText(text: string) {
+  return text.replace(CAMEL_BOUNDARY_REGEX, '$1 $2').toLowerCase();
+}
+
+function matchesTermAtWordStart(normalized: string, term: string) {
+  if (!ASCII_ALNUM_REGEX.test(term)) {
+    return normalized.includes(term);
+  }
+
+  let from = 0;
+
+  while (from <= normalized.length - term.length) {
+    const index = normalized.indexOf(term, from);
+
+    if (index === -1) return false;
+    if (index === 0 || !ASCII_ALNUM_REGEX.test(normalized[index - 1])) {
+      return true;
+    }
+
+    from = index + 1;
+  }
+
+  return false;
+}
+
 export function matchesCommandFilter(
   value: string,
   searchValue: string,
@@ -165,25 +191,21 @@ export function matchesCommandFilter(
 
   if (terms.length === 0) return 1;
 
-  const valueLower = value.toLowerCase();
-  const haystack = keywords?.length
-    ? `${valueLower} ${keywords.join(' ').toLowerCase()}`
-    : valueLower;
+  const normalizedValue = normalizeSearchText(value);
 
-  if (!terms.every((term) => haystack.includes(term))) {
-    return 0;
+  if (terms.every((term) => matchesTermAtWordStart(normalizedValue, term))) {
+    return 1;
   }
 
-  if (terms.every((term) => valueLower.includes(term))) {
-    const tokens = valueLower.split(TOKEN_SPLIT_REGEX).filter(Boolean);
-    if (terms.every((term) => tokens.some((token) => token.startsWith(term)))) {
-      return 1;
-    }
+  if (!keywords?.length) return 0;
 
-    return 0.75;
-  }
+  const normalizedHaystack = `${normalizedValue} ${normalizeSearchText(
+    keywords.join(' ')
+  )}`;
 
-  return 0.5;
+  return terms.every((term) => matchesTermAtWordStart(normalizedHaystack, term))
+    ? 0.5
+    : 0;
 }
 
 export function buildCommandBlockItems(locale: 'cn' | 'en'): CommandDocItem[] {
@@ -194,7 +216,6 @@ export function buildCommandBlockItems(locale: 'cn' | 'en'): CommandDocItem[] {
     keywords: [
       block.slug,
       block.slug.replaceAll('-', ' '),
-      block.description,
       block.tier,
       block.proPack ?? '',
       BLOCK_TAB_LABELS[block.category].en,
@@ -214,7 +235,6 @@ export function buildCommandBlockItems(locale: 'cn' | 'en'): CommandDocItem[] {
     key: `/blocks?tab=templates:${template.name}`,
     keywords: [
       template.name,
-      template.description,
       'pro',
       'template',
       'templates',

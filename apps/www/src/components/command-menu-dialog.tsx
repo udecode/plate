@@ -294,6 +294,7 @@ export function CommandMenuDialog({
     [setDocsSearch]
   );
 
+  const hasSearchQuery = commandSearch.trim().length > 0;
   const runNavigate = (href: string) => runCommand(() => navigate(href));
 
   return (
@@ -323,7 +324,7 @@ export function CommandMenuDialog({
             ref={commandListRef}
             className="no-scrollbar max-h-[min(22.5rem,60dvh)] scroll-py-2 px-2 pb-2"
           >
-            {isDocsPage ? (
+            {isDocsPage && !hasSearchQuery ? (
               <CurrentPageGroup
                 locale={locale}
                 onCopy={() => runCommand(copyCurrentPageMarkdown)}
@@ -339,17 +340,13 @@ export function CommandMenuDialog({
               groups={docGroups.filter((group) => !group.isApi)}
               onNavigate={runNavigate}
             />
+            <DocGroups
+              groups={docGroups.filter((group) => group.isApi)}
+              onNavigate={runNavigate}
+            />
             <BlocksGroup
               items={blockItems}
               locale={locale}
-              onNavigate={runNavigate}
-            />
-            <ThemeGroup
-              locale={locale}
-              onSelect={(theme) => runCommand(() => setTheme(theme))}
-            />
-            <DocGroups
-              groups={docGroups.filter((group) => group.isApi)}
               onNavigate={runNavigate}
             />
             <SearchResultGroups
@@ -360,6 +357,16 @@ export function CommandMenuDialog({
                 router.push(hrefWithLocale(url, locale));
                 updateOpen(false);
               }}
+            />
+            {isDocsPage && hasSearchQuery ? (
+              <CurrentPageGroup
+                locale={locale}
+                onCopy={() => runCommand(copyCurrentPageMarkdown)}
+              />
+            ) : null}
+            <ThemeGroup
+              locale={locale}
+              onSelect={(theme) => runCommand(() => setTheme(theme))}
             />
           </CommandList>
           <CommandMenuFooter
