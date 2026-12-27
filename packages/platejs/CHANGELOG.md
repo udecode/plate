@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.189
+
+### Patch Changes
+
+- [`62d2f25`](https://github.com/udecode/plate/commit/62d2f25e9c3096bb55b6a37fbc5524b3b9a7837e) by [@zbeyens](https://github.com/zbeyens) – Auto-flush online `LocalSyncPlugin` commits to storage and E2EE blind relays, skip redundant frame minting on clean flushes, and retain recent flushed ancestors to avoid false conflicts across multi-round offline merges.
+
 ## 54.0.0-beta.188
 
 ### Patch Changes

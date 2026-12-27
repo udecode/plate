@@ -239,6 +239,7 @@
     "live-blocks-editor-edit",
     "live-markdown-table-vertical-arrows",
     "live-markdown",
+    "local-sync-auto-flush",
     "lock-refusal-subscription-platejs",
     "lock-table-cell-shortcut-platejs",
     "markdown-collapse-runtime",
