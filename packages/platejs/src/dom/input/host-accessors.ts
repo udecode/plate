@@ -40,6 +40,7 @@ export interface InputControllerHandle {
   readonly observer: OB.DOMObserver;
   readonly onFocusIn: () => void;
   readonly onSessionSwapped: () => void;
+  readonly settleInput: () => void;
   readonly syncSelectionToDOM: (
     track?: T.DOMSyncTrack,
     forceResetRanges?: boolean | 'repaint',
@@ -61,9 +62,7 @@ export type EvFn = (h: Host, ev: Event) => void;
 
 export abstract class Host {
   declare d: Document;
-  declare deferComp: (i: number) => void;
   declare e: HTMLElement;
-  declare isComposing: () => boolean;
   declare o: ControllerOptions;
   declare p?: ReturnType<
     NonNullable<T.MountOptions['peerViews']>['createController']

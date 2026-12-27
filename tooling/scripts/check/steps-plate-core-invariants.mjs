@@ -2,6 +2,25 @@ import { invariantStep, runsScript } from './affected.mjs';
 
 export const plateCoreInvariantSteps = [
   {
+    name: 'combobox-invariants',
+    cores: 1,
+    land: true,
+    light: true,
+    invariant:
+      'Combobox matcher oracle, typed-text extraction, ReactInputPort settlement, unconditional inputRuleVeto and LockPolicyPort enforcement, multi-view/nested-editor focus isolation, zero-extra-render mount, and idle zero-read ARIA hold across all triggers.',
+    fix: "Fix packages/platejs/src/{subpaths/combobox/react/,core/typed-text.internal.ts,dom/mount-port.ts} or apps/www/src/registry/components/editor/inline-combobox.tsx; debug with pnpm check:combobox-invariants --case='<id>' or --seed=<n>",
+    affected: runsScript(
+      'packages/platejs/scripts/combobox-invariants.ts',
+      'packages/platejs/src/subpaths/combobox/react/',
+      'packages/platejs/src/lib/typed-text.ts',
+      'packages/platejs/src/core/queries/editor.ts',
+      'packages/platejs/src/dom/mount-port.ts',
+      'packages/platejs/src/dom/input-host.ts',
+      'apps/www/src/registry/components/editor/inline-combobox.tsx',
+      'apps/www/src/registry/hooks/use-floating-rect.ts'
+    ),
+  },
+  {
     name: 'menu-ranking-invariants',
     cores: 1,
     invariant:

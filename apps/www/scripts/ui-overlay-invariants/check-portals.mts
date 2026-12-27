@@ -177,7 +177,8 @@ export function createPortalChecks(
         callsUseFloatingToolbarYielded = true;
       } else if (
         (flags.unifiedPortalOverlay || flags.suggestionHoverPill) &&
-        callee === 'resolveOverlayPortalContainer'
+        (callee === 'resolveOverlayPortalContainer' ||
+          callee === 'useOverlayPortalContainer')
       ) {
         callsResolveOverlayPortalContainer = true;
       } else if (flags.floatingPopover && callee === 'watchViewport') {

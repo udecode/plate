@@ -197,7 +197,14 @@ export const onBeforeInput: H.EvFn = (h, raw) => {
       if (!EO.runEdit(h, replace, data as string, 'dom:autocorrect')) {
         H.repair(h, replace.focus.path[0] ?? 0);
       }
-    } else EO.runInsert(h, replace, data as string);
+    } else {
+      EO.runInsert(
+        h,
+        replace,
+        data as string,
+        type === 'insertText' ? undefined : type
+      );
+    }
   }
 };
 

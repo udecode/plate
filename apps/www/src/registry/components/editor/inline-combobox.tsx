@@ -15,7 +15,6 @@ import { cn } from 'cn';
 import {
   selectionRoot,
   focusEditor as plateFocusEditor,
-  getEditableElement,
   resolveRangeRect,
 } from 'platejs';
 import {
@@ -26,6 +25,7 @@ import {
   useCombobox,
   useComposedRef,
   useEditor,
+  useEditorEditableElement,
   useEditorOverlay,
   useIsomorphicLayoutEffect,
 } from 'platejs/react';
@@ -33,23 +33,15 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import {
-  resolveOverlayPortalContainer,
-  softKeyboardUp,
+  useOverlayPortalContainer,
   useYieldFloatingToolbar,
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
-import {
-  createCanvasPopoverMiddleware,
-  readEditorMobileInsetBottom,
-  VISUAL_VIEWPORT_PADDING_PX,
-} from '@/registry/hooks/use-floating-rect';
+import { createCanvasPopoverMiddleware } from '@/registry/hooks/use-floating-rect';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import { type RankedOption, rankOptions } from './rank-options';
-
-const noopPortalSubscribe = () => () => {};
-const getServerPortalRoot = () => null;
 
 type AnchorRectCache = {
   editable: HTMLDivElement | null;
@@ -834,6 +826,7 @@ const InlineComboboxContent = ({
   sideOffset?: number;
 }) => {
   const editor = useEditor();
+  const mountedEditable = useEditorEditableElement(editor);
   const {
     anchor: anchorCache,
     box,
@@ -1039,13 +1032,16 @@ const InlineComboboxContent = ({
     [anchorCache, editableRef]
   );
 
-  const [anchorEl, setAnchorEl] = React.useState<HTMLDivElement | null>(null);
-
-  useIsomorphicLayoutEffect(() => {
-    const next = editableRef.current;
-
-    if (next !== anchorEl) setAnchorEl(next);
-  });
+  const middleware = React.useMemo(
+    () => [
+      offset(sideOffset),
+      ...createCanvasPopoverMiddleware({
+        anchor: mountedEditable,
+        padding: 8,
+      }),
+    ],
+    [mountedEditable, sideOffset]
+  );
 
   const {
     context,
@@ -1055,40 +1051,7 @@ const InlineComboboxContent = ({
     refs,
     update,
   } = useFloating<VirtualElement>({
-    middleware: [
-      offset(sideOffset),
-      ...createCanvasPopoverMiddleware({
-        anchor: anchorEl,
-        padding: 8,
-        sizeApply({ availableHeight, elements }) {
-          const doc = elements.floating.ownerDocument;
-          const mobileInsetBottom = readEditorMobileInsetBottom(doc);
-          const rawViewportHeight =
-            doc.defaultView?.visualViewport?.height ??
-            doc.defaultView?.innerHeight;
-          const viewportHeight = rawViewportHeight
-            ? Math.max(0, rawViewportHeight - mobileInsetBottom)
-            : 0;
-          const visualMax = viewportHeight
-            ? Math.max(
-                120,
-                Math.floor(viewportHeight - VISUAL_VIEWPORT_PADDING_PX)
-              )
-            : 0;
-          const resolvedHeight =
-            visualMax > 0 && (softKeyboardUp(doc) || mobileInsetBottom > 0)
-              ? availableHeight > 0
-                ? Math.min(availableHeight, visualMax)
-                : visualMax
-              : availableHeight;
-
-          elements.floating.style.setProperty(
-            '--popover-available-height',
-            `${Math.max(0, resolvedHeight)}px`
-          );
-        },
-      }),
-    ],
+    middleware,
     open,
     placement,
     whileElementsMounted,
@@ -1227,17 +1190,10 @@ const InlineComboboxContent = ({
   const side = resolvedPlacement.split('-')[0];
 
   const portalRootOverride = React.useContext(InlineComboboxPortalRootContext);
-  const portalRoot = React.useSyncExternalStore(
-    noopPortalSubscribe,
-    () =>
-      resolveOverlayPortalContainer(
-        editableRef.current ?? getEditableElement(editor)
-      ),
-    getServerPortalRoot
-  );
+  const defaultPortalRoot = useOverlayPortalContainer(mountedEditable);
 
   const effectivePortalRoot =
-    portalRootOverride === undefined ? portalRoot : portalRootOverride;
+    portalRootOverride === undefined ? defaultPortalRoot : portalRootOverride;
   const portalView = effectivePortalRoot?.ownerDocument?.defaultView;
   const htmlPortalRoot =
     effectivePortalRoot &&

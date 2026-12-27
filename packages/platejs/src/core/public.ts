@@ -216,7 +216,6 @@ export {
   reconfigurePlugins,
   redo,
   settleInput,
-  subscribeTypedText,
   transferCheck,
   transferNodes,
   undo,

@@ -293,6 +293,43 @@ function readCanvasBoundary(canvas: HTMLElement) {
   };
 }
 
+export function resolveKeyboardAwareAvailableHeight(
+  doc: Document | null | undefined,
+  availableHeight: number,
+  {
+    minHeight = 0,
+    minVisualHeight = 120,
+    paddingMultiplier = 1,
+  }: {
+    minHeight?: number;
+    minVisualHeight?: number;
+    paddingMultiplier?: number;
+  } = {}
+): number {
+  const mobileInsetBottom = readEditorMobileInsetBottom(doc);
+  const rawViewportHeight =
+    doc?.defaultView?.visualViewport?.height ?? doc?.defaultView?.innerHeight;
+  const viewportHeight = rawViewportHeight
+    ? Math.max(0, rawViewportHeight - mobileInsetBottom)
+    : 0;
+  const visualMax = viewportHeight
+    ? Math.max(
+        minVisualHeight,
+        Math.floor(
+          viewportHeight - VISUAL_VIEWPORT_PADDING_PX * paddingMultiplier
+        )
+      )
+    : 0;
+  const resolved =
+    visualMax > 0 && (softKeyboardUp(doc ?? undefined) || mobileInsetBottom > 0)
+      ? availableHeight > 0
+        ? Math.min(availableHeight, visualMax)
+        : visualMax
+      : availableHeight;
+
+  return Math.max(minHeight, resolved);
+}
+
 /**
  * Dynamic canvas-bounded flip, shift, mobile viewport clamp, and size
  * middleware for range/trigger popovers that stay below topbars and fixed
@@ -300,19 +337,25 @@ function readCanvasBoundary(canvas: HTMLElement) {
  */
 export function createCanvasPopoverMiddleware({
   anchor,
+  cssVar = '--popover-available-height',
   padding = 8,
   sizeApply,
 }: {
-  anchor: Element | null;
+  anchor: Element | null | (() => Element | null);
+  cssVar?: string;
   padding?: number;
-  sizeApply: (args: {
+  sizeApply?: (args: {
     availableHeight: number;
     elements: { floating: HTMLElement };
   }) => void;
 }): Middleware[] {
-  const canvas = findEditorCanvas(anchor);
-  const canvasToken = getCanvasToken(canvas);
+  const resolveCanvas = () =>
+    findEditorCanvas(typeof anchor === 'function' ? anchor() : anchor);
+  const canvasToken =
+    typeof anchor === 'function' ? null : getCanvasToken(resolveCanvas());
   const readBoundary = () => {
+    const canvas = resolveCanvas();
+
     if (!canvas) return undefined;
 
     const boundary = readCanvasBoundary(canvas);
@@ -321,6 +364,22 @@ export function createCanvasPopoverMiddleware({
       ? boundary
       : undefined;
   };
+  const applySize =
+    sizeApply ??
+    (({
+      availableHeight,
+      elements,
+    }: {
+      availableHeight: number;
+      elements: { floating: HTMLElement };
+    }) => {
+      const resolvedHeight = resolveKeyboardAwareAvailableHeight(
+        elements.floating.ownerDocument,
+        availableHeight
+      );
+
+      elements.floating.style.setProperty(cssVar, `${resolvedHeight}px`);
+    });
 
   return [
     flip(
@@ -340,7 +399,7 @@ export function createCanvasPopoverMiddleware({
     visualViewportClampMiddleware({ padding }),
     size(
       () => ({
-        apply: sizeApply,
+        apply: applySize,
         boundary: readBoundary(),
         padding,
       }),
@@ -472,30 +531,19 @@ export function useFloatingRect(
       extras.push(
         size({
           apply: ({ availableHeight, elements }) => {
-            const doc = elements.floating.ownerDocument;
-            const mobileInsetBottom = readEditorMobileInsetBottom(doc);
-            const rawViewportHeight =
-              doc.defaultView?.visualViewport?.height ??
-              doc.defaultView?.innerHeight;
-            const viewportHeight = rawViewportHeight
-              ? Math.max(0, rawViewportHeight - mobileInsetBottom)
-              : 0;
-            const visualMax = viewportHeight
-              ? Math.max(
-                  0,
-                  Math.floor(viewportHeight - VISUAL_VIEWPORT_PADDING_PX * 2)
-                )
-              : 0;
-            const resolvedHeight =
-              visualMax > 0 && (softKeyboardUp(doc) || mobileInsetBottom > 0)
-                ? availableHeight > 0
-                  ? Math.min(availableHeight, visualMax)
-                  : visualMax
-                : availableHeight;
+            const resolvedHeight = resolveKeyboardAwareAvailableHeight(
+              elements.floating.ownerDocument,
+              availableHeight,
+              {
+                minHeight: 120,
+                minVisualHeight: 0,
+                paddingMultiplier: 2,
+              }
+            );
 
             elements.floating.style.setProperty(
               '--floating-available-height',
-              `${Math.max(120, Math.floor(resolvedHeight))}px`
+              `${Math.floor(resolvedHeight)}px`
             );
           },
         })

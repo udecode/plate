@@ -50,6 +50,7 @@ export {
   linkUrlValidation,
 } from '../../interchange/link-url';
 export { serializePlainText } from '../../features/basic/plain-text';
+export { subscribeTypedText } from '../../lib/typed-text';
 export {
   canonicalDocumentDigest,
   defineCommand,

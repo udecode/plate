@@ -191,7 +191,7 @@ export interface DOMHostPortApi {
   readonly blur: () => void;
   readonly clipboard?: unknown;
   readonly drag?: unknown;
-  readonly editable: () => unknown;
+  readonly editable: (root?: string) => unknown;
   readonly findEventRange: (event: unknown) => unknown;
   readonly focus: (options?: Record<string, unknown>) => boolean;
   readonly isComposing: () => boolean;
@@ -216,6 +216,7 @@ export interface DOMHostPortApi {
     options?: Record<string, unknown>
   ) => () => void;
   readonly select: (target: unknown) => void;
+  readonly settleInput?: () => void;
   readonly toDOMNode: (node: unknown) => unknown;
   readonly toDOMRange: (range: unknown) => unknown;
   readonly toEditorRange: (domRange: unknown) => unknown;
@@ -264,12 +265,13 @@ export interface EditorMarkdownPortApi {
   readonly stream: (options?: unknown) => unknown;
 }
 
-/** React input settlement port registered by `platejs/react` when mounted. */
+/** React input settlement port registered by `platejs/dom` when mounted. */
 export interface ReactInputPortApi {
   readonly settleInput?: () => void;
   readonly subscribeTypedText?: (
     listener: (payload: {
-      readonly range?: unknown;
+      readonly editable?: unknown;
+      readonly range: Range;
       readonly text: string;
     }) => void
   ) => () => void;

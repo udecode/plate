@@ -15,7 +15,7 @@ import { historyBlocked } from '../history-effects';
 import { mergeKeymapEntries } from '../keymap-compile';
 import { setPlugins } from '../plugin';
 import * as U from '../plugin-utils';
-import { countWork, ReactInputPort } from '../ports';
+import { countWork, DOMHostPort } from '../ports';
 import { type Reader, readStateOf } from '../read-state';
 import type { SchemaIdentity } from '../schema';
 import { normalizeMappedRoot as normRoot } from '../step-mapping';
@@ -53,7 +53,6 @@ type Shortcut = Omit<PluginShortcutSpec, 'keys'> & {
 };
 const { isArray } = Array;
 const { entries, freeze, hasOwn, keys } = Object;
-const NOOP = () => {};
 const INDEX_CACHES = new WeakMap<
   EditorSurfaceRuntime,
   WeakMap<object, Map<object, ArgCache>>
@@ -447,12 +446,7 @@ export const pluginShortcuts = (
   }
   return out;
 };
-/** Flushes pending React input settlement on `editor`, if mounted. */
+/** Flushes pending native input settlement on `editor`, if mounted. */
 export const settleInput = (e: Ed): void => {
-  e.getPort(ReactInputPort)?.settleInput?.();
+  e.getPort(DOMHostPort)?.settleInput?.();
 };
-/** Subscribes to typed-text notifications from the React input layer on `editor`. */
-export const subscribeTypedText = (
-  e: Ed,
-  fn: (p: { readonly range?: unknown; readonly text: string }) => void
-): (() => void) => e.getPort(ReactInputPort)?.subscribeTypedText?.(fn) ?? NOOP;

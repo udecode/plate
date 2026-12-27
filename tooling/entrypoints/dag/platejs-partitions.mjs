@@ -32,6 +32,8 @@ export const platejsSourceOwners = {
   'subpaths/code-block/react/external-text': 'react',
   'subpaths/code-block/react/highlight': 'react',
   'subpaths/combobox/react/index': 'react',
+  'subpaths/combobox/react/matcher.internal': 'react',
+  'subpaths/combobox/react/owner.internal': 'react',
   'subpaths/decorations/react/decorations': 'react',
   'subpaths/decorations/react/decorations-compile': 'react',
   'subpaths/decorations/react/decorations-host': 'react',

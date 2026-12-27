@@ -41,6 +41,8 @@
     "../src/subpaths/code-block/react/external-text.*",
     "../src/subpaths/code-block/react/highlight.*",
     "../src/subpaths/combobox/react/index.*",
+    "../src/subpaths/combobox/react/matcher.internal.*",
+    "../src/subpaths/combobox/react/owner.internal.*",
     "../src/subpaths/decorations/react/decorations.*",
     "../src/subpaths/decorations/react/decorations-compile.*",
     "../src/subpaths/decorations/react/decorations-host.*",

@@ -32,6 +32,11 @@ export type {
 const toggleMap = (h: InputHost, map: Record<string, H.EvFn>, on: boolean) => {
   for (const key of Object.keys(map)) listen(h.e, key, h, on);
 };
+const bindMaps = (h: InputHost, on: boolean) => {
+  toggleMap(h, WAKE_MAP, on);
+  if (h.z & 2) toggleMap(h, ACTIVE_MAP, on);
+  h.z = on ? h.z | 64 : h.z & ~64;
+};
 
 const WAKE_MAP: Record<string, H.EvFn> = {
   beforeinput: onBeforeInput,
@@ -67,11 +72,7 @@ const syncStages = (h: InputHost): void => {
   const s1 = h.o.stages;
   if (s1?.length || H.feats(h).stages.length) {
     if (!h.sb) {
-      if (h.z & 64) {
-        toggleMap(h, WAKE_MAP, false);
-        if (h.z & 2) toggleMap(h, ACTIVE_MAP, false);
-        h.z &= ~64;
-      }
+      if (h.z & 64) bindMaps(h, false);
       const run: EventListener = (ev) => {
         h.dispatch(ev);
       };
@@ -92,11 +93,7 @@ const syncStages = (h: InputHost): void => {
     h.sb.destroy();
     h.sb = undefined;
   }
-  if (!(h.z & 64) && !(h.z & 1)) {
-    toggleMap(h, WAKE_MAP, true);
-    if (h.z & 2) toggleMap(h, ACTIVE_MAP, true);
-    h.z |= 64;
-  }
+  if (!(h.z & 64) && !(h.z & 1)) bindMaps(h, true);
 };
 
 const unmountTransfer = (h: InputHost) => {
@@ -127,6 +124,15 @@ const mountTransfer = (h: InputHost) => {
   const tr = cb(getCtx(h));
   h.tr = tr;
   const offs: Array<() => void> = [];
+  const bind = (
+    t: EventTarget,
+    e: string,
+    l: EventListenerOrEventListenerObject,
+    c?: boolean
+  ) => {
+    listen(t, e, l, true, c);
+    offs.push(() => listen(t, e, l, false, c));
+  };
   for (const [target, event, fn, cap] of tr.listeners) {
     if (target === h.e) {
       getOrInit((h.te ??= new Map()), cap ? `+${event}` : event, () => []).push(
@@ -134,20 +140,18 @@ const mountTransfer = (h: InputHost) => {
       );
       if (cap) {
         if (event !== 'pointerdown') {
-          h.cap ??= { handleEvent: (ev) => runCap(h, ev) };
-          const capL = h.cap;
-          listen(h.e, event, capL, true, true);
-          offs.push(() => listen(h.e, event, capL, false, true));
+          bind(
+            h.e,
+            event,
+            (h.cap ??= { handleEvent: (ev) => runCap(h, ev) }),
+            true
+          );
         }
       } else if (!(event in WAKE_MAP) && !(event in ACTIVE_MAP)) {
-        listen(h.e, event, h, true);
-        offs.push(() => listen(h.e, event, h, false));
+        bind(h.e, event, h);
       }
     } else if (target === h.d && !cap) offs.push(h.w.on(event, fn));
-    else {
-      listen(target, event, fn, true, Boolean(cap));
-      offs.push(() => listen(target, event, fn, false, Boolean(cap)));
-    }
+    else bind(target, event, fn, Boolean(cap));
   }
   if (offs.length) h.to = offs;
 };
@@ -183,10 +187,6 @@ export class InputHost
     this.o = options;
     this.ro = options.readOnly === true;
     this.z = H.uaFlags(doc);
-    this.isComposing = () => Boolean(this.ls?.active);
-    this.deferComp = (i) => {
-      if (this.ls?.active) (this.cf ??= new Set()).add(i);
-    };
     this.syncSelectionToDOM = (_t, f, o) => HS.syncSel(this, f, o);
     if (options.peerViews) {
       this.p = options.peerViews.createController({
@@ -211,6 +211,12 @@ export class InputHost
   }
   _ptr(ev: Event, hit: boolean): void {
     PC.onWinPtr(this, ev, hit);
+  }
+  isComposing(): boolean {
+    return Boolean(this.ls?.active);
+  }
+  deferComp(i: number): void {
+    if (this.ls?.active) (this.cf ??= new Set()).add(i);
   }
   isReadOnly(): boolean {
     return this.ro;
@@ -278,11 +284,7 @@ export class InputHost
       this.sb.destroy();
       this.sb = undefined;
     }
-    if (this.z & 64) {
-      toggleMap(this, WAKE_MAP, false);
-      if (this.z & 2) toggleMap(this, ACTIVE_MAP, false);
-      this.z &= ~64;
-    }
+    if (this.z & 64) bindMaps(this, false);
     if (this.z & 2) {
       PC.clearPtrOp(this);
       unmountTransfer(this);
@@ -409,6 +411,11 @@ export class InputHost
   onSessionSwapped(): void {
     HS.resetAll(this);
     this.tr?.onSessionSwapped();
+  }
+
+  settleInput(): void {
+    if (this.wn) onInput(this, this as unknown as Event);
+    if (this.cj) HS.finishRejected(this);
   }
 
   syncView(focusedNow: boolean): boolean {

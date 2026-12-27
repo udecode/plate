@@ -33,13 +33,13 @@ type MountHostPort = C.DOMHostPortApi & {
 };
 
 export function createMountHostPort(m: MountCtx) {
-  const { blockAt, editable, editor, root, slotView } = m;
+  const { blockAt, editable, editor, inputController: ic, root, slotView } = m;
   const doc = editable.ownerDocument;
   const isMainRoot = root === undefined;
   const isSubView = Boolean(m.parentEditor);
   const getRo = () => m.ro;
   const syncSel: DG.MountedViewEntry['syncSelectionToDOM'] = (t, f) =>
-    m.inputController.syncSelectionToDOM(t, f);
+    ic.syncSelectionToDOM(t, f);
   const views = () => DG.getMountedViewsForEditor(editor);
   const isViewFocused = (v: DG.MountedViewEntry) =>
     isEditableFocusedElement(v.editable);
@@ -196,11 +196,8 @@ export function createMountHostPort(m: MountCtx) {
     const cx = ev?.clientX;
     const cy = ev?.clientY;
     const pt =
-      (typeof cx === 'number' &&
-      Number.isFinite(cx) &&
-      typeof cy === 'number' &&
-      Number.isFinite(cy)
-        ? posAtCoords(editable, blockAt, cx, cy)
+      (Number.isFinite(cx) && Number.isFinite(cy)
+        ? posAtCoords(editable, blockAt, cx as number, cy as number)
         : null) ?? resolvePoint(ev?.target, 0);
     return pt ? makeTextRange(pt) : null;
   };
@@ -209,16 +206,17 @@ export function createMountHostPort(m: MountCtx) {
     domRange: Range | globalThis.Selection | null,
     opts?: { readonly exactMatch?: boolean }
   ) => {
-    if (!domRange || typeof domRange !== 'object') return null;
+    if (!isObj(domRange)) return null;
+    const dr = domRange as Range | globalThis.Selection;
     const ep = opts?.exactMatch ? toModelPt : resolvePoint;
-    const isSel = 'anchorNode' in domRange;
+    const isSel = 'anchorNode' in dr;
     const a = ep(
-      isSel ? domRange.anchorNode : domRange.startContainer,
-      isSel ? domRange.anchorOffset : domRange.startOffset
+      isSel ? dr.anchorNode : dr.startContainer,
+      isSel ? dr.anchorOffset : dr.startOffset
     );
     const f = ep(
-      isSel ? domRange.focusNode : domRange.endContainer,
-      isSel ? domRange.focusOffset : domRange.endOffset
+      isSel ? dr.focusNode : dr.endContainer,
+      isSel ? dr.focusOffset : dr.endOffset
     );
     return a && f ? makeTextRange(a, f) : null;
   };
@@ -304,7 +302,7 @@ export function createMountHostPort(m: MountCtx) {
       if (f || m.ro) syncSel(undefined, true);
       return f;
     },
-    isComposing: () => m.inputController.isComposing(),
+    isComposing: () => ic.isComposing(),
     isFocused,
     isReadOnly: () => !m.options.localReadOnly && m.mountReadOnly,
     redrawBlocks: (keys?: ReadonlyArray<string | number>) =>
@@ -341,6 +339,7 @@ export function createMountHostPort(m: MountCtx) {
         editor.tx((tx) => tx.setSelection(t as C.Selection | null));
       }
     },
+    settleInput: () => ic.settleInput(),
     toDOMNode: findDOMNodeForTarget,
     toDOMRange: resolveRangeToDOM,
     toEditorRange: resolveRange,

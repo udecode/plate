@@ -1197,7 +1197,7 @@
       ]
     },
     "details": {
-      "count": 48,
+      "count": 51,
       "groups": [
         {
           "items": [
@@ -1418,6 +1418,23 @@
             }
           ],
           "title": "MarkdownParse - mention link format"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-16",
+              "text": "Enforces inputRuleVeto inside veto elements, inline code, straddling triggers, and mid-query block conversions even with a custom triggerQuery"
+            },
+            {
+              "id": "BLK-16",
+              "text": "Ignores insertFromPaste, enforces LockPolicyPort, preserves surviving multi-view owner, and dismisses on nested editor focus"
+            },
+            {
+              "id": "BLK-17",
+              "text": "Keeps an occurrence in the view where the trigger was typed"
+            }
+          ],
+          "title": "UseCombobox"
         },
         {
           "items": [
