@@ -1,25 +1,15 @@
 import {
   type Descendant,
-  type DocumentValue,
   type ElementNode,
   isElementNode,
   isTextNode,
   type TextNode,
 } from '../core';
-import { isObj } from '../core/plugin-utils';
 import { canvasWhite } from './html-inline-style';
 import { parseStyleDeclarations as parseCss } from './html-parse';
 import { words } from './html-scan';
-import type { HtmlParseLimits } from './types';
 
 export const A = 'data-editor-html-';
-export const PROJ_ERR =
-  'Exporting a document with suggestions requires projection "accepted" or "proposed".';
-export const DEF_LIM: HtmlParseLimits = {
-  maxBytes: 5 * 1024 * 1024,
-  maxDepth: 256,
-  maxNodes: 100_000,
-};
 const SHARED_KEYS =
   'backgroundColor bold bookmark code codeBlock color column columnGroup details fontFamily fontSize heading horizontalRule image indent italic kbd lineHeight link list pageFlow paragraphBorder paragraphShading script strikethrough table tableCell textAlign underline';
 export const BUILTIN_KEYS =
@@ -64,48 +54,6 @@ export const MONO_RE = /^(?:['"]?)(?:consolas|courier\s+new|monospace)\b/i;
 export const CONTENT_SYM = Symbol('editor.html.content');
 export const NOOP = () => {};
 export const byteLen = (s: string) => new TextEncoder().encode(s).length;
-
-export const assertOpts = (o: unknown) => {
-  if (o !== undefined && (!isObj(o) || Array.isArray(o))) {
-    throw new TypeError('HTML options must be an object.');
-  }
-};
-export const resPolicy = (p?: 'allow' | 'reject'): 'allow' | 'reject' => {
-  if (p !== undefined && p !== 'allow' && p !== 'reject') {
-    throw new TypeError('Invalid lossPolicy.');
-  }
-  return p ?? 'reject';
-};
-export const resLimits = (o?: Partial<HtmlParseLimits>): HtmlParseLimits => {
-  if (o === undefined) return DEF_LIM;
-  if (!isObj(o) || Array.isArray(o)) {
-    throw new TypeError('Invalid HTML limits.');
-  }
-  const r: Record<string, number> = { ...DEF_LIM };
-  for (const k of ['maxBytes', 'maxDepth', 'maxNodes'] as const) {
-    const v = o[k];
-    if (v !== undefined) {
-      if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) {
-        throw new TypeError(`Invalid limit ${k}.`);
-      }
-      r[k] = v;
-    }
-  }
-  return r as unknown as HtmlParseLimits;
-};
-export const partErrs = <
-  T extends Readonly<{ severity: 'error' | 'info' | 'warning' }>,
->(
-  ds: readonly T[]
-) => {
-  const e = ds.filter((d) => d.severity === 'error');
-  return e.length
-    ? ([
-        ...e,
-        ...ds.filter((d) => d.severity !== 'error'),
-      ] as unknown as readonly [Extract<T, { severity: 'error' }>, ...T[]])
-    : null;
-};
 
 export const leaf = (text = ''): TextNode => ({ text });
 export const emptyP = (): ElementNode => ({
@@ -309,34 +257,6 @@ export const decodePreBlock = (
     children: [leaf(text)],
     type: 'codeBlock',
   };
-};
-
-export const hasPendingAuthored = (doc: DocumentValue): boolean => {
-  const r = doc.records;
-  if (
-    r &&
-    ((isObj(r.suggestions) && Object.keys(r.suggestions).length > 0) ||
-      (isObj(r['authored-changes']) &&
-        Object.keys(r['authored-changes']).length > 0))
-  ) {
-    return true;
-  }
-  const scan = (l: readonly Descendant[]): boolean =>
-    l.some(
-      (n) =>
-        (Array.isArray((n as Record<string, unknown>).authored) &&
-          ((n as Record<string, unknown>).authored as unknown[]).length > 0) ||
-        Object.keys(n).some(
-          (k) =>
-            k.startsWith('suggestion_') &&
-            Boolean((n as Record<string, unknown>)[k])
-        ) ||
-        (isElementNode(n) && scan(n.children))
-    );
-  return (
-    scan(doc.children) ||
-    (doc.roots ? Object.values(doc.roots).some(scan) : false)
-  );
 };
 
 export const toSlice = (r: {

@@ -9,6 +9,12 @@ import {
   isElementNode,
   pluginOptions,
 } from '../core';
+import {
+  assertOptionsObject,
+  partitionErrorFirstDiagnostics,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../interchange/conversion-laws';
 import { decodeElNode } from './browser-codec-decode-el.internal';
 import { decodeInlineNodes } from './browser-codec-decode-inline.internal';
 import {
@@ -20,16 +26,12 @@ import {
 import { resolveCodecs } from './browser-codec-registry.internal';
 import {
   A,
-  assertOpts,
   BUILTIN_KEYS,
   emptyP,
   ga,
   isEl,
   isTxt,
   isWs,
-  partErrs,
-  resLimits,
-  resPolicy,
   tagOf,
 } from './browser-codec-shared.internal';
 import { restoreAppleConvertedSpaces } from './html-dom.internal';
@@ -75,6 +77,7 @@ export function parseHtmlInternal(
   options?: HtmlParseOptions & {
     readonly compiledPlugins?: CompiledPlugins;
     readonly editor?: Editor;
+    readonly includeParserRecovery?: boolean;
     readonly parseHtmlToRoot?: ParseHtmlToRoot;
     readonly skipMaxBytes?: boolean;
     readonly transferSnapshot?: {
@@ -84,9 +87,9 @@ export function parseHtmlInternal(
     };
   }
 ): ParseHtmlResult {
-  assertOpts(options);
-  const policy = resPolicy(options?.lossPolicy);
-  const limits = resLimits(options?.limits);
+  assertOptionsObject('HTML parse', options, true);
+  const policy = resolveLossPolicy(options?.lossPolicy);
+  const limits = resolveTextParseLimits('HTML', options?.limits);
   const codecs = resolveCodecs(options);
   const known = codecs && codecs.hasDecodePlugins ? codecs.known : BUILTIN_KEYS;
   const snap = options?.transferSnapshot;
@@ -139,7 +142,9 @@ export function parseHtmlInternal(
   }
   const diagnostics: HtmlDiagnostic[] = [];
   for (const d of parsed.diagnostics) {
-    if (d.code === 'html-parser-recovery') continue;
+    if (d.code === 'html-parser-recovery' && !options?.includeParserRecovery) {
+      continue;
+    }
     if (
       policy === 'reject' &&
       d.code === 'html-unsafe-content' &&
@@ -401,7 +406,7 @@ export function parseHtmlInternal(
     rawNodes.length === 1 &&
     isElementNode(rawNodes[0]) &&
     rawNodes[0].type === 'paragraph';
-  const part = partErrs(diagnostics);
+  const part = partitionErrorFirstDiagnostics(diagnostics);
   return part
     ? { diagnostics: part, ok: false }
     : {

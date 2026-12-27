@@ -229,6 +229,9 @@ const createMinimalHtmlDocument = (): Document => {
       get firstChild() {
         return el.childNodes[0] ?? null;
       },
+      get firstElementChild() {
+        return el.childNodes.find((c) => c.nodeType === 1) ?? null;
+      },
       getAttribute: (k: string) => attrs.get(k.toLowerCase()) ?? null,
       getAttributeNames: () => [...attrs.keys()],
       hasAttribute: (k: string) => attrs.has(k.toLowerCase()),
@@ -241,6 +244,12 @@ const createMinimalHtmlDocument = (): Document => {
       isSameNode: (o: unknown) => o === el,
       get lastChild() {
         return el.childNodes.at(-1) ?? null;
+      },
+      get lastElementChild() {
+        for (let i = el.childNodes.length - 1; i >= 0; i -= 1) {
+          if (el.childNodes[i]?.nodeType === 1) return el.childNodes[i];
+        }
+        return null;
       },
       localName: tag,
       matches: (sel: string) => matchesSel(el, sel),

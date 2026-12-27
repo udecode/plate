@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-export-markdown-allow-loss",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-27-export-markdown-allow-loss.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-27",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Allow lossy Markdown export and copy with warnings in export toolbar",
+  "targets": [
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-document-shell.ts",
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-27-export-toolbar-allow-lossy-markdown-copy-dc318b66",
+      "kind": "fix",
+      "summary": "Allow lossy Markdown export and copy with warnings in export toolbar",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["export-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-27",
+          "entry": "2026-12-27-export-markdown-allow-loss",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

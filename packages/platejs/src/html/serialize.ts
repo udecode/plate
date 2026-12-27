@@ -40,7 +40,7 @@ export function serializeHtml(
   options?: HtmlSerializeOptions & { readonly includeEditorAttrs?: boolean }
 ): HtmlSerializeResult {
   assertOptionsObject('HTML serialize', options, true);
-  resolveLossPolicy(options?.lossPolicy);
+  const lossPolicy = resolveLossPolicy(options?.lossPolicy);
   const projection = resolveFormatProjection(options?.projection);
   const doc: DocumentValue = Array.isArray(source)
     ? { children: source as readonly Descendant[] }
@@ -60,17 +60,29 @@ export function serializeHtml(
       schema: options?.schema,
     },
     diagnostics,
-    options?.lossPolicy === 'reject' ? 'reject' : 'allow'
+    lossPolicy
   );
-  if (options?.lossPolicy === 'reject') {
+  if (lossPolicy === 'reject') {
     const partitioned = partitionErrorFirstDiagnostics(diagnostics);
     if (partitioned) return { diagnostics: partitioned, ok: false };
   }
+  const warnings: HtmlWarningDiagnostic[] = diagnostics.filter(
+    (d): d is HtmlWarningDiagnostic => d.severity === 'warning'
+  );
+  if (projected.meta) {
+    for (const key of Object.keys(projected.meta)) {
+      warnings.push({
+        code: 'html-unsupported-metadata',
+        impact: 'lossy',
+        key,
+        message: 'HTML omits document metadata.',
+        severity: 'warning',
+      });
+    }
+  }
   return {
     data,
-    diagnostics: diagnostics.filter(
-      (d): d is HtmlWarningDiagnostic => d.severity === 'warning'
-    ),
+    diagnostics: warnings,
     ok: true,
   };
 }

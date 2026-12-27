@@ -92,7 +92,7 @@ const strictResult = parseHtml(source, {
 
 ### Node.js
 
-Node.js parsing and serialization use `parse5` with `linkedom` through the server entrypoint:
+Node.js parsing and serialization use `parse5` with Plate's built-in minimal document adapter through the server entrypoint:
 
 ```ts
 import { BoldPlugin, ParagraphPlugin } from 'platejs';
@@ -109,10 +109,10 @@ if (result.ok) {
 }
 ```
 
-Install the optional server parser and DOM peers when a Node process parses HTML:
+Install the optional `parse5` peer when a Node process parses HTML:
 
 ```bash
-npm install platejs parse5 linkedom
+npm install platejs parse5
 ```
 
 Do not import browser parsing from `platejs/html` in Node.js. That entrypoint
@@ -416,4 +416,4 @@ editor.
 
 ## Pro and Business
 
-Try semantic HTML export and copy in the live [Export demo](/blocks/export-demo). Plate Pro ships [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for CSS `@page` print stylesheets and self-hosted PDF workers, [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for single-source web, RSS, and email-client HTML newsletters, [`@plate-pro/connectors`](/docs/pro/slices/connectors) for batch HTML and Notion/Confluence workspace imports, and [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for clean audience HTML exports. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network AST-redacted HTML-to-PDF rendering with forensic watermarks and signed SHA-256 attestations, plus [`plate verify`](/docs/business/verify) CI suites for migration quarantine and redaction proofs. See [Pricing](/pricing).
+Try semantic HTML export and copy in the live [Export demo](/blocks/export-demo). Plate Pro ships [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for CSS `@page` print stylesheets, self-hosted PDF workers, and single-source web, RSS, and email-client HTML newsletters, [`@plate-pro/connectors`](/docs/pro/slices/connectors) for batch HTML and Notion/Confluence workspace imports, and [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for clean audience HTML exports. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network AST-redacted HTML-to-PDF rendering with forensic watermarks and signed SHA-256 attestations, plus [`plate verify`](/docs/business/verify) CI suites for HTML conversion safety, migration quarantine, and redaction proofs. See [Pricing](/pricing).

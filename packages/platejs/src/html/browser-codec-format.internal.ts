@@ -80,15 +80,16 @@ export const fmtAttrs = (
         bools.push(k);
         continue;
       }
-      if (l === 'style') addCss(s);
+      const val = d && 'value' in d ? d.value : s;
+      if (l === 'style') addCss(val);
       else if (
         opts?.useCore &&
         (l.startsWith(A) ||
           l === 'data-editor-keep-with-next' ||
           l === 'data-bookmark')
       ) {
-        prot[k] = s;
-      } else attrs[k] = s;
+        prot[k] = val;
+      } else attrs[k] = val;
     }
   }
   if (isString(opts?.style) && opts.style) {

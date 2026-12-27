@@ -955,7 +955,10 @@ export function ExportToolbarButton({
       return null;
     }
 
-    const result = markdownSerialize(model, { projection });
+    const result = markdownSerialize(model, {
+      lossPolicy: 'allow',
+      projection,
+    });
 
     if (!result.ok) {
       toast.error(

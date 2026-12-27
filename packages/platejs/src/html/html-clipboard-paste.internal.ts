@@ -178,7 +178,11 @@ export function createClipboardPasteHandlers(
     targetSelection?: Selection | null
   ): boolean => {
     const parseSliceFn = editor.getPort(EditorHtmlApiPort)?.parseSlice as
-      | ((s: string) => {
+      | ((
+          s: string,
+          o?: { readonly lossPolicy?: 'allow' | 'reject' }
+        ) => {
+          readonly diagnostics?: readonly unknown[];
           readonly ok?: boolean;
           readonly slice?: {
             readonly content?: readonly Descendant[];
@@ -200,7 +204,7 @@ export function createClipboardPasteHandlers(
             }
           )
         : html;
-      const parsed = parseSliceFn(prepared);
+      const parsed = parseSliceFn(prepared, { lossPolicy: 'allow' });
       if (!parsed?.ok || !parsed.slice?.content?.length) return false;
       const restore = (list: readonly Descendant[]): Descendant[] =>
         list.map((n) =>
@@ -226,6 +230,10 @@ export function createClipboardPasteHandlers(
         targetSelection
       );
       syncSelectionToDOM();
+      ctx.getOnPasteResult()?.({
+        diagnostics: parsed.diagnostics ?? [],
+        inserted: true,
+      });
       return true;
     } catch {
       return false;

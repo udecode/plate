@@ -1,5 +1,4 @@
 import { parseHtmlInternal, resolveCompiledPlugins } from '../browser-codec';
-import { parseHtmlAst } from '../htmlAst';
 import { parseHtmlToRoot } from '../htmlAstBackend.internal';
 import {
   assertOptionsObject,
@@ -16,16 +15,15 @@ export function parseHtml(
   assertOptionsObject('HTML parse', options, true);
   resolveLossPolicy(options?.lossPolicy);
   resolveTextParseLimits('HTML', options?.limits);
-  const parsed = parseHtmlAst(source, 'document', { limits: options?.limits });
-  if (!parsed.ok) return parsed;
   const decoded = parseHtmlInternal(source, 'document', {
     ...options,
     compiledPlugins: resolveCompiledPlugins(options?.plugins),
+    includeParserRecovery: true,
     parseHtmlToRoot,
     schema: options?.schema,
   });
   if (!decoded.ok) return { diagnostics: decoded.diagnostics, ok: false };
-  const result: HtmlDocumentParseResult = {
+  return {
     diagnostics: decoded.diagnostics,
     document: {
       children: decoded.nodes,
@@ -33,13 +31,4 @@ export function parseHtml(
     },
     ok: true,
   };
-  const recovery = parsed.ast.diagnostics.filter(
-    (d) => d.code === 'html-parser-recovery'
-  );
-  return recovery.length
-    ? Object.freeze({
-        ...result,
-        diagnostics: Object.freeze([...result.diagnostics, ...recovery]),
-      })
-    : result;
 }

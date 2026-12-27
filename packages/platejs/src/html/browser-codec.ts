@@ -24,23 +24,25 @@ import {
 import { getRawSession } from '../core/commit-pipeline';
 import { withParsedIds } from '../core/element-ids';
 import { editorHtmlTransfers } from '../core/transfer-formats';
+import {
+  hasPendingAuthoredDocument,
+  projectAuthoredDocument,
+} from '../interchange/authored-projection.internal';
+import {
+  assertOptionsObject,
+  DEFAULT_TEXT_PARSE_LIMITS,
+  FORMAT_PROJECTION_REQUIRED_MESSAGE,
+  partitionErrorFirstDiagnostics,
+  resolveFormatProjection,
+  resolveLossPolicy,
+} from '../interchange/conversion-laws';
 import { parseHtmlInternal } from './browser-codec-decode.internal';
 import { fmtAttrs, listItemAttrs } from './browser-codec-format.internal';
 import {
   serEditorNodes,
   serializeHtmlCore,
 } from './browser-codec-serialize.internal';
-import {
-  assertOpts,
-  byteLen,
-  DEF_LIM,
-  hasIndent,
-  hasPendingAuthored,
-  partErrs,
-  PROJ_ERR,
-  resPolicy,
-  toSlice,
-} from './browser-codec-shared.internal';
+import { byteLen, hasIndent, toSlice } from './browser-codec-shared.internal';
 import { compileHtmlToNodes } from './html-parse';
 import type { ParseHtmlToRoot } from './htmlParserBackend.types.internal';
 import {
@@ -186,7 +188,7 @@ function createEditorHtmlApi(
     s: string,
     o?: HtmlEditorParseOptions
   ): HtmlDocumentParseResult => {
-    assertOpts(o);
+    assertOptionsObject('HTML parse', o, true);
     const r = parseHtmlInternal(s, 'document', { ...o, ...ctx() });
     return r.ok
       ? withParsedIds(editor, {
@@ -207,7 +209,7 @@ function createEditorHtmlApi(
     parse,
     parseDocument: parse,
     parseSlice: (s, o): HtmlSliceParseResult => {
-      assertOpts(o);
+      assertOptionsObject('HTML parse', o, true);
       const r = parseHtmlInternal(s, 'slice', { ...o, ...ctx() });
       return r.ok
         ? { diagnostics: r.diagnostics, ok: true, slice: toSlice(r) }
@@ -223,18 +225,17 @@ function createEditorHtmlApi(
         : (srcOrOpts as
             | (HtmlEditorSerializeOptions & { includeEditorAttrs?: boolean })
             | undefined);
-      if (!isDir) assertOpts(opts);
-      const policy = resPolicy(opts?.lossPolicy);
-      const proj = opts?.projection;
-      if (proj !== undefined && proj !== 'accepted' && proj !== 'proposed') {
-        throw new TypeError(PROJ_ERR);
-      }
+      if (!isDir) assertOptionsObject('HTML serialize', opts, true);
+      const policy = resolveLossPolicy(opts?.lossPolicy);
+      const proj = resolveFormatProjection(opts?.projection);
       const target = isDir
         ? (srcOrOpts as DocumentValue | readonly Descendant[])
         : (opts?.document ?? valueGet(editor));
       const rawDoc: DocumentValue =
         'children' in target ? target : { children: target };
-      if (!proj && hasPendingAuthored(rawDoc)) throw new TypeError(PROJ_ERR);
+      if (!proj && hasPendingAuthoredDocument(rawDoc)) {
+        throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
+      }
       const ap = proj
         ? (editor.getPort(AuthoredPolicyPort) as
             | {
@@ -245,11 +246,28 @@ function createEditorHtmlApi(
               }
             | undefined)
         : undefined;
-      const doc = proj && ap?.project ? ap.project(rawDoc, proj) : rawDoc;
+      const doc = proj
+        ? ap?.project
+          ? ap.project(rawDoc, proj)
+          : projectAuthoredDocument(rawDoc, { projection: proj }).document
+        : rawDoc;
+      const metaWarnings: HtmlWarningDiagnostic[] = doc.meta
+        ? Object.keys(doc.meta).map((key) => ({
+            code: 'html-unsupported-metadata',
+            impact: 'lossy',
+            key,
+            message: 'HTML omits document metadata.',
+            severity: 'warning',
+          }))
+        : [];
       if (doc.children.some(hasIndent)) {
         const c = editor.getPort(HtmlCodecPort);
         if (c) {
-          return { data: c.serialize(doc.children), diagnostics: [], ok: true };
+          return {
+            data: c.serialize(doc.children),
+            diagnostics: metaWarnings,
+            ok: true,
+          };
         }
       }
       const ds: HtmlDiagnostic[] = [];
@@ -259,22 +277,14 @@ function createEditorHtmlApi(
         ds,
         policy
       );
-      const part = partErrs(ds);
+      const part = partitionErrorFirstDiagnostics(ds);
       if (part) return { diagnostics: part, ok: false };
-      const w: HtmlWarningDiagnostic[] = ds.filter(
-        (d): d is HtmlWarningDiagnostic => d.severity === 'warning'
-      );
-      if (doc.meta) {
-        for (const key of Object.keys(doc.meta)) {
-          w.push({
-            code: 'html-unsupported-metadata',
-            impact: 'lossy',
-            key,
-            message: 'HTML omits document metadata.',
-            severity: 'warning',
-          });
-        }
-      }
+      const w: HtmlWarningDiagnostic[] = [
+        ...ds.filter(
+          (d): d is HtmlWarningDiagnostic => d.severity === 'warning'
+        ),
+        ...metaWarnings,
+      ];
       return { data, diagnostics: w, ok: true };
     },
   };
@@ -343,7 +353,7 @@ export function createHtmlPlugin(parseHtmlToRoot?: ParseHtmlToRoot) {
                 skipMaxBytes:
                   Boolean(rawHtml) &&
                   rawHtml !== data &&
-                  byteLen(rawHtml) <= DEF_LIM.maxBytes,
+                  byteLen(rawHtml) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes,
                 transferSnapshot: snapshot,
               });
               if (!r.ok || r.skippedPlainTextMatch) return null;

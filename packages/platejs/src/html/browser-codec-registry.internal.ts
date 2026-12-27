@@ -333,11 +333,15 @@ export function resolveCodecs(
         linkSchemes,
         useH: seen.has('heading') && !seen.has('h1'),
         useTableRow: Boolean(
-          schema &&
-          (schema.nodes.has('tableRow') || schema.nodes.has('table')) &&
-          !schema.nodes.has('tr')
+          (seen.has('tableRow') || seen.has('table')) &&
+          !seen.has('tr') &&
+          !schema?.nodes.has('tr')
         ),
-        useTableSchema: Boolean(schema && seen.has('tableCell')),
+        useTableSchema: Boolean(
+          (seen.has('tableCell') || seen.has('table')) &&
+          !seen.has('td') &&
+          !schema?.nodes.has('td')
+        ),
       };
     }
     if (!byS) {
