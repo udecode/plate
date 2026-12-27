@@ -27,7 +27,7 @@ export default function ComparePage() {
     >
       <Comparison peers={peers} />
       <section>
-        <h2 className="text-2xl font-semibold tracking-tight">
+        <h2 className="text-xl font-semibold tracking-tight">
           When to choose another editor
         </h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-pretty text-muted-foreground">
@@ -36,19 +36,17 @@ export default function ComparePage() {
           target keyboards, mobile browsers and clipboard sources before
           switching.
         </p>
-        <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+        <ul className="mt-4 divide-y overflow-hidden rounded-xl border">
           {peers.map((peer) => (
             <li key={peer.id}>
               <Link
-                className="block h-full rounded-lg border p-5 hover:bg-surface"
+                className="grid gap-1 px-5 py-4 text-sm transition-colors outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset md:grid-cols-[1fr_1.2fr_1.3fr_1.3fr] md:gap-6"
                 href={`/compare/${peer.id}`}
               >
-                <span className="flex items-center justify-between font-medium tracking-tight">
-                  Plate vs {peer.name}
-                  <ArrowRightIcon aria-hidden className="size-4" />
-                </span>
-                <span className="mt-2 block text-sm leading-relaxed text-pretty text-muted-foreground">
+                <span className="font-medium">Plate vs {peer.name}</span>
+                <span className="flex items-center justify-between gap-6 text-pretty text-muted-foreground md:col-span-3">
                   {peer.strength}
+                  <ArrowRightIcon aria-hidden className="size-4 shrink-0" />
                 </span>
               </Link>
             </li>

@@ -82,18 +82,28 @@ export function recordedMetrics(lanes: Lane[]) {
   );
 }
 
+const count = new Intl.NumberFormat('en-US');
 const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
+/** A fixed fraction length per unit keeps decimals aligned down a column. */
+const fixed = (digits: number) =>
+  new Intl.NumberFormat('en-US', {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: digits,
+  });
+const milliseconds = fixed(1);
+const binarySize = fixed(2);
+
 export function formatValueParts(value: number, unit: Metric['unit'] = 'B') {
-  if (unit === 'ms') return { amount: decimal.format(value), unit: 'ms' };
+  if (unit === 'ms') return { amount: milliseconds.format(value), unit: 'ms' };
   const size = Math.abs(value);
   if (size >= 1024 ** 2) {
-    return { amount: decimal.format(value / 1024 ** 2), unit: 'MiB' };
+    return { amount: binarySize.format(value / 1024 ** 2), unit: 'MiB' };
   }
   if (size >= 1024) {
-    return { amount: decimal.format(value / 1024), unit: 'KiB' };
+    return { amount: binarySize.format(value / 1024), unit: 'KiB' };
   }
-  return { amount: decimal.format(value), unit: 'B' };
+  return { amount: count.format(value), unit: 'B' };
 }
 
 export function formatValue(value: number, unit: Metric['unit'] = 'B') {
@@ -214,8 +224,6 @@ const STANDALONE_LANE_LABELS: Record<string, string> = {
   'selection-sweep-500': 'Selection sweep (500 blocks)',
   'type-burst-40-10k': '40-keystroke burst (10,000 blocks)',
 };
-
-const count = new Intl.NumberFormat('en-US');
 
 function formatSubject(raw: string) {
   const mixed = /^mixed-(\d+)$/.exec(raw);
@@ -428,7 +436,7 @@ export function downloadComparison(
     )
     .map((row) => ({
       bytes: row.bytes,
-      highlight: row.surface.group === group,
+      highlight: row.surface.editor === 'plate',
       id: `${row.surface.id}:${row.tier}`,
       label: `${row.surface.label} · ${row.tier}`,
       meta: `${row.surface.group} · ${row.surface.mode}`,

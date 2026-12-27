@@ -99,12 +99,12 @@ export function Downloads({ suite }: { suite: Suite }) {
     <section>
       <h2 className="text-xl font-semibold tracking-tight">Browser download</h2>
       <DownloadConditions conditions={downloadRun.conditions} />
-      <div className="mt-4 overflow-x-auto rounded-lg border">
+      <div className="mt-4 overflow-x-auto rounded-xl border">
         <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
           <caption className="sr-only">
             Compressed bundle sizes by configuration and feature tier
           </caption>
-          <thead className="bg-muted text-xs text-muted-foreground max-md:sr-only">
+          <thead className="border-b bg-surface text-xs font-medium text-muted-foreground max-md:sr-only">
             <tr className="*:px-4 *:py-3 *:font-medium">
               <th className="text-left" scope="col">
                 Configuration

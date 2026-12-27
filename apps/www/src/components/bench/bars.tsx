@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { formatValueParts, type Metric } from '@/lib/bench/results';
 import { cn } from '@/lib/utils';
 
@@ -5,7 +7,7 @@ export type BarRow = {
   highlight: boolean;
   id: string;
   label: string;
-  meta?: string;
+  meta?: ReactNode;
   value: number;
 };
 
@@ -51,10 +53,10 @@ export function BenchmarkBars({
                 : 'grid-cols-[minmax(0,1fr)_7.5rem] gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_9.5rem]'
             )}
           >
-            <dt className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs leading-tight text-muted-foreground">
+            <dt className="col-start-1 row-start-2 flex min-w-0 flex-col gap-0.5 text-xs leading-tight text-muted-foreground">
               <span
                 className={cn(
-                  'text-sm',
+                  'truncate text-sm leading-tight',
                   row.highlight
                     ? 'font-medium text-foreground'
                     : 'font-normal text-foreground/90'
@@ -62,13 +64,13 @@ export function BenchmarkBars({
               >
                 {row.label}
               </span>
-              {row.meta && <span className="min-w-0">{row.meta}</span>}
+              {row.meta && <span className="truncate">{row.meta}</span>}
             </dt>
             <dd className="contents">
               <div
                 aria-hidden
                 className={cn(
-                  'relative col-start-1 row-start-1 rounded-[4px] bg-muted/70 dark:bg-muted/60',
+                  'relative col-start-1 row-start-1 rounded-[4px] bg-muted ring-1 ring-border/50 ring-inset dark:bg-muted/80',
                   compact ? 'h-2.5' : 'h-3'
                 )}
               >
@@ -77,7 +79,7 @@ export function BenchmarkBars({
                     'absolute h-full rounded-[4px] transition-[width] duration-300 ease-out motion-reduce:transition-none',
                     row.highlight
                       ? 'bg-chart-3 dark:bg-chart-2'
-                      : 'bg-foreground/25 dark:bg-foreground/30'
+                      : 'bg-foreground/45'
                   )}
                   style={{
                     left: row.value >= 0 ? extent(minimum) : undefined,
@@ -92,7 +94,7 @@ export function BenchmarkBars({
                   compact ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl',
                   row.highlight
                     ? 'font-semibold text-foreground'
-                    : 'font-normal text-foreground/50'
+                    : 'font-normal text-muted-foreground'
                 )}
               >
                 {parts.amount}

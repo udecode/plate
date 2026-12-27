@@ -6,6 +6,7 @@ import { plateFeatures } from '@/lib/bench/peers';
 import {
   formatLaneLabel,
   formatValue,
+  groups,
   peerSlices,
   representativePeerSlices,
 } from '@/lib/bench/results';
@@ -56,7 +57,14 @@ export function Comparison({ peers }: { peers: Peer[] }) {
           </h2>
           {features.map(([key, label]) => (
             <p className="min-w-0 text-pretty" key={key}>
-              <span className="mb-0.5 block text-xs text-muted-foreground md:hidden">
+              <span
+                className={cn(
+                  'mb-0.5 block text-xs md:hidden',
+                  row.id === 'plate'
+                    ? 'text-foreground/70 dark:text-muted-foreground'
+                    : 'text-muted-foreground'
+                )}
+              >
                 {label}
               </span>
               {row[key]}
@@ -72,15 +80,31 @@ export function PeerResults({ peer }: { peer: Peer }) {
   const report = getBenchmark();
   const slices = peerSlices(report, peer);
   const featured = representativePeerSlices(slices);
-  const surfaceOrder = new Map(
-    report.surfaces.map((surface, index) => [surface.id, index])
-  );
-  const sortBySurface = <T extends { surface: { id: string } }>(rows: T[]) =>
-    [...rows].sort(
-      (a, b) =>
-        (surfaceOrder.get(a.surface.id) ?? 99) -
-        (surfaceOrder.get(b.surface.id) ?? 99)
+  // React and Vanilla measure different configurations, so each group gets its
+  // own columns.
+  const tables = groups.flatMap((group) => {
+    const rows = featured
+      .filter((slice) => slice.group === group)
+      .map(({ lane, matches, plate, suite }) => ({
+        lane,
+        suite,
+        values: new Map(
+          [...plate, ...matches].map(({ surface, value }) => [
+            surface.id,
+            value,
+          ])
+        ),
+      }));
+    const measured = report.surfaces.filter((surface) =>
+      rows.some(({ values }) => values.has(surface.id))
     );
+    const columns = [
+      ...measured.filter((surface) => surface.editor === 'plate'),
+      ...measured.filter((surface) => surface.editor !== 'plate'),
+    ];
+    return rows.length ? [{ columns, group, rows }] : [];
+  });
+  const { versions } = report.provenance;
   return (
     <section>
       <h2 className="text-xl font-semibold tracking-tight">Time to paint</h2>
@@ -102,66 +126,99 @@ export function PeerResults({ peer }: { peer: Peer }) {
             screen. Lower is better. Open a suite for main-thread work, worst
             frame gap, and memory.
           </p>
-          <div className="mt-4 overflow-x-auto rounded-lg border">
-            <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
-              <caption className="sr-only">
-                Paired time to paint in milliseconds
-              </caption>
-              <thead className="bg-muted text-xs text-muted-foreground max-md:sr-only">
-                <tr className="*:px-4 *:py-3 *:font-medium">
-                  <th scope="col" className="text-left">
-                    Workload
-                  </th>
-                  <th scope="col">Plate</th>
-                  <th scope="col">{peer.name}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y max-md:block">
-                {featured.map(({ suite, lane, group, matches, plate }) => (
-                  <tr
-                    key={`${suite.id}:${lane.id}:${group}`}
-                    className="max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:align-top md:*:px-4 md:*:py-3"
-                  >
-                    <th
-                      scope="row"
-                      className="text-left font-medium max-md:col-span-2"
-                    >
-                      <Link
-                        href={`/bench/${suite.id}`}
-                        className="extend-touch-target hover:underline"
-                      >
-                        {formatLaneLabel(lane.label)}
-                      </Link>
-                      <span className="block text-xs font-normal text-muted-foreground">
-                        {suite.label} · {group}
-                      </span>
-                    </th>
-                    {[sortBySurface(plate), sortBySurface(matches)].map(
-                      (rows) => (
-                        <td key={rows[0].surface.editor} className="space-y-2">
-                          <span className="text-xs text-muted-foreground md:hidden">
-                            {rows[0].surface.editor === 'plate'
-                              ? 'Plate'
-                              : peer.name}
-                          </span>
-                          {rows.map(({ surface, value }) => (
-                            <div key={surface.id}>
-                              <span className="font-semibold text-foreground">
-                                {formatValue(value, 'ms')}
-                              </span>
-                              <span className="block text-xs text-muted-foreground">
-                                {report.provenance.versions[surface.package]} ·{' '}
-                                {surface.mode}
-                              </span>
-                            </div>
-                          ))}
-                        </td>
+          <div className="mt-4 space-y-4">
+            {tables.map(({ columns, group, rows }) => (
+              <div
+                key={group}
+                className="overflow-x-auto rounded-xl border tabular-nums"
+              >
+                <p className="border-b bg-surface px-5 py-3 text-xs text-pretty text-muted-foreground md:hidden">
+                  <span className="font-medium text-foreground">{group}</span>
+                  {[
+                    ...new Set(
+                      columns.map(
+                        (surface) =>
+                          `${surface.editor === 'plate' ? 'Plate' : peer.name} ${versions[surface.package]}`
                       )
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    ),
+                  ].map((version) => (
+                    <span key={version}> · {version}</span>
+                  ))}
+                </p>
+                <table className="w-full text-sm max-md:block md:text-right">
+                  <caption className="sr-only">
+                    Paired time to paint in milliseconds, {group}
+                  </caption>
+                  <thead className="border-b bg-surface text-xs font-medium text-muted-foreground max-md:hidden">
+                    <tr className="align-top *:px-5 *:py-3">
+                      <th scope="col" className="text-left font-medium">
+                        <span className="block text-foreground">Workload</span>
+                        <span className="mt-0.5 block font-normal">
+                          {group}
+                        </span>
+                      </th>
+                      {columns.map((surface) => (
+                        <th key={surface.id} scope="col">
+                          <span className="block font-medium text-foreground">
+                            {surface.label}
+                          </span>
+                          <span className="mt-0.5 block font-normal text-muted-foreground">
+                            {versions[surface.package]} · {surface.mode}
+                          </span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y max-md:block">
+                    {rows.map(({ lane, suite, values }) => {
+                      const fastest = Math.min(...values.values());
+                      return (
+                        <tr
+                          key={`${suite.id}:${lane.id}`}
+                          className="max-md:block max-md:px-5 max-md:py-4 md:*:px-5 md:*:py-3"
+                        >
+                          <th
+                            scope="row"
+                            className="text-left font-medium max-md:mb-2 max-md:block"
+                          >
+                            <Link
+                              href={`/bench/${suite.id}`}
+                              className="extend-touch-target hover:underline"
+                            >
+                              {formatLaneLabel(lane.label)}
+                            </Link>
+                            <span className="block text-xs font-normal text-muted-foreground">
+                              {suite.label}
+                            </span>
+                          </th>
+                          {columns.map((surface) => {
+                            const value = values.get(surface.id);
+                            return (
+                              <td
+                                key={surface.id}
+                                className={cn(
+                                  'whitespace-nowrap max-md:flex max-md:justify-between max-md:gap-4 max-md:py-0.5',
+                                  value === fastest
+                                    ? 'font-semibold text-foreground'
+                                    : 'text-muted-foreground'
+                                )}
+                              >
+                                <span className="md:hidden">
+                                  {surface.label}
+                                </span>
+                                {value == null
+                                  ? 'n/a'
+                                  : formatValue(value, 'ms')}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ))}
           </div>
           {slices.length > featured.length && (
             <p className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">

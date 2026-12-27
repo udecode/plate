@@ -137,14 +137,14 @@ export function ReportPage({
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
             <Button
               asChild
-              className="extend-touch-target shadow-none"
+              className="extend-touch-target shadow-none max-sm:h-10"
               size="sm"
             >
               <Link href="/docs/installation">Get started</Link>
             </Button>
             <Button
               asChild
-              className="extend-touch-target shadow-none"
+              className="extend-touch-target shadow-none max-sm:h-10"
               size="sm"
               variant="outline"
             >
@@ -188,13 +188,13 @@ function SuiteLinks({ currentSuiteId }: { currentSuiteId?: string }) {
                 href={`/bench/${suite.id}`}
                 className={cn(
                   'block h-full rounded-lg border p-4 text-sm transition-colors',
-                  current ? 'border-foreground/25 bg-muted' : 'hover:bg-surface'
+                  current ? 'border-transparent bg-muted' : 'hover:bg-surface'
                 )}
               >
                 <span className="flex items-center justify-between font-medium">
                   {suite.label}
                   {current ? (
-                    <span className="text-xs font-normal text-muted-foreground">
+                    <span className="text-xs font-normal text-foreground/75 dark:text-muted-foreground">
                       Current
                     </span>
                   ) : (
@@ -204,7 +204,14 @@ function SuiteLinks({ currentSuiteId }: { currentSuiteId?: string }) {
                     />
                   )}
                 </span>
-                <span className="mt-1 block text-pretty text-muted-foreground">
+                <span
+                  className={cn(
+                    'mt-1 block text-pretty',
+                    current
+                      ? 'text-foreground/75 dark:text-muted-foreground'
+                      : 'text-muted-foreground'
+                  )}
+                >
                   {suite.description}
                 </span>
               </Link>

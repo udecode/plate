@@ -148,7 +148,7 @@ export const LI = ({
 }: React.HTMLAttributes<HTMLElement>) => (
   <li
     className={cn(
-      'mt-2 mb-0 leading-7 [overflow-wrap:anywhere] *:[ul]:my-0',
+      'mt-2 mb-0 leading-7 text-pretty [overflow-wrap:anywhere] *:[ul]:my-0',
       className
     )}
     {...props}

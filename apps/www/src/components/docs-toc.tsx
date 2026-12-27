@@ -198,7 +198,7 @@ export function DocsTableOfContents({
             size="sm"
             variant="secondary"
             className={cn(
-              'extend-touch-target h-8 shadow-none md:h-7 md:text-[0.8rem]',
+              'extend-touch-target h-8 shadow-none max-sm:h-10 md:h-7 md:text-[0.8rem]',
               className
             )}
           >

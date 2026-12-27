@@ -37,7 +37,7 @@ function isExactPathMatch(href: string | undefined, pathname: string) {
 }
 
 const docsNavItemButtonClassName =
-  'relative h-[30px] w-full max-w-full overflow-hidden text-[0.8125rem] font-normal text-muted-foreground whitespace-nowrap transition-colors duration-150 hover:bg-accent/50 hover:text-foreground motion-reduce:transition-none data-[active=true]:bg-accent data-[active=true]:font-medium data-[active=true]:text-foreground';
+  'relative h-[30px] w-full max-w-full overflow-hidden text-[0.8125rem] font-normal text-muted-foreground whitespace-nowrap transition-colors duration-150 hover:bg-sidebar-accent/60 hover:text-foreground motion-reduce:transition-none data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
 
 function getNavItemKey(item: SidebarNavItem, index: number, depth: number) {
   return item.href ?? `${depth}:${index}:${String(item.title)}`;

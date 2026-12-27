@@ -193,7 +193,7 @@ function DocsCopyPageTrigger({
       size="sm"
       variant="secondary"
       className={cn(
-        'extend-touch-target size-8 shadow-none hover:bg-background/20 focus-visible:relative focus-visible:z-10 md:size-7 pointer-coarse:after:-left-1',
+        'extend-touch-target size-8 shadow-none max-sm:size-10 hover:bg-background/20 focus-visible:relative focus-visible:z-10 md:size-7 pointer-coarse:after:-left-1',
         className
       )}
     >
@@ -249,7 +249,7 @@ export function DocsCopyPage({
           <Button
             size="sm"
             variant="secondary"
-            className="extend-touch-target h-8 shadow-none hover:bg-background/20 md:h-7 md:text-[0.8rem]"
+            className="extend-touch-target h-8 shadow-none hover:bg-background/20 max-sm:h-10 md:h-7 md:text-[0.8rem]"
             onClick={handleCopyPage}
           >
             {isCopied || isUrlCopied ? <Check /> : <Copy />}

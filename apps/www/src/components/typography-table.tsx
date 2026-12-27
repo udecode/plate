@@ -115,7 +115,7 @@ export const TD = ({
   return (
     <td
       className={cn(
-        'px-3 py-2.5 align-top text-left break-words last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] max-sm:[&_code]:whitespace-normal sm:[&_code[data-short-code]]:whitespace-nowrap',
+        'px-3 py-2.5 align-top text-left text-pretty break-words last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] max-sm:[&_code]:whitespace-normal max-sm:[&_code]:[box-decoration-break:clone] sm:[&_code[data-short-code]]:whitespace-nowrap',
         isShortScalarCell && 'sm:whitespace-nowrap',
         isCodeCell && 'max-sm:max-w-[10rem]',
         isLongCodeCell && 'max-sm:min-w-[9.5rem]',

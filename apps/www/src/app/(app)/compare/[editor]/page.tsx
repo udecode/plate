@@ -51,7 +51,7 @@ function PeerSwitcher({ current }: { current: string }) {
           key={id}
           aria-current={id === current ? 'page' : undefined}
           className={cn(
-            'extend-touch-target rounded-md px-2.5 py-1.5 font-medium transition-colors',
+            'extend-touch-target inline-flex items-center rounded-md px-2.5 py-1.5 font-medium transition-colors max-sm:min-h-10',
             id === current
               ? 'bg-muted text-foreground'
               : 'text-muted-foreground hover:bg-surface hover:text-foreground'

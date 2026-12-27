@@ -129,11 +129,8 @@ export function CodeBlockCommand({
               className="mt-0 min-w-full px-4 py-3.5"
               value={key}
             >
-              <pre className="break-words whitespace-pre-wrap">
-                <code
-                  className="relative font-mono text-[0.8125rem] leading-relaxed sm:text-sm"
-                  data-language="bash"
-                >
+              <pre className="text-[0.8125rem] leading-[1.6] break-words whitespace-pre-wrap sm:text-sm">
+                <code className="relative font-mono" data-language="bash">
                   {typeof value === 'string'
                     ? renderCommandTokens(value)
                     : value}

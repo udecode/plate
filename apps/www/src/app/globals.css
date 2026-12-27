@@ -59,7 +59,7 @@
   --color-surface: var(--surface);
   --color-surface-foreground: var(--surface-foreground);
   --color-code: var(--surface);
-  --color-code-foreground: var(--surface-foreground);
+  --color-code-foreground: var(--code-foreground);
   --color-code-highlight: var(--code-highlight);
   --color-code-number: var(--code-number);
   --color-selection: var(--selection);
@@ -209,7 +209,7 @@
   --surface: oklch(0.2 0 0);
   --surface-foreground: oklch(0.708 0 0);
   --code: var(--surface);
-  --code-foreground: var(--surface-foreground);
+  --code-foreground: var(--foreground);
   --code-highlight: oklch(0.27 0 0);
   --code-number: oklch(0.72 0 0);
   --selection: oklch(0.922 0 0);
@@ -262,6 +262,15 @@
     /* font-feature-settings: "rlig" 1, "calt" 1; */
     font-synthesis-weight: none;
     text-rendering: optimizeLegibility;
+  }
+
+  /* Ligatures fuse `--flag`, `=>` and `...` into glyphs readers cannot copy. */
+  pre,
+  code {
+    font-feature-settings:
+      'liga' 0,
+      'calt' 0;
+    font-variant-ligatures: none;
   }
 
   button,
@@ -636,7 +645,6 @@
   }
 
   [data-line-numbers] [data-line]::before {
-    font-size: var(--text-sm);
     counter-increment: line;
     content: counter(line);
     display: inline-block;

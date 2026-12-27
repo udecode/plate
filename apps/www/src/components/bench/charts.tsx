@@ -131,7 +131,14 @@ export function Charts({
           highlight: surface.editor === 'plate',
           id: surface.id,
           label: surface.label,
-          meta: `${versions[surface.package]} · ${surface.mode}`,
+          meta: (
+            <>
+              <span className="max-sm:hidden">
+                {versions[surface.package]} ·{' '}
+              </span>
+              {surface.mode}
+            </>
+          ),
           value,
         })),
     }))

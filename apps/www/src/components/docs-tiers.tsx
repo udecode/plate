@@ -58,7 +58,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
             ~${monthly}/mo equiv · Annual only, excl. VAT
           </p>
         </div>
-        <p className="mt-3 text-sm leading-relaxed text-balance text-muted-foreground">
+        <p className="mt-3 text-sm leading-relaxed text-pretty text-muted-foreground">
           <span className="block">{ORG_SCOPE}</span>
           {CODE_RIGHTS} · <PlateReleaseLink />
         </p>
@@ -73,7 +73,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
           .
         </p>
       </div>
-      <div className="grid shrink-0 grid-cols-1 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:grid-cols-2 sm:p-6 md:w-60 md:grid-cols-1 md:border-t-0 md:border-l">
+      <div className="grid shrink-0 grid-cols-1 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:grid-cols-2 sm:p-6 md:w-64 md:grid-cols-1 md:border-t-0 md:border-l">
         {DOCS_TIER_ACTIONS[tier].map(({ href, label }, index) => (
           <Button
             key={href}
@@ -84,7 +84,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
             <Link href={href}>{label}</Link>
           </Button>
         ))}
-        <p className="col-span-full text-center text-xs text-muted-foreground">
+        <p className="col-span-full text-center text-xs text-balance text-muted-foreground">
           {checkout}
         </p>
       </div>
@@ -112,22 +112,22 @@ function DocsSummaryTable({
 }) {
   return (
     <div className="mt-6 overflow-hidden rounded-xl border bg-card">
-      <Table>
-        <TableHeader>
-          <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="w-32 pr-2 pl-4 text-xs text-muted-foreground sm:w-48 sm:pr-4">
+      <Table className="max-sm:block">
+        <TableHeader className="max-sm:sr-only">
+          <TableRow className="bg-surface hover:bg-surface">
+            <TableHead className="w-48 px-4 text-xs text-muted-foreground">
               {labelHeading}
             </TableHead>
-            <TableHead className="pr-4 pl-2 text-xs text-muted-foreground sm:pl-4">
+            <TableHead className="px-4 text-xs text-muted-foreground">
               {bodyHeading}
             </TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody className="max-sm:block">
           {rows.map(({ body, href, label, sublabel }) => (
-            <TableRow key={`${href}:${label}`}>
+            <TableRow key={`${href}:${label}`} className="max-sm:block">
               <TableHead
-                className="h-auto py-3.5 pr-2 pl-4 align-top whitespace-normal sm:pr-4"
+                className="h-auto px-4 py-3.5 align-top whitespace-normal max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-4 max-sm:pb-1"
                 scope="row"
               >
                 <Link
@@ -138,14 +138,14 @@ function DocsSummaryTable({
                 </Link>
                 <span
                   className={cn(
-                    'mt-1 block font-normal text-muted-foreground',
+                    'block font-normal text-muted-foreground sm:mt-1',
                     tabularSublabel && 'tabular-nums'
                   )}
                 >
                   {sublabel}
                 </span>
               </TableHead>
-              <TableCell className="py-3.5 pr-4 pl-2 align-top leading-relaxed text-pretty whitespace-normal sm:pl-4">
+              <TableCell className="px-4 py-3.5 align-top leading-relaxed text-pretty whitespace-normal max-sm:block max-sm:pt-0">
                 {body.split(/(`[^`]+`)/gu).map((part) =>
                   part.startsWith('`') && part.endsWith('`') ? (
                     <code

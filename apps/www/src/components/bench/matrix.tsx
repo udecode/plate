@@ -16,6 +16,8 @@ import {
 import type { Benchmark, Measurement } from '@/lib/bench/schema';
 import { cn } from '@/lib/utils';
 
+const COLLAPSED_WORKLOADS = 4;
+
 function Stages({ stages }: { stages: NonNullable<Measurement['stages']> }) {
   return (
     <details className="mt-1 text-xs">
@@ -40,6 +42,7 @@ export function Matrix({
   versions: Record<string, string>;
 }) {
   const [filter, setFilter] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const clearFilter = () => {
     setFilter('');
@@ -65,6 +68,18 @@ export function Matrix({
         .toLowerCase()
         .includes(query);
     }
+  );
+  const workloads = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = `${row.suite.id}:${row.lane.id}`;
+    const group = workloads.get(key);
+    if (group) group.push(row);
+    else workloads.set(key, [row]);
+  }
+  const collapsible = !query && workloads.size > COLLAPSED_WORKLOADS;
+  const visible = [...workloads].slice(
+    0,
+    collapsible && !expanded ? COLLAPSED_WORKLOADS : undefined
   );
 
   return (
@@ -136,16 +151,14 @@ export function Matrix({
           </button>
         </p>
       ) : (
-        <div className="max-h-[70vh] overflow-auto rounded-lg border">
+        // Clip instead of scroll from lg up, so the header sticks to the page.
+        <div className="overflow-x-auto rounded-xl border lg:overflow-clip">
           <table className="w-full text-sm tabular-nums max-md:block md:text-right md:whitespace-nowrap">
             <caption className="sr-only">
               Browser timings and memory by workload and editor
             </caption>
-            <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground max-md:sr-only">
-              <tr className="*:px-4 *:py-3 *:font-medium *:shadow-[inset_0_-1px_0_var(--border)]">
-                <th scope="col" className="text-left">
-                  Workload
-                </th>
+            <thead className="bg-surface text-xs font-medium text-muted-foreground max-md:sr-only lg:sticky lg:top-(--header-height) lg:z-10">
+              <tr className="*:px-3 *:py-3 *:font-medium *:shadow-[inset_0_-1px_0_var(--border)] lg:*:px-4">
                 <th scope="col" className="text-left">
                   Editor
                 </th>
@@ -156,72 +169,118 @@ export function Matrix({
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y max-md:block">
-              {rows.map(({ suite, lane, surface, result }) => (
-                <tr
-                  key={`${suite.id}:${lane.id}:${surface.id}`}
-                  className={cn(
-                    'align-top max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:text-left md:*:px-4 md:*:py-3',
-                    surface.editor === 'plate'
-                      ? 'bg-chart-2/[0.06] hover:bg-chart-2/10 dark:bg-chart-2/10 dark:hover:bg-chart-2/15'
-                      : 'hover:bg-surface'
-                  )}
+            {visible.map(([key, results]) => {
+              const [{ lane, suite }] = results;
+              return (
+                <tbody
+                  key={key}
+                  className="divide-y border-b last:border-b-0 max-md:block"
                 >
-                  <th
-                    scope="row"
-                    className="text-left font-medium text-pretty max-md:col-span-2 md:min-w-52 md:whitespace-normal"
-                  >
-                    {crossSuite ? (
-                      <>
-                        <Link
-                          className="extend-touch-target hover:underline"
-                          href={`/bench/${suite.id}`}
-                        >
-                          {formatLaneLabel(lane.label)}
-                        </Link>
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          {suite.label}
-                        </span>
-                      </>
-                    ) : (
-                      formatLaneLabel(lane.label)
-                    )}
-                  </th>
-                  <td className="text-left max-md:col-span-2">
-                    {surface.label}{' '}
-                    <span className="text-xs text-muted-foreground">
-                      {versions[surface.package]}
-                    </span>
-                    <span className="text-xs text-muted-foreground max-md:ml-2 md:block">
-                      {surface.mode}
-                    </span>
-                    {result.stages && <Stages stages={result.stages} />}
-                  </td>
-                  {metrics.map((metric) => {
-                    const value = result[metric.id];
-                    return (
-                      <td
-                        key={metric.id}
-                        title={
-                          value != null
-                            ? `${value} ${metric.unit}`
-                            : 'Unavailable'
-                        }
+                  <tr className="max-md:block">
+                    <th
+                      scope="rowgroup"
+                      colSpan={metrics.length + 1}
+                      className="px-4 pt-5 pb-3 text-left font-semibold whitespace-normal max-md:block md:px-3 lg:px-4"
+                    >
+                      {crossSuite ? (
+                        <>
+                          <Link
+                            className="extend-touch-target hover:underline"
+                            href={`/bench/${suite.id}`}
+                          >
+                            {formatLaneLabel(lane.label)}
+                          </Link>
+                          <span className="ml-2 text-xs font-normal text-muted-foreground">
+                            {suite.label}
+                          </span>
+                        </>
+                      ) : (
+                        formatLaneLabel(lane.label)
+                      )}
+                    </th>
+                  </tr>
+                  {results.map(({ surface, result }) => (
+                    <tr
+                      key={surface.id}
+                      className={cn(
+                        'align-top max-md:block max-md:px-4 max-md:py-3 md:*:px-3 md:*:py-2.5 lg:*:px-4',
+                        surface.editor === 'plate'
+                          ? 'bg-chart-2/[0.06] hover:bg-chart-2/10 dark:bg-chart-2/10 dark:hover:bg-chart-2/15'
+                          : 'hover:bg-surface'
+                      )}
+                    >
+                      <th
+                        scope="row"
+                        className="text-left font-medium max-md:mb-1.5 max-md:block"
                       >
-                        <span className="block text-xs text-muted-foreground md:hidden">
-                          {metric.label}
+                        {surface.label}
+                        <span
+                          className={cn(
+                            'text-xs font-normal max-md:ml-2 md:block',
+                            surface.editor === 'plate'
+                              ? 'text-foreground/70 dark:text-muted-foreground'
+                              : 'text-muted-foreground'
+                          )}
+                        >
+                          {versions[surface.package]} · {surface.mode}
                         </span>
-                        {value == null
-                          ? 'n/a'
-                          : formatValue(value, metric.unit)}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
+                        {result.stages && <Stages stages={result.stages} />}
+                      </th>
+                      {metrics.map((metric) => {
+                        const value = result[metric.id];
+                        return (
+                          <td
+                            key={metric.id}
+                            className="max-md:flex max-md:justify-between max-md:gap-4 max-md:py-0.5"
+                            title={
+                              value != null
+                                ? `${value} ${metric.unit}`
+                                : 'Unavailable'
+                            }
+                          >
+                            <span
+                              className={cn(
+                                'md:hidden',
+                                surface.editor === 'plate'
+                                  ? 'text-foreground/70 dark:text-muted-foreground'
+                                  : 'text-muted-foreground'
+                              )}
+                            >
+                              {metric.label}
+                            </span>
+                            {value == null
+                              ? 'n/a'
+                              : formatValue(value, metric.unit)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              );
+            })}
           </table>
         </div>
+      )}
+      {collapsible && (
+        <Button
+          aria-expanded={expanded}
+          className="w-full shadow-none max-sm:h-10"
+          type="button"
+          variant="outline"
+          onClick={(event) => {
+            const button = event.currentTarget;
+            setExpanded(!expanded);
+            // Collapsing removes the rows above the button, so follow it up.
+            if (expanded) {
+              requestAnimationFrame(() => {
+                button.scrollIntoView({ block: 'center' });
+              });
+            }
+          }}
+        >
+          {expanded ? 'Show fewer' : `Show all ${rows.length} results`}
+        </Button>
       )}
     </div>
   );
