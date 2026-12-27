@@ -1832,7 +1832,10 @@ export function RelationalWorkspaceView({
               <Button
                 key={entry.id}
                 aria-selected={selected}
-                className="h-7 gap-1.5 px-2.5 text-xs"
+                className={cn(
+                  'h-7 gap-1.5 px-2.5 text-xs',
+                  !selected && 'text-muted-foreground hover:text-foreground'
+                )}
                 data-relational-tab={entry.id}
                 role="tab"
                 size="sm"

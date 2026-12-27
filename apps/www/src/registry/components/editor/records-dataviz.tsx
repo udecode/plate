@@ -136,14 +136,14 @@ const STATUS_SOLID_CLASSES: Readonly<Record<SemanticStatusTone, string>> = {
 };
 
 const STATUS_CALENDAR_CLASSES: Readonly<Record<SemanticStatusTone, string>> = {
-  done: 'border-emerald-600 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
+  done: 'border-emerald-600 bg-emerald-100 dark:border-emerald-400 dark:bg-emerald-950',
   'in-progress':
-    'border-sky-600 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
+    'border-sky-600 bg-sky-100 dark:border-sky-400 dark:bg-sky-950',
   planned:
-    'border-slate-500 bg-slate-500/12 dark:border-slate-400 dark:bg-slate-400/20',
+    'border-slate-500 bg-slate-100 dark:border-slate-400 dark:bg-slate-800',
   review:
-    'border-amber-600 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
-  risk: 'border-rose-600 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
+    'border-amber-600 bg-amber-100 dark:border-amber-400 dark:bg-amber-950',
+  risk: 'border-rose-600 bg-rose-100 dark:border-rose-400 dark:bg-rose-950',
 };
 
 export const RECORDS_STATUS_COLUMN_RE = /\b(?:status|stage)\b/iu;
@@ -935,10 +935,10 @@ function layoutWeekLanes(week: CalendarWeekRow, maxLanes: number) {
  * unscheduled tray for records without a date.
  */
 const CALENDAR_SPAN_TONES = [
-  'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
-  'border-violet-500 bg-violet-500/15 dark:border-violet-400 dark:bg-violet-400/20',
-  'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
-  'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
+  'border-sky-500 bg-sky-100 dark:border-sky-400 dark:bg-sky-950',
+  'border-violet-500 bg-violet-100 dark:border-violet-400 dark:bg-violet-950',
+  'border-emerald-500 bg-emerald-100 dark:border-emerald-400 dark:bg-emerald-950',
+  'border-amber-500 bg-amber-100 dark:border-amber-400 dark:bg-amber-950',
 ] as const;
 
 function calendarSpanTone(id: string, statusValue?: string | null): string {

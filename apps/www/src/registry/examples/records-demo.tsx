@@ -331,18 +331,26 @@ function RecordsWorkbench({
               </div>
 
               <div className="flex flex-wrap gap-1">
-                {notes.map((note, idx) => (
-                  <Button
-                    key={note.path}
-                    className="h-7 px-2 text-xs"
-                    size="sm"
-                    type="button"
-                    variant={idx === selectedNoteIdx ? 'secondary' : 'outline'}
-                    onClick={() => setSelectedNoteIdx(idx)}
-                  >
-                    {note.label}
-                  </Button>
-                ))}
+                {notes.map((note, idx) => {
+                  const selected = idx === selectedNoteIdx;
+                  return (
+                    <Button
+                      key={note.path}
+                      aria-pressed={selected}
+                      className={
+                        selected
+                          ? 'h-7 px-2 text-xs'
+                          : 'h-7 bg-background px-2 text-xs text-muted-foreground hover:border-foreground/30 hover:bg-background hover:text-foreground'
+                      }
+                      size="sm"
+                      type="button"
+                      variant={selected ? 'secondary' : 'outline'}
+                      onClick={() => setSelectedNoteIdx(idx)}
+                    >
+                      {note.label}
+                    </Button>
+                  );
+                })}
               </div>
 
               <div

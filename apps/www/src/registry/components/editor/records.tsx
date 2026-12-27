@@ -260,30 +260,31 @@ function LedgerViewsPanel({
         role="group"
       >
         <div className="flex min-w-0 flex-1 [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden">
-          {availableViews.map(({ icon, label, value }) => (
-            <Button
-              key={value}
-              aria-label={label}
-              aria-pressed={view === value}
-              className={cn(
-                'h-7 shrink-0 gap-1.5 rounded-full px-2 text-xs has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5',
-                view === value
-                  ? 'bg-accent font-medium text-foreground hover:bg-accent'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              )}
-              data-ledger-view-option={value}
-              size="sm"
-              title={label}
-              type="button"
-              variant="ghost"
-              onClick={() => onViewChange(value)}
-            >
-              {icon}
-              <span className={cn(view !== value && 'hidden sm:inline')}>
-                {label}
-              </span>
-            </Button>
-          ))}
+          {availableViews.map(({ icon, label, value }) => {
+            const selected = view === value;
+            return (
+              <Button
+                key={value}
+                aria-label={label}
+                aria-pressed={selected}
+                className={cn(
+                  'h-7 shrink-0 gap-1.5 px-2 text-xs has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5',
+                  !selected && 'text-muted-foreground hover:text-foreground'
+                )}
+                data-ledger-view-option={value}
+                size="sm"
+                title={label}
+                type="button"
+                variant={selected ? 'secondary' : 'ghost'}
+                onClick={() => onViewChange(value)}
+              >
+                {icon}
+                <span className={cn(!selected && 'hidden sm:inline')}>
+                  {label}
+                </span>
+              </Button>
+            );
+          })}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="hidden text-xs whitespace-nowrap text-muted-foreground tabular-nums @[520px]:inline">
