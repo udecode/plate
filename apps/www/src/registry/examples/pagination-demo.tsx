@@ -491,25 +491,27 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
       <EditorContainer
         className={
           paged
-            ? 'min-h-0 flex-1 overflow-x-auto bg-muted/50 py-6 dark:bg-muted/20'
-            : 'min-h-0 flex-1 overflow-x-auto bg-background py-6'
+            ? 'min-h-0 flex-1 overflow-x-auto bg-muted/50 dark:bg-muted/20'
+            : 'min-h-0 flex-1 overflow-x-auto bg-background'
         }
         ref={canvasRef}
       >
-        <div
-          className="relative print:static! print:h-auto! print:w-full!"
-          style={isManualZoom ? sizerStyle : undefined}
-        >
+        <div className="py-6 print:py-0">
           <div
-            className="print:static! print:w-full! print:transform-none!"
-            data-page-zoom={String(effectiveZoom)}
-            ref={contentRef}
-            style={isManualZoom ? contentStyle : undefined}
+            className="relative print:static! print:h-auto! print:w-full!"
+            style={isManualZoom ? sizerStyle : undefined}
           >
-            <Editor
-              aria-label="Master services agreement"
-              className="[&_h1]:mt-0"
-            />
+            <div
+              className="print:static! print:w-full! print:transform-none!"
+              data-page-zoom={String(effectiveZoom)}
+              ref={contentRef}
+              style={isManualZoom ? contentStyle : undefined}
+            >
+              <Editor
+                aria-label="Master services agreement"
+                className="[&_h1]:mt-0"
+              />
+            </div>
           </div>
         </div>
       </EditorContainer>

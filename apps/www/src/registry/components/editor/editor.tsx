@@ -106,7 +106,7 @@ export function EditorContainer({
 const editorVariants = cva(
   cn(
     'group/editor ignore-click-outside/toolbar',
-    'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words',
+    'relative w-full cursor-text select-text overflow-x-clip whitespace-break-spaces break-words',
     'rounded-md ring-offset-background caret-editor-primary selection:bg-editor-primary selection:text-primary-foreground focus-visible:outline-none',
     'placeholder:text-muted-foreground **:data-editor-placeholder:text-muted-foreground **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/20 **:data-editor-inactive-selection:ring-1 **:data-editor-inactive-selection:ring-inset **:data-editor-inactive-selection:ring-editor-primary/80 dark:**:data-editor-inactive-selection:bg-editor-primary/25 [&::highlight(editor-inactive-selection)]:bg-editor-primary/20 dark:[&::highlight(editor-inactive-selection)]:bg-editor-primary/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary **:data-nav-target:rounded-xs **:data-nav-target:bg-blue-500/10 **:data-nav-target:ring-4 **:data-nav-target:ring-blue-500/10 dark:**:data-nav-target:bg-blue-400/15 dark:**:data-nav-target:ring-blue-400/15 **:data-[nav-target-kind=range]:rounded-xs **:data-[nav-target-kind=range]:bg-blue-500/20 **:data-[nav-target-kind=range]:ring-0 dark:**:data-[nav-target-kind=range]:bg-blue-400/25',
     '[&_strong]:font-bold [print-color-adjust:exact]',

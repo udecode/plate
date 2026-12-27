@@ -768,28 +768,30 @@ function PagedEditorSurface({
       <EditorContainer
         ref={canvasRef}
         className={cn(
-          'flex-1 overflow-x-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-2.5rem),transparent)] pt-6 pb-10 print:overflow-visible! print:bg-transparent! print:[mask-image:none]! print:py-0!',
+          'flex-1 overflow-x-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-2.5rem),transparent)] print:overflow-visible! print:bg-transparent! print:[mask-image:none]!',
           paged ? 'bg-muted/50 dark:bg-muted/20' : 'bg-background'
         )}
       >
-        <div
-          className="relative print:static! print:h-auto! print:w-full!"
-          style={sizerStyle}
-        >
+        <div className="pt-6 pb-10 print:py-0!">
           <div
-            ref={contentRef}
-            className="print:static! print:w-full! print:transform-none!"
-            data-page-zoom={String(effectiveZoom)}
-            style={contentStyle}
+            className="relative print:static! print:h-auto! print:w-full!"
+            style={sizerStyle}
           >
-            <Editor
-              aria-label="Paged document"
-              className={cn(
-                '[&_h1]:mt-0',
-                !paged &&
-                  'ps-5 pe-5 py-4 sm:ps-10 sm:pe-10 sm:py-6 max-sm:[&_h1]:text-2xl max-sm:[&_h1]:leading-tight'
-              )}
-            />
+            <div
+              ref={contentRef}
+              className="print:static! print:w-full! print:transform-none!"
+              data-page-zoom={String(effectiveZoom)}
+              style={contentStyle}
+            >
+              <Editor
+                aria-label="Paged document"
+                className={cn(
+                  '[&_h1]:mt-0',
+                  !paged &&
+                    'ps-5 pe-5 py-4 sm:ps-10 sm:pe-10 sm:py-6 max-sm:[&_h1]:text-2xl max-sm:[&_h1]:leading-tight'
+                )}
+              />
+            </div>
           </div>
         </div>
       </EditorContainer>
