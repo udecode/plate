@@ -37,7 +37,6 @@ import {
   prismThemeStyles,
 } from './code-highlighting/fixtures';
 import { Button, Icon, Toolbar } from './components';
-import type { CustomValue } from './custom-types.d';
 
 const CodeBlockTextPastePlugin = definePlugin({
   key: 'codeBlockTextPaste',
@@ -83,7 +82,7 @@ const CodeBlockButton = () => {
 };
 
 const CodeHighlightingExample = () => {
-  const editor = useCreateEditor<CustomValue>({
+  const editor = useCreateEditor({
     plugins: [history(), CodeBlockTextPastePlugin, PointerPlugin],
     initialValue: initialCodeHighlightingValue,
   });

@@ -25,10 +25,7 @@ const ts = require('@typescript/typescript6');
 
 const PACKAGES = new Set(['platejs']);
 
-const SCHEMALESS_VALUE_GENERICS = new Set([
-  'packages/platejs/src/subpaths/editor/react/index.ts#useCreateEditor#_V',
-  'packages/platejs/src/subpaths/editor/react/index.ts#useCreateEditor#_TValue',
-]);
+const SCHEMALESS_VALUE_GENERICS = new Set();
 
 const BASELINE = 'tooling/scripts/check-hook-generics-baseline.json';
 const RULE = 'hook-generics';

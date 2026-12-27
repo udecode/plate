@@ -23,7 +23,9 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     const host = document.createElement('div');
     const ed = createEditor({
       plugins: [],
-      value: [{ children: [p('First'), p('Second')], type: 'blockquote' }],
+      initialValue: [
+        { children: [p('First'), p('Second')], type: 'blockquote' },
+      ],
     });
     const m = mountEditor(host, ed);
     ed.tx((tx) => textInsertAt(tx, { offset: 6, path: [0, 1, 0] }, '!'));
@@ -55,7 +57,7 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     const host = document.createElement('div');
     const ed = createEditor({
       plugins: [],
-      value: [
+      initialValue: [
         {
           children: [{ children: [{ text: 'inner' }], type: 'inner-widget' }],
           type: 'card',
@@ -89,7 +91,7 @@ export function registerP0DomCases(test: RegisterP0Case): void {
 
   test('IME compositionend commits text and beforeinput handles range delete, surrogate pair, offset-0 join, nested Enter', () => {
     const host = document.createElement('div');
-    const ed = createEditor({ plugins: [], value: [p('')] });
+    const ed = createEditor({ plugins: [], initialValue: [p('')] });
     const m = mountEditor(host, ed);
 
     // IME compositionend("日本語")
@@ -159,7 +161,7 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     document.body.appendChild(host);
     document.body.appendChild(outsideInput);
 
-    const ed = createEditor({ plugins: [], value: [p('Hello world')] });
+    const ed = createEditor({ plugins: [], initialValue: [p('Hello world')] });
     const m = mountEditor(host, ed);
     try {
       const para = m.dom.querySelector('[data-node-type="paragraph"], p');
@@ -223,7 +225,7 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     const blocks = Array.from({ length: 60 }, (_, i) =>
       i === 0 ? { children: [{ text: 'w0' }], type: 'card' } : p(`Block ${i}`)
     );
-    const ed = createEditor({ plugins: [], value: blocks });
+    const ed = createEditor({ plugins: [], initialValue: blocks });
     const m = mountEditor(host, ed, {
       virtualize: true,
       widgetHooks: { isWidgetElement: (el) => el.type === 'card' },

@@ -207,9 +207,10 @@ on that format.
 Formats supplied to `writeSlice` are authoritative, including an intentional
 empty string. Installed serializers fill only formats the caller omitted.
 
-Plate writes plain text, HTML, and an internal Plate fragment payload. The
-fragment payload uses `application/${clipboardFormatKey}`, so editors with
-different keys do not blindly import each other's internal JSON.
+Plate writes plain text, HTML, and an internal Plate fragment payload under
+`application/x-editor-fragment` by default (or a custom `mimeType` passed to
+`writeDataTransferFragment`), so editors with different schemas do not blindly
+import incompatible JSON.
 
 ## Custom DataTransfer formats
 

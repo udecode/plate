@@ -235,11 +235,8 @@ export interface Editor extends Reader {
   readonly userId: string;
 }
 
-/** Optional editor creation settings including plugins, value, selection, id, userId, and schema. */
+/** Optional editor creation settings including plugins, initialValue, initialSelection, id, userId, and schema. */
 export interface CreateEditorOptions {
-  readonly defaultHistoryPlugin?: Plugin;
-  readonly elementIdServices?: typeof import('./element-ids').elementIdServices;
-  readonly history?: boolean | Readonly<Rec>;
   readonly id?: string;
   readonly initialSelection?: Selection | 'start' | 'end' | null;
   readonly initialValue?:
@@ -259,12 +256,8 @@ export interface CreateEditorOptions {
   readonly plugins?: readonly Plugin[];
   readonly readOnly?: boolean;
   readonly schema?: SchemaIdentityConfig;
-  readonly selection?: Selection | null;
-  readonly session?: DocumentSession;
-  readonly skipPluginActivation?: boolean;
   readonly unknownRecords?: 'omit' | 'reject';
   readonly userId?: string;
-  readonly value?: DocumentValue | readonly Descendant[];
 }
 
 /** Admission check predicate registered on an editor via `registerEditorAdmissionCheck`. */

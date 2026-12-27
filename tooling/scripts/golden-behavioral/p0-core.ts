@@ -34,7 +34,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
   test('NodeKey preserved on edited leaf and all ancestor spine nodes across keystrokes', () => {
     const ed = createEditor({
       plugins: [],
-      value: [{ children: [p('hi')], type: 'callout' }],
+      initialValue: [{ children: [p('hi')], type: 'callout' }],
     });
     const k0 = nodeKey(ed, [0]);
     const k00 = nodeKey(ed, [0, 0]);
@@ -49,7 +49,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
   test('moveNode shifts cross-parent anchors and rejects empty to path', () => {
     const ed = createEditor({
       plugins: [],
-      value: [
+      initialValue: [
         { children: [p('a0'), p('a1')], type: 'group' },
         { children: [p('b0')], type: 'group' },
       ],
@@ -70,7 +70,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
   test('joinNodes undo does not leak left props and preserves bold marks on joined leaves', () => {
     const ed = createEditor({
       plugins: [HistoryPlugin],
-      value: [
+      initialValue: [
         {
           children: [{ bold: true, text: 'Title' }],
           level: 1,
@@ -96,7 +96,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
   test('rootOp overwrite undo restores previous root and delete invalidates anchors', () => {
     const ed = createEditor({
       plugins: [HistoryPlugin],
-      value: {
+      initialValue: {
         children: [p('main')],
         roots: { header: [p('old-header')] },
       },
@@ -185,8 +185,9 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
     const plugins = [HistoryPlugin];
     const s1 = createDocumentSession([p('doc1')]);
     const s2 = createDocumentSession([p('doc2')]);
-    const editorA = createEditor({ plugins, session: s1 });
-    const editorB = createEditor({ plugins, value: [p('initB')] });
+    const editorA = createEditor({ plugins });
+    editorA.swapSession(s1);
+    const editorB = createEditor({ initialValue: [p('initB')], plugins });
 
     editorA.tx((tx) => textInsertAt(tx, { offset: 4, path: [0, 0] }, '!'));
     let swapNotified = 0;
@@ -244,7 +245,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
           },
         }),
       ],
-      value: [p('A')],
+      initialValue: [p('A')],
     });
     edRef = ed;
     assert.throws(() => {
@@ -262,7 +263,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
     });
     const ed = createEditor({
       plugins: [Base.configure({ a: 10 }), Base.configure({ b: 20 })],
-      value: [p('x')],
+      initialValue: [p('x')],
     });
     assert.deepEqual(pluginOptions(ed, Base), { a: 10, b: 20 });
 
@@ -275,7 +276,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
       options: { c: 3 },
       requires: [Base],
     });
-    const ed2 = createEditor({ plugins: [Ext], value: [p('y')] });
+    const ed2 = createEditor({ plugins: [Ext], initialValue: [p('y')] });
     const shortcuts = ed2.state.plugins.getFacet(keymapFacet);
     assert.equal(shortcuts.has('Mod+1'), true);
     assert.equal(shortcuts.has('Mod+2'), true);
@@ -289,7 +290,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
         HistoryPlugin.configure({ maxDepth: 2, mergeWindowMs: 500 }),
         LockPlugin.configure({ initialLockedPaths: [[1]] }),
       ],
-      value: [p('one'), p('locked'), p('three')],
+      initialValue: [p('one'), p('locked'), p('three')],
     });
     const hist = () => {
       const port = ed.getPort(HistoryReplayPort);
@@ -364,7 +365,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
     );
     assert.deepEqual(rev, slice);
 
-    const ed = createEditor({ plugins: [], value: [p('abc')] });
+    const ed = createEditor({ plugins: [], initialValue: [p('abc')] });
     const a = ed.createAnchor({ offset: 2, path: [0, 0] });
     a.destroy();
     assert.equal(a.read(), null);

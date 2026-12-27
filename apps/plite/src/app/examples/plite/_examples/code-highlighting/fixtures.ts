@@ -60,7 +60,7 @@ const initialValue: CustomValue = [
 ]
 
 const App = () => {
-  const editor = useCreateEditor<CustomValue>({ initialValue })
+  const editor = useCreateEditor({ initialValue })
 
   return <EditorRoot editor={editor}><Editable /></EditorRoot>
 }`),

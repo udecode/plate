@@ -131,7 +131,7 @@ function createRoomEditorView(
   initOrigin: string
 ): Editor {
   if (!editorFactory) {
-    return createEditor({ plugins: [], value: cloneDocument(value) });
+    return createEditor({ initialValue: cloneDocument(value), plugins: [] });
   }
   const editor = editorFactory();
   editor.tx((t) => valueReplace(t, cloneDocument(value)), {

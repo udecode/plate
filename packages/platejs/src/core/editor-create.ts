@@ -1,5 +1,5 @@
 export {
-  createEditor,
+  createEditorInternal,
   getEditorReadOnlyState,
   getEditorViewingState,
   setEditorReadOnly,

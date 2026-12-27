@@ -348,7 +348,7 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   'platejs/react#ResizableProvider':
     '"ResizableProvider" was removed in v54; use Resizable and ResizeHandle from platejs/react or copied @plate/resize-handle UI.',
   'platejs/react#TPlateEditor':
-    '"TPlateEditor" was removed in v54; use Editor from platejs (without v53 generic parameters) or EditorWithPlugins.',
+    '"TPlateEditor" was removed in v54; use Editor from platejs (without v53 generic parameters).',
   'platejs/react#composeRefs': V53_COMPOSE_REFS_MESSAGE,
   'platejs/react#createTPlatePlugin':
     '"createTPlatePlugin" was removed in v54; use definePlugin from platejs and attach React views via nodeView/markView from platejs/react.',

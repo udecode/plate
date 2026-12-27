@@ -22,15 +22,15 @@ export default function LineHeightDemo() {
   const initialValue =
     useLocale() === 'cn' ? lineHeightValueCn : lineHeightValue;
   const editor = useCreateEditor({
-    initialValue,
-    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LineHeightKit],
-    selection: {
+    initialSelection: {
       anchor: { offset: 0, path: [5, 0] },
       focus: {
         offset: nodeText(initialValue[5]).search(/[.。]/u) + 1,
         path: [5, 0],
       },
     },
+    initialValue,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LineHeightKit],
   });
 
   return (

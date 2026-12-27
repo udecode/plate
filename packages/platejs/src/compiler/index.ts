@@ -2163,10 +2163,10 @@ export function compileEditor(
     contract,
     create: (value) =>
       createEditor({
+        initialValue: value ??
+          initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
         plugins,
         ...(resolvedSchema ? { schema: resolvedSchema } : {}),
-        value: value ??
-          initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
       }),
     plugins: compiledPlugins,
     schema: contract,

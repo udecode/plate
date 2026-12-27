@@ -101,7 +101,7 @@ runUnit('compiled-tile-table-and-contribution-facet', () => {
     });
     const ed = createEditor({
       plugins: [ParagraphPlugin, HeadingPlugin, CalloutPlugin],
-      value: [p('hello')],
+      initialValue: [p('hello')],
     });
     const table = createCompiledTileTable(
       doc,
@@ -148,7 +148,7 @@ runUnit('dir-omission-and-rtl-root-override', () => {
   try {
     const ed = createEditor({
       plugins: [ParagraphPlugin],
-      value: [p('Hello Latin'), p('שלום עולם'), p('مرحبا ١٢٣')],
+      initialValue: [p('Hello Latin'), p('שלום עולם'), p('مرحبا ١٢٣')],
     });
     const m = mountEditor(host, ed);
     assert.equal(m.getBlockElement(0)?.getAttribute('dir'), null);
@@ -174,7 +174,7 @@ runUnit('deferred-keys-and-identity-safe-editing', () => {
     const docs = Array.from({ length: 500 }, (_, i) => p(`Paragraph ${i}`));
     const ed = createEditor({
       plugins: [ParagraphPlugin, HistoryPlugin],
-      value: docs,
+      initialValue: docs,
     });
     const m = mountEditor(host, ed);
     const session = getRawSession(ed);
@@ -329,7 +329,7 @@ runUnit('commit-phases-and-zero-sync-mount-layout', () => {
     };
     const ed = createEditor({
       plugins: [ParagraphPlugin],
-      value: Array.from({ length: 100 }, (_, i) => p(`Block ${i}`)),
+      initialValue: Array.from({ length: 100 }, (_, i) => p(`Block ${i}`)),
     });
     const m = mountEditor(host, ed);
     assert.equal(
@@ -452,12 +452,12 @@ async function runBrowserSuite() {
           ...(i % 10 === 0 ? { level: 2 } : {}),
         }));
         const ed = vt.createEditor({
+          initialValue: docs,
           plugins: [
             vt.ParagraphPlugin,
             vt.HeadingPlugin,
             vt.HistoryPlugin,
           ] as never,
-          value: docs,
         });
         const host = document.getElementById('host');
         if (!host) throw new Error('missing host');

@@ -75,7 +75,7 @@ function generateCohortSource(count, corePath) {
     `export const compiled${count} = compilePlugins([${list}]);`,
     `export const editor${count} = createEditor({`,
     `  plugins: [${list}],`,
-    `  value: [{ type: 'paragraph', children: [{ text: 'hi' }] }],`,
+    `  initialValue: [{ type: 'paragraph', children: [{ text: 'hi' }] }],`,
     `});`,
     `export const totalWeight${count}: number = facet(editor${count}, weightFacet);`,
     `export const opts0${count} = pluginOptions<{ readonly weight: number }>(editor${count}, Plugin0);`,

@@ -278,9 +278,12 @@ const mergeOpts = (
   }
 };
 
-/** Compiles a tree of plugins into precedence-ordered flat-slot facet and command tables. */
-export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
-  if (!plugins.length) return EMPTY_COMPILED_PLUGINS;
+/** @internal Compiles a plugin tree with fallback default plugins installed only when unclaimed. */
+export function compilePluginsInternal(
+  plugins: readonly Plugin[],
+  defaults: readonly Plugin[] = EMPTY_ARR
+): CompiledPlugins {
+  if (!plugins.length && !defaults.length) return EMPTY_COMPILED_PLUGINS;
   let activeOpts = new Map<string, Record<PropertyKey, unknown>>();
   const buildCache = new Map<
     string,
@@ -319,8 +322,14 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       onCol?.(def.key);
       return prevDef;
     }
+    const regReqs = () => {
+      for (const req of def.spec.requires ?? EMPTY_ARR) {
+        walkPlugins(req, (n) => reg(n, optsMap, defsMap, onCol));
+      }
+    };
     const existing = optsMap.get(def.key);
     if (existing) {
+      const wasOff = existing.enabled === false;
       defsMap?.set(def.key, def);
       if (isCfg) mergeOpts(existing, patch);
       const de = def.spec.options?.enabled;
@@ -332,6 +341,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
       ) {
         existing.enabled = de ?? true;
       }
+      if (wasOff && existing.enabled !== false) regReqs();
       return def;
     }
     const ci = visiting.indexOf(def.key);
@@ -342,11 +352,14 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     }
     visiting.push(def.key);
     try {
-      for (const req of def.spec.requires ?? EMPTY_ARR) {
-        walkPlugins(req, (n) => reg(n, optsMap, defsMap, onCol));
-      }
       const options: Record<PropertyKey, unknown> = { ...def.spec.options };
       mergeOpts(options, patch);
+      if (
+        options.enabled !== false &&
+        (optsMap === activeOpts || activeOpts.get(def.key)?.enabled !== false)
+      ) {
+        regReqs();
+      }
       defsMap?.set(def.key, def);
       optsMap.set(def.key, options);
     } finally {
@@ -376,6 +389,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   let passOpts!: Map<string, Record<PropertyKey, unknown>>;
   let passCol = '';
   let passOrder!: string[];
+  let applied: readonly Plugin[] = EMPTY_ARR;
   let streak = 0;
 
   for (let pass = 0; ; pass += 1) {
@@ -478,6 +492,10 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     };
 
     for (const p of plugins) walkPlugins(p, emit);
+    applied = defaults.length
+      ? defaults.filter((d) => !passDefs.has((d as { key?: string }).key ?? ''))
+      : EMPTY_ARR;
+    for (const d of applied) walkPlugins(d, emit);
     let exact = true;
     let data = true;
     for (const key of built) {
@@ -567,11 +585,18 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
     pluginKeys: activeKeys,
     pluginOptions,
     pluginOrder: freeze(passOrder),
-    rawPlugins: freeze(plugins.slice()),
+    rawPlugins: freeze(
+      applied.length ? [...plugins, ...applied] : plugins.slice()
+    ),
   });
   if (facetValues.has(keymapFacet)) compiled.getFacet(keymapFacet);
   for (const [token, values] of facetValues) token.validate?.(values, compiled);
   return compiled;
+}
+
+/** Compiles a tree of plugins into precedence-ordered flat-slot facet and command tables. */
+export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
+  return compilePluginsInternal(plugins);
 }
 
 /** Replaces the active plugins on `editor`, recompiling all facets and command overrides. */

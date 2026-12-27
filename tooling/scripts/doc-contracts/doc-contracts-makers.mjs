@@ -19,24 +19,18 @@ const importedMakers = [
   { exportedName: 'createEditor', modulePattern: /^platejs$/, set: 'plate' },
   {
     exportedName: 'createEditor',
-    modulePattern: /^platejs\/react$/,
-    set: 'plateReact',
+    modulePattern: /^platejs\/core$/,
+    set: 'plateCore',
   },
-  {
-    exportedName: 'useCreateEditor',
-    modulePattern: /^platejs\/react$/,
-    set: 'plateReact',
-  },
-  { exportedName: 'createEditor', modulePattern: /^plitejs$/, set: 'plite' },
   {
     exportedName: 'createEditor',
-    modulePattern: /^plitejs\/react$/,
-    set: 'pliteReact',
+    modulePattern: /^platejs\/react$/,
+    set: 'plateReact',
   },
   {
     exportedName: 'useCreateEditor',
-    modulePattern: /^plitejs\/react$/,
-    set: 'pliteReact',
+    modulePattern: /^platejs\/react$/,
+    set: 'plateReact',
   },
 ];
 
@@ -55,7 +49,7 @@ const unimportedOptionlessContextHooks = new Set([
 
 const widestSetByPageLibrary = {
   plate: { createEditor: 'plateReact', useCreateEditor: 'plateReact' },
-  plite: { createEditor: 'pliteReact', useCreateEditor: 'pliteReact' },
+  plite: { createEditor: 'plateReact', useCreateEditor: 'plateReact' },
 };
 
 const plitePagePattern =
@@ -225,8 +219,7 @@ export const auditMakerCall = ({
     );
   }
   for (const { key, property } of entries) {
-    // Public examples use initialValue even when a runtime also accepts value.
-    if (key === 'value' || !keys.has(key)) {
+    if (!keys.has(key)) {
       issues.push(
         createIssue(file, fence, property, `${label} does not accept ${key}`)
       );

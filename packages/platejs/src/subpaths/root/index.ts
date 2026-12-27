@@ -1,7 +1,6 @@
 export * from '../../core/public';
 export {
   createEditor,
-  type EditorWithPlugins,
   getEditorReadOnlyState,
   getEditorRuntimeOwner,
   getEditorViewingState,

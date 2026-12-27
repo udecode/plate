@@ -17,7 +17,6 @@ import { createRoot as createReactRoot } from 'react-dom/client';
 
 import {
   bindWidget,
-  createDocumentSession,
   createEditor,
   definePlugin,
   getBoundWidget,
@@ -34,7 +33,7 @@ import {
 // Section 3b: React Portals/Selectors, PlateView & Plugin API Contracts
 export function registerP0ReactPluginCases(test: RegisterP0Case): void {
   test('Stable read singletons, usePluginState derived selector, reactive PlateView props, scoped bindWidget + renderStatic', () => {
-    const ed = createEditor({ plugins: [], value: [p('stable')] });
+    const ed = createEditor({ plugins: [], initialValue: [p('stable')] });
     assert.strictEqual(childrenGet(ed, 'missing'), childrenGet(ed, 'missing'));
     assert.strictEqual(metaGet(ed), metaGet(ed));
 
@@ -54,7 +53,7 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
     );
     const edWithWidget = createEditor({
       plugins: [StatePlug, WidgetPlug],
-      value: [{ children: [{ text: '' }], type: 'scoped-widget' }],
+      initialValue: [{ children: [{ text: '' }], type: 'scoped-widget' }],
     });
     assert.equal(
       serializeToHtml(edWithWidget),
@@ -64,7 +63,7 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
     // Editor WITHOUT WidgetPlug must NOT leak WidgetPlug via global map
     const edWithout = createEditor({
       plugins: [],
-      value: [{ children: [{ text: 'plain' }], type: 'scoped-widget' }],
+      initialValue: [{ children: [{ text: 'plain' }], type: 'scoped-widget' }],
     });
     const hostWithout = document.createElement('div');
     const rWithout = createReactRoot(hostWithout);
@@ -298,10 +297,8 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
     );
 
     const ed = createEditor({
+      initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
       plugins: [BoundCard, BaseCard.configure({ badge: 'v3' }), ShortcutPlugin],
-      session: createDocumentSession([
-        { children: [{ text: 'hello' }], type: 'paragraph' },
-      ]),
     });
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -393,10 +390,8 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
       requires: [ShortcutPlugin],
     });
     const ed2 = createEditor({
+      initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
       plugins: [Overridden],
-      session: createDocumentSession([
-        { children: [{ text: 'hello' }], type: 'paragraph' },
-      ]),
     });
     const host2 = document.createElement('div');
     document.body.appendChild(host2);

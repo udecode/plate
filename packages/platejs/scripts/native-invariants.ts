@@ -225,7 +225,9 @@ runCase('style-layers', () => {
     const checkLinearVirtualize = (corruptCssText: boolean) => {
       const editor = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: Array.from({ length: 40 }, (_, i) => p(`b${i}`)) },
+        initialValue: {
+          children: Array.from({ length: 40 }, (_, i) => p(`b${i}`)),
+        },
       });
       const host = doc.createElement('div');
       doc.body.appendChild(host);
@@ -413,7 +415,7 @@ runCase('focus-target-authority', () => {
     closedShadow.appendChild(shadowEditable);
     const editor = createEditor({
       plugins: [ParagraphPlugin],
-      value: { children: [p('shadow')] },
+      initialValue: { children: [p('shadow')] },
     });
     const unregRoot = registerMountedRootEditable(editor, 'main', {
       dom: shadowEditable,
@@ -519,7 +521,7 @@ runCase('focus-target-authority', () => {
     // Live decorator refresh must not steal focus from nested widget <input>.
     const refEditor = createEditor({
       plugins: [ParagraphPlugin],
-      value: { children: [p('hello world')] },
+      initialValue: { children: [p('hello world')] },
     });
     const host = doc.createElement('div');
     doc.body.appendChild(host);
@@ -772,7 +774,7 @@ runCase('ime-fsm-and-pins', () => {
     });
     const ed = createEditor({
       plugins: [ParagraphPlugin, decoPlugin],
-      value: { children: [p('abc')] },
+      initialValue: { children: [p('abc')] },
     });
     const host = doc.createElement('div');
     doc.body.appendChild(host);
@@ -935,7 +937,7 @@ runCase('selection-gate-and-pointer', () => {
 
     const editor = createEditor({
       plugins: [ParagraphPlugin],
-      value: { children: [p('hello world')] },
+      initialValue: { children: [p('hello world')] },
     });
     const host = doc.createElement('div');
     doc.body.appendChild(host);
@@ -1003,7 +1005,7 @@ runCase('decorator-commit-barrier-and-points', () => {
     const sideBlock0 = p('side-0');
     const multiEd = createEditor({
       plugins: [ParagraphPlugin],
-      value: {
+      initialValue: {
         children: [p('main-0'), mainBlock1],
         roots: { side: [sideBlock0, p('side-1')] },
       },
@@ -1078,7 +1080,7 @@ runCase('decorator-commit-barrier-and-points', () => {
     });
     const barrierEd = createEditor({
       plugins: [ParagraphPlugin, obsPlugin],
-      value: { children: [p('one')] },
+      initialValue: { children: [p('one')] },
     });
     const barrierHost = doc.createElement('div');
     doc.body.appendChild(barrierHost);
@@ -1161,7 +1163,7 @@ runCase('decorator-commit-barrier-and-points', () => {
         });
         const ed = createEditor({
           plugins: [ParagraphPlugin, inlinePlugin],
-          value: { children: [p(sampleText)] },
+          initialValue: { children: [p(sampleText)] },
         });
         const host = doc.createElement('div');
         doc.body.appendChild(host);
@@ -1359,7 +1361,7 @@ runCase('host-dispatcher-and-witness', () => {
       for (let i = 0; i < count; i += 1) {
         const ed = createEditor({
           plugins: [ParagraphPlugin],
-          value: { children: [p(`cell ${i}`)] },
+          initialValue: { children: [p(`cell ${i}`)] },
         });
         const host = doc.createElement('div');
         doc.body.appendChild(host);
@@ -1444,7 +1446,7 @@ runCase('host-dispatcher-and-witness', () => {
       let clicks = 0;
       const ed1 = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: [p('comment target')] },
+        initialValue: { children: [p('comment target')] },
       });
       const host1 = doc.createElement('div');
       doc.body.appendChild(host1);
@@ -1472,7 +1474,7 @@ runCase('host-dispatcher-and-witness', () => {
       // 2. First unfocused block drag/drop on unwoken editor
       const ed2 = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: [p('first'), p('second')] },
+        initialValue: { children: [p('first'), p('second')] },
       });
       const host2 = doc.createElement('div');
       doc.body.appendChild(host2);
@@ -1510,7 +1512,7 @@ runCase('host-dispatcher-and-witness', () => {
       // 3. First keydown (Mod+A select all) on unwoken editor
       const ed3 = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: [p('alpha'), p('omega')] },
+        initialValue: { children: [p('alpha'), p('omega')] },
       });
       const host3 = doc.createElement('div');
       doc.body.appendChild(host3);
@@ -1547,7 +1549,7 @@ runCase('host-dispatcher-and-witness', () => {
       // 4. First spellcheck insertReplacementText on unwoken editor
       const ed4 = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: [p('teh')] },
+        initialValue: { children: [p('teh')] },
       });
       ed4.tx(
         (tx) =>
@@ -1584,7 +1586,7 @@ runCase('host-dispatcher-and-witness', () => {
       // 5. First IME composition on unwoken editor
       const ed5 = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: [p('hi')] },
+        initialValue: { children: [p('hi')] },
       });
       ed5.tx(
         (tx) =>
@@ -1621,7 +1623,7 @@ runCase('host-dispatcher-and-witness', () => {
       // 6. First readOnly document Mod+A and copy on unwoken editor
       const ed6 = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: [p('readonly copy')] },
+        initialValue: { children: [p('readonly copy')] },
       });
       const host6 = doc.createElement('div');
       doc.body.appendChild(host6);
@@ -1729,7 +1731,7 @@ runCase('host-dispatcher-and-witness', () => {
     const verifyWitnessPreserve = (breakTextIdentity: boolean) => {
       const ed = createEditor({
         plugins: [ParagraphPlugin],
-        value: { children: [p('hello')] },
+        initialValue: { children: [p('hello')] },
       });
       const host = doc.createElement('div');
       doc.body.appendChild(host);
@@ -1851,7 +1853,7 @@ runCase('host-dispatcher-and-witness', () => {
     });
     const vetoEd = createEditor({
       plugins: [ParagraphPlugin, vetoPlugin],
-      value: { children: [p('hi')] },
+      initialValue: { children: [p('hi')] },
     });
     const vetoHost = doc.createElement('div');
     doc.body.appendChild(vetoHost);
@@ -1905,7 +1907,7 @@ runCase('host-dispatcher-and-witness', () => {
     });
     const ruleEd = createEditor({
       plugins: [ParagraphPlugin, rulePlugin],
-      value: { children: [p('hi')] },
+      initialValue: { children: [p('hi')] },
     });
     const ruleHost = doc.createElement('div');
     doc.body.appendChild(ruleHost);
@@ -1954,7 +1956,7 @@ runCase('host-dispatcher-and-witness', () => {
     });
     const ovEd = createEditor({
       plugins: [ParagraphPlugin, overridePlugin],
-      value: { children: [p('hi')] },
+      initialValue: { children: [p('hi')] },
     });
     const ovHost = doc.createElement('div');
     doc.body.appendChild(ovHost);

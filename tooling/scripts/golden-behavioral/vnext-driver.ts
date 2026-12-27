@@ -109,9 +109,9 @@ export function createVnextDriver(): GoldenDriver {
           });
 
       const editor = createEditor({
+        initialValue: initialVal,
         plugins,
         userId: options.userId,
-        value: initialVal,
       });
 
       let lastInversionCheck = {

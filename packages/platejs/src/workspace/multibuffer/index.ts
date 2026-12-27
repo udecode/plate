@@ -333,10 +333,10 @@ export function createMultiBuffer<
     options.createEditor
       ? options.createEditor({ plugins: [] })
       : createEditor({
-          plugins: [],
-          value: {
+          initialValue: {
             children: [{ children: [{ text: '' }], type: 'paragraph' }],
           },
+          plugins: [],
         })
   ) as TCompositeEditor;
   const compEd = compositeEditor as unknown as Editor;

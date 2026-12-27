@@ -115,7 +115,7 @@ function median(values: readonly number[]): number {
 for (const merged of [false, true]) {
   const ed = createEditor({
     plugins: [TablePlugin],
-    value: [makeTable(100, 20, merged)],
+    initialValue: [makeTable(100, 20, merged)],
   });
   // Initial clean check on first edit
   ed.tx((tx) => {
@@ -189,7 +189,7 @@ for (const mutation of [
   const initial = makeTable(12, 8, true);
   const group = denseCowTablePilotBoundary.buildAxisBatch(initial, mutation);
   const { nextTable: fromGroup } = applyGroupWithCopyCounter(initial, group);
-  const ed = createEditor({ plugins: [TablePlugin], value: [initial] });
+  const ed = createEditor({ plugins: [TablePlugin], initialValue: [initial] });
   if (mutation.kind === 'delete-col') {
     tableRemoveColumn(ed, [0], mutation.colIndex);
   } else if (mutation.kind === 'insert-col') {
@@ -232,7 +232,7 @@ const measureOp = (
   for (let i = 0; i < 9; i += 1) {
     const ed = createEditor({
       plugins: [TablePlugin],
-      value: [makeTable(100, 20, false)],
+      initialValue: [makeTable(100, 20, false)],
     });
     const t0 = performance.now();
     const ok = fn(ed);

@@ -136,7 +136,7 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
   });
 
   test('Prototype pollution: record toString leak and __proto__ root blocked', () => {
-    const ed = createEditor({ plugins: [], value: [p('safe')] });
+    const ed = createEditor({ plugins: [], initialValue: [p('safe')] });
     ed.tx((tx) => tx.setRecord('comments', 'c1', { text: 'ok' }));
     assert.equal(recordGet(ed, 'comments', 'toString'), undefined);
     assert.equal(recordGet(ed, '__proto__', 'polluted'), undefined);

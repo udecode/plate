@@ -1,6 +1,5 @@
 import {
   cloneValue,
-  createEditor,
   type DocumentValue,
   type Editor,
   persistedGet,
@@ -12,6 +11,7 @@ import {
   nodesReplaceChildren,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { createEditorInternal } from '../../core/editor-create';
 import type {
   DocUrl,
   Workspace,
@@ -245,11 +245,13 @@ export function createWorkspaceBranch<TEditor = Editor>(
             )
             .find(Boolean)
         : undefined);
-    const isolated = createEditor({
-      elementIdServices: idService,
-      plugins,
-      value: cloneValue(clonedInitial),
-    }) as unknown as TEditor;
+    const isolated = createEditorInternal(
+      {
+        initialValue: cloneValue(clonedInitial),
+        plugins,
+      },
+      { elementIdServices: idService }
+    ) as unknown as TEditor;
     stagedEditors.set(docId, isolated);
     return isolated;
   };

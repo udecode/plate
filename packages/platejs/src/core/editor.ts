@@ -29,6 +29,7 @@ import {
   VIEW_CARET_HOOKS,
   viewToDocumentValue,
 } from './commit-pipeline';
+import { readEditorOptions } from './editor-options';
 import type {
   CreateEditorOptions,
   Editor,
@@ -44,7 +45,6 @@ import type {
   SchemaContribution,
 } from './facets';
 import {
-  bindHistoryCoordinator,
   HISTORY_COORDINATORS,
   type HistoryCoordinatorBinding,
 } from './history-coordinator-binding';
@@ -56,7 +56,7 @@ import {
   normalizeInitialRecords,
   validateSharedStateRecords,
 } from './persistence';
-import { compilePlugins } from './plugin';
+import { compilePlugins, compilePluginsInternal } from './plugin';
 import {
   type CompiledPlugins,
   SET_PLUGINS_SYMBOL,
@@ -82,7 +82,6 @@ import {
 import {
   buildCommit,
   type CommitSummaryFlags,
-  EMPTY_STRING_LIST,
   isRefusalError,
   resolveCommitTags,
   runEditorUpdate,
@@ -119,11 +118,7 @@ import {
   type StagedNodeTracker,
 } from './session';
 import { normalizeMappedRoot } from './step-mapping';
-import {
-  isPlainRecord,
-  isValidSelectionValue,
-  normalizeRoot,
-} from './step-validate';
+import { isValidSelectionValue, normalizeRoot } from './step-validate';
 import { applyStep, getNodeAtDoc, mapPoint, mapSelection } from './steps';
 import { withOrderTreeIndexSuppressed } from './storage/count-tree';
 import {
@@ -156,9 +151,7 @@ import type {
 import { isTextNode } from './types';
 import { compileBorderSchema } from './validate';
 
-export { bindHistoryCoordinator, type HistoryCoordinatorBinding };
-export { decodePluginTransferFormats } from './transfer-formats';
-export type * from './editor-types';
+export type { Editor, Transaction } from './editor-types';
 
 const { entries, freeze, hasOwn, keys } = Object;
 const {
@@ -168,6 +161,7 @@ const {
   isFunction: isFn,
   isObj,
   isPlainObj,
+  isPlainRecord,
   isString,
 } = U;
 const EMPTY: readonly never[] =
@@ -183,14 +177,10 @@ const F_DYING = 32;
 const F_DEAD = 64;
 const F_TX = 128;
 const F_DLV = 256;
-const BAD_OPT =
-  'editor enabled extensions shouldNormalizeEditor skipInitialization'.split(
-    ' '
-  );
 const isRefused = (r: unknown) =>
   r === false || (isObj(r) && (r.allow === false || r.ok === false));
 const normTags = (t: unknown): readonly string[] =>
-  isString(t) ? [t] : Array.isArray(t) ? t : EMPTY_STRING_LIST;
+  isString(t) ? [t] : Array.isArray(t) ? t : EMPTY;
 const getInt = (ed: Editor) => EDITOR_INTERNALS.get(ed);
 const isEnv = (v: unknown): v is { document: unknown; selection?: unknown } =>
   isPlainObj(v) && 'document' in v;
@@ -243,6 +233,7 @@ interface Runtime {
 const RT_CACHE =
   /*#__PURE__*/
   new WeakMap<object, unknown>();
+const RT_SEP = {};
 
 function buildRuntime(
   pl: CompiledPlugins,
@@ -434,7 +425,7 @@ function fitSel(editor: Editor, input: unknown): Selection | null {
   };
   const a = fit(sel.anchor);
   const f = fit(sel.focus);
-  return a && f ? { ...sel, anchor: a, focus: f } : null;
+  return a && f ? { ...sel, anchor: a, focus: f, kind: 'text' } : null;
 }
 
 function normInitDoc(
@@ -923,7 +914,7 @@ function commitSteps(
           ]),
         ]
       : meta.tags === undefined
-        ? EMPTY_STRING_LIST
+        ? EMPTY
         : [...bTags];
   const tags = resolveCommitTags(meta, rawTags, isHist);
   onPub?.();
@@ -1763,12 +1754,6 @@ class CoreEditor
     else s.mountCapabilities(rt.cs, this, false, rt.cr);
     EDITOR_INTERNALS.set(this, this);
     SURFACE_RUNTIMES.set(this, this);
-    try {
-      syncLifecycles(this, rt);
-    } catch (error) {
-      execDestroy(this);
-      throw error;
-    }
   }
 
   get idService() {
@@ -2145,24 +2130,35 @@ class CoreEditor
   }
 }
 
-/** Creates a headless Plate editor configured with unified AX `plugins`. */
-export function createEditor(
-  options: CreateEditorOptions = {},
-  defaults?: Pick<
-    CreateEditorOptions,
-    'defaultHistoryPlugin' | 'elementIdServices'
-  > & { readonly assertAuthoring?: boolean }
+/** @internal Package-only construction presets kept off public `CreateEditorOptions`. */
+export interface CreateEditorPreset {
+  readonly assertAuthoring?: boolean;
+  readonly defaultPlugins?: readonly Plugin[];
+  readonly elementIdServices?: typeof elementIdServices;
+  readonly preValidated?: boolean;
+  readonly session?: DocumentSession;
+}
+
+/** @internal Shared editor constructor with package-only defaults and session adoption. */
+export function createEditorInternal(
+  options?: CreateEditorOptions,
+  preset?: CreateEditorPreset
 ): Editor {
-  for (const k of BAD_OPT) {
-    if (k in options) failType(`Unknown editor option "${k}".`);
-  }
-  if ('value' in options && 'initialValue' in options) {
-    failType(
-      'Unknown editor option "value". Use "initialValue" to set the document.'
-    );
-  }
-  if (options.schema) {
-    const { id, root, version } = options.schema;
+  const ownP = <K extends keyof CreateEditorPreset>(k: K) =>
+    preset && hasOwn(preset, k) ? preset[k] : undefined;
+  const opts = ownP('preValidated')
+    ? (options ?? {})
+    : readEditorOptions(options);
+  const {
+    initialSelection,
+    initialValue,
+    plugins,
+    readOnly,
+    schema,
+    unknownRecords,
+  } = opts;
+  if (schema) {
+    const { id, root, version } = schema;
     if ((id === undefined) !== (version === undefined)) {
       failType('Editor schema lineage requires both id and version.');
     }
@@ -2181,59 +2177,35 @@ export function createEditor(
       );
     }
   }
-  const basePlugins: Plugin[] = [...(options.plugins ?? EMPTY)];
-  const defHist =
-    options.defaultHistoryPlugin ?? defaults?.defaultHistoryPlugin;
-  if (options.history !== false && defHist) {
-    const seen = new Set<unknown>();
-    const hasH = (x: unknown): boolean =>
-      Array.isArray(x)
-        ? x.some(hasH)
-        : isObj(x) &&
-          !seen.has(x) &&
-          (seen.add(x),
-          x.key === 'history' ||
-            hasH(x.definition) ||
-            (isObj(x.spec) && hasH(x.spec.requires)));
-    if (!hasH(basePlugins)) {
-      const cfg = (defHist as unknown as { configure?: (o: unknown) => Plugin })
-        .configure;
-      basePlugins.push(
-        isObj(options.history) && isFn(cfg) ? cfg(options.history) : defHist
-      );
-    }
+  const userPlugins = plugins ?? EMPTY;
+  const defaultPlugins = ownP('defaultPlugins') ?? EMPTY;
+  const mkRt = () =>
+    buildRuntime(compilePluginsInternal(userPlugins, defaultPlugins), schema);
+  let rt: Runtime;
+  if (!schema && userPlugins.every((p) => isObj(p) && !Array.isArray(p))) {
+    const step = (m: WeakMap<object, unknown>, k: object) =>
+      getOrInit(m, k, () => new WeakMap()) as WeakMap<object, unknown>;
+    let slot = RT_CACHE;
+    for (const p of defaultPlugins) slot = step(slot, p);
+    slot = step(slot, RT_SEP);
+    for (const p of userPlugins) slot = step(slot, p);
+    rt = getOrInit(slot, RT_CACHE, mkRt) as Runtime;
+  } else {
+    rt = mkRt();
   }
-  const mkRt = () => buildRuntime(compilePlugins(basePlugins), options.schema);
-  const rt =
-    !options.schema && basePlugins.every((p) => isObj(p) && !Array.isArray(p))
-      ? (getOrInit(
-          basePlugins.reduce(
-            (m, p) =>
-              getOrInit(m, p, () => new WeakMap()) as WeakMap<object, unknown>,
-            RT_CACHE
-          ),
-          RT_CACHE,
-          mkRt
-        ) as Runtime)
-      : mkRt();
-  if (defaults?.assertAuthoring && rt.ae) schemaError(rt.ae);
+  if (ownP('assertAuthoring') && rt.ae) schemaError(rt.ae);
   const idSvc =
     rt.sc.unknown === 'reject' && !rt.sc.property?.('id')
       ? undefined
-      : (options.elementIdServices ?? defaults?.elementIdServices);
-  const initArg = options.session ?? options.value ?? options.initialValue;
-  const rawInit = isFn(initArg) ? undefined : initArg;
-  let session: InternalSession;
-  if (isDocumentSession(rawInit)) session = rawInit;
-  else {
-    checkInitFields(rawInit);
-    assertEnvelopeSchema(rawInit, rt.sc.identity());
-    const pSel =
-      isEnv(rawInit) && isObj(rawInit.selection)
-        ? (rawInit.selection as unknown as Selection)
-        : null;
+      : ownP('elementIdServices');
+  const prepDoc = (raw: unknown) => {
+    if (isDocumentSession(raw)) {
+      failType('Use editor.swapSession() instead of initialValue.');
+    }
+    checkInitFields(raw);
+    assertEnvelopeSchema(raw, rt.sc.identity());
     let doc: DocumentValue | readonly Descendant[] =
-      unwrapDoc(rawInit) ?? defaultChildren(rt);
+      unwrapDoc(raw) ?? defaultChildren(rt);
     if (isPlainObj(doc)) validateSharedStateRecords(doc.records);
     if (Array.isArray(doc)) {
       if (!doc.length) {
@@ -2247,7 +2219,7 @@ export function createEditor(
         doc = [{ children: doc, type: 'paragraph' }];
       }
     }
-    const fitted = normInitDoc(doc, rt, options.unknownRecords);
+    const fitted = normInitDoc(doc, rt, unknownRecords);
     const filled = idSvc
       ? Array.isArray(fitted)
         ? idSvc.fillElementIds({ children: fitted }).children
@@ -2261,63 +2233,77 @@ export function createEditor(
           ? { unknown: 'reject' }
           : { unknown: 'preserve' }
     );
-    session = createDocumentSession(filled) as InternalSession;
-    if (pSel && session.selection === null) session.selection = pSel;
-  }
+    return { envSel: isEnv(raw) ? raw.selection : undefined, filled };
+  };
+  const isCb = isFn(initialValue);
+  const presetSession = ownP('session');
+  const direct = presetSession
+    ? undefined
+    : prepDoc(isCb ? undefined : initialValue);
+  let envSel = direct?.envSel;
+  const session = (presetSession ??
+    createDocumentSession(
+      direct ? direct.filled : defaultChildren(rt)
+    )) as InternalSession;
   if (session.destroyed) fail(`Destroyed session "${session.id}"`);
-  if ((options.userId || 'local').includes('\u0000')) {
-    fail('createEditor({ userId }) cannot contain a NUL character.');
-  }
-  const editor = new CoreEditor(rt, session, options, idSvc);
+  const editor = new CoreEditor(rt, session, opts, idSvc);
   const initTx = (fn: Parameters<Editor['tx']>[0]) =>
     runWithTrustedEditorInit(session, () =>
       execTx(editor, fn, { origin: 'editor:init', save: false })
     );
-  if (isFn(initArg)) {
-    const rawFn = unwrapDoc(initArg({ editor, schema: rt.sc }));
-    if (rawFn !== undefined) {
-      initTx((t) => {
-        const arr = Array.isArray(rawFn);
-        const nodes = arr ? rawFn : (rawFn as DocumentValue).children;
-        const len = t.children().length;
-        if (len) t.removeNodes([], 0, len);
-        if (nodes.length) t.insertNodes([], 0, nodes);
-        if (arr || !isObj(rawFn)) return;
-        const { meta, records, roots } = rawFn as DocumentValue;
-        if (meta) t.setMeta(meta);
-        for (const [k, v] of entries(roots ?? {})) {
-          if (Array.isArray(v)) t.createRoot(k, v);
-        }
-        for (const [c, rec] of entries(records ?? {})) {
-          if (isObj(rec)) {
-            for (const [id, v] of entries(rec)) t.setRecord(c, id, v);
+  try {
+    syncLifecycles(editor, rt);
+    if (isCb) {
+      const rawFn = initialValue({ editor, schema: rt.sc });
+      if (U.isPromiseLike(rawFn)) {
+        (rawFn as PromiseLike<unknown>).then(undefined, noop);
+        failType('initialValue callback must be synchronous.');
+      }
+      if (rawFn !== undefined) {
+        const { envSel: cbSel, filled } = prepDoc(rawFn);
+        envSel = cbSel;
+        initTx((t) => {
+          const arr = Array.isArray(filled);
+          const nodes = arr ? filled : (filled as DocumentValue).children;
+          const len = t.children().length;
+          if (len) t.removeNodes([], 0, len);
+          if (nodes.length) t.insertNodes([], 0, nodes);
+          if (arr || !isObj(filled)) return;
+          const { meta, records, roots } = filled as DocumentValue;
+          if (meta) t.setMeta(meta);
+          for (const [k, v] of entries(roots ?? {})) {
+            if (Array.isArray(v)) t.createRoot(k, v);
           }
-        }
-      });
+          for (const [c, rec] of entries(records ?? {})) {
+            if (isObj(rec)) {
+              for (const [id, v] of entries(rec)) t.setRecord(c, id, v);
+            }
+          }
+        });
+      }
     }
-  }
-  const initSel =
-    options.initialSelection !== undefined
-      ? options.initialSelection
-      : options.selection !== undefined
-        ? options.selection
-        : isEnv(rawInit)
-          ? rawInit.selection
-          : undefined;
-  if (initSel === 'start' || initSel === 'end') {
-    const pt = edgeLeaf(readStateOf(editor).doc, [], initSel);
-    if (pt) {
-      initTx((t) => t.setSelection({ anchor: pt, focus: pt, kind: 'text' }));
+    const initSel = initialSelection !== undefined ? initialSelection : envSel;
+    if (initSel === 'start' || initSel === 'end') {
+      const pt = edgeLeaf(readStateOf(editor).doc, [], initSel);
+      if (pt) {
+        initTx((t) => t.setSelection({ anchor: pt, focus: pt, kind: 'text' }));
+      }
+    } else if (initSel !== undefined) {
+      const fSel = fitSel(editor, initSel);
+      const cmd = rt.pl.builtinCommands?.get('initializeSelection');
+      initTx((t) => (cmd ? t.run(cmd, fSel) : t.setSelection(fSel)));
     }
-  } else if (initSel !== undefined) {
-    const fSel = fitSel(editor, initSel);
-    const cmd = rt.pl.builtinCommands?.get('initializeSelection');
-    initTx((t) => (cmd ? t.run(cmd, fSel) : t.setSelection(fSel)));
+  } catch (error) {
+    execDestroy(editor);
+    throw error;
   }
-  if (options.readOnly !== undefined) {
-    setFlags(editor, { readOnly: options.readOnly });
-  }
+  if (readOnly !== undefined) setFlags(editor, { readOnly });
   return editor;
+}
+
+/** Creates a headless Plate editor configured with unified AX `plugins`. */
+export function createEditor(options?: CreateEditorOptions): Editor {
+  return createEditorInternal(options);
 }
 
 /** Executes `fn` while refusing any `tx` or `applySteps` mutations on `editor`. */

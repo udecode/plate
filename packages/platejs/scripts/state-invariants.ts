@@ -7,7 +7,6 @@ import {
   applyStep,
   batchSplice,
   childrenGet,
-  createDocumentSession,
   createEditor,
   nodesById,
   nodesGet,
@@ -246,8 +245,8 @@ function verifyChunkedAnchorsAndRangeSet() {
     children: [{ text: `Anchor block ${i}` }],
     type: 'paragraph' as const,
   }));
-  const session = createDocumentSession(doc10k);
-  const ed = createEditor({ plugins: [ParagraphPlugin], session });
+  const ed = createEditor({ initialValue: doc10k, plugins: [ParagraphPlugin] });
+  const session = ed.getSession();
   const handles = [];
   const naivePoints: Array<Point | null> = [];
   for (let i = 0; i < 10_000; i += 1) {

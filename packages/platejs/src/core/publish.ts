@@ -27,8 +27,7 @@ const STEP_KINDS: Readonly<Record<string, string>> = {
 const EMPTY_ROOTS: ReadonlySet<string> =
   /*#__PURE__*/
   freeze(new Set<string>());
-export const EMPTY_STRING_LIST: readonly string[] =
-  EMPTY_CHILDREN as readonly never[];
+const EMPTY_STRING_LIST: readonly string[] = EMPTY_CHILDREN as readonly never[];
 export const SEMANTIC_COMMAND_META: CommitMeta =
   /*#__PURE__*/
   freeze({

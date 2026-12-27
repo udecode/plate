@@ -46,7 +46,7 @@ Creates a new `Editor` with the supplied plugins and configuration. To render an
   starting caret through `initialSelection`. Use the callback when decoding
   needs the compiled editor model. Load remote data before constructing the
   editor.
-- `initialSelection` (`Selection | 'start' | 'end'` *(optional)*):
+- `initialSelection` (`Selection | 'start' | 'end' | null` *(optional)*):
 
   Where the caret starts.
   - a [selection](/docs/api/selection): start there
@@ -60,7 +60,7 @@ Creates a new `Editor` with the supplied plugins and configuration. To render an
 
   Application schema policy and optional named persisted lineage. Omit `root`
   for the standard paragraph root. Supply `id` and `version` together.
-- `lifecycleErrorSink` (`(error: EditorLifecycleError) => void` *(optional)*):
+- `lifecycleErrorSink` (`(error: unknown) => void` *(optional)*):
 
   Receives errors that the editor catches so they cannot stop it: throws
   from plugin lifecycle observers, `EditorRoot` callbacks, history replays
@@ -73,6 +73,11 @@ Creates a new `Editor` with the supplied plugins and configuration. To render an
 
   Editor read-only initial state. For dynamic value, use
   `EditorRoot.readOnly` prop.
+- `unknownRecords` (`'omit' | 'reject'` *(optional)*):
+
+  Admission policy for undeclared document record sets on load. Use `'omit'`
+  when loading a document into a minimal diff or read-only snapshot editor
+  without installing every record-owning plugin.
 - `userId` (`string` *(optional)*):
 
   The user this editor writes and comments as, recorded as the author of

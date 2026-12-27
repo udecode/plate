@@ -25,9 +25,9 @@ const subclauseStart = { offset: 0, path: [5, 0] };
 export default function IndentDemo() {
   const initialValue = useLocale() === 'cn' ? indentValueCn : indentValue;
   const editor = useCreateEditor({
+    initialSelection: { anchor: subclauseStart, focus: subclauseStart },
     initialValue,
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...IndentKit],
-    selection: { anchor: subclauseStart, focus: subclauseStart },
   });
 
   return (

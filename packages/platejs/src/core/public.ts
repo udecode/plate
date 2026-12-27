@@ -123,7 +123,26 @@ export {
   EditorError,
   setDebugValueScrubber,
 } from './debug';
-export * from './editor';
+export {
+  createEditor,
+  getCompiledEditorSchema,
+  getEditorHistoryCoordinator,
+  getEditorReadOnlyState,
+  getEditorSelection,
+  getEditorViewingState,
+  isEditorDryRun,
+  setEditorReadOnly,
+  setEditorViewing,
+  setEditorViewState,
+  subscribeEditorViewState,
+  withEditorReadOnlyGuard,
+} from './editor';
+export {
+  bindHistoryCoordinator,
+  type HistoryCoordinatorBinding,
+} from './history-coordinator-binding';
+export { decodePluginTransferFormats } from './transfer-formats';
+export type * from './editor-types';
 export * from './editor-anchors';
 export type {
   SpeculativeLane,

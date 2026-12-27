@@ -476,6 +476,22 @@ function matchTargetExpr(
     (p) => allows(p, el) && matchTargetExpr(base, map, allows, s, p)
   );
 }
+const matchRule = (
+  r: CE.ParsedContentRule,
+  t: string,
+  map: ReadonlyMap<string, S.NodeSchema>,
+  isBlk: (t: string) => boolean
+): boolean => {
+  if (t === 'text') return r.allowText;
+  const d = map.get(t);
+  const inl = d?.inline === true;
+  return (
+    r.explicitTokens.has(t) ||
+    (r.allowBlocks && !inl && isBlk(t)) ||
+    (r.allowInline && inl) ||
+    Boolean(d?.group?.split(/\s+/).some((g) => r.explicitTokens.has(g)))
+  );
+};
 const unknownOf = (c?: S.SchemaIdentityConfig) =>
   c?.unknown ?? (S.isNamedSchemaConfig(c) ? 'preserve' : undefined);
 function buildIdentity(
@@ -547,7 +563,7 @@ export function compileSchema(
   }
   const orig = new Map<string, S.NodeSchema>();
   const pMaps = new Map<string, PMap>();
-  const baseItems: SchemaContribution[] = [];
+  const baseNodes: S.NodeSchema[] = [];
   let hasCR = false;
   for (const d of dedup.values()) {
     let node = d;
@@ -560,16 +576,9 @@ export function compileSchema(
     }
     if (d.properties && keys(d.properties).length) {
       pMaps.set(d.type, d.properties);
-      const { properties: _p, ...rest } = node;
-      node = rest;
     }
     if (node !== d) orig.set(d.type, d);
-    baseItems.push({
-      ...(!baseItems.length &&
-        inlineRepair && { [S.INLINE_REPAIR_HOOKS]: inlineRepair }),
-      kind: 'node',
-      node,
-    });
+    baseNodes.push(node);
   }
   const rawRoot = asO(cfg?.root);
   const rootRule = exprRule(rawRoot);
@@ -582,41 +591,39 @@ export function compileSchema(
   const deferRoot = Boolean(rootRule) || namedRules.size > 0 || hasCR;
   const resolvedUnknown = unknownOf(cfg);
   const base = compileBaseSchema(
-    baseItems,
-    resolvedUnknown !== undefined ? { unknown: resolvedUnknown } : undefined,
-    deferRoot
+    baseNodes,
+    resolvedUnknown,
+    deferRoot,
+    inlineRepair
   );
-  const map = base.nodes as Map<string, S.NodeSchema>;
+  const map = base.nodes;
   for (const [t, o] of orig) map.set(t, o);
   const rKey = (x: unknown): string | undefined => {
     const d = S.resolveTypeName(x);
     if (isS(x)) return map.has(x) ? x : (aliases?.get(x) ?? x);
     if (d && map.has(d)) return d;
-    if (!isObj(x)) return undefined;
-    const k = asS(x.key);
-    return (
-      (k !== undefined ? aliases?.get(k) : undefined) ?? (rKey(x.handle) || k)
-    );
+    const k = isObj(x) ? asS(x.key) : undefined;
+    return isObj(x)
+      ? ((k ? aliases?.get(k) : undefined) ?? (rKey(x.handle) || k))
+      : undefined;
   };
-  const matchR = (r: CE.ParsedContentRule, t: string) => {
-    if (t === 'text') return r.allowText;
-    const d = map.get(t);
-    const inl = d?.inline === true;
-    return (
-      r.explicitTokens.has(t) ||
-      (r.allowBlocks &&
-        !inl &&
-        base.isElementTypeInGroup(t, 'core:block-content')) ||
-      (r.allowInline && inl) ||
-      Boolean(d?.group?.split(/\s+/).some((g) => r.explicitTokens.has(g)))
+  const matchR = (r: CE.ParsedContentRule, t: string) =>
+    matchRule(r, t, map, (k) =>
+      base.isElementTypeInGroup(k, 'core:block-content')
     );
-  };
   const allows = (p: string, c: string) =>
     p === 'root' && rootRule
       ? matchR(rootRule, c)
       : base.allowsElementType(p, c);
   const matchT = (t: unknown, el: string, pt?: string) =>
-    matchTargetExpr(base, map, allows, t, el, pt);
+    matchTargetExpr(
+      base as unknown as S.CompiledSchema,
+      map,
+      allows,
+      t,
+      el,
+      pt
+    );
   const txtProps = new Map<string, PList>();
   const elProps = new Map<string, PList>();
   const sProps = asArr(cfg?.properties);
@@ -715,11 +722,7 @@ export function compileSchema(
     opts?: PMap,
     frag = false
   ): T.DocumentValue => {
-    let valid: T.DocumentValue;
-    if (frag) {
-      base.assertFragment(doc as readonly T.Descendant[]);
-      valid = Array.isArray(doc) ? { children: doc } : (doc as T.DocumentValue);
-    } else valid = base.assertDocument(doc, opts);
+    const valid = base.assertDocument(doc, frag ? undefined : opts, frag);
     if (extraWalk) {
       const owned = new Map<string, CE.ParsedContentRule>();
       if (hasCR && isObj(valid.roots)) {
@@ -1087,20 +1090,17 @@ function validateStepsSchemaProps(
   return true;
 }
 function compileBaseSchema(
-  items: readonly SchemaContribution[],
-  explicit?: S.SchemaIdentityConfig,
-  skipRootCheck = false
-): S.CompiledSchema {
+  defs: readonly S.NodeSchema[],
+  resolvedUnknown: S.SchemaIdentityConfig['unknown'],
+  skipRootCheck: boolean,
+  inlRep?: S.InlineRepairHooks
+) {
   const map = new Map<string, S.NodeSchema>();
-  const aliases = new Map<string, string>();
-  const owners = new Map<string, string>();
   const groups = new Map<string, Set<string>>();
   const byType = new Map<string, string[]>();
   const struct = new Set<string>();
   const rules = new Map<string, CE.ParsedContentRule>();
-  let inlRep: S.InlineRepairHooks | undefined;
   let hasInl = false;
-  const resolvedUnknown = unknownOf(explicit);
 
   const addG = (g: string, t: string) => {
     const s = getOrInit(groups, g, () => new Set());
@@ -1110,17 +1110,7 @@ function compileBaseSchema(
     }
   };
 
-  for (const it of items) {
-    inlRep ??= sym<S.InlineRepairHooks>(it, S.INLINE_REPAIR_HOOKS);
-    if (it.kind !== 'node') continue;
-    const d = it.node;
-    const pk = it.pluginKey ?? d.type;
-    const prev = owners.get(d.type);
-    if (prev !== undefined && prev !== pk) {
-      failErr(`Duplicate node type "${d.type}" ("${prev}" / "${pk}")`);
-    }
-    owners.set(d.type, pk);
-    aliases.set(pk, d.type);
+  for (const d of defs) {
     map.set(d.type, d);
     const isSt =
       d.blockContent === false ||
@@ -1171,36 +1161,17 @@ function compileBaseSchema(
   const isInl = (x: T.ElementNode | string) => map.get(tOf(x))?.inline === true;
   const isVd = (x: T.ElementNode | string) => map.get(tOf(x))?.void === true;
 
-  const matchR = (r: CE.ParsedContentRule, t: string): boolean => {
-    if (t === 'text') return r.allowText;
-    const d = map.get(t);
-    const inl = d?.inline === true;
-    return (
-      r.explicitTokens.has(t) ||
-      (r.allowBlocks && !inl && !struct.has(t)) ||
-      (r.allowInline && inl) ||
-      Boolean(d?.group?.split(/\s+/).some((g) => r.explicitTokens.has(g)))
-    );
-  };
+  const matchR = (r: CE.ParsedContentRule, t: string) =>
+    matchRule(r, t, map, (k) => !struct.has(k));
 
-  const rootRule = exprRule(explicit?.root);
   const allows = (p: string, c: string): boolean => {
-    if (p === 'root') return rootRule ? matchR(rootRule, c) : !struct.has(c);
+    if (p === 'root') return !struct.has(c);
     const d = map.get(p);
     if (!d) return true;
     if (d.void === true || d.excludedChildren?.includes(c)) return false;
     if (d.contentPrefix?.some((s) => s.type === c)) return true;
     const r = rules.get(p);
     return !r || matchR(r, c);
-  };
-
-  const rKey = (x: unknown): string | undefined => {
-    const d = S.resolveTypeName(x);
-    if (isS(x)) return map.has(x) ? x : (aliases.get(x) ?? x);
-    if (d && map.has(d)) return d;
-    if (!isObj(x)) return undefined;
-    const k = asS(x.key);
-    return (k ? aliases.get(k) : undefined) ?? (rKey(x.handle) || k);
   };
 
   const beh: S.CompiledSchema['getElementBehavior'] = (x) => {
@@ -1411,22 +1382,12 @@ function compileBaseSchema(
     ),
     nodes: map,
   });
-  const identity = buildIdentity(
-    vocab.elements,
-    [...map.values()],
-    map,
-    explicit
-  );
-  const info = new Map<string, Record<string, unknown>>();
+  const info = new Map<string, ReturnType<S.CompiledSchema['element']>>();
 
   return {
     allowsElementType: allows,
     assertDocument: valDoc,
-    assertFragment: (n) => {
-      valDoc(n, undefined, true);
-    },
-    canInsert: allows,
-    canPlace: (nodes, o) => {
+    canPlace: ((nodes, o) => {
       const pt = S.resolveTypeName(o?.parentType ?? o?.parent);
       if (!pt) return true;
       const list = asArr(nodes);
@@ -1447,8 +1408,8 @@ function compileBaseSchema(
         const ct = S.resolveTypeName(x);
         return !(ct || isS(x)) || allows(pt, ct ?? '');
       });
-    },
-    canWrap: (w, c) => {
+    }) as S.CompiledSchema['canPlace'],
+    canWrap: ((w, c) => {
       const wt = S.resolveTypeName(w);
       return Boolean(
         wt &&
@@ -1460,15 +1421,10 @@ function compileBaseSchema(
               return !ct || allows(wt, ct);
             }))
       );
-    },
-    create: (x, p = {}) => {
-      const t = rKey(x);
-      if (!t || (!map.has(t) && t !== 'paragraph')) {
-        S.schemaError('Unknown element type');
-      }
-      return mkEl(t, p, []);
-    },
-    createDefaultChild: (pt) => {
+    }) as S.CompiledSchema['canWrap'],
+    create: (t: string, p: Readonly<Record<string, unknown>> = {}) =>
+      mkEl(t, p, []),
+    createDefaultChild: (pt?: string | T.ElementNode): T.Descendant => {
       const p = S.resolveTypeName(pt);
       const root = !p || p === 'root';
       const ct = root ? fallbackBlock('root') : defChildT(p);
@@ -1482,8 +1438,7 @@ function compileBaseSchema(
       }
       return { children: [{ text: '' }], type: ct };
     },
-    element: (x) => {
-      const t = rKey(x);
+    element: (t?: string): ReturnType<S.CompiledSchema['element']> => {
       const d = t ? map.get(t) : undefined;
       if (!t || !d) return undefined;
       return getOrInit(info, t, () =>
@@ -1522,7 +1477,7 @@ function compileBaseSchema(
       }
       return out;
     }) as S.CompiledSchema['getElementContentRoots'],
-    getElementSlicePolicy: (x) => {
+    getElementSlicePolicy: ((x) => {
       const s = map.get(tOf(x))?.slice;
       const pc = Boolean(s?.preserveContext);
       return {
@@ -1531,21 +1486,17 @@ function compileBaseSchema(
         preserveContext: pc,
         replaceWhenCovered: s?.replaceWhenCovered ?? !pc,
       };
-    },
+    }) as S.CompiledSchema['getElementSlicePolicy'],
     getVocabulary: () => vocab,
-    hasPropertyDefaults: false,
-    hasPropertyValidators: false,
-    identity,
     ...(hasInl && inlRep && { inlineRepair: inlRep }),
-    isBlock: (x) => !isInl(x),
+    isBlock: (x: T.ElementNode | string) => !isInl(x),
     isBlockContent: isBlkC,
-    isElementTypeInGroup: (t, g) => groups.get(g)?.has(t) ?? false,
+    isElementTypeInGroup: (t: string, g: string) =>
+      groups.get(g)?.has(t) ?? false,
     isInline: isInl,
-    isObject: (x) => map.get(tOf(x))?.object === true,
+    isObject: (x: T.ElementNode | string) => map.get(tOf(x))?.object === true,
     isVoid: isVd,
     nodes: map,
-    property: () => undefined,
-    ...(resolvedUnknown !== undefined && { unknown: resolvedUnknown }),
   };
 }
 

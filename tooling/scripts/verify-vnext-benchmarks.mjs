@@ -104,7 +104,7 @@ if (import.meta.main) {
       code: `import { createEditor } from './core/index.ts';
       import { mountEditor } from './dom/index.ts';
       export const boot = (host: HTMLElement) => {
-        const ed = createEditor({ plugins: [], value: [{ children: [{ text: 'hi' }], type: 'paragraph' }] });
+        const ed = createEditor({ initialValue: [{ children: [{ text: 'hi' }], type: 'paragraph' }], plugins: [] });
         const m = mountEditor(host, ed);
         return { ed, m };
       };`,

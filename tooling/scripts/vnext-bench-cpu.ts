@@ -120,7 +120,8 @@ const docSwitch2500Ms = (() => {
   const host = document.createElement('div');
   const s1 = createDocumentSession(makeBlocks(2500));
   const s2 = createDocumentSession(makeBlocks(2500));
-  const ed = createEditor({ plugins, session: s1 });
+  const ed = createEditor({ plugins });
+  ed.swapSession(s1);
   const m = mountEditor(host, ed, { virtualize: true });
   const median = measureMedian(() => {
     ed.swapSession(s2);

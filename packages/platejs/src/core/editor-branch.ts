@@ -10,7 +10,7 @@ import {
   SPECULATIVE_TX_HOOKS,
   unwrapParentEditor,
 } from './commit-pipeline';
-import { createEditor, setEditorReadOnly } from './editor';
+import { createEditorInternal, setEditorReadOnly } from './editor';
 import type { Editor, EditorAdmissionCheck } from './editor-types';
 import type { Plugin } from './facet';
 import { capabilityFacet } from './facets';
@@ -42,7 +42,7 @@ const { freeze } = Object;
 const NOOP = () => {};
 let branchCounter = 0;
 
-/** Creates an isolated, independent branch editor preserving state/guards without double-projection or activate() side effects. */
+/** Creates an isolated, independent branch editor preserving state and guards without double-projection. */
 export function createCoreBranch(
   editorOrId: Editor | string,
   valueOrOptions?: DocumentValue | Record<string, unknown>
@@ -122,14 +122,17 @@ export function createCoreBranch(
       branchS.stateFields.set(f, cloneValue(v));
     }
   }
-  const branchEd = createEditor({
-    elementIdServices: src?.idService ?? root?.idService,
-    id,
-    plugins: branchPlugins,
-    session: branchS,
-    skipPluginActivation: Boolean(srcEd),
-    userId: isString(opts?.userId) ? opts.userId : srcEd?.userId,
-  });
+  const branchEd = createEditorInternal(
+    {
+      id,
+      plugins: branchPlugins,
+      userId: isString(opts?.userId) ? opts.userId : srcEd?.userId,
+    },
+    {
+      elementIdServices: src?.idService ?? root?.idService,
+      session: branchS,
+    }
+  );
   if (srcEd) {
     copyPluginStores(srcEd, branchEd);
     if (!explicit && rawS) {
