@@ -1,5 +1,7 @@
 # @platejs/playwright
 
+## 54.0.0-beta.184
+
 ## 54.0.0-beta.183
 
 ## 54.0.0-beta.182
