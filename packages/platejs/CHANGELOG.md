@@ -1,5 +1,14 @@
 # platejs
 
+## 54.0.0-beta.185
+
+### Patch Changes
+
+- [`ed4c108`](https://github.com/udecode/plate/commit/ed4c1087486c5ad9cd32e1ebde49ee7f30fdf570) by [@zbeyens](https://github.com/zbeyens) –
+  - Unify `CreateEditorOptions` across `platejs/core`, `platejs`, and `platejs/react` to one non-generic 10-key closed interface (`id`, `initialSelection`, `initialValue`, `lifecycleErrorSink`, `maxLength`, `plugins`, `readOnly`, `schema`, `unknownRecords`, `userId`) and refuse unknown own or inherited keys with a `TypeError` without invoking getters.
+  - Remove unlisted `value`, `selection`, `history`, `session`, internal preset options, `EditorWithPlugins`, React `[key: string]: unknown`, and legacy React navigation-feedback switches from `createEditor` and `useCreateEditor`.
+  - Preserve non-enumerable options and class `#private` getters, enforce single-read option extraction, resolve fallback default plugins after plugin `build()`, and apply document validation and persisted-envelope selection to callback `initialValue`.
+
 ## 54.0.0-beta.184
 
 ### Patch Changes
