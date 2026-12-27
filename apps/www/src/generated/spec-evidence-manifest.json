@@ -2935,8 +2935,21 @@
       ]
     },
     "prompt-editor": {
-      "count": 12,
+      "count": 14,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "PRM-11",
+              "text": "Distinguishes last-sent context on the mobile Prompt trigger and sheet"
+            },
+            {
+              "id": "PRM-10",
+              "text": "Keeps last-sent context visible and returns a labeled sample reply in Prompt"
+            }
+          ],
+          "title": "Home-starters"
+        },
         {
           "items": [
             {

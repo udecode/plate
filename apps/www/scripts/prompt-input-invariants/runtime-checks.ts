@@ -29,11 +29,63 @@ import {
   assertReached,
 } from '../../../../tooling/scripts/oracle-assertions';
 import {
+  type PromptContextMode,
+  resolveDisplayedPromptContext,
+} from '../../src/registry/blocks/editor-prompt/components/editor/prompt-composer-context';
+import {
   type CheckFn,
   MAX_PROD_LOC,
   scanStaticLaws,
   WWW_EDITOR,
 } from './static-checks';
+
+type ContextContractExpectation = Readonly<{
+  itemCount: number;
+  mode: PromptContextMode;
+  quoteTexts?: readonly string[];
+  title: string;
+  triggerCount: number | null;
+  triggerLabel: 'Context' | 'Last context';
+  triggerMuted: boolean;
+}>;
+
+const assertPromptContextContract = (
+  actual: ReturnType<typeof resolveDisplayedPromptContext>,
+  expected: ContextContractExpectation
+) => {
+  if (actual.mode !== expected.mode || actual.title !== expected.title) {
+    throw new Error(
+      `PRM-CONTEXT-RAIL-STATE: expected (${expected.mode}, "${expected.title}"), got (${actual.mode}, "${actual.title}")`
+    );
+  }
+  if (actual.items.length !== expected.itemCount) {
+    throw new Error(
+      `PRM-CONTEXT-RAIL-STATE: expected ${expected.itemCount} items, got ${actual.items.length}`
+    );
+  }
+  if (
+    actual.trigger.label !== expected.triggerLabel ||
+    actual.trigger.count !== expected.triggerCount ||
+    actual.trigger.muted !== expected.triggerMuted
+  ) {
+    throw new Error(
+      `PRM-CONTEXT-RAIL-STATE: trigger drift expected (${expected.triggerLabel}, ${expected.triggerCount}, muted=${expected.triggerMuted}), got (${actual.trigger.label}, ${actual.trigger.count}, muted=${actual.trigger.muted})`
+    );
+  }
+  if (expected.quoteTexts) {
+    const quoteTexts = actual.items
+      .filter((item) => item.icon === 'quote')
+      .map((item) => item.content);
+    if (
+      quoteTexts.length !== expected.quoteTexts.length ||
+      expected.quoteTexts.some((text, index) => quoteTexts[index] !== text)
+    ) {
+      throw new Error(
+        `PRM-CONTEXT-RAIL-STATE: expected quote cards ${JSON.stringify(expected.quoteTexts)}, got ${JSON.stringify(quoteTexts)}`
+      );
+    }
+  }
+};
 
 export const runRuntimeChecks = (check: CheckFn) => {
   const editor = createEditor({
@@ -177,15 +229,235 @@ export const runRuntimeChecks = (check: CheckFn) => {
     'Keep single wire/turn-metadata codec in platejs/ai/prompt'
   );
 
+  const initialCite = formatPromptCite({
+    end: 12,
+    prefix: '',
+    source: 'assistant',
+    sourceId: 'm1',
+    start: 0,
+    suffix: '',
+    text: 'Initial cite',
+  });
+  const replacementCite = formatPromptCite({
+    end: 16,
+    prefix: '',
+    source: 'assistant',
+    sourceId: 'm2',
+    start: 0,
+    suffix: '',
+    text: 'Replacement cite',
+  });
+  const secondCite = formatPromptCite({
+    end: 11,
+    prefix: '',
+    source: 'assistant',
+    sourceId: 'm3',
+    start: 0,
+    suffix: '',
+    text: 'Second cite',
+  });
+  const initialDraft = `${initialCite} Check ${mention}`;
+  const presetContext = [
+    { content: 'spec body', icon: 'code' as const, id: 'spec', title: '@Spec' },
+    {
+      content: 'Initial cite',
+      icon: 'quote' as const,
+      id: 'cite',
+      title: 'Cited reply',
+    },
+  ];
+  const baseContextArgs = {
+    contextItems: presetContext,
+    contextTitle: 'In context',
+    initialFiles: [] as readonly File[],
+    initialValue: initialDraft,
+    items: [
+      {
+        description: 'Spec doc',
+        group: 'Docs',
+        label: 'Spec',
+        ref: 'docs/spec.md',
+      },
+    ],
+  };
+
+  const ctxDraft = resolveDisplayedPromptContext({
+    ...baseContextArgs,
+    draftFiles: [],
+    draftText: initialDraft,
+    lastSent: null,
+  });
+  const ctxLastSent = resolveDisplayedPromptContext({
+    ...baseContextArgs,
+    draftFiles: [],
+    draftText: '',
+    lastSent: { files: [], text: initialDraft },
+  });
+  const ctxNextDraft = resolveDisplayedPromptContext({
+    ...baseContextArgs,
+    draftFiles: [],
+    draftText: `Follow up ${mention}`,
+    lastSent: { files: [], text: initialDraft },
+  });
+  const ctxEmpty = resolveDisplayedPromptContext({
+    ...baseContextArgs,
+    draftFiles: [],
+    draftText: '',
+    lastSent: { files: [], text: 'Plain follow-up' },
+  });
+  const ctxReplacedMultiCite = resolveDisplayedPromptContext({
+    ...baseContextArgs,
+    draftFiles: [],
+    draftText: `${replacementCite} ${secondCite}`,
+    lastSent: null,
+  });
+  const ctxReactNodeQuoteAndSharedRef = resolveDisplayedPromptContext({
+    contextItems: [
+      {
+        content: { kind: 'react-node-quote' } as never,
+        icon: 'quote',
+        id: 'cite-node',
+        title: 'Cited reply',
+      },
+    ],
+    contextTitle: 'In context',
+    draftFiles: [],
+    draftText: `${secondCite} ${formatPromptMention({ label: 'Auth A', ref: 'file:auth.ts' })} ${formatPromptMention({ label: 'Auth B', ref: 'file:auth.ts' })}`,
+    initialFiles: [],
+    initialValue: `${initialCite} ${secondCite}`,
+    lastSent: null,
+  });
+
+  const contextCases: ReadonlyArray<
+    readonly [
+      string,
+      ReturnType<typeof resolveDisplayedPromptContext>,
+      ContextContractExpectation,
+    ]
+  > = [
+    [
+      'draft',
+      ctxDraft,
+      {
+        itemCount: 2,
+        mode: 'draft',
+        quoteTexts: ['Initial cite'],
+        title: 'In context',
+        triggerCount: 2,
+        triggerLabel: 'Context',
+        triggerMuted: false,
+      },
+    ],
+    [
+      'last-sent',
+      ctxLastSent,
+      {
+        itemCount: 2,
+        mode: 'last-sent',
+        quoteTexts: ['Initial cite'],
+        title: 'Used in last prompt',
+        triggerCount: 2,
+        triggerLabel: 'Last context',
+        triggerMuted: true,
+      },
+    ],
+    [
+      'last-sent-to-draft',
+      ctxNextDraft,
+      {
+        itemCount: 1,
+        mode: 'draft',
+        quoteTexts: [],
+        title: 'In context',
+        triggerCount: 1,
+        triggerLabel: 'Context',
+        triggerMuted: false,
+      },
+    ],
+    [
+      'empty',
+      ctxEmpty,
+      {
+        itemCount: 0,
+        mode: 'empty',
+        quoteTexts: [],
+        title: 'In context',
+        triggerCount: null,
+        triggerLabel: 'Context',
+        triggerMuted: true,
+      },
+    ],
+    [
+      'replaced-and-multi-cite',
+      ctxReplacedMultiCite,
+      {
+        itemCount: 2,
+        mode: 'draft',
+        quoteTexts: ['Replacement cite', 'Second cite'],
+        title: 'In context',
+        triggerCount: 2,
+        triggerLabel: 'Context',
+        triggerMuted: false,
+      },
+    ],
+  ];
+
+  let allContextTransitionsOk = true;
+  for (const [caseName, actual, expected] of contextCases) {
+    let ok = false;
+    let detail = '';
+    try {
+      assertPromptContextContract(actual, expected);
+      ok = true;
+    } catch (error) {
+      allContextTransitionsOk = false;
+      detail = error instanceof Error ? error.message : String(error);
+    }
+    check(
+      'PRM-CONTEXT-RAIL-STATE',
+      `context-rail:${caseName}`,
+      ok,
+      detail || `Context rail contract failed for ${caseName}`,
+      'Keep resolveDisplayedPromptContext rail + trigger state aligned in prompt-composer-context.tsx'
+    );
+  }
+
+  const sharedRefMentionIds = ctxReactNodeQuoteAndSharedRef.items
+    .filter((item) => item.id.startsWith('mention:'))
+    .map((item) => item.id);
+  const reactNodeQuoteTexts = ctxReactNodeQuoteAndSharedRef.items
+    .filter((item) => item.icon === 'quote')
+    .map((item) => item.content);
+  check(
+    'PRM-CONTEXT-RAIL-STATE',
+    'context-rail:react-node-quote-and-shared-ref',
+    reactNodeQuoteTexts.length === 1 &&
+      reactNodeQuoteTexts[0] === 'Second cite' &&
+      sharedRefMentionIds.length === 2 &&
+      new Set(sharedRefMentionIds).size === 2,
+    `Expected non-string preset quote dropped on first-cite removal and unique mention ids, got quotes=${JSON.stringify(reactNodeQuoteTexts)} ids=${JSON.stringify(sharedRefMentionIds)}`,
+    'Bind non-string preset quote cards to first initial cite only and key dynamic mentions by title+ref'
+  );
+
   assertReached('headless-trigger', activeHit);
   assertReached(
     'slash-steer-rejected',
     slashReject.effect?.type === 'rejected'
   );
+  assertReached('context-rail-state-transitions', allContextTransitionsOk);
 };
 
-export const runCalibrations = () => {
-  assertCalibration('loc-ceiling-mutant', 'PRM-MAX-FILE-LOC', () => {
+export const runCalibrations = (): number => {
+  let count = 0;
+  const calibrate = (
+    name: string,
+    expectedLaw: string,
+    runCorrupted: () => void
+  ) => {
+    assertCalibration(name, expectedLaw, runCorrupted);
+    count += 1;
+  };
+  calibrate('loc-ceiling-mutant', 'PRM-MAX-FILE-LOC', () => {
     const found = scanStaticLaws([
       {
         path: resolve(WWW_EDITOR, 'prompt-mutant.tsx'),
@@ -194,7 +466,7 @@ export const runCalibrations = () => {
     ]);
     if (found.length > 0) throw new Error(found[0].law);
   });
-  assertCalibration('dom-scrape-mutant', 'PRM-ZERO-DOM-SCRAPING', () => {
+  calibrate('dom-scrape-mutant', 'PRM-ZERO-DOM-SCRAPING', () => {
     const found = scanStaticLaws([
       {
         path: resolve(WWW_EDITOR, 'prompt-mutant.tsx'),
@@ -203,7 +475,7 @@ export const runCalibrations = () => {
     ]);
     if (found.length > 0) throw new Error(found[0].law);
   });
-  assertCalibration('menuitem-scrape-mutant', 'PRM-ZERO-DOM-SCRAPING', () => {
+  calibrate('menuitem-scrape-mutant', 'PRM-ZERO-DOM-SCRAPING', () => {
     const found = scanStaticLaws([
       {
         path: resolve(WWW_EDITOR, 'prompt-mutant.tsx'),
@@ -212,7 +484,7 @@ export const runCalibrations = () => {
     ]);
     if (found.length > 0) throw new Error(found[0].law);
   });
-  assertCalibration('duplicate-codec-mutant', 'PRM-SINGLE-CODEC', () => {
+  calibrate('duplicate-codec-mutant', 'PRM-SINGLE-CODEC', () => {
     const found = scanStaticLaws([
       {
         path: resolve(WWW_EDITOR, 'prompt-mutant.ts'),
@@ -221,7 +493,7 @@ export const runCalibrations = () => {
     ]);
     if (found.length > 0) throw new Error(found[0].law);
   });
-  assertCalibration('duplicate-paste-mutant', 'PRM-SINGLE-PASTE-FOLDER', () => {
+  calibrate('duplicate-paste-mutant', 'PRM-SINGLE-PASTE-FOLDER', () => {
     const found = scanStaticLaws([
       {
         path: resolve(WWW_EDITOR, 'prompt-mutant.ts'),
@@ -230,7 +502,7 @@ export const runCalibrations = () => {
     ]);
     if (found.length > 0) throw new Error(found[0].law);
   });
-  assertCalibration(
+  calibrate(
     'duplicate-attachment-classifier-mutant',
     'PRM-SINGLE-ATTACHMENT-CLASSIFIER',
     () => {
@@ -243,7 +515,7 @@ export const runCalibrations = () => {
       if (found.length > 0) throw new Error(found[0].law);
     }
   );
-  assertCalibration('touch-target-stripped-mutant', 'PRM-TOUCH-TARGETS', () => {
+  calibrate('touch-target-stripped-mutant', 'PRM-TOUCH-TARGETS', () => {
     const stripped = readFileSync(
       resolve(WWW_EDITOR, 'prompt-editor-chips.tsx'),
       'utf-8'
@@ -256,19 +528,121 @@ export const runCalibrations = () => {
       throw new Error('PRM-TOUCH-TARGETS');
     }
   });
-  assertCalibration(
-    'non-canonical-cache-mutant',
-    'PRM-RUNTIME-HEADLESS',
+  calibrate('non-canonical-cache-mutant', 'PRM-RUNTIME-HEADLESS', () => {
+    const mutantEditor = createEditor({
+      initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+      plugins: [MentionPlugin, PromptEditorPlugin],
+    });
+    promptEditorSyncValue(mutantEditor, '<mention ref="u1"></mention>');
+    if (promptEditorMessage(mutantEditor) !== '<mention ref="u1"></mention>') {
+      throw new Error('PRM-RUNTIME-HEADLESS');
+    }
+  });
+
+  const sampleMention = formatPromptMention({
+    label: 'Spec',
+    ref: 'docs/spec.md',
+  });
+  const sampleInitialCite = formatPromptCite({
+    end: 12,
+    prefix: '',
+    source: 'assistant',
+    sourceId: 'm1',
+    start: 0,
+    suffix: '',
+    text: 'Initial cite',
+  });
+  const sampleDraft = `${sampleInitialCite} Check ${sampleMention}`;
+  const sampleLastSent = resolveDisplayedPromptContext({
+    contextItems: [
+      { content: 'spec body', icon: 'code', id: 'spec', title: '@Spec' },
+      {
+        content: 'Initial cite',
+        icon: 'quote',
+        id: 'cite',
+        title: 'Cited reply',
+      },
+    ],
+    contextTitle: 'In context',
+    draftFiles: [],
+    draftText: '',
+    initialFiles: [],
+    initialValue: sampleDraft,
+    lastSent: { files: [], text: sampleDraft },
+  });
+  const expectedLastSent: ContextContractExpectation = {
+    itemCount: 2,
+    mode: 'last-sent',
+    quoteTexts: ['Initial cite'],
+    title: 'Used in last prompt',
+    triggerCount: 2,
+    triggerLabel: 'Last context',
+    triggerMuted: true,
+  };
+
+  calibrate('context-empty-on-send-mutant', 'PRM-CONTEXT-RAIL-STATE', () => {
+    const cleared = resolveDisplayedPromptContext({
+      contextItems: [
+        { content: 'spec body', icon: 'code', id: 'spec', title: '@Spec' },
+      ],
+      contextTitle: 'In context',
+      draftFiles: [],
+      draftText: '',
+      initialFiles: [],
+      initialValue: sampleDraft,
+      lastSent: null,
+    });
+    assertPromptContextContract(cleared, expectedLastSent);
+  });
+  calibrate(
+    'context-trigger-unlabeled-mutant',
+    'PRM-CONTEXT-RAIL-STATE',
     () => {
-      const mutantEditor = createEditor({
-        initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
-        plugins: [MentionPlugin, PromptEditorPlugin],
-      });
-      if (
-        promptEditorMessage(mutantEditor) !== '<mention ref="u1">u1</mention>'
-      ) {
-        throw new Error('PRM-RUNTIME-HEADLESS');
-      }
+      assertPromptContextContract(
+        {
+          ...sampleLastSent,
+          trigger: {
+            ...sampleLastSent.trigger,
+            label: 'Context',
+            muted: false,
+          },
+        },
+        expectedLastSent
+      );
     }
   );
+  calibrate('stale-cite-context-mutant', 'PRM-CONTEXT-RAIL-STATE', () => {
+    assertPromptContextContract(
+      {
+        ...sampleLastSent,
+        items: [
+          {
+            content: 'Initial cite',
+            icon: 'quote',
+            id: 'cite',
+            title: 'Cited reply',
+          },
+        ],
+        mode: 'draft',
+        title: 'In context',
+        trigger: {
+          ariaLabel: 'Show context (1)',
+          count: 1,
+          label: 'Context',
+          muted: false,
+        },
+      },
+      {
+        itemCount: 1,
+        mode: 'draft',
+        quoteTexts: ['Replacement cite'],
+        title: 'In context',
+        triggerCount: 1,
+        triggerLabel: 'Context',
+        triggerMuted: false,
+      }
+    );
+  });
+
+  return count;
 };

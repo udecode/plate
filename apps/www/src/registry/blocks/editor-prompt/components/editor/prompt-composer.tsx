@@ -414,8 +414,8 @@ export function PromptComposer({
                   {hasContext ? (
                     <PromptContextTrigger
                       contextOpen={contextOpen}
-                      itemCount={displayedContext.items.length}
-                      showingLastSent={displayedContext.showingLastSent}
+                      mode={displayedContext.mode}
+                      trigger={displayedContext.trigger}
                       onOpenDesktop={() => setContextOpen(true)}
                       onOpenSheet={() => setContextSheetOpen(true)}
                     />

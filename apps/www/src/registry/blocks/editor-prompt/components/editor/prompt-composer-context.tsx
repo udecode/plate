@@ -39,12 +39,22 @@ function renderContextIcon(icon: PromptContextItem['icon']) {
   return <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
-function formatAttachmentSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+const formatAttachmentSize = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 * 1024
+      ? `${(bytes / 1024).toFixed(1)} KB`
+      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+export type PromptContextMode = 'draft' | 'empty' | 'last-sent';
+
+export type PromptContextTriggerState = Readonly<{
+  ariaLabel: string;
+  count: number | null;
+  label: 'Context' | 'Last context';
+  muted: boolean;
+  title?: string;
+}>;
 
 export function resolveActiveContextItems({
   contextItems,
@@ -75,7 +85,10 @@ export function resolveActiveContextItems({
           : ''
       )
   );
-  const initialHasCite = initialParts.some((part) => part.type === 'cite');
+  const initialCiteTexts = initialParts
+    .filter((part) => part.type === 'cite')
+    .map((part) => part.cite.text);
+  const firstInitialCiteText = initialCiteTexts[0];
   const initialFileNames = new Set(initialFiles.map((file) => file.name));
 
   const activeMentionMap = new Map<
@@ -83,10 +96,14 @@ export function resolveActiveContextItems({
     { label: string; ref: string; title: string }
   >();
   const activeCites: string[] = [];
+  const activeCiteSet = new Set<string>();
 
   for (const part of parsePromptMessage(draftText)) {
     if (part.type === 'cite') {
-      activeCites.push(part.cite.text);
+      if (!activeCiteSet.has(part.cite.text)) {
+        activeCiteSet.add(part.cite.text);
+        activeCites.push(part.cite.text);
+      }
     } else if (part.type === 'mention' && part.kind !== 'skill') {
       const label = part.label || part.ref;
       const title = `${promptChipPrefix(part.kind)}${label}`;
@@ -96,8 +113,6 @@ export function resolveActiveContextItems({
     }
   }
 
-  const activeHasCite = activeCites.length > 0;
-
   const activeFilesMap = new Map<string, { name: string; size?: number }>();
   for (const file of draftFiles) {
     if (!activeFilesMap.has(file.name)) {
@@ -106,7 +121,11 @@ export function resolveActiveContextItems({
   }
 
   const keptItems = contextItems.filter((item) => {
-    if (item.icon === 'quote' && initialHasCite) return activeHasCite;
+    if (item.icon === 'quote' && firstInitialCiteText !== undefined) {
+      return typeof item.content === 'string'
+        ? activeCiteSet.has(item.content)
+        : activeCiteSet.has(firstInitialCiteText);
+    }
     if (initialMentionTitles.has(item.title)) {
       return activeMentionMap.has(item.title);
     }
@@ -118,15 +137,35 @@ export function resolveActiveContextItems({
   });
 
   const coveredTitles = new Set(keptItems.map((item) => item.title));
-  const dynamicItems: PromptContextItem[] = [];
+  const coveredCiteTexts = new Set<string>();
+  for (const item of keptItems) {
+    if (item.icon !== 'quote') continue;
+    if (typeof item.content === 'string') {
+      coveredCiteTexts.add(item.content);
+    } else if (
+      firstInitialCiteText !== undefined &&
+      activeCiteSet.has(firstInitialCiteText)
+    ) {
+      coveredCiteTexts.add(firstInitialCiteText);
+    }
+  }
 
-  if (activeHasCite && !keptItems.some((item) => item.icon === 'quote')) {
+  const dynamicItems: PromptContextItem[] = [];
+  let dynamicCiteIndex = 0;
+
+  for (const citeText of activeCites) {
+    if (coveredCiteTexts.has(citeText)) continue;
+    dynamicCiteIndex += 1;
     dynamicItems.push({
-      content: activeCites[0],
+      content: citeText,
       icon: 'quote',
-      id: 'cite:draft',
+      id:
+        dynamicCiteIndex === 1
+          ? 'cite:draft'
+          : `cite:draft:${dynamicCiteIndex}`,
       title: 'Cited reply',
     });
+    coveredCiteTexts.add(citeText);
   }
 
   for (const mention of activeMentionMap.values()) {
@@ -160,7 +199,7 @@ export function resolveActiveContextItems({
       badge: matchedGroup,
       content: matchedDescription ?? mention.ref,
       icon: 'file',
-      id: `mention:${mention.ref}`,
+      id: `mention:${mention.title}:${mention.ref}`,
       title: mention.title,
     });
     coveredTitles.add(mention.title);
@@ -184,15 +223,11 @@ export function resolveActiveContextItems({
 
 /** Shows draft context while composing, falling back to the last sent prompt's context so the rail stays consistent with the chat. */
 export function resolveDisplayedPromptContext({
-  contextItems,
   contextTitle,
   draftFiles,
   draftText,
-  initialFiles,
-  initialValue,
-  items,
   lastSent,
-  sources,
+  ...shared
 }: {
   contextItems: readonly PromptContextItem[];
   contextTitle: string;
@@ -205,27 +240,24 @@ export function resolveDisplayedPromptContext({
   sources?: readonly PromptContextSource[];
 }) {
   const draftContextItems = resolveActiveContextItems({
-    contextItems,
+    ...shared,
     draftFiles,
     draftText,
-    initialFiles,
-    initialValue,
-    items,
-    sources,
   });
   const lastSentContextItems = lastSent
     ? resolveActiveContextItems({
-        contextItems,
+        ...shared,
         draftFiles: lastSent.files,
         draftText: lastSent.text,
-        initialFiles,
-        initialValue,
-        items,
-        sources,
       })
     : [];
-  const showingLastSent =
-    draftContextItems.length === 0 && lastSentContextItems.length > 0;
+  const mode: PromptContextMode =
+    draftContextItems.length > 0
+      ? 'draft'
+      : lastSentContextItems.length > 0
+        ? 'last-sent'
+        : 'empty';
+  const showingLastSent = mode === 'last-sent';
   const activeContextItems = showingLastSent
     ? lastSentContextItems
     : draftContextItems;
@@ -233,6 +265,29 @@ export function resolveDisplayedPromptContext({
   const hasActiveSkill = parsePromptMessage(sourceText).some(
     (part) => part.type === 'mention' && part.kind === 'skill'
   );
+  const count = activeContextItems.length;
+  const trigger: PromptContextTriggerState =
+    mode === 'last-sent'
+      ? {
+          ariaLabel: `Show context used in last prompt (${count})`,
+          count,
+          label: 'Last context',
+          muted: true,
+          title: 'Used in last prompt',
+        }
+      : mode === 'draft'
+        ? {
+            ariaLabel: `Show context (${count})`,
+            count,
+            label: 'Context',
+            muted: false,
+          }
+        : {
+            ariaLabel: 'Show context',
+            count: null,
+            label: 'Context',
+            muted: true,
+          };
 
   return {
     description: showingLastSent
@@ -240,8 +295,9 @@ export function resolveDisplayedPromptContext({
       : 'Files, citations, and attachments the prompt will send.',
     hasActiveSkill,
     items: activeContextItems,
-    showingLastSent,
+    mode,
     title: showingLastSent ? 'Used in last prompt' : contextTitle,
+    trigger,
   };
 }
 
@@ -280,35 +336,30 @@ export function ContextCard({ item }: { item: PromptContextItem }) {
 /** Toolbar trigger for opening the desktop context rail or mobile context sheet. */
 export function PromptContextTrigger({
   contextOpen,
-  itemCount,
+  mode,
   onOpenDesktop,
   onOpenSheet,
-  showingLastSent,
+  trigger,
 }: {
   contextOpen: boolean;
-  itemCount: number;
+  mode: PromptContextMode;
   onOpenDesktop: () => void;
   onOpenSheet: () => void;
-  showingLastSent: boolean;
+  trigger: PromptContextTriggerState;
 }) {
   return (
     <button
-      aria-label={
-        itemCount > 0
-          ? showingLastSent
-            ? `Show context used in last prompt (${itemCount})`
-            : `Show context (${itemCount})`
-          : 'Show context'
-      }
+      aria-label={trigger.ariaLabel}
       className={cn(
         'extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-background px-2 text-xs font-medium transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:h-9 max-sm:px-3 pointer-coarse:h-9 pointer-coarse:px-3',
-        showingLastSent || itemCount === 0
+        trigger.muted
           ? 'text-muted-foreground hover:text-foreground'
           : 'text-foreground',
         contextOpen && 'lg:hidden'
       )}
+      data-context-mode={mode}
       data-slot="prompt-context-trigger"
-      title={showingLastSent ? 'Used in last prompt' : undefined}
+      title={trigger.title}
       type="button"
       onClick={() => {
         if (window.matchMedia('(min-width: 64rem)').matches) {
@@ -319,9 +370,11 @@ export function PromptContextTrigger({
       }}
     >
       <FileTextIcon className="size-3.5 text-muted-foreground" />
-      {showingLastSent ? 'Last context' : 'Context'}
-      {itemCount > 0 ? (
-        <span className="text-muted-foreground tabular-nums">{itemCount}</span>
+      {trigger.label}
+      {trigger.count !== null ? (
+        <span className="text-muted-foreground tabular-nums">
+          {trigger.count}
+        </span>
       ) : null}
     </button>
   );

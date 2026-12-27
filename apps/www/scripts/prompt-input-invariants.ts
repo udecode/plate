@@ -27,7 +27,7 @@ const check: CheckFn = (law, caseId, condition, detail, fix) => {
 
 runStaticChecks(check);
 runRuntimeChecks(check);
-runCalibrations();
+const calibrationCount = runCalibrations();
 
 const totalChecks = [...lawCounts.values()].reduce((a, b) => a + b, 0);
 if (violations.length > 0) {
@@ -38,5 +38,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `prompt-input-invariants: ok (${totalChecks} checks across ${lawCounts.size} laws, 8/8 calibrations passed, ${light ? 'light' : 'full'})`
+  `prompt-input-invariants: ok (${totalChecks} checks across ${lawCounts.size} laws, ${calibrationCount}/${calibrationCount} calibrations passed, ${light ? 'light' : 'full'})`
 );

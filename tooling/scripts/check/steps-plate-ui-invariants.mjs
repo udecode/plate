@@ -337,7 +337,7 @@ export const plateUiInvariantSteps = [
     light: true,
     run: 'bun --preload ./config/plite-source-aliases.ts apps/www/scripts/prompt-input-invariants.ts',
     invariant:
-      'Prompt input keeps single owners for wire/turn-metadata codecs (platejs/ai/prompt), PromptQueueRail (prompt-queue.tsx), usePromptComposer (use-prompt-composer.ts), and paste folding (classifyPromptPaste), forbids DOM aria-controls/menuitem/rawPaste/beforeinput scraping and chat-scroll leaks in prompt-editor, enforces <=500 LOC per prod file and template mirror parity across private-apps/{agent,paper,space}, and verifies headless PromptEditorPlugin + reducePromptQueue invariants calibrated 6/6 against mutants.',
+      'Prompt input keeps single owners for wire/turn-metadata codecs (platejs/ai/prompt), PromptQueueRail (prompt-queue.tsx), usePromptComposer (use-prompt-composer.ts), and paste folding (classifyPromptPaste), forbids DOM aria-controls/menuitem/rawPaste/beforeinput scraping and chat-scroll leaks in prompt-editor, enforces <=500 LOC per prod file and template mirror parity across private-apps/{agent,paper,space}, and verifies headless PromptEditorPlugin, reducePromptQueue, and PromptComposer context-rail/trigger state invariants calibrated 11/11 against mutants.',
     fix: "Fix the reported prompt-input architecture, LOC, mirror-parity, or runtime invariant and rerun pnpm check prompt-input-invariants (or debug with pnpm check:prompt-input-invariants --case='<id>')",
     affected: runsScript(
       'apps/www/scripts/prompt-input-invariants.ts',
