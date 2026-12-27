@@ -1,5 +1,28 @@
 # platejs
 
+## 54.0.0-beta.184
+
+### Patch Changes
+
+- [`450748a`](https://github.com/udecode/plate/commit/450748a6689a58c3e8b894760932a35a44bb1974) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `SpeculativeLane` transaction staging so lane-only transactions preserve document version and work under `stateFields: 'deny'` lenses, and record `baseValue` on `createBranch` for direct `commitBranch` conflict detection.
+  - Enforce lens confinement and stable block identity across `aiDraftSession`, `writeProposal`, `inlineAIRequest`, `hasEditableAISelection`, `serializeAIEditContext`, `annotatePendingAuthoredBlocks`, and `readWorkspaceAiRecordRefs`; add `readLens` to `useWorkspaceAiSession`.
+  - Make `applyAiBlockRefresh` verify `updateResult` and structural block equality, make Copilot type-ahead rollback-safe with `copilotStop` lane cleanup, and guard late `AIPlugin` stream writes after `aiSetError`.
+  - Remove unused exports (`WorkspaceAiSessionStatus`, `EditorAgentCaretRect`, `EditorAgentCaretGeometry`, `AIDefinition`, `CopilotPluginState`, and `aiSetShowChanges` from `platejs/ai/react`; `EditorAgentTarget`, `EditorInkPassageMark`, and duplicate headless Copilot exports from `platejs/ai`).
+
+- [`059f6bb`](https://github.com/udecode/plate/commit/059f6bbd130b6ab736156aad8e2cb846eac2d9de) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix cross-bucket shortcut priority ordering across `Mod`/`Ctrl`/`Meta` and space aliases, and align `pluginShortcuts` with `compileKeymap`
+  - Gate `domEventFacet` handlers in `PlateView` and nested roots across `readOnly`, `AuthoredPlugin` preview views, and block-read-only lenses, and type `editOnlyFacet` policy keys
+  - Fix `BaseCopilotPlugin` read-only event policy and `mouseDownCapture` dismissal, and fix nested-root `Mod+Shift+ArrowUp`/`ArrowDown` shortcut lookup casing
+  - Short-circuit `BlockPlaceholderPlugin` selection and empty-block checks before querying the DOM for an editor placeholder
+  - Default `formatShortcutLabel` platform via `usesAppleDOMHotkeys()` and render Apple keycap glyphs for arrows, Backspace, Delete, Escape, and Tab
+
+- [`b073cfc`](https://github.com/udecode/plate/commit/b073cfcaa4e4197572ed26c64b967f6b2a0e8227) by [@zbeyens](https://github.com/zbeyens) – Fix `serializeHtml` default `lossPolicy: 'reject'`, single-pass server `parseHtml`, detached and server HTML table decoding (`firstElementChild`/`lastElementChild` and `tableRow`/`tableCell` schema detection), trimmed HTML attribute URLs, `htmlSerialize` authored projection fallback and list metadata diagnostics, and rich HTML clipboard paste `onPasteResult` reporting.
+
+- [`cfae88d`](https://github.com/udecode/plate/commit/cfae88d07ec8d929491f6c71379322d85774dac5) by [@zbeyens](https://github.com/zbeyens) – Default named editor schemas (`id` and `version`) to `unknown: 'preserve'`, synthesize declared fallback blocks for `unknown: 'reject'` schemas without `paragraph`, expose `isolating` in `schema.getElementBehavior`, and pass `editor` to `unknownWidget` renderers.
+
 ## 54.0.0-beta.183
 
 ### Patch Changes
