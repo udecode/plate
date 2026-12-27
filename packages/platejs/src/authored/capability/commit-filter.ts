@@ -2132,11 +2132,25 @@ class CommitRewriter {
             root
           )
         ) {
-          this.keptPrefixSlots.add(
-            `${root ?? ''}:${parentPath.join(',')}:${targetIdx}`
+          this.keptPrefixSlots.add(`${root ?? ''}:${targetPath.join(',')}`);
+          const selStartPath =
+            effSelBefore?.kind === 'text' &&
+            normalizeRoot(effSelBefore.root) === root
+              ? orderRangePoints(effSelBefore.anchor, effSelBefore.focus)[0]
+                  .path
+              : null;
+          const pulledFromEarlierBlock = Boolean(
+            selStartPath &&
+            parentPath.length > 0 &&
+            !isPathPrefix(parentPath, selStartPath) &&
+            pathCompare(selStartPath, parentPath) < 0
           );
-          for (let ci = curNode.children.length - 1; ci >= 0; ci -= 1) {
-            this.markSubtreeDeleted([...targetPath, ci], root, sharedDelId);
+          if (pulledFromEarlierBlock) {
+            this.markSubtreeDeleted(targetPath, root, sharedDelId);
+          } else {
+            for (let ci = curNode.children.length - 1; ci >= 0; ci -= 1) {
+              this.markSubtreeDeleted([...targetPath, ci], root, sharedDelId);
+            }
           }
         } else {
           this.markSubtreeDeleted(targetPath, root, sharedDelId);
@@ -4599,32 +4613,30 @@ class CommitRewriter {
           break;
         }
         case 'setProps': {
-          const slotKey =
-            step.path.length > 0
-              ? `${root ?? ''}:${step.path.slice(0, -1).join(',')}:${step.path.at(-1)}`
-              : '';
+          const mapped = this.mapPathFromClean(step.path, root);
           if (
             this.proposing &&
-            slotKey &&
-            this.keptPrefixSlots.has(slotKey) &&
+            mapped &&
+            mapped.length > 0 &&
+            (mapped.at(-1) ?? 0) > 0 &&
             Object.hasOwn(step.next, 'type')
           ) {
-            const mapped = this.mapPathFromClean(step.path, root);
-            if (mapped && mapped.length > 0 && (mapped.at(-1) ?? 0) > 0) {
-              const prefixPath = [
-                ...mapped.slice(0, -1),
-                (mapped.at(-1) ?? 1) - 1,
-              ];
-              const prefixSlot = getNodeAtDoc(this.curDoc, prefixPath, root);
-              if (
-                isElementNode(prefixSlot) &&
-                prefixSlot.type === step.next.type
-              ) {
-                break;
-              }
+            const prefixPath = [
+              ...mapped.slice(0, -1),
+              (mapped.at(-1) ?? 1) - 1,
+            ];
+            const prefixSlot = this.keptPrefixSlots.has(
+              `${root ?? ''}:${prefixPath.join(',')}`
+            )
+              ? getNodeAtDoc(this.curDoc, prefixPath, root)
+              : null;
+            if (
+              isElementNode(prefixSlot) &&
+              prefixSlot.type === step.next.type
+            ) {
+              break;
             }
           }
-          const mapped = this.mapPathFromClean(step.path, root);
           if (mapped) {
             this.handleSetPropsOrMarks(
               mapped,
