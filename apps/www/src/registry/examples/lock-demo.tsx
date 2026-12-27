@@ -37,7 +37,6 @@ import {
 } from 'platejs/react';
 
 import { AIKit } from '@/registry/components/editor/ai';
-import { AIToolbarButton } from '@/registry/components/editor/ai-toolbar-button';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { BlockMenuKit } from '@/registry/components/editor/block-menu';
 import { DndKit } from '@/registry/components/editor/dnd';
@@ -47,16 +46,21 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { FieldKit } from '@/registry/components/editor/field';
+import { FloatingToolbarKit } from '@/registry/components/editor/floating-toolbar-buttons';
 import { ListKit } from '@/registry/components/editor/list';
 import { LockKit } from '@/registry/components/editor/lock';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 import { lockValue } from './values/lock-value';
+
+const INITIAL_LOCK_SELECTION = {
+  anchor: { offset: 0, path: [2, 0] },
+  focus: { offset: 0, path: [2, 0] },
+};
 
 function LockToolbar() {
   const editor = useEditor();
@@ -282,7 +286,10 @@ function LockToolbar() {
       : baseLabel;
 
   return (
-    <Toolbar className="justify-between gap-2 border-b px-2 py-1">
+    <Toolbar
+      className="gap-2 border-b px-4 py-1 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(24px,12.5%,64px),calc(50%-350px))]"
+      data-editor-keep-selection-visible=""
+    >
       <ToolbarButton
         aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
         aria-label={baseLabel}
@@ -312,17 +319,14 @@ function LockToolbar() {
           </kbd>
         )}
       </ToolbarButton>
-
-      <AIToolbarButton aria-label="Ask AI" tooltip="Ask AI">
-        <PlateAiIcon className="size-4" />
-        <span>Ask AI</span>
-      </AIToolbarButton>
     </Toolbar>
   );
 }
 
 export default function LockDemo() {
   const editor = useCreateEditor({
+    // Target §1 on load so the primary CTA starts active without focusing the DOM or opening mobile keyboards.
+    initialSelection: INITIAL_LOCK_SELECTION,
     initialValue: lockValue,
     plugins: [
       ...AIKit,
@@ -334,6 +338,7 @@ export default function LockDemo() {
       ...FieldKit,
       ...DndKit,
       ...BlockMenuKit,
+      ...FloatingToolbarKit,
       ...LockKit,
     ],
   });
