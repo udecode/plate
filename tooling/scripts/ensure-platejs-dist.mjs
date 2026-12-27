@@ -3,7 +3,14 @@
 // only when dist outputs are missing or stale relative to tracked sources,
 // unless forced via --force, PLATE_FRESH=1, or PLATE_FORCE_BUILD=1.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync, utimesSync } from 'node:fs';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,6 +21,114 @@ import {
 } from './consumer-bundle-parsers.mjs';
 
 const TEST_FILE_RE = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
+
+function collectPlateSourceStems(srcDir) {
+  const stems = new Set();
+  if (!existsSync(srcDir)) return stems;
+  const stack = [[srcDir, '']];
+  while (stack.length > 0) {
+    const [current, prefix] = stack.pop();
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === '.DS_Store' || entry.name === 'node_modules') continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        stack.push([join(current, entry.name), rel]);
+      } else if (entry.isFile() && /\.(?:ts|tsx)$/u.test(entry.name)) {
+        stems.add(rel.replace(/\.tsx?$/u, ''));
+      }
+    }
+  }
+  return stems;
+}
+
+function collectDeclaredDistTargets(value, out) {
+  if (typeof value === 'string') {
+    if (value.startsWith('./dist/')) out.add(value.slice('./dist/'.length));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const entry of Object.values(value)) {
+      collectDeclaredDistTargets(entry, out);
+    }
+  }
+}
+
+export function hasOrphanPlateDistFiles(root = REPO_ROOT) {
+  const pkgDir = join(root, 'packages/platejs');
+  const distDir = join(pkgDir, 'dist');
+  if (!existsSync(distDir)) return false;
+
+  const esmDir = join(distDir, 'esm');
+  if (existsSync(esmDir)) {
+    const srcStems = collectPlateSourceStems(join(pkgDir, 'src'));
+    const stack = [[esmDir, '']];
+    while (stack.length > 0) {
+      const [current, prefix] = stack.pop();
+      for (const entry of readdirSync(current, { withFileTypes: true })) {
+        if (entry.name === '.DS_Store') continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          stack.push([join(current, entry.name), rel]);
+        } else if (entry.isFile()) {
+          let stem = null;
+          if (entry.name.endsWith('.d.ts')) {
+            stem = rel.slice(0, -'.d.ts'.length);
+          } else if (entry.name.endsWith('.js')) {
+            stem = rel.slice(0, -'.js'.length);
+          }
+          if (!stem || !srcStems.has(stem)) return true;
+        }
+      }
+    }
+  }
+
+  const pkgJsonPath = join(pkgDir, 'package.json');
+  if (!existsSync(pkgJsonPath)) return false;
+  let pkgJson;
+  try {
+    pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf-8'));
+  } catch {
+    return false;
+  }
+  if (!pkgJson?.exports && !pkgJson?.imports) return false;
+
+  const declared = new Set();
+  collectDeclaredDistTargets(pkgJson.exports, declared);
+  collectDeclaredDistTargets(pkgJson.imports, declared);
+  if (declared.size === 0) return false;
+
+  const stack = [[distDir, '']];
+  while (stack.length > 0) {
+    const [current, prefix] = stack.pop();
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === '.DS_Store') continue;
+      if (!prefix && (entry.name === 'esm' || entry.name === 'vendor')) {
+        continue;
+      }
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        stack.push([join(current, entry.name), rel]);
+      } else if (entry.isFile() && !declared.has(rel)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function cleanDistDirs(root, pkgDirs) {
+  for (const pkgDir of pkgDirs) {
+    rmSync(join(root, pkgDir, 'dist'), { force: true, recursive: true });
+  }
+}
+
+export function releaseBuildCleanTargets({ buildPlate }) {
+  return [
+    ...(buildPlate ? ['packages/platejs'] : []),
+    'packages/cli',
+    'packages/playwright',
+  ];
+}
 
 function walkMtimeBounds(dir, { excludeTests = false } = {}) {
   let maxMs = 0;
@@ -95,6 +210,7 @@ export function needsPlateDistBuild(
     (file) => Boolean(file) && !existsSync(file)
   );
   if (missingEntry) return true;
+  if (hasOrphanPlateDistFiles(root)) return true;
   return detectStaleDist(root, { packagesOnly: true }).some(
     (item) => item.artifact === 'packages/platejs/dist'
   );
@@ -240,6 +356,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         runOrExit('pnpm', ['--filter', '@platejs/playwright', 'build']);
         refreshRestoredDistMtimes(REPO_ROOT, ['test']);
       } else {
+        // Turbo cache restores overlay dist/** without removing pre-existing
+        // files, so clear stale dist trees before pnpm plite:packages:build.
+        cleanDistDirs(REPO_ROOT, releaseBuildCleanTargets({ buildPlate }));
         runOrExit('pnpm', ['plite:packages:build']);
         refreshRestoredDistMtimes(REPO_ROOT, ['platejs', 'cli', 'test']);
       }
