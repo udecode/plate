@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.190
+
+### Patch Changes
+
+- [`923614d`](https://github.com/udecode/plate/commit/923614d7e45f5757812e1e1a8e10798bef5fe1d8) by [@zbeyens](https://github.com/zbeyens) – Preserve document `records`, `meta`, and `roots` (including ink marks) across concurrent `LocalSyncPlugin` and `createLocalOplog` imports, and apply chosen values when resolving non-block local-sync conflicts.
+
 ## 54.0.0-beta.189
 
 ### Patch Changes

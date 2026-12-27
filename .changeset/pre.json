@@ -240,6 +240,7 @@
     "live-markdown-table-vertical-arrows",
     "live-markdown",
     "local-sync-auto-flush",
+    "local-sync-cold-merge-records",
     "lock-refusal-subscription-platejs",
     "lock-table-cell-shortcut-platejs",
     "markdown-collapse-runtime",
