@@ -525,6 +525,7 @@ class CommitRewriter {
   readonly ignoreGridIds = new Set<string>();
   readonly keptColumnGroups = new Set<string>();
   readonly keptPrefixSlots = new Set<string>();
+  readonly coordOverrides = new Map<number, Step>();
   readonly deferredPrefixRetype = new Map<string, Record<string, unknown>>();
   readonly txTableInsertedRows = new Map<
     string,
@@ -716,6 +717,41 @@ class CommitRewriter {
       removed: cloneValue(removed),
       ...(root !== undefined ? { root } : {}),
     });
+  }
+
+  emitRemoveEmptyLeaf(
+    parentPath: Path,
+    leafIdx: number,
+    preferPrev: boolean,
+    root?: string
+  ): void {
+    const siblings = getChildrenAt(this.curDoc, parentPath, root);
+    const prev = leafIdx > 0 ? siblings[leafIdx - 1] : undefined;
+    const next = siblings[leafIdx + 1];
+    const rootOpt = root !== undefined ? { root } : {};
+    const coordStep: Step | null =
+      isTextNode(prev) && (preferPrev || !isTextNode(next))
+        ? {
+            kind: 'joinNodes',
+            path: [...parentPath, leafIdx],
+            position: prev.text.length,
+            prevProps: {},
+            ...rootOpt,
+          }
+        : isTextNode(next)
+          ? {
+              kind: 'joinNodes',
+              path: [...parentPath, leafIdx + 1],
+              position: 0,
+              prevProps: {},
+              ...rootOpt,
+            }
+          : null;
+    const stepIdx = this.outSteps.length;
+    this.emitRemoveNodes(parentPath, leafIdx, 1, root);
+    if (coordStep && this.outSteps.length > stepIdx) {
+      this.coordOverrides.set(stepIdx, coordStep);
+    }
   }
 
   emitSetProps(
@@ -983,7 +1019,11 @@ class CommitRewriter {
   }
 
   advanceClean(rawSteps: readonly Step[], emittedStart: number): void {
-    const emittedCoord = this.outSteps.slice(emittedStart).filter(isCoordStep);
+    const emittedCoord: Step[] = [];
+    for (let idx = emittedStart; idx < this.outSteps.length; idx += 1) {
+      const s = this.coordOverrides.get(idx) ?? this.outSteps[idx];
+      if (isCoordStep(s)) emittedCoord.push(s);
+    }
     const rawCoord = rawSteps.filter(isCoordStep);
     for (const raw of rawSteps) {
       if (raw.kind !== 'setSelection') {
@@ -1123,10 +1163,7 @@ class CommitRewriter {
         const leftLen = left.text.length;
         const leftPath = [...parentPath, i - 1];
         const rightPath = [...parentPath, i];
-        if (right.text.length > 0) {
-          this.emitInsertText(leftPath, leftLen, right.text, root);
-        }
-        this.emitRemoveNodes(parentPath, i, 1, root);
+        this.emitJoinNodes(rightPath, root);
         if (pathEquals(pt.path, rightPath)) {
           pt = { offset: leftLen + pt.offset, path: leftPath };
         }
@@ -1469,7 +1506,7 @@ class CommitRewriter {
       this.emitDeleteText(path, start, delLen, root);
       if (delLen === leaf.text.length) {
         if (parent.children.length > 1) {
-          this.emitRemoveNodes(parentPath, leafIdx, 1, root);
+          this.emitRemoveEmptyLeaf(parentPath, leafIdx, true, root);
           const afterParent = getNodeAtDoc(this.curDoc, parentPath, root);
           if (afterParent && isElementNode(afterParent)) {
             const prev =
@@ -1537,7 +1574,7 @@ class CommitRewriter {
       this.emitDeleteText(path, start, delLen, root);
       this.emitInsertText(nextPath, 0, deletedText, root);
       if (start === 0 && parent.children.length > 1) {
-        this.emitRemoveNodes(parentPath, leafIdx, 1, root);
+        this.emitRemoveEmptyLeaf(parentPath, leafIdx, false, root);
         const pt: Point = isTextNode(prevSib)
           ? {
               offset: prevSib.text.length,
@@ -1563,7 +1600,7 @@ class CommitRewriter {
       this.emitInsertText(prevPath, prevLen, deletedText, root);
       this.emitDeleteText(path, 0, delLen, root);
       if (end === leaf.text.length && parent.children.length > 1) {
-        this.emitRemoveNodes(parentPath, leafIdx, 1, root);
+        this.emitRemoveEmptyLeaf(parentPath, leafIdx, true, root);
         return continueOverflow(this.setCaret(afterStruck, root));
       }
       return continueOverflow(this.setCaret({ offset: 0, path }, root));
@@ -4562,7 +4599,6 @@ class CommitRewriter {
           break;
         }
         case 'setProps': {
-          // Promote surviving sibling content into the kept required prefix slot instead of mutating its type
           const slotKey =
             step.path.length > 0
               ? `${root ?? ''}:${step.path.slice(0, -1).join(',')}:${step.path.at(-1)}`
@@ -4580,30 +4616,13 @@ class CommitRewriter {
                 (mapped.at(-1) ?? 1) - 1,
               ];
               const prefixSlot = getNodeAtDoc(this.curDoc, prefixPath, root);
-              const promoted = getNodeAtDoc(this.curDoc, mapped, root);
               if (
                 isElementNode(prefixSlot) &&
-                isElementNode(promoted) &&
-                prefixSlot.type === step.next.type &&
-                (!this.editor ||
-                  this.editor.state.schema.canPlace(promoted.children, {
-                    parentType: prefixSlot.type,
-                  }))
+                prefixSlot.type === step.next.type
               ) {
-                const groupId = this.getSharedId();
-                const insertedChildren = cloneValue(promoted.children).map(
-                  (ch) => this.markInsertedSubtree(ch, groupId)
-                );
-                this.emitInsertNodes(
-                  prefixPath,
-                  prefixSlot.children.length,
-                  insertedChildren,
-                  root
-                );
-                this.markSubtreeDeleted(mapped, root, groupId);
+                break;
               }
             }
-            break;
           }
           const mapped = this.mapPathFromClean(step.path, root);
           if (mapped) {
