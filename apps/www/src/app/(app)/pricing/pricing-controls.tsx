@@ -19,6 +19,7 @@ import {
   type PricingAttributionSource,
   type PricingTier,
   type PricingTierId,
+  resolveSelectedPricingTier,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
@@ -52,10 +53,6 @@ export function formatPrice(
   };
 }
 
-const PRICING_TIER_IDS: ReadonlySet<string> = new Set<PricingTierId>(
-  PRICING_TIERS.map((tier) => tier.id)
-);
-
 export function PricingAttributionSync({
   onChange,
   onTierChange,
@@ -65,21 +62,31 @@ export function PricingAttributionSync({
 }) {
   const searchParams = useSearchParams();
   const from = parsePricingAttributionSource(searchParams?.get('from'));
-  const rawTier = searchParams?.get('tier')?.trim().toLowerCase();
-  const tier =
-    rawTier && PRICING_TIER_IDS.has(rawTier)
-      ? (rawTier as PricingTierId)
-      : undefined;
+  const rawTier = searchParams?.get('tier');
 
   React.useEffect(() => {
     onChange(from);
   }, [from, onChange]);
 
   React.useEffect(() => {
-    if (onTierChange) {
-      onTierChange(tier ?? 'pro');
-    }
-  }, [tier, onTierChange]);
+    if (!onTierChange) return undefined;
+
+    const syncTier = () => {
+      onTierChange(
+        resolveSelectedPricingTier({
+          hash: window.location.hash,
+          tierParam: rawTier,
+        })
+      );
+    };
+
+    syncTier();
+    window.addEventListener('hashchange', syncTier);
+
+    return () => {
+      window.removeEventListener('hashchange', syncTier);
+    };
+  }, [rawTier, onTierChange]);
 
   return null;
 }

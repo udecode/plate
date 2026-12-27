@@ -231,6 +231,39 @@ const PRICING_ATTRIBUTION_SOURCE_SET: ReadonlySet<string> = new Set(
   PRICING_ATTRIBUTION_SOURCES
 );
 
+const PRICING_HASH_TO_TIER = new Map<string, PricingTierId>([
+  ['business', 'business'],
+  ['business-deliverables', 'business'],
+  ['business-invoice', 'business'],
+  ['enterprise', 'enterprise'],
+  ['free', 'free'],
+  ['pro', 'pro'],
+  ['pro-deliverables', 'pro'],
+]);
+
+export function resolveSelectedPricingTier(input: {
+  hash?: string | null;
+  tierParam?: string | null;
+}): PricingTierId {
+  const normalizedTier = input.tierParam?.trim().toLowerCase();
+  if (
+    normalizedTier &&
+    PRICING_TIERS.some((tier) => tier.id === normalizedTier)
+  ) {
+    return normalizedTier as PricingTierId;
+  }
+
+  const normalizedHash = input.hash?.trim().replace(/^#/u, '').toLowerCase();
+  const hashTier = normalizedHash
+    ? PRICING_HASH_TO_TIER.get(normalizedHash)
+    : undefined;
+  if (hashTier) {
+    return hashTier;
+  }
+
+  return 'pro';
+}
+
 export function parsePricingAttributionSource(
   value: string | null | undefined
 ): PricingAttributionSource | undefined {
@@ -404,7 +437,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label: `${PRO_SLICE_COUNT} copy-owned @plate-pro/* modules grouped by domain (${PRO_SLICES.map((slice) => slice.name).join(', ')})`,
+        label: `${PRO_SLICE_COUNT} copy-owned @plate-pro/* packs grouped by domain (${PRO_SLICES.map((slice) => slice.name).join(', ')})`,
       },
       {
         availability: 'available',
@@ -976,7 +1009,7 @@ export const FOUNDING_PLUS_SUMMARY = {
   businessLoyaltyDiscountPercent: 20,
   personalProUpgradeCreditUsd: 299,
   rules: [
-    'Personal (€299). Lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat, plus a $299 Year-1 credit ($1,191 first year, then $1,490/yr) to upgrade to a Pro org.',
+    'Personal (€299). Lifetime Pro access (templates, @plate-pro/* packs, and Pro skills) for 1 developer seat, plus a $299 Year-1 credit ($1,191 first year, then $1,490/yr) to upgrade to a Pro org.',
     'Teams (€799). Lifetime Pro access, auto-upgraded from 5 seats to 1 org with unlimited developers.',
     'Legacy rights & loyalty. Client-project rights for Plate Plus templates and components stay intact, plus 20% off Business ($4,990/yr).',
     `Self-serve portal. Manage lifetime access, org GitHub seats, and API keys at ${PLATE_SITE_URL}/account.`,

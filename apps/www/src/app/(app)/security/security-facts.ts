@@ -13,7 +13,7 @@ const businessTier = PRICING_TIERS.find((tier) => tier.id === 'business');
 if (!businessTier) throw new Error('PRICING_TIERS has no business tier.');
 
 export const BUSINESS_PRICE = businessTier.priceLabel;
-export const INVOICE_HREF = '/pricing#business-invoice';
+export const INVOICE_HREF = '/pricing?tier=business#business-invoice';
 export const INVOICE_LABEL = `Prepaid Invoice & PO (${BUSINESS_PRICE})`;
 export const VAT_NUMBER = 'BE0775.660.203';
 

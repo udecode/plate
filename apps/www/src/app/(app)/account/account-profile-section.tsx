@@ -218,7 +218,10 @@ export function AccountProfileSection({
             showBusinessTileUpgrade && (
               <Link
                 className={TILE_HINT}
-                href={hrefWithLocale('/pricing#business-deliverables', locale)}
+                href={hrefWithLocale(
+                  '/pricing?tier=business#business-deliverables',
+                  locale
+                )}
               >
                 {t.addBusiness}
               </Link>

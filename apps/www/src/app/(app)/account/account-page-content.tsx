@@ -24,6 +24,7 @@ import {
   resolveAccountCheckoutState,
   resolveAccountPrimaryAction,
   resolveAccountSeatState,
+  resolveSetupCopyTransition,
   type SetupCopyTarget,
   type SetupProgress,
   type SetupStep,
@@ -137,19 +138,23 @@ export function AccountPageContent({
   );
   const handleSetupCopied = React.useCallback(
     (target: SetupCopyTarget) => {
-      const nextHasCopiedEnv =
-        !visibleCreatedToken || target === 'env' ? true : hasCopiedEnv;
-      const nextHasCopiedComponents =
-        target === 'components' ? true : copiedComponents;
-      if (target === 'env' && visibleCreatedToken) {
-        setCopiedEnvToken(visibleCreatedToken);
+      const next = resolveSetupCopyTransition({
+        copiedComponents,
+        copiedEnvToken,
+        target,
+        visibleCreatedToken,
+      });
+      if (next.copiedEnvToken !== copiedEnvToken) {
+        setCopiedEnvToken(next.copiedEnvToken);
       }
-      if (target === 'components') setCopiedComponents(true);
-      if (nextHasCopiedEnv && nextHasCopiedComponents) {
+      if (next.copiedComponents !== copiedComponents) {
+        setCopiedComponents(next.copiedComponents);
+      }
+      if (next.completedSetup) {
         onSetupStep('setup');
       }
     },
-    [copiedComponents, hasCopiedEnv, onSetupStep, visibleCreatedToken]
+    [copiedComponents, copiedEnvToken, onSetupStep, visibleCreatedToken]
   );
 
   const seatState = account ? resolveAccountSeatState(account) : null;

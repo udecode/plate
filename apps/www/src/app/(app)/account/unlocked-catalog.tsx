@@ -332,7 +332,10 @@ export function UnlockedCatalog({
               <span>{t.businessLocked}</span>
               <Link
                 className="extend-touch-target shrink-0 font-medium hover:underline pointer-coarse:after:-inset-y-3"
-                href={hrefWithLocale('/pricing#business-deliverables', locale)}
+                href={hrefWithLocale(
+                  '/pricing?tier=business#business-deliverables',
+                  locale
+                )}
               >
                 {getTierCtaLabel('business', locale)} →
               </Link>

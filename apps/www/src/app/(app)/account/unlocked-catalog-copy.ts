@@ -9,11 +9,11 @@ import {
 
 export type CatalogItem = {
   command: string;
+  commandLabel: string;
   description: string;
   id: string;
   label: string;
   summary: string;
-  commandLabel?: string;
   deps?: readonly string[];
   docHref?: string;
   syncCommand?: string;

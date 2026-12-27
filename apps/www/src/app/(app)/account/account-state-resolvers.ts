@@ -59,6 +59,7 @@ export type AccountProfileActions = Readonly<{
   isSoloPlan: boolean;
   showBusinessLoyalty: boolean;
   showBusinessTileUpgrade: boolean;
+  showFounderSetupCall: boolean;
   showHeaderLinkGitHub: boolean;
   showProUpgrade: boolean;
 }>;
@@ -82,6 +83,10 @@ export function resolveAccountProfileActions(
   const showBusinessTileUpgrade = Boolean(
     !businessActive && entitlement.hasProBlueprints && !showBusinessLoyalty
   );
+  const showFounderSetupCall = Boolean(
+    entitlement.unlimitedOrgDevs &&
+    !account.apiKeys.some((key) => Boolean(key.lastUsedAt))
+  );
   const showProUpgrade = Boolean(
     entitlement.isFoundingPlus && !entitlement.unlimitedOrgDevs
   );
@@ -94,6 +99,7 @@ export function resolveAccountProfileActions(
     isSoloPlan,
     showBusinessLoyalty,
     showBusinessTileUpgrade,
+    showFounderSetupCall,
     showHeaderLinkGitHub,
     showProUpgrade,
   };
@@ -187,7 +193,38 @@ export function resolveAccountSeatState(
   };
 }
 
+export type SetupCopyTransition = Readonly<{
+  completedSetup: boolean;
+  copiedComponents: boolean;
+  copiedEnvToken: string | null;
+}>;
+
+export function resolveSetupCopyTransition(input: {
+  copiedComponents: boolean;
+  copiedEnvToken: string | null;
+  target: SetupCopyTarget;
+  visibleCreatedToken: string | null;
+}): SetupCopyTransition {
+  const copiedEnvToken =
+    input.target === 'env' && input.visibleCreatedToken
+      ? input.visibleCreatedToken
+      : input.copiedEnvToken;
+  const copiedComponents =
+    input.target === 'components' ? true : input.copiedComponents;
+  const hasCopiedEnv = Boolean(
+    !input.visibleCreatedToken || copiedEnvToken === input.visibleCreatedToken
+  );
+
+  return {
+    completedSetup: hasCopiedEnv && copiedComponents,
+    copiedComponents,
+    copiedEnvToken,
+  };
+}
+
 export function resolveAccountPrimaryAction(input: {
+  hasCopiedComponents: boolean;
+  hasCopiedEnv: boolean;
   hasCreatedToken: boolean;
   hasExistingKeys: boolean;
   hasProBlueprints: boolean;
@@ -196,8 +233,6 @@ export function resolveAccountPrimaryAction(input: {
   isPendingCheckoutBanner: boolean;
   isSetupOpen: boolean;
   showBannerStepAction: boolean;
-  hasCopiedComponents?: boolean;
-  hasCopiedEnv?: boolean;
 }): AccountPrimaryAction {
   if (input.isConfirmingCheckout) return 'none';
   if (input.isPendingCheckoutBanner) return 'banner-refresh';

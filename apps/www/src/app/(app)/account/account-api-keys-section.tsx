@@ -25,6 +25,7 @@ import {
   type ApiKeyScopePreset,
   COPY,
   formatDate,
+  resolveAccountProfileActions,
   type SetupCopyTarget,
 } from './account-page-copy';
 import {
@@ -73,9 +74,7 @@ export function AccountApiKeysSection({
   const t = COPY[locale];
   const { entitlement } = account;
   const [armedKeyId, setArmedKeyId] = React.useState<string | null>(null);
-  const showFounderSetupCall =
-    entitlement.unlimitedOrgDevs &&
-    !account.apiKeys.some((key) => Boolean(key.lastUsedAt));
+  const { showFounderSetupCall } = resolveAccountProfileActions(account);
 
   return (
     <section
