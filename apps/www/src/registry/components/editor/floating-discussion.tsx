@@ -33,6 +33,8 @@ import {
 import {
   type EditableSiblingProps,
   NavigationFeedbackPlugin,
+  nodeViews,
+  provideViewFeature,
   requestMeasure,
   useEditor,
   useEditorSelector,
@@ -1062,6 +1064,7 @@ export function FloatingDiscussionRuntime({
 export const FloatingDiscussionKit = [
   ...CommentKit,
   CommentsPlugin,
+  provideViewFeature(nodeViews()),
   ...Object.entries(FloatingDiscussionSlots).map(([name, component]) =>
     provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })
   ),

@@ -48,6 +48,8 @@ import {
   usePath,
   type WrapRootProps,
   nodeView,
+  nodeViews,
+  provideViewFeature,
 } from 'platejs/react';
 import {
   TableCellPlugin,
@@ -521,6 +523,7 @@ export function createLazyStandardKits<
 
   const FloatingDiscussionKit = [
     CommentsPlugin,
+    provideViewFeature(nodeViews()),
     provide(decorationFacet, {
       decorate: { attributes: COMMENT_DECORATION_ATTRIBUTES },
       pluginKey: CommentsPlugin.key,
