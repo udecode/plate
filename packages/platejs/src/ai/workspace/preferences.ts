@@ -6,7 +6,7 @@ import type {
   WorkspaceAgentAccessLevel,
   WorkspaceAiApprovalMode,
   WorkspaceMemberRole,
-} from './workspace-01';
+} from './access';
 
 /** Valid approval postures for Workspace AI preference persistence. */
 export const WORKSPACE_AI_APPROVAL_MODES: readonly WorkspaceAiApprovalMode[] = [

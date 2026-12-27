@@ -65,56 +65,6 @@ export {
   type WorkspaceAiStorageLike,
 } from './preferences';
 export {
-  type AgentGrantorPolicy,
-  canRoleGrantAgentAccess,
-  compareAgentAccessLevel,
-  compareGrantorPolicy,
-  DEFAULT_MAX_GRANT_TTL_MS,
-  DEFAULT_MAX_PAGE_CONTEXT_CHARS,
-  DEFAULT_MAX_SCHEDULED_RUNS_PER_DAY,
-  DEFAULT_MAX_TOTAL_CONTEXT_CHARS,
-  type EffectiveApprovalResolution,
-  evaluatePageAgentAccessSettingsUpdate,
-  evaluatePageAgentGrantRequest,
-  isAgentActorId,
-  isValidAgentAccessLevel,
-  isValidApprovalMode,
-  isValidContextPageKind,
-  isValidGrantorPolicy,
-  isValidPageDefaultAccess,
-  isValidWorkspaceMemberRole,
-  MIN_CRON_INTERVAL_MINUTES,
-  minAgentAccessLevel,
-  type PageAgentAccessSettings,
-  type PageAgentGrant,
-  type PageDefaultAgentAccess,
-  type ParsedCronSchedule,
-  type PinnedContextDigest,
-  resolveEffectiveApprovalMode,
-  type ScheduledAiTask,
-  type ScheduledInstructionDriftPolicy,
-  WORKSPACE_AI_ENGINE_VERSION,
-  type WorkspaceAgentAccessLevel,
-  type WorkspaceAiApprovalMode,
-  type WorkspaceContextPage,
-  type WorkspaceContextPageKind,
-  type WorkspaceMemberRole,
-  type WorkspaceSearchHit,
-} from './workspace-01';
-export {
-  compileWorkspaceAiContext,
-  computeNextCronRunMs,
-  computeWorkspacePageContentSha256,
-  getUtcDayKey,
-  parseCronSchedule,
-  resolveEffectivePageAgentAccess,
-  sanitizeWorkspaceInstructionText,
-} from './workspace-02';
-export {
-  evaluateSearchOrAskQuery,
-  planScheduledAiTaskRun,
-} from './workspace-03';
-export {
   type BuildWorkspaceAiContextPagesOptions,
   buildWorkspaceAiContextPages,
   classifyWorkspaceAiTurnError,
@@ -142,3 +92,6 @@ export {
   type WorkspaceAiToolsField,
   type WorkspaceAiTurnErrorOutcome,
 } from './session';
+export * from './access';
+export * from './context';
+export * from './scheduling';

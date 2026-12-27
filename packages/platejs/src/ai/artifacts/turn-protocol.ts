@@ -1,9 +1,9 @@
 import type {
   AgentArtifactDescriptor,
   AgentPermissionTier,
-  ReviewCommentChip,
-  WordDiffSpan,
-} from './artifacts-01';
+} from './permissions';
+import type { ReviewCommentChip } from './review';
+import type { WordDiffSpan } from './word-diff';
 
 /** Path of integer child indices into a Plate document tree. */
 export type ArtifactPath = readonly number[];

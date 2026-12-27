@@ -1,11 +1,11 @@
-import type { WorkspaceAiAttachmentPayload } from './attachments';
 import type {
   PageAgentAccessSettings,
   PageAgentGrant,
   WorkspaceAgentAccessLevel,
   WorkspaceAiApprovalMode,
   WorkspaceMemberRole,
-} from './workspace-01';
+} from './access';
+import type { WorkspaceAiAttachmentPayload } from './attachments';
 
 /** Composer modes that reshape a Workspace AI turn's instructions and tools. */
 export const WORKSPACE_AI_CHAT_MODES = [

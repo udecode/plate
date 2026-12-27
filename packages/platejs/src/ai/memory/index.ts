@@ -9,14 +9,8 @@ export {
   computeSaltedMemoryDigest,
   deriveAuthoritativeMemoryTaint,
   EMPTY_MEMORY_DIGEST_SHA256,
-  type ForkThreadBranchInput,
-  type ForkThreadBranchResult,
   MAX_ACTIVE_MEMORIES_PER_SCOPE,
-  MAX_BRANCH_DEPTH,
-  MAX_BRANCH_LABEL_CHARS,
   MAX_MEMORY_CONTENT_CHARS,
-  MAX_MEMORY_IMPORT_BYTES,
-  MAX_MEMORY_IMPORT_ITEMS,
   MAX_MEMORY_LABEL_CHARS,
   MAX_MEMORY_TAG_CHARS,
   MAX_MEMORY_TAGS,
@@ -27,22 +21,9 @@ export {
   MAX_PROJECT_FILES,
   MAX_PROJECT_INSTRUCTIONS_CHARS,
   MAX_PROJECT_NAME_CHARS,
-  MAX_RECALL_RESULTS,
-  MAX_SEARCH_TOKENS,
-  MAX_THREAD_BRANCHES,
-  type MemoryImportCandidate,
-  type MemoryImportParseResult,
-  type MemoryImportRejectedItem,
   type MemoryPayloadDigestInput,
-  type MemoryPromptBlockInput,
-  type MemoryPromptEnvelope,
   type MemoryProvenance,
-  type MemoryRecallOptions,
   type MemoryScopeBinding,
-  type MemoryScreenFinding,
-  type MemoryScreenFindingCategory,
-  type MemoryScreenInput,
-  type MemoryScreenResult,
   type MemorySourceKind,
   type MemoryStatus,
   type MemoryTaintInput,
@@ -53,25 +34,11 @@ export {
   normalizeMemoryScopeBinding,
   normalizeMemoryTags,
   requiresHumanConfirmation,
-  type SanitizedProjectInstructions,
-  type ScoredMemoryRecall,
   stripInvisibleAndControlChars,
-  type ThreadBranchArtifactState,
-  type ThreadBranchNode,
-  type ThreadBranchTreeItem,
-} from './memory-01';
-export {
-  buildSafeFts5MatchQuery,
-  extractMemorySearchTokens,
-  recallMemoriesLexical,
-  sanitizeProjectInstructions,
-  screenMemoryContent,
-} from './memory-02';
-export {
-  buildMemoryPromptBlock,
   buildMemoryTombstoneDigest,
-  buildThreadBranchTree,
-  forkThreadBranch,
-  getThreadBranchLineage,
-  parseImportedMemories,
-} from './memory-03';
+} from './entries';
+export * from './branches';
+export * from './memory-import';
+export * from './recall';
+export * from './prompt';
+export * from './screening';

@@ -24,6 +24,9 @@
   "references": [
     {
       "path": "./edge-cron.json"
+    },
+    {
+      "path": "./engine-kit.json"
     }
   ]
 }

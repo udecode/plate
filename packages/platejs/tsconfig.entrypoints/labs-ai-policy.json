@@ -24,6 +24,9 @@
   "references": [
     {
       "path": "./ai-prompt.json"
+    },
+    {
+      "path": "./engine-kit.json"
     }
   ]
 }

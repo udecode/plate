@@ -18,16 +18,22 @@ export const platejsEntrypointsAF = {
     )
   ),
   'ai/artifacts': headless(
-    directory('ai/artifacts', ['ai/prompt'], [], { edgeSafe: true })
+    directory('ai/artifacts', ['ai/prompt', 'engine-kit'], [], {
+      edgeSafe: true,
+    })
   ),
   'ai/automations': headless(
     directory('ai/automations', ['edge-cron', 'edge-crypto'], [], {
       edgeSafe: true,
     })
   ),
-  'ai/blocks': headless(directory('ai/blocks', [], [], { edgeSafe: true })),
+  'ai/blocks': headless(
+    directory('ai/blocks', ['engine-kit'], [], { edgeSafe: true })
+  ),
   'ai/memory': headless(
-    directory('ai/memory', ['edge-crypto'], [], { edgeSafe: true })
+    directory('ai/memory', ['edge-crypto', 'engine-kit'], [], {
+      edgeSafe: true,
+    })
   ),
   'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
   'ai/react': client(
@@ -43,9 +49,13 @@ export const platejsEntrypointsAF = {
   'ai/research': headless(
     directory('ai/research', ['edge-crypto'], [], { edgeSafe: true })
   ),
-  'ai/starter': headless(directory('ai/starter', [], [], { edgeSafe: true })),
+  'ai/starter': headless(
+    directory('ai/starter', ['engine-kit'], [], { edgeSafe: true })
+  ),
   'ai/workspace': headless(
-    directory('ai/workspace', ['edge-cron'], [], { edgeSafe: true })
+    directory('ai/workspace', ['edge-cron', 'engine-kit'], [], {
+      edgeSafe: true,
+    })
   ),
   authored: headless(directory('authored', ['core', 'labs/lens', 'sync'], [])),
   'authored/react': client(
@@ -242,10 +252,10 @@ export const platejsEntrypointsAF = {
     )
   ),
   'labs/ai/canvas': headless(
-    directory('ai/canvas', [], [], { edgeSafe: true })
+    directory('ai/canvas', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/ai/policy': headless(
-    directory('ai/policy', ['ai/prompt'], [], { edgeSafe: true })
+    directory('ai/policy', ['ai/prompt', 'engine-kit'], [], { edgeSafe: true })
   ),
   'labs/approvals': headless(
     directory('approvals', ['engine-kit'], [], { edgeSafe: true })

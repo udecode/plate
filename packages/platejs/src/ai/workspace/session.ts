@@ -1,3 +1,4 @@
+import type { PageAgentAccessSettings, PageAgentGrant } from './access';
 import {
   formatWorkspaceAiClientError,
   isWorkspaceAiMissingKeyError,
@@ -7,11 +8,7 @@ import {
   type WorkspaceAiPageAgentAccessResponse,
   type WorkspaceAiToolResult,
 } from './client';
-import type {
-  PageAgentAccessSettings,
-  PageAgentGrant,
-  WorkspaceContextPage,
-} from './workspace-01';
+import type { WorkspaceContextPage } from './context';
 
 /** Minimal message shape inspected by the Workspace AI thread-list runtime. */
 export type WorkspaceAiThreadMessageLike = Readonly<{

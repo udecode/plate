@@ -42,7 +42,11 @@
     },
     "source-hash:partition:ai-artifacts": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:ai-prompt", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:ai-prompt",
+        "source-hash:partition:engine-kit",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/ai/artifacts/**",
         "!src/**/*.spec.*",
@@ -72,7 +76,7 @@
     },
     "source-hash:partition:ai-blocks": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/ai/blocks/**",
         "!src/**/*.spec.*",
@@ -87,6 +91,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-crypto",
+        "source-hash:partition:engine-kit",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -148,7 +153,7 @@
     },
     "source-hash:partition:ai-starter": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/ai/starter/**",
         "!src/**/*.spec.*",
@@ -161,7 +166,11 @@
     },
     "source-hash:partition:ai-workspace": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:edge-cron", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:edge-cron",
+        "source-hash:partition:engine-kit",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/ai/workspace/**",
         "!src/**/*.spec.*",
@@ -770,7 +779,7 @@
     },
     "source-hash:partition:labs-ai-canvas": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/ai/canvas/**",
         "!src/**/*.spec.*",
@@ -783,7 +792,11 @@
     },
     "source-hash:partition:labs-ai-policy": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:ai-prompt", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:ai-prompt",
+        "source-hash:partition:engine-kit",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/ai/policy/**",
         "!src/**/*.spec.*",

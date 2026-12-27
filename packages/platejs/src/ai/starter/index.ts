@@ -5,16 +5,12 @@ export {
   type AgentStarterThread,
   type AgentStarterWorkspaceAction,
   type AgentStarterWorkspaceState,
-  canonicalizeStarterJson,
-  computeCanonicalSha256Hex,
   deriveTenantRoomDocumentId,
-  fromAskUserToolInput,
   isAgentStarterAccessMode,
   isAgentStarterArtifactKind,
   mapStarterAccessToSyncAccess,
   resolveAgentStarterModel,
   type RoomOwnedArtifactRecord,
-  sanitizeStarterThreadTitle,
   type SnapshotOwnedArtifactRecord,
   STARTER_SCHEMA_VERSION,
   type StarterArtifactCheckpoint,
@@ -24,22 +20,27 @@ export {
   type StarterChatMessage,
   type StarterChatTraceEntry,
   type StarterChatTurnMeta,
-  type StarterChatTurnRequest,
   type StarterInkPayload,
   type StarterInkStroke,
   type StarterPendingQuestionnaire,
-  type StarterQuestionnaireSpec,
-  type StarterQuestionnaireSubmission,
   type StarterSyncAccess,
   type StarterTablePayload,
   type StarterTableRow,
-  validateStarterId,
-} from './starter-01';
-export {
   buildMitChatbotTemplateUpgradePlan,
   createInitialStarterWorkspace,
   reduceAgentStarterWorkspace,
+} from './workspace';
+export {
+  canonicalizeStarterJson,
+  computeCanonicalSha256Hex,
+  sanitizeStarterThreadTitle,
+  validateStarterId,
+} from './validation';
+export {
+  fromAskUserToolInput,
+  type StarterQuestionnaireSpec,
+  type StarterQuestionnaireSubmission,
   toAskUserToolOutput,
   validateQuestionnaireSubmission,
-  validateStarterChatTurnRequest,
-} from './starter-02';
+} from './questionnaire';
+export * from './chat-turn';
