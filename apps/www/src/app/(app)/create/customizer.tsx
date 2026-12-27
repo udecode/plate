@@ -11,7 +11,11 @@ import { useTheme } from 'next-themes';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import type { PlateCreateConfig } from '@/lib/plate-create';
+import {
+  getPlateCreatePreset,
+  PLATE_DEFAULT_CREATE_CONFIG,
+  type PlateCreateConfig,
+} from '@/lib/plate-create';
 import {
   ensureExternalFontStylesheets,
   LOCAL_FONT_DEPENDENCIES,
@@ -62,6 +66,12 @@ export function Customizer({
   const { resolvedTheme } = useTheme();
   const siteDark = useMounted() && resolvedTheme === 'dark';
   const { more, primary } = getPickerRows({ config, siteDark, theme });
+  const canReset =
+    config.base !== PLATE_DEFAULT_CREATE_CONFIG.base ||
+    config.editor !== PLATE_DEFAULT_CREATE_CONFIG.editor ||
+    config.rtl !== PLATE_DEFAULT_CREATE_CONFIG.rtl ||
+    getPlateCreatePreset(config) !==
+      getPlateCreatePreset(PLATE_DEFAULT_CREATE_CONFIG);
   const [locked, setLocked] = React.useState<ReadonlySet<CreateLockField>>(
     () => new Set()
   );
@@ -212,6 +222,8 @@ export function Customizer({
           <SheetBackdrop className="bg-black/50" />
           <SheetContent className="dark flex max-h-[85dvh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-card-foreground shadow-lg ring-1 ring-border outline-none">
             <MobileCustomizeSheet
+              canReset={canReset}
+              canUndo={canUndo}
               config={config}
               locked={locked}
               more={more}
@@ -225,7 +237,12 @@ export function Customizer({
               }}
               onPick={onPick}
               onRandomize={actions.randomize}
+              onReset={() => {
+                setSheetOpen(false);
+                actions.setResetOpen(true);
+              }}
               onToggleLock={toggleLock}
+              onUndo={onUndo}
               rows={primary}
             />
           </SheetContent>

@@ -24,11 +24,33 @@ import { BaseEditorKit } from '../src/registry/components/editor/plugins-static'
 
 const plugins = [...BaseEditorKit, AuthoredPlugin];
 
-// The saved document holds its suggestions, so the authors start from what
-// rejecting all of them leaves.
+// Build from the accepted projection with a clean Rollout & Review paragraph
+// so re-running this script is idempotent and every suggestion reads cleanly
+// whether accepted or rejected.
 const base = projectAuthoredDocument(richTextEditorValue, {
   projection: 'accepted',
-}).document.children;
+}).document.children.map((node, index) =>
+  index === 3
+    ? {
+        id: 'fill.5',
+        type: 'paragraph',
+        children: [
+          {
+            text: 'Ship webhooks to staging first. Deprecate legacy polling endpoints and flag breaking changes in ',
+          },
+          {
+            id: 'fill.6',
+            type: 'link',
+            url: '/docs/comment',
+            children: [{ text: 'release notes' }],
+          },
+          {
+            text: ' and migration guides before GA. Keep payloads enabled by default.',
+          },
+        ],
+      }
+    : node
+);
 
 const withFixedNow = <T>(at: number, run: () => T): T => {
   const realNow = Date.now;
@@ -49,15 +71,14 @@ const bob = withFixedNow(1_789_665_010_637, () => {
     userId: 'ai',
   });
   current.update((tx) => {
-    const offset = 'Ship webhooks to staging first, enable  and deprecate '
-      .length;
+    const offset = 'Ship webhooks to staging first. Deprecate '.length;
 
     authoredPropose(tx);
     textDelete(tx, {
       at: {
         anchor: { offset, path: [3, 0] },
         focus: {
-          offset: offset + 'polling endpoints'.length,
+          offset: offset + 'legacy '.length,
           path: [3, 0],
         },
       },
@@ -92,6 +113,12 @@ const editor = withFixedNow(1_789_665_010_655, () => {
   });
   current.update((tx) => {
     authoredPropose(tx);
+    textInsert(tx, ' with ', {
+      at: {
+        offset: 'Ship webhooks to staging first'.length,
+        path: [3, 0],
+      },
+    });
     nodesInsert(
       tx,
       {
@@ -101,13 +128,13 @@ const editor = withFixedNow(1_789_665_010_655, () => {
       },
       {
         at: {
-          offset: 'Ship webhooks to staging first, enable '.length,
-          path: [3, 0],
+          offset: ' with '.length,
+          path: [3, 1],
         },
       }
     );
-    textInsert(tx, ' with exponential backoff', {
-      at: { offset: 0, path: [3, 2] },
+    textInsert(tx, ' and exponential backoff', {
+      at: { offset: 0, path: [3, 3] },
     });
   });
   return current;
@@ -125,9 +152,23 @@ const threads = richTextEditorComments.threads.map((thread) => {
       };
 });
 
+const rolloutNode = valueGet(editor).children[3];
+if (!rolloutNode || !('children' in rolloutNode)) {
+  throw new Error('Failed to locate Rollout & Review paragraph [3]');
+}
+const releaseNotesIndex = rolloutNode.children.findIndex(
+  (child) => 'id' in child && child.id === 'fill.6'
+);
+if (releaseNotesIndex === -1) {
+  throw new Error('Failed to locate release notes link in paragraph [3]');
+}
+
 const discussion1 = encodeCommentAnchor(editor, {
-  anchor: { path: [3, 6, 0], offset: 0 },
-  focus: { path: [3, 7], offset: ' and migration guides'.length },
+  anchor: { path: [3, releaseNotesIndex, 0], offset: 0 },
+  focus: {
+    path: [3, releaseNotesIndex + 1],
+    offset: ' and migration guides'.length,
+  },
 });
 if (!discussion1) {
   throw new Error('Failed to encode rich text editor discussion1 anchor');

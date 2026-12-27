@@ -60,20 +60,31 @@ export const richTextEditorValue: EditorDocumentValue = {
       ],
     },
     {
-      type: 'paragraph',
       id: 'fill.5',
+      type: 'paragraph',
       children: [
         {
-          text: 'Ship webhooks to staging first, enable ',
+          text: 'Ship webhooks to staging first',
+        },
+        {
+          authored: [
+            {
+              at: 1_789_665_010_655,
+              author: 'user',
+              change: 'sug_user_2',
+              kind: 'insert',
+            },
+          ],
+          text: ' with ',
         },
         {
           type: 'link',
           url: '/docs/suggestion',
           authored: [
             {
-              at: 1_789_665_010_655,
+              at: 1_789_665_010_656,
               author: 'user',
-              change: 'authored_user_89459d3accc0',
+              change: 'sug_user_2',
               kind: 'insert',
             },
           ],
@@ -82,48 +93,48 @@ export const richTextEditorValue: EditorDocumentValue = {
               text: 'batch retries',
               authored: [
                 {
-                  at: 1_789_665_010_656,
+                  at: 1_789_665_010_657,
                   author: 'user',
-                  change: 'authored_user_89459d3accc0',
+                  change: 'sug_user_2',
                   kind: 'insert',
                 },
               ],
             },
           ],
-          id: '9833efa6-5662-4d55-8736-aa78ee49e1a9.0',
+          id: 'e969f08d-6e97-4375-a41f-84db6bdea8b2.0',
         },
         {
           authored: [
             {
-              at: 1_789_665_010_657,
+              at: 1_789_665_010_658,
               author: 'user',
-              change: 'authored_user_89459d3accc0',
+              change: 'sug_user_2',
               kind: 'insert',
             },
           ],
-          text: ' with exponential backoff',
+          text: ' and exponential backoff',
         },
         {
-          text: ' and deprecate ',
+          text: '. Deprecate ',
         },
         {
-          text: 'polling endpoints',
+          text: 'legacy ',
           authored: [
             {
               at: 1_789_665_010_637,
               author: 'ai',
-              change: 'authored_ai_1bbe739ab75a',
+              change: 'sug_ai_1',
               kind: 'delete',
             },
           ],
         },
         {
-          text: '. Flag breaking changes in ',
+          text: 'polling endpoints and flag breaking changes in ',
         },
         {
+          id: 'fill.6',
           type: 'link',
           url: '/docs/comment',
-          id: 'fill.6',
           children: [
             {
               text: 'release notes',
@@ -138,7 +149,7 @@ export const richTextEditorValue: EditorDocumentValue = {
             {
               at: 1_789_665_010_644,
               author: 'user',
-              change: 'authored_user_1d2582ae82d0',
+              change: 'sug_user_1',
               kind: 'insert',
             },
           ],
@@ -1109,7 +1120,7 @@ export const richTextEditorComments: SavedComments = {
       excerpt: 'HMAC-signed',
       userId: 'ai',
       target: {
-        id: 'authored_user_1d2582ae82d0',
+        id: 'sug_user_1',
         type: 'change',
       },
       messages: [
@@ -1151,17 +1162,17 @@ export const richTextEditorComments: SavedComments = {
     discussion1: {
       end: {
         elementId: 'fill.5',
-        offset: 170,
+        offset: 173,
       },
       quote: {
         exact: 'release notes and migration guides',
-        prefix: 'oints. Flag breaking changes in ',
+        prefix: 'ts and flag breaking changes in ',
         suffix: ' before GA. Keep HMAC-signed pay',
       },
-      revision: 'doc:6d4b992f3b8779f9',
+      revision: 'doc:94556fa292938450',
       start: {
         elementId: 'fill.5',
-        offset: 136,
+        offset: 139,
       },
     },
   },

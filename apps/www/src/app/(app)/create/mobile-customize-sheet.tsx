@@ -21,6 +21,8 @@ import {
 } from './customizer-rows';
 
 export function MobileCustomizeSheet({
+  canReset,
+  canUndo,
   config,
   locked,
   more,
@@ -28,9 +30,13 @@ export function MobileCustomizeSheet({
   onOpenPreset,
   onPick,
   onRandomize,
+  onReset,
   onToggleLock,
+  onUndo,
   rows,
 }: {
+  canReset: boolean;
+  canUndo: boolean;
   config: PlateCreateConfig;
   locked: ReadonlySet<CreateLockField>;
   more: readonly PickerRow[];
@@ -38,7 +44,9 @@ export function MobileCustomizeSheet({
   onOpenPreset: () => void;
   onPick: (patch: CreatePatch) => void;
   onRandomize: () => void;
+  onReset: () => void;
   onToggleLock: (field: CreateLockField) => void;
+  onUndo: () => void;
   rows: readonly PickerRow[];
 }) {
   const [drill, setDrill] = React.useState<string | null>(null);
@@ -207,18 +215,40 @@ export function MobileCustomizeSheet({
     <>
       <div className="flex items-center justify-between gap-2">
         <SheetTitle className="text-base font-semibold">Customize</SheetTitle>
-        <SheetClose
-          render={
-            <Button
-              className="pointer-coarse:min-h-11"
-              size="sm"
-              type="button"
-              variant="ghost"
-            />
-          }
-        >
-          Done
-        </SheetClose>
+        <div className="flex items-center gap-0.5">
+          <Button
+            className="pointer-coarse:min-h-11"
+            disabled={!canUndo}
+            onClick={onUndo}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Undo
+          </Button>
+          <Button
+            className="pointer-coarse:min-h-11"
+            disabled={!canReset}
+            onClick={onReset}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Reset
+          </Button>
+          <SheetClose
+            render={
+              <Button
+                className="pointer-coarse:min-h-11"
+                size="sm"
+                type="button"
+                variant="ghost"
+              />
+            }
+          >
+            Done
+          </SheetClose>
+        </div>
       </div>
       <div className="flex flex-col gap-1.5">
         {rows.map((row) => {
