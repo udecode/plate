@@ -829,7 +829,8 @@
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/features/board/**",
+        "src/board/**",
+        "!src/board/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -847,7 +848,7 @@
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/subpaths/board/react/**",
+        "src/board/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1792,8 +1793,8 @@
         "!src/ai/canvas/**",
         "!src/ai/policy/**",
         "!src/approvals/**",
-        "!src/features/board/**",
-        "!src/subpaths/board/react/**",
+        "!src/board/**",
+        "!src/board/react/**",
         "!src/calc/**",
         "!src/citations/**",
         "!src/compiler/**",
@@ -2921,6 +2922,13 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:test-inputs:labs-board": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/features/table/lib/__tests__/waitForSyncCondition.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:test-inputs:lock": {
       "cache": true,
       "dependsOn": [],
@@ -2977,6 +2985,8 @@
         "$TURBO_ROOT$/packages/platejs/src/ai/workspace/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/approvals/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/authored/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/board/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/board/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/calc/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/citations/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/compiler/index.ts",
@@ -2992,7 +3002,6 @@
         "$TURBO_ROOT$/packages/platejs/src/emailpress/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/explainer/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/ai/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/features/board/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/comments/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/comments/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/features/database/automations/index.ts",
@@ -3031,7 +3040,6 @@
         "$TURBO_ROOT$/packages/platejs/src/static/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/ai/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/authored/react/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/subpaths/board/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/code-block-codemirror/react/external-text-stage.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/code-block-codemirror/react/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/subpaths/dnd/react/index.ts",
@@ -4391,14 +4399,18 @@
         "source-hash:partition:sync-server",
         "source-hash:partition:test",
         "source-hash:partition:upload",
-        "source-hash:test-harness"
+        "source-hash:test-harness",
+        "source-hash:test-inputs:labs-board"
       ],
       "inputs": [
-        "src/features/board/**",
-        "test/features/board/**",
-        "test/features/board.*",
-        "test/features/board-*",
-        "src/features/table/lib/__tests__/waitForSyncCondition.ts"
+        "src/board/**",
+        "!src/board/react/**",
+        "test/board/**",
+        "test/board.*",
+        "test/board-*",
+        "!test/board/react/**",
+        "!test/board/react.*",
+        "!test/board/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4426,10 +4438,10 @@
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/subpaths/board/react/**",
-        "test/subpaths/board/react/**",
-        "test/subpaths/board/react.*",
-        "test/subpaths/board/react-*",
+        "src/board/react/**",
+        "test/board/react/**",
+        "test/board/react.*",
+        "test/board/react-*",
         "src/features/table/lib/__tests__/waitForSyncCondition.ts"
       ],
       "env": [
@@ -5591,8 +5603,8 @@
         "!src/ai/canvas/**",
         "!src/ai/policy/**",
         "!src/approvals/**",
-        "!src/features/board/**",
-        "!src/subpaths/board/react/**",
+        "!src/board/**",
+        "!src/board/react/**",
         "!src/calc/**",
         "!src/citations/**",
         "!src/compiler/**",
@@ -5811,12 +5823,12 @@
         "!test/approvals/**",
         "!test/approvals.*",
         "!test/approvals-*",
-        "!test/features/board/**",
-        "!test/features/board.*",
-        "!test/features/board-*",
-        "!test/subpaths/board/react/**",
-        "!test/subpaths/board/react.*",
-        "!test/subpaths/board/react-*",
+        "!test/board/**",
+        "!test/board.*",
+        "!test/board-*",
+        "!test/board/react/**",
+        "!test/board/react.*",
+        "!test/board/react-*",
         "!test/calc/**",
         "!test/calc.*",
         "!test/calc-*",

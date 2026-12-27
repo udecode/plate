@@ -1,0 +1,19 @@
+import { BoardPlugin as CoreBoardPlugin } from '..';
+import { nodeViews } from '../../react/plate-view-nodes';
+import { withReactExtensions } from '../../react/react-facets';
+import { provideViewFeature } from '../../react/view-features';
+
+export {
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardGeoPlugin,
+  BoardImagePlugin,
+  BoardNotePlugin,
+  BoardStrokePlugin,
+  BoardTextPlugin,
+} from '..';
+
+/** React plugin for interactive whiteboard canvas blocks. */
+export const BoardPlugin =
+  /*#__PURE__*/
+  withReactExtensions(CoreBoardPlugin, () => [provideViewFeature(nodeViews())]);

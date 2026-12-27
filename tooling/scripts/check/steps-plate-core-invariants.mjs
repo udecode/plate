@@ -139,10 +139,10 @@ export const plateCoreInvariantSteps = [
     cores: 1,
     invariant:
       'Board shortcut decoding, single-Window composedPath routing, Shadow DOM/modal clipboard bridge lifecycle and capability gates, immediate key recovery, and held-nudge/mode state machines hold with zero leaks.',
-    fix: "Fix packages/platejs/src/subpaths/board/react/; debug with pnpm check:board-keyboard-invariants --case='<id>' or --seed=<n>",
+    fix: "Fix packages/platejs/src/board/react/; debug with pnpm check:board-keyboard-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/platejs/scripts/board-keyboard-invariants.ts',
-      'packages/platejs/src/subpaths/board/react/'
+      'packages/platejs/src/board/react/'
     ),
   },
   {

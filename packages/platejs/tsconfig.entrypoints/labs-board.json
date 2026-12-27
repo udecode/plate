@@ -12,13 +12,14 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/labs-board.tsbuildinfo"
   },
   "exclude": [
+    "../src/board/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/features/board/**/*"],
+  "include": ["../src/board/**/*"],
   "references": [
     {
       "path": "./core.json"

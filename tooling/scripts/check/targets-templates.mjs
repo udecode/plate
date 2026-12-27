@@ -339,7 +339,7 @@ const TEMPLATE_SCHEMA_COMPAT_PLATE_PREFIXES = [
 const TEMPLATE_SCHEMA_COMPAT_PLATE_EXACT = new Set([
   'packages/platejs/package.json',
   'packages/platejs/src/core/index.ts',
-  'packages/platejs/src/features/board/boardShape.internal.ts',
+  'packages/platejs/src/board/boardShape.internal.ts',
   'packages/platejs/src/react/index.ts',
   'packages/platejs/src/subpaths/root/base.ts',
   'packages/platejs/src/subpaths/root/index.ts',

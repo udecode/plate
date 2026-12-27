@@ -87,11 +87,9 @@
       "platejs/labs/approvals": [
         "../../packages/platejs/src/approvals/index.ts"
       ],
-      "platejs/labs/board": [
-        "../../packages/platejs/src/features/board/index.ts"
-      ],
+      "platejs/labs/board": ["../../packages/platejs/src/board/index.ts"],
       "platejs/labs/board/react": [
-        "../../packages/platejs/src/subpaths/board/react/index.ts"
+        "../../packages/platejs/src/board/react/index.ts"
       ],
       "platejs/labs/calc": ["../../packages/platejs/src/calc/index.ts"],
       "platejs/labs/citations": [

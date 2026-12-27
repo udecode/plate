@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/board/react/**/*"],
+  "include": ["../src/board/react/**/*"],
   "references": [
     {
       "path": "./core.json"
@@ -37,9 +37,6 @@
     },
     {
       "path": "./root.json"
-    },
-    {
-      "path": "./spatial.json"
     },
     {
       "path": "./static.json"

@@ -30,7 +30,7 @@ SOFTWARE.
 
 ## Excalidraw
 
-`platejs` includes the segment and ellipse intersection tests in `src/features/board/boardArrow.internal.ts`, adapted from [Excalidraw](https://github.com/excalidraw/excalidraw)'s `@excalidraw/math`. Excalidraw is distributed under the MIT License:
+`platejs` includes the segment and ellipse intersection tests in `src/board/boardArrow.internal.ts`, adapted from [Excalidraw](https://github.com/excalidraw/excalidraw)'s `@excalidraw/math`. Excalidraw is distributed under the MIT License:
 
 ```text
 MIT License
@@ -58,7 +58,7 @@ SOFTWARE.
 
 ## perfect-freehand
 
-`platejs` includes the pen stroke path and simulated pressure helpers in `src/features/board/penStroke.internal.ts` and `src/ink/penStroke.internal.ts`, adapted from [perfect-freehand](https://github.com/steveruizok/perfect-freehand). The board and ink input draw their pen strokes with it. perfect-freehand is distributed under the MIT License:
+`platejs` includes the pen stroke path and simulated pressure helpers in `src/board/penStroke.internal.ts` and `src/ink/penStroke.internal.ts`, adapted from [perfect-freehand](https://github.com/steveruizok/perfect-freehand). The board and ink input draw their pen strokes with it. perfect-freehand is distributed under the MIT License:
 
 ```text
 MIT License
