@@ -1,5 +1,27 @@
 import { invariantStep, runsScript } from './affected.mjs';
 
+const uiFocusScriptAffected = runsScript(
+  'apps/www/scripts/ui-focus-invariants.tsx',
+  'apps/www/scripts/ui-focus-invariants/',
+  'apps/www/scripts/styles-toolbar-invariants-dom.ts',
+  'apps/plite/src/app/examples/plite/_examples/linting.tsx',
+  'apps/www/src/registry/components/editor/align-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/basic-nodes.tsx',
+  'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/comment.tsx',
+  'apps/www/src/registry/components/editor/discussion.tsx',
+  'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+  'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/mark-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
+  'apps/www/src/registry/components/editor/upload.tsx',
+  'apps/www/src/registry/examples/version-history-demo.tsx',
+  'packages/platejs/src/dom/create-dom.ts',
+  'packages/platejs/src/dom/create-leaf.ts',
+  'packages/platejs/src/dom/dom-tree.ts',
+  'packages/platejs/src/dom/mount-port.ts'
+);
+
 export const plateUiInvariantSteps = [
   {
     name: 'styles-toolbar-invariants',
@@ -21,26 +43,19 @@ export const plateUiInvariantSteps = [
   {
     name: 'ui-focus-invariants',
     cores: 1,
+    land: true,
+    light: true,
     run: 'bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx',
-    light:
-      'bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx --light',
     invariant:
-      'Editor-coupled UI controls (version-history Restore/Restore selected, discussion CommentComposer submit/cancel, UploadElement cancel/embed, Plite linting Apply first fix, and toolbar buttons) never orphan focus onto document.body, detached nodes, or disabled buttons.',
-    fix: "Restore focus to the owning editor, active composer, or restored slot control; debug with pnpm check:ui-focus-invariants --case='<id>'",
-    affected: runsScript(
-      'apps/www/scripts/ui-focus-invariants.tsx',
-      'apps/www/scripts/ui-focus-invariants/',
-      'apps/www/scripts/styles-toolbar-invariants-dom.ts',
-      'apps/plite/src/app/examples/plite/_examples/linting.tsx',
-      'apps/www/src/registry/components/editor/align-toolbar-button.tsx',
-      'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
-      'apps/www/src/registry/components/editor/comment.tsx',
-      'apps/www/src/registry/components/editor/discussion.tsx',
-      'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
-      'apps/www/src/registry/components/editor/mark-toolbar-button.tsx',
-      'apps/www/src/registry/components/editor/upload.tsx',
-      'apps/www/src/registry/examples/version-history-demo.tsx'
-    ),
+      'Editor-coupled UI controls (version-history Restore/Restore selected, discussion CommentComposer submit/cancel, UploadElement cancel/embed, Plite linting Apply first fix, toolbar buttons, and FloatingToolbar selection/Alt+F10/Escape/yield across compact plain-text and wrapped DOM) never orphan focus onto document.body, detached nodes, or disabled buttons, and editor specs never scrape [data-editor-string] wrappers instead of resolveDOMPoint/resolveDOMRange.',
+    fix: "Restore focus to the owning editor/control or replace [data-editor-string] queries with resolveDOMPoint/resolveDOMRange from platejs; debug with pnpm check:ui-focus-invariants --case='<id>'",
+    affected: (files, retargeted) =>
+      uiFocusScriptAffected(files, retargeted) ||
+      files.some((file) =>
+        /^apps\/www\/src\/registry\/components\/editor\/[^/]+\.spec\.tsx?$/u.test(
+          file
+        )
+      ),
   },
   {
     name: 'callout-ui-invariants',
