@@ -420,7 +420,7 @@ function PeerPane({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
         <Editor
           aria-busy={status.connection === 'opening'}
           aria-label={`${peer.name} collaborative editor`}
-          className="size-full px-5 pt-4 pb-6 text-sm leading-relaxed sm:px-6 lg:pb-8 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
+          className="min-h-full w-full px-5 pt-4 pb-6 text-sm leading-relaxed sm:px-6 lg:pb-8 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
           variant="none"
         />
       </EditorContainer>

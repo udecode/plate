@@ -226,7 +226,7 @@ function WorkspaceQueryPanel() {
               <EditorContainer className="min-h-0 flex-1">
                 <Editor
                   aria-label="Workspace document"
-                  className="size-full px-5 pt-4 pb-8 text-sm leading-relaxed sm:px-8 [&_h1]:mt-0"
+                  className="min-h-full w-full px-5 pt-4 pb-8 text-sm leading-relaxed sm:px-8 [&_h1]:mt-0"
                   variant="none"
                 />
               </EditorContainer>

@@ -304,7 +304,7 @@ export default function SupertagsDemo() {
                 <EditorContainer className="min-h-0 sm:flex-1 sm:overflow-y-auto">
                   <Editor
                     aria-label="Workspace document"
-                    className="size-full px-3.5 pt-3.5 pb-4 text-sm leading-relaxed sm:px-8 [&_blockquote]:my-1.5 [&_blockquote]:text-xs [&_blockquote]:text-muted-foreground [&_h1]:mt-0 [&_h1]:text-2xl [&_h3]:mt-2.5 [&_h3]:mb-1 [&_h3]:text-sm"
+                    className="min-h-full w-full px-3.5 pt-3.5 pb-4 text-sm leading-relaxed sm:px-8 [&_blockquote]:my-1.5 [&_blockquote]:text-xs [&_blockquote]:text-muted-foreground [&_h1]:mt-0 [&_h1]:text-2xl [&_h3]:mt-2.5 [&_h3]:mb-1 [&_h3]:text-sm"
                     variant="none"
                   />
                 </EditorContainer>

@@ -182,7 +182,7 @@ export function RichTextEditor({
             <EditorContainer className="h-full min-h-[300px]">
               <Editor
                 aria-label="Rich text editor"
-                className="size-full px-4 py-4 text-base sm:px-5 sm:text-sm [&>:first-child]:mt-0"
+                className="min-h-full w-full px-4 py-4 text-base sm:px-5 sm:text-sm [&>:first-child]:mt-0"
                 placeholder={placeholder}
                 variant="none"
               />

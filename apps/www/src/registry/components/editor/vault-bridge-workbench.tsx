@@ -2269,7 +2269,7 @@ export function VaultBridgeWorkbench({
             <EditorContainer>
               <Editor
                 aria-label={`${note.name} note`}
-                className="size-full px-4 pt-5 pb-10 text-sm leading-relaxed sm:px-8 [&_h1]:mt-0 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-5 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold"
+                className="min-h-full w-full px-4 pt-5 pb-10 text-sm leading-relaxed sm:px-8 [&_h1]:mt-0 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-5 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold"
                 variant="none"
               />
             </EditorContainer>
@@ -3077,7 +3077,7 @@ function VaultLiveMarkdownPane({
       <EditorContainer className="min-h-0 flex-1 overflow-y-auto">
         <Editor
           aria-label={`${relPath} live preview`}
-          className="size-full px-4 py-3 text-sm leading-relaxed"
+          className="min-h-full w-full px-4 py-3 text-sm leading-relaxed"
           variant="none"
         />
       </EditorContainer>
