@@ -1,5 +1,26 @@
 # platejs
 
+## 54.0.0-beta.182
+
+### Patch Changes
+
+- [`12b3172`](https://github.com/udecode/plate/commit/12b3172d07ddcd16e6b463e8741abc22670ebfcb) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Enforce `maxErrorRatio` and `root` options in `relocateTextQuoteAnchor` and `relocateTextQuoteAnchorInNodes`, supporting bounded Levenshtein fuzzy recovery when `maxErrorRatio > 0` and strict fail-closed exact matching when `maxErrorRatio: 0`.
+  - Implement `mapSelectionBookmark` over canonical `mapPoint` and preserve named `root` across `createSelectionBookmark`, `mapSelectionBookmark`, and `resolveSelectionBookmark`.
+  - Return the final resolved location from `anchor.release()`.
+
+- [`211b755`](https://github.com/udecode/plate/commit/211b755794502d9ed7a90d331c69d34fb6157d1c) by [@zbeyens](https://github.com/zbeyens) – Prevent `NodeSelectionDrag` marquee edge auto-scroll from scrolling opposite to the active vertical drag direction
+
+- [`1f1297e`](https://github.com/udecode/plate/commit/1f1297eb14759c47966bdecb2ca4b9b72e4ee785) by [@zbeyens](https://github.com/zbeyens) – Fix `PaginationSurface` introspector equality so `startAt`, `showOnFirstPage`, and section page-number updates propagate to headers, footers, TOC, and cross-references
+
+- [`218d403`](https://github.com/udecode/plate/commit/218d4035df900fa1df743ebff18e46b86ea65a6d) by [@zbeyens](https://github.com/zbeyens) – Fix virtualized paged editing past page 1, zoom measurement drift, scroll anchoring, and mounted-to-virtualized margin parity. Improve long-document pagination speed with uniform line-grid probing, DOM-free split caches, and synchronous exclusion re-projection on slot mount. Fix split table row inflation, multi-paragraph cell splits, footnote-overlap checks in tables and multi-column layouts, section header/footer inheritance, and DOCX list import after consecutive page breaks.
+
+- [`becb3fe`](https://github.com/udecode/plate/commit/becb3fe174fd2cab02ca5c88a94490ffa5403bb2) by [@zbeyens](https://github.com/zbeyens) –
+  - Remove unused `defineFacetSlot`, `FacetSlot`, `FacetPrecedence`, `EditorStateRecordsApi`, `EditorTransactionRecordsApi`, and `EditorTransactionSpecBuilder` exports from `platejs` and `platejs/core` (use `defineFacet` and `definePluginCompartment`).
+  - Forward `policy` (`history`, `tags`, `origin`) and preserve selection in `useSetStateField`, and scope `useStateFieldValue` per field key via `commit.dirtyStateKeys` (covering shared, local persisted, and local runtime state fields).
+  - Enforce `tx.setField` no-op suppression, mutable value clone isolation, `history: 'ignore'` filtering, `persist.version` validation, and `defineLens({ stateFields })` confinement across `shared-state` and local runtime state fields.
+
 ## 54.0.0-beta.181
 
 ### Patch Changes
