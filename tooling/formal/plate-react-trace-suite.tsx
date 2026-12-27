@@ -6,6 +6,7 @@ import React from 'react';
 import { checkF01 } from './trace-suite/check-f01-activity';
 import { checkF02 } from './trace-suite/check-f02-readonly';
 import { checkF03 } from './trace-suite/check-f03-ssr-hydration';
+import { checkF04 } from './trace-suite/check-f04-mark-portals';
 import { checkF05, checkF07 } from './trace-suite/check-f05-f07-hooks';
 import { checkF06 } from './trace-suite/check-f06-hydration-pins';
 import {
@@ -63,6 +64,11 @@ async function main() {
       name: 'First-publication consistency (R-408) + StrictMode SSR hydration',
     },
     {
+      fn: () => checkF04(traces),
+      id: 'F-04',
+      name: 'ReactMarkPortals flush-pushed sync (0 MutationObserver) + SSR getServerSnapshot',
+    },
+    {
       fn: () => checkF05(traces),
       id: 'F-05',
       name: 'usePluginState inline selector Object.is stability',
@@ -70,7 +76,7 @@ async function main() {
     {
       fn: () => checkF06(),
       id: 'F-06',
-      name: 'onSyncHoles slow-path holeStore notification',
+      name: 'onSyncHoles notification + 5 pin classes + park/hydrate hysteresis',
     },
     {
       fn: () => checkF07(),

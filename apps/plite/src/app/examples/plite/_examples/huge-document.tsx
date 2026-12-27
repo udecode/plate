@@ -160,6 +160,21 @@ const HugeDocumentExample = () => {
     [config.showSelectedHeadings]
   );
 
+  const virtualized = useMemo(
+    () =>
+      config.renderingMode === 'virtualized'
+        ? {
+            estimatedBlockSize: config.virtualizedEstimatedBlockSize,
+            overscan: config.virtualizedOverscan,
+          }
+        : false,
+    [
+      config.renderingMode,
+      config.virtualizedEstimatedBlockSize,
+      config.virtualizedOverscan,
+    ]
+  );
+
   const editable = isRendering ? (
     <div>Rendering&hellip;</div>
   ) : (
@@ -178,6 +193,7 @@ const HugeDocumentExample = () => {
         spellCheck
         features={stages}
         style={editableStyle}
+        virtualized={virtualized}
       />
     </EditorRoot>
   );

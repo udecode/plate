@@ -85,6 +85,5 @@
   "./table": "features/table/index.ts",
   "./table/react": "subpaths/table/react/index.ts",
   "./test": "test/index.ts",
-  "./upload": "features/upload/index.ts",
-  "./virtualized": "subpaths/virtualized/react/index.ts"
+  "./upload": "features/upload/index.ts"
 }

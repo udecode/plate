@@ -68,6 +68,7 @@ const PLATE_CORE_ENGINE_PREFIXES = [
   'packages/platejs/src/dom/',
   'packages/platejs/src/history/',
   'packages/platejs/src/react/',
+  'packages/platejs/src/subpaths/decorations/react/',
   'packages/platejs/src/subpaths/editor/react/',
   'packages/platejs/src/subpaths/roots/',
   'packages/platejs/src/subpaths/anchors/react/',

@@ -6,7 +6,6 @@ import {
   decorationFacet,
   definePlugin,
   type Descendant,
-  domLeafSpecFacet,
   type Editor,
   isTextNode,
   nodeTexts,
@@ -19,7 +18,12 @@ import {
   valueGet,
 } from 'platejs';
 import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
-import { useViewStore } from 'platejs/react';
+import {
+  EditorLeaf,
+  type EditorLeafProps,
+  markView,
+  useViewStore,
+} from 'platejs/react';
 import {
   EditorLeaf as EditorStaticLeaf,
   type EditorLeafProps as EditorStaticLeafProps,
@@ -82,11 +86,15 @@ export const createOfferLetter = (): Value => [
   ),
 ];
 
-const REDACTION_LEAF_SPEC = {
-  attrs: { 'data-redacted': 'true' },
-  className:
-    'rounded-[3px] bg-zinc-950 [box-decoration-break:clone] px-1 py-px text-transparent transition-colors selection:bg-zinc-700 selection:text-zinc-100 hover:bg-zinc-900 hover:text-zinc-200 dark:bg-zinc-100 dark:text-transparent dark:hover:bg-zinc-200 dark:hover:text-zinc-900',
-} as const;
+function RedactionLeaf(props: EditorLeafProps<typeof RedactionPlugin>) {
+  return (
+    <EditorLeaf
+      {...props}
+      attributes={{ ...props.attributes, 'data-redacted': 'true' }}
+      className="rounded-[3px] bg-zinc-950 [box-decoration-break:clone] px-1 py-px text-transparent transition-colors selection:bg-zinc-700 selection:text-zinc-100 hover:bg-zinc-900 hover:text-zinc-200 dark:bg-zinc-100 dark:text-transparent dark:hover:bg-zinc-200 dark:hover:text-zinc-900"
+    />
+  );
+}
 
 function RedactionStaticLeaf(
   props: EditorStaticLeafProps<typeof RedactionPlugin>
@@ -208,9 +216,7 @@ export const BlackoutKit = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   RedactionPlugin,
-  provide(domLeafSpecFacet, (marks) =>
-    marks[RedactionPlugin.key] ? REDACTION_LEAF_SPEC : {}
-  ),
+  markView({ component: RedactionLeaf, mark: RedactionPlugin.key }),
   ScanHighlightPlugin,
   InkPlugin,
   provide(slotFacet, {

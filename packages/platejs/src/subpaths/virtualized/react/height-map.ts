@@ -1,4 +1,4 @@
-import type { Descendant } from '../../../core';
+import { type Descendant, isElementNode, isTextNode } from '../../../core';
 import { measureNodeUtf16AndBytes } from '../../../core/chunk-list';
 
 const LEAF_TARGET = 32;
@@ -446,4 +446,109 @@ export class HeightMap {
     const middle = buildFromHeights(insertedHeights, insertedNodes);
     this.root = joinTrees(joinTrees(left, middle), right);
   }
+}
+
+/** Viewport scroll anchor capturing an element's top offset and device pixel ratio. */
+export interface ScrollAnchor {
+  readonly dpr: number;
+  readonly element: HTMLElement;
+  readonly viewportTop: number;
+}
+
+/** Captures the first visible element relative to the scroll viewport before layout writes. */
+export function getScrollAnchor(
+  scrollEl: HTMLElement | null,
+  editable: HTMLElement,
+  excludeEls?: ReadonlySet<Element>,
+  minBlockIndex = 0
+): ScrollAnchor | null {
+  if (!scrollEl || scrollEl.scrollTop <= 0) return null;
+  const scrollBox = scrollEl.getBoundingClientRect?.();
+  if (!scrollBox || scrollBox.height <= 0) return null;
+  const dpr = scrollEl.ownerDocument.defaultView?.devicePixelRatio || 1;
+  let bestEl: HTMLElement | null = null;
+  let bestOrder = Number.POSITIVE_INFINITY;
+  let bestTop = 0;
+  for (const child of editable.children) {
+    const el = child as HTMLElement;
+    if (
+      el.style.display === 'none' ||
+      el.getAttribute('data-virtual-spacer') === 'true' ||
+      excludeEls?.has(el)
+    ) {
+      continue;
+    }
+    const rect = el.getBoundingClientRect?.();
+    if (!rect || rect.height <= 0) continue;
+    if (rect.bottom > scrollBox.top + 1) {
+      const inner =
+        el.getAttribute('data-virtual-slot') === 'true' &&
+        el.getAttribute('data-editor-node') !== 'element' &&
+        !el.hasAttribute('data-widget-key')
+          ? (el.firstElementChild as { __edBlockIdx?: number } | null)
+          : (el as { __edBlockIdx?: number });
+      const blockIdx =
+        typeof inner?.__edBlockIdx === 'number'
+          ? inner.__edBlockIdx
+          : undefined;
+      if (blockIdx !== undefined && blockIdx < minBlockIndex) continue;
+      const order = blockIdx !== undefined ? blockIdx : rect.top;
+      if (order < bestOrder) {
+        bestOrder = order;
+        bestEl = el;
+        bestTop = rect.top;
+      }
+    }
+  }
+  return bestEl ? { dpr, element: bestEl, viewportTop: bestTop } : null;
+}
+
+/** Restores the anchored element's exact viewport offset with device-pixel rounding. */
+export function scrollFix(
+  scrollEl: HTMLElement | null,
+  anchor: ScrollAnchor | null
+): void {
+  if (
+    !scrollEl ||
+    !anchor ||
+    !anchor.element.isConnected ||
+    anchor.element.style.display === 'none'
+  ) {
+    return;
+  }
+  const rect = anchor.element.getBoundingClientRect?.();
+  if (!rect || (rect.height <= 0 && rect.top === 0)) return;
+  const rawDelta = rect.top - anchor.viewportTop;
+  const snapped = Math.round(rawDelta * anchor.dpr) / anchor.dpr;
+  if (Math.abs(snapped) < 0.5 / anchor.dpr) return;
+  if (typeof scrollEl.scrollBy === 'function') {
+    scrollEl.scrollBy({ behavior: 'instant' as ScrollBehavior, top: snapped });
+  } else {
+    scrollEl.scrollTop += snapped;
+  }
+}
+
+/** Estimates a block node's rendered pixel height from its text and line breaks. */
+export function estimateBlockHeight(
+  node: Descendant,
+  charsPerLine = 80,
+  lineHeightPx = 24
+): number {
+  let textLen = 0;
+  let explicitLines = 1;
+  const walk = (n: Descendant) => {
+    if (isTextNode(n)) {
+      textLen += n.text.length;
+      for (let i = 0; i < n.text.length; i += 1) {
+        if (n.text.charCodeAt(i) === 10) explicitLines += 1;
+      }
+    } else if (isElementNode(n)) {
+      for (const child of n.children) walk(child);
+    }
+  };
+  walk(node);
+  const wrappedLines = Math.ceil(textLen / Math.max(20, charsPerLine));
+  const lines = Math.max(1, explicitLines, wrappedLines);
+  const extra = isElementNode(node) && node.type.startsWith('h') ? 16 : 8;
+  return lines * lineHeightPx + extra;
 }

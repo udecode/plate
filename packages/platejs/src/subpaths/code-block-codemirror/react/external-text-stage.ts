@@ -1,4 +1,3 @@
-import { subscribeEditableDomMutations } from '../../../dom/observer';
 import type { ViewFeature } from '../../../react/view-features';
 import { attachViewInteractions } from '../../../react/view-interactions';
 import { externalTextHost } from './external-text-host';
@@ -41,12 +40,19 @@ export function externalText(options?: {
       };
       sync();
       queueMicrotask(sync);
-      const stopMutations = subscribeEditableDomMutations(view.editable, sync);
+      const win = view.editable.ownerDocument.defaultView;
+      const MO =
+        win?.MutationObserver ??
+        (typeof MutationObserver !== 'undefined'
+          ? MutationObserver
+          : undefined);
+      const observer = MO ? new MO(sync) : null;
+      observer?.observe(view.editable, { childList: true, subtree: true });
       const stopReveal = externalTextHost.attachReveal(view);
       return () => {
         disposed = true;
         stopReveal();
-        stopMutations();
+        observer?.disconnect();
         for (const unreg of registered.values()) unreg();
         registered.clear();
       };

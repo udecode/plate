@@ -526,11 +526,6 @@
       "import": "./dist/upload/index.js",
       "default": "./dist/upload/index.js"
     },
-    "./virtualized": {
-      "types": "./dist/virtualized/index.d.ts",
-      "import": "./dist/virtualized/index.js",
-      "default": "./dist/virtualized/index.js"
-    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -586,7 +581,6 @@
     "test:partition:ai-research": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-research",
     "test:partition:ai-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-starter",
     "test:partition:ai-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-workspace",
-    "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored",
     "test:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored-react",
     "test:partition:callout": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs callout",
     "test:partition:column": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs column",

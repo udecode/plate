@@ -11,6 +11,7 @@ import {
 } from '../../../tooling/scripts/oracle-assertions';
 import {
   childrenGet,
+  type Commit,
   createEditor,
   createView,
   decorationFacet,
@@ -18,15 +19,12 @@ import {
   type Descendant,
   DOMHostPort,
   inputRuleFacet,
-  mapPath,
-  mapPoint,
   nodeKey,
   override,
   type Path,
   type Point,
   provide,
-  setEditorReadOnly,
-  type Step,
+  type TextSelection,
 } from '../src/core';
 import { InsertText } from '../src/core/commands';
 import { capabilityFacet } from '../src/core/facets';
@@ -44,19 +42,20 @@ import {
 } from '../src/dom/editing-host';
 import { createForeignSurfaceRegistry } from '../src/dom/foreign-surface';
 import { getDocumentHostDispatcher } from '../src/dom/host/dispatcher';
+import {
+  createCompositionLease,
+  mapCompositionCommit,
+  setCompositionLease,
+  syncCompositionPin,
+} from '../src/dom/ime-runtime';
 import { mountEditor } from '../src/dom/mount';
 import {
   getInlineDecorationHostStore,
   resolveDecoratorRefreshBlocks,
   runtimeDecoratorOps,
 } from '../src/dom/mount-decorators';
-import {
-  createDOMObserver,
-  ignoreEditableDomMutations,
-  subscribeEditableDomMutations,
-} from '../src/dom/observer';
 import { registerClosedShadowRoot } from '../src/dom/platform';
-import { createSlotPinRegistry } from '../src/dom/render/reconciler-core';
+import { createSlotPinRegistry } from '../src/dom/reconciler';
 import {
   descOwned,
   isAnyMountedRootEditableFocused,
@@ -96,7 +95,6 @@ const createRng = (initialSeed: number) => {
 };
 
 let casesRun = 0;
-const pendingMicrotaskChecks: Array<() => void> = [];
 
 const runCase = (name: string, fn: () => void) => {
   if (selectedCase && !name.includes(selectedCase)) return;
@@ -223,8 +221,8 @@ runCase('style-layers', () => {
     assertReached('style-layers:virtual-restore', reachedRestore);
     assertReached('style-layers:authored-win', reachedAuthoredWin);
 
-    // Live linear mount: must preserve pagination `--editor-page-gap` across redraws.
-    const checkLinearStylePreservation = (corruptCssText: boolean) => {
+    // Live linear virtualize: must preserve pagination `--editor-page-gap` across redraws.
+    const checkLinearVirtualize = (corruptCssText: boolean) => {
       const editor = createEditor({
         plugins: [ParagraphPlugin],
         initialValue: {
@@ -233,7 +231,12 @@ runCase('style-layers', () => {
       });
       const host = doc.createElement('div');
       doc.body.appendChild(host);
-      const view = mountEditor(host, editor);
+      const view = mountEditor(host, editor, {
+        estimatedBlockSize: 32,
+        overscan: 2,
+        viewportHeightPx: 160,
+        virtualize: true,
+      });
       try {
         const blk = view.getBlockElement(0);
         assert.ok(blk, '[LAW-STYLE-LINEAR-VIRTUALIZE] mounted block 0');
@@ -241,24 +244,24 @@ runCase('style-layers', () => {
         setRuntimeStyle(blk, 'chrome', { position: 'relative' });
         assert.equal(
           blk.style.position,
-          'relative',
-          '[LAW-STYLE-LINEAR-VIRTUALIZE] chrome position:relative applies cleanly'
+          'absolute',
+          '[LAW-STYLE-LINEAR-VIRTUALIZE] virtual position:absolute must beat chrome position:relative'
         );
         setRuntimeStyle(blk, 'chrome', { position: null });
         assert.equal(
           blk.style.position,
-          '',
-          '[LAW-STYLE-LINEAR-VIRTUALIZE] clearing chrome position restores empty position'
+          'absolute',
+          '[LAW-STYLE-LINEAR-VIRTUALIZE] clearing chrome position must preserve virtual position:absolute'
         );
         if (corruptCssText) {
-          blk.style.cssText = 'position:relative;top:0';
+          blk.style.cssText = 'position:absolute;top:0';
         } else {
           view.flush({ blockIndices: [0] });
         }
         assert.equal(
           blk.style.getPropertyValue('--editor-page-gap'),
           '24px',
-          '[LAW-STYLE-LINEAR-VIRTUALIZE] --editor-page-gap must survive redraw'
+          '[LAW-STYLE-LINEAR-VIRTUALIZE] --editor-page-gap must survive virtual redraw'
         );
       } finally {
         view.destroy();
@@ -267,11 +270,11 @@ runCase('style-layers', () => {
       }
     };
 
-    checkLinearStylePreservation(false);
+    checkLinearVirtualize(false);
     assertCalibration(
       'style-layers:cssText-clobber-mutant',
       'LAW-STYLE-LINEAR-VIRTUALIZE',
-      () => checkLinearStylePreservation(true)
+      () => checkLinearVirtualize(true)
     );
   });
 });
@@ -547,89 +550,209 @@ runCase('focus-target-authority', () => {
 
 runCase('ime-fsm-and-pins', () => {
   const rng = createRng(selectedSeed ?? 20_261_227);
-  const steps = isLight ? 40 : 120;
+  const steps = isLight ? 60 : 200;
 
   withHappyDom((_win, doc) => {
-    // 1. DOMObserver ignore() suppresses reconciler writes while preserving pre-existing queue mutations
-    //    and notifying browser subscribers (`seenFromBrowser > 0`).
-    const obsHost = doc.createElement('div');
-    obsHost.textContent = 'seed';
-    doc.body.appendChild(obsHost);
-    const observer = createDOMObserver();
-    let seenFromReconciler = 0;
-    let seenFromBrowser = 0;
-    const stopSub = subscribeEditableDomMutations(
-      obsHost,
-      (records, fromReconciler) => {
-        if (!records.length) return;
-        if (fromReconciler) seenFromReconciler += records.length;
-        else seenFromBrowser += records.length;
-      }
-    );
-    observer.connect(obsHost);
-    try {
-      const checkIgnore = (useIgnore: boolean) => {
-        const textNode = obsHost.firstChild as Text;
-        if (useIgnore) {
-          observer.ignore(() => {
-            textNode.data = 'reconciled';
-          });
-        } else {
-          textNode.data = 'reconciled';
-        }
-        const leaked = observer.takeMutations();
-        assert.equal(
-          leaked.length,
-          0,
-          '[LAW-DOM-OBSERVER-IGNORE] reconciler writes inside ignore() must never leak into takeMutations()'
-        );
-      };
-      checkIgnore(true);
+    const editable = doc.createElement('div');
+    doc.body.appendChild(editable);
+    const pins = createSlotPinRegistry();
+    const slotView = {
+      clearPins: pins.clearPins,
+      getBlockElement: () => null,
+      getMountedCount: () => 0,
+      isPinned: pins.isPinned,
+      mountAll: () => {},
+      patchBlock: () => {},
+      pinBlock: pins.pinBlock,
+      unpinBlock: pins.unpinBlock,
+    };
+
+    const lease = createCompositionLease();
+    const range = (a: Point, f = a): TextSelection => ({
+      anchor: a,
+      focus: f,
+      kind: 'text',
+    });
+
+    let reachedLeafDelete = false;
+    let reachedBlockDelete = false;
+    let reachedBlockShift = false;
+    let reachedRejected = false;
+    let reachedNodePhase = false;
+
+    const assertLeaseInvariants = (ctx: string) => {
       assert.equal(
-        seenFromReconciler,
-        0,
-        '[LAW-DOM-OBSERVER-IGNORE] reconciler notifications must defer to microtask like native MutationObserver'
+        lease.active,
+        lease.phase === 'text' || lease.phase === 'node',
+        `[LAW-IME-FSM-TRANSITIONS] active/phase mismatch (${ctx})`
       );
-      assertCalibration(
-        'ime-fsm:ignore-leak-mutant',
-        'LAW-DOM-OBSERVER-IGNORE',
-        () => checkIgnore(false)
-      );
-
-      // Regression: pre-existing browser mutations before ignore() must survive in queue.
-      const textNode = obsHost.firstChild as Text;
-      textNode.data = 'before-ignore';
-      observer.ignore(() => {
-        obsHost.setAttribute('data-ignored-chrome', '1');
-      });
-      const surviving = observer.takeMutations();
-      assert.ok(
-        surviving.length > 0 &&
-          surviving.every((r) => r.type === 'characterData'),
-        '[LAW-DOM-OBSERVER-IGNORE-QUEUE] mutations queued before ignore() must survive while ignored writes are dropped'
-      );
-
-      textNode.data = 'typed';
-      const browserRecs = observer.takeMutations();
-      assert.ok(
-        browserRecs.length > 0,
-        '[LAW-DOM-OBSERVER-JOURNAL] real DOM text mutation must journal into takeMutations()'
-      );
-      pendingMicrotaskChecks.push(() => {
+      if (lease.active && lease.parentPath) {
         assert.ok(
-          seenFromBrowser > 0,
-          '[LAW-DOM-OBSERVER-SUBSCRIBER] browser mutations must notify subscribeEditableDomMutations with fromReconciler=false'
+          lease.blockIndex >= 0,
+          `[LAW-IME-FSM-TRANSITIONS] active lease with live parentPath must have non-negative blockIndex (${ctx})`
         );
-        stopSub();
-      });
-      assertReached('dom-observer:ignore-and-journal', true);
-    } finally {
-      observer.disconnect();
-      obsHost.remove();
+      } else {
+        assert.equal(
+          lease.blockIndex,
+          -1,
+          `[LAW-IME-FSM-TRANSITIONS] inactive or detached lease must clear blockIndex (${ctx})`
+        );
+      }
+    };
+
+    for (let i = 0; i < steps; i += 1) {
+      const action = rng.int(7);
+      if (action === 0) {
+        const blk = rng.int(4);
+        setCompositionLease(lease, slotView, true, {
+          offset: 2,
+          path: [blk, 0],
+        });
+        assert.equal(lease.phase, 'text');
+        assert.equal(pins.isPinned(blk, 'composition'), true);
+      } else if (action === 1) {
+        const blk = rng.int(4);
+        setCompositionLease(
+          lease,
+          slotView,
+          true,
+          { offset: 0, path: [blk, 0] },
+          'node'
+        );
+        reachedNodePhase = true;
+        assert.equal(lease.phase, 'node');
+        assert.equal(pins.isPinned(blk, 'composition'), true);
+      } else if (action === 2 && !lease.active) {
+        lease.phase = 'rejected';
+        reachedRejected = true;
+        setCompositionLease(lease, slotView, false);
+        assert.equal(
+          lease.phase,
+          'rejected',
+          '[LAW-IME-FSM-TRANSITIONS] rejected phase stays rejected across inactive sync'
+        );
+      } else if (action === 3 && lease.active && lease.blockIndex > 0) {
+        const before = lease.blockIndex;
+        const commit = {
+          steps: [
+            {
+              index: 0,
+              insert: [p('inserted')],
+              kind: 'spliceChildren',
+              path: [],
+              removed: [],
+            },
+          ],
+        } as unknown as Commit;
+        mapCompositionCommit(lease, null, commit, undefined, range);
+        syncCompositionPin(slotView, lease.blockIndex);
+        reachedBlockShift = true;
+        assert.equal(
+          lease.blockIndex,
+          before + 1,
+          '[LAW-IME-FSM-TRANSITIONS] remote insert before must shift blockIndex +1'
+        );
+        assert.equal(pins.isPinned(before + 1, 'composition'), true);
+      } else if (action === 4 && lease.active && lease.startPoint) {
+        const blk = lease.blockIndex;
+        const commit = {
+          steps: [
+            {
+              index: 0,
+              insert: [],
+              kind: 'spliceChildren',
+              path: [blk],
+              removed: [{ text: 'old' }],
+            },
+          ],
+        } as unknown as Commit;
+        mapCompositionCommit(lease, null, commit, undefined, range);
+        reachedLeafDelete = true;
+        assert.equal(
+          lease.startPoint,
+          null,
+          '[LAW-IME-LEAF-DELETE-PIN] leaf deletion must map startPoint to null'
+        );
+        assert.equal(
+          lease.blockIndex,
+          blk,
+          '[LAW-IME-LEAF-DELETE-PIN] deleting text leaf must keep composing block pinned via parentPath'
+        );
+      } else if (action === 5 && lease.active) {
+        const blk = lease.blockIndex;
+        const commit = {
+          steps: [
+            {
+              index: blk,
+              insert: [],
+              kind: 'spliceChildren',
+              path: [],
+              removed: [p('gone')],
+            },
+          ],
+        } as unknown as Commit;
+        mapCompositionCommit(lease, null, commit, undefined, range);
+        syncCompositionPin(slotView, lease.blockIndex);
+        reachedBlockDelete = true;
+        assert.equal(
+          lease.active,
+          true,
+          '[LAW-IME-FSM-TRANSITIONS] remote full-block deletion keeps active browser IME session until compositionend'
+        );
+        assert.equal(
+          lease.blockIndex,
+          -1,
+          '[LAW-IME-FSM-TRANSITIONS] remote full-block deletion clears pinned blockIndex'
+        );
+        assert.equal(pins.firstPin('composition'), -1);
+      } else {
+        lease.phase = 'idle';
+        setCompositionLease(lease, slotView, false);
+        assert.equal(pins.firstPin('composition'), -1);
+      }
+      assertLeaseInvariants(`step=${i} action=${action}`);
     }
 
-    // 2. Randomized IME FSM invariants on live mountEditor (text/node/rejected phases,
-    //    remote edit preservation, block shift, leaf delete pin survival, block delete pin clearing).
+    assertReached('ime-fsm:leaf-delete-pin', reachedLeafDelete);
+    assertReached('ime-fsm:block-delete-deactivate', reachedBlockDelete);
+    assertReached('ime-fsm:block-shift', reachedBlockShift);
+    assertReached('ime-fsm:rejected-phase', reachedRejected);
+    assertReached('ime-fsm:node-phase', reachedNodePhase);
+
+    const checkLeafDeletePin = (
+      resolveBlockIndex: (l: typeof lease) => number
+    ) => {
+      const target = createCompositionLease();
+      setCompositionLease(target, slotView, true, {
+        offset: 1,
+        path: [2, 0],
+      });
+      const commit = {
+        steps: [
+          {
+            index: 0,
+            insert: [],
+            kind: 'spliceChildren',
+            path: [2],
+            removed: [{ text: 'y' }],
+          },
+        ],
+      } as unknown as Commit;
+      mapCompositionCommit(target, null, commit, undefined, range);
+      assert.equal(
+        resolveBlockIndex(target),
+        2,
+        '[LAW-IME-LEAF-DELETE-PIN] expected block 2 to stay pinned'
+      );
+    };
+    checkLeafDeletePin((l) => l.blockIndex);
+    assertCalibration(
+      'ime-fsm:leaf-delete-drops-pin-mutant',
+      'LAW-IME-LEAF-DELETE-PIN',
+      () =>
+        checkLeafDeletePin((l) => (l.startPoint ? l.startPoint.path[0] : -1))
+    );
+
     let nodeDecoSyncCalls = 0;
     const decoPlugin = definePlugin({
       build: () => [
@@ -651,7 +774,7 @@ runCase('ime-fsm-and-pins', () => {
     });
     const ed = createEditor({
       plugins: [ParagraphPlugin, decoPlugin],
-      initialValue: { children: [p('abc'), p('def'), p('ghi'), p('jkl')] },
+      initialValue: { children: [p('abc')] },
     });
     const host = doc.createElement('div');
     doc.body.appendChild(host);
@@ -671,473 +794,24 @@ runCase('ime-fsm-and-pins', () => {
       },
     });
     try {
-      // [LAW-SINGLE-DOM-OBSERVER] mounted editable routes ignore() through its single DOMObserver
+      const before = nodeDecoSyncCalls;
+      view.dom.dispatchEvent(new _win.Event('compositionstart'));
+      view.dom.dispatchEvent(
+        new _win.CompositionEvent('compositionend', { data: '' })
+      );
       assert.ok(
-        view.dom.firstElementChild?.textContent,
-        'mounted editable must render initial text'
-      );
-      ignoreEditableDomMutations(view.dom, () => {
-        const probe = doc.createElement('span');
-        probe.setAttribute('data-editor-chrome', 'true');
-        view.dom.appendChild(probe);
-        probe.remove();
-      });
-      view.focus();
-
-      let reachedNativeType = false;
-      let reachedCompCommit = false;
-      let reachedRemoteShift = false;
-      let reachedRemoteEditPreserve = false;
-      let reachedLeafDeletePin = false;
-      let reachedBlockDeleteClear = false;
-      let reachedRejectedPhase = false;
-      let reachedNodePhase = false;
-
-      // Native typing + repeated-character caret disambiguation ('aaa' -> 'aaaa' at offset 1).
-      ed.tx((tx) => {
-        tx.deleteText([0, 0], 0, 3);
-        tx.insertText([0, 0], 0, 'aaa');
-        tx.setSelection({
-          anchor: { offset: 1, path: [0, 0] },
-          focus: { offset: 1, path: [0, 0] },
-          kind: 'text',
-        });
-      });
-      const repeatEl = view.getBlockElement(0);
-      const repeatTn = repeatEl?.querySelector('[data-editor-string]')
-        ?.firstChild as Text | null;
-      assert.ok(repeatTn);
-      let recordedOffset = -1;
-      const stopRec = ed.subscribeCommit((c) => {
-        const st = c.steps.find((s) => s.kind === 'spliceText');
-        if (st && st.kind === 'spliceText') recordedOffset = st.offset;
-      });
-      view.dom.dispatchEvent(
-        new _win.InputEvent('beforeinput', {
-          bubbles: true,
-          cancelable: true,
-          data: 'a',
-          inputType: 'insertText',
-        })
-      );
-      repeatTn.data = 'aaaa';
-      doc.getSelection()?.setBaseAndExtent(repeatTn, 2, repeatTn, 2);
-      view.dom.dispatchEvent(
-        new _win.InputEvent('input', {
-          bubbles: true,
-          data: 'a',
-          inputType: 'insertText',
-        })
-      );
-      stopRec();
-      assert.equal(
-        recordedOffset,
-        1,
-        '[LAW-CARET-DISAMBIGUATION] inserting repeated char at offset 1 must emit spliceText at offset 1'
-      );
-      // Restore block 0 to 'abc'
-      ed.tx((tx) => {
-        tx.deleteText([0, 0], 0, 4);
-        tx.insertText([0, 0], 0, 'abc');
-      });
-
-      for (let i = 0; i < Math.min(steps, 12); i += 1) {
-        const blockEl = view.getBlockElement(0);
-        const textNode = blockEl?.querySelector('[data-editor-string]')
-          ?.firstChild as Text | null;
-        if (!textNode) break;
-        const ch = String.fromCharCode(97 + rng.int(26));
-        const expected = `${textNode.data}${ch}`;
-        textNode.data = expected;
-        view.dom.dispatchEvent(
-          new _win.InputEvent('input', {
-            bubbles: true,
-            data: ch,
-            inputType: 'insertText',
-          })
-        );
-        const leaf = (
-          childrenGet(ed)[0] as { children: Array<{ text: string }> }
-        ).children[0];
-        assert.equal(
-          leaf.text,
-          expected,
-          `[LAW-SPLIT-OWNERSHIP-TYPING] browser-owned text mutation must diff into model (step=${i})`
-        );
-        assert.equal(
-          view.getBlockElement(0)?.querySelector('[data-editor-string]')
-            ?.firstChild,
-          textNode,
-          `[LAW-SPLIT-OWNERSHIP-TYPING] browser-owned typing must keep Text node identity (step=${i})`
-        );
-        reachedNativeType = true;
-      }
-
-      // Regression: unattributed framework/portal/placeholder chrome DOM writes must NEVER rewrite model text.
-      const beforeChromeText = (
-        childrenGet(ed)[0] as { children: Array<{ text: string }> }
-      ).children[0].text;
-      const chromeSpan = doc.createElement('span');
-      chromeSpan.setAttribute('data-editor-placeholder', 'true');
-      chromeSpan.textContent = 'Type / for commands';
-      view.getBlockElement(0)?.appendChild(chromeSpan);
-      assert.equal(
-        (childrenGet(ed)[0] as { children: Array<{ text: string }> })
-          .children[0].text,
-        beforeChromeText,
-        '[LAW-NO-CHROME-TEXT-CORRUPTION] framework placeholder/portal DOM writes without user input must never mutate model text'
-      );
-      chromeSpan.remove();
-
-      // Regression: trailing-'\n' sentinel leaf with data-editor-length must not commit phantom newline.
-      ed.tx((tx) => {
-        tx.deleteText([0, 0], 0, beforeChromeText.length);
-        tx.insertText([0, 0], 0, 'a\n');
-        tx.setSelection({
-          anchor: { offset: 2, path: [0, 0] },
-          focus: { offset: 2, path: [0, 0] },
-          kind: 'text',
-        });
-      });
-      const nlBlock = view.getBlockElement(0);
-      const nlSpan = nlBlock?.querySelector(
-        '[data-editor-string]'
-      ) as HTMLElement | null;
-      const nlTn = nlSpan?.firstChild as Text | null;
-      assert.ok(nlSpan && nlTn);
-      assert.equal(nlSpan.getAttribute('data-editor-length'), '2');
-      assert.equal(nlTn.data, 'a\n\n');
-      nlTn.data = 'a\nb\n';
-      view.dom.dispatchEvent(
-        new _win.InputEvent('input', {
-          bubbles: true,
-          data: 'b',
-          inputType: 'insertText',
-        })
+        nodeDecoSyncCalls > before,
+        '[LAW-IME-REPAIR-DECORATOR-SYNC] compositionend repair must re-sync node decorators'
       );
       assert.equal(
-        (childrenGet(ed)[0] as { children: Array<{ text: string }> })
-          .children[0].text,
-        'a\nb',
-        '[LAW-TRAILING-NEWLINE-SENTINEL] typing in trailing-newline leaf must not commit synthetic trailing newline'
+        view.getBlockElement(0)?.getAttribute('data-ime-sync'),
+        'ok',
+        '[LAW-IME-REPAIR-DECORATOR-SYNC] node decorator attribute must survive IME repair'
       );
-
-      // Regression: insertFromPaste must preventDefault; uncancelable beforeinput must defer without double-insert.
-      const pasteEv = new _win.InputEvent('beforeinput', {
-        bubbles: true,
-        cancelable: true,
-        data: 'pasted',
-        inputType: 'insertFromPaste',
-      });
-      view.dom.dispatchEvent(pasteEv);
-      assert.equal(
-        pasteEv.defaultPrevented,
-        true,
-        '[LAW-INPUT-PASTE-PREVENT] insertFromPaste beforeinput must preventDefault'
-      );
-
-      // Randomized IME FSM phases on live editor.
-      for (let step = 0; step < Math.min(steps, 24); step += 1) {
-        const phase = step < 6 ? step : rng.int(6);
-        if (phase === 0) {
-          // Remote edit during active IME: peer prepends 'R:' while local composes '漢' -> both survive!
-          ed.tx((tx) => {
-            tx.setSelection({
-              anchor: { offset: 3, path: [1, 0] },
-              focus: { offset: 3, path: [1, 0] },
-              kind: 'text',
-            });
-          });
-          const pre = (
-            childrenGet(ed)[1] as { children: Array<{ text: string }> }
-          ).children[0].text;
-          view.dom.dispatchEvent(new _win.Event('compositionstart'));
-          ed.tx((tx) => tx.insertText([1, 0], 0, 'R:'), {
-            origin: 'sync:remote',
-            save: false,
-          });
-          const compTn = view
-            .getBlockElement(1)
-            ?.querySelector('[data-editor-string]')?.firstChild as Text | null;
-          assert.ok(compTn);
-          compTn.data = `${pre}漢`;
-          view.dom.dispatchEvent(
-            new _win.CompositionEvent('compositionend', { data: '漢' })
-          );
-          const after = (
-            childrenGet(ed)[1] as { children: Array<{ text: string }> }
-          ).children[0].text;
-          assert.equal(
-            after,
-            `R:${pre}漢`,
-            '[LAW-IME-REMOTE-PRESERVE] collaborative IME commit must preserve concurrent peer edits'
-          );
-          reachedRemoteEditPreserve = true;
-          reachedCompCommit = true;
-        } else if (phase === 1) {
-          // Remote block insert before composing block shifts blockIndex +1 and re-syncs decorators.
-          const countBefore = childrenGet(ed).length;
-          ed.tx((tx) =>
-            tx.setSelection({
-              anchor: { offset: 0, path: [1, 0] },
-              focus: { offset: 0, path: [1, 0] },
-              kind: 'text',
-            })
-          );
-          const text1 = (
-            childrenGet(ed)[1] as { children: Array<{ text: string }> }
-          ).children[0].text;
-          const decoBefore = nodeDecoSyncCalls;
-          view.dom.dispatchEvent(new _win.Event('compositionstart'));
-          ed.tx((tx) => tx.insertNodes([], 0, [p('remote-prefix')]));
-          reachedRemoteShift = true;
-          const compText = view
-            .getBlockElement(2)
-            ?.querySelector('[data-editor-string]')?.firstChild as Text | null;
-          assert.ok(compText);
-          compText.data = `${text1}字`;
-          view.dom.dispatchEvent(
-            new _win.CompositionEvent('compositionend', { data: '字' })
-          );
-          assert.equal(childrenGet(ed).length, countBefore + 1);
-          assert.equal(
-            (childrenGet(ed)[2] as { children: Array<{ text: string }> })
-              .children[0].text,
-            `${text1}字`,
-            '[LAW-IME-COMPOSITION-COMMIT] compositionend must flush live DOM text after remote block shift'
-          );
-          assert.ok(
-            nodeDecoSyncCalls > decoBefore,
-            '[LAW-IME-REPAIR-DECORATOR-SYNC] compositionend repair must re-sync node decorators'
-          );
-          assert.equal(
-            view.getBlockElement(2)?.getAttribute('data-ime-sync'),
-            'ok',
-            '[LAW-IME-REPAIR-DECORATOR-SYNC] node decorator attribute must survive IME repair'
-          );
-          // Clean up prepended block to keep doc bounded
-          ed.tx((tx) => tx.removeNodes([], 0, 1));
-        } else if (phase === 2) {
-          // Remote leaf deletion inside composing block keeps composing block pinned via parentPath.
-          ed.tx((tx) => {
-            tx.insertNodes([1], 1, [{ text: 'extra' }]);
-            tx.setSelection({
-              anchor: { offset: 0, path: [1, 1] },
-              focus: { offset: 0, path: [1, 1] },
-              kind: 'text',
-            });
-          });
-          const pinnedEl = view.getBlockElement(1);
-          view.dom.dispatchEvent(new _win.Event('compositionstart'));
-          ed.tx((tx) => tx.removeNodes([1], 1, 1), {
-            origin: 'sync:remote',
-            save: false,
-          });
-          assert.equal(
-            view.getBlockElement(1),
-            pinnedEl,
-            '[LAW-IME-LEAF-DELETE-PIN] deleting text leaf must keep composing block element pinned'
-          );
-          // While pinned, a remote edit to block 1 defers DOM patching until compositionend.
-          const defMarker = `DEF_${step}:`;
-          ed.tx((tx) => tx.insertText([1, 0], 0, defMarker), {
-            origin: 'sync:remote',
-            save: false,
-          });
-          assert.equal(
-            view.getBlockElement(1)?.textContent?.includes(defMarker),
-            false,
-            '[LAW-IME-LEAF-DELETE-PIN] pinned composing block must defer DOM patching until compositionend'
-          );
-          view.dom.dispatchEvent(
-            new _win.CompositionEvent('compositionend', { data: '' })
-          );
-          assert.equal(
-            view.getBlockElement(1)?.textContent?.includes(defMarker),
-            true,
-            '[LAW-IME-LEAF-DELETE-PIN] compositionend must unpin and repair deferred edits'
-          );
-          reachedLeafDeletePin = true;
-        } else if (phase === 3) {
-          // Remote full-block deletion clears composing pin and must NEVER revert successor block.
-          ed.tx((tx) => {
-            tx.insertNodes([], 1, [p('doomed'), p('successor-safe')]);
-            tx.setSelection({
-              anchor: { offset: 0, path: [1, 0] },
-              focus: { offset: 0, path: [1, 0] },
-              kind: 'text',
-            });
-          });
-          view.dom.dispatchEvent(new _win.Event('compositionstart'));
-          ed.tx((tx) => tx.removeNodes([], 1, 1), {
-            origin: 'sync:remote',
-            save: false,
-          });
-          // Successor block must NOT be pinned: a remote edit to successor patches DOM immediately.
-          ed.tx((tx) => tx.insertText([1, 0], 0, 'LIVE:'), {
-            origin: 'sync:remote',
-            save: false,
-          });
-          assert.equal(
-            view.getBlockElement(1)?.textContent,
-            'LIVE:successor-safe',
-            '[LAW-IME-FSM-TRANSITIONS] remote full-block deletion must clear composition pin and not repin successor'
-          );
-          view.dom.dispatchEvent(
-            new _win.CompositionEvent('compositionend', { data: 'stale' })
-          );
-          assert.equal(
-            (childrenGet(ed)[1] as { children: Array<{ text: string }> })
-              .children[0].text,
-            'LIVE:successor-safe',
-            '[LAW-IME-FSM-TRANSITIONS] compositionend after composing block delete must never overwrite successor block'
-          );
-          ed.tx((tx) => tx.removeNodes([], 1, 1));
-          reachedBlockDeleteClear = true;
-        } else if (phase === 4) {
-          // Node-selection IME phase: composing on node-selected block replaces block cleanly.
-          ed.tx((tx) => {
-            tx.insertNodes([], 1, [p('replace-me')]);
-            tx.setSelection({ kind: 'node', paths: [[1]] });
-          });
-          view.dom.dispatchEvent(new _win.Event('compositionstart'));
-          const nodeEnd = new _win.CompositionEvent('compositionend', {
-            data: '新',
-          });
-          if (nodeEnd.data !== '新') {
-            Object.defineProperty(nodeEnd, 'data', { value: '新' });
-          }
-          view.dom.dispatchEvent(nodeEnd);
-          assert.equal(
-            (childrenGet(ed)[1] as { children: Array<{ text: string }> })
-              .children[0].text,
-            '新',
-            '[LAW-IME-NODE-PHASE] node-selection composition must replace selected block cleanly'
-          );
-          ed.tx((tx) => tx.removeNodes([], 1, 1));
-          reachedNodePhase = true;
-        } else {
-          // Rejected phase: readOnly editor must reject composition without mutating model.
-          const snapBefore = (
-            childrenGet(ed)[1] as { children: Array<{ text: string }> }
-          ).children[0].text;
-          setEditorReadOnly(ed, true);
-          view.dom.dispatchEvent(new _win.Event('compositionstart'));
-          view.dom.dispatchEvent(
-            new _win.CompositionEvent('compositionend', { data: 'blocked' })
-          );
-          setEditorReadOnly(ed, false);
-          assert.equal(
-            (childrenGet(ed)[1] as { children: Array<{ text: string }> })
-              .children[0].text,
-            snapBefore,
-            '[LAW-IME-REJECTED-PHASE] readOnly composition must not mutate model'
-          );
-          reachedRejectedPhase = true;
-        }
-      }
-
-      // Calibration mutant: relying only on startPoint (instead of parentPath) drops pin on leaf delete.
-      const checkLeafDeletePin = (useParentPath: boolean) => {
-        const pins = createSlotPinRegistry();
-        let startPt: Point | null = { offset: 1, path: [2, 0] };
-        let parentP: Path | null = [2];
-        pins.pinBlock(2, 'composition');
-        const step: Step = {
-          index: 0,
-          insert: [],
-          kind: 'spliceChildren',
-          path: [2],
-          removed: [{ text: 'y' }],
-        };
-        startPt = startPt ? mapPoint(startPt, step, undefined) : null;
-        parentP = parentP ? mapPath(parentP, step, undefined) : null;
-        const resolvedIdx = useParentPath
-          ? (parentP?.[0] ?? -1)
-          : (startPt?.path[0] ?? -1);
-        assert.equal(
-          resolvedIdx,
-          2,
-          '[LAW-IME-LEAF-DELETE-PIN] expected block 2 to stay pinned'
-        );
-      };
-      checkLeafDeletePin(true);
-      assertCalibration(
-        'ime-fsm:leaf-delete-drops-pin-mutant',
-        'LAW-IME-LEAF-DELETE-PIN',
-        () => checkLeafDeletePin(false)
-      );
-
-      assertReached('ime-fsm:native-type', reachedNativeType);
-      assertReached('ime-fsm:comp-commit', reachedCompCommit);
-      assertReached('ime-fsm:remote-shift', reachedRemoteShift);
-      assertReached('ime-fsm:remote-edit-preserve', reachedRemoteEditPreserve);
-      assertReached('ime-fsm:leaf-delete-pin', reachedLeafDeletePin);
-      assertReached('ime-fsm:block-delete-deactivate', reachedBlockDeleteClear);
-      assertReached('ime-fsm:node-phase', reachedNodePhase);
-      assertReached('ime-fsm:rejected-phase', reachedRejectedPhase);
     } finally {
       view.destroy();
       host.remove();
       ed.destroy();
-    }
-
-    // 3. Regression: typing inside a decorated leaf text slice must preserve the rest of the leaf.
-    const inlineDecoPlugin = definePlugin({
-      build: () => [
-        provide(decorationFacet, {
-          decorate: (node: Descendant, nodePath: Path) =>
-            'text' in node
-              ? [
-                  {
-                    anchor: { offset: 0, path: nodePath },
-                    attrs: { class: 'hl-slice' },
-                    focus: { offset: 5, path: nodePath },
-                    kind: 'mark',
-                  },
-                ]
-              : [],
-          pluginKey: 'testDecoratedSlice',
-        }),
-      ],
-      key: 'testDecoratedSlice',
-    });
-    const decoEd = createEditor({
-      plugins: [ParagraphPlugin, inlineDecoPlugin],
-      initialValue: { children: [p('hello world')] },
-    });
-    const decoHost = doc.createElement('div');
-    doc.body.appendChild(decoHost);
-    const decoView = mountEditor(decoHost, decoEd, { runtimeDecoratorOps });
-    try {
-      decoView.focus();
-      const hl = decoView
-        .getBlockElement(0)
-        ?.querySelector('.hl-slice') as HTMLElement | null;
-      const sliceTn = hl?.firstChild as Text | null;
-      assert.ok(
-        sliceTn && sliceTn.data === 'hello',
-        '[LAW-DECORATED-SLICE-TYPING] expected decorated first slice "hello"'
-      );
-      sliceTn.data = 'hello!';
-      decoView.dom.dispatchEvent(
-        new _win.InputEvent('input', {
-          bubbles: true,
-          data: '!',
-          inputType: 'insertText',
-        })
-      );
-      assert.equal(
-        (childrenGet(decoEd)[0] as { children: Array<{ text: string }> })
-          .children[0].text,
-        'hello! world',
-        '[LAW-DECORATED-SLICE-TYPING] typing inside a decorated slice must preserve the rest of the leaf'
-      );
-      assertReached('dom-observer:decorated-slice', true);
-    } finally {
-      decoView.destroy();
-      decoHost.remove();
-      decoEd.destroy();
     }
   });
 });
@@ -1931,14 +1605,6 @@ runCase('host-dispatcher-and-witness', () => {
         const compUpd = new win.Event('compositionupdate', { bubbles: true });
         Object.defineProperty(compUpd, 'data', { value: '漢' });
         view5.dom.dispatchEvent(compUpd);
-        const blk5 = view5.getBlockElement(0);
-        const tn5 = (blk5?.querySelector('[data-editor-string]')?.firstChild ??
-          blk5?.firstChild) as Text | null;
-        assert.ok(
-          tn5 && tn5.nodeType === 3,
-          '[LAW-HOST-FIRST-EVENT-SYNC] expected text node'
-        );
-        tn5.data = 'hi漢';
         const compEnd = new win.Event('compositionend', { bubbles: true });
         Object.defineProperty(compEnd, 'data', { value: '漢' });
         view5.dom.dispatchEvent(compEnd);
@@ -2122,7 +1788,7 @@ runCase('host-dispatcher-and-witness', () => {
         );
         if (!breakTextIdentity) reachedWitnessPreserve = true;
 
-        // Split-ownership: browser autocorrect/expansion writing arbitrary text into the DOM diffs cleanly into the model.
+        // Mismatch repair: browser mutates unexpectedly during armed witness.
         const bi2 = makeTrustedInput('beforeinput', '?', tnBefore, 6);
         view.dom.dispatchEvent(bi2);
         assert.equal(bi2.defaultPrevented, false);
@@ -2132,21 +1798,21 @@ runCase('host-dispatcher-and-witness', () => {
         assert.equal(
           (childrenGet(ed)[0] as { children: Array<{ text: string }> })
             .children[0].text,
-          'hello!CORRUPT',
-          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] split-ownership DOM mutation must diff browser text into model'
+          'hello!?',
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] mismatched DOM mutation must fall back cleanly to model insert'
         );
         assert.equal(
           findTextNode(blkEl)?.data,
-          'hello!CORRUPT',
-          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] split-ownership DOM mutation must keep DOM and model synchronized'
+          'hello!?',
+          '[LAW-WITNESS-PLAIN-TEXT-AND-VETO] mismatched DOM mutation must repair DOM before paint'
         );
         if (!breakTextIdentity) reachedWitnessMismatchRepair = true;
 
-        // Stored marks must bypass browser-owned text lane via preventDefault.
+        // Stored marks must bypass witness via preventDefault.
         ed.tx((tx) => tx.setStoredMarks({ bold: true }), { save: false });
         const tnMarked = findTextNode(blkEl);
         assert.ok(tnMarked);
-        const biMark = makeTrustedInput('beforeinput', 'b', tnMarked, 13);
+        const biMark = makeTrustedInput('beforeinput', 'b', tnMarked, 7);
         view.dom.dispatchEvent(biMark);
         assert.equal(
           biMark.defaultPrevented,
@@ -2369,9 +2035,6 @@ runCase('host-dispatcher-and-witness', () => {
     );
   });
 });
-
-await Promise.resolve();
-for (const check of pendingMicrotaskChecks) check();
 
 assert.ok(
   casesRun > 0,

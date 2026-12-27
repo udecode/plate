@@ -10,7 +10,6 @@ import {
   type ViewportRect,
   walkClipChain,
 } from './clip-rect';
-import { subscribeEditableDomMutations } from './observer';
 
 export {
   clipsCssAxes,
@@ -407,30 +406,31 @@ export function bindGeometryDOMObservers({
   if (resizeTargets.size) {
     cleanups.push(observeElementResizeSet(resizeTargets, notify));
   }
-  if (includeMutations) {
+  if (includeMutations && win?.MutationObserver) {
+    const mo = new win.MutationObserver(notify);
     if (editable) {
-      cleanups.push(subscribeEditableDomMutations(editable, notify));
+      mo.observe(editable, {
+        attributes: true,
+        characterData: true,
+        childList: true,
+        subtree: true,
+      });
     }
-    if (win?.MutationObserver) {
-      const seen = new Set<Element>();
-      for (
-        let anc: Element | null = container ?? editable, depth = 0;
-        anc && anc !== doc.body && anc !== doc.documentElement && depth < 16;
-        anc = getFlatTreeParentElement(anc), depth += 1
-      ) {
-        if (anc !== editable && !seen.has(anc)) seen.add(anc);
-      }
-      if (seen.size) {
-        const mo = new win.MutationObserver(notify);
-        for (const anc of seen) {
-          mo.observe(anc, {
-            attributeFilter: ['class', 'style'],
-            attributes: true,
-          });
-        }
-        cleanups.push(() => mo.disconnect());
+    const seen = new Set<Element>();
+    for (
+      let anc: Element | null = container ?? editable, depth = 0;
+      anc && anc !== doc.body && anc !== doc.documentElement && depth < 16;
+      anc = getFlatTreeParentElement(anc), depth += 1
+    ) {
+      if (anc !== editable && !seen.has(anc)) {
+        seen.add(anc);
+        mo.observe(anc, {
+          attributeFilter: ['class', 'style'],
+          attributes: true,
+        });
       }
     }
+    cleanups.push(() => mo.disconnect());
   }
 
   listen(doc, 'scroll', notify, { capture: true, passive: true });

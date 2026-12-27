@@ -1,16 +1,16 @@
 import * as C from '../core';
-import type { LeafDecorationSpan } from '../core/dom-html-shared';
 import * as PU from '../core/plugin-utils';
 import { resolveSanitizedAttrs, serializeStyle } from '../core/render-spec';
 import { orderRangePoints as orderPts } from '../core/tx-delete';
+import type { LeafDecorationSpan } from '../html/core-html';
 import { renderDecoratedLeaf } from './decorator-inline';
 import * as DR from './decorator-runtime-cache';
 import { clampOffset, syncAttr } from './dom-tree';
-import { hasNativeCSSHighlights } from './highlights';
 import { comparePoints } from './input-helpers';
-import type { DOMSpec, HighlightRange, MountedBlockSlotView } from './types';
+import type { DOMSpec, MountedBlockSlotView } from './types';
 
 export { renderDecoratedLeaf };
+export { serializeStyle as serializeStyleAttr } from '../core/render-spec';
 export {
   buildRuntimeDecoratorPluginCtx,
   getInlineDecorationHostStore,
@@ -121,53 +121,10 @@ const readRangeEndpoints = (item: Record<string, unknown>) => {
     : null;
 };
 
-const hasPaintOnlyHighlights = (
-  entry: { readonly decorate?: unknown; readonly pluginKey?: string },
-  useHighlights: boolean
-): boolean => {
-  if (!useHighlights || !hasNativeCSSHighlights()) return false;
-  const dec = PU.asObject(entry.decorate);
-  return typeof dec?.highlights === 'function';
-};
-
-/** Collects paint-only CSS.highlights ranges from installed runtime decorators. */
-function readRuntimeHighlightRanges(
-  editor: C.Editor,
-  root: string | undefined,
-  decorators: readonly DR.RuntimeDecorator[] = C.facet(
-    editor,
-    C.decorationFacet
-  )
-): readonly HighlightRange[] {
-  if (!decorators.length) return [];
-  let out: HighlightRange[] | null = null;
-  for (const entry of decorators) {
-    if (!entry || DR.isIdleFindDecorator(editor, entry)) continue;
-    const dec = PU.asObject(entry.decorate);
-    if (typeof dec?.highlights !== 'function') continue;
-    try {
-      const items = (
-        dec.highlights as (ctx: {
-          readonly editor: C.Editor;
-          readonly root?: string;
-        }) => readonly HighlightRange[]
-      )({ editor, root });
-      if (Array.isArray(items) && items.length) {
-        out ??= [];
-        for (const item of items) out.push(item);
-      }
-    } catch {
-      // isolate decorator failures
-    }
-  }
-  return out ?? [];
-}
-
 /** Builds a `decorateTextLeaf` callback from an editor's installed runtime decorators. */
 export function createRuntimeDecorateTextLeaf(
   editor: C.Editor,
-  root?: string,
-  useHighlights = false
+  root?: string
 ): DOMSpec['decorateTextLeaf'] {
   const decorators = C.facet(editor, C.decorationFacet);
   if (!decorators.length) return undefined;
@@ -193,13 +150,7 @@ export function createRuntimeDecorateTextLeaf(
     };
     let autoIdx = 0;
     for (const entry of decorators) {
-      if (
-        !entry ||
-        DR.isIdleFindDecorator(editor, entry) ||
-        hasPaintOnlyHighlights(entry, useHighlights)
-      ) {
-        continue;
-      }
+      if (!entry || DR.isIdleFindDecorator(editor, entry)) continue;
       const batches: Array<readonly unknown[]> = [];
       const collect = (node: C.Descendant, at: C.Path) => {
         const items = DR.readDOMItems(editor, entry, node, at, root);
@@ -376,12 +327,7 @@ export function createRuntimeDecorateTextLeaf(
     return spans;
   };
   decorateFn.isActive = () =>
-    decorators.some(
-      (entry) =>
-        entry &&
-        !DR.isIdleFindDecorator(editor, entry) &&
-        !hasPaintOnlyHighlights(entry, useHighlights)
-    );
+    decorators.some((entry) => entry && !DR.isIdleFindDecorator(editor, entry));
   return decorateFn;
 }
 
@@ -533,7 +479,6 @@ function createRuntimeNodeDecoratorSync({
 export const runtimeDecoratorOps = {
   createNodeSync: createRuntimeNodeDecoratorSync,
   createTextLeaf: createRuntimeDecorateTextLeaf,
-  readHighlights: readRuntimeHighlightRanges,
   observe: DR.observeRuntimeDecorators,
   renderLeaf: renderDecoratedLeaf,
 };

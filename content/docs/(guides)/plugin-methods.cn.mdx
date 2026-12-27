@@ -330,24 +330,21 @@ export const AppGridPlugins = [
 
 ## 添加 React 绑定
 
-在所属 React entrypoint 中使用 `withReactExtensions()`（搭配 `nodeView()`、`keymap()` 和 `provide(...)`）发布可复用 Plate descriptor
+在所属 React entrypoint 中使用 `withReactExtensions()`（搭配 `nodeView()`、`markView()`、`keymap()` 和 `provide(...)`）发布可复用 Plate descriptor
 或添加 Plate-only behavior。应用用户不为设置 component 而插入转换。
 
 ```tsx title="script-plugin.tsx" showLineNumbers
-import {
-  ScriptPlugin as CoreScriptPlugin,
-  domLeafSpecFacet,
-  provide,
-} from 'platejs';
-import { withReactExtensions } from 'platejs/react';
+import { ScriptPlugin as CoreScriptPlugin } from 'platejs';
+import { EditorLeaf, markView, withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [
-  provide(domLeafSpecFacet, (marks) =>
-    marks.script
-      ? { tag: marks.script === 'sub' ? 'sub' : 'sup' }
-      : {}
-  ),
-]);
+export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [markView({ component: (props) => (
+    <EditorLeaf
+      {...props}
+      as={props.leaf['script'] === 'sub' ? 'sub' : 'sup'}
+    >
+      {props.children}
+    </EditorLeaf>
+  ), mark: CoreScriptPlugin.key })]);
 ```
 
 package 的 React owner 发布 `ScriptPlugin`；static/RSC 代码可直接在

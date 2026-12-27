@@ -1,29 +1,19 @@
-import type { HtmlRenderSpec } from '../core/dom-html-shared';
 import {
+  type CompiledPlugins,
+  type CompiledSchema,
+  type Descendant,
   domElementSpecFacet,
   domLeafSpecFacet,
   injectFacet,
-} from '../core/facets';
-import type { CompiledPlugins } from '../core/plugin-core';
-import type { CompiledSchema } from '../core/schema';
-import type { Descendant, ElementNode, NodeKey, Path } from '../core/types';
-import { renderNodeToHtml } from './core-html';
-import { sanitizeHtmlFragment } from './static-html';
-
-export interface BatchWidgetHooks {
-  readonly externalTextLabels?: Readonly<Record<string, string>>;
-  readonly hasWidgetComponent?: (element: ElementNode) => boolean;
-  readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
-  readonly renderWidgetStatic?: (
-    element: ElementNode,
-    childrenHtml: string
-  ) => string | undefined;
-  readonly widgetTypes?: () => ReadonlySet<string> | undefined;
-}
+  type NodeKey,
+} from '../core';
+import { renderNodeToHtml } from '../html/core-html';
+import { sanitizeHtmlFragment } from '../html/static-html';
+import type { DOMSpec, WidgetHoleHooks } from './types';
 
 function makeHtmlRenderOpts(
-  domSpec?: HtmlRenderSpec,
-  widgetHooks?: BatchWidgetHooks,
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
   plugins?: CompiledPlugins,
@@ -54,8 +44,8 @@ function makeHtmlRenderOpts(
 export function renderNodesBatchHtml(
   nodes: readonly Descendant[],
   startIdx: number,
-  domSpec?: HtmlRenderSpec,
-  widgetHooks?: BatchWidgetHooks,
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
   plugins?: CompiledPlugins,

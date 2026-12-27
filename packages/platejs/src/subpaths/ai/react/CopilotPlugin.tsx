@@ -14,7 +14,6 @@ import {
   slotFacet,
   subscribeEditorViewState,
 } from '../../../core';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
 import { getRootOwner } from '../../../features/ai/aiDraftRuntime.internal';
 import { BaseCopilotPlugin } from '../../../features/ai/BaseCopilotPlugin';
 import { ensureCopilotController } from '../../../features/ai/copilotController.internal';
@@ -112,23 +111,14 @@ function attachCopilotDomElement(
   const refresh = () => {
     if (!ctrl.isWritable()) ctrl.stop();
   };
-  const stopDom = subscribeEditableDomMutations(element, (records) => {
-    if (
-      records.some(
-        (r) =>
-          r.type === 'attributes' &&
-          r.target === element &&
-          (r.attributeName === 'data-readonly' ||
-            r.attributeName === 'aria-readonly' ||
-            r.attributeName === 'aria-disabled')
-      )
-    ) {
-      refresh();
-    }
+  const observer = new MutationObserver(refresh);
+  observer.observe(element, {
+    attributes: true,
+    attributeFilter: ['data-readonly', 'aria-readonly', 'aria-disabled'],
   });
   refresh();
   return () => {
-    stopDom();
+    observer.disconnect();
     unregister();
   };
 }
@@ -292,12 +282,10 @@ function CopilotWrapRoot({
   React.useEffect(() => {
     void ghostRevision;
     const editable = resolveAndSyncPortalHost();
-    if (!editable) return undefined;
-    return subscribeEditableDomMutations(editable, (records) => {
-      if (records.some((r) => r.type === 'childList')) {
-        syncPortalHostRef.current();
-      }
-    });
+    if (!editable || typeof MutationObserver === 'undefined') return undefined;
+    const observer = new MutationObserver(() => syncPortalHostRef.current());
+    observer.observe(editable, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, [ghostRevision, resolveAndSyncPortalHost]);
 
   React.useEffect(

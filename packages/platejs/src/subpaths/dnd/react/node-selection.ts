@@ -48,7 +48,6 @@ import {
 import { setRuntimeStyle } from '../../../dom/dom-tree';
 import { readDropIndicator } from '../../../dom/drag-registry';
 import { readShadowAwareSelectionPoints } from '../../../dom/foreign-surface';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
 import { caretPointFromCoords } from '../../../dom/pointer';
 import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
@@ -1103,21 +1102,18 @@ export function NodeSelectionHighlight({
     if (!selectionKey) return undefined;
     const editable = resolveEditable();
     if (!editable) return undefined;
-    return subscribeEditableDomMutations(editable, (records) => {
+    const MutationObserverCtor =
+      editable.ownerDocument.defaultView?.MutationObserver ??
+      (typeof MutationObserver === 'function' ? MutationObserver : undefined);
+    if (typeof MutationObserverCtor !== 'function') return undefined;
+    const observer = new MutationObserverCtor((records) => {
       const hasRelevantMutation = records.some(
         (record) =>
-          record.type === 'childList' ||
-          (record.type === 'attributes' &&
-            (record.attributeName === 'data-editor-node' ||
-              record.attributeName === 'data-editor-node-key' ||
-              record.attributeName === 'data-node-selection-highlight' ||
-              record.attributeName === 'data-widget-portal' ||
-              (record.attributeName === 'style' &&
-                record.target instanceof HTMLElement &&
-                record.target.style.position !== 'relative' &&
-                targetsRef.current.some(
-                  (entry) => entry.target === record.target
-                ))))
+          record.type !== 'attributes' ||
+          record.attributeName !== 'style' ||
+          (record.target instanceof HTMLElement &&
+            record.target.style.position !== 'relative' &&
+            targetsRef.current.some((entry) => entry.target === record.target))
       );
       if (!hasRelevantMutation) return;
       const nextTargets = resolveTargetsRef.current(targetRevisionRef.current);
@@ -1137,6 +1133,21 @@ export function NodeSelectionHighlight({
         setTargetRevision((rev) => rev + 1);
       }
     });
+    observer.observe(editable, {
+      attributeFilter: [
+        'data-editor-node',
+        'data-editor-node-key',
+        'data-node-selection-highlight',
+        'data-widget-portal',
+        'style',
+      ],
+      attributes: true,
+      childList: true,
+      subtree: true,
+    });
+    return () => {
+      observer.disconnect();
+    };
   }, [editor, selectionKey]);
 
   if (targets.length === 0) return null;
@@ -1291,33 +1302,26 @@ export function NodeSelectionDrag({
         frame = ownerWindow.requestAnimationFrame(() => updateSelection(true));
       };
 
-      let stopCandidateWatch: (() => void) | undefined;
-      const startCandidateWatch = () => {
-        stopCandidateWatch?.();
-        stopCandidateWatch = subscribeEditableDomMutations(
-          editable,
-          (records) => {
-            if (!gesture) return;
-            const selector = `${NS_EDITOR_ELEMENT_SELECTOR},[data-node-selection-target]`;
-            const hasCandidates = (node: Node) =>
-              node instanceof ownerWindow.Element &&
-              (node.matches(selector) || node.querySelector(selector) !== null);
-            if (
-              records.some(
-                (record) =>
-                  (record.type === 'attributes' &&
-                    record.attributeName === 'data-node-selection-target') ||
-                  (record.type === 'childList' &&
-                    [...record.addedNodes, ...record.removedNodes].some(
-                      hasCandidates
-                    ))
-              )
-            ) {
-              scheduleUpdate('candidates');
-            }
+      let candidateObserver: MutationObserver | undefined;
+      const getCandidateObserver = () =>
+        (candidateObserver ??= new ownerWindow.MutationObserver((records) => {
+          if (!gesture) return;
+          const selector = `${NS_EDITOR_ELEMENT_SELECTOR},[data-node-selection-target]`;
+          const hasCandidates = (node: Node) =>
+            node instanceof ownerWindow.Element &&
+            (node.matches(selector) || node.querySelector(selector) !== null);
+          if (
+            records.some(
+              (record) =>
+                record.type === 'attributes' ||
+                [...record.addedNodes, ...record.removedNodes].some(
+                  hasCandidates
+                )
+            )
+          ) {
+            scheduleUpdate('candidates');
           }
-        );
-      };
+        }));
 
       let sizeObserver: ResizeObserver | undefined;
       const onGeometryChange = () => {
@@ -1332,8 +1336,7 @@ export function NodeSelectionDrag({
       };
 
       const clearGesture = () => {
-        stopCandidateWatch?.();
-        stopCandidateWatch = undefined;
+        candidateObserver?.disconnect();
         sizeObserver?.disconnect();
         unsubscribeCommit?.();
         unsubscribeCommit = undefined;
@@ -1649,7 +1652,12 @@ export function NodeSelectionDrag({
         } catch {
           // Synthetic or already-released pointers cannot be captured.
         }
-        startCandidateWatch();
+        getCandidateObserver().observe(editable, {
+          attributeFilter: ['data-node-selection-target'],
+          attributes: true,
+          childList: true,
+          subtree: true,
+        });
         observeSizes(candidates);
         if (!unsubscribeCommit) {
           unsubscribeCommit = editor.subscribe((commit) => {
@@ -2262,20 +2270,20 @@ export function NodeSelectionDrag({
         }
         const targetNode = children[next];
         if (!isCandidate(targetNode)) return;
-        const target = [...parent, next];
-        const targetDom = resolveDOMNode(editor, target);
         const targetKey = plateNodeKey(editor, targetNode);
+        if (targetKey === null || targetKey === undefined) return;
+        const safeKey =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(String(targetKey))
+            : String(targetKey).replace(/["\\]/g, '\\$&');
         if (
-          !targetDom ||
-          !editable.contains(targetDom) ||
-          ((targetDom as { readonly __edNode?: unknown }).__edNode !==
-            targetNode &&
-            (targetKey == null ||
-              targetDom.getAttribute('data-editor-node-key') !==
-                String(targetKey)))
+          !editable.querySelector(
+            `${NS_EDITOR_ELEMENT_SELECTOR}[data-editor-node-key="${safeKey}"]`
+          )
         ) {
           return;
         }
+        const target = [...parent, next];
         const [from, to] = event.shiftKey
           ? [Math.min(anchorIdx, next), Math.max(anchorIdx, next)]
           : [next, next];

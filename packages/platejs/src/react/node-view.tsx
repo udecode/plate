@@ -44,19 +44,44 @@ import {
   selectionGet,
   subscribeEditorViewState,
 } from '../core';
+import type { BlockProps } from '../core/contracts';
 import { editOnly } from '../core/edit-only';
 import { getPluginStore, getPluginViewStore } from '../core/plugin-stores';
-import { isFunction, isObj, isString } from '../core/plugin-utils';
-import { VOID_TAGS } from '../core/render-spec';
+import { isObj, isString } from '../core/plugin-utils';
+import { SAFE_HTML_TAGS, VOID_TAGS } from '../core/render-spec';
 import { getTextBlockDirection } from '../core/text-direction';
 import type { DOMSpec } from '../dom';
+import { applyAttrs } from '../dom/create-leaf';
 import {
   invertWidgetChromeEditable,
   isEditableFocusedElement,
+  syncContentDOMEditable,
 } from '../dom/editing-host';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../dom/platform';
+import { toTrustedHtml } from '../dom/trusted-html';
 import type { WidgetHoleInfo } from '../dom/types';
+import {
+  blockViewPlugin,
+  defaultRenderPlaceholder,
+  detachHiddenTableWrapper,
+  editableChromeAdapter,
+  isBlockViewSpec,
+  nativeWidgetHostHooks,
+  PlaceholderPortalWrapper,
+  SlotBoundary,
+  type SlotBoundaryProps,
+  SlotContent,
+  SlotSlice,
+} from './block-slots';
+import type { BlockViewSpec } from './contracts';
 import { EditorElement, type EditorElementProps } from './element';
+import {
+  buildNativeLeafSpecFn,
+  hasReactMarks,
+  ReactMarkPortals,
+  readRenderAttrs,
+} from './marks';
+import { NativeHydrationSync } from './node-view-hydration';
 import {
   ADAPTED_REGISTRY_WIDGETS,
   applyInjectNodeProps,
@@ -76,8 +101,10 @@ import {
   isUnknownPreservedElement,
   isValidReactComponent,
   LazyExternalTextBridgeContext,
+  linkWidgetContentDOM,
   matchesWrapperDesc,
   mergeNodeAttrs,
+  type NativeHydrationControllerLike,
   NOOP,
   type NodeWrapperDescriptor,
   normalizeRoot,
@@ -90,6 +117,9 @@ import {
   PortalViewDispatcherContext,
   type RegistryWidgetAdapterOptions,
   resolveNodePath,
+  restoreDOMSelectionIfDisturbed,
+  revealStaticHiddenContentDOM,
+  snapshotDOMSelectionInSubtree,
   StableNodeWrapperProxy,
   subscribeRootFocus,
   syncAttr,
@@ -99,21 +129,12 @@ import {
   ViewAttributesContext,
   withViewFacetKind,
 } from './plate-view-shared';
-import {
-  defaultRenderPlaceholder,
-  editableChromeAdapter,
-  nativeWidgetHostHooks,
-  PlaceholderPortalWrapper,
-  SlotBoundary,
-  type SlotBoundaryProps,
-  SlotContent,
-  SlotSlice,
-} from './portal-slots';
 import { type ReactRenderEntry, reactRenderFacet } from './react-facets';
+import { syncStaticPortalEditable } from './static-widget';
 import { adaptUnknownWidget } from './unknown-widget';
 import type { ViewFeature } from './view-features';
 import { attachViewInteractions } from './view-interactions';
-import { syncHostNodeKey } from './widget-host';
+import { isReactOwnedDomNode, syncHostNodeKey } from './widget-host';
 import {
   createPortalViewDispatcher,
   getPluginInstance,
@@ -121,31 +142,12 @@ import {
 } from './widget-subscriptions';
 import type { BoundWidgetConfig, WidgetComponentProps } from './widgets';
 
-const readRenderAttrs = (
-  plugins: CompiledPlugins,
-  key: string,
-  ctx: Record<string, unknown>,
-  target: Record<string, unknown>,
-  ro = false
-) => {
-  const eo = ro ? plugins.getFacet(editOnlyFacet) : undefined;
-  for (const re of plugins.getFacet(reactRenderFacet)) {
-    if (
-      (re.type === key || re.pluginKey === key) &&
-      !(eo && editOnly(eo, re.pluginKey, 'render'))
-    ) {
-      const raw = re.render?.attributes;
-      mergeNodeAttrs(target, isFunction(raw) ? raw(ctx) : raw);
-    }
-  }
-};
-
 /** Readonly DOM attributes map passed to React node view components. */
 export type ElementAttributes = Readonly<Record<string, unknown>>;
-/** Hydration timing mode for a React node view component (eager portals only). */
-export type NodeViewHydrateMode = 'eager';
+/** Hydration timing mode for a React node view component. */
+export type NodeViewHydrateMode = 'eager' | 'interact' | 'viewport';
 /** Resolved rendering tier for a compiled node view entry. */
-export type ResolvedNodeViewTier = 'dom' | 'eager';
+export type ResolvedNodeViewTier = 'dom' | 'eager' | 'interact' | 'viewport';
 
 /** Props passed to a custom React node view component. */
 export interface NodeViewProps<T extends ElementNode = ElementNode> {
@@ -188,6 +190,15 @@ export interface NodeViewSpec<T extends ElementNode = ElementNode> {
   readonly viewport?: NodeViewViewportOptions;
 }
 
+/** Controller managing viewport and interaction hydration for node views. */
+export interface ProgressiveHydrationController extends NativeHydrationControllerLike {
+  readonly hydrateKey: (key: NodeKey) => void;
+  readonly isHydratedEntry: (
+    key: NodeKey,
+    entry: CompiledNodeViewEntry<any>
+  ) => boolean;
+}
+
 /** Compiled node view entry stored in nodeViewFacet. */
 export interface CompiledNodeViewEntry<T extends ElementNode = ElementNode> {
   readonly component?: NodeViewComponent<T>;
@@ -221,6 +232,7 @@ const PROPAGATED_ATTRS =
 const PRIMARY_PORTAL_ELS =
   /*#__PURE__*/
   new WeakMap<HTMLElement, { readonly el: Element; readonly key: string }>();
+const STATIC_SLOT_MARKER = '<span data-static-content-slot="true"></span>';
 const NOOP_UNSUB = () => NOOP;
 const RET_FALSE = () => false;
 const NOOP_MOUNT = () => NOOP;
@@ -459,6 +471,47 @@ const findNodeViewComp = (
     : undefined;
 };
 
+function clearStaticFallbackNodes(c: HTMLElement): void {
+  const host = c.parentElement;
+  if (c.getAttribute('data-widget-static') === 'true') {
+    for (const ch of [...c.childNodes]) {
+      if (isReactOwnedDomNode(ch)) continue;
+      if (host && ch.nodeType === 1) {
+        const emb = (ch as HTMLElement).querySelector<HTMLElement>(
+          '[data-widget-content="true"]'
+        );
+        if (emb?.closest('[data-widget-key]') === host) {
+          const sel = snapshotDOMSelectionInSubtree(emb);
+          const p = emb.parentElement;
+          host.appendChild(
+            emb.tagName === 'TBODY' &&
+              p?.tagName === 'TABLE' &&
+              (ch as HTMLElement).contains(p)
+              ? p
+              : emb
+          );
+          restoreDOMSelectionIfDisturbed(emb.ownerDocument, sel);
+        }
+      }
+      ch.remove();
+    }
+    clearAttrs(
+      c,
+      c.getAttribute('data-widget-static-ce') === 'true'
+        ? ['data-widget-static', 'contenteditable', 'data-widget-static-ce']
+        : ['data-widget-static']
+    );
+  }
+  if (!host) return;
+  for (const el of host.querySelectorAll<HTMLElement>(
+    '[data-widget-static-hidden="true"]'
+  )) {
+    if (el.closest('[data-widget-key]') === host) {
+      revealStaticHiddenContentDOM(el, true);
+    }
+  }
+}
+
 function syncNodeViewHost(
   hole: WidgetHoleInfo,
   hostEl: HTMLElement,
@@ -640,6 +693,103 @@ function syncWidgetVoidHostEffect(
       if (portal) portal.style.display = prevPortalDisp;
     }
   };
+}
+
+function sanitizeStaticFragment(root: ParentNode): void {
+  for (const ch of [...root.childNodes]) {
+    if (ch.nodeType === 8) ch.remove();
+    else if (ch.nodeType === 1) {
+      const el = ch as HTMLElement;
+      if (!SAFE_HTML_TAGS.has(el.tagName.toLowerCase())) {
+        el.remove();
+        continue;
+      }
+      const attrs: Record<string, string> = {};
+      for (const a of [...el.attributes]) {
+        attrs[a.name] = a.value;
+        el.removeAttribute(a.name);
+      }
+      applyAttrs(el, { attrs });
+      sanitizeStaticFragment(el);
+    }
+  }
+}
+
+function replaceStaticPortalHtml(portal: HTMLElement, html: string): void {
+  for (const ch of [...portal.childNodes]) {
+    if (!isReactOwnedDomNode(ch)) ch.remove();
+  }
+  const tpl = portal.ownerDocument.createElement('template');
+  tpl.innerHTML = toTrustedHtml(html, portal.ownerDocument.defaultView);
+  sanitizeStaticFragment(tpl.content);
+  portal.append(tpl.content);
+}
+
+export function applyStaticFallback(
+  portal: HTMLElement,
+  host: HTMLElement,
+  contentDOM: HTMLElement | null,
+  node: ElementNode,
+  isVoid: boolean,
+  readOnly: boolean,
+  renderStatic: (node: ElementNode, childrenHtml: string) => string | undefined
+): void {
+  const savedSel = contentDOM
+    ? snapshotDOMSelectionInSubtree(contentDOM)
+    : null;
+  if (contentDOM && portal.contains(contentDOM) && host !== portal) {
+    host.appendChild(contentDOM);
+  }
+  const canEmbed = Boolean(!isVoid && contentDOM);
+  const raw = renderStatic(
+    node,
+    canEmbed ? STATIC_SLOT_MARKER : isVoid ? '' : (contentDOM?.innerHTML ?? '')
+  );
+  if (!raw) return;
+  portal.setAttribute('data-widget-static', 'true');
+  replaceStaticPortalHtml(portal, raw);
+  if (canEmbed && contentDOM) {
+    const slotEls = [
+      ...portal.querySelectorAll<HTMLElement>(
+        '[data-static-content-slot="true"]'
+      ),
+    ];
+    if (slotEls.length) {
+      revealStaticHiddenContentDOM(contentDOM);
+      const moveTarget =
+        contentDOM.tagName === 'TBODY' &&
+        contentDOM.parentElement?.tagName === 'TABLE' &&
+        contentDOM.parentElement.parentElement === host
+          ? contentDOM.parentElement
+          : contentDOM;
+      slotEls[0].replaceWith(moveTarget);
+      for (let i = 1; i < slotEls.length; i += 1) {
+        const frag = portal.ownerDocument.createDocumentFragment();
+        for (const child of [...contentDOM.childNodes]) {
+          frag.appendChild(child.cloneNode(true));
+        }
+        slotEls[i].replaceWith(frag);
+      }
+      linkWidgetContentDOM(contentDOM, host);
+      syncContentDOMEditable(portal, contentDOM, readOnly);
+      syncStaticPortalEditable(portal, contentDOM, readOnly);
+      restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, savedSel);
+      return;
+    }
+    const fb = renderStatic(node, contentDOM.innerHTML);
+    if (fb) replaceStaticPortalHtml(portal, fb);
+  }
+  if (contentDOM) {
+    if (contentDOM.getAttribute('data-widget-static-hidden') !== 'true') {
+      syncAttrs(contentDOM, [
+        ['data-widget-static-prev-display', contentDOM.style.display],
+        ['data-widget-static-hidden', 'true'],
+      ]);
+    }
+    contentDOM.hidden = true;
+    contentDOM.style.display = 'none';
+    syncStaticPortalEditable(portal, contentDOM, readOnly);
+  }
 }
 
 const DefaultPromotedElement: ComponentType<any> = ({
@@ -1292,7 +1442,9 @@ export const nativeNodeViewHost = {
         wrappers: spec.wrappers,
       };
     },
+  clearStatic: clearStaticFallbackNodes,
   createPortalViewDispatcher,
+  detachHiddenTableWrapper,
   hasAnyNodeWrappers,
   hasDynamicDomSpecRegistryComponent: (plugins: CompiledPlugins): boolean =>
     [...plugins.getFacet(componentFacet).values()].some(componentDomSpec) ||
@@ -1430,6 +1582,16 @@ export const nativeNodeViewHost = {
   widgetHost: nativeWidgetHostHooks,
 };
 
+const isHoleHydrated = (
+  ctrl: NativeHydrationControllerLike | null,
+  entries: ReadonlyMap<string, CompiledNodeViewEntry<any>>,
+  hole: WidgetHoleInfo
+) => {
+  const entry = entries.get(hole.node.type);
+  if (!entry || entry.tier === 'eager' || entry.tier === 'dom') return true;
+  return ctrl ? ctrl.isHydrated(hole) : false;
+};
+
 /** Facet collecting compiled node view entries contributed by plugins. */
 export const nodeViewFacet: Facet<
   CompiledNodeViewEntry<any>,
@@ -1494,11 +1656,13 @@ export const nodeViewFacet: Facet<
                     Boolean(e.spec && !hasTableParts)
                   )
                 : (e.widgetComponent ?? mountNodeViewComponent(e.component)),
-            eager: true,
+            eager: e.tier === 'eager' || !e.spec,
             ...(e.renderStatic && { renderStatic: e.renderStatic }),
           });
         }
       }
+      ctx.applyStatic = applyStaticFallback;
+      ctx.clearStatic = clearStaticFallbackNodes;
       ctx.features.push({
         mount: NOOP_MOUNT,
         mountOptions: {
@@ -1509,22 +1673,78 @@ export const nodeViewFacet: Facet<
       });
       ctx.hooks = nativeWidgetHostHooks;
       ctx.registry ??= nativeNodeViewHost;
+      ctx.hydration = {
+        Sync: NativeHydrationSync,
+        entries: resolved,
+        isHoleHydrated,
+      };
     }
   );
 
-/** Declares an eager React portal or DOM-spec `NodeViewSpec` plugin. */
+const isDevEnv = () => {
+  try {
+    return (
+      typeof process === 'undefined' || process.env?.NODE_ENV !== 'production'
+    );
+  } catch {
+    return true;
+  }
+};
+
+/** Declares a unified Shell + DOMSlot Island (`BlockViewSpec`) or 3-tier native `NodeViewSpec` plugin. */
+export function nodeView<TProps extends BlockProps = BlockProps>(
+  view: BlockViewSpec<TProps>,
+  options?: { readonly precedence?: Precedence }
+): Plugin;
 export function nodeView<T extends ElementNode = ElementNode>(
   view: NodeViewSpec<T>,
   options?: { readonly precedence?: Precedence }
+): Plugin;
+export function nodeView(
+  view: BlockViewSpec<any> | NodeViewSpec<any>,
+  options?: { readonly precedence?: Precedence }
 ): Plugin {
-  const { component, isDirty, renderStatic, spec, type } = view;
+  if (isBlockViewSpec(view)) return blockViewPlugin(view, options);
+  const {
+    component,
+    eager,
+    hydrate,
+    isDirty,
+    renderStatic,
+    spec,
+    type,
+    viewport,
+  } = view;
   if (!type) throw new Error('nodeView() requires a non-empty element `type`.');
   if (!component && !spec) {
     throw new Error(
       `nodeView("${type}") requires at least a \`spec\` or a \`component\`.`
     );
   }
-  const tier: ResolvedNodeViewTier = component ? 'eager' : 'dom';
+  if (eager === true && hydrate !== undefined && hydrate !== 'eager') {
+    throw new Error(
+      `nodeView("${type}") cannot combine \`eager: true\` with \`hydrate: "${hydrate}"\`.`
+    );
+  }
+  if (
+    component &&
+    !spec &&
+    !renderStatic &&
+    eager !== true &&
+    hydrate !== 'eager' &&
+    isDevEnv()
+  ) {
+    throw new Error(
+      `nodeView("${type}") with \`component\` requires \`spec\`, \`renderStatic\`, or \`eager: true\` so SSR never silently drops markup.`
+    );
+  }
+  const tier: ResolvedNodeViewTier = !component
+    ? 'dom'
+    : eager === true || hydrate === 'eager'
+      ? 'eager'
+      : hydrate === 'interact'
+        ? 'interact'
+        : 'viewport';
   const out: Plugin[] = [
     provide(
       nodeViewFacet,
@@ -1534,10 +1754,11 @@ export function nodeView<T extends ElementNode = ElementNode>(
           widgetComponent: mountNodeViewComponent<any>(component),
         }),
         eager: tier === 'eager',
+        ...(hydrate !== undefined && { hydrate }),
         ...(isDirty && { isDirty }),
-        parkOffscreen: false,
+        parkOffscreen: viewport?.parkOffscreen === true,
         ...(renderStatic && { renderStatic }),
-        rootMargin: '0px',
+        rootMargin: viewport?.rootMargin ?? '200px 0px',
         ...(spec && { spec }),
         tier,
         type,
@@ -1565,8 +1786,22 @@ export function nodeView<T extends ElementNode = ElementNode>(
 /** View feature binding ad-hoc React node view components, wrappers, and injects onto `nativeNodeViewHost`. */
 export function nodeViews(options?: RegistryWidgetAdapterOptions): ViewFeature {
   return {
-    configure(ctx) {
+    configure(ctx, editor) {
       ctx.registry ??= nativeNodeViewHost;
+      if (ctx.portals.length || !hasReactMarks(editor.state.plugins)) return;
+      const prev = ctx.leaf;
+      ctx.leaf = buildNativeLeafSpecFn(editor, () => prev);
+      ctx.portals.push(
+        ({ editable, editor: ed, markHostStore, readOnly, root }) =>
+          createElement(ReactMarkPortals, {
+            editable,
+            editor: ed,
+            key: 'reg-marks',
+            markHostStore,
+            readOnly,
+            root,
+          })
+      );
     },
     createHiddenBoundaryRegistry,
     mount: NOOP_MOUNT,

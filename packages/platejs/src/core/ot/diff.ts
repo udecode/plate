@@ -142,142 +142,6 @@ function alignChildLists(
   return { fromTo, toFrom };
 }
 
-const isHiSurr = (c: number) => c >= 0xd8_00 && c <= 0xdb_ff;
-const isLoSurr = (c: number) => c >= 0xdc_00 && c <= 0xdf_ff;
-
-function emitBoundedTextSplices(
-  a: string,
-  b: string,
-  cp: readonly number[],
-  rOpt: { readonly root?: string },
-  out: Step[]
-): void {
-  let p = 0;
-  const maxP = Math.min(a.length, b.length);
-  while (p < maxP && a.charCodeAt(p) === b.charCodeAt(p)) p += 1;
-  if (p > 0 && isHiSurr(a.charCodeAt(p - 1))) p -= 1;
-  let s = 0;
-  const maxS = Math.min(a.length - p, b.length - p);
-  while (
-    s < maxS &&
-    a.charCodeAt(a.length - 1 - s) === b.charCodeAt(b.length - 1 - s)
-  ) {
-    s += 1;
-  }
-  if (s > 0 && isLoSurr(a.charCodeAt(a.length - s))) s -= 1;
-
-  const midA = a.slice(p, a.length - s);
-  const midB = b.slice(p, b.length - s);
-  const [n, m] = [midA.length, midB.length];
-  if (!n || !m || n + m > 2048) {
-    out.push({
-      insert: midB,
-      kind: 'spliceText',
-      offset: p,
-      path: cp,
-      removed: midA,
-      ...rOpt,
-    });
-    return;
-  }
-
-  const maxD = Math.min(128, n + m);
-  const v = new Int32Array(2 * maxD + 1);
-  const trace: Int32Array[] = [];
-  let foundD = -1;
-  for (let d = 0; d <= maxD && foundD < 0; d += 1) {
-    trace.push(v.slice(maxD - d, maxD + d + 1));
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[k - 1 + maxD] < v[k + 1 + maxD])
-          ? v[k + 1 + maxD]
-          : v[k - 1 + maxD] + 1;
-      let y = x - k;
-      while (x < n && y < m && midA.charCodeAt(x) === midB.charCodeAt(y)) {
-        x += 1;
-        y += 1;
-      }
-      v[k + maxD] = x;
-      if (x >= n && y >= m) {
-        foundD = d;
-        break;
-      }
-    }
-  }
-  if (foundD <= 0) {
-    out.push({
-      insert: midB,
-      kind: 'spliceText',
-      offset: p,
-      path: cp,
-      removed: midA,
-      ...rOpt,
-    });
-    return;
-  }
-
-  const rev: Array<[number, number, number, number]> = [];
-  let [x, y] = [n, m];
-  for (let d = foundD; d > 0; d -= 1) {
-    const prev = trace[d];
-    const k = x - y;
-    const pk =
-      k === -d || (k !== d && prev[k - 1 + d] < prev[k + 1 + d])
-        ? k + 1
-        : k - 1;
-    const px = prev[pk + d];
-    const py = px - pk;
-    const [a1, b1] = pk === k + 1 ? [px, py + 1] : [px + 1, py];
-    const last = rev.at(-1);
-    if (last && last[0] === a1 && last[2] === b1) {
-      last[0] = px;
-      last[2] = py;
-    } else rev.push([px, a1, py, b1]);
-    x = px;
-    y = py;
-  }
-
-  const hunks: Array<[number, number, number, number]> = [];
-  for (let i = rev.length - 1; i >= 0; i -= 1) {
-    let [a0, a1, b0, b1] = rev[i];
-    if (
-      (a0 > 0 && isHiSurr(midA.charCodeAt(a0 - 1))) ||
-      (b0 > 0 && isHiSurr(midB.charCodeAt(b0 - 1)))
-    ) {
-      a0 -= 1;
-      b0 -= 1;
-    }
-    if (
-      (a1 < n && isLoSurr(midA.charCodeAt(a1))) ||
-      (b1 < m && isLoSurr(midB.charCodeAt(b1)))
-    ) {
-      a1 += 1;
-      b1 += 1;
-    }
-    const prev = hunks.at(-1);
-    if (prev && a0 <= prev[1] && b0 <= prev[3]) {
-      prev[1] = Math.max(prev[1], a1);
-      prev[3] = Math.max(prev[3], b1);
-    } else hunks.push([a0, a1, b0, b1]);
-  }
-
-  let shift = 0;
-  for (const [a0, a1, b0, b1] of hunks) {
-    const removed = midA.slice(a0, a1);
-    const insert = midB.slice(b0, b1);
-    if (!removed && !insert) continue;
-    out.push({
-      insert,
-      kind: 'spliceText',
-      offset: p + a0 + shift,
-      path: cp,
-      removed,
-      ...rOpt,
-    });
-    shift += insert.length - removed.length;
-  }
-}
-
 function diffAlignedPair(
   a: Descendant,
   b: Descendant,
@@ -291,7 +155,25 @@ function diffAlignedPair(
   const cp = [...path, index];
   if (isTextNode(a) && isTextNode(b)) {
     if (a.text !== b.text) {
-      emitBoundedTextSplices(a.text, b.text, cp, rOpt, out);
+      let p = 0;
+      const maxP = Math.min(a.text.length, b.text.length);
+      while (p < maxP && a.text[p] === b.text[p]) p += 1;
+      let s = 0;
+      const maxS = Math.min(a.text.length - p, b.text.length - p);
+      while (
+        s < maxS &&
+        a.text[a.text.length - 1 - s] === b.text[b.text.length - 1 - s]
+      ) {
+        s += 1;
+      }
+      out.push({
+        insert: b.text.slice(p, b.text.length - s),
+        kind: 'spliceText',
+        offset: p,
+        path: cp,
+        removed: a.text.slice(p, a.text.length - s),
+        ...rOpt,
+      });
     }
     const md = diffRecord(a, b, 'text');
     if (md) {

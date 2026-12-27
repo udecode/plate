@@ -6,6 +6,7 @@ import { getChildAt } from './render/dom-queries';
 import { subtreeContainsAnyType } from './render/reconciler-core';
 import * as T from './types';
 
+export { kitInjectFlags };
 export {
   collectContentDOMChildren,
   collectDirectChildElements,
@@ -24,6 +25,11 @@ export {
   wrapTrailingSoftBreak,
 } from './render/leaf-patcher';
 export { createLinearSlotView } from './render/linear-slot-view';
+export {
+  createDomReconcilerCore,
+  createSlotPinRegistry,
+  resolvePinnedKeys,
+} from './render/reconciler-core';
 
 export function toDOMPoint(
   slotView: T.MountedBlockSlotView,

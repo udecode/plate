@@ -12,7 +12,14 @@ export function createLinearSlotView(
   widgetHooks?: T.WidgetHoleHooks,
   isReadOnly?: () => boolean,
   editor?: C.Editor,
-  options?: Pick<T.MountOptions, 'adoptDom'>,
+  options?: Pick<
+    T.MountOptions,
+    | 'adoptDom'
+    | 'estimatedBlockSize'
+    | 'overscan'
+    | 'viewportHeightPx'
+    | 'virtualize'
+  >,
   rtlHost?: HTMLElement
 ): T.MountedBlockSlotView {
   const getSchema = () => editor?.state.schema;
@@ -47,6 +54,11 @@ export function createLinearSlotView(
   let prevChildren: readonly C.Descendant[] = [];
   let prevChunks: C.ChunkedList<C.Descendant> | null = null;
   let lastResolveKey: ((node: C.Descendant) => C.NodeKey) | undefined;
+  const spacer = options?.virtualize ? doc.createElement('div') : null;
+  spacer?.setAttribute('data-virtual-spacer', 'true');
+  const step = Math.max(1, options?.estimatedBlockSize ?? 32);
+  const mounted = spacer ? new Map<number, T.EditorDomElement>() : null;
+  let scroller: HTMLElement | null = null;
 
   const setSnapshot = (
     children: readonly C.Descendant[] | null | undefined,
@@ -57,10 +69,12 @@ export function createLinearSlotView(
     mountedCount = prevChunks
       ? prevChunks.length
       : (children?.length ?? mountedCount);
+    if (spacer) spacer.style.height = `${mountedCount * step}px`;
   };
   const at = (i: number) => getChildAt(prevChunks, prevChildren, i);
   const getBlockElement = (i: number): T.EditorDomElement | null => {
     if (i < 0 || i >= mountedCount) return null;
+    if (mounted) return mounted.get(i) ?? null;
     const cached = blocks[i];
     if (cached?.parentNode === editable) return cached;
     const el = (Array.from(kids).filter(
@@ -79,18 +93,29 @@ export function createLinearSlotView(
     pool?: Map<C.NodeKey, T.EditorDomElement>,
     syncHoles = true
   ) => {
+    let rangeStart = start;
+    let rangeEnd = nextEnd;
+    if (mounted) {
+      const top = scroller?.scrollTop ?? 0;
+      const vh = options?.viewportHeightPx || scroller?.clientHeight || 600;
+      const os = Math.max(0, options?.overscan ?? 8);
+      rangeStart = Math.max(0, Math.floor(top / step) - os);
+      rangeEnd = Math.min(mountedCount, Math.ceil((top + vh) / step) + os);
+      mounted.clear();
+    }
     const range = cursor(
       editable,
       track,
-      firstNode,
-      endNode,
+      spacer ? spacer.nextSibling : firstNode,
+      spacer ? null : endNode,
       pool
         ? (c) => pool.get((c as T.EditorDomElement).__edKey as C.NodeKey) === c
         : undefined,
       lastResolveKey
     );
+    let y = rangeStart * step;
     let mutated = false;
-    for (let i = start; i < nextEnd; i++) {
+    for (let i = rangeStart; i < rangeEnd; i++) {
       const node = at(i);
       if (!node) continue;
       const key = lastResolveKey?.(node);
@@ -117,7 +142,17 @@ export function createLinearSlotView(
       el.__edBlockIdx = i;
       range.place(el, Boolean(pinned));
       if (!old && lastResolveKey) syncHolesInSubtree(el, node, lastResolveKey);
-      blocks[i] = el;
+      if (mounted) {
+        DT.setRuntimeStyle(el, 'virtual', {
+          'inset-inline': '0',
+          position: 'absolute',
+          top: '0',
+          transform: `translateY(${y}px)`,
+        });
+        y += step * (el.textContent ?? '').split('\n').length;
+        el.setAttribute('data-virtual-slot', 'true');
+        mounted.set(i, el);
+      } else blocks[i] = el;
     }
     range.finish();
     if (syncHoles && mutated) emitHolesSynced();
@@ -139,109 +174,122 @@ export function createLinearSlotView(
     chunks
   ) => {
     const hadHoles = reset(children, resolveKey, chunks);
-    blocks.length = mountedCount;
-    if (!mountedCount) editable.replaceChildren();
-    else {
-      const plugins = getPlugins();
-      const schema = getSchema();
-      const protos: Record<string, HTMLElement | null> | null =
-        !domSpec?.element &&
-        !(
-          CL.kitInjectFlags(plugins) &
-          (CL.KIT_INJECT_PATH |
-            CL.KIT_INJECT_SIBLINGS |
-            CL.KIT_INJECT_UNKEYED_NODE)
-        ) &&
-        CL.canRenderPlainText(domSpec, plugins, schema, editor, isReadOnly?.())
-          ? Object.create(null)
-          : null;
-      const tileTable =
-        protos &&
-        plugins
-          ?.getFacet(C.contributionFacet)
-          .some((e) => e.id === 'view.block-spec')
-          ? TL.createCompiledTileTable(
-              doc,
-              domSpec,
-              plugins,
-              schema,
-              widgetHooks,
-              isReadOnly?.(),
-              editor
-            )
-          : null;
-      const insideRtl = isInsideRtl();
-      const hasWidgets = hasActiveWidgets();
-      const frag = doc.createDocumentFragment();
-      let i = 0;
-      for (const list of prevChunks ? prevChunks.chunks : [prevChildren]) {
-        for (const node of list) {
-          const idx = i;
-          i += 1;
-          if (!node) continue;
-          const elNode =
-            protos && C.isElementNode(node) && node.children.length === 1
-              ? node
-              : null;
-          const leaf = elNode ? elNode.children[0] : null;
-          const tk =
-            elNode &&
-            leaf &&
-            C.isTextNode(leaf) &&
-            leaf.text &&
-            !leaf.text.endsWith('\n') &&
-            CL.isPlainTextLeaf(leaf) &&
-            TL.isPlainBlockProps(elNode)
-              ? typeof elNode.level === 'number' ||
-                typeof elNode.level === 'string'
-                ? `${elNode.type}${elNode.level}`
-                : elNode.type
-              : '';
-          const proto =
-            tk && elNode
-              ? (protos?.[tk] ?? tileTable?.resolvePlain(elNode)?.proto ?? null)
-              : null;
-          let el: T.EditorDomElement;
-          if (proto) {
-            el = proto.cloneNode(false) as T.EditorDomElement;
-            const d = TL.resolveBlockDirAttr(
-              node as C.ElementNode,
-              insideRtl,
-              schema
-            );
-            if (d) el.setAttribute('dir', d);
-            el.__edTextNode = el.appendChild(
-              doc.createTextNode((leaf as C.TextNode).text)
-            );
-            if (hasWidgets && resolveKey) {
-              el.setAttribute(
-                DT.ATTR_NODE_KEY,
-                String((el.__edKey = resolveKey(node)))
+    if (spacer) {
+      editable.replaceChildren(spacer);
+      draw();
+    } else {
+      blocks.length = mountedCount;
+      if (!mountedCount) editable.replaceChildren();
+      else {
+        const plugins = getPlugins();
+        const schema = getSchema();
+        const protos: Record<string, HTMLElement | null> | null =
+          !domSpec?.element &&
+          !(
+            CL.kitInjectFlags(plugins) &
+            (CL.KIT_INJECT_PATH |
+              CL.KIT_INJECT_SIBLINGS |
+              CL.KIT_INJECT_UNKEYED_NODE)
+          ) &&
+          CL.canRenderPlainText(
+            domSpec,
+            plugins,
+            schema,
+            editor,
+            isReadOnly?.()
+          )
+            ? Object.create(null)
+            : null;
+        const tileTable =
+          protos &&
+          plugins
+            ?.getFacet(C.contributionFacet)
+            .some((e) => e.id === 'view.block-spec')
+            ? TL.createCompiledTileTable(
+                doc,
+                domSpec,
+                plugins,
+                schema,
+                widgetHooks,
+                isReadOnly?.(),
+                editor
+              )
+            : null;
+        const insideRtl = isInsideRtl();
+        const hasWidgets = hasActiveWidgets();
+        const frag = doc.createDocumentFragment();
+        let i = 0;
+        for (const list of prevChunks ? prevChunks.chunks : [prevChildren]) {
+          for (const node of list) {
+            const idx = i;
+            i += 1;
+            if (!node) continue;
+            const elNode =
+              protos && C.isElementNode(node) && node.children.length === 1
+                ? node
+                : null;
+            const leaf = elNode ? elNode.children[0] : null;
+            const tk =
+              elNode &&
+              leaf &&
+              C.isTextNode(leaf) &&
+              leaf.text &&
+              !leaf.text.endsWith('\n') &&
+              CL.isPlainTextLeaf(leaf) &&
+              TL.isPlainBlockProps(elNode)
+                ? typeof elNode.level === 'number' ||
+                  typeof elNode.level === 'string'
+                  ? `${elNode.type}${elNode.level}`
+                  : elNode.type
+                : '';
+            const proto =
+              tk && elNode
+                ? (protos?.[tk] ??
+                  tileTable?.resolvePlain(elNode)?.proto ??
+                  null)
+                : null;
+            let el: T.EditorDomElement;
+            if (proto) {
+              el = proto.cloneNode(false) as T.EditorDomElement;
+              const d = TL.resolveBlockDirAttr(
+                node as C.ElementNode,
+                insideRtl,
+                schema
               );
+              if (d) el.setAttribute('dir', d);
+              el.__edTextNode = el.appendChild(
+                doc.createTextNode((leaf as C.TextNode).text)
+              );
+              if (hasWidgets && resolveKey) {
+                el.setAttribute(
+                  DT.ATTR_NODE_KEY,
+                  String((el.__edKey = resolveKey(node)))
+                );
+              }
+              el.__edBlockIdx = idx;
+              el.__edNode = node;
+            } else {
+              el = buildBlock(node, [idx], resolveKey, true);
+              if (hasWidgets && resolveKey) {
+                syncHolesInSubtree(el, node, resolveKey);
+              }
+              if (tk && protos && !(tk in protos)) {
+                const p =
+                  el.__edTextNode && !DT.hasAttr(el, DT.ATTR_FOREIGN)
+                    ? (el.cloneNode(false) as HTMLElement)
+                    : null;
+                p?.removeAttribute('dir');
+                p?.removeAttribute(DT.ATTR_NODE_KEY);
+                protos[tk] = p;
+              }
             }
-            el.__edBlockIdx = idx;
-            el.__edNode = node;
-          } else {
-            el = buildBlock(node, [idx], resolveKey, true);
-            if (hasWidgets && resolveKey) {
-              syncHolesInSubtree(el, node, resolveKey);
-            }
-            if (tk && protos && !(tk in protos)) {
-              const p =
-                el.__edTextNode && !DT.hasAttr(el, DT.ATTR_FOREIGN)
-                  ? (el.cloneNode(false) as HTMLElement)
-                  : null;
-              p?.removeAttribute('dir');
-              p?.removeAttribute(DT.ATTR_NODE_KEY);
-              protos[tk] = p;
-            }
+            blocks[idx] = el;
+            frag.appendChild(el);
           }
-          blocks[idx] = el;
-          frag.appendChild(el);
         }
+        editable.replaceChildren(frag);
+        if (activeHoles.size) emitHolesSynced();
       }
-      editable.replaceChildren(frag);
-      if (activeHoles.size) emitHolesSynced();
     }
     if (hadHoles && !activeHoles.size) emitHolesSynced(true);
   };
@@ -273,6 +321,7 @@ export function createLinearSlotView(
         emitHolesSynced(hadHoles || activeHoles.size > 0);
       }
     : undefined;
+  const onScroll = () => draw();
   const reconcileSpans: NonNullable<
     T.MountedBlockSlotView['reconcileSpans']
   > = (spans, nodes, list, resolveKey, track, deferComposingBlock) => {
@@ -314,21 +363,20 @@ export function createLinearSlotView(
     setSnapshot(nodes, list);
     const hasStructural = spans.some(spanDelta);
     const bulkStart =
-      oldCount > 0 && blocks[0]?.parentNode !== editable
+      !spacer && oldCount > 0 && blocks[0]?.parentNode !== editable
         ? 0
         : hasStructural &&
             CL.kitInjectFlags(getPlugins?.()) & CL.KIT_INJECT_PATH
           ? spans[0].prevStart
           : -1;
-    if (bulkStart >= 0) {
-      blocks.length = mountedCount;
+    if (spacer || bulkStart >= 0) {
+      const from = Math.max(bulkStart, 0);
+      if (!spacer) blocks.length = mountedCount;
       draw(
-        bulkStart,
+        from,
         mountedCount,
         track,
-        bulkStart
-          ? (blocks[bulkStart] ?? kids[bulkStart] ?? null)
-          : editable.firstChild
+        from ? (blocks[from] ?? kids[from] ?? null) : editable.firstChild
       );
       return true;
     }
@@ -395,7 +443,16 @@ export function createLinearSlotView(
   return {
     ...pins,
     adoptAll,
+    attach: spacer
+      ? (_, target) => {
+          scroller = target ?? editable;
+          editable.style.position = 'relative';
+          scroller.addEventListener('scroll', onScroll, { passive: true });
+        }
+      : undefined,
     destroy: () => {
+      scroller?.removeEventListener('scroll', onScroll);
+      mounted?.clear();
       blocks.length = 0;
       clearHoles();
       masks.clear();
@@ -404,12 +461,12 @@ export function createLinearSlotView(
     },
     getActiveHoles: () => activeHoles,
     getBlockElement,
-    getMountedCount: () => mountedCount,
+    getMountedCount: () => mounted?.size ?? mountedCount,
     getPrevChildren: () =>
       prevChunks ? C.chunkedToArray(prevChunks) : prevChildren,
     getPrevChunks: () => prevChunks,
     getTotalCount: () => mountedCount,
-    isVirtualized: false,
+    isVirtualized: Boolean(spacer),
     mountAll,
     patchBlock: (index, node, dirtyFlags, resolveKey) => {
       const el = getBlockElement(index);
@@ -427,9 +484,16 @@ export function createLinearSlotView(
         dirtyFlags !== 0,
         true
       );
-      blocks[index] = nextEl;
-      emitHolesSynced();
+      if (!mounted) blocks[index] = nextEl;
+      if (spacer) draw();
+      else emitHolesSynced();
     },
     reconcileSpans,
+    scrollTo: spacer
+      ? (top) => {
+          if (scroller) scroller.scrollTop = top;
+          draw();
+        }
+      : undefined,
   };
 }

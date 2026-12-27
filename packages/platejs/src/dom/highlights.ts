@@ -122,20 +122,6 @@ function flushGlobalHighlightName(name: string): void {
   reg.set(name, hl);
 }
 
-/** Returns true when the browser supports CSS Custom Highlight API (`CSS.highlights`, `Highlight`, `StaticRange`). */
-export function hasNativeCSSHighlights(): boolean {
-  const g = globalThis as {
-    CSS?: { highlights?: unknown };
-    Highlight?: unknown;
-    StaticRange?: unknown;
-  };
-  return Boolean(
-    g.CSS?.highlights &&
-    typeof g.Highlight === 'function' &&
-    typeof g.StaticRange === 'function'
-  );
-}
-
 /** Paint-only decorations via CSS.highlights (StaticRange) with multi-editor isolation. */
 export function createHighlightDecorationDriver(): DecorationDriver {
   const ownerId = Symbol('platejs.vnext.highlight-owner');

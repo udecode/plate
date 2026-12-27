@@ -237,8 +237,13 @@ export const platejsEntrypointsFS = {
     )
   ),
   virtualized: client(
-    directory('subpaths/virtualized/react', ['core', 'dom', 'react-core'], [], {
-      peerDependencies: ['react'],
-    })
+    privateDirectory(
+      'subpaths/virtualized/react',
+      ['core', 'dom', 'react-core'],
+      [],
+      {
+        peerDependencies: ['react'],
+      }
+    )
   ),
 };

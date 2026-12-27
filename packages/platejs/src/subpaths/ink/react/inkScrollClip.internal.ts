@@ -12,7 +12,10 @@ import {
   placedPolylinesOf,
 } from '../../../features/ink/lib/inkMatch.internal';
 import { idOf } from '../../../features/ink/lib/inkPlaces.internal';
-import { readInkDomNodeKey, resolveInkDOMNode } from './inkLayerHost.internal';
+import {
+  normalizeInkNodeKey,
+  resolveInkDOMNode,
+} from './inkLayerHost.internal';
 import { type InkLayerOrigin, inkBoxIn } from './inkMeasure.internal';
 
 export type InkClipRect = Readonly<{
@@ -128,14 +131,22 @@ const collectElementKeys = (
   const keys = new Set<NodeKey>();
 
   for (const el of elements) {
-    const ownKey = readInkDomNodeKey(view, el);
+    const ownKey = normalizeInkNodeKey(
+      view,
+      el.getAttribute('data-editor-node-key') ??
+        el.getAttribute('data-editor-virtualized-item-key')
+    );
 
     if (ownKey) keys.add(ownKey);
 
     for (const child of el.querySelectorAll(
-      '[data-editor-node="element"],[data-editor-node-key],[data-editor-virtualized-item-key]'
+      '[data-editor-node-key],[data-editor-virtualized-item-key]'
     )) {
-      const childKey = readInkDomNodeKey(view, child);
+      const childKey = normalizeInkNodeKey(
+        view,
+        child.getAttribute('data-editor-node-key') ??
+          child.getAttribute('data-editor-virtualized-item-key')
+      );
 
       if (childKey) keys.add(childKey);
     }
@@ -710,9 +721,11 @@ export const containerOwnsMarkedBlock = (
     }
   }
 
-  const enclosingKey = readInkDomNodeKey(
+  const enclosingKey = normalizeInkNodeKey(
     view,
-    target.closest('[data-editor-node-key],[data-editor-node="element"]')
+    target
+      .closest('[data-editor-node-key]')
+      ?.getAttribute('data-editor-node-key')
   );
 
   if (enclosingKey) {

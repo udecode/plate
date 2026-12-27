@@ -1,5 +1,4 @@
 import {
-  type Descendant,
   getEditableElement,
   getEditorRootElement,
   nodeKey,
@@ -120,7 +119,7 @@ type AnchorElementTarget =
   | null
   | undefined;
 
-const normalizeInkNodeKey = (
+export const normalizeInkNodeKey = (
   editor: Editor,
   rawKey: NodeKey | string | null | undefined
 ): NodeKey | null => {
@@ -130,23 +129,6 @@ const normalizeInkNodeKey = (
   const canonical = entry ? editor.key(entry[0]) : null;
   if (canonical !== null && canonical !== undefined) return canonical;
   return /^\d+$/.test(rawKey) ? (Number(rawKey) as unknown as NodeKey) : rawKey;
-};
-
-export const readInkDomNodeKey = (
-  editor: Editor,
-  element: Element | null | undefined
-): NodeKey | null => {
-  if (!element) return null;
-  const attr =
-    element.getAttribute('data-editor-node-key') ??
-    element.getAttribute('data-editor-virtualized-item-key');
-  if (attr) return normalizeInkNodeKey(editor, attr);
-  const edEl = element as HTMLElement & {
-    __edKey?: NodeKey;
-    __edNode?: Descendant;
-  };
-  if (edEl.__edKey !== undefined) return edEl.__edKey;
-  return edEl.__edNode ? nodeKey(editor, edEl.__edNode) : null;
 };
 
 const cssEscape = (value: string) =>

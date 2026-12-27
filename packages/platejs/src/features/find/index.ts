@@ -427,7 +427,6 @@ function createController(host: import('../../core').SessionHost) {
   };
   let list: readonly FindMatch[] = Object.freeze([]);
   let current: Scan = { hits: [], index: -1 };
-  let hitsByOwner = new Map<NodeKey, Result[]>();
   let cache = new WeakMap<Descendant, Hit[]>();
   let seq = 0;
   // Detached cycles remain searchable, but losing a last visible owner hides its former child root.
@@ -629,19 +628,7 @@ function createController(host: import('../../core').SessionHost) {
         (h, i) =>
           h.match !== before.hits[i].match || h.text !== before.hits[i].text
       );
-    if (changed) {
-      list = Object.freeze(next.hits.map((hit) => hit.match));
-      const grouped = new Map<NodeKey, Result[]>();
-      for (const hit of next.hits) {
-        let bucket = grouped.get(hit.key);
-        if (!bucket) {
-          bucket = [];
-          grouped.set(hit.key, bucket);
-        }
-        bucket.push(hit);
-      }
-      hitsByOwner = grouped;
-    }
+    if (changed) list = Object.freeze(next.hits.map((hit) => hit.match));
     current = next;
     const activeMatch = list[next.index] ?? null;
     const moved = state.activeMatch !== activeMatch;
@@ -660,26 +647,6 @@ function createController(host: import('../../core').SessionHost) {
       for (const observer of observers) {
         if (all) {
           observer.refresh({ nodeKeys: 'all' });
-          continue;
-        }
-        if (moved && !changed) {
-          const keys: NodeKey[] = [];
-          const prevHit = before.hits[before.index];
-          const nextHit = next.hits[next.index];
-          if (
-            prevHit &&
-            (prevHit.range.anchor.root ?? 'main') === observer.root
-          ) {
-            keys.push(prevHit.key);
-          }
-          if (
-            nextHit &&
-            (nextHit.range.anchor.root ?? 'main') === observer.root &&
-            nextHit.key !== prevHit?.key
-          ) {
-            keys.push(nextHit.key);
-          }
-          if (keys.length) observer.refresh({ nodeKeys: keys });
           continue;
         }
         const paint = (snap: Scan) => {
@@ -998,56 +965,28 @@ function createController(host: import('../../core').SessionHost) {
       };
     },
     read(editor: Editor, [node, path]: readonly [Descendant, Path]) {
-      if (!isTextNode(node) || !hitsByOwner.size) return [];
-      const key = nodeKey(editor, node);
-      if (!key) return [];
-      const ownedHits = hitsByOwner.get(key);
-      if (!ownedHits?.length) return [];
+      if (!isTextNode(node)) return [];
       const root = normalizeRootKey(editor.state.root);
-      const out: Array<{
-        readonly attributes: Readonly<Record<string, string>>;
-        readonly key: string;
-        readonly range: Range;
-      }> = [];
-      for (const { match, range } of ownedHits) {
-        if (
-          range.anchor.root !== root ||
-          !pathEquals(path, range.anchor.path)
-        ) {
-          continue;
-        }
-        out.push({
-          attributes: {
-            ...(state.activeMatch === match ? { 'data-find-active': '' } : {}),
-            'data-find-id': match.id,
-            'data-find-match': '',
-          },
-          key: match.id,
-          range,
-        });
-      }
-      return out;
-    },
-    readHighlights(editor: Editor, rootArg?: string) {
-      if (!current.hits.length) return [];
-      const root = normalizeRootKey(rootArg ?? editor.state.root);
-      const out: Array<{
-        readonly anchor: Point;
-        readonly focus: Point;
-        readonly name: string;
-        readonly priority?: number;
-      }> = [];
-      for (const { match, range } of current.hits) {
-        if (range.anchor.root !== root) continue;
-        const active = state.activeMatch === match;
-        out.push({
-          anchor: range.anchor,
-          focus: range.focus,
-          name: active ? 'editor-search-current' : 'editor-search',
-          ...(active ? { priority: 1 } : {}),
-        });
-      }
-      return out;
+      const key = nodeKey(editor, node);
+      return current.hits.flatMap(({ key: owner, match, range }) =>
+        owner === key &&
+        range.anchor.root === root &&
+        pathEquals(path, range.anchor.path)
+          ? [
+              {
+                key: match.id,
+                range,
+                attributes: {
+                  ...(state.activeMatch === match
+                    ? { 'data-find-active': '' }
+                    : {}),
+                  'data-find-id': match.id,
+                  'data-find-match': '',
+                },
+              },
+            ]
+          : []
+      );
     },
   };
 }
@@ -1151,8 +1090,6 @@ export const FindPlugin = definePlugin<FindPluginOptions>({
       }),
       provide(decorationFacet, {
         decorate: {
-          highlights: ({ editor, root }: { editor: Editor; root?: string }) =>
-            editor.getPort(port)?.readHighlights(editor, root) ?? [],
           observe: ({
             editor,
             refresh,

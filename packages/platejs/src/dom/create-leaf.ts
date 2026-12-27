@@ -1,7 +1,7 @@
 import * as C from '../core';
-import { isPlainTextLeaf, LEAF_MARK_TAGS } from '../core/dom-html-shared';
 import { isFunction, isObj, isString as isStr } from '../core/plugin-utils';
 import * as RS from '../core/render-spec';
+import { isPlainTextLeaf, LEAF_MARK_TAGS } from '../html/html-scan';
 import { ATTR_NODE, ATTR_NODE_KEY, hasAttr } from './dom-tree';
 import type { DOMSpec } from './types';
 
@@ -56,33 +56,6 @@ export const resolveSchemaFrom = (
     ? (editor as unknown as C.Editor).state.schema
     : undefined);
 
-const isEmptyLeafHint = (
-  s:
-    | (C.DOMLeafSpecHint & {
-        readonly placement?: string;
-        readonly textHost?: C.DOMLeafSpecHint;
-        readonly textKey?: string;
-      })
-    | null
-    | undefined
-): boolean => {
-  if (!s) return true;
-  if (s.tags?.length || s.className || s.textHost || s.placement || s.textKey) {
-    return false;
-  }
-  if (s.style) {
-    for (const k in s.style) {
-      if (s.style[k] !== undefined) return false;
-    }
-  }
-  if (s.attrs) {
-    for (const k in s.attrs) {
-      if (s.attrs[k] !== undefined) return false;
-    }
-  }
-  return true;
-};
-
 export function canRenderPlainText(
   spec?: DOMSpec,
   plugins?: C.CompiledPlugins,
@@ -95,49 +68,33 @@ export function canRenderPlainText(
     (spec?.decorateTextLeaf &&
       (
         spec.decorateTextLeaf as { readonly isActive?: () => boolean }
-      ).isActive?.() !== false)
+      ).isActive?.() !== false) ||
+    plugins?.getFacet(C.domLeafSpecFacet).length
   ) {
     return false;
   }
   if (!plugins) return true;
   const f = kitInjectFlags(plugins);
   if (f & 8) return false;
-  const leafSpecs = plugins.getFacet(C.domLeafSpecFacet);
-  if (!(f & 4) && !leafSpecs.length) return true;
+  if (!(f & 4)) return true;
+  const s = resolveSchemaFrom(schema, editor);
+  if (!s) return false;
   const probeBit = readOnly ? 4 : 1;
   const modBit = readOnly ? 8 : 2;
   const cached = isObj(editor) ? EDITOR_PLAIN_PROBE.get(editor) : undefined;
   if (cached && cached.plugins === plugins && cached.flags & probeBit) {
     return !(cached.flags & modBit);
   }
-  const probeLeaf: C.TextNode = { text: 'a' };
-  let mod = false;
-  for (const fn of leafSpecs) {
-    const hint = (fn as (...a: unknown[]) => C.DOMLeafSpecHint)(
-      probeLeaf,
-      probeLeaf,
-      [0, 0],
-      readOnly
-    );
-    if (!isEmptyLeafHint(hint)) {
-      mod = true;
-      break;
-    }
-  }
-  if (!mod && f & 4) {
-    const s = resolveSchemaFrom(schema, editor);
-    if (!s) return false;
-    mod = RS.injectProps(
-      {},
-      probeLeaf,
-      [0, 0],
-      plugins,
-      s,
-      editor,
-      readOnly,
-      () => false
-    ).modified;
-  }
+  const mod = RS.injectProps(
+    {},
+    { text: 'a' },
+    [0, 0],
+    plugins,
+    s,
+    editor,
+    readOnly,
+    () => false
+  ).modified;
   if (isObj(editor)) {
     const nextFlags =
       (cached && cached.plugins === plugins ? cached.flags : 0) |

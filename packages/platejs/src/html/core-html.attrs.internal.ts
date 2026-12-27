@@ -1,11 +1,5 @@
 import { isSafeObjectKey } from '../core/clone';
-import {
-  BLOCK_PHRASING_TAGS,
-  type HtmlRenderSpec,
-  type LeafDecorationSpan,
-  resolveInlineReplaceWinners,
-} from '../core/dom-html-shared';
-import type { DOMElementSpecHint } from '../core/facets';
+import type { DOMElementSpecHint, DOMLeafSpecHint } from '../core/facets';
 import type { CompiledPlugins } from '../core/plugin-core';
 import { isNumber, isString } from '../core/plugin-utils';
 import { type Reader, readStateOf } from '../core/read-state';
@@ -23,7 +17,13 @@ import {
   splitSrcsetCandidates,
 } from '../core/render-values';
 import type { CompiledSchema } from '../core/schema';
-import type { Descendant, ElementNode, NodeKey, Path } from '../core/types';
+import type {
+  Descendant,
+  ElementNode,
+  NodeKey,
+  Path,
+  TextNode,
+} from '../core/types';
 import { decodeHtmlEntities, tagMap, words } from './html-scan';
 
 export const INERT_ATTR_OPTS = { inertRemoteMedia: true } as const;
@@ -79,7 +79,9 @@ export const resolveSanitizedAttrs = (
     options?.inertRemoteMedia === true ? inertUrlTransform : undefined
   );
 
-export { BLOCK_PHRASING_TAGS };
+export const BLOCK_PHRASING_TAGS =
+  /*#__PURE__*/
+  words('p h1 h2 h3 h4 h5 h6');
 
 /** Serializes sanitized HTML attributes, class names, and styles into an attribute string. */
 export function serializeAttrs(
@@ -131,11 +133,61 @@ export const SIMPLE_FAST_SPEC_TAGS =
   /*#__PURE__*/
   words('blockquote div h1 h2 h3 h4 h5 h6 li ol p pre ul');
 
-export {
-  type HtmlRenderSpec,
-  type LeafDecorationSpan,
-  resolveInlineReplaceWinners,
-};
+/** Inline decoration range or widget rendered inside a text leaf's DOM or HTML output. */
+export interface LeafDecorationSpan {
+  readonly anchorOffset: number;
+  readonly atomic?: boolean;
+  readonly attrs?: Readonly<Record<string, string | undefined>>;
+  readonly className?: string;
+  readonly focusOffset: number;
+  readonly key?: string;
+  readonly kind?: 'mark' | 'replace' | 'widget';
+  readonly render?: () => unknown;
+  readonly side?: number;
+}
+
+/** First-writer non-overlapping arbitration for inline replace intervals, sorted by start offset. */
+export function resolveInlineReplaceWinners<
+  T extends { readonly end: number; readonly start: number },
+>(replaces: readonly T[]): T[] {
+  const winners: T[] = [];
+  for (const item of replaces) {
+    if (item.end <= item.start) continue;
+    let overlaps = false;
+    for (const prev of winners) {
+      if (item.start < prev.end && item.end > prev.start) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) winners.push(item);
+  }
+  winners.sort((a, b) => a.start - b.start || a.end - b.end);
+  return winners;
+}
+
+/** Custom element, leaf, and text decoration callbacks for HTML serialization. */
+export interface HtmlRenderSpec {
+  readonly decorateTextLeaf?: (
+    text: TextNode,
+    path: Path
+  ) => readonly LeafDecorationSpan[];
+  readonly element?: (
+    element: ElementNode,
+    path: Path
+  ) => DOMElementSpecHint | null | undefined;
+  readonly leaf?: (
+    marks: Readonly<Record<string, unknown>>,
+    text: TextNode,
+    path: Path,
+    readOnly?: boolean
+  ) => DOMLeafSpecHint;
+  readonly renderText?: (
+    rawText: string,
+    spans: readonly LeafDecorationSpan[],
+    commentIds: Set<string>
+  ) => string;
+}
 
 /** Options configuring how editor nodes and leaves are rendered to HTML. */
 export interface UnifiedRenderOptions {

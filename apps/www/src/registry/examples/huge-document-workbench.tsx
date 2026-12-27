@@ -201,6 +201,7 @@ function PlatePaneContent({
           placeholder="Enter some text…"
           spellCheck
           features={[hiddenBoundaries()]}
+          virtualized={config.chunking}
         />
       </EditorContainer>
     </EditorRoot>

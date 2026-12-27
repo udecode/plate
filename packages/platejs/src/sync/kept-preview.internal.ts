@@ -1,5 +1,5 @@
 import { type DocumentValue, sameValue, type Step } from '../core';
-import { applyStep } from '../core/steps';
+import { applyStepsToValue } from '../core/steps';
 
 const MAX_KEPT_PREVIEW_CHARS = 160;
 
@@ -102,8 +102,7 @@ export function previewKeptStepsDocuments(
 ): Readonly<{ after: DocumentValue; before: DocumentValue }> | null {
   const before = readBefore();
   try {
-    let after = before;
-    for (const s of steps) after = applyStep(after, s);
+    const after = applyStepsToValue(before, steps);
     return sameValue(before, after) ? null : { after, before };
   } catch {
     return null;

@@ -11,7 +11,7 @@ import { cloneDocument } from '../core/clone';
 import { transformStepLists } from '../core/ot';
 import { buildDocumentDiffSteps } from '../core/ot/diff';
 import { invertSteps } from '../core/step-invert';
-import { applyStep } from '../core/steps';
+import { applyStepsToValue } from '../core/steps';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import {
   applyTrustedRemoteSteps,
@@ -775,18 +775,14 @@ export function applyIncomingSnapshot(
   const { state } = ctx;
   const finishHydrate = (
     value: DocumentValue,
-    options?: Readonly<{
-      readonly historyRebase?: Readonly<{
-        readonly pendingPairs: ReadonlyArray<{
-          readonly nextSteps: readonly Step[];
-          readonly prevSteps: readonly Step[];
-        }>;
-        readonly rawRemoteSteps: readonly Step[];
-      }>;
-      readonly steps?: readonly Step[];
-    }>
+    effectiveSteps?: readonly Step[]
   ) => {
-    hydrateSnapshotValue(ctx, value, snap.revision, options);
+    hydrateSnapshotValue(
+      ctx,
+      value,
+      snap.revision,
+      effectiveSteps ? { steps: effectiveSteps } : undefined
+    );
     persistLocalState(ctx);
     updateSyncStatus(ctx);
   };
@@ -808,9 +804,7 @@ export function applyIncomingSnapshot(
     }
     if (pending.steps.length === 0) continue;
     try {
-      for (const inv of invertSteps(pending.steps)) {
-        baseDoc = applyStep(baseDoc, inv);
-      }
+      baseDoc = applyStepsToValue(baseDoc, invertSteps(pending.steps));
     } catch {
       canRebase = false;
       break;
@@ -843,20 +837,12 @@ export function applyIncomingSnapshot(
     return;
   }
 
-  const rawRemoteDelta: readonly Step[] = buildDocumentDiffSteps(
-    baseDoc,
-    snap.value,
-    { fineGrained: true }
-  );
-  let curDelta: readonly Step[] = rawRemoteDelta;
+  let curDelta: readonly Step[] = buildDocumentDiffSteps(baseDoc, snap.value, {
+    fineGrained: true,
+  });
   let merged = cloneDocument(snap.value);
-  let rebaseErrored = false;
   const rebasedPending: WireEnvelopeV4[] = [];
   const failedPending: WireEnvelopeV4[] = [];
-  const pendingPairs: Array<{
-    readonly nextSteps: readonly Step[];
-    readonly prevSteps: readonly Step[];
-  }> = [];
   const partialKept: Array<{
     readonly env: WireEnvelopeV4;
     readonly steps: Step[];
@@ -884,9 +870,8 @@ export function applyIncomingSnapshot(
         }
       }
       curDelta = stepDelta;
-      pendingPairs.push({ nextSteps: surviving, prevSteps: origSteps });
       if (surviving.length > 0) {
-        for (const sv of surviving) merged = applyStep(merged, sv);
+        merged = applyStepsToValue(merged, surviving);
         rebasedPending.push({
           ...pending,
           baseRevision: snap.revision,
@@ -899,7 +884,6 @@ export function applyIncomingSnapshot(
         failedPending.push({ ...pending, steps: dropped });
       }
     } catch {
-      rebaseErrored = true;
       failedPending.push(...state.pendingOutbound.slice(i));
       break;
     }
@@ -943,16 +927,9 @@ export function applyIncomingSnapshot(
     });
     pushKeptEntry(ctx, item, stepsCopy);
   }
-  const effectiveRemoteDelta = !rebaseErrored ? curDelta : undefined;
-  finishHydrate(merged, {
-    ...(effectiveRemoteDelta ? { steps: effectiveRemoteDelta } : {}),
-    ...(!rebaseErrored && pendingPairs.length > 0
-      ? {
-          historyRebase: {
-            pendingPairs,
-            rawRemoteSteps: rawRemoteDelta,
-          },
-        }
-      : {}),
-  });
+  const effectiveRemoteDelta =
+    failedPending.length === 0 && partialKept.length === 0
+      ? curDelta
+      : undefined;
+  finishHydrate(merged, effectiveRemoteDelta);
 }

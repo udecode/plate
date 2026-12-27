@@ -8,20 +8,11 @@ import type { Editor } from '../../core/editor-types';
 import { transformStepLists } from '../../core/ot';
 import { buildDocumentDiffSteps } from '../../core/ot/diff';
 import { SyncApiPort } from '../../core/ports';
-import { applyStep } from '../../core/steps';
+import { applyStepsToValue } from '../../core/steps';
 import type { DocumentValue, Step } from '../../core/types';
 import type { SyncControllerApi } from '../client-types';
 import { encodeInjectiveFields } from '../e2ee/utf8';
 import { isEncryptedEnvelope } from '../wire';
-
-const applySeq = (
-  doc: DocumentValue,
-  steps: readonly Step[]
-): DocumentValue => {
-  let cur = doc;
-  for (const s of steps) cur = applyStep(cur, s);
-  return cur;
-};
 
 const extractDroppedText = (steps: readonly Step[]): string => {
   const parts: string[] = [];
@@ -381,7 +372,7 @@ function replayViaStepOt(
     for (const s of ordered) allSteps.push(...s.steps);
     return {
       document: allSteps.length
-        ? applySeq(baseDoc, allSteps)
+        ? applyStepsToValue(baseDoc, allSteps)
         : cloneDocument(baseDoc),
       droppedLocalSteps: [],
     };
@@ -438,7 +429,7 @@ function replayViaStepOt(
   for (let i = 0; i < ordered.length; i += 1) {
     const steps = rebase(i, applied);
     appliedStepsByIdx.push(steps);
-    if (steps.length > 0) doc = applySeq(doc, steps);
+    if (steps.length > 0) doc = applyStepsToValue(doc, steps);
     applied.push(i);
   }
   const droppedLocalSteps: Step[] = [];
@@ -659,7 +650,7 @@ export class OfflineBranchSession {
   appendLocal(steps: readonly Step[], timestamp = Date.now()): BranchEventSpan {
     const filtered = steps.filter((s) => s.kind !== 'setSelection');
     if (filtered.length > 0) {
-      this.currentDocument = applySeq(this.currentDocument, filtered);
+      this.currentDocument = applyStepsToValue(this.currentDocument, filtered);
     }
     const last = this.spans.at(-1);
     if (
@@ -735,7 +726,7 @@ export class OfflineBranchSession {
   ): Promise<BranchEventSpan> {
     const filtered = steps.filter((s) => s.kind !== 'setSelection');
     if (filtered.length > 0) {
-      this.currentDocument = applySeq(this.currentDocument, filtered);
+      this.currentDocument = applyStepsToValue(this.currentDocument, filtered);
     }
     const raw = this.createRawSpan(filtered, timestamp);
     const signed = signer ? await signBranchSpan(raw, signer) : raw;

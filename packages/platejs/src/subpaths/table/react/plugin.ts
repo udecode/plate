@@ -25,6 +25,7 @@ import {
   tablePasteCells,
 } from '../../../features/table';
 import { withReactExtensions } from '../../../react/react-facets';
+import { tableViewFeature } from '../../../react/table-view';
 import { provideViewFeature } from '../../../react/view-features';
 import {
   buildGridSelection,
@@ -43,7 +44,6 @@ import {
   writeSelectedCells,
 } from './navigate';
 import { TableSelectionAttributesSync } from './selection-sync';
-import { tableViewFeature } from './table-view.internal';
 
 function handleShiftArrowGridSelection(
   editor: Editor,

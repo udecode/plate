@@ -1,4 +1,3 @@
-import { subscribeEditableDomMutations } from '../../../dom/observer';
 import type { InkBox } from '../../../features/ink/lib/inkMatch.internal';
 import {
   INK_MOVE_TOLERANCE,
@@ -362,15 +361,13 @@ export const observeInkLayout = (
     fit();
     emit('words');
   });
-  const onEditableMutations = (records: readonly MutationRecord[]) => {
+  const mutated = new MutationObserver((records) => {
     const named = new Map<Element, InkLayoutChange>();
     const mounted: Element[] = [];
     const virtualized = isVirtualizedEditable(editable);
-    let editableRestyled = false;
 
     for (const {
       addedNodes,
-      attributeName,
       nextSibling,
       removedNodes,
       target,
@@ -394,27 +391,18 @@ export const observeInkLayout = (
       if (!element) continue;
       if (type !== 'attributes') {
         named.set(element, 'words');
-      } else if (
-        attributeName &&
-        INK_LAYOUT_ATTRIBUTES.includes(attributeName)
-      ) {
-        if (element === editable) {
-          editableRestyled = true;
-        } else if (isVirtualizedSpacer(element, editable)) {
+      } else if (element !== editable) {
+        if (isVirtualizedSpacer(element, editable)) {
           mounted.push(element);
         } else if (named.get(element) !== 'words') {
+          // `restyle` reports the Editable's own attributes.
           named.set(element, 'styles');
         }
       }
     }
-    if (editableRestyled) {
-      place = placeOf(editable, layer);
-      fit();
-      emit('words');
-    }
     if (mounted.length > 0) emit('mount', editable, mounted);
     for (const [element, change] of named) emit(change, element);
-  };
+  });
 
   // happy-dom has no FontFaceSet. WebKit fires no `loadingdone`, so a font
   // reports once the set is ready again after `loading`.
@@ -458,23 +446,19 @@ export const observeInkLayout = (
   win?.addEventListener('orientationchange', onOrientationChange, {
     passive: true,
   });
-  for (
-    let node: Element | null =
-      editable.parentNode instanceof ShadowRoot
-        ? editable.parentNode.host
-        : editable.parentElement;
-    node;
-  ) {
+  for (let node: Element | null = editable; node;) {
     restyle.observe(node, { attributeFilter: INK_LAYOUT_ATTRIBUTES });
 
     const parent: Node | null = node.parentNode;
 
     node = parent instanceof ShadowRoot ? parent.host : node.parentElement;
   }
-  const stopEditableMutations = subscribeEditableDomMutations(
-    editable,
-    onEditableMutations
-  );
+  mutated.observe(editable, {
+    attributeFilter: INK_LAYOUT_ATTRIBUTES,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
   if (document.head) {
     styleSheets.observe(document.head, {
       attributeFilter: ['disabled', 'media'],
@@ -515,7 +499,7 @@ export const observeInkLayout = (
     rootSize.disconnect();
     restyle.disconnect();
     styleSheets.disconnect();
-    stopEditableMutations();
+    mutated.disconnect();
     for (const target of targets) {
       target.removeEventListener('scroll', onScroll, { capture: true });
       target.removeEventListener('load', onLoad, true);

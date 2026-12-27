@@ -1,6 +1,6 @@
 import type { BlockPlacer } from './contracts';
 
-type ToroidalSlotChange = Readonly<{
+export type ToroidalSlotChange = Readonly<{
   readonly mounted: ReadonlyArray<readonly [number, HTMLElement]>;
   readonly unmounted: readonly number[];
 }>;
@@ -36,6 +36,30 @@ const TOROIDAL_HOST_LISTENERS = new WeakMap<
   HTMLElement,
   Set<(host: ToroidalPlacerHost | null) => void>
 >();
+
+const notifyHostListeners = (
+  editable: HTMLElement,
+  host: ToroidalPlacerHost | null
+) => {
+  const listeners = TOROIDAL_HOST_LISTENERS.get(editable);
+  if (!listeners) return;
+  for (const l of Array.from(listeners)) l(host);
+};
+
+/** Registers an active toroidal placer host on `editable` and returns its disposer. */
+export function registerToroidalPlacerHost(
+  editable: HTMLElement,
+  host: ToroidalPlacerHost
+): () => void {
+  TOROIDAL_PLACER_HOSTS.set(editable, host);
+  notifyHostListeners(editable, host);
+  return () => {
+    if (TOROIDAL_PLACER_HOSTS.get(editable) === host) {
+      TOROIDAL_PLACER_HOSTS.delete(editable);
+      notifyHostListeners(editable, null);
+    }
+  };
+}
 
 /** Subscribes to toroidal placer host registration changes on `editable`. */
 export function subscribeToroidalPlacerHost(

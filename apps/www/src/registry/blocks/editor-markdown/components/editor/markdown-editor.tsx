@@ -22,7 +22,6 @@ import {
 import {
   BoldRules,
   CodeRules,
-  domLeafSpecFacet,
   ItalicRules,
   MarkComboRules,
   provide,
@@ -49,6 +48,7 @@ import {
   useEditorSelector,
   horizontalRuleInsert,
   nodeView,
+  markView,
 } from 'platejs/react';
 import {
   tableInsert,
@@ -313,9 +313,7 @@ const MarkdownEditorKit = [
   }),
   keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
-  provide(domLeafSpecFacet, (marks) =>
-    marks[CodePlugin.key] ? CodeLeaf.domSpec() : {}
-  ),
+  markView({ mark: CodePlugin.key, spec: () => CodeLeaf.domSpec() }),
   keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   ...ListKit,
   ...LinkKit,

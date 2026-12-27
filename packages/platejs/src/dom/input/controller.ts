@@ -1,12 +1,12 @@
 import type { Editor } from '../../core';
-import type { ForeignSurfaceRegistry, MountedBlockSlotView } from '../types';
 import {
   type ControllerOptions,
-  createInputEngine,
   type InputControllerHandle,
-} from './engine';
+  InputHost,
+} from '../input-host';
+import type { ForeignSurfaceRegistry, MountedBlockSlotView } from '../types';
 
-export type { ControllerOptions, InputControllerHandle } from './engine';
+export type { InputControllerHandle } from '../input-host';
 export { fromDOMPoint } from './points';
 
 export function attachInputController(
@@ -16,11 +16,5 @@ export function attachInputController(
   foreignSurfaces: ForeignSurfaceRegistry,
   options: ControllerOptions
 ): InputControllerHandle {
-  return createInputEngine(
-    editable,
-    editor,
-    slotView,
-    foreignSurfaces,
-    options
-  );
+  return new InputHost(editable, editor, slotView, foreignSurfaces, options);
 }

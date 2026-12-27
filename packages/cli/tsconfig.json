@@ -124,10 +124,7 @@
       "platejs/table": ["../platejs/src/features/table/index.ts"],
       "platejs/table/react": ["../platejs/src/subpaths/table/react/index.ts"],
       "platejs/test": ["../platejs/src/test/index.ts"],
-      "platejs/upload": ["../platejs/src/features/upload/index.ts"],
-      "platejs/virtualized": [
-        "../platejs/src/subpaths/virtualized/react/index.ts"
-      ]
+      "platejs/upload": ["../platejs/src/features/upload/index.ts"]
     },
     "types": ["bun", "node"]
   }

@@ -156,7 +156,7 @@ function buildV53UpgradePrompt(meta: ChannelMeta, setup: QuickstartSetupId) {
   const codemod = `npx ${cliSpec} codemod v53-to-v54 ./src`;
   const uiStep =
     setup === 'headless'
-      ? 'Keep your own UI. Create the editor with useCreateEditor, render it with EditorRoot and PlateView, and attach each component with nodeView from platejs/react, domLeafSpecFacet from platejs, or .configure({ component }) on its plugin.'
+      ? 'Keep your own UI. Create the editor with useCreateEditor, render it with EditorRoot and PlateView, and attach each component with nodeView or markView from platejs/react, or with .configure({ component }) on its plugin.'
       : `Commit the codemod result, then replace the copied Plate UI. v53 put it in components/ui (such as table-node.tsx) and components/editor/plugins (such as table-kit.tsx). v54 kits are flat files in components/editor.
    - Point @plate in components.json to "${registryUrl}". ${docsOrigin}/r/registry.json lists the v54 names.
    - Reinstall each kit you use: npx shadcn@latest add @plate/<kit> --overwrite

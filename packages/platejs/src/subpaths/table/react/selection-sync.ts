@@ -9,7 +9,6 @@ import {
   type Selection,
   selectionGet,
 } from '../../../core';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
 import { TableMap, type TableSelection } from '../../../features/table';
 import {
   useEditorEditableElement,
@@ -332,8 +331,10 @@ export function TableSelectionAttributesSync({
     if (!editor) return undefined;
     let disposed = false;
     let pendingResync = false;
-    let stopDomWatch: (() => void) | null = null;
-    let watchedEditable: HTMLElement | null = null;
+    let domObserver: MutationObserver | null = null;
+    let obsTable: HTMLElement | null = null;
+    let obsParent: HTMLElement | null = null;
+    let obsFallback: HTMLElement | null = null;
 
     const scheduleResync = () => {
       if (pendingResync || disposed) return;
@@ -346,16 +347,32 @@ export function TableSelectionAttributesSync({
 
     const syncObserver = () => {
       const editable = resolveEditable();
-      if ((!appliedRef.current.size && !missingDomRef.current) || !editable) {
-        stopDomWatch?.();
-        stopDomWatch = null;
-        watchedEditable = null;
+      if (
+        (!appliedRef.current.size && !missingDomRef.current) ||
+        !editable ||
+        typeof MutationObserver === 'undefined'
+      ) {
+        domObserver?.disconnect();
+        obsTable = null;
+        obsParent = null;
+        obsFallback = null;
         return;
       }
-      if (stopDomWatch && watchedEditable === editable) return;
-      stopDomWatch?.();
-      watchedEditable = editable;
-      stopDomWatch = subscribeEditableDomMutations(editable, (records) => {
+      const targetTable = activeTableElRef.current?.isConnected
+        ? activeTableElRef.current
+        : null;
+      const targetParent = targetTable?.parentElement ?? null;
+      const fallbackRoot = targetTable ? null : editable;
+      if (
+        domObserver &&
+        obsTable === targetTable &&
+        obsParent === targetParent &&
+        obsFallback === fallbackRoot
+      ) {
+        return;
+      }
+      domObserver?.disconnect();
+      domObserver ??= new MutationObserver((records) => {
         if (disposed) return;
         if (missingDomRef.current || pendingPostCommitSyncRef.current) {
           pendingPostCommitSyncRef.current = false;
@@ -380,6 +397,29 @@ export function TableSelectionAttributesSync({
           syncSelectionAttributes();
         }
       });
+      if (targetTable) {
+        domObserver.observe(targetTable, {
+          attributeFilter: [
+            'data-multi-row-selection',
+            'data-table-block-selected',
+            'data-table-cell-selected',
+            'data-table-cell-selection-edges',
+            'data-table-expanded-selection',
+            'data-table-row-selected',
+          ],
+          attributes: true,
+          childList: true,
+          subtree: true,
+        });
+        if (targetParent && targetParent !== targetTable) {
+          domObserver.observe(targetParent, { childList: true });
+        }
+      } else if (fallbackRoot) {
+        domObserver.observe(fallbackRoot, { childList: true, subtree: true });
+      }
+      obsTable = targetTable;
+      obsParent = targetParent;
+      obsFallback = fallbackRoot;
     };
 
     syncObserverRef.current = syncObserver;
@@ -406,7 +446,7 @@ export function TableSelectionAttributesSync({
     return () => {
       disposed = true;
       syncObserverRef.current = () => {};
-      stopDomWatch?.();
+      domObserver?.disconnect();
       stopCommit();
       clearApplied();
     };

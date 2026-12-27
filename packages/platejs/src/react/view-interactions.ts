@@ -468,6 +468,7 @@ export function attachViewInteractions({
       handle = h;
       hostState.handle = h;
       sync();
+      overlaysHost?.attachDrop();
     },
     dispose: () => {
       disposed = true;

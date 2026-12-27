@@ -55,15 +55,12 @@ import {
   dndStartDrag,
 } from '../../../features/dnd';
 import { TablePlugin } from '../../../features/table';
-import {
-  externalDrop,
-  externalDropOverlay,
-} from '../../../react/external-drop';
 import { type Editor, useOptionalEditor } from '../../../react/primitives';
 import { withReactExtensions } from '../../../react/react-facets';
 import { provideOverlay } from '../../../react/view-features';
 import { useViewStore } from '../../store/react/hooks';
 import { useDropIndicator } from './drop-indicator';
+import { externalDrop, externalDropOverlay } from './external-drop';
 
 export { externalDrop };
 

@@ -99,14 +99,13 @@ const plugins = [
 终结的 `.configure()`。
 
 ```tsx
-import { domLeafSpecFacet, keymap, provide } from 'platejs';
+import { markView } from 'platejs/react';
+import { keymap } from 'platejs';
 
 const plugins = [
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
-  provide(domLeafSpecFacet, (marks) =>
-    marks[CodePlugin.key] ? MyCodeLeaf.domSpec() : {}
-  ),
-  keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
+    markView({ component: MyCodeLeaf, mark: CodePlugin.key }),
+    keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } })
 ];
 ```
 

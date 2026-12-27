@@ -16,12 +16,18 @@ import type {
   Step,
 } from '../core/types';
 import {
+  makeHistoryJSON,
+  pruneOrphanedInkEntries,
+  restoreHistoryIntoState,
+} from './snapshot';
+import {
   allocEntryId,
   dirName,
   dirOrigin,
   type ExtendedHistoryPort,
   getEffectKey,
   type HistoryEntry,
+  type HistoryJSON,
   type HistoryState,
   isThenable,
   NOOP_EFFECT,
@@ -491,6 +497,21 @@ export function createEffectsRuntime(ctx: EffectsRuntimeContext) {
           }
         };
       },
+      restore: (snapshot: unknown): boolean => {
+        if (!ctx.canMutate() || !restoreHistoryIntoState(state, snapshot)) {
+          return false;
+        }
+        const baseCopies = Object.keys(
+          host.getValue().records?.['ink-copies'] ?? {}
+        );
+        for (const stack of [undoStack, redoStack]) {
+          pruneOrphanedInkEntries(stack, baseCopies);
+        }
+        clearDeferred();
+        provisionalEntries.clear();
+        state.onRestore?.(host);
+        return true;
+      },
       revert: (target) =>
         !isPlainRecord(target) ||
         target.kind !== 'author' ||
@@ -499,6 +520,7 @@ export function createEffectsRuntime(ctx: EffectsRuntimeContext) {
           : ctx.executeDirection(true, {
               filter: { authors: [target.author] },
             }),
+      toJSON: (): HistoryJSON => makeHistoryJSON(state),
     }),
     hasDeferredReactive: () => deferredReactiveDirection !== null,
     isBusy: (isUndo: boolean) =>

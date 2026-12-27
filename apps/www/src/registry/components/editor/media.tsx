@@ -33,7 +33,10 @@ export const MediaKit = [
   }),
   nodeView({
     component: MediaEmbedElement,
-    hydrate: 'eager',
+    hydrate: 'viewport',
+    renderStatic: (_node, childrenHtml) =>
+      `<figure class="relative m-0 w-full cursor-default"><div contenteditable="false"><div class="relative pb-[56.25%] rounded-sm bg-muted/40"></div></div><figcaption class="mt-2 w-full">${childrenHtml}</figcaption></figure>`,
+    spec: () => ({ className: 'py-2.5', tag: 'div' }),
     type: MediaEmbedPlugin.key,
   }),
   VideoPlugin,

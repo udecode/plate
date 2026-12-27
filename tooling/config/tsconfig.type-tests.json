@@ -208,9 +208,6 @@
       ],
       "platejs/test": ["../../packages/platejs/src/test/index.ts"],
       "platejs/upload": ["../../packages/platejs/src/features/upload/index.ts"],
-      "platejs/virtualized": [
-        "../../packages/platejs/src/subpaths/virtualized/react/index.ts"
-      ],
       "www/*": ["../../apps/www/*"]
     }
   },

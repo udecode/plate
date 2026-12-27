@@ -63,14 +63,14 @@ Unmounted content remains in the Plate value, history, and collaboration state, 
 
 ## 2D virtualized grids and tables
 
-Use `createGridWindowMap` and `useGridWindow` from `platejs/virtualized` to
+Use `createGridWindowMap` and `useGridWindow` from `platejs/react` to
 virtualize 2D table and sheet cells (`[rowStart..rowEnd] x [colStart..colEnd]`)
 across large row and column counts without mounting offscreen DOM cells.
 
 ```tsx
 import type * as React from 'react';
 import type { Editor, Path } from 'platejs';
-import { useGridWindow } from 'platejs/virtualized';
+import { useGridWindow } from 'platejs/react';
 
 export function useVirtualizedTable({
   editor,
