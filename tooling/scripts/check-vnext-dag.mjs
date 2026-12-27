@@ -41,6 +41,7 @@ import ratchet from './vnext-ratchet.json' with { type: 'json' };
 
 export async function runVnextDagCheck({
   cwd = process.cwd(),
+  env = process.env,
   includeWaveA = true,
   log = console.log,
   noCache = false,
@@ -59,11 +60,11 @@ export async function runVnextDagCheck({
     uncheckedInputAstScans: 0,
   };
 
-  const cacheDir = !isVnextDagCacheDisabled({ noCache })
-    ? resolveVnextDagCacheDir(rootDir)
+  const cacheDir = !isVnextDagCacheDisabled({ env, noCache })
+    ? resolveVnextDagCacheDir(rootDir, env)
     : null;
   const resultCacheEnabled =
-    Boolean(cacheDir) && process.env.PLATE_VNEXT_DAG_RESULT_CACHE !== '0';
+    Boolean(cacheDir) && env.PLATE_VNEXT_DAG_RESULT_CACHE !== '0';
   const fingerprint = cacheDir
     ? await computeVnextDagFingerprint({
         includeWaveA,
@@ -178,6 +179,7 @@ export async function runVnextDagCheck({
 
   const scannedFiles = await scanVnextSources({
     astParser,
+    env,
     files: vnextFiles,
     noCache,
     precomputedFileShas: fingerprint?.fileShas ?? null,
@@ -343,6 +345,7 @@ export async function runVnextDagCheck({
   await verifyClosureBuilds({
     astParser,
     closureBuildJobs,
+    env,
     fail,
     inputDomScanCache,
     noCache,

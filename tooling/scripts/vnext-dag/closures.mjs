@@ -187,6 +187,7 @@ export function startClosureBuilds({
 export async function verifyClosureBuilds({
   astParser,
   closureBuildJobs,
+  env = process.env,
   fail,
   inputDomScanCache,
   noCache = false,
@@ -195,8 +196,8 @@ export async function verifyClosureBuilds({
 }) {
   if (closureBuildJobs.length === 0) return;
 
-  const cacheDir = !isVnextDagCacheDisabled({ noCache })
-    ? resolveVnextDagCacheDir(rootDir)
+  const cacheDir = !isVnextDagCacheDisabled({ env, noCache })
+    ? resolveVnextDagCacheDir(rootDir, env)
     : null;
   const cacheVersion = cacheDir ? getVnextDagAnalyzerVersion() : null;
   const externalCacheFile = cacheDir
