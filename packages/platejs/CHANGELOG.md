@@ -1,5 +1,19 @@
 # platejs
 
+## 54.0.0-beta.188
+
+### Patch Changes
+
+- [`e2b2a37`](https://github.com/udecode/plate/commit/e2b2a370b059ff0d3f491876aa373c14e218a483) by [@zbeyens](https://github.com/zbeyens) – Preserve theme colors in board PNG and SVG exports.
+
+- [`e2b2a37`](https://github.com/udecode/plate/commit/e2b2a370b059ff0d3f491876aa373c14e218a483) by [@zbeyens](https://github.com/zbeyens) – Show each page and section break label once when formatting marks are visible.
+
+- [`a681ef7`](https://github.com/udecode/plate/commit/a681ef70886a31f0129efaf03595b13d0fa90b6f) by [@zbeyens](https://github.com/zbeyens) –
+  - Import `externalText` from `platejs/react/external-text` and pass `features={[externalText()]}` only to views that embed a text editor.
+  - Pass `renderMathML: katex.renderToString` to `exportDocx` for native Word equations. Without a converter, Word equations contain the original TeX.
+  - Add `AuthoredPlugin` alongside `WorkspacePlugin` for branch review.
+  - Keep the drag and HTML plugins out of standalone uploads, the table plugin out of drag handles, and the React server renderer out of board exports.
+
 ## 54.0.0-beta.187
 
 ### Patch Changes
