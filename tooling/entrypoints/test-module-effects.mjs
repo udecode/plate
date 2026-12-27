@@ -90,6 +90,9 @@ export const testModuleEffects = {
       return getPublicImportSmokeEntries();
     },
   },
+  'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.spec.ts': {
+    runs: ['packages/platejs/src/html/index.ts'],
+  },
   'packages/platejs/src/markdown/lib/internal/markdownPeers.node.internal.ts':
     'loads remark-parse, remark-stringify, and unified from node_modules through createRequire',
   'packages/platejs/src/markdown/lib/internal/markdownPeers.spec.ts': {

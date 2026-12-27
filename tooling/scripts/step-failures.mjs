@@ -81,8 +81,10 @@ export const failuresOf = (output, root, step) => {
   let pendingOxlint;
   let pendingBunLint;
   let inHashVouch = false;
-  const add = (file, test) => {
-    const failure = { file, test: test.trim() };
+  const add = (file, test, extra) => {
+    const failure = extra
+      ? { ...extra, file, test: test.trim() }
+      : { file, test: test.trim() };
     failures.set(failureKey(failure), failure);
   };
   for (const raw of output.split('\n')) {
@@ -98,7 +100,9 @@ export const failuresOf = (output, root, step) => {
         const firstSpace = message.indexOf(' ');
         const candidate = firstSpace > 0 ? message.slice(0, firstSpace) : null;
         const resolved = candidate ? resolve(candidate, packageName) : null;
-        add(resolved, resolved ? message.slice(firstSpace + 1) : message);
+        add(resolved, resolved ? message.slice(firstSpace + 1) : message, {
+          hashVouch: true,
+        });
         continue;
       }
       inHashVouch = false;
