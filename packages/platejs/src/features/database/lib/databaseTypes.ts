@@ -189,15 +189,7 @@ const generateBase58Id = customAlphabet(BASE58_ALPHABET, 16);
 const DATABASE_KEY_REGEX = /^[\w-]{1,32}$/;
 const DATABASE_NEW_ROW_ID_REGEX = /^[1-9A-HJ-NP-Za-km-z]{16}$/;
 
-export const OPTION_COLOR_SET = new Set<string>(OPTION_COLORS);
-export const VALUE_TYPE_SET = new Set<string>(VALUE_TYPES);
 const DATABASE_LAYOUT_SET = new Set<string>(DATABASE_LAYOUTS);
-export const CHART_TYPE_SET = new Set<string>(CHART_TYPES);
-export const CHART_AGGREGATE_SET = new Set<string>(CHART_AGGREGATES);
-export const FILTER_MODE_SET = new Set<string>(FILTER_MODES);
-export const SORT_DIRECTION_SET = new Set<string>(SORT_DIRECTIONS);
-export const FILTER_OPERATOR_SET = new Set<string>(FILTER_OPERATORS);
-export const CALCULATION_OPERATOR_SET = new Set<string>(CALCULATION_OPERATORS);
 /** Supported AI autofill preset actions for database properties. */
 export const DATABASE_AUTOFILL_ACTIONS = [
   'summarize',
@@ -212,8 +204,6 @@ export type DatabaseAutofillAction = (typeof DATABASE_AUTOFILL_ACTIONS)[number];
 
 /** Default target language used when a `translate` rule omits one. */
 export const DEFAULT_AUTOFILL_LANGUAGE = 'Spanish';
-
-export const AUTOFILL_ACTION_SET = new Set<string>(DATABASE_AUTOFILL_ACTIONS);
 
 /** Check whether a raw value is a supported `DatabaseLayout`. */
 export const isDatabaseLayout = (value: unknown): value is DatabaseLayout =>

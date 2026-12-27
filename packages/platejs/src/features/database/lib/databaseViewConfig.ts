@@ -1,11 +1,21 @@
 import {
-  CALCULATION_OPERATOR_SET,
+  enumOf,
+  field,
+  int,
+  list,
+  map,
+  nullable,
+  object,
+  optional,
+  record,
+} from '../../../core/record-schema';
+import { databaseKeyField } from './databaseSchema';
+import {
+  CALCULATION_OPERATORS,
   CALCULATION_OPERATORS_BY_TYPE,
   type CalculationOperator,
-  type ChartAggregate,
-  CHART_AGGREGATE_SET,
-  type ChartType,
-  CHART_TYPE_SET,
+  CHART_AGGREGATES,
+  CHART_TYPES,
   type DatabaseLayout,
   type DatabaseLimits,
   type DatabaseParseResult,
@@ -16,89 +26,21 @@ import {
   DEFAULT_DATABASE_LIMITS,
   DEFAULT_TITLE_WIDTH,
   fail,
-  type FilterMode,
-  FILTER_MODE_SET,
-  type FilterOperator,
-  FILTER_OPERATOR_SET,
+  FILTER_MODES,
+  FILTER_OPERATORS,
   type FilterRule,
-  isDatabaseKey,
-  isPlainRecord,
   isStorableText,
   MAX_COLUMN_WIDTH,
-  MAX_FILTERS,
   MAX_NAME_LENGTH,
-  MAX_PROPERTIES,
-  MAX_SORTS,
-  MAX_TEXT_LENGTH,
   MIN_COLUMN_WIDTH,
   ok,
-  type SortDirection,
-  SORT_DIRECTION_SET,
+  SORT_DIRECTIONS,
   type SortRule,
   TITLE_ID,
   type ValueProperty,
   type ViewConfig,
   type ViewConfigPatch,
 } from './databaseTypes';
-
-function parseFilterRule(
-  raw: unknown,
-  maxTextLength = MAX_TEXT_LENGTH
-): DatabaseParseResult<FilterRule> {
-  if (!isPlainRecord(raw)) return fail('Expected a filter rule object.');
-  if (!isDatabaseKey(raw.id)) return fail('Invalid filter id.');
-  if (typeof raw.op !== 'string' || !FILTER_OPERATOR_SET.has(raw.op)) {
-    return fail('Invalid filter operator.');
-  }
-  if (!isDatabaseKey(raw.propertyId)) return fail('Invalid filter property.');
-
-  const { value: rawValue } = raw;
-  let value: number | string | null | undefined;
-  if (rawValue !== undefined) {
-    if (rawValue === null) {
-      value = null;
-    } else if (typeof rawValue === 'number') {
-      if (!Number.isFinite(rawValue)) return fail('Invalid filter number.');
-      value = rawValue;
-    } else if (typeof rawValue === 'string') {
-      if (rawValue.length > maxTextLength || !isStorableText(rawValue)) {
-        return fail('Invalid filter text.');
-      }
-      value = rawValue;
-    } else {
-      return fail('Invalid filter value.');
-    }
-  }
-
-  return ok({
-    id: raw.id,
-    op: raw.op as FilterOperator,
-    propertyId: raw.propertyId,
-    ...(raw.value !== undefined ? { value } : {}),
-  });
-}
-
-function parseSortRule(raw: unknown): DatabaseParseResult<SortRule> {
-  if (!isPlainRecord(raw)) return fail('Expected a sort rule object.');
-  if (
-    typeof raw.direction !== 'string' ||
-    !SORT_DIRECTION_SET.has(raw.direction)
-  ) {
-    return fail('Invalid sort direction.');
-  }
-  if (!isDatabaseKey(raw.propertyId)) return fail('Invalid sort property.');
-
-  return ok({
-    direction: raw.direction as SortDirection,
-    propertyId: raw.propertyId,
-  });
-}
-
-const isValidColumnWidth = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= MIN_COLUMN_WIDTH &&
-  value <= MAX_COLUMN_WIDTH;
 
 /** Validate, trim, and normalize a raw database view name (`""` becomes `null`). */
 export function parseViewName(
@@ -129,153 +71,112 @@ export const emptyViewConfig = (): ViewConfig => ({
 export const clampColumnWidth = (width: number) =>
   Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Math.round(width)));
 
-function parseCalculationsRecord(
-  raw: unknown
-): Record<string, CalculationOperator> {
-  if (!isPlainRecord(raw)) return {};
+function createViewConfigSchema() {
+  const filter = object<FilterRule>(
+    {
+      id: databaseKeyField('Invalid filter id.'),
+      op: enumOf(FILTER_OPERATORS, 'Invalid filter operator.'),
+      propertyId: databaseKeyField('Invalid filter property.'),
+      value: field<FilterRule['value']>((value, limits) => {
+        if (value === undefined || value === null) return ok(value);
+        if (typeof value === 'number') {
+          return Number.isFinite(value)
+            ? ok(value)
+            : fail('Invalid filter number.');
+        }
+        if (typeof value !== 'string') return fail('Invalid filter value.');
+        return value.length <= limits.maxTextLength && isStorableText(value)
+          ? ok(value)
+          : fail('Invalid filter text.');
+      }),
+    },
+    'Expected a filter rule object.'
+  );
 
-  const result: Record<string, CalculationOperator> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (
-      isDatabaseKey(key) &&
-      typeof value === 'string' &&
-      value !== 'none' &&
-      CALCULATION_OPERATOR_SET.has(value)
-    ) {
-      result[key] = value as CalculationOperator;
-    }
-  }
+  const sort = object<SortRule>(
+    {
+      direction: enumOf(SORT_DIRECTIONS, 'Invalid sort direction.'),
+      propertyId: databaseKeyField('Invalid sort property.'),
+    },
+    'Expected a sort rule object.'
+  );
 
-  return result;
+  const propertyRef = (error: string) => ({
+    ...optional(nullable(databaseKeyField(error)), null),
+    prune: (id: string | null | undefined, exists: (id: string) => boolean) =>
+      id && exists(id) ? id : null,
+  });
+
+  const byProperty = (
+    rule: FilterRule | SortRule,
+    exists: (id: string) => boolean
+  ) => exists(rule.propertyId);
+
+  return record<ViewConfig, ViewConfigPatch>(
+    {
+      calculations: map(
+        databaseKeyField('Invalid calculation key.'),
+        enumOf(CALCULATION_OPERATORS, 'Invalid calculation operator.'),
+        {
+          error: 'Invalid calculations.',
+          remove: 'none',
+          tolerant: true,
+        }
+      ),
+      columnWidths: map(
+        databaseKeyField('Invalid column width key.'),
+        int(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH, 'Invalid column width value.'),
+        {
+          error: 'Invalid column widths.',
+          adjust: clampColumnWidth,
+        }
+      ),
+      filterMode: enumOf(FILTER_MODES, 'Invalid filter mode.'),
+      filters: list(filter, {
+        error: 'Invalid filters.',
+        limit: 'maxFilters',
+        ref: byProperty,
+      }),
+      hiddenProperties: list(databaseKeyField('Invalid hidden property id.'), {
+        error: 'Invalid hidden properties.',
+        limit: 'maxProperties',
+        normalize: (ids) => [...new Set(ids.filter((id) => id !== TITLE_ID))],
+        ref: (id, exists) => id !== TITLE_ID && exists(id),
+      }),
+      sorts: list(sort, {
+        error: 'Invalid sorts.',
+        limit: 'maxSorts',
+        ref: byProperty,
+        unique: (rule) => rule.propertyId,
+        duplicate: 'Duplicate sort property.',
+      }),
+      datePropertyId: propertyRef('Invalid date property id.'),
+      chartType: optional(enumOf(CHART_TYPES, 'Invalid chart type.'), 'bar'),
+      chartAggregate: optional(
+        enumOf(CHART_AGGREGATES, 'Invalid chart aggregate.'),
+        'count'
+      ),
+      chartGroupBy: propertyRef('Invalid chart group property id.'),
+      chartValueBy: propertyRef('Invalid chart value property id.'),
+    },
+    emptyViewConfig,
+    'Expected a view config patch object.',
+    DEFAULT_DATABASE_LIMITS
+  );
 }
 
-/** Parse a stored JSON string or object into a sanitized `ViewConfig` without dropping valid fields. */
+const viewConfig =
+  /*#__PURE__*/
+  createViewConfigSchema();
+
+/** Parse a stored JSON string or object into a sanitized `ViewConfig`. */
 export function parseViewConfig(raw: unknown): ViewConfig {
-  let value = raw;
-
-  if (typeof value === 'string') {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return emptyViewConfig();
-    }
+  if (typeof raw !== 'string') return viewConfig.read(raw);
+  try {
+    return viewConfig.read(JSON.parse(raw));
+  } catch {
+    return emptyViewConfig();
   }
-
-  if (!isPlainRecord(value)) return emptyViewConfig();
-
-  const columnWidths: Record<string, number> = {};
-  if (value.columnWidths !== undefined) {
-    if (!isPlainRecord(value.columnWidths)) return emptyViewConfig();
-    for (const [key, width] of Object.entries(value.columnWidths)) {
-      if (!isDatabaseKey(key) || !isValidColumnWidth(width)) {
-        return emptyViewConfig();
-      }
-      columnWidths[key] = width;
-    }
-  }
-
-  let filterMode: FilterMode = 'and';
-  if (value.filterMode !== undefined) {
-    if (
-      typeof value.filterMode !== 'string' ||
-      !FILTER_MODE_SET.has(value.filterMode)
-    ) {
-      return emptyViewConfig();
-    }
-    filterMode = value.filterMode as FilterMode;
-  }
-
-  const filters: FilterRule[] = [];
-  if (value.filters !== undefined) {
-    if (!Array.isArray(value.filters) || value.filters.length > MAX_FILTERS) {
-      return emptyViewConfig();
-    }
-    for (const entry of value.filters) {
-      const parsed = parseFilterRule(entry);
-      if (!parsed.ok) return emptyViewConfig();
-      filters.push(parsed.value);
-    }
-  }
-
-  const hiddenProperties: string[] = [];
-  if (value.hiddenProperties !== undefined) {
-    if (
-      !Array.isArray(value.hiddenProperties) ||
-      value.hiddenProperties.length > MAX_PROPERTIES
-    ) {
-      return emptyViewConfig();
-    }
-    const seen = new Set<string>();
-    for (const id of value.hiddenProperties) {
-      if (!isDatabaseKey(id)) return emptyViewConfig();
-      if (id !== TITLE_ID && !seen.has(id)) {
-        seen.add(id);
-        hiddenProperties.push(id);
-      }
-    }
-  }
-
-  const sorts: SortRule[] = [];
-  if (value.sorts !== undefined) {
-    if (!Array.isArray(value.sorts) || value.sorts.length > MAX_SORTS) {
-      return emptyViewConfig();
-    }
-    const seen = new Set<string>();
-    for (const entry of value.sorts) {
-      const parsed = parseSortRule(entry);
-      if (!parsed.ok || seen.has(parsed.value.propertyId)) {
-        return emptyViewConfig();
-      }
-      seen.add(parsed.value.propertyId);
-      sorts.push(parsed.value);
-    }
-  }
-
-  // Parse calculations per entry so an unrecognized or stale operator never
-  // discards saved filters, sorts, widths, or hidden columns.
-  const calculations = parseCalculationsRecord(value.calculations);
-
-  const datePropertyId =
-    value.datePropertyId === null
-      ? null
-      : isDatabaseKey(value.datePropertyId)
-        ? value.datePropertyId
-        : undefined;
-  const chartType =
-    typeof value.chartType === 'string' && CHART_TYPE_SET.has(value.chartType)
-      ? (value.chartType as ChartType)
-      : undefined;
-  const chartAggregate =
-    typeof value.chartAggregate === 'string' &&
-    CHART_AGGREGATE_SET.has(value.chartAggregate)
-      ? (value.chartAggregate as ChartAggregate)
-      : undefined;
-  const chartGroupBy =
-    value.chartGroupBy === null
-      ? null
-      : isDatabaseKey(value.chartGroupBy)
-        ? value.chartGroupBy
-        : undefined;
-  const chartValueBy =
-    value.chartValueBy === null
-      ? null
-      : isDatabaseKey(value.chartValueBy)
-        ? value.chartValueBy
-        : undefined;
-
-  return {
-    calculations,
-    ...(chartAggregate !== undefined ? { chartAggregate } : {}),
-    ...(chartGroupBy !== undefined ? { chartGroupBy } : {}),
-    ...(chartType !== undefined ? { chartType } : {}),
-    ...(chartValueBy !== undefined ? { chartValueBy } : {}),
-    columnWidths,
-    ...(datePropertyId !== undefined ? { datePropertyId } : {}),
-    filterMode,
-    filters,
-    hiddenProperties,
-    sorts,
-  };
 }
 
 /** Validate and normalize a raw `ViewConfigPatch` payload. */
@@ -286,140 +187,7 @@ export function parseViewConfigPatch(
     'maxFilters' | 'maxProperties' | 'maxSorts' | 'maxTextLength'
   > = DEFAULT_DATABASE_LIMITS
 ): DatabaseParseResult<ViewConfigPatch> {
-  if (!isPlainRecord(raw)) return fail('Expected a view config patch object.');
-
-  const patch: ViewConfigPatch = {};
-
-  if (raw.calculations !== undefined) {
-    if (!isPlainRecord(raw.calculations)) return fail('Invalid calculations.');
-    const calculations: Record<string, CalculationOperator | null> = {};
-    for (const [key, op] of Object.entries(raw.calculations)) {
-      if (!isDatabaseKey(key)) return fail('Invalid calculation key.');
-      if (op === null) {
-        calculations[key] = null;
-      } else if (typeof op === 'string' && CALCULATION_OPERATOR_SET.has(op)) {
-        calculations[key] = op as CalculationOperator;
-      } else {
-        return fail('Invalid calculation operator.');
-      }
-    }
-    patch.calculations = calculations;
-  }
-
-  if (raw.columnWidths !== undefined) {
-    if (!isPlainRecord(raw.columnWidths)) return fail('Invalid column widths.');
-    const columnWidths: Record<string, number | null> = {};
-    for (const [key, width] of Object.entries(raw.columnWidths)) {
-      if (!isDatabaseKey(key)) return fail('Invalid column width key.');
-      if (width === null) {
-        columnWidths[key] = null;
-      } else if (isValidColumnWidth(width)) {
-        columnWidths[key] = width;
-      } else {
-        return fail('Invalid column width value.');
-      }
-    }
-    patch.columnWidths = columnWidths;
-  }
-
-  if (raw.filterMode !== undefined) {
-    if (
-      typeof raw.filterMode !== 'string' ||
-      !FILTER_MODE_SET.has(raw.filterMode)
-    ) {
-      return fail('Invalid filter mode.');
-    }
-    patch.filterMode = raw.filterMode as FilterMode;
-  }
-
-  if (raw.filters !== undefined) {
-    if (!Array.isArray(raw.filters) || raw.filters.length > limits.maxFilters) {
-      return fail('Invalid filters.');
-    }
-    const filters: FilterRule[] = [];
-    for (const entry of raw.filters) {
-      const parsed = parseFilterRule(entry, limits.maxTextLength);
-      if (!parsed.ok) return parsed;
-      filters.push(parsed.value);
-    }
-    patch.filters = filters;
-  }
-
-  if (raw.hiddenProperties !== undefined) {
-    if (
-      !Array.isArray(raw.hiddenProperties) ||
-      raw.hiddenProperties.length > limits.maxProperties
-    ) {
-      return fail('Invalid hidden properties.');
-    }
-    const hiddenProperties: string[] = [];
-    for (const id of raw.hiddenProperties) {
-      if (!isDatabaseKey(id)) return fail('Invalid hidden property id.');
-      hiddenProperties.push(id);
-    }
-    patch.hiddenProperties = hiddenProperties;
-  }
-
-  if (raw.sorts !== undefined) {
-    if (!Array.isArray(raw.sorts) || raw.sorts.length > limits.maxSorts) {
-      return fail('Invalid sorts.');
-    }
-    const sorts: SortRule[] = [];
-    const seen = new Set<string>();
-    for (const entry of raw.sorts) {
-      const parsed = parseSortRule(entry);
-      if (!parsed.ok) return parsed;
-      if (seen.has(parsed.value.propertyId)) {
-        return fail('Duplicate sort property.');
-      }
-      seen.add(parsed.value.propertyId);
-      sorts.push(parsed.value);
-    }
-    patch.sorts = sorts;
-  }
-
-  if (raw.datePropertyId !== undefined) {
-    if (raw.datePropertyId !== null && !isDatabaseKey(raw.datePropertyId)) {
-      return fail('Invalid date property id.');
-    }
-    patch.datePropertyId = raw.datePropertyId;
-  }
-
-  if (raw.chartType !== undefined) {
-    if (
-      typeof raw.chartType !== 'string' ||
-      !CHART_TYPE_SET.has(raw.chartType)
-    ) {
-      return fail('Invalid chart type.');
-    }
-    patch.chartType = raw.chartType as ChartType;
-  }
-
-  if (raw.chartAggregate !== undefined) {
-    if (
-      typeof raw.chartAggregate !== 'string' ||
-      !CHART_AGGREGATE_SET.has(raw.chartAggregate)
-    ) {
-      return fail('Invalid chart aggregate.');
-    }
-    patch.chartAggregate = raw.chartAggregate as ChartAggregate;
-  }
-
-  if (raw.chartGroupBy !== undefined) {
-    if (raw.chartGroupBy !== null && !isDatabaseKey(raw.chartGroupBy)) {
-      return fail('Invalid chart group property id.');
-    }
-    patch.chartGroupBy = raw.chartGroupBy;
-  }
-
-  if (raw.chartValueBy !== undefined) {
-    if (raw.chartValueBy !== null && !isDatabaseKey(raw.chartValueBy)) {
-      return fail('Invalid chart value property id.');
-    }
-    patch.chartValueBy = raw.chartValueBy;
-  }
-
-  return ok(patch);
+  return viewConfig.patch(raw, limits);
 }
 
 /** Merge a `ViewConfigPatch` into an existing `ViewConfig`, pruning deleted properties. */
@@ -428,140 +196,18 @@ export function mergeViewConfig(
   patch: ViewConfigPatch,
   properties?: DatabaseProperties
 ): ViewConfig {
-  const nextWidths: Record<string, number> = { ...current.columnWidths };
-
-  if (patch.columnWidths) {
-    for (const [key, width] of Object.entries(patch.columnWidths)) {
-      if (!isDatabaseKey(key)) continue;
-      if (width === null) {
-        delete nextWidths[key];
-      } else {
-        nextWidths[key] = clampColumnWidth(width);
-      }
-    }
-  }
-
-  const nextCalculations: Record<string, CalculationOperator> = {
-    ...current.calculations,
-  };
-
-  if (patch.calculations) {
-    for (const [key, op] of Object.entries(patch.calculations)) {
-      if (!isDatabaseKey(key)) continue;
-      if (op === null || op === 'none') {
-        delete nextCalculations[key];
-      } else if (CALCULATION_OPERATOR_SET.has(op)) {
-        nextCalculations[key] = op;
-      }
-    }
-  }
-
-  const nextHidden = patch.hiddenProperties
-    ? [...new Set(patch.hiddenProperties.filter((id) => id !== TITLE_ID))]
-    : [...current.hiddenProperties];
-
-  const nextDatePropertyId =
-    patch.datePropertyId !== undefined
-      ? patch.datePropertyId
-      : current.datePropertyId;
-  const nextChartType =
-    patch.chartType !== undefined ? patch.chartType : current.chartType;
-  const nextChartAggregate =
-    patch.chartAggregate !== undefined
-      ? patch.chartAggregate
-      : current.chartAggregate;
-  const nextChartGroupBy =
-    patch.chartGroupBy !== undefined
-      ? patch.chartGroupBy
-      : current.chartGroupBy;
-  const nextChartValueBy =
-    patch.chartValueBy !== undefined
-      ? patch.chartValueBy
-      : current.chartValueBy;
-
-  let merged: ViewConfig = {
-    calculations: nextCalculations,
-    ...(nextChartAggregate !== undefined
-      ? { chartAggregate: nextChartAggregate }
-      : {}),
-    ...(nextChartGroupBy !== undefined
-      ? { chartGroupBy: nextChartGroupBy }
-      : {}),
-    ...(nextChartType !== undefined ? { chartType: nextChartType } : {}),
-    ...(nextChartValueBy !== undefined
-      ? { chartValueBy: nextChartValueBy }
-      : {}),
-    columnWidths: nextWidths,
-    ...(nextDatePropertyId !== undefined
-      ? { datePropertyId: nextDatePropertyId }
-      : {}),
-    filterMode: patch.filterMode ?? current.filterMode,
-    filters: patch.filters ?? current.filters,
-    hiddenProperties: nextHidden,
-    sorts: patch.sorts ?? current.sorts,
-  };
-
-  if (properties) {
-    const byId = new Map(properties.map((property) => [property.id, property]));
-    const prunedWidths: Record<string, number> = {};
-    const prunedCalculations: Record<string, CalculationOperator> = {};
-
-    for (const [key, width] of Object.entries(merged.columnWidths)) {
-      if (byId.has(key)) prunedWidths[key] = width;
-    }
-
-    for (const [key, op] of Object.entries(merged.calculations)) {
-      const property = byId.get(key);
-      if (
-        property &&
-        op !== 'none' &&
-        CALCULATION_OPERATORS_BY_TYPE[property.type].includes(op)
-      ) {
-        prunedCalculations[key] = op;
-      }
-    }
-
-    const validDatePropertyId =
-      merged.datePropertyId && byId.has(merged.datePropertyId)
-        ? merged.datePropertyId
-        : merged.datePropertyId === null
-          ? null
-          : undefined;
-    const validChartGroupBy =
-      merged.chartGroupBy && byId.has(merged.chartGroupBy)
-        ? merged.chartGroupBy
-        : merged.chartGroupBy === null
-          ? null
-          : undefined;
-    const validChartValueBy =
-      merged.chartValueBy && byId.has(merged.chartValueBy)
-        ? merged.chartValueBy
-        : merged.chartValueBy === null
-          ? null
-          : undefined;
-
-    merged = {
-      ...merged,
-      calculations: prunedCalculations,
-      ...(validChartGroupBy !== undefined
-        ? { chartGroupBy: validChartGroupBy }
-        : { chartGroupBy: null }),
-      ...(validChartValueBy !== undefined
-        ? { chartValueBy: validChartValueBy }
-        : { chartValueBy: null }),
-      columnWidths: prunedWidths,
-      ...(validDatePropertyId !== undefined
-        ? { datePropertyId: validDatePropertyId }
-        : { datePropertyId: null }),
-      filters: merged.filters.filter((rule) => byId.has(rule.propertyId)),
-      hiddenProperties: merged.hiddenProperties.filter(
-        (id) => id !== TITLE_ID && byId.has(id)
-      ),
-      sorts: merged.sorts.filter((rule) => byId.has(rule.propertyId)),
-    };
-  }
-
-  return merged;
+  const merged = viewConfig.merge(current, patch);
+  if (!properties) return merged;
+  const byId = new Map(properties.map((property) => [property.id, property]));
+  return viewConfig.prune(merged, (id, value) => {
+    const property = byId.get(id);
+    if (!property) return false;
+    return (
+      typeof value !== 'string' ||
+      (value !== 'none' &&
+        CALCULATION_OPERATORS_BY_TYPE[property.type].some((op) => op === value))
+    );
+  });
 }
 
 const LAYOUT_DISPLAY_NAMES: Readonly<Record<DatabaseLayout, string>> = {
@@ -819,66 +465,6 @@ export function archiveDatabaseSnapshotRows(
   };
 }
 
-const invertRecordPatch = <V>(
-  before: Readonly<Record<string, V>> | undefined,
-  patch: Readonly<Record<string, V | null>>
-): Record<string, V | null> => {
-  const inverse: Record<string, V | null> = {};
-  for (const key of Object.keys(patch)) {
-    inverse[key] =
-      before && Object.hasOwn(before, key) ? (before[key] ?? null) : null;
-  }
-  return inverse;
-};
-
-const VIEW_CONFIG_DEFAULTS = {
-  chartAggregate: 'count',
-  chartGroupBy: null,
-  chartType: 'bar',
-  chartValueBy: null,
-  datePropertyId: null,
-} as const;
-
-/** Compute the inverse `ViewConfigPatch` that restores `beforeConfig` for fields touched by `patch`. */
-function invertViewConfigPatch(
-  beforeConfig: ViewConfig,
-  patch: ViewConfigPatch
-): ViewConfigPatch {
-  const inverse: ViewConfigPatch = {};
-  if (patch.calculations !== undefined) {
-    inverse.calculations = invertRecordPatch(
-      beforeConfig.calculations,
-      patch.calculations
-    );
-  }
-  if (patch.columnWidths !== undefined) {
-    inverse.columnWidths = invertRecordPatch(
-      beforeConfig.columnWidths,
-      patch.columnWidths
-    );
-  }
-  for (const key of [
-    'chartAggregate',
-    'chartGroupBy',
-    'chartType',
-    'chartValueBy',
-    'datePropertyId',
-    'filterMode',
-    'filters',
-    'hiddenProperties',
-    'sorts',
-  ] as const) {
-    if (patch[key] !== undefined) {
-      (inverse as Record<string, unknown>)[key] =
-        beforeConfig[key] ??
-        (key in VIEW_CONFIG_DEFAULTS
-          ? VIEW_CONFIG_DEFAULTS[key as keyof typeof VIEW_CONFIG_DEFAULTS]
-          : undefined);
-    }
-  }
-  return inverse;
-}
-
 /** Compute the inverse `DatabaseViewPatch` that reverts `patch` against `beforeView`. */
 export function invertViewPatch(
   beforeView: DatabaseView,
@@ -887,10 +473,7 @@ export function invertViewPatch(
   return {
     ...(patch.configPatch !== undefined
       ? {
-          configPatch: invertViewConfigPatch(
-            beforeView.config,
-            patch.configPatch
-          ),
+          configPatch: viewConfig.invert(beforeView.config, patch.configPatch),
         }
       : {}),
     ...(patch.groupBy !== undefined ? { groupBy: beforeView.groupBy } : {}),
@@ -955,23 +538,5 @@ export function viewPatchMergeKey(
 
 /** Convert a full `ViewConfig` snapshot into a `ViewConfigPatch` for view restoration. */
 export function viewConfigToPatch(config: ViewConfig): ViewConfigPatch {
-  return {
-    ...(config.calculations ? { calculations: config.calculations } : {}),
-    ...(config.chartAggregate ? { chartAggregate: config.chartAggregate } : {}),
-    ...(config.chartGroupBy !== undefined
-      ? { chartGroupBy: config.chartGroupBy }
-      : {}),
-    ...(config.chartType ? { chartType: config.chartType } : {}),
-    ...(config.chartValueBy !== undefined
-      ? { chartValueBy: config.chartValueBy }
-      : {}),
-    ...(config.columnWidths ? { columnWidths: config.columnWidths } : {}),
-    ...(config.datePropertyId !== undefined
-      ? { datePropertyId: config.datePropertyId }
-      : {}),
-    filterMode: config.filterMode,
-    filters: config.filters,
-    hiddenProperties: config.hiddenProperties,
-    sorts: config.sorts,
-  };
+  return viewConfig.merge(config, {});
 }

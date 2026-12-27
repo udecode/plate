@@ -1,11 +1,24 @@
 import {
-  AUTOFILL_ACTION_SET,
-  type DatabaseAutofillAction,
+  bool,
+  enumOf,
+  field,
+  int,
+  list,
+  nullable,
+  object,
+  optional,
+  safeInput,
+  safeKey,
+  str,
+  type Shape,
+} from '../../../core/record-schema';
+import {
   type DatabaseLimits,
   DatabaseModelError,
   type DatabaseParseResult,
   type DatabaseProperties,
   type DatabasePropertyAI,
+  DATABASE_AUTOFILL_ACTIONS,
   DEFAULT_DATABASE_LIMITS,
   defaultStatusOptions,
   fail,
@@ -16,138 +29,118 @@ import {
   MAX_OPTIONS,
   MAX_TEXT_LENGTH,
   ok,
-  OPTION_COLOR_SET,
-  type OptionColor,
+  OPTION_COLORS,
   parseName,
   type SchemaChange,
   type SelectOption,
   type SelectProperty,
   TITLE_ID,
-  VALUE_TYPE_SET,
+  VALUE_TYPES,
   type ValueProperty,
-  type ValueType,
 } from './databaseTypes';
 
-/** Validate and normalize a raw `SelectOption` value without external schema libraries. */
-function parseSelectOption(
-  raw: unknown,
-  maxNameLength = MAX_NAME_LENGTH
-): DatabaseParseResult<SelectOption> {
-  if (!isPlainRecord(raw)) return fail('Expected an option object.');
-  if (typeof raw.color !== 'string' || !OPTION_COLOR_SET.has(raw.color)) {
-    return fail('Invalid option color.');
-  }
-  if (!isDatabaseKey(raw.id)) return fail('Invalid option id.');
-  const parsedName = parseName(raw.name, maxNameLength);
-  if (!parsedName.ok) return parsedName;
+export const databaseKeyField = (error: string) =>
+  field((raw, _, stored) =>
+    isDatabaseKey(raw) && (stored || safeKey(raw)) ? ok(raw) : fail(error)
+  );
 
-  return ok({
-    color: raw.color as OptionColor,
-    id: raw.id,
-    name: parsedName.value,
+const changeError = 'Expected a schema change object.';
+function createDatabaseSchemas() {
+  const propertyKey = databaseKeyField('Invalid property id.');
+  const optionId = databaseKeyField('Invalid option id.');
+  const color = enumOf(OPTION_COLORS, 'Invalid option color.');
+  const name = field((raw, limits) => parseName(raw, limits.maxNameLength));
+  const optionSchema = object<SelectOption>(
+    { color, id: optionId, name },
+    'Expected an option object.'
+  );
+
+  const aiText = (max: number, error: string) => {
+    const text = str(max, error);
+    return optional(
+      field((raw, limits, stored) => {
+        const result = text.parse(raw, limits, stored);
+        return result.ok && isStorableText(result.value)
+          ? ok(result.value.trim() || undefined)
+          : fail(error);
+      })
+    );
+  };
+  const autoUpdate = bool('Invalid AI auto-update flag.');
+  const ai = object<DatabasePropertyAI>(
+    {
+      action: enumOf(DATABASE_AUTOFILL_ACTIONS, 'Invalid AI autofill action.'),
+      prompt: aiText(MAX_TEXT_LENGTH, 'Invalid AI prompt.'),
+      targetLanguage: aiText(MAX_NAME_LENGTH, 'Invalid AI target language.'),
+      autoUpdate: optional(
+        field<boolean | undefined>((raw, limits, stored) =>
+          raw === false ? ok(undefined) : autoUpdate.parse(raw, limits, stored)
+        )
+      ),
+    },
+    'Expected an AI config object.'
+  );
+
+  const optionList = list(optionSchema, {
+    error: 'Invalid property options.',
+    limit: 'maxOptions',
+    unique: (entry) => entry.id,
+    duplicate: 'Duplicate option id.',
   });
-}
-
-function parsePropertyAI(
-  raw: unknown,
-  maxTextLength = MAX_TEXT_LENGTH
-): DatabaseParseResult<DatabasePropertyAI> {
-  if (!isPlainRecord(raw)) return fail('Expected an AI config object.');
-  if (typeof raw.action !== 'string' || !AUTOFILL_ACTION_SET.has(raw.action)) {
-    return fail('Invalid AI autofill action.');
-  }
-
-  let prompt: string | undefined;
-  if (raw.prompt !== undefined) {
-    if (
-      typeof raw.prompt !== 'string' ||
-      raw.prompt.length > maxTextLength ||
-      !isStorableText(raw.prompt)
-    ) {
-      return fail('Invalid AI prompt.');
-    }
-    const trimmed = raw.prompt.trim();
-    if (trimmed.length > 0) prompt = trimmed;
-  }
-
-  let targetLanguage: string | undefined;
-  if (raw.targetLanguage !== undefined) {
-    if (
-      typeof raw.targetLanguage !== 'string' ||
-      raw.targetLanguage.length > MAX_NAME_LENGTH ||
-      !isStorableText(raw.targetLanguage)
-    ) {
-      return fail('Invalid AI target language.');
-    }
-    const trimmed = raw.targetLanguage.trim();
-    if (trimmed.length > 0) targetLanguage = trimmed;
-  }
-
-  let autoUpdate: true | undefined;
-  if (raw.autoUpdate !== undefined) {
-    if (typeof raw.autoUpdate !== 'boolean') {
-      return fail('Invalid AI auto-update flag.');
-    }
-    if (raw.autoUpdate) autoUpdate = true;
-  }
-
-  return ok({
-    action: raw.action as DatabaseAutofillAction,
-    ...(autoUpdate ? { autoUpdate } : {}),
-    ...(prompt !== undefined ? { prompt } : {}),
-    ...(targetLanguage !== undefined ? { targetLanguage } : {}),
+  const propertySchema = object<ValueProperty>(
+    {
+      id: propertyKey,
+      name,
+      type: enumOf(VALUE_TYPES, 'Invalid property type.'),
+      options: field((raw, limits, stored) =>
+        optionList.parse(raw === undefined ? [] : raw, limits, stored)
+      ),
+      ai: field<DatabasePropertyAI | undefined>((raw, limits, stored) =>
+        raw == null ? ok(undefined) : ai.parse(raw, limits, stored)
+      ),
+    },
+    'Expected a property object.'
+  );
+  const propertyList = list(propertySchema, {
+    error: 'Invalid properties list.',
+    limit: 'maxProperties',
   });
+
+  const change = <T extends object>(fields: Shape<T>) =>
+    object(fields, changeError);
+  const target = { propertyId: propertyKey };
+  const targetOption = { ...target, optionId };
+  const changes = {
+    addProperty: change({ property: propertySchema }),
+    renameProperty: change({ ...target, name }),
+    deleteProperty: change(target),
+    changeType: change({
+      ...target,
+      to: enumOf(VALUE_TYPES, 'Invalid target property type.'),
+    }),
+    moveProperty: change({
+      ...target,
+      index: int(0, Infinity, 'Invalid property index.'),
+    }),
+    addOption: change({ ...target, option: optionSchema }),
+    updateOption: change({
+      ...targetOption,
+      color: optional(color),
+      name: optional(name),
+    }),
+    deleteOption: change(targetOption),
+    setPropertyAI: change({ ...target, ai: nullable(ai) }),
+  } satisfies Shape<{
+    [K in SchemaChange['type']]: Omit<
+      Extract<SchemaChange, { type: K }>,
+      'type'
+    >;
+  }>;
+  return { propertyList, changes };
 }
-
-/** Validate and normalize a raw non-title `ValueProperty`, defaulting missing `options` to `[]`. */
-function parseValueProperty(
-  raw: unknown,
-  limits: Pick<
-    DatabaseLimits,
-    'maxNameLength' | 'maxOptions'
-  > = DEFAULT_DATABASE_LIMITS
-): DatabaseParseResult<ValueProperty> {
-  if (!isPlainRecord(raw)) return fail('Expected a property object.');
-  if (!isDatabaseKey(raw.id)) return fail('Invalid property id.');
-  const parsedName = parseName(raw.name, limits.maxNameLength);
-  if (!parsedName.ok) return parsedName;
-  if (typeof raw.type !== 'string' || !VALUE_TYPE_SET.has(raw.type)) {
-    return fail('Invalid property type.');
-  }
-
-  const options: SelectOption[] = [];
-
-  if (raw.options !== undefined) {
-    if (!Array.isArray(raw.options) || raw.options.length > limits.maxOptions) {
-      return fail('Invalid property options.');
-    }
-    const seen = new Set<string>();
-    for (const entry of raw.options) {
-      const parsedOption = parseSelectOption(entry, limits.maxNameLength);
-      if (!parsedOption.ok) return parsedOption;
-      if (seen.has(parsedOption.value.id)) {
-        return fail('Duplicate option id.');
-      }
-      seen.add(parsedOption.value.id);
-      options.push(parsedOption.value);
-    }
-  }
-
-  let ai: DatabasePropertyAI | undefined;
-  if (raw.ai !== undefined && raw.ai !== null) {
-    const parsedAI = parsePropertyAI(raw.ai);
-    if (!parsedAI.ok) return parsedAI;
-    ai = parsedAI.value;
-  }
-
-  return ok({
-    ...(ai ? { ai } : {}),
-    id: raw.id,
-    name: parsedName.value,
-    options,
-    type: raw.type as ValueType,
-  });
-}
+const { propertyList, changes } =
+  /*#__PURE__*/
+  createDatabaseSchemas();
 
 /** Validate and normalize a raw `DatabaseProperties` array starting with the title column. */
 export function parseDatabaseProperties(
@@ -175,14 +168,12 @@ export function parseDatabaseProperties(
   const titleName = parseName(first.name, limits.maxNameLength);
   if (!titleName.ok) return titleName;
 
-  const rest: ValueProperty[] = [];
-  for (let index = 1; index < raw.length; index += 1) {
-    const parsedProperty = parseValueProperty(raw[index], limits);
-    if (!parsedProperty.ok) return parsedProperty;
-    rest.push(parsedProperty.value);
-  }
-
-  return ok([{ id: TITLE_ID, name: titleName.value, type: 'title' }, ...rest]);
+  const rest = propertyList.parse(raw.slice(1), limits, true);
+  if (!rest.ok) return rest;
+  return ok([
+    { id: TITLE_ID, name: titleName.value, type: 'title' },
+    ...rest.value,
+  ]);
 }
 
 /** Validate and normalize a raw `SchemaChange` mutation payload. */
@@ -193,131 +184,15 @@ export function parseSchemaChange(
     'maxNameLength' | 'maxOptions'
   > = DEFAULT_DATABASE_LIMITS
 ): DatabaseParseResult<SchemaChange> {
-  if (!isPlainRecord(raw) || typeof raw.type !== 'string') {
-    return fail('Expected a schema change object.');
+  if (!isPlainRecord(raw) || typeof raw.type !== 'string' || !safeInput(raw)) {
+    return fail(changeError);
   }
-
-  switch (raw.type) {
-    case 'addProperty': {
-      const property = parseValueProperty(raw.property, limits);
-      if (!property.ok) return property;
-
-      return ok({ property: property.value, type: 'addProperty' });
-    }
-    case 'renameProperty': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-      const parsedName = parseName(raw.name, limits.maxNameLength);
-      if (!parsedName.ok) return parsedName;
-
-      return ok({
-        name: parsedName.value,
-        propertyId: raw.propertyId,
-        type: 'renameProperty',
-      });
-    }
-    case 'deleteProperty': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-
-      return ok({ propertyId: raw.propertyId, type: 'deleteProperty' });
-    }
-    case 'changeType': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-      if (typeof raw.to !== 'string' || !VALUE_TYPE_SET.has(raw.to)) {
-        return fail('Invalid target property type.');
-      }
-
-      return ok({
-        propertyId: raw.propertyId,
-        to: raw.to as ValueType,
-        type: 'changeType',
-      });
-    }
-    case 'moveProperty': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-      if (
-        typeof raw.index !== 'number' ||
-        !Number.isInteger(raw.index) ||
-        raw.index < 0
-      ) {
-        return fail('Invalid property index.');
-      }
-
-      return ok({
-        index: raw.index,
-        propertyId: raw.propertyId,
-        type: 'moveProperty',
-      });
-    }
-    case 'addOption': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-      const option = parseSelectOption(raw.option, limits.maxNameLength);
-      if (!option.ok) return option;
-
-      return ok({
-        option: option.value,
-        propertyId: raw.propertyId,
-        type: 'addOption',
-      });
-    }
-    case 'updateOption': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-      if (!isDatabaseKey(raw.optionId)) return fail('Invalid option id.');
-
-      let color: OptionColor | undefined;
-      if (raw.color !== undefined) {
-        if (typeof raw.color !== 'string' || !OPTION_COLOR_SET.has(raw.color)) {
-          return fail('Invalid option color.');
-        }
-        color = raw.color as OptionColor;
-      }
-
-      let nextName: string | undefined;
-      if (raw.name !== undefined) {
-        const parsedName = parseName(raw.name, limits.maxNameLength);
-        if (!parsedName.ok) return parsedName;
-        nextName = parsedName.value;
-      }
-
-      return ok({
-        ...(color !== undefined ? { color } : {}),
-        ...(nextName !== undefined ? { name: nextName } : {}),
-        optionId: raw.optionId,
-        propertyId: raw.propertyId,
-        type: 'updateOption',
-      });
-    }
-    case 'deleteOption': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-      if (!isDatabaseKey(raw.optionId)) return fail('Invalid option id.');
-
-      return ok({
-        optionId: raw.optionId,
-        propertyId: raw.propertyId,
-        type: 'deleteOption',
-      });
-    }
-    case 'setPropertyAI': {
-      if (!isDatabaseKey(raw.propertyId)) return fail('Invalid property id.');
-      if (raw.ai === null) {
-        return ok({
-          ai: null,
-          propertyId: raw.propertyId,
-          type: 'setPropertyAI',
-        });
-      }
-      const parsedAI = parsePropertyAI(raw.ai);
-      if (!parsedAI.ok) return parsedAI;
-
-      return ok({
-        ai: parsedAI.value,
-        propertyId: raw.propertyId,
-        type: 'setPropertyAI',
-      });
-    }
-    default: {
-      return fail('Unknown schema change type.');
-    }
+  if (!Object.hasOwn(changes, raw.type)) {
+    return fail('Unknown schema change type.');
   }
+  const type = raw.type as keyof typeof changes;
+  const parsed = changes[type].parse(raw, limits, false);
+  return parsed.ok ? ok({ ...parsed.value, type } as SchemaChange) : parsed;
 }
 
 /** Create the default initial database property list (`Name` title column). */
@@ -499,131 +374,74 @@ export function applySchemaChange(
   }
 }
 
-const hasSelectOptions = (prop: ValueProperty): boolean =>
-  prop.type === 'select' ||
-  prop.type === 'multi-select' ||
-  prop.type === 'status';
-
 /** Compute the inverse `SchemaChange` sequence that reverts `change` against `beforeProperties`. */
 export function invertSchemaChange(
   beforeProperties: DatabaseProperties,
   change: SchemaChange
 ): readonly SchemaChange[] {
-  const valueProps = beforeProperties.filter(
-    (p): p is ValueProperty => p.type !== 'title'
-  );
+  if (change.type === 'addProperty') {
+    return [{ propertyId: change.property.id, type: 'deleteProperty' }];
+  }
+  const { propertyId } = change;
+  if (change.type === 'addOption') {
+    return [{ optionId: change.option.id, propertyId, type: 'deleteOption' }];
+  }
+  if (change.type === 'renameProperty') {
+    const prev = beforeProperties.find((p) => p.id === propertyId);
+    return prev
+      ? [{ name: prev.name, propertyId, type: 'renameProperty' }]
+      : [];
+  }
 
+  const [, ...properties] = beforeProperties;
+  const index = properties.findIndex((p) => p.id === propertyId);
+  const property = properties[index];
+  if (!property) return [];
+
+  const move: SchemaChange = { index, propertyId, type: 'moveProperty' };
+  const addOption = (option: SelectOption): SchemaChange => ({
+    option,
+    propertyId,
+    type: 'addOption',
+  });
   switch (change.type) {
-    case 'addProperty': {
-      return [{ propertyId: change.property.id, type: 'deleteProperty' }];
-    }
-
-    case 'renameProperty': {
-      const prev = beforeProperties.find((p) => p.id === change.propertyId);
-      return prev
-        ? [{ name: prev.name, propertyId: prev.id, type: 'renameProperty' }]
-        : [];
-    }
-
     case 'deleteProperty': {
-      const idx = valueProps.findIndex((p) => p.id === change.propertyId);
-      const prev = idx !== -1 ? valueProps[idx] : undefined;
-      if (!prev) return [];
-      const restore: SchemaChange[] = [{ property: prev, type: 'addProperty' }];
-      if (idx < valueProps.length - 1) {
-        restore.push({ index: idx, propertyId: prev.id, type: 'moveProperty' });
-      }
-      return restore;
+      const restore: SchemaChange = { property, type: 'addProperty' };
+      return index < properties.length - 1 ? [restore, move] : [restore];
     }
-
-    case 'changeType': {
-      const prev = valueProps.find((p) => p.id === change.propertyId);
-      if (!prev) return [];
-      const steps: SchemaChange[] = [
-        { propertyId: prev.id, to: prev.type, type: 'changeType' },
-      ];
-      if (hasSelectOptions(prev)) {
-        for (const option of prev.options) {
-          steps.push({ option, propertyId: prev.id, type: 'addOption' });
-        }
-      }
-      return steps;
-    }
-
     case 'moveProperty': {
-      const idx = valueProps.findIndex((p) => p.id === change.propertyId);
-      return idx !== -1
-        ? [{ index: idx, propertyId: change.propertyId, type: 'moveProperty' }]
-        : [];
+      return [move];
     }
-
-    case 'addOption': {
-      return [
-        {
-          optionId: change.option.id,
-          propertyId: change.propertyId,
-          type: 'deleteOption',
-        },
-      ];
-    }
-
-    case 'updateOption': {
-      const prop = valueProps.find((p) => p.id === change.propertyId);
-      const prevOpt =
-        prop && hasSelectOptions(prop)
-          ? prop.options.find((o) => o.id === change.optionId)
-          : undefined;
-      return prevOpt
-        ? [
-            {
-              color: prevOpt.color,
-              name: prevOpt.name,
-              optionId: prevOpt.id,
-              propertyId: change.propertyId,
-              type: 'updateOption',
-            },
-          ]
-        : [];
-    }
-
-    case 'deleteOption': {
-      const prop = valueProps.find((p) => p.id === change.propertyId);
-      if (!prop || !hasSelectOptions(prop)) return [];
-      const idx = prop.options.findIndex((o) => o.id === change.optionId);
-      if (idx === -1) return [];
-      const trailing = prop.options.slice(idx + 1);
-      return [
-        ...trailing.map((option): SchemaChange => ({
-          optionId: option.id,
-          propertyId: change.propertyId,
-          type: 'deleteOption',
-        })),
-        {
-          option: prop.options[idx],
-          propertyId: change.propertyId,
-          type: 'addOption',
-        },
-        ...trailing.map((option): SchemaChange => ({
-          option,
-          propertyId: change.propertyId,
-          type: 'addOption',
-        })),
-      ];
-    }
-
     case 'setPropertyAI': {
-      const prev = valueProps.find((p) => p.id === change.propertyId);
-      return prev
-        ? [
-            {
-              ai: prev.ai ?? null,
-              propertyId: prev.id,
-              type: 'setPropertyAI',
-            },
-          ]
-        : [];
+      return [{ ai: property.ai ?? null, propertyId, type: 'setPropertyAI' }];
     }
-
+    case 'changeType': {
+      return [
+        { propertyId, to: property.type, type: 'changeType' },
+        ...(isSelectProperty(property) ? property.options.map(addOption) : []),
+      ];
+    }
+    case 'updateOption':
+    case 'deleteOption': {
+      if (!isSelectProperty(property)) return [];
+      const { options } = property;
+      const { optionId } = change;
+      const at = options.findIndex((o) => o.id === optionId);
+      if (at === -1) return [];
+      if (change.type === 'updateOption') {
+        const { color, name } = options[at];
+        return [{ color, name, optionId, propertyId, type: 'updateOption' }];
+      }
+      // Options append, so replay the suffix to restore the deleted position.
+      return [
+        ...options.slice(at + 1).map((option): SchemaChange => ({
+          optionId: option.id,
+          propertyId,
+          type: 'deleteOption',
+        })),
+        ...options.slice(at).map(addOption),
+      ];
+    }
     default: {
       return [];
     }
