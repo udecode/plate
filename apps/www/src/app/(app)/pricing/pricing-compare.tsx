@@ -73,7 +73,7 @@ export function ComparePlans({
     cn(
       'px-2 text-center md:table-cell',
       id === tierId ? 'table-cell' : 'hidden',
-      id === 'pro' && 'bg-muted/50 dark:bg-muted/35'
+      id === tierId && 'bg-muted/50 dark:bg-muted/35'
     );
 
   return (
@@ -124,7 +124,7 @@ export function ComparePlans({
                     className={cn(
                       cellClass(tier.id),
                       'w-[40%] py-4 md:w-auto',
-                      tier.id === 'pro' &&
+                      tier.id === tierId &&
                         'md:shadow-[inset_0_2px_0_var(--foreground)]'
                     )}
                     scope="col"
@@ -142,7 +142,7 @@ export function ComparePlans({
                       locale={locale}
                       size="sm"
                       tierId={tier.id}
-                      variant={tier.id === 'pro' ? 'default' : 'outline'}
+                      variant={tier.id === tierId ? 'default' : 'outline'}
                     />
                   </th>
                 );
@@ -186,7 +186,7 @@ export function ComparePlans({
                       className={cn(
                         cellClass(tier.id),
                         'py-2.5',
-                        tier.id === 'pro'
+                        tier.id === tierId
                           ? 'font-medium'
                           : 'md:text-muted-foreground'
                       )}
@@ -218,7 +218,7 @@ export function ComparePlans({
                   locale={locale}
                   size="sm"
                   tierId={tierId}
-                  variant={tierId === 'pro' ? 'default' : 'outline'}
+                  variant="default"
                 />
               </td>
             </tr>

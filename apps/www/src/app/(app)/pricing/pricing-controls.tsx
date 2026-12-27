@@ -76,8 +76,8 @@ export function PricingAttributionSync({
   }, [from, onChange]);
 
   React.useEffect(() => {
-    if (tier && onTierChange) {
-      onTierChange(tier);
+    if (onTierChange) {
+      onTierChange(tier ?? 'pro');
     }
   }, [tier, onTierChange]);
 

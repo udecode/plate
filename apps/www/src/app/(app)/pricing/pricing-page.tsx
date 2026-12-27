@@ -114,7 +114,7 @@ export function PricingPageClient({
 
         <PricingFaqSection locale={locale} />
 
-        <PricingClosingCta from={from} locale={locale} />
+        <PricingClosingCta from={from} locale={locale} tierId={tierId} />
 
         <BusinessInvoicePoDialog
           locale={locale}

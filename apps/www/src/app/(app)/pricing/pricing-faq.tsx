@@ -12,6 +12,7 @@ import {
 import {
   PLATE_SALES_EMAIL,
   type PricingAttributionSource,
+  type PricingTierId,
 } from '@/lib/pricing';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -99,11 +100,14 @@ export function PricingFaqSection({ locale }: { locale: PricingLocale }) {
 export function PricingClosingCta({
   from,
   locale,
+  tierId = 'pro',
 }: {
   locale: PricingLocale;
   from?: PricingAttributionSource;
+  tierId?: PricingTierId;
 }) {
   const t = COPY[locale].closing;
+  const businessSelected = tierId === 'business';
 
   // The nested `dark` scope keeps this slab dark in both themes, so every
   // button variant resolves its own on-dark tokens.
@@ -130,7 +134,7 @@ export function PricingClosingCta({
           locale={locale}
           suffix={` ${formatAnnualPrice('pro', locale)}`}
           tierId="pro"
-          variant="default"
+          variant={businessSelected ? 'outline' : 'default'}
         />
         <TierCta
           className="max-sm:h-10"
@@ -138,6 +142,7 @@ export function PricingClosingCta({
           locale={locale}
           suffix={` ${formatAnnualPrice('business', locale)}`}
           tierId="business"
+          variant={businessSelected ? 'default' : 'outline'}
         />
         <TierCta
           className="text-foreground/80 hover:text-foreground max-sm:h-10"

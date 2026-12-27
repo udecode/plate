@@ -115,7 +115,6 @@ export function TierCard({
   const t = COPY[locale];
   const copy = getTierCopy(tier, locale);
   const price = formatPrice(tier, t, locale);
-  const isPro = tier.id === 'pro';
   const highlights = copy.cardPreviewHighlight
     ? [...copy.cardHighlights, copy.cardPreviewHighlight]
     : copy.cardHighlights;
@@ -123,20 +122,21 @@ export function TierCard({
   return (
     <div
       className={cn(
-        'relative row-span-6 min-w-0 scroll-mt-24 grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-0 bg-card p-5 md:grid',
+        'relative row-span-6 min-w-0 scroll-mt-32 grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-0 bg-card p-5 md:grid md:scroll-mt-24',
         selected ? 'grid' : 'hidden',
-        isPro &&
+        selected &&
           'bg-linear-to-b from-muted/50 to-muted/50 md:before:absolute md:before:inset-x-0 md:before:top-0 md:before:h-0.5 md:before:bg-foreground dark:from-muted/35 dark:to-muted/35'
       )}
       data-pricing-tier={tier.id}
+      data-selected={selected || undefined}
       id={tier.id}
     >
       <div className="flex h-6 items-center justify-between gap-2">
         <h2 className="text-base font-semibold tracking-tight">{tier.name}</h2>
         {copy.badge && (
           <Badge
-            className={cn(!isPro && 'text-muted-foreground')}
-            variant={isPro ? 'default' : 'outline'}
+            className={cn(!selected && 'text-muted-foreground')}
+            variant={selected ? 'default' : 'outline'}
           >
             {copy.badge}
           </Badge>
@@ -160,7 +160,7 @@ export function TierCard({
           from={from}
           locale={locale}
           tierId={tier.id}
-          variant={isPro ? 'default' : 'outline'}
+          variant={selected ? 'default' : 'outline'}
         />
       </div>
       <div className="mt-5 border-t pt-4 md:mt-6">
@@ -174,7 +174,7 @@ export function TierCard({
                 aria-hidden
                 className={cn(
                   'size-3.5 shrink-0',
-                  isPro ? 'text-foreground' : 'text-muted-foreground'
+                  selected ? 'text-foreground' : 'text-muted-foreground'
                 )}
               />
               <span className="inline-flex min-w-0 items-center gap-1.5 min-[75rem]:whitespace-nowrap">
