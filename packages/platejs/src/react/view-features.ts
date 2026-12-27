@@ -48,7 +48,6 @@ export interface ViewFeature {
       | 'overscan'
       | 'peerViews'
       | 'slotView'
-      | 'toroidal'
       | 'viewportHeightPx'
       | 'virtualize'
     > &

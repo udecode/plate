@@ -54,7 +54,6 @@ import { getMountedViewsForEditor } from '../dom/drag-registry';
 import { isEditableFocusedElement } from '../dom/editing-host';
 import { findFirstLeafPath, findLastLeafPoint } from '../dom/input-helpers';
 import { historyKey } from '../dom/input/android';
-import { contentChromeAdapter } from './block-slots';
 import {
   bindEditorPresentation,
   collectPluginSlotComponents,
@@ -110,6 +109,7 @@ import {
   subscribeMountedRoots,
   syncAttr,
 } from './plate-view-shared';
+import { contentChromeAdapter } from './portal-slots';
 import { reactRenderFacet } from './react-facets';
 import { selectLastTextPoint } from './trailing-block';
 import type { Editor, EditorViewOptions, ReactDecorationSource } from './types';
@@ -181,7 +181,7 @@ type ScopedView = Editor & { readonly options?: Record<string, unknown> };
 const PLATE_VIEW_KEYS =
   /*#__PURE__*/
   new Set(
-    'className domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder spellCheck toroidal viewportHeightPx widgets'.split(
+    'className domSpec dragRuntime highlights inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick peerViews placeholder spellCheck viewportHeightPx widgets'.split(
       ' '
     )
   );

@@ -1,8 +1,8 @@
-import { getOrInit } from '../core/plugin-utils';
 import {
   type LeafDecorationSpan,
   resolveInlineReplaceWinners,
-} from '../html/core-html';
+} from '../core/dom-html-shared';
+import { getOrInit } from '../core/plugin-utils';
 import { applyAttrs, createEmptyZeroWidthSpan } from './create-leaf';
 import { inlineDecoOpsImpl } from './decorator-inline-ops';
 import { clampOffset, getAttr } from './dom-tree';

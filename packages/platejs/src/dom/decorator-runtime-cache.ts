@@ -1,6 +1,7 @@
 import * as C from '../core';
 import { asObject, getOrInit, isObj } from '../core/plugin-utils';
 import { docsWithInlinePortals } from './decorator-inline';
+import { hasNativeCSSHighlights } from './highlights';
 import type { EditorDomElement } from './types';
 
 export type RuntimeDecorator = {
@@ -175,13 +176,15 @@ export function observeRuntimeDecorators(
   refreshInPlace: (opts?: {
     readonly blockIndices?: readonly number[];
   }) => void,
-  root?: string
+  root?: string,
+  syncHighlights?: () => void
 ): () => void {
   const cleanups: Array<() => void> = [];
   const observed = getOrInit(observedDecorators, editor, () => new Map());
   for (const entry of runtimeDecorators) {
     const dec = entry.decorate as
       | {
+          readonly highlights?: unknown;
           readonly observe?: (
             ctx: Record<string, unknown>
           ) => (() => void) | void;
@@ -192,6 +195,10 @@ export function observeRuntimeDecorators(
       | undefined;
     if (!hasObserverHooks(dec) || !dec) continue;
     const decObj = dec as object;
+    const isHighlightOnly =
+      Boolean(syncHighlights) &&
+      typeof dec.highlights === 'function' &&
+      hasNativeCSSHighlights();
     const notify = (opts?: unknown) => {
       if (entry.pluginKey === 'find') {
         const ver = readFindStore(editor)?.version ?? 0;
@@ -199,6 +206,13 @@ export function observeRuntimeDecorators(
           decObj,
           ver
         );
+      }
+      if (isHighlightOnly && syncHighlights) {
+        syncHighlights();
+        for (const fn of runtimeDecoListeners.get(editor) ?? []) {
+          fn(decObj, opts);
+        }
+        return;
       }
       invalidateRuntimeItems(editor, decObj, opts, root);
       const dirty = resolveDecoratorRefreshBlocks(editor, root, opts);

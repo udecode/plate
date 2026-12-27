@@ -1,40 +1,7 @@
 import { words, decodeHtmlEntities } from '../core/render-values';
 
+export { isPlainTextLeaf, LEAF_MARK_TAGS } from '../core/dom-html-shared';
 export * from '../core/render-values';
-
-export const LEAF_MARK_TAGS =
-  /*#__PURE__*/
-  Object.entries({
-    code: 'code',
-    bold: 'strong',
-    italic: 'em',
-    underline: 'u',
-    strikethrough: 's',
-    superscript: 'sup',
-    subscript: 'sub',
-    highlight: 'mark',
-  });
-
-const firstKeys = (pairs: ReadonlyArray<readonly [string, string]>) =>
-  new Set(pairs.map(([k]) => k));
-const SIMPLE_LEAF_MARK_KEYS =
-  /*#__PURE__*/
-  firstKeys(LEAF_MARK_TAGS);
-
-export function isPlainTextLeaf(
-  leaf: Readonly<Record<string, unknown>>,
-  allowMarks = false
-): boolean {
-  for (const key in leaf) {
-    if (key === 'text' || !Object.hasOwn(leaf, key)) continue;
-    const value = leaf[key];
-    if (value === undefined || value === false) continue;
-    if (!allowMarks || value !== true || !SIMPLE_LEAF_MARK_KEYS.has(key)) {
-      return false;
-    }
-  }
-  return true;
-}
 
 /** Tags whose inner content is raw text or non-document markup skipped during scanning. */
 export const RAW_SKIP_HTML_TAGS: ReadonlySet<string> =

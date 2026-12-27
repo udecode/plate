@@ -2,26 +2,13 @@ import type { Editor } from '../core/editor';
 import { bindHistoryCoordinator } from '../core/history-coordinator-binding';
 import { HistoryReplayPort, type HistoryReplayPortApi } from '../core/ports';
 import type { Commit } from '../core/types';
+import { History } from './snapshot';
 import type { HistoryJSON, HistorySnapshot } from './types';
 
-type SnapshotCapableHistoryPort = HistoryReplayPortApi & {
-  readonly restore?: (snapshot: HistorySnapshot) => boolean;
-  readonly toJSON?: () => HistoryJSON;
-};
-
-const EMPTY_HISTORY_JSON: HistoryJSON = {
-  redos: [],
-  schema: {},
-  undos: [],
-  version: 9,
-};
-
-const getHistoryPort = (editor: Editor) =>
-  editor.getPort(HistoryReplayPort) as SnapshotCapableHistoryPort | undefined;
+const getHistoryPort = (editor: Editor) => editor.getPort(HistoryReplayPort);
 
 const readEditorHistoryJSON = (editor: Editor): HistoryJSON =>
-  (getHistoryPort(editor)?.toJSON?.() as HistoryJSON | undefined) ??
-  EMPTY_HISTORY_JSON;
+  History.toJSON(editor);
 
 const restoreEditorHistorySnapshot = (
   editor: Editor,
@@ -42,7 +29,7 @@ const restoreEditorHistorySnapshot = (
           ),
         }
       : snapshot;
-  return Boolean(getHistoryPort(editor)?.restore?.(effective));
+  return History.restore(editor, effective);
 };
 
 /** Return value reported by a custom history coordinator action callback. */

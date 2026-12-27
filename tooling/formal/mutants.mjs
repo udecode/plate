@@ -26,19 +26,19 @@ export const MUTANTS = [
     description:
       'Re-introduce AX_W8 F-03 StrictMode SSR bug: clear hk on first attach and wipe SSR DOM in finalize().',
     expectedFailure: 'F-03',
-    find: `      if (hk?.size) {
-        for (const h of el.querySelectorAll('[data-editor-node-key]')) {
-          const k = hk.get(h.getAttribute('data-editor-node-key') ?? '');
-          if (k !== undefined) h.setAttribute('data-editor-node-key', k);
+    find: `      if (frozenKeys?.size) {
+        for (const h of el.querySelectorAll(\`[\${ATTR_NODE_KEY}]\`)) {
+          const k = frozenKeys.get(getAttr(h, ATTR_NODE_KEY) ?? '');
+          if (k !== undefined) h.setAttribute(ATTR_NODE_KEY, k);
         }
       }`,
     id: 'M-F03',
-    replace: `      if (hk?.size) {
-        for (const h of el.querySelectorAll('[data-editor-node-key]')) {
-          const k = hk.get(h.getAttribute('data-editor-node-key') ?? '');
-          if (k !== undefined) h.setAttribute('data-editor-node-key', k);
+    replace: `      if (frozenKeys?.size) {
+        for (const h of el.querySelectorAll(\`[\${ATTR_NODE_KEY}]\`)) {
+          const k = frozenKeys.get(getAttr(h, ATTR_NODE_KEY) ?? '');
+          if (k !== undefined) h.setAttribute(ATTR_NODE_KEY, k);
         }
-        hk.clear();
+        frozenKeys.clear();
       }`,
     secondFind: `        const finalize = () => {
           unregisterRoot?.();
@@ -51,29 +51,6 @@ export const MUTANTS = [
   },
   {
     description:
-      'Revert ReactMarkPortals getServerSnapshot from static EMPTY_MARK_SNAPSHOT back to DOM-querying fallbackSnapshot.',
-    expectedFailure: 'F-04',
-    find: `  const { hosts } = useSyncExternalStore(
-    markHostStore ? markHostStore.subscribe : fallbackSubscribe,
-    markHostStore
-      ? markHostStore.getSnapshot
-      : (fallbackSnapshot ?? GET_SERVER_MARK_SNAPSHOT),
-    GET_SERVER_MARK_SNAPSHOT
-  );`,
-    id: 'M-F04',
-    replace: `  const { hosts } = useSyncExternalStore(
-    markHostStore ? markHostStore.subscribe : fallbackSubscribe,
-    markHostStore
-      ? markHostStore.getSnapshot
-      : (fallbackSnapshot ?? GET_SERVER_MARK_SNAPSHOT),
-    markHostStore
-      ? markHostStore.getSnapshot
-      : (fallbackSnapshot ?? GET_SERVER_MARK_SNAPSHOT)
-  );`,
-    targetRelPath: 'packages/platejs/src/react/marks.tsx',
-  },
-  {
-    description:
       'Revert usePluginState inline selector equality gate to require selector identity before isEqual().',
     expectedFailure: 'F-05',
     find: 'if (has && key === plugin.state && isEqual(val, next)) {',
@@ -81,24 +58,6 @@ export const MUTANTS = [
     replace:
       'if (has && key === plugin.state && sel === (selector ?? null) && isEqual(val, next)) {',
     targetRelPath: 'packages/platejs/src/react/context.tsx',
-  },
-  {
-    description:
-      'Remove draggingActive pin guard from ProgressiveHydrationController.canPark().',
-    expectedFailure: 'F-06',
-    find: 'if (isComposing() || draggingActive) return false;',
-    id: 'M-F06a',
-    replace: 'if (isComposing()) return false;',
-    targetRelPath: 'packages/platejs/src/react/node-view.tsx',
-  },
-  {
-    description:
-      'Remove heightLockedKeys hysteresis guard from ProgressiveHydrationController.canPark().',
-    expectedFailure: 'F-06',
-    find: '    if (heightLockedKeys.has(key)) return false;\n',
-    id: 'M-F06b',
-    replace: '',
-    targetRelPath: 'packages/platejs/src/react/node-view.tsx',
   },
   {
     description:

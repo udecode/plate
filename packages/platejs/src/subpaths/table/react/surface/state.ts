@@ -7,6 +7,7 @@ import {
   nodeKey,
   selectionGet,
 } from '../../../../core';
+import { subscribeEditableDomMutations } from '../../../../dom/observer';
 import {
   TableMap,
   type TableRowElement,
@@ -209,19 +210,27 @@ export function useSurfaceState(
         sameTablePageSlicesList(prev, next) ? prev : next
       );
     };
-    const mo =
-      typeof MutationObserver === 'function'
-        ? new MutationObserver(measure)
-        : null;
-    mo?.observe(tableEl, { childList: true });
-    mo?.observe(tbody, { childList: true });
+    const watchRoot =
+      (tableEl.closest('[data-editor="true"]') as HTMLElement | null) ??
+      tableEl;
+    const stopDomWatch = subscribeEditableDomMutations(watchRoot, (records) => {
+      if (
+        records.some(
+          (r) =>
+            r.type === 'childList' &&
+            (r.target === tableEl || r.target === tbody)
+        )
+      ) {
+        measure();
+      }
+    });
     const stopResize = observeTableElementResize([tableEl, wrapperEl], measure);
     measure();
     return () => {
       if (frameId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(frameId);
       }
-      mo?.disconnect();
+      stopDomWatch();
       stopResize();
     };
   }, [tableEl, wrapperEl]);

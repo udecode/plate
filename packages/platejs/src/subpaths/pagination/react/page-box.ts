@@ -17,6 +17,7 @@ import {
   isHTMLElementNode,
   type ViewportRect,
 } from '../../../dom/geometry';
+import { subscribeEditableDomMutations } from '../../../dom/observer';
 import type { PageLayoutSnapshot } from '../../../pagination';
 import { findPageRangeInBounds } from '../../../pagination/layout-adapter';
 import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
@@ -464,6 +465,24 @@ function acquireStore(
     store.sync('resize')
   );
   const mutObs = MutObs ? new MutObs(() => store.sync('mutation')) : null;
+  const stopEditableWatch = subscribeEditableDomMutations(
+    editable,
+    (records) => {
+      if (
+        records.some(
+          (r) =>
+            r.type === 'attributes' &&
+            r.target === editable &&
+            (r.attributeName === 'class' ||
+              r.attributeName === 'data-editor-zoom' ||
+              r.attributeName === 'data-page-zoom' ||
+              r.attributeName === 'style')
+        )
+      ) {
+        store.sync('mutation');
+      }
+    }
+  );
 
   const sync = (reason: string) => {
     if (!editable.isConnected) {
@@ -478,7 +497,7 @@ function acquireStore(
     if (reason !== 'scroll' || !store.classification) {
       store.classification = classifyHost(editable);
       if (mutObs) {
-        const nextMut = new Set<HTMLElement>([editable]);
+        const nextMut = new Set<HTMLElement>();
         for (
           let p = editable.parentElement;
           p && p !== doc.body && p !== doc.documentElement;
@@ -622,6 +641,7 @@ function acquireStore(
     observedResize.clear();
     mutObs?.disconnect();
     observedMut.clear();
+    stopEditableWatch();
     view?.removeEventListener('resize', onResize);
     view?.removeEventListener('scroll', onScroll, true);
     shadowRoot?.removeEventListener('scroll', onScroll, true);

@@ -22,6 +22,7 @@ import {
   CodeRules,
   codeToggle,
   type Descendant,
+  domLeafSpecFacet,
   focusEditor,
   isElementNode,
   ItalicRules,
@@ -52,7 +53,6 @@ import {
   useEditor,
   useEditorSelector,
   nodeView,
-  markView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -256,7 +256,9 @@ const CommentEditorKit = [
   }),
   keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
-  markView({ mark: CodePlugin.key, spec: () => CodeLeaf.domSpec() }),
+  provide(domLeafSpecFacet, (marks) =>
+    marks[CodePlugin.key] ? CodeLeaf.domSpec() : {}
+  ),
   keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   ...LinkKit,
   MentionPlugin,

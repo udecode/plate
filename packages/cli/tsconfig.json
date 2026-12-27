@@ -123,7 +123,10 @@
       "platejs/sync/server": ["../platejs/src/sync/server/index.ts"],
       "platejs/table": ["../platejs/src/features/table/index.ts"],
       "platejs/table/react": ["../platejs/src/subpaths/table/react/index.ts"],
-      "platejs/test": ["../platejs/src/test/index.ts"]
+      "platejs/test": ["../platejs/src/test/index.ts"],
+      "platejs/virtualized": [
+        "../platejs/src/subpaths/virtualized/react/index.ts"
+      ]
     },
     "types": ["bun", "node"]
   }

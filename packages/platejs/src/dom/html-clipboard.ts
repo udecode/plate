@@ -1,18 +1,121 @@
 import {
+  type CompiledPlugins,
+  type CompiledSchema,
   type Descendant,
+  domElementSpecFacet,
+  domLeafSpecFacet,
   type Editor,
   type ElementNode,
-  type Path,
   HtmlCodecPort,
-  isElementNode,
+  injectFacet,
   isTextNode,
+  type Path,
 } from '../core';
-import { escapeHtmlAttr } from '../core/render-values';
-import { renderBasicNodeToHtml } from '../html/core-html';
-import { sanitizeHtmlFragment } from '../html/static-html';
+import { BLOCK_PHRASING_TAGS, LEAF_MARK_TAGS } from '../core/dom-html-shared';
+import { isString } from '../core/plugin-utils';
+import {
+  applyInjectsToSpec,
+  defaultElementSpec,
+  INLINE_CONTENT_TAGS,
+  resolveSanitizedAttrs,
+  sanitizeTag,
+  VOID_TAGS,
+} from '../core/render-spec';
+import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
 import { toTrustedHtml } from './trusted-html';
 
 export { encodeEditorFragment } from '../core/transfer-formats';
+
+const joinCls = (a?: string, b?: string) =>
+  a && b ? `${a} ${b}` : a || b || '';
+
+function serializeAttrs(
+  attrs?: Readonly<Record<string, string | undefined>>,
+  className?: string,
+  style?: Readonly<Record<string, string | number | undefined>>
+): string {
+  const res = resolveSanitizedAttrs(attrs, className, style);
+  let out = '';
+  if (res.className) out += ` class="${escapeHtmlAttr(res.className)}"`;
+  if (res.style) out += ` style="${escapeHtmlAttr(res.style)}"`;
+  for (const [k, v] of Object.entries(res.attrs)) {
+    if (v !== undefined) out += ` ${k}="${escapeHtmlAttr(v)}"`;
+  }
+  return out;
+}
+
+function serializeBasicNodeHtml(
+  node: Descendant,
+  path: Path,
+  plugins: CompiledPlugins | undefined,
+  schema: CompiledSchema | undefined,
+  insideInline = false
+): string {
+  if (isTextNode(node)) {
+    let out = escapeHtmlText(node.text);
+    const style: Record<string, string | number | undefined> = {};
+    for (const k of ['color', 'backgroundColor']) {
+      if (isString(node[k])) style[k] = node[k];
+    }
+    let cls = '';
+    const attrs: Record<string, string | undefined> = {};
+    for (const fn of plugins?.getFacet(domLeafSpecFacet) ?? []) {
+      const s = fn(node, node, path);
+      for (const t of s.tags ?? []) {
+        const safe = sanitizeTag(isString(t) ? t : t.tag, 'span');
+        if (!VOID_TAGS.has(safe)) {
+          out = `<${safe}${isString(t) ? '' : serializeAttrs(t.attrs, t.className, t.style)}>${out}</${safe}>`;
+        }
+      }
+      if (s.className) cls = joinCls(cls, s.className);
+      if (s.style) Object.assign(style, s.style);
+      if (s.attrs) Object.assign(attrs, s.attrs);
+    }
+    for (const [k, tag] of LEAF_MARK_TAGS) {
+      if (node[k] != null && node[k] !== false) out = `<${tag}>${out}</${tag}>`;
+    }
+    const spanAttrs = serializeAttrs(
+      Object.keys(attrs).length ? attrs : undefined,
+      cls || undefined,
+      Object.keys(style).length ? style : undefined
+    );
+    return spanAttrs ? `<span${spanAttrs}>${out}</span>` : out;
+  }
+  const baseSpec =
+    plugins?.getFacet(domElementSpecFacet).get(node.type)?.(node, path) ??
+    defaultElementSpec(node, {
+      includeEditorAttrs: false,
+      insideInline,
+      schema,
+    });
+  const spec =
+    plugins?.getFacet(injectFacet).length && schema
+      ? applyInjectsToSpec(baseSpec, node, path, plugins, schema)
+      : baseSpec;
+  const tag = sanitizeTag(
+    spec.tag,
+    insideInline || schema?.isInline(node.type) ? 'span' : 'div'
+  );
+  const childInline =
+    insideInline ||
+    BLOCK_PHRASING_TAGS.has(tag) ||
+    INLINE_CONTENT_TAGS.has(tag) ||
+    schema?.isInline(node.type) === true;
+  let childrenHtml = '';
+  for (let i = 0; i < node.children.length; i += 1) {
+    childrenHtml += serializeBasicNodeHtml(
+      node.children[i],
+      [...path, i],
+      plugins,
+      schema,
+      childInline
+    );
+  }
+  const attrs = serializeAttrs(spec.attrs, spec.className, spec.style);
+  return VOID_TAGS.has(tag)
+    ? `<${tag}${attrs}>`
+    : `<${tag}${attrs}>${childrenHtml}</${tag}>`;
+}
 
 export function isClipboardNode(
   doc: Document,
@@ -44,20 +147,19 @@ export function renderClipboardElement(
   el: ElementNode,
   path: Path
 ): string {
-  return renderBasicNodeToHtml(
+  const codec = editor.getPort(HtmlCodecPort);
+  if (codec) return codec.serialize([el]).replaceAll('\uFEFF', '');
+  return serializeBasicNodeHtml(
     el,
     path,
-    false,
     editor.state.plugins,
-    sanitizeHtmlFragment,
-    false,
     editor.state.schema
   ).replaceAll('\uFEFF', '');
 }
 
 /**
  * Serializes clipboard slice nodes into standalone HTML using registered plugin HTML encoders
- * (when loaded) or core HTML serialization without escaping custom/table HTML.
+ * (when loaded) or core spec HTML serialization without pulling `platejs/html` into `dom`.
  */
 export function serializeClipboardSliceHtml(
   editor: Editor,
@@ -65,29 +167,18 @@ export function serializeClipboardSliceHtml(
   basePath: Path = []
 ): string {
   const codec = !basePath.length && editor.getPort(HtmlCodecPort);
-  if (codec && nodes.some(hasClipboardIndent)) return codec.serialize(nodes);
+  if (codec) return codec.serialize(nodes).replaceAll('\uFEFF', '');
   return nodes
     .map((node, i) =>
-      renderBasicNodeToHtml(
+      serializeBasicNodeHtml(
         node,
         [...basePath, i],
-        false,
         editor.state.plugins,
-        isTextNode(node) ? undefined : sanitizeHtmlFragment,
-        false,
         editor.state.schema
       ).replaceAll('\uFEFF', '')
     )
     .join('');
 }
-
-const hasClipboardIndent = (node: Descendant) =>
-  isElementNode(node) &&
-  (node.indent !== undefined ||
-    node.indentStart !== undefined ||
-    node.indentEnd !== undefined ||
-    node.firstLineIndent !== undefined ||
-    node.listType !== undefined);
 
 const OPENING_HTML_TAG_RE = /<([a-z][a-z0-9-]*)(\s[^>]*?)?(\s*\/?)>/i;
 

@@ -20,6 +20,7 @@
     "../src/html/html-parse.*",
     "../src/html/html-parse.rules.internal.*",
     "../src/html/html-scan.*",
+    "../src/html/render-batch.*",
     "../src/html/static-html.*",
     "../src/html/server/**/*",
     "../src/**/*.spec.*",

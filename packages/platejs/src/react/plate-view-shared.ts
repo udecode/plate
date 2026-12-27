@@ -128,7 +128,7 @@ interface RegistryHostModuleLike {
   readonly buildElementSpecFn: AnyFn;
   readonly clearStatic?: (container: HTMLElement) => void;
   readonly createPortalViewDispatcher: (...args: any[]) => PortalViewDispatcher;
-  readonly detachHiddenTableWrapper: AnyFn;
+  readonly detachHiddenTableWrapper?: AnyFn;
   readonly detachTableHoleIfMounted?: AnyFn;
   readonly hasAnyNodeWrappers?: (editor: Editor) => boolean;
   readonly hasDynamicDomSpecRegistryComponent: AnyFn;
@@ -179,7 +179,7 @@ export interface ResolvedViewProps
   readonly widgetConfigs?: ReadonlyMap<string, BoundWidgetConfig<any>>;
 }
 
-export interface ExternalTextDecorationLike {
+interface ExternalTextDecorationLike {
   readonly attributes?: Rec;
   readonly end: number;
   readonly key?: string;
@@ -187,7 +187,7 @@ export interface ExternalTextDecorationLike {
   readonly [key: string]: unknown;
 }
 
-export interface StructuralDecorationItem {
+interface StructuralDecorationItem {
   readonly anchor?: Point;
   readonly as?: 'div' | 'li' | 'span' | 'tr';
   readonly at?: Path | Point;
@@ -207,7 +207,7 @@ export interface StructuralDecorationItem {
   readonly [key: string]: unknown;
 }
 
-export interface StructuralDecorationSource {
+interface StructuralDecorationSource {
   readonly id?: string;
   readonly observe?: (ctx: {
     readonly editor: Editor;
@@ -380,12 +380,7 @@ export interface PlateViewProps
   extends
     Pick<
       MountOptions,
-      | 'dragRuntime'
-      | 'highlights'
-      | 'localReadOnly'
-      | 'peerViews'
-      | 'slotView'
-      | 'toroidal'
+      'dragRuntime' | 'highlights' | 'localReadOnly' | 'peerViews' | 'slotView'
     >,
     PlateViewOwnProps,
     Omit<React.HTMLAttributes<HTMLDivElement>, keyof PlateViewOwnProps> {}
@@ -466,7 +461,7 @@ export interface PlateViewRenderersContextValue extends RegistryWidgetAdapterOpt
   readonly domSpec?: PlateViewProps['domSpec'];
   readonly drivers?: Pick<
     PlateViewProps,
-    'dragRuntime' | 'highlights' | 'peerViews' | 'toroidal'
+    'dragRuntime' | 'highlights' | 'peerViews'
   >;
   readonly renderPlaceholder?: (props: any) => React.ReactNode;
   readonly root?: string;
@@ -495,23 +490,23 @@ type DecoBase = Readonly<{
   key: string;
   render?: () => React.ReactNode;
 }>;
-export type CompiledMarkSpan = import('../html/core-html').LeafDecorationSpan;
-export type CompiledBlockWidget = DecoBase &
+type CompiledMarkSpan = import('../core/dom-html-shared').LeafDecorationSpan;
+type CompiledBlockWidget = DecoBase &
   Readonly<{ blockIndex: number; render: () => React.ReactNode; side: number }>;
-export type CompiledBlockFold = DecoBase &
+type CompiledBlockFold = DecoBase &
   Readonly<{
     copyPolicy: 'exclude' | 'model';
     fromIndex: number;
     toIndex: number;
   }>;
-export type CompiledInlineWidget = DecoBase &
+type CompiledInlineWidget = DecoBase &
   Readonly<{
     offset: number;
     path: Path;
     render: () => React.ReactNode;
     side: number;
   }>;
-export type CompiledInlineReplace = DecoBase &
+type CompiledInlineReplace = DecoBase &
   Readonly<{ endOffset: number; path: Path; startOffset: number }>;
 export type BlockDecorationBundle = Readonly<{
   afterWidgets: readonly CompiledBlockWidget[];
@@ -570,40 +565,6 @@ export const withViewFacetKind = <T extends import('../core').Facet<any, any>>(
   handler: (val: any, ctx: NativeViewFacetCtx, editor: Editor) => void
 ): T => Object.freeze({ ...base, [VIEW_FACET_KIND]: handler });
 
-export interface MarkHostSnapshot {
-  readonly hosts: readonly HTMLElement[];
-  readonly version: number;
-}
-export const EMPTY_MARK_HOSTS: MarkHostSnapshot = { hosts: [], version: -1 };
-export const sameMarkHostSnap = (
-  a: MarkHostSnapshot | undefined,
-  hosts: readonly HTMLElement[],
-  version: number
-): boolean =>
-  a?.version === version &&
-  a.hosts.length === hosts.length &&
-  hosts.every((h, i) => h === a.hosts[i]);
-
-export interface MarkHostStoreLike {
-  readonly getSnapshot: () => MarkHostSnapshot;
-  readonly subscribe: SubFn;
-}
-export interface NativeHydrationControllerLike {
-  readonly destroy: Unsub;
-  readonly getSnapshot: () => number;
-  readonly isHydrated: (hole: WidgetHoleInfo) => boolean;
-  readonly onPortalMount: (container: HTMLElement) => void;
-  readonly onPortalUnmount: (container: HTMLElement) => void;
-  readonly subscribe: SubFn;
-  readonly syncHoles: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
-  readonly updateEntries: (entries: ReadonlyMap<string, any>) => void;
-}
-export interface HydrationBridgeLike {
-  readonly isHydrated: (hole: WidgetHoleInfo) => boolean;
-  readonly onHoles: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
-  readonly onMount: (container: HTMLElement, mounted: boolean) => void;
-  readonly sync?: Unsub;
-}
 export interface NativeViewFacetCtx {
   applyStatic?: import('../dom/types').WidgetHoleHooks['applyStaticFallback'];
   clearStatic?: (container: HTMLElement) => void;
@@ -611,21 +572,7 @@ export interface NativeViewFacetCtx {
   readonly dom: Record<string, (n: any, p: Path) => any>;
   readonly features: Array<ViewFeature & { readonly overlayKey?: unknown }>;
   hooks?: Partial<import('../dom/types').WidgetHoleHooks>;
-  hydration?: {
-    readonly Sync: AnyComp;
-    readonly entries: ReadonlyMap<string, any>;
-    readonly isHoleHydrated: AnyFn;
-  };
   leaf?: DOMSpec['leaf'];
-  readonly portals: Array<
-    (ctx: {
-      readonly editable: HTMLElement;
-      readonly editor: Editor;
-      readonly markHostStore: MarkHostStoreLike;
-      readonly readOnly: boolean;
-      readonly root?: string;
-    }) => React.ReactNode
-  >;
   registry?: RegistryHostModuleLike;
   tableView?: TableViewHostLike;
   readonly widgets: Map<string, BoundWidgetConfig<any>>;

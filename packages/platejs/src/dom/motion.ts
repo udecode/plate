@@ -23,30 +23,6 @@ export function textBlockPath(
   return parent;
 }
 
-export function deletionTarget(
-  target: C.TextSelection | null,
-  type: string,
-  readNode: (path: C.Path) => C.Descendant | null | undefined
-): C.TextSelection | null {
-  if (!target || IH.isCollapsedSelection(target)) return null;
-  const [from, to] = IH.orderedSelectionPoints(target);
-  const leaf = C.pathEquals(from.path, to.path) ? readNode(from.path) : null;
-  if (C.isTextNode(leaf)) {
-    const fwd = type === 'deleteContentForward';
-    if (
-      ((fwd || type === 'deleteContentBackward') &&
-        to.offset - from.offset <
-          IH.codePointStep(leaf.text, fwd ? from.offset : to.offset, fwd)) ||
-      (type.endsWith('LineBackward') &&
-        to.offset - from.offset > 1 &&
-        leaf.text.slice(from.offset, to.offset).includes('\n'))
-    ) {
-      return null;
-    }
-  }
-  return target;
-}
-
 export function wordDeleteOffset(
   text: string,
   offset: number,

@@ -341,8 +341,8 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
     const { allowNodeView, maxKbGz, maxLazy, name, split, total } = res;
     for (const path of total.retained) {
       const optPattern = allowNodeView
-        ? /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers|node-wrappers|table-view|external-drop|decorations-host|decorations-compile|inactive-selection)\.tsx?$/u
-        : /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers|node-wrappers|node-slots|table-view|external-drop|decorations-host|decorations-compile|inactive-selection)\.tsx?$/u;
+        ? /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers|node-wrappers|table-view(?:\.internal)?|external-drop|react\/decorations|dom\/decoration-compiler)\.tsx?$/u
+        : /(?:^|\/)(?:view-stages\/[^/]+|dom\/input\/roots|cross-root-runtime|view-overlays|external-text-host|unmounted-boundary-runtime|legacy-renderers|node-wrappers|node-slots|table-view(?:\.internal)?|external-drop|react\/decorations|dom\/decoration-compiler)\.tsx?$/u;
       if (optPattern.test(path)) {
         fail(`${name} retains optional view code from ${path}`);
       }

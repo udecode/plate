@@ -12,7 +12,7 @@ import {
 import { escapeHtmlAttr, escapeHtmlText, words } from '../core/render-values';
 import type { ElementNode, Path, TextNode } from '../core/types';
 import { resolveSanitizedAttrs } from '../html/core-html';
-import { VOID_HTML_TAGS } from '../html/html-scan';
+import { RAW_SKIP_HTML_TAGS, VOID_HTML_TAGS } from '../html/html-scan';
 import { sanitizeHtmlFragment } from '../html/static-html';
 import { isReactHookContextError } from './kit';
 import type {
@@ -29,6 +29,55 @@ const REACT_FRAG = Symbol.for('react.fragment');
 const REACT_MEMO = Symbol.for('react.memo');
 const SAFE_DATA_IMG =
   /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z\d+/]*={0,2}$/iu;
+const BLOCKED_STATIC_TAGS = new Set<string>([
+  ...RAW_SKIP_HTML_TAGS,
+  'applet',
+  'base',
+  'embed',
+  'form',
+  'frame',
+  'frameset',
+  'link',
+  'meta',
+  'param',
+]);
+const TRUSTED_STATIC_HTML_TAGS = new Set<string>([
+  ...SAFE_HTML_TAGS,
+  'address',
+  'audio',
+  'button',
+  'canvas',
+  'datalist',
+  'dfn',
+  'dialog',
+  'fieldset',
+  'footer',
+  'header',
+  'hgroup',
+  'input',
+  'label',
+  'legend',
+  'main',
+  'menu',
+  'meter',
+  'nav',
+  'optgroup',
+  'option',
+  'output',
+  'picture',
+  'progress',
+  'rp',
+  'rt',
+  'ruby',
+  'samp',
+  'search',
+  'select',
+  'source',
+  'track',
+  'var',
+  'video',
+]);
+const SAFE_TAG_NAME_RE = /^[a-z][a-z0-9-]*$/i;
 const UNITLESS_CSS =
   /*#__PURE__*/
   words(
@@ -200,7 +249,12 @@ export function renderStaticElementToHtml(
     return renderStaticElementToHtml(rendered, opts, depth + 1);
   }
   const lowerTag = elType.toLowerCase();
-  if (!SAFE_HTML_TAGS.has(lowerTag)) return '';
+  if (!SAFE_TAG_NAME_RE.test(elType) || BLOCKED_STATIC_TAGS.has(lowerTag)) {
+    return '';
+  }
+  if (!TRUSTED_STATIC_HTML_TAGS.has(lowerTag)) {
+    return renderStaticElementToHtml(props.children, opts, depth + 1);
+  }
 
   let attrs = '';
   for (const [key, val] of Object.entries(props)) {

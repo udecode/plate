@@ -15,21 +15,14 @@ import {
   type Path,
   pathStartsWith,
   selectionGet,
-} from '../core';
-import { isEditableFocusedElement } from '../dom/editing-host';
-import type { WidgetHoleInfo } from '../dom/types';
-import {
-  detachHiddenTableWrapper,
-  getTableChildContainer,
-  retainHiddenContentDOMDetach,
-  SlotContent,
-  SlotSlice,
-} from './block-slots';
+} from '../../../core';
+import { isEditableFocusedElement } from '../../../dom/editing-host';
+import type { WidgetHoleInfo } from '../../../dom/types';
 import {
   createExternalTextSlot,
   nativeNodeViewHost,
   wrapElementContext,
-} from './node-view';
+} from '../../../react/node-view';
 import {
   applyInjectNodeProps,
   HIDDEN_BOUNDARY_DETACH_COUNTS,
@@ -40,10 +33,17 @@ import {
   resolveNodePath,
   TABLE_ROW_TYPES,
   type TableViewHostLike,
-} from './plate-view-shared';
-import type { ViewFeature } from './view-features';
-import { attachViewInteractions } from './view-interactions';
-import { getPluginInstance } from './widget-subscriptions';
+} from '../../../react/plate-view-shared';
+import {
+  detachHiddenTableWrapper,
+  getTableChildContainer,
+  retainHiddenContentDOMDetach,
+  SlotContent,
+  SlotSlice,
+} from '../../../react/portal-slots';
+import type { ViewFeature } from '../../../react/view-features';
+import { attachViewInteractions } from '../../../react/view-interactions';
+import { getPluginInstance } from '../../../react/widget-subscriptions';
 
 const TABLE_CHILD_TYPES =
   /*#__PURE__*/
@@ -372,7 +372,7 @@ const tableViewHost: TableViewHostLike = {
     shouldSkipTableInlineChildHole(editor, hole, root),
 };
 
-export const fullNodeViewHost = {
+const fullNodeViewHost = {
   ...nativeNodeViewHost,
   detachTableHoleIfMounted,
   shouldSkipTableInlineChildHole,

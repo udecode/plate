@@ -84,5 +84,6 @@
   "./sync/server": "sync/server/index.ts",
   "./table": "features/table/index.ts",
   "./table/react": "subpaths/table/react/index.ts",
-  "./test": "test/index.ts"
+  "./test": "test/index.ts",
+  "./virtualized": "subpaths/virtualized/react/index.ts"
 }

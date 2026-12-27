@@ -1,5 +1,8 @@
 import type * as C from '../core';
-import type { HtmlRenderSpec, LeafDecorationSpan } from '../html/core-html';
+import type {
+  HtmlRenderSpec,
+  LeafDecorationSpan,
+} from '../core/dom-html-shared';
 import type { DragRuntimeHandle, MountedViewEntry } from './drag-registry';
 import type { attachDrawCursorLayer, DrawCursorOptions } from './drawcursor';
 import type { createHighlightDecorationDriver } from './highlights';
@@ -384,8 +387,6 @@ export interface MountOptions {
   readonly stages?: readonly InputStage[];
   /** Custom block slot-view factory (for example, viewport virtualization). */
   readonly slotView?: SlotViewFactory;
-  /** Legacy alias for `slotView`. */
-  readonly toroidal?: SlotViewFactory;
   readonly highlights?: typeof createHighlightDecorationDriver;
   readonly peerViews?: ReturnType<typeof peerViews>['peerViews'];
   readonly dragRuntime?: (

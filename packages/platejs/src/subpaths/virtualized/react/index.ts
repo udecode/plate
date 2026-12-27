@@ -14,7 +14,6 @@ import { createHiddenBoundaryRegistry } from '../../../react/plate-view-shared';
 import type { ViewFeature } from '../../../react/view-features';
 import { attachViewInteractions } from '../../../react/view-interactions';
 import { HeightMap } from './height-map';
-import { createToroidalSlotView, toroidal } from './toroidal';
 import { attachLazyUnmountedBoundaryController } from './unmounted-boundary-controller';
 
 /** Track key accepted by 2D virtualized grids (core numeric NodeKey or stable string key). */
@@ -1513,7 +1512,7 @@ export function useSparseHeightMapViewport(
 const NOOP_UNMOUNT = () => {};
 const NOOP_MOUNT = () => NOOP_UNMOUNT;
 
-/** Configuration for the automatic `virtualized()` viewport residency `ViewFeature`. */
+/** Configuration for the `virtualized()` viewport `ViewFeature`. */
 export interface VirtualizedFeatureOptions {
   readonly estimatedBlockSize?: number;
   readonly overscan?: number;
@@ -1521,9 +1520,7 @@ export interface VirtualizedFeatureOptions {
 }
 
 /**
- * Opt-in `ViewFeature` enabling viewport virtualization and unmounted-boundary coordination.
- * Bundles its internal slot-view engine so callers opt in with `<PlateView features={[virtualized()]} />`
- * and non-virtualized apps pay 0 B.
+ * Opt-in `ViewFeature` enabling unmounted-boundary coordination.
  */
 export function virtualized(options?: VirtualizedFeatureOptions): ViewFeature {
   return {
@@ -1538,15 +1535,11 @@ export function virtualized(options?: VirtualizedFeatureOptions): ViewFeature {
       ...(options?.overscan !== undefined
         ? { overscan: options.overscan }
         : {}),
-      slotView: createToroidalSlotView,
       ...(options?.viewportHeightPx !== undefined
         ? { viewportHeightPx: options.viewportHeightPx }
         : {}),
-      virtualize: true,
     },
     name: 'virtualized',
     optionsKey: 'default',
   };
 }
-
-export { toroidal };

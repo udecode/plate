@@ -2,6 +2,7 @@ import {
   cloneValue,
   type Commit,
   type DocumentValue,
+  HistoryReplayPort,
   sameValue,
   type SchemaIdentity,
   type SessionHost,
@@ -9,7 +10,7 @@ import {
 } from '../core';
 import { cloneDocument } from '../core/clone';
 import { buildDocumentDiffSteps } from '../core/ot/diff';
-import { applyStepsToValue, getNodeAtDoc } from '../core/steps';
+import { applyStep, getNodeAtDoc } from '../core/steps';
 import { runWithTrustedRemote } from '../core/trusted-remote';
 import {
   collectPendingWireBindings,
@@ -103,7 +104,8 @@ export function applyTrustedRemoteSteps(
       })
     );
     if (!committed && commit === null) {
-      const previewDoc = applyStepsToValue(curDoc, steps);
+      let previewDoc = curDoc;
+      for (const s of steps) previewDoc = applyStep(previewDoc, s);
       if (previewDoc === curDoc || sameValue(previewDoc, curDoc)) {
         applySyncState();
         return { applied: true, commit: null };
@@ -395,6 +397,13 @@ export function hydrateSnapshotValue(
   targetValue: DocumentValue,
   targetRevision?: number,
   hydrateOptions?: Readonly<{
+    readonly historyRebase?: Readonly<{
+      readonly pendingPairs: ReadonlyArray<{
+        readonly nextSteps: readonly Step[];
+        readonly prevSteps: readonly Step[];
+      }>;
+      readonly rawRemoteSteps: readonly Step[];
+    }>;
     readonly reset?: boolean;
     readonly steps?: readonly Step[];
   }>
@@ -402,17 +411,20 @@ export function hydrateSnapshotValue(
   const shouldAdoptRevision = (rev: number | undefined): rev is number =>
     typeof rev === 'number' &&
     (hydrateOptions?.reset === true || rev > ctx.state.revision);
+  const historyRebase = hydrateOptions?.historyRebase;
+  const hasHistoryRebase = Boolean(
+    historyRebase && historyRebase.pendingPairs.length > 0
+  );
   const curDoc = ctx.host.getValue();
   if (!sameValue(curDoc, targetValue)) {
     let hydrateSteps: readonly Step[] | null = null;
     if (hydrateOptions?.steps && hydrateOptions.steps.length > 0) {
       try {
-        if (
-          sameValue(
-            applyStepsToValue(curDoc, hydrateOptions.steps),
-            targetValue
-          )
-        ) {
+        let appliedDoc = curDoc;
+        for (const s of hydrateOptions.steps) {
+          appliedDoc = applyStep(appliedDoc, s);
+        }
+        if (sameValue(appliedDoc, targetValue)) {
           hydrateSteps = hydrateOptions.steps;
         }
       } catch {
@@ -450,6 +462,15 @@ export function hydrateSnapshotValue(
           if (shouldAdoptRevision(targetRevision)) {
             ctx.state.revision = targetRevision;
           }
+          if (hasHistoryRebase && historyRebase) {
+            ctx.host
+              .getPort(HistoryReplayPort)
+              ?.rebasePendingRemote?.(
+                historyRebase.rawRemoteSteps,
+                sanitizedHydrateSteps,
+                historyRebase.pendingPairs
+              );
+          }
         },
       };
       ctx.activeRemoteApply = gate;
@@ -458,7 +479,14 @@ export function hydrateSnapshotValue(
           ctx.host.applySteps(sanitizedHydrateSteps, {
             origin: 'sync:remote',
             save: false,
-            tags: ['collaboration-snapshot', 'collaboration', 'remote'],
+            tags: hasHistoryRebase
+              ? [
+                  'collaboration-snapshot',
+                  'collaboration',
+                  'remote',
+                  'history:rebased',
+                ]
+              : ['collaboration-snapshot', 'collaboration', 'remote'],
           })
         );
       } finally {
@@ -471,6 +499,15 @@ export function hydrateSnapshotValue(
   }
   if (shouldAdoptRevision(targetRevision)) {
     ctx.state.revision = targetRevision;
+  }
+  if (hasHistoryRebase && historyRebase) {
+    ctx.host
+      .getPort(HistoryReplayPort)
+      ?.rebasePendingRemote?.(
+        historyRebase.rawRemoteSteps,
+        [],
+        historyRebase.pendingPairs
+      );
   }
 }
 

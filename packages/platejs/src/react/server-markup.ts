@@ -7,7 +7,7 @@ import {
 } from '../core';
 import { getOrInit } from '../core/plugin-utils';
 import type { DOMSpec } from '../dom';
-import { renderNodesBatchHtml } from '../dom/html-render';
+import { renderNodesBatchHtml } from '../html/render-batch';
 import {
   hasAnyNodeWrappers,
   type ResolvedViewProps,

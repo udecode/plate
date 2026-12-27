@@ -17,15 +17,10 @@ import { createPortal } from 'react-dom';
 import {
   childrenGet,
   type CompiledSchema,
-  defineFacet,
   type Descendant,
-  domElementSpecFacet,
-  type DOMElementSpecHint,
   DOMHostPort,
-  domLeafSpecFacet,
   type Editor,
   type ElementNode,
-  type Facet,
   getEditableElement,
   isElementNode,
   isTextNode,
@@ -33,21 +28,14 @@ import {
   nodeKey as plateNodeKey,
   type Path,
   pathStartsWith,
-  type Plugin,
-  pluginElementType,
-  type Precedence,
-  provide,
   selectionGet,
 } from '../core';
-import type { BlockProps, TileAttrValue, TileSpec } from '../core/contracts';
 import { getOrInit, isFunction, isObj, isString } from '../core/plugin-utils';
 import { reviveEditorView } from '../core/view-local-ports';
-import type { DOMSlot } from '../dom/contracts';
 import {
   ATTR_CE,
   ATTR_NODE,
   ATTR_NODE_KEY,
-  ATTR_TYPE,
   ATTR_WIDGET_CONTENT,
   ATTR_WIDGET_KEY,
   elOf,
@@ -62,6 +50,7 @@ import { getMountedViewsForEditor } from '../dom/drag-registry';
 import {
   isEditableFocusedElement,
   syncContentDOMEditable,
+  syncWidgetContentReadOnly,
 } from '../dom/editing-host';
 import {
   createMinimalHoleTracker,
@@ -70,7 +59,7 @@ import {
 } from '../dom/hole-tracker.internal';
 import { inputFeatures } from '../dom/input/features';
 import { hasScrollY, SCROLL_Y, scrollable } from '../dom/mount-scroll';
-import { observePrintMedia } from '../dom/observer';
+import { ignoreEditableDomMutations, observePrintMedia } from '../dom/observer';
 import { isIOSBrowser, keepsIOSWidgetContents } from '../dom/platform';
 import {
   collectContentDOMChildren,
@@ -101,13 +90,6 @@ import {
   subscribeCaretView,
   useEditor,
 } from './context';
-import type {
-  BlockControlSlotSpec,
-  BlockViewSpec,
-  DefineBlockViewFn,
-  DefineMarkViewFn,
-  MarkViewSpec as ContractMarkViewSpec,
-} from './contracts';
 import { findScrollContainer, NOOP } from './dom-state';
 import {
   clearAttrs,
@@ -116,602 +98,69 @@ import {
   ElementContext,
   EXPLICIT_CONTENT_BOUNDARY_DOMS,
   getDocumentSelection,
-  getPathSelectionKind,
   HIDDEN_BOUNDARY_DETACH_COUNTS,
   type HiddenBoundaryEntry,
   HiddenBoundaryRegistryContext,
   isTargetInEl,
   linkWidgetContentDOM,
   MOUNTED_HANDLE_BY_EDITABLE,
-  notifySetSafe,
   PortalReadOnlyContext,
   restoreDOMSelectionIfDisturbed,
   revealStaticHiddenContentDOM,
   snapshotDOMSelectionInSubtree,
-  subscribeSet,
   syncAttr,
   syncAttrs,
-  withViewFacetKind,
 } from './plate-view-shared';
-import {
-  canCrossStaticWidget,
-  isStaticWidgetNodeHidden,
-  resolveStaticWidgetTextPoint,
-  resolveVisibleStaticPoint,
-  syncReactWidgetContentReadOnly,
-  syncStaticWidgetNav,
-} from './static-widget';
 import { isReactOwnedDomNode } from './widget-host';
 import { getPortalContainerId, WidgetErrorBoundary } from './widget-portals';
 import { isSelectionInTargetRoot } from './widget-subscriptions';
 
-type AnySpec = BlockViewSpec<any>;
-type MountedBlock = {
-  readonly element: HTMLElement;
-  readonly key: NodeKey;
-  readonly node: ElementNode;
-  readonly path: Path;
-  readonly spec: AnySpec;
-};
-type ActiveSlot = {
-  readonly entry: MountedBlock;
-  readonly id: string;
-  readonly selected: boolean;
-  readonly slotSpec: BlockControlSlotSpec<any>;
-};
 type LogicalEl = HTMLElement & { __edLogicalParent?: HTMLElement | null };
-type RestoreInfo = {
-  readonly nextSibling: ChildNode | null;
-  readonly parent: ParentNode;
-  readonly target?: HTMLElement;
-};
 type SlicedEntry = {
   childKey?: string;
   from: number;
-  readonly host: HTMLElement;
+  host: HTMLElement;
   logicalParent?: HTMLElement | null;
   stripNodeKey?: boolean;
   to: number;
 };
 type SlicedState = {
   ordered: HTMLElement[];
-  readonly reslice: () => void;
-  readonly restore: () => void;
-  readonly slices: Set<SlicedEntry>;
+  reslice: () => void;
+  restore: () => void;
+  slices: Set<SlicedEntry>;
 };
 
 const SLOT_ATTR = 'data-editor-slot';
-const ANCHORS =
-  /*#__PURE__*/
-  new WeakMap<
-    HTMLElement,
-    { readonly byName: Map<string, HTMLSpanElement>; readonly slot: DOMSlot }
-  >();
-const HIDDEN_RESTORE =
-  /*#__PURE__*/
-  new WeakMap<HTMLElement, RestoreInfo>();
-const MEDIA_HOSTS =
-  /*#__PURE__*/
-  new Set(['image', 'video', 'audio', 'file', 'mediaEmbed']);
-const EMPTY: readonly ActiveSlot[] = [];
-const EMPTY_PATH: Path = [];
+const EMPTY_PATH: Path = Object.freeze([]);
 const EMPTY_SLOTS = [[], [], [], []] as const;
+const MEDIA_HOSTS = new Set(
+  'audio file image img mediaEmbed media_embed video'.split(' ')
+);
+const HIDDEN_RESTORE = new WeakMap<
+  HTMLElement,
+  {
+    readonly nextSibling: ChildNode | null;
+    readonly parent: ParentNode;
+    readonly target?: HTMLElement;
+  }
+>();
 
-const isAnchor = (n: Node | null) =>
-  Boolean(n?.nodeType === 1 && hasAttr(n as Element, SLOT_ATTR));
-const slotId = (k: NodeKey, n: string) => `${String(k)}::${n}`;
-const findBound = (el: HTMLElement, pos: string, last = false) =>
-  [...el.children][last ? 'findLast' : 'find'](
-    (c) => getAttr(c, SLOT_ATTR) === pos
-  ) ?? null;
-const reinsert = (p: ParentNode, t: Node, n: ChildNode | null) =>
-  n?.parentNode === p && 'before' in n ? n.before(t) : p.appendChild(t);
 const isHiddenTbl = (el: HTMLElement) =>
-  el.tagName === 'TABLE' && el.parentElement?.hasAttribute(ATTR_WIDGET_KEY);
+  el.tagName === 'TABLE' &&
+  !el.hasAttribute('data-editor-node') &&
+  (el.style.display === 'none' || el.style.display === 'contents');
 const setElDisplay = (el: HTMLElement, v: string) => {
   el.style.display = v;
 };
-
-const toDomAttrs = (attrs?: Readonly<Record<string, TileAttrValue>>) => {
-  if (!attrs) return undefined;
-  const out = Object.entries(attrs).flatMap(([k, v]) =>
-    v !== undefined && v !== false ? [[k, v === true ? '' : String(v)]] : []
-  );
-  return out.length ? Object.fromEntries(out) : undefined;
-};
-const pickTile = (s: {
-  readonly attrs?: Readonly<Record<string, TileAttrValue>>;
-  readonly className?: string;
-  readonly style?: TileSpec['style'];
-  readonly tag: string;
-}) => {
-  const attrs = toDomAttrs(s.attrs);
-  return {
-    ...(attrs && { attrs }),
-    ...(s.className && { className: s.className }),
-    ...(s.style && { style: s.style }),
-    tag: s.tag,
-  };
-};
-const tileToHint = (spec: TileSpec, foreign?: boolean): DOMElementSpecHint => ({
-  ...pickTile(spec),
-  ...(foreign && { foreignSurface: 'foreign-widget' as const }),
-  ...(Boolean(spec.void || foreign) && { void: true }),
-  ...(spec.wrappers?.length && { wrappers: spec.wrappers.map(pickTile) }),
-});
-
-function createDOMSlot(
-  element: HTMLElement,
-  after: ChildNode | null = null,
-  before: ChildNode | null = null
-): DOMSlot {
-  const lead = () =>
-    ANCHORS.has(element) ? findBound(element, 'before', true) : after;
-  const trail = () =>
-    ANCHORS.has(element) ? findBound(element, 'after') : before;
-  return {
-    get after() {
-      return lead();
-    },
-    get before() {
-      return trail();
-    },
-    element,
-    getFirstChild() {
-      const t = trail();
-      let c = lead()?.nextSibling ?? element.firstChild;
-      while (c && c !== t && isAnchor(c)) c = c.nextSibling;
-      return c === t ? null : c;
-    },
-    insertChild(node, ref) {
-      const t = trail();
-      const target =
-        ref?.parentNode === element
-          ? ref
-          : t?.parentNode === element
-            ? t
-            : null;
-      if (target) target.before(node);
-      else element.append(node);
-    },
-    removeChild(node) {
-      if (node.parentNode === element && !isAnchor(node) && 'remove' in node) {
-        node.remove();
-      }
-    },
-  };
-}
-
-function ensureAnchor(el: HTMLElement, spec: BlockControlSlotSpec<any>) {
-  const g = getOrInit(ANCHORS, el, () => ({
-    byName: new Map(),
-    slot: createDOMSlot(el),
-  }));
-  const cur = g.byName.get(spec.name);
-  if (cur?.parentNode === el) return [cur, g.slot] as const;
-  const span = el.ownerDocument.createElement('span');
-  span.contentEditable = 'false';
-  syncAttrs(span, [
-    [SLOT_ATTR, spec.position],
-    ['data-foreign-surface', 'block-slot'],
-    ['data-block-slot-name', spec.name],
-  ]);
-  if (spec.position === 'before') {
-    const prev = findBound(el, 'before', true);
-    if (prev) prev.after(span);
-    else el.prepend(span);
-  } else if (spec.position === 'after') {
-    const ov = findBound(el, 'overlay');
-    if (ov) ov.before(span);
-    else el.append(span);
-  } else {
-    span.style.cssText = 'position:relative;user-select:none';
-    el.append(span);
-  }
-  g.byName.set(spec.name, span);
-  return [span, g.slot] as const;
-}
-
-function releaseAnchor(el: HTMLElement, name: string) {
-  const g = ANCHORS.get(el);
-  const span = g?.byName.get(name);
-  if (!g || !span) return;
-  const hadFocus = Boolean(
-    el.ownerDocument.activeElement &&
-    span.contains(el.ownerDocument.activeElement)
-  );
-  g.byName.delete(name);
-  span.remove();
-  if (!g.byName.size) ANCHORS.delete(el);
-  if (hadFocus) {
-    el.closest<HTMLElement>('[data-editor="true"]')?.focus({
-      preventScroll: true,
-    });
-  }
-}
-
-/** Defines a frozen zero-fiber block view with shell and island slots. */
-export const defineBlockView: DefineBlockViewFn = <
-  TProps extends BlockProps = BlockProps,
->(
-  spec: BlockViewSpec<TProps>
-): BlockViewSpec<TProps> => {
-  if (!spec.type || typeof spec.shell !== 'function') {
-    throw new Error('defineBlockView() requires `type` and `shell`.');
-  }
-  return Object.freeze({
-    ...spec,
-    ...(spec.slots && {
-      slots: Object.freeze(spec.slots.map((s) => Object.freeze({ ...s }))),
-    }),
-  });
-};
-
-/** Defines a frozen declarative mark view rendered directly in DOM. */
-export const defineMarkView: DefineMarkViewFn = (spec) => {
-  if (!spec.mark || !spec.tag) {
-    throw new Error('defineMarkView() requires `mark` and `tag`.');
-  }
-  return Object.freeze({ ...spec });
-};
-
-export const isBlockViewSpec = (v: unknown): v is AnySpec =>
-  isObj(v) && isFunction((v as { readonly shell?: unknown }).shell);
-export const isContractMarkViewSpec = (v: unknown): v is ContractMarkViewSpec =>
-  isObj(v) && isString((v as { readonly tag?: unknown }).tag);
-
-const SlotIslandBody = ({
-  entry,
-  readOnly,
-  selected,
-  slot,
-  slotSpec,
-}: Readonly<{
-  entry: MountedBlock;
-  readOnly: boolean;
-  selected: boolean;
-  slot: DOMSlot;
-  slotSpec: BlockControlSlotSpec<any>;
-}>): ReactNode =>
-  slotSpec.render({
-    key: entry.key,
-    props: entry.node,
-    readOnly,
-    selected,
-    slot,
-  }) as ReactNode;
-
-function SlotIslandPortal({
-  editable,
-  entry,
-  readOnly,
-  selected,
-  slotSpec,
-}: ActiveSlot & {
-  readonly editable: HTMLElement;
-  readonly readOnly: boolean;
-}): ReactNode {
-  const [anchor, slot] = ensureAnchor(entry.element, slotSpec);
-  useLayoutEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !ev.defaultPrevented) {
-        // native-override: Escape inside a block island returns focus to the editor shell instead of blurring
-        ev.preventDefault();
-        editable.focus({ preventScroll: true });
-      }
-    };
-    anchor.addEventListener('keydown', onKey);
-    return () => {
-      anchor.removeEventListener('keydown', onKey);
-      releaseAnchor(entry.element, slotSpec.name);
-    };
-  }, [anchor, editable, entry.element, slotSpec.name]);
-  return createPortal(
-    createElement(
-      WidgetErrorBoundary,
-      null,
-      createElement(SlotIslandBody, {
-        entry,
-        readOnly,
-        selected,
-        slot,
-        slotSpec,
-      })
-    ),
-    anchor,
-    `${String(entry.key)}:${slotSpec.name}:${getPortalContainerId(anchor)}`
-  );
-}
-
-function createBlockSlotStore() {
-  const activated = new Set<string>();
-  const visible = new Set<NodeKey>();
-  const ls = new Set<() => void>();
-  let byEl = new Map<HTMLElement, MountedBlock>();
-  let snap: readonly ActiveSlot[] = EMPTY;
-  return {
-    attach(
-      elRoot: HTMLElement,
-      ed: Editor,
-      r: string | undefined,
-      raw: ReadonlyMap<string, AnySpec>
-    ) {
-      const ac = new AbortController();
-      const obs = new Set<HTMLElement>();
-      const byType = new Map(raw);
-      for (const [k, s] of raw) {
-        const t = pluginElementType(ed, k);
-        if (t && !byType.has(t)) byType.set(t, s);
-      }
-      const emit = () => {
-        const sel = selectionGet(ed);
-        const next: ActiveSlot[] = [];
-        for (const entry of byEl.values()) {
-          const selected = Boolean(getPathSelectionKind(sel, entry.path, r));
-          for (const slotSpec of entry.spec.slots ?? []) {
-            const id = slotId(entry.key, slotSpec.name);
-            const m = slotSpec.activation;
-            if (
-              m === 'eager' ||
-              (m === 'visible' && (visible.has(entry.key) || selected)) ||
-              (m === 'interact' && (activated.has(id) || selected))
-            ) {
-              next.push({ entry, id, selected, slotSpec });
-            }
-          }
-        }
-        snap = next.length ? next : EMPTY;
-        notifySetSafe(ls);
-      };
-      const IO =
-        elRoot.ownerDocument.defaultView?.IntersectionObserver ??
-        (typeof IntersectionObserver !== 'undefined'
-          ? IntersectionObserver
-          : undefined);
-      const io = IO
-        ? new IO(
-            (es) => {
-              let dirty = false;
-              for (const e of es) {
-                const k = byEl.get(e.target as HTMLElement)?.key;
-                if (
-                  k !== undefined &&
-                  (e.isIntersecting ? !visible.has(k) : visible.delete(k))
-                ) {
-                  if (e.isIntersecting) visible.add(k);
-                  dirty = true;
-                }
-              }
-              if (dirty) emit();
-            },
-            { rootMargin: '200px 0px' }
-          )
-        : null;
-      const sync = () => {
-        byEl = new Map();
-        const byKey = new Map<string, HTMLElement>();
-        const byNode = new Map<ElementNode, HTMLElement>();
-        for (const el of elRoot.querySelectorAll<HTMLElement>(
-          `[${ATTR_NODE}="element"]`
-        )) {
-          if (el.closest('[data-editor="true"]') !== elRoot) continue;
-          const t = getAttr(el, ATTR_TYPE);
-          if (t && !byType.has(t)) continue;
-          const k = getAttr(el, ATTR_NODE_KEY);
-          if (k) byKey.set(k, el);
-          const n = (el as { readonly __edNode?: ElementNode }).__edNode;
-          if (n) byNode.set(n, el);
-        }
-        const sel = selectionGet(ed);
-        const keep = new Set<HTMLElement>();
-        const live = new Set<NodeKey>();
-        const walk = (nodes: readonly Descendant[], pre: Path) => {
-          nodes.forEach((n, i) => {
-            if (!isElementNode(n)) return;
-            const path = [...pre, i];
-            const spec = byType.get(n.type);
-            if (spec?.slots?.length) {
-              const key = plateNodeKey(ed, n, r);
-              const el =
-                byNode.get(n) ??
-                (key !== null ? byKey.get(String(key)) : undefined);
-              if (key !== null && el) {
-                live.add(key);
-                byEl.set(el, { element: el, key, node: n, path, spec });
-                const isSel = Boolean(getPathSelectionKind(sel, path, r));
-                for (const s of spec.slots) {
-                  if (s.activation === 'visible') {
-                    if (!io) visible.add(key);
-                    else {
-                      keep.add(el);
-                      if (!obs.has(el)) {
-                        io.observe(el);
-                        obs.add(el);
-                      }
-                    }
-                  }
-                  if (isSel && s.activation === 'interact') {
-                    activated.add(slotId(key, s.name));
-                  }
-                }
-              }
-            }
-            if (!spec?.foreign && n.children.length) walk(n.children, path);
-          });
-        };
-        walk(childrenGet(ed, r), []);
-        for (const el of [...obs]) {
-          if (!keep.has(el)) {
-            io?.unobserve(el);
-            obs.delete(el);
-          }
-        }
-        for (const k of [...visible]) if (!live.has(k)) visible.delete(k);
-        emit();
-      };
-      sync();
-      const onInteract = (e: Event) => {
-        let dirty = false;
-        for (
-          let cur = elOf(e.target);
-          cur && cur !== elRoot;
-          cur = cur.parentElement
-        ) {
-          const entry = byEl.get(cur);
-          for (const s of entry?.spec.slots ?? []) {
-            if (entry && s.activation === 'interact') {
-              const id = slotId(entry.key, s.name);
-              if (!activated.has(id)) {
-                activated.add(id);
-                dirty = true;
-              }
-            }
-          }
-        }
-        if (dirty) emit();
-      };
-      for (const ev of ['pointerover', 'focusin', 'pointerdown', 'keydown']) {
-        elRoot.addEventListener(ev, onInteract, {
-          capture: true,
-          signal: ac.signal,
-        });
-      }
-      const unsub = ed.subscribeCommit(
-        (c) =>
-          (c.docChanged ||
-            c.selectionChanged ||
-            c.sessionSwapped ||
-            c.kitChanged) &&
-          sync()
-      );
-      return () => {
-        ac.abort();
-        unsub();
-        io?.disconnect();
-        obs.clear();
-        byEl.forEach((e) =>
-          e.spec.slots?.forEach((s) => releaseAnchor(e.element, s.name))
-        );
-        byEl.clear();
-      };
-    },
-    getServerSnapshot: () => EMPTY,
-    getSnapshot: () => snap,
-    subscribe: (fn: () => void) => subscribeSet(ls, fn),
-  };
-}
-
-function BlockSlotPortals({
-  editable,
-  editor,
-  readOnly,
-  root,
-  specs,
-}: Readonly<{
-  editable: HTMLElement;
-  editor: Editor;
-  readOnly: boolean;
-  root?: string;
-  specs: ReadonlyMap<string, AnySpec>;
-}>): ReactNode {
-  const [store] = useState(createBlockSlotStore);
-  const slots = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-    store.getServerSnapshot
-  );
-  useLayoutEffect(
-    () => store.attach(editable, editor, root, specs),
-    [editable, editor, root, specs, store]
-  );
-  return slots.length
-    ? createElement(
-        Fragment,
-        null,
-        ...slots.map((s) =>
-          createElement(SlotIslandPortal, {
-            ...s,
-            editable,
-            key: s.id,
-            readOnly,
-          })
-        )
-      )
-    : null;
-}
-
-const blockViewFacet: Facet<AnySpec, ReadonlyMap<string, AnySpec>> =
-  /*#__PURE__*/
-  withViewFacetKind(
-    /*#__PURE__*/
-    defineFacet<AnySpec, ReadonlyMap<string, AnySpec>>(
-      'platejs/react:blockView',
-      (entries) => new Map(entries.map((e) => [e.type, e]))
-    ),
-    (entries: ReadonlyMap<string, AnySpec>, ctx, editor) => {
-      let hasSlots = false;
-      const resolved = new Map<string, AnySpec>();
-      for (const [t, spec] of entries) {
-        const elType = editor ? pluginElementType(editor, t) || t : t;
-        resolved.set(elType, spec);
-        ctx.dom[elType] = (n: BlockProps) =>
-          tileToHint(spec.shell(n), spec.foreign);
-        if (spec.slots?.length) hasSlots = true;
-      }
-      if (hasSlots) {
-        ctx.portals.push((p) =>
-          createElement(BlockSlotPortals, {
-            ...p,
-            key: 'block-slots',
-            specs: resolved,
-          })
-        );
-      }
+const reinsert = (p: ParentNode, t: Node, n: ChildNode | null) =>
+  ignoreEditableDomMutations(p, () => {
+    if (n?.parentNode === p && 'before' in n) {
+      n.before(t);
+    } else {
+      p.appendChild(t);
     }
-  );
-
-export function blockViewPlugin<TProps extends BlockProps = BlockProps>(
-  raw: BlockViewSpec<TProps>,
-  options?: { readonly precedence?: Precedence }
-): Plugin {
-  const spec = defineBlockView(raw);
-  const domSpec = provide(
-    domElementSpecFacet,
-    {
-      renderer: (n) =>
-        tileToHint(spec.shell(n as unknown as TProps), spec.foreign),
-      type: spec.type,
-    },
-    options
-  );
-  return !spec.slots?.length && !spec.foreign
-    ? domSpec
-    : [domSpec, provide(blockViewFacet, spec, options)];
-}
-
-export function markViewContractPlugin(
-  raw: ContractMarkViewSpec,
-  options?: { readonly precedence?: Precedence }
-): Plugin {
-  const spec = defineMarkView(raw);
-  const attrs = toDomAttrs(spec.attrs);
-  const tagSpec =
-    attrs || spec.className
-      ? {
-          ...(attrs && { attrs }),
-          ...(spec.className && { className: spec.className }),
-          tag: spec.tag,
-        }
-      : spec.tag;
-  return provide(
-    domLeafSpecFacet,
-    (marks) =>
-      marks[spec.mark] == null || marks[spec.mark] === false
-        ? {}
-        : { tags: [tagSpec] },
-    options
-  );
-}
+  });
 
 const recordRestore = (
   contentDOM: HTMLElement,
@@ -725,7 +174,6 @@ const recordRestore = (
       target,
     });
   }
-  linkWidgetContentDOM(contentDOM, parent as HTMLElement);
 };
 
 export function detachHiddenTableWrapper(contentDOM: HTMLElement): void {
@@ -734,7 +182,7 @@ export function detachHiddenTableWrapper(contentDOM: HTMLElement): void {
     return;
   }
   recordRestore(contentDOM, p.parentElement, p);
-  p.remove();
+  ignoreEditableDomMutations(p.parentElement, () => p.remove());
 }
 
 /** Detaches a hidden widget content DOM while retained and restores it on release. */
@@ -763,7 +211,7 @@ export function retainHiddenContentDOMDetach(
         ? rawParent
         : null;
     if (host) recordRestore(contentDOM, host, target);
-    target.remove();
+    ignoreEditableDomMutations(host ?? rawParent, () => target.remove());
   }
   return () => {
     const rem = (HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM) ?? 1) - 1;
@@ -852,17 +300,8 @@ export function SlotContent({
           contentDOM.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`) ??
           host.closest<HTMLElement>(`[${ATTR_WIDGET_KEY}]`))
         : null;
-    const inStatic = Boolean(
-      wHost &&
-      prevParent instanceof HTMLElement &&
-      prevParent.closest('[data-widget-static="true"]')
-    );
-    const restoreParent = inStatic
-      ? wHost
-      : prevParent && prevParent !== host
-        ? prevParent
-        : wHost;
-    const restoreNext = inStatic ? null : prevNext;
+    const restoreParent =
+      prevParent && prevParent !== host ? prevParent : wHost;
     const editable = host.isConnected
       ? host.closest<HTMLElement>('[data-editor="true"]')
       : null;
@@ -877,7 +316,11 @@ export function SlotContent({
     ) {
       linkWidgetContentDOM(contentDOM, restoreParent);
     }
-    if (prevParent !== host) createDOMSlot(host).insertChild(contentDOM, null);
+    if (prevParent !== host) {
+      ignoreEditableDomMutations(editable ?? host, () =>
+        host.appendChild(contentDOM)
+      );
+    }
     revealStaticHiddenContentDOM(contentDOM, true);
     const prevDisp = contentDOM.style.display;
     const changedDisp =
@@ -951,7 +394,7 @@ export function SlotContent({
         if (rec.__edLogicalParent === restoreParent) {
           rec.__edLogicalParent = null;
         }
-        reinsert(restoreParent, contentDOM, restoreNext);
+        reinsert(restoreParent, contentDOM, prevNext);
         if (restoreParent.isConnected) {
           restoreDOMSelectionIfDisturbed(contentDOM.ownerDocument, snap);
         }
@@ -1138,14 +581,16 @@ function ensureSlicedState(contentDOM: HTMLElement): SlicedState {
     ) {
       return;
     }
-    for (const ch of [...contentDOM.children]) {
-      if (isSlicePh(ch) && !expected.includes(ch as HTMLElement)) ch.remove();
-    }
-    for (const ch of expected) {
-      if (ch !== contentDOM && !ch.contains(contentDOM)) {
-        contentDOM.appendChild(ch);
+    ignoreEditableDomMutations(contentDOM, () => {
+      for (const ch of [...contentDOM.children]) {
+        if (isSlicePh(ch) && !expected.includes(ch as HTMLElement)) ch.remove();
       }
-    }
+      for (const ch of expected) {
+        if (ch !== contentDOM && !ch.contains(contentDOM)) {
+          contentDOM.appendChild(ch);
+        }
+      }
+    });
   };
   const keepSel = (fn: () => void) => {
     const sv = snapshotDOMSelectionInSubtree(contentDOM, state.ordered);
@@ -1170,7 +615,7 @@ function ensureSlicedState(contentDOM: HTMLElement): SlicedState {
                 parent: p,
               });
             }
-            contentDOM.remove();
+            ignoreEditableDomMutations(p, () => contentDOM.remove());
           }
           contentDOM.style.display = 'none';
         } else contentDOM.style.display = initDisp;
@@ -1205,9 +650,11 @@ function ensureSlicedState(contentDOM: HTMLElement): SlicedState {
             }
           }
           if (!ok || i !== desired.length) {
-            for (const c of desired) {
-              if (c !== s.host && !c.contains(s.host)) s.host.appendChild(c);
-            }
+            ignoreEditableDomMutations(s.host, () => {
+              for (const c of desired) {
+                if (c !== s.host && !c.contains(s.host)) s.host.appendChild(c);
+              }
+            });
           }
         }
         syncOrder(
@@ -1266,11 +713,26 @@ export function SlotSlice({
       to,
     };
     state.slices.add(entry);
+    detachHiddenTableWrapper(contentDOM);
     entryRef.current = { contentDOM, entry, state };
     return () => {
       if (entryRef.current?.entry === entry) entryRef.current = null;
       state.slices.delete(entry);
       state.reslice();
+      if (
+        !state.slices.size &&
+        !HIDDEN_BOUNDARY_DETACH_COUNTS.get(contentDOM)
+      ) {
+        const info = HIDDEN_RESTORE.get(contentDOM);
+        if (
+          info?.target &&
+          !info.target.parentNode &&
+          info.parent.isConnected
+        ) {
+          HIDDEN_RESTORE.delete(contentDOM);
+          reinsert(info.parent, info.target, info.nextSibling);
+        }
+      }
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- Register once per contentDOM; range updates sync below.
   }, [contentDOM]);
@@ -1454,7 +916,7 @@ const stripHostChildren = (w: HTMLElement, p: HTMLElement) => {
 };
 
 const stripPortalText = (p: HTMLElement, c: HTMLElement | null) => {
-  if (!c || !p.contains(c) || hasAttr(p, 'data-widget-static')) return;
+  if (!c || !p.contains(c)) return;
   for (let cur = c === p ? p : c.parentElement; cur; cur = cur.parentElement) {
     const host =
       cur !== p && getAttr(cur, 'data-editor-content-host') === 'true';
@@ -1552,7 +1014,7 @@ export const nativeWidgetHostHooks: Partial<WidgetHoleHooks> = {
             }
           }
           let container = portalEl;
-          if (swap && !hasAttr(cached, 'data-widget-static')) {
+          if (swap) {
             if (contentDOM && rep && rep !== contentDOM) {
               rep.replaceWith(contentDOM);
             }
@@ -1595,14 +1057,9 @@ export const nativeWidgetHostHooks: Partial<WidgetHoleHooks> = {
       take: (key: NodeKey) => prev.get(key),
     };
   },
-  canCrossStaticWidget,
-  isStaticNodeHidden: isStaticWidgetNodeHidden,
-  resolveStaticTextPoint: resolveStaticWidgetTextPoint,
-  resolveVisibleStaticPoint,
   stripHostChildren,
   stripPortalText,
-  syncContentReadOnly: syncReactWidgetContentReadOnly,
-  syncStaticWidgetNav,
+  syncContentReadOnly: syncWidgetContentReadOnly,
 };
 
 const PH_STYLE: React.CSSProperties = {
@@ -1784,6 +1241,7 @@ function NativeBlockPlaceholderPortal({
     el.contentEditable = 'false';
     syncAttrs(el, [
       ['data-editor-placeholder-anchor', 'true'],
+      ['data-editor-root-chrome-ignore', 'true'],
       ['data-foreign-surface', 'placeholder'],
     ]);
     el.style.cssText =
@@ -1802,19 +1260,21 @@ function NativeBlockPlaceholderPortal({
         : null);
     if (!first?.isConnected) {
       blockRef.current = null;
-      host.remove();
+      ignoreEditableDomMutations(editable, () => host.remove());
       return undefined;
     }
     blockRef.current = first;
     const cs = first.ownerDocument.defaultView?.getComputedStyle?.(first);
     const rel = cs?.position === 'static';
-    if (rel) setRuntimeStyle(first, 'chrome', { position: 'relative' });
-    Object.assign(host.style, {
-      left: cs?.paddingLeft || '0px',
-      right: cs?.paddingRight || '0px',
-      top: cs?.paddingTop || '0px',
+    ignoreEditableDomMutations(editable, () => {
+      if (rel) setRuntimeStyle(first, 'chrome', { position: 'relative' });
+      Object.assign(host.style, {
+        left: cs?.paddingLeft || '0px',
+        right: cs?.paddingRight || '0px',
+        top: cs?.paddingTop || '0px',
+      });
+      first.appendChild(host);
     });
-    first.appendChild(host);
     const found =
       findPh(host) ??
       (host.firstElementChild instanceof HTMLElement
@@ -1823,8 +1283,10 @@ function NativeBlockPlaceholderPortal({
     if (found) attach(found);
     return () => {
       detach();
-      host.remove();
-      if (rel) setRuntimeStyle(first, 'chrome', { position: null });
+      ignoreEditableDomMutations(editable, () => {
+        host.remove();
+        if (rel) setRuntimeStyle(first, 'chrome', { position: null });
+      });
       blockRef.current = null;
     };
   }, [
@@ -1910,23 +1372,6 @@ function isSingleEmptyDefaultBlock(editor: Editor, root?: string): boolean {
   return false;
 }
 
-const stripStaticFallback = (c: HTMLElement) => {
-  for (const ch of [...c.childNodes]) {
-    if (
-      ch instanceof HTMLElement &&
-      (getAttr(ch, 'data-widget-static') === 'true' ||
-        hasAttr(ch, 'data-ext-ssr') ||
-        (ch.tagName === 'SPAN' &&
-          hasAttr(ch, 'data-editor-external-text') &&
-          getAttr(ch, 'data-foreign-surface') === 'external-text' &&
-          !ch.childNodes.length &&
-          !isReactOwnedDomNode(ch)))
-    ) {
-      ch.remove();
-    }
-  }
-};
-
 const resolveScrollContainer = (
   el: HTMLElement,
   explicit: HTMLElement | null | undefined,
@@ -1971,7 +1416,7 @@ const attachEmptyDocInsert = (
     ) {
       return;
     }
-    // native-override: void-only or deleted root intercepts text insert to create an editable paragraph
+    // native-override: route typing over all-void or all-deleted blocks into the model edit pipeline
     ev.preventDefault();
     if (imm) ev.stopImmediatePropagation();
     editor.tx(
@@ -2219,5 +1664,4 @@ export const editableChromeAdapter: EditableChromeAdapter = [
   PlaceholderPortalWrapper,
   notifyRootFocusListeners,
   observePrintMedia,
-  stripStaticFallback,
 ];

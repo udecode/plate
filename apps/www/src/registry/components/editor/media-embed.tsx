@@ -73,12 +73,34 @@ export function MediaEmbedElement(
     props.attributes,
     editor.userId
   );
+  const frameHostRef = React.useRef<HTMLDivElement>(null);
+  const [inViewport, setInViewport] = React.useState(
+    () => typeof IntersectionObserver === 'undefined'
+  );
+  React.useEffect(() => {
+    if (inViewport || typeof IntersectionObserver === 'undefined') {
+      return undefined;
+    }
+    const host = frameHostRef.current;
+    if (!host) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [inViewport]);
 
   return (
     <MediaToolbar plugin={MediaEmbedPlugin}>
       <EditorElement {...props} className="group/selected py-2.5">
         <figure className="relative m-0 w-full cursor-default hover:[&_.editor-media-resize-handle]:after:opacity-100">
-          <div contentEditable={false}>
+          <div contentEditable={false} ref={frameHostRef}>
             <Resizable
               align={textAlign}
               maxWidth={isTweet ? 550 : '100%'}
@@ -102,6 +124,8 @@ export function MediaEmbedElement(
                   label="Pending embed"
                   url={props.element.url}
                 />
+              ) : !inViewport ? (
+                <div className="relative rounded-sm bg-muted/40 pb-[56.25%]" />
               ) : video ? (
                 youtubeId ? (
                   <div>
@@ -192,7 +216,7 @@ export function MediaEmbedElement(
                 </div>
               ) : null}
 
-              {!inert && isTweet && embed.id && (
+              {!inert && inViewport && isTweet && embed.id && (
                 <div
                   className={cn(
                     '[&_.react-tweet-theme]:my-0',

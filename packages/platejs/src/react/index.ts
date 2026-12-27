@@ -16,7 +16,7 @@ export {
   type EditorPreviewProps,
 } from '../subpaths/preview/react';
 export { externalText } from '../subpaths/code-block-codemirror/react/external-text-stage';
-export { decorations } from '../subpaths/decorations/react';
+export { decorations } from './decorations';
 export { hiddenBoundaries } from '../subpaths/virtualized/react/unmounted-boundary-runtime';
 export { nestedRoots } from '../subpaths/roots/react/nested-roots';
 export * from '../subpaths/basic/react/plugins';
@@ -72,7 +72,6 @@ export * from '../subpaths/timeline/react/hooks';
 export * from '../subpaths/combobox/react';
 export * from '../subpaths/format-painter/react';
 export * from '../subpaths/resizable/react';
-export * from '../subpaths/virtualized/react';
 export * from '../features/footnote/react';
 export * from '../features/non-printing/react';
 export * from '../subpaths/tabbable/react';

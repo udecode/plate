@@ -217,7 +217,10 @@
       "platejs/table/react": [
         "../../packages/platejs/src/subpaths/table/react/index.ts"
       ],
-      "platejs/test": ["../../packages/platejs/src/test/index.ts"]
+      "platejs/test": ["../../packages/platejs/src/test/index.ts"],
+      "platejs/virtualized": [
+        "../../packages/platejs/src/subpaths/virtualized/react/index.ts"
+      ]
     },
     "plugins": [
       {

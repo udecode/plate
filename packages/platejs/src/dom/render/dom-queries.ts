@@ -24,13 +24,15 @@ export function safeRemoveNode(node: ChildNode | null | undefined): void {
   const doc = node.ownerDocument;
   const active = doc?.activeElement;
   if (
-    active instanceof HTMLElement &&
+    active &&
+    active.nodeType === 1 &&
+    typeof (active as HTMLElement).blur === 'function' &&
     !DT.isIdleEl(active, doc) &&
     node.contains(active) &&
     !active.closest('[data-editor-external-text]')
   ) {
     try {
-      active.blur();
+      (active as HTMLElement).blur();
     } catch {
       // Ignore detached active element blur errors.
     }
