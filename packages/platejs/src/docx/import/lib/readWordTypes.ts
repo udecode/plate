@@ -3,14 +3,15 @@ import type {
   DocxRunMarks,
   DocxTableCell,
 } from '../../internal/docxMappingTypes.internal';
-import type { DocxContentTypeIndex } from '../../internal/packageParts';
-import type { DocxListItem } from '../../internal/readDocxNumbering';
+import type { DocxListItem } from '../../internal/numbering';
+import type {
+  DocxContentTypeIndex,
+  PartImageRelationship,
+} from '../../internal/packageParts';
 import type { DocxRawBodySpan } from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic, DocxImportLimits } from '../../internal/types';
 import type { XmlElement } from '../../internal/xmlTree';
-import type { PartImageRelationship } from './opcRelationships';
-import type { WordDroppedFeature } from './wordStyleClassify.internal';
-import type { WordStyleIndex } from './wordStyles';
+import type { WordDroppedFeature, WordStyleIndex } from './wordStyles';
 
 export type DocxImportBlobOffload = {
   inlineThresholdBytes: number;

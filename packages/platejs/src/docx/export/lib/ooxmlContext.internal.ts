@@ -1,5 +1,7 @@
 import type { PageSettings } from '../../../pagination';
 import { throwIfDocxAborted } from '../../internal/abort';
+import { DocxNumberingRegistry } from '../../internal/numbering';
+import { createPartRelationships } from '../../internal/packageParts';
 import type {
   PageLineNumbersConfig,
   PageWatermarkConfig,
@@ -7,7 +9,6 @@ import type {
 } from '../../internal/pageLayout';
 import { pointToHalfPt } from '../../internal/units';
 import type { CompiledDocxDocument, CompiledParagraph } from './compileAst';
-import { DocxNumberingRegistry } from './ooxmlNumbering';
 import {
   createBookmarkRegistry,
   FOOTER_FILE_NAME,
@@ -17,7 +18,6 @@ import {
   type Margins,
   type OoxmlBookmarkEntry,
   type PageSize,
-  type RelationshipEntry,
   type ResolvedMargins,
 } from './ooxmlPageContext.internal';
 import { maxRevisionIdFromBlocks } from './ooxmlReviewWalkers.internal';
@@ -58,11 +58,6 @@ export type ListPlacement = Readonly<{
   numberingId: number;
 }>;
 
-type ContentTypeOverride = Readonly<{
-  contentType: string;
-  partName: string;
-}>;
-
 type RevisionAttrs = Readonly<{
   'w:author': string;
   'w:date'?: string;
@@ -99,29 +94,21 @@ export type BuildOoxmlOptions = Readonly<{
   watermark?: PageWatermarkConfig;
 }>;
 
-export interface OoxmlBuildContext {
-  readonly addRel: (
-    relTarget: StoryRelTarget,
-    type: string,
-    target: string,
-    targetMode?: 'External' | 'Internal'
-  ) => string;
+export interface OoxmlBuildContext extends ReturnType<
+  typeof createPartRelationships
+> {
   readonly allocateBookmarkId: () => number;
   readonly availableDocumentSpace: number;
   readonly bodyFont: string;
   readonly bodyFontSizeHalfPt: number;
-  readonly commentRels: RelationshipEntry[];
   readonly customFonts: FontEntry[];
-  readonly documentRels: RelationshipEntry[];
   readonly embedImage: (
     image: ResolvedDocxImage,
     relTarget: StoryRelTarget
   ) => Readonly<{ fileName: string; id: number; relId: string }>;
   readonly emittedBookmarkIds: Set<number>;
   readonly ensureGeneratedFooterRelId: () => string | undefined;
-  readonly extraOverrides: ContentTypeOverride[];
   readonly footnoteIdOffset: number;
-  readonly footnoteRels: RelationshipEntry[];
   readonly getFooterRelId: () => string | undefined;
   readonly getNextBookmarkId: () => number;
   readonly getReviewBookmarkId: (name: string) => number;
@@ -134,7 +121,6 @@ export interface OoxmlBuildContext {
   readonly orientation: 'landscape' | 'portrait';
   readonly pageHeight: number;
   readonly pageWidth: number;
-  readonly partRels: Map<string, RelationshipEntry[]>;
   readonly registerFont: (family: string) => string;
   readonly resolvedSections: readonly ResolvedDocxSection[] | undefined;
   readonly resolveBookmarkTarget: (
@@ -219,73 +205,8 @@ export const createOoxmlBuildContext = (
   );
   const bookmarks = createBookmarkRegistry(compiled, initialBookmarkId);
 
-  const documentRels: RelationshipEntry[] = [
-    { id: 'rId1', target: 'numbering.xml', type: NS.numbering },
-    { id: 'rId2', target: 'styles.xml', type: NS.styles },
-    { id: 'rId3', target: 'settings.xml', type: NS.settingsRelation },
-    { id: 'rId4', target: 'webSettings.xml', type: NS.webSettingsRelation },
-    { id: 'rId5', target: 'fontTable.xml', type: NS.fontTable },
-    { id: 'rId6', target: 'theme/theme1.xml', type: NS.themes },
-  ];
-  let nextDocRelId = Math.max(7, (idSeeds?.relIdOffset ?? 6) + 1);
-  const commentRels: RelationshipEntry[] = [];
-  let nextCommentRelId = Math.max(1, (idSeeds?.commentRelIdOffset ?? 0) + 1);
-  const footnoteRels: RelationshipEntry[] = [];
-  let nextFootnoteRelId = Math.max(1, (idSeeds?.footnoteRelIdOffset ?? 0) + 1);
-  const partRels = new Map<string, RelationshipEntry[]>();
-  const nextPartRelIds = new Map<string, number>();
-
-  const addRel = (
-    relTarget: StoryRelTarget,
-    type: string,
-    target: string,
-    targetMode?: 'External' | 'Internal'
-  ): string => {
-    if (relTarget === 'comments') {
-      const id = `rId${nextCommentRelId}`;
-
-      nextCommentRelId += 1;
-      commentRels.push({ id, target, targetMode, type });
-
-      return id;
-    }
-    if (relTarget === 'footnotes') {
-      const id = `rId${nextFootnoteRelId}`;
-
-      nextFootnoteRelId += 1;
-      footnoteRels.push({ id, target, targetMode, type });
-
-      return id;
-    }
-    if (relTarget !== 'document') {
-      let list = partRels.get(relTarget);
-
-      if (!list) {
-        list = [];
-        partRels.set(relTarget, list);
-      }
-      const nextId =
-        nextPartRelIds.get(relTarget) ??
-        Math.max(
-          1,
-          (idSeeds?.partRelIdOffsets?.get(relTarget.toLowerCase()) ?? 0) + 1
-        );
-
-      nextPartRelIds.set(relTarget, nextId + 1);
-      const id = `rId${nextId}`;
-
-      list.push({ id, target, targetMode, type });
-
-      return id;
-    }
-    const id = `rId${nextDocRelId}`;
-
-    nextDocRelId += 1;
-    documentRels.push({ id, target, targetMode, type });
-
-    return id;
-  };
-
+  const relationships = createPartRelationships(idSeeds);
+  const { addRel } = relationships;
   let footerRelId: string | undefined;
   const ensureGeneratedFooterRelId = (): string | undefined => {
     if (!options.pageNumber) return undefined;
@@ -325,26 +246,20 @@ export const createOoxmlBuildContext = (
     return { fileName, id: nextMediaId, relId };
   };
 
-  const extraOverrides: ContentTypeOverride[] = [];
   const hasEvenHeaderOrFooter = Boolean(options.pageSettings?.differentOddEven);
 
   return {
-    addRel,
+    ...relationships,
     bodyFont,
     bodyFontSizeHalfPt,
-    commentRels,
     customFonts,
-    documentRels,
     embedImage,
     ensureGeneratedFooterRelId,
-    extraOverrides,
     footnoteIdOffset,
-    footnoteRels,
     getFooterRelId: () => footerRelId,
     hasEvenHeaderOrFooter,
     mediaFiles,
     numbering,
-    partRels,
     registerFont,
     revisionAttrs,
     revisionIdOffset,

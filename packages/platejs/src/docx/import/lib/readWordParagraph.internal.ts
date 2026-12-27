@@ -1,36 +1,463 @@
 import {
-  docxLossyContent,
   docxUnsupportedContent,
+  docxLossyContent,
 } from '../../internal/diagnostics';
-import type { DocxImportBlockProps } from '../../internal/docxMappingTypes.internal';
-import type { DocxListItem } from '../../internal/readDocxNumbering';
+import type {
+  DocxImportBlockProps,
+  DocxImportListInfo,
+} from '../../internal/docxMappingTypes.internal';
+import type { DocxListItem } from '../../internal/numbering';
+import { dequal } from '../../internal/plateAdapter.internal';
 import { isValidUserBookmarkSlug } from '../../internal/wordFields';
+import { ommlElementToTex } from '../../internal/wordMath';
+import { readParagraphFlowProps } from '../../internal/wordProperties';
 import {
+  readRevisionWrapperKind,
   isWordElement,
   wordAttr,
-  wordChild,
   xmlChildElements,
+  xmlElements,
   type XmlElement,
+  wordChild,
+  xmlTextContent,
 } from '../../internal/xmlTree';
 import {
+  handleBookmarkElement,
+  registerRevisionWrapper,
+  type ReadWordStoryContext,
+  registerRevision,
   currentRevisions,
   dropProperty,
-  type ReadWordStoryContext,
 } from './readWordContext.internal';
 import {
+  isMathEl,
   hasParagraphBottomRule,
-  readParagraphFlowProps,
+  normalizeSemanticAlign,
 } from './readWordHelpers';
 import { readInlineContainer } from './readWordInline.internal';
-import {
-  resolveParagraphBreakRevisions,
-  type ParagraphBreakRevision,
-} from './readWordParagraphFormat.internal';
-import {
-  buildDocxBlockProps,
-  tryReadStandaloneMathBlock,
-} from './readWordParagraphMath.internal';
-import type { WordBlockNode, WordInlineNode } from './readWordTypes';
+import type {
+  ActiveWordRevision,
+  WordBlockNode,
+  WordInlineNode,
+} from './readWordTypes';
+import type { ResolvedParagraphStyle } from './wordStyles';
+
+type ParagraphFlowProps = ReturnType<typeof readParagraphFlowProps> & {
+  pageBreakAfter?: boolean;
+};
+
+const buildDocxBlockProps = (
+  resolved: ResolvedParagraphStyle,
+  flowProps: ParagraphFlowProps,
+  extra?: Readonly<{
+    bookmark?: string;
+    list?: DocxImportListInfo;
+  }>
+): DocxImportBlockProps | undefined => {
+  const out: DocxImportBlockProps = {
+    ...(resolved.align ? { align: resolved.align } : {}),
+    ...(extra?.bookmark !== undefined ? { bookmark: extra.bookmark } : {}),
+    ...(resolved.firstLineIndentPx !== undefined
+      ? { firstLineIndentPx: resolved.firstLineIndentPx }
+      : {}),
+    ...(resolved.indentEndPx !== undefined
+      ? { indentEndPx: resolved.indentEndPx }
+      : {}),
+    ...(resolved.indentPx !== undefined ? { indentPx: resolved.indentPx } : {}),
+    ...flowProps,
+    ...(resolved.lineHeight !== undefined
+      ? { lineHeight: resolved.lineHeight }
+      : {}),
+    ...(extra?.list ? { list: extra.list } : {}),
+    ...(resolved.spaceAfterPx !== undefined
+      ? { spaceAfterPx: resolved.spaceAfterPx }
+      : {}),
+    ...(resolved.spaceBeforePx !== undefined
+      ? { spaceBeforePx: resolved.spaceBeforePx }
+      : {}),
+  };
+
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
+const isCommentRefOnlyRun = (el: XmlElement): boolean => {
+  if (!isWordElement(el, 'r')) return false;
+  const kids = xmlChildElements(el).filter((c) => !isWordElement(c, 'rPr'));
+
+  return (
+    kids.length > 0 && kids.every((c) => isWordElement(c, 'commentReference'))
+  );
+};
+
+const isIgnorableParaMeta = (el: XmlElement): boolean =>
+  isWordElement(el, 'bookmarkStart') ||
+  isWordElement(el, 'bookmarkEnd') ||
+  isWordElement(el, 'proofErr');
+
+const unwrapRevisedMathPara = (el: XmlElement): XmlElement | undefined => {
+  if (!readRevisionWrapperKind(el)) return undefined;
+  const inner = xmlChildElements(el).filter((c) => !isIgnorableParaMeta(c));
+
+  return inner.length === 1 && isMathEl(inner[0], 'oMathPara')
+    ? inner[0]
+    : undefined;
+};
+
+const tryReadStandaloneMathBlock = (
+  ctx: ReadWordStoryContext,
+  paragraph: XmlElement,
+  resolved: ResolvedParagraphStyle,
+  revisions: readonly ActiveWordRevision[],
+  flowProps: ParagraphFlowProps,
+  listItem: DocxListItem | undefined,
+  paragraphBookmark: string | undefined,
+  blockBindings: ReadonlySet<string>
+): WordBlockNode[] | null => {
+  const directChildren = xmlChildElements(paragraph).filter(
+    (child) => !isWordElement(child, 'pPr') && !isIgnorableParaMeta(child)
+  );
+
+  let standaloneMathPara: XmlElement | undefined;
+  let mathWrapperRevisionEl: XmlElement | undefined;
+  const eqCommentStarts: string[] = [];
+  const eqCommentEnds: string[] = [];
+
+  if (directChildren.length === 1) {
+    const sole = directChildren[0];
+
+    if (isMathEl(sole, 'oMathPara')) {
+      standaloneMathPara = sole;
+    } else {
+      standaloneMathPara = unwrapRevisedMathPara(sole);
+      if (standaloneMathPara) mathWrapperRevisionEl = sole;
+    }
+  } else {
+    const nonCommentChildren = directChildren.filter(
+      (child) =>
+        !isWordElement(child, 'commentRangeStart') &&
+        !isWordElement(child, 'commentRangeEnd') &&
+        !isCommentRefOnlyRun(child)
+    );
+    const sole =
+      nonCommentChildren.length === 1 ? nonCommentChildren[0] : undefined;
+    const revisedMath = sole ? unwrapRevisedMathPara(sole) : undefined;
+
+    if (revisedMath && sole) {
+      standaloneMathPara = revisedMath;
+      mathWrapperRevisionEl = sole;
+      for (const child of directChildren) {
+        const id = wordAttr(child, 'id');
+
+        if (!id) continue;
+        if (isWordElement(child, 'commentRangeStart')) eqCommentStarts.push(id);
+        else if (isWordElement(child, 'commentRangeEnd')) {
+          eqCommentEnds.push(id);
+        }
+      }
+    }
+  }
+
+  if (
+    !standaloneMathPara ||
+    resolved.headingLevel !== undefined ||
+    resolved.isBlockquote ||
+    resolved.indentPx !== undefined ||
+    resolved.dropped.includes('indent') ||
+    revisions.length > 0 ||
+    xmlElements(standaloneMathPara).some(
+      (el) =>
+        isWordElement(el, 'commentRangeStart') ||
+        isWordElement(el, 'commentRangeEnd')
+    )
+  ) {
+    return null;
+  }
+
+  for (const child of xmlChildElements(paragraph)) {
+    if (
+      isWordElement(child, 'bookmarkStart') ||
+      isWordElement(child, 'bookmarkEnd')
+    ) {
+      handleBookmarkElement(ctx, child);
+    }
+  }
+
+  const eqRevisions: ActiveWordRevision[] = [...revisions];
+
+  if (mathWrapperRevisionEl) {
+    const revKind = readRevisionWrapperKind(mathWrapperRevisionEl) ?? 'ins';
+    const rev = registerRevisionWrapper(ctx, mathWrapperRevisionEl, revKind);
+
+    if (rev) eqRevisions.push(rev);
+  }
+
+  const { flattenedRevisions, tex } = ommlElementToTex(
+    standaloneMathPara,
+    () => {
+      ctx.sawEquationSimplified = true;
+    }
+  );
+
+  if (flattenedRevisions > 0) {
+    ctx.diagnostics.push(
+      docxUnsupportedContent({
+        action: 'replaced',
+        feature: 'tracked-revision',
+        impact: 'lossy',
+        message: 'A tracked revision inside an equation was flattened.',
+        part: ctx.part,
+      })
+    );
+  }
+
+  if (!tex.trim()) return null;
+
+  const bindings = blockBindings.size > 0 ? [...blockBindings] : undefined;
+  const eqProps = buildDocxBlockProps(resolved, flowProps, {
+    bookmark: paragraphBookmark,
+    list: listItem,
+  });
+
+  return [
+    {
+      ...(bindings ? { bindingIds: bindings } : {}),
+      ...(eqCommentEnds.length > 0 ? { commentEnds: eqCommentEnds } : {}),
+      ...(eqCommentStarts.length > 0 ? { commentStarts: eqCommentStarts } : {}),
+      kind: 'blockEquation',
+      latex: tex,
+      ...(eqProps ? { props: eqProps } : {}),
+      revisions: eqRevisions,
+    },
+  ];
+};
+
+type ParagraphBreakRevision = Readonly<{
+  mode: 'delete' | 'insert';
+  revision: ActiveWordRevision;
+}>;
+
+const resolveParagraphBreakRevisions = (
+  ctx: ReadWordStoryContext,
+  pPr: XmlElement | undefined,
+  inlines: readonly WordInlineNode[],
+  revisions: readonly ActiveWordRevision[]
+): Readonly<{
+  blockRevisions: readonly ActiveWordRevision[];
+  paragraphBreak?: ParagraphBreakRevision;
+}> => {
+  const pPrRPr = wordChild(pPr, 'rPr');
+  if (!pPrRPr || revisions.length) return { blockRevisions: revisions };
+  const visibleInlines = inlines.filter(
+    (item) =>
+      item.kind !== 'commentStart' &&
+      item.kind !== 'commentEnd' &&
+      item.kind !== 'commentRef'
+  );
+  const matchedBlockRevisions: ActiveWordRevision[] = [];
+  let paragraphBreak: ParagraphBreakRevision | undefined;
+
+  for (const mark of xmlChildElements(pPrRPr)) {
+    const kind = readRevisionWrapperKind(mark);
+    if (!kind) continue;
+    const revision = registerRevisionWrapper(ctx, mark, kind);
+    if (!revision) continue;
+    const { id: revId, mode } = revision;
+    const allInlinesHaveSameRev =
+      visibleInlines.length > 0 &&
+      visibleInlines.every((item) => {
+        const itemRevs =
+          item.kind === 'link'
+            ? [...item.revisions, ...item.children.flatMap((c) => c.revisions)]
+            : item.revisions;
+
+        return itemRevs.some((r) => r.id === revId && r.mode === mode);
+      });
+
+    if (allInlinesHaveSameRev) {
+      matchedBlockRevisions.push(revision);
+    } else if (!paragraphBreak) {
+      paragraphBreak = { mode, revision };
+    } else {
+      ctx.diagnostics.push(
+        docxLossyContent({
+          feature: 'tracked-revision',
+          message:
+            'Additional tracked paragraph-break revision on the same paragraph could not be preserved.',
+          part: ctx.part,
+        })
+      );
+    }
+  }
+
+  return {
+    blockRevisions:
+      matchedBlockRevisions.length > 0 ? matchedBlockRevisions : revisions,
+    ...(paragraphBreak ? { paragraphBreak } : {}),
+  };
+};
+
+type SingleParagraphReader = (
+  ctx: ReadWordStoryContext,
+  paragraph: XmlElement,
+  pPr: XmlElement | undefined,
+  listItem: DocxListItem | undefined
+) => WordBlockNode[];
+
+const paragraphSemanticSlice = (
+  resolved: ResolvedParagraphStyle,
+  isHr: boolean,
+  listItem: DocxListItem | undefined
+) => [
+  isHr,
+  listItem,
+  resolved.headingLevel,
+  resolved.isBlockquote,
+  resolved.isCodeBlock,
+  normalizeSemanticAlign(resolved.align),
+  resolved.indentPx,
+  resolved.indentEndPx,
+  resolved.firstLineIndentPx,
+  resolved.lineHeight,
+  resolved.spaceBeforePx,
+  resolved.spaceAfterPx,
+];
+
+export const readParagraphFormatChange = (
+  ctx: ReadWordStoryContext,
+  child: XmlElement,
+  pPr: XmlElement | undefined,
+  pPrChange: XmlElement,
+  listItem: DocxListItem | undefined,
+  readSingleParagraph: SingleParagraphReader
+): WordBlockNode[] | null => {
+  const oldPPr = wordChild(pPrChange, 'pPr');
+  const hasDrawing = xmlElements(child).some((el) => el.local === 'drawing');
+  const isEmptyNonDrawing = !hasDrawing && xmlTextContent(child).length === 0;
+  const oldListItem = ctx.resolveListItem
+    ? ctx.resolveListItem(oldPPr)
+    : listItem;
+  const oldIsHr = hasParagraphBottomRule(oldPPr);
+  const newIsHr = hasParagraphBottomRule(pPr);
+  const oldResolved = ctx.styles.resolveParagraph(
+    oldPPr,
+    oldListItem !== undefined
+  );
+  const newResolved = ctx.styles.resolveParagraph(pPr, listItem !== undefined);
+
+  if (
+    dequal(
+      paragraphSemanticSlice(oldResolved, oldIsHr, oldListItem),
+      paragraphSemanticSlice(newResolved, newIsHr, listItem)
+    )
+  ) {
+    return null;
+  }
+
+  const revId = registerRevision(ctx, pPrChange, 'pPrChange');
+
+  if (!revId) return null;
+
+  if (isEmptyNonDrawing) {
+    if (oldIsHr && !newIsHr) {
+      const pPrRPrEl = wordChild(pPr, 'rPr');
+      let insertedCount = 0;
+
+      if (pPrRPrEl) {
+        for (const mark of xmlChildElements(pPrRPrEl)) {
+          if (isWordElement(mark, 'ins') || isWordElement(mark, 'moveTo')) {
+            const insRevId = registerRevision(
+              ctx,
+              mark,
+              mark.local === 'ins' ? 'ins' : 'moveTo'
+            );
+
+            if (insRevId) {
+              insertedCount += 1;
+              ctx.activeRevisions.push({ id: insRevId, mode: 'insert' });
+            }
+          }
+        }
+      }
+      ctx.activeRevisions.push({ id: revId, mode: 'delete' });
+      const blocks = readSingleParagraph(ctx, child, oldPPr, oldListItem);
+
+      ctx.activeRevisions.length -= insertedCount + 1;
+
+      return blocks;
+    }
+    if (!oldIsHr && newIsHr) {
+      ctx.activeRevisions.push({ id: revId, mode: 'insert' });
+      const blocks = readSingleParagraph(ctx, child, pPr, listItem);
+
+      ctx.activeRevisions.pop();
+
+      return blocks;
+    }
+  }
+
+  if (
+    !oldIsHr &&
+    !newIsHr &&
+    !oldResolved.isBlockquote &&
+    !newResolved.isBlockquote &&
+    !oldResolved.isCodeBlock &&
+    !newResolved.isCodeBlock &&
+    !hasDrawing
+  ) {
+    const emitted = readSingleParagraph(ctx, child, pPr, listItem);
+
+    if (
+      emitted.length === 1 &&
+      (emitted[0].kind === 'paragraph' || emitted[0].kind === 'heading')
+    ) {
+      const prevProps: DocxImportBlockProps | undefined =
+        oldResolved.align !== undefined ||
+        oldResolved.indentPx !== undefined ||
+        oldResolved.lineHeight !== undefined ||
+        oldListItem !== undefined
+          ? {
+              ...(oldResolved.align ? { align: oldResolved.align } : {}),
+              ...(oldResolved.indentPx !== undefined
+                ? { indentPx: oldResolved.indentPx }
+                : {}),
+              ...(oldResolved.lineHeight !== undefined
+                ? { lineHeight: oldResolved.lineHeight }
+                : {}),
+              ...(oldListItem ? { list: oldListItem } : {}),
+            }
+          : undefined;
+
+      return [
+        {
+          ...emitted[0],
+          formatRevision: {
+            id: revId,
+            previousKind:
+              oldResolved.headingLevel !== undefined ? 'heading' : 'paragraph',
+            ...(oldResolved.headingLevel !== undefined
+              ? { previousLevel: oldResolved.headingLevel }
+              : {}),
+            ...(prevProps ? { previousProps: prevProps } : {}),
+          },
+        },
+      ];
+    }
+  }
+
+  const blocks: WordBlockNode[] = [];
+
+  ctx.activeRevisions.push({ id: revId, mode: 'delete' });
+  ctx.inFormatChangeDeletePass += 1;
+  blocks.push(...readSingleParagraph(ctx, child, oldPPr, oldListItem));
+  ctx.inFormatChangeDeletePass -= 1;
+  ctx.activeRevisions.pop();
+
+  ctx.activeRevisions.push({ id: revId, mode: 'insert' });
+  blocks.push(...readSingleParagraph(ctx, child, pPr, listItem));
+  ctx.activeRevisions.pop();
+
+  return blocks;
+};
 
 const isCommentInline = (item: WordInlineNode): boolean =>
   item.kind === 'commentStart' ||

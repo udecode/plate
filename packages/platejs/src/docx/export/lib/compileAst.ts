@@ -12,11 +12,9 @@ import {
   anchorCommentsOnAst,
   attachReviewBindings,
   stripDroppedReviewRecords,
-} from './compileAstReview';
-import {
   buildScopedReviewRecords,
   collectChangeIdsDeep,
-} from './compileAstReviewRecords';
+} from './compileAstReview';
 import type {
   PendingBlock,
   PendingCompiledDocx,
@@ -39,7 +37,6 @@ export {
   type CompiledParagraph,
   type CompiledTable,
   type CompiledTableRow,
-  type DocxListItem,
   type PendingCompiledDocx,
 } from './compileAstTypes';
 

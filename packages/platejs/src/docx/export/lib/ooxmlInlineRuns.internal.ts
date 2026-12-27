@@ -1,18 +1,246 @@
-import { isAllowedDynamicWordFieldInstruction } from '../../internal/wordFields';
-import { el, raw, type XmlChild, type XmlRaw } from '../../internal/xmlWriter';
+import { parseCssColorToHex } from '../../internal/colors';
+import type { DocxRunMarks } from '../../internal/docxMappingTypes.internal';
+import { pixelToEmu, pointToHalfPt, twipToEmu } from '../../internal/units';
+import {
+  bookmarkStart,
+  bookmarkEnd,
+  commentStart,
+  commentEnd,
+  referenceRun,
+  hyperlink as wordHyperlink,
+  isAllowedDynamicWordFieldInstruction,
+} from '../../internal/wordFields';
+import { writeRunPr } from '../../internal/wordProperties';
+import {
+  revisionTags,
+  el,
+  raw,
+  type XmlRaw,
+  type XmlChild,
+} from '../../internal/xmlTree';
 import type { CompiledInline } from './compileAst';
 import {
-  mergeRunStyles,
   type OoxmlBuildContext,
+  type StoryRelTarget,
+  mergeRunStyles,
   type ScopeContext,
 } from './ooxmlContext.internal';
-import {
-  buildDrawingXml,
-  buildRunXml,
-  resolvePlaceholderLook,
-  wrapReviewRun,
-} from './ooxmlDrawing.internal';
 import { NS } from './ooxmlPageContext.internal';
+import type { ResolvedDocxImage } from './outputSafety';
+import type { DocxRevision, ReviewRun } from './reviewProjection';
+import type { DocxExportStyles, DocxRunStyle } from './styles';
+import { runStyleToStyleRun } from './wordStyles';
+
+export const buildDrawingXml = (
+  ctx: OoxmlBuildContext,
+  image: ResolvedDocxImage,
+  relTarget: StoryRelTarget,
+  maximumWidthTwips: number,
+  widthPx: number | undefined,
+  heightPx: number | undefined,
+  alt: string | undefined
+): XmlRaw => {
+  const { fileName, id, relId } = ctx.embedImage(image, relTarget);
+  const maxWidthEmu = twipToEmu(maximumWidthTwips);
+  const aspectRatio = image.height > 0 ? image.width / image.height : 1;
+  let origWidthEmu = pixelToEmu(image.width);
+  let origHeightEmu = pixelToEmu(image.height);
+
+  if (origWidthEmu > maxWidthEmu) {
+    origWidthEmu = maxWidthEmu;
+    origHeightEmu = Math.max(1, Math.round(origWidthEmu / aspectRatio));
+  }
+
+  let cx: number;
+  let cy: number;
+
+  if (widthPx !== undefined && heightPx !== undefined) {
+    cx = pixelToEmu(widthPx);
+    cy = pixelToEmu(heightPx);
+  } else if (widthPx !== undefined) {
+    cx = pixelToEmu(widthPx);
+    cy = Math.max(1, Math.round(cx / aspectRatio));
+  } else if (heightPx !== undefined) {
+    cy = pixelToEmu(heightPx);
+    cx = Math.max(1, Math.round(cy * aspectRatio));
+  } else {
+    cx = origWidthEmu;
+    cy = origHeightEmu;
+  }
+
+  if (cx > maxWidthEmu) {
+    cy = Math.max(1, Math.round((cy * maxWidthEmu) / cx));
+    cx = maxWidthEmu;
+  }
+
+  return el('w:drawing', undefined, [
+    el('wp:inline', { distB: '0', distL: '0', distR: '0', distT: '0' }, [
+      el('wp:extent', { cx, cy }),
+      el('wp:effectExtent', { b: '0', l: '0', r: '0', t: '0' }),
+      el('wp:docPr', { ...(alt ? { descr: alt } : {}), id, name: fileName }),
+      el('a:graphic', undefined, [
+        el('a:graphicData', { uri: NS.pic }, [
+          el('pic:pic', undefined, [
+            el('pic:nvPicPr', undefined, [
+              el('pic:cNvPr', { descr: alt ?? '', id, name: fileName }),
+              el('pic:cNvPicPr'),
+            ]),
+            el('pic:blipFill', undefined, [
+              el('a:blip', { cstate: 'print', 'r:embed': relId }),
+              el('a:srcRect', { b: '0', l: '0', r: '0', t: '0' }),
+              el('a:stretch', undefined, [el('a:fillRect')]),
+            ]),
+            el('pic:spPr', undefined, [
+              el('a:xfrm', undefined, [
+                el('a:off', { x: '0', y: '0' }),
+                el('a:ext', { cx, cy }),
+              ]),
+              el('a:prstGeom', { prst: 'rect' }),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]),
+  ]);
+};
+
+const runProperties = (
+  ctx: OoxmlBuildContext,
+  runMarks: DocxRunMarks | undefined,
+  look: ReturnType<typeof runStyleToStyleRun>,
+  hyperlink: boolean,
+  paragraphStyle: string | undefined
+): XmlRaw[] => {
+  const { styles } = ctx;
+  const semantic = runMarks?.code
+    ? runMarks.kbd
+      ? 'codeKeyboard'
+      : 'code'
+    : runMarks?.kbd
+      ? 'keyboard'
+      : undefined;
+  const styleId = ctx.wordStyles.runStyle({
+    hyperlink,
+    look,
+    paragraphStyle,
+    semantic,
+  });
+
+  const background =
+    parseCssColorToHex(runMarks?.backgroundColor) ??
+    (runMarks?.highlight
+      ? parseCssColorToHex(styles?.highlight?.backgroundColor)
+      : undefined);
+  const fontSize = runMarks?.fontSizePt;
+  return writeRunPr({
+    ...runMarks,
+    backgroundColor: background,
+    color: parseCssColorToHex(runMarks?.color),
+    font: runMarks?.fontFamily
+      ? ctx.registerFont(runMarks.fontFamily)
+      : undefined,
+    fontSize:
+      typeof fontSize === 'number' && Number.isFinite(fontSize) && fontSize > 0
+        ? pointToHalfPt(fontSize)
+        : runMarks?.script && styles?.script?.fontSizePt
+          ? pointToHalfPt(styles.script.fontSizePt)
+          : undefined,
+    highlight: runMarks?.highlight && !background ? 'yellow' : undefined,
+    style: styleId || undefined,
+  });
+};
+
+const wrapSingleRevision = (
+  ctx: OoxmlBuildContext,
+  inner: XmlRaw,
+  rev: DocxRevision,
+  mode: keyof typeof revisionTags
+): XmlRaw => {
+  const [plain, move] = revisionTags[mode];
+  const moveTag = `w:${move}`;
+  if (rev.move === undefined) {
+    return el(`w:${plain}`, ctx.revisionAttrs(rev), [inner]);
+  }
+  const rangeId = ctx.allocateBookmarkId();
+
+  return raw(
+    el(`${moveTag}RangeStart`, {
+      ...ctx.revisionAttrs(rev),
+      'w:id': rangeId,
+      'w:name': rev.move,
+    }).xml +
+      el(moveTag, ctx.revisionAttrs(rev), [inner]).xml +
+      el(`${moveTag}RangeEnd`, { 'w:id': rangeId }).xml
+  );
+};
+
+export const wrapReviewRun = (
+  ctx: OoxmlBuildContext,
+  runXml: XmlRaw,
+  reviewRun: ReviewRun | undefined
+): XmlRaw => {
+  if (!reviewRun) return runXml;
+  let outer = reviewRun.deletion
+    ? wrapSingleRevision(ctx, runXml, reviewRun.deletion, 'delete')
+    : runXml;
+
+  for (const insertion of reviewRun.insertionsOuterFirst.toReversed()) {
+    outer = wrapSingleRevision(ctx, outer, insertion, 'insert');
+  }
+
+  return outer;
+};
+
+const buildRunXml = (
+  ctx: OoxmlBuildContext,
+  content: XmlRaw,
+  marks: DocxRunMarks | undefined,
+  lookStyle: DocxRunStyle | undefined,
+  hyperlink: boolean,
+  paragraphStyle: string | undefined,
+  reviewRun: ReviewRun | undefined,
+  previousMarks?: DocxRunMarks
+): XmlRaw => {
+  const look = runStyleToStyleRun(lookStyle, ctx.registerFont);
+  const rPrChildren = runProperties(
+    ctx,
+    marks,
+    look,
+    hyperlink,
+    paragraphStyle
+  );
+
+  if (reviewRun?.format) {
+    rPrChildren.push(
+      el('w:rPrChange', ctx.revisionAttrs(reviewRun.format), [
+        el(
+          'w:rPr',
+          undefined,
+          runProperties(ctx, previousMarks, look, hyperlink, paragraphStyle)
+        ),
+      ])
+    );
+  }
+
+  return wrapReviewRun(
+    ctx,
+    el('w:r', undefined, [el('w:rPr', undefined, rPrChildren), content]),
+    reviewRun
+  );
+};
+
+const resolvePlaceholderLook = (
+  styles: DocxExportStyles | undefined,
+  placeholder: 'equation' | 'toc' | true | undefined
+): DocxRunStyle | undefined => {
+  if (!placeholder || !styles?.placeholder) return undefined;
+  const { equation, toc, ...base } = styles.placeholder;
+
+  if (placeholder === 'equation' && equation) return { ...base, ...equation };
+  if (placeholder === 'toc' && toc) return { ...base, ...toc };
+
+  return base;
+};
 
 const buildPlainTextRun = (text: string, deleted: boolean): XmlRaw =>
   el('w:r', undefined, [
@@ -128,26 +356,13 @@ export const buildInlinesXml = (
           target: string,
           linkChildren: readonly XmlChild[]
         ): XmlRaw =>
-          targetKind === 'bookmark'
-            ? el(
-                'w:hyperlink',
-                {
-                  'w:anchor': ctx.resolveBookmarkTarget(target)?.name ?? target,
-                },
-                linkChildren
-              )
-            : el(
-                'w:hyperlink',
-                {
-                  'r:id': ctx.addRel(
-                    scope.relTarget,
-                    NS.hyperlinks,
-                    target,
-                    'External'
-                  ),
-                },
-                linkChildren
-              );
+          wordHyperlink(
+            targetKind,
+            targetKind === 'bookmark'
+              ? (ctx.resolveBookmarkTarget(target)?.name ?? target)
+              : ctx.addRel(scope.relTarget, NS.hyperlinks, target, 'External'),
+            linkChildren
+          );
 
         if (inline.linkRevision) {
           const linkRev = inline.linkRevision;
@@ -222,14 +437,7 @@ export const buildInlinesXml = (
         out.push(
           wrapReviewRun(
             ctx,
-            el('w:r', undefined, [
-              el('w:rPr', undefined, [
-                el('w:rStyle', { 'w:val': 'FootnoteReference' }),
-              ]),
-              el('w:footnoteReference', {
-                'w:id': inline.id + ctx.footnoteIdOffset,
-              }),
-            ]),
+            referenceRun('footnoteReference', inline.id + ctx.footnoteIdOffset),
             inline.reviewRun
           )
         );
@@ -302,7 +510,7 @@ export const buildInlinesXml = (
             'External'
           );
 
-          out.push(el('w:hyperlink', { 'r:id': relId }, [wrappedMention]));
+          out.push(wordHyperlink('external', relId, [wrappedMention]));
           break;
         }
 
@@ -319,34 +527,21 @@ export const buildInlinesXml = (
         break;
       }
       case 'commentRangeStart': {
-        out.push(el('w:commentRangeStart', { 'w:id': inline.id }));
+        out.push(commentStart(inline.id));
         break;
       }
       case 'commentRangeEnd': {
-        out.push(
-          el('w:commentRangeEnd', { 'w:id': inline.id }),
-          el('w:r', undefined, [
-            el('w:rPr', undefined, [
-              el('w:rStyle', { 'w:val': 'CommentReference' }),
-            ]),
-            el('w:commentReference', { 'w:id': inline.id }),
-          ])
-        );
+        out.push(...commentEnd(inline.id));
         break;
       }
       case 'bookmarkStart': {
         out.push(
-          el('w:bookmarkStart', {
-            'w:id': ctx.getReviewBookmarkId(inline.name),
-            'w:name': inline.name,
-          })
+          bookmarkStart(ctx.getReviewBookmarkId(inline.name), inline.name)
         );
         break;
       }
       case 'bookmarkEnd': {
-        out.push(
-          el('w:bookmarkEnd', { 'w:id': ctx.getReviewBookmarkId(inline.name) })
-        );
+        out.push(bookmarkEnd(ctx.getReviewBookmarkId(inline.name)));
         break;
       }
     }

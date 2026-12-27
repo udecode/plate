@@ -10,9 +10,9 @@ import {
 } from '../../internal/listAndTableHelpers.internal';
 import type { AuthoredMark } from '../../internal/plateAdapter.internal';
 import type { DocxDiagnostic } from '../../internal/types';
-import { decodeDocxRunMarks } from './importDocxBlockProps.internal';
-import type { StoryRevisionHelper } from './importDocxRevisionHelper.internal';
-import type { StoryAnchorState } from './importDocxStoryAnchors.internal';
+import { decodeDocxRunMarks } from './importDocxBlockDecode.internal';
+import type { StoryRevisionHelper } from './importDocxReviewDecode.internal';
+import type { StoryAnchorState } from './importDocxStoryDecode.internal';
 import type {
   DecodeDocxNode,
   DocxStoryTargetContext,

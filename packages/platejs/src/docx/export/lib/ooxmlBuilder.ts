@@ -1,5 +1,6 @@
 import { throwIfDocxAborted } from '../../internal/abort';
 import { writeDocxPackage } from '../../internal/docxPackage';
+import { DocxParts, buildRelationshipsXml } from '../../internal/packageParts';
 import {
   REVIEW_PART_NAMESPACE,
   reviewBindingBookmarks,
@@ -7,8 +8,14 @@ import {
   reviewPackageKeys,
   type ReviewPart,
 } from '../../internal/reviewPart';
-import { parseXmlTree } from '../../internal/xmlTree';
-import { el, xmlDocument } from '../../internal/xmlWriter';
+import {
+  wordVal,
+  el,
+  xmlDocument,
+  type XmlChild,
+  type XmlRaw,
+  parseXmlTree,
+} from '../../internal/xmlTree';
 import type { CompiledDocxDocument } from './compileAst';
 import {
   buildCommentsAndPeopleParts,
@@ -19,71 +26,220 @@ import {
   type BuildOoxmlOptions,
 } from './ooxmlContext.internal';
 import {
-  FOOTER_FILE_NAME,
   NS,
+  type FontEntry,
+  FOOTER_FILE_NAME,
   REVIEW_ITEM_ID,
 } from './ooxmlPageContext.internal';
 import { buildDocumentAndSections } from './ooxmlSections.internal';
-import {
-  buildCoreXml,
-  buildFontTableXml,
-  buildFooterPageNumberXml,
-  buildRelationshipsXml,
-  buildSettingsXml,
-  buildThemeXml,
-  buildWebSettingsXml,
-  xmlTextEncoder,
-} from './ooxmlStaticParts';
 import { DEFAULT_LANG } from './wordStyles';
 
-const CONTENT_TYPE_DEFAULTS: ReadonlyArray<readonly [string, string]> = [
-  ['rels', 'application/vnd.openxmlformats-package.relationships+xml'],
-  ['bmp', 'image/bmp'],
-  ['gif', 'image/gif'],
-  ['jpeg', 'image/jpeg'],
-  ['png', 'image/png'],
-  ['xml', 'application/xml'],
+const BUILTIN_FONTS: ReadonlyArray<
+  readonly [name: string, panose: string, charset: string, family: string]
+> = [
+  ['Arial', '020B0604020202020204', '00', 'auto'],
+  ['Calibri', '020F0502020204030204', '00', 'swiss'],
+  ['Calibri Light', '020F0302020204030204', '00', 'swiss'],
+  ['Courier New', '02070309020205020404', '00', 'auto'],
+  ['Symbol', '05050102010706020507', '02', 'decorative'],
+  ['Times New Roman', '02020603050405020304', '00', 'roman'],
 ];
 
-const CONTENT_TYPE_OVERRIDES: ReadonlyArray<readonly [string, string]> = [
-  ['/_rels/.rels', 'application/vnd.openxmlformats-package.relationships+xml'],
-  [
-    '/word/_rels/document.xml.rels',
-    'application/vnd.openxmlformats-package.relationships+xml',
-  ],
-  [
-    '/word/document.xml',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
-  ],
-  [
-    '/word/styles.xml',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml',
-  ],
-  [
-    '/word/numbering.xml',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml',
-  ],
-  [
-    '/word/theme/theme1.xml',
-    'application/vnd.openxmlformats-officedocument.theme+xml',
-  ],
-  [
-    '/word/fontTable.xml',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml',
-  ],
-  [
-    '/docProps/core.xml',
-    'application/vnd.openxmlformats-package.core-properties+xml',
-  ],
-  [
-    '/word/settings.xml',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml',
-  ],
-  [
-    '/word/webSettings.xml',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml',
-  ],
+const GENERIC_FONT_MAP: Readonly<
+  Record<string, readonly [alt: string, family: string, pitch: string]>
+> = {
+  monospace: ['Courier New', 'modern', 'fixed'],
+  'sans-serif': ['Arial', 'swiss', 'variable'],
+  serif: ['Times New Roman', 'roman', 'variable'],
+};
+
+const buildFontTableXml = (customFonts: readonly FontEntry[]): string => {
+  const seen = new Set(BUILTIN_FONTS.map(([name]) => name));
+  const builtin = BUILTIN_FONTS.map(([name, panose, charset, family]) =>
+    el('w:font', { 'w:name': name }, [
+      wordVal('panose1', panose),
+      wordVal('charset', charset),
+      wordVal('family', family),
+      wordVal('pitch', 'variable'),
+    ])
+  );
+  const extra: XmlRaw[] = [];
+
+  for (const { fontName, genericFontName } of customFonts) {
+    if (seen.has(fontName)) continue;
+    seen.add(fontName);
+    const meta = Object.hasOwn(GENERIC_FONT_MAP, genericFontName)
+      ? GENERIC_FONT_MAP[genericFontName]
+      : undefined;
+    const children: XmlChild[] = meta
+      ? [
+          wordVal('altName', meta[0]),
+          wordVal('family', meta[1]),
+          wordVal('pitch', meta[2]),
+        ]
+      : [];
+
+    extra.push(el('w:font', { 'w:name': fontName }, children));
+  }
+
+  return xmlDocument(
+    el('w:fonts', { 'xmlns:r': NS.r, 'xmlns:w': NS.w }, [...builtin, ...extra])
+  );
+};
+
+const THEME_SRGB_COLORS: ReadonlyArray<readonly [tag: string, hex: string]> = [
+  ['a:dk2', '44546A'],
+  ['a:lt2', 'E7E6E6'],
+  ['a:accent1', '4472C4'],
+  ['a:accent2', 'ED7D31'],
+  ['a:accent3', 'A5A5A5'],
+  ['a:accent4', 'FFC000'],
+  ['a:accent5', '5B9BD5'],
+  ['a:accent6', '70AD47'],
+  ['a:hlink', '0563C1'],
+  ['a:folHlink', '954F72'],
 ];
+
+const phSolidFill = () =>
+  el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]);
+
+const themeFontSet = (tag: string, font: string) =>
+  el(tag, undefined, [
+    el('a:latin', { typeface: font }),
+    el('a:ea', { typeface: font }),
+    el('a:cs', { typeface: '' }),
+  ]);
+
+const buildThemeXml = (font: string): string =>
+  xmlDocument(
+    el('a:theme', { name: 'Office Theme', 'xmlns:a': NS.a }, [
+      el('a:themeElements', undefined, [
+        el('a:clrScheme', { name: 'Office' }, [
+          el('a:dk1', undefined, [
+            el('a:sysClr', { lastClr: '000000', val: 'windowText' }),
+          ]),
+          el('a:lt1', undefined, [
+            el('a:sysClr', { lastClr: 'FFFFFF', val: 'window' }),
+          ]),
+          ...THEME_SRGB_COLORS.map(([tag, val]) =>
+            el(tag, undefined, [el('a:srgbClr', { val })])
+          ),
+        ]),
+        el('a:fontScheme', { name: 'Office' }, [
+          themeFontSet('a:majorFont', font),
+          themeFontSet('a:minorFont', font),
+        ]),
+        el('a:fmtScheme', { name: 'Office' }, [
+          el('a:fillStyleLst', undefined, [
+            phSolidFill(),
+            phSolidFill(),
+            phSolidFill(),
+          ]),
+          el(
+            'a:lnStyleLst',
+            undefined,
+            ['6350', '12700', '19050'].map((w) =>
+              el('a:ln', { algn: 'ctr', cap: 'flat', cmpd: 'sng', w }, [
+                phSolidFill(),
+              ])
+            )
+          ),
+          el('a:effectStyleLst', undefined, [
+            el('a:effectStyle', undefined, [el('a:effectLst')]),
+            el('a:effectStyle', undefined, [el('a:effectLst')]),
+            el('a:effectStyle', undefined, [el('a:effectLst')]),
+          ]),
+          el('a:bgFillStyleLst', undefined, [
+            phSolidFill(),
+            phSolidFill(),
+            phSolidFill(),
+          ]),
+        ]),
+      ]),
+    ])
+  );
+
+const buildSettingsXml = (evenAndOddHeaders = false): string =>
+  xmlDocument(
+    el(
+      'w:settings',
+      {
+        'xmlns:o': NS.o,
+        'xmlns:r': NS.r,
+        'xmlns:sl': NS.sl,
+        'xmlns:v': NS.v,
+        'xmlns:w': NS.w,
+        'xmlns:w10': NS.w10,
+      },
+      [
+        el('w:zoom', { 'w:percent': '100' }),
+        evenAndOddHeaders ? el('w:evenAndOddHeaders') : null,
+        wordVal('defaultTabStop', '720'),
+        el('w:compat', undefined, [
+          el('w:doNotExpandShiftReturn'),
+          el('w:compatSetting', {
+            'w:name': 'compatibilityMode',
+            'w:uri': 'http://schemas.microsoft.com/office/word',
+            'w:val': '15',
+          }),
+        ]),
+        wordVal('decimalSymbol', '.'),
+        el('w:listSeparator', { 'w:val': ',' }),
+      ]
+    )
+  );
+
+const buildWebSettingsXml = (): string =>
+  xmlDocument(el('w:webSettings', { 'xmlns:r': NS.r, 'xmlns:w': NS.w }));
+
+const buildCoreXml = (title: string, now: Date): string => {
+  const iso = now.toISOString();
+
+  return xmlDocument(
+    el(
+      'cp:coreProperties',
+      {
+        'xmlns:cp': NS.coreProperties,
+        'xmlns:dc': NS.dc,
+        'xmlns:dcmitype': NS.dcmitype,
+        'xmlns:dcterms': NS.dcterms,
+        'xmlns:xsi': NS.xsi,
+      },
+      [
+        el('dc:title', undefined, title),
+        el('dc:subject', undefined, ''),
+        el('dc:creator', undefined, ''),
+        el('cp:keywords', undefined, ''),
+        el('dc:description', undefined, ''),
+        el('cp:lastModifiedBy', undefined, ''),
+        el('cp:revision', undefined, '1'),
+        el('dcterms:created', { 'xsi:type': 'dcterms:W3CDTF' }, iso),
+        el('dcterms:modified', { 'xsi:type': 'dcterms:W3CDTF' }, iso),
+      ]
+    )
+  );
+};
+
+const buildFooterPageNumberXml = (): string =>
+  xmlDocument(
+    el(
+      'w:ftr',
+      {
+        'xmlns:o': NS.o,
+        'xmlns:r': NS.r,
+        'xmlns:v': NS.v,
+        'xmlns:ve': NS.ve,
+        'xmlns:w': NS.w,
+        'xmlns:w10': NS.w10,
+        'xmlns:wp': NS.wp,
+      },
+      [
+        el('w:p', undefined, [
+          el('w:fldSimple', { 'w:instr': 'PAGE' }, [el('w:r')]),
+        ]),
+      ]
+    )
+  );
 
 export type BuiltOoxmlPackage = Readonly<{
   bodyChildMainBlockIndices: ReadonlyArray<number | null>;
@@ -129,13 +285,7 @@ export const buildOoxmlPackage = (
     ? buildFooterPageNumberXml()
     : undefined;
 
-  if (footerXml) {
-    ctx.extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml',
-      partName: `/word/${FOOTER_FILE_NAME}.xml`,
-    });
-  }
+  if (footerXml) ctx.registerWordType('footer', `${FOOTER_FILE_NAME}.xml`);
 
   let reviewItemXml: string | undefined;
   let reviewItemPropsXml: string | undefined;
@@ -145,18 +295,11 @@ export const buildOoxmlPackage = (
     !options.skipReviewPart &&
     (compiled.reviewBindings.length > 0 || compiled.reviewRecords !== undefined)
   ) {
-    const previewEntries = new Map<string, Uint8Array>(ctx.mediaFiles);
-
-    previewEntries.set('word/document.xml', xmlTextEncoder.encode(documentXml));
-    previewEntries.set('word/styles.xml', xmlTextEncoder.encode(stylesXml));
-    previewEntries.set(
-      'word/numbering.xml',
-      xmlTextEncoder.encode(numberingXml)
-    );
-    previewEntries.set(
-      'word/_rels/document.xml.rels',
-      xmlTextEncoder.encode(buildRelationshipsXml(ctx.documentRels))
-    );
+    const previewEntries = new DocxParts(ctx.mediaFiles);
+    previewEntries.addXml('word/document.xml', documentXml);
+    previewEntries.addXml('word/styles.xml', stylesXml);
+    previewEntries.addXml('word/numbering.xml', numberingXml);
+    previewEntries.addRelationships('word/document.xml', ctx.documentRels);
     const reviewEntries = buildFinalReviewPartEntries(
       previewEntries,
       'word/document.xml',
@@ -181,97 +324,31 @@ export const buildOoxmlPackage = (
     }
   }
 
-  const documentRelsXml = buildRelationshipsXml(ctx.documentRels);
-  const rootRelsXml = buildRelationshipsXml([
-    {
-      id: 'rId1',
-      target: 'word/document.xml',
-      type: NS.officeDocumentRelation,
-    },
-    {
-      id: 'rId2',
-      target: 'docProps/core.xml',
-      type: NS.corePropertiesRelation,
-    },
-  ]);
+  const entries = new DocxParts();
+  entries.addPackageRoot(ctx.extraOverrides);
+  entries.addXml('docProps/core.xml', coreXml);
+  entries.addStory('word/document.xml', documentXml, ctx.documentRels);
+  entries.addXml('word/styles.xml', stylesXml);
+  entries.addXml('word/numbering.xml', numberingXml);
+  entries.addXml('word/settings.xml', settingsXml);
+  entries.addXml('word/webSettings.xml', webSettingsXml);
+  entries.addXml('word/fontTable.xml', fontTableXml);
+  entries.addXml('word/theme/theme1.xml', themeXml);
 
-  const contentTypesXml = xmlDocument(
-    el('Types', { xmlns: NS.contentTypes }, [
-      ...CONTENT_TYPE_DEFAULTS.map(([Extension, ContentType]) =>
-        el('Default', { ContentType, Extension })
-      ),
-      ...CONTENT_TYPE_OVERRIDES.map(([PartName, ContentType]) =>
-        el('Override', { ContentType, PartName })
-      ),
-      ...ctx.extraOverrides.map(({ contentType, partName }) =>
-        el('Override', { PartName: partName, ContentType: contentType })
-      ),
-    ])
-  );
-
-  const entries = new Map<string, Uint8Array>();
-  const addXml = (path: string, xml: string) => {
-    entries.set(path, xmlTextEncoder.encode(xml));
-  };
-
-  addXml('[Content_Types].xml', contentTypesXml);
-  addXml('_rels/.rels', rootRelsXml);
-  addXml('docProps/core.xml', coreXml);
-  addXml('word/document.xml', documentXml);
-  addXml('word/_rels/document.xml.rels', documentRelsXml);
-  addXml('word/styles.xml', stylesXml);
-  addXml('word/numbering.xml', numberingXml);
-  addXml('word/settings.xml', settingsXml);
-  addXml('word/webSettings.xml', webSettingsXml);
-  addXml('word/fontTable.xml', fontTableXml);
-  addXml('word/theme/theme1.xml', themeXml);
-
-  if (footerXml) {
-    addXml(`word/${FOOTER_FILE_NAME}.xml`, footerXml);
+  entries.addXml(`word/${FOOTER_FILE_NAME}.xml`, footerXml);
+  for (const [path, xml] of headerFooterParts) entries.addXml(path, xml);
+  for (const [name, rels] of ctx.partRels) {
+    entries.addRelationships(`word/${name}`, rels);
   }
-  for (const [partPath, xml] of headerFooterParts) {
-    addXml(partPath, xml);
-  }
-  for (const [partFileName, rels] of ctx.partRels) {
-    if (rels.length > 0) {
-      addXml(`word/_rels/${partFileName}.rels`, buildRelationshipsXml(rels));
-    }
-  }
-  if (footnotesXml) {
-    addXml('word/footnotes.xml', footnotesXml);
-    if (ctx.footnoteRels.length > 0) {
-      addXml(
-        'word/_rels/footnotes.xml.rels',
-        buildRelationshipsXml(ctx.footnoteRels)
-      );
-    }
-  }
-  if (commentsXml) {
-    addXml('word/comments.xml', commentsXml);
-    if (ctx.commentRels.length > 0) {
-      addXml(
-        'word/_rels/comments.xml.rels',
-        buildRelationshipsXml(ctx.commentRels)
-      );
-    }
-  }
-  if (commentsExtendedXml) {
-    addXml('word/commentsExtended.xml', commentsExtendedXml);
-  }
-  if (commentsIdsXml) {
-    addXml('word/commentsIds.xml', commentsIdsXml);
-  }
-  if (commentsExtensibleXml) {
-    addXml('word/commentsExtensible.xml', commentsExtensibleXml);
-  }
-  if (peopleXml) {
-    addXml('word/people.xml', peopleXml);
-  }
-  if (reviewItemXml && reviewItemPropsXml && reviewItemRelsXml) {
-    addXml('customXml/item1.xml', reviewItemXml);
-    addXml('customXml/itemProps1.xml', reviewItemPropsXml);
-    addXml('customXml/_rels/item1.xml.rels', reviewItemRelsXml);
-  }
+  entries.addStory('word/footnotes.xml', footnotesXml, ctx.footnoteRels);
+  entries.addStory('word/comments.xml', commentsXml, ctx.commentRels);
+  entries.addXml('word/commentsExtended.xml', commentsExtendedXml);
+  entries.addXml('word/commentsIds.xml', commentsIdsXml);
+  entries.addXml('word/commentsExtensible.xml', commentsExtensibleXml);
+  entries.addXml('word/people.xml', peopleXml);
+  entries.addXml('customXml/item1.xml', reviewItemXml);
+  entries.addXml('customXml/itemProps1.xml', reviewItemPropsXml);
+  entries.addXml('customXml/_rels/item1.xml.rels', reviewItemRelsXml);
   for (const [path, bytes] of ctx.mediaFiles) {
     entries.set(path, bytes);
   }
@@ -375,19 +452,11 @@ export const buildFinalReviewPartEntries = (
   });
 };
 
-/**
- * Emit a complete map of OOXML package entries directly from a
- * `CompiledDocxDocument` using `xmlWriter.ts`.
- */
 export const buildOoxmlEntries = (
   compiled: CompiledDocxDocument,
   options: BuildOoxmlOptions
 ): Map<string, Uint8Array> => buildOoxmlPackage(compiled, options).entries;
 
-/**
- * Emit a complete OOXML `.docx` Blob directly from a `CompiledDocxDocument`
- * using `xmlWriter.ts` and a single `DEFLATE`-compressed `@zip.js/zip.js` write.
- */
 export const buildOoxmlDocx = async (
   compiled: CompiledDocxDocument,
   options: BuildOoxmlOptions

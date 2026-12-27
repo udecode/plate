@@ -15,7 +15,7 @@ import {
   createGridReviewChecker,
   findTableReviewDiagnostics,
   recordGridElementRevisions,
-} from './reviewTableGrid';
+} from './reviewTableDiagnostics';
 import {
   type CellPropertyRevision,
   type CellRevision,

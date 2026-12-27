@@ -11,6 +11,7 @@ import {
   type DocxXmlInventoryEntry,
 } from './docxXmlInspection.internal';
 import {
+  DocxParts,
   contentTypeFor,
   findEntryKey,
   readContentTypes,
@@ -18,7 +19,7 @@ import {
   relationshipPartFor,
 } from './packageParts';
 import { resolvePositiveIntegerLimits } from './plateAdapter.internal';
-import type { DocxSourceViolation } from './sourceEligibilityVocabulary.internal';
+import type { DocxSourceViolation } from './sourceEligibility';
 import type { DocxImportLimits, DocxSourceLocation } from './types';
 import {
   parseStrictZipArchive,
@@ -41,41 +42,63 @@ export const writeDocxPackage = async (
     signal: options?.signal,
   });
 
+const unpackParts = async (
+  source: readonly Entry[],
+  limits: DocxImportLimits,
+  signal?: AbortSignal,
+  abortError?: () => unknown,
+  strict = true
+) => {
+  const entries = new DocxParts();
+  let expanded = 0;
+  const check = (size: number) => {
+    if (strict && size > limits.maxEntryBytes) {
+      throw limitError('maxEntryBytes', limits.maxEntryBytes, size);
+    }
+    if (expanded + size > limits.maxExpandedBytes) {
+      throw limitError(
+        'maxExpandedBytes',
+        limits.maxExpandedBytes,
+        expanded + size
+      );
+    }
+  };
+  for (const entry of source) {
+    if (entry.directory) continue;
+    throwIfDocxAborted(signal, abortError);
+    const data = await entry.getData({
+      maxEntryBytes: limits.maxEntryBytes,
+      onprogress: check,
+      signal,
+    });
+    if (strict) {
+      throwIfDocxAborted(signal, abortError);
+      if (data.byteLength !== entry.uncompressedSize) {
+        throw invalidPackage('DOCX package part size does not match metadata.');
+      }
+      check(data.byteLength);
+    }
+    entries.set(entry.filename, data);
+    expanded += data.byteLength;
+  }
+  return entries;
+};
+
 export const readRawZipEntries = async (
   source: Blob,
   signal?: AbortSignal
 ): Promise<Map<string, Uint8Array>> => {
   throwIfDocxAborted(signal);
-  const rawBytes = new Uint8Array(await source.arrayBuffer());
+  const bytes = new Uint8Array(await source.arrayBuffer());
   throwIfDocxAborted(signal);
-  const archive = parseStrictZipArchive(rawBytes, { strict: false });
-  const map = new Map<string, Uint8Array>();
-  let totalExpanded = 0;
-
-  for (const entry of archive.entries) {
-    if (entry.directory) continue;
-    throwIfDocxAborted(signal);
-    const data = await entry.getData({
-      maxEntryBytes: DEFAULT_DOCX_IMPORT_LIMITS.maxEntryBytes,
-      onprogress: (bytes) => {
-        if (
-          totalExpanded + bytes >
-          DEFAULT_DOCX_IMPORT_LIMITS.maxExpandedBytes
-        ) {
-          throw limitError(
-            'maxExpandedBytes',
-            DEFAULT_DOCX_IMPORT_LIMITS.maxExpandedBytes,
-            totalExpanded + bytes
-          );
-        }
-      },
-      signal,
-    });
-    totalExpanded += data.byteLength;
-    map.set(entry.filename, data);
-  }
-
-  return map;
+  const archive = parseStrictZipArchive(bytes, { strict: false });
+  return unpackParts(
+    archive.entries,
+    DEFAULT_DOCX_IMPORT_LIMITS,
+    signal,
+    undefined,
+    false
+  );
 };
 
 export const DEFAULT_DOCX_IMPORT_LIMITS: DocxImportLimits = Object.freeze({
@@ -222,51 +245,17 @@ export const readBoundedDocxPackage = async (
       }
     }
 
-    const entries = new Map<string, Uint8Array>();
+    const entries = await unpackParts(
+      sourceEntries,
+      limits,
+      signal,
+      abortError
+    );
     const counters = { relationships: 0, xmlNodes: 0 };
     const inventory: DocxXmlInventoryEntry[] = [];
     const roots = new Map<string, DocxSourceLocation>();
     const vocabulary = new Map<string, DocxSourceViolation | null>();
     const nonHyperlinkRelIds = new Map<string, ReadonlySet<string>>();
-    let actualExpandedBytes = 0;
-
-    for (const entry of sourceEntries) {
-      if (entry.directory) continue;
-      throwIfDocxAborted(signal, abortError);
-      const value = await entry.getData({
-        maxEntryBytes: limits.maxEntryBytes,
-        onprogress(index) {
-          if (index > limits.maxEntryBytes) {
-            throw limitError('maxEntryBytes', limits.maxEntryBytes, index);
-          }
-          if (actualExpandedBytes + index > limits.maxExpandedBytes) {
-            throw limitError(
-              'maxExpandedBytes',
-              limits.maxExpandedBytes,
-              actualExpandedBytes + index
-            );
-          }
-        },
-        signal,
-      });
-
-      throwIfDocxAborted(signal, abortError);
-
-      if (value.byteLength !== entry.uncompressedSize) {
-        throw invalidPackage('DOCX package part size does not match metadata.');
-      }
-
-      actualExpandedBytes += value.byteLength;
-      if (actualExpandedBytes > limits.maxExpandedBytes) {
-        throw limitError(
-          'maxExpandedBytes',
-          limits.maxExpandedBytes,
-          actualExpandedBytes
-        );
-      }
-      entries.set(entry.filename, value);
-    }
-
     const inspectedParts = new Set<string>();
     const inspectPart = (
       name: string,
@@ -358,11 +347,7 @@ export const readBoundedDocxPackage = async (
       entries,
       hasUninspectedZipMetadata,
       mainDocumentPart,
-      source: blob.slice(
-        0,
-        blob.size,
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      ),
+      source: blob.slice(0, blob.size, DOCX_MIME),
       xmlInventory: Object.freeze(inventory),
       xmlNonHyperlinkRelIds: nonHyperlinkRelIds,
       xmlRoots: roots,

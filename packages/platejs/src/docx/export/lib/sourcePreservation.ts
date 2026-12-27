@@ -14,6 +14,11 @@ import {
   readRelationships,
   relationshipPartFor,
   type DocxRelationship,
+  appendRelationshipElement,
+  createOmissionDiagnoser,
+  nextDocumentRelationshipId,
+  relativeTargetFrom,
+  sourceUnavailableOverlayDiagnostic,
 } from '../../internal/packageParts';
 import type { EditorDocumentValue } from '../../internal/plateAdapter.internal';
 import type { DocxSourceLease } from '../../internal/source';
@@ -41,13 +46,6 @@ import {
   attachFinalReviewPart,
   collectMainPartsMatching,
 } from './opcPackageAssembly';
-import {
-  appendRelationshipElement,
-  createOmissionDiagnoser,
-  nextDocumentRelationshipId,
-  relativeTargetFrom,
-  sourceUnavailableOverlayDiagnostic,
-} from './opcRelationships.internal';
 import { OUTPUT_LIMITS } from './outputSafety';
 import { tryPatchDocxEnvelope } from './sourceEnvelopePatcher';
 import {

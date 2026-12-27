@@ -1,4 +1,3 @@
-import type { ElementNode, Path } from '../../../core';
 import type {
   DocxBlock,
   DocxEncodedFragment,
@@ -10,13 +9,9 @@ import {
   type PendingTableRow,
   readFragment,
 } from './compileAstTypes';
-import {
-  applyElementBlockProps,
-  collectElementProperties,
-} from './compileBlockProps';
 import { createInlineLowerer } from './compileInlineLowering';
 import { copyDefinedKeys, SHARED_BLOCK_PROP_KEYS } from './compileStoryHelpers';
-import type { StoryCompileState } from './compileStoryRuntime';
+import type { StoryCompileState } from './compileStorySync';
 
 const LOWERED_PARAGRAPH_KEYS = [
   ...SHARED_BLOCK_PROP_KEYS,
@@ -47,7 +42,7 @@ const LOWERED_IMAGE_KEYS = ['alt', 'heightPx', 'widthPx'] as const;
 
 export const createStoryLowerer = (state: StoryCompileState) => {
   const inlineLowerer = createInlineLowerer(state);
-  const { lowerInlines, pushFormatDiagnostic } = inlineLowerer;
+  const { lowerInlines } = inlineLowerer;
 
   const lowerBlocks = (
     items: readonly DocxBlock[],
@@ -252,19 +247,6 @@ export const createStoryLowerer = (state: StoryCompileState) => {
 
   return {
     ...inlineLowerer,
-    applyElementBlockProps,
-    collectElementProperties: (
-      element: ElementNode,
-      root: string,
-      path: Path
-    ) =>
-      collectElementProperties(
-        state,
-        pushFormatDiagnostic,
-        element,
-        root,
-        path
-      ),
     lowerBlocks,
   };
 };

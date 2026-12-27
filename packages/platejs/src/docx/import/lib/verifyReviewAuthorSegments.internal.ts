@@ -8,7 +8,7 @@ import {
   forEachReserveRecordNode,
   iterActiveAuthoredMembers,
   walkOverEntries,
-} from './verifyReviewShared.internal';
+} from './verifyReviewMatcher.internal';
 
 export const collectAuthoredAuthors = (
   nodes: readonly Descendant[],

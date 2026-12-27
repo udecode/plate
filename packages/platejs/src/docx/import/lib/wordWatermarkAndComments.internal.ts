@@ -1,8 +1,5 @@
 import { DocxPackageError } from '../../internal/docxPackage';
-import {
-  decodeXml,
-  getEntryCaseInsensitive,
-} from '../../internal/packageParts';
+import { parseOptionalXml } from '../../internal/packageParts';
 import {
   normalizeWatermarkConfig,
   type PageWatermarkConfig,
@@ -14,7 +11,6 @@ import type {
 } from '../../internal/types';
 import {
   isWordElement,
-  parseXmlTree,
   wordAttr,
   xmlChildElements,
   xmlElements,
@@ -89,21 +85,6 @@ export const readWordWatermark = (
     ...(opacity !== undefined ? { opacity } : {}),
     text,
   });
-};
-
-export const parseOptionalXml = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  part: string | undefined
-): XmlDocument | undefined => {
-  if (!part) return undefined;
-  const bytes = getEntryCaseInsensitive(entries, part);
-
-  if (!bytes) return undefined;
-  try {
-    return parseXmlTree(decodeXml(bytes));
-  } catch {
-    return undefined;
-  }
 };
 
 const optionalElementsByLocal = (

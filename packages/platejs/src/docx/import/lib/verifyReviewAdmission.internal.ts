@@ -12,7 +12,7 @@ import {
   extractRecordNode,
   isPlainRecord,
   walkOverEntries,
-} from './verifyReviewShared.internal';
+} from './verifyReviewMatcher.internal';
 
 export type ElementDecoderEntry = Readonly<{
   decode: (

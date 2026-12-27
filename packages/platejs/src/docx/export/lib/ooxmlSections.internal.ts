@@ -1,5 +1,5 @@
 import {
-  PX_TO_TWIPS,
+  writeSectionProperties,
   type ResolvedDocxSection,
 } from '../../internal/pageLayout';
 import {
@@ -8,20 +8,15 @@ import {
   xmlDocument,
   type XmlChild,
   type XmlRaw,
-} from '../../internal/xmlWriter';
+} from '../../internal/xmlTree';
 import type { CompiledBlock, CompiledDocxDocument } from './compileAst';
 import { buildBlocksXml } from './ooxmlBlocks.internal';
 import type {
   BuildOoxmlOptions,
   OoxmlBuildContext,
 } from './ooxmlContext.internal';
+import { MIN_NARROWED_WIDTH, NS } from './ooxmlPageContext.internal';
 import {
-  MIN_NARROWED_WIDTH,
-  NS,
-  type ResolvedMargins,
-} from './ooxmlPageContext.internal';
-import {
-  buildLineNumbersXml,
   buildWatermarkParagraphXml,
   isActiveWatermark,
 } from './ooxmlReviewWalkers.internal';
@@ -95,30 +90,6 @@ const injectSectPrIntoParagraph = (
     `${xmlStr.slice(0, openEnd + 1)}<w:pPr>${sectionPr.xml}</w:pPr>${afterOpen}`
   );
 };
-
-const buildPageSizeAndMarginsXml = (
-  pageWidth: number,
-  pageHeight: number,
-  orientation: 'landscape' | 'portrait',
-  margins: ResolvedMargins,
-  lineNumbers: BuildOoxmlOptions['lineNumbers']
-): XmlChild[] => [
-  el('w:pgSz', {
-    'w:h': pageHeight,
-    'w:orient': orientation,
-    'w:w': pageWidth,
-  }),
-  el('w:pgMar', {
-    'w:bottom': margins.bottom,
-    'w:footer': margins.footer,
-    'w:gutter': margins.gutter,
-    'w:header': margins.header,
-    'w:left': margins.left,
-    'w:right': margins.right,
-    'w:top': margins.top,
-  }),
-  buildLineNumbersXml(lineNumbers),
-];
 
 export const buildDocumentAndSections = (
   ctx: OoxmlBuildContext,
@@ -194,19 +165,7 @@ export const buildDocumentAndSections = (
         )
       )
     );
-    const relId = ctx.addRel(
-      'document',
-      kind === 'header' ? NS.headers : NS.footers,
-      partFileName,
-      'Internal'
-    );
-
-    ctx.extraOverrides.push({
-      contentType: `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml`,
-      partName: `/word/${partFileName}`,
-    });
-
-    return relId;
+    return ctx.registerPageStory(kind, partFileName);
   };
 
   const ensureStoryHeaderFooterRel = (
@@ -306,27 +265,7 @@ export const buildDocumentAndSections = (
     return el('w:sectPr', undefined, [
       ...headerRefs,
       ...footerRefs,
-      section.breakType ? el('w:type', { 'w:val': section.breakType }) : null,
-      ...buildPageSizeAndMarginsXml(
-        section.pageWidth,
-        section.pageHeight,
-        section.orientation,
-        section.margins,
-        options.lineNumbers
-      ),
-      section.pageNumbering?.startAt !== undefined
-        ? el('w:pgNumType', { 'w:start': section.pageNumbering.startAt })
-        : null,
-      section.columns && section.columns.count >= 2
-        ? el('w:cols', {
-            'w:num': section.columns.count,
-            ...(section.columns.separator ? { 'w:sep': '1' } : {}),
-            ...(section.columns.spacePx !== undefined
-              ? { 'w:space': Math.round(section.columns.spacePx * PX_TO_TWIPS) }
-              : {}),
-          })
-        : null,
-      section.differentFirstPage ? el('w:titlePg') : null,
+      ...writeSectionProperties(section, options.lineNumbers),
     ]);
   };
 
@@ -406,13 +345,7 @@ export const buildDocumentAndSections = (
             'w:type': 'default',
           })
         : null,
-      ...buildPageSizeAndMarginsXml(
-        ctx.pageWidth,
-        ctx.pageHeight,
-        ctx.orientation,
-        ctx.margins,
-        options.lineNumbers
-      ),
+      ...writeSectionProperties(ctx, options.lineNumbers),
     ]);
   }
 

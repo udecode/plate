@@ -4,8 +4,8 @@ import {
   violation,
   type DocxSourceViolation,
   type SourceViolationInit,
-} from './sourceEligibilityVocabulary.internal';
-import type { SaxesTagNS } from './xmlParser.internal';
+} from './sourceEligibility';
+import type { XmlTag } from './xmlParser.internal';
 import {
   isRelationshipNamespace,
   isWordNamespace,
@@ -270,7 +270,7 @@ const checkFieldInstruction = (
   return null;
 };
 
-const wordAttribute = (tag: SaxesTagNS, local: string) =>
+const wordAttribute = (tag: XmlTag, local: string) =>
   Object.values(tag.attributes).find(
     (attribute) => isWordNamespace(attribute.uri) && attribute.local === local
   )?.value;
@@ -293,7 +293,7 @@ export const createDocxMarkupInspector = (part: string) => {
 
     if (issue) fail(issue);
   };
-  const openField = (tag: SaxesTagNS) => {
+  const openField = (tag: XmlTag) => {
     const type = wordAttribute(tag, 'fldCharType');
     const field = fields.at(-1);
 
@@ -311,7 +311,7 @@ export const createDocxMarkupInspector = (part: string) => {
   };
 
   return {
-    close(tag: SaxesTagNS) {
+    close(tag: XmlTag) {
       if (
         instructionDepth > 0 &&
         isWordNamespace(tag.uri) &&
@@ -333,7 +333,7 @@ export const createDocxMarkupInspector = (part: string) => {
     nonHyperlinkRelIds(): ReadonlySet<string> {
       return nonHyperlinkRelIds;
     },
-    open(tag: SaxesTagNS) {
+    open(tag: XmlTag) {
       const isAllowedHyperlinkElement =
         (isWordNamespace(tag.uri) && tag.local === 'hyperlink') ||
         (isDrawingMlNamespace(tag.uri) &&

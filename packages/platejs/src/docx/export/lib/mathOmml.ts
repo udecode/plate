@@ -1,7 +1,4 @@
-import {
-  WORD_MATH_ACCENTS,
-  WORD_MATH_VARIANTS,
-} from '../../internal/wordMathVocabulary';
+import { WORD_MATH_ACCENTS, WORD_MATH_VARIANTS } from '../../internal/wordMath';
 import {
   parseXmlTree,
   xmlChildElements,
@@ -10,8 +7,9 @@ import {
   XMLNS_NAMESPACE,
   xmlTextContent,
   type XmlElement,
+  escapeXml,
+  stripIllegalXmlChars,
 } from '../../internal/xmlTree';
-import { escapeXml, stripIllegalXmlChars } from '../../internal/xmlWriter';
 import type { DocxExportOptions } from './exportTypes';
 
 const MATH_NAMESPACE =

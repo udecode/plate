@@ -1,5 +1,6 @@
-import type { Editor, Path } from '../../core';
 import {
+  type Editor,
+  type Path,
   selectionRoot,
   fieldGet,
   nodesSet,

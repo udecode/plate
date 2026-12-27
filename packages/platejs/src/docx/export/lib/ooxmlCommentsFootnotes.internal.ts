@@ -1,4 +1,4 @@
-import { el, xmlDocument, type XmlRaw } from '../../internal/xmlWriter';
+import { wordVal, el, xmlDocument, type XmlRaw } from '../../internal/xmlTree';
 import type {
   CompiledComment,
   CompiledDocxDocument,
@@ -20,17 +20,6 @@ export type BuiltCommentsAndPeopleParts = Readonly<{
   commentsXml?: string;
   peopleXml?: string;
 }>;
-
-const registerDocPart = (
-  ctx: OoxmlBuildContext,
-  id: string,
-  fileName: string,
-  relType: string,
-  contentType: string
-): void => {
-  ctx.documentRels.push({ id, target: fileName, type: relType });
-  ctx.extraOverrides.push({ contentType, partName: `/word/${fileName}` });
-};
 
 const toIsoUtc = (rawDate: string | null | undefined): string | undefined => {
   const ms = rawDate ? Date.parse(rawDate) : Number.NaN;
@@ -69,7 +58,7 @@ export const buildCommentsAndPeopleParts = (
       relTarget: 'comments',
     };
     const annotationRefRun = el('w:r', undefined, [
-      el('w:rPr', undefined, [el('w:rStyle', { 'w:val': 'CommentReference' })]),
+      el('w:rPr', undefined, [wordVal('rStyle', 'CommentReference')]),
       el('w:annotationRef'),
     ]);
     const commentNodes = compiled.comments.map((item: CompiledComment) => {
@@ -125,13 +114,7 @@ export const buildCommentsAndPeopleParts = (
         commentNodes
       )
     );
-    registerDocPart(
-      ctx,
-      'rIdComments',
-      'comments.xml',
-      `${NS.r}/comments`,
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml'
-    );
+    ctx.registerDocPart('comments');
 
     const paraByCommentId = new Map(
       compiled.comments.map((item) => [item.comment.id, item.paragraphId])
@@ -156,13 +139,7 @@ export const buildCommentsAndPeopleParts = (
         })
       )
     );
-    registerDocPart(
-      ctx,
-      'rIdCommentsExtended',
-      'commentsExtended.xml',
-      'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml'
-    );
+    ctx.registerDocPart('commentsExtended');
 
     const usedDurableIds = new Set(
       compiled.comments
@@ -200,13 +177,7 @@ export const buildCommentsAndPeopleParts = (
         )
       )
     );
-    registerDocPart(
-      ctx,
-      'rIdCommentsIds',
-      'commentsIds.xml',
-      'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml'
-    );
+    ctx.registerDocPart('commentsIds');
 
     commentsExtensibleXml = xmlDocument(
       el(
@@ -266,13 +237,7 @@ export const buildCommentsAndPeopleParts = (
         })
       )
     );
-    registerDocPart(
-      ctx,
-      'rIdCommentsExtensible',
-      'commentsExtensible.xml',
-      'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml'
-    );
+    ctx.registerDocPart('commentsExtensible');
   }
 
   if (peopleAuthors.size > 0) {
@@ -290,13 +255,7 @@ export const buildCommentsAndPeopleParts = (
         )
       )
     );
-    registerDocPart(
-      ctx,
-      'rIdPeople',
-      'people.xml',
-      'http://schemas.microsoft.com/office/2011/relationships/people',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml'
-    );
+    ctx.registerDocPart('people');
   }
 
   return {
@@ -338,7 +297,7 @@ export const buildFootnotesPart = (
     relTarget: 'footnotes',
   };
   const footnoteRefRun = el('w:r', undefined, [
-    el('w:rPr', undefined, [el('w:rStyle', { 'w:val': 'FootnoteReference' })]),
+    el('w:rPr', undefined, [wordVal('rStyle', 'FootnoteReference')]),
     el('w:footnoteRef'),
   ]);
   const footnoteNodes: XmlRaw[] = [
@@ -369,9 +328,7 @@ export const buildFootnotesPart = (
             ]
           : [
               el('w:p', undefined, [
-                el('w:pPr', undefined, [
-                  el('w:pStyle', { 'w:val': 'FootnoteText' }),
-                ]),
+                el('w:pPr', undefined, [wordVal('pStyle', 'FootnoteText')]),
                 footnoteRefRun,
               ]),
               ...buildBlocksXml(ctx, item.blocks, footnoteScope),
@@ -385,13 +342,7 @@ export const buildFootnotesPart = (
     }),
   ];
 
-  registerDocPart(
-    ctx,
-    'rIdFootnotes',
-    'footnotes.xml',
-    NS.footnotes,
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml'
-  );
+  ctx.registerDocPart('footnotes');
 
   return xmlDocument(
     el(

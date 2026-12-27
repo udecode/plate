@@ -6,6 +6,13 @@ import {
   readRelationships,
   relationshipPartFor,
   type DocxContentTypeIndex,
+  activeClaim,
+  activePart,
+  appendRelationshipElement,
+  HYPERLINK_RELATIONSHIP,
+  nextDocumentRelationshipId,
+  nextRelationshipId,
+  PACKAGE_RELATIONSHIPS_NAMESPACE,
 } from '../../internal/packageParts';
 import { isDocxHyperlinkTarget } from '../../internal/sourceEligibility';
 import {
@@ -26,15 +33,6 @@ import {
 } from '../../internal/xmlTree';
 import type { CompiledDocxDocument } from './compileAst';
 import { buildFinalReviewPartEntries } from './ooxmlBuilder';
-import {
-  activeClaim,
-  activePart,
-  appendRelationshipElement,
-  HYPERLINK_RELATIONSHIP,
-  nextDocumentRelationshipId,
-  nextRelationshipId,
-  PACKAGE_RELATIONSHIPS_NAMESPACE,
-} from './opcRelationships.internal';
 
 const CUSTOM_XML_RELATIONSHIP = `${RELATIONSHIPS_NAMESPACE}/customXml`;
 const CUSTOM_XML_PROPS_CONTENT_TYPE =

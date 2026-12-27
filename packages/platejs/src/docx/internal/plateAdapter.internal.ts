@@ -47,10 +47,6 @@ import {
   stripMovedStandingDocument,
 } from './plateAuthoredAdapter.internal';
 import {
-  type CompiledEditorSchema,
-  getCompiledEditorSchema,
-} from './plateCompiledSchema.internal';
-import {
   type AdaptedPlugin,
   type CompiledPlateModel,
   getCompiledPlateModel,
@@ -58,6 +54,8 @@ import {
   getPlateRuntime,
 } from './plateRuntimeAdapter.internal';
 import {
+  type CompiledEditorSchema,
+  getCompiledEditorSchema,
   createDetachedEditorSchema,
   type EditorStateSchemaApi,
   type InternalEditorSchemaApi,

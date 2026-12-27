@@ -5,7 +5,7 @@ import type {
   DocxEncodedFragment,
   DocxRunMarks,
 } from '../../internal/docxMappingTypes.internal';
-import type { ListElement } from '../../internal/listAndTableHelpers.internal';
+import type { NumberedListItem as DocxListItem } from '../../internal/numbering';
 import type { EditorDocumentRecords } from '../../internal/plateAdapter.internal';
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
 import type { ResolvedDocxImage } from './outputSafety';
@@ -23,23 +23,9 @@ import type {
 } from './reviewProjection';
 import type { DocxRunStyle } from './styles';
 
-type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+export type { DocxListItem };
 
-export type DocxListItem = Readonly<{
-  level: number;
-  levels?: ListElement['listLevels'];
-  list: Readonly<{ id: string; root: string; story: string }>;
-  marker:
-    | Readonly<{ explicitStyle?: string; kind: 'bulleted'; style: string }>
-    | Readonly<{
-        explicitStyle?: string;
-        kind: 'numbered';
-        number: number;
-        restart: boolean;
-        style: string;
-      }>
-    | Readonly<{ checked: boolean; kind: 'task'; strikethrough: boolean }>;
-}>;
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export type CompiledLinkRevision =
   | Readonly<{ kind: 'unwrap' | 'wrap'; revision: DocxRevision }>

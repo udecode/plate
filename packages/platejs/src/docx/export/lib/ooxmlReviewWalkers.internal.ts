@@ -1,9 +1,6 @@
 import { parseCssColorToHex } from '../../internal/colors';
-import type {
-  PageLineNumbersConfig,
-  PageWatermarkConfig,
-} from '../../internal/pageLayout';
-import { el, escapeXml, raw, type XmlRaw } from '../../internal/xmlWriter';
+import type { PageWatermarkConfig } from '../../internal/pageLayout';
+import { el, escapeXml, raw, type XmlRaw } from '../../internal/xmlTree';
 import type { CompiledBlock, CompiledInline } from './compileAst';
 import type { DocxRevision, ReviewRun } from './reviewProjection';
 
@@ -77,21 +74,6 @@ export const buildWatermarkParagraphXml = (
       ]),
     ]),
   ]);
-};
-
-export const buildLineNumbersXml = (
-  lineNumbers: PageLineNumbersConfig | undefined
-): XmlRaw | null => {
-  if (!lineNumbers?.enabled) return null;
-  const step = Math.max(1, Math.min(100, Math.round(lineNumbers.step) || 1));
-  const start = Math.max(1, Math.round(lineNumbers.start) || 1);
-
-  // Word stores the starting line number zero-based (`w:start="0"` displays 1).
-  return el('w:lnNumType', {
-    'w:countBy': step,
-    'w:restart': lineNumbers.restart,
-    ...(start > 1 ? { 'w:start': start - 1 } : {}),
-  });
 };
 
 export const stampCommentLastParagraphId = (

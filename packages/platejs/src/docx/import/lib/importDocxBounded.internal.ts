@@ -1,15 +1,20 @@
 import type { Descendant, Range } from '../../../core';
 import { throwIfDocxAborted } from '../../internal/abort';
 import type { BoundedDocxPackage } from '../../internal/docxPackage';
-import { readContentTypes } from '../../internal/packageParts';
+import {
+  createDocxNumberingResolver,
+  readDocxNumbering,
+} from '../../internal/numbering';
+import {
+  parseOptionalXml,
+  readContentTypes,
+  storyRelationships,
+  resolveDocxPackageParts,
+} from '../../internal/packageParts';
 import type {
   EditorDocumentValue,
   Value,
 } from '../../internal/plateAdapter.internal';
-import {
-  createDocxNumberingResolver,
-  readDocxNumbering,
-} from '../../internal/readDocxNumbering';
 import { buildDocxSourceEnvelope } from '../../internal/sourceEnvelope';
 import type {
   DocxDiagnostic,
@@ -31,14 +36,14 @@ import {
 import {
   decodeCommentsAndResolveRanges,
   decodeFootnoteDefinitions,
-} from './importDocxNoteStories.internal';
-import { inspectMainPackageParts } from './importDocxPageLayout.internal';
-import { decodePageLayoutAndHeaderFooters } from './importDocxPageStories.internal';
-import { applyMainStoryReviewPipeline } from './importDocxReviewDecode.internal';
-import {
   type DocxPackageDecodeContext,
   emitDroppedProperties,
-} from './importDocxSecondaryStory.internal';
+} from './importDocxNoteStories.internal';
+import {
+  inspectMainPackageParts,
+  decodePageLayoutAndHeaderFooters,
+} from './importDocxPageStories.internal';
+import { applyMainStoryReviewPipeline } from './importDocxReviewDecode.internal';
 import type {
   BoundedDocxImportOutcome,
   DocxBlobSink,
@@ -46,19 +51,13 @@ import type {
   DocxImportTarget,
   DocxSchemaRepairDiagnostic,
 } from './importDocxTypes.internal';
-import {
-  readPartHyperlinks,
-  readPartImages,
-  resolveDocxPackageParts,
-} from './opcRelationships';
 import { readWordStory } from './readWordDocument';
-import { verifyReviewBindings } from './reviewRestore';
-import { mapBodySpansThroughDecoded } from './substituteReviewBindings';
-import { createWordStyleIndex } from './wordStyles';
 import {
-  parseOptionalXml,
-  readCommentRecords,
-} from './wordWatermarkAndComments.internal';
+  verifyReviewBindings,
+  mapBodySpansThroughDecoded,
+} from './reviewRestore';
+import { createWordStyleIndex } from './wordStyles';
+import { readCommentRecords } from './wordWatermarkAndComments.internal';
 
 export const importBoundedDocx = async <V extends Value>(
   target: DocxImportTarget<V>,
@@ -172,9 +171,8 @@ export const importBoundedDocx = async <V extends Value>(
     ...(contentTypes ? { contentTypes } : {}),
     entries: pkg.entries,
     ...(footnoteIdSet ? { footnoteIds: footnoteIdSet } : {}),
-    hyperlinks: readPartHyperlinks(pkg.entries, mainDocumentPart),
+    ...storyRelationships(pkg.entries, mainDocumentPart),
     imageBudget,
-    images: readPartImages(pkg.entries, mainDocumentPart),
     limits,
     numbering: mainNumbering,
     part: mainDocumentPart,

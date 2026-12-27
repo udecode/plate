@@ -22,7 +22,7 @@ import {
 import type { ElementEncoderEntry } from './compileFormatRegistry';
 import { indexStoryTree } from './compileStoryHelpers';
 import type { StoryLowerer } from './compileStoryLowering';
-import type { DecorationSlice, StoryCompileState } from './compileStoryRuntime';
+import type { DecorationSlice, StoryCompileState } from './compileStorySync';
 import { reviewTargetKey } from './reviewProjection';
 
 const visitLeafTextNodes = (

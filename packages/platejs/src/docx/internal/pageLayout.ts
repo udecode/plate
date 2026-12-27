@@ -1,23 +1,37 @@
 import {
+  PAGE_CHROME_SECTION_BREAK_TYPE,
+  type PageChromeNodeLike,
+  projectPageSettingsFromNodes,
   normalizeWatermarkConfig,
   type PageLineNumbersConfig,
   type PageWatermarkConfig,
 } from '../../page-chrome';
 import {
+  DEFAULT_PAGE_SETTINGS,
+  PAGE_SETTINGS_FIELD_KEY,
   type PageColumns,
   type PageMargins,
   type PageNumbering,
   type PageOrientation,
   type PagePreset,
   type PageSectionBreak,
-  type PageSectionSettings,
   type PageSettings,
+  type PageSettingsJson,
   type PageSizePx,
   type PageStoryRoots,
   pageSettingsCodec,
+  type PageSectionSettings,
 } from '../../pagination';
-import { PX_TO_TWIPS } from './pageLayoutExport.internal';
 import {
+  type EditorDocumentValue,
+  isRecord,
+} from './plateViewAdapter.internal';
+import { parseTwipUnit, pixelToTwip, twipToPixel } from './units';
+import {
+  type DocxRow,
+  decodeRows,
+  encodeRows,
+  el,
   isWordElement,
   wordAttr,
   wordChild,
@@ -26,27 +40,413 @@ import {
   type XmlElement,
 } from './xmlTree';
 
+export const SHARED_STATE_RECORD_SET = 'shared-state';
+
+export type ResolvedMargins = Readonly<{
+  bottom: number;
+  footer: number;
+  gutter: number;
+  header: number;
+  left: number;
+  right: number;
+  top: number;
+}>;
+
+export type ResolvedDocxSection = Readonly<{
+  afterBlockIndex?: number;
+  breakType?: PageSectionBreak;
+  columns?: PageColumns;
+  differentFirstPage?: boolean;
+  footerRoots?: PageStoryRoots;
+  headerRoots?: PageStoryRoots;
+  margins: ResolvedMargins;
+  orientation: PageOrientation;
+  pageHeight: number;
+  pageNumbering?: PageNumbering;
+  pageWidth: number;
+}>;
+
+/** Read and validate persisted `layout.page` settings from `document.records['shared-state']` or `document.meta`, if present. */
+export const readDocumentPageSettings = (
+  document: EditorDocumentValue
+): PageSettings | null => {
+  const sharedEntry =
+    document.records?.[SHARED_STATE_RECORD_SET]?.[PAGE_SETTINGS_FIELD_KEY];
+  const raw =
+    (isRecord(sharedEntry) && Object.hasOwn(sharedEntry, 'value')
+      ? sharedEntry.value
+      : undefined) ?? document.meta?.[PAGE_SETTINGS_FIELD_KEY];
+  if (raw === undefined || raw === null) return null;
+
+  const candidate =
+    isRecord(raw) &&
+    typeof raw.version === 'number' &&
+    Object.hasOwn(raw, 'value')
+      ? raw.value
+      : raw;
+  if (candidate === null || candidate === undefined) return null;
+  try {
+    return pageSettingsCodec.decode(candidate);
+  } catch {
+    return null;
+  }
+};
+
+/** Returns true when `nodes` contains at least one top-level `sectionBreak` block. */
+export const hasTopLevelSectionBreakNodes = (
+  nodes: readonly unknown[] | undefined
+): boolean =>
+  Array.isArray(nodes) &&
+  nodes.some(
+    (node) => isRecord(node) && node.type === PAGE_CHROME_SECTION_BREAK_TYPE
+  );
+
+/**
+ * Derive effective `PageSettings` for DOCX export from top-level `sectionBreak`
+ * blocks via `platejs/pagination`'s canonical projector.
+ */
+export const resolveDocxPageSettingsForNodes = (
+  nodes: readonly unknown[] | undefined,
+  baseSettings: PageSettings | null,
+  options?: Readonly<{ storedHasBreaks?: boolean }>
+): PageSettings | null => {
+  const breakNodes: PageChromeNodeLike[] = [];
+  const rawBreakBySectionIndex: Record<number, Record<string, unknown>> = {};
+  let breakCount = 0;
+
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    if (!isRecord(node)) continue;
+    if (node.type === PAGE_CHROME_SECTION_BREAK_TYPE) {
+      breakCount += 1;
+      rawBreakBySectionIndex[breakCount] = node;
+    }
+    breakNodes.push(node);
+  }
+
+  if (!options?.storedHasBreaks && breakCount === 0) return baseSettings;
+
+  let baseWithoutSections: PageSettings | null = null;
+  if (baseSettings) {
+    const { sections: _dropped, ...rest } = baseSettings;
+    baseWithoutSections = rest;
+  }
+  if (breakCount === 0) return baseWithoutSections;
+
+  const projected = projectPageSettingsFromNodes(
+    breakNodes,
+    baseWithoutSections ?? DEFAULT_PAGE_SETTINGS
+  );
+
+  // When `layout.page` was unset, omit implicit defaults on projected sections
+  // so explicit `exportDocx(..., { pageSize, margins, orientation })` options win.
+  const sections =
+    baseWithoutSections === null && projected.sections
+      ? projected.sections.map((section, idx) => {
+          const rawBreak = rawBreakBySectionIndex[idx];
+          const { margins: _m, orientation: _o, preset: _p, ...rest } = section;
+          return {
+            ...rest,
+            ...(rawBreak?.margins !== undefined && section.margins !== undefined
+              ? { margins: section.margins }
+              : {}),
+            ...(rawBreak?.orientation !== undefined &&
+            section.orientation !== undefined
+              ? { orientation: section.orientation }
+              : {}),
+            ...(rawBreak?.preset !== undefined && section.preset !== undefined
+              ? { preset: section.preset }
+              : {}),
+          };
+        })
+      : projected.sections;
+
+  return pageSettingsCodec.decode({
+    ...projected,
+    ...(sections ? { sections } : {}),
+  });
+};
+
+/** Encode `PageSettings` into the canonical `records['shared-state']['layout.page']` register entry. */
+export const encodeDocumentPageSettingsRecord = (
+  settings: PageSettings
+): Readonly<{
+  value: Readonly<{ value: PageSettingsJson; version: 1 }>;
+  writeId: string;
+}> =>
+  Object.freeze({
+    value: Object.freeze({
+      value: pageSettingsCodec.encode(settings),
+      version: 1,
+    }),
+    writeId: 'docx:layout.page',
+  });
+
+/** Collect every named story root referenced by `headerRoots` and `footerRoots` in `settings`. */
+export const collectPageLayoutStoryRoots = (
+  settings: PageSettings | null | undefined
+): ReadonlySet<string> => {
+  const roots = new Set<string>();
+  if (!settings) return roots;
+  const addStory = (story: PageStoryRoots | undefined) => {
+    for (const root of [story?.default, story?.first, story?.even]) {
+      if (root) roots.add(root);
+    }
+  };
+  addStory(settings.headerRoots);
+  addStory(settings.footerRoots);
+  for (const section of settings.sections ?? []) {
+    addStory(section.headerRoots);
+    addStory(section.footerRoots);
+  }
+  return roots;
+};
+
+export const MIN_NARROWED_WIDTH = 360;
+
+/** Page margin dimensions in twips (twentieths of a point) or CSS unit strings. */
+export type Margins = {
+  bottom?: number | string;
+  footer?: number | string;
+  gutter?: number | string;
+  header?: number | string;
+  left?: number | string;
+  right?: number | string;
+  top?: number | string;
+};
+
+/** Page width and height in twips (twentieths of a point) or CSS unit strings. */
+export type PageSize = {
+  height?: number | string;
+  width?: number | string;
+};
+
+const DEFAULT_MARGINS: ResolvedMargins = {
+  bottom: 1440,
+  footer: 720,
+  gutter: 0,
+  header: 720,
+  left: 1440,
+  right: 1440,
+  top: 1440,
+};
+
+export const resolvePageLayoutContext = (
+  options: Readonly<{
+    margins?: Margins;
+    orientation?: 'landscape' | 'portrait';
+    pageSettings?: PageSettings;
+    pageSize?: PageSize;
+  }>
+) => {
+  const { margins: overrides, pageSize, pageSettings } = options;
+  const explicit = overrides ? { ...DEFAULT_MARGINS } : undefined;
+  if (overrides && explicit) {
+    for (const key of Object.keys(explicit) as Array<keyof Margins>) {
+      explicit[key] = parseTwipUnit(overrides[key], explicit[key], true);
+    }
+  }
+  const orientation =
+    options.orientation ?? pageSettings?.orientation ?? 'portrait';
+  const width = parseTwipUnit(pageSize?.width, PRESET_TWIPS.letter.width);
+  const height = parseTwipUnit(pageSize?.height, PRESET_TWIPS.letter.height);
+  const dims =
+    orientation === 'portrait'
+      ? { pageWidth: width, pageHeight: height }
+      : { pageWidth: height, pageHeight: width };
+  const resolvedSections = pageSettings
+    ? resolveDocxSectionsFromPageSettings(
+        pageSettings,
+        {
+          margins: explicit,
+          orientation,
+          ...(pageSize ? dims : {}),
+        },
+        DEFAULT_MARGINS
+      )
+    : undefined;
+  const first = resolvedSections?.[0];
+  const { pageWidth, pageHeight } = first ?? dims;
+  const margins = first?.margins ?? explicit ?? { ...DEFAULT_MARGINS };
+  return {
+    availableDocumentSpace: Math.max(
+      MIN_NARROWED_WIDTH,
+      pageWidth - margins.left - margins.right
+    ),
+    margins,
+    orientation: first?.orientation ?? options.orientation ?? 'portrait',
+    pageHeight,
+    pageWidth,
+    resolvedSections,
+  };
+};
+
+const marginsToTwips = (
+  margins: PageMargins,
+  fallback: ResolvedMargins,
+  headerMarginPx?: number,
+  footerMarginPx?: number
+): ResolvedMargins => {
+  const side = (key: 'bottom' | 'left' | 'right' | 'top') =>
+    pixelToTwip(typeof margins === 'number' ? margins : margins[key]);
+  return {
+    ...fallback,
+    bottom: side('bottom'),
+    left: side('left'),
+    right: side('right'),
+    top: side('top'),
+    header:
+      headerMarginPx === undefined
+        ? fallback.header
+        : pixelToTwip(headerMarginPx),
+    footer:
+      footerMarginPx === undefined
+        ? fallback.footer
+        : pixelToTwip(footerMarginPx),
+  };
+};
+
+const PRESET_TWIPS: Readonly<
+  Record<PagePreset, Readonly<{ height: number; width: number }>>
+> = {
+  a3: { height: 23_811, width: 16_838 },
+  a4: { height: 16_838, width: 11_906 },
+  a5: { height: 11_906, width: 8391 },
+  b4: { height: 20_013, width: 14_173 },
+  b5: { height: 14_173, width: 9978 },
+  executive: { height: 15_120, width: 10_440 },
+  folio: { height: 18_720, width: 12_240 },
+  legal: { height: 20_160, width: 12_240 },
+  letter: { height: 15_840, width: 12_240 },
+  statement: { height: 12_240, width: 7920 },
+  tabloid: { height: 24_480, width: 15_840 },
+};
+
+const orientPage = (w: number, h: number, orientation: PageOrientation) =>
+  (orientation === 'landscape' && h > w) ||
+  (orientation === 'portrait' && w > h)
+    ? { height: w, width: h }
+    : { height: h, width: w };
+
+const sizeToTwips = (
+  preset: PagePreset,
+  size: PageSizePx | undefined,
+  orientation: PageOrientation
+): Readonly<{ height: number; width: number }> => {
+  const presetDims = Object.hasOwn(PRESET_TWIPS, preset)
+    ? PRESET_TWIPS[preset]
+    : PRESET_TWIPS.letter;
+  const w = size ? pixelToTwip(size.widthPx) : presetDims.width;
+  const h = size ? pixelToTwip(size.heightPx) : presetDims.height;
+  return orientPage(w, h, orientation);
+};
+
+/** Resolve `PageSettings` (plus optional top-level export overrides) into ordered OOXML sections. */
+const resolveDocxSectionsFromPageSettings = (
+  settings: PageSettings,
+  overrides: Readonly<{
+    margins?: ResolvedMargins;
+    orientation?: PageOrientation;
+    pageHeight?: number;
+    pageWidth?: number;
+  }>,
+  fallbackMargins: ResolvedMargins
+): readonly ResolvedDocxSection[] => {
+  const baseOrientation: PageOrientation =
+    overrides.orientation ?? settings.orientation ?? 'portrait';
+  const baseDims =
+    overrides.pageWidth !== undefined && overrides.pageHeight !== undefined
+      ? { height: overrides.pageHeight, width: overrides.pageWidth }
+      : sizeToTwips(settings.preset, settings.size, baseOrientation);
+  const baseMargins =
+    overrides.margins ??
+    marginsToTwips(
+      settings.margins,
+      fallbackMargins,
+      settings.headerMarginPx,
+      settings.footerMarginPx
+    );
+
+  const rawSections = settings.sections?.length ? settings.sections : [{}];
+  let prevHeaderRoots: PageSettings['headerRoots'] = settings.headerRoots;
+  let prevFooterRoots: PageSettings['footerRoots'] = settings.footerRoots;
+
+  return rawSections.map((section, index) => {
+    const orientation = section.orientation ?? baseOrientation;
+    const preset = section.preset ?? settings.preset;
+    const dims =
+      section.size !== undefined || section.preset !== undefined
+        ? sizeToTwips(preset, section.size ?? settings.size, orientation)
+        : section.orientation !== undefined
+          ? overrides.pageWidth !== undefined &&
+            overrides.pageHeight !== undefined
+            ? orientPage(overrides.pageWidth, overrides.pageHeight, orientation)
+            : sizeToTwips(preset, settings.size, orientation)
+          : baseDims;
+    const secHeaderMarginPx = section.headerMarginPx ?? settings.headerMarginPx;
+    const secFooterMarginPx = section.footerMarginPx ?? settings.footerMarginPx;
+    const margins =
+      section.margins !== undefined ||
+      section.headerMarginPx !== undefined ||
+      section.footerMarginPx !== undefined
+        ? marginsToTwips(
+            section.margins ?? settings.margins,
+            fallbackMargins,
+            secHeaderMarginPx,
+            secFooterMarginPx
+          )
+        : baseMargins;
+    const columns = section.columns ?? settings.columns;
+    const differentFirstPage =
+      section.differentFirstPage ?? settings.differentFirstPage;
+    const storyRoots = (
+      specific: PageStoryRoots | undefined,
+      defaults: PageStoryRoots | undefined,
+      prev: PageStoryRoots | undefined,
+      link: boolean | undefined
+    ) => {
+      if (specific || (index > 0 && link === false)) return specific;
+      return index > 0 && link === true ? prev : defaults;
+    };
+    const headerRoots = storyRoots(
+      section.headerRoots,
+      settings.headerRoots,
+      prevHeaderRoots,
+      section.linkHeaderToPrevious
+    );
+    const footerRoots = storyRoots(
+      section.footerRoots,
+      settings.footerRoots,
+      prevFooterRoots,
+      section.linkFooterToPrevious
+    );
+    prevHeaderRoots = headerRoots;
+    prevFooterRoots = footerRoots;
+    const pageNumbering = section.pageNumbering ?? settings.pageNumbering;
+    return {
+      ...(index < rawSections.length - 1 &&
+      section.afterBlockIndex !== undefined
+        ? { afterBlockIndex: section.afterBlockIndex }
+        : {}),
+      ...(section.breakType ? { breakType: section.breakType } : {}),
+      ...(columns ? { columns } : {}),
+      ...(differentFirstPage ? { differentFirstPage: true } : {}),
+      ...(footerRoots ? { footerRoots } : {}),
+      ...(headerRoots ? { headerRoots } : {}),
+      margins,
+      orientation,
+      pageHeight: dims.height,
+      ...(pageNumbering ? { pageNumbering } : {}),
+      pageWidth: dims.width,
+    };
+  });
+};
+
 export {
   normalizeWatermarkConfig,
   type PageLineNumbersConfig,
   type PageWatermarkConfig,
 };
-export {
-  collectPageLayoutStoryRoots,
-  encodeDocumentPageSettingsRecord,
-  hasTopLevelSectionBreakNodes,
-  PX_TO_TWIPS,
-  readDocumentPageSettings,
-  resolveDocxPageSettingsForNodes,
-  resolveDocxSectionsFromPageSettings,
-  SHARED_STATE_RECORD_SET,
-  type ResolvedDocxSection,
-} from './pageLayoutExport.internal';
 
-const A4_WIDTH_PX = 794;
-const A4_HEIGHT_PX = 1123;
-const LETTER_WIDTH_PX = 816;
-const LETTER_HEIGHT_PX = 1056;
 const PRESET_TOLERANCE_PX = 4;
 
 export type ParsedWordSection = Readonly<{
@@ -73,10 +473,10 @@ export type ParsedWordSection = Readonly<{
 }>;
 
 const parseTwipsAttr = (
-  el: XmlElement | undefined,
+  element: XmlElement | undefined,
   local: string
 ): number | undefined => {
-  const raw = wordAttr(el, local);
+  const raw = wordAttr(element, local);
 
   if (raw === undefined) return undefined;
   const parsed = Number.parseInt(raw, 10);
@@ -84,7 +484,7 @@ const parseTwipsAttr = (
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 };
 
-const twipsToPx = (twips: number): number => Math.round(twips / PX_TO_TWIPS);
+const twipsToPx = (twips: number): number => Math.round(twipToPixel(twips));
 
 const matchesDimensions = (
   wPx: number,
@@ -97,7 +497,6 @@ const matchesDimensions = (
   (Math.abs(wPx - targetH) <= PRESET_TOLERANCE_PX &&
     Math.abs(hPx - targetW) <= PRESET_TOLERANCE_PX);
 
-/** Parse one Word `<w:sectPr>` element into normalized layout metrics and part targets. */
 const readWordLineNumbers = (
   lnNumType: XmlElement | undefined
 ): PageLineNumbersConfig | undefined => {
@@ -124,162 +523,236 @@ const readWordLineNumbers = (
   };
 };
 
+type SectionProperties = {
+  breakValue?: string;
+  columns?: PageColumns;
+  differentFirstPage?: boolean;
+  lineNumbers?: PageLineNumbersConfig;
+  pageNumbering?: PageNumbering;
+  pageSize?: XmlElement;
+  margins?: XmlElement;
+  hasUnequalCols?: boolean;
+  nonDecimal?: boolean;
+};
+type SectionOutput = ResolvedDocxSection & {
+  lineNumbers?: PageLineNumbersConfig;
+};
+
+const sectionRows: ReadonlyArray<DocxRow<SectionProperties, SectionOutput>> = [
+  [
+    'type',
+    (node, out) => {
+      out.breakValue = wordAttr(node, 'val');
+    },
+    ({ breakType }, tag) =>
+      breakType ? el(tag, { 'w:val': breakType }) : undefined,
+  ],
+  [
+    'pgSz',
+    (node, out) => {
+      out.pageSize = node;
+    },
+    (v, tag) =>
+      el(tag, {
+        'w:h': v.pageHeight,
+        'w:orient': v.orientation,
+        'w:w': v.pageWidth,
+      }),
+  ],
+  [
+    'pgMar',
+    (node, out) => {
+      out.margins = node;
+    },
+    ({ margins: m }, tag) =>
+      el(tag, {
+        'w:bottom': m.bottom,
+        'w:footer': m.footer,
+        'w:gutter': m.gutter,
+        'w:header': m.header,
+        'w:left': m.left,
+        'w:right': m.right,
+        'w:top': m.top,
+      }),
+  ],
+  [
+    'lnNumType',
+    (node, out) => {
+      out.lineNumbers = readWordLineNumbers(node);
+    },
+    ({ lineNumbers }, tag) => {
+      if (!lineNumbers?.enabled) return undefined;
+      const start = Math.max(1, Math.round(lineNumbers.start) || 1);
+      return el(tag, {
+        'w:countBy': Math.max(
+          1,
+          Math.min(100, Math.round(lineNumbers.step) || 1)
+        ),
+        'w:restart': lineNumbers.restart,
+        'w:start': start > 1 ? start - 1 : undefined,
+      });
+    },
+  ],
+  [
+    'pgNumType',
+    (node, out) => {
+      const startAt = parseTwipsAttr(node, 'start');
+      if (startAt !== undefined && startAt <= 99_999) {
+        out.pageNumbering = { startAt };
+      }
+      out.nonDecimal = (wordAttr(node, 'fmt') ?? 'decimal') !== 'decimal';
+    },
+    ({ pageNumbering }, tag) =>
+      pageNumbering?.startAt === undefined
+        ? undefined
+        : el(tag, { 'w:start': pageNumbering.startAt }),
+  ],
+  [
+    'cols',
+    (node, out) => {
+      const count = Number.parseInt(wordAttr(node, 'num') ?? '1', 10);
+      const space = parseTwipsAttr(node, 'space');
+      const sep = wordAttr(node, 'sep');
+      out.hasUnequalCols =
+        ['0', 'false', 'off'].includes(
+          wordAttr(node, 'equalWidth')?.toLowerCase() ?? ''
+        ) || xmlChildElements(node).some((c) => isWordElement(c, 'col'));
+      if (count >= 2 && count <= 12) {
+        const separator =
+          sep === '1' || sep === 'true'
+            ? true
+            : sep === '0' || sep === 'false'
+              ? false
+              : undefined;
+        out.columns = {
+          count,
+          ...(separator !== undefined ? { separator } : {}),
+          ...(space !== undefined ? { spacePx: twipsToPx(space) } : {}),
+        };
+      }
+    },
+    ({ columns }, tag) =>
+      columns && columns.count >= 2
+        ? el(tag, {
+            'w:num': columns.count,
+            'w:sep': columns.separator ? '1' : undefined,
+            'w:space':
+              columns.spacePx === undefined
+                ? undefined
+                : pixelToTwip(columns.spacePx),
+          })
+        : undefined,
+  ],
+  [
+    'titlePg',
+    (node, out) => {
+      out.differentFirstPage = !['0', 'false', 'off'].includes(
+        wordAttr(node, 'val')?.toLowerCase() ?? ''
+      );
+    },
+    ({ differentFirstPage }, tag) => (differentFirstPage ? el(tag) : undefined),
+  ],
+];
+
+export const writeSectionProperties = (
+  section: ResolvedDocxSection,
+  lineNumbers: PageLineNumbersConfig | undefined
+) => encodeRows(sectionRows, { ...section, lineNumbers });
+
 export const parseWordSectionProperties = (
   sectPr: XmlElement,
   relTargetById: ReadonlyMap<string, string>,
   afterBlockIndex?: number
 ): ParsedWordSection => {
-  const pgSz = wordChild(sectPr, 'pgSz');
-  const pgMar = wordChild(sectPr, 'pgMar');
-  const colsEl = wordChild(sectPr, 'cols');
-  const typeEl = wordChild(sectPr, 'type');
-  const titlePg = wordChild(sectPr, 'titlePg');
+  const {
+    breakValue,
+    columns,
+    differentFirstPage,
+    lineNumbers,
+    pageNumbering,
+    pageSize,
+    margins: pgMar,
+    hasUnequalCols,
+    nonDecimal,
+  } = decodeRows(sectionRows, sectPr, {});
   const hasSectPrChange = wordChild(sectPr, 'sectPrChange') !== undefined;
-
-  const wTwips = parseTwipsAttr(pgSz, 'w') ?? 12_240;
-  const hTwips = parseTwipsAttr(pgSz, 'h') ?? 15_840;
-  const orientAttr = wordAttr(pgSz, 'orient');
+  const w = parseTwipsAttr(pageSize, 'w') ?? PRESET_TWIPS.letter.width;
+  const h = parseTwipsAttr(pageSize, 'h') ?? PRESET_TWIPS.letter.height;
+  const orient = wordAttr(pageSize, 'orient');
   const orientation: PageOrientation =
-    orientAttr === 'landscape' || (orientAttr !== 'portrait' && wTwips > hTwips)
+    orient === 'landscape' || (orient !== 'portrait' && w > h)
       ? 'landscape'
       : 'portrait';
-  const wPx = twipsToPx(wTwips);
-  const hPx = twipsToPx(hTwips);
-  const isA4 = matchesDimensions(wPx, hPx, A4_WIDTH_PX, A4_HEIGHT_PX);
-  const isLetter = matchesDimensions(
-    wPx,
-    hPx,
-    LETTER_WIDTH_PX,
-    LETTER_HEIGHT_PX
-  );
-  const preset: PagePreset = isA4 ? 'a4' : 'letter';
-  const size: PageSizePx | undefined =
-    isA4 || isLetter ? undefined : { heightPx: hPx, widthPx: wPx };
-
-  const topPx = twipsToPx(parseTwipsAttr(pgMar, 'top') ?? 1440);
-  const rightPx = twipsToPx(parseTwipsAttr(pgMar, 'right') ?? 1440);
-  const bottomPx = twipsToPx(parseTwipsAttr(pgMar, 'bottom') ?? 1440);
-  const leftPx = twipsToPx(parseTwipsAttr(pgMar, 'left') ?? 1440);
-  const margins: PageMargins =
-    topPx === rightPx && rightPx === bottomPx && bottomPx === leftPx
-      ? topPx
-      : { bottom: bottomPx, left: leftPx, right: rightPx, top: topPx };
-
-  const unsupportedFeatures: Array<
-    Readonly<{ feature: string; lossy: boolean; message: string }>
-  > = [];
-  let columns: PageColumns | undefined;
-
-  if (colsEl) {
-    const numRaw = wordAttr(colsEl, 'num');
-    const count = numRaw ? Number.parseInt(numRaw, 10) : 1;
-    const spaceTwips = parseTwipsAttr(colsEl, 'space');
-    const sepAttr = wordAttr(colsEl, 'sep');
-    const equalWidthAttr = wordAttr(colsEl, 'equalWidth')?.toLowerCase();
-    const hasUnequalCols =
-      equalWidthAttr === '0' ||
-      equalWidthAttr === 'false' ||
-      equalWidthAttr === 'off' ||
-      xmlChildElements(colsEl).some((c) => isWordElement(c, 'col'));
-
-    if (hasUnequalCols) {
-      unsupportedFeatures.push({
-        feature: 'section-columns',
-        lossy: true,
-        message: 'DOCX unequal section column widths were omitted.',
-      });
-    }
-    const separator =
-      sepAttr === '1' || sepAttr === 'true'
-        ? true
-        : sepAttr === '0' || sepAttr === 'false'
-          ? false
-          : undefined;
-
-    if (Number.isSafeInteger(count) && count >= 2 && count <= 12) {
-      columns = {
-        count,
-        ...(separator !== undefined ? { separator } : {}),
-        ...(spaceTwips !== undefined ? { spacePx: twipsToPx(spaceTwips) } : {}),
-      };
-    }
-  }
-
-  const breakVal = wordAttr(typeEl, 'val');
-  const breakType: PageSectionBreak | undefined =
-    breakVal === 'continuous' ||
-    breakVal === 'evenPage' ||
-    breakVal === 'nextPage' ||
-    breakVal === 'oddPage'
-      ? breakVal
+  const widthPx = twipsToPx(w);
+  const heightPx = twipsToPx(h);
+  const matches = (paper: PagePreset) =>
+    matchesDimensions(
+      widthPx,
+      heightPx,
+      twipsToPx(PRESET_TWIPS[paper].width),
+      twipsToPx(PRESET_TWIPS[paper].height)
+    );
+  const preset = matches('a4') ? 'a4' : 'letter';
+  const size =
+    preset === 'a4' || matches('letter') ? undefined : { heightPx, widthPx };
+  const margin = (side: 'top' | 'left' | 'bottom' | 'right') =>
+    twipsToPx(parseTwipsAttr(pgMar, side) ?? DEFAULT_MARGINS[side]);
+  const top = margin('top');
+  const bottom = margin('bottom');
+  const left = margin('left');
+  const right = margin('right');
+  const margins =
+    top === bottom && top === right && top === left
+      ? top
+      : { bottom, left, right, top };
+  const unsupportedFeatures: Array<{
+    feature: string;
+    lossy: boolean;
+    message: string;
+  }> = [];
+  const omit = (feature: string, message: string, lossy = false) => {
+    unsupportedFeatures.push({ feature, lossy, message });
+  };
+  const breakType =
+    breakValue === 'continuous' ||
+    breakValue === 'evenPage' ||
+    breakValue === 'nextPage' ||
+    breakValue === 'oddPage'
+      ? breakValue
       : undefined;
-
-  if (breakVal && !breakType) {
-    unsupportedFeatures.push({
-      feature: 'section-break',
-      lossy: true,
-      message: `DOCX section break type "${breakVal}" was omitted.`,
-    });
+  if (hasUnequalCols) {
+    omit(
+      'section-columns',
+      'DOCX unequal section column widths were omitted.',
+      true
+    );
   }
-
-  const titlePgVal = wordAttr(titlePg, 'val')?.toLowerCase();
-  const differentFirstPage =
-    titlePg !== undefined &&
-    titlePgVal !== '0' &&
-    titlePgVal !== 'false' &&
-    titlePgVal !== 'off'
-      ? true
-      : undefined;
-
+  if (breakValue && !breakType) {
+    omit(
+      'section-break',
+      `DOCX section break type "${breakValue}" was omitted.`,
+      true
+    );
+  }
   if (wordChild(sectPr, 'pgBorders')) {
-    unsupportedFeatures.push({
-      feature: 'page-borders',
-      lossy: false,
-      message: 'DOCX section page borders were omitted.',
-    });
+    omit('page-borders', 'DOCX section page borders were omitted.');
   }
-  const lineNumbers = readWordLineNumbers(wordChild(sectPr, 'lnNumType'));
-  const pgNumType = wordChild(sectPr, 'pgNumType');
-  const pgNumStartRaw = wordAttr(pgNumType, 'start');
-  const pgNumStart =
-    pgNumStartRaw !== undefined
-      ? Number.parseInt(pgNumStartRaw, 10)
-      : undefined;
-  const pageNumbering: PageNumbering | undefined =
-    pgNumStart !== undefined &&
-    Number.isSafeInteger(pgNumStart) &&
-    pgNumStart >= 0 &&
-    pgNumStart <= 99_999
-      ? { startAt: pgNumStart }
-      : undefined;
-
-  if (
-    pgNumType &&
-    wordAttr(pgNumType, 'fmt') !== undefined &&
-    wordAttr(pgNumType, 'fmt') !== 'decimal'
-  ) {
-    unsupportedFeatures.push({
-      feature: 'page-numbering',
-      lossy: false,
-      message: 'DOCX section page numbering format was omitted.',
-    });
+  if (nonDecimal) {
+    omit('page-numbering', 'DOCX section page numbering format was omitted.');
   }
-  const vAlign = wordChild(sectPr, 'vAlign');
-  const vAlignVal = wordAttr(vAlign, 'val')?.toLowerCase();
-
-  if (vAlignVal && vAlignVal !== 'top') {
-    unsupportedFeatures.push({
-      feature: 'section-vertical-align',
-      lossy: false,
-      message: 'DOCX section vertical alignment was omitted.',
-    });
+  const align = wordAttr(wordChild(sectPr, 'vAlign'), 'val')?.toLowerCase();
+  if (align && align !== 'top') {
+    omit(
+      'section-vertical-align',
+      'DOCX section vertical alignment was omitted.'
+    );
   }
   if (hasSectPrChange) {
-    unsupportedFeatures.push({
-      feature: 'section-properties-change',
-      lossy: true,
-      message: 'DOCX tracked section property change was omitted.',
-    });
+    omit(
+      'section-properties-change',
+      'DOCX tracked section property change was omitted.',
+      true
+    );
   }
 
   const headerParts: { default?: string; even?: string; first?: string } = {};

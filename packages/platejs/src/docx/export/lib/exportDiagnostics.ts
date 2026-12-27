@@ -15,6 +15,7 @@ import {
   type ListStyleScheme,
   resolveElementListStyle,
 } from '../../internal/listAndTableHelpers.internal';
+import { toWordLevelRules, toWordLvlText } from '../../internal/numbering';
 import {
   type EditorDocumentValue,
   getPlateRuntime,
@@ -24,7 +25,6 @@ import type {
   CapturedExportSnapshot,
   ExportCaptureContext,
 } from './exportTypes';
-import { toWordLevelRules, toWordLvlText } from './ooxmlNumbering';
 
 export const getListStyleScheme = (
   editor: Editor,

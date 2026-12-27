@@ -1,9 +1,12 @@
 import { docxLossyContent } from '../../internal/diagnostics';
-import type { DocxListItem } from '../../internal/readDocxNumbering';
+import type { DocxListItem } from '../../internal/numbering';
 import type { DocxRawBodySpan } from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic } from '../../internal/types';
+import { readWordColor } from '../../internal/wordProperties';
 import {
   isWordElement,
+  revisionMode,
+  type RevisionWrapperKind,
   wordAttr,
   xmlChildElements,
   xmlGetAttribute,
@@ -18,27 +21,7 @@ import {
   type ReadWordStoryOptions,
   type WordInlineNode,
 } from './readWordTypes';
-import {
-  readWordColor,
-  type WordDroppedFeature,
-} from './wordStyleClassify.internal';
-import type { WordStyleIndex } from './wordStyles';
-
-export type RevisionWrapperKind = 'del' | 'ins' | 'moveFrom' | 'moveTo';
-
-const REVISION_WRAPPER_KINDS = new Set<string>([
-  'del',
-  'ins',
-  'moveFrom',
-  'moveTo',
-]);
-
-export const readRevisionWrapperKind = (
-  el: XmlElement
-): RevisionWrapperKind | undefined =>
-  isWordElement(el) && REVISION_WRAPPER_KINDS.has(el.local)
-    ? (el.local as RevisionWrapperKind)
-    : undefined;
+import type { WordDroppedFeature, WordStyleIndex } from './wordStyles';
 
 export interface ReadWordStoryContext extends ReadWordImageContext {
   activeBookmarks: Map<string, string>;
@@ -250,7 +233,7 @@ export const registerRevisionWrapper = (
   return revId
     ? {
         id: revId,
-        mode: kind === 'ins' || kind === 'moveTo' ? 'insert' : 'delete',
+        mode: revisionMode(kind),
       }
     : null;
 };

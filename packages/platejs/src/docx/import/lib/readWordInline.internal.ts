@@ -1,8 +1,14 @@
 import { docxUnsupportedContent } from '../../internal/diagnostics';
 import { dequal } from '../../internal/plateAdapter.internal';
-import { isAllowedDynamicWordFieldInstruction } from '../../internal/wordFields';
+import {
+  commentBoundary,
+  hyperlinkDestination,
+  isAllowedDynamicWordFieldInstruction,
+} from '../../internal/wordFields';
 import { ommlElementToTex } from '../../internal/wordMath';
 import {
+  wordValue,
+  readRevisionWrapperKind,
   isWordElement,
   wordAttr,
   wordChild,
@@ -16,7 +22,6 @@ import {
   handleBookmarkElement,
   handleMoveRangeElement,
   pushHyperlinkInlines,
-  readRevisionWrapperKind,
   recordConsumedElement,
   registerRevision,
   registerRevisionWrapper,
@@ -27,17 +32,14 @@ import {
   findCheckboxInSdtPr,
   isMathEl,
   MC_NS,
-  relIdAttr,
   type FieldState,
 } from './readWordHelpers';
 import {
   extractRunContent,
   handleAlternateContentInRun,
-} from './readWordRun.internal';
-import {
   activeFieldTarget,
   inActiveHyperlinkField,
-} from './readWordRunFields.internal';
+} from './readWordRun.internal';
 import type { WordInlineNode } from './readWordTypes';
 import type { ResolvedParagraphStyle } from './wordStyles';
 
@@ -53,14 +55,10 @@ const readMathElement = (
     const id = wordAttr(node, 'id');
 
     if (!id) continue;
-    if (node.local === 'commentRangeStart') {
-      out.push({ id, kind: 'commentStart', revisions: currentRevisions(ctx) });
-    } else if (node.local === 'commentRangeEnd') {
-      trailingComments.push({
-        id,
-        kind: 'commentEnd',
-        revisions: currentRevisions(ctx),
-      });
+    const kind = commentBoundary(node);
+    if (kind) {
+      const target = kind === 'commentStart' ? out : trailingComments;
+      target.push({ id, kind, revisions: currentRevisions(ctx) });
     } else if (node.local === 'commentReference') {
       ctx.referencedComments.add(id);
     }
@@ -117,17 +115,13 @@ export const readInlineContainer = (
       continue;
     }
 
-    if (
-      isWordElement(child, 'commentRangeStart') ||
-      isWordElement(child, 'commentRangeEnd')
-    ) {
+    const boundary = commentBoundary(child);
+    if (boundary) {
       const id = wordAttr(child, 'id');
-
       if (id) {
         activeFieldTarget(out, fieldState).push({
           id,
-          kind:
-            child.local === 'commentRangeStart' ? 'commentStart' : 'commentEnd',
+          kind: boundary,
           revisions: currentRevisions(ctx),
         });
       }
@@ -237,15 +231,7 @@ export const readInlineContainer = (
     }
 
     if (isWordElement(child, 'hyperlink')) {
-      const rId = relIdAttr(child);
-      const anchor = wordAttr(child, 'anchor');
-      const baseUrl = rId ? ctx.hyperlinks.get(rId) : undefined;
-      const url =
-        baseUrl && anchor
-          ? baseUrl.includes('#')
-            ? baseUrl
-            : `${baseUrl}#${anchor}`
-          : (baseUrl ?? (anchor ? `#${anchor}` : ''));
+      const url = hyperlinkDestination(child, ctx.hyperlinks);
       const linkChildren: WordInlineNode[] = [];
 
       readInlineContainer(
@@ -309,7 +295,7 @@ export const readInlineContainer = (
         });
         continue;
       }
-      const sdtTag = wordAttr(wordChild(sdtPr, 'tag'), 'val');
+      const sdtTag = wordValue(sdtPr, 'tag');
       const sdtContent = wordChild(child, 'sdtContent');
 
       if (sdtTag?.startsWith('editor:mention:') && sdtContent) {

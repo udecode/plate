@@ -1,11 +1,13 @@
 import {
   contentTypeFor,
   type DocxContentTypeIndex,
+  type PartImageRelationship,
 } from '../../internal/packageParts';
 import { detectRasterType } from '../../internal/sourceEligibility';
 import type { DocxImportLimits } from '../../internal/types';
 import { bytesToBase64, emuToPx } from '../../internal/units';
 import {
+  relIdAttr,
   RELATIONSHIPS_NAMESPACE,
   STRICT_RELATIONSHIPS_NAMESPACE,
   xmlChildElements,
@@ -13,12 +15,10 @@ import {
   xmlGetAttribute,
   type XmlElement,
 } from '../../internal/xmlTree';
-import type { PartImageRelationship } from './opcRelationships';
 import {
   DRAWING_NS_SET,
   OFFICE_VML_NS,
   PIC_NS_SET,
-  relIdAttr,
   VML_NS,
   WP_NS_SET,
 } from './readWordHelpers';

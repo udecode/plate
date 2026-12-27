@@ -1,18 +1,229 @@
-import { el, type XmlChild, type XmlRaw } from '../../internal/xmlWriter';
+import { parseCssColorToHex } from '../../internal/colors';
+import { buildNumPrXml } from '../../internal/numbering';
+import { dequal } from '../../internal/plateAdapter.internal';
+import { pixelToTwip, pointToTwip } from '../../internal/units';
+import { bookmarkStart, bookmarkEnd } from '../../internal/wordFields';
+import {
+  writeParagraphLayout,
+  writeParagraphFlow,
+  writeTabStops,
+} from '../../internal/wordProperties';
+import {
+  wordVal,
+  el,
+  type XmlChild,
+  type XmlRaw,
+} from '../../internal/xmlTree';
 import type { CompiledParagraph } from './compileAst';
 import {
-  mergeRunStyles,
   type ListPlacement,
   type OoxmlBuildContext,
   type ScopeContext,
+  mergeRunStyles,
 } from './ooxmlContext.internal';
 import { buildInlinesXml } from './ooxmlInlineRuns.internal';
-import {
-  buildParagraphPropertiesXml,
-  paragraphStylePresetOf,
-} from './ooxmlParagraphProps.internal';
 import type { ReviewRun } from './reviewProjection';
-import type { DocxRunStyle } from './styles';
+import type {
+  DocxExportStyles,
+  DocxParagraphStyle,
+  DocxRunStyle,
+} from './styles';
+
+const validNum = (
+  value: number | undefined,
+  mode: 'gt0' | 'gte0' | 'nz'
+): value is number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  (mode === 'gt0' ? value > 0 : mode === 'gte0' ? value >= 0 : value !== 0);
+
+const twipPx = (value: number | undefined, mode: 'gt0' | 'gte0' | 'nz') =>
+  validNum(value, mode) ? pixelToTwip(value) : undefined;
+
+const twipPt = (value: number | undefined, mode: 'gt0' | 'gte0' | 'nz') =>
+  validNum(value, mode) ? pointToTwip(value) : undefined;
+
+const lineTwips = (value: number | undefined) =>
+  validNum(value, 'gt0') ? Math.round(value * 240) : undefined;
+
+const paragraphStylePresetOf = (
+  styles: DocxExportStyles | undefined,
+  block: CompiledParagraph,
+  isTaskChecked: boolean
+): DocxParagraphStyle | undefined => {
+  if (block.isCodeBlock) return styles?.codeBlock;
+  if (block.style === 'Quote') return styles?.blockquote;
+  const basePreset = block.style?.startsWith('Heading')
+    ? styles?.headings?.[Number(block.style.slice(7)) as 1 | 2 | 3 | 4 | 5 | 6]
+    : styles?.body;
+
+  if (isTaskChecked && styles?.taskChecked) {
+    return {
+      ...basePreset,
+      ...styles.taskChecked,
+      run: { ...basePreset?.run, ...styles.taskChecked.run },
+    };
+  }
+
+  return basePreset;
+};
+
+const buildStructureRevisionPPrChange = (
+  ctx: OoxmlBuildContext,
+  block: CompiledParagraph,
+  listPlacement: ListPlacement | undefined
+): XmlChild => {
+  if (!block.structureRevision) return null;
+  const prevListPlacement = block.previousListItem
+    ? block.listItem && dequal(block.previousListItem, block.listItem)
+      ? listPlacement
+      : ctx.numbering.allocateStatic(block.previousListItem)
+    : undefined;
+  return el('w:pPrChange', ctx.revisionAttrs(block.structureRevision), [
+    el('w:pPr', undefined, [
+      block.previousStyle && block.previousStyle !== 'Normal'
+        ? wordVal('pStyle', block.previousStyle)
+        : null,
+      prevListPlacement ? buildNumPrXml(prevListPlacement) : null,
+      ...writeParagraphLayout({
+        before: twipPx(block.previousSpaceBeforePx, 'gte0'),
+        after: twipPx(block.previousSpaceAfterPx, 'gte0'),
+        line: lineTwips(block.previousLineHeight),
+        left: prevListPlacement
+          ? undefined
+          : twipPx(block.previousIndentPx, 'gt0'),
+        right: twipPx(block.previousIndentEndPx, 'gt0'),
+        firstLine: prevListPlacement
+          ? undefined
+          : twipPx(block.previousFirstLineIndentPx, 'nz'),
+        align: block.previousAlign,
+      }),
+    ]),
+  ]);
+};
+
+const buildParagraphPropertiesXml = (
+  ctx: OoxmlBuildContext,
+  block: CompiledParagraph,
+  scope: ScopeContext,
+  preset: DocxParagraphStyle | undefined,
+  effectiveStyle: string | undefined,
+  listPlacement: ListPlacement | undefined,
+  paragraphMarkReviewRun: ReviewRun | undefined
+): XmlChild[] => {
+  const { styles } = ctx;
+  const effectiveAlign = block.align ?? scope.align ?? preset?.align;
+  const effectiveLineHeight =
+    block.lineHeight ??
+    scope.lineHeight ??
+    (preset === styles?.body ? undefined : preset?.lineHeight);
+  const pPrChildren: XmlChild[] = [
+    effectiveStyle && effectiveStyle !== 'Normal'
+      ? wordVal('pStyle', effectiveStyle)
+      : null,
+    ...writeParagraphFlow(block),
+    listPlacement ? buildNumPrXml(listPlacement) : null,
+  ].filter((child) => child !== null);
+
+  const codeBg = block.isCodeBlock
+    ? parseCssColorToHex(styles?.codeBlock?.backgroundColor)
+    : undefined;
+
+  if (codeBg) {
+    const edgeAttrs = {
+      'w:color': 'FFFFFF',
+      'w:space': '3',
+      'w:sz': '0',
+      'w:val': 'single',
+    };
+
+    pPrChildren.push(
+      el(
+        'w:pBdr',
+        undefined,
+        ['top', 'left', 'bottom', 'right'].map((side) =>
+          el(`w:${side}`, edgeAttrs)
+        )
+      ),
+      el('w:shd', { 'w:fill': codeBg, 'w:val': 'clear' })
+    );
+  }
+  if (block.tabStops && block.tabStops.length > 0) {
+    pPrChildren.push(writeTabStops(block.tabStops));
+  }
+
+  const presetOwnsMargins =
+    preset !== styles?.body &&
+    effectiveStyle !== 'Quote' &&
+    !effectiveStyle?.startsWith('Heading');
+  const inheritsBodyTextIndent =
+    !block.isCodeBlock &&
+    !block.style?.startsWith('Heading') &&
+    scope.paragraphStyle !== 'CommentText' &&
+    scope.paragraphStyle !== 'FootnoteText';
+  const rawTextIndent =
+    preset?.textIndentPt ??
+    (inheritsBodyTextIndent ? styles?.body?.textIndentPt : undefined);
+  pPrChildren.push(
+    ...writeParagraphLayout({
+      before:
+        twipPx(block.spaceBeforePx, 'gte0') ??
+        (presetOwnsMargins ? twipPt(preset?.marginTopPt, 'gte0') : undefined),
+      after:
+        twipPx(block.spaceAfterPx, 'gte0') ??
+        (presetOwnsMargins
+          ? twipPt(preset?.marginBottomPt, 'gte0')
+          : undefined),
+      line: lineTwips(effectiveLineHeight),
+      left: listPlacement ? undefined : twipPx(block.indentPx, 'gt0'),
+      right:
+        twipPx(block.indentEndPx, 'gt0') ??
+        twipPt(preset?.marginRightPt, 'gt0'),
+      firstLine: listPlacement
+        ? undefined
+        : (twipPx(block.firstLineIndentPx, 'nz') ??
+          twipPt(rawTextIndent, 'nz')),
+      align: effectiveAlign,
+    })
+  );
+
+  const paraMarkRun = paragraphMarkReviewRun ?? block.reviewRun;
+
+  if (block.paragraphBreakRevision) {
+    pPrChildren.push(
+      el('w:rPr', undefined, [
+        el(
+          block.paragraphBreakRevision.kind === 'del' ? 'w:del' : 'w:ins',
+          ctx.revisionAttrs(block.paragraphBreakRevision.revision)
+        ),
+      ])
+    );
+  } else if (
+    paraMarkRun &&
+    (paraMarkRun.insertionsOuterFirst.length > 0 || paraMarkRun.deletion)
+  ) {
+    const paraIns = paraMarkRun.insertionsOuterFirst.at(-1);
+
+    pPrChildren.push(
+      el('w:rPr', undefined, [
+        ...(paraIns ? [el('w:ins', ctx.revisionAttrs(paraIns))] : []),
+        ...(paraMarkRun.deletion
+          ? [el('w:del', ctx.revisionAttrs(paraMarkRun.deletion))]
+          : []),
+      ])
+    );
+  }
+
+  const pPrChangeXml = buildStructureRevisionPPrChange(
+    ctx,
+    block,
+    listPlacement
+  );
+
+  if (pPrChangeXml) pPrChildren.push(pPrChangeXml);
+
+  return pPrChildren;
+};
 
 export const buildParagraphXml = (
   ctx: OoxmlBuildContext,
@@ -114,36 +325,21 @@ export const buildParagraphXml = (
   const children: XmlChild[] = [
     pPrChildren.length > 0 ? el('w:pPr', undefined, pPrChildren) : null,
     ...reviewStarts.map((name) =>
-      el('w:bookmarkStart', {
-        'w:id': ctx.getReviewBookmarkId(name),
-        'w:name': name,
-      })
+      bookmarkStart(ctx.getReviewBookmarkId(name), name)
     ),
     headingBookmark
-      ? el('w:bookmarkStart', {
-          'w:id': headingBookmark.id,
-          'w:name': headingBookmark.name,
-        })
+      ? bookmarkStart(headingBookmark.id, headingBookmark.name)
       : null,
-    userBookmark
-      ? el('w:bookmarkStart', {
-          'w:id': userBookmark.id,
-          'w:name': userBookmark.name,
-        })
-      : null,
+    userBookmark ? bookmarkStart(userBookmark.id, userBookmark.name) : null,
     ...(leadingRuns ?? []),
     ...buildInlinesXml(ctx, block.children, runScope, effectiveStyle, false),
     ...(trailingRuns ?? []),
     block.pageBreakAfter
       ? el('w:r', undefined, [el('w:br', { 'w:type': 'page' })])
       : null,
-    userBookmark ? el('w:bookmarkEnd', { 'w:id': userBookmark.id }) : null,
-    headingBookmark
-      ? el('w:bookmarkEnd', { 'w:id': headingBookmark.id })
-      : null,
-    ...reviewEnds.map((name) =>
-      el('w:bookmarkEnd', { 'w:id': ctx.getReviewBookmarkId(name) })
-    ),
+    userBookmark ? bookmarkEnd(userBookmark.id) : null,
+    headingBookmark ? bookmarkEnd(headingBookmark.id) : null,
+    ...reviewEnds.map((name) => bookmarkEnd(ctx.getReviewBookmarkId(name))),
   ];
 
   return el('w:p', undefined, children);

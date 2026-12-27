@@ -4,6 +4,14 @@ import {
   readRelationships,
   type DocxContentTypeIndex,
   type DocxRelationship,
+  activePart,
+  appendRelationshipElement,
+  collectUsedRelationshipIds,
+  CUSTOM_PROPERTIES_RELATIONSHIP,
+  HYPERLINK_RELATIONSHIP,
+  nextRelationshipId,
+  relativeTargetFrom,
+  type createOmissionDiagnoser,
 } from '../../internal/packageParts';
 import {
   docxRootPartOnEdit,
@@ -23,20 +31,10 @@ import {
   sanitizeCustomPropertiesXml,
 } from './opcPackageAssembly';
 import {
-  activePart,
-  appendRelationshipElement,
-  collectUsedRelationshipIds,
-  CUSTOM_PROPERTIES_RELATIONSHIP,
-  HYPERLINK_RELATIONSHIP,
-  nextRelationshipId,
-  relativeTargetFrom,
-  type createOmissionDiagnoser,
-} from './opcRelationships.internal';
-import {
   sanitizeNonReviewElement,
   STORY_XML_CONTENT_TYPE_PATTERN,
   stripCommentAnchorsFromStory,
-} from './sourceXmlReviewStrip.internal';
+} from './sourceXmlSanitize.internal';
 
 export type OmissionDiagnose = ReturnType<
   typeof createOmissionDiagnoser

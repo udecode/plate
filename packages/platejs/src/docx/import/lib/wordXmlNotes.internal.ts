@@ -1,4 +1,5 @@
 import {
+  wordValue,
   isWordElement,
   wordAttr,
   wordChild,
@@ -6,7 +7,7 @@ import {
   type XmlDocument,
   type XmlElement,
 } from '../../internal/xmlTree';
-import { drawsParagraphProperties } from './wordStyleClassify.internal';
+import { drawsParagraphProperties } from './wordStyles';
 
 const INVISIBLE_STORY_MARKERS = new Set([
   'bookmarkEnd',
@@ -27,7 +28,7 @@ export const isEmptyXmlStory = (
   xmlChildElements(story).every((paragraph) => {
     if (!isWordElement(paragraph, 'p')) return false;
     const pPr = wordChild(paragraph, 'pPr');
-    const styleId = wordAttr(wordChild(pPr, 'pStyle'), 'val');
+    const styleId = wordValue(pPr, 'pStyle');
 
     if (drawsParagraphProperties(pPr) || mayParagraphDraw(styleId)) {
       return false;

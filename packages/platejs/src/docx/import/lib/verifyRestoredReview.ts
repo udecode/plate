@@ -21,14 +21,16 @@ import {
   reserveNodeHasUnbackedContent,
   segmentsOrderedInText,
 } from './verifyReviewAuthorSegments.internal';
-import { createReviewTreeMatcher } from './verifyReviewMatcher.internal';
-import { createReviewTreeNormalizer } from './verifyReviewNormalize';
 import {
+  createReviewTreeMatcher,
+  forEachReserveRecordNode,
+} from './verifyReviewMatcher.internal';
+import {
+  createReviewTreeNormalizer,
   admitsZeroRevisionRecords,
   hasPendingMarks,
   verifyReviewRecordInvariants,
-} from './verifyReviewRecords.internal';
-import { forEachReserveRecordNode } from './verifyReviewShared.internal';
+} from './verifyReviewNormalize';
 
 export type { ElementDecoderEntry } from './verifyReviewAdmission.internal';
 

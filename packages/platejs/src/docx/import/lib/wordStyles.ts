@@ -1,29 +1,412 @@
-import type { DocxBlockProps } from '../../internal/docxMappingTypes.internal';
+import { relativeLuminance } from '../../internal/colors';
+import type {
+  DocxRunMarks,
+  DocxBlockProps,
+} from '../../internal/docxMappingTypes.internal';
 import {
+  readWordShading,
+  type PartialRunFormat,
+  toggleState,
+  readRunPr,
+  readParagraphPr,
+  type PartialParagraphFormat,
+} from '../../internal/wordProperties';
+import {
+  wordValue,
+  isWordElement,
   wordAttr,
   wordChild,
+  xmlChildElements,
+  xmlElements,
+  XMLNS_NAMESPACE,
   type XmlDocument,
   type XmlElement,
 } from '../../internal/xmlTree';
-import {
-  classifyStyle,
-  drawsParagraphProperties,
-  parseWordStylesSheet,
-  setsAnyShading,
-  toggleState,
-  type RawStyle,
-  type WordDroppedFeature,
-  type WordStyleSemantic,
-} from './wordStyleClassify.internal';
-import {
-  finalizeRunStyle,
-  mergeRunFormat,
-  readParagraphPr,
-  readRunPr,
-  type PartialParagraphFormat,
-  type PartialRunFormat,
-  type ResolvedRunStyle,
-} from './wordStyleProps.internal';
+
+export type WordDroppedFeature =
+  | 'alignment'
+  | 'background-color'
+  | 'bold'
+  | 'border-style'
+  | 'caps'
+  | 'character-spacing'
+  | 'code'
+  | 'double-strike'
+  | 'font-family'
+  | 'font-size'
+  | 'highlight'
+  | 'indent'
+  | 'italic'
+  | 'kbd'
+  | 'line-height'
+  | 'paragraph-spacing'
+  | 'row-height'
+  | 'small-caps'
+  | 'strikethrough'
+  | 'subscript'
+  | 'superscript'
+  | 'text-color'
+  | 'text-direction'
+  | 'underline';
+
+type WordStyleSemantic =
+  | { kind: 'blockquote' }
+  | { kind: 'code' }
+  | { kind: 'code-kbd' }
+  | { kind: 'codeBlock' }
+  | { kind: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6 }
+  | { kind: 'hyperlink' }
+  | { kind: 'kbd' }
+  | { kind: 'normal' }
+  | { kind: 'presentation-look' };
+
+type RawStyle = Readonly<{
+  basedOn?: string;
+  id: string;
+  isDefault: boolean;
+  name?: string;
+  nameHasValPrefixNamespace: boolean;
+  pPr?: XmlElement;
+  rPr?: XmlElement;
+  semantic?: WordStyleSemantic;
+  styleElement: XmlElement;
+  type: 'character' | 'numbering' | 'paragraph' | 'table';
+}>;
+
+type ParsedStylesSheet = Readonly<{
+  defaultCharacterStyleId?: string;
+  defaultParagraphStyleId?: string;
+  defaultTableStyleId?: string;
+  docDefaultsPPr?: XmlElement;
+  docDefaultsRPr?: XmlElement;
+  stylesById: Map<string, RawStyle>;
+}>;
+
+const isReadableOnWhite = (hex: string) =>
+  1.05 / (relativeLuminance(hex) + 0.05) >= 1.5;
+
+const isReadableOnBackground = (hex: string, backgroundHex: string) => {
+  const fg = relativeLuminance(hex);
+  const bg = relativeLuminance(backgroundHex);
+
+  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 1.5;
+};
+
+const setsAnyShading = (styleElement: XmlElement): boolean =>
+  xmlElements(styleElement).some(
+    (el) => isWordElement(el, 'shd') && readWordShading(el).kind !== 'unset'
+  );
+
+type StyleClassifyRule = Readonly<{
+  idRe: RegExp;
+  nameRe: RegExp;
+  requireNoValPrefix?: boolean;
+  semantic: WordStyleSemantic;
+}>;
+
+const PRE_HEADING_STYLE_RULES: readonly StyleClassifyRule[] = [
+  {
+    idRe: /^PlateLook\d*$/i,
+    nameRe: /^Plate Look(?: \d+)?$/i,
+    semantic: { kind: 'presentation-look' },
+  },
+  {
+    idRe: /^HTMLCodeKeyboard\d*$/i,
+    nameRe: /^HTML Code Keyboard(?: \d+)?$/i,
+    requireNoValPrefix: true,
+    semantic: { kind: 'code-kbd' },
+  },
+  {
+    idRe: /^HTMLCode\d*$/i,
+    nameRe: /^HTML Code(?: \d+)?$/i,
+    requireNoValPrefix: true,
+    semantic: { kind: 'code' },
+  },
+  {
+    idRe: /^HTMLKeyboard\d*$/i,
+    nameRe: /^HTML Keyboard(?: \d+)?$/i,
+    requireNoValPrefix: true,
+    semantic: { kind: 'kbd' },
+  },
+  {
+    idRe: /^Hyperlink(?: \d+)?$/i,
+    nameRe: /^Hyperlink(?: \d+)?$/i,
+    semantic: { kind: 'hyperlink' },
+  },
+];
+
+const POST_HEADING_STYLE_RULES: readonly StyleClassifyRule[] = [
+  {
+    idRe: /^(?:BlockText|IntenseQuote|Quote)$/,
+    nameRe: /^(?:block text|intense quote|quote)$/i,
+    semantic: { kind: 'blockquote' },
+  },
+  {
+    idRe: /^HTMLPreformatted$/,
+    nameRe: /^html preformatted$/i,
+    semantic: { kind: 'codeBlock' },
+  },
+];
+
+const HEADING_STYLE_NAME_RE = /^heading\s*([1-6])$/i;
+const HEADING_STYLE_ID_RE = /^Heading([1-6])$/i;
+const PLATE_LOOK_TABLE_NAME_RE = /^Plate Look Table(?: \d+)?$/i;
+const PLATE_LOOK_TABLE_ID_RE = /^PlateLookTable\d*$/i;
+const NORMAL_NAMES = new Set([
+  'default paragraph font',
+  'footnote reference',
+  'footnote text',
+  'normal',
+  'normal (web)',
+]);
+const NORMAL_IDS = new Set([
+  'DefaultParagraphFont',
+  'FootnoteReference',
+  'FootnoteText',
+  'Normal',
+]);
+
+const classifyStyle = (
+  id: string,
+  name: string | undefined,
+  pPr: XmlElement | undefined,
+  nameHasValPrefixNamespace: boolean,
+  type: RawStyle['type'] = 'paragraph'
+): WordStyleSemantic | undefined => {
+  const normalizedName = name?.trim();
+  const matchNameOrId = (nameRe: RegExp, idRe: RegExp) =>
+    normalizedName ? nameRe.test(normalizedName) : idRe.test(id);
+
+  if (type === 'table') {
+    return matchNameOrId(PLATE_LOOK_TABLE_NAME_RE, PLATE_LOOK_TABLE_ID_RE)
+      ? { kind: 'presentation-look' }
+      : undefined;
+  }
+  for (const rule of PRE_HEADING_STYLE_RULES) {
+    if (rule.requireNoValPrefix && nameHasValPrefixNamespace) continue;
+    if (matchNameOrId(rule.nameRe, rule.idRe)) return rule.semantic;
+  }
+
+  const headingMatch = normalizedName
+    ? HEADING_STYLE_NAME_RE.exec(normalizedName)
+    : HEADING_STYLE_ID_RE.exec(id);
+
+  if (headingMatch) {
+    return {
+      kind: 'heading',
+      level: Number(headingMatch[1]) as 1 | 2 | 3 | 4 | 5 | 6,
+    };
+  }
+  const outlineLvl = wordValue(pPr, 'outlineLvl');
+
+  if (outlineLvl !== undefined) {
+    const level = Number(outlineLvl) + 1;
+
+    if (Number.isInteger(level) && level >= 1 && level <= 6) {
+      return { kind: 'heading', level: level as 1 | 2 | 3 | 4 | 5 | 6 };
+    }
+  }
+
+  for (const rule of POST_HEADING_STYLE_RULES) {
+    if (matchNameOrId(rule.nameRe, rule.idRe)) return rule.semantic;
+  }
+
+  if (
+    (normalizedName && NORMAL_NAMES.has(normalizedName.toLowerCase())) ||
+    NORMAL_IDS.has(id)
+  ) {
+    return { kind: 'normal' };
+  }
+
+  return undefined;
+};
+
+export const drawsParagraphProperties = (
+  pPr: XmlElement | undefined
+): boolean =>
+  Boolean(
+    pPr &&
+    (wordChild(pPr, 'numPr') || wordChild(pPr, 'pBdr') || wordChild(pPr, 'shd'))
+  );
+
+const parseWordStylesSheet = (
+  stylesDoc: XmlDocument | undefined
+): ParsedStylesSheet => {
+  const stylesById = new Map<string, RawStyle>();
+  let defaultParagraphStyleId: string | undefined;
+  let defaultCharacterStyleId: string | undefined;
+  let defaultTableStyleId: string | undefined;
+  let docDefaultsPPr: XmlElement | undefined;
+  let docDefaultsRPr: XmlElement | undefined;
+
+  if (stylesDoc) {
+    const docDefaults = wordChild(stylesDoc.root, 'docDefaults');
+
+    docDefaultsPPr = wordChild(wordChild(docDefaults, 'pPrDefault'), 'pPr');
+    docDefaultsRPr = wordChild(wordChild(docDefaults, 'rPrDefault'), 'rPr');
+
+    for (const styleEl of xmlChildElements(stylesDoc.root)) {
+      if (!isWordElement(styleEl, 'style')) continue;
+      const id = wordAttr(styleEl, 'styleId');
+
+      if (!id) continue;
+      const rawType = wordAttr(styleEl, 'type') ?? 'paragraph';
+      const type =
+        rawType === 'character' ||
+        rawType === 'numbering' ||
+        rawType === 'table'
+          ? rawType
+          : 'paragraph';
+      const nameEl = wordChild(styleEl, 'name');
+      const name = wordAttr(nameEl, 'val');
+      const nameHasValPrefixNamespace = Boolean(
+        nameEl?.attributes.some(
+          (attr) => attr.uri === XMLNS_NAMESPACE && attr.local === 'val'
+        )
+      );
+      const basedOn = wordValue(styleEl, 'basedOn');
+      const pPr = wordChild(styleEl, 'pPr');
+      const rPr = wordChild(styleEl, 'rPr');
+      const isDefault =
+        wordAttr(styleEl, 'default') === '1' ||
+        wordAttr(styleEl, 'default')?.toLowerCase() === 'true';
+
+      if (type === 'paragraph' && isDefault) defaultParagraphStyleId = id;
+      else if (type === 'character' && isDefault) defaultCharacterStyleId = id;
+      else if (type === 'table' && isDefault) defaultTableStyleId = id;
+
+      stylesById.set(id, {
+        ...(basedOn ? { basedOn } : {}),
+        id,
+        isDefault,
+        ...(name ? { name } : {}),
+        nameHasValPrefixNamespace,
+        ...(pPr ? { pPr } : {}),
+        ...(rPr ? { rPr } : {}),
+        semantic: classifyStyle(id, name, pPr, nameHasValPrefixNamespace, type),
+        styleElement: styleEl,
+        type,
+      });
+    }
+  }
+
+  return {
+    ...(defaultCharacterStyleId ? { defaultCharacterStyleId } : {}),
+    ...(defaultParagraphStyleId ? { defaultParagraphStyleId } : {}),
+    ...(defaultTableStyleId ? { defaultTableStyleId } : {}),
+    ...(docDefaultsPPr ? { docDefaultsPPr } : {}),
+    ...(docDefaultsRPr ? { docDefaultsRPr } : {}),
+    stylesById,
+  };
+};
+
+type ResolvedRunStyle = Readonly<{
+  dropped: readonly WordDroppedFeature[];
+  hidden: boolean;
+  marks: DocxRunMarks;
+  nameValPrefixWarning?: boolean;
+}>;
+
+const TOGGLE_RUN_KEYS = [
+  'bold',
+  'caps',
+  'doubleStrike',
+  'italic',
+  'smallCaps',
+  'strikethrough',
+] as const;
+
+const mergeRunFormat = (
+  base: PartialRunFormat,
+  override: PartialRunFormat,
+  xor: boolean
+): PartialRunFormat => {
+  const next = { ...base, ...override };
+  if (xor) {
+    for (const key of TOGGLE_RUN_KEYS) {
+      if (base[key] && override[key]) next[key] = false;
+    }
+  }
+  return next;
+};
+
+const BOOLEAN_MARK_KEYS = [
+  'bold',
+  'italic',
+  'strikethrough',
+  'code',
+  'kbd',
+] as const;
+
+const DROPPED_RUN_FLAGS: ReadonlyArray<
+  readonly [keyof PartialRunFormat, WordDroppedFeature]
+> = [
+  ['doubleStrike', 'double-strike'],
+  ['caps', 'caps'],
+  ['smallCaps', 'small-caps'],
+  ['fontSize', 'font-size'],
+  ['fontFamily', 'font-family'],
+  ['characterSpacing', 'character-spacing'],
+];
+
+const finalizeRunStyle = (
+  resolved: PartialRunFormat,
+  inHyperlink: boolean,
+  containerBackgroundHex: string | undefined,
+  nameValPrefixWarning: boolean
+): ResolvedRunStyle => {
+  const dropped: WordDroppedFeature[] = [];
+  const marks: { -readonly [K in keyof DocxRunMarks]: DocxRunMarks[K] } = {};
+
+  for (const key of BOOLEAN_MARK_KEYS) {
+    if (resolved[key]) marks[key] = true;
+  }
+  if (resolved.underline && !inHyperlink) marks.underline = true;
+  if (resolved.script) marks.script = resolved.script;
+
+  let hasOwnBackground = false;
+  const hl = resolved.highlight;
+  const shd = resolved.backgroundColor;
+
+  if (hl?.kind === 'mark' || hl?.kind === 'value') {
+    if (hl.kind === 'mark') marks.highlight = true;
+    else marks.backgroundColor = `#${hl.hex}`;
+    hasOwnBackground = true;
+    if (shd && shd.kind !== 'unset') dropped.push('background-color');
+  } else {
+    if (hl?.kind === 'unsupported') dropped.push('highlight');
+    if (shd?.kind === 'value') {
+      marks.backgroundColor = `#${shd.hex}`;
+      hasOwnBackground = true;
+    } else if (shd?.kind === 'unsupported') {
+      dropped.push('background-color');
+    }
+  }
+
+  const col = resolved.color;
+
+  if (col?.kind === 'value') {
+    const readable = containerBackgroundHex
+      ? isReadableOnBackground(col.hex, containerBackgroundHex)
+      : isReadableOnWhite(col.hex);
+
+    if (hasOwnBackground || readable) marks.color = `#${col.hex}`;
+    else dropped.push('text-color');
+  } else if (col?.kind === 'unsupported') {
+    dropped.push('text-color');
+  }
+
+  for (const [key, feature] of DROPPED_RUN_FLAGS) {
+    if (resolved[key]) dropped.push(feature);
+  }
+
+  return {
+    dropped,
+    hidden: false,
+    marks,
+    ...(nameValPrefixWarning ? { nameValPrefixWarning } : {}),
+  };
+};
 
 export type ResolvedParagraphStyle = Readonly<{
   align?: DocxBlockProps['align'];
@@ -177,7 +560,7 @@ export const createWordStyleIndex = (
     pPr: XmlElement | undefined,
     isListItem: boolean
   ): ResolvedParagraphStyle => {
-    const styleId = wordAttr(wordChild(pPr, 'pStyle'), 'val');
+    const styleId = wordValue(pPr, 'pStyle');
     const chain = collectChain(styleId);
     const paraHidden = resolveChainHidden(
       styleId !== undefined ? chain : collectChain(defaultParagraphStyleId),
@@ -224,7 +607,7 @@ export const createWordStyleIndex = (
       if (style.rPr && !isStructural) {
         mergedStyleRun = mergeRunFormat(
           mergedStyleRun,
-          readRunPr(style.rPr, true),
+          readRunPr(style.rPr),
           false
         );
       }
@@ -235,7 +618,7 @@ export const createWordStyleIndex = (
     }
 
     if (headingLevel === undefined) {
-      const outline = wordAttr(wordChild(pPr, 'outlineLvl'), 'val');
+      const outline = wordValue(pPr, 'outlineLvl');
 
       if (outline !== undefined) {
         const level = Number(outline) + 1;
@@ -311,7 +694,7 @@ export const createWordStyleIndex = (
     inHyperlink: boolean,
     containerBackgroundHex?: string
   ): ResolvedRunStyle => {
-    const rStyleId = wordAttr(wordChild(rPr, 'rStyle'), 'val');
+    const rStyleId = wordValue(rPr, 'rStyle');
     const charChain = collectChain(rStyleId);
     const charHidden = resolveChainHidden(
       rStyleId !== undefined
@@ -336,7 +719,7 @@ export const createWordStyleIndex = (
       ) {
         applyCharSemantic(format, style.semantic);
       } else if (style.semantic === undefined && style.rPr) {
-        format = mergeRunFormat(format, readRunPr(style.rPr, true), false);
+        format = mergeRunFormat(format, readRunPr(style.rPr), false);
       } else if (style.rPr) {
         const vanish = toggleState(wordChild(style.rPr, 'vanish'));
         const webHidden = toggleState(wordChild(style.rPr, 'webHidden'));
@@ -355,7 +738,7 @@ export const createWordStyleIndex = (
     }
 
     // OOXML XOR toggles apply against style toggles on direct run properties.
-    const resolved = mergeRunFormat(format, readRunPr(rPr, true), true);
+    const resolved = mergeRunFormat(format, readRunPr(rPr), true);
 
     if (
       (directVanish ?? charHidden.vanish) ||

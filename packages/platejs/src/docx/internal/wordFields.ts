@@ -1,3 +1,13 @@
+import {
+  el,
+  isWordElement,
+  relIdAttr,
+  wordAttr,
+  wordVal,
+  type XmlElement,
+  type XmlChild,
+} from './xmlTree';
+
 const DYNAMIC_WORD_FIELDS: ReadonlySet<string> = new Set([
   'AUTHOR',
   'CREATEDATE',
@@ -68,3 +78,51 @@ export const isValidCaptionCategory = (
   typeof raw === 'string' &&
   raw === raw.trim() &&
   CAPTION_CATEGORY_RE.test(raw);
+
+type Id = string | number;
+export const bookmarkStart = (id: Id, name: string) =>
+  el('w:bookmarkStart', { 'w:id': id, 'w:name': name });
+export const bookmarkEnd = (id: Id) => el('w:bookmarkEnd', { 'w:id': id });
+export const commentStart = (id: Id) =>
+  el('w:commentRangeStart', { 'w:id': id });
+export const commentEnd = (id: Id) => [
+  el('w:commentRangeEnd', { 'w:id': id }),
+  referenceRun('commentReference', id),
+];
+const references = {
+  commentReference: 'CommentReference',
+  footnoteReference: 'FootnoteReference',
+} as const;
+export const referenceRun = (tag: keyof typeof references, id: Id) =>
+  el('w:r', undefined, [
+    el('w:rPr', undefined, [wordVal('rStyle', references[tag])]),
+    el(`w:${tag}`, { 'w:id': id }),
+  ]);
+export const commentBoundary = (node: XmlElement) => {
+  if (!isWordElement(node)) return undefined;
+  if (node.local === 'commentRangeStart') return 'commentStart';
+  if (node.local === 'commentRangeEnd') return 'commentEnd';
+  return undefined;
+};
+
+export const hyperlinkDestination = (
+  node: XmlElement,
+  links: ReadonlyMap<string, string>
+) => {
+  const id = relIdAttr(node);
+  const anchor = wordAttr(node, 'anchor');
+  const url = id ? links.get(id) : undefined;
+  if (url && anchor) return url.includes('#') ? url : `${url}#${anchor}`;
+  return url ?? (anchor ? `#${anchor}` : '');
+};
+
+export const hyperlink = (
+  kind: 'bookmark' | 'external',
+  target: string,
+  children: readonly XmlChild[]
+) =>
+  el(
+    'w:hyperlink',
+    kind === 'bookmark' ? { 'w:anchor': target } : { 'r:id': target },
+    children
+  );

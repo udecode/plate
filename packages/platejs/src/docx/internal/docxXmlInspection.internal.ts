@@ -1,12 +1,12 @@
 import { findEntryKey, readRelationships } from './packageParts';
-import type { DocxSourceViolation } from './sourceEligibilityVocabulary.internal';
+import type { DocxSourceViolation } from './sourceEligibility';
 import { createDocxMarkupInspector } from './sourceMarkupInspector.internal';
 import type {
   DocxDiagnostic,
   DocxImportLimits,
   DocxSourceLocation,
 } from './types';
-import { XmlStreamParser as SaxesParser } from './xmlParser.internal';
+import { scanXml } from './xmlParser.internal';
 import {
   isWordNamespace,
   RELATIONSHIPS_NAMESPACE,
@@ -253,112 +253,112 @@ export const inspectXml = (
 
   let depth = 0;
   let parseError: Error | undefined;
-  const parser = new SaxesParser();
+
   const markup = createDocxMarkupInspector(name);
   const frames: DocxXmlFrame[] = [];
 
-  parser.on('doctype', () => {
-    parseError = invalidPackage(
-      'DOCX XML must not contain a document type declaration.'
-    );
-  });
-  parser.on('error', () => {
-    parseError ??= invalidPackage(`DOCX contains malformed XML in ${name}.`);
-  });
-  parser.on('processinginstruction', () => markup.processingInstruction());
-  parser.on('comment', () => markup.comment());
-  parser.on('text', (value) => markup.text(value));
-  parser.on('cdata', (value) => markup.text(value));
-  parser.on('opentag', (tag) => {
-    markup.open(tag);
-    depth += 1;
-    counters.xmlNodes += 1;
-    const qName = tag.name;
-    const startCodeUnit = xmlStartCodeUnit(text, parser.position);
-    const storyPart =
-      name === mainDocumentPart ||
-      (frames.length > 0 &&
-        isWordNamespace(frames[0].uri) &&
-        (frames[0].local === 'footnotes' ||
-          frames[0].local === 'comments' ||
-          frames[0].local === 'hdr' ||
-          frames[0].local === 'ftr'));
-    const disposition =
-      storyPart && isWordNamespace(tag.uri)
-        ? tag.local === 'txbxContent'
-          ? TEXT_BOX_KEPT
-          : MAIN_DOCUMENT_DISPOSITIONS.get(tag.local)
-        : undefined;
-
-    frames.push(
-      Object.freeze({
-        ...(storyPart &&
-        tag.uri === MARKUP_COMPATIBILITY_NAMESPACE &&
-        tag.local === 'AlternateContent'
-          ? { alternate: { fallbackBox: false, pending: [] } }
-          : {}),
-        ...(disposition ? { disposition } : {}),
-        local: tag.local,
-        qName,
-        root: depth === 1,
-        startCodeUnit,
-        uri: tag.uri,
-      })
-    );
-
-    if (depth > limits.maxXmlDepth) {
-      parseError = limitError('maxXmlDepth', limits.maxXmlDepth, depth);
-    }
-    if (counters.xmlNodes > limits.maxXmlNodes) {
-      parseError = limitError(
-        'maxXmlNodes',
-        limits.maxXmlNodes,
-        counters.xmlNodes
-      );
-    }
-    if (name.toLowerCase().endsWith('.rels') && tag.local === 'Relationship') {
-      counters.relationships += 1;
-
-      if (counters.relationships > limits.maxRelationships) {
-        parseError = limitError(
-          'maxRelationships',
-          limits.maxRelationships,
-          counters.relationships
-        );
-      }
-    }
-  });
-  parser.on('closetag', (tag) => {
-    markup.close(tag);
-    const frame = frames.pop();
-
-    if (frame) {
-      const location = Object.freeze({
-        endCodeUnit: parser.position,
-        part: name,
-        qName: frame.qName,
-        startCodeUnit: frame.startCodeUnit,
-      });
-
-      if (frame.root) roots.set(name, location);
-      if (frame.disposition) {
-        const entry = Object.freeze({ ...frame.disposition, location });
-
-        if (frame.disposition.feature === 'text-box') {
-          recordTextBox(frames, entry, inventory);
-        } else {
-          inventory.push(entry);
-        }
-      }
-      if (frame.alternate && !frame.alternate.fallbackBox) {
-        inventory.push(...frame.alternate.pending);
-      }
-    }
-    depth -= 1;
-  });
-
   try {
-    parser.write(text).close();
+    scanXml(text, {
+      doctype: () => {
+        parseError = invalidPackage(
+          'DOCX XML must not contain a document type declaration.'
+        );
+      },
+      processinginstruction: () => markup.processingInstruction(),
+      comment: () => markup.comment(),
+      text: (value) => markup.text(value),
+      cdata: (value) => markup.text(value),
+      opentag: (tag, position) => {
+        markup.open(tag);
+        depth += 1;
+        counters.xmlNodes += 1;
+        const qName = tag.name;
+        const startCodeUnit = xmlStartCodeUnit(text, position);
+        const storyPart =
+          name === mainDocumentPart ||
+          (frames.length > 0 &&
+            isWordNamespace(frames[0].uri) &&
+            (frames[0].local === 'footnotes' ||
+              frames[0].local === 'comments' ||
+              frames[0].local === 'hdr' ||
+              frames[0].local === 'ftr'));
+        const disposition =
+          storyPart && isWordNamespace(tag.uri)
+            ? tag.local === 'txbxContent'
+              ? TEXT_BOX_KEPT
+              : MAIN_DOCUMENT_DISPOSITIONS.get(tag.local)
+            : undefined;
+
+        frames.push(
+          Object.freeze({
+            ...(storyPart &&
+            tag.uri === MARKUP_COMPATIBILITY_NAMESPACE &&
+            tag.local === 'AlternateContent'
+              ? { alternate: { fallbackBox: false, pending: [] } }
+              : {}),
+            ...(disposition ? { disposition } : {}),
+            local: tag.local,
+            qName,
+            root: depth === 1,
+            startCodeUnit,
+            uri: tag.uri,
+          })
+        );
+
+        if (depth > limits.maxXmlDepth) {
+          parseError = limitError('maxXmlDepth', limits.maxXmlDepth, depth);
+        }
+        if (counters.xmlNodes > limits.maxXmlNodes) {
+          parseError = limitError(
+            'maxXmlNodes',
+            limits.maxXmlNodes,
+            counters.xmlNodes
+          );
+        }
+        if (
+          name.toLowerCase().endsWith('.rels') &&
+          tag.local === 'Relationship'
+        ) {
+          counters.relationships += 1;
+
+          if (counters.relationships > limits.maxRelationships) {
+            parseError = limitError(
+              'maxRelationships',
+              limits.maxRelationships,
+              counters.relationships
+            );
+          }
+        }
+      },
+      closetag: (tag, position) => {
+        markup.close(tag);
+        const frame = frames.pop();
+
+        if (frame) {
+          const location = Object.freeze({
+            endCodeUnit: position,
+            part: name,
+            qName: frame.qName,
+            startCodeUnit: frame.startCodeUnit,
+          });
+
+          if (frame.root) roots.set(name, location);
+          if (frame.disposition) {
+            const entry = Object.freeze({ ...frame.disposition, location });
+
+            if (frame.disposition.feature === 'text-box') {
+              recordTextBox(frames, entry, inventory);
+            } else {
+              inventory.push(entry);
+            }
+          }
+          if (frame.alternate && !frame.alternate.fallbackBox) {
+            inventory.push(...frame.alternate.pending);
+          }
+        }
+        depth -= 1;
+      },
+    });
   } catch {
     parseError ??= invalidPackage(`DOCX contains malformed XML in ${name}.`);
   }

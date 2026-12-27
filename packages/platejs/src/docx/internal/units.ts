@@ -50,10 +50,12 @@ export const pointToEighthPt = (pt: number): number =>
 
 export const twipToEmu = (twip: number): number => Math.round(twip * 635);
 
-export const pixelToTwip = (px: number): number => Math.round(px * 15);
+const PX_TO_TWIPS = 15;
+export const twipToPixel = (n: number) => n / PX_TO_TWIPS;
+export const pixelToTwip = (px: number): number => Math.round(px * PX_TO_TWIPS);
 
 const twipsToPxHundredth = (twips: number): number =>
-  Math.round((twips / 15) * 100) / 100;
+  Math.round(twipToPixel(twips) * 100) / 100;
 
 export const parsePositiveTwipsPx = (
   raw: string | undefined
@@ -89,4 +91,32 @@ export const fnv1a64Hex = (value: string | Uint8Array): string => {
   return `${high.toString(16).padStart(8, '0')}${low
     .toString(16)
     .padStart(8, '0')}`;
+};
+
+export const parseTwipUnit = (
+  value: number | string | undefined,
+  fallback: number,
+  allowZero = false
+): number => {
+  const admit = (twips: number) => {
+    if (!Number.isFinite(twips)) return fallback;
+    const rounded = Math.round(twips);
+
+    return rounded < 0 || (!allowZero && rounded === 0) ? fallback : rounded;
+  };
+
+  if (typeof value === 'number') return admit(value);
+  if (typeof value !== 'string') return fallback;
+  const match = /^(\d+(?:\.\d+)?)(px|pt|in|cm|mm)?$/i.exec(value.trim());
+
+  if (!match) return fallback;
+  const n = Number.parseFloat(match[1]);
+
+  const unit = match[2]?.toLowerCase();
+  if (unit === 'px') return admit(pixelToTwip(n));
+  if (unit === 'pt') return admit(pointToTwip(n));
+  if (unit === 'in') return admit(n * 1440);
+  if (unit === 'cm') return admit((n * 1440) / 2.54);
+  if (unit === 'mm') return admit((n * 1440) / 25.4);
+  return admit(n);
 };

@@ -1,6 +1,7 @@
 import type { BoundedDocxPackage } from './docxPackage';
 import { decodeXml, readRelationships } from './packageParts';
 import {
+  wordValue,
   isToggleDisabled,
   isWordElement,
   parseXmlTree,
@@ -132,7 +133,7 @@ export const collectHiddenStyleInfo = (
     const id = wordAttr(child, 'styleId');
 
     if (!id) continue;
-    const basedOn = wordAttr(wordChild(child, 'basedOn'), 'val');
+    const basedOn = wordValue(child, 'basedOn');
     const ownFlags = rPrHiddenFlags(wordChild(child, 'rPr'));
 
     styleById.set(id, { basedOn, ownFlags });
@@ -218,7 +219,7 @@ export const resolveRunHiddenFlags = (
   rPr: XmlElement | undefined,
   hiddenStyles: DocxHiddenStyleInfo
 ): DocxHiddenFlags => {
-  const rStyleId = wordAttr(wordChild(rPr, 'rStyle'), 'val');
+  const rStyleId = wordValue(rPr, 'rStyle');
   const charOverrides = rStyleId
     ? (hiddenStyles.charOverridesById.get(rStyleId) ??
       hiddenStyles.defaultCharacterOverrides)
@@ -237,7 +238,7 @@ export const elementHasHiddenText = (
     if (isWordElement(el, 'p')) {
       // ECMA-376 §17.3.1.29: w:pPr/w:rPr formats only the paragraph mark glyph, not runs.
       const pPr = wordChild(el, 'pPr');
-      const pStyleId = wordAttr(wordChild(pPr, 'pStyle'), 'val');
+      const pStyleId = wordValue(pPr, 'pStyle');
       const paraFlags = pStyleId
         ? (hiddenStyles.styleHiddenById.get(pStyleId) ??
           hiddenStyles.defaultParagraphHidden)
