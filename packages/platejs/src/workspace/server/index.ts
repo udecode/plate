@@ -1,7 +1,7 @@
 import {
+  type DocumentValue,
   assertSafeValueGraph,
   cloneValue,
-  type DocumentValue,
   getPlainText,
   sameValue,
 } from '../../core';
@@ -9,40 +9,42 @@ import { WorkspaceStore } from '../store';
 import {
   type DocId,
   type DocSummary,
-  evaluateShapeFilter,
-  parseDocId,
   type ShapeCursor,
   type ShapeSpec,
   type WorkspaceShapeOp,
+  evaluateShapeFilter,
+  parseDocId,
 } from '../types';
+import { isRecord } from '../values';
 import {
+  type WorkspaceAccessLevel,
+  type WorkspaceGrant,
   canWriteEntry,
   computeGrantProjectionKey,
   computeShapeHandle,
   hasGrantLens,
   isIdentityLens,
   resolveGrantLens,
-  type WorkspaceAccessLevel,
-  type WorkspaceGrant,
 } from './acl';
 import {
-  createWorkspaceSocketCodec,
   type WorkspaceChunkBudget,
   type WorkspaceSocketCodec,
   type WorkspaceSocketCodecOptions,
+  createWorkspaceSocketCodec,
 } from './codec';
+import { deepFreezeDocValue, shareImmutableDocRef } from './immutable-document';
 import {
+  type ConnectedPeer,
   applyPeerGrantUpdate,
   authorizeAndRedactForGrant,
-  type ConnectedPeer,
   createConnectedPeerHandle,
   safeNotifyPeer,
 } from './peer';
 import {
-  memoryWorkspaceStorage,
   type WorkspaceServerStorage,
   type WorkspaceServerStorageBatchOp,
   type WorkspaceServerStorageEntry,
+  memoryWorkspaceStorage,
 } from './storage';
 import type {
   CreateWorkspaceSyncServerOptions,
@@ -53,6 +55,8 @@ import type {
   WorkspaceShapeSyncResult,
   WorkspaceSyncServer,
 } from './types';
+
+export * from './loopback';
 
 export type {
   CreateWorkspaceSyncServerOptions,
@@ -71,53 +75,10 @@ export type {
   WorkspaceSocketCodecOptions,
   WorkspaceSyncServer,
 };
-export type { WorkspaceDocSnapshotMessage } from '../types';
-export { createWorkspaceSocketCodec, memoryWorkspaceStorage };
 
-/** Creates an in-process `WorkspaceTransport` wired directly to a `WorkspaceSyncServer`. */
-export function loopbackWorkspaceTransport<TEditor = unknown>(
-  server: WorkspaceSyncServer<TEditor>,
-  request: WorkspaceAuthRequest & { readonly grant?: WorkspaceGrant } = {
-    actor: 'local',
-  }
-): import('../client').WorkspaceTransport {
-  return {
-    close: () => {},
-    connect: (handlers) => {
-      const peer = server.connect(request, handlers);
-      return {
-        close: () => {
-          peer.close();
-        },
-        send: (message) => {
-          void peer.send(message);
-        },
-      };
-    },
-    fetchDoc: async (docId) => {
-      if (request.grant) {
-        const entry = await server.getDocument(docId, request.grant);
-        return entry?.document ?? null;
-      }
-      let result: DocumentValue | null = null;
-      const reqId = `loopback_fetch_${docId}_${Date.now()}`;
-      const peer = server.connect(request, {
-        onClose: () => {},
-        onMessage: (msg) => {
-          if (msg.type === 'doc-snapshot' && msg.requestId === reqId) {
-            result = (msg.document as DocumentValue | undefined) ?? null;
-          }
-        },
-      });
-      try {
-        await peer.send({ docId, requestId: reqId, type: 'doc-open' });
-      } finally {
-        peer.close();
-      }
-      return result;
-    },
-  };
-}
+export type { WorkspaceDocSnapshotMessage } from '../types';
+
+export { createWorkspaceSocketCodec, memoryWorkspaceStorage };
 
 interface ShapeLogRecord {
   readonly doc?: DocumentValue;
@@ -130,72 +91,10 @@ interface ShapeLogRecord {
 }
 
 let nextServerEpochSeq = 1;
+
 const DEFAULT_MAX_PEER_SUBS = 64;
+
 const MAX_CURSOR_VISIBLE_SNAPSHOTS = 1024;
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-const deeplyFrozen = new WeakSet<object>();
-
-function deepFreezeDocValue<T>(value: T, seen = new WeakSet<object>()): T {
-  if (value === null || typeof value !== 'object') return value;
-  if (deeplyFrozen.has(value) || seen.has(value)) return value;
-  if (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value) ||
-    value instanceof Map ||
-    value instanceof Set
-  ) {
-    return value;
-  }
-  seen.add(value);
-  let allImmutable = true;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      deepFreezeDocValue(item, seen);
-      if (
-        item !== null &&
-        typeof item === 'object' &&
-        !deeplyFrozen.has(item)
-      ) {
-        allImmutable = false;
-      }
-    }
-    if (!Object.isFrozen(value)) Object.freeze(value);
-    if (allImmutable) deeplyFrozen.add(value);
-    return value;
-  }
-  const proto = Object.getPrototypeOf(value) as object | null;
-  if (proto === Object.prototype || proto === null) {
-    const rec = value as Record<string, unknown>;
-    for (const key of Object.keys(rec)) {
-      const child = rec[key];
-      deepFreezeDocValue(child, seen);
-      if (
-        child !== null &&
-        typeof child === 'object' &&
-        !deeplyFrozen.has(child)
-      ) {
-        allImmutable = false;
-      }
-    }
-    if (!Object.isFrozen(value)) Object.freeze(value);
-    if (allImmutable) deeplyFrozen.add(value);
-    return value;
-  }
-  return value;
-}
-
-function shareImmutableDocRef(
-  doc: DocumentValue | undefined
-): DocumentValue | undefined {
-  if (!doc) return undefined;
-  return deeplyFrozen.has(doc) ? doc : deepFreezeDocValue(cloneValue(doc));
-}
 
 function resolveShapeLimit(shape: ShapeSpec): number {
   if (shape.limit === undefined) return Number.POSITIVE_INFINITY;
@@ -902,13 +801,13 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
 
       if (
         restInput.properties !== undefined &&
-        !isPlainObject(restInput.properties)
+        !isRecord(restInput.properties)
       ) {
         throw new TypeError('putDocument properties must be a plain object');
       }
       if (
         inputDoc !== undefined &&
-        (!isPlainObject(inputDoc) || !Array.isArray(inputDoc.children))
+        (!isRecord(inputDoc) || !Array.isArray(inputDoc.children))
       ) {
         throw new TypeError(
           'putDocument document must be a DocumentValue with a children array'

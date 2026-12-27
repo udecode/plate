@@ -24,6 +24,9 @@
   "references": [
     {
       "path": "./edge-zip.json"
+    },
+    {
+      "path": "./workspace-values.json"
     }
   ]
 }

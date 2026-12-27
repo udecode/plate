@@ -28,6 +28,7 @@
     "../src/workspace/skeleton/**/*",
     "../src/workspace/synced-block/**/*",
     "../src/workspace/transclusion/**/*",
+    "../src/workspace/values/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -40,13 +41,16 @@
       "path": "./core.json"
     },
     {
+      "path": "./edge-crypto.json"
+    },
+    {
       "path": "./interchange.json"
     },
     {
       "path": "./labs-lens.json"
     },
     {
-      "path": "./workspace-blobs.json"
+      "path": "./workspace-values.json"
     }
   ]
 }

@@ -53,6 +53,9 @@
     },
     {
       "path": "./workspace-transclusion.json"
+    },
+    {
+      "path": "./workspace-values.json"
     }
   ]
 }

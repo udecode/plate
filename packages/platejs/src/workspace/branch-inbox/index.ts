@@ -1,3 +1,6 @@
+export type { BranchRootedDocument } from './document';
+export * from './locked-blocks';
+export * from './refactor';
 export {
   type BranchCommentDocGroup,
   type BranchCommentFilter,
@@ -8,31 +11,16 @@ export {
   type BranchInboxFileEntry,
   type BranchReviewComment,
   type BranchReviewFeedbackPacket,
-  type BranchRootedDocument,
   type BranchWriteSetEvaluation,
   type BranchWriteSetPolicy,
   type BranchWriteSetViolation,
   type BranchWriteSetViolationCode,
   type FormatBranchReviewFeedbackInput,
-  type LockedBlockIntegrityResult,
-  type LockedBlockViolation,
-  type WorkspaceRefactorDocInput,
-  type WorkspaceRefactorDocPlan,
-  type WorkspaceRefactorMatchPreview,
-  type WorkspaceRefactorPlan,
-  type WorkspaceRefactorQuery,
-  type WorkspaceRefactorSkip,
-  type WorkspaceRefactorSkipReason,
-} from './branch-inbox-01';
-export {
   applyFileDisposition,
   buildBranchFolderTree,
-  countDocumentTextReplacements,
   decideAllBranchFiles,
   evaluateBranchWriteSet,
   formatBranchReviewFeedback,
-  inspectLockedBlockIntegrity,
   reconcileBranchFilePins,
   triageBranchComments,
-} from './branch-inbox-02';
-export { planWorkspaceRefactor } from './branch-inbox-03';
+} from './review';

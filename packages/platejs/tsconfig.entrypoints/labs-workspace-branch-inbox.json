@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/workspace/branch-inbox/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./workspace-values.json"
+    }
+  ]
 }

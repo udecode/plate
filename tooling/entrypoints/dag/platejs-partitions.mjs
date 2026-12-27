@@ -193,4 +193,5 @@ export const platejsTaskPartitions = singletonPartitions([
   'workspace/skeleton',
   'workspace/synced-block',
   'workspace/transclusion',
+  'workspace/values',
 ]);

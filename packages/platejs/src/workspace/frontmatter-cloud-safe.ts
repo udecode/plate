@@ -2,6 +2,7 @@ import type {
   DocumentValue as EditorDocumentValue,
   EditorJsonValue,
 } from '../core';
+import { sha256HexSync } from '../internal/edge-crypto';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,
@@ -12,11 +13,12 @@ import {
   readDocumentSensitivity,
   readExplicitSensitivityLabelFailClosed,
 } from '../lens/sensitivity-document';
-import { sha256Hex } from './blobs';
-
-const UTF8_ENC = new TextEncoder();
-const sha256HexSync = (input: string | Uint8Array): string =>
-  sha256Hex(typeof input === 'string' ? UTF8_ENC.encode(input) : input);
+import {
+  stripInlineFrontmatterComment,
+  unquoteStrictScalar,
+  isFalsyPolicyValue,
+  isTruthyPolicyValue,
+} from './values';
 
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const BOM = '\uFEFF';
@@ -218,70 +220,13 @@ const resolvePolicy = (policy?: CloudSafePolicy): ResolvedCloudSafePolicy => {
   };
 };
 
-const stripInlineComment = (raw: string): string => {
-  let inSingle = false;
-  let inDouble = false;
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-
-    if (ch === '\\' && inDouble) {
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (
-      ch === '#' &&
-      !inSingle &&
-      !inDouble &&
-      (i === 0 || raw[i - 1] === ' ' || raw[i - 1] === '\t')
-    ) {
-      return raw.slice(0, i).trim();
-    }
-  }
-
-  return raw.trim();
-};
-
-const unquoteStrict = (
-  raw: string
-): Readonly<{ ok: true; value: string }> | Readonly<{ ok: false }> => {
-  if (raw.startsWith('"')) {
-    if (!raw.endsWith('"') || raw.length < 2) return { ok: false };
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-
-      return typeof parsed === 'string'
-        ? { ok: true, value: parsed }
-        : { ok: false };
-    } catch {
-      return { ok: false };
-    }
-  }
-  if (raw.startsWith("'")) {
-    if (!raw.endsWith("'") || raw.length < 2) return { ok: false };
-    const inner = raw.slice(1, -1).replaceAll("''", "'");
-
-    return { ok: true, value: inner };
-  }
-
-  return { ok: true, value: raw };
-};
-
 const parseScalarValue = (
   raw: string,
   format: 'toml' | 'yaml'
 ):
   | Readonly<{ ok: true; value: EditorJsonValue }>
   | Readonly<{ detail: string; ok: false }> => {
-  const cleaned = stripInlineComment(raw);
+  const cleaned = stripInlineFrontmatterComment(raw);
 
   if (cleaned.length === 0) {
     if (format === 'toml') {
@@ -352,7 +297,7 @@ const parseScalarValue = (
   }
 
   if (cleaned.startsWith('"') || cleaned.startsWith("'")) {
-    const unquoted = unquoteStrict(cleaned);
+    const unquoted = unquoteStrictScalar(cleaned);
 
     return unquoted.ok
       ? { ok: true, value: unquoted.value }
@@ -459,7 +404,7 @@ const parseStrictYamlBlock = (
       if (endQuote === -1 || trimmed[endQuote + 1] !== ':') {
         return { detail: `Malformed quoted YAML key "${trimmed}".`, ok: false };
       }
-      const unquoted = unquoteStrict(trimmed.slice(0, endQuote + 1));
+      const unquoted = unquoteStrictScalar(trimmed.slice(0, endQuote + 1));
 
       if (!unquoted.ok) {
         return { detail: `Invalid quoted YAML key "${trimmed}".`, ok: false };
@@ -507,7 +452,7 @@ const parseStrictYamlBlock = (
       };
     }
 
-    const cleanedRest = stripInlineComment(rest);
+    const cleanedRest = stripInlineFrontmatterComment(rest);
 
     if (cleanedRest.length === 0) {
       // Check for indented YAML list (`- item`) or nested mapping.
@@ -591,7 +536,7 @@ const parseStrictTomlBlock = (
     const keyPart = trimmed.slice(0, eqIdx).trim();
     const unquotedKey =
       keyPart.startsWith('"') || keyPart.startsWith("'")
-        ? unquoteStrict(keyPart)
+        ? unquoteStrictScalar(keyPart)
         : { ok: true as const, value: keyPart };
 
     if (!unquotedKey.ok || unquotedKey.value.length === 0) {
@@ -747,32 +692,6 @@ export const parseStrictFrontmatter = (
     raw: rawBody,
     status: 'valid',
   });
-};
-
-const isTruthyPolicyValue = (value: EditorJsonValue): boolean => {
-  if (value === true || value === 1) return true;
-  if (typeof value === 'string') {
-    const lower = value.trim().toLowerCase();
-
-    return (
-      lower === 'true' || lower === 'yes' || lower === 'on' || lower === '1'
-    );
-  }
-
-  return false;
-};
-
-const isFalsyPolicyValue = (value: EditorJsonValue): boolean => {
-  if (value === false || value === 0) return true;
-  if (typeof value === 'string') {
-    const lower = value.trim().toLowerCase();
-
-    return (
-      lower === 'false' || lower === 'no' || lower === 'off' || lower === '0'
-    );
-  }
-
-  return false;
 };
 
 const isExplicitSafeBoolean = (value: EditorJsonValue): boolean =>

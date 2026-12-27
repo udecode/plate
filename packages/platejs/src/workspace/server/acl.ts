@@ -6,6 +6,7 @@ import {
   type SensitivityLattice,
 } from '../../lens/sensitivity';
 import type { DocId, DocSummary, ShapeSpec } from '../types';
+import { canonicalFields } from '../values';
 
 /** Workspace-level access granted to a principal. */
 export type WorkspaceAccessLevel =
@@ -80,7 +81,7 @@ export function resolveGrantLens(
   );
 }
 
-function canonicalJson(value: unknown, depth = 0): string {
+function encodeProjectionValue(value: unknown, depth = 0): string {
   if (depth > 32) return '"[max-depth]"';
   if (value === undefined) return '{"$undef":true}';
   if (value === null) return 'null';
@@ -114,26 +115,25 @@ function canonicalJson(value: unknown, depth = 0): string {
     return JSON.stringify({ $regexp: value.source, flags: value.flags });
   }
   if (value instanceof Set) {
-    const items = [...value].map((v) => canonicalJson(v, depth + 1)).sort();
+    const items = [...value]
+      .map((v) => encodeProjectionValue(v, depth + 1))
+      .sort();
     return `{"$set":[${items.join(',')}]}`;
   }
   if (value instanceof Map) {
     const entries = [...value.entries()]
       .map(
         ([k, v]) =>
-          `[${canonicalJson(k, depth + 1)},${canonicalJson(v, depth + 1)}]`
+          `[${encodeProjectionValue(k, depth + 1)},${encodeProjectionValue(v, depth + 1)}]`
       )
       .sort();
     return `{"$map":[${entries.join(',')}]}`;
   }
   if (Array.isArray(value)) {
-    return `[${value.map((v) => canonicalJson(v, depth + 1)).join(',')}]`;
+    return `[${value.map((v) => encodeProjectionValue(v, depth + 1)).join(',')}]`;
   }
   const rec = value as Record<string, unknown>;
-  const keys = Object.keys(rec).sort();
-  return `{${keys
-    .map((k) => `${JSON.stringify(k)}:${canonicalJson(rec[k], depth + 1)}`)
-    .join(',')}}`;
+  return `{${canonicalFields(rec, (item) => encodeProjectionValue(item, depth + 1)).join(',')}}`;
 }
 
 export function computeGrantProjectionKey(grant: WorkspaceGrant): string {
@@ -155,7 +155,7 @@ export function computeGrantProjectionKey(grant: WorkspaceGrant): string {
     hasGrantLens(grant) ||
     typeof grant.projectSummary === 'function' ||
     hasUnfingerprintedLattice;
-  const raw = canonicalJson({
+  const raw = encodeProjectionValue({
     access:
       typeof grant.access === 'function' ? '<fn>' : (grant.access ?? 'none'),
     actor: grant.actor,
@@ -181,7 +181,7 @@ export function computeShapeHandle(
   shape: ShapeSpec,
   projectionKey: string
 ): string {
-  const canonical = canonicalJson({
+  const canonical = encodeProjectionValue({
     kind: shape.kind ?? 'docs',
     limit: shape.limit ?? null,
     projectionKey,

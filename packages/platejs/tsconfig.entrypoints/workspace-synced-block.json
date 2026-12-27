@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/workspace/synced-block/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./workspace-values.json"
+    }
+  ]
 }

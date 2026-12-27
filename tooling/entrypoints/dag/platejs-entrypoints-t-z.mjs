@@ -17,23 +17,30 @@ export const platejsEntrypointsTZ = {
         'workspace/multibuffer',
         'workspace/synced-block',
         'workspace/transclusion',
+        'workspace/values',
       ],
       []
     )
   ),
   'labs/workspace/branch-inbox': headless(
-    directory('workspace/branch-inbox', [], [], { edgeSafe: true })
+    directory('workspace/branch-inbox', ['workspace/values'], [], {
+      edgeSafe: true,
+    })
   ),
   'labs/workspace/document-tabs': headless(
-    directory('workspace/document-tabs', ['edge-zip'], [], { edgeSafe: true })
+    directory('workspace/document-tabs', ['edge-zip', 'workspace/values'], [], {
+      edgeSafe: true,
+    })
   ),
   'labs/workspace/gitsync': headless(
-    directory('workspace/gitsync', ['edge-crypto'], [], { edgeSafe: true })
+    directory('workspace/gitsync', ['edge-crypto', 'workspace/values'], [], {
+      edgeSafe: true,
+    })
   ),
   'labs/workspace/migrator': headless(
     directory(
       'workspace/migrator',
-      ['edge-crypto', 'edge-csv', 'edge-zip'],
+      ['edge-crypto', 'edge-csv', 'edge-zip', 'workspace/values'],
       [],
       { edgeSafe: true }
     )
@@ -63,10 +70,16 @@ export const platejsEntrypointsTZ = {
     )
   ),
   'labs/workspace/server': headless(
-    directory('workspace/server', ['core', 'labs/lens', 'workspace-core'], [])
+    directory(
+      'workspace/server',
+      ['core', 'labs/lens', 'workspace-core', 'workspace/values'],
+      []
+    )
   ),
   'labs/workspace/supertags': headless(
-    directory('workspace/supertags', [], [], { edgeSafe: true })
+    directory('workspace/supertags', ['workspace/values'], [], {
+      edgeSafe: true,
+    })
   ),
   table: headless(
     directory('features/table', ['core', 'dom'], [], {
@@ -103,11 +116,20 @@ export const platejsEntrypointsTZ = {
   'workspace-core': headless(
     privateDirectory(
       'workspace',
-      ['core', 'interchange', 'labs/lens', 'workspace/blobs'],
+      [
+        'core',
+        'edge-crypto',
+        'interchange',
+        'labs/lens',
+        'workspace/blobs',
+        'workspace/values',
+      ],
       []
     )
   ),
-  'workspace/blobs': headless(privateDirectory('workspace/blobs', [], [])),
+  'workspace/blobs': headless(
+    privateDirectory('workspace/blobs', ['edge-crypto'], [])
+  ),
   'workspace/fs': headless(
     privateDirectory(
       'workspace/fs',
@@ -139,9 +161,16 @@ export const platejsEntrypointsTZ = {
     privateDirectory('workspace/skeleton', ['core', 'outline'], [])
   ),
   'workspace/synced-block': headless(
-    privateDirectory('workspace/synced-block', [], [], { edgeSafe: true })
+    privateDirectory('workspace/synced-block', ['workspace/values'], [], {
+      edgeSafe: true,
+    })
   ),
   'workspace/transclusion': headless(
     privateDirectory('workspace/transclusion', ['core', 'workspace-core'], [])
+  ),
+  'workspace/values': headless(
+    privateDirectory('workspace/values', ['edge-crypto'], [], {
+      edgeSafe: true,
+    })
   ),
 };

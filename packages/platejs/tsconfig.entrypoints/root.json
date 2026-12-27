@@ -194,6 +194,7 @@
     "../src/workspace/skeleton/**/*",
     "../src/workspace/synced-block/**/*",
     "../src/workspace/transclusion/**/*",
+    "../src/workspace/values/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

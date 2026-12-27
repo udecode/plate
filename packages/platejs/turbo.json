@@ -1219,7 +1219,10 @@
     },
     "source-hash:partition:labs-workspace-branch-inbox": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:workspace-values",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/workspace/branch-inbox/**",
         "!src/**/*.spec.*",
@@ -1232,7 +1235,11 @@
     },
     "source-hash:partition:labs-workspace-document-tabs": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:edge-zip", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:edge-zip",
+        "source-hash:partition:workspace-values",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/workspace/document-tabs/**",
         "!src/**/*.spec.*",
@@ -1246,7 +1253,7 @@
     "source-hash:partition:labs-workspace-gitsync": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:edge-crypto",
+        "source-hash:partition:workspace-values",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1262,9 +1269,9 @@
     "source-hash:partition:labs-workspace-migrator": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:edge-crypto",
         "source-hash:partition:edge-csv",
         "source-hash:partition:edge-zip",
+        "source-hash:partition:workspace-values",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1328,7 +1335,10 @@
     },
     "source-hash:partition:labs-workspace-supertags": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:workspace-values",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/workspace/supertags/**",
         "!src/**/*.spec.*",
@@ -1863,6 +1873,7 @@
         "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
+        "!src/workspace/values/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2150,7 +2161,10 @@
     },
     "source-hash:partition:workspace-blobs": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/workspace/blobs/**",
         "!src/**/*.spec.*",
@@ -2166,7 +2180,7 @@
       "dependsOn": [
         "source-hash:partition:interchange",
         "source-hash:partition:labs-lens",
-        "source-hash:partition:workspace-blobs",
+        "source-hash:partition:workspace-values",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2187,6 +2201,7 @@
         "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
+        "!src/workspace/values/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2198,6 +2213,7 @@
     "source-hash:partition:workspace-fs": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:workspace-blobs",
         "source-hash:partition:workspace-core",
         "source-hash:tsconfig"
       ],
@@ -2291,7 +2307,10 @@
     },
     "source-hash:partition:workspace-synced-block": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:workspace-values",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/workspace/synced-block/**",
         "!src/**/*.spec.*",
@@ -2310,6 +2329,22 @@
       ],
       "inputs": [
         "src/workspace/transclusion/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-values": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/values/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -5633,6 +5668,7 @@
         "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
+        "!src/workspace/values/**",
         "test/**",
         "!test/features/ai/**",
         "!test/features/ai.*",
@@ -6023,7 +6059,10 @@
         "!test/workspace/synced-block-*",
         "!test/workspace/transclusion/**",
         "!test/workspace/transclusion.*",
-        "!test/workspace/transclusion-*"
+        "!test/workspace/transclusion-*",
+        "!test/workspace/values/**",
+        "!test/workspace/values.*",
+        "!test/workspace/values-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6379,6 +6418,7 @@
         "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
+        "!src/workspace/values/**",
         "test/workspace/**",
         "test/workspace.*",
         "test/workspace-*",
@@ -6429,7 +6469,10 @@
         "!test/workspace/synced-block-*",
         "!test/workspace/transclusion/**",
         "!test/workspace/transclusion.*",
-        "!test/workspace/transclusion-*"
+        "!test/workspace/transclusion-*",
+        "!test/workspace/values/**",
+        "!test/workspace/values.*",
+        "!test/workspace/values-*"
       ],
       "env": [
         "BENCH_MEASURE",

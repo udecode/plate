@@ -1,8 +1,27 @@
+export { canonicalJson } from '../values';
+export {
+  buildDeterministicZipArchive,
+  exportMigratedVaultZip,
+} from './archive';
+export {
+  type ApplyCloudSafeTagOptions,
+  applyCloudSafeFrontmatterTag,
+} from './cloud-safe';
+export { type DlpScanMatch, scanMigrationDlpMatches } from './dlp';
+export * from './import';
+export {
+  type UrlSafetyCheck,
+  classifyUrlSafety,
+  isPrivateOrBlockedHostLiteral,
+} from './markdown';
+export * from './md5';
+export * from './migrate';
+export { detectMigrationSource } from './sources';
 export {
   type LossFidelityCategory,
   type LossFidelityEntry,
   type LossFidelitySeverity,
-  md5HexSync,
+  type MigrateWorkspaceOptions,
   type MigratedAsset,
   type MigratedDocument,
   type MigratedRecordCell,
@@ -10,7 +29,6 @@ export {
   type MigratedRecordColumnKind,
   type MigratedRecordRow,
   type MigratedRecordTable,
-  type MigrateWorkspaceOptions,
   type MigrationAiEnricher,
   type MigrationAiEnricherInput,
   type MigrationAiEnricherOutput,
@@ -37,25 +55,4 @@ export {
   type QuarantineFinding,
   type StrictFrontmatterScalar,
   WorkspaceMigrationError,
-} from './migrator-01';
-export { canonicalJson } from './migrator-02';
-export {
-  applyCloudSafeFrontmatterTag,
-  type ApplyCloudSafeTagOptions,
-} from './migrator-03';
-export {
-  buildDeterministicZipArchive,
-  exportMigratedVaultZip,
-} from './migrator-04';
-export {
-  classifyUrlSafety,
-  isPrivateOrBlockedHostLiteral,
-  type UrlSafetyCheck,
-} from './migrator-05';
-export {
-  detectMigrationSource,
-  type DlpScanMatch,
-  scanMigrationDlpMatches,
-} from './migrator-06';
-export { migrateNormalizedWorkspace } from './migrator-09';
-export { migrateWorkspace } from './migrator-10';
+} from './types';

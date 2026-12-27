@@ -19,5 +19,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/workspace/blobs/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./edge-crypto.json"
+    }
+  ]
 }
