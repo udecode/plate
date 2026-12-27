@@ -28,6 +28,7 @@ import {
   sanitizeExplainerBindings,
   sanitizeLiveBlockSpecCore,
 } from '../../explainer';
+import { isRecord } from '../../internal/engine-kit';
 import type {
   EditorBlockToolAdapter,
   EditorBlockToolSchema,
@@ -77,9 +78,6 @@ export const liveBlockSessionStateSet =
     scope: 'session',
     unknownFields: 'preserve',
   });
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const DEFAULT_LIVE_BLOCK_COMPONENTS: ReadonlySet<string> =
   /*#__PURE__*/
@@ -352,8 +350,8 @@ export function createLiveBlockAgentAdapter(
   return Object.freeze({
     ...liveBlockToolSchema,
     build: (input, ctx) => {
-      if (!isPlainRecord(input)) return null;
-      const candidate = isPlainRecord(input.spec) ? input.spec : input;
+      if (!isRecord(input)) return null;
+      const candidate = isRecord(input.spec) ? input.spec : input;
       const sanitized = sanitizeSpec(candidate, {
         allowRemoteMediaUrl: ctx.allowRemoteMediaUrl,
       });
@@ -368,7 +366,7 @@ export function createLiveBlockAgentAdapter(
       };
     },
     patch: (current, input, ctx) => {
-      if (!isPlainRecord(input)) return null;
+      if (!isRecord(input)) return null;
       const currentEl = current as Partial<LiveBlockElement>;
       const currentSpec = sanitizeSpec(currentEl.spec);
       const currentVersion =
@@ -386,11 +384,11 @@ export function createLiveBlockAgentAdapter(
         });
         stateUpdated = input.patches.some(
           (patch) =>
-            isPlainRecord(patch) &&
+            isRecord(patch) &&
             typeof patch.path === 'string' &&
             patch.path.startsWith('/state')
         );
-      } else if (isPlainRecord(input.spec)) {
+      } else if (isRecord(input.spec)) {
         nextSpec = sanitizeSpec(input.spec, {
           allowRemoteMediaUrl: ctx.allowRemoteMediaUrl,
         });

@@ -9,6 +9,7 @@ import {
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { createView } from '../../core/scope';
 import { type EditorLens, EditorLensError } from '../../lens';
+import { stripAsciiControlChars } from '../blocks/text-safety';
 
 const AI_PLUGINS = Object.freeze({
   audio: 'audio',
@@ -247,19 +248,6 @@ export const tryResolveAILensView = (
 const REMOTE_URL_SCHEME_RE = /^(?:https?:|[/\\]{2})/i;
 const REMOTE_URL_BASE = 'https://editor.invalid';
 
-const stripControlChars = (input: string): string => {
-  let result = '';
-
-  for (let index = 0; index < input.length; index += 1) {
-    const code = input.charCodeAt(index);
-
-    if (code > 0x1f && code !== 0x7f) {
-      result += input[index];
-    }
-  }
-
-  return result;
-};
 const MARKDOWN_ALT_TEXT_SOURCE =
   '(?:\\\\.|[^\\\\\\[\\]]|\\[(?:\\\\.|[^\\\\\\[\\]])*\\])*';
 const MARKDOWN_IMAGE_URL_RE = new RegExp(
@@ -290,28 +278,6 @@ const MEDIA_ELEMENT_TYPES = new Set<string>([
 
 const URL_PROP_KEYS = ['url', 'src', 'poster'] as const;
 
-const hasChildRootRefs = (items: readonly Descendant[]): boolean => {
-  for (const item of items) {
-    if (!isElementNode(item)) continue;
-
-    const { childRoots } = item as {
-      childRoots?: Record<string, unknown>;
-    };
-
-    if (
-      childRoots &&
-      typeof childRoots === 'object' &&
-      Object.keys(childRoots).length > 0
-    ) {
-      return true;
-    }
-
-    if (hasChildRootRefs(item.children)) return true;
-  }
-
-  return false;
-};
-
 /**
  * Build a Markdown serialization document for `nodes` from an already
  * lens-confined `editor` view, carrying only visible referenced `childRoots`
@@ -325,62 +291,35 @@ export const buildSerializeDocument = (
   options?: Readonly<{ includeRecords?: boolean }>
 ) => {
   const includeRecords = options?.includeRecords !== false;
-  const needsRoots = hasChildRootRefs(nodes);
+  const references = new Set<string>();
+  const collect = (items: readonly Descendant[]) => {
+    for (const item of items) {
+      if (!isElementNode(item)) continue;
+      const { childRoots } = item;
+      if (childRoots && typeof childRoots === 'object') {
+        for (const key of Object.values(childRoots)) {
+          if (typeof key === 'string' && key) references.add(key);
+        }
+      }
+      collect(item.children);
+    }
+  };
+  collect(nodes);
 
-  if (!includeRecords && !needsRoots) {
-    return { children: [...nodes] };
-  }
+  if (!includeRecords && references.size === 0) return { children: [...nodes] };
 
   const value = valueGet(editor);
   const { root } = editor.state;
   let roots: Record<string, ElementNode[]> | undefined;
-
-  if (needsRoots && value.roots) {
-    const queue: string[] = [];
-    const visited = new Set<string>();
-    const collectChildRoots = (items: readonly Descendant[]) => {
-      for (const item of items) {
-        if (!isElementNode(item)) continue;
-
-        const { childRoots } = item as {
-          childRoots?: Record<string, unknown>;
-        };
-
-        if (childRoots && typeof childRoots === 'object') {
-          for (const key of Object.values(childRoots)) {
-            if (typeof key === 'string' && !visited.has(key)) {
-              visited.add(key);
-              queue.push(key);
-            }
-          }
-        }
-
-        collectChildRoots(item.children);
-      }
-    };
-
-    collectChildRoots(nodes);
-
-    while (queue.length > 0) {
-      const key = queue.shift();
-
-      if (!key || !Object.hasOwn(value.roots, key)) continue;
-
-      const rootNodes = value.roots[key];
-
-      if (!rootNodes) continue;
-
-      const elementNodes: ElementNode[] = [];
-
-      for (const child of rootNodes) {
-        if (isElementNode(child)) {
-          elementNodes.push(child);
-        }
-      }
-
+  if (value.roots) {
+    // Set iteration visits newly referenced roots once, including cycles.
+    for (const key of references) {
+      if (!Object.hasOwn(value.roots, key)) continue;
+      const children = value.roots[key]?.filter(isElementNode);
+      if (!children) continue;
       roots ??= {};
-      roots[key] = elementNodes;
-      collectChildRoots(elementNodes);
+      roots[key] = children;
+      collect(children);
     }
   }
 
@@ -402,7 +341,7 @@ export const buildSerializeDocument = (
  * @internal
  */
 export const isRemoteMediaUrl = (url: string): boolean => {
-  const cleaned = stripControlChars(url).trim();
+  const cleaned = stripAsciiControlChars(url).trim();
 
   if (!cleaned) return false;
   if (REMOTE_URL_SCHEME_RE.test(cleaned)) return true;

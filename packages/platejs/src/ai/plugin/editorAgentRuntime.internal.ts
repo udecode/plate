@@ -1,4 +1,5 @@
 import type { Editor } from '../../core';
+import { canonicalJson } from '../../internal/engine-kit';
 import { EditorLensError } from '../../lens';
 import type { EditorBranch } from './aiDraftRuntime.internal';
 import {
@@ -12,7 +13,7 @@ import {
   type EditorAgentRuntimeContext,
 } from './editorAgentContext.internal';
 import {
-  canonicalJson,
+  bindConfinedSuggestAgent,
   createAgentDispatcher,
   type EditDelivery,
   hashString,
@@ -43,7 +44,6 @@ import type {
   LocalEditorAgent,
 } from './editorAgentTypes.internal';
 import { validateToolInput } from './editorToolSchema.internal';
-import { bindConfinedSuggestAgent } from './webmcpConfinement.internal';
 
 type SyncShortToolName = Exclude<ShortToolName, 'comment'>;
 

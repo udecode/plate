@@ -1,4 +1,5 @@
 import { type Editor, hasPlugin, type Range } from '../../core';
+import { canonicalJson } from '../../internal/engine-kit';
 import { composeLenses, defineLens } from '../../lens';
 import {
   createAIEditorView,
@@ -11,7 +12,7 @@ import {
 } from './aiPolicy.internal';
 import { findBlockById } from './editorAgentBlocks.internal';
 import {
-  canonicalJson,
+  bindConfinedSuggestAgent,
   createAgentDispatcher,
   createDefaultIdempotencyStore,
   DEFAULT_PREFIX,
@@ -49,7 +50,6 @@ import {
   validatePrefix,
   validateToolInput,
 } from './editorToolSchema.internal';
-import { bindConfinedSuggestAgent } from './webmcpConfinement.internal';
 
 type RootKey = string;
 

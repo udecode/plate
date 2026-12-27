@@ -5,7 +5,7 @@ import {
   type Path,
   isElementNode,
 } from '../../core';
-import { canonicalJson } from './editorAgentDispatcher.internal';
+import { canonicalJson } from '../../internal/engine-kit';
 import { isPlainRecord } from './editorToolSchema.internal';
 
 const DEFAULT_MAX_RECORDS = 50;

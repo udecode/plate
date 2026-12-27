@@ -63,6 +63,22 @@ export function formatReviewCommentChip(
         : `L${comment.lineStart}`
       : humanTarget || safeBlock;
 
+  const rawLabel = (
+    comment.lineStart === undefined && humanTarget
+      ? `Comment on ${humanTarget}`
+      : `Comment ${lineSuffix}`
+  ).trim();
+  return reviewChip(comment, comment.blockId, ref, rawLabel, maxQuoteChars);
+}
+
+function reviewChip(
+  comment: ArtifactReviewComment,
+  blockId: string,
+  ref: string,
+  rawLabel: string,
+  maxQuoteChars: number,
+  position = ''
+): ReviewCommentChip {
   const limit =
     Number.isFinite(maxQuoteChars) && maxQuoteChars > 8
       ? Math.floor(maxQuoteChars)
@@ -73,20 +89,15 @@ export function formatReviewCommentChip(
     rawQuote.length > limit ? `${rawQuote.slice(0, limit - 1)}…` : rawQuote;
   const escapedQuote = escapePromptXmlAttr(clippedQuote).trim();
   const escapedBody = escapePromptXmlAttr(comment.body).trim();
-  const rawLabel = (
-    comment.lineStart === undefined && humanTarget
-      ? `Comment on ${humanTarget}`
-      : `Comment ${lineSuffix}`
-  ).trim();
   const label = escapePromptXmlAttr(rawLabel).trim();
   const mentionTag = formatPromptMention({ label: rawLabel, ref });
   const safeText = escapedQuote
-    ? `${mentionTag} "${escapedQuote}" -> ${escapedBody}`
-    : `${mentionTag} ${escapedBody}`;
+    ? `${mentionTag}${position} "${escapedQuote}" -> ${escapedBody}`
+    : `${mentionTag}${position} ${escapedBody}`;
 
   return {
     artifactId: comment.artifactId,
-    blockId: comment.blockId,
+    blockId,
     commentId: comment.id,
     label,
     mentionTag,
@@ -156,33 +167,14 @@ export function formatPreviewPinChip(
   const safePin = sanitizeRefSegment(comment.id);
   const ref = `artifact-pin:${safeArtifact}:${safeTarget}:${safePin}`;
   const coords = normalizePreviewPinCoords(comment.pinX, comment.pinY);
-
-  const limit =
-    Number.isFinite(maxQuoteChars) && maxQuoteChars > 8
-      ? Math.floor(maxQuoteChars)
-      : DEFAULT_MAX_QUOTE_CHARS;
-
-  const rawQuote = comment.quote.replace(/[\r\n]+/g, ' ').trim();
-  const clippedQuote =
-    rawQuote.length > limit ? `${rawQuote.slice(0, limit - 1)}…` : rawQuote;
-  const escapedQuote = escapePromptXmlAttr(clippedQuote).trim();
-  const escapedBody = escapePromptXmlAttr(comment.body).trim();
   const rawLabel = `Pin ${comment.pinLabel?.trim() || `#${safeTarget}`}`.trim();
-  const label = escapePromptXmlAttr(rawLabel).trim();
-  const mentionTag = formatPromptMention({ label: rawLabel, ref });
   const pct = `(${Math.round(coords.pinX * 100)}%,${Math.round(coords.pinY * 100)}%)`;
-  const safeText = escapedQuote
-    ? `${mentionTag} ${pct} "${escapedQuote}" -> ${escapedBody}`
-    : `${mentionTag} ${pct} ${escapedBody}`;
-
-  return {
-    artifactId: comment.artifactId,
-    blockId: rawTarget,
-    commentId: comment.id,
-    label,
-    mentionTag,
-    quote: escapedQuote,
+  return reviewChip(
+    comment,
+    rawTarget,
     ref,
-    safeText,
-  };
+    rawLabel,
+    maxQuoteChars,
+    ` ${pct}`
+  );
 }

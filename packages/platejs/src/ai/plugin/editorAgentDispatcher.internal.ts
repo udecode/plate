@@ -1,4 +1,5 @@
 import type {
+  EditorAgent,
   EditorAgentAccess,
   EditorAgentExecuteOptions,
   EditorAgentOptions,
@@ -11,6 +12,32 @@ import type {
   EditorToolErrorResult,
   EditorToolResult,
 } from './editorAgentTypes.internal';
+
+type ConfinedSuggestBinding = Readonly<{
+  executeSuggest: (
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+    options?: EditorAgentExecuteOptions
+  ) => Promise<EditorToolResult>;
+  tools: readonly EditorToolDefinition[];
+}>;
+
+const CONFINED_SUGGEST_BINDINGS = new WeakMap<
+  EditorAgent,
+  ConfinedSuggestBinding
+>();
+
+export const bindConfinedSuggestAgent = (
+  agent: EditorAgent,
+  binding: ConfinedSuggestBinding
+): void => {
+  CONFINED_SUGGEST_BINDINGS.set(agent, binding);
+};
+
+export const readConfinedSuggestAgent = (
+  agent: EditorAgent
+): ConfinedSuggestBinding | null =>
+  CONFINED_SUGGEST_BINDINGS.get(agent) ?? null;
 
 export type ShortToolName =
   | 'comment'
@@ -69,23 +96,6 @@ export const createDefaultIdempotencyStore = (): EditorIdempotencyStore => {
       }
     },
   };
-};
-
-export const canonicalJson = (value: unknown): string => {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
-  }
-
-  const keys = Object.keys(value).toSorted();
-  const record = value as Readonly<Record<string, unknown>>;
-
-  return `{${keys
-    .filter((key) => record[key] !== undefined)
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-    .join(',')}}`;
 };
 
 export const hashString = (input: string): string => {

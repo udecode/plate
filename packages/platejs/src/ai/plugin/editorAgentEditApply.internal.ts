@@ -1,6 +1,5 @@
 import { authoredPropose } from '../../authored';
 import {
-  AuthoredPolicyPort,
   cloneValue,
   contentSliceFromJSON,
   type Editor,
@@ -26,13 +25,10 @@ import {
   sliceReplace,
   textDelete,
   textInsert,
-  updateResult as runUpdateResult,
 } from '../../core';
+import { canonicalJson } from '../../internal/engine-kit';
 import { EditorLensError } from '../../lens';
-import {
-  EditorRefusalError,
-  isRefusalLikeError,
-} from './aiDraftRuntime.internal';
+import { EditorRefusalError, runAIUpdate } from './aiDraftRuntime.internal';
 import {
   applyMinimalTextBlockEdits,
   extractCopiedBlockProps,
@@ -47,10 +43,7 @@ import {
   resolveOffsetToLeafPoint,
 } from './editorAgentBlocks.internal';
 import type { EditorAgentRuntimeContext } from './editorAgentContext.internal';
-import {
-  canonicalJson,
-  type EditDelivery,
-} from './editorAgentDispatcher.internal';
+import type { EditDelivery } from './editorAgentDispatcher.internal';
 import type { PreparedEdit } from './editorAgentEditValidate.internal';
 import type { EditorWriteReceipt } from './editorAgentTypes.internal';
 
@@ -380,72 +373,49 @@ export const commitPreparedEdits = (
     readBlockRevision,
     readCurrentRevision,
   } = ctx;
-  const runCommit = () => {
-    const authoredPort = editor.getPort(AuthoredPolicyPort) as
-      | { readonly withAuthor?: <R>(id: string, cb: () => R) => R }
-      | undefined;
-    const exec = () => {
-      try {
-        return runUpdateResult(prepared.targetView, (tx) => {
-          const changeId =
-            effectiveDelivery === 'suggest'
-              ? authoredPropose(prepared.targetView, prepared.proposeOptions)
-              : undefined;
-          const affectedBlockIds: string[] = [];
-          const seenAffected = new Set<string>();
-          const recordAffected = (id: string) => {
-            if (id && !seenAffected.has(id)) {
-              seenAffected.add(id);
-              affectedBlockIds.push(id);
-            }
-          };
-
-          const insertedAfterCount = new Map<NodeKey, number>();
-          const insertIndices: number[] = [];
-          const mutateIndices: number[] = [];
-          for (
-            let index = 0;
-            index < prepared.preparedEdits.length;
-            index += 1
-          ) {
-            const edit = prepared.preparedEdits[index];
-            if (!edit) continue;
-            if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
-              insertIndices.push(index);
-            } else {
-              mutateIndices.push(index);
-            }
-          }
-          // Apply sibling insertions before in-place replace/delete so same-anchor
-          // inserts keep their anchor NodeKey live and land outside replaced blocks.
-          for (const index of [...insertIndices, ...mutateIndices]) {
-            const edit = prepared.preparedEdits[index];
-            if (!edit) continue;
-            applyPreparedEditItem(
-              ctx,
-              tx,
-              edit,
-              recordAffected,
-              insertedAfterCount,
-              effectiveDelivery
-            );
-          }
-          return { affectedBlockIds, changeId };
-        });
-      } catch (error) {
-        if (isRefusalLikeError(error)) {
-          return {
-            refusal: error.refusal,
-            status: 'refused' as const,
-          };
+  const runCommit = () =>
+    runAIUpdate(editor, authorId, prepared.targetView, (tx) => {
+      const changeId =
+        effectiveDelivery === 'suggest'
+          ? authoredPropose(prepared.targetView, prepared.proposeOptions)
+          : undefined;
+      const affectedBlockIds: string[] = [];
+      const seenAffected = new Set<string>();
+      const recordAffected = (id: string) => {
+        if (id && !seenAffected.has(id)) {
+          seenAffected.add(id);
+          affectedBlockIds.push(id);
         }
-        throw error;
+      };
+
+      const insertedAfterCount = new Map<NodeKey, number>();
+      const insertIndices: number[] = [];
+      const mutateIndices: number[] = [];
+      for (let index = 0; index < prepared.preparedEdits.length; index += 1) {
+        const edit = prepared.preparedEdits[index];
+        if (!edit) continue;
+        if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
+          insertIndices.push(index);
+        } else {
+          mutateIndices.push(index);
+        }
       }
-    };
-    return typeof authoredPort?.withAuthor === 'function'
-      ? authoredPort.withAuthor(authorId, exec)
-      : exec();
-  };
+      // Apply sibling insertions before in-place replace/delete so same-anchor
+      // inserts keep their anchor NodeKey live and land outside replaced blocks.
+      for (const index of [...insertIndices, ...mutateIndices]) {
+        const edit = prepared.preparedEdits[index];
+        if (!edit) continue;
+        applyPreparedEditItem(
+          ctx,
+          tx,
+          edit,
+          recordAffected,
+          insertedAfterCount,
+          effectiveDelivery
+        );
+      }
+      return { affectedBlockIds, changeId };
+    });
 
   let updateResult: ReturnType<typeof runCommit>;
   try {

@@ -8,6 +8,21 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { useIsomorphicLayoutEffect } from '../../react/dom-state';
+import type { Editor } from '../../react/primitives';
+import {
+  type AIContextRecordProvider,
+  type AIContextRecordRef,
+  type AIVisibilityLens,
+  type EditorEditItem,
+  type EditorReadBlock,
+  parseEditorEdits,
+} from '../plugin';
+import {
+  annotatePendingAuthoredBlocks,
+  readWorkspaceAiEditableBlocks,
+  readWorkspaceAiRecordRefs,
+} from '../plugin/contracts/workspace-projection';
 import {
   buildWorkspaceAiContextPages,
   classifyWorkspaceAiTurnError,
@@ -35,22 +50,7 @@ import {
   type WorkspaceAiToolsBundle,
   type WorkspaceAiToolsField,
   type WorkspaceContextPage,
-} from '../../../ai/workspace';
-import {
-  type AIContextRecordProvider,
-  type AIContextRecordRef,
-  type AIVisibilityLens,
-  type EditorEditItem,
-  type EditorReadBlock,
-  parseEditorEdits,
-} from '../../../features/ai';
-import {
-  annotatePendingAuthoredBlocks,
-  readWorkspaceAiEditableBlocks,
-  readWorkspaceAiRecordRefs,
-} from '../../../features/ai/contracts/workspace-projection';
-import { useIsomorphicLayoutEffect } from '../../../react/dom-state';
-import type { Editor } from '../../../react/primitives';
+} from '../workspace';
 
 /** Structural Workspace AI turn request accepted by `useWorkspaceAiSession().respond`. */
 type WorkspaceAiSessionTurnRequest<

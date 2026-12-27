@@ -2,7 +2,7 @@
 
 import React from 'react';
 
-import { type Editor, resolveDOMRange } from '../../../core';
+import { type Editor, resolveDOMRange } from '../../core';
 import {
   bindGeometryDOMObservers,
   createViewportRect,
@@ -11,7 +11,14 @@ import {
   toViewportRect,
   unionViewportRects,
   type ViewportRect,
-} from '../../../dom/geometry';
+} from '../../dom/geometry';
+import { canonicalJson } from '../../internal/engine-kit';
+import {
+  useEditor,
+  useIsomorphicLayoutEffect,
+  useOptionalEditor,
+} from '../../react/primitives';
+import type { RangeGeometry } from '../../subpaths/anchors/react/types';
 import {
   type AIContextRecordProvider,
   type AIVisibilityLens,
@@ -25,23 +32,16 @@ import {
   registerEditorTools as registerHeadlessEditorTools,
   type RegisterEditorToolsOptions,
   type WebMCPProducerContext,
-} from '../../../features/ai';
-import type { MutationBudget } from '../../../features/ai/aiDraftRuntime.internal';
-import { canonicalJson } from '../../../features/ai/editorAgentDispatcher.internal';
-import {
-  bindInkImageRenderer,
-  INK_IMAGE_RENDERER_PORT,
-} from '../../../features/ai/inkRuntime.internal';
+} from '../plugin';
+import type { MutationBudget } from '../plugin/aiDraftRuntime.internal';
 import {
   bindConfinedSuggestAgent,
   readConfinedSuggestAgent,
-} from '../../../features/ai/webmcpConfinement.internal';
+} from '../plugin/editorAgentDispatcher.internal';
 import {
-  useEditor,
-  useIsomorphicLayoutEffect,
-  useOptionalEditor,
-} from '../../../react/primitives';
-import type { RangeGeometry } from '../../anchors/react/types';
+  bindInkImageRenderer,
+  INK_IMAGE_RENDERER_PORT,
+} from '../plugin/inkRuntime.internal';
 
 const isWebMCPProducerContext = (
   value: unknown

@@ -1,4 +1,5 @@
-import { canonicalJson } from './editorAgentDispatcher.internal';
+import { canonicalJson, isRecord } from '../../internal/engine-kit';
+import { readConfinedSuggestAgent } from './editorAgentDispatcher.internal';
 import type {
   EditorAgent,
   EditorToolCall,
@@ -6,10 +7,9 @@ import type {
   EditorToolErrorResult,
 } from './editorAgentTypes.internal';
 import { buildEditorToolDefinitions } from './editorToolSchema.internal';
-import { readConfinedSuggestAgent } from './webmcpConfinement.internal';
 
 /** WebMCP producer context capable of registering browser-callable tools. */
-type WebMCPProducerContext = Readonly<{
+export type WebMCPProducerContext = Readonly<{
   registerTool: (
     tool: Readonly<{
       annotations?: Readonly<Record<string, unknown>>;
@@ -67,15 +67,8 @@ const getBlocksCatalogFingerprint = (
   const editTool = tools.find((tool) => tool.name === `${prefix}_edit`);
   const properties = editTool?.inputSchema?.properties;
 
-  if (
-    !properties ||
-    typeof properties !== 'object' ||
-    Array.isArray(properties)
-  ) {
-    return '';
-  }
-
-  const blockSchema = (properties as Readonly<Record<string, unknown>>).block;
+  if (!isRecord(properties)) return '';
+  const blockSchema = properties.block;
 
   return blockSchema === undefined ? '' : canonicalJson(blockSchema);
 };
@@ -122,49 +115,28 @@ const resolveTargetContexts = (
 const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 
 const stripReadInkPngs = (result: unknown): unknown => {
-  if (typeof result !== 'object' || result === null || Array.isArray(result)) {
-    return result;
-  }
-
-  const record = result as Record<string, unknown>;
-
   if (
-    record.ok !== true ||
-    record.kind !== 'ink' ||
-    !Array.isArray(record.passages)
+    !isRecord(result) ||
+    result.ok !== true ||
+    result.kind !== 'ink' ||
+    !Array.isArray(result.passages)
   ) {
     return result;
   }
 
   let changed = false;
-  const passages = record.passages.map((rawPassage) => {
-    if (
-      typeof rawPassage !== 'object' ||
-      rawPassage === null ||
-      Array.isArray(rawPassage)
-    ) {
-      return rawPassage;
-    }
+  const passages = result.passages.map((passage: unknown) => {
+    if (!isRecord(passage)) return passage;
+    const imageRecord = passage.image;
+    if (!isRecord(imageRecord)) return passage;
 
-    const passage = rawPassage as Record<string, unknown>;
-    const rawImage = passage.image;
-
-    if (
-      typeof rawImage !== 'object' ||
-      rawImage === null ||
-      Array.isArray(rawImage)
-    ) {
-      return rawPassage;
-    }
-
-    const imageRecord = rawImage as Record<string, unknown>;
     const hasPng =
       (typeof imageRecord.inkOnText === 'string' &&
         imageRecord.inkOnText.startsWith(PNG_DATA_URL_PREFIX)) ||
       (typeof imageRecord.inkAlone === 'string' &&
         imageRecord.inkAlone.startsWith(PNG_DATA_URL_PREFIX));
 
-    if (!hasPng) return rawPassage;
+    if (!hasPng) return passage;
 
     changed = true;
     const { inkAlone: _alone, inkOnText: _onText, ...restImage } = imageRecord;
@@ -184,7 +156,7 @@ const stripReadInkPngs = (result: unknown): unknown => {
   if (!changed) return result;
 
   return Object.freeze({
-    ...record,
+    ...result,
     passages: Object.freeze(passages),
   });
 };
@@ -332,40 +304,18 @@ export const registerEditorTools = (
       ...(options.onError !== undefined ? { onError: options.onError } : {}),
     };
 
-    if (existing) {
-      existing.entries.push(entry);
-
-      let tornDown = false;
-      cleanups.push(() => {
-        if (tornDown) return;
-        tornDown = true;
-        entry.controller.abort();
-        const index = existing.entries.indexOf(entry);
-
-        if (index !== -1) existing.entries.splice(index, 1);
-        if (existing.entries.length === 0) {
-          existing.controller.abort();
-          if (prefixMap?.get(agent.prefix) === existing) {
-            prefixMap.delete(agent.prefix);
-          }
-        }
-      });
-
-      continue;
-    }
-
-    const dispatcher: PrefixDispatcher = {
+    const dispatcher: PrefixDispatcher = existing ?? {
       blocksFingerprint,
       comments: agent.comments,
       controller: new AbortController(),
-      entries: [entry],
+      entries: [],
       exposedToKey: normalizedExposed.key,
       failed: false,
       ink: agent.ink,
       prefix: agent.prefix,
     };
 
-    prefixMap.set(agent.prefix, dispatcher);
+    dispatcher.entries.push(entry);
 
     let tornDown = false;
     cleanups.push(() => {
@@ -382,6 +332,9 @@ export const registerEditorTools = (
         }
       }
     });
+
+    if (existing) continue;
+    prefixMap.set(agent.prefix, dispatcher);
 
     const teardownDispatcher = () => {
       if (dispatcher.failed) return;
@@ -430,18 +383,8 @@ export const registerEditorTools = (
         ? registeredTools.map((def) => {
             if (def.name !== `${agent.prefix}_edit`) return def;
             const rawProps = def.inputSchema.properties;
-            if (
-              !rawProps ||
-              typeof rawProps !== 'object' ||
-              Array.isArray(rawProps) ||
-              !('delivery' in rawProps)
-            ) {
-              return def;
-            }
-            const { delivery: _delivery, ...suggestProps } = rawProps as Record<
-              string,
-              unknown
-            >;
+            if (!isRecord(rawProps) || !('delivery' in rawProps)) return def;
+            const { delivery: _delivery, ...suggestProps } = rawProps;
             return Object.freeze({
               ...def,
               inputSchema: Object.freeze({
@@ -468,10 +411,7 @@ export const registerEditorTools = (
         let targetEntry: RegisteredAgentEntry | undefined;
 
         try {
-          const input =
-            rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)
-              ? rawInput
-              : {};
+          const input = isRecord(rawInput) ? rawInput : {};
           const activeEntries = [...dispatcher.entries];
 
           if (activeEntries.length === 0) {

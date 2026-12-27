@@ -21,6 +21,7 @@ import {
   selectionRoot,
   valueGet,
 } from '../../core';
+import { canonicalJson } from '../../internal/engine-kit';
 import { markdownSerialize } from '../../markdown';
 import {
   AI_CORE_PLUGINS as PLUGINS,
@@ -30,7 +31,7 @@ import {
   hashBlock,
 } from './aiDraftRuntime.internal';
 import { buildSerializeDocument } from './aiPolicy.internal';
-import { canonicalJson, hashString } from './editorAgentDispatcher.internal';
+import { hashString } from './editorAgentDispatcher.internal';
 import type { EditorBlockToolAdapter } from './editorAgentTypes.internal';
 import {
   isPlainRecord,

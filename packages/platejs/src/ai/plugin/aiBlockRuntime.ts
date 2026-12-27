@@ -1,11 +1,4 @@
 import {
-  type AiBlockContextScope,
-  type AiBlockContextSection,
-  AI_BLOCK_DEFAULT_AUTHOR_ID,
-  compileAiBlockRefreshPayload,
-  INLINE_TAB_ITEM_TYPE,
-} from '../../ai/blocks';
-import {
   type AuthoredChange,
   AuthoredPlugin,
   authoredChange,
@@ -33,8 +26,19 @@ import {
   valueGet,
 } from '../../core';
 import { markdownParseSlice } from '../../markdown';
-import { getRootOwner, hasNonWritableAt } from './aiDraftRuntime.internal';
-import { AI_BLOCK_TYPE, flattenNestedAiBlocks } from './BaseAiBlockPlugin';
+import {
+  type AiBlockContextScope,
+  type AiBlockContextSection,
+  AI_BLOCK_DEFAULT_AUTHOR_ID,
+  compileAiBlockRefreshPayload,
+  INLINE_TAB_ITEM_TYPE,
+} from '../blocks';
+import {
+  getRootOwner,
+  hasNonWritableAt,
+  stripIdsForCompare,
+} from './aiDraftRuntime.internal';
+import { isAiBlock, flattenNestedAiBlocks } from './BaseAiBlockPlugin';
 
 /** Compiled request payload passed to an `AiBlockRefreshHandler`. */
 export type AiBlockRefreshRequest = Readonly<{
@@ -112,9 +116,6 @@ type PageSection = {
   sectionId: string;
   title?: string;
 };
-
-const isAiBlock = (node: unknown): node is ElementNode =>
-  isElementType(node, AI_BLOCK_TYPE);
 
 /** Finds an `ai_block` element and its path by `blockId`. */
 export const findAiBlock = (
@@ -477,20 +478,6 @@ export const getAiBlockRefreshChanges = (
       change.authorId === AI_BLOCK_DEFAULT_AUTHOR_ID &&
       change.data?.blockId === blockId
   );
-};
-
-const stripIdsForCompare = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(stripIdsForCompare);
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      if (key === 'id') continue;
-      const entry = (value as Record<string, unknown>)[key];
-      if (entry !== undefined) out[key] = stripIdsForCompare(entry);
-    }
-    return out;
-  }
-  return value;
 };
 
 const sameBlockContent = (

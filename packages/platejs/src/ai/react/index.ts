@@ -6,13 +6,13 @@ export type {
   AIDraftSnapshot,
   AIDraftTableCellRecord,
   AIPluginStatus,
-} from '../../../features/ai/aiDraftSession';
+} from '../plugin/aiDraftSession';
 
 export type {
   CopilotCompleteContext,
   CopilotCompleteOptions,
   CopilotCompletionResult,
-} from '../../../features/ai/BaseCopilotPlugin';
+} from '../plugin/BaseCopilotPlugin';
 
 /** React plugin for interactive AI drafting, streaming previews, and review actions. */
 export {

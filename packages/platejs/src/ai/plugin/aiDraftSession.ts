@@ -1,6 +1,5 @@
 import { authoredChange, authoredWithdraw } from '../../authored';
 import {
-  AuthoredPolicyPort,
   cloneValue,
   type Descendant,
   type Editor,
@@ -18,15 +17,14 @@ import {
   rangeIsExpanded,
   selectionGet,
   type Transaction,
-  updateResult as runUpdateResult,
 } from '../../core';
 import { type MarkdownStream, markdownStream } from '../../markdown';
 import {
   createAIEditorView,
-  createAuthoredEditorView,
+  getProposalView,
   getParagraphType,
   isLensPathPrunedContainer,
-  isRefusalLikeError,
+  runAIUpdate,
 } from './aiDraftRuntime.internal';
 import { createAIDraftActions } from './aiDraftSessionActions.internal';
 import { findDraftCommentRange } from './aiDraftSessionComment.internal';
@@ -311,18 +309,13 @@ export const createAIDraftSession = (
     return cachedRootView;
   };
 
-  const getProposeView = (): Editor | null => {
-    if (!hasPlugin(editor, 'authored')) return null;
-
-    if (!cachedProposeView) {
-      cachedProposeView = createAuthoredEditorView(editor, {
-        authorId,
-        authored: { intent: 'propose' },
-        writePolicy: 'propose-only',
-        ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
-      });
-    }
-
+  const getProposeView = () => {
+    cachedProposeView = getProposalView(
+      editor,
+      authorId,
+      pinnedRoot,
+      cachedProposeView
+    );
     return cachedProposeView;
   };
 
@@ -522,27 +515,7 @@ export const createAIDraftSession = (
   const runProposeUpdate = <T>(
     proposeView: Editor,
     fn: (tx: Transaction) => T
-  ) => {
-    const authoredPort = editor.getPort(AuthoredPolicyPort) as
-      | { readonly withAuthor?: <R>(id: string, cb: () => R) => R }
-      | undefined;
-    const exec = () => {
-      try {
-        return runUpdateResult(proposeView, fn);
-      } catch (error) {
-        if (isRefusalLikeError(error)) {
-          return {
-            refusal: error.refusal,
-            status: 'refused' as const,
-          };
-        }
-        throw error;
-      }
-    };
-    return typeof authoredPort?.withAuthor === 'function'
-      ? authoredPort.withAuthor(authorId, exec)
-      : exec();
-  };
+  ) => runAIUpdate(editor, authorId, proposeView, fn);
 
   const withdrawOwnedChangeGuarded = (
     proposeView: Editor,

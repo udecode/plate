@@ -1,4 +1,4 @@
-import { truncateSurrogateSafe } from './text-safety';
+import { stripAsciiControlChars, truncateSurrogateSafe } from './text-safety';
 
 /** Plate element type identifier for an inline tab group container. */
 export const INLINE_TAB_GROUP_TYPE = 'inline_tab_group';
@@ -8,16 +8,6 @@ export const INLINE_TAB_ITEM_TYPE = 'inline_tab_item';
 
 /** Maximum number of tabs permitted within a single inline tab group. */
 export const INLINE_TABS_MAX_COUNT = 12;
-
-function stripAsciiControlChars(value: string): string {
-  let out = '';
-  for (const ch of value) {
-    const code = ch.charCodeAt(0);
-    if ((code >= 0 && code <= 0x1f) || code === 0x7f) continue;
-    out += ch;
-  }
-  return out;
-}
 
 /** Checks whether another tab can be appended without exceeding the inline tab group limit. */
 export function canAddInlineTab(currentCount: number): boolean {

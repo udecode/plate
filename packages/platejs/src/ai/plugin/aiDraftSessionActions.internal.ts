@@ -7,6 +7,7 @@ import {
   cloneValue,
   contentSliceFromJSON,
   EditorMarkdownApiPort,
+  type Editor,
   type ElementNode,
   hasPlugin,
   isElementNode,
@@ -32,6 +33,7 @@ import { markdownParseSlice } from '../../markdown';
 import {
   isLensPathPrunedContainer,
   isRefusalLikeError,
+  stripIdsForCompare,
 } from './aiDraftRuntime.internal';
 import {
   type AIDraftActionResult,
@@ -85,7 +87,7 @@ export function createAIDraftActions(
   const { insertAtAnchorInTx, landLockedSuggestion, landReplaceSuggestion } =
     landing;
 
-  const finalize = (): AIDraftActionResult => {
+  const checkSession = (): AIDraftActionResult | undefined => {
     if (state.disposed) return Object.freeze({ status: 'aborted' });
     if (!confinedEditor) {
       return Object.freeze({
@@ -93,6 +95,20 @@ export function createAIDraftActions(
         status: 'refused',
       });
     }
+    return undefined;
+  };
+
+  const clearUnchangedDraft = (): AIDraftActionResult => {
+    abortSpeculativeLane();
+    resetDetachedBuffers();
+    emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
+
+    return Object.freeze({ status: 'empty' });
+  };
+
+  const finalize = (): AIDraftActionResult => {
+    const refusal = checkSession();
+    if (refusal) return refusal;
 
     const rawDisallowedUrls = findDisallowedRemoteMediaUrlsInMarkdown(
       state.rawMarkdown,
@@ -217,16 +233,20 @@ export function createAIDraftActions(
     });
   };
 
+  const getAnchorEntry = (
+    view: Editor
+  ): readonly [ElementNode, Path] | undefined => {
+    const entry = anchorKey
+      ? nodesGet(view, anchorKey, { match: isElementNode })
+      : undefined;
+    return entry && isElementNode(entry[0]) ? [entry[0], entry[1]] : undefined;
+  };
+
   const apply = (
     applyOptions?: Readonly<{ mode?: 'insert-below' | 'replace' }>
   ): AIDraftActionResult => {
-    if (state.disposed) return Object.freeze({ status: 'aborted' });
-    if (!confinedEditor) {
-      return Object.freeze({
-        refusal: { reason: 'lens-denied' },
-        status: 'refused',
-      });
-    }
+    const refusal = checkSession();
+    if (refusal) return refusal;
 
     const rootView = getRootView();
 
@@ -261,14 +281,7 @@ export function createAIDraftActions(
       }
     }
 
-    const rawAnchorEntry = anchorKey
-      ? nodesGet(rootView, anchorKey, { match: isElementNode })
-      : undefined;
-    const anchorEntry: readonly [ElementNode, Path] | undefined =
-      rawAnchorEntry && isElementNode(rawAnchorEntry[0])
-        ? [rawAnchorEntry[0], rawAnchorEntry[1]]
-        : undefined;
-
+    const anchorEntry = getAnchorEntry(rootView);
     if (anchorKey && !anchorEntry) {
       return Object.freeze({ status: 'stale' });
     }
@@ -353,23 +366,10 @@ export function createAIDraftActions(
                 })
               );
 
-              const stripIds = (value: unknown): unknown => {
-                if (Array.isArray(value)) return value.map(stripIds);
-                if (value && typeof value === 'object') {
-                  const out: Record<string, unknown> = {};
-                  for (const k of Object.keys(value).sort()) {
-                    if (k === 'id') continue;
-                    const entry = (value as Record<string, unknown>)[k];
-                    if (entry !== undefined) out[k] = stripIds(entry);
-                  }
-                  return out;
-                }
-                return value;
-              };
               const sameAsCurrent =
                 targets.length === landed.length &&
-                JSON.stringify(targets.map(([n]) => stripIds(n))) ===
-                  JSON.stringify(landed.map((n) => stripIds(n)));
+                JSON.stringify(targets.map(([n]) => stripIdsForCompare(n))) ===
+                  JSON.stringify(landed.map(stripIdsForCompare));
               if (sameAsCurrent) {
                 return;
               }
@@ -424,11 +424,7 @@ export function createAIDraftActions(
       });
     }
     if (updateResult.status === 'unchanged') {
-      abortSpeculativeLane();
-      resetDetachedBuffers();
-      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
-
-      return Object.freeze({ status: 'empty' });
+      return clearUnchangedDraft();
     }
 
     resetDetachedBuffers();
@@ -440,13 +436,8 @@ export function createAIDraftActions(
   const suggest = (
     suggestOptions?: Readonly<{ mode?: 'insert-below' | 'replace' }>
   ): AIDraftActionResult => {
-    if (state.disposed) return Object.freeze({ status: 'aborted' });
-    if (!confinedEditor) {
-      return Object.freeze({
-        refusal: { reason: 'lens-denied' },
-        status: 'refused',
-      });
-    }
+    const refusal = checkSession();
+    if (refusal) return refusal;
 
     const proposeView = getProposeView();
 
@@ -490,14 +481,7 @@ export function createAIDraftActions(
       return Object.freeze({ status: 'empty' });
     }
 
-    const rawAnchorEntry = anchorKey
-      ? nodesGet(proposeView, anchorKey, { match: isElementNode })
-      : undefined;
-    const anchorEntry: readonly [ElementNode, Path] | undefined =
-      rawAnchorEntry && isElementNode(rawAnchorEntry[0])
-        ? [rawAnchorEntry[0], rawAnchorEntry[1]]
-        : undefined;
-
+    const anchorEntry = getAnchorEntry(proposeView);
     if (anchorKey && !anchorEntry) {
       return Object.freeze({ status: 'stale' });
     }
@@ -522,11 +506,7 @@ export function createAIDraftActions(
       return mapUpdateRefusal(updateResult.refusal);
     }
     if (updateResult.status === 'unchanged') {
-      abortSpeculativeLane();
-      resetDetachedBuffers();
-      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
-
-      return Object.freeze({ status: 'empty' });
+      return clearUnchangedDraft();
     }
 
     resetDetachedBuffers();
@@ -663,11 +643,7 @@ export function createAIDraftActions(
     }
 
     if (updateResult.status === 'unchanged') {
-      abortSpeculativeLane();
-      resetDetachedBuffers();
-      emit({ changeId: null, draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
-
-      return Object.freeze({ status: 'empty' });
+      return clearUnchangedDraft();
     }
 
     state.hasTableCellEdits = true;

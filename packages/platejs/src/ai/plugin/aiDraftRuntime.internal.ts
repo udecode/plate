@@ -1,5 +1,8 @@
 import { authoredView, projectAuthoredDocument } from '../../authored';
 import {
+  AuthoredPolicyPort,
+  type Transaction,
+  updateResult,
   childrenGet,
   cloneValue,
   type Descendant,
@@ -28,10 +31,11 @@ import {
 import { createCoreBranch } from '../../core/editor-branch';
 import type { CoreEditorViewScope } from '../../core/editor-types';
 import { createView, getEditorViewAuthored } from '../../core/scope';
+import { canonicalJson } from '../../internal/engine-kit';
 import { type EditorLens, EditorLensError } from '../../lens';
 import { wrapProjectedTransaction } from '../../lens/scope-projection';
 import { isEditorLensView } from './aiPolicy.internal';
-import { canonicalJson, hashString } from './editorAgentDispatcher.internal';
+import { hashString } from './editorAgentDispatcher.internal';
 
 export class EditorRefusalError extends Error {
   readonly refusal: unknown;
@@ -136,18 +140,47 @@ export const createAIEditorView = (
   });
 };
 
-export const createAuthoredEditorView = (
+export function getProposalView(
   editor: Editor,
-  options: Readonly<{
-    authorId?: string;
-    authored?: Readonly<{
-      intent?: 'direct' | 'edit' | 'propose';
-      preview?: 'accepted' | 'proposed';
-    }>;
-    root?: string;
-    writePolicy?: 'direct' | 'propose-only';
-  }>
-): Editor => createAIEditorView(editor, options);
+  authorId: string,
+  root: string | undefined,
+  cached: Editor | null
+): Editor | null {
+  if (!hasPlugin(editor, 'authored')) return null;
+  return (
+    cached ??
+    createAIEditorView(editor, {
+      authorId,
+      authored: { intent: 'propose' },
+      writePolicy: 'propose-only',
+      ...(root !== undefined ? { root } : {}),
+    })
+  );
+}
+
+export function runAIUpdate<T>(
+  editor: Editor,
+  authorId: string,
+  view: Editor,
+  fn: (tx: Transaction) => T
+) {
+  const authored = editor.getPort(AuthoredPolicyPort) as
+    | { readonly withAuthor?: <R>(id: string, cb: () => R) => R }
+    | undefined;
+  const run = () => {
+    try {
+      return updateResult(view, fn);
+    } catch (error) {
+      if (isRefusalLikeError(error)) {
+        return { refusal: error.refusal, status: 'refused' as const };
+      }
+      throw error;
+    }
+  };
+  return typeof authored?.withAuthor === 'function'
+    ? authored.withAuthor(authorId, run)
+    : run();
+}
 
 export const projectBlocksProposed = (
   editor: Editor,
@@ -487,6 +520,20 @@ export {
   type ListLanding,
   type NodeReader,
 } from './aiDraftListLanding.internal';
+
+export const stripIdsForCompare = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(stripIdsForCompare);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === 'id') continue;
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) out[key] = stripIdsForCompare(entry);
+    }
+    return out;
+  }
+  return value;
+};
 
 export const hashBlock = (node: unknown): string =>
   hashString(canonicalJson(node));

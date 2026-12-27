@@ -227,25 +227,10 @@ export function isPrivateOrBlockedIpAddress(ip: string): boolean {
   return false;
 }
 
-function matchesDomainPattern(hostname: string, pattern: string): boolean {
-  const normHost = hostname.toLowerCase();
-  const normPattern = pattern.trim().toLowerCase();
-  if (!normPattern || normPattern.endsWith('.')) return false;
-  if (normPattern.startsWith('*.')) {
-    const suffix = normPattern.slice(1);
-    return normHost.endsWith(suffix) && normHost.length > suffix.length;
-  }
-  if (normPattern.startsWith('.')) {
-    return (
-      normHost.endsWith(normPattern) && normHost.length > normPattern.length
-    );
-  }
-  return normHost === normPattern || normHost.endsWith(`.${normPattern}`);
-}
-
-function matchesExactOrWildcardManagedHost(
+function matchesDomainPattern(
   hostname: string,
-  pattern: string
+  pattern: string,
+  mode?: 'managed'
 ): boolean {
   const normHost = hostname.toLowerCase();
   const normPattern = pattern.trim().toLowerCase();
@@ -254,7 +239,13 @@ function matchesExactOrWildcardManagedHost(
     const suffix = normPattern.slice(1);
     return normHost.endsWith(suffix) && normHost.length > suffix.length;
   }
-  return normHost === normPattern;
+  if (mode === 'managed') return normHost === normPattern;
+  if (normPattern.startsWith('.')) {
+    return (
+      normHost.endsWith(normPattern) && normHost.length > normPattern.length
+    );
+  }
+  return normHost === normPattern || normHost.endsWith(`.${normPattern}`);
 }
 
 function isBlockedPrivateHostname(hostname: string): boolean {
@@ -412,7 +403,7 @@ export function evaluateResearchUrlPolicy(
       }
       if (
         options?.managedWorkspace?.deniedMcpServers?.some((d) =>
-          matchesExactOrWildcardManagedHost(hostname, d)
+          matchesDomainPattern(hostname, d, 'managed')
         )
       ) {
         return {
@@ -467,7 +458,7 @@ export function evaluateResearchUrlPolicy(
     options?.managedWorkspace?.allowedEgressHosts &&
     options.managedWorkspace.allowedEgressHosts.length > 0 &&
     !options.managedWorkspace.allowedEgressHosts.some((h) =>
-      matchesExactOrWildcardManagedHost(hostname, h)
+      matchesDomainPattern(hostname, h, 'managed')
     )
   ) {
     return {

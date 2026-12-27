@@ -6,7 +6,7 @@ import {
 } from '../../core';
 import {
   createAIEditorView,
-  createAuthoredEditorView,
+  getProposalView,
   type MutationBudget,
   recordBranchBaseDoc,
   validateMutationBudget,
@@ -382,25 +382,20 @@ export const createEditorAgentContext = (
     return cachedAuthorView;
   };
 
-  const getProposeView = (): Editor | null => {
-    if (!hasPlugin(editor, 'authored')) return null;
-
-    if (!cachedProposeView) {
-      cachedProposeView = createAuthoredEditorView(editor, {
-        authorId,
-        authored: { intent: 'propose' },
-        writePolicy: 'propose-only',
-        ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
-      });
-    }
-
+  const getProposeView = () => {
+    cachedProposeView = getProposalView(
+      editor,
+      authorId,
+      pinnedRoot,
+      cachedProposeView
+    );
     return cachedProposeView;
   };
 
   const getDirectEditView = (): Editor => {
     if (hasPlugin(editor, 'authored')) {
       if (!cachedDirectEditView) {
-        cachedDirectEditView = createAuthoredEditorView(editor, {
+        cachedDirectEditView = createAIEditorView(editor, {
           authorId,
           authored: { intent: 'edit' },
           ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),

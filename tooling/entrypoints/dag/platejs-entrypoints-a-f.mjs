@@ -3,12 +3,13 @@ import { client, directory, headless, privateDirectory } from './builders.mjs';
 export const platejsEntrypointsAF = {
   ai: headless(
     directory(
-      'features/ai',
+      'ai/plugin',
       [
         'ai/blocks',
         'authored',
         'core',
         'diff',
+        'engine-kit',
         'labs/explainer',
         'labs/ink',
         'labs/lens',
@@ -28,7 +29,7 @@ export const platejsEntrypointsAF = {
     })
   ),
   'ai/blocks': headless(
-    directory('ai/blocks', ['engine-kit'], [], { edgeSafe: true })
+    directory('ai/blocks', ['ai/prompt', 'engine-kit'], [], { edgeSafe: true })
   ),
   'ai/memory': headless(
     directory('ai/memory', ['edge-crypto', 'engine-kit'], [], {
@@ -38,8 +39,16 @@ export const platejsEntrypointsAF = {
   'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
   'ai/react': client(
     directory(
-      'subpaths/ai/react',
-      ['ai', 'ai/workspace', 'core', 'dom', 'react', 'react-core'],
+      'ai/react',
+      [
+        'ai',
+        'ai/workspace',
+        'core',
+        'dom',
+        'engine-kit',
+        'react',
+        'react-core',
+      ],
       [],
       {
         peerDependencies: ['react', 'react-dom'],

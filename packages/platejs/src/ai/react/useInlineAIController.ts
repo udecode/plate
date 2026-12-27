@@ -9,11 +9,12 @@ import {
   getPluginStore,
   hasPlugin,
   type Path,
-} from '../../../core';
-import type {
-  AIContextRecordProvider,
-  AIVisibilityLens,
-} from '../../../features/ai';
+} from '../../core';
+import { useIsomorphicLayoutEffect } from '../../react/dom-state';
+import { useEditor } from '../../react/primitives';
+import { useEditorReadOnly } from '../../react/selectors';
+import type { AIContextRecordProvider, AIVisibilityLens } from '../plugin';
+import type { AIDraftTableCellRecord } from '../plugin/aiDraftSession';
 import {
   buildInlineAIRequest,
   describeInlineAIActionResult,
@@ -22,10 +23,7 @@ import {
   type InlineAIIntent,
   type InlineAIRequestContext,
   readAISelectionExcerpt,
-} from '../../../features/ai/inlineAIRequest.internal';
-import { useIsomorphicLayoutEffect } from '../../../react/dom-state';
-import { useEditor } from '../../../react/primitives';
-import { useEditorReadOnly } from '../../../react/selectors';
+} from '../plugin/inlineAIRequest.internal';
 import {
   aiApply,
   aiDiscard,
@@ -59,10 +57,10 @@ export type InlineAIAsk = Readonly<{
 export type InlineAIChatStatus = 'error' | 'ready' | 'streaming' | 'submitted';
 
 /** Streamed table cell update delivered by an inline AI transport. */
-export type InlineAITableCellPayload = Readonly<{
-  markdown: string;
-  ref: string;
-}>;
+export type InlineAITableCellPayload = Pick<
+  AIDraftTableCellRecord,
+  'markdown' | 'ref'
+>;
 
 /** Streamed review comment item delivered by an inline AI transport. */
 export type InlineAICommentPayload = Readonly<{

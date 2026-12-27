@@ -1,4 +1,4 @@
-import { inspectAiBlockCloudSafe } from './cloud-safe';
+import { canShareAiBlockSection, inspectAiBlockCloudSafe } from './cloud-safe';
 import {
   type AiBlockContextSection,
   AI_BLOCK_MAX_EXTERNAL_EXCERPT_CHARS,
@@ -109,28 +109,7 @@ export function evaluatePageAiChromePolicy(
   if (Array.isArray(input.sections)) {
     const parts: string[] = [];
     for (const section of input.sections) {
-      if (!section || section.redacted === true) continue;
-      if (typeof input.canReadSection === 'function') {
-        try {
-          if (!input.canReadSection(section.sectionId)) continue;
-        } catch {
-          continue;
-        }
-      }
-      if (typeof input.canBlockReadersReadSection === 'function') {
-        try {
-          if (!input.canBlockReadersReadSection(section.sectionId)) {
-            continue;
-          }
-        } catch {
-          continue;
-        }
-      }
-      const secSafe = inspectAiBlockCloudSafe({
-        customDeniedFrontmatterKeys: input.customDeniedFrontmatterKeys,
-        sectionMeta: section.cloudSafeMeta,
-      });
-      if (!secSafe.allowed) continue;
+      if (!section || !canShareAiBlockSection(input, section, 'page')) continue;
       if (section.title) {
         parts.push(`## ${section.title}\n\n${section.markdown}`);
       } else if (section.markdown) {

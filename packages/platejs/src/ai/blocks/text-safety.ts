@@ -136,3 +136,13 @@ export function detectAiBlockSecretTaint(
 
   return hits;
 }
+
+export function stripAsciiControlChars(value: string): string {
+  let out = '';
+  for (const ch of value) {
+    const code = ch.charCodeAt(0);
+    if ((code >= 0 && code <= 0x1f) || code === 0x7f) continue;
+    out += ch;
+  }
+  return out;
+}

@@ -57,22 +57,24 @@ const CURRENCY_CODES = new Set([
   'usd',
 ]);
 
-const MENTION_TAG_ATTRS = String.raw`\s+ref="([^"<>\r\n]+)"(?:\s+kind="(mention|ref|skill)")?`;
+function promptTagPattern(tag: string, close: string, suffix = '') {
+  const attrs = String.raw`\s+ref="([^"<>\r\n]+)"(?:\s+kind="(mention|ref|skill)")?`;
+  return new RegExp(`<${tag}${attrs}>([^<>\\r\\n]*)</${close}>${suffix}`, 'g');
+}
 
-const PROMPT_TOKEN_RE = new RegExp(
-  `<mention${MENTION_TAG_ATTRS}>([^<>\\r\\n]*)<\\/mention>|<cite\\s+href="(prompt-cite:\\/\\/v1\\/[^"<>\\s]+)"\\/>`,
-  'g'
-);
-
-const PROMPT_MENTION_TAG_RE = new RegExp(
-  `<(mention)${MENTION_TAG_ATTRS}>([^<>\\r\\n]*)<\\/mention>`,
-  'g'
-);
-
-const PROMPT_MENTION_OR_REF_TAG_RE = new RegExp(
-  `<(mention|ref)${MENTION_TAG_ATTRS}>([^<>\\r\\n]*)<\\/\\1>`,
-  'g'
-);
+const PROMPT_TOKEN_RE =
+  /*#__PURE__*/
+  promptTagPattern(
+    'mention',
+    'mention',
+    '|<cite\\s+href="(prompt-cite://v1/[^"<>\\s]+)"/>'
+  );
+const PROMPT_MENTION_TAG_RE =
+  /*#__PURE__*/
+  promptTagPattern('(mention)', 'mention');
+const PROMPT_MENTION_OR_REF_TAG_RE =
+  /*#__PURE__*/
+  promptTagPattern('(mention|ref)', '\\1');
 
 /** Runtime guard for a valid `PromptChipKind`. */
 export function isPromptChipKind(value: unknown): value is PromptChipKind {

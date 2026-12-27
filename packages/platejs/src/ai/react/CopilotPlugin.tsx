@@ -13,21 +13,21 @@ import {
   provide,
   slotFacet,
   subscribeEditorViewState,
-} from '../../../core';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
-import { getRootOwner } from '../../../features/ai/aiDraftRuntime.internal';
-import { BaseCopilotPlugin } from '../../../features/ai/BaseCopilotPlugin';
-import { ensureCopilotController } from '../../../features/ai/copilotController.internal';
-import {
-  type BaseCopilotPluginState,
-  COPILOT_LANE_ID,
-} from '../../../features/ai/copilotTypes.internal';
+} from '../../core';
+import { subscribeEditableDomMutations } from '../../dom/observer';
 import {
   ElementContext,
   useEditor,
   useIsomorphicLayoutEffect,
-} from '../../../react/primitives';
-import { withReactExtensions } from '../../../react/react-facets';
+} from '../../react/primitives';
+import { withReactExtensions } from '../../react/react-facets';
+import { getRootOwner } from '../plugin/aiDraftRuntime.internal';
+import { BaseCopilotPlugin } from '../plugin/BaseCopilotPlugin';
+import { ensureCopilotController } from '../plugin/copilotController.internal';
+import {
+  type BaseCopilotPluginState,
+  COPILOT_LANE_ID,
+} from '../plugin/copilotTypes.internal';
 
 export {
   copilotAccept,
@@ -36,7 +36,7 @@ export {
   copilotSetBlockSuggestion,
   copilotStop,
   copilotTriggerSuggestion,
-} from '../../../features/ai/BaseCopilotPlugin';
+} from '../plugin/BaseCopilotPlugin';
 
 const isElementDomWritable = (element: HTMLElement): boolean =>
   element.isConnected &&

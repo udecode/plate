@@ -38,6 +38,7 @@ import {
   hasNonWritableAt,
   isLensPathPrunedContainer,
 } from '../aiDraftRuntime.internal';
+import { buildSerializeDocument } from '../aiPolicy.internal';
 import { clipCitationSnippet } from '../citations';
 import type { AIVisibilityLens } from '../editorAgent';
 import {
@@ -323,60 +324,8 @@ export const serializeAIVisibleMarkdown = (
 
   if (children.length === 0) return '';
 
-  const value = valueGet(view);
-  let roots: Record<string, ElementNode[]> | undefined;
-
-  if (value.roots) {
-    const queue: string[] = [];
-    const visited = new Set<string>();
-    const collectChildRoots = (items: readonly Descendant[]) => {
-      for (const item of items) {
-        if (!isElementNode(item)) continue;
-
-        const { childRoots } = item as { childRoots?: Record<string, unknown> };
-
-        if (childRoots && typeof childRoots === 'object') {
-          for (const rootId of Object.values(childRoots)) {
-            if (typeof rootId === 'string' && !visited.has(rootId)) {
-              visited.add(rootId);
-              queue.push(rootId);
-            }
-          }
-        }
-
-        collectChildRoots(item.children);
-      }
-    };
-
-    collectChildRoots(children);
-
-    while (queue.length > 0) {
-      const rootId = queue.shift();
-
-      if (!rootId || !Object.hasOwn(value.roots, rootId)) continue;
-
-      const rootNodes = value.roots[rootId];
-
-      if (!rootNodes) continue;
-
-      const filteredRootNodes = rootNodes.filter((child) =>
-        isElementNode(child)
-      );
-
-      roots ??= {};
-      roots[rootId] = filteredRootNodes;
-      collectChildRoots(filteredRootNodes);
-    }
-  }
-
   const result = markdownSerialize(view, {
-    document: {
-      children,
-      ...(value.records && (root === undefined || root === 'main')
-        ? { records: value.records }
-        : {}),
-      ...(roots ? { roots } : {}),
-    },
+    document: buildSerializeDocument(view, children),
     lossPolicy: 'allow',
     ...(hasPlugin(view, 'authored') ? { projection: 'proposed' as const } : {}),
   });

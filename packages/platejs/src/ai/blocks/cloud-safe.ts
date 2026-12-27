@@ -1,3 +1,8 @@
+import type {
+  AiBlockContextSection,
+  CompileAiBlockRefreshInput,
+} from './refresh';
+
 /** Verdict determining whether a page or section may leave the workspace for AI processing. */
 export interface CloudSafeCheckResult {
   readonly allowed: boolean;
@@ -491,4 +496,39 @@ export function inspectAiBlockCloudSafe(input: {
   }
 
   return { allowed: true };
+}
+
+export function canShareAiBlockSection(
+  input: Partial<
+    Pick<
+      CompileAiBlockRefreshInput,
+      | 'canReadSection'
+      | 'canBlockReadersReadSection'
+      | 'customDeniedFrontmatterKeys'
+    >
+  >,
+  section: AiBlockContextSection,
+  source: 'page' | 'refresh'
+): boolean {
+  if (section.redacted === true) return false;
+  try {
+    if (
+      (source === 'refresh' || typeof input.canReadSection === 'function') &&
+      !input.canReadSection?.(section.sectionId)
+    ) {
+      return false;
+    }
+    if (
+      typeof input.canBlockReadersReadSection === 'function' &&
+      !input.canBlockReadersReadSection(section.sectionId)
+    ) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return inspectAiBlockCloudSafe({
+    customDeniedFrontmatterKeys: input.customDeniedFrontmatterKeys,
+    sectionMeta: section.cloudSafeMeta,
+  }).allowed;
 }

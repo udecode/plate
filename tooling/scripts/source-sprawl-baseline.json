@@ -1,6 +1,6 @@
 {
   "maxLoc": {
-    "ai": 23183,
+    "ai": 55257,
     "approvals": 2478,
     "authored": 18624,
     "board": 21302,
@@ -18,8 +18,7 @@
     "e2ee-vault": 4121,
     "emailpress": 3324,
     "explainer": 4962,
-    "features": 147846,
-    "features/ai": 28959,
+    "features": 118887,
     "features/basic": 7008,
     "features/basic-styles": 2973,
     "features/callout": 936,
@@ -66,8 +65,7 @@
     "smart-chip": 1388,
     "spatial": 5080,
     "static": 4551,
-    "subpaths": 51842,
-    "subpaths/ai": 3882,
+    "subpaths": 47960,
     "subpaths/anchors": 3293,
     "subpaths/authored": 465,
     "subpaths/basic": 307,
@@ -136,7 +134,6 @@
     "subpaths/virtualized/react/index.ts"
   ],
   "splitDomains": {
-    "ai": ["ai", "features/ai", "subpaths/ai"],
     "authored": ["authored", "subpaths/authored"],
     "basic": ["features/basic", "subpaths/basic"],
     "dnd": ["features/dnd", "subpaths/dnd"],

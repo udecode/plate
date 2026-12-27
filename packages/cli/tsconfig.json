@@ -5,13 +5,13 @@
   "compilerOptions": {
     "paths": {
       "platejs": ["../platejs/src/subpaths/root/index.ts"],
-      "platejs/ai": ["../platejs/src/features/ai/index.ts"],
+      "platejs/ai": ["../platejs/src/ai/plugin/index.ts"],
       "platejs/ai/artifacts": ["../platejs/src/ai/artifacts/index.ts"],
       "platejs/ai/automations": ["../platejs/src/ai/automations/index.ts"],
       "platejs/ai/blocks": ["../platejs/src/ai/blocks/index.ts"],
       "platejs/ai/memory": ["../platejs/src/ai/memory/index.ts"],
       "platejs/ai/prompt": ["../platejs/src/ai/prompt/index.ts"],
-      "platejs/ai/react": ["../platejs/src/subpaths/ai/react/index.ts"],
+      "platejs/ai/react": ["../platejs/src/ai/react/index.ts"],
       "platejs/ai/research": ["../platejs/src/ai/research/index.ts"],
       "platejs/ai/starter": ["../platejs/src/ai/starter/index.ts"],
       "platejs/ai/workspace": ["../platejs/src/ai/workspace/index.ts"],

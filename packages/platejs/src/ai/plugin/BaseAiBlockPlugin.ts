@@ -1,9 +1,4 @@
 import {
-  AI_BLOCK_MAX_PROMPT_CHARS,
-  AI_BLOCK_TYPE,
-  type AiBlockContextScope,
-} from '../../ai/blocks';
-import {
   blocksInsert,
   type CodecEntry,
   correctionFacet,
@@ -29,10 +24,15 @@ import {
 } from '../../core';
 import type { ElementOf } from '../../core/public-types';
 import { property, schema } from '../../core/schema-dsl';
+import {
+  AI_BLOCK_MAX_PROMPT_CHARS,
+  AI_BLOCK_TYPE,
+  type AiBlockContextScope,
+} from '../blocks';
 
 const PARAGRAPH_TYPE = 'paragraph';
 
-export { AI_BLOCK_TYPE } from '../../ai/blocks';
+export { AI_BLOCK_TYPE } from '../blocks';
 
 const CONTEXT_SCOPES = new Set<AiBlockContextScope>(['page', 'section', 'tab']);
 
@@ -45,7 +45,7 @@ const BLOCK_ID_RE = /^aib-[A-Za-z0-9_-]{4,64}$/;
 export const mintAiBlockId = (): string =>
   `aib-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
 
-const isAiBlock = (node: unknown): node is ElementNode =>
+export const isAiBlock = (node: unknown): node is ElementNode =>
   isElementType(node, AI_BLOCK_TYPE);
 
 /** Replaces any `ai_block` inside `nodes`, at any depth, with its content. */

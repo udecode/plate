@@ -24,6 +24,7 @@ const buildCodeMask = (message: string): Uint8Array => {
   let lineStart = true;
 
   while (i < message.length) {
+    let fence = false;
     if (lineStart) {
       let lead = i;
 
@@ -40,18 +41,12 @@ const buildCodeMask = (message: string): Uint8Array => {
         message.charCodeAt(lead + 1) === 0x60 &&
         message.charCodeAt(lead + 2) === 0x60
       ) {
+        fence = true;
         inFence = !inFence;
-        let lineEnd = message.indexOf('\n', i);
-
-        if (lineEnd === -1) lineEnd = message.length;
-        mask.fill(1, i, lineEnd);
-        i = lineEnd < message.length ? lineEnd + 1 : lineEnd;
-        lineStart = true;
-        continue;
       }
     }
 
-    if (inFence) {
+    if (fence || inFence) {
       let lineEnd = message.indexOf('\n', i);
 
       if (lineEnd === -1) lineEnd = message.length;

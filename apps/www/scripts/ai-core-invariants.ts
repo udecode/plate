@@ -65,15 +65,15 @@ import { LockPlugin } from 'platejs/lock';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 
-import { createAIDraftSession } from '../../../packages/platejs/src/features/ai/aiDraftSession';
+import { createAIDraftSession } from '../../../packages/platejs/src/ai/plugin/aiDraftSession';
 import {
   annotatePendingAuthoredBlocks,
   readWorkspaceAiRecordRefs,
-} from '../../../packages/platejs/src/features/ai/contracts/workspace-projection';
+} from '../../../packages/platejs/src/ai/plugin/contracts/workspace-projection';
 import {
   buildInlineAIRequest,
   readAISelectionExcerpt,
-} from '../../../packages/platejs/src/features/ai/inlineAIRequest.internal';
+} from '../../../packages/platejs/src/ai/plugin/inlineAIRequest.internal';
 
 type Violation = Readonly<{
   caseId: string;
@@ -110,18 +110,16 @@ const readRepo = (relPath: string) =>
 
 // 1. Static barrel & single-owner boundary invariants
 function runStaticChecks() {
-  const aiIndex = readRepo('packages/platejs/src/features/ai/index.ts');
-  const reactIndex = readRepo(
-    'packages/platejs/src/subpaths/ai/react/index.ts'
-  );
+  const aiIndex = readRepo('packages/platejs/src/ai/plugin/index.ts');
+  const reactIndex = readRepo('packages/platejs/src/ai/react/index.ts');
   const workspaceProjection = readRepo(
-    'packages/platejs/src/features/ai/contracts/workspace-projection.ts'
+    'packages/platejs/src/ai/plugin/contracts/workspace-projection.ts'
   );
   const aiKitCore = readRepo(
     'apps/www/src/registry/components/editor/ai-kit-core.tsx'
   );
   const useWorkspaceAiSessionSrc = readRepo(
-    'packages/platejs/src/subpaths/ai/react/useWorkspaceAiSession.ts'
+    'packages/platejs/src/ai/react/useWorkspaceAiSession.ts'
   );
   const liveBlockStoreSrc = readRepo(
     'apps/www/src/registry/components/editor/live-block-store.ts'
@@ -131,7 +129,7 @@ function runStaticChecks() {
     'static-barrel-hygiene',
     'no-internal-import-in-ai-index',
     !/from\s+['"][^'"]*\.internal['"]/.test(aiIndex),
-    'packages/platejs/src/features/ai/index.ts imports directly from a .internal module',
+    'packages/platejs/src/ai/plugin/index.ts imports directly from a .internal module',
     'Move public functions into a public contract module instead of re-exporting from .internal.ts'
   );
 
@@ -141,7 +139,7 @@ function runStaticChecks() {
     !/export\s+type\s+(WorkspaceAiSessionStatus|EditorAgentCaretRect|EditorAgentCaretGeometry|CopilotCompleteContext|CopilotCompletionResult|CopilotCompleteOptions|CopilotPluginState|AIPluginStartOptions|AIPluginStartResult|UseWebMCPOptions)\b/.test(
       reactIndex
     ),
-    'packages/platejs/src/subpaths/ai/react/index.ts defines duplicate or dead inline types',
+    'packages/platejs/src/ai/react/index.ts defines duplicate or dead inline types',
     'Delete dead types and re-export canonical types from their owning implementation files'
   );
 
@@ -149,8 +147,8 @@ function runStaticChecks() {
     'static-barrel-hygiene',
     'no-dead-exports-in-ai-react-index',
     !/\b(AIDefinition|aiSetShowChanges)\b/.test(reactIndex),
-    'packages/platejs/src/subpaths/ai/react/index.ts still exports AIDefinition or aiSetShowChanges',
-    'Remove dead exports from packages/platejs/src/subpaths/ai/react/index.ts'
+    'packages/platejs/src/ai/react/index.ts still exports AIDefinition or aiSetShowChanges',
+    'Remove dead exports from packages/platejs/src/ai/react/index.ts'
   );
 
   check(
@@ -159,7 +157,7 @@ function runStaticChecks() {
     !/\b(BaseCopilotPlugin|copilotAccept|EditorAgentTarget|EditorInkPassageMark)\b/.test(
       aiIndex
     ),
-    'packages/platejs/src/features/ai/index.ts still exports duplicate headless Copilot symbols or dead types',
+    'packages/platejs/src/ai/plugin/index.ts still exports duplicate headless Copilot symbols or dead types',
     'Keep Copilot exports on platejs/ai/react and cut dead EditorAgentTarget/EditorInkPassageMark'
   );
 

@@ -12,6 +12,7 @@ import {
   pathNext,
   schemaCanPlace,
 } from '../../core';
+import { canonicalJson } from '../../internal/engine-kit';
 import { markdownParseSlice } from '../../markdown';
 import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import { landAIOutput } from './aiOutputLanding.internal';
@@ -27,10 +28,7 @@ import {
   stripInsertedBlockMeta,
 } from './editorAgentBlocks.internal';
 import type { EditorAgentRuntimeContext } from './editorAgentContext.internal';
-import {
-  canonicalJson,
-  type EditDelivery,
-} from './editorAgentDispatcher.internal';
+import type { EditDelivery } from './editorAgentDispatcher.internal';
 import {
   type EditPrepContext,
   guardRemoteMediaUrls,

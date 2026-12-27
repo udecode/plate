@@ -21,41 +21,8 @@ import {
   type AIContextRecordRef,
   type AIVisibilityLens,
   type EditorReadBlock,
-  type EditorToolCall,
   createEditorAgent,
 } from '../editorAgent';
-
-/** WebMCP producer context capable of registering callable editor tools. */
-export type WebMCPProducerContext = Readonly<{
-  registerTool: (
-    tool: Readonly<{
-      annotations?: Readonly<Record<string, unknown>>;
-      description: string;
-      execute: (
-        input: Readonly<Record<string, unknown>>,
-        ctx?: Readonly<{ signal?: AbortSignal }>
-      ) => Promise<unknown>;
-      inputSchema: Readonly<Record<string, unknown>>;
-      name: string;
-      title?: string;
-    }>,
-    options?: Readonly<{ exposedTo?: readonly string[]; signal?: AbortSignal }>
-  ) => Promise<void> | void;
-}>;
-
-/** Policy and target context options for registering editor agent tools. */
-export type RegisterEditorToolsOptions = Readonly<{
-  allow: (
-    call: EditorToolCall,
-    ctx: Readonly<{ signal?: AbortSignal }>
-  ) => boolean | Promise<boolean>;
-  exposedTo?: readonly string[];
-  modelContext?:
-    | WebMCPProducerContext
-    | null
-    | ReadonlyArray<WebMCPProducerContext | null | undefined>;
-  onError?: (error: unknown) => void;
-}>;
 
 /** Read block entry annotated with whether it holds a pending suggestion. */
 export type WorkspaceAiSnapshotBlock = EditorReadBlock &

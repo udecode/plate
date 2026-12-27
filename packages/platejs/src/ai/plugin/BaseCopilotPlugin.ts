@@ -43,55 +43,42 @@ export function copilotTriggerSuggestion(
   return getCopilotOps(editor)?.triggerSuggestion(editor);
 }
 
-/** Accepts the entire active copilot ghost-text suggestion on `target`. */
-export function copilotAccept(
-  target: Editor | Transaction
+function runCopilotCommand(
+  target: Editor | Transaction,
+  command: 'accept' | 'acceptNextWord' | 'reject'
 ): boolean | undefined {
   const editor = resolveEditorFromTarget(target);
   const ops = getCopilotOps(editor);
   if (!ops) return false;
   if (isTransactionTarget(target)) {
-    return ops.accept(editor, target);
+    return ops[command](editor, target);
   }
   let result: boolean | undefined = false;
   editor.tx((tx) => {
-    result = ops.accept(editor, tx);
+    result = ops[command](editor, tx);
   });
   return result;
+}
+
+/** Accepts the entire active copilot ghost-text suggestion on `target`. */
+export function copilotAccept(
+  target: Editor | Transaction
+): boolean | undefined {
+  return runCopilotCommand(target, 'accept');
 }
 
 /** Accepts the next word of the active copilot ghost-text suggestion on `target`. */
 export function copilotAcceptNextWord(
   target: Editor | Transaction
 ): boolean | undefined {
-  const editor = resolveEditorFromTarget(target);
-  const ops = getCopilotOps(editor);
-  if (!ops) return false;
-  if (isTransactionTarget(target)) {
-    return ops.acceptNextWord(editor, target);
-  }
-  let result: boolean | undefined = false;
-  editor.tx((tx) => {
-    result = ops.acceptNextWord(editor, tx);
-  });
-  return result;
+  return runCopilotCommand(target, 'acceptNextWord');
 }
 
 /** Rejects and clears the active copilot ghost-text suggestion on `target`. */
 export function copilotReject(
   target: Editor | Transaction
 ): boolean | undefined {
-  const editor = resolveEditorFromTarget(target);
-  const ops = getCopilotOps(editor);
-  if (!ops) return false;
-  if (isTransactionTarget(target)) {
-    return ops.reject(editor, target);
-  }
-  let result: boolean | undefined = false;
-  editor.tx((tx) => {
-    result = ops.reject(editor, tx);
-  });
-  return result;
+  return runCopilotCommand(target, 'reject');
 }
 
 /** Sets a copilot inline suggestion tail for the active or specified block on `target`. */

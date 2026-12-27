@@ -242,14 +242,14 @@ export const plateUiInvariantSteps = [
     run: 'bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ai-core-invariants.ts',
     invariant:
       'AI barrels stay free of .internal imports and duplicate/dead types, SpeculativeLane stages per TxDraft without LANE_TX_FIELD, createBranch records baseValue, lens/lock/proposal/inline/recordRef paths fail closed under hidden prefixes, AuthoredPlugin suggestions flag hasPendingSuggestion, AI Block refresh checks updateResult and structural diff, Copilot type-ahead is rollback-safe and aborts lanes on stop(), AIPlugin fences late writes after error, and registry ai-kit-core/live-block-store avoid showAI/global counter mutations.',
-    fix: "Fix packages/platejs/src/{core/editor-branch,features/ai,subpaths/ai/react}/** or apps/www/src/registry/components/editor/{ai-kit-core,workspace-ai-edits,live-block-store}.ts(x); debug with bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ai-core-invariants.ts --case='<id>'",
+    fix: "Fix packages/platejs/src/{core/editor-branch,ai/plugin,ai/react}/** or apps/www/src/registry/components/editor/{ai-kit-core,workspace-ai-edits,live-block-store}.ts(x); debug with bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ai-core-invariants.ts --case='<id>'",
     affected: runsScript(
       'apps/www/scripts/ai-core-invariants.ts',
       'packages/platejs/src/core/editor-branch.ts',
       'packages/platejs/src/core/editor.ts',
       'packages/platejs/src/core/commit-pipeline.ts',
-      'packages/platejs/src/features/ai/',
-      'packages/platejs/src/subpaths/ai/react/',
+      'packages/platejs/src/ai/plugin/',
+      'packages/platejs/src/ai/react/',
       'apps/www/src/registry/components/editor/ai-kit-core.tsx',
       'apps/www/src/registry/components/editor/workspace-ai-edits.ts',
       'apps/www/src/registry/components/editor/workspace-ai-threads.ts',

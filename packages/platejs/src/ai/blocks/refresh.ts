@@ -1,5 +1,6 @@
 import { bytesToHex } from '../../internal/engine-kit';
-import { inspectAiBlockCloudSafe } from './cloud-safe';
+import { escapePromptXmlText } from '../prompt';
+import { canShareAiBlockSection, inspectAiBlockCloudSafe } from './cloud-safe';
 import {
   sanitizeAiBlockUntrustedText,
   truncateSurrogateSafe,
@@ -130,100 +131,75 @@ const HEX_64_RE = /^[0-9a-f]{64}$/;
 
 const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-}
-
 async function sha256Hex(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
   return bytesToHex(new Uint8Array(digest));
 }
 
+const normalizePrompt = (prompt: string) =>
+  typeof prompt === 'string' ? prompt.replace(/\r\n?/g, '\n').trim() : '';
+
+const normalizeTarget = (id?: string | null) =>
+  typeof id === 'string' ? id.trim() || null : null;
+
+type ApprovalInput = Pick<
+  CompileAiBlockRefreshInput,
+  'blockId' | 'contextScope' | 'contextTargetId' | 'prompt'
+>;
+
 /** Computes an async SHA-256 digest of a normalized AI Block prompt. */
 export function computeAiBlockPromptDigestSha256(
   prompt: string
 ): Promise<string> {
-  const normalized =
-    typeof prompt === 'string' ? prompt.replace(/\r\n?/g, '\n').trim() : '';
-  return sha256Hex(normalized);
+  return sha256Hex(normalizePrompt(prompt));
 }
 
 /** Hashes an AI Block ID, prompt, context scope, and revision to pin human approvals. */
-export function computeAiBlockApprovalDigestSha256(input: {
-  readonly blockId: string;
-  readonly contextScope: AiBlockContextScope;
-  readonly contextTargetId?: string | null;
-  readonly prompt: string;
-}): Promise<string> {
+export function computeAiBlockApprovalDigestSha256(
+  input: ApprovalInput
+): Promise<string> {
   const canonical = JSON.stringify({
     blockId: typeof input.blockId === 'string' ? input.blockId.trim() : '',
     contextScope: input.contextScope,
-    contextTargetId:
-      typeof input.contextTargetId === 'string' &&
-      input.contextTargetId.trim().length > 0
-        ? input.contextTargetId.trim()
-        : null,
-    prompt:
-      typeof input.prompt === 'string'
-        ? input.prompt.replace(/\r\n?/g, '\n').trim()
-        : '',
+    contextTargetId: normalizeTarget(input.contextTargetId),
+    prompt: normalizePrompt(input.prompt),
     v: AI_BLOCK_ENGINE_VERSION,
   });
   return sha256Hex(canonical);
 }
 
-/** Checks whether an AI Block prompt or scope has drifted from its human-approved digest. */
-export async function evaluateAiBlockPromptDrift(input: {
-  readonly approvedApprovalDigestSha256?: string | null;
-  readonly blockId: string;
-  readonly contextScope: AiBlockContextScope;
-  readonly contextTargetId?: string | null;
-  readonly prompt: string;
-}): Promise<AiBlockPromptDriftResult> {
-  const [promptDigestSha256, approvalDigestSha256] = await Promise.all([
+function promptDigests(input: ApprovalInput) {
+  return Promise.all([
     computeAiBlockPromptDigestSha256(input.prompt),
-    computeAiBlockApprovalDigestSha256({
-      blockId: input.blockId,
-      contextScope: input.contextScope,
-      contextTargetId: input.contextTargetId,
-      prompt: input.prompt,
-    }),
+    computeAiBlockApprovalDigestSha256(input),
   ]);
+}
 
-  const approvedDigest =
-    typeof input.approvedApprovalDigestSha256 === 'string'
-      ? input.approvedApprovalDigestSha256.trim().toLowerCase()
-      : '';
+function approvalFailure(approved: string | null | undefined, digest: string) {
+  const expected =
+    typeof approved === 'string' ? approved.trim().toLowerCase() : '';
+  if (!HEX_64_RE.test(expected)) return 'missing-server-prompt-approval';
+  if (expected !== digest) return 'prompt-or-scope-drifted-from-approval';
+  return undefined;
+}
 
-  if (!HEX_64_RE.test(approvedDigest)) {
-    return {
-      approvalDigestSha256,
-      approved: false,
-      promptDigestSha256,
-      reason: 'missing-server-prompt-approval',
-      requiresApproval: true,
-    };
-  }
-
-  if (approvedDigest !== approvalDigestSha256) {
-    return {
-      approvalDigestSha256,
-      approved: false,
-      promptDigestSha256,
-      reason: 'prompt-or-scope-drifted-from-approval',
-      requiresApproval: true,
-    };
-  }
-
+/** Checks whether an AI Block prompt or scope has drifted from its human-approved digest. */
+export async function evaluateAiBlockPromptDrift(
+  input: ApprovalInput &
+    Pick<CompileAiBlockRefreshInput, 'approvedApprovalDigestSha256'>
+): Promise<AiBlockPromptDriftResult> {
+  const [promptDigestSha256, approvalDigestSha256] = await promptDigests(input);
+  const reason = approvalFailure(
+    input.approvedApprovalDigestSha256,
+    approvalDigestSha256
+  );
   return {
     approvalDigestSha256,
-    approved: true,
+    approved: !reason,
     promptDigestSha256,
-    requiresApproval: false,
+    ...(reason ? { reason } : {}),
+    requiresApproval: !!reason,
   };
 }
 
@@ -231,82 +207,46 @@ export async function evaluateAiBlockPromptDrift(input: {
 export async function compileAiBlockRefreshPayload(
   input: CompileAiBlockRefreshInput
 ): Promise<CompileAiBlockRefreshResult> {
-  const trimmedPrompt =
-    typeof input.prompt === 'string'
-      ? input.prompt.replace(/\r\n?/g, '\n').trim()
-      : '';
-  const [promptDigestSha256, approvalDigestSha256] = await Promise.all([
-    computeAiBlockPromptDigestSha256(trimmedPrompt),
-    computeAiBlockApprovalDigestSha256({
-      blockId: input.blockId,
-      contextScope: input.contextScope,
-      contextTargetId: input.contextTargetId,
-      prompt: trimmedPrompt,
-    }),
-  ]);
-
+  const trimmedPrompt = normalizePrompt(input.prompt);
+  const [promptDigestSha256, approvalDigestSha256] = await promptDigests(input);
+  const deny = (
+    code: Extract<CompileAiBlockRefreshResult, { allowed: false }>['code'],
+    reason: string
+  ): CompileAiBlockRefreshResult => ({
+    allowed: false,
+    approvalDigestSha256,
+    code,
+    contextDigestSha256: EMPTY_AI_BLOCK_CONTEXT_DIGEST_SHA256,
+    promptDigestSha256,
+    publicResult: { allowed: false, code: 'unavailable' },
+    reason,
+  });
   if (!trimmedPrompt || trimmedPrompt.length > AI_BLOCK_MAX_PROMPT_CHARS) {
-    return {
-      allowed: false,
-      approvalDigestSha256,
-      code: 'invalid-prompt',
-      contextDigestSha256: EMPTY_AI_BLOCK_CONTEXT_DIGEST_SHA256,
-      promptDigestSha256,
-      publicResult: { allowed: false, code: 'unavailable' },
-      reason: !trimmedPrompt ? 'empty-prompt' : 'prompt-exceeds-max-chars',
-    };
+    return deny(
+      'invalid-prompt',
+      !trimmedPrompt ? 'empty-prompt' : 'prompt-exceeds-max-chars'
+    );
   }
-
   if (typeof input.nonce !== 'string' || !NONCE_RE.test(input.nonce)) {
-    return {
-      allowed: false,
-      approvalDigestSha256,
-      code: 'invalid-nonce',
-      contextDigestSha256: EMPTY_AI_BLOCK_CONTEXT_DIGEST_SHA256,
-      promptDigestSha256,
-      publicResult: { allowed: false, code: 'unavailable' },
-      reason: 'nonce-must-be-16-to-128-alphanumeric-chars',
-    };
+    return deny('invalid-nonce', 'nonce-must-be-16-to-128-alphanumeric-chars');
   }
-
-  // Page-level CloudSafe gate (before touching any section or secret scanning)
   const pageCloudSafe = inspectAiBlockCloudSafe({
     customDeniedFrontmatterKeys: input.customDeniedFrontmatterKeys,
     docMeta: input.docMeta,
     frontmatter: input.frontmatter,
   });
   if (!pageCloudSafe.allowed) {
-    return {
-      allowed: false,
-      approvalDigestSha256,
-      code: 'cloudsafe-blocked',
-      contextDigestSha256: EMPTY_AI_BLOCK_CONTEXT_DIGEST_SHA256,
-      promptDigestSha256,
-      publicResult: { allowed: false, code: 'unavailable' },
-      reason: pageCloudSafe.reason ?? 'cloudsafe-page-denied',
-    };
+    return deny(
+      'cloudsafe-blocked',
+      pageCloudSafe.reason ?? 'cloudsafe-page-denied'
+    );
   }
-
-  // Server-authoritative prompt + scope approval check (fail-closed by default)
   if (input.requireApprovedDigest !== false) {
-    const drift = await evaluateAiBlockPromptDrift({
-      approvedApprovalDigestSha256: input.approvedApprovalDigestSha256,
-      blockId: input.blockId,
-      contextScope: input.contextScope,
-      contextTargetId: input.contextTargetId,
-      prompt: trimmedPrompt,
-    });
-    if (!drift.approved) {
-      return {
-        allowed: false,
-        approvalDigestSha256,
-        code: 'prompt-drift-requires-approval',
-        contextDigestSha256: EMPTY_AI_BLOCK_CONTEXT_DIGEST_SHA256,
-        promptDigestSha256,
-        publicResult: { allowed: false, code: 'unavailable' },
-        reason: drift.reason ?? 'prompt-drift-requires-approval',
-      };
-    }
+    const reason = approvalFailure(
+      input.approvedApprovalDigestSha256,
+      approvalDigestSha256
+    );
+    if (reason) return deny('prompt-drift-requires-approval', reason);
   }
 
   const maxChars =
@@ -316,11 +256,7 @@ export async function compileAiBlockRefreshPayload(
       ? Math.min(Math.floor(input.maxContextChars), AI_BLOCK_MAX_CONTEXT_CHARS)
       : AI_BLOCK_MAX_CONTEXT_CHARS;
 
-  const targetId =
-    typeof input.contextTargetId === 'string' &&
-    input.contextTargetId.trim().length > 0
-      ? input.contextTargetId.trim()
-      : null;
+  const targetId = normalizeTarget(input.contextTargetId);
 
   // Section-level filtering BEFORE secret scanning and BEFORE hashing (two-world non-interference)
   const sanitizedPrompt = sanitizeAiBlockUntrustedText(trimmedPrompt);
@@ -342,64 +278,13 @@ export async function compileAiBlockRefreshPayload(
     if (
       !section ||
       typeof section.sectionId !== 'string' ||
-      !section.sectionId
+      !section.sectionId ||
+      (input.contextScope !== 'page' &&
+        (section.scope !== input.contextScope ||
+          (targetId && section.sectionId !== targetId))) ||
+      !canShareAiBlockSection(input, section, 'refresh') ||
+      remainingChars <= 0
     ) {
-      omittedCount += 1;
-      continue;
-    }
-
-    if (input.contextScope !== 'page') {
-      if (section.scope !== input.contextScope) {
-        omittedCount += 1;
-        continue;
-      }
-      if (targetId && section.sectionId !== targetId) {
-        omittedCount += 1;
-        continue;
-      }
-    }
-
-    if (section.redacted === true) {
-      omittedCount += 1;
-      continue;
-    }
-
-    let refresherCanRead = false;
-    try {
-      refresherCanRead = Boolean(input.canReadSection(section.sectionId));
-    } catch {
-      refresherCanRead = false;
-    }
-    if (!refresherCanRead) {
-      omittedCount += 1;
-      continue;
-    }
-
-    if (typeof input.canBlockReadersReadSection === 'function') {
-      let audienceCanRead = false;
-      try {
-        audienceCanRead = Boolean(
-          input.canBlockReadersReadSection(section.sectionId)
-        );
-      } catch {
-        audienceCanRead = false;
-      }
-      if (!audienceCanRead) {
-        omittedCount += 1;
-        continue;
-      }
-    }
-
-    const sectionCloudSafe = inspectAiBlockCloudSafe({
-      customDeniedFrontmatterKeys: input.customDeniedFrontmatterKeys,
-      sectionMeta: section.cloudSafeMeta,
-    });
-    if (!sectionCloudSafe.allowed) {
-      omittedCount += 1;
-      continue;
-    }
-
-    if (remainingChars <= 0) {
       omittedCount += 1;
       continue;
     }
@@ -429,33 +314,24 @@ export async function compileAiBlockRefreshPayload(
     sanitizedPrompt.sanitized,
     input.secretPatterns
   );
+
   if (promptSecrets.length > 0) {
-    return {
-      allowed: false,
-      approvalDigestSha256,
-      code: 'secret-taint-blocked',
-      contextDigestSha256: EMPTY_AI_BLOCK_CONTEXT_DIGEST_SHA256,
-      promptDigestSha256,
-      publicResult: { allowed: false, code: 'unavailable' },
-      reason: `secret-taint-in-prompt:${promptSecrets.join(',')}`,
-    };
+    return deny(
+      'secret-taint-blocked',
+      `secret-taint-in-prompt:${promptSecrets.join(',')}`
+    );
   }
 
   for (const sec of includedSections) {
-    const secSecrets = detectAiBlockSecretTaint(
+    const hits = detectAiBlockSecretTaint(
       `${sec.title}\n${sec.markdown}`,
       input.secretPatterns
     );
-    if (secSecrets.length > 0) {
-      return {
-        allowed: false,
-        approvalDigestSha256,
-        code: 'secret-taint-blocked',
-        contextDigestSha256: EMPTY_AI_BLOCK_CONTEXT_DIGEST_SHA256,
-        promptDigestSha256,
-        publicResult: { allowed: false, code: 'unavailable' },
-        reason: `secret-taint-in-context:${secSecrets.join(',')}`,
-      };
+    if (hits.length) {
+      return deny(
+        'secret-taint-blocked',
+        `secret-taint-in-context:${hits.join(',')}`
+      );
     }
   }
 
@@ -475,13 +351,13 @@ export async function compileAiBlockRefreshPayload(
   const promptTag = `untrusted-ai-block-prompt-${input.nonce}`;
   const contextTag = `untrusted-ai-block-context-${input.nonce}`;
 
-  const spotlitPrompt = `<${promptTag}>\n${escapeXml(sanitizedPrompt.sanitized)}\n</${promptTag}>`;
+  const spotlitPrompt = `<${promptTag}>\n${escapePromptXmlText(sanitizedPrompt.sanitized)}\n</${promptTag}>`;
   const contextLines = includedSections
     .map((sec) => {
       const header = sec.title
-        ? `## ${escapeXml(sec.title)} (${escapeXml(sec.sectionId)})`
-        : `## ${escapeXml(sec.sectionId)}`;
-      return `${header}\n${escapeXml(sec.markdown)}`;
+        ? `## ${escapePromptXmlText(sec.title)} (${escapePromptXmlText(sec.sectionId)})`
+        : `## ${escapePromptXmlText(sec.sectionId)}`;
+      return `${header}\n${escapePromptXmlText(sec.markdown)}`;
     })
     .join('\n\n');
   const spotlitContext = `<${contextTag}>\n${contextLines}\n</${contextTag}>`;
