@@ -7,7 +7,7 @@ import {
   ATTR_WIDGET_KEY,
   hasAttr,
 } from '../dom/dom-tree';
-import type { WidgetHoleInfo } from '../dom/types';
+import type { EditorDomElement, WidgetHoleInfo } from '../dom/types';
 import { syncAttr, type SyncRegistryHostFn } from './plate-view-shared';
 
 const REACT_OWNED_NODES =
@@ -25,10 +25,12 @@ export const markReactOwnedSubtree = (
   const walk = (parent: Node) => {
     for (let ch = parent.firstChild; ch; ch = ch.nextSibling) {
       if (ch.nodeType === 1) {
-        const el = ch as Element;
+        const el = ch as EditorDomElement;
         if (
+          el.__edKey !== undefined ||
+          el.__edNode !== undefined ||
           el.matches(
-            `[data-widget-content],[${ATTR_WIDGET_KEY}],[${ATTR_NODE}],[data-editor-leaf],[data-editor-string],[data-editor-zero-width],[data-editor-root],[data-editor="true"]`
+            `[data-widget-content],[${ATTR_WIDGET_KEY}],[${ATTR_NODE}="text"],[data-editor-leaf],[data-editor-string],[data-editor-zero-width],[data-editor-root],[data-editor="true"]`
           )
         ) {
           continue;

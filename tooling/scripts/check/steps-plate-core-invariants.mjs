@@ -251,7 +251,7 @@ export const plateCoreInvariantSteps = [
     land: true,
     light: true,
     invariant:
-      'Plate React providers preserve DOM editable identity across readOnly/pane changes, skip context updates for explicit-editor hooks, install default NavigationFeedbackPlugin with opt-out flags, multiplex useEditorKit commits through subscribeReactCommits, preserve stable historySnapshot pending/equality semantics across bare/linear/sync editors, render cleanly on SSR without useLayoutEffect warnings, and isolate Shadow DOM / Radix shortcut overlays.',
+      'Plate React providers and PlateView hosts preserve DOM editable identity across readOnly/pane changes, skip context updates for explicit-editor hooks, install default NavigationFeedbackPlugin with opt-out flags, multiplex useEditorKit commits through subscribeReactCommits, preserve stable historySnapshot pending/equality semantics across bare/linear/sync editors, render cleanly on SSR without useLayoutEffect warnings, isolate Shadow DOM / Radix shortcut overlays, and uphold headless EditorRoot named-root identity, bare-host decoration attributes/refresh, chained inject refs with editOnly gating, and portaled widget dragover/drop/dragleave delivery.',
     fix: "Fix Plate React provider/controller/selector or historySnapshot owners under packages/platejs/src/{react,subpaths/editor/react,history,core/queries/editor.ts}; debug with pnpm check:plate-react-stores-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/plate-react-stores-invariants.tsx',
