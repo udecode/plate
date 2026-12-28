@@ -870,7 +870,7 @@ const compileStoryToMarginBoxRule = (
 };
 
 const clearMarginBoxes = (area: 'bottom' | 'top'): string =>
-  `@${area}-left { content: none; } @${area}-center { content: none; } @${area}-right { content: none; }`;
+  `@${area}-left-corner { content: ""; } @${area}-left { content: ""; } @${area}-center { content: ""; } @${area}-right { content: ""; } @${area}-right-corner { content: ""; }`;
 
 /**
  * Compiles live `@media print` `@page` rules with running headers, footers,
@@ -942,7 +942,7 @@ export function compilePageChromeBrowserPrintCss(
   );
 
   const rules: string[] = [
-    `@page { size: ${sizeDecl}; margin: ${m.top}px ${m.right}px ${m.bottom}px ${m.left}px;${
+    `@page { size: ${sizeDecl}; margin: ${m.top}px ${m.right}px ${m.bottom}px ${m.left}px; ${clearMarginBoxes('top')} ${clearMarginBoxes('bottom')}${
       defaultHeaderBox ? ` ${defaultHeaderBox}` : ''
     }${defaultFooterBox ? ` ${defaultFooterBox}` : ''} }`,
   ];

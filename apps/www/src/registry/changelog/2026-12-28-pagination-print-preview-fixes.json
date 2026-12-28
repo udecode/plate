@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-28-pagination-print-preview-fixes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-28-pagination-print-preview-fixes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep headings with following blocks in print CSS and avoid clipping paged demo containers during print",
+  "targets": [
+    {
+      "name": "page-chrome-static",
+      "files": [
+        "apps/www/src/registry/components/editor/page-chrome-plugin.ts",
+        "apps/www/src/registry/components/editor/page-chrome-shell.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-28-page-chrome-keep-headings-following-blocks-087e1516",
+      "kind": "fix",
+      "summary": "Keep headings with following blocks in print CSS and avoid clipping paged demo containers during print",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-28",
+          "entry": "2026-12-28-pagination-print-preview-fixes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

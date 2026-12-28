@@ -225,8 +225,8 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
       <EditorContainer
         className={
           paged
-            ? 'min-h-0 flex-1 overflow-x-auto bg-muted/50 dark:bg-muted/20'
-            : 'min-h-0 flex-1 overflow-x-auto bg-background'
+            ? 'min-h-0 flex-1 overflow-x-auto bg-muted/50 dark:bg-muted/20 print:overflow-visible! print:bg-transparent!'
+            : 'min-h-0 flex-1 overflow-x-auto bg-background print:overflow-visible!'
         }
         ref={canvasRef}
       >
@@ -345,12 +345,12 @@ export default function PaginationHost({
 
   return (
     <div
-      className="flex h-[760px] max-h-full w-full min-w-0 flex-col bg-background print:h-auto!"
+      className="flex h-[760px] max-h-full w-full min-w-0 flex-col bg-background print:block! print:h-auto! print:max-h-none! print:overflow-visible!"
       data-slot="pagination-demo"
     >
       {activeTab === 'chrome' ? (
         <div
-          className="flex min-h-0 w-full min-w-0 flex-1 flex-col print:h-auto!"
+          className="flex min-h-0 w-full min-w-0 flex-1 flex-col print:block! print:h-auto! print:overflow-visible!"
           data-slot="page-chrome-demo"
         >
           <PageChromePanel switcher={switcher} />

@@ -110,6 +110,7 @@ export const PAGE_CHROME_PRINT_CSS = `@media print {
   [${KEEP_LINES_TOGETHER_ATTR}="true"] { break-inside: avoid; }
   [${PAGE_BREAK_BEFORE_ATTR}="true"] { break-before: page; }
   [${WIDOW_CONTROL_ATTR}="false"] { orphans: 1; widows: 1; }
+  h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
   thead { display: table-header-group; }
   tr { break-inside: avoid; }
 }`;

@@ -350,7 +350,7 @@ async function StandaloneShellContent({
       <div
         data-block-preview=""
         className={cn(
-          'themes-wrapper min-h-0 flex-1 overflow-y-auto bg-background **:data-block-hide:hidden',
+          'themes-wrapper min-h-0 flex-1 overflow-y-auto bg-background **:data-block-hide:hidden print:h-auto! print:overflow-visible! print:[&>div]:h-auto!',
           containerClassName
         )}
       >
@@ -378,7 +378,7 @@ export function BlockPreviewShell({
       <div
         data-block-preview=""
         className={cn(
-          'themes-wrapper bg-background **:data-block-hide:hidden',
+          'themes-wrapper bg-background **:data-block-hide:hidden print:h-auto! print:overflow-visible! print:[&>div]:h-auto!',
           containerClassName ?? 'h-dvh w-full [&>div]:h-full!'
         )}
       >
@@ -392,7 +392,7 @@ export function BlockPreviewShell({
     : 'h-full w-full [&>div]:h-full!';
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background [--block-preview-height:100dvh] has-[[data-slot=block-preview-bar]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_2.5rem_-_2px)] has-[[data-slot=block-preview-header]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_1px)]">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background [--block-preview-height:100dvh] has-[[data-slot=block-preview-bar]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_2.5rem_-_2px)] has-[[data-slot=block-preview-header]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_1px)] print:block print:h-auto print:overflow-visible">
       <React.Suspense fallback={null}>
         <StandaloneShellContent
           containerClassName={standaloneContainerClassName}

@@ -37,7 +37,7 @@ const BASE_PAGINATION_CSS = `@media screen {
 }
 @media print {
   [data-editor-pagination-shell="true"] { min-height: 0 !important; height: auto !important; overflow: visible !important; }
-  [data-editor-paged-id] { width: auto !important; height: auto !important; min-height: 0 !important; padding: 0 !important; }
+  [data-editor-paged-id] { width: auto !important; height: auto !important; min-height: 0 !important; padding: 0 !important; overflow: visible !important; }
   [data-editor-page-surfaces="true"], [data-editor-page-breaks="true"], [data-editor-page-gap-row="true"], [data-editor-page-header-mirror="true"], [data-editor-column-separator="true"], [data-editor-page-cut]::before { display: none !important; }
   [data-editor-page-col="true"] { position: static !important; left: auto !important; top: auto !important; width: auto !important; }
   [data-editor-paged-id][data-editor-col-width] > :not([data-editor-root-chrome-ignore="true"]) { width: auto !important; }
@@ -48,6 +48,8 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-footnotes] { left: 0 !important; width: 100% !important; top: var(--editor-fn-print-top) !important; height: var(--editor-fn-print-height) !important; }
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-placed-insertion="true"] { display: none !important; }
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-gap] { break-before: page !important; page-break-before: always !important; }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] [data-editor-page-break-start="true"] { break-before: page !important; page-break-before: always !important; }
+  [data-editor-paged-id] :is(h1, h2, h3, h4, h5, h6) { break-after: avoid !important; page-break-after: avoid !important; }
   [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead { display: table-header-group !important; }
 }`;
 

@@ -1717,11 +1717,11 @@ export function SectionBreakElement(
   });
 
   return (
-    <EditorElement {...props} className="group/selected my-6">
+    <EditorElement {...props} className="group/selected my-6 print:my-0">
       <div
         {...sectionBreakSurfaceProps}
         ref={attachSectionBreakSurface}
-        className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground group-data-[editor-selected=true]/selected:text-foreground"
+        className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground group-data-[editor-selected=true]/selected:text-foreground print:hidden"
         data-slot="section-break"
       >
         <span className="h-px flex-1 border-t border-dashed group-data-[editor-selected=true]/selected:border-primary" />
