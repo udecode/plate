@@ -49,24 +49,31 @@ const extractWsRpcFailureMessage = (exit) => {
 // Local T3 /mcp sessions issued via `t3 auth session issue` cap at
 // approval-required, which rejects mutations on full-access threads. The
 // local WebSocket command API authorizes settle/rename via orchestration:operate.
-export async function dispatchLocalT3WsCommands(
-  entries,
-  {
-    baseDir,
-    cwd,
-    env,
-    fetchImpl,
-    homeDir,
-    label,
-    origin,
-    runT3,
-    t3Home,
-    WebSocketImpl = globalThis.WebSocket,
-  }
-) {
+export async function openT3RpcSession({
+  baseDir,
+  cwd,
+  env,
+  fetchImpl,
+  homeDir,
+  label,
+  onClose = () => {},
+  origin,
+  runT3,
+  subject = 'local-dispatch',
+  t3Home,
+  ttl = '2m',
+  WebSocketImpl = globalThis.WebSocket,
+}) {
   if (typeof WebSocketImpl !== 'function') {
     throw new Error('Global WebSocket is unavailable for local T3 RPC');
   }
+  const cliOptions = {
+    cwd,
+    env,
+    homeDir,
+    t3Home,
+    timeoutMs: T3_AUTH_TIMEOUT_MS,
+  };
   const { stdout } = await runT3(
     [
       'auth',
@@ -75,29 +82,51 @@ export async function dispatchLocalT3WsCommands(
       '--base-dir',
       baseDir,
       '--subject',
-      'local-dispatch',
+      subject,
       '--scope',
       'orchestration:read',
       '--scope',
       'orchestration:operate',
       '--ttl',
-      '2m',
+      ttl,
       '--label',
       label,
       '--json',
     ],
-    { cwd, env, homeDir, t3Home, timeoutMs: T3_AUTH_TIMEOUT_MS }
+    cliOptions
   );
   const issued = JSON.parse(stdout || '{}');
   const token = typeof issued?.token === 'string' ? issued.token.trim() : '';
   const sessionIdToRevoke =
     typeof issued?.sessionId === 'string' ? issued.sessionId.trim() : '';
-  if (!token) {
-    throw new Error('Failed to issue short-lived T3 local session token');
-  }
 
   let ws = null;
+  const pending = new Map();
+  const failAllPending = (err) => {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    }
+    pending.clear();
+  };
+  const close = async () => {
+    try {
+      ws?.close?.();
+    } catch {
+      // Best-effort close.
+    }
+    if (sessionIdToRevoke) {
+      await runT3(
+        ['auth', 'session', 'revoke', '--base-dir', baseDir, sessionIdToRevoke],
+        cliOptions
+      ).catch(() => {});
+    }
+  };
+
   try {
+    if (!token) {
+      throw new Error('Failed to issue short-lived T3 local session token');
+    }
     const ticketRes = await fetchImpl(
       `${origin}/api/auth/websocket-ticket/rpc`,
       {
@@ -119,15 +148,6 @@ export async function dispatchLocalT3WsCommands(
     const wsOrigin = origin.replace(/^http/u, 'ws');
     const wsUrl = `${wsOrigin}/ws?orchestrationProtocol=2&wsTicket=${encodeURIComponent(ticket)}`;
     ws = new WebSocketImpl(wsUrl);
-
-    const pending = new Map();
-    const failAllPending = (err) => {
-      for (const entry of pending.values()) {
-        clearTimeout(entry.timer);
-        entry.reject(err);
-      }
-      pending.clear();
-    };
 
     await new Promise((resolveOpen, rejectOpen) => {
       const openTimer = setTimeout(() => {
@@ -152,6 +172,7 @@ export async function dispatchLocalT3WsCommands(
         );
         rejectOpen(err);
         failAllPending(err);
+        onClose();
       });
       ws.addEventListener('message', (event) => {
         let parsed;
@@ -172,61 +193,58 @@ export async function dispatchLocalT3WsCommands(
         }
       });
     });
+  } catch (error) {
+    await close();
+    throw error;
+  }
 
+  let nextReqId = 1;
+  const request = async (tag, payload) => {
+    const reqId = String(nextReqId);
+    nextReqId += 1;
+    const exit = await new Promise((resolveReq, rejectReq) => {
+      const timer = setTimeout(() => {
+        pending.delete(reqId);
+        rejectReq(new Error('T3 WebSocket RPC command timed out'));
+      }, T3_WS_COMMAND_TIMEOUT_MS);
+      pending.set(reqId, { reject: rejectReq, resolve: resolveReq, timer });
+      ws.send(
+        JSON.stringify([
+          { _tag: 'Request', headers: [], id: reqId, payload, tag },
+        ])
+      );
+    });
+    if (exit?._tag !== 'Success') {
+      throw new Error(extractWsRpcFailureMessage(exit));
+    }
+    return exit.value ?? null;
+  };
+  return { close, request };
+}
+
+export async function dispatchLocalT3WsCommands(entries, options) {
+  const session = await openT3RpcSession(options);
+  try {
     const out = new Map();
-    let nextReqId = 1;
-    for (const entry of entries) {
-      const reqId = String(nextReqId);
-      nextReqId += 1;
+    for (const { args, command, index, tool } of entries) {
       try {
-        const exit = await new Promise((resolveReq, rejectReq) => {
-          const timer = setTimeout(() => {
-            pending.delete(reqId);
-            rejectReq(new Error('T3 WebSocket RPC command timed out'));
-          }, T3_WS_COMMAND_TIMEOUT_MS);
-          pending.set(reqId, { reject: rejectReq, resolve: resolveReq, timer });
-          ws.send(
-            JSON.stringify([
-              {
-                _tag: 'Request',
-                headers: [],
-                id: reqId,
-                payload: entry.command,
-                tag: 'orchestration.dispatchCommand',
-              },
-            ])
-          );
-        });
-        const ok = exit?._tag === 'Success';
-        out.set(entry.index, {
-          args: entry.args,
-          error: ok ? null : extractWsRpcFailureMessage(exit),
-          ok,
-          result: ok ? (exit.value ?? null) : null,
-          tool: entry.tool,
-        });
+        const result = await session.request(
+          'orchestration.dispatchCommand',
+          command
+        );
+        out.set(index, { args, error: null, ok: true, result, tool });
       } catch (error) {
-        out.set(entry.index, {
-          args: entry.args,
+        out.set(index, {
+          args,
           error: error instanceof Error ? error.message : String(error),
           ok: false,
           result: null,
-          tool: entry.tool,
+          tool,
         });
       }
     }
     return out;
   } finally {
-    try {
-      ws?.close?.();
-    } catch {
-      // Best-effort close.
-    }
-    if (sessionIdToRevoke) {
-      await runT3(
-        ['auth', 'session', 'revoke', '--base-dir', baseDir, sessionIdToRevoke],
-        { cwd, env, homeDir, t3Home, timeoutMs: T3_AUTH_TIMEOUT_MS }
-      ).catch(() => {});
-    }
+    await session.close();
   }
 }
