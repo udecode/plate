@@ -1644,7 +1644,7 @@ export function BoardArrowElement(
         </svg>
       </div>
       <BoardArrowLabel
-        className="min-w-4 rounded-sm px-1 text-center leading-snug whitespace-nowrap has-[[data-editor-string]]:bg-background"
+        className="min-w-4 rounded-sm px-1.5 text-center leading-snug whitespace-nowrap has-[[data-editor-string]]:bg-background [&:not(:has([data-editor-zero-width])):not(:has([data-widget-content]:empty))]:bg-background"
         style={{ opacity: element.opacity }}
       >
         {props.children}

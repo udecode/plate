@@ -220,6 +220,7 @@ export const readMorphSnapshot = (
   const prorationLane = laneByShapeId[model.shapeIdForItem('spec-proration')];
   return {
     canPromote: Boolean(prorationLane) && prorationLane !== 'lane-ship',
+    cardByKey: model.readSpecCards(editor),
     docHasLiveBlock: Boolean(nodesById(editor, model.MORPH_LIVE_BLOCK_ID)),
     emptyFrames: model.LANE_IDS.filter((id) => !lanes.includes(id))
       .map(model.frameIdOf)

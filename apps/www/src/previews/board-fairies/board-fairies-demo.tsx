@@ -117,12 +117,12 @@ const CURATED_ARROWS = [
   ['note-mobile', 'note-pricing', 'unlocks', 'violet'],
 ] as const;
 const SEEDED_NOTES = [
-  ['note-auth', 'One-click OAuth', 'yellow', 24, 34],
-  ['note-perf', 'Cut cold start 40%', 'orange', 186, 18],
-  ['note-sync', 'Live room presence', 'blue', 318, 58],
-  ['note-export', 'PDF export worker', 'violet', 42, 158],
-  ['note-mobile', 'Touch swipe review', 'yellow', 194, 188],
-  ['note-pricing', 'Publish Pro pricing', 'green', 314, 194],
+  ['note-auth', 'One-click OAuth', 'yellow', 20, 30],
+  ['note-perf', 'Cut cold start 40%', 'orange', 214, 14],
+  ['note-sync', 'Live room presence', 'blue', 408, 40],
+  ['note-export', 'PDF export worker', 'violet', 34, 152],
+  ['note-mobile', 'Touch swipe review', 'yellow', 226, 168],
+  ['note-pricing', 'Publish Pro pricing', 'green', 418, 156],
 ] as const;
 const USERS = {
   'fairy-milo': { id: 'fairy-milo', name: 'Milo (Connect)' },

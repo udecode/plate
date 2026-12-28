@@ -227,6 +227,7 @@ function MorphBoardNoteElement(
 function MorphParagraphElement(
   props: EditorElementProps<typeof ParagraphPlugin>
 ) {
+  const editor = useEditor();
   const { snap } = useMorph();
   const { id } = props.element;
   if (id === 'spec-intro') {
@@ -234,20 +235,27 @@ function MorphParagraphElement(
       <EditorElement
         {...props}
         as="p"
-        className="mt-1.5 mb-2.5 rounded-xl border bg-muted/35 px-4 py-2 text-sm leading-relaxed text-muted-foreground"
+        className="mt-1.5 mb-5 border-b border-border/50 pb-4 text-[15px] leading-relaxed text-muted-foreground"
       >
         {props.children}
       </EditorElement>
     );
   }
-  const item = snap.specItems.find((specItem) => specItem.id === id);
-  if (!item) return <ParagraphElement {...props} />;
-  const meta = model.seedMetaOf(item.id, item.title);
+  const card = snap.cardByKey[String(editor.key(props.element))];
+  if (!card) return <ParagraphElement {...props} />;
+  const meta = model.seedMetaOf(card.id, card.title);
   return (
     <EditorElement
       {...props}
       as="div"
-      className="my-1.5 scroll-mb-2 rounded-xl border bg-card px-3.5 py-2 shadow-2xs"
+      className={cn(
+        'my-1.5 scroll-mb-2 rounded-lg border px-3.5 py-2.5 transition-colors',
+        card.deleted
+          ? 'border-rose-600/25 bg-rose-500/[0.04] dark:border-rose-400/25 dark:bg-rose-400/[0.06]'
+          : card.pending
+            ? 'border-emerald-600/30 bg-emerald-500/[0.04] dark:border-emerald-400/30 dark:bg-emerald-400/[0.06]'
+            : 'border-border/35 bg-transparent hover:border-border/70 hover:bg-muted/25'
+      )}
     >
       <div
         className="mb-1 flex flex-wrap items-center gap-1.5"
@@ -257,17 +265,30 @@ function MorphParagraphElement(
           aria-hidden="true"
           className={cn(
             'size-2 rounded-full',
-            model.LANE_META[item.laneId].dot
+            model.LANE_META[card.laneId].dot,
+            card.deleted && 'opacity-50'
           )}
         />
         {meta && (
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+          <span
+            className={cn(
+              'font-mono text-xs text-muted-foreground tabular-nums',
+              card.deleted && 'opacity-70'
+            )}
+          >
             {meta.owner} · {meta.target}
           </span>
         )}
-        {item.pending && (
-          <span className="ms-auto rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
-            Board
+        {card.pending && (
+          <span
+            className={cn(
+              'ms-auto rounded-full border px-2 py-0.5 text-[11px]',
+              card.deleted
+                ? 'border-rose-600/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/25 dark:text-rose-300'
+                : 'border-emerald-600/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:text-emerald-300'
+            )}
+          >
+            {card.deleted ? 'Moved' : 'Board'}
           </span>
         )}
       </div>

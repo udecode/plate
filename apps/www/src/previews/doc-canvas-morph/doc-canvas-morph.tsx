@@ -125,23 +125,21 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
     <MorphContext.Provider value={morph}>
       <EditorRoot editor={editor}>
         <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:px-4">
-          <button
-            aria-label={
-              mode === 'board' ? 'Return to Doc' : 'Checkout v2 Launch Spec'
-            }
-            className={cn(
-              'extend-touch-target min-w-0 items-center gap-1.5 text-sm font-medium text-muted-foreground sm:inline-flex',
-              mode === 'board' ? 'inline-flex hover:text-foreground' : 'hidden'
-            )}
-            disabled={mode === 'doc'}
-            type="button"
-            onClick={() => setMode('doc')}
-          >
-            <FileTextIcon className="size-4 shrink-0" />
-            <span className="hidden truncate sm:inline">
-              Checkout v2 Launch Spec
-            </span>
-          </button>
+          {mode === 'board' ? (
+            <button
+              aria-label="Return to Doc"
+              className="extend-touch-target inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+              type="button"
+              onClick={() => setMode('doc')}
+            >
+              <FileTextIcon className="size-4 shrink-0" />
+              <span className="hidden truncate sm:inline">
+                Checkout v2 Launch Spec
+              </span>
+            </button>
+          ) : (
+            <div aria-hidden="true" className="hidden sm:block" />
+          )}
           {mode === 'doc' ? (
             <Pill
               className="min-w-36"
@@ -190,6 +188,18 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
             />
           </div>
         </header>
+        {mode === 'doc' && pendingCount === 0 && (
+          <div
+            className="shrink-0 border-b bg-muted/25 px-3 py-1.5 text-center text-xs text-muted-foreground"
+            data-slot="morph-cue"
+          >
+            Click{' '}
+            <span className="font-medium text-foreground">Morph to Board</span>{' '}
+            → drag a card →{' '}
+            <span className="font-medium text-foreground">Fold to Doc</span> to
+            review tracked diffs.
+          </div>
+        )}
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <EditorFrame className="flex min-h-0 flex-1 flex-col">
             <EditorContainer
@@ -202,7 +212,7 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
                 aria-label="Checkout v2 Launch Spec"
                 className={
                   mode === 'doc'
-                    ? 'mx-auto max-w-3xl px-5 pt-6 pb-20 text-base sm:px-10 [&_[data-slot=live-block][data-state=pending]]:opacity-100 [&_h1]:mt-0 [&_h1]:text-2xl [&_h1]:tracking-tight sm:[&_h1]:text-3xl [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight'
+                    ? 'mx-auto max-w-3xl px-5 pt-7 pb-8 text-base sm:px-10 [&_[data-editor-node=element][data-editor-authored-kind~=delete]_[data-editor-node=text][data-editor-authored-kind~=delete]]:me-0 [&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=delete])]:me-0 [&_[data-slot=live-block][data-state=pending]]:opacity-100 [&_h1]:mt-0 [&_h1]:text-2xl [&_h1]:tracking-tight sm:[&_h1]:text-3xl [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight'
                     : 'h-full p-2 sm:p-3 [&_[data-editor-node=element]:not([data-morph-board],[data-morph-board]_*)]:hidden'
                 }
                 variant="none"

@@ -195,16 +195,37 @@ const isDeleted = (editor: Editor, node: unknown) =>
   authoredReviewOf(editor, node).marks.some((mark) => mark.kind === 'delete');
 const leavesOf = (node: ElementNode) =>
   [...nodeTexts(node)].map(([leaf]) => leaf);
-/** Joins the text a review would keep, or only its first bold run. */
-const keptText = (editor: Editor, node: ElementNode, boldRun = false) => {
-  const leaves = leavesOf(node).filter((leaf) => !isDeleted(editor, leaf));
+const extractTitle = (
+  leaves: ReadonlyArray<ReturnType<typeof leavesOf>[number]>,
+  boldRun = false
+) => {
   const start = boldRun ? leaves.findIndex((leaf) => leaf.bold) : 0;
+  if (start === -1) return '';
   const end = leaves.findIndex((l, i) => boldRun && i > start && !l.bold);
   const run = leaves.slice(start, end === -1 ? undefined : end);
   return run.map((leaf) => leaf.text).join('');
 };
+/** Joins the text a review would keep, or only its first bold run. */
+const keptText = (editor: Editor, node: ElementNode, boldRun = false) =>
+  extractTitle(
+    leavesOf(node).filter((leaf) => !isDeleted(editor, leaf)),
+    boldRun
+  );
 export const titleOf = (editor: Editor, node: ElementNode) =>
   (keptText(editor, node, true) || keptText(editor, node)).trim();
+
+const rawTitleOf = (node: ElementNode) => {
+  const leaves = leavesOf(node);
+  return (extractTitle(leaves, true) || extractTitle(leaves)).trim();
+};
+
+export type SpecCardMeta = {
+  deleted: boolean;
+  id: string;
+  laneId: LaneId;
+  pending: boolean;
+  title: string;
+};
 
 export const readSpecItems = (editor: Editor) => {
   const items: Array<SpecItem & { pending: boolean }> = [];
@@ -224,6 +245,42 @@ export const readSpecItems = (editor: Editor) => {
     }
   }
   return items;
+};
+
+/** Maps every spec paragraph key (including deleted move-from ghosts) to its lane card state. */
+export const readSpecCards = (editor: Editor): Record<string, SpecCardMeta> => {
+  const cards: Record<string, SpecCardMeta> = {};
+  let laneId: LaneId | undefined;
+  for (const node of valueGet(editor).children) {
+    if (!isElementNode(node)) continue;
+    const { id } = node;
+    if (node.type === 'heading') {
+      laneId = LANE_IDS.find((lane) => lane === id);
+    } else if (laneId && node.type === 'paragraph') {
+      const leaves = leavesOf(node);
+      const kept = titleOf(editor, node);
+      const title = kept || rawTitleOf(node);
+      if (!title) continue;
+      const deleted =
+        !kept &&
+        (isDeleted(editor, node) ||
+          (leaves.length > 0 &&
+            leaves.every((leaf) => isDeleted(editor, leaf))));
+      const pending =
+        deleted ||
+        [node, ...leaves].some(
+          (part) => authoredReviewOf(editor, part).marks.length > 0
+        );
+      cards[String(editor.key(node))] = {
+        deleted,
+        id: typeof id === 'string' ? id : '',
+        laneId,
+        pending,
+        title,
+      };
+    }
+  }
+  return cards;
 };
 
 export const baselineFromDoc = (editor: Editor): BoardMorphBaseline => ({
