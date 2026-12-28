@@ -2,21 +2,8 @@
   "schemaVersion": 1,
   "specs": {
     "ai": {
-      "count": 15,
+      "count": 12,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "AI-10",
-              "text": "Ai-block: its panels mount and unmount without the editor reverting them"
-            },
-            {
-              "id": "AI-10",
-              "text": "Ai-block: the slash menu inserts a block whose prompt takes focus and generates on Mod+Enter"
-            }
-          ],
-          "title": "Ai-block"
-        },
         {
           "items": [
             {
@@ -66,15 +53,6 @@
             }
           ],
           "title": "Chat-doc-artifact"
-        },
-        {
-          "items": [
-            {
-              "id": "AI-06",
-              "text": "Streams rich inline ghost text, truncates before newlines, accepts word-by-word across marks/links/equations/CJK, handles type-ahead, preserves undo, and aborts on accept"
-            }
-          ],
-          "title": "Copilot streaming inline rewrite"
         },
         {
           "items": [
@@ -507,17 +485,8 @@
       ]
     },
     "clipboard": {
-      "count": 49,
+      "count": 38,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "CLP-04",
-              "text": "The toolbar sets, reports and clears alignment, and undo restores it"
-            }
-          ],
-          "title": "Align UI"
-        },
         {
           "items": [
             {
@@ -557,81 +526,11 @@
         {
           "items": [
             {
-              "id": "CLP-04",
-              "text": "Clear formatting: Mod+Backslash clears part of a bold word, then a whole centered paragraph, and one undo restores it"
-            }
-          ],
-          "title": "Clear-formatting"
-        },
-        {
-          "items": [
-            {
-              "id": "CLP-01",
-              "text": "HTML clipboard preserves heading, bold and link via"
-            },
-            {
-              "id": "CLP-01",
-              "text": "HTML clipboard preserves multi-block list wrappers, blank lines, inline images, and pre spacing via"
-            }
-          ],
-          "title": "Clipboard"
-        },
-        {
-          "items": [
-            {
-              "id": "CLP-04",
-              "text": "Floating toolbar Text color menu renders compact 5x2 swatch grids without overflow, persists Recently used, and stays within viewport"
-            },
-            {
-              "id": "CLP-04",
-              "text": "Short viewport clamps Color submenu inside viewport with visible scroll affordance and scrolls cleanly to Red background"
-            }
-          ],
-          "title": "Color menus and submenus viewport fit and scroll affordance"
-        },
-        {
-          "items": [
-            {
-              "id": "CLP-03",
-              "text": "Edit link fills Text to display with the link text"
-            },
-            {
-              "id": "CLP-06",
-              "text": "Mod+click follows a link in a new tab and a plain click places the caret"
-            },
-            {
-              "id": "CLP-03",
-              "text": "The link toolbar shows the destination, copies it and removes the link"
-            }
-          ],
-          "title": "Edit-link"
-        },
-        {
-          "items": [
-            {
               "id": "CLP-05",
               "text": "Keeps the split when Enter at the start cannot reset the heading"
             }
           ],
           "title": "Heading reset at a required position"
-        },
-        {
-          "items": [
-            {
-              "id": "CLP-06",
-              "text": "Every key typed after a link inserted at a collapsed caret lands after it"
-            }
-          ],
-          "title": "Link-insert-exit"
-        },
-        {
-          "items": [
-            {
-              "id": "CLP-06",
-              "text": "Types the space after a URL the app does not allow"
-            }
-          ],
-          "title": "Link-url-policy"
         },
         {
           "items": [
@@ -808,7 +707,7 @@
       ]
     },
     "code-block": {
-      "count": 18,
+      "count": 17,
       "groups": [
         {
           "items": [
@@ -839,15 +738,6 @@
             }
           ],
           "title": "Code-block-native-interactions"
-        },
-        {
-          "items": [
-            {
-              "id": "EDIT-CB-TRIPLE-SELECT-001",
-              "text": "Code-block docs: a triple-click replaces only that code line"
-            }
-          ],
-          "title": "Code-block-selection"
         },
         {
           "items": [
@@ -996,7 +886,7 @@
       ]
     },
     "comment": {
-      "count": 15,
+      "count": 14,
       "groups": [
         {
           "items": [
@@ -1077,15 +967,6 @@
             }
           ],
           "title": "Comments persistence"
-        },
-        {
-          "items": [
-            {
-              "id": "CMT-10",
-              "text": "At 360 px every block discussion button on fits inside its editor"
-            }
-          ],
-          "title": "Discussion-trigger-narrow"
         },
         {
           "items": [
@@ -1212,17 +1093,8 @@
       ]
     },
     "details": {
-      "count": 51,
+      "count": 44,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "BLK-01",
-              "text": "Callout supports multi-block Enter/Backspace rules and appearance controls"
-            }
-          ],
-          "title": "Callout-container"
-        },
         {
           "items": [
             {
@@ -1311,15 +1183,6 @@
         {
           "items": [
             {
-              "id": "BLK-04",
-              "text": "Keeps outside a collapsed Details body"
-            }
-          ],
-          "title": "Details-caret"
-        },
-        {
-          "items": [
-            {
               "id": "BLK-05",
               "text": ": unwrap inner Details selected by"
             },
@@ -1381,36 +1244,6 @@
             }
           ],
           "title": "Inline-equation-undo"
-        },
-        {
-          "items": [
-            {
-              "id": "BLK-14",
-              "text": "Closing a Reference preview card with Escape returns focus to the editor"
-            },
-            {
-              "id": "BLK-13",
-              "text": "Inline reference pills on /docs/reference keep symmetric padding and preserve arrow/backspace navigation"
-            }
-          ],
-          "title": "Inline-void-chip-padding"
-        },
-        {
-          "items": [
-            {
-              "id": "BLK-14",
-              "text": "Inline-void-drag: dragging a DateElement button chip reorders it in one undo step and clicking still opens the calendar"
-            },
-            {
-              "id": "BLK-14",
-              "text": "Inline-void-drag: dragging a MentionElement reorders it in one undo step without copying"
-            },
-            {
-              "id": "BLK-14",
-              "text": "Inline-void-drag: dragging an InlineEquationElement moves it across text and clicking still opens its editor"
-            }
-          ],
-          "title": "Inline-void-drag"
         },
         {
           "items": [
@@ -1511,17 +1344,8 @@
       ]
     },
     "diff": {
-      "count": 10,
+      "count": 9,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "DIF-08",
-              "text": "Branch-review-inbox: edits live MultiBuffer excerpts, undoes cross-doc refactors atomically, hides private files, and merges approved docs"
-            }
-          ],
-          "title": "Branch-review-inbox"
-        },
         {
           "items": [
             {
@@ -2026,17 +1850,8 @@
       ]
     },
     "footnote": {
-      "count": 12,
+      "count": 11,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "EDIT-FOOTNOTE-NAV-001",
-              "text": "Create definition from the hover preview on a fresh page puts the next typing in the new footnote"
-            }
-          ],
-          "title": "Footnote-create-definition-focus"
-        },
         {
           "items": [
             {
@@ -2679,21 +2494,8 @@
       ]
     },
     "live-markdown": {
-      "count": 16,
+      "count": 14,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "LMD-01",
-              "text": "Verifies caret/reveal, pointer drag, links, mode scroll/caret preservation, task undo, clipboard, IME, and mobile"
-            },
-            {
-              "id": "LMD-09",
-              "text": "Verifies Enter/Tab/Backspace/Shift+Enter, formatting shortcuts, aligned tables, code fences, and inline edge cases"
-            }
-          ],
-          "title": "Live-markdown-demo"
-        },
         {
           "items": [
             {
@@ -3057,7 +2859,7 @@
       ]
     },
     "selection": {
-      "count": 27,
+      "count": 23,
       "groups": [
         {
           "items": [
@@ -3110,23 +2912,6 @@
             }
           ],
           "title": "Floating-toolbar-touch-dock"
-        },
-        {
-          "items": [
-            {
-              "id": "SEL-04",
-              "text": "A double-clicked word keeps its fill after a click on a marked button, until a click elsewhere"
-            },
-            {
-              "id": "SEL-04",
-              "text": "A double-clicked word stays the link target while the URL field has focus, and Cancel returns to it"
-            },
-            {
-              "id": "SEL-04",
-              "text": "A heading selected with the keyboard keeps its fill after Shift+Tab moves focus to the marked control"
-            }
-          ],
-          "title": "Inactive-selection-focus-paths"
         },
         {
           "items": [
@@ -3212,15 +2997,6 @@
             }
           ],
           "title": "Selection-edge-scroll"
-        },
-        {
-          "items": [
-            {
-              "id": "SEL-01",
-              "text": "Clicking Restore in version-history returns focus to the editor for immediate typing and undo"
-            }
-          ],
-          "title": "Ui-action-focus-continuity"
         }
       ]
     },
@@ -3333,7 +3109,7 @@
       ]
     },
     "table": {
-      "count": 41,
+      "count": 39,
       "groups": [
         {
           "items": [
@@ -3451,19 +3227,6 @@
             }
           ],
           "title": "RemoveRow with spans"
-        },
-        {
-          "items": [
-            {
-              "id": "TBL-11",
-              "text": "Scoped cell coordinates follow spanning cells, column insertion and undo/redo"
-            },
-            {
-              "id": "TBL-11",
-              "text": "Single-cell typing leaves unrelated rows and sibling cells untouched in DOM"
-            }
-          ],
-          "title": "Table-element-subscriptions"
         },
         {
           "items": [

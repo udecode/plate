@@ -29,9 +29,13 @@ const SUITE_SHARD_BY_NAME = {
   'clipboard.spec.ts': 'clipboard',
   'fields-tabbable.spec.ts': 'clipboard',
   'focus-continuity.spec.ts': 'focus',
+  'l2-clipboard-paste.spec.ts': 'clipboard',
+  'l2-dark-mobile-layout-physics.spec.ts': 'tokens',
+  'l2-ime-mobile-390.spec.ts': 'mobile',
+  'l2-lists-indent-styles.spec.ts': 'list',
+  'l2-toolbar-overlays-focus.spec.ts': 'focus',
   'list-keys.spec.ts': 'list',
   'mobile-invariants.spec.ts': 'mobile',
-  'tokens-contrast.spec.ts': 'tokens',
 };
 const SUITE_EXTRA_TRIGGERS = {
   'ai-copilot-agent.spec.ts': [
@@ -83,8 +87,12 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/subpaths/dnd/react/',
     'packages/platejs/src/features/footnote/react/',
   ],
-  'document-migration.spec.ts': [
+  'l2-ssr-routes-home-create.spec.ts': [
     'apps/www/src/app/(blocks)/blocks/document-migration/',
+    'apps/www/src/components/playground-demo.tsx',
+    'apps/www/src/registry/components/editor/basic-blocks.tsx',
+    'apps/www/src/registry/components/editor/basic-marks.tsx',
+    'apps/www/src/registry/components/editor/editor.tsx',
     'packages/platejs/src/migrations/',
   ],
   'find-selection-menus.spec.ts': [
@@ -152,17 +160,6 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/examples/pagination-demo.tsx',
     'patches/@ui-sdk__core@0.1.0-beta.24.patch',
   ],
-  'playground.spec.ts': [
-    'apps/www/src/components/playground-demo.tsx',
-    'apps/www/src/registry/components/editor/link.tsx',
-    'apps/www/tests/browser/home-playground.ts',
-  ],
-  'quickstart.spec.ts': [
-    'apps/www/src/app/dev/quickstart-proof/',
-    'apps/www/src/registry/components/editor/basic-blocks.tsx',
-    'apps/www/src/registry/components/editor/basic-marks.tsx',
-    'apps/www/src/registry/components/editor/editor.tsx',
-  ],
   'styles-toolbars.spec.ts': [
     'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
@@ -193,11 +190,10 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/features/table/',
     'packages/platejs/src/subpaths/table/react/',
   ],
-  'tokens-contrast.spec.ts': [
+  'l2-dark-mobile-layout-physics.spec.ts': [
     'apps/www/src/app/globals.css',
     'apps/www/src/registry/registry-styles.ts',
     'apps/www/src/registry/components/editor/',
-    'apps/www/tests/browser/theme-helpers.ts',
   ],
 };
 

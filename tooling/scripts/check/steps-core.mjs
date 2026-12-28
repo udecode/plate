@@ -89,7 +89,6 @@ const WWW_EDITOR_SPEC_PRIORITY = [
   'tests/browser/find-selection-menus.spec.ts',
   'tests/browser/dnd-column-lock.spec.ts',
   'tests/browser/code-block.spec.ts',
-  'tests/browser/ai-agent-and-webmcp.spec.ts',
   'tests/browser/table.spec.ts',
   'tests/browser/board.spec.ts',
   'tests/browser/showcase-demos.spec.ts',
@@ -99,7 +98,6 @@ const WWW_EDITOR_SPEC_PRIORITY = [
   'tests/browser/suggestion-review.spec.ts',
   'tests/browser/home-starters-create.spec.ts',
   'tests/browser/comment-discussion.spec.ts',
-  'tests/browser/playground.spec.ts',
 ];
 const sortEditorSpecsLpt = (specs) => {
   const rank = new Map(
