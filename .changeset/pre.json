@@ -120,6 +120,7 @@
     "database-view-query-and-table-column-move",
     "database-view-valid-row-id",
     "desktop-drag-selection-dragstart-guard",
+    "diff-grapheme-boundaries",
     "diff-whole-numeric-tokens",
     "dnd-block-select-and-portal-drag-events",
     "dnd-copy-self-transfer",
