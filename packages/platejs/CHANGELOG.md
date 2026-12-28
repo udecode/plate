@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.194
+
+### Patch Changes
+
+- [`c15753c`](https://github.com/udecode/plate/commit/c15753c407a51eccb85b8ecdec365d1318eea78e) by [@zbeyens](https://github.com/zbeyens) – Fix direct-sliced table cell typing dropping alternating keystrokes and replace word-substitution preview translations with full-string presets and a custom-text notice
+
 ## 54.0.0-beta.193
 
 ### Patch Changes
