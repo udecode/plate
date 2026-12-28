@@ -125,7 +125,11 @@ export interface LayoutPassContext {
   readonly scheduleOrRunResidualCorrection: (
     state: PageSliceState,
     resolveEl: (key: string, index: number) => HTMLElement | undefined,
-    deferForTable: boolean
+    deferForTable: boolean,
+    options?: Readonly<{
+      preservedPrefixBlockIndex?: number;
+      syncWindow?: boolean;
+    }>
   ) => void;
   readonly scheduleSettlement: () => void;
   readonly scrollWindowRef: RefObject<ScrollWindowMetrics>;
@@ -291,6 +295,8 @@ function solveWithLazyLineProbing(params: {
     if (resumeCp) resumePrev = prevState.solverResult;
   }
 
+  let preservedPrefixBlockIndex = resumeCp ? resumeCp.blockIndex : 0;
+
   let state = solveLayoutToSliceState(items, metrics, {
     ...(budget ? { budget } : {}),
     ...(dirtyEndBlockIndex !== undefined ? { dirtyEndBlockIndex } : {}),
@@ -408,6 +414,10 @@ function solveWithLazyLineProbing(params: {
     if (lastProbed < 0) break;
 
     const roundCp = findCheckpointBefore(state, firstProbed, items);
+    preservedPrefixBlockIndex = Math.min(
+      preservedPrefixBlockIndex,
+      roundCp ? roundCp.blockIndex : 0
+    );
     state = solveLayoutToSliceState(items, metrics, {
       ...(budget ? { budget } : {}),
       dirtyEndBlockIndex: Math.max(dirtyEndBlockIndex ?? -1, lastProbed),
@@ -422,6 +432,7 @@ function solveWithLazyLineProbing(params: {
     string,
     Readonly<{
       blockEl: HTMLElement;
+      blockIndex: number;
       breaks: readonly FlowLineBreakPlan[];
       probed: ProbedBlockLines;
     }>
@@ -440,6 +451,7 @@ function solveWithLazyLineProbing(params: {
     if (el && cached?.probed) {
       exclusions.set(pl.key, {
         blockEl: el,
+        blockIndex: pl.blockIndex,
         breaks: pl.lineBreaks,
         probed: cached.probed,
       });
@@ -450,7 +462,46 @@ function solveWithLazyLineProbing(params: {
       });
     }
   }
-  return { exclusions, retainedBreakPlans, state };
+  return {
+    exclusions,
+    preservedPrefixBlockIndex,
+    retainedBreakPlans,
+    state,
+  };
+}
+
+function createBreakCarryAbsorber(
+  breaksByKey: Map<string, PageBreakEntry>,
+  fromBlockIndex = 0
+): (limitBlockIndex: number, carry: number) => number {
+  const ordered = Array.from(breaksByKey.values())
+    .filter((br) => br.index >= fromBlockIndex)
+    .sort((a, b) => a.index - b.index);
+  let cursor = 0;
+  return (limitBlockIndex, carry) => {
+    let curCarry = carry;
+    while (
+      cursor < ordered.length &&
+      ordered[cursor].index <= limitBlockIndex
+    ) {
+      const br = ordered[cursor];
+      cursor += 1;
+      if (Math.abs(curCarry) > 0.01) {
+        const nextApplied = Math.max(
+          0,
+          Math.round((br.appliedMarginTop - curCarry) * 100) / 100
+        );
+        const delta = nextApplied - br.appliedMarginTop;
+        breaksByKey.set(br.key, {
+          ...br,
+          appliedMarginTop: nextApplied,
+          extraPush: br.extraPush + delta,
+        });
+        curCarry += delta;
+      }
+    }
+    return curCarry;
+  };
 }
 
 function buildBreakMaps(
@@ -724,7 +775,11 @@ function matchesExpectedBlockHeight(
     ) {
       return false;
     }
-    return Math.abs(renderedHeight - prevPl.height) <= 0.5;
+    const expectedH = (prev.heights[idx] ?? 0) + breakH;
+    return (
+      Math.abs(renderedHeight - prevPl.height) <= 0.5 ||
+      Math.abs(renderedHeight - expectedH) <= 1.25
+    );
   }
   return Math.abs(renderedHeight - (prev.heights[idx] ?? 0)) <= 0.5;
 }
@@ -1073,6 +1128,7 @@ export function trySparseIncrementalLayoutPass(
   const resolveByKeyAndIdx = (_k: string, idx: number) => resolveElByIdx(idx);
   const {
     exclusions,
+    preservedPrefixBlockIndex,
     retainedBreakPlans,
     state: nextState,
   } = solveWithLazyLineProbing({
@@ -1092,6 +1148,39 @@ export function trySparseIncrementalLayoutPass(
     zoom,
   });
 
+  const preservedSplitKeys = new Set<string>();
+  if (preservedPrefixBlockIndex > 0) {
+    for (const [k, nextBr] of nextState.breaksByKey) {
+      if (nextBr.index >= preservedPrefixBlockIndex) continue;
+      const prevBr = prev.breaksByKey.get(k);
+      if (
+        prevBr &&
+        prevBr.index === nextBr.index &&
+        prevBr.pageIndex === nextBr.pageIndex &&
+        Math.abs(
+          (prev.blockTops[prevBr.index] ?? 0) -
+            (nextState.blockTops[nextBr.index] ?? 0)
+        ) <= 0.5
+      ) {
+        nextState.breaksByKey.set(k, prevBr);
+      }
+    }
+    const prevPlacements = prev.solverResult?.placements;
+    for (const pl of nextState.solverResult?.placements ?? []) {
+      if (pl.blockIndex >= preservedPrefixBlockIndex) break;
+      if (pl.lineBreaks.length === 0) continue;
+      const prevPl = prevPlacements?.[pl.blockIndex];
+      if (
+        prevPl &&
+        prevPl.key === pl.key &&
+        prevPl.lineBreaks.length === pl.lineBreaks.length &&
+        Math.abs(prevPl.top - pl.top) <= 0.5
+      ) {
+        preservedSplitKeys.add(pl.key);
+      }
+    }
+  }
+
   const nextTableBreaks = new Map<string, number>();
   const desiredTableMirrors = new Map<HTMLTableElement, DesiredTableMirrors>();
   if (tableMetaByIndex.size > 0) {
@@ -1106,7 +1195,19 @@ export function trySparseIncrementalLayoutPass(
 
   ctx.sliceStateRef.current = nextState;
   ctx.applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
-  fragmentPort.applyExclusions(exclusions, retainedBreakPlans);
+  fragmentPort.applyExclusions(exclusions, retainedBreakPlans, {
+    ...(!toroidalHost
+      ? {
+          onBeforeBlock: createBreakCarryAbsorber(
+            nextState.breaksByKey,
+            preservedPrefixBlockIndex
+          ),
+        }
+      : {}),
+    ...(preservedSplitKeys.size > 0
+      ? { preservedKeys: preservedSplitKeys }
+      : {}),
+  });
 
   if (toroidalHost) {
     ctx.gapSheet.syncBreaks(ctx.pagedId, new Map(), () => undefined, new Map());
@@ -1161,7 +1262,11 @@ export function trySparseIncrementalLayoutPass(
     ctx.scheduleOrRunResidualCorrection(
       nextState,
       resolveByKeyAndIdx,
-      tableGapsChanged || mirrorsChanged
+      tableGapsChanged || mirrorsChanged,
+      {
+        preservedPrefixBlockIndex,
+        syncWindow: !(tableGapsChanged || mirrorsChanged),
+      }
     );
   }
   const { introspector, snapshot: rawSnap } = buildSnapshotFromSliceState(
@@ -1588,7 +1693,13 @@ export function runUnifiedLayoutPass(
     nextState.placedInsertionPages
   );
   ctx.applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
-  fragmentPort.applyExclusions(exclusions, retainedBreakPlans);
+  fragmentPort.applyExclusions(
+    exclusions,
+    retainedBreakPlans,
+    toroidalHost
+      ? undefined
+      : { onBeforeBlock: createBreakCarryAbsorber(nextState.breaksByKey, 0) }
+  );
 
   if (toroidalHost) {
     ctx.gapSheet.syncBreaks(ctx.pagedId, new Map(), () => undefined, new Map());
@@ -1651,7 +1762,8 @@ export function runUnifiedLayoutPass(
     ctx.scheduleOrRunResidualCorrection(
       nextState,
       (k) => blockByKey.get(k),
-      tableGapsChanged || mirrorsChanged
+      tableGapsChanged || mirrorsChanged,
+      { syncWindow: prev !== null && !(tableGapsChanged || mirrorsChanged) }
     );
   }
   ctx.syncObservedBlocks(elements, nextState);

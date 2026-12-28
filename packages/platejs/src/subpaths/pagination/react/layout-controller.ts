@@ -34,7 +34,7 @@ import {
   resolveZoom,
   resolveZoomFromRect,
 } from './dom-helpers';
-import { createFragmentPort, type FragmentPortRuntime } from './fragment-port';
+import { createFragmentPort } from './fragment-port';
 import {
   type CachedProbedBlock,
   type LayoutPassContext,
@@ -43,6 +43,7 @@ import {
   tryWarmSingleBlockFastPath,
   tryWarmVirtualizedBlockFastPath,
 } from './layout-passes';
+import { createResidualCorrector } from './residual-corrector';
 import {
   createIdleSettlementController,
   registerPaginationSettlementHandle,
@@ -51,7 +52,6 @@ import { getHostLayoutSnapshot } from './stores';
 import {
   acquireBaseSheet,
   createInstanceGapSheet,
-  type InstanceGapSheet,
   supportsAdoptedStyleSheets,
 } from './stylesheets';
 import {
@@ -61,12 +61,10 @@ import {
 import {
   type BlockMargins,
   type InternalLayoutIntrospector,
-  MAX_CONVERGENCE_PASSES,
   MAX_INCREMENTAL_DIRTY_INDICES,
   type MeasuredTableMeta,
   type NormalizedFlowSnapshot,
   OBSERVED_VIEWPORT_BLOCK_OVERSCAN,
-  type PageBreakEntry,
   type PageSliceState,
   type PaginationRenderFootnotesProps,
   type ScrollWindowMetrics,
@@ -196,285 +194,6 @@ function createObservedBlockWindowTracker(
       }
       cachedMedia = media;
       applyWindow(els, media, state, true);
-    },
-  };
-}
-
-const RESIDUAL_WINDOW_BREAK_THRESHOLD = 32;
-const RESIDUAL_VIEWPORT_PAGE_OVERSCAN = 6;
-
-type ResidualAnchor =
-  | Readonly<{
-      entry: PageBreakEntry;
-      id: string;
-      index: number;
-      key: string;
-      kind: 'break';
-    }>
-  | Readonly<{
-      expectedHeight: number;
-      id: string;
-      index: number;
-      key: string;
-      kind: 'split';
-    }>;
-
-function selectUnverifiedAnchors(
-  ordered: readonly ResidualAnchor[],
-  state: PageSliceState,
-  winMetrics: ScrollWindowMetrics,
-  metrics: ResolvedPageMetrics,
-  verified: ReadonlySet<string>
-): ResidualAnchor[] {
-  if (ordered.length === 0) return [];
-  if (ordered.length <= RESIDUAL_WINDOW_BREAK_THRESHOLD) {
-    return ordered.filter((a) => !verified.has(a.id));
-  }
-  const overscan =
-    RESIDUAL_VIEWPORT_PAGE_OVERSCAN * Math.max(1, metrics.pageStride);
-  const startY = Math.max(0, winMetrics.scrollTop - overscan);
-  const endY =
-    Math.max(0, winMetrics.scrollTop) +
-    Math.max(1, winMetrics.viewportHeight) +
-    overscan;
-  let lo = 0;
-  let hi = ordered.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if ((state.blockTops[ordered[mid].index] ?? 0) < startY) lo = mid + 1;
-    else hi = mid;
-  }
-  const out: ResidualAnchor[] = [];
-  for (let i = lo; i < ordered.length; i += 1) {
-    const a = ordered[i];
-    if ((state.blockTops[a.index] ?? 0) > endY && out.length > 0) break;
-    if (!verified.has(a.id)) out.push(a);
-  }
-  return out;
-}
-
-function createResidualCorrector(
-  editable: HTMLElement,
-  win: Window | null,
-  metrics: ResolvedPageMetrics,
-  gapSheet: InstanceGapSheet,
-  fragmentPort: FragmentPortRuntime,
-  pagedId: string,
-  scrollWindowRef: RefObject<ScrollWindowMetrics>,
-  isDisposed: () => boolean
-) {
-  let rafId: number | null = null;
-  let trackedState: PageSliceState | null = null;
-  let ordered: ResidualAnchor[] = [];
-  let cachedResolve:
-    | ((key: string, index: number) => HTMLElement | undefined)
-    | null = null;
-  const verified = new Set<string>();
-
-  const cancel = () => {
-    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  };
-
-  const syncState = (
-    state: PageSliceState,
-    resolveEl: (key: string, index: number) => HTMLElement | undefined
-  ) => {
-    cachedResolve = resolveEl;
-    if (trackedState === state) return;
-    trackedState = state;
-    verified.clear();
-    const list: ResidualAnchor[] = [];
-    for (const entry of state.breaksByKey.values()) {
-      list.push({
-        entry,
-        id: `b:${entry.key}`,
-        index: entry.index,
-        key: entry.key,
-        kind: 'break',
-      });
-    }
-    for (const pl of state.solverResult?.placements ?? []) {
-      if (pl.lineBreaks.length > 0) {
-        list.push({
-          expectedHeight: pl.height,
-          id: `s:${pl.key}`,
-          index: pl.blockIndex,
-          key: pl.key,
-          kind: 'split',
-        });
-      }
-    }
-    list.sort(
-      (a, b) =>
-        a.index - b.index ||
-        (a.kind === 'break' ? -1 : b.kind === 'break' ? 1 : 0)
-    );
-    ordered = list;
-  };
-
-  const runNow = (
-    state: PageSliceState,
-    resolveEl: (key: string, index: number) => HTMLElement | undefined
-  ) => {
-    if (isDisposed() || win?.matchMedia?.('print')?.matches) return;
-    syncState(state, resolveEl);
-    const targets = selectUnverifiedAnchors(
-      ordered,
-      state,
-      scrollWindowRef.current,
-      metrics,
-      verified
-    );
-    if (targets.length === 0) return;
-
-    let lastModifiedIdx = -1;
-    for (let pass = 0; pass < MAX_CONVERGENCE_PASSES; pass += 1) {
-      const hostRect = editable.getBoundingClientRect();
-      const zoom = resolveZoomFromRect(editable, hostRect);
-      const measured = new Map<
-        number,
-        Readonly<{ height: number; top: number }>
-      >();
-      for (const a of targets) {
-        if (measured.has(a.index)) continue;
-        const el = resolveEl(a.key, a.index);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        measured.set(a.index, {
-          height: r.height / zoom,
-          top: (r.top - hostRect.top) / zoom,
-        });
-      }
-      let maxResidual = 0;
-      let cumShift = 0;
-      const breakUpdates: Array<{
-        entry: PageBreakEntry;
-        nextApplied: number;
-        nextExtraPush: number;
-      }> = [];
-      const splitUpdates: Array<{ delta: number; key: string }> = [];
-
-      for (const a of targets) {
-        const m = measured.get(a.index);
-        const targetTop = state.blockTops[a.index];
-        if (!m || targetTop === undefined) continue;
-        if (a.kind === 'break') {
-          const entry = state.breaksByKey.get(a.key) ?? a.entry;
-          const delta = targetTop - (m.top + cumShift);
-          if (
-            Math.abs(delta) > 0.5 &&
-            Math.abs(delta) <= metrics.pageStride * 2
-          ) {
-            const nextApplied = Math.max(0, entry.appliedMarginTop + delta);
-            const applied = nextApplied - entry.appliedMarginTop;
-            if (Math.abs(applied) > 0.25) {
-              maxResidual = Math.max(maxResidual, Math.abs(delta));
-              cumShift += applied;
-              lastModifiedIdx = Math.max(lastModifiedIdx, a.index);
-              breakUpdates.push({
-                entry,
-                nextApplied,
-                nextExtraPush: entry.extraPush + applied,
-              });
-            }
-          }
-        } else {
-          const delta =
-            targetTop + a.expectedHeight - (m.top + cumShift + m.height);
-          if (
-            Math.abs(delta) > 0.5 &&
-            Math.abs(delta) <= metrics.pageStride * 2
-          ) {
-            maxResidual = Math.max(maxResidual, Math.abs(delta));
-            cumShift += delta;
-            lastModifiedIdx = Math.max(lastModifiedIdx, a.index);
-            splitUpdates.push({ delta, key: a.key });
-          }
-        }
-      }
-      if (breakUpdates.length === 0 && splitUpdates.length === 0) break;
-      if (breakUpdates.length > 0) {
-        gapSheet.updateBreakMargins(
-          pagedId,
-          breakUpdates.map((u) => ({
-            key: u.entry.key,
-            marginTopPx: u.nextApplied,
-          }))
-        );
-        for (const u of breakUpdates) {
-          state.breaksByKey.set(u.entry.key, {
-            ...u.entry,
-            appliedMarginTop: u.nextApplied,
-            extraPush: u.nextExtraPush,
-          });
-        }
-      }
-      for (const su of splitUpdates) {
-        fragmentPort.adjustExclusionResume(su.key, su.delta);
-      }
-      if (maxResidual <= 0.5) break;
-    }
-
-    if (lastModifiedIdx >= 0 && verified.size > 0) {
-      for (const a of ordered) {
-        if (a.index > lastModifiedIdx) verified.delete(a.id);
-      }
-    }
-    for (const a of targets) verified.add(a.id);
-  };
-
-  const queueRun = (
-    state: PageSliceState,
-    resolveEl: (key: string, index: number) => HTMLElement | undefined
-  ) => {
-    if (typeof requestAnimationFrame === 'function') {
-      cancel();
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        runNow(state, resolveEl);
-      });
-    } else runNow(state, resolveEl);
-  };
-
-  return {
-    cancel,
-    refreshForScroll: (state: PageSliceState | null) => {
-      if (
-        !state ||
-        trackedState !== state ||
-        !cachedResolve ||
-        ordered.length <= RESIDUAL_WINDOW_BREAK_THRESHOLD ||
-        verified.size >= ordered.length ||
-        rafId !== null
-      ) {
-        return;
-      }
-      if (
-        selectUnverifiedAnchors(
-          ordered,
-          state,
-          scrollWindowRef.current,
-          metrics,
-          verified
-        ).length > 0
-      ) {
-        queueRun(state, cachedResolve);
-      }
-    },
-    scheduleOrRun: (
-      state: PageSliceState,
-      resolveEl: (key: string, index: number) => HTMLElement | undefined,
-      deferForTable: boolean
-    ) => {
-      syncState(state, resolveEl);
-      if (deferForTable || ordered.length > RESIDUAL_WINDOW_BREAK_THRESHOLD) {
-        if (typeof requestAnimationFrame === 'function' || !deferForTable) {
-          queueRun(state, resolveEl);
-        }
-      } else runNow(state, resolveEl);
     },
   };
 }
@@ -652,9 +371,15 @@ export function attachPaginationController(
               prevPl && prevPl.blockIndex === idx && prevPl.key === key
                 ? prevPl.height
                 : prevNatH;
+            const breakH = fragmentPort.getTotalBreakHeight(key);
+            const expectedBreakH =
+              breakH > 0 ? prevNatH + breakH : prevRenderedH;
+            const adjustedH = residualCorrector.getAdjustedHeight(key);
             if (
               Math.abs(nextH - prevNatH) > 0.5 &&
-              Math.abs(nextH - prevRenderedH) > 1
+              Math.abs(nextH - prevRenderedH) > 1 &&
+              Math.abs(nextH - expectedBreakH) > 1.5 &&
+              (adjustedH === undefined || Math.abs(nextH - adjustedH) > 1.5)
             ) {
               changed.push(idx);
               if (

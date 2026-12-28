@@ -536,6 +536,10 @@ function BookReader({
     reduceBookStage,
     INITIAL_BOOK_STAGE
   );
+  const [turnDisplay, setTurnDisplay] = React.useState<{
+    id: number;
+    page: number;
+  } | null>(null);
   const [editorFocused, setEditorFocused] = React.useState(false);
   const [printing, setPrinting] = React.useState(false);
   const [docVersion, setDocVersion] = React.useState(0);
@@ -585,6 +589,16 @@ function BookReader({
   const pages = layout?.pages ?? EMPTY_PAGES;
   const pageCount = Math.max(1, layout?.pageCount ?? 1);
   const activePage = clampPageIndex(activePageRaw, pageCount);
+  const displayPage = clampPageIndex(
+    turn
+      ? turn.drag
+        ? turnDisplay?.id === turn.id
+          ? turnDisplay.page
+          : turn.from
+        : turn.to
+      : activePage,
+    pageCount
+  );
   const mode: BookViewMode =
     preferredMode === 'spread' &&
     stageSize.width > 0 &&
@@ -1665,10 +1679,17 @@ function BookReader({
     }));
     const updatedChildren = valueChildren(valueGet(editor));
     const before = nodePlainText(updatedChildren[blockIndex]);
+    const replacementText =
+      preset.id === 'expand-reflow' && pageCount > 1
+        ? preset.replacement.replace(
+            /\b638-page edition\b/,
+            `${pageCount}-page edition`
+          )
+        : preset.replacement;
     const after =
       preset.id === 'expand-reflow'
-        ? `${before} ${preset.replacement}`
-        : preset.replacement;
+        ? `${before} ${replacementText}`
+        : replacementText;
 
     if (proposeBookRewrite(editor, blockIndex, after, preset.label)) {
       const page = findPageIndexForBlock(slices, blockIndex);
@@ -1717,23 +1738,42 @@ function BookReader({
 
   const describePage = (pageIndex: number) => {
     const slice = slices[pageIndex];
-    const startBlock = slice?.startBlockIndex ?? -1;
+    const anchorBlock =
+      slice && slice.startBlockIndex >= 0
+        ? slice.startBlockIndex
+        : (slice?.firstCoveringBlockIndex ?? -1);
+    const chapter = liveChapters[(slice?.chapterNumber ?? 1) - 1];
     let text = '';
 
-    if (startBlock >= 0) {
+    if (anchorBlock >= 0) {
       const children = valueChildren(valueGet(editor));
-      const firstText = nodePlainText(children[startBlock]).slice(0, 160);
-      const chapter = liveChapters[(slice?.chapterNumber ?? 1) - 1];
-      const isChapterHeading =
-        firstText.length > 0 &&
-        (firstText === slice?.chapterTitle ||
-          (chapter !== undefined && startBlock === chapter.blockIndex));
+      const parts: string[] = [];
+      let totalLen = 0;
 
-      text = isChapterHeading
-        ? nodePlainText(children[startBlock + 1]).slice(0, 160) ||
-          chapter?.preview ||
-          firstText
-        : firstText || nodePlainText(children[startBlock + 1]).slice(0, 160);
+      for (
+        let i = anchorBlock;
+        i < children.length && i <= anchorBlock + 3 && totalLen < 160;
+        i += 1
+      ) {
+        const node = children[i];
+        const raw = nodePlainText(node).replaceAll(/\s+/gu, ' ').trim();
+
+        if (!raw) continue;
+        const isHeading =
+          (isElementNode(node) && node.type === 'heading') ||
+          (i === anchorBlock &&
+            (raw === slice?.chapterTitle ||
+              (chapter !== undefined && i === chapter.blockIndex)));
+
+        if (isHeading) {
+          if (parts.length > 0) break;
+          continue;
+        }
+        parts.push(raw);
+        totalLen += raw.length + 1;
+      }
+
+      text = parts.join(' ').slice(0, 160) || chapter?.preview || '';
     }
 
     return {
@@ -2156,7 +2196,7 @@ function BookReader({
     >
       <div
         className={cn(
-          'flex h-12 shrink-0 items-center gap-0.5 border-b px-1.5 sm:h-11 sm:gap-1 sm:px-3 print:hidden',
+          'relative z-30 flex h-12 shrink-0 items-center gap-0.5 border-b px-1.5 sm:h-11 sm:gap-1 sm:px-3 print:hidden',
           dark
             ? 'dark border-[#2d2a26] bg-[#181614] text-[#e8e2d7]'
             : 'bg-background'
@@ -2221,7 +2261,7 @@ function BookReader({
               variant="outline"
               onMouseDown={(event) => event.preventDefault()}
             >
-              {`p. ${activePage + 1} of ${pageCount}`}
+              {`p. ${displayPage + 1} of ${pageCount}`}
             </Button>
           </PopoverTrigger>
           <PopoverContent
@@ -2248,7 +2288,7 @@ function BookReader({
                 aria-label="Page number"
                 autoFocus
                 className="h-8"
-                defaultValue={String(activePage + 1)}
+                defaultValue={String(displayPage + 1)}
                 max={pageCount}
                 min={1}
                 name="page"
@@ -2592,7 +2632,7 @@ function BookReader({
       {pending && !showInlineReview && !showMobileDockReview && (
         <div
           className={cn(
-            'flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 sm:hidden print:hidden',
+            'relative z-30 flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 sm:hidden print:hidden',
             dark
               ? 'dark border-[#2d2a26] bg-[#181614] text-[#e8e2d7]'
               : 'bg-background'
@@ -2624,7 +2664,7 @@ function BookReader({
       )}
 
       <div
-        className="relative min-h-0 flex-1 overflow-x-clip print:static print:overflow-visible"
+        className="relative z-20 min-h-0 flex-1 overflow-x-clip print:static print:overflow-visible"
         ref={stageRef}
       >
         <div
@@ -2979,7 +3019,11 @@ function BookReader({
                 scale={scale}
                 spread={spread}
                 turn={turn}
+                onDisplayPageChange={(pageIndex) =>
+                  setTurnDisplay({ id: turn.id, page: pageIndex })
+                }
                 onSettle={(committed) => {
+                  setTurnDisplay(null);
                   if (committed) {
                     setActivePage(turn.to);
                     if (
@@ -2999,10 +3043,14 @@ function BookReader({
                 bookRef={bookRef}
                 drag={cover.drag}
                 key={`${cover.phase}:${cover.drag ? cover.drag.pointerId : 'auto'}`}
+                loading={loading}
                 mode={cover.phase}
                 pageWidth={pageW}
+                pending={pending}
+                reflowFollowUpLabel={reflowFollowUpLabel}
                 scale={scale}
                 spread={spread}
+                totalWords={liveWordCount}
                 onOpenStart={() => dispatchStage({ type: 'reveal-cover' })}
                 onSettle={(open) =>
                   dispatchStage({ open, type: 'settle-cover' })
@@ -3094,7 +3142,7 @@ function BookReader({
       )}
 
       <ForeEdgeScrubber
-        activePage={activePage}
+        activePage={displayPage}
         chapterPageIndices={chapterPageIndices}
         chapters={asset.chapters}
         dark={dark}
@@ -3180,7 +3228,7 @@ async function loadBookAsset(signal: AbortSignal): Promise<BookDocumentAsset> {
   return loaded;
 }
 
-/** Live, editable 400+ page book: one paginated Plate document read as a physical spread. */
+/** Live, editable 600+ page book: one paginated Plate document read as a physical spread. */
 export function BookStudioWorkspace() {
   const [asset, setAsset] =
     React.useState<BookDocumentAsset>(BOOK_INITIAL_EXCERPT);

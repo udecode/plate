@@ -1153,6 +1153,7 @@ function trackDrag(
 }
 
 export function TurnLayer({
+  onDisplayPageChange,
   onSettle,
   pageCount,
   pageHeight = PAGE_H,
@@ -1162,6 +1163,7 @@ export function TurnLayer({
   spread,
   turn,
 }: {
+  onDisplayPageChange?: (pageIndex: number) => void;
   onSettle: (committed: boolean) => void;
   pageCount: number;
   pageHeight?: number;
@@ -1176,6 +1178,18 @@ export function TurnLayer({
   const frontShadeRef = React.useRef<HTMLDivElement>(null);
   const glintRef = React.useRef<HTMLDivElement>(null);
   const backHighlightRef = React.useRef<HTMLDivElement>(null);
+  const reportedPageRef = React.useRef(turn.drag ? turn.from : turn.to);
+  const displayPageCbRef = React.useRef(onDisplayPageChange);
+
+  React.useLayoutEffect(() => {
+    displayPageCbRef.current = onDisplayPageChange;
+  });
+
+  const reportDisplayPage = (pageIndex: number) => {
+    if (reportedPageRef.current === pageIndex) return;
+    reportedPageRef.current = pageIndex;
+    displayPageCbRef.current?.(pageIndex);
+  };
 
   const next = turn.direction === 'next';
   const leafLeft = spread && next ? pageWidth : 0;
@@ -1228,8 +1242,14 @@ export function TurnLayer({
     return trackDrag(
       pointerId,
       (clientX) => clamp01(((clientX - startX) * sign) / span),
-      set,
-      (commit) => animateTo(commit ? 1 : 0),
+      (value) => {
+        set(value);
+        reportDisplayPage(value >= 0.5 ? turn.to : turn.from);
+      },
+      (commit) => {
+        reportDisplayPage(commit ? turn.to : turn.from);
+        animateTo(commit ? 1 : 0);
+      },
       () => progressRef.current
     );
   });
@@ -1346,22 +1366,30 @@ export function CoverLayer({
   asset,
   bookRef,
   drag = null,
+  loading = false,
   mode,
   onOpenStart,
   onSettle,
   pageWidth = PAGE_W,
+  pending = false,
+  reflowFollowUpLabel = null,
   scale,
   spread,
+  totalWords,
 }: {
   asset: BookDocumentAsset;
   bookRef: React.RefObject<HTMLDivElement | null>;
   drag?: TurnSpec['drag'];
+  loading?: boolean;
   mode: CoverMode;
   onOpenStart?: () => void;
   onSettle: (open: boolean) => void;
   pageWidth?: number;
+  pending?: boolean;
+  reflowFollowUpLabel?: string | null;
   scale: number;
   spread: boolean;
+  totalWords?: number;
 }) {
   const initialProgress = mode === 'closing' ? 1 : 0;
   const castShadowRef = React.useRef<HTMLDivElement>(null);
@@ -1451,7 +1479,7 @@ export function CoverLayer({
       />
       <button
         aria-label="Open the book"
-        className="absolute -inset-y-1.5 -right-1.5 left-0 cursor-grab touch-none outline-none transform-3d focus-visible:ring-2 focus-visible:ring-[#c9a85c] active:cursor-grabbing"
+        className="absolute inset-0 cursor-grab touch-none outline-none transform-3d focus-visible:ring-2 focus-visible:ring-[#c9a85c] active:cursor-grabbing"
         ref={coverBtnRef}
         style={{
           transform: `rotateY(${initialPose.rotateYDeg}deg) rotateX(0deg)`,
@@ -1515,7 +1543,7 @@ export function CoverLayer({
           applyCoverPose(0);
         }}
       >
-        <span className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden rounded-e-[5px] bg-[#1c2e2a] bg-[repeating-linear-gradient(0deg,rgb(255_255_255/0.025)_0_1px,transparent_1px_3px),repeating-linear-gradient(90deg,rgb(0_0_0/0.08)_0_1px,transparent_1px_3px)] [font-family:var(--book-serif)] text-[#d8bd7a] shadow-[inset_6px_0_10px_rgb(0_0_0/0.35),0_18px_40px_rgb(0_0_0/0.35)] backface-hidden">
+        <span className="absolute -inset-y-1.5 -right-1.5 left-0 flex flex-col items-center justify-center overflow-hidden rounded-e-[5px] bg-[#1c2e2a] bg-[repeating-linear-gradient(0deg,rgb(255_255_255/0.025)_0_1px,transparent_1px_3px),repeating-linear-gradient(90deg,rgb(0_0_0/0.08)_0_1px,transparent_1px_3px)] [font-family:var(--book-serif)] text-[#d8bd7a] shadow-[inset_6px_0_10px_rgb(0_0_0/0.35),0_18px_40px_rgb(0_0_0/0.35)] backface-hidden">
           <span className="absolute inset-5 rounded-[3px] border border-[#c9a85c]/60" />
           <span className="absolute inset-7 rounded-[2px] border border-[#c9a85c]/30" />
           <span className="text-xs tracking-[0.5em] uppercase opacity-80">
@@ -1542,9 +1570,15 @@ export function CoverLayer({
           />
           <span className="absolute inset-y-0 left-0 w-3 bg-linear-to-r from-black/40 to-transparent" />
         </span>
-        <span className="absolute inset-0 [transform:rotateY(180deg)] overflow-hidden rounded-s-[5px] shadow-[0_18px_40px_rgb(0_0_0/0.24),0_2px_6px_rgb(0_0_0/0.1)] backface-hidden">
+        <span className="absolute inset-0 [transform:rotateY(180deg)] overflow-hidden shadow-[0_14px_30px_-14px_rgb(0_0_0/0.36),0_2px_6px_rgb(0_0_0/0.1)] backface-hidden">
           {spread ? (
-            <Bookplate asset={asset} loading={false} />
+            <Bookplate
+              asset={asset}
+              loading={loading}
+              pending={pending}
+              reflowFollowUpLabel={reflowFollowUpLabel}
+              totalWords={totalWords}
+            />
           ) : (
             <span className="absolute inset-0 bg-(--book-paper)" />
           )}
@@ -1697,7 +1731,12 @@ export function ForeEdgeScrubber({
   };
 
   return (
-    <div className="relative z-10 mx-auto w-full max-w-[920px] px-4 pt-1 pb-3 print:hidden">
+    <div
+      className={cn(
+        'relative mx-auto w-full max-w-[920px] px-4 pt-1 pb-3 print:hidden',
+        scrub ? 'z-30' : 'z-10'
+      )}
+    >
       <div
         aria-label="Scrub through the book"
         aria-valuemax={pageCount}
@@ -1764,7 +1803,10 @@ export function ForeEdgeScrubber({
           />
         ))}
         <span
-          className="pointer-events-none absolute -top-1.5 -bottom-1.5 flex w-6 -translate-x-1/2 items-center justify-center transition-[left] duration-150"
+          className={cn(
+            'pointer-events-none absolute -top-1.5 -bottom-1.5 flex w-6 -translate-x-1/2 items-center justify-center',
+            !scrub && 'transition-[left] duration-150'
+          )}
           style={{ left: `${scrub ? scrub.percent : thumb}%` }}
         >
           <span className="h-full w-1 rounded-full bg-(--book-accent) shadow-[0_0_0_2px_var(--book-paper)]" />
@@ -1780,10 +1822,10 @@ export function ForeEdgeScrubber({
             left: `clamp(8rem, ${scrub.percent}%, calc(100% - 8rem))`,
           }}
         >
-          <p className="text-xs font-medium text-muted-foreground tabular-nums">
+          <p className="truncate text-xs font-medium text-muted-foreground tabular-nums">
             {`${preview.title} · Page ${scrub.page + 1} of ${pageCount}`}
           </p>
-          <p className="mt-1 line-clamp-2 font-serif text-[12.5px] leading-snug">
+          <p className="mt-1 line-clamp-2 h-[35px] overflow-hidden font-serif text-[12.5px] leading-[17.5px]">
             {preview.text}
           </p>
         </div>

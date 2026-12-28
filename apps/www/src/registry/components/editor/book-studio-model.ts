@@ -43,7 +43,7 @@ export const BOOK_MOBILE_PAGE_GEOMETRY: BookPageGeometry = {
   width: 356,
 };
 
-export const BOOK_3D_PERSPECTIVE_PX = 1800;
+export const BOOK_3D_PERSPECTIVE_PX = 6000;
 export const BOOK_DRAG_COMMIT_THRESHOLD = 0.35;
 export const BOOK_DRAG_VELOCITY_THRESHOLD = 0.45;
 export const BOOK_ASSET_URL = '/books/pride-and-prejudice.json';
@@ -346,7 +346,7 @@ export const BOOK_REWRITE_PRESETS: readonly BookRewritePreset[] = [
     id: 'expand-reflow',
     label: 'Expand & watch reflow',
     replacement:
-      'Yet no sooner had the news travelled down the lanes of Hertfordshire than every drawing-room conversation bent toward Netherfield Park. Carriages paused longer at the gate, letters grew twice their customary length, and even the quietest neighbours began calculating the distance from Longbourn to the ballroom floor. A single paragraph inserted on this page proves the entire four-hundred-page edition is live: every line below shifts downstream in one continuous Plate document, pushing overflow onto the facing page and updating chapter page numbers automatically.',
+      'Yet no sooner had the news travelled down the lanes of Hertfordshire than every drawing-room conversation bent toward Netherfield Park. Carriages paused longer at the gate, letters grew twice their customary length, and even the quietest neighbours began calculating the distance from Longbourn to the ballroom floor. A single paragraph inserted on this page proves the entire 638-page edition is live: every line below shifts downstream in one continuous Plate document, pushing overflow onto the facing page and updating chapter page numbers automatically.',
   },
   {
     description:
@@ -486,7 +486,7 @@ export function sampleBookLeafTurn3D(
     direction,
     edgeGlintOpacity: 0.68 * swing,
     frontShade: 0.32 * smooth(absDeg / 90),
-    liftZPx: 14 * swing,
+    liftZPx: 6 * swing,
     origin: direction === 'next' ? 'left' : 'right',
     rotateYDeg,
   };
@@ -496,13 +496,13 @@ export function sampleBookLeafTurn3D(
 export function sampleBookCover3D(openProgress: number): BookCoverTurn3D {
   const amount = clamp01(openProgress);
   const eased = amount - 0.1 * amount * (1 - amount);
-  const rotateYDeg = lerp(0, -172, eased);
+  const rotateYDeg = lerp(0, -180, eased);
   const openDeg = -rotateYDeg;
   const swing = arch(amount);
 
   return {
     castShadowOpacity: 0.56 * swing,
-    castShadowReachPct: 12 + 88 * (1 - openDeg / 172),
+    castShadowReachPct: 12 + 88 * (1 - openDeg / 180),
     rotateYDeg,
     sheenOpacity: 0.42 * arch(clamp01((90 - openDeg) / 90)),
     sheenXPercent: -70 + 140 * clamp01((90 - openDeg) / 90),
