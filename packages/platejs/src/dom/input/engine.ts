@@ -3346,6 +3346,7 @@ export function createInputEngine(
       resetTransient();
       kbdWatch?.destroy();
       kbdWatch = null;
+      if (iosWin) listen(iosWin, 'blur', onWinBlur, false);
       observer.disconnect();
       dispatcher.del(handle);
       peer?.destroy();
@@ -3401,6 +3402,12 @@ export function createInputEngine(
     wake,
   };
 
+  // iOS WebKit blurs window on keyboard dismiss while keeping activeElement on the editable.
+  const iosWin = plat.mobile && !plat.android ? doc.defaultView : null;
+  const onWinBlur = () => {
+    if (!destroyed && isFocused()) editable.blur();
+  };
+  if (iosWin) listen(iosWin, 'blur', onWinBlur, true);
   dispatcher.add(handle, Boolean(peer));
   syncStages();
   syncPtrCap();
