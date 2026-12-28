@@ -337,14 +337,14 @@ export function ComplianceGuardrailsPanel({
           onReview={() => panelRef.current?.scrollIntoView({ block: 'center' })}
         />
 
-        <div className="grid gap-3 lg:h-[560px] lg:grid-cols-[minmax(0,1fr)_280px]">
-          <EditorFrame className="min-h-[360px] overflow-hidden rounded-md border lg:h-full">
+        <div className="grid gap-3 lg:h-[560px] lg:grid-cols-[minmax(0,1fr)_280px] lg:grid-rows-[minmax(0,1fr)]">
+          <EditorFrame className="min-h-[360px] overflow-hidden rounded-md border lg:h-full lg:min-h-0">
             <EditorContainer>
               <Editor placeholder="Write your memo..." variant="demo" />
             </EditorContainer>
           </EditorFrame>
           <GuardrailsPanel
-            className="lg:h-full"
+            className="max-h-[420px] lg:h-full lg:max-h-none"
             ref={panelRef}
             pack={compiledPack}
           />

@@ -734,11 +734,19 @@ interface GuardrailsInstance {
   readonly runtime: GuardrailsRuntime;
 }
 
-const GUARDRAILS_RUNTIMES = new WeakMap<Editor, GuardrailsRuntime>();
-const GUARDRAILS_INSTANCES = new WeakMap<Editor, GuardrailsInstance>();
+const GUARDRAILS_RUNTIMES = new WeakMap<object, GuardrailsRuntime>();
+const GUARDRAILS_INSTANCES = new WeakMap<object, GuardrailsInstance>();
+
+// Commits arrive on the base editor and React reads through a view handle. The
+// plugin store is the one object both share, so it keys the runtime.
+const guardrailsKey = (editor: Editor): object =>
+  hasPlugin(editor, BaseGuardrailsPlugin)
+    ? getPluginStore(editor, BaseGuardrailsPlugin)
+    : editor;
 
 function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
-  const existing = GUARDRAILS_INSTANCES.get(editor);
+  const instanceKey = guardrailsKey(editor);
+  const existing = GUARDRAILS_INSTANCES.get(instanceKey);
   if (existing) return existing;
 
   const pluginStore = getPluginStore<typeof initialGuardrailsState>(
@@ -909,7 +917,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     store: () => diagnosticStore,
   };
 
-  GUARDRAILS_RUNTIMES.set(editor, runtime);
+  GUARDRAILS_RUNTIMES.set(instanceKey, runtime);
 
   const instance: GuardrailsInstance = {
     acquire: () => {
@@ -924,8 +932,8 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
       controller.beforePublish();
     },
     dispose: () => {
-      GUARDRAILS_RUNTIMES.delete(editor);
-      GUARDRAILS_INSTANCES.delete(editor);
+      GUARDRAILS_RUNTIMES.delete(instanceKey);
+      GUARDRAILS_INSTANCES.delete(instanceKey);
       stopStateSync();
       controller.dispose();
     },
@@ -957,7 +965,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     runtime,
   };
 
-  GUARDRAILS_INSTANCES.set(editor, instance);
+  GUARDRAILS_INSTANCES.set(instanceKey, instance);
   return instance;
 }
 
@@ -1006,7 +1014,7 @@ export function guardrailsApplyAction(
   actionOrIndex?: DiagnosticAction | number | string,
   options?: ApplyDiagnosticActionOptions
 ): DiagnosticActionOutcome {
-  const runtime = GUARDRAILS_RUNTIMES.get(editor);
+  const runtime = GUARDRAILS_RUNTIMES.get(guardrailsKey(editor));
   if (!runtime) {
     return Object.freeze({
       diagnosticId:
@@ -1023,7 +1031,7 @@ export function guardrailsApplyActions(
   requests: readonly DiagnosticActionRequest[],
   options?: ApplyDiagnosticActionOptions
 ): DiagnosticBatchActionOutcome {
-  const runtime = GUARDRAILS_RUNTIMES.get(editor);
+  const runtime = GUARDRAILS_RUNTIMES.get(guardrailsKey(editor));
   if (!runtime) {
     return Object.freeze({
       appliedCount: 0,
@@ -1035,58 +1043,64 @@ export function guardrailsApplyActions(
 }
 
 export function guardrailsAt(editor: Editor): readonly Diagnostic[] {
-  return GUARDRAILS_RUNTIMES.get(editor)?.at() ?? NO_DIAGNOSTICS;
+  return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.at() ?? NO_DIAGNOSTICS;
 }
 
 export function guardrailsClear(editor: Editor): void {
-  GUARDRAILS_RUNTIMES.get(editor)?.clear();
+  GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.clear();
 }
 
 export function guardrailsClearDismissals(editor: Editor): void {
-  GUARDRAILS_RUNTIMES.get(editor)?.clearDismissals();
+  GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.clearDismissals();
 }
 
 export function guardrailsDiagnostics(editor: Editor): readonly Diagnostic[] {
-  return GUARDRAILS_RUNTIMES.get(editor)?.diagnostics() ?? NO_DIAGNOSTICS;
+  return (
+    GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.diagnostics() ??
+    NO_DIAGNOSTICS
+  );
 }
 
 export function guardrailsDismiss(editor: Editor, id: string): boolean {
-  return GUARDRAILS_RUNTIMES.get(editor)?.dismiss(id) ?? false;
+  return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.dismiss(id) ?? false;
 }
 
 export function guardrailsDocId(editor: Editor): string {
-  return GUARDRAILS_RUNTIMES.get(editor)?.docId() ?? editor.id;
+  return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.docId() ?? editor.id;
 }
 
 export function guardrailsMove(editor: Editor, delta: -1 | 1): boolean {
-  return GUARDRAILS_RUNTIMES.get(editor)?.move(delta) ?? false;
+  return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.move(delta) ?? false;
 }
 
 export function guardrailsRange(editor: Editor, id: string): Range | null {
-  return GUARDRAILS_RUNTIMES.get(editor)?.range(id) ?? null;
+  return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.range(id) ?? null;
 }
 
 export function guardrailsRulepack(editor: Editor): CompiledGuardrailRulepack {
-  return GUARDRAILS_RUNTIMES.get(editor)?.rulepack() ?? defaultCompiledPack;
+  return (
+    GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.rulepack() ??
+    defaultCompiledPack
+  );
 }
 
 export function guardrailsRun(editor: Editor): void {
-  GUARDRAILS_RUNTIMES.get(editor)?.run();
+  GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.run();
 }
 
 export function guardrailsSelect(editor: Editor, id: string): boolean {
-  return GUARDRAILS_RUNTIMES.get(editor)?.select(id) ?? false;
+  return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.select(id) ?? false;
 }
 
 export function guardrailsSetRulepack(
   editor: Editor,
   nextPack: CompiledGuardrailRulepack | GuardrailRulepack
 ): void {
-  GUARDRAILS_RUNTIMES.get(editor)?.setRulepack(nextPack);
+  GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.setRulepack(nextPack);
 }
 
 export function guardrailsStore(editor: Editor): DiagnosticStore | undefined {
-  return GUARDRAILS_RUNTIMES.get(editor)?.store();
+  return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.store();
 }
 
 const SEVERITY_DOT: Record<'error' | 'hint' | 'info' | 'warning', string> = {
@@ -1887,11 +1901,12 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   );
 }
 
-const pendingPrimaryFixSeq = new WeakMap<Editor, number>();
+const pendingPrimaryFixSeq = new WeakMap<object, number>();
 
 const nextPrimaryFixSeq = (editor: Editor): number => {
-  const next = (pendingPrimaryFixSeq.get(editor) ?? 0) + 1;
-  pendingPrimaryFixSeq.set(editor, next);
+  const key = guardrailsKey(editor);
+  const next = (pendingPrimaryFixSeq.get(key) ?? 0) + 1;
+  pendingPrimaryFixSeq.set(key, next);
 
   return next;
 };
@@ -1901,11 +1916,12 @@ const applyLazyPrimaryGuardrailFix = async (
   candidates: readonly Diagnostic[],
   seq: number
 ): Promise<boolean> => {
+  const key = guardrailsKey(editor);
   const store = guardrailsStore(editor);
   if (!store) return false;
 
   for (const candidate of candidates) {
-    if (pendingPrimaryFixSeq.get(editor) !== seq) return false;
+    if (pendingPrimaryFixSeq.get(key) !== seq) return false;
     if (!guardrailsAt(editor).some((diag) => diag.id === candidate.id)) {
       continue;
     }
@@ -1926,7 +1942,7 @@ const applyLazyPrimaryGuardrailFix = async (
       continue;
     }
 
-    if (pendingPrimaryFixSeq.get(editor) !== seq) return false;
+    if (pendingPrimaryFixSeq.get(key) !== seq) return false;
     if (!guardrailsAt(editor).some((diag) => diag.id === candidate.id)) {
       return false;
     }
@@ -2237,7 +2253,7 @@ const ruleTitle = (rule: CompiledGuardrailRule | undefined) => {
 };
 
 const latestReportByEditor = new WeakMap<
-  Editor,
+  object,
   Readonly<{
     compiled: CompiledGuardrailRulepack;
     docValue: EditorDocumentValue;
@@ -2251,13 +2267,14 @@ const readSharedReport = (
   compiled: CompiledGuardrailRulepack,
   docValue: EditorDocumentValue
 ): EditorGuardrailReport => {
-  const latest = latestReportByEditor.get(editor);
+  const key = guardrailsKey(editor);
+  const latest = latestReportByEditor.get(key);
   if (latest?.compiled === compiled && latest.docValue === docValue) {
     return latest.report;
   }
 
   const report = evaluateDocumentValueGuardrails(docValue, compiled, editor);
-  latestReportByEditor.set(editor, { compiled, docValue, report });
+  latestReportByEditor.set(key, { compiled, docValue, report });
 
   return report;
 };
@@ -2436,12 +2453,15 @@ export function GuardrailsPanel({
   return (
     <aside
       aria-label="Compliance guardrails"
-      className={cn('flex flex-col gap-3 rounded-md border p-3', className)}
+      className={cn(
+        'flex min-h-0 flex-col gap-3 overflow-hidden rounded-md border p-3',
+        className
+      )}
       data-slot="guardrails-panel"
       data-state={isBlocked ? 'blocked' : 'clear'}
       ref={ref}
     >
-      <div className="flex min-h-7 items-center justify-between gap-2">
+      <div className="flex min-h-7 shrink-0 items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <GuardrailsStatusDot isBlocked={isBlocked} issueCount={issueCount} />
           <h3 className="text-sm font-semibold">{statusLabel}</h3>

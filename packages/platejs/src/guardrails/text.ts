@@ -598,6 +598,32 @@ export function hasDisclosureInText(
   return false;
 }
 
+type PendingRuleHit = Readonly<{
+  fixSafe: boolean;
+  normalizedText: string;
+  rawEnd: number;
+  rawStart: number;
+}>;
+
+function emitLongestNonOverlapping(
+  hits: PendingRuleHit[],
+  emit: (hit: PendingRuleHit) => void
+): void {
+  if (hits.length === 0) return;
+  hits.sort(
+    (a, b) =>
+      a.rawStart - b.rawStart ||
+      b.rawEnd - b.rawStart - (a.rawEnd - a.rawStart) ||
+      Number(b.fixSafe) - Number(a.fixSafe)
+  );
+  let lastEnd = -1;
+  for (const hit of hits) {
+    if (hit.rawStart < lastEnd) continue;
+    emit(hit);
+    lastEnd = hit.rawEnd;
+  }
+}
+
 /**
  * Evaluate a single text block against a compiled `GuardrailRulepack`.
  */
@@ -676,6 +702,7 @@ export function evaluateGuardrailText(
       const activeNorm = activeMap.normalized;
       const activeChars = activeMap.chars;
       const activeVoids = activeMap.voidOffsets;
+      const pendingHits: PendingRuleHit[] = [];
 
       for (const term of rule.terms) {
         const needle = rule.caseSensitive
@@ -715,18 +742,32 @@ export function evaluateGuardrailText(
             hit.start,
             hit.end
           );
-          pushMatch(
-            rule,
-            rawStart,
-            rawEnd,
-            activeNorm.slice(hit.start, hit.end),
+          pendingHits.push({
             fixSafe,
-            rule.fixes
-          );
+            normalizedText: activeNorm.slice(hit.start, hit.end),
+            rawEnd,
+            rawStart,
+          });
         }
+      }
 
-        // Also scan visual-reversed bidi override spans for non-advisory terms.
-        if (rule.enforcement !== 'advisory') {
+      emitLongestNonOverlapping(pendingHits, (hit) => {
+        pushMatch(
+          rule,
+          hit.rawStart,
+          hit.rawEnd,
+          hit.normalizedText,
+          hit.fixSafe,
+          rule.fixes
+        );
+      });
+
+      // Also scan visual-reversed bidi override spans for non-advisory terms.
+      if (rule.enforcement !== 'advisory') {
+        for (const term of rule.terms) {
+          const needle = rule.caseSensitive
+            ? normalizePhraseSimple(term.raw, true)
+            : term.normalized;
           for (const seg of activeMap.bidiReversedSegments) {
             for (const hit of findPhraseSpans(
               seg.normalized,
@@ -771,6 +812,7 @@ export function evaluateGuardrailText(
         }
       }
 
+      const pendingHits: PendingRuleHit[] = [];
       for (const phrase of rule.phrases) {
         for (const hit of findPhraseSpans(
           normalized,
@@ -786,16 +828,27 @@ export function evaluateGuardrailText(
           const { rawStart } = chars[hit.start];
           const { rawEnd } = chars[hit.end - 1];
           const fixSafe = isClusterBoundarySafe(chars, hit.start, hit.end);
-          pushMatch(
-            rule,
-            rawStart,
-            rawEnd,
-            normalized.slice(hit.start, hit.end),
+          pendingHits.push({
             fixSafe,
-            rule.fixes
-          );
+            normalizedText: normalized.slice(hit.start, hit.end),
+            rawEnd,
+            rawStart,
+          });
         }
+      }
 
+      emitLongestNonOverlapping(pendingHits, (hit) => {
+        pushMatch(
+          rule,
+          hit.rawStart,
+          hit.rawEnd,
+          hit.normalizedText,
+          hit.fixSafe,
+          rule.fixes
+        );
+      });
+
+      for (const phrase of rule.phrases) {
         for (const seg of bidiReversedSegments) {
           for (const hit of findPhraseSpans(
             seg.normalized,

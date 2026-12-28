@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-28-guardrails-runtime-and-lint-roles",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-28-guardrails-runtime-and-lint-roles.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix guardrails runtime sync, panel scroll, and enterprise sentence role scoring",
+  "targets": [
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails-demo",
+      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-28-guardrails-fix-runtime-sync-panel-f6e601e2",
+      "kind": "fix",
+      "summary": "Fix guardrails runtime sync, panel scroll, and enterprise sentence role scoring",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["guardrails", "guardrails-demo", "lint"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-28",
+          "entry": "2026-12-28-guardrails-runtime-and-lint-roles",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

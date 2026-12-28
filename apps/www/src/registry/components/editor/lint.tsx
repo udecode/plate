@@ -1551,18 +1551,29 @@ const ENTERPRISE_PATTERNS: Readonly<
   Record<EnterpriseSentenceRole, readonly RegExp[]>
 > = {
   'cited-fact': [
-    /\b\d+(?:\.\d+)?%|\$\d+|\b\d+\/\d+\b|\b(?:q[1-4]|october|november|december|january|rebounded|closed|trimmed|added|yields|reported|recorded|measured|audited)\b/i,
+    /\b\d+(?:\.\d+)?%|\$\d+|\b\d+\/\d+\b|\b(?:q[1-4]|october|november|december|january|rebounded|closed|trimmed|added|yields|reported|recorded|measured|audited|shipped|released|deployed|launched|published|built|fixed|updated|migrated|completed|implemented)\b/i,
     /\b(?:source|filing|statement|table|figure|benchmark|after fees)\b/i,
   ],
   obligation: [
-    /\b(?:must|shall|required|obligated|policy|plan keeps|rebalances|holds|mandates|notify|reply by|submit|disclose|retain|comply)\b/i,
+    /\b(?:must|shall|required|obligated|policy|plan keeps|rebalances|holds|mandates|notify|reply by|submit|disclose|retain|comply|rotate|before deploy|before sharing|before publishing)\b/i,
+    /^\s*(?:keep|cap|rotate|send|connect|ensure|verify|remove|avoid)\b/i,
   ],
   qualification: [
-    /\b(?:expect|expects|may|might|could|volatility|risk|subject to|except|unless|after fees|for scheduled|into the|past performance|typically|generally|elevated)\b/i,
+    /\b(?:expect|expects|may|might|could|volatility|risk|subject to|except|unless|after fees|for scheduled|into the|past performance|typically|generally|elevated|when paired|for most|depends on|varies)\b/i,
   ],
   'unsubstantiated-claim': [
-    /\b(?:guaranteed|risk-free|risk free|never lose|best-in-class|offers|low fees|simplifies|effortless|always|proven|superior|outperforms|really|basically)\b/i,
+    /\b(?:guaranteed|risk-free|risk free|never lose|zero side effects|no side effects|clinically proven|always|proven)\b/i,
+    /\b(?:best-in-class|offers|low fees|simplifies|effortless|superior|outperforms|really|basically|groundbreaking|game-changing|game changing|revolutionary|paradigm shift|cutting-edge|synergy|seamless|holistic|robust|thrilled to announce|excited to announce|delighted to announce)\b/i,
   ],
+};
+
+// Keep unsubstantiated-claim low-prior so neutral statements without hype or
+// promissory signals never default to an accusatory enterprise warning.
+const ENTERPRISE_PRIORS: Readonly<Record<EnterpriseSentenceRole, number>> = {
+  'cited-fact': 0.28,
+  obligation: 0.1,
+  qualification: 0.16,
+  'unsubstantiated-claim': 0.02,
 };
 
 const normalizeScores = (
@@ -1613,13 +1624,24 @@ export function classifySentenceRoles(
         ? ENTERPRISE_PATTERNS[roleId as EnterpriseSentenceRole]
         : EDITORIAL_PATTERNS[roleId as EditorialSentenceRole];
     const hits = countSignalMatches(text, patterns);
+    const hitWeight =
+      preset === 'enterprise' && roleId === 'unsubstantiated-claim'
+        ? 1.4
+        : 1.15;
     const wordBonus =
       roleId === 'framing' && countSentenceWords(text) <= 6 ? 0.55 : 0;
-    const basePrior = index === 0 ? 0.28 : index === 1 ? 0.16 : 0.05;
+    const basePrior =
+      preset === 'enterprise'
+        ? ENTERPRISE_PRIORS[roleId as EnterpriseSentenceRole]
+        : index === 0
+          ? 0.28
+          : index === 1
+            ? 0.16
+            : 0.05;
 
     return {
       id: roleId,
-      logit: basePrior + hits * 1.15 + wordBonus,
+      logit: basePrior + hits * hitWeight + wordBonus,
     };
   });
 
