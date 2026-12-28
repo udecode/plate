@@ -191,21 +191,24 @@ const isCleanGraphemeBoundary = (text: string, offset: number) => {
   return true;
 };
 
-const hasAlignedSegmentedNeighbors = (
+const trailingBoundaryHolds = (
   alignment: InkTextAlignment,
   copyText: string,
-  copyStart: number,
-  copyEnd: number
+  liveText: string,
+  copyEnd: number,
+  liveEnd: number
 ) => {
-  if (
-    copyStart > 0 &&
-    SEGMENTED_SCRIPT.test(copyText[copyStart]) &&
-    SEGMENTED_SCRIPT.test(copyText[copyStart - 1])
-  ) {
-    const prevStretch = stretchAt(alignment.stretches, copyStart - 1);
-    const startStretch = stretchAt(alignment.stretches, copyStart);
+  if (!isCleanGraphemeBoundary(liveText, liveEnd)) return false;
 
-    if (!prevStretch || prevStretch !== startStretch) return false;
+  const copyNext = copyEnd < copyText.length ? copyText[copyEnd] : undefined;
+  const liveNext = liveEnd < liveText.length ? liveText[liveEnd] : undefined;
+
+  if (
+    (copyNext === undefined || !WORD_CHAR.test(copyNext)) &&
+    liveNext !== undefined &&
+    WORD_CHAR.test(liveNext)
+  ) {
+    return false;
   }
   if (
     copyEnd < copyText.length &&
@@ -232,15 +235,13 @@ const boundariesHold = (
 ) => {
   if (
     !isCleanGraphemeBoundary(liveText, liveStart) ||
-    !isCleanGraphemeBoundary(liveText, liveEnd)
+    !trailingBoundaryHolds(alignment, copyText, liveText, copyEnd, liveEnd)
   ) {
     return false;
   }
 
   const copyPrev = copyStart > 0 ? copyText[copyStart - 1] : undefined;
   const livePrev = liveStart > 0 ? liveText[liveStart - 1] : undefined;
-  const copyNext = copyEnd < copyText.length ? copyText[copyEnd] : undefined;
-  const liveNext = liveEnd < liveText.length ? liveText[liveEnd] : undefined;
 
   if (
     (copyPrev === undefined || !WORD_CHAR.test(copyPrev)) &&
@@ -250,14 +251,17 @@ const boundariesHold = (
     return false;
   }
   if (
-    (copyNext === undefined || !WORD_CHAR.test(copyNext)) &&
-    liveNext !== undefined &&
-    WORD_CHAR.test(liveNext)
+    copyStart > 0 &&
+    SEGMENTED_SCRIPT.test(copyText[copyStart]) &&
+    SEGMENTED_SCRIPT.test(copyText[copyStart - 1])
   ) {
-    return false;
+    const prevStretch = stretchAt(alignment.stretches, copyStart - 1);
+    const startStretch = stretchAt(alignment.stretches, copyStart);
+
+    if (!prevStretch || prevStretch !== startStretch) return false;
   }
 
-  return hasAlignedSegmentedNeighbors(alignment, copyText, copyStart, copyEnd);
+  return true;
 };
 
 const mergeWrappedRuns = (runs: InkMarkBlock['runs']) => {
@@ -490,6 +494,92 @@ const mapElasticSpan = (
   return { end: liveEnd, start: liveStart };
 };
 
+const mapPrefixFlushSpan = (
+  alignment: InkTextAlignment,
+  copyText: string,
+  liveText: string,
+  copyStart: number,
+  copyEnd: number
+): number | undefined => {
+  if (
+    copyEnd <= copyStart ||
+    (copyStart > 0 && WORD_CHAR.test(copyText[copyStart - 1])) ||
+    !WORD_CHAR.test(copyText[copyStart]) ||
+    SEGMENTED_SCRIPT.test(copyText[copyStart]) ||
+    stretchAt(alignment.stretches, copyStart) !== undefined
+  ) {
+    return undefined;
+  }
+
+  const savedSlice = copyText.slice(copyStart, copyEnd);
+  if (savedSlice.includes(INK_VOID)) return undefined;
+
+  let gapLo = 0;
+  let gapHi = liveText.length;
+  for (const s of alignment.stretches) {
+    if (s.aStart + s.length <= copyStart) {
+      gapLo = s.bStart + s.length;
+    } else if (s.aStart >= copyEnd) {
+      gapHi = s.bStart;
+      break;
+    }
+  }
+
+  const tryEnd = (liveEnd: number | undefined): number | undefined => {
+    if (
+      liveEnd === undefined ||
+      liveEnd > gapHi ||
+      !trailingBoundaryHolds(alignment, copyText, liveText, copyEnd, liveEnd)
+    ) {
+      return undefined;
+    }
+
+    const matchedStart = liveEnd - savedSlice.length;
+    if (
+      matchedStart <= gapLo ||
+      liveText.slice(matchedStart, liveEnd) !== savedSlice ||
+      !isCleanGraphemeBoundary(liveText, matchedStart) ||
+      !WORD_CHAR.test(liveText[matchedStart - 1]) ||
+      liveText.slice(gapLo, matchedStart).includes(INK_VOID) ||
+      !voidSpanOrdinalHolds(
+        copyText,
+        liveText,
+        copyStart,
+        copyEnd,
+        matchedStart,
+        liveEnd
+      )
+    ) {
+      return undefined;
+    }
+
+    return matchedStart;
+  };
+
+  const trailingEnd =
+    copyEnd === copyText.length
+      ? liveText.length
+      : mapCopySpan(alignment, copyEnd, copyEnd + 1);
+  const fromTrailing = tryEnd(trailingEnd);
+  if (fromTrailing !== undefined) return fromTrailing;
+
+  // When an edit after copyEnd shifts the trailing space across inserted words,
+  // check the single fused word token sitting at the anchored copyStart gap.
+  if (
+    copyStart === 0
+      ? gapLo === 0
+      : mapCopySpan(alignment, copyStart - 1, copyStart) === gapLo - 1
+  ) {
+    let tokenEnd = gapLo;
+    while (tokenEnd < gapHi && WORD_CHAR.test(liveText[tokenEnd])) {
+      tokenEnd += 1;
+    }
+    return tryEnd(tokenEnd);
+  }
+
+  return undefined;
+};
+
 export const matchMarkBlock = (
   copy: InkCopy,
   block: InkMarkBlock,
@@ -583,6 +673,22 @@ export const matchMarkBlock = (
       return { kind: 'changed' };
     }
 
+    const pushShiftedRuns = (start: number) => {
+      const delta = start - group.start;
+
+      for (const index of group.indices) {
+        const run = block.runs[index];
+
+        mapped.push({
+          ...run,
+          copyEnd: run.end,
+          copyStart: run.start,
+          end: run.end + delta,
+          start: run.start + delta,
+        });
+      }
+    };
+
     const liveStart = mapCopySpan(alignment, group.start, group.end);
 
     if (liveStart !== undefined) {
@@ -610,19 +716,20 @@ export const matchMarkBlock = (
         return { kind: 'changed' };
       }
 
-      const delta = liveStart - group.start;
+      pushShiftedRuns(liveStart);
+      continue;
+    }
 
-      for (const index of group.indices) {
-        const run = block.runs[index];
+    const prefixFlushStart = mapPrefixFlushSpan(
+      alignment,
+      copy.text,
+      now.text,
+      group.start,
+      group.end
+    );
 
-        mapped.push({
-          ...run,
-          copyEnd: run.end,
-          copyStart: run.start,
-          end: run.end + delta,
-          start: run.start + delta,
-        });
-      }
+    if (prefixFlushStart !== undefined) {
+      pushShiftedRuns(prefixFlushStart);
       continue;
     }
 

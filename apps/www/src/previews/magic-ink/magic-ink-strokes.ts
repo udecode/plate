@@ -93,35 +93,189 @@ const matchSpans = (text: string, pattern: RegExp) =>
     text: match[0],
   }));
 
+const WORD_PATTERN = /\p{L}[\p{L}\p{N}'-]*/gu;
+
+const lineOfOffset = (lines: InkCopy['lines'], offset: number) => {
+  const index = lines.findIndex((line) => offset < line.end);
+  return index === -1 ? lines.length - 1 : index;
+};
+
 /** The word a strike covers, or the closest one when it lands between words. */
-export const strikeWord = ({ mark }: Stroke, readCopy: ReadCopy) => {
-  for (const { copy: copyId, left, runs } of mark.blocks) {
+export const strikeWord = (
+  { mark, maxX, maxY, minX, minY }: Stroke,
+  readCopy: ReadCopy
+) => {
+  const radius = mark.brush.size / 2;
+  const strokeMidX = (minX + maxX) / 2;
+  const strokeMidY = (minY + maxY) / 2;
+  const strokeWidth = Math.max(1, maxX - minX);
+  let best:
+    | {
+        blockId: string;
+        centerDist: number;
+        charOverlap: number;
+        distX: number;
+        end: number;
+        iou: number;
+        lineDist: number;
+        start: number;
+        text: string;
+      }
+    | undefined;
+
+  const prefer = (candidate: NonNullable<typeof best>) => {
+    if (
+      !best ||
+      (candidate.iou !== best.iou
+        ? candidate.iou > best.iou
+        : candidate.distX !== best.distX
+          ? candidate.distX < best.distX
+          : candidate.lineDist !== best.lineDist
+            ? candidate.lineDist < best.lineDist
+            : candidate.centerDist !== best.centerDist
+              ? candidate.centerDist < best.centerDist
+              : candidate.charOverlap > best.charOverlap)
+    ) {
+      best = candidate;
+    }
+  };
+
+  for (const { copy: copyId, left, runs, top } of mark.blocks) {
     const copy = readCopy(copyId);
     if (!copy) continue;
-    let start = runs[0]?.start;
-    let end = runs.at(-1)?.end;
-    if (start === undefined || end === undefined) {
-      if (copy.width <= 0) continue;
-      const midX =
-        mark.samples.reduce((sum, [x]) => sum + x, 0) / mark.samples.length;
-      start = Math.round(
-        clamp01((midX - left) / copy.width) * copy.text.length
-      );
-      end = start + 1;
-    }
-    const [from, to] = [start, end];
-    const word = nearestBy(
-      matchSpans(copy.text, /\p{L}[\p{L}\p{N}'-]*/gu),
-      (span) => {
-        const overlap = Math.min(span.end, to) - Math.max(span.start, from);
-        return overlap > 0
-          ? -overlap
-          : Math.abs(span.start + span.end - from - to);
+    const words = matchSpans(copy.text, WORD_PATTERN);
+    if (words.length === 0) continue;
+
+    const relMinX = minX - left;
+    const relMaxX = maxX - left;
+    const relMidX = strokeMidX - left;
+    const relMidY = strokeMidY - top;
+
+    if (runs.length > 0) {
+      const multiLine =
+        new Set(runs.map((run) => lineOfOffset(copy.lines, run.start))).size >
+        1;
+      const bandXForLine = (lineIndex: number): readonly [number, number] => {
+        const line = copy.lines[lineIndex];
+        if (!multiLine || !line) return [relMinX, relMaxX];
+        let lo = Number.POSITIVE_INFINITY;
+        let hi = Number.NEGATIVE_INFINITY;
+        for (const [sx, sy] of mark.samples) {
+          const ly = sy - top;
+          if (
+            ly >= line.top - radius &&
+            ly <= line.top + line.height + radius
+          ) {
+            const lx = sx - left;
+            if (lx < lo) lo = lx;
+            if (lx > hi) hi = lx;
+          }
+        }
+        return Number.isFinite(lo) ? [lo, hi] : [relMinX, relMaxX];
+      };
+
+      let matchedRun = false;
+      for (const span of words) {
+        let wordWidth = 0;
+        let pxOverlap = 0;
+        let charOverlap = 0;
+        let distX = Number.POSITIVE_INFINITY;
+        let centerDist = Number.POSITIVE_INFINITY;
+        let lineDist = Number.POSITIVE_INFINITY;
+
+        for (const run of runs) {
+          if (run.end <= run.start) continue;
+          const ovStart = Math.max(span.start, run.start);
+          const ovEnd = Math.min(span.end, run.end);
+          if (ovEnd <= ovStart) continue;
+
+          const runChars = run.end - run.start;
+          const segLeft =
+            run.left + ((ovStart - run.start) / runChars) * run.width;
+          const segRight =
+            run.left + ((ovEnd - run.start) / runChars) * run.width;
+          const lineIndex = lineOfOffset(copy.lines, run.start);
+          const [bandMinX, bandMaxX] = bandXForLine(lineIndex);
+          const line = copy.lines[lineIndex];
+
+          wordWidth += Math.max(0, segRight - segLeft);
+          pxOverlap += Math.max(
+            0,
+            Math.min(bandMaxX, segRight) - Math.max(bandMinX, segLeft)
+          );
+          charOverlap += ovEnd - ovStart;
+          distX = Math.min(
+            distX,
+            Math.max(segLeft - relMidX, relMidX - segRight, 0)
+          );
+          centerDist = Math.min(
+            centerDist,
+            Math.abs((segLeft + segRight) / 2 - relMidX)
+          );
+          if (line) {
+            lineDist = Math.min(
+              lineDist,
+              Math.abs(line.top + line.height / 2 - relMidY)
+            );
+          }
+        }
+
+        if (charOverlap === 0) continue;
+        matchedRun = true;
+        prefer({
+          blockId: copy.block,
+          centerDist,
+          charOverlap,
+          distX,
+          end: span.end,
+          iou: pxOverlap / Math.max(1, wordWidth + strokeWidth - pxOverlap),
+          lineDist: Number.isFinite(lineDist) ? lineDist : 0,
+          start: span.start,
+          text: span.text,
+        });
       }
-    );
-    if (word) return { ...word, blockId: copy.block };
+      if (matchedRun) continue;
+    }
+
+    const from =
+      runs[0]?.start ??
+      (copy.width > 0
+        ? Math.round(clamp01(relMidX / copy.width) * copy.text.length)
+        : -1);
+    const to = runs.at(-1)?.end ?? from + 1;
+    if (from < 0) continue;
+    const word = nearestBy(words, (span) => {
+      const overlap = Math.min(span.end, to) - Math.max(span.start, from);
+      return overlap > 0
+        ? -overlap
+        : Math.abs(span.start + span.end - from - to);
+    });
+    if (word) {
+      prefer({
+        blockId: copy.block,
+        centerDist: Math.abs(word.start + word.end - from - to),
+        charOverlap: Math.max(
+          0,
+          Math.min(word.end, to) - Math.max(word.start, from)
+        ),
+        distX: Number.POSITIVE_INFINITY,
+        end: word.end,
+        iou: 0,
+        lineDist: Number.POSITIVE_INFINITY,
+        start: word.start,
+        text: word.text,
+      });
+    }
   }
-  return null;
+
+  return best
+    ? {
+        blockId: best.blockId,
+        end: best.end,
+        start: best.start,
+        text: best.text,
+      }
+    : null;
 };
 
 /** The word gap a slice lands on, or null when it isn't a cut through one paragraph. */
