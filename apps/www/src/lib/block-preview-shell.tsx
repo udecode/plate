@@ -70,6 +70,8 @@ const BLOCK_OG_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Google Docs-style multi-tab paged and pageless documents.',
   'docx-demo':
     'Review Word .docx redlines with tracked changes, comments, and lossless export.',
+  'editable-ai-reply-demo':
+    'Edit an AI reply as Markdown to add a live switch on a teammate pane and lock the revision.',
   'editor-ai':
     'Full MIT AI document editor with slash commands, toolbars, comments, and suggestions.',
   'editor-basic':

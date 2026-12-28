@@ -9,6 +9,26 @@ export const CONCEPT_DEMOS: ReadonlyArray<
   {
     category: 'demos',
     description:
+      'Edit an AI reply as ordinary Markdown to add an option it missed, toggle the new live switch on a teammate pane, and lock the revision to render a poster.',
+    docHref: '/docs/markdown',
+    keywords: [
+      'markdownui',
+      'markdown ui',
+      'ai reply',
+      'streaming',
+      'switches',
+      'multiplayer',
+      'form',
+      'generative ui',
+    ],
+    slug: 'editable-ai-reply-demo',
+    tier: 'Demo',
+    title: 'Editable AI reply',
+    topic: 'ai',
+  },
+  {
+    category: 'demos',
+    description:
       'Mark up a draft in violet Magic ink, then press Play once to get tables, global rewrites, split paragraphs, bullets, callouts, and deletions. Charcoal pen stays as your notes.',
     docHref: '/docs/ink',
     slug: 'magic-ink-demo',

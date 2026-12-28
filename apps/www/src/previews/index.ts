@@ -31,6 +31,9 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   'doc-canvas-morph-demo': React.lazy(
     () => import('@/previews/doc-canvas-morph/doc-canvas-morph-demo')
   ),
+  'editable-ai-reply-demo': React.lazy(
+    () => import('@/previews/editable-ai-reply/editable-ai-reply-demo')
+  ),
   'ink-gestures-demo': React.lazy(
     () => import('@/previews/ink-gestures/ink-gestures-demo')
   ),

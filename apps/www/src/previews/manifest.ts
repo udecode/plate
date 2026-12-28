@@ -65,6 +65,20 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'cursor-chat-demo',
     title: 'Cursor chat & emote burst',
   },
+  'editable-ai-reply-demo': {
+    containerClassName: 'h-dvh',
+    description:
+      'Edit an AI reply as ordinary GFM Markdown while a teammate toggles the same structured options as live switches. Press Enter to add an option the AI missed, flip it across the divider, and lock the revision to render a dynamic poster.',
+    files: [
+      'previews/editable-ai-reply/editable-ai-reply-demo.tsx',
+      'previews/editable-ai-reply/editable-ai-reply.tsx',
+      'previews/editable-ai-reply/editable-ai-reply-markdown.tsx',
+      'previews/editable-ai-reply/editable-ai-reply-poster.tsx',
+      'previews/editable-ai-reply/editable-ai-reply-model.ts',
+    ],
+    name: 'editable-ai-reply-demo',
+    title: 'Editable AI reply',
+  },
   'ink-gestures-demo': {
     containerClassName: 'h-dvh',
     description:
