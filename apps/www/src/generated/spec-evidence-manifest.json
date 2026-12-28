@@ -808,7 +808,7 @@
       ]
     },
     "code-block": {
-      "count": 17,
+      "count": 18,
       "groups": [
         {
           "items": [
@@ -911,6 +911,10 @@
             {
               "id": "CODE-01",
               "text": "Captures fence languages on Space and Enter, normalizes aliases, reverts on Backspace/undo, and guards edge cases"
+            },
+            {
+              "id": "CODE-04",
+              "text": "Code-block demo renders highlighted code, indents on Tab, exits on Mod+Enter, and supports diagram views"
             },
             {
               "id": "EDIT-CB-JOIN-BEFORE-001",
@@ -1934,7 +1938,7 @@
       ]
     },
     "find": {
-      "count": 11,
+      "count": 12,
       "groups": [
         {
           "items": [
@@ -2009,6 +2013,15 @@
             }
           ],
           "title": "Toc-navigation-and-insert"
+        },
+        {
+          "items": [
+            {
+              "id": "FND-04",
+              "text": "Lint and guardrails routes render diagnostics cleanly and keep editor interactive"
+            }
+          ],
+          "title": "Verified behavior"
         }
       ]
     },
