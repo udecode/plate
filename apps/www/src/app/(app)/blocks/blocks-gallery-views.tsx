@@ -71,15 +71,25 @@ export function TabBlocks({
       )}
       {tab === 'templates' ? (
         <TemplateList locale={locale} />
-      ) : tab === 'featured' || tab === 'demos' ? (
+      ) : tab === 'demos' ? (
+        <BlockCardGrid key={tab} blocks={tabBlocks} locale={locale} />
+      ) : tab === 'featured' ? (
         <>
-          <BlockCardGrid key={tab} blocks={tabBlocks} locale={locale} />
-          {tab === 'featured' && (
-            <CompactTemplatesStrip
-              locale={locale}
-              onSelectTemplatesTab={() => onSelectTab?.('templates')}
-            />
-          )}
+          <FeaturedJumpStrip
+            blocks={tabBlocks}
+            locale={locale}
+            onSelectTemplatesTab={() => onSelectTab?.('templates')}
+          />
+          <BlockList
+            key={tab}
+            blocks={tabBlocks}
+            iframeHeights={iframeHeights}
+            locale={locale}
+          />
+          <CompactTemplatesStrip
+            locale={locale}
+            onSelectTemplatesTab={() => onSelectTab?.('templates')}
+          />
         </>
       ) : (
         <BlockList
@@ -89,6 +99,43 @@ export function TabBlocks({
           locale={locale}
         />
       )}
+    </div>
+  );
+}
+
+function FeaturedJumpStrip({
+  blocks,
+  locale,
+  onSelectTemplatesTab,
+}: {
+  blocks: readonly Block[];
+  locale: BlocksLocale;
+  onSelectTemplatesTab: () => void;
+}) {
+  const copy = BLOCKS_GALLERY_COPY[locale];
+
+  return (
+    <div
+      aria-label={copy.featuredJump}
+      className="-mx-4 no-scrollbar flex scroll-px-4 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain px-4 py-0.5 sm:-mx-6 sm:scroll-px-6 sm:px-6 md:mx-0 md:flex-wrap md:px-0"
+      data-slot="featured-jump-strip"
+    >
+      {blocks.map((block) => (
+        <a
+          key={block.slug}
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 text-xs text-muted-foreground transition-colors outline-none hover:border-foreground/25 hover:bg-muted/50 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-9"
+          href={`#${block.slug}`}
+        >
+          <span>{block.title}</span>
+        </a>
+      ))}
+      <button
+        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-indigo-200/80 bg-indigo-50/60 px-2.5 text-xs font-medium text-indigo-700 transition-colors outline-none hover:bg-indigo-100/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-950 pointer-coarse:h-9"
+        type="button"
+        onClick={onSelectTemplatesTab}
+      >
+        <span>{copy.allTemplates}</span>
+      </button>
     </div>
   );
 }
@@ -128,10 +175,12 @@ function DemoTopicFilter({
 }
 
 export function FilteredBlocks({
+  iframeHeights,
   locale,
   query,
   onClear,
 }: {
+  iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
   query: string;
   onClear: () => void;
@@ -180,9 +229,10 @@ export function FilteredBlocks({
             templates={group.templates}
           />
         ) : (
-          <BlockCardGrid
+          <BlockList
             key={`blocks-${group.blocks.map((block) => block.slug).join('-')}`}
             blocks={group.blocks}
+            iframeHeights={iframeHeights}
             locale={locale}
             matchedKeywords={matchedKeywords}
           />

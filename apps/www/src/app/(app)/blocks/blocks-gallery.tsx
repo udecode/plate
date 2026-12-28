@@ -257,6 +257,7 @@ function BlocksGalleryContent({
         >
           {filtering ? (
             <FilteredBlocks
+              iframeHeights={iframeHeights}
               locale={locale}
               query={filterQuery}
               onClear={clearQuery}

@@ -9,6 +9,7 @@ import {
   Terminal,
   XIcon,
 } from 'lucide-react';
+import Image from 'next/image';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -43,230 +44,6 @@ type QuickViewState = {
   initialTab: 'code' | 'preview';
 };
 
-function BlockCardPoster({ block }: { block: Block }) {
-  switch (block.slug) {
-    case 'book-demo': {
-      return (
-        <div
-          aria-hidden
-          className="flex h-full w-full items-center justify-center px-4 py-3"
-        >
-          <div className="grid h-24 w-56 grid-cols-2 overflow-hidden rounded-md border bg-background shadow-xs">
-            <div className="flex flex-col justify-between border-r p-2.5">
-              <div className="space-y-1.5">
-                <div className="h-2 w-12 rounded-xs bg-foreground/25" />
-                <div className="h-1.5 w-full rounded-full bg-foreground/15" />
-                <div className="h-1.5 w-4/5 rounded-full bg-foreground/12" />
-                <div className="h-1.5 w-full rounded-full bg-foreground/12" />
-              </div>
-              <div className="font-mono text-xs leading-none text-muted-foreground">
-                p. 1
-              </div>
-            </div>
-            <div className="flex flex-col justify-between bg-muted/20 p-2.5">
-              <div className="space-y-1.5">
-                <div className="h-1.5 w-11/12 rounded-full bg-foreground/15" />
-                <div className="h-1.5 w-full rounded-full bg-foreground/12" />
-                <div className="h-1.5 w-2/3 rounded-full bg-amber-500/45" />
-                <div className="h-1.5 w-5/6 rounded-full bg-foreground/12" />
-              </div>
-              <div className="text-right font-mono text-xs leading-none text-muted-foreground">
-                p. 2
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    case 'magic-ink-demo': {
-      return (
-        <div className="flex h-full w-full items-center justify-center px-4 py-3">
-          <div className="relative flex h-24 w-52 flex-col justify-between rounded-md border bg-background p-2.5 shadow-xs">
-            <div className="space-y-1.5">
-              <div className="h-1.5 w-2/3 rounded-full bg-foreground/20" />
-              <div className="h-1.5 w-full rounded-full bg-foreground/12" />
-              <div className="h-1.5 w-5/6 rounded-full bg-foreground/12" />
-            </div>
-            <svg
-              aria-hidden
-              className="pointer-events-none absolute inset-x-3 top-4 h-12 w-[calc(100%-1.5rem)] text-violet-500"
-              fill="none"
-              viewBox="0 0 180 48"
-            >
-              <path
-                d="M8 28 C 36 10, 62 36, 98 18 S 146 12, 170 24"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeWidth="2.5"
-              />
-            </svg>
-            <div className="flex items-center justify-between">
-              <span className="rounded-sm bg-violet-500/12 px-1.5 py-0.5 font-mono text-xs leading-none font-medium text-violet-600 dark:text-violet-300">
-                Magic ink
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-sm bg-foreground px-1.5 py-0.5 text-xs leading-none font-medium text-background">
-                <PlayIcon className="size-2.5 fill-current" />
-                Play
-              </span>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    case 'doc-canvas-morph-demo': {
-      return (
-        <div
-          aria-hidden
-          className="flex h-full w-full items-center justify-center gap-2 px-4 py-3"
-        >
-          <div className="flex h-22 w-24 flex-col justify-between rounded-md border bg-background p-2 shadow-xs">
-            <div className="font-mono text-xs leading-none text-muted-foreground">
-              Doc
-            </div>
-            <div className="space-y-1.5">
-              <div className="h-1.5 w-4/5 rounded-full bg-foreground/20" />
-              <div className="h-1.5 w-full rounded-full bg-foreground/12" />
-              <div className="h-1.5 w-3/4 rounded-full bg-emerald-500/45" />
-            </div>
-          </div>
-          <span className="font-mono text-xs text-muted-foreground">⇄</span>
-          <div className="grid h-22 w-28 grid-cols-2 gap-1.5 rounded-md border bg-background p-2 shadow-xs">
-            <div className="rounded-xs border bg-amber-500/10 p-1">
-              <div className="h-1 w-4/5 rounded-full bg-foreground/20" />
-              <div className="mt-1 h-1 w-3/5 rounded-full bg-foreground/12" />
-            </div>
-            <div className="rounded-xs border bg-sky-500/10 p-1">
-              <div className="h-1 w-4/5 rounded-full bg-foreground/20" />
-              <div className="mt-1 h-1 w-1/2 rounded-full bg-foreground/12" />
-            </div>
-            <div className="col-span-2 flex items-center rounded-xs border bg-muted/40 px-1.5 font-mono text-xs leading-none text-muted-foreground">
-              Board
-            </div>
-          </div>
-        </div>
-      );
-    }
-    case 'live-markdown-demo': {
-      return (
-        <div
-          aria-hidden
-          className="flex h-full w-full items-center justify-center px-4 py-3"
-        >
-          <div className="flex h-24 w-56 flex-col justify-between rounded-md border bg-background p-2.5 shadow-xs">
-            <div className="flex items-center gap-1 font-mono text-xs leading-none">
-              <span className="rounded-xs bg-foreground px-1.5 py-0.5 text-background">
-                Live
-              </span>
-              <span className="rounded-xs px-1.5 py-0.5 text-muted-foreground">
-                Source
-              </span>
-              <span className="rounded-xs px-1.5 py-0.5 text-muted-foreground">
-                Read
-              </span>
-            </div>
-            <div className="truncate text-xs font-semibold text-foreground">
-              Offline sync checklist
-            </div>
-            <div className="flex items-center gap-1.5 text-xs leading-none text-muted-foreground">
-              <span className="inline-flex size-3.5 items-center justify-center rounded-[2px] bg-foreground text-xs text-background">
-                ✓
-              </span>
-              <span className="truncate">Run orders migration</span>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    case 'scrubbable-formatting-demo': {
-      return (
-        <div
-          aria-hidden
-          className="flex h-full w-full items-center justify-center px-4 py-3"
-        >
-          <div className="flex h-24 w-56 flex-col justify-between rounded-md border bg-background p-2.5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1">
-                <span className="flex size-5 items-center justify-center rounded-xs bg-foreground text-xs font-bold text-background">
-                  B
-                </span>
-                <span className="flex size-5 items-center justify-center rounded-xs border text-xs text-muted-foreground italic">
-                  I
-                </span>
-                <span className="flex size-5 items-center justify-center rounded-xs border text-xs text-muted-foreground underline">
-                  U
-                </span>
-              </div>
-              <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-xs leading-none text-foreground tabular-nums">
-                680
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                <div className="h-full w-2/3 rounded-full bg-foreground" />
-              </div>
-              <div className="truncate text-xs font-semibold tracking-tight text-foreground">
-                Scrub weight & slant
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    case 'sql-notebook-demo': {
-      return (
-        <div
-          aria-hidden
-          className="flex h-full w-full items-center justify-center px-4 py-3"
-        >
-          <div className="flex h-24 w-56 flex-col justify-between rounded-md border bg-background p-2.5 shadow-xs">
-            <div className="flex items-center justify-between gap-2 font-mono text-xs leading-none">
-              <span className="truncate text-sky-600 dark:text-sky-400">
-                SELECT SUM(rev)
-              </span>
-              <span className="shrink-0 rounded-xs bg-muted px-1 py-0.5 text-muted-foreground">
-                SQL
-              </span>
-            </div>
-            <div className="flex h-10 items-end gap-1.5 pt-1">
-              <div className="h-5 flex-1 rounded-t-xs bg-foreground/20" />
-              <div className="h-9 flex-1 rounded-t-xs bg-foreground/75" />
-              <div className="h-7 flex-1 rounded-t-xs bg-foreground/35" />
-              <div className="h-10 flex-1 rounded-t-xs bg-foreground/55" />
-              <div className="h-6 flex-1 rounded-t-xs bg-foreground/25" />
-            </div>
-          </div>
-        </div>
-      );
-    }
-    default: {
-      return (
-        <div
-          aria-hidden
-          className="flex h-full w-full items-center justify-center px-4 py-3"
-        >
-          <div className="flex h-24 w-56 flex-col justify-between rounded-md border bg-background p-2.5 shadow-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex gap-1">
-                <span className="size-1.5 rounded-full bg-foreground/20" />
-                <span className="size-1.5 rounded-full bg-foreground/20" />
-                <span className="size-1.5 rounded-full bg-foreground/20" />
-              </span>
-              <span className="truncate font-mono text-xs leading-none text-muted-foreground">
-                {block.title}
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              <div className="h-2 w-2/3 rounded-full bg-foreground/20" />
-              <div className="h-1.5 w-full rounded-full bg-foreground/12" />
-              <div className="h-1.5 w-4/5 rounded-full bg-foreground/12" />
-            </div>
-          </div>
-        </div>
-      );
-    }
-  }
-}
-
 export function BlockCardGrid({
   blocks,
   locale,
@@ -284,10 +61,11 @@ export function BlockCardGrid({
         className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
         data-slot="block-card-grid"
       >
-        {blocks.map((block) => (
+        {blocks.map((block, index) => (
           <BlockCard
             key={block.slug}
             block={block}
+            eager={index < 6}
             locale={locale}
             matchedKeywords={matchedKeywords?.[block.slug]}
             onOpenQuickView={(initialTab) =>
@@ -314,11 +92,13 @@ export function BlockCardGrid({
 
 function BlockCard({
   block,
+  eager,
   locale,
   matchedKeywords,
   onOpenQuickView,
 }: {
   block: Block;
+  eager: boolean;
   locale: BlocksLocale;
   matchedKeywords?: readonly string[];
   onOpenQuickView: (tab: 'code' | 'preview') => void;
@@ -338,20 +118,22 @@ function BlockCard({
       id={block.slug}
     >
       <Link
-        className="relative block h-32 w-full overflow-hidden border-b border-border/70 bg-muted/25 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset sm:h-34"
+        className="relative block aspect-[16/10] w-full overflow-hidden border-b border-border/70 bg-muted/30 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
         href={demoHref}
         prefetch={false}
       >
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 [background-image:radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:14px_14px]"
+        <Image
+          alt={`${block.title} preview`}
+          className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+          height={750}
+          loading={eager ? 'eager' : 'lazy'}
+          sizes="(min-width: 1024px) 400px, (min-width: 640px) 50vw, 100vw"
+          src={`/images/demos/${block.slug}.png`}
+          width={1200}
         />
-        <div className="relative size-full transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100">
-          <BlockCardPoster block={block} />
-        </div>
         <span
           aria-hidden
-          className="pointer-events-none absolute right-2.5 bottom-2 inline-flex items-center gap-1 rounded-md border bg-background/95 px-2 py-0.5 text-xs font-medium text-foreground opacity-0 shadow-xs transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+          className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md border bg-background/95 px-2 py-0.5 text-xs font-medium text-foreground opacity-0 shadow-xs transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
         >
           {copy.openDemo}
           <ArrowUpRight className="size-3" />
