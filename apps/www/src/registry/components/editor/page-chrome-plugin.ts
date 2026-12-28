@@ -50,6 +50,8 @@ import {
   PAGE_CHROME_INLINE_CAPTION_TYPE,
   PAGE_CHROME_SECTION_BREAK_TYPE,
   PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
+  PageBreakPlugin,
+  pageBreakInsert,
   buildCaptionSeqInstruction,
   buildCrossRefInstruction,
   formatCrossRefLabel,
@@ -109,6 +111,7 @@ export const PAGE_CHROME_PRINT_CSS = `@media print {
   [${KEEP_WITH_NEXT_ATTR}="true"] { break-after: avoid; }
   [${KEEP_LINES_TOGETHER_ATTR}="true"] { break-inside: avoid; }
   [${PAGE_BREAK_BEFORE_ATTR}="true"] { break-before: page; }
+  [data-editor-page-break="true"], [data-editor-page-break-after="true"], [data-page-break-after="true"] { break-after: page; page-break-after: always; }
   [${WIDOW_CONTROL_ATTR}="false"] { orphans: 1; widows: 1; }
   h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
   thead { display: table-header-group; }
@@ -883,12 +886,15 @@ export const BaseTableOfCaptionsPlugin = definePlugin({
 
 export const BasePageChromeKit = [
   BaseSectionBreakPlugin,
+  PageBreakPlugin,
   BasePageFlowPlugin,
   BaseBookmarkPlugin,
   BaseInlineCaptionPlugin,
   BaseCrossRefPlugin,
   BaseTableOfCaptionsPlugin,
 ];
+
+export { PageBreakPlugin, pageBreakInsert };
 
 const hasSectionBreak = (nodes: readonly PageChromeNodeLike[]) =>
   nodes.some((node) => node.type === PAGE_CHROME_SECTION_BREAK_TYPE);

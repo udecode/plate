@@ -34,6 +34,7 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-page-header-mirror="true"] { user-select: none !important; -webkit-user-select: none !important; }
   [data-editor-page-header-mirror="true"] :is(th, td) { position: relative !important; top: auto !important; }
   [data-editor-paged-id][data-editor-paged-placer="true"] > [data-editor-viewport-boundary="true"] { display: none !important; }
+  [data-editor-paged-id] [data-editor-page-break="true"] { height: 0 !important; min-height: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: visible !important; }
 }
 @media print {
   [data-editor-pagination-shell="true"] { min-height: 0 !important; height: auto !important; overflow: visible !important; }
@@ -49,9 +50,52 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-placed-insertion="true"] { display: none !important; }
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-gap] { break-before: page !important; page-break-before: always !important; }
   [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] [data-editor-page-break-start="true"] { break-before: page !important; page-break-before: always !important; }
+  [data-editor-paged-id] [data-editor-page-break="true"], [data-editor-paged-id] [data-editor-page-break-after="true"], [data-editor-paged-id] [data-page-break-after="true"] { break-after: page !important; page-break-after: always !important; }
+  [data-editor-paged-id] [data-editor-page-break-before="true"] { break-before: page !important; page-break-before: always !important; }
   [data-editor-paged-id] :is(h1, h2, h3, h4, h5, h6) { break-after: avoid !important; page-break-after: avoid !important; }
   [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead { display: table-header-group !important; }
 }`;
+
+const PRINT_STYLE_REGISTRY = new WeakMap<
+  Document,
+  { el: HTMLStyleElement; entries: Map<symbol, string> }
+>();
+
+/** Attaches a head-prepended `@media print` `@page` stylesheet for standalone `PaginationSurface` instances. */
+export function attachPaginationPrintStyle(
+  doc: Document | null | undefined,
+  css: string
+): () => void {
+  if (!doc?.head || !css) return NOOP;
+  let state = PRINT_STYLE_REGISTRY.get(doc);
+  if (!state) {
+    const el = doc.createElement('style');
+    el.setAttribute('data-editor-pagination-print', 'true');
+    doc.head.prepend(el);
+    state = { el, entries: new Map() };
+    PRINT_STYLE_REGISTRY.set(doc, state);
+  }
+  const token = Symbol('pagination-print');
+  state.entries.set(token, css);
+  const nextText = Array.from(state.entries.values()).join('\n');
+  if (state.el.textContent !== nextText) {
+    state.el.textContent = nextText;
+  }
+  return () => {
+    const cur = PRINT_STYLE_REGISTRY.get(doc);
+    if (!cur) return;
+    cur.entries.delete(token);
+    if (cur.entries.size === 0) {
+      cur.el.remove();
+      PRINT_STYLE_REGISTRY.delete(doc);
+      return;
+    }
+    const remaining = Array.from(cur.entries.values()).join('\n');
+    if (cur.el.textContent !== remaining) {
+      cur.el.textContent = remaining;
+    }
+  };
+}
 
 const getSheetCtor = (root: Node): typeof CSSStyleSheet | null => {
   const doc = root.nodeType === 9 ? (root as Document) : root.ownerDocument;
@@ -192,6 +236,7 @@ export function createInstanceGapSheet(
         p &&
         p.pagedId === pagedId &&
         p.metrics.pageWidth === metrics.pageWidth &&
+        p.metrics.pageHeight === metrics.pageHeight &&
         p.metrics.margins.top === metrics.margins.top &&
         p.metrics.margins.right === metrics.margins.right &&
         p.metrics.margins.bottom === metrics.margins.bottom &&

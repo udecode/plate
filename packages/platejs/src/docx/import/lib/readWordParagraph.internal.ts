@@ -769,20 +769,37 @@ export const readSingleParagraph = (
       currentText = [];
     };
 
+    const emitVoidPageBreaks =
+      ctx.preservePageBreaks && ctx.inTableCellDepth === 0;
+
     for (const item of inlines) {
       if (item.kind === 'pageBreak') {
-        if (pendingPageBreakBefore && currentText.length === 0) {
-          emitted.push(
-            buildTextBlock(
-              [],
-              withPageBreakProps(nonListProps, true),
-              undefined
-            )
-          );
-        } else {
+        if (emitVoidPageBreaks) {
           flushTextSegment();
+          const { ends, starts } = collectCommentIds(currentText);
+          currentText = [];
+          emitted.push({
+            ...(bindings ? { bindingIds: bindings } : {}),
+            ...(ends.length > 0 ? { commentEnds: ends } : {}),
+            ...(starts.length > 0 ? { commentStarts: starts } : {}),
+            kind: 'pageBreak',
+            revisions:
+              item.revisions.length > 0 ? item.revisions : blockRevisions,
+          });
+        } else {
+          if (pendingPageBreakBefore && currentText.length === 0) {
+            emitted.push(
+              buildTextBlock(
+                [],
+                withPageBreakProps(nonListProps, true),
+                undefined
+              )
+            );
+          } else {
+            flushTextSegment();
+          }
+          pendingPageBreakBefore = true;
         }
-        pendingPageBreakBefore = true;
       } else if (item.kind === 'inlineImageBlock') {
         flushTextSegment();
         const { ends, starts } = collectCommentIds(currentText);

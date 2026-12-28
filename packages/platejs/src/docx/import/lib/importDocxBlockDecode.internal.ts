@@ -479,6 +479,29 @@ export const decodeSingleWordBlock = (
     return;
   }
 
+  if (block.kind === 'pageBreak') {
+    if (
+      tryDecodeBlock(
+        { kind: 'pageBreak' },
+        {
+          voidComments: {
+            ends: block.commentEnds,
+            starts: block.commentStarts,
+          },
+        }
+      )
+    ) {
+      return;
+    }
+    pushUnsupported(
+      'dropped',
+      'page-break',
+      'DOCX page break was dropped because no page break plugin is installed.'
+    );
+
+    return;
+  }
+
   if (block.kind === 'blockEquation') {
     const blockEquationAllowsList = (decoder: ElementDecoderEntry) => {
       if (block.props?.list === undefined) return true;

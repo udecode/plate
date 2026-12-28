@@ -1,4 +1,5 @@
 import type { NodeKey } from '../core';
+import type { PagedFlowBlockHint } from './footnote-host';
 import type {
   LayoutIntrospector,
   PageBlockLocation,
@@ -8,30 +9,6 @@ import type {
   PageSettings,
 } from './page-settings';
 import type { FlowLineBox, FlowSolverResult, FlowSolverTable } from './solver';
-
-export type PaginationFlowBlockHint = Readonly<{
-  columnBreakBefore?: boolean;
-  columnSpan?: 'all' | 'none';
-  footnotes?: ReadonlyArray<
-    Readonly<{ definitionKey: string; id?: string; originTextOffset?: number }>
-  >;
-  keepLinesTogether?: boolean;
-  keepWithNext?: boolean;
-  layoutDependent?: boolean;
-  markers?: ReadonlyArray<Readonly<{ kind: string; value: string }>>;
-  pageBreakAfter?: boolean;
-  pageBreakBefore?: boolean;
-}>;
-export type PaginationFlowIndex<
-  TSnapshot = Readonly<{
-    blocks: ReadonlyMap<string, PaginationFlowBlockHint>;
-    footnoteDefinitionKeys?: ReadonlySet<string>;
-  }>,
-> = Readonly<{
-  compute: (ctx: any, arg?: any) => TSnapshot;
-  equals?: (prev: any, next: any) => boolean;
-  name: string;
-}>;
 
 /** Layout introspector accepting string or NodeKey block lookups in React. */
 export type ReactLayoutIntrospector = Omit<
@@ -73,6 +50,7 @@ export type DesiredTableMirrors<TTable = unknown, TRow = unknown> = Readonly<{
   table: TTable;
 }>;
 export type BlockFlowHints = Readonly<{
+  columnBreakBefore?: boolean;
   keepLinesTogether?: boolean;
   keepWithNext?: boolean;
   pageBreakAfter?: boolean;
@@ -147,7 +125,7 @@ export type NormalizedFlowCitation = Readonly<{
 }>;
 export type NormalizedFlowSnapshot = Readonly<{
   blockFootnotes: ReadonlyMap<string, readonly NormalizedFlowCitation[]>;
-  blockHints: ReadonlyMap<string, PaginationFlowBlockHint>;
+  blockHints: ReadonlyMap<string, PagedFlowBlockHint>;
   footnoteDefinitionKeys: ReadonlySet<string>;
   legacyFootnotes?: PageFlowSnapshot['footnotes'];
   markers: readonly PageFlowMarker[];

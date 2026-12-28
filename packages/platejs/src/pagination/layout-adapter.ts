@@ -43,7 +43,8 @@ export const blockFlowFlags = (h: BlockFlowHints): number =>
   (h.keepWithNext ? 2 : 0) |
   (h.keepLinesTogether ? 4 : 0) |
   (h.pageBreakAfter ? 8 : 0) |
-  (h.widowControl === false ? 16 : 0);
+  (h.widowControl === false ? 16 : 0) |
+  (h.columnBreakBefore ? 32 : 0);
 
 export const flowHintsFromFlags = (f: number): BlockFlowHints => ({
   ...(f & 1 ? { pageBreakBefore: true } : {}),
@@ -51,6 +52,7 @@ export const flowHintsFromFlags = (f: number): BlockFlowHints => ({
   ...(f & 4 ? { keepLinesTogether: true } : {}),
   ...(f & 8 ? { pageBreakAfter: true } : {}),
   ...(f & 16 ? { widowControl: false } : {}),
+  ...(f & 32 ? { columnBreakBefore: true } : {}),
 });
 
 const makeLayoutPage = (
@@ -165,11 +167,11 @@ function buildSolverSections(
   const baseGap = Math.max(0, settings?.columns?.spacePx ?? 24);
   const toSec = (
     m: ResolvedPageMetrics,
-    cols: number,
-    gap: number
+    columnCount: number,
+    columnGap: number
   ): FlowSolverSection => ({
-    columnCount: cols,
-    columnGap: gap,
+    columnCount,
+    columnGap,
     contentHeight: m.contentHeight,
     contentLeft: m.margins.left,
     contentTop: m.margins.top,
@@ -179,18 +181,17 @@ function buildSolverSections(
     pageWidth: m.pageWidth,
   });
   const secDefs = settings?.sections;
-  if (!secDefs || secDefs.length <= 1) {
-    return [toSec(metrics, baseCols, baseGap)];
-  }
-  return secDefs.map((sec, idx) =>
-    toSec(
-      idx === 0
-        ? metrics
-        : resolveSectionPageMetrics(settings, idx, metrics.pageGap),
-      Math.max(1, sec.columns?.count ?? baseCols),
-      Math.max(0, sec.columns?.spacePx ?? baseGap)
-    )
-  );
+  return !secDefs || secDefs.length <= 1
+    ? [toSec(metrics, baseCols, baseGap)]
+    : secDefs.map((sec, idx) =>
+        toSec(
+          idx === 0
+            ? metrics
+            : resolveSectionPageMetrics(settings, idx, metrics.pageGap),
+          Math.max(1, sec.columns?.count ?? baseCols),
+          Math.max(0, sec.columns?.spacePx ?? baseGap)
+        )
+      );
 }
 
 function expandTransitiveFootnotes(
@@ -235,32 +236,20 @@ export function solveLayoutToSliceState(
   options?: SolveLayoutOptions
 ): PageSliceState {
   const count = items.length;
-  const keys = new Array<string>(count);
-  const heights = new Array<number>(count);
-  const collapsedMargins = new Array<number>(count);
-  const flowFlags = new Array<number>(count);
-  const trailingPaddings = new Array<number>(count);
+  const keys = items.map((i) => i.key);
+  const heights = items.map((i) => Math.max(0, i.height));
+  const collapsedMargins = items.map((i) => i.collapsedMarginTop);
+  const flowFlags = items.map(blockFlowFlags);
+  const trailingPaddings = items.map((i) =>
+    Math.max(0, i.trailingPadding ?? 0)
+  );
   const blockPages = new Array<number>(count);
   const blockEndPages = new Array<number>(count);
   const blockTops = new Array<number>(count);
   const breaksByKey = new Map<string, PageBreakEntry>();
-  let hasAnyFootnotes = false;
-  for (let i = 0; i < count; i += 1) {
-    if (items[i]?.footnotes?.length) {
-      hasAnyFootnotes = true;
-      break;
-    }
-  }
-  const expandedFns = hasAnyFootnotes ? expandTransitiveFootnotes(items) : null;
-
-  for (let i = 0; i < count; i += 1) {
-    const item = items[i];
-    keys[i] = item.key;
-    heights[i] = Math.max(0, item.height);
-    collapsedMargins[i] = item.collapsedMarginTop;
-    flowFlags[i] = blockFlowFlags(item);
-    trailingPaddings[i] = Math.max(0, item.trailingPadding ?? 0);
-  }
+  const expandedFns = items.some((i) => i.footnotes?.length)
+    ? expandTransitiveFootnotes(items)
+    : null;
 
   const solverBlocks: readonly FlowSolverBlock[] = expandedFns
     ? items.map((item, i) => {
@@ -295,15 +284,11 @@ export function solveLayoutToSliceState(
       : {}),
   });
 
-  const buildPageColumns = (
-    p: (typeof solverResult.pages)[number]
-  ): Readonly<{
-    columns?: readonly PageLayoutColumn[];
-    columnSeparators?: readonly PageLayoutColumnSeparator[];
-  }> => {
+  const buildPageColumns = (p: (typeof solverResult.pages)[number]) => {
     if (p.columnCount <= 1) return {};
-    const secCfg = options?.settings?.sections?.[p.sectionIndex];
-    const colCfg = secCfg?.columns ?? options?.settings?.columns;
+    const colCfg =
+      options?.settings?.sections?.[p.sectionIndex]?.columns ??
+      options?.settings?.columns;
     const gap = Math.max(
       0,
       colCfg?.spacePx ?? solverSections[p.sectionIndex]?.columnGap ?? 24
@@ -312,11 +297,13 @@ export function solveLayoutToSliceState(
       1,
       (p.contentWidth - (p.columnCount - 1) * gap) / p.columnCount
     );
-    const fnH = Math.min(p.contentHeight, Math.max(0, p.footnoteHeight));
-    const colH = Math.max(0, p.contentHeight - fnH);
-    const columns: PageLayoutColumn[] = [];
-    for (let c = 0; c < p.columnCount; c += 1) {
-      columns.push(
+    const colH = Math.max(
+      0,
+      p.contentHeight - Math.min(p.contentHeight, Math.max(0, p.footnoteHeight))
+    );
+    const columns: PageLayoutColumn[] = Array.from(
+      { length: p.columnCount },
+      (_, c) =>
         Object.freeze({
           bandIndex: 0,
           columnIndex: c,
@@ -327,21 +314,17 @@ export function solveLayoutToSliceState(
             width: colW,
           }),
         })
-      );
-    }
-    const separators: PageLayoutColumnSeparator[] = [];
-    if (colCfg?.separator) {
-      for (let c = 0; c < p.columnCount - 1; c += 1) {
-        separators.push(
+    );
+    const separators: PageLayoutColumnSeparator[] = colCfg?.separator
+      ? Array.from({ length: p.columnCount - 1 }, (_, c) =>
           Object.freeze({
             bandIndex: 0,
             height: colH,
             top: p.contentTop,
             x: p.contentLeft + (c + 1) * colW + c * gap + gap / 2,
           })
-        );
-      }
-    }
+        )
+      : [];
     return {
       columns: Object.freeze(columns),
       ...(separators.length > 0
@@ -370,45 +353,40 @@ export function solveLayoutToSliceState(
               top: p.contentTop,
               width: p.contentWidth,
             });
-          const colMeta = buildPageColumns(p);
-          if (p.footnotes.length === 0) {
-            return Object.freeze({
-              bodyRect: contentRect,
-              ...colMeta,
-              contentRect,
-              height: p.height,
-              index: p.index,
-              sectionIndex: p.sectionIndex,
-              sectionPageIndex: p.sectionPageIndex,
-              top: p.top,
-              width: p.width,
-            });
-          }
-          const fnH = Math.min(p.contentHeight, Math.max(0, p.footnoteHeight));
+          const hasFns = p.footnotes.length > 0;
+          const fnH = hasFns
+            ? Math.min(p.contentHeight, Math.max(0, p.footnoteHeight))
+            : 0;
           return Object.freeze({
-            bodyRect: Object.freeze({
-              height: Math.max(0, p.contentHeight - fnH),
-              left: p.contentLeft,
-              top: p.contentTop,
-              width: p.contentWidth,
-            }),
-            ...colMeta,
-            contentRect,
-            footnoteRect: Object.freeze({
-              height: fnH,
-              left: p.contentLeft,
-              top: p.contentTop + p.contentHeight - fnH,
-              width: p.contentWidth,
-            }),
-            footnotes: Object.freeze(
-              p.footnotes.map((fn) =>
-                Object.freeze({
-                  height: fn.height,
-                  id: fn.id,
-                  originBlockKey: fn.originBlockKey,
+            bodyRect: hasFns
+              ? Object.freeze({
+                  height: Math.max(0, p.contentHeight - fnH),
+                  left: p.contentLeft,
+                  top: p.contentTop,
+                  width: p.contentWidth,
                 })
-              )
-            ),
+              : contentRect,
+            ...buildPageColumns(p),
+            contentRect,
+            ...(hasFns
+              ? {
+                  footnoteRect: Object.freeze({
+                    height: fnH,
+                    left: p.contentLeft,
+                    top: p.contentTop + p.contentHeight - fnH,
+                    width: p.contentWidth,
+                  }),
+                  footnotes: Object.freeze(
+                    p.footnotes.map((fn) =>
+                      Object.freeze({
+                        height: fn.height,
+                        id: fn.id,
+                        originBlockKey: fn.originBlockKey,
+                      })
+                    )
+                  ),
+                }
+              : {}),
             height: p.height,
             index: p.index,
             sectionIndex: p.sectionIndex,
@@ -459,8 +437,7 @@ export function solveLayoutToSliceState(
 
     const mt = collapsedMargins[i] ?? 0;
     const flowNatTop = (seenVisible ? domFlowBottom : firstBodyStart) + mt;
-    const pageCols = solverResult.pages[pl.pageIndex]?.columnCount ?? 1;
-    if (pageCols === 1) {
+    if ((solverResult.pages[pl.pageIndex]?.columnCount ?? 1) === 1) {
       if (
         seenVisible &&
         pl.columnIndex === 0 &&
@@ -555,16 +532,10 @@ export function buildSnapshotFromSliceState(
     p < 0 || p >= pageCount || (p === 0 && !showOnFirst) ? null : startAt + p;
 
   let keyToIndex: Map<string, number> | null = null;
-  const ensureKeyIndex = () => {
-    if (!keyToIndex) {
-      keyToIndex = new Map<string, number>();
-      for (let i = 0; i < state.keys.length; i += 1) {
-        const k = state.keys[i];
-        if (k) keyToIndex.set(k, i);
-      }
-    }
-    return keyToIndex;
-  };
+  const ensureKeyIndex = () =>
+    (keyToIndex ??= new Map(
+      state.keys.flatMap((k, i) => (k ? [[k, i] as const] : []))
+    ));
   const locCache = new Map<string, PageBlockLocation>();
   const makeLoc = (s: number, e: number): PageBlockLocation => {
     const cacheKey = `${s}:${e}`;
@@ -582,45 +553,45 @@ export function buildSnapshotFromSliceState(
     locCache.set(cacheKey, loc);
     return loc;
   };
+  const locAt = (idx: number) => {
+    const s = state.blockPages[idx] ?? 0;
+    return makeLoc(s, state.blockEndPages[idx] ?? s);
+  };
   const lookupPageOfBlock = (
     rawKey: NodeKey | string
   ): PageBlockLocation | null => {
     const k = String(rawKey);
     const idx = ensureKeyIndex().get(k);
-    if (idx !== undefined) {
-      const s = state.blockPages[idx] ?? 0;
-      const e = state.blockEndPages[idx] ?? s;
-      return makeLoc(s, e);
-    }
+    if (idx !== undefined) return locAt(idx);
     const insPage = state.placedInsertionPages.get(k);
     if (insPage !== undefined) return makeLoc(insPage, insPage);
     if (/^\d+$/.test(k)) {
       const numIdx = Number.parseInt(k, 10);
-      if (numIdx >= 0 && numIdx < state.keys.length) {
-        const s = state.blockPages[numIdx] ?? 0;
-        const e = state.blockEndPages[numIdx] ?? s;
-        return makeLoc(s, e);
-      }
+      if (numIdx >= 0 && numIdx < state.keys.length) return locAt(numIdx);
     }
     return null;
   };
 
   const hasPlacedFns = state.pages.some((p) => Boolean(p.footnotes?.length));
   const fnsByPage = new Map<number, PagePlacedFootnote[]>();
+  const pushMap = <K, V>(map: Map<K, V[]>, key: K, val: V) => {
+    const list = map.get(key);
+    if (list) list.push(val);
+    else map.set(key, [val]);
+  };
   if (!hasPlacedFns && flowSnapshot?.legacyFootnotes) {
     for (const fn of flowSnapshot.legacyFootnotes) {
-      const pIdx = fn.originBlockKey
-        ? (lookupPageOfBlock(fn.originBlockKey)?.pageIndex ?? 0)
-        : 0;
-      const list = fnsByPage.get(pIdx) ?? [];
-      list.push(
+      pushMap(
+        fnsByPage,
+        fn.originBlockKey
+          ? (lookupPageOfBlock(fn.originBlockKey)?.pageIndex ?? 0)
+          : 0,
         Object.freeze({
           height: fn.height ?? 24,
           id: fn.id,
           originBlockKey: fn.originBlockKey ?? '0',
         })
       );
-      fnsByPage.set(pIdx, list);
     }
   }
   const pages: PageLayoutPage[] =
@@ -644,10 +615,11 @@ export function buildSnapshotFromSliceState(
 
   const markersByPageAndKind = new Map<string, string[]>();
   for (const m of flowSnapshot?.markers ?? []) {
-    const mk = `${lookupPageOfBlock(m.blockKey)?.pageIndex ?? 0}:${m.kind}`;
-    const list = markersByPageAndKind.get(mk) ?? [];
-    list.push(m.value);
-    markersByPageAndKind.set(mk, list);
+    pushMap(
+      markersByPageAndKind,
+      `${lookupPageOfBlock(m.blockKey)?.pageIndex ?? 0}:${m.kind}`,
+      m.value
+    );
   }
 
   return {

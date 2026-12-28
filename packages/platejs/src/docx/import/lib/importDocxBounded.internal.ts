@@ -177,6 +177,7 @@ export const importBoundedDocx = async <V extends Value>(
     numbering: mainNumbering,
     part: mainDocumentPart,
     preserveMentions: target.hasMention,
+    preservePageBreaks: target.hasPageBreak,
     preserveTableStyles: target.hasTable,
     preserveToc: target.hasToc,
     preserveWordFields: target.hasWordField,

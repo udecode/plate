@@ -35,9 +35,11 @@ export interface ReadWordStoryContext extends ReadWordImageContext {
   droppedProperties: Map<WordDroppedFeature, number>;
   readonly footnoteIds: ReadonlySet<string> | undefined;
   readonly hyperlinks: ReadonlyMap<string, string>;
+  inTableCellDepth: number;
   readonly numbering: ReadonlyMap<XmlElement, DocxListItem>;
   readonly part: string;
   readonly preserveMentions: boolean;
+  readonly preservePageBreaks: boolean;
   readonly preserveTableStyles: boolean;
   readonly preserveToc: boolean;
   readonly preserveWordFields: boolean;
@@ -84,10 +86,12 @@ export const createReadWordStoryContext = (
     imageBudget: options.imageBudget ?? createDocxImportImageBudget(),
     images: options.images,
     inFormatChangeDeletePass: 0,
+    inTableCellDepth: 0,
     limits: options.limits,
     numbering: options.numbering,
     part: options.part,
     preserveMentions: options.preserveMentions ?? false,
+    preservePageBreaks: options.preservePageBreaks ?? false,
     preserveTableStyles: options.preserveTableStyles ?? false,
     preserveToc: options.preserveToc ?? false,
     preserveWordFields: options.preserveWordFields ?? false,

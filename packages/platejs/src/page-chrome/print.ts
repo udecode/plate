@@ -11,9 +11,9 @@ import {
 } from './document-index';
 import {
   DEFAULT_PAGE_SETTINGS,
+  formatCssPageSize,
   resolveSectionPageMetrics,
   resolveBlockSectionIndex,
-  resolvePageMetrics,
 } from './pagination-bridge.internal';
 import {
   type PageChromeNodeLike,
@@ -206,32 +206,18 @@ export function compilePageChromePrintHtml(
     ? { definitionsByRef, emittedRefs: new Set<string>() }
     : undefined;
 
-  const CSS_NAMED_PRESETS = new Set([
-    'a3',
-    'a4',
-    'a5',
-    'b4',
-    'b5',
-    'legal',
-    'letter',
-  ]);
   const pageCssRules: string[] = [];
   for (let s = 0; s < sections.length; s += 1) {
     const sec = sections[s];
     if (!sec) continue;
     const preset = sec.preset ?? pageSettings.preset ?? 'letter';
-    const rawOrientation =
-      sec.orientation ?? pageSettings.orientation ?? 'portrait';
-    const orientation =
-      rawOrientation === 'landscape' ? 'landscape' : 'portrait';
+    const orientation = sec.orientation ?? pageSettings.orientation;
     const secSize = sec.size ?? pageSettings.size;
-    const sizeDecl =
-      secSize || !CSS_NAMED_PRESETS.has(preset)
-        ? (() => {
-            const metrics = resolveSectionPageMetrics(pageSettings, sec);
-            return `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`;
-          })()
-        : `${preset} ${orientation}`;
+    const sizeDecl = formatCssPageSize({
+      ...(orientation ? { orientation } : {}),
+      preset,
+      ...(secSize ? { size: secSize } : {}),
+    });
     const m = normalizeCssMargins(sec.margins ?? pageSettings.margins);
     const resolvedRoots = resolvePageHeaderFooterRoots({
       pageIndex: 0,
@@ -338,7 +324,11 @@ export function compilePageChromePrintHtml(
       const classAttr =
         flowClasses.length > 0 ? ` class="${flowClasses.join(' ')}"` : '';
 
-      if (node.type === PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE) {
+      if (node.type === 'page_break') {
+        secBlocks.push(
+          '<div class="page-chrome-page-break" data-editor-page-break="true" style="break-after: page; page-break-after: always;"></div>'
+        );
+      } else if (node.type === PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE) {
         const toc = tocByBlock.get(i);
         const items = (toc?.entries ?? [])
           .map(
@@ -695,6 +685,10 @@ export function compilePageChromeToTypst(
       if (resolveBlockSectionIndex(sections, i) !== s) continue;
 
       const flow = normalizePageFlowProps(node);
+      if (node.type === 'page_break') {
+        chunks.push('#pagebreak()');
+        continue;
+      }
       if (flow.pageBreakBefore) chunks.push('#pagebreak()');
 
       if (node.type === PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE) {
@@ -882,35 +876,16 @@ export function compilePageChromeBrowserPrintCss(
 ): string {
   const settings = options.pageSettings ?? DEFAULT_PAGE_SETTINGS;
   const roots = options.roots ?? {};
-  const m = normalizeCssMargins(settings.margins);
-  const orientation =
-    settings.orientation === 'landscape' ? 'landscape' : 'portrait';
-  const cssNamedPresets = new Set([
-    'a3',
-    'a4',
-    'a5',
-    'b4',
-    'b5',
-    'legal',
-    'letter',
-  ]);
-  const formatPageSize = (
-    preset: string | undefined,
-    orient: string,
-    hasExplicitSize: boolean,
-    metrics: ReturnType<typeof resolvePageMetrics>
-  ) => {
-    const safeOrient = orient === 'landscape' ? 'landscape' : 'portrait';
-    return hasExplicitSize || !preset || !cssNamedPresets.has(preset)
-      ? `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`
-      : `${preset === 'a4' ? 'A4' : preset} ${safeOrient}`;
-  };
-  const sizeDecl = formatPageSize(
-    settings.preset,
-    orientation,
-    Boolean(settings.size),
-    resolvePageMetrics(settings)
-  );
+  const sec0 = settings.sections?.[0];
+  const m = normalizeCssMargins(sec0?.margins ?? settings.margins);
+  const baseOrientation = sec0?.orientation ?? settings.orientation;
+  const basePreset = sec0?.preset ?? settings.preset;
+  const baseSize = sec0?.size ?? settings.size;
+  const sizeDecl = formatCssPageSize({
+    ...(baseOrientation ? { orientation: baseOrientation } : {}),
+    preset: basePreset,
+    ...(baseSize ? { size: baseSize } : {}),
+  });
 
   const defaultHeaderKey = settings.headerRoots?.default;
   const defaultFooterKey = settings.footerRoots?.default;
@@ -958,16 +933,13 @@ export function compilePageChromeBrowserPrintCss(
         continue;
       }
       const sm = normalizeCssMargins(sec.margins ?? settings.margins);
-      const secOrient =
-        (sec.orientation ?? orientation) === 'landscape'
-          ? 'landscape'
-          : 'portrait';
-      const secSizeDecl = formatPageSize(
-        sec.preset ?? settings.preset,
-        secOrient,
-        Boolean(sec.size ?? settings.size),
-        resolveSectionPageMetrics(settings, sec)
-      );
+      const secOrient = sec.orientation ?? settings.orientation;
+      const secSize = sec.size ?? settings.size;
+      const secSizeDecl = formatCssPageSize({
+        ...(secOrient ? { orientation: secOrient } : {}),
+        preset: sec.preset ?? settings.preset,
+        ...(secSize ? { size: secSize } : {}),
+      });
       activePageName = `editor-sec-${s}`;
       rules.push(
         `@page ${activePageName} { size: ${secSizeDecl}; margin: ${sm.top}px ${sm.right}px ${sm.bottom}px ${sm.left}px; }`,

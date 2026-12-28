@@ -1,6 +1,7 @@
 import {
   AuthoredPolicyPort,
   blocksInsert,
+  breakInsert,
   cloneValue,
   correctionFacet,
   Delete,
@@ -9,6 +10,7 @@ import {
   type Editor,
   type ElementNode,
   getNodeAtDoc,
+  getPlainText,
   isElementNode,
   isTextNode,
   LockPolicyPort,
@@ -29,6 +31,7 @@ import {
   type Path,
   pathEquals,
   pathStartsWith,
+  type Point,
   pointsEnd,
   pointsStart,
   provide,
@@ -36,6 +39,7 @@ import {
   ReplaceSlice,
   selectionGet,
   selectionSet,
+  sliceDelete,
   type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
@@ -55,32 +59,31 @@ import { ParagraphPlugin } from '../basic';
 
 function flattenNestedGroups(
   nodes: readonly Descendant[],
-  groupType: string,
-  itemType: string,
-  insideItem: boolean
+  inside: boolean
 ): Descendant[] {
-  const visit = (list: readonly Descendant[], inside: boolean): Descendant[] =>
-    list.flatMap((node): Descendant[] => {
-      if (!isElementNode(node)) return [node];
-      if (inside && node.type === groupType) {
-        return node.children.flatMap((item) =>
-          visit(
-            isElementNode(item) && item.type === itemType
-              ? item.children
-              : [item],
-            true
-          )
-        );
-      }
-      const children = visit(node.children, inside || node.type === itemType);
-      return [
-        children.length === node.children.length &&
-        children.every((child, i) => child === node.children[i])
-          ? node
-          : { ...node, children },
-      ];
-    });
-  return visit(nodes, insideItem);
+  return nodes.flatMap((node): Descendant[] => {
+    if (!isElementNode(node)) return [node];
+    if (inside && node.type === 'columnGroup') {
+      return node.children.flatMap((item) =>
+        flattenNestedGroups(
+          isElementNode(item) && item.type === 'column'
+            ? item.children
+            : [item],
+          true
+        )
+      );
+    }
+    const children = flattenNestedGroups(
+      node.children,
+      inside || node.type === 'column'
+    );
+    return [
+      children.length === node.children.length &&
+      children.every((c, i) => c === node.children[i])
+        ? node
+        : { ...node, children },
+    ];
+  });
 }
 
 /** Element node representing a single column inside a column group. */
@@ -88,30 +91,26 @@ export interface ColumnItemElement extends ElementNode {
   readonly type: 'column';
   readonly width?: number;
 }
-
 export { type ColumnItemElement as ColumnElement };
-
 /** Element node representing a multi-column layout container block. */
 export interface ColumnGroupElement extends ElementNode {
   readonly children: readonly ElementNode[];
   readonly type: 'columnGroup';
 }
-
 /** Configuration options for the column layout plugins. */
 export interface ColumnPluginOptions {
   readonly component?: unknown;
   readonly [key: string]: unknown;
 }
-
+type ColumnRef = ElementNode | NodeKey | Path | string;
 /** Options for inserting, updating, or toggling column groups. */
 export interface ColumnMutationOptions {
-  readonly at?: ElementNode | NodeKey | Path | string | NodeSelectionType;
+  readonly at?: ColumnRef | NodeSelectionType;
   readonly columns?: number;
   readonly count?: number;
   readonly side?: 'after' | 'before';
   readonly widths?: readonly number[];
 }
-
 /** Placement options for inserting a column group block. */
 export interface ColumnInsertOptions {
   readonly after?: Path;
@@ -121,30 +120,42 @@ export interface ColumnInsertOptions {
   readonly root?: string;
   readonly select?: boolean;
 }
-
+/** Options for breaking content into the next column or exiting a column group. */
+export interface ColumnBreakOptions {
+  readonly at?: ColumnMutationOptions['at'];
+  readonly onLastColumn?: 'add' | 'exit';
+}
 /** Options specifying two adjacent columns and their target widths. */
 export interface ResizeColumnsOptions {
-  readonly columns: readonly [
-    ElementNode | NodeKey | Path | string,
-    ElementNode | NodeKey | Path | string,
-  ];
+  readonly columns: readonly [ColumnRef, ColumnRef];
   readonly widths: readonly [number, number];
 }
 
 const defaultColumnOptions: ColumnPluginOptions = {};
-
-const validWidth = (width: number) => Number.isFinite(width) && width > 0;
-const widthProps = (width: number) => (width === 1 ? {} : { width });
-
-function createEmptyColumn(width = 1): ColumnItemElement {
-  return {
-    children: [{ children: [{ text: '' }], type: 'paragraph' }],
-    type: 'column',
-    ...widthProps(width),
-  };
-}
-
-function resolveWidths(options?: ColumnMutationOptions) {
+const validWidth = (w: number) => Number.isFinite(w) && w > 0;
+const widthProps = (w: number) => (w === 1 ? {} : { width: w });
+const emptyParagraph = (): ElementNode => ({
+  children: [{ text: '' }],
+  type: 'paragraph',
+});
+const createEmptyColumn = (w = 1): ColumnItemElement => ({
+  children: [emptyParagraph()],
+  type: 'column',
+  ...widthProps(w),
+});
+const eqPoint = (a?: Point | null, b?: Point | null) =>
+  Boolean(a && b && a.offset === b.offset && pathEquals(a.path, b.path));
+const meanWeight = (cols: readonly ElementNode[]) =>
+  cols.reduce(
+    (m, c, i) =>
+      m + ((typeof c.width === 'number' ? c.width : 1) - m) / (i + 1),
+    0
+  );
+const focusEdge = (tx: Transaction, path: Path, root?: string, end = false) => {
+  const pt = end ? pointsEnd(tx, path, root) : pointsStart(tx, path, root);
+  if (pt) selectionSet(tx, pt);
+};
+const resolveWidths = (options?: ColumnMutationOptions) => {
   const count =
     options?.columns ?? options?.count ?? options?.widths?.length ?? 2;
   if (!Number.isSafeInteger(count) || count < 2 || count > 0xff_ff_ff_ff) {
@@ -152,23 +163,45 @@ function resolveWidths(options?: ColumnMutationOptions) {
   }
   const widths = options?.widths ?? Array.from({ length: count }, () => 1);
   return widths.length === count && widths.every(validWidth) ? widths : null;
-}
-
-function containsGroup(node: Descendant): boolean {
-  return (
+};
+const containsGroup = (node: Descendant): boolean =>
+  isElementNode(node) &&
+  (node.type === 'columnGroup' || node.children.some(containsGroup));
+const isEmptyPlainParagraph = (node: Descendant | undefined): boolean =>
+  Boolean(
+    node &&
     isElementNode(node) &&
-    (node.type === 'columnGroup' || node.children.some(containsGroup))
+    node.type === 'paragraph' &&
+    !node.listType &&
+    !node.indent &&
+    !node.locked &&
+    getPlainText(node.children) === ''
   );
-}
 
 function createColumnTxOps(tx: Transaction, editor: Editor) {
   const lock = editor.getPort(LockPolicyPort);
   const authored = editor.getPort(AuthoredPolicyPort);
+  const proposing = () =>
+    authored?.getView().intent === 'propose' ||
+    Boolean(tx.tags.has?.('authored:propose'));
   const deleted = (node: Descendant) =>
-    authored?.reviewOf?.(node)?.marks?.some((mark) => mark.kind === 'delete') ??
+    authored?.reviewOf?.(node)?.marks?.some((m) => m.kind === 'delete') ??
     false;
   const hasDeletion = (node: Descendant): boolean =>
     deleted(node) || (isElementNode(node) && node.children.some(hasDeletion));
+  const liveIndices = (node: ElementNode) =>
+    node.children.flatMap((c, i) => (deleted(c) ? [] : [i]));
+  const activeCols = (node: ElementNode) =>
+    node.children.filter(
+      (c): c is ElementNode => isElementNode(c) && !deleted(c)
+    );
+  const locked = (path: Path, root?: string) =>
+    lock?.isPathLocked(path, root, { includeDescendants: true }) ?? false;
+  const setWidth = (at: Path, w: number, root?: string) =>
+    nodesSet(tx, { width: w === 1 ? undefined : w }, { at, root });
+  const parentTypeOf = (parent: Path, root?: string) =>
+    parent.length ? nodesGet(tx, parent, root)?.[0]?.type : 'root';
+
   const resolve = (at?: ColumnMutationOptions['at']) => {
     const sel = tx.selection();
     const root = editor.state.root ?? sel?.root ?? undefined;
@@ -176,9 +209,9 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
       if (sel?.kind === 'node') {
         return sel.paths.length === 1 ? { path: sel.paths[0], root } : null;
       }
-      if (sel?.kind !== 'text') return null;
-      const block = nodesBlock(tx, { at: sel.anchor, root });
-      return block ? { path: block[1], root } : null;
+      const blk =
+        sel?.kind === 'text' ? nodesBlock(tx, { at: sel.anchor, root }) : null;
+      return blk ? { path: blk[1], root } : null;
     }
     if (Array.isArray(at)) return { path: at as Path, root };
     if (
@@ -194,127 +227,121 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
           }
         : null;
     }
-    if (typeof at !== 'string' && !isElementNode(at)) return null;
-    const entry = nodesGet(editor, at);
+    const entry =
+      typeof at === 'string' || isElementNode(at) ? nodesGet(editor, at) : null;
     if (!entry) return null;
     const [node, path] = entry;
-    const targetRoot = Object.keys(tx.getValue().roots ?? {}).find(
-      (name) => getNodeAtDoc(tx.getValue(), path, name) === node
-    );
-    return { path, root: targetRoot };
+    return {
+      path,
+      root: Object.keys(tx.getValue().roots ?? {}).find(
+        (name) => getNodeAtDoc(tx.getValue(), path, name) === node
+      ),
+    };
   };
+
   const above = (at: ColumnMutationOptions['at'], type: string) => {
     const target = resolve(at);
     if (!target) return null;
-    const { path, root } = target;
-    for (let len = path.length; len > 0; len--) {
-      const current = path.slice(0, len);
-      const node = nodesGet(tx, current, root)?.[0];
+    for (let len = target.path.length; len > 0; len -= 1) {
+      const current = target.path.slice(0, len);
+      const node = nodesGet(tx, current, target.root)?.[0];
       if (isElementNode(node) && node.type === type) {
-        return { node, path: current, root };
+        return { node, path: current, root: target.root };
       }
     }
     return null;
   };
-  const locked = (path: Path, root?: string) =>
-    lock?.isPathLocked(path, root, { includeDescendants: true }) ?? false;
+
   const insertColumn = (options?: ColumnMutationOptions) => {
-    const column = above(options?.at, 'column');
-    const group = above(options?.at, 'columnGroup');
-    if (!column || !group || deleted(column.node)) return false;
-    const { node, path, root } = group;
-    const active = node.children.filter((child) => !deleted(child));
-    if (active.length >= 5 || lock?.isPathLocked(path, root)) return false;
-    const weight = active.reduce(
-      (mean, col, i) =>
-        mean +
-        ((typeof col.width === 'number' ? col.width : 1) - mean) / (i + 1),
-      0
-    );
-    nodesInsert(tx, [createEmptyColumn(weight)], {
+    const col = above(options?.at, 'column');
+    const grp = above(options?.at, 'columnGroup');
+    const active = grp ? activeCols(grp.node) : [];
+    if (
+      !col ||
+      !grp ||
+      deleted(col.node) ||
+      active.length >= 5 ||
+      lock?.isPathLocked(grp.path, grp.root)
+    ) {
+      return false;
+    }
+    nodesInsert(tx, [createEmptyColumn(meanWeight(active))], {
       at: [
-        ...path,
-        (column.path.at(-1) ?? 0) + (options?.side === 'before' ? 0 : 1),
+        ...grp.path,
+        (col.path.at(-1) ?? 0) + (options?.side === 'before' ? 0 : 1),
       ],
-      root,
+      root: grp.root,
     });
     return true;
   };
+
   const unwrap = (options?: ColumnMutationOptions) => {
-    const group = above(options?.at, 'columnGroup');
-    if (!group || hasDeletion(group.node) || locked(group.path, group.root)) {
+    const grp = above(options?.at, 'columnGroup');
+    if (!grp || hasDeletion(grp.node) || locked(grp.path, grp.root)) {
       return false;
     }
-    const { node, path, root } = group;
-    if (
-      authored?.getView().intent === 'propose' ||
-      tx.tags.has?.('authored:propose')
-    ) {
+    const { node, path, root } = grp;
+    if (proposing()) {
       for (let i = node.children.length - 1; i >= 0; i -= 1) {
         nodesUnwrap(tx, { at: [...path, i], root });
       }
       nodesUnwrap(tx, { at: path, root });
-      selectionSet(tx, pointsStart(tx, path, root));
+      focusEdge(tx, path, root);
       return true;
     }
-    const parent = path.slice(0, -1);
-    const idx = path.at(-1) ?? 0;
-    const children = node.children.flatMap((child) =>
-      isElementNode(child) ? child.children : [child]
+    const [parent, index] = parentAndIndex(path);
+    nodesReplaceChildren(
+      tx,
+      node.children.flatMap((c) => (isElementNode(c) ? c.children : [c])),
+      { at: parent, count: 1, index, root }
     );
-    nodesReplaceChildren(tx, [], { at: parent, count: 1, index: idx, root });
-    nodesInsert(tx, children, { at: [...parent, idx], root });
-    selectionSet(tx, pointsStart(tx, [...parent, idx], root));
+    focusEdge(tx, [...parent, index], root);
     return true;
   };
+
   const removeColumn = (options?: ColumnMutationOptions) => {
-    const column = above(options?.at, 'column');
-    const group = above(options?.at, 'columnGroup');
-    if (
-      !column ||
-      !group ||
-      hasDeletion(column.node) ||
-      locked(column.path, column.root)
-    ) {
+    const col = above(options?.at, 'column');
+    const grp = above(options?.at, 'columnGroup');
+    if (!col || !grp || hasDeletion(col.node) || locked(col.path, col.root)) {
       return false;
     }
-    const { node, path, root } = group;
-    const idx = column.path.at(-1) ?? 0;
-    const live = node.children.flatMap((child, i) =>
-      deleted(child) ? [] : [i]
-    );
+    const { node, path, root } = grp;
+    const idx = col.path.at(-1) ?? 0;
+    const live = liveIndices(node);
     const target = live.findLast((i) => i < idx) ?? live.find((i) => i > idx);
     if (target === undefined) return false;
     const suggesting = authored?.getView().intent === 'propose';
     const previous = target < idx;
-    let landing: Path;
     if (live.length <= 2 && !suggesting) {
-      if (hasDeletion(node) || locked(path, root)) return false;
       const sibling = node.children[target];
-      if (!isElementNode(sibling)) return false;
-      const parent = path.slice(0, -1);
-      const groupIndex = path.at(-1) ?? 0;
-      nodesReplaceChildren(tx, [], {
+      if (hasDeletion(node) || locked(path, root) || !isElementNode(sibling)) {
+        return false;
+      }
+      const [parent, index] = parentAndIndex(path);
+      nodesReplaceChildren(tx, sibling.children, {
         at: parent,
         count: 1,
-        index: groupIndex,
+        index,
         root,
       });
-      nodesInsert(tx, sibling.children, { at: [...parent, groupIndex], root });
-      landing = [
-        ...parent,
-        groupIndex + (previous ? sibling.children.length - 1 : 0),
-      ];
-    } else {
-      nodesReplaceChildren(tx, [], { at: path, count: 1, index: idx, root });
-      landing = [...path, target - (target > idx && !suggesting ? 1 : 0)];
+      focusEdge(
+        tx,
+        [...parent, index + (previous ? sibling.children.length - 1 : 0)],
+        root,
+        previous
+      );
+      return true;
     }
-    const point = previous
-      ? pointsEnd(tx, landing, root)
-      : pointsStart(tx, landing, root);
-    if (point) selectionSet(tx, point);
+    nodesReplaceChildren(tx, [], { at: path, count: 1, index: idx, root });
+    focusEdge(
+      tx,
+      [...path, target - (target > idx && !suggesting ? 1 : 0)],
+      root,
+      previous
+    );
     return true;
   };
+
   const resizeColumns = ({ columns, widths }: ResizeColumnsOptions) => {
     const a = resolve(columns[0]);
     const b = resolve(columns[1]);
@@ -334,36 +361,26 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
         return false;
       }
     }
-    nodesSet(
-      tx,
-      { width: widths[0] === 1 ? undefined : widths[0] },
-      { at: a.path, root: a.root }
-    );
-    nodesSet(
-      tx,
-      { width: widths[1] === 1 ? undefined : widths[1] },
-      { at: b.path, root: b.root }
-    );
+    setWidth(a.path, widths[0], a.root);
+    setWidth(b.path, widths[1], b.root);
     return true;
   };
+
   const setColumns = (options?: ColumnMutationOptions) => {
-    const group = above(options?.at, 'columnGroup');
+    const grp = above(options?.at, 'columnGroup');
     const widths = resolveWidths(options);
-    if (!group || !widths || lock?.isPathLocked(group.path, group.root)) {
-      return false;
-    }
-    const { node, path, root } = group;
-    const live = node.children.flatMap((child, i) =>
-      deleted(child) ? [] : [i]
-    );
+    if (!grp || !widths || lock?.isPathLocked(grp.path, grp.root)) return false;
+    const { node, path, root } = grp;
+    const live = liveIndices(node);
     const count = widths.length;
     if (count < live.length) {
-      if (hasDeletion(node) || locked(path, root)) return false;
       const last = node.children[count - 1];
-      if (!isElementNode(last)) return false;
+      if (hasDeletion(node) || locked(path, root) || !isElementNode(last)) {
+        return false;
+      }
       const overflow = node.children
         .slice(count)
-        .flatMap((col) => (isElementNode(col) ? col.children : []));
+        .flatMap((c) => (isElementNode(c) ? c.children : []));
       nodesReplaceChildren(tx, [], {
         at: path,
         count: live.length - count,
@@ -375,36 +392,31 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
         root,
       });
     }
-
     const retained = live.slice(0, count);
-    let scale = 1;
-    for (const [i, index] of retained.entries()) {
-      if (locked([...path, index], root)) {
-        const weight = node.children[index].width;
-        scale = (typeof weight === 'number' ? weight : 1) / widths[i];
-        break;
-      }
-    }
+    const lockedIdx = retained.findIndex((index) =>
+      locked([...path, index], root)
+    );
+    const lockedW =
+      lockedIdx !== -1 ? node.children[retained[lockedIdx]].width : undefined;
+    const scale =
+      lockedIdx !== -1
+        ? (typeof lockedW === 'number' ? lockedW : 1) / widths[lockedIdx]
+        : 1;
     if (count > live.length) {
       nodesInsert(
         tx,
-        widths
-          .slice(live.length)
-          .map((width) => createEmptyColumn(width * scale)),
+        widths.slice(live.length).map((w) => createEmptyColumn(w * scale)),
         { at: [...path, node.children.length], root }
       );
     }
     for (const [i, index] of retained.entries()) {
-      if (locked([...path, index], root)) continue;
-      const width = widths[i] * scale;
-      nodesSet(
-        tx,
-        { width: width === 1 ? undefined : width },
-        { at: [...path, index], root }
-      );
+      if (!locked([...path, index], root)) {
+        setWidth([...path, index], widths[i] * scale, root);
+      }
     }
     return true;
   };
+
   const toggle = (options?: ColumnMutationOptions) => {
     const target = resolve(options?.at);
     if (!target) return false;
@@ -416,41 +428,38 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
     const { path, root } = target;
     const existing = nodesGet(tx, path, root)?.[0];
     const widths = resolveWidths(options);
+    const [parent, index] = parentAndIndex(path);
+    const parentType = parentTypeOf(parent, root);
     if (
       !widths ||
       !isElementNode(existing) ||
       containsGroup(existing) ||
       above(options?.at, 'column') ||
       locked(path, root) ||
-      !editor.state.schema.canInsert('column', existing.type)
-    ) {
-      return false;
-    }
-    const parent = path.slice(0, -1);
-    const parentType = parent.length
-      ? nodesGet(tx, parent, root)?.[0]?.type
-      : 'root';
-    if (
       typeof parentType !== 'string' ||
+      !editor.state.schema.canInsert('column', existing.type) ||
       !editor.state.schema.canInsert(parentType, 'columnGroup')
     ) {
       return false;
     }
-    const idx = path.at(-1) ?? 0;
-    const children = widths.map((width, i) =>
-      i === 0
-        ? { children: [existing], type: 'column', ...widthProps(width) }
-        : createEmptyColumn(width)
+    nodesReplaceChildren(
+      tx,
+      [
+        {
+          children: widths.map((w, i) =>
+            i === 0
+              ? { children: [existing], type: 'column', ...widthProps(w) }
+              : createEmptyColumn(w)
+          ),
+          type: 'columnGroup',
+        },
+      ],
+      { at: parent, count: 1, index, root }
     );
-    nodesReplaceChildren(tx, [], { at: parent, count: 1, index: idx, root });
-    nodesInsert(tx, [{ children, type: 'columnGroup' }], {
-      at: [...parent, idx],
-      root,
-    });
-    const pt = pointsStart(tx, [...path, 0, 0], root);
-    if (pt) selectionSet(tx, pt);
+    focusEdge(tx, [...path, 0, 0], root);
     return true;
   };
+
   const insert = (
     input?: ColumnMutationOptions,
     opts?: ColumnInsertOptions
@@ -463,179 +472,294 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
       return false;
     }
     const block = nodesBlock(tx);
-    const inserted = blocksInsert(
-      tx,
-      { children: widths.map(createEmptyColumn), type: 'columnGroup' },
-      {
-        ...(block && !opts?.at && !opts?.before && !opts?.after
-          ? { after: block[1] }
-          : {}),
-        ...opts,
-        replaceEmpty:
-          (!block || !locked(block[1], opts?.root)) &&
-          (opts?.replaceEmpty ?? true),
-      }
+    return Boolean(
+      blocksInsert(
+        tx,
+        { children: widths.map(createEmptyColumn), type: 'columnGroup' },
+        {
+          ...(block && !opts?.at && !opts?.before && !opts?.after
+            ? { after: block[1] }
+            : {}),
+          ...opts,
+          replaceEmpty:
+            (!block || !locked(block[1], opts?.root)) &&
+            (opts?.replaceEmpty ?? true),
+        }
+      )
     );
-    return Boolean(inserted);
   };
+
+  const columnBreak = (options?: ColumnBreakOptions): boolean => {
+    if (proposing()) return false;
+    const col = above(options?.at, 'column');
+    const grp = above(options?.at, 'columnGroup');
+    const colIdx = col?.path.at(-1);
+    if (
+      !col ||
+      !grp ||
+      colIdx === undefined ||
+      deleted(col.node) ||
+      locked(col.path, col.root)
+    ) {
+      return false;
+    }
+    const { node: gNode, path: gPath, root } = grp;
+    const initSel = tx.selection();
+    if (options?.at === undefined) {
+      const fCol =
+        initSel?.kind === 'text'
+          ? nodesAbove(tx, { at: initSel.focus, root, type: 'column' })
+          : null;
+      if (!fCol || !pathEquals(fCol[1], col.path)) return false;
+    }
+    const live = liveIndices(gNode);
+    const nextIdx = live.find((i) => i > colIdx);
+    const mode =
+      nextIdx !== undefined
+        ? 'next'
+        : options?.onLastColumn === 'add' &&
+            live.length < 5 &&
+            !lock?.isPathLocked(gPath, root)
+          ? 'add'
+          : 'exit';
+    const [parent, gIdx] = parentAndIndex(gPath);
+    const parentType = parentTypeOf(parent, root);
+    if (
+      (mode === 'next' &&
+        nextIdx !== undefined &&
+        locked([...gPath, nextIdx], root)) ||
+      (mode === 'exit' &&
+        (locked(gPath, root) ||
+          typeof parentType !== 'string' ||
+          !editor.state.schema.canInsert(parentType, 'paragraph')))
+    ) {
+      return false;
+    }
+
+    let moveFrom = col.node.children.length;
+    let focusOnly = false;
+    if (options?.at === undefined && initSel?.kind === 'text') {
+      if (!eqPoint(initSel.anchor, initSel.focus)) sliceDelete(tx);
+      const post = tx.selection();
+      const blk =
+        post?.kind === 'text'
+          ? nodesBlock(tx, { at: post.anchor, root })
+          : null;
+      const cIdx =
+        blk && pathStartsWith(blk[1], col.path)
+          ? blk[1][col.path.length]
+          : undefined;
+      if (!post || post.kind !== 'text' || !blk || cIdx === undefined) {
+        return false;
+      }
+      if (blk[1].length === col.path.length + 1 && !tx.schema.isVoid(blk[0])) {
+        const cur = nodesGet(tx, col.path, root)?.[0];
+        if (eqPoint(post.anchor, pointsStart(tx, blk[1], root))) {
+          focusOnly =
+            cIdx === 0 &&
+            isElementNode(cur) &&
+            cur.children.length === 1 &&
+            isEmptyPlainParagraph(cur.children[0]);
+          if (!focusOnly) moveFrom = cIdx;
+        } else {
+          if (!eqPoint(post.anchor, pointsEnd(tx, blk[1], root))) {
+            breakInsert(tx);
+          }
+          moveFrom = cIdx + 1;
+        }
+      } else moveFrom = cIdx + 1;
+    } else {
+      const t = resolve(options?.at);
+      if (t && t.path.length > col.path.length) {
+        moveFrom = t.path[col.path.length] + 1;
+      }
+    }
+
+    const fresh = nodesGet(tx, col.path, root)?.[0];
+    if (!isElementNode(fresh)) return false;
+    const moved = focusOnly
+      ? []
+      : fresh.children.slice(moveFrom).map(cloneValue);
+    if (
+      mode === 'exit' &&
+      typeof parentType === 'string' &&
+      moved.some(
+        (n) =>
+          !isElementNode(n) ||
+          !editor.state.schema.canInsert(parentType, n.type)
+      )
+    ) {
+      return false;
+    }
+    const emptyP = emptyParagraph();
+    if (moved.length > 0) {
+      nodesReplaceChildren(tx, moveFrom === 0 ? [emptyP] : [], {
+        at: col.path,
+        count: moveFrom === 0 ? fresh.children.length : moved.length,
+        index: moveFrom,
+        root,
+      });
+    }
+    if (mode === 'next' && nextIdx !== undefined) {
+      const dest: Path = [...gPath, nextIdx];
+      const dNode = nodesGet(tx, dest, root)?.[0];
+      if (!isElementNode(dNode)) return false;
+      if (moved.length > 0) {
+        const empty =
+          dNode.children.length === 1 &&
+          isEmptyPlainParagraph(dNode.children[0]);
+        nodesReplaceChildren(tx, moved, {
+          at: dest,
+          count: empty ? 1 : 0,
+          index: 0,
+          root,
+        });
+      }
+      focusEdge(tx, [...dest, 0], root);
+      return true;
+    }
+    const items = moved.length ? moved : [emptyP];
+    const land: Path =
+      mode === 'add' ? [...gPath, colIdx + 1] : [...parent, gIdx + 1];
+    nodesInsert(
+      tx,
+      mode === 'add'
+        ? [
+            {
+              children: items,
+              type: 'column',
+              ...widthProps(meanWeight(activeCols(gNode))),
+            },
+          ]
+        : items,
+      { at: land, root }
+    );
+    focusEdge(tx, mode === 'add' ? [...land, 0] : land, root);
+    return true;
+  };
+
   return {
+    columnBreak,
     insert,
     insertColumn,
-    insertColumns: insert,
     removeColumn,
     resizeColumns,
     setColumns,
     toggle,
     unwrap,
-    upsert: insert,
   };
 }
 
-function createColumnItemTxOps(tx: Transaction) {
-  return {
-    insert: (
-      { width = 1 }: { readonly width?: number } = {},
-      opts?: { readonly at: Path; readonly root?: string }
-    ): boolean => {
-      if (!opts || !validWidth(width)) return false;
-      nodesInsert(tx, [createEmptyColumn(width)], {
-        at: [...opts.at.slice(0, -1), opts.at.at(-1) ?? 0],
-        root: opts.root,
-      });
-      return true;
-    },
-    selectAll: (): boolean => {
-      const sel = tx.selection();
-      if (sel?.kind !== 'text') return false;
-      const root = sel.root ?? undefined;
-      const col = nodesAbove(tx, { at: sel.anchor, root, type: 'column' });
-      if (!col) return false;
-      const start = pointsStart(tx, col[1], root);
-      const end = pointsEnd(tx, col[1], root);
-      if (!start || !end) return false;
-      const matches = (a: typeof start, b: typeof end) =>
-        pathEquals(a.path, b.path) && a.offset === b.offset;
-      const full =
-        (matches(sel.anchor, start) && matches(sel.focus, end)) ||
-        (matches(sel.focus, start) && matches(sel.anchor, end));
-      const parent = col[1].slice(0, -1);
-      selectionSet(tx, {
-        anchor: (full ? pointsStart(tx, parent, root) : start) ?? start,
-        focus: (full ? pointsEnd(tx, parent, root) : end) ?? end,
-        kind: 'text',
-        ...(root ? { root } : {}),
-      });
-      return true;
-    },
-  };
+function runColumnTx(
+  target: Editor | Transaction,
+  op: (tx: Transaction, editor?: Editor) => boolean
+): boolean {
+  if (!('tx' in target)) {
+    const ed =
+      (target as unknown as Record<symbol, Editor | undefined>)[
+        TX_SURFACE_EDITOR
+      ] ?? (getTxDraft(target)?.params.editor as Editor | undefined);
+    return op(target, ed);
+  }
+  let result = false;
+  const commit = target.tx((tx) => {
+    result = op(tx, target);
+  });
+  return commit === null &&
+    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
+    ? false
+    : result;
 }
 
-const resolveColumnTxEditor = (tx: Transaction): Editor | undefined =>
-  (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
-  (getTxDraft(tx)?.params.editor as Editor | undefined);
-
-function runColumnGroupOp(
+const runGroup = (
   target: Editor | Transaction,
   op: (ops: ReturnType<typeof createColumnTxOps>) => boolean
-): boolean {
-  if (!('tx' in target)) {
-    const editor = resolveColumnTxEditor(target);
-    if (!editor) return false;
-    return op(createColumnTxOps(target, editor));
-  }
-  let result = false;
-  const commit = target.tx((tx) => {
-    result = op(createColumnTxOps(tx, target));
-  });
-  if (
-    commit === null &&
-    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
-  ) {
-    return false;
-  }
-  return result;
-}
+) =>
+  runColumnTx(target, (tx, ed) => (ed ? op(createColumnTxOps(tx, ed)) : false));
 
-function runColumnItemOp(
+/** Breaks content at the caret into the next column, or exits/adds a column from the last column. */
+export const columnGroupBreak = (
   target: Editor | Transaction,
-  op: (ops: ReturnType<typeof createColumnItemTxOps>) => boolean
-): boolean {
-  if (!('tx' in target)) {
-    return op(createColumnItemTxOps(target));
-  }
-  let result = false;
-  const commit = target.tx((tx) => {
-    result = op(createColumnItemTxOps(tx));
-  });
-  if (
-    commit === null &&
-    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
-  ) {
-    return false;
-  }
-  return result;
-}
-
+  options?: ColumnBreakOptions
+): boolean => runGroup(target, (ops) => ops.columnBreak(options));
 /** Inserts a new column group block in `target`. */
 export const columnGroupInsert = (
   target: Editor | Transaction,
   input?: ColumnMutationOptions,
   opts?: ColumnInsertOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.insert(input, opts));
-
+): boolean => runGroup(target, (ops) => ops.insert(input, opts));
 /** Inserts or upserts a column group block in `target`. */
 export const columnGroupUpsert = (
   target: Editor | Transaction,
   input?: ColumnMutationOptions,
   opts?: ColumnInsertOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.upsert(input, opts));
-
+): boolean => runGroup(target, (ops) => ops.insert(input, opts));
 /** Inserts an adjacent column into the targeted column group in `target`. */
 export const columnGroupInsertColumn = (
   target: Editor | Transaction,
   options?: ColumnMutationOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.insertColumn(options));
-
+): boolean => runGroup(target, (ops) => ops.insertColumn(options));
 /** Removes a column from the targeted column group in `target`. */
 export const columnGroupRemoveColumn = (
   target: Editor | Transaction,
   options?: ColumnMutationOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.removeColumn(options));
-
+): boolean => runGroup(target, (ops) => ops.removeColumn(options));
 /** Resizes two adjacent columns inside a column group in `target`. */
 export const columnGroupResizeColumns = (
   target: Editor | Transaction,
   options: ResizeColumnsOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.resizeColumns(options));
-
+): boolean => runGroup(target, (ops) => ops.resizeColumns(options));
 /** Sets the column count and optional widths of a column group in `target`. */
 export const columnGroupSetColumns = (
   target: Editor | Transaction,
   options?: ColumnMutationOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.setColumns(options));
-
+): boolean => runGroup(target, (ops) => ops.setColumns(options));
 /** Toggles a column group around the targeted block or updates its columns in `target`. */
 export const columnGroupToggle = (
   target: Editor | Transaction,
   options?: ColumnMutationOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.toggle(options));
-
+): boolean => runGroup(target, (ops) => ops.toggle(options));
 /** Unwraps the targeted column group back into top-level sibling blocks in `target`. */
 export const columnGroupUnwrap = (
   target: Editor | Transaction,
   options?: ColumnMutationOptions
-): boolean => runColumnGroupOp(target, (ops) => ops.unwrap(options));
+): boolean => runGroup(target, (ops) => ops.unwrap(options));
 
 /** Inserts a single empty column item at the specified path in `target`. */
 export const columnItemInsert = (
   target: Editor | Transaction,
-  input?: { readonly width?: number },
+  { width = 1 }: { readonly width?: number } = {},
   opts?: { readonly at: Path; readonly root?: string }
-): boolean => runColumnItemOp(target, (ops) => ops.insert(input, opts));
+): boolean =>
+  runColumnTx(target, (tx) => {
+    if (!opts || !validWidth(width)) return false;
+    const at = [...opts.at.slice(0, -1), opts.at.at(-1) ?? 0];
+    nodesInsert(tx, [createEmptyColumn(width)], { at, root: opts.root });
+    return true;
+  });
 
 /** Expands selection to the active column item, or to the enclosing column group when already full. */
 export const columnItemSelectAll = (target: Editor | Transaction): boolean =>
-  runColumnItemOp(target, (ops) => ops.selectAll());
+  runColumnTx(target, (tx) => {
+    const sel = tx.selection();
+    if (sel?.kind !== 'text') return false;
+    const root = sel.root ?? undefined;
+    const col = nodesAbove(tx, { at: sel.anchor, root, type: 'column' });
+    const start = col ? pointsStart(tx, col[1], root) : null;
+    const end = col ? pointsEnd(tx, col[1], root) : null;
+    if (!col || !start || !end) return false;
+    const full =
+      (eqPoint(sel.anchor, start) && eqPoint(sel.focus, end)) ||
+      (eqPoint(sel.focus, start) && eqPoint(sel.anchor, end));
+    const parent = col[1].slice(0, -1);
+    selectionSet(tx, {
+      anchor: (full ? pointsStart(tx, parent, root) : start) ?? start,
+      focus: (full ? pointsEnd(tx, parent, root) : end) ?? end,
+      kind: 'text',
+      ...(root ? { root } : {}),
+    });
+    return true;
+  });
 
 /** Headless plugin defining individual column nodes inside column groups. */
 export const ColumnItemPlugin =
@@ -648,7 +772,7 @@ export const ColumnItemPlugin =
           defaultChild: 'paragraph',
           excludedChildren: ['columnGroup'],
           properties: {
-            width: { kind: 'number', validate: (value: number) => value > 0 },
+            width: { kind: 'number', validate: (v: number) => v > 0 },
           },
           type: 'column',
         },
@@ -666,13 +790,9 @@ export const ColumnItemPlugin =
       }),
       provide(renderStaticFacet, {
         options,
-        render: (node, childrenHtml) => {
-          const { width } = node as ColumnItemElement;
-          const attr =
-            typeof width === 'number'
-              ? ` data-column-width="${escapeHtmlAttr(String(width))}"`
-              : '';
-          return `<div data-column="true"${attr}>${childrenHtml}</div>`;
+        render: (n, html) => {
+          const { width } = n as ColumnItemElement;
+          return `<div data-column="true"${typeof width === 'number' ? ` data-column-width="${escapeHtmlAttr(String(width))}"` : ''}>${html}</div>`;
         },
         type: 'column',
       }),
@@ -684,189 +804,123 @@ export const ColumnItemPlugin =
 
 const NON_COLUMN_WRAPPABLE =
   /*#__PURE__*/
-  (() =>
-    new Set(
-      'column columnGroup detailsSummary summary tableCell tableHeaderCell tableRow table_cell table_row td th tr'.split(
-        ' '
-      )
-    ))();
-
-const hasAuthoredDeleteMark = (node: Descendant) => {
-  const raw = (node as Record<string, unknown>).authored;
-  return Boolean(
-    raw &&
-    (Array.isArray(raw) ? raw : [raw]).some(
-      (item) =>
-        item &&
-        typeof item === 'object' &&
-        (item as { readonly kind?: unknown }).kind === 'delete'
+  new Set(
+    'column columnGroup detailsSummary summary tableCell tableHeaderCell tableRow table_cell table_row td th tr'.split(
+      ' '
     )
   );
-};
 
-const vetoColumnGroupInColumn = (
-  ctx: {
-    readonly edge?: string;
-    readonly payload?: {
-      readonly kind?: string;
-      readonly nodes?: readonly Descendant[];
-    };
-    readonly target?: readonly [ElementNode, Path];
-    readonly targetRoot?: string;
-  },
-  editor: Editor
-) =>
-  ctx.payload?.kind === 'nodes' &&
-  Array.isArray(ctx.payload.nodes) &&
-  ctx.payload.nodes.some(containsGroup) &&
+const hasAuthoredDeleteMark = (node: Descendant) =>
   Boolean(
-    ctx.target &&
-    ((ctx.edge === 'inside' && ctx.target[0].type === 'column') ||
-      nodesAbove(editor, {
-        at: ctx.target[1],
-        root: ctx.targetRoot,
-        type: 'column',
-      }))
+    isElementNode(node) &&
+    node.authored &&
+    (Array.isArray(node.authored) ? node.authored : [node.authored]).some(
+      (i) => i && typeof i === 'object' && 'kind' in i && i.kind === 'delete'
+    )
   );
-
-type SideDropPlan =
-  | { readonly admitted: false; readonly reason: string }
-  | {
-      readonly admitted: true;
-      readonly column?: { readonly path: Path; readonly weight: number };
-      readonly fromRoot: string | undefined;
-      readonly side: 'end' | 'start';
-      readonly sourceEntries: ReadonlyArray<readonly [ElementNode, Path]>;
-      readonly targetEdge: {
-        readonly edge: 'after' | 'before';
-        readonly key: NodeKey | null;
-        readonly path: Path;
-      };
-      readonly targetEntry: readonly [ElementNode, Path];
-      readonly targetRoot: string | undefined;
-    };
 
 function planSideDrop(
   editor: Editor,
   rawInput: Record<string, unknown>,
   execute: boolean
-): SideDropPlan {
-  const fail = (reason: string): SideDropPlan => ({ admitted: false, reason });
+) {
+  const fail = (reason: string) => ({ admitted: false as const, reason });
   return evaluateSideTransfer(editor, rawInput, execute, (base) => {
-    const {
-      blockedRootMove,
-      fromRoot,
-      runVetoes,
-      sameRoot,
-      side,
-      sourceEntries,
-      sourceNodes,
-      targetEntry,
-      targetRoot,
-    } = base;
-    const [targetNode, targetPath] = targetEntry;
-    if (containsGroup(targetNode) || sourceNodes.some(containsGroup)) {
+    const [targetNode, targetPath] = base.targetEntry;
+    if (containsGroup(targetNode) || base.sourceNodes.some(containsGroup)) {
       return fail('policy');
     }
     const column = nodesAbove(editor, {
       at: targetPath,
-      root: targetRoot,
+      root: base.targetRoot,
       type: 'column',
     });
     let join: { path: Path; weight: number } | undefined;
     if (column) {
-      const path = column[1];
-      const groupPath = path.slice(0, -1);
-      const group = nodeGet(editor, groupPath, targetRoot);
+      const groupPath = column[1].slice(0, -1);
+      const group = nodeGet(editor, groupPath, base.targetRoot);
       const live = isElementNode(group)
-        ? group.children.filter((n) => !hasAuthoredDeleteMark(n))
+        ? group.children.filter(
+            (n): n is ElementNode =>
+              isElementNode(n) && !hasAuthoredDeleteMark(n)
+          )
         : [];
       if (
         !isElementNode(group) ||
         group.type !== 'columnGroup' ||
         !nodesIsContent(editor, column[0]) ||
         live.length >= 5 ||
-        (sameRoot &&
-          sourceEntries.some(([, src]) => pathStartsWith(src, groupPath)))
+        (base.sameRoot &&
+          base.sourceEntries.some(([, src]) => pathStartsWith(src, groupPath)))
       ) {
         return fail('policy');
       }
-      join = {
-        path,
-        weight:
-          live.reduce(
-            (s, col) => s + (typeof col.width === 'number' ? col.width : 1),
-            0
-          ) / live.length,
-      };
+      join = { path: column[1], weight: meanWeight(live) };
     } else if (targetNode.listType && typeof targetNode.indent === 'number') {
       const [tp, ti] = parentAndIndex(targetPath);
-      const next = nodeGet(editor, [...tp, ti + 1], targetRoot);
+      const next = nodeGet(editor, [...tp, ti + 1], base.targetRoot);
       if (typeof next?.indent === 'number' && next.indent > targetNode.indent) {
         return fail('policy');
       }
     }
+    const sideEdge: 'after' | 'before' =
+      base.side === 'start' ? 'before' : 'after';
     if (
       !targetPath.length ||
       NON_COLUMN_WRAPPABLE.has(targetNode.type) ||
-      blockedRootMove(targetPath.slice(0, -1)) ||
-      sourceEntries.some(
+      base.blockedRootMove(targetPath.slice(0, -1)) ||
+      base.sourceEntries.some(
         ([n, p]) =>
           NON_COLUMN_WRAPPABLE.has(n.type) ||
-          (sameRoot && pathStartsWith(p, targetPath))
+          (base.sameRoot && pathStartsWith(p, targetPath))
       ) ||
       findAncestor(
         (p, r) => nodeGet(editor, p, r),
         targetPath,
-        targetRoot,
+        base.targetRoot,
         null,
         (anc) =>
           TABLE_BOUNDARY_TYPES.has(anc.type) ||
           (!join && (anc.type === 'column' || anc.type === 'columnGroup'))
-      )
+      ) ||
+      base.runVetoes(sideEdge, base.side)
     ) {
       return fail('policy');
     }
-    const sideEdge: 'after' | 'before' = side === 'start' ? 'before' : 'after';
-    if (runVetoes(sideEdge, side)) return fail('policy');
     return {
-      admitted: true,
+      admitted: true as const,
       ...(join ? { column: join } : {}),
-      fromRoot,
-      side,
-      sourceEntries,
+      fromRoot: base.fromRoot,
+      side: base.side,
+      sourceEntries: base.sourceEntries,
       targetEdge: {
         edge: sideEdge,
-        key: nodeKey(editor, targetNode, targetRoot),
+        key: nodeKey(editor, targetNode, base.targetRoot),
         path: targetPath,
       },
-      targetEntry,
-      targetRoot,
+      targetEntry: base.targetEntry,
+      targetRoot: base.targetRoot,
     };
   });
 }
 
-function isSideDropInput(input: unknown): input is Record<string, unknown> {
-  if (!input || typeof input !== 'object' || 'range' in input) return false;
-  const { to } = input as { readonly to?: unknown };
-  return Boolean(
-    to &&
-    typeof to === 'object' &&
-    ((to as { readonly side?: unknown }).side === 'start' ||
-      (to as { readonly side?: unknown }).side === 'end')
-  );
-}
+const isSideDropInput = (input: unknown): input is Record<string, unknown> => {
+  const to =
+    input && typeof input === 'object' && !('range' in input)
+      ? (input as { readonly to?: { readonly side?: unknown } }).to
+      : null;
+  return to?.side === 'start' || to?.side === 'end';
+};
 
 function executeSideDropMove(editor: Editor, input: Record<string, unknown>) {
   const plan = planSideDrop(editor, input, true);
   if (!plan.admitted) {
     return { reason: plan.reason, status: 'refused' as const };
   }
-  const { column, side, targetEntry } = plan;
-  const [targetNode, targetPath] = targetEntry;
+  const [targetNode, targetPath] = plan.targetEntry;
   const copies = plan.sourceEntries.map(([node]) => cloneValue(node));
-  const pos = side === 'start' ? 0 : 1;
-  const adjusted = (column?.path ?? targetPath).slice();
+  const pos = plan.side === 'start' ? 0 : 1;
+  const adjusted = (plan.column?.path ?? targetPath).slice();
   const sameRoot = plan.fromRoot === plan.targetRoot;
   return editor.tx(
     (t) => {
@@ -889,45 +943,31 @@ function executeSideDropMove(editor: Editor, input: Record<string, unknown>) {
         });
       }
       const [destParent, targetIdx] = parentAndIndex(adjusted);
-      const index = targetIdx + (column ? pos : 0);
-      const weight = column?.weight ?? 50;
+      const index = targetIdx + (plan.column ? pos : 0);
       const moved = {
         children: copies,
         type: 'column',
-        ...(weight === 1 ? {} : { width: weight }),
+        ...widthProps(plan.column?.weight ?? 50),
       };
       const focusPath = [...destParent, index];
-      if (column) {
-        nodesInsert(t, [moved], {
-          at: [...destParent, index],
-          root: plan.targetRoot,
-        });
+      if (plan.column) {
+        nodesInsert(t, [moved], { at: focusPath, root: plan.targetRoot });
       } else {
         const kept = {
           children: [cloneValue(targetNode)],
           type: 'column',
           width: 50,
         };
-        nodesReplaceChildren(t, [], {
+        const cols = pos ? [kept, moved] : [moved, kept];
+        nodesReplaceChildren(t, [{ children: cols, type: 'columnGroup' }], {
           at: destParent,
           count: 1,
           index,
           root: plan.targetRoot,
         });
-        nodesInsert(
-          t,
-          [
-            {
-              children: pos ? [kept, moved] : [moved, kept],
-              type: 'columnGroup',
-            },
-          ],
-          { at: [...destParent, index], root: plan.targetRoot }
-        );
         focusPath.push(pos);
       }
-      const pt = pointsStart(t, [...focusPath, 0], plan.targetRoot);
-      if (pt) selectionSet(t, pt);
+      focusEdge(t, [...focusPath, 0], plan.targetRoot);
     },
     { merge: false, origin: 'transfer:move' }
   )
@@ -953,11 +993,35 @@ export const ColumnGroupPlugin =
       }),
       provide(renderStaticFacet, {
         options,
-        render: (_node, childrenHtml) =>
-          `<div data-column-group="true">${childrenHtml}</div>`,
+        render: (_n, html) => `<div data-column-group="true">${html}</div>`,
         type: 'columnGroup',
       }),
-      transferVeto.of(vetoColumnGroupInColumn),
+      transferVeto.of(
+        (
+          ctx: {
+            readonly edge?: string;
+            readonly payload?: {
+              readonly kind?: string;
+              readonly nodes?: readonly Descendant[];
+            };
+            readonly target?: readonly [ElementNode, Path];
+            readonly targetRoot?: string;
+          },
+          editor: Editor
+        ) =>
+          ctx.payload?.kind === 'nodes' &&
+          Array.isArray(ctx.payload.nodes) &&
+          ctx.payload.nodes.some(containsGroup) &&
+          Boolean(
+            ctx.target &&
+            ((ctx.edge === 'inside' && ctx.target[0].type === 'column') ||
+              nodesAbove(editor, {
+                at: ctx.target[1],
+                root: ctx.targetRoot,
+                type: 'column',
+              }))
+          )
+      ),
       transferAccept.of({
         check: (editor: Editor, input: unknown) => {
           if (!isSideDropInput(input)) return undefined;
@@ -966,10 +1030,10 @@ export const ColumnGroupPlugin =
             ? { admitted: true as const, to: plan.targetEdge }
             : { admitted: false as const, reason: plan.reason };
         },
-        move: (editor: Editor, input: unknown) => {
-          if (!isSideDropInput(input)) return undefined;
-          return executeSideDropMove(editor, input);
-        },
+        move: (editor: Editor, input: unknown) =>
+          isSideDropInput(input)
+            ? executeSideDropMove(editor, input)
+            : undefined,
       }),
       override(ReplaceSlice, ({ input, next, tx }) => {
         const slice = input?.slice as
@@ -981,101 +1045,87 @@ export const ColumnGroupPlugin =
         ) {
           return next();
         }
-        const editor = resolveEditorFromTarget(tx);
-        const sel = tx.selection() ?? selectionGet(editor);
+        const sel = tx.selection() ?? selectionGet(resolveEditorFromTarget(tx));
         const at = input.at ?? (sel?.kind === 'text' ? sel.anchor : undefined);
-        const column =
+        const inCol = Boolean(
           at &&
-          nodesAbove(tx, {
-            at,
-            root: input.root ?? sel?.root,
-            type: 'column',
-          });
-        const content = flattenNestedGroups(
-          slice.content,
-          'columnGroup',
-          'column',
-          Boolean(column)
+          nodesAbove(tx, { at, root: input.root ?? sel?.root, type: 'column' })
         );
-        return next({ ...input, slice: { ...slice, content } });
+        return next({
+          ...input,
+          slice: {
+            ...slice,
+            content: flattenNestedGroups(slice.content, inCol),
+          },
+        });
       }),
       override(Delete, ({ input, next, tx }) => {
         const editor = resolveEditorFromTarget(tx);
         const sel = tx.selection() ?? selectionGet(editor);
+        const col =
+          input?.at === undefined &&
+          input?.direction !== 'forward' &&
+          sel?.kind === 'text' &&
+          !sel.anchor.offset &&
+          !sel.focus.offset &&
+          pathEquals(sel.anchor.path, sel.focus.path)
+            ? nodesAbove(tx, {
+                at: sel.anchor,
+                root: sel.root ?? undefined,
+                type: 'column',
+              })
+            : null;
+        const blk = col?.[0].children.length === 1 ? col[0].children[0] : null;
         if (
-          input?.at !== undefined ||
-          input?.direction === 'forward' ||
-          sel?.kind !== 'text' ||
-          sel.anchor.offset ||
-          sel.focus.offset ||
-          !pathEquals(sel.anchor.path, sel.focus.path)
+          !col ||
+          !isElementNode(blk) ||
+          blk.type !== 'paragraph' ||
+          blk.listType ||
+          blk.indent ||
+          !blk.children.every((c) => isTextNode(c) && !c.text)
         ) {
           return next();
         }
-        const column = nodesAbove(tx, {
-          at: sel.anchor,
-          root: sel.root ?? undefined,
-          type: 'column',
-        });
-        if (!column || column[0].children.length !== 1) return next();
-        const block = column[0].children[0];
-        if (
-          !isElementNode(block) ||
-          block.type !== 'paragraph' ||
-          block.listType ||
-          block.indent ||
-          !block.children.every((child) => isTextNode(child) && !child.text)
-        ) {
-          return next();
-        }
-        return createColumnTxOps(tx, editor).removeColumn({ at: column[1] });
+        return createColumnTxOps(tx, editor).removeColumn({ at: col[1] });
       }),
       provide(correctionFacet, {
         correct: ({ entry: [node, path], root: rawRoot, tx }) => {
           if (!isElementNode(node) || node.type !== 'columnGroup') return;
           const root = typeof rawRoot === 'string' ? rawRoot : undefined;
-          if (node.children.length < 2) {
-            const hasAuthored =
-              (Array.isArray(node.authored) && node.authored.length > 0) ||
-              node.children.some(
-                (c) =>
-                  isElementNode(c) &&
-                  Array.isArray(c.authored) &&
-                  c.authored.length > 0
-              );
-            const index = path.at(-1);
-            if (!hasAuthored && index !== undefined) {
-              const parent = path.slice(0, -1);
-              const surviving =
-                node.children.length === 1 && isElementNode(node.children[0])
-                  ? node.children[0].children
-                  : [];
-              nodesReplaceChildren(tx, [], {
+          const [parent, index] = parentAndIndex(path);
+          const hasAuth = (n: Descendant) =>
+            isElementNode(n) &&
+            Array.isArray(n.authored) &&
+            n.authored.length > 0;
+          if (
+            node.children.length < 2 &&
+            !hasAuth(node) &&
+            !node.children.some(hasAuth)
+          ) {
+            const first = node.children.length === 1 ? node.children[0] : null;
+            nodesReplaceChildren(
+              tx,
+              isElementNode(first) ? first.children : [],
+              {
                 at: parent,
                 count: 1,
                 index,
                 root,
-              });
-              if (surviving.length > 0) {
-                nodesInsert(tx, surviving, { at: [...parent, index], root });
               }
-              return;
-            }
+            );
+            return;
           }
-          if (path.length < 2) return;
-          const column = nodesAbove(tx, { at: path, root, type: 'column' });
-          if (!column) return;
-          const parent = path.slice(0, -1);
-          const index = path.at(-1);
-          if (index === undefined) return;
-          const children = flattenNestedGroups(
-            [node],
-            'columnGroup',
-            'column',
-            true
-          );
-          nodesReplaceChildren(tx, [], { at: parent, count: 1, index, root });
-          nodesInsert(tx, children, { at: [...parent, index], root });
+          if (
+            path.length >= 2 &&
+            nodesAbove(tx, { at: path, root, type: 'column' })
+          ) {
+            nodesReplaceChildren(tx, flattenNestedGroups([node], true), {
+              at: parent,
+              count: 1,
+              index,
+              root,
+            });
+          }
         },
         pluginKey: 'columnGroup',
       }),

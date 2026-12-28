@@ -4,9 +4,8 @@ import {
   MAX_INCREMENTAL_DIRTY_INDICES,
   type NormalizedFlowCitation,
   type NormalizedFlowSnapshot,
-  type PaginationFlowBlockHint,
-  type PaginationFlowIndex,
 } from './flow-types';
+import type { PagedFlowBlockHint, PagedFlowIndex } from './footnote-host';
 import type {
   PageFlowMarker,
   PageFlowSnapshot,
@@ -27,12 +26,12 @@ export const isPageSettingsStateField = (
 function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
   if (!raw || typeof raw !== 'object') return null;
   const blockFootnotes = new Map<string, NormalizedFlowCitation[]>();
-  const blockHints = new Map<string, PaginationFlowBlockHint>();
+  const blockHints = new Map<string, PagedFlowBlockHint>();
   const footnoteDefinitionKeys = new Set<string>();
   const markers: PageFlowMarker[] = [];
   const rec = raw as {
     readonly blocks?:
-      | ReadonlyMap<string, PaginationFlowBlockHint>
+      | ReadonlyMap<string, PagedFlowBlockHint>
       | PageFlowSnapshot['blocks'];
     readonly footnoteDefinitionKeys?: ReadonlySet<string>;
     readonly footnotes?: PageFlowSnapshot['footnotes'];
@@ -46,7 +45,7 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
   if (rec.blocks instanceof Map) {
     for (const [rk, hint] of rec.blocks as ReadonlyMap<
       string,
-      PaginationFlowBlockHint
+      PagedFlowBlockHint
     >) {
       const bk = String(rk);
       blockHints.set(bk, hint);
@@ -119,7 +118,7 @@ function normalizeFlowSnapshot(raw: unknown): NormalizedFlowSnapshot | null {
 }
 
 export function resolveFlowSource(
-  source: PageFlowSource | PaginationFlowIndex | undefined,
+  source: PageFlowSource | PagedFlowIndex | undefined,
   editor: Editor | null
 ): NormalizedFlowSnapshot | null {
   if (!source) return null;
@@ -127,7 +126,7 @@ export function resolveFlowSource(
     typeof source === 'object' &&
     typeof (source as { readonly compute?: unknown }).compute === 'function'
       ? editor
-        ? indexGet(editor, source as PaginationFlowIndex)
+        ? indexGet(editor, source as PagedFlowIndex)
         : null
       : typeof source === 'function'
         ? source()
@@ -143,7 +142,7 @@ export const hasInlineFlowInsertions = (
     (f.footnoteDefinitionKeys.size > 0 ||
       f.blockFootnotes.size > 0 ||
       f.markers.length > 0 ||
-      (f.legacyFootnotes && f.legacyFootnotes.length > 0))
+      f.legacyFootnotes?.length)
   );
 
 export function extractDirtyTopLevelIndicesFromCommit(
@@ -171,9 +170,7 @@ export function extractDirtyTopLevelIndicesFromCommit(
     } else {
       const stepRoot =
         'root' in step && step.root !== undefined ? step.root : 'main';
-      if (stepRoot !== targetRoot) {
-        continue;
-      }
+      if (stepRoot !== targetRoot) continue;
       if (
         step.kind === 'spliceText' ||
         step.kind === 'setLeafMarks' ||

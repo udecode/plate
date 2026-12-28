@@ -270,6 +270,15 @@ export const getStandardBlockPropertyDocxMappings = (
         },
       ];
     }
+    case 'page_break': {
+      return [
+        {
+          decode: () => ({ children: [{ text: '' }], type }),
+          encode: () => ({ kind: 'pageBreak' }),
+          node: 'pageBreak',
+        },
+      ];
+    }
     case 'codeBlock': {
       return [
         {

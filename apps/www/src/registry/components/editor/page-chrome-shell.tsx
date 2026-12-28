@@ -29,6 +29,7 @@ import {
   BaseSectionBreakPlugin,
   BaseTableOfCaptionsPlugin,
   PAGE_CHROME_PRINT_CSS,
+  PageBreakPlugin,
   getCaptionBookmark,
   getCaptionNumber,
   readPageChromeIndex,
@@ -167,6 +168,31 @@ export function StoryPreview({
         );
       })}
     </div>
+  );
+}
+
+export function PageBreakStatic(
+  props: EditorElementProps<typeof PageBreakPlugin>
+) {
+  return (
+    <EditorElement
+      {...props}
+      className="my-4 print:my-0"
+      data-editor-page-break="true"
+      data-editor-page-break-after="true"
+      style={{ breakAfter: 'page' }}
+    >
+      <div
+        className="flex items-center gap-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase print:hidden"
+        contentEditable={false}
+        data-slot="page-break"
+      >
+        <span className="h-px flex-1 border-t border-dashed" />
+        Page break
+        <span className="h-px flex-1 border-t border-dashed" />
+      </div>
+      {props.children}
+    </EditorElement>
   );
 }
 
@@ -407,6 +433,7 @@ export function PageChromeStatic({
 
 export const BasePageChromeStaticKit = [
   BaseSectionBreakPlugin.configure({ component: SectionBreakStatic }),
+  PageBreakPlugin.configure({ component: PageBreakStatic }),
   BasePageFlowPlugin,
   BaseBookmarkPlugin,
   BaseInlineCaptionPlugin.configure({ component: InlineCaptionStatic }),

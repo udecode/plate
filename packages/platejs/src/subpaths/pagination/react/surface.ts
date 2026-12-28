@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 
 import {
+  formatPaginationPrintCss,
   type PageFlowSource,
   type PageInsertionBudget,
   type PageLayoutSnapshot,
@@ -31,6 +32,7 @@ import {
   sameLayoutIntrospector,
   samePageLayoutSnapshot,
 } from './stores';
+import { attachPaginationPrintStyle } from './stylesheets';
 import {
   useChromeBandInsets,
   useFitContainerLayout,
@@ -65,6 +67,7 @@ export function PaginationSurface({
   flow,
   page: pageProp,
   pageGap: pageGapProp,
+  printPageRule = true,
   renderFooter,
   renderFootnotes,
   renderHeader,
@@ -241,6 +244,17 @@ export function PaginationSurface({
     publish,
     settings,
   ]);
+
+  const printCss = useMemo(
+    () => (enabled && printPageRule ? formatPaginationPrintCss(settings) : ''),
+    [enabled, printPageRule, settings]
+  );
+  useIsomorphicLayoutEffect(() => {
+    if (!printCss) return undefined;
+    const ownerDoc =
+      mountedHost?.ownerDocument ?? surfaceRef.current?.ownerDocument ?? null;
+    return attachPaginationPrintStyle(ownerDoc, printCss);
+  }, [mountedHost, printCss]);
 
   const totalHeight = totalPagesHeight(pages, metrics);
   const surfaceWidth = useMemo(

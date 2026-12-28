@@ -140,6 +140,7 @@ export type PaginationSurfaceProps = Omit<
     flow?: PageFlowSource | PagedFlowIndex;
     page?: PageSettingsSource;
     pageGap?: number;
+    printPageRule?: boolean;
     renderFooter?: (props: PaginationRenderPageProps) => ReactNode;
     renderFootnotes?: (props: PaginationRenderFootnotesProps) => ReactNode;
     renderHeader?: (props: PaginationRenderPageProps) => ReactNode;

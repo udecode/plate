@@ -1,5 +1,6 @@
 export {
   DEFAULT_PAGE_SETTINGS,
+  formatCssPageSize,
   type PageColumns,
   type PageMargins,
   type PageNumbering,
@@ -13,7 +14,6 @@ export {
   normalizePageNumbering,
   projectPageSections,
   resolveBlockSectionIndex,
-  resolvePageMetrics,
   resolvePageNumberDisplay,
   resolveSectionPageMetrics,
   resolveSectionStoryRoots,

@@ -132,12 +132,14 @@ export {
 } from '../../../features/basic-styles/marks';
 export {
   pageFlowClear,
+  pageFlowColumnBreakBefore,
   pageFlowKeepLinesTogether,
   pageFlowKeepWithNext,
   pageFlowPageBreakAfter,
   pageFlowPageBreakBefore,
   pageFlowRead,
   type PageFlowReadValue,
+  pageFlowSetColumnBreakBefore,
   pageFlowSetKeepLinesTogether,
   pageFlowSetKeepWithNext,
   pageFlowSetPageBreakAfter,

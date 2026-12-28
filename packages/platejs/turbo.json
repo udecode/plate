@@ -2768,6 +2768,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:test-files:pagination-core": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/pagination/**",
+        "test/pagination/**",
+        "test/pagination.*",
+        "test/pagination-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:test-files:pagination-react": {
       "cache": true,
       "dependsOn": [],
@@ -3195,6 +3207,7 @@
         "test:partition:mention",
         "test:partition:migrations",
         "test:partition:non-printing",
+        "test:partition:pagination-core",
         "test:partition:pagination-react",
         "test:partition:react",
         "test:partition:react-core",
@@ -5309,6 +5322,32 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:pagination-core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:lock",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/pagination/**",
+        "test/pagination/**",
+        "test/pagination.*",
+        "test/pagination-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:pagination-react": {
       "cache": true,
       "dependsOn": [
@@ -6708,6 +6747,7 @@
         "source-hash:test-files:docx-import",
         "source-hash:test-files:docx-paste",
         "source-hash:test-files:math",
+        "source-hash:test-files:pagination-core",
         "source-hash:test-files:pagination-react",
         "source-hash:test-files:table",
         "source-hash:test-files:table-react",

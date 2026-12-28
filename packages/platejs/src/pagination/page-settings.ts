@@ -316,17 +316,17 @@ const isPagePreset = (v: unknown): v is PagePreset =>
 const PAGE_PRESET_SIZES: Readonly<
   Record<PagePreset, Readonly<{ height: number; width: number }>>
 > = Object.freeze({
-  a3: Object.freeze({ height: 1587, width: 1123 }),
-  a4: Object.freeze({ height: 1123, width: 794 }),
-  a5: Object.freeze({ height: 794, width: 559 }),
-  b4: Object.freeze({ height: 1334, width: 945 }),
-  b5: Object.freeze({ height: 945, width: 665 }),
-  executive: Object.freeze({ height: 1008, width: 696 }),
-  folio: Object.freeze({ height: 1248, width: 816 }),
-  legal: Object.freeze({ height: 1344, width: 816 }),
-  letter: Object.freeze({ height: 1056, width: 816 }),
-  statement: Object.freeze({ height: 816, width: 528 }),
-  tabloid: Object.freeze({ height: 1632, width: 1056 }),
+  a3: { height: 1587, width: 1123 },
+  a4: { height: 1123, width: 794 },
+  a5: { height: 794, width: 559 },
+  b4: { height: 1334, width: 945 },
+  b5: { height: 945, width: 665 },
+  executive: { height: 1008, width: 696 },
+  folio: { height: 1248, width: 816 },
+  legal: { height: 1344, width: 816 },
+  letter: { height: 1056, width: 816 },
+  statement: { height: 816, width: 528 },
+  tabloid: { height: 1632, width: 1056 },
 });
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -514,29 +514,24 @@ export const resolvePageNumberDisplay = (
   const position: PageNumberPosition = s?.position ?? d?.position ?? 'footer';
   const showOnFirstPage = s?.showOnFirstPage ?? d?.showOnFirstPage ?? true;
   const startAt = s?.startAt ?? d?.startAt ?? 1;
-  if (!showOnFirstPage && input.sectionPageIndex === 0) {
-    return {
-      pageCount: input.pageCount,
-      pageNumber: null,
-      position,
-      showOnFirstPage,
-      startAt,
-    };
-  }
   const pageNumber =
-    typeof input.displayPageNumber === 'number'
-      ? input.displayPageNumber
-      : input.pages &&
-          input.pageIndex >= 0 &&
-          input.pageIndex < input.pages.length
-        ? (computeDisplayPageNumbers(input.pages, input.pageSettings)[
-            input.pageIndex
-          ] ?? startAt + input.pageIndex)
-        : startAt +
-          Math.max(
-            0,
-            s?.startAt !== undefined ? input.sectionPageIndex : input.pageIndex
-          );
+    !showOnFirstPage && input.sectionPageIndex === 0
+      ? null
+      : typeof input.displayPageNumber === 'number'
+        ? input.displayPageNumber
+        : input.pages &&
+            input.pageIndex >= 0 &&
+            input.pageIndex < input.pages.length
+          ? (computeDisplayPageNumbers(input.pages, input.pageSettings)[
+              input.pageIndex
+            ] ?? startAt + input.pageIndex)
+          : startAt +
+            Math.max(
+              0,
+              s?.startAt !== undefined
+                ? input.sectionPageIndex
+                : input.pageIndex
+            );
   return {
     pageCount: input.pageCount,
     pageNumber,
@@ -551,35 +546,32 @@ export const normalizePageNumbering = (
   v: unknown
 ): PageNumbering | undefined => {
   if (!isRecord(v)) return undefined;
-  const out: {
-    position?: PageNumberPosition;
-    showOnFirstPage?: boolean;
-    startAt?: number;
-  } = {};
-  if (v.position === 'header' || v.position === 'footer') {
-    out.position = v.position;
-  }
-  if (typeof v.showOnFirstPage === 'boolean') {
-    out.showOnFirstPage = v.showOnFirstPage;
-  }
-  if (typeof v.startAt === 'number' && Number.isFinite(v.startAt)) {
-    out.startAt = Math.min(99_999, Math.max(0, Math.floor(v.startAt)));
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
+  const out = compact({
+    position:
+      v.position === 'header' || v.position === 'footer'
+        ? v.position
+        : undefined,
+    showOnFirstPage:
+      typeof v.showOnFirstPage === 'boolean' ? v.showOnFirstPage : undefined,
+    startAt:
+      typeof v.startAt === 'number' && Number.isFinite(v.startAt)
+        ? Math.min(99_999, Math.max(0, Math.floor(v.startAt)))
+        : undefined,
+  });
+  return Object.keys(out).length > 0 ? (out as PageNumbering) : undefined;
 };
 
-const tryMargins = (v: unknown): PageMargins | undefined => {
-  if (isNonNeg(v)) return v;
-  if (!isRecord(v) || ![v.bottom, v.left, v.right, v.top].every(isNonNeg)) {
-    return undefined;
-  }
-  return {
-    bottom: v.bottom as number,
-    left: v.left as number,
-    right: v.right as number,
-    top: v.top as number,
-  };
-};
+const tryMargins = (v: unknown): PageMargins | undefined =>
+  isNonNeg(v)
+    ? v
+    : isRecord(v) && [v.bottom, v.left, v.right, v.top].every(isNonNeg)
+      ? {
+          bottom: v.bottom as number,
+          left: v.left as number,
+          right: v.right as number,
+          top: v.top as number,
+        }
+      : undefined;
 const tryColumns = (v: unknown): PageColumns | undefined =>
   isRecord(v) &&
   typeof v.count === 'number' &&
@@ -595,76 +587,72 @@ const tryColumns = (v: unknown): PageColumns | undefined =>
     : undefined;
 const tryRoots = (v: unknown): PageStoryRoots | undefined => {
   if (!isRecord(v)) return undefined;
-  const out: { default?: string; even?: string; first?: string } = {};
-  for (const k of ['default', 'even', 'first'] as const) {
-    if (typeof v[k] === 'string' && v[k].trim()) out[k] = v[k].trim();
-  }
+  const out = compact({
+    default:
+      typeof v.default === 'string' && v.default.trim()
+        ? v.default.trim()
+        : undefined,
+    even:
+      typeof v.even === 'string' && v.even.trim() ? v.even.trim() : undefined,
+    first:
+      typeof v.first === 'string' && v.first.trim()
+        ? v.first.trim()
+        : undefined,
+  });
   return Object.keys(out).length > 0 ? out : undefined;
 };
+
+const compact = <T extends Record<string, unknown>>(obj: T): T =>
+  Object.fromEntries(
+    Object.entries(obj).filter(([, v]) => v !== undefined)
+  ) as T;
+
+const mergeStoryRoots = (
+  fallback?: PageStoryRoots,
+  own?: PageStoryRoots
+): PageStoryRoots | undefined =>
+  own && fallback ? { ...fallback, ...own } : (own ?? fallback);
+
+const BREAK_TYPES = new Set(['continuous', 'evenPage', 'nextPage', 'oddPage']);
 
 /** Safely decodes an unknown value into `PageSectionSettings`, or null if invalid. */
 export const tryDecodePageSectionSettings = (
   raw: unknown
 ): PageSectionSettings | null => {
   if (!isRecord(raw)) return null;
-  const breakType =
-    raw.breakType === 'continuous' ||
-    raw.breakType === 'evenPage' ||
-    raw.breakType === 'nextPage' ||
-    raw.breakType === 'oddPage'
-      ? raw.breakType
-      : undefined;
-  const size =
-    isRecord(raw.size) && isPos(raw.size.widthPx) && isPos(raw.size.heightPx)
-      ? { heightPx: raw.size.heightPx, widthPx: raw.size.widthPx }
-      : undefined;
-  const afterBlockIndex =
-    typeof raw.afterBlockIndex === 'number' &&
-    Number.isSafeInteger(raw.afterBlockIndex) &&
-    raw.afterBlockIndex >= -1
-      ? raw.afterBlockIndex
-      : undefined;
-  const columns = tryColumns(raw.columns);
-  const footerRoots = tryRoots(raw.footerRoots);
-  const headerRoots = tryRoots(raw.headerRoots);
-  const margins = tryMargins(raw.margins);
-  const orientation =
-    raw.orientation === 'portrait' || raw.orientation === 'landscape'
-      ? raw.orientation
-      : undefined;
-  const pageNumbering = normalizePageNumbering(raw.pageNumbering);
-  const preset = isPagePreset(raw.preset) ? raw.preset : undefined;
-  const headerMarginPx =
-    isNonNeg(raw.headerMarginPx) && raw.headerMarginPx <= 288
-      ? raw.headerMarginPx
-      : undefined;
-  const footerMarginPx =
-    isNonNeg(raw.footerMarginPx) && raw.footerMarginPx <= 288
-      ? raw.footerMarginPx
-      : undefined;
-  return {
-    ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
-    ...(breakType ? { breakType } : {}),
-    ...(columns ? { columns } : {}),
-    ...(typeof raw.differentFirstPage === 'boolean'
-      ? { differentFirstPage: raw.differentFirstPage }
-      : {}),
-    ...(footerMarginPx !== undefined ? { footerMarginPx } : {}),
-    ...(footerRoots ? { footerRoots } : {}),
-    ...(headerMarginPx !== undefined ? { headerMarginPx } : {}),
-    ...(headerRoots ? { headerRoots } : {}),
-    ...(typeof raw.linkFooterToPrevious === 'boolean'
-      ? { linkFooterToPrevious: raw.linkFooterToPrevious }
-      : {}),
-    ...(typeof raw.linkHeaderToPrevious === 'boolean'
-      ? { linkHeaderToPrevious: raw.linkHeaderToPrevious }
-      : {}),
-    ...(margins !== undefined ? { margins } : {}),
-    ...(orientation ? { orientation } : {}),
-    ...(pageNumbering ? { pageNumbering } : {}),
-    ...(preset ? { preset } : {}),
-    ...(size ? { size } : {}),
-  };
+  const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+  const band = (v: unknown) => (isNonNeg(v) && v <= 288 ? v : undefined);
+  return compact({
+    afterBlockIndex:
+      typeof raw.afterBlockIndex === 'number' &&
+      Number.isSafeInteger(raw.afterBlockIndex) &&
+      raw.afterBlockIndex >= -1
+        ? raw.afterBlockIndex
+        : undefined,
+    breakType:
+      typeof raw.breakType === 'string' && BREAK_TYPES.has(raw.breakType)
+        ? (raw.breakType as PageSectionBreak)
+        : undefined,
+    columns: tryColumns(raw.columns),
+    differentFirstPage: bool(raw.differentFirstPage),
+    footerMarginPx: band(raw.footerMarginPx),
+    footerRoots: tryRoots(raw.footerRoots),
+    headerMarginPx: band(raw.headerMarginPx),
+    headerRoots: tryRoots(raw.headerRoots),
+    linkFooterToPrevious: bool(raw.linkFooterToPrevious),
+    linkHeaderToPrevious: bool(raw.linkHeaderToPrevious),
+    margins: tryMargins(raw.margins),
+    orientation:
+      raw.orientation === 'portrait' || raw.orientation === 'landscape'
+        ? raw.orientation
+        : undefined,
+    pageNumbering: normalizePageNumbering(raw.pageNumbering),
+    preset: isPagePreset(raw.preset) ? raw.preset : undefined,
+    size:
+      isRecord(raw.size) && isPos(raw.size.widthPx) && isPos(raw.size.heightPx)
+        ? { heightPx: raw.size.heightPx, widthPx: raw.size.widthPx }
+        : undefined,
+  }) as PageSectionSettings;
 };
 
 /** Safely decodes an unknown value into `PageSettings`, or null if invalid. */
@@ -672,36 +660,31 @@ export const tryDecodePageSettings = (raw: unknown): PageSettings | null => {
   if (!isRecord(raw)) return null;
   const preset = isPagePreset(raw.preset) ? raw.preset : null;
   const margins = tryMargins(raw.margins);
-  if (!preset || margins === undefined) return null;
-  const base = tryDecodePageSectionSettings(raw);
+  const base =
+    preset && margins !== undefined ? tryDecodePageSectionSettings(raw) : null;
+  if (!preset || margins === undefined || !base) return null;
   const sections = Array.isArray(raw.sections)
     ? raw.sections
         .map(tryDecodePageSectionSettings)
         .filter((s): s is PageSectionSettings => s !== null)
     : undefined;
-  return {
-    ...(base?.columns ? { columns: base.columns } : {}),
-    ...(typeof raw.differentFirstPage === 'boolean'
-      ? { differentFirstPage: raw.differentFirstPage }
-      : {}),
-    ...(typeof raw.differentOddEven === 'boolean'
-      ? { differentOddEven: raw.differentOddEven }
-      : {}),
-    ...(base?.footerMarginPx !== undefined
-      ? { footerMarginPx: base.footerMarginPx }
-      : {}),
-    ...(base?.footerRoots ? { footerRoots: base.footerRoots } : {}),
-    ...(base?.headerMarginPx !== undefined
-      ? { headerMarginPx: base.headerMarginPx }
-      : {}),
-    ...(base?.headerRoots ? { headerRoots: base.headerRoots } : {}),
+  const {
+    afterBlockIndex: _a,
+    breakType: _b,
+    linkFooterToPrevious: _lf,
+    linkHeaderToPrevious: _lh,
+    ...rest
+  } = base;
+  return compact({
+    ...rest,
+    differentOddEven:
+      typeof raw.differentOddEven === 'boolean'
+        ? raw.differentOddEven
+        : undefined,
     margins,
-    ...(base?.orientation ? { orientation: base.orientation } : {}),
-    ...(base?.pageNumbering ? { pageNumbering: base.pageNumbering } : {}),
     preset,
-    ...(sections?.length ? { sections } : {}),
-    ...(base?.size ? { size: base.size } : {}),
-  };
+    sections: sections?.length ? sections : undefined,
+  });
 };
 
 /** Decodes an unknown value into `PageSettings`, throwing on invalid input. */
@@ -750,81 +733,76 @@ export const projectPageSections = (
     Readonly<{ blockIndex: number; override?: PageSectionOverride | null }>
   >
 ): readonly PageSectionSettings[] => {
+  const inhNum = base.pageNumbering
+    ? compact({
+        position: base.pageNumbering.position,
+        showOnFirstPage: base.pageNumbering.showOnFirstPage,
+      })
+    : undefined;
+  const pickRoots = (
+    own: PageStoryRoots | undefined,
+    link: boolean | undefined,
+    baseRoots: PageStoryRoots | undefined,
+    prevRoots: PageStoryRoots | undefined,
+    isFollow?: boolean
+  ) =>
+    !isFollow
+      ? mergeStoryRoots(baseRoots, own)
+      : link === false
+        ? own
+        : mergeStoryRoots(prevRoots, own);
   const mergeSec = (
     cur?: PageSectionOverride | null,
     afterBlockIndex?: number,
     isFollow?: boolean,
     prev?: PageSectionSettings
-  ): PageSectionSettings => {
-    const inhNum = base.pageNumbering
-      ? {
-          ...(base.pageNumbering.position
-            ? { position: base.pageNumbering.position }
-            : {}),
-          ...(base.pageNumbering.showOnFirstPage !== undefined
-            ? { showOnFirstPage: base.pageNumbering.showOnFirstPage }
-            : {}),
-        }
-      : undefined;
-    const cols = cur?.columns ?? base.columns;
-    const diffFirst = cur?.differentFirstPage ?? base.differentFirstPage;
-    const linkHeader = cur?.linkHeaderToPrevious;
-    const linkFooter = cur?.linkFooterToPrevious;
-    const mergeStoryRoots = (
-      fallback?: PageStoryRoots,
-      own?: PageStoryRoots
-    ): PageStoryRoots | undefined =>
-      own && fallback ? { ...fallback, ...own } : (own ?? fallback);
-    const fRoots = !isFollow
-      ? mergeStoryRoots(base.footerRoots, cur?.footerRoots)
-      : linkFooter === false
-        ? cur?.footerRoots
-        : mergeStoryRoots(prev?.footerRoots, cur?.footerRoots);
-    const hRoots = !isFollow
-      ? mergeStoryRoots(base.headerRoots, cur?.headerRoots)
-      : linkHeader === false
-        ? cur?.headerRoots
-        : mergeStoryRoots(prev?.headerRoots, cur?.headerRoots);
-    const headerMarginPx = cur?.headerMarginPx ?? base.headerMarginPx;
-    const footerMarginPx = cur?.footerMarginPx ?? base.footerMarginPx;
-    const orient = cur?.orientation ?? base.orientation;
-    const sz = cur?.size ?? base.size;
-    const pNum = cur?.pageNumbering ?? (isFollow ? inhNum : base.pageNumbering);
-    return {
-      ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
-      ...(isFollow ? { breakType: cur?.breakType ?? 'nextPage' } : {}),
-      ...(cols ? { columns: cols } : {}),
-      ...(diffFirst !== undefined ? { differentFirstPage: diffFirst } : {}),
-      ...(footerMarginPx !== undefined ? { footerMarginPx } : {}),
-      ...(fRoots ? { footerRoots: fRoots } : {}),
-      ...(headerMarginPx !== undefined ? { headerMarginPx } : {}),
-      ...(hRoots ? { headerRoots: hRoots } : {}),
-      ...(linkFooter !== undefined ? { linkFooterToPrevious: linkFooter } : {}),
-      ...(linkHeader !== undefined ? { linkHeaderToPrevious: linkHeader } : {}),
+  ): PageSectionSettings =>
+    compact({
+      afterBlockIndex,
+      breakType: isFollow ? (cur?.breakType ?? 'nextPage') : undefined,
+      columns: cur?.columns ?? base.columns,
+      differentFirstPage: cur?.differentFirstPage ?? base.differentFirstPage,
+      footerMarginPx: cur?.footerMarginPx ?? base.footerMarginPx,
+      footerRoots: pickRoots(
+        cur?.footerRoots,
+        cur?.linkFooterToPrevious,
+        base.footerRoots,
+        prev?.footerRoots,
+        isFollow
+      ),
+      headerMarginPx: cur?.headerMarginPx ?? base.headerMarginPx,
+      headerRoots: pickRoots(
+        cur?.headerRoots,
+        cur?.linkHeaderToPrevious,
+        base.headerRoots,
+        prev?.headerRoots,
+        isFollow
+      ),
+      linkFooterToPrevious: cur?.linkFooterToPrevious,
+      linkHeaderToPrevious: cur?.linkHeaderToPrevious,
       margins: cur?.margins ?? base.margins,
-      ...(orient ? { orientation: orient } : {}),
-      ...(pNum ? { pageNumbering: pNum } : {}),
+      orientation: cur?.orientation ?? base.orientation,
+      pageNumbering:
+        cur?.pageNumbering ?? (isFollow ? inhNum : base.pageNumbering),
       preset: cur?.preset ?? base.preset,
-      ...(sz ? { size: sz } : {}),
-    };
-  };
+      size: cur?.size ?? base.size,
+    });
   if (breaks.length === 0) {
     if (!base.sections?.length) return [mergeSec()];
-    const normalized: PageSectionSettings[] = [];
+    const out: PageSectionSettings[] = [];
     for (let i = 0; i < base.sections.length; i += 1) {
       const s = base.sections[i];
-      normalized.push(
-        mergeSec(s, s?.afterBlockIndex, i > 0, normalized.at(-1))
-      );
+      out.push(mergeSec(s, s?.afterBlockIndex, i > 0, out.at(-1)));
     }
-    return normalized;
+    return out;
   }
   const out: PageSectionSettings[] = [
     mergeSec(undefined, breaks[0].blockIndex, false),
   ];
   for (let i = 0; i < breaks.length; i += 1) {
-    const b = breaks[i];
-    out.push(mergeSec(b.override, breaks[i + 1]?.blockIndex, true, out.at(-1)));
+    out.push(
+      mergeSec(breaks[i].override, breaks[i + 1]?.blockIndex, true, out.at(-1))
+    );
   }
   return out;
 };
@@ -833,40 +811,32 @@ export const projectPageSections = (
 export const resolveSectionStoryRoots = (
   settings: PageSettings,
   sectionIndex: number
-): Readonly<{
-  footerRoots?: PageStoryRoots;
-  headerRoots?: PageStoryRoots;
-}> => {
+): Readonly<{ footerRoots?: PageStoryRoots; headerRoots?: PageStoryRoots }> => {
   const { sections } = settings;
+  let { footerRoots, headerRoots } = settings;
   if (!sections?.length || sectionIndex < 0) {
-    return {
-      footerRoots: settings.footerRoots,
-      headerRoots: settings.headerRoots,
-    };
+    return { footerRoots, headerRoots };
   }
-  const mergeStoryRoots = (
-    fallback?: PageStoryRoots,
-    own?: PageStoryRoots
-  ): PageStoryRoots | undefined =>
-    own && fallback ? { ...fallback, ...own } : (own ?? fallback);
-  const limit = Math.min(sectionIndex, sections.length - 1);
-  let headerRoots: PageStoryRoots | undefined = settings.headerRoots;
-  let footerRoots: PageStoryRoots | undefined = settings.footerRoots;
-  for (let i = 0; i <= limit; i += 1) {
+  const step = (
+    i: number,
+    prev: PageStoryRoots | undefined,
+    own: PageStoryRoots | undefined,
+    link: boolean | undefined
+  ) => (i > 0 && link === false ? own : mergeStoryRoots(prev, own));
+  for (let i = 0; i <= Math.min(sectionIndex, sections.length - 1); i += 1) {
     const sec = sections[i];
-    if (i === 0) {
-      headerRoots = mergeStoryRoots(settings.headerRoots, sec?.headerRoots);
-      footerRoots = mergeStoryRoots(settings.footerRoots, sec?.footerRoots);
-    } else {
-      headerRoots =
-        sec?.linkHeaderToPrevious === false
-          ? sec.headerRoots
-          : mergeStoryRoots(headerRoots, sec?.headerRoots);
-      footerRoots =
-        sec?.linkFooterToPrevious === false
-          ? sec.footerRoots
-          : mergeStoryRoots(footerRoots, sec?.footerRoots);
-    }
+    headerRoots = step(
+      i,
+      headerRoots,
+      sec?.headerRoots,
+      sec?.linkHeaderToPrevious
+    );
+    footerRoots = step(
+      i,
+      footerRoots,
+      sec?.footerRoots,
+      sec?.linkFooterToPrevious
+    );
   }
   return { footerRoots, headerRoots };
 };

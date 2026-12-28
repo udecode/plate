@@ -252,6 +252,7 @@ export type DocxImportTarget<V extends Value> = Readonly<{
   hasAuthored: boolean;
   hasFootnotes: boolean;
   hasMention: boolean;
+  hasPageBreak: boolean;
   hasPageLayout: boolean;
   hasTable: boolean;
   hasToc: boolean;

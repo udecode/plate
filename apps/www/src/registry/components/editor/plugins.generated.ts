@@ -38,6 +38,7 @@ export interface CodeBlockText extends TextNode {
 export interface AudioElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "audio";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -60,6 +61,7 @@ export interface AudioElement extends ElementNode {
 export interface BlockquoteElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "blockquote";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -82,6 +84,7 @@ export interface CalloutElement extends ElementNode {
   readonly type: "callout";
   readonly actions?: EditorJsonValue;
   readonly backgroundColor?: string;
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly icon?: string;
   readonly indent?: number;
@@ -104,6 +107,7 @@ export interface CalloutElement extends ElementNode {
 export interface CodeBlockElement extends ElementNode {
   readonly children: readonly (CodeBlockText)[];
   readonly type: "codeBlock";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -124,6 +128,7 @@ export interface CodeBlockElement extends ElementNode {
 export interface ColumnElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "column";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -144,6 +149,7 @@ export interface ColumnElement extends ElementNode {
 export interface ColumnGroupElement extends ElementNode {
   readonly children: readonly (ColumnElement)[];
   readonly type: "columnGroup";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -164,6 +170,7 @@ export interface ColumnGroupElement extends ElementNode {
 export interface DateElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "date";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -184,6 +191,7 @@ export interface DateElement extends ElementNode {
 export interface DetailsElement extends ElementNode {
   readonly children: readonly [DetailsSummaryElement, ...(AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[]];
   readonly type: "details";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -204,6 +212,7 @@ export interface DetailsElement extends ElementNode {
 export interface EquationElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "equation";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -225,6 +234,7 @@ export interface EquationElement extends ElementNode {
 export interface FileElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "file";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -247,6 +257,7 @@ export interface FileElement extends ElementNode {
 export interface FootnoteDefinitionElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "footnoteDefinition";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -267,6 +278,7 @@ export interface FootnoteDefinitionElement extends ElementNode {
 export interface FootnoteElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "footnoteReference";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -287,6 +299,7 @@ export interface FootnoteElement extends ElementNode {
 export interface HeadingElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "heading";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -308,6 +321,7 @@ export interface HeadingElement extends ElementNode {
 export interface HorizontalRuleElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "horizontalRule";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -329,6 +343,7 @@ export interface ImageElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "image";
   readonly alt?: string;
+  readonly columnBreakBefore?: boolean;
   readonly crop?: EditorJsonValue;
   readonly firstLineIndent?: number;
   readonly focus?: EditorJsonValue;
@@ -359,6 +374,7 @@ export interface ImageElement extends ElementNode {
 export interface InlineEquationElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "inlineEquation";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -379,6 +395,7 @@ export interface InlineEquationElement extends ElementNode {
 export interface LinkElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "link";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -398,6 +415,7 @@ export interface LinkElement extends ElementNode {
 export interface MediaEmbedElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "mediaEmbed";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -421,6 +439,7 @@ export interface MediaEmbedElement extends ElementNode {
 export interface MentionElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "mention";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -444,6 +463,7 @@ export interface MentionElement extends ElementNode {
 export interface ParagraphElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "paragraph";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -465,6 +485,7 @@ export interface ParagraphElement extends ElementNode {
 export interface DetailsSummaryElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "summary";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -484,6 +505,7 @@ export interface DetailsSummaryElement extends ElementNode {
 export interface TableElement extends ElementNode {
   readonly children: readonly (TableRowElement)[];
   readonly type: "table";
+  readonly columnBreakBefore?: boolean;
   readonly columnWidths?: EditorJsonValue;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
@@ -507,6 +529,7 @@ export interface TableCellElement extends ElementNode {
   readonly type: "tableCell";
   readonly borders?: EditorJsonValue;
   readonly colSpan?: number;
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -527,6 +550,7 @@ export interface TableCellElement extends ElementNode {
 export interface TableRowElement extends ElementNode {
   readonly children: readonly (TableCellElement)[];
   readonly type: "tableRow";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
@@ -546,6 +570,7 @@ export interface TableRowElement extends ElementNode {
 export interface TocElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "toc";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -566,6 +591,7 @@ export interface TocElement extends ElementNode {
 export interface UploadElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "upload";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;
@@ -587,6 +613,7 @@ export interface UploadElement extends ElementNode {
 export interface VideoElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "video";
+  readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
   readonly indentEnd?: number;

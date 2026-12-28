@@ -22,6 +22,7 @@ export type PageFlowTargetOptions = {
 
 /** Pagination flow flags read from the active block. */
 export interface PageFlowReadValue {
+  readonly columnBreakBefore?: boolean;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
   readonly pageBreakAfter?: boolean;
@@ -72,6 +73,7 @@ const writePageFlowProps = (
 const setPageFlowProp = (
   target: Editor | Transaction,
   prop:
+    | 'columnBreakBefore'
     | 'keepLinesTogether'
     | 'keepWithNext'
     | 'pageBreakAfter'
@@ -107,6 +109,7 @@ export const pageFlowClear = (
   writePageFlowProps(
     target,
     {
+      columnBreakBefore: undefined,
       keepLinesTogether: undefined,
       keepWithNext: undefined,
       pageBreakAfter: undefined,
@@ -115,6 +118,14 @@ export const pageFlowClear = (
     },
     opts
   );
+
+/** Sets or clears `columnBreakBefore` on the targeted or selected blocks of `target`. */
+export const pageFlowSetColumnBreakBefore = (
+  target: Editor | Transaction,
+  columnBreakBefore: boolean | null,
+  opts?: PageFlowTargetOptions
+): boolean =>
+  setPageFlowProp(target, 'columnBreakBefore', columnBreakBefore, opts);
 
 /** Sets or clears `keepLinesTogether` on the targeted or selected blocks of `target`. */
 export const pageFlowSetKeepLinesTogether = (
@@ -156,6 +167,9 @@ export const pageFlowSetWidowControl = (
 export const pageFlowRead = (editor: Editor): PageFlowReadValue => {
   const b = readActivePageFlowBlock(editor);
   return {
+    ...(typeof b?.columnBreakBefore === 'boolean'
+      ? { columnBreakBefore: b.columnBreakBefore }
+      : {}),
     ...(typeof b?.keepLinesTogether === 'boolean'
       ? { keepLinesTogether: b.keepLinesTogether }
       : {}),
@@ -173,6 +187,10 @@ export const pageFlowRead = (editor: Editor): PageFlowReadValue => {
       : {}),
   };
 };
+
+/** Returns whether `columnBreakBefore` is enabled on the current block of `editor`. */
+export const pageFlowColumnBreakBefore = (editor: Editor): boolean =>
+  Boolean(readActivePageFlowBlock(editor)?.columnBreakBefore);
 
 /** Returns whether `keepLinesTogether` is enabled on the current block of `editor`. */
 export const pageFlowKeepLinesTogether = (editor: Editor): boolean =>
@@ -202,6 +220,7 @@ export const PageFlowPlugin =
       schemaContribution(
         {
           properties: {
+            columnBreakBefore: { kind: 'boolean' },
             keepLinesTogether: { kind: 'boolean' },
             keepWithNext: { kind: 'boolean' },
             pageBreakAfter: { kind: 'boolean' },
@@ -223,6 +242,14 @@ export const PageFlowPlugin =
             }) => {
               if (!element) return undefined;
               const out: Record<string, unknown> = {};
+              if (element.columnBreakBefore !== undefined) {
+                out['data-editor-column-break-before'] =
+                  typeof element.columnBreakBefore === 'boolean' ||
+                  typeof element.columnBreakBefore === 'number' ||
+                  typeof element.columnBreakBefore === 'string'
+                    ? String(element.columnBreakBefore)
+                    : String(Boolean(element.columnBreakBefore));
+              }
               if (element.keepLinesTogether !== undefined) {
                 out['data-editor-keep-lines-together'] =
                   typeof element.keepLinesTogether === 'boolean' ||
@@ -274,6 +301,7 @@ export const PageFlowPlugin =
     ],
     key: 'pageFlow',
     options: {
+      columnBreakBefore: false,
       keepLinesTogether: false,
       keepWithNext: false,
       pageBreakAfter: false,

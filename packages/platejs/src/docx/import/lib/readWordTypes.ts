@@ -230,6 +230,13 @@ export type WordBlockNode =
     }>
   | Readonly<{
       bindingIds?: readonly string[];
+      commentEnds?: readonly string[];
+      commentStarts?: readonly string[];
+      kind: 'pageBreak';
+      revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
+      bindingIds?: readonly string[];
       columnWidthsPx?: readonly number[];
       kind: 'table';
       marginLeftPx?: number;
@@ -297,6 +304,8 @@ export type ReadWordStoryOptions = Readonly<{
   part: string;
   /** Whether a mention plugin will decode recognized Word mention tags into editable nodes. */
   preserveMentions?: boolean;
+  /** Whether a page-break plugin will decode manual `<w:br w:type="page"/>` breaks into void blocks. */
+  preservePageBreaks?: boolean;
   /** Whether a table plugin will keep cell backgrounds (enables contrast against cell fill). */
   preserveTableStyles?: boolean;
   /** Whether a TOC plugin will collapse recognized TOC blocks (suppresses cached-entry property-dropped warnings). */

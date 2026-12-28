@@ -54,6 +54,8 @@ import {
   type PageChromeSectionBreakEntry,
   DEFAULT_PAGE_SETTINGS,
   PAGE_PRESETS,
+  PageBreakPlugin,
+  pageBreakInsert,
   type PageNumberPosition,
   type PageSectionSettings,
   type PageSettings,
@@ -1314,6 +1316,7 @@ function PageChromeMainContent({
         fitToContainer={fitToContainer}
         matchRoot={matchRoot}
         page={page}
+        printPageRule={false}
         renderFooter={(props) => (
           <PageChromeStoryBand area="footer" props={props} />
         )}
@@ -1698,6 +1701,33 @@ export function PageSetupPopover({
   );
 }
 
+export function PageBreakElement(
+  props: EditorElementProps<typeof PageBreakPlugin>
+) {
+  return (
+    <EditorElement
+      {...props}
+      className="group/selected relative my-4 in-data-[editor-paged=true]:my-0 in-data-[editor-paged=true]:h-0 print:my-0"
+      data-editor-page-break="true"
+      data-editor-page-break-after="true"
+      style={{ breakAfter: 'page' }}
+    >
+      <div
+        className="flex items-center gap-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase select-none group-data-[editor-selected=true]/selected:text-foreground in-data-[editor-paged=true]:pointer-events-none in-data-[editor-paged=true]:absolute in-data-[editor-paged=true]:inset-x-0 in-data-[editor-paged=true]:top-0 in-data-[editor-paged=true]:-translate-y-1/2 in-data-[editor-paged=true]:opacity-0 in-data-[editor-paged=true]:group-data-[editor-selected=true]/selected:opacity-100 print:hidden"
+        contentEditable={false}
+        data-slot="page-break"
+      >
+        <span className="h-px flex-1 border-t border-dashed group-data-[editor-selected=true]/selected:border-primary" />
+        <span className="rounded-full border bg-background px-2.5 py-0.5">
+          Page break
+        </span>
+        <span className="h-px flex-1 border-t border-dashed group-data-[editor-selected=true]/selected:border-primary" />
+      </div>
+      {props.children}
+    </EditorElement>
+  );
+}
+
 export function SectionBreakElement(
   props: EditorElementProps<typeof SectionBreakPlugin>
 ) {
@@ -2038,12 +2068,20 @@ export function TableOfCaptionsElement(
   );
 }
 
+export { PageBreakPlugin, pageBreakInsert };
+
 export const PageChromeKit = [
   SectionBreakPlugin,
   nodeView({
     component: SectionBreakElement,
     hydrate: 'eager',
     type: SectionBreakPlugin.key,
+  }),
+  PageBreakPlugin,
+  nodeView({
+    component: PageBreakElement,
+    hydrate: 'eager',
+    type: PageBreakPlugin.key,
   }),
   PageFlowPlugin,
   BookmarkPlugin,

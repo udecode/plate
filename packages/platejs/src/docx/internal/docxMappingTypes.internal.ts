@@ -290,6 +290,7 @@ export type DocxImportBlock =
       props?: DocxImportBlockProps;
     }>
   | Readonly<{ kind: 'horizontalRule' }>
+  | Readonly<{ kind: 'pageBreak' }>
   | Readonly<{
       columnWidthsPx?: readonly number[];
       kind: 'table';

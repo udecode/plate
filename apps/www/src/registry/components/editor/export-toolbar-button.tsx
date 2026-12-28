@@ -23,7 +23,11 @@ import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { HtmlPlugin, htmlSerialize } from 'platejs/html';
 import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
-import { type PageSettings, pageSettingsCodec } from 'platejs/pagination';
+import {
+  formatCssPageSize,
+  type PageSettings,
+  pageSettingsCodec,
+} from 'platejs/pagination';
 import { paginationGetPage } from 'platejs/pagination/react';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
@@ -156,15 +160,28 @@ const formatPrintPageRule = (
   settings: PageSettings | null,
   options: Readonly<{ pageNumber?: boolean; pageSize?: PageSizePreset }> = {}
 ): string => {
-  const explicitSize =
-    options.pageSize === 'a4'
-      ? 'A4'
-      : options.pageSize === 'letter'
-        ? 'letter'
-        : null;
-  const size =
-    explicitSize ??
-    (settings ? (settings.preset === 'a4' ? 'A4' : 'letter') : 'letter');
+  const explicitPreset =
+    options.pageSize && options.pageSize !== 'default'
+      ? options.pageSize
+      : undefined;
+  const size = explicitPreset
+    ? settings?.orientation
+      ? formatCssPageSize({
+          orientation: settings.orientation,
+          preset: explicitPreset,
+        })
+      : explicitPreset === 'a4'
+        ? 'A4'
+        : explicitPreset
+    : settings
+      ? settings.orientation ||
+        settings.size ||
+        (settings.preset !== 'a4' && settings.preset !== 'letter')
+        ? formatCssPageSize(settings)
+        : settings.preset === 'a4'
+          ? 'A4'
+          : 'letter'
+      : 'letter';
   const margins = settings
     ? typeof settings.margins === 'number'
       ? `${settings.margins}px`

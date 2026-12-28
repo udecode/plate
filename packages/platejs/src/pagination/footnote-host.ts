@@ -97,6 +97,15 @@ const EMPTY_FLOW: PagedFlowSnapshot = Object.freeze({
   blocks: new Map<string, PagedFlowBlockHint>(),
 });
 
+const BOOL_HINT_KEYS = [
+  'columnBreakBefore',
+  'keepLinesTogether',
+  'keepWithNext',
+  'layoutDependent',
+  'pageBreakAfter',
+  'pageBreakBefore',
+] as const;
+
 export const sameStringSet = (
   l: ReadonlySet<string> | undefined,
   r: ReadonlySet<string> | undefined
@@ -114,14 +123,9 @@ const sameHint = (
   a === b ||
   Boolean(
     b &&
-    Boolean(a.layoutDependent) === Boolean(b.layoutDependent) &&
-    Boolean(a.pageBreakBefore) === Boolean(b.pageBreakBefore) &&
-    Boolean(a.pageBreakAfter) === Boolean(b.pageBreakAfter) &&
-    Boolean(a.keepWithNext) === Boolean(b.keepWithNext) &&
-    Boolean(a.keepLinesTogether) === Boolean(b.keepLinesTogether) &&
     a.widowControl === b.widowControl &&
-    Boolean(a.columnBreakBefore) === Boolean(b.columnBreakBefore) &&
     a.columnSpan === b.columnSpan &&
+    BOOL_HINT_KEYS.every((k) => Boolean(a[k]) === Boolean(b[k])) &&
     (a.footnotes?.length ?? 0) === (b.footnotes?.length ?? 0) &&
     (a.markers?.length ?? 0) === (b.markers?.length ?? 0) &&
     (!a.footnotes ||
@@ -159,50 +163,33 @@ const mergeHints = (
   a: PagedFlowBlockHint,
   b: PagedFlowBlockHint
 ): PagedFlowBlockHint => {
+  const out: Record<string, unknown> = {};
+  for (const k of BOOL_HINT_KEYS) if (a[k] || b[k]) out[k] = true;
+  const columnSpan = b.columnSpan ?? a.columnSpan;
+  if (columnSpan !== undefined) out.columnSpan = columnSpan;
+  const widowControl = b.widowControl ?? a.widowControl;
+  if (widowControl !== undefined) out.widowControl = widowControl;
   let { footnotes } = a;
-  const incomingNotes = b.footnotes;
-  if (incomingNotes?.length) {
-    if (!footnotes?.length) footnotes = incomingNotes;
+  const { footnotes: incoming } = b;
+  if (incoming?.length) {
+    if (!footnotes?.length) footnotes = incoming;
     else {
       const seen = new Set(footnotes.map((e) => e.definitionKey));
-      const merged = [...footnotes];
-      for (const e of incomingNotes) {
-        if (!seen.has(e.definitionKey)) {
-          seen.add(e.definitionKey);
-          merged.push(e);
-        }
-      }
-      footnotes = Object.freeze(merged);
+      footnotes = Object.freeze([
+        ...footnotes,
+        ...incoming.filter(
+          (e) => !seen.has(e.definitionKey) && seen.add(e.definitionKey)
+        ),
+      ]);
     }
   }
+  if (footnotes) out.footnotes = footnotes;
   const markers =
     a.markers && b.markers
       ? Object.freeze([...a.markers, ...b.markers])
       : (b.markers ?? a.markers);
-  return Object.freeze({
-    ...(a.columnBreakBefore || b.columnBreakBefore
-      ? { columnBreakBefore: true }
-      : {}),
-    ...((b.columnSpan ?? a.columnSpan) !== undefined
-      ? { columnSpan: b.columnSpan ?? a.columnSpan }
-      : {}),
-    ...(footnotes ? { footnotes } : {}),
-    ...(a.keepLinesTogether || b.keepLinesTogether
-      ? { keepLinesTogether: true }
-      : {}),
-    ...(a.keepWithNext || b.keepWithNext ? { keepWithNext: true } : {}),
-    ...(a.layoutDependent || b.layoutDependent
-      ? { layoutDependent: true }
-      : {}),
-    ...(markers ? { markers } : {}),
-    ...(a.pageBreakAfter || b.pageBreakAfter ? { pageBreakAfter: true } : {}),
-    ...(a.pageBreakBefore || b.pageBreakBefore
-      ? { pageBreakBefore: true }
-      : {}),
-    ...((b.widowControl ?? a.widowControl) !== undefined
-      ? { widowControl: b.widowControl ?? a.widowControl }
-      : {}),
-  });
+  if (markers) out.markers = markers;
+  return Object.freeze(out);
 };
 
 type TrieNode<K extends object> = {
@@ -212,11 +199,11 @@ type TrieNode<K extends object> = {
 const COMPOSED_TRIE: TrieNode<PagedFlowIndex> = { children: new WeakMap() };
 const BLOCK_FLOW_TRIE: TrieNode<BlockFlowSource> = { children: new WeakMap() };
 
-function getOrCreateTrie<K extends object>(
+const getOrCreateTrie = <K extends object>(
   root: TrieNode<K>,
   keys: readonly K[],
   create: () => PagedFlowIndex
-): PagedFlowIndex {
+): PagedFlowIndex => {
   let node = root;
   for (const key of keys) {
     let next = node.children.get(key);
@@ -227,7 +214,7 @@ function getOrCreateTrie<K extends object>(
     node = next;
   }
   return (node.index ??= create());
-}
+};
 
 const getComposedFlow = (sources: readonly PagedFlowIndex[]): PagedFlowIndex =>
   getOrCreateTrie(COMPOSED_TRIE, sources, () => {
@@ -289,34 +276,27 @@ const adaptBlockFlowSources = (
             rawKey =
               typeof ctx?.keyOf === 'function' ? ctx.keyOf(node, i) : undefined;
           }
-          const bk = rawKey !== undefined ? String(rawKey) : String(i);
-          const nk = (rawKey ?? String(i)) as NodeKey;
+          const bk = String(rawKey ?? i);
+          const nk = (rawKey ?? bk) as NodeKey;
           for (const src of frozen) {
             const flow = src.flowOf?.(node, nk);
             const notes = src.notesOf?.(node, nk);
             if (!flow && !notes?.length) continue;
-            const inc: PagedFlowBlockHint = {
-              ...(flow?.columnBreakBefore ? { columnBreakBefore: true } : {}),
-              ...(flow?.columnSpan !== undefined
-                ? { columnSpan: flow.columnSpan }
-                : {}),
-              ...(flow?.keepLinesTogether ? { keepLinesTogether: true } : {}),
-              ...(flow?.keepWithNext ? { keepWithNext: true } : {}),
-              ...(flow?.pageBreakAfter ? { pageBreakAfter: true } : {}),
-              ...(flow?.pageBreakBefore ? { pageBreakBefore: true } : {}),
-              ...(flow?.widowControl !== undefined
-                ? { widowControl: flow.widowControl }
-                : {}),
-              ...(notes?.length
-                ? {
-                    footnotes: notes.map((n) => ({
-                      definitionKey: n.id,
-                      id: n.id,
-                      originTextOffset: n.originOffset,
-                    })),
-                  }
-                : {}),
-            };
+            const inc = mergeHints(
+              {},
+              {
+                ...(flow as PagedFlowBlockHint | undefined),
+                ...(notes?.length
+                  ? {
+                      footnotes: notes.map((n) => ({
+                        definitionKey: n.id,
+                        id: n.id,
+                        originTextOffset: n.originOffset,
+                      })),
+                    }
+                  : {}),
+              }
+            );
             const cur = blocks.get(bk);
             blocks.set(bk, cur ? mergeHints(cur, inc) : inc);
           }
@@ -354,11 +334,7 @@ export const resolveContributedPaginationFlow = (
   );
   const bf = collectContributions<BlockFlowSource>(editor, blockFlow.id);
   if (bf.length > 0) sources.push(adaptBlockFlowSources(bf));
-  return sources.length === 0
-    ? undefined
-    : sources.length === 1
-      ? sources[0]
-      : getComposedFlow(sources);
+  return sources.length <= 1 ? sources[0] : getComposedFlow(sources);
 };
 
 /** Resolves the active paged footnotes renderer contributed by installed plugins. */
@@ -370,24 +346,21 @@ export const resolveContributedFootnotesRenderer = (
     'pagination-footnotes-renderer'
   ).at(-1);
 
+const nextParent = (cur: Editor): Editor | undefined => {
+  const parent = unwrapParentEditor(cur);
+  if (parent !== cur) return parent;
+  const prop = (cur as unknown as { readonly editor?: unknown }).editor;
+  return typeof prop === 'object' && prop !== null && prop !== cur
+    ? (prop as Editor)
+    : undefined;
+};
+
 const unwrapModelEditor = (editor: Editor): Editor => {
   let cur = editor;
   for (let i = 0; i < 16; i += 1) {
-    const parent = unwrapParentEditor(cur);
-    if (parent !== cur) {
-      cur = parent;
-      continue;
-    }
-    const propParent = (cur as unknown as { readonly editor?: unknown }).editor;
-    if (
-      typeof propParent === 'object' &&
-      propParent !== null &&
-      propParent !== cur
-    ) {
-      cur = propParent as Editor;
-      continue;
-    }
-    break;
+    const parent = nextParent(cur);
+    if (!parent) break;
+    cur = parent;
   }
   return cur;
 };
@@ -440,10 +413,10 @@ export const subscribePagedFootnoteOrdinals = (
   editor: Editor,
   listener: () => void
 ): (() => void) => {
-  const reg = getRegistry(editor);
-  reg.ordinalListeners.add(listener);
+  const { ordinalListeners } = getRegistry(editor);
+  ordinalListeners.add(listener);
   return () => {
-    reg.ordinalListeners.delete(listener);
+    ordinalListeners.delete(listener);
   };
 };
 
@@ -484,22 +457,10 @@ export const getPagedFootnoteHostEditor = <TEditor extends Editor>(
 ): TEditor => {
   const direct = lensToHost.get(editor);
   if (direct) return direct as TEditor;
-  const parent = unwrapParentEditor(editor);
-  if (parent !== editor) {
-    const linked = lensToHost.get(parent);
-    if (linked) return linked as TEditor;
-  }
-  const propParent = (editor as unknown as { readonly editor?: unknown })
-    .editor;
-  if (
-    typeof propParent === 'object' &&
-    propParent !== null &&
-    propParent !== editor
-  ) {
-    const linked = lensToHost.get(propParent);
-    if (linked) return linked as TEditor;
-  }
-  return editor;
+  const parent = nextParent(editor);
+  return (
+    parent && lensToHost.get(parent) ? lensToHost.get(parent) : editor
+  ) as TEditor;
 };
 
 /** Registers mounted DOM targets for projected footnote definitions on a page. */

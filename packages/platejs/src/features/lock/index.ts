@@ -425,24 +425,47 @@ export const LockPlugin =
         const parent = parentPath.length
           ? nodeGet(tx, parentPath, root)
           : undefined;
-        const block = tx.schema.createDefaultChild(
+        const rawBlock = tx.schema.createDefaultChild(
           isElementNode(parent) ? parent.type : undefined
         );
         if (
-          !isElementNode(block) ||
-          tx.schema.validateNodeProps?.(block) === false
+          !isElementNode(rawBlock) ||
+          tx.schema.validateNodeProps?.(rawBlock) === false
         ) {
+          return next();
+        }
+        const hydrateEditableChild = (
+          node: Descendant,
+          depth = 0
+        ): Descendant => {
+          if (
+            depth >= 4 ||
+            !isElementNode(node) ||
+            tx.schema.isVoid(node) ||
+            node.children.length > 0
+          ) {
+            return node;
+          }
+          const child = tx.schema.createDefaultChild(node.type);
+          if (!child) return node;
+          return {
+            ...node,
+            children: [hydrateEditableChild(child, depth + 1)],
+          };
+        };
+        const block = hydrateEditableChild(rawBlock);
+        if (!isElementNode(block)) {
           return next();
         }
         tx.history.newBatch();
         const insertedBlockPath: Path = [...parentPath, insertIdx];
         nodesInsert(tx, [block], { at: insertedBlockPath, root });
         const insertedPt = pointsStart(tx, insertedBlockPath, root);
-        const insertedPath: Path = insertedPt?.path ?? [
-          ...insertedBlockPath,
-          0,
-        ];
-        const insertedOffset = insertedPt?.offset ?? 0;
+        if (!insertedPt) {
+          return next();
+        }
+        const insertedPath: Path = insertedPt.path;
+        const insertedOffset = insertedPt.offset;
         tx.setSelection({
           anchor: {
             offset: insertedOffset,

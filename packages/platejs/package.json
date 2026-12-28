@@ -652,6 +652,7 @@
     "test:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mention",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
     "test:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing",
+    "test:partition:pagination-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination-core",
     "test:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination-react",
     "test:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
@@ -671,7 +672,7 @@
     "test:partition:workspace-local": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-local",
     "test:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-synced-block",
     "test:shard:features": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs callout,column,comments,comments-react,database,database-react,database-records,date,details,dnd,dnd-react,field,field-react,find,footnote,labs-database-automations,labs-format-blocks,labs-lint,labs-reference,lock,lock-react,mention,non-printing,toc --shard-task=test:shard:features",
-    "test:shard:tables-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core,docx-export,docx-import,docx-paste,math,pagination-react,table,table-react --shard-task=test:shard:tables-docs",
+    "test:shard:tables-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core,docx-export,docx-import,docx-paste,math,pagination-core,pagination-react,table,table-react --shard-task=test:shard:tables-docs",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },

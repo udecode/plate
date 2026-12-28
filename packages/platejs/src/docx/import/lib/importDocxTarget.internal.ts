@@ -249,6 +249,7 @@ export const compileDocxImportTarget = <V extends Value>(
             elementDecoders.has('footnoteReference') &&
             elementDecoders.has('footnoteDefinition'),
           hasMention: elementDecoders.has('mention'),
+          hasPageBreak: elementDecoders.has('pageBreak'),
           hasPageLayout,
           hasTable: elementDecoders.has('table'),
           hasToc: elementDecoders.has('toc'),

@@ -1,4 +1,13 @@
-export { normalizePageMargins } from '../../../pagination';
+export {
+  formatCssPageSize,
+  formatPaginationPrintCss,
+  normalizePageMargins,
+  type PageBreakElement,
+  type PageBreakInsertOptions,
+  PageBreakPlugin,
+  type PageBreakPluginOptions,
+  pageBreakInsert,
+} from '../../../pagination';
 export {
   paginationGetPage,
   paginationGetPageGap,

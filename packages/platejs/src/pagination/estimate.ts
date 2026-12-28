@@ -41,6 +41,11 @@ const HEADING_SCALE: Readonly<Record<string, number>> = {
   h5: 1,
   h6: 0.95,
 };
+const NON_SPLITTABLE_TYPES = new Set(
+  'h1 h2 h3 h4 h5 h6 heading horizontal_rule hr image img media page_break sectionBreak section_break table video'.split(
+    ' '
+  )
+);
 
 /** Estimates a block's gapless natural height in CSS px before DOM mounting. */
 export function estimateBlockHeight(
@@ -68,7 +73,13 @@ export function estimateBlockHeight(
     );
   }
   const { type } = node;
-  if (type === 'page_break' || type === 'section_break') return 0;
+  if (
+    type === 'page_break' ||
+    type === 'section_break' ||
+    type === 'sectionBreak'
+  ) {
+    return 0;
+  }
   if (type === 'hr' || type === 'horizontal_rule') {
     return quantizeHalfPx(baseLine);
   }
@@ -97,14 +108,10 @@ export function estimateBlockHeight(
         total += baseLine + 12;
         continue;
       }
+      const nCols = Math.max(1, row.children.length);
       const cpl = Math.max(
         6,
-        Math.max(
-          48,
-          (colW - Math.max(1, row.children.length) * 16) /
-            Math.max(1, row.children.length)
-        ) /
-          (baseFont * 0.55)
+        Math.max(48, (colW - nCols * 16) / nCols) / (baseFont * 0.55)
       );
       let maxL = 1;
       for (const cell of row.children) {
@@ -161,7 +168,6 @@ interface CalibratedTypeMetrics {
   readonly marginBottomPx: number;
   readonly marginTopPx: number;
 }
-
 interface BlockHeightSample {
   readonly blockKey?: string;
   readonly blockType: string;
@@ -172,7 +178,6 @@ interface BlockHeightSample {
   readonly weightedUnits: number;
   readonly widthBucket: number;
 }
-
 export interface BlockHeightCalibrator {
   readonly isBucketFrozen: (blockType: string, widthBucket: number) => boolean;
   readonly observe: (sample: BlockHeightSample) => void;
@@ -183,7 +188,6 @@ export interface BlockHeightCalibrator {
   ) => CalibratedTypeMetrics | undefined;
   readonly version: () => number;
 }
-
 interface EstimatedBlockMetrics {
   readonly flowHints: BlockFlowHints;
   readonly height: number;
@@ -192,27 +196,6 @@ interface EstimatedBlockMetrics {
   readonly splittable: boolean;
   readonly syntheticLineHeight?: number;
 }
-
-const FREEZE_BUCKET_SAMPLES = 32;
-const NON_SPLITTABLE_TYPES = new Set([
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'heading',
-  'horizontal_rule',
-  'hr',
-  'image',
-  'img',
-  'media',
-  'page_break',
-  'section_break',
-  'table',
-  'video',
-]);
-
 interface BucketAccum {
   frozen: boolean;
   lineHeightSum: number;
@@ -228,7 +211,6 @@ interface BucketAccum {
 export function createBlockHeightCalibrator(): BlockHeightCalibrator {
   const buckets = new Map<string, BucketAccum>();
   let ver = 0;
-
   return {
     isBucketFrozen: (blockType, widthBucket) =>
       buckets.get(`${blockType}:${widthBucket}`)?.frozen ?? false,
@@ -261,7 +243,7 @@ export function createBlockHeightCalibrator(): BlockHeightCalibrator {
       acc.marginBottomSum += Math.max(0, sample.marginBottomPx);
       acc.samples += 1;
       ver += 1;
-      if (acc.samples >= FREEZE_BUCKET_SAMPLES) acc.frozen = true;
+      if (acc.samples >= 32) acc.frozen = true;
     },
     reset: () => {
       buckets.clear();
@@ -292,26 +274,28 @@ export function readAstBlockFlowHints(node: Descendant): BlockFlowHints {
       node.type[1] >= '1' &&
       node.type[1] <= '6');
   return {
+    ...(rec.columnBreakBefore === true ? { columnBreakBefore: true } : {}),
     ...(rec.keepLinesTogether === true ? { keepLinesTogether: true } : {}),
     ...(rec.keepWithNext === true || (isHeading && rec.keepWithNext !== false)
       ? { keepWithNext: true }
       : {}),
-    ...(rec.pageBreakAfter === true ? { pageBreakAfter: true } : {}),
-    ...(rec.pageBreakBefore === true || node.type === 'page_break'
-      ? { pageBreakBefore: true }
+    ...(rec.pageBreakAfter === true || node.type === 'page_break'
+      ? { pageBreakAfter: true }
       : {}),
+    ...(rec.pageBreakBefore === true ? { pageBreakBefore: true } : {}),
     ...(rec.widowControl === false ? { widowControl: false } : {}),
   };
 }
 
-interface CachedBlockEstimate {
-  readonly cal: BlockHeightCalibrator | undefined;
-  readonly calRev: number;
-  readonly result: EstimatedBlockMetrics;
-  readonly widthKey: string;
-}
-
-const NODE_ESTIMATE_CACHE = new WeakMap<object, CachedBlockEstimate>();
+const NODE_ESTIMATE_CACHE = new WeakMap<
+  object,
+  {
+    readonly cal: BlockHeightCalibrator | undefined;
+    readonly calRev: number;
+    readonly result: EstimatedBlockMetrics;
+    readonly widthKey: string;
+  }
+>();
 
 /** Estimates natural height, splittability, line pitch, and AST flow hints for an unmounted block. */
 export function estimateBlockMetrics(
@@ -338,10 +322,9 @@ export function estimateBlockMetrics(
   const flowHints = readAstBlockFlowHints(node);
   const blockType = isElementNode(node) ? node.type : 'p';
   const colW = Math.max(80, (ctx.contentWidthPx - (cols - 1) * gap) / cols);
-  const widthBucket = Math.round(colW / 16);
   const splittable =
     !NON_SPLITTABLE_TYPES.has(blockType) && !flowHints.keepLinesTogether;
-  const cal = calibrator?.resolve(blockType, widthBucket);
+  const cal = calibrator?.resolve(blockType, Math.round(colW / 16));
 
   let result: EstimatedBlockMetrics;
   if (
@@ -350,12 +333,15 @@ export function estimateBlockMetrics(
     blockType !== 'code_block' &&
     blockType !== 'code-block'
   ) {
-    const units = measureWeightedTextUnits(getPlainText([node]));
-    const lines = Math.max(1, Math.ceil(units / cal.charsPerLine));
-    const height = Math.max(cal.lineHeightPx, lines * cal.lineHeightPx);
+    const lines = Math.max(
+      1,
+      Math.ceil(
+        measureWeightedTextUnits(getPlainText([node])) / cal.charsPerLine
+      )
+    );
     result = {
       flowHints,
-      height,
+      height: Math.max(cal.lineHeightPx, lines * cal.lineHeightPx),
       marginBottom: cal.marginBottomPx,
       marginTop: cal.marginTopPx,
       splittable: lines > 1,

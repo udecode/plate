@@ -100,11 +100,16 @@ export function readBlockFlowHints(el: HTMLElement): BlockFlowHints {
     el.getAttribute(name) ?? (target !== el ? target.getAttribute(name) : null);
   const flag = (name: string) => attr(name) === 'true';
   return {
+    ...(flag('data-editor-column-break-before')
+      ? { columnBreakBefore: true }
+      : {}),
     ...(flag('data-editor-keep-lines-together')
       ? { keepLinesTogether: true }
       : {}),
     ...(flag('data-editor-keep-with-next') ? { keepWithNext: true } : {}),
-    ...(flag('data-page-break-after') || flag('data-editor-page-break-after')
+    ...(flag('data-editor-page-break') ||
+    flag('data-page-break-after') ||
+    flag('data-editor-page-break-after')
       ? { pageBreakAfter: true }
       : {}),
     ...(flag('data-editor-page-break-before') ? { pageBreakBefore: true } : {}),

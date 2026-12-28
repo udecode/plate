@@ -34,6 +34,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -57,6 +58,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -128,6 +130,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -149,6 +152,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -220,6 +224,7 @@
           "propertyIds": [
             "element:actions@057b045ae5c0d425",
             "element:backgroundColor@abc86032ce5e8381",
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:icon@b610536939eb3f13",
             "element:indent@ba6152917c42bb11",
@@ -245,6 +250,7 @@
         "propertyIds": [
           "element:actions@057b045ae5c0d425",
           "element:backgroundColor@abc86032ce5e8381",
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:icon@b610536939eb3f13",
           "element:indent@ba6152917c42bb11",
@@ -297,6 +303,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -318,6 +325,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -386,6 +394,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -405,6 +414,7 @@
         },
         "groups": [],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -457,6 +467,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -478,6 +489,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -526,6 +538,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -548,6 +561,7 @@
         ],
         "inline": true,
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -655,6 +669,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -676,6 +691,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -726,6 +742,7 @@
             "element:latex@6c61d1f3c8305dce"
           ],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -748,6 +765,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -805,6 +823,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -828,6 +847,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -899,6 +919,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -920,6 +941,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -968,6 +990,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -990,6 +1013,7 @@
         ],
         "inline": true,
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -1039,6 +1063,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -1061,6 +1086,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -1110,6 +1136,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -1131,6 +1158,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -1188,6 +1216,7 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:alt@92916bfcb7519666",
+            "element:columnBreakBefore@8548635b79953e53",
             "element:crop@7de2160d5de7caa5",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:focus@653fe0b82ba3d3db",
@@ -1220,6 +1249,7 @@
         ],
         "propertyIds": [
           "element:alt@92916bfcb7519666",
+          "element:columnBreakBefore@8548635b79953e53",
           "element:crop@7de2160d5de7caa5",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:focus@653fe0b82ba3d3db",
@@ -1280,6 +1310,7 @@
             "element:latex@551cf2c0f2fc3a2d"
           ],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -1302,6 +1333,7 @@
         ],
         "inline": true,
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -1351,6 +1383,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -1372,6 +1405,7 @@
         ],
         "inline": true,
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -1426,6 +1460,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -1450,6 +1485,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -1501,6 +1537,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -1526,6 +1563,7 @@
         ],
         "inline": true,
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -1578,6 +1616,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -1600,6 +1639,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -1649,6 +1689,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -1667,6 +1708,7 @@
         },
         "groups": [],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -1718,6 +1760,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:columnWidths@ee103944498d7d99",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
@@ -1740,6 +1783,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:columnWidths@ee103944498d7d99",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
@@ -1812,6 +1856,7 @@
           "propertyIds": [
             "element:borders@1161f7efe55c616d",
             "element:colSpan@263bf74d05ba194a",
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -1833,6 +1878,7 @@
         "propertyIds": [
           "element:borders@1161f7efe55c616d",
           "element:colSpan@263bf74d05ba194a",
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -1885,6 +1931,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indentEnd@7dad4d20d879215a",
             "element:indentStart@88e35374c6846f1f",
@@ -1903,6 +1950,7 @@
         },
         "groups": [],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indentEnd@7dad4d20d879215a",
           "element:indentStart@88e35374c6846f1f",
@@ -1950,6 +1998,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -1971,6 +2020,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -2020,6 +2070,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -2042,6 +2093,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -2099,6 +2151,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:columnBreakBefore@8548635b79953e53",
             "element:firstLineIndent@8f4a066321ffa983",
             "element:indent@ba6152917c42bb11",
             "element:indentEnd@7dad4d20d879215a",
@@ -2122,6 +2175,7 @@
           "block"
         ],
         "propertyIds": [
+          "element:columnBreakBefore@8548635b79953e53",
           "element:firstLineIndent@8f4a066321ffa983",
           "element:indent@ba6152917c42bb11",
           "element:indentEnd@7dad4d20d879215a",
@@ -3214,6 +3268,20 @@
         "key": "spaceBefore",
         "lifecycle": {},
         "owner": "lineHeight",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:columnBreakBefore@8548635b79953e53",
+        "key": "columnBreakBefore",
+        "lifecycle": {},
+        "owner": "pageFlow",
         "placement": "element",
         "target": null
       },

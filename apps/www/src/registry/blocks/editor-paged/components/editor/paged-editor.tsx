@@ -117,6 +117,7 @@ import {
 } from '@/registry/components/editor/page-chrome';
 import {
   insertSectionBreak,
+  pageBreakInsert,
   pageChromeSectionBreaksIndex,
   refreshPageChrome,
   updateSectionBreak,
@@ -358,6 +359,13 @@ function PagedMenubar({
               Table of contents
             </DropdownMenuItem>
             <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => {
+                pageBreakInsert(editor);
+              }}
+            >
+              Page break
+            </DropdownMenuItem>
             <DropdownMenuItem
               disabled={!paged}
               onSelect={() => {

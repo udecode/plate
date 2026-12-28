@@ -879,7 +879,9 @@ export const readTable = (
             ctx.currentCellBackgroundHex = ctx.preserveTableStyles
               ? backgroundColor?.slice(1)
               : undefined;
+            ctx.inTableCellDepth += 1;
             const cellBlocks = readBlockContainer(ctx, cellEl);
+            ctx.inTableCellDepth -= 1;
 
             ctx.currentCellBackgroundHex = previousCellBackgroundHex;
             const cell: MutableTableCell = {
