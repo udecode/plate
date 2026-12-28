@@ -1,0 +1,14 @@
+---
+id: 2026-12-28-editor-bottom-space
+date: 2026-12-28
+status: draft
+kind: fix
+summary: 'Scale editor bottom padding to at least 30vh on tall viewports'
+change: { 'type': 'source', 'date': '2026-12-28', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-28-editor-scale-bottom-padding-viewport-7ce83217","kind":"fix","migrationNotes":[]} -->
+
+- **`editor`**, **`editor-static`**: Scale default, demo, and full-width editor bottom padding to `max(18rem, 30vh)` so tall viewports keep generous bottom scroll room while preserving the `18rem` floor.
