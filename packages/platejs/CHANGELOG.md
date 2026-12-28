@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.193
+
+### Patch Changes
+
+- [`1c39243`](https://github.com/udecode/plate/commit/1c392439cf838d57b5f8a313b1f0caeea350a985) by [@felixfeng33](https://github.com/felixfeng33) – Ignore unsupported custom widget drags over void blocks in `handleDragOverTextRich` and clear void drop cursors in capture-phase `drop` and `dragend` listeners so child `stopPropagation()` cannot leave a stuck drop line.
+
+- [`deee829`](https://github.com/udecode/plate/commit/deee829e3c6a0474b5ec1c97700f184c2c9325e5) by [@zbeyens](https://github.com/zbeyens) – Keep anchored ink marks attached when typing flush before a marked word
+
 ## 54.0.0-beta.192
 
 ### Patch Changes
