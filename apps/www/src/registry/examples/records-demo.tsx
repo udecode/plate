@@ -1,6 +1,13 @@
 'use client';
 
-import { FileTextIcon, RotateCcwIcon, XIcon } from 'lucide-react';
+import { cn } from 'cn';
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FileTextIcon,
+  RotateCcwIcon,
+  XIcon,
+} from 'lucide-react';
 import { getPluginStore } from 'platejs';
 import {
   formatFormulaScalar,
@@ -12,6 +19,14 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/textarea';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
@@ -37,7 +52,7 @@ import {
   isCurrencyLedgerColumn,
 } from '@/registry/components/editor/records-workbook';
 
-import { SectorPresetPicker, useSectorPreset } from './sector-preset-picker';
+import { useSectorPreset } from './sector-preset-picker';
 import {
   INITIAL_RELATIONAL_ACCOUNTS,
   RECORDS_SECTOR_PRESETS,
@@ -45,16 +60,86 @@ import {
   syncRecordsToNotes,
 } from './values/records-presets';
 
+function splitPresetDocument(document: RecordsSectorPreset['document']) {
+  const lastBlock = document.at(-1) as
+    | { children?: Array<{ text?: string }>; level?: number; type?: string }
+    | undefined;
+  if (lastBlock?.type === 'heading' && lastBlock.level === 3) {
+    const text =
+      lastBlock.children
+        ?.map((child) => child.text ?? '')
+        .join('')
+        .trim() || 'Linked table';
+    return {
+      ledgerDocument: document.slice(0, -1),
+      linkedHeading: text,
+    };
+  }
+  return {
+    ledgerDocument: document,
+    linkedHeading: 'Linked table',
+  };
+}
+
+function LinkedRecordsQueryEditor({
+  activeNoteId,
+  heading,
+  onRecordsChange,
+  query,
+  records,
+  showSourceNotes,
+}: {
+  activeNoteId: string;
+  heading: string;
+  onRecordsChange: (nextRecords: readonly WorkspaceRecord[]) => void;
+  query: string;
+  records: readonly WorkspaceRecord[];
+  showSourceNotes: boolean;
+}) {
+  const queryEditor = useCreateEditor({
+    initialValue: [
+      { children: [{ text: heading }], level: 3, type: 'heading' },
+      createRecordsQueryNode(query),
+    ],
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...RecordsQueryKit],
+  });
+
+  React.useEffect(() => {
+    getPluginStore(queryEditor, RecordsQueryPlugin).set({
+      highlightedRecordId: showSourceNotes ? activeNoteId : null,
+      onRecordsChange,
+      records,
+    });
+  }, [activeNoteId, onRecordsChange, queryEditor, records, showSourceNotes]);
+
+  return (
+    <EditorRoot editor={queryEditor}>
+      <EditorFrame className="h-auto max-h-none">
+        <EditorContainer variant="default">
+          <Editor
+            className="px-0 pt-0 pb-4"
+            placeholder="Linked workspace query..."
+            variant="none"
+          />
+        </EditorContainer>
+      </EditorFrame>
+    </EditorRoot>
+  );
+}
+
 function RecordsWorkbench({
+  headerLeading,
   onPresetChange,
   preset,
 }: {
+  headerLeading?: React.ReactNode;
   onPresetChange: (id: RecordsSectorPreset['id']) => void;
   preset: RecordsSectorPreset;
 }) {
   const [notes, setNotes] = React.useState(preset.notes);
   const [selectedNoteIdx, setSelectedNoteIdx] = React.useState(0);
   const [showSourceNotes, setShowSourceNotes] = React.useState(false);
+  const [showLinkedWorkspace, setShowLinkedWorkspace] = React.useState(false);
   const [workspace, setWorkspace] = React.useState(INITIAL_RELATIONAL_ACCOUNTS);
   const workbenchRef = React.useRef<HTMLDivElement | null>(null);
   const sourceNotesRef = React.useRef<HTMLElement | null>(null);
@@ -136,31 +221,14 @@ function RecordsWorkbench({
 
     return { details, status, title };
   }, [activeNote.label, activeRecord]);
-  const linkedHeading = React.useMemo(() => {
-    for (let i = preset.document.length - 1; i >= 0; i -= 1) {
-      const block = preset.document[i] as {
-        children?: Array<{ text?: string }>;
-        type?: string;
-      };
-      if (block.type === 'heading') {
-        const text = block.children
-          ?.map((child) => child.text ?? '')
-          .join('')
-          .trim();
-        if (text) return text;
-      }
-    }
-    return 'Linked table';
-  }, [preset.document]);
+
+  const { ledgerDocument, linkedHeading } = splitPresetDocument(
+    preset.document
+  );
 
   const editor = useCreateEditor({
-    initialValue: [...preset.document, createRecordsQueryNode(preset.query)],
-    plugins: [
-      ...BasicBlocksKit,
-      ...BasicMarksKit,
-      ...LedgerTableKit,
-      ...RecordsQueryKit,
-    ],
+    initialValue: ledgerDocument,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LedgerTableKit],
   });
 
   const handleRecordsChange = React.useCallback(
@@ -170,13 +238,7 @@ function RecordsWorkbench({
     []
   );
 
-  React.useEffect(() => {
-    getPluginStore(editor, RecordsQueryPlugin).set({
-      highlightedRecordId: showSourceNotes ? activeNoteId : null,
-      onRecordsChange: handleRecordsChange,
-      records,
-    });
-  }, [activeNoteId, editor, handleRecordsChange, records, showSourceNotes]);
+  const linkedVisible = showLinkedWorkspace || showSourceNotes;
 
   React.useEffect(() => {
     if (!showSourceNotes) return undefined;
@@ -220,16 +282,49 @@ function RecordsWorkbench({
   return (
     <>
       <div className="flex min-h-11 flex-nowrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <SectorPresetPicker
-            className="max-w-full [scrollbar-width:none] flex-nowrap overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none] [&::-webkit-scrollbar]:hidden"
-            options={RECORDS_SECTOR_PRESETS}
-            value={preset.id}
-            onValueChange={onPresetChange}
-          />
-          <span className="hidden shrink-0 text-muted-foreground sm:inline">
-            {notes.length} linked notes
-          </span>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {headerLeading}
+          {headerLeading && (
+            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                aria-label="Choose ledger preset"
+                className="h-7 max-w-44 gap-1.5 px-2.5 text-xs font-medium sm:max-w-none"
+                data-preset={preset.id}
+                data-slot="records-preset-trigger"
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <span className="truncate">{preset.label}</span>
+                <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuLabel className="text-xs">Preset</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={preset.id}
+                onValueChange={(next) => {
+                  const matched = RECORDS_SECTOR_PRESETS.find(
+                    (item) => item.id === next
+                  );
+                  if (matched) onPresetChange(matched.id);
+                }}
+              >
+                {RECORDS_SECTOR_PRESETS.map((option) => (
+                  <DropdownMenuRadioItem
+                    key={option.id}
+                    data-preset-option={option.id}
+                    value={option.id}
+                  >
+                    {option.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         <Button
           aria-expanded={showSourceNotes}
@@ -239,10 +334,16 @@ function RecordsWorkbench({
           title="Edit source notes"
           type="button"
           variant={showSourceNotes ? 'secondary' : 'ghost'}
-          onClick={() => setShowSourceNotes((open) => !open)}
+          onClick={() => {
+            setShowSourceNotes((open) => {
+              const next = !open;
+              if (next) setShowLinkedWorkspace(true);
+              return next;
+            });
+          }}
         >
           <FileTextIcon className="size-3.5" />
-          <span className="hidden sm:inline">Edit source notes</span>
+          <span className="hidden sm:inline">Source notes</span>
         </Button>
       </div>
 
@@ -270,23 +371,62 @@ function RecordsWorkbench({
               </EditorContainer>
             </EditorFrame>
           </EditorRoot>
-          <section
-            aria-label="Accounts and deals"
+
+          <div
             className={
               showSourceNotes
-                ? 'px-4 pb-6 sm:px-5 sm:pb-8'
-                : 'px-4 pb-6 sm:px-8 sm:pb-8'
+                ? 'border-t border-border/60 px-4 py-3 sm:px-5'
+                : 'border-t border-border/60 px-4 py-3 sm:px-8'
             }
-            data-slot="records-relations"
           >
-            <h3 className="mb-3 font-heading text-xl font-semibold tracking-tight text-foreground">
-              Accounts &amp; Deals
-            </h3>
-            <RelationalWorkspaceView
-              workspace={workspace}
-              onWorkspaceChange={setWorkspace}
-            />
-          </section>
+            <button
+              aria-expanded={linkedVisible}
+              className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              data-slot="records-linked-toggle"
+              type="button"
+              onClick={() => setShowLinkedWorkspace((open) => !open)}
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <ChevronRightIcon
+                  className={cn(
+                    'size-3.5 shrink-0 transition-transform duration-150',
+                    linkedVisible && 'rotate-90'
+                  )}
+                />
+                <span className="truncate">
+                  {linkedHeading} &amp; Accounts / Deals
+                </span>
+              </span>
+              <span className="shrink-0 text-[11px] font-normal text-muted-foreground">
+                {notes.length} linked notes
+              </span>
+            </button>
+
+            {linkedVisible && (
+              <div className="mt-4 space-y-6 pb-3">
+                <LinkedRecordsQueryEditor
+                  activeNoteId={activeNoteId}
+                  heading={linkedHeading}
+                  query={preset.query}
+                  records={records}
+                  showSourceNotes={showSourceNotes}
+                  onRecordsChange={handleRecordsChange}
+                />
+                <section
+                  aria-label="Accounts and deals"
+                  data-slot="records-relations"
+                >
+                  <h3 className="mb-3 font-heading text-xl font-semibold tracking-tight text-foreground">
+                    Accounts &amp; Deals
+                  </h3>
+                  <RelationalWorkspaceView
+                    workspace={workspace}
+                    onWorkspaceChange={setWorkspace}
+                  />
+                </section>
+              </div>
+            )}
+          </div>
         </div>
 
         {showSourceNotes && (
@@ -402,7 +542,11 @@ function RecordsWorkbench({
   );
 }
 
-export function RecordsLedgerPanel() {
+export function RecordsLedgerPanel({
+  headerLeading,
+}: {
+  headerLeading?: React.ReactNode;
+} = {}) {
   const [presetId, setPresetId] = useSectorPreset(
     RECORDS_SECTOR_PRESETS,
     'product-launch'
@@ -414,6 +558,7 @@ export function RecordsLedgerPanel() {
   return (
     <RecordsWorkbench
       key={preset.id}
+      headerLeading={headerLeading}
       preset={preset}
       onPresetChange={setPresetId}
     />

@@ -94,33 +94,53 @@ export function createOpenAiCompatibleAutofillProvider(
   };
 }
 
-const PREVIEW_TRANSLATIONS: Record<string, Record<string, string>> = {
+const CUSTOM_TRANSLATION_PREVIEW_MESSAGE =
+  'Scripted preview — connect an AI provider for custom text translation';
+
+const PREVIEW_PRESET_TRANSLATIONS: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
   french: {
-    enterprise: 'entreprise',
-    launch: 'lancement',
-    migration: 'migration',
-    ready: 'prêt',
-    renewal: 'renouvellement',
-    security: 'sécurité',
-    urgent: 'urgent',
+    'customer workshop ready with live self-hosted sync demo':
+      'Atelier client prêt avec démo de synchronisation auto-hébergée en direct.',
+    'enterprise expansion launch ready for review':
+      "Lancement d'expansion entreprise prêt pour relecture.",
+    'enterprise renewal ready after security review sign-off':
+      'Renouvellement entreprise prêt après validation de la revue de sécurité.',
+    'multi-region enterprise launch expansion on cloudflare workers':
+      'Expansion multi-régions sur Cloudflare Workers pour le lancement entreprise.',
+    'urgent compliance dry run with zero-egress firewall probes':
+      'Test de conformité urgent avec sondes pare-feu sans sortie externe.',
+    'urgent launch migration awaiting sso policy verification':
+      'Migration de lancement urgente en attente de vérification de la politique SSO.',
   },
   german: {
-    enterprise: 'Unternehmen',
-    launch: 'Start',
-    migration: 'Migration',
-    ready: 'bereit',
-    renewal: 'Verlängerung',
-    security: 'Sicherheit',
-    urgent: 'dringend',
+    'customer workshop ready with live self-hosted sync demo':
+      'Kundenworkshop mit Live-Demo für selbst gehostete Synchronisierung bereit.',
+    'enterprise expansion launch ready for review':
+      'Start der Unternehmenserweiterung bereit zur Prüfung.',
+    'enterprise renewal ready after security review sign-off':
+      'Unternehmensverlängerung nach Freigabe der Sicherheitsprüfung bereit.',
+    'multi-region enterprise launch expansion on cloudflare workers':
+      'Multiregionale Unternehmenserweiterung auf Cloudflare Workers.',
+    'urgent compliance dry run with zero-egress firewall probes':
+      'Dringender Compliance-Testlauf mit Firewall-Prüfungen ohne Datenabfluss.',
+    'urgent launch migration awaiting sso policy verification':
+      'Dringende Startmigration wartet auf Prüfung der SSO-Richtlinie.',
   },
   spanish: {
-    enterprise: 'empresa',
-    launch: 'lanzamiento',
-    migration: 'migración',
-    ready: 'listo',
-    renewal: 'renovación',
-    security: 'seguridad',
-    urgent: 'urgente',
+    'customer workshop ready with live self-hosted sync demo':
+      'Taller para clientes listo con demostración en vivo de sincronización autoalojada.',
+    'enterprise expansion launch ready for review':
+      'Lanzamiento de expansión empresarial listo para revisión.',
+    'enterprise renewal ready after security review sign-off':
+      'Renovación empresarial lista tras la aprobación de la revisión de seguridad.',
+    'multi-region enterprise launch expansion on cloudflare workers':
+      'Expansión empresarial multirregión en Cloudflare Workers.',
+    'urgent compliance dry run with zero-egress firewall probes':
+      'Prueba urgente de cumplimiento con sondas de firewall sin salida externa.',
+    'urgent launch migration awaiting sso policy verification':
+      'Migración de lanzamiento urgente pendiente de verificación de la política SSO.',
   },
 };
 
@@ -152,13 +172,12 @@ export function createLocalPreviewAutofillProvider(): AutofillProvider {
           break;
         }
         case 'translate': {
-          const lang = (request.column.targetLanguage ?? 'French').trim();
-          const dict = PREVIEW_TRANSLATIONS[lang.toLowerCase()] ?? {};
-          const translated = joined.replace(/\b[A-Za-z]+\b/g, (word) => {
-            const mapped = dict[word.toLowerCase()];
-            return mapped ?? word;
-          });
-          output = `[${lang}] ${translated}`;
+          const lang = (request.column.targetLanguage ?? 'French')
+            .trim()
+            .toLowerCase();
+          const normalized = joined.trim().toLowerCase();
+          const preset = PREVIEW_PRESET_TRANSLATIONS[lang]?.[normalized];
+          output = preset ?? CUSTOM_TRANSLATION_PREVIEW_MESSAGE;
           break;
         }
         case 'classify': {

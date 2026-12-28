@@ -13,14 +13,16 @@ import {
 } from 'lucide-react';
 import type { Editor } from 'platejs';
 import {
+  focusEditor,
+  hasPlugin,
   indexGet,
   nodesById,
   nodesGet,
   nodesPath,
   pointsEnd,
-  selectionSet,
-  hasPlugin,
+  pointsStart,
   provide,
+  selectionSet,
   slotFacet,
 } from 'platejs';
 import {
@@ -39,12 +41,14 @@ import {
 } from 'platejs/database/records';
 import {
   type EditorElementProps,
+  nodeView,
   useEditor,
+  useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
+  useElementSelected,
   useElementSelector,
   useForeignSurface,
-  nodeView,
 } from 'platejs/react';
 import { tableCell } from 'platejs/table';
 import {
@@ -647,28 +651,36 @@ const LEDGER_STATUS_CHIP_STYLES: Readonly<
   },
 };
 
-function selectLedgerCellEnd(
+function selectLedgerCell(
   editor: Editor,
   element: EditorElementProps<typeof TableCellPlugin>['element'],
-  readOnly: boolean
+  readOnly: boolean,
+  options?: { selectAll?: boolean }
 ) {
   if (readOnly) return;
   const path = nodesPath(editor, element);
-  const point = path ? pointsEnd(editor, path) : null;
-  if (point) {
-    editor.update((tx) => {
-      selectionSet(tx, point);
-    });
-  }
+  if (!path) return;
+  const start = pointsStart(editor, path);
+  const end = pointsEnd(editor, path);
+  if (!end) return;
+  editor.update((tx) => {
+    selectionSet(
+      tx,
+      options?.selectAll && start ? { anchor: start, focus: end } : end
+    );
+  });
+  focusEditor(editor, { preventScroll: true });
 }
 
 function LedgerStatusChipDisplay({
   display,
   element,
+  isEditing,
   style,
 }: {
   display: string;
   element: EditorElementProps<typeof TableCellPlugin>['element'];
+  isEditing: boolean;
   style: { badge: string; dot: string };
 }) {
   const editor = useEditor();
@@ -678,26 +690,25 @@ function LedgerStatusChipDisplay({
     exitOnEscape: false,
   });
 
-  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
+  const handleMouseDown = (event: React.MouseEvent) => {
+    if (readOnly || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectLedgerCell(editor, element, readOnly, { selectAll: true });
+  };
 
   return (
     <div
       {...surfaceProps}
       ref={attach}
       className={cn(
-        'inline-flex items-center py-0.5 select-none group-focus-within/formula-cell:hidden',
+        'inline-flex items-center py-0.5 select-none',
+        isEditing && 'hidden',
         !readOnly && 'cursor-text'
       )}
       data-ledger-status="true"
-      role="button"
-      tabIndex={readOnly ? -1 : 0}
-      onClick={focusCell}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          focusCell();
-        }
-      }}
+      role="presentation"
+      onMouseDown={handleMouseDown}
     >
       <span
         className={cn(
@@ -718,9 +729,11 @@ function LedgerStatusChipDisplay({
 function LedgerCurrencyDisplay({
   display,
   element,
+  isEditing,
 }: {
   display: string;
   element: EditorElementProps<typeof TableCellPlugin>['element'];
+  isEditing: boolean;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
@@ -729,26 +742,25 @@ function LedgerCurrencyDisplay({
     exitOnEscape: false,
   });
 
-  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
+  const handleMouseDown = (event: React.MouseEvent) => {
+    if (readOnly || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectLedgerCell(editor, element, readOnly, { selectAll: true });
+  };
 
   return (
     <div
       {...surfaceProps}
       ref={attach}
       className={cn(
-        '-mx-1 inline-flex items-center rounded px-1 py-1 text-sm leading-5 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
+        '-mx-1 flex w-[calc(100%+0.5rem)] items-center justify-end rounded px-1 py-1 text-sm leading-5 whitespace-nowrap tabular-nums select-none',
+        isEditing && 'hidden',
         !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
       data-ledger-currency="true"
-      role="button"
-      tabIndex={readOnly ? -1 : 0}
-      onClick={focusCell}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          focusCell();
-        }
-      }}
+      role="presentation"
+      onMouseDown={handleMouseDown}
     >
       {display}
     </div>
@@ -758,9 +770,11 @@ function LedgerCurrencyDisplay({
 function LedgerDateDisplay({
   display,
   element,
+  isEditing,
 }: {
   display: string;
   element: EditorElementProps<typeof TableCellPlugin>['element'];
+  isEditing: boolean;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
@@ -769,26 +783,25 @@ function LedgerDateDisplay({
     exitOnEscape: false,
   });
 
-  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
+  const handleMouseDown = (event: React.MouseEvent) => {
+    if (readOnly || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectLedgerCell(editor, element, readOnly, { selectAll: true });
+  };
 
   return (
     <div
       {...surfaceProps}
       ref={attach}
       className={cn(
-        '-mx-1 inline-flex items-center rounded px-1 py-1 text-sm leading-5 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
+        '-mx-1 flex w-[calc(100%+0.5rem)] items-center rounded px-1 py-1 text-sm leading-5 whitespace-nowrap tabular-nums select-none',
+        isEditing && 'hidden',
         !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
       data-ledger-date="true"
-      role="button"
-      tabIndex={readOnly ? -1 : 0}
-      onClick={focusCell}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          focusCell();
-        }
-      }}
+      role="presentation"
+      onMouseDown={handleMouseDown}
     >
       {display}
     </div>
@@ -799,10 +812,12 @@ function LedgerFormulaResultBadge({
   cellResult,
   currency,
   element,
+  isEditing,
 }: {
   cellResult: LedgerCellResult;
   currency?: boolean;
   element: EditorElementProps<typeof TableCellPlugin>['element'];
+  isEditing: boolean;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
@@ -815,7 +830,12 @@ function LedgerFormulaResultBadge({
     ? cellResult.display
     : formatLedgerDisplayValue(cellResult.display, Boolean(currency));
 
-  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
+  const handleMouseDown = (event: React.MouseEvent) => {
+    if (readOnly || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectLedgerCell(editor, element, readOnly);
+  };
 
   return (
     <div
@@ -824,26 +844,19 @@ function LedgerFormulaResultBadge({
       className={cn(
         '-mx-1 inline-flex items-center rounded px-1 py-1 whitespace-nowrap tabular-nums select-none',
         'text-sm leading-5 font-medium',
-        'group-focus-within/formula-cell:mt-1 group-focus-within/formula-cell:rounded group-focus-within/formula-cell:px-1.5 group-focus-within/formula-cell:py-0.5 group-focus-within/formula-cell:font-mono group-focus-within/formula-cell:text-xs',
+        isEditing && 'mt-1 rounded px-1.5 py-0.5 font-mono text-xs',
         cellResult.error
-          ? 'text-destructive group-focus-within/formula-cell:bg-destructive/15'
-          : 'text-foreground group-focus-within/formula-cell:bg-primary/15',
+          ? cn('text-destructive', isEditing && 'bg-destructive/15')
+          : cn('text-foreground', isEditing && 'bg-primary/15'),
         !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
       data-ledger-error={cellResult.error ?? undefined}
       data-ledger-result={cellResult.display}
-      role="button"
-      tabIndex={readOnly ? -1 : 0}
+      role="presentation"
       title={cellResult.formula}
-      onClick={focusCell}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          focusCell();
-        }
-      }}
+      onMouseDown={handleMouseDown}
     >
-      <span className="hidden group-focus-within/formula-cell:inline">= </span>
+      {isEditing && <span>= </span>}
       <span>{display}</span>
     </div>
   );
@@ -853,6 +866,10 @@ export function LedgerTableCellElement(
   props: EditorElementProps<typeof TableCellPlugin>
 ) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const editorFocused = useEditorFocused();
+  const cellSelected = useElementSelected({ mode: 'text' });
+  const isEditingCell = !readOnly && editorFocused && cellSelected;
   const evaluation = React.useContext(LedgerTableContext);
   const { element } = props;
 
@@ -905,16 +922,25 @@ export function LedgerTableCellElement(
       ? formatShortIsoDate(cellResult?.display ?? '')
       : null;
 
+  const editingAttrs = isEditingCell
+    ? { ...props.attributes, 'data-ledger-editing': 'true' }
+    : props.attributes;
+
   if (statusStyle && cellResult) {
     return (
       <TableCellElement
         {...props}
-        className="group/formula-cell overflow-hidden [&:not(:focus-within)>div:not([data-ledger-status])]:sr-only"
+        attributes={editingAttrs}
+        className={cn(
+          'overflow-hidden',
+          !isEditingCell && '[&>div:not([data-ledger-status])]:sr-only'
+        )}
       >
         {props.children}
         <LedgerStatusChipDisplay
           display={cellResult.display.trim()}
           element={element}
+          isEditing={isEditingCell}
           style={statusStyle}
         />
       </TableCellElement>
@@ -925,12 +951,17 @@ export function LedgerTableCellElement(
     return (
       <TableCellElement
         {...props}
-        className="group/formula-cell overflow-hidden text-right tabular-nums [&:not(:focus-within)>div:not([data-ledger-currency])]:sr-only"
+        attributes={editingAttrs}
+        className={cn(
+          'overflow-hidden text-right tabular-nums',
+          !isEditingCell && '[&>div:not([data-ledger-currency])]:sr-only'
+        )}
       >
         {props.children}
         <LedgerCurrencyDisplay
           display={formatLedgerDisplayValue(cellResult.display, true)}
           element={element}
+          isEditing={isEditingCell}
         />
       </TableCellElement>
     );
@@ -940,18 +971,42 @@ export function LedgerTableCellElement(
     return (
       <TableCellElement
         {...props}
-        className="group/formula-cell overflow-hidden whitespace-nowrap tabular-nums [&:not(:focus-within)>div:not([data-ledger-date])]:sr-only"
+        attributes={editingAttrs}
+        className={cn(
+          'overflow-hidden whitespace-nowrap tabular-nums',
+          !isEditingCell && '[&>div:not([data-ledger-date])]:sr-only'
+        )}
       >
         {props.children}
-        <LedgerDateDisplay display={formattedShortDate} element={element} />
+        <LedgerDateDisplay
+          display={formattedShortDate}
+          element={element}
+          isEditing={isEditingCell}
+        />
       </TableCellElement>
     );
   }
 
   if (!cellResult?.isFormula) {
+    const isEditableNumericCell = !readOnly && !element.header && isNumericCol;
     return (
       <TableCellElement
         {...props}
+        attributes={{
+          ...editingAttrs,
+          ...(isEditableNumericCell && !isEditingCell
+            ? {
+                onMouseDown: (event: React.MouseEvent) => {
+                  if (event.button !== 0 || event.shiftKey) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  selectLedgerCell(editor, element, readOnly, {
+                    selectAll: true,
+                  });
+                },
+              }
+            : {}),
+        }}
         className={isNumericCol ? 'text-right tabular-nums' : undefined}
       />
     );
@@ -961,11 +1016,12 @@ export function LedgerTableCellElement(
     <TableCellElement
       {...props}
       attributes={{
-        ...props.attributes,
+        ...editingAttrs,
         title: cellResult.formula,
       }}
       className={cn(
-        'group/formula-cell overflow-hidden [&>div:not([data-ledger-result])]:truncate [&>div:not([data-ledger-result])]:font-mono [&>div:not([data-ledger-result])]:text-[11px] [&>div:not([data-ledger-result])]:text-muted-foreground sm:[&>div:not([data-ledger-result])]:text-xs [&:not(:focus-within)>div:not([data-ledger-result])]:sr-only',
+        'overflow-hidden [&>div:not([data-ledger-result])]:truncate [&>div:not([data-ledger-result])]:font-mono [&>div:not([data-ledger-result])]:text-[11px] [&>div:not([data-ledger-result])]:text-muted-foreground sm:[&>div:not([data-ledger-result])]:text-xs',
+        !isEditingCell && '[&>div:not([data-ledger-result])]:sr-only',
         isNumericCol && 'text-right'
       )}
     >
@@ -974,6 +1030,7 @@ export function LedgerTableCellElement(
         cellResult={cellResult}
         currency={currencyCol}
         element={element}
+        isEditing={isEditingCell}
       />
     </TableCellElement>
   );

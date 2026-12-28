@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-28-records-ledger-typing-and-chrome",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-28-records-ledger-typing-and-chrome.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix ledger cell typing, live caret visibility, focus continuity, and declutter Records demo chrome",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
+        "apps/www/src/registry/components/editor/records-shell.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-28-records-fix-ledger-cell-typing-de2344dc",
+      "kind": "fix",
+      "summary": "Fix ledger cell typing, live caret visibility, focus continuity, and declutter Records demo chrome",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records", "records-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-28",
+          "entry": "2026-12-28-records-ledger-typing-and-chrome",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

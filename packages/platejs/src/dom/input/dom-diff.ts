@@ -165,12 +165,24 @@ const isIgnoredMutationTarget = (
   const nearest = el.closest<HTMLElement>(
     '[data-widget-portal],[data-widget-content],[data-editor-content-slice]'
   );
-  return Boolean(
-    nearest &&
-    editable.contains(nearest) &&
-    hasAttr(nearest, 'data-widget-portal') &&
-    !hasAttr(nearest, 'data-widget-content')
-  );
+  if (
+    !nearest ||
+    !editable.contains(nearest) ||
+    !hasAttr(nearest, 'data-widget-portal') ||
+    hasAttr(nearest, 'data-widget-content')
+  ) {
+    return false;
+  }
+  for (
+    let c: HTMLElement | null = el;
+    c && c !== nearest;
+    c = c.parentElement
+  ) {
+    for (const ch of c.children) {
+      if (hasAttr(ch, 'data-editor-content-slice')) return false;
+    }
+  }
+  return true;
 };
 
 /** Classifies a batch of MutationRecords into dirty text nodes, dirty block indices, and structural breaks. */
@@ -413,14 +425,18 @@ export function collectLeafOwnedDomTexts(
   const content = getContentContainer(blockEl);
   const visitedContent = content.isConnected && blockEl.contains(content);
   if (visitedContent) visit(content);
-  for (const sliceEl of blockEl.querySelectorAll(
+  for (const sliceEl of blockEl.querySelectorAll<HTMLElement>(
     '[data-editor-content-slice="true"]'
   )) {
     if (
       sliceEl.closest('[data-widget-key]') === blockEl &&
       (!visitedContent || !content.contains(sliceEl))
     ) {
-      visit(sliceEl);
+      visit(
+        sliceEl.style.display === 'none' && sliceEl.parentElement
+          ? sliceEl.parentElement
+          : sliceEl
+      );
     }
   }
   for (const { path, text } of leafBuckets.values()) record(path, text);

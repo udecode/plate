@@ -1,12 +1,20 @@
 'use client';
 
-import { RotateCcwIcon } from 'lucide-react';
+import { ChevronDownIcon, RotateCcwIcon } from 'lucide-react';
 import { getPluginStore } from 'platejs';
 import type { DataSourceDefinition } from 'platejs/database/records';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
@@ -34,7 +42,6 @@ import {
   TABLEIO_WORKBOOK_NAME,
   TABLEIO_WORKSPACE,
 } from '@/registry/examples/values/tableio-presets';
-import { observeResize } from '@/registry/lib/resize-observer';
 
 import { RecordsAutomationsPanel } from './records-automations-panel';
 import { RecordsPortalsPanel } from './records-portals-panel';
@@ -67,7 +74,11 @@ const AI_VIEWS_INITIAL_VALUE = [
   createLinkedViewNode(EXECUTIVE_DASHBOARD_VIEW_SPEC),
 ];
 
-function RecordsAiViewsPanel() {
+function RecordsAiViewsPanel({
+  headerLeading,
+}: {
+  headerLeading: React.ReactNode;
+}) {
   const [sources, setSources] = React.useState<readonly DataSourceDefinition[]>(
     INITIAL_AUTOFILL_SOURCES
   );
@@ -83,13 +94,16 @@ function RecordsAiViewsPanel() {
 
   return (
     <div data-slot="ai-autofill-views-demo">
-      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
-        <span className="font-medium text-foreground">
-          {sources.length} workspace sources ·{' '}
-          {sources.reduce((sum, s) => sum + s.rows.length, 0)} linked records
-        </span>
+      <div className="flex min-h-11 flex-nowrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
+        <div className="flex min-w-0 items-center gap-2">
+          {headerLeading}
+          <span className="hidden truncate text-muted-foreground sm:inline">
+            {sources.length} workspace sources ·{' '}
+            {sources.reduce((sum, s) => sum + s.rows.length, 0)} linked records
+          </span>
+        </div>
         <Button
-          className="h-7 gap-1.5 px-2.5 text-xs"
+          className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
           size="sm"
           type="button"
           variant="ghost"
@@ -141,79 +155,70 @@ export default function RecordsHost({
   defaultTab?: RecordsTab;
 } = {}) {
   const [activeTab, setActiveTab] = React.useState<RecordsTab>(defaultTab);
-  const tablistRef = React.useRef<HTMLDivElement | null>(null);
-  const [tabFade, setTabFade] = React.useState({ left: false, right: false });
+  const activeTabLabel =
+    TABS.find((tab) => tab.id === activeTab)?.label ?? 'Ledger';
 
-  const syncTabFade = React.useCallback(() => {
-    const el = tablistRef.current;
-    if (!el) {
-      setTabFade({ left: false, right: false });
-      return;
-    }
-    const left = el.scrollLeft > 4;
-    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
-    setTabFade((prev) =>
-      prev.left === left && prev.right === right ? prev : { left, right }
-    );
-  }, []);
-
-  React.useEffect(() => {
-    syncTabFade();
-    const el = tablistRef.current;
-    if (!el) return undefined;
-    return observeResize(el, syncTabFade);
-  }, [syncTabFade]);
-
-  const tabMaskClass =
-    tabFade.left && tabFade.right
-      ? '[mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%-24px),transparent)] sm:[mask-image:none]'
-      : tabFade.left
-        ? '[mask-image:linear-gradient(to_right,transparent,black_24px)] sm:[mask-image:none]'
-        : tabFade.right
-          ? '[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none]'
-          : '';
+  const modeSwitcher = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          aria-label="Records capabilities"
+          className="h-7 shrink-0 gap-1.5 px-2.5 text-xs font-medium"
+          data-records-mode={activeTab}
+          data-slot="records-mode-trigger"
+          size="sm"
+          type="button"
+          variant="secondary"
+        >
+          <span>{activeTabLabel}</span>
+          <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-44">
+        <DropdownMenuLabel className="text-xs">Mode</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={activeTab}
+          onValueChange={(next) => {
+            const matched = TABS.find((tab) => tab.id === next);
+            if (matched) setActiveTab(matched.id);
+          }}
+        >
+          {TABS.map((tab) => (
+            <DropdownMenuRadioItem
+              key={tab.id}
+              data-records-mode-option={tab.id}
+              value={tab.id}
+            >
+              {tab.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   return (
     <div className="@container w-full" data-slot="records-demo">
       <div className="mx-auto w-full max-w-6xl p-4">
         <div className="overflow-clip rounded-lg border border-border bg-background">
-          <div className="border-b bg-muted/40 px-3 py-1.5">
-            <div
-              ref={tablistRef}
-              aria-label="Records capabilities"
-              className={`flex [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden ${tabMaskClass}`}
-              role="tablist"
-              onScroll={syncTabFade}
-            >
-              {TABS.map((tab) => {
-                const selected = activeTab === tab.id;
-                return (
-                  <Button
-                    key={tab.id}
-                    aria-selected={selected}
-                    className={
-                      selected
-                        ? 'h-7 shrink-0 px-2.5 text-xs whitespace-nowrap'
-                        : 'h-7 shrink-0 px-2.5 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground'
-                    }
-                    role="tab"
-                    size="sm"
-                    type="button"
-                    variant={selected ? 'secondary' : 'ghost'}
-                    onClick={() => setActiveTab(tab.id)}
-                  >
-                    {tab.label}
-                  </Button>
-                );
-              })}
-            </div>
-          </div>
-
-          {activeTab === 'ledger' && <RecordsLedgerPanel />}
-          {activeTab === 'views' && <RecordsAiViewsPanel />}
-          {activeTab === 'portals' && <RecordsPortalsPanel />}
-          {activeTab === 'automations' && <RecordsAutomationsPanel />}
-          {activeTab === 'io' && <RecordsTableIoPanel />}
+          {activeTab === 'ledger' && (
+            <RecordsLedgerPanel headerLeading={modeSwitcher} />
+          )}
+          {activeTab === 'views' && (
+            <RecordsAiViewsPanel headerLeading={modeSwitcher} />
+          )}
+          {(activeTab === 'portals' ||
+            activeTab === 'automations' ||
+            activeTab === 'io') && (
+            <>
+              <div className="flex min-h-11 items-center gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
+                {modeSwitcher}
+              </div>
+              {activeTab === 'portals' && <RecordsPortalsPanel />}
+              {activeTab === 'automations' && <RecordsAutomationsPanel />}
+              {activeTab === 'io' && <RecordsTableIoPanel />}
+            </>
+          )}
         </div>
       </div>
     </div>
