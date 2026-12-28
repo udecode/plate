@@ -1,4 +1,5 @@
 import {
+  type Path,
   type Point,
   type SlateEditor,
   type TElement,
@@ -84,6 +85,35 @@ export const deleteSuggestion = (
     return reverse
       ? editor.api.isStart(point, range)
       : editor.api.isEnd(point, range);
+  };
+
+  // Block void that the forward delete removes: the next sibling subtree of
+  // `path`, or, when `path` is the last child, the next sibling of its
+  // ancestors, descending into leading containers.
+  const getFollowingBlockVoidEntry = (path: Path) => {
+    let siblingBase = path;
+
+    while (siblingBase.length > 0) {
+      let candidatePath = PathApi.next(siblingBase);
+
+      while (true) {
+        const entry = editor.api.node(candidatePath);
+
+        if (!entry) break;
+
+        if (!ElementApi.isElement(entry[0])) return;
+
+        if (editor.api.isVoid(entry[0]) && !editor.api.isInline(entry[0])) {
+          return entry;
+        }
+
+        if (!ElementApi.isElement(entry[0].children[0])) return;
+
+        candidatePath = [...candidatePath, 0];
+      }
+
+      siblingBase = PathApi.parent(siblingBase);
+    }
   };
 
   editor.tf.withoutNormalizing(() => {
@@ -294,24 +324,44 @@ export const deleteSuggestion = (
             const isPreviousBlockVoid =
               editor.api.isVoid(previousAboveNode[0]) &&
               !editor.api.isInline(previousAboveNode[0]);
+            // A forward delete can end in a block void that follows the anchor
+            // block. Mark that block as the removal, as the reverse path does
+            // for a block void before the anchor, so the block that will be
+            // removed carries the suggestion. A block void that already
+            // carries a suggestion is left untouched, and the selection stays
+            // in the anchor block instead of entering the marked block.
+            const followingBlockVoidEntry =
+              reverse || isPreviousBlockVoid
+                ? undefined
+                : getFollowingBlockVoidEntry(previousAboveNode[1]);
+            const isLineBreak =
+              !isPreviousBlockVoid && !followingBlockVoidEntry;
 
-            editor.tf.setNodes(
-              {
-                [KEYS.suggestion]: {
-                  id,
-                  createdAt,
-                  type: 'remove',
-                  userId:
-                    editor.getOptions(BaseSuggestionPlugin).currentUserId!,
-                  ...(isPreviousBlockVoid ? {} : { isLineBreak: true }),
+            if (!followingBlockVoidEntry?.[0][KEYS.suggestion]) {
+              editor.tf.setNodes(
+                {
+                  [KEYS.suggestion]: {
+                    createdAt,
+                    id,
+                    type: 'remove',
+                    userId:
+                      editor.getOptions(BaseSuggestionPlugin).currentUserId!,
+                    ...(isLineBreak ? { isLineBreak: true } : {}),
+                  },
                 },
-              },
-              { at: previousAboveNode[1] }
-            );
-            editor.tf.move({
-              reverse,
-              unit: 'character',
-            });
+                {
+                  at: followingBlockVoidEntry
+                    ? followingBlockVoidEntry[1]
+                    : previousAboveNode[1],
+                }
+              );
+            }
+            if (!followingBlockVoidEntry) {
+              editor.tf.move({
+                reverse,
+                unit: 'character',
+              });
+            }
             break;
           }
         }

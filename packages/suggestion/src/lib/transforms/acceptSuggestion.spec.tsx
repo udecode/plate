@@ -1,9 +1,14 @@
 /** @jsx jsxt */
 
-import type { SlateEditor } from 'platejs';
+import type { Path, SlateEditor } from 'platejs';
 
 import { jsxt } from '@platejs/test-utils';
-import { createSlateEditor } from 'platejs';
+import {
+  createSlateEditor,
+  createSlatePlugin,
+  ElementApi,
+  KEYS,
+} from 'platejs';
 
 import { BaseSuggestionPlugin } from '../BaseSuggestionPlugin';
 import { getSuggestionKey } from '../utils';
@@ -16,6 +21,23 @@ const suggestionPlugin = BaseSuggestionPlugin.configure({
     currentUserId: 'testId',
   },
 });
+
+const TocPlugin = createSlatePlugin({
+  key: KEYS.toc,
+  node: { isElement: true, isVoid: true },
+});
+
+const getBlockSuggestionData = (editor: SlateEditor, at: Path) => {
+  const entry = editor.api.node(at);
+
+  if (!entry) return;
+
+  const [node] = entry;
+
+  if (!ElementApi.isElement(node)) return;
+
+  return editor.getApi(BaseSuggestionPlugin).suggestion.suggestionData(node);
+};
 
 describe('acceptSuggestion', () => {
   it('accept insert suggestion', () => {
@@ -244,6 +266,44 @@ describe('acceptSuggestion', () => {
         </editor>
       ).children
     );
+  });
+
+  it('removes only the block void after deleteForward marks it for removal', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        { type: 'toc', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    const voidSuggestion = getBlockSuggestionData(editor, [1]);
+
+    if (!voidSuggestion) throw new Error('expected a block suggestion');
+
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', false);
+
+    acceptSuggestion(editor, {
+      createdAt: new Date(voidSuggestion.createdAt),
+      keyId: getSuggestionKey(voidSuggestion.id),
+      suggestionId: voidSuggestion.id,
+      type: 'remove',
+      userId: voidSuggestion.userId,
+    });
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [{ text: 'test1' }] },
+      { type: 'p', children: [{ text: 'test2' }] },
+    ]);
   });
 
   it('accept node with both remove and insert suggestions', () => {

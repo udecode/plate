@@ -155,4 +155,78 @@ describe('findSuggestionProps', () => {
       id: 'same',
     });
   });
+
+  it('does not inherit a line-break suggestion of the same user for another type', () => {
+    const editor = createSlateEditor({
+      plugins: [
+        BaseSuggestionPlugin.configure({
+          options: {
+            currentUserId: 'user-1',
+          },
+        }),
+      ],
+      selection: {
+        anchor: { offset: 0, path: [1, 0] },
+        focus: { offset: 0, path: [1, 0] },
+      },
+      value: [
+        {
+          type: 'p',
+          suggestion: {
+            id: 'line-break',
+            createdAt: 42,
+            isLineBreak: true,
+            type: 'insert',
+            userId: 'user-1',
+          },
+          children: [{ text: 'one' }],
+        },
+        { type: 'p', children: [{ text: '' }] },
+      ],
+    });
+
+    const result = findSuggestionProps(editor, {
+      at: editor.selection!,
+      type: 'remove',
+    });
+
+    expect(result.id).not.toBe('line-break');
+  });
+
+  it('does not inherit a line-break suggestion of another user for the same type', () => {
+    const editor = createSlateEditor({
+      plugins: [
+        BaseSuggestionPlugin.configure({
+          options: {
+            currentUserId: 'user-2',
+          },
+        }),
+      ],
+      selection: {
+        anchor: { offset: 0, path: [1, 0] },
+        focus: { offset: 0, path: [1, 0] },
+      },
+      value: [
+        {
+          type: 'p',
+          suggestion: {
+            id: 'line-break',
+            createdAt: 42,
+            isLineBreak: true,
+            type: 'insert',
+            userId: 'user-1',
+          },
+          children: [{ text: 'one' }],
+        },
+        { type: 'p', children: [{ text: '' }] },
+      ],
+    });
+
+    const result = findSuggestionProps(editor, {
+      at: editor.selection!,
+      type: 'insert',
+    });
+
+    expect(result.id).not.toBe('line-break');
+  });
 });
