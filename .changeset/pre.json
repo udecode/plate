@@ -743,6 +743,7 @@
     "r2-w2c-core-diet-sync-split-zero-deps",
     "r2-w2d-cli-curated-subpaths",
     "r2-w2d-curate-subpaths-readme",
+    "records-ledger-typing-and-autofill-preview",
     "records-resolve-row-label-title-first",
     "redaction-ai-document-filter",
     "restore-blind-relay-sqlite-migrations",
