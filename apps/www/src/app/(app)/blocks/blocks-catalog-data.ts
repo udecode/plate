@@ -301,4 +301,14 @@ export const MIT_BLOCKS: readonly Block[] = [
     tier: 'MIT',
     title: 'Live Book Studio',
   },
+  {
+    category: 'publishing',
+    description:
+      'Plain-text Markdown note that reveals syntax at your cursor, with clickable tasks and Live, Source, and Read modes.',
+    docHref: '/docs/live-markdown',
+    keywords: ['obsidian', 'bear', 'gfm', 'wikilink', 'tasks', 'source'],
+    slug: 'live-markdown-demo',
+    tier: 'MIT',
+    title: 'Live Markdown',
+  },
 ];

@@ -257,7 +257,6 @@ function BlocksGalleryContent({
         >
           {filtering ? (
             <FilteredBlocks
-              iframeHeights={iframeHeights}
               locale={locale}
               query={filterQuery}
               onClear={clearQuery}
@@ -269,6 +268,7 @@ function BlocksGalleryContent({
               locale={locale}
               tab={tab}
               onDemoTopicChange={setDemoTopic}
+              onSelectTab={selectTab}
             />
           )}
         </div>

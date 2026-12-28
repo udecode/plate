@@ -150,6 +150,7 @@ export async function BlockPreviewPage({
   return (
     <BlockPreviewShell
       containerClassName={containerClassName}
+      name={name}
       searchParams={searchParams}
       showSiteHeader={showSiteHeader}
     >

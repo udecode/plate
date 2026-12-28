@@ -7,7 +7,9 @@ import {
 } from '@/lib/block-preview-shell';
 import BookDemo from '@/registry/examples/book-demo';
 
-export const metadata: Metadata = getBlockPreviewMetadata('book-demo');
+export const metadata: Metadata = getBlockPreviewMetadata('book-demo', {
+  includeOgImage: false,
+});
 
 export default function BookDemoBlockPage({
   searchParams,
@@ -17,6 +19,7 @@ export default function BookDemoBlockPage({
   return (
     <BlockPreviewShell
       containerClassName="h-dvh"
+      name="book-demo"
       searchParams={searchParams}
       showSiteHeader
     >

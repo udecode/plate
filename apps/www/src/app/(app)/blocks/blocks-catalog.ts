@@ -116,6 +116,7 @@ const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   publishing: [
     'pagination-demo',
     'book-demo',
+    'live-markdown-demo',
     'deck-demo',
     'emailpress-demo',
     'doc-audio-demo',
@@ -132,14 +133,14 @@ const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   ],
 };
 
-const FEATURED_SLUGS = [
-  'agent-starter-demo',
-  'records-demo',
-  'board-demo',
+export const FEATURED_SLUGS = [
   'book-demo',
-  'ink-steer-chat-demo',
-  'live-explainer-demo',
-];
+  'magic-ink-demo',
+  'doc-canvas-morph-demo',
+  'live-markdown-demo',
+  'scrubbable-formatting-demo',
+  'sql-notebook-demo',
+] as const;
 
 export function getBlocksForTab(tab: BlockTab) {
   if (tab === 'featured') {

@@ -244,8 +244,10 @@ export function BlockPreviewFrame({
       />
 
       <BlockPreviewToolbar
-        canInstall={showInstallCommand ?? !isAppPreview(block.slug)}
-        isProDemo={Boolean(block.proPack)}
+        canInstall={
+          showInstallCommand ??
+          (block.tier === 'MIT' && !isAppPreview(block.slug))
+        }
         locale={locale}
         slug={block.slug}
         view={view}

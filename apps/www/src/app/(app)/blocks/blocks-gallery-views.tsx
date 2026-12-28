@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import type { TemplateAppId } from '@/lib/template-demos';
 import { hrefWithLocale } from '@/lib/withLocale';
 
+import { BlockCardGrid, CompactTemplatesStrip } from './block-card-grid';
 import { BlockPreviewFrame } from './block-preview-frame';
 import {
   type Block,
@@ -38,17 +39,22 @@ export function TabBlocks({
   locale,
   tab,
   onDemoTopicChange,
+  onSelectTab,
 }: {
   demoTopic: DemoTopicFilterValue;
   iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
   tab: BlockTab;
   onDemoTopicChange: (value: DemoTopicFilterValue) => void;
+  onSelectTab?: (tab: BlockTab) => void;
 }) {
   const description = TAB_DESCRIPTIONS[locale][tab];
+  const tabBlocks = getBlocksForTab(tab).filter((block) =>
+    matchesTopic(block, tab === 'demos' ? demoTopic : 'all')
+  );
 
   return (
-    <div className="flex flex-col gap-4 md:gap-5">
+    <div className="flex flex-col gap-5 md:gap-6">
       {description && (
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
           <p className="max-w-2xl text-sm text-pretty text-muted-foreground">
@@ -65,12 +71,20 @@ export function TabBlocks({
       )}
       {tab === 'templates' ? (
         <TemplateList locale={locale} />
+      ) : tab === 'featured' || tab === 'demos' ? (
+        <>
+          <BlockCardGrid key={tab} blocks={tabBlocks} locale={locale} />
+          {tab === 'featured' && (
+            <CompactTemplatesStrip
+              locale={locale}
+              onSelectTemplatesTab={() => onSelectTab?.('templates')}
+            />
+          )}
+        </>
       ) : (
         <BlockList
           key={tab}
-          blocks={getBlocksForTab(tab).filter((block) =>
-            matchesTopic(block, tab === 'demos' ? demoTopic : 'all')
-          )}
+          blocks={tabBlocks}
           iframeHeights={iframeHeights}
           locale={locale}
         />
@@ -114,12 +128,10 @@ function DemoTopicFilter({
 }
 
 export function FilteredBlocks({
-  iframeHeights,
   locale,
   query,
   onClear,
 }: {
-  iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
   query: string;
   onClear: () => void;
@@ -168,10 +180,9 @@ export function FilteredBlocks({
             templates={group.templates}
           />
         ) : (
-          <BlockList
+          <BlockCardGrid
             key={`blocks-${group.blocks.map((block) => block.slug).join('-')}`}
             blocks={group.blocks}
-            iframeHeights={iframeHeights}
             locale={locale}
             matchedKeywords={matchedKeywords}
           />
@@ -233,7 +244,7 @@ function BlockList({
           iframeHeight={iframeHeights?.[block.slug]}
           locale={locale}
           matchedKeywords={matchedKeywords?.[block.slug]}
-          showInstallCommand={block.tier !== 'Demo'}
+          showInstallCommand={block.tier === 'MIT'}
         />
       ))}
     </div>

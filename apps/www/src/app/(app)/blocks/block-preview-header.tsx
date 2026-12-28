@@ -25,7 +25,6 @@ const COPY = {
     docs: '文档',
     includes: '包含：',
     pack: '后端包',
-    packDemo: 'MIT 演示',
     packHosting: '自托管',
   },
   en: {
@@ -33,7 +32,6 @@ const COPY = {
     docs: 'Docs',
     includes: 'Includes:',
     pack: 'pack',
-    packDemo: 'MIT UI demo',
     packHosting: 'Self-hosted',
   },
 } as const;
@@ -104,7 +102,6 @@ export function BlockPreviewHeader({
       {block.proPack && (
         <div className="col-span-full mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-muted-foreground lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:mt-0">
           <p>
-            {copy.packDemo} ·{' '}
             <span className="max-sm:hidden">{copy.packHosting} </span>
             <Link
               className={cn(

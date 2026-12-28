@@ -1,9 +1,9 @@
 'use client';
 
 import {
+  ArrowUpRight,
   Check,
   Copy,
-  Fullscreen,
   Monitor,
   RotateCw,
   Smartphone,
@@ -28,30 +28,30 @@ const COPY = {
   cn: {
     code: '代码',
     copied: '已复制',
-    copyDemoInstall: '复制演示安装命令',
     copyInstall: '复制安装命令',
     desktop: '桌面',
     install: '安装',
-    installDemo: '安装演示',
     mobile: '手机',
-    open: '在新标签页打开',
+    open: '打开演示',
+    openShort: '打开',
     preview: '预览',
     refresh: '刷新预览',
+    source: '源码',
     tablet: '平板',
     viewport: '预览宽度',
   },
   en: {
     code: 'Code',
     copied: 'Copied',
-    copyDemoInstall: 'Copy demo install command',
     copyInstall: 'Copy install command',
     desktop: 'Desktop',
     install: 'Install',
-    installDemo: 'Install demo',
     mobile: 'Mobile',
-    open: 'Open in new tab',
+    open: 'Open demo',
+    openShort: 'Open',
     preview: 'Preview',
     refresh: 'Refresh preview',
+    source: 'Source',
     tablet: 'Tablet',
     viewport: 'Preview width',
   },
@@ -77,7 +77,6 @@ function focusWithoutRing(event: React.MouseEvent<HTMLButtonElement>) {
 
 export function BlockPreviewToolbar({
   canInstall,
-  isProDemo,
   locale,
   slug,
   view,
@@ -87,7 +86,6 @@ export function BlockPreviewToolbar({
   onViewportChange,
 }: {
   canInstall: boolean;
-  isProDemo?: boolean;
   locale: 'cn' | 'en';
   slug: string;
   view: BlockView;
@@ -102,22 +100,19 @@ export function BlockPreviewToolbar({
     <Button
       asChild
       className={cn(
-        'extend-touch-target text-muted-foreground hover:text-foreground',
+        'extend-touch-target gap-1 text-xs shadow-none',
         isCode
-          ? 'size-8 rounded-lg shadow-none pointer-coarse:size-10'
-          : 'size-6 rounded-sm p-0 pointer-coarse:size-8'
+          ? 'h-8 rounded-lg px-2.5 pointer-coarse:h-10'
+          : 'h-6 rounded-sm px-2 text-muted-foreground hover:text-foreground pointer-coarse:h-8'
       )}
-      size="icon"
+      size="sm"
       title={copy.open}
       variant={isCode ? 'outline' : 'ghost'}
     >
-      <Link
-        href={{ pathname: `/blocks/${slug}` }}
-        prefetch={false}
-        target="_blank"
-      >
-        <Fullscreen />
-        <span className="sr-only">{copy.open}</span>
+      <Link href={{ pathname: `/blocks/${slug}` }} prefetch={false}>
+        <span className="max-sm:hidden">{copy.open}</span>
+        <span className="sm:hidden">{copy.openShort}</span>
+        <ArrowUpRight className="size-3.5" />
       </Link>
     </Button>
   );
@@ -138,7 +133,7 @@ export function BlockPreviewToolbar({
               value={value}
               onMouseDown={focusWithoutRing}
             >
-              {copy[value]}
+              {value === 'code' && !canInstall ? copy.source : copy[value]}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -192,31 +187,22 @@ export function BlockPreviewToolbar({
           </div>
         )}
 
-        {canInstall && (
-          <InstallCommandButton
-            isProDemo={isProDemo}
-            locale={locale}
-            slug={slug}
-          />
-        )}
+        {canInstall && <InstallCommandButton locale={locale} slug={slug} />}
       </div>
     </div>
   );
 }
 
 function InstallCommandButton({
-  isProDemo,
   locale,
   slug,
 }: {
-  isProDemo?: boolean;
   locale: 'cn' | 'en';
   slug: string;
 }) {
   const copy = COPY[locale];
   const command = getRegistryInstallCommand(slug);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const mobileLabel = isProDemo ? copy.installDemo : copy.install;
 
   return (
     <>
@@ -231,9 +217,7 @@ function InstallCommandButton({
           copyToClipboard(getRegistryClipboardInstallCommand(slug))
         }
       >
-        <span className="sr-only">
-          {isProDemo ? copy.copyDemoInstall : copy.copyInstall}
-        </span>
+        <span className="sr-only">{copy.copyInstall}</span>
         {isCopied ? (
           <Check className="size-3.5 md:order-last" />
         ) : (
@@ -253,7 +237,7 @@ function InstallCommandButton({
             aria-hidden={isCopied || undefined}
             className={cn('col-start-1 row-start-1', isCopied && 'invisible')}
           >
-            {mobileLabel}
+            {copy.install}
           </span>
           <span
             aria-hidden={!isCopied || undefined}
