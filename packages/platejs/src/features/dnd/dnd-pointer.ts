@@ -130,8 +130,9 @@ function mountPointer(m: PointerMount): Transfer {
       [editable, 'dragstart', pointer.onDragStart],
       [editable, 'dragover', pointer.onDragOverText],
       [editable, 'dragleave', pointer.onDragLeaveEditable],
-      [editable, 'dragend', pointer.onDragEndText],
       [editable, 'drop', pointer.onDropText],
+      [doc, 'dragend', pointer.onDragEndText, true],
+      [doc, 'drop', pointer.clearDropCursor, true],
       [doc, 'pointerdown', pointer.onPointerDownDoc],
       [doc, 'mousedown', pointer.onPointerDownDoc],
       [doc, 'pointermove', pointer.onPointerMoveDoc],
@@ -322,8 +323,12 @@ function createInputPointerDragController(
   const resolveCaretPointFromCoords = (x: number, y: number): Point | null =>
     resolveCaretPointFromCoordsRich(ctx, x, y);
 
+  let dropCursorEl: EditorDomElement | null = null;
   const clearDropCursor = () => {
-    editable.querySelector('[data-editor-drop-cursor]')?.remove();
+    if (dropCursorEl) {
+      dropCursorEl.remove();
+      dropCursorEl = null;
+    }
   };
 
   const findEnclosingVoidEl = (
@@ -593,9 +598,7 @@ function createInputPointerDragController(
       !inline && event.clientY > rect.top + rect.height / 2
         ? rect.bottom
         : rect.top;
-    let cursor = editable.querySelector<EditorDomElement>(
-      '[data-editor-drop-cursor]'
-    );
+    let cursor = dropCursorEl?.isConnected ? dropCursorEl : null;
     if (!cursor) {
       cursor = doc.createElement('span');
       cursor.setAttribute('aria-hidden', 'true');
@@ -605,6 +608,7 @@ function createInputPointerDragController(
       cursor.style.cssText =
         'position:absolute;display:block;margin:0;pointer-events:none;background:#2563eb;border-radius:2px;z-index:2';
       editable.appendChild(cursor);
+      dropCursorEl = cursor;
     }
     cursor.style.left = `${(x - box.left - (inline ? 1 : 0)) / sx + editable.scrollLeft - editable.clientLeft}px`;
     cursor.style.top = `${(y - box.top - (inline ? 0 : 1)) / sy + editable.scrollTop - editable.clientTop}px`;
@@ -989,9 +993,13 @@ function createInputPointerDragController(
   const extendDragOntoBlockVoid = (rawEvent: Event): boolean =>
     runExtendDragOntoBlockVoid(ctx, rawEvent) ?? false;
   const onPointerDownDoc = () => {
+    clearDropCursor();
     clearProgrammaticExportGuard();
   };
   const onPointerMoveDoc = (rawEvent: Event) => {
+    if (dropCursorEl && (rawEvent as MouseEvent).buttons === 0) {
+      clearDropCursor();
+    }
     if (editable.hasAttribute('data-editor-marquee-active')) {
       ps.sawMarqueeDuringPointer = true;
       pendingBottomPaddingClick = { eligible: false };
@@ -1082,6 +1090,7 @@ function createInputPointerDragController(
   };
 
   return {
+    clearDropCursor,
     destroy: resetDragState,
     onDragEndText,
     onDragLeaveEditable,

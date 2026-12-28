@@ -24,6 +24,7 @@ export interface InputPointerDragContext extends PointerMount {
 }
 
 export interface InputPointerDragController {
+  readonly clearDropCursor: () => void;
   readonly destroy: () => void;
   readonly onDragEndText: () => void;
   readonly onDragLeaveEditable: (rawEvent: Event) => void;

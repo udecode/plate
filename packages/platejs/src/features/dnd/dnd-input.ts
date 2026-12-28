@@ -733,6 +733,10 @@ export const handleDragOverTextRich: InputHandlers['handleDragOverTextRich'] = (
 ) => {
   if (ctx.isReadOnly()) return;
   const event = rawEvent as DragEvent;
+  if (event.defaultPrevented) {
+    h.clearDropCursor();
+    return;
+  }
   const activeSession = readMatchingDragSession(ctx.doc, event.dataTransfer);
   const enclosingVoidEl = h.findEnclosingVoidEl(rawEvent.target);
   if (
@@ -813,24 +817,24 @@ export const handleDragOverTextRich: InputHandlers['handleDragOverTextRich'] = (
     h.setDropEffectSafe(event);
     return;
   }
+  const types = new Set(Array.from(event.dataTransfer?.types ?? []));
+  if (types.has('Files') && facet(ctx.editor, slotFacet).has('dragRuntime')) {
+    return;
+  }
+  const hasSupportedDropType =
+    types.has('application/x-editor-fragment') ||
+    types.has('text/html') ||
+    types.has('text/plain') ||
+    types.has('text/uri-list') ||
+    types.has('Files');
+  if (!hasSupportedDropType) return;
   if (enclosingVoidEl) {
     // native-override: allow drop over void block target and render drop indicator cursor
     event.preventDefault();
     h.showDropCursor(enclosingVoidEl, event);
     return;
   }
-  const types = new Set(Array.from(event.dataTransfer?.types ?? []));
-  if (types.has('Files') && facet(ctx.editor, slotFacet).has('dragRuntime')) {
-    return;
-  }
-  if (
-    (types.has('application/x-editor-fragment') ||
-      types.has('text/html') ||
-      types.has('text/plain') ||
-      types.has('text/uri-list') ||
-      types.has('Files')) &&
-    !ctx.isForeignClipboardTarget(rawEvent.target)
-  ) {
+  if (!ctx.isForeignClipboardTarget(rawEvent.target)) {
     // native-override: allow dropping supported clipboard text, HTML, URLs, fragments, or files
     event.preventDefault();
   }
