@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.191
+
+### Patch Changes
+
+- [`baafbc1`](https://github.com/udecode/plate/commit/baafbc121151c560c2ffe78877187f492bf36c24) by [@felixfeng33](https://github.com/felixfeng33) – Fix `useDatabaseView().addNewRow` to generate 16-character base58 row IDs with `createDatabaseKey()` instead of non-base58 local keys rejected by `isDatabaseNewRowId`.
+
 ## 54.0.0-beta.190
 
 ### Patch Changes

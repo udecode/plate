@@ -118,6 +118,7 @@
     "database-lens-view",
     "database-relapse-wave-2",
     "database-view-query-and-table-column-move",
+    "database-view-valid-row-id",
     "desktop-drag-selection-dragstart-guard",
     "diff-whole-numeric-tokens",
     "dnd-block-select-and-portal-drag-events",
